@@ -418,7 +418,9 @@ try{
     await detail.locator('summary').filter({hasText:language==='en'?'More references':'מקורות נוספים'}).click();
     assert.equal(await detail.getByRole('link',{name:language==='en'?'Additional content reference':'מקור נוסף לתוכן',exact:true}).getAttribute('href'),'https://medicine.uams.edu/neuroscience/education/medical-school-courses/human-structure-module/anatomy-tables/muscle-tables/muscles-of-the-upper-limb/');
    }
-   assert.equal(await (await openDetails(detail)).locator('.atlas-exercises button').count(),0);
+   const related=(await openDetails(detail)).locator('.atlas-exercises button');
+   assert.equal(await related.count(),slug==='extensor-digitorum'?1:0);
+   if(slug==='extensor-digitorum'){assert.match(await related.first().innerText(),language==='en'?/Finger Extension Band/:/יישור אצבעות עם גומייה/);assert.match(await detail.innerText(),language==='en'?/clinical review of this link is pending/:/הסקירה הקלינית של הקישור עדיין ממתינה/);}
    await forearm.locator('canvas').waitFor();assert.equal(await forearm.getByRole('combobox',{name:/^(Select structure|בחירת מבנה|Select body region|בחירת אזור בגוף)$/}).inputValue(),'');
    await (await openDetails(forearm)).getByText(language==='en'?'The selected muscle has no geometry in this model. Its learning card is available below.':'לשריר שנבחר אין גאומטריה במודל הזה. כרטיס הלמידה שלו מופיע בהמשך.',{exact:true}).waitFor();
    assert.equal(await page.locator('.anatomy-workspace').getAttribute('dir'),language==='en'?'ltr':'rtl');
@@ -426,7 +428,7 @@ try{
   }
   await page.reload();await page.locator('.atlas-detail .atlas-content-review').waitFor();
   assert.equal(await page.locator('.atlas-detail .atlas-content-review').innerText(),pending);
-  console.log('Check passed:',checks.length+1);checks.push(language+' ten source-checked forearm cards show pending review and honest missing geometry with no invented exercise links');
+  console.log('Check passed:',checks.length+1);checks.push(language+' ten source-checked forearm cards show pending review and honest missing geometry with only the curated educational exercise link');
  }
  for(const language of ['en','he']){
   await page.goto('http://127.0.0.1:'+port+'/?lang='+language+'#learn?atlas=skeleton',{waitUntil:'domcontentloaded'});
