@@ -1,3 +1,4 @@
+import {AnatomyRendererUnavailableError} from './anatomy-load-status';
 import {exerciseMaterialRole} from './anatomy-training';
 import type {PainPoint} from './anatomy-pain';
 import type {AnatomyExerciseRole} from './anatomy-exercises';
@@ -30,7 +31,7 @@ export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|n
  let jointRig:ReturnType<typeof createJointRig>|undefined;
  try{if(options.motion&&options.jointMotion)throw new Error('Only one motion adapter per scene');if(options.motion)rig=createExerciseRig(model,meshes,modelSpec,options.motion);if(options.jointMotion){jointRig=createJointRig(model,meshes,modelSpec);jointRig.configure(options.jointMotion.movement,options.jointMotion.side);}}catch(cause){jointRig?.dispose();releaseModel();throw cause;}
  let renderer:THREE.WebGLRenderer;
- try{renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'low-power'});}catch(cause){rig?.dispose();jointRig?.dispose();releaseModel();throw cause;}
+ try{renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'low-power'});}catch(cause){rig?.dispose();jointRig?.dispose();releaseModel();throw new AnatomyRendererUnavailableError(cause);}
  renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.5));renderer.outputColorSpace=THREE.SRGBColorSpace;
  renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.0;
  const scene=new THREE.Scene();scene.add(model);
