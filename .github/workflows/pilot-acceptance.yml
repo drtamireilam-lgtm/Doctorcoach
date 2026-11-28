@@ -3,7 +3,7 @@ on:
   push:
     branches: ['codex/pilot-e2e-*']
   pull_request:
-    branches: ['codex/integration-59-60-61-*', 'stability/v93-integration-*']
+    branches: ['codex/integration-59-60-61-*', 'stability/v93-integration-*', 'stability/anatomy-coverage-*', 'stability/v95-acceptance-*']
   workflow_dispatch:
 permissions:
   contents: read

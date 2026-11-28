@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
 import {mkdir,writeFile,readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
-import {chromium} from '@playwright/test';
+import {chromium,webkit,devices} from '@playwright/test';
 import {pilotRuntime} from './fixtures/pilot-runtime.mjs';
 import {importFile} from './fixtures/pilot-import-files.mjs';
 import {defaultPrescription} from '../../lib/training.ts';
@@ -24,7 +24,9 @@ const bilingualLabels={
 };
 const label=(s,lang)=>lang==='he'?s:bilingualLabels[s]??en[he.indexOf(s)]??s;
 const selectedLanguage=process.env.DC_PILOT_LANGUAGE;assert.ok(!selectedLanguage||['he','en'].includes(selectedLanguage),'DC_PILOT_LANGUAGE must be he or en');
-const matrix=[{lang:'he',width:390},{lang:'en',width:1440}].filter(value=>!selectedLanguage||value.lang===selectedLanguage);report.matrix=matrix;
+const engine=process.env.DC_PILOT_ENGINE??'chromium';assert.ok(['chromium','webkit'].includes(engine),'DC_PILOT_ENGINE must be chromium or webkit');
+const iphone=devices['iPhone 13'];const {defaultBrowserType,...iphoneContext}=iphone;
+const matrix=(engine==='webkit'?[{lang:'he',width:iphone.viewport.width},{lang:'en',width:iphone.viewport.width}]:[{lang:'he',width:390},{lang:'en',width:1440}]).filter(value=>!selectedLanguage||value.lang===selectedLanguage);report.matrix=matrix;report.engine=engine;report.device=engine==='webkit'?'Playwright iPhone 13 / touch viewport on Linux (not physical iOS)':'Desktop Chromium with responsive viewport';
 let stage='startup',browser;
 const check=(name,details={})=>{report.checks.push({name,...details});console.log('PASS',name);};
 const saveReport=()=>writeFile(resolve(evidence,'results.json'),JSON.stringify(report,null,2));
@@ -249,9 +251,9 @@ async function rolesAndCalendar(r,page,owner,sessionId,lang,width){
 }
 
 try{
- browser=await chromium.launch({headless:true,executablePath:process.env.DC_CHROMIUM||undefined});report.browser=browser.version();
+ browser=engine==='webkit'?await webkit.launch({headless:true}):await chromium.launch({headless:true,executablePath:process.env.DC_CHROMIUM||undefined});report.browser=browser.version();
  for(const {lang,width} of matrix){
-  stage=`${lang}/${width} fixture startup`;const r=await pilotRuntime(),context=await browser.newContext({viewport:{width,height:900},serviceWorkers:'block'});let page,closing=false;
+  stage=`${lang}/${width} fixture startup`;const r=await pilotRuntime(),context=await browser.newContext({...(engine==='webkit'?iphoneContext:{viewport:{width,height:900}}),serviceWorkers:'block'});let page,closing=false;
   try{
    await context.route('**/*',async route=>{try{
     const request=route.request(),u=new URL(request.url());if(u.origin!==r.origin){report.externalRequests.push(u.origin);return route.abort();}
