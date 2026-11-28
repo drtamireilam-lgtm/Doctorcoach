@@ -313,6 +313,17 @@ try{
  console.log('Check passed:',checks.length+1);checks.push('torso Hebrew RTL names cartilage correctly and missing rectus stays unhighlighted with learning card');
  await page.evaluate(()=>{const gl=document.querySelector('[data-model-id="torso"] canvas').getContext('webgl2'),ext=gl.getExtension('WEBGL_lose_context'),lose=ext.loseContext.bind(ext);window.__torsoReleases=0;ext.loseContext=()=>{window.__torsoReleases++;lose();};});await page.getByRole('button',{name:'Back to full body',exact:true}).click();await page.locator('[data-model-id="body"] canvas').waitFor({timeout:60000});assert.ok(await page.evaluate(()=>window.__torsoReleases>=1));assert.equal(await page.locator('canvas').count(),1);
  console.log('Check passed:',checks.length+1);checks.push('leaving torso releases GPU memory and returns to exactly one body scene');
+ // Regional trunk navigation opens an exact side rather than an unrelated regional mesh.
+ for(const [lang,title,button,mesh] of [['en','Trunk muscles in the detailed atlas','Rectus Abdominis · Right','detail-right-rectus-abdominis'],['he','שרירי הגו באטלס המפורט','קוואדרטוס לומבורום (QL) · שמאל','detail-left-quadratus-lumborum']]){
+  await page.goto('http://127.0.0.1:'+port+'/?lang='+lang+'#learn?region=core_abdomen',{waitUntil:'domcontentloaded'});
+  await page.getByText(title,{exact:true}).click();await page.getByRole('button',{name:button,exact:true}).click();
+  const whole=page.locator('[data-model-id="detailed"]');await whole.locator('canvas').waitFor({timeout:60000});
+  assert.equal(await whole.getByRole('combobox',{name:/^(Select structure|בחירת מבנה)$/}).inputValue(),mesh);
+  await page.reload();await whole.locator('canvas').waitFor({timeout:60000});
+  assert.equal(await whole.getByRole('combobox',{name:/^(Select structure|בחירת מבנה)$/}).inputValue(),mesh);
+ }
+ checks.push('bilingual regional trunk shortcuts select the exact side and survive reload');
+
  await page.goto('http://127.0.0.1:'+port+'/?lang=en#learn?atlas=body',{waitUntil:'domcontentloaded'});await page.locator('[data-model-id="body"] canvas').waitFor({timeout:60000});await page.locator('[data-model-id="body"]').getByRole('combobox',{name:/^(Select structure|בחירת מבנה|Select body region|בחירת אזור בגוף)$/}).selectOption('cervical_neck');await (await openDetails(page.locator('[data-model-id="body"]'))).getByRole('button',{name:'Open region',exact:true}).click();
  const neck=page.locator('[data-model-id="neck"]');await neck.locator('canvas').waitFor({timeout:60000});assert.equal(await neck.getByRole('combobox',{name:/^(Select structure|בחירת מבנה|Select body region|בחירת אזור בגוף)$/}).locator('option').count(),33);await neck.getByRole('note').waitFor();await neck.getByRole('button',{name:'Reset',exact:true}).click();const neckDefault=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('dc-neck-view')).camera);assert.ok(neckDefault.position[2]>neckDefault.target[2]);await page.screenshot({path:join(evidenceDir,'neck-initial-mobile.png'),fullPage:true});
  console.log('Check passed:',checks.length+1);checks.push('body neck opens 32 source structures with cervical focus and visible missing-structure note');

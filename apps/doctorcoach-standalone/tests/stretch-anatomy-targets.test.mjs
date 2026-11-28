@@ -29,3 +29,11 @@ test('named QL and anterior trunk stretches expose their authored targets in bot
   assert.ok(stretchesForMuscle(slug).includes(id), slug);
  }
 });
+
+test('the four previously unlinked stretch variants expose specific tissue targets in both directions',()=>{
+ for(const [id,slug] of [['cossack-squat-stretch','adductor-longus'],['stretch-posterior-neck','splenius-capitis'],['stretch-upper-back-pole','rhomboid-major'],['stretch-glute-knee-opposite-shoulder','gluteus-maximus']]){
+  assert.ok(stretchingTargets(id).includes(slug),id);
+  assert.ok(stretchesForMuscle(slug).includes(id),slug);
+ }
+ assert.deepEqual(exercises.filter(e=>isStretchExercise(e.id)&&!stretchingTargets(e.id).length),[]);
+});

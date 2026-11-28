@@ -31,6 +31,10 @@ export const stretchAnatomyTargets:Readonly<Record<string,readonly string[]>>={
  'stretch-lateral-hip-wall':['tensor-fasciae-latae'],
  'stretch-calf-wall-straight-knee':['gastrocnemius'],
  'stretch-soleus-wall-bent-knee':['soleus'],
+ 'cossack-squat-stretch':['adductor-longus','adductor-magnus','gracilis'],
+ 'stretch-posterior-neck':['splenius-capitis','splenius-cervicis'],
+ 'stretch-upper-back-pole':['rhomboid-major','rhomboid-minor'],
+ 'stretch-glute-knee-opposite-shoulder':['gluteus-maximus'],
 };
 export function stretchingTargets(exerciseId:string):readonly string[]{
  return stretchAnatomyTargets[exerciseId]??[];
