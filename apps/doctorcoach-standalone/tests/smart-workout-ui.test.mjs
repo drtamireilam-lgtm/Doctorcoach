@@ -106,3 +106,11 @@ test('expanded next-set converts the absolute delta to pounds without converting
  const delta=nodes(tree,n=>n.props?.['data-load-detail']==='delta')[0];
  assert.match(text(delta),/5[.,]51.*lb.*4[.,]2/);
 });
+
+test('completed compact set keeps the visible fatigue ceiling explanation in both languages',()=>{
+ for(const language of ['he','en']){
+  const tree=load('next-set-calculation.tsx',language).NextSetCalculation({item:{targetRpe:8,results:[{weight:58,actualRpe:6},{amount:10}]},index:0,suggestion:{weight:58,calculatedWeight:60.76,relativePercent:0,fatigueLimited:true},expanded:false});
+  assert.match(text(tree),language==='en'?/declining performance/i:/ירידה בביצוע/);
+  assert.ok(!text(tree).includes('↑'));
+ }
+});
