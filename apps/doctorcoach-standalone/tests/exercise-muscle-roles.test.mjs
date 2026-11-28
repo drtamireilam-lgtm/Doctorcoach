@@ -20,3 +20,22 @@ test('every inverse role agrees with the effective exercise profile', async () =
   }
  }
 });
+
+test('all 185 catalog exercises have explicit educational roles or an honest mobility note',async()=>{
+ const {exerciseMappingNote}=await import('../lib/anatomy-exercises.ts');
+ assert.equal(exercises.length,185);
+ const unmapped=exercises.filter(e=>!exerciseAnatomyLinks(e.id).length);
+ assert.deepEqual(unmapped.map(e=>e.id),['thoracic-extension-bench']);
+ assert.match(exerciseMappingNote(unmapped[0].id,'en'),/no isolated target/);
+ assert.match(exerciseMappingNote(unmapped[0].id,'he'),/לא הוגדר/);
+ assert.equal(exerciseMappingNote('custom-movement','en'),undefined);
+ for(const e of exercises)for(const link of exerciseAnatomyLinks(e.id))assert.ok(muscleExerciseLinks(link.slug).some(x=>x.id===e.id&&x.role===link.role),e.id+'/'+link.slug);
+});
+
+test('upper trapezius stretch colors only descending source subdivisions and thumb flexor has exact geometry',()=>{
+ const upper=training.exerciseStructureRoles(detailed,'stretch-upper-trapezius-standing');
+ assert.deepEqual([...upper.keys()].sort(),['detail-descending-part-of-left-trapezius','detail-descending-part-of-right-trapezius']);
+ assert.ok([...upper.values()].every(role=>role==='stretch'));
+ assert.equal(training.exerciseCoverage(detailed,'grip-isometric').missing.length,0);
+ assert.equal(detailed.structures.filter(s=>s.learningId==='flexor-pollicis-brevis').length,2);
+});

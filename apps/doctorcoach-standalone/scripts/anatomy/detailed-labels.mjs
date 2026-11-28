@@ -66,4 +66,4 @@ export function wholeMuscleContext(name){
  return cards.some(c=>c.slug===explicit[key])?explicit[key]:undefined;
 }
 
-export function exactDetailedLearning(name){return ({'long head of biceps femoris':'biceps-femoris-long-head','short head of biceps femoris':'biceps-femoris-short-head'})[clean(name)];}
+export function exactDetailedLearning(name){return ({'long head of biceps femoris':'biceps-femoris-long-head','short head of biceps femoris':'biceps-femoris-short-head','flexor pollicis brevis':'flexor-pollicis-brevis'})[clean(name)];}

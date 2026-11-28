@@ -94,10 +94,13 @@ async function workoutJourney(r,page,lang,width,owner){
  await page.waitForURL(url=>url.hash==='#workout');let session=(await json(page,'/api/training')).active;assert.ok(session);
  assert.equal((await json(page,'/api/training',{requestId:session.id,before:session.before})).session.id,session.id);
  const disclosure=page.locator('.session-exercise .exercise-disclosure-toggle').first();await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();await page.locator('.set-line').first().waitFor();
- const row=page.locator('.set-line').first(),fields=row.locator('.smart-set-fields input');await fields.nth(0).fill('60');await fields.nth(1).fill('10');await fields.nth(2).fill('6');
+ const row=page.locator('.set-line').first(),fields=row.locator('.smart-set-fields input');
+ // Coached target is a separate, immutable prescription; fill actual effort only.
+ assert.equal(await fields.nth(2).isDisabled(),true);assert.equal(await fields.nth(2).inputValue(),'8');
+ await fields.nth(0).fill('60');await fields.nth(1).fill('10');await fields.nth(3).fill('6');
  await row.getByText(lang==='he'?'קל מהיעד':'Easier than target',{exact:false}).waitFor();
  assert.match(await row.locator('.workout-recommendation').innerText(),/62[.,]8571/);
- await row.locator('.set-save').click();await row.locator('.set-save.saved').waitFor();
+ await row.locator('.set-save').click();await row.locator('.completed-set-summary').waitFor();
  session=(await json(page,'/api/training')).active;assert.equal(session.items[0].results[0].actualRpe,6);assert.equal(session.items[0].results[0].amount,10);assert.equal(session.items[0].results[0].weight,60);
  assert.ok(Math.abs(session.items[0].results[1].weight-62.857142857)<0.0001,'continuous recommendation must not be rounded to equipment increments');
  const firstNextLoad=session.items[0].results[1].weight;
@@ -106,13 +109,13 @@ async function workoutJourney(r,page,lang,width,owner){
  assert.equal((await json(page,'/api/training')).active.items[0].results[0].weight,60);
  for(const [index,weight] of [[1,59],[2,58]]){
   const set=page.locator('.set-line').nth(index),inputs=set.locator('.smart-set-fields input');
-  await inputs.nth(0).fill(String(weight));await inputs.nth(1).fill('10');await inputs.nth(2).fill('6');await set.locator('.set-save').click();await set.locator('.set-save.saved').waitFor();
+  await inputs.nth(0).fill(String(weight));await inputs.nth(1).fill('10');await inputs.nth(3).fill('6');await set.locator('.set-save').click();await set.locator('.completed-set-summary').waitFor();
  }
- await page.locator('.set-line').nth(2).getByText(lang==='he'?'ירידה בביצוע בשלושה סטים: לא מוצעת עלייה במשקל.':'Declining performance across three sets: no increase suggested.',{exact:true}).waitFor();
+ await page.locator('.set-line').nth(2).locator('.completed-set-summary').getByText(lang==='he'?'ירידה בביצוע בשלושה סטים: לא מוצעת עלייה במשקל.':'Declining performance across three sets: no increase suggested.',{exact:true}).waitFor();
  session=(await json(page,'/api/training')).active;assert.equal(session.items[0].results[3].weight,58);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  await page.screenshot({path:resolve(evidence,`${lang}-${width}-fatigue-ceiling.png`),fullPage:true});
- const last=page.locator('.set-line').nth(3),lastFields=last.locator('.smart-set-fields input');await lastFields.nth(0).fill('57.125');await lastFields.nth(1).fill('10');await lastFields.nth(2).fill('8');await last.locator('.set-save').click();await last.locator('.set-save.saved').waitFor();
+ const last=page.locator('.set-line').nth(3),lastFields=last.locator('.smart-set-fields input');await lastFields.nth(0).fill('57.125');await lastFields.nth(1).fill('10');await lastFields.nth(3).fill('8');await last.locator('.set-save').click();await last.locator('.completed-set-summary').waitFor();
  await page.reload();await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();
  session=(await json(page,'/api/training')).active;assert.equal(session.completedSets,4);assert.equal(session.items[0].results[3].weight,57.125);assert.equal(session.items[0].results[3].weightSource,'manual');
  await page.locator('.finish-card .button.primary').click();const dialog=page.getByRole('dialog');await dialog.locator('input').first().fill('0');await dialog.locator('button[type=submit]').click();await page.locator('.workout-saved').waitFor();
@@ -164,6 +167,9 @@ async function importsJourney(r,page,lang,width){
    await review.click();assert.equal(await page.getByRole('button',{name:t('אישור ופרסום התוכנית למתאמן'),exact:true}).count(),0);
    await target.fill('7');
   }
+  const equipment=await review.locator('xpath=ancestor::form').locator('input[type=number][min=\"0.01\"][max=\"50\"]').evaluateAll(inputs=>inputs.map(input=>{const value=input.value;const checks=[0.25,1.25,2.5,5,50,0,51].map(n=>{input.value=String(n);return input.checkValidity()});input.value=value;return checks}));
+  assert.ok(equipment.length>0,'equipment increments are present');
+  assert.ok(equipment.every(checks=>JSON.stringify(checks)===JSON.stringify([true,true,true,true,true,false,false])),'standard fractional equipment increments are valid while out-of-range values remain blocked');
   const invalid=await review.locator('xpath=ancestor::form').locator('input:invalid').evaluateAll(inputs=>inputs.map(input=>({label:input.closest('label')?.textContent,value:input.value,required:input.required})));
   assert.deepEqual(invalid,[],'a restored program with complete per-set RPE targets must pass native form validation');
   await review.click();

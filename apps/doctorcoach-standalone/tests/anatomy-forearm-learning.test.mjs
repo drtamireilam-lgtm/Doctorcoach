@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {learningCard} from '../lib/anatomy-learning.ts';
 import {modelForRegion} from '../lib/anatomy-models.ts';
+import {exerciseAnatomyLinks} from '../lib/anatomy-exercises.ts';
 
 const slugs=['extensor-digitorum','extensor-digiti-minimi','extensor-indicis','abductor-pollicis-longus','extensor-pollicis-brevis','extensor-pollicis-longus'];
 const uams='https://medicine.uams.edu/neuroscience/education/medical-school-courses/human-structure-module/anatomy-tables/muscle-tables/muscles-of-the-upper-limb/';
@@ -33,4 +34,11 @@ test('thumb cards retain distinct attachments and joints',()=>{
 test('new forearm cards use existing catalog identities',()=>{
  const catalog=JSON.parse(readFileSync(new URL('../lib/prepared/muscles.json',import.meta.url)));
  for(const slug of slugs)assert.ok(catalog.some(m=>m.slug===slug),slug);
+});
+
+ test('finger extension educational link agrees with the pending-review learning card',()=>{
+ const card=learningCard('extensor-digitorum');
+ assert.deepEqual(exerciseAnatomyLinks('finger-extension-band'),[{slug:'extensor-digitorum',role:'primary'}]);
+ assert.match(card.training.en,/Finger Extension Band is linked for learning; clinical review of this link is pending/);
+ assert.match(card.training.he,/יישור אצבעות עם גומייה.*הסקירה הקלינית של הקישור עדיין ממתינה/);
 });

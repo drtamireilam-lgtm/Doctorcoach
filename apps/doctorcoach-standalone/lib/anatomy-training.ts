@@ -20,7 +20,11 @@ export function programExercisePayload(id:string,dayId:string){if(!exerciseFor(i
 export function exerciseCoverage(model:AnatomyModel,id:string){const links=exerciseAnatomyLinks(id);const mapped=links.filter(l=>model.structures.some(s=>exerciseStructureMatches(s,l)));return {mapped,missing:links.filter(l=>!mapped.includes(l))};}
 
 export function exerciseStructureMatches(structure:AtlasStructure,link:ExerciseMuscleLink){
- if(structure.layer!=='muscle'||link.slug!==(structure.learningId??structure.id))return false;
+ if(structure.layer!=='muscle')return false;
+ // The detailed source names the descending (upper) trapezius as a separate mesh.
+ // Do not colour the ascending/transverse subdivisions for an upper-only target.
+ if(link.slug==='upper-trapezius'&&structure.learningId==='trapezius'&&/^detail-descending-part-of-(left|right)-trapezius$/.test(structure.id))return !link.part;
+ if(link.slug!==(structure.learningId??structure.id))return false;
  if(!link.part)return true;
  const sourcePart={anterior:'clavicular',lateral:'acromial',posterior:'spinal'}[link.part];
  return link.slug==='deltoid'&&structure.id.includes('-'+sourcePart+'-part-of-');

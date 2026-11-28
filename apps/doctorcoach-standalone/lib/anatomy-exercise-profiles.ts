@@ -53,5 +53,15 @@ set(['deadlift'],[...p('gluteus-maximus',...hamstrings),...s(...quads),...z(...e
 set(['suitcase-carry'],[...z('quadratus-lumborum','internal-oblique','external-oblique'),...base('farmer-carry')]);
 set(['movement-side-crunch'],p('internal-oblique','external-oblique','quadratus-lumborum'));
 set(['cable-straight-leg-hip-flexion'],p('iliacus','psoas-major'));
+// Functional and rehabilitation movements: explicit catalog variants, educational roles,
+// not measured EMG or personalized rehabilitation prescriptions. See 2026-11-28 coverage notes.
+set(['sit-stand'],[...p(...quads,'gluteus-maximus'),...z('gluteus-medius')]);
+set(['step-up'],[...p(...quads,'gluteus-maximus'),...z('gluteus-medius')]);
+set(['walk'],[...p('gluteus-maximus','gastrocnemius','soleus',...quads,...hamstrings),...z('gluteus-medius')]);
+set(['chin-tuck'],[...p('longus-capitis'),...s('longus-colli')]);
+set(['finger-extension-band'],p('extensor-digitorum'));
+set(['hip-hinge-dowel'],[...p('gluteus-maximus',...hamstrings),...z(...erectors)]);
+set(['copenhagen-long-lever'],[...p('adductor-longus','adductor-magnus'),...z('internal-oblique','external-oblique')]);
+set(['spanish-squat'],p(...quads));
 export const exerciseRoleProfileIds=Object.keys(profiles);
 export function exerciseRoleProfile(id:string):ExerciseMuscleLink[]|undefined{return profiles[id]?.map(link=>({...link}));}

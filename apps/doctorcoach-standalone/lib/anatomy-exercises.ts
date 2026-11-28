@@ -19,3 +19,9 @@ export function exerciseAnatomyLinks(id:string):ExerciseMuscleLink[]{
  const active=exerciseRoleProfile(canonicalId)??exerciseMuscles(canonicalId);
  return [...active,...stretchingTargets(canonicalId).filter(slug=>!active.some(link=>link.slug===slug)).map(slug=>({slug,role:'stretch' as const}))];
 }
+
+/** Supported thoracic mobility does not specify active loading or isolated tissue. */
+export function exerciseMappingNote(id:string,language:'he'|'en'):string|undefined{
+ if((exerciseAliases[id]??id)!=='thoracic-extension-bench')return;
+ return language==='he'?'תרגיל ניידות של עמוד השדרה החזי בתמיכה; לא הוגדר שריר מטרה מבודד.':'Supported thoracic-spine mobility; no isolated target muscle is specified.';
+}
