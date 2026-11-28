@@ -1,4 +1,5 @@
 'use client';
+import {anatomyLoadFailure,anatomyLoadFailureMessage} from '../lib/anatomy-load-status';
 import {readAnatomyView,writeAnatomyView} from '../lib/anatomy-view-storage';
 import type {ExerciseMuscleLink} from '../lib/anatomy-exercise-profiles';
 import type {AnatomyExerciseRole} from '../lib/anatomy-exercises';
@@ -21,7 +22,7 @@ export function AnatomyModelViewer({model,language,onExercise,onMuscle,onRegion,
  const he=language==='he',t=anatomyLabels[language],key='dc-'+model.id+'-view';
  const layers=[...new Set(model.structures.map(s=>s.layer))];
  const host=useRef<HTMLDivElement|null>(null),controller=useRef<Awaited<ReturnType<typeof createAnatomyCanvas>>|null>(null),camera=useRef<CameraState|null>(null);
- const [hydrated,setHydrated]=useState(false),[started,start]=useState(false),[loaded,setLoaded]=useState(false),[error,setError]=useState(false),[attempt,retry]=useState(0);
+ const [hydrated,setHydrated]=useState(false),[started,start]=useState(false),[loaded,setLoaded]=useState(false),[error,setError]=useState<'renderer'|'model'|null>(null),[attempt,retry]=useState(0);
  const [selection,setSelection]=useState<string|null>(null),[visible,setVisible]=useState<Set<AtlasLayer>>(new Set(layers)),[isolated,isolate]=useState(false);
  const onSelection=useRef(onSelectStructure);onSelection.current=onSelectStructure;
  function select(id:string|null){setSelection(id);onSelection.current?.(id);}
@@ -63,12 +64,12 @@ export function AnatomyModelViewer({model,language,onExercise,onMuscle,onRegion,
  const detailedRegion=(model.id==='skeleton'||combined)&&selected?detailModelForStructure(selected):undefined;
  const innervationSource=typeof card?.innervationReference==='string'?card.innervationReference:card?.innervationReference?.source;
  useEffect(()=>{
-  if(!started)return;const abort=new AbortController();setLoaded(false);setError(false);
+  if(!started)return;const abort=new AbortController();setLoaded(false);setError(null);
   import('../lib/anatomy-canvas').then(async module=>{
    if(!host.current||abort.signal.aborted)return;
    const scene=await module.createAnatomyCanvas(host.current,id=>select(id),abort.signal,{model,camera:camera.current,onAnchor:setAnchor,onHover:setHover,onCameraChange:value=>{camera.current=value;persist.current();}});
    if(abort.signal.aborted){scene.dispose();return;}controller.current=scene;setLoaded(true);
-  }).catch(()=>{if(!abort.signal.aborted)setError(true);});
+  }).catch(cause=>{if(!abort.signal.aborted)setError(anatomyLoadFailure(cause));});
   return()=>{if(controller.current){camera.current=controller.current.snapshot();persist.current();}abort.abort();controller.current?.dispose();controller.current=null;};
  },[started,attempt,model]);
  useEffect(()=>{controller.current?.update(selection??hover,visible,isolated?selection:null,effectiveHidden,overlay?roles:new Map());},[selection,hover,visible,isolated,hidden,depths,bodySide,navigationArea,loaded,exerciseId,muscleLinks,overlay]);
@@ -100,7 +101,7 @@ export function AnatomyModelViewer({model,language,onExercise,onMuscle,onRegion,
   {initialSelection&&!model.structures.some(s=>s.id===initialSelection)&&<p role="status">{he?'לשריר שנבחר אין גאומטריה במודל הזה. כרטיס הלמידה שלו מופיע בהמשך.':'The selected muscle has no geometry in this model. Its learning card is available below.'}</p>}
   {!started?<button className="primary-button" disabled={!hydrated} onClick={()=>start(true)}>{model.id==='shoulder'?(he?'פתיחת מודל הכתף':'Open shoulder model'):(he?'פתיחת המודל':'Open model')}</button>:<>
    {!loaded&&!error&&<p role="status">{he?'טוען מודל…':'Loading model…'}</p>}
-   {error&&<div role="alert"><p>{he?'לא ניתן לטעון את המודל. רשימת האזורים והמידע עדיין זמינה.':'Unable to load the model. The region list and learning information remain available.'}</p><button onClick={()=>retry(n=>n+1)}>{he?'ניסיון נוסף':'Retry'}</button></div>}
+   {error&&<div role="alert"><p>{anatomyLoadFailureMessage(error,language)}</p><button onClick={()=>retry(n=>n+1)}>{he?'ניסיון נוסף':'Retry'}</button></div>}
    <div className="anatomy-viewer-stage anatomy-studio-stage" onPointerLeave={()=>setHover(null)} style={{display:error?'none':'block'}}>
     <div ref={host} className="anatomy-model-canvas" />
     {annotated&&annotation&&<><svg className="anatomy-annotation-lines" aria-hidden="true" width="100%" height="100%"><line x1={annotation.anchor.x} y1={annotation.anchor.y} x2={annotation.end.x} y2={annotation.end.y} stroke="currentColor" strokeWidth="1.5" strokeDasharray={anchor?.obscured?'4 4':undefined}/><circle cx={annotation.anchor.x} cy={annotation.anchor.y} r="4" fill="currentColor"/></svg><div ref={annotationRef} className="anatomy-annotation-card" data-selected-structure={annotated.id} style={{left:annotation.left,top:annotation.top,width:216,maxWidth:'calc(100% - 24px)'}}>
