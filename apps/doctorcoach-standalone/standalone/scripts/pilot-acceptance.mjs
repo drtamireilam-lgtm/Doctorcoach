@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
 import {mkdir,writeFile,readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
-import {chromium} from '@playwright/test';
+import {chromium,webkit,devices} from '@playwright/test';
 import {pilotRuntime} from './fixtures/pilot-runtime.mjs';
+import {localPilotTransport} from './fixtures/pilot-browser-transport.mjs';
 import {importFile} from './fixtures/pilot-import-files.mjs';
 import {defaultPrescription} from '../../lib/training.ts';
 
@@ -24,7 +25,9 @@ const bilingualLabels={
 };
 const label=(s,lang)=>lang==='he'?s:bilingualLabels[s]??en[he.indexOf(s)]??s;
 const selectedLanguage=process.env.DC_PILOT_LANGUAGE;assert.ok(!selectedLanguage||['he','en'].includes(selectedLanguage),'DC_PILOT_LANGUAGE must be he or en');
-const matrix=[{lang:'he',width:390},{lang:'en',width:1440}].filter(value=>!selectedLanguage||value.lang===selectedLanguage);report.matrix=matrix;
+const engine=process.env.DC_PILOT_ENGINE??'chromium';assert.ok(['chromium','webkit'].includes(engine),'DC_PILOT_ENGINE must be chromium or webkit');
+const iphone=devices['iPhone 13'];const {defaultBrowserType,...iphoneContext}=iphone;
+const matrix=(engine==='webkit'?[{lang:'he',width:iphone.viewport.width},{lang:'en',width:iphone.viewport.width}]:[{lang:'he',width:390},{lang:'en',width:1440}]).filter(value=>!selectedLanguage||value.lang===selectedLanguage);report.matrix=matrix;report.engine=engine;report.device=engine==='webkit'?'Playwright iPhone 13 / touch viewport on Linux (not physical iOS)':'Desktop Chromium with responsive viewport';
 let stage='startup',browser;
 const check=(name,details={})=>{report.checks.push({name,...details});console.log('PASS',name);};
 const saveReport=()=>writeFile(resolve(evidence,'results.json'),JSON.stringify(report,null,2));
@@ -39,7 +42,8 @@ async function login(page,r,key,lang,section){
  await page.waitForFunction(()=>{const button=document.querySelector('#email-form button');return button&&!button.disabled;});
  if(await page.locator('#code-form').isVisible())await page.locator('#switch-email').click();
  await page.locator('#email-form input').fill(r.identities[key].email);await page.locator('#email-form button').click();await page.locator('#code-form:visible').waitFor();
- await page.locator('#code-form input').fill(await r.provider.codeFor(r.identities[key].email));await page.locator('#code-form button').first().click();
+ const challengePresent=(await page.context().cookies(r.origin)).some(c=>c.name==='__Host-dc_challenge'&&c.secure&&c.httpOnly);assert.ok(challengePresent,'browser must retain the real secure challenge cookie');
+ const code=await r.provider.codeFor(r.identities[key].email);await page.locator('#code-form input').fill(code);assert.equal(await page.locator('#code-form input').inputValue(),code,'browser must retain entered synthetic OTP');await page.locator('#code-form button').first().click();
  await page.waitForURL(url=>url.pathname==='/'&&url.hash==='#'+section);assert.equal(new URL(page.url()).searchParams.get('lang'),lang);
  await page.locator('.topbar').waitFor();await page.locator(`html[lang="${lang}"][dir="${lang==='he'?'rtl':'ltr'}"]`).waitFor();assert.equal(await page.locator('html').getAttribute('dir'),lang==='he'?'rtl':'ltr');assert.equal((await json(page,'/api/account')).signedIn,true);
  console.log('PILOT authenticated',key,lang);
@@ -249,12 +253,17 @@ async function rolesAndCalendar(r,page,owner,sessionId,lang,width){
 }
 
 try{
- browser=await chromium.launch({headless:true,executablePath:process.env.DC_CHROMIUM||undefined});report.browser=browser.version();
+ browser=engine==='webkit'?await webkit.launch({headless:true}):await chromium.launch({headless:true,executablePath:process.env.DC_CHROMIUM||undefined});report.browser=browser.version();
  for(const {lang,width} of matrix){
-  stage=`${lang}/${width} fixture startup`;const r=await pilotRuntime(),context=await browser.newContext({viewport:{width,height:900},serviceWorkers:'block'});let page,closing=false;
+  stage=`${lang}/${width} fixture startup`;const runtime=await pilotRuntime();let transport,context,page,closing=false;
+  let r=runtime;
   try{
+   if(engine==='webkit'){transport=await localPilotTransport(runtime,error=>{if(!closing)report.transportErrors.push(error);});r={...runtime,origin:transport.origin};}
+   context=await browser.newContext({...(engine==='webkit'?{...iphoneContext,ignoreHTTPSErrors:true}:{viewport:{width,height:900}}),serviceWorkers:'block'});
+   report.transport=engine==='webkit'?'HTTPS loopback; native WebKit cookies; only local self-signed certificate':'Intercepted local Worker responses';
    await context.route('**/*',async route=>{try{
     const request=route.request(),u=new URL(request.url());if(u.origin!==r.origin){report.externalRequests.push(u.origin);return route.abort();}
+    if(transport)return route.continue();
     // Transport only: every response comes from built assets or the real Worker.
     const response=await r.fetch(new Request(request.url(),{method:request.method(),headers:await request.allHeaders(),...(['GET','HEAD'].includes(request.method())?{}:{body:request.postDataBuffer()})}));
     const body=Buffer.from(await response.arrayBuffer()),headers=Object.fromEntries([...response.headers].filter(([k])=>!['set-cookie','content-length','content-encoding','transfer-encoding'].includes(k)));
@@ -266,7 +275,7 @@ try{
    await rolesAndCalendar(r,page,owner,sessionId,lang,width);
    assert.deepEqual((await r.calendarState()).blocked,[]);await saveReport();
   }catch(e){report.failures.push({stage,message:String(e),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();console.error('PILOT FAILED',stage,String(e));if(page)console.error('PILOT alerts',await page.getByRole('alert').allTextContents());if(page)await page.screenshot({path:resolve(evidence,'failure-'+lang+'.png'),fullPage:true}).catch(()=>{});throw e;}
-  finally{closing=true;await page?.close();await context.unrouteAll({behavior:'wait'});await context.close();await r.close();}
+  finally{closing=true;await page?.close();await context?.unrouteAll({behavior:'wait'});await context?.close();await transport?.close();await runtime.close();}
  }
  assert.equal(report.checks.length,6*matrix.length,'every selected journey must complete');assert.deepEqual(report.transportErrors,[]);assert.deepEqual(report.browserErrors,[]);assert.deepEqual(report.externalRequests,[]);check('all browser requests local; no browser JavaScript errors');await saveReport();
 }catch(error){if(!report.failures.length)report.failures.push({stage,message:String(error),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();throw error;}

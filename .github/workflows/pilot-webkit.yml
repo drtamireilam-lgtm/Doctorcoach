@@ -1,0 +1,50 @@
+name: DoctorCoach synthetic mobile WebKit acceptance
+on:
+  pull_request:
+    branches: ['stability/anatomy-coverage-*', 'stability/v93-integration-*', 'stability/v95-acceptance-*']
+    paths:
+      - 'apps/doctorcoach-standalone/**'
+      - '.github/workflows/pilot-webkit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pilot-iphone-webkit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [he, en]
+    defaults:
+      run:
+        working-directory: apps/doctorcoach-standalone
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.2'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '11.25.0'
+          package_json_file: apps/doctorcoach-standalone/package.json
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps webkit
+      - name: Build isolated synthetic application
+        run: npm run build:standalone
+      - name: Authenticated local mobile WebKit journeys (fictional identities only)
+        env:
+          DC_PILOT_ENGINE: webkit
+          DC_PILOT_LANGUAGE: ${{ matrix.lang }}
+          DC_PILOT_CHECKOUT_SHA: ${{ github.sha }}
+          DC_PILOT_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node --experimental-strip-types standalone/scripts/pilot-acceptance.mjs
+      - name: Retain sanitized synthetic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pilot-webkit-${{ matrix.lang }}-${{ github.sha }}
+          path: apps/doctorcoach-standalone/.sites-runtime/pilot-evidence/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 7
