@@ -167,6 +167,9 @@ async function importsJourney(r,page,lang,width){
    await review.click();assert.equal(await page.getByRole('button',{name:t('אישור ופרסום התוכנית למתאמן'),exact:true}).count(),0);
    await target.fill('7');
   }
+  const equipment=await review.locator('xpath=ancestor::form').locator('input[type=number][min=\"0.01\"][max=\"50\"]').evaluateAll(inputs=>inputs.map(input=>{const value=input.value;const checks=[0.25,1.25,2.5,5,50,0,51].map(n=>{input.value=String(n);return input.checkValidity()});input.value=value;return checks}));
+  assert.ok(equipment.length>0,'equipment increments are present');
+  assert.ok(equipment.every(checks=>JSON.stringify(checks)===JSON.stringify([true,true,true,true,true,false,false])),'standard fractional equipment increments are valid while out-of-range values remain blocked');
   const invalid=await review.locator('xpath=ancestor::form').locator('input:invalid').evaluateAll(inputs=>inputs.map(input=>({label:input.closest('label')?.textContent,value:input.value,required:input.required})));
   assert.deepEqual(invalid,[],'a restored program with complete per-set RPE targets must pass native form validation');
   await review.click();
