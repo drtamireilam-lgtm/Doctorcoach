@@ -15,5 +15,8 @@ test('staging identity transport denies other origins and endpoints before makin
 test('LAB Calendar requires explicit opt-in and secondary calendar; primary is always denied',()=>{
  const calendar={DOCTORCOACH_CALENDAR_TEST_ENABLED:'true',DOCTORCOACH_CALENDAR_CLIENT_ID:'test-client',DOCTORCOACH_CALENDAR_ENCRYPTION_KEY:'test-encryption',DOCTORCOACH_CALENDAR_OWNER_EMAIL:'test@example.test',DOCTORCOACH_CALENDAR_ID:'synthetic@group.calendar.google.com'};
  validateStaging({...config,...calendar});
+ validateStaging({...config,...calendar,DOCTORCOACH_CALENDAR_TEST_APPOINTMENT_ID:'11111111-1111-4111-8111-111111111111'});
+ assert.throws(()=>validateStaging({...config,...calendar,DOCTORCOACH_CALENDAR_TEST_APPOINTMENT_ID:'*'}));
+ assert.throws(()=>validateStaging({...config,DOCTORCOACH_CALENDAR_TEST_APPOINTMENT_ID:'11111111-1111-4111-8111-111111111111'}));
  for(const patch of [{DOCTORCOACH_CALENDAR_TEST_ENABLED:'false'},{DOCTORCOACH_CALENDAR_ID:'primary'},{DOCTORCOACH_CALENDAR_ID:'dr.tamireilam@gmail.com'},{DOCTORCOACH_CALENDAR_OWNER_EMAIL:undefined}])assert.throws(()=>validateStaging({...config,...calendar,...patch}));
 });
