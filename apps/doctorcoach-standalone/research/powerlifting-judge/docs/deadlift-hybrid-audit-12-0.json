@@ -1,0 +1,380 @@
+{
+  "schema": "dc-deadlift-hybrid-audit-v1",
+  "source": "MyDeadlift Dataset v1 (Conanta & Virginia, 2026), DOI 10.17632/w5prmmxyt9.1, CC BY 4.0",
+  "modelSha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+  "samplingHz": 5,
+  "groups": {
+    "all": {
+      "clips": 191,
+      "raw": {
+        "exactOne": 46,
+        "zero": 145,
+        "multiple": 0
+      },
+      "v11": {
+        "exactOne": 105,
+        "zero": 86,
+        "multiple": 0
+      },
+      "v12": {
+        "exactOne": 115,
+        "zero": 76,
+        "multiple": 0
+      },
+      "supported": {
+        "exactOne": 107,
+        "zero": 84,
+        "multiple": 0
+      },
+      "gained": 11,
+      "lost": 1,
+      "conflictClips": 1,
+      "timingDisagreementClips": 14,
+      "coreOnlyClips": 7
+    },
+    "training": {
+      "clips": 131,
+      "raw": {
+        "exactOne": 33,
+        "zero": 98,
+        "multiple": 0
+      },
+      "v11": {
+        "exactOne": 74,
+        "zero": 57,
+        "multiple": 0
+      },
+      "v12": {
+        "exactOne": 81,
+        "zero": 50,
+        "multiple": 0
+      },
+      "supported": {
+        "exactOne": 75,
+        "zero": 56,
+        "multiple": 0
+      },
+      "gained": 8,
+      "lost": 1,
+      "conflictClips": 1,
+      "timingDisagreementClips": 11,
+      "coreOnlyClips": 5
+    },
+    "GB": {
+      "clips": 83,
+      "raw": {
+        "exactOne": 28,
+        "zero": 55,
+        "multiple": 0
+      },
+      "v11": {
+        "exactOne": 40,
+        "zero": 43,
+        "multiple": 0
+      },
+      "v12": {
+        "exactOne": 47,
+        "zero": 36,
+        "multiple": 0
+      },
+      "supported": {
+        "exactOne": 41,
+        "zero": 42,
+        "multiple": 0
+      },
+      "gained": 7,
+      "lost": 0,
+      "conflictClips": 0,
+      "timingDisagreementClips": 10,
+      "coreOnlyClips": 3
+    },
+    "training-GB": {
+      "clips": 63,
+      "raw": {
+        "exactOne": 22,
+        "zero": 41,
+        "multiple": 0
+      },
+      "v11": {
+        "exactOne": 29,
+        "zero": 34,
+        "multiple": 0
+      },
+      "v12": {
+        "exactOne": 35,
+        "zero": 28,
+        "multiple": 0
+      },
+      "supported": {
+        "exactOne": 30,
+        "zero": 33,
+        "multiple": 0
+      },
+      "gained": 6,
+      "lost": 0,
+      "conflictClips": 0,
+      "timingDisagreementClips": 9,
+      "coreOnlyClips": 3
+    },
+    "testing": {
+      "clips": 60,
+      "raw": {
+        "exactOne": 13,
+        "zero": 47,
+        "multiple": 0
+      },
+      "v11": {
+        "exactOne": 31,
+        "zero": 29,
+        "multiple": 0
+      },
+      "v12": {
+        "exactOne": 34,
+        "zero": 26,
+        "multiple": 0
+      },
+      "supported": {
+        "exactOne": 32,
+        "zero": 28,
+        "multiple": 0
+      },
+      "gained": 3,
+      "lost": 0,
+      "conflictClips": 0,
+      "timingDisagreementClips": 3,
+      "coreOnlyClips": 2
+    },
+    "testing-GB": {
+      "clips": 20,
+      "raw": {
+        "exactOne": 6,
+        "zero": 14,
+        "multiple": 0
+      },
+      "v11": {
+        "exactOne": 11,
+        "zero": 9,
+        "multiple": 0
+      },
+      "v12": {
+        "exactOne": 12,
+        "zero": 8,
+        "multiple": 0
+      },
+      "supported": {
+        "exactOne": 11,
+        "zero": 9,
+        "multiple": 0
+      },
+      "gained": 1,
+      "lost": 0,
+      "conflictClips": 0,
+      "timingDisagreementClips": 1,
+      "coreOnlyClips": 0
+    },
+    "LLK": {
+      "clips": 54,
+      "raw": {
+        "exactOne": 16,
+        "zero": 38,
+        "multiple": 0
+      },
+      "v11": {
+        "exactOne": 36,
+        "zero": 18,
+        "multiple": 0
+      },
+      "v12": {
+        "exactOne": 38,
+        "zero": 16,
+        "multiple": 0
+      },
+      "supported": {
+        "exactOne": 36,
+        "zero": 18,
+        "multiple": 0
+      },
+      "gained": 3,
+      "lost": 1,
+      "conflictClips": 1,
+      "timingDisagreementClips": 2,
+      "coreOnlyClips": 0
+    },
+    "training-LLK": {
+      "clips": 34,
+      "raw": {
+        "exactOne": 9,
+        "zero": 25,
+        "multiple": 0
+      },
+      "v11": {
+        "exactOne": 26,
+        "zero": 8,
+        "multiple": 0
+      },
+      "v12": {
+        "exactOne": 26,
+        "zero": 8,
+        "multiple": 0
+      },
+      "supported": {
+        "exactOne": 25,
+        "zero": 9,
+        "multiple": 0
+      },
+      "gained": 1,
+      "lost": 1,
+      "conflictClips": 1,
+      "timingDisagreementClips": 0,
+      "coreOnlyClips": 0
+    },
+    "testing-LLK": {
+      "clips": 20,
+      "raw": {
+        "exactOne": 7,
+        "zero": 13,
+        "multiple": 0
+      },
+      "v11": {
+        "exactOne": 10,
+        "zero": 10,
+        "multiple": 0
+      },
+      "v12": {
+        "exactOne": 12,
+        "zero": 8,
+        "multiple": 0
+      },
+      "supported": {
+        "exactOne": 11,
+        "zero": 9,
+        "multiple": 0
+      },
+      "gained": 2,
+      "lost": 0,
+      "conflictClips": 0,
+      "timingDisagreementClips": 2,
+      "coreOnlyClips": 0
+    },
+    "PB": {
+      "clips": 54,
+      "raw": {
+        "exactOne": 2,
+        "zero": 52,
+        "multiple": 0
+      },
+      "v11": {
+        "exactOne": 29,
+        "zero": 25,
+        "multiple": 0
+      },
+      "v12": {
+        "exactOne": 30,
+        "zero": 24,
+        "multiple": 0
+      },
+      "supported": {
+        "exactOne": 30,
+        "zero": 24,
+        "multiple": 0
+      },
+      "gained": 1,
+      "lost": 0,
+      "conflictClips": 0,
+      "timingDisagreementClips": 2,
+      "coreOnlyClips": 4
+    },
+    "training-PB": {
+      "clips": 34,
+      "raw": {
+        "exactOne": 2,
+        "zero": 32,
+        "multiple": 0
+      },
+      "v11": {
+        "exactOne": 19,
+        "zero": 15,
+        "multiple": 0
+      },
+      "v12": {
+        "exactOne": 20,
+        "zero": 14,
+        "multiple": 0
+      },
+      "supported": {
+        "exactOne": 20,
+        "zero": 14,
+        "multiple": 0
+      },
+      "gained": 1,
+      "lost": 0,
+      "conflictClips": 0,
+      "timingDisagreementClips": 2,
+      "coreOnlyClips": 2
+    },
+    "testing-PB": {
+      "clips": 20,
+      "raw": {
+        "exactOne": 0,
+        "zero": 20,
+        "multiple": 0
+      },
+      "v11": {
+        "exactOne": 10,
+        "zero": 10,
+        "multiple": 0
+      },
+      "v12": {
+        "exactOne": 10,
+        "zero": 10,
+        "multiple": 0
+      },
+      "supported": {
+        "exactOne": 10,
+        "zero": 10,
+        "multiple": 0
+      },
+      "gained": 0,
+      "lost": 0,
+      "conflictClips": 0,
+      "timingDisagreementClips": 0,
+      "coreOnlyClips": 2
+    }
+  },
+  "controls": {
+    "bodyweight-squat": {
+      "clips": 150,
+      "withBodyReview": 55,
+      "bodyCandidates": 173,
+      "withSupported": 3,
+      "supportedCandidates": 9,
+      "coreOnlyClips": 70
+    },
+    "competition-bench": {
+      "clips": 16,
+      "withBodyReview": 0,
+      "bodyCandidates": 0,
+      "withSupported": 0,
+      "supportedCandidates": 0,
+      "coreOnlyClips": 0
+    }
+  },
+  "barSummary": {
+    "clips": 8,
+    "fullScans": 3,
+    "eligibleFrames": 503,
+    "trackedFrames": 633,
+    "pairedClips": 2,
+    "pairedGroups": 2,
+    "rescuedClips": 1,
+    "incompleteScans": 5,
+    "fullScansWithUnpairedBar": 1,
+    "manualSeed": true
+  },
+  "limitations": [
+    "191 single-repetition clips; no independent timing labels; body result has no measured bar input. Published split retained; initial grouping frozen before testing-split audit, then raw-only review gating tightened after preliminary aggregate/control findings, so this is developmental, not an independent held-out validation.",
+    "8 selected development recordings manually seeded at visually approximate plate centers. Not independently annotated trajectory or representative sample. Incomplete full-scan bar evidence withheld.",
+    "Body methods share same pose model; grouped evidence is not independent. Disagreement may withhold review candidates; no automatic count or technique grading.",
+    "Wrong-lift controls are engineering confounders, not representative specificity. No production or real trainee data."
+  ]
+}

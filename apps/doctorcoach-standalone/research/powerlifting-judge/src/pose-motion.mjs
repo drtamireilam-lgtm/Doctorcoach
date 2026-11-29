@@ -85,16 +85,24 @@ export function analyzePoseMotion(samples,lift,{width,height}={}){
  * No stable start or terminal plateau required. Wrist is NOT tracked bar position.
  * No claim of complete legal repetition, anatomical lockout, identity or load.
  */
-export function analyzeDeadliftReversal(samples,{width,height}={}){
+export function analyzeDeadliftReversal(samples,dims={}){return pmDeadliftReversal(samples,dims,'continuous-wrist');}
+/** Core-only observations may support a separate measured bar track; sparse wrist anchors are observations, not a reconstructed path. */
+export function analyzeDeadliftCoreReversal(samples,dims={},wristAnchors=false){return pmDeadliftReversal(samples,dims,wristAnchors?'wrist-anchors':'core-only');}
+function pmDeadliftReversal(samples,{width,height}={},mode){
  if(!Array.isArray(samples)||samples.length>1800||!pmFinite(width)||!pmFinite(height)||width<16||height<16||width>8192||height>8192)throw Error('Invalid deadlift reversal inputs');
  let last=-1;for(const s of samples){if(!pmFinite(s?.t)||s.t<0||s.t<=last)throw Error('Invalid pose motion timing');last=s.t;}
  const traces=Object.keys(pmSides).map(side=>pmContinuity(samples,'deadlift',side,width/height)),chosen=traces.slice().sort((a,b)=>b.observed-a.observed||b.longest-a.longest||b.meanConfidence-a.meanConfidence)[0];
  // Split on absent wrist; never join gaps or choose side by candidate count.
- const runs=[];let observedWrist=0;for(const core of chosen.runs){let run=null;for(const o of core){if(!pmFinite(o.wristHeight)||!pmFinite(o.wristBelowHip)){run=null;continue;}observedWrist++;if(!run){run=[];runs.push(run);}run.push(o);}}
+ const wristOk=o=>pmFinite(o.wristHeight)&&pmFinite(o.wristBelowHip);const runs=[];let observedWrist=0;for(const core of chosen.runs){let run=null;if(mode!=='continuous-wrist')runs.push(core);for(const o of core){if(!wristOk(o)){run=null;continue;}observedWrist++;if(mode!=='continuous-wrist')continue;if(!run){run=[];runs.push(run);}run.push(o);}}
+ const wristAscent=(a,b)=>wristOk(a)&&wristOk(b)&&b.wristHeight-a.wristHeight>=.055&&a.wristBelowHip>=.02&&b.wristBelowHip>=-.06;
+ const wristReturn=(b,c)=>wristOk(b)&&wristOk(c)&&b.wristHeight-c.wristHeight>=.04;
+ const coverage=(run,a,c)=>{const n=run.slice(a,c+1).filter(wristOk).length;return {wristObserved:n,wristTotal:c-a+1};};
+ const coverageOk=w=>mode!=='wrist-anchors'||w.wristObserved/w.wristTotal>=.5;
  const candidates=[],unconfirmed=[];
- const rising=(a,b)=>b.t-a.t>=.35&&b.t-a.t<=8&&b.shoulderHeight-a.shoulderHeight>=.075&&b.hip-a.hip>=35&&b.knee-a.knee>=8&&b.wristHeight-a.wristHeight>=.055&&a.wristBelowHip>=.02&&b.wristBelowHip>=-.06;
- const reversal=(a,b,c)=>c.t-b.t>=.35&&c.t-b.t<=8&&b.shoulderHeight-c.shoulderHeight>=Math.max(.055,(b.shoulderHeight-a.shoulderHeight)*.55)&&b.hip-c.hip>=25&&b.wristHeight-c.wristHeight>=.04;
- const make=(a,b,c)=>({kind:c?'observed-deadlift-reversal':'unconfirmed-ascent',side:chosen.side,ascentStart:pmRound(a.t),upperAt:pmRound(b.t),loweringConfirmedAt:c?pmRound(c.t):null,shoulderTravel:pmRound(b.shoulderHeight-a.shoulderHeight),wristTravel:pmRound(b.wristHeight-a.wristHeight),hipExcursion:pmRound(b.hip-a.hip),kneeExcursion:pmRound(b.knee-a.knee),startHip:pmRound(a.hip),upperHip:pmRound(b.hip),startKnee:pmRound(a.knee),upperKnee:pmRound(b.knee),review:'pending',officialJudgment:null});
+ const riseMin=mode==='core-only'?.055:.075,hipMin=mode==='core-only'?25:35,kneeMin=mode==='core-only'?5:8,returnMin=mode==='core-only'?.04:.055,hipReturn=mode==='core-only'?15:25;
+ const rising=(a,b)=>b.t-a.t>=.35&&b.t-a.t<=8&&b.shoulderHeight-a.shoulderHeight>=riseMin&&b.hip-a.hip>=hipMin&&b.knee-a.knee>=kneeMin&&(mode==='core-only'||wristAscent(a,b));
+ const reversal=(a,b,c)=>c.t-b.t>=.35&&c.t-b.t<=8&&b.shoulderHeight-c.shoulderHeight>=Math.max(returnMin,(b.shoulderHeight-a.shoulderHeight)*.55)&&b.hip-c.hip>=hipReturn&&(mode==='core-only'||wristReturn(b,c));
+ const make=(a,b,c,w)=>({...(mode==='continuous-wrist'?{}:{...w,mode}),kind:c?'observed-deadlift-reversal':'unconfirmed-ascent',side:chosen.side,ascentStart:pmRound(a.t),upperAt:pmRound(b.t),loweringConfirmedAt:c?pmRound(c.t):null,shoulderTravel:pmRound(b.shoulderHeight-a.shoulderHeight),wristTravel:wristOk(a)&&wristOk(b)?pmRound(b.wristHeight-a.wristHeight):null,hipExcursion:pmRound(b.hip-a.hip),kneeExcursion:pmRound(b.knee-a.knee),startHip:pmRound(a.hip),upperHip:pmRound(b.hip),startKnee:pmRound(a.knee),upperKnee:pmRound(b.knee),review:'pending',officialJudgment:null});
  for(const run of runs){
   let floor=0;
   // Earliest observed return to a lower band closes a candidate. Search bounded
@@ -103,23 +111,23 @@ export function analyzeDeadliftReversal(samples,{width,height}={}){
    let best=null,afterMax=run[c].shoulderHeight;
    for(let b=c-1;b>floor&&c-b<=80&&run[c].t-run[b].t<=8;b--){
     const top=run[b];afterMax=Math.max(afterMax,top.shoulderHeight);
-    if(afterMax-top.shoulderHeight>.015||top.shoulderHeight-run[c].shoulderHeight<.055||top.hip-run[c].hip<25||top.wristHeight-run[c].wristHeight<.04)continue;
+    if(afterMax-top.shoulderHeight>.015||top.shoulderHeight-run[c].shoulderHeight<returnMin||top.hip-run[c].hip<hipReturn||mode!=='core-only'&&!wristReturn(top,run[c]))continue;
     let beforeMax=top.shoulderHeight;
     for(let a=b-1;a>=floor&&b-a<=80&&top.t-run[a].t<=8;a--){
      const low=run[a];beforeMax=Math.max(beforeMax,low.shoulderHeight);
      if(beforeMax-top.shoulderHeight>.015||!rising(low,top)||!reversal(low,top,run[c]))continue;
-     const score=top.shoulderHeight-low.shoulderHeight;
-     if(!best||score>best.score)best={a,b,score};
+     const w=coverage(run,a,c);if(!coverageOk(w))continue;const score=top.shoulderHeight-low.shoulderHeight;
+     if(!best||score>best.score)best={a,b,score,w};
     }
    }
-   if(best){candidates.push(make(run[best.a],run[best.b],run[c]));floor=c;}
+   if(best){candidates.push(make(run[best.a],run[best.b],run[c],best.w));floor=c;}
   }
   // Separately disclose a remaining ascent without confirmed lowering.
   let best=null;for(let b=floor+1;b<run.length;b++)for(let a=b-1;a>=floor&&b-a<=80&&run[b].t-run[a].t<=8;a--)if(rising(run[a],run[b])){
-   const score=run[b].shoulderHeight-run[a].shoulderHeight;
-   if(!best||score>best.score)best={a,b,score};
+   const w=coverage(run,a,b);if(!coverageOk(w))continue;const score=run[b].shoulderHeight-run[a].shoulderHeight;
+   if(!best||score>best.score)best={a,b,score,w};
   }
-  if(best)unconfirmed.push(make(run[best.a],run[best.b],null));
+  if(best)unconfirmed.push(make(run[best.a],run[best.b],null,best.w));
  }
  return {schema:'dc-deadlift-reversal-v1',side:chosen.observed?chosen.side:null,total:samples.length,usableBody:chosen.observed,usableWrist:observedWrist,runs:runs.length,events:candidates.map((e,i)=>({...e,id:'reversal-'+(i+1)})),unconfirmed:unconfirmed.map((e,i)=>({...e,id:'open-'+(i+1)})),independentlyValidated:false,officialJudgment:null,loadRecommendation:null,automaticLoadAdjustment:false};
 }

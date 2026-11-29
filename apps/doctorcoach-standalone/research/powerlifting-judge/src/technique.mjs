@@ -1,3 +1,4 @@
+import {buildDeadliftHybrid} from './deadlift-hybrid.mjs';
 import {analyzeDeadliftReversal} from './pose-motion.mjs';
 import {refinePoseEvent,observedTechniqueSeries} from './technique-validation.mjs';
 // Projected evidence and user-attested timestamp comparison, not automatic technique grading.
@@ -19,7 +20,7 @@ export function validateTechniqueReference(data){
 }
 /** Each predicted event belongs to one evidence method. The two counts are never combined. */
 export function buildTechniqueEvidence({motion,source='',poseSource='',poseSamples=[],frames=[],duration,width,height,recordingSha256=null}={}){
- const empty={schema:'dc-technique-evidence-v1',source,lift:motion?.lift??null,recordingSha256:teDigest(recordingSha256)?recordingSha256:null,duration:teFinite(duration)?duration:null,methods:{pose:{events:[],full:false,samples:0},bar:{events:[],full:false,samples:0},'pose-refined':{events:[],full:false,samples:0},'deadlift-reversal':{events:[],full:false,samples:0}},deadliftReversal:null,series:null,quality:null,partialPose:0,partialBar:0,officialJudgment:null,loadRecommendation:null,independentlyValidated:false};
+ const empty={schema:'dc-technique-evidence-v1',source,lift:motion?.lift??null,recordingSha256:teDigest(recordingSha256)?recordingSha256:null,duration:teFinite(duration)?duration:null,methods:{pose:{events:[],full:false,samples:0},bar:{events:[],full:false,samples:0},'pose-refined':{events:[],full:false,samples:0},'deadlift-reversal':{events:[],full:false,samples:0}},deadliftReversal:null,deadliftHybrid:null,series:null,quality:null,partialPose:0,partialBar:0,officialJudgment:null,loadRecommendation:null,independentlyValidated:false};
  if(source!=='local-video'||motion?.source!=='local-video'||!Object.hasOwn(TECH_FINDINGS,motion.lift)||!teFinite(duration)||duration<=0||duration>3600)return empty;
  const lift=motion.lift,poseTiming=poseSource==='local-model'?teTiming(poseSamples,duration):teTiming([],duration),barTiming=teTiming(frames,duration);
  const inTime=t=>teFinite(t)&&t>=0&&t<=duration+.001;
@@ -43,7 +44,8 @@ export function buildTechniqueEvidence({motion,source='',poseSource='',poseSampl
  const barComparable=!!reversal&&barTiming.full&&reversalEvents.length<=300&&barEvents.length<=300;
  const barPairs=barComparable?matchTechniqueEvents(reversalEvents,barEvents.slice().sort((a,b)=>a.t-b.t),.35):[];
  const deadliftReversal=reversal?{...reversal,barComparisonAvailable:barComparable,barPairs}:null;
- return {...empty,eventDefinition:lift==='deadlift'?'observed-end-of-ascent':'observed-lower-point (pose minimum angle indicator; bar lower-band entry)',methods:{pose:{...poseTiming,events:poseEvents.sort((a,b)=>a.t-b.t)},bar:{...barTiming,events:barEvents.sort((a,b)=>a.t-b.t)},'pose-refined':{...poseTiming,full:poseTiming.full&&teFinite(width)&&teFinite(height)&&width>=16&&height>=16,events:refinedEvents.sort((a,b)=>a.t-b.t)},'deadlift-reversal':{...poseTiming,full:!!reversal,events:reversalEvents}},deadliftReversal,quality:pose?{side:pose.side,total:pose.total,observed:pose.observed,longestSeconds:pose.longestSeconds,runs:pose.runs}:null,series:poseTiming.full&&pose?observedTechniqueSeries(pose,poseSamples,lift,{width,height}):null,partialPose:pose?.partialCandidates??0,partialBar:motion.partialCandidates??0};
+ const deadliftHybrid=reversal?buildDeadliftHybrid({source,poseFull:poseTiming.full,barFull:barTiming.full,poseSamples,frames,width,height,rawRows:(pose.rows??[]).filter(r=>poseEvents.some(e=>e.id===r.id)),reversal}):null;
+ return {...empty,eventDefinition:lift==='deadlift'?'observed-end-of-ascent':'observed-lower-point (pose minimum angle indicator; bar lower-band entry)',methods:{pose:{...poseTiming,events:poseEvents.sort((a,b)=>a.t-b.t)},bar:{...barTiming,events:barEvents.sort((a,b)=>a.t-b.t)},'pose-refined':{...poseTiming,full:poseTiming.full&&teFinite(width)&&teFinite(height)&&width>=16&&height>=16,events:refinedEvents.sort((a,b)=>a.t-b.t)},'deadlift-reversal':{...poseTiming,full:!!reversal,events:reversalEvents}},deadliftReversal,deadliftHybrid,quality:pose?{side:pose.side,total:pose.total,observed:pose.observed,longestSeconds:pose.longestSeconds,runs:pose.runs}:null,series:poseTiming.full&&pose?observedTechniqueSeries(pose,poseSamples,lift,{width,height}):null,partialPose:pose?.partialCandidates??0,partialBar:motion.partialCandidates??0};
 }
 // Ordered one-to-one matching: maximize count, then minimize total absolute timing error.
 export function matchTechniqueEvents(ref,pred,tolerance){
