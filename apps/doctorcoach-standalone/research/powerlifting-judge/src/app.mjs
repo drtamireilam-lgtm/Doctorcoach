@@ -338,7 +338,7 @@ function benchCapture(x,y){
   if(p.kind==='wrist'){const rgba=imageData();new BenchWristMarkerTracker(rgba,canvas.width,canvas.height,x*canvas.width,y*canvas.height);benchSeed={x,y,t:p.t};benchMarkerRows=[];benchPending=null;benchKey='benchSeeded';}
   else if(p.kind==='surface'){if(p.points.length===1){benchKey='benchChest';}else{benchSurfaces.push(makeBenchSurfaceReview({t:p.t,assessment:p.assessment,barUnder:p.points[0],chestSurface:p.points[1],width:v.videoWidth,height:v.videoHeight}));benchPending=null;benchKey='benchRecorded';}}
   else if(p.kind==='elbow'){if(p.points.length<3)benchKey=p.points.length===1?'benchElbowPoint':'benchWristPoint';else{benchElbows.push(makeBenchElbowReview({t:p.t,side:p.side,shoulder:p.points[0],elbow:p.points[1],wrist:p.points[2],width:v.videoWidth,height:v.videoHeight}));benchPending=null;benchKey='benchRecorded';}}
- }catch{benchPending=null;benchKey='benchBad';}
+ }catch(e){console.warn('Bench review mark rejected:',e.message);benchPending=null;benchKey='benchBad';}
  renderBench();return true;
 }
 $('benchMark').onclick=()=>benchStart('wrist');
