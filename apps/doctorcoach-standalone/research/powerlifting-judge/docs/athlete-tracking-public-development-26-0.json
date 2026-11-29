@@ -1,0 +1,93 @@
+{
+  "schema": "dc-smart-athlete-tracking-development-v1",
+  "detectorSha256": "0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb",
+  "poseModelSha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+  "runtime": "MediaPipe Python 0.10.32 CPU, 5 Hz",
+  "note": "Development observations not independent accuracy or person identity. Missing samples never reconstructed. Same original clips/regions as 25.0.",
+  "results": [
+    {
+      "context": "portrait-squat",
+      "lift": "squat",
+      "sourceSamples": 70,
+      "v25Accepted": 70,
+      "v26Accepted": 70,
+      "acquiredAt": 0,
+      "eligibleEnd": 13.8,
+      "recovered": 0,
+      "stopReason": null,
+      "v26BodyCandidates": 4,
+      "independentMeasured": 70,
+      "independentReasons": {
+        "two-detector-crops": 70
+      },
+      "sessionReasons": {
+        "two-detector-crops": 70
+      }
+    },
+    {
+      "context": "competition-deadlift",
+      "lift": "deadlift",
+      "sourceSamples": 11,
+      "v25Accepted": 0,
+      "v26Accepted": 0,
+      "acquiredAt": null,
+      "eligibleEnd": null,
+      "recovered": 0,
+      "stopReason": "possible-scene-cut",
+      "v26BodyCandidates": 0,
+      "independentMeasured": 0,
+      "independentReasons": {
+        "no-region-box": 9,
+        "unresolved-torso-association": 2
+      },
+      "sessionReasons": {
+        "no-region-box": 1
+      }
+    },
+    {
+      "context": "competition-bench",
+      "lift": "bench",
+      "sourceSamples": 12,
+      "v25Accepted": 0,
+      "v26Accepted": 0,
+      "acquiredAt": null,
+      "eligibleEnd": null,
+      "recovered": 0,
+      "stopReason": "possible-scene-cut",
+      "v26BodyCandidates": 0,
+      "independentMeasured": 0,
+      "independentReasons": {
+        "crop-unavailable": 1,
+        "competing-person-box": 9,
+        "no-region-box": 1,
+        "unresolved-torso-association": 1
+      },
+      "sessionReasons": {
+        "crop-unavailable": 1,
+        "competing-person-box": 1
+      }
+    },
+    {
+      "context": "competition-squat",
+      "lift": "squat",
+      "sourceSamples": 11,
+      "v25Accepted": 0,
+      "v26Accepted": 0,
+      "acquiredAt": null,
+      "eligibleEnd": null,
+      "recovered": 0,
+      "stopReason": "scope-reselection-required",
+      "v26BodyCandidates": 0,
+      "independentMeasured": 0,
+      "independentReasons": {
+        "competing-person-box": 7,
+        "no-region-box": 3,
+        "multiple-region-boxes": 1
+      },
+      "sessionReasons": {
+        "competing-person-box": 4,
+        "no-region-box": 2
+      }
+    }
+  ]
+}

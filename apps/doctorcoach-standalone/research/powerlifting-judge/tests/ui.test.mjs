@@ -263,3 +263,12 @@ test('25.0 advanced lock uses both crops, reports crowd evidence, stops at cut, 
  await e.get('scopeLockScan').onclick();assert.equal(h.eval('poseScopeReport.mode'),'detector-assisted');assert.equal(h.eval('poseScopeReport.accepted'),2);assert.equal(h.eval('poseScopeReport.maxDetectedPeople'),2);assert.equal(h.eval('poseScopeReport.stopReason'),'possible-scene-cut');assert.equal(e.get('scopeLockScan').disabled,true);
  e.get('scopeClear').click();assert.equal(e.get('scopeLockScan').disabled,true);assert.equal(h.eval('poseScopeReport'),null);
 });
+test('26.0 smart tracking confirms short loss, leaves missing slots, and reports recovery in both languages',async()=>{
+ const h=harness(),e=h.elements;h.eval("mediaMode='file';v.duration=1.2;v.currentTime=0;v.seeking=false;poseModel={};personModel={};");
+ assert.equal(e.get('scopeTrackScan').disabled,true);
+ e.get('scopeMark').click();h.eval("scopeCapture(.15,.05);scopeCapture(.85,.98)");
+ h.eval("seekPose=async at=>{v.currentTime=at;};const pp26=syntheticRepFusion('squat').poseSamples[0].points;scopeRawPose=(model,crop)=>crop?[pp26.map(p=>p?{...p,x:(p.x*v.videoWidth-crop.x)/crop.w,y:(p.y*v.videoHeight-crop.y)/crop.h}:null)]:[pp26];scopePersonBoxes=()=>Math.abs(v.currentTime-.4)<.01?[]:[{x:.25,y:.1,w:.5,h:.85,score:.9},{x:.19,y:.36,w:.11,h:.24,score:.72}];scopeImageSignature=()=>makeSceneSignature(new Uint8Array(2304).fill(40));setTimeout=fn=>{fn();return 1;};");
+ await e.get('scopeTrackScan').onclick();assert.equal(h.eval('poseScopeReport.mode'),'smart-tracking');assert.equal(h.eval('poseScopeReport.recovered'),1);assert.equal(h.eval('poseScopeReport.accepted'),4);assert.equal(h.eval('poseSamples[2].scopeAccepted'),false);assert.equal(h.eval('poseSamples[3].scopeReason'),'recovery-confirming');
+ assert.match(e.get('scopeStatus').textContent,/חידושי מעקב מאומתים: 1/);e.get('language').click();assert.match(e.get('scopeStatus').textContent,/Confirmed reacquisitions: 1/);
+ e.get('scopeClear').click();assert.equal(e.get('scopeTrackScan').disabled,true);assert.equal(h.eval('poseScopeReport'),null);
+});

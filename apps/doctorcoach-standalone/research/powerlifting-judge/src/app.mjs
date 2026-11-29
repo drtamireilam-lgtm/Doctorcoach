@@ -1,3 +1,4 @@
+import {planTrackedAthlete,createAthleteTrackingSession} from './athlete-tracking.mjs';
 import {PERSON_DETECTOR_SHA,PERSON_DETECTOR_BYTES,selectAthleteDetection,createAthleteLockSession} from './athlete-lock.mjs';
 import {makeAthleteScope,makeSceneSignature,createAthleteScopeSession,scopeBarFrames} from './athlete-scope.mjs';
 import {planSmartJointRecovery,mapSmartCropPose,applySmartJointRecovery} from './smart-joint-recovery.mjs';
@@ -266,6 +267,8 @@ Object.assign(he,{scopeTitle:'24.0 · בחירת מתאמן וזירת צילו�
 Object.assign(en,{scopeTitle:'24.0 · Athlete region and scene',scopeHelp:'Mark opposite corners around the whole athlete on one paused frame. Spatial selection is not identity recognition. The scan stops at a suspected scene cut or loss of the selected target.',scopeMark:'Mark athlete region',scopeScan:'Analyze selected region',scopeClear:'Clear selection',scopeReady:'No region selected',scopeFirst:'Tap the first corner around the athlete',scopeSecond:'Tap the opposite corner on the same frame',scopeInvalid:'Invalid selection or frame changed',scopeSelected:'Region selected',scopeNeedVideo:'A paused local recording is required',scopeScanning:'Scanning selected region',scopeAccepted:'Eligible region measurements',scopeWithheld:'Withheld measurements',scopeCut:'Possible scene cut — reselect',scopeLost:'Selected target no longer supported — reselect',scopeTime:'Time discontinuity — reselect',scopeDone:'Region scan complete',scopeCancelled:'Region scan cancelled'});
 Object.assign(he,{scopeTitle:'25.0 · בחירת מתאמן ונעילה מרחבית',scopeLockScan:'נעילת מתאמן מתקדמת',scopeDetectorCrowd:'פריימים עם ריבוי אנשים שזוהו',scopeDetectorMax:'מרב האנשים שזוהו בפריים',scopeDetectorUnavailable:'גלאי האנשים לא זמין — לא בוצעה נעילה'});
 Object.assign(en,{scopeTitle:'25.0 · Athlete region and spatial lock',scopeLockScan:'Advanced athlete lock',scopeDetectorCrowd:'Frames with multiple detections',scopeDetectorMax:'Maximum detected people per frame',scopeDetectorUnavailable:'Person detector unavailable — no lock performed'});
+Object.assign(he,{scopeTitle:'26.0 · מעקב מתאמן חכם',scopeTrackScan:'מעקב מתאמן חכם 26.0',scopeRecovered:'חידושי מעקב מאומתים',scopeAcquired:'נעילה ראשונה',scopeAwaiting:'ממתין לאימות'});
+Object.assign(en,{scopeTitle:'26.0 · Smart athlete tracking',scopeTrackScan:'Smart athlete tracking 26.0',scopeRecovered:'Confirmed reacquisitions',scopeAcquired:'First lock',scopeAwaiting:'Awaiting confirmation'});
 function drawScope(){
  const overlay=$('scopeOverlay');overlay.hidden=true;
  if(!poseScope||mediaMode!=='file'||!v.paused||poseScopeReport?.stopped&&Number.isFinite(poseScopeReport.eligibleEnd)&&v.currentTime>poseScopeReport.eligibleEnd+.05)return;
@@ -274,10 +277,10 @@ function drawScope(){
  overlay.style.left=(r.left-p.left+c.x/poseScope.width*r.width)+'px';overlay.style.top=(r.top-p.top+c.y/poseScope.height*r.height)+'px';overlay.style.width=c.w/poseScope.width*r.width+'px';overlay.style.height=c.h/poseScope.height*r.height+'px';overlay.hidden=false;
 }
 function renderScope(){
- $('scopeMark').disabled=tracking||poseRunning;$('scopeScan').disabled=!poseScope||tracking||poseRunning||poseScopeReport?.stopped===true;$('scopeLockScan').disabled=$('scopeScan').disabled;$('scopeClear').disabled=tracking||poseRunning||!poseScope&&!poseScopePending&&!poseScopeReport;
+ $('scopeMark').disabled=tracking||poseRunning;$('scopeScan').disabled=!poseScope||tracking||poseRunning||poseScopeReport?.stopped===true;$('scopeLockScan').disabled=$('scopeScan').disabled;$('scopeTrackScan').disabled=$('scopeScan').disabled;$('scopeClear').disabled=tracking||poseRunning||!poseScope&&!poseScopePending&&!poseScopeReport;
  const r=poseScopeReport;
  const state=r?.stopReason==='possible-scene-cut'?'scopeCut':r?.stopReason==='scope-reselection-required'?'scopeLost':r?.stopReason==='time-discontinuity'?'scopeTime':scopeStatusKey;
- $('scopeStatus').textContent=t(state)+(poseScope?' · '+poseScope.at.toFixed(2)+' s':'')+(r?' · '+t('scopeAccepted')+': '+r.accepted+' · '+t('scopeWithheld')+': '+r.withheld:'')+(r?.mode==='detector-assisted'?' · '+t('scopeDetectorCrowd')+': '+r.detectorCrowdFrames+' · '+t('scopeDetectorMax')+': '+r.maxDetectedPeople:'');drawScope();
+ $('scopeStatus').textContent=t(state)+(poseScope?' · '+poseScope.at.toFixed(2)+' s':'')+(r?' · '+t('scopeAccepted')+': '+r.accepted+' · '+t('scopeWithheld')+': '+r.withheld:'')+(['detector-assisted','smart-tracking'].includes(r?.mode)?' · '+t('scopeDetectorCrowd')+': '+r.detectorCrowdFrames+' · '+t('scopeDetectorMax')+': '+r.maxDetectedPeople:'')+(r?.mode==='smart-tracking'?' · '+t('scopeAcquired')+': '+(r.acquiredAt===null?t('scopeAwaiting'):r.acquiredAt.toFixed(2)+' s')+' · '+t('scopeRecovered')+': '+r.recovered:'');drawScope();
 }
 function scopeCapture(x,y){
  if(!poseScopePending)return false;
@@ -298,9 +301,9 @@ function scopeRawPose(model,crop=null,maxSide=512){
 function scopeImageSignature(){
  const input=document.createElement('canvas');input.width=32;input.height=18;const ctx=input.getContext('2d',{willReadFrequently:true});ctx.drawImage(v,0,0,32,18);return makeSceneSignature(ctx.getImageData(0,0,32,18).data);
 }
-async function runScopedPose(lock=false){
+async function runScopedPose(lock=false,smart=false){
  if(!poseScope||poseScopeReport?.stopped||mediaMode!=='file'||!v.paused||v.readyState<2||v.seeking||tracking||poseRunning){scopeStatusKey='scopeNeedVideo';renderScope();return;}
- exposeTechnique();const scope=poseScope,epoch=++poseEpoch,session=lock?createAthleteLockSession(scope):createAthleteScopeSession(scope);poseRunning=true;repFusionExample=null;poseBaseline=null;poseAdaptiveReport=null;poseSmartReport=null;poseSamples=[];poseSource='local-model';poseScopeReport=session.result().report;scopeStatusKey='scopeScanning';$('poseCancel').disabled=false;renderPose();poseStatus('poseLoading');
+ exposeTechnique();const scope=poseScope,epoch=++poseEpoch,session=smart?createAthleteTrackingSession(scope):lock?createAthleteLockSession(scope):createAthleteScopeSession(scope);poseRunning=true;repFusionExample=null;poseBaseline=null;poseAdaptiveReport=null;poseSmartReport=null;poseSamples=[];poseSource='local-model';poseScopeReport=session.result().report;scopeStatusKey='scopeScanning';$('poseCancel').disabled=false;renderPose();poseStatus('poseLoading');
  try{
   let detector=null;if(lock){try{detector=await loadLocalPersonModel();}catch{if(epoch===poseEpoch){scopeStatusKey='scopeDetectorUnavailable';poseStatus('poseUnavailable');}return;}}
   if(epoch!==poseEpoch)return;const model=await loadLocalPoseModel();if(epoch!==poseEpoch)return;
@@ -310,19 +313,20 @@ async function runScopedPose(lock=false){
    const at=scope.at+i/5;poseInternalSeek=true;try{await seekPose(at,epoch);}finally{poseInternalSeek=false;}
    if(epoch!==poseEpoch)return;
    const t0=v.currentTime,signature=scopeImageSignature(),fullPoses=scopeRawPose(model);let observation={t:t0,signature,fullPoses};
-   if(lock){const people=scopePersonBoxes(detector),selection=selectAthleteDetection(people,scope);observation={...observation,people,widePoses:selection.crops?scopeRawPose(model,selection.crops.wide,640):[],tightPoses:selection.crops?scopeRawPose(model,selection.crops.tight,768):[]};}
-   else observation.cropPoses=scopeRawPose(model,scope.crop,640);
+   if(lock){const people=scopePersonBoxes(detector),selection=smart?planTrackedAthlete(people,fullPoses,scope):selectAthleteDetection(people,scope);observation={...observation,people,widePoses:selection.crops?scopeRawPose(model,selection.crops.wide,640):[],tightPoses:selection.crops?scopeRawPose(model,selection.crops.tight,768):[]};}
+   if(smart||!lock)observation.cropPoses=scopeRawPose(model,scope.crop,640);
    const keep=session.observe(observation),out=session.result();poseSamples=out.samples;poseScopeReport=out.report;$('poseIndex').value=String(Math.max(0,poseSamples.length-1));
    if(i%5===0||!keep){poseStatus('poseRunning',(i+1)+'/'+steps);renderPose();}
    if(!keep)break;
    await new Promise(resolve=>setTimeout(resolve,0));
   }
-  if(epoch!==poseEpoch)return;scopeStatusKey='scopeDone';poseStatus('poseDone',lock?'MediaPipe · 25.0':'MediaPipe · 24.0');
+  if(epoch!==poseEpoch)return;scopeStatusKey='scopeDone';poseStatus('poseDone',smart?'MediaPipe · 26.0':lock?'MediaPipe · 25.0':'MediaPipe · 24.0');
  }catch{if(epoch===poseEpoch){scopeStatusKey='scopeLost';poseStatus(poseSamples.length?'poseStopped':'poseUnavailable');}}
  finally{if(epoch===poseEpoch){poseRunning=false;poseInternalSeek=false;$('poseCancel').disabled=true;renderPose();}}
 }
 $('scopeScan').onclick=()=>runScopedPose();
 $('scopeLockScan').onclick=()=>runScopedPose(true);
+$('scopeTrackScan').onclick=()=>runScopedPose(true,true);
 $('poseDemo').onclick=()=>{poseBaseline=null;poseAdaptiveReport=null;poseSmartReport=null;poseScopeReport=null;repFusionExample=null;cancelPose(false);poseSource='synthetic';const pt=(x,y)=>({x,y,visibility:1,presence:1});poseSamples=[0,.2,.4].map((at,i)=>{const a=Array.from({length:33},()=>({x:.5,y:.5,visibility:0}));for(const [j,x,y] of [[11,.42,.20],[12,.58,.20],[23,.42-i*.025,.45+i*.045],[24,.58-i*.025,.45+i*.045],[25,.42+i*.045,.65+i*.05],[26,.58+i*.045,.65+i*.05],[27,.42,.90],[28,.58,.90],[13,.38,.38],[14,.62,.38],[15,.38,.53],[16,.62,.53]])a[j]=pt(x,y);return {t:at,...assessPose([a],360,640)};});$('poseIndex').value='0';poseStatus('poseSynthetic');renderPose();};
 $('poseFrame').onclick=()=>runPose(false);$('poseScan').onclick=()=>runPose(true);$('poseAdaptiveScan').onclick=()=>runPose(true,true);$('poseSmartScan').onclick=()=>runPose(true,true,true);$('poseCancel').onclick=()=>{cancelPose(true);renderPose();};
 $('poseIndex').oninput=async()=>{const sample=poseSamples[Number($('poseIndex').value)];if(sample&&poseSource==='local-model'&&mediaMode==='file'&&v.paused&&!poseRunning){const epoch=++poseEpoch;poseInternalSeek=true;try{await seekPose(sample.t,epoch);}catch{}finally{if(epoch===poseEpoch)poseInternalSeek=false;}}renderPose();};

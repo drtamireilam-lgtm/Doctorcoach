@@ -20,10 +20,15 @@ function alNormalized(people){
  }
  return boxes;
 }
+export function normalizedAthleteDetections(people){return alNormalized(people);}
 function alCrop(box,scope,pad){
  const {width:w,height:h}=scope,x=Math.max(0,Math.floor((box.x-box.w*pad)*w)),y=Math.max(0,Math.floor((box.y-box.h*pad)*h));
  const r=Math.min(w,Math.ceil((box.x+box.w*(1+pad))*w)),b=Math.min(h,Math.ceil((box.y+box.h*(1+pad))*h));
  return {x,y,w:r-x,h:b-y};
+}
+export function athleteDetectionCrops(box,scope){
+ const wide=alCrop(box,scope,.22),tight=alCrop(box,scope,.10);
+ return [wide,tight].some(c=>c.w<32||c.h<32)||JSON.stringify(wide)===JSON.stringify(tight)?null:{wide,tight};
 }
 /** Independent person boxes are spatial evidence, not a biometric identity.
  * No score-ranked fallback if more than one overlapping candidate is present. */
@@ -34,16 +39,19 @@ export function selectAthleteDetection(people,scope){
  const box=possible[0];
  // Nearby overlapping detections remain competitors even if their center lies outside the marked region.
  if(boxes.some(b=>b!==box&&((alInside(alCenter(b),roi)&&alIntersection(b,roi)/alArea(b)>=.2)||alIntersection(b,box)/alArea(box)>=.20||alIntersection(b,box)/alArea(b)>=.65)))return fail('competing-person-box');
- const wide=alCrop(box,scope,.22),tight=alCrop(box,scope,.10);
- if([wide,tight].some(c=>c.w<32||c.h<32)||JSON.stringify(wide)===JSON.stringify(tight))return fail('crop-unavailable');
- return {status:'unique-region-box',peopleCount:boxes.length,box,crops:{wide,tight}};
+ const crops=athleteDetectionCrops(box,scope);
+ if(!crops)return fail('crop-unavailable');
+ return {status:'unique-region-box',peopleCount:boxes.length,box,crops};
 }
 const alBarrier=(t,reason,count,fullCount)=>({t,status:['multiple-region-boxes','competing-person-box','multiple-crop-poses','conflicting-full-frame'].includes(reason)?'ambiguous':'no-pose',personCount:['multiple-region-boxes','competing-person-box','multiple-crop-poses','conflicting-full-frame'].includes(reason)?2:0,points:[],angles:{},torsoLean:null,depthProxy:null,scopeAccepted:false,scopeReason:reason,fullPersonCount:fullCount,detectedPeople:count});
 /** A unique detector region plus two whole pose observations in actual
  * same-frame crops. Full-frame pose is a veto witness, not mandatory when
  * the separate detector and both crops support a unique spatial target. */
 export function selectLockedPose(observation,scope,previous=null){
- const {t,people,widePoses,tightPoses,fullPoses}=observation,selection=selectAthleteDetection(people,scope),full=Array.isArray(fullPoses)?fullPoses:[];
+ return evaluateAthleteDetection(observation,scope,selectAthleteDetection(observation.people,scope),previous);
+}
+export function evaluateAthleteDetection(observation,scope,selection,previous=null){
+ const {t,widePoses,tightPoses,fullPoses}=observation,full=Array.isArray(fullPoses)?fullPoses:[];
  const fail=status=>({sample:alBarrier(t,status,selection.peopleCount,full.length),torso:null,selection});
  if(!selection.box)return fail(selection.status);
  const box=selection.box;
