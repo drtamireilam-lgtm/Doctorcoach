@@ -1,0 +1,137 @@
+{
+  "schema": "dc-external-angle-table-audit-v1",
+  "modelSha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+  "clipsSelected": 24,
+  "skippedFrameAlignment": 1,
+  "all": {
+    "clips": 23,
+    "sampledOriginalFrames": 458,
+    "channels": {
+      "leftKnee": {
+        "referenceFrames": 458,
+        "matched": 309,
+        "maeDegrees": 12.17,
+        "rmseDegrees": 16.12,
+        "signedMeanDifferenceDegrees": -0.39
+      },
+      "rightKnee": {
+        "referenceFrames": 458,
+        "matched": 116,
+        "maeDegrees": 11.85,
+        "rmseDegrees": 16.98,
+        "signedMeanDifferenceDegrees": 2.09
+      },
+      "leftHip": {
+        "referenceFrames": 458,
+        "matched": 336,
+        "maeDegrees": 12.03,
+        "rmseDegrees": 17.14,
+        "signedMeanDifferenceDegrees": -6.13
+      },
+      "rightHip": {
+        "referenceFrames": 458,
+        "matched": 119,
+        "maeDegrees": 12.93,
+        "rmseDegrees": 20.28,
+        "signedMeanDifferenceDegrees": 1.34
+      },
+      "torsoLean": {
+        "referenceFrames": 433,
+        "matched": 421,
+        "maeDegrees": 5.89,
+        "rmseDegrees": 8.75,
+        "signedMeanDifferenceDegrees": 3.33
+      }
+    }
+  },
+  "byPublishedSplit": {
+    "testing": {
+      "clips": 10,
+      "sampledOriginalFrames": 213,
+      "channels": {
+        "leftKnee": {
+          "referenceFrames": 213,
+          "matched": 192,
+          "maeDegrees": 11.79,
+          "rmseDegrees": 15.8,
+          "signedMeanDifferenceDegrees": -2.07
+        },
+        "rightKnee": {
+          "referenceFrames": 213,
+          "matched": 8,
+          "maeDegrees": 17.75,
+          "rmseDegrees": 21.8,
+          "signedMeanDifferenceDegrees": 3.82
+        },
+        "leftHip": {
+          "referenceFrames": 213,
+          "matched": 206,
+          "maeDegrees": 11.73,
+          "rmseDegrees": 17.13,
+          "signedMeanDifferenceDegrees": -6.54
+        },
+        "rightHip": {
+          "referenceFrames": 213,
+          "matched": 9,
+          "maeDegrees": 46.04,
+          "rmseDegrees": 54.11,
+          "signedMeanDifferenceDegrees": 34.09
+        },
+        "torsoLean": {
+          "referenceFrames": 199,
+          "matched": 195,
+          "maeDegrees": 5.28,
+          "rmseDegrees": 8.02,
+          "signedMeanDifferenceDegrees": 3.17
+        }
+      }
+    },
+    "training": {
+      "clips": 13,
+      "sampledOriginalFrames": 245,
+      "channels": {
+        "leftKnee": {
+          "referenceFrames": 245,
+          "matched": 117,
+          "maeDegrees": 12.81,
+          "rmseDegrees": 16.63,
+          "signedMeanDifferenceDegrees": 2.38
+        },
+        "rightKnee": {
+          "referenceFrames": 245,
+          "matched": 108,
+          "maeDegrees": 11.42,
+          "rmseDegrees": 16.57,
+          "signedMeanDifferenceDegrees": 1.96
+        },
+        "leftHip": {
+          "referenceFrames": 245,
+          "matched": 130,
+          "maeDegrees": 12.5,
+          "rmseDegrees": 17.16,
+          "signedMeanDifferenceDegrees": -5.48
+        },
+        "rightHip": {
+          "referenceFrames": 245,
+          "matched": 110,
+          "maeDegrees": 10.22,
+          "rmseDegrees": 14.33,
+          "signedMeanDifferenceDegrees": -1.34
+        },
+        "torsoLean": {
+          "referenceFrames": 234,
+          "matched": 226,
+          "maeDegrees": 6.42,
+          "rmseDegrees": 9.33,
+          "signedMeanDifferenceDegrees": 3.48
+        }
+      }
+    }
+  },
+  "limitations": [
+    "Exact decoded original frame indices matched published 1-based rows only where counts and sequences agree; CSV index convention is inferred, not independently confirmed.",
+    "External table angle definitions, side, annotation method and validity are unknown. Left and right compared separately, not selected by smaller error.",
+    "Descriptive disagreement only, not independent ground truth or lockout/technique classification.",
+    "Selected development sample, not a blinded test; model not retrained."
+  ]
+}

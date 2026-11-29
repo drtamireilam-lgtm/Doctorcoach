@@ -152,6 +152,31 @@
   <p class="muted" data-i="motionLimit">רצף סגור הוא מועמד בלבד. יציבות אינה מגע בחזה, עומק חוקי, נעילה או זיהוי המתאמן בוודאות.</p>
   <button id="motionExport" disabled data-i="motionExport">ייצוא דוח תנועה</button>
  </section>
+ <section class="panel" id="techniquePanel">
+  <div class="sectionhead"><span class="num">06E</span><h2>Technique AI 5.0</h2><span class="pill" data-i="experimental">ניסיוני</span></div>
+  <p data-i="techHelp">תצפיות טכניקה לפי פריימים: מרכזי ירך וברך בסקוואט, זוויות בסיום דדליפט ומשך יציבות מוט בבנץ׳. לא שיפוט רשמי.</p>
+  <button id="techObserve" class="primary" data-i="techObserve">סקירת תצפיות טכניקה</button>
+  <p id="techStatus" class="status" role="status"></p>
+  <div class="metrics"><div><small data-i="techPoseCount">אירועי גוף</small><strong id="techPoseCount">0</strong></div><div><small data-i="techBarCount">אירועי מוט</small><strong id="techBarCount">0</strong></div><div><small data-i="techPartial">חלקיות שלא הושוו: גוף / מוט</small><strong id="techPartial">0</strong></div></div>
+  <div class="pose-table-wrap"><table class="pose-table"><thead><tr><th data-i="techMethod">מקור</th><th data-i="techTime">זמן (s)</th><th data-i="techFinding">מדידה דו־ממדית</th></tr></thead><tbody id="techRows"></tbody></table></div>
+  <details id="techReferencePanel"><summary data-i="techRefTitle">תיוג אנושי לפני ניתוח והשוואת זמנים</summary>
+   <p data-i="techRefHelp">לפני הפעלת מעקב או מודל, צפו בסרטון, השהו אותו בכל אירוע מתאים וסמנו. ניתן לייבא תיוג חיצוני של אותו קובץ. נדרש תיוג מלוא ההקלטה.</p>
+   <p id="techReferenceInstruction" class="muted"></p><p id="techReferenceStatus" class="status" role="status"></p>
+   <label for="techFindingSelect" data-i="techManualFinding">תצפית חזותית אנושית (לא חובה לקבוע)</label><select id="techFindingSelect"></select>
+   <div class="controls"><button id="techMark" data-i="techMark">סימון הפריים המושהה</button><button id="techUndo" class="quiet" data-i="techUndo">בטל סימון אחרון</button></div>
+   <ol id="techRefRows" class="log"></ol>
+   <label class="check"><input id="techBlind" type="checkbox"><span data-i="techBlind">התיוג נעשה בלי לראות תוצאות מודל אלו</span></label>
+   <label class="check"><input id="techComplete" type="checkbox"><span data-i="techComplete">כל האירועים הנראים בהקלטה תויגו (או שאין אירועים)</span></label>
+   <div class="controls"><button id="techLock" data-i="techLock">נעל תיוג לפני ניתוח</button><button id="techRefExport" data-i="techRefExport">ייצוא תיוג בלבד</button></div>
+   <label class="button" for="techRefImport" data-i="techRefImport">ייבוא תיוג חיצוני</label><input id="techRefImport" type="file" class="visually-hidden" accept=".json,application/json">
+   <div class="controls"><button id="techComparePose" data-i="techComparePose">השווה זמני גוף</button><button id="techCompareBar" data-i="techCompareBar">השווה זמני מוט</button></div>
+   <p id="techComparison" class="status" role="status"></p>
+   <div class="metrics"><div><small data-i="techMatched">תואמים</small><strong id="techMatched">—</strong></div><div><small data-i="techMissing">אירועי ייחוס ללא התאמה</small><strong id="techMissing">—</strong></div><div><small data-i="techExtra">מועמדים ללא התאמה</small><strong id="techExtra">—</strong></div></div>
+   <p data-i="techCompareLimit" class="muted">השוואת זמנים בלבד, עד 0.35 שניות ובהתאמה חד־חד ערכית. אינה אימות עצמאי או השוואה של חוקיות טכניקה.</p>
+  </details>
+  <button id="techExport" disabled data-i="techExport">ייצוא דוח טכניקה מקומי</button>
+  <p data-i="techLimit" class="muted">מרכזי מפרקים אינם משטחי גוף; זוויות במישור תמונה אינן נעילה אנטומית. יציבות מוט אינה הוכחה למגע בחזה. אין שינוי משקל אוטומטי.</p>
+ </section>
  <section class="panel" id="sensorPanel">
  <div class="sectionhead"><span class="num">06</span><h2 data-i="sensorTitle">השוואה לחיישן מדידה</h2><span class="pill" data-i="experimental">ניסיוני</span></div>
  <p data-i="sensorHelp">ייבוא JSON של מהירות ממוצעת שנמדדה בחיישן באותן חזרות, עם זמנים מסונכרנים לווידאו. התאמה למזהה חזרה ולזמן בלבד.</p>

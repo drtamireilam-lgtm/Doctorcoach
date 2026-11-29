@@ -1,0 +1,24 @@
+{
+  "barEligible": 429,
+  "barEvents": [
+    {
+      "t": 2.9,
+      "observedLowerStillSeconds": 0.867
+    },
+    {
+      "t": 7.533333333333333,
+      "observedLowerStillSeconds": 0.967
+    },
+    {
+      "t": 12.633333333333333,
+      "observedLowerStillSeconds": 0.9
+    }
+  ],
+  "barFullScan": false,
+  "poseEvents": 3,
+  "officialJudgment": null,
+  "limitations": [
+    "manual seed at 0.5 s; not a whole-clip timing reference",
+    "image stillness, not chest contact or a legal pause"
+  ]
+}
