@@ -189,7 +189,7 @@ async function workoutJourney(r,page,lang,width,owner){
   }finally{page.off('request',observe);}
  }
 
- const profileFile=process.env.DC_PILOT_MOVEMENT_PROFILE_FILE;
+ const profileFile=process.env.DC_PILOT_MOVEMENT_PROFILE_FILE;let feedbackPayload=null;
  if(profileFile){
   const panel=page.locator('[data-movement-profile="local-only"]');await panel.waitFor();const before=(await json(page,'/api/training')).history[0],mutations=[];
   const observe=req=>{if(!['GET','HEAD'].includes(req.method())&&['/api/training','/api/program'].includes(new URL(req.url()).pathname))mutations.push(req.method());};page.on('request',observe);
@@ -199,11 +199,24 @@ async function workoutJourney(r,page,lang,width,owner){
    await add(5,original,7);await panel.getByRole('alert').waitFor();assert.equal(await panel.locator('tbody tr').count(),4);
    const downloadPromise=page.waitForEvent('download');await panel.locator('[data-profile-download]').click();const dl=await downloadPromise,content=await readFile(await dl.path());const payload=JSON.parse(content);assert.equal(payload.sessions.length,4);assert.equal(payload.automaticLoadAdjustment,false);assert.equal(payload.ownerId,undefined);
    await page.reload();await panel.waitFor();assert.equal(await panel.locator('tbody tr').count(),0);await panel.locator('[data-profile-import-confirm]').check();await panel.locator('[data-profile-import]').setInputFiles({name:'profile.json',mimeType:'application/json',buffer:content});await panel.locator('tbody tr').nth(3).waitFor();await panel.locator('[data-profile-comparison]').getByText(/RPE \+1\.0/).waitFor();
+   if(process.env.DC_PILOT_TECH_FEEDBACK==='1'){const draft=panel.locator('[data-technique-feedback-draft]');await draft.getByText(/RPE \+1\.0/).waitFor();await draft.locator('[data-feedback-date]').selectOption('2026-10-01');const p=page.waitForEvent('download');await draft.locator('[data-feedback-download]').click();const d=await p;assert.equal(JSON.parse(await readFile(await d.path())).profile.sessions.length,1);await draft.locator('[data-feedback-date]').selectOption('2026-10-04');const q=page.waitForEvent('download');await draft.locator('[data-feedback-download]').click();const f=await q;feedbackPayload=await readFile(await f.path());assert.equal(JSON.parse(feedbackPayload).profile.sessions.length,4);}
    await panel.locator('[data-profile-import-confirm]').check();await panel.locator('[data-profile-import]').setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...payload,independentlyValidated:true}))});await panel.getByRole('alert').waitFor();assert.equal(await panel.locator('tbody tr').count(),4);await panel.locator('[data-profile-clear]').click();assert.equal(await panel.locator('tbody tr').count(),0);assert.deepEqual((await json(page,'/api/training')).history[0],before);assert.deepEqual(mutations,[]);
   }finally{page.off('request',observe);}
  }
 
- check(stage,{savedWorkout:session.id,actualRpe:6,repetitions:workoutReps,weight:60,nextLoad:firstNextLoad,completedSets:4,fatigueCeiling:58,manualFinalLoad:57.125,realPersistence:true,techniqueReviewReadOnly:!!techReviewFile,techniqueSeriesReadOnly:!!seriesFile,movementProfileReadOnly:!!profileFile});
+ if(feedbackPayload){
+  const trainee=r.actor('a');trainee.cookies=(await page.context().cookies()).map(c=>c.name+'='+c.value).join('; ');const before=(await trainee.json('/api/training')).history[0],program=await trainee.json('/api/program');
+  await r.resetLocalResendWindow(r.identities.coach.email);await coach.login();await viewAs(page,r,coach,lang);await page.goto(r.origin+'/?lang='+lang+'#team?client='+a+'&tab=progress');
+  const panel=page.locator('[data-coach-technique-feedback="review"]');await panel.waitFor();assert.equal((await json(page,'/api/account')).careRole,'coach');const posts=[];const watch=req=>{if(req.method()==='POST'&&new URL(req.url()).pathname==='/api/messages')posts.push(req.postDataJSON());};page.on('request',watch);
+  try{await panel.locator('[data-coach-feedback-file]').setInputFiles({name:'feedback.json',mimeType:'application/json',buffer:feedbackPayload});await panel.locator('[data-coach-feedback-decision]').waitFor();await panel.locator('[data-coach-feedback-decision]').selectOption('reviewed-for-discussion');await panel.locator('[data-coach-feedback-note]').fill('SYNTHETIC coach reviewed for discussion');assert.equal(await panel.locator('[data-coach-feedback-send]').count(),0);
+   await panel.locator('[data-coach-feedback-source]').check();await panel.locator('[data-coach-feedback-preview]').waitFor();assert.equal(await panel.locator('[data-coach-feedback-send]').isEnabled(),false);assert.equal(posts.length,0);await panel.locator('[data-coach-feedback-confirm]').check();await panel.locator('[data-coach-feedback-send]').click();await panel.getByText(lang==='he'?'המשוב נשלח בהודעה למתאמן.':'Feedback sent to the trainee’s messages.',{exact:true}).waitFor();assert.equal(posts.length,1);assert.equal(posts[0].clientId,a);assert.equal(posts[0].channel,'training');
+   const messages=await trainee.json('/api/messages?client='+encodeURIComponent(a)+'&channel=training'),m=messages.messages.find(x=>x.id===posts[0].id);assert.equal(m.authorRole,'coach');assert.equal(m.content,posts[0].content);assert.ok(m.content.includes('SYNTHETIC coach reviewed for discussion'));assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   assert.deepEqual((await trainee.json('/api/training')).history[0],before);assert.deepEqual(await trainee.json('/api/program'),program);
+  }finally{page.off('request',watch);}
+  await viewAs(page,r,trainee,lang);await page.goto(r.origin+'/?lang='+lang+'#history');await page.locator('#workout-history-list').waitFor();assert.equal(await page.locator('[data-coach-technique-feedback]').count(),0);
+ }
+
+ check(stage,{savedWorkout:session.id,actualRpe:6,repetitions:workoutReps,weight:60,nextLoad:firstNextLoad,completedSets:4,fatigueCeiling:58,manualFinalLoad:57.125,realPersistence:true,techniqueReviewReadOnly:!!techReviewFile,techniqueSeriesReadOnly:!!seriesFile,movementProfileReadOnly:!!profileFile,coachFeedbackSentSynthetic:!!feedbackPayload});
  return {sessionId:session.id,coach};
 }
 
