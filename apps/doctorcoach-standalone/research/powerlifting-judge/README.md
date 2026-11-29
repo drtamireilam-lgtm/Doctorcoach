@@ -1,0 +1,2 @@
+# Judge 2.4 experimental local analysis
+Code-only release from the completed prototype. No raw media, private annotations, participant identifiers or collected dataset are included. Local pose runtime is checksum pinned; actual review does not produce official judgments or automatically write to training records. The research color tracker is not enabled by default. Run npm test in this directory; the standalone LAB build prepares dedicated static assets.

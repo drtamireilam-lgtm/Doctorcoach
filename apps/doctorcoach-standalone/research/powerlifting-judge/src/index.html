@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark light"><title>DoctorCoach · Powerlifting Judge LAB</title>
+<style>/*__STYLE__*/</style>
+</head>
+<body>
+<main>
+ <header><div class="brand"><span class="brandmark">DC</span><div><b>DoctorCoach</b><small>POWERLIFTING LAB</small></div></div><button id="language" class="quiet" aria-label="English">EN</button></header>
+ <section class="intro">
+  <div class="eyebrow"><b data-i="lab">אב־טיפוס מקומי</b><span class="pill" data-i="experimental">ניסיוני</span></div>
+  <h1>Powerlifting Judge<span> 2.4</span></h1>
+  <p data-i="intro">תרגול פקודות שיפוט וסקירת הרמה. ניתוח ראשוני במכשיר, ללא העלאה לענן.</p>
+  <div class="notice" data-i="notice">מיועד לצפייה ולתרגול בלבד. לא לקבלת החלטות בזמן הרמה תחת עומס. פקודות בסימולציה אינן שיפוט רשמי.</div>
+ </section>
+ <section class="panel">
+  <div class="sectionhead"><span class="num">01</span><h2 data-i="lift">בחרו תרגיל</h2></div>
+  <div id="lifts" class="lifts" role="group" aria-label="Lift">
+   <button data-lift="squat" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="25" cy="8" r="4"/><path d="m22 15-5 11 14 3 6 12M17 26l-6 13m9-22h16M8 13h32M8 10v6m32-6v6"/></svg><b>Squat</b><small data-i="squat">סקוואט</small></button>
+   <button data-lift="bench" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="10" cy="27" r="4"/><path d="M15 28h18l7 12M9 34h28M13 34v9m20-9v9M24 28V12M7 10h34M7 7v6m34-6v6"/></svg><b>Bench</b><small data-i="bench">לחיצת חזה</small></button>
+   <button data-lift="deadlift" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="23" cy="7" r="4"/><path d="M22 14v14l-6 15m6-15 7 15m-7-26 12 12M8 29h34M8 24v10m34-10v10"/></svg><b>Deadlift</b><small data-i="deadlift">דדליפט</small></button>
+  </div>
+  <div id="sequence" class="sequence" dir="ltr"></div>
+ </section>
+ <section class="panel">
+  <div class="sectionhead"><span class="num">02</span><h2 data-i="source">מקור וידאו והרצה</h2></div>
+  <div class="controls">
+   <button id="demo" class="primary" data-i="demo">הדגמת הרמה סינתטית</button>
+   <label class="button" for="videoFile" data-i="video">בחירת סרטון מהמכשיר</label><input id="videoFile" class="visually-hidden" type="file" accept="video/*">
+   <button id="camera" data-i="camera">תצוגת מצלמה</button>
+   <label class="button" for="jsonFile" data-i="import">יבוא נתוני תצפית JSON</label><input id="jsonFile" class="visually-hidden" type="file" accept=".json,application/json">
+  </div>
+  <div class="row"><label for="scenario" data-i="scenario">תרחיש הדגמה</label><select id="scenario"></select></div>
+  <label class="check"><input id="sound" type="checkbox"><span data-i="sound">קול באנגלית בהדגמה בלבד</span></label>
+  <button id="voiceTest" class="quiet" data-i="voice">בדיקת קול</button>
+  <div id="viewer" class="viewer" hidden>
+   <div class="videoWrap"><video id="player" playsinline muted controls></video><span id="marker" class="marker" hidden></span><svg id="poseOverlay" class="pose-overlay" hidden aria-hidden="true"></svg></div>
+   <p class="muted" data-i="mark">בסרטון מושהה, געו בנקודה ייחודית בקצה המוט כדי להתחיל מעקב חזותי. ניתוח המפרקים זמין בנפרד בהמשך העמוד.</p>
+   <div class="bar-proposal-panel">
+   <p class="muted" data-i="barScanHelp">איתור גאומטרי ניסיוני. חובה לאשר את המיקום.</p>
+   <div class="controls"><button id="barScan" data-i="barScan">איתור מועמדים למרכז הפלטה</button><button id="barLearnedScan" data-i="barLearnedScan">מודל מלאכותי</button><button id="barRealScan" data-i="barRealScan">מודל מתמונות אמיתיות (ניסיוני)</button><button id="barDatasetScan" data-i="barDatasetScan">רשימת מועמדים משופרת</button><button id="barHybridScan" data-i="barHybridScan">איתור משולב AI וגאומטריה</button><select id="barSelect" disabled aria-label="Bar proposal"></select><button id="barConfirm" disabled data-i="barConfirm">אשר שזה מרכז המוט</button></div>
+   <p id="barScanStatus" role="status" class="muted"></p><p id="barPoseContext" class="muted"></p>
+   </div>
+   <details class="bar-proposal-panel"><summary data-i="annotationTitle">תיוג מקומי לפיתוח המודל</summary>
+   <p class="muted" data-i="annotationHelp">תיוג אנונימי של פריימים, ללא וידאו.</p>
+   <label for="annotationSession" data-i="annotationSession">מזהה אנונימי</label><input id="annotationSession" maxlength="40" placeholder="session-01">
+   <select id="annotationVisibility"><option value="visible" data-i="annotationVisible">מרכז נראה</option><option value="obscured" data-i="annotationObscured">מוסתר</option><option value="absent" data-i="annotationAbsent">אין מוט</option><option value="uncertain" data-i="annotationUncertain">לא ודאי</option></select>
+   <div class="controls"><button id="annotationAdd" data-i="annotationAdd">תייגו פריים</button><button id="annotationExport" disabled data-i="annotationExport">יצוא תיוגים</button></div><p id="annotationStatus" class="muted" role="status"></p>
+   </details>
+   <label for="trackMode" data-i="trackMethod">שיטת מעקב</label><select id="trackMode"><option value="patch" data-i="feature">נקודת ניגודיות</option><option value="red" data-i="red">פלטה אדומה</option><option value="consensus" data-i="consensus">מעקב רב-נקודתי</option><option value="smart" data-i="smart">Smart Hub 2.0</option><option value="recovery" data-i="recovery">Smart Hub 3.0</option></select><div class="controls"><button id="track" disabled data-i="track">מעקב אחר הנקודה</button><button id="stop" data-i="stop">עצירה</button><button id="closeMedia" data-i="close">סגירת מקור</button></div>
+   <p id="mediaStatus" role="status"></p>
+   <div class="metrics"><div><small data-i="smartObserved">דגימות ישירות</small><strong id="smartObserved">0</strong></div><div><small data-i="smartProvisional">זמניות</small><strong id="smartProvisional">0</strong></div><div><small data-i="smartMissing">אבודות</small><strong id="smartMissing">0</strong></div><div><small data-i="smartSegments">רצפים</small><strong id="smartSegments">0</strong></div><div><small data-i="smartRecovered">חידושי מעקב אוטומטיים</small><strong id="smartRecovered">0</strong></div></div>
+   <p id="hybridStatus" class="muted" hidden></p><p class="muted" data-i="smartExplanation">ב-Smart Hub, דגימות המבוססות על פלטה בלבד מסומנות כזמניות. הן אינן משמשות למדידת מהירות; לאחר איבוד מעקב יש לסמן מחדש את אותה נקודה.</p>
+   <div class="controls"><button id="smartAdvance" disabled data-i="smartAdvance">התקדם 0.25 שנ׳ לסימון מחדש</button><button id="smartExport" disabled data-i="smartExport">יצוא איכות המעקב</button></div><p id="smartStatus" role="status" class="muted"></p>
+  </div>
+  <div class="status" id="status" role="status" data-i="ready">בחרו מקור כדי להתחיל.</div>
+  <button id="halt" class="quiet" data-i="stop">עצירה</button>
+ </section>
+ <section class="panel">
+  <div class="sectionhead"><span class="num">03</span><h2 data-i="review">סקירת התוצאה</h2><span id="sourceTag" class="pill"></span></div>
+  <div class="metrics"><div><small data-i="cues">פקודות מאושרות בלוגיקה</small><strong id="cueCount">0</strong></div><div><small data-i="frames">דגימות</small><strong id="frameCount">0</strong></div><div><small data-i="observations">תצפיות מוט בלבד</small><strong id="obsCount">0</strong></div></div>
+  <div class="plot"><svg id="chart" viewBox="0 0 360 160" role="img" aria-label="Bar path over time"><path d="M12 12V142H348" stroke="#52646b" fill="none"/><path id="trace" stroke="#8be6c0" stroke-width="2.5" fill="none"/><g id="dots"></g></svg><small data-i="chart">מיקום אנכי בתמונה לאורך זמן (לא מטרים לשנייה)</small></div>
+  <p id="reason" class="muted"></p>
+  <ol id="log" class="log"></ol>
+  <div class="controls"><button id="export" disabled data-i="export">יצוא תוצאות JSON</button><button id="reset" data-i="reset">איפוס ניסיון</button></div>
+ </section>
+ <section class="panel" id="posePanel">
+  <div class="sectionhead"><span class="num">04</span><h2 data-i="poseTitle">ניתוח מפרקים · AI Pose</h2><span class="pill" data-i="experimental">ניסיוני</span></div>
+  <p data-i="poseHelp">זיהוי מקומי בסרטון מוקלט. כשנראים שני אנשים, לא מתקבלת מדידה. זוויות תמונה אינן זוויות מפרק תלת־ממדיות.</p>
+  <div class="controls"><button id="poseFrame" data-i="poseFrame">מדידת פריים מושהה</button><button id="poseScan" class="primary" data-i="poseScan">סריקת הסרטון (5 לשנייה)</button><button id="poseCancel" disabled data-i="stop">עצירה</button></div>
+  <button id="poseDemo" class="quiet" data-i="poseDemo">דוגמת מפרקים סינתטית</button><label class="button" for="poseImport" data-i="poseImport">יבוא מדידות Pose (JSON)</label><input id="poseImport" class="visually-hidden" type="file" accept=".json,application/json">
+  <div id="poseStatus" role="status" class="status"></div>
+  <div class="metrics"><div><small data-i="poseTotal">דגימות</small><strong id="poseTotal">0</strong></div><div><small data-i="poseMeasured">לפחות זווית אחת</small><strong id="poseMeasured">0</strong></div><div><small data-i="poseAmbiguous">יותר מאדם אחד</small><strong id="poseAmbiguous">0</strong></div></div>
+  <p id="poseLiftCoverage" class="status" role="status"></p><p id="poseLiftCoverageDetail" class="muted"></p><p class="muted" data-i="poseCoverageHelp">כיסוי זוויות רלוונטיות בלבד, לא דיוק או החלטת שיפוט.</p>
+  <label for="poseIndex" data-i="poseReview">סקירת דגימה</label><input type="range" id="poseIndex" min="0" max="0" value="0" step="1" disabled><output id="poseTime">—</output>
+  <div class="pose-table-wrap"><table class="pose-table"><thead><tr><th data-i="poseJoint">מפרק</th><th data-i="poseLeft">שמאל</th><th data-i="poseRight">ימין</th></tr></thead><tbody><tr><th data-i="poseKnee">ברך</th><td id="poseLeftKnee">—</td><td id="poseRightKnee">—</td></tr><tr><th data-i="poseHip">ירך</th><td id="poseLeftHip">—</td><td id="poseRightHip">—</td></tr><tr><th data-i="poseElbow">מרפק</th><td id="poseLeftElbow">—</td><td id="poseRightElbow">—</td></tr></tbody></table></div>
+  <p><span data-i="poseTorso">נטיית גו בתמונה ביחס לאנך:</span> <strong id="poseTorso">—</strong></p>
+  <p class="muted" data-i="poseLimit">אין קביעה של עומק רשמי, מגע בחזה או נעילה אוטומטית. נדרש זיהוי עצמאי של המתאמן ודיוק מול סימון ידני. הפקודות הקוליות נותרות בהדגמה בלבד.</p>
+  <button id="poseExport" disabled data-i="poseExport">יצוא מדידות מקומיות</button>
+ </section>
+ <section class="panel" id="vbtPanel">
+  <div class="sectionhead"><span class="num">05</span><h2 data-i="vbtTitle">VBT · מהירות המוט</h2><span class="pill" data-i="experimental">ניסיוני</span></div>
+  <p data-i="vbtHelp">בחרו סרטון, סמנו נקודה יציבה על המוט ובצעו מעקב. כיילו מרחק אנכי ידוע באותו מישור של המוט; אשרו כל חזרה רק לאחר סקירת המסלול.</p>
+  <div class="controls"><button id="vbtDemo" class="quiet" data-i="vbtDemo">הדגמה סינתטית</button><button id="vbtAnalyze" class="primary" data-i="vbtAnalyze">איתור חזרות אפשריות</button></div>
+  <details id="vbtCalibrationPanel"><summary data-i="vbtCalibration">כיול פיזי</summary>
+   <p class="muted" data-i="vbtCalHelp">בסרטון מושהה סמנו את הקצה העליון והתחתון של מרחק אנכי שנמדד בפועל והנמצא במישור תנועת המוט. שני הסימונים באותו פריים.</p>
+   <div class="controls"><button id="vbtMarkA" data-i="vbtMarkA">סמן קצה א׳</button><button id="vbtMarkB" data-i="vbtMarkB">סמן קצה ב׳</button></div>
+   <label for="vbtDistance" data-i="vbtDistance">מרחק ידוע (ס״מ)</label><input id="vbtDistance" type="number" inputmode="decimal" min="5" max="300" step=".1" placeholder="40">
+   <label class="check"><input id="vbtGeometry" type="checkbox"><span data-i="vbtGeometry">מרחק מדוד, מצלמה קבועה ובקו אנכי, ללא שינוי זום או פרספקטיבה לאורך הסט</span></label>
+   <label class="check"><input id="vbtTiming" type="checkbox"><span data-i="vbtTiming">וידאו בזמן אמת, ללא האטה או שינוי מהירות</span></label>
+   <button id="vbtCalibrate" data-i="vbtCalibrate">אשר כיול</button><output id="vbtCalStatus" class="status"></output>
+  </details>
+  <div class="metrics"><div><small data-i="vbtCandidates">חזרות אפשריות</small><strong id="vbtCount">0</strong></div><div><small data-i="vbtVerified">מדידות מותנות</small><strong id="vbtVerified">0</strong></div><div><small data-i="vbtFastest">מהירות מרבית m/s</small><strong id="vbtFastest">—</strong></div></div>
+  <div id="vbtStatus" class="status" role="status"></div>
+  <div class="pose-table-wrap"><table class="pose-table"><thead><tr><th data-i="vbtRep">חזרה</th><th data-i="vbtUp">עלייה (ש׳)</th><th data-i="vbtDown">ירידה (ש׳)</th><th data-i="vbtPause">שהייה (ש׳)</th><th>m/s</th><th data-i="vbtLoss">אובדן %</th></tr></thead><tbody id="vbtRows"></tbody></table></div>
+  <div id="vbtReviewPanel" hidden>
+   <label for="vbtReviewSelect" data-i="vbtReview">סקירת חזרה</label><select id="vbtReviewSelect"></select>
+   <div class="controls"><button id="vbtReviewStart" data-i="vbtReviewStart">תחילת עלייה</button><button id="vbtReviewMid" data-i="vbtReviewMid">אמצע</button><button id="vbtReviewEnd" data-i="vbtReviewEnd">סוף</button></div>
+   <div id="vbtPoseSync" class="muted"></div>
+   <label class="check"><input id="vbtReviewConfirm" type="checkbox"><span data-i="vbtReviewConfirm">סקרתי את כל המסלול, זו אותה נקודה במוט ללא היצמדות לרקע או איבוד מעקב</span></label><button id="vbtVerify" data-i="vbtVerify">אישור ידני של חזרה</button><button id="vbtUnverify" class="quiet" data-i="vbtUnverify">ביטול אישור</button>
+  </div>
+  <p class="muted" data-i="vbtLimit">המהירות היא רכיב אנכי מוקרן ולא מדידת חיישן. אובדן מהירות מחושב מול החזרה המהירה ביותר עד אותה נקודה ברצף רציף של חזרות שאושרו. אין חישוב אוטומטי של משקל.</p>
+  <button id="vbtExport" disabled data-i="vbtExport">יצוא תוצאות VBT</button><p class="muted" data-i="trainingHelp">קובץ העברה לסקירה בלבד.</p><button id="trainingExport" disabled data-i="trainingExport">יצוא לסקירת Smart Training</button>
+ </section>
+ <section class="panel" id="perfPanel">
+  <div class="sectionhead"><span class="num">06A</span><h2 data-i="perfTitle">ניתוח ביצועים וטמפו</h2><span class="pill" data-i="experimental">ניסיוני</span></div>
+  <p class="muted" data-i="perfHelp">ניתוח מסלול רציף לאחר אישור וכיול.</p>
+  <button id="perfSlowDemo" class="quiet" data-i="perfSlowDemo">הדגמת האטה מלאכותית</button><p id="perfStatus" class="status" role="status"></p>
+  <label for="perfSelect" data-i="perfSelect">חזרה לסקירה</label><select id="perfSelect" disabled></select>
+  <div class="pose-table-wrap"><table class="pose-table"><thead><tr><th data-i="vbtRep">חזרה</th><th data-i="vbtDown">ירידה</th><th data-i="vbtPause">שהייה</th><th data-i="vbtUp">עלייה</th><th>m/s</th><th data-i="perfPeak">שיא חלון</th><th data-i="vbtLoss">אובדן %</th></tr></thead><tbody id="perfRows"></tbody></table></div>
+  <div class="plot" id="perfPlot" hidden><svg id="perfGraph" viewBox="0 0 320 165" role="img" aria-label="Five velocity windows"></svg><small data-i="perfGraph">מהירות ממוצעת בחמישה חלונות זמן (m/s)</small></div>
+  <p id="perfSlowdown" class="muted"></p><p id="perfSet" class="muted"></p><p id="perfPose" class="muted"></p><p class="muted" data-i="perfRpe">אין הערכת RPE אוטומטית.</p><label class="check"><input id="perfLastRep" type="checkbox"><span data-i="perfLastRep">אישור חזרה אחרונה וחיישן</span></label><button id="perfCopySensor" disabled data-i="perfCopySensor">העתק מהירות חיישן לשדה RPE</button><p id="perfDraftStatus" class="muted" role="status"></p><button id="perfExport" disabled data-i="perfExport">ייצוא דוח ביצועים</button>
+ </section>
+ <section class="panel" id="bioPanel">
+  <div class="sectionhead"><span class="num">06B</span><h2 data-i="bioTitle">ביומכניקה דו־ממדית 9.0</h2><span class="pill" data-i="experimental">ניסיוני</span></div>
+  <p class="muted" data-i="bioHelp">מסלול המוט וזוויות מפרקים לאורך העלייה.</p>
+  <button id="bioDemo" class="quiet" data-i="bioDemo">הדגמה מלאכותית</button><p id="bioStatus" class="status" role="status"></p>
+  <label for="bioSelect" data-i="perfSelect">חזרה לסקירה</label><select id="bioSelect" disabled></select>
+  <label for="bioCompare" data-i="bioCompare">השוואה לחזרה</label><select id="bioCompare" disabled></select>
+  <p id="bioMetrics" class="status" dir="auto"></p><p id="bioComparison" class="muted"></p>
+  <div id="bioPathPlot" class="plot" hidden><svg id="bioPathGraph" viewBox="0 0 320 220" role="img" aria-label="Projected horizontal and vertical bar trajectory"></svg><small data-i="bioPath">מסלול בתמונה: ימינה ולמעלה חיוביים</small></div>
+  <label for="bioJoint" data-i="bioJoint">מפרק</label><select id="bioJoint"></select>
+  <div id="bioAnglePlot" class="plot" hidden><svg id="bioAngleGraph" viewBox="0 0 320 180" role="img" aria-label="Observed joint angle by normalized ascent time"></svg><small data-i="bioAngle">זווית במעלות לאורך העלייה</small></div>
+  <p id="bioPoseStatus" class="muted"></p><button id="bioExport" disabled data-i="bioExport">ייצוא דוח טכניקה</button>
+ </section>
+ <section class="panel" id="validationPanel">
+  <div class="sectionhead"><span class="num">06C</span><h2 data-i="valTitle">אימות וסקירת איכות 10.0</h2><span class="pill" data-i="experimental">ניסיוני</span></div>
+  <p data-i="valHelp" class="muted">כיסוי אינו דיוק. אימות חיצוני עדיין נדרש.</p>
+  <p class="status" id="valStatus" role="status"></p><p id="valCoverage"></p><p id="valReps"></p><p id="valPose"></p>
+  <label for="valFile" data-i="valImport">ייבוא זוויות ייחוס מבודק (JSON)</label><input id="valFile" type="file" accept=".json,application/json">
+  <label class="check"><input id="valSame" type="checkbox"><span data-i="valSame">אותו סרטון וזמני פריים</span></label>
+  <label class="check"><input id="valBlind" type="checkbox"><span data-i="valBlind">הייחוס תויג ללא צפייה בפלט המודל</span></label>
+  <p id="valCompareStatus" class="muted" role="status"></p>
+  <div class="pose-table-wrap"><table class="pose-table"><thead><tr><th data-i="bioJoint">מפרק</th><th data-i="valMatched">הותאמו / סך הכל</th><th>MAE °</th><th>RMSE °</th><th data-i="valBias">הטיה °</th></tr></thead><tbody id="valRows"></tbody></table></div>
+  <button id="valTemplate" class="quiet" disabled data-i="valTemplate">ייצוא תבנית תיוג זמנים</button><button id="valExport" disabled data-i="valExport">ייצוא דוח איכות מקומי</button>
+ </section>
+ <section class="panel" id="motionPanel">
+  <div class="sectionhead"><span class="num">06D</span><h2 data-i="motionTitle">Intelligent Motion Tracking 3.0</h2><span class="pill" data-i="experimental">ניסיוני</span></div>
+  <p data-i="motionHelp">לאחר מעקב המוט ובדיקת תנוחה מקומית באותו סרטון, נתחו רצפי תנועה. קטעים חסרים אינם מושלמים אוטומטית.</p>
+  <button id="motionAnalyze" class="primary" data-i="motionAnalyze">ניתוח רצפי תנועה</button>
+  <p id="motionStatus" class="status" role="status"></p>
+  <div class="metrics"><div><small data-i="motionClosed">רצפים סגורים אפשריים</small><strong id="motionClosed">0</strong></div><div><small data-i="motionPartial">עליות חלקיות</small><strong id="motionPartial">0</strong></div><div><small data-i="motionRuns">רצפי גוף נצפים</small><strong id="motionRuns">—</strong></div></div>
+  <p id="motionDetails" class="muted"></p>
+  <div class="pose-table-wrap"><table class="pose-table"><thead><tr><th data-i="motionPhase">רצף</th><th data-i="motionDescent">ירידה (s)</th><th data-i="motionBottom">תחתית (s)</th><th data-i="motionAscent">עלייה (s)</th><th data-i="motionStill">יציבות בתחתית (s)</th><th data-i="motionPose">התאמת גוף</th></tr></thead><tbody id="motionRows"></tbody></table></div>
+  <p class="muted" data-i="motionLimit">רצף סגור הוא מועמד בלבד. יציבות אינה מגע בחזה, עומק חוקי, נעילה או זיהוי המתאמן בוודאות.</p>
+  <button id="motionExport" disabled data-i="motionExport">ייצוא דוח תנועה</button>
+ </section>
+ <section class="panel" id="sensorPanel">
+ <div class="sectionhead"><span class="num">06</span><h2 data-i="sensorTitle">השוואה לחיישן מדידה</h2><span class="pill" data-i="experimental">ניסיוני</span></div>
+ <p data-i="sensorHelp">ייבוא JSON של מהירות ממוצעת שנמדדה בחיישן באותן חזרות, עם זמנים מסונכרנים לווידאו. התאמה למזהה חזרה ולזמן בלבד.</p>
+ <label class="button" for="sensorImport" data-i="sensorImport">ייבוא נתוני חיישן</label><input id="sensorImport" class="visually-hidden" type="file" accept=".json,application/json"><button id="sensorExample" class="quiet" data-i="sensorExample">תבנית קובץ חיישן</button>
+ <label class="check"><input id="sensorSame" type="checkbox"><span data-i="sensorSame">זהו חיישן חיצוני אמיתי שנמדד באותו סט</span></label><label class="check"><input id="sensorAligned" type="checkbox"><span data-i="sensorAligned">זמני העלייה תואמים לשעון הסרטון</span></label>
+ <button id="sensorCompare" class="primary" data-i="sensorCompare">השווה מהירויות</button><div class="status" id="sensorStatus" role="status"></div>
+ <div class="metrics"><div><small data-i="sensorPairs">חזרות תואמות</small><strong id="sensorPairs">0</strong></div><div><small data-i="sensorError">שגיאה מוחלטת ממוצעת (m/s)</small><strong id="sensorError">—</strong></div><div><small data-i="sensorBias">סטייה ממוצעת (m/s)</small><strong id="sensorBias">—</strong></div></div>
+ <p class="muted" data-i="sensorLimit">אין מדידת חיישן מובנית או אימות עצמאי. לא יוצגו תוצאות ללא מסלול מכויל שאושר וחיישן עם זמנים תואמים.</p><button id="sensorExport" disabled data-i="sensorExport">יצוא השוואה</button>
+ </section>
+ <section class="panel" id="rpePanel">
+  <div class="sectionhead"><span class="num">07</span><h2 data-i="rpeTitle">פרופיל RPE אישי</h2><span class="pill" data-i="experimental">ניסיוני</span></div>
+  <p data-i="rpeHelp">הוסיפו תצפיות מתועדות של מהירות החזרה האחרונה ו-RPE שדווח, עבור אותו תרגיל ואותו משקל, במאמץ מכוון למהירות מרבית.</p>
+  <div class="vbt-fields"><label><span data-i="rpeLoad">משקל (ק״ג)</span><input id="rpeLoad" type="number" min="1" max="1000" step=".1" inputmode="decimal"></label><label><span data-i="rpeVelocity">מהירות החזרה האחרונה (m/s)</span><input id="rpeVelocity" type="number" min=".01" max="4" step=".001" inputmode="decimal"></label><label><span>RPE</span><input id="rpeValue" type="number" min="5" max="10" step=".5" inputmode="decimal"></label><label><span data-i="rpeSession">מזהה אימון מקומי</span><input id="rpeSession" type="text" maxlength="50"></label></div>
+  <label class="check"><input id="rpeIntent" type="checkbox"><span data-i="rpeIntent">מהירות פיזיקלית מאומתת בחזרה אחרונה, כוונה להרים מהר ככל האפשר</span></label>
+  <div class="controls"><button id="rpeAdd" data-i="rpeAdd">הוסף תצפית</button><button id="rpePredict" class="primary" data-i="rpePredict">נסה הערכת RPE</button><button id="rpeClear" class="quiet" data-i="rpeClear">אפס פרופיל</button></div>
+  <p id="rpeCount" class="muted"></p><div id="rpeResult" class="status" role="status"></div>
+  <label class="button" for="rpeImport" data-i="rpeImport">יבוא פרופיל</label><input id="rpeImport" class="visually-hidden" type="file" accept=".json,application/json"><button id="rpeExport" disabled data-i="rpeExport">יצוא פרופיל</button>
+  <p data-i="rpeLimit" class="muted">התאמה ניסיונית בלבד, לפי נתונים אישיים מאותו תרגיל ומשקל. נדרשים לפחות שישה רישומים משלושה אימונים, טווח מדידות ושגיאת בדיקה סבירה. ללא ניבוי מחוץ לטווח וללא המלצת עומס.</p>
+ </section>
+ <section class="panel" id="depthPanel">
+  <div class="sectionhead"><span class="num">08</span><h2 data-i="depth">סקוואט: בדיקת עומק ידנית</h2></div>
+  <p data-i="depthHelp">השהו את הסרטון בנקודת התחתית. קבעו הערכה חזותית ואז סמנו את פני הירך העליונים ואת קצה הברך באותו צד.</p>
+  <label for="visual" data-i="visual">הערכה חזותית לפני סימון</label>
+  <div class="controls"><select id="visual"><option value="indeterminate" data-i="indeterminate">לא ודאי</option><option value="below" data-i="below">ירך מתחת לברך</option><option value="above" data-i="above">ירך מעל לברך</option></select><button id="lockVisual" data-i="lock">נעילת הערכה</button></div>
+  <label class="check"><input id="depthEvidence" type="checkbox"><span data-i="depthEvidence">זווית צד, שני סימוני המשטח ברורים באותו צד, בפריים התחתית</span></label>
+  <div class="controls"><button id="hip" disabled data-i="hip">סמן ירך</button><button id="knee" disabled data-i="knee">סמן ברך</button><button id="depthReset" data-i="resetDepth">איפוס עומק</button></div>
+  <div id="depthResult" role="status" class="notice" data-i="indeterminate">לא ודאי</div>
+ </section>
+ <footer><span data-i="footer">עיבוד מקומי · ללא שמירת וידאו או שליחתו · נדרשת בדיקת חומרה ותיוג עצמאי.</span><a href="https://www.powerlifting.sport/rules/codes/info/technical-rules" target="_blank" rel="noreferrer">IPF 2026</a></footer>
+</main>
+<script type="module">/*__SCRIPT__*/</script>
+</body></html>

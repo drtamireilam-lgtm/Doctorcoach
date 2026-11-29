@@ -92,16 +92,16 @@ async function workoutJourney(r,page,lang,width,owner){
  coach.cookies=(await page.context().cookies()).map(c=>c.name+'='+c.value).join('; ');
  await logout(page,r,lang);await login(page,r,'a',lang,'plan');
  const plan=await json(page,'/api/program');assert.equal(plan.access.programTitle,title);assert.equal(plan.items[0].weight,60);
- await page.locator('.plan-workspace').waitFor();assert.match(await page.locator('.plan-workspace').innerText(),/60/);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ await page.locator('.plan-workspace').waitFor();await page.waitForFunction(()=>/60/.test(document.querySelector('.plan-workspace')?.innerText??''));assert.match(await page.locator('.plan-workspace').innerText(),/60/);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  await page.getByRole('button',{name:lang==='he'?'התחלת אימון':'Start workout',exact:true}).click();
  await page.getByRole('dialog').locator('button.button.primary.wide').click();
  await page.waitForURL(url=>url.hash==='#workout');let session=(await json(page,'/api/training')).active;assert.ok(session);
  assert.equal((await json(page,'/api/training',{requestId:session.id,before:session.before})).session.id,session.id);
  const disclosure=page.locator('.session-exercise .exercise-disclosure-toggle').first();await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();await page.locator('.set-line').first().waitFor();
- const row=page.locator('.set-line').first(),fields=row.locator('.smart-set-fields input');
+ const row=page.locator('.set-line').first(),fields=row.locator('.smart-set-fields input[type=number]');
  // Coached target is a separate, immutable prescription; fill actual effort only.
  assert.equal(await fields.nth(2).isDisabled(),true);assert.equal(await fields.nth(2).inputValue(),'8');
- await fields.nth(0).fill('60');await fields.nth(1).fill('10');await fields.nth(3).fill('6');
+ await fields.nth(0).fill('60');const ranges=row.locator('.smart-set-fields input[type=range]');assert.equal(await ranges.count(),3);assert.equal(await ranges.nth(1).isDisabled(),true);await ranges.nth(0).fill('10');await ranges.nth(2).fill('6');assert.equal(await fields.nth(1).inputValue(),'10');assert.equal(await fields.nth(3).inputValue(),'6');
  await row.getByText(lang==='he'?'קל מהיעד':'Easier than target',{exact:false}).waitFor();
  assert.match(await row.locator('.workout-recommendation').innerText(),/62[.,]8571/);
  await row.locator('.set-save').click();await row.locator('.completed-set-summary').waitFor();
@@ -112,14 +112,14 @@ async function workoutJourney(r,page,lang,width,owner){
  await page.reload();await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();await page.locator('.set-line').first().waitFor();
  assert.equal((await json(page,'/api/training')).active.items[0].results[0].weight,60);
  for(const [index,weight] of [[1,59],[2,58]]){
-  const set=page.locator('.set-line').nth(index),inputs=set.locator('.smart-set-fields input');
+  const set=page.locator('.set-line').nth(index),inputs=set.locator('.smart-set-fields input[type=number]');
   await inputs.nth(0).fill(String(weight));await inputs.nth(1).fill('10');await inputs.nth(3).fill('6');await set.locator('.set-save').click();await set.locator('.completed-set-summary').waitFor();
  }
  await page.locator('.set-line').nth(2).locator('.completed-set-summary').getByText(lang==='he'?'ירידה בביצוע בשלושה סטים: לא מוצעת עלייה במשקל.':'Declining performance across three sets: no increase suggested.',{exact:true}).waitFor();
  session=(await json(page,'/api/training')).active;assert.equal(session.items[0].results[3].weight,58);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  await page.screenshot({path:resolve(evidence,`${lang}-${width}-fatigue-ceiling.png`),fullPage:true});
- const last=page.locator('.set-line').nth(3),lastFields=last.locator('.smart-set-fields input');await lastFields.nth(0).fill('57.125');await lastFields.nth(1).fill('10');await lastFields.nth(3).fill('8');await last.locator('.set-save').click();await last.locator('.completed-set-summary').waitFor();
+ const last=page.locator('.set-line').nth(3),lastFields=last.locator('.smart-set-fields input[type=number]');await lastFields.nth(0).fill('57.125');await lastFields.nth(1).fill('10');await lastFields.nth(3).fill('8');await last.locator('.set-save').click();await last.locator('.completed-set-summary').waitFor();
  await page.reload();await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();
  session=(await json(page,'/api/training')).active;assert.equal(session.completedSets,4);assert.equal(session.items[0].results[3].weight,57.125);assert.equal(session.items[0].results[3].weightSource,'manual');
  await page.locator('.finish-card .button.primary').click();const dialog=page.getByRole('dialog');await dialog.locator('input').first().fill('0');await dialog.locator('button[type=submit]').click();await page.locator('.workout-saved').waitFor();

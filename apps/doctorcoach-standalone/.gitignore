@@ -53,3 +53,5 @@ new-runtime-secrets.json
 # Checksum-pinned whole-body asset generated at build time.
 /public/anatomy/detailed.glb
 /public/anatomy/detailed-source-and-license.json
+
+/public/lab-motion/

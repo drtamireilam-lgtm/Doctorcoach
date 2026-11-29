@@ -361,3 +361,17 @@ html.light .onboarding-progress{background:#fff;color:#1b1b24;border-color:#d8d8
 .exercise-preview-open:focus-visible{outline:3px solid currentColor;outline-offset:-3px;z-index:1}
 .exercise-preview-frame,.exercise-preview-frame>video{display:block;width:100%;height:100%;object-fit:contain;background:#101822}
 .detail-visual:has(.exercise-preview-frame){height:clamp(180px,30vw,320px);overflow:hidden}
+
+/* Touch-friendly quick values; numeric fields remain editable for full range and exact values. */
+.dc-set-range{min-width:0;padding:.25rem 0 .5rem;display:grid;gap:.2rem}
+.dc-set-range-label,.dc-set-range-ticks{display:flex;justify-content:space-between;align-items:center;gap:.4rem;font-size:.75rem}
+.dc-set-range-label label{font-size:.75rem}
+.dc-set-range-label output{font-variant-numeric:tabular-nums;font-weight:700}
+.dc-set-range input[type=range]{width:100%;height:44px;padding:0;min-width:0;accent-color:var(--primary);touch-action:pan-y;cursor:pointer}
+.dc-set-range input[type=range]:disabled{opacity:.55;cursor:default}
+.dc-set-range-ticks{opacity:.75}
+.effort-entry,.repetition-entry{min-width:0}
+
+.dc-ui3 .smart-set-fields:has([data-set-slider]){grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+.dc-ui3 .smart-set-fields [data-set-slider] input[type=range]{padding:0;height:44px;min-height:44px}
+.dc-ui3 .smart-set-fields [data-set-slider] label{display:block;line-height:1.3}

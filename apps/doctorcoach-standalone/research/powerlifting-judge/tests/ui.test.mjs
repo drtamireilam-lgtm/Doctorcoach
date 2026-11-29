@@ -1,0 +1,130 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+import {execFileSync} from 'node:child_process';
+execFileSync(process.execPath,['scripts/build.mjs'],{cwd:new URL('../',import.meta.url)});
+const html=readFileSync(new URL('../dist/DoctorCoach-Powerlifting-Judge.html',import.meta.url),'utf8');
+const script=html.match(/<script type="module">([\s\S]*)<\/script>/)[1];
+function harness(framePixels=null){
+ class Element{
+  constructor(tag='div'){this.tag=tag;this.children=[];this.attrs={};this.dataset={};this.style={};this.value='';this.textContent='';this.hidden=false;this.disabled=false;this.checked=false;this.paused=true;this.listeners={};this.readyState=2;this.videoWidth=320;this.videoHeight=480;this.currentTime=0;this.files=[];}
+  get options(){return this.children;} append(...nodes){this.children.push(...nodes);} replaceChildren(...nodes){this.children=nodes;if(this.tag==='select')this.value=nodes[0]?.value??'';}
+  setAttribute(k,v){this.attrs[k]=v;} removeAttribute(k){delete this.attrs[k];}
+  addEventListener(k,v){this.listeners[k]=v;} getContext(){return framePixels?{drawImage(){},getImageData(){return {data:framePixels}}}:{};} getBoundingClientRect(){return {left:0,top:0,width:180,height:320};} get parentElement(){return this;}
+  pause(){this.paused=true;} load(){} click(){this.onclick?.();} scrollIntoView(){}
+ }
+ const elements=new Map([...html.matchAll(/<([a-zA-Z][\w-]*)[^>]*\bid="([^"]+)"[^>]*>/g)].map(m=>[m[2],new Element(m[1])]));
+ const lifts=['squat','bench','deadlift'].map(l=>{const e=new Element('button');e.dataset.lift=l;return e;});
+ const localized=[...html.matchAll(/data-i="([^"]+)"/g)].map(m=>{const e=new Element();e.dataset.i=m[1];return e;});
+ const timers=new Map();let next=0,spoken=[];const doc={documentElement:{},hidden:false,getElementById:id=>elements.get(id),querySelectorAll:s=>s==='[data-lift]'?lifts:localized,createElement:t=>new Element(t),createElementNS:(_,t)=>new Element(t),addEventListener(){}};
+ const speech={speaking:false,pending:false,speak:u=>spoken.push(u.text),cancel(){}};
+ const win={speechSynthesis:speech,addEventListener(){}};
+ const sandbox={document:doc,window:win,speechSynthesis:speech,SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},navigator:{mediaDevices:{getUserMedia:async()=>{throw Error('denied');}}},performance:{now:()=>0},URL,Blob,console,setTimeout:()=>0,setInterval:fn=>{timers.set(++next,fn);return next;},clearInterval:id=>timers.delete(id),cancelAnimationFrame(){},requestAnimationFrame(fn){queueMicrotask(fn);return 1;}};
+ vm.runInNewContext(script,sandbox);
+ return {elements,lifts,doc,spoken,run:()=>{for(let i=0;i<1000&&timers.size;i++)for(const fn of [...timers.values()])fn();},tick:n=>{for(let i=0;i<n;i++)for(const fn of [...timers.values()])fn();}};
+}
+test('offline bundle initializes and runs all three demos using their real event handlers',()=>{
+ const h=harness();assert.equal(h.doc.documentElement.dir,'rtl');
+ for(const [i,expected] of [[0,2],[1,3],[2,1]]){h.lifts[i].click();h.elements.get('demo').click();h.run();assert.equal(Number(h.elements.get('cueCount').textContent),expected);assert.ok(Number(h.elements.get('frameCount').textContent)>0);assert.equal(h.elements.get('export').disabled,false);}
+ assert.equal(h.spoken.length,0);
+});
+test('English switch, stop and attempt isolation',()=>{
+ const h=harness();h.elements.get('language').click();assert.equal(h.doc.documentElement.dir,'ltr');
+ h.lifts[1].click();h.elements.get('demo').click();h.tick(12);h.elements.get('halt').click();const count=h.elements.get('frameCount').textContent;h.run();assert.equal(h.elements.get('frameCount').textContent,count);
+ h.lifts[2].click();assert.equal(h.elements.get('cueCount').textContent,'0');assert.equal(h.elements.get('frameCount').textContent,'0');
+});
+test('camera denial presents fallback rather than live cues',async()=>{
+ const h=harness();await h.elements.get('camera').onclick();assert.match(h.elements.get('status').textContent,/מצלמה אינה זמינה/);assert.equal(h.spoken.length,0);
+});
+test('manual import works and invalid input is rejected without audio',async()=>{
+ const h=harness();const {makeTrace}=await import('../fixtures/synthetic.mjs');const file=JSON.stringify({lift:'bench',frames:makeTrace('bench')});
+ await h.elements.get('jsonFile').onchange({target:{files:[{size:file.length,text:async()=>file}],value:'x'}});
+ assert.equal(h.elements.get('cueCount').textContent,'3');assert.match(h.elements.get('sourceTag').textContent,/לא מאומתות/);assert.equal(h.spoken.length,0);
+ await h.elements.get('jsonFile').onchange({target:{files:[{size:4,text:async()=>'{bad'}],value:'x'}});assert.match(h.elements.get('status').textContent,/לא ניתן לקרוא/);assert.equal(h.elements.get('cueCount').textContent,'0');
+});
+test('pose trace import and reset are distinct from judging and do not speak',async()=>{
+ const h=harness(),p=(x,y)=>({x,y,visibility:.95,presence:.95}),body=Array.from({length:33},()=>({x:.5,y:.5,visibility:0}));body[23]=p(.4,.5);body[25]=p(.4,.7);body[27]=p(.4,.9);
+ const data=JSON.stringify({schema:'dc-pose-samples-v1',width:512,height:910,samples:[{t:0,poses:[body]},{t:.2,poses:[body,body]}]});
+ await h.elements.get('poseImport').onchange({target:{files:[{size:data.length,text:async()=>data}],value:'x'}});
+ assert.equal(h.elements.get('poseTotal').textContent,'2');assert.equal(h.elements.get('poseMeasured').textContent,'1');assert.equal(h.elements.get('poseAmbiguous').textContent,'1');assert.equal(h.elements.get('poseLeftKnee').textContent,'180.0°');
+ h.elements.get('poseIndex').value='1';await h.elements.get('poseIndex').oninput();assert.equal(h.elements.get('poseLeftKnee').textContent,'—');assert.equal(h.elements.get('cueCount').textContent,'0');assert.equal(h.spoken.length,0);
+ h.elements.get('reset').click();assert.equal(h.elements.get('poseTotal').textContent,'0');assert.equal(h.elements.get('poseExport').disabled,true);
+});
+test('invalid pose sample order is rejected',async()=>{
+ const h=harness(),data=JSON.stringify({schema:'dc-pose-samples-v1',width:512,height:910,samples:[{t:1,poses:[]},{t:0,poses:[]}]});
+ await h.elements.get('poseImport').onchange({target:{files:[{size:data.length,text:async()=>data}],value:''}});
+ assert.match(h.elements.get('poseStatus').textContent,/לא ניתן לקרוא/);assert.equal(h.elements.get('poseTotal').textContent,'0');
+});
+test('synthetic pose geometry is marked separately and works without model files',()=>{
+ const h=harness();h.elements.get('poseDemo').click();assert.equal(h.elements.get('poseTotal').textContent,'3');assert.match(h.elements.get('poseStatus').textContent,/מלאכותית/);assert.equal(h.elements.get('cueCount').textContent,'0');assert.equal(h.spoken.length,0);
+});
+test('VBT synthetic demo gives three separate measurements, no judging and resets on lift change',()=>{const h=harness();h.elements.get('vbtDemo').click();assert.equal(h.elements.get('vbtCount').textContent,'3');assert.equal(h.elements.get('vbtVerified').textContent,'3');assert.equal(h.elements.get('vbtFastest').textContent,'0.667');assert.match(h.elements.get('vbtStatus').textContent,/מלאכותיים/);assert.equal(h.spoken.length,0);h.lifts[1].click();assert.equal(h.elements.get('vbtCount').textContent,'0');});
+test('uncalibrated real track cannot be fabricated from no video',()=>{const h=harness();h.elements.get('vbtAnalyze').click();assert.equal(h.elements.get('vbtVerified').textContent,'0');h.elements.get('vbtCalibrate').click();assert.equal(h.elements.get('vbtFastest').textContent,'—');assert.match(h.elements.get('vbtCalStatus').textContent,/כיול חסר/);});
+test('RPE profile import then personal prediction; same load only',async()=>{const h=harness();h.lifts[1].click();const rows=['a','b','c'].flatMap((session,i)=>[{lift:'bench',loadKg:80,velocityMps:.25+i*.015,rpe:9,session,intent:true},{lift:'bench',loadKg:80,velocityMps:.65+i*.015,rpe:6,session,intent:true}]);const data=JSON.stringify({schema:'dc-rpe-profile-v1',observations:rows});await h.elements.get('rpeImport').onchange({target:{files:[{size:data.length,text:async()=>data}],value:'x'}});h.elements.get('rpeLoad').value='80';h.elements.get('rpeVelocity').value='.45';h.elements.get('rpeIntent').checked=true;h.elements.get('rpePredict').click();assert.match(h.elements.get('rpeResult').textContent,/הערכת RPE ניסיונית/);h.elements.get('rpeLoad').value='90';h.elements.get('rpePredict').click();assert.match(h.elements.get('rpeResult').textContent,/אין מספיק/);});
+test('sensor comparison refuses synthetic demo and absent reference; no false velocity error',async()=>{
+ const h=harness();h.elements.get('vbtDemo').click();
+ const data=JSON.stringify({schema:'dc-sensor-reference-v1',lift:'squat',reps:[{id:'rep-1',start:.8,end:1.4,meanVelocityMps:.65}]});
+ await h.elements.get('sensorImport').onchange({target:{files:[{size:data.length,text:async()=>data}],value:'x'}});
+ h.elements.get('sensorSame').checked=true;h.elements.get('sensorAligned').checked=true;h.elements.get('sensorCompare').click();assert.equal(h.elements.get('sensorPairs').textContent,'0');assert.equal(h.elements.get('sensorError').textContent,'—');assert.equal(h.elements.get('sensorExport').disabled,true);
+});
+
+test('real-model offline UI refuses no video, requires confirmation and invalidates on seek',async()=>{
+ const w=180,h=320,a=new Uint8Array(w*h*4);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4,d=Math.hypot(x-90,y-160);a[i]=d<26?180:30;a[i+1]=d<8?210:48;a[i+2]=d<26?65:36;a[i+3]=255;}
+ const harn=harness(a),e=harn.elements;
+ await e.get('barRealScan').onclick();assert.match(e.get('barScanStatus').textContent,/נדרש פריים/);assert.equal(e.get('track').disabled,true);
+ e.get('videoFile').onchange({target:{files:[new Blob(['fake-video'])],value:'x'}});const v=e.get('player');v.videoWidth=w;v.videoHeight=h;v.readyState=2;v.paused=true;
+ await e.get('barRealScan').onclick();assert.ok(e.get('barSelect').options.length>1);assert.equal(e.get('barConfirm').disabled,true);assert.equal(e.get('track').disabled,true);
+ e.get('barSelect').value='1';e.get('barSelect').onchange();assert.equal(e.get('barConfirm').disabled,false);assert.equal(e.get('track').disabled,true);
+ v.currentTime=.5;v.listeners.seeking();assert.equal(e.get('barConfirm').disabled,true);assert.equal(e.get('track').disabled,true);assert.equal(e.get('vbtVerified').textContent,'0');
+});
+
+test('hybrid offline UI refuses no video, requires confirmation and invalidates on seek',async()=>{
+ const w=180,h=320,a=new Uint8Array(w*h*4);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4,d=Math.hypot(x-90,y-160);a[i]=d<26?180:30;a[i+1]=d<8?210:48;a[i+2]=d<26?65:36;a[i+3]=255;}
+ const harn=harness(a),e=harn.elements;
+ await e.get('barHybridScan').onclick();assert.match(e.get('barScanStatus').textContent,/נדרש פריים/);assert.equal(e.get('track').disabled,true);
+ e.get('videoFile').onchange({target:{files:[new Blob(['fake-video'])],value:'x'}});const v=e.get('player');v.videoWidth=w;v.videoHeight=h;v.readyState=2;v.paused=true;
+ await e.get('barHybridScan').onclick();assert.ok(e.get('barSelect').options.length>1);assert.equal(e.get('barConfirm').disabled,true);assert.equal(e.get('track').disabled,true);
+ e.get('barSelect').value='1';e.get('barSelect').onchange();assert.equal(e.get('barConfirm').disabled,false);assert.equal(e.get('track').disabled,true);
+ v.currentTime=.5;v.listeners.seeking();assert.equal(e.get('barConfirm').disabled,true);assert.equal(e.get('track').disabled,true);assert.equal(e.get('vbtVerified').textContent,'0');
+});
+
+test('performance UI synthetic review, plot and set loss reset with source change',()=>{
+ const h=harness(),e=h.elements;
+ assert.equal(e.get('perfExport').disabled,true);e.get('vbtDemo').click();
+ assert.equal(e.get('perfRows').children.length,3);assert.equal(e.get('perfPlot').hidden,false);assert.equal(e.get('perfGraph').children.length,16);
+ assert.match(e.get('perfStatus').textContent,/מלאכותית/);assert.match(e.get('perfSet').textContent,/40%/);
+ e.get('perfSelect').value='rep-3';e.get('perfSelect').onchange();assert.equal(e.get('perfSelect').value,'rep-3');assert.equal(e.get('perfExport').disabled,false);
+ h.lifts[1].click();assert.equal(e.get('perfRows').children.length,0);assert.equal(e.get('perfPlot').hidden,true);assert.equal(e.get('perfExport').disabled,true);
+});
+test('artificial slowdown example highlights window but cannot become RPE sensor draft',()=>{
+ const h=harness(),e=h.elements;e.get('perfSlowDemo').click();assert.equal(e.get('perfRows').children.length,1);assert.match(e.get('perfSlowdown').textContent,/60%/);assert.equal(e.get('perfPlot').hidden,false);
+ e.get('perfLastRep').checked=true;e.get('perfLastRep').onchange();assert.equal(e.get('perfCopySensor').disabled,true);e.get('perfCopySensor').click();assert.equal(e.get('rpeVelocity').value,'');
+});
+test('biomechanics demo draws observed 2D paths and joint values; compares and resets',()=>{
+ const h=harness(),e=h.elements;e.get('bioDemo').click();assert.match(e.get('bioStatus').textContent,/מלאכותית/);assert.match(e.get('bioMetrics').textContent,/4.5 cm/);assert.equal(e.get('bioPathPlot').hidden,false);assert.equal(e.get('bioAnglePlot').hidden,false);assert.ok(e.get('bioPathGraph').children.length>3);assert.ok(e.get('bioAngleGraph').children.length>7);
+ e.get('bioCompare').value='rep-2';e.get('bioCompare').onchange();assert.match(e.get('bioComparison').textContent,/RMS/);assert.match(e.get('bioComparison').textContent,/זוגות/);assert.equal(e.get('bioPathGraph').children.filter(n=>n.tag==='polyline').length,2);
+ e.get('bioJoint').value='torsoLean';e.get('bioJoint').onchange();assert.match(e.get('bioPoseStatus').textContent,/°/);
+ e.get('language').click();assert.match(e.get('bioStatus').textContent,/Artificial/);assert.match(e.get('bioMetrics').textContent,/Horizontal range/);assert.equal(h.spoken.length,0);e.get('vbtDemo').click();assert.equal(e.get('bioPathPlot').hidden,true);assert.equal(e.get('bioAnglePlot').hidden,true);h.lifts[1].click();assert.equal(e.get('bioExport').disabled,true);
+});
+test('validation panel excludes artificial data, rejects malformed reference and clears on source change',async()=>{
+ const h=harness(),e=h.elements;assert.equal(e.get('valFile').disabled,true);e.get('bioDemo').click();assert.match(e.get('valStatus').textContent,/הדגמה בלבד/);assert.equal(e.get('valExport').disabled,true);
+ e.get('videoFile').onchange({target:{files:[new Blob(['private-video'])],value:'x'}});assert.equal(e.get('valFile').disabled,false);assert.match(e.get('valStatus').textContent,/כיסוי בלבד/);
+ const ref=JSON.stringify({schema:'dc-angle-reference-v1',samples:[{t:1,angles:{leftKnee:100}}]});
+ await e.get('valFile').onchange({target:{files:[{size:ref.length,text:async()=>ref}],value:'x'}});assert.match(e.get('valCompareStatus').textContent,/ייחוס נטען/);e.get('valSame').checked=true;e.get('valBlind').checked=true;e.get('valBlind').onchange();assert.match(e.get('valCompareStatus').textContent,/אין התאמות/);assert.equal(e.get('valRows').children.length,0);
+ e.get('videoFile').onchange({target:{files:[new Blob(['other-video'])],value:'x'}});assert.equal(e.get('valSame').checked,false);assert.equal(e.get('valBlind').disabled,true);assert.match(e.get('valCompareStatus').textContent,/טרם יובא/);
+ await e.get('valFile').onchange({target:{files:[{size:4,text:async()=>'{bad'}],value:'x'}});assert.match(e.get('valCompareStatus').textContent,/אינו תקין/);
+});
+test('dataset-informed shortlist still requires manual confirmation and invalidates after seek',async()=>{
+ const w=180,h=320,a=new Uint8Array(w*h*4);for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4,d=Math.hypot(x-90,y-160);a[i]=d<26?180:30;a[i+1]=d<8?210:48;a[i+2]=d<26?65:36;a[i+3]=255;}
+ const harn=harness(a),e=harn.elements;await e.get('barDatasetScan').onclick();assert.equal(e.get('barConfirm').disabled,true);e.get('videoFile').onchange({target:{files:[new Blob(['fake-video'])],value:'x'}});const v=e.get('player');v.videoWidth=w;v.videoHeight=h;v.readyState=2;v.paused=true;
+ await e.get('barDatasetScan').onclick();assert.ok(e.get('barSelect').options.length>1);assert.equal(e.get('track').disabled,true);assert.equal(e.get('barConfirm').disabled,true);e.get('barSelect').value='1';e.get('barSelect').onchange();assert.equal(e.get('barConfirm').disabled,false);v.currentTime=.5;v.listeners.seeking();assert.equal(e.get('barConfirm').disabled,true);
+});
+test('pose coverage describes relevant same-side joints and clears with lift',()=>{
+ const h=harness(),e=h.elements;e.get('poseDemo').click();assert.match(e.get('poseLiftCoverage').textContent,/כיסוי מפרקים/);assert.match(e.get('poseLiftCoverageDetail').textContent,/שני הצדדים/);h.lifts[1].click();assert.match(e.get('poseLiftCoverage').textContent,/0\/0/);e.get('language').click();assert.match(e.get('poseLiftCoverage').textContent,/Lift-relevant/);
+});
+test('motion review shows explicitly artificial candidates and resets on change of lift',()=>{
+ const h=harness(),e=h.elements;assert.equal(e.get('motionAnalyze').disabled,true);e.get('vbtDemo').click();assert.equal(e.get('motionAnalyze').disabled,false);e.get('motionAnalyze').click();assert.match(e.get('motionStatus').textContent,/מלאכותית/);assert.ok(e.get('motionRows').children.length>0);assert.equal(e.get('motionExport').disabled,false);h.lifts[1].click();assert.equal(e.get('motionExport').disabled,true);assert.equal(e.get('motionRows').children.length,0);e.get('language').click();assert.match(e.get('motionStatus').textContent,/Track a local video/);
+});
