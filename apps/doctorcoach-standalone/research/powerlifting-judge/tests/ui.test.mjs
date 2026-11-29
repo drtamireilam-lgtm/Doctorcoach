@@ -213,3 +213,12 @@ test('21.0 adaptive action reuses baseline, samples requested timestamps at 768 
  e.get('language').click();assert.match(e.get('poseAdaptiveStatus').textContent,/Recovered base samples: 1/);
  h.lifts[1].click();assert.match(e.get('poseAdaptiveStatus').textContent,/No adaptive scan yet/);
 });
+test('22.0 focused action runs two actual-shaped crop requests for missing single-person sample, local reset',async()=>{
+ const h=harness(),e=h.elements;
+ h.eval("mediaMode='file';poseSource='local-model';const sq22=syntheticRepFusion('squat',{continuous:true});poseBaseline=sq22.poseSamples.map(s=>s.t===1.8?{...s,points:s.points.map((p,i)=>[25,26].includes(i)?null:p),angles:{...s.angles,leftKnee:null,rightKnee:null}}:s);poseSamples=poseBaseline.slice();poseModel={};v.duration=5;v.currentTime=3.8;v.seeking=false;seekPose=async at=>{v.currentTime=at;};poseSample=(model,at,size)=>poseBaseline.find(s=>s.t===at)??{t:at,status:'no-pose',points:[],angles:{},personCount:0};const crops22=[];poseCropSample=(model,at,variant)=>{crops22.push(variant.id);return sq22.poseSamples.find(s=>s.t===at);};setTimeout=fn=>{fn();return 1;};");
+ await e.get('poseSmartScan').onclick();
+ assert.equal(h.eval('poseSmartReport.recovered'),1);assert.equal(h.eval('poseSmartReport.attempts'),2);
+ assert.match(e.get('poseSmartStatus').textContent,/דגימות שהושבו בהסכמה בין הגדלות: 1/);
+ e.get('language').click();assert.match(e.get('poseSmartStatus').textContent,/Recovered by two-scale agreement: 1/);
+ h.lifts[1].click();assert.match(e.get('poseSmartStatus').textContent,/No focused scan yet/);
+});

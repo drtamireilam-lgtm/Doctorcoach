@@ -48,3 +48,4 @@ jobs:
           node scripts/browser-rep-fusion-smoke.mjs
           node scripts/browser-continuous-pose-smoke.mjs
           node scripts/browser-adaptive-pose-smoke.mjs
+          node scripts/browser-smart-joint-smoke.mjs

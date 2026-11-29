@@ -52,3 +52,8 @@ test('no fabricated intermediate samples on cancellation and duplicate or unplan
  assert.throws(()=>applyAdaptivePoseScan(base,plan,[{id:'unplanned',sample:base[0]}]),/Unexpected/);
  assert.throws(()=>applyAdaptivePoseScan(base,plan,[{id:request.id},{id:request.id}]),/duplicate/);
 });
+test('a newly measured multi-person retry remains an explicit barrier to future recovery',()=>{
+ const {base,plan,good}=isolate(),request=plan.requests.find(r=>r.kind==='retry'),sample=good.find(s=>s.t===request.at);
+ const r=applyAdaptivePoseScan(base,plan,[{id:request.id,sample:{...sample,status:'ambiguous',personCount:2,points:[],angles:{}}}]);
+ assert.equal(r.report.recovered,0);assert.equal(r.samples.find(s=>s.t===request.at).status,'ambiguous');
+});

@@ -53,7 +53,8 @@ export function applyAdaptivePoseScan(samples,plan,results){
   // Never overwrite a known multi-person frame; new ambiguity is retained.
   if(request.kind==='retry'){
    if(compatible){updated[i]={...sample,scanKind:'retry',requestedAt:request.at};record.status='recovered';}
-   else record.status=apAmbiguous(sample)?'ambiguous':'withheld';
+   else if(apAmbiguous(sample)){updated[i]={...sample,scanKind:'retry',requestedAt:request.at};record.status='ambiguous';}
+   else record.status='withheld';
   }else if(request.kind==='midpoint'){
    const accepted=compatible||!candidate?sample:{t,status:'low-confidence',personCount:1,points:[],angles:{},torsoLean:null,depthProxy:null};
    inserted.push({...accepted,scanKind:'midpoint',requestedAt:request.at});

@@ -1,0 +1,146 @@
+{
+  "schema": "dc-smart-joint-public-development-v1",
+  "runtime": "MediaPipe Python 0.10.32 IMAGE CPU, OpenCV resized actual crops",
+  "modelSha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+  "method": "Same four previously studied CC clips, same exact source, full-frame 21.0 base/alternate passes, two distinct crops at each planned missing single-person slot. Two-scale and original-neighbor agreement required; no cross-frame landmark assembly. No independent accuracy or browser performance claim.",
+  "results": [
+    {
+      "lift": "squat",
+      "orientation": "landscape",
+      "schema": "dc-smart-joint-review-v1",
+      "side": "right",
+      "planned": 12,
+      "truncated": false,
+      "excluded": 0,
+      "attempts": 24,
+      "recovered": 6,
+      "beforeObserved": 47,
+      "afterObserved": 53,
+      "beforeCandidates": 0,
+      "afterCandidates": 0,
+      "beforeRuns": 8,
+      "afterRuns": 7,
+      "beforeLongest": 2.5,
+      "afterLongest": 2.8,
+      "identityVerified": false,
+      "officialJudgment": null,
+      "beforeTotal": 59,
+      "reasonCounts": {
+        "unavailable": 6,
+        "recovered": 6
+      },
+      "combined21": {
+        "combined": 1,
+        "gapSupported": 0,
+        "matchedUpperWindows": 1
+      },
+      "combined22": {
+        "combined": 1,
+        "gapSupported": 0,
+        "matchedUpperWindows": 1
+      }
+    },
+    {
+      "lift": "bench",
+      "orientation": "landscape",
+      "schema": "dc-smart-joint-review-v1",
+      "side": "left",
+      "planned": 4,
+      "truncated": false,
+      "excluded": 0,
+      "attempts": 8,
+      "recovered": 3,
+      "beforeObserved": 45,
+      "afterObserved": 48,
+      "beforeCandidates": 1,
+      "afterCandidates": 1,
+      "beforeRuns": 3,
+      "afterRuns": 2,
+      "beforeLongest": 5.5,
+      "afterLongest": 6.6,
+      "identityVerified": false,
+      "officialJudgment": null,
+      "beforeTotal": 49,
+      "reasonCounts": {
+        "recovered": 3,
+        "scale-disagreement": 1
+      },
+      "combined21": {
+        "combined": 1,
+        "gapSupported": 0,
+        "matchedUpperWindows": 1
+      },
+      "combined22": {
+        "combined": 1,
+        "gapSupported": 0,
+        "matchedUpperWindows": 1
+      }
+    },
+    {
+      "lift": "deadlift",
+      "orientation": "landscape",
+      "schema": "dc-smart-joint-review-v1",
+      "side": "right",
+      "planned": 0,
+      "truncated": false,
+      "excluded": 0,
+      "attempts": 0,
+      "recovered": 0,
+      "beforeObserved": 37,
+      "afterObserved": 37,
+      "beforeCandidates": 2,
+      "afterCandidates": 2,
+      "beforeRuns": 1,
+      "afterRuns": 1,
+      "beforeLongest": 7.2,
+      "afterLongest": 7.2,
+      "identityVerified": false,
+      "officialJudgment": null,
+      "beforeTotal": 37,
+      "reasonCounts": {},
+      "combined21": {
+        "combined": 2,
+        "gapSupported": 0,
+        "matchedUpperWindows": 2
+      },
+      "combined22": {
+        "combined": 2,
+        "gapSupported": 0,
+        "matchedUpperWindows": 2
+      }
+    },
+    {
+      "lift": "squat",
+      "orientation": "portrait",
+      "schema": "dc-smart-joint-review-v1",
+      "side": "left",
+      "planned": 0,
+      "truncated": false,
+      "excluded": 0,
+      "attempts": 0,
+      "recovered": 0,
+      "beforeObserved": 79,
+      "afterObserved": 79,
+      "beforeCandidates": 4,
+      "afterCandidates": 4,
+      "beforeRuns": 1,
+      "afterRuns": 1,
+      "beforeLongest": 13.8,
+      "afterLongest": 13.8,
+      "identityVerified": false,
+      "officialJudgment": null,
+      "beforeTotal": 79,
+      "reasonCounts": {},
+      "combined21": {
+        "combined": 1,
+        "gapSupported": 1,
+        "matchedUpperWindows": 1
+      },
+      "combined22": {
+        "combined": 1,
+        "gapSupported": 1,
+        "matchedUpperWindows": 1
+      }
+    }
+  ]
+}
