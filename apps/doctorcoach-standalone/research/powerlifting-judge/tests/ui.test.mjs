@@ -192,3 +192,15 @@ test('19.0 fusion demo separates intact, gap-supported and pose-only, bilingual 
  h.eval("poseSource='local-model';v.videoWidth=320;v.videoHeight=480;renderPose()");assert.equal(e.get('repFusionGapCount').textContent,'1');
  h.eval('tracking=true;renderTracking()');assert.equal(e.get('repFusionExport').disabled,true);
 });
+test('20.0 continuous demo compares both methods without combining counts, bilingual and reset',()=>{
+ const h=harness(),e=h.elements;e.get('continuousRepDemo').click();
+ assert.equal(e.get('repMotionMode').value,'turning-points');assert.match(e.get('repMotionCompare').textContent,/0 → 3/);
+ assert.equal(e.get('repFusionGapCount').textContent,'1');assert.equal(e.get('repFusionOnlyCount').textContent,'1');
+ e.get('repMotionMode').value='plateau';e.get('repMotionMode').onchange();
+ assert.equal(e.get('repFusionGapCount').textContent,'0');assert.equal(e.get('repFusionOnlyCount').textContent,'0');
+ assert.match(e.get('repMotionCompare').textContent,/0 → 3/);
+ e.get('repMotionMode').value='turning-points';e.get('repMotionMode').onchange();
+ e.get('language').click();assert.match(e.get('repMotionCompare').textContent,/Body candidates · 19.0 vs 20.0/);
+ assert.equal(e.get('repFusionGapCount').textContent,'1');h.lifts[1].click();
+ assert.equal(e.get('repFusionExport').disabled,true);assert.equal(e.get('repMotionCompare').textContent,'');
+});

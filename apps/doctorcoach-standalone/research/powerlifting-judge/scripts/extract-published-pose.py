@@ -16,7 +16,10 @@ def init_model():
 def extract(task):
  f,out,fps=task;f=pathlib.Path(f);out=pathlib.Path(out)
  target=out/(f.stem+'.json')
- if target.exists():return f.name,'cached'
+ video_hash=hashlib.sha256(f.read_bytes()).hexdigest()
+ if target.exists():
+  cached=json.loads(target.read_text())
+  if cached.get('videoSha256')==video_hash and cached.get('runtimeVersion')==mp.__version__ and cached.get('modelSha256')==PIN and cached.get('sampleFps')==fps:return f.name,'cached'
  info=json.loads(subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0','-show_entries','stream=width,height','-of','json',str(f)]))['streams'][0]
  scale=min(1,512/max(info['width'],info['height']));w=max(16,round(info['width']*scale/2)*2);h=max(16,round(info['height']*scale/2)*2)
  raw=subprocess.check_output(['ffmpeg','-v','error','-threads','1','-i',str(f),'-map','0:v:0','-vf',f'fps={fps},scale={w}:{h},format=rgb24','-frames:v','300','-threads','1','-f','rawvideo','-'],timeout=90);stride=w*h*3
@@ -26,7 +29,7 @@ def extract(task):
   a=np.frombuffer(raw[j*stride:(j+1)*stride],dtype=np.uint8).reshape(h,w,3)
   result=MODEL.detect(mp.Image(image_format=mp.ImageFormat.SRGB,data=a))
   rows.append({'t':j/fps,'poses':[[{'x':float(k.x),'y':float(k.y),'visibility':float(k.visibility),'presence':float(k.presence)} for k in q] for q in result.pose_landmarks]})
- data={'schema':'dc-pose-samples-v1','source':'mediapipe-python-0.10.32-image','clip':f.stem,'modelSha256':PIN,'width':w,'height':h,'sampleFps':fps,'samples':rows}
+ data={'schema':'dc-pose-samples-v1','source':'mediapipe-python-'+mp.__version__+'-image','runtimeVersion':mp.__version__,'videoSha256':video_hash,'clip':f.stem,'modelSha256':PIN,'width':w,'height':h,'sampleFps':fps,'samples':rows}
  target.write_text(json.dumps(data,allow_nan=False,separators=(',',':')))
  return f.name,len(rows)
 if __name__=='__main__':

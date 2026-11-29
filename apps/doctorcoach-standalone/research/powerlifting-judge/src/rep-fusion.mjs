@@ -1,5 +1,5 @@
 import {reviewSetPhases} from './set-phase-review.mjs';
-import {analyzePoseMotion} from './pose-motion.mjs';
+import {analyzePoseMotion,analyzeContinuousPoseMotion} from './pose-motion.mjs';
 import {splitBarSegments} from './vbt.mjs';
 import {usableLandmark} from './pose.mjs';
 
@@ -56,14 +56,15 @@ function rfGap(segs,index,frames){
  if(!missing&&!timeGap&&!automatic)return null;
  return {before:a,after:b,seconds:rfRound(b-a),leftSegment:index,rightSegment:index+1};
 }
-export function fuseRepEvidence({frames=[],lift='squat',source='local-video',poseSamples=[],poseSource='',sameVideo=false,width,height}={}){
+export function fuseRepEvidence({frames=[],lift='squat',source='local-video',poseSamples=[],poseSource='',sameVideo=false,width,height,poseMethod='plateau'}={}){
+ if(!['plateau','turning-points'].includes(poseMethod))throw Error('Invalid pose method');
  if(!['local-video','synthetic'].includes(source))throw Error('Unsupported fusion source');
  const strict=frames.map(f=>({...f,metricEligible:source==='synthetic'?f.metricEligible!==false:f.metricEligible===true}));
  const bars=reviewSetPhases({frames:strict,lift,source}),segs=splitBarSegments(strict);
  // The synthetic path is explicitly segregated; external/imported pose files are never accepted as same-video evidence.
  const poseAllowed=source==='synthetic'?poseSource==='synthetic':sameVideo&&poseSource==='local-model';
  let pose=null,poseStatus=poseAllowed?'no-observations':'unavailable';
- if(poseAllowed&&poseSamples.length){try{pose=analyzePoseMotion(poseSamples,lift,{width,height});poseStatus=pose.observed?'available':'no-observations';}catch{poseStatus='invalid';}}
+ if(poseAllowed&&poseSamples.length){try{pose=(poseMethod==='turning-points'?analyzeContinuousPoseMotion:analyzePoseMotion)(poseSamples,lift,{width,height});poseStatus=pose.observed?'available':'no-observations';}catch{poseStatus='invalid';}}
  const candidates=pose?.rows.filter(rfClosed)??[],partialPose=pose?.rows.filter(p=>!rfClosed(p))??[];
  const complete=bars.rows.filter(r=>r.kind==='complete-candidate');
  const phases=bars.phases.filter(rfUseful);
@@ -77,7 +78,7 @@ export function fuseRepEvidence({frames=[],lift='squat',source='local-video',pos
   if(agrees)matched.add(p.id);
   rows.push({kind:agrees?'bar-pose-agreement':'bar-complete',barId:b.id,poseId:agrees?p.id:null,
    from:b.down?.start??b.up.start,to:b.up.end,barSpeed:b.up.imageHeightsPerSecond,
-   barSegment:b.segment,barAscentStart:b.up.start,barAscentEnd:b.up.end,poseEvidence:agrees?{side:p.side,descentStart:p.descentStart,bottomAt:p.bottomAt,ascentEnd:p.ascentEnd,angleExcursion:p.angleExcursion}:null,
+   barSegment:b.segment,barAscentStart:b.up.start,barAscentEnd:b.up.end,poseEvidence:agrees?{side:p.side,descentStart:p.descentStart,bottomAt:p.bottomAt,ascentEnd:p.ascentEnd,angleExcursion:p.angleExcursion,closure:p.closure??null,confirmedAt:p.confirmedAt??null}:null,
    poseConflict:possible.length>0&&!agrees,officialJudgment:null});
  }
  const unresolved=[];
@@ -103,7 +104,7 @@ export function fuseRepEvidence({frames=[],lift='squat',source='local-video',pos
   const wristOpposed=witnessed.some(f=>f.wrist.status==='opposed');
   const eligible=overlap.length===0&&!contradictory&&!contained&&!hasManual&&possibleGaps.length===1&&allInternal.length===1&&hasBoth&&wristSupports&&!wristOpposed;
   const fragmentKeys=directions.map(f=>f.segment+':'+f.phaseIndex);
-  const evidence={poseId:p.id,from,to,side:p.side,angleExcursion:p.angleExcursion,poseStart:p.descentStart,poseBottom:p.bottomAt,poseEnd:p.ascentEnd,
+  const evidence={poseId:p.id,from,to,side:p.side,angleExcursion:p.angleExcursion,poseStart:p.descentStart,poseBottom:p.bottomAt,poseEnd:p.ascentEnd,poseClosure:p.closure??null,poseConfirmedAt:p.confirmedAt??null,
    barSpeed:null,officialJudgment:null};
   unresolved.push({evidence,eligible,fragmentKeys,gap,overlap,contradictory,hasManual,contained,wristSupports,wristOpposed,
    fragments:witnessed.map(f=>({segment:f.segment,phaseIndex:f.phaseIndex,direction:f.direction,start:f.start,end:f.end,observedTravel:f.travel,wrist:f.wrist}))});
@@ -122,7 +123,7 @@ export function fuseRepEvidence({frames=[],lift='squat',source='local-video',pos
  for(const p of partialPose)rows.push({kind:'partial-pose',poseId:p.id,from:rfPoseStart(p),to:p.ascentEnd,side:p.side,barSpeed:null,officialJudgment:null});
  rows.sort((a,b)=>a.from-b.from||a.to-b.to||a.kind.localeCompare(b.kind));
  const counts=Object.fromEntries(['bar-pose-agreement','bar-complete','gap-supported-pose','pose-only','unresolved-pose','partial-pose'].map(k=>[k,rows.filter(r=>r.kind===k).length]));
- return {schema:'dc-rep-fusion-v1',source,lift,poseStatus,counts,
+ return {schema:'dc-rep-fusion-v1',source,lift,poseMethod,poseStatus,counts,
   barCompleteCount:complete.length,combinedCandidates:complete.length+counts['gap-supported-pose'],
   barPartialCount:bars.partialCount,poseCandidateCount:candidates.length,conflictedBarCount:rows.filter(r=>r.poseConflict===true).length,rows,
   policy:'No bar path, bar speed or missing phase is reconstructed. Gap-supported pose is a distinct candidate, not a verified bar repetition.',

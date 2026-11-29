@@ -123,10 +123,11 @@
   <button id="setReviewExport" disabled data-i="setReviewExport">ייצוא ניתוח סט</button>
  </section>
  <section class="panel" id="repFusionPanel">
-  <h2 data-i="repFusionTitle">Technique Intelligence 19.0 · זיהוי חזרות משולב</h2>
+  <h2 data-i="repFusionTitle">Technique Intelligence 20.0 · זיהוי חזרות רציפות</h2>
   <p class="muted" data-i="repFusionHelp">משלב תנועה רציפה של הגוף עם מקטעים נצפים של המוט. זיהוי נתמך גוף אינו מדידה רציפה של המוט.</p>
-  <div class="controls"><button id="repFusionDemo" class="quiet" data-i="repFusionDemo">הדגמה עם הסתרה</button><button id="repFusionExit" class="quiet" hidden data-i="repFusionExit">חזרה לסרטון</button></div>
-  <p id="repFusionStatus" role="status" class="status"></p>
+  <div class="controls"><button id="repFusionDemo" class="quiet" data-i="repFusionDemo">הדגמה עם הסתרה</button><button id="continuousRepDemo" class="quiet" data-i="continuousRepDemo">הדגמת חזרות רציפות</button><button id="repFusionExit" class="quiet" hidden data-i="repFusionExit">חזרה לסרטון</button></div>
+  <label for="repMotionMode" data-i="repMotionMode">שיטת ניתוח גוף</label><select id="repMotionMode"><option value="turning-points" data-i="repMotionTurning">20.0 · נקודות שינוי כיוון</option><option value="plateau" data-i="repMotionPlateau">19.0 · עם שהייה</option></select>
+  <p id="repFusionStatus" role="status" class="status"></p><p id="repMotionCompare" class="muted"></p>
   <div class="metrics"><div><small data-i="repFusionBar">מועמדות ממוט שלם</small><strong id="repFusionBarCount">0</strong></div><div><small data-i="repFusionGap">נתמכות גוף בעת הסתרה</small><strong id="repFusionGapCount">0</strong></div><div><small data-i="repFusionOnly">גוף בלבד (בנפרד)</small><strong id="repFusionOnlyCount">0</strong></div></div>
   <div class="pose-table-wrap"><table class="pose-table"><thead><tr><th data-i="repFusionKind">סוג הראיות</th><th data-i="setReviewRange">זמן בסרטון (ש׳)</th><th data-i="repFusionMissing">פער מוט (ש׳)</th><th data-i="setReviewSpeed">גובה תמונה/ש׳</th></tr></thead><tbody id="repFusionRows"></tbody></table></div>
   <p class="muted" data-i="repFusionLimit">אין שחזור של מסלול או מהירות במהלך הסתרה. לא נקבע עומק, נעילה, מגע או שיפוט רשמי.</p>

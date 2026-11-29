@@ -1,6 +1,6 @@
-export function syntheticRepFusion(lift='squat',{occlusion=true}={}){
- const cycle=lift==='deadlift'?[65,65,80,110,140,165,165,165,145,115,80,65,65]:[165,165,150,125,95,65,70,100,135,165,165,165,165];
- const values=[...cycle,...cycle,...cycle],poseSamples=[],frames=[];
+export function syntheticRepFusion(lift='squat',{occlusion=true,continuous=false}={}){
+ const cycle=continuous?(lift==='deadlift'?[65,85,110,138,165,140,115,85]:[165,140,110,65,105,140]):lift==='deadlift'?[65,65,80,110,140,165,165,165,145,115,80,65,65]:[165,165,150,125,95,65,70,100,135,165,165,165,165];
+ const values=continuous?(lift==='deadlift'?[65,...cycle,...cycle,65,85,110,138,165,165,165]:[...cycle,...cycle,...cycle,165,165,165]):[...cycle,...cycle,...cycle],poseSamples=[],frames=[];
  const pt=(x,y)=>({x,y,visibility:.95,presence:.95});
  for(const [i,value] of values.entries()){
   const bend=(165-value)/100,points=Array(33).fill(null);
@@ -11,7 +11,7 @@ export function syntheticRepFusion(lift='squat',{occlusion=true}={}){
   poseSamples.push({t:i/5,status:'measured',personCount:1,points,angles:{leftKnee:value,rightKnee:value,leftHip:value,rightHip:value,leftElbow:value,rightElbow:value}});
  }
  const span=cycle.length/5;
- const gapFrom=lift==='deadlift'?span+.43:span+.78,gapTo=lift==='deadlift'?span+.67:span+1.22;
+ const gapFrom=continuous?(lift==='deadlift'?span+.46:span+.38):lift==='deadlift'?span+.43:span+.78,gapTo=continuous?(lift==='deadlift'?span+.60:span+.66):lift==='deadlift'?span+.67:span+1.22;
  for(let i=0;i<values.length*6-5;i++){
   const t=i/30,index=Math.floor(i/6),fraction=(i%6)/6,value=values[index]+((values[index+1]??values[index])-values[index])*fraction;
   const hidden=occlusion&&(t>=gapFrom&&t<gapTo||t>=2*span-.03),barY=.25+(165-value)*.0035;
