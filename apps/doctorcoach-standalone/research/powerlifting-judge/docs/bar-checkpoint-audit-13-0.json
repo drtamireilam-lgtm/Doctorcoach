@@ -1,0 +1,208 @@
+{
+  "schema": "dc-bar-checkpoint-benchmark-v1",
+  "source": "MyDeadlift Dataset v1, DOI 10.17632/w5prmmxyt9.1, CC BY 4.0",
+  "samplingHz": 30,
+  "clips": [
+    {
+      "clip": "GB_S02_R29",
+      "decodedFrames": 89,
+      "baseline": {
+        "samples": 89,
+        "measured": 89,
+        "observedSeconds": 2.933,
+        "coveragePercent": 98.876,
+        "manualCheckpoints": 0,
+        "segments": 1,
+        "endingSample": 2.933333333333333,
+        "barReversals": 1
+      },
+      "assisted": {
+        "samples": 89,
+        "measured": 89,
+        "observedSeconds": 2.933,
+        "coveragePercent": 98.876,
+        "manualCheckpoints": 0,
+        "segments": 1,
+        "endingSample": 2.933333333333333,
+        "barReversals": 1
+      }
+    },
+    {
+      "clip": "GB_S01_R02",
+      "decodedFrames": 132,
+      "baseline": {
+        "samples": 132,
+        "measured": 132,
+        "observedSeconds": 4.367,
+        "coveragePercent": 99.242,
+        "manualCheckpoints": 0,
+        "segments": 1,
+        "endingSample": 4.366666666666666,
+        "barReversals": 1
+      },
+      "assisted": {
+        "samples": 132,
+        "measured": 132,
+        "observedSeconds": 4.367,
+        "coveragePercent": 99.242,
+        "manualCheckpoints": 0,
+        "segments": 1,
+        "endingSample": 4.366666666666666,
+        "barReversals": 1
+      }
+    },
+    {
+      "clip": "GB_S02_R26",
+      "decodedFrames": 79,
+      "baseline": {
+        "samples": 40,
+        "measured": 13,
+        "observedSeconds": 0.4,
+        "coveragePercent": 15.19,
+        "manualCheckpoints": 0,
+        "segments": 1,
+        "endingSample": 1.3,
+        "barReversals": 0
+      },
+      "assisted": {
+        "samples": 55,
+        "measured": 27,
+        "observedSeconds": 0.833,
+        "coveragePercent": 31.646,
+        "manualCheckpoints": 1,
+        "segments": 2,
+        "endingSample": 2.466666666666667,
+        "barReversals": 0
+      }
+    },
+    {
+      "clip": "GB_S01_R22",
+      "decodedFrames": 137,
+      "baseline": {
+        "samples": 73,
+        "measured": 47,
+        "observedSeconds": 1.533,
+        "coveragePercent": 33.577,
+        "manualCheckpoints": 0,
+        "segments": 1,
+        "endingSample": 2.4,
+        "barReversals": 0
+      },
+      "assisted": {
+        "samples": 126,
+        "measured": 90,
+        "observedSeconds": 2.933,
+        "coveragePercent": 64.234,
+        "manualCheckpoints": 1,
+        "segments": 2,
+        "endingSample": 4.533333333333333,
+        "barReversals": 0
+      }
+    },
+    {
+      "clip": "GB_S01_R11",
+      "decodedFrames": 136,
+      "baseline": {
+        "samples": 78,
+        "measured": 53,
+        "observedSeconds": 1.733,
+        "coveragePercent": 38.235,
+        "manualCheckpoints": 0,
+        "segments": 1,
+        "endingSample": 2.566666666666667,
+        "barReversals": 0
+      },
+      "assisted": {
+        "samples": 102,
+        "measured": 65,
+        "observedSeconds": 2,
+        "coveragePercent": 44.118,
+        "manualCheckpoints": 1,
+        "segments": 5,
+        "endingSample": 3.566666666666667,
+        "barReversals": 0
+      }
+    },
+    {
+      "clip": "GB_S01_R13",
+      "decodedFrames": 124,
+      "baseline": {
+        "samples": 69,
+        "measured": 38,
+        "observedSeconds": 1.233,
+        "coveragePercent": 29.839,
+        "manualCheckpoints": 0,
+        "segments": 1,
+        "endingSample": 2.2666666666666666,
+        "barReversals": 0
+      },
+      "assisted": {
+        "samples": 109,
+        "measured": 66,
+        "observedSeconds": 2.033,
+        "coveragePercent": 49.194,
+        "manualCheckpoints": 1,
+        "segments": 5,
+        "endingSample": 4.1,
+        "barReversals": 0
+      }
+    },
+    {
+      "clip": "PB_S01_R07",
+      "decodedFrames": 124,
+      "baseline": {
+        "samples": 52,
+        "measured": 26,
+        "observedSeconds": 0.833,
+        "coveragePercent": 20.161,
+        "manualCheckpoints": 0,
+        "segments": 1,
+        "endingSample": 1.7,
+        "barReversals": 0
+      },
+      "assisted": {
+        "samples": 116,
+        "measured": 82,
+        "observedSeconds": 2.6,
+        "coveragePercent": 62.903,
+        "manualCheckpoints": 1,
+        "segments": 4,
+        "endingSample": 4.1,
+        "barReversals": 0
+      }
+    },
+    {
+      "clip": "PB_S01_R08",
+      "decodedFrames": 105,
+      "baseline": {
+        "samples": 105,
+        "measured": 105,
+        "observedSeconds": 3.467,
+        "coveragePercent": 99.048,
+        "manualCheckpoints": 0,
+        "segments": 1,
+        "endingSample": 3.466666666666667,
+        "barReversals": 1
+      },
+      "assisted": {
+        "samples": 105,
+        "measured": 105,
+        "observedSeconds": 3.467,
+        "coveragePercent": 99.048,
+        "manualCheckpoints": 0,
+        "segments": 1,
+        "endingSample": 3.466666666666667,
+        "barReversals": 1
+      }
+    }
+  ],
+  "totals": {
+    "baselineEligible": 503,
+    "assistedEligible": 656,
+    "baselineSeconds": 16.499000000000002,
+    "assistedSeconds": 21.165999999999997,
+    "manualCheckpoints": 5,
+    "decoded": 926
+  },
+  "limitations": "Same selected development clips as v12. Manually seeded approximate hubs at first frame and at 2 or 2.8 s when a prior scan stopped. No independent identity or ground-truth position labels. Coverage is not accuracy; no intervals joined across loss. Not a benchmark of improved automatic re-acquisition."
+}

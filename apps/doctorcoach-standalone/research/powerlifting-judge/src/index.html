@@ -53,6 +53,7 @@
    <div class="metrics"><div><small data-i="smartObserved">דגימות ישירות</small><strong id="smartObserved">0</strong></div><div><small data-i="smartProvisional">זמניות</small><strong id="smartProvisional">0</strong></div><div><small data-i="smartMissing">אבודות</small><strong id="smartMissing">0</strong></div><div><small data-i="smartSegments">רצפים</small><strong id="smartSegments">0</strong></div><div><small data-i="smartRecovered">חידושי מעקב אוטומטיים</small><strong id="smartRecovered">0</strong></div></div>
    <p id="hybridStatus" class="muted" hidden></p><p class="muted" data-i="smartExplanation">ב-Smart Hub, דגימות המבוססות על פלטה בלבד מסומנות כזמניות. הן אינן משמשות למדידת מהירות; לאחר איבוד מעקב יש לסמן מחדש את אותה נקודה.</p>
    <div class="controls"><button id="smartAdvance" disabled data-i="smartAdvance">התקדם 0.25 שנ׳ לסימון מחדש</button><button id="smartExport" disabled data-i="smartExport">יצוא איכות המעקב</button></div><p id="smartStatus" role="status" class="muted"></p>
+   <h3 data-i="bcTitle">Technique Intelligence 13.0 · כיסוי ומעקב מקוטע</h3><p class="muted" data-i="bcHelp">לאחר אובדן המוט, סמנו מחדש את אותו מרכז בפריים ברור. כל סימון מחדש פותח מקטע נפרד.</p><p id="bcStatus" role="status"></p><p id="bcGaps" class="muted"></p>
   </div>
   <div class="status" id="status" role="status" data-i="ready">בחרו מקור כדי להתחיל.</div>
   <button id="halt" class="quiet" data-i="stop">עצירה</button>
@@ -212,7 +213,7 @@
    <p class="muted" data-i="dhBenchmark">בדיקת פיתוח: 107/191 מועמדים נתמכים לעומת 105/191 בגרסה 11; 115/191 בקיבוץ הגולמי, שאינו ספירה אמינה.</p>
    <p id="dhStatus" role="status" class="status"></p><p id="dhTrack" class="muted"></p>
    <div class="pose-table-wrap"><table class="pose-table"><thead><tr><th data-i="dhKind">מקור / מצב</th><th data-i="dl11Start">תחילת עלייה (s)</th><th data-i="dl11Top">נקודה עליונה (s)</th><th data-i="dl11Lower">ירידה נצפית (s)</th><th data-i="dhDifference">פער זמן מוט–גוף (s)</th></tr></thead><tbody id="dhRows"></tbody></table></div>
-   <p class="muted" data-i="dhLimit">מדידות גוף מאותו מודל אינן ראיות בלתי תלויות. ללא מעקב מוט מלא לא ניתן לייחס חזרה למוט. אין אישור תחרותי או שינוי עומס.</p>
+   <p class="muted" data-i="dhLimit">מדידות גוף מאותו מודל אינן ראיות בלתי תלויות. התאמות במקטעי מוט חלקיים אינן נכללות בספירה. אין אישור תחרותי או שינוי עומס.</p>
 
   </div>
   <button id="techExport" disabled data-i="techExport">ייצוא דוח טכניקה מקומי</button>

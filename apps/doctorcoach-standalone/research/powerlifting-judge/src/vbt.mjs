@@ -20,7 +20,7 @@ export function splitBarSegments(frames,{maxGap=.12}={}){
   if(!f||!vbtFinite(f.t)||f.t<0||f.t<=last)throw Error('Non-monotonic frame times');
   const gap=f.t-last;last=f.t;
   const usable=f.tracked===true&&f.metricEligible!==false&&vbtFinite(f.barY)&&f.barY>=0&&f.barY<=1;
-  if(!usable||f.breakBefore===true||gap>maxGap+1e-9){if(current.length)out.push(current);current=[];}
+  if(!usable||f.breakBefore===true||f.manualCheckpoint===true||gap>maxGap+1e-9){if(current.length)out.push(current);current=[];}
   if(usable)current.push({t:f.t,barY:f.barY,barX:vbtFinite(f.x)?f.x:null});
  }
  if(current.length)out.push(current);return out;

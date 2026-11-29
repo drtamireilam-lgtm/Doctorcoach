@@ -31,7 +31,7 @@ export function barObservations(frames,{travel=.045,still=.003,hold=.30,maxGap=.
  for(const f of frames){
   if(!Number.isFinite(f.t)||f.t<0)continue;
   if(last!==null&&f.t===last)continue;
-  if(f.breakBefore===true||(last!==null&&(f.t<last||f.t-last>maxGap+1e-9))){baseline=null;active=false;window=[];seen=false;}
+  if(f.breakBefore===true||f.manualCheckpoint===true||(last!==null&&(f.t<last||f.t-last>maxGap+1e-9))){baseline=null;active=false;window=[];seen=false;}
   last=f.t;
   if(f.tracked!==true||f.metricEligible===false||!Number.isFinite(f.barY)||f.barY<0||f.barY>1){baseline=null;active=false;window=[];seen=false;continue;}
   const y=f.barY;
@@ -167,7 +167,7 @@ export function trackingSummary(frames){
  for(const f of frames){
   if(!f||!Number.isFinite(f.t)||f.t<0)continue;
   result.samples++;if(result.firstTime===null)result.firstTime=f.t;result.lastTime=f.t;
-  if(f.breakBefore===true||f.t-last>.12||f.t<=last)open=false;
+  if(f.breakBefore===true||f.manualCheckpoint===true||f.t-last>.12||f.t<=last)open=false;
   last=f.t;
   if(f.tracked!==true||!Number.isFinite(f.barY)){result.missing++;open=false;continue;}
   if(f.metricEligible===false){result.provisional++;open=false;continue;}
