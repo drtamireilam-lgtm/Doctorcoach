@@ -272,3 +272,10 @@ test('26.0 smart tracking confirms short loss, leaves missing slots, and reports
  assert.match(e.get('scopeStatus').textContent,/חידושי מעקב מאומתים: 1/);e.get('language').click();assert.match(e.get('scopeStatus').textContent,/Confirmed reacquisitions: 1/);
  e.get('scopeClear').click();assert.equal(e.get('scopeTrackScan').disabled,true);assert.equal(h.eval('poseScopeReport'),null);
 });
+test('27.0 lift-specific bench action requests both quarter-turn paths, restores coordinates and labels focused evidence',async()=>{
+ const h=harness(),e=h.elements;h.lifts[1].click();h.eval("mediaMode='file';v.duration=.8;v.currentTime=0;v.seeking=false;poseModel={};personModel={};");
+ assert.equal(e.get('scopeLiftScan').disabled,true);e.get('scopeMark').click();h.eval("scopeCapture(.1,.08);scopeCapture(.9,.98)");
+ h.eval("seekPose=async at=>{v.currentTime=at;};const arm27=Array(33).fill(null);for(const [i,x,y] of [[11,.64,.51],[23,.29,.51],[13,.67,.44],[15,.68,.30]])arm27[i]={x,y,visibility:1,presence:1};const rotations27=[];scopeRawPose=(model,crop,maxSide,rotation=0)=>{rotations27.push(rotation);if(rotation!==90)return [];return [arm27.map(p=>{if(!p)return null;const x=(p.x*v.videoWidth-crop.x)/crop.w,y=(p.y*v.videoHeight-crop.y)/crop.h;return {...p,x:1-y,y:x};})];};scopePersonBoxes=()=>[{x:.17,y:.27,w:.58,h:.43,score:.92}];scopeImageSignature=()=>makeSceneSignature(new Uint8Array(2304).fill(40));setTimeout=fn=>{fn();return 1;};");
+ await e.get('scopeLiftScan').onclick();assert.equal(h.eval('poseScopeReport.mode'),'lift-aware-tracking');assert.equal(h.eval('poseScopeReport.focusedUpperBody'),4);assert.equal(h.eval('poseScopeReport.fullBodyAccepted'),0);assert.equal(h.eval('rotations27.filter(x=>x===-90).length'),8);assert.equal(h.eval('rotations27.filter(x=>x===90).length'),8);
+ assert.match(e.get('scopeStatus').textContent,/מדידות יד ממוקדות: 4/);e.get('language').click();assert.match(e.get('scopeStatus').textContent,/Focused arm observations: 4/);e.get('scopeClear').click();assert.equal(e.get('scopeLiftScan').disabled,true);assert.equal(h.eval('poseScopeReport'),null);
+});

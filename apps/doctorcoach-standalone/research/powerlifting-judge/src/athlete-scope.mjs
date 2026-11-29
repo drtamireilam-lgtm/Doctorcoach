@@ -107,6 +107,6 @@ export function scopeBarFrames(frames,samples,report){
  if(!Number.isFinite(report.eligibleEnd))return [];
  return frames.filter(f=>f.t>=report.start&&f.t<=report.eligibleEnd).map(f=>{
   let nearest=null;for(const s of samples){if(!nearest||Math.abs(s.t-f.t)<Math.abs(nearest.t-f.t))nearest=s;if(s.t>f.t+.12)break;}
-  return nearest?.scopeAccepted===true&&Math.abs(nearest.t-f.t)<=.12+1e-9?f:{...f,metricEligible:false,breakBefore:true};
+  return nearest?.scopeAccepted===true&&nearest.scopeCoverage!=='partial-lower-body'&&Math.abs(nearest.t-f.t)<=.12+1e-9?f:{...f,metricEligible:false,breakBefore:true};
  });
 }

@@ -33,7 +33,7 @@ export function planTrackedAthlete(people,fullPoses,scope){
  const crops=box&&athleteDetectionCrops(box,scope);
  return crops?{status:'torso-associated-box',peopleCount:standard.peopleCount,box,crops,route:'torso-associated'}:{...standard,route:'unavailable'};
 }
-const atAmbiguity=reason=>['unresolved-torso-association','conflicting-crop-torso','multiple-crop-poses','conflicting-full-frame','conflicting-detector-association','competing-person-box','multiple-region-boxes'].includes(reason);
+const atAmbiguity=reason=>['unresolved-torso-association','conflicting-crop-torso','multiple-crop-poses','conflicting-full-frame','conflicting-detector-association','competing-person-box','multiple-region-boxes','lift-focus-ambiguous'].includes(reason);
 const atMissing=(t,reason,count,fullCount)=>({t,status:atAmbiguity(reason)?'ambiguous':'no-pose',personCount:0,points:[],angles:{},torsoLean:null,depthProxy:null,scopeAccepted:false,scopeReason:reason,detectedPeople:count,fullPersonCount:fullCount});
 export function selectTrackedAthlete(o,scope){
  const selection=planTrackedAthlete(o.people,o.fullPoses,scope),full=Array.isArray(o.fullPoses)?o.fullPoses:[],fail=reason=>({sample:atMissing(o.t,reason,selection.peopleCount,full.length),torso:null,box:null});
@@ -66,7 +66,7 @@ function atContinuous(a,b,scope,gap=false){
 /** A confirmed lock may retain a bounded observation gap. Two consecutive
  * compatible measured observations are required after loss or delayed start.
  * Confirmation slots stay withheld; no backfill and no fusion across loss. */
-export function createAthleteTrackingSession(scope){
+export function createAthleteTrackingSession(scope,{selectObservation=selectTrackedAthlete,continuity=atContinuous,mode='smart-tracking'}={}){
  if(scope?.schema!=='dc-athlete-scope-v1')throw Error('Invalid tracking scope');
  const samples=[],events=[],reasons={};let signature=null,lastTime=-1,last=null,lastAccepted=null,pending=null,stopped=false,stopReason=null,initialAt=null,recovered=0,crowd=0,maxDetectedPeople=0,detectorFrames=0;
  function stop(reason,t){stopped=true;stopReason=reason;events.push({t,reason});return false;}
@@ -78,7 +78,7 @@ export function createAthleteTrackingSession(scope){
   if(lastTime>=0&&t-lastTime>.25+1e-9)return stop('time-discontinuity',t);
   if(signature&&compareSceneSignatures(signature,o.signature).cut)return stop('possible-scene-cut',t);
   signature=o.signature;lastTime=t;
-  const r=selectTrackedAthlete(o,scope);detectorFrames++;crowd+=Number(r.sample.detectedPeople>1);maxDetectedPeople=Math.max(maxDetectedPeople,r.sample.detectedPeople);
+  const r=selectObservation(o,scope);detectorFrames++;crowd+=Number(r.sample.detectedPeople>1);maxDetectedPeople=Math.max(maxDetectedPeople,r.sample.detectedPeople);
   const initial=last===null,elapsed=initial?t-scope.at:t-lastAccepted;
   if((initial&&elapsed>1+1e-9)||(!initial&&elapsed>.8+1e-9))return stop('scope-reselection-required',t);
   if(!r.torso){
@@ -88,17 +88,17 @@ export function createAthleteTrackingSession(scope){
    if(!initial&&atAmbiguity(r.sample.scopeReason))return stop('scope-reselection-required',t);
    return true;
   }
-  if(!initial&&!atContinuous(last,r,scope,elapsed>.25)){missing(o,r,'target-discontinuity');return stop('scope-reselection-required',t);}
+  if(!initial&&!continuity(last,r,scope,elapsed>.25,atContinuous)){missing(o,r,'target-discontinuity');return stop('scope-reselection-required',t);}
   const needsConfirmation=initial?t>scope.at+.008:elapsed>.25;
   if(needsConfirmation){
-   if(!pending||t-pending.t>.25||!atContinuous(pending.r,r,scope,true)){pending={t,r};missing(o,r,initial?'acquisition-confirming':'recovery-confirming');return true;}
+   if(!pending||t-pending.t>.25||!continuity(pending.r,r,scope,true,atContinuous)){pending={t,r};missing(o,r,initial?'acquisition-confirming':'recovery-confirming');return true;}
    if(!initial){recovered++;events.push({t,reason:'confirmed-recovery'});}
   }
   pending=null;push(r.sample);last=r;lastAccepted=t;if(initialAt===null)initialAt=t;return true;
  }
  function result(){
   const accepted=samples.filter(s=>s.scopeAccepted).length;
-  return {samples:samples.slice(),report:{schema:'dc-athlete-scope-review-v1',scope,mode:'smart-tracking',detectorSha256:PERSON_DETECTOR_SHA,accepted,observations:samples.length,withheld:samples.length-accepted,start:scope.at,end:samples.at(-1)?.t??scope.at,eligibleEnd:lastAccepted,acquiredAt:initialAt,recovered,detectorFrames,detectorCrowdFrames:crowd,maxDetectedPeople,detectorReasons:{...reasons},stopped,stopReason,events:events.slice(),identityVerified:false,allPeopleDetected:false,officialJudgment:null}};
+  return {samples:samples.slice(),report:{schema:'dc-athlete-scope-review-v1',scope,mode,detectorSha256:PERSON_DETECTOR_SHA,accepted,observations:samples.length,withheld:samples.length-accepted,start:scope.at,end:samples.at(-1)?.t??scope.at,eligibleEnd:lastAccepted,acquiredAt:initialAt,recovered,detectorFrames,detectorCrowdFrames:crowd,maxDetectedPeople,detectorReasons:{...reasons},stopped,stopReason,events:events.slice(),identityVerified:false,allPeopleDetected:false,officialJudgment:null}};
  }
  return {observe,result};
 }

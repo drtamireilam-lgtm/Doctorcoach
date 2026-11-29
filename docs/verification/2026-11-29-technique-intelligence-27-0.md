@@ -1,0 +1,7 @@
+# Technique Intelligence 27.0 — lift-specific observed geometry
+
+Adds bounded same-frame focus crops only after failed 26.0 observations. Squat and deadlift use different expansion geometry; bench uses both quarter-turn orientations and two distinct crop extents with exact inverse mapping. Verified same-side chains must have two agreeing observations, detector association and no core rival; contradictory actual observations are withheld. Partial leg data cannot establish hip angles, a whole-body rep, or scoped bar fusion. Focused bench arms and full observations are counted separately. Two supported sides can be retained only from a single actual observation. No inferred coordinates, cross-gap fill, or identity recognition.
+
+Public native MediaPipe Python 0.10.32 CPU 5 Hz replay: clear portrait squat remains 70/70 whole-body with four body candidates; all three crowded competition partial excerpts remain withheld (0/34). This is a development replay, not an independent accuracy or on-device benchmark. Synthetic tests cover quarter-turn transforms, valid focused bench geometry, contradictory views, rival boxes, partial leg masking, fusion withholding and UI localization. Real-world bench tracking remains an open limitation.
+
+Next: experiment with a dedicated bench-focused detector/pose pipeline, evaluate crop orientation and coverage using annotated reference footage, and preserve explicit uncertainty.
