@@ -78,7 +78,7 @@ export function applySmartJointRecovery(samples,plan,results){
   if(!anchors.length||anchors.some(o=>!sjCompatible(o,da)||!sjCompatible(o,db))){
    record.status='anchor-disagreement';details.push(record);continue;
   }
-  updated[req.index]={...a,scanKind:'crop',requestedAt:req.at,cropEvidence:'two-scale-agreement'};
+  updated[req.index]={...a,scanKind:'crop',validatedSide:plan.side,requestedAt:req.at,cropEvidence:'two-scale-agreement'};
   record.status='recovered';details.push(record);
  }
  const after=analyzeContinuousPoseMotion(updated,plan.lift,opts);

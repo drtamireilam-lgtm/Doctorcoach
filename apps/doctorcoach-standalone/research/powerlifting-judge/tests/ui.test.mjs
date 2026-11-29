@@ -222,3 +222,11 @@ test('22.0 focused action runs two actual-shaped crop requests for missing singl
  e.get('language').click();assert.match(e.get('poseSmartStatus').textContent,/Recovered by two-scale agreement: 1/);
  h.lifts[1].click();assert.match(e.get('poseSmartStatus').textContent,/No focused scan yet/);
 });
+test('23.0 complementary-side demo exposes matched and single counts without double-counting, bilingual and reset',()=>{
+ const h=harness(),e=h.elements;e.get('dualRepDemo').click();
+ assert.equal(e.get('repMotionMode').value,'dual-side');assert.match(e.get('repDualCompare').textContent,/התאמות דו־צדדיות: 1/);
+ assert.match(e.get('repDualCompare').textContent,/צד אחד בלבד: 2/);assert.equal(e.get('repFusionGapCount').textContent,'1');
+ e.get('language').click();assert.match(e.get('repDualCompare').textContent,/Bilateral matches: 1/);
+ e.get('repMotionMode').value='turning-points';e.get('repMotionMode').onchange();assert.equal(e.get('repDualCompare').textContent,'');
+ h.lifts[1].click();assert.equal(e.get('repFusionExport').disabled,true);
+});

@@ -20,3 +20,15 @@ export function syntheticRepFusion(lift='squat',{occlusion=true,continuous=false
  }
  return {frames,poseSamples,source:'synthetic',poseSource:'synthetic',lift,width:320,height:480};
 }
+
+export function syntheticDualSideExample(lift='squat'){
+ const a=syntheticRepFusion(lift);
+ for(const s of a.poseSamples){
+  const side=s.t>=2.6&&s.t<5.2?'left':s.t>=5.2?'right':null;
+  if(!side)continue;
+  const ids=side==='left'?[11,23,25,27,13,15]:[12,24,26,28,14,16];
+  for(const i of ids)s.points[i]=null;
+  for(const key of ['Knee','Hip','Elbow'])s.angles[side+key]=null;
+ }
+ return a;
+}
