@@ -1,0 +1,219 @@
+{
+  "schema": "dc-external-angle-table-audit-v2",
+  "modelSha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+  "clipsSelected": 48,
+  "skippedFrameAlignment": 1,
+  "all": {
+    "clips": 47,
+    "sampledOriginalFrames": 936,
+    "channels": {
+      "leftKnee": {
+        "referenceFrames": 936,
+        "matched": 629,
+        "maeDegrees": 12.28,
+        "rmseDegrees": 16.97,
+        "signedMeanDifferenceDegrees": -0.51
+      },
+      "rightKnee": {
+        "referenceFrames": 936,
+        "matched": 228,
+        "maeDegrees": 11.45,
+        "rmseDegrees": 17.39,
+        "signedMeanDifferenceDegrees": 2.11
+      },
+      "leftHip": {
+        "referenceFrames": 936,
+        "matched": 689,
+        "maeDegrees": 12.52,
+        "rmseDegrees": 18.37,
+        "signedMeanDifferenceDegrees": -5.26
+      },
+      "rightHip": {
+        "referenceFrames": 936,
+        "matched": 234,
+        "maeDegrees": 14.08,
+        "rmseDegrees": 24.21,
+        "signedMeanDifferenceDegrees": 2.37
+      },
+      "torsoLean": {
+        "referenceFrames": 879,
+        "matched": 846,
+        "maeDegrees": 6.19,
+        "rmseDegrees": 9.44,
+        "signedMeanDifferenceDegrees": 2.78
+      }
+    },
+    "temporalOnIdenticalFrames": {
+      "leftKnee": {
+        "matched": 318,
+        "rawMaeDegrees": 9.35,
+        "medianMaeDegrees": 8.99
+      },
+      "rightKnee": {
+        "matched": 127,
+        "rawMaeDegrees": 7.7,
+        "medianMaeDegrees": 7.0
+      },
+      "leftHip": {
+        "matched": 296,
+        "rawMaeDegrees": 8.37,
+        "medianMaeDegrees": 8.29
+      },
+      "rightHip": {
+        "matched": 102,
+        "rawMaeDegrees": 7.3,
+        "medianMaeDegrees": 7.67
+      },
+      "torsoLean": {
+        "matched": 535,
+        "rawMaeDegrees": 5.03,
+        "medianMaeDegrees": 4.83
+      }
+    }
+  },
+  "byPublishedSplit": {
+    "testing": {
+      "clips": 20,
+      "sampledOriginalFrames": 437,
+      "channels": {
+        "leftKnee": {
+          "referenceFrames": 437,
+          "matched": 381,
+          "maeDegrees": 12.34,
+          "rmseDegrees": 17.27,
+          "signedMeanDifferenceDegrees": -2.6
+        },
+        "rightKnee": {
+          "referenceFrames": 437,
+          "matched": 22,
+          "maeDegrees": 15.58,
+          "rmseDegrees": 21.32,
+          "signedMeanDifferenceDegrees": 1.14
+        },
+        "leftHip": {
+          "referenceFrames": 437,
+          "matched": 412,
+          "maeDegrees": 12.46,
+          "rmseDegrees": 18.86,
+          "signedMeanDifferenceDegrees": -5.18
+        },
+        "rightHip": {
+          "referenceFrames": 437,
+          "matched": 26,
+          "maeDegrees": 44.51,
+          "rmseDegrees": 56.32,
+          "signedMeanDifferenceDegrees": 32.17
+        },
+        "torsoLean": {
+          "referenceFrames": 399,
+          "matched": 382,
+          "maeDegrees": 6.13,
+          "rmseDegrees": 10.07,
+          "signedMeanDifferenceDegrees": 2.32
+        }
+      },
+      "temporalOnIdenticalFrames": {
+        "leftKnee": {
+          "matched": 200,
+          "rawMaeDegrees": 8.88,
+          "medianMaeDegrees": 8.68
+        },
+        "rightKnee": {
+          "matched": 1,
+          "rawMaeDegrees": 7.72,
+          "medianMaeDegrees": 7.72
+        },
+        "leftHip": {
+          "matched": 200,
+          "rawMaeDegrees": 8.11,
+          "medianMaeDegrees": 8.16
+        },
+        "rightHip": {
+          "matched": 2,
+          "rawMaeDegrees": 77.63,
+          "medianMaeDegrees": 78.53
+        },
+        "torsoLean": {
+          "matched": 260,
+          "rawMaeDegrees": 4.65,
+          "medianMaeDegrees": 4.34
+        }
+      }
+    },
+    "training": {
+      "clips": 27,
+      "sampledOriginalFrames": 499,
+      "channels": {
+        "leftKnee": {
+          "referenceFrames": 499,
+          "matched": 248,
+          "maeDegrees": 12.19,
+          "rmseDegrees": 16.51,
+          "signedMeanDifferenceDegrees": 2.7
+        },
+        "rightKnee": {
+          "referenceFrames": 499,
+          "matched": 206,
+          "maeDegrees": 11.0,
+          "rmseDegrees": 16.92,
+          "signedMeanDifferenceDegrees": 2.21
+        },
+        "leftHip": {
+          "referenceFrames": 499,
+          "matched": 277,
+          "maeDegrees": 12.61,
+          "rmseDegrees": 17.61,
+          "signedMeanDifferenceDegrees": -5.38
+        },
+        "rightHip": {
+          "referenceFrames": 499,
+          "matched": 208,
+          "maeDegrees": 10.28,
+          "rmseDegrees": 16.21,
+          "signedMeanDifferenceDegrees": -1.36
+        },
+        "torsoLean": {
+          "referenceFrames": 480,
+          "matched": 464,
+          "maeDegrees": 6.24,
+          "rmseDegrees": 8.89,
+          "signedMeanDifferenceDegrees": 3.15
+        }
+      },
+      "temporalOnIdenticalFrames": {
+        "leftKnee": {
+          "matched": 118,
+          "rawMaeDegrees": 10.14,
+          "medianMaeDegrees": 9.51
+        },
+        "rightKnee": {
+          "matched": 126,
+          "rawMaeDegrees": 7.7,
+          "medianMaeDegrees": 7.0
+        },
+        "leftHip": {
+          "matched": 96,
+          "rawMaeDegrees": 8.91,
+          "medianMaeDegrees": 8.58
+        },
+        "rightHip": {
+          "matched": 100,
+          "rawMaeDegrees": 5.9,
+          "medianMaeDegrees": 6.25
+        },
+        "torsoLean": {
+          "matched": 275,
+          "rawMaeDegrees": 5.38,
+          "medianMaeDegrees": 5.3
+        }
+      }
+    }
+  },
+  "limitations": [
+    "Exact decoded original frame indices matched published 1-based rows only where counts and sequences agree; CSV index convention is inferred, not independently confirmed.",
+    "External table angle definitions, side, annotation method and validity are unknown. Left and right compared separately, not selected by smaller error.",
+    "Descriptive disagreement only, not independent ground truth or lockout/technique classification.",
+    "Selected development sample, not a blinded test; model not retrained.",
+    "Temporal comparison uses the same three-neighbor angle values, no missing samples, gap <= 0.25 s, angle range <=25 degrees and identical eligible frames. App additionally requires same-side position/torso continuity within an event; angle-table comparison is descriptive, not event accuracy."
+  ]
+}

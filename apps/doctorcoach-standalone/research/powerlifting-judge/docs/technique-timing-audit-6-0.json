@@ -1,0 +1,72 @@
+{
+  "schema": "dc-technique-validation-audit-v1",
+  "groups": {
+    "bodyweight-squat": {
+      "clips": 150,
+      "rawComplete": 211,
+      "refined": 211,
+      "angleWindow": 162,
+      "withheld": 0
+    },
+    "competition-bench": {
+      "clips": 16,
+      "rawComplete": 0,
+      "refined": 0,
+      "angleWindow": 0,
+      "withheld": 0
+    },
+    "studio-squat": {
+      "clips": 1,
+      "rawComplete": 4,
+      "refined": 4,
+      "angleWindow": 1,
+      "withheld": 0
+    },
+    "studio-bench": {
+      "clips": 1,
+      "rawComplete": 3,
+      "refined": 3,
+      "angleWindow": 3,
+      "withheld": 0
+    },
+    "selected-deadlift": {
+      "clips": 24,
+      "rawComplete": 6,
+      "refined": 6,
+      "angleWindow": 4,
+      "withheld": 0
+    }
+  },
+  "studioComparison": [
+    {
+      "rawTime": 3,
+      "alternativeTime": 2.8,
+      "observedSpan": 1,
+      "barEntry": 2.9,
+      "rawAbsDifference": 0.1,
+      "alternativeAbsDifference": 0.1
+    },
+    {
+      "rawTime": 7.8,
+      "alternativeTime": 7.2,
+      "observedSpan": 1.2,
+      "barEntry": 7.533333333333333,
+      "rawAbsDifference": 0.267,
+      "alternativeAbsDifference": 0.333
+    },
+    {
+      "rawTime": 12.6,
+      "alternativeTime": 12.2,
+      "observedSpan": 1.4,
+      "barEntry": 12.633333333333333,
+      "rawAbsDifference": 0.033,
+      "alternativeAbsDifference": 0.433
+    }
+  ],
+  "limitations": [
+    "development recordings, not independently annotated",
+    "wrist lower-band and bar lower-band entry are different observations; ordered studio comparison only",
+    "no adjudication or candidate count merged",
+    "no athlete identity or load prediction"
+  ]
+}

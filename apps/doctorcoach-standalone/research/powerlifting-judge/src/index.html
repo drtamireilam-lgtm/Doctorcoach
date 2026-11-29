@@ -169,11 +169,17 @@
    <label class="check"><input id="techComplete" type="checkbox"><span data-i="techComplete">כל האירועים הנראים בהקלטה תויגו (או שאין אירועים)</span></label>
    <div class="controls"><button id="techLock" data-i="techLock">נעל תיוג לפני ניתוח</button><button id="techRefExport" data-i="techRefExport">ייצוא תיוג בלבד</button></div>
    <label class="button" for="techRefImport" data-i="techRefImport">ייבוא תיוג חיצוני</label><input id="techRefImport" type="file" class="visually-hidden" accept=".json,application/json">
-   <div class="controls"><button id="techComparePose" data-i="techComparePose">השווה זמני גוף</button><button id="techCompareBar" data-i="techCompareBar">השווה זמני מוט</button></div>
+   <div class="controls"><button id="techComparePose" data-i="techComparePose">השווה זמני גוף</button><button id="techCompareBar" data-i="techCompareBar">השווה זמני מוט</button><button id="techCompareRefined" data-i="techCompareRefined">השווה תזמון משופר</button></div>
    <p id="techComparison" class="status" role="status"></p>
    <div class="metrics"><div><small data-i="techMatched">תואמים</small><strong id="techMatched">—</strong></div><div><small data-i="techMissing">אירועי ייחוס ללא התאמה</small><strong id="techMissing">—</strong></div><div><small data-i="techExtra">מועמדים ללא התאמה</small><strong id="techExtra">—</strong></div></div>
    <p data-i="techCompareLimit" class="muted">השוואת זמנים בלבד, עד 0.35 שניות ובהתאמה חד־חד ערכית. אינה אימות עצמאי או השוואה של חוקיות טכניקה.</p>
   </details>
+  <h3>Technique Validation 6.0</h3>
+  <p data-i="tvHelp">מועמדים משופרים: כניסה לרצועת גובה שורש כף היד בבנץ׳, כניסה ליציבות עליונה בדדליפט, וחלון זוויות תלת־פריימי. לא קביעה של מגע, עומק או נעילה חוקית.</p>
+  <p id="tvCount" class="status" role="status"></p>
+  <div class="pose-table-wrap"><table class="pose-table"><thead><tr><th data-i="tvRaw">זמן גולמי (s)</th><th data-i="tvRefined">זמן תצפית חלופי (s)</th><th data-i="tvSpan">משך נצפה (s)</th><th data-i="tvAngles">זווית גולמית / חציון / טווח</th></tr></thead><tbody id="tvRows"></tbody></table></div>
+  <button id="tvExport" disabled data-i="tvExport">ייצוא לסקירה ב-Smart Training</button>
+  <p class="muted" data-i="tvLimit">חלון זווית מוצג רק כאשר שלושת הפריימים רציפים ויציבים מספיק. חסרים אינם מושלמים. החיווי החלופי אינו בהכרח מדויק יותר. העברה לקריאה בלבד, ללא שינוי אימון.</p>
   <button id="techExport" disabled data-i="techExport">ייצוא דוח טכניקה מקומי</button>
   <p data-i="techLimit" class="muted">מרכזי מפרקים אינם משטחי גוף; זוויות במישור תמונה אינן נעילה אנטומית. יציבות מוט אינה הוכחה למגע בחזה. אין שינוי משקל אוטומטי.</p>
  </section>

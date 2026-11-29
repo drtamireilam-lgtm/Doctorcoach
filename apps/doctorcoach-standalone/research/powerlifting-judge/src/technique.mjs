@@ -1,3 +1,4 @@
+import {refinePoseEvent} from './technique-validation.mjs';
 // Projected evidence and user-attested timestamp comparison, not automatic technique grading.
 const teFinite=Number.isFinite,teRound=n=>Math.round(n*1000)/1000;
 export const TECH_REFERENCE_SCHEMA='dc-technique-reference-v1';
@@ -16,24 +17,25 @@ export function validateTechniqueReference(data){
  return {schema:TECH_REFERENCE_SCHEMA,lift:data.lift,recordingSha256:data.recordingSha256,duration:data.duration,events};
 }
 /** Each predicted event belongs to one evidence method. The two counts are never combined. */
-export function buildTechniqueEvidence({motion,source='',poseSource='',poseSamples=[],frames=[],duration,recordingSha256=null}={}){
- const empty={schema:'dc-technique-evidence-v1',source,lift:motion?.lift??null,recordingSha256:teDigest(recordingSha256)?recordingSha256:null,duration:teFinite(duration)?duration:null,methods:{pose:{events:[],full:false,samples:0},bar:{events:[],full:false,samples:0}},partialPose:0,partialBar:0,officialJudgment:null,loadRecommendation:null,independentlyValidated:false};
+export function buildTechniqueEvidence({motion,source='',poseSource='',poseSamples=[],frames=[],duration,width,height,recordingSha256=null}={}){
+ const empty={schema:'dc-technique-evidence-v1',source,lift:motion?.lift??null,recordingSha256:teDigest(recordingSha256)?recordingSha256:null,duration:teFinite(duration)?duration:null,methods:{pose:{events:[],full:false,samples:0},bar:{events:[],full:false,samples:0},'pose-refined':{events:[],full:false,samples:0}},partialPose:0,partialBar:0,officialJudgment:null,loadRecommendation:null,independentlyValidated:false};
  if(source!=='local-video'||motion?.source!=='local-video'||!Object.hasOwn(TECH_FINDINGS,motion.lift)||!teFinite(duration)||duration<=0||duration>3600)return empty;
  const lift=motion.lift,poseTiming=poseSource==='local-model'?teTiming(poseSamples,duration):teTiming([],duration),barTiming=teTiming(frames,duration);
  const inTime=t=>teFinite(t)&&t>=0&&t<=duration+.001;
  const pose=poseSource==='local-model'&&poseTiming.samples?motion.poseMotion:null;
- const poseEvents=[];for(const r of pose?.rows??[]){if(r.kind==='pose-partial-extension'||!['left','right'].includes(r.side))continue;
+ const poseEvents=[],refinedEvents=[];for(const r of pose?.rows??[]){if(r.kind==='pose-partial-extension'||!['left','right'].includes(r.side))continue;
   const at=lift==='deadlift'?r.ascentEnd:r.bottomAt;if(!inTime(at))continue;
   const q=poseSamples.find(s=>Math.abs(s.t-at)<.001&&s.status==='measured'&&s.personCount===1);if(!q)continue;
   const side=r.side,angles=lift==='bench'?{elbow:teAngle(q.angles?.[side+'Elbow'])}:{knee:teAngle(q.angles?.[side+'Knee']),hip:teAngle(q.angles?.[side+'Hip'])};
   if(Object.values(angles).some(v=>v===null))continue;
   const px=lift==='squat'&&teFinite(q.depthProxy?.[side])&&Math.abs(q.depthProxy[side])<=100?q.depthProxy[side]:null;
   poseEvents.push({id:r.id,t:at,side,angles,hipKneeCenterDifferencePercent: px,torsoLean:teFinite(q.torsoLean)&&q.torsoLean>=0&&q.torsoLean<=90?q.torsoLean:null,lowerStillSeconds:null,officialJudgment:null});
+  const refined=refinePoseEvent(r,poseSamples,lift,{width,height});if(refined&&inTime(refined.t)&&inTime(refined.confirmationAt))refinedEvents.push({id:r.id,side,...refined,officialJudgment:null});
  }
  const barEvents=[];if(barTiming.samples)for(const r of motion.rows??[]){if(r.kind!=='closed-motion-candidate')continue;const at=lift==='deadlift'?r.ascentEnd:r.bottomEnter;if(!inTime(at))continue;
   barEvents.push({id:r.id,t:at,side:null,angles:null,hipKneeCenterDifferencePercent:null,torsoLean:null,lowerStillSeconds:lift==='bench'&&teFinite(r.bottomStillSeconds)&&r.bottomStillSeconds>=0?r.bottomStillSeconds:null,officialJudgment:null});
  }
- return {...empty,eventDefinition:lift==='deadlift'?'observed-end-of-ascent':'observed-lower-point (pose minimum angle indicator; bar lower-band entry)',methods:{pose:{...poseTiming,events:poseEvents.sort((a,b)=>a.t-b.t)},bar:{...barTiming,events:barEvents.sort((a,b)=>a.t-b.t)}},partialPose:pose?.partialCandidates??0,partialBar:motion.partialCandidates??0};
+ return {...empty,eventDefinition:lift==='deadlift'?'observed-end-of-ascent':'observed-lower-point (pose minimum angle indicator; bar lower-band entry)',methods:{pose:{...poseTiming,events:poseEvents.sort((a,b)=>a.t-b.t)},bar:{...barTiming,events:barEvents.sort((a,b)=>a.t-b.t)},'pose-refined':{...poseTiming,full:poseTiming.full&&teFinite(width)&&teFinite(height)&&width>=16&&height>=16,events:refinedEvents.sort((a,b)=>a.t-b.t)}},partialPose:pose?.partialCandidates??0,partialBar:motion.partialCandidates??0};
 }
 // Ordered one-to-one matching: maximize count, then minimize total absolute timing error.
 function teMatch(ref,pred,tolerance){
@@ -50,7 +52,7 @@ export function compareTechniqueReference(evidence,reference,{method='pose',blin
  if(!blinded||!exhaustive)return fail('attestations-required');
  let ref;try{ref=validateTechniqueReference(reference);}catch{return fail('invalid-reference');}
  if(evidence?.source!=='local-video'||!teDigest(evidence.recordingSha256)||ref.recordingSha256!==evidence.recordingSha256||ref.lift!==evidence.lift||!teFinite(evidence.duration)||Math.abs(ref.duration-evidence.duration)>.05)return fail('recording-mismatch');
- if(!['pose','bar'].includes(method)||!teFinite(tolerance)||tolerance<=0||tolerance>.35)return fail('invalid-comparison');
+ if(!['pose','bar','pose-refined'].includes(method)||!teFinite(tolerance)||tolerance<=0||tolerance>.35)return fail('invalid-comparison');
  const model=evidence.methods?.[method];if(!model?.full||!Array.isArray(model.events)||model.events.length>300)return fail('full-recording-scan-required');
  if(model.events.some((e,i)=>!teFinite(e.t)||e.t<0||e.t>ref.duration+.001||i&&e.t<=model.events[i-1].t))return fail('invalid-model-timing');
  const pairs=teMatch(ref.events,model.events,tolerance),matched=pairs.length,missing=ref.events.length-matched,extra=model.events.length-matched;

@@ -167,7 +167,16 @@ async function workoutJourney(r,page,lang,width,owner){
  const history=(await json(page,'/api/training')).history;assert.equal(history[0].id,session.id);assert.equal(history[0].items[0].results[0].weight,60);assert.equal(history[0].items[0].results[0].actualRpe,6);assert.equal((await json(page,'/api/program')).access.programTitle,title);
  await page.reload();await page.locator('#workout-history-list').waitFor();assert.equal((await json(page,'/api/training')).history[0].id,session.id);
  assert.equal(history[0].items[0].results[3].weight,57.125);
- check(stage,{savedWorkout:session.id,actualRpe:6,repetitions:workoutReps,weight:60,nextLoad:firstNextLoad,completedSets:4,fatigueCeiling:58,manualFinalLoad:57.125,realPersistence:true});
+ const techReviewFile=process.env.DC_PILOT_TECH_REVIEW_FILE;
+ if(techReviewFile){
+  const panel=page.locator('[data-technique-review="local-only"]');await panel.waitFor();const before=(await json(page,'/api/training')).history[0],mutations=[];
+  const listener=req=>{if(!['GET','HEAD'].includes(req.method())&&['/api/training','/api/program'].includes(new URL(req.url()).pathname))mutations.push(req.method());};page.on('request',listener);
+  try{await panel.locator('input[type=file]').setInputFiles(resolve(techReviewFile));await panel.locator('tbody tr').first().waitFor();assert.ok(await panel.locator('tbody tr').count()>0);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.deepEqual((await json(page,'/api/training')).history[0],before);assert.deepEqual(mutations,[]);
+   await panel.getByRole('button',{name:lang==='he'?'נקה סקירה':'Clear review'}).click();assert.equal(await panel.locator('tbody tr').count(),0);await panel.locator('input[type=file]').setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({automaticLoadAdjustment:true}))});await panel.getByRole('alert').waitFor();assert.deepEqual((await json(page,'/api/training')).history[0],before);assert.deepEqual(mutations,[]);
+  }finally{page.off('request',listener);}
+ }
+
+ check(stage,{savedWorkout:session.id,actualRpe:6,repetitions:workoutReps,weight:60,nextLoad:firstNextLoad,completedSets:4,fatigueCeiling:58,manualFinalLoad:57.125,realPersistence:true,techniqueReviewReadOnly:!!techReviewFile});
  return {sessionId:session.id,coach};
 }
 
