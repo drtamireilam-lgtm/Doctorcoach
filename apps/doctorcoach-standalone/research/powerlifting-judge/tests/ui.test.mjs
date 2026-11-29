@@ -308,3 +308,19 @@ test('30.0 adaptive bench UI retains actual gaps, separates recovery and resets'
  e.get('language').click();assert.match(e.get('benchStatus').textContent,/Adaptive grayscale texture.*Tracking segments: 2.*Confirmed recoveries: 1/);
  e.get('benchClear').click();assert.equal(h.eval('benchMarkerRows.length'),0);
 });
+test('cycle-reference annotation requires paused unseen footage, saves sequential boundaries and isolates source',()=>{
+ const h=harness(),e=h.elements;h.eval("mediaMode='file';v.duration=12;v.videoWidth=180;v.videoHeight=320;v.currentTime=1;v.seeking=false;techDigest='a'.repeat(64);renderCycleReference();");
+ e.get('annotationSession').value='coach-01';assert.equal(e.get('cycleStart').disabled,false);e.get('cycleStart').click();
+ h.eval('v.currentTime=2;renderCycleReference()');e.get('cycleBottom').click();
+ h.eval('v.currentTime=3;renderCycleReference()');e.get('cycleEnd').click();
+ assert.equal(h.eval('cycleDraft.length'),1);assert.equal(h.eval('cycleDraft[0].bottom'),2);
+ assert.equal(e.get('cycleExport').disabled,true);e.get('cycleExhaustive').checked=true;e.get('cycleExhaustive').onchange();assert.equal(e.get('cycleExport').disabled,false);
+ h.eval('exposeTechnique()');assert.equal(e.get('cycleExport').disabled,true);assert.equal(e.get('cycleStart').disabled,true);
+ h.lifts[2].click();assert.equal(h.eval('cycleDraft.length'),0);
+ h.eval("mediaMode='file';v.duration=12;v.currentTime=1;v.seeking=false;techDigest='b'.repeat(64);renderCycleReference();");e.get('cycleStart').click();assert.equal(h.eval('cyclePending.start===cyclePending.bottom'),true);assert.equal(e.get('cycleBottom').disabled,true);
+ h.eval('v.currentTime=2;renderCycleReference()');e.get('cycleEnd').click();assert.equal(h.eval('cycleDraft.length'),1);
+});
+test('plate contour is selectable as an explicit RGBA bar mode',()=>{
+ const h=harness(),e=h.elements;h.eval("mediaMode='file';v.duration=2;v.videoWidth=180;v.videoHeight=320;v.currentTime=0;v.seeking=false;imageData=()=>{canvas.width=180;canvas.height=320;const a=new Uint8Array(180*320*4);for(let y=0;y<320;y++)for(let x=0;x<180;x++){const dx=x-76,dy=y-130,p=dx*dx/144+dy*dy/400<1?[135,50,55]:[30,30,30],q=(dx>=-2&&dx<=22&&dy===0)||(dx===0&&Math.abs(dy)<=3)?[210,210,210]:p;a.set([...q,255],(y*180+x)*4);}return a;};");
+ e.get('trackMode').value='plate-contour';e.get('player').listeners.click({clientX:76,clientY:130});assert.equal(h.eval('tracker instanceof PlateContourTracker'),true);assert.equal(h.eval('barSeedMethod'),'manual-plate-contour');assert.equal(e.get('track').disabled,false);
+});
