@@ -375,3 +375,13 @@ html.light .onboarding-progress{background:#fff;color:#1b1b24;border-color:#d8d8
 .dc-ui3 .smart-set-fields:has([data-set-slider]){grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
 .dc-ui3 .smart-set-fields [data-set-slider] input[type=range]{padding:0;height:44px;min-height:44px}
 .dc-ui3 .smart-set-fields [data-set-slider] label{display:block;line-height:1.3}
+
+/* Phone logging: give precise ranges the entire card width instead of a
+   narrow half-column. Keep the numeric fields beside their labels. */
+@media (max-width:600px){
+ .dc-ui3 .smart-set-fields:has([data-set-slider]){grid-template-columns:minmax(0,1fr);gap:12px}
+ .dc-ui3 .smart-set-fields:has([data-set-slider])>label,
+ .dc-ui3 .smart-set-fields:has([data-set-slider])>.repetition-entry>label,
+ .dc-ui3 .smart-set-fields:has([data-set-slider])>.effort-entry>label{grid-template-columns:minmax(0,1fr) minmax(76px,104px);align-items:center}
+ .dc-ui3 .smart-set-fields:has([data-set-slider]) .dc-set-range input[type=range]{scroll-margin-block:120px;}
+}

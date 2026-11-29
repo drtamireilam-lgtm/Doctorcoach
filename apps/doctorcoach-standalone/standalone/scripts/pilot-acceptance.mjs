@@ -27,7 +27,10 @@ const label=(s,lang)=>lang==='he'?s:bilingualLabels[s]??en[he.indexOf(s)]??s;
 const selectedLanguage=process.env.DC_PILOT_LANGUAGE;assert.ok(!selectedLanguage||['he','en'].includes(selectedLanguage),'DC_PILOT_LANGUAGE must be he or en');
 const engine=process.env.DC_PILOT_ENGINE??'chromium';assert.ok(['chromium','webkit'].includes(engine),'DC_PILOT_ENGINE must be chromium or webkit');
 const iphone=devices['iPhone 13'];const {defaultBrowserType,...iphoneContext}=iphone;
-const matrix=(engine==='webkit'?[{lang:'he',width:iphone.viewport.width},{lang:'en',width:iphone.viewport.width}]:[{lang:'he',width:390},{lang:'en',width:1440}]).filter(value=>!selectedLanguage||value.lang===selectedLanguage);report.matrix=matrix;report.engine=engine;report.device=engine==='webkit'?'Playwright iPhone 13 / touch viewport on Linux (not physical iOS)':'Desktop Chromium with responsive viewport';
+const mobileTouch=process.env.DC_PILOT_MOBILE_TOUCH==='1';
+const workoutOnly=process.env.DC_PILOT_WORKOUT_ONLY==='1';
+assert.ok(!mobileTouch||engine==='chromium','mobile touch CDP checks require Chromium');
+const matrix=(engine==='webkit'||mobileTouch?[{lang:'he',width:iphone.viewport.width},{lang:'en',width:iphone.viewport.width}]:[{lang:'he',width:390},{lang:'en',width:1440}]).filter(value=>!selectedLanguage||value.lang===selectedLanguage);report.matrix=matrix;report.engine=engine;report.device=engine==='webkit'?'Playwright iPhone 13 / touch viewport on Linux (not physical iOS)':mobileTouch?'Chromium iPhone 13 viewport and emulated touch (not Safari or physical iOS)':'Desktop Chromium with responsive viewport';
 let stage='startup',browser;
 const check=(name,details={})=>{report.checks.push({name,...details});console.log('PASS',name);};
 const saveReport=()=>writeFile(resolve(evidence,'results.json'),JSON.stringify(report,null,2));
@@ -35,6 +38,34 @@ async function api(page,path,body,method=body===undefined?'GET':'POST'){
  return page.evaluate(async({path,body,method})=>{const r=await fetch(path,{method,headers:{'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:r.status,value:await r.json()};},{path,body,method});
 }
 async function json(page,path,body,method){const r=await api(page,path,body,method);assert.equal(r.status,200,path+': '+JSON.stringify(r.value));return r.value;}
+async function touchQuickValues(page,row,fields,ranges,lang,width){
+ const cdp=await page.context().newCDPSession(page);
+ async function drag(range,to){
+  await range.evaluate(el=>el.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"}));
+  const box=await range.boundingBox();assert.ok(box&&box.height>=44,'range must have a 44 CSS px touch target');
+  assert.ok(box.x>=-1&&box.x+box.width<=width+1,'range must fit the viewport');assert.ok(box.width>=width*.55,'touch slider should use full card width');
+  const limits=await range.evaluate(el=>({min:Number(el.min),max:Number(el.max),value:Number(el.value),dir:getComputedStyle(el).direction}));assert.equal(limits.dir,'ltr');
+  const inset=9, x=v=>box.x+inset+(box.width-2*inset)*(v-limits.min)/(limits.max-limits.min),y=box.y+box.height/2;
+  assert.equal(await range.evaluate((el,point)=>document.elementFromPoint(point.x,point.y)===el,{x:x(limits.value),y}),true,'range must not be obscured by sticky navigation');
+  const send=(type,points)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:points});
+  await send('touchStart',[{x:x(limits.value),y}]);
+  for(let i=1;i<=12;i++)await send('touchMove',[{x:x(limits.value)+(x(to)-x(limits.value))*i/12,y}]);
+  await send('touchEnd',[]);
+ }
+ try{
+  await drag(ranges.nth(0),35);assert.equal(await fields.nth(1).inputValue(),'35');
+  await drag(ranges.nth(0),1);assert.equal(await fields.nth(1).inputValue(),'1');
+  await drag(ranges.nth(0),10);assert.equal(await fields.nth(1).inputValue(),'10');
+  await drag(ranges.nth(2),6);assert.equal(await fields.nth(3).inputValue(),'6');
+  await drag(ranges.nth(2),8.5);assert.equal(await fields.nth(3).inputValue(),'8.5');
+  await drag(ranges.nth(2),6.5);assert.equal(await fields.nth(3).inputValue(),'6.5');
+  await ranges.nth(2).press('ArrowLeft');assert.equal(await fields.nth(3).inputValue(),'6');
+  assert.equal(await fields.nth(2).inputValue(),'8');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  await row.screenshot({path:resolve(evidence,`${lang}-${width}-touch-sliders.png`)});
+  check(`${lang}/${width} touch sliders`,{repetitions:[35,1,10],actualRpe:[6,8.5,6.5,6],targetRpe:8,targetLocked:true,minimumTouchHeight:44,noHorizontalOverflow:true});
+ }finally{await cdp.detach();}
+}
 async function login(page,r,key,lang,section){
  await page.goto(r.origin+'/auth/signin?lang='+lang+'&return_to='+encodeURIComponent('/?lang='+lang+'#'+section));
  // The explicit local resend check can leave a pending code challenge. Wait
@@ -101,7 +132,7 @@ async function workoutJourney(r,page,lang,width,owner){
  const row=page.locator('.set-line').first(),fields=row.locator('.smart-set-fields input[type=number]');
  // Coached target is a separate, immutable prescription; fill actual effort only.
  assert.equal(await fields.nth(2).isDisabled(),true);assert.equal(await fields.nth(2).inputValue(),'8');
- await fields.nth(0).fill('60');const ranges=row.locator('.smart-set-fields input[type=range]');assert.equal(await ranges.count(),3);assert.equal(await ranges.nth(1).isDisabled(),true);await ranges.nth(0).fill('10');await ranges.nth(2).fill('6');assert.equal(await fields.nth(1).inputValue(),'10');assert.equal(await fields.nth(3).inputValue(),'6');
+ await fields.nth(0).fill('60');const ranges=row.locator('.smart-set-fields input[type=range]');assert.equal(await ranges.count(),3);assert.equal(await ranges.nth(1).isDisabled(),true);if(mobileTouch)await touchQuickValues(page,row,fields,ranges,lang,width);else{await ranges.nth(0).fill('10');await ranges.nth(2).fill('6');}assert.equal(await fields.nth(1).inputValue(),'10');assert.equal(await fields.nth(3).inputValue(),'6');
  await row.getByText(lang==='he'?'קל מהיעד':'Easier than target',{exact:false}).waitFor();
  assert.match(await row.locator('.workout-recommendation').innerText(),/62[.,]8571/);
  await row.locator('.set-save').click();await row.locator('.completed-set-summary').waitFor();
@@ -259,7 +290,7 @@ try{
   let r=runtime;
   try{
    if(engine==='webkit'){transport=await localPilotTransport(runtime,error=>{if(!closing)report.transportErrors.push(error);});r={...runtime,origin:transport.origin};}
-   context=await browser.newContext({...(engine==='webkit'?{...iphoneContext,ignoreHTTPSErrors:true}:{viewport:{width,height:900}}),serviceWorkers:'block'});
+   context=await browser.newContext({...(engine==='webkit'?{...iphoneContext,ignoreHTTPSErrors:true}:mobileTouch?{...iphoneContext}:{viewport:{width,height:900}}),serviceWorkers:'block'});
    report.transport=engine==='webkit'?'HTTPS loopback; native WebKit cookies; only local self-signed certificate':'Intercepted local Worker responses';
    await context.route('**/*',async route=>{try{
     const request=route.request(),u=new URL(request.url());if(u.origin!==r.origin){report.externalRequests.push(u.origin);return route.abort();}
@@ -271,12 +302,12 @@ try{
     await route.fulfill({status:response.status,headers,body});
    }catch(error){if(!closing){report.transportErrors.push(String(error));await route.abort().catch(()=>{});}}});
    page=await context.newPage();page.setDefaultTimeout(20000);page.on('pageerror',e=>report.browserErrors.push(e.message));page.on('console',message=>{if(message.type()==='error'&&!message.text().includes('status of'))console.error('PILOT browser console',message.text());});page.on('response',response=>{if(response.status()>=400)console.error('PILOT HTTP',response.status(),new URL(response.url()).pathname);});
-   const owner=r.actor('owner');await owner.login();const {sessionId}=await workoutJourney(r,page,lang,width,owner);await importsJourney(r,page,lang,width);
-   await rolesAndCalendar(r,page,owner,sessionId,lang,width);
+   const owner=r.actor('owner');await owner.login();const {sessionId}=await workoutJourney(r,page,lang,width,owner);if(!workoutOnly){await importsJourney(r,page,lang,width);
+   await rolesAndCalendar(r,page,owner,sessionId,lang,width);}
    assert.deepEqual((await r.calendarState()).blocked,[]);await saveReport();
   }catch(e){report.failures.push({stage,message:String(e),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();console.error('PILOT FAILED',stage,String(e));if(page)console.error('PILOT alerts',await page.getByRole('alert').allTextContents());if(page)await page.screenshot({path:resolve(evidence,'failure-'+lang+'.png'),fullPage:true}).catch(()=>{});throw e;}
   finally{closing=true;await page?.close();await context?.unrouteAll({behavior:'wait'});await context?.close();await transport?.close();await runtime.close();}
  }
- assert.equal(report.checks.length,6*matrix.length,'every selected journey must complete');assert.deepEqual(report.transportErrors,[]);assert.deepEqual(report.browserErrors,[]);assert.deepEqual(report.externalRequests,[]);check('all browser requests local; no browser JavaScript errors');await saveReport();
+ assert.equal(report.checks.length,((workoutOnly?1:6)+(mobileTouch?1:0))*matrix.length,'every selected journey must complete');assert.deepEqual(report.transportErrors,[]);assert.deepEqual(report.browserErrors,[]);assert.deepEqual(report.externalRequests,[]);check('all browser requests local; no browser JavaScript errors');await saveReport();
 }catch(error){if(!report.failures.length)report.failures.push({stage,message:String(error),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();throw error;}
 finally{await browser?.close();}
