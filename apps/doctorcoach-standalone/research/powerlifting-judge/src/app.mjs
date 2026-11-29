@@ -1,3 +1,4 @@
+import {makeBarBenchmarkReference,parseBarBenchmarkReference,makeBarBenchmarkTrace,evaluateBarBenchmark} from './bar-benchmark.mjs';
 import {summarizeBarCoverage} from './bar-coverage.mjs';
 import {makePilotReference,parsePilotReference,pilotReferenceMatches,evaluateTechniquePilot,techniquePilotQuality} from './technique-pilot.mjs';
 import {exportTechniqueSeries,summarizeTechniqueSeries} from './technique-intelligence.mjs';
@@ -30,6 +31,7 @@ let generation=0,demoTimer=null,mediaMode='',stream=null,url=null,tracker=null,t
 let vbtFrames=[],vbtCandidates=[],vbtReviewed=new Set(),vbtAnchorVisits=new Map(),vbtCalibration=null,vbtCalibrationMarks={},vbtMarkMode='',vbtSource='',vbtDemoCalibration=null,vbtStatusKey='vbtReady',vbtCalKey='vbtUncalibrated',vbtEpoch=0,barBreakPending=false,barCheckpointPending=false,rpeProfile=[],rpeStatusKey='rpeReady',rpeResult=null;
 let perfCopiedDraft=null,bioDemoPose=[],valReference=[],valEpoch=0,valRefKey='valAwait';
 let barAnnotations=[],annotationPending=null,annotationKey='annotationReady';
+let bbDraft=[],bbImported=null,bbReport=null,bbReportFrames=null,bbReportLength=0,bbStatusKey='',bbImportEpoch=0;
 let barScan=null,barChoice=null,barScanKey='barScanReady',barScanEpoch=0,barSeedMethod='manual';
 let smartReason='',smartLostAt=null,sensorReference=null,sensorRequested=false,sensorResult=null,sensorStatusKey='sensorReady';
 let statusKey='ready',mediaKey='',voiceEvents=[];
@@ -257,6 +259,7 @@ Object.assign(en,{
 Object.assign(he,{bcTitle:'Technique Intelligence 13.0 · כיסוי ומעקב מקוטע',bcHelp:'לאחר אובדן המוט, התקדמו לפריים ברור, סמנו מחדש את אותו מרכז והתחילו מעקב. כל סימון מחדש פותח מקטע נפרד; זמן שלא נצפה לא מושלם.',bcCoverage:'משך מעקב תומך / משך הסרטון',bcCheckpoint:'נקודות סימון מחדש',bcGaps:'מקטעים ללא תצפית רציפה',bcNone:'אין מעקב מקומי',dhPartial:'התאמת גוף–מוט במקטע חלקי בלבד (לא מתווספת לספירה)',dhPartialOnly:'מוט במקטע חלקי ללא התאמת גוף'});
 Object.assign(en,{bcTitle:'Technique Intelligence 13.0 · Tracking coverage and checkpoints',bcHelp:'After loss, advance to a clear frame, mark the same hub again, and start tracking. Each reseed starts a separate segment; unobserved time is not filled.',bcCoverage:'Supported tracking time / video duration',bcCheckpoint:'Manual checkpoints',bcGaps:'Intervals without continuous observation',bcNone:'No local bar tracking',dhPartial:'Body–bar match in a partial segment only (excluded from count)',dhPartialOnly:'Partial bar segment without body match'});
 function renderTracking(){
+ renderBenchmark();
  const r=trackingSummary(source==='bar'?frames:[]);for(const [key,value] of [['smartObserved',r.observed],['smartProvisional',r.provisional],['smartMissing',r.missing],['smartSegments',r.segments],['smartRecovered',frames.filter(f=>f.recovered===true).length]])$(key).textContent=String(value);
  const coverage=source==='bar'&&mediaMode==='file'?summarizeBarCoverage(frames,v.duration):null;
  $('bcStatus').textContent=coverage?t('bcCoverage')+': '+coverage.observedSeconds.toFixed(2)+' / '+coverage.duration.toFixed(2)+' s ('+coverage.coveragePercent.toFixed(1)+'%) · '+t('bcCheckpoint')+': '+coverage.manualCheckpoints:t('bcNone');
@@ -312,9 +315,9 @@ $('barConfirm').onclick=()=>{
  const p=barChoice,w=barScan.w,h=barScan.h;try{tracker=p.method==='hybrid'?new HybridHubTracker(barScan.data,w,h,p):new RecoveryHubTracker(barScan.data,w,h,p.x,p.y);barSeedMethod=p.method?.startsWith('dataset-')?'dataset-shortlist-confirmed':p.method==='hybrid'?'hybrid-proposal-confirmed':p.method==='learned-real-exploratory'?'real-learned-proposal-confirmed':p.method==='learned-synthetic'?'learned-proposal-confirmed':'proposal-confirmed';$('trackMode').value='recovery';clearBarScan();positionMarker(p.x/w,p.y/h);$('track').disabled=false;barScanKey='barConfirmed';mediaStatus('selectPoint');}
  catch{tracker=null;$('track').disabled=true;clearBarScan();barScanKey='barScanRejected';}renderBarScan();
 };
-function renderAnnotations(){$('annotationStatus').textContent=t(annotationKey)+' · '+barAnnotations.length;$('annotationExport').disabled=!barAnnotations.length;}
+function renderAnnotations(){$('annotationStatus').textContent=t(annotationKey)+' · '+barAnnotations.length;$('annotationExport').disabled=!barAnnotations.length;renderBenchmark();}
 function saveAnnotation(p,x=null,y=null){
- try{barAnnotations=addBarAnnotation(barAnnotations,{session:p.session,time:p.time,lift:p.lift,visibility:p.visibility,x,y});annotationKey='annotationSaved';}
+ try{barAnnotations=addBarAnnotation(barAnnotations,{session:p.session,time:p.time,lift:p.lift,visibility:p.visibility,x,y});annotationKey='annotationSaved';if(!techExposure&&techDigest&&bbDraft.length<5000)bbDraft=addBarAnnotation(bbDraft,{session:p.session,time:p.time,lift:p.lift,visibility:p.visibility,x,y});}
  catch{annotationKey='annotationInvalid';}annotationPending=null;renderAnnotations();
 }
 $('annotationAdd').onclick=()=>{
@@ -467,7 +470,7 @@ Object.assign(en,{tvHelp:'Alternative timing candidates: projected wrist lower-b
 const techLabels={'depth-below':'techDepthBelow','depth-not-below':'techDepthNotBelow','still-seen':'techStillSeen','still-not-seen':'techStillNotSeen','extension-seen':'techExtensionSeen','extension-not-seen':'techExtensionNotSeen',uncertain:'techUncertain'};
 let tpRefs=[null,null],tpFileEpoch=[0,0],tpError='',tpResult=null,tpKey=null;
 let techEpoch=0,techDigest=null,techHashKey='',techExposure=false,techDraft=[],techReference=null,techImported=false,techRefKey='',techEvidence=null,techKey=null,techComparison=null,techError=false,techOptionsKey='';
-function resetTechnique(){techEpoch++;tpRefs=[null,null];tpFileEpoch=[0,0];tpError='';tpResult=null;tpKey=null;$('tpCode').value='';$('tpIndependent').checked=false;techDigest=null;techHashKey='';techExposure=false;techDraft=[];techReference=null;techImported=false;techRefKey='';techEvidence=null;techKey=null;techComparison=null;techError=false;$('techBlind').checked=false;$('techComplete').checked=false;}
+function resetTechnique(){resetBarBenchmark();techEpoch++;tpRefs=[null,null];tpFileEpoch=[0,0];tpError='';tpResult=null;tpKey=null;$('tpCode').value='';$('tpIndependent').checked=false;techDigest=null;techHashKey='';techExposure=false;techDraft=[];techReference=null;techImported=false;techRefKey='';techEvidence=null;techKey=null;techComparison=null;techError=false;$('techBlind').checked=false;$('techComplete').checked=false;}
 async function setTechniqueFile(file){const epoch=techEpoch;techHashKey='techHashing';renderTechnique();try{if(!Number.isFinite(file.size)||file.size>50*1024*1024||!globalThis.crypto?.subtle)throw Error('Fingerprint unavailable');const bytes=await file.arrayBuffer(),hash=await crypto.subtle.digest('SHA-256',bytes);if(epoch!==techEpoch)return;techDigest=[...new Uint8Array(hash)].map(b=>b.toString(16).padStart(2,'0')).join('');techHashKey='';}catch{if(epoch!==techEpoch)return;techHashKey='techHashFailed';}renderTechnique();}
 function exposeTechnique(){if(mediaMode==='file'){techExposure=true;techRefKey='';renderTechnique();}}
 const techVideoReady=()=>mediaMode==='file'&&Number.isFinite(v.duration)&&v.duration>0&&v.duration<=3600;
@@ -515,6 +518,7 @@ function renderDeadlift11(evidence){
  $('dl11Bar').textContent=r?.barComparisonAvailable?t('dl11BarSome')+': '+r.barPairs.length+' / '+r.events.length:t('dl11BarNone');
 }
 function renderTechnique(){
+ renderBenchmark();
  const x=techInputs(),key=techSignature(x);if(techKey&&(!techKey.signature.every((v,i)=>Object.is(v,key[i]))||techKey.frames!==x.frames&&x.frames.length||techKey.poses!==x.poseSamples&&x.poseSamples.length||tracking||poseRunning)){techEvidence=null;techKey=null;techComparison=null;techError=false;}
  const local=techVideoReady(),ready=local&&x.source==='local-video'&&(x.poseSamples.length||x.frames.length)&&!tracking&&!poseRunning;
  $('techObserve').disabled=!ready;$('techExport').disabled=!techEvidence;
@@ -553,4 +557,27 @@ $('techComparePose').onclick=()=>compareTech('pose');$('techCompareBar').onclick
 $('tiExport').onclick=()=>{renderTechnique();try{saveVbtJson(exportTechniqueSeries(techEvidence),'DoctorCoach-Technique-Intelligence-7.json');}catch{}};
 $('techExport').onclick=()=>{renderTechnique();if(techEvidence)saveVbtJson({evidence:techEvidence,reference:techReference,comparison:techComparison,warning:'Projected evidence and user-attested timing only; no official judgment or load recommendation.'},'DoctorCoach-technique-review.json');};
 for(const event of ['loadeddata','pause','play','seeked'])v.addEventListener(event,renderTechnique);
+Object.assign(he,{bbTitle:'Technique Intelligence 14.0 · דיוק מול תיוג אנושי',bbHelp:'לפני הרצת המודל, תייגו בפריימים שנבחרו מראש את אותו מרכז מוט באמצעות כלי התיוג שלמעלה. השתמשו בקוד סוקר אנונימי אחד (3–24 תווים).',bbBlind:'לא ראיתי תוצאות מודל או תיוג של סוקר אחר.',bbPlan:'זמני התיוג נבחרו מראש, ללא בחירת פריימים לפי הצלחת המעקב.',bbExportRef:'ייצוא תיוג ייחוס',bbExportTrace:'ייצוא מסלול למדידת דיוק',bbImport:'ייבוא תיוג ייחוס לאותו סרטון',bbCompare:'השוואת דיוק',bbExportReport:'ייצוא דוח השוואה',bbLimit:'הסכמה עם סוקר לפי הצהרה עצמית בלבד. התאמה יחידה עד 0.025 שניות; סף מרחק 2% מאלכסון התמונה. לא שיפוט רשמי או כיול פיזיקלי.',bbReady:'נדרש סרטון מקומי עם מזהה קובץ.',bbCount:'תיוגי ייחוס לפני חשיפה למודל',bbExposed:'המודל כבר הופעל; להפקת תיוג בלתי תלוי יש לפתוח מחדש את הקובץ בלי להסתמך על תוצאות קודמות.',bbLoaded:'תיוג ייחוס מתאים נטען',bbBad:'תיוג/מסלול לא תקין או לא תואם.',bbAvailable:'זמינות',bbAccuracy:'דיוק מתוך מדידות זמינות',bbSuccess:'הצלחה מתוך כל הפריימים הנראים שתויגו',bbOccluded:'תצפיות כשמרכז המוט מוסתר / נעדר',bbError:'שגיאה ממוצעת (% מאלכסון)',bbNoValue:'לא ניתן לחשב',bbManual:'תיוגים סמוך לאתחול ידני',bbRecovered:'חידוש אוטומטי מדויק מתוך חידושים שתויגו'});
+Object.assign(en,{bbTitle:'Technique Intelligence 14.0 · Human-labelled accuracy',bbHelp:'Before running the model, label the same hub at preselected frames using the annotation tool above. Use one anonymous reviewer code (3–24 characters).',bbBlind:'I did not see model results or another reviewer’s labels.',bbPlan:'Frame times were selected in advance, not based on tracker success.',bbExportRef:'Export reference labels',bbExportTrace:'Export benchmark trace',bbImport:'Import reference for this recording',bbCompare:'Compare accuracy',bbExportReport:'Export comparison',bbLimit:'Agreement with a self-attested reviewer only. Unique match within 0.025 s; distance tolerance 2% of image diagonal. Not judging or physical calibration.',bbReady:'A fingerprinted local recording is required.',bbCount:'Reference labels before model exposure',bbExposed:'Model already ran; reopen the file for a blind annotation without relying on prior results.',bbLoaded:'Matching reference loaded',bbBad:'Invalid or mismatched labels/trace.',bbAvailable:'Availability',bbAccuracy:'Accuracy among eligible measurements',bbSuccess:'Success among all labelled visible frames',bbOccluded:'Eligible observations while obscured / absent',bbError:'Mean error (% image diagonal)',bbNoValue:'Unavailable',bbManual:'Labels at manual checkpoints',bbRecovered:'Accurate automatic reacquisitions among labelled reacquisitions'});
+function bbMeta(){return {recordingSha256:techDigest,lift,duration:v.duration,width:v.videoWidth,height:v.videoHeight};}
+function bbReady(){return techVideoReady()&&!!techDigest&&v.videoWidth>=16&&v.videoHeight>=16;}
+function bbCanTrace(){return bbReady()&&source==='bar'&&frames.length>0&&!tracking&&!poseRunning;}
+function bbDraftForReviewer(){return bbDraft.filter(r=>r.session===$('annotationSession').value.trim()&&r.lift===lift).map(r=>({t:r.time,visibility:r.visibility,x:r.x,y:r.y})).sort((a,b)=>a.t-b.t);}
+function resetBarBenchmark(){bbDraft=[];bbImported=null;bbReport=null;bbReportFrames=null;bbReportLength=0;bbStatusKey='';bbImportEpoch++;$('bbBlind').checked=false;$('bbPlan').checked=false;}
+function renderBenchmark(){
+ if(bbReport&&(bbReportFrames!==frames||bbReportLength!==frames.length||tracking||poseRunning)){bbReport=null;bbReportFrames=null;}
+ const ready=bbReady(),draft=techExposure?[]:bbDraftForReviewer(),canRef=ready&&!techExposure&&draft.length>0&&/^[A-Za-z0-9_-]{3,24}$/.test($('annotationSession').value.trim());
+ $('bbBlind').disabled=$('bbPlan').disabled=!ready||techExposure;
+ $('bbExportRef').disabled=!canRef||!$('bbBlind').checked||!$('bbPlan').checked;
+ $('bbExportTrace').disabled=!bbCanTrace();$('bbImport').disabled=!ready;$('bbCompare').disabled=!bbCanTrace()||!bbImported;$('bbExportReport').disabled=!bbReport;
+ $('bbStatus').textContent=t(bbStatusKey||(!ready?'bbReady':bbImported?'bbLoaded':techExposure?'bbExposed':'bbCount'))+(!techExposure&&ready?' · '+draft.length:'');
+ const pct=n=>n===null?t('bbNoValue'):(100*n).toFixed(1)+'%';
+ const r=bbReport,m=r?.metrics,c=r?.counts;$('bbResult').textContent=r?[t('bbAvailable')+': '+c.eligibleVisible+'/'+c.visible+' ('+pct(m.visibleAvailability)+')',t('bbAccuracy')+': '+pct(m.visibleAccuracyGivenEligible),t('bbSuccess')+': '+pct(m.visibleSuccess),t('bbOccluded')+': '+c.eligibleWhileObscured+'/'+c.obscured+' · '+c.eligibleWhileAbsent+'/'+c.absent,t('bbError')+': '+pct(m.meanPositionErrorImageDiagonal),t('bbManual')+': '+c.manualCheckpointLabels,t('bbRecovered')+': '+c.recoveredAccurateVisible+'/'+c.recoveredEligibleVisible].join(' | '):'';
+}
+for(const id of ['bbBlind','bbPlan','annotationSession'])$(id).addEventListener('input',renderBenchmark);
+$('bbExportRef').onclick=()=>{if($('bbExportRef').disabled)return;try{const ref=makeBarBenchmarkReference(bbMeta(),bbDraftForReviewer(),{reviewer:$('annotationSession').value.trim(),blind:$('bbBlind').checked,preselected:$('bbPlan').checked});saveVbtJson(ref,'DoctorCoach-bar-reference.json');}catch{bbStatusKey='bbBad';renderBenchmark();}};
+$('bbExportTrace').onclick=()=>{if(!bbCanTrace())return;try{saveVbtJson(makeBarBenchmarkTrace(bbMeta(),frames),'DoctorCoach-bar-benchmark-trace.json');}catch{bbStatusKey='bbBad';renderBenchmark();}};
+$('bbImport').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f||!bbReady())return;const seq=++bbImportEpoch,epoch=techEpoch;bbImported=null;bbReport=null;bbStatusKey='';renderBenchmark();try{if(f.size>2_000_000)throw Error('Size');const ref=parseBarBenchmarkReference(JSON.parse(await f.text()));if(seq!==bbImportEpoch||epoch!==techEpoch)return;evaluateBarBenchmark(ref,makeBarBenchmarkTrace(bbMeta(),[]));bbImported=ref;bbStatusKey='bbLoaded';}catch{if(seq!==bbImportEpoch||epoch!==techEpoch)return;bbStatusKey='bbBad';}renderBenchmark();};
+$('bbCompare').onclick=()=>{if(!bbCanTrace()||!bbImported)return;try{bbReport=evaluateBarBenchmark(bbImported,makeBarBenchmarkTrace(bbMeta(),frames));bbReportFrames=frames;bbReportLength=frames.length;bbStatusKey='bbLoaded';}catch{bbReport=null;bbStatusKey='bbBad';}renderBenchmark();};
+$('bbExportReport').onclick=()=>{renderBenchmark();if(bbReport)saveVbtJson(bbReport,'DoctorCoach-bar-benchmark-report.json');};
 chooseLift('squat');applyLanguage();renderAnnotations();

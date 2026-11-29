@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {webcrypto} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 execFileSync(process.execPath,['scripts/build.mjs'],{cwd:new URL('../',import.meta.url)});
 const html=readFileSync(new URL('../dist/DoctorCoach-Powerlifting-Judge.html',import.meta.url),'utf8');
@@ -20,9 +21,9 @@ function harness(framePixels=null){
  const timers=new Map();let next=0,spoken=[];const doc={documentElement:{},hidden:false,getElementById:id=>elements.get(id),querySelectorAll:s=>s==='[data-lift]'?lifts:localized,createElement:t=>new Element(t),createElementNS:(_,t)=>new Element(t),addEventListener(){}};
  const speech={speaking:false,pending:false,speak:u=>spoken.push(u.text),cancel(){}};
  const win={speechSynthesis:speech,addEventListener(){}};
- const sandbox={document:doc,window:win,speechSynthesis:speech,SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},navigator:{mediaDevices:{getUserMedia:async()=>{throw Error('denied');}}},performance:{now:()=>0},URL,Blob,console,setTimeout:()=>0,setInterval:fn=>{timers.set(++next,fn);return next;},clearInterval:id=>timers.delete(id),cancelAnimationFrame(){},requestAnimationFrame(fn){queueMicrotask(fn);return 1;}};
- vm.runInNewContext(script,sandbox);
- return {elements,lifts,doc,spoken,run:()=>{for(let i=0;i<1000&&timers.size;i++)for(const fn of [...timers.values()])fn();},tick:n=>{for(let i=0;i<n;i++)for(const fn of [...timers.values()])fn();}};
+ const sandbox={crypto:webcrypto,document:doc,window:win,speechSynthesis:speech,SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},navigator:{mediaDevices:{getUserMedia:async()=>{throw Error('denied');}}},performance:{now:()=>0},URL,Blob,console,setTimeout:()=>0,setInterval:fn=>{timers.set(++next,fn);return next;},clearInterval:id=>timers.delete(id),cancelAnimationFrame(){},requestAnimationFrame(fn){queueMicrotask(fn);return 1;}};
+ const context=vm.createContext(sandbox);vm.runInContext(script,context);
+ return {eval:code=>vm.runInContext(code,context),elements,lifts,doc,spoken,run:()=>{for(let i=0;i<1000&&timers.size;i++)for(const fn of [...timers.values()])fn();},tick:n=>{for(let i=0;i<n;i++)for(const fn of [...timers.values()])fn();}};
 }
 test('offline bundle initializes and runs all three demos using their real event handlers',()=>{
  const h=harness();assert.equal(h.doc.documentElement.dir,'rtl');
@@ -127,4 +128,21 @@ test('pose coverage describes relevant same-side joints and clears with lift',()
 });
 test('motion review shows explicitly artificial candidates and resets on change of lift',()=>{
  const h=harness(),e=h.elements;assert.equal(e.get('motionAnalyze').disabled,true);e.get('vbtDemo').click();assert.equal(e.get('motionAnalyze').disabled,false);e.get('motionAnalyze').click();assert.match(e.get('motionStatus').textContent,/מלאכותית/);assert.ok(e.get('motionRows').children.length>0);assert.equal(e.get('motionExport').disabled,false);h.lifts[1].click();assert.equal(e.get('motionExport').disabled,true);assert.equal(e.get('motionRows').children.length,0);e.get('language').click();assert.match(e.get('motionStatus').textContent,/Track a local video/);
+});
+
+test('benchmark UI keeps clip-specific blind labels, refuses wrong clip, compares and resets',async()=>{
+ const h=harness(),e=h.elements,v=e.get('player');v.duration=3;v.videoWidth=180;v.videoHeight=320;
+ assert.equal(e.get('bbExportRef').disabled,true);assert.equal(e.get('bbExportTrace').disabled,true);
+ e.get('videoFile').onchange({target:{files:[new Blob(['benchmark-video'])],value:'x'}});
+ await h.eval("setTechniqueFile(new Blob(['benchmark-video']))");
+ e.get('annotationSession').value='R01';e.get('annotationVisibility').value='visible';v.currentTime=.5;e.get('annotationAdd').click();v.listeners.click({clientX:90,clientY:160});
+ v.currentTime=1;e.get('annotationAdd').click();v.listeners.click({clientX:90,clientY:160});
+ e.get('bbBlind').checked=e.get('bbPlan').checked=true;e.get('bbPlan').listeners.input();assert.equal(e.get('bbExportRef').disabled,false);
+ const ref=h.eval("makeBarBenchmarkReference(bbMeta(),bbDraftForReviewer(),{reviewer:'R01',blind:true,preselected:true})");assert.equal(ref.labels.length,2);
+ // Synthetic observations injected into the real bundled UI, not a video decoder simulation.
+ h.eval("exposeTechnique();source='bar';frames=[{t:.5,tracked:true,metricEligible:true,x:.5,barY:.5},{t:1,tracked:true,metricEligible:false,x:.5,barY:.5}];renderTracking()");assert.equal(e.get('bbExportRef').disabled,true);assert.equal(e.get('bbExportTrace').disabled,false);
+ const importRef=async value=>{const data=JSON.stringify(value);await e.get('bbImport').onchange({target:{files:[{size:data.length,text:async()=>data}],value:'x'}});};
+ await importRef({...ref,recordingSha256:'b'.repeat(64)});assert.equal(e.get('bbCompare').disabled,true);
+ await importRef(ref);assert.equal(e.get('bbCompare').disabled,false);e.get('bbCompare').click();assert.equal(e.get('bbExportReport').disabled,false);assert.match(e.get('bbResult').textContent,/50.0%/);e.get('language').click();assert.match(e.get('bbResult').textContent,/Accuracy among eligible/);
+ h.lifts[1].click();assert.equal(e.get('bbExportReport').disabled,true);assert.equal(e.get('bbCompare').disabled,true);assert.equal(e.get('bbResult').textContent,'');assert.equal(e.get('bbBlind').checked,false);
 });

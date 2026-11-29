@@ -54,6 +54,15 @@
    <p id="hybridStatus" class="muted" hidden></p><p class="muted" data-i="smartExplanation">ב-Smart Hub, דגימות המבוססות על פלטה בלבד מסומנות כזמניות. הן אינן משמשות למדידת מהירות; לאחר איבוד מעקב יש לסמן מחדש את אותה נקודה.</p>
    <div class="controls"><button id="smartAdvance" disabled data-i="smartAdvance">התקדם 0.25 שנ׳ לסימון מחדש</button><button id="smartExport" disabled data-i="smartExport">יצוא איכות המעקב</button></div><p id="smartStatus" role="status" class="muted"></p>
    <h3 data-i="bcTitle">Technique Intelligence 13.0 · כיסוי ומעקב מקוטע</h3><p class="muted" data-i="bcHelp">לאחר אובדן המוט, סמנו מחדש את אותו מרכז בפריים ברור. כל סימון מחדש פותח מקטע נפרד.</p><p id="bcStatus" role="status"></p><p id="bcGaps" class="muted"></p>
+   <details class="bar-proposal-panel" id="bbPanel"><summary data-i="bbTitle">Technique Intelligence 14.0 · דיוק מול תיוג אנושי</summary>
+   <p class="muted" data-i="bbHelp">לפני הרצת המודל, תייגו בפריימים שנבחרו מראש את אותו מרכז מוט באמצעות כלי התיוג שלמעלה. השתמשו בקוד סוקר אנונימי אחד.</p>
+   <label class="check"><input id="bbBlind" type="checkbox"><span data-i="bbBlind">לא ראיתי תוצאות מודל או תיוג של סוקר אחר.</span></label>
+   <label class="check"><input id="bbPlan" type="checkbox"><span data-i="bbPlan">זמני התיוג נבחרו מראש, ללא בחירת פריימים לפי הצלחת המעקב.</span></label>
+   <div class="controls"><button id="bbExportRef" disabled data-i="bbExportRef">ייצוא תיוג ייחוס</button><button id="bbExportTrace" disabled data-i="bbExportTrace">ייצוא מסלול למדידת דיוק</button></div>
+   <label class="button" for="bbImport" data-i="bbImport">ייבוא תיוג ייחוס לאותו סרטון</label><input id="bbImport" type="file" accept=".json,application/json" class="visually-hidden" disabled>
+   <div class="controls"><button id="bbCompare" disabled data-i="bbCompare">השוואת דיוק</button><button id="bbExportReport" disabled data-i="bbExportReport">ייצוא דוח השוואה</button></div>
+   <p id="bbStatus" class="muted" role="status"></p><p id="bbResult" role="status"></p>
+   <p class="muted" data-i="bbLimit">הסכמה עם סוקר לפי הצהרה עצמית בלבד. התאמה יחידה עד 0.025 שניות; סף מרחק 2% מאלכסון התמונה. לא שיפוט רשמי או כיול פיזיקלי.</p></details>
   </div>
   <div class="status" id="status" role="status" data-i="ready">בחרו מקור כדי להתחיל.</div>
   <button id="halt" class="quiet" data-i="stop">עצירה</button>
