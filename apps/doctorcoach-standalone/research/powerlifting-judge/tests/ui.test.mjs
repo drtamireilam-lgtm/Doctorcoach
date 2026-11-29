@@ -297,3 +297,14 @@ test('29.0 grayscale bench review preserves separate manual checkpoints and rese
  e.get('language').click();assert.match(e.get('benchStatus').textContent,/Grayscale texture.*Tracking segments: 2/);
  h.lifts[0].click();assert.equal(h.eval('benchMarkerMode'),null);assert.equal(h.eval('benchMarkerRows.length'),0);
 });
+test('30.0 adaptive bench UI retains actual gaps, separates recovery and resets',async()=>{
+ const h=harness(),e=h.elements;h.lifts[1].click();
+ h.eval("mediaMode='file';v.duration=1;v.currentTime=0;v.seeking=false;v.videoWidth=180;v.videoHeight=320;seekPose=async at=>{v.currentTime=at;};setTimeout=fn=>{fn();return 1;};imageData=()=>{canvas.width=180;canvas.height=320;const a=new Uint8Array(180*320*4),i=Math.round(v.currentTime*30),cy=i<15?120+i:138;for(let y=0;y<320;y++)for(let x=0;x<180;x++){const k=(y*180+x)*4,dx=x-110,dy=y-cy,p=(i<15||i>=18)&&Math.abs(dx)<=10&&Math.abs(dy)<=10?((dx*31+dy*17+dx*dy*13+10000)%170+170)%170+60:40;a.set([p,p,p,255],k);}return a;};renderBench();");
+ e.get('benchAdaptiveMark').click();h.eval("benchCapture(110/180,120/320)");await e.get('benchScan').onclick();
+ assert.equal(h.eval('benchMarkerRows.length'),30);assert.equal(h.eval('benchMarkerMode'),'adaptive');
+ assert.equal(h.eval('benchMarkerRows.slice(15,20).every(r=>!r.valid&&r.x===null&&r.y===null)'),true);
+ assert.equal(h.eval('benchMarkerRows[20].recovered && benchMarkerRows[20].breakBefore'),true);
+ assert.equal(h.eval('benchReport().markerRecoveries'),1);assert.equal(h.eval('benchReport().markerSegments'),2);
+ e.get('language').click();assert.match(e.get('benchStatus').textContent,/Adaptive grayscale texture.*Tracking segments: 2.*Confirmed recoveries: 1/);
+ e.get('benchClear').click();assert.equal(h.eval('benchMarkerRows.length'),0);
+});

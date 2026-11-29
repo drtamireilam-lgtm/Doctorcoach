@@ -56,3 +56,4 @@ jobs:
           node scripts/browser-lift-specific-tracking-smoke.mjs
           node scripts/browser-bench-intelligence-smoke.mjs
           node scripts/browser-bench-markerless-smoke.mjs
+          node scripts/browser-bench-adaptive-smoke.mjs
