@@ -43,3 +43,4 @@ jobs:
           node scripts/browser-bar-benchmark-smoke.mjs
           node scripts/browser-context-recovery-smoke.mjs
           node scripts/browser-affine-recovery-smoke.mjs
+          node scripts/browser-plate-memory-recovery-smoke.mjs

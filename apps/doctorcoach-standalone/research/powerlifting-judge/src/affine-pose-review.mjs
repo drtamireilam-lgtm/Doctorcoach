@@ -3,17 +3,17 @@ import {poseMotionRuns} from './motion.mjs';
 import {usableLandmark} from './pose.mjs';
 const aprRound=n=>Math.round(n*1000)/1000;
 const aprEligible=f=>f?.tracked===true&&f.metricEligible===true&&[f.x,f.barY].every(n=>Number.isFinite(n)&&n>=0&&n<=1);
-const aprAffine=f=>typeof f?.seedMethod==='string'&&f.seedMethod.endsWith('-affine');
+const aprAffine=(f,mode)=>typeof f?.seedMethod==='string'&&f.seedMethod.endsWith(mode==='plate-memory'?'-plate-memory':'-affine');
 function aprNearest(samples,at){let best=null;for(const [i,s] of samples.entries()){const d=Math.abs(s.t-at);if(d>.12+1e-9)continue;if(!best||d<best.offset-1e-8)best={i,s,offset:d};else if(Math.abs(d-best.offset)<=1e-8)best.tied=true;}return best&&!best.tied?best:null;}
 /** Compare observed endpoint displacement across an affine reacquisition with continuous single-person wrist evidence.
  * Never fills the bar gap or feeds pose results back into tracking eligibility. */
-export function reviewAffineRecoveryPose(frames,poseSamples,{source,poseSource,sameVideo,width,height}={}){
+export function reviewAffineRecoveryPose(frames,poseSamples,{source,poseSource,sameVideo,width,height,mode="affine"}={}){
  if(!Array.isArray(frames)||frames.length>18000||frames.some((f,i)=>!Number.isFinite(f?.t)||f.t<0||i&&f.t<=frames[i-1].t))return null;
  const validSource=source==='local-video'&&poseSource==='local-model'&&sameVideo===true&&Number.isFinite(width)&&Number.isFinite(height)&&width>=16&&height>=16&&Array.isArray(poseSamples)&&poseSamples.length<=1800;
  let runs=null;if(validSource)try{runs=poseMotionRuns(poseSamples,{width,height}).runs;}catch{}
  const counts={recoveries:0,supported:0,opposed:0,conflicting:0,inconclusive:0,unavailable:0},rows=[];let last=null;
  for(const f of frames){
-  if(f.manualCheckpoint===true||!aprAffine(f)){last=null;if(aprEligible(f)&&aprAffine(f))last=f;continue;}
+  if(f.manualCheckpoint===true||!aprAffine(f,mode)){last=null;if(aprEligible(f)&&aprAffine(f,mode))last=f;continue;}
   if(!aprEligible(f))continue;
   if(f.recovered===true){counts.recoveries++;const row={at:f.t,priorAt:last?.t??null,status:'unavailable',reason:'pose-or-bar-window-unavailable',sides:[]};
    if(last&&runs&&f.breakBefore===true&&f.t-last.t>=.12&&f.t-last.t<=1.2){
