@@ -176,7 +176,20 @@ async function workoutJourney(r,page,lang,width,owner){
   }finally{page.off('request',listener);}
  }
 
- check(stage,{savedWorkout:session.id,actualRpe:6,repetitions:workoutReps,weight:60,nextLoad:firstNextLoad,completedSets:4,fatigueCeiling:58,manualFinalLoad:57.125,realPersistence:true,techniqueReviewReadOnly:!!techReviewFile});
+ const seriesFile=process.env.DC_PILOT_TECH_SERIES_FILE;
+ if(seriesFile){
+  const panel=page.locator('[data-technique-intelligence="local-only"]');await panel.waitFor();const prior=(await json(page,'/api/training')).history[0],mutations=[];
+  const observe=req=>{if(!['GET','HEAD'].includes(req.method())&&['/api/training','/api/program'].includes(new URL(req.url()).pathname))mutations.push(req.method());};page.on('request',observe);
+  try{const original=JSON.parse(await readFile(resolve(seriesFile),'utf8')),second=structuredClone(original);for(const r of second.groups.flat())r.angleExcursion-=1;
+   const a=panel.locator('[data-series-slot="0"]'),b=panel.locator('[data-series-slot="1"]');await a.locator('input[type=file]').setInputFiles(resolve(seriesFile));await a.locator('tbody tr').first().waitFor();await b.locator('input[type=file]').setInputFiles({name:'synthetic-second-set.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(second))});await b.locator('tbody tr').first().waitFor();
+   for(const [slot,rpe] of [[a,7],[b,8]]){await slot.locator('[data-series-context="weight"]').fill('100');await slot.locator('[data-series-context="reps"]').fill(String(original.groups.flat().length));await slot.locator('[data-series-context="rpe"]').fill(String(rpe));}
+   await panel.locator('input[type=checkbox]').check();await panel.locator('[data-series-comparison]').getByText(/RPE \+1\.0/).waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await b.locator('[data-series-context="weight"]').fill('101');await panel.locator('[data-series-comparison]').getByText(lang==='he'?'להשוואה זו נדרשים משקל ומספר חזרות זהים':'This comparison requires matching load and reps').waitFor();
+   await b.getByRole('button',{name:lang==='he'?'נקה סט 2':'Clear set 2'}).click();assert.equal(await panel.locator('[data-series-comparison]').count(),0);await b.locator('input[type=file]').setInputFiles({name:'bad.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...second,automaticLoadAdjustment:true}))});await b.getByRole('alert').waitFor();assert.deepEqual((await json(page,'/api/training')).history[0],prior);assert.deepEqual(mutations,[]);
+  }finally{page.off('request',observe);}
+ }
+
+ check(stage,{savedWorkout:session.id,actualRpe:6,repetitions:workoutReps,weight:60,nextLoad:firstNextLoad,completedSets:4,fatigueCeiling:58,manualFinalLoad:57.125,realPersistence:true,techniqueReviewReadOnly:!!techReviewFile,techniqueSeriesReadOnly:!!seriesFile});
  return {sessionId:session.id,coach};
 }
 

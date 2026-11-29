@@ -1,3 +1,4 @@
+import {exportTechniqueSeries,summarizeTechniqueSeries} from './technique-intelligence.mjs';
 import {exportTechniqueTrainingReview} from './technique-validation.mjs';
 import {TECH_FINDINGS,TECH_REFERENCE_SCHEMA,validateTechniqueReference,buildTechniqueEvidence,compareTechniqueReference} from './technique.mjs';
 import {buildMotionReview} from './motion.mjs';
@@ -466,11 +467,21 @@ const techPaused=()=>techVideoReady()&&v.paused&&!v.seeking&&v.readyState>=2&&!t
 const techCanLabel=()=>techPaused()&&!!techDigest&&!techExposure&&!techReference;
 function techInputs(){const x=motionInputs();return {...x,duration:v.duration,recordingSha256:techDigest};}
 function techSignature(x){return [...motionSignature(x),x.duration,x.recordingSha256];}
+Object.assign(he,{tiHelp:'השוואת מועמדי חזרות רציפים: משך מהעוגן התחתון עד יציבות נצפית, טווח זווית ותזוזה יחסית בתמונה. שינוי אינו מדד עייפות או איכות טכניקה.',tiGroup:'קבוצה / מועמד',tiAscent:'משך עלייה נצפה (s)',tiExcursion:'טווח זווית (°)',tiTravel:'תזוזה יחסית (%)',tiExport:'ייצוא השוואה ל-Smart Training',tiUnavailable:'נדרש סריקת גוף מלאה ולפחות מועמד שלם.',tiReady:'קבוצות רציפות / מועמדים / מועמדים שלא נכללו',tiNeedFour:'נדרשים לפחות ארבעה מועמדים רציפים להשוואת זוג ראשון ואחרון.',tiChange:'שינוי זוג אחרון לעומת ראשון',tiResolution:'רזולוציית השוואת זמן',tiWithin:'בתוך רזולוציית הדגימה',tiBeyond:'מעל רזולוציית הדגימה, לא הוכחת עייפות'});
+Object.assign(en,{tiHelp:'Compare contiguous repetition candidates: lower anchor to observed upper stability, angular excursion and relative image travel. Changes do not measure fatigue or technique quality.',tiGroup:'Group / candidate',tiAscent:'Observed ascent (s)',tiExcursion:'Angular excursion (°)',tiTravel:'Relative image travel (%)',tiExport:'Export comparison to Smart Training',tiUnavailable:'Requires a full pose scan and at least one complete candidate.',tiReady:'Contiguous groups / candidates / excluded candidates',tiNeedFour:'At least four contiguous candidates are needed to compare first and last pairs.',tiChange:'Last pair minus first pair',tiResolution:'Timing comparison resolution',tiWithin:'Within sampling resolution',tiBeyond:'Beyond sampling resolution, not proof of fatigue'});
+function renderIntelligence(evidence){
+ let report=null;try{report=exportTechniqueSeries(evidence);}catch{}
+ $('tiExport').disabled=!report;
+ $('tiStatus').textContent=report?t('tiReady')+': '+report.groups.length+' / '+report.groups.flat().length+' / '+report.excluded:t('tiUnavailable');
+ $('tiRows').replaceChildren(...(report?.groups??[]).flatMap((g,i)=>g.map((r,j)=>{const tr=document.createElement('tr');for(const value of [(i+1)+' / '+(j+1),r.bottom.toFixed(2),r.ascentSeconds.toFixed(2),r.angleExcursion.toFixed(1),(100*r.projectedTravel).toFixed(1)]){const td=document.createElement('td');td.textContent=value;tr.append(td);}return tr;})));
+ $('tiSummary').replaceChildren(...(report?summarizeTechniqueSeries(report):[]).map((g,i)=>{const li=document.createElement('li');const d=g.change;li.textContent=(i+1)+': '+(d?t('tiChange')+': '+t('tiAscent')+' '+d.ascentSeconds.delta.toFixed(2)+' s · '+t('tiExcursion')+' '+d.angleExcursion.delta.toFixed(1)+'° · '+t('tiTravel')+' '+(100*d.projectedTravel.delta).toFixed(1)+'% · '+t('tiResolution')+' '+g.timingResolutionSeconds.toFixed(2)+' s · '+t(g.ascentChangeBeyondResolution?'tiBeyond':'tiWithin'):t('tiNeedFour'));return li;}));
+}
 function renderTechnique(){
  const x=techInputs(),key=techSignature(x);if(techKey&&(!techKey.signature.every((v,i)=>Object.is(v,key[i]))||techKey.frames!==x.frames&&x.frames.length||techKey.poses!==x.poseSamples&&x.poseSamples.length||tracking||poseRunning)){techEvidence=null;techKey=null;techComparison=null;techError=false;}
  const local=techVideoReady(),ready=local&&x.source==='local-video'&&(x.poseSamples.length||x.frames.length)&&!tracking&&!poseRunning;
  $('techObserve').disabled=!ready;$('techExport').disabled=!techEvidence;
  $('techStatus').textContent=t(techError?'techUnavailable':techEvidence?'techResult':'techReady');
+ renderIntelligence(techEvidence);
  const methods=techEvidence?.methods,refined=methods?.['pose-refined']?.events??[];$('tvCount').textContent=t('tvCount')+': '+refined.length+' / '+(methods?.pose.events.length??0);$('tvExport').disabled=!refined.length;
  $('tvRows').replaceChildren(...refined.map(e=>{const tr=document.createElement('tr');const vals=[e.rawEventTime.toFixed(2),e.t.toFixed(2),e.observedSpanSeconds==null?'—':e.observedSpanSeconds.toFixed(2),Object.entries(e.angleWindow?.angles??{}).map(([k,a])=>t(k==='knee'?'techKnee':k==='hip'?'techHip':'techElbow')+': '+[a.raw,a.median,a.range].map(n=>n.toFixed(1)+'°').join(' / ')).join(' · ')||'—'];for(const v0 of vals){const td=document.createElement('td');td.textContent=v0;tr.append(td);}return tr;}));
  $('techPoseCount').textContent=String(methods?.pose.events.length??0);$('techBarCount').textContent=String(methods?.bar.events.length??0);$('techPartial').textContent=String(techEvidence?.partialPose??0)+' / '+String(techEvidence?.partialBar??0);
@@ -496,6 +507,7 @@ for(const id of ['techBlind','techComplete'])$(id).onchange=()=>{techComparison=
 $('techObserve').onclick=()=>{const x=techInputs();if(!techVideoReady()||x.source!=='local-video'||tracking||poseRunning||(!x.frames.length&&!x.poseSamples.length))return;exposeTechnique();try{techEvidence=buildTechniqueEvidence({motion:buildMotionReview(x),...x});techKey={signature:techSignature(x),frames:x.frames,poses:x.poseSamples};techComparison=null;techError=false;}catch{techError=true;techEvidence=null;techKey=null;techComparison=null;}renderTechnique();};
 function compareTech(method){renderTechnique();if(!techReference||!techEvidence||!$('techBlind').checked||!$('techComplete').checked)return;techComparison=compareTechniqueReference(techEvidence,techReference,{method,blinded:true,exhaustive:true});renderTechnique();}
 $('techComparePose').onclick=()=>compareTech('pose');$('techCompareBar').onclick=()=>compareTech('bar');$('techCompareRefined').onclick=()=>compareTech('pose-refined');$('tvExport').onclick=()=>{renderTechnique();try{saveVbtJson(exportTechniqueTrainingReview(techEvidence),'DoctorCoach-Smart-Training-Technique-Review.json');}catch{}};
+$('tiExport').onclick=()=>{renderTechnique();try{saveVbtJson(exportTechniqueSeries(techEvidence),'DoctorCoach-Technique-Intelligence-7.json');}catch{}};
 $('techExport').onclick=()=>{renderTechnique();if(techEvidence)saveVbtJson({evidence:techEvidence,reference:techReference,comparison:techComparison,warning:'Projected evidence and user-attested timing only; no official judgment or load recommendation.'},'DoctorCoach-technique-review.json');};
 for(const event of ['loadeddata','pause','play','seeked'])v.addEventListener(event,renderTechnique);
 chooseLift('squat');applyLanguage();renderAnnotations();

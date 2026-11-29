@@ -47,3 +47,29 @@ export function exportTechniqueTrainingReview(evidence){
  const rows=evidence.methods?.['pose-refined']?.events;if(!Array.isArray(rows)||rows.length>300||!rows.length)throw Error('No refined events');
  return {schema:'dc-smart-training-technique-review-v1',source:'local-video',lift:evidence.lift,duration:evidence.duration,reviewOnly:true,independentlyValidated:false,automaticLoadAdjustment:false,events:rows.map(e=>({t:e.t,rawEventTime:e.rawEventTime,confirmationAt:e.confirmationAt,kind:e.kind,side:e.side,observedSpanSeconds:e.observedSpanSeconds,angles:e.angleWindow?.angles??null}))};
 }
+
+/** Complete observed candidates on one chosen side; split at any unobserved interval, never bridge it. */
+export function observedTechniqueSeries(motion,samples,lift,{width,height}={}){
+ if(!['squat','bench','deadlift'].includes(lift)||!Array.isArray(samples)||samples.length>1800||!tvFinite(width)||!tvFinite(height)||width<16||height<16)return null;
+ const side=motion?.side;if(!Object.hasOwn(tvSide,side))return null;
+ const runs=[];let run=null,previous=null;
+ for(const sample of samples){const current=tvObs(sample,lift,side,width/height);if(!current){run=null;previous=null;continue;}
+  if(!tvConnected(previous,current)){run=[];runs.push(run);}run.push(current);previous=current;
+ }
+ const groups=[];let excluded=0;
+ for(const row of motion.rows??[]){
+  if(row.kind!==(lift==='deadlift'?'pose-ascent-candidate':'pose-cycle-candidate')||row.side!==side){excluded++;continue;}
+  const start=lift==='deadlift'?row.bottomAt:row.descentStart,end=row.ascentEnd,bottom=row.bottomAt;
+  if(![start,bottom,end].every(tvFinite)||start>bottom||bottom>=end){excluded++;continue;}
+  const index=runs.findIndex(r=>r[0].t<=start+.0001&&r.at(-1).t>=end-.0001);
+  if(index<0){excluded++;continue;}
+  const seq=runs[index].filter(x=>x.t>=start-.0001&&x.t<=end+.0001),a=seq[0],b=seq.find(x=>Math.abs(x.t-bottom)<.0001),c=seq.at(-1);
+  if(seq.length<4||!b||Math.abs(a.t-start)>.0001||Math.abs(c.t-end)>.0001){excluded++;continue;}
+  const excursion=lift==='deadlift'?c.indicator-b.indicator:a.indicator-b.indicator,travel=lift==='deadlift'?b.position-c.position:b.position-a.position;
+  if(excursion<30||travel<.025){excluded++;continue;}
+  const rep={start:tvRound(a.t),bottom:tvRound(b.t),end:tvRound(c.t),ascentSeconds:tvRound(c.t-b.t),descentSeconds:lift==='deadlift'?null:tvRound(b.t-a.t),angleExcursion:tvRound(excursion),projectedTravel:tvRound(travel),maxGapSeconds:tvRound(Math.max(...seq.slice(1).map((x,i)=>x.t-seq[i].t))),samples:seq.length};
+  let g=groups.at(-1);if(!g||g.run!==index||g.excluded!==excluded||rep.start<g.reps.at(-1).end-.251||rep.start-g.reps.at(-1).end>30){g={run:index,excluded,reps:[]};groups.push(g);}
+  g.reps.push(rep);
+ }
+ return {side,excluded,groups:groups.map(g=>g.reps)};
+}

@@ -180,6 +180,12 @@
   <div class="pose-table-wrap"><table class="pose-table"><thead><tr><th data-i="tvRaw">זמן גולמי (s)</th><th data-i="tvRefined">זמן תצפית חלופי (s)</th><th data-i="tvSpan">משך נצפה (s)</th><th data-i="tvAngles">זווית גולמית / חציון / טווח</th></tr></thead><tbody id="tvRows"></tbody></table></div>
   <button id="tvExport" disabled data-i="tvExport">ייצוא לסקירה ב-Smart Training</button>
   <p class="muted" data-i="tvLimit">חלון זווית מוצג רק כאשר שלושת הפריימים רציפים ויציבים מספיק. חסרים אינם מושלמים. החיווי החלופי אינו בהכרח מדויק יותר. העברה לקריאה בלבד, ללא שינוי אימון.</p>
+  <h3>Technique Intelligence 7.0</h3>
+  <p data-i="tiHelp">השוואת מועמדי חזרות רציפים: משך מעלייה ועד יציבות נצפית, טווח זווית ותזוזה יחסית בתמונה. שינוי אינו מדד עייפות או איכות טכניקה.</p>
+  <p id="tiStatus" class="status" role="status"></p>
+  <div class="pose-table-wrap"><table class="pose-table"><thead><tr><th data-i="tiGroup">קבוצה / מועמד</th><th data-i="techTime">זמן (s)</th><th data-i="tiAscent">משך עלייה נצפה (s)</th><th data-i="tiExcursion">טווח זווית (°)</th><th data-i="tiTravel">תזוזה יחסית (%)</th></tr></thead><tbody id="tiRows"></tbody></table></div>
+  <ul id="tiSummary" class="log"></ul>
+  <button id="tiExport" disabled data-i="tiExport">ייצוא השוואה ל-Smart Training</button>
   <button id="techExport" disabled data-i="techExport">ייצוא דוח טכניקה מקומי</button>
   <p data-i="techLimit" class="muted">מרכזי מפרקים אינם משטחי גוף; זוויות במישור תמונה אינן נעילה אנטומית. יציבות מוט אינה הוכחה למגע בחזה. אין שינוי משקל אוטומטי.</p>
  </section>

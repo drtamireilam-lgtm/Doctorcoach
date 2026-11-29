@@ -1,0 +1,77 @@
+{
+  "schema": "dc-technique-intelligence-audit-v1",
+  "groups": {
+    "bodyweight-squat": {
+      "clips": 150,
+      "candidates": 211,
+      "excluded": 0,
+      "clipsWithGroups": 47,
+      "groups": 104,
+      "groupsWithFour": 15,
+      "clipsWithFour": 11,
+      "ascentLongerBeyondResolution": 0,
+      "ascentShorterBeyondResolution": 0,
+      "withinResolution": 15,
+      "invalidExports": 0
+    },
+    "competition-bench": {
+      "clips": 16,
+      "candidates": 0,
+      "excluded": 0,
+      "clipsWithGroups": 0,
+      "groups": 0,
+      "groupsWithFour": 0,
+      "clipsWithFour": 0,
+      "ascentLongerBeyondResolution": 0,
+      "ascentShorterBeyondResolution": 0,
+      "withinResolution": 0,
+      "invalidExports": 0
+    },
+    "studio-squat": {
+      "clips": 1,
+      "candidates": 4,
+      "excluded": 0,
+      "clipsWithGroups": 1,
+      "groups": 1,
+      "groupsWithFour": 1,
+      "clipsWithFour": 1,
+      "ascentLongerBeyondResolution": 0,
+      "ascentShorterBeyondResolution": 0,
+      "withinResolution": 1,
+      "invalidExports": 0
+    },
+    "studio-bench": {
+      "clips": 1,
+      "candidates": 3,
+      "excluded": 0,
+      "clipsWithGroups": 1,
+      "groups": 1,
+      "groupsWithFour": 0,
+      "clipsWithFour": 0,
+      "ascentLongerBeyondResolution": 0,
+      "ascentShorterBeyondResolution": 0,
+      "withinResolution": 0,
+      "invalidExports": 0
+    },
+    "selected-deadlift": {
+      "clips": 24,
+      "candidates": 6,
+      "excluded": 8,
+      "clipsWithGroups": 6,
+      "groups": 6,
+      "groupsWithFour": 0,
+      "clipsWithFour": 0,
+      "ascentLongerBeyondResolution": 0,
+      "ascentShorterBeyondResolution": 0,
+      "withinResolution": 0,
+      "invalidExports": 0
+    }
+  },
+  "scope": "Previously extracted development traces, duration from sample coverage for audit only; not confirmation of full source recording.",
+  "limitations": [
+    "No independent repetition or fatigue annotations, RPE or load labels.",
+    "Only descriptive projected observations, not physical velocity or causation.",
+    "Coverage of groups with four eligible candidates is not sensitivity or accuracy.",
+    "No cross-set assessment from this source."
+  ]
+}

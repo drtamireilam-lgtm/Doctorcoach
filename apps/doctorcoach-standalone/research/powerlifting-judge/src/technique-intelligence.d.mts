@@ -1,0 +1,10 @@
+export type TechniqueMetric='ascentSeconds'|'angleExcursion'|'projectedTravel';
+export type TechniqueRep={start:number;bottom:number;end:number;ascentSeconds:number;descentSeconds:number|null;angleExcursion:number;projectedTravel:number;maxGapSeconds:number;samples:number};
+export type TechniqueSeries={schema:'dc-technique-series-v1';source:'local-video';lift:'squat'|'bench'|'deadlift';side:'left'|'right';duration:number;reviewOnly:true;independentlyValidated:false;automaticLoadAdjustment:false;excluded:number;groups:TechniqueRep[][]};
+export type TechniqueContext={weight:number;reps:number;rpe:number};
+export type TechniqueSummary={count:number;median:Record<TechniqueMetric,number>;change:Record<TechniqueMetric,{early:number;late:number;delta:number}>|null;timingResolutionSeconds:number;ascentChangeBeyondResolution:boolean|null};
+export const TECHNIQUE_SERIES_SCHEMA:'dc-technique-series-v1';
+export function parseTechniqueSeries(input:unknown):TechniqueSeries;
+export function exportTechniqueSeries(evidence:unknown):TechniqueSeries;
+export function summarizeTechniqueSeries(input:unknown):TechniqueSummary[];
+export function compareTechniqueSets(first:unknown,second:unknown,contextA:TechniqueContext,contextB:TechniqueContext,setupAttested?:boolean):{available:false;reason:string}|{available:true;delta:Record<TechniqueMetric,number>;reportedRpeChange:number;timingResolutionSeconds:number;reviewOnly:true;independentlyValidated:false;automaticLoadAdjustment:false};
