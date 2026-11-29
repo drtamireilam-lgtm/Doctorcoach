@@ -279,3 +279,12 @@ test('27.0 lift-specific bench action requests both quarter-turn paths, restores
  await e.get('scopeLiftScan').onclick();assert.equal(h.eval('poseScopeReport.mode'),'lift-aware-tracking');assert.equal(h.eval('poseScopeReport.focusedUpperBody'),4);assert.equal(h.eval('poseScopeReport.fullBodyAccepted'),0);assert.equal(h.eval('rotations27.filter(x=>x===-90).length'),8);assert.equal(h.eval('rotations27.filter(x=>x===90).length'),8);
  assert.match(e.get('scopeStatus').textContent,/מדידות יד ממוקדות: 4/);e.get('language').click();assert.match(e.get('scopeStatus').textContent,/Focused arm observations: 4/);e.get('scopeClear').click();assert.equal(e.get('scopeLiftScan').disabled,true);assert.equal(h.eval('poseScopeReport'),null);
 });
+test('28.0 bench review marker scan, same-frame manual observations, bilingual display and source reset',async()=>{
+ const h=harness(),e=h.elements;h.lifts[1].click();assert.equal(e.get('benchPanel').hidden,false);assert.equal(e.get('benchScan').disabled,true);
+ h.eval("mediaMode='file';v.duration=.8;v.currentTime=0;v.seeking=false;v.videoWidth=180;v.videoHeight=320;seekPose=async at=>{v.currentTime=at;};setTimeout=fn=>{fn();return 1;};imageData=()=>{canvas.width=180;canvas.height=320;const a=new Uint8Array(180*320*4);for(let y=0;y<320;y++)for(let x=0;x<180;x++){const k=(y*180+x)*4,p=Math.abs(x-120)<=5&&Math.abs(y-(120+Math.round(v.currentTime*20)))<=5;a.set(p?[245,111,20,255]:[45,49,55,255],k);}return a;};renderBench();");
+ e.get('benchMark').click();h.eval("benchCapture(120/180,120/320)");assert.equal(e.get('benchScan').disabled,false);await e.get('benchScan').onclick();assert.equal(h.eval('benchMarkerRows.length'),8);assert.equal(h.eval('benchMarkerRows.filter(r=>r.valid).length'),8);
+ e.get('benchAssessment').value='obscured';e.get('benchSurfaceMark').click();assert.equal(h.eval('benchSurfaces.length'),1);assert.equal(h.eval('benchSurfaces[0].projectedGap'),null);
+ e.get('benchSide').value='left';e.get('benchElbowMark').click();h.eval("benchCapture(.4,.4);benchCapture(.6,.4);benchCapture(.6,.2)");assert.equal(h.eval('benchElbows[0].angle'),90);
+ assert.match(e.get('benchManualSummary').textContent,/90\.0°/);e.get('language').click();assert.match(e.get('benchStatus').textContent,/Valid marker observations: 8\/8/);
+ h.lifts[0].click();assert.equal(e.get('benchPanel').hidden,true);assert.equal(h.eval('benchMarkerRows.length'),0);assert.equal(h.eval('benchSurfaces.length'),0);
+});
