@@ -18,7 +18,7 @@ export function validateTechniqueReference(data){
 }
 /** Each predicted event belongs to one evidence method. The two counts are never combined. */
 export function buildTechniqueEvidence({motion,source='',poseSource='',poseSamples=[],frames=[],duration,width,height,recordingSha256=null}={}){
- const empty={schema:'dc-technique-evidence-v1',source,lift:motion?.lift??null,recordingSha256:teDigest(recordingSha256)?recordingSha256:null,duration:teFinite(duration)?duration:null,methods:{pose:{events:[],full:false,samples:0},bar:{events:[],full:false,samples:0},'pose-refined':{events:[],full:false,samples:0}},series:null,partialPose:0,partialBar:0,officialJudgment:null,loadRecommendation:null,independentlyValidated:false};
+ const empty={schema:'dc-technique-evidence-v1',source,lift:motion?.lift??null,recordingSha256:teDigest(recordingSha256)?recordingSha256:null,duration:teFinite(duration)?duration:null,methods:{pose:{events:[],full:false,samples:0},bar:{events:[],full:false,samples:0},'pose-refined':{events:[],full:false,samples:0}},series:null,quality:null,partialPose:0,partialBar:0,officialJudgment:null,loadRecommendation:null,independentlyValidated:false};
  if(source!=='local-video'||motion?.source!=='local-video'||!Object.hasOwn(TECH_FINDINGS,motion.lift)||!teFinite(duration)||duration<=0||duration>3600)return empty;
  const lift=motion.lift,poseTiming=poseSource==='local-model'?teTiming(poseSamples,duration):teTiming([],duration),barTiming=teTiming(frames,duration);
  const inTime=t=>teFinite(t)&&t>=0&&t<=duration+.001;
@@ -35,10 +35,10 @@ export function buildTechniqueEvidence({motion,source='',poseSource='',poseSampl
  const barEvents=[];if(barTiming.samples)for(const r of motion.rows??[]){if(r.kind!=='closed-motion-candidate')continue;const at=lift==='deadlift'?r.ascentEnd:r.bottomEnter;if(!inTime(at))continue;
   barEvents.push({id:r.id,t:at,side:null,angles:null,hipKneeCenterDifferencePercent:null,torsoLean:null,lowerStillSeconds:lift==='bench'&&teFinite(r.bottomStillSeconds)&&r.bottomStillSeconds>=0?r.bottomStillSeconds:null,officialJudgment:null});
  }
- return {...empty,eventDefinition:lift==='deadlift'?'observed-end-of-ascent':'observed-lower-point (pose minimum angle indicator; bar lower-band entry)',methods:{pose:{...poseTiming,events:poseEvents.sort((a,b)=>a.t-b.t)},bar:{...barTiming,events:barEvents.sort((a,b)=>a.t-b.t)},'pose-refined':{...poseTiming,full:poseTiming.full&&teFinite(width)&&teFinite(height)&&width>=16&&height>=16,events:refinedEvents.sort((a,b)=>a.t-b.t)}},series:poseTiming.full&&pose?observedTechniqueSeries(pose,poseSamples,lift,{width,height}):null,partialPose:pose?.partialCandidates??0,partialBar:motion.partialCandidates??0};
+ return {...empty,eventDefinition:lift==='deadlift'?'observed-end-of-ascent':'observed-lower-point (pose minimum angle indicator; bar lower-band entry)',methods:{pose:{...poseTiming,events:poseEvents.sort((a,b)=>a.t-b.t)},bar:{...barTiming,events:barEvents.sort((a,b)=>a.t-b.t)},'pose-refined':{...poseTiming,full:poseTiming.full&&teFinite(width)&&teFinite(height)&&width>=16&&height>=16,events:refinedEvents.sort((a,b)=>a.t-b.t)}},quality:pose?{side:pose.side,total:pose.total,observed:pose.observed,longestSeconds:pose.longestSeconds,runs:pose.runs}:null,series:poseTiming.full&&pose?observedTechniqueSeries(pose,poseSamples,lift,{width,height}):null,partialPose:pose?.partialCandidates??0,partialBar:motion.partialCandidates??0};
 }
 // Ordered one-to-one matching: maximize count, then minimize total absolute timing error.
-function teMatch(ref,pred,tolerance){
+export function matchTechniqueEvents(ref,pred,tolerance){
  const n=ref.length,m=pred.length,dp=Array.from({length:n+1},()=>Array.from({length:m+1},()=>({n:0,cost:0,d:''})));
  for(let i=1;i<=n;i++)for(let j=1;j<=m;j++){
   const a=dp[i-1][j],b=dp[i][j-1];let best=a.n>b.n||a.n===b.n&&a.cost<=b.cost?{...a,d:'r'}:{...b,d:'p'};
@@ -55,6 +55,6 @@ export function compareTechniqueReference(evidence,reference,{method='pose',blin
  if(!['pose','bar','pose-refined'].includes(method)||!teFinite(tolerance)||tolerance<=0||tolerance>.35)return fail('invalid-comparison');
  const model=evidence.methods?.[method];if(!model?.full||!Array.isArray(model.events)||model.events.length>300)return fail('full-recording-scan-required');
  if(model.events.some((e,i)=>!teFinite(e.t)||e.t<0||e.t>ref.duration+.001||i&&e.t<=model.events[i-1].t))return fail('invalid-model-timing');
- const pairs=teMatch(ref.events,model.events,tolerance),matched=pairs.length,missing=ref.events.length-matched,extra=model.events.length-matched;
+ const pairs=matchTechniqueEvents(ref.events,model.events,tolerance),matched=pairs.length,missing=ref.events.length-matched,extra=model.events.length-matched;
  return {available:true,method,toleranceSeconds:tolerance,referenceEvents:ref.events.length,predictedEvents:model.events.length,matched,missing,extra,matchRateReference:ref.events.length?teRound(matched/ref.events.length):null,matchRatePredicted:model.events.length?teRound(matched/model.events.length):null,meanAbsoluteSeconds:matched?teRound(pairs.reduce((a,p)=>a+Math.abs(p.errorSeconds),0)/matched):null,pairs,independentlyValidated:false,scope:'user-attested-event-timing; not technique classification'};
 }

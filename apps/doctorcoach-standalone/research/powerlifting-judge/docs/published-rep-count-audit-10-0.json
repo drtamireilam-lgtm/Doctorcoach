@@ -1,0 +1,323 @@
+{
+  "schema": "dc-published-rep-count-audit-v1",
+  "source": "MyDeadlift Dataset, Conanta & Virginia (2026), DOI 10.17632/w5prmmxyt9.1, CC BY 4.0",
+  "labelDefinition": "Published dataset documentation states each of the 191 clips contains one complete repetition. No event timestamps or negative clips.",
+  "modelSha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+  "samplingHz": 5,
+  "groups": {
+    "all": {
+      "clips": 191,
+      "fullScan": 191,
+      "totalFrames": 3650,
+      "usableFrames": 3214,
+      "raw": {
+        "exactOne": 46,
+        "zero": 145,
+        "moreThanOne": 0,
+        "absoluteCountError": 145,
+        "totalCandidates": 46
+      },
+      "alternative": {
+        "exactOne": 37,
+        "zero": 154,
+        "moreThanOne": 0,
+        "absoluteCountError": 154,
+        "totalCandidates": 37
+      },
+      "partialCandidates": 58,
+      "rawNoCandidateWithCoverage80": 106
+    },
+    "training": {
+      "clips": 131,
+      "fullScan": 131,
+      "totalFrames": 2365,
+      "usableFrames": 2055,
+      "raw": {
+        "exactOne": 33,
+        "zero": 98,
+        "moreThanOne": 0,
+        "absoluteCountError": 98,
+        "totalCandidates": 33
+      },
+      "alternative": {
+        "exactOne": 24,
+        "zero": 107,
+        "moreThanOne": 0,
+        "absoluteCountError": 107,
+        "totalCandidates": 24
+      },
+      "partialCandidates": 38,
+      "rawNoCandidateWithCoverage80": 67
+    },
+    "training-GB": {
+      "clips": 63,
+      "fullScan": 63,
+      "totalFrames": 1115,
+      "usableFrames": 973,
+      "raw": {
+        "exactOne": 22,
+        "zero": 41,
+        "moreThanOne": 0,
+        "absoluteCountError": 41,
+        "totalCandidates": 22
+      },
+      "alternative": {
+        "exactOne": 15,
+        "zero": 48,
+        "moreThanOne": 0,
+        "absoluteCountError": 48,
+        "totalCandidates": 15
+      },
+      "partialCandidates": 11,
+      "rawNoCandidateWithCoverage80": 23
+    },
+    "GB": {
+      "clips": 83,
+      "fullScan": 83,
+      "totalFrames": 1508,
+      "usableFrames": 1324,
+      "raw": {
+        "exactOne": 28,
+        "zero": 55,
+        "moreThanOne": 0,
+        "absoluteCountError": 55,
+        "totalCandidates": 28
+      },
+      "alternative": {
+        "exactOne": 21,
+        "zero": 62,
+        "moreThanOne": 0,
+        "absoluteCountError": 62,
+        "totalCandidates": 21
+      },
+      "partialCandidates": 19,
+      "rawNoCandidateWithCoverage80": 34
+    },
+    "previous-angle-selection": {
+      "clips": 48,
+      "fullScan": 48,
+      "totalFrames": 933,
+      "usableFrames": 813,
+      "raw": {
+        "exactOne": 9,
+        "zero": 39,
+        "moreThanOne": 0,
+        "absoluteCountError": 39,
+        "totalCandidates": 9
+      },
+      "alternative": {
+        "exactOne": 9,
+        "zero": 39,
+        "moreThanOne": 0,
+        "absoluteCountError": 39,
+        "totalCandidates": 9
+      },
+      "partialCandidates": 16,
+      "rawNoCandidateWithCoverage80": 30
+    },
+    "outside-previous-angle-selection": {
+      "clips": 143,
+      "fullScan": 143,
+      "totalFrames": 2717,
+      "usableFrames": 2401,
+      "raw": {
+        "exactOne": 37,
+        "zero": 106,
+        "moreThanOne": 0,
+        "absoluteCountError": 106,
+        "totalCandidates": 37
+      },
+      "alternative": {
+        "exactOne": 28,
+        "zero": 115,
+        "moreThanOne": 0,
+        "absoluteCountError": 115,
+        "totalCandidates": 28
+      },
+      "partialCandidates": 42,
+      "rawNoCandidateWithCoverage80": 76
+    },
+    "testing": {
+      "clips": 60,
+      "fullScan": 60,
+      "totalFrames": 1285,
+      "usableFrames": 1159,
+      "raw": {
+        "exactOne": 13,
+        "zero": 47,
+        "moreThanOne": 0,
+        "absoluteCountError": 47,
+        "totalCandidates": 13
+      },
+      "alternative": {
+        "exactOne": 13,
+        "zero": 47,
+        "moreThanOne": 0,
+        "absoluteCountError": 47,
+        "totalCandidates": 13
+      },
+      "partialCandidates": 20,
+      "rawNoCandidateWithCoverage80": 39
+    },
+    "testing-GB": {
+      "clips": 20,
+      "fullScan": 20,
+      "totalFrames": 393,
+      "usableFrames": 351,
+      "raw": {
+        "exactOne": 6,
+        "zero": 14,
+        "moreThanOne": 0,
+        "absoluteCountError": 14,
+        "totalCandidates": 6
+      },
+      "alternative": {
+        "exactOne": 6,
+        "zero": 14,
+        "moreThanOne": 0,
+        "absoluteCountError": 14,
+        "totalCandidates": 6
+      },
+      "partialCandidates": 8,
+      "rawNoCandidateWithCoverage80": 11
+    },
+    "training-LLK": {
+      "clips": 34,
+      "fullScan": 34,
+      "totalFrames": 615,
+      "usableFrames": 521,
+      "raw": {
+        "exactOne": 9,
+        "zero": 25,
+        "moreThanOne": 0,
+        "absoluteCountError": 25,
+        "totalCandidates": 9
+      },
+      "alternative": {
+        "exactOne": 8,
+        "zero": 26,
+        "moreThanOne": 0,
+        "absoluteCountError": 26,
+        "totalCandidates": 8
+      },
+      "partialCandidates": 17,
+      "rawNoCandidateWithCoverage80": 18
+    },
+    "LLK": {
+      "clips": 54,
+      "fullScan": 54,
+      "totalFrames": 1062,
+      "usableFrames": 912,
+      "raw": {
+        "exactOne": 16,
+        "zero": 38,
+        "moreThanOne": 0,
+        "absoluteCountError": 38,
+        "totalCandidates": 16
+      },
+      "alternative": {
+        "exactOne": 15,
+        "zero": 39,
+        "moreThanOne": 0,
+        "absoluteCountError": 39,
+        "totalCandidates": 15
+      },
+      "partialCandidates": 25,
+      "rawNoCandidateWithCoverage80": 28
+    },
+    "testing-LLK": {
+      "clips": 20,
+      "fullScan": 20,
+      "totalFrames": 447,
+      "usableFrames": 391,
+      "raw": {
+        "exactOne": 7,
+        "zero": 13,
+        "moreThanOne": 0,
+        "absoluteCountError": 13,
+        "totalCandidates": 7
+      },
+      "alternative": {
+        "exactOne": 7,
+        "zero": 13,
+        "moreThanOne": 0,
+        "absoluteCountError": 13,
+        "totalCandidates": 7
+      },
+      "partialCandidates": 8,
+      "rawNoCandidateWithCoverage80": 10
+    },
+    "training-PB": {
+      "clips": 34,
+      "fullScan": 34,
+      "totalFrames": 635,
+      "usableFrames": 561,
+      "raw": {
+        "exactOne": 2,
+        "zero": 32,
+        "moreThanOne": 0,
+        "absoluteCountError": 32,
+        "totalCandidates": 2
+      },
+      "alternative": {
+        "exactOne": 1,
+        "zero": 33,
+        "moreThanOne": 0,
+        "absoluteCountError": 33,
+        "totalCandidates": 1
+      },
+      "partialCandidates": 10,
+      "rawNoCandidateWithCoverage80": 26
+    },
+    "PB": {
+      "clips": 54,
+      "fullScan": 54,
+      "totalFrames": 1080,
+      "usableFrames": 978,
+      "raw": {
+        "exactOne": 2,
+        "zero": 52,
+        "moreThanOne": 0,
+        "absoluteCountError": 52,
+        "totalCandidates": 2
+      },
+      "alternative": {
+        "exactOne": 1,
+        "zero": 53,
+        "moreThanOne": 0,
+        "absoluteCountError": 53,
+        "totalCandidates": 1
+      },
+      "partialCandidates": 14,
+      "rawNoCandidateWithCoverage80": 44
+    },
+    "testing-PB": {
+      "clips": 20,
+      "fullScan": 20,
+      "totalFrames": 445,
+      "usableFrames": 417,
+      "raw": {
+        "exactOne": 0,
+        "zero": 20,
+        "moreThanOne": 0,
+        "absoluteCountError": 20,
+        "totalCandidates": 0
+      },
+      "alternative": {
+        "exactOne": 0,
+        "zero": 20,
+        "moreThanOne": 0,
+        "absoluteCountError": 20,
+        "totalCandidates": 0
+      },
+      "partialCandidates": 4,
+      "rawNoCandidateWithCoverage80": 18
+    }
+  },
+  "limitations": [
+    "Retrospective development evaluation; previously used clips and dataset, not a new blinded holdout. Published split preserved; pose model not retrained or tuned.",
+    "Count agreement is not event-level precision/recall, timing accuracy or form classification. Published movement classes are strata, not predicted labels.",
+    "Incomplete scans counted as zero to retain denominator. All recordings single positive repetitions; no specificity estimates.",
+    "Pose traces from Python IMAGE inference with same pinned model, not browser runtime validation."
+  ]
+}

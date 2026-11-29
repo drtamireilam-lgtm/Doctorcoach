@@ -1,0 +1,34 @@
+# Technique Intelligence 10.0 — real-data count benchmark and controlled-review pilot
+
+## Published benchmark — all available public recordings
+MyDeadlift Dataset, Ivan Conanta and Gloria Virginia, 2026, [DOI 10.17632/w5prmmxyt9.1](https://doi.org/10.17632/w5prmmxyt9.1), CC BY 4.0. Source documents 191 clips from seven male participants, each segmented to one full repetition, fixed side view; 131 clips in published training split and 60 in testing split. All 191 present locally; filenames joined to source table and split, inference rerun at 5 Hz CPU IMAGE mode with pinned MediaPipe Lite model and actual video duration checked by ffprobe. No training, threshold adjustment or model-selection change. Reused dataset, not a novel blinded holdout; Python run is separate from browser smoke. No source video, images, raw points or subject IDs committed.
+
+| Group | Clips | Raw exact count=1 | Raw count=0 | Raw count>1 | Alternative exact=1 |
+|---|---:|---:|---:|---:|---:|
+| All | 191 | 46 (24.1%) | 145 | 0 | 37 (19.4%) |
+| Published training | 131 | 33 (25.2%) | 98 | 0 | 24 |
+| Published testing | 60 | 13 (21.7%) | 47 | 0 | 13 |
+| Outside prior 48-clip angle selection | 143 | 37 | 106 | 0 | 28 |
+| GB (source correct movement) | 83 | 28 | 55 | 0 | 21 |
+| LLK (source knees beyond toes) | 54 | 16 | 38 | 0 | 15 |
+| PB (source rounded back) | 54 | 2 | 52 | 0 | 1 |
+
+All 191 scan timelines passed completeness. 3,214/3,650 sampled frames had usable same-side geometry (88.1%); 106 recordings had >=80% usable coverage but no raw complete detection. 58 partial-extension candidates across clips remain separate and are not promoted to complete repetitions. Test split PB yielded zero complete detections in 20 clips. Poor count agreement despite coverage is a material detector limitation, not evidence of a particular injury or quality classification. No confusion matrix for technique, no event precision/recall, no specificity (no negative clips), no timestamp error because source has no independent event anchors. Source classes are descriptive strata, not targets inferred by our system. **Not ready for reliable automatic rep counting**, much less automated coaching decisions. No claims based on the 24.1% beyond exact-count agreement in this dataset.
+
+## New LAB features
+- Same-side usable frame counts, longest contiguous run, number of runs, complete and partial candidate counts. Show missing candidates as absence of detection, not absence of movement; explicitly surface benchmark limitation. Coverage != calibrated confidence.
+- Two independently self-attested coded reviewer exports from the existing local, pre-exposure annotation path; same exact recording SHA, lift and duration; imported side-by-side, two distinct codes required. One-to-one matches against the raw pose stream for each reviewer separately plus reviewer-to-reviewer timing agreement at fixed ±0.35 s. Visual finding agreement only for matched non-uncertain observations; disagreement and uncertainty retained. No automatic adjudication, no verified identity or proof of independence, no official grade, no load recommendation or training change. Export local comparison only; raw video and pose points excluded.
+- Previously used 6.0 and 7.0 methods remain available separately. No database changes, no pilot messages or live participant data writes.
+
+## Proposed controlled pilot (not started)
+1. Recruit consenting adult trainees with coach oversight during normal familiar training only; no extra maximal attempts. Aim for 20 participants with a range of experience, recording setups and body types, with a manageable mix of squat, bench and deadlift clips. Include setup/idle, interrupted and partial movements as separate negative or uncertain cases; do not label these as complete repetitions by convention.
+2. Give each participant and reviewer a non-identifying code. Use explicit consent for recording and analysis, private approved transfer, no public redistribution of trainee recordings. Keep one file byte-identical between reviewers, store source hash separately, no names in exported reports. Keep real data outside the repository.
+3. Two reviewers (e.g. Tamir and Nadav) independently view **only the original recording**, hide predictions and each other's annotations, agree in advance on anchor definitions: squat/bench lower point, deadlift end of ascent; mark all visible events and uncertain findings. Lock/export each annotation before revealing predictions. Do not artificially reconcile disagreements; adjudication may be separate and documented.
+4. Collect clip and participant denominators, recording setup, missed/extra candidates, exact count, one-to-one timing metrics, reviewer agreement and uncertain observations, quality coverage and withheld tracks. Distinguish multiple events, empty reference and unobservable regions; report per lift/setup and uncertainty with participant-clustered analysis. Keep later independent participant cohort separate from any tuning corpus. Predefine tolerance and evaluation before tuning; compare errors before and after on the locked cohort.
+5. Pilot is observation and feedback review only. No program/load changes from model, no medical or competition conclusions. Review failed detections and ambiguous footage; do not ship automated counting until accuracy and failure modes are established for intended real-world conditions. Actual prospective data and independent human labels are still missing.
+
+## Reproduction and verification
+- Reproduce local traces with `research/powerlifting-judge/scripts/extract-published-pose.py <local-video-dir> <private-trace-dir> --fps 5 --workers 4` using MediaPipe 0.10.32, NumPy, ffmpeg/ffprobe and the pinned model. Run `audit-published-rep-count.mjs <video-dir> <trace-dir> <published-csv> <prior-48-video-dir> <aggregate-output>`. All 191 clips produced traces and the aggregate joins exactly to source CSV. Trace creation is local; do not commit source media/landmarks.
+- Full Judge suite 163/163 (4 new pilot tests), standalone 2285/2285, total 2448; typecheck, isolated build and static isolation passed. Existing 185 video inventory regression passed.
+- Chromium emulated mobile engineering smoke actually decoded selected public squat, bench and deadlift videos; two synthetic timing references on the squat exercised duplicate reviewer rejection, mismatched source-hash rejection, blinded-export UI gating, three separate comparisons and comparison export; Hebrew/English switching and reset passed, with no JS errors or external requests. Annotation fixtures are not blind human labels.
+- Signed-in local disposable Worker/D1 test in both Hebrew and English passed the existing Smart Training and 9.0 synthetic feedback/coach message flow with exact unchanged workout/program. Physical iPhone/Safari and prospective independent human review remain outstanding.

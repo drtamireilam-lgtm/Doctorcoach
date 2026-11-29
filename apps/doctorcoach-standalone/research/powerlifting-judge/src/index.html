@@ -168,6 +168,10 @@
    <label class="check"><input id="techBlind" type="checkbox"><span data-i="techBlind">התיוג נעשה בלי לראות תוצאות מודל אלו</span></label>
    <label class="check"><input id="techComplete" type="checkbox"><span data-i="techComplete">כל האירועים הנראים בהקלטה תויגו (או שאין אירועים)</span></label>
    <div class="controls"><button id="techLock" data-i="techLock">נעל תיוג לפני ניתוח</button><button id="techRefExport" data-i="techRefExport">ייצוא תיוג בלבד</button></div>
+   <h3 data-i="tpRaterTitle">ייצוא תיוג לסקירה כפולה</h3>
+   <label><span data-i="tpCode">קוד סוקר (ללא שם, 3–24 אותיות באנגלית/ספרות)</span><input id="tpCode" maxlength="24" autocomplete="off" pattern="[A-Za-z0-9_-]{3,24}"></label>
+   <label class="check"><input id="tpIndependent" type="checkbox"><span data-i="tpIndependent">תייגתי את כל הסרטון בלי לראות תוצאות מודל או תיוג של סוקר אחר.</span></label>
+   <button id="tpRaterExport" disabled data-i="tpRaterExport">ייצוא תיוג סוקר לפיילוט</button>
    <label class="button" for="techRefImport" data-i="techRefImport">ייבוא תיוג חיצוני</label><input id="techRefImport" type="file" class="visually-hidden" accept=".json,application/json">
    <div class="controls"><button id="techComparePose" data-i="techComparePose">השווה זמני גוף</button><button id="techCompareBar" data-i="techCompareBar">השווה זמני מוט</button><button id="techCompareRefined" data-i="techCompareRefined">השווה תזמון משופר</button></div>
    <p id="techComparison" class="status" role="status"></p>
@@ -186,6 +190,16 @@
   <div class="pose-table-wrap"><table class="pose-table"><thead><tr><th data-i="tiGroup">קבוצה / מועמד</th><th data-i="techTime">זמן (s)</th><th data-i="tiAscent">משך עלייה נצפה (s)</th><th data-i="tiExcursion">טווח זווית (°)</th><th data-i="tiTravel">תזוזה יחסית (%)</th></tr></thead><tbody id="tiRows"></tbody></table></div>
   <ul id="tiSummary" class="log"></ul>
   <button id="tiExport" disabled data-i="tiExport">ייצוא השוואה ל-Smart Training</button>
+  <h3>Technique Intelligence 10.0 · Pilot</h3>
+  <p data-i="tpHelp">בדיקת זמני אירועים מול שני סוקרים בלתי תלויים לפי הצהרתם. השתמשו באותו קובץ וידאו, באותו תרגיל, ובאותה הגדרת אירוע. סקוואט/בנץ׳: נקודת התחתית; דדליפט: סוף העלייה.</p>
+  <p class="status" data-i="tpBenchmark">בדיקת ייחוס ציבורית בדדליפט: נמצאה חזרה אחת ב־46 מתוך 191 הקלטות של חזרה אחת; ב־145 לא זוהתה חזרה שלמה. המנגנון ניסיוני ואינו מוכן לספירה אמינה.</p>
+  <p id="tpQuality" role="status" class="status"></p>
+  <p class="muted" data-i="tpQualityLimit">כיסוי פריימים מאותו צד הוא מדד זמינות בלבד, לא הסתברות של דיוק. אין לסווג טכניקה או לשנות עומס.</p>
+  <div class="controls"><label class="button" for="tpImportA" data-i="tpImportA">ייבוא סוקר א׳</label><input id="tpImportA" type="file" class="visually-hidden" accept=".json,application/json"><label class="button" for="tpImportB" data-i="tpImportB">ייבוא סוקר ב׳</label><input id="tpImportB" type="file" class="visually-hidden" accept=".json,application/json"></div>
+  <p id="tpStatus" class="status" role="status"></p>
+  <div class="pose-table-wrap"><table class="pose-table"><thead><tr><th data-i="tpPair">השוואה</th><th data-i="techMatched">תואמים</th><th data-i="tpMissing">חסרים / נוספים</th><th data-i="tpMAE">פער זמן ממוצע (s)</th></tr></thead><tbody id="tpRows"></tbody></table></div>
+  <p id="tpFindings"></p><button id="tpExport" disabled data-i="tpExport">ייצוא דוח פיילוט מקומי</button>
+  <p class="muted" data-i="tpLimit">התוצאה משווה תיוגים בהצהרה עצמית, לא אמת מוחלטת או תוקף קליני; אינה משנה את התוכנית או המשקל.</p>
   <button id="techExport" disabled data-i="techExport">ייצוא דוח טכניקה מקומי</button>
   <p data-i="techLimit" class="muted">מרכזי מפרקים אינם משטחי גוף; זוויות במישור תמונה אינן נעילה אנטומית. יציבות מוט אינה הוכחה למגע בחזה. אין שינוי משקל אוטומטי.</p>
  </section>
