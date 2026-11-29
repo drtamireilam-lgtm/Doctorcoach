@@ -5,6 +5,7 @@ import {gunzipSync} from 'node:zlib';
 const root=new URL('../',import.meta.url);
 const digest=b=>createHash('sha256').update(b).digest('hex');
 const expectedModel='59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a';
+const expectedPerson='0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb';
 const expectedArchive='343736570f433c0100ffc360dbe70f09cc502a5fc573f5cd95954692edc9cfde';
 const files=JSON.parse(await readFile(new URL('runtime-sha256.json',root),'utf8'));
 async function matches(rel,sha){try{return digest(await readFile(new URL(rel,root)))===sha;}catch{return false;}}
@@ -31,6 +32,10 @@ export async function ensurePoseAssets(){
  if(!await matches('local-models/pose_landmarker_lite.task',expectedModel)){
   const bytes=await pinnedDownload('https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',expectedModel,10_000_000);
   await mkdir(new URL('local-models/',root),{recursive:true});await writeFile(new URL('local-models/pose_landmarker_lite.task',root),bytes);
+ }
+ if(!await matches('local-models/efficientdet_lite0.tflite',expectedPerson)){
+  const bytes=await pinnedDownload('https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite',expectedPerson,10_000_000);
+  await mkdir(new URL('local-models/',root),{recursive:true});await writeFile(new URL('local-models/efficientdet_lite0.tflite',root),bytes);
  }
  if((await Promise.all(Object.entries(files).map(([f,h])=>matches('local-runtime/'+f,h)))).every(Boolean))return;
  const archive=await pinnedDownload('https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-0.10.21.tgz',expectedArchive,20_000_000);

@@ -255,3 +255,11 @@ test('24.0 scoped fusion exports only eligible target interval and retains scope
  const h=harness();h.eval("mediaMode='file';poseSource='local-model';source='bar';const a24=syntheticRepFusion('squat');frames=a24.frames;poseSamples=a24.poseSamples.map(s=>({...s,scopeAccepted:true}));poseScopeReport={start:0,eligibleEnd:null,stopReason:'scope-reselection-required'};$('repMotionMode').value='dual-side';");
  const r=h.eval('currentRepFusion()');assert.equal(r.barCompleteCount,0);assert.ok(r.athleteScope);
 });
+test('25.0 advanced lock uses both crops, reports crowd evidence, stops at cut, and resets',async()=>{
+ const h=harness(),e=h.elements;h.eval("mediaMode='file';v.duration=2;v.currentTime=0;v.seeking=false;poseModel={};personModel={};");
+ assert.equal(e.get('scopeLockScan').disabled,true);
+ e.get('scopeMark').click();h.eval("scopeCapture(.2,.05);scopeCapture(.8,.98)");
+ h.eval("seekPose=async at=>{v.currentTime=at;};const pp25=syntheticRepFusion('squat').poseSamples[0].points;scopeRawPose=(model,crop)=>crop?[pp25.map(p=>p?{...p,x:(p.x*v.videoWidth-crop.x)/crop.w,y:(p.y*v.videoHeight-crop.y)/crop.h}:null)]:[pp25];scopePersonBoxes=()=>[{x:.25,y:.1,w:.5,h:.85,score:.9},{x:.01,y:.05,w:.12,h:.6,score:.99}];scopeImageSignature=()=>makeSceneSignature(new Uint8Array(2304).fill(v.currentTime<.4?40:220));setTimeout=fn=>{fn();return 1;};");
+ await e.get('scopeLockScan').onclick();assert.equal(h.eval('poseScopeReport.mode'),'detector-assisted');assert.equal(h.eval('poseScopeReport.accepted'),2);assert.equal(h.eval('poseScopeReport.maxDetectedPeople'),2);assert.equal(h.eval('poseScopeReport.stopReason'),'possible-scene-cut');assert.equal(e.get('scopeLockScan').disabled,true);
+ e.get('scopeClear').click();assert.equal(e.get('scopeLockScan').disabled,true);assert.equal(h.eval('poseScopeReport'),null);
+});

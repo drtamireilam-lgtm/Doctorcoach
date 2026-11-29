@@ -6,3 +6,7 @@ MediaPipe is a Google AI Edge project. The separately distributed unchanged brow
 - Apache-2.0 text accompanies distributed assets. No modifications to SDK or model. Separate Python test environment uses mediapipe 0.10.32 and is not redistributed.
 
 DoctorCoach code is separate from these assets. No video or participant dataset is included.
+
+### Independent person detector (25.0)
+
+Google MediaPipe EfficientDet-Lite0 int8, version 1, Apache-2.0 model card. [Official model](https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite). SHA-256: `0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb` (4,602,795 bytes). Local-only same-origin inference in the isolated lab; person-class localization is not athlete identity or ground-truth count.

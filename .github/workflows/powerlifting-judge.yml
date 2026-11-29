@@ -51,3 +51,4 @@ jobs:
           node scripts/browser-smart-joint-smoke.mjs
           node scripts/browser-dual-side-smoke.mjs
           node scripts/browser-athlete-scope-smoke.mjs
+          node scripts/browser-athlete-lock-smoke.mjs

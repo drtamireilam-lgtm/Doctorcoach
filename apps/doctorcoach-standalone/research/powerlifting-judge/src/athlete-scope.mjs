@@ -66,18 +66,22 @@ export function selectScopedPose(fullPoses,cropPoses,scope,t){
  if(matches.length!==1)return {sample:asBarrier(t,'no-unique-witness',count),torso:null};
  return {sample:{...mapped,scopeAccepted:true,scopeReason:'matched-region',fullPersonCount:count},torso:target};
 }
-export function createAthleteScopeSession(scope){
+export function scopeTorsoDescriptor(points,width,height){return asTorso(points,width,height);}
+export function scopeTorsoAgreement(a,b,scope){return asMatch(a,b,scope);}
+export function scopeContainsPoint(point,scope,pad=0){return asInside(point,scope,pad);}
+export function createAthleteScopeSession(scope,{selectObservation=null}={}){
  if(!scope||scope.schema!=='dc-athlete-scope-v1')throw Error('Invalid scope session');
- const samples=[],events=[];let previousSignature=null,lastTorso=null,lastAccepted=null,lastTime=-1,stopped=false,stopReason=null;
+ const samples=[],events=[];let previousSignature=null,lastTorso=null,lastSelection=null,lastAccepted=null,lastTime=-1,stopped=false,stopReason=null;
  function stop(reason,t){stopped=true;stopReason=reason;events.push({t,reason});}
- function observe({t,signature,fullPoses,cropPoses}){
+ function observe(observation){
+  const {t,signature,fullPoses,cropPoses}=observation;
   if(stopped)return false;
   if(!Number.isFinite(t)||t<scope.at-.008||t<=lastTime)throw Error('Nonmonotonic scope time');
   if(lastTime>=0&&t-lastTime>.25+1e-9){stop('time-discontinuity',t);return false;}
   lastTime=t;
   if(previousSignature&&compareSceneSignatures(previousSignature,signature).cut){stop('possible-scene-cut',t);return false;}
   previousSignature=signature;
-  const r=selectScopedPose(fullPoses,cropPoses,scope,t);
+  const r=selectObservation?selectObservation(observation,scope,lastSelection):selectScopedPose(fullPoses,cropPoses,scope,t);
   if(!r.torso){
    samples.push(r.sample);
    if(lastAccepted===null||t-lastAccepted>.4+1e-9)stop('scope-reselection-required',t);
@@ -86,7 +90,7 @@ export function createAthleteScopeSession(scope){
   if(lastTorso&&(t-lastAccepted>.4+1e-9||asDistance(lastTorso,r.torso,scope.width/scope.height)>Math.max(.045,lastTorso.length*.65)||r.torso.length/lastTorso.length<.55||r.torso.length/lastTorso.length>1.8)){
    samples.push(asBarrier(t,'target-discontinuity',r.sample.fullPersonCount));stop('scope-reselection-required',t);return false;
   }
-  samples.push(r.sample);lastTorso=r.torso;lastAccepted=t;return true;
+  samples.push(r.sample);lastTorso=r.torso;lastSelection=r;lastAccepted=t;return true;
  }
  function result(){
   const accepted=samples.filter(s=>s.scopeAccepted).length;
