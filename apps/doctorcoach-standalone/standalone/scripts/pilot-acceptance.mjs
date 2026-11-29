@@ -29,6 +29,9 @@ const engine=process.env.DC_PILOT_ENGINE??'chromium';assert.ok(['chromium','webk
 const iphone=devices['iPhone 13'];const {defaultBrowserType,...iphoneContext}=iphone;
 const mobileTouch=process.env.DC_PILOT_MOBILE_TOUCH==='1';
 const workoutOnly=process.env.DC_PILOT_WORKOUT_ONLY==='1';
+const highRepScenario=process.env.DC_PILOT_HIGH_REPS==='1';
+assert.ok(!highRepScenario||workoutOnly,'high-rep scenario uses workout-only fixture');
+const workoutReps=highRepScenario?15:10;const expectedNext=highRepScenario?61.5:62.857142857;
 assert.ok(!mobileTouch||engine==='chromium','mobile touch CDP checks require Chromium');
 const matrix=(engine==='webkit'||mobileTouch?[{lang:'he',width:iphone.viewport.width},{lang:'en',width:iphone.viewport.width}]:[{lang:'he',width:390},{lang:'en',width:1440}]).filter(value=>!selectedLanguage||value.lang===selectedLanguage);report.matrix=matrix;report.engine=engine;report.device=engine==='webkit'?'Playwright iPhone 13 / touch viewport on Linux (not physical iOS)':mobileTouch?'Chromium iPhone 13 viewport and emulated touch (not Safari or physical iOS)':'Desktop Chromium with responsive viewport';
 let stage='startup',browser;
@@ -55,7 +58,7 @@ async function touchQuickValues(page,row,fields,ranges,lang,width){
  try{
   await drag(ranges.nth(0),35);assert.equal(await fields.nth(1).inputValue(),'35');
   await drag(ranges.nth(0),1);assert.equal(await fields.nth(1).inputValue(),'1');
-  await drag(ranges.nth(0),10);assert.equal(await fields.nth(1).inputValue(),'10');
+  await drag(ranges.nth(0),workoutReps);assert.equal(await fields.nth(1).inputValue(),String(workoutReps));
   await drag(ranges.nth(2),6);assert.equal(await fields.nth(3).inputValue(),'6');
   await drag(ranges.nth(2),8.5);assert.equal(await fields.nth(3).inputValue(),'8.5');
   await drag(ranges.nth(2),6.5);assert.equal(await fields.nth(3).inputValue(),'6.5');
@@ -63,7 +66,7 @@ async function touchQuickValues(page,row,fields,ranges,lang,width){
   assert.equal(await fields.nth(2).inputValue(),'8');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   await row.screenshot({path:resolve(evidence,`${lang}-${width}-touch-sliders.png`)});
-  check(`${lang}/${width} touch sliders`,{repetitions:[35,1,10],actualRpe:[6,8.5,6.5,6],targetRpe:8,targetLocked:true,minimumTouchHeight:44,noHorizontalOverflow:true});
+  check(`${lang}/${width} touch sliders`,{repetitions:[35,1,workoutReps],actualRpe:[6,8.5,6.5,6],targetRpe:8,targetLocked:true,minimumTouchHeight:44,noHorizontalOverflow:true});
  }finally{await cdp.detach();}
 }
 async function login(page,r,key,lang,section){
@@ -110,7 +113,7 @@ async function workoutJourney(r,page,lang,width,owner){
  await manage(r,owner,'a','coach');await manage(r,owner,'b','coachB');
  await login(page,r,'coach',lang,'team?client='+a+'&tab=programs');
  assert.equal((await json(page,'/api/account')).careRole,'coach');assert.equal((await api(page,'/api/user-management')).status,403);
- const title='SYNTHETIC Pilot '+lang,items=[{...defaultPrescription('goblet'),sets:4,reps:10,weight:60,targetRpe:8,notes:'Synthetic complete journey'}];
+ const title='SYNTHETIC Pilot '+lang,items=[{...defaultPrescription('goblet'),sets:4,reps:workoutReps,weight:60,targetRpe:8,notes:'Synthetic complete journey'}];
  const payload={action:'save',clientId:a,requestId:randomUUID(),title,items,version:0,revisionOf:null};
  await r.db.exec("CREATE TRIGGER pilot_fail_save BEFORE INSERT ON coach_program_drafts BEGIN SELECT RAISE(ABORT,'synthetic storage failure'); END;");
  try{assert.notEqual((await api(page,'/api/care/draft',payload)).status,200);assert.equal((await r.db.prepare('SELECT COUNT(*) n FROM coach_program_drafts').first()).n,0);}finally{await r.db.exec('DROP TRIGGER pilot_fail_save;');}
@@ -132,38 +135,39 @@ async function workoutJourney(r,page,lang,width,owner){
  const row=page.locator('.set-line').first(),fields=row.locator('.smart-set-fields input[type=number]');
  // Coached target is a separate, immutable prescription; fill actual effort only.
  assert.equal(await fields.nth(2).isDisabled(),true);assert.equal(await fields.nth(2).inputValue(),'8');
- await fields.nth(0).fill('60');const ranges=row.locator('.smart-set-fields input[type=range]');assert.equal(await ranges.count(),3);assert.equal(await ranges.nth(1).isDisabled(),true);if(mobileTouch)await touchQuickValues(page,row,fields,ranges,lang,width);else{await ranges.nth(0).fill('10');await ranges.nth(2).fill('6');}assert.equal(await fields.nth(1).inputValue(),'10');assert.equal(await fields.nth(3).inputValue(),'6');
+ await fields.nth(0).fill('60');const ranges=row.locator('.smart-set-fields input[type=range]');assert.equal(await ranges.count(),3);assert.equal(await ranges.nth(1).isDisabled(),true);if(mobileTouch)await touchQuickValues(page,row,fields,ranges,lang,width);else{await ranges.nth(0).fill(String(workoutReps));await ranges.nth(2).fill('6');}assert.equal(await fields.nth(1).inputValue(),String(workoutReps));assert.equal(await fields.nth(3).inputValue(),'6');
  await row.getByText(lang==='he'?'קל מהיעד':'Easier than target',{exact:false}).waitFor();
- assert.match(await row.locator('.workout-recommendation').innerText(),/62[.,]8571/);
+ assert.match(await row.locator('.workout-recommendation').innerText(),highRepScenario?/61[.,]5/:/62[.,]8571/);
+ if(highRepScenario){assert.match(await row.locator('.workout-recommendation').innerText(),lang==='he'?/ללא אומדן e1RM/:/no e1RM estimate/);assert.match(await row.locator('.smart-set-metrics').innerText(),/e1RM:\s*—/);}
  await row.locator('.set-save').click();await row.locator('.completed-set-summary').waitFor();
- session=(await json(page,'/api/training')).active;assert.equal(session.items[0].results[0].actualRpe,6);assert.equal(session.items[0].results[0].amount,10);assert.equal(session.items[0].results[0].weight,60);
- assert.ok(Math.abs(session.items[0].results[1].weight-62.857142857)<0.0001,'continuous recommendation must not be rounded to equipment increments');
+ session=(await json(page,'/api/training')).active;assert.equal(session.items[0].results[0].actualRpe,6);assert.equal(session.items[0].results[0].amount,workoutReps);assert.equal(session.items[0].results[0].weight,60);
+ assert.ok(Math.abs(session.items[0].results[1].weight-expectedNext)<0.0001,'continuous recommendation must not be rounded to equipment increments');
  const firstNextLoad=session.items[0].results[1].weight;
- const stale=await api(page,'/api/training',{action:'set',id:session.id,version:session.version-1,exerciseId:'goblet',setIndex:0,done:true,amount:10,weight:1,actualRpe:6},'PATCH');assert.equal(stale.status,409);
+ const stale=await api(page,'/api/training',{action:'set',id:session.id,version:session.version-1,exerciseId:'goblet',setIndex:0,done:true,amount:workoutReps,weight:1,actualRpe:6},'PATCH');assert.equal(stale.status,409);
  await page.reload();await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();await page.locator('.set-line').first().waitFor();
  assert.equal((await json(page,'/api/training')).active.items[0].results[0].weight,60);
  for(const [index,weight] of [[1,59],[2,58]]){
   const set=page.locator('.set-line').nth(index),inputs=set.locator('.smart-set-fields input[type=number]');
-  await inputs.nth(0).fill(String(weight));await inputs.nth(1).fill('10');await inputs.nth(3).fill('6');await set.locator('.set-save').click();await set.locator('.completed-set-summary').waitFor();
+  await inputs.nth(0).fill(String(weight));await inputs.nth(1).fill(String(workoutReps));await inputs.nth(3).fill('6');await set.locator('.set-save').click();await set.locator('.completed-set-summary').waitFor();
  }
  await page.locator('.set-line').nth(2).locator('.completed-set-summary').getByText(lang==='he'?'ירידה בביצוע בשלושה סטים: לא מוצעת עלייה במשקל.':'Declining performance across three sets: no increase suggested.',{exact:true}).waitFor();
  session=(await json(page,'/api/training')).active;assert.equal(session.items[0].results[3].weight,58);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  await page.screenshot({path:resolve(evidence,`${lang}-${width}-fatigue-ceiling.png`),fullPage:true});
- const last=page.locator('.set-line').nth(3),lastFields=last.locator('.smart-set-fields input[type=number]');await lastFields.nth(0).fill('57.125');await lastFields.nth(1).fill('10');await lastFields.nth(3).fill('8');await last.locator('.set-save').click();await last.locator('.completed-set-summary').waitFor();
+ const last=page.locator('.set-line').nth(3),lastFields=last.locator('.smart-set-fields input[type=number]');await lastFields.nth(0).fill('57.125');await lastFields.nth(1).fill(String(workoutReps));await lastFields.nth(3).fill('8');await last.locator('.set-save').click();await last.locator('.completed-set-summary').waitFor();
  await page.reload();await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();
  session=(await json(page,'/api/training')).active;assert.equal(session.completedSets,4);assert.equal(session.items[0].results[3].weight,57.125);assert.equal(session.items[0].results[3].weightSource,'manual');
  await page.locator('.finish-card .button.primary').click();const dialog=page.getByRole('dialog');await dialog.locator('input').first().fill('0');await dialog.locator('button[type=submit]').click();await page.locator('.workout-saved').waitFor();
  // Weekly aggregate intentionally rounds to one decimal; stored set loads above
  // and history below must retain the exact manually entered 57.125 kg.
- const feed=await json(page,'/api/training');assert.equal(feed.active,null);assert.equal(feed.history[0].id,session.id);assert.equal(feed.stats.total,1);const progress=await json(page,'/api/progress');assert.equal(progress.current.completed,1);assert.equal(progress.current.sets,4);assert.equal(progress.current.volume,2341.3);
+ const feed=await json(page,'/api/training');assert.equal(feed.active,null);assert.equal(feed.history[0].id,session.id);assert.equal(feed.stats.total,1);const progress=await json(page,'/api/progress');assert.equal(progress.current.completed,1);assert.equal(progress.current.sets,4);assert.equal(progress.current.volume,highRepScenario?3511.9:2341.3);
  await page.screenshot({path:resolve(evidence,`${lang}-${width}-workout-saved.png`),fullPage:true});
  const oldSession=await logout(page,r,lang);await localFreshLoginWindow(r,'a',(p,b)=>api(page,p,b));
  await login(page,r,'a',lang,'history');const freshCookies=(await page.context().cookies()).map(c=>c.name+'='+c.value).join('; ');assert.notEqual(freshCookies,oldSession);
  const history=(await json(page,'/api/training')).history;assert.equal(history[0].id,session.id);assert.equal(history[0].items[0].results[0].weight,60);assert.equal(history[0].items[0].results[0].actualRpe,6);assert.equal((await json(page,'/api/program')).access.programTitle,title);
  await page.reload();await page.locator('#workout-history-list').waitFor();assert.equal((await json(page,'/api/training')).history[0].id,session.id);
  assert.equal(history[0].items[0].results[3].weight,57.125);
- check(stage,{savedWorkout:session.id,actualRpe:6,repetitions:10,weight:60,nextLoad:firstNextLoad,completedSets:4,fatigueCeiling:58,manualFinalLoad:57.125,realPersistence:true});
+ check(stage,{savedWorkout:session.id,actualRpe:6,repetitions:workoutReps,weight:60,nextLoad:firstNextLoad,completedSets:4,fatigueCeiling:58,manualFinalLoad:57.125,realPersistence:true});
  return {sessionId:session.id,coach};
 }
 

@@ -5,6 +5,7 @@ import {parseLoadMetadata,fromKg,hasExternalResistance,type LoadMetadata} from '
 import type {EffortScale} from './effort.ts';
 import type {CustomExercise} from './custom-exercise-types.ts';
 import {defaultWorkoutSection,workoutSection,type WorkoutSection} from './workout-sections.ts';
+import {highReps,comparableHighRep,highRepRelative,highRepDecline,supportedEffort} from './high-rep-load.ts';
 import {duringPain} from './workout-context.ts';
 export type Unit = 'reps' | 'seconds' | 'minutes';
 export type ExerciseTempo={eccentric:number;bottom:number;concentric:number;top:number};
@@ -164,6 +165,15 @@ export function nextLoad(item:SessionExercise,session:TrainingSession):{weight:n
   if(new Set(sets.map(s=>s.weight)).size!==1)return {weight:null,text:'נרשמו משקלים שונים. בחרו עומס להמשך יחד עם המאמן.'};
   const weight=sets[0].weight;
   if(weight===null||sets.some(s=>s.amount===null))return {weight:null,text:"חסרים נתוני ביצוע לחישוב."};
+  // High repetitions use observed effort at an identical rep count, never extrapolated e1RM.
+  if(item.reps>10||sets.some(s=>s.amount!>10)){
+   if(!highReps(item.reps)||(item.repsMax!=null&&item.repsMax!==item.reps)||item.setReps?.some(r=>r.min!==item.reps||r.max!==item.reps)||!sets.every((s,i)=>comparableHighRep(s,item.reps)&&supportedEffort(targetRpeForSet(item,i))))return {weight:null,text:'בטווח 11–35 נדרשים סטים עם אותו מספר חזרות ויעדי מאמץ תקינים.'};
+   const adjustments=sets.map((s,i)=>highRepRelative(item.reps,s.actualRpe!,targetRpeForSet(item,i)!)!);
+   // Only unanimous easier sets justify an increase; a difficult set can veto it.
+   const change=adjustments.some(n=>n<0)?Math.min(...adjustments):adjustments.every(n=>n>0)&&!highRepDecline(sets.slice(-3),item.reps)?Math.min(...adjustments):0;
+   const result=weight*(1+change);
+   return {weight:result>0&&result<=1000?result:null,text:change>0?'הצעה שמרנית לפי מאמץ מדווח: עלייה של עד 2.5%.':change<0?'הצעה שמרנית לפי מאמץ מדווח: הפחתה של עד 2.5%.':'הצעה שמרנית לפי מאמץ מדווח: אותו עומס.'};
+  }
   const factor=sets.some((s,i)=>s.amount!==null&&s.amount<item.reps||s.actualRpe!>targetRpeForSet(item,i)!+0.5)?0.975:sets.every((s,i)=>s.actualRpe!<targetRpeForSet(item,i)!-0.5)?1.025:1;
   return {weight:Math.round(weight*factor*4)/4,text:factor>1?'הצעה לדיון עם המאמן: עלייה של כ־2.5%':factor<1?'הצעה לדיון עם המאמן: הפחתה של כ־2.5%':'הצעה לדיון עם המאמן: אותו עומס'};
 }

@@ -34,8 +34,8 @@ test('active workout explains declining performance and preserves four decimal l
 });
 test('active workout gives a nonnumeric explanation when a recommendation is unavailable',()=>{
  for(const language of ['he','en']){
-  const tree=load('next-set-calculation.tsx',language).NextSetCalculation({item:{results:[{weight:0},{amount:5}]},index:0,suggestion:{weight:null,calculatedWeight:null,text:'לחישוב נדרשים משקל חיצוני, 1–10 חזרות ו־RPE בין 6 ל־10.'},expanded:true});
-  assert.match(text(tree),language==='en'?/1–10.*RPE/i:/1–10.*RPE/);
+  const tree=load('next-set-calculation.tsx',language).NextSetCalculation({item:{results:[{weight:0},{amount:5}]},index:0,suggestion:{weight:null,calculatedWeight:null,text:'לחישוב נדרשים משקל חיצוני, 1–35 חזרות ו־RPE בין 6 ל־10.'},expanded:true});
+  assert.match(text(tree),language==='en'?/1–35.*RPE/i:/1–35.*RPE/);
   assert.ok(!text(tree).includes('null'));
  }
 });
@@ -112,5 +112,17 @@ test('completed compact set keeps the visible fatigue ceiling explanation in bot
   const tree=load('next-set-calculation.tsx',language).NextSetCalculation({item:{targetRpe:8,results:[{weight:58,actualRpe:6},{amount:10}]},index:0,suggestion:{weight:58,calculatedWeight:60.76,relativePercent:0,fatigueLimited:true},expanded:false});
   assert.match(text(tree),language==='en'?/declining performance/i:/ירידה בביצוע/);
   assert.ok(!text(tree).includes('↑'));
+ }
+});
+
+test('high-rep feedback identifies the heuristic and never implies an e1RM result in either language',()=>{
+ for(const language of ['he','en']){
+  const render=load('next-set-calculation.tsx',language).NextSetCalculation;
+  const item={targetRpe:8,results:[{weight:60,actualRpe:6},{amount:15}]};
+  const tree=render({item,index:0,suggestion:{weight:61.5,calculatedWeight:61.5,relativePercent:2.5,estimate:null,method:'high-rep-effort'},expanded:true});
+  assert.match(text(tree),language==='en'?/no e1RM estimate/i:/ללא אומדן e1RM/);
+  assert.match(text(tree),/21–35/);assert.match(text(tree),/2.5%/);
+  const blocked=render({item,index:0,suggestion:{weight:null,calculatedWeight:null,text:'בטווח 11–35 נדרשת אותה כמות חזרות בשני הסטים; אין המרה בין טווחים.'},expanded:true});
+  assert.match(text(blocked),language==='en'?/same repetition count/:/אותה כמות חזרות/);
  }
 });
