@@ -1,0 +1,11 @@
+# DoctorCoach Powerlifting Motion Research Core — 2.4
+Isolated, code-only integration checkpoint. **Not imported by the application or deployed.** Base: LAB calendar isolation commit d283ede728482fd977891e14b4e5a4f5ce52ee85, descendant of V93/V95. Prototype source checkpoint be7c594.
+ 
+Run `npm test` here (Node 22+, no dependencies). The package includes standalone motion review, pose geometry/coverage, tracking, VBT, performance, biomechanics, sensor comparison and local review handoff. Synthetic fixture tests do not require video or athlete data. No private or public raw video, annotation files, learned weights, athlete information, credentials, database, calendar or account changes. Hue tracker is research-only, not a default.
+ 
+## Integration contract
+- The app must expose a disabled-by-default LAB-only research review entry after checking the actual standalone build and feature policy. Do not import modules into production routing yet.
+- Input: local recorded-video timestamps/explicitly eligible bar points and same-video local pose measurements. `buildMotionReview` partitions observed motion; no gap filling or verified athlete identity. `buildTrainingReview` emits a review-only object, never writes workout records or prescribes load.
+- No live automatic judging cues. A closed motion candidate is not legal depth, chest contact, floor contact, lockout or official judgment. Physical velocity requires calibration and explicit review. Keep any user-derived models/data private until a deliberate review.
+- Next: run the full V95+ base acceptance, verify 185 exercise video links and anatomy assets, compare all collected pending changes, integrate pose runtime using vetted same-origin assets and explicit feature gates, test phone WebKit HE/EN and accessibility; do not merge/deploy without successful checks.
+- Research results: 135/135 full standalone prototype tests passed; isolated subset tests accompany this directory. Actual bench studio 429/429 eligible frames and 3 motion candidates; squat studio 18/404 eligible frames, zero closed candidates. No independent accuracy or device validation. The chromatic alternative failed to improve this benchmark, so is not promoted.

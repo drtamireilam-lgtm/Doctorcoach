@@ -1,0 +1,6 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {summarizeLiftPoseCoverage} from '../src/pose-coverage.mjs';
+const row=a=>({status:'measured',personCount:1,angles:a});
+test('lower body requires knee and hip from same side, never mixed',()=>{const r=summarizeLiftPoseCoverage([row({leftKnee:100,rightHip:100}),row({leftKnee:70,leftHip:90}),row({rightKnee:100,rightHip:120}),row({leftKnee:100,leftHip:100,rightKnee:100,rightHip:100})],'squat');assert.equal(r.anySide,3);assert.equal(r.bilateral,1);assert.equal(r.unavailable,1);assert.equal(r.coveragePercent,75);assert.equal(r.judgingEligible,false);});
+test('bench uses elbow independently and rejects ambiguity, invalid data and bad angles',()=>{const r=summarizeLiftPoseCoverage([row({leftElbow:100}),row({rightElbow:181}),{status:'measured',personCount:2,angles:{leftElbow:95}},{status:'no-pose',personCount:0},row({rightElbow:100,leftElbow:120})],'bench');assert.deepEqual([r.anySide,r.bilateral,r.ambiguous,r.unavailable],[2,1,1,2]);assert.equal(r.coveragePercent,40);assert.equal(r.independentlyValidated,false);});
+test('no data does not imply zero percent accuracy',()=>{assert.equal(summarizeLiftPoseCoverage([],'deadlift').coveragePercent,null);assert.throws(()=>summarizeLiftPoseCoverage([],'other'));});
