@@ -1,0 +1,79 @@
+// Experimental image-geometry candidates. Never infer legal technique, identity, load, or measured speed.
+const pmFinite=Number.isFinite,pmRound=n=>Math.round(n*1000)/1000;
+const pmSides={left:{shoulder:11,hip:23,knee:25,ankle:27,elbow:13,wrist:15},right:{shoulder:12,hip:24,knee:26,ankle:28,elbow:14,wrist:16}};
+const pmValid=p=>p&&pmFinite(p.x)&&pmFinite(p.y)&&p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1&&pmFinite(p.visibility)&&p.visibility>=.65&&p.visibility<=1;
+const pmValidAngle=v=>pmFinite(v)&&v>=0&&v<=180;
+function pmObservation(sample,lift,side,aspect){
+ if(sample?.status!=='measured'||sample.personCount!==1)return null;
+ const j=pmSides[side],keys=lift==='bench'?['shoulder','hip','elbow','wrist']:['shoulder','hip','knee','ankle'];
+ const p=Object.fromEntries(keys.map(k=>[k,sample.points?.[j[k]]]));if(!keys.every(k=>pmValid(p[k])))return null;
+ const name=side==='left'?'left':'right',knee=sample.angles?.[name+'Knee'],hip=sample.angles?.[name+'Hip'],elbow=sample.angles?.[name+'Elbow'];
+ if(lift==='bench'?!pmValidAngle(elbow):!pmValidAngle(knee)||!pmValidAngle(hip))return null;
+ const torso=Math.hypot((p.shoulder.x-p.hip.x)*aspect,p.shoulder.y-p.hip.y);if(torso<.025)return null;
+ const confidence=keys.reduce((sum,k)=>sum+p[k].visibility,0)/keys.length;
+ // A second signal is required: relative projected wrist/hip height. It is not physical displacement.
+ return {t:sample.t,value:lift==='bench'?elbow:lift==='squat' ? .6*knee+.4*hip : .35*knee+.65*hip,
+  position:lift==='bench'?p.wrist.y-p.shoulder.y:p.hip.y-p.ankle.y,
+  confidence,torso,x:(p.shoulder.x+p.hip.x)*aspect/2,y:(p.shoulder.y+p.hip.y)/2};
+}
+function pmContinuity(samples,lift,side,aspect){
+ const runs=[];let prev=null,run=null,observed=0,confidence=0;const breaks={missing:0,gap:0,jump:0};
+ for(const sample of samples){const v=pmObservation(sample,lift,side,aspect);
+  if(!v){breaks.missing++;prev=null;run=null;continue;}
+  if(prev){const ratio=v.torso/prev.torso;
+   if(v.t-prev.t>.25+1e-9){breaks.gap++;run=null;}
+   else if(ratio<.55||ratio>1.8||Math.hypot(v.x-prev.x,v.y-prev.y)>Math.max(.045,prev.torso*.65)){breaks.jump++;run=null;}
+  }
+  if(!run){run=[];runs.push(run);}run.push(v);prev=v;observed++;confidence+=v.confidence;
+ }
+ return {side,runs,observed,breaks,meanConfidence:observed?confidence/observed:0,longest:runs.length?Math.max(...runs.map(r=>r.at(-1).t-r[0].t)):0};
+}
+function pmStable(a,b){return b.t-a.t>=.14&&b.t-a.t<=.25+1e-9&&Math.abs(a.value-b.value)<=14&&Math.abs(a.position-b.position)<=.025;}
+const pmPhase=(a,b)=>b.t-a.t>=.35&&b.t-a.t<=8;
+function pmCandidates(run,lift,side){
+ const out=[];let start=-1,bottom=-1;
+ // Fixed side, contiguous observations only; no interpolated or imputed frames.
+ for(let i=1;i<run.length;i++){
+  const prev=run[i-1],cur=run[i];
+  if(lift==='deadlift'){
+   if(start<0){if(pmStable(prev,cur))start=i-1;continue;}
+   if(cur.value<run[start].value-15){start=-1;continue;}
+   if(cur.t-run[start].t>8){start=-1;continue;}
+   if(i-start>=3&&pmPhase(run[start],cur)&&pmStable(prev,cur)&&cur.value-run[start].value>=35&&run[start].position-cur.position>=.025){
+    out.push({kind:'pose-ascent-candidate',side,descentStart:null,bottomAt:run[start].t,ascentEnd:cur.t,angleExcursion:pmRound(cur.value-run[start].value),projectedTravel:pmRound(run[start].position-cur.position),samples:i-start+1,review:'pending',officialJudgment:null});start=-1;
+   }else if(pmStable(prev,cur)&&cur.value<=run[start].value+10)start=i-1;
+   continue;
+  }
+  if(start<0){if(pmStable(prev,cur)){start=i-1;bottom=i;}continue;}
+  const top=run[start];
+  if(cur.t-top.t>16){start=-1;bottom=-1;continue;}
+  if(cur.value<run[bottom].value)bottom=i;
+  const low=run[bottom],drop=top.value-low.value;
+  if(drop<30){if(pmStable(prev,cur)&&cur.value>=top.value-8){start=i-1;bottom=i;}continue;}
+  if(bottom>start+1&&i>bottom+1&&pmPhase(top,low)&&pmPhase(low,cur)&&pmStable(prev,cur)&&cur.value>=top.value-18&&low.position-top.position>=.025&&low.position-cur.position>=.025&&Math.abs(cur.position-top.position)<=.065){
+   out.push({kind:'pose-cycle-candidate',side,descentStart:top.t,bottomAt:low.t,ascentEnd:cur.t,angleExcursion:pmRound(drop),projectedTravel:pmRound(low.position-top.position),samples:i-start+1,review:'pending',officialJudgment:null});start=i-1;bottom=i;
+  }else if(cur.value>=top.value-8&&pmStable(prev,cur)){start=i-1;bottom=i;}
+ }
+ // A low-quality deadlift clip may omit a stable start or end. Report one
+ // best observed extension per contiguous run only, separately from full candidates.
+ if(lift==='deadlift'&&!out.length&&run.length>=4){
+  let best=null;const reversals=[0];for(let i=1;i<run.length;i++)reversals.push(reversals[i-1]+Number(run[i].value<run[i-1].value-8));
+  for(let a=0;a<run.length-3;a++)for(let b=a+3;b<run.length&&b-a<=80&&run[b].t-run[a].t<=8;b++){
+   const first=run[a],last=run[b],excursion=last.value-first.value,travel=first.position-last.position;
+   if(!pmPhase(first,last)||excursion<40||travel<.03)continue;
+   if(reversals[b]-reversals[a]>Math.floor((b-a)/4))continue;
+   if(!best||excursion>best.angleExcursion)best={kind:'pose-partial-extension',side,descentStart:null,bottomAt:first.t,ascentEnd:last.t,angleExcursion:pmRound(excursion),projectedTravel:pmRound(travel),samples:b-a+1,review:'pending',officialJudgment:null};
+  }
+  if(best)out.push(best);
+ }
+ return out;
+}
+/** Pick one side on observation availability, not on the number of detected cycles. */
+export function analyzePoseMotion(samples,lift,{width,height}={}){
+ if(!['squat','bench','deadlift'].includes(lift)||!Array.isArray(samples)||samples.length>1800||!pmFinite(width)||!pmFinite(height)||width<16||height<16||width>8192||height>8192)throw Error('Invalid pose motion inputs');
+ let last=-1;for(const s of samples){if(!pmFinite(s?.t)||s.t<0||s.t<=last)throw Error('Invalid pose motion timing');last=s.t;}
+ const traces=Object.keys(pmSides).map(side=>pmContinuity(samples,lift,side,width/height));
+ const chosen=traces.slice().sort((a,b)=>b.observed-a.observed||b.longest-a.longest||b.meanConfidence-a.meanConfidence)[0];
+ const rows=chosen.runs.flatMap(run=>pmCandidates(run,lift,chosen.side)).map((r,i)=>({id:`pose-${i+1}`,...r}));
+ return {schema:'dc-pose-motion-v1',lift,angleMethod:lift==='bench'?'elbow-angle':lift==='squat'?'0.6-knee+0.4-hip':'0.35-knee+0.65-hip',completeCandidates:rows.filter(r=>r.kind!=='pose-partial-extension').length,partialCandidates:rows.filter(r=>r.kind==='pose-partial-extension').length,total:samples.length,side:chosen.observed?chosen.side:null,observed:chosen.observed,coveragePercent:samples.length?pmRound(chosen.observed/samples.length*100):null,runs:chosen.runs.length,longestSeconds:pmRound(chosen.longest),breaks:chosen.breaks,rows,identityVerified:false,independentlyValidated:false,officialJudgment:null,loadRecommendation:null};
+}

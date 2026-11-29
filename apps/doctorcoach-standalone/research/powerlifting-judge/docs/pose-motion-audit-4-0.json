@@ -1,0 +1,98 @@
+{
+  "schema": "dc-pose-motion-audit-v1",
+  "modelSha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+  "samplingHz": 5,
+  "groups": {
+    "bodyweight-squat-diagonal": {
+      "clips": 50,
+      "samples": 7429,
+      "observed": 5612,
+      "oldTorsoClipsWith2s": 32,
+      "newFixedSideClipsWith2s": 29,
+      "clipsWithCandidates": 20,
+      "clipsWithComplete": 20,
+      "clipsWithPartial": 0,
+      "completeCandidates": 86,
+      "partialCandidates": 0
+    },
+    "bodyweight-squat-front": {
+      "clips": 50,
+      "samples": 7396,
+      "observed": 5669,
+      "oldTorsoClipsWith2s": 27,
+      "newFixedSideClipsWith2s": 27,
+      "clipsWithCandidates": 17,
+      "clipsWithComplete": 17,
+      "clipsWithPartial": 0,
+      "completeCandidates": 91,
+      "partialCandidates": 0
+    },
+    "bodyweight-squat-side": {
+      "clips": 50,
+      "samples": 7411,
+      "observed": 4443,
+      "oldTorsoClipsWith2s": 21,
+      "newFixedSideClipsWith2s": 19,
+      "clipsWithCandidates": 10,
+      "clipsWithComplete": 10,
+      "clipsWithPartial": 0,
+      "completeCandidates": 34,
+      "partialCandidates": 0
+    },
+    "competition-bench-windows": {
+      "clips": 16,
+      "samples": 320,
+      "observed": 277,
+      "oldTorsoClipsWith2s": 12,
+      "newFixedSideClipsWith2s": 11,
+      "clipsWithCandidates": 0,
+      "clipsWithComplete": 0,
+      "clipsWithPartial": 0,
+      "completeCandidates": 0,
+      "partialCandidates": 0
+    },
+    "studio-squat": {
+      "clips": 1,
+      "samples": 70,
+      "observed": 70,
+      "oldTorsoClipsWith2s": 1,
+      "newFixedSideClipsWith2s": 1,
+      "clipsWithCandidates": 1,
+      "clipsWithComplete": 1,
+      "clipsWithPartial": 0,
+      "completeCandidates": 4,
+      "partialCandidates": 0
+    },
+    "studio-bench": {
+      "clips": 1,
+      "samples": 74,
+      "observed": 74,
+      "oldTorsoClipsWith2s": 1,
+      "newFixedSideClipsWith2s": 1,
+      "clipsWithCandidates": 1,
+      "clipsWithComplete": 1,
+      "clipsWithPartial": 0,
+      "completeCandidates": 3,
+      "partialCandidates": 0
+    },
+    "public-deadlift-selected": {
+      "clips": 24,
+      "samples": 463,
+      "observed": 414,
+      "oldTorsoClipsWith2s": 19,
+      "newFixedSideClipsWith2s": 15,
+      "clipsWithCandidates": 14,
+      "clipsWithComplete": 6,
+      "clipsWithPartial": 8,
+      "completeCandidates": 6,
+      "partialCandidates": 8
+    }
+  },
+  "limitations": [
+    "observability only; no independent rep boundary or negative clip labels",
+    "bodyweight good/bad form labels do not establish motion count or technical correctness",
+    "studio clips inspected visually after detector output; not blinded",
+    "selected deadlift clips are a deterministic sample, not a held-out validation set",
+    "no athlete identity, official judgment, physical speed or load recommendation"
+  ]
+}

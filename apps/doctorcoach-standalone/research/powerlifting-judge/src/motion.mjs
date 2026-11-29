@@ -1,4 +1,5 @@
 // Temporal evidence for review only: no identity verification, automatic judging, or load changes.
+import {analyzePoseMotion} from './pose-motion.mjs';
 import {splitBarSegments,detectVbtCandidates} from './vbt.mjs';
 const motRound=n=>Math.round(n*1000)/1000;
 const motDistance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -82,5 +83,11 @@ export function buildMotionReview({frames=[],lift,source='',poseSamples=[],poseS
   row.bottomDepthProxy=lift==='squat'&&bot?{left:bot.depthProxy?.left??null,right:bot.depthProxy?.right??null}:null;
   row.topJointAngles=top?(lift==='bench'?{leftElbow:top.angles?.leftElbow??null,rightElbow:top.angles?.rightElbow??null}:kneeHip(top)):null;
  }
- return {schema:'dc-motion-review-v1',source,lift,rows,closedCandidates:rows.filter(r=>r.kind==='closed-motion-candidate').length,partialCandidates:rows.filter(r=>r.kind==='partial-ascent').length,pose,identityVerified:false,independentlyValidated:false,officialJudgment:null};
+ const poseMotion=pose?analyzePoseMotion(poseSamples,lift,{width,height}):null;
+ // Compare timing evidence only. Never merge counts or assign the bar to a person.
+ const matched=new Set();for(const candidate of poseMotion?.rows??[]){
+  const matches=rows.filter(r=>!matched.has(r.id)&&Math.abs(r.ascentStart-candidate.bottomAt)<=.45&&Math.abs(r.ascentEnd-candidate.ascentEnd)<=.45);
+  candidate.barTimingMatch=matches.length===1?matches[0].id:null;if(candidate.barTimingMatch)matched.add(candidate.barTimingMatch);
+ }
+ return {schema:'dc-motion-review-v1',source,lift,rows,poseMotion,closedCandidates:rows.filter(r=>r.kind==='closed-motion-candidate').length,partialCandidates:rows.filter(r=>r.kind==='partial-ascent').length,pose,identityVerified:false,independentlyValidated:false,officialJudgment:null};
 }

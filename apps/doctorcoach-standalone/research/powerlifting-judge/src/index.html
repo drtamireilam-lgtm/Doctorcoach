@@ -136,13 +136,19 @@
   <button id="valTemplate" class="quiet" disabled data-i="valTemplate">ייצוא תבנית תיוג זמנים</button><button id="valExport" disabled data-i="valExport">ייצוא דוח איכות מקומי</button>
  </section>
  <section class="panel" id="motionPanel">
-  <div class="sectionhead"><span class="num">06D</span><h2 data-i="motionTitle">Intelligent Motion Tracking 3.0</h2><span class="pill" data-i="experimental">ניסיוני</span></div>
+  <div class="sectionhead"><span class="num">06D</span><h2 data-i="motionTitle">Motion AI 4.0</h2><span class="pill" data-i="experimental">ניסיוני</span></div>
   <p data-i="motionHelp">לאחר מעקב המוט ובדיקת תנוחה מקומית באותו סרטון, נתחו רצפי תנועה. קטעים חסרים אינם מושלמים אוטומטית.</p>
   <button id="motionAnalyze" class="primary" data-i="motionAnalyze">ניתוח רצפי תנועה</button>
   <p id="motionStatus" class="status" role="status"></p>
-  <div class="metrics"><div><small data-i="motionClosed">רצפים סגורים אפשריים</small><strong id="motionClosed">0</strong></div><div><small data-i="motionPartial">עליות חלקיות</small><strong id="motionPartial">0</strong></div><div><small data-i="motionRuns">רצפי גוף נצפים</small><strong id="motionRuns">—</strong></div></div>
+  <div class="metrics"><div><small data-i="motionClosed">רצפי מוט סגורים אפשריים</small><strong id="motionClosed">0</strong></div><div><small data-i="motionPartial">עליות חלקיות</small><strong id="motionPartial">0</strong></div><div><small data-i="motionRuns">רצפי גוף נצפים</small><strong id="motionRuns">—</strong></div></div>
   <p id="motionDetails" class="muted"></p>
   <div class="pose-table-wrap"><table class="pose-table"><thead><tr><th data-i="motionPhase">רצף</th><th data-i="motionDescent">ירידה (s)</th><th data-i="motionBottom">תחתית (s)</th><th data-i="motionAscent">עלייה (s)</th><th data-i="motionStill">יציבות בתחתית (s)</th><th data-i="motionPose">התאמת גוף</th></tr></thead><tbody id="motionRows"></tbody></table></div>
+  <h3 data-i="poseCycleTitle">ניתוח תנועה לפי מפרקים בלבד</h3>
+  <p data-i="poseCycleHelp">חלופה כאשר המוט מוסתר: תצפיות דו־ממדיות של צד גוף אחד. מועמדי גוף ומוט מוצגים בנפרד ולא נספרים יחד.</p>
+  <div class="metrics"><div><small data-i="poseCycleComplete">רצפי גוף אפשריים</small><strong id="poseCycleComplete">0</strong></div><div><small data-i="poseCyclePartial">עליות גוף חלקיות</small><strong id="poseCyclePartial">0</strong></div><div><small data-i="poseCycleCoverage">כיסוי תצפיות בצד נבחר</small><strong id="poseCycleCoverage">—</strong></div></div>
+  <p id="poseCycleDetails" class="muted"></p>
+  <div class="pose-table-wrap"><table class="pose-table"><thead><tr><th data-i="motionPhase">רצף</th><th data-i="motionDescent">ירידה (s)</th><th data-i="poseCycleLower">נקודה תחתונה נצפית (s)</th><th data-i="poseCycleEnd">סיום נצפה (s)</th><th data-i="poseCycleAngle">שינוי מדד זווית מוקרן (°)</th><th data-i="poseCycleTiming">התאמה לזמני מוט</th><th data-i="poseCycleReview">סקירת נקודה תחתונה</th></tr></thead><tbody id="poseCycleRows"></tbody></table></div>
+  <p data-i="poseCycleLimit" class="muted">אין ציון איכות טכניקה, זיהוי עומק חוקי או נעילה, מהירות פיזיקלית, ספירת חזרות מאומתת או שינוי עומס אוטומטי. כיסוי אינו דיוק.</p>
   <p class="muted" data-i="motionLimit">רצף סגור הוא מועמד בלבד. יציבות אינה מגע בחזה, עומק חוקי, נעילה או זיהוי המתאמן בוודאות.</p>
   <button id="motionExport" disabled data-i="motionExport">ייצוא דוח תנועה</button>
  </section>
