@@ -324,3 +324,11 @@ test('plate contour is selectable as an explicit RGBA bar mode',()=>{
  const h=harness(),e=h.elements;h.eval("mediaMode='file';v.duration=2;v.videoWidth=180;v.videoHeight=320;v.currentTime=0;v.seeking=false;imageData=()=>{canvas.width=180;canvas.height=320;const a=new Uint8Array(180*320*4);for(let y=0;y<320;y++)for(let x=0;x<180;x++){const dx=x-76,dy=y-130,p=dx*dx/144+dy*dy/400<1?[135,50,55]:[30,30,30],q=(dx>=-2&&dx<=22&&dy===0)||(dx===0&&Math.abs(dy)<=3)?[210,210,210]:p;a.set([...q,255],(y*180+x)*4);}return a;};");
  e.get('trackMode').value='plate-contour';e.get('player').listeners.click({clientX:76,clientY:130});assert.equal(h.eval('tracker instanceof PlateContourTracker'),true);assert.equal(h.eval('barSeedMethod'),'manual-plate-contour');assert.equal(e.get('track').disabled,false);
 });
+test('fixed release labeling plan opens preselected frame, counts labels and exports only complete blind plan',()=>{
+ const h=harness(),e=h.elements;h.eval("mediaMode='file';v.duration=1;v.videoWidth=180;v.videoHeight=320;v.currentTime=0;v.seeking=false;techDigest='a'.repeat(64);");
+ e.get('annotationSession').value='reviewer-01';h.eval('renderBenchmark();');assert.match(e.get('releaseLabelStatus').textContent,/0\/4/);assert.equal(e.get('releaseLabelNext').disabled,false);
+ e.get('releaseLabelNext').click();assert.equal(h.eval('v.currentTime'),.125);assert.equal(e.get('releaseLabelExport').disabled,true);
+ h.eval("bbDraft=makeReleaseLabelPlan(bbMeta()).times.map(time=>({session:'reviewer-01',time,lift,visibility:'uncertain',x:null,y:null}));renderBenchmark();");assert.match(e.get('releaseLabelStatus').textContent,/4\/4/);assert.equal(e.get('releaseLabelNext').disabled,true);
+ e.get('bbBlind').checked=true;e.get('bbPlan').checked=true;h.eval('renderBenchmark();');assert.equal(e.get('releaseLabelExport').disabled,false);
+ h.eval('exposeTechnique();renderBenchmark();');assert.equal(e.get('releaseLabelExport').disabled,true);
+});

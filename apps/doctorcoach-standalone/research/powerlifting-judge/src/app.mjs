@@ -1,5 +1,5 @@
 import {PlateContourTracker} from './plate-contour-tracker.mjs';
-import {makeCycleReference} from './release-evaluation.mjs';
+import {makeCycleReference,makeReleaseLabelPlan,makePlannedBarReference} from './release-evaluation.mjs';
 import {BenchAdaptiveTracker} from './bench-adaptive.mjs';
 import {BenchMarkerlessTracker} from './bench-markerless.mjs';
 import {BenchWristMarkerTracker,makeBenchSurfaceReview,makeBenchElbowReview,reviewBenchIntelligence} from './bench-intelligence.mjs';
@@ -320,7 +320,7 @@ Object.assign(he,{benchTitle:'30.0 · התאוששות מעקב בנץ׳',benchA
 Object.assign(en,{benchTitle:'30.0 · Adaptive bench recovery',benchAdaptiveMark:'Mark texture with recovery',benchAdaptiveMode:'Adaptive grayscale texture',benchAdaptiveScan:'Adaptive scan (30/s)',benchRecovered:'Confirmed recoveries',benchCheckpointHelp:'Choose a distinct hand texture. Confirmed reacquisition after brief loss begins a separate segment; missing frames are never reconstructed or joined into continuous evidence.'});
 function resetBench(){benchMarkerMode=null;benchSeed=null;benchPending=null;benchMarkerRows=[];benchSurfaces=[];benchElbows=[];benchRunning=false;benchKey='benchReady';renderBench();}
 function benchCanMark(){return lift==='bench'&&mediaMode==='file'&&v.paused&&!v.seeking&&v.readyState>=2&&!tracking&&!poseRunning;}
-for(const ev of ['pause','seeked'])v.addEventListener(ev,()=>{renderBench();renderCycleReference();});
+for(const ev of ['pause','seeked'])v.addEventListener(ev,()=>{renderBench();renderCycleReference();renderReleaseLabelPlan();});
 function benchReport(){return {...reviewBenchIntelligence({source:mediaMode==='file'?'local-video':'unavailable',frames:source==='bar'?frames:[],marker:benchMarkerRows,surfaceReviews:benchSurfaces,manualElbowReviews:benchElbows,poseSamples:poseSource==='local-model'&&poseScopeReport?poseSamples:[]}),markerRecoveries:benchMarkerRows.filter(r=>r.recovered&&r.valid).length};}
 function renderBench(){
  if(lift!=='bench')return;
@@ -750,7 +750,7 @@ function renderDeadlift11(evidence){
  $('dl11Bar').textContent=r?.barComparisonAvailable?t('dl11BarSome')+': '+r.barPairs.length+' / '+r.events.length:t('dl11BarNone');
 }
 function renderTechnique(){
- renderCycleReference();
+ renderCycleReference();renderReleaseLabelPlan();
  renderBenchmark();
  const x=techInputs(),key=techSignature(x);if(techKey&&(!techKey.signature.every((v,i)=>Object.is(v,key[i]))||techKey.frames!==x.frames&&x.frames.length||techKey.poses!==x.poseSamples&&x.poseSamples.length||tracking||poseRunning)){techEvidence=null;techKey=null;techComparison=null;techError=false;}
  const local=techVideoReady(),ready=local&&x.source==='local-video'&&(x.poseSamples.length||x.frames.length)&&!tracking&&!poseRunning;
@@ -798,6 +798,7 @@ function bbCanTrace(){return bbReady()&&source==='bar'&&frames.length>0&&!tracki
 function bbDraftForReviewer(){return bbDraft.filter(r=>r.session===$('annotationSession').value.trim()&&r.lift===lift).map(r=>({t:r.time,visibility:r.visibility,x:r.x,y:r.y})).sort((a,b)=>a.t-b.t);}
 function resetBarBenchmark(){bbDraft=[];bbImported=null;bbReport=null;bbReportFrames=null;bbReportLength=0;bbStatusKey='';bbImportEpoch++;$('bbBlind').checked=false;$('bbPlan').checked=false;}
 function renderBenchmark(){
+ renderReleaseLabelPlan();
  if(bbReport&&(bbReportFrames!==frames||bbReportLength!==frames.length||tracking||poseRunning)){bbReport=null;bbReportFrames=null;}
  const ready=bbReady(),draft=techExposure?[]:bbDraftForReviewer(),canRef=ready&&!techExposure&&draft.length>0&&/^[A-Za-z0-9_-]{3,24}$/.test($('annotationSession').value.trim());
  $('bbBlind').disabled=$('bbPlan').disabled=!ready||techExposure;
@@ -892,5 +893,20 @@ $('cycleEnd').onclick=()=>{if($('cycleEnd').disabled||!cycleCan())return;cycleDr
 $('cycleUndo').onclick=()=>{if(!cycleCan())return;if(cyclePending)cyclePending=null;else cycleDraft.pop();renderCycleReference();};
 $('cycleExhaustive').onchange=renderCycleReference;$('annotationSession').addEventListener('input',renderCycleReference);v.addEventListener('timeupdate',renderCycleReference);
 $('cycleExport').onclick=()=>{renderCycleReference();if($('cycleExport').disabled)return;try{saveVbtJson(makeCycleReference(bbMeta(),cycleDraft,{reviewer:$('annotationSession').value.trim(),exhaustive:true}),'DoctorCoach-cycle-reference.json');}catch{$('cycleStatus').textContent=t('techBadRef');}};
+
+Object.assign(he,{releaseLabelTitle:'מסלול תיוג קבוע לבדיקת איכות',releaseLabelNext:'עבור לנקודת התיוג הבאה',releaseLabelExport:'ייצוא כל נקודות הייחוס',releaseLabelCount:'נקודות מתוכננות שתויגו',releaseLabelReady:'טען סרטון מקומי לפני ניתוח והזן מזהה סוקר',releaseLabelHelp:'הזמנים נקבעים מראש ממשך הסרטון בלבד. לכל זמן בחרו נראה / מוסתר / חסר / לא ודאי וסמנו באמצעות כלי התיוג. אין לבחור רק פריימים מוצלחים.'});
+Object.assign(en,{releaseLabelTitle:'Fixed quality-check labeling plan',releaseLabelNext:'Go to next planned timestamp',releaseLabelExport:'Export all planned labels',releaseLabelCount:'Planned timestamps labeled',releaseLabelReady:'Load local video before analysis and enter a reviewer code',releaseLabelHelp:'Timestamps are predetermined by recording duration only. At each time, label visible / obscured / absent / uncertain using the existing annotation controls. Do not cherry-pick successful frames.'});
+function releaseLabelState(){
+ if(!bbReady()||techExposure||!(/^[A-Za-z0-9_-]{3,24}$/.test($('annotationSession').value.trim())))return null;
+ const plan=makeReleaseLabelPlan(bbMeta()),draft=bbDraftForReviewer(),missing=plan.times.filter(t=>draft.filter(r=>Math.abs(r.t-t)<=.001+1e-9).length!==1);
+ return {plan,draft,missing};
+}
+function renderReleaseLabelPlan(){
+ const r=releaseLabelState(),can=!!r&&techPaused();$('releaseLabelNext').disabled=!can||!r.missing.length;
+ $('releaseLabelExport').disabled=!can||!!r.missing.length||!$('bbBlind').checked||!$('bbPlan').checked;
+ $('releaseLabelStatus').textContent=r?t('releaseLabelCount')+': '+(r.plan.times.length-r.missing.length)+'/'+r.plan.times.length:t('releaseLabelReady');
+}
+$('releaseLabelNext').onclick=()=>{const r=releaseLabelState();if(!techPaused()||!r?.missing.length)return;v.currentTime=r.missing[0];v.scrollIntoView?.({block:'center'});};
+$('releaseLabelExport').onclick=()=>{renderReleaseLabelPlan();if($('releaseLabelExport').disabled)return;try{const r=releaseLabelState(),ref=makePlannedBarReference(bbMeta(),r.draft,{reviewer:$('annotationSession').value.trim(),blind:$('bbBlind').checked,preselected:$('bbPlan').checked});saveVbtJson(ref,'DoctorCoach-planned-bar-reference.json');}catch{$('releaseLabelStatus').textContent=t('bbBad');}};
 
 chooseLift('squat');applyLanguage();renderAnnotations();

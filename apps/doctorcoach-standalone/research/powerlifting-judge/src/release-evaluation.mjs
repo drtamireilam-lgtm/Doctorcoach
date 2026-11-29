@@ -6,6 +6,23 @@ const reLifts=['squat','bench','deadlift'],reNum=Number.isFinite,reRound=n=>Math
 const reId=s=>typeof s==='string'&&/^[a-zA-Z0-9_-]{3,64}$/.test(s);
 const reSame=(a,b)=>a.recordingSha256===b.recordingSha256&&a.lift===b.lift&&Math.abs(a.duration-b.duration)<=.05;
 export const RELEASE_EVALUATION_POLICY=Object.freeze({positionToleranceImageDiagonal:.02,timeToleranceSeconds:.025,cycleToleranceSeconds:.35,minimumClipsPerLift:10,minimumAthleteGroupsPerLift:3,minimumVisibleLabelsPerLift:100,minimumCyclesPerLift:20,visibleSuccess:.95,cycleRecall:.9,cyclePrecision:.95});
+// Uniform midpoint plan is determined by duration alone, before predictions.
+export function makeReleaseLabelPlan(meta){
+ if(!meta||!reLifts.includes(meta.lift)||!(/^[a-f0-9]{64}$/.test(meta.recordingSha256))||!reNum(meta.duration)||meta.duration<=0||meta.duration>3600)throw Error('Exact local recording required');
+ const n=Math.min(12,Math.max(1,Math.floor(meta.duration/.25)));
+ return {schema:'dc-release-plan-v1',recordingSha256:meta.recordingSha256,lift:meta.lift,duration:meta.duration,times:Array.from({length:n},(_,i)=>Math.round((i+.5)*meta.duration/n*1000)/1000)};
+}
+export function makePlannedBarReference(meta,labels,attestation){
+ const plan=makeReleaseLabelPlan(meta),selected=plan.times.map(t=>{
+  const matches=labels.filter(r=>Math.abs(r.t-t)<=.001+1e-9);
+  if(matches.length!==1)throw Error('All preselected frames must be labeled exactly once');return {...matches[0],t};
+ });
+ return {...makeBarBenchmarkReference(meta,selected,attestation),samplingPlan:plan.schema};
+}
+function reHeldOutTrace(trace){
+ const first=trace.frames.findIndex(f=>f.tracked&&f.metricEligible),count=trace.frames.filter((f,i)=>f.metricEligible&&(i===first||f.manualCheckpoint)).length;
+ return {trace:{...trace,frames:trace.frames.map((f,i)=>f.metricEligible&&(i===first||f.manualCheckpoint)?{...f,metricEligible:false}:f)},count};
+}
 function reCycles(ref,bar){
  if(ref?.schema!=='dc-cycle-reference-v1'||!reSame(ref,bar)||!reId(ref.reviewer)||ref.exhaustive!==true||!Array.isArray(ref.cycles)||ref.cycles.length>300)throw Error('Exhaustive same-source cycle reference required');
  let previous=-1;
@@ -52,8 +69,13 @@ export function evaluateReleaseSuite(suite){
   // only the outer referenceOrigin decides whether this is held-out evidence.
   if(seen.has(c.clipId)||seen.has(ref.recordingSha256)||groups.has(c.athleteGroup)&&groups.get(c.athleteGroup)!==c.split)throw Error('Duplicate recording or athlete leakage across splits');
   seen.add(c.clipId);seen.add(ref.recordingSha256);groups.set(c.athleteGroup,c.split);
-  const bar=evaluateBarBenchmark(ref,trace,{timeTolerance:policy.timeToleranceSeconds,positionTolerance:policy.positionToleranceImageDiagonal}),cycles=c.cycleReference?evaluateObservedCycles(c.cycleReference,trace):null;
-  rows.push({clipId:c.clipId,athleteGroup:c.athleteGroup,split:c.split,lift:ref.lift,referenceOrigin:c.referenceOrigin,bar:{counts:bar.counts,metrics:bar.metrics},cycles});
+  if(c.split==='held-out'){
+   const plan=makeReleaseLabelPlan(ref);
+   if(raw.samplingPlan!==plan.schema||ref.labels.length!==plan.times.length||!ref.labels.every((l,i)=>Math.abs(l.t-plan.times[i])<=.001+1e-9))throw Error('Held-out references must cover the predeclared uniform plan');
+  }
+  const scoring=c.split==='held-out'?reHeldOutTrace(trace):{trace,count:0};
+  const bar=evaluateBarBenchmark(ref,scoring.trace,{timeTolerance:policy.timeToleranceSeconds,positionTolerance:policy.positionToleranceImageDiagonal}),cycles=c.cycleReference?evaluateObservedCycles(c.cycleReference,scoring.trace):null;
+  rows.push({clipId:c.clipId,athleteGroup:c.athleteGroup,split:c.split,lift:ref.lift,referenceOrigin:c.referenceOrigin,bar:{counts:bar.counts,metrics:bar.metrics,manualSeedFramesExcluded:scoring.count},cycles});
  }
  const development={},heldOut={},gates={};let passed=true;
  for(const lift of reLifts){
