@@ -1,0 +1,14 @@
+// Deterministic generated image benchmark, not independent video validation.
+import {writeFile} from 'node:fs/promises';
+import {RecoveryHubTracker} from '../src/tracker.mjs';
+import {ContextRecoveryHubTracker} from '../src/context-recovery.mjs';
+import {CONTEXT_FIXTURE as C,contextScenario} from '../fixtures/context-recovery.mjs';
+const [out]=process.argv.slice(2);if(!out)throw Error('Usage: node scripts/audit-context-recovery.mjs output.json');
+function measure(T,rows){const first=rows[0],tr=new T(first.rgba,C.width,C.height,first.x,first.y),counts={visible:0,obscured:0,eligible:0,accurate:0,incorrect:0,falseEligibleWhileObscured:0,postOcclusionEligible:0,recoveries:0,firstRecoveryTime:null,ambiguousAbstentions:0};
+ for(const r of rows){const p=tr.next(r.rgba,r.t);counts[r.visible?'visible':'obscured']++;if(['ambiguous-context','ambiguous-context-latched'].includes(p.reason))counts.ambiguousAbstentions++;if(p.recovered){counts.recoveries++;counts.firstRecoveryTime??=r.t;}
+  if(!p.metricEligible)continue;if(!r.visible){counts.falseEligibleWhileObscured++;continue;}counts.eligible++;if(r.t>=24/30)counts.postOcclusionEligible++;if(Math.hypot(p.x-r.x,p.y-r.y)<=2)counts.accurate++;else counts.incorrect++;}
+ return {...counts,visibleSuccess:Math.round(1000*counts.accurate/counts.visible)/10,conditionalAccuracy:counts.eligible?Math.round(1000*counts.accurate/counts.eligible)/10:null};}
+const cases=[];for(const lift of ['squat','bench','deadlift'])for(const scenario of ['fast-gap','slow-gap','reversal-gap','identical-distractor','centre-lookalike']){const rows=contextScenario(lift,scenario);cases.push({lift,scenario,baseline:measure(RecoveryHubTracker,rows),context:measure(ContextRecoveryHubTracker,rows)});}
+const sum=(rows,method,key)=>rows.reduce((a,r)=>a+r[method][key],0),summarize=rows=>Object.fromEntries(['baseline','context'].map(m=>[m,Object.fromEntries(['visible','obscured','eligible','accurate','incorrect','postOcclusionEligible','recoveries','falseEligibleWhileObscured','ambiguousAbstentions'].map(k=>[k,sum(rows,m,k)]))]));
+const result={schema:'dc-context-recovery-engineering-v1',samplingHz:C.fps,dimensions:[C.width,C.height],positionTolerancePixels:2,source:'deterministic synthetic image fixtures',cases,totals:summarize(cases),fastGapTotals:summarize(cases.filter(r=>r.scenario==='fast-gap')),identicalDistractorTotals:summarize(cases.filter(r=>r.scenario==='identical-distractor')),independentRealVideoValidation:false,limitations:'Generated translated textured features, not real bars or anatomical movement; deliberately challenging wide displacement and duplicate candidates. No claim of real-world robustness, rotation tolerance, physical bar identity or judging.'};
+await writeFile(out,JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify({totals:result.totals,fastGap:result.fastGapTotals,identical:result.identicalDistractorTotals},null,2));

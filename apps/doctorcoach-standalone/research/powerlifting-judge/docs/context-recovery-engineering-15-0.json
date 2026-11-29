@@ -1,0 +1,566 @@
+{
+  "schema": "dc-context-recovery-engineering-v1",
+  "samplingHz": 30,
+  "dimensions": [
+    180,
+    320
+  ],
+  "positionTolerancePixels": 2,
+  "source": "deterministic synthetic image fixtures",
+  "cases": [
+    {
+      "lift": "squat",
+      "scenario": "fast-gap",
+      "baseline": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 10,
+        "accurate": 10,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 0,
+        "recoveries": 0,
+        "firstRecoveryTime": null,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 34.5,
+        "conditionalAccuracy": 100
+      },
+      "context": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 26,
+        "accurate": 26,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 16,
+        "recoveries": 1,
+        "firstRecoveryTime": 0.9,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 89.7,
+        "conditionalAccuracy": 100
+      }
+    },
+    {
+      "lift": "squat",
+      "scenario": "slow-gap",
+      "baseline": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 27,
+        "accurate": 27,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 17,
+        "recoveries": 1,
+        "firstRecoveryTime": 0.8666666666666667,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 93.1,
+        "conditionalAccuracy": 100
+      },
+      "context": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 26,
+        "accurate": 26,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 16,
+        "recoveries": 1,
+        "firstRecoveryTime": 0.9,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 89.7,
+        "conditionalAccuracy": 100
+      }
+    },
+    {
+      "lift": "squat",
+      "scenario": "reversal-gap",
+      "baseline": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 10,
+        "accurate": 10,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 0,
+        "recoveries": 0,
+        "firstRecoveryTime": null,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 34.5,
+        "conditionalAccuracy": 100
+      },
+      "context": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 26,
+        "accurate": 26,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 16,
+        "recoveries": 1,
+        "firstRecoveryTime": 0.9,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 89.7,
+        "conditionalAccuracy": 100
+      }
+    },
+    {
+      "lift": "squat",
+      "scenario": "identical-distractor",
+      "baseline": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 10,
+        "accurate": 10,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 0,
+        "recoveries": 0,
+        "firstRecoveryTime": null,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 34.5,
+        "conditionalAccuracy": 100
+      },
+      "context": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 10,
+        "accurate": 10,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 0,
+        "recoveries": 0,
+        "firstRecoveryTime": null,
+        "ambiguousAbstentions": 15,
+        "visibleSuccess": 34.5,
+        "conditionalAccuracy": 100
+      }
+    },
+    {
+      "lift": "squat",
+      "scenario": "centre-lookalike",
+      "baseline": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 10,
+        "accurate": 10,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 0,
+        "recoveries": 0,
+        "firstRecoveryTime": null,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 34.5,
+        "conditionalAccuracy": 100
+      },
+      "context": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 26,
+        "accurate": 26,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 16,
+        "recoveries": 1,
+        "firstRecoveryTime": 0.9,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 89.7,
+        "conditionalAccuracy": 100
+      }
+    },
+    {
+      "lift": "bench",
+      "scenario": "fast-gap",
+      "baseline": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 10,
+        "accurate": 10,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 0,
+        "recoveries": 0,
+        "firstRecoveryTime": null,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 34.5,
+        "conditionalAccuracy": 100
+      },
+      "context": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 26,
+        "accurate": 26,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 16,
+        "recoveries": 1,
+        "firstRecoveryTime": 0.9,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 89.7,
+        "conditionalAccuracy": 100
+      }
+    },
+    {
+      "lift": "bench",
+      "scenario": "slow-gap",
+      "baseline": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 27,
+        "accurate": 27,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 17,
+        "recoveries": 1,
+        "firstRecoveryTime": 0.8666666666666667,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 93.1,
+        "conditionalAccuracy": 100
+      },
+      "context": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 26,
+        "accurate": 26,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 16,
+        "recoveries": 1,
+        "firstRecoveryTime": 0.9,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 89.7,
+        "conditionalAccuracy": 100
+      }
+    },
+    {
+      "lift": "bench",
+      "scenario": "reversal-gap",
+      "baseline": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 10,
+        "accurate": 10,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 0,
+        "recoveries": 0,
+        "firstRecoveryTime": null,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 34.5,
+        "conditionalAccuracy": 100
+      },
+      "context": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 26,
+        "accurate": 26,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 16,
+        "recoveries": 1,
+        "firstRecoveryTime": 0.9,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 89.7,
+        "conditionalAccuracy": 100
+      }
+    },
+    {
+      "lift": "bench",
+      "scenario": "identical-distractor",
+      "baseline": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 10,
+        "accurate": 10,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 0,
+        "recoveries": 0,
+        "firstRecoveryTime": null,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 34.5,
+        "conditionalAccuracy": 100
+      },
+      "context": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 10,
+        "accurate": 10,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 0,
+        "recoveries": 0,
+        "firstRecoveryTime": null,
+        "ambiguousAbstentions": 15,
+        "visibleSuccess": 34.5,
+        "conditionalAccuracy": 100
+      }
+    },
+    {
+      "lift": "bench",
+      "scenario": "centre-lookalike",
+      "baseline": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 10,
+        "accurate": 10,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 0,
+        "recoveries": 0,
+        "firstRecoveryTime": null,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 34.5,
+        "conditionalAccuracy": 100
+      },
+      "context": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 26,
+        "accurate": 26,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 16,
+        "recoveries": 1,
+        "firstRecoveryTime": 0.9,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 89.7,
+        "conditionalAccuracy": 100
+      }
+    },
+    {
+      "lift": "deadlift",
+      "scenario": "fast-gap",
+      "baseline": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 10,
+        "accurate": 10,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 0,
+        "recoveries": 0,
+        "firstRecoveryTime": null,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 34.5,
+        "conditionalAccuracy": 100
+      },
+      "context": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 26,
+        "accurate": 26,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 16,
+        "recoveries": 1,
+        "firstRecoveryTime": 0.9,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 89.7,
+        "conditionalAccuracy": 100
+      }
+    },
+    {
+      "lift": "deadlift",
+      "scenario": "slow-gap",
+      "baseline": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 27,
+        "accurate": 27,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 17,
+        "recoveries": 1,
+        "firstRecoveryTime": 0.8666666666666667,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 93.1,
+        "conditionalAccuracy": 100
+      },
+      "context": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 26,
+        "accurate": 26,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 16,
+        "recoveries": 1,
+        "firstRecoveryTime": 0.9,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 89.7,
+        "conditionalAccuracy": 100
+      }
+    },
+    {
+      "lift": "deadlift",
+      "scenario": "reversal-gap",
+      "baseline": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 10,
+        "accurate": 10,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 0,
+        "recoveries": 0,
+        "firstRecoveryTime": null,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 34.5,
+        "conditionalAccuracy": 100
+      },
+      "context": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 26,
+        "accurate": 26,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 16,
+        "recoveries": 1,
+        "firstRecoveryTime": 0.9,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 89.7,
+        "conditionalAccuracy": 100
+      }
+    },
+    {
+      "lift": "deadlift",
+      "scenario": "identical-distractor",
+      "baseline": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 10,
+        "accurate": 10,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 0,
+        "recoveries": 0,
+        "firstRecoveryTime": null,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 34.5,
+        "conditionalAccuracy": 100
+      },
+      "context": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 10,
+        "accurate": 10,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 0,
+        "recoveries": 0,
+        "firstRecoveryTime": null,
+        "ambiguousAbstentions": 15,
+        "visibleSuccess": 34.5,
+        "conditionalAccuracy": 100
+      }
+    },
+    {
+      "lift": "deadlift",
+      "scenario": "centre-lookalike",
+      "baseline": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 10,
+        "accurate": 10,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 0,
+        "recoveries": 0,
+        "firstRecoveryTime": null,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 34.5,
+        "conditionalAccuracy": 100
+      },
+      "context": {
+        "visible": 29,
+        "obscured": 14,
+        "eligible": 26,
+        "accurate": 26,
+        "incorrect": 0,
+        "falseEligibleWhileObscured": 0,
+        "postOcclusionEligible": 16,
+        "recoveries": 1,
+        "firstRecoveryTime": 0.9,
+        "ambiguousAbstentions": 0,
+        "visibleSuccess": 89.7,
+        "conditionalAccuracy": 100
+      }
+    }
+  ],
+  "totals": {
+    "baseline": {
+      "visible": 435,
+      "obscured": 210,
+      "eligible": 201,
+      "accurate": 201,
+      "incorrect": 0,
+      "postOcclusionEligible": 51,
+      "recoveries": 3,
+      "falseEligibleWhileObscured": 0,
+      "ambiguousAbstentions": 0
+    },
+    "context": {
+      "visible": 435,
+      "obscured": 210,
+      "eligible": 342,
+      "accurate": 342,
+      "incorrect": 0,
+      "postOcclusionEligible": 192,
+      "recoveries": 12,
+      "falseEligibleWhileObscured": 0,
+      "ambiguousAbstentions": 45
+    }
+  },
+  "fastGapTotals": {
+    "baseline": {
+      "visible": 87,
+      "obscured": 42,
+      "eligible": 30,
+      "accurate": 30,
+      "incorrect": 0,
+      "postOcclusionEligible": 0,
+      "recoveries": 0,
+      "falseEligibleWhileObscured": 0,
+      "ambiguousAbstentions": 0
+    },
+    "context": {
+      "visible": 87,
+      "obscured": 42,
+      "eligible": 78,
+      "accurate": 78,
+      "incorrect": 0,
+      "postOcclusionEligible": 48,
+      "recoveries": 3,
+      "falseEligibleWhileObscured": 0,
+      "ambiguousAbstentions": 0
+    }
+  },
+  "identicalDistractorTotals": {
+    "baseline": {
+      "visible": 87,
+      "obscured": 42,
+      "eligible": 30,
+      "accurate": 30,
+      "incorrect": 0,
+      "postOcclusionEligible": 0,
+      "recoveries": 0,
+      "falseEligibleWhileObscured": 0,
+      "ambiguousAbstentions": 0
+    },
+    "context": {
+      "visible": 87,
+      "obscured": 42,
+      "eligible": 30,
+      "accurate": 30,
+      "incorrect": 0,
+      "postOcclusionEligible": 0,
+      "recoveries": 0,
+      "falseEligibleWhileObscured": 0,
+      "ambiguousAbstentions": 45
+    }
+  },
+  "independentRealVideoValidation": false,
+  "limitations": "Generated translated textured features, not real bars or anatomical movement; deliberately challenging wide displacement and duplicate candidates. No claim of real-world robustness, rotation tolerance, physical bar identity or judging."
+}

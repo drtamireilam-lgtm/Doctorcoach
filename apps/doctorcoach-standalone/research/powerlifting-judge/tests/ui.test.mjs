@@ -146,3 +146,11 @@ test('benchmark UI keeps clip-specific blind labels, refuses wrong clip, compare
  await importRef(ref);assert.equal(e.get('bbCompare').disabled,false);e.get('bbCompare').click();assert.equal(e.get('bbExportReport').disabled,false);assert.match(e.get('bbResult').textContent,/50.0%/);e.get('language').click();assert.match(e.get('bbResult').textContent,/Accuracy among eligible/);
  h.lifts[1].click();assert.equal(e.get('bbExportReport').disabled,true);assert.equal(e.get('bbCompare').disabled,true);assert.equal(e.get('bbResult').textContent,'');assert.equal(e.get('bbBlind').checked,false);
 });
+
+test('Smart Hub 4.0 is an explicit tracking option, retains mode at checkpoint and clears on source change',async()=>{
+ const {contextFrame,CONTEXT_FIXTURE:C}=await import('../fixtures/context-recovery.mjs');const h=harness(contextFrame({x:90,y:160,variant:11})),e=h.elements,v=e.get('player');
+ e.get('videoFile').onchange({target:{files:[new Blob(['context-engineering'])],value:'x'}});v.duration=4;v.videoWidth=C.width;v.videoHeight=C.height;v.paused=true;
+ e.get('trackMode').value='context';e.get('trackMode').onchange();v.listeners.click({clientX:90,clientY:160});assert.equal(e.get('track').disabled,false);assert.equal(h.eval('tracker instanceof ContextRecoveryHubTracker'),true);assert.equal(h.eval('barSeedMethod'),'manual-context-recovery');
+ h.eval("smartLostAt=.5;renderTracking()");assert.equal(e.get('smartAdvance').disabled,false);e.get('smartAdvance').click();assert.equal(e.get('trackMode').value,'context');assert.equal(v.currentTime,.75);
+ h.lifts[1].click();assert.equal(h.eval('tracker'),null);assert.equal(e.get('smartAdvance').disabled,true);
+});

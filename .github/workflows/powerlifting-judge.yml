@@ -1,0 +1,44 @@
+name: Powerlifting Judge validation
+
+on:
+  pull_request:
+    paths:
+      - 'apps/doctorcoach-standalone/research/powerlifting-judge/**'
+      - '.github/workflows/powerlifting-judge.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  judge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/doctorcoach-standalone/research/powerlifting-judge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Judge regression and offline bundle
+        run: |
+          npm test
+          npm run build
+      - name: Install pinned browser test dependency
+        run: npm install --no-save --package-lock=false --ignore-scripts playwright@1.64.1
+      - name: Ensure video encoder and browser
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          if ! command -v google-chrome >/dev/null; then
+            npx playwright install --with-deps chromium
+          fi
+      - name: Mobile browser smoke (generated video only)
+        run: |
+          export DC_CHROMIUM="$(command -v google-chrome || true)"
+          node scripts/browser-bar-benchmark-smoke.mjs
+          node scripts/browser-context-recovery-smoke.mjs

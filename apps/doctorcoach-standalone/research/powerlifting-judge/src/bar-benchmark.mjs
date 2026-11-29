@@ -16,7 +16,7 @@ function bbClip(m){return {recordingSha256:m.recordingSha256,lift:m.lift,duratio
 export function parseBarBenchmarkReference(raw){if(raw?.schema!=='dc-bar-benchmark-reference-v1'||raw.landmark!=='same-visible-hub')throw Error('Wrong reference schema');return makeBarBenchmarkReference(raw,raw.labels,raw);}
 export function makeBarBenchmarkTrace(meta,frames){
  if(!bbMetadata(meta))throw Error('Exact local clip required');bbOrdered(frames,meta,18000);
- const rows=frames.map(f=>{if(typeof f.tracked!=='boolean'||typeof f.metricEligible!=='boolean'||(f.tracked&&!bbPoint(f.x,f.barY))||(!f.tracked&&f.metricEligible))throw Error('Invalid tracker observation');return {t:f.t,tracked:f.tracked,metricEligible:f.metricEligible,x:f.tracked?f.x:null,barY:f.tracked?f.barY:null,manualCheckpoint:f.manualCheckpoint===true,recovered:f.recovered===true,breakBefore:f.breakBefore===true};});
+ const rows=frames.map(f=>{if(typeof f.tracked!=='boolean'||typeof f.metricEligible!=='boolean'||(f.tracked&&!bbPoint(f.x,f.barY))||(!f.tracked&&f.metricEligible))throw Error('Invalid tracker observation');return {t:f.t,tracked:f.tracked,metricEligible:f.metricEligible,x:f.tracked?f.x:null,barY:f.tracked?f.barY:null,manualCheckpoint:f.manualCheckpoint===true,recovered:f.recovered===true,breakBefore:f.breakBefore===true,seedMethod:typeof f.seedMethod==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(f.seedMethod)?f.seedMethod:null};});
  return {schema:'dc-bar-benchmark-trace-v1',...bbClip(meta),frames:rows};
 }
 export function parseBarBenchmarkTrace(raw){if(raw?.schema!=='dc-bar-benchmark-trace-v1')throw Error('Wrong trace schema');return makeBarBenchmarkTrace(raw,raw.frames);}
