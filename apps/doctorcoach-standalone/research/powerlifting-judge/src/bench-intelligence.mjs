@@ -83,7 +83,7 @@ function biMarkerRun(marker,start,end){
  const a=biNearest(marker,start),b=biNearest(marker,end);
  if(!a||!b||b.t<=a.t)return null;
  const rows=marker.filter(r=>r.t>=a.t-1e-9&&r.t<=b.t+1e-9);
- if(rows.length<3||rows.some((r,i)=>!r.valid||i>0&&(r.t-rows[i-1].t>.16||r.breakBefore)))return null;
+ if(rows.length<3||rows.some((r,i)=>!r.valid||i>0&&(r.t-rows[i-1].t>.16||r.breakBefore||r.segment!==rows[i-1].segment||r.seedMethod!==rows[i-1].seedMethod)))return null;
  return rows;
 }
 function biWitness(marker,phase,direction,barFrames){
@@ -119,5 +119,5 @@ export function reviewBenchIntelligence({frames=[],marker=[],poseSamples=[],surf
   const markerSupports=r.kind==='complete-candidate'&&down?.directionAgrees===true&&up?.directionAgrees===true&&!!biMarkerRun(marker,r.down.start,r.up.end);
   return {id:r.id,kind:r.kind,down:r.down,up:r.up,bottomPauseSeconds:r.bottomPauseSeconds,markerDown:down,markerUp:up,markerSupports,elbowBottom:elbowAt(bottomStart),elbowEnd:elbowAt(r.up?.end),manualElbowBottom:manualAt(bottomStart),manualElbowEnd:manualAt(r.up?.end),surfaceReview:surface,contactAutomaticallyVerified:false,officialJudgment:null};
  });
- return {schema:'dc-bench-intelligence-v1',source,barCandidates:bar.completeCount,partialCandidates:bar.partialCount,markerObserved:marker.filter(r=>r.valid===true).length,markerTotal:marker.length,supportedCandidates:rows.filter(r=>r.markerSupports).length,manualSurfaceReviews:surfaceReviews.length,manualElbowReviews:manualElbowReviews.length,rows,officialJudgment:null,identityVerified:false};
+ return {schema:'dc-bench-intelligence-v1',source,barCandidates:bar.completeCount,partialCandidates:bar.partialCount,markerObserved:marker.filter(r=>r.valid===true).length,markerTotal:marker.length,supportedCandidates:rows.filter(r=>r.markerSupports).length,supportedDescents:rows.filter(r=>r.markerDown?.directionAgrees===true).length,supportedAscents:rows.filter(r=>r.markerUp?.directionAgrees===true).length,markerSegments:marker.filter((r,i)=>i===0||r.breakBefore===true||r.segment!==marker[i-1].segment).length,manualSurfaceReviews:surfaceReviews.length,manualElbowReviews:manualElbowReviews.length,rows,officialJudgment:null,identityVerified:false};
 }

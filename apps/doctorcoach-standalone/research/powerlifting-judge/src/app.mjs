@@ -1,3 +1,4 @@
+import {BenchMarkerlessTracker} from './bench-markerless.mjs';
 import {BenchWristMarkerTracker,makeBenchSurfaceReview,makeBenchElbowReview,reviewBenchIntelligence} from './bench-intelligence.mjs';
 import {planLiftFocus,createLiftAwareTrackingSession} from './lift-specific-tracking.mjs';
 import {planTrackedAthlete,createAthleteTrackingSession} from './athlete-tracking.mjs';
@@ -47,7 +48,7 @@ let language='he',lift='squat',source='',frames=[],events=[],observations=[],dep
 let generation=0,demoTimer=null,mediaMode='',stream=null,url=null,tracker=null,tracking=false,affinePreviousPlaybackRate=null,frameCallback=null,lastFrame=null,audioToken=0;
 let vbtFrames=[],vbtCandidates=[],vbtReviewed=new Set(),vbtAnchorVisits=new Map(),vbtCalibration=null,vbtCalibrationMarks={},vbtMarkMode='',vbtSource='',vbtDemoCalibration=null,vbtStatusKey='vbtReady',vbtCalKey='vbtUncalibrated',vbtEpoch=0,barBreakPending=false,barCheckpointPending=false,rpeProfile=[],rpeStatusKey='rpeReady',rpeResult=null;
 let repFusionExample=null;
-let benchSeed=null,benchPending=null,benchMarkerRows=[],benchSurfaces=[],benchElbows=[],benchRunning=false,benchKey='benchReady';
+let benchSeed=null,benchPending=null,benchMarkerMode=null,benchMarkerRows=[],benchSurfaces=[],benchElbows=[],benchRunning=false,benchKey='benchReady';
 let perfCopiedDraft=null,bioDemoPose=[],valReference=[],valEpoch=0,valRefKey='valAwait';
 let barAnnotations=[],annotationPending=null,annotationKey='annotationReady';
 let bbDraft=[],bbImported=null,bbReport=null,bbReportFrames=null,bbReportLength=0,bbStatusKey='',bbImportEpoch=0;
@@ -310,16 +311,19 @@ function scopeImageSignature(){
 }
 Object.assign(he,{benchTitle:'28.0 · ניתוח לחיצת חזה',benchHelp:'סמנו מרכז של רצועת שורש כף יד צבעונית ובולטת בפריים מושהה. הסמן הוא נקודת תמונה בלבד, לא מפרק אנטומי. מעקב המוט נפרד; ניתן לסקור מגע ומרפק באופן ידני.',benchMark:'סמן רצועת יד',benchScan:'סריקת סמן היד (10 לשנייה)',benchClear:'אפס סקירת בנץ׳',benchReady:'בחרו סרטון מושהה ובולטות צבעונית בשורש כף היד',benchSelect:'געו במרכז הסמן הצבעוני',benchSeeded:'סמן נבחר',benchScanning:'סריקת סמן היד',benchDone:'סריקת הסמן הסתיימה',benchStopped:'מעקב הסמן נעצר — סמנו מחדש במידת הצורך',benchBad:'לא נמצא סמן ייחודי וברור',benchMarker:'מדידות סמן תקינות',benchBar:'מחזורי מוט מועמדים',benchSupported:'מחזורים עם תמיכת תנועת סמן',benchSurface:'סקירת משטחי מגע ידנית',benchNear:'נראים סמוכים בתמונה',benchSeparated:'נראים מופרדים בתמונה',benchObscured:'מוסתר / לא ודאי',benchSurfaceMark:'תעד סקירת מגע',benchUnder:'סמן את תחתית המוט בנקודת המגע',benchChest:'סמן את פני החזה באותו פריים',benchRecorded:'הסקירה נשמרה',benchElbow:'סקירת זווית מרפק ידנית',benchElbowMark:'סמן כתף, מרפק ושורש כף יד',benchShoulder:'סמן כתף',benchElbowPoint:'סמן מרפק',benchWristPoint:'סמן שורש כף יד',benchExport:'ייצוא סקירת בנץ׳',benchPause:'השהיה בתחתית (שנ׳)',benchMotionYes:'תנועת סמן תומכת',benchMotionNo:'אין תמיכה רציפה',benchManualAngle:'זווית מרפק ידנית אחרונה',benchManualCount:'סקירות ידניות',benchNoSurface:'מגע לא נבדק',benchLimit:'לצורכי סקירה בלבד. אין אימות אנטומי או פקודת Press, ומרווח דו־ממדי אינו מוכיח מגע.'});
 Object.assign(en,{benchTitle:'28.0 · Bench press intelligence',benchHelp:'Mark the center of a distinctive colored wrist wrap on a paused frame. This is an image feature, not an anatomical joint. Bar tracking is separate; contact and elbow may be reviewed manually.',benchMark:'Mark wrist wrap',benchScan:'Scan wrist marker (10/s)',benchClear:'Reset bench review',benchReady:'Pause a recording and mark a distinctive wrist wrap',benchSelect:'Tap center of colored marker',benchSeeded:'Marker selected',benchScanning:'Scanning wrist marker',benchDone:'Marker scan complete',benchStopped:'Marker tracking stopped — reselect if needed',benchBad:'No unique visible marker',benchMarker:'Valid marker observations',benchBar:'Bar cycle candidates',benchSupported:'Cycles with marker motion support',benchSurface:'Manual surface review',benchNear:'Visually near in image',benchSeparated:'Visually separated in image',benchObscured:'Obscured / uncertain',benchSurfaceMark:'Record surface review',benchUnder:'Mark underside of the bar at contact point',benchChest:'Mark chest surface on the same frame',benchRecorded:'Review saved',benchElbow:'Manual elbow angle review',benchElbowMark:'Mark shoulder, elbow and wrist',benchShoulder:'Mark shoulder',benchElbowPoint:'Mark elbow',benchWristPoint:'Mark wrist',benchExport:'Export bench review',benchPause:'Bottom pause (s)',benchMotionYes:'Marker direction support',benchMotionNo:'No continuous support',benchManualAngle:'Last manual elbow angle',benchManualCount:'Manual reviews',benchNoSurface:'Contact not reviewed',benchLimit:'Review only. No anatomical verification or Press command; projected distance cannot prove physical contact.'});
-function resetBench(){benchSeed=null;benchPending=null;benchMarkerRows=[];benchSurfaces=[];benchElbows=[];benchRunning=false;benchKey='benchReady';renderBench();}
+Object.assign(he,{benchTitle:'29.0 · ניתוח בנץ׳ ללא סמן צבעוני',benchFeatureMark:'סמן מרקם יד / אמה',benchFeatureCheckpoint:'סמן מחדש (מקטע נפרד)',benchFeatureSelect:'געו בקו מתאר או במרקם ברור ביד / אמה',benchFeatureScan:'סריקת מרקם (30 לשנייה)',benchFeatureMode:'מרקם בגווני אפור',benchColorMode:'סמן צבעוני',benchDescents:'ירידות עם תמיכה',benchAscents:'עליות עם תמיכה',benchSegments:'מקטעי מעקב',benchCheckpointHelp:'אין צורך ברצועה צבעונית. בחרו מרקם או קו מתאר ברור. אם הזיהוי אבד, ניתן לסמן מחדש בפריים מאוחר יותר; מקטעים אינם מחוברים למדידה רציפה.'});
+Object.assign(en,{benchTitle:'29.0 · Markerless bench review',benchFeatureMark:'Mark hand / forearm texture',benchFeatureCheckpoint:'Reselect (separate segment)',benchFeatureSelect:'Tap a distinctive hand or forearm edge / texture',benchFeatureScan:'Texture scan (30/s)',benchFeatureMode:'Grayscale texture',benchColorMode:'Colored marker',benchDescents:'Supported descents',benchAscents:'Supported ascents',benchSegments:'Tracking segments',benchCheckpointHelp:'No colored wrap required. Choose a distinctive texture or edge. If tracking stops, reselect at a later frame; separate segments are never stitched into continuous evidence.'});
+function resetBench(){benchMarkerMode=null;benchSeed=null;benchPending=null;benchMarkerRows=[];benchSurfaces=[];benchElbows=[];benchRunning=false;benchKey='benchReady';renderBench();}
 function benchCanMark(){return lift==='bench'&&mediaMode==='file'&&v.paused&&!v.seeking&&v.readyState>=2&&!tracking&&!poseRunning;}
 for(const ev of ['pause','seeked'])v.addEventListener(ev,renderBench);
 function benchReport(){return reviewBenchIntelligence({source:mediaMode==='file'?'local-video':'unavailable',frames:source==='bar'?frames:[],marker:benchMarkerRows,surfaceReviews:benchSurfaces,manualElbowReviews:benchElbows,poseSamples:poseSource==='local-model'&&poseScopeReport?poseSamples:[]});}
 function renderBench(){
  if(lift!=='bench')return;
  const idle=!tracking&&!poseRunning,canMark=benchCanMark(),r=benchReport();
- for(const id of ['benchMark','benchSurfaceMark','benchElbowMark'])$(id).disabled=!canMark;
- $('benchScan').disabled=!benchSeed||!canMark;$('benchClear').disabled=!idle;$('benchExport').disabled=!idle||(!r.markerObserved&&!r.barCandidates&&!benchSurfaces.length&&!benchElbows.length);
- $('benchStatus').textContent=t(benchKey)+' · '+t('benchMarker')+': '+r.markerObserved+'/'+(r.markerTotal??0)+' · '+t('benchBar')+': '+r.barCandidates+' · '+t('benchSupported')+': '+r.supportedCandidates;
+ for(const id of ['benchMark','benchFeatureMark','benchSurfaceMark','benchElbowMark'])$(id).disabled=!canMark;
+ $('benchFeatureCheckpoint').disabled=!canMark||benchMarkerMode!=='grayscale'||!benchMarkerRows.length||v.currentTime<=benchMarkerRows.at(-1).t+.008;
+ $('benchScan').textContent=t(benchSeed?.mode==='grayscale'?'benchFeatureScan':'benchScan');$('benchScan').disabled=!benchSeed||!canMark;$('benchClear').disabled=!idle;$('benchExport').disabled=!idle||(!r.markerObserved&&!r.barCandidates&&!benchSurfaces.length&&!benchElbows.length);
+ $('benchStatus').textContent=t(benchKey)+' · '+t('benchMarker')+': '+r.markerObserved+'/'+(r.markerTotal??0)+' · '+t('benchBar')+': '+r.barCandidates+' · '+t('benchSupported')+': '+r.supportedCandidates+' · '+t('benchDescents')+': '+(r.supportedDescents??0)+' · '+t('benchAscents')+': '+(r.supportedAscents??0)+(benchMarkerMode?' · '+t(benchMarkerMode==='grayscale'?'benchFeatureMode':'benchColorMode')+' · '+t('benchSegments')+': '+(r.markerSegments??0):'');
  const last=benchElbows.at(-1);$('benchManualSummary').textContent=t('benchManualCount')+': '+(benchSurfaces.length+benchElbows.length)+(last?' · '+t('benchManualAngle')+': '+last.angle.toFixed(1)+'° ('+t(last.side==='left'?'poseLeft':'poseRight')+')':'');
  const list=$('benchRows');list.replaceChildren();
  for(const row of r.rows){const li=document.createElement('li'),a=row.down?.start??row.up?.start,b=row.up?.end??row.down?.end;const contact=row.surfaceReview? t(({obscured:'benchObscured','visible-near':'benchNear','visible-separated':'benchSeparated'})[row.surfaceReview.assessment]):t('benchNoSurface');
@@ -327,7 +331,7 @@ function renderBench(){
 }
 function benchStart(kind,details={}){
  if(!benchCanMark()){benchKey='benchReady';renderBench();return;}
- scopeCaptureCancelForBench();if(kind==='wrist'){benchSeed=null;benchMarkerRows=[];}benchPending={kind,t:v.currentTime,points:[],...details};benchKey=kind==='wrist'?'benchSelect':kind==='surface'?'benchUnder':'benchShoulder';renderBench();v.scrollIntoView?.({block:'center'});
+ scopeCaptureCancelForBench();if(kind==='wrist'||kind==='feature'){benchSeed=null;benchMarkerMode=kind==='feature'?'grayscale':'color';if(!details.append)benchMarkerRows=[];}benchPending={kind,t:v.currentTime,points:[],...details};benchKey=kind==='feature'?'benchFeatureSelect':kind==='wrist'?'benchSelect':kind==='surface'?'benchUnder':'benchShoulder';renderBench();v.scrollIntoView?.({block:'center'});
 }
 function scopeCaptureCancelForBench(){poseScopePending=null;annotationPending=null;vbtMarkMode='';markMode='';}
 function benchCapture(x,y){
@@ -335,34 +339,38 @@ function benchCapture(x,y){
  const p=benchPending;if(!benchCanMark()||Math.abs(v.currentTime-p.t)>.008){benchPending=null;benchKey='benchStopped';renderBench();return true;}
  p.points.push({x,y});positionMarker(x,y);
  try{
-  if(p.kind==='wrist'){const rgba=imageData();new BenchWristMarkerTracker(rgba,canvas.width,canvas.height,x*canvas.width,y*canvas.height);benchSeed={x,y,t:p.t};benchMarkerRows=[];benchPending=null;benchKey='benchSeeded';}
+  if(p.kind==='wrist'||p.kind==='feature'){const rgba=imageData(),mode=p.kind==='feature'?'grayscale':'color',Tracker=mode==='grayscale'?BenchMarkerlessTracker:BenchWristMarkerTracker;new Tracker(rgba,canvas.width,canvas.height,x*canvas.width,y*canvas.height);benchSeed={x,y,t:p.t,mode,append:p.append===true};benchPending=null;benchKey='benchSeeded';}
   else if(p.kind==='surface'){if(p.points.length===1){benchKey='benchChest';}else{benchSurfaces.push(makeBenchSurfaceReview({t:p.t,assessment:p.assessment,barUnder:p.points[0],chestSurface:p.points[1],width:v.videoWidth,height:v.videoHeight}));benchPending=null;benchKey='benchRecorded';}}
   else if(p.kind==='elbow'){if(p.points.length<3)benchKey=p.points.length===1?'benchElbowPoint':'benchWristPoint';else{benchElbows.push(makeBenchElbowReview({t:p.t,side:p.side,shoulder:p.points[0],elbow:p.points[1],wrist:p.points[2],width:v.videoWidth,height:v.videoHeight}));benchPending=null;benchKey='benchRecorded';}}
  }catch(e){console.warn('Bench review mark rejected:',e.message);benchPending=null;benchKey='benchBad';}
  renderBench();return true;
 }
 $('benchMark').onclick=()=>benchStart('wrist');
+$('benchFeatureMark').onclick=()=>benchStart('feature');
+$('benchFeatureCheckpoint').onclick=()=>{if(benchMarkerMode==='grayscale'&&benchMarkerRows.length&&v.currentTime>benchMarkerRows.at(-1).t+.008)benchStart('feature',{append:true});};
 $('benchSurfaceMark').onclick=()=>{if(!benchCanMark()){benchKey='benchReady';renderBench();return;}const assessment=$('benchAssessment').value;if(assessment==='obscured'){benchPending=null;benchSurfaces.push(makeBenchSurfaceReview({t:v.currentTime,assessment,width:v.videoWidth,height:v.videoHeight}));benchKey='benchRecorded';renderBench();}else if(['visible-near','visible-separated'].includes(assessment))benchStart('surface',{assessment});};
 $('benchElbowMark').onclick=()=>benchStart('elbow',{side:$('benchSide').value});
 $('benchClear').onclick=()=>{if(!tracking&&!poseRunning){resetBench();$('marker').hidden=true;}};
 $('benchScan').onclick=async()=>{
  if(!benchSeed||!benchCanMark()){benchKey='benchReady';renderBench();return;}
- const seed={...benchSeed},epoch=++poseEpoch;benchMarkerRows=[];benchPending=null;benchRunning=true;poseRunning=true;benchKey='benchScanning';$('poseCancel').disabled=false;renderBench();poseStatus('poseRunning','Bench marker 28.0');
+ const seed={...benchSeed},epoch=++poseEpoch,feature=seed.mode==='grayscale',fps=feature?30:10;
+ if(seed.append&&(!benchMarkerRows.length||seed.t<=benchMarkerRows.at(-1).t+.008)){benchKey='benchBad';renderBench();return;}
+ if(!seed.append)benchMarkerRows=[];const segment=benchMarkerRows.length?(benchMarkerRows.at(-1).segment??0)+1:0;benchPending=null;benchRunning=true;poseRunning=true;benchKey='benchScanning';$('poseCancel').disabled=false;renderBench();poseStatus('poseRunning',feature?'Bench texture 29.0':'Bench marker 28.0');
  try{
   poseInternalSeek=true;try{await seekPose(seed.t,epoch);}finally{poseInternalSeek=false;}if(epoch!==poseEpoch)return;
-  const tr=new BenchWristMarkerTracker(imageData(),canvas.width,canvas.height,seed.x*canvas.width,seed.y*canvas.height);
-  const n=Math.min(600,Math.max(1,Math.floor((v.duration-seed.t)*10)));
+  const Tracker=feature?BenchMarkerlessTracker:BenchWristMarkerTracker,tr=new Tracker(imageData(),canvas.width,canvas.height,seed.x*canvas.width,seed.y*canvas.height);
+  const n=Math.min(feature?900:600,Math.max(1,Math.floor((v.duration-seed.t)*fps)));
   for(let i=0;i<n;i++){
    if(epoch!==poseEpoch||!v.paused)return;
-   poseInternalSeek=true;try{await seekPose(seed.t+i/10,epoch);}finally{poseInternalSeek=false;}if(epoch!==poseEpoch)return;
+   poseInternalSeek=true;try{await seekPose(seed.t+i/fps,epoch);}finally{poseInternalSeek=false;}if(epoch!==poseEpoch)return;
    const p=tr.next(imageData(),v.currentTime),valid=p.ok&&p.metricEligible;
-   benchMarkerRows.push({t:v.currentTime,valid,x:valid?p.x/canvas.width:null,y:valid?p.y/canvas.height:null,reason:p.reason??null});
+   benchMarkerRows.push({t:v.currentTime,valid,x:valid?p.x/canvas.width:null,y:valid?p.y/canvas.height:null,reason:p.reason??null,seedMethod:feature?'manual-grayscale-feature':'manual-color-marker',segment,breakBefore:i===0&&segment>0});
    if(!valid){benchKey='benchStopped';$('marker').hidden=true;break;}
-   positionMarker(p.x/canvas.width,p.y/canvas.height);if(i%10===0)renderBench();await new Promise(resolve=>setTimeout(resolve,0));
+   positionMarker(p.x/canvas.width,p.y/canvas.height);if(i%fps===0)renderBench();await new Promise(resolve=>setTimeout(resolve,0));
   }
   if(epoch===poseEpoch&&benchKey==='benchScanning')benchKey='benchDone';
  }catch{if(epoch===poseEpoch)benchKey='benchBad';}
- finally{if(epoch===poseEpoch){benchRunning=false;poseRunning=false;poseInternalSeek=false;$('poseCancel').disabled=true;poseStatus(benchKey==='benchDone'?'poseDone':'poseStopped','Bench marker 28.0');renderBench();renderPose();}}
+ finally{if(epoch===poseEpoch){benchRunning=false;poseRunning=false;poseInternalSeek=false;$('poseCancel').disabled=true;if(feature)benchSeed=null;poseStatus(benchKey==='benchDone'?'poseDone':'poseStopped',feature?'Bench texture 29.0':'Bench marker 28.0');renderBench();renderPose();}}
 };
 $('benchExport').onclick=()=>{if(mediaMode==='file'&&lift==='bench'&&!tracking&&!poseRunning)saveVbtJson({...benchReport(),markerSamples:benchMarkerRows,surfaceReviews:benchSurfaces,manualElbowReviews:benchElbows},'DoctorCoach-bench-review.json');};
 async function runScopedPose(lock=false,smart=false,specific=false){

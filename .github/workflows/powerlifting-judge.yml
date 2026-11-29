@@ -55,3 +55,4 @@ jobs:
           node scripts/browser-athlete-tracking-smoke.mjs
           node scripts/browser-lift-specific-tracking-smoke.mjs
           node scripts/browser-bench-intelligence-smoke.mjs
+          node scripts/browser-bench-markerless-smoke.mjs
