@@ -56,7 +56,7 @@ function rfGap(segs,index,frames){
  if(!missing&&!timeGap&&!automatic)return null;
  return {before:a,after:b,seconds:rfRound(b-a),leftSegment:index,rightSegment:index+1};
 }
-export function fuseRepEvidence({frames=[],lift='squat',source='local-video',poseSamples=[],poseSource='',sameVideo=false,width,height,poseMethod='plateau'}={}){
+export function fuseRepEvidence({frames=[],lift='squat',source='local-video',poseSamples=[],poseSource='',sameVideo=false,width,height,poseMethod='plateau',fixedSide=null}={}){
  if(!['plateau','turning-points'].includes(poseMethod))throw Error('Invalid pose method');
  if(!['local-video','synthetic'].includes(source))throw Error('Unsupported fusion source');
  const strict=frames.map(f=>({...f,metricEligible:source==='synthetic'?f.metricEligible!==false:f.metricEligible===true}));
@@ -64,7 +64,7 @@ export function fuseRepEvidence({frames=[],lift='squat',source='local-video',pos
  // The synthetic path is explicitly segregated; external/imported pose files are never accepted as same-video evidence.
  const poseAllowed=source==='synthetic'?poseSource==='synthetic':sameVideo&&poseSource==='local-model';
  let pose=null,poseStatus=poseAllowed?'no-observations':'unavailable';
- if(poseAllowed&&poseSamples.length){try{pose=(poseMethod==='turning-points'?analyzeContinuousPoseMotion:analyzePoseMotion)(poseSamples,lift,{width,height});poseStatus=pose.observed?'available':'no-observations';}catch{poseStatus='invalid';}}
+ if(poseAllowed&&poseSamples.length){try{pose=(poseMethod==='turning-points'?analyzeContinuousPoseMotion:analyzePoseMotion)(poseSamples,lift,{width,height,fixedSide});poseStatus=pose.observed?'available':'no-observations';}catch{poseStatus='invalid';}}
  const candidates=pose?.rows.filter(rfClosed)??[],partialPose=pose?.rows.filter(p=>!rfClosed(p))??[];
  const complete=bars.rows.filter(r=>r.kind==='complete-candidate');
  const phases=bars.phases.filter(rfUseful);

@@ -1,3 +1,4 @@
+import {planAdaptivePoseScan,applyAdaptivePoseScan} from './adaptive-pose.mjs';
 import {analyzePoseMotion} from './pose-motion.mjs';
 import {analyzeContinuousPoseMotion} from './pose-motion.mjs';
 import {fuseRepEvidence} from './rep-fusion.mjs';
@@ -46,6 +47,7 @@ let bbDraft=[],bbImported=null,bbReport=null,bbReportFrames=null,bbReportLength=
 let barScan=null,barChoice=null,barScanKey='barScanReady',barScanEpoch=0,barSeedMethod='manual';
 let smartReason='',smartLostAt=null,sensorReference=null,sensorRequested=false,sensorResult=null,sensorStatusKey='sensorReady';
 let statusKey='ready',mediaKey='',voiceEvents=[];
+let poseAdaptiveReport=null,poseBaseline=null;
 let poseSamples=[],poseSource='',poseModel=null,poseLoading=null,poseEpoch=0,poseRunning=false,poseInternalSeek=false,poseStatusKey='poseReady',poseStatusDetail='';
 const t=k=>(language==='he'?he:en)[k]??k;
 function status(key){statusKey=key;$('status').textContent=t(key);}
@@ -116,7 +118,7 @@ Object.assign(en,{
 function poseStatus(key,detail=''){poseStatusKey=key;poseStatusDetail=detail;$('poseStatus').textContent=t(key)+(detail?' · '+detail:'');}
 function hidePoseOverlay(){$('poseOverlay').hidden=true;$('poseOverlay').replaceChildren();}
 function cancelPose(show){poseEpoch++;poseRunning=false;poseInternalSeek=false;$('poseCancel').disabled=true;if(show)poseStatus('poseStopped');}
-function resetPose(){repFusionExample=null;cancelPose(false);poseSamples=[];poseSource='';hidePoseOverlay();$('poseIndex').value='0';poseStatus('poseReady');renderPose();}
+function resetPose(){poseAdaptiveReport=null;poseBaseline=null;repFusionExample=null;cancelPose(false);poseSamples=[];poseSource='';hidePoseOverlay();$('poseIndex').value='0';poseStatus('poseReady');renderPose();}
 function drawPose(sample){
  hidePoseOverlay();
  if(!sample||sample.status!=='measured'||poseSource!=='local-model'||mediaMode!=='file'||!v.paused||v.seeking||Math.abs(v.currentTime-sample.t)>.05)return;
@@ -128,6 +130,7 @@ function drawPose(sample){
  svg.hidden=false;
 }
 function renderPose(){
+ renderAdaptivePose();
  const report=summarizePose(poseSamples);$('poseTotal').textContent=String(report.total);$('poseMeasured').textContent=String(report.statuses.measured);$('poseAmbiguous').textContent=String(report.statuses.ambiguous);
  const coverage=summarizeLiftPoseCoverage(poseSamples,lift);$('poseLiftCoverage').textContent=t('poseCoverageTitle')+': '+coverage.anySide+'/'+coverage.total+(coverage.coveragePercent===null?'':' ('+coverage.coveragePercent+'%)');$('poseLiftCoverageDetail').textContent=t('poseLeft')+': '+coverage.validLeft+' · '+t('poseRight')+': '+coverage.validRight+' · '+t('poseCoverageBoth')+': '+coverage.bilateral+' · '+t('poseCoverageMissing')+': '+(coverage.total-coverage.anySide);
  const slider=$('poseIndex');slider.max=String(Math.max(0,report.total-1));slider.disabled=!report.total||poseRunning;const index=Math.min(Math.max(0,Number(slider.value)||0),Math.max(0,report.total-1));slider.value=String(index);const sample=poseSamples[index];
@@ -153,8 +156,8 @@ async function loadLocalPoseModel(){
  })();
  try{return await poseLoading;}finally{poseLoading=null;}
 }
-function poseSample(model,at){
- const scale=Math.min(1,512/Math.max(v.videoWidth,v.videoHeight)),w=Math.max(16,Math.round(v.videoWidth*scale/2)*2),h=Math.max(16,Math.round(v.videoHeight*scale/2)*2);
+function poseSample(model,at,maxSide=512){
+ const scale=Math.min(1,maxSide/Math.max(v.videoWidth,v.videoHeight)),w=Math.max(16,Math.round(v.videoWidth*scale/2)*2),h=Math.max(16,Math.round(v.videoHeight*scale/2)*2);
  const input=document.createElement('canvas');input.width=w;input.height=h;input.getContext('2d',{willReadFrequently:true}).drawImage(v,0,0,w,h);
  const result=model.detect(input);
  return {t:at,...assessPose(result.landmarks??[],w,h)};
@@ -170,28 +173,56 @@ function seekPose(at,epoch){
   v.addEventListener('seeked',done,{once:true});v.addEventListener('error',failed,{once:true});timer=setTimeout(failed,5000);v.currentTime=at;
  });
 }
-async function runPose(scan){
+async function runPose(scan,adaptive=false){
  if(mediaMode!=='file'||!v.paused||v.readyState<2||v.seeking||tracking||poseRunning){poseStatus('poseNeedVideo');return;}
- exposeTechnique();const epoch=++poseEpoch;poseRunning=true;repFusionExample=null;renderRepFusion();$('poseCancel').disabled=false;poseStatus('poseLoading');hidePoseOverlay();
+ exposeTechnique();const epoch=++poseEpoch;poseRunning=true;repFusionExample=null;poseAdaptiveReport=null;renderRepFusion();renderAdaptivePose();$('poseCancel').disabled=false;poseStatus('poseLoading');hidePoseOverlay();
  try{
   const model=await loadLocalPoseModel();if(epoch!==poseEpoch)return;
-  const start=v.currentTime;const duration=Number.isFinite(v.duration)?v.duration:start;const times=scan?Array.from({length:Math.max(1,Math.min(300,Math.floor((duration-start)*5)))},(_,i)=>start+i/5):[start];
-  poseSamples=[];poseSource='local-model';$('poseIndex').value='0';
-  for(const at of times){
-   if(epoch!==poseEpoch||!v.paused)return;
-   poseInternalSeek=true;try{await seekPose(at,epoch);}finally{poseInternalSeek=false;}
-   if(epoch!==poseEpoch)return;
-   poseSamples.push(poseSample(model,v.currentTime));$('poseIndex').value=String(poseSamples.length-1);if(poseSamples.length%5===0||!scan){poseStatus('poseRunning',poseSamples.length+'/'+times.length);renderPose();}await new Promise(resolve=>setTimeout(resolve,0));
+  const reuse=adaptive&&poseSource==='local-model'&&poseBaseline?.length>1;
+  if(reuse){poseSamples=poseBaseline.slice();$('poseIndex').value=String(poseSamples.length-1);}
+  else{
+   poseBaseline=null;
+   const start=v.currentTime;const duration=Number.isFinite(v.duration)?v.duration:start;const times=scan?Array.from({length:Math.max(1,Math.min(300,Math.floor((duration-start)*5)))},(_,i)=>start+i/5):[start];
+   poseSamples=[];poseSource='local-model';$('poseIndex').value='0';
+   for(const at of times){
+    if(epoch!==poseEpoch||!v.paused)return;
+    poseInternalSeek=true;try{await seekPose(at,epoch);}finally{poseInternalSeek=false;}
+    if(epoch!==poseEpoch)return;
+    poseSamples.push(poseSample(model,v.currentTime));$('poseIndex').value=String(poseSamples.length-1);if(poseSamples.length%5===0||!scan){poseStatus('poseRunning',poseSamples.length+'/'+times.length);renderPose();}await new Promise(resolve=>setTimeout(resolve,0));
+   }
+   if(scan&&epoch===poseEpoch)poseBaseline=poseSamples.slice();
   }
-  if(epoch!==poseEpoch)return;poseStatus('poseDone','MediaPipe');
+  if(epoch!==poseEpoch)return;
+  if(adaptive){
+   const plan=planAdaptivePoseScan(poseSamples,lift,{width:v.videoWidth,height:v.videoHeight}),retries=[];
+   for(const [i,request] of plan.requests.entries()){
+    if(epoch!==poseEpoch||!v.paused)return;
+    try{poseInternalSeek=true;await seekPose(request.at,epoch);if(epoch!==poseEpoch)return;retries.push({id:request.id,sample:poseSample(model,v.currentTime,768)});}
+    catch{if(epoch!==poseEpoch)return;}finally{poseInternalSeek=false;}
+    poseStatus('poseAdaptiveRunning',(i+1)+'/'+plan.requests.length);await new Promise(resolve=>setTimeout(resolve,0));
+   }
+   if(epoch!==poseEpoch)return;
+   const merged=applyAdaptivePoseScan(poseSamples,plan,retries);poseSamples=merged.samples;poseAdaptiveReport=merged.report;
+   // Scrubber follows the last actually decoded frame, not the last sorted time.
+   let closest=0;for(let i=1;i<poseSamples.length;i++)if(Math.abs(poseSamples[i].t-v.currentTime)<Math.abs(poseSamples[closest].t-v.currentTime))closest=i;
+   $('poseIndex').value=String(closest);
+  }
+  poseStatus('poseDone',adaptive?'MediaPipe · 21.0':'MediaPipe');
  }catch(e){if(epoch===poseEpoch)poseStatus(poseSamples.length?'poseStopped':'poseUnavailable');}
  finally{if(epoch===poseEpoch){poseRunning=false;poseInternalSeek=false;$('poseCancel').disabled=true;renderPose();}}
 }
-$('poseDemo').onclick=()=>{repFusionExample=null;cancelPose(false);poseSource='synthetic';const pt=(x,y)=>({x,y,visibility:1,presence:1});poseSamples=[0,.2,.4].map((at,i)=>{const a=Array.from({length:33},()=>({x:.5,y:.5,visibility:0}));for(const [j,x,y] of [[11,.42,.20],[12,.58,.20],[23,.42-i*.025,.45+i*.045],[24,.58-i*.025,.45+i*.045],[25,.42+i*.045,.65+i*.05],[26,.58+i*.045,.65+i*.05],[27,.42,.90],[28,.58,.90],[13,.38,.38],[14,.62,.38],[15,.38,.53],[16,.62,.53]])a[j]=pt(x,y);return {t:at,...assessPose([a],360,640)};});$('poseIndex').value='0';poseStatus('poseSynthetic');renderPose();};
-$('poseFrame').onclick=()=>runPose(false);$('poseScan').onclick=()=>runPose(true);$('poseCancel').onclick=()=>{cancelPose(true);renderPose();};
+Object.assign(he,{poseAdaptiveScan:'סריקה חכמה 21.0 (5→10 לשנייה)',poseAdaptiveRunning:'סריקה חוזרת של פריימים',poseAdaptiveHelp:'סריקה חוזרת ברזולוציה גבוהה יותר בזמנים חסרים ובמעברים מהירים. לא משלימים מפרקים שלא נמדדו.',poseAdaptiveHeading:'התאוששות זיהוי מפרקים',poseAdaptiveAttempts:'נסיונות',poseAdaptiveRecovered:'דגימות בסיס שהושבו',poseAdaptiveExtra:'דגימות ביניים כשירות',poseAdaptiveBeforeAfter:'מועמדות גוף לפני → אחרי',poseAdaptiveNone:'טרם בוצעה סריקה חוזרת'});
+Object.assign(en,{poseAdaptiveScan:'Adaptive scan 21.0 (5→10/s)',poseAdaptiveRunning:'Rescanning selected frames',poseAdaptiveHelp:'Higher-resolution retries at missing timestamps and rapid transitions. Unobserved joints are not filled.',poseAdaptiveHeading:'Adaptive pose recovery',poseAdaptiveAttempts:'Attempts',poseAdaptiveRecovered:'Recovered base samples',poseAdaptiveExtra:'Usable extra samples',poseAdaptiveBeforeAfter:'Body candidates before → after',poseAdaptiveNone:'No adaptive scan yet'});
+function renderAdaptivePose(){
+ $('poseAdaptiveScan').disabled=poseRunning||tracking;
+ const r=poseAdaptiveReport;
+ $('poseAdaptiveStatus').textContent=r?t('poseAdaptiveAttempts')+': '+r.attempted+'/'+r.planned+' · '+t('poseAdaptiveRecovered')+': '+r.recovered+' · '+t('poseAdaptiveExtra')+': '+r.insertedUsable+' · '+t('poseAdaptiveBeforeAfter')+': '+r.beforeCandidates+' → '+r.afterCandidates:t('poseAdaptiveNone');
+}
+$('poseDemo').onclick=()=>{poseBaseline=null;poseAdaptiveReport=null;repFusionExample=null;cancelPose(false);poseSource='synthetic';const pt=(x,y)=>({x,y,visibility:1,presence:1});poseSamples=[0,.2,.4].map((at,i)=>{const a=Array.from({length:33},()=>({x:.5,y:.5,visibility:0}));for(const [j,x,y] of [[11,.42,.20],[12,.58,.20],[23,.42-i*.025,.45+i*.045],[24,.58-i*.025,.45+i*.045],[25,.42+i*.045,.65+i*.05],[26,.58+i*.045,.65+i*.05],[27,.42,.90],[28,.58,.90],[13,.38,.38],[14,.62,.38],[15,.38,.53],[16,.62,.53]])a[j]=pt(x,y);return {t:at,...assessPose([a],360,640)};});$('poseIndex').value='0';poseStatus('poseSynthetic');renderPose();};
+$('poseFrame').onclick=()=>runPose(false);$('poseScan').onclick=()=>runPose(true);$('poseAdaptiveScan').onclick=()=>runPose(true,true);$('poseCancel').onclick=()=>{cancelPose(true);renderPose();};
 $('poseIndex').oninput=async()=>{const sample=poseSamples[Number($('poseIndex').value)];if(sample&&poseSource==='local-model'&&mediaMode==='file'&&v.paused&&!poseRunning){const epoch=++poseEpoch;poseInternalSeek=true;try{await seekPose(sample.t,epoch);}catch{}finally{if(epoch===poseEpoch)poseInternalSeek=false;}}renderPose();};
-$('poseImport').onchange=async e=>{const file=e.target.files[0];e.target.value='';if(!file)return;repFusionExample=null;cancelPose(false);const epoch=poseEpoch;try{if(file.size>15000000)throw Error('Too large');const trace=validatePoseTrace(JSON.parse(await file.text()));if(epoch!==poseEpoch)return;poseSamples=trace.samples;poseSource=trace.source;$('poseIndex').value='0';poseStatus('poseImported');renderPose();}catch{if(epoch===poseEpoch){resetPose();poseStatus('poseInvalid');}}};
-$('poseExport').onclick=()=>{const blob=new Blob([JSON.stringify({schema:'dc-pose-review-v1',source:poseSource,modelSha256:poseSource==='local-model'?POSE_MODEL_SHA:null,summary:summarizePose(poseSamples),samples:poseSamples.map(({points,...x})=>x),warning:'Image geometry only; not official judging or verified identity.'},null,2)],{type:'application/json'}),object=URL.createObjectURL(blob),a=document.createElement('a');a.href=object;a.download='DoctorCoach-Pose-review.json';a.click();setTimeout(()=>URL.revokeObjectURL(object),1000);};
+$('poseImport').onchange=async e=>{const file=e.target.files[0];e.target.value='';if(!file)return;poseBaseline=null;poseAdaptiveReport=null;repFusionExample=null;cancelPose(false);const epoch=poseEpoch;try{if(file.size>15000000)throw Error('Too large');const trace=validatePoseTrace(JSON.parse(await file.text()));if(epoch!==poseEpoch)return;poseSamples=trace.samples;poseSource=trace.source;$('poseIndex').value='0';poseStatus('poseImported');renderPose();}catch{if(epoch===poseEpoch){resetPose();poseStatus('poseInvalid');}}};
+$('poseExport').onclick=()=>{const blob=new Blob([JSON.stringify({schema:'dc-pose-review-v1',source:poseSource,modelSha256:poseSource==='local-model'?POSE_MODEL_SHA:null,summary:summarizePose(poseSamples),adaptive:poseAdaptiveReport,samples:poseSamples.map(({points,...x})=>x),warning:'Image geometry only; not official judging or verified identity.'},null,2)],{type:'application/json'}),object=URL.createObjectURL(blob),a=document.createElement('a');a.href=object;a.download='DoctorCoach-Pose-review.json';a.click();setTimeout(()=>URL.revokeObjectURL(object),1000);};
 v.addEventListener('play',()=>{hidePoseOverlay();if(poseRunning){cancelPose(true);renderPose();}});
 window.addEventListener('resize',()=>{renderPose();});
 
@@ -622,7 +653,7 @@ function currentRepFusion(){
  const poseMethod=$('repMotionMode').value==='plateau'?'plateau':'turning-points';
  if(repFusionExample)return fuseRepEvidence({...repFusionExample,poseMethod});
  if(mediaMode!=='file'||(!(source==='bar'&&frames.length)&&!(poseSource==='local-model'&&poseSamples.length)))return null;
- return fuseRepEvidence({frames:source==='bar'?frames:[],lift,source:'local-video',poseSamples,poseSource,sameVideo:poseSource==='local-model',width:v.videoWidth,height:v.videoHeight,poseMethod});
+ return fuseRepEvidence({frames:source==='bar'?frames:[],lift,source:'local-video',poseSamples,poseSource,sameVideo:poseSource==='local-model',width:v.videoWidth,height:v.videoHeight,poseMethod,fixedSide:poseAdaptiveReport?.side??null});
 }
 function renderRepFusion(){
  let r=null,invalid=false;try{r=currentRepFusion();}catch{invalid=true;}
@@ -631,7 +662,7 @@ function renderRepFusion(){
  $('repFusionGapCount').textContent=String(r?.counts['gap-supported-pose']??0);
  $('repFusionOnlyCount').textContent=String(r?.counts['pose-only']??0);
  $('repFusionStatus').textContent=r?(r.source==='synthetic'?t('repFusionSynthetic'):t(r.poseStatus==='available'?'repFusionObserved':r.poseStatus==='invalid'?'repFusionInvalid':'repFusionUnavailable'))+' · '+t('repFusionCombined')+': '+r.combinedCandidates+' · '+t('repFusionUnresolved')+': '+r.counts['unresolved-pose']+(r.conflictedBarCount?' · '+t('repFusionConflict')+': '+r.conflictedBarCount:''):t(invalid?'repFusionInvalid':tracking||poseRunning?'repFusionWorking':'repFusionReady');
- let comparison='';if(r&&(r.source==='synthetic'||r.poseStatus==='available')){try{const input=repFusionExample??{poseSamples,width:v.videoWidth,height:v.videoHeight,lift};const old=analyzePoseMotion(input.poseSamples,input.lift,input),advanced=analyzeContinuousPoseMotion(input.poseSamples,input.lift,input);comparison=t('repMotionComparison')+': '+old.completeCandidates+' → '+advanced.completeCandidates;}catch{}}$('repMotionCompare').textContent=comparison;
+ let comparison='';if(r&&(r.source==='synthetic'||r.poseStatus==='available')){try{const input=repFusionExample??{poseSamples,width:v.videoWidth,height:v.videoHeight,lift};const old=analyzePoseMotion(input.poseSamples,input.lift,input),advanced=analyzeContinuousPoseMotion(input.poseSamples,input.lift,{...input,fixedSide:repFusionExample?null:poseAdaptiveReport?.side??null});comparison=t('repMotionComparison')+': '+old.completeCandidates+' → '+advanced.completeCandidates;}catch{}}$('repMotionCompare').textContent=comparison;
  const names={'bar-pose-agreement':'repFusionAgreement','bar-complete':'repFusionComplete','gap-supported-pose':'repFusionSupported','pose-only':'repFusionPoseOnly','unresolved-pose':'repFusionUnresolved','partial-pose':'repFusionPartial'};
  const reasons={'overlapping-complete-bar':'repFusionOverlap','opposing-bar-motion':'repFusionOpposed','manual-or-unknown-break':'repFusionManual','shared-fragments':'repFusionShared','continuous-bar-no-match':'repFusionContinuous','insufficient-wrist-support':'repFusionWrist','insufficient-gap-support':'repFusionInsufficient'};
  $('repFusionRows').replaceChildren(...(r?.rows??[]).map(row=>{const tr=document.createElement('tr');for(const value of [t(names[row.kind])+(row.poseConflict?' · '+t('repFusionConflict'):'')+(reasons[row.reason]?' · '+t(reasons[row.reason]):''),row.from.toFixed(2)+'–'+row.to.toFixed(2),row.gap?String(row.gap.seconds):'—',Number.isFinite(row.barSpeed)?String(row.barSpeed):'—']){const td=document.createElement('td');td.textContent=value;tr.append(td);}return tr;}));

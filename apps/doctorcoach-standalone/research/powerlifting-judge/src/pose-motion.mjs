@@ -190,10 +190,15 @@ function pm20Rows(run,lift,side,runIndex){
  }
  return rows;
 }
-export function analyzeContinuousPoseMotion(samples,lift,{width,height}={}){
+export function describePoseMotionObservation(sample,lift,side,{width,height}={}){
+ if(!['squat','bench','deadlift'].includes(lift)||!pmSides[side]||!pmFinite(width)||!pmFinite(height)||width<16||height<16)return null;
+ return pmObservation(sample,lift,side,width/height);
+}
+export function analyzeContinuousPoseMotion(samples,lift,{width,height,fixedSide=null}={}){
  if(!['squat','bench','deadlift'].includes(lift)||!Array.isArray(samples)||samples.length>1800||!pmFinite(width)||!pmFinite(height)||width<16||height<16||width>8192||height>8192)throw Error('Invalid pose motion inputs');
  let last=-1;for(const s of samples){if(!pmFinite(s?.t)||s.t<0||s.t<=last)throw Error('Invalid pose motion timing');last=s.t;}
- const chosen=Object.keys(pmSides).map(side=>pmContinuity(samples,lift,side,width/height)).sort((a,b)=>b.observed-a.observed||b.longest-a.longest||b.meanConfidence-a.meanConfidence)[0];
+ if(fixedSide!==null&&!Object.hasOwn(pmSides,fixedSide))throw Error('Invalid fixed side');
+ const chosen=(fixedSide?[fixedSide]:Object.keys(pmSides)).map(side=>pmContinuity(samples,lift,side,width/height)).sort((a,b)=>b.observed-a.observed||b.longest-a.longest||b.meanConfidence-a.meanConfidence)[0];
  const rows=chosen.runs.flatMap((run,i)=>pm20Rows(run,lift,chosen.side,i)).map((r,i)=>({id:'turn-pose-'+(i+1),...r}));
  return {schema:'dc-continuous-pose-motion-v1',lift,method:'observed-turning-points',side:chosen.observed?chosen.side:null,
   observed:chosen.observed,total:samples.length,runs:chosen.runs.length,breaks:chosen.breaks,longestSeconds:pmRound(chosen.longest),

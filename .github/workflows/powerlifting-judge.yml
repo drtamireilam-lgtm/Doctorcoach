@@ -47,3 +47,4 @@ jobs:
           node scripts/browser-set-phase-smoke.mjs
           node scripts/browser-rep-fusion-smoke.mjs
           node scripts/browser-continuous-pose-smoke.mjs
+          node scripts/browser-adaptive-pose-smoke.mjs

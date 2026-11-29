@@ -204,3 +204,12 @@ test('20.0 continuous demo compares both methods without combining counts, bilin
  assert.equal(e.get('repFusionGapCount').textContent,'1');h.lifts[1].click();
  assert.equal(e.get('repFusionExport').disabled,true);assert.equal(e.get('repMotionCompare').textContent,'');
 });
+test('21.0 adaptive action reuses baseline, samples requested timestamps at 768 and resets',async()=>{
+ const h=harness(),e=h.elements;
+ h.eval("mediaMode='file';poseSource='local-model';const aq=syntheticRepFusion('squat',{continuous:true});poseBaseline=aq.poseSamples.map(s=>s.t===1.8?{...s,status:'low-confidence',points:[],angles:{},personCount:1}:s);poseSamples=poseBaseline.slice();poseModel={};v.duration=5;v.currentTime=3.8;v.seeking=false;seekPose=async at=>{v.currentTime=at;};const sampledSizes=[];poseSample=(model,at,size)=>{sampledSizes.push(size);const found=aq.poseSamples.find(s=>s.t===at);return found??{t:at,status:'no-pose',points:[],angles:{},personCount:0};};setTimeout=(fn)=>{fn();return 1;};");
+ await e.get('poseAdaptiveScan').onclick();
+ assert.equal(h.eval('poseAdaptiveReport.recovered'),1);assert.ok(h.eval('sampledSizes.every(s=>s===768)'));
+ assert.match(e.get('poseAdaptiveStatus').textContent,/דגימות בסיס שהושבו: 1/);
+ e.get('language').click();assert.match(e.get('poseAdaptiveStatus').textContent,/Recovered base samples: 1/);
+ h.lifts[1].click();assert.match(e.get('poseAdaptiveStatus').textContent,/No adaptive scan yet/);
+});
