@@ -50,3 +50,4 @@ jobs:
           node scripts/browser-adaptive-pose-smoke.mjs
           node scripts/browser-smart-joint-smoke.mjs
           node scripts/browser-dual-side-smoke.mjs
+          node scripts/browser-athlete-scope-smoke.mjs

@@ -5,3 +5,5 @@
 .vbt-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}.vbt-fields input,#vbtDistance{display:block;width:100%;padding:9px;border:1px solid var(--border);border-radius:9px;background:var(--surface);color:inherit;font:inherit;min-width:0}.vbt-fields label span{font-size:13px}.vbt-fields label{min-width:0}#vbtReviewSelect{width:100%}#vbtCalStatus{display:block}#vbtRows td{white-space:nowrap}#vbtReviewPanel{margin-top:14px}
 
 #smartStatus{min-height:22px}#smartObserved,#smartProvisional,#smartMissing,#smartSegments{font-variant-numeric:tabular-nums}#marker.provisional{border-color:#f3c56b;background:#f3c56b33}#sensorPanel .metrics strong{font-variant-numeric:tabular-nums}
+
+.scope-overlay{position:absolute;pointer-events:none;z-index:2;border:2px dashed #ffdc73;background:#ffdc7312;border-radius:6px}.scope-overlay[hidden]{display:none}

@@ -1,3 +1,4 @@
+import {makeAthleteScope,makeSceneSignature,createAthleteScopeSession,scopeBarFrames} from './athlete-scope.mjs';
 import {planSmartJointRecovery,mapSmartCropPose,applySmartJointRecovery} from './smart-joint-recovery.mjs';
 import {planAdaptivePoseScan,applyAdaptivePoseScan} from './adaptive-pose.mjs';
 import {analyzePoseMotion} from './pose-motion.mjs';
@@ -49,6 +50,7 @@ let barScan=null,barChoice=null,barScanKey='barScanReady',barScanEpoch=0,barSeed
 let smartReason='',smartLostAt=null,sensorReference=null,sensorRequested=false,sensorResult=null,sensorStatusKey='sensorReady';
 let statusKey='ready',mediaKey='',voiceEvents=[];
 let poseAdaptiveReport=null,poseBaseline=null,poseSmartReport=null;
+let poseScope=null,poseScopePending=null,poseScopeReport=null,scopeStatusKey='scopeReady';
 let poseSamples=[],poseSource='',poseModel=null,poseLoading=null,poseEpoch=0,poseRunning=false,poseInternalSeek=false,poseStatusKey='poseReady',poseStatusDetail='';
 const t=k=>(language==='he'?he:en)[k]??k;
 function status(key){statusKey=key;$('status').textContent=t(key);}
@@ -80,7 +82,7 @@ function pixels(){const data=imageData();return ['red','smart','recovery','conte
 function positionMarker(x,y){$('marker').className='marker';const r=v.getBoundingClientRect(),w=v.parentElement.getBoundingClientRect();$('marker').style.left=(r.left-w.left+x*r.width)+'px';$('marker').style.top=(r.top-w.top+y*r.height)+'px';$('marker').hidden=false;}
 function renderDepth(){if(!depth){$('depthResult').textContent=t('indeterminate');return;}const verdict=t(depth.result);$('depthResult').textContent=verdict+(depth.difference===null?'':' · '+(100*depth.difference).toFixed(1)+'% H')+(depth.visual&&depth.result!=='indeterminate'&&depth.visual!=='indeterminate'?' · '+t(depth.visual===depth.result?'depthAgree':'depthConflict'):'');$('export').disabled=false;}
 function depthCapture(x,y){if(!markMode||visual===null||mediaMode!=='file'||!v.paused||v.seeking)return false;if(depthTime!==null&&Math.abs(v.currentTime-depthTime)>.02){resetDepth();return true;}depthTime=v.currentTime;marks[markMode]={x,y};markMode='';positionMarker(x,y);if(marks.hip&&marks.knee){const ok=$('depthEvidence').checked;depth={...assessDepth({hip:marks.hip.y,knee:marks.knee.y,lateral:ok,visible:ok,sameSide:ok,bottom:ok}),visual,t:depthTime,marks:{...marks},source:'manual-surface-marks'};renderDepth();}return true;}
-v.addEventListener('click',e=>{if(mediaMode!=='file'||tracking||poseRunning||!v.paused||v.seeking||v.readyState<2)return;const r=v.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;if(x<0||x>1||y<0||y>1)return;if(annotationCapture(x,y)||vbtCapture(x,y)||depthCapture(x,y))return;clearBarScan();barSeedMethod=$('trackMode').value==='plate-memory'?'manual-plate-memory':$('trackMode').value==='affine'?'manual-affine':$('trackMode').value==='context'?'manual-context-recovery':'manual';try{const g=pixels(),Tracker=$('trackMode').value==='plate-memory'?PlateMemoryHubTracker:$('trackMode').value==='affine'?AffineRecoveryHubTracker:$('trackMode').value==='context'?ContextRecoveryHubTracker:$('trackMode').value==='recovery'?RecoveryHubTracker:$('trackMode').value==='smart'?SmartHubTracker:$('trackMode').value==='red'?RedPlateTracker:$('trackMode').value==='consensus'?ConsensusTracker:PatchTracker;tracker=Tracker===PlateMemoryHubTracker?new Tracker(g,canvas.width,canvas.height,x*canvas.width,y*canvas.height,plateMemoryOptions(canvas.width,canvas.height)):new Tracker(g,canvas.width,canvas.height,x*canvas.width,y*canvas.height);positionMarker(x,y);$('track').disabled=false;mediaStatus('selectPoint');}catch(e){console.warn('seed rejected',e.message);tracker=null;$('track').disabled=true;mediaStatus('badPoint');}});
+v.addEventListener('click',e=>{if(mediaMode!=='file'||tracking||poseRunning||!v.paused||v.seeking||v.readyState<2)return;const r=v.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;if(x<0||x>1||y<0||y>1)return;if(scopeCapture(x,y)||annotationCapture(x,y)||vbtCapture(x,y)||depthCapture(x,y))return;clearBarScan();barSeedMethod=$('trackMode').value==='plate-memory'?'manual-plate-memory':$('trackMode').value==='affine'?'manual-affine':$('trackMode').value==='context'?'manual-context-recovery':'manual';try{const g=pixels(),Tracker=$('trackMode').value==='plate-memory'?PlateMemoryHubTracker:$('trackMode').value==='affine'?AffineRecoveryHubTracker:$('trackMode').value==='context'?ContextRecoveryHubTracker:$('trackMode').value==='recovery'?RecoveryHubTracker:$('trackMode').value==='smart'?SmartHubTracker:$('trackMode').value==='red'?RedPlateTracker:$('trackMode').value==='consensus'?ConsensusTracker:PatchTracker;tracker=Tracker===PlateMemoryHubTracker?new Tracker(g,canvas.width,canvas.height,x*canvas.width,y*canvas.height,plateMemoryOptions(canvas.width,canvas.height)):new Tracker(g,canvas.width,canvas.height,x*canvas.width,y*canvas.height);positionMarker(x,y);$('track').disabled=false;mediaStatus('selectPoint');}catch(e){console.warn('seed rejected',e.message);tracker=null;$('track').disabled=true;mediaStatus('badPoint');}});
 function schedule(g){frameCallback=v.requestVideoFrameCallback?v.requestVideoFrameCallback((_,m)=>observe(g,m.mediaTime)):requestAnimationFrame(()=>observe(g,v.currentTime));}
 function stopRecording(reason){const auto=tracker instanceof RecoveryHubTracker||tracker instanceof ContextRecoveryHubTracker||tracker instanceof AffineRecoveryHubTracker||tracker instanceof PlateMemoryHubTracker||tracker instanceof HybridHubTracker;stopTrack();observations=barObservations(frames);renderResults();mediaStatus(reason);status('done');if(auto&&source==='bar'&&frames.length&&v.paused)$('vbtAnalyze').onclick();}
 function observe(g,time){if(g!==generation||!tracking)return;if(lastFrame===time){schedule(g);return;}try{const point=tracker.next(pixels(),time);if(!point.ok||(lastFrame!==null&&(time<lastFrame||time-lastFrame>.20))){smartReason=point.reason??'frame discontinuity';smartLostAt=time;if(Number.isFinite(time)&&(!frames.length||time>frames.at(-1).t))frames.push({t:time,tracked:false,barY:null,metricEligible:false,seedMethod:barSeedMethod});stopRecording('trackLost');return;}lastFrame=time;if(point.missing){frames.push({t:time,tracked:false,barY:null,metricEligible:false,evidence:point.reason,seedMethod:barSeedMethod});barBreakPending=true;$('marker').hidden=true;renderTracking();schedule(g);return;}frames.push({t:time,tracked:true,barY:point.y/canvas.height,x:point.x/canvas.width,score:point.score,metricEligible:point.metricEligible!==false,evidence:point.evidence??'legacy-visual-feature',hybridEvidence:point.hybridEvidence??null,seedMethod:barSeedMethod,breakBefore:barBreakPending||point.breakBefore===true,manualCheckpoint:barCheckpointPending,recovered:point.recovered===true,transform:point.transform??null,memoryRecovery:point.evidence==='reacquired-plate-memory',poseAgreement:point.poseAgreement??null,arrivalMs:performance.now()});barBreakPending=false;barCheckpointPending=false;positionMarker(point.x/canvas.width,point.y/canvas.height);$('marker').className=point.metricEligible===false?'marker provisional':'marker';if(frames.length%5===0){observations=barObservations(frames);renderResults();}if(frames.length>=18000){stopRecording('done');return;}schedule(g);}catch{smartReason='frame read or tracking error';smartLostAt=time;if(Number.isFinite(time)&&(!frames.length||time>frames.at(-1).t))if(Number.isFinite(time)&&(!frames.length||time>frames.at(-1).t))frames.push({t:time,tracked:false,barY:null,metricEligible:false,seedMethod:barSeedMethod});stopRecording('trackLost');}}
@@ -118,8 +120,8 @@ Object.assign(en,{
 });
 function poseStatus(key,detail=''){poseStatusKey=key;poseStatusDetail=detail;$('poseStatus').textContent=t(key)+(detail?' · '+detail:'');}
 function hidePoseOverlay(){$('poseOverlay').hidden=true;$('poseOverlay').replaceChildren();}
-function cancelPose(show){poseEpoch++;poseRunning=false;poseInternalSeek=false;$('poseCancel').disabled=true;if(show)poseStatus('poseStopped');}
-function resetPose(){poseSmartReport=null;poseAdaptiveReport=null;poseBaseline=null;repFusionExample=null;cancelPose(false);poseSamples=[];poseSource='';hidePoseOverlay();$('poseIndex').value='0';poseStatus('poseReady');renderPose();}
+function cancelPose(show){poseEpoch++;poseRunning=false;poseInternalSeek=false;$('poseCancel').disabled=true;if(show){if(scopeStatusKey==='scopeScanning')scopeStatusKey='scopeCancelled';poseStatus('poseStopped');}}
+function resetPose(){poseScope=null;poseScopePending=null;poseScopeReport=null;scopeStatusKey='scopeReady';poseSmartReport=null;poseAdaptiveReport=null;poseBaseline=null;repFusionExample=null;cancelPose(false);poseSamples=[];poseSource='';hidePoseOverlay();$('poseIndex').value='0';poseStatus('poseReady');renderPose();}
 function drawPose(sample){
  hidePoseOverlay();
  if(!sample||sample.status!=='measured'||poseSource!=='local-model'||mediaMode!=='file'||!v.paused||v.seeking||Math.abs(v.currentTime-sample.t)>.05)return;
@@ -131,7 +133,7 @@ function drawPose(sample){
  svg.hidden=false;
 }
 function renderPose(){
- renderAdaptivePose();
+ renderAdaptivePose();renderScope();
  const report=summarizePose(poseSamples);$('poseTotal').textContent=String(report.total);$('poseMeasured').textContent=String(report.statuses.measured);$('poseAmbiguous').textContent=String(report.statuses.ambiguous);
  const coverage=summarizeLiftPoseCoverage(poseSamples,lift);$('poseLiftCoverage').textContent=t('poseCoverageTitle')+': '+coverage.anySide+'/'+coverage.total+(coverage.coveragePercent===null?'':' ('+coverage.coveragePercent+'%)');$('poseLiftCoverageDetail').textContent=t('poseLeft')+': '+coverage.validLeft+' · '+t('poseRight')+': '+coverage.validRight+' · '+t('poseCoverageBoth')+': '+coverage.bilateral+' · '+t('poseCoverageMissing')+': '+(coverage.total-coverage.anySide);
  const slider=$('poseIndex');slider.max=String(Math.max(0,report.total-1));slider.disabled=!report.total||poseRunning;const index=Math.min(Math.max(0,Number(slider.value)||0),Math.max(0,report.total-1));slider.value=String(index);const sample=poseSamples[index];
@@ -181,7 +183,7 @@ function seekPose(at,epoch){
 }
 async function runPose(scan,adaptive=false,smart=false){
  if(mediaMode!=='file'||!v.paused||v.readyState<2||v.seeking||tracking||poseRunning){poseStatus('poseNeedVideo');return;}
- exposeTechnique();const epoch=++poseEpoch;poseRunning=true;repFusionExample=null;poseAdaptiveReport=null;poseSmartReport=null;renderRepFusion();renderAdaptivePose();$('poseCancel').disabled=false;poseStatus('poseLoading');hidePoseOverlay();
+ exposeTechnique();const epoch=++poseEpoch;poseRunning=true;repFusionExample=null;poseAdaptiveReport=null;poseSmartReport=null;poseScopeReport=null;poseScopePending=null;scopeStatusKey=poseScope?'scopeSelected':'scopeReady';renderRepFusion();renderAdaptivePose();$('poseCancel').disabled=false;poseStatus('poseLoading');hidePoseOverlay();
  try{
   const model=await loadLocalPoseModel();if(epoch!==poseEpoch)return;
   const reuse=adaptive&&poseSource==='local-model'&&poseBaseline?.length>1;
@@ -242,12 +244,67 @@ function renderAdaptivePose(){
  $('poseAdaptiveStatus').textContent=r?t('poseAdaptiveAttempts')+': '+r.attempted+'/'+r.planned+' · '+t('poseAdaptiveRecovered')+': '+r.recovered+' · '+t('poseAdaptiveExtra')+': '+r.insertedUsable+' · '+t('poseAdaptiveBeforeAfter')+': '+r.beforeCandidates+' → '+r.afterCandidates:t('poseAdaptiveNone');
  const s=poseSmartReport;$('poseSmartStatus').textContent=s?t('poseSmartPlanned')+': '+s.planned+' · '+t('poseSmartRecovered')+': '+s.recovered+' · '+t('poseAdaptiveBeforeAfter')+': '+s.beforeCandidates+' → '+s.afterCandidates:t('poseSmartNone');
 }
-$('poseDemo').onclick=()=>{poseBaseline=null;poseAdaptiveReport=null;poseSmartReport=null;repFusionExample=null;cancelPose(false);poseSource='synthetic';const pt=(x,y)=>({x,y,visibility:1,presence:1});poseSamples=[0,.2,.4].map((at,i)=>{const a=Array.from({length:33},()=>({x:.5,y:.5,visibility:0}));for(const [j,x,y] of [[11,.42,.20],[12,.58,.20],[23,.42-i*.025,.45+i*.045],[24,.58-i*.025,.45+i*.045],[25,.42+i*.045,.65+i*.05],[26,.58+i*.045,.65+i*.05],[27,.42,.90],[28,.58,.90],[13,.38,.38],[14,.62,.38],[15,.38,.53],[16,.62,.53]])a[j]=pt(x,y);return {t:at,...assessPose([a],360,640)};});$('poseIndex').value='0';poseStatus('poseSynthetic');renderPose();};
+Object.assign(he,{scopeTitle:'24.0 · בחירת מתאמן וזירת צילום',scopeHelp:'סמנו שתי פינות של אזור הגוף כולו בפריים מושהה. בחירה מרחבית אינה זיהוי זהות. הסריקה נעצרת בשינוי צילום חשוד או באובדן המתאמן.',scopeMark:'סמן אזור מתאמן',scopeScan:'נתח אזור נבחר',scopeClear:'נקה בחירה',scopeReady:'לא נבחר אזור',scopeFirst:'געו בפינה הראשונה של אזור המתאמן',scopeSecond:'געו בפינה הנגדית באותו פריים',scopeInvalid:'הבחירה אינה תקינה או שהפריים השתנה',scopeSelected:'אזור נבחר',scopeNeedVideo:'נדרש סרטון מקומי מושהה',scopeScanning:'סריקת אזור נבחר',scopeAccepted:'מדידות אזור כשירות',scopeWithheld:'מדידות שנפסלו',scopeCut:'שינוי צילום אפשרי — בחרו מחדש',scopeLost:'אין עדות רציפה למתאמן — בחרו מחדש',scopeTime:'פער בזמן — בחרו מחדש',scopeDone:'סריקת האזור הסתיימה',scopeCancelled:'סריקת האזור הופסקה'});
+Object.assign(en,{scopeTitle:'24.0 · Athlete region and scene',scopeHelp:'Mark opposite corners around the whole athlete on one paused frame. Spatial selection is not identity recognition. The scan stops at a suspected scene cut or loss of the selected target.',scopeMark:'Mark athlete region',scopeScan:'Analyze selected region',scopeClear:'Clear selection',scopeReady:'No region selected',scopeFirst:'Tap the first corner around the athlete',scopeSecond:'Tap the opposite corner on the same frame',scopeInvalid:'Invalid selection or frame changed',scopeSelected:'Region selected',scopeNeedVideo:'A paused local recording is required',scopeScanning:'Scanning selected region',scopeAccepted:'Eligible region measurements',scopeWithheld:'Withheld measurements',scopeCut:'Possible scene cut — reselect',scopeLost:'Selected target no longer supported — reselect',scopeTime:'Time discontinuity — reselect',scopeDone:'Region scan complete',scopeCancelled:'Region scan cancelled'});
+function drawScope(){
+ const overlay=$('scopeOverlay');overlay.hidden=true;
+ if(!poseScope||mediaMode!=='file'||!v.paused||poseScopeReport?.stopped&&Number.isFinite(poseScopeReport.eligibleEnd)&&v.currentTime>poseScopeReport.eligibleEnd+.05)return;
+ const r=v.getBoundingClientRect(),p=v.parentElement.getBoundingClientRect(),c=poseScope.crop;
+ if(!r.width||!r.height)return;
+ overlay.style.left=(r.left-p.left+c.x/poseScope.width*r.width)+'px';overlay.style.top=(r.top-p.top+c.y/poseScope.height*r.height)+'px';overlay.style.width=c.w/poseScope.width*r.width+'px';overlay.style.height=c.h/poseScope.height*r.height+'px';overlay.hidden=false;
+}
+function renderScope(){
+ $('scopeMark').disabled=tracking||poseRunning;$('scopeScan').disabled=!poseScope||tracking||poseRunning||poseScopeReport?.stopped===true;$('scopeClear').disabled=tracking||poseRunning||!poseScope&&!poseScopePending&&!poseScopeReport;
+ const r=poseScopeReport;
+ const state=r?.stopReason==='possible-scene-cut'?'scopeCut':r?.stopReason==='scope-reselection-required'?'scopeLost':r?.stopReason==='time-discontinuity'?'scopeTime':scopeStatusKey;
+ $('scopeStatus').textContent=t(state)+(poseScope?' · '+poseScope.at.toFixed(2)+' s':'')+(r?' · '+t('scopeAccepted')+': '+r.accepted+' · '+t('scopeWithheld')+': '+r.withheld:'');drawScope();
+}
+function scopeCapture(x,y){
+ if(!poseScopePending)return false;
+ const at=v.currentTime;
+ if(Math.abs(at-poseScopePending.at)>.008){poseScopePending=null;scopeStatusKey='scopeInvalid';renderScope();return true;}
+ if(!poseScopePending.first){poseScopePending.first={x,y};scopeStatusKey='scopeSecond';renderScope();return true;}
+ try{poseScope=makeAthleteScope(poseScopePending.first,{x,y},{width:v.videoWidth,height:v.videoHeight,at});scopeStatusKey='scopeSelected';}catch{poseScope=null;scopeStatusKey='scopeInvalid';}
+ poseScopePending=null;renderScope();return true;
+}
+$('scopeMark').onclick=()=>{if(mediaMode!=='file'||!v.paused||v.readyState<2||v.seeking||tracking||poseRunning){scopeStatusKey='scopeNeedVideo';renderScope();return;}resetPose();annotationPending=null;markMode='';vbtMarkMode='';clearBarScan();poseScopePending={at:v.currentTime,first:null};scopeStatusKey='scopeFirst';renderScope();};
+$('scopeClear').onclick=()=>{if(!poseRunning&&!tracking)resetPose();};
+function scopeRawPose(model,crop=null,maxSide=512){
+ const w0=crop?.w??v.videoWidth,h0=crop?.h??v.videoHeight,scale=Math.min(1,maxSide/Math.max(w0,h0)),w=Math.max(16,Math.round(w0*scale/2)*2),h=Math.max(16,Math.round(h0*scale/2)*2);
+ const input=document.createElement('canvas');input.width=w;input.height=h;const ctx=input.getContext('2d',{willReadFrequently:true});
+ if(crop)ctx.drawImage(v,crop.x,crop.y,crop.w,crop.h,0,0,w,h);else ctx.drawImage(v,0,0,w,h);
+ return model.detect(input).landmarks??[];
+}
+function scopeImageSignature(){
+ const input=document.createElement('canvas');input.width=32;input.height=18;const ctx=input.getContext('2d',{willReadFrequently:true});ctx.drawImage(v,0,0,32,18);return makeSceneSignature(ctx.getImageData(0,0,32,18).data);
+}
+async function runScopedPose(){
+ if(!poseScope||poseScopeReport?.stopped||mediaMode!=='file'||!v.paused||v.readyState<2||v.seeking||tracking||poseRunning){scopeStatusKey='scopeNeedVideo';renderScope();return;}
+ exposeTechnique();const scope=poseScope,epoch=++poseEpoch,session=createAthleteScopeSession(scope);poseRunning=true;repFusionExample=null;poseBaseline=null;poseAdaptiveReport=null;poseSmartReport=null;poseSamples=[];poseSource='local-model';poseScopeReport=session.result().report;scopeStatusKey='scopeScanning';$('poseCancel').disabled=false;renderPose();poseStatus('poseLoading');
+ try{
+  const model=await loadLocalPoseModel();if(epoch!==poseEpoch)return;
+  const duration=Number.isFinite(v.duration)?v.duration:scope.at,steps=Math.max(1,Math.min(300,Math.floor((duration-scope.at)*5)));
+  for(let i=0;i<steps;i++){
+   if(epoch!==poseEpoch||!v.paused)return;
+   const at=scope.at+i/5;poseInternalSeek=true;try{await seekPose(at,epoch);}finally{poseInternalSeek=false;}
+   if(epoch!==poseEpoch)return;
+   const t0=v.currentTime,signature=scopeImageSignature(),fullPoses=scopeRawPose(model),cropPoses=scopeRawPose(model,scope.crop,640);
+   const keep=session.observe({t:t0,signature,fullPoses,cropPoses}),out=session.result();poseSamples=out.samples;poseScopeReport=out.report;$('poseIndex').value=String(Math.max(0,poseSamples.length-1));
+   if(i%5===0||!keep){poseStatus('poseRunning',(i+1)+'/'+steps);renderPose();}
+   if(!keep)break;
+   await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  if(epoch!==poseEpoch)return;scopeStatusKey='scopeDone';poseStatus('poseDone','MediaPipe · 24.0');
+ }catch{if(epoch===poseEpoch){scopeStatusKey='scopeLost';poseStatus(poseSamples.length?'poseStopped':'poseUnavailable');}}
+ finally{if(epoch===poseEpoch){poseRunning=false;poseInternalSeek=false;$('poseCancel').disabled=true;renderPose();}}
+}
+$('scopeScan').onclick=()=>runScopedPose();
+$('poseDemo').onclick=()=>{poseBaseline=null;poseAdaptiveReport=null;poseSmartReport=null;poseScopeReport=null;repFusionExample=null;cancelPose(false);poseSource='synthetic';const pt=(x,y)=>({x,y,visibility:1,presence:1});poseSamples=[0,.2,.4].map((at,i)=>{const a=Array.from({length:33},()=>({x:.5,y:.5,visibility:0}));for(const [j,x,y] of [[11,.42,.20],[12,.58,.20],[23,.42-i*.025,.45+i*.045],[24,.58-i*.025,.45+i*.045],[25,.42+i*.045,.65+i*.05],[26,.58+i*.045,.65+i*.05],[27,.42,.90],[28,.58,.90],[13,.38,.38],[14,.62,.38],[15,.38,.53],[16,.62,.53]])a[j]=pt(x,y);return {t:at,...assessPose([a],360,640)};});$('poseIndex').value='0';poseStatus('poseSynthetic');renderPose();};
 $('poseFrame').onclick=()=>runPose(false);$('poseScan').onclick=()=>runPose(true);$('poseAdaptiveScan').onclick=()=>runPose(true,true);$('poseSmartScan').onclick=()=>runPose(true,true,true);$('poseCancel').onclick=()=>{cancelPose(true);renderPose();};
 $('poseIndex').oninput=async()=>{const sample=poseSamples[Number($('poseIndex').value)];if(sample&&poseSource==='local-model'&&mediaMode==='file'&&v.paused&&!poseRunning){const epoch=++poseEpoch;poseInternalSeek=true;try{await seekPose(sample.t,epoch);}catch{}finally{if(epoch===poseEpoch)poseInternalSeek=false;}}renderPose();};
-$('poseImport').onchange=async e=>{const file=e.target.files[0];e.target.value='';if(!file)return;poseBaseline=null;poseAdaptiveReport=null;poseSmartReport=null;repFusionExample=null;cancelPose(false);const epoch=poseEpoch;try{if(file.size>15000000)throw Error('Too large');const trace=validatePoseTrace(JSON.parse(await file.text()));if(epoch!==poseEpoch)return;poseSamples=trace.samples;poseSource=trace.source;$('poseIndex').value='0';poseStatus('poseImported');renderPose();}catch{if(epoch===poseEpoch){resetPose();poseStatus('poseInvalid');}}};
-$('poseExport').onclick=()=>{const blob=new Blob([JSON.stringify({schema:'dc-pose-review-v1',source:poseSource,modelSha256:poseSource==='local-model'?POSE_MODEL_SHA:null,summary:summarizePose(poseSamples),adaptive:poseAdaptiveReport,smartJoint:poseSmartReport,samples:poseSamples.map(({points,...x})=>x),warning:'Image geometry only; not official judging or verified identity.'},null,2)],{type:'application/json'}),object=URL.createObjectURL(blob),a=document.createElement('a');a.href=object;a.download='DoctorCoach-Pose-review.json';a.click();setTimeout(()=>URL.revokeObjectURL(object),1000);};
-v.addEventListener('play',()=>{hidePoseOverlay();if(poseRunning){cancelPose(true);renderPose();}});
+$('poseImport').onchange=async e=>{const file=e.target.files[0];e.target.value='';if(!file)return;poseBaseline=null;poseAdaptiveReport=null;poseSmartReport=null;poseScopeReport=null;repFusionExample=null;cancelPose(false);const epoch=poseEpoch;try{if(file.size>15000000)throw Error('Too large');const trace=validatePoseTrace(JSON.parse(await file.text()));if(epoch!==poseEpoch)return;poseSamples=trace.samples;poseSource=trace.source;$('poseIndex').value='0';poseStatus('poseImported');renderPose();}catch{if(epoch===poseEpoch){resetPose();poseStatus('poseInvalid');}}};
+$('poseExport').onclick=()=>{const blob=new Blob([JSON.stringify({schema:'dc-pose-review-v1',source:poseSource,modelSha256:poseSource==='local-model'?POSE_MODEL_SHA:null,summary:summarizePose(poseSamples),adaptive:poseAdaptiveReport,smartJoint:poseSmartReport,athleteScope:poseScopeReport,samples:poseSamples.map(({points,...x})=>x),warning:'Image geometry only; not official judging or verified identity.'},null,2)],{type:'application/json'}),object=URL.createObjectURL(blob),a=document.createElement('a');a.href=object;a.download='DoctorCoach-Pose-review.json';a.click();setTimeout(()=>URL.revokeObjectURL(object),1000);};
+v.addEventListener('play',()=>{$('scopeOverlay').hidden=true;hidePoseOverlay();if(poseRunning){cancelPose(true);renderPose();}});
 window.addEventListener('resize',()=>{renderPose();});
 
 Object.assign(he,{
@@ -677,7 +734,8 @@ function currentRepFusion(){
  const poseMethod=['plateau','dual-side'].includes($('repMotionMode').value)?$('repMotionMode').value:'turning-points';
  if(repFusionExample)return fuseRepEvidence({...repFusionExample,poseMethod});
  if(mediaMode!=='file'||(!(source==='bar'&&frames.length)&&!(poseSource==='local-model'&&poseSamples.length)))return null;
- return fuseRepEvidence({frames:source==='bar'?frames:[],lift,source:'local-video',poseSamples,poseSource,sameVideo:poseSource==='local-model',width:v.videoWidth,height:v.videoHeight,poseMethod,fixedSide:poseAdaptiveReport?.side??null,baselineSamples:poseAdaptiveReport?.side?poseBaseline:null});
+ const scopedFrames=scopeBarFrames(frames,poseSamples,poseScopeReport);
+ const report=fuseRepEvidence({frames:source==='bar'?scopedFrames:[],lift,source:'local-video',poseSamples,poseSource,sameVideo:poseSource==='local-model',width:v.videoWidth,height:v.videoHeight,poseMethod,fixedSide:poseAdaptiveReport?.side??null,baselineSamples:poseAdaptiveReport?.side?poseBaseline:null});return poseScopeReport?{...report,athleteScope:poseScopeReport}:report;
 }
 function renderRepFusion(){
  let r=null,invalid=false;try{r=currentRepFusion();}catch{invalid=true;}

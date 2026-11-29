@@ -236,3 +236,22 @@ test('23.0 no usable side after adaptive scan remains no observations rather tha
  assert.equal(h.eval('currentRepFusion().poseStatus'),'no-observations');
  assert.equal(h.eval('currentRepFusion().poseCandidateCount'),0);
 });
+test('24.0 marked region is tied to paused frame, scope stops on cut and clears on recording change',async()=>{
+ const h=harness(),e=h.elements;h.eval("mediaMode='file';v.duration=2;v.currentTime=0;v.seeking=false;poseModel={};");
+ e.get('scopeMark').click();h.eval("scopeCapture(.2,.1);scopeCapture(.8,.95)");
+ assert.equal(e.get('scopeScan').disabled,false);assert.match(e.get('scopeStatus').textContent,/אזור נבחר/);
+ h.eval("seekPose=async at=>{v.currentTime=at;};const pp24=syntheticRepFusion('squat').poseSamples[0].points;scopeRawPose=(model,crop)=>crop?[pp24.map(p=>p?{...p,x:(p.x*v.videoWidth-crop.x)/crop.w,y:(p.y*v.videoHeight-crop.y)/crop.h}:null)]:[pp24];scopeImageSignature=()=>makeSceneSignature(new Uint8Array(2304).fill(v.currentTime<.4?40:220));setTimeout=fn=>{fn();return 1;};");
+ await e.get('scopeScan').onclick();
+ assert.equal(h.eval('poseScopeReport.accepted'),2);assert.equal(h.eval('poseScopeReport.stopReason'),'possible-scene-cut');
+ assert.equal(e.get('scopeScan').disabled,true);e.get('language').click();assert.match(e.get('scopeStatus').textContent,/Possible scene cut/);
+ h.lifts[1].click();assert.match(e.get('scopeStatus').textContent,/No region selected/);
+});
+test('24.0 marking across different paused frame invalidates the region',()=>{
+ const h=harness(),e=h.elements;h.eval("mediaMode='file';v.currentTime=0;v.seeking=false;");e.get('scopeMark').click();
+ h.eval("scopeCapture(.2,.1);v.currentTime=.2;scopeCapture(.8,.9)");assert.equal(e.get('scopeScan').disabled,true);
+ assert.equal(h.eval('poseScope'),null);
+});
+test('24.0 scoped fusion exports only eligible target interval and retains scope provenance',()=>{
+ const h=harness();h.eval("mediaMode='file';poseSource='local-model';source='bar';const a24=syntheticRepFusion('squat');frames=a24.frames;poseSamples=a24.poseSamples.map(s=>({...s,scopeAccepted:true}));poseScopeReport={start:0,eligibleEnd:null,stopReason:'scope-reselection-required'};$('repMotionMode').value='dual-side';");
+ const r=h.eval('currentRepFusion()');assert.equal(r.barCompleteCount,0);assert.ok(r.athleteScope);
+});
