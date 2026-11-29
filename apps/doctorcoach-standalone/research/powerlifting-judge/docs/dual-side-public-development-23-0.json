@@ -1,0 +1,318 @@
+{
+  "schema": "dc-dual-side-public-development-v1",
+  "modelSha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+  "runtime": "MediaPipe Python 0.10.32 IMAGE CPU",
+  "method": "Same four public development recordings with exact 22.0 pose/crop inputs, fixed primary side uses recovered data and opposite side uses original 5 Hz full-frame data. Six additional excerpts from four newly acquired public videos; no bar tracking for new contexts. Contact-sheet approximate windows only on the squat-and-raise variant before pose output; remaining contexts unlabeled. No independent judging/accuracy or browser speed claim.",
+  "results": [
+    {
+      "lift": "squat",
+      "orientation": "landscape",
+      "primarySide": "right",
+      "dualSideCounts": {
+        "left": {
+          "observed": 25,
+          "complete": 0,
+          "partial": 0
+        },
+        "right": {
+          "observed": 53,
+          "complete": 0,
+          "partial": 2
+        }
+      },
+      "bilateral": 0,
+      "singleSide": 0,
+      "conflicts": 0,
+      "baseline22": {
+        "combined": 1,
+        "gapSupported": 0,
+        "matchedUpperWindows": 1,
+        "body": 0
+      },
+      "dual23": {
+        "combined": 1,
+        "gapSupported": 0,
+        "matchedUpperWindows": 1,
+        "body": 0
+      }
+    },
+    {
+      "lift": "bench",
+      "orientation": "landscape",
+      "primarySide": "left",
+      "dualSideCounts": {
+        "left": {
+          "observed": 48,
+          "complete": 1,
+          "partial": 2
+        },
+        "right": {
+          "observed": 0,
+          "complete": 0,
+          "partial": 0
+        }
+      },
+      "bilateral": 0,
+      "singleSide": 1,
+      "conflicts": 0,
+      "baseline22": {
+        "combined": 1,
+        "gapSupported": 0,
+        "matchedUpperWindows": 1,
+        "body": 1
+      },
+      "dual23": {
+        "combined": 1,
+        "gapSupported": 0,
+        "matchedUpperWindows": 1,
+        "body": 1
+      }
+    },
+    {
+      "lift": "deadlift",
+      "orientation": "landscape",
+      "primarySide": "right",
+      "dualSideCounts": {
+        "left": {
+          "observed": 5,
+          "complete": 0,
+          "partial": 0
+        },
+        "right": {
+          "observed": 37,
+          "complete": 2,
+          "partial": 0
+        }
+      },
+      "bilateral": 0,
+      "singleSide": 2,
+      "conflicts": 0,
+      "baseline22": {
+        "combined": 2,
+        "gapSupported": 0,
+        "matchedUpperWindows": 2,
+        "body": 2
+      },
+      "dual23": {
+        "combined": 2,
+        "gapSupported": 0,
+        "matchedUpperWindows": 2,
+        "body": 2
+      }
+    },
+    {
+      "lift": "squat",
+      "orientation": "portrait",
+      "primarySide": "left",
+      "dualSideCounts": {
+        "left": {
+          "observed": 79,
+          "complete": 4,
+          "partial": 0
+        },
+        "right": {
+          "observed": 69,
+          "complete": 4,
+          "partial": 0
+        }
+      },
+      "bilateral": 4,
+      "singleSide": 0,
+      "conflicts": 0,
+      "baseline22": {
+        "combined": 1,
+        "gapSupported": 1,
+        "matchedUpperWindows": 1,
+        "body": 4
+      },
+      "dual23": {
+        "combined": 1,
+        "gapSupported": 1,
+        "matchedUpperWindows": 1,
+        "body": 4
+      }
+    }
+  ],
+  "expanded": [
+    {
+      "lift": "squat",
+      "context": "edited bodyweight instructional montage",
+      "source": "CRiles23, Squats Wikipedia, CC BY-SA 3.0",
+      "excerptStart": null,
+      "excerptDuration": null,
+      "samples": 263,
+      "multiPersonSamples": 8,
+      "referenceUpperWindows": null,
+      "body22": 0,
+      "body23": 0,
+      "match22": null,
+      "match23": null,
+      "sideCounts": {
+        "left": {
+          "observed": 2,
+          "complete": 0,
+          "partial": 0
+        },
+        "right": {
+          "observed": 1,
+          "complete": 0,
+          "partial": 0
+        }
+      },
+      "bilateral": 0,
+      "singleSide": 0,
+      "conflicts": 0,
+      "combined23": 0
+    },
+    {
+      "lift": "squat",
+      "context": "squat with frontal raise, not barbell",
+      "source": "Taco Fleur/Cavemantraining, Squat and Frontal Raise, CC BY-SA 4.0",
+      "excerptStart": null,
+      "excerptDuration": null,
+      "samples": 141,
+      "multiPersonSamples": 0,
+      "referenceUpperWindows": 6,
+      "body22": 6,
+      "body23": 6,
+      "match22": 6,
+      "match23": 6,
+      "sideCounts": {
+        "left": {
+          "observed": 141,
+          "complete": 6,
+          "partial": 0
+        },
+        "right": {
+          "observed": 11,
+          "complete": 0,
+          "partial": 0
+        }
+      },
+      "bilateral": 0,
+      "singleSide": 6,
+      "conflicts": 0,
+      "combined23": 0
+    },
+    {
+      "lift": "squat",
+      "context": "single-leg squat variant, not standard bilateral squat",
+      "source": "RickyBennison, Basic single leg squat, CC BY-SA 4.0",
+      "excerptStart": null,
+      "excerptDuration": null,
+      "samples": 39,
+      "multiPersonSamples": 0,
+      "referenceUpperWindows": null,
+      "body22": 0,
+      "body23": 0,
+      "match22": null,
+      "match23": null,
+      "sideCounts": {
+        "left": {
+          "observed": 39,
+          "complete": 0,
+          "partial": 1
+        },
+        "right": {
+          "observed": 22,
+          "complete": 0,
+          "partial": 0
+        }
+      },
+      "bilateral": 0,
+      "singleSide": 0,
+      "conflicts": 0,
+      "combined23": 0
+    },
+    {
+      "lift": "deadlift",
+      "context": "crowded competition partial/cut excerpt",
+      "source": "DVIDS, WPAFB Powerlifting Competition 2026, public domain",
+      "excerptStart": 10.5,
+      "excerptDuration": 2.3,
+      "samples": 11,
+      "multiPersonSamples": 0,
+      "referenceUpperWindows": null,
+      "body22": 0,
+      "body23": 0,
+      "match22": null,
+      "match23": null,
+      "sideCounts": {
+        "left": {
+          "observed": 1,
+          "complete": 0,
+          "partial": 0
+        },
+        "right": {
+          "observed": 10,
+          "complete": 0,
+          "partial": 1
+        }
+      },
+      "bilateral": 0,
+      "singleSide": 0,
+      "conflicts": 0,
+      "combined23": 0
+    },
+    {
+      "lift": "bench",
+      "context": "crowded competition partial/cut excerpt",
+      "source": "DVIDS, WPAFB Powerlifting Competition 2026, public domain",
+      "excerptStart": 20.5,
+      "excerptDuration": 2.3,
+      "samples": 12,
+      "multiPersonSamples": 0,
+      "referenceUpperWindows": null,
+      "body22": 0,
+      "body23": 0,
+      "match22": null,
+      "match23": null,
+      "sideCounts": {
+        "left": {
+          "observed": 6,
+          "complete": 0,
+          "partial": 0
+        },
+        "right": {
+          "observed": 4,
+          "complete": 0,
+          "partial": 0
+        }
+      },
+      "bilateral": 0,
+      "singleSide": 0,
+      "conflicts": 0,
+      "combined23": 0
+    },
+    {
+      "lift": "squat",
+      "context": "crowded competition partial/cut excerpt",
+      "source": "DVIDS, WPAFB Powerlifting Competition 2026, public domain",
+      "excerptStart": 61,
+      "excerptDuration": 2.3,
+      "samples": 11,
+      "multiPersonSamples": 0,
+      "referenceUpperWindows": null,
+      "body22": 0,
+      "body23": 0,
+      "match22": null,
+      "match23": null,
+      "sideCounts": {
+        "left": {
+          "observed": 0,
+          "complete": 0,
+          "partial": 0
+        },
+        "right": {
+          "observed": 0,
+          "complete": 0,
+          "partial": 0
+        }
+      },
+      "bilateral": 0,
+      "singleSide": 0,
+      "conflicts": 0,
+      "combined23": 0
+    }
+  ]
+}

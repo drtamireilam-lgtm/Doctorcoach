@@ -1,0 +1,138 @@
+{
+  "schema": "dc-affine-public-development-v1",
+  "source": "FitnessScape, Half Rack Workout (19 March 2025), Wikimedia Commons excerpts, Creative Commons Attribution; see source pages in release note.",
+  "dimensions": [
+    320,
+    180
+  ],
+  "samplingHz": 30,
+  "labelIntervalSeconds": 1,
+  "positionThresholdPixels": 7.3430239002743285,
+  "referenceMethod": "Approximate visually annotated left hub positions, selected at fixed 1s intervals before tracker output; one reviewer, not independent validation.",
+  "clips": [
+    {
+      "lift": "squat",
+      "seedAt": 0,
+      "context": {
+        "sourceFrames": 213,
+        "trackedFrameSpan": 213,
+        "eligibleFrames": 37,
+        "transformedFrames": 0,
+        "continuityFrames": 0,
+        "recoveries": 2,
+        "stop": {
+          "at": 2.9,
+          "reason": "context-recovery-timeout"
+        },
+        "visibleLabels": 8,
+        "eligibleAtLabel": 1,
+        "correctAtLabel": 1,
+        "incorrectAtLabel": 0,
+        "nonSeedVisibleLabels": 7,
+        "nonSeedCorrectAtLabel": 0,
+        "eligibleAtAbsentLabel": 0,
+        "meanErrorPixels": 0
+      },
+      "affine": {
+        "sourceFrames": 213,
+        "trackedFrameSpan": 213,
+        "eligibleFrames": 84,
+        "transformedFrames": 84,
+        "continuityFrames": 0,
+        "recoveries": 0,
+        "stop": {
+          "at": 3.7666666666666666,
+          "reason": "affine-recovery-timeout"
+        },
+        "visibleLabels": 8,
+        "eligibleAtLabel": 3,
+        "correctAtLabel": 3,
+        "incorrectAtLabel": 0,
+        "nonSeedVisibleLabels": 7,
+        "nonSeedCorrectAtLabel": 2,
+        "eligibleAtAbsentLabel": 0,
+        "meanErrorPixels": 1.22
+      }
+    },
+    {
+      "lift": "bench",
+      "seedAt": 0,
+      "context": {
+        "sourceFrames": 213,
+        "trackedFrameSpan": 213,
+        "eligibleFrames": 213,
+        "transformedFrames": 0,
+        "continuityFrames": 0,
+        "recoveries": 0,
+        "stop": null,
+        "visibleLabels": 8,
+        "eligibleAtLabel": 8,
+        "correctAtLabel": 8,
+        "incorrectAtLabel": 0,
+        "nonSeedVisibleLabels": 7,
+        "nonSeedCorrectAtLabel": 7,
+        "eligibleAtAbsentLabel": 0,
+        "meanErrorPixels": 0.56
+      },
+      "affine": {
+        "sourceFrames": 213,
+        "trackedFrameSpan": 213,
+        "eligibleFrames": 213,
+        "transformedFrames": 91,
+        "continuityFrames": 122,
+        "recoveries": 0,
+        "stop": null,
+        "visibleLabels": 8,
+        "eligibleAtLabel": 8,
+        "correctAtLabel": 8,
+        "incorrectAtLabel": 0,
+        "nonSeedVisibleLabels": 7,
+        "nonSeedCorrectAtLabel": 7,
+        "eligibleAtAbsentLabel": 0,
+        "meanErrorPixels": 0.56
+      }
+    },
+    {
+      "lift": "deadlift",
+      "seedAt": 1,
+      "context": {
+        "sourceFrames": 222,
+        "trackedFrameSpan": 192,
+        "eligibleFrames": 78,
+        "transformedFrames": 0,
+        "continuityFrames": 0,
+        "recoveries": 3,
+        "stop": {
+          "at": 6.666666666666667,
+          "reason": "context-recovery-timeout"
+        },
+        "visibleLabels": 7,
+        "eligibleAtLabel": 2,
+        "correctAtLabel": 2,
+        "incorrectAtLabel": 0,
+        "nonSeedVisibleLabels": 6,
+        "nonSeedCorrectAtLabel": 1,
+        "eligibleAtAbsentLabel": 0,
+        "meanErrorPixels": 0
+      },
+      "affine": {
+        "sourceFrames": 222,
+        "trackedFrameSpan": 192,
+        "eligibleFrames": 192,
+        "transformedFrames": 192,
+        "continuityFrames": 0,
+        "recoveries": 0,
+        "stop": null,
+        "visibleLabels": 7,
+        "eligibleAtLabel": 7,
+        "correctAtLabel": 7,
+        "incorrectAtLabel": 0,
+        "nonSeedVisibleLabels": 6,
+        "nonSeedCorrectAtLabel": 6,
+        "eligibleAtAbsentLabel": 0,
+        "meanErrorPixels": 1.35
+      }
+    }
+  ],
+  "limitations": "Same studio and side oblique view, three clips, approximate visual labels from one reviewer. Does not establish independent identity, rotation accuracy, or generalization."
+}

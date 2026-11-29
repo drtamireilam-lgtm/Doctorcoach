@@ -1,0 +1,186 @@
+{
+  "schema": "dc-plate-memory-public-development-v1",
+  "samplingHz": 30,
+  "referenceMethod": "Approximate visual hub marks by developer assistant at fixed one-second (development) or two-second (previously unseen) indices before tracker output; same seeds, no independent human ground truth.",
+  "clips": [
+    {
+      "lift": "squat",
+      "set": "development",
+      "source": "FitnessScape: Half Rack Workout (2025)",
+      "dimensions": [
+        320,
+        180
+      ],
+      "seedAt": 0,
+      "positionThresholdPixels": 7.3430239002743285,
+      "v16": {
+        "sourceFrames": 213,
+        "postSeedFrames": 213,
+        "eligibleFrames": 84,
+        "recoveries": 0,
+        "memoryRecoveries": 0,
+        "endReached": false,
+        "stop": {
+          "at": 3.7666666666666666,
+          "reason": "affine-recovery-timeout"
+        },
+        "visibleLabels": 8,
+        "eligibleAtLabel": 3,
+        "correctAtLabel": 3,
+        "incorrectAtLabel": 0,
+        "nonSeedVisibleLabels": 7,
+        "nonSeedCorrectAtLabel": 2,
+        "eligibleAtAbsentLabel": 0
+      },
+      "v17": {
+        "sourceFrames": 213,
+        "postSeedFrames": 213,
+        "eligibleFrames": 210,
+        "recoveries": 1,
+        "memoryRecoveries": 1,
+        "endReached": true,
+        "stop": null,
+        "visibleLabels": 8,
+        "eligibleAtLabel": 8,
+        "correctAtLabel": 8,
+        "incorrectAtLabel": 0,
+        "nonSeedVisibleLabels": 7,
+        "nonSeedCorrectAtLabel": 7,
+        "eligibleAtAbsentLabel": 0
+      }
+    },
+    {
+      "lift": "bench",
+      "set": "development",
+      "source": "FitnessScape: Half Rack Workout (2025)",
+      "dimensions": [
+        320,
+        180
+      ],
+      "seedAt": 0,
+      "positionThresholdPixels": 7.3430239002743285,
+      "v16": {
+        "sourceFrames": 213,
+        "postSeedFrames": 213,
+        "eligibleFrames": 213,
+        "recoveries": 0,
+        "memoryRecoveries": 0,
+        "endReached": true,
+        "stop": null,
+        "visibleLabels": 8,
+        "eligibleAtLabel": 8,
+        "correctAtLabel": 8,
+        "incorrectAtLabel": 0,
+        "nonSeedVisibleLabels": 7,
+        "nonSeedCorrectAtLabel": 7,
+        "eligibleAtAbsentLabel": 0
+      },
+      "v17": {
+        "sourceFrames": 213,
+        "postSeedFrames": 213,
+        "eligibleFrames": 213,
+        "recoveries": 0,
+        "memoryRecoveries": 0,
+        "endReached": true,
+        "stop": null,
+        "visibleLabels": 8,
+        "eligibleAtLabel": 8,
+        "correctAtLabel": 8,
+        "incorrectAtLabel": 0,
+        "nonSeedVisibleLabels": 7,
+        "nonSeedCorrectAtLabel": 7,
+        "eligibleAtAbsentLabel": 0
+      }
+    },
+    {
+      "lift": "deadlift",
+      "set": "development",
+      "source": "FitnessScape: Half Rack Workout (2025)",
+      "dimensions": [
+        320,
+        180
+      ],
+      "seedAt": 1,
+      "positionThresholdPixels": 7.3430239002743285,
+      "v16": {
+        "sourceFrames": 222,
+        "postSeedFrames": 192,
+        "eligibleFrames": 192,
+        "recoveries": 0,
+        "memoryRecoveries": 0,
+        "endReached": true,
+        "stop": null,
+        "visibleLabels": 7,
+        "eligibleAtLabel": 7,
+        "correctAtLabel": 7,
+        "incorrectAtLabel": 0,
+        "nonSeedVisibleLabels": 6,
+        "nonSeedCorrectAtLabel": 6,
+        "eligibleAtAbsentLabel": 0
+      },
+      "v17": {
+        "sourceFrames": 222,
+        "postSeedFrames": 192,
+        "eligibleFrames": 192,
+        "recoveries": 0,
+        "memoryRecoveries": 0,
+        "endReached": true,
+        "stop": null,
+        "visibleLabels": 7,
+        "eligibleAtLabel": 7,
+        "correctAtLabel": 7,
+        "incorrectAtLabel": 0,
+        "nonSeedVisibleLabels": 6,
+        "nonSeedCorrectAtLabel": 6,
+        "eligibleAtAbsentLabel": 0
+      }
+    },
+    {
+      "lift": "squat",
+      "set": "previously-unseen",
+      "source": "Your Move: Barbell back squat exercise demonstration (2026), CC BY-SA 4.0",
+      "dimensions": [
+        180,
+        320
+      ],
+      "seedAt": 0,
+      "positionThresholdPixels": 7.3430239002743285,
+      "v16": {
+        "sourceFrames": 420,
+        "postSeedFrames": 420,
+        "eligibleFrames": 26,
+        "recoveries": 0,
+        "memoryRecoveries": 0,
+        "endReached": false,
+        "stop": {
+          "at": 1.8333333333333333,
+          "reason": "affine-recovery-timeout"
+        },
+        "visibleLabels": 7,
+        "eligibleAtLabel": 1,
+        "correctAtLabel": 1,
+        "incorrectAtLabel": 0,
+        "nonSeedVisibleLabels": 6,
+        "nonSeedCorrectAtLabel": 0,
+        "eligibleAtAbsentLabel": 0
+      },
+      "v17": {
+        "sourceFrames": 420,
+        "postSeedFrames": 420,
+        "eligibleFrames": 316,
+        "recoveries": 4,
+        "memoryRecoveries": 1,
+        "endReached": true,
+        "stop": null,
+        "visibleLabels": 7,
+        "eligibleAtLabel": 6,
+        "correctAtLabel": 6,
+        "incorrectAtLabel": 0,
+        "nonSeedVisibleLabels": 6,
+        "nonSeedCorrectAtLabel": 5,
+        "eligibleAtAbsentLabel": 0
+      }
+    }
+  ],
+  "limitations": "Three development excerpts from one studio and one previously unseen vertical squat clip from another source. The additional clip was evaluated after the recovery algorithm was fixed. Unlabelled frames are coverage, not verified position accuracy. No pose model measurements were available for these clips."
+}

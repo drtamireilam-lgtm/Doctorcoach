@@ -1,0 +1,192 @@
+{
+  "schema": "dc-continuous-pose-public-development-v1",
+  "modelSha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+  "runtime": "MediaPipe Python 0.10.32 IMAGE mode, CPU",
+  "poseHz": 5,
+  "barHz": 30,
+  "method": "The same previously examined CC-licensed four public clips and approximate upper-end windows as 18.0. Source SHA verified between native pose extraction and bar decoding; same seed coordinates, no bar-tracker retuning. The pose endpoint band was refined after the first development replay. No independent human labels, actual sensor or competition ground truth. Python native runtime uses the same pinned model but is not a browser benchmark. Complete body candidates are not automatically verified bar lifts.",
+  "results": [
+    {
+      "lift": "squat",
+      "orientation": "landscape",
+      "visualUpperEnds": 2,
+      "visualCycles": 2,
+      "barFrames": 213,
+      "barEligible": 210,
+      "poseSamples": 36,
+      "fixedSideObserved": 26,
+      "pose19": {
+        "complete": 0,
+        "partial": 0,
+        "matchedUpperWindows": 0
+      },
+      "pose20": {
+        "complete": 0,
+        "partial": 2,
+        "matchedUpperWindows": 0
+      },
+      "fusion19": {
+        "barComplete": 1,
+        "agreement": 0,
+        "gapSupported": 0,
+        "poseOnly": 0,
+        "unresolved": 0,
+        "combined": 1,
+        "combinedMatchedUpperWindows": 1
+      },
+      "fusion20": {
+        "barComplete": 1,
+        "agreement": 0,
+        "gapSupported": 0,
+        "poseOnly": 0,
+        "unresolved": 0,
+        "combined": 1,
+        "combinedMatchedUpperWindows": 1
+      }
+    },
+    {
+      "lift": "bench",
+      "orientation": "landscape",
+      "visualUpperEnds": 2,
+      "visualCycles": 1,
+      "barFrames": 213,
+      "barEligible": 213,
+      "poseSamples": 36,
+      "fixedSideObserved": 32,
+      "pose19": {
+        "complete": 1,
+        "partial": 0,
+        "matchedUpperWindows": 1
+      },
+      "pose20": {
+        "complete": 1,
+        "partial": 2,
+        "matchedUpperWindows": 1
+      },
+      "fusion19": {
+        "barComplete": 1,
+        "agreement": 1,
+        "gapSupported": 0,
+        "poseOnly": 0,
+        "unresolved": 0,
+        "combined": 1,
+        "combinedMatchedUpperWindows": 1
+      },
+      "fusion20": {
+        "barComplete": 1,
+        "agreement": 1,
+        "gapSupported": 0,
+        "poseOnly": 0,
+        "unresolved": 0,
+        "combined": 1,
+        "combinedMatchedUpperWindows": 1
+      }
+    },
+    {
+      "lift": "deadlift",
+      "orientation": "landscape",
+      "visualUpperEnds": 2,
+      "visualCycles": 2,
+      "barFrames": 222,
+      "barEligible": 192,
+      "poseSamples": 37,
+      "fixedSideObserved": 37,
+      "pose19": {
+        "complete": 2,
+        "partial": 0,
+        "matchedUpperWindows": 2
+      },
+      "pose20": {
+        "complete": 2,
+        "partial": 0,
+        "matchedUpperWindows": 2
+      },
+      "fusion19": {
+        "barComplete": 2,
+        "agreement": 2,
+        "gapSupported": 0,
+        "poseOnly": 0,
+        "unresolved": 0,
+        "combined": 2,
+        "combinedMatchedUpperWindows": 2
+      },
+      "fusion20": {
+        "barComplete": 2,
+        "agreement": 2,
+        "gapSupported": 0,
+        "poseOnly": 0,
+        "unresolved": 0,
+        "combined": 2,
+        "combinedMatchedUpperWindows": 2
+      }
+    },
+    {
+      "lift": "squat",
+      "orientation": "portrait",
+      "visualUpperEnds": 4,
+      "visualCycles": 4,
+      "barFrames": 420,
+      "barEligible": 316,
+      "poseSamples": 70,
+      "fixedSideObserved": 70,
+      "pose19": {
+        "complete": 4,
+        "partial": 0,
+        "matchedUpperWindows": 3
+      },
+      "pose20": {
+        "complete": 4,
+        "partial": 0,
+        "matchedUpperWindows": 4
+      },
+      "fusion19": {
+        "barComplete": 0,
+        "agreement": 0,
+        "gapSupported": 0,
+        "poseOnly": 0,
+        "unresolved": 4,
+        "combined": 0,
+        "combinedMatchedUpperWindows": 0
+      },
+      "fusion20": {
+        "barComplete": 0,
+        "agreement": 0,
+        "gapSupported": 1,
+        "poseOnly": 0,
+        "unresolved": 3,
+        "combined": 1,
+        "combinedMatchedUpperWindows": 1
+      }
+    }
+  ],
+  "syntheticMethod": "Generated continuous cycles with one simulated internal and one complete bar occlusion. Not real inference.",
+  "synthetic": [
+    {
+      "lift": "squat",
+      "knownCycles": 3,
+      "pose19": 0,
+      "pose20": 3,
+      "combined19": 1,
+      "combined20": 2,
+      "gapSupported20": 1
+    },
+    {
+      "lift": "bench",
+      "knownCycles": 3,
+      "pose19": 0,
+      "pose20": 3,
+      "combined19": 1,
+      "combined20": 2,
+      "gapSupported20": 1
+    },
+    {
+      "lift": "deadlift",
+      "knownCycles": 3,
+      "pose19": 1,
+      "pose20": 3,
+      "combined19": 1,
+      "combined20": 2,
+      "gapSupported20": 1
+    }
+  ]
+}

@@ -1,0 +1,445 @@
+{
+  "schema": "dc-affine-recovery-engineering-v1",
+  "samplingHz": 30,
+  "dimensions": [
+    180,
+    320
+  ],
+  "positionTolerancePixels": 2,
+  "cases": [
+    {
+      "lift": "squat",
+      "scenario": "rotation",
+      "context": {
+        "visible": 32,
+        "hidden": 0,
+        "eligibleVisible": 4,
+        "correctVisible": 4,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 0,
+        "ambiguousWithheld": 0
+      },
+      "affine": {
+        "visible": 32,
+        "hidden": 0,
+        "eligibleVisible": 32,
+        "correctVisible": 32,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 14,
+        "ambiguousWithheld": 0
+      }
+    },
+    {
+      "lift": "squat",
+      "scenario": "squeeze",
+      "context": {
+        "visible": 32,
+        "hidden": 0,
+        "eligibleVisible": 7,
+        "correctVisible": 7,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 0,
+        "ambiguousWithheld": 0
+      },
+      "affine": {
+        "visible": 32,
+        "hidden": 0,
+        "eligibleVisible": 32,
+        "correctVisible": 32,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 14,
+        "ambiguousWithheld": 0
+      }
+    },
+    {
+      "lift": "squat",
+      "scenario": "gap",
+      "context": {
+        "visible": 23,
+        "hidden": 9,
+        "eligibleVisible": 4,
+        "correctVisible": 4,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 0,
+        "ambiguousWithheld": 0
+      },
+      "affine": {
+        "visible": 23,
+        "hidden": 9,
+        "eligibleVisible": 20,
+        "correctVisible": 20,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 1,
+        "postGapEligible": 11,
+        "ambiguousWithheld": 0
+      }
+    },
+    {
+      "lift": "squat",
+      "scenario": "duplicate",
+      "context": {
+        "visible": 23,
+        "hidden": 9,
+        "eligibleVisible": 4,
+        "correctVisible": 4,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 0,
+        "ambiguousWithheld": 0
+      },
+      "affine": {
+        "visible": 23,
+        "hidden": 9,
+        "eligibleVisible": 9,
+        "correctVisible": 9,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 0,
+        "ambiguousWithheld": 12
+      }
+    },
+    {
+      "lift": "bench",
+      "scenario": "rotation",
+      "context": {
+        "visible": 32,
+        "hidden": 0,
+        "eligibleVisible": 5,
+        "correctVisible": 5,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 0,
+        "ambiguousWithheld": 0
+      },
+      "affine": {
+        "visible": 32,
+        "hidden": 0,
+        "eligibleVisible": 32,
+        "correctVisible": 32,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 14,
+        "ambiguousWithheld": 0
+      }
+    },
+    {
+      "lift": "bench",
+      "scenario": "squeeze",
+      "context": {
+        "visible": 32,
+        "hidden": 0,
+        "eligibleVisible": 7,
+        "correctVisible": 7,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 0,
+        "ambiguousWithheld": 0
+      },
+      "affine": {
+        "visible": 32,
+        "hidden": 0,
+        "eligibleVisible": 32,
+        "correctVisible": 32,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 14,
+        "ambiguousWithheld": 0
+      }
+    },
+    {
+      "lift": "bench",
+      "scenario": "gap",
+      "context": {
+        "visible": 23,
+        "hidden": 9,
+        "eligibleVisible": 5,
+        "correctVisible": 5,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 0,
+        "ambiguousWithheld": 0
+      },
+      "affine": {
+        "visible": 23,
+        "hidden": 9,
+        "eligibleVisible": 20,
+        "correctVisible": 20,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 1,
+        "postGapEligible": 11,
+        "ambiguousWithheld": 0
+      }
+    },
+    {
+      "lift": "bench",
+      "scenario": "duplicate",
+      "context": {
+        "visible": 23,
+        "hidden": 9,
+        "eligibleVisible": 5,
+        "correctVisible": 5,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 0,
+        "ambiguousWithheld": 0
+      },
+      "affine": {
+        "visible": 23,
+        "hidden": 9,
+        "eligibleVisible": 9,
+        "correctVisible": 9,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 0,
+        "ambiguousWithheld": 11
+      }
+    },
+    {
+      "lift": "deadlift",
+      "scenario": "rotation",
+      "context": {
+        "visible": 32,
+        "hidden": 0,
+        "eligibleVisible": 3,
+        "correctVisible": 3,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 0,
+        "ambiguousWithheld": 0
+      },
+      "affine": {
+        "visible": 32,
+        "hidden": 0,
+        "eligibleVisible": 32,
+        "correctVisible": 32,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 14,
+        "ambiguousWithheld": 0
+      }
+    },
+    {
+      "lift": "deadlift",
+      "scenario": "squeeze",
+      "context": {
+        "visible": 32,
+        "hidden": 0,
+        "eligibleVisible": 7,
+        "correctVisible": 7,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 0,
+        "ambiguousWithheld": 0
+      },
+      "affine": {
+        "visible": 32,
+        "hidden": 0,
+        "eligibleVisible": 32,
+        "correctVisible": 32,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 14,
+        "ambiguousWithheld": 0
+      }
+    },
+    {
+      "lift": "deadlift",
+      "scenario": "gap",
+      "context": {
+        "visible": 23,
+        "hidden": 9,
+        "eligibleVisible": 3,
+        "correctVisible": 3,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 0,
+        "ambiguousWithheld": 0
+      },
+      "affine": {
+        "visible": 23,
+        "hidden": 9,
+        "eligibleVisible": 20,
+        "correctVisible": 20,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 1,
+        "postGapEligible": 11,
+        "ambiguousWithheld": 0
+      }
+    },
+    {
+      "lift": "deadlift",
+      "scenario": "duplicate",
+      "context": {
+        "visible": 23,
+        "hidden": 9,
+        "eligibleVisible": 3,
+        "correctVisible": 3,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 0,
+        "ambiguousWithheld": 0
+      },
+      "affine": {
+        "visible": 23,
+        "hidden": 9,
+        "eligibleVisible": 9,
+        "correctVisible": 9,
+        "incorrectVisible": 0,
+        "eligibleHidden": 0,
+        "recoveries": 0,
+        "postGapEligible": 0,
+        "ambiguousWithheld": 12
+      }
+    }
+  ],
+  "totals": {
+    "context": {
+      "visible": 330,
+      "hidden": 54,
+      "eligibleVisible": 57,
+      "correctVisible": 57,
+      "incorrectVisible": 0,
+      "eligibleHidden": 0,
+      "recoveries": 0,
+      "postGapEligible": 0,
+      "ambiguousWithheld": 0
+    },
+    "affine": {
+      "visible": 330,
+      "hidden": 54,
+      "eligibleVisible": 279,
+      "correctVisible": 279,
+      "incorrectVisible": 0,
+      "eligibleHidden": 0,
+      "recoveries": 3,
+      "postGapEligible": 117,
+      "ambiguousWithheld": 35
+    }
+  },
+  "rotation": {
+    "context": {
+      "visible": 96,
+      "hidden": 0,
+      "eligibleVisible": 12,
+      "correctVisible": 12,
+      "incorrectVisible": 0,
+      "eligibleHidden": 0,
+      "recoveries": 0,
+      "postGapEligible": 0,
+      "ambiguousWithheld": 0
+    },
+    "affine": {
+      "visible": 96,
+      "hidden": 0,
+      "eligibleVisible": 96,
+      "correctVisible": 96,
+      "incorrectVisible": 0,
+      "eligibleHidden": 0,
+      "recoveries": 0,
+      "postGapEligible": 42,
+      "ambiguousWithheld": 0
+    }
+  },
+  "squeeze": {
+    "context": {
+      "visible": 96,
+      "hidden": 0,
+      "eligibleVisible": 21,
+      "correctVisible": 21,
+      "incorrectVisible": 0,
+      "eligibleHidden": 0,
+      "recoveries": 0,
+      "postGapEligible": 0,
+      "ambiguousWithheld": 0
+    },
+    "affine": {
+      "visible": 96,
+      "hidden": 0,
+      "eligibleVisible": 96,
+      "correctVisible": 96,
+      "incorrectVisible": 0,
+      "eligibleHidden": 0,
+      "recoveries": 0,
+      "postGapEligible": 42,
+      "ambiguousWithheld": 0
+    }
+  },
+  "rotatedGap": {
+    "context": {
+      "visible": 69,
+      "hidden": 27,
+      "eligibleVisible": 12,
+      "correctVisible": 12,
+      "incorrectVisible": 0,
+      "eligibleHidden": 0,
+      "recoveries": 0,
+      "postGapEligible": 0,
+      "ambiguousWithheld": 0
+    },
+    "affine": {
+      "visible": 69,
+      "hidden": 27,
+      "eligibleVisible": 60,
+      "correctVisible": 60,
+      "incorrectVisible": 0,
+      "eligibleHidden": 0,
+      "recoveries": 3,
+      "postGapEligible": 33,
+      "ambiguousWithheld": 0
+    }
+  },
+  "identicalGap": {
+    "context": {
+      "visible": 69,
+      "hidden": 27,
+      "eligibleVisible": 12,
+      "correctVisible": 12,
+      "incorrectVisible": 0,
+      "eligibleHidden": 0,
+      "recoveries": 0,
+      "postGapEligible": 0,
+      "ambiguousWithheld": 0
+    },
+    "affine": {
+      "visible": 69,
+      "hidden": 27,
+      "eligibleVisible": 27,
+      "correctVisible": 27,
+      "incorrectVisible": 0,
+      "eligibleHidden": 0,
+      "recoveries": 0,
+      "postGapEligible": 0,
+      "ambiguousWithheld": 35
+    }
+  },
+  "independentRealVideoValidation": false,
+  "limitations": "Generated smooth asymmetric textures under image-plane transforms, not physiological or physical bar tracking ground truth. Finite transform bank, no arbitrary perspective or identity proof."
+}

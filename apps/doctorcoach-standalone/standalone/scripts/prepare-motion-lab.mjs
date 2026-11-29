@@ -19,6 +19,9 @@ export async function prepareMotionLab(enabled){
  const model=await readFile(new URL('local-models/pose_landmarker_lite.task',research));
  if(sha(model)!=='59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a')throw Error('Motion model digest mismatch');
  await writeFile(new URL('pose-assets/model.task',target),model);
+ const detector=await readFile(new URL('local-models/efficientdet_lite0.tflite',research));
+ if(sha(detector)!=='0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb')throw Error('Person detector digest mismatch');
+ await writeFile(new URL('pose-assets/person-detector.tflite',target),detector);
  const manifest=JSON.parse(await readFile(new URL('runtime-sha256.json',research),'utf8'));
  for(const f of ['vision_bundle.mjs','wasm/vision_wasm_internal.js','wasm/vision_wasm_internal.wasm','wasm/vision_wasm_nosimd_internal.js','wasm/vision_wasm_nosimd_internal.wasm']){const bytes=await readFile(new URL('local-runtime/'+f,research));if(sha(bytes)!==manifest[f])throw Error('Motion runtime digest mismatch: '+f);await writeFile(new URL('pose-assets/'+f,target),bytes);}
 }

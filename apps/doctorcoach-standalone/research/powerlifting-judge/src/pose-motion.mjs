@@ -131,3 +131,77 @@ function pmDeadliftReversal(samples,{width,height}={},mode){
  }
  return {schema:'dc-deadlift-reversal-v1',side:chosen.observed?chosen.side:null,total:samples.length,usableBody:chosen.observed,usableWrist:observedWrist,runs:runs.length,events:candidates.map((e,i)=>({...e,id:'reversal-'+(i+1)})),unconfirmed:unconfirmed.map((e,i)=>({...e,id:'open-'+(i+1)})),independentlyValidated:false,officialJudgment:null,loadRecommendation:null,automaticLoadAdjustment:false};
 }
+
+// Technique Intelligence 20.0: turning points on observed, fixed-side body
+// data. A reversal can close a phase without a stationary plateau. Raw sample
+// times and geometry remain the only evidence; no interpolated observations.
+function pm20Legs(run,lift){
+ const legs=[];let sign=0,start=0,extreme=0,lo=0,hi=0,ordinal=0;
+ const hysteresis=12;
+ const near=(a,b)=>Math.abs(a.value-b.value)<=8&&Math.abs(a.position-b.position)<=.02;
+ // A flat extremum can contain tiny fluctuations. Report the first observed
+ // arrival in its joint-angle and position band, not a later noisy maximum.
+ function arrival(){let end=extreme;while(end>start&&near(run[end-1],run[extreme]))end--;return end;}
+ function emit(closure,confirmed){
+  const phaseIndex=ordinal++,pivot=start;let begin=start;
+  while(begin+1<extreme&&near(run[begin+1],run[pivot]))begin++;
+  const end=arrival(),a=run[begin],b=run[end],dt=b.t-a.t;
+  const angle=sign*(b.value-a.value),travel=sign*(a.position-b.position);
+  // Require both angle and independent image geometry. A moving camera or
+  // pose jitter alone does not establish a limb phase.
+  if(dt<.35-1e-9||dt>8||end-begin<2||angle<(lift==='deadlift'?35:30)||travel<.025)return;
+  if(lift==='squat'&&(sign*(b.knee-a.knee)<20||sign*(b.hip-a.hip)<15))return;
+  if(lift==='deadlift'&&(sign*(b.hip-a.hip)<25||sign*(b.knee-a.knee)<5||sign*(b.shoulderHeight-a.shoulderHeight)<.035))return;
+  let dwell=begin;
+  while(dwell>0&&Math.abs(run[dwell-1].value-a.value)<=8&&Math.abs(run[dwell-1].position-a.position)<=.02)dwell--;
+  legs.push({phaseIndex,sign,a,b,angle,travel,closure,confirmedAt:run[confirmed].t,startDwell:run[begin].t-run[dwell].t,startIndex:begin,pivotIndex:pivot,endIndex:end,extremeIndex:extreme});
+ }
+ for(let i=1;i<run.length;i++){
+  const value=run[i].value;
+  if(!sign){
+   if(value<run[lo].value)lo=i;
+   if(value>run[hi].value)hi=i;
+   if(value-run[lo].value>=hysteresis){sign=1;start=lo;extreme=i;}
+   else if(run[hi].value-value>=hysteresis){sign=-1;start=hi;extreme=i;}
+  }else if(sign*(value-run[extreme].value)>0)extreme=i;
+  else if(sign*(run[extreme].value-value)>=hysteresis){
+   emit('observed-reversal',i);start=extreme;extreme=i;sign=-sign;
+  }
+ }
+ if(sign){
+  const last=run.length-1,p=run[extreme],first=arrival();
+  const stable=run[last].t-run[first].t>=.14-1e-9&&run.slice(first).every(v=>near(v,p));
+  emit(stable?'observed-terminal-hold':'open',last);
+ }
+ return legs;
+}
+function pm20Rows(run,lift,side,runIndex){
+ const legs=pm20Legs(run,lift),rows=[];
+ for(const [i,up] of legs.entries()){
+  if(up.sign!==1)continue;
+  const d=legs[i-1],down=d?.sign===-1&&d.phaseIndex+1===up.phaseIndex&&d.extremeIndex===up.pivotIndex&&d.closure==='observed-reversal'?d:null;
+  const returned=down&&Math.abs(up.b.value-down.a.value)<=18&&Math.abs(up.b.position-down.a.position)<=.065;
+  // A low starting pose without prior lowering must have an observed lower dwell.
+  const complete=up.closure!=='open'&&(lift==='deadlift'?(!!down||up.startDwell>=.14-1e-9):!!returned);
+  const kind=complete?(lift==='deadlift'?'pose-ascent-candidate':'pose-cycle-candidate'):'pose-partial-extension';
+  rows.push({kind,side,run:runIndex,descentStart:lift==='deadlift'?null:down?.a.t??null,bottomAt:up.a.t,ascentEnd:up.b.t,
+   angleExcursion:pmRound(up.angle),projectedTravel:pmRound(up.travel),samples:up.endIndex-(down&&lift!=='deadlift'?down.startIndex:up.startIndex)+1,
+   closure:up.closure,confirmedAt:up.confirmedAt,review:'pending',officialJudgment:null});
+ }
+ return rows;
+}
+export function describePoseMotionObservation(sample,lift,side,{width,height}={}){
+ if(!['squat','bench','deadlift'].includes(lift)||!pmSides[side]||!pmFinite(width)||!pmFinite(height)||width<16||height<16)return null;
+ return pmObservation(sample,lift,side,width/height);
+}
+export function analyzeContinuousPoseMotion(samples,lift,{width,height,fixedSide=null}={}){
+ if(!['squat','bench','deadlift'].includes(lift)||!Array.isArray(samples)||samples.length>1800||!pmFinite(width)||!pmFinite(height)||width<16||height<16||width>8192||height>8192)throw Error('Invalid pose motion inputs');
+ let last=-1;for(const s of samples){if(!pmFinite(s?.t)||s.t<0||s.t<=last)throw Error('Invalid pose motion timing');last=s.t;}
+ if(fixedSide!==null&&!Object.hasOwn(pmSides,fixedSide))throw Error('Invalid fixed side');
+ const chosen=(fixedSide?[fixedSide]:Object.keys(pmSides)).map(side=>pmContinuity(samples,lift,side,width/height)).sort((a,b)=>b.observed-a.observed||b.longest-a.longest||b.meanConfidence-a.meanConfidence)[0];
+ const rows=chosen.runs.flatMap((run,i)=>pm20Rows(run,lift,chosen.side,i)).map((r,i)=>({id:'turn-pose-'+(i+1),...r}));
+ return {schema:'dc-continuous-pose-motion-v1',lift,method:'observed-turning-points',side:chosen.observed?chosen.side:null,
+  observed:chosen.observed,total:samples.length,runs:chosen.runs.length,breaks:chosen.breaks,longestSeconds:pmRound(chosen.longest),
+  completeCandidates:rows.filter(r=>r.kind!=='pose-partial-extension').length,partialCandidates:rows.filter(r=>r.kind==='pose-partial-extension').length,
+  rows,identityVerified:false,independentlyValidated:false,officialJudgment:null,loadRecommendation:null};
+}

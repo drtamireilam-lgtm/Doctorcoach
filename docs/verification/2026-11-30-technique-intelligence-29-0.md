@@ -1,0 +1,7 @@
+# Technique Intelligence 29.0 — grayscale markerless bench review
+
+Adds a manually selected grayscale texture tracker; two patch scales, bounded unique candidate, forward/backward consistency and independent historical image or immutable reference agreement. No color/hue access in matching, no anatomical joint/identity claim. Missing, ambiguous, scene or time discontinuity requires manual re-selection. Separate checkpoints cannot corroborate movement across gaps or a segment boundary. Earlier color mode is retained; phase counts are distinct from complete cycle counts.
+
+Native local development replay on a bench clip with visible wraps uses manually selected forearm texture points; the tracker ignores hue, and the separate bar audit matches the exact source recording. The footage remained challenging: accepted segments stop on uncertainty and the result does not establish continuous full-cycle support. No source video, seeds, raw traces or coordinates are committed. Synthetic tests cover truly grayscale frames, translation, loss, scene/time break, separate checkpoint attribution and bilingual UI. The new browser smoke decodes a generated grayscale clip with a missing-feature interval and explicitly reselects after it. Not independent annotated accuracy, wrap-free real-world validation, physical contact, or official judgment.
+
+Next: more robust pose/feature reacquisition across changing forearm orientation, followed by separately recorded wrap-free and independently annotated evaluation.

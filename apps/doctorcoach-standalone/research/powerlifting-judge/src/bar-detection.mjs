@@ -87,3 +87,14 @@ export function localBarContourEvidence(rgba,w,h,x,y,radius,ratio){
  }
  return best;
 }
+
+/** Seed-relative plate contour prior. The selected hub remains the measured point;
+ * fitting an ellipse does not permit moving it to an unobserved plate center. */
+export function makeSeededPlateReference(rgba,w,h,x,y){
+ if(![x,y].every(Number.isFinite)||rgba?.length!==w*h*4||w<40||h<40)return null;const g=barGradient(rgba,w,h),candidates=[];
+ const maxR=Math.min(42,Math.floor(Math.min(w,h)*.24));for(let r=12;r<=maxR;r+=2)for(const ratio of [.6,.8,1])for(let dy=-5;dy<=5;dy+=2)for(let dx=-9;dx<=9;dx+=2){const cx=x+dx,cy=y+dy,e=barRingEvidence(g,w,h,cx,cy,r,ratio);if(e.coverage<.60||e.quadrants<3||e.coherence<.50)continue;const score=.68*e.coverage+.22*e.coherence+.10*Math.min(1,r/24);candidates.push({dx,dy,radius:r,ratio,score});}
+ candidates.sort((a,b)=>b.score-a.score);const best=candidates[0];if(!best)return null;return {dx:best.dx,dy:best.dy,radius:best.radius,ratio:best.ratio};
+}
+export function checkSeededPlateCandidates(rgba,w,h,candidates,prior){
+ if(!prior||!Array.isArray(candidates)||rgba?.length!==w*h*4)return [];const g=barGradient(rgba,w,h),out=[];for(const p of candidates){let best=null;for(const scale of [.85,1,1.15])for(const ratio of [prior.ratio,Math.max(.5,prior.ratio-.2),Math.min(1,prior.ratio+.2)])for(const dx of [-2,0,2])for(const dy of [-2,0,2]){const e=barRingEvidence(g,w,h,p.x+prior.dx*scale+dx,p.y+prior.dy*scale+dy,prior.radius*scale,ratio);if(e.coverage<.55||e.quadrants<3||e.coherence<.42)continue;const score=.7*e.coverage+.3*e.coherence;if(!best||score>best.score)best={score,coverage:e.coverage,coherence:e.coherence};}if(best&&p.score>=.83)out.push({...p,plateConfidence:best.score,combined:.75*p.score+.25*best.score});}return out.sort((a,b)=>b.combined-a.combined);
+}

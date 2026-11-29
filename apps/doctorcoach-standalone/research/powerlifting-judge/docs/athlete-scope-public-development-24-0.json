@@ -1,0 +1,86 @@
+{
+  "schema": "dc-athlete-scope-public-development-v1",
+  "modelSha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+  "runtime": "MediaPipe Python 0.10.32 IMAGE CPU; separate full and crop observations",
+  "method": "Manual rectangular regions selected visually on initial frames before new scoped inference. Same public excerpts from v23 and clean portrait squat; model detection and spatial consistency do not establish athlete identity or complete person detection. No raw images, pose points or region coordinates in aggregate. Scene discontinuity threshold was refined on development montage; flags also intentionally include rapid camera change. Not independent accuracy or browser performance.",
+  "results": [
+    {
+      "context": "clean portrait squat",
+      "lift": "squat",
+      "sourceSamples": 70,
+      "fullFrameReportedMultiple": 0,
+      "independentRegionMatches": 70,
+      "independentReasons": {
+        "matched-region": 70
+      },
+      "sessionAccepted": 70,
+      "sessionWithheld": 0,
+      "stopped": false,
+      "stopReason": null,
+      "bodyCandidates": 4,
+      "combinedBarCandidates": 1
+    },
+    {
+      "context": "crowded partial competition deadlift",
+      "lift": "deadlift",
+      "sourceSamples": 11,
+      "fullFrameReportedMultiple": 0,
+      "independentRegionMatches": 2,
+      "independentReasons": {
+        "no-unique-witness": 5,
+        "crop-unavailable": 4,
+        "matched-region": 2
+      },
+      "sessionAccepted": 0,
+      "sessionWithheld": 1,
+      "stopped": true,
+      "stopReason": "scope-reselection-required",
+      "bodyCandidates": 0,
+      "combinedBarCandidates": null
+    },
+    {
+      "context": "crowded partial competition bench",
+      "lift": "bench",
+      "sourceSamples": 12,
+      "fullFrameReportedMultiple": 0,
+      "independentRegionMatches": 1,
+      "independentReasons": {
+        "no-unique-witness": 1,
+        "crop-unavailable": 9,
+        "unresolved-full-frame": 1,
+        "matched-region": 1
+      },
+      "sessionAccepted": 0,
+      "sessionWithheld": 1,
+      "stopped": true,
+      "stopReason": "scope-reselection-required",
+      "bodyCandidates": 0,
+      "combinedBarCandidates": null
+    },
+    {
+      "context": "crowded partial competition squat",
+      "lift": "squat",
+      "sourceSamples": 11,
+      "fullFrameReportedMultiple": 0,
+      "independentRegionMatches": 0,
+      "independentReasons": {
+        "crop-unavailable": 10,
+        "no-unique-witness": 1
+      },
+      "sessionAccepted": 0,
+      "sessionWithheld": 1,
+      "stopped": true,
+      "stopReason": "scope-reselection-required",
+      "bodyCandidates": 0,
+      "combinedBarCandidates": null
+    }
+  ],
+  "cutAudit": {
+    "competitionSamples": 477,
+    "possibleDiscontinuities": 42,
+    "approximateVisualCutWindows": 6,
+    "windowsWithFlag": 6,
+    "cleanSamples": 70,
+    "cleanDiscontinuityFlags": 0
+  }
+}

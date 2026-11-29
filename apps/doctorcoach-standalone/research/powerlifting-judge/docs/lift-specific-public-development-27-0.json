@@ -1,0 +1,113 @@
+{
+  "schema": "dc-lift-specific-tracking-development-v1",
+  "detectorSha256": "0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb",
+  "poseModelSha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+  "runtime": "MediaPipe Python 0.10.32 CPU, 5 Hz",
+  "note": "Development observations, not independent accuracy, identity or official judging. Partial lower-body measurements are distinct from whole-body lock and not admitted to scoped bar fusion.",
+  "results": [
+    {
+      "context": "portrait-squat",
+      "lift": "squat",
+      "sourceSamples": 70,
+      "v26Accepted": 70,
+      "v27Accepted": 70,
+      "fullBodyAccepted": 70,
+      "partialLowerBody": 0,
+      "focusedUpperBody": 0,
+      "acquiredAt": 0,
+      "eligibleEnd": 13.8,
+      "recovered": 0,
+      "stopReason": null,
+      "v27BodyCandidates": 4,
+      "focusFrames": 0,
+      "independentV26": 70,
+      "independentV27": 70,
+      "independentReasons": {
+        "two-detector-crops": 70
+      },
+      "sessionReasons": {
+        "two-detector-crops": 70
+      }
+    },
+    {
+      "context": "competition-deadlift",
+      "lift": "deadlift",
+      "sourceSamples": 11,
+      "v26Accepted": 0,
+      "v27Accepted": 0,
+      "fullBodyAccepted": 0,
+      "partialLowerBody": 0,
+      "focusedUpperBody": 0,
+      "acquiredAt": null,
+      "eligibleEnd": null,
+      "recovered": 0,
+      "stopReason": "possible-scene-cut",
+      "v27BodyCandidates": 0,
+      "focusFrames": 11,
+      "independentV26": 0,
+      "independentV27": 0,
+      "independentReasons": {
+        "no-region-box": 9,
+        "unresolved-torso-association": 2
+      },
+      "sessionReasons": {
+        "no-region-box": 1
+      }
+    },
+    {
+      "context": "competition-bench",
+      "lift": "bench",
+      "sourceSamples": 12,
+      "v26Accepted": 0,
+      "v27Accepted": 0,
+      "fullBodyAccepted": 0,
+      "partialLowerBody": 0,
+      "focusedUpperBody": 0,
+      "acquiredAt": null,
+      "eligibleEnd": null,
+      "recovered": 0,
+      "stopReason": "possible-scene-cut",
+      "v27BodyCandidates": 0,
+      "focusFrames": 12,
+      "independentV26": 0,
+      "independentV27": 0,
+      "independentReasons": {
+        "crop-unavailable": 1,
+        "competing-person-box": 9,
+        "no-region-box": 1,
+        "unresolved-torso-association": 1
+      },
+      "sessionReasons": {
+        "crop-unavailable": 1,
+        "competing-person-box": 1
+      }
+    },
+    {
+      "context": "competition-squat",
+      "lift": "squat",
+      "sourceSamples": 11,
+      "v26Accepted": 0,
+      "v27Accepted": 0,
+      "fullBodyAccepted": 0,
+      "partialLowerBody": 0,
+      "focusedUpperBody": 0,
+      "acquiredAt": null,
+      "eligibleEnd": null,
+      "recovered": 0,
+      "stopReason": "scope-reselection-required",
+      "v27BodyCandidates": 0,
+      "focusFrames": 11,
+      "independentV26": 0,
+      "independentV27": 0,
+      "independentReasons": {
+        "competing-person-box": 7,
+        "no-region-box": 3,
+        "multiple-region-boxes": 1
+      },
+      "sessionReasons": {
+        "competing-person-box": 4,
+        "no-region-box": 2
+      }
+    }
+  ]
+}

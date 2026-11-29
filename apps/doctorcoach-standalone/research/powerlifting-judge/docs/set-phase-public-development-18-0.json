@@ -1,0 +1,66 @@
+{
+  "schema": "dc-set-phase-public-development-v1",
+  "method": "Approximate visual upper-end windows, selected from contact sheets before phase-engine output. Bench opens during its first ascent and ends during a third ascent; only the middle rep is a visible complete down/up cycle. Same public clips as v17; not independent or newly held-out. No pose available, no physical speed ground truth.",
+  "results": [
+    {
+      "lift": "squat",
+      "orientation": "landscape",
+      "sourceFrames": 213,
+      "eligibleFrames": 210,
+      "continuousSegments": 2,
+      "visualUpperEnds": 2,
+      "visualCycles": 2,
+      "completeCandidates": 1,
+      "completeCandidatesMatchingUpperWindow": 1,
+      "partialMotionRows": 3,
+      "closedAscents": 3,
+      "closedAscentsMatchingUpperWindow": 2,
+      "openAscents": 1
+    },
+    {
+      "lift": "bench",
+      "orientation": "landscape",
+      "sourceFrames": 213,
+      "eligibleFrames": 213,
+      "continuousSegments": 1,
+      "visualUpperEnds": 2,
+      "visualCycles": 1,
+      "completeCandidates": 1,
+      "completeCandidatesMatchingUpperWindow": 1,
+      "partialMotionRows": 2,
+      "closedAscents": 2,
+      "closedAscentsMatchingUpperWindow": 2,
+      "openAscents": 1
+    },
+    {
+      "lift": "deadlift",
+      "orientation": "landscape",
+      "sourceFrames": 222,
+      "eligibleFrames": 192,
+      "continuousSegments": 1,
+      "visualUpperEnds": 2,
+      "visualCycles": 2,
+      "completeCandidates": 2,
+      "completeCandidatesMatchingUpperWindow": 2,
+      "partialMotionRows": 1,
+      "closedAscents": 2,
+      "closedAscentsMatchingUpperWindow": 2,
+      "openAscents": 0
+    },
+    {
+      "lift": "squat",
+      "orientation": "portrait",
+      "sourceFrames": 420,
+      "eligibleFrames": 316,
+      "continuousSegments": 5,
+      "visualUpperEnds": 4,
+      "visualCycles": 4,
+      "completeCandidates": 0,
+      "completeCandidatesMatchingUpperWindow": 0,
+      "partialMotionRows": 8,
+      "closedAscents": 4,
+      "closedAscentsMatchingUpperWindow": 4,
+      "openAscents": 0
+    }
+  ]
+}
