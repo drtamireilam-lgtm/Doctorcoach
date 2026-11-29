@@ -677,7 +677,7 @@ function currentRepFusion(){
  const poseMethod=['plateau','dual-side'].includes($('repMotionMode').value)?$('repMotionMode').value:'turning-points';
  if(repFusionExample)return fuseRepEvidence({...repFusionExample,poseMethod});
  if(mediaMode!=='file'||(!(source==='bar'&&frames.length)&&!(poseSource==='local-model'&&poseSamples.length)))return null;
- return fuseRepEvidence({frames:source==='bar'?frames:[],lift,source:'local-video',poseSamples,poseSource,sameVideo:poseSource==='local-model',width:v.videoWidth,height:v.videoHeight,poseMethod,fixedSide:poseAdaptiveReport?.side??null,baselineSamples:poseAdaptiveReport?poseBaseline:null});
+ return fuseRepEvidence({frames:source==='bar'?frames:[],lift,source:'local-video',poseSamples,poseSource,sameVideo:poseSource==='local-model',width:v.videoWidth,height:v.videoHeight,poseMethod,fixedSide:poseAdaptiveReport?.side??null,baselineSamples:poseAdaptiveReport?.side?poseBaseline:null});
 }
 function renderRepFusion(){
  let r=null,invalid=false;try{r=currentRepFusion();}catch{invalid=true;}

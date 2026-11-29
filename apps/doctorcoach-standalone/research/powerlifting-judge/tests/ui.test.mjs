@@ -230,3 +230,9 @@ test('23.0 complementary-side demo exposes matched and single counts without dou
  e.get('repMotionMode').value='turning-points';e.get('repMotionMode').onchange();assert.equal(e.get('repDualCompare').textContent,'');
  h.lifts[1].click();assert.equal(e.get('repFusionExport').disabled,true);
 });
+test('23.0 no usable side after adaptive scan remains no observations rather than invalid provenance',()=>{
+ const h=harness();
+ h.eval("mediaMode='file';poseSource='local-model';poseSamples=[{t:0,status:'no-pose',personCount:0,points:[],angles:{}},{t:.2,status:'no-pose',personCount:0,points:[],angles:{}}];poseBaseline=poseSamples.slice();poseAdaptiveReport={side:null};$('repMotionMode').value='dual-side';");
+ assert.equal(h.eval('currentRepFusion().poseStatus'),'no-observations');
+ assert.equal(h.eval('currentRepFusion().poseCandidateCount'),0);
+});
