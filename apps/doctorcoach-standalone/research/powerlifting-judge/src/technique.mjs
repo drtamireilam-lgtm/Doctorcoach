@@ -1,3 +1,4 @@
+import {analyzeDeadliftReversal} from './pose-motion.mjs';
 import {refinePoseEvent,observedTechniqueSeries} from './technique-validation.mjs';
 // Projected evidence and user-attested timestamp comparison, not automatic technique grading.
 const teFinite=Number.isFinite,teRound=n=>Math.round(n*1000)/1000;
@@ -18,7 +19,7 @@ export function validateTechniqueReference(data){
 }
 /** Each predicted event belongs to one evidence method. The two counts are never combined. */
 export function buildTechniqueEvidence({motion,source='',poseSource='',poseSamples=[],frames=[],duration,width,height,recordingSha256=null}={}){
- const empty={schema:'dc-technique-evidence-v1',source,lift:motion?.lift??null,recordingSha256:teDigest(recordingSha256)?recordingSha256:null,duration:teFinite(duration)?duration:null,methods:{pose:{events:[],full:false,samples:0},bar:{events:[],full:false,samples:0},'pose-refined':{events:[],full:false,samples:0}},series:null,quality:null,partialPose:0,partialBar:0,officialJudgment:null,loadRecommendation:null,independentlyValidated:false};
+ const empty={schema:'dc-technique-evidence-v1',source,lift:motion?.lift??null,recordingSha256:teDigest(recordingSha256)?recordingSha256:null,duration:teFinite(duration)?duration:null,methods:{pose:{events:[],full:false,samples:0},bar:{events:[],full:false,samples:0},'pose-refined':{events:[],full:false,samples:0},'deadlift-reversal':{events:[],full:false,samples:0}},deadliftReversal:null,series:null,quality:null,partialPose:0,partialBar:0,officialJudgment:null,loadRecommendation:null,independentlyValidated:false};
  if(source!=='local-video'||motion?.source!=='local-video'||!Object.hasOwn(TECH_FINDINGS,motion.lift)||!teFinite(duration)||duration<=0||duration>3600)return empty;
  const lift=motion.lift,poseTiming=poseSource==='local-model'?teTiming(poseSamples,duration):teTiming([],duration),barTiming=teTiming(frames,duration);
  const inTime=t=>teFinite(t)&&t>=0&&t<=duration+.001;
@@ -35,7 +36,14 @@ export function buildTechniqueEvidence({motion,source='',poseSource='',poseSampl
  const barEvents=[];if(barTiming.samples)for(const r of motion.rows??[]){if(r.kind!=='closed-motion-candidate')continue;const at=lift==='deadlift'?r.ascentEnd:r.bottomEnter;if(!inTime(at))continue;
   barEvents.push({id:r.id,t:at,side:null,angles:null,hipKneeCenterDifferencePercent:null,torsoLean:null,lowerStillSeconds:lift==='bench'&&teFinite(r.bottomStillSeconds)&&r.bottomStillSeconds>=0?r.bottomStillSeconds:null,officialJudgment:null});
  }
- return {...empty,eventDefinition:lift==='deadlift'?'observed-end-of-ascent':'observed-lower-point (pose minimum angle indicator; bar lower-band entry)',methods:{pose:{...poseTiming,events:poseEvents.sort((a,b)=>a.t-b.t)},bar:{...barTiming,events:barEvents.sort((a,b)=>a.t-b.t)},'pose-refined':{...poseTiming,full:poseTiming.full&&teFinite(width)&&teFinite(height)&&width>=16&&height>=16,events:refinedEvents.sort((a,b)=>a.t-b.t)}},quality:pose?{side:pose.side,total:pose.total,observed:pose.observed,longestSeconds:pose.longestSeconds,runs:pose.runs}:null,series:poseTiming.full&&pose?observedTechniqueSeries(pose,poseSamples,lift,{width,height}):null,partialPose:pose?.partialCandidates??0,partialBar:motion.partialCandidates??0};
+ const reversal=lift==='deadlift'&&poseTiming.full&&pose&&teFinite(width)&&teFinite(height)&&width>=16&&height>=16?analyzeDeadliftReversal(poseSamples,{width,height}):null;
+ const reversalEvents=(reversal?.events??[]).map(r=>({...r,t:r.upperAt}));
+ // Actual independently tracked bar events, only from a complete bar scan.
+ // Projected wrist movement is never called a measured bar trajectory.
+ const barComparable=!!reversal&&barTiming.full&&reversalEvents.length<=300&&barEvents.length<=300;
+ const barPairs=barComparable?matchTechniqueEvents(reversalEvents,barEvents.slice().sort((a,b)=>a.t-b.t),.35):[];
+ const deadliftReversal=reversal?{...reversal,barComparisonAvailable:barComparable,barPairs}:null;
+ return {...empty,eventDefinition:lift==='deadlift'?'observed-end-of-ascent':'observed-lower-point (pose minimum angle indicator; bar lower-band entry)',methods:{pose:{...poseTiming,events:poseEvents.sort((a,b)=>a.t-b.t)},bar:{...barTiming,events:barEvents.sort((a,b)=>a.t-b.t)},'pose-refined':{...poseTiming,full:poseTiming.full&&teFinite(width)&&teFinite(height)&&width>=16&&height>=16,events:refinedEvents.sort((a,b)=>a.t-b.t)},'deadlift-reversal':{...poseTiming,full:!!reversal,events:reversalEvents}},deadliftReversal,quality:pose?{side:pose.side,total:pose.total,observed:pose.observed,longestSeconds:pose.longestSeconds,runs:pose.runs}:null,series:poseTiming.full&&pose?observedTechniqueSeries(pose,poseSamples,lift,{width,height}):null,partialPose:pose?.partialCandidates??0,partialBar:motion.partialCandidates??0};
 }
 // Ordered one-to-one matching: maximize count, then minimize total absolute timing error.
 export function matchTechniqueEvents(ref,pred,tolerance){
@@ -52,7 +60,7 @@ export function compareTechniqueReference(evidence,reference,{method='pose',blin
  if(!blinded||!exhaustive)return fail('attestations-required');
  let ref;try{ref=validateTechniqueReference(reference);}catch{return fail('invalid-reference');}
  if(evidence?.source!=='local-video'||!teDigest(evidence.recordingSha256)||ref.recordingSha256!==evidence.recordingSha256||ref.lift!==evidence.lift||!teFinite(evidence.duration)||Math.abs(ref.duration-evidence.duration)>.05)return fail('recording-mismatch');
- if(!['pose','bar','pose-refined'].includes(method)||!teFinite(tolerance)||tolerance<=0||tolerance>.35)return fail('invalid-comparison');
+ if(!['pose','bar','pose-refined','deadlift-reversal'].includes(method)||method==='deadlift-reversal'&&evidence.lift!=='deadlift'||!teFinite(tolerance)||tolerance<=0||tolerance>.35)return fail('invalid-comparison');
  const model=evidence.methods?.[method];if(!model?.full||!Array.isArray(model.events)||model.events.length>300)return fail('full-recording-scan-required');
  if(model.events.some((e,i)=>!teFinite(e.t)||e.t<0||e.t>ref.duration+.001||i&&e.t<=model.events[i-1].t))return fail('invalid-model-timing');
  const pairs=matchTechniqueEvents(ref.events,model.events,tolerance),matched=pairs.length,missing=ref.events.length-matched,extra=model.events.length-matched;

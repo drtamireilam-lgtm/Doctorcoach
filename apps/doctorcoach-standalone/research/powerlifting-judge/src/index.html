@@ -200,6 +200,14 @@
   <div class="pose-table-wrap"><table class="pose-table"><thead><tr><th data-i="tpPair">השוואה</th><th data-i="techMatched">תואמים</th><th data-i="tpMissing">חסרים / נוספים</th><th data-i="tpMAE">פער זמן ממוצע (s)</th></tr></thead><tbody id="tpRows"></tbody></table></div>
   <p id="tpFindings"></p><button id="tpExport" disabled data-i="tpExport">ייצוא דוח פיילוט מקומי</button>
   <p class="muted" data-i="tpLimit">התוצאה משווה תיוגים בהצהרה עצמית, לא אמת מוחלטת או תוקף קליני; אינה משנה את התוכנית או המשקל.</p>
+  <div id="dl11Panel" hidden>
+   <h3>Technique Intelligence 11.0 · Deadlift reversal</h3>
+   <p data-i="dl11Help">זיהוי חלופי של עלייה ושינוי כיוון על בסיס כתף/ירך/ברך ושורש כף היד באותו הצד, ולא דרישה לפריימים יציבים בתחילת ובסיום העלייה. לא נעילה חוקית ולא זיהוי פיזי של המוט.</p>
+   <p class="status" data-i="dl11Benchmark">במאגר ציבורי: 105/191 עם מועמד אחד בשיטה החלופית מול 46/191 בשיטה הגולמית. טרם זיהוי מהימן; אין להסתמך על הספירה.</p>
+   <p id="dl11Status" class="status" role="status"></p><p class="muted" data-i="dl11Limit">מועמדים חלופיים אינם נספרים יחד עם תוצאות המודל הקודם. עלייה ללא ירידה נצפית נשארת חלקית. אין שינוי עומס.</p>
+   <div class="pose-table-wrap"><table class="pose-table"><thead><tr><th data-i="dl11Start">תחילת עלייה נצפית (s)</th><th data-i="dl11Top">נקודה עליונה (s)</th><th data-i="dl11Lower">אישור ירידה נצפית (s)</th><th data-i="dl11Angles">ירך / ברך, התחלה→עליון (°)</th><th data-i="dl11Wrist">תנועת שורש כף יד (%)</th></tr></thead><tbody id="dl11Rows"></tbody></table></div>
+   <p id="dl11Bar"></p><button id="techCompareReversal" disabled data-i="dl11Compare">השווה תזמון חלופי לסוקר</button>
+  </div>
   <button id="techExport" disabled data-i="techExport">ייצוא דוח טכניקה מקומי</button>
   <p data-i="techLimit" class="muted">מרכזי מפרקים אינם משטחי גוף; זוויות במישור תמונה אינן נעילה אנטומית. יציבות מוט אינה הוכחה למגע בחזה. אין שינוי משקל אוטומטי.</p>
  </section>

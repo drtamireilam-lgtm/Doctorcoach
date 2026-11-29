@@ -1,0 +1,316 @@
+{
+  "schema": "dc-deadlift-optimization-audit-v1",
+  "source": "MyDeadlift Dataset v1 (Conanta & Virginia, 2026), DOI 10.17632/w5prmmxyt9.1, CC BY 4.0",
+  "modelSha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+  "samplingHz": 5,
+  "groups": {
+    "all": {
+      "clips": 191,
+      "fullScans": 191,
+      "raw": {
+        "exactOne": 46,
+        "zero": 145,
+        "multiple": 0,
+        "countError": 145,
+        "candidates": 46
+      },
+      "reversal": {
+        "exactOne": 105,
+        "zero": 86,
+        "multiple": 0,
+        "countError": 86,
+        "candidates": 105
+      },
+      "bothExact": 37,
+      "gained": 68,
+      "lost": 9,
+      "unconfirmed": 39,
+      "usableWristFrames": 3161,
+      "totalFrames": 3650
+    },
+    "training": {
+      "clips": 131,
+      "fullScans": 131,
+      "raw": {
+        "exactOne": 33,
+        "zero": 98,
+        "multiple": 0,
+        "countError": 98,
+        "candidates": 33
+      },
+      "reversal": {
+        "exactOne": 74,
+        "zero": 57,
+        "multiple": 0,
+        "countError": 57,
+        "candidates": 74
+      },
+      "bothExact": 27,
+      "gained": 47,
+      "lost": 6,
+      "unconfirmed": 24,
+      "usableWristFrames": 2023,
+      "totalFrames": 2365
+    },
+    "GB": {
+      "clips": 83,
+      "fullScans": 83,
+      "raw": {
+        "exactOne": 28,
+        "zero": 55,
+        "multiple": 0,
+        "countError": 55,
+        "candidates": 28
+      },
+      "reversal": {
+        "exactOne": 40,
+        "zero": 43,
+        "multiple": 0,
+        "countError": 43,
+        "candidates": 40
+      },
+      "bothExact": 22,
+      "gained": 18,
+      "lost": 6,
+      "unconfirmed": 16,
+      "usableWristFrames": 1309,
+      "totalFrames": 1508
+    },
+    "training-GB": {
+      "clips": 63,
+      "fullScans": 63,
+      "raw": {
+        "exactOne": 22,
+        "zero": 41,
+        "multiple": 0,
+        "countError": 41,
+        "candidates": 22
+      },
+      "reversal": {
+        "exactOne": 29,
+        "zero": 34,
+        "multiple": 0,
+        "countError": 34,
+        "candidates": 29
+      },
+      "bothExact": 17,
+      "gained": 12,
+      "lost": 5,
+      "unconfirmed": 13,
+      "usableWristFrames": 958,
+      "totalFrames": 1115
+    },
+    "testing": {
+      "clips": 60,
+      "fullScans": 60,
+      "raw": {
+        "exactOne": 13,
+        "zero": 47,
+        "multiple": 0,
+        "countError": 47,
+        "candidates": 13
+      },
+      "reversal": {
+        "exactOne": 31,
+        "zero": 29,
+        "multiple": 0,
+        "countError": 29,
+        "candidates": 31
+      },
+      "bothExact": 10,
+      "gained": 21,
+      "lost": 3,
+      "unconfirmed": 15,
+      "usableWristFrames": 1138,
+      "totalFrames": 1285
+    },
+    "testing-GB": {
+      "clips": 20,
+      "fullScans": 20,
+      "raw": {
+        "exactOne": 6,
+        "zero": 14,
+        "multiple": 0,
+        "countError": 14,
+        "candidates": 6
+      },
+      "reversal": {
+        "exactOne": 11,
+        "zero": 9,
+        "multiple": 0,
+        "countError": 9,
+        "candidates": 11
+      },
+      "bothExact": 5,
+      "gained": 6,
+      "lost": 1,
+      "unconfirmed": 3,
+      "usableWristFrames": 351,
+      "totalFrames": 393
+    },
+    "LLK": {
+      "clips": 54,
+      "fullScans": 54,
+      "raw": {
+        "exactOne": 16,
+        "zero": 38,
+        "multiple": 0,
+        "countError": 38,
+        "candidates": 16
+      },
+      "reversal": {
+        "exactOne": 36,
+        "zero": 18,
+        "multiple": 0,
+        "countError": 18,
+        "candidates": 36
+      },
+      "bothExact": 13,
+      "gained": 23,
+      "lost": 3,
+      "unconfirmed": 7,
+      "usableWristFrames": 896,
+      "totalFrames": 1062
+    },
+    "training-LLK": {
+      "clips": 34,
+      "fullScans": 34,
+      "raw": {
+        "exactOne": 9,
+        "zero": 25,
+        "multiple": 0,
+        "countError": 25,
+        "candidates": 9
+      },
+      "reversal": {
+        "exactOne": 26,
+        "zero": 8,
+        "multiple": 0,
+        "countError": 8,
+        "candidates": 26
+      },
+      "bothExact": 8,
+      "gained": 18,
+      "lost": 1,
+      "unconfirmed": 2,
+      "usableWristFrames": 512,
+      "totalFrames": 615
+    },
+    "testing-LLK": {
+      "clips": 20,
+      "fullScans": 20,
+      "raw": {
+        "exactOne": 7,
+        "zero": 13,
+        "multiple": 0,
+        "countError": 13,
+        "candidates": 7
+      },
+      "reversal": {
+        "exactOne": 10,
+        "zero": 10,
+        "multiple": 0,
+        "countError": 10,
+        "candidates": 10
+      },
+      "bothExact": 5,
+      "gained": 5,
+      "lost": 2,
+      "unconfirmed": 5,
+      "usableWristFrames": 384,
+      "totalFrames": 447
+    },
+    "PB": {
+      "clips": 54,
+      "fullScans": 54,
+      "raw": {
+        "exactOne": 2,
+        "zero": 52,
+        "multiple": 0,
+        "countError": 52,
+        "candidates": 2
+      },
+      "reversal": {
+        "exactOne": 29,
+        "zero": 25,
+        "multiple": 0,
+        "countError": 25,
+        "candidates": 29
+      },
+      "bothExact": 2,
+      "gained": 27,
+      "lost": 0,
+      "unconfirmed": 16,
+      "usableWristFrames": 956,
+      "totalFrames": 1080
+    },
+    "training-PB": {
+      "clips": 34,
+      "fullScans": 34,
+      "raw": {
+        "exactOne": 2,
+        "zero": 32,
+        "multiple": 0,
+        "countError": 32,
+        "candidates": 2
+      },
+      "reversal": {
+        "exactOne": 19,
+        "zero": 15,
+        "multiple": 0,
+        "countError": 15,
+        "candidates": 19
+      },
+      "bothExact": 2,
+      "gained": 17,
+      "lost": 0,
+      "unconfirmed": 9,
+      "usableWristFrames": 553,
+      "totalFrames": 635
+    },
+    "testing-PB": {
+      "clips": 20,
+      "fullScans": 20,
+      "raw": {
+        "exactOne": 0,
+        "zero": 20,
+        "multiple": 0,
+        "countError": 20,
+        "candidates": 0
+      },
+      "reversal": {
+        "exactOne": 10,
+        "zero": 10,
+        "multiple": 0,
+        "countError": 10,
+        "candidates": 10
+      },
+      "bothExact": 0,
+      "gained": 10,
+      "lost": 0,
+      "unconfirmed": 7,
+      "usableWristFrames": 403,
+      "totalFrames": 445
+    }
+  },
+  "nonDeadliftControls": {
+    "bodyweight-squat": {
+      "clips": 150,
+      "clipsWithCandidate": 2,
+      "candidates": 8,
+      "open": 16
+    },
+    "competition-bench": {
+      "clips": 16,
+      "clipsWithCandidate": 0,
+      "candidates": 0,
+      "open": 0
+    }
+  },
+  "limitations": [
+    "Published training split used to develop detector; testing split already summarized in 10.0, not untouched independent holdout. New algorithm frozen before evaluation on testing split; no threshold change afterwards.",
+    "Each positive clip contains one published full repetition; no independent event timestamps, negative deadlift-specific clips or legal lockout labels. Exact-one candidate count does not establish event localization/accuracy.",
+    "Non-deadlift controls intentionally pass wrong exercise selection into alternative detector; not representative negative specificity. Used during development.",
+    "New reversal counts are distinct candidate definitions, not merged with raw counts or considered full legal repetitions. No model retraining, physical bar measurement or coaching recommendation."
+  ]
+}
