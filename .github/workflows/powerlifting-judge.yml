@@ -45,3 +45,4 @@ jobs:
           node scripts/browser-affine-recovery-smoke.mjs
           node scripts/browser-plate-memory-recovery-smoke.mjs
           node scripts/browser-set-phase-smoke.mjs
+          node scripts/browser-rep-fusion-smoke.mjs

@@ -31,3 +31,14 @@ After a local bar tracking pass (including Smart Hub 6.0), the new bilingual **S
 Speed is the median-filtered vertical image displacement divided by original video time (image heights/s), not m/s. The separate manual calibration/review in VBT remains unchanged. Same-recording local pose samples near the boundaries of a single continuous torso run can contribute projected knee/hip (squat/deadlift) or elbow (bench) angle change; imported and synthetic poses cannot corroborate a recording. The JSON export includes phase boundaries, displacement, closure type and available angle snapshots. The VBT synthetic demo can be used without a video. No automatic competition decision or athlete identity verification.
 
 Reproduce descriptive public-clip results using `scripts/audit-set-phase-public.mjs` with the same decoded clips and private seed references as 17.0. These clips are development data, not independent validation; no pose measurements or physical speed ground truth were available.
+
+## Technique Intelligence 19.0 — bar/pose repetition evidence
+The new bilingual **Intelligent rep recognition** panel runs after tracking the bar and/or scanning local pose in the same recording. Only continuous, confidence-qualified, fixed-side pose observations may supply a full body-motion candidate. A mutually unique, timing-compatible complete bar candidate is counted once. A previously incomplete bar trajectory can yield a separately marked gap-supported pose candidate only if:
+- a continuous body-motion candidate spans exactly one internal automatic interruption of at most 1.2 s;
+- actual bar-direction fragments before and after the gap support the relevant body phases (both descent and ascent for squat/bench; ascent for deadlift);
+- the chosen-side observed wrist motion supports fragments in both segments without opposing direction;
+- the observations do not overlap a complete bar candidate or a manual/unknown restart.
+
+A body-only candidate is reported separately, never added to the count with bar evidence. Mismatches and uncertain evidence remain unresolved, and the 18.0 uninterrupted bar count is preserved. Gap-supported candidates have timestamps from pose and separate observed bar fragments, but no reconstructed bar position, inferred missing phase duration, or projected/physical velocity across the interruption. Imported and other-video poses cannot corroborate the track. Identity, legal depth/lockout/contact and official judgment are not inferred.
+
+Use the synthetic occlusion example to see all three evidence categories, or return to a local recording. Export contains evidence provenance and wrist samples, not raw footage. The engineering benchmark is reproducible with `scripts/audit-rep-fusion.mjs` and the local v17/v18 public clips and seed references; real model-based fusion has not yet been validated.

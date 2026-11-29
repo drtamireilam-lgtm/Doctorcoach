@@ -177,3 +177,18 @@ test('18.0 set report updates with demo, language, local missing data and lift r
  assert.match(e.get('setReviewStatus').textContent,/Complete candidates: 2/);
  h.eval('tracking=true;renderTracking()');assert.equal(e.get('setReviewExport').disabled,true);
 });
+test('19.0 fusion demo separates intact, gap-supported and pose-only, bilingual UI and reset',()=>{
+ const h=harness(),e=h.elements;
+ e.get('repFusionDemo').click();
+ assert.equal(e.get('repFusionBarCount').textContent,'1');assert.equal(e.get('repFusionGapCount').textContent,'1');
+ assert.equal(e.get('repFusionOnlyCount').textContent,'1');assert.equal(e.get('repFusionRows').children.length,3);
+ assert.equal(e.get('repFusionExport').disabled,false);
+ e.get('language').click();assert.match(e.get('repFusionStatus').textContent,/Artificial example · Candidates with bar evidence: 2/);
+ e.get('repFusionExit').click();assert.equal(e.get('repFusionExport').disabled,true);
+ e.get('repFusionDemo').click();h.lifts[1].click();assert.equal(e.get('repFusionExport').disabled,true);
+ e.get('repFusionDemo').click();assert.equal(e.get('repFusionGapCount').textContent,'1');
+ h.eval("repFusionExample=null;source='bar';mediaMode='file';frames=syntheticRepFusion(lift).frames;poseSamples=syntheticRepFusion(lift).poseSamples;poseSource='imported-unverified';renderTracking()");
+ assert.equal(e.get('repFusionGapCount').textContent,'0');
+ h.eval("poseSource='local-model';v.videoWidth=320;v.videoHeight=480;renderPose()");assert.equal(e.get('repFusionGapCount').textContent,'1');
+ h.eval('tracking=true;renderTracking()');assert.equal(e.get('repFusionExport').disabled,true);
+});

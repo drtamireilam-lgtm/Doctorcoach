@@ -1,0 +1,89 @@
+{
+  "schema": "dc-rep-fusion-engineering-v1",
+  "syntheticMethod": "Three generated known cycles at 30 Hz with synthetic fixed-side joint data at 5 Hz. One artificial interruption per trace, offsets and durations preselected across second cycle. Same traces reused across conditions, not real model inference or independent accuracy.",
+  "synthetic": [
+    {
+      "lift": "squat",
+      "cases": 18,
+      "expectedReps": 54,
+      "barComplete": 36,
+      "gapSupported": 9,
+      "combinedCandidates": 45,
+      "extraCandidates": 0,
+      "exactThree": 9,
+      "barOnlyExactThree": 0,
+      "abstainsWhenPoseMissing": 18
+    },
+    {
+      "lift": "bench",
+      "cases": 18,
+      "expectedReps": 54,
+      "barComplete": 36,
+      "gapSupported": 9,
+      "combinedCandidates": 45,
+      "extraCandidates": 0,
+      "exactThree": 9,
+      "barOnlyExactThree": 0,
+      "abstainsWhenPoseMissing": 18
+    },
+    {
+      "lift": "deadlift",
+      "cases": 15,
+      "expectedReps": 45,
+      "barComplete": 30,
+      "gapSupported": 3,
+      "combinedCandidates": 33,
+      "extraCandidates": 0,
+      "exactThree": 3,
+      "barOnlyExactThree": 0,
+      "abstainsWhenPoseMissing": 15
+    }
+  ],
+  "publicMethod": "Replayed same four locally decoded CC-licensed clips and manually selected seeds from v17/v18; no pose model available. Tests unchanged bar-only count and withholding of unobserved gap support, not real fusion performance.",
+  "publicClips": [
+    {
+      "lift": "squat",
+      "orientation": "landscape",
+      "sourceFrames": 213,
+      "eligibleFrames": 210,
+      "barComplete18": 1,
+      "barComplete19": 1,
+      "gapSupported19": 0,
+      "combined19": 1,
+      "poseStatus": "unavailable"
+    },
+    {
+      "lift": "bench",
+      "orientation": "landscape",
+      "sourceFrames": 213,
+      "eligibleFrames": 213,
+      "barComplete18": 1,
+      "barComplete19": 1,
+      "gapSupported19": 0,
+      "combined19": 1,
+      "poseStatus": "unavailable"
+    },
+    {
+      "lift": "deadlift",
+      "orientation": "landscape",
+      "sourceFrames": 222,
+      "eligibleFrames": 192,
+      "barComplete18": 2,
+      "barComplete19": 2,
+      "gapSupported19": 0,
+      "combined19": 2,
+      "poseStatus": "unavailable"
+    },
+    {
+      "lift": "squat",
+      "orientation": "portrait",
+      "sourceFrames": 420,
+      "eligibleFrames": 316,
+      "barComplete18": 0,
+      "barComplete19": 0,
+      "gapSupported19": 0,
+      "combined19": 0,
+      "poseStatus": "unavailable"
+    }
+  ]
+}
