@@ -166,3 +166,14 @@ test('Smart Hub 6.0 selects frozen plate memory, reports missing segments and re
  h.eval("source='bar';frames=[{t:.2,tracked:true,metricEligible:true,x:.5,barY:.6,seedMethod:'manual-plate-memory'},{t:.4,tracked:false,metricEligible:false,x:null,barY:null,seedMethod:'manual-plate-memory'},{t:.6,tracked:true,metricEligible:true,x:.5,barY:.45,seedMethod:'manual-plate-memory',recovered:true,breakBefore:true,memoryRecovery:true}];renderTracking()");assert.equal(e.get('plateMemoryExport').disabled,false);assert.match(e.get('plateMemoryStatus').textContent,/2 \/ 3/);e.get('language').click();assert.match(e.get('plateMemoryStatus').textContent,/Plate-memory reacquisitions: 1/);assert.equal(e.get('affineExport').disabled,true);
  h.lifts[1].click();assert.equal(e.get('plateMemoryExport').disabled,true);assert.equal(e.get('plateMemoryPose').textContent,'');
 });
+test('18.0 set report updates with demo, language, local missing data and lift reset',()=>{
+ const h=harness(),e=h.elements;
+ e.get('vbtDemo').click();
+ assert.match(e.get('setReviewStatus').textContent,/מועמדות שלמות: 3/);
+ assert.equal(e.get('setReviewRows').children.length,3);assert.equal(e.get('setReviewExport').disabled,false);
+ e.get('language').click();assert.match(e.get('setReviewStatus').textContent,/Artificial example · Complete candidates: 3/);
+ h.lifts[1].click();assert.equal(e.get('setReviewExport').disabled,true);
+ h.eval("source='bar';mediaMode='file';frames=syntheticVbtTrace().frames.map(f=>({...f,metricEligible:true}));frames[28].tracked=false;renderTracking()");
+ assert.match(e.get('setReviewStatus').textContent,/Complete candidates: 2/);
+ h.eval('tracking=true;renderTracking()');assert.equal(e.get('setReviewExport').disabled,true);
+});
