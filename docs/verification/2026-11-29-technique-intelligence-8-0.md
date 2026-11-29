@@ -1,0 +1,17 @@
+# Technique Intelligence 8.0 — Personal Movement Profile
+
+## Scope
+The signed-in isolated LAB Progress view accepts minimal 7.0 movement-series reports for one self-attested trainee, exercise variant and viewed side. Each entry is one complete, contiguous set with no excluded candidates and matching manually reported repetition count (2–35), unique calendar date, unique report, actual total external load and RPE. Camera/setup and identity are user attestations, not verified. Up to 30 dates. Different weights/rep counts form independent comparison strata; different lifts/sides require separate profiles.
+
+Each stratum uses the earliest three distinct dates as a descriptive baseline (median of session medians, observed min/max). Later dates are compared against those three, never folded into the comparison baseline. Adding an earlier date changes the chronological baseline by design. Displayed changes in ascent time, projected angular excursion and relative image travel are descriptive only. Ascent-time deviation is labelled outside the observed baseline range only after adding the larger sampling-resolution band; no calibrated confidence, fatigue/quality diagnosis or automatic weight change. RPE is self-reported and e1RM is calculated with the existing RPE-adjusted Epley heuristic only for supported load, repetition and effort values; not video-derived or a measured 1RM.
+
+## Storage and privacy
+Local view memory only, no DB/schema changes, network writes or account data changes. Export/import a private JSON profile to continue after reload, with explicit replacement attestation; no media, names, owner IDs, workout IDs or precomputed estimates accepted from import. Entire malformed file rejected without replacing existing profile. No automatic coach sharing; the latest comparison is available for the trainee to review with their coach. The owner-keyed parent resets when authenticated account changes. No automatic syncing to workout history. No production deployment.
+
+## Evaluation
+Five new deterministic algorithm tests cover chronological baseline, no drift, unmatched-load/rep groups, sampling resolution, duplicate or invalid entries, validated import and e1RM abstention. Actual longitudinal same-person pairs, independent motion/fatigue annotation and physical iPhone/Safari verification remain outstanding. The previous 7.0 actual exported squat report supplies the first acceptance record; later dates are deliberately modified synthetic engineering fixtures, not evidence of individual model learning or performance.
+
+## Verification completed
+- Standalone 2281/2281 (five new cases), Judge 159/159, total 2440; final typecheck and isolated build successful; existing V93 test verifies the 185 media pairs unchanged.
+- Hebrew and English signed-in synthetic mobile Chromium/390px pilots passed with the actual 7.0 squat report and three synthetic modified variants. Four dates created a comparison; duplicate report rejected; download confirmed four canonical records/no owner ID; reload cleared local view; re-import restored comparison; invalid import preserved previous profile; clear removed local view. No page overflow, browser JS errors or external requests; no training/program mutation requests and exact same saved workout after the flow.
+- No actual longitudinal athlete data, physical iOS/Safari, clinical validation or automatic sharing/weight adjustment.

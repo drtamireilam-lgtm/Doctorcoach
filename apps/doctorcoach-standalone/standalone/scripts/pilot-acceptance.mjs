@@ -189,7 +189,21 @@ async function workoutJourney(r,page,lang,width,owner){
   }finally{page.off('request',observe);}
  }
 
- check(stage,{savedWorkout:session.id,actualRpe:6,repetitions:workoutReps,weight:60,nextLoad:firstNextLoad,completedSets:4,fatigueCeiling:58,manualFinalLoad:57.125,realPersistence:true,techniqueReviewReadOnly:!!techReviewFile,techniqueSeriesReadOnly:!!seriesFile});
+ const profileFile=process.env.DC_PILOT_MOVEMENT_PROFILE_FILE;
+ if(profileFile){
+  const panel=page.locator('[data-movement-profile="local-only"]');await panel.waitFor();const before=(await json(page,'/api/training')).history[0],mutations=[];
+  const observe=req=>{if(!['GET','HEAD'].includes(req.method())&&['/api/training','/api/program'].includes(new URL(req.url()).pathname))mutations.push(req.method());};page.on('request',observe);
+  try{const original=JSON.parse(await readFile(resolve(profileFile),'utf8'));const add=async(day,series,rpe,weight=100)=>{await panel.locator('[data-profile-series]').setInputFiles({name:'synthetic-session.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(series))});await panel.locator('[data-profile-date]').waitFor();await panel.locator('[data-profile-date]').fill('2026-10-0'+day);await panel.locator('[data-profile-weight]').fill(String(weight));await panel.locator('[data-profile-reps]').fill(String(series.groups.flat().length));await panel.locator('[data-profile-rpe]').fill(String(rpe));await panel.locator('[data-profile-attest]').check();await panel.locator('[data-profile-add]').click();};
+   for(let i=1;i<=4;i++){const x=structuredClone(original);for(const r of x.groups.flat())r.angleExcursion-=i-1;await add(i,x,i===4?8:7);await panel.locator('tbody tr').nth(i-1).waitFor();}
+   await panel.locator('[data-profile-comparison]').getByText(/RPE \+1\.0/).waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await add(5,original,7);await panel.getByRole('alert').waitFor();assert.equal(await panel.locator('tbody tr').count(),4);
+   const downloadPromise=page.waitForEvent('download');await panel.locator('[data-profile-download]').click();const dl=await downloadPromise,content=await readFile(await dl.path());const payload=JSON.parse(content);assert.equal(payload.sessions.length,4);assert.equal(payload.automaticLoadAdjustment,false);assert.equal(payload.ownerId,undefined);
+   await page.reload();await panel.waitFor();assert.equal(await panel.locator('tbody tr').count(),0);await panel.locator('[data-profile-import-confirm]').check();await panel.locator('[data-profile-import]').setInputFiles({name:'profile.json',mimeType:'application/json',buffer:content});await panel.locator('tbody tr').nth(3).waitFor();await panel.locator('[data-profile-comparison]').getByText(/RPE \+1\.0/).waitFor();
+   await panel.locator('[data-profile-import-confirm]').check();await panel.locator('[data-profile-import]').setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...payload,independentlyValidated:true}))});await panel.getByRole('alert').waitFor();assert.equal(await panel.locator('tbody tr').count(),4);await panel.locator('[data-profile-clear]').click();assert.equal(await panel.locator('tbody tr').count(),0);assert.deepEqual((await json(page,'/api/training')).history[0],before);assert.deepEqual(mutations,[]);
+  }finally{page.off('request',observe);}
+ }
+
+ check(stage,{savedWorkout:session.id,actualRpe:6,repetitions:workoutReps,weight:60,nextLoad:firstNextLoad,completedSets:4,fatigueCeiling:58,manualFinalLoad:57.125,realPersistence:true,techniqueReviewReadOnly:!!techReviewFile,techniqueSeriesReadOnly:!!seriesFile,movementProfileReadOnly:!!profileFile});
  return {sessionId:session.id,coach};
 }
 
