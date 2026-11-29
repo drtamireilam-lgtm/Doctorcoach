@@ -42,3 +42,4 @@ jobs:
           export DC_CHROMIUM="$(command -v google-chrome || true)"
           node scripts/browser-bar-benchmark-smoke.mjs
           node scripts/browser-context-recovery-smoke.mjs
+          node scripts/browser-affine-recovery-smoke.mjs
