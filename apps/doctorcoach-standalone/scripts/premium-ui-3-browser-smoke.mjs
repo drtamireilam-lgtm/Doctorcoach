@@ -82,6 +82,7 @@ try{
     const payload=r.postDataJSON(),old=responses['/api/preferences/home'];if(payload.expectedOwnerId!==old.ownerId||payload.version!==old.version)return route.fulfill({status:409,json:{error:'Synthetic layout conflict'}});
     responses['/api/preferences/home']={...old,version:old.version+1,arrangement:payload.arrangement};return route.fulfill({status:200,json:responses['/api/preferences/home']});
    }
+   if(u.pathname==='/api/notifications'&&u.searchParams.get('settings')==='1'&&r.method()==='GET')return route.fulfill({status:200,json:{version:0,pushSupported:false,preferences:{categories:{training:true,progress:true,team:true,appointments:true,rehab:true},quietEnabled:false,quietStart:'22:00',quietEnd:'08:00'}}});
    if(u.pathname==='/api/notifications'&&r.method()==='POST'){
     const payload=r.postDataJSON(),old=responses['/api/notifications'];if(payload.action!=='dismiss'||payload.expectedOwnerId!==old.ownerId)return route.fulfill({status:409,json:{error:'Synthetic notification conflict'}});
     responses['/api/notifications']={...old,items:old.items.filter(i=>i.id!==payload.id)};return route.fulfill({status:200,json:{ok:true}});
@@ -225,7 +226,8 @@ try{
    await center.locator('[data-notification-filter="rehab"]').click();await center.locator('.dc-notification-dismiss').click();await center.locator('.dc-notification-empty').waitFor();assert.equal(await bell.locator('[data-notification-count]').innerText(),'4');
    await center.locator('[data-notification-filter="progress"]').click();await center.locator('[data-notification-kind="record"] .dc-notification-row').click();await page.waitForFunction(id=>document.getElementById(id)?.open,workoutHistoryAnchor(history[0].id));assert.equal(await page.evaluate(()=>location.hash),'#history');
    responses['/api/notifications']={...originalNotifications,enabled:true,quiet:true,items:[]};await page.reload();await page.locator('.dc-notification-trigger').click();await center.getByText(en?'Quiet hours are active':'שעות שקטות פעילות',{exact:true}).waitFor();assert.equal(await center.locator('.dc-notification-item').count(),0);
-   responses['/api/notifications']=originalNotifications;await page.keyboard.press('Escape');
+   await center.getByRole('button',{name:en?'Notification preferences':'העדפות התראות',exact:true}).click();await page.waitForFunction(()=>location.hash==='#settings');await page.locator('.account-settings-hub h1').filter({hasText:en?'Notifications & quiet hours':'התראות ושעות שקטות'}).waitFor();
+   responses['/api/notifications']=originalNotifications;
    cases.push({language,width,search:true,relatedNavigation:true,permissionFiltering:true,logoHome:true});
   }
   responses['/api/account']={signedIn:true,canManageServices:false,careRole:'coach'};

@@ -1,5 +1,5 @@
 'use client';
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
 import {ArrowLeft,ArrowRight,Bell,Palette,FolderHeart,HelpCircle,ShieldCheck,UserRound,CreditCard,Settings2} from 'lucide-react';
 import {authHref} from '../lib/auth-language';
 import {useLanguage,LanguageToggle} from './language-provider';
@@ -20,6 +20,12 @@ export function AccountSettingsHub({go,onTour,canAdmin=false}:{go:(section:strin
  ['help','עזרה והתקנה','Help & installation','סיור באפליקציה והוספה למסך הבית','App tour and home screen installation',HelpCircle],
  ...canAdmin?[['admin','כלי ניהול','Administration','בקשות מסמכים וסביבת בדיקות תשלום','Document requests and payment testing',Settings2] as const]:[],
  ] as const;
+ useEffect(()=>{
+  const openNotifications=()=>{try{sessionStorage.removeItem('doctorcoach-settings-topic');}catch{}setVisited(old=>old.includes('notifications')?old:[...old,'notifications']);setTopic('notifications');};
+  const onTopic=(event:Event)=>{if((event as CustomEvent).detail==='notifications')openNotifications();};
+  try{if(sessionStorage.getItem('doctorcoach-settings-topic')==='notifications')openNotifications();}catch{}
+  window.addEventListener('doctorcoach-settings-topic',onTopic);return()=>window.removeEventListener('doctorcoach-settings-topic',onTopic);
+ },[]);
  function choose(id:string){if(['membership','privacy'].includes(id)){go(id);return;}setVisited(old=>old.includes(id)?old:[...old,id]);setTopic(id);window.scrollTo({top:0,behavior:'auto'});}
  return <section className="care-stack account-settings-hub" dir={english?'ltr':'rtl'}><div className="workspace-heading"><div><h1>{topic==='overview'?t('הגדרות','Settings'):choices.find(x=>x[0]===topic)?.[english?2:1]}</h1><p>{topic==='overview'?t('בחרו נושא. כל אפשרות נפתחת בנפרד.','Choose a topic. Each option opens separately.'):choices.find(x=>x[0]===topic)?.[english?4:3]}</p></div></div>{topic!=='overview'&&<button className="back-link" onClick={()=>setTopic('overview')}><Back size={18}/>{t('חזרה להגדרות','Back to settings')}</button>}
  {topic==='overview'&&<nav className="compact-menu" aria-label={t('נושאי הגדרות','Settings topics')}>{choices.map(([id,he,en,dh,de,Icon])=><button type="button" key={id} onClick={()=>choose(id)}><Icon size={26} aria-hidden="true"/><span><strong>{english?en:he}</strong><small>{english?de:dh}</small></span><Arrow size={18} aria-hidden="true"/></button>)}</nav>}
