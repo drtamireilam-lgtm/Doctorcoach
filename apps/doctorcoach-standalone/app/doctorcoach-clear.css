@@ -145,3 +145,19 @@ html.dark .dc-home-medical-art .team-portrait-placeholder {color:#9cc6ff}
   .dc-home-support-panel{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:10px}
   .dc-home-support-panel .dc-home-support-art{height:clamp(145px,43vw,220px)}
 }
+
+/* Branded home shortcuts share the standard navigation and draft protection. */
+.dc-ui3 :is(.dc-brand-home,.dc-topbar-home) {
+  border:0;padding:0;background:transparent;color:inherit;cursor:pointer;
+  box-shadow:none;flex-shrink:0;
+}
+.dc-ui3 .dc-brand-home {border-radius:16px;min-height:44px}
+.dc-ui3 .dc-topbar-home {
+  display:grid;place-items:center;min-width:44px;min-height:44px;border-radius:12px;
+}
+.dc-ui3 :is(.dc-brand-home,.dc-topbar-home):focus-visible {
+  outline:3px solid var(--dc-focus,var(--dc-cyan));outline-offset:3px;
+}
+@media(hover:hover) {
+  .dc-ui3 :is(.dc-brand-home,.dc-topbar-home):hover {opacity:.88}
+}

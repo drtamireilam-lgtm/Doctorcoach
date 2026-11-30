@@ -119,7 +119,12 @@ try{
     await page.locator('.dc-home-learning-grid').screenshot({path:join(evidence,'home-learning-he-390.png'),style:'.topbar,.mobile-bottom-nav,.whatsapp-booking{visibility:hidden!important}'});
    }
    await page.locator('.dc-home-story [data-home-destination=consult]').click();await page.waitForFunction(()=>location.hash==='#consult');
-   await page.goto(`http://127.0.0.1:37866/?lang=${language}#home`);await page.locator('.dc-premium-hero').waitFor();
+   const topLogo=page.locator('.dc-topbar-home');
+   assert.equal(await topLogo.getAttribute('aria-label'),en?'DoctorCoach — back to home':'DoctorCoach — חזרה לדף הבית');
+   await topLogo.press('Enter');await page.waitForFunction(()=>location.hash==='#home');await page.locator('.dc-premium-hero').waitFor();
+   await page.locator('.dc-home-story [data-home-destination=consult]').click();await page.waitForFunction(()=>location.hash==='#consult');
+   if(width>760){await page.locator('.sidebar .dc-brand-home').click();await page.waitForFunction(()=>location.hash==='#home');await page.locator('.dc-home-story [data-home-destination=consult]').click();}
+   await page.locator('.footer .dc-brand-home').click();await page.waitForFunction(()=>location.hash==='#home');await page.locator('.dc-premium-hero').waitFor();
 
    await page.locator('.dc-find-shortcut').click();await page.waitForFunction(()=>location.hash==='#more');
    const search=page.locator('.dc-directory-search input');await search.waitFor();assert.equal(await search.evaluate(e=>e===document.activeElement),true);
@@ -135,7 +140,7 @@ try{
    await page.locator('.dc-directory-back').click();await page.locator('[data-category=team]').waitFor();
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await page.screenshot({path:join(evidence,`tools-${language}-${width}.png`),fullPage:true});
-   cases.push({language,width,search:true,relatedNavigation:true,permissionFiltering:true});
+   cases.push({language,width,search:true,relatedNavigation:true,permissionFiltering:true,logoHome:true});
   }
   responses['/api/account']={signedIn:true,canManageServices:false,careRole:'coach'};
   await page.setViewportSize({width:390,height:900});await page.goto('http://127.0.0.1:37866/?lang=he#home');
