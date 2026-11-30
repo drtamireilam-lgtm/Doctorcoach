@@ -1,5 +1,5 @@
 import {performedCardioSeconds,reportedCardioMinutes} from './cardio.ts';
-import {hasExternalResistance} from './load-units.ts';
+import {hasTotalLoad,hasExternalResistance} from './load-units.ts';
 import {TrainingError,type TrainingSession,type SessionExercise} from './training.ts';
 import {setEstimated1RM} from './set-load.ts';
 import {workoutDayId} from './workout-days.ts';
@@ -23,7 +23,7 @@ function metrics(item:SessionExercise){
  const sets=item.results.filter(s=>s.done),amounts=sets.flatMap(s=>validAmount(s.amount)?[s.amount]:[]);
  const reps=item.unit==='reps'?maxOrNull(amounts):null;
  const weighted=item.unit==='reps'&&hasExternalResistance(item);
- const weights=weighted?sets.flatMap(s=>validWeight(s.weight)&&validAmount(s.amount)?[s.weight]:[]):[];
+ const weights=hasTotalLoad(item)?sets.flatMap(s=>validWeight(s.weight)&&validAmount(s.amount)?[s.weight]:[]):[];
  const estimates=(weighted?sets:[]).map(s=>setEstimated1RM(s,item.unit)).filter((n):n is number=>n!==null&&Number.isFinite(n));
  return {weight:maxOrNull(weights),reps,estimate:maxOrNull(estimates)};
 }
@@ -39,10 +39,11 @@ export function workoutFinishSummary(session:TrainingSession,history:TrainingSes
   const current=metrics(item),prior=matches[0]?.metrics??null;
   const records:WorkoutRecord[]=[];
   for(const metric of ['weight','estimate'] as const){
+   if(item.unit!=='reps'||!hasExternalResistance(item))continue;
    const value=current[metric],previousBest=maxOrNull(matches.flatMap(m=>validAmount(m.metrics[metric])?[m.metrics[metric]]:[]));
    if(value!==null&&previousBest!==null&&workoutMetricDifference(value,previousBest)>0)records.push({metric,current:value,previousBest,difference:workoutMetricDifference(value,previousBest)});
   }
-  return {name:item.name,current,prior,previousAt:matches[0]?.session.finishedAt??null,records};
+  return {name:item.name,current,prior,previousAt:matches[0]?.session.finishedAt??null,records,assisted:item.exerciseId==='assisted-pull-up'};
  });
  const recordCount=comparisons.reduce((sum,row)=>sum+row.records.length,0);
  const comparedExercises=comparisons.filter(row=>row.prior&&(['weight','reps','estimate'] as const).some(key=>row.current[key]!==null&&row.prior![key]!==null)).length;

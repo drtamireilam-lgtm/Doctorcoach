@@ -27,7 +27,7 @@ test('no fabricated record for first workout, ties or incompatible histories',()
 test('unsupported load and missing actual effort do not produce invalid records',()=>{
  for(const patch of [{exerciseId:'assisted-pull-up'},{load:{basis:'per-side'}},{unit:'seconds'}]){
   const result=workoutFinishSummary(current(item(20,patch)),[session('old',item(10,patch))]);
-  assert.equal(result.recordCount,0);assert.equal(result.comparisons[0].current.weight,null);
+  assert.equal(result.recordCount,0);assert.equal(result.comparisons[0].current.weight,patch.load?null:20);assert.equal(result.comparisons[0].current.estimate,null);
  }
  const missing={results:[done(105,5,null)]};
  const result=workoutFinishSummary(current(item(105,missing)),[session('old',item(100))]);
