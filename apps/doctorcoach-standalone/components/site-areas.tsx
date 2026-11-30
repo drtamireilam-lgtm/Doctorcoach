@@ -26,7 +26,7 @@ export function SearchShortcut({open}:{open:()=>void}){
 export function AreaNavigation({section,go}:{section:string;go:Go}){
  const {language}=useLanguage(),en=language==='en',Arrow=en?ArrowLeft:ArrowRight;
  const area=areaFor(section),links=area&&areaLinks[area];
- if(section==='home'||section==='more')return null;
+ if(section==='home'||section==='more'||section==='history')return null;
  const back=(id:string,label:string)=><button type="button" className="back-link" data-nav-target={id} onClick={()=>go(id)}><Arrow size={18} aria-hidden="true"/>{label}</button>;
  if(isAccountSection(section))return <nav className="dc-section-path" aria-label={en?'Page location':'מיקום באפליקציה'}>{back(section==='settings'?'more':'settings',section==='settings'?(en?'All tools':'כל הכלים'):(en?'Settings':'הגדרות'))}</nav>;
  if(['library','learn','videos'].includes(section))return <nav className="dc-section-tabs" aria-label={en?'Exercises and learning':'תרגילים ולמידה'}>{['library','learn','videos'].map(id=><button type="button" key={id} aria-current={section===id?'page':undefined} className={section===id?'selected':''} data-nav-target={id} onClick={()=>go(id)}>{directoryLabel(id,language)}</button>)}</nav>;

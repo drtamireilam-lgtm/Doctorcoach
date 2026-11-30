@@ -110,13 +110,53 @@ try{
   return route.continue();
  });
  const page=await context.newPage();const duplicateKeyErrors=[];page.on('console',m=>{if(m.type()==='error'&&m.text().includes('Encountered two children with the same key'))duplicateKeyErrors.push(m.text());});page.setDefaultTimeout(120000);page.setDefaultNavigationTimeout(120000);page.on('pageerror',e=>{errors.push(e.message);console.error('Browser error:',e.message);});
- if(process.env.DC_BODY_MEASUREMENTS_ONLY==='1'){
+ if(process.env.DC_PROGRESS_TOPICS_ONLY==='1'){
+  const dates=['2026-11-01','2026-11-08','2026-11-22'];
+  responses['/api/wellness']={...responses['/api/wellness'],canNutrition:true,records:dates.map((day,i)=>({id:'measure-'+i,kind:'daily',slot:day,day,data:{weight:[80,79.5,79.2][i],armRight:[31,32,33][i]},version:1,authorName:'Synthetic',updatedAt:day+'T08:00:00Z'}))};
+  responses['/api/preferences/progress']={order:['consistency','performance','recovery','body','timeline'],version:0};
+  responses['/api/notifications']={ownerId:'synthetic-ui3',enabled:true,quiet:false,items:[{id:'record:'+history[0].id,category:'progress',section:'history',text:'Synthetic',count:1,at:history[0].finishedAt}]};
+  const cases=[];
+  for(const language of ['he','en'])for(const width of [320,390,1440]){
+   await page.setViewportSize({width,height:900});await page.goto('http://127.0.0.1:37866/?lang='+language+'&topicWidth='+width+'#history');
+   const nav=page.locator('.dc-progress-topic-nav');await nav.waitFor();
+   await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
+   const tiles=nav.locator('button[data-progress-topic]');
+   assert.deepEqual(await tiles.evaluateAll(nodes=>nodes.map(n=>n.dataset.progressTopic)),['overview','strength','body','activity']);
+   await page.waitForFunction(()=>[...document.querySelectorAll('.dc-progress-topic-art img')].length===4&&[...document.querySelectorAll('.dc-progress-topic-art img')].every(i=>i.complete&&i.naturalWidth>0));
+   assert.equal(await nav.locator('[aria-pressed=true]').getAttribute('data-progress-topic'),'overview');
+   assert.equal(await page.locator('[data-progress-topic-panel=overview]:visible').count(),2);
+   assert.equal(await page.locator('[data-progress-topic-panel=strength]:visible').count(),0);
+   const expectOnly=async(topic)=>{assert.deepEqual(await page.locator('[data-progress-topic-panel]:visible').evaluateAll(nodes=>[...new Set(nodes.map(n=>n.dataset.progressTopicPanel))]),[topic]);assert.equal(await page.evaluate(()=>location.hash),'#history');const overflow=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,overs:[...document.querySelectorAll('body *')].filter(el=>el instanceof HTMLElement&&!el.closest('.sidebar,.mobile-bottom-nav,.dc-task-nav')).map(el=>({cls:el.className,r:el.getBoundingClientRect()})).filter(({r})=>r.width>0&&(r.left<-1||r.right>innerWidth+1)).slice(0,25).map(({cls,r})=>({cls,left:r.left,right:r.right,width:r.width}))}));if(overflow.scroll>width)await page.screenshot({path:join(evidence,'overflow-'+topic+'-'+language+'-'+width+'.png'),fullPage:true});assert.equal(overflow.scroll>width,false,JSON.stringify(overflow));};
+   await expectOnly('overview');
+   await page.locator('[data-overall-metric=sets]').click();await page.locator('[data-overall-trend=sets]').waitFor();
+   await page.locator('[data-overall-metric=volumeKg]').click();await page.locator('[data-overall-trend=volumeKg]').waitFor();
+   await page.evaluate(()=>scrollTo(0,0));await nav.screenshot({path:join(evidence,'topics-'+language+'-'+width+'.png'),style:'.topbar,.mobile-bottom-nav,.dc-task-nav,.whatsapp-booking{visibility:hidden!important}'});
+   await nav.locator('[data-progress-topic=strength]').click();await expectOnly('strength');
+   await page.locator('.dc-progress-dashboard').waitFor();assert.equal(await page.locator('.dc-progress-advanced-analysis').getAttribute('open'),null);
+   await nav.locator('[data-progress-topic=body]').click();await expectOnly('body');
+   const body=page.locator('[data-progress-card=body] .dc-body-measurements');await body.waitFor();await body.locator('[data-body-metric]').selectOption('armRight');
+   await nav.locator('[data-progress-topic=activity]').click();await expectOnly('activity');await page.locator('[data-progress-card=recovery] .activity-card').first().waitFor();
+   await nav.locator('[data-progress-topic=body]').click();assert.equal(await body.locator('[data-body-metric]').inputValue(),'armRight');
+   await nav.locator('[data-progress-topic=overview]').click();await expectOnly('overview');assert.equal(await page.locator('[data-overall-trend=volumeKg]').isVisible(),true);
+   // Existing history links must reveal the hidden strength topic and keep their target.
+   await page.locator('.dc-notification-trigger').click();
+   await page.locator('.dc-notification-center [data-notification-kind=record] .dc-notification-row').click();
+   await page.waitForFunction(id=>document.getElementById(id)?.open&&document.activeElement===document.getElementById(id),workoutHistoryAnchor(history[0].id));
+   await expectOnly('strength');await page.locator('.history-session').first().waitFor();
+   // Existing arrangement editor stays accessible and shows all original sections when editing.
+   await page.locator('.progress-layout-controls .care-actions button').first().click();assert.equal(await page.locator('[data-progress-card]:visible').count(),5);
+   await page.locator('.progress-layout-controls .care-actions button').first().click();await expectOnly('strength');
+   cases.push({language,width,images:4,topics:true,bodyState:true,history:true,arrangement:true});
+  }
+  assert.deepEqual(errors,[]);assert.deepEqual(duplicateKeyErrors,[]);await writeFile(join(evidence,'progress-topics-results.json'),JSON.stringify({theme,cases,errors},null,2));console.log(JSON.stringify({theme,progressTopics:cases,errors}));
+ }else if(process.env.DC_BODY_MEASUREMENTS_ONLY==='1'){
   const dates=['2026-11-01','2026-11-08','2026-11-22'];
   responses['/api/wellness']={...responses['/api/wellness'],canNutrition:true,records:dates.map((day,i)=>({id:'synthetic-measure-'+i,kind:'daily',slot:day,day,data:{weight:[80,79.5,79.2][i],armRight:[31,32,33][i],armLeft:[30,null,31][i],neck:37,waist:86,adherence:null,dayType:null},version:1,authorName:'Synthetic',updatedAt:day+'T08:00:00Z'}))};
   const cases=[];
   for(const language of ['he','en'])for(const width of [320,390,1440]){
    await page.setViewportSize({width,height:900});
    await page.goto('http://127.0.0.1:37866/?lang='+language+'#history');
+   await page.locator('[data-progress-topic=body]').click();
    const body=page.locator('[data-progress-card=body] .dc-body-measurements');
    await body.waitFor();
    await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
@@ -203,6 +243,7 @@ try{
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     await page.locator('[data-home-destination=history]').click();
     await page.waitForFunction(()=>location.hash==='#history');
+    await page.locator('[data-progress-topic=strength]').click();
     await page.locator('.dc-progress-technique').waitFor();
     assert.equal(await page.locator('.dc-progress-technique').count(),1);
     cases.push({language,width,homeJump:true,history:true});continue;
@@ -282,7 +323,7 @@ try{
    const originalTraining=responses['/api/training'];
    responses['/api/training']={...feed,history:history.map(s=>({...s,items:[...s.items,{...s.items[0],exerciseId:'deadlift',name:'דדליפט',results:[{done:true,amount:5,weight:100,actualRpe:8}],sets:1}],plannedSets:4,completedSets:4})),stats:{...feed.stats,sets:16}};
    await page.goto(`http://127.0.0.1:37866/?lang=${language}#history`);await page.reload();
-   const dashboard=page.locator('.dc-progress-dashboard');await dashboard.waitFor();
+   const dashboard=page.locator('.dc-progress-dashboard');await dashboard.waitFor({state:'attached'});
    const report=page.locator('.dc-weekly-prominent');await report.locator('.dc-weekly-smart').waitFor();assert.equal(await page.locator('.weekly-progress').count(),1);
    assert.equal(await page.evaluate(()=>!!(document.querySelector('.dc-weekly-prominent').compareDocumentPosition(document.querySelector('.dc-progress-dashboard'))&Node.DOCUMENT_POSITION_FOLLOWING)),true);
    await report.locator('[data-weekly-previous]').click();await report.locator('[data-smart-week="'+shiftDay(currentWeek(),-7)+'"]').waitFor();
@@ -292,6 +333,7 @@ try{
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await report.screenshot({path:join(evidence,`weekly-summary-${language}-${width}.png`),style:'.topbar,.mobile-bottom-nav,.dc-task-nav,.whatsapp-booking{visibility:hidden!important}'});
 
+   await page.locator('[data-progress-topic=strength]').click();
    await dashboard.locator('[data-progress-exercise="bench"]').waitFor();assert.equal(await dashboard.locator('[data-progress-kpi="workouts"] strong').innerText(),'4');
    assert.equal(await dashboard.locator('[data-progress-exercise]').count(),2);
    await dashboard.locator('[data-progress-exercise="deadlift"]').click();assert.equal(await dashboard.locator('[data-progress-exercise="deadlift"]').getAttribute('aria-pressed'),'true');
@@ -587,6 +629,7 @@ try{
   if(workout4){const post=page.locator('.dc-post-workout');await post.waitFor();assert.equal(await post.getAttribute('data-post-workout-next'),'ready');assert.match(await post.locator('.dc-post-workout-grid article').nth(1).innerText(),/2 /);assert.equal(await post.locator('[data-post-workout-effort]').count(),1);await post.screenshot({path:join(evidence,`post-comparison-${language}-${width}.png`),style:'.mobile-bottom-nav,.topbar,.toast{visibility:hidden!important}'});await page.getByRole('heading',{name:language==='en'?'Workout saved':'האימון נשמר',exact:true}).waitFor();await page.locator('.workout-saved [data-record-count="2"]').waitFor();assert.equal(await page.locator('.workout-saved [data-workout-record="weight"]').count(),1);assert.equal(await page.locator('.workout-saved [data-workout-record="estimate"]').count(),1);assert.equal(await page.locator('.workout-saved [data-workout-comparison] [data-metric="weight"] [data-delta="up"]').count(),1);assert.match(await page.locator('.workout-finish-stats').textContent(),/1,246[.,]3/);await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,`workout-complete-${width}-${language}.png`),fullPage:true});}
   await page.locator('.workout-saved .button.primary').click();await page.waitForFunction(id=>{const row=document.getElementById(id);return row?.open&&document.activeElement===row;},workoutHistoryAnchor(started.id));await page.locator('.history-session [data-recorded-set=done]').first().waitFor();
   persisted=await trainingFixture.training.feed(client.userId);assert.equal(persisted.active,null);assert.equal(persisted.history.length,workout4?2:1);assert.equal(persisted.history[0].completedSets,workout4?2:1);assert.equal(persisted.history[0].items[0].results[0].weight,61.5);
+  await page.locator('[data-progress-topic=overview]').click();
   const weekly=page.locator('.dc-weekly-prominent');await weekly.locator('.dc-weekly-smart').waitFor();
   if(workout4){await weekly.locator('[data-weekly-next-edit]').click();await weekly.locator('[data-weekly-next-input]').fill('3');await weekly.locator('[data-weekly-next-save]').click();await weekly.locator('[data-weekly-next-edit]').waitFor();await page.waitForFunction(()=>document.querySelector('.dc-weekly-next-goal p')?.textContent.includes('3'));const persistedGoal=(await weeklyProgressStore(trainingFixture.db).report(client,client.userId)).nextGoal;assert.equal(persistedGoal.planned,3);assert.equal(persistedGoal.version,1);}
   await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,`workout-history-${width}-${language}.png`),fullPage:true});
@@ -612,12 +655,12 @@ try{
    const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth);assert.equal(overflow,false,`${section} overflows at ${width}`);
    await page.evaluate(()=>scrollTo(0,0));
    if(section==='home'){if(width<=760){const nav=await page.locator('.mobile-bottom-nav').evaluate(el=>({text:getComputedStyle(el.querySelector('button.active')).color,background:getComputedStyle(el).backgroundColor}));assert.ok(contrast(rgbHex(nav.text),rgbHex(nav.background))>=4.5,'Active navigation text contrast in '+theme+': '+JSON.stringify(nav));}const hero=await page.locator('.dc-premium-hero').evaluate(el=>({heading:getComputedStyle(el.querySelector('h2')).color,background:getComputedStyle(el).getPropertyValue('--dc-background').trim(),body:getComputedStyle(el.querySelector('p')).color}));assert.equal(hero.heading,'rgb(255, 255, 255)','Image hero heading must stay readable in '+theme);assert.equal(hero.body,'rgb(197, 212, 223)','Image hero description must stay readable in '+theme);assert.equal(hero.background,'#030b14','Narrow image overlay must retain its dark background');const colors=await page.locator('.dc-premium-hero .button').evaluate(el=>({background:getComputedStyle(el).backgroundColor,button:getComputedStyle(el).getPropertyValue('--dc-button').trim()}));assert.equal(colors.background,buttonRgb,JSON.stringify(colors));assert.equal(colors.button.toLowerCase(),colorsFor(appearance).button.toLowerCase(),JSON.stringify(colors));}
-   if(section==='details')assert.equal(await page.locator('.care-gate').count(),0,'Exercise detail must load, not show a sign-in gate');if(section==='history'){const labels=await page.locator('.progress-sort-card .training-metrics > div > span').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().width));assert.ok(labels.length>0);assert.ok(labels.every(w=>w>=96),'Consistency metric labels must remain readable: '+labels.join(','));}await page.screenshot({path:join(evidence,`${section}-${width}.png`),fullPage:true});if(section==='home')await page.screenshot({path:join(evidence,`home-${width}-viewport.png`)});if(section==='history'){await page.locator('.activity-card').screenshot({path:join(evidence,`cardio-${width}.png`),style:'.topbar,.mobile-bottom-nav{visibility:hidden!important}'});await page.locator('.performance-panel').screenshot({path:join(evidence,`strength-${width}.png`),style:'.topbar,.mobile-bottom-nav{visibility:hidden!important}'});}checks.push({section,width,overflow});
+   if(section==='details')assert.equal(await page.locator('.care-gate').count(),0,'Exercise detail must load, not show a sign-in gate');if(section==='history'){await page.locator('.dc-progress-consistency-details>summary').click();const labels=await page.locator('.dc-progress-consistency-details .training-metrics > div > span').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().width));assert.ok(labels.length>0);assert.ok(labels.every(w=>w>=96),'Consistency metric labels must remain readable: '+labels.join(','));}await page.screenshot({path:join(evidence,`${section}-${width}.png`),fullPage:true});if(section==='home')await page.screenshot({path:join(evidence,`home-${width}-viewport.png`)});if(section==='history'){await page.locator('[data-progress-topic=activity]').click();await page.locator('[data-progress-card=recovery] .activity-card').first().screenshot({path:join(evidence,`cardio-${width}.png`),style:'.topbar,.mobile-bottom-nav{visibility:hidden!important}'});await page.locator('[data-progress-topic=strength]').click();await page.locator('.dc-progress-advanced-analysis>summary').click();await page.locator('.performance-panel').screenshot({path:join(evidence,`strength-${width}.png`),style:'.topbar,.mobile-bottom-nav{visibility:hidden!important}'});}checks.push({section,width,overflow});
   }
  }
  await page.setViewportSize({width:390,height:900});await page.goto('http://127.0.0.1:37866/?lang=he#workout');await page.getByRole('region',{name:'טיימר מנוחה'}).waitFor();
  const timer=page.getByRole('region',{name:'טיימר מנוחה'});await timer.getByRole('button',{name:'התחלה',exact:true}).click();await page.waitForTimeout(1200);assert.notEqual(await timer.locator('output').textContent(),'01:30');await timer.getByRole('button',{name:'השהיה',exact:true}).click();const paused=await timer.locator('output').textContent();await page.waitForTimeout(1100);assert.equal(await timer.locator('output').textContent(),paused);await timer.getByRole('button',{name:'איפוס',exact:true}).click();assert.equal(await timer.locator('output').textContent(),'01:30');
- for(const width of matrixWidths){await page.setViewportSize({width,height:900});for(const section of (process.env.DC_UI3_SECTIONS?.split(',')??['home','plan','workout','history','learn','library','details','recovery','consult','care','more'])){await page.goto(`http://127.0.0.1:37866/?lang=en#${section==='details'?'library?exercise=bench':section}`);await page.locator('.dc-ui3').waitFor();await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);await page.waitForTimeout(800);assert.equal(await page.locator('html').getAttribute('dir'),'ltr');if(workout4&&section==='workout'){await page.getByRole('button',{name:'Complete set',exact:true}).first().waitFor();assert.equal(await page.locator('.next-set-badge').first().textContent(),'Next set');}assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);if(section==='details')assert.equal(await page.locator('.care-gate').count(),0,'Exercise detail must load, not show a sign-in gate');if(section==='history'){const labels=await page.locator('.progress-sort-card .training-metrics > div > span').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().width));assert.ok(labels.length>0);assert.ok(labels.every(w=>w>=96),'Consistency metric labels must remain readable: '+labels.join(','));}await page.screenshot({path:join(evidence,`${section}-${width}-en.png`),fullPage:true});checks.push({section,width,language:'en',overflow:false});}}
+ for(const width of matrixWidths){await page.setViewportSize({width,height:900});for(const section of (process.env.DC_UI3_SECTIONS?.split(',')??['home','plan','workout','history','learn','library','details','recovery','consult','care','more'])){await page.goto(`http://127.0.0.1:37866/?lang=en#${section==='details'?'library?exercise=bench':section}`);await page.locator('.dc-ui3').waitFor();await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);await page.waitForTimeout(800);assert.equal(await page.locator('html').getAttribute('dir'),'ltr');if(workout4&&section==='workout'){await page.getByRole('button',{name:'Complete set',exact:true}).first().waitFor();assert.equal(await page.locator('.next-set-badge').first().textContent(),'Next set');}assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);if(section==='details')assert.equal(await page.locator('.care-gate').count(),0,'Exercise detail must load, not show a sign-in gate');if(section==='history'){await page.locator('.dc-progress-consistency-details>summary').click();const labels=await page.locator('.dc-progress-consistency-details .training-metrics > div > span').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().width));assert.ok(labels.length>0);assert.ok(labels.every(w=>w>=96),'Consistency metric labels must remain readable: '+labels.join(','));}await page.screenshot({path:join(evidence,`${section}-${width}-en.png`),fullPage:true});checks.push({section,width,language:'en',overflow:false});}}
  await page.setViewportSize({width:390,height:900});
  responses['/api/onboarding'].trainingBlocked=true;
  await page.goto('http://127.0.0.1:37866/?lang=he#home');await page.reload();await page.locator('.dc-premium-hero').waitFor();await page.waitForTimeout(500);assert.equal(await page.locator('.dc-premium-hero').getByRole('button',{name:'לשליחת הודעה לצוות הרפואי',exact:true}).count(),1);assert.equal(await page.locator('.dc-premium-hero .button').count(),1);await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,'home-blocked-390.png')});

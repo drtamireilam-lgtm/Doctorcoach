@@ -469,3 +469,29 @@ html[data-custom-theme] .dc-home-daily-actions{--dc-text:var(--dc-card-text);--d
 .dc-body-entry-details{border:1px solid var(--dc-border,var(--line));border-radius:12px;padding:12px;min-width:0}
 .dc-body-entry-details>summary{cursor:pointer;font-weight:700;min-height:32px;padding-block:5px}
 .dc-body-entry-details[open]>.wellness-fields{margin-block-start:12px}
+
+/* Four illustrated topics in Progress only. Preserve saved card order and the existing history. */
+.dc-progress-topic-layout{gap:14px}
+.dc-progress-topic-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;min-width:0}
+.dc-progress-topic-card{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;overflow:hidden;min-width:0;padding:0;text-align:start;font:inherit;cursor:pointer;border:1px solid var(--dc-border,var(--line));border-radius:16px;background:var(--dc-surface,var(--card));color:var(--text);box-shadow:var(--dc-shadow-card,0 4px 16px #0001)}
+.dc-progress-topic-card[aria-pressed=true]{border:2px solid var(--dc-cyan,var(--red));box-shadow:0 0 0 1px var(--dc-cyan,var(--red))}
+.dc-progress-topic-card:focus-visible{outline:3px solid var(--dc-focus,var(--dc-cyan,var(--red)));outline-offset:3px}
+.dc-progress-topic-art{display:block;position:relative;aspect-ratio:16/9;background:var(--dc-surface-elevated,var(--raised));overflow:hidden}
+.dc-progress-topic-art img{display:block;width:100%;height:100%;object-fit:cover}
+.dc-progress-topic-icon,.dc-progress-topic-selected{position:absolute;inset-block-start:8px;inset-inline-start:8px;display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:#102333e8;color:white}
+.dc-progress-topic-selected{inset-inline-start:auto;inset-inline-end:8px;background:var(--dc-cyan,#2069bd);color:white}
+.dc-progress-topic-copy{display:grid;gap:4px;padding:12px;min-width:0;flex:1}
+.dc-progress-topic-copy strong{font-size:clamp(.92rem,1.6vw,1.15rem);line-height:1.35;overflow-wrap:anywhere}
+.dc-progress-topic-copy small{font-size:13px;line-height:1.4;color:var(--muted)}
+.dc-progress-topic-layout [data-progress-topic-panel][hidden]{display:none!important}
+.dc-progress-topic-layout .progress-sort-heading h2{scroll-margin-block-start:100px}
+.dc-progress-topic-layout .progress-sort-heading h2:focus-visible{outline:2px solid var(--dc-focus,var(--dc-cyan,var(--red)));outline-offset:3px}
+.dc-progress-layout-compact{display:flex;align-items:center;justify-content:flex-end;background:transparent;border:0;padding:0!important;min-height:0;box-shadow:none}
+.dc-progress-layout-compact .button{min-height:42px}
+.dc-progress-advanced-analysis[open]>.care-stack{margin-block-start:14px}
+.dc-progress-record-details>summary,.dc-progress-advanced-analysis>summary{cursor:pointer;font-weight:650}
+@media(max-width:760px){.dc-progress-topic-nav{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.dc-progress-topic-copy{padding:10px}.dc-progress-topic-copy small{font-size:12px}.dc-progress-topic-icon,.dc-progress-topic-selected{width:30px;height:30px}.dc-progress-topic-card{border-radius:13px}}
+.dc-progress-topic-layout:not([data-progress-editing=true]) .progress-sort-card[data-progress-topic-panel]{border:0;background:transparent;box-shadow:none;padding:0!important;min-width:0}
+.dc-progress-topic-layout .smart-training-insights .dc-progress-chart-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;min-width:0}
+.dc-progress-topic-layout .smart-training-insights .dc-progress-chart-options button{min-width:0;white-space:normal;overflow-wrap:anywhere;padding:6px 4px;line-height:1.3}
+.dc-progress-topic-layout .dc-progress-layout-compact{background:transparent!important;border:0!important;box-shadow:none!important}
