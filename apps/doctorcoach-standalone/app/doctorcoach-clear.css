@@ -224,3 +224,30 @@ html.dark .dc-judge-badge{background:#2b2751;color:#e0d9ff}
  .dc-ui3 .dc-home-story .dc-home-primary-grid[data-home-primary-first="progress"]>.dc-home-progress-card .dc-home-art,.dc-ui3 .dc-home-story .dc-home-primary-grid[data-home-primary-first="consult"]>.dc-home-consult-card .dc-home-art{height:100%;min-height:240px}
  .dc-home-layout-editor{max-width:690px}
 }
+
+/* Account-scoped notification centre; fits the viewport and preserves visible category/action labels. */
+.notification-popover.dc-notification-center{width:min(420px,calc(100vw - 20px))!important;min-width:0!important;max-width:calc(100vw - 20px)!important;padding:14px!important;max-height:min(75dvh,var(--radix-popover-content-available-height,75dvh));overflow-y:auto;overflow-x:hidden;border-radius:22px!important;background:var(--dc-surface,var(--card))!important;color:var(--text)!important;border-color:var(--dc-hairline,var(--line))!important;box-shadow:var(--dc-shadow-card,0 12px 34px #0003);z-index:100}
+.dc-notification-header,.dc-notification-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0}
+.dc-notification-header h2{font-size:1.35rem;margin:3px 0;line-height:1.3}
+.dc-notification-header>div{min-width:0}
+.dc-notification-header span,.dc-notification-summary small,.dc-notification-footer small{font-size:.76rem;color:var(--dc-text-secondary,var(--muted))}
+.dc-notification-icon{width:42px;height:42px;flex:0 0 42px;display:grid;place-items:center;border:1px solid var(--dc-hairline,var(--line));border-radius:12px;background:var(--dc-surface-elevated,var(--raised));color:inherit;cursor:pointer}
+.dc-notification-icon:disabled{opacity:.5}
+.dc-notification-summary{padding:12px 0 8px;border-block-start:1px solid var(--dc-hairline,var(--line))}
+.dc-notification-filters{display:flex;gap:6px;flex-wrap:wrap;padding-block:3px 10px}
+.dc-notification-filters button{min-height:40px;border:1px solid var(--dc-hairline,var(--line));border-radius:12px;padding:6px 10px;color:inherit;background:var(--dc-surface-elevated,var(--raised));font:inherit;font-size:.82rem;cursor:pointer;white-space:nowrap}
+.dc-notification-filters button[aria-pressed=true]{border-color:var(--dc-chart-1,var(--text));font-weight:750;box-shadow:inset 0 0 0 1px var(--dc-chart-1,var(--text))}
+.dc-notification-list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0}
+.dc-notification-item{display:flex;align-items:flex-start;gap:10px;min-width:0;padding:11px 8px;border:1px solid var(--dc-hairline,var(--line));border-radius:15px;background:var(--dc-surface-elevated,var(--raised))}
+.dc-notification-symbol{width:35px;height:35px;flex:0 0 35px;display:grid;place-items:center;border-radius:10px;border:1px solid var(--dc-hairline,var(--line))}
+.dc-notification-row{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;text-align:start;min-width:0;flex:1;border:0;background:transparent;color:inherit;font:inherit;padding:0;cursor:pointer}
+.dc-notification-row strong{font-size:.98rem;line-height:1.4;overflow-wrap:anywhere}
+.dc-notification-row>span:not(.dc-notification-action),.dc-notification-row small{font-size:.82rem;line-height:1.5;color:var(--dc-text-secondary,var(--muted));overflow-wrap:anywhere}
+.dc-notification-action{display:flex;align-items:center;gap:6px;min-height:36px;font-size:.82rem;font-weight:700;color:var(--dc-card-accent,var(--dc-cyan,var(--text)))}
+.dc-notification-dismiss{width:36px;height:36px;flex-basis:36px}
+.dc-notification-empty{display:grid;justify-items:start;gap:8px;padding:20px 10px;border:1px solid var(--dc-hairline,var(--line));border-radius:15px;margin-block:8px}
+.notification-popover.dc-notification-center p{font-size:.85rem;line-height:1.55;margin:0;overflow-wrap:anywhere}
+.dc-notification-footer{display:grid;gap:8px;padding-top:12px;margin-top:10px;border-block-start:1px solid var(--dc-hairline,var(--line))}
+.dc-notification-footer .button{min-height:44px;width:100%;justify-content:center}
+.dc-notification-trigger b{width:auto;min-width:19px;padding-inline:3px;height:19px;font-size:11px}
+@media(max-width:360px){.notification-popover.dc-notification-center{padding:10px!important}.dc-notification-item{gap:6px;padding:9px 6px}.dc-notification-symbol{width:29px;height:29px;flex-basis:29px}.dc-notification-filters button{padding:5px 8px}}

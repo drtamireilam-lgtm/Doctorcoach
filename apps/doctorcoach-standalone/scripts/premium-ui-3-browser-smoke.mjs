@@ -46,7 +46,7 @@ const responses={
  '/api/training':feed,'/api/logs':{logs:[]},'/api/favorites':{favorites:[]},'/api/onboarding':onboarding,
  '/api/media':{videos:[],canManageDemo:false},
  '/api/exercises':{items:[],assigned:[],canCreate:false},'/api/messages':{threads:[]},
- '/api/services':{services:defaultServices},'/api/notifications':{enabled:false,items:[]},
+ '/api/services':{services:defaultServices},'/api/notifications':{ownerId:'synthetic-ui3',enabled:false,items:[]},
  '/api/activity':{accountScope:'synthetic-ui3',connection:null,days:[{date:day,timezone:'Asia/Jerusalem',startAt:now,endAt:now,steps:8420,observedAt:now,partial:true,method:'healthkit_cumulative',provenance:['Synthetic fixture']}],goal:{dailyTarget:10000,weeklyTarget:8000,version:1},shares:[],summary:{today:8420,weeklyAverage:8420,observedDays:1}},
  '/api/wellness':{records:[{id:'synthetic-readiness',kind:'readiness',slot:day,day,data:{sleep:7,energy:7,stress:3,note:''},version:1,authorName:'Synthetic trainee',updatedAt:now},{id:'synthetic-rehab',kind:'rehab',slot:day,day,data:{region:'כתף',side:'שמאל',motion:'הרמה קדמית',response:'ללא אימון',pain:4,rom:90,functionScore:6,note:'נתון בדיקה סינתטי'},version:1,authorName:'Synthetic trainee',updatedAt:now}],self:true,canNutrition:false,canPlan:false,canReturn:false,today:day,summary:null,nutritionShared:false},
  '/api/care':{profile:{userId:'synthetic',name:'חשבון בדיקה מקומי',goal:'בדיקת ממשק',experience:'מתחיל',equipment:'משקולות',days:3,version:1,updatedAt:now},connections:[{id:'synthetic-coach',name:'מאמן בדיקה',role:'coach'}],notes:[],programs:[],activeProgramId:null,checkins:[],training:feed,canViewMedical:false,canViewNutrition:false,viewerRole:null,week:day},
@@ -81,6 +81,10 @@ try{
    if(u.pathname==='/api/preferences/home'&&r.method()==='POST'){
     const payload=r.postDataJSON(),old=responses['/api/preferences/home'];if(payload.expectedOwnerId!==old.ownerId||payload.version!==old.version)return route.fulfill({status:409,json:{error:'Synthetic layout conflict'}});
     responses['/api/preferences/home']={...old,version:old.version+1,arrangement:payload.arrangement};return route.fulfill({status:200,json:responses['/api/preferences/home']});
+   }
+   if(u.pathname==='/api/notifications'&&r.method()==='POST'){
+    const payload=r.postDataJSON(),old=responses['/api/notifications'];if(payload.action!=='dismiss'||payload.expectedOwnerId!==old.ownerId)return route.fulfill({status:409,json:{error:'Synthetic notification conflict'}});
+    responses['/api/notifications']={...old,items:old.items.filter(i=>i.id!==payload.id)};return route.fulfill({status:200,json:{ok:true}});
    }
    if(r.method()!=='GET')return route.fulfill({status:405,json:{error:'Synthetic screenshot fixture does not accept mutations'}});
    const value=responses[u.pathname];return route.fulfill({status:value?200:401,json:value??{error:'No synthetic data for this resource'}});
@@ -210,6 +214,18 @@ try{
    responses['/api/training']=feed;await page.reload();await page.waitForFunction(()=>document.querySelector('#home-workout-progress'));
    assert.deepEqual(await order(),['plan','history','consult']);assert.equal(responses['/api/preferences/home'].arrangement.primary[0],'progress');
    responses['/api/preferences/home']=defaultHome;
+   const originalNotifications=structuredClone(responses['/api/notifications']);
+   responses['/api/notifications']={ownerId:'synthetic-ui3',enabled:true,quiet:false,items:[{id:'training:fixture',category:'training',section:'workout',text:'Synthetic'},{id:'record:synthetic-history-0',category:'progress',section:'history',text:'Synthetic',count:2,at:history[0].finishedAt},{id:'messages:8',category:'team',section:'messages',text:'Synthetic',count:3},{id:'appointments:fixture',category:'appointments',section:'appointments',text:'Synthetic',at:new Date(Date.now()+3600000).toISOString()},{id:'followup:fixture',category:'rehab',section:'history',text:'Synthetic'}]};
+   await page.reload();const bell=page.locator('.dc-notification-trigger');await bell.locator('[data-notification-count]').waitFor();assert.equal(await bell.locator('[data-notification-count]').innerText(),'5');await bell.click();
+   const center=page.locator('.dc-notification-center');await center.locator('[data-notification-kind="record"]').waitFor();assert.equal(await center.locator('.dc-notification-item').count(),5);
+   await center.locator('[data-notification-filter="progress"]').click();assert.equal(await center.locator('.dc-notification-item').count(),1);assert.equal(await center.locator('[data-notification-kind="record"] strong').innerText(),en?'New workout bests':'שיאים חדשים באימון');
+   await center.locator('[data-notification-filter="appointments"]').click();assert.equal(await center.locator('.dc-notification-item').count(),1);assert.equal(await center.locator('.dc-notification-dismiss').count(),0);
+   await center.locator('[data-notification-filter="team"]').click();assert.equal(await center.locator('.dc-notification-item').count(),1);assert.equal(await center.locator('.dc-notification-dismiss').count(),0);
+   await center.getByRole('button',{name:en?'All 5':'הכל 5',exact:true}).click();await center.screenshot({path:join(evidence,`notification-center-${language}-${width}.png`)});
+   await center.locator('[data-notification-filter="rehab"]').click();await center.locator('.dc-notification-dismiss').click();await center.locator('.dc-notification-empty').waitFor();assert.equal(await bell.locator('[data-notification-count]').innerText(),'4');
+   await center.locator('[data-notification-filter="progress"]').click();await center.locator('[data-notification-kind="record"] .dc-notification-row').click();await page.waitForFunction(id=>document.getElementById(id)?.open,workoutHistoryAnchor(history[0].id));assert.equal(await page.evaluate(()=>location.hash),'#history');
+   responses['/api/notifications']={...originalNotifications,enabled:true,quiet:true,items:[]};await page.reload();await page.locator('.dc-notification-trigger').click();await center.getByText(en?'Quiet hours are active':'שעות שקטות פעילות',{exact:true}).waitFor();assert.equal(await center.locator('.dc-notification-item').count(),0);
+   responses['/api/notifications']=originalNotifications;await page.keyboard.press('Escape');
    cases.push({language,width,search:true,relatedNavigation:true,permissionFiltering:true,logoHome:true});
   }
   responses['/api/account']={signedIn:true,canManageServices:false,careRole:'coach'};

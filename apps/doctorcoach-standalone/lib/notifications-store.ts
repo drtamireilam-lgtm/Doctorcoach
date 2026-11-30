@@ -28,8 +28,8 @@ export function notificationsStore(db:D1Database,config:CareConfig={}){
  const unread=await unreadQuery.first<{enabled:number;n:number;latest:number}>();
  if(!unread?.enabled)return {enabled:false,items:[]};
  const items:SmartNotification[]=[];
- if(unread?.n)items.push({id:'messages:'+unread.latest,category:'team',section:'messages',text:`${unread.n} הודעות חדשות`});
- for(const appointment of appointments.results)items.push({id:'appointments:'+JSON.stringify([appointment.id,appointment.starts_at]),category:'appointments',section:'appointments',text:'מפגש נקבע ב־24 השעות הקרובות'});
+ if(unread?.n)items.push({id:'messages:'+unread.latest,category:'team',section:'messages',text:`${unread.n} הודעות חדשות`,kind:'messages',count:unread.n});
+ for(const appointment of appointments.results)items.push({id:'appointments:'+JSON.stringify([appointment.id,appointment.starts_at]),category:'appointments',section:'appointments',text:'מפגש נקבע ב־24 השעות הקרובות',kind:'appointment',at:appointment.starts_at});
  for(const appointment of cancellations.results)items.push({id:'appointment-cancelled:'+appointment.id,category:'appointments',section:'appointments',text:'ביטול המפגש אושר. הפרטים מופיעים בתורים שלך'});
  for(const appointment of feedbackRequests.results)items.push({id:'consultation-feedback:'+appointment.id,category:'appointments',section:'appointments',text:'הצוות ביקש משוב על המפגש. אפשר להשיב בתורים שלי'});
  if(programs?.n)items.push({id:'program:'+currentWeek(),category:'team',section:'care',text:'תוכנית מהצוות ממתינה לאישור שלך'});
@@ -43,7 +43,8 @@ export function notificationsStore(db:D1Database,config:CareConfig={}){
  const finalUnread=await unreadQuery.first<{enabled:number;n:number;latest:number}>();
  if(!finalUnread?.enabled)return {enabled:false,items:[]};
  const messageIndex=items.findIndex(i=>i.section==='messages');
- if(messageIndex>=0){if(!finalUnread.n)items.splice(messageIndex,1);else {items[messageIndex].text=finalUnread.n+' הודעות חדשות';items[messageIndex].id='messages:'+finalUnread.latest;}}
+ if(messageIndex>=0){if(!finalUnread.n)items.splice(messageIndex,1);else {items[messageIndex].text=finalUnread.n+' הודעות חדשות';items[messageIndex].id='messages:'+finalUnread.latest;items[messageIndex].count=finalUnread.n;}}
+ if(messageIndex<0&&finalUnread.n)items.unshift({id:'messages:'+finalUnread.latest,category:'team',section:'messages',text:finalUnread.n+' הודעות חדשות',kind:'messages',count:finalUnread.n});
  const roleNow=staff?await careStore(db,config).staffFor(u.email):null;
  if(staff&&(!roleNow||roleNow.role!==staff.role))items.splice(0,items.length,...items.filter(i=>i.section!=='messages'));
  const dismissed=new Set(dismissals.results.map(d=>d.notification_id));

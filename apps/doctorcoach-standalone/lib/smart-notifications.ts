@@ -1,8 +1,10 @@
-import type {NotificationCategory} from './notification-preferences.ts';
+import type {NotificationItem} from './notification-center.ts';
+import {trainingSessionFromRow} from './training-store.ts';
+import {workoutRecordNotifications} from './workout-record-notifications.ts';
 import {currentWeek} from './care.ts';
 import {shiftDay} from './weekly-progress.ts';
 import {israelDay,followupDay} from './workout-context.ts';
-export type SmartNotification={id:string;category:NotificationCategory;section:string;text:string};
+export type SmartNotification=NotificationItem;
 export async function smartNotifications(db:D1Database,userId:string,now=new Date()):Promise<SmartNotification[]>{
  const items:SmartNotification[]=[],week=currentWeek(now),previous=shiftDay(week,-7),today=israelDay(now.toISOString());
  const active=await db.prepare("SELECT id FROM training_sessions WHERE owner_id=? AND status='active'").bind(userId).first<{id:string}>();
@@ -21,5 +23,11 @@ export async function smartNotifications(db:D1Database,userId:string,now=new Dat
  const episodes=await db.prepare("SELECT e.id,(SELECT MAX(r.day) FROM wellness_records r WHERE r.client_id=e.client_id AND r.kind='rehab' AND json_extract(r.content_json,'$.episodeId')=e.id AND json_extract(r.content_json,'$.rom') IS NOT NULL AND json_extract(r.content_json,'$.region')=json_extract(e.content_json,'$.region') AND json_extract(r.content_json,'$.side')=json_extract(e.content_json,'$.side')) AS day FROM wellness_records e WHERE e.client_id=? AND e.kind='episode' AND json_extract(e.content_json,'$.status')='active' ORDER BY e.id").bind(userId).all<{id:string;day:string|null}>();
  // Keep the bell compact and avoid exposing injury names in notification text.
  if(episodes.results.some(e=>e.day&&e.day<=shiftDay(today,-7)))items.push({id:'rom:'+week,category:'rehab',section:'recovery',text:'אם הונחיתם למדוד טווח תנועה, אפשר לעדכן את המעקב.'});
+ // Reuse the bounded, owner-scoped history used by the progress screen.
+ const records=await db.prepare("SELECT * FROM training_sessions WHERE owner_id=? AND status='completed' ORDER BY started_at DESC,id DESC LIMIT 50").bind(userId).all<Parameters<typeof trainingSessionFromRow>[0]>();
+ try{
+  const sessions=records.results.map(trainingSessionFromRow);
+  if(sessions.every(s=>Array.isArray(s.items)&&s.items.every(i=>i&&Array.isArray(i.results)&&i.results.every(r=>r&&typeof r.done==='boolean'))))items.push(...workoutRecordNotifications(sessions,now));
+ }catch{/* An invalid legacy row must never manufacture a personal best or block existing reminders. */}
  return items;
 }

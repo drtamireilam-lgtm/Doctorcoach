@@ -1,5 +1,6 @@
 import {inputRecord,integerField} from './care.ts';
 import {TrainingError} from './training.ts';
+import {notificationDismissible} from './notification-center.ts';
 export const notificationCategories=['training','rehab','progress','team','appointments'] as const;
 export type NotificationCategory=typeof notificationCategories[number];
 export type NotificationPreferences={categories:Record<NotificationCategory,boolean>;quietEnabled:boolean;quietStart:string;quietEnd:string};
@@ -9,5 +10,5 @@ export function quietNow(preferences:NotificationPreferences,now=new Date()){if(
 export function notificationPreferencesStore(db:D1Database){return {
  async get(userId:string){const row=await db.prepare('SELECT preferences_json,version FROM notification_preferences WHERE user_id=?').bind(userId).first<{preferences_json:string;version:number}>();return {preferences:row?parseNotificationPreferences(JSON.parse(row.preferences_json)):structuredClone(defaultNotificationPreferences),version:row?.version??0,pushSupported:false};},
  async save(userId:string,payload:unknown){const p=inputRecord(payload),preferences=parseNotificationPreferences(p.preferences),version=integerField(p.version,'גרסה',0,1000000);const at=new Date().toISOString(),row=version===0?await db.prepare('INSERT INTO notification_preferences(user_id,preferences_json,updated_at) VALUES(?,?,?) ON CONFLICT DO NOTHING RETURNING user_id').bind(userId,JSON.stringify(preferences),at).first():await db.prepare('UPDATE notification_preferences SET preferences_json=?,version=version+1,updated_at=? WHERE user_id=? AND version=? RETURNING user_id').bind(JSON.stringify(preferences),at,userId,version).first();if(!row)throw new TrainingError('ההעדפות השתנו. רעננו לפני שמירה.',409);return this.get(userId);},
- async dismiss(userId:string,payload:unknown){const p=inputRecord(payload);if(typeof p.id!=='string'||!/^[-a-zA-Z0-9_:]{1,180}$/.test(p.id))throw new TrainingError('מזהה התראה לא תקין.');await db.prepare('INSERT INTO notification_dismissals(user_id,notification_id,created_at) VALUES(?,?,?) ON CONFLICT DO NOTHING').bind(userId,p.id,new Date().toISOString()).run();return {ok:true};}
+ async dismiss(userId:string,payload:unknown){const p=inputRecord(payload);if(typeof p.id!=='string'||!notificationDismissible(p.id))throw new TrainingError('מזהה התראה לא תקין.');await db.prepare('INSERT INTO notification_dismissals(user_id,notification_id,created_at) VALUES(?,?,?) ON CONFLICT DO NOTHING').bind(userId,p.id,new Date().toISOString()).run();return {ok:true};}
  };}
