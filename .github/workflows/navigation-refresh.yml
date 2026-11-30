@@ -36,10 +36,21 @@ jobs:
           DC_NAV_ONLY: '1'
           DC_UI3_THEME: ${{ matrix.theme }}
         run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - name: Bilingual workout summary with prior performance
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_WORKOUT4: '1'
+          DC_UI3_WIDTHS: '390,1440'
+          DC_UI3_SECTIONS: plan,workout
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/workout-summary-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: navigation-refresh-evidence-${{ matrix.theme }}
-          path: apps/doctorcoach-standalone/.sites-runtime/ui3-evidence
+          path: |
+            apps/doctorcoach-standalone/.sites-runtime/ui3-evidence
+            apps/doctorcoach-standalone/.sites-runtime/workout-summary-evidence
           include-hidden-files: true
           retention-days: 7
