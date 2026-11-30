@@ -6,6 +6,10 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {platform,client} from '../tests/platform-db.mjs';
 import {defaultPrescription} from '../lib/training.ts';
+import {weeklyProgress,shiftDay} from '../lib/weekly-progress.ts';
+import {weeklySmartSummary} from '../lib/weekly-smart-summary.ts';
+import {weeklyProgressStore} from '../lib/weekly-progress-store.ts';
+import {currentWeek} from '../lib/care.ts';
 import {mkdir,mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {createServer} from 'vite';
@@ -76,6 +80,11 @@ try{
    try{const json=r.method()==='GET'?await trainingFixture.training.feed(client.userId):r.method()==='PATCH'?{session:await trainingFixture.training.patch(client.userId,r.postDataJSON())}:null;
     return route.fulfill({status:json?200:405,json:json??{error:'Unsupported synthetic training operation'}});
    }catch(e){return route.fulfill({status:e.status??400,json:{error:e.message}});}
+  }
+  if(u.pathname==='/api/progress'){
+   if(trainingFixture){try{const store=weeklyProgressStore(trainingFixture.db),data=r.method()==='GET'?await store.report(client,client.userId,u.searchParams.get('week')??undefined):r.method()==='POST'?await store.saveGoal(client,r.postDataJSON()):null;return route.fulfill({status:data?200:405,json:data??{error:'Unsupported synthetic progress operation'}});}catch(e){return route.fulfill({status:e.status??400,json:{error:e.message}});}}
+   const week=u.searchParams.get('week')??currentWeek(),sessions=responses['/api/training'].history,planned=4;
+   return route.fulfill({status:r.method()==='GET'?200:405,json:{...weeklyProgress(sessions,[],week,planned),ownerId:'synthetic-ui3',self:true,goalVersion:1,smart:weeklySmartSummary(sessions,week,planned,false),nextGoal:week===currentWeek()?{week:shiftDay(week,7),planned:3,version:1}:null}});
   }
   if(u.pathname.startsWith('/api/')){
    if(u.pathname==='/api/onboarding'&&r.method()==='POST'&&r.postDataJSON()?.action==='tour'){
@@ -184,6 +193,15 @@ try{
    responses['/api/training']={...feed,history:history.map(s=>({...s,items:[...s.items,{...s.items[0],exerciseId:'deadlift',name:'דדליפט',results:[{done:true,amount:5,weight:100,actualRpe:8}],sets:1}],plannedSets:4,completedSets:4})),stats:{...feed.stats,sets:16}};
    await page.goto(`http://127.0.0.1:37866/?lang=${language}#history`);await page.reload();
    const dashboard=page.locator('.dc-progress-dashboard');await dashboard.waitFor();
+   const report=page.locator('.dc-weekly-prominent');await report.locator('.dc-weekly-smart').waitFor();assert.equal(await page.locator('.weekly-progress').count(),1);
+   assert.equal(await page.evaluate(()=>!!(document.querySelector('.dc-weekly-prominent').compareDocumentPosition(document.querySelector('.dc-progress-dashboard'))&Node.DOCUMENT_POSITION_FOLLOWING)),true);
+   await report.locator('[data-weekly-previous]').click();await report.locator('[data-smart-week="'+shiftDay(currentWeek(),-7)+'"]').waitFor();
+   assert.equal(await report.locator('.dc-weekly-next-goal').count(),0);
+   await report.locator('[data-weekly-next]').click();await report.locator('[data-smart-week="'+currentWeek()+'"]').waitFor();
+   await report.locator('[data-weekly-details]').click();await report.locator('.weekly-table').first().waitFor();await report.locator('[data-weekly-details]').click();assert.equal(await report.locator('.weekly-table').first().isVisible(),false);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await report.screenshot({path:join(evidence,`weekly-summary-${language}-${width}.png`),style:'.topbar,.mobile-bottom-nav,.dc-task-nav,.whatsapp-booking{visibility:hidden!important}'});
+
    await dashboard.locator('[data-progress-exercise="bench"]').waitFor();assert.equal(await dashboard.locator('[data-progress-kpi="workouts"] strong').innerText(),'4');
    assert.equal(await dashboard.locator('[data-progress-exercise]').count(),2);
    await dashboard.locator('[data-progress-exercise="deadlift"]').click();assert.equal(await dashboard.locator('[data-progress-exercise="deadlift"]').getAttribute('aria-pressed'),'true');
@@ -431,6 +449,8 @@ try{
   if(workout4){const post=page.locator('.dc-post-workout');await post.waitFor();assert.equal(await post.getAttribute('data-post-workout-next'),'ready');assert.match(await post.locator('.dc-post-workout-grid article').nth(1).innerText(),/2 /);assert.equal(await post.locator('[data-post-workout-effort]').count(),1);await post.screenshot({path:join(evidence,`post-comparison-${language}-${width}.png`),style:'.mobile-bottom-nav,.topbar,.toast{visibility:hidden!important}'});await page.getByRole('heading',{name:language==='en'?'Workout saved':'האימון נשמר',exact:true}).waitFor();await page.locator('.workout-saved [data-record-count="2"]').waitFor();assert.equal(await page.locator('.workout-saved [data-workout-record="weight"]').count(),1);assert.equal(await page.locator('.workout-saved [data-workout-record="estimate"]').count(),1);assert.equal(await page.locator('.workout-saved [data-workout-comparison] [data-metric="weight"] [data-delta="up"]').count(),1);assert.match(await page.locator('.workout-finish-stats').textContent(),/1,246[.,]3/);await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,`workout-complete-${width}-${language}.png`),fullPage:true});}
   await page.locator('.workout-saved .button.primary').click();await page.waitForFunction(id=>{const row=document.getElementById(id);return row?.open&&document.activeElement===row;},workoutHistoryAnchor(started.id));await page.locator('.history-session [data-recorded-set=done]').first().waitFor();
   persisted=await trainingFixture.training.feed(client.userId);assert.equal(persisted.active,null);assert.equal(persisted.history.length,workout4?2:1);assert.equal(persisted.history[0].completedSets,workout4?2:1);assert.equal(persisted.history[0].items[0].results[0].weight,61.5);
+  const weekly=page.locator('.dc-weekly-prominent');await weekly.locator('.dc-weekly-smart').waitFor();
+  if(workout4){await weekly.locator('[data-weekly-next-edit]').click();await weekly.locator('[data-weekly-next-input]').fill('3');await weekly.locator('[data-weekly-next-save]').click();await weekly.locator('[data-weekly-next-edit]').waitFor();await page.waitForFunction(()=>document.querySelector('.dc-weekly-next-goal p')?.textContent.includes('3'));const persistedGoal=(await weeklyProgressStore(trainingFixture.db).report(client,client.userId)).nextGoal;assert.equal(persistedGoal.planned,3);assert.equal(persistedGoal.version,1);}
   await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,`workout-history-${width}-${language}.png`),fullPage:true});
   if(workout4&&language==='he'&&width===390){
    const held=await trainingFixture.training.start(client.userId,{requestId:randomUUID(),before:0});
@@ -440,6 +460,7 @@ try{
    await page.locator('.finish-card .button.primary').click();const dialog=page.getByRole('dialog');await dialog.locator('input').first().fill('0');await dialog.locator('button[type=submit]').click();
    const post=page.locator('.dc-post-workout');await post.waitFor();assert.equal(await post.getAttribute('data-post-workout-next'),'review');
    assert.equal(await post.locator('[data-post-workout-action=messages]').count(),1);assert.equal(await post.locator('[data-post-workout-action=plan],[data-post-workout-action=readiness]').count(),0);
+   await page.goto('http://127.0.0.1:37866/?lang=he&held=weekly#history');await page.reload();await page.locator('.dc-weekly-smart').waitFor();assert.equal(await page.locator('[data-weekly-next-edit]').count(),0);
    await page.goto('http://127.0.0.1:37866/?lang=he&held=empty#workout');await page.reload();await page.locator('.care-empty').getByRole('heading',{name:'פתיחת אימון מושהית עד לבירור רפואי'}).waitFor();assert.equal(await page.locator('.dc-workout-guide').count(),0);
    responses['/api/onboarding'].trainingBlocked=false;
   }

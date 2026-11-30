@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {weeklyProgress} from '../lib/weekly-progress.ts';
-import {weeklyProgressStore,validWeek} from '../lib/weekly-progress-store.ts';
+import {weeklyProgress,shiftDay} from '../lib/weekly-progress.ts';
+import {weeklyProgressStore,validWeek,validGoalWeek} from '../lib/weekly-progress-store.ts';
+import {currentWeek} from '../lib/care.ts';
 import {platform,client,coach,stranger,doctor} from './platform-db.mjs';
 const week='2026-10-04';
 const workout=(id,day,weight=50)=>({id,status:'completed',startedAt:day+'T09:00:00Z',finishedAt:day+'T10:00:00Z',before:0,after:0,plannedSets:2,completedSets:1,version:1,items:[{exerciseId:'goblet',name:'Goblet',unit:'reps',results:[{done:true,weight,amount:6},{done:false,weight:100,amount:10}]},{exerciseId:'walk',name:'Walk',unit:'minutes',results:[{done:true,weight:50,amount:10}]}]});
@@ -68,4 +69,19 @@ test('weekly body weight averages only dated reports and does not expose nutriti
  const owner=await store.report(client,client.userId,week);
  assert.equal(owner.current.bodyWeight,81);assert.equal(owner.current.bodyWeightReports,2);assert.equal(owner.previous.bodyWeight,79);
  for(const user of [coach,doctor]){const r=await store.report(user,client.userId,week);assert.equal(r.current.bodyWeight,null);assert.equal(r.current.bodyWeightReports,0);}
+});
+
+test('personal weekly summary and next-week goal are owner scoped, versioned and consent guarded',async t=>{
+ const f=platform(t);await f.connect();const store=weeklyProgressStore(f.db,{clinicianEmails:doctor.email}),week=currentWeek(),next=shiftDay(week,7);
+ assert.throws(()=>validWeek(next));assert.equal(validGoalWeek(next),next);assert.throws(()=>validGoalWeek(shiftDay(next,7)));
+ const before=await store.report(client,client.userId,week);assert.equal(before.ownerId,client.userId);assert.equal(before.smart.workouts,0);assert.deepEqual(before.nextGoal,{week:next,planned:null,version:0});
+ await assert.rejects(store.saveGoal(client,{week:next,planned:3,version:0,expectedOwnerId:stranger.userId}),e=>e.status===409);
+ await store.saveGoal(client,{week:next,planned:3,version:0,expectedOwnerId:client.userId});
+ assert.deepEqual((await store.report(client,client.userId,week)).nextGoal,{week:next,planned:3,version:1});
+ await assert.rejects(store.saveGoal(client,{week:next,planned:4,version:0}),e=>e.status===409);
+ assert.equal((await store.report(client,client.userId,shiftDay(week,-7))).nextGoal,null);
+ for(const user of [coach,doctor]){const r=await store.report(user,client.userId,week);assert.equal(r.smart,undefined);assert.equal(r.nextGoal,undefined);}
+ assert.equal(f.sql.prepare('SELECT COUNT(*) AS n FROM weekly_goals WHERE client_id=?').get(stranger.userId).n,0);
+ f.sql.exec("UPDATE user_consents SET accepted=0 WHERE user_id='client' AND consent_id='health'");
+ await assert.rejects(store.saveGoal(client,{week:next,planned:4,version:1}),e=>e.status===403);
 });
