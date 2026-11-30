@@ -31,13 +31,11 @@ for(const [he,en] of [
  ["הכירו את ד״ר תמיר","Meet Dr. Tamir"],
  ["לפגוש את ד״ר תמיר","Meet Dr. Tamir"],
  ["לא מוצג לציבור","Not publicly listed"],
- ["ליווי אישי","Personal coaching"],
  ["התוכנית שתוקצה לך תופיע כאן.","Your assigned program will appear here."],
  ["במסלול ליווי מתאמנים בתוכנית שהוקצתה לך. בנייה עצמאית זמינה במנוי אישי פעיל.","With coaching, follow your assigned program. Independent program building requires an active personal membership."],
  ["בניית תוכנית, בחירת תרגילים, מעקב ו־RPE/RIR. המסלול אינו כולל ליווי אישי.","Program building, exercise selection, tracking and RPE/RIR. This plan does not include personal coaching."],
  ["התוכנית שהוקצתה לך ופתיחת האימון נמצאות כאן. בנייה עצמאית זמינה רק במנוי אישי פעיל. אפשר לעדכן מוכנות לפני שמתחילים.","Find your assigned program and start workouts here. Independent building requires active membership. Update readiness before starting."],
  ["במסלול ליווי מתאמנים בתוכנית שהוקצתה לך. מכאן מעדכנים מוכנות ומתחילים אימון, מדווחים סטים ומאמץ ב־RPE או RIR ורואים אומדן e1RM והצעה לעומס בסט הבא כשהנתונים מתאימים. בנייה עצמאית זמינה רק במנוי אישי פעיל ובהתאם להרשאות ולהגבלות הרפואיות.","With coaching, follow your assigned program. Update readiness, start workouts, report sets and RPE/RIR effort, and see e1RM and next-set suggestions when suitable data exists. Independent building requires active membership and remains subject to permissions and medical restrictions."],
- ["תיאום","Scheduling"],
  // Public consultation copy verified in the signed-out LAB UI.
  ["תיאום באישור הצוות", "Scheduling subject to team approval"],
  ["בקשת תור לשירות הזה", "Request an appointment for this service"],
