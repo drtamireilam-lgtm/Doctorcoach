@@ -3,3 +3,6 @@
 /* Disclosure grid items must shrink before their wide tables scroll internally. */
 .smart-training-insights>details{min-width:0;max-width:100%}
 .smart-training-insights .smart-table-scroll{min-width:0;width:100%}
+/* Reusable overview metric selector must fit even outside the Progress topic shell. */
+.smart-training-insights .dc-progress-chart-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;min-width:0}
+.smart-training-insights .dc-progress-chart-options button{min-width:0;white-space:normal;overflow-wrap:anywhere;padding:6px 4px;line-height:1.3}
