@@ -161,3 +161,10 @@ html.dark .dc-home-medical-art .team-portrait-placeholder {color:#9cc6ff}
 @media(hover:hover) {
   .dc-ui3 :is(.dc-brand-home,.dc-topbar-home):hover {opacity:.88}
 }
+
+/* A personal-file shortcut must never resemble the Settings control. */
+.dc-ui3 .dc-home-profile{width:auto;min-width:44px;height:auto;min-height:44px;padding:8px 13px;border-radius:16px;display:flex;gap:7px;font-size:13px;white-space:nowrap}
+.dc-home-profile svg{flex:none}
+@media(max-width:360px){.dc-ui3 .dc-home-profile{padding:8px}.dc-home-profile span{font-size:12px}}
+/* Topic selectors are recognizably containers rather than individual destinations. */
+.dc-ui3 .dc-directory-categories>button{border-radius:22px}

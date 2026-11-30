@@ -4,19 +4,19 @@ export type NavigationLanguage='he'|'en';
 export type DirectoryGroup='training'|'progress'|'learning'|'personal'|'team'|'account'|'staff';
 export type DirectoryEntry={id:string;group:DirectoryGroup;he:string;en:string;detailHe:string;detailEn:string;keywords:string;icon:string};
 export const directoryGroups:{id:DirectoryGroup;he:string;en:string}[]=[
- {id:'training',he:'האימונים שלי',en:'My training'},
- {id:'progress',he:'מעקב והתקדמות',en:'Tracking & progress'},
- {id:'learning',he:'תרגילים ולמידה',en:'Exercises & learning'},
- {id:'personal',he:'בריאות והתיק שלי',en:'Health & my file'},
- {id:'team',he:'הצוות ויצירת קשר',en:'Team & contact'},
- {id:'account',he:'חשבון ועזרה',en:'Account & help'},
+ {id:'training',he:'כלי אימון',en:'Training tools'},
+ {id:'progress',he:'כלי מעקב והתקדמות',en:'Progress tools'},
+ {id:'learning',he:'כלי תרגול ולמידה',en:'Learning tools'},
+ {id:'personal',he:'כלי בריאות ותיק אישי',en:'Personal health tools'},
+ {id:'team',he:'כלי קשר ותיאום עם הצוות',en:'Team & appointment tools'},
+ {id:'account',he:'כלי חשבון ועזרה',en:'Account & help tools'},
  {id:'staff',he:'כלים לצוות',en:'Staff tools'},
 ];
 export const navigationDirectory:readonly DirectoryEntry[]=[
  {id:'home',group:'training',he:'בית',en:'Home',detailHe:'הצעד הבא שלך ועדכונים',detailEn:'Your next step and updates',keywords:'מסך ראשי ראשית התחלה dashboard',icon:'home'},
  {id:'plan',group:'training',he:'התוכנית שלי',en:'My program',detailHe:'בחירת אימון, תרגילים ובניית תוכנית',detailEn:'Choose a workout, exercises and program builder',keywords:'אימון אימונים תכנית תוכנית סטים משקל rpe workout start training split',icon:'training'},
  {id:'workout',group:'training',he:'המשך אימון פעיל',en:'Resume workout',detailHe:'חזרה לאימון שפתחת',detailEn:'Return to your active workout',keywords:'סט חזרה log session active sets',icon:'play'},
- {id:'readiness',group:'training',he:'מוכנות לאימון',en:'Workout readiness',detailHe:'בדיקת מוכנות לפני האימון',detailEn:'Check readiness before training',keywords:'אנרגיה עייפות שינה fatigue energy readiness',icon:'heart'},
+ {id:'readiness',group:'training',he:'מוכנות לאימון',en:'Workout readiness',detailHe:'בדיקת מוכנות לפני האימון',detailEn:'Check readiness before training',keywords:'אנרגיה עייפות שינה fatigue energy readiness',icon:'readiness'},
  {id:'history',group:'progress',he:'ההתקדמות שלי',en:'My progress',detailHe:'היסטוריית אימונים, גרפים, משקלים ופעילות',detailEn:'Workout history, charts, weights and activity',keywords:'גרף גרפים שיא משקלים תוצאות אירובי צעדים שעון apple health cardio history stats e1rm pr',icon:'progress'},
  {id:'nutrition',group:'progress',he:'תזונה ומדידות',en:'Nutrition & measurements',detailHe:'מדדים אישיים ומעקב תזונה',detailEn:'Personal measurements and nutrition tracking',keywords:'אוכל קלוריות מאקרו תפריט גוף משקל nutrition food measurements',icon:'nutrition'},
  {id:'recovery',group:'progress',he:'שיקום ומעקב כאב',en:'Recovery & pain tracking',detailHe:'דיווחים, כאב וטווחי תנועה',detailEn:'Reports, pain and range of motion',keywords:'כאבים כאב שיקום טווח תנועה פיזיותרפיה rehabilitation pain range rom',icon:'heart'},
@@ -28,8 +28,8 @@ export const navigationDirectory:readonly DirectoryEntry[]=[
  {id:'injuries',group:'personal',he:'אימון סביב פציעה',en:'Injury adaptations',detailHe:'תרגילים מותאמים לפי פציעה',detailEn:'Exercise adaptations around an injury',keywords:'פציעות פציעה התאמות החלפה injury modifications',icon:'heart'},
  {id:'messages',group:'team',he:'הודעות לצוות',en:'Team messages',detailHe:'פתיחת ההתכתבות עם הצוות',detailEn:'Open your conversations with the team',keywords:'צאט צ׳אט הודעה הודעות נדב תמיר שירה chat message coach',icon:'messages'},
  {id:'appointments',group:'team',he:'התורים שלי',en:'My appointments',detailHe:'תורים ומפגשים שנקבעו',detailEn:'Scheduled appointments and meetings',keywords:'תור פגישה יומן calendar appointment booking',icon:'calendar'},
- {id:'consult',group:'team',he:'ייעוץ וליווי',en:'Consultation & coaching',detailHe:'ייעוץ רפואי עם ד״ר תמיר עילם וליווי מקצועי',detailEn:'Medical consultation with Dr. Tamir Eilam and coaching',keywords:'רופא נדב תמיר תזונאי ליווי מאמן מחיר consultation doctor coaching',icon:'heart'},
- {id:'contact',group:'team',he:'יצירת קשר',en:'Contact us',detailHe:'כל דרכי הקשר עם DoctorCoach',detailEn:'All ways to contact DoctorCoach',keywords:'טלפון וואטסאפ אינסטגרם whatsapp contact phone',icon:'messages'},
+ {id:'consult',group:'team',he:'ייעוץ וליווי',en:'Consultation & coaching',detailHe:'ייעוץ רפואי עם ד״ר תמיר עילם וליווי מקצועי',detailEn:'Medical consultation with Dr. Tamir Eilam and coaching',keywords:'רופא נדב תמיר תזונאי ליווי מאמן מחיר consultation doctor coaching',icon:'consult'},
+ {id:'contact',group:'team',he:'יצירת קשר',en:'Contact us',detailHe:'כל דרכי הקשר עם DoctorCoach',detailEn:'All ways to contact DoctorCoach',keywords:'טלפון וואטסאפ אינסטגרם whatsapp contact phone',icon:'contact'},
  {id:'pro',group:'team',he:'הכירו את הצוות',en:'Meet the team',detailHe:'נדב, ד״ר תמיר ואנשי הצוות',detailEn:'Nadav, Dr. Tamir and the team',keywords:'אנשי מקצוע מאמנים רופאים professionals team',icon:'users'},
  {id:'stories',group:'team',he:'סיפורי התקדמות',en:'Progress stories',detailHe:'סיפורים שאושרו לשיתוף',detailEn:'Stories approved for sharing',keywords:'סיפורים הצלחה testimonials stories',icon:'progress'},
  {id:'settings',group:'account',he:'הגדרות וחשבון',en:'Settings & account',detailHe:'שפה, תצוגה, התקנה וחשבון',detailEn:'Language, appearance, installation and account',keywords:'יציאה להתנתק כניסה אנגלית עברית מצב כהה צבעים theme language dark light logout settings',icon:'settings'},
@@ -38,7 +38,7 @@ export const navigationDirectory:readonly DirectoryEntry[]=[
  {id:'feedback',group:'account',he:'עזרה ומשוב',en:'Help & feedback',detailHe:'דיווח על תקלה, הצעות ושאלות',detailEn:'Report an issue, make a suggestion or ask for help',keywords:'באג בעיה תמיכה פידבק תקלה support bug feedback help',icon:'help'},
  {id:'team',group:'staff',he:'ניהול מתאמנים',en:'Manage trainees',detailHe:'תיקי מתאמנים, תוכניות ודיווחים',detailEn:'Trainee files, programs and reports',keywords:'לקוחות מטופלים מתאמן clients trainees users coach',icon:'users'},
  {id:'dashboard',group:'staff',he:'לוח הצוות',en:'Team dashboard',detailHe:'משימות ופעילות הצוות',detailEn:'Team tasks and activity',keywords:'משימות צוות staff dashboard queue tasks',icon:'clipboard'},
- {id:'users',group:'staff',he:'ניהול משתמשים ומתאמנים',en:'Manage users & trainees',detailHe:'משתמשים והרשאות ניהול',detailEn:'Users and management permissions',keywords:'משתמשים הרשאות admin users role',icon:'users'},
+ {id:'users',group:'staff',he:'ניהול משתמשים והרשאות',en:'Manage users & permissions',detailHe:'משתמשים והרשאות ניהול',detailEn:'Users and management permissions',keywords:'משתמשים הרשאות admin users role',icon:'permissions'},
  {id:'admin',group:'staff',he:'ניהול שירותים',en:'Manage services',detailHe:'הגדרות שירותים וייעוצים',detailEn:'Service and consultation configuration',keywords:'שירותים ניהול admin services',icon:'settings'},
 ];
 const norm=(value:string)=>value.normalize('NFKD').replace(/[\u0591-\u05C7\u0300-\u036f]/g,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();

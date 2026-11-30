@@ -86,7 +86,11 @@ try{
   delete responses['/api/user-management'];
   const cases=[];
   for(const language of ['he','en'])for(const width of [320,390,1440]){
-   const en=language==='en';
+   const en=language==='en',seen=new Map();
+   const auditNav=async()=>{
+    const controls=await page.locator('button[data-nav-target]:visible').evaluateAll(nodes=>nodes.map(el=>({label:(el.getAttribute('aria-label')||(el.matches('.dc-directory-row,.dc-directory-categories>button,.dc-home-visual-card,.dc-home-support-list button')?el.querySelector('strong')?.textContent:null)||el.innerText).replace(/\s+/g,' ').trim().toLowerCase(),target:el.dataset.navTarget})));
+    for(const {label,target} of controls){if(!label)continue;assert.ok(!seen.has(label)||seen.get(label)===target,`Ambiguous navigation: ${language} ${width}: ${label} -> ${seen.get(label)} / ${target}`);seen.set(label,target);}
+   };
    await page.setViewportSize({width,height:900});await page.goto(`http://127.0.0.1:37866/?lang=${language}#home`);
    await page.locator('.dc-premium-hero').waitFor();await page.waitForFunction(()=>document.querySelector('.dc-premium-hero .button'));
    await page.locator('.dc-home-story [data-home-destination=consult]').waitFor();
@@ -96,6 +100,7 @@ try{
    assert.equal(heroInk.background,'rgb(3, 11, 20)',JSON.stringify(heroInk));
    assert.ok(contrast(rgbHex(heroInk.heading),rgbHex(heroInk.background))>=4.5&&contrast(rgbHex(heroInk.body),rgbHex(heroInk.background))>=4.5,JSON.stringify(heroInk));
    if(width<=760){const nav=await page.locator('.dc-task-nav button.active').evaluate(el=>({text:getComputedStyle(el).color,background:getComputedStyle(el).backgroundColor}));assert.ok(contrast(rgbHex(nav.text),rgbHex(nav.background))>=4.5,JSON.stringify({theme,nav}));}
+   await auditNav();
    const homeOrder=await page.locator('.dc-home-story [data-home-destination]').evaluateAll(nodes=>nodes.map(e=>e.dataset.homeDestination));
    assert.deepEqual(homeOrder,['plan','history','consult','learn','library']);
    const chapters=await page.locator('.dc-home-chapter').evaluateAll(nodes=>nodes.map(e=>e.getAttribute('aria-labelledby')));
@@ -118,6 +123,13 @@ try{
     await page.locator('.dc-home-primary-grid').screenshot({path:join(evidence,'home-primary-he-390.png'),style:'.topbar,.mobile-bottom-nav,.whatsapp-booking{visibility:hidden!important}'});
     await page.locator('.dc-home-learning-grid').screenshot({path:join(evidence,'home-learning-he-390.png'),style:'.topbar,.mobile-bottom-nav,.whatsapp-booking{visibility:hidden!important}'});
    }
+   const profile=page.locator('.dc-home-profile');
+   assert.equal(await profile.getAttribute('data-nav-target'),'care');
+   assert.equal(await profile.getAttribute('aria-label'),en?'My file':'התיק שלי');
+   assert.notEqual(await profile.locator('svg').getAttribute('class'),await page.locator('.account-shortcut svg').getAttribute('class'));
+   await profile.click();await page.waitForFunction(()=>location.hash==='#care');
+   await page.locator('.account-shortcut').click();await page.waitForFunction(()=>location.hash==='#settings');
+   await page.locator('.dc-topbar-home').click();await page.waitForFunction(()=>location.hash==='#home');
    await page.locator('.dc-home-story [data-home-destination=consult]').click();await page.waitForFunction(()=>location.hash==='#consult');
    const topLogo=page.locator('.dc-topbar-home');
    assert.equal(await topLogo.getAttribute('aria-label'),en?'DoctorCoach — back to home':'DoctorCoach — חזרה לדף הבית');
@@ -126,7 +138,7 @@ try{
    if(width>760){await page.locator('.sidebar .dc-brand-home').click();await page.waitForFunction(()=>location.hash==='#home');await page.locator('.dc-home-story [data-home-destination=consult]').click();}
    await page.locator('.footer .dc-brand-home').click();await page.waitForFunction(()=>location.hash==='#home');await page.locator('.dc-premium-hero').waitFor();
 
-   await page.locator('.dc-find-shortcut').click();await page.waitForFunction(()=>location.hash==='#more');
+   await page.locator('.dc-find-shortcut').click();await page.waitForFunction(()=>location.hash==='#more');await auditNav();
    const search=page.locator('.dc-directory-search input');await search.waitFor();assert.equal(await search.evaluate(e=>e===document.activeElement),true);
    await search.fill(en?'squat':'סקוואט');
    const result=page.getByRole('button',{name:en?/Exercise library/:/ספריית תרגילים/}).filter({has:page.locator('.dc-directory-icon')});
@@ -136,7 +148,7 @@ try{
    await page.locator('.dc-find-shortcut').click();await search.fill(en?'appointment':'תור');await page.locator('.dc-directory-list button').filter({hasText:en?'My appointments':'התורים שלי'}).click();assert.equal(await page.evaluate(()=>location.hash),'#appointments');
    await page.locator('.dc-find-shortcut').click();await search.fill(en?'xyznotfound':'xyznotfound');assert.equal(await page.locator('.dc-directory-list button').count(),0);
    await search.fill('');assert.equal(await page.locator('[data-category=staff]').count(),0);
-   await page.locator('[data-category=personal]').click();await page.locator('.dc-directory-row').filter({hasText:en?'My file':'התיק שלי'}).waitFor();
+   await page.locator('[data-category=personal]').click();await page.locator('.dc-directory-row').filter({hasText:en?'My file':'התיק שלי'}).waitFor();await auditNav();
    await page.locator('.dc-directory-back').click();await page.locator('[data-category=team]').waitFor();
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await page.screenshot({path:join(evidence,`tools-${language}-${width}.png`),fullPage:true});
@@ -154,7 +166,7 @@ try{
   delete responses['/api/team-photos'];
   responses['/api/onboarding'].trainingBlocked=true;
   await page.goto('http://127.0.0.1:37866/?lang=he#home');await page.reload();
-  await page.locator('.dc-premium-hero').getByRole('button',{name:'ליצירת קשר עם הצוות',exact:true}).waitFor();
+  await page.locator('.dc-premium-hero').getByRole('button',{name:'לשליחת הודעה לצוות הרפואי',exact:true}).waitFor();
   assert.equal(await page.locator('.dc-premium-hero .button').count(),1);assert.equal(await page.locator('#home-workout-progress').count(),0);
   assert.deepEqual(errors,[]);await writeFile(join(evidence,'navigation-results.json'),JSON.stringify({cases,staff:true,homeStory:true,portraitFallback:true,medicalHold:true,errors},null,2));console.log(JSON.stringify({navigationRefresh:cases,staff:true,errors}));
  }else{
@@ -250,7 +262,7 @@ try{
  for(const width of matrixWidths){await page.setViewportSize({width,height:900});for(const section of (process.env.DC_UI3_SECTIONS?.split(',')??['home','plan','workout','history','learn','library','details','recovery','consult','care','more'])){await page.goto(`http://127.0.0.1:37866/?lang=en#${section==='details'?'library?exercise=bench':section}`);await page.locator('.dc-ui3').waitFor();await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);await page.waitForTimeout(800);assert.equal(await page.locator('html').getAttribute('dir'),'ltr');if(workout4&&section==='workout'){await page.getByRole('button',{name:'Complete set',exact:true}).first().waitFor();assert.equal(await page.locator('.next-set-badge').first().textContent(),'Next set');}assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);if(section==='details')assert.equal(await page.locator('.care-gate').count(),0,'Exercise detail must load, not show a sign-in gate');if(section==='history'){const labels=await page.locator('.progress-sort-card .training-metrics > div > span').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().width));assert.ok(labels.length>0);assert.ok(labels.every(w=>w>=96),'Consistency metric labels must remain readable: '+labels.join(','));}await page.screenshot({path:join(evidence,`${section}-${width}-en.png`),fullPage:true});checks.push({section,width,language:'en',overflow:false});}}
  await page.setViewportSize({width:390,height:900});
  responses['/api/onboarding'].trainingBlocked=true;
- await page.goto('http://127.0.0.1:37866/?lang=he#home');await page.reload();await page.locator('.dc-premium-hero').waitFor();await page.waitForTimeout(500);assert.equal(await page.locator('.dc-premium-hero').getByRole('button',{name:'ליצירת קשר עם הצוות',exact:true}).count(),1);assert.equal(await page.locator('.dc-premium-hero .button').count(),1);await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,'home-blocked-390.png')});
+ await page.goto('http://127.0.0.1:37866/?lang=he#home');await page.reload();await page.locator('.dc-premium-hero').waitFor();await page.waitForTimeout(500);assert.equal(await page.locator('.dc-premium-hero').getByRole('button',{name:'לשליחת הודעה לצוות הרפואי',exact:true}).count(),1);assert.equal(await page.locator('.dc-premium-hero .button').count(),1);await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,'home-blocked-390.png')});
  responses['/api/onboarding'].trainingBlocked=false;responses['/api/activity'].summary.today=null;responses['/api/wellness'].records=[];
  await page.reload();await page.locator('.dc-premium-hero').waitFor();await page.waitForTimeout(500);assert.equal(await page.locator('.dc-ui3-rings strong').nth(1).textContent(),'—');assert.equal(await page.locator('.dc-ui3-rings strong').nth(2).textContent(),'—');await page.screenshot({path:join(evidence,'home-empty-390.png')});
 

@@ -20,3 +20,16 @@ test('staff directory is authorization-filtered, and active workout shortcut is 
  assert.ok(staff.some(e=>e.id==='workout'));
  assert.ok(!staff.some(e=>e.id==='users'));
 });
+
+test('topic selectors and actual destinations cannot have identical names in either language',()=>{
+ for(const language of ['he','en']){
+  const labels=[...directoryGroups.map(g=>[g[language],'category:'+g.id]),...navigationDirectory.map(e=>[e[language],e.id])];
+  const seen=new Map();
+  for(const [label,id] of labels){const key=label.normalize('NFKC').toLowerCase().trim();assert.ok(!seen.has(key)||seen.get(key)===id,`${language}: ${label} has more than one target`);seen.set(key,id);}
+ }
+});
+test('similar health and team destinations use different icons',()=>{
+ const ids=['readiness','recovery','consult','messages','contact','team','users'];
+ const entries=ids.map(id=>navigationDirectory.find(e=>e.id===id));
+ assert.equal(new Set(entries.map(e=>e.icon)).size,ids.length);
+});
