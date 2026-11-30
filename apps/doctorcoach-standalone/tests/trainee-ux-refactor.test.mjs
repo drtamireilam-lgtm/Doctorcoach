@@ -6,21 +6,23 @@ import ts from 'typescript';
 import * as jsx from 'react/jsx-runtime';
 import * as authLanguage from '../lib/auth-language.ts';
 import * as navigation from '../lib/mobile-navigation.ts';
+import * as directory from '../lib/navigation-directory.ts';
 import * as homeSummary from '../lib/home-summary.ts';
 function component(file,language='he',overrides={}){
  const exports={},icons=new Proxy({},{get:(_,key)=>String(key)});
- const modules={'react/jsx-runtime':jsx,'react':{useState:v=>[typeof v==='function'?v():v,()=>{}]},'lucide-react':icons,'../hooks/use-care':{useCareResource:()=>({data:null})},...overrides,'../lib/auth-language':authLanguage,'../lib/mobile-navigation':navigation,'../lib/home-summary':homeSummary,'./language-provider':{Localize:'Localize',useLanguage:()=>({language})},'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language})}};
+ const modules={'react/jsx-runtime':jsx,'react':{useState:v=>[typeof v==='function'?v():v,()=>{}],useRef:v=>({current:v}),useEffect:()=>{}},'lucide-react':icons,'../hooks/use-care':{useCareResource:()=>({data:null})},...overrides,'../lib/auth-language':authLanguage,'../lib/mobile-navigation':navigation,'../lib/navigation-directory':directory,'../lib/home-summary':homeSummary,'./language-provider':{Localize:'Localize',useLanguage:()=>({language})},'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language})}};
  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../components/'+file,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,require:k=>modules[k]??{}});
  return exports;
 }
 function nodes(node,predicate){if(!node||typeof node!=='object')return [];return [...(predicate(node)?[node]:[]),...[node.props?.children].flat(Infinity).flatMap(c=>nodes(c,predicate))];}
-test('More keeps account settings separate from its compact destinations',()=>{
+test('Tools lists all destinations in task groups without surfacing unauthorized staff or inactive workout',()=>{
  for(const language of ['he','en']){
-  const destinations=[],tree=component('site-areas.tsx',language).MoreArea({go:s=>destinations.push(s),signedIn:true});
-  const nav=nodes(tree,n=>n.type==='nav')[0];assert.equal(nav.props.className,'compact-menu');
-  for(const button of nodes(nav,n=>n.type==='button'))button.props.onClick();
-  assert.deepEqual(destinations,['care','library','learn','contact','feedback']);
-  assert.equal(nodes(tree,n=>n.type==='a'&&n.props.href?.includes('signout')).length,0);
+  const tree=component('site-areas.tsx',language).MoreArea({go:()=>{},signedIn:true});
+  const groups=nodes(tree,n=>n.type==='nav');assert.equal(groups.length,6);
+  const entries=nodes(tree,n=>n.props?.entry?.id).map(n=>n.props.entry.id);
+  for(const id of ['care','library','learn','contact','feedback','settings','appointments','nutrition','recovery','messages'])assert.ok(entries.includes(id),id);
+  assert.ok(!entries.includes('admin')&&!entries.includes('workout'));
+  assert.equal(entries.length,new Set(entries).size);
  }
 });
 test('premium home retains named medical consultation and uses the existing destination',()=>{
@@ -58,16 +60,17 @@ test('settings separate technical/account controls from the personal file',()=>{
 test('progress has its own tab; account and staff pages select no unrelated main tab',()=>{
  for(const section of ['history','nutrition','recovery'])assert.equal(navigation.mobileTabFor(section),'history',section);
  for(const section of ['settings','privacy','membership','admin','team','dashboard'])assert.equal(navigation.mobileTabFor(section),undefined,section);
- for(const section of ['library','contact','feedback'])assert.equal(navigation.mobileTabFor(section),'menu',section);
+ for(const section of ['library','learn','videos'])assert.equal(navigation.mobileTabFor(section),'library',section);
+ for(const section of ['contact','feedback'])assert.equal(navigation.mobileTabFor(section),'menu',section);
  assert.ok(!navigation.areaLinks.care.some(x=>x.id==='settings'));
- assert.deepEqual(navigation.traineePrimaryNav.map(x=>x.id),['home','plan','history','learn','more']);
+ assert.deepEqual(navigation.traineePrimaryNav.map(x=>x.id),['home','plan','history','library','more']);
 });
 
 test('phone navigation keeps five controls without marking More on account pages',()=>{
  const visited=[],tree=component('site-areas.tsx').AreaMobileNav({section:'settings',go:s=>visited.push(s),openMenu:()=>{}});
  const buttons=nodes(tree,n=>n.type==='button');assert.equal(buttons.length,5);
  for(const b of buttons)b.props.onClick();
- assert.deepEqual(visited,['home','plan','history','learn','more']);
+ assert.deepEqual(visited,['home','plan','history','library','more']);
  assert.equal(buttons[4].props['aria-current'],undefined);
 });
 
@@ -109,7 +112,7 @@ test('premium dashboard forwards real set progress, keeps existing routes and hi
   assert.equal(progress.props.value,2);assert.equal(progress.props.max,6);
   const nav=nodes(tree,n=>n.type==='nav')[0];
   for(const button of nodes(nav,n=>n.type==='button'))button.props.onClick();
-  assert.deepEqual(visited,['plan','history','library','consult','care','learn','recovery','history']);
+  assert.deepEqual(visited,['library','care','learn','messages','appointments','consult']);
   const blocked=premium.PremiumHome({...wrapper.props,trainingBlocked:true});
   assert.equal(nodes(blocked,n=>n.type==='progress').length,0);
  }

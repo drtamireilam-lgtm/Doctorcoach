@@ -82,6 +82,33 @@ try{
   return route.continue();
  });
  const page=await context.newPage();page.setDefaultTimeout(120000);page.setDefaultNavigationTimeout(120000);page.on('pageerror',e=>{errors.push(e.message);console.error('Browser error:',e.message);});
+ if(process.env.DC_NAV_ONLY==='1'){
+  delete responses['/api/user-management'];
+  const cases=[];
+  for(const language of ['he','en'])for(const width of [320,390,1440]){
+   const en=language==='en';
+   await page.setViewportSize({width,height:900});await page.goto(`http://127.0.0.1:37866/?lang=${language}#home`);
+   await page.locator('.dc-premium-hero').waitFor();await page.waitForFunction(()=>document.querySelector('.dc-premium-hero')?.textContent?.includes('Synthetic')||document.querySelector('.dc-premium-hero .button'));
+   await page.locator('.dc-find-shortcut').click();await page.waitForFunction(()=>location.hash==='#more');
+   const search=page.locator('.dc-directory-search input');await search.waitFor();assert.equal(await search.evaluate(e=>e===document.activeElement),true);
+   await search.fill(en?'squat':'סקוואט');
+   const result=page.getByRole('button',{name:en?/Exercise library/:/ספריית תרגילים/}).filter({has:page.locator('.dc-directory-icon')});
+   await result.click();await page.locator('.dc-section-tabs').waitFor();assert.equal(await page.evaluate(()=>location.hash),'#library');
+   await page.locator('.dc-section-tabs').getByRole('button',{name:en?'Anatomy & learning':'אנטומיה ולמידה',exact:true}).click();assert.equal(await page.evaluate(()=>location.hash),'#learn');
+   if(width<=760)assert.equal(await page.locator('.dc-task-nav button[aria-current=page]').innerText(),en?'Library':'ספרייה');
+   await page.locator('.dc-find-shortcut').click();await search.fill(en?'appointment':'תור');await page.locator('.dc-directory-list button').filter({hasText:en?'My appointments':'התורים שלי'}).click();assert.equal(await page.evaluate(()=>location.hash),'#appointments');
+   await page.locator('.dc-find-shortcut').click();await search.fill(en?'xyznotfound':'xyznotfound');assert.equal(await page.locator('.dc-directory-list button').count(),0);
+   await search.fill('');assert.equal(await page.locator('.dc-directory-row').filter({hasText:en?'Manage users & trainees':'ניהול משתמשים ומתאמנים'}).count(),0);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await page.screenshot({path:join(evidence,`tools-${language}-${width}.png`),fullPage:true});
+   cases.push({language,width,search:true,relatedNavigation:true,permissionFiltering:true});
+  }
+  responses['/api/account']={signedIn:true,canManageServices:false,careRole:'coach'};
+  await page.setViewportSize({width:390,height:900});await page.goto('http://127.0.0.1:37866/?lang=he#home');
+  await page.locator('.dc-staff-home').waitFor();await page.locator('.dc-find-shortcut').click();await page.locator('.dc-directory-row').filter({hasText:'ניהול מתאמנים'}).waitFor();
+  assert.equal(await page.locator('.dc-directory-row').filter({hasText:'ניהול שירותים'}).count(),0);
+  assert.deepEqual(errors,[]);await writeFile(join(evidence,'navigation-results.json'),JSON.stringify({cases,staff:true,errors},null,2));console.log(JSON.stringify({navigationRefresh:cases,staff:true,errors}));
+ }else{
  const screenshotResponses=structuredClone(responses);
  // Actual React save/edit/resume/finish flow backed by a disposable SQLite store.
  delete responses['/api/user-management'];responses['/api/account']={signedIn:true,canManageServices:false,careRole:null};
@@ -197,4 +224,5 @@ try{
 
  assert.deepEqual(errors,[]);
  await writeFile(join(evidence,'results.json'),JSON.stringify({theme,checks,workoutChecks,timer:'start/pause/reset passed',errors},null,2));console.log(JSON.stringify({theme,screenshots:checks.length,workoutChecks,evidence,timer:'passed',errors}));
+ }
 }finally{for(const close of cleanups)close();await browser?.close();await server.close();await rm(fixture,{recursive:true,force:true});}

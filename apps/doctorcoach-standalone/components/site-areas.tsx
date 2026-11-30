@@ -1,45 +1,60 @@
 'use client';
-import type {ReactNode} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {PremiumHome} from './premium-home';
 import {Localize,useLanguage} from "../components/language-provider";
-import {ArrowRight,HelpCircle,ArrowLeft,Home,UserRound,ClipboardList,History,Menu,BookOpen,Accessibility,MessagesSquare,Settings2,Users,CalendarDays,HeartPulse,Film} from 'lucide-react';
-import {areaFor,areaLinks,mobileTabFor,traineeAreas,isAccountSection} from '../lib/mobile-navigation';
+import {ArrowRight,HelpCircle,ArrowLeft,Home,UserRound,ClipboardList,History,Menu,BookOpen,Accessibility,MessagesSquare,Settings2,Users,CalendarDays,HeartPulse,Film,Search,Play,ShieldCheck,FolderHeart,Utensils,Dumbbell,X} from 'lucide-react';
+import {areaFor,areaLinks,mobileTabFor,traineeAreas,isAccountSection,traineePrimaryNav} from '../lib/mobile-navigation';
+import {directoryGroups,directoryLabel,searchDirectory,visibleDirectory,type DirectoryEntry} from '../lib/navigation-directory';
 import {TeamProfiles} from './team-profiles';
 type Go=(section:string)=>void;
 export function AccountShortcut({section,go}:{section:string;go:Go}){
  const english=useLanguage().language==='en',label=english?'Settings & account':'הגדרות וחשבון';
  return <button type="button" className="account-shortcut" aria-label={label} title={label} aria-current={isAccountSection(section)?'page':undefined} onClick={()=>go('settings')}><Settings2 size={20} aria-hidden="true"/><span>{label}</span></button>;
 }
-export function HomeIntroduction({go,completed,returning,weeklyWorkouts=null,activeWorkout=false,trainingBlocked=false,workoutAction,exerciseCount,name,programTitle,workoutProgress}:{programTitle?:string|null;workoutProgress?:{completed:number;planned:number}|null;workoutAction?:ReactNode;exerciseCount?:number;name?:string;go:Go;completed:boolean;returning:boolean;weeklyWorkouts?:number|null;activeWorkout?:boolean;trainingBlocked?:boolean}){
- return <PremiumHome go={go} completed={completed} returning={returning} weeklyWorkouts={weeklyWorkouts} activeWorkout={activeWorkout} trainingBlocked={trainingBlocked} workoutAction={workoutAction} exerciseCount={exerciseCount} name={name} programTitle={programTitle} workoutProgress={workoutProgress}/>;
+export function HomeIntroduction({go,completed,returning,weeklyWorkouts=null,activeWorkout=false,trainingBlocked=false,workoutAction,exerciseCount,name,programTitle,workoutProgress,showHero=true}:{showHero?:boolean;programTitle?:string|null;workoutProgress?:{completed:number;planned:number}|null;workoutAction?:ReactNode;exerciseCount?:number;name?:string;go:Go;completed:boolean;returning:boolean;weeklyWorkouts?:number|null;activeWorkout?:boolean;trainingBlocked?:boolean}){
+ return <PremiumHome showHero={showHero} go={go} completed={completed} returning={returning} weeklyWorkouts={weeklyWorkouts} activeWorkout={activeWorkout} trainingBlocked={trainingBlocked} workoutAction={workoutAction} exerciseCount={exerciseCount} name={name} programTitle={programTitle} workoutProgress={workoutProgress}/>;
+}
+const directoryIcons:Record<string,typeof Home>={home:Home,training:Dumbbell,play:Play,heart:HeartPulse,progress:History,nutrition:Utensils,book:BookOpen,anatomy:Accessibility,video:Film,file:FolderHeart,clipboard:ClipboardList,messages:MessagesSquare,calendar:CalendarDays,users:Users,settings:Settings2,shield:ShieldCheck,help:HelpCircle};
+export function SearchShortcut({open}:{open:()=>void}){
+ const en=useLanguage().language==='en',label=en?'Find anything':'חיפוש באפליקציה';
+ return <button type="button" className="dc-find-shortcut" aria-label={label} title={label} onClick={open}><Search size={20} aria-hidden="true"/><span>{en?'Search':'חיפוש'}</span></button>;
 }
 export function AreaNavigation({section,go}:{section:string;go:Go}){
+ const {language}=useLanguage(),en=language==='en',Arrow=en?ArrowLeft:ArrowRight;
  const area=areaFor(section),links=area&&areaLinks[area];
- if(section==='more'||section==='home')return null;
- if(isAccountSection(section))return <Localize><button className="back-link" onClick={()=>go(section==='settings'?'home':'settings')}><ArrowLeft size={18}/>{section==='settings'?'חזרה לבית':'חזרה להגדרות'}</button></Localize>;
- if(!area)return <Localize><button className="back-link" onClick={()=>go('home')}><ArrowLeft size={18}/>חזרה לבית</button></Localize>;
- if(area==='more')return <Localize><button className="back-link" onClick={()=>go('more')}><ArrowLeft size={18}/>חזרה לעוד</button></Localize>;
- if(area&&section!==area)return <Localize><nav className="context-navigation" aria-label="חזרה לאזור הראשי"><button className="back-link" onClick={()=>go(area)}><ArrowLeft size={18}/>חזרה ל{traineeAreas.find(a=>a.id===area)?.label}</button></nav></Localize>;
+ if(section==='home'||section==='more')return null;
+ const back=(id:string,label:string)=><button type="button" className="back-link" onClick={()=>go(id)}><Arrow size={18} aria-hidden="true"/>{label}</button>;
+ if(isAccountSection(section))return <nav className="dc-section-path" aria-label={en?'Page location':'מיקום באפליקציה'}>{back(section==='settings'?'more':'settings',section==='settings'?(en?'All tools':'כל הכלים'):(en?'Settings':'הגדרות'))}</nav>;
+ if(['library','learn','videos'].includes(section))return <nav className="dc-section-tabs" aria-label={en?'Exercises and learning':'תרגילים ולמידה'}>{['library','learn','videos'].map(id=><button type="button" key={id} aria-current={section===id?'page':undefined} className={section===id?'selected':''} onClick={()=>go(id)}>{directoryLabel(id,language)}</button>)}</nav>;
+ if(!area)return <nav className="dc-section-path" aria-label={en?'Page location':'מיקום באפליקציה'}>{back('more',en?'All tools':'כל הכלים')}</nav>;
+ if(section!==area)return <nav className="dc-section-path" aria-label={en?'Page location':'מיקום באפליקציה'}>{back(area,directoryLabel(area,language)??'')}{<span className="dc-path-current">{directoryLabel(section,language)}</span>}</nav>;
  const secondary=links?.filter(link=>link.id!==section);
  if(!secondary?.length||['home','care','contact'].includes(section))return null;
- return <Localize><nav className="context-navigation" aria-label="פעולות נוספות באזור">{section==='history'&&<button className="back-link" onClick={()=>go('care')}><ArrowLeft size={16}/>חזרה לתיק שלי</button>}{secondary.map(link=><button className="text-button" key={link.id} onClick={()=>go(link.id)}>{link.label}<ArrowLeft size={16}/></button>)}</nav></Localize>;
+ return <nav className="dc-section-tabs" aria-label={en?'Related tools':'כלים קשורים'}>{[section,...secondary.map(l=>l.id)].map(id=><button type="button" key={id} aria-current={id===section?'page':undefined} className={id===section?'selected':''} onClick={()=>go(id)}>{directoryLabel(id,language)}</button>)}</nav>;
 }
-export function AreaMobileNav({section,go,openMenu}:{section:string;go:Go;openMenu:()=>void}){
- const current=mobileTabFor(section);
- return <Localize><nav className="mobile-bottom-nav streamlined-bottom" aria-label="ניווט בטלפון">{[
-  {id:'home',label:'בית',icon:Home},{id:'plan',label:'אימונים',icon:ClipboardList},{id:'history',label:'התקדמות',icon:History},{id:'learn',label:'אנטומיה',icon:Accessibility},
- ].map(item=><button key={item.id} className={current===item.id?'active':''} aria-current={current===item.id?'page':undefined} onClick={()=>go(item.id)}><item.icon size={20}/><span>{item.label}</span></button>)}<button className={current==='menu'?'active':''} aria-current={current==='menu'?'page':undefined} onClick={()=>go('more')}><Menu size={20}/><span>עוד</span></button></nav></Localize>;
+export function AreaMobileNav({section,go}:{section:string;go:Go;openMenu?:()=>void}){
+ const {language}=useLanguage(),en=language==='en',current=mobileTabFor(section),icons={home:Home,plan:Dumbbell,history:History,library:BookOpen,more:Menu};
+ const enLabels={home:'Home',plan:'Training',history:'Progress',library:'Library',more:'Tools'};
+ return <nav className="mobile-bottom-nav streamlined-bottom dc-task-nav" aria-label={en?'Main navigation':'ניווט ראשי'}>{traineePrimaryNav.map(item=>{const Icon=icons[item.id],active=current===(item.id==='more'?'menu':item.id);return <button type="button" key={item.id} className={active?'active':''} aria-current={active?'page':undefined} onClick={()=>go(item.id)}><Icon size={22} aria-hidden="true"/><span>{en?enLabels[item.id]:item.label}</span></button>})}</nav>;
 }
-export function MoreArea({go,staffLinks=[],signedIn=false}:{go:Go;staffLinks?:{id:string;label:string}[];signedIn?:boolean}){
- const english=useLanguage().language==='en';
- const entries=[
- ['care','התיק האישי','My personal file','הפרופיל, התוכנית והצוות שלך','Your profile, program and care team',UserRound],
- ['library','ספריית התרגילים','Exercise library','תרגילים, מתיחות והדגמות','Exercises, stretches and demos',BookOpen],
- ['learn','אנטומיה ולמידה','Anatomy & learning','הגוף, השרירים והתנועה','Body, muscles and movement',Accessibility],
- ['contact','יצירת קשר','Contact','הודעות, תורים ומשוב','Messages, appointments and feedback',MessagesSquare],
- ['feedback','עזרה ותמיכה','Help & support','שאלות, דיווח על בעיה ומשוב','Questions, report an issue and feedback',HelpCircle],
- ] as const;
- return <section className="navigation-hub" dir={english?'ltr':'rtl'}><div className="workspace-heading"><div><h1>{english?'More':'עוד'}</h1><p>{english?'Choose where you want to go.':'כל האזורים במקום ברור אחד.'}</p></div></div><nav className="compact-menu" aria-label={english?'More destinations':'אזורים נוספים'}>{entries.map(([id,he,en,dh,de,Icon])=><button key={id} onClick={()=>go(id)}><Icon size={26} aria-hidden="true"/><span><strong>{english?en:he}</strong><small>{english?de:dh}</small></span>{english?<ArrowRight size={18} aria-hidden="true"/>:<ArrowLeft size={18} aria-hidden="true"/>}</button>)}</nav>{staffLinks.length>0&&<section><h2>{english?'Team workspace':'סביבת הצוות'}</h2><nav className="compact-menu" aria-label={english?'Authorized staff tools':'כלי צוות מורשים'}>{staffLinks.map(link=><button key={link.id} onClick={()=>go(link.id)}><Users size={24}/><span><strong>{english?({team:'Manage trainees',dashboard:'Team dashboard',admin:'Manage services'}[link.id]??link.label):link.label}</strong></span><ArrowLeft size={18}/></button>)}</nav></section>}</section>;
+function DirectoryRow({entry,go}:{entry:DirectoryEntry;go:Go}){
+ const en=useLanguage().language==='en',Icon=directoryIcons[entry.icon]??Menu,Arrow=en?ArrowRight:ArrowLeft;
+ return <button type="button" className="dc-directory-row" onClick={()=>go(entry.id)}><span className="dc-directory-icon"><Icon size={22} aria-hidden="true"/></span><span><strong>{en?entry.en:entry.he}</strong><small>{en?entry.detailEn:entry.detailHe}</small></span><Arrow size={17} aria-hidden="true"/></button>;
+}
+export function StaffHomeShortcuts({go,staffLinks}:{go:Go;staffLinks:{id:string;label:string}[]}){
+ const en=useLanguage().language==='en',entries=visibleDirectory({staffIds:staffLinks.map(l=>l.id)}).filter(e=>e.group==='staff'||e.id==='appointments'&&staffLinks.some(l=>l.id==='appointments'));
+ if(!entries.length)return null;
+ return <section className="dc-staff-home"><div className="workspace-heading"><div><span className="eyebrow">DoctorCoach</span><h1>{en?'Your team workspace':'סביבת העבודה של הצוות'}</h1><p>{en?'Go straight to the people and tasks you manage.':'גישה ישירה למתאמנים ולמשימות שבטיפולכם.'}</p></div></div><nav className="dc-directory-list" aria-label={en?'Staff shortcuts':'קיצורי הצוות'}>{entries.map(entry=><DirectoryRow key={entry.id} entry={entry} go={go}/>)}</nav></section>;
+}
+export function MoreArea({go,staffLinks=[],activeWorkout=false,focusSearch=false}:{go:Go;staffLinks?:{id:string;label:string}[];signedIn?:boolean;activeWorkout?:boolean;focusSearch?:boolean}){
+ const {language}=useLanguage(),en=language==='en',input=useRef<HTMLInputElement>(null),[query,setQuery]=useState('');
+ const entries=visibleDirectory({staffIds:staffLinks.map(l=>l.id),activeWorkout}),results=searchDirectory(query,entries);
+ useEffect(()=>{if(focusSearch)input.current?.focus({preventScroll:true});},[focusSearch]);
+ const searchActive=!!query.trim();
+ return <section className="navigation-hub dc-directory" dir={en?'ltr':'rtl'}><div className="workspace-heading"><div><span className="eyebrow">DoctorCoach</span><h1>{en?'Find anything':'כל הכלים'}</h1><p>{en?'Search for a task or browse by topic.':'מה תרצו לעשות? חפשו פעולה או בחרו נושא.'}</p></div></div>
+ <div className="dc-directory-search"><Search size={21} aria-hidden="true"/><input ref={input} type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder={en?'e.g. squat, coach, pain, payments':'למשל: סקוואט, תור, כאב, מנוי'} aria-label={en?'Search tools':'חיפוש כלים'}/>{query&&<button type="button" onClick={()=>{setQuery('');input.current?.focus();}} aria-label={en?'Clear search':'נקה חיפוש'}><X size={19}/></button>}</div>
+ {searchActive?<section className="dc-directory-group"><h2 role="status">{en?'Search results':'תוצאות חיפוש'} · {results.length}</h2>{results.length?<nav className="dc-directory-list" aria-label={en?'Search results':'תוצאות חיפוש'}>{results.map(entry=><DirectoryRow key={entry.id} entry={entry} go={go}/>)}</nav>:<p>{en?'No match. Try another word or browse all topics.':'לא נמצאו תוצאות. נסו מילה אחרת או עברו בין הנושאים.'}</p>}</section>:<div className="dc-directory-groups">{directoryGroups.map(group=>{const rows=results.filter(e=>e.group===group.id);if(!rows.length)return null;return <section key={group.id} className="dc-directory-group"><h2>{en?group.en:group.he}</h2><nav className="dc-directory-list" aria-label={en?group.en:group.he}>{rows.map(entry=><DirectoryRow key={entry.id} entry={entry} go={go}/>)}</nav></section>;})}</div>}
+ </section>;
 }
 export function SiteIntroduction({go,completed}:{go:Go;completed:boolean}){
  const english=useLanguage().language==='en';

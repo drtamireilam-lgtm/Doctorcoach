@@ -1,0 +1,40 @@
+name: DoctorCoach navigation refresh
+on:
+  pull_request:
+    paths:
+      - 'apps/doctorcoach-standalone/app/**'
+      - 'apps/doctorcoach-standalone/components/site-areas.tsx'
+      - 'apps/doctorcoach-standalone/lib/*navigation*.ts'
+      - 'apps/doctorcoach-standalone/scripts/premium-ui-3-browser-smoke.mjs'
+      - '.github/workflows/navigation-refresh.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  navigation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/doctorcoach-standalone
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: node --experimental-strip-types --test tests/navigation-directory.test.mjs tests/mobile-navigation.test.mjs tests/navigation-tour.test.mjs tests/trainee-ux-refactor.test.mjs
+      - name: Bilingual navigation and search on real application shell
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_NAV_ONLY: '1'
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: navigation-refresh-evidence
+          path: apps/doctorcoach-standalone/.sites-runtime/ui3-evidence
+          include-hidden-files: true
+          retention-days: 7

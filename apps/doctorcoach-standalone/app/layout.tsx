@@ -19,6 +19,7 @@ import './clinical.css';
 import './premium-home.css';
 import './premium-ui-3.css';
 import './workout-experience.css';
+import './navigation-refresh.css';
 import {PrivacyLinks} from '../components/privacy-links';
 import {LanguageProvider} from '../components/language-provider';
 import { ThemeProvider } from '../components/theme-provider';
