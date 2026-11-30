@@ -25,7 +25,7 @@ function setLine({effects=false,document:doc}={}){
  const modules={'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language:'he'})},'react':react,'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})},'../lib/content':{exercises:[],templates:[]},'./load-unit-picker':{useLoadUnit:()=> 'kg'},'../lib/localization':{displayLocale:()=> 'he-IL'},'../lib/training':training,'../lib/set-load':loads,'../lib/load-units':units,'../lib/effort':effort,'../lib/workout-sections':sections,'../lib/workout-navigation':navigation,'../lib/workout-days':days,'../lib/workout-experience':experience};
  modules['../lib/set-autosave']=autosave;
  vm.runInNewContext(code,{exports,document:doc,setTimeout,clearTimeout,queueMicrotask,require:name=>modules[name]??{}});
- const render=props=>{cursor=0;return exports.RenderSetLine(props)};render.flush=()=>{for(const fn of pendingEffects.splice(0))fn()};return render;
+ const render=props=>{cursor=0;return exports.RenderSetLine({focusMode:false,...props})};render.flush=()=>{for(const fn of pendingEffects.splice(0))fn()};return render;
 }
 function nodes(node){if(!node||typeof node!=='object')return [];return [node,...[node.props?.children].flat(Infinity).flatMap(nodes)];}
 function label(node){if(node==null||typeof node==='boolean')return '';if(typeof node==='string'||typeof node==='number')return String(node);return (Array.isArray(node)?node:[node.props?.children]).flat(Infinity).map(label).join('');}
@@ -108,4 +108,15 @@ test('confirmed saved-set primary action cannot undo completion after autosave',
  await draw().find(n=>n.props?.className?.startsWith('set-save')).props.onClick();
  assert.equal(writes,0);assert.equal(item.results[0].done,true);
  assert.equal(draw().find(n=>n.props?.className==='set-entry-body').props.hidden,true);
+});
+
+test('focused view compacts upcoming sets without removing their fields',()=>{
+ const item={...training.defaultPrescription('goblet'),name:'Synthetic squat',sets:2,results:[{done:false,weight:20,amount:8,actualRpe:null},{done:false,weight:20,amount:8,actualRpe:null}]};
+ const controller={busy:false,feed:{active:{id:'focus',items:[item],before:0},history:[]}};
+ const render=setLine(),draw=focusMode=>nodes(render({item,index:1,controller,focusMode,hasOtherDraft:false,onDirty:()=>{}}));
+ assert.equal(draw(true).find(n=>n.props?.className==='set-entry-body').props.hidden,true);
+ assert.ok(draw(true).find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')));
+ assert.equal(draw(false).find(n=>n.props?.className==='set-entry-body').props.hidden,false);
+ draw(true).find(n=>n.props?.className==='set-edit').props.onClick();
+ assert.equal(draw(true).find(n=>n.props?.className==='set-entry-body').props.hidden,false);
 });
