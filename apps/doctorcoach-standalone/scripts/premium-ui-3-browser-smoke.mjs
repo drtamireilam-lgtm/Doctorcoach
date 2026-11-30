@@ -1,5 +1,5 @@
 import {workoutHistoryAnchor} from '../lib/workout-history-navigation.ts';
-import {workoutExerciseAnchor,workoutSetAnchor} from '../lib/workout-navigation.ts';
+import {workoutExerciseAnchor,workoutSetAnchor,workoutToolAnchor} from '../lib/workout-navigation.ts';
 import {verifyWorkoutRecovery} from './fixtures/workout-recovery-browser.mjs';
 // Actual application components, synthetic local responses only. No remote service access.
 import assert from 'node:assert/strict';
@@ -389,12 +389,25 @@ try{
    await page.goto(`http://127.0.0.1:37866/?lang=${language}&guided=${previous.id}#workout`);await page.reload();
    const guide=page.locator('.dc-workout-guide');await guide.waitFor();
    assert.equal(await guide.getAttribute('data-workout-guide'),'open');assert.equal(await guide.getAttribute('data-guide-phase'),'record');
+   assert.equal(await page.locator('.next-workout-set').count(),0,'The action card replaces the obsolete next-set card');
+   const action=guide.locator('.dc-workout-action-snapshot');
+   assert.equal(await action.getAttribute('data-workout-action-kind'),'set');assert.equal(await action.getAttribute('data-workout-action-anchor'),workoutSetAnchor(previous.id,previous.items[0],0));
+   assert.match(await action.locator('[data-workout-current-value=weight]').innerText(),/20/);assert.match(await action.locator('[data-workout-current-value=amount]').innerText(),/10/);
+   const actionInk=await action.evaluate(el=>({surface:getComputedStyle(el).backgroundColor,ink:getComputedStyle(el.querySelector('.dc-workout-action-heading strong')).color}));
+   assert.ok(contrast(rgbHex(actionInk.surface),rgbHex(actionInk.ink))>=4.5,'Next action contrast in '+theme);
+
    assert.equal(await guide.locator('[data-guide-kind=set] article').count(),3);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    const contrastInfo=await guide.evaluate(el=>({surface:getComputedStyle(el).backgroundColor,text:getComputedStyle(el.querySelector('h2')).color}));assert.ok(contrast(rgbHex(contrastInfo.surface),rgbHex(contrastInfo.text))>=4.5,'Workout guidance contrast in '+theme);
    await guide.screenshot({path:join(evidence,`guided-first-workout-${language}-${width}.png`),style:'.dc-rest-timer,.mobile-bottom-nav{visibility:hidden!important}'});
    const targetBox=await guide.locator('[data-guide-action=target]').boundingBox(),headingBox=await guide.locator('h2').boundingBox(),fieldBox=await guide.locator('.dc-workout-guide-fields').boundingBox();assert.ok(targetBox.y>=headingBox.y&&targetBox.y+targetBox.height<=fieldBox.y,'Jump action remains before the detailed explanations');
    await guide.locator('.dc-workout-guide-toggle').click();assert.equal(await guide.getAttribute('data-workout-guide'),'closed');await page.reload();await guide.waitFor();assert.equal(await guide.getAttribute('data-workout-guide'),'closed');
+   await guide.locator('.dc-workout-action-snapshot').waitFor();assert.equal(await guide.locator('[data-guide-action=target]').isVisible(),true,'Experienced view retains the next action when help is collapsed');
+   const demoAnchor=workoutToolAnchor(previous.id,previous.items[0],'demo'),painAnchor=workoutToolAnchor(previous.id,previous.items[0],'pain');
+   await guide.locator('[data-guide-action=demo]').click();await page.waitForFunction(id=>document.activeElement?.id===id,demoAnchor);assert.equal(await page.locator('details.workout-exercise-settings').first().getAttribute('open'),'');await page.locator('details.workout-exercise-settings').first().locator(':scope>summary').click();
+   await guide.locator('[data-guide-action=pain]').click();await page.waitForFunction(id=>document.activeElement?.id===id,painAnchor);const pain=page.locator('[id="'+painAnchor+'"]');assert.equal(await pain.locator('button[aria-expanded]').first().getAttribute('aria-expanded'),'true');await pain.locator('button[aria-expanded]').first().click();
+   assert.equal((await trainingFixture.training.feed(client.userId)).active.completedSets,0,'Demo/pain links do not record performance');
+
    await guide.locator('.dc-workout-guide-toggle').click();
    await guide.locator('.dc-workout-guide-more').click();await guide.locator('.dc-workout-guide-explainer').waitFor();await guide.locator('.dc-workout-guide-more').click();
    await guide.locator('[data-guide-action=target]').click();await page.waitForFunction(id=>document.activeElement?.id===id,workoutSetAnchor(previous.id,previous.items[0],0));
@@ -403,6 +416,10 @@ try{
    await inputs.nth(0).fill('20');await inputs.nth(1).fill('10');await inputs.nth(3).fill('8');await page.waitForTimeout(1100);assert.equal(await guide.getAttribute('data-guide-phase'),'record','Autosaving values must not count as completing a set');
    await firstLine.locator('.set-save').click();await firstLine.locator('[data-completed-summary]').waitFor();
    await page.waitForFunction(()=>document.querySelector('.dc-workout-guide')?.getAttribute('data-guide-phase')==='continue');
+   await page.waitForFunction(anchor=>document.querySelector('.dc-workout-action-snapshot')?.getAttribute('data-workout-action-anchor')===anchor,workoutSetAnchor(previous.id,previous.items[0],1));
+   assert.match(await guide.locator('.dc-workout-action-previous').innerText(),/20/);
+   assert.equal(await page.locator('.session-exercise[data-workout-current=true]').count(),1);
+
    assert.equal((await trainingFixture.training.feed(client.userId)).active.completedSets,1);
    const timer=page.locator('#workout-rest-timer');const initialClock=await timer.locator('output').textContent();
    await guide.locator('[data-guide-action=rest]').click();await page.waitForFunction(()=>document.activeElement?.id==='workout-rest-timer');
@@ -438,7 +455,7 @@ try{
   await page.setViewportSize({width,height:900});await page.goto(`http://127.0.0.1:37866/?lang=${language}#workout`);await page.reload();
   if(await page.locator('.session-exercise .exercise-disclosure-toggle').first().getAttribute('aria-expanded')==='false')await page.locator('.session-exercise .exercise-disclosure-toggle').first().click();
   const view=page.locator('.dc-workout-view');await view.waitFor();
-  if(workout4){const guide=page.locator('.dc-workout-guide');await guide.waitFor();assert.equal(await guide.getAttribute('data-workout-guide'),'closed','Experienced accounts start with guidance collapsed');await guide.locator('.dc-workout-guide-toggle').click();assert.equal(await guide.getAttribute('data-workout-guide'),'open');await guide.locator('.dc-workout-guide-toggle').click();}
+  if(workout4){const guide=page.locator('.dc-workout-guide');await guide.waitFor();assert.equal(await guide.getAttribute('data-workout-guide'),'closed','Experienced accounts start with guidance collapsed');assert.equal(await guide.locator('.dc-workout-action-snapshot').isVisible(),true);await guide.locator('.dc-workout-guide-toggle').click();assert.equal(await guide.getAttribute('data-workout-guide'),'open');await guide.locator('.dc-workout-guide-toggle').click();}
 
   const pendingRows=page.locator('.session-exercise').first().locator('.set-line');
   assert.equal(await pendingRows.nth(0).locator('.set-entry-body').isVisible(),true);
@@ -483,6 +500,8 @@ try{
 
   let persisted=(await trainingFixture.training.feed(client.userId)).active;
   assert.equal(persisted.completedSets,1);assert.equal(persisted.items[0].results[0].weight,60);assert.equal(persisted.items[0].results[0].actualRpe,6);assert.ok(persisted.items[0].results[1].weight>60,'Lower actual RPE must suggest more load for the next set');
+  if(workout4){const focus=page.locator('.dc-workout-action-snapshot');await page.waitForFunction(anchor=>document.querySelector('.dc-workout-action-snapshot')?.getAttribute('data-workout-action-anchor')===anchor,workoutSetAnchor(started.id,persisted.items[0],1));await focus.locator('[data-workout-reference=saved-automatic]').waitFor();}
+
   if(workout4){
    const suggested=persisted.items[0].results[1].weight;assert.ok(Math.abs(suggested-62.8571)<.0001,'Continuous next-set load should persist without equipment rounding');
    const timer=page.getByRole('region',{name:language==='en'?'Rest timer':'טיימר מנוחה'});

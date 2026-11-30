@@ -420,3 +420,29 @@ html[data-custom-theme] :is(.dc-post-workout,.dc-home-followup){--text:var(--dc-
 .dc-home-weekly-preview progress::-moz-progress-bar{border-radius:99px;background:var(--dc-canvas-accent,var(--accent-red))}
 /* The photographic hero uses white type; reset its inherited ink for the normal-theme action surface. */
 html[data-custom-theme] .dc-home-daily-actions{--dc-text:var(--dc-card-text);--dc-muted:var(--dc-card-muted);--text:var(--dc-card-text);--muted:var(--dc-card-muted);--line:var(--dc-card-line)}
+
+/* A single always-visible action snapshot; instructional detail remains optional. */
+.dc-workout-action-snapshot{margin-block:12px 8px;display:grid;gap:10px;min-width:0;padding:14px;border:1px solid var(--dc-hairline,var(--line));border-radius:16px;background:var(--raised);color:var(--text)}
+.dc-workout-action-heading{display:flex;align-items:center;gap:10px;min-width:0}
+.dc-workout-action-heading>div{min-width:0;display:grid;gap:3px;flex:1}
+.dc-workout-action-icon{width:44px;height:44px;flex:0 0 44px;border-radius:12px;display:grid;place-items:center;background:var(--dc-surface,var(--card));color:var(--dc-canvas-accent,var(--accent-red))}
+.dc-workout-action-heading strong{font-size:clamp(1.05rem,2vw,1.35rem);line-height:1.4;overflow-wrap:anywhere}
+.dc-workout-action-heading small,.dc-workout-action-caption,.dc-workout-action-reference small,.dc-workout-action-complete small{font-size:.79rem;line-height:1.45;color:var(--muted);display:block}
+.dc-workout-action-values{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;min-width:0}
+.dc-workout-action-values article{display:grid;gap:5px;align-content:start;min-width:0;padding:8px;border:1px solid var(--dc-hairline,var(--line));border-radius:12px;background:var(--dc-surface,var(--card))}
+.dc-workout-action-values small{font-size:.75rem;color:var(--muted);overflow-wrap:anywhere}
+.dc-workout-action-values strong{font-size:clamp(1rem,2.2vw,1.35rem);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;line-height:1.3}
+.dc-workout-action-reference{border:1px solid var(--dc-hairline,var(--line));border-inline-start:3px solid var(--dc-canvas-accent,var(--accent-red));border-radius:12px;padding:9px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 10px;align-items:center}
+.dc-workout-action-reference strong{font-size:.82rem;overflow-wrap:anywhere}
+.dc-workout-action-reference>bdi{font-weight:750;color:var(--dc-canvas-accent,var(--accent-red));font-variant-numeric:tabular-nums}
+.dc-workout-action-reference small{grid-column:1/-1}
+.dc-workout-action-previous{display:grid;gap:5px}
+.dc-workout-action-previous p{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:3px 8px;font-size:.79rem;color:var(--muted);margin:0;line-height:1.4}
+.dc-workout-action-previous bdi{color:var(--text);font-weight:650}
+.dc-workout-action-controls{margin-block-start:9px}
+.dc-workout-action-controls .button{min-height:44px}
+.dc-workout-action-complete{display:flex;align-items:center;gap:10px}
+.dc-workout-action-complete>svg{flex:none;color:var(--dc-canvas-accent,var(--accent-red))}
+.dc-ui3 .workout-exercises [data-workout-current=true]{border-color:var(--dc-canvas-accent,var(--accent-red))}
+.dc-ui3 .workout-exercises [data-workout-current=true]>.exercise-disclosure-heading{border-inline-start:3px solid var(--dc-canvas-accent,var(--accent-red))}
+@media(max-width:480px){.dc-workout-action-snapshot{padding:10px}.dc-workout-action-values article{padding:7px 5px}.dc-workout-action-values strong{font-size:1rem}.dc-workout-action-controls .button[data-guide-action=target]{flex:1 0 100%}.dc-workout-action-controls .button:not([data-guide-action=target]){flex:1 1 40%}}
