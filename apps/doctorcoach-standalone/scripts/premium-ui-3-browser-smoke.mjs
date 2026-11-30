@@ -1,5 +1,5 @@
 import {workoutHistoryAnchor} from '../lib/workout-history-navigation.ts';
-import {workoutExerciseAnchor} from '../lib/workout-navigation.ts';
+import {workoutExerciseAnchor,workoutSetAnchor} from '../lib/workout-navigation.ts';
 import {verifyWorkoutRecovery} from './fixtures/workout-recovery-browser.mjs';
 // Actual application components, synthetic local responses only. No remote service access.
 import assert from 'node:assert/strict';
