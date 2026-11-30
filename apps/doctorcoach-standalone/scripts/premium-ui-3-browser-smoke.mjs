@@ -34,12 +34,13 @@ const now=new Date().toISOString();
 const item={exerciseId:'bench',sets:3,reps:10,unit:'reps',weight:20,notes:'',targetRpe:7};
 const active={id:'synthetic-ui3-session',status:'active',planMode:'self',items:[{...item,name:'לחיצת חזה — שם תרגיל ארוך לבדיקת פריסה',results:[{done:true,amount:10,weight:20,actualRpe:7},{done:false,amount:10,weight:20},{done:false,amount:10,weight:20}]}],startedAt:now,finishedAt:null,before:0,after:null,plannedSets:3,completedSets:1,version:1};
 const history=[1,3,6,12].map((days,i)=>({...active,id:'synthetic-history-'+i,status:'completed',startedAt:new Date(Date.now()-days*86400000).toISOString(),finishedAt:new Date(Date.now()-days*86400000+1800000).toISOString(),completedSets:3,after:1,items:active.items.map(item=>({...item,results:item.results.map(r=>({...r,done:true,weight:30-i*2,actualRpe:7}))}))}));
-const feed={active,history,stats:{total:4,week:3,sets:12}};
+const feed={ownerId:'synthetic-ui3',active,history,stats:{total:4,week:3,sets:12}};
 const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jerusalem',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const access={mode:'self',canBuild:true,canStart:true,selfUntil:'2099-01-01',programId:null,programTitle:null};
 const onboarding={intake:{answers:{name:'חשבון בדיקה מקומי'},completed:true,tourCompleted:true,version:1,updatedAt:now},consents:{terms:true,privacy:true,health:true,team:true},consentRevision:'2026-09-28.1',reviews:[],team:[],staffRole:null,canAdmin:false,trainingBlocked:false};
 const responses={
  '/api/preferences/appearance':{ownerId:'synthetic-ui3',version:1,appearance},
+ '/api/preferences/home':{ownerId:'synthetic-ui3',version:0,arrangement:{primary:['training','progress','consult'],secondary:['metrics','learning','support']}},
  '/api/account':{signedIn:true,canManageServices:false,careRole:null},
  '/api/program':{items:[item],access,split:null,workoutPreference:{mode:'fixed',version:0}},
  '/api/training':feed,'/api/logs':{logs:[]},'/api/favorites':{favorites:[]},'/api/onboarding':onboarding,
@@ -77,6 +78,10 @@ try{
    }catch(e){return route.fulfill({status:e.status??400,json:{error:e.message}});}
   }
   if(u.pathname.startsWith('/api/')){
+   if(u.pathname==='/api/preferences/home'&&r.method()==='POST'){
+    const payload=r.postDataJSON(),old=responses['/api/preferences/home'];if(payload.expectedOwnerId!==old.ownerId||payload.version!==old.version)return route.fulfill({status:409,json:{error:'Synthetic layout conflict'}});
+    responses['/api/preferences/home']={...old,version:old.version+1,arrangement:payload.arrangement};return route.fulfill({status:200,json:responses['/api/preferences/home']});
+   }
    if(r.method()!=='GET')return route.fulfill({status:405,json:{error:'Synthetic screenshot fixture does not accept mutations'}});
    const value=responses[u.pathname];return route.fulfill({status:value?200:401,json:value??{error:'No synthetic data for this resource'}});
   }
@@ -187,6 +192,24 @@ try{
    await dashboard.screenshot({path:join(evidence,`progress-dashboard-${language}-${width}.png`),style:'.topbar,.mobile-bottom-nav,.dc-task-nav,.whatsapp-booking{visibility:hidden!important}'});
    const technique=page.locator('.dc-progress-technique');await technique.locator('summary').click();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`Expanded technique tools ${language} ${width}`);await technique.locator('summary').click();
    responses['/api/training']=originalTraining;
+   // Home arrangement uses a disposable account preference fixture; compare true DOM order after reload.
+   const defaultHome=structuredClone(responses['/api/preferences/home']);responses['/api/training']={...feed,active:null};
+   await page.goto(`http://127.0.0.1:37866/?lang=${language}#home`);await page.reload();
+   const personalize=page.locator('.dc-home-personalization');await personalize.getByRole('button',{name:en?'Personalize':'התאמה אישית',exact:true}).click();
+   await personalize.locator('[data-home-layout-entry="progress"]').getByRole('button',{name:en?'Move up: My progress':'הזזה למעלה: ההתקדמות שלי'}).click();
+   const support=personalize.locator('[data-home-layout-entry="support"]');await support.getByRole('button',{name:en?'Move up: Support, file & appointments':'הזזה למעלה: ליווי, תיק ותורים'}).click();await support.getByRole('button',{name:en?'Move up: Support, file & appointments':'הזזה למעלה: ליווי, תיק ותורים'}).click();
+   await personalize.screenshot({path:join(evidence,`home-arrange-${language}-${width}.png`),style:'.topbar,.mobile-bottom-nav,.dc-task-nav,.whatsapp-booking{visibility:hidden!important}'});
+   await personalize.getByRole('button',{name:en?'Save home order':'שמירת סדר דף הבית',exact:true}).click();
+   await page.waitForFunction(()=>document.querySelector('.dc-home-primary-grid')?.getAttribute('data-home-primary-first')==='progress');
+   const order=()=>page.locator('.dc-home-primary-grid [data-home-destination]').evaluateAll(nodes=>nodes.map(n=>n.dataset.homeDestination));
+   assert.deepEqual(await order(),['history','plan','consult']);
+   assert.deepEqual(await page.locator('.dc-home-chapter').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-labelledby'))),['dc-home-start','dc-home-support','dc-home-metrics','dc-home-learning']);
+   await page.reload();await page.waitForFunction(()=>document.querySelector('.dc-home-primary-grid')?.getAttribute('data-home-primary-first')==='progress');assert.deepEqual(await order(),['history','plan','consult']);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`Personal home ${language} ${width}`);
+   await page.locator('.dc-home-primary-grid').screenshot({path:join(evidence,`home-personalized-${language}-${width}.png`),style:'.topbar,.mobile-bottom-nav,.dc-task-nav,.whatsapp-booking{visibility:hidden!important}'});
+   responses['/api/training']=feed;await page.reload();await page.waitForFunction(()=>document.querySelector('#home-workout-progress'));
+   assert.deepEqual(await order(),['plan','history','consult']);assert.equal(responses['/api/preferences/home'].arrangement.primary[0],'progress');
+   responses['/api/preferences/home']=defaultHome;
    cases.push({language,width,search:true,relatedNavigation:true,permissionFiltering:true,logoHome:true});
   }
   responses['/api/account']={signedIn:true,canManageServices:false,careRole:'coach'};

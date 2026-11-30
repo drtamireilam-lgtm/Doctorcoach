@@ -1,6 +1,7 @@
 'use client';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {PremiumHome} from './premium-home';
+import {PersonalizedHome} from './personalized-home';
 import {Localize,useLanguage} from "../components/language-provider";
 import {ArrowRight,HelpCircle,ArrowLeft,Home,UserRound,ClipboardList,History,Menu,BookOpen,Accessibility,MessagesSquare,Settings2,Users,CalendarDays,HeartPulse,Film,Search,Play,ShieldCheck,FolderHeart,Utensils,Dumbbell,X,Stethoscope,Gauge,Phone,UserRoundCog,Gavel} from 'lucide-react';
 import {areaFor,areaLinks,mobileTabFor,traineeAreas,isAccountSection,traineePrimaryNav} from '../lib/mobile-navigation';
@@ -12,8 +13,9 @@ export function AccountShortcut({section,go}:{section:string;go:Go}){
  const english=useLanguage().language==='en',label=english?'Settings & account':'הגדרות וחשבון';
  return <button type="button" className="account-shortcut" data-nav-target="settings" aria-label={label} title={label} aria-current={isAccountSection(section)?'page':undefined} onClick={()=>go('settings')}><Settings2 size={20} aria-hidden="true"/><span>{label}</span></button>;
 }
-export function HomeIntroduction({go,completed,returning,weeklyWorkouts=null,activeWorkout=false,trainingBlocked=false,workoutAction,exerciseCount,name,programTitle,workoutProgress,nextStepContent,todayWorkoutContent}:{todayWorkoutContent?:ReactNode;nextStepContent?:ReactNode;programTitle?:string|null;workoutProgress?:{completed:number;planned:number}|null;workoutAction?:ReactNode;exerciseCount?:number;name?:string;go:Go;completed:boolean;returning:boolean;weeklyWorkouts?:number|null;activeWorkout?:boolean;trainingBlocked?:boolean}){
- return <PremiumHome todayWorkoutContent={todayWorkoutContent} nextStepContent={nextStepContent} go={go} completed={completed} returning={returning} weeklyWorkouts={weeklyWorkouts} activeWorkout={activeWorkout} trainingBlocked={trainingBlocked} workoutAction={workoutAction} exerciseCount={exerciseCount} name={name} programTitle={programTitle} workoutProgress={workoutProgress}/>;
+export function HomeIntroduction({go,completed,returning,weeklyWorkouts=null,activeWorkout=false,trainingBlocked=false,workoutAction,exerciseCount,name,programTitle,workoutProgress,nextStepContent,todayWorkoutContent,personalizeOwnerId}:{personalizeOwnerId?:string;todayWorkoutContent?:ReactNode;nextStepContent?:ReactNode;programTitle?:string|null;workoutProgress?:{completed:number;planned:number}|null;workoutAction?:ReactNode;exerciseCount?:number;name?:string;go:Go;completed:boolean;returning:boolean;weeklyWorkouts?:number|null;activeWorkout?:boolean;trainingBlocked?:boolean}){
+ const props={todayWorkoutContent,nextStepContent,go,completed,returning,weeklyWorkouts,activeWorkout,trainingBlocked,workoutAction,exerciseCount,name,programTitle,workoutProgress};
+ return personalizeOwnerId?<PersonalizedHome key={personalizeOwnerId} ownerId={personalizeOwnerId} {...props}/>:<PremiumHome {...props}/>;
 }
 const directoryIcons:Record<string,typeof Home>={home:Home,training:Dumbbell,play:Play,heart:HeartPulse,readiness:Gauge,consult:Stethoscope,contact:Phone,permissions:UserRoundCog,judge:Gavel,progress:History,nutrition:Utensils,book:BookOpen,anatomy:Accessibility,video:Film,file:FolderHeart,clipboard:ClipboardList,messages:MessagesSquare,calendar:CalendarDays,users:Users,settings:Settings2,shield:ShieldCheck,help:HelpCircle};
 export function SearchShortcut({open}:{open:()=>void}){
