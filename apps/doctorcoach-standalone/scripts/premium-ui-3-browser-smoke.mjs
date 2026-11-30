@@ -110,7 +110,22 @@ try{
   return route.continue();
  });
  const page=await context.newPage();const duplicateKeyErrors=[];page.on('console',m=>{if(m.type()==='error'&&m.text().includes('Encountered two children with the same key'))duplicateKeyErrors.push(m.text());});page.setDefaultTimeout(120000);page.setDefaultNavigationTimeout(120000);page.on('pageerror',e=>{errors.push(e.message);console.error('Browser error:',e.message);});
- if(process.env.DC_PROGRAM_NAV_ONLY==='1'){
+ if(process.env.DC_OWNER_ONLY==='1'){
+  responses['/api/team-photos']={photos:[{memberId:'tamir',url:'/branding/doctorcoach-drc-v1.webp',version:1},{memberId:'nadav',url:'/branding/doctorcoach-drc-v1.webp',version:1},{memberId:'lior',url:'/branding/doctorcoach-drc-v1.webp',version:1}]};
+  responses['/api/services']={services:[...defaultServices,{...defaultServices[0],id:'old-coach',provider:'nadav',title:'Retired coach service'},{...defaultServices[0],id:'old-dietitian',provider:'lior',title:'Retired dietitian service'}]};
+  const cases=[];
+  for(const language of ['he','en'])for(const width of [390,1440]){
+   await page.setViewportSize({width,height:900});
+   for(const section of ['pro','consult','contact']){
+    await page.goto('http://127.0.0.1:37866/?lang='+language+'&ownerWidth='+width+'#'+section);await page.locator('.dc-ui3').waitFor();await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
+    if(section==='pro'){await page.locator('.team-card h2').waitFor();assert.equal(await page.locator('.team-card').count(),1);assert.match(await page.locator('.team-card h2').innerText(),language==='he'?/תמיר עילם/:/Tamir Eilam/);}
+    if(section==='consult'){await page.locator('.consultation-workspace .service-catalog .service-card').first().waitFor();assert.equal(await page.locator('.consultation-workspace .service-catalog .service-card').count(),3);}
+    const content=await page.locator('main').innerText();assert.doesNotMatch(content,/נדב|Nadav|ליאור זליקסון|Lior Zelikson|Retired coach service|Retired dietitian service/iu);assert.doesNotMatch(await page.locator('main a[href]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href')).join(' ')),/nadav\.ron|liorzelikson|נדב/u);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:join(evidence,`owner-${section}-${language}-${width}.png`),fullPage:true});cases.push({language,width,section});
+   }
+  }
+  assert.deepEqual(errors,[]);assert.deepEqual(duplicateKeyErrors,[]);await writeFile(join(evidence,'owner-results.json'),JSON.stringify({cases,errors},null,2));console.log(JSON.stringify({ownerOnly:cases,errors}));
+ }else if(process.env.DC_PROGRAM_NAV_ONLY==='1'){
   responses['/api/program']={...responses['/api/program'],split:{kind:'ab',days:[{id:'1',label:'A'},{id:'2',label:'B'}],version:1},items:[{...item,dayId:'1',occurrenceId:'program-a',workoutSection:'main'},{...defaultPrescription('goblet'),dayId:'2',occurrenceId:'program-b',workoutSection:'warmup'}]};
   responses['/api/training']={...feed,active:null};const cases=[];
   for(const language of ['he','en'])for(const width of [320,390,1440]){

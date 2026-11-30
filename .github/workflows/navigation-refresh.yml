@@ -38,6 +38,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: node --experimental-strip-types --test tests/navigation-directory.test.mjs tests/mobile-navigation.test.mjs tests/navigation-tour.test.mjs tests/trainee-ux-refactor.test.mjs tests/trainee-home-ui.test.mjs
+      - name: Owner-only public profiles and consultations
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_OWNER_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/owner-only-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
       - name: Bilingual visual onboarding and saved path
         env:
           DC_CHROMIUM: /usr/bin/google-chrome
@@ -97,5 +104,6 @@ jobs:
             apps/doctorcoach-standalone/.sites-runtime/progress-topics-evidence
             apps/doctorcoach-standalone/.sites-runtime/self-program-evidence
             apps/doctorcoach-standalone/.sites-runtime/program-editor-evidence
+            apps/doctorcoach-standalone/.sites-runtime/owner-only-evidence
           include-hidden-files: true
           retention-days: 7

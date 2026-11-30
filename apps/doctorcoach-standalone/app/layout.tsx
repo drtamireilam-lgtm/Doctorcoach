@@ -27,7 +27,7 @@ import {LanguageProvider} from '../components/language-provider';
 import { ThemeProvider } from '../components/theme-provider';
 export const metadata: Metadata = {
   title: 'DoctorCoach | תנועה חכמה',
-  description: 'תרגילי כוח, התאמות סביב פציעות ותוכנית אימונים אישית עם נדב רון וד״ר תמיר עילם',
+  description: 'תרגילי כוח, התאמות סביב פציעות ותוכנית אימונים אישית עם ד״ר תמיר עילם',
   applicationName: 'DoctorCoach',
   appleWebApp: { capable: true, title: 'DoctorCoach', statusBarStyle: 'black-translucent' },
   icons: { icon: [{url:'/icons/favicon-32-drc-v1.png',sizes:'32x32',type:'image/png'},{url:'/icons/favicon-64-drc-v1.png',sizes:'64x64',type:'image/png'}], apple: '/icons/apple-touch-icon-drc-v1.png' },

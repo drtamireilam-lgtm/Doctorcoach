@@ -6,18 +6,20 @@ import {teamPhotoStore,readTeamPhotoBody,MAX_TEAM_PHOTO_BYTES} from '../lib/team
 import {platform,doctor,coach,client} from './platform-db.mjs';
 const png=new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,0]);
 function fixture(t){const f=platform(t),objects=new Map();const bucket={async put(key,bytes){objects.set(key,bytes.slice());},async delete(key){objects.delete(key);}};return {...f,objects,bucket,photos:teamPhotoStore(f.db,doctor.email)};}
-test('Lior is restored alongside Tamir and Nadav with his retained professional profile',()=>{
- assert.deepEqual(visibleTeamProfiles.map(p=>p.id),['tamir','nadav','lior']);
- const lior=teamProfiles.find(p=>p.id==='lior');assert.equal(lior.visible,true);assert.equal(lior.instagram,'liorzelikson');assert.ok(lior.bio&&lior.nameEn);
+test('only Tamir has a public profile',()=>{
+ assert.deepEqual(visibleTeamProfiles.map(p=>p.id),['tamir']);
+ assert.deepEqual(teamProfiles.map(p=>p.id),['tamir']);assert.equal(teamProfiles[0].instagram,'dr.tamireilam');
 });
 test('portraits are independent, bounded to known public members, and publication is administrator-only',async t=>{
  const f=fixture(t);await f.connect();
  for(const user of [null,coach,client])await assert.rejects(()=>f.photos.upload(user,f.bucket,'tamir',0,'image/png',png,true),e=>[401,403].includes(e.status));
  await assert.rejects(()=>f.photos.upload(doctor,f.bucket,'unknown',0,'image/png',png,true),e=>e.status===404);
  await assert.rejects(()=>f.photos.upload(doctor,f.bucket,'tamir',0,'image/png',png,false));assert.equal(f.objects.size,0);
- const tamir=await f.photos.upload(doctor,f.bucket,'tamir',0,'image/png',png,true);const nadav=await f.photos.upload(doctor,f.bucket,'nadav',0,'image/png',png,true);
- assert.equal(tamir.version,1);assert.equal(nadav.version,1);assert.equal((await f.photos.list()).filter(p=>p.url).length,2);
- assert.notEqual((await f.photos.readable('tamir')).object_key,(await f.photos.readable('nadav')).object_key);
+ const tamir=await f.photos.upload(doctor,f.bucket,'tamir',0,'image/png',png,true);assert.equal(tamir.version,1);
+ for(const id of ['nadav','lior']){await assert.rejects(()=>f.photos.upload(doctor,f.bucket,id,0,'image/png',png,true),e=>e.status===404);await assert.rejects(()=>f.photos.readable(id),e=>e.status===404);}
+ assert.deepEqual((await f.photos.list()).map(p=>p.memberId),['tamir']);
+ // Previously published photos remain stored but are neither listed nor served.
+ const historicalKey='team-photos/nadav/previous';f.objects.set(historicalKey,png);f.sql.prepare("INSERT INTO team_photos(member_id,object_key,mime,bytes,version,updated_at,updated_by) VALUES(?,?,?,?,?,?,?)").run('nadav',historicalKey,'image/png',png.length,1,new Date().toISOString(),doctor.userId);await assert.rejects(()=>f.photos.readable('nadav'),e=>e.status===404);assert.ok(f.objects.has(historicalKey));assert.deepEqual((await f.photos.list()).map(p=>p.memberId),['tamir']);
  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM private_documents').get().n,0);
 });
 test('failed replacement retains old picture; stale versions and concurrent uploads cannot overwrite another success',async t=>{
@@ -29,9 +31,9 @@ test('failed replacement retains old picture; stale versions and concurrent uplo
  await assert.rejects(()=>f.photos.upload(doctor,f.bucket,'tamir',1,'image/png',png,true),e=>e.status===409);
 });
 test('portrait read cannot serve an arbitrary private storage key',async t=>{
- const f=fixture(t);await f.photos.upload(doctor,f.bucket,'nadav',0,'image/png',png,true);
- f.sql.prepare("UPDATE team_photos SET object_key='private-documents/secret' WHERE member_id='nadav'").run();
- await assert.rejects(()=>f.photos.readable('nadav'),e=>e.status===404);await assert.rejects(()=>f.photos.readable('../tamir'),e=>e.status===404);
+ const f=fixture(t);await f.photos.upload(doctor,f.bucket,'tamir',0,'image/png',png,true);
+ f.sql.prepare("UPDATE team_photos SET object_key='private-documents/secret' WHERE member_id='tamir'").run();
+ await assert.rejects(()=>f.photos.readable('tamir'),e=>e.status===404);await assert.rejects(()=>f.photos.readable('../tamir'),e=>e.status===404);
 });
 test('image stream checks MIME, exact size, signature and five-MiB bound before retaining any content',async()=>{
  const req=(body=png,mime='image/png',size=String(body.length))=>new Request('https://doctorcoach.test',{method:'PUT',headers:{'Content-Type':mime,'X-File-Size':size},body});

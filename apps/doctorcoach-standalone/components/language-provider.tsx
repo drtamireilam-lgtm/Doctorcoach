@@ -22,7 +22,7 @@ export function LanguageProvider({children}:{children:ReactNode}) {
   };
   useEffect(()=>{
     document.title=language==='en'?'DoctorCoach | Smart Movement':'DoctorCoach | תנועה חכמה';
-    document.querySelector('meta[name="description"]')?.setAttribute('content',language==='en'?'Strength training, injury-aware adaptations and a personal training plan with Nadav Ron and Dr. Tamir Eilam':'תרגילי כוח, התאמות סביב פציעות ותוכנית אימונים אישית עם נדב רון וד״ר תמיר עילם');
+    document.querySelector('meta[name="description"]')?.setAttribute('content',language==='en'?'Strength training, injury-aware adaptations and a personal training plan with Dr. Tamir Eilam':'תרגילי כוח, התאמות סביב פציעות ותוכנית אימונים אישית עם ד״ר תמיר עילם');
   },[language]);
   return <LanguageContext.Provider value={{language,setLanguage}}>{children}</LanguageContext.Provider>;
 }

@@ -26,7 +26,9 @@ export function servicesStore(db: D1Database, adminEmails?: string,restricted?:{
     return row ? fromRow(row) : defaultServices.find(service => service.id === id);
   }
   return {
-    async listPublic() { return (await all()).filter(service => service.status !== 'draft').map(publicService); },
+    async listPublic() { return (await all()).filter(service => service.provider === 'tamir' && service.status !== 'draft').map(publicService); },
+    // Existing appointment records retain their original provider and terms; this is not a public catalog.
+    async listForExistingAppointments() { return (await all()).filter(service => service.status !== 'draft').map(publicService); },
     async listAdmin(user: StaffIdentity | null) { requireStaff(user); const rows=await all();if(restricted){const allowed=await db.prepare(`SELECT CASE WHEN ${restricted.guard.sql} THEN 1 ELSE 0 END allowed`).bind(...restricted.guard.args).first<{allowed:number}>();if(!allowed?.allowed)throw new ServiceError('הרשאת התזונה השתנתה.',403);}return restricted?rows.filter(s=>s.provider===restricted.provider):rows; },
     async save(user: StaffIdentity | null, input: unknown): Promise<ConsultationService> {
       const editor = requireStaff(user);

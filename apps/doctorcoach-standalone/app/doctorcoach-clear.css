@@ -493,3 +493,12 @@ html[data-custom-theme] .dc-home-daily-actions{--dc-text:var(--dc-card-text);--d
 @media(max-width:760px){.dc-progress-topic-nav{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.dc-progress-topic-copy{padding:10px}.dc-progress-topic-copy small{font-size:12px}.dc-progress-topic-icon,.dc-progress-topic-selected{width:30px;height:30px}.dc-progress-topic-card{border-radius:13px}}
 .dc-progress-topic-layout:not([data-progress-editing=true]) .progress-sort-card[data-progress-topic-panel]{border:0;background:transparent;box-shadow:none;padding:0!important;min-width:0}
 .dc-progress-topic-layout .dc-progress-layout-compact{background:transparent!important;border:0!important;box-shadow:none!important}
+
+/* One professional profile, independent of the former multi-person grid. */
+.owner-profile-grid{grid-template-columns:minmax(0,1fr);margin-block-end:20px}
+.owner-profile-grid .team-card{display:grid;grid-template-columns:minmax(0,230px) minmax(0,1fr);gap:24px;align-items:center;min-width:0}
+.owner-profile-grid .team-portrait{width:100%;height:auto;aspect-ratio:1;max-height:280px;object-fit:cover;margin:0;border-radius:18px}
+.owner-profile-grid .owner-profile-copy{display:grid;gap:10px;min-width:0;justify-items:start;text-align:start}
+.owner-profile-grid .owner-profile-copy h2,.owner-profile-grid .owner-profile-copy p{margin:0}
+.owner-profile-grid .owner-profile-copy .button{margin-block-start:8px;white-space:normal}
+@media(max-width:620px){.owner-profile-grid .team-card{grid-template-columns:minmax(0,1fr);gap:16px;justify-items:center}.owner-profile-grid .team-portrait{max-width:230px}.owner-profile-grid .owner-profile-copy{width:100%}}

@@ -45,7 +45,7 @@ export function useServiceCatalog() {
     setState('loading');
     try {
       const data = await serviceRequest<{services:PublicService[]}>('/api/services');
-      setServices(data.services); setState('ready'); setError('');
+      setServices(data.services.filter(service=>service.provider==='tamir'&&service.status!=='draft')); setState('ready'); setError('');
     } catch (failure) { setError((failure as Error).message); setState('error'); }
   }, []);
   useEffect(() => { void reload(); }, [reload]);
