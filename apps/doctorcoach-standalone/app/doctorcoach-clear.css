@@ -290,3 +290,34 @@ html.dark .dc-judge-badge{background:#2b2751;color:#e0d9ff}
 
 html[data-custom-theme] .dc-first-week{--text:var(--dc-card-text);--muted:var(--dc-card-muted);--line:var(--dc-card-line);color:var(--dc-card-text);border-color:var(--dc-card-line)}
 .dc-first-week h2{color:inherit}
+
+/* Real-time, non-blocking first-workout help; no mutation or timer controls are duplicated. */
+.dc-workout-guide{padding:14px!important;margin-block:14px;border-radius:20px!important;min-width:0}
+.dc-workout-guide-header{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.dc-workout-guide-icon{display:grid;place-items:center;flex:0 0 42px;width:42px;height:42px;border-radius:12px;background:var(--raised);color:var(--accent-red)}
+.dc-workout-guide-header>div{flex:1 1 145px;min-width:0}
+.dc-workout-guide-header h2{font-size:1.15rem!important;line-height:1.4;margin:0 0 3px;color:var(--text)}
+.dc-workout-guide-header small{display:block;font-size:.8rem;color:var(--muted);line-height:1.5}
+.dc-workout-guide-toggle{font-size:.8rem!important;flex:0 0 auto;white-space:normal;max-width:100%}
+.dc-workout-guide-body{display:grid;gap:11px;margin-block-start:12px;min-width:0}
+.dc-workout-guide-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0;padding:0;list-style:none}
+.dc-workout-guide-steps li{display:flex;align-items:center;gap:6px;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;color:var(--muted);font-size:.78rem;line-height:1.35;padding:8px;min-width:0;overflow-wrap:anywhere}
+.dc-workout-guide-steps li span{display:grid;place-items:center;min-width:20px;height:20px;border-radius:50%;border:1px solid var(--line);font-weight:700}
+.dc-workout-guide-steps [data-current=true]{border-color:var(--accent-red);color:var(--text);font-weight:700}
+.dc-workout-guide-next{display:grid;gap:3px}
+.dc-workout-guide-next p,.dc-workout-guide-rest,.dc-workout-guide-save,.dc-workout-guide-status,.dc-workout-guide-finish p,.dc-workout-guide-explainer{font-size:.85rem;line-height:1.55;margin:0;color:var(--muted)}
+.dc-workout-guide-rest,.dc-workout-guide-save{display:flex;align-items:start;gap:7px}
+.dc-workout-guide-rest svg,.dc-workout-guide-save svg{flex-shrink:0}
+.dc-workout-guide-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:7px}
+.dc-workout-guide-fields article{min-width:0;border:1px solid var(--line);border-radius:12px;padding:9px}
+.dc-workout-guide-fields strong{font-size:.87rem}
+.dc-workout-guide-fields p{font-size:.8rem;line-height:1.55;margin:4px 0 0;color:var(--muted);overflow-wrap:anywhere}
+.dc-workout-guide-actions,.dc-workout-guide-finish{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dc-workout-guide-actions .button,.dc-workout-guide-finish .button{white-space:normal;max-width:100%;font-size:.86rem!important}
+.dc-workout-guide-finish{padding-block-start:8px;border-block-start:1px solid var(--line)}
+.dc-workout-guide-finish p{flex:1 1 180px}
+.dc-workout-guide-more{text-align:start;justify-self:start;font-size:.83rem;white-space:normal}
+.dc-first-workout-milestone{padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--raised)}
+.dc-first-workout-milestone p{margin:5px 0 0;color:var(--muted);line-height:1.5;font-size:.9rem}
+#workout-finish-card{scroll-margin-block-start:100px}
+@media(max-width:480px){.dc-workout-guide-steps li{flex-direction:column;align-items:start}.dc-workout-guide-fields{grid-template-columns:1fr}.dc-workout-guide-actions .button{flex:1 1 auto}}
