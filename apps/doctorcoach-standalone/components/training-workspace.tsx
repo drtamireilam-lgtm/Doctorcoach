@@ -21,6 +21,7 @@ import {CompletedWorkoutCorrection} from './completed-workout-correction';
 import {recordedWorkoutDuration} from '../lib/retrospective-display';
 import {RestTimer} from './rest-timer';
 import {FirstWorkoutGuide} from './first-workout-guide';
+import type {NextWorkoutContext} from '../lib/post-workout-coach';
 import {WorkoutPrescription} from './workout-prescription';
 import {NextSetCalculation} from './next-set-calculation';
 import {previousSetPerformance} from '../lib/workout-experience';
@@ -84,7 +85,7 @@ import { durationLabel, formatDate, unitLabels, unitMax, nextLoad, targetRpeForS
 import type { PlanItem, SessionExercise, SetResult, TrainingSession, Unit } from '../lib/training';
 import type { TrainingController } from '../hooks/use-training';
 
-type WorkspaceProps = { controller: TrainingController; go: (section: 'care'|'membership'|'home'|'library'|'injuries'|'plan'|'workout'|'history'|'consult'|'pro') => void };
+type WorkspaceProps = { controller: TrainingController; go: (section: 'care'|'membership'|'home'|'library'|'injuries'|'plan'|'workout'|'history'|'consult'|'pro'|'readiness'|'messages') => void };
 const byId = new Map(exercises.map(e=>[e.id,e]));
 const number = (value: number) => new Intl.NumberFormat(displayLocale(), { maximumFractionDigits: 4 }).format(value);
 const prescription = (item: PlanItem) => item.cardio ? `${item.cardio.targets.durationSeconds??'—'} שניות · ${item.cardio.targets.distanceMeters??'—'} מטרים` : `${item.sets} × ${repetitionLabel(item)} ${unitLabels[item.unit]}${item.weightUnspecified?' · לא הוגדר משקל':item.weight ? ` · ${number(fromKg(item.weight,item.load?.sourceUnit??'kg'))} ${item.load?.sourceUnit??'kg'}${item.load?.basis==='per-side'?' לכל צד':''}` : ''}${item.targetRpe ? ` · ${effortTarget(item)}` : ''}`;
@@ -245,8 +246,8 @@ function SwapExercise({item,controller,hasDraft=false}:{item:SessionExercise;con
  const unavailable=controller.busy||hasDraft||!choices.length||item.results.some(r=>r.done);
  return <Localize>{<><button className="text-button" disabled={unavailable} onClick={()=>{setReplacementId(choices[0]?.id??'');setOpen(true);}}>החלפת תרגיל</button>{hasDraft&&<small className="care-muted" role="status">שמרו את הערכים שערכתם בסטים לפני החלפת תרגיל.</small>}<Dialog open={open} onOpenChange={setOpen}><DialogContent className="dc-dialog" dir="rtl"><DialogTitle>חלופה ל־{item.name}</DialogTitle><DialogDescription>{coached?'מוצגות רק חלופות שהמאמן אישר בתוכנית.':'בחרו תרגיל חלופי המתאים לכם.'} ההחלפה תחול באימון הזה בלבד ואפשרית לפני סימון סטים.</DialogDescription><CareSelect label="תרגיל חלופי" value={replacementId} onChange={setReplacementId} options={choices.map(e=>({value:e.id,label:e.name}))}/><p className="care-muted">{coached?'מספר הסטים, הכמות ויעד המאמץ נשמרים.':'מספר הסטים ויעד המאמץ נשמרים. אם היחידה משתנה, הכמות תותאם לברירת המחדל.'} המשקל מתאפס ולא מועבר מהתרגיל הקודם. בדקו את המינון לפני הביצוע.</p><button className="button primary" disabled={unavailable||!choices.some(e=>e.id===replacementId)} onClick={async()=>{if(unavailable||!choices.some(e=>e.id===replacementId))return;if(await controller.patch({action:'swap',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,replacementId,confirmed:true}))setOpen(false);}}>אישור ההחלפה</button></DialogContent></Dialog></>}</Localize>;
 }
-export function WorkoutWorkspace(props:WorkspaceProps&{blocked?:boolean;guideAvailable?:boolean;onDraftChange?:(dirty:boolean)=>void}){return <OwnedWorkoutWorkspace key={props.controller.feed.ownerId??'unverified'} {...props}/>;}
-function OwnedWorkoutWorkspace({controller,go,blocked=false,guideAvailable=false,onDraftChange}:WorkspaceProps&{blocked?:boolean;guideAvailable?:boolean;onDraftChange?:(dirty:boolean)=>void}) {
+export function WorkoutWorkspace(props:WorkspaceProps&{blocked?:boolean;guideAvailable?:boolean;postContext?:NextWorkoutContext;onDraftChange?:(dirty:boolean)=>void}){return <OwnedWorkoutWorkspace key={props.controller.feed.ownerId??'unverified'} {...props}/>;}
+function OwnedWorkoutWorkspace({controller,go,blocked=false,guideAvailable=false,postContext,onDraftChange}:WorkspaceProps&{blocked?:boolean;guideAvailable?:boolean;postContext?:NextWorkoutContext;onDraftChange?:(dirty:boolean)=>void}) {
   const [dirtySets,setDirtySets]=useState<Set<string>>(new Set());
   const [focusMode,setFocusMode]=useState(true);
   const english=useLanguage().language==='en';
@@ -255,7 +256,8 @@ function OwnedWorkoutWorkspace({controller,go,blocked=false,guideAvailable=false
   const reportDirty=useCallback((key:string,dirty:boolean)=>setDirtySets(old=>{if(old.has(key)===dirty)return old;const next=new Set(old);if(dirty)next.add(key);else next.delete(key);return next}),[]);
   useEffect(()=>{if(!dirtySets.size&&!painDirty)return;const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=''};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[dirtySets.size,painDirty]);
   const session=controller.feed.active; const [finish,setFinish]=useState(false);const [cancel,setCancel]=useState(false);const [savedSession,setSavedSession]=useState<TrainingSession|null>(null);const [firstSaved,setFirstSaved]=useState(false);
-  if(savedSession)return <SavedWorkout session={savedSession} controller={controller} go={go} firstWorkout={firstSaved}/>;
+  if(savedSession)return <SavedWorkout session={savedSession} controller={controller} go={go} firstWorkout={firstSaved} postContext={postContext}/>;
+  if(!session&&blocked)return <Localize><div className="panel care-empty"><h2>פתיחת אימון מושהית עד לבירור רפואי</h2><button className="button primary" onClick={()=>go('messages')}>להודעות לצוות</button></div></Localize>;
   if(!session)return <Localize>{<div className="panel compact-empty"><Dumbbell size={34}/><h1>מוכנים לאימון?</h1><p>התוכנית מוכנה? התחילו אימון וסמנו כל סט שביצעתם.</p><StartButton controller={controller} go={go}/><button className="text-button" onClick={()=>go('plan')}>חזרה לתוכנית</button></div>}</Localize>;
   const {percentage,allComplete,cardioPlanned,cardioCompleted}=workoutProgress(session);
   return <Localize>{<div className="workout-workspace"><div className="workspace-heading"><div><span className="eyebrow">האימון הפעיל · {formatDate(session.startedAt)}{session.planMode==='coached'&&session.items[0]&&` · ${workoutDayLabel(workoutDayId(session.items[0]))}`}</span><h1>עוד סט, עוד צעד</h1><p>אפשר להמשיך מהמקום שבו עצרתם. חיווי השמירה מציג אם העריכות האחרונות אושרו בחשבון.</p></div><span data-save-state={controller.busy?'saving':dirtySets.size>0||painDirty?'pending':'saved'} className={`save-state ${controller.busy?'saving':''}`} role="status">{controller.busy?<><LoaderCircle size={16} className="spin"/>שומרים…</>:dirtySets.size>0||painDirty?<><Clock3 size={16}/>יש עריכות שטרם אושרו</>:<><Check size={16}/>הביצוע השמור מוצג</>}</span></div>

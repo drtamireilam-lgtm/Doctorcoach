@@ -324,3 +324,35 @@ html[data-custom-theme] .dc-first-week{--text:var(--dc-card-text);--muted:var(--
 
 @media(min-width:361px) and (max-width:480px){.dc-workout-guide-header>div{flex:1 1 0}.dc-workout-guide-toggle{padding:8px 10px!important;max-width:112px;min-height:38px}}
 @media(max-width:480px){.dc-workout-guide-fields article{display:grid;grid-template-columns:minmax(68px,.33fr) minmax(0,1fr);align-items:start;gap:7px;padding:8px}.dc-workout-guide-fields article p{margin:0}.dc-workout-guide-fields article strong{font-size:.82rem}}
+
+/* Saved-workout feedback and one optional, owner-scoped home check-in. */
+.dc-post-workout{display:grid;gap:12px;border:1px solid var(--line);border-radius:20px;padding:14px;background:var(--card);color:var(--text);min-width:0}
+.dc-post-workout-header{display:flex;align-items:center;gap:10px}
+.dc-post-workout-header>span,.dc-home-followup-icon{width:42px;height:42px;flex-shrink:0;display:grid;place-items:center;border-radius:12px;background:var(--raised);color:var(--accent-red)}
+.dc-post-workout-header small{font-size:.79rem;color:var(--muted)}
+.dc-post-workout-header h2{font-size:1.18rem!important;line-height:1.4;margin:3px 0;color:inherit}
+.dc-post-workout-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.dc-post-workout-grid article{display:grid;align-content:start;gap:6px;border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0;overflow-wrap:anywhere}
+.dc-post-workout-grid article>svg,.dc-post-workout-followup>svg{color:var(--accent-red);flex-shrink:0}
+.dc-post-workout-grid strong{font-size:.9rem}
+.dc-post-workout-grid p,.dc-post-workout-grid small,.dc-post-workout-followup p,.dc-post-workout-note,.dc-post-workout-next p{font-size:.85rem;line-height:1.55;margin:0;color:var(--muted)}
+.dc-post-workout-grid dl{display:grid;gap:4px;margin:0}
+.dc-post-workout-grid dl div{display:flex;justify-content:space-between;gap:6px;font-size:.8rem;flex-wrap:wrap}
+.dc-post-workout-grid dt{color:var(--muted)}.dc-post-workout-grid dd{margin:0}
+.dc-post-workout-followup{display:flex;gap:9px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px}.dc-post-workout-followup>div{min-width:0;flex:1}
+.dc-post-workout-followup strong{display:block;margin-bottom:4px}
+.dc-post-workout-next{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-block-start:1px solid var(--line);padding-block-start:12px}
+.dc-post-workout-next>div:first-child{flex:1 1 220px;min-width:0}.dc-post-workout-next h3{font-size:1.05rem;margin:4px 0;color:inherit}
+.dc-post-workout-plan{margin-block-start:5px!important;color:var(--text)!important}
+.dc-post-workout-actions{display:flex;gap:8px;flex-wrap:wrap}.dc-post-workout-actions .button{white-space:normal;max-width:100%;font-size:.85rem}
+.dc-home-followup{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:17px;padding:12px;margin-block:4px 14px;min-width:0}
+.dc-home-followup-heading{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.dc-home-followup-heading>div{flex:1 1 150px;min-width:0}.dc-home-followup-heading strong{display:block;font-size:.93rem;line-height:1.4;color:inherit}
+.dc-home-followup-heading small{display:block;color:var(--muted);font-size:.8rem;line-height:1.5;margin-top:4px}
+.dc-home-followup-heading .button{white-space:normal;font-size:.85rem;max-width:100%}
+.dc-home-followup-body{border-block-start:1px solid var(--line);padding-block-start:10px;margin-block-start:10px}
+.dc-home-followup-body .care-form{margin-block:4px 9px}
+html[data-custom-theme] :is(.dc-post-workout,.dc-home-followup){--text:var(--dc-card-text);--muted:var(--dc-card-muted);--line:var(--dc-card-line);color:var(--dc-card-text);border-color:var(--dc-card-line)}
+@media(max-width:760px){.dc-post-workout-grid{grid-template-columns:1fr}.dc-post-workout-grid article{grid-template-columns:22px minmax(0,1fr)}.dc-post-workout-grid article>:not(svg){grid-column:2}.dc-post-workout-grid article>svg{grid-row:1}.dc-post-workout-actions .button{flex:1 1 auto}.dc-home-followup-heading>.button{flex:1 1 auto}}
+
+.dc-post-workout-next{border:1px solid var(--line);border-radius:12px;padding:10px}

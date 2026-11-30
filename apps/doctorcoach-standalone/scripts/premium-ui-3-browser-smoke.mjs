@@ -337,6 +337,24 @@ try{
    await summary.locator('input').first().fill('0');await summary.locator('button[type=submit]').click();await page.locator('.dc-first-workout-milestone').waitFor();
    assert.equal((await trainingFixture.training.feed(client.userId)).history.length,1);
    await page.locator('.dc-first-workout-milestone').screenshot({path:join(evidence,`guided-first-saved-${language}-${width}.png`)});
+   const post=page.locator('.dc-post-workout');await post.waitFor();assert.equal(await post.getAttribute('data-post-workout-next'),'ready');assert.equal(await post.locator('[data-post-workout-action=plan]').count(),1);assert.equal(await post.locator('[data-post-workout-action=readiness]').count(),1);
+   assert.match(await post.locator('.dc-post-workout-grid article').first().innerText(),/1\/5/);
+   assert.equal(await post.locator('[data-workout-followup]').count(),0,'Do not offer a next-day form before the due date');
+   const postInk=await post.evaluate(el=>({surface:getComputedStyle(el).backgroundColor,text:getComputedStyle(el.querySelector('h2')).color}));assert.ok(contrast(rgbHex(postInk.surface),rgbHex(postInk.text))>=4.5,'Saved feedback contrast in '+theme);
+   await post.screenshot({path:join(evidence,`post-first-workout-${language}-${width}.png`),style:'.mobile-bottom-nav,.topbar,.toast{visibility:hidden!important}'});
+   await post.locator('[data-post-workout-action=readiness]').click();await page.waitForFunction(()=>location.hash==='#readiness');
+   // Move only the disposable fixture's timestamps back to make its genuine next-day report due.
+   const past=new Date(Date.now()-2*86400000);const pastStart=new Date(past.getTime()-1800000);
+   trainingFixture.sql.prepare('UPDATE training_sessions SET finished_at=?,started_at=? WHERE id=? AND owner_id=?').run(past.toISOString(),pastStart.toISOString(),previous.id,client.userId);
+   const priorSets=structuredClone((await trainingFixture.training.feed(client.userId)).history[0].items);
+   await page.goto(`http://127.0.0.1:37866/?lang=${language}&followup=${previous.id}#home`);await page.reload();
+   const follow=page.locator('.dc-home-followup');await follow.waitFor();assert.equal(await follow.getAttribute('data-home-followup'),previous.id);
+   await follow.locator('.dc-home-followup-heading .button').click();const form=follow.locator('[data-workout-followup]');await form.waitFor();await follow.screenshot({path:join(evidence,`home-followup-${language}-${width}.png`),style:'.mobile-bottom-nav,.topbar,.toast{visibility:hidden!important}'});
+   const select=form.locator('[data-slot=select-trigger]');await select.click();await page.getByRole('option',{name:'0',exact:true}).click();
+   await form.locator('[data-followup-save]').click();await follow.waitFor({state:'detached'});
+   const checked=(await trainingFixture.training.feed(client.userId)).history[0];assert.equal(checked.followup.pain,0);assert.deepEqual(checked.items,priorSets);
+   await page.reload();await page.locator('.dc-premium-hero').waitFor();assert.equal(await page.locator('.dc-home-followup').count(),0,'A confirmed report is no longer due');
+
   }
   const started=await trainingFixture.training.start(client.userId,{requestId:randomUUID(),before:0});
   const benchAnchor=workoutExerciseAnchor(started.id,started.items[0]);
@@ -410,10 +428,21 @@ try{
   await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,`workout-saved-set-${width}-${language}.png`),fullPage:true});
   await page.locator('.finish-card .button.primary').click();const dialog=page.getByRole('dialog');
   await dialog.locator('input').first().fill('0');await dialog.locator('button[type=submit]').click();await page.locator('.workout-saved').waitFor();
-  if(workout4){await page.getByRole('heading',{name:language==='en'?'Workout saved':'האימון נשמר',exact:true}).waitFor();await page.locator('.workout-saved [data-record-count="2"]').waitFor();assert.equal(await page.locator('.workout-saved [data-workout-record="weight"]').count(),1);assert.equal(await page.locator('.workout-saved [data-workout-record="estimate"]').count(),1);assert.equal(await page.locator('.workout-saved [data-workout-comparison] [data-metric="weight"] [data-delta="up"]').count(),1);assert.match(await page.locator('.workout-finish-stats').textContent(),/1,246[.,]3/);await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,`workout-complete-${width}-${language}.png`),fullPage:true});}
+  if(workout4){const post=page.locator('.dc-post-workout');await post.waitFor();assert.equal(await post.getAttribute('data-post-workout-next'),'ready');assert.match(await post.locator('.dc-post-workout-grid article').nth(1).innerText(),/2 /);assert.equal(await post.locator('[data-post-workout-effort]').count(),1);await post.screenshot({path:join(evidence,`post-comparison-${language}-${width}.png`),style:'.mobile-bottom-nav,.topbar,.toast{visibility:hidden!important}'});await page.getByRole('heading',{name:language==='en'?'Workout saved':'האימון נשמר',exact:true}).waitFor();await page.locator('.workout-saved [data-record-count="2"]').waitFor();assert.equal(await page.locator('.workout-saved [data-workout-record="weight"]').count(),1);assert.equal(await page.locator('.workout-saved [data-workout-record="estimate"]').count(),1);assert.equal(await page.locator('.workout-saved [data-workout-comparison] [data-metric="weight"] [data-delta="up"]').count(),1);assert.match(await page.locator('.workout-finish-stats').textContent(),/1,246[.,]3/);await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,`workout-complete-${width}-${language}.png`),fullPage:true});}
   await page.locator('.workout-saved .button.primary').click();await page.waitForFunction(id=>{const row=document.getElementById(id);return row?.open&&document.activeElement===row;},workoutHistoryAnchor(started.id));await page.locator('.history-session [data-recorded-set=done]').first().waitFor();
   persisted=await trainingFixture.training.feed(client.userId);assert.equal(persisted.active,null);assert.equal(persisted.history.length,workout4?2:1);assert.equal(persisted.history[0].completedSets,workout4?2:1);assert.equal(persisted.history[0].items[0].results[0].weight,61.5);
   await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,`workout-history-${width}-${language}.png`),fullPage:true});
+  if(workout4&&language==='he'&&width===390){
+   const held=await trainingFixture.training.start(client.userId,{requestId:randomUUID(),before:0});
+   await trainingFixture.training.patch(client.userId,{action:'set',id:held.id,version:held.version,exerciseId:'bench',setIndex:0,done:true,weight:20,amount:10,actualRpe:8});
+   responses['/api/onboarding'].trainingBlocked=true;
+   await page.goto('http://127.0.0.1:37866/?lang=he&held=1#workout');await page.reload();await page.locator('.workout-exercises .care-form').waitFor();
+   await page.locator('.finish-card .button.primary').click();const dialog=page.getByRole('dialog');await dialog.locator('input').first().fill('0');await dialog.locator('button[type=submit]').click();
+   const post=page.locator('.dc-post-workout');await post.waitFor();assert.equal(await post.getAttribute('data-post-workout-next'),'review');
+   assert.equal(await post.locator('[data-post-workout-action=messages]').count(),1);assert.equal(await post.locator('[data-post-workout-action=plan],[data-post-workout-action=readiness]').count(),0);
+   await page.goto('http://127.0.0.1:37866/?lang=he&held=empty#workout');await page.reload();await page.locator('.care-empty').getByRole('heading',{name:'פתיחת אימון מושהית עד לבירור רפואי'}).waitFor();assert.equal(await page.locator('.dc-workout-guide').count(),0);
+   responses['/api/onboarding'].trainingBlocked=false;
+  }
   workoutChecks.push({language,width,save:true,edit:true,reload:true,finish:true,history:true,nextLoad:true,recovery});console.log('PASS SQLite workout save/edit/reload/finish/history/next-load',theme,language,width);
  }
  trainingFixture=null;for(const close of cleanups.splice(0))close();Object.assign(responses,screenshotResponses);
