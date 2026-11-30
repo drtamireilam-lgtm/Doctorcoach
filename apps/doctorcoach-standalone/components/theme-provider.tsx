@@ -15,7 +15,7 @@ async function preferenceRequest(init:RequestInit={}){
  finally{clearTimeout(timer);}
 }
 export function ThemeProvider({children}:{children:ReactNode}){
- return <NextThemeProvider attribute="class" defaultTheme="dark" enableSystem={false} enableColorScheme={false} storageKey="doctorcoach-theme" disableTransitionOnChange><AppearanceProvider>{children}</AppearanceProvider></NextThemeProvider>;
+ return <NextThemeProvider attribute="class" defaultTheme="light" enableSystem={false} enableColorScheme={false} storageKey="doctorcoach-theme" disableTransitionOnChange><AppearanceProvider>{children}</AppearanceProvider></NextThemeProvider>;
 }
 function AppearanceProvider({children}:{children:ReactNode}){
  const {setTheme}=useTheme();
@@ -88,7 +88,7 @@ function AppearanceProvider({children}:{children:ReactNode}){
 export function ThemeToggle(){
  const context=useContext(PaletteContext);if(!context)return null;
  const light=context.current.mode==='light',label=light?'מעבר למצב כהה':'מעבר למצב בהיר';
- return <Localize><button type="button" className="theme-toggle" disabled={context.busy} aria-label={label} title={label} onClick={()=>{const next=appearanceWithMode(context.current,light?'dark':'light');context.edit(next);void context.save(next);}}>{light?<Moon size={19} aria-hidden="true"/>:<Sun size={19} aria-hidden="true"/>}<span>{light?'מצב כהה':'מצב בהיר'}</span></button><span role="status" aria-live="polite" className="theme-toggle-status">{context.message==='failed'?'שמירת העיצוב נכשלה. נסו שוב בהגדרות המראה.':context.message==='conflict'?'העיצוב השתנה בחלון אחר. טענו אותו בהגדרות המראה.':context.message==='saved'?'העיצוב נשמר בחשבון.':!context.signedIn?'יש להתחבר לשמירת העיצוב.':''}</span></Localize>;
+ return <Localize><button type="button" className="theme-toggle" disabled={context.busy} aria-label={label} title={label} onClick={()=>{const next=appearanceWithMode(context.current,light?'dark':'light');context.edit(next);if(context.signedIn)void context.save(next);}}>{light?<Moon size={19} aria-hidden="true"/>:<Sun size={19} aria-hidden="true"/>}<span>{light?'מצב כהה':'מצב בהיר'}</span></button><span role="status" aria-live="polite" className="theme-toggle-status">{context.message==='failed'?'שמירת העיצוב נכשלה. נסו שוב בהגדרות המראה.':context.message==='conflict'?'העיצוב השתנה בחלון אחר. טענו אותו בהגדרות המראה.':context.message==='saved'?'העיצוב נשמר בחשבון.':!context.signedIn?'יש להתחבר לשמירת העיצוב.':''}</span></Localize>;
 }
 export function AppearancePicker({active=true}:{active?:boolean}){
  const context=useContext(PaletteContext),english=useLanguage().language==='en',t=(he:string,en:string)=>english?en:he;

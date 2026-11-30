@@ -90,6 +90,8 @@ try{
    await page.setViewportSize({width,height:900});await page.goto(`http://127.0.0.1:37866/?lang=${language}#home`);
    await page.locator('.dc-premium-hero').waitFor();await page.waitForFunction(()=>document.querySelector('.dc-premium-hero .button'));
    await page.locator('.dc-home-story [data-home-destination=consult]').waitFor();
+   await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
+   if(width<=760){const nav=await page.locator('.dc-task-nav button.active').evaluate(el=>({text:getComputedStyle(el).color,background:getComputedStyle(el).backgroundColor}));assert.ok(contrast(rgbHex(nav.text),rgbHex(nav.background))>=4.5,JSON.stringify({theme,nav}));}
    const homeOrder=await page.locator('.dc-home-story [data-home-destination]').evaluateAll(nodes=>nodes.map(e=>e.dataset.homeDestination));
    assert.deepEqual(homeOrder,['plan','history','consult','learn','library']);
    const chapters=await page.locator('.dc-home-chapter').evaluateAll(nodes=>nodes.map(e=>e.getAttribute('aria-labelledby')));
@@ -97,7 +99,7 @@ try{
    const boxes=await page.locator('.dc-home-primary-grid > *').evaluateAll(nodes=>nodes.map(e=>{const r=e.getBoundingClientRect();return {top:r.top,width:r.width,height:r.height}}));
    assert.ok(boxes.every(b=>b.width>=240&&b.height>=235),JSON.stringify({language,width,boxes}));
    if(width<=760)assert.ok(boxes[0].top<boxes[1].top&&boxes[1].top<boxes[2].top,JSON.stringify(boxes));
-   else assert.ok(Math.abs(boxes[0].top-boxes[2].top)<2,JSON.stringify(boxes));
+   else assert.ok(boxes[0].top<boxes[1].top&&Math.abs(boxes[1].top-boxes[2].top)<2,JSON.stringify(boxes));
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`Home ${language} ${width}`);
    assert.equal(await page.locator('.dc-home-medical-art .team-portrait-placeholder').count(),1);
    await page.locator('.dc-home-story [data-home-destination=library]').scrollIntoViewIfNeeded();

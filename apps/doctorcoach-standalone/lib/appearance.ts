@@ -11,7 +11,9 @@ export const palettes=[
 ] as const;
 export type Palette=typeof palettes[number]['id'];
 export type Appearance={mode:'light'|'dark';palette:Palette;custom?:CustomColors};
-export const defaultAppearance:Appearance={mode:'dark',palette:'teal',custom:{background:'#030b14',primary:'#00e5f0',secondary:'#071827',button:'#f5b942',navigation:'#030b14',accent:'#00e5f0'}};
+// Default for accounts without a saved appearance. Existing custom choices remain authoritative.
+export const defaultAppearance:Appearance={mode:'light',palette:'blue',custom:{background:'#f4f5f7',primary:'#1764c0',secondary:'#ffffff',button:'#1764c0',navigation:'#f8f9fb',accent:'#1764c0'}};
+export const defaultDarkAppearance:Appearance={mode:'dark',palette:'blue',custom:{background:'#101217',primary:'#8bbaff',secondary:'#1c2028',button:'#8bbaff',navigation:'#161920',accent:'#8bbaff'}};
 export function isPalette(value:unknown):value is Palette{return palettes.some(p=>p.id===value);}
 export function isAppearance(value:unknown):value is Appearance{
  if(!value||typeof value!=='object')return false;const v=value as Record<string,unknown>;

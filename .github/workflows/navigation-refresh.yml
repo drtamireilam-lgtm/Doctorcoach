@@ -14,6 +14,10 @@ jobs:
   navigation:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        theme: [light, dark]
     defaults:
       run:
         working-directory: apps/doctorcoach-standalone
@@ -30,11 +34,12 @@ jobs:
         env:
           DC_CHROMIUM: /usr/bin/google-chrome
           DC_NAV_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
         run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: navigation-refresh-evidence
+          name: navigation-refresh-evidence-${{ matrix.theme }}
           path: apps/doctorcoach-standalone/.sites-runtime/ui3-evidence
           include-hidden-files: true
           retention-days: 7

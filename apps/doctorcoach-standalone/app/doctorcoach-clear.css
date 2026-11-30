@@ -1,0 +1,113 @@
+/* DoctorCoach Clear: original, calm mobile-first presentation.
+   Respect account-selected color tokens and keep clinical state colors intact. */
+.dc-ui3 {
+  --dc-radius-card: 26px;
+  --dc-radius-button: 14px;
+  --dc-border: var(--dc-hairline, var(--line));
+  --dc-shadow-card: 0 2px 9px rgb(0 0 0 / .045), 0 12px 28px rgb(0 0 0 / .055);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Hebrew", Arial, sans-serif;
+  background: var(--dc-background);
+  -webkit-font-smoothing: antialiased;
+}
+html.dark .dc-ui3 { --dc-shadow-card: 0 4px 18px rgb(0 0 0 / .22); }
+html[data-custom-theme] .dc-ui3 :is(.panel,.exercise-card,.history-session,.care-card,.team-card,.service-card,.navigation-hub .compact-menu,.training-metrics>div):not(.care-error,.care-success,.warning-box,.safety-notice,.service-form-error,.intake-error-summary) {
+  background: var(--dc-surface);
+  border-color: var(--dc-hairline);
+  border-radius: 26px;
+  box-shadow: var(--dc-shadow-card);
+}
+html[data-custom-theme] .dc-ui3 :is(.topbar,.sidebar) {
+  background: var(--dc-nav-surface);
+  border-color: var(--dc-nav-line);
+  box-shadow: none;
+}
+@supports (backdrop-filter: blur(18px)) {
+  html[data-custom-theme] .dc-ui3 .topbar {
+    background: color-mix(in srgb,var(--dc-nav-surface) 91%,transparent);
+    backdrop-filter: blur(18px) saturate(135%);
+  }
+}
+html[data-custom-theme] .dc-ui3 .sidebar .nav-link {border-radius:14px;min-height:48px}
+html[data-custom-theme] .dc-ui3 .content :is(h1,.view-title) {
+  font-size:clamp(1.75rem,4vw,2.55rem);
+  font-weight:750;letter-spacing:-.035em;line-height:1.17;
+}
+html[data-custom-theme] .dc-ui3 .content h2 {letter-spacing:-.018em;line-height:1.28}
+.dc-ui3 .dc-home-story {gap:36px}
+.dc-ui3 .dc-ui3-greeting {padding-block:12px 3px}
+.dc-ui3 .dc-ui3-greeting h1 {font-size:clamp(2rem,5vw,3rem);letter-spacing:-.04em}
+.dc-ui3 .dc-ui3-greeting .dc-premium-kicker {color:var(--dc-canvas-accent);font-size:12px;letter-spacing:.08em}
+.dc-ui3 .dc-icon-button {border-radius:50%;width:48px;height:48px}
+.dc-home-chapter {gap:16px}
+.dc-home-chapter-heading {gap:10px;align-items:baseline}
+.dc-home-chapter-heading>span {width:auto;height:auto;border:0;background:transparent;color:var(--dc-canvas-accent);font-size:12px;font-weight:700}
+.dc-home-chapter-heading h2 {font-size:clamp(1.35rem,3vw,1.75rem);letter-spacing:-.025em}
+.dc-ui3 .dc-home-primary-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.dc-ui3 .dc-home-story .dc-home-training-card {
+  grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);
+  border-radius:28px;padding:0;min-height:260px;background:#030b14;border:0;
+}
+.dc-ui3 .dc-home-story .dc-home-training-card .dc-home-training-art {height:100%;min-height:260px;border:0}
+.dc-ui3 .dc-home-story .dc-home-training-card .dc-home-card-copy {align-self:stretch;justify-content:center;padding:26px}
+.dc-ui3 .dc-home-story .dc-home-training-card h2 {font-size:clamp(1.55rem,3vw,2rem)}
+.dc-ui3 .dc-home-story .dc-home-training-card .dc-premium-kicker {color:#b8dfc9}
+.dc-ui3 .dc-home-story .dc-home-visual-card,
+.dc-ui3 .dc-home-story .dc-ui3-week,
+.dc-ui3 .dc-home-story .dc-ui3-activity {border-radius:28px;background:var(--dc-surface);border:1px solid var(--dc-hairline);box-shadow:var(--dc-shadow-card)}
+.dc-home-art {height:clamp(145px,16vw,210px);border-bottom:0}
+.dc-home-art-symbol {width:39px;height:39px;border-radius:13px;background:#fff;color:#245c6c;border:0;box-shadow:0 2px 8px #00000015}
+.dc-home-progress-art {background:#e3f4e9;color:#187247}
+.dc-home-progress-art .dc-home-art-symbol {color:#187247}
+.dc-home-progress-grid {background:linear-gradient(#18724713 1px,transparent 1px),linear-gradient(90deg,#18724713 1px,transparent 1px);background-size:25% 25%}
+.dc-home-progress-illustration>svg {filter:none}
+.dc-home-medical-art {background:#e6effb}
+.dc-home-medical-art .team-portrait-placeholder {color:#1764a9}
+.dc-home-medical-art .dc-home-art-symbol {color:#1764a9}
+html.dark .dc-home-progress-art {background:#19382e;color:#8bdfac}
+html.dark .dc-home-medical-art {background:#1b344e}
+html.dark .dc-home-medical-art .team-portrait-placeholder {color:#9cc6ff}
+.dc-home-card-copy {padding:22px;gap:9px}
+.dc-home-card-copy>strong {font-size:clamp(1.3rem,2.4vw,1.68rem);letter-spacing:-.024em}
+.dc-home-card-copy>small {line-height:1.55}
+.dc-home-card-action {border:0;min-height:44px;color:var(--dc-card-accent,var(--dc-cyan));font-weight:650;padding:8px 0 0}
+.dc-home-card-action svg {color:currentColor}
+.dc-ui3 .dc-home-story .dc-ui3-week {padding:22px}
+.dc-ui3 .dc-home-story .dc-home-support-list button {min-height:64px;border-radius:18px}
+.dc-ui3 .dc-directory-list,.dc-ui3 .dc-directory-categories>button {border-radius:22px}
+.dc-ui3 .dc-section-tabs {gap:6px}
+.dc-ui3 .dc-section-tabs button {border-radius:14px}
+.dc-ui3 .dc-section-tabs button.selected {box-shadow:none;background:var(--dc-surface);color:var(--dc-card-accent);border-color:var(--dc-card-accent)}
+@media(max-width:760px) {
+  .dc-ui3 .content {padding:20px 14px calc(108px + env(safe-area-inset-bottom))}
+  .dc-ui3 .dc-home-story {gap:30px}
+  .dc-ui3 .dc-home-story .dc-home-training-card {grid-template-columns:1fr;min-height:0}
+  .dc-ui3 .dc-home-story .dc-home-training-card .dc-home-training-art {height:clamp(175px,48vw,220px);min-height:0}
+  .dc-ui3 .dc-home-story .dc-home-training-card .dc-home-card-copy {padding:19px}
+  .dc-ui3 .dc-home-story .dc-home-visual-card .dc-home-card-copy {padding:18px}
+  html[data-custom-theme] .dc-ui3 .dc-task-nav {
+    position:fixed;inset-inline:10px;bottom:max(8px,env(safe-area-inset-bottom));
+    grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;padding:5px;
+    background:var(--dc-nav-surface);border:1px solid var(--dc-nav-line);
+    border-radius:25px;box-shadow:0 8px 26px #00000025;
+  }
+  html[data-custom-theme] .dc-ui3 .dc-task-nav button {
+    border-radius:18px;min-height:56px;gap:4px;color:var(--dc-nav-muted);
+    font-size:10px;overflow-wrap:normal;white-space:normal;line-height:1.15;
+  }
+  html[data-custom-theme] .dc-ui3 .dc-task-nav button.active {
+    background:var(--dc-clear-nav-active,var(--dc-nav-surface));color:var(--dc-clear-nav-ink,var(--dc-nav-accent));box-shadow:none;
+  }
+  html[data-custom-theme] .dc-ui3 .dc-task-nav button.active svg {color:currentColor;filter:none}
+}
+@media(max-width:560px) {
+  .dc-ui3 .dc-home-primary-grid,.dc-ui3 .dc-home-learning-grid {grid-template-columns:minmax(0,1fr)}
+  .dc-home-art {height:clamp(155px,44vw,210px)}
+}
+@media(hover:hover) and (prefers-reduced-motion:no-preference) {
+  .dc-ui3 .dc-home-visual-card {transition:transform .2s cubic-bezier(.2,.7,.2,1),box-shadow .2s,border-color .2s}
+  .dc-ui3 .dc-home-visual-card:hover {transform:translateY(-2px);border-color:var(--dc-card-accent)}
+}
+@media print {
+  .dc-ui3{background:white!important}
+  .dc-ui3 .dc-task-nav{display:none!important}
+}
