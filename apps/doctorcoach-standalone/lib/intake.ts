@@ -29,7 +29,8 @@ export type Answers=Record<string,string|string[]|number>;
 export type Review={id:string;clientId:string;flags:string[];urgency:string;state:string;response:string;reviewer:string|null;version:number;createdAt:string;updatedAt:string};
 export type Intake={answers:Answers;completed:boolean;tourCompleted:boolean;version:number;updatedAt:string};
 export type ConsentState=Record<string,boolean>;
-export type OnboardingData={intake:Intake|null;consents:ConsentState;consentRevision:string;reviews:Review[];team:{email:string;name:string;role:string}[];staffRole:string|null;canAdmin:boolean;trainingBlocked:boolean};
+export type FirstWeekRecord={ownerId:string;startedAt:string|null;careConnected:boolean};
+export type OnboardingData={firstWeek?:FirstWeekRecord;intake:Intake|null;consents:ConsentState;consentRevision:string;reviews:Review[];team:{email:string;name:string;role:string}[];staffRole:string|null;canAdmin:boolean;trainingBlocked:boolean};
 export const activeFlags=(a:Answers)=>(Array.isArray(a.red_flags)?a.red_flags:[]).filter(x=>x!=='none');
 export function urgency(a:Answers){const f=activeFlags(a);return f.some(id=>safetyFlags.some(s=>s.id===id&&s.urgency==='emergency'))?'emergency':f.some(id=>safetyFlags.some(s=>s.id===id&&s.urgency==='urgent'))?'urgent':f.length?'review':'none';}
 export function parseAnswers(value:unknown,complete=false):Answers{

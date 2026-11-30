@@ -78,6 +78,11 @@ try{
    }catch(e){return route.fulfill({status:e.status??400,json:{error:e.message}});}
   }
   if(u.pathname.startsWith('/api/')){
+   if(u.pathname==='/api/onboarding'&&r.method()==='POST'&&r.postDataJSON()?.action==='tour'){
+    const current=responses['/api/onboarding'];if(current.intake?.completed)current.intake.tourCompleted=true;
+    return route.fulfill({status:200,json:current});
+   }
+
    if(u.pathname==='/api/preferences/home'&&r.method()==='POST'){
     const payload=r.postDataJSON(),old=responses['/api/preferences/home'];if(payload.expectedOwnerId!==old.ownerId||payload.version!==old.version)return route.fulfill({status:409,json:{error:'Synthetic layout conflict'}});
     responses['/api/preferences/home']={...old,version:old.version+1,arrangement:payload.arrangement};return route.fulfill({status:200,json:responses['/api/preferences/home']});
@@ -230,6 +235,52 @@ try{
    responses['/api/notifications']=originalNotifications;
    cases.push({language,width,search:true,relatedNavigation:true,permissionFiltering:true,logoHome:true});
   }
+  // Verify the full home shell rather than only the isolated first-week component.
+  const baseOnboarding=structuredClone(responses['/api/onboarding']),baseTraining=responses['/api/training'],baseProgram=responses['/api/program'];
+  const weekChecks=[];
+  const guide=page.locator('.dc-first-week');
+  const changeJourney=async(path,language,width,opts={})=>{
+   responses['/api/onboarding']={...structuredClone(baseOnboarding),trainingBlocked:!!opts.blocked,intake:{...baseOnboarding.intake,answers:{...baseOnboarding.intake.answers,care_path:path},completed:opts.completed!==false,tourCompleted:!!opts.tour},firstWeek:{ownerId:opts.ownerId??'synthetic-ui3',startedAt:now,careConnected:!!opts.connected}};
+   responses['/api/training']={...baseTraining,active:opts.active?active:null,history:opts.saved?history:[],stats:{total:opts.saved?1:0,week:opts.saved?1:0,sets:opts.saved?3:0}};
+   responses['/api/program']={...baseProgram,items:opts.program?[item]:[],access:opts.program?access:{mode:'coached',canBuild:false,canStart:false,programId:null,programTitle:null,selfUntil:null}};
+   await page.setViewportSize({width,height:900});
+   await page.goto(`http://127.0.0.1:37866/?lang=${language}&firstweek=${path}-${width}-${Math.random()}#home`);
+   await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
+  };
+  for(const language of ['he','en'])for(const width of [320,390,1440]){
+   await changeJourney('patient',language,width);await guide.waitFor();
+   assert.equal(await guide.getAttribute('data-first-week-path'),'patient');assert.equal(await guide.locator('[data-week-task=connection]').getAttribute('data-complete'),'false');
+   await guide.locator('[data-week-action=care]').waitFor();
+   await guide.locator('img').scrollIntoViewIfNeeded();await page.waitForFunction(()=>{const i=document.querySelector('.dc-first-week img');return i?.complete&&i.naturalWidth>0;});
+   assert.equal(await guide.locator('progress').getAttribute('value'),'1');assert.equal(await page.locator('.trainee-start-steps').count(),0);
+   const ink=await guide.evaluate(el=>({surface:getComputedStyle(el).backgroundColor,text:getComputedStyle(el.querySelector('h2')).color}));assert.ok(contrast(rgbHex(ink.surface),rgbHex(ink.text))>=4.5,'First-week heading must remain readable in '+theme);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await guide.screenshot({path:join(evidence,`first-week-patient-${language}-${width}.png`)});
+   await guide.locator('[data-week-action=care]').click();await page.waitForFunction(()=>location.hash==='#care');
+   responses['/api/onboarding'].firstWeek.careConnected=true;
+   await page.locator('.dc-topbar-home').click();await page.waitForFunction(()=>document.querySelector('[data-week-task=connection]')?.getAttribute('data-complete')==='true');
+   assert.equal(await guide.locator('.dc-first-week-complete').count(),1);
+   await changeJourney('independent',language,width);await guide.locator('[data-week-action=membership]').waitFor();assert.equal(await guide.locator('progress').getAttribute('max'),'3');
+   await guide.locator('[data-week-action=membership]').click();await page.waitForFunction(()=>location.hash==='#membership');
+   await changeJourney('independent',language,width,{program:true,active:true});await guide.locator('[data-week-action=workout]').waitFor();assert.equal(await guide.locator('[data-week-task=workout]').getAttribute('data-complete'),'false');
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await changeJourney('independent',language,width,{program:true,saved:true});await guide.locator('.dc-first-week-complete').waitFor();assert.equal(await guide.locator('progress').getAttribute('value'),'3');
+   await guide.screenshot({path:join(evidence,`first-week-independent-${language}-${width}.png`)});
+   await changeJourney('independent',language,width,{program:true,active:true,blocked:true});await guide.locator('[data-week-action=messages]').waitFor();assert.equal(await guide.locator('[data-week-action=workout],[data-week-action=plan]').count(),0);
+   await changeJourney('unsure',language,width);await guide.locator('[data-week-action=tour]').waitFor();await guide.locator('[data-week-action=tour]').click();const tour=page.locator('.navigation-tour');await tour.waitFor();
+   if(width===390){
+    for(const route of ['home','library','learn','contact']){await page.waitForFunction(s=>location.hash==='#'+s,route);if(route==='contact'){await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/onboarding')&&r.request().method()==='POST'),tour.locator('.button.primary').click()]);}else await tour.locator('.button.primary').click();}
+    await tour.waitFor({state:'detached'});await page.waitForFunction(()=>!document.querySelector('.navigation-tour'));
+    assert.equal(responses['/api/onboarding'].intake.tourCompleted,true);
+    await page.locator('.dc-topbar-home').click();await guide.locator('.dc-first-week-complete').waitFor();
+   }else{await page.keyboard.press('Escape');await tour.waitFor({state:'detached'});}
+
+   weekChecks.push({language,width,patient:true,connectionRefresh:true,independent:true,medicalHold:true,unsureTour:true});
+  }
+  await changeJourney('patient','he',390,{completed:false});await guide.locator('[data-week-action=onboarding]').waitFor();assert.equal(await guide.locator('progress').getAttribute('value'),'0');
+  await changeJourney('patient','he',390,{ownerId:'other-account'});
+  await page.locator('.trainee-start').waitFor();assert.equal(await guide.count(),0,'Do not display a different owner’s journey');
+  responses['/api/onboarding']=baseOnboarding;responses['/api/training']=baseTraining;responses['/api/program']=baseProgram;
   responses['/api/account']={signedIn:true,canManageServices:false,careRole:'coach'};
   await page.setViewportSize({width:390,height:900});await page.goto('http://127.0.0.1:37866/?lang=he#home');
   await page.locator('.dc-staff-home').waitFor();await page.locator('.dc-find-shortcut').click();await page.locator('[data-category=staff]').click();await page.locator('.dc-directory-row').filter({hasText:'ניהול מתאמנים'}).waitFor();
@@ -244,7 +295,7 @@ try{
   await page.goto('http://127.0.0.1:37866/?lang=he#home');await page.reload();
   await page.locator('.dc-premium-hero').getByRole('button',{name:'לשליחת הודעה לצוות הרפואי',exact:true}).waitFor();
   assert.equal(await page.locator('.dc-premium-hero .button').count(),1);assert.equal(await page.locator('#home-workout-progress').count(),0);
-  assert.deepEqual(errors,[]);await writeFile(join(evidence,'navigation-results.json'),JSON.stringify({cases,staff:true,homeStory:true,portraitFallback:true,medicalHold:true,errors},null,2));console.log(JSON.stringify({navigationRefresh:cases,staff:true,errors}));
+  assert.deepEqual(errors,[]);await writeFile(join(evidence,'navigation-results.json'),JSON.stringify({cases,weekChecks,staff:true,homeStory:true,portraitFallback:true,medicalHold:true,errors},null,2));console.log(JSON.stringify({navigationRefresh:cases,weekChecks,staff:true,errors}));
  }else{
  const screenshotResponses=structuredClone(responses);
  // Actual React save/edit/resume/finish flow backed by a disposable SQLite store.

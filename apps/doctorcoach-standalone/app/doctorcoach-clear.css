@@ -264,3 +264,29 @@ html.dark .dc-judge-badge{background:#2b2751;color:#e0d9ff}
 .personal-tour-progress{display:block;width:100%;height:5px;margin-block:8px;accent-color:var(--accent-red)}
 .navigation-tour .care-actions{flex-wrap:wrap}
 @media(max-width:760px){.navigation-tour{max-width:calc(100vw - 30px)}}
+
+/* A compact, evidence-driven first-week guide; no countdown or training pressure. */
+.dc-first-week{display:grid;grid-template-columns:minmax(150px,.65fr) minmax(0,1.35fr);gap:18px;border:1px solid var(--line);border-radius:22px;background:var(--card);color:var(--text);padding:14px;margin-block:8px 20px;overflow:hidden;min-width:0}
+.dc-first-week-art{position:relative;min-height:180px;isolation:isolate;border-radius:15px;overflow:hidden;background:#203746}
+.dc-first-week-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.dc-first-week-art span{position:absolute;inset-inline-start:10px;inset-block-end:10px;display:flex;align-items:center;gap:6px;padding:7px 10px;border-radius:12px;background:#102832e8;color:white;font-size:.82rem;font-weight:700}
+.dc-first-week-copy{min-width:0;display:grid;gap:8px;align-content:center;padding:5px}
+.dc-first-week-heading{display:flex;align-items:start;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.dc-first-week-heading h2{font-size:clamp(1.05rem,2vw,1.4rem);line-height:1.4;margin:3px 0}
+.dc-first-week-heading .eyebrow{font-size:.77rem;letter-spacing:0}
+.dc-first-week-count{font-size:.85rem;font-weight:700;white-space:nowrap;border:1px solid var(--line);border-radius:100px;padding:5px 10px}
+.dc-first-week progress{width:100%;height:7px;accent-color:var(--accent-red)}
+.dc-first-week-intro,.dc-first-week-next{color:var(--muted);font-size:.85rem;line-height:1.5;margin:0}
+.dc-first-week-tasks{display:grid;gap:5px;list-style:none;padding:0;margin:3px 0}
+.dc-first-week-tasks li{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:8px;font-size:.87rem;padding:7px;border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere}
+.dc-first-week-tasks small{font-size:.72rem;color:var(--muted);text-align:end}
+.dc-first-week-marker{display:grid;place-items:center;width:19px;height:19px;border:1px solid var(--line);border-radius:50%;color:var(--text)}
+.dc-first-week-tasks [data-complete=true] .dc-first-week-marker{background:#107656;color:white;border-color:#107656}
+.dc-first-week-hold,.dc-first-week-complete{display:flex;gap:8px;align-items:start;margin:3px 0;font-size:.86rem;line-height:1.5}
+.dc-first-week-hold svg,.dc-first-week-complete svg{flex-shrink:0}
+.dc-first-week-actions{display:flex;flex-wrap:wrap;gap:8px}
+.dc-first-week-actions .button{white-space:normal;min-width:0;max-width:100%;font-size:.88rem;text-align:center}
+@media(max-width:760px){.dc-first-week{grid-template-columns:1fr;gap:9px;padding:10px;border-radius:18px}.dc-first-week-art{min-height:112px}.dc-first-week-actions .button{flex:1 1 auto}.dc-first-week-copy{padding:2px}}
+
+html[data-custom-theme] .dc-first-week{--text:var(--dc-card-text);--muted:var(--dc-card-muted);--line:var(--dc-card-line);color:var(--dc-card-text);border-color:var(--dc-card-line)}
+.dc-first-week h2{color:inherit}

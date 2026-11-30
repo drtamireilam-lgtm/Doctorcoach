@@ -12,8 +12,8 @@ import {useLanguage} from './language-provider';
 import {PremiumCard,ProgressRing} from './premium-ui';
 import {TeamPortrait} from './team-profiles';
 
-export type DashboardProps={arrangement?:HomeArrangement;layoutControl?:ReactNode;todayWorkoutContent?:ReactNode;nextStepContent?:ReactNode;go:(section:string)=>void;completed:boolean;returning:boolean;weeklyWorkouts:number|null;activeWorkout:boolean;trainingBlocked:boolean;workoutAction?:ReactNode;exerciseCount?:number;name?:string;programTitle?:string|null;workoutProgress?:{completed:number;planned:number}|null};
-export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout,trainingBlocked,workoutAction,exerciseCount,name,programTitle,workoutProgress,nextStepContent,todayWorkoutContent,arrangement,layoutControl}:DashboardProps){
+export type DashboardProps={firstWeekContent?:ReactNode;arrangement?:HomeArrangement;layoutControl?:ReactNode;todayWorkoutContent?:ReactNode;nextStepContent?:ReactNode;go:(section:string)=>void;completed:boolean;returning:boolean;weeklyWorkouts:number|null;activeWorkout:boolean;trainingBlocked:boolean;workoutAction?:ReactNode;exerciseCount?:number;name?:string;programTitle?:string|null;workoutProgress?:{completed:number;planned:number}|null};
+export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout,trainingBlocked,workoutAction,exerciseCount,name,programTitle,workoutProgress,nextStepContent,todayWorkoutContent,firstWeekContent,arrangement,layoutControl}:DashboardProps){
  const english=useLanguage().language==='en',Arrow=english?ArrowRight:ArrowLeft;
  const t=(he:string,en:string)=>english?en:he;
  const activity=useCareResource<ActivityFeed>('/api/activity'),wellness=useCareResource<WellnessBundle>('/api/wellness'),photos=useCareResource<{photos:TeamPhoto[]}>('/api/team-photos');
@@ -71,6 +71,7 @@ export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout
   </section>};
  return <div className="dc-premium dc-ui3-home dc-home-story" dir={english?'ltr':'rtl'}>
   <header className="dc-ui3-greeting"><div><span className="dc-premium-kicker">DoctorCoach</span><h1>{t('שלום','Hello')}{name?', '+name:''}</h1><p>{returning?t('מה תרצו לעשות היום?','What would you like to do today?'):t('האימון, הבריאות והלמידה שלך — במקום אחד','Your training, health and learning — together')}</p></div><button type="button" className="dc-icon-button dc-home-profile" onClick={()=>go('care')} aria-label={t('התיק שלי','My file')} data-nav-target="care"><UserRound size={22} aria-hidden="true"/><span>{t('התיק שלי','My file')}</span></button></header>
+  {firstWeekContent}
   {layoutControl}
   {anatomy3dLabEnabled&&<section className="dc-judge-shortcut-area" aria-label="Powerlifting Judge"><button type="button" className="dc-judge-shortcut" data-nav-target="judge" onClick={()=>go('judge')} aria-label="Powerlifting Judge"><span className="dc-judge-art"><img src="/doctorcoach-clear/judge-cover.webp" alt="" width="1080" height="608" loading="lazy"/><span className="dc-judge-symbol"><Gavel size={26} strokeWidth={1.8} aria-hidden="true"/></span></span><span className="dc-judge-copy"><strong dir="ltr">Powerlifting Judge</strong><small>{t('סקוואט, בנץ׳ ודדליפט · ניתוח סרטון ותרגול פקודות','Squat, bench & deadlift · video review and command practice')}</small><span className="dc-judge-badge">{t('LAB · ניסיוני','LAB · Experimental')}</span></span><Arrow size={23} aria-hidden="true"/></button></section>}
   <section className="dc-home-chapter" aria-labelledby="dc-home-start">
