@@ -65,6 +65,7 @@ try{
  const context=await browser.newContext({viewport:{width:390,height:900},reducedMotion:'reduce'});
  await context.route('**/*',async route=>{
   const r=route.request(),u=new URL(r.url());
+  if(u.pathname==='/lab-motion/index.html'&&u.origin==='http://127.0.0.1:37866')return route.fulfill({status:200,contentType:'text/html',body:'<!doctype html><h1>Powerlifting Judge fixture</h1>'});
   if(u.hostname!=='127.0.0.1')return route.abort();
   if(u.pathname==='/api/training'&&trainingFixture){
    if(r.method()==='GET')trainingReads++;
@@ -101,6 +102,11 @@ try{
    assert.ok(contrast(rgbHex(heroInk.heading),rgbHex(heroInk.background))>=4.5&&contrast(rgbHex(heroInk.body),rgbHex(heroInk.background))>=4.5,JSON.stringify(heroInk));
    if(width<=760){const nav=await page.locator('.dc-task-nav button.active').evaluate(el=>({text:getComputedStyle(el).color,background:getComputedStyle(el).backgroundColor}));assert.ok(contrast(rgbHex(nav.text),rgbHex(nav.background))>=4.5,JSON.stringify({theme,nav}));}
    await auditNav();
+   const judgeShortcut=page.locator('.dc-judge-shortcut');
+   assert.equal(await judgeShortcut.getAttribute('aria-label'),'Powerlifting Judge');
+   assert.equal(await judgeShortcut.getAttribute('data-nav-target'),'judge');
+   await judgeShortcut.click();await page.waitForURL(`http://127.0.0.1:37866/lab-motion/index.html?lang=${language}`);
+   await page.goBack();await page.locator('.dc-judge-shortcut').waitFor();
    const homeOrder=await page.locator('.dc-home-story [data-home-destination]').evaluateAll(nodes=>nodes.map(e=>e.dataset.homeDestination));
    assert.deepEqual(homeOrder,['plan','history','consult','learn','library']);
    const chapters=await page.locator('.dc-home-chapter').evaluateAll(nodes=>nodes.map(e=>e.getAttribute('aria-labelledby')));
@@ -140,6 +146,9 @@ try{
 
    await page.locator('.dc-find-shortcut').click();await page.waitForFunction(()=>location.hash==='#more');await auditNav();
    const search=page.locator('.dc-directory-search input');await search.waitFor();assert.equal(await search.evaluate(e=>e===document.activeElement),true);
+   await search.fill(en?'powerlifting judge':'שופט');
+   await page.locator('.dc-directory-row[data-nav-target=judge]').click();await page.waitForURL(`http://127.0.0.1:37866/lab-motion/index.html?lang=${language}`);
+   await page.goto(`http://127.0.0.1:37866/?lang=${language}#more`);await search.waitFor();
    await search.fill(en?'squat':'סקוואט');
    const result=page.getByRole('button',{name:en?/Exercise library/:/ספריית תרגילים/}).filter({has:page.locator('.dc-directory-icon')});
    await result.click();await page.locator('.dc-section-tabs').waitFor();assert.equal(await page.evaluate(()=>location.hash),'#library');

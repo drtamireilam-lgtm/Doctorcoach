@@ -168,3 +168,16 @@ html.dark .dc-home-medical-art .team-portrait-placeholder {color:#9cc6ff}
 @media(max-width:360px){.dc-ui3 .dc-home-profile{padding:8px}.dc-home-profile span{font-size:12px}}
 /* Topic selectors are recognizably containers rather than individual destinations. */
 .dc-ui3 .dc-directory-categories>button{border-radius:22px}
+
+/* Unique shortcut for the experimental lifting judge; separate from the progress dashboard. */
+.dc-ui3 .dc-judge-shortcut-area{margin-block:-10px 0}
+.dc-ui3 .dc-judge-shortcut{width:100%;display:grid;grid-template-columns:64px minmax(0,1fr) 24px;gap:15px;align-items:center;text-align:start;padding:18px;border:1px solid var(--dc-hairline);border-radius:25px;background:var(--dc-surface);color:var(--dc-text-primary);box-shadow:var(--dc-shadow-card);cursor:pointer}
+.dc-judge-symbol{display:grid;place-items:center;width:64px;height:64px;border-radius:19px;background:#e9e7fb;color:#5542a5}
+html.dark .dc-judge-symbol{background:#2b2751;color:#c7bbff}
+.dc-judge-copy{display:grid;gap:5px;min-width:0}
+.dc-judge-copy strong{font-size:clamp(1.1rem,3vw,1.38rem);line-height:1.3;text-align:start}
+.dc-judge-copy small{font-size:13px;line-height:1.45;color:var(--muted)}
+.dc-judge-badge{width:max-content;max-width:100%;font-size:11px;font-weight:650;border-radius:999px;padding:3px 8px;background:#e9e7fb;color:#48358f}
+html.dark .dc-judge-badge{background:#2b2751;color:#e0d9ff}
+.dc-judge-shortcut>svg{color:var(--dc-canvas-accent);justify-self:end}
+@media(max-width:760px){.dc-ui3 .dc-judge-shortcut{grid-template-columns:52px minmax(0,1fr) 20px;padding:14px;gap:12px}.dc-judge-symbol{width:52px;height:52px;border-radius:15px}.dc-judge-copy strong{font-size:1.1rem}}

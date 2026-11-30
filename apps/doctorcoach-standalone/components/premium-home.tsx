@@ -1,10 +1,11 @@
 'use client';
 import type {ReactNode} from 'react';
-import {ArrowLeft,ArrowRight,HeartPulse,FolderHeart,UserRound,Watch,MessagesSquare,CalendarDays,Stethoscope,TrendingUp,Dumbbell,BookOpen,Accessibility} from 'lucide-react';
+import {ArrowLeft,ArrowRight,HeartPulse,FolderHeart,UserRound,Watch,MessagesSquare,CalendarDays,Stethoscope,TrendingUp,Dumbbell,BookOpen,Accessibility,Gavel} from 'lucide-react';
 import {useCareResource} from '../hooks/use-care';
 import type {ActivityFeed} from '../lib/activity';
 import type {WellnessBundle} from '../lib/wellness';
 import type {TeamPhoto} from '../lib/team-photo-store';
+import {anatomy3dLabEnabled} from '../lib/anatomy-lab';
 import {homeSummary} from '../lib/home-summary';
 import {useLanguage} from './language-provider';
 import {PremiumCard,ProgressRing} from './premium-ui';
@@ -21,6 +22,7 @@ export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout
  const connection=returning&&!activity.error?activity.data?.connection:null;
  return <div className="dc-premium dc-ui3-home dc-home-story" dir={english?'ltr':'rtl'}>
   <header className="dc-ui3-greeting"><div><span className="dc-premium-kicker">DoctorCoach</span><h1>{t('שלום','Hello')}{name?', '+name:''}</h1><p>{returning?t('מה תרצו לעשות היום?','What would you like to do today?'):t('האימון, הבריאות והלמידה שלך — במקום אחד','Your training, health and learning — together')}</p></div><button type="button" className="dc-icon-button dc-home-profile" onClick={()=>go('care')} aria-label={t('התיק שלי','My file')} data-nav-target="care"><UserRound size={22} aria-hidden="true"/><span>{t('התיק שלי','My file')}</span></button></header>
+  {anatomy3dLabEnabled&&<section className="dc-judge-shortcut-area" aria-label="Powerlifting Judge"><button type="button" className="dc-judge-shortcut" data-nav-target="judge" onClick={()=>go('judge')} aria-label="Powerlifting Judge"><span className="dc-judge-symbol"><Gavel size={30} strokeWidth={1.8} aria-hidden="true"/></span><span className="dc-judge-copy"><strong dir="ltr">Powerlifting Judge</strong><small>{t('סקוואט, בנץ׳ ודדליפט · ניתוח סרטון ותרגול פקודות','Squat, bench & deadlift · video review and command practice')}</small><span className="dc-judge-badge">{t('LAB · ניסיוני','LAB · Experimental')}</span></span><Arrow size={23} aria-hidden="true"/></button></section>}
   <section className="dc-home-chapter" aria-labelledby="dc-home-start">
    <header className="dc-home-chapter-heading"><span aria-hidden="true">01</span><div><h2 id="dc-home-start">{t('מתחילים מכאן','Start here')}</h2><p>{t('שלוש הפעולות המרכזיות שלך','Your three main actions')}</p></div></header>
    <div className="dc-home-primary-grid">

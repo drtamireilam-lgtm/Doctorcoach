@@ -2,9 +2,10 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {PremiumHome} from './premium-home';
 import {Localize,useLanguage} from "../components/language-provider";
-import {ArrowRight,HelpCircle,ArrowLeft,Home,UserRound,ClipboardList,History,Menu,BookOpen,Accessibility,MessagesSquare,Settings2,Users,CalendarDays,HeartPulse,Film,Search,Play,ShieldCheck,FolderHeart,Utensils,Dumbbell,X,Stethoscope,Gauge,Phone,UserRoundCog} from 'lucide-react';
+import {ArrowRight,HelpCircle,ArrowLeft,Home,UserRound,ClipboardList,History,Menu,BookOpen,Accessibility,MessagesSquare,Settings2,Users,CalendarDays,HeartPulse,Film,Search,Play,ShieldCheck,FolderHeart,Utensils,Dumbbell,X,Stethoscope,Gauge,Phone,UserRoundCog,Gavel} from 'lucide-react';
 import {areaFor,areaLinks,mobileTabFor,traineeAreas,isAccountSection,traineePrimaryNav} from '../lib/mobile-navigation';
 import {directoryGroups,directoryLabel,searchDirectory,visibleDirectory,type DirectoryEntry,type DirectoryGroup} from '../lib/navigation-directory';
+import {anatomy3dLabEnabled} from '../lib/anatomy-lab';
 import {TeamProfiles} from './team-profiles';
 type Go=(section:string)=>void;
 export function AccountShortcut({section,go}:{section:string;go:Go}){
@@ -14,7 +15,7 @@ export function AccountShortcut({section,go}:{section:string;go:Go}){
 export function HomeIntroduction({go,completed,returning,weeklyWorkouts=null,activeWorkout=false,trainingBlocked=false,workoutAction,exerciseCount,name,programTitle,workoutProgress,nextStepContent}:{nextStepContent?:ReactNode;programTitle?:string|null;workoutProgress?:{completed:number;planned:number}|null;workoutAction?:ReactNode;exerciseCount?:number;name?:string;go:Go;completed:boolean;returning:boolean;weeklyWorkouts?:number|null;activeWorkout?:boolean;trainingBlocked?:boolean}){
  return <PremiumHome nextStepContent={nextStepContent} go={go} completed={completed} returning={returning} weeklyWorkouts={weeklyWorkouts} activeWorkout={activeWorkout} trainingBlocked={trainingBlocked} workoutAction={workoutAction} exerciseCount={exerciseCount} name={name} programTitle={programTitle} workoutProgress={workoutProgress}/>;
 }
-const directoryIcons:Record<string,typeof Home>={home:Home,training:Dumbbell,play:Play,heart:HeartPulse,readiness:Gauge,consult:Stethoscope,contact:Phone,permissions:UserRoundCog,progress:History,nutrition:Utensils,book:BookOpen,anatomy:Accessibility,video:Film,file:FolderHeart,clipboard:ClipboardList,messages:MessagesSquare,calendar:CalendarDays,users:Users,settings:Settings2,shield:ShieldCheck,help:HelpCircle};
+const directoryIcons:Record<string,typeof Home>={home:Home,training:Dumbbell,play:Play,heart:HeartPulse,readiness:Gauge,consult:Stethoscope,contact:Phone,permissions:UserRoundCog,judge:Gavel,progress:History,nutrition:Utensils,book:BookOpen,anatomy:Accessibility,video:Film,file:FolderHeart,clipboard:ClipboardList,messages:MessagesSquare,calendar:CalendarDays,users:Users,settings:Settings2,shield:ShieldCheck,help:HelpCircle};
 export function SearchShortcut({open}:{open:()=>void}){
  const en=useLanguage().language==='en',label=en?'Find anything':'חיפוש באפליקציה';
  return <button type="button" className="dc-find-shortcut" data-nav-target="more" aria-label={label} title={label} onClick={open}><Search size={20} aria-hidden="true"/><span>{en?'Search':'חיפוש'}</span></button>;
@@ -48,7 +49,7 @@ export function StaffHomeShortcuts({go,staffLinks}:{go:Go;staffLinks:{id:string;
 }
 export function MoreArea({go,staffLinks=[],activeWorkout=false,focusSearch=false}:{go:Go;staffLinks?:{id:string;label:string}[];signedIn?:boolean;activeWorkout?:boolean;focusSearch?:boolean}){
  const {language}=useLanguage(),en=language==='en',input=useRef<HTMLInputElement>(null),[query,setQuery]=useState(''),[group,setGroup]=useState<DirectoryGroup|null>(null);
- const entries=visibleDirectory({staffIds:staffLinks.map(l=>l.id),activeWorkout}),results=searchDirectory(query,entries);
+ const entries=visibleDirectory({staffIds:staffLinks.map(l=>l.id),activeWorkout,judgeAvailable:anatomy3dLabEnabled}),results=searchDirectory(query,entries);
  useEffect(()=>{if(focusSearch){setGroup(null);input.current?.focus({preventScroll:true});}},[focusSearch]);
  const searchActive=!!query.trim(),currentGroup=directoryGroups.find(g=>g.id===group),groupRows=entries.filter(e=>e.group===group);
  const groupIcons={training:Dumbbell,progress:History,learning:BookOpen,personal:FolderHeart,team:MessagesSquare,account:Settings2,staff:Users};

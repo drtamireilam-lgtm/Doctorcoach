@@ -16,6 +16,7 @@ export const navigationDirectory:readonly DirectoryEntry[]=[
  {id:'home',group:'training',he:'בית',en:'Home',detailHe:'הצעד הבא שלך ועדכונים',detailEn:'Your next step and updates',keywords:'מסך ראשי ראשית התחלה dashboard',icon:'home'},
  {id:'plan',group:'training',he:'התוכנית שלי',en:'My program',detailHe:'בחירת אימון, תרגילים ובניית תוכנית',detailEn:'Choose a workout, exercises and program builder',keywords:'אימון אימונים תכנית תוכנית סטים משקל rpe workout start training split',icon:'training'},
  {id:'workout',group:'training',he:'המשך אימון פעיל',en:'Resume workout',detailHe:'חזרה לאימון שפתחת',detailEn:'Return to your active workout',keywords:'סט חזרה log session active sets',icon:'play'},
+ {id:'judge',group:'training',he:'Powerlifting Judge',en:'Powerlifting Judge',detailHe:'ניתוח סרטוני הרמה ותרגול פקודות שיפוט · ניסיוני ב־LAB',detailEn:'Lift video review and command practice · experimental LAB',keywords:'פאוורליפטינג פאורליפטינג פאוורליפטינג ג׳אדג׳ שופט שיפוט מוט בנץ סקוואט דדליפט powerlifting judge video technique barbell',icon:'judge'},
  {id:'readiness',group:'training',he:'מוכנות לאימון',en:'Workout readiness',detailHe:'בדיקת מוכנות לפני האימון',detailEn:'Check readiness before training',keywords:'אנרגיה עייפות שינה fatigue energy readiness',icon:'readiness'},
  {id:'history',group:'progress',he:'ההתקדמות שלי',en:'My progress',detailHe:'היסטוריית אימונים, גרפים, משקלים ופעילות',detailEn:'Workout history, charts, weights and activity',keywords:'גרף גרפים שיא משקלים תוצאות אירובי צעדים שעון apple health cardio history stats e1rm pr',icon:'progress'},
  {id:'nutrition',group:'progress',he:'תזונה ומדידות',en:'Nutrition & measurements',detailHe:'מדדים אישיים ומעקב תזונה',detailEn:'Personal measurements and nutrition tracking',keywords:'אוכל קלוריות מאקרו תפריט גוף משקל nutrition food measurements',icon:'nutrition'},
@@ -42,8 +43,8 @@ export const navigationDirectory:readonly DirectoryEntry[]=[
  {id:'admin',group:'staff',he:'ניהול שירותים',en:'Manage services',detailHe:'הגדרות שירותים וייעוצים',detailEn:'Service and consultation configuration',keywords:'שירותים ניהול admin services',icon:'settings'},
 ];
 const norm=(value:string)=>value.normalize('NFKD').replace(/[\u0591-\u05C7\u0300-\u036f]/g,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
-export function visibleDirectory({staffIds=[],activeWorkout=false}:{staffIds?:readonly string[];activeWorkout?:boolean}={}){
- return navigationDirectory.filter(entry=>(entry.group!=='staff'||staffIds.includes(entry.id))&&(entry.id!=='workout'||activeWorkout));
+export function visibleDirectory({staffIds=[],activeWorkout=false,judgeAvailable=false}:{staffIds?:readonly string[];activeWorkout?:boolean;judgeAvailable?:boolean}={}){
+ return navigationDirectory.filter(entry=>(entry.group!=='staff'||staffIds.includes(entry.id))&&(entry.id!=='workout'||activeWorkout)&&(entry.id!=='judge'||judgeAvailable));
 }
 export function searchDirectory(query:string,entries:readonly DirectoryEntry[]){
  const words=norm(query).split(' ').filter(Boolean);if(!words.length)return [...entries];

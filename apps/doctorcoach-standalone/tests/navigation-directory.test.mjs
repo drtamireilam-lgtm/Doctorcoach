@@ -33,3 +33,11 @@ test('similar health and team destinations use different icons',()=>{
  const entries=ids.map(id=>navigationDirectory.find(e=>e.id===id));
  assert.equal(new Set(entries.map(e=>e.icon)).size,ids.length);
 });
+
+test('Powerlifting Judge is discoverable with an independent icon, only in LAB',()=>{
+ assert.ok(!visibleDirectory().some(e=>e.id==='judge'));
+ const entries=visibleDirectory({judgeAvailable:true});
+ const judge=entries.find(e=>e.id==='judge');
+ assert.equal(judge.icon,'judge');
+ for(const q of ['powerlifting judge','שופט','פאוורליפטינג'])assert.equal(searchDirectory(q,entries)[0]?.id,'judge',q);
+});
