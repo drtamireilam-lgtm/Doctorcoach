@@ -15,14 +15,13 @@ function component(file,language='he',overrides={}){
  return exports;
 }
 function nodes(node,predicate){if(!node||typeof node!=='object')return [];return [...(predicate(node)?[node]:[]),...[node.props?.children].flat(Infinity).flatMap(c=>nodes(c,predicate))];}
-test('Tools lists all destinations in task groups without surfacing unauthorized staff or inactive workout',()=>{
+test('Tools starts with six clear topic choices, includes staff only if authorized',()=>{
  for(const language of ['he','en']){
   const tree=component('site-areas.tsx',language).MoreArea({go:()=>{},signedIn:true});
-  const groups=nodes(tree,n=>n.type==='nav');assert.equal(groups.length,6);
-  const entries=nodes(tree,n=>n.props?.entry?.id).map(n=>n.props.entry.id);
-  for(const id of ['care','library','learn','contact','feedback','settings','appointments','nutrition','recovery','messages'])assert.ok(entries.includes(id),id);
-  assert.ok(!entries.includes('admin')&&!entries.includes('workout'));
-  assert.equal(entries.length,new Set(entries).size);
+  const cats=nodes(tree,n=>n.type==='button'&&n.props['data-category']).map(n=>n.props['data-category']);
+  assert.deepEqual(cats,['training','progress','learning','personal','team','account']);
+  const staff=component('site-areas.tsx',language).MoreArea({go:()=>{},staffLinks:[{id:'team',label:'Team'}]});
+  assert.ok(nodes(staff,n=>n.type==='button'&&n.props['data-category']==='staff').length);
  }
 });
 test('premium home retains named medical consultation and uses the existing destination',()=>{

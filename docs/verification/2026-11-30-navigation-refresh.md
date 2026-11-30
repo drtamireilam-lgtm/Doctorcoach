@@ -10,3 +10,5 @@ Source: existing main application shell, navigation mappings, premium home, and 
 - Responsive styling uses existing theme tokens, RTL/LTR, explicit button labels and visible focus. Existing tour copy follows new layout.
 
 Verification: existing unit suite passed before final home polish; final targeted tests, typecheck and narrow/wide browser navigation run included in dedicated workflow. Browser screenshots use synthetic data only. No production deployment or physical phone acceptance claimed.
+
+First browser pass succeeded across Hebrew and English at 320, 390 and 1440 pixels, including search and authorization filtering. Review of the actual mobile screenshot revealed the grouped list still required excessive scrolling. The second iteration therefore opens a compact category grid first, reveals only the selected category, and keeps search global. Tests now explicitly exercise category selection and return navigation.

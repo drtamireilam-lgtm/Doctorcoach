@@ -98,14 +98,16 @@ try{
    if(width<=760)assert.equal(await page.locator('.dc-task-nav button[aria-current=page]').innerText(),en?'Library':'ספרייה');
    await page.locator('.dc-find-shortcut').click();await search.fill(en?'appointment':'תור');await page.locator('.dc-directory-list button').filter({hasText:en?'My appointments':'התורים שלי'}).click();assert.equal(await page.evaluate(()=>location.hash),'#appointments');
    await page.locator('.dc-find-shortcut').click();await search.fill(en?'xyznotfound':'xyznotfound');assert.equal(await page.locator('.dc-directory-list button').count(),0);
-   await search.fill('');assert.equal(await page.locator('.dc-directory-row').filter({hasText:en?'Manage users & trainees':'ניהול משתמשים ומתאמנים'}).count(),0);
+   await search.fill('');assert.equal(await page.locator('[data-category=staff]').count(),0);
+   await page.locator('[data-category=personal]').click();await page.locator('.dc-directory-row').filter({hasText:en?'My file':'התיק שלי'}).waitFor();
+   await page.locator('.dc-directory-back').click();await page.locator('[data-category=team]').waitFor();
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await page.screenshot({path:join(evidence,`tools-${language}-${width}.png`),fullPage:true});
    cases.push({language,width,search:true,relatedNavigation:true,permissionFiltering:true});
   }
   responses['/api/account']={signedIn:true,canManageServices:false,careRole:'coach'};
   await page.setViewportSize({width:390,height:900});await page.goto('http://127.0.0.1:37866/?lang=he#home');
-  await page.locator('.dc-staff-home').waitFor();await page.locator('.dc-find-shortcut').click();await page.locator('.dc-directory-row').filter({hasText:'ניהול מתאמנים'}).waitFor();
+  await page.locator('.dc-staff-home').waitFor();await page.locator('.dc-find-shortcut').click();await page.locator('[data-category=staff]').click();await page.locator('.dc-directory-row').filter({hasText:'ניהול מתאמנים'}).waitFor();
   assert.equal(await page.locator('.dc-directory-row').filter({hasText:'ניהול שירותים'}).count(),0);
   assert.deepEqual(errors,[]);await writeFile(join(evidence,'navigation-results.json'),JSON.stringify({cases,staff:true,errors},null,2));console.log(JSON.stringify({navigationRefresh:cases,staff:true,errors}));
  }else{
