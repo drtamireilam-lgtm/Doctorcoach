@@ -111,3 +111,37 @@ html.dark .dc-home-medical-art .team-portrait-placeholder {color:#9cc6ff}
   .dc-ui3{background:white!important}
   .dc-ui3 .dc-task-nav{display:none!important}
 }
+
+/* Editorial cover collection: art is decorative; real metrics and medical
+   content still live in the corresponding feature. Photos remain optional. */
+.dc-ui3 .dc-home-story .dc-home-art>img {
+  display:block;width:100%;height:100%;object-fit:cover;
+  object-position:center;max-width:none;
+}
+.dc-ui3 .dc-home-story .dc-home-visual-card .dc-home-art {
+  height:auto;aspect-ratio:16/9;min-height:0;max-height:250px;
+}
+.dc-ui3 .dc-home-story .dc-home-anatomy-art>img,
+.dc-ui3 .dc-home-story .dc-home-exercise-art>img {object-position:center 35%}
+.dc-ui3 .dc-home-story .dc-home-medical-portrait {
+  position:absolute;inset-inline-end:12px;inset-block-end:12px;
+  width:76px;height:76px;border:3px solid #fff;border-radius:18px;
+  overflow:hidden;background:#e6effb;box-shadow:0 3px 10px #0003;
+}
+.dc-ui3 .dc-home-story .dc-home-medical-portrait .team-portrait {
+  width:100%;height:100%;border:0;border-radius:0;object-fit:cover;
+}
+.dc-home-support-panel {
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);
+  gap:16px;align-items:stretch;padding:12px;min-width:0;
+  border:1px solid var(--dc-hairline);border-radius:26px;
+  background:var(--dc-surface);box-shadow:var(--dc-shadow-card);
+}
+.dc-home-support-panel .dc-home-support-art {
+  border-radius:18px;height:100%;min-height:155px;max-height:240px;
+}
+.dc-home-support-panel .dc-home-support-list {align-content:center}
+@media(max-width:760px){
+  .dc-home-support-panel{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:10px}
+  .dc-home-support-panel .dc-home-support-art{height:clamp(145px,43vw,220px)}
+}

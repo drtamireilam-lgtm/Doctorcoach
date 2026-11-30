@@ -105,9 +105,13 @@ try{
    if(width<=760)assert.ok(boxes[0].top<boxes[1].top&&boxes[1].top<boxes[2].top,JSON.stringify(boxes));
    else assert.ok(boxes[0].top<boxes[1].top&&Math.abs(boxes[1].top-boxes[2].top)<2,JSON.stringify(boxes));
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`Home ${language} ${width}`);
-   assert.equal(await page.locator('.dc-home-medical-art .team-portrait-placeholder').count(),1);
+   assert.equal(await page.locator('.dc-home-medical-art .dc-home-consult-cover').getAttribute('src'),'/doctorcoach-clear/consult-cover.webp');
+   assert.equal(await page.locator('.dc-home-medical-portrait').count(),0);
    await page.locator('.dc-home-story [data-home-destination=library]').scrollIntoViewIfNeeded();
-   await page.waitForFunction(()=>[...document.querySelectorAll('.dc-home-art img')].every(i=>i.complete&&i.naturalWidth>0));
+   await page.locator('.dc-home-support-art').scrollIntoViewIfNeeded();
+   const covers=page.locator('.dc-home-art img[src^="/doctorcoach-clear/"]');
+   assert.equal(await covers.count(),6);
+   await page.waitForFunction(()=>[...document.querySelectorAll('.dc-home-art img[src^="/doctorcoach-clear/"]')].every(i=>i.complete&&i.naturalWidth>0));
    await page.evaluate(()=>scrollTo(0,0));
    await page.screenshot({path:join(evidence,`home-story-${language}-${width}.png`),fullPage:true});
    if(language==='he'&&width===390){
@@ -140,8 +144,8 @@ try{
   responses['/api/account']={signedIn:true,canManageServices:false,careRole:null};
   responses['/api/team-photos']={photos:[{memberId:'tamir',url:'/branding/doctorcoach-drc-v1.webp',version:1}]};
   await page.goto('http://127.0.0.1:37866/?lang=he#home');await page.reload();await page.locator('.dc-home-medical-art').scrollIntoViewIfNeeded();
-  await page.waitForFunction(()=>{const i=document.querySelector('.dc-home-medical-art img');return i?.complete&&i.naturalWidth>0;});
-  assert.equal(await page.locator('.dc-home-medical-art img').getAttribute('src'),'/branding/doctorcoach-drc-v1.webp');
+  await page.waitForFunction(()=>{const i=document.querySelector('.dc-home-medical-portrait img');return i?.complete&&i.naturalWidth>0;});
+  assert.equal(await page.locator('.dc-home-medical-portrait img').getAttribute('src'),'/branding/doctorcoach-drc-v1.webp');
   delete responses['/api/team-photos'];
   responses['/api/onboarding'].trainingBlocked=true;
   await page.goto('http://127.0.0.1:37866/?lang=he#home');await page.reload();
