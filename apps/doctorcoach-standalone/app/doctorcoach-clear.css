@@ -321,3 +321,6 @@ html[data-custom-theme] .dc-first-week{--text:var(--dc-card-text);--muted:var(--
 .dc-first-workout-milestone p{margin:5px 0 0;color:var(--muted);line-height:1.5;font-size:.9rem}
 #workout-finish-card{scroll-margin-block-start:100px}
 @media(max-width:480px){.dc-workout-guide-steps li{flex-direction:column;align-items:start}.dc-workout-guide-fields{grid-template-columns:1fr}.dc-workout-guide-actions .button{flex:1 1 auto}}
+
+@media(min-width:361px) and (max-width:480px){.dc-workout-guide-header>div{flex:1 1 0}.dc-workout-guide-toggle{padding:8px 10px!important;max-width:112px;min-height:38px}}
+@media(max-width:480px){.dc-workout-guide-fields article{display:grid;grid-template-columns:minmax(68px,.33fr) minmax(0,1fr);align-items:start;gap:7px;padding:8px}.dc-workout-guide-fields article p{margin:0}.dc-workout-guide-fields article strong{font-size:.82rem}}

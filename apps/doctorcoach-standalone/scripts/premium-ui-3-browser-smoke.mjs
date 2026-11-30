@@ -316,7 +316,8 @@ try{
    assert.equal(await guide.locator('[data-guide-kind=set] article').count(),3);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    const contrastInfo=await guide.evaluate(el=>({surface:getComputedStyle(el).backgroundColor,text:getComputedStyle(el.querySelector('h2')).color}));assert.ok(contrast(rgbHex(contrastInfo.surface),rgbHex(contrastInfo.text))>=4.5,'Workout guidance contrast in '+theme);
-   await guide.screenshot({path:join(evidence,`guided-first-workout-${language}-${width}.png`)});
+   await guide.screenshot({path:join(evidence,`guided-first-workout-${language}-${width}.png`),style:'.dc-rest-timer,.mobile-bottom-nav{visibility:hidden!important}'});
+   const targetBox=await guide.locator('[data-guide-action=target]').boundingBox(),headingBox=await guide.locator('h2').boundingBox(),fieldBox=await guide.locator('.dc-workout-guide-fields').boundingBox();assert.ok(targetBox.y>=headingBox.y&&targetBox.y+targetBox.height<=fieldBox.y,'Jump action remains before the detailed explanations');
    await guide.locator('.dc-workout-guide-toggle').click();assert.equal(await guide.getAttribute('data-workout-guide'),'closed');await page.reload();await guide.waitFor();assert.equal(await guide.getAttribute('data-workout-guide'),'closed');
    await guide.locator('.dc-workout-guide-toggle').click();
    await guide.locator('.dc-workout-guide-more').click();await guide.locator('.dc-workout-guide-explainer').waitFor();await guide.locator('.dc-workout-guide-more').click();
