@@ -110,7 +110,49 @@ try{
   return route.continue();
  });
  const page=await context.newPage();const duplicateKeyErrors=[];page.on('console',m=>{if(m.type()==='error'&&m.text().includes('Encountered two children with the same key'))duplicateKeyErrors.push(m.text());});page.setDefaultTimeout(120000);page.setDefaultNavigationTimeout(120000);page.on('pageerror',e=>{errors.push(e.message);console.error('Browser error:',e.message);});
- if(process.env.DC_NAV_ONLY==='1'){
+ if(process.env.DC_BODY_MEASUREMENTS_ONLY==='1'){
+  const dates=['2026-11-01','2026-11-08','2026-11-22'];
+  responses['/api/wellness']={...responses['/api/wellness'],canNutrition:true,records:dates.map((day,i)=>({id:'synthetic-measure-'+i,kind:'daily',slot:day,day,data:{weight:[80,79.5,79.2][i],armRight:[31,32,33][i],armLeft:[30,null,31][i],neck:37,waist:86,adherence:null,dayType:null},version:1,authorName:'Synthetic',updatedAt:day+'T08:00:00Z'}))};
+  const cases=[];
+  for(const language of ['he','en'])for(const width of [320,390,1440]){
+   await page.setViewportSize({width,height:900});
+   await page.goto('http://127.0.0.1:37866/?lang='+language+'#history');
+   const body=page.locator('[data-progress-card=body] .dc-body-measurements');
+   await body.waitFor();
+   await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
+   assert.equal(await body.locator('[data-body-point]').count(),3);
+   const positions=await body.locator('[data-body-point] circle:first-child').evaluateAll(nodes=>nodes.map(n=>Number(n.getAttribute('cx'))));
+   assert.ok(Math.abs((positions[1]-positions[0])/(positions[2]-positions[0])-1/3)<1e-8,'Actual seven versus twenty-one days must use proportional spacing');
+
+   assert.equal(await body.locator('[data-body-from]').inputValue(),dates[0]);
+   assert.equal(await body.locator('[data-body-to]').inputValue(),dates[2]);
+   await body.locator('[data-body-point="'+dates[1]+'"]').click();
+   assert.equal(await body.locator('[data-body-from]').inputValue(),dates[1]);
+   assert.match(await body.locator('[data-body-weekly]').innerText(),/0\.15/);
+   await body.locator('[data-body-from]').selectOption(dates[0]);
+   await body.locator('[data-body-to]').selectOption(dates[1]);
+   assert.match(await body.locator('[data-body-weekly]').innerText(),/0\.5/);
+   await body.locator('[data-body-metric]').selectOption('armLeft');
+   assert.equal(await body.locator('[data-body-point]').count(),2);
+   await body.locator('[data-body-metric]').selectOption('armRight');
+   assert.equal(await body.locator('[data-body-point]').count(),3);
+   assert.match(await body.locator('[data-body-delta]').innerText(),/2/);
+   await body.locator('[data-body-metric]').selectOption('calfRight');
+   await body.locator('[data-body-empty]').waitFor();
+   await body.locator('[data-body-metric]').selectOption('weight');
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await body.screenshot({path:join(evidence,'body-measurements-'+language+'-'+width+'.png')});
+   await page.goto('http://127.0.0.1:37866/?lang='+language+'#nutrition?tab=daily');
+   const details=page.locator('.dc-body-entry-details').first();await details.waitFor();
+   await details.locator('summary').click();
+   const calf=page.getByLabel(language==='en'?'Right calf (cm)':'היקף תאומים ימין בס״מ',{exact:true});
+   await calf.waitFor();assert.equal(await calf.getAttribute('required'),null);await calf.fill('36.2');
+   assert.equal(await calf.inputValue(),'36.2');
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   cases.push({language,width,dots:true,weekly:true,bodySides:true,optionalEntry:true});
+  }
+  assert.deepEqual(errors,[]);assert.deepEqual(duplicateKeyErrors,[]);await writeFile(join(evidence,'body-measurements-results.json'),JSON.stringify({theme,cases,errors},null,2));console.log(JSON.stringify({theme,bodyMeasurements:cases,errors}));
+ }else if(process.env.DC_NAV_ONLY==='1'){
   delete responses['/api/user-management'];
   const cases=[];
   async function verifyStablePortrait(){

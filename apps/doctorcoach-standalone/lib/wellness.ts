@@ -1,5 +1,6 @@
 import {inputRecord,integerField,textField,validId} from './care.ts';
 import {TrainingError} from './training.ts';
+import {bodyMetrics} from './body-measurements.ts';
 import {rehabStages,parseMilestones} from './rehab-journey.ts';
 export const bodyRegions=['כתף','מרפק','שורש כף יד','צוואר','גב תחתון','ירך','ברך','קרסול'] as const;
 export type WellnessKind='assessment'|'plan'|'daily'|'weekly'|'weeklyReview'|'rehab'|'episode'|'return'|'readiness';
@@ -15,7 +16,15 @@ export function parseWellness(kind:WellnessKind,input:unknown):WellnessRecord['d
  switch(kind){
  case 'assessment':return {goal:text('goal','מטרת הליווי',1500,2),routine:text('routine','שגרת אכילה'),preferences:text('preferences','העדפות ומגבלות'),allergies:text('allergies','אלרגיות'),history:text('history','רקע תזונתי'),shareTeam:p.shareTeam===true};
  case 'plan':return {mode:pick(p.mode,'סוג תוכנית',['flexible','macros']),principles:text('principles','עקרונות התוכנית',5000,2),calories:num('calories','קלוריות',500,10000),protein:num('protein','חלבון',0,600),carbs:num('carbs','פחמימות',0,1500),fat:num('fat','שומן',0,500),trainingDay:text('trainingDay','יום אימון'),restDay:text('restDay','יום מנוחה')};
- case 'daily':return {weight:num('weight','משקל',20,400),waist:num('waist','היקף מותניים',30,250),hip:num('hip','היקף ירך/אגן',30,250),adherence:integerField(p.adherence,'התמדה בתוכנית',0,10),dayType:pick(p.dayType,'סוג יום',['training','rest']),note:text('note','דיווח תזונה',1500)};
+ case 'daily':{
+  const measurements=Object.fromEntries(bodyMetrics.filter(m=>['weight','waist','hip'].includes(m.key)||p[m.key]!==undefined).map(m=>[m.key,num(m.key,m.he,m.min,m.max)]));
+  const hasMeasurement=Object.values(measurements).some(v=>v!==null);
+  const adherence=p.adherence===undefined||p.adherence===null||p.adherence===''?null:integerField(p.adherence,'התמדה בתוכנית',0,10);
+  if(!hasMeasurement&&adherence===null)throw new TrainingError('יש להזין לפחות מדידה אחת או דיווח התמדה.');
+  const dayType=hasMeasurement&&(p.dayType===undefined||p.dayType===null||p.dayType===''||p.dayType==='unspecified')?null:pick(p.dayType,'סוג יום',['training','rest']);
+  const {weight,waist,hip,...extra}=measurements;
+  return {weight,waist,hip,adherence,dayType,note:text('note','דיווח תזונה',1500),...extra};
+ }
  case 'readiness':return {sleep:num('sleep','שעות שינה',0,24,true),energy:integerField(p.energy,'אנרגיה',0,10),stress:integerField(p.stress,'עומס מורגש',0,10),note:text('note','תחושה היום',1000)};
  case 'weekly':return {success:text('success','מה עבד השבוע',2000,2),difficulty:text('difficulty','מה היה קשה'),question:text('question','שאלה לדיאטן')};
  case 'weeklyReview':return {response:text('response','מענה הדיאטן',4000,2)};

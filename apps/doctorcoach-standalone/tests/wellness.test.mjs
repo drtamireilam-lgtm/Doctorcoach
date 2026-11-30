@@ -66,3 +66,16 @@ test('estimates exclude unloaded, timed, high-repetition or pain-affected sugges
  assert.equal(estimated1RM(100,1),100);assert.equal(estimated1RM(60,5),70);assert.equal(estimated1RM(0,5),null);assert.equal(estimated1RM(40,20),null);assert.throws(()=>parseRpe(10.5));assert.throws(()=>parseRpe(8.2));
  const item={unit:'reps',sets:2,reps:5,targetRpe:8,results:[{done:true,amount:5,weight:50,actualRpe:7},{done:true,amount:5,weight:50,actualRpe:7}]};assert.equal(nextLoad(item,{before:0,after:0}).weight,51.25);assert.equal(nextLoad(item,{before:0,after:2}).weight,null);assert.equal(nextLoad({...item,unit:'seconds'},{before:0,after:0}).weight,null);
 });
+
+test('body-only daily measurements save, round trip, old updates keep new fields and explicit null clears only that field',async t=>{
+ const f=await fixture(t),p=record('daily',{weight:80,armRight:33.2,armLeft:32.5,back:95,waist:86,calfLeft:37});
+ let b=await f.wellness.save(client,client.userId,p);
+ let r=b.records.find(r=>r.id===p.id);assert.equal(r.data.armRight,33.2);assert.equal(r.data.armLeft,32.5);assert.equal(r.data.adherence,null);
+ await f.wellness.save(client,client.userId,{...p,version:1,data:{...daily,weight:79.8}});
+ b=await f.wellness.bundle(client,client.userId);r=b.records.find(r=>r.id===p.id);assert.equal(r.data.back,95);assert.equal(r.data.calfLeft,37);assert.equal(r.data.armRight,33.2);
+ b=await f.wellness.save(client,client.userId,{...p,version:2,data:{...r.data,armRight:null}});
+ r=b.records.find(r=>r.id===p.id);assert.equal(r.data.armRight,null);assert.equal(r.data.armLeft,32.5);
+ await assert.rejects(()=>f.wellness.save(client,client.userId,{...p,version:2,data:{...r.data,armLeft:99}}),e=>e.status===409);
+ assert.equal((await f.wellness.bundle(coach,client.userId)).records.some(r=>r.kind==='daily'),false);
+ await assert.rejects(()=>f.wellness.save(coach,client.userId,record('daily',{neck:40})),e=>e.status===403);
+});

@@ -446,3 +446,26 @@ html[data-custom-theme] .dc-home-daily-actions{--dc-text:var(--dc-card-text);--d
 .dc-ui3 .workout-exercises [data-workout-current=true]{border-color:var(--dc-canvas-accent,var(--accent-red))}
 .dc-ui3 .workout-exercises [data-workout-current=true]>.exercise-disclosure-heading{border-inline-start:3px solid var(--dc-canvas-accent,var(--accent-red))}
 @media(max-width:480px){.dc-workout-action-snapshot{padding:10px}.dc-workout-action-values article{padding:7px 5px}.dc-workout-action-values strong{font-size:1rem}.dc-workout-action-controls .button[data-guide-action=target]{flex:1 0 100%}.dc-workout-action-controls .button:not([data-guide-action=target]){flex:1 1 40%}}
+
+/* Measured body trends: actual dated values, two-point comparison, no targets or awards. */
+.dc-body-measurements{display:grid;gap:14px;min-width:0;overflow:hidden}
+.dc-body-measurements h2,.dc-body-measurements h3{margin:0}
+.dc-body-measurements-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.dc-body-measurements-heading>span{color:var(--muted);font-size:14px}
+.dc-body-select{display:block;width:100%;min-height:46px;min-width:0;font:inherit;padding:10px 12px;color:var(--text);background:var(--dc-surface-elevated,var(--raised));border:1px solid var(--dc-border,var(--line));border-radius:10px}
+.dc-body-plot{min-width:0;width:100%;background:var(--dc-surface-elevated,var(--raised));border-radius:12px}
+.dc-body-plot svg{display:block;width:100%;max-height:350px;height:auto;overflow:visible}
+.dc-body-plot text{fill:var(--text);font-size:14px;font-family:inherit}
+.dc-body-point{cursor:pointer;outline:none}
+.dc-body-point:focus-visible circle:last-of-type{stroke:var(--text);stroke-width:4px}
+.dc-body-comparison{display:grid;gap:12px;padding:14px;border:1px solid var(--dc-border,var(--line));border-radius:14px}
+.dc-body-date-selects,.dc-body-comparison-stats{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr));margin:0}
+.dc-body-comparison-stats>div{padding:12px;background:var(--dc-surface-elevated,var(--raised));border-radius:10px;min-width:0}
+.dc-body-comparison-stats dt,.dc-body-comparison-stats small{color:var(--muted);font-size:13px;line-height:1.5}
+.dc-body-comparison-stats dd{font-size:clamp(1.12rem,3vw,1.65rem);font-weight:750;margin:7px 0;color:var(--text);overflow-wrap:anywhere}
+.dc-body-pick-end{justify-self:start;min-height:44px}
+.dc-body-measurements .chart-values button{min-height:44px}
+@media(max-width:480px){.dc-body-date-selects{grid-template-columns:1fr}.dc-body-measurements .dc-body-plot text{font-size:24px}.dc-body-middle-tick{display:none}.dc-body-comparison-stats{gap:6px}.dc-body-comparison-stats>div{padding:10px}}
+.dc-body-entry-details{border:1px solid var(--dc-border,var(--line));border-radius:12px;padding:12px;min-width:0}
+.dc-body-entry-details>summary{cursor:pointer;font-weight:700;min-height:32px;padding-block:5px}
+.dc-body-entry-details[open]>.wellness-fields{margin-block-start:12px}

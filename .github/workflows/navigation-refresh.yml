@@ -45,6 +45,13 @@ jobs:
           DC_NAV_ONLY: '1'
           DC_UI3_THEME: ${{ matrix.theme }}
         run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - name: Dated body measurements and comparison
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_BODY_MEASUREMENTS_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/body-measurement-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
       - name: Bilingual workout summary with prior performance
         env:
           DC_CHROMIUM: /usr/bin/google-chrome
@@ -61,5 +68,6 @@ jobs:
           path: |
             apps/doctorcoach-standalone/.sites-runtime/ui3-evidence
             apps/doctorcoach-standalone/.sites-runtime/workout-summary-evidence
+            apps/doctorcoach-standalone/.sites-runtime/body-measurement-evidence
           include-hidden-files: true
           retention-days: 7

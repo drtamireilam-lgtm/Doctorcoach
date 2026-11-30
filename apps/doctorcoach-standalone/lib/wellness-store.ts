@@ -8,6 +8,7 @@ import type {StaffIdentity} from './staff.ts';
 import {inputRecord,integerField,textField,validId} from './care.ts';
 import {TrainingError} from './training.ts';
 import {dayField,parseWellness,todayIsrael} from './wellness.ts';
+import {extraBodyMetrics} from './body-measurements.ts';
 import type {WellnessBundle,WellnessKind,WellnessRecord} from './wellness.ts';
 type Row={id:string;kind:WellnessKind;slot:string;day:string;content_json:string;version:number;author_name:string;updated_at:string};
 const rowRecord=(r:Row):WellnessRecord=>({id:r.id,kind:r.kind,slot:r.slot,day:r.day,data:JSON.parse(r.content_json),version:r.version,authorName:r.author_name,updatedAt:r.updated_at});
@@ -61,9 +62,16 @@ export function wellnessStore(db:D1Database,config:CareConfig={}){
   requireWellnessWriteAccess(a,kind);
   if(['plan','weeklyReview'].includes(kind))await requireNutritionCredential(db,user.email);
   await requireHealthConsent(db,clientId);
-  const data=parseWellness(kind,p.data),day=dayField(p.day),version=integerField(p.version,'גרסה',0,1000000);
+  const day=dayField(p.day),version=integerField(p.version,'גרסה',0,1000000),id=validId(p.id);
+  const raw={...inputRecord(p.data)};
+  // Older clients do not know the additional circumference fields. Preserve omitted
+  // fields from the same owner/version; an explicit null still clears the measurement.
+  if(kind==='daily'&&version>0){
+   const previous=await db.prepare("SELECT content_json FROM wellness_records WHERE id=? AND client_id=? AND kind='daily' AND slot=? AND version=?").bind(id,clientId,day,version).first<{content_json:string}>();
+   if(previous){const old=JSON.parse(previous.content_json);for(const metric of extraBodyMetrics)if(raw[metric.key]===undefined&&old[metric.key]!==undefined)raw[metric.key]=old[metric.key];}
+  }
+  const data=parseWellness(kind,raw);
   if(kind==='plan'&&data.mode==='macros'&&['calories','protein','carbs','fat'].some(k=>data[k]===null))throw new TrainingError('בתוכנית לפי ערכים יש למלא קלוריות וחלבון, פחמימות ושומן.');
-  const id=validId(p.id);
   // Older clients editing the existing return plan must not erase milestones.
   if(kind==='return'&&version>0&&inputRecord(p.data).milestones===undefined){
    const previous=await db.prepare("SELECT content_json FROM wellness_records WHERE id=? AND client_id=? AND kind='return'").bind(id,clientId).first<{content_json:string}>();
