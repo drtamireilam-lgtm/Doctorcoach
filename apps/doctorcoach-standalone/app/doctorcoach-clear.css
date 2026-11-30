@@ -43,17 +43,17 @@ html[data-custom-theme] .dc-ui3 .content h2 {letter-spacing:-.018em;line-height:
 .dc-home-chapter-heading>span {width:auto;height:auto;border:0;background:transparent;color:var(--dc-canvas-accent);font-size:12px;font-weight:700}
 .dc-home-chapter-heading h2 {font-size:clamp(1.35rem,3vw,1.75rem);letter-spacing:-.025em}
 .dc-ui3 .dc-home-primary-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-.dc-ui3 .dc-home-story .dc-home-training-card {
+html[data-custom-theme] .dc-ui3 .dc-home-story .dc-home-training-card {
   grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);
   border-radius:28px;padding:0;min-height:260px;background:#030b14;border:0;
 }
 .dc-ui3 .dc-home-story .dc-home-training-card .dc-home-training-art {height:100%;min-height:260px;border:0}
-.dc-ui3 .dc-home-story .dc-home-training-card .dc-home-card-copy {align-self:stretch;justify-content:center;padding:26px}
+.dc-ui3 .dc-home-story .dc-home-training-card .dc-home-card-copy {align-self:stretch;justify-content:center;padding:26px;background:#030b14;color:#fff}
 .dc-ui3 .dc-home-story .dc-home-training-card h2 {font-size:clamp(1.55rem,3vw,2rem)}
 .dc-ui3 .dc-home-story .dc-home-training-card .dc-premium-kicker {color:#b8dfc9}
 .dc-ui3 .dc-home-story .dc-home-visual-card,
-.dc-ui3 .dc-home-story .dc-ui3-week,
-.dc-ui3 .dc-home-story .dc-ui3-activity {border-radius:28px;background:var(--dc-surface);border:1px solid var(--dc-hairline);box-shadow:var(--dc-shadow-card)}
+html[data-custom-theme] .dc-ui3 .dc-home-story .dc-ui3-week,
+html[data-custom-theme] .dc-ui3 .dc-home-story .dc-ui3-activity {border-radius:28px;background:var(--dc-surface);border:1px solid var(--dc-hairline);box-shadow:var(--dc-shadow-card)}
 .dc-home-art {height:clamp(145px,16vw,210px);border-bottom:0}
 .dc-home-art-symbol {width:39px;height:39px;border-radius:13px;background:#fff;color:#245c6c;border:0;box-shadow:0 2px 8px #00000015}
 .dc-home-progress-art {background:#e3f4e9;color:#187247}
@@ -80,7 +80,7 @@ html.dark .dc-home-medical-art .team-portrait-placeholder {color:#9cc6ff}
 @media(max-width:760px) {
   .dc-ui3 .content {padding:20px 14px calc(108px + env(safe-area-inset-bottom))}
   .dc-ui3 .dc-home-story {gap:30px}
-  .dc-ui3 .dc-home-story .dc-home-training-card {grid-template-columns:1fr;min-height:0}
+  html[data-custom-theme] .dc-ui3 .dc-home-story .dc-home-training-card {grid-template-columns:1fr;min-height:0}
   .dc-ui3 .dc-home-story .dc-home-training-card .dc-home-training-art {height:clamp(175px,48vw,220px);min-height:0}
   .dc-ui3 .dc-home-story .dc-home-training-card .dc-home-card-copy {padding:19px}
   .dc-ui3 .dc-home-story .dc-home-visual-card .dc-home-card-copy {padding:18px}

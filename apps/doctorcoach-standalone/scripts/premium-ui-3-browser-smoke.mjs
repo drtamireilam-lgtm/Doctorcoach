@@ -91,6 +91,10 @@ try{
    await page.locator('.dc-premium-hero').waitFor();await page.waitForFunction(()=>document.querySelector('.dc-premium-hero .button'));
    await page.locator('.dc-home-story [data-home-destination=consult]').waitFor();
    await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
+   const heroInk=await page.locator('.dc-home-training-card').evaluate(el=>{const copy=el.querySelector('.dc-home-card-copy');return {surface:getComputedStyle(el).backgroundColor,background:getComputedStyle(copy).backgroundColor,heading:getComputedStyle(copy.querySelector('h2')).color,body:getComputedStyle(copy.querySelector('p')).color}});
+   assert.equal(heroInk.surface,'rgb(3, 11, 20)',JSON.stringify(heroInk));
+   assert.equal(heroInk.background,'rgb(3, 11, 20)',JSON.stringify(heroInk));
+   assert.ok(contrast(rgbHex(heroInk.heading),rgbHex(heroInk.background))>=4.5&&contrast(rgbHex(heroInk.body),rgbHex(heroInk.background))>=4.5,JSON.stringify(heroInk));
    if(width<=760){const nav=await page.locator('.dc-task-nav button.active').evaluate(el=>({text:getComputedStyle(el).color,background:getComputedStyle(el).backgroundColor}));assert.ok(contrast(rgbHex(nav.text),rgbHex(nav.background))>=4.5,JSON.stringify({theme,nav}));}
    const homeOrder=await page.locator('.dc-home-story [data-home-destination]').evaluateAll(nodes=>nodes.map(e=>e.dataset.homeDestination));
    assert.deepEqual(homeOrder,['plan','history','consult','learn','library']);
