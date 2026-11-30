@@ -64,7 +64,7 @@ const controllerProbe={name:'synthetic-workout-controller',enforce:'pre',transfo
  return code.slice(0,start)+code.slice(start,end).replace('return {','const syntheticController = {')+"\n if(typeof window!=='undefined')window.__workoutController=syntheticController;return syntheticController;"+code.slice(end);
 }};
 const server=await createServer({configFile:false,cacheDir:resolve('.sites-runtime/ui3-vite-cache'),define:{'process.env.NEXT_PUBLIC_DC_ANATOMY_TARGET':JSON.stringify('local-development')},resolve:{alias:{'@':resolve('.')}},root:fixture,publicDir:resolve('public'),plugins:[controllerProbe,react()],server:{host:'127.0.0.1',port:37866,strictPort:true,fs:{allow:[resolve('.')]}}});
-let browser,trainingFixture,failSetWrites=false,failTrainingReads=false,patchGate=null,releasePatch=null,trainingReads=0;const cleanups=[],errors=[],checks=[],workoutChecks=[];
+let browser,trainingFixture,failSetWrites=false,failTrainingReads=false,patchGate=null,releasePatch=null,trainingReads=0,portraitAccountGate=null;const cleanups=[],errors=[],checks=[],workoutChecks=[];
 try{
  await server.listen();browser=await chromium.launch({executablePath:process.env.DC_CHROMIUM||undefined,headless:true,args:['--no-sandbox']});
  const context=await browser.newContext({viewport:{width:390,height:900},reducedMotion:'reduce'});
@@ -72,6 +72,7 @@ try{
   const r=route.request(),u=new URL(r.url());
   if(u.pathname==='/lab-motion/index.html'&&u.origin==='http://127.0.0.1:37866')return route.fulfill({status:200,contentType:'text/html',body:'<!doctype html><h1>Powerlifting Judge fixture</h1>'});
   if(u.hostname!=='127.0.0.1')return route.abort();
+  if(u.pathname==='/api/account'&&portraitAccountGate)await portraitAccountGate;
   if(u.pathname==='/api/training'&&trainingFixture){
    if(r.method()==='GET')trainingReads++;
    if(failTrainingReads&&r.method()==='GET')return route.fulfill({status:503,json:{error:'Synthetic complete disconnection'}});
@@ -112,6 +113,22 @@ try{
  if(process.env.DC_NAV_ONLY==='1'){
   delete responses['/api/user-management'];
   const cases=[];
+  async function verifyStablePortrait(){
+  responses['/api/team-photos']={photos:[{memberId:'tamir',url:'/branding/doctorcoach-drc-v1.webp',version:1}]};
+  let releasePortraitAccount;portraitAccountGate=new Promise(resolve=>{releasePortraitAccount=resolve;});
+  await page.goto('http://127.0.0.1:37866/?lang=he&portrait=1#home');
+  const portrait=page.locator('.dc-home-medical-portrait img');await portrait.waitFor({state:'attached'});
+  assert.equal(await page.locator('[data-home-action-center=personal]').count(),0);
+  await portrait.evaluate(img=>img.setAttribute('data-synthetic-stable-portrait','yes'));
+  releasePortraitAccount();portraitAccountGate=null;
+  await page.locator('[data-home-action-center=personal]').waitFor();
+  assert.equal(await portrait.getAttribute('data-synthetic-stable-portrait'),'yes','Account verification must preserve the home visual shell instead of replacing it.');
+  await page.locator('.dc-home-medical-art').scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>{const i=document.querySelector('.dc-home-medical-portrait img');return i?.complete&&i.naturalWidth>0;});
+  assert.equal(await page.locator('.dc-home-medical-portrait img').getAttribute('src'),'/branding/doctorcoach-drc-v1.webp');
+  delete responses['/api/team-photos'];
+  }
+
   for(const language of ['he','en'])for(const width of [320,390,1440]){
    const en=language==='en',seen=new Map();
    const auditNav=async()=>{
@@ -269,7 +286,7 @@ try{
    responses['/api/notifications']=originalNotifications;
    cases.push({language,width,search:true,relatedNavigation:true,permissionFiltering:true,logoHome:true});
   }
-  if(process.env.DC_HOME_HUB_ONLY==='1'){assert.deepEqual(errors,[]);console.log(JSON.stringify({theme,homeHub:cases,errors}));await writeFile(join(evidence,'home-hub-results.json'),JSON.stringify({theme,cases,errors},null,2));process.exitCode=0;}
+  if(process.env.DC_HOME_HUB_ONLY==='1'){await verifyStablePortrait();assert.deepEqual(errors,[]);console.log(JSON.stringify({theme,homeHub:cases,stablePortrait:true,errors}));await writeFile(join(evidence,'home-hub-results.json'),JSON.stringify({theme,cases,errors},null,2));process.exitCode=0;}
   else{
   // Verify the full home shell rather than only the isolated first-week component.
   const baseOnboarding=structuredClone(responses['/api/onboarding']),baseTraining=responses['/api/training'],baseProgram=responses['/api/program'];
@@ -348,11 +365,7 @@ try{
   await page.locator('.dc-staff-home').waitFor();await page.locator('.dc-find-shortcut').click();await page.locator('[data-category=staff]').click();await page.locator('.dc-directory-row').filter({hasText:'ניהול מתאמנים'}).waitFor();
   assert.equal(await page.locator('.dc-directory-row').filter({hasText:'ניהול שירותים'}).count(),0);
   responses['/api/account']={signedIn:true,canManageServices:false,careRole:null};
-  responses['/api/team-photos']={photos:[{memberId:'tamir',url:'/branding/doctorcoach-drc-v1.webp',version:1}]};
-  await page.goto('http://127.0.0.1:37866/?lang=he#home');await page.reload();await page.locator('.dc-home-medical-portrait img').waitFor({state:'attached'});await page.locator('.dc-home-medical-art').scrollIntoViewIfNeeded();
-  await page.waitForFunction(()=>{const i=document.querySelector('.dc-home-medical-portrait img');return i?.complete&&i.naturalWidth>0;});
-  assert.equal(await page.locator('.dc-home-medical-portrait img').getAttribute('src'),'/branding/doctorcoach-drc-v1.webp');
-  delete responses['/api/team-photos'];
+  await verifyStablePortrait();
   responses['/api/onboarding'].trainingBlocked=true;
   await page.goto('http://127.0.0.1:37866/?lang=he#home');await page.reload();
   await page.locator('.dc-premium-hero').getByRole('button',{name:'לשליחת הודעה לצוות הרפואי',exact:true}).waitFor();

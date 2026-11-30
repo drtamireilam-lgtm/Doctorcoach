@@ -1,5 +1,5 @@
 'use client';
-import type {ReactNode} from 'react';
+import {useEffect,useRef,type ReactNode} from 'react';
 import type {HomeArrangement,HomePrimary,HomeSecondary} from '../lib/home-layout';
 import {ArrowLeft,ArrowRight,HeartPulse,FolderHeart,UserRound,Watch,MessagesSquare,CalendarDays,Stethoscope,TrendingUp,Dumbbell,BookOpen,Accessibility,Gavel} from 'lucide-react';
 import {useCareResource} from '../hooks/use-care';
@@ -19,11 +19,16 @@ export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout
  const english=useLanguage().language==='en',Arrow=english?ArrowRight:ArrowLeft;
  const t=(he:string,en:string)=>english?en:he;
  const activity=useCareResource<ActivityFeed>('/api/activity'),wellness=useCareResource<WellnessBundle>('/api/wellness'),photos=useCareResource<{photos:TeamPhoto[]}>('/api/team-photos');
+ // Keep the visual shell mounted during initial account verification; reload
+ // private resources only when an already verified account really changes.
+ const owner=personalActions?.ownerId,lastOwner=useRef(owner);
+ useEffect(()=>{if(owner){if(lastOwner.current&&lastOwner.current!==owner){void activity.reload();void wellness.reload();}lastOwner.current=owner;}},[owner,activity.reload,wellness.reload]);
  const tamirPhoto=!photos.error?photos.data?.photos?.find(p=>p.memberId==='tamir'):undefined;
  const personalWellness=personalActions&&wellness.status===200&&!wellness.loading&&!wellness.error?ownedWellness(personalActions.ownerId,wellness.data):null;
- const summary=homeSummary(returning&&!activity.error?activity.data:null,returning&&!wellness.error?(personalActions?personalWellness:wellness.data):null);
+ const availableActivity=returning&&!activity.error&&(!owner||activity.data?.accountScope===owner)?activity.data:null;
+ const summary=homeSummary(availableActivity,returning&&!wellness.error?(personalActions?personalWellness:wellness.data):null);
  const next=trainingBlocked?'messages':activeWorkout?'workout':completed?'plan':'onboarding';
- const connection=returning&&!activity.error?activity.data?.connection:null;
+ const connection=availableActivity?.connection??null;
  const primaryOrder:HomePrimary[]=arrangement?.primary??['training','progress','consult'];
  const secondaryOrder:HomeSecondary[]=arrangement?.secondary??['metrics','learning','support'];
  const updates=personalActions?.profileReady?<HomeActionUpdates key={personalActions.ownerId} context={personalActions} wellness={personalWellness} go={go}/>:null;
