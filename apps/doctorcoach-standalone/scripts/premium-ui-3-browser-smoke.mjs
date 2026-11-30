@@ -164,6 +164,20 @@ try{
    await page.locator('.dc-directory-back').click();await page.locator('[data-category=team]').waitFor();
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await page.screenshot({path:join(evidence,`tools-${language}-${width}.png`),fullPage:true});
+   // Use disposable fixture history for the personal progress overview and chart selection.
+   const originalTraining=responses['/api/training'];
+   responses['/api/training']={...feed,history:history.map(s=>({...s,items:[...s.items,{...s.items[0],exerciseId:'deadlift',name:'דדליפט',results:[{done:true,amount:5,weight:100,actualRpe:8}],sets:1}],plannedSets:4,completedSets:4})),stats:{...feed.stats,sets:16}};
+   await page.goto(`http://127.0.0.1:37866/?lang=${language}#history`);await page.reload();
+   const dashboard=page.locator('.dc-progress-dashboard');await dashboard.waitFor();
+   await dashboard.locator('[data-progress-exercise="bench"]').waitFor();assert.equal(await dashboard.locator('[data-progress-kpi="workouts"] strong').innerText(),'4');
+   assert.equal(await dashboard.locator('[data-progress-exercise]').count(),2);
+   await dashboard.locator('[data-progress-exercise="deadlift"]').click();assert.equal(await dashboard.locator('[data-progress-exercise="deadlift"]').getAttribute('aria-pressed'),'true');
+   await dashboard.getByRole('button',{name:'e1RM',exact:true}).click();await dashboard.locator('[data-progress-chart="estimate"]').waitFor();
+   await dashboard.getByRole('button',{name:en?'7 days':'7 ימים',exact:true}).click();assert.equal(await dashboard.locator('[data-progress-kpi="workouts"] strong').innerText(),'3');
+   await dashboard.locator('[data-progress-exercise="bench"]').click();await dashboard.locator('[data-progress-chart="weight"]').waitFor();
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`Progress ${language} ${width}`);
+   await dashboard.screenshot({path:join(evidence,`progress-dashboard-${language}-${width}.png`),style:'.topbar,.mobile-bottom-nav,.dc-task-nav,.whatsapp-booking{visibility:hidden!important}'});
+   responses['/api/training']=originalTraining;
    cases.push({language,width,search:true,relatedNavigation:true,permissionFiltering:true,logoHome:true});
   }
   responses['/api/account']={signedIn:true,canManageServices:false,careRole:'coach'};
