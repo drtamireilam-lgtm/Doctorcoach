@@ -175,7 +175,8 @@ try{
    await dashboard.getByRole('button',{name:'e1RM',exact:true}).click();await dashboard.locator('[data-progress-chart="estimate"]').waitFor();
    await dashboard.getByRole('button',{name:en?'7 days':'7 ימים',exact:true}).click();assert.equal(await dashboard.locator('[data-progress-kpi="workouts"] strong').innerText(),'3');
    await dashboard.locator('[data-progress-exercise="bench"]').click();await dashboard.locator('[data-progress-chart="weight"]').waitFor();
-   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`Progress ${language} ${width}`);
+   const progressOverflow=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,overs:[...document.querySelectorAll('body *')].map(el=>({tag:el.tagName,cls:typeof el.className==='string'?el.className:'',r:el.getBoundingClientRect()})).filter(({r})=>r.width>0&&(r.right>innerWidth+1||r.left< -1)).slice(0,40).map(({tag,cls,r})=>({tag,cls,left:Math.round(r.left),right:Math.round(r.right),width:Math.round(r.width)}))}));
+   assert.equal(progressOverflow.scroll>width,false,`Progress ${language} ${width}: ${JSON.stringify(progressOverflow)}`);
    await dashboard.screenshot({path:join(evidence,`progress-dashboard-${language}-${width}.png`),style:'.topbar,.mobile-bottom-nav,.dc-task-nav,.whatsapp-booking{visibility:hidden!important}'});
    responses['/api/training']=originalTraining;
    cases.push({language,width,search:true,relatedNavigation:true,permissionFiltering:true,logoHome:true});
