@@ -105,6 +105,8 @@ try{
    const judgeShortcut=page.locator('.dc-judge-shortcut');
    assert.equal(await judgeShortcut.getAttribute('aria-label'),'Powerlifting Judge');
    assert.equal(await judgeShortcut.getAttribute('data-nav-target'),'judge');
+   await judgeShortcut.locator('img').scrollIntoViewIfNeeded();
+   await page.waitForFunction(()=>{const image=document.querySelector('.dc-judge-art img');return image?.complete&&image.naturalWidth===1080;});
    await judgeShortcut.click();await page.waitForURL(`http://127.0.0.1:37866/lab-motion/index.html?lang=${language}`);
    await page.goBack();await page.locator('.dc-judge-shortcut').waitFor();
    const homeOrder=await page.locator('.dc-home-story [data-home-destination]').evaluateAll(nodes=>nodes.map(e=>e.dataset.homeDestination));

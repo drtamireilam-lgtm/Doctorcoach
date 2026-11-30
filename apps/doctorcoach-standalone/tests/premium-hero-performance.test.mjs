@@ -9,9 +9,9 @@ test('the eager home hero stays within a 250 KiB mobile image budget',()=>{
  assert.ok(hero,'Home hero asset must be explicit and high priority');
  assert.ok(statSync(new URL('../public'+hero[1],import.meta.url)).size<=250*1024,'The above-the-fold hero must not force a multi-megabyte PNG download');
 });
-test('all six editorial covers are unique WebP files within a 300 KiB total mobile budget',()=>{
- assert.equal(covers.length,6);
- assert.equal(new Set(covers.map(m=>m[1])).size,6);
+test('all seven editorial covers are unique WebP files within a 300 KiB total mobile budget',()=>{
+ assert.equal(covers.length,7);
+ assert.equal(new Set(covers.map(m=>m[1])).size,7);
  let total=0;
  for(const [tag,path] of covers){
   assert.match(path,/\.webp$/);
