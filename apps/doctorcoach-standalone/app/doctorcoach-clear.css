@@ -536,4 +536,4 @@ html[data-custom-theme] .dc-home-daily-actions{--dc-text:var(--dc-card-text);--d
 .medical-staff-entry{margin-block-end:14px}
 @media(max-width:480px){.patient-file-grid,.medical-passport-nav{grid-template-columns:1fr}.patient-file-grid button{min-height:68px}.medical-staff-entry>.button{width:100%}}
 /* Save confirmation must remain readable in both themes. */
-.dc-ui3 .dc-medical-passport .care-success{background:var(--card)!important;color:var(--text)!important;border-color:var(--dc-cyan,var(--line))!important}
+.dc-ui3 .dc-medical-passport .care-success{background:#113b29!important;color:#c6f7da!important;border-color:#7ecba1!important}
