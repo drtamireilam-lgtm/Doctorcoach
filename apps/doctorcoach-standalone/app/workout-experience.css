@@ -266,7 +266,7 @@
 .program-day-detail{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:12px;min-width:0}
 .program-day-current{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .program-day-caption{display:flex;align-items:center;gap:5px}
-.program-part-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;min-width:0}
+.program-part-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,90px),1fr));gap:7px;min-width:0}
 .program-part-option,.program-part-readonly>div{min-height:50px}
 @media(max-width:370px){.program-day-overview{padding:10px}.program-day-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(min-width:900px){.program-day-grid{grid-template-columns:repeat(7,minmax(0,1fr))}}
