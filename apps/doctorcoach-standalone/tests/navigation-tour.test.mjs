@@ -22,3 +22,19 @@ test('guide explains consolidated progress, settings and contact',()=>{
  assert.match(steps.find(s=>s.section==='care').text,/מנוי/);
  assert.match(steps.find(s=>s.section==='contact').text,/האינסטגרם/);
 });
+test('personalized guides are short, distinct and illustrated in both languages',async()=>{
+ const {tourPreference,illustratedTourSteps}=await import('../lib/navigation-tour.ts');
+ const base={completed:true,blocked:false,personal:true};
+ for(const [path,expected] of Object.entries({patient:['home','care','contact','library'],independent:['home','plan','library','history'],unsure:['home','library','learn','contact']})){
+  const route=tourPreference({...base,path}),steps=illustratedTourSteps(route);
+  assert.deepEqual(steps.map(s=>s.section),expected);
+  for(const step of steps){assert.ok(step.titleEn&&step.textEn&&step.cover);assert.ok(readFileSync(new URL('../public/doctorcoach-clear/'+step.cover+'-cover.webp',import.meta.url)).length>0);}
+ }
+ for(const path of ['patient','independent','unsure',undefined]){
+  assert.equal(tourPreference({...base,path,blocked:true}),'review');
+  assert.equal(tourPreference({...base,path,personal:false}),'general');
+  assert.equal(tourPreference({...base,path,completed:false}),'general');
+ }
+ assert.deepEqual(illustratedTourSteps('review').map(s=>s.section),['messages','care','library','home']);
+ assert.deepEqual(illustratedTourSteps('general'),[]);
+});

@@ -32,3 +32,12 @@ test('an active workout resumes; starting one alone does not finish the checklis
 test('a returning trainee whose assignment was removed is sent back to coaching support',()=>{
  const x=base();x.completedWorkouts=12;assert.equal(traineeNextStep(x).next,'waiting');assert.equal(traineeNextStep(x).program,false);
 });
+test('independent preference directs an unassigned account to membership without creating training access',()=>{
+ const x=base();x.onboarding.intake.answers={care_path:'independent'};
+ assert.equal(traineeNextStep(x).next,'access');assert.equal(traineeNextStep(x).program,false);
+ x.onboarding.trainingBlocked=true;assert.equal(traineeNextStep(x).next,'medical');
+ x.onboarding.trainingBlocked=false;x.access.programId='assigned';x.access.canStart=true;x.planCount=3;
+ assert.equal(traineeNextStep(x).next,'start');
+ x.onboarding.intake.answers.care_path='patient';x.access.programId=null;x.access.canStart=false;x.planCount=0;
+ assert.equal(traineeNextStep(x).next,'waiting');
+});

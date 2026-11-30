@@ -258,3 +258,9 @@ html.dark .dc-judge-badge{background:#2b2751;color:#e0d9ff}
 .dc-notification-header-actions{display:flex;gap:5px;flex:none}
 .dc-notification-icon,.dc-notification-dismiss{width:44px;height:44px;flex-basis:44px}
 .dc-notification-filters button{min-height:44px}
+
+/* Compact illustrated onboarding guide; existing theme and navigation rules remain authoritative. */
+.personal-tour-cover{display:block;width:100%;height:clamp(70px,13vh,120px);object-fit:cover;border-radius:12px;margin-block:10px 6px}
+.personal-tour-progress{display:block;width:100%;height:5px;margin-block:8px;accent-color:var(--accent-red)}
+.navigation-tour .care-actions{flex-wrap:wrap}
+@media(max-width:760px){.navigation-tour{max-width:calc(100vw - 30px)}}

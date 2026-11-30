@@ -7,6 +7,6 @@ export function traineeNextStep(input:{onboarding:OnboardingData;access:Training
  const program=access.canStart&&input.planCount>0;
  const firstWorkout=input.completedWorkouts>0;
  // A medical hold always wins, including when an older session remains open.
- const next:TraineeNextStep=onboarding.trainingBlocked?'medical':!profile?'profile':input.active?'resume':!program?access.canBuild?'build':access.mode==='self'?'access':'waiting':firstWorkout?'ready':'start';
+ const next:TraineeNextStep=onboarding.trainingBlocked?'medical':!profile?'profile':input.active?'resume':!program?access.canBuild?'build':(access.mode==='self'||onboarding.intake?.answers?.care_path==='independent'&&!access.programId&&!access.canStart)?'access':'waiting':firstWorkout?'ready':'start';
  return {next,profile,program,firstWorkout};
 }
