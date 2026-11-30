@@ -11,18 +11,21 @@ export type PersonalHomeActions={ownerId:string;profileReady:boolean;blocked:boo
 export type HomeActionItem={kind:'messages'|'program'|'appointment'|'checkin'|'recovery'|'readiness';target:HomeActionTarget;count?:number;at?:string;reported?:boolean;trainingChannel?:boolean};
 
 export function homePrimaryTarget(step:TraineeNextStep|null,journey:WeekAction|null,blocked:boolean):HomeActionTarget|null {
- if(blocked)return 'messages';
+ if(blocked||step==='medical')return 'messages';
+ // A saved in-progress workout must not disappear behind a non-training welcome task.
+ if(step==='profile')return 'onboarding';
+ if(step==='resume')return 'workout';
  if(journey)return journey;
  switch(step){
-  case 'profile':return 'onboarding';
-  case 'medical':return 'messages';
-  case 'care':return 'care';
+  case 'care':case 'program':return 'care';
   case 'build':case 'start':case 'ready':return 'plan';
-  case 'resume':return 'workout';
   case 'access':return 'membership';
   case 'waiting':return 'contact';
   default:return null;
  }
+}
+export function hasPendingHomeProgram(ownerId:string,feed:HomeNotificationFeed|null){
+ return !!(feed?.ownerId===ownerId&&feed.enabled&&!feed.quiet&&Array.isArray(feed.items)&&feed.items.some(i=>notificationKind(i)==='program'&&i.section==='care'));
 }
 export function ownedWellness(ownerId:string,wellness:WellnessBundle|null):WellnessBundle|null{
  return wellness?.self&&wellness.ownerId===ownerId&&Array.isArray(wellness.records)?wellness:null;
@@ -39,7 +42,7 @@ export function homeActionItems(context:PersonalHomeActions,wellness:WellnessBun
  const unread=threads?.reduce((n,t)=>n+t.unread,0)??null;
  if(unread!==null&&unread>0)add({kind:'messages',target:'messages',count:unread,trainingChannel:threads!.every(t=>t.channel==='training')});
  // Current inbox state is not a notification; the other prompts respect the existing notification preferences.
- if(!context.blocked&&updates.some(i=>notificationKind(i)==='program'&&i.section==='care'))add({kind:'program',target:'care'});
+ if(!context.blocked&&hasPendingHomeProgram(context.ownerId,feed))add({kind:'program',target:'care'});
  const appointment=updates.filter(i=>notificationKind(i)==='appointment'&&i.section==='appointments'&&i.at&&Number.isFinite(Date.parse(i.at))&&Date.parse(i.at)>=now.getTime()&&Date.parse(i.at)<=now.getTime()+86400000).sort((a,b)=>Date.parse(a.at!)-Date.parse(b.at!))[0];
  if(appointment)add({kind:'appointment',target:'appointments',at:appointment.at});
  if(updates.some(i=>notificationKind(i)==='checkin'&&i.section==='care'))add({kind:'checkin',target:'care'});

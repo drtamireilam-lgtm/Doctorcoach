@@ -414,3 +414,7 @@ html[data-custom-theme] :is(.dc-post-workout,.dc-home-followup){--text:var(--dc-
 .dc-home-weekly-preview progress{width:100%;height:7px;accent-color:var(--dc-canvas-accent,var(--accent-red))}
 @media(min-width:761px){.dc-home-action-list{grid-template-columns:repeat(2,minmax(0,1fr))}.dc-home-primary-grid:not([data-home-primary-first="training"]) .dc-home-action-list{grid-template-columns:1fr}}
 @media(max-width:760px){.dc-home-action-updates{padding:10px}.dc-home-daily-actions{padding:9px}.dc-home-action-list>button{gap:7px;padding:8px}.dc-home-action-icon{flex-basis:30px;height:30px}}
+.dc-home-weekly-preview progress{appearance:none;border:0;border-radius:99px;overflow:hidden;background:var(--dc-hairline,var(--line))}
+.dc-home-weekly-preview progress::-webkit-progress-bar{border-radius:99px;background:var(--dc-hairline,var(--line))}
+.dc-home-weekly-preview progress::-webkit-progress-value{border-radius:99px;background:var(--dc-canvas-accent,var(--accent-red))}
+.dc-home-weekly-preview progress::-moz-progress-bar{border-radius:99px;background:var(--dc-canvas-accent,var(--accent-red))}

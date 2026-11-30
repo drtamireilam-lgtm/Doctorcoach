@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {homeActionItems,homePrimaryTarget,homeWeeklyProgress,ownedWellness} from '../lib/home-actions.ts';
+import {homeActionItems,homePrimaryTarget,hasPendingHomeProgram,homeWeeklyProgress,ownedWellness} from '../lib/home-actions.ts';
 import {traineeNextStep} from '../lib/trainee-next-step.ts';
 import {CONSENT_REVISION,consents} from '../lib/intake.ts';
 const day='2026-11-30',now=new Date(day+'T12:00:00Z');
@@ -51,5 +51,18 @@ test('one current primary target: medical hold wins, then first-week journey; co
  assert.equal(traineeNextStep(x).next,'care');assert.equal(homePrimaryTarget('care',null,false),'care');
  assert.equal(homePrimaryTarget('build','care',false),'care');assert.equal(homePrimaryTarget('ready','workout',true),'messages');
  assert.equal(traineeNextStep({...x,access:{...x.access,canStart:true},planCount:3}).next,'start');
- assert.equal(homePrimaryTarget('resume',null,false),'workout');assert.equal(homePrimaryTarget('waiting',null,false),'contact');assert.equal(homePrimaryTarget(null,null,false),null);
+ assert.equal(homePrimaryTarget('resume',null,false),'workout');assert.equal(homePrimaryTarget('resume','care',false),'workout');assert.equal(homePrimaryTarget('resume','tour',true),'messages');assert.equal(homePrimaryTarget('profile','tour',false),'onboarding');assert.equal(homePrimaryTarget('waiting',null,false),'contact');assert.equal(homePrimaryTarget(null,null,false),null);
+});
+
+test('an authorized pending coached program becomes the next action, not a repeated reminder',()=>{
+ const notifications=feed([item('program:week','care')]);
+ assert.equal(hasPendingHomeProgram('one',notifications),true);
+ assert.equal(hasPendingHomeProgram('other',notifications),false);
+ assert.equal(hasPendingHomeProgram('one',{...notifications,quiet:true}),false);
+ const onboarding={intake:{completed:true},consents:Object.fromEntries(consents.map(c=>[c.id,c.required])),consentRevision:CONSENT_REVISION,trainingBlocked:false};
+ const x={onboarding,access:{mode:'coached',canBuild:false,canStart:false},planCount:0,active:false,completedWorkouts:2,pendingProgram:true};
+ assert.equal(traineeNextStep(x).next,'program');assert.equal(homePrimaryTarget('program',null,false),'care');
+ assert.equal(traineeNextStep({...x,active:true}).next,'resume');
+ assert.equal(traineeNextStep({...x,onboarding:{...onboarding,trainingBlocked:true}}).next,'medical');
+ assert.deepEqual(homeActionItems({...context,primaryTarget:'care',notifications},null,null,day,now),[]);
 });

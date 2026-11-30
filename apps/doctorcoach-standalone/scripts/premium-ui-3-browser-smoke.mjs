@@ -296,6 +296,12 @@ try{
     await page.reload();const recoveryAction=page.locator('[data-home-action=recovery]');await recoveryAction.waitFor();assert.equal(await page.locator('[data-home-action=readiness]').count(),0);
     await recoveryAction.click();await page.waitForFunction(()=>location.hash==='#recovery');await page.locator('.dc-topbar-home').click();await recoveryAction.waitFor();responses['/api/wellness']=originalWellness;
    }
+   if(width===390){
+    await changeJourney('patient',language,width,{program:true,active:true});
+    await page.locator('.dc-home-action-center [data-today-workout=active]').waitFor();
+    assert.equal(await page.locator('.dc-home-action-center .dc-first-week').count(),0,'Active workout remains the primary action while onboarding is pending');
+    await guide.locator('[data-week-action=care]').waitFor();
+   }
    await changeJourney('independent',language,width);await guide.locator('[data-week-action=membership]').waitFor();assert.equal(await guide.locator('progress').getAttribute('max'),'3');
    await guide.locator('[data-week-action=membership]').click();await page.waitForFunction(()=>location.hash==='#membership');
    await changeJourney('independent',language,width,{program:true,active:true});await guide.locator('[data-week-action=workout]').waitFor();assert.equal(await guide.locator('[data-week-task=workout]').getAttribute('data-complete'),'false');
@@ -318,7 +324,16 @@ try{
   await changeJourney('patient','he',390,{ownerId:'other-account'});
   await page.locator('.trainee-start').waitFor();assert.equal(await guide.count(),0,'Do not display a different owner’s journey');
   assert.equal(await page.locator('[data-home-action=messages],[data-home-action=readiness],[data-home-weekly]').count(),0,'Do not surface another account’s actions');
-  responses['/api/onboarding']=baseOnboarding;responses['/api/training']=baseTraining;responses['/api/program']=baseProgram;
+  responses['/api/onboarding']=baseOnboarding;responses['/api/training']={...baseTraining,active:null};responses['/api/program']={...baseProgram,items:[],access:{mode:'coached',canBuild:false,canStart:false,programId:null,programTitle:null,selfUntil:null}};
+  const priorNotifications=responses['/api/notifications'];
+  responses['/api/notifications']={ownerId:'synthetic-ui3',enabled:true,quiet:false,items:[{id:'program:fixture',category:'team',section:'care',text:'Synthetic'},{id:'checkin:fixture',category:'rehab',section:'care',text:'Synthetic'},{id:'appointments:fixture',kind:'appointment',category:'appointments',section:'appointments',at:new Date(Date.now()+3600000).toISOString(),text:'Synthetic'}]};
+  await page.goto('http://127.0.0.1:37866/?lang=en&program-pending=1#home');await page.reload();
+  const pending=page.locator('.dc-home-action-center');
+  await pending.getByRole('button',{name:'Review team program',exact:true}).waitFor();
+  await pending.locator('[data-home-action=appointment]').waitFor();assert.equal(await pending.locator('[data-nav-target=care]').count(),1);
+  await pending.getByRole('button',{name:'Review team program',exact:true}).click();await page.waitForFunction(()=>location.hash==='#care');
+  responses['/api/notifications']={...responses['/api/notifications'],quiet:true};await page.locator('.dc-topbar-home').click();await pending.getByRole('button',{name:'Contact & coaching enquiries',exact:true}).waitFor();assert.equal(await pending.locator('[data-home-action=appointment]').count(),0);
+  responses['/api/notifications']=priorNotifications;responses['/api/training']=baseTraining;responses['/api/program']=baseProgram;
   responses['/api/account']={signedIn:true,canManageServices:false,careRole:'coach'};
   await page.setViewportSize({width:390,height:900});await page.goto('http://127.0.0.1:37866/?lang=he#home');
   await page.locator('.dc-staff-home').waitFor();await page.locator('.dc-find-shortcut').click();await page.locator('[data-category=staff]').click();await page.locator('.dc-directory-row').filter({hasText:'ניהול מתאמנים'}).waitFor();
