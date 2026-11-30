@@ -25,7 +25,7 @@ jobs:
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: node --experimental-strip-types --test tests/navigation-directory.test.mjs tests/mobile-navigation.test.mjs tests/navigation-tour.test.mjs tests/trainee-ux-refactor.test.mjs
+      - run: node --experimental-strip-types --test tests/navigation-directory.test.mjs tests/mobile-navigation.test.mjs tests/navigation-tour.test.mjs tests/trainee-ux-refactor.test.mjs tests/trainee-home-ui.test.mjs
       - name: Bilingual navigation and search on real application shell
         env:
           DC_CHROMIUM: /usr/bin/google-chrome

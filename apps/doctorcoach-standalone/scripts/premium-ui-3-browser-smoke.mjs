@@ -88,7 +88,25 @@ try{
   for(const language of ['he','en'])for(const width of [320,390,1440]){
    const en=language==='en';
    await page.setViewportSize({width,height:900});await page.goto(`http://127.0.0.1:37866/?lang=${language}#home`);
-   await page.locator('.dc-premium-hero').waitFor();await page.waitForFunction(()=>document.querySelector('.dc-premium-hero')?.textContent?.includes('Synthetic')||document.querySelector('.dc-premium-hero .button'));
+   await page.locator('.dc-premium-hero').waitFor();await page.waitForFunction(()=>document.querySelector('.dc-premium-hero .button'));
+   await page.locator('.dc-home-story [data-home-destination=consult]').waitFor();
+   const homeOrder=await page.locator('.dc-home-story [data-home-destination]').evaluateAll(nodes=>nodes.map(e=>e.dataset.homeDestination));
+   assert.deepEqual(homeOrder,['plan','history','consult','learn','library']);
+   const chapters=await page.locator('.dc-home-chapter').evaluateAll(nodes=>nodes.map(e=>e.getAttribute('aria-labelledby')));
+   assert.deepEqual(chapters,['dc-home-start','dc-home-metrics','dc-home-learning','dc-home-support']);
+   const boxes=await page.locator('.dc-home-primary-grid > *').evaluateAll(nodes=>nodes.map(e=>{const r=e.getBoundingClientRect();return {top:r.top,width:r.width,height:r.height}}));
+   assert.ok(boxes.every(b=>b.width>=240&&b.height>=235),JSON.stringify({language,width,boxes}));
+   if(width<=760)assert.ok(boxes[0].top<boxes[1].top&&boxes[1].top<boxes[2].top,JSON.stringify(boxes));
+   else assert.ok(Math.abs(boxes[0].top-boxes[2].top)<2,JSON.stringify(boxes));
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`Home ${language} ${width}`);
+   assert.equal(await page.locator('.dc-home-medical-art .team-portrait-placeholder').count(),1);
+   await page.locator('.dc-home-story [data-home-destination=library]').scrollIntoViewIfNeeded();
+   await page.waitForFunction(()=>[...document.querySelectorAll('.dc-home-art img')].every(i=>i.complete&&i.naturalWidth>0));
+   await page.evaluate(()=>scrollTo(0,0));
+   await page.screenshot({path:join(evidence,`home-story-${language}-${width}.png`),fullPage:true});
+   await page.locator('.dc-home-story [data-home-destination=consult]').click();await page.waitForFunction(()=>location.hash==='#consult');
+   await page.goto(`http://127.0.0.1:37866/?lang=${language}#home`);await page.locator('.dc-premium-hero').waitFor();
+
    await page.locator('.dc-find-shortcut').click();await page.waitForFunction(()=>location.hash==='#more');
    const search=page.locator('.dc-directory-search input');await search.waitFor();assert.equal(await search.evaluate(e=>e===document.activeElement),true);
    await search.fill(en?'squat':'סקוואט');
@@ -109,7 +127,17 @@ try{
   await page.setViewportSize({width:390,height:900});await page.goto('http://127.0.0.1:37866/?lang=he#home');
   await page.locator('.dc-staff-home').waitFor();await page.locator('.dc-find-shortcut').click();await page.locator('[data-category=staff]').click();await page.locator('.dc-directory-row').filter({hasText:'ניהול מתאמנים'}).waitFor();
   assert.equal(await page.locator('.dc-directory-row').filter({hasText:'ניהול שירותים'}).count(),0);
-  assert.deepEqual(errors,[]);await writeFile(join(evidence,'navigation-results.json'),JSON.stringify({cases,staff:true,errors},null,2));console.log(JSON.stringify({navigationRefresh:cases,staff:true,errors}));
+  responses['/api/account']={signedIn:true,canManageServices:false,careRole:null};
+  responses['/api/team-photos']={photos:[{memberId:'tamir',url:'/branding/doctorcoach-drc-v1.webp',version:1}]};
+  await page.goto('http://127.0.0.1:37866/?lang=he#home');await page.locator('.dc-home-medical-art').scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>{const i=document.querySelector('.dc-home-medical-art img');return i?.complete&&i.naturalWidth>0;});
+  assert.equal(await page.locator('.dc-home-medical-art img').getAttribute('src'),'/branding/doctorcoach-drc-v1.webp');
+  delete responses['/api/team-photos'];
+  responses['/api/onboarding'].trainingBlocked=true;
+  await page.goto('http://127.0.0.1:37866/?lang=he#home');
+  await page.locator('.dc-premium-hero').getByRole('button',{name:'ליצירת קשר עם הצוות',exact:true}).waitFor();
+  assert.equal(await page.locator('.dc-premium-hero .button').count(),1);assert.equal(await page.locator('#home-workout-progress').count(),0);
+  assert.deepEqual(errors,[]);await writeFile(join(evidence,'navigation-results.json'),JSON.stringify({cases,staff:true,homeStory:true,portraitFallback:true,medicalHold:true,errors},null,2));console.log(JSON.stringify({navigationRefresh:cases,staff:true,errors}));
  }else{
  const screenshotResponses=structuredClone(responses);
  // Actual React save/edit/resume/finish flow backed by a disposable SQLite store.

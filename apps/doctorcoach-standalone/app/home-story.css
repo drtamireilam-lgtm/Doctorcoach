@@ -1,0 +1,63 @@
+/* Home tells a simple vertical story. All routes and actions remain native. */
+.dc-ui3 .dc-home-story{display:grid;grid-template-columns:minmax(0,1fr);gap:32px}
+.dc-home-story>header,.dc-home-story>section{grid-column:1/-1;grid-row:auto;min-width:0}
+.dc-home-chapter{display:grid;gap:14px;min-width:0}
+.dc-home-chapter-heading{display:flex;align-items:center;gap:13px}
+.dc-home-chapter-heading>span{display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:12px;background:var(--dc-surface-elevated,var(--raised));border:1px solid var(--dc-border);color:var(--dc-cyan);font-weight:750;font-size:14px}
+.dc-home-chapter-heading h2{font-size:clamp(1.2rem,2vw,1.5rem);line-height:1.35;margin:0;color:var(--text);font-weight:750}
+.dc-home-chapter-heading p{margin:3px 0 0;color:var(--muted);font-size:14px}
+.dc-home-primary-grid,.dc-home-learning-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:16px;min-width:0;align-items:stretch}
+.dc-home-learning-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.dc-ui3 .dc-home-story .dc-home-training-card,.dc-home-visual-card{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;min-width:0;overflow:hidden;border:1px solid var(--dc-border);border-radius:20px;background:var(--dc-surface,var(--card));box-shadow:var(--dc-shadow-card,0 6px 20px #0002);padding:0;text-align:start}
+.dc-ui3 .dc-home-story .dc-home-training-card{--dc-background:#030b14;--dc-text:#fff;--dc-muted:#c5d4df;--dc-gold:#f5b942;background:#030b14;color:#fff;isolation:isolate;min-height:0}
+.dc-ui3 .dc-home-story .dc-home-training-card::after{display:none}
+.dc-home-visual-card{color:var(--text);font:inherit;cursor:pointer}
+.dc-home-visual-card:hover{border-color:var(--dc-cyan,var(--red))}
+.dc-home-visual-card:focus-visible{outline:3px solid var(--dc-focus,var(--dc-cyan,var(--red)));outline-offset:3px}
+.dc-home-art{position:relative;height:clamp(150px,16vw,210px);min-height:150px;overflow:hidden;display:grid;place-items:center;background:linear-gradient(150deg,#102737,#08111d);border-bottom:1px solid var(--dc-border);flex-shrink:0}
+.dc-home-art>img{height:100%;width:100%;display:block;object-fit:cover;max-width:none}
+.dc-home-training-art .dc-ui3-hero-image{position:static;inset:auto;width:100%;height:100%;z-index:auto;object-position:center 42%}
+.dc-home-art-symbol{position:absolute;inset-block-start:12px;inset-inline-start:12px;display:grid;place-items:center;width:43px;height:43px;border-radius:13px;background:#08111de8;color:#60e6ee;border:1px solid #b4eef14b;z-index:2}
+.dc-home-progress-art{background:radial-gradient(ellipse at center,#16485a,#101b2c 72%);color:#6fe3e9}
+.dc-home-progress-illustration{position:relative;display:grid;place-items:center;width:76%;height:76%;overflow:hidden;isolation:isolate}
+.dc-home-progress-illustration>svg{z-index:1;width:min(60%,112px);height:auto;filter:drop-shadow(0 5px 12px #1ed4ed36)}
+.dc-home-progress-grid{position:absolute;inset:0;background:linear-gradient(#b0f6ff12 1px,transparent 1px),linear-gradient(90deg,#b0f6ff12 1px,transparent 1px);background-size:25% 25%;border-radius:16px}
+.dc-home-medical-art{background:radial-gradient(ellipse at 60% 30%,#234c53,#0c2030 74%)}
+.dc-home-medical-art .team-portrait{margin:0;width:100%;height:100%;max-height:none;aspect-ratio:auto;border:0;border-radius:0;object-position:center 22%;object-fit:cover}
+.dc-home-medical-art .team-portrait-placeholder{display:grid;place-items:center;color:#9fe8e9;background:transparent}
+.dc-home-anatomy-art{background:#f0f5f8}
+.dc-home-anatomy-image{display:block;width:100%;height:100%}
+.dc-home-exercise-art>img{object-fit:contain;background:#0f1822}
+.dc-ui3 .dc-home-story .dc-premium-hero-content,.dc-home-card-copy{display:flex;flex-direction:column;align-items:stretch;gap:10px;width:100%;max-width:none;margin:0;padding:20px;flex:1;min-width:0;text-align:start}
+.dc-home-card-copy>strong,.dc-ui3 .dc-home-story .dc-home-training-card h2{font-size:clamp(1.35rem,2vw,1.65rem);line-height:1.35;font-weight:760;letter-spacing:-.015em;max-width:none;margin:0;overflow-wrap:break-word}
+.dc-home-card-copy>small{font-size:14px;color:var(--muted);line-height:1.55}
+.dc-ui3 .dc-home-story .dc-home-training-card .dc-premium-hero-content p{margin:0;color:#c5d4df;font-size:14px;line-height:1.55}
+.dc-ui3 .dc-home-story .dc-home-training-card .button{min-height:46px;justify-content:center;white-space:normal;line-height:1.4;width:100%;margin-block-start:auto}
+.dc-home-card-action{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;border-top:1px solid var(--dc-border);padding-block-start:10px;margin-block-start:auto;font-weight:720;color:var(--text);font-size:15px}
+.dc-home-card-action svg{flex-shrink:0;color:var(--dc-cyan,var(--red))}
+.dc-home-training-card .trainee-start-embedded{padding:0!important;margin:0!important;border:0!important;color:#fff;background:transparent!important;box-shadow:none!important}
+.dc-home-training-card .trainee-start-embedded h2,.dc-home-training-card .trainee-start-embedded h3{color:white;margin-block:8px;font-size:1.05rem}
+.dc-home-training-card .trainee-start-embedded .trainee-start-steps{grid-template-columns:1fr;gap:8px;margin-block:12px}
+.dc-home-training-card .trainee-start-embedded li{padding:8px 10px;color:#e5f0f5}
+.dc-home-training-card .trainee-start-embedded li small,.dc-home-training-card .trainee-start-embedded summary{color:#c5d4df}
+.dc-home-training-card .trainee-start-embedded .trainee-start-actions{margin-block:12px;gap:8px}
+.dc-home-story .dc-ui3-week,.dc-home-story .dc-ui3-activity{grid-row:auto;grid-column:auto}
+.dc-home-chapter .dc-ui3-week{display:block}
+.dc-home-support-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.dc-home-support-list button{display:flex;align-items:center;gap:12px;min-height:68px;padding:13px 15px;text-align:start;border:1px solid var(--dc-border);border-radius:14px;background:var(--dc-surface,var(--card));color:var(--text)}
+.dc-home-support-list button svg:first-child{flex:none;color:var(--dc-cyan,var(--red))}
+.dc-home-support-list button strong{flex:1;min-width:0;font-size:15px}
+.dc-home-support-list button svg:last-child{flex:none;color:var(--muted)}
+.dc-home-all-tools{justify-self:start;min-height:48px}
+@media(max-width:760px){
+ .dc-ui3 .dc-home-story{gap:26px}
+ .dc-home-primary-grid,.dc-home-learning-grid{grid-template-columns:1fr;gap:14px}
+ .dc-home-art{height:clamp(158px,48vw,210px)}
+ .dc-home-card-copy,.dc-ui3 .dc-home-story .dc-premium-hero-content{padding:18px;gap:8px}
+ .dc-home-art-symbol{width:40px;height:40px}
+ .dc-home-support-list{grid-template-columns:1fr}
+ .dc-home-chapter-heading>span{width:38px;height:38px}
+ .dc-home-chapter-heading p{font-size:13px}
+ .dc-home-all-tools{width:100%}
+}
+@media(prefers-reduced-motion:reduce){.dc-home-visual-card{transition:none}}

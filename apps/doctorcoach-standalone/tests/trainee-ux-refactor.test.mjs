@@ -10,7 +10,7 @@ import * as directory from '../lib/navigation-directory.ts';
 import * as homeSummary from '../lib/home-summary.ts';
 function component(file,language='he',overrides={}){
  const exports={},icons=new Proxy({},{get:(_,key)=>String(key)});
- const modules={'react/jsx-runtime':jsx,'react':{useState:v=>[typeof v==='function'?v():v,()=>{}],useRef:v=>({current:v}),useEffect:()=>{}},'lucide-react':icons,'../hooks/use-care':{useCareResource:()=>({data:null})},...overrides,'../lib/auth-language':authLanguage,'../lib/mobile-navigation':navigation,'../lib/navigation-directory':directory,'../lib/home-summary':homeSummary,'./language-provider':{Localize:'Localize',useLanguage:()=>({language})},'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language})}};
+ const modules={'react/jsx-runtime':jsx,'react':{useState:v=>[typeof v==='function'?v():v,()=>{}],useRef:v=>({current:v}),useEffect:()=>{}},'lucide-react':icons,'../hooks/use-care':{useCareResource:()=>({data:null})},...overrides,'../lib/auth-language':authLanguage,'../lib/mobile-navigation':navigation,'../lib/navigation-directory':directory,'../lib/home-summary':homeSummary,'./team-profiles':{TeamPortrait:'TeamPortrait'},'./language-provider':{Localize:'Localize',useLanguage:()=>({language})},'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language})}};
  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../components/'+file,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,require:k=>modules[k]??{}});
  return exports;
 }
@@ -33,7 +33,7 @@ test('premium home retains named medical consultation and uses the existing dest
    const tree=wrapper.type(wrapper.props);
    const label=language==='he'?'ייעוץ רפואי עם ד״ר תמיר עילם':'Medical consultation with Dr. Tamir Eilam';
    assert.ok(nodes(tree,n=>n.type==='strong'&&n.props.children===label).length);
-   const button=nodes(tree,n=>n.type==='button'&&n.props['aria-label']===(language==='he'?'פתיחת אזור הייעוצים':'Open consultations'))[0];
+   const button=nodes(tree,n=>n.type==='button'&&n.props['aria-label']===(language==='he'?'ייעוץ רפואי עם ד״ר תמיר עילם — מידע וקביעת ייעוץ':'Medical consultation with Dr. Tamir Eilam — details and booking'))[0];
    assert.ok(button);button.props.onClick();assert.equal(visited.at(-1),'consult');
   }
  }
@@ -109,9 +109,10 @@ test('premium dashboard forwards real set progress, keeps existing routes and hi
   const wrapper=HomeIntroduction({go:s=>visited.push(s),completed:true,returning:true,activeWorkout:true,programTitle:'Assigned strength session',workoutProgress:{completed:2,planned:6}});
   const tree=wrapper.type(wrapper.props),progress=nodes(tree,n=>n.type==='progress')[0];
   assert.equal(progress.props.value,2);assert.equal(progress.props.max,6);
-  const nav=nodes(tree,n=>n.type==='nav')[0];
-  for(const button of nodes(nav,n=>n.type==='button'))button.props.onClick();
-  assert.deepEqual(visited,['library','care','learn','messages','appointments','consult']);
+  const tiles=nodes(tree,n=>n.props?.['data-home-destination']);
+  assert.deepEqual(tiles.map(n=>n.props['data-home-destination']),['plan','history','consult','learn','library']);
+  for(const tile of tiles.filter(n=>n.type==='button'))tile.props.onClick();
+  assert.deepEqual(visited,['history','consult','learn','library']);
   const blocked=premium.PremiumHome({...wrapper.props,trainingBlocked:true});
   assert.equal(nodes(blocked,n=>n.type==='progress').length,0);
  }
@@ -124,4 +125,21 @@ test('dashboard activity errors offer retry without displaying a cached connecte
  const alert=nodes(tree,n=>n.props?.role==='alert')[0];assert.ok(alert);
  nodes(alert,n=>n.type==='button')[0].props.onClick();assert.equal(retries,1);
  assert.ok(nodes(tree,n=>n.type==='p'&&n.props.children==='Connection status unavailable').length);
+});
+
+test('home story gives the medical visual only the actual Tamir team photo; default has no fabricated portrait',()=>{
+ for(const language of ['he','en']){
+  const photo={memberId:'tamir',url:'/api/team-photos/tamir?v=3',version:3};
+  const premium=component('premium-home.tsx',language,{'../hooks/use-care':{useCareResource:url=>({data:url==='/api/team-photos'?{photos:[{memberId:'nadav',url:'/api/team-photos/nadav?v=5'},photo]}:null})}});
+  const tree=premium.PremiumHome({go:()=>{},completed:true,returning:true,weeklyWorkouts:1,activeWorkout:false,trainingBlocked:false});
+  const portrait=nodes(tree,n=>n.type==='TeamPortrait')[0];assert.equal(portrait.props.photo,photo);assert.ok(portrait.props.fallback);
+ }
+});
+test('home story retains three primary choices when an embedded onboarding step replaces the workout action',()=>{
+ const premium=component('premium-home.tsx');
+ const tree=premium.PremiumHome({go:()=>{},completed:false,returning:true,weeklyWorkouts:null,activeWorkout:false,trainingBlocked:false,nextStepContent:{type:'embedded-step',props:{}}});
+ const tiles=nodes(tree,n=>n.props?.['data-home-destination']);
+ assert.deepEqual(tiles.slice(0,3).map(n=>n.props['data-home-destination']),['plan','history','consult']);
+ assert.ok(nodes(tree,n=>n.type==='embedded-step').length);
+ assert.equal(nodes(tiles[0],n=>n.type==='button').length,0);
 });

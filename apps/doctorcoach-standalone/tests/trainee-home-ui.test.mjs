@@ -27,3 +27,8 @@ test('personal greeting uses only the saved intake name and empty plans never of
  assert.equal(find(exports.TraineeStart(p),'StartButton'),null);
  p.controller.auth='error';assert.equal(find(exports.TraineeStart(p),'HomeActivitySummary'),null);
 });
+
+test('embedded home action keeps the verified start action without duplicating the dashboard summary',()=>{
+ const p={...props(),embedded:true};const tree=exports.TraineeStart(p);
+ assert.ok(find(tree,'StartButton'));assert.equal(find(tree,'HomeActivitySummary'),null);
+});
