@@ -1,19 +1,22 @@
 'use client';
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {Bell,CalendarDays,Dumbbell,HeartPulse,MessageSquare,Trophy,RefreshCw,Settings2,X,ArrowLeft,ArrowRight} from 'lucide-react';
 import {Popover,PopoverContent,PopoverTrigger} from './ui/popover';
 import {useCareResource,useCareAction,careRequest} from '../hooks/use-care';
 import {useLanguage} from './language-provider';
 import {notificationCenterCategories,notificationCopy,notificationDismissible,notificationGroups,notificationKind,type NotificationItem,type NotificationFilter} from '../lib/notification-center';
 import {revealWorkoutHistory} from '../lib/workout-history-navigation';
-type Feed={ownerId:string;enabled:boolean;quiet?:boolean;items:NotificationItem[]};
+import type {HomeNotificationFeed as Feed} from '../lib/home-actions';
 const categories={training:{he:'אימונים',en:'Training',icon:Dumbbell},progress:{he:'התקדמות',en:'Progress',icon:Trophy},team:{he:'הצוות',en:'Team',icon:MessageSquare},appointments:{he:'תורים',en:'Appointments',icon:CalendarDays},rehab:{he:'שיקום',en:'Rehabilitation',icon:HeartPulse}};
-export function NotificationBell({go,ownerId}:{go:(section:string)=>boolean|void;ownerId:string}){
+export function NotificationBell({go,ownerId,onFeed,refreshKey}:{go:(section:string)=>boolean|void;ownerId:string;onFeed?:(feed:Feed|null)=>void;refreshKey?:string}){
  const {language}=useLanguage(),he=language==='he',t=(he:string,en:string)=>language==='he'?he:en,Arrow=he?ArrowLeft:ArrowRight;
  const r=useCareResource<Feed>('/api/notifications'),a=useCareAction();
  const [open,setOpen]=useState(false),[filter,setFilter]=useState<NotificationFilter>('all');
  useEffect(()=>{const refresh=()=>{if(document.visibilityState==='visible')void r.reload();};const id=setInterval(refresh,60000);document.addEventListener('visibilitychange',refresh);return()=>{clearInterval(id);document.removeEventListener('visibilitychange',refresh)}},[r.reload]);
  const data=!r.error&&r.data?.ownerId===ownerId?r.data:null,groups=notificationGroups(data?.enabled&&!data.quiet?data.items:[]),visible=filter==='all'?groups.items:groups.items.filter(i=>i.category===filter);
+ const previousKey=useRef(refreshKey);
+ useEffect(()=>{if(refreshKey==='home'&&previousKey.current!=='home')void r.reload();previousKey.current=refreshKey;},[refreshKey,r.reload]);
+ useEffect(()=>{onFeed?.(data&&!r.loading&&r.status===200?data:null);},[data,r.loading,r.status,onFeed]);
  const openSection=(section:string)=>{if(go(section)===false)return false;setOpen(false);return true;};
  function select(item:NotificationItem){
   if(!openSection(item.section))return;

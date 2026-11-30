@@ -49,10 +49,10 @@ const responses={
  '/api/program':{items:[item],access,split:null,workoutPreference:{mode:'fixed',version:0}},
  '/api/training':feed,'/api/logs':{logs:[]},'/api/favorites':{favorites:[]},'/api/onboarding':onboarding,
  '/api/media':{videos:[],canManageDemo:false},
- '/api/exercises':{items:[],assigned:[],canCreate:false},'/api/messages':{threads:[]},
+ '/api/exercises':{items:[],assigned:[],canCreate:false},'/api/messages':{ownerId:'synthetic-ui3',threads:[{clientId:'synthetic-ui3',name:'Synthetic trainee',channel:'training',unread:2,latestAt:now,available:true}]},
  '/api/services':{services:defaultServices},'/api/notifications':{ownerId:'synthetic-ui3',enabled:false,items:[]},
  '/api/activity':{accountScope:'synthetic-ui3',connection:null,days:[{date:day,timezone:'Asia/Jerusalem',startAt:now,endAt:now,steps:8420,observedAt:now,partial:true,method:'healthkit_cumulative',provenance:['Synthetic fixture']}],goal:{dailyTarget:10000,weeklyTarget:8000,version:1},shares:[],summary:{today:8420,weeklyAverage:8420,observedDays:1}},
- '/api/wellness':{records:[{id:'synthetic-readiness',kind:'readiness',slot:day,day,data:{sleep:7,energy:7,stress:3,note:''},version:1,authorName:'Synthetic trainee',updatedAt:now},{id:'synthetic-rehab',kind:'rehab',slot:day,day,data:{region:'כתף',side:'שמאל',motion:'הרמה קדמית',response:'ללא אימון',pain:4,rom:90,functionScore:6,note:'נתון בדיקה סינתטי'},version:1,authorName:'Synthetic trainee',updatedAt:now}],self:true,canNutrition:false,canPlan:false,canReturn:false,today:day,summary:null,nutritionShared:false},
+ '/api/wellness':{ownerId:'synthetic-ui3',records:[{id:'synthetic-readiness',kind:'readiness',slot:day,day,data:{sleep:7,energy:7,stress:3,note:''},version:1,authorName:'Synthetic trainee',updatedAt:now},{id:'synthetic-rehab',kind:'rehab',slot:day,day,data:{region:'כתף',side:'שמאל',motion:'הרמה קדמית',response:'ללא אימון',pain:4,rom:90,functionScore:6,note:'נתון בדיקה סינתטי'},version:1,authorName:'Synthetic trainee',updatedAt:now}],self:true,canNutrition:false,canPlan:false,canReturn:false,today:day,summary:null,nutritionShared:false},
  '/api/care':{profile:{userId:'synthetic',name:'חשבון בדיקה מקומי',goal:'בדיקת ממשק',experience:'מתחיל',equipment:'משקולות',days:3,version:1,updatedAt:now},connections:[{id:'synthetic-coach',name:'מאמן בדיקה',role:'coach'}],notes:[],programs:[],activeProgramId:null,checkins:[],training:feed,canViewMedical:false,canViewNutrition:false,viewerRole:null,week:day},
  '/api/appointments':{appointments:[{id:'synthetic-appointment',clientId:'synthetic',clientName:'חשבון בדיקה',serviceId:'medical-video',title:'פגישת בדיקה סינתטית',provider:'tamir',duration:30,priceAgorot:30000,preference:'מועד בדיקה',state:'scheduled',startsAt:new Date(Date.now()+86400000).toISOString(),endsAt:new Date(Date.now()+88200000).toISOString(),meetingUrl:'https://example.test/synthetic-consultation',staffNote:'',paymentState:'unpaid',paymentReference:'',version:1,createdAt:now,updatedAt:now,calendarStatus:'error'}],nextOffset:null,total:1},
 };
@@ -81,6 +81,8 @@ try{
     return route.fulfill({status:json?200:405,json:json??{error:'Unsupported synthetic training operation'}});
    }catch(e){return route.fulfill({status:e.status??400,json:{error:e.message}});}
   }
+  if(trainingFixture&&u.pathname==='/api/messages'&&r.method()==='GET'&&!u.searchParams.has('client'))return route.fulfill({status:200,json:{ownerId:client.userId,threads:[]}});
+  if(trainingFixture&&u.pathname==='/api/wellness'&&r.method()==='GET')return route.fulfill({status:200,json:{...responses['/api/wellness'],ownerId:client.userId}});
   if(u.pathname==='/api/progress'){
    if(trainingFixture){try{const store=weeklyProgressStore(trainingFixture.db),data=r.method()==='GET'?await store.report(client,client.userId,u.searchParams.get('week')??undefined):r.method()==='POST'?await store.saveGoal(client,r.postDataJSON()):null;return route.fulfill({status:data?200:405,json:data??{error:'Unsupported synthetic progress operation'}});}catch(e){return route.fulfill({status:e.status??400,json:{error:e.message}});}}
    const week=u.searchParams.get('week')??currentWeek(),sessions=responses['/api/training'].history,planned=4;
@@ -120,6 +122,10 @@ try{
    await page.locator('.dc-premium-hero').waitFor();await page.waitForFunction(()=>document.querySelector('.dc-premium-hero .button'));
    await page.locator('.dc-home-story [data-home-destination=consult]').waitFor();
    await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
+   const hub=page.locator('[data-home-action-center=personal]');await hub.waitFor();
+   const messages=hub.locator('[data-home-action=messages]');await messages.waitFor();assert.equal(await messages.locator('.dc-home-action-count').innerText(),'2');
+   assert.equal(await hub.locator('[data-home-action=messages]').count(),1);assert.equal(await hub.locator('[data-home-action=readiness]').count(),0);
+   await hub.locator('[data-home-weekly="'+currentWeek()+'"]').waitFor();assert.equal(await page.locator('.home-activity-summary').count(),0);
    const today=page.locator('[data-today-workout]');await today.waitFor();assert.ok(['active','ready'].includes(await today.getAttribute('data-today-workout')));assert.equal(await today.locator('.dc-today-exercises li').count(),1);
    const heroInk=await page.locator('.dc-home-training-card').evaluate(el=>{const copy=el.querySelector('.dc-home-card-copy');return {surface:getComputedStyle(el).backgroundColor,background:getComputedStyle(copy).backgroundColor,heading:getComputedStyle(copy.querySelector('h2')).color,body:getComputedStyle(copy.querySelector('p')).color}});
    assert.equal(heroInk.surface,'rgb(3, 11, 20)',JSON.stringify(heroInk));
@@ -223,6 +229,9 @@ try{
    // Home arrangement uses a disposable account preference fixture; compare true DOM order after reload.
    const defaultHome=structuredClone(responses['/api/preferences/home']);responses['/api/training']={...feed,active:null};
    await page.goto(`http://127.0.0.1:37866/?lang=${language}#home`);await page.reload();
+   const readyRow=page.locator('[data-home-action=readiness]');await readyRow.waitFor();assert.match(await readyRow.innerText(),en?/Readiness report saved today/:/דיווח מוכנות נשמר היום/);
+   assert.equal(await page.locator('[data-home-action=readiness]').count(),1);
+   if(width===390){await readyRow.click();await page.waitForFunction(()=>location.hash==='#readiness');await page.locator('.dc-topbar-home').click();await page.locator('[data-home-action=readiness]').waitFor();}
    const personalize=page.locator('.dc-home-personalization');await personalize.getByRole('button',{name:en?'Personalize':'התאמה אישית',exact:true}).click();
    await personalize.locator('[data-home-layout-entry="progress"]').getByRole('button',{name:en?'Move up: My progress':'הזזה למעלה: ההתקדמות שלי'}).click();
    const support=personalize.locator('[data-home-layout-entry="support"]');await support.getByRole('button',{name:en?'Move up: Support, file & appointments':'הזזה למעלה: ליווי, תיק ותורים'}).click();await support.getByRole('button',{name:en?'Move up: Support, file & appointments':'הזזה למעלה: ליווי, תיק ותורים'}).click();
@@ -269,6 +278,9 @@ try{
    await changeJourney('patient',language,width);await guide.waitFor();
    assert.equal(await guide.getAttribute('data-first-week-path'),'patient');assert.equal(await guide.locator('[data-week-task=connection]').getAttribute('data-complete'),'false');
    await guide.locator('[data-week-action=care]').waitFor();
+   assert.equal(await page.locator('.dc-home-journey-primary .dc-first-week').count(),1);
+   assert.equal(await page.locator('.dc-premium-hero').count(),0,'The first-week primary action replaces the training hero, not a second action');
+   assert.equal(await page.locator('.dc-home-action-center [data-nav-target=care]').count(),1,'One care action in the hub');
    await guide.locator('img').scrollIntoViewIfNeeded();await page.waitForFunction(()=>{const i=document.querySelector('.dc-first-week img');return i?.complete&&i.naturalWidth>0;});
    assert.equal(await guide.locator('progress').getAttribute('value'),'1');assert.equal(await page.locator('.trainee-start-steps').count(),0);
    const ink=await guide.evaluate(el=>({surface:getComputedStyle(el).backgroundColor,text:getComputedStyle(el.querySelector('h2')).color}));assert.ok(contrast(rgbHex(ink.surface),rgbHex(ink.text))>=4.5,'First-week heading must remain readable in '+theme);
@@ -278,6 +290,12 @@ try{
    responses['/api/onboarding'].firstWeek.careConnected=true;
    await page.locator('.dc-topbar-home').click();await page.waitForFunction(()=>document.querySelector('[data-week-task=connection]')?.getAttribute('data-complete')==='true');
    assert.equal(await guide.locator('.dc-first-week-complete').count(),1);
+   await page.locator('.dc-premium-hero [data-nav-target=care]').waitFor();
+   if(width===390){
+    const originalWellness=responses['/api/wellness'];responses['/api/wellness']={...originalWellness,records:[...originalWellness.records,{id:'episode-test',kind:'episode',day,slot:'episode-test',data:{status:'active'},version:1,updatedAt:now,authorName:'Synthetic'}]};
+    await page.reload();const recoveryAction=page.locator('[data-home-action=recovery]');await recoveryAction.waitFor();assert.equal(await page.locator('[data-home-action=readiness]').count(),0);
+    await recoveryAction.click();await page.waitForFunction(()=>location.hash==='#recovery');await page.locator('.dc-topbar-home').click();await recoveryAction.waitFor();responses['/api/wellness']=originalWellness;
+   }
    await changeJourney('independent',language,width);await guide.locator('[data-week-action=membership]').waitFor();assert.equal(await guide.locator('progress').getAttribute('max'),'3');
    await guide.locator('[data-week-action=membership]').click();await page.waitForFunction(()=>location.hash==='#membership');
    await changeJourney('independent',language,width,{program:true,active:true});await guide.locator('[data-week-action=workout]').waitFor();assert.equal(await guide.locator('[data-week-task=workout]').getAttribute('data-complete'),'false');
@@ -285,6 +303,7 @@ try{
    await changeJourney('independent',language,width,{program:true,saved:true});await guide.locator('.dc-first-week-complete').waitFor();assert.equal(await guide.locator('progress').getAttribute('value'),'3');
    await guide.screenshot({path:join(evidence,`first-week-independent-${language}-${width}.png`)});
    await changeJourney('independent',language,width,{program:true,active:true,blocked:true});await guide.locator('[data-week-action=messages]').waitFor();assert.equal(await guide.locator('[data-week-action=workout],[data-week-action=plan]').count(),0);
+   assert.equal(await page.locator('.dc-home-action-center [data-nav-target=messages]').count(),1);assert.equal(await page.locator('[data-home-action=readiness],[data-home-action=program]').count(),0);
    await changeJourney('unsure',language,width);await guide.locator('[data-week-action=tour]').waitFor();await guide.locator('[data-week-action=tour]').click();const tour=page.locator('.navigation-tour');await tour.waitFor();
    if(width===390){
     for(const route of ['home','library','learn','contact']){await page.waitForFunction(s=>location.hash==='#'+s,route);if(route==='contact'){await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/onboarding')&&r.request().method()==='POST'),tour.locator('.button.primary').click()]);}else await tour.locator('.button.primary').click();}
@@ -298,6 +317,7 @@ try{
   await changeJourney('patient','he',390,{completed:false});await guide.locator('[data-week-action=onboarding]').waitFor();assert.equal(await guide.locator('progress').getAttribute('value'),'0');
   await changeJourney('patient','he',390,{ownerId:'other-account'});
   await page.locator('.trainee-start').waitFor();assert.equal(await guide.count(),0,'Do not display a different owner’s journey');
+  assert.equal(await page.locator('[data-home-action=messages],[data-home-action=readiness],[data-home-weekly]').count(),0,'Do not surface another account’s actions');
   responses['/api/onboarding']=baseOnboarding;responses['/api/training']=baseTraining;responses['/api/program']=baseProgram;
   responses['/api/account']={signedIn:true,canManageServices:false,careRole:'coach'};
   await page.setViewportSize({width:390,height:900});await page.goto('http://127.0.0.1:37866/?lang=he#home');

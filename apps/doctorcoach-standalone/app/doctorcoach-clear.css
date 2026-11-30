@@ -385,3 +385,32 @@ html[data-custom-theme] :is(.dc-post-workout,.dc-home-followup){--text:var(--dc-
 .dc-weekly-next-goal .button{white-space:normal;max-width:100%;justify-self:start;font-size:.85rem}
 .dc-weekly-detail-actions .button{white-space:normal;max-width:100%}
 @media(max-width:760px){.dc-weekly-smart-insights{grid-template-columns:1fr}.dc-weekly-smart-kpis{gap:5px}.dc-weekly-smart-kpis article{padding:8px 6px}.dc-weekly-smart-kpis article>span{font-size:.73rem}.dc-weekly-smart-kpis article>small{font-size:.68rem}.dc-weekly-detail-actions .button{flex:1 1 auto}}
+
+/* One personal action hub: existing training, welcome journey and factual account updates. */
+.dc-home-action-center{min-width:0}
+.dc-home-journey-primary{grid-column:1/-1;display:grid;gap:12px;min-width:0;align-content:start}
+.dc-home-journey-primary>.dc-first-week{margin:0}
+.dc-home-daily-actions{grid-column:1/-1;display:grid;gap:10px;min-width:0;padding:12px;background:var(--dc-surface,var(--card));color:var(--text)}
+.dc-home-journey-primary>.dc-home-daily-actions{padding:0;background:transparent}
+.dc-home-daily-actions:empty{display:none}
+.dc-home-daily-actions .dc-home-followup{margin:0}
+.dc-home-action-updates{display:grid;gap:10px;min-width:0;padding:12px;border:1px solid var(--dc-hairline,var(--line));border-radius:16px;background:var(--dc-surface,var(--card));color:var(--text)}
+.dc-home-action-updates>header{display:grid;gap:3px;min-width:0}
+.dc-home-action-updates>header strong{font-size:1rem;color:var(--text)}
+.dc-home-action-updates>header small,.dc-home-action-text small,.dc-home-action-updates>p{font-size:.81rem;color:var(--muted);line-height:1.4;margin:0}
+.dc-home-action-list{display:grid;gap:6px;min-width:0}
+.dc-home-action-list>button{display:flex;min-width:0;min-height:58px;align-items:center;gap:10px;text-align:start;padding:9px 10px;color:var(--text);border:1px solid var(--dc-hairline,var(--line));border-radius:12px;background:var(--raised);font:inherit;white-space:normal}
+.dc-home-action-list>button:hover{border-color:var(--dc-canvas-accent,var(--accent-red))}
+.dc-home-action-list>button:focus-visible{outline:2px solid var(--dc-canvas-accent,var(--accent-red));outline-offset:2px}
+.dc-home-action-icon{display:grid;place-items:center;flex:0 0 34px;height:34px;border-radius:10px;color:var(--dc-canvas-accent,var(--accent-red));background:var(--dc-surface,var(--card));border:1px solid var(--dc-hairline,var(--line))}
+.dc-home-action-text{display:grid;gap:3px;flex:1;min-width:0;overflow-wrap:anywhere}
+.dc-home-action-text strong{font-size:.9rem;line-height:1.35;color:var(--text)}
+.dc-home-action-count{flex:none;border-radius:99px;background:var(--dc-surface,var(--card));border:1px solid var(--dc-hairline,var(--line));padding:3px 7px;font-size:.75rem;color:var(--text)}
+.dc-home-action-list>button>svg{flex:none;color:var(--muted)}
+.dc-home-weekly-preview{display:grid;gap:7px;padding:10px;border:1px solid var(--dc-hairline,var(--line));border-radius:12px;background:var(--raised);min-width:0}
+.dc-home-weekly-preview>span{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dc-home-weekly-preview strong{font-size:1.3rem;color:var(--text)}
+.dc-home-weekly-preview small{font-size:.82rem;color:var(--muted);flex:1;min-width:0}
+.dc-home-weekly-preview progress{width:100%;height:7px;accent-color:var(--dc-canvas-accent,var(--accent-red))}
+@media(min-width:761px){.dc-home-action-list{grid-template-columns:repeat(2,minmax(0,1fr))}.dc-home-primary-grid:not([data-home-primary-first="training"]) .dc-home-action-list{grid-template-columns:1fr}}
+@media(max-width:760px){.dc-home-action-updates{padding:10px}.dc-home-daily-actions{padding:9px}.dc-home-action-list>button{gap:7px;padding:8px}.dc-home-action-icon{flex-basis:30px;height:30px}}

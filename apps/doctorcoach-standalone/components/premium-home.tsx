@@ -8,40 +8,48 @@ import type {WellnessBundle} from '../lib/wellness';
 import type {TeamPhoto} from '../lib/team-photo-store';
 import {anatomy3dLabEnabled} from '../lib/anatomy-lab';
 import {homeSummary} from '../lib/home-summary';
+import {ownedWellness,type PersonalHomeActions} from '../lib/home-actions';
+import {HomeActionUpdates,HomeWeeklyPreview} from './home-action-updates';
 import {useLanguage} from './language-provider';
 import {PremiumCard,ProgressRing} from './premium-ui';
 import {TeamPortrait} from './team-profiles';
 
-export type DashboardProps={followupContent?:ReactNode;firstWeekContent?:ReactNode;arrangement?:HomeArrangement;layoutControl?:ReactNode;todayWorkoutContent?:ReactNode;nextStepContent?:ReactNode;go:(section:string)=>void;completed:boolean;returning:boolean;weeklyWorkouts:number|null;activeWorkout:boolean;trainingBlocked:boolean;workoutAction?:ReactNode;exerciseCount?:number;name?:string;programTitle?:string|null;workoutProgress?:{completed:number;planned:number}|null};
-export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout,trainingBlocked,workoutAction,exerciseCount,name,programTitle,workoutProgress,nextStepContent,todayWorkoutContent,firstWeekContent,followupContent,arrangement,layoutControl}:DashboardProps){
+export type DashboardProps={personalActions?:PersonalHomeActions;firstWeekPrimary?:boolean;followupContent?:ReactNode;firstWeekContent?:ReactNode;arrangement?:HomeArrangement;layoutControl?:ReactNode;todayWorkoutContent?:ReactNode;nextStepContent?:ReactNode;go:(section:string)=>void;completed:boolean;returning:boolean;weeklyWorkouts:number|null;activeWorkout:boolean;trainingBlocked:boolean;workoutAction?:ReactNode;exerciseCount?:number;name?:string;programTitle?:string|null;workoutProgress?:{completed:number;planned:number}|null};
+export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout,trainingBlocked,workoutAction,exerciseCount,name,programTitle,workoutProgress,nextStepContent,todayWorkoutContent,firstWeekContent,followupContent,firstWeekPrimary,personalActions,arrangement,layoutControl}:DashboardProps){
  const english=useLanguage().language==='en',Arrow=english?ArrowRight:ArrowLeft;
  const t=(he:string,en:string)=>english?en:he;
  const activity=useCareResource<ActivityFeed>('/api/activity'),wellness=useCareResource<WellnessBundle>('/api/wellness'),photos=useCareResource<{photos:TeamPhoto[]}>('/api/team-photos');
  const tamirPhoto=!photos.error?photos.data?.photos?.find(p=>p.memberId==='tamir'):undefined;
- const summary=homeSummary(returning&&!activity.error?activity.data:null,returning&&!wellness.error?wellness.data:null);
+ const personalWellness=personalActions&&wellness.status===200&&!wellness.loading&&!wellness.error?ownedWellness(personalActions.ownerId,wellness.data):null;
+ const summary=homeSummary(returning&&!activity.error?activity.data:null,returning&&!wellness.error?(personalActions?personalWellness:wellness.data):null);
  const next=trainingBlocked?'messages':activeWorkout?'workout':completed?'plan':'onboarding';
  const connection=returning&&!activity.error?activity.data?.connection:null;
  const primaryOrder:HomePrimary[]=arrangement?.primary??['training','progress','consult'];
  const secondaryOrder:HomeSecondary[]=arrangement?.secondary??['metrics','learning','support'];
- const primaryCards:Record<HomePrimary,ReactNode>={training:<PremiumCard key="training" className="dc-premium-hero dc-home-training-card">
-     <div className="dc-home-art dc-home-training-art"><img className="dc-ui3-hero-image" src="/doctorcoach-clear/training-cover.webp" alt="" width="1439" height="810" fetchPriority="high"/><span className="dc-home-art-symbol"><Dumbbell size={25} aria-hidden="true"/></span></div>
+ const updates=personalActions?.profileReady?<HomeActionUpdates key={personalActions.ownerId} context={personalActions} wellness={personalWellness} go={go}/>:null;
+ const carePrimary=personalActions?.primaryTarget==='care'||personalActions?.primaryTarget==='messages';
+ const primaryTitle=carePrimary?t('הליווי שלי','My care and support'):personalActions?.primaryTarget==='onboarding'?t('מתחילים יחד','Let’s get started'):personalActions?.primaryTarget==='membership'||personalActions?.primaryTarget==='contact'?t('הצעד הבא שלי','My next step'):t('האימונים שלי','My training');
+ const dailyActions=(updates||followupContent)?<div className="dc-home-daily-actions">{followupContent}{updates}</div>:null;
+ const primaryCards:Record<HomePrimary,ReactNode>={training:firstWeekPrimary&&firstWeekContent?<div key="training" data-home-destination="plan" className="dc-home-journey-primary">{firstWeekContent}{dailyActions}</div>:<PremiumCard key="training" className="dc-premium-hero dc-home-training-card">
+     <div className="dc-home-art dc-home-training-art"><img className="dc-ui3-hero-image" src={carePrimary?"/doctorcoach-clear/support-cover.webp":"/doctorcoach-clear/training-cover.webp"} alt="" width="1439" height="810" fetchPriority="high"/><span className="dc-home-art-symbol">{carePrimary?<HeartPulse size={25} aria-hidden="true"/>:<Dumbbell size={25} aria-hidden="true"/>}</span></div>
      <div className="dc-premium-hero-content dc-home-card-copy" data-home-destination="plan">
-      <h2>{t('האימונים שלי','My training')}</h2>
-      {nextStepContent??<><span className="dc-premium-kicker">{programTitle||t('האימון הבא שלך','Your next workout')}</span><p>{trainingBlocked?t('ממתינים לבירור רפואי לפני אימון חדש','Medical review required before a new workout'):activeWorkout?t('ממשיכים מאיפה שעצרת','Continue where you left off'):exerciseCount?`${exerciseCount} ${t('תרגילים בתוכנית','exercises in your program')}`:t('התוכנית האישית, בחירת האימון ודיווח סטים','Your personal program, workout selection and set logging')}</p>
+      <h2>{primaryTitle}</h2>
+      {nextStepContent??<><span className="dc-premium-kicker">{trainingBlocked?t('ממתינים למענה רפואי','Medical review pending'):programTitle||t('האימון הבא שלך','Your next workout')}</span><p>{trainingBlocked?t('ממתינים לבירור רפואי לפני אימון חדש','Medical review required before a new workout'):activeWorkout?t('ממשיכים מאיפה שעצרת','Continue where you left off'):exerciseCount?`${exerciseCount} ${t('תרגילים בתוכנית','exercises in your program')}`:t('התוכנית האישית, בחירת האימון ודיווח סטים','Your personal program, workout selection and set logging')}</p>
       {todayWorkoutContent}
       {activeWorkout&&workoutProgress&&workoutProgress.planned>0&&!trainingBlocked&&<div className="dc-ui3-workout-progress"><label htmlFor="home-workout-progress"><bdi dir="ltr">{workoutProgress.completed} / {workoutProgress.planned}</bdi> {t('סטים הושלמו','sets complete')}</label><progress id="home-workout-progress" value={workoutProgress.completed} max={workoutProgress.planned}/></div>}
       {workoutAction&&!trainingBlocked?workoutAction:<button type="button" className="button primary" data-nav-target={next} onClick={()=>go(next)}>{trainingBlocked?t('לשליחת הודעה לצוות הרפואי','Message the medical team'):activeWorkout?t('המשך אימון','Resume workout'):completed?t('לתוכנית האימון','My program'):t('מתחילים בהיכרות','Get started')}<Arrow size={18}/></button>}</>}
      </div>
+     {personalActions&&dailyActions}
     </PremiumCard>,progress:<button key="progress" type="button" className="dc-home-visual-card dc-home-progress-card" data-home-destination="history" data-nav-target="history" onClick={()=>go('history')}>
      <div className="dc-home-art dc-home-progress-art" aria-hidden="true"><img src="/doctorcoach-clear/progress-cover.webp" alt="" width="1080" height="608" loading="lazy"/><span className="dc-home-art-symbol"><TrendingUp size={25}/></span></div>
-     <span className="dc-home-card-copy"><strong>{t('ההתקדמות שלי','My progress')}</strong><small>{t('היסטוריית אימונים, משקלים, גרפים ופעילות','Workout history, weights, charts and activity')}</small><span className="dc-home-card-action">{t('לצפייה בהתקדמות','View my progress')}<Arrow size={19} aria-hidden="true"/></span></span>
+     <span className="dc-home-card-copy"><strong>{t('ההתקדמות שלי','My progress')}</strong><small>{t('היסטוריית אימונים, משקלים, גרפים ופעילות','Workout history, weights, charts and activity')}</small>{personalActions?.profileReady&&<HomeWeeklyPreview key={personalActions.ownerId} ownerId={personalActions.ownerId}/>}<span className="dc-home-card-action">{t('לצפייה בהתקדמות','View my progress')}<Arrow size={19} aria-hidden="true"/></span></span>
     </button>,consult:<button key="consult" type="button" className="dc-home-visual-card dc-home-consult-card" data-home-destination="consult" data-nav-target="consult" aria-label={t('ייעוץ רפואי עם ד״ר תמיר עילם — מידע וקביעת ייעוץ','Medical consultation with Dr. Tamir Eilam — details and booking')} onClick={()=>go('consult')}>
      <div className="dc-home-art dc-home-medical-art"><img className="dc-home-consult-cover" src="/doctorcoach-clear/consult-cover.webp" alt="" width="1080" height="608" loading="lazy"/>{tamirPhoto&&<div className="dc-home-medical-portrait"><TeamPortrait photo={tamirPhoto} name={t('ד״ר תמיר עילם','Dr. Tamir Eilam')} initials="TE" fallback={<Stethoscope size={30} strokeWidth={1.5} aria-hidden="true"/>}/></div>}<span className="dc-home-art-symbol"><Stethoscope size={25} aria-hidden="true"/></span></div>
      <span className="dc-home-card-copy"><strong>{t('ייעוץ רפואי עם ד״ר תמיר עילם','Medical consultation with Dr. Tamir Eilam')}</strong><small>{t('ליווי רפואי אישי, פציעות והתאמת פעילות גופנית','Personal medical guidance, injuries and adapted activity')}</small><span className="dc-home-card-action">{t('מידע וקביעת ייעוץ','Consultation details & booking')}<Arrow size={19} aria-hidden="true"/></span></span>
     </button>};
  const chapters:Record<HomeSecondary,ReactNode>={metrics:<section key="metrics" className="dc-home-chapter" aria-labelledby="dc-home-metrics">
    <header className="dc-home-chapter-heading"><span aria-hidden="true">{String(secondaryOrder.indexOf('metrics')+2).padStart(2,'0')}</span><div><h2 id="dc-home-metrics">{t('איך אני מתקדם?','How am I doing?')}</h2><p>{t('הנתונים שלך, במבט אחד','Your data at a glance')}</p></div></header>
-   <PremiumCard className="dc-ui3-week"><h2>{t('ההתקדמות השבועית','Weekly progress')}</h2><div className="dc-ui3-rings">
+   <PremiumCard className="dc-ui3-week"><h2>{personalActions?t('מדדים ופעילות','Metrics & activity'):t('ההתקדמות השבועית','Weekly progress')}</h2><div className="dc-ui3-rings">
     <button type="button" data-nav-target="history" onClick={()=>go('history')}><ProgressRing value={weeklyWorkouts===null?'—':String(weeklyWorkouts)} label={t('אימונים שבוצעו','Workouts done')} detail={t('ב־7 הימים האחרונים','Last 7 days')}/></button>
     <button type="button" data-nav-target="history" onClick={()=>go('history')}><ProgressRing value={summary.steps===null?'—':summary.steps.toLocaleString(english?'en-US':'he-IL')} label={t('צעדים היום','Steps today')} progress={summary.steps!==null&&summary.stepGoal?summary.steps/summary.stepGoal*100:null} detail={summary.steps===null?t('אין נתון זמין','No data available'):t('מהמקור המאושר שלך','From your authorized source')}/></button>
     <button type="button" data-nav-target="readiness" onClick={()=>go('readiness')}><ProgressRing value={summary.energy===null?'—':`${summary.energy}/10`} label={summary.energy===null?t('מוכנות','Readiness'):t('אנרגיה מדווחת','Reported energy')} detail={summary.energyDay??t('לבדיקת מוכנות','Check readiness')}/></button>
@@ -71,14 +79,14 @@ export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout
   </section>};
  return <div className="dc-premium dc-ui3-home dc-home-story" dir={english?'ltr':'rtl'}>
   <header className="dc-ui3-greeting"><div><span className="dc-premium-kicker">DoctorCoach</span><h1>{t('שלום','Hello')}{name?', '+name:''}</h1><p>{returning?t('מה תרצו לעשות היום?','What would you like to do today?'):t('האימון, הבריאות והלמידה שלך — במקום אחד','Your training, health and learning — together')}</p></div><button type="button" className="dc-icon-button dc-home-profile" onClick={()=>go('care')} aria-label={t('התיק שלי','My file')} data-nav-target="care"><UserRound size={22} aria-hidden="true"/><span>{t('התיק שלי','My file')}</span></button></header>
-  {firstWeekContent}
-  {followupContent}
-  {layoutControl}
-  {anatomy3dLabEnabled&&<section className="dc-judge-shortcut-area" aria-label="Powerlifting Judge"><button type="button" className="dc-judge-shortcut" data-nav-target="judge" onClick={()=>go('judge')} aria-label="Powerlifting Judge"><span className="dc-judge-art"><img src="/doctorcoach-clear/judge-cover.webp" alt="" width="1080" height="608" loading="lazy"/><span className="dc-judge-symbol"><Gavel size={26} strokeWidth={1.8} aria-hidden="true"/></span></span><span className="dc-judge-copy"><strong dir="ltr">Powerlifting Judge</strong><small>{t('סקוואט, בנץ׳ ודדליפט · ניתוח סרטון ותרגול פקודות','Squat, bench & deadlift · video review and command practice')}</small><span className="dc-judge-badge">{t('LAB · ניסיוני','LAB · Experimental')}</span></span><Arrow size={23} aria-hidden="true"/></button></section>}
-  <section className="dc-home-chapter" aria-labelledby="dc-home-start">
-   <header className="dc-home-chapter-heading"><span aria-hidden="true">01</span><div><h2 id="dc-home-start">{t('מתחילים מכאן','Start here')}</h2><p>{t('שלוש הפעולות המרכזיות שלך','Your three main actions')}</p></div></header>
+  <section className="dc-home-chapter dc-home-action-center" data-home-action-center={personalActions?'personal':'general'} aria-labelledby="dc-home-start">
+   <header className="dc-home-chapter-heading"><span aria-hidden="true">01</span><div><h2 id="dc-home-start">{personalActions?t('מה עושים היום?','Your actions today'):t('מתחילים מכאן','Start here')}</h2><p>{personalActions?t('הצעד הבא, עדכוני הצוות וההתקדמות שלך במקום אחד','Your next step, team updates and progress in one place'):t('שלוש הפעולות המרכזיות שלך','Your three main actions')}</p></div></header>
    <div className="dc-home-primary-grid" data-home-primary-first={primaryOrder[0]}>{primaryOrder.map(id=>primaryCards[id])}</div>
   </section>
+  {!firstWeekPrimary&&firstWeekContent}
+  {!personalActions&&followupContent}
+  {layoutControl}
+  {anatomy3dLabEnabled&&<section className="dc-judge-shortcut-area" aria-label="Powerlifting Judge"><button type="button" className="dc-judge-shortcut" data-nav-target="judge" onClick={()=>go('judge')} aria-label="Powerlifting Judge"><span className="dc-judge-art"><img src="/doctorcoach-clear/judge-cover.webp" alt="" width="1080" height="608" loading="lazy"/><span className="dc-judge-symbol"><Gavel size={26} strokeWidth={1.8} aria-hidden="true"/></span></span><span className="dc-judge-copy"><strong dir="ltr">Powerlifting Judge</strong><small>{t('סקוואט, בנץ׳ ודדליפט · ניתוח סרטון ותרגול פקודות','Squat, bench & deadlift · video review and command practice')}</small><span className="dc-judge-badge">{t('LAB · ניסיוני','LAB · Experimental')}</span></span><Arrow size={23} aria-hidden="true"/></button></section>}
   {secondaryOrder.map(id=>chapters[id])}
  </div>;
 }

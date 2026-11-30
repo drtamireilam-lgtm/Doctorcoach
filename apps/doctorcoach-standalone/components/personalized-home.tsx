@@ -31,7 +31,7 @@ export function PersonalizedHome({ownerId,...props}:DashboardProps&{ownerId?:str
  const saved=resource.data;
  useEffect(()=>{setDraftState(null);setError('');setMessage('');setBusy(false);lock.current=false;},[ownerId]);
  const ready=!!saved&&!resource.loading&&!resource.error;
- const pin=props.activeWorkout||props.trainingBlocked||!!props.nextStepContent;
+ const pin=props.activeWorkout||props.trainingBlocked||props.firstWeekPrimary||!!props.nextStepContent;
  const arrangement=effectiveHomeArrangement(!resource.error&&saved?saved.arrangement:defaultHomeArrangement(),pin);
  const dirty=!!draft&&!!saved&&JSON.stringify(draft)!==JSON.stringify(saved.arrangement);
  async function save(){
