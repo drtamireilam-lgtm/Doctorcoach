@@ -1,25 +1,44 @@
 'use client';
-import {useState,useRef} from 'react';
+import {useState,useRef,useEffect,useCallback} from 'react';
 import {ArrowDown,ArrowUp,SlidersHorizontal,Check} from 'lucide-react';
 import {PremiumHome,type DashboardProps} from './premium-home';
-import {careRequest,useCareResource} from '../hooks/use-care';
+import {careRequest} from '../hooks/use-care';
 import {useLanguage} from './language-provider';
 import {defaultHomeArrangement,effectiveHomeArrangement,moveHomeEntry,parseHomeLayout,type HomeArrangement,type HomeLayout,type HomePrimary,type HomeSecondary} from '../lib/home-layout';
 const labels:Record<HomePrimary|HomeSecondary,[string,string]>={training:['האימונים שלי','My training'],progress:['ההתקדמות שלי','My progress'],consult:['ייעוץ רפואי','Medical consultation'],metrics:['מדדים ופעילות','Metrics & activity'],learning:['אנטומיה ותרגילים','Anatomy & exercises'],support:['ליווי, תיק ותורים','Support, file & appointments']};
-export function PersonalizedHome({ownerId,...props}:DashboardProps&{ownerId:string}){
+function useOwnedHomeLayout(ownerId:string|undefined){
+ const [state,setState]=useState<{owner?:string;data:HomeLayout|null;loading:boolean;error:string}>({data:null,loading:false,error:''});
+ const scope=useRef({owner:ownerId,epoch:0});const sequence=useRef(0);
+ if(scope.current.owner!==ownerId)scope.current={owner:ownerId,epoch:scope.current.epoch+1};
+ const epoch=scope.current.epoch;
+ const reload=useCallback(async()=>{
+  if(!ownerId||epoch!==scope.current.epoch)return;
+  const token=++sequence.current;setState(old=>({owner:ownerId,data:old.owner===ownerId?old.data:null,loading:true,error:''}));
+  try{const data=parseHomeLayout(await careRequest<HomeLayout>('/api/preferences/home'),ownerId);if(epoch===scope.current.epoch&&token===sequence.current)setState({owner:ownerId,data,loading:false,error:''});}
+  catch(err){if(epoch===scope.current.epoch&&token===sequence.current)setState({owner:ownerId,data:null,loading:false,error:(err as Error).message});}
+ },[ownerId,epoch]);
+ useEffect(()=>{if(ownerId)void reload();return()=>{sequence.current++;};},[ownerId,reload]);
+ const setData=(data:HomeLayout)=>{if(epoch!==scope.current.epoch||data.ownerId!==ownerId)return;sequence.current++;setState({owner:ownerId,data,loading:false,error:''});};
+ return {...(state.owner===ownerId?state:{owner:ownerId,data:null,loading:!!ownerId,error:''}),reload,setData};
+}
+export function PersonalizedHome({ownerId,...props}:DashboardProps&{ownerId?:string}){
  const en=useLanguage().language==='en',t=(he:string,english:string)=>en?english:he,label=(id:HomePrimary|HomeSecondary)=>labels[id][en?1:0];
- const resource=useCareResource<HomeLayout>('/api/preferences/home');
- const [draft,setDraft]=useState<HomeArrangement|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
- const lock=useRef(false);let saved:HomeLayout|null=null;
- if(resource.data)try{saved=parseHomeLayout(resource.data,ownerId)}catch{/* Never render another account's preference. */}
+ const resource=useOwnedHomeLayout(ownerId);
+ const [draftState,setDraftState]=useState<{owner:string;value:HomeArrangement}|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
+ const lock=useRef(false),ownerScope=useRef({owner:ownerId,epoch:0});if(ownerScope.current.owner!==ownerId)ownerScope.current={owner:ownerId,epoch:ownerScope.current.epoch+1};
+ const draft=draftState&&draftState.owner===ownerId?draftState.value:null;
+ const setDraft=(value:HomeArrangement|null)=>setDraftState(ownerId&&value?{owner:ownerId,value}:null);
+ const saved=resource.data;
+ useEffect(()=>{setDraftState(null);setError('');setMessage('');setBusy(false);lock.current=false;},[ownerId]);
  const ready=!!saved&&!resource.loading&&!resource.error;
  const pin=props.activeWorkout||props.trainingBlocked||!!props.nextStepContent;
  const arrangement=effectiveHomeArrangement(!resource.error&&saved?saved.arrangement:defaultHomeArrangement(),pin);
  const dirty=!!draft&&!!saved&&JSON.stringify(draft)!==JSON.stringify(saved.arrangement);
  async function save(){
-  if(!draft||!saved||!ready||lock.current||!dirty)return;
+  if(!ownerId||!draft||!saved||!ready||lock.current||!dirty)return;
+  const epoch=ownerScope.current.epoch;const current=()=>epoch===ownerScope.current.epoch&&ownerScope.current.owner===ownerId;
   lock.current=true;setBusy(true);setError('');setMessage('');
-  try{const next=parseHomeLayout(await careRequest<HomeLayout>('/api/preferences/home',{arrangement:draft,version:saved.version,expectedOwnerId:ownerId}),ownerId);resource.setData(next);setDraft(null);setMessage(t('סדר דף הבית נשמר בחשבון שלך.','Your home layout was saved to your account.'));}catch(err){setError((err as Error).message);}finally{lock.current=false;setBusy(false);}
+  try{const next=parseHomeLayout(await careRequest<HomeLayout>('/api/preferences/home',{arrangement:draft,version:saved.version,expectedOwnerId:ownerId}),ownerId);if(!current())return;resource.setData(next);setDraft(null);setMessage(t('סדר דף הבית נשמר בחשבון שלך.','Your home layout was saved to your account.'));}catch(err){if(current())setError((err as Error).message);}finally{if(current()){lock.current=false;setBusy(false);}}
  }
  function rows<T extends HomePrimary|HomeSecondary>(order:T[],update:(next:T[])=>void){
   return <ol className="dc-home-layout-list">{order.map((id,index)=><li key={id} data-home-layout-entry={id}><span><bdi>{index+1}</bdi><strong>{label(id)}</strong></span><div><button type="button" disabled={busy||index===0} aria-label={t('הזזה למעלה:','Move up:')+' '+label(id)} onClick={()=>update(moveHomeEntry(order,id,-1))}><ArrowUp size={18} aria-hidden="true"/></button><button type="button" disabled={busy||index===order.length-1} aria-label={t('הזזה למטה:','Move down:')+' '+label(id)} onClick={()=>update(moveHomeEntry(order,id,1))}><ArrowDown size={18} aria-hidden="true"/></button></div></li>)}</ol>;
@@ -37,5 +56,5 @@ export function PersonalizedHome({ownerId,...props}:DashboardProps&{ownerId:stri
   </div>}
   {message&&<p role="status">{message}</p>}
  </section>;
- return <PremiumHome {...props} arrangement={arrangement} layoutControl={control}/>;
+ return <PremiumHome {...props} arrangement={arrangement} layoutControl={ownerId?control:undefined}/>;
 }

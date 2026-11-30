@@ -218,7 +218,7 @@ try{
   assert.equal(await page.locator('.dc-directory-row').filter({hasText:'ניהול שירותים'}).count(),0);
   responses['/api/account']={signedIn:true,canManageServices:false,careRole:null};
   responses['/api/team-photos']={photos:[{memberId:'tamir',url:'/branding/doctorcoach-drc-v1.webp',version:1}]};
-  await page.goto('http://127.0.0.1:37866/?lang=he#home');await page.reload();await page.locator('.dc-home-medical-art').scrollIntoViewIfNeeded();
+  await page.goto('http://127.0.0.1:37866/?lang=he#home');await page.reload();await page.locator('.dc-home-medical-portrait img').waitFor({state:'attached'});await page.locator('.dc-home-medical-art').scrollIntoViewIfNeeded();
   await page.waitForFunction(()=>{const i=document.querySelector('.dc-home-medical-portrait img');return i?.complete&&i.naturalWidth>0;});
   assert.equal(await page.locator('.dc-home-medical-portrait img').getAttribute('src'),'/branding/doctorcoach-drc-v1.webp');
   delete responses['/api/team-photos'];
