@@ -4,6 +4,10 @@ on:
     paths:
       - 'apps/doctorcoach-standalone/app/**'
       - 'apps/doctorcoach-standalone/components/site-areas.tsx'
+      - 'apps/doctorcoach-standalone/components/program-day-overview.tsx'
+      - 'apps/doctorcoach-standalone/components/care-workspace.tsx'
+      - 'apps/doctorcoach-standalone/components/training-workspace.tsx'
+      - 'apps/doctorcoach-standalone/scripts/program-editor-ux-browser.mjs'
       - 'apps/doctorcoach-standalone/components/onboarding-workspace.tsx'
       - 'apps/doctorcoach-standalone/lib/onboarding*.ts'
       - 'apps/doctorcoach-standalone/lib/intake.ts'
@@ -17,7 +21,7 @@ permissions:
 jobs:
   navigation:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     strategy:
       fail-fast: false
       matrix:
@@ -59,6 +63,20 @@ jobs:
           DC_UI3_THEME: ${{ matrix.theme }}
           DC_UI3_EVIDENCE: .sites-runtime/progress-topics-evidence
         run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - name: Self-program session navigator and library destination
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_PROGRAM_NAV_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/self-program-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - name: Coach program editor and draft integrity
+        if: matrix.theme == 'dark'
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_EDITOR_WIDTHS: '320,390,1363'
+          DC_EDITOR_EVIDENCE: .sites-runtime/program-editor-evidence
+        run: node --experimental-strip-types scripts/program-editor-ux-browser.mjs
       - name: Bilingual workout summary with prior performance
         env:
           DC_CHROMIUM: /usr/bin/google-chrome
@@ -77,5 +95,7 @@ jobs:
             apps/doctorcoach-standalone/.sites-runtime/workout-summary-evidence
             apps/doctorcoach-standalone/.sites-runtime/body-measurement-evidence
             apps/doctorcoach-standalone/.sites-runtime/progress-topics-evidence
+            apps/doctorcoach-standalone/.sites-runtime/self-program-evidence
+            apps/doctorcoach-standalone/.sites-runtime/program-editor-evidence
           include-hidden-files: true
           retention-days: 7

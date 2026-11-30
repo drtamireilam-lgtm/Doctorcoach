@@ -246,3 +246,34 @@
 .dc-muscle-full .care-stack{min-width:0;grid-template-columns:minmax(0,1fr)}
 .dc-muscle-full .workout-muscle-table{min-width:0;max-width:100%}
 @media(max-width:400px){.dc-period-muscles{padding:10px}.dc-muscle-kpis>div{padding:8px 4px}.dc-muscle-kpis small{font-size:.68rem}.dc-muscle-groups>button small{font-size:.72rem}}
+
+/* Shared, compact program-session navigator. Only the existing selection state changes. */
+.program-day-overview{display:grid;gap:12px;min-width:0;padding:14px;border:1px solid var(--line);border-radius:18px;background:var(--card);color:var(--text)}
+.program-day-heading{display:flex;align-items:center;gap:10px;min-width:0}
+.program-day-icon{display:grid;place-items:center;flex:none;width:42px;height:42px;color:var(--text);background:color-mix(in srgb,var(--text) 7%,transparent);border-radius:13px}
+.program-day-heading h3,.program-day-heading p,.program-day-caption{margin:0!important}
+.program-day-heading h3{font-size:1rem;line-height:1.35}
+.program-day-heading p,.program-day-current span,.program-day-caption{font-size:.8rem;color:var(--muted);line-height:1.5}
+.program-day-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;min-width:0}
+.program-day-option,.program-part-option,.program-part-readonly>div{position:relative;display:grid;align-content:center;gap:4px;min-width:0;min-height:58px;border:1px solid var(--line);border-radius:12px;padding:9px 5px;background:transparent;color:inherit;text-align:center;overflow-wrap:anywhere;line-height:1.3}
+.program-day-option,.program-part-option{cursor:pointer;font:inherit}
+.program-day-option strong,.program-part-option strong,.program-part-readonly strong{font-size:.83rem;font-weight:650}
+.program-day-option small,.program-part-option small,.program-part-readonly small{font-size:.72rem;color:var(--muted)}
+.program-day-option[aria-pressed=true],.program-part-option[aria-pressed=true]{border-color:var(--dc-cyan,var(--text));background:color-mix(in srgb,var(--dc-cyan,var(--text)) 11%,var(--card));box-shadow:inset 0 0 0 1px var(--dc-cyan,var(--text))}
+.program-day-option:focus-visible,.program-part-option:focus-visible{outline:2px solid var(--text);outline-offset:3px}
+.program-day-option:disabled,.program-part-option:disabled{opacity:.55;cursor:default}
+.program-day-check{position:absolute;inset-block-start:3px;inset-inline-end:3px;color:var(--text)}
+.program-day-detail{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:12px;min-width:0}
+.program-day-current{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.program-day-caption{display:flex;align-items:center;gap:5px}
+.program-part-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;min-width:0}
+.program-part-option,.program-part-readonly>div{min-height:50px}
+@media(max-width:370px){.program-day-overview{padding:10px}.program-day-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:900px){.program-day-grid{grid-template-columns:repeat(7,minmax(0,1fr))}}
+.program-builder-mobile .program-draft-explanation{margin:0;font-size:.82rem}
+.program-draft-management{display:flex;align-items:start;flex-wrap:wrap;gap:4px 12px;min-width:0}
+.program-draft-management details{min-width:0;max-width:100%;font-size:.82rem}
+.program-draft-management summary{min-height:44px;align-content:center;cursor:pointer}
+.program-day-grid:has(>button:only-child){grid-template-columns:minmax(0,1fr)}
+.program-day-grid:has(>button:nth-child(2):last-child){grid-template-columns:repeat(2,minmax(0,1fr))}
+.program-day-grid:has(>button:nth-child(3):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}

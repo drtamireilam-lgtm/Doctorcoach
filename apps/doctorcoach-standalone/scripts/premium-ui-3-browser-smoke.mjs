@@ -110,7 +110,17 @@ try{
   return route.continue();
  });
  const page=await context.newPage();const duplicateKeyErrors=[];page.on('console',m=>{if(m.type()==='error'&&m.text().includes('Encountered two children with the same key'))duplicateKeyErrors.push(m.text());});page.setDefaultTimeout(120000);page.setDefaultNavigationTimeout(120000);page.on('pageerror',e=>{errors.push(e.message);console.error('Browser error:',e.message);});
- if(process.env.DC_PROGRESS_TOPICS_ONLY==='1'){
+ if(process.env.DC_PROGRAM_NAV_ONLY==='1'){
+  responses['/api/program']={...responses['/api/program'],split:{kind:'ab',days:[{id:'1',label:'A'},{id:'2',label:'B'}],version:1},items:[{...item,dayId:'1',occurrenceId:'program-a',workoutSection:'main'},{...defaultPrescription('goblet'),dayId:'2',occurrenceId:'program-b',workoutSection:'warmup'}]};
+  responses['/api/training']={...feed,active:null};const cases=[];
+  for(const language of ['he','en'])for(const width of [320,390,1440]){
+   await page.setViewportSize({width,height:900});await page.goto('http://127.0.0.1:37866/?lang='+language+'&programWidth='+width+'#plan');await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
+   const overview=page.locator('.program-day-overview');await overview.waitFor();const tiles=overview.locator('[data-program-day]');assert.equal(await tiles.count(),2);assert.equal(await tiles.first().getAttribute('aria-pressed'),'true');await tiles.nth(1).click();assert.equal(await tiles.nth(1).getAttribute('aria-pressed'),'true');assert.deepEqual(await overview.locator('.program-part-readonly small').allTextContents(),['1','0','0']);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await overview.screenshot({path:join(evidence,`self-program-${language}-${width}.png`),style:'.topbar,.mobile-bottom-nav,.dc-task-nav,.whatsapp-booking{visibility:hidden!important}'});
+   await page.getByRole('button',{name:language==='he'?'הוספת תרגיל לאימון הנבחר':'Add exercise to selected session',exact:true}).click();await page.waitForFunction(()=>location.hash.startsWith('#library'));await page.locator('.exercise-library .note strong[data-no-translate],.library-workspace .note strong[data-no-translate],.note strong[data-no-translate]').filter({hasText:'B'}).first().waitFor();cases.push({language,width,selectedDay:'B',readOnlyCounts:true,libraryTarget:true});console.log('PASS self program navigator',language,width,theme);
+  }
+  assert.deepEqual(errors,[]);assert.deepEqual(duplicateKeyErrors,[]);await writeFile(join(evidence,'self-program-results.json'),JSON.stringify({theme,cases,errors},null,2));console.log(JSON.stringify({theme,selfProgram:cases,errors}));
+ }else if(process.env.DC_PROGRESS_TOPICS_ONLY==='1'){
   const dates=['2026-11-01','2026-11-08','2026-11-22'];
   responses['/api/wellness']={...responses['/api/wellness'],canNutrition:true,records:dates.map((day,i)=>({id:'measure-'+i,kind:'daily',slot:day,day,data:{weight:[80,79.5,79.2][i],armRight:[31,32,33][i]},version:1,authorName:'Synthetic',updatedAt:day+'T08:00:00Z'}))};
   responses['/api/preferences/progress']={order:['consistency','performance','recovery','body','timeline'],version:0};

@@ -1,0 +1,9 @@
+# Program navigation and editor focus — 30 Nov 2026
+
+The existing coach editor already supports ordered batch selection, exercise anatomy, quick and advanced dosing, copies, smart templates, imports, and private autosave/review. This change makes those existing features easier to reach rather than creating another builder.
+
+- Coach: seven existing day slots show exercise counts, selected status, and a section destination (warmup/main/stretch) before searching. New additions retain the selected day and section; existing entries are not moved. Picker summary identifies the destination. Optional tools follow the exercise picker. Draft status and restore remain visible; saved-draft management is grouped and the publication warning is next to the review action.
+- Independent trainee: the existing split days show counts and the selected day's section breakdown; the single library action moves alongside the day navigator and preserves the selected day. Read-only coached plans and entitlement checks are unchanged.
+- No database migration, API, permission, assignment or training prescription algorithm changes. All browser acceptance uses synthetic local fixtures only.
+
+Verification: TypeScript passed. Full local regression initially passed 2,358 tests; the 11 picker render tests required their module fixture to include the new shared section labels. All 11 then passed, alongside the six builder-focused tests. Browser acceptance exercised coach editing, section selection, autosave/retry, preview, exercise picker and draft restoration in six HE/EN widths (320,390,1363); independent trainee session B → exercise-library destination and section counts passed six HE/EN light widths (320,390,1440). New tests are part of the navigation workflow. No real account or production deployment is required for this source verification.
