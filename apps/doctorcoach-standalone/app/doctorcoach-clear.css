@@ -502,3 +502,38 @@ html[data-custom-theme] .dc-home-daily-actions{--dc-text:var(--dc-card-text);--d
 .owner-profile-grid .owner-profile-copy h2,.owner-profile-grid .owner-profile-copy p{margin:0}
 .owner-profile-grid .owner-profile-copy .button{margin-block-start:8px;white-space:normal}
 @media(max-width:620px){.owner-profile-grid .team-card{grid-template-columns:minmax(0,1fr);gap:16px;justify-items:center}.owner-profile-grid .team-portrait{max-width:230px}.owner-profile-grid .owner-profile-copy{width:100%}}
+
+/* Patient and clinician record hubs: clearly scoped routes, not new medical access. */
+.dc-patient-file-hub{display:grid;gap:22px;min-width:0}
+.patient-file-group{display:grid;gap:10px;min-width:0}
+.patient-file-group h2{font-size:1.05rem;margin:0;color:var(--text)}
+.patient-file-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:10px;min-width:0}
+.patient-file-grid button,.medical-passport-nav button{display:flex;align-items:center;gap:12px;text-align:start;min-width:0;min-height:78px;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--text);cursor:pointer}
+.patient-file-grid button>span:nth-child(2),.medical-passport-nav button>span{display:grid;gap:4px;flex:1;min-width:0;overflow-wrap:anywhere}
+.patient-file-grid button strong,.medical-passport-nav button strong{font-size:.94rem;line-height:1.4}
+.patient-file-grid button small,.medical-passport-nav button small{font-size:.78rem;line-height:1.4;color:var(--muted)}
+.patient-file-icon{display:grid!important;place-items:center;flex:0 0 42px!important;width:42px;height:42px;border-radius:12px;background:color-mix(in srgb,var(--dc-cyan,var(--text)) 12%,var(--card));color:var(--dc-cyan,var(--text))}
+.patient-file-arrow{flex:none;opacity:.7;transform:scaleX(-1)}
+[dir=ltr] .patient-file-arrow{transform:none}
+.patient-file-grid button:focus-visible,.medical-passport-nav button:focus-visible{outline:3px solid var(--dc-focus,var(--text));outline-offset:3px}
+.dc-medical-passport{min-width:0;display:grid;gap:16px}
+.medical-passport-heading,.medical-staff-entry{display:flex;align-items:center;gap:16px;justify-content:space-between;flex-wrap:wrap;min-width:0}
+.medical-passport-heading>div,.medical-staff-entry>div{flex:1;min-width:0}
+.medical-passport-heading h2,.medical-passport-heading p,.medical-staff-entry h2,.medical-staff-entry p{margin:0}
+.medical-passport-nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px;min-width:0}
+.medical-passport-nav button{min-height:66px;padding:10px;gap:9px}
+.medical-passport-nav button>svg{flex:none;color:var(--dc-cyan,var(--text))}
+.medical-passport-nav button[aria-pressed=true]{border-color:var(--dc-cyan,var(--text));background:color-mix(in srgb,var(--dc-cyan,var(--text)) 11%,var(--card));box-shadow:inset 0 0 0 1px var(--dc-cyan,var(--text))}
+.medical-passport-count{display:grid;place-items:center;min-width:24px;height:24px;padding-inline:5px;border-radius:24px;background:color-mix(in srgb,var(--text) 8%,transparent);font-size:.8rem;flex:none}
+.medical-passport-section{display:grid;gap:14px;min-width:0;padding-block-start:12px;border-top:1px solid var(--line)}
+.medical-passport-section[hidden]{display:none!important}
+.medical-passport-section h3{margin:0}
+.medical-background-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px;margin:0}
+.medical-background-grid>div,.medical-record-entry{min-width:0;border:1px solid var(--line);border-radius:12px;padding:13px;overflow-wrap:anywhere}
+.medical-background-grid dt{font-size:.8rem;color:var(--muted);margin-bottom:5px}
+.medical-background-grid dd{margin:0;white-space:pre-wrap;font-weight:550}
+.medical-record-entry p{white-space:pre-wrap;margin:7px 0 0}
+.medical-staff-entry{margin-block-end:14px}
+@media(max-width:480px){.patient-file-grid,.medical-passport-nav{grid-template-columns:1fr}.patient-file-grid button{min-height:68px}.medical-staff-entry>.button{width:100%}}
+/* Save confirmation must remain readable in both themes. */
+.dc-ui3 .dc-medical-passport .care-success{background:var(--card)!important;color:var(--text)!important;border-color:var(--dc-cyan,var(--line))!important}

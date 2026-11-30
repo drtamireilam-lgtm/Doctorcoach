@@ -7,7 +7,7 @@ import react from '@vitejs/plugin-react';
 import {chromium} from '@playwright/test';
 import {defaultAppearance} from '../lib/appearance.ts';
 import {appearanceWithMode} from '../lib/advanced-theme.ts';
-const record=process.env.DC_DASHBOARD_RECORD==='1';
+const record=process.env.DC_DASHBOARD_RECORD==='1',medicalOnly=process.env.DC_MEDICAL_FILE_ONLY==='1';
 const runtime=resolve('.sites-runtime'),evidence=resolve(process.env.DC_DASHBOARD_EVIDENCE??join(runtime,'dashboard-layout'));
 await mkdir(evidence,{recursive:true});
 const fixture=await mkdtemp(join(runtime,'dashboard-fixture-'));
@@ -22,8 +22,8 @@ const program={id:'synthetic-program',clientId,title:'תוכנית אימוני�
 const training={active:null,history:[],stats:{total:0,week:0,sets:0}};
 const bundle={profile:{userId:clientId,name:'מתאמן בדיקה עם שם ארוך',goal:'תוכנית כוח והתקדמות הדרגתית',experience:'מתחיל',equipment:'חדר כושר',days:3,version:1,updatedAt:now},connections:[],notes:[],programs:[program],activeProgramId:program.id,checkins:[],training,canViewMedical:false,canViewNutrition:false,canManagePrograms:true,viewerRole:'coach',week:'2026-W45'};
 const draft={draft:null,version:0,updatedAt:null};
-let theme='dark';const errors=[],checks=[],unexpected=[];
-const server=await createServer({configFile:false,cacheDir:join(runtime,'dashboard-vite-cache'),root:fixture,publicDir:resolve('public'),plugins:[react()],resolve:{alias:{'@':resolve('.')}},server:{host:'127.0.0.1',port:37868,strictPort:false,fs:{allow:[resolve('.'),await realpath('node_modules')]}}});
+let theme='dark',clinical=medicalOnly,passportAllowed=true,passportReads=0,noteWrites=0;const medicalNotes=[{id:'existing-note',authorName:'Synthetic clinician',createdAt:now,content:'Synthetic shared recommendation'}];const errors=[],checks=[],unexpected=[];
+const server=await createServer({configFile:false,define:{'process.env.NEXT_PUBLIC_DC_ANATOMY_TARGET':JSON.stringify('local-development')},cacheDir:join(runtime,'dashboard-vite-cache'),root:fixture,publicDir:resolve('public'),plugins:[react()],resolve:{alias:{'@':resolve('.')}},server:{host:'127.0.0.1',port:37868,strictPort:false,fs:{allow:[resolve('.'),await realpath('node_modules')]}}});
 let browser;
 try{
  await server.listen();browser=await chromium.launch({executablePath:process.env.DC_CHROMIUM||undefined,headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu']});
@@ -36,7 +36,14 @@ try{
   if(!url.pathname.startsWith('/api/'))return route.continue();
   let body;
   if(url.pathname==='/api/preferences/appearance')body={ownerId:'synthetic-layout',version:1,appearance:appearanceWithMode(defaultAppearance,theme)};
-  else if(url.pathname==='/api/care/team')body=url.searchParams.has('client')?bundle:{me:{email:'synthetic@example.invalid',name:'מאמן בדיקה',role:'coach'},canManage:false,staff:[],clients:[{userId:clientId,name:bundle.profile.name,goal:bundle.profile.goal,pendingCheckins:2,pendingVideos:1}]};
+  else if(url.pathname==='/api/care/team'){
+   if(medicalOnly&&request.method()==='POST'){const payload=request.postDataJSON();assert.equal(payload.action,'note');assert.equal(payload.kind,'medical');assert.equal(payload.shared,true);assert.equal(payload.clientId,clientId);noteWrites++;medicalNotes.unshift({id:payload.id,authorName:'Synthetic clinician',createdAt:now,content:payload.content});body={ok:true};}
+   else body=url.searchParams.has('client')?{...bundle,canViewMedical:clinical,viewerRole:clinical?'clinician':'coach'}:{me:{email:'synthetic@example.invalid',name:'Synthetic clinician',role:clinical?'clinician':'coach'},canManage:false,staff:[],clients:[{userId:clientId,name:bundle.profile.name,goal:bundle.profile.goal,pendingCheckins:2,pendingVideos:1}]};
+  }
+  else if(medicalOnly&&url.pathname==='/api/passport') {passportReads++;if(!passportAllowed)return route.fulfill({status:403,json:{error:'Synthetic access denied'}});body={clientId,self:!url.searchParams.has('client'),name:bundle.profile.name,answers:{age:'42',medical_history_other:'Synthetic background marker',medications:'Synthetic medication marker'},answersUpdatedAt:now,details:{allergies:'Synthetic allergy marker'},version:1,updatedAt:now,notes:medicalNotes,reviews:[],episodes:[{id:'synthetic-injury',data:{label:'Synthetic injury',region:'knee',side:'left',status:'active'},updatedAt:now}],documents:[]};}
+  else if(medicalOnly&&url.pathname==='/api/documents/lifecycle')body={documents:[]};
+  else if(medicalOnly&&url.pathname==='/api/wellness')body={records:[],canNutrition:false};
+  else if(medicalOnly&&url.pathname==='/api/team-tasks')body={tasks:[],options:[],today:'2026-11-30',selfEmail:'synthetic@example.invalid'};
   else if(url.pathname==='/api/care')body=bundle;
   else if(url.pathname==='/api/care/draft'){
    if(request.method()!=='GET'){const p=request.postDataJSON();assert.equal(p.action,'save');draft.draft={requestId:p.requestId,title:p.title,items:p.items,revisionOf:p.revisionOf};draft.version++;draft.updatedAt=now;}
@@ -49,6 +56,18 @@ try{
   return route.fulfill({json:body});
  });
  const page=await context.newPage();page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(error.message));
+ if(medicalOnly){
+  for(theme of ['light','dark'])for(const lang of ['he','en'])for(const width of [320,390,1440]){
+   clinical=true;passportAllowed=true;medicalNotes.splice(0,medicalNotes.length,{id:'existing-note',authorName:'Synthetic clinician',createdAt:now,content:'Synthetic shared recommendation'});await page.setViewportSize({width,height:1000});await page.goto(`${origin}?lang=${lang}&surface=trainee#care`);await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
+   const hub=page.locator('.dc-patient-file-hub');await hub.waitFor();assert.equal(await hub.locator('.patient-file-group').count(),3);assert.ok(await hub.locator('[data-file-section=recommendations]').isVisible());await hub.screenshot({path:join(evidence,`patient-hub-${theme}-${lang}-${width}.png`)});
+   const before=noteWrites;await hub.locator('[data-file-section=recommendations]').click();const record=page.locator('.dc-medical-passport');await record.locator('[data-passport-section=professional]').waitFor();assert.equal(await record.locator('[data-passport-section=professional]').getAttribute('aria-pressed'),'true');assert.ok(await record.locator('[data-passport-panel=professional]').getByText('Synthetic shared recommendation').isVisible());assert.equal(await record.locator('[data-passport-panel=professional] textarea').count(),0);
+   await record.locator('[data-passport-section=patient]').click();assert.ok(await record.locator('[data-passport-panel=patient]').getByText('Synthetic background marker').isVisible());await record.locator('[data-passport-section=documents]').click();assert.equal(await record.locator('[data-passport-panel=professional]').isVisible(),false);assert.equal(await record.locator('[data-passport-panel=documents]').isVisible(),true);assert.equal(await noteWrites,before);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await page.goto(`${origin}?lang=${lang}&surface=team#team?client=${clientId}&tab=summary`);await page.locator('.medical-staff-entry').waitFor();await page.locator('.medical-staff-entry button').click();await record.locator('[data-passport-section=patient]').waitFor();assert.equal(await record.locator('[data-passport-section=patient]').getAttribute('aria-pressed'),'true');await record.locator('[data-passport-section=professional]').click();const entry=record.locator('[data-passport-panel=professional] textarea');await entry.fill('Synthetic new recommendation');await record.locator('[data-passport-section=injuries]').click();await record.locator('[data-passport-section=professional]').click();assert.equal(await entry.inputValue(),'Synthetic new recommendation');assert.equal(noteWrites,before);await record.locator('[data-passport-panel=professional] form button').click();await record.locator('[data-passport-panel=professional]').getByText('Synthetic new recommendation',{exact:true}).waitFor();assert.equal(noteWrites,before+1);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await record.screenshot({path:join(evidence,`clinician-record-${theme}-${lang}-${width}.png`)});
+   // A permission failure must clear the previously loaded medical record.
+   passportAllowed=false;await record.locator('.medical-passport-heading button').click();await record.locator('.care-gate').waitFor();assert.equal(await record.locator('[data-passport-section]').count(),0);assert.equal(await record.getByText('Synthetic new recommendation',{exact:true}).count(),0);passportAllowed=true;
+   clinical=false;const previousReads=passportReads;await page.goto(`${origin}?lang=${lang}&surface=team&limited=1#team?client=${clientId}&tab=documents`);await page.locator('.staff-file-tabs').waitFor();assert.equal(await page.locator('.medical-staff-entry').count(),0);assert.equal(await page.locator('.dc-medical-passport').count(),0);assert.equal(passportReads,previousReads);checks.push({theme,lang,width,patient:true,clinician:true,writeExplicit:true,revoked:true,noMedicalAccess:true});console.log('PASS medical record',theme,lang,width);
+  }
+ }else{
  const widths=process.env.DC_DASHBOARD_QUICK?[320,390]:[320,375,390,430,768,1024,1440];
  const languages=process.env.DC_DASHBOARD_LANGUAGE?[process.env.DC_DASHBOARD_LANGUAGE]:process.env.DC_DASHBOARD_QUICK?['he']:['he','en'];
  assert.ok(languages.every(lang=>['he','en'].includes(lang)));
@@ -105,6 +124,7 @@ try{
   }
  }
  if(process.env.CI){assert.equal(record,false,'CI must assert layout');assert.equal(checks.length,84,'CI must run the full layout matrix');}
+ }
  assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);console.log(JSON.stringify({checks,errors,unexpected:[...new Set(unexpected)]},null,2));
 }finally{
  await writeFile(join(evidence,'results.json'),JSON.stringify({checks,errors,unexpected:[...new Set(unexpected)]},null,2));

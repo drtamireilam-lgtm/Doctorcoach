@@ -84,6 +84,13 @@ jobs:
           DC_EDITOR_WIDTHS: '320,390,1363'
           DC_EDITOR_EVIDENCE: .sites-runtime/program-editor-evidence
         run: node --experimental-strip-types scripts/program-editor-ux-browser.mjs
+      - name: Medical record patient and clinician access
+        if: matrix.theme == 'dark'
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_MEDICAL_FILE_ONLY: '1'
+          DC_DASHBOARD_EVIDENCE: .sites-runtime/medical-record-evidence
+        run: node --experimental-strip-types scripts/dashboard-layout-browser-smoke.mjs
       - name: Bilingual workout summary with prior performance
         env:
           DC_CHROMIUM: /usr/bin/google-chrome
@@ -105,5 +112,6 @@ jobs:
             apps/doctorcoach-standalone/.sites-runtime/self-program-evidence
             apps/doctorcoach-standalone/.sites-runtime/program-editor-evidence
             apps/doctorcoach-standalone/.sites-runtime/owner-only-evidence
+            apps/doctorcoach-standalone/.sites-runtime/medical-record-evidence
           include-hidden-files: true
           retention-days: 7
