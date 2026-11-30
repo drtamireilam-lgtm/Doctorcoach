@@ -11,8 +11,8 @@ import {useLanguage} from './language-provider';
 import {PremiumCard,ProgressRing} from './premium-ui';
 import {TeamPortrait} from './team-profiles';
 
-type DashboardProps={nextStepContent?:ReactNode;go:(section:string)=>void;completed:boolean;returning:boolean;weeklyWorkouts:number|null;activeWorkout:boolean;trainingBlocked:boolean;workoutAction?:ReactNode;exerciseCount?:number;name?:string;programTitle?:string|null;workoutProgress?:{completed:number;planned:number}|null};
-export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout,trainingBlocked,workoutAction,exerciseCount,name,programTitle,workoutProgress,nextStepContent}:DashboardProps){
+type DashboardProps={todayWorkoutContent?:ReactNode;nextStepContent?:ReactNode;go:(section:string)=>void;completed:boolean;returning:boolean;weeklyWorkouts:number|null;activeWorkout:boolean;trainingBlocked:boolean;workoutAction?:ReactNode;exerciseCount?:number;name?:string;programTitle?:string|null;workoutProgress?:{completed:number;planned:number}|null};
+export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout,trainingBlocked,workoutAction,exerciseCount,name,programTitle,workoutProgress,nextStepContent,todayWorkoutContent}:DashboardProps){
  const english=useLanguage().language==='en',Arrow=english?ArrowRight:ArrowLeft;
  const t=(he:string,en:string)=>english?en:he;
  const activity=useCareResource<ActivityFeed>('/api/activity'),wellness=useCareResource<WellnessBundle>('/api/wellness'),photos=useCareResource<{photos:TeamPhoto[]}>('/api/team-photos');
@@ -31,6 +31,7 @@ export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout
      <div className="dc-premium-hero-content dc-home-card-copy" data-home-destination="plan">
       <h2>{t('האימונים שלי','My training')}</h2>
       {nextStepContent??<><span className="dc-premium-kicker">{programTitle||t('האימון הבא שלך','Your next workout')}</span><p>{trainingBlocked?t('ממתינים לבירור רפואי לפני אימון חדש','Medical review required before a new workout'):activeWorkout?t('ממשיכים מאיפה שעצרת','Continue where you left off'):exerciseCount?`${exerciseCount} ${t('תרגילים בתוכנית','exercises in your program')}`:t('התוכנית האישית, בחירת האימון ודיווח סטים','Your personal program, workout selection and set logging')}</p>
+      {todayWorkoutContent}
       {activeWorkout&&workoutProgress&&workoutProgress.planned>0&&!trainingBlocked&&<div className="dc-ui3-workout-progress"><label htmlFor="home-workout-progress"><bdi dir="ltr">{workoutProgress.completed} / {workoutProgress.planned}</bdi> {t('סטים הושלמו','sets complete')}</label><progress id="home-workout-progress" value={workoutProgress.completed} max={workoutProgress.planned}/></div>}
       {workoutAction&&!trainingBlocked?workoutAction:<button type="button" className="button primary" data-nav-target={next} onClick={()=>go(next)}>{trainingBlocked?t('לשליחת הודעה לצוות הרפואי','Message the medical team'):activeWorkout?t('המשך אימון','Resume workout'):completed?t('לתוכנית האימון','My program'):t('מתחילים בהיכרות','Get started')}<Arrow size={18}/></button>}</>}
      </div>

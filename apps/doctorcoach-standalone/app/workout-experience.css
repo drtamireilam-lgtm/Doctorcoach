@@ -116,3 +116,26 @@
 .program-anatomy-learning > button { width:100%;min-height:44px;white-space:normal;overflow-wrap:anywhere; }
 .program-anatomy-add { border:1px solid var(--line);border-radius:14px;padding:12px;min-width:0; }
 .program-anatomy-add button { min-height:44px;white-space:normal; }
+
+/* Task-first workout view: preserve mounted set forms and existing save controls. */
+.dc-today-workout{display:grid;gap:8px;min-width:0;padding:12px;border:1px solid var(--dc-border);border-radius:14px;background:color-mix(in srgb,var(--dc-surface) 90%,transparent);color:inherit}
+.dc-today-title,.dc-today-exercises li,.dc-upcoming-set,.dc-workout-view{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+.dc-today-title{flex-wrap:wrap}
+.dc-today-title span,.dc-today-exercises small,.dc-upcoming-set small,.dc-workout-view small{font-size:.82rem;opacity:.8}
+.dc-today-workout p{margin:0!important;font-size:.85rem}
+.dc-today-exercises{display:grid;gap:5px;list-style:none;margin:0;padding:0}
+.dc-today-exercises li{padding:6px 0;border-block-start:1px solid var(--dc-border)}
+.dc-today-exercises span{overflow-wrap:anywhere}
+.dc-today-exercises small{white-space:nowrap}
+.dc-today-workout summary{cursor:pointer;padding:5px 0}
+.dc-workout-view{flex-wrap:wrap;padding:10px 12px;margin:12px 0;border:1px solid var(--dc-border);border-radius:16px;background:var(--dc-surface)}
+.dc-workout-view>div:first-child,.dc-upcoming-set>div{display:grid;gap:3px}
+.dc-workout-view-options{display:flex;gap:4px;border-radius:12px;padding:3px;background:color-mix(in srgb,var(--dc-border) 35%,var(--dc-surface))}
+.dc-workout-view-options button{min-height:44px;border:1px solid transparent;border-radius:9px;background:transparent;color:inherit;padding:6px 14px;font:inherit;font-size:.85rem;cursor:pointer}
+.dc-workout-view-options button[aria-pressed=true]{background:var(--dc-surface);border-color:var(--dc-border);font-weight:700;box-shadow:0 1px 4px #0001}
+.dc-upcoming-set{grid-column:1/-1}
+.dc-upcoming-set .set-edit{min-height:44px}
+@media(max-width:360px){.dc-workout-view-options{width:100%}.dc-workout-view-options button{flex:1}}
+
+.dc-ui3 .dc-home-training-card .dc-today-workout{background:#10202e;color:#fff;border-color:#344657}
+.dc-ui3 .dc-home-training-card .dc-today-exercises li{border-color:#344657}

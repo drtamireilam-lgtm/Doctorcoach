@@ -96,6 +96,7 @@ try{
    await page.locator('.dc-premium-hero').waitFor();await page.waitForFunction(()=>document.querySelector('.dc-premium-hero .button'));
    await page.locator('.dc-home-story [data-home-destination=consult]').waitFor();
    await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
+   const today=page.locator('[data-today-workout]');await today.waitFor();assert.ok(['active','ready'].includes(await today.getAttribute('data-today-workout')));assert.equal(await today.locator('.dc-today-exercises li').count(),1);
    const heroInk=await page.locator('.dc-home-training-card').evaluate(el=>{const copy=el.querySelector('.dc-home-card-copy');return {surface:getComputedStyle(el).backgroundColor,background:getComputedStyle(copy).backgroundColor,heading:getComputedStyle(copy.querySelector('h2')).color,body:getComputedStyle(copy.querySelector('p')).color}});
    assert.equal(heroInk.surface,'rgb(3, 11, 20)',JSON.stringify(heroInk));
    assert.equal(heroInk.background,'rgb(3, 11, 20)',JSON.stringify(heroInk));
@@ -194,6 +195,14 @@ try{
   responses['/api/program']={...responses['/api/program'],items:await trainingFixture.training.getPlan(client.userId)};
   await page.setViewportSize({width,height:900});await page.goto(`http://127.0.0.1:37866/?lang=${language}#workout`);await page.reload();
   if(await page.locator('.session-exercise .exercise-disclosure-toggle').first().getAttribute('aria-expanded')==='false')await page.locator('.session-exercise .exercise-disclosure-toggle').first().click();
+  const view=page.locator('.dc-workout-view');await view.waitFor();
+  const pendingRows=page.locator('.session-exercise').first().locator('.set-line');
+  assert.equal(await pendingRows.nth(0).locator('.set-entry-body').isVisible(),true);
+  assert.equal(await pendingRows.nth(1).locator('.set-entry-body').isVisible(),false);
+  await view.getByRole('button',{name:language==='en'?'All sets':'כל הסטים',exact:true}).click();
+  assert.equal(await pendingRows.nth(1).locator('.set-entry-body').isVisible(),true);
+  await view.getByRole('button',{name:language==='en'?'Focused':'ממוקד',exact:true}).click();
+  assert.equal(await pendingRows.nth(1).locator('.set-entry-body').isVisible(),false);
   const flexible=page.locator('.session-flexibility').first();
   await flexible.getByRole('button',{name:language==='en'?'Add workout set':'הוספת סט לאימון',exact:true}).click();
   await page.waitForFunction(()=>document.querySelectorAll('.session-exercise')[0]?.querySelectorAll('.set-line').length===4);
