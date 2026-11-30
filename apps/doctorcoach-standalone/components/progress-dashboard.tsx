@@ -7,6 +7,8 @@ import type {TrainingController} from '../hooks/use-training';
 import {exercises} from '../lib/content';
 import {builtInDemos} from './exercise-preview';
 import {useLanguage} from './language-provider';
+import {ProgressMuscleMap} from './progress-muscle-map';
+import {completedMuscleDisplayHistory} from '../lib/completed-muscle-map';
 
 const catalog=new Map(exercises.map(e=>[e.id,e]));
 const periods=[7,30,90] as const;
@@ -19,7 +21,7 @@ function CardArt({id}:{id:string}){
 export function ProgressDashboard({controller}:{controller:TrainingController}){
  const en=useLanguage().language==='en',t=(he:string,english:string)=>en?english:he;
  const [period,setPeriod]=useState<ProgressPeriod>(30),[selected,setSelected]=useState(''),[metric,setMetric]=useState<'weight'|'estimate'>('weight'),[expanded,setExpanded]=useState(false);
- const report=useMemo(()=>progressDashboard(controller.feed.history,controller.feed.stats.total,period),[controller.feed.history,controller.feed.stats.total,period]);
+ const report=useMemo(()=>progressDashboard(completedMuscleDisplayHistory(controller.feed.history),controller.feed.stats.total,period),[controller.feed.history,controller.feed.stats.total,period]);
  const card=report.cards.find(c=>c.key===selected)??report.cards[0];
  const date=(day:string)=>new Intl.DateTimeFormat(en?'en-GB':'he-IL',{timeZone:'UTC',day:'numeric',month:'short',year:'2-digit'}).format(new Date(day+'T12:00:00Z'));
  const shortDate=(day:string)=>new Intl.DateTimeFormat(en?'en-GB':'he-IL',{timeZone:'UTC',day:'numeric',month:'short'}).format(new Date(day+'T12:00:00Z'));
@@ -45,6 +47,7 @@ export function ProgressDashboard({controller}:{controller:TrainingController}){
    {hasMetric?<><div className="dc-progress-line" dir="ltr" data-progress-chart={metric}><ResponsiveContainer width="100%" height={210}><LineChart data={card.points.map(p=>({...p,label:shortDate(p.day)}))} margin={{top:12,right:20,bottom:8,left:2}}><CartesianGrid stroke="var(--dc-chart-grid,var(--line))" strokeDasharray="3 4"/><XAxis dataKey="label" tick={{fill:'var(--dc-card-muted,var(--muted))',fontSize:11}} minTickGap={14}/><YAxis domain={['auto','auto']} tick={{fill:'var(--dc-card-muted,var(--muted))',fontSize:11}} width={47}/><Tooltip formatter={value=>[typeof value==='number'?number(value,en)+' kg':value,metric==='weight'?t('משקל','Load'):'e1RM']}/><Line type="linear" dataKey={metric} stroke="var(--dc-chart-1,var(--text))" strokeWidth={2.5} dot={{r:4}} isAnimationActive={false} connectNulls={false}/></LineChart></ResponsiveContainer></div><details><summary>{t('הצגת נתוני הגרף','View chart data')}</summary><div className="dc-progress-point-list">{card.points.map(p=><div key={p.id}><span>{date(p.day)}</span><strong><bdi dir="ltr">{p[metric]===null?'—':number(p[metric]!,en)+' kg'}</bdi></strong></div>)}</div></details></>:<p>{t('אין נתוני מאמץ מתאימים לאומדן e1RM בתקופה.','No suitable effort data for an e1RM estimate in this period.')}</p>}
    <p className="dc-progress-context">{t('כל נקודה היא הערך המרבי באימון שבוצע. השוואת עומס אינה בהכרח שינוי בכוח; e1RM הוא אומדן בלבד.','Each point is the highest recorded value in a saved workout. Load change is not necessarily strength change; e1RM is an estimate.')}</p>
   </section>}</>:<div className="dc-progress-empty"><Dumbbell size={28} aria-hidden="true"/><strong>{t('עדיין אין ביצועי עומס מתועדים בתקופה','No recorded load results in this period yet')}</strong><p>{t('לאחר שמירת סט עם משקל חיצוני כולל, התרגיל יופיע כאן.','Once a set with known total external load is saved, its exercise will appear here.')}</p></div>}
+  <ProgressMuscleMap history={controller.feed.history} current={{start:report.start,end:report.end}} previous={{start:report.previousStart,end:report.previousEnd}} currentComplete={report.currentComplete} previousComplete={report.previousComplete} language={en?'en':'he'}/>
   <p className="dc-progress-context">{t('החישוב מבוסס על עד 50 אימונים שמורים. השיאים וההשוואות הם לפי אותו תרגיל, שיוך ויום תוכנית; חימום, משקל סיוע ועומס לכל צד אינם נכללים.','Computed from up to 50 saved workouts. Bests and comparisons use the same exercise, assignment and workout day; warmups, assistance and per-side loads are excluded.')}</p>
  </section>;
 }

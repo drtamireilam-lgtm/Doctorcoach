@@ -215,3 +215,34 @@
 
 .dc-progress-chart-options{flex-shrink:0}
 .dc-progress-chart-options button{min-width:72px;white-space:nowrap;flex:1 0 auto}
+
+/* Period-linked body map: compact schematic with accessible group counts. */
+.dc-period-muscles{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0;border:1px solid var(--dc-border,var(--line));border-radius:20px;padding:14px;background:var(--dc-surface-elevated,var(--raised))}
+.dc-muscle-header,.dc-muscle-group-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.dc-muscle-header h3,.dc-muscle-group-heading h4,.dc-muscle-selected h4{margin:0;font-size:1.15rem}
+.dc-muscle-header span,.dc-muscle-group-heading small,.dc-muscle-low small,.dc-muscle-groups small{font-size:.78rem;color:var(--dc-text-secondary,var(--muted))}
+.dc-muscle-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.dc-muscle-kpis>div{display:grid;align-content:start;gap:5px;text-align:center;min-width:0;border:1px solid var(--dc-border,var(--line));border-radius:12px;padding:9px 5px}
+.dc-muscle-kpis strong{font-variant-numeric:tabular-nums;font-size:1.35rem;line-height:1.3}
+.dc-muscle-kpis small{font-size:.72rem;overflow-wrap:anywhere}
+.dc-muscle-visual{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;max-width:540px;width:100%;margin-inline:auto}
+.dc-muscle-figure{display:grid;justify-items:center;gap:5px;min-width:0;margin:0}
+.dc-muscle-figure svg{display:block;width:100%;max-width:190px;height:auto;max-height:330px}
+.dc-muscle-figure figcaption{font-size:.8rem;color:var(--dc-text-secondary,var(--muted))}
+.dc-muscle-legend{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;font-size:.75rem}
+.dc-muscle-legend>span{display:flex;align-items:center;gap:5px}
+.dc-muscle-legend i{width:12px;height:12px;flex:none;border-radius:4px;border:1px solid var(--dc-border,var(--line))}
+.dc-muscle-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,325px),1fr));gap:8px}
+.dc-muscle-groups>button{display:flex;justify-content:space-between;align-items:center;text-align:start;gap:8px;border:1px solid var(--dc-border,var(--line));border-radius:12px;background:var(--dc-surface,var(--raised));padding:10px;font:inherit;color:inherit;cursor:pointer;min-width:0}
+.dc-muscle-groups>button[aria-pressed=true]{border:2px solid var(--dc-chart-1,var(--text));padding:9px}
+.dc-muscle-groups>button>span{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.dc-muscle-counts{flex:0 0 auto;text-align:end;font-variant-numeric:tabular-nums;font-weight:750}
+.dc-muscle-selected,.dc-muscle-low,.dc-muscle-notice,.dc-muscle-full{border:1px solid var(--dc-border,var(--line));border-radius:14px;padding:12px;min-width:0}
+.dc-muscle-selected,.dc-muscle-low{display:grid;gap:8px}
+.dc-muscle-selected p,.dc-muscle-low p,.dc-muscle-notice{margin:0;font-size:.85rem;line-height:1.55}
+.dc-muscle-detail-rows>div{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-block-start:1px solid var(--dc-border,var(--line));overflow-wrap:anywhere}
+.dc-muscle-detail-rows strong{flex:none}
+.dc-muscle-full>summary,.dc-muscle-selected summary{min-height:44px;align-content:center;cursor:pointer}
+.dc-muscle-full .care-stack{min-width:0;grid-template-columns:minmax(0,1fr)}
+.dc-muscle-full .workout-muscle-table{min-width:0;max-width:100%}
+@media(max-width:400px){.dc-period-muscles{padding:10px}.dc-muscle-kpis>div{padding:8px 4px}.dc-muscle-kpis small{font-size:.68rem}.dc-muscle-groups>button small{font-size:.72rem}}

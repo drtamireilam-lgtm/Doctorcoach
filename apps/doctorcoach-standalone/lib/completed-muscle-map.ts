@@ -13,9 +13,10 @@ const working=(item:PlanItem)=>{const links=exerciseAnatomyLinks(item.exerciseId
 const zero=()=>({primary:0,secondary:0,stabilizer:0});
 export type CompletedMuscleComparison=Pick<WorkoutMuscleRow,'key'|'slug'|'part'>&{planned:WorkoutMuscleRow['counts'];actual:WorkoutMuscleRow['counts'];delta:WorkoutMuscleRow['counts']};
 /** Read-only projection of authorized history. Counts are documented sets, never physiological load. */
-export function completedMuscleSummary(history:readonly TrainingSession[],scope:{sessionId:string}|{weekOf:string}){
+export function completedMuscleSummary(history:readonly TrainingSession[],scope:{sessionId:string}|{weekOf:string}|{dateRange:{start:string;end:string}}){
  const week='weekOf' in scope?completedMuscleWeek(scope.weekOf):null;
- const sessions=completedMuscleSessions(history).filter(s=>'sessionId'in scope?s.session.id===scope.sessionId:!!week&&s.day>=week.start&&s.day<week.end);
+ const range='dateRange'in scope&&validDay(scope.dateRange.start)&&validDay(scope.dateRange.end)&&scope.dateRange.start<=scope.dateRange.end?scope.dateRange:null;
+ const sessions=completedMuscleSessions(history).filter(s=>'sessionId'in scope?s.session.id===scope.sessionId:range?s.day>=range.start&&s.day<=range.end:!!week&&s.day>=week.start&&s.day<week.end);
  const actualItems:PlanItem[]=[],plannedItems:PlanItem[]=[];let missingBaselines=0,invalidResults=0,excluded=0;
  for(const {session} of sessions){
   const source=(item:PlanItem)=>({...item,dayId:session.id});

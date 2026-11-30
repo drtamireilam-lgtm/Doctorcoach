@@ -6,9 +6,9 @@ import {exerciseMuscleName} from '../lib/anatomy-training';
 import {WorkoutMuscleMapContent} from './workout-muscle-map';
 import {useLanguage} from './language-provider';
 const roles=['primary','secondary','stabilizer'] as const;
-export function CompletedMuscleMap({history}:{history:readonly TrainingSession[]}){
+export function CompletedMuscleMap({history,periodComparison=false}:{history:readonly TrainingSession[];periodComparison?:boolean}){
  const {language}=useLanguage(),[open,setOpen]=useState(false),he=language==='he';
- return <section className="panel completed-muscle-map-entry no-print" data-no-translate><button type="button" className="button secondary" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?(he?'סגירת מפת השרירים שבוצעו':'Close completed muscle map'):(he?'מפת השרירים שבוצעו':'Completed workout muscle map')}</button>{open&&<CompletedMuscleMapContent history={history} language={language}/>}</section>;
+ return <section className="panel completed-muscle-map-entry no-print" data-no-translate><button type="button" className="button secondary" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{periodComparison?(open?(he?'סגירת השוואת תכנון וביצוע':'Close planned versus completed comparison'):(he?'תכנון מול ביצוע לפי אימון או שבוע':'Planned vs completed by workout or week')):(open?(he?'סגירת מפת השרירים שבוצעו':'Close completed muscle map'):(he?'מפת השרירים שבוצעו':'Completed workout muscle map'))}</button>{open&&<CompletedMuscleMapContent history={history} language={language}/>}</section>;
 }
 export function CompletedMuscleMapContent({history,language}:{history:readonly TrainingSession[];language:'he'|'en'}){
  const he=language==='he',available=useMemo(()=>completedMuscleSessions(history),[history]);
