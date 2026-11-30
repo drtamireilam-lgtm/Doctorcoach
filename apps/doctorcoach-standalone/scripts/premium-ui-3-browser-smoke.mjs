@@ -104,6 +104,10 @@ try{
    await page.waitForFunction(()=>[...document.querySelectorAll('.dc-home-art img')].every(i=>i.complete&&i.naturalWidth>0));
    await page.evaluate(()=>scrollTo(0,0));
    await page.screenshot({path:join(evidence,`home-story-${language}-${width}.png`),fullPage:true});
+   if(language==='he'&&width===390){
+    await page.locator('.dc-home-primary-grid').screenshot({path:join(evidence,'home-primary-he-390.png'),style:'.topbar,.mobile-bottom-nav,.whatsapp-booking{visibility:hidden!important}'});
+    await page.locator('.dc-home-learning-grid').screenshot({path:join(evidence,'home-learning-he-390.png'),style:'.topbar,.mobile-bottom-nav,.whatsapp-booking{visibility:hidden!important}'});
+   }
    await page.locator('.dc-home-story [data-home-destination=consult]').click();await page.waitForFunction(()=>location.hash==='#consult');
    await page.goto(`http://127.0.0.1:37866/?lang=${language}#home`);await page.locator('.dc-premium-hero').waitFor();
 
@@ -129,12 +133,12 @@ try{
   assert.equal(await page.locator('.dc-directory-row').filter({hasText:'ניהול שירותים'}).count(),0);
   responses['/api/account']={signedIn:true,canManageServices:false,careRole:null};
   responses['/api/team-photos']={photos:[{memberId:'tamir',url:'/branding/doctorcoach-drc-v1.webp',version:1}]};
-  await page.goto('http://127.0.0.1:37866/?lang=he#home');await page.locator('.dc-home-medical-art').scrollIntoViewIfNeeded();
+  await page.goto('http://127.0.0.1:37866/?lang=he#home');await page.reload();await page.locator('.dc-home-medical-art').scrollIntoViewIfNeeded();
   await page.waitForFunction(()=>{const i=document.querySelector('.dc-home-medical-art img');return i?.complete&&i.naturalWidth>0;});
   assert.equal(await page.locator('.dc-home-medical-art img').getAttribute('src'),'/branding/doctorcoach-drc-v1.webp');
   delete responses['/api/team-photos'];
   responses['/api/onboarding'].trainingBlocked=true;
-  await page.goto('http://127.0.0.1:37866/?lang=he#home');
+  await page.goto('http://127.0.0.1:37866/?lang=he#home');await page.reload();
   await page.locator('.dc-premium-hero').getByRole('button',{name:'ליצירת קשר עם הצוות',exact:true}).waitFor();
   assert.equal(await page.locator('.dc-premium-hero .button').count(),1);assert.equal(await page.locator('#home-workout-progress').count(),0);
   assert.deepEqual(errors,[]);await writeFile(join(evidence,'navigation-results.json'),JSON.stringify({cases,staff:true,homeStory:true,portraitFallback:true,medicalHold:true,errors},null,2));console.log(JSON.stringify({navigationRefresh:cases,staff:true,errors}));
