@@ -190,6 +190,11 @@ try{
   trainingFixture=platform({after:fn=>cleanups.push(fn)});await trainingFixture.connect();
   await trainingFixture.training.savePlan(client.userId,{...defaultPrescription('bench'),sets:3,reps:10,weight:20,targetRpe:8});
   await trainingFixture.training.savePlan(client.userId,{...defaultPrescription('wall-slide'),workoutSection:'main',sets:2,reps:10,weight:0});
+  if(workout4){
+   let previous=await trainingFixture.training.start(client.userId,{requestId:randomUUID(),before:0});
+   previous=await trainingFixture.training.patch(client.userId,{action:'set',id:previous.id,version:previous.version,exerciseId:'bench',setIndex:0,done:true,weight:20,amount:10,actualRpe:8});
+   await trainingFixture.training.patch(client.userId,{action:'finish',id:previous.id,version:previous.version,after:0});
+  }
   const started=await trainingFixture.training.start(client.userId,{requestId:randomUUID(),before:0});
   const benchAnchor=workoutExerciseAnchor(started.id,started.items[0]);
   responses['/api/program']={...responses['/api/program'],items:await trainingFixture.training.getPlan(client.userId)};
@@ -260,9 +265,9 @@ try{
   await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,`workout-saved-set-${width}-${language}.png`),fullPage:true});
   await page.locator('.finish-card .button.primary').click();const dialog=page.getByRole('dialog');
   await dialog.locator('input').first().fill('0');await dialog.locator('button[type=submit]').click();await page.locator('.workout-saved').waitFor();
-  if(workout4){await page.getByRole('heading',{name:language==='en'?'Workout saved':'האימון נשמר',exact:true}).waitFor();assert.match(await page.locator('.workout-finish-stats').textContent(),/1,246[.,]3/);await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,`workout-complete-${width}-${language}.png`),fullPage:true});}
+  if(workout4){await page.getByRole('heading',{name:language==='en'?'Workout saved':'האימון נשמר',exact:true}).waitFor();await page.locator('.workout-saved [data-record-count="2"]').waitFor();assert.equal(await page.locator('.workout-saved [data-workout-record="weight"]').count(),1);assert.equal(await page.locator('.workout-saved [data-workout-record="estimate"]').count(),1);assert.equal(await page.locator('.workout-saved [data-workout-comparison] [data-metric="weight"] [data-delta="up"]').count(),1);assert.match(await page.locator('.workout-finish-stats').textContent(),/1,246[.,]3/);await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,`workout-complete-${width}-${language}.png`),fullPage:true});}
   await page.locator('.workout-saved .button.primary').click();await page.waitForFunction(id=>{const row=document.getElementById(id);return row?.open&&document.activeElement===row;},workoutHistoryAnchor(started.id));await page.locator('.history-session [data-recorded-set=done]').first().waitFor();
-  persisted=await trainingFixture.training.feed(client.userId);assert.equal(persisted.active,null);assert.equal(persisted.history.length,1);assert.equal(persisted.history[0].completedSets,workout4?2:1);assert.equal(persisted.history[0].items[0].results[0].weight,61.5);
+  persisted=await trainingFixture.training.feed(client.userId);assert.equal(persisted.active,null);assert.equal(persisted.history.length,workout4?2:1);assert.equal(persisted.history[0].completedSets,workout4?2:1);assert.equal(persisted.history[0].items[0].results[0].weight,61.5);
   await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,`workout-history-${width}-${language}.png`),fullPage:true});
   workoutChecks.push({language,width,save:true,edit:true,reload:true,finish:true,history:true,nextLoad:true,recovery});console.log('PASS SQLite workout save/edit/reload/finish/history/next-load',theme,language,width);
  }
