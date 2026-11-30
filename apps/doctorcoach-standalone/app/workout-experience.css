@@ -203,3 +203,12 @@
 .dc-progress-empty{display:grid;gap:8px;justify-items:start;padding:16px;border:1px solid var(--dc-border,var(--line));border-radius:16px}
 .dc-progress-empty p{margin:0;font-size:.85rem}
 @media(max-width:400px){.dc-progress-kpis{gap:8px}.dc-progress-kpis article{padding:11px}.dc-progress-exercise-art{width:90px;flex-basis:90px}.dc-progress-chart{padding:10px}.dc-progress-chart-options{width:100%}}
+
+.dc-progress-dashboard,.dc-progress-chart{grid-template-columns:minmax(0,1fr)}
+/* Keep optional LAB imports inside the available mobile width. Native file inputs have intrinsic minimum sizes. */
+.dc-progress-technique,.dc-progress-technique .care-stack{min-width:0;max-width:100%;grid-template-columns:minmax(0,1fr)}
+.dc-progress-technique>summary{min-height:44px;align-content:center;cursor:pointer;overflow-wrap:anywhere}
+.dc-progress-technique .care-stack>*,.dc-progress-technique label{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.dc-progress-technique input:not([type=checkbox]),.dc-progress-technique select,.dc-progress-technique textarea{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
+.dc-progress-technique .smart-table-scroll{min-width:0;max-width:100%;overflow-x:auto}
+.dc-progress-technique[open]>div{margin-top:14px}

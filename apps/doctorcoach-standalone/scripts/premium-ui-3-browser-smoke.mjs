@@ -179,6 +179,7 @@ try{
    if(progressOverflow.scroll>width)await page.screenshot({path:join(evidence,`progress-overflow-${language}-${width}.png`),fullPage:true});
    assert.equal(progressOverflow.scroll>width,false,`Progress ${language} ${width}: ${JSON.stringify(progressOverflow)}`);
    await dashboard.screenshot({path:join(evidence,`progress-dashboard-${language}-${width}.png`),style:'.topbar,.mobile-bottom-nav,.dc-task-nav,.whatsapp-booking{visibility:hidden!important}'});
+   const technique=page.locator('.dc-progress-technique');await technique.locator('summary').click();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`Expanded technique tools ${language} ${width}`);await technique.locator('summary').click();
    responses['/api/training']=originalTraining;
    cases.push({language,width,search:true,relatedNavigation:true,permissionFiltering:true,logoHome:true});
   }
