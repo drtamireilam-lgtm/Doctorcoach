@@ -24,3 +24,30 @@ test('safety guidance retains valid warning selections and rejects a contradicto
  assert.ok(onboardingIssues('safety',{...answers,red_flags:['none','chest_breathing']},choices()).some(x=>x.id==='red_flags'));
  assert.ok(onboardingIssues('safety',{...answers,phone:'1234'},choices()).some(x=>x.id==='phone'));
 });
+
+test('self-selected paths are validated as preferences, and old profiles remain compatible',()=>{
+ for(const care_path of ['patient','independent','unsure'])assert.equal(parseAnswers({...complete(),care_path},true).care_path,care_path);
+ assert.equal(parseAnswers(complete(),true).care_path,undefined);
+ assert.throws(()=>parseAnswers({...complete(),care_path:'admin'},true));
+});
+test('saved incomplete onboarding resumes at the first unfinished step',async()=>{
+ const {onboardingResume}=await import('../lib/onboarding-guidance.ts');
+ const data=answers=>({intake:{answers,completed:false},consents:choices()});
+ assert.equal(onboardingResume(null),'welcome');
+ assert.equal(onboardingResume(data({...complete()})),'safety');
+ assert.equal(onboardingResume(data({name:'Synthetic',care_path:'patient',current_injury:'yes',red_flags:['none']})),'injury');
+ assert.equal(onboardingResume(data({name:'Synthetic',care_path:'independent',current_injury:'no',red_flags:['none']})),'background');
+ assert.equal(onboardingResume(data({...complete(),care_path:'independent'})),'training');
+ assert.equal(onboardingResume({...data(complete()),consents:{}}),'consent');
+ assert.equal(onboardingResume(data(complete()),true),'welcome');
+});
+test('route selection cannot override medical holds or existing program access',async()=>{
+ const {onboardingFinishTarget}=await import('../lib/onboarding-guidance.ts');
+ for(const path of ['patient','independent','unsure',undefined]){
+  assert.equal(onboardingFinishTarget({blocked:true,hasProgram:true,canBuild:true,path}),'messages');
+  assert.equal(onboardingFinishTarget({blocked:false,hasProgram:false,canBuild:true,path}),'plan');
+  assert.equal(onboardingFinishTarget({blocked:false,hasProgram:true,canBuild:false,path}),'plan');
+ }
+ assert.equal(onboardingFinishTarget({blocked:false,hasProgram:false,canBuild:false,path:'independent'}),'membership');
+ assert.equal(onboardingFinishTarget({blocked:false,hasProgram:false,canBuild:false,path:'patient'}),'care');
+});

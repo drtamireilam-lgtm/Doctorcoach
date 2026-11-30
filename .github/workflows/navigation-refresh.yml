@@ -4,6 +4,10 @@ on:
     paths:
       - 'apps/doctorcoach-standalone/app/**'
       - 'apps/doctorcoach-standalone/components/site-areas.tsx'
+      - 'apps/doctorcoach-standalone/components/onboarding-workspace.tsx'
+      - 'apps/doctorcoach-standalone/lib/onboarding*.ts'
+      - 'apps/doctorcoach-standalone/lib/intake.ts'
+      - 'apps/doctorcoach-standalone/scripts/onboarding-visual-smoke.mjs'
       - 'apps/doctorcoach-standalone/lib/*navigation*.ts'
       - 'apps/doctorcoach-standalone/scripts/premium-ui-3-browser-smoke.mjs'
       - '.github/workflows/navigation-refresh.yml'
@@ -30,6 +34,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: node --experimental-strip-types --test tests/navigation-directory.test.mjs tests/mobile-navigation.test.mjs tests/navigation-tour.test.mjs tests/trainee-ux-refactor.test.mjs tests/trainee-home-ui.test.mjs
+      - name: Bilingual visual onboarding and saved path
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_UI3_THEME: ${{ matrix.theme }}
+        run: node --experimental-strip-types scripts/onboarding-visual-smoke.mjs
       - name: Bilingual navigation and search on real application shell
         env:
           DC_CHROMIUM: /usr/bin/google-chrome

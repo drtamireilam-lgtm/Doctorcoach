@@ -1,5 +1,5 @@
 import questionnaire from './prepared/intake-questions.json' with {type:'json'};
-import {consents,safetyFlags,type Answers,type ConsentState} from './intake.ts';
+import {consents,safetyFlags,isOnboardingCarePath,type Answers,type ConsentState,type OnboardingData} from './intake.ts';
 export type IntakeIssue={id:string;label:string;step:string};
 const steps:Record<string,string[]>={safety:['name','phone','current_injury','red_flags'],injury:['body_region','onset','duration','pain_score'],background:['age','medical_history'],training:['training_frequency','training_style','specific_goals']};
 export function onboardingIssues(step:string,answers:Answers,choices:ConsentState):IntakeIssue[]{
@@ -17,4 +17,20 @@ export function onboardingIssues(step:string,answers:Answers,choices:ConsentStat
   if(invalid)issues.push({id,label:id==='name'?'שם מלא':id==='phone'?'טלפון לתיאום':id==='red_flags'?'סקר סימני אזהרה':q?.question??id,step:section});
  }
  return issues;
+}
+
+/** Resume from the first incomplete saved stage; existing completed profiles stay editable. */
+export function onboardingResume(data:OnboardingData|null,anonymous=false){
+ const intake=data?.intake;
+ if(anonymous||!intake||intake.completed)return 'welcome';
+ if(onboardingIssues('consent',intake.answers,data.consents).length)return 'consent';
+ if(!isOnboardingCarePath(intake.answers.care_path)||onboardingIssues('safety',intake.answers,data.consents).length)return 'safety';
+ if(intake.answers.current_injury==='yes'&&onboardingIssues('injury',intake.answers,data.consents).length)return 'injury';
+ if(onboardingIssues('background',intake.answers,data.consents).length)return 'background';
+ return 'training';
+}
+export function onboardingFinishTarget(input:{blocked:boolean;hasProgram:boolean;canBuild:boolean;path:unknown}){
+ if(input.blocked)return 'messages';
+ if(input.hasProgram||input.canBuild)return 'plan';
+ return input.path==='independent'?'membership':'care';
 }
