@@ -418,3 +418,5 @@ html[data-custom-theme] :is(.dc-post-workout,.dc-home-followup){--text:var(--dc-
 .dc-home-weekly-preview progress::-webkit-progress-bar{border-radius:99px;background:var(--dc-hairline,var(--line))}
 .dc-home-weekly-preview progress::-webkit-progress-value{border-radius:99px;background:var(--dc-canvas-accent,var(--accent-red))}
 .dc-home-weekly-preview progress::-moz-progress-bar{border-radius:99px;background:var(--dc-canvas-accent,var(--accent-red))}
+/* The photographic hero uses white type; reset its inherited ink for the normal-theme action surface. */
+html[data-custom-theme] .dc-home-daily-actions{--dc-text:var(--dc-card-text);--dc-muted:var(--dc-card-muted);--text:var(--dc-card-text);--muted:var(--dc-card-muted);--line:var(--dc-card-line)}

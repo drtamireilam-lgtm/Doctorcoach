@@ -125,8 +125,15 @@ try{
    const hub=page.locator('[data-home-action-center=personal]');await hub.waitFor();
    const messages=hub.locator('[data-home-action=messages]');await messages.waitFor();assert.equal(await messages.locator('.dc-home-action-count').innerText(),'2');
    assert.equal(await hub.locator('[data-home-action=messages]').count(),1);assert.equal(await hub.locator('[data-home-action=readiness]').count(),0);
+   const actionInk=await messages.evaluate(el=>{const panel=el.closest('.dc-home-action-updates');return [{surface:getComputedStyle(el).backgroundColor,ink:getComputedStyle(el.querySelector('strong')).color},{surface:getComputedStyle(panel).backgroundColor,ink:getComputedStyle(panel.querySelector('header strong')).color}];});
+   assert.ok(actionInk.every(x=>contrast(rgbHex(x.surface),rgbHex(x.ink))>=4.5),'Home action text contrast: '+JSON.stringify({theme,language,width,actionInk}));
+
    await hub.locator('[data-home-weekly="'+currentWeek()+'"]').waitFor();assert.equal(await page.locator('.home-activity-summary').count(),0);
    const today=page.locator('[data-today-workout]');await today.waitFor();assert.ok(['active','ready'].includes(await today.getAttribute('data-today-workout')));assert.equal(await today.locator('.dc-today-exercises li').count(),1);
+   if(process.env.DC_HOME_HUB_ONLY==='1'){
+    await hub.screenshot({path:join(evidence,`action-hub-${language}-${width}.png`),style:'.topbar,.mobile-bottom-nav,.dc-task-nav,.whatsapp-booking{visibility:hidden!important}'});
+    cases.push({language,width,homeHub:true,readability:true});continue;
+   }
    const heroInk=await page.locator('.dc-home-training-card').evaluate(el=>{const copy=el.querySelector('.dc-home-card-copy');return {surface:getComputedStyle(el).backgroundColor,background:getComputedStyle(copy).backgroundColor,heading:getComputedStyle(copy.querySelector('h2')).color,body:getComputedStyle(copy.querySelector('p')).color}});
    assert.equal(heroInk.surface,'rgb(3, 11, 20)',JSON.stringify(heroInk));
    assert.equal(heroInk.background,'rgb(3, 11, 20)',JSON.stringify(heroInk));
@@ -262,6 +269,8 @@ try{
    responses['/api/notifications']=originalNotifications;
    cases.push({language,width,search:true,relatedNavigation:true,permissionFiltering:true,logoHome:true});
   }
+  if(process.env.DC_HOME_HUB_ONLY==='1'){assert.deepEqual(errors,[]);console.log(JSON.stringify({theme,homeHub:cases,errors}));await writeFile(join(evidence,'home-hub-results.json'),JSON.stringify({theme,cases,errors},null,2));process.exitCode=0;}
+  else{
   // Verify the full home shell rather than only the isolated first-week component.
   const baseOnboarding=structuredClone(responses['/api/onboarding']),baseTraining=responses['/api/training'],baseProgram=responses['/api/program'];
   const weekChecks=[];
@@ -350,6 +359,7 @@ try{
   assert.equal(await page.locator('.dc-premium-hero .button').count(),1);assert.equal(await page.locator('#home-workout-progress').count(),0);
   await page.goto('http://127.0.0.1:37866/?lang=he#workout');await page.reload();await page.locator('.workout-exercises .care-form').waitFor();assert.equal(await page.locator('.dc-workout-guide').count(),0,'No active training guidance during a medical review');
   assert.deepEqual(errors,[]);await writeFile(join(evidence,'navigation-results.json'),JSON.stringify({cases,weekChecks,staff:true,homeStory:true,portraitFallback:true,medicalHold:true,errors},null,2));console.log(JSON.stringify({navigationRefresh:cases,weekChecks,staff:true,errors}));
+  }
  }else{
  const screenshotResponses=structuredClone(responses);
  // Actual React save/edit/resume/finish flow backed by a disposable SQLite store.
