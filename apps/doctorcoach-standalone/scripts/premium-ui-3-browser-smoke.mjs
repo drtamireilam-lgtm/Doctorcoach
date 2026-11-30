@@ -109,7 +109,7 @@ try{
   }
   return route.continue();
  });
- const page=await context.newPage();page.setDefaultTimeout(120000);page.setDefaultNavigationTimeout(120000);page.on('pageerror',e=>{errors.push(e.message);console.error('Browser error:',e.message);});
+ const page=await context.newPage();const duplicateKeyErrors=[];page.on('console',m=>{if(m.type()==='error'&&m.text().includes('Encountered two children with the same key'))duplicateKeyErrors.push(m.text());});page.setDefaultTimeout(120000);page.setDefaultNavigationTimeout(120000);page.on('pageerror',e=>{errors.push(e.message);console.error('Browser error:',e.message);});
  if(process.env.DC_NAV_ONLY==='1'){
   delete responses['/api/user-management'];
   const cases=[];
@@ -147,6 +147,24 @@ try{
 
    await hub.locator('[data-home-weekly="'+currentWeek()+'"]').waitFor();assert.equal(await page.locator('.home-activity-summary').count(),0);
    const today=page.locator('[data-today-workout]');await today.waitFor();assert.ok(['active','ready'].includes(await today.getAttribute('data-today-workout')));assert.equal(await today.locator('.dc-today-exercises li').count(),1);
+   const priorHomeHash=await page.evaluate(()=>location.hash);
+   const jumpButtons=page.locator('.dc-home-section-index [data-home-jump]');
+   assert.deepEqual(await jumpButtons.evaluateAll(nodes=>nodes.map(n=>n.dataset.homeJump)),['metrics','learning','support']);
+   assert.ok(await jumpButtons.evaluateAll(nodes=>nodes.every(n=>n.getBoundingClientRect().height>=44)));
+   for(const id of ['metrics','learning','support']){
+    await page.locator('[data-home-jump="'+id+'"]').click();
+    await page.waitForFunction(id=>document.activeElement?.id==='dc-home-'+id,id);
+    assert.equal(await page.evaluate(()=>location.hash),priorHomeHash);
+   }
+
+   if(process.env.DC_HOME_JUMP_ONLY==='1'){
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    await page.locator('[data-home-destination=history]').click();
+    await page.waitForFunction(()=>location.hash==='#history');
+    await page.locator('.dc-progress-technique').waitFor();
+    assert.equal(await page.locator('.dc-progress-technique').count(),1);
+    cases.push({language,width,homeJump:true,history:true});continue;
+   }
    if(process.env.DC_HOME_HUB_ONLY==='1'){
     await hub.screenshot({path:join(evidence,`action-hub-${language}-${width}.png`),style:'.topbar,.mobile-bottom-nav,.dc-task-nav,.whatsapp-booking{visibility:hidden!important}'});
     cases.push({language,width,homeHub:true,readability:true});continue;
@@ -286,7 +304,8 @@ try{
    responses['/api/notifications']=originalNotifications;
    cases.push({language,width,search:true,relatedNavigation:true,permissionFiltering:true,logoHome:true});
   }
-  if(process.env.DC_HOME_HUB_ONLY==='1'){await verifyStablePortrait();assert.deepEqual(errors,[]);console.log(JSON.stringify({theme,homeHub:cases,stablePortrait:true,errors}));await writeFile(join(evidence,'home-hub-results.json'),JSON.stringify({theme,cases,errors},null,2));process.exitCode=0;}
+  if(process.env.DC_HOME_JUMP_ONLY==='1'){assert.deepEqual(errors,[]);assert.deepEqual(duplicateKeyErrors,[]);console.log(JSON.stringify({theme,homeJump:cases,errors}));await writeFile(join(evidence,'home-jump-results.json'),JSON.stringify({theme,cases,errors},null,2));}
+  else if(process.env.DC_HOME_HUB_ONLY==='1'){await verifyStablePortrait();assert.deepEqual(errors,[]);console.log(JSON.stringify({theme,homeHub:cases,stablePortrait:true,errors}));await writeFile(join(evidence,'home-hub-results.json'),JSON.stringify({theme,cases,errors},null,2));process.exitCode=0;}
   else{
   // Verify the full home shell rather than only the isolated first-week component.
   const baseOnboarding=structuredClone(responses['/api/onboarding']),baseTraining=responses['/api/training'],baseProgram=responses['/api/program'];

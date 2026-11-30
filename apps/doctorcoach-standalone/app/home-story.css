@@ -61,3 +61,15 @@
  .dc-home-all-tools{width:100%}
 }
 @media(prefers-reduced-motion:reduce){.dc-home-visual-card{transition:none}}
+
+/* A compact, in-page index. It never changes the route or the saved home arrangement. */
+.dc-home-story>.dc-home-section-index{grid-column:1/-1;min-width:0;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--dc-border);background:var(--dc-surface,var(--card));border-radius:18px}
+.dc-home-section-index-label{color:var(--muted);font-size:14px;font-weight:650;white-space:nowrap}
+.dc-home-section-index-items{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.dc-home-section-index-items>button{display:flex;align-items:center;justify-content:center;gap:8px;min-height:46px;min-width:0;padding:9px 12px;font:inherit;font-size:14px;font-weight:700;line-height:1.35;background:var(--dc-surface-elevated,var(--raised));border:1px solid var(--dc-border);border-radius:12px;color:var(--text);cursor:pointer}
+.dc-home-section-index-items>button>svg{flex:none;color:var(--dc-cyan,var(--red))}
+.dc-home-section-index-items>button:hover{border-color:var(--dc-cyan,var(--red))}
+.dc-home-section-index-items>button:focus-visible,.dc-home-chapter-heading h2[tabindex="-1"]:focus-visible{outline:3px solid var(--dc-focus,var(--dc-cyan,var(--red)));outline-offset:4px;border-radius:4px}
+.dc-home-chapter-heading h2[tabindex="-1"]{scroll-margin-block-start:100px}
+@media(max-width:760px){.dc-home-story>.dc-home-section-index{grid-template-columns:1fr;padding:10px;gap:7px}.dc-home-section-index-items>button{padding:8px 5px;gap:5px}.dc-home-section-index-label{font-size:13px}}
+@media(max-width:350px){.dc-home-section-index-items>button{flex-direction:column;min-height:56px}}

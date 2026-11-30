@@ -8,10 +8,10 @@ import * as authLanguage from '../lib/auth-language.ts';
 import * as navigation from '../lib/mobile-navigation.ts';
 import * as directory from '../lib/navigation-directory.ts';
 import * as homeSummary from '../lib/home-summary.ts';
-function component(file,language='he',overrides={}){
+function component(file,language='he',overrides={},globals={}){
  const exports={},icons=new Proxy({},{get:(_,key)=>String(key)});
  const modules={'react/jsx-runtime':jsx,'react':{useState:v=>[typeof v==='function'?v():v,()=>{}],useRef:v=>({current:v}),useEffect:()=>{}},'lucide-react':icons,'../hooks/use-care':{useCareResource:()=>({data:null})},...overrides,'../lib/auth-language':authLanguage,'../lib/mobile-navigation':navigation,'../lib/navigation-directory':directory,'../lib/home-summary':homeSummary,'./team-profiles':{TeamPortrait:'TeamPortrait'},'./language-provider':{Localize:'Localize',useLanguage:()=>({language})},'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language})}};
- vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../components/'+file,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,require:k=>modules[k]??{}});
+ vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../components/'+file,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,require:k=>modules[k]??{},...globals});
  return exports;
 }
 function nodes(node,predicate){if(!node||typeof node!=='object')return [];return [...(predicate(node)?[node]:[]),...[node.props?.children].flat(Infinity).flatMap(c=>nodes(c,predicate))];}
@@ -142,4 +142,29 @@ test('home story retains three primary choices when an embedded onboarding step 
  assert.deepEqual(tiles.slice(0,3).map(n=>n.props['data-home-destination']),['plan','history','consult']);
  assert.ok(nodes(tree,n=>n.type==='embedded-step').length);
  assert.equal(nodes(tiles[0],n=>n.type==='button').length,0);
+});
+
+test('home section index respects personalization and jumps without changing the route in both languages',()=>{
+ for(const language of ['he','en'])for(const reduced of [true,false]){
+  const focused=[],scrolled=[],visited=[];
+  const document={getElementById:id=>({focus:opts=>focused.push([id,opts.preventScroll]),scrollIntoView:opts=>scrolled.push([id,opts.block,opts.behavior])})};
+  const {PremiumHome}=component('premium-home.tsx',language,{},{
+   document,window:{matchMedia:()=>({matches:reduced})}
+  });
+  const tree=PremiumHome({go:id=>visited.push(id),completed:true,returning:true,weeklyWorkouts:0,activeWorkout:true,trainingBlocked:false,arrangement:{primary:['training','progress','consult'],secondary:['support','learning','metrics']}});
+  const buttons=nodes(tree,n=>n.type==='button'&&n.props['data-home-jump']);
+  assert.deepEqual(buttons.map(n=>n.props['data-home-jump']),['support','learning','metrics']);
+  for(const b of buttons){
+   const id=b.props['data-home-jump'];
+   assert.equal(b.props['data-nav-target'],undefined);
+   assert.ok(b.props['aria-label']);
+   const section=nodes(tree,n=>n.props?.id===b.props['aria-controls'])[0];assert.ok(section);
+   assert.equal(nodes(section,n=>n.props?.id==='dc-home-'+id)[0].props.tabIndex,-1);
+   b.props.onClick();
+  }
+  assert.deepEqual(focused,[['dc-home-support',true],['dc-home-learning',true],['dc-home-metrics',true]]);
+  assert.deepEqual(scrolled,['support','learning','metrics'].map(id=>['dc-home-'+id,'start',reduced?'instant':'smooth']));
+  assert.deepEqual(visited,[]);
+  assert.equal(nodes(tree,n=>n.props?.['data-home-primary-first'])[0].props['data-home-primary-first'],'training');
+ }
 });
