@@ -76,6 +76,7 @@ export function accountDeletionStore(db:D1Database,bucket:Bucket|null,adminEmail
     db.prepare('DELETE FROM message_links WHERE message_id IN (SELECT id FROM team_messages WHERE client_id=?) OR document_id IN (SELECT id FROM private_documents WHERE client_id=?) OR video_id IN (SELECT id FROM media_assets WHERE owner_id=?)').bind(target,target,target),
     q('DELETE FROM media_feedback WHERE asset_id IN (SELECT id FROM media_assets WHERE owner_id=?)'),
     q('DELETE FROM media_feedback WHERE author_id=?'),
+    q('DELETE FROM consultation_preparation_events WHERE appointment_id IN (SELECT id FROM care_appointments WHERE client_id=?)'),
     q('DELETE FROM consultation_patient_events WHERE summary_id IN (SELECT s.id FROM consultation_summary_events s JOIN care_appointments a ON a.id=s.appointment_id WHERE a.client_id=?)'),
     q('DELETE FROM consultation_summary_events WHERE appointment_id IN (SELECT id FROM care_appointments WHERE client_id=?)'),
     q('DELETE FROM document_review_events WHERE document_id IN (SELECT id FROM private_documents WHERE client_id=?)'),
