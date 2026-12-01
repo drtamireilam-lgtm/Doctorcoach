@@ -23,7 +23,7 @@ function ConsultationSummaryContent({appointmentId,clientId}:{appointmentId:stri
  const [printError,setPrintError]=useState(false);
  const print=(shared:ConsultationSnapshot)=>{
   if(!d)return;
-  const rows=[{label:t('ייעוץ','Consultation'),value:d.appointment.title},{label:t('מועד הייעוץ','Visit date'),value:d.appointment.startsAt?appointmentDate(d.appointment.startsAt,language):t('לא נקבע','Not recorded')},{label:t('רופא','Clinician'),value:shared.authorName},{label:t('מועד השיתוף','Shared on'),value:appointmentDate(shared.createdAt,language)},{label:t('גרסת סיכום','Summary version'),value:String(shared.version)}];
+  const rows=[{label:t('שם המטופל','Patient name'),value:d.appointment.clientName},{label:t('ייעוץ','Consultation'),value:d.appointment.title},{label:t('מועד הייעוץ','Visit date'),value:d.appointment.startsAt?appointmentDate(d.appointment.startsAt,language):t('לא נקבע','Not recorded')},{label:t('רופא','Clinician'),value:shared.authorName},{label:t('מועד השיתוף','Shared on'),value:appointmentDate(shared.createdAt,language)},{label:t('גרסת סיכום','Summary version'),value:String(shared.version)}];
   const details:{label:string;value:string}[]=consultationFields.filter(f=>shared.content[f.key]).map(f=>({label:en?f.en:f.he,value:shared.content[f.key]}));
   if(shared.content.followupDate)details.push({label:t('מועד למעקב הבא','Next follow-up date'),value:shared.content.followupDate});
   setPrintError(!printReport(t('סיכום ייעוץ רפואי','Medical consultation summary'),[{title:t('פרטי הייעוץ','Visit details'),rows},{title:t('סיכום הרופא','Clinician summary'),rows:details}],language,appointmentDate(shared.createdAt,language)));

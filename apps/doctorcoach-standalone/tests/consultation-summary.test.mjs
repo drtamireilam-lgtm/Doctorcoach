@@ -19,7 +19,7 @@ async function fixture(t){
 test('private draft never exposes its version or content to patient or timeline; explicit shared snapshot stays unchanged by later draft',async t=>{
  const f=await fixture(t);
  const initial=await f.store.get(client,client.userId,f.id);
- assert.equal(initial.shared,null);assert.equal(initial.editor,undefined);assert.equal(initial.canEdit,false);
+ assert.equal(initial.appointment.clientName,'Synthetic patient');assert.equal(initial.shared,null);assert.equal(initial.editor,undefined);assert.equal(initial.canEdit,false);
  const draft=await f.store.save(doctor,f.payload({content:content('DRAFT ONLY marker')}));
  assert.equal(draft.editor.latest.content.reason,'DRAFT ONLY marker');assert.equal(draft.shared,null);
  assert.deepEqual(await f.store.get(client,client.userId,f.id),initial);

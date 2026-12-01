@@ -9,7 +9,7 @@ export type ConsultationTextKey=typeof consultationFields[number]['key'];
 export type ConsultationContent=Record<ConsultationTextKey,string>&{followupDate:string};
 export const emptyConsultation=():ConsultationContent=>({reason:'',findings:'',recommendations:'',trainingLimitations:'',tests:'',followupDate:''});
 export type ConsultationSnapshot={version:number;state:'draft'|'shared';content:ConsultationContent;authorName:string;createdAt:string};
-export type ConsultationSummary={clientId:string;appointment:{id:string;title:string;state:string;startsAt:string|null};canEdit:boolean;canShare:boolean;editor?:{version:number;latest:ConsultationSnapshot|null};shared:ConsultationSnapshot|null};
+export type ConsultationSummary={clientId:string;appointment:{id:string;title:string;clientName:string;state:string;startsAt:string|null};canEdit:boolean;canShare:boolean;editor?:{version:number;latest:ConsultationSnapshot|null};shared:ConsultationSnapshot|null};
 export function consultationFilled(c:ConsultationContent){return consultationFields.some(f=>!!c[f.key].trim())||!!c.followupDate;}
 export const consultationDraftStates=['scheduled','completed','followup'] as const;
 export const consultationShareStates=['completed','followup'] as const;

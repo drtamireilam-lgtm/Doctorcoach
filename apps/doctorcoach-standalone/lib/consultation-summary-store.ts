@@ -6,7 +6,7 @@ import {TrainingError} from './training.ts';
 import type {StaffIdentity} from './staff.ts';
 import {consultationFields,emptyConsultation,consultationFilled,canDraftConsultation,canShareConsultation,type ConsultationContent,type ConsultationSnapshot,type ConsultationSummary} from './consultation-summary.ts';
 
-type AppointmentTarget={id:string;title:string;state:string;startsAt:string|null;clientId:string};
+type AppointmentTarget={id:string;title:string;clientName:string;state:string;startsAt:string|null;clientId:string};
 type Row={id:string;version:number;state:'draft'|'shared';content_json:string;author_id:string;author_name:string;created_at:string};
 const snapshot=(row:Row|null):ConsultationSnapshot|null=>row?{version:row.version,state:row.state,content:JSON.parse(row.content_json) as ConsultationContent,authorName:row.author_name,createdAt:row.created_at}:null;
 export function parseConsultationContent(input:unknown):ConsultationContent{
@@ -23,7 +23,7 @@ export function consultationSummaryStore(db:D1Database,config:CareConfig={}){
   const clientId=textField(target,'מטופל',200,1),id=validId(appointmentId),self=user.userId===clientId;
   if(write&&self)throw new TrainingError('סיכום ייעוץ ניתן לכתיבה על ידי רופא מורשה בלבד.',403);
   const guard=await docs.permission(user,clientId,'medical','',write);await docs.requireGuard(guard);
-  const a=await db.prepare(`SELECT id,title,state,starts_at AS startsAt,client_id AS clientId FROM care_appointments WHERE id=? AND client_id=? AND provider='tamir' AND (${guard.sql})`).bind(id,clientId,...guard.args).first<AppointmentTarget>();
+  const a=await db.prepare(`SELECT id,title,client_name AS clientName,state,starts_at AS startsAt,client_id AS clientId FROM care_appointments WHERE id=? AND client_id=? AND provider='tamir' AND (${guard.sql})`).bind(id,clientId,...guard.args).first<AppointmentTarget>();
   await docs.requireGuard(guard);if(!a)throw new TrainingError('הייעוץ אינו זמין בתיק הזה.',404);
   const identity=combineCareGuards(guard,{sql:"EXISTS(SELECT 1 FROM care_appointments WHERE id=? AND client_id=? AND provider='tamir')",args:[id,clientId]});
   return {a,self,guard:identity};
@@ -39,7 +39,7 @@ export function consultationSummaryStore(db:D1Database,config:CareConfig={}){
    latest=rows[0]??null;shared=rows.find(r=>r.state==='shared')??null;
   }
   await docs.requireGuard(guard);await audit(user,a.clientId,'consultation_summary.read');await docs.requireGuard(guard);
-  return {clientId:a.clientId,appointment:{id:a.id,title:a.title,state:a.state,startsAt:a.startsAt},canEdit:!self&&canDraftConsultation(a.state),canShare:!self&&canShareConsultation(a.state),...(!self?{editor:{version:latest?.version??0,latest:snapshot(latest)}}:{}),shared:snapshot(shared)};
+  return {clientId:a.clientId,appointment:{id:a.id,title:a.title,clientName:a.clientName,state:a.state,startsAt:a.startsAt},canEdit:!self&&canDraftConsultation(a.state),canShare:!self&&canShareConsultation(a.state),...(!self?{editor:{version:latest?.version??0,latest:snapshot(latest)}}:{}),shared:snapshot(shared)};
  }
  return {get,async save(user:StaffIdentity,payload:unknown){
   const p=inputRecord(payload),id=validId(p.appointmentId),clientId=textField(p.clientId,'מטופל',200,1),version=integerField(p.version,'גרסה',0,1000000),request=validId(p.requestId);
