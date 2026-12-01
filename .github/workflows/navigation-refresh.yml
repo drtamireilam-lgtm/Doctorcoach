@@ -59,6 +59,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: node --experimental-strip-types --test tests/navigation-directory.test.mjs tests/mobile-navigation.test.mjs tests/navigation-tour.test.mjs tests/trainee-ux-refactor.test.mjs tests/trainee-home-ui.test.mjs tests/consultation-dictation.test.mjs
+      - name: Structured consultation summary, local dictation and patient sharing
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_CONSULT_SUMMARY_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/consultation-summary-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
       - name: Owner-only public profiles and consultations
         env:
           DC_CHROMIUM: /usr/bin/google-chrome
@@ -91,13 +98,6 @@ jobs:
           DC_MEDICAL_TIMELINE_ONLY: '1'
           DC_UI3_THEME: ${{ matrix.theme }}
           DC_UI3_EVIDENCE: .sites-runtime/medical-timeline-evidence
-        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
-      - name: Structured consultation summary private draft and patient sharing
-        env:
-          DC_CHROMIUM: /usr/bin/google-chrome
-          DC_CONSULT_SUMMARY_ONLY: '1'
-          DC_UI3_THEME: ${{ matrix.theme }}
-          DC_UI3_EVIDENCE: .sites-runtime/consultation-summary-evidence
         run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
       - name: Bilingual navigation and search on real application shell
         env:
