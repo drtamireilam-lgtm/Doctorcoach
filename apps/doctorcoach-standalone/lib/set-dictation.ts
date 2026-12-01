@@ -9,7 +9,7 @@ type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?
 const limits={reps:100,seconds:3600,minutes:180};
 const mass='kg|kgs|kilograms?|ק[״"׳\']?ג|קילו(?:גרם)?|lb|lbs|pounds?|פאונד|ליברות';
 const units='reps?|repetitions?|חזרות|חזרה|seconds?|secs?|שניות|שנייה|שניה|minutes?|mins?|דקות|דקה';
-const effort='rpe|rir|אר\\s*פי\\s*אי|אר\\s*איי\\s*אר';
+const effort='rpe|rir|אר\\s*פי\\s*איי?|אר\\s*איי?\\s*אר';
 const basis='per side|each side|לכל צד|total|כולל';
 const before='(?<![\\p{L}\\p{N}])',after='(?![\\p{L}\\p{N}])';
 const number=(s:string)=>{const n=spokenNumber(s);return n===null?null:Number(n);};
@@ -18,6 +18,11 @@ const massOf=(u:string):LoadUnit=>/^(lb|pound|פאונד|ליבר)/i.test(u)?'lb
 /** Interpret actual performed values only. No target, pain score or plan is modified. */
 export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:LoadUnit;perSide?:boolean}):SetVoiceResult{
  if(!text.trim()||text.length>600)return {ok:false,reason:'incomplete'};
+ // Mobile dictation often adds punctuation to acronyms and attaches the
+ // Hebrew conjunction to numbers/labels. Normalize only these explicit forms.
+ text=text.replace(/\bR\s*\.?\s*P\s*\.?\s*E\.?(?=\s|\d|:|$)/giu,'RPE').replace(/\bR\s*\.?\s*I\s*\.?\s*R\.?(?=\s|\d|:|$)/giu,'RIR');
+ text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?('+num+')(?=\\s*(?:'+units+'|'+mass+'))','giu'),'$1$2');
+ text=text.replace(/(^|[\s,;])ו[-־]?(?=RPE|RIR|אר\s*פי|אר\s*איי)/giu,'$1');
  if(/[-−]\s*\d/u.test(text))return {ok:false,reason:'invalid'};
  const matches:Match[]=[];
  const scan=(pat:string,fn:(m:RegExpMatchArray)=>Omit<Match,'start'|'end'>|null)=>{for(const m of text.matchAll(new RegExp(before+pat+after,'giu'))){const result=fn(m);if(result&&m.index!==undefined)matches.push({...result,start:m.index,end:m.index+m[0].length});}};

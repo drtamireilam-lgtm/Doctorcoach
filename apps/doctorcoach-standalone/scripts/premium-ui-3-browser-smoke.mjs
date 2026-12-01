@@ -742,13 +742,20 @@ try{
    await page.waitForTimeout(1150);let persisted=(await trainingFixture.training.feed(client.userId)).active;assert.equal(persisted.completedSets,0);assert.equal(persisted.items[0].results[0].weight,20);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await apply.click();await first.locator('[data-completed-summary]').waitFor();persisted=(await trainingFixture.training.feed(client.userId)).active;assert.equal(persisted.completedSets,1);assert.equal(persisted.items[0].results[0].weight,60);assert.equal(persisted.items[0].results[0].amount,10);assert.equal(persisted.items[0].results[0].actualRpe,6);assert.equal(persisted.items[0].targetRpe,8);assert.ok(persisted.items[0].results[1].weight>60);
-   await page.evaluate(()=>{class Legacy{start(){window.setVoiceCalls.start++;}}Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:Legacy});});
-   await launch.click();await start.click();await page.locator('[data-set-voice-input] [role=status]').filter({hasText:t('לא זמין','unavailable')}).waitFor();assert.equal(await page.evaluate(()=>window.setVoiceCalls.start),1);
+   // Safari-style prefixed recognizer has no local capability API. It must not
+   // start from the local button and must be explicitly consented per report.
+   const providerText=t('עשיתי 62.5 קילו ו-10 חזרות ו-R.P.E. 8','I did 62.5 kg, 10 reps, R.P.E. 8');
+   await page.evaluate(transcript=>{window.providerStarts=0;class WebkitSpeech{start(){if(this.continuous!==false)throw Error('Use one utterance');window.providerStarts++;this.onstart?.();this.onresult?.({resultIndex:0,results:[{isFinal:true,0:{transcript}}]});this.onend?.();}stop(){this.onend?.();}abort(){}}Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:undefined});Object.defineProperty(window,'webkitSpeechRecognition',{configurable:true,value:WebkitSpeech});},providerText);
+   await launch.click();await start.click();await page.locator('[data-set-voice-input] [role=status]').filter({hasText:t('לא זמין','unavailable')}).waitFor();assert.equal(await page.evaluate(()=>window.providerStarts),0);
+   const provider=page.locator('[data-set-voice-provider-start]'),consent=page.locator('[data-set-voice-provider-consent]');
+   assert.equal(await provider.isDisabled(),true);await page.locator('[data-set-voice-keyboard]').click();assert.equal(await entry.evaluate(el=>document.activeElement===el),true);
    await entry.fill(t('62.5 קילו 10 חזרות RPE 7 RPE 8','62.5 kg 10 reps RPE 7 RPE 8'));await review.click();await page.locator('[data-set-voice-input] [role=alert]').waitFor();assert.equal(await apply.count(),0);
-   await entry.fill(t('62.5 קילו 10 חזרות RPE 8','62.5 kg 10 reps RPE 8'));await review.click();await apply.waitFor();
+   await entry.fill('');await consent.check();await provider.click();await page.waitForFunction(text=>document.querySelector('[data-set-voice-transcript]')?.value===text,providerText);
+   assert.equal(await page.evaluate(()=>window.providerStarts),1);assert.equal(await consent.isChecked(),false);assert.equal(await provider.isDisabled(),true);
+   await review.click();await apply.waitFor();
    failSetWrites=true;await apply.click();await second.locator('.unsaved-note').waitFor();await page.waitForFunction(()=>!document.querySelectorAll('.set-line')[1]?.querySelector('.set-save')?.disabled);persisted=(await trainingFixture.training.feed(client.userId)).active;assert.equal(persisted.completedSets,1);
    failSetWrites=false;await second.locator('.set-save').click();await second.locator('[data-completed-summary]').waitFor();persisted=(await trainingFixture.training.feed(client.userId)).active;assert.equal(persisted.completedSets,2);assert.equal(persisted.items[0].results[1].weight,62.5);assert.equal(persisted.items[0].results[1].actualRpe,8);assert.equal(persisted.items[0].results[0].weight,60);
-   cases.push({language,width,local:true,fallback:true,explicitApproval:true,nextLoad:true,retry:true});console.log('PASS active set voice',language,width,theme);
+   cases.push({language,width,local:true,fallback:true,webkitProviderOptIn:true,explicitApproval:true,nextLoad:true,retry:true});console.log('PASS active set voice',language,width,theme);
   }
   assert.deepEqual(errors,[]);await writeFile(join(evidence,'set-voice-results.json'),JSON.stringify({theme,cases,errors},null,2));
  }else{

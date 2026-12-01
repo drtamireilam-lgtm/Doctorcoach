@@ -53,28 +53,45 @@ export type LocalRecognition={
  processLocally?:boolean; lang:string; continuous:boolean; interimResults:boolean;
  onresult:((event:RecognitionEvent)=>void)|null; onend:(()=>void)|null;
  onerror:((event:{error:string})=>void)|null;
+ onstart?:(()=>void)|null;
  start:()=>void;stop:()=>void;abort:()=>void;
 };
 export type RecognitionConstructor={
  new():LocalRecognition;
  available?:(options:{langs:string[];processLocally:true})=>Promise<string>;
+ install?:(options:{langs:string[];processLocally:true})=>Promise<boolean>;
 };
 export type RecognitionHost={SpeechRecognition?:RecognitionConstructor;webkitSpeechRecognition?:RecognitionConstructor};
 
-// Fail closed: do not invoke any recognition API without explicit local-only
-// capability, a locally available language, and successfully enabled local mode.
-export async function prepareLocalRecognition(host:RecognitionHost,language:DictationLanguage):Promise<LocalRecognition|null>{
- const Ctor=host.SpeechRecognition??host.webkitSpeechRecognition;
- if(!Ctor||typeof Ctor.available!=='function')return null;
- try{
-  const instance=new Ctor();
-  if(!('processLocally' in instance))return null;
-  if(await Ctor.available({langs:[language],processLocally:true})!=='available')return null;
-  instance.processLocally=true;
-  if(instance.processLocally!==true)return null;
-  instance.lang=language;instance.continuous=true;instance.interimResults=true;
-  return instance;
- }catch{return null;}
+export type LocalRecognitionAvailability='available'|'downloadable'|'downloading'|'unavailable'|'unsupported';
+export const recognitionConstructors=(host:RecognitionHost)=>[...new Set([host.SpeechRecognition,host.webkitSpeechRecognition].filter((v):v is RecognitionConstructor=>typeof v==='function'))];
+// Fail closed. Local recognition is only prepared after explicit local support,
+// installed language and successful processLocally=true readback.
+export async function inspectLocalRecognition(host:RecognitionHost,language:DictationLanguage):Promise<{status:LocalRecognitionAvailability;recognition:LocalRecognition|null}>{
+ let status:LocalRecognitionAvailability='unsupported';
+ for(const Ctor of recognitionConstructors(host)){
+  if(typeof Ctor.available!=='function')continue;
+  try{
+   const instance=new Ctor();if(!('processLocally' in instance))continue;
+   const availability=await Ctor.available({langs:[language],processLocally:true});
+   if(availability==='downloadable'&&typeof Ctor.install==='function'){status='downloadable';continue;}
+   if(availability==='downloading'){status='downloading';continue;}
+   if(availability!=='available'){if(status==='unsupported')status='unavailable';continue;}
+   instance.processLocally=true;if(instance.processLocally!==true)continue;
+   instance.lang=language;instance.continuous=true;instance.interimResults=true;
+   return {status:'available',recognition:instance};
+  }catch{continue;}
+ }
+ return {status,recognition:null};
+}
+export async function prepareLocalRecognition(host:RecognitionHost,language:DictationLanguage):Promise<LocalRecognition|null>{return (await inspectLocalRecognition(host,language)).recognition;}
+// Call only from an explicit language-pack download button; no microphone starts.
+export async function installLocalRecognition(host:RecognitionHost,language:DictationLanguage):Promise<boolean>{
+ for(const Ctor of recognitionConstructors(host)){
+  if(typeof Ctor.available!=='function'||typeof Ctor.install!=='function')continue;
+  try{const instance=new Ctor();if(!('processLocally' in instance))continue;instance.processLocally=true;if(instance.processLocally!==true)continue;return await Ctor.install({langs:[language],processLocally:true});}catch{continue;}
+ }
+ return false;
 }
 // Final chunks only; interim recognition is for display and never applied.
 // A result event can repeat earlier final results, so respect resultIndex and
@@ -88,3 +105,4 @@ export function readRecognitionEvent(event:RecognitionEvent,seen:Set<number>){
  }
  return {finalText:finals.join(' ').trim(),partialText:partial.join(' ').trim()};
 }
+

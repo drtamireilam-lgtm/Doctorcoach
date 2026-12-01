@@ -13,6 +13,10 @@ on:
       - 'apps/doctorcoach-standalone/components/training-workspace.tsx'
       - 'apps/doctorcoach-standalone/components/set-voice-input.tsx'
       - 'apps/doctorcoach-standalone/lib/set-dictation.ts'
+      - 'apps/doctorcoach-standalone/lib/training-voice-recognition.ts'
+      - 'apps/doctorcoach-standalone/components/program-voice-input.tsx'
+      - 'apps/doctorcoach-standalone/components/consultation-dictation.tsx'
+      - 'apps/doctorcoach-standalone/tests/voice-browser-compatibility.test.mjs'
       - 'apps/doctorcoach-standalone/tests/set-dictation.test.mjs'
       - 'apps/doctorcoach-standalone/scripts/program-editor-ux-browser.mjs'
       - 'apps/doctorcoach-standalone/components/onboarding-workspace.tsx'
@@ -71,21 +75,7 @@ jobs:
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: node --experimental-strip-types --test tests/navigation-directory.test.mjs tests/mobile-navigation.test.mjs tests/navigation-tour.test.mjs tests/trainee-ux-refactor.test.mjs tests/trainee-home-ui.test.mjs tests/consultation-dictation.test.mjs tests/program-dictation.test.mjs tests/set-dictation.test.mjs tests/medical-followups.test.mjs tests/team-tasks.test.mjs tests/consultation-summary.test.mjs
-      - name: Role-aware medical home and installed-app entry
-        env:
-          DC_CHROMIUM: /usr/bin/google-chrome
-          DC_DOCTOR_HOME_ONLY: '1'
-          DC_UI3_THEME: ${{ matrix.theme }}
-          DC_UI3_EVIDENCE: .sites-runtime/doctor-home-evidence
-        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
-      - name: Medical and progress timeline exact event navigation
-        env:
-          DC_CHROMIUM: /usr/bin/google-chrome
-          DC_MEDICAL_TIMELINE_ONLY: '1'
-          DC_UI3_THEME: ${{ matrix.theme }}
-          DC_UI3_EVIDENCE: .sites-runtime/medical-timeline-evidence
-        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - run: node --experimental-strip-types --test tests/navigation-directory.test.mjs tests/mobile-navigation.test.mjs tests/navigation-tour.test.mjs tests/trainee-ux-refactor.test.mjs tests/trainee-home-ui.test.mjs tests/consultation-dictation.test.mjs tests/program-dictation.test.mjs tests/set-dictation.test.mjs tests/voice-browser-compatibility.test.mjs tests/medical-followups.test.mjs tests/team-tasks.test.mjs tests/consultation-summary.test.mjs
       - name: Bilingual active workout set voice report and next load
         env:
           DC_CHROMIUM: /usr/bin/google-chrome
@@ -107,6 +97,20 @@ jobs:
           DC_CONSULT_SUMMARY_ONLY: '1'
           DC_UI3_THEME: ${{ matrix.theme }}
           DC_UI3_EVIDENCE: .sites-runtime/consultation-summary-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - name: Role-aware medical home and installed-app entry
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_DOCTOR_HOME_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/doctor-home-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - name: Medical and progress timeline exact event navigation
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_MEDICAL_TIMELINE_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/medical-timeline-evidence
         run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
       - name: Owner-only public profiles and consultations
         env:
