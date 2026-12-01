@@ -1,0 +1,137 @@
+{
+  "schema": "dc-general-squat-research-v1",
+  "dataset": "10.17632/kgbb3yn47p.3",
+  "warning": "General bodyweight squat form labels, not official powerlifting judging, depth, or safety. No production decision logic changed. Camera view must be known.",
+  "summary": {
+    "total": 142,
+    "processed": 142,
+    "totalFrames": 21042,
+    "measuredFrames": 15990,
+    "participants": 23,
+    "developmentParticipants": 18,
+    "holdoutParticipants": 5,
+    "candidateClipCount": 55,
+    "usable": 121,
+    "holdoutTotal": 30,
+    "holdoutPredicted": 26,
+    "holdoutConfident": 8,
+    "holdoutConfidentCorrect": 4,
+    "officialAccuracy": null
+  },
+  "views": {
+    "front": {
+      "total": 50,
+      "devUsable": 37,
+      "holdoutUsable": 9,
+      "holdoutTotal": 10,
+      "status": "trained-research-only",
+      "selectedC": 0.01,
+      "developmentCV": {
+        "0.01": 0.7,
+        "0.1": 0.625,
+        "1.0": 0.625,
+        "10.0": 0.625
+      },
+      "holdout": {
+        "n": 9,
+        "balancedAccuracy": 0.65,
+        "accuracy": 0.6666666666666666,
+        "confusionBadGood": [
+          [
+            2,
+            2
+          ],
+          [
+            1,
+            4
+          ]
+        ],
+        "confidenceThreshold": 0.6,
+        "confidentN": 0,
+        "confidentAccuracy": null
+      }
+    },
+    "side": {
+      "total": 44,
+      "devUsable": 23,
+      "holdoutUsable": 7,
+      "holdoutTotal": 10,
+      "status": "trained-research-only",
+      "selectedC": 1.0,
+      "developmentCV": {
+        "0.01": 0.4666666666666666,
+        "0.1": 0.4833333333333333,
+        "1.0": 0.6666666666666666,
+        "10.0": 0.6166666666666666
+      },
+      "holdout": {
+        "n": 7,
+        "balancedAccuracy": 0.75,
+        "accuracy": 0.7142857142857143,
+        "confusionBadGood": [
+          [
+            2,
+            2
+          ],
+          [
+            0,
+            3
+          ]
+        ],
+        "confidenceThreshold": 0.6,
+        "confidentN": 4,
+        "confidentAccuracy": 0.5
+      },
+      "projectedFemurOnlyReference": {
+        "n": 7,
+        "balancedAccuracy": 0.5,
+        "accuracy": 0.5714285714285714,
+        "confusionBadGood": [
+          [
+            4,
+            0
+          ],
+          [
+            3,
+            0
+          ]
+        ],
+        "confidenceThreshold": 0.6,
+        "confidentN": 7,
+        "confidentAccuracy": 0.5714285714285714
+      }
+    },
+    "diagonal": {
+      "total": 48,
+      "devUsable": 35,
+      "holdoutUsable": 10,
+      "holdoutTotal": 10,
+      "status": "trained-research-only",
+      "selectedC": 0.1,
+      "developmentCV": {
+        "0.01": 0.625,
+        "0.1": 0.6499999999999999,
+        "1.0": 0.5916666666666666,
+        "10.0": 0.5666666666666667
+      },
+      "holdout": {
+        "n": 10,
+        "balancedAccuracy": 0.6000000000000001,
+        "accuracy": 0.6,
+        "confusionBadGood": [
+          [
+            4,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "confidenceThreshold": 0.6,
+        "confidentN": 4,
+        "confidentAccuracy": 0.5
+      }
+    }
+  }
+}
