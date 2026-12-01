@@ -18,6 +18,9 @@ on:
       - 'apps/doctorcoach-standalone/components/doctor-home-dashboard.tsx'
       - 'apps/doctorcoach-standalone/components/care-workspace.tsx'
       - 'apps/doctorcoach-standalone/components/staff-file-shortcuts.tsx'
+      - 'apps/doctorcoach-standalone/components/progress-timeline.tsx'
+      - 'apps/doctorcoach-standalone/lib/medical-timeline*.ts'
+      - 'apps/doctorcoach-standalone/components/medical-passport.tsx'
       - 'apps/doctorcoach-standalone/components/team-overview.tsx'
       - 'apps/doctorcoach-standalone/components/staff-activity.tsx'
       - 'apps/doctorcoach-standalone/components/wellness-workspace.tsx'
@@ -33,7 +36,7 @@ permissions:
 jobs:
   navigation:
     runs-on: ubuntu-latest
-    timeout-minutes: 24
+    timeout-minutes: 26
     strategy:
       fail-fast: false
       matrix:
@@ -76,6 +79,13 @@ jobs:
           DC_STAFF_FILE_SHORTCUTS: '1'
           DC_DASHBOARD_EVIDENCE: .sites-runtime/staff-file-shortcuts
         run: node --experimental-strip-types scripts/dashboard-layout-browser-smoke.mjs
+      - name: Medical and progress timeline exact event navigation
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_MEDICAL_TIMELINE_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/medical-timeline-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
       - name: Bilingual navigation and search on real application shell
         env:
           DC_CHROMIUM: /usr/bin/google-chrome
@@ -148,5 +158,6 @@ jobs:
             apps/doctorcoach-standalone/.sites-runtime/document-review-evidence
             apps/doctorcoach-standalone/.sites-runtime/doctor-home-evidence
             apps/doctorcoach-standalone/.sites-runtime/staff-file-shortcuts
+            apps/doctorcoach-standalone/.sites-runtime/medical-timeline-evidence
           include-hidden-files: true
           retention-days: 7

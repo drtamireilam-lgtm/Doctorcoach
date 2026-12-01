@@ -53,6 +53,7 @@ try{
    if(medicalOnly&&request.method()==='POST'){const payload=request.postDataJSON();assert.equal(payload.action,'note');assert.equal(payload.kind,'medical');assert.equal(payload.shared,true);assert.equal(payload.clientId,clientId);noteWrites++;medicalNotes.unshift({id:payload.id,authorName:'Synthetic clinician',createdAt:now,content:payload.content});body={ok:true};}
    else body=url.searchParams.has('client')?{...bundle,canViewMedical:clinical,viewerRole:clinical?'clinician':'coach'}:{me:{email:'synthetic@example.invalid',name:'Synthetic clinician',role:clinical?'clinician':'coach'},canManage:false,staff:[],clients:[{userId:clientId,name:bundle.profile.name,goal:bundle.profile.goal,pendingCheckins:2,pendingVideos:shortcutsOnly?Number(!fakeVideo.feedback.length):1}]};
   }
+  else if((medicalOnly||shortcutsOnly)&&url.pathname==='/api/medical-timeline')body={clientId,events:[],limited:false};
   else if((medicalOnly||shortcutsOnly)&&url.pathname==='/api/passport') {passportReads++;if(!passportAllowed)return route.fulfill({status:403,json:{error:'Synthetic access denied'}});body={clientId,self:!url.searchParams.has('client'),name:bundle.profile.name,answers:{age:'42',medical_history_other:'Synthetic background marker',medications:'Synthetic medication marker'},answersUpdatedAt:now,details:{allergies:'Synthetic allergy marker'},version:1,updatedAt:now,notes:medicalNotes,reviews:[],episodes:[{id:'synthetic-injury',data:{label:'Synthetic injury',region:'knee',side:'left',status:'active'},updatedAt:now}],documents:[]};}
   else if((medicalOnly||shortcutsOnly)&&['/api/documents/lifecycle','/api/documents'].includes(url.pathname))body={documents:[]};
   else if((medicalOnly||shortcutsOnly)&&url.pathname==='/api/wellness')body=shortcutsOnly?{records:nutritionAccess?wellnessRecords:wellnessRecords.filter(r=>['rehab','readiness'].includes(r.kind)),self:false,canNutrition:nutritionAccess,canPlan:false,canReturn:clinical,today,summary:{weight:75,adherence:8,lastDay:today,planUpdatedAt:null},nutritionShared:true}:{records:[],canNutrition:false};
@@ -141,7 +142,7 @@ try{
     assert.equal(await page.locator('.program-exercise-fields .care-grid.four').isVisible(),true);
    }
    if(surface==='trainee'){
-    await page.locator('.file-hub button').nth(4).click();
+    await page.locator('[data-file-section=programs]').click();
     await page.locator('.file-sharing>summary').click();
     await page.locator('.care-dose-list .exercise-disclosure-toggle').click();
     assert.equal(await page.locator('.care-dose-list .exercise-disclosure-body').isVisible(),true);

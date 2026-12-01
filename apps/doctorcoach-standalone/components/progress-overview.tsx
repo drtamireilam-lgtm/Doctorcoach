@@ -1,5 +1,5 @@
 'use client';
-import {useState,type ReactNode} from 'react';
+import {useEffect,useState,type ReactNode} from 'react';
 import {ProgressCardLayout} from './progress-card-layout';
 import {Localize,useLanguage} from './language-provider';
 import {useCareResource} from '../hooks/use-care';
@@ -7,13 +7,17 @@ import {CareGate,CareSelect} from './care-ui';
 import {TrackingChart} from './wellness-workspace';
 import {BodyMeasurementChart} from './body-measurement-chart';
 import {ProgressTimeline} from './progress-timeline';
-import {revealWorkoutHistoryList} from '../lib/workout-history-navigation';
+import {requestProgressTopic} from '../lib/progress-topics';
+import {revealWorkoutHistory,revealWorkoutHistoryList} from '../lib/workout-history-navigation';
 import {progressMeasurementKey,progressMeasurementLabel} from '../lib/progress-measurements';
 import type {WellnessBundle} from '../lib/wellness';
 import type {TrainingController} from '../hooks/use-training';
 export function ProgressOverview({controller,go,painChart,overviewContent,activityContent,children}:{controller:TrainingController;go:(section:string)=>void;painChart:ReactNode;overviewContent?:ReactNode;activityContent?:ReactNode;children:ReactNode}){
  const english=useLanguage().language==='en',t=(he:string,en:string)=>english?en:he;
  const [measurement,setMeasurement]=useState(''),[rehabMetric,setRehabMetric]=useState('pain');
+ useEffect(()=>{let frame=0;const sync=()=>{const [route,query]=window.location.hash.split('?');if(route!=='#history'||new URLSearchParams(query).get('timeline')!=='1')return;
+  requestProgressTopic('overview');let attempts=0;const reveal=()=>{const node=document.getElementById('medical-progress-timeline') as HTMLDetailsElement|null;if(node&&!node.closest('[hidden]')){node.open=true;node.focus({preventScroll:true});node.scrollIntoView({block:'start',behavior:'auto'});}else if(++attempts<30)frame=requestAnimationFrame(reveal);};frame=requestAnimationFrame(reveal);};sync();window.addEventListener('hashchange',sync);window.addEventListener('popstate',sync);return()=>{cancelAnimationFrame(frame);window.removeEventListener('hashchange',sync);window.removeEventListener('popstate',sync);};},[]);
+
  const r=useCareResource<WellnessBundle>('/api/wellness'),records=r.data?.records??[],daily=records.filter(x=>x.kind==='daily'),rehab=records.filter(x=>x.kind==='rehab');
  const keys=[...new Set(rehab.map(progressMeasurementKey))],selected=keys.includes(measurement)?measurement:keys[0]??'',rows=rehab.filter(x=>progressMeasurementKey(x)===selected);
  const last=[...records].filter(x=>['daily','rehab','readiness','weekly'].includes(x.kind)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))[0];
@@ -24,6 +28,6 @@ export function ProgressOverview({controller,go,painChart,overviewContent,activi
  if(id==='body')return !r.data||r.error?<CareGate {...r} section="history"/>:!r.data.self||controller.auth!=='ready'||!controller.feed.ownerId||r.data.ownerId!==controller.feed.ownerId?<p role="status">{t('טוענים מדידות מהחשבון הנוכחי…','Loading measurements from the current account…')}</p>:<section className="care-stack"><BodyMeasurementChart key={r.data.ownerId??'self'} rows={daily}/><a className="button primary" href="#nutrition?tab=daily">{t('הזנת משקל או מדידה','Record weight or a measurement')}</a></section>;
  if(id==='recovery')return <section className="care-stack">{activityContent}{!r.data||r.error?<CareGate {...r} section="history"/>:<section className="care-stack"><h2>{t('כאב ושיקום','Pain & rehabilitation')}</h2>{keys.length?<><CareSelect label="תנועה ופציעה למעקב" value={selected} onChange={setMeasurement} options={keys.map(value=>({value,label:progressMeasurementLabel(rehab.find(x=>progressMeasurementKey(x)===value)!,records)}))}/><CareSelect label="מדידה להצגה" value={rehabMetric} onChange={setRehabMetric} options={recovery}/><TrackingChart rows={rows} metric={rehabMetric} title={recoverySelected.label} unit={recoverySelected.unit}/><p className="care-muted">{t('משווים רק את אותה פציעה, תנועה, צד ומועד ביחס לאימון.','Only the same injury, movement, side and timing relative to a workout are compared.')}</p></>:<div className="panel care-empty"><h3>{t('מדידת השיקום הראשונה תופיע כאן','Your first rehabilitation measurement will appear here')}</h3><p>{t('תעדו כאב, תנועה וצד כדי להתחיל מעקב.','Record pain, movement and side to start tracking.')}</p></div>}<a className="button primary" href="#recovery?tab=rehab&from=history">{t('הזנת מדידת שיקום','Record a rehabilitation measurement')}</a><details className="panel browse-advanced"><summary>{t('כאב סביב האימונים','Pain around workouts')}</summary>{painChart||<p>{t('ההשוואה תופיע לאחר שני אימונים שנשמרו.','A comparison appears after two saved workouts.')}</p>}</details><p className="care-muted">{t('המדידות אינן קובעות כשירות לאימון.','Measurements do not determine fitness to train.')}</p></section>}</section>;
  return <>
- <details className="panel browse-advanced"><summary>{t('כל הדיווחים לפי תאריך','All check-ins by date')}</summary><ProgressTimeline feed={controller.feed} go={go} onWorkoutHistory={()=>{let attempts=0;const reveal=()=>{if(!revealWorkoutHistoryList()&&++attempts<12)window.requestAnimationFrame(reveal);};window.requestAnimationFrame(reveal);}}/></details></>;
+ <details id="medical-progress-timeline" tabIndex={-1} className="panel browse-advanced"><summary>{t('ציר זמן רפואי וכל הדיווחים לפי תאריך','Medical timeline and all check-ins by date')}</summary><ProgressTimeline feed={controller.feed} go={go} onWorkoutHistory={session=>{let attempts=0;const reveal=()=>{if(session?revealWorkoutHistory(session):revealWorkoutHistoryList())return;if(++attempts<30){window.requestAnimationFrame(reveal);}else revealWorkoutHistoryList();};window.requestAnimationFrame(reveal);}}/></details></>;
  }}</ProgressCardLayout></section></Localize>;
 }

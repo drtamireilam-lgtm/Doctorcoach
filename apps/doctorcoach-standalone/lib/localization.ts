@@ -7,6 +7,8 @@ const normalize = (text: string) => text.trim().replace(/\s+/g, ' ');
 const dictionary = new Map(hebrew.map((text, index) => [normalize(text), english[index]]));
 // New privacy labels are kept explicit instead of partially translating consent text.
 for(const [he,en] of [
+ ["ציר זמן רפואי","Medical timeline"],
+ ["ייעוצים, מסמכים, המלצות ומעקב לפי תאריך","Visits, documents, recommendations and follow-up by date"],
  ["חזרה לסקירת התיק","Back to file overview"],
  ["אימונים אחרונים שנשמרו","Recently recorded workouts"],
  ["טרם נשמרו אימונים.","No workouts recorded yet."],

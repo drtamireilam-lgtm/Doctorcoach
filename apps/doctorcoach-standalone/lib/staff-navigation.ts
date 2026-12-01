@@ -1,14 +1,14 @@
 import type {CareClient} from './care.ts';
 const tabs=new Set(['summary','programs','checkins','videos','nutrition','recovery','progress','assignments','documents','messages']);
 const focusByTab:Record<string,readonly string[]>={
- summary:['notes','background','tasks'],programs:['active-program'],checkins:['pending'],videos:['pending'],nutrition:['daily','weekly'],recovery:['readiness','rehab','return'],progress:['workouts','week','session'],documents:['medical-background','medical-recommendations','medical-documents','medical-injuries'],
+ summary:['notes','background','tasks'],programs:['active-program'],checkins:['pending'],videos:['pending'],nutrition:['daily','weekly'],recovery:['readiness','rehab','return'],progress:['workouts','week','session','timeline'],documents:['medical-background','medical-recommendations','medical-documents','medical-injuries'],
 };
 export type StaffFileTarget={tab:string;focus?:string;record?:string};
 export type StaffClientTarget=StaffFileTarget&{client:string|null};
 export function staffFileTarget(tab:string,focus?:string|null,record?:string|null):StaffFileTarget{
  const safeTab=tabs.has(tab)?tab:'summary';
  if(!focus||!focusByTab[safeTab]?.includes(focus))return {tab:safeTab};
- const validRecord=(focus==='session'||focus==='rehab'||focus==='active-program')&&record&&record.length<=200;
+ const validRecord=(focus==='session'||focus==='rehab'||focus==='return'||focus==='active-program'||focus==='medical-documents'||focus==='medical-recommendations'||focus==='medical-injuries')&&record&&record.length<=200;
  return {tab:safeTab,focus,...(validRecord?{record}: {})};
 }
 export function staffClientHref(client:string,tab='summary',focus?:string,record?:string){

@@ -42,10 +42,22 @@ const feed={ownerId:'synthetic-ui3',active,history,stats:{total:4,week:3,sets:12
 const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jerusalem',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const access={mode:'self',canBuild:true,canStart:true,selfUntil:'2099-01-01',programId:null,programTitle:null};
 const onboarding={intake:{answers:{name:'חשבון בדיקה מקומי'},completed:true,tourCompleted:true,version:1,updatedAt:now},consents:{terms:true,privacy:true,health:true,team:true},consentRevision:'2026-09-28.1',reviews:[],team:[],staffRole:null,canAdmin:false,trainingBlocked:false};
+const medicalTimelineMode=process.env.DC_MEDICAL_TIMELINE_ONLY==='1';
+const timelineClient='timeline-patient',timelineDoc='11111111-1111-4111-8111-111111111111',timelineVisit='22222222-2222-4222-8222-222222222222',timelineNote='33333333-3333-4333-8333-333333333333',timelineEpisode='44444444-4444-4444-8444-444444444444';
+let timelineAllowed=true,timelineClinical=true,timelineReads=0;
+const timelineEvents=[
+ {id:'visit:'+timelineVisit,kind:'visit',recordId:timelineVisit,at:'2026-11-30T10:00:00Z',label:'Synthetic consultation',state:'completed',actor:''},
+ {id:'review:'+timelineDoc,kind:'document_review',recordId:timelineDoc,at:'2026-11-28T10:00:00Z',label:'Synthetic blood result.pdf',state:'reviewed',actor:'Synthetic clinician'},
+ {id:'document:'+timelineDoc,kind:'document_upload',recordId:timelineDoc,at:'2026-11-25T10:00:00Z',label:'Synthetic blood result.pdf',state:'',actor:'Synthetic patient'},
+ {id:'recommendation:'+timelineNote,kind:'recommendation',recordId:timelineNote,at:'2026-11-24T10:00:00Z',label:'',state:'',actor:'Synthetic clinician'}
+];
+const timelineEpisodeRecord={id:timelineEpisode,kind:'episode',slot:timelineEpisode,day:'2026-11-22',data:{label:'Synthetic knee episode',region:'ברך',side:'שמאל',status:'active'},version:1,updatedAt:'2026-11-22T10:00:00Z',authorName:'Synthetic clinician'};
+const timelineReturn={id:'synthetic-return',kind:'return',slot:timelineEpisode,day:'2026-11-22',data:{episodeId:timelineEpisode,stage:'הערכה',milestones:'[]',restrictions:'',criteria:'',plan:'',nextReview:''},version:1,updatedAt:'2026-11-22T10:00:00Z',authorName:'Synthetic clinician'};
 const responses={
  '/api/preferences/appearance':{ownerId:'synthetic-ui3',version:1,appearance},
  '/api/preferences/home':{ownerId:'synthetic-ui3',version:0,arrangement:{primary:['training','progress','consult'],secondary:['metrics','learning','support']}},
  '/api/account':{signedIn:true,canManageServices:false,careRole:null},
+ '/api/medical-timeline':{clientId:'synthetic-ui3',events:[],limited:false},
  '/api/program':{items:[item],access,split:null,workoutPreference:{mode:'fixed',version:0}},
  '/api/training':feed,'/api/logs':{logs:[]},'/api/favorites':{favorites:[]},'/api/onboarding':onboarding,
  '/api/media':{videos:[],canManageDemo:false},
@@ -89,6 +101,23 @@ try{
    const week=u.searchParams.get('week')??currentWeek(),sessions=responses['/api/training'].history,planned=4;
    return route.fulfill({status:r.method()==='GET'?200:405,json:{...weeklyProgress(sessions,[],week,planned),ownerId:'synthetic-ui3',self:true,goalVersion:1,smart:weeklySmartSummary(sessions,week,planned,false),nextGoal:week===currentWeek()?{week:shiftDay(week,7),planned:3,version:1}:null}});
   }
+  if(medicalTimelineMode&&u.pathname==='/api/medical-timeline'){
+   timelineReads++;if(!timelineAllowed)return route.fulfill({status:403,json:{error:'Synthetic consent revoked'}});
+   const owner=u.searchParams.get('client')??feed.ownerId;
+   return route.fulfill({json:u.searchParams.has('visit')?{clientId:owner,visit:{id:timelineVisit,title:'Synthetic consultation',state:'completed',startsAt:'2026-11-30T10:00:00Z',createdAt:'2026-11-29T10:00:00Z',staffNote:'Synthetic recorded team update',feedbackResponse:''}}:{clientId:owner,events:timelineEvents,limited:false}});
+  }
+  if(medicalTimelineMode&&u.pathname==='/api/care/team'){
+   const bundle={...responses['/api/care'],profile:{...responses['/api/care'].profile,userId:timelineClient,name:'Synthetic patient'},training:{...feed,ownerId:timelineClient,active:null},canViewMedical:timelineClinical,viewerRole:timelineClinical?'clinician':'coach',canManagePrograms:false};
+   return route.fulfill({json:u.searchParams.has('client')?bundle:{me:{email:'synthetic@example.invalid',name:'Synthetic clinician',role:timelineClinical?'clinician':'coach'},canManage:false,clients:[{userId:timelineClient,name:'Synthetic patient',goal:'Synthetic goal',pendingCheckins:0,pendingVideos:0}],staff:[]}});
+  }
+  if(medicalTimelineMode&&u.pathname==='/api/passport'){
+   const owner=u.searchParams.get('client')??feed.ownerId;
+   return route.fulfill({json:{clientId:owner,name:'Synthetic patient',self:!u.searchParams.has('client'),answers:{},answersUpdatedAt:null,details:null,version:0,updatedAt:null,notes:[{id:timelineNote,authorName:'Synthetic clinician',content:'Synthetic shared recommendation',createdAt:'2026-11-24T10:00:00Z'}],reviews:[],episodes:[{id:timelineEpisode,data:timelineEpisodeRecord.data,updatedAt:timelineEpisodeRecord.updatedAt}],documents:[{id:timelineDoc,clientId:owner,uploaderId:owner,uploaderName:'Synthetic patient',purpose:'medical',category:'blood',filename:'Synthetic blood result.pdf',mime:'application/pdf',bytes:16,createdAt:'2026-11-25T10:00:00Z',canArchive:false,review:{state:'reviewed',version:2,reviewerName:'Synthetic clinician',updatedAt:'2026-11-28T10:00:00Z',sharedNote:'Synthetic current document comment'}}]}});
+  }
+  if(medicalTimelineMode&&u.pathname==='/api/wellness')return route.fulfill({json:{...responses['/api/wellness'],self:!u.searchParams.has('client'),records:[...responses['/api/wellness'].records,timelineEpisodeRecord,timelineReturn],returnHistory:[{...timelineReturn,baseline:false}],returnHistoryTotals:{[timelineEpisode]:1},returnHistoryTotal:1}});
+  if(medicalTimelineMode&&u.pathname==='/api/team-tasks')return route.fulfill({json:{tasks:[],options:[],today:day,selfEmail:'synthetic@example.invalid'}});
+  if(medicalTimelineMode&&u.pathname==='/api/documents/lifecycle')return route.fulfill({json:{documents:[]}});
+  if(medicalTimelineMode&&u.pathname==='/api/pain-modifications')return route.fulfill({json:{ownerId:timelineClient,reviews:[]}});
   if(u.pathname.startsWith('/api/')){
    if(u.pathname==='/api/onboarding'&&r.method()==='POST'&&r.postDataJSON()?.action==='tour'){
     const current=responses['/api/onboarding'];if(current.intake?.completed)current.intake.tourCompleted=true;
@@ -110,7 +139,41 @@ try{
   return route.continue();
  });
  const page=await context.newPage();const duplicateKeyErrors=[];page.on('console',m=>{if(m.type()==='error'&&m.text().includes('Encountered two children with the same key'))duplicateKeyErrors.push(m.text());});page.setDefaultTimeout(120000);page.setDefaultNavigationTimeout(120000);page.on('pageerror',e=>{errors.push(e.message);console.error('Browser error:',e.message);});
- if(process.env.DC_DOCTOR_HOME_ONLY==='1'){
+ if(medicalTimelineMode){
+  page.setDefaultTimeout(25000);
+  const cases=[];
+  const timeline=page.locator('.progress-timeline');
+  const event=(id)=>page.locator('[data-timeline-event="'+id+'"] button.medical-timeline-event');
+  const focus=async(id)=>page.waitForFunction(id=>document.activeElement?.id===id,id);
+  for(const language of ['he','en'])for(const width of [320,390,1440]){
+   await page.setViewportSize({width,height:900});timelineAllowed=true;timelineClinical=true;
+   responses['/api/account']={signedIn:true,canManageServices:false,careRole:null};
+   const base=origin+'/?lang='+language+'&timelineWidth='+width;
+   await page.goto(base+'#care');await page.locator('[data-file-section=timeline]').click();
+   await page.waitForFunction(()=>location.hash==='#history?timeline=1');
+   await page.locator('#medical-progress-timeline[open]').waitFor();await event('review:'+timelineDoc).waitFor();
+   assert.equal(await timeline.locator('select').inputValue(),'all');
+   await timeline.locator('select').selectOption('documents');assert.equal(await timeline.locator('[data-timeline-event]').count(),2);
+   await timeline.locator('.medical-timeline-dates summary').click();await timeline.locator('input[type=date]').first().fill('2026-11-28');assert.equal(await timeline.locator('[data-timeline-event]').count(),1);
+   await event('review:'+timelineDoc).click();await page.waitForFunction(()=>location.hash.startsWith('#care?medical=documents'));await focus('medical-document-'+timelineDoc);
+   assert.ok(await page.getByText('Synthetic current document comment',{exact:true}).isVisible());
+   await page.goto(base+'&visit=1#history?timeline=1');await event('visit:'+timelineVisit).waitFor();await event('visit:'+timelineVisit).click();await page.getByText('Synthetic recorded team update',{exact:true}).waitFor();await event('visit:'+timelineVisit).click();assert.equal(await page.locator('[data-medical-visit]').count(),0);
+   responses['/api/account']={signedIn:true,canManageServices:true,careRole:'clinician'};
+   await page.goto(base+'&staff=1#team?client='+timelineClient+'&tab=summary');await page.locator('[data-staff-action=timeline]').click();await event('recommendation:'+timelineNote).waitFor();
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await timeline.locator('select').selectOption('medical');assert.equal(await timeline.locator('[data-timeline-event]').count(),1);
+   await event('recommendation:'+timelineNote).click();await focus('medical-recommendation-'+timelineNote);assert.ok(await page.getByText('Synthetic shared recommendation',{exact:true}).isVisible());
+   await page.locator('[data-staff-return]').click();await page.locator('[data-staff-action=timeline]').click();await event('review:'+timelineDoc).waitFor();await event('review:'+timelineDoc).click();await focus('medical-document-'+timelineDoc);
+   await page.locator('[data-staff-return]').click();await page.locator('[data-staff-action=timeline]').click();await event('return-revision:synthetic-return').waitFor();await event('return-revision:synthetic-return').click();await page.waitForFunction(()=>new URLSearchParams(location.hash.split('?')[1]).get('focus')==='return');
+   await page.locator('[data-staff-return]').click();await page.locator('[data-staff-action=timeline]').click();await event('review:'+timelineDoc).waitFor();
+   await timeline.evaluate(el=>el.scrollIntoView({block:'start'}));await page.screenshot({path:join(evidence,'medical-timeline-'+language+'-'+width+'.png')});
+   cases.push({language,width,patient:true,staff:true,filters:true,visit:true,document:true,recommendation:true,rehab:true});console.log('PASS medical timeline',language,width,theme);
+  }
+  timelineAllowed=false;await timeline.getByRole('button',{name:'Refresh timeline',exact:true}).click();await timeline.getByRole('alert').filter({hasText:'Medical events are currently unavailable'}).waitFor();assert.equal(await timeline.locator('[data-timeline-category=documents]').count(),0);
+  timelineClinical=false;responses['/api/account']={signedIn:true,canManageServices:false,careRole:'coach'};const reads=timelineReads;
+  await page.goto(origin+'/?lang=en&role=limited#team?client='+timelineClient+'&tab=progress');await timeline.locator('select').waitFor();assert.equal(await timeline.locator('option[value=documents]').count(),0);assert.equal(timelineReads,reads);
+  assert.deepEqual(errors,[]);assert.deepEqual(duplicateKeyErrors,[]);await writeFile(join(evidence,'medical-timeline-results.json'),JSON.stringify({theme,cases,revoked:true,limitedRole:true,errors},null,2));console.log(JSON.stringify({theme,medicalTimeline:cases,errors}));
+ }else if(process.env.DC_DOCTOR_HOME_ONLY==='1'){
   const account={signedIn:true,canManageServices:true,careRole:'clinician'};
   const reports={week:day,completedThisWeek:1,completedTotal:3,lastCompletedAt:now,programTitle:'Synthetic plan',programStarted:true,pendingCheckins:2};
   const dashboard={role:'clinician',canAdmin:false,newUsers:1,unread:3,clients:[{id:'synthetic-client',name:'Synthetic patient',phone:'',createdAt:now,unread:3,activity:reports,appointments:[{id:'today',title:'Synthetic visit',state:'scheduled',startsAt:now,paymentState:'unpaid'},{id:'other',title:'Later',state:'scheduled',startsAt:new Date(Date.now()+86400000).toISOString(),paymentState:'unpaid'}]}],reviews:[],requests:[],audit:[]};
