@@ -53,12 +53,13 @@ export function teamTasksStore(db:D1Database,config:CareConfig={}){
   if(s.role!=='clinician'||r.channel!=='medical'||!r.followup_appointment_id||!canState(u,r))throw new TrainingError('אין הרשאה לעדכן מעקב זה.',403);
   if(p.action!=='complete'&&p.action!=='reschedule')throw new TrainingError('פעולת מעקב לא תקינה.');
   const complete=p.action==='complete';let due:string|null=null;if(!complete){try{due=validTaskDay(p.dueDay);}catch{throw new TrainingError('בחרו תאריך תקין.');}if(!due)throw new TrainingError('בחרו תאריך מעקב.');}
+  const expectedDue=complete?r.due_day:due;if(!expectedDue)throw new TrainingError('מועד המעקב אינו זמין.',409);
   const at=stamp(),email=u.email.toLowerCase(),g=viewer(s),role=staffRoleGuard(s.email,'clinician',config);
-  const mutation=db.prepare(`UPDATE care_tasks AS t SET due_day=?,state=?,updated_by=?,version=version+1,updated_at=? WHERE id=? AND version=? AND state<>'completed' AND ${g.sql} AND (${role.sql})`).bind(complete?r.due_day:due,complete?'completed':'open',email,at,id,version,...g.args,...role.args);
-  const written=combineCareGuards(role,{sql:`EXISTS(SELECT 1 FROM care_tasks t WHERE t.id=? AND t.client_id=? AND t.followup_appointment_id=? AND t.version=? AND t.updated_by=? AND t.updated_at=? AND t.state=? AND t.due_day IS ? AND ${g.sql})`,args:[id,r.client_id,r.followup_appointment_id,version+1,email,at,complete?'completed':'open',complete?r.due_day:due,...g.args]});
+  const mutation=db.prepare(`UPDATE care_tasks AS t SET due_day=?,state=?,updated_by=?,version=version+1,updated_at=? WHERE id=? AND version=? AND state<>'completed' AND ${g.sql} AND (${role.sql})`).bind(expectedDue,complete?'completed':'open',email,at,id,version,...g.args,...role.args);
+  const written=combineCareGuards(role,{sql:`EXISTS(SELECT 1 FROM care_tasks t WHERE t.id=? AND t.client_id=? AND t.followup_appointment_id=? AND t.version=? AND t.updated_by=? AND t.updated_at=? AND t.state=? AND t.due_day IS ? AND ${g.sql})`,args:[id,r.client_id,r.followup_appointment_id,version+1,email,at,complete?'completed':'open',expectedDue,...g.args]});
   const event=db.prepare(`INSERT INTO care_task_events(id,task_id,actor_email,action,snapshot_json,created_at) SELECT id||':'||version,id,updated_by,?,${snapshotSql},updated_at FROM care_tasks WHERE id=? AND (${written.sql}) ON CONFLICT(id) DO NOTHING`).bind(complete?'followup_closed':'followup_date',id,...written.args);
   await db.batch([mutation,event,...followupTaskWrites(db,{appointmentId:r.followup_appointment_id,clientId:r.client_id,actor:u,doctorEmail:s.email,at,due,guard:written,changed:true,medical:false,config})]);
-  const saved=await raw(id);if(!saved||saved.version!==version+1||saved.updated_at!==at||saved.updated_by!==email||saved.state!==(complete?'completed':'open')||saved.due_day!==(complete?r.due_day:due))throw new TrainingError('המעקב השתנה. רעננו לפני עדכון.',409);
+  const saved=await raw(id);if(!saved||saved.version!==version+1||saved.updated_at!==at||saved.updated_by!==email||saved.state!==(complete?'completed':'open')||saved.due_day!==expectedDue)throw new TrainingError('המעקב השתנה. רעננו לפני עדכון.',409);
   await check(written);return {ok:true};
  },
  async coordinatorFollowupNotification(u:StaffIdentity){
