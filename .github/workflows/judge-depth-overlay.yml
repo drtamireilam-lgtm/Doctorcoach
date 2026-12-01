@@ -1,0 +1,30 @@
+name: Judge squat depth overlay
+on:
+  pull_request:
+    paths:
+      - 'apps/doctorcoach-standalone/research/powerlifting-judge/**'
+      - '.github/workflows/judge-depth-overlay.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  depth-overlay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/doctorcoach-standalone
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - run: node --test research/powerlifting-judge/tests/squat-depth-overlay.test.mjs research/powerlifting-judge/tests/engine.test.mjs
+      - run: node research/powerlifting-judge/scripts/build.mjs
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Browser overlay review using a synthetic video
+        run: |
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i color=c=0x34494f:s=320x240:r=30:d=3 -c:v libvpx -pix_fmt yuv420p /tmp/dc-depth-test.webm
+          node research/powerlifting-judge/scripts/browser-squat-depth-smoke.mjs /tmp/dc-depth-test.webm
