@@ -20,6 +20,18 @@ try{
    assert.equal(await page.locator('#posePanel').isVisible(),false);
    await rows.first().locator('summary').click();await rows.first().locator('.simple-verdicts button').first().click();assert.equal(await rows.first().locator('.simple-state').getAttribute('data-state'),'pass');
    await rows.nth(1).locator('summary').click();await rows.nth(1).locator('.simple-verdicts button').nth(1).click();assert.equal(await rows.nth(1).locator('.simple-state').getAttribute('data-state'),'fail');
+   assert.equal(await page.locator('.simple-light[data-light=red]').count(),1);
+   await page.locator('#simpleAddRep').click();
+   await page.locator('video').evaluate(v=>v.currentTime=1.5);
+   await page.waitForFunction(()=>!document.querySelector('video').seeking);
+   await page.locator('#simpleAddRep').click();
+   assert.equal(await page.locator('.simple-score').count(),2);assert.equal(await page.locator('.simple-light[data-light=pending]').count(),1);
+   await page.locator('.simple-score').first().click();assert.equal(await rows.nth(1).locator('.simple-state').getAttribute('data-state'),'fail');
+   await page.locator('#simpleFaultDetails').evaluate(el=>el.open=true);await page.locator('#simpleCommandMode').check();
+   await page.locator('[data-fault=commands] input').check();assert.equal(await page.locator('.simple-score').first().locator('.simple-reason[data-color=yellow]').count()>=1,true);
+   await page.locator('.simple-score').nth(1).click();assert.equal(await page.locator('#simpleCommandMode').isChecked(),false);
+   for(let i=0;i<3;i++){await rows.nth(i).locator('summary').click();await rows.nth(i).locator('.simple-verdicts button').first().click();}
+   await page.locator('#simpleAllChecked').check();assert.equal(await page.locator('.simple-light[data-light=white]').count(),1);
    if(lift==='squat'){
     await page.locator('#simpleSkeleton').click();await page.waitForFunction(()=>document.querySelector('#simpleStop').hidden&&!document.querySelector('#simpleAnalyze').disabled);
     assert.equal(await page.locator('#simpleSkeleton').getAttribute('aria-pressed'),'false');assert.equal(await page.locator('#poseOverlay').isVisible(),false);

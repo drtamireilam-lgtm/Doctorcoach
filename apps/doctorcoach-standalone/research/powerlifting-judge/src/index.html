@@ -41,16 +41,24 @@
    <div class="videoWrap"><video id="player" playsinline muted controls></video><span id="marker" class="marker" hidden></span><svg id="poseOverlay" class="pose-overlay" hidden aria-hidden="true"></svg><svg id="depthOverlay" class="depth-overlay" hidden aria-hidden="true"><rect class="depth-hitbox" width="100%" height="100%" fill="transparent"/><line id="depthKneeLine" hidden/><circle id="depthHipDot" hidden/></svg></div>
    <section id="simpleReview" class="simple-review" hidden>
     <div class="simple-actions"><button class="primary" id="simpleAnalyze" data-i="simpleAnalyze">נתח הרמה</button><button id="simpleSkeleton" aria-pressed="false"><span aria-hidden="true">◎</span> <span id="simpleSkeletonLabel" data-i="simpleSkeleton">הצג שלד</span></button></div>
+    <button id="simpleFemur" aria-pressed="false" data-i="simpleFemur">הצג זווית הפמור</button><select id="simpleFemurSide" hidden aria-label="Femur side"><option value="left" data-i="poseLeft">שמאל</option><option value="right" data-i="poseRight">ימין</option></select><output id="simpleFemurValue" hidden></output>
     <p id="simpleStatus" class="muted" role="status"></p><button id="simpleStop" data-i="stop" hidden>עצירה</button>
     <div class="sectionhead"><h2 data-i="simpleResults">תוצאות ההרמה</h2><span class="pill" data-i="simplePreliminary">סקירה ראשונית</span></div>
     <div id="simpleCandidateWrap" hidden><label for="simpleCandidate" data-i="simpleRep">חזרה</label><select id="simpleCandidate"></select><button id="simpleJump" data-i="simpleViewRep">צפה בפריים</button></div>
+    <div id="simpleScoreboard" class="simple-scoreboard" role="group" aria-label="Rep results"></div>
+    <button id="simpleAddRep" class="quiet" data-i="simpleAddRep">הוסף חזרה בפריים הנוכחי</button>
     <div id="simpleRows" class="simple-rows" role="group" aria-label="Review criteria"></div>
+    <details id="simpleFaultDetails"><summary data-i="simpleFaultTitle">סיבות פסילה נוספות (אופציונלי)</summary>
+     <label class="check"><input type="checkbox" id="simpleCommandMode"><span data-i="simpleCommandMode">בדיקת פקודות תחרות</span></label><div id="simpleFaults" class="simple-faults"></div>
+    </details>
+    <label class="check"><input type="checkbox" id="simpleAllChecked"><span data-i="simpleAllChecked">אישרתי את כל הקריטריונים הרלוונטיים לחזרה</span></label>
+    <button id="simpleExport" class="quiet" data-i="simpleExport">שמור תוצאות החזרות</button>
     <p class="muted" data-i="simpleLimit">הערכת זוויות אינה שיפוט רשמי. אפשר לאשר או לתקן כל שורה.</p>
    </section>
    <section class="depth-review-panel" id="depthPanel">
     <details id="depthDetails"><summary data-i="depth">סקוואט: בדיקת עומק על הסרטון</summary>
     <div class="depth-legend"><span><i class="depth-line-key"></i><span data-i="depthKneeLegend">קו ירוק – גובה החלק העליון של הפיקה</span></span><span><i class="depth-dot-key"></i><span data-i="depthHipLegend">נקודה אדומה – קפל הירך</span></span></div>
-    <p data-i="depthHelp">השהו בתחתית, סמנו את שני המשטחים באותו צד ואשרו שהם גלויים. הקו אופקי בפריים עם מצלמה ישרה.</p>
+    <label class="check"><input type="checkbox" id="depthPlayback"><span data-i="depthPlayback">הצגת סימונים בניגון בין פריימים שסומנו ידנית</span></label><p data-i="depthHelp">השהו בתחתית, סמנו את שני המשטחים באותו צד ואשרו שהם גלויים. הקו אופקי בפריים עם מצלמה ישרה.</p>
     <div class="controls"><button id="depthScan" data-i="depthScan">איתור תחתיות בסרטון</button><select id="depthCandidateSelect" aria-label="Bottom frame candidates" disabled></select><button id="depthCandidateGo" disabled data-i="depthCandidateGo">עבור לפריים</button></div>
     <p id="depthCandidateStatus" class="muted" role="status"></p>
     <div class="depth-frame-controls"><label data-i="depthFrame" for="depthFrameTime">זמן הפריים</label><output id="depthFrameTime">—</output><div class="controls"><button id="depthBack" disabled data-i="depthBack">אחורה 0.1 שנ׳</button><button id="depthForward" disabled data-i="depthForward">קדימה 0.1 שנ׳</button></div></div>

@@ -31,3 +31,29 @@ export function simpleReviewRows(lift,{samples=[],candidate=null,depthReviews=[]
  for(const row of rows)if(['pass','fail','unknown'].includes(manual[row.key]))Object.assign(row,{state:manual[row.key],source:'manual',detail:null});
  return rows;
 }
+
+// IPF 2026 v3, sections 2.8–2.9. Manual faults are distinct from pose estimates.
+export const SIMPLE_FAULTS={
+ squat:{depth:'red',knees:'blue',return:'yellow',bounce:'blue',feet:'yellow',commands:'yellow',assistance:'yellow'},
+ bench:{contact:'red',elbowDepth:'red',pause:'yellow',elbows:'blue',barDown:'blue',bodyPosition:'yellow',commands:'yellow',assistance:'yellow'},
+ deadlift:{knees:'red',hips:'red',shoulders:'red',barDown:'blue',thighSupport:'blue',control:'yellow',feet:'yellow',commands:'yellow'}
+};
+export function simpleRepVerdict(lift,rows,{faults=[],allChecked=false}={}){
+ const map=SIMPLE_FAULTS[lift]??{},found=new Set(faults.filter(k=>Object.hasOwn(map,k)));
+ for(const r of rows??[])if(r.state==='fail'&&['manual','marks'].includes(r.source)&&Object.hasOwn(map,r.key))found.add(r.key);
+ const reasons=[...found].map(key=>({key,color:map[key]}));
+ if(reasons.length)return {light:'red',reasons};
+ // Only a reviewed complete attempt may receive white; missing or estimated evidence is not a decision.
+ const verified=Object.hasOwn(SIMPLE_CRITERIA,lift)&&SIMPLE_CRITERIA[lift].every(k=>rows?.some(r=>r.key===k&&r.state==='pass'&&['manual','marks'].includes(r.source)));
+ return {light:allChecked&&verified?'white':'pending',reasons:[]};
+}
+export function simpleFemurAxis(sample,width,height,side){
+ if(sample?.status!=='measured'||sample.personCount!==1||!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0||!['left','right'].includes(side))return null;
+ const [hip,knee]=side==='left'?[sample.points?.[23],sample.points?.[25]]:[sample.points?.[24],sample.points?.[26]];
+ const valid=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1&&p.visibility>=.65&&p.visibility<=1;
+ if(!valid(hip)||!valid(knee))return null;
+ const dx=(hip.x-knee.x)*width,dy=(hip.y-knee.y)*height;
+ if(Math.hypot(dx,dy)<Math.min(width,height)*.025)return null;
+ const angle=Math.atan2(Math.abs(dx),dy)*180/Math.PI;
+ return {hip,knee,angle,relation:angle<85?'below':angle>95?'above':'near',source:'projected-joint-centers',officialJudgment:null};
+}

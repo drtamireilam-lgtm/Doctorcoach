@@ -19,3 +19,16 @@ export function squatBottomTimes(rows){
  if(!Array.isArray(rows))return [];
  return [...new Set(rows.filter(r=>r?.kind==='pose-cycle-candidate'&&Number.isFinite(r.bottomAt)&&r.bottomAt>=0).map(r=>r.bottomAt))].sort((a,b)=>a-b);
 }
+
+// Explicitly opt-in playback of manual keyframes. This is interpolation, not tracking
+// or evidence of legal depth. Never extrapolate, bridge long gaps or create a verdict.
+export function interpolatedDepthMarks(reviews,time,maxGap=.6){
+ if(!Array.isArray(reviews)||!Number.isFinite(time)||!Number.isFinite(maxGap)||maxGap<=0||maxGap>.6)return null;
+ const rows=reviews.filter(r=>Number.isFinite(r?.t)&&depthPoint(r.marks?.hip)&&depthPoint(r.marks?.knee)).slice().sort((a,b)=>a.t-b.t);
+ const exact=rows.find(r=>Math.abs(r.t-time)<=.02);
+ if(exact)return {marks:exact.marks,interpolated:false};
+ const before=rows.filter(r=>r.t<time).at(-1),after=rows.find(r=>r.t>time);
+ if(!before||!after||after.t-before.t>maxGap)return null;
+ const f=(time-before.t)/(after.t-before.t),mix=(a,b)=>({x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f});
+ return {marks:{hip:mix(before.marks.hip,after.marks.hip),knee:mix(before.marks.knee,after.marks.knee)},interpolated:true};
+}
