@@ -25,3 +25,11 @@ Open demonstration sources (not judging reference):
 - Deadlift: https://commons.wikimedia.org/wiki/File:Deadlift_-_exercise_demonstration_video.webm (CC BY 3.0; author on file page)
 
 No media or private pose trace is committed.
+
+## Broadcast slicing
+Given authorized local files for one or more full broadcasts, create a JSON map from each index row's `video_id` to its local file path. A single broadcast can contain many attempts. Then run:
+```sh
+python scripts/slice-competition.py fixtures/ipf-candidate-index.json broadcasts.json --model /path/to/model.task --out benchmark-output
+node scripts/evaluate-competition.mjs benchmark-output/manifest-local.json benchmark-output/report.json
+```
+This uses FFmpeg to create individual MP4 windows (8 seconds before the indexed timestamp, 25 seconds after by default, clipped to the media length). Supply reviewed `start_seconds` and `end_seconds` for precise bounds. Automatic windows are provisional, not established attempt boundaries. Every successfully cut clip is passed to the pinned pose extractor; missing media remains missing. No web downloading, recording or publishing is performed. A real offline smoke run on the three open demonstration clips produced three MP4 files and 143 pose frames; one intentionally missing source was correctly withheld. No actual IPF judging accuracy has been established.
