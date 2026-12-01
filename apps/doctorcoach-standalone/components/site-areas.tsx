@@ -23,10 +23,10 @@ export function SearchShortcut({open}:{open:()=>void}){
  const en=useLanguage().language==='en',label=en?'Find anything':'חיפוש באפליקציה';
  return <button type="button" className="dc-find-shortcut" data-nav-target="more" aria-label={label} title={label} onClick={open}><Search size={20} aria-hidden="true"/><span>{en?'Search':'חיפוש'}</span></button>;
 }
-export function AreaNavigation({section,go}:{section:string;go:Go}){
+export function AreaNavigation({section,go,doctorHome=false}:{section:string;go:Go;doctorHome?:boolean}){
  const {language}=useLanguage(),en=language==='en',Arrow=en?ArrowLeft:ArrowRight;
  const area=areaFor(section),links=area&&areaLinks[area];
- if(section==='home'||section==='more'||section==='history')return null;
+ if(section==='home'||section==='more'||section==='history'||doctorHome&&section==='dashboard')return null;
  const back=(id:string,label:string)=><button type="button" className="back-link" data-nav-target={id} onClick={()=>go(id)}><Arrow size={18} aria-hidden="true"/>{label}</button>;
  if(isAccountSection(section))return <nav className="dc-section-path" aria-label={en?'Page location':'מיקום באפליקציה'}>{back(section==='settings'?'more':'settings',section==='settings'?(en?'All tools':'כל הכלים'):(en?'Settings':'הגדרות'))}</nav>;
  if(['library','learn','videos'].includes(section))return <nav className="dc-section-tabs" aria-label={en?'Exercises and learning':'תרגילים ולמידה'}>{['library','learn','videos'].map(id=><button type="button" key={id} aria-current={section===id?'page':undefined} className={section===id?'selected':''} data-nav-target={id} onClick={()=>go(id)}>{directoryLabel(id,language)}</button>)}</nav>;
@@ -36,9 +36,11 @@ export function AreaNavigation({section,go}:{section:string;go:Go}){
  if(!secondary?.length||['home','care','contact'].includes(section))return null;
  return <nav className="dc-section-tabs" aria-label={en?'Related tools':'כלים קשורים'}>{[section,...secondary.map(l=>l.id)].map(id=><button type="button" key={id} aria-current={id===section?'page':undefined} className={id===section?'selected':''} data-nav-target={id} onClick={()=>go(id)}>{directoryLabel(id,language)}</button>)}</nav>;
 }
-export function AreaMobileNav({section,go}:{section:string;go:Go;openMenu?:()=>void}){
+export function AreaMobileNav({section,go,doctorHome=false}:{section:string;go:Go;openMenu?:()=>void;doctorHome?:boolean}){
  const {language}=useLanguage(),en=language==='en',current=mobileTabFor(section),icons={home:Home,plan:Dumbbell,history:History,library:BookOpen,more:Menu};
  const enLabels={home:'Home',plan:'Training',history:'Progress',library:'Library',more:'Tools'};
+ if(doctorHome){const items=[{id:'dashboard',he:'בית רפואי',en:'Medical home',Icon:Home},{id:'team',he:'מטופלים',en:'Patients',Icon:Users},{id:'messages',he:'הודעות',en:'Messages',Icon:MessagesSquare},{id:'appointments',he:'תורים',en:'Visits',Icon:CalendarDays},{id:'more',he:'כלים',en:'Tools',Icon:Menu}];return <nav className="mobile-bottom-nav streamlined-bottom dc-task-nav dc-doctor-task-nav" aria-label={en?'Medical navigation':'ניווט רפואי'}>{items.map(({id,he,en:label,Icon})=>{const active=id===section||id==='more'&&!items.some(i=>i.id===section);return <button type="button" key={id} data-nav-target={id} aria-current={active?'page':undefined} className={active?'active':''} onClick={()=>go(id)}><Icon size={22} aria-hidden="true"/><span>{en?label:he}</span></button>})}</nav>;}
+
  return <nav className="mobile-bottom-nav streamlined-bottom dc-task-nav" aria-label={en?'Main navigation':'ניווט ראשי'}>{traineePrimaryNav.map(item=>{const Icon=icons[item.id],active=current===(item.id==='more'?'menu':item.id);return <button type="button" key={item.id} className={active?'active':''} aria-current={active?'page':undefined} data-nav-target={item.id} onClick={()=>go(item.id)}><Icon size={22} aria-hidden="true"/><span>{en?enLabels[item.id]:item.label}</span></button>})}</nav>;
 }
 function DirectoryRow({entry,go}:{entry:DirectoryEntry;go:Go}){

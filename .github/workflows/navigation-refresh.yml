@@ -15,6 +15,9 @@ on:
       - 'apps/doctorcoach-standalone/lib/*navigation*.ts'
       - 'apps/doctorcoach-standalone/scripts/premium-ui-3-browser-smoke.mjs'
       - 'apps/doctorcoach-standalone/components/document-review.tsx'
+      - 'apps/doctorcoach-standalone/components/doctor-home-dashboard.tsx'
+      - 'apps/doctorcoach-standalone/lib/doctor-home.ts'
+      - 'apps/doctorcoach-standalone/public/manifest.webmanifest'
       - 'apps/doctorcoach-standalone/lib/document-review*.ts'
       - 'apps/doctorcoach-standalone/scripts/document-review-browser.mjs'
       - '.github/workflows/navigation-refresh.yml'
@@ -24,7 +27,7 @@ permissions:
 jobs:
   navigation:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 22
     strategy:
       fail-fast: false
       matrix:
@@ -53,6 +56,13 @@ jobs:
           DC_CHROMIUM: /usr/bin/google-chrome
           DC_UI3_THEME: ${{ matrix.theme }}
         run: node --experimental-strip-types scripts/onboarding-visual-smoke.mjs
+      - name: Role-aware medical home and installed-app entry
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_DOCTOR_HOME_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/doctor-home-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
       - name: Bilingual navigation and search on real application shell
         env:
           DC_CHROMIUM: /usr/bin/google-chrome
@@ -123,5 +133,6 @@ jobs:
             apps/doctorcoach-standalone/.sites-runtime/owner-only-evidence
             apps/doctorcoach-standalone/.sites-runtime/medical-record-evidence
             apps/doctorcoach-standalone/.sites-runtime/document-review-evidence
+            apps/doctorcoach-standalone/.sites-runtime/doctor-home-evidence
           include-hidden-files: true
           retention-days: 7

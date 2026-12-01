@@ -29,7 +29,8 @@ function request(app, path, { method = 'GET', mode = 'cors' } = {}) {
 test('manifest has launch targets and PNG icons with real declared dimensions', async () => {
   const manifest = JSON.parse(await readFile(new URL('../public/manifest.webmanifest', import.meta.url), 'utf8'));
   assert.equal(manifest.display, 'standalone');
-  assert.equal(manifest.start_url, '/#plan');
+  assert.equal(manifest.start_url, '/#launch');
+  assert.equal(manifest.shortcuts[0].url, '/#plan');
   assert.equal(manifest.scope, '/');
   for (const icon of manifest.icons) {
     const bytes = await readFile(new URL('../public' + icon.src, import.meta.url));

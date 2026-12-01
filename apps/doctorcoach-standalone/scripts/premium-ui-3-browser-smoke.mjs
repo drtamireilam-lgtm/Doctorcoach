@@ -63,14 +63,14 @@ const controllerProbe={name:'synthetic-workout-controller',enforce:'pre',transfo
  const end=code.indexOf('};',start)+2;
  return code.slice(0,start)+code.slice(start,end).replace('return {','const syntheticController = {')+"\n if(typeof window!=='undefined')window.__workoutController=syntheticController;return syntheticController;"+code.slice(end);
 }};
-const server=await createServer({configFile:false,cacheDir:resolve('.sites-runtime/ui3-vite-cache'),define:{'process.env.NEXT_PUBLIC_DC_ANATOMY_TARGET':JSON.stringify('local-development')},resolve:{alias:{'@':resolve('.')}},root:fixture,publicDir:resolve('public'),plugins:[controllerProbe,react()],server:{host:'127.0.0.1',port:37866,strictPort:true,fs:{allow:[resolve('.')]}}});
+const server=await createServer({configFile:false,cacheDir:resolve('.sites-runtime/ui3-vite-cache'),define:{'process.env.NEXT_PUBLIC_DC_ANATOMY_TARGET':JSON.stringify('local-development')},resolve:{alias:{'@':resolve('.')}},root:fixture,publicDir:resolve('public'),plugins:[controllerProbe,react()],server:{host:'127.0.0.1',port:0,strictPort:false,fs:{allow:[resolve('.')]}}});
 let browser,trainingFixture,failSetWrites=false,failTrainingReads=false,patchGate=null,releasePatch=null,trainingReads=0,portraitAccountGate=null;const cleanups=[],errors=[],checks=[],workoutChecks=[];
 try{
- await server.listen();browser=await chromium.launch({executablePath:process.env.DC_CHROMIUM||undefined,headless:true,args:['--no-sandbox']});
+ await server.listen();const origin=new URL(server.resolvedUrls.local[0]).origin;browser=await chromium.launch({executablePath:process.env.DC_CHROMIUM||undefined,headless:true,args:['--no-sandbox']});
  const context=await browser.newContext({viewport:{width:390,height:900},reducedMotion:'reduce'});
  await context.route('**/*',async route=>{
   const r=route.request(),u=new URL(r.url());
-  if(u.pathname==='/lab-motion/index.html'&&u.origin==='http://127.0.0.1:37866')return route.fulfill({status:200,contentType:'text/html',body:'<!doctype html><h1>Powerlifting Judge fixture</h1>'});
+  if(u.pathname==='/lab-motion/index.html'&&u.origin===origin)return route.fulfill({status:200,contentType:'text/html',body:'<!doctype html><h1>Powerlifting Judge fixture</h1>'});
   if(u.hostname!=='127.0.0.1')return route.abort();
   if(u.pathname==='/api/account'&&portraitAccountGate)await portraitAccountGate;
   if(u.pathname==='/api/training'&&trainingFixture){
@@ -110,14 +110,64 @@ try{
   return route.continue();
  });
  const page=await context.newPage();const duplicateKeyErrors=[];page.on('console',m=>{if(m.type()==='error'&&m.text().includes('Encountered two children with the same key'))duplicateKeyErrors.push(m.text());});page.setDefaultTimeout(120000);page.setDefaultNavigationTimeout(120000);page.on('pageerror',e=>{errors.push(e.message);console.error('Browser error:',e.message);});
- if(process.env.DC_OWNER_ONLY==='1'){
+ if(process.env.DC_DOCTOR_HOME_ONLY==='1'){
+  const account={signedIn:true,canManageServices:true,careRole:'clinician'};
+  const reports={week:day,completedThisWeek:1,completedTotal:3,lastCompletedAt:now,programTitle:'Synthetic plan',programStarted:true,pendingCheckins:2};
+  const dashboard={role:'clinician',canAdmin:false,newUsers:1,unread:3,clients:[{id:'synthetic-client',name:'Synthetic patient',phone:'',createdAt:now,unread:3,activity:reports,appointments:[{id:'today',title:'Synthetic visit',state:'scheduled',startsAt:now,paymentState:'unpaid'},{id:'other',title:'Later',state:'scheduled',startsAt:new Date(Date.now()+86400000).toISOString(),paymentState:'unpaid'}]}],reviews:[],requests:[],audit:[]};
+  const pendingFile={id:'synthetic-doc',clientId:'synthetic-client',clientName:'Synthetic patient',filename:'Synthetic medical document.pdf',category:'blood',createdAt:now,review:{state:'pending',version:0,reviewerName:null,updatedAt:null,sharedNote:''}};
+  responses['/api/dashboard']=dashboard;responses['/api/appointments']={...responses['/api/appointments'],appointments:dashboard.clients[0].appointments.map(a=>({...responses['/api/appointments'].appointments[0],...a})),nextOffset:null};responses['/api/documents/reviews']={items:[pendingFile],limited:false};responses['/api/staff-review-queue']={items:[],limited:false};
+  responses['/api/user-management']={permission:'owner',users:[]};responses['/api/account']=account;
+  const cases=[];
+  for(const language of ['he','en'])for(const width of [320,390,1440]){
+   await page.setViewportSize({width,height:900});
+   await page.goto(origin+'/?lang='+language+'&doctorWidth='+width);
+   await page.waitForFunction(()=>location.hash==='#dashboard');
+   const center=page.locator('[data-doctor-home]');await center.waitFor();
+   await page.waitForFunction(()=>document.querySelector('[data-doctor-metric=documents] .doctor-work-metric-number')?.textContent==='1'&&document.querySelector('[data-doctor-metric=appointments] .doctor-work-metric-number')?.textContent==='1');
+   assert.deepEqual(await center.locator('.doctor-work-metric-number').allTextContents(),['1','3','1','2','0']);
+   assert.equal(await page.locator('.dc-premium-hero').count(),0,'Doctor work center is the first home, not training.');
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   if(width<1000){const nav=page.locator('.dc-doctor-task-nav');assert.deepEqual(await nav.locator('button').evaluateAll(nodes=>nodes.map(n=>n.dataset.navTarget)),['dashboard','team','messages','appointments','more']);assert.equal(await nav.locator('[aria-current=page]').getAttribute('data-nav-target'),'dashboard');}
+   await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:join(evidence,'doctor-home-'+language+'-'+width+'.png')});
+   await center.locator('[data-doctor-metric=documents]').click();assert.equal(await page.evaluate(()=>document.activeElement?.id),'doctor-documents');
+   await center.locator('[data-doctor-metric=reports]').click();assert.equal(await page.evaluate(()=>document.activeElement?.id),'doctor-patient-roster');
+   await center.locator('[data-doctor-metric=medical]').click();assert.equal(await page.evaluate(()=>document.activeElement?.id),'doctor-medical-requests');
+   await center.locator('[data-doctor-action=patients]').click();await page.waitForFunction(()=>location.hash==='#team');
+   await page.locator('.dc-topbar-home').click();await center.waitFor();
+   await center.locator('[data-doctor-action=personal]').click();await page.waitForFunction(()=>location.hash==='#home');await page.locator('.dc-premium-hero').waitFor();
+   await page.reload();await page.locator('.dc-premium-hero').waitFor();assert.equal(await page.evaluate(()=>location.hash),'#home');
+   await page.locator('.dc-topbar-home').click();await center.waitFor();
+   await center.locator('[data-doctor-metric=messages]').click();await page.waitForFunction(()=>location.hash==='#messages');
+   await page.locator('.dc-topbar-home').click();await center.waitFor();
+   await center.locator('[data-doctor-metric=appointments]').click();await page.waitForFunction(()=>location.hash==='#appointments');
+   cases.push({language,width,defaultClinical:true,deepLinks:true,personalHome:true,counts:true,taskFocus:true});console.log('PASS medical home',language,width,theme);
+  }
+  await page.goto(origin+'/?lang=en&installed=1#launch');await page.locator('[data-doctor-home]').waitFor();assert.equal(await page.evaluate(()=>location.hash),'#dashboard');
+  // Explicit or newly chosen routes must not be hijacked by a late role response.
+  await page.goto(origin+'/?lang=en#library');await page.locator('.library-toolbar').waitFor();assert.equal(await page.evaluate(()=>location.hash),'#library');
+  let release;portraitAccountGate=new Promise(resolve=>{release=resolve;});
+  await page.goto(origin+'/?lang=en&delay=1');await page.locator('.content .care-empty[role=status]').waitFor();
+  assert.equal(await page.locator('[data-doctor-home]').count(),0);
+  await page.locator('.dc-find-shortcut').click();await page.waitForFunction(()=>location.hash==='#more');release();portraitAccountGate=null;await page.locator('.dc-directory-search').waitFor();assert.equal(await page.evaluate(()=>location.hash),'#more');
+  // A failed document request is never represented as zero.
+  delete responses['/api/documents/reviews'];delete responses['/api/appointments'];await page.goto(origin+'/?lang=en&docerror=1');await page.locator('[data-doctor-home]').waitFor();await page.waitForFunction(()=>document.querySelector('[data-doctor-metric=documents] small')?.textContent==='Currently unavailable');assert.equal(await page.locator('[data-doctor-metric=documents] .doctor-work-metric-number').innerText(),'—');await page.waitForFunction(()=>document.querySelector('[data-doctor-metric=appointments] small')?.textContent==='Currently unavailable');assert.equal(await page.locator('[data-doctor-metric=appointments] .doctor-work-metric-number').innerText(),'—');
+  // Role isolation: no patient, coach, signed-out or admin-only default redirects.
+  for(const role of [null,'coach','dietitian','coordinator','admin','signedOut','error']){
+   responses['/api/account']=role==='error'?undefined:{signedIn:role!=='signedOut',canManageServices:role==='admin',careRole:['admin','signedOut'].includes(role)?null:role};
+   if(role==='admin')responses['/api/account'].careRole=null;
+   await page.goto(origin+'/?lang=en&role='+role);await page.locator('.dc-premium-hero').waitFor();
+   assert.equal(await page.evaluate(()=>location.hash),'');assert.equal(await page.locator('[data-doctor-home],.dc-doctor-task-nav').count(),0);
+  }
+  responses['/api/account']={signedIn:true,canManageServices:false,careRole:null};await page.goto(origin+'/?lang=en&installed=patient#launch');await page.waitForFunction(()=>location.hash==='#plan');assert.equal(await page.locator('[data-doctor-home]').count(),0);
+  assert.deepEqual(errors,[]);assert.deepEqual(duplicateKeyErrors,[]);await writeFile(join(evidence,'doctor-home-results.json'),JSON.stringify({theme,cases,roleIsolation:true,delayedRole:true,documentFailure:true,errors},null,2));console.log(JSON.stringify({theme,doctorHome:cases,errors}));
+ }else if(process.env.DC_OWNER_ONLY==='1'){
   responses['/api/team-photos']={photos:[{memberId:'tamir',url:'/branding/doctorcoach-drc-v1.webp',version:1},{memberId:'nadav',url:'/branding/doctorcoach-drc-v1.webp',version:1},{memberId:'lior',url:'/branding/doctorcoach-drc-v1.webp',version:1}]};
   responses['/api/services']={services:[...defaultServices,{...defaultServices[0],id:'old-coach',provider:'nadav',title:'Retired coach service'},{...defaultServices[0],id:'old-dietitian',provider:'lior',title:'Retired dietitian service'}]};
   const cases=[];
   for(const language of ['he','en'])for(const width of [390,1440]){
    await page.setViewportSize({width,height:900});
    for(const section of ['pro','consult','contact']){
-    await page.goto('http://127.0.0.1:37866/?lang='+language+'&ownerWidth='+width+'#'+section);await page.locator('.dc-ui3').waitFor();await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
+    await page.goto(origin+'/?lang='+language+'&ownerWidth='+width+'#'+section);await page.locator('.dc-ui3').waitFor();await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
     if(section==='pro'){await page.locator('.team-card h2').waitFor();assert.equal(await page.locator('.team-card').count(),1);assert.match(await page.locator('.team-card h2').innerText(),language==='he'?/תמיר עילם/:/Tamir Eilam/);}
     if(section==='consult'){await page.locator('.consultation-workspace .service-catalog .service-card').first().waitFor();assert.equal(await page.locator('.consultation-workspace .service-catalog .service-card').count(),3);}
     const content=await page.locator('main').innerText();assert.doesNotMatch(content,/נדב|Nadav|ליאור זליקסון|Lior Zelikson|Retired coach service|Retired dietitian service/iu);assert.doesNotMatch(await page.locator('main a[href]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href')).join(' ')),/nadav\.ron|liorzelikson|נדב/u);
@@ -129,7 +179,7 @@ try{
   responses['/api/program']={...responses['/api/program'],split:{kind:'ab',days:[{id:'1',label:'A'},{id:'2',label:'B'}],version:1},items:[{...item,dayId:'1',occurrenceId:'program-a',workoutSection:'main'},{...defaultPrescription('goblet'),dayId:'2',occurrenceId:'program-b',workoutSection:'warmup'}]};
   responses['/api/training']={...feed,active:null};const cases=[];
   for(const language of ['he','en'])for(const width of [320,390,1440]){
-   await page.setViewportSize({width,height:900});await page.goto('http://127.0.0.1:37866/?lang='+language+'&programWidth='+width+'#plan');await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
+   await page.setViewportSize({width,height:900});await page.goto(origin+'/?lang='+language+'&programWidth='+width+'#plan');await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
    const overview=page.locator('.program-day-overview');await overview.waitFor();const tiles=overview.locator('[data-program-day]');assert.equal(await tiles.count(),2);assert.equal(await tiles.first().getAttribute('aria-pressed'),'true');await tiles.nth(1).click();assert.equal(await tiles.nth(1).getAttribute('aria-pressed'),'true');assert.deepEqual(await overview.locator('.program-part-readonly small').allTextContents(),['1','0','0']);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await overview.screenshot({path:join(evidence,`self-program-${language}-${width}.png`),style:'.topbar,.mobile-bottom-nav,.dc-task-nav,.whatsapp-booking{visibility:hidden!important}'});
    await page.getByRole('button',{name:language==='he'?'הוספת תרגיל לאימון הנבחר':'Add exercise to selected session',exact:true}).click();await page.waitForFunction(()=>location.hash.startsWith('#library'));await page.locator('.exercise-library .note strong[data-no-translate],.library-workspace .note strong[data-no-translate],.note strong[data-no-translate]').filter({hasText:'B'}).first().waitFor();cases.push({language,width,selectedDay:'B',readOnlyCounts:true,libraryTarget:true});console.log('PASS self program navigator',language,width,theme);
@@ -142,7 +192,7 @@ try{
   responses['/api/notifications']={ownerId:'synthetic-ui3',enabled:true,quiet:false,items:[{id:'record:'+history[0].id,category:'progress',section:'history',text:'Synthetic',count:1,at:history[0].finishedAt}]};
   const cases=[];
   for(const language of ['he','en'])for(const width of [320,390,1440]){
-   await page.setViewportSize({width,height:900});await page.goto('http://127.0.0.1:37866/?lang='+language+'&topicWidth='+width+'#history');
+   await page.setViewportSize({width,height:900});await page.goto(origin+'/?lang='+language+'&topicWidth='+width+'#history');
    const nav=page.locator('.dc-progress-topic-nav');await nav.waitFor();
    await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
    const tiles=nav.locator('button[data-progress-topic]');
@@ -153,6 +203,8 @@ try{
    assert.equal(await page.locator('[data-progress-topic-panel=strength]:visible').count(),0);
    const expectOnly=async(topic)=>{assert.deepEqual(await page.locator('[data-progress-topic-panel]:visible').evaluateAll(nodes=>[...new Set(nodes.map(n=>n.dataset.progressTopicPanel))]),[topic]);assert.equal(await page.evaluate(()=>location.hash),'#history');const overflow=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,overs:[...document.querySelectorAll('body *')].filter(el=>el instanceof HTMLElement&&!el.closest('.sidebar,.mobile-bottom-nav,.dc-task-nav')).map(el=>({cls:el.className,r:el.getBoundingClientRect()})).filter(({r})=>r.width>0&&(r.left<-1||r.right>innerWidth+1)).slice(0,25).map(({cls,r})=>({cls,left:r.left,right:r.right,width:r.width}))}));if(overflow.scroll>width)await page.screenshot({path:join(evidence,'overflow-'+topic+'-'+language+'-'+width+'.png'),fullPage:true});assert.equal(overflow.scroll>width,false,JSON.stringify(overflow));};
    await expectOnly('overview');
+   // Synthetic history is relative to today and may be entirely in the previous month.
+   await page.locator('.smart-training-insights select').first().selectOption('quarter');
    await page.locator('[data-overall-metric=sets]').click();await page.locator('[data-overall-trend=sets]').waitFor();
    await page.locator('[data-overall-metric=volumeKg]').click();await page.locator('[data-overall-trend=volumeKg]').waitFor();
    await page.evaluate(()=>scrollTo(0,0));await nav.screenshot({path:join(evidence,'topics-'+language+'-'+width+'.png'),style:'.topbar,.mobile-bottom-nav,.dc-task-nav,.whatsapp-booking{visibility:hidden!important}'});
@@ -180,7 +232,7 @@ try{
   const cases=[];
   for(const language of ['he','en'])for(const width of [320,390,1440]){
    await page.setViewportSize({width,height:900});
-   await page.goto('http://127.0.0.1:37866/?lang='+language+'#history');
+   await page.goto(origin+'/?lang='+language+'#history');
    await page.locator('[data-progress-topic=body]').click();
    const body=page.locator('[data-progress-card=body] .dc-body-measurements');
    await body.waitFor();
@@ -207,7 +259,7 @@ try{
    await body.locator('[data-body-metric]').selectOption('weight');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await body.screenshot({path:join(evidence,'body-measurements-'+language+'-'+width+'.png')});
-   await page.goto('http://127.0.0.1:37866/?lang='+language+'#nutrition?tab=daily');
+   await page.goto(origin+'/?lang='+language+'#nutrition?tab=daily');
    const details=page.locator('.dc-body-entry-details').first();await details.waitFor();
    await details.locator('summary').click();
    const calf=page.getByLabel(language==='en'?'Right calf (cm)':'היקף תאומים ימין בס״מ',{exact:true});
@@ -223,7 +275,7 @@ try{
   async function verifyStablePortrait(){
   responses['/api/team-photos']={photos:[{memberId:'tamir',url:'/branding/doctorcoach-drc-v1.webp',version:1}]};
   let releasePortraitAccount;portraitAccountGate=new Promise(resolve=>{releasePortraitAccount=resolve;});
-  await page.goto('http://127.0.0.1:37866/?lang=he&portrait=1#home');
+  await page.goto(origin+'/?lang=he&portrait=1#home');
   const portrait=page.locator('.dc-home-medical-portrait img');await portrait.waitFor({state:'attached'});
   assert.equal(await page.locator('[data-home-action-center=personal]').count(),0);
   await portrait.evaluate(img=>img.setAttribute('data-synthetic-stable-portrait','yes'));
@@ -242,7 +294,7 @@ try{
     const controls=await page.locator('button[data-nav-target]:visible').evaluateAll(nodes=>nodes.map(el=>({label:(el.getAttribute('aria-label')||(el.matches('.dc-directory-row,.dc-directory-categories>button,.dc-home-visual-card,.dc-home-support-list button')?el.querySelector('strong')?.textContent:null)||el.innerText).replace(/\s+/g,' ').trim().toLowerCase(),target:el.dataset.navTarget})));
     for(const {label,target} of controls){if(!label)continue;assert.ok(!seen.has(label)||seen.get(label)===target,`Ambiguous navigation: ${language} ${width}: ${label} -> ${seen.get(label)} / ${target}`);seen.set(label,target);}
    };
-   await page.setViewportSize({width,height:900});await page.goto(`http://127.0.0.1:37866/?lang=${language}#home`);
+   await page.setViewportSize({width,height:900});await page.goto(`${origin}/?lang=${language}#home`);
    await page.locator('.dc-premium-hero').waitFor();await page.waitForFunction(()=>document.querySelector('.dc-premium-hero .button'));
    await page.locator('.dc-home-story [data-home-destination=consult]').waitFor();
    await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
@@ -288,7 +340,7 @@ try{
    assert.equal(await judgeShortcut.getAttribute('data-nav-target'),'judge');
    await judgeShortcut.locator('img').scrollIntoViewIfNeeded();
    await page.waitForFunction(()=>{const image=document.querySelector('.dc-judge-art img');return image?.complete&&image.naturalWidth===1080;});
-   await judgeShortcut.click();await page.waitForURL(`http://127.0.0.1:37866/lab-motion/index.html?lang=${language}`);
+   await judgeShortcut.click();await page.waitForURL(`${origin}/lab-motion/index.html?lang=${language}`);
    await page.goBack();await page.locator('.dc-judge-shortcut').waitFor();
    const homeOrder=await page.locator('.dc-home-story [data-home-destination]').evaluateAll(nodes=>nodes.map(e=>e.dataset.homeDestination));
    assert.deepEqual(homeOrder,['plan','history','consult','learn','library']);
@@ -330,8 +382,8 @@ try{
    await page.locator('.dc-find-shortcut').click();await page.waitForFunction(()=>location.hash==='#more');await auditNav();
    const search=page.locator('.dc-directory-search input');await search.waitFor();assert.equal(await search.evaluate(e=>e===document.activeElement),true);
    await search.fill(en?'powerlifting judge':'שופט');
-   await page.locator('.dc-directory-row[data-nav-target=judge]').click();await page.waitForURL(`http://127.0.0.1:37866/lab-motion/index.html?lang=${language}`);
-   await page.goto(`http://127.0.0.1:37866/?lang=${language}#more`);await search.waitFor();
+   await page.locator('.dc-directory-row[data-nav-target=judge]').click();await page.waitForURL(`${origin}/lab-motion/index.html?lang=${language}`);
+   await page.goto(`${origin}/?lang=${language}#more`);await search.waitFor();
    await search.fill(en?'squat':'סקוואט');
    const result=page.getByRole('button',{name:en?/Exercise library/:/ספריית תרגילים/}).filter({has:page.locator('.dc-directory-icon')});
    await result.click();await page.locator('.dc-section-tabs').waitFor();assert.equal(await page.evaluate(()=>location.hash),'#library');
@@ -347,7 +399,7 @@ try{
    // Use disposable fixture history for the personal progress overview and chart selection.
    const originalTraining=responses['/api/training'];
    responses['/api/training']={...feed,history:history.map(s=>({...s,items:[...s.items,{...s.items[0],exerciseId:'deadlift',name:'דדליפט',results:[{done:true,amount:5,weight:100,actualRpe:8}],sets:1}],plannedSets:4,completedSets:4})),stats:{...feed.stats,sets:16}};
-   await page.goto(`http://127.0.0.1:37866/?lang=${language}#history`);await page.reload();
+   await page.goto(`${origin}/?lang=${language}#history`);await page.reload();
    const dashboard=page.locator('.dc-progress-dashboard');await dashboard.waitFor({state:'attached'});
    const report=page.locator('.dc-weekly-prominent');await report.locator('.dc-weekly-smart').waitFor();assert.equal(await page.locator('.weekly-progress').count(),1);
    assert.equal(await page.evaluate(()=>!!(document.querySelector('.dc-weekly-prominent').compareDocumentPosition(document.querySelector('.dc-progress-dashboard'))&Node.DOCUMENT_POSITION_FOLLOWING)),true);
@@ -379,7 +431,7 @@ try{
    responses['/api/training']=originalTraining;
    // Home arrangement uses a disposable account preference fixture; compare true DOM order after reload.
    const defaultHome=structuredClone(responses['/api/preferences/home']);responses['/api/training']={...feed,active:null};
-   await page.goto(`http://127.0.0.1:37866/?lang=${language}#home`);await page.reload();
+   await page.goto(`${origin}/?lang=${language}#home`);await page.reload();
    const readyRow=page.locator('[data-home-action=readiness]');await readyRow.waitFor();assert.match(await readyRow.innerText(),en?/Readiness report saved today/:/דיווח מוכנות נשמר היום/);
    assert.equal(await page.locator('[data-home-action=readiness]').count(),1);
    if(width===390){await readyRow.click();await page.waitForFunction(()=>location.hash==='#readiness');await page.locator('.dc-topbar-home').click();await page.locator('[data-home-action=readiness]').waitFor();}
@@ -425,7 +477,7 @@ try{
    responses['/api/training']={...baseTraining,active:opts.active?active:null,history:opts.saved?history:[],stats:{total:opts.saved?1:0,week:opts.saved?1:0,sets:opts.saved?3:0}};
    responses['/api/program']={...baseProgram,items:opts.program?[item]:[],access:opts.program?access:{mode:'coached',canBuild:false,canStart:false,programId:null,programTitle:null,selfUntil:null}};
    await page.setViewportSize({width,height:900});
-   await page.goto(`http://127.0.0.1:37866/?lang=${language}&firstweek=${path}-${width}-${Math.random()}#home`);
+   await page.goto(`${origin}/?lang=${language}&firstweek=${path}-${width}-${Math.random()}#home`);
    await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
   };
   for(const language of ['he','en'])for(const width of [320,390,1440]){
@@ -481,7 +533,7 @@ try{
   responses['/api/onboarding']=baseOnboarding;responses['/api/training']={...baseTraining,active:null};responses['/api/program']={...baseProgram,items:[],access:{mode:'coached',canBuild:false,canStart:false,programId:null,programTitle:null,selfUntil:null}};
   const priorNotifications=responses['/api/notifications'];
   responses['/api/notifications']={ownerId:'synthetic-ui3',enabled:true,quiet:false,items:[{id:'program:fixture',category:'team',section:'care',text:'Synthetic'},{id:'checkin:fixture',category:'rehab',section:'care',text:'Synthetic'},{id:'appointments:fixture',kind:'appointment',category:'appointments',section:'appointments',at:new Date(Date.now()+3600000).toISOString(),text:'Synthetic'}]};
-  await page.goto('http://127.0.0.1:37866/?lang=en&program-pending=1#home');await page.reload();
+  await page.goto(origin+'/?lang=en&program-pending=1#home');await page.reload();
   const pending=page.locator('.dc-home-action-center');
   await pending.getByRole('button',{name:'Review team program',exact:true}).waitFor();
   await pending.locator('[data-home-action=appointment]').waitFor();assert.equal(await pending.locator('[data-nav-target=care]').count(),1);
@@ -489,16 +541,16 @@ try{
   responses['/api/notifications']={...responses['/api/notifications'],quiet:true};await page.locator('.dc-topbar-home').click();await pending.getByRole('button',{name:'Contact & coaching enquiries',exact:true}).waitFor();assert.equal(await pending.locator('[data-home-action=appointment]').count(),0);
   responses['/api/notifications']=priorNotifications;responses['/api/training']=baseTraining;responses['/api/program']=baseProgram;
   responses['/api/account']={signedIn:true,canManageServices:false,careRole:'coach'};
-  await page.setViewportSize({width:390,height:900});await page.goto('http://127.0.0.1:37866/?lang=he#home');
+  await page.setViewportSize({width:390,height:900});await page.goto(origin+'/?lang=he#home');
   await page.locator('.dc-staff-home').waitFor();await page.locator('.dc-find-shortcut').click();await page.locator('[data-category=staff]').click();await page.locator('.dc-directory-row').filter({hasText:'ניהול מתאמנים'}).waitFor();
   assert.equal(await page.locator('.dc-directory-row').filter({hasText:'ניהול שירותים'}).count(),0);
   responses['/api/account']={signedIn:true,canManageServices:false,careRole:null};
   await verifyStablePortrait();
   responses['/api/onboarding'].trainingBlocked=true;
-  await page.goto('http://127.0.0.1:37866/?lang=he#home');await page.reload();
+  await page.goto(origin+'/?lang=he#home');await page.reload();
   await page.locator('.dc-premium-hero').getByRole('button',{name:'לשליחת הודעה לצוות הרפואי',exact:true}).waitFor();
   assert.equal(await page.locator('.dc-premium-hero .button').count(),1);assert.equal(await page.locator('#home-workout-progress').count(),0);
-  await page.goto('http://127.0.0.1:37866/?lang=he#workout');await page.reload();await page.locator('.workout-exercises .care-form').waitFor();assert.equal(await page.locator('.dc-workout-guide').count(),0,'No active training guidance during a medical review');
+  await page.goto(origin+'/?lang=he#workout');await page.reload();await page.locator('.workout-exercises .care-form').waitFor();assert.equal(await page.locator('.dc-workout-guide').count(),0,'No active training guidance during a medical review');
   assert.deepEqual(errors,[]);await writeFile(join(evidence,'navigation-results.json'),JSON.stringify({cases,weekChecks,staff:true,homeStory:true,portraitFallback:true,medicalHold:true,errors},null,2));console.log(JSON.stringify({navigationRefresh:cases,weekChecks,staff:true,errors}));
   }
  }else{
@@ -514,7 +566,7 @@ try{
    const previous=await trainingFixture.training.start(client.userId,{requestId:randomUUID(),before:0});
    responses['/api/program']={...responses['/api/program'],items:await trainingFixture.training.getPlan(client.userId)};
    await page.setViewportSize({width,height:900});
-   await page.goto(`http://127.0.0.1:37866/?lang=${language}&guided=${previous.id}#workout`);await page.reload();
+   await page.goto(`${origin}/?lang=${language}&guided=${previous.id}#workout`);await page.reload();
    const guide=page.locator('.dc-workout-guide');await guide.waitFor();
    assert.equal(await guide.getAttribute('data-workout-guide'),'open');assert.equal(await guide.getAttribute('data-guide-phase'),'record');
    assert.equal(await page.locator('.next-workout-set').count(),0,'The action card replaces the obsolete next-set card');
@@ -568,7 +620,7 @@ try{
    const past=new Date(Date.now()-2*86400000);const pastStart=new Date(past.getTime()-1800000);
    trainingFixture.sql.prepare('UPDATE training_sessions SET finished_at=?,started_at=? WHERE id=? AND owner_id=?').run(past.toISOString(),pastStart.toISOString(),previous.id,client.userId);
    const priorSets=structuredClone((await trainingFixture.training.feed(client.userId)).history[0].items);
-   await page.goto(`http://127.0.0.1:37866/?lang=${language}&followup=${previous.id}#home`);await page.reload();
+   await page.goto(`${origin}/?lang=${language}&followup=${previous.id}#home`);await page.reload();
    const follow=page.locator('.dc-home-followup');await follow.waitFor();assert.equal(await follow.getAttribute('data-home-followup'),previous.id);
    await follow.locator('.dc-home-followup-heading .button').click();const form=follow.locator('[data-workout-followup]');await form.waitFor();await follow.screenshot({path:join(evidence,`home-followup-${language}-${width}.png`),style:'.mobile-bottom-nav,.topbar,.toast{visibility:hidden!important}'});
    const select=form.locator('[data-slot=select-trigger]');await select.click();await page.getByRole('option',{name:'0',exact:true}).click();
@@ -580,7 +632,7 @@ try{
   const started=await trainingFixture.training.start(client.userId,{requestId:randomUUID(),before:0});
   const benchAnchor=workoutExerciseAnchor(started.id,started.items[0]);
   responses['/api/program']={...responses['/api/program'],items:await trainingFixture.training.getPlan(client.userId)};
-  await page.setViewportSize({width,height:900});await page.goto(`http://127.0.0.1:37866/?lang=${language}#workout`);await page.reload();
+  await page.setViewportSize({width,height:900});await page.goto(`${origin}/?lang=${language}#workout`);await page.reload();
   if(await page.locator('.session-exercise .exercise-disclosure-toggle').first().getAttribute('aria-expanded')==='false')await page.locator('.session-exercise .exercise-disclosure-toggle').first().click();
   const view=page.locator('.dc-workout-view');await view.waitFor();
   if(workout4){const guide=page.locator('.dc-workout-guide');await guide.waitFor();assert.equal(await guide.getAttribute('data-workout-guide'),'closed','Experienced accounts start with guidance collapsed');assert.equal(await guide.locator('.dc-workout-action-snapshot').isVisible(),true);await guide.locator('.dc-workout-guide-toggle').click();assert.equal(await guide.getAttribute('data-workout-guide'),'open');await guide.locator('.dc-workout-guide-toggle').click();}
@@ -636,7 +688,7 @@ try{
    const timerLabels=await timer.locator('.button span').evaluateAll(nodes=>nodes.map(node=>{const range=document.createRange();range.selectNodeContents(node);return {height:range.getBoundingClientRect().height,font:parseFloat(getComputedStyle(node).fontSize)}}));
    assert.ok(timerLabels.length>0&&timerLabels.every(label=>label.height<=label.font*1.8),'Timer action text must remain on one line: '+JSON.stringify(timerLabels));
    await timer.getByRole('button',{name:language==='en'?'Start':'התחלה',exact:true}).click();
-   await page.goto('http://127.0.0.1:37866/?lang='+language+'#plan');await page.locator('.plan-workspace').waitFor();await page.goto('http://127.0.0.1:37866/?lang='+language+'#workout');await timer.waitFor();await page.waitForTimeout(1200);
+   await page.goto(origin+'/?lang='+language+'#plan');await page.locator('.plan-workspace').waitFor();await page.goto(origin+'/?lang='+language+'#workout');await timer.waitFor();await page.waitForTimeout(1200);
    assert.notEqual(await timer.locator('output').textContent(),'01:30','Timer survives navigation');await timer.getByRole('button',{name:language==='en'?'Pause':'השהיה',exact:true}).click();
   }
   await page.reload();if(await page.locator('.session-exercise .exercise-disclosure-toggle').first().getAttribute('aria-expanded')==='false')await page.locator('.session-exercise .exercise-disclosure-toggle').first().click();
@@ -662,12 +714,12 @@ try{
    const held=await trainingFixture.training.start(client.userId,{requestId:randomUUID(),before:0});
    await trainingFixture.training.patch(client.userId,{action:'set',id:held.id,version:held.version,exerciseId:'bench',setIndex:0,done:true,weight:20,amount:10,actualRpe:8});
    responses['/api/onboarding'].trainingBlocked=true;
-   await page.goto('http://127.0.0.1:37866/?lang=he&held=1#workout');await page.reload();await page.locator('.workout-exercises .care-form').waitFor();
+   await page.goto(origin+'/?lang=he&held=1#workout');await page.reload();await page.locator('.workout-exercises .care-form').waitFor();
    await page.locator('.finish-card .button.primary').click();const dialog=page.getByRole('dialog');await dialog.locator('input').first().fill('0');await dialog.locator('button[type=submit]').click();
    const post=page.locator('.dc-post-workout');await post.waitFor();assert.equal(await post.getAttribute('data-post-workout-next'),'review');
    assert.equal(await post.locator('[data-post-workout-action=messages]').count(),1);assert.equal(await post.locator('[data-post-workout-action=plan],[data-post-workout-action=readiness]').count(),0);
-   await page.goto('http://127.0.0.1:37866/?lang=he&held=weekly#history');await page.reload();await page.locator('.dc-weekly-smart').waitFor();assert.equal(await page.locator('[data-weekly-next-edit]').count(),0);
-   await page.goto('http://127.0.0.1:37866/?lang=he&held=empty#workout');await page.reload();await page.locator('.care-empty').getByRole('heading',{name:'פתיחת אימון מושהית עד לבירור רפואי'}).waitFor();assert.equal(await page.locator('.dc-workout-guide').count(),0);
+   await page.goto(origin+'/?lang=he&held=weekly#history');await page.reload();await page.locator('.dc-weekly-smart').waitFor();assert.equal(await page.locator('[data-weekly-next-edit]').count(),0);
+   await page.goto(origin+'/?lang=he&held=empty#workout');await page.reload();await page.locator('.care-empty').getByRole('heading',{name:'פתיחת אימון מושהית עד לבירור רפואי'}).waitFor();assert.equal(await page.locator('.dc-workout-guide').count(),0);
    responses['/api/onboarding'].trainingBlocked=false;
   }
   workoutChecks.push({language,width,save:true,edit:true,reload:true,finish:true,history:true,nextLoad:true,recovery});console.log('PASS SQLite workout save/edit/reload/finish/history/next-load',theme,language,width);
@@ -676,19 +728,19 @@ try{
  for(const width of matrixWidths){
   await page.setViewportSize({width,height:900});
   for(const section of (process.env.DC_UI3_SECTIONS?.split(',')??['home','plan','workout','history','learn','library','details','recovery','consult','care','more'])){
-   await page.goto(`http://127.0.0.1:37866/?lang=he#${section==='details'?'library?exercise=bench':section}`);await page.locator('.dc-ui3').waitFor();await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);await page.waitForTimeout(900);if(section==='workout')if(await page.locator('.session-exercise .exercise-disclosure-toggle').first().getAttribute('aria-expanded')==='false')await page.locator('.session-exercise .exercise-disclosure-toggle').first().click();
+   await page.goto(`${origin}/?lang=he#${section==='details'?'library?exercise=bench':section}`);await page.locator('.dc-ui3').waitFor();await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);await page.waitForTimeout(900);if(section==='workout')if(await page.locator('.session-exercise .exercise-disclosure-toggle').first().getAttribute('aria-expanded')==='false')await page.locator('.session-exercise .exercise-disclosure-toggle').first().click();
    const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth);assert.equal(overflow,false,`${section} overflows at ${width}`);
    await page.evaluate(()=>scrollTo(0,0));
    if(section==='home'){if(width<=760){const nav=await page.locator('.mobile-bottom-nav').evaluate(el=>({text:getComputedStyle(el.querySelector('button.active')).color,background:getComputedStyle(el).backgroundColor}));assert.ok(contrast(rgbHex(nav.text),rgbHex(nav.background))>=4.5,'Active navigation text contrast in '+theme+': '+JSON.stringify(nav));}const hero=await page.locator('.dc-premium-hero').evaluate(el=>({heading:getComputedStyle(el.querySelector('h2')).color,background:getComputedStyle(el).getPropertyValue('--dc-background').trim(),body:getComputedStyle(el.querySelector('p')).color}));assert.equal(hero.heading,'rgb(255, 255, 255)','Image hero heading must stay readable in '+theme);assert.equal(hero.body,'rgb(197, 212, 223)','Image hero description must stay readable in '+theme);assert.equal(hero.background,'#030b14','Narrow image overlay must retain its dark background');const colors=await page.locator('.dc-premium-hero .button').evaluate(el=>({background:getComputedStyle(el).backgroundColor,button:getComputedStyle(el).getPropertyValue('--dc-button').trim()}));assert.equal(colors.background,buttonRgb,JSON.stringify(colors));assert.equal(colors.button.toLowerCase(),colorsFor(appearance).button.toLowerCase(),JSON.stringify(colors));}
    if(section==='details')assert.equal(await page.locator('.care-gate').count(),0,'Exercise detail must load, not show a sign-in gate');if(section==='history'){await page.locator('.dc-progress-consistency-details>summary').click();const labels=await page.locator('.dc-progress-consistency-details .training-metrics > div > span').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().width));assert.ok(labels.length>0);assert.ok(labels.every(w=>w>=96),'Consistency metric labels must remain readable: '+labels.join(','));}await page.screenshot({path:join(evidence,`${section}-${width}.png`),fullPage:true});if(section==='home')await page.screenshot({path:join(evidence,`home-${width}-viewport.png`)});if(section==='history'){await page.locator('[data-progress-topic=activity]').click();await page.locator('[data-progress-card=recovery] .activity-card').first().screenshot({path:join(evidence,`cardio-${width}.png`),style:'.topbar,.mobile-bottom-nav{visibility:hidden!important}'});await page.locator('[data-progress-topic=strength]').click();await page.locator('.dc-progress-advanced-analysis>summary').click();await page.locator('.performance-panel').screenshot({path:join(evidence,`strength-${width}.png`),style:'.topbar,.mobile-bottom-nav{visibility:hidden!important}'});}checks.push({section,width,overflow});
   }
  }
- await page.setViewportSize({width:390,height:900});await page.goto('http://127.0.0.1:37866/?lang=he#workout');await page.getByRole('region',{name:'טיימר מנוחה'}).waitFor();
+ await page.setViewportSize({width:390,height:900});await page.goto(origin+'/?lang=he#workout');await page.getByRole('region',{name:'טיימר מנוחה'}).waitFor();
  const timer=page.getByRole('region',{name:'טיימר מנוחה'});await timer.getByRole('button',{name:'התחלה',exact:true}).click();await page.waitForTimeout(1200);assert.notEqual(await timer.locator('output').textContent(),'01:30');await timer.getByRole('button',{name:'השהיה',exact:true}).click();const paused=await timer.locator('output').textContent();await page.waitForTimeout(1100);assert.equal(await timer.locator('output').textContent(),paused);await timer.getByRole('button',{name:'איפוס',exact:true}).click();assert.equal(await timer.locator('output').textContent(),'01:30');
- for(const width of matrixWidths){await page.setViewportSize({width,height:900});for(const section of (process.env.DC_UI3_SECTIONS?.split(',')??['home','plan','workout','history','learn','library','details','recovery','consult','care','more'])){await page.goto(`http://127.0.0.1:37866/?lang=en#${section==='details'?'library?exercise=bench':section}`);await page.locator('.dc-ui3').waitFor();await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);await page.waitForTimeout(800);assert.equal(await page.locator('html').getAttribute('dir'),'ltr');if(workout4&&section==='workout'){await page.getByRole('button',{name:'Complete set',exact:true}).first().waitFor();assert.equal(await page.locator('.next-set-badge').first().textContent(),'Next set');}assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);if(section==='details')assert.equal(await page.locator('.care-gate').count(),0,'Exercise detail must load, not show a sign-in gate');if(section==='history'){await page.locator('.dc-progress-consistency-details>summary').click();const labels=await page.locator('.dc-progress-consistency-details .training-metrics > div > span').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().width));assert.ok(labels.length>0);assert.ok(labels.every(w=>w>=96),'Consistency metric labels must remain readable: '+labels.join(','));}await page.screenshot({path:join(evidence,`${section}-${width}-en.png`),fullPage:true});checks.push({section,width,language:'en',overflow:false});}}
+ for(const width of matrixWidths){await page.setViewportSize({width,height:900});for(const section of (process.env.DC_UI3_SECTIONS?.split(',')??['home','plan','workout','history','learn','library','details','recovery','consult','care','more'])){await page.goto(`${origin}/?lang=en#${section==='details'?'library?exercise=bench':section}`);await page.locator('.dc-ui3').waitFor();await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);await page.waitForTimeout(800);assert.equal(await page.locator('html').getAttribute('dir'),'ltr');if(workout4&&section==='workout'){await page.getByRole('button',{name:'Complete set',exact:true}).first().waitFor();assert.equal(await page.locator('.next-set-badge').first().textContent(),'Next set');}assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);if(section==='details')assert.equal(await page.locator('.care-gate').count(),0,'Exercise detail must load, not show a sign-in gate');if(section==='history'){await page.locator('.dc-progress-consistency-details>summary').click();const labels=await page.locator('.dc-progress-consistency-details .training-metrics > div > span').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().width));assert.ok(labels.length>0);assert.ok(labels.every(w=>w>=96),'Consistency metric labels must remain readable: '+labels.join(','));}await page.screenshot({path:join(evidence,`${section}-${width}-en.png`),fullPage:true});checks.push({section,width,language:'en',overflow:false});}}
  await page.setViewportSize({width:390,height:900});
  responses['/api/onboarding'].trainingBlocked=true;
- await page.goto('http://127.0.0.1:37866/?lang=he#home');await page.reload();await page.locator('.dc-premium-hero').waitFor();await page.waitForTimeout(500);assert.equal(await page.locator('.dc-premium-hero').getByRole('button',{name:'לשליחת הודעה לצוות הרפואי',exact:true}).count(),1);assert.equal(await page.locator('.dc-premium-hero .button').count(),1);await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,'home-blocked-390.png')});
+ await page.goto(origin+'/?lang=he#home');await page.reload();await page.locator('.dc-premium-hero').waitFor();await page.waitForTimeout(500);assert.equal(await page.locator('.dc-premium-hero').getByRole('button',{name:'לשליחת הודעה לצוות הרפואי',exact:true}).count(),1);assert.equal(await page.locator('.dc-premium-hero .button').count(),1);await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,'home-blocked-390.png')});
  responses['/api/onboarding'].trainingBlocked=false;responses['/api/activity'].summary.today=null;responses['/api/wellness'].records=[];
  await page.reload();await page.locator('.dc-premium-hero').waitFor();await page.waitForTimeout(500);assert.equal(await page.locator('.dc-ui3-rings strong').nth(1).textContent(),'—');assert.equal(await page.locator('.dc-ui3-rings strong').nth(2).textContent(),'—');await page.screenshot({path:join(evidence,'home-empty-390.png')});
 
@@ -702,7 +754,7 @@ try{
  for(const width of matrixWidths)for(const language of ['he','en'])for(const section of (workout4?[]:['dashboard','users'])){
   responses['/api/account']={signedIn:true,canManageServices:section==='users',careRole:section==='users'?'clinician':'coach'};
   await page.setViewportSize({width,height:900});
-  await page.goto(`http://127.0.0.1:37866/?lang=${language}#${section}`);
+  await page.goto(`${origin}/?lang=${language}#${section}`);
   await page.locator('.dc-ui3').waitFor();await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
   await page.getByText('Synthetic QA Trainee',{exact:true}).waitFor();
   assert.equal(await page.locator('.care-gate').count(),0,`${section} must load synthetic staff data`);
