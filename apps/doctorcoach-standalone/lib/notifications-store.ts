@@ -1,3 +1,4 @@
+import {consultationRemindersStore} from './consultation-reminders-store.ts';
 import {smartNotifications,type SmartNotification} from './smart-notifications.ts';
 import {notificationPreferencesStore,quietNow} from './notification-preferences.ts';
 import {teamTasksStore} from './team-tasks-store.ts';
@@ -51,6 +52,9 @@ export function notificationsStore(db:D1Database,config:CareConfig={}){
  const coordination=roleNow?.role==='coordinator'?await teamTasksStore(db,config).coordinatorFollowupNotification(u):null;
  if(roleNow?.role==='coordinator'&&!(await onboardingStore(db,config).consentState(u.userId)).notifications)return {enabled:false,items:[]};
  if(coordination?.n){items.push({id:'care-followup:'+coordination.id+':'+coordination.version,category:'team',section:'dashboard',kind:'care-followup',text:`${coordination.n} משימות תיאום מעקב ממתינות`,count:coordination.n});}
+ const due=await consultationRemindersStore(db,config).dueCount(u.userId);
+ if(!(await onboardingStore(db,config).consentState(u.userId)).notifications)return {enabled:false,items:[]};
+ if(due.n)items.push({id:'consultation-tasks:'+due.today,category:'team',section:'home',text:'עדכון אישי ממתין לך באפליקציה.'});
  const dismissed=new Set(dismissals.results.map(d=>d.notification_id));
  const quiet=quietNow(prefs.preferences);
  return {enabled:true,quiet,items:quiet?[]:[...new Map([...items,...extra].filter(i=>prefs.preferences.categories[i.category]&&!dismissed.has(i.id)).map(i=>[i.id,i])).values()]};

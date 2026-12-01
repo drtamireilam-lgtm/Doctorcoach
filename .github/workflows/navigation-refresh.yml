@@ -40,6 +40,9 @@ on:
       - 'apps/doctorcoach-standalone/components/consultation-summary.tsx'
       - 'apps/doctorcoach-standalone/components/consultation-patient-progress.tsx'
       - 'apps/doctorcoach-standalone/components/consultation-actions-inbox.tsx'
+      - 'apps/doctorcoach-standalone/components/consultation-reminders.tsx'
+      - 'apps/doctorcoach-standalone/lib/consultation-reminders*.ts'
+      - 'apps/doctorcoach-standalone/tests/consultation-reminders.test.mjs'
       - 'apps/doctorcoach-standalone/lib/consultation-patient-progress*.ts'
       - 'apps/doctorcoach-standalone/drizzle/0069_consultation_patient_progress.sql'
       - 'apps/doctorcoach-standalone/tests/consultation-patient-progress.test.mjs'
@@ -80,7 +83,7 @@ jobs:
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: node --experimental-strip-types --test tests/navigation-directory.test.mjs tests/mobile-navigation.test.mjs tests/navigation-tour.test.mjs tests/trainee-ux-refactor.test.mjs tests/trainee-home-ui.test.mjs tests/consultation-dictation.test.mjs tests/program-dictation.test.mjs tests/set-dictation.test.mjs tests/voice-browser-compatibility.test.mjs tests/medical-followups.test.mjs tests/team-tasks.test.mjs tests/consultation-summary.test.mjs tests/consultation-patient-progress.test.mjs
+      - run: node --experimental-strip-types --test tests/navigation-directory.test.mjs tests/mobile-navigation.test.mjs tests/navigation-tour.test.mjs tests/trainee-ux-refactor.test.mjs tests/trainee-home-ui.test.mjs tests/consultation-dictation.test.mjs tests/program-dictation.test.mjs tests/set-dictation.test.mjs tests/voice-browser-compatibility.test.mjs tests/medical-followups.test.mjs tests/team-tasks.test.mjs tests/consultation-summary.test.mjs tests/consultation-patient-progress.test.mjs tests/consultation-reminders.test.mjs
       - name: Structured consultation summary, local dictation and patient sharing
         env:
           DC_CHROMIUM: /usr/bin/google-chrome

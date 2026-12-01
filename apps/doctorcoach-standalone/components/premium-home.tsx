@@ -12,6 +12,7 @@ import {ownedWellness,type PersonalHomeActions} from '../lib/home-actions';
 import {HomeActionUpdates,HomeWeeklyPreview} from './home-action-updates';
 import {useLanguage} from './language-provider';
 import {PremiumCard,ProgressRing} from './premium-ui';
+import {PatientConsultationReminders} from './consultation-reminders';
 import {TeamPortrait} from './team-profiles';
 
 export type DashboardProps={personalActions?:PersonalHomeActions;firstWeekPrimary?:boolean;followupContent?:ReactNode;firstWeekContent?:ReactNode;arrangement?:HomeArrangement;layoutControl?:ReactNode;todayWorkoutContent?:ReactNode;nextStepContent?:ReactNode;go:(section:string)=>void;completed:boolean;returning:boolean;weeklyWorkouts:number|null;activeWorkout:boolean;trainingBlocked:boolean;workoutAction?:ReactNode;exerciseCount?:number;name?:string;programTitle?:string|null;workoutProgress?:{completed:number;planned:number}|null};
@@ -47,7 +48,8 @@ export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout
  const updates=personalActions?.profileReady?<HomeActionUpdates key={personalActions.ownerId} context={personalActions} wellness={personalWellness} go={go}/>:null;
  const carePrimary=personalActions?.primaryTarget==='care'||personalActions?.primaryTarget==='messages';
  const primaryTitle=carePrimary?t('הליווי שלי','My care and support'):personalActions?.primaryTarget==='onboarding'?t('מתחילים יחד','Let’s get started'):personalActions?.primaryTarget==='membership'||personalActions?.primaryTarget==='contact'?t('הצעד הבא שלי','My next step'):t('האימונים שלי','My training');
- const dailyActions=(updates||followupContent)?<div className="dc-home-daily-actions">{followupContent}{updates}</div>:null;
+ const taskReminders=owner?<PatientConsultationReminders key={owner} ownerId={owner}/>:null;
+ const dailyActions=(updates||followupContent||taskReminders)?<div className="dc-home-daily-actions">{followupContent}{taskReminders}{updates}</div>:null;
  const primaryCards:Record<HomePrimary,ReactNode>={training:firstWeekPrimary&&firstWeekContent?<div key="training" data-home-destination="plan" className="dc-home-journey-primary">{firstWeekContent}{dailyActions}</div>:<PremiumCard key="training" className="dc-premium-hero dc-home-training-card">
      <div className="dc-home-art dc-home-training-art">{carePrimary?<img className="dc-ui3-hero-image" src="/doctorcoach-clear/support-cover.webp" alt="" width="1080" height="608" fetchPriority="high"/>:<img className="dc-ui3-hero-image" src="/doctorcoach-clear/training-cover.webp" alt="" width="1439" height="810" fetchPriority="high"/>}<span className="dc-home-art-symbol">{carePrimary?<HeartPulse size={25} aria-hidden="true"/>:<Dumbbell size={25} aria-hidden="true"/>}</span></div>
      <div className="dc-premium-hero-content dc-home-card-copy" data-home-destination="plan">

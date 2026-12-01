@@ -16,7 +16,7 @@ export function parseConsultationContent(input:unknown):ConsultationContent{
  const day=textField(p.followupDate??'','מועד מעקב',10);
  if(day&&(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(day+'T12:00:00Z'))||new Date(day+'T12:00:00Z').toISOString().slice(0,10)!==day||day<'2000-01-01'||day>'2100-12-31'))throw new TrainingError('בחרו מועד מעקב תקין.');
  out.followupDate=day;
- if(p.actions!==undefined){if(!Array.isArray(p.actions)||p.actions.length>12)throw new TrainingError('ניתן לבחור עד 12 משימות למטופל.');const ids=new Set<string>();const actions=p.actions.map(value=>{const action=inputRecord(value),id=validId(action.id),title=textField(action.title,'הנחיה למטופל',300,2);if(ids.has(id))throw new TrainingError('מזהה משימה כפול.');ids.add(id);return {id,title};});if(actions.length)out.actions=actions;}
+ if(p.actions!==undefined){if(!Array.isArray(p.actions)||p.actions.length>12)throw new TrainingError('ניתן לבחור עד 12 משימות למטופל.');const ids=new Set<string>();const actions=p.actions.map(value=>{const action=inputRecord(value),id=validId(action.id),title=textField(action.title,'הנחיה למטופל',300,2);if(ids.has(id))throw new TrainingError('מזהה משימה כפול.');ids.add(id);const dueDay=textField(action.dueDay??'','מועד יעד למשימה',10);if(dueDay&&(!/^\d{4}-\d{2}-\d{2}$/.test(dueDay)||!Number.isFinite(Date.parse(dueDay+'T12:00:00Z'))||new Date(dueDay+'T12:00:00Z').toISOString().slice(0,10)!==dueDay||dueDay<'2000-01-01'||dueDay>'2100-12-31'))throw new TrainingError('בחרו מועד יעד תקין למשימה.');return {id,title,...(dueDay?{dueDay}:{})};});if(actions.length)out.actions=actions;}
  return out;
 }
 export function consultationSummaryStore(db:D1Database,config:CareConfig={}){

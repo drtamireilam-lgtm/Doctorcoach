@@ -36,13 +36,13 @@ export function consultationPatientProgressStore(db:D1Database,config:CareConfig
   await docs.requireGuard(finalGuard);
   return {appointmentId,clientId,summaryVersion:s.version,isPatient:self,canRespond,acknowledgedAt:ack?.created_at??null,items:actions(s).map(a=>{const e=byItem.get(a.id);return {...a,revision:e?.revision??0,reportedDone:!!e?.reported_done,updatedAt:e?.created_at??null,documents:e?(JSON.parse(e.documents_json) as string[]).flatMap(id=>fileMap.has(id)?[fileMap.get(id)!]:[]):[]};})};
  }
- return {get,async list(user:StaffIdentity,target:string):Promise<ConsultationActionList>{
+ return {get,async list(user:StaffIdentity,target:string,focus?:string):Promise<ConsultationActionList>{
   const {clientId,guard}=await access(user,target);
   const rows=(await db.prepare(`SELECT a.id appointmentId,a.title,a.starts_at startsAt,s.version summaryVersion,
    (SELECT e.created_at FROM consultation_patient_events e WHERE e.summary_id=s.id AND e.item_id='ack' AND e.actor_id=a.client_id ORDER BY e.revision DESC LIMIT 1) acknowledgedAt,
    COALESCE(json_array_length(json_extract(s.content_json,'$.actions')),0) taskCount,
    (SELECT COUNT(*) FROM json_each(s.content_json,'$.actions') item WHERE COALESCE((SELECT e.reported_done FROM consultation_patient_events e WHERE e.summary_id=s.id AND e.item_id=json_extract(item.value,'$.id') AND e.actor_id=a.client_id ORDER BY e.revision DESC LIMIT 1),0)=1) reportedCount
-   FROM consultation_summary_events s JOIN care_appointments a ON a.id=s.appointment_id WHERE a.client_id=? AND a.provider='tamir' AND s.state='shared' AND s.version=(SELECT MAX(version) FROM consultation_summary_events WHERE appointment_id=a.id AND state='shared') AND (${guard.sql}) ORDER BY s.created_at DESC,a.id LIMIT 31`).bind(clientId,...guard.args).all<ConsultationActionListItem>()).results;
+   FROM consultation_summary_events s JOIN care_appointments a ON a.id=s.appointment_id WHERE a.client_id=? AND a.provider='tamir' AND s.state='shared' AND s.version=(SELECT MAX(version) FROM consultation_summary_events WHERE appointment_id=a.id AND state='shared') AND (${guard.sql}) ORDER BY CASE WHEN a.id=? THEN 0 ELSE 1 END,s.created_at DESC,a.id LIMIT 31`).bind(clientId,...guard.args,focus??'').all<ConsultationActionListItem>()).results;
   await docs.requireGuard(guard);return {items:rows.slice(0,30),limited:rows.length>30};
  },async update(user:StaffIdentity,input:unknown){
   const p=inputRecord(input),version=integerField(p.summaryVersion,'גרסת סיכום',1,1000000),revision=integerField(p.revision,'גרסת דיווח',0,1000),request=validId(p.requestId);

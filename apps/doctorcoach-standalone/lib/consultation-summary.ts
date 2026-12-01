@@ -6,7 +6,7 @@ export const consultationFields=[
  {key:'tests',he:'בדיקות להשלמה',en:'Investigations to complete'},
 ] as const;
 export type ConsultationTextKey=typeof consultationFields[number]['key'];
-export type ConsultationAction={id:string;title:string};
+export type ConsultationAction={id:string;title:string;dueDay?:string};
 export type ConsultationContent=Record<ConsultationTextKey,string>&{followupDate:string;actions?:ConsultationAction[]};
 export const emptyConsultation=():ConsultationContent=>({reason:'',findings:'',recommendations:'',trainingLimitations:'',tests:'',followupDate:''});
 export type ConsultationSnapshot={version:number;state:'draft'|'shared';content:ConsultationContent;authorName:string;createdAt:string};
