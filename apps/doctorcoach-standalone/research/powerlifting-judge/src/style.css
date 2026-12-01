@@ -5,3 +5,13 @@
 .vbt-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}.vbt-fields input,#vbtDistance{display:block;width:100%;padding:9px;border:1px solid var(--border);border-radius:9px;background:var(--surface);color:inherit;font:inherit;min-width:0}.vbt-fields label span{font-size:13px}.vbt-fields label{min-width:0}#vbtReviewSelect{width:100%}#vbtCalStatus{display:block}#vbtRows td{white-space:nowrap}#vbtReviewPanel{margin-top:14px}
 
 #smartStatus{min-height:22px}#smartObserved,#smartProvisional,#smartMissing,#smartSegments{font-variant-numeric:tabular-nums}#marker.provisional{border-color:#f3c56b;background:#f3c56b33}#sensorPanel .metrics strong{font-variant-numeric:tabular-nums}
+
+.depth-review-panel{display:grid;gap:8px;padding:12px;margin:12px 0;border:1px solid var(--border);border-radius:12px;background:#132329;min-width:0}
+.depth-review-panel[hidden],.depth-overlay[hidden],.depth-overlay [hidden]{display:none!important}
+.depth-legend{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:#eaf2ef}.depth-legend>span{display:flex;align-items:center;gap:6px}.depth-line-key{display:inline-block;width:24px;height:3px;background:#39f568;border-radius:2px}.depth-dot-key{display:inline-block;width:10px;height:10px;border-radius:50%;background:#ff3535;border:1px solid #fff}
+.depth-overlay{position:absolute;pointer-events:none;z-index:4;overflow:hidden}.depth-overlay line{stroke:#39f568;stroke-width:3;vector-effect:non-scaling-stroke}.depth-overlay circle{fill:#ff3535;stroke:white;stroke-width:1.5;vector-effect:non-scaling-stroke}
+#depthResult[data-depth-result="below"]{background:#143e2d;border-color:#39f568;color:#ccffdc}#depthResult[data-depth-result="above"]{background:#442323;border-color:#ff5555;color:#ffdddd}
+
+.depth-overlay.marking{pointer-events:auto;cursor:crosshair;touch-action:none;outline:2px dashed #8be6c0;outline-offset:-2px}.depth-overlay.marking>*{pointer-events:none}.depth-frame-controls{display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 8px}.depth-frame-controls .controls{grid-column:1/-1}.depth-frame-controls output{direction:ltr;font-variant-numeric:tabular-nums;font-weight:700;color:var(--accent)}#depthPanel button[aria-pressed=true]{border-color:var(--accent);background:#204a3f;color:var(--accent)}
+
+.depth-overlay .depth-hitbox{pointer-events:none}.depth-overlay.marking .depth-hitbox{pointer-events:all}

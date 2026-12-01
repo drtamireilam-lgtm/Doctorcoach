@@ -35,7 +35,22 @@
   <label class="check"><input id="sound" type="checkbox"><span data-i="sound">קול באנגלית בהדגמה בלבד</span></label>
   <button id="voiceTest" class="quiet" data-i="voice">בדיקת קול</button>
   <div id="viewer" class="viewer" hidden>
-   <div class="videoWrap"><video id="player" playsinline muted controls></video><span id="marker" class="marker" hidden></span><svg id="poseOverlay" class="pose-overlay" hidden aria-hidden="true"></svg></div>
+   <div class="videoWrap"><video id="player" playsinline muted controls></video><span id="marker" class="marker" hidden></span><svg id="poseOverlay" class="pose-overlay" hidden aria-hidden="true"></svg><svg id="depthOverlay" class="depth-overlay" hidden aria-hidden="true"><rect class="depth-hitbox" width="100%" height="100%" fill="transparent"/><line id="depthKneeLine" hidden/><circle id="depthHipDot" hidden/></svg></div>
+   <section class="depth-review-panel" id="depthPanel">
+    <div class="sectionhead"><h2 data-i="depth">סקוואט: בדיקת עומק על הסרטון</h2></div>
+    <div class="depth-legend"><span><i class="depth-line-key"></i><span data-i="depthKneeLegend">קו ירוק – גובה החלק העליון של הפיקה</span></span><span><i class="depth-dot-key"></i><span data-i="depthHipLegend">נקודה אדומה – קפל הירך</span></span></div>
+    <p data-i="depthHelp">השהו בתחתית, סמנו את שני המשטחים באותו צד ואשרו שהם גלויים. הקו אופקי בפריים עם מצלמה ישרה.</p>
+    <div class="controls"><button id="depthScan" data-i="depthScan">איתור תחתיות בסרטון</button><select id="depthCandidateSelect" aria-label="Bottom frame candidates" disabled></select><button id="depthCandidateGo" disabled data-i="depthCandidateGo">עבור לפריים</button></div>
+    <p id="depthCandidateStatus" class="muted" role="status"></p>
+    <div class="depth-frame-controls"><label data-i="depthFrame" for="depthFrameTime">זמן הפריים</label><output id="depthFrameTime">—</output><div class="controls"><button id="depthBack" disabled data-i="depthBack">אחורה 0.1 שנ׳</button><button id="depthForward" disabled data-i="depthForward">קדימה 0.1 שנ׳</button></div></div>
+    <div class="controls"><button id="knee" disabled data-i="knee">סמן את ראש הפיקה</button><button id="hip" disabled data-i="hip">סמן את קפל הירך</button><button id="depthReset" data-i="resetDepth">איפוס סימון בפריים</button></div>
+    <p id="depthMarkStatus" role="status" class="muted"></p><button id="depthCancelMark" disabled class="quiet" data-i="depthCancelMark">בטל סימון פעיל</button>
+    <label class="check"><input id="depthEvidence" type="checkbox"><span data-i="depthEvidence">צילום צד עם מצלמה ישרה ורצפה אופקית בפריים; שני המשטחים ברורים באותו צד בתחתית</span></label>
+    <div id="depthResult" role="status" class="notice" data-i="indeterminate">לא ודאי</div><p id="depthDifference" class="muted"></p>
+    <div class="controls"><select id="depthSavedSelect" aria-label="Reviewed frames" disabled></select><button id="depthSavedGo" disabled data-i="depthSavedGo">חזרה לפריים מסומן</button></div>
+    <details><summary data-i="visual">הערכה חזותית עצמאית לפני סימון (אופציונלי)</summary><div class="controls"><select id="visual"><option value="indeterminate" data-i="indeterminate">לא ודאי</option><option value="below" data-i="below">ירך מתחת לברך</option><option value="above" data-i="above">ירך מעל לברך</option></select><button id="lockVisual" data-i="lock">נעילת הערכה</button></div></details>
+    <p class="muted" data-i="depthSurfaceLimit">איתור התחתית הוא הצעה לפי מרכזי מפרקים בלבד. הסימון של המשטחים דורש אישור אנושי. התוצאה מתייחסת לעומק המדויק לפי הסימון בלבד, לא לתוצאה רשמית של ההרמה.</p>
+   </section>
    <p class="muted" data-i="mark">בסרטון מושהה, געו בנקודה ייחודית בקצה המוט כדי להתחיל מעקב חזותי. ניתוח המפרקים זמין בנפרד בהמשך העמוד.</p>
    <div class="bar-proposal-panel">
    <p class="muted" data-i="barScanHelp">איתור גאומטרי ניסיוני. חובה לאשר את המיקום.</p>
@@ -238,15 +253,7 @@
   <label class="button" for="rpeImport" data-i="rpeImport">יבוא פרופיל</label><input id="rpeImport" class="visually-hidden" type="file" accept=".json,application/json"><button id="rpeExport" disabled data-i="rpeExport">יצוא פרופיל</button>
   <p data-i="rpeLimit" class="muted">התאמה ניסיונית בלבד, לפי נתונים אישיים מאותו תרגיל ומשקל. נדרשים לפחות שישה רישומים משלושה אימונים, טווח מדידות ושגיאת בדיקה סבירה. ללא ניבוי מחוץ לטווח וללא המלצת עומס.</p>
  </section>
- <section class="panel" id="depthPanel">
-  <div class="sectionhead"><span class="num">08</span><h2 data-i="depth">סקוואט: בדיקת עומק ידנית</h2></div>
-  <p data-i="depthHelp">השהו את הסרטון בנקודת התחתית. קבעו הערכה חזותית ואז סמנו את פני הירך העליונים ואת קצה הברך באותו צד.</p>
-  <label for="visual" data-i="visual">הערכה חזותית לפני סימון</label>
-  <div class="controls"><select id="visual"><option value="indeterminate" data-i="indeterminate">לא ודאי</option><option value="below" data-i="below">ירך מתחת לברך</option><option value="above" data-i="above">ירך מעל לברך</option></select><button id="lockVisual" data-i="lock">נעילת הערכה</button></div>
-  <label class="check"><input id="depthEvidence" type="checkbox"><span data-i="depthEvidence">זווית צד, שני סימוני המשטח ברורים באותו צד, בפריים התחתית</span></label>
-  <div class="controls"><button id="hip" disabled data-i="hip">סמן ירך</button><button id="knee" disabled data-i="knee">סמן ברך</button><button id="depthReset" data-i="resetDepth">איפוס עומק</button></div>
-  <div id="depthResult" role="status" class="notice" data-i="indeterminate">לא ודאי</div>
- </section>
+
  <footer><span data-i="footer">עיבוד מקומי · ללא שמירת וידאו או שליחתו · נדרשת בדיקת חומרה ותיוג עצמאי.</span><a href="https://www.powerlifting.sport/rules/codes/info/technical-rules" target="_blank" rel="noreferrer">IPF 2026</a></footer>
 </main>
 <script type="module">/*__SCRIPT__*/</script>
