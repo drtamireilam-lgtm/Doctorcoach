@@ -207,7 +207,7 @@ try{
    await editor().locator('[data-consultation-dictation]').getByRole('button',{name:en?'Close':'סגירה',exact:true}).click();
    assert.equal(await field('findings').inputValue(),'');assert.equal(summaryWrites,0);
    // Legacy/server-only recognition must not be invoked; native keyboard/manual input fallback.
-   await page.evaluate(()=>{class LegacyRecognition{start(){window.__dictationCalls.started++;}}Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:LegacyRecognition});});
+   await page.evaluate(()=>{class LegacyRecognition{start(){window.__dictationCalls.started++;}}Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:LegacyRecognition});Object.defineProperty(window,'webkitSpeechRecognition',{configurable:true,value:LegacyRecognition});});
    await editor().locator('[data-dictation-open=full]').click();await editor().locator('[data-dictation-start]').click();
    await page.waitForFunction(()=>document.querySelector('[data-dictation-transcript]')?.readOnly===false);
    assert.equal(await page.evaluate(()=>window.__dictationCalls.started),2);

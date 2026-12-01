@@ -76,13 +76,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: node --experimental-strip-types --test tests/navigation-directory.test.mjs tests/mobile-navigation.test.mjs tests/navigation-tour.test.mjs tests/trainee-ux-refactor.test.mjs tests/trainee-home-ui.test.mjs tests/consultation-dictation.test.mjs tests/program-dictation.test.mjs tests/set-dictation.test.mjs tests/voice-browser-compatibility.test.mjs tests/medical-followups.test.mjs tests/team-tasks.test.mjs tests/consultation-summary.test.mjs
-      - name: Bilingual active workout set voice report and next load
-        env:
-          DC_CHROMIUM: /usr/bin/google-chrome
-          DC_SET_VOICE_ONLY: '1'
-          DC_UI3_THEME: ${{ matrix.theme }}
-          DC_UI3_EVIDENCE: .sites-runtime/set-voice-evidence
-        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
       - name: Bilingual workout program voice dictation and safe draft editing
         if: matrix.theme == 'light'
         env:
@@ -91,6 +84,13 @@ jobs:
           DC_EDITOR_WIDTHS: '320,390,1363'
           DC_EDITOR_EVIDENCE: .sites-runtime/program-voice-evidence
         run: node --experimental-strip-types scripts/program-editor-ux-browser.mjs
+      - name: Bilingual active workout set voice report and next load
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_SET_VOICE_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/set-voice-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
       - name: Structured consultation summary, local dictation and patient sharing
         env:
           DC_CHROMIUM: /usr/bin/google-chrome
