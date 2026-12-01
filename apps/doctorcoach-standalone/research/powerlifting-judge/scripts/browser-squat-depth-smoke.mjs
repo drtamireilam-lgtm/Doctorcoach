@@ -10,7 +10,7 @@ const browser=await chromium.launch({headless:true,executablePath:process.env.DC
 try{
  for(const width of [320,390,1280]){
  const page=await browser.newPage({viewport:{width,height:850}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto(origin);await page.locator('#language').click();await page.locator('#videoFile').setInputFiles(file);await page.waitForFunction(()=>document.querySelector('video').readyState>=2);await page.locator('#depthDetails summary').click();
+ await page.goto(origin);await page.locator('#language').click();await page.locator('#videoFile').setInputFiles(file);await page.waitForFunction(()=>document.querySelector('video').readyState>=2);await page.locator('#depthDetails > summary').click();
  const video=page.locator('video'),tap=async(mode,x,y)=>{await page.locator('#'+mode).click();await video.scrollIntoViewIfNeeded();const r=await video.boundingBox();await page.locator('#depthOverlay').click({position:{x:x*r.width,y:y*r.height}});};
  const mark=async(hip,knee)=>{await tap('knee',.7,knee);await tap('hip',.4,hip);await page.locator('#depthEvidence').check();};
  await page.locator('#hip').click();await page.locator('#depthOverlay').waitFor({state:'visible'});await page.locator('#depthCancelMark').click();assert.equal(await page.locator('#depthOverlay').isVisible(),false);
