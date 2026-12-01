@@ -58,3 +58,17 @@ test('notification is generic, consent-gated and only for the assigned coordinat
  const list=await n.list(shira),notice=list.items.find(i=>i.kind==='care-followup');assert.ok(notice);assert.equal(notice.section,'dashboard');assert.equal(notice.count,1);assert.ok(!JSON.stringify(notice).includes('SECRET FINDINGS'));assert.ok(!JSON.stringify(notice).includes('Synthetic patient'));
  f.sql.prepare('UPDATE care_connections SET active=0 WHERE staff_email=?').run(shira.email);assert.ok(!(await n.list(shira)).items.some(i=>i.kind==='care-followup'));
 });
+test('a stale same-timestamp completion does not close a newly rescheduled coordination task',async t=>{
+ const f=await fixture(t);await f.store.save(doctor,f.payload(0));const prior=(await f.tasks.followups(doctor)).items[0];
+ t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-02T09:00:00Z')});
+ await f.tasks.updateFollowup(doctor,{action:'reschedule',id:prior.id,version:prior.version,dueDay:'2026-12-24'});
+ await assert.rejects(()=>f.tasks.updateFollowup(doctor,{action:'complete',id:prior.id,version:prior.version}),e=>e.status===409);
+ const clinical=(await f.tasks.followups(doctor)).items[0],coord=(await f.tasks.list(shira)).tasks[0];assert.equal(clinical.dueDay,'2026-12-24');assert.equal(coord.dueDay,'2026-12-24');assert.equal(coord.state,'open');
+});
+test('relinking and ensuring a prior shared summary uses the current rescheduled date',async t=>{
+ const f=await fixture(t);await f.store.save(doctor,f.payload(0));const d=(await f.tasks.followups(doctor)).items[0];
+ f.sql.prepare('UPDATE care_connections SET active=0 WHERE staff_email=?').run(shira.email);
+ await f.tasks.updateFollowup(doctor,{action:'reschedule',id:d.id,version:d.version,dueDay:'2026-12-28'});
+ f.sql.prepare('UPDATE care_connections SET active=1 WHERE staff_email=?').run(shira.email);
+ await f.store.ensureFollowup(doctor,client.userId,f.id);const s=(await f.tasks.list(shira)).tasks[0];assert.equal(s.dueDay,'2026-12-28');assert.equal(s.state,'open');
+});

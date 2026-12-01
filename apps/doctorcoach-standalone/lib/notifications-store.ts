@@ -49,7 +49,8 @@ export function notificationsStore(db:D1Database,config:CareConfig={}){
  const roleNow=staff?await careStore(db,config).staffFor(u.email):null;
  if(staff&&(!roleNow||roleNow.role!==staff.role))items.splice(0,items.length,...items.filter(i=>i.section!=='messages'));
  const coordination=roleNow?.role==='coordinator'?await teamTasksStore(db,config).coordinatorFollowupNotification(u):null;
- if(coordination?.n&&(await onboardingStore(db,config).consentState(u.userId)).notifications){items.push({id:'care-followup:'+coordination.id+':'+coordination.version,category:'team',section:'dashboard',kind:'care-followup',text:`${coordination.n} משימות תיאום מעקב ממתינות`,count:coordination.n});}
+ if(roleNow?.role==='coordinator'&&!(await onboardingStore(db,config).consentState(u.userId)).notifications)return {enabled:false,items:[]};
+ if(coordination?.n){items.push({id:'care-followup:'+coordination.id+':'+coordination.version,category:'team',section:'dashboard',kind:'care-followup',text:`${coordination.n} משימות תיאום מעקב ממתינות`,count:coordination.n});}
  const dismissed=new Set(dismissals.results.map(d=>d.notification_id));
  const quiet=quietNow(prefs.preferences);
  return {enabled:true,quiet,items:quiet?[]:[...new Map([...items,...extra].filter(i=>prefs.preferences.categories[i.category]&&!dismissed.has(i.id)).map(i=>[i.id,i])).values()]};
