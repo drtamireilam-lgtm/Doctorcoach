@@ -25,7 +25,7 @@ try{
  const tables=['program_items','training_sessions','care_programs','coach_program_drafts'];
  const snapshot=async()=>{const records=[];for(const name of tables){const columns=(await db.prepare('PRAGMA table_info('+quote(name)+')').all()).results.map(c=>c.name);const rows=(await db.prepare('SELECT '+columns.map(quote).join(',')+' FROM '+quote(name)).all()).results;records.push({name,columns,rows:rows.map(row=>JSON.stringify(row)).sort()});}return records;};
  const checks=[];
- for(const number of [61,62,63,64]){
+ for(const number of [61,62,63,64,65]){
   const before=await snapshot(),file=files.find(f=>Number(f.slice(0,4))===number),sql=read('drizzle/'+file);await db.exec(flatten(sql));
   for(const {name,columns,rows} of before)assert.deepEqual((await db.prepare('SELECT '+columns.map(quote).join(',')+' FROM '+quote(name)).all()).results.map(row=>JSON.stringify(row)).sort(),rows,name+' original values');
   checks.push({file,sha256Lf:createHash('sha256').update(sql.replaceAll('\r\n','\n')).digest('hex'),preservedTables:before.length});

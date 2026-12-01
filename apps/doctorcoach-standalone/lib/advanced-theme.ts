@@ -1,5 +1,5 @@
 import surfaces from './appearance-surfaces.json' with {type:'json'};
-import {defaultAppearance,palettes, type Appearance, type CustomColors} from './appearance.ts';
+import {defaultAppearance,defaultDarkAppearance,palettes, type Appearance, type CustomColors} from './appearance.ts';
 
 export function luminance(hex:string){const c=hex.slice(1).match(/../g)!.map(x=>parseInt(x,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return c[0]*.2126+c[1]*.7152+c[2]*.0722;}
 export function contrast(a:string,b:string){const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);}
@@ -29,11 +29,15 @@ export function fromPrimary(primary:string,mode:Appearance['mode']):CustomColors
 /** Switching modes regenerates the three surfaces but preserves independently chosen controls. */
 export function appearanceWithMode(a:Appearance,mode:Appearance['mode']):Appearance{
  if(a.mode===mode)return a;
+ const own= a.mode==='light'?defaultAppearance:defaultDarkAppearance;
+ if(a.palette===own.palette&&JSON.stringify(colorsFor(a))===JSON.stringify(colorsFor(own)))return mode==='light'?defaultAppearance:defaultDarkAppearance;
  if(!a.custom)return {...a,mode};
  const regenerated=fromPrimary(a.custom.primary,mode);
  return {...a,mode,custom:{...a.custom,background:regenerated.background,secondary:regenerated.secondary,navigation:regenerated.navigation}};
 }
 export const themePresets:{id:string;name:string;he:string;appearance:Appearance}[]=[
+{id:"doctorcoach-light",name:"DoctorCoach Clear",he:"DoctorCoach בהיר",appearance:defaultAppearance},
+{id:"doctorcoach-dark",name:"DoctorCoach Night",he:"DoctorCoach כהה",appearance:defaultDarkAppearance},
 {id:"dark",name:"Dark",he:"שחור קלאסי",appearance:{"mode": "dark", "palette": "neutral", "custom": {"background": "#090c12", "primary": "#77869e", "secondary": "#171c26", "button": "#77869e", "navigation": "#090c12", "accent": "#c5d3eb"}}},
 {id:"light",name:"Light",he:"לבן נקי",appearance:{"mode": "light", "palette": "neutral", "custom": {"background": "#f5f7fb", "primary": "#344663", "secondary": "#ffffff", "button": "#344663", "navigation": "#f5f7fb", "accent": "#334f7c"}}},
 {"id": "medical-premium", "name": "Navy, Teal & Champagne", "he": "נייבי, טורקיז ושמפניה", "appearance": {"mode": "dark", "palette": "blue", "custom": {"background": "#0c1523", "primary": "#8dcac8", "secondary": "#1a2a3a", "button": "#edce97", "navigation": "#0c1523", "accent": "#8dcac8"}}},
@@ -78,6 +82,7 @@ export function themeTokens(a:Appearance):Record<string,string>{
  '--line':borderOn(c.accent,bg),'--input':mix(card,textOn(card),.5),'--red':c.primary,'--lime':readableAccent(c.accent,bg),'--soft-red':mix(bg,c.primary,.18),'--accent-red':readableAccent(c.accent,bg),
  '--dc-card-text':textOn(card),'--dc-card-muted':mutedOn(card),'--dc-card-accent':readableAccent(c.accent,card),'--dc-card-line':borderOn(c.accent,card),
  '--dc-button':c.button,'--dc-button-text':textOn(c.button),'--dc-primary-text':textOn(c.primary),
+ '--dc-clear-nav-active':mix(nav,c.accent,.08),'--dc-clear-nav-ink':readableAccent(c.accent,mix(nav,c.accent,.08)),
  '--dc-nav':nav,'--dc-nav-text':textOn(nav),'--dc-nav-muted':mutedOn(nav),'--dc-nav-accent':readableAccent(c.accent,nav),'--dc-nav-active':mix(nav,c.primary,.18),
  '--palette-button':c.button,'--palette-soft':card,'--palette-ink':textOn(card),
  };

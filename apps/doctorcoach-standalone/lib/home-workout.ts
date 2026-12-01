@@ -9,3 +9,11 @@ export function homeWorkoutPreview(plan:PlanItem[],history:TrainingSession[],mod
  const items=day?plan.filter(item=>workoutDayId(item)===day):[];
  return {day,days:days.length,exercises:items.length,sets:items.reduce((sum,item)=>sum+(item.cardio?0:item.sets),0)};
 }
+
+/** Preview only the explicitly selected or deterministically assigned workout. */
+export function todayWorkoutItems(plan:PlanItem[],history:TrainingSession[],mode:'self'|'coached',choice:WorkoutChoiceMode,programId:string|null,active:TrainingSession|null|undefined){
+ const preview=homeWorkoutPreview(plan,history,mode,choice,programId);
+ if(active)return {kind:'active' as const,day:active.items[0]?workoutDayId(active.items[0]):undefined,days:preview.days,items:active.items,sets:active.plannedSets};
+ const items=preview.day?plan.filter(item=>workoutDayId(item)===preview.day):[];
+ return {kind:preview.day?'ready' as const:preview.days?'choose' as const:'empty' as const,day:preview.day,days:preview.days,items,sets:preview.sets};
+}

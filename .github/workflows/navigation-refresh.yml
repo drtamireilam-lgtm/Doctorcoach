@@ -1,0 +1,227 @@
+name: DoctorCoach navigation refresh
+on:
+  pull_request:
+    paths:
+      - 'apps/doctorcoach-standalone/app/**'
+      - 'apps/doctorcoach-standalone/components/site-areas.tsx'
+      - 'apps/doctorcoach-standalone/components/program-day-overview.tsx'
+      - 'apps/doctorcoach-standalone/components/care-workspace.tsx'
+      - 'apps/doctorcoach-standalone/components/program-excel-import.tsx'
+      - 'apps/doctorcoach-standalone/components/program-voice-input.tsx'
+      - 'apps/doctorcoach-standalone/lib/program-dictation.ts'
+      - 'apps/doctorcoach-standalone/tests/program-dictation.test.mjs'
+      - 'apps/doctorcoach-standalone/components/training-workspace.tsx'
+      - 'apps/doctorcoach-standalone/components/set-voice-input.tsx'
+      - 'apps/doctorcoach-standalone/lib/set-dictation.ts'
+      - 'apps/doctorcoach-standalone/lib/training-voice-recognition.ts'
+      - 'apps/doctorcoach-standalone/components/program-voice-input.tsx'
+      - 'apps/doctorcoach-standalone/components/consultation-dictation.tsx'
+      - 'apps/doctorcoach-standalone/tests/voice-browser-compatibility.test.mjs'
+      - 'apps/doctorcoach-standalone/tests/set-dictation.test.mjs'
+      - 'apps/doctorcoach-standalone/scripts/program-editor-ux-browser.mjs'
+      - 'apps/doctorcoach-standalone/components/onboarding-workspace.tsx'
+      - 'apps/doctorcoach-standalone/lib/onboarding*.ts'
+      - 'apps/doctorcoach-standalone/lib/intake.ts'
+      - 'apps/doctorcoach-standalone/scripts/onboarding-visual-smoke.mjs'
+      - 'apps/doctorcoach-standalone/lib/*navigation*.ts'
+      - 'apps/doctorcoach-standalone/scripts/premium-ui-3-browser-smoke.mjs'
+      - 'apps/doctorcoach-standalone/components/document-review.tsx'
+      - 'apps/doctorcoach-standalone/components/doctor-home-dashboard.tsx'
+      - 'apps/doctorcoach-standalone/components/medical-followup-queue.tsx'
+      - 'apps/doctorcoach-standalone/lib/medical-followup.ts'
+      - 'apps/doctorcoach-standalone/lib/followup-task-write.ts'
+      - 'apps/doctorcoach-standalone/lib/team-tasks-store.ts'
+      - 'apps/doctorcoach-standalone/drizzle/0068_consultation_followup_tasks.sql'
+      - 'apps/doctorcoach-standalone/tests/medical-followups.test.mjs'
+      - 'apps/doctorcoach-standalone/components/care-workspace.tsx'
+      - 'apps/doctorcoach-standalone/components/staff-file-shortcuts.tsx'
+      - 'apps/doctorcoach-standalone/components/progress-timeline.tsx'
+      - 'apps/doctorcoach-standalone/lib/medical-timeline*.ts'
+      - 'apps/doctorcoach-standalone/components/consultation-summary.tsx'
+      - 'apps/doctorcoach-standalone/components/consultation-patient-progress.tsx'
+      - 'apps/doctorcoach-standalone/components/consultation-actions-inbox.tsx'
+      - 'apps/doctorcoach-standalone/components/consultation-preparation.tsx'
+      - 'apps/doctorcoach-standalone/components/consultation-workspace.tsx'
+      - 'apps/doctorcoach-standalone/lib/consultation-workspace*.ts'
+      - 'apps/doctorcoach-standalone/tests/consultation-workspace.test.mjs'
+      - 'apps/doctorcoach-standalone/lib/consultation-preparation*.ts'
+      - 'apps/doctorcoach-standalone/drizzle/0070_consultation_preparation.sql'
+      - 'apps/doctorcoach-standalone/tests/consultation-preparation.test.mjs'
+      - 'apps/doctorcoach-standalone/components/consultation-reminders.tsx'
+      - 'apps/doctorcoach-standalone/lib/consultation-reminders*.ts'
+      - 'apps/doctorcoach-standalone/tests/consultation-reminders.test.mjs'
+      - 'apps/doctorcoach-standalone/lib/consultation-patient-progress*.ts'
+      - 'apps/doctorcoach-standalone/drizzle/0069_consultation_patient_progress.sql'
+      - 'apps/doctorcoach-standalone/tests/consultation-patient-progress.test.mjs'
+      - 'apps/doctorcoach-standalone/components/consultation-dictation.tsx'
+      - 'apps/doctorcoach-standalone/lib/consultation-dictation.ts'
+      - 'apps/doctorcoach-standalone/tests/consultation-dictation.test.mjs'
+      - 'apps/doctorcoach-standalone/lib/consultation-summary*.ts'
+      - 'apps/doctorcoach-standalone/drizzle/0067_consultation_summary_events.sql'
+      - 'apps/doctorcoach-standalone/components/medical-passport.tsx'
+      - 'apps/doctorcoach-standalone/components/team-overview.tsx'
+      - 'apps/doctorcoach-standalone/components/staff-activity.tsx'
+      - 'apps/doctorcoach-standalone/components/wellness-workspace.tsx'
+      - 'apps/doctorcoach-standalone/scripts/dashboard-layout-browser-smoke.mjs'
+      - 'apps/doctorcoach-standalone/lib/doctor-home.ts'
+      - 'apps/doctorcoach-standalone/public/manifest.webmanifest'
+      - 'apps/doctorcoach-standalone/lib/document-review*.ts'
+      - 'apps/doctorcoach-standalone/scripts/document-review-browser.mjs'
+      - '.github/workflows/navigation-refresh.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  navigation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    strategy:
+      fail-fast: false
+      matrix:
+        theme: [light, dark]
+    defaults:
+      run:
+        working-directory: apps/doctorcoach-standalone
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: node --experimental-strip-types --test tests/navigation-directory.test.mjs tests/mobile-navigation.test.mjs tests/navigation-tour.test.mjs tests/trainee-ux-refactor.test.mjs tests/trainee-home-ui.test.mjs tests/consultation-dictation.test.mjs tests/program-dictation.test.mjs tests/set-dictation.test.mjs tests/voice-browser-compatibility.test.mjs tests/medical-followups.test.mjs tests/team-tasks.test.mjs tests/consultation-summary.test.mjs tests/consultation-patient-progress.test.mjs tests/consultation-reminders.test.mjs tests/consultation-preparation.test.mjs tests/consultation-workspace.test.mjs
+      - name: Structured consultation summary, local dictation and patient sharing
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_CONSULT_SUMMARY_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/consultation-summary-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - name: Bilingual workout program voice dictation and safe draft editing
+        if: matrix.theme == 'light'
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_PROGRAM_VOICE_ONLY: '1'
+          DC_EDITOR_WIDTHS: '320,390,1363'
+          DC_EDITOR_EVIDENCE: .sites-runtime/program-voice-evidence
+        run: node --experimental-strip-types scripts/program-editor-ux-browser.mjs
+      - name: Bilingual active workout set voice report and next load
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_SET_VOICE_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/set-voice-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - name: Role-aware medical home and installed-app entry
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_DOCTOR_HOME_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/doctor-home-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - name: Medical and progress timeline exact event navigation
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_MEDICAL_TIMELINE_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/medical-timeline-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - name: Owner-only public profiles and consultations
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_OWNER_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/owner-only-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - name: Bilingual visual onboarding and saved path
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_UI3_THEME: ${{ matrix.theme }}
+        run: node --experimental-strip-types scripts/onboarding-visual-smoke.mjs
+      - name: Patient and trainee file metric shortcuts
+        if: matrix.theme == 'dark'
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_STAFF_FILE_SHORTCUTS: '1'
+          DC_DASHBOARD_EVIDENCE: .sites-runtime/staff-file-shortcuts
+        run: node --experimental-strip-types scripts/dashboard-layout-browser-smoke.mjs
+      - name: Bilingual navigation and search on real application shell
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_NAV_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - name: Dated body measurements and comparison
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_BODY_MEASUREMENTS_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/body-measurement-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - name: Illustrated progress topics and retained history navigation
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_PROGRESS_TOPICS_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/progress-topics-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - name: Self-program session navigator and library destination
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_PROGRAM_NAV_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/self-program-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - name: Coach program editor and draft integrity
+        if: matrix.theme == 'dark'
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_EDITOR_WIDTHS: '320,390,1363'
+          DC_EDITOR_EVIDENCE: .sites-runtime/program-editor-evidence
+        run: node --experimental-strip-types scripts/program-editor-ux-browser.mjs
+      - name: Medical document review and patient readback
+        if: matrix.theme == 'dark'
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_DOCUMENT_REVIEW_EVIDENCE: .sites-runtime/document-review-evidence
+        run: node --experimental-strip-types scripts/document-review-browser.mjs
+      - name: Medical record patient and clinician access
+        if: matrix.theme == 'dark'
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_MEDICAL_FILE_ONLY: '1'
+          DC_DASHBOARD_EVIDENCE: .sites-runtime/medical-record-evidence
+        run: node --experimental-strip-types scripts/dashboard-layout-browser-smoke.mjs
+      - name: Bilingual workout summary with prior performance
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_WORKOUT4: '1'
+          DC_UI3_WIDTHS: '390,1440'
+          DC_UI3_SECTIONS: plan,workout
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/workout-summary-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: navigation-refresh-evidence-${{ matrix.theme }}
+          path: |
+            apps/doctorcoach-standalone/.sites-runtime/ui3-evidence
+            apps/doctorcoach-standalone/.sites-runtime/workout-summary-evidence
+            apps/doctorcoach-standalone/.sites-runtime/body-measurement-evidence
+            apps/doctorcoach-standalone/.sites-runtime/progress-topics-evidence
+            apps/doctorcoach-standalone/.sites-runtime/self-program-evidence
+            apps/doctorcoach-standalone/.sites-runtime/program-editor-evidence
+            apps/doctorcoach-standalone/.sites-runtime/program-voice-evidence
+            apps/doctorcoach-standalone/.sites-runtime/set-voice-evidence
+            apps/doctorcoach-standalone/.sites-runtime/owner-only-evidence
+            apps/doctorcoach-standalone/.sites-runtime/medical-record-evidence
+            apps/doctorcoach-standalone/.sites-runtime/document-review-evidence
+            apps/doctorcoach-standalone/.sites-runtime/doctor-home-evidence
+            apps/doctorcoach-standalone/.sites-runtime/staff-file-shortcuts
+            apps/doctorcoach-standalone/.sites-runtime/medical-timeline-evidence
+            apps/doctorcoach-standalone/.sites-runtime/consultation-summary-evidence
+          include-hidden-files: true
+          retention-days: 7
+

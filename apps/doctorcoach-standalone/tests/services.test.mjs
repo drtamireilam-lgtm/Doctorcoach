@@ -92,11 +92,11 @@ test('simultaneous updates preserve the first save and return the current versio
   assert.equal((await store.listPublic())[0].title,first.title);
 });
 
-test('custom services for either provider persist and remain hidden until listed', async t => {
+test('retired providers retain private service records but cannot appear in the public catalog', async t => {
   const {store} = database(t);
   const created=await store.save(admin,{...sample(),id:'coaching-session',title:'מפגש אימון אישי',provider:'nadav',status:'draft'});
   assert.equal((await store.listAdmin(admin)).length,4);assert.equal((await store.listPublic()).length,3);
   await store.save(admin,{...created,status:'listed'});
-  const visible=(await store.listPublic()).find(service=>service.id===created.id);
-  assert.equal(visible.provider,'nadav');assert.equal(visible.title,'מפגש אימון אישי');assert.equal(visible.bookingUrl,'');
+  assert.equal((await store.listPublic()).some(service=>service.id===created.id),false);
+  const historical=(await store.listForExistingAppointments()).find(service=>service.id===created.id);assert.equal(historical.provider,'nadav');assert.equal(historical.title,'מפגש אימון אישי');assert.equal((await store.listAdmin(admin)).find(s=>s.id===created.id).provider,'nadav');
 });

@@ -27,3 +27,17 @@ test('personal greeting uses only the saved intake name and empty plans never of
  assert.equal(find(exports.TraineeStart(p),'StartButton'),null);
  p.controller.auth='error';assert.equal(find(exports.TraineeStart(p),'HomeActivitySummary'),null);
 });
+
+test('embedded home action keeps the verified start action without duplicating the dashboard summary',()=>{
+ const p={...props(),embedded:true};const tree=exports.TraineeStart(p);
+ assert.ok(find(tree,'StartButton'));assert.equal(find(tree,'HomeActivitySummary'),null);
+});
+
+test('medical hold and coaching enquiry are explicitly different destinations',()=>{
+ const medical=props();medical.data.trainingBlocked=true;
+ const waiting=props();waiting.controller.access={mode:'coached',canStart:false,canBuild:false};waiting.controller.plan=[];
+ const getAction=node=>{if(!node||typeof node!=='object')return null;if(node.type==='button'&&node.props['data-nav-target'])return node;for(const child of [node.props?.children].flat(Infinity)){const found=getAction(child);if(found)return found;}return null;};
+ const first=getAction(exports.TraineeStart(medical)),second=getAction(exports.TraineeStart(waiting));
+ assert.equal(first.props['data-nav-target'],'messages');assert.equal(second.props['data-nav-target'],'contact');
+ assert.notDeepEqual(first.props.children,second.props.children);
+});

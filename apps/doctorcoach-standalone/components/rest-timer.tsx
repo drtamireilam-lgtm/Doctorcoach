@@ -15,7 +15,7 @@ export function RestTimer({sessionId='local'}:{sessionId?:string}){
   const tick=()=>{const at=Date.now();setNow(at);if(remainingSeconds(state.deadline!,at)===0)update({...state,remaining:0,deadline:null});};
   const interval=setInterval(tick,250);return()=>clearInterval(interval);
  },[state,update]);
- return <section className="dc-rest-timer panel" aria-label={t('טיימר מנוחה','Rest timer')}>
+ return <section id="workout-rest-timer" tabIndex={-1} className="dc-rest-timer panel" aria-label={t('טיימר מנוחה','Rest timer')}>
   <div className="dc-timer-compact"><Timer size={18} aria-hidden="true"/><h2>{t('מנוחה','Rest')}</h2><output className="dc-countdown" aria-label={t('זמן שנותר','Time remaining')} dir="ltr">{formatCountdown(remaining)}</output>
    <button type="button" className="button secondary" disabled={remaining===0} onClick={()=>{const at=Date.now();setNow(at);update(timerTransition(state,state.deadline===null?'start':'pause',at));}}>{state.deadline===null?<Play size={17}/>:<Pause size={17}/>}<span>{state.deadline===null?t('התחלה','Start'):t('השהיה','Pause')}</span></button>
    <button type="button" className="dc-timer-icon" aria-label={t('איפוס','Reset')} onClick={()=>update(timerTransition(state,'reset',Date.now()))}><RotateCcw size={18}/></button>

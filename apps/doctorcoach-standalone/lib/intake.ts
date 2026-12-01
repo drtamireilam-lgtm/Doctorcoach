@@ -22,16 +22,22 @@ export const safetyFlags=[
  {id:'night_pain',label:'כאב לילה משמעותי שאינו משתנה עם תנוחה או עומס',urgency:'review'},
  {id:'none',label:'אף אחד מהמצבים האלה',urgency:'none'},
 ] as const;
+export const onboardingCarePaths=['patient','independent','unsure'] as const;
+export type OnboardingCarePath=typeof onboardingCarePaths[number];
+export const isOnboardingCarePath=(value:unknown):value is OnboardingCarePath=>onboardingCarePaths.some(path=>path===value);
 export type Answers=Record<string,string|string[]|number>;
 export type Review={id:string;clientId:string;flags:string[];urgency:string;state:string;response:string;reviewer:string|null;version:number;createdAt:string;updatedAt:string};
 export type Intake={answers:Answers;completed:boolean;tourCompleted:boolean;version:number;updatedAt:string};
 export type ConsentState=Record<string,boolean>;
-export type OnboardingData={intake:Intake|null;consents:ConsentState;consentRevision:string;reviews:Review[];team:{email:string;name:string;role:string}[];staffRole:string|null;canAdmin:boolean;trainingBlocked:boolean};
+export type FirstWeekRecord={ownerId:string;startedAt:string|null;careConnected:boolean};
+export type OnboardingData={firstWeek?:FirstWeekRecord;intake:Intake|null;consents:ConsentState;consentRevision:string;reviews:Review[];team:{email:string;name:string;role:string}[];staffRole:string|null;canAdmin:boolean;trainingBlocked:boolean};
 export const activeFlags=(a:Answers)=>(Array.isArray(a.red_flags)?a.red_flags:[]).filter(x=>x!=='none');
 export function urgency(a:Answers){const f=activeFlags(a);return f.some(id=>safetyFlags.some(s=>s.id===id&&s.urgency==='emergency'))?'emergency':f.some(id=>safetyFlags.some(s=>s.id===id&&s.urgency==='urgent'))?'urgent':f.length?'review':'none';}
 export function parseAnswers(value:unknown,complete=false):Answers{
  if(!isRecord(value))throw new TrainingError('פרטי השאלון אינם תקינים.');
  const out:Answers={};
+ // Self-reported onboarding preference, never an authorization or clinical status.
+ if(value.care_path!==undefined&&value.care_path!==''){if(!isOnboardingCarePath(value.care_path))throw new TrainingError('בחירת מסלול לא תקינה.');out.care_path=value.care_path;}
  for(const q of questionnaire.questions){
   const val=value[q.id];if(val===undefined||val===''||val===null)continue;
   if(q.id==='red_flags'){if(!Array.isArray(val)||!val.length||val.some(v=>!safetyFlags.some(f=>f.id===v))||(val.includes('none')&&val.length>1))throw new TrainingError('בחרו סימני אזהרה או ״אף אחד״, ללא שילוב ביניהם.');out[q.id]=[...new Set(val)] as string[];continue;}

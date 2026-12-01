@@ -17,7 +17,7 @@ export const deletionScopes=[
  ['return_plan_revisions','client_id'],['trainee_feedback','owner_id'],['success_stories','owner_id'],
  ['user_intakes','user_id'],['user_consents','user_id'],['medical_reviews','client_id'],
  ['team_messages','client_id'],['message_reads','user_id'],['account_requests','user_id'],
- ['audit_events','subject_id'],['training_access','user_id'],['staff_personal_access','user_id'],['self_program_splits','owner_id'],['workout_preferences','user_id'],['retrospective_workout_drafts','owner_id'],['progress_layouts','user_id'],['appearance_preferences','user_id'],['coach_program_drafts','client_id'],
+ ['audit_events','subject_id'],['training_access','user_id'],['staff_personal_access','user_id'],['self_program_splits','owner_id'],['workout_preferences','user_id'],['retrospective_workout_drafts','owner_id'],['home_layouts','user_id'],['progress_layouts','user_id'],['appearance_preferences','user_id'],['coach_program_drafts','client_id'],
  ['membership_orders','user_id'],['weekly_goals','client_id'],['notification_preferences','user_id'],
  ['notification_dismissals','user_id'],['passport_details','client_id'],['private_documents','client_id'],
  ['thread_states','client_id'],['billing_sandbox_orders','user_id'],['push_devices','user_id'],
@@ -76,6 +76,10 @@ export function accountDeletionStore(db:D1Database,bucket:Bucket|null,adminEmail
     db.prepare('DELETE FROM message_links WHERE message_id IN (SELECT id FROM team_messages WHERE client_id=?) OR document_id IN (SELECT id FROM private_documents WHERE client_id=?) OR video_id IN (SELECT id FROM media_assets WHERE owner_id=?)').bind(target,target,target),
     q('DELETE FROM media_feedback WHERE asset_id IN (SELECT id FROM media_assets WHERE owner_id=?)'),
     q('DELETE FROM media_feedback WHERE author_id=?'),
+    q('DELETE FROM consultation_preparation_events WHERE appointment_id IN (SELECT id FROM care_appointments WHERE client_id=?)'),
+    q('DELETE FROM consultation_patient_events WHERE summary_id IN (SELECT s.id FROM consultation_summary_events s JOIN care_appointments a ON a.id=s.appointment_id WHERE a.client_id=?)'),
+    q('DELETE FROM consultation_summary_events WHERE appointment_id IN (SELECT id FROM care_appointments WHERE client_id=?)'),
+    q('DELETE FROM document_review_events WHERE document_id IN (SELECT id FROM private_documents WHERE client_id=?)'),
     q('DELETE FROM document_lifecycle WHERE document_id IN (SELECT id FROM private_documents WHERE client_id=?)'),
     q('DELETE FROM billing_sandbox_events WHERE order_id IN (SELECT id FROM billing_sandbox_orders WHERE user_id=?)'),
     q('DELETE FROM billing_sandbox_transactions WHERE order_id IN (SELECT id FROM billing_sandbox_orders WHERE user_id=?)'),
@@ -87,3 +91,4 @@ export function accountDeletionStore(db:D1Database,bucket:Bucket|null,adminEmail
   },
  };
 }
+

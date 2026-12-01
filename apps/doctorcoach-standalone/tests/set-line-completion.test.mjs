@@ -10,6 +10,7 @@ import * as units from '../lib/load-units.ts';
 import * as effort from '../lib/effort.ts';
 import * as sections from '../lib/workout-sections.ts';
 import * as navigation from '../lib/workout-navigation.ts';
+import * as guide from '../lib/first-workout-guide.ts';
 import * as days from '../lib/workout-days.ts';
 import * as experience from '../lib/workout-experience.ts';
 import * as autosave from '../lib/set-autosave.ts';
@@ -22,10 +23,10 @@ function setLine({effects=false,document:doc}={}){
  const code=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  const state=[];let cursor=0;const exports={},pendingEffects=[];
  const react={useState:initial=>{const n=cursor++;if(!(n in state))state[n]=typeof initial==='function'?initial():initial;return [state[n],v=>{state[n]=typeof v==='function'?v(state[n]):v}]},useRef:initial=>{const n=cursor++;return state[n]??(state[n]={current:initial})},useEffect:(effect,deps)=>{if(!effects)return;const n=cursor++,old=state[n];if(!old||deps.some((value,i)=>!Object.is(value,old[i]))){state[n]=deps;pendingEffects.push(effect)}}};
- const modules={'react':react,'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})},'../lib/content':{exercises:[],templates:[]},'./load-unit-picker':{useLoadUnit:()=> 'kg'},'../lib/localization':{displayLocale:()=> 'he-IL'},'../lib/training':training,'../lib/set-load':loads,'../lib/load-units':units,'../lib/effort':effort,'../lib/workout-sections':sections,'../lib/workout-navigation':navigation,'../lib/workout-days':days,'../lib/workout-experience':experience};
+ const modules={'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language:'he'})},'react':react,'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})},'../lib/content':{exercises:[],templates:[]},'./load-unit-picker':{useLoadUnit:()=> 'kg'},'../lib/localization':{displayLocale:()=> 'he-IL'},'../lib/training':training,'../lib/set-load':loads,'../lib/load-units':units,'../lib/effort':effort,'../lib/workout-sections':sections,'../lib/workout-navigation':navigation,'../lib/first-workout-guide':guide,'../lib/workout-days':days,'../lib/workout-experience':experience};
  modules['../lib/set-autosave']=autosave;
  vm.runInNewContext(code,{exports,document:doc,setTimeout,clearTimeout,queueMicrotask,require:name=>modules[name]??{}});
- const render=props=>{cursor=0;return exports.RenderSetLine(props)};render.flush=()=>{for(const fn of pendingEffects.splice(0))fn()};return render;
+ const render=props=>{cursor=0;return exports.RenderSetLine({focusMode:false,...props})};render.flush=()=>{for(const fn of pendingEffects.splice(0))fn()};return render;
 }
 function nodes(node){if(!node||typeof node!=='object')return [];return [node,...[node.props?.children].flat(Infinity).flatMap(nodes)];}
 function label(node){if(node==null||typeof node==='boolean')return '';if(typeof node==='string'||typeof node==='number')return String(node);return (Array.isArray(node)?node:[node.props?.children]).flat(Infinity).map(label).join('');}
@@ -108,4 +109,15 @@ test('confirmed saved-set primary action cannot undo completion after autosave',
  await draw().find(n=>n.props?.className?.startsWith('set-save')).props.onClick();
  assert.equal(writes,0);assert.equal(item.results[0].done,true);
  assert.equal(draw().find(n=>n.props?.className==='set-entry-body').props.hidden,true);
+});
+
+test('focused view compacts upcoming sets without removing their fields',()=>{
+ const item={...training.defaultPrescription('goblet'),name:'Synthetic squat',sets:2,results:[{done:false,weight:20,amount:8,actualRpe:null},{done:false,weight:20,amount:8,actualRpe:null}]};
+ const controller={busy:false,feed:{active:{id:'focus',items:[item],before:0},history:[]}};
+ const render=setLine(),draw=focusMode=>nodes(render({item,index:1,controller,focusMode,hasOtherDraft:false,onDirty:()=>{}}));
+ assert.equal(draw(true).find(n=>n.props?.className==='set-entry-body').props.hidden,true);
+ assert.ok(draw(true).find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')));
+ assert.equal(draw(false).find(n=>n.props?.className==='set-entry-body').props.hidden,false);
+ draw(true).find(n=>n.props?.className==='set-edit').props.onClick();
+ assert.equal(draw(true).find(n=>n.props?.className==='set-entry-body').props.hidden,false);
 });

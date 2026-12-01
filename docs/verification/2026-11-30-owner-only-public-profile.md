@@ -1,0 +1,7 @@
+# Owner-only public presentation — 30 Nov 2026
+
+DoctorCoach now presents Dr. Tamir Eilam as its sole publicly featured professional. Former public profiles, social links, named coaching packages and consultation listings are removed. New public appointment requests are limited to Tamir's services, including the server-side catalog and creation path. Previously recorded services and appointments remain available according to existing private access rights and retain their original provider, price and snapshot; the retired profile photo objects are not deleted and their public read URLs no longer serve them. No service pricing or existing memberships have been reassigned. No staff-account permissions, clinical records or historical authorship were changed.
+
+The sole profile uses a responsive portrait-and-copy card with a direct consultation action. The public metadata, footer, navigation, onboarding, membership language and training message label no longer advertise Nadav. Personal nutrition and clinical scope remain; the retired dietitian's public service promotion is removed.
+
+Verification: focused service, photo, appointment and trainee suites passed; the synthetic browser suite verified 12 public profile/consult/contact combinations per theme across Hebrew/English and phone/desktop. Former providers deliberately included in the mock catalog did not appear. Tests confirm historical appointments and photos are retained and new bookings for retired providers are rejected. The candidate is intended only for the isolated LAB worker.

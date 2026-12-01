@@ -13,6 +13,11 @@ export async function prepareMotionLab(enabled){
  await import(new URL('scripts/build.mjs',research));
  let html=await readFile(new URL('dist/DoctorCoach-Powerlifting-Judge.html',research),'utf8');
  html=html.replaceAll('/pose-assets/','/lab-motion/pose-assets/');
+ // The hosted Judge keeps its own local analysis UI but offers a clear return
+ // to the main app. Offline exports are not changed by this decoration.
+ html=html.replace('<div class="brand"><span class="brandmark">DC</span><div><b>DoctorCoach</b><small>POWERLIFTING LAB</small></div></div>','<a id="doctorcoach-home" class="brand" href="/?lang=he#home" aria-label="DoctorCoach — חזרה לדף הבית" style="color:inherit;text-decoration:none;min-height:44px"><span class="brandmark">DC</span><div><b>DoctorCoach</b><small>POWERLIFTING LAB</small></div></a>');
+ if(!html.includes('id="doctorcoach-home"'))throw Error('Judge return-home link could not be installed');
+ html=html.replace('</body>', '<script>document.addEventListener("DOMContentLoaded",()=>{const link=document.getElementById("doctorcoach-home");const sync=()=>{const en=document.documentElement.lang==="en";link.href="/?lang="+(en?"en":"he")+"#home";link.setAttribute("aria-label",en?"DoctorCoach — back to home":"DoctorCoach — חזרה לדף הבית")};if(new URLSearchParams(location.search).get("lang")==="en"&&document.documentElement.lang!=="en")document.getElementById("language").click();sync();new MutationObserver(sync).observe(document.documentElement,{attributes:true,attributeFilter:["lang"]})});</script></body>');
  html=html.replace('<head>','<head>\n<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\' \'unsafe-inline\' \'wasm-unsafe-eval\'; style-src \'self\' \'unsafe-inline\'; media-src blob:; img-src data: blob:; connect-src \'self\'; base-uri \'none\'; form-action \'none\'">');
  await mkdir(new URL('pose-assets/wasm/',target),{recursive:true});
  await writeFile(new URL('index.html',target),html);

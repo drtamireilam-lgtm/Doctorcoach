@@ -44,3 +44,15 @@ test('ROM reminder follows linked active episodes, preserves zero ROM, and is co
  f.sql.prepare("UPDATE wellness_records SET content_json=? WHERE id=?").run(JSON.stringify({status:'closed',region:'ברך',side:'ימין'}),a);
  assert.ok(!(await smartNotifications(f.db,client.userId,now)).some(i=>i.id.startsWith('rom:')));
 });
+
+test('personal best notifications are owner scoped, respect opt-outs and disappear after dismissal',async t=>{
+ const f=await fixture(t),old=new Date(Date.now()-4*86400000),recent=new Date(Date.now()-86400000);
+ const entry=(weight)=>[{exerciseId:'barbell-bench',occurrenceId:'bench-record-slot',name:'Private fixture',unit:'reps',sets:1,workoutSection:'main',results:[{done:true,weight,amount:5,actualRpe:8}]}];
+ const store=f.sql.prepare("INSERT INTO training_sessions(id,owner_id,status,items_json,started_at,finished_at,pain_before,planned_sets,completed_sets) VALUES(?,'client','completed',?,?,?,0,1,1)");
+ const a=crypto.randomUUID(),b=crypto.randomUUID();store.run(a,JSON.stringify(entry(80)),new Date(old.getTime()-3600000).toISOString(),old.toISOString());store.run(b,JSON.stringify(entry(100)),new Date(recent.getTime()-3600000).toISOString(),recent.toISOString());
+ const alerts=(await f.notifications.list(client)).items.filter(i=>i.id.startsWith('record:'));assert.equal(alerts.length,1);assert.equal(alerts[0].id,'record:'+b);assert.equal(alerts[0].count,2);
+ assert.equal((await smartNotifications(f.db,'stranger')).filter(i=>i.id.startsWith('record:')).length,0);
+ await f.preferences.save(client.userId,{version:0,preferences:{...defaultNotificationPreferences,categories:{...defaultNotificationPreferences.categories,progress:false}}});assert.ok(!(await f.notifications.list(client)).items.some(i=>i.id.startsWith('record:')));
+ await f.preferences.save(client.userId,{version:1,preferences:defaultNotificationPreferences});await f.preferences.dismiss(client.userId,{id:alerts[0].id});assert.ok(!(await f.notifications.list(client)).items.some(i=>i.id===alerts[0].id));
+ await assert.rejects(()=>f.preferences.dismiss(client.userId,{id:'messages:1'}));
+});

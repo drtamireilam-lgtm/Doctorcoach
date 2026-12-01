@@ -30,3 +30,29 @@ test('privacy export excludes internal notes and another client, while account d
 test('explicit team deselection revokes access and changed roles require renewed consent',async t=>{const f=await fixture(t);await f.onboard.save(client,payload({teamEmails:[doctor.email,coordinator.email]}));await f.care.saveStaff(doctor,{...coordinator,name:'תפקיד מעודכן',role:'coach',active:true});await assert.rejects(()=>f.onboard.save(client,payload({version:1,shareTeam:true,teamEmails:[doctor.email,coordinator.email]})),e=>e.status===409);await f.onboard.save(client,payload({version:1,shareTeam:true,teamEmails:[],answers:{...answers(),equipment:'משקולות'}}));await assert.rejects(()=>f.care.bundle(doctor,client.userId),e=>e.status===403);assert.equal((await f.care.bundle(client,client.userId)).profile.equipment,'משקולות');});
 
 test('integrated trainee journey: intake, team message, coordinated appointment, assigned plan, workout and revoke',async t=>{const f=await fixture(t);await f.onboard.save(client,payload({teamEmails:[doctor.email,coach.email,coordinator.email]}));await f.messages.send(client,{id:randomUUID(),clientId:client.userId,channel:'training',content:'בדיקת מסלול מלא'});assert.equal((await f.messages.list(coach,client.userId,'training')).messages.length,1);const service=(await f.services.listAdmin(doctor))[0];await f.services.save(doctor,{...service,priceConfirmed:true});const appt=await f.appointments.create(client,{id:randomUUID(),clientName:answers().name,serviceId:service.id,expectedPrice:service.priceAgorot,preference:'בדיקת תיאום סינתטית'});const scheduled=await f.appointments.update(coordinator,{id:appt.id,version:appt.version,action:'schedule',startsAt:new Date(Date.now()+7*86400000).toISOString()});assert.equal(scheduled.state,'scheduled');const programId=randomUUID();await f.care.assign(coach,client.userId,{id:programId,title:'תוכנית בדיקה מלאה',items:[defaultPrescription('goblet')]});await assert.rejects(()=>f.care.applyProgram(client,{id:programId}),e=>e.status===403);const session=await f.training.start(client.userId,{requestId:randomUUID(),before:0});const set=await f.training.patch(client.userId,{id:session.id,version:session.version,action:'set',exerciseId:'goblet',setIndex:0,done:true,amount:8,weight:10});await f.training.patch(client.userId,{id:session.id,version:set.version,action:'finish',after:0});assert.equal((await f.training.feed(client.userId)).history.length,1);assert.equal((await f.dashboard.get(coordinator)).clients[0].appointments[0].state,'scheduled');const connection=(await f.care.bundle(client,client.userId)).connections.find(c=>c.role==='coach');await f.care.revoke(client,{id:connection.id});await assert.rejects(()=>f.messages.list(coach,client.userId,'training'),e=>e.status===403);assert.equal((await f.training.feed(client.userId)).history.length,1);});
+
+test('care-path choice is stored without changing review or staff access',async t=>{
+ const f=await fixture(t);
+ const saved=await f.onboard.save(client,payload({complete:false,answers:{...answers(),care_path:'independent',red_flags:['chest_breathing']},teamEmails:[]}));
+ assert.equal(saved.intake.answers.care_path,'independent');assert.equal(saved.trainingBlocked,true);assert.equal(saved.staffRole,null);
+ const edited=await f.onboard.save(client,payload({version:1,answers:{...answers(),care_path:'patient'},teamEmails:[]}));
+ assert.equal(edited.intake.answers.care_path,'patient');assert.equal(edited.trainingBlocked,true);
+ await assert.rejects(()=>f.training.savePlan(client.userId,defaultPrescription('goblet')),e=>e.status===403);
+});
+
+test('first-week record is owner-scoped, stable across edits and checks real active eligible care links',async t=>{
+ const f=await fixture(t);
+ const blank=await f.onboard.get(client);assert.deepEqual(blank.firstWeek,{ownerId:client.userId,startedAt:null,careConnected:false});
+ const saved=await f.onboard.save(client,payload({teamEmails:[coordinator.email,dietitian.email],answers:{...answers(),care_path:'patient'}}));
+ assert.equal(saved.firstWeek.careConnected,false);
+ assert.equal(saved.firstWeek.ownerId,client.userId);
+ assert.ok(Number.isFinite(Date.parse(saved.firstWeek.startedAt)));
+ const updated=await f.onboard.save(client,payload({version:1,teamEmails:[doctor.email],shareTeam:true,answers:{...answers(),care_path:'patient'}}));
+ assert.equal(updated.firstWeek.startedAt,saved.firstWeek.startedAt);assert.equal(updated.firstWeek.careConnected,true);
+ assert.equal((await f.onboard.get(stranger)).firstWeek.careConnected,false);
+ const connection=(await f.care.bundle(client,client.userId)).connections.find(c=>c.role==='clinician');
+ await f.care.revoke(client,{id:connection.id});assert.equal((await f.onboard.get(client)).firstWeek.careConnected,false);
+ const linked=await f.onboard.save(client,payload({version:2,shareTeam:true,teamEmails:[coach.email],answers:{...answers(),care_path:'patient'}}));assert.equal(linked.firstWeek.careConnected,true);
+ await f.care.saveStaff(doctor,{...coach,name:'מאמן בדיקה',role:'coach',active:false});
+ assert.equal((await f.onboard.get(client)).firstWeek.careConnected,false);
+});

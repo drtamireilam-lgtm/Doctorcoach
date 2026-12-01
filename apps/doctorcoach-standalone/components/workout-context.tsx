@@ -1,5 +1,5 @@
 'use client';
-import {Localize} from "../components/language-provider";
+import {Localize,useLanguage} from "../components/language-provider";
 import {useEffect,useState} from 'react';
 import type {TrainingSession} from '../lib/training';
 import type {TrainingController} from '../hooks/use-training';
@@ -17,10 +17,12 @@ export function WorkoutContext({session}:{session:TrainingSession}){
  </section>}</Localize>;
 }
 export function WorkoutFollowupForm({session,controller}:{session:TrainingSession;controller:TrainingController}){
+ const en=useLanguage().language==='en',t=(he:string,english:string)=>en?english:he;
  const [pain,setPain]=useState(session.followup?String(session.followup.pain):'none');
- const [today,setToday]=useState('');
+ const [today,setToday]=useState(''),[error,setError]=useState(false);
  useEffect(()=>{setToday(israelDay(new Date().toISOString()));},[]);
- useEffect(()=>setPain(session.followup?String(session.followup.pain):'none'),[session.followup?.pain]);
+ useEffect(()=>{setPain(session.followup?String(session.followup.pain):'none');setError(false);},[session.followup?.pain]);
  if(!session.finishedAt||!today||today<followupDay(session.finishedAt))return null;
- return <Localize>{<div className="care-form"><h3>איך הרגשת ביום שאחרי האימון?</h3><p>דיווח על {followupDay(session.finishedAt)}. אם לא זכור לך, אפשר להשאיר ללא דיווח.</p><CareSelect label="כאב ביום שאחרי (0–10)" value={pain} disabled={controller.busy} onChange={setPain} options={[{value:'none',label:'לא דווח'},...Array.from({length:11},(_,n)=>({value:String(n),label:String(n)}))]}/><button className="button secondary" disabled={controller.busy||pain==='none'||Number(pain)===session.followup?.pain} onClick={()=>void controller.followup(session,Number(pain))}>{session.followup?'עדכון הדיווח':'שמירת הדיווח'}</button></div>}</Localize>;
+ const day=followupDay(session.finishedAt);
+ return <div className="care-form" data-no-translate data-workout-followup={session.id}><h3>{t('איך הרגשת ביום שאחרי האימון?','How did you feel the day after the workout?')}</h3><p>{t(`דיווח על ${day}. אם לא זכור לך, אפשר להשאיר ללא דיווח.`,`Report for ${day}. If you do not remember, leave it unreported.`)}</p><CareSelect label={t('כאב ביום שאחרי (0–10)','Next-day pain (0–10)')} value={pain} disabled={controller.busy} onChange={v=>{setPain(v);setError(false);}} options={[{value:'none',label:t('לא דווח','Not reported')},...Array.from({length:11},(_,n)=>({value:String(n),label:String(n)}))]}/><button className="button secondary" data-followup-save type="button" disabled={controller.auth!=='ready'||controller.busy||pain==='none'||Number(pain)===session.followup?.pain} onClick={async()=>{setError(false);if(!await controller.followup(session,Number(pain)))setError(true);}}>{session.followup?t('עדכון הדיווח','Update check-in'):t('שמירת הדיווח','Save check-in')}</button>{error&&<p role="alert" className="care-error">{t('הדיווח טרם אושר. בדקו את החיבור ונסו שוב.','The report has not been confirmed. Check your connection and try again.')}</p>}</div>;
 }

@@ -22,11 +22,9 @@ test('only configured active dietitian manages Lior services, with no fixed offe
  await assert.rejects(()=>nutritionServicesStore(f.db).list(lior),e=>e.status===403);
  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM care_connections').get().n,0);
 });
-test('confirmed Lior service can receive a nutrition appointment request with a server-owned price snapshot',async t=>{
- const f=await fixture(t);const s=await f.nutrition.save(lior,offer());assert.ok((await servicesStore(f.db).listPublic()).some(x=>x.id===s.id));
- const request={id:randomUUID(),clientName:'בדיקת מתאמן',serviceId:s.id,preference:'יום ראשון אחר הצהריים',expectedPrice:40000};const appointment=await f.appointments.create(client,request);assert.equal(appointment.provider,'lior');assert.equal(appointment.priceAgorot,40000);
- await f.nutrition.save(lior,{...s,priceAgorot:45000});assert.equal(f.sql.prepare('SELECT price_agorot price FROM care_appointments WHERE id=?').get(appointment.id).price,40000);
- await assert.rejects(()=>f.appointments.create(client,{...request,id:randomUUID()}),e=>e.status===409);
+test('former dietitian services remain in private management and cannot receive new appointment requests',async t=>{
+ const f=await fixture(t),s=await f.nutrition.save(lior,offer());assert.equal((await servicesStore(f.db).listPublic()).some(x=>x.id===s.id),false);assert.ok((await f.nutrition.list(lior)).some(x=>x.id===s.id));
+ const request={id:randomUUID(),clientName:'בדיקת מתאמן',serviceId:s.id,preference:'יום ראשון אחר הצהריים',expectedPrice:40000};await assert.rejects(()=>f.appointments.create(client,request),e=>e.status===404);assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM care_appointments').get().n,0);
  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM coach_monthly_charges').get().n,0);
 });
 test('dietitian deactivation at the persistence boundary cannot change a saved price',async t=>{

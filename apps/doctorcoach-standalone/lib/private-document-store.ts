@@ -7,8 +7,9 @@ import {inputRecord,textField,integerField,validId} from './care.ts';
 import {TrainingError} from './training.ts';
 import {channels,type Channel} from './messaging.ts';
 import {documentCategories,MAX_DOCUMENT_BYTES,type PrivateDocument} from './private-documents.ts';
+import {reviewColumns,latestReviewJoin,reviewDto,type ReviewColumns} from './document-review-types.ts';
 import type {StaffIdentity} from './staff.ts';
-type Row={id:string;client_id:string;uploader_id:string;uploader_name:string;purpose:'medical'|'message';channel:string;category:string;filename:string;mime:string;bytes:number;object_key:string;status:string;created_at:string};
+type Row=ReviewColumns&{id:string;client_id:string;uploader_id:string;uploader_name:string;purpose:'medical'|'message';channel:string;category:string;filename:string;mime:string;bytes:number;object_key:string;status:string;created_at:string};
 const roles={medical:'clinician',training:'coach',nutrition:'dietitian',scheduling:'coordinator'};
 export function privateDocumentStore(db:D1Database,config:CareConfig={}){
  const care=careStore(db,config),get=(id:string)=>db.prepare('SELECT * FROM private_documents WHERE id=?').bind(id).first<Row>();
@@ -23,12 +24,12 @@ export function privateDocumentStore(db:D1Database,config:CareConfig={}){
   return write?combineCareGuards(purpose==='medical'&&user.userId===clientId?{sql:'1=1',args:[]}:connection,healthConsentGuard(clientId),...(purpose==='message'?[{sql:"COALESCE((SELECT accepted<>0 AND revision=? FROM user_consents WHERE user_id=? AND consent_id='media' ORDER BY created_at DESC,rowid DESC LIMIT 1),0)",args:[CONSENT_REVISION,clientId]}]:[])):read;
  }
  async function requireGuard(guard:{sql:string;args:(string|number)[]}){const r=await db.prepare(`SELECT CASE WHEN ${guard.sql} THEN 1 ELSE 0 END AS allowed`).bind(...guard.args).first<{allowed:number}>();if(!r?.allowed)throw new TrainingError('הרשאות המסמך או ההסכמות השתנו.',403);}
- function dto(r:Row,user:StaffIdentity):PrivateDocument{return {id:r.id,clientId:r.client_id,uploaderId:r.uploader_id,uploaderName:r.uploader_name,purpose:r.purpose,channel:r.channel,category:r.category,filename:r.filename,mime:r.mime,bytes:r.bytes,createdAt:r.created_at,canArchive:r.client_id===user.userId};}
+ function dto(r:Row,user:StaffIdentity):PrivateDocument{return {id:r.id,clientId:r.client_id,uploaderId:r.uploader_id,uploaderName:r.uploader_name,purpose:r.purpose,channel:r.channel,category:r.category,filename:r.filename,mime:r.mime,bytes:r.bytes,createdAt:r.created_at,canArchive:r.client_id===user.userId,...(r.purpose==='medical'?{review:reviewDto(r)}:{})};}
  async function confirmReadable(user:StaffIdentity,row:Row){await requireGuard(combineCareGuards(await permission(user,row.client_id,row.purpose,row.channel),{sql:"EXISTS(SELECT 1 FROM private_documents WHERE id=? AND client_id=? AND purpose=? AND channel=? AND status='ready' AND object_key=?)",args:[row.id,row.client_id,row.purpose,row.channel,row.object_key]}));}
  return {permission,requireGuard,get,confirmReadable,
  async list(user:StaffIdentity,clientId:string,purpose='medical',channel=''){
   const guard=await permission(user,clientId,purpose,channel);await requireGuard(guard);
-  const rows=await db.prepare("SELECT * FROM private_documents WHERE client_id=? AND purpose=? AND channel=? AND status='ready' ORDER BY created_at DESC LIMIT 100").bind(clientId,purpose,channel).all<Row>();
+  const rows=await db.prepare(purpose==='medical'?`SELECT d.*, ${reviewColumns} FROM private_documents d ${latestReviewJoin} WHERE d.client_id=? AND d.purpose=? AND d.channel=? AND d.status='ready' ORDER BY d.created_at DESC LIMIT 100`:"SELECT * FROM private_documents WHERE client_id=? AND purpose=? AND channel=? AND status='ready' ORDER BY created_at DESC LIMIT 100").bind(clientId,purpose,channel).all<Row>();
   const finalGuard=combineCareGuards(guard,{sql:"NOT EXISTS(SELECT 1 FROM json_each(?) captured WHERE NOT EXISTS(SELECT 1 FROM private_documents d WHERE d.id=json_extract(captured.value,'$.id') AND d.client_id=? AND d.purpose=? AND d.channel=? AND d.object_key=json_extract(captured.value,'$.key') AND d.status='ready'))",args:[JSON.stringify(rows.results.map(r=>({id:r.id,key:r.object_key}))),clientId,purpose,channel]});
   await requireGuard(finalGuard);await audit(user,clientId,'documents.list');await requireGuard(finalGuard);return rows.results.map(r=>dto(r,user));
  },

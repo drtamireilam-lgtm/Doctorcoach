@@ -1,0 +1,635 @@
+/* DoctorCoach Clear: original, calm mobile-first presentation.
+   Respect account-selected color tokens and keep clinical state colors intact. */
+.dc-ui3 {
+  --dc-radius-card: 26px;
+  --dc-radius-button: 14px;
+  --dc-border: var(--dc-hairline, var(--line));
+  --dc-shadow-card: 0 2px 9px rgb(0 0 0 / .045), 0 12px 28px rgb(0 0 0 / .055);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Hebrew", Arial, sans-serif;
+  background: var(--dc-background);
+  -webkit-font-smoothing: antialiased;
+}
+html.dark .dc-ui3 { --dc-shadow-card: 0 4px 18px rgb(0 0 0 / .22); }
+html[data-custom-theme] .dc-ui3 :is(.panel,.exercise-card,.history-session,.care-card,.team-card,.service-card,.navigation-hub .compact-menu,.training-metrics>div):not(.care-error,.care-success,.warning-box,.safety-notice,.service-form-error,.intake-error-summary) {
+  background: var(--dc-surface);
+  border-color: var(--dc-hairline);
+  border-radius: 26px;
+  box-shadow: var(--dc-shadow-card);
+}
+html[data-custom-theme] .dc-ui3 :is(.topbar,.sidebar) {
+  background: var(--dc-nav-surface);
+  border-color: var(--dc-nav-line);
+  box-shadow: none;
+}
+@supports (backdrop-filter: blur(18px)) {
+  html[data-custom-theme] .dc-ui3 .topbar {
+    background: color-mix(in srgb,var(--dc-nav-surface) 91%,transparent);
+    backdrop-filter: blur(18px) saturate(135%);
+  }
+}
+html[data-custom-theme] .dc-ui3 .sidebar .nav-link {border-radius:14px;min-height:48px}
+html[data-custom-theme] .dc-ui3 .content :is(h1,.view-title) {
+  font-size:clamp(1.75rem,4vw,2.55rem);
+  font-weight:750;letter-spacing:-.035em;line-height:1.17;
+}
+html[data-custom-theme] .dc-ui3 .content h2 {letter-spacing:-.018em;line-height:1.28}
+.dc-ui3 .dc-home-story {gap:36px}
+.dc-ui3 .dc-ui3-greeting {padding-block:12px 3px}
+.dc-ui3 .dc-ui3-greeting h1 {font-size:clamp(2rem,5vw,3rem);letter-spacing:-.04em}
+.dc-ui3 .dc-ui3-greeting .dc-premium-kicker {color:var(--dc-canvas-accent);font-size:12px;letter-spacing:.08em}
+.dc-ui3 .dc-icon-button {border-radius:50%;width:48px;height:48px}
+.dc-home-chapter {gap:16px}
+.dc-home-chapter-heading {gap:10px;align-items:baseline}
+.dc-home-chapter-heading>span {width:auto;height:auto;border:0;background:transparent;color:var(--dc-canvas-accent);font-size:12px;font-weight:700}
+.dc-home-chapter-heading h2 {font-size:clamp(1.35rem,3vw,1.75rem);letter-spacing:-.025em}
+.dc-ui3 .dc-home-primary-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+html[data-custom-theme] .dc-ui3 .dc-home-story .dc-home-training-card {
+  grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);
+  border-radius:28px;padding:0;min-height:260px;background:#030b14;border:0;
+}
+.dc-ui3 .dc-home-story .dc-home-training-card .dc-home-training-art {height:100%;min-height:260px;border:0}
+.dc-ui3 .dc-home-story .dc-home-training-card .dc-home-card-copy {align-self:stretch;justify-content:center;padding:26px;background:#030b14;color:#fff}
+.dc-ui3 .dc-home-story .dc-home-training-card h2 {font-size:clamp(1.55rem,3vw,2rem)}
+.dc-ui3 .dc-home-story .dc-home-training-card .dc-premium-kicker {color:#b8dfc9}
+.dc-ui3 .dc-home-story .dc-home-visual-card,
+html[data-custom-theme] .dc-ui3 .dc-home-story .dc-ui3-week,
+html[data-custom-theme] .dc-ui3 .dc-home-story .dc-ui3-activity {border-radius:28px;background:var(--dc-surface);border:1px solid var(--dc-hairline);box-shadow:var(--dc-shadow-card)}
+.dc-home-art {height:clamp(145px,16vw,210px);border-bottom:0}
+.dc-home-art-symbol {width:39px;height:39px;border-radius:13px;background:#fff;color:#245c6c;border:0;box-shadow:0 2px 8px #00000015}
+.dc-home-progress-art {background:#e3f4e9;color:#187247}
+.dc-home-progress-art .dc-home-art-symbol {color:#187247}
+.dc-home-progress-grid {background:linear-gradient(#18724713 1px,transparent 1px),linear-gradient(90deg,#18724713 1px,transparent 1px);background-size:25% 25%}
+.dc-home-progress-illustration>svg {filter:none}
+.dc-home-medical-art {background:#e6effb}
+.dc-home-medical-art .team-portrait-placeholder {color:#1764a9}
+.dc-home-medical-art .dc-home-art-symbol {color:#1764a9}
+html.dark .dc-home-progress-art {background:#19382e;color:#8bdfac}
+html.dark .dc-home-medical-art {background:#1b344e}
+html.dark .dc-home-medical-art .team-portrait-placeholder {color:#9cc6ff}
+.dc-home-card-copy {padding:22px;gap:9px}
+.dc-home-card-copy>strong {font-size:clamp(1.3rem,2.4vw,1.68rem);letter-spacing:-.024em}
+.dc-home-card-copy>small {line-height:1.55}
+.dc-home-card-action {border:0;min-height:44px;color:var(--dc-card-accent,var(--dc-cyan));font-weight:650;padding:8px 0 0}
+.dc-home-card-action svg {color:currentColor}
+.dc-ui3 .dc-home-story .dc-ui3-week {padding:22px}
+.dc-ui3 .dc-home-story .dc-home-support-list button {min-height:64px;border-radius:18px}
+.dc-ui3 .dc-directory-list,.dc-ui3 .dc-directory-categories>button {border-radius:22px}
+.dc-ui3 .dc-section-tabs {gap:6px}
+.dc-ui3 .dc-section-tabs button {border-radius:14px}
+.dc-ui3 .dc-section-tabs button.selected {box-shadow:none;background:var(--dc-surface);color:var(--dc-card-accent);border-color:var(--dc-card-accent)}
+@media(max-width:760px) {
+  .dc-ui3 .content {padding:20px 14px calc(108px + env(safe-area-inset-bottom))}
+  .dc-ui3 .dc-home-story {gap:30px}
+  html[data-custom-theme] .dc-ui3 .dc-home-story .dc-home-training-card {grid-template-columns:1fr;min-height:0}
+  .dc-ui3 .dc-home-story .dc-home-training-card .dc-home-training-art {height:clamp(175px,48vw,220px);min-height:0}
+  .dc-ui3 .dc-home-story .dc-home-training-card .dc-home-card-copy {padding:19px}
+  .dc-ui3 .dc-home-story .dc-home-visual-card .dc-home-card-copy {padding:18px}
+  html[data-custom-theme] .dc-ui3 .dc-task-nav {
+    position:fixed;inset-inline:10px;bottom:max(8px,env(safe-area-inset-bottom));
+    grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;padding:5px;
+    background:var(--dc-nav-surface);border:1px solid var(--dc-nav-line);
+    border-radius:25px;box-shadow:0 8px 26px #00000025;
+  }
+  html[data-custom-theme] .dc-ui3 .dc-task-nav button {
+    border-radius:18px;min-height:56px;gap:4px;color:var(--dc-nav-muted);
+    font-size:10px;overflow-wrap:normal;white-space:normal;line-height:1.15;
+  }
+  html[data-custom-theme] .dc-ui3 .dc-task-nav button.active {
+    background:var(--dc-clear-nav-active,var(--dc-nav-surface));color:var(--dc-clear-nav-ink,var(--dc-nav-accent));box-shadow:none;
+  }
+  html[data-custom-theme] .dc-ui3 .dc-task-nav button.active svg {color:currentColor;filter:none}
+}
+@media(max-width:560px) {
+  .dc-ui3 .dc-home-primary-grid,.dc-ui3 .dc-home-learning-grid {grid-template-columns:minmax(0,1fr)}
+  .dc-home-art {height:clamp(155px,44vw,210px)}
+}
+@media(hover:hover) and (prefers-reduced-motion:no-preference) {
+  .dc-ui3 .dc-home-visual-card {transition:transform .2s cubic-bezier(.2,.7,.2,1),box-shadow .2s,border-color .2s}
+  .dc-ui3 .dc-home-visual-card:hover {transform:translateY(-2px);border-color:var(--dc-card-accent)}
+}
+@media print {
+  .dc-ui3{background:white!important}
+  .dc-ui3 .dc-task-nav{display:none!important}
+}
+
+/* Editorial cover collection: art is decorative; real metrics and medical
+   content still live in the corresponding feature. Photos remain optional. */
+.dc-ui3 .dc-home-story .dc-home-art>img {
+  display:block;width:100%;height:100%;object-fit:cover;
+  object-position:center;max-width:none;
+}
+.dc-ui3 .dc-home-story .dc-home-visual-card .dc-home-art {
+  height:auto;aspect-ratio:16/9;min-height:0;max-height:250px;
+}
+.dc-ui3 .dc-home-story .dc-home-anatomy-art>img,
+.dc-ui3 .dc-home-story .dc-home-exercise-art>img {object-position:center 35%}
+.dc-ui3 .dc-home-story .dc-home-medical-portrait {
+  position:absolute;inset-inline-end:12px;inset-block-end:12px;
+  width:76px;height:76px;border:3px solid #fff;border-radius:18px;
+  overflow:hidden;background:#e6effb;box-shadow:0 3px 10px #0003;
+}
+.dc-ui3 .dc-home-story .dc-home-medical-portrait .team-portrait {
+  width:100%;height:100%;border:0;border-radius:0;object-fit:cover;
+}
+.dc-home-support-panel {
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);
+  gap:16px;align-items:stretch;padding:12px;min-width:0;
+  border:1px solid var(--dc-hairline);border-radius:26px;
+  background:var(--dc-surface);box-shadow:var(--dc-shadow-card);
+}
+.dc-home-support-panel .dc-home-support-art {
+  border-radius:18px;height:100%;min-height:155px;max-height:240px;
+}
+.dc-home-support-panel .dc-home-support-list {align-content:center}
+@media(max-width:760px){
+  .dc-home-support-panel{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:10px}
+  .dc-home-support-panel .dc-home-support-art{height:clamp(145px,43vw,220px)}
+}
+
+/* Branded home shortcuts share the standard navigation and draft protection. */
+.dc-ui3 :is(.dc-brand-home,.dc-topbar-home) {
+  border:0;padding:0;background:transparent;color:inherit;cursor:pointer;
+  box-shadow:none;flex-shrink:0;
+}
+.dc-ui3 .dc-brand-home {border-radius:16px;min-height:44px}
+.dc-ui3 .dc-topbar-home {
+  display:grid;place-items:center;min-width:44px;min-height:44px;border-radius:12px;
+}
+.dc-ui3 :is(.dc-brand-home,.dc-topbar-home):focus-visible {
+  outline:3px solid var(--dc-focus,var(--dc-cyan));outline-offset:3px;
+}
+@media(hover:hover) {
+  .dc-ui3 :is(.dc-brand-home,.dc-topbar-home):hover {opacity:.88}
+}
+
+/* A personal-file shortcut must never resemble the Settings control. */
+.dc-ui3 .dc-home-profile{width:auto;min-width:44px;height:auto;min-height:44px;padding:8px 13px;border-radius:16px;display:flex;gap:7px;font-size:13px;white-space:nowrap}
+.dc-home-profile svg{flex:none}
+@media(max-width:360px){.dc-ui3 .dc-home-profile{padding:8px}.dc-home-profile span{font-size:12px}}
+/* Topic selectors are recognizably containers rather than individual destinations. */
+.dc-ui3 .dc-directory-categories>button{border-radius:22px}
+
+/* Unique shortcut for the experimental lifting judge; separate from the progress dashboard. */
+.dc-ui3 .dc-judge-shortcut-area{margin-block:-10px 0}
+.dc-ui3 .dc-judge-shortcut{width:100%;display:grid;grid-template-columns:64px minmax(0,1fr) 24px;gap:15px;align-items:center;text-align:start;padding:18px;border:1px solid var(--dc-hairline);border-radius:25px;background:var(--dc-surface);color:var(--dc-text-primary);box-shadow:var(--dc-shadow-card);cursor:pointer}
+.dc-judge-symbol{display:grid;place-items:center;width:64px;height:64px;border-radius:19px;background:#e9e7fb;color:#5542a5}
+html.dark .dc-judge-symbol{background:#2b2751;color:#c7bbff}
+.dc-judge-copy{display:grid;gap:5px;min-width:0}
+.dc-judge-copy strong{font-size:clamp(1.1rem,3vw,1.38rem);line-height:1.3;text-align:start}
+.dc-judge-copy small{font-size:13px;line-height:1.45;color:var(--muted)}
+.dc-judge-badge{width:max-content;max-width:100%;font-size:11px;font-weight:650;border-radius:999px;padding:3px 8px;background:#e9e7fb;color:#48358f}
+html.dark .dc-judge-badge{background:#2b2751;color:#e0d9ff}
+.dc-judge-shortcut>svg{color:var(--dc-canvas-accent);justify-self:end}
+@media(max-width:760px){.dc-ui3 .dc-judge-shortcut{grid-template-columns:52px minmax(0,1fr) 20px;padding:14px;gap:12px}.dc-judge-symbol{width:52px;height:52px;border-radius:15px}.dc-judge-copy strong{font-size:1.1rem}}
+
+/* Judge cover: keep the original photo and gavel in one accessible launch card. */
+.dc-ui3 .dc-judge-shortcut{grid-template-columns:minmax(210px,34%) minmax(0,1fr) 24px;gap:18px;padding:0 20px 0 0;overflow:hidden}
+[dir=rtl] .dc-ui3 .dc-judge-shortcut,.dc-ui3[dir=rtl] .dc-judge-shortcut{padding:0 0 0 20px}
+.dc-judge-art{display:block;position:relative;overflow:hidden;align-self:stretch;min-height:150px;background:#12181e}
+.dc-judge-art>img{display:block;width:100%;height:100%;object-fit:cover;object-position:center;max-height:190px}
+.dc-judge-art .dc-judge-symbol{position:absolute;inset-block-start:12px;inset-inline-start:12px;width:43px;height:43px;border-radius:14px;background:#e9e7fb;color:#5542a5;box-shadow:0 2px 10px #0004}
+.dc-judge-copy{padding-block:16px}
+@media(max-width:760px){
+ .dc-ui3 .dc-judge-shortcut,.dc-ui3[dir=rtl] .dc-judge-shortcut{grid-template-columns:minmax(0,1fr) 44px;gap:0 10px;padding:0 0 15px}
+ .dc-judge-art{grid-column:1/-1;aspect-ratio:16/9;min-height:0}
+ .dc-judge-art>img{height:100%;max-height:none}
+ .dc-judge-copy{padding:14px 0 0;margin-inline-start:16px}
+ .dc-judge-shortcut>svg{margin-inline-end:16px;align-self:center}
+}
+
+/* A saved ordering changes actual document order, including keyboard traversal. */
+.dc-home-personalization{display:grid;gap:10px;padding:12px 14px;border:1px solid var(--dc-hairline,var(--line));border-radius:18px;background:var(--dc-surface,var(--raised));min-width:0}
+.dc-home-personalization-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.dc-home-personalization-heading>div{display:grid;gap:3px;min-width:0}
+.dc-home-personalization-heading small,.dc-home-personalization p{font-size:.8rem;color:var(--dc-text-secondary,var(--muted));line-height:1.5;margin:0}
+.dc-home-personalization-heading .button{min-height:44px;white-space:nowrap}
+.dc-home-layout-editor{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;padding-top:10px;border-top:1px solid var(--dc-hairline,var(--line))}
+.dc-home-layout-editor h3{font-size:1rem;margin:0}
+.dc-home-layout-list{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.dc-home-layout-list li{display:flex;justify-content:space-between;align-items:center;gap:8px;border:1px solid var(--dc-hairline,var(--line));border-radius:12px;padding:7px;min-width:0}
+.dc-home-layout-list li>span{display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
+.dc-home-layout-list li>span>bdi{display:grid;place-items:center;border-radius:8px;width:29px;height:29px;flex:none;border:1px solid var(--dc-hairline,var(--line));font-size:.82rem}
+.dc-home-layout-list li>span>strong{font-size:.88rem}
+.dc-home-layout-list li>div{display:flex;gap:5px;flex:none}
+.dc-home-layout-list button{display:grid;place-items:center;min-width:44px;min-height:44px;border:1px solid var(--dc-hairline,var(--line));border-radius:10px;background:var(--dc-surface-elevated,var(--raised));color:inherit;cursor:pointer}
+.dc-home-layout-list button:disabled{opacity:.35;cursor:default}
+.dc-home-layout-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.dc-home-layout-actions .button{min-height:44px;white-space:normal}
+.dc-home-layout-pin{padding:9px;border-radius:10px;border:1px solid var(--dc-hairline,var(--line))}
+@media(min-width:761px){
+ html[data-custom-theme] .dc-ui3 .dc-home-story .dc-home-primary-grid:not([data-home-primary-first="training"])>.dc-home-training-card{grid-column:auto;display:flex;flex-direction:column;min-height:0}
+ .dc-ui3 .dc-home-story .dc-home-primary-grid:not([data-home-primary-first="training"])>.dc-home-training-card .dc-home-training-art{height:clamp(145px,16vw,210px);min-height:145px}
+ .dc-ui3 .dc-home-story .dc-home-primary-grid:not([data-home-primary-first="training"])>.dc-home-training-card .dc-home-card-copy{padding:22px;justify-content:start}
+ .dc-ui3 .dc-home-story .dc-home-primary-grid[data-home-primary-first="progress"]>.dc-home-progress-card,.dc-ui3 .dc-home-story .dc-home-primary-grid[data-home-primary-first="consult"]>.dc-home-consult-card{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);min-height:240px}
+ .dc-ui3 .dc-home-story .dc-home-primary-grid[data-home-primary-first="progress"]>.dc-home-progress-card .dc-home-art,.dc-ui3 .dc-home-story .dc-home-primary-grid[data-home-primary-first="consult"]>.dc-home-consult-card .dc-home-art{height:100%;min-height:240px}
+ .dc-home-layout-editor{max-width:690px}
+}
+
+/* Account-scoped notification centre; fits the viewport and preserves visible category/action labels. */
+.notification-popover.dc-notification-center{width:min(420px,calc(100vw - 20px))!important;min-width:0!important;max-width:calc(100vw - 20px)!important;padding:14px!important;max-height:min(75dvh,var(--radix-popover-content-available-height,75dvh));overflow-y:auto;overflow-x:hidden;border-radius:22px!important;background:var(--dc-surface,var(--card))!important;color:var(--text)!important;border-color:var(--dc-hairline,var(--line))!important;box-shadow:var(--dc-shadow-card,0 12px 34px #0003);z-index:100}
+.dc-notification-header,.dc-notification-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0}
+.dc-notification-header h2{font-size:1.35rem;margin:3px 0;line-height:1.3}
+.dc-notification-header>div{min-width:0}
+.dc-notification-header span,.dc-notification-summary small,.dc-notification-footer small{font-size:.76rem;color:var(--dc-text-secondary,var(--muted))}
+.dc-notification-icon{width:42px;height:42px;flex:0 0 42px;display:grid;place-items:center;border:1px solid var(--dc-hairline,var(--line));border-radius:12px;background:var(--dc-surface-elevated,var(--raised));color:inherit;cursor:pointer}
+.dc-notification-icon:disabled{opacity:.5}
+.dc-notification-summary{padding:12px 0 8px;border-block-start:1px solid var(--dc-hairline,var(--line))}
+.dc-notification-filters{display:flex;gap:6px;flex-wrap:wrap;padding-block:3px 10px}
+.dc-notification-filters button{min-height:40px;border:1px solid var(--dc-hairline,var(--line));border-radius:12px;padding:6px 10px;color:inherit;background:var(--dc-surface-elevated,var(--raised));font:inherit;font-size:.82rem;cursor:pointer;white-space:nowrap}
+.dc-notification-filters button[aria-pressed=true]{border-color:var(--dc-chart-1,var(--text));font-weight:750;box-shadow:inset 0 0 0 1px var(--dc-chart-1,var(--text))}
+.dc-notification-list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0}
+.dc-notification-item{display:flex;align-items:flex-start;gap:10px;min-width:0;padding:11px 8px;border:1px solid var(--dc-hairline,var(--line));border-radius:15px;background:var(--dc-surface-elevated,var(--raised))}
+.dc-notification-symbol{width:35px;height:35px;flex:0 0 35px;display:grid;place-items:center;border-radius:10px;border:1px solid var(--dc-hairline,var(--line))}
+.dc-notification-row{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;text-align:start;min-width:0;flex:1;border:0;background:transparent;color:inherit;font:inherit;padding:0;cursor:pointer}
+.dc-notification-row strong{font-size:.98rem;line-height:1.4;overflow-wrap:anywhere}
+.dc-notification-row>span:not(.dc-notification-action),.dc-notification-row small{font-size:.82rem;line-height:1.5;color:var(--dc-text-secondary,var(--muted));overflow-wrap:anywhere}
+.dc-notification-action{display:flex;align-items:center;gap:6px;min-height:36px;font-size:.82rem;font-weight:700;color:var(--dc-card-accent,var(--dc-cyan,var(--text)))}
+.dc-notification-dismiss{width:36px;height:36px;flex-basis:36px}
+.dc-notification-empty{display:grid;justify-items:start;gap:8px;padding:20px 10px;border:1px solid var(--dc-hairline,var(--line));border-radius:15px;margin-block:8px}
+.notification-popover.dc-notification-center p{font-size:.85rem;line-height:1.55;margin:0;overflow-wrap:anywhere}
+.dc-notification-footer{display:grid;gap:8px;padding-top:12px;margin-top:10px;border-block-start:1px solid var(--dc-hairline,var(--line))}
+.dc-notification-footer .button{min-height:44px;width:100%;justify-content:center}
+.dc-notification-trigger b{width:auto;min-width:19px;padding-inline:3px;height:19px;font-size:11px}
+@media(max-width:360px){.notification-popover.dc-notification-center{padding:10px!important}.dc-notification-item{gap:6px;padding:9px 6px}.dc-notification-symbol{width:29px;height:29px;flex-basis:29px}.dc-notification-filters button{padding:5px 8px}}
+
+/* The legacy mobile shell hides generic avatars. The notification centre is a permanent navigation control, including with zero updates. */
+.dc-ui3 .topbar-end>.dc-notification-trigger{display:grid;place-items:center;min-width:44px;min-height:44px;flex-shrink:0}
+
+.dc-notification-header-actions{display:flex;gap:5px;flex:none}
+.dc-notification-icon,.dc-notification-dismiss{width:44px;height:44px;flex-basis:44px}
+.dc-notification-filters button{min-height:44px}
+
+/* Compact illustrated onboarding guide; existing theme and navigation rules remain authoritative. */
+.personal-tour-cover{display:block;width:100%;height:clamp(70px,13vh,120px);object-fit:cover;border-radius:12px;margin-block:10px 6px}
+.personal-tour-progress{display:block;width:100%;height:5px;margin-block:8px;accent-color:var(--accent-red)}
+.navigation-tour .care-actions{flex-wrap:wrap}
+@media(max-width:760px){.navigation-tour{max-width:calc(100vw - 30px)}}
+
+/* A compact, evidence-driven first-week guide; no countdown or training pressure. */
+.dc-first-week{display:grid;grid-template-columns:minmax(150px,.65fr) minmax(0,1.35fr);gap:18px;border:1px solid var(--line);border-radius:22px;background:var(--card);color:var(--text);padding:14px;margin-block:8px 20px;overflow:hidden;min-width:0}
+.dc-first-week-art{position:relative;min-height:180px;isolation:isolate;border-radius:15px;overflow:hidden;background:#203746}
+.dc-first-week-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.dc-first-week-art span{position:absolute;inset-inline-start:10px;inset-block-end:10px;display:flex;align-items:center;gap:6px;padding:7px 10px;border-radius:12px;background:#102832e8;color:white;font-size:.82rem;font-weight:700}
+.dc-first-week-copy{min-width:0;display:grid;gap:8px;align-content:center;padding:5px}
+.dc-first-week-heading{display:flex;align-items:start;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.dc-first-week-heading h2{font-size:clamp(1.05rem,2vw,1.4rem);line-height:1.4;margin:3px 0}
+.dc-first-week-heading .eyebrow{font-size:.77rem;letter-spacing:0}
+.dc-first-week-count{font-size:.85rem;font-weight:700;white-space:nowrap;border:1px solid var(--line);border-radius:100px;padding:5px 10px}
+.dc-first-week progress{width:100%;height:7px;accent-color:var(--accent-red)}
+.dc-first-week-intro,.dc-first-week-next{color:var(--muted);font-size:.85rem;line-height:1.5;margin:0}
+.dc-first-week-tasks{display:grid;gap:5px;list-style:none;padding:0;margin:3px 0}
+.dc-first-week-tasks li{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:8px;font-size:.87rem;padding:7px;border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere}
+.dc-first-week-tasks small{font-size:.72rem;color:var(--muted);text-align:end}
+.dc-first-week-marker{display:grid;place-items:center;width:19px;height:19px;border:1px solid var(--line);border-radius:50%;color:var(--text)}
+.dc-first-week-tasks [data-complete=true] .dc-first-week-marker{background:#107656;color:white;border-color:#107656}
+.dc-first-week-hold,.dc-first-week-complete{display:flex;gap:8px;align-items:start;margin:3px 0;font-size:.86rem;line-height:1.5}
+.dc-first-week-hold svg,.dc-first-week-complete svg{flex-shrink:0}
+.dc-first-week-actions{display:flex;flex-wrap:wrap;gap:8px}
+.dc-first-week-actions .button{white-space:normal;min-width:0;max-width:100%;font-size:.88rem;text-align:center}
+@media(max-width:760px){.dc-first-week{grid-template-columns:1fr;gap:9px;padding:10px;border-radius:18px}.dc-first-week-art{min-height:112px}.dc-first-week-actions .button{flex:1 1 auto}.dc-first-week-copy{padding:2px}}
+
+html[data-custom-theme] .dc-first-week{--text:var(--dc-card-text);--muted:var(--dc-card-muted);--line:var(--dc-card-line);color:var(--dc-card-text);border-color:var(--dc-card-line)}
+.dc-first-week h2{color:inherit}
+
+/* Real-time, non-blocking first-workout help; no mutation or timer controls are duplicated. */
+.dc-workout-guide{padding:14px!important;margin-block:14px;border-radius:20px!important;min-width:0}
+.dc-workout-guide-header{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.dc-workout-guide-icon{display:grid;place-items:center;flex:0 0 42px;width:42px;height:42px;border-radius:12px;background:var(--raised);color:var(--accent-red)}
+.dc-workout-guide-header>div{flex:1 1 145px;min-width:0}
+.dc-workout-guide-header h2{font-size:1.15rem!important;line-height:1.4;margin:0 0 3px;color:var(--text)}
+.dc-workout-guide-header small{display:block;font-size:.8rem;color:var(--muted);line-height:1.5}
+.dc-workout-guide-toggle{font-size:.8rem!important;flex:0 0 auto;white-space:normal;max-width:100%}
+.dc-workout-guide-body{display:grid;gap:11px;margin-block-start:12px;min-width:0}
+.dc-workout-guide-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0;padding:0;list-style:none}
+.dc-workout-guide-steps li{display:flex;align-items:center;gap:6px;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;color:var(--muted);font-size:.78rem;line-height:1.35;padding:8px;min-width:0;overflow-wrap:anywhere}
+.dc-workout-guide-steps li span{display:grid;place-items:center;min-width:20px;height:20px;border-radius:50%;border:1px solid var(--line);font-weight:700}
+.dc-workout-guide-steps [data-current=true]{border-color:var(--accent-red);color:var(--text);font-weight:700}
+.dc-workout-guide-next{display:grid;gap:3px}
+.dc-workout-guide-next p,.dc-workout-guide-rest,.dc-workout-guide-save,.dc-workout-guide-status,.dc-workout-guide-finish p,.dc-workout-guide-explainer{font-size:.85rem;line-height:1.55;margin:0;color:var(--muted)}
+.dc-workout-guide-rest,.dc-workout-guide-save{display:flex;align-items:start;gap:7px}
+.dc-workout-guide-rest svg,.dc-workout-guide-save svg{flex-shrink:0}
+.dc-workout-guide-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:7px}
+.dc-workout-guide-fields article{min-width:0;border:1px solid var(--line);border-radius:12px;padding:9px}
+.dc-workout-guide-fields strong{font-size:.87rem}
+.dc-workout-guide-fields p{font-size:.8rem;line-height:1.55;margin:4px 0 0;color:var(--muted);overflow-wrap:anywhere}
+.dc-workout-guide-actions,.dc-workout-guide-finish{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dc-workout-guide-actions .button,.dc-workout-guide-finish .button{white-space:normal;max-width:100%;font-size:.86rem!important}
+.dc-workout-guide-finish{padding-block-start:8px;border-block-start:1px solid var(--line)}
+.dc-workout-guide-finish p{flex:1 1 180px}
+.dc-workout-guide-more{text-align:start;justify-self:start;font-size:.83rem;white-space:normal}
+.dc-first-workout-milestone{padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--raised)}
+.dc-first-workout-milestone p{margin:5px 0 0;color:var(--muted);line-height:1.5;font-size:.9rem}
+#workout-finish-card{scroll-margin-block-start:100px}
+@media(max-width:480px){.dc-workout-guide-steps li{flex-direction:column;align-items:start}.dc-workout-guide-fields{grid-template-columns:1fr}.dc-workout-guide-actions .button{flex:1 1 auto}}
+
+@media(min-width:361px) and (max-width:480px){.dc-workout-guide-header>div{flex:1 1 0}.dc-workout-guide-toggle{padding:8px 10px!important;max-width:112px;min-height:38px}}
+@media(max-width:480px){.dc-workout-guide-fields article{display:grid;grid-template-columns:minmax(68px,.33fr) minmax(0,1fr);align-items:start;gap:7px;padding:8px}.dc-workout-guide-fields article p{margin:0}.dc-workout-guide-fields article strong{font-size:.82rem}}
+
+/* Saved-workout feedback and one optional, owner-scoped home check-in. */
+.dc-post-workout{display:grid;gap:12px;border:1px solid var(--line);border-radius:20px;padding:14px;background:var(--card);color:var(--text);min-width:0}
+.dc-post-workout-header{display:flex;align-items:center;gap:10px}
+.dc-post-workout-header>span,.dc-home-followup-icon{width:42px;height:42px;flex-shrink:0;display:grid;place-items:center;border-radius:12px;background:var(--raised);color:var(--accent-red)}
+.dc-post-workout-header small{font-size:.79rem;color:var(--muted)}
+.dc-post-workout-header h2{font-size:1.18rem!important;line-height:1.4;margin:3px 0;color:inherit}
+.dc-post-workout-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.dc-post-workout-grid article{display:grid;align-content:start;gap:6px;border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0;overflow-wrap:anywhere}
+.dc-post-workout-grid article>svg,.dc-post-workout-followup>svg{color:var(--accent-red);flex-shrink:0}
+.dc-post-workout-grid strong{font-size:.9rem}
+.dc-post-workout-grid p,.dc-post-workout-grid small,.dc-post-workout-followup p,.dc-post-workout-note,.dc-post-workout-next p{font-size:.85rem;line-height:1.55;margin:0;color:var(--muted)}
+.dc-post-workout-grid dl{display:grid;gap:4px;margin:0}
+.dc-post-workout-grid dl div{display:flex;justify-content:space-between;gap:6px;font-size:.8rem;flex-wrap:wrap}
+.dc-post-workout-grid dt{color:var(--muted)}.dc-post-workout-grid dd{margin:0}
+.dc-post-workout-followup{display:flex;gap:9px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px}.dc-post-workout-followup>div{min-width:0;flex:1}
+.dc-post-workout-followup strong{display:block;margin-bottom:4px}
+.dc-post-workout-next{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-block-start:1px solid var(--line);padding-block-start:12px}
+.dc-post-workout-next>div:first-child{flex:1 1 220px;min-width:0}.dc-post-workout-next h3{font-size:1.05rem;margin:4px 0;color:inherit}
+.dc-post-workout-plan{margin-block-start:5px!important;color:var(--text)!important}
+.dc-post-workout-actions{display:flex;gap:8px;flex-wrap:wrap}.dc-post-workout-actions .button{white-space:normal;max-width:100%;font-size:.85rem}
+.dc-home-followup{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:17px;padding:12px;margin-block:4px 14px;min-width:0}
+.dc-home-followup-heading{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.dc-home-followup-heading>div{flex:1 1 150px;min-width:0}.dc-home-followup-heading strong{display:block;font-size:.93rem;line-height:1.4;color:inherit}
+.dc-home-followup-heading small{display:block;color:var(--muted);font-size:.8rem;line-height:1.5;margin-top:4px}
+.dc-home-followup-heading .button{white-space:normal;font-size:.85rem;max-width:100%}
+.dc-home-followup-body{border-block-start:1px solid var(--line);padding-block-start:10px;margin-block-start:10px}
+.dc-home-followup-body .care-form{margin-block:4px 9px}
+html[data-custom-theme] :is(.dc-post-workout,.dc-home-followup){--text:var(--dc-card-text);--muted:var(--dc-card-muted);--line:var(--dc-card-line);color:var(--dc-card-text);border-color:var(--dc-card-line)}
+@media(max-width:760px){.dc-post-workout-grid{grid-template-columns:1fr}.dc-post-workout-grid article{grid-template-columns:22px minmax(0,1fr)}.dc-post-workout-grid article>:not(svg){grid-column:2}.dc-post-workout-grid article>svg{grid-row:1}.dc-post-workout-actions .button{flex:1 1 auto}.dc-home-followup-heading>.button{flex:1 1 auto}}
+
+.dc-post-workout-next{border:1px solid var(--line);border-radius:12px;padding:10px}
+
+/* One calendar-week personal report, above existing rolling charts; detail/PDF controls preserved. */
+.dc-weekly-prominent{border-radius:22px!important;margin-block:12px 18px;min-width:0}
+.dc-weekly-prominent>div[hidden]{display:none!important}
+.dc-weekly-prominent>.care-actions{flex-wrap:wrap}
+.dc-weekly-prominent>.care-actions time{font-size:.83rem;overflow-wrap:anywhere}
+.dc-weekly-smart{display:grid;gap:10px;min-width:0}
+.dc-weekly-smart-range{display:flex;align-items:center;flex-wrap:wrap;gap:6px;color:var(--muted);font-size:.83rem;margin:0}
+.dc-weekly-smart-range svg{flex-shrink:0}
+.dc-weekly-smart-note{color:var(--muted);font-size:.8rem;line-height:1.5;margin:0}
+.dc-weekly-smart-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.dc-weekly-smart-kpis article{display:grid;gap:5px;align-content:start;min-width:0;border:1px solid var(--line);border-radius:13px;padding:10px;background:var(--raised)}
+.dc-weekly-smart-kpis article>svg,.dc-weekly-smart-insights article>svg,.dc-weekly-next-goal>svg{color:var(--accent-red);flex-shrink:0}
+.dc-weekly-smart-kpis article>span{font-size:.81rem;line-height:1.35;color:var(--muted);overflow-wrap:anywhere}
+.dc-weekly-smart-kpis article>strong{font-size:clamp(1.25rem,2.4vw,1.9rem);line-height:1.3;white-space:nowrap}
+.dc-weekly-smart-kpis article>small{font-size:.72rem;line-height:1.45;color:var(--muted);overflow-wrap:anywhere}
+.dc-weekly-smart-insights{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.dc-weekly-smart-insights article{display:flex;align-items:start;gap:8px;border:1px solid var(--line);border-radius:13px;padding:10px;min-width:0}
+.dc-weekly-smart-insights article>div{min-width:0;display:grid;gap:5px}
+.dc-weekly-smart-insights strong{font-size:.9rem}
+.dc-weekly-smart-insights p,.dc-weekly-smart-insights small,.dc-weekly-next-goal p,.dc-weekly-next-goal small{margin:0;font-size:.82rem;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
+.dc-weekly-muscle-chips{display:flex;flex-wrap:wrap;gap:5px}
+.dc-weekly-muscle-chips span{display:inline-block;border:1px solid var(--line);border-radius:20px;padding:4px 8px;font-size:.78rem}
+.dc-weekly-next-goal{display:flex;align-items:start;gap:10px;border:1px solid var(--line);border-radius:14px;padding:11px}
+.dc-weekly-next-goal>div{min-width:0;flex:1;display:grid;gap:7px}
+.dc-weekly-next-goal h3{font-size:1.02rem;margin:0;color:var(--text)}
+.dc-weekly-next-goal .button{white-space:normal;max-width:100%;justify-self:start;font-size:.85rem}
+.dc-weekly-detail-actions .button{white-space:normal;max-width:100%}
+@media(max-width:760px){.dc-weekly-smart-insights{grid-template-columns:1fr}.dc-weekly-smart-kpis{gap:5px}.dc-weekly-smart-kpis article{padding:8px 6px}.dc-weekly-smart-kpis article>span{font-size:.73rem}.dc-weekly-smart-kpis article>small{font-size:.68rem}.dc-weekly-detail-actions .button{flex:1 1 auto}}
+
+/* One personal action hub: existing training, welcome journey and factual account updates. */
+.dc-home-action-center{min-width:0}
+.dc-home-journey-primary{grid-column:1/-1;display:grid;gap:12px;min-width:0;align-content:start}
+.dc-home-journey-primary>.dc-first-week{margin:0}
+.dc-home-daily-actions{grid-column:1/-1;display:grid;gap:10px;min-width:0;padding:12px;background:var(--dc-surface,var(--card));color:var(--text)}
+.dc-home-journey-primary>.dc-home-daily-actions{padding:0;background:transparent}
+.dc-home-daily-actions:empty{display:none}
+.dc-home-daily-actions .dc-home-followup{margin:0}
+.dc-home-action-updates{display:grid;gap:10px;min-width:0;padding:12px;border:1px solid var(--dc-hairline,var(--line));border-radius:16px;background:var(--dc-surface,var(--card));color:var(--text)}
+.dc-home-action-updates>header{display:grid;gap:3px;min-width:0}
+.dc-home-action-updates>header strong{font-size:1rem;color:var(--text)}
+.dc-home-action-updates>header small,.dc-home-action-text small,.dc-home-action-updates>p{font-size:.81rem;color:var(--muted);line-height:1.4;margin:0}
+.dc-home-action-list{display:grid;gap:6px;min-width:0}
+.dc-home-action-list>button{display:flex;min-width:0;min-height:58px;align-items:center;gap:10px;text-align:start;padding:9px 10px;color:var(--text);border:1px solid var(--dc-hairline,var(--line));border-radius:12px;background:var(--raised);font:inherit;white-space:normal}
+.dc-home-action-list>button:hover{border-color:var(--dc-canvas-accent,var(--accent-red))}
+.dc-home-action-list>button:focus-visible{outline:2px solid var(--dc-canvas-accent,var(--accent-red));outline-offset:2px}
+.dc-home-action-icon{display:grid;place-items:center;flex:0 0 34px;height:34px;border-radius:10px;color:var(--dc-canvas-accent,var(--accent-red));background:var(--dc-surface,var(--card));border:1px solid var(--dc-hairline,var(--line))}
+.dc-home-action-text{display:grid;gap:3px;flex:1;min-width:0;overflow-wrap:anywhere}
+.dc-home-action-text strong{font-size:.9rem;line-height:1.35;color:var(--text)}
+.dc-home-action-count{flex:none;border-radius:99px;background:var(--dc-surface,var(--card));border:1px solid var(--dc-hairline,var(--line));padding:3px 7px;font-size:.75rem;color:var(--text)}
+.dc-home-action-list>button>svg{flex:none;color:var(--muted)}
+.dc-home-weekly-preview{display:grid;gap:7px;padding:10px;border:1px solid var(--dc-hairline,var(--line));border-radius:12px;background:var(--raised);min-width:0}
+.dc-home-weekly-preview>span{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dc-home-weekly-preview strong{font-size:1.3rem;color:var(--text)}
+.dc-home-weekly-preview small{font-size:.82rem;color:var(--muted);flex:1;min-width:0}
+.dc-home-weekly-preview progress{width:100%;height:7px;accent-color:var(--dc-canvas-accent,var(--accent-red))}
+@media(min-width:761px){.dc-home-action-list{grid-template-columns:repeat(2,minmax(0,1fr))}.dc-home-primary-grid:not([data-home-primary-first="training"]) .dc-home-action-list{grid-template-columns:1fr}}
+@media(max-width:760px){.dc-home-action-updates{padding:10px}.dc-home-daily-actions{padding:9px}.dc-home-action-list>button{gap:7px;padding:8px}.dc-home-action-icon{flex-basis:30px;height:30px}}
+.dc-home-weekly-preview progress{appearance:none;border:0;border-radius:99px;overflow:hidden;background:var(--dc-hairline,var(--line))}
+.dc-home-weekly-preview progress::-webkit-progress-bar{border-radius:99px;background:var(--dc-hairline,var(--line))}
+.dc-home-weekly-preview progress::-webkit-progress-value{border-radius:99px;background:var(--dc-canvas-accent,var(--accent-red))}
+.dc-home-weekly-preview progress::-moz-progress-bar{border-radius:99px;background:var(--dc-canvas-accent,var(--accent-red))}
+/* The photographic hero uses white type; reset its inherited ink for the normal-theme action surface. */
+html[data-custom-theme] .dc-home-daily-actions{--dc-text:var(--dc-card-text);--dc-muted:var(--dc-card-muted);--text:var(--dc-card-text);--muted:var(--dc-card-muted);--line:var(--dc-card-line)}
+
+/* A single always-visible action snapshot; instructional detail remains optional. */
+.dc-workout-action-snapshot{margin-block:12px 8px;display:grid;gap:10px;min-width:0;padding:14px;border:1px solid var(--dc-hairline,var(--line));border-radius:16px;background:var(--raised);color:var(--text)}
+.dc-workout-action-heading{display:flex;align-items:center;gap:10px;min-width:0}
+.dc-workout-action-heading>div{min-width:0;display:grid;gap:3px;flex:1}
+.dc-workout-action-icon{width:44px;height:44px;flex:0 0 44px;border-radius:12px;display:grid;place-items:center;background:var(--dc-surface,var(--card));color:var(--dc-canvas-accent,var(--accent-red))}
+.dc-workout-action-heading strong{font-size:clamp(1.05rem,2vw,1.35rem);line-height:1.4;overflow-wrap:anywhere}
+.dc-workout-action-heading small,.dc-workout-action-caption,.dc-workout-action-reference small,.dc-workout-action-complete small{font-size:.79rem;line-height:1.45;color:var(--muted);display:block}
+.dc-workout-action-values{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;min-width:0}
+.dc-workout-action-values article{display:grid;gap:5px;align-content:start;min-width:0;padding:8px;border:1px solid var(--dc-hairline,var(--line));border-radius:12px;background:var(--dc-surface,var(--card))}
+.dc-workout-action-values small{font-size:.75rem;color:var(--muted);overflow-wrap:anywhere}
+.dc-workout-action-values strong{font-size:clamp(1rem,2.2vw,1.35rem);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;line-height:1.3}
+.dc-workout-action-reference{border:1px solid var(--dc-hairline,var(--line));border-inline-start:3px solid var(--dc-canvas-accent,var(--accent-red));border-radius:12px;padding:9px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 10px;align-items:center}
+.dc-workout-action-reference strong{font-size:.82rem;overflow-wrap:anywhere}
+.dc-workout-action-reference>bdi{font-weight:750;color:var(--dc-canvas-accent,var(--accent-red));font-variant-numeric:tabular-nums}
+.dc-workout-action-reference small{grid-column:1/-1}
+.dc-workout-action-previous{display:grid;gap:5px}
+.dc-workout-action-previous p{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:3px 8px;font-size:.79rem;color:var(--muted);margin:0;line-height:1.4}
+.dc-workout-action-previous bdi{color:var(--text);font-weight:650}
+.dc-workout-action-controls{margin-block-start:9px}
+.dc-workout-action-controls .button{min-height:44px}
+.dc-workout-action-complete{display:flex;align-items:center;gap:10px}
+.dc-workout-action-complete>svg{flex:none;color:var(--dc-canvas-accent,var(--accent-red))}
+.dc-ui3 .workout-exercises [data-workout-current=true]{border-color:var(--dc-canvas-accent,var(--accent-red))}
+.dc-ui3 .workout-exercises [data-workout-current=true]>.exercise-disclosure-heading{border-inline-start:3px solid var(--dc-canvas-accent,var(--accent-red))}
+@media(max-width:480px){.dc-workout-action-snapshot{padding:10px}.dc-workout-action-values article{padding:7px 5px}.dc-workout-action-values strong{font-size:1rem}.dc-workout-action-controls .button[data-guide-action=target]{flex:1 0 100%}.dc-workout-action-controls .button:not([data-guide-action=target]){flex:1 1 40%}}
+
+/* Measured body trends: actual dated values, two-point comparison, no targets or awards. */
+.dc-body-measurements{display:grid;gap:14px;min-width:0;overflow:hidden}
+.dc-body-measurements h2,.dc-body-measurements h3{margin:0}
+.dc-body-measurements-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.dc-body-measurements-heading>span{color:var(--muted);font-size:14px}
+.dc-body-select{display:block;width:100%;min-height:46px;min-width:0;font:inherit;padding:10px 12px;color:var(--text);background:var(--dc-surface-elevated,var(--raised));border:1px solid var(--dc-border,var(--line));border-radius:10px}
+.dc-body-plot{min-width:0;width:100%;background:var(--dc-surface-elevated,var(--raised));border-radius:12px}
+.dc-body-plot svg{display:block;width:100%;max-height:350px;height:auto;overflow:visible}
+.dc-body-plot text{fill:var(--text);font-size:14px;font-family:inherit}
+.dc-body-point{cursor:pointer;outline:none}
+.dc-body-point:focus-visible circle:last-of-type{stroke:var(--text);stroke-width:4px}
+.dc-body-comparison{display:grid;gap:12px;padding:14px;border:1px solid var(--dc-border,var(--line));border-radius:14px}
+.dc-body-date-selects,.dc-body-comparison-stats{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr));margin:0}
+.dc-body-comparison-stats>div{padding:12px;background:var(--dc-surface-elevated,var(--raised));border-radius:10px;min-width:0}
+.dc-body-comparison-stats dt,.dc-body-comparison-stats small{color:var(--muted);font-size:13px;line-height:1.5}
+.dc-body-comparison-stats dd{font-size:clamp(1.12rem,3vw,1.65rem);font-weight:750;margin:7px 0;color:var(--text);overflow-wrap:anywhere}
+.dc-body-pick-end{justify-self:start;min-height:44px}
+.dc-body-measurements .chart-values button{min-height:44px}
+@media(max-width:480px){.dc-body-date-selects{grid-template-columns:1fr}.dc-body-measurements .dc-body-plot text{font-size:24px}.dc-body-middle-tick{display:none}.dc-body-comparison-stats{gap:6px}.dc-body-comparison-stats>div{padding:10px}}
+.dc-body-entry-details{border:1px solid var(--dc-border,var(--line));border-radius:12px;padding:12px;min-width:0}
+.dc-body-entry-details>summary{cursor:pointer;font-weight:700;min-height:32px;padding-block:5px}
+.dc-body-entry-details[open]>.wellness-fields{margin-block-start:12px}
+
+/* Four illustrated topics in Progress only. Preserve saved card order and the existing history. */
+.dc-progress-topic-layout{gap:14px}
+.dc-progress-topic-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;min-width:0}
+.dc-progress-topic-card{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;overflow:hidden;min-width:0;padding:0;text-align:start;font:inherit;cursor:pointer;border:1px solid var(--dc-border,var(--line));border-radius:16px;background:var(--dc-surface,var(--card));color:var(--text);box-shadow:var(--dc-shadow-card,0 4px 16px #0001)}
+.dc-progress-topic-card[aria-pressed=true]{border:2px solid var(--dc-cyan,var(--red));box-shadow:0 0 0 1px var(--dc-cyan,var(--red))}
+.dc-progress-topic-card:focus-visible{outline:3px solid var(--dc-focus,var(--dc-cyan,var(--red)));outline-offset:3px}
+.dc-progress-topic-art{display:block;position:relative;aspect-ratio:16/9;background:var(--dc-surface-elevated,var(--raised));overflow:hidden}
+.dc-progress-topic-art img{display:block;width:100%;height:100%;object-fit:cover}
+.dc-progress-topic-icon,.dc-progress-topic-selected{position:absolute;inset-block-start:8px;inset-inline-start:8px;display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:#102333e8;color:white}
+.dc-progress-topic-selected{inset-inline-start:auto;inset-inline-end:8px;background:var(--dc-cyan,#2069bd);color:white}
+.dc-progress-topic-copy{display:grid;gap:4px;padding:12px;min-width:0;flex:1}
+.dc-progress-topic-copy strong{font-size:clamp(.92rem,1.6vw,1.15rem);line-height:1.35;overflow-wrap:anywhere}
+.dc-progress-topic-copy small{font-size:13px;line-height:1.4;color:var(--muted)}
+.dc-progress-topic-layout [data-progress-topic-panel][hidden]{display:none!important}
+.dc-progress-topic-layout .progress-sort-heading h2{scroll-margin-block-start:100px}
+.dc-progress-topic-layout .progress-sort-heading h2:focus-visible{outline:2px solid var(--dc-focus,var(--dc-cyan,var(--red)));outline-offset:3px}
+.dc-progress-layout-compact{display:flex;align-items:center;justify-content:flex-end;background:transparent;border:0;padding:0!important;min-height:0;box-shadow:none}
+.dc-progress-layout-compact .button{min-height:42px}
+.dc-progress-advanced-analysis[open]>.care-stack{margin-block-start:14px}
+.dc-progress-record-details>summary,.dc-progress-advanced-analysis>summary{cursor:pointer;font-weight:650}
+@media(max-width:760px){.dc-progress-topic-nav{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.dc-progress-topic-copy{padding:10px}.dc-progress-topic-copy small{font-size:12px}.dc-progress-topic-icon,.dc-progress-topic-selected{width:30px;height:30px}.dc-progress-topic-card{border-radius:13px}}
+.dc-progress-topic-layout:not([data-progress-editing=true]) .progress-sort-card[data-progress-topic-panel]{border:0;background:transparent;box-shadow:none;padding:0!important;min-width:0}
+.dc-progress-topic-layout .dc-progress-layout-compact{background:transparent!important;border:0!important;box-shadow:none!important}
+
+/* One professional profile, independent of the former multi-person grid. */
+.owner-profile-grid{grid-template-columns:minmax(0,1fr);margin-block-end:20px}
+.owner-profile-grid .team-card{display:grid;grid-template-columns:minmax(0,230px) minmax(0,1fr);gap:24px;align-items:center;min-width:0}
+.owner-profile-grid .team-portrait{width:100%;height:auto;aspect-ratio:1;max-height:280px;object-fit:cover;margin:0;border-radius:18px}
+.owner-profile-grid .owner-profile-copy{display:grid;gap:10px;min-width:0;justify-items:start;text-align:start}
+.owner-profile-grid .owner-profile-copy h2,.owner-profile-grid .owner-profile-copy p{margin:0}
+.owner-profile-grid .owner-profile-copy .button{margin-block-start:8px;white-space:normal}
+@media(max-width:620px){.owner-profile-grid .team-card{grid-template-columns:minmax(0,1fr);gap:16px;justify-items:center}.owner-profile-grid .team-portrait{max-width:230px}.owner-profile-grid .owner-profile-copy{width:100%}}
+
+/* Patient and clinician record hubs: clearly scoped routes, not new medical access. */
+.dc-patient-file-hub{display:grid;gap:22px;min-width:0}
+.patient-file-group{display:grid;gap:10px;min-width:0}
+.patient-file-group h2{font-size:1.05rem;margin:0;color:var(--text)}
+.patient-file-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:10px;min-width:0}
+.patient-file-grid button,.medical-passport-nav button{display:flex;align-items:center;gap:12px;text-align:start;min-width:0;min-height:78px;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--text);cursor:pointer}
+.patient-file-grid button>span:nth-child(2),.medical-passport-nav button>span{display:grid;gap:4px;flex:1;min-width:0;overflow-wrap:anywhere}
+.patient-file-grid button strong,.medical-passport-nav button strong{font-size:.94rem;line-height:1.4}
+.patient-file-grid button small,.medical-passport-nav button small{font-size:.78rem;line-height:1.4;color:var(--muted)}
+.patient-file-icon{display:grid!important;place-items:center;flex:0 0 42px!important;width:42px;height:42px;border-radius:12px;background:color-mix(in srgb,var(--dc-cyan,var(--text)) 12%,var(--card));color:var(--dc-cyan,var(--text))}
+.patient-file-arrow{flex:none;opacity:.7;transform:scaleX(-1)}
+[dir=ltr] .patient-file-arrow{transform:none}
+.patient-file-grid button:focus-visible,.medical-passport-nav button:focus-visible{outline:3px solid var(--dc-focus,var(--text));outline-offset:3px}
+.dc-medical-passport{min-width:0;display:grid;gap:16px}
+.medical-passport-heading,.medical-staff-entry{display:flex;align-items:center;gap:16px;justify-content:space-between;flex-wrap:wrap;min-width:0}
+.medical-passport-heading>div,.medical-staff-entry>div{flex:1;min-width:0}
+.medical-passport-heading h2,.medical-passport-heading p,.medical-staff-entry h2,.medical-staff-entry p{margin:0}
+.medical-passport-nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px;min-width:0}
+.medical-passport-nav button{min-height:66px;padding:10px;gap:9px}
+.medical-passport-nav button>svg{flex:none;color:var(--dc-cyan,var(--text))}
+.medical-passport-nav button[aria-pressed=true]{border-color:var(--dc-cyan,var(--text));background:color-mix(in srgb,var(--dc-cyan,var(--text)) 11%,var(--card));box-shadow:inset 0 0 0 1px var(--dc-cyan,var(--text))}
+.medical-passport-count{display:grid;place-items:center;min-width:24px;height:24px;padding-inline:5px;border-radius:24px;background:color-mix(in srgb,var(--text) 8%,transparent);font-size:.8rem;flex:none}
+.medical-passport-section{display:grid;gap:14px;min-width:0;padding-block-start:12px;border-top:1px solid var(--line)}
+.medical-passport-section[hidden]{display:none!important}
+.medical-passport-section h3{margin:0}
+.medical-background-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px;margin:0}
+.medical-background-grid>div,.medical-record-entry{min-width:0;border:1px solid var(--line);border-radius:12px;padding:13px;overflow-wrap:anywhere}
+.medical-background-grid dt{font-size:.8rem;color:var(--muted);margin-bottom:5px}
+.medical-background-grid dd{margin:0;white-space:pre-wrap;font-weight:550}
+.medical-record-entry p{white-space:pre-wrap;margin:7px 0 0}
+.medical-staff-entry{margin-block-end:14px}
+@media(max-width:480px){.patient-file-grid,.medical-passport-nav{grid-template-columns:1fr}.patient-file-grid button{min-height:68px}.medical-staff-entry>.button{width:100%}}
+/* Save confirmation must remain readable in both themes. */
+.dc-ui3 .dc-medical-passport .care-success{background:#113b29!important;color:#c6f7da!important;border-color:#7ecba1!important}
+
+/* Clinical document review, separate from document archive/delete lifecycle. */
+.document-review-status{display:grid;gap:7px;min-width:0;justify-items:start;margin-block:8px}
+.document-review-badge{font-size:.82rem;font-weight:700;padding:5px 10px;border-radius:999px;border:1px solid currentColor;line-height:1.4}
+.document-review-badge.pending{background:#fff3dc;color:#784800}.document-review-badge.in_review{background:#e4efff;color:#164a87}.document-review-badge.reviewed{background:#e2f6e9;color:#195833}
+.document-review-status small{color:var(--muted)}
+.document-review-note{width:100%;min-width:0;border:1px solid var(--line);border-radius:12px;padding:12px;overflow-wrap:anywhere}.document-review-note p{margin:6px 0 0;white-space:pre-wrap}
+.document-review-editor{margin-block-start:10px;min-width:0}.document-review-editor summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:650}.document-review-editor form{display:grid;gap:10px;min-width:0}.document-review-editor textarea,.document-review-editor select{width:100%;min-width:0}.document-review-editor .care-check{white-space:normal}.document-review-queue-card{margin-block:8px}.document-review-queue-card .care-actions{flex-wrap:wrap}.document-review-queue-card p{overflow-wrap:anywhere}
+
+/* Medical work center — role-specific, existing clinical routes and queues. */
+.dc-ui3 .doctor-work-center{display:grid;gap:16px;padding:clamp(16px,3vw,28px);border:1px solid var(--line);border-radius:20px;background:var(--card);color:var(--text)}
+.dc-ui3 .doctor-work-center-intro{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.dc-ui3 .doctor-work-center-intro h1{margin:6px 0;font-size:clamp(23px,3vw,34px);letter-spacing:-.025em}
+.dc-ui3 .doctor-work-center-intro p{margin:0 0 6px}
+.dc-ui3 .doctor-work-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:10px}
+.dc-ui3 .doctor-work-metric{position:relative;display:flex;flex-direction:column;text-align:start;align-items:flex-start;gap:6px;min-width:0;padding:14px;border:1px solid var(--line);border-radius:15px;color:var(--text);background:var(--card);cursor:pointer;overflow-wrap:anywhere;min-height:138px}
+.dc-ui3 .doctor-work-metric:hover,.dc-ui3 .doctor-work-metric:focus-visible{border-color:var(--red);outline:2px solid var(--red);outline-offset:2px}
+.dc-ui3 .doctor-work-metric-icon{display:grid;place-items:center;width:34px;height:34px;border:1px solid var(--line);border-radius:10px;color:var(--text)}
+.dc-ui3 .doctor-work-metric-number{font-size:30px;font-weight:750;font-variant-numeric:tabular-nums;line-height:1.1}
+.dc-ui3 .doctor-work-metric strong{font-size:14px;line-height:1.35}
+.dc-ui3 .doctor-work-metric small{font-size:12px;line-height:1.45}
+.dc-ui3 .doctor-work-arrow{position:absolute;inset-inline-end:12px;inset-block-start:14px;opacity:.65}
+.dc-ui3 .doctor-work-actions{display:flex;gap:10px;flex-wrap:wrap}
+.dc-ui3 .doctor-task-anchor{scroll-margin-top:80px;outline-offset:4px;min-width:0}
+@media(max-width:600px){.dc-ui3 .doctor-work-center{padding:14px;gap:12px}.dc-ui3 .doctor-work-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dc-ui3 .doctor-work-metric{padding:11px;min-height:118px}.dc-ui3 .doctor-work-metric:last-child{grid-column:1/-1;min-height:100px}.dc-ui3 .doctor-work-actions .button{flex:1 1 180px}.dc-ui3 .dc-doctor-task-nav button{white-space:normal;line-height:1.15}}
+
+/* Staff file metrics are real buttons and lead to their existing authorized sections. */
+.dc-ui3 .staff-file-shortcuts{display:grid;gap:14px;padding:clamp(14px,2.4vw,24px)}
+.dc-ui3 .staff-file-shortcuts h2,.dc-ui3 .staff-file-shortcuts p{margin-block:0 5px}
+.dc-ui3 .staff-file-shortcut-grid,.dc-ui3 .staff-wellness-shortcuts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:10px}
+.dc-ui3 .staff-file-metric{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:7px;min-width:0;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--text);text-align:start;cursor:pointer;min-height:116px;white-space:normal;overflow-wrap:anywhere;word-break:normal}
+.dc-ui3 .staff-file-metric>span{font-size:14px;font-weight:650;line-height:1.4;padding-inline-end:18px}
+.dc-ui3 .staff-file-metric .staff-file-metric-number{font-size:28px;line-height:1.1;font-variant-numeric:tabular-nums}
+.dc-ui3 .staff-file-metric .staff-file-metric-value{font-size:16px;line-height:1.45}
+.dc-ui3 .staff-file-metric>small{font-size:12px;line-height:1.4}
+.dc-ui3 .staff-file-arrow{position:absolute;inset-inline-end:12px;inset-block-start:12px;opacity:.75}
+.dc-ui3 .staff-file-metric:hover,.dc-ui3 .staff-file-metric:focus-visible,.dc-ui3 .staff-file-recent-workout:focus-visible,.dc-ui3 .staff-file-medical-link:focus-visible,.dc-ui3 .staff-indicator-link:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+.dc-ui3 .staff-file-anchor,.dc-ui3 [id^="staff-program-"],.dc-ui3 [id^="staff-session-"]{scroll-margin-top:calc(132px + env(safe-area-inset-top));min-width:0;outline-offset:3px}
+.dc-ui3 .staff-file-quick-links{display:flex;flex-wrap:wrap;gap:8px}
+.dc-ui3 .staff-file-quick-links .button{min-width:0;white-space:normal;flex-wrap:wrap;text-align:start}
+.dc-ui3 .staff-indicator-link{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;text-align:start;cursor:pointer;text-decoration:none;color:inherit;max-width:100%;white-space:normal}
+.dc-ui3 .staff-indicator-link svg{flex-shrink:0}
+.dc-ui3 .staff-file-recent-workout,.dc-ui3 .staff-file-medical-link{color:var(--text);border:1px solid var(--line);padding:12px;border-radius:12px;background:var(--card);text-align:start;width:100%;cursor:pointer}
+.dc-ui3 .staff-file-recent-workout{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px}
+.dc-ui3 .staff-file-medical-link h3{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+@media(max-width:600px){.dc-ui3 .staff-file-shortcut-grid,.dc-ui3 .staff-wellness-shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))}.dc-ui3 .staff-file-metric{padding:11px}.dc-ui3 .staff-file-quick-links .button{flex:1 1 130px}}
+
+.dc-ui3 .staff-file-return{position:sticky;top:calc(64px + env(safe-area-inset-top));z-index:9;display:flex;justify-content:flex-start;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;margin-block:8px}
+.dc-ui3 .staff-file-return .button{min-height:38px;white-space:normal}
+
+@media(max-width:640px){.dc-ui3 .staff-file-tabs>[data-slot=tabs-list]{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:14px}.dc-ui3 .staff-file-tabs>[data-slot=tabs-list]>[data-slot=tabs-trigger]{min-height:54px;padding:7px 4px;font-size:12px;line-height:1.3;gap:4px;border-radius:11px}.dc-ui3 .staff-file-tabs>[data-slot=tabs-list]>[data-slot=tabs-trigger] svg{width:17px;height:17px}}
+
+/* Integrated chronological medical and progress events — every available event is actionable. */
+.dc-ui3 .medical-timeline-events{gap:9px;margin:0}
+.dc-ui3 .medical-timeline-events>li{padding:0;border:1px solid var(--line);border-inline-start:3px solid var(--red);border-radius:14px;min-width:0;overflow-wrap:anywhere}
+.dc-ui3 .medical-timeline-events>li[data-timeline-category=documents]{border-inline-start-color:#397ac6}
+.dc-ui3 .medical-timeline-events>li[data-timeline-category=visits]{border-inline-start-color:#398b78}
+.dc-ui3 .medical-timeline-event{display:flex;align-items:flex-start;gap:11px;padding:13px;min-width:0;width:100%;min-height:72px;color:var(--text);background:transparent;border:0;text-align:start;border-radius:12px;white-space:normal}
+.dc-ui3 button.medical-timeline-event{cursor:pointer}
+.dc-ui3 button.medical-timeline-event:hover,.dc-ui3 button.medical-timeline-event:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+.dc-ui3 .medical-timeline-icon{display:grid;place-items:center;flex:none;width:37px;height:37px;border:1px solid var(--line);border-radius:10px}
+.dc-ui3 .medical-timeline-event-text{display:grid;gap:5px;flex:1;min-width:0}
+.dc-ui3 .medical-timeline-event-text>strong{font-size:15px;line-height:1.4}
+.dc-ui3 .medical-timeline-details{font-size:13px;line-height:1.5}
+.dc-ui3 .medical-timeline-event-text>small{font-size:12px;color:var(--text);text-decoration:underline}
+.dc-ui3 .medical-timeline-event>svg{flex:none;margin-block-start:3px}
+.dc-ui3 .medical-timeline-visit{margin:0 12px 12px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--card);display:grid;gap:8px;min-width:0}
+.dc-ui3 .medical-timeline-visit h4,.dc-ui3 .medical-timeline-visit h5,.dc-ui3 .medical-timeline-visit p{margin:0}
+.dc-ui3 #medical-progress-timeline,.dc-ui3 [id^="medical-document-"],.dc-ui3 [id^="medical-recommendation-"],.dc-ui3 [id^="medical-review-"],.dc-ui3 [id^="medical-injury-"]{scroll-margin-top:calc(132px + env(safe-area-inset-top));outline-offset:3px}
+
+.dc-ui3 .progress-timeline{scroll-margin-top:calc(132px + env(safe-area-inset-top))}
+.dc-ui3 .medical-timeline-filter{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);align-items:end;gap:10px}
+.dc-ui3 .medical-timeline-dates,.dc-ui3 .medical-timeline-context{border:1px solid var(--line);border-radius:10px;padding:10px;min-width:0}
+.dc-ui3 .medical-timeline-dates summary,.dc-ui3 .medical-timeline-context summary{cursor:pointer;font-weight:600;font-size:13px;overflow-wrap:anywhere}
+.dc-ui3 .medical-timeline-dates .care-grid{margin-block-start:10px}
+.dc-ui3 .medical-timeline-context p{margin-block:8px 0}
+@media(max-width:600px){.dc-ui3 .medical-timeline-filter{grid-template-columns:1fr;gap:7px}.dc-ui3 .medical-timeline-event{padding:10px;gap:8px}.dc-ui3 .medical-timeline-icon{width:32px;height:32px}}
+
+/* Structured consultation summary — private draft and shared snapshot visibly distinct. */
+.dc-ui3 .consultation-summary-panel{border:1px solid var(--line);border-radius:12px;padding:12px;color:var(--text);background:var(--card);min-width:0}
+.dc-ui3 .consultation-summary-panel>summary{display:flex;align-items:center;gap:9px;font-weight:650;cursor:pointer;min-height:38px;list-style:none}
+.dc-ui3 .consultation-summary-panel>summary::after{content:'+';margin-inline-start:auto}
+.dc-ui3 .consultation-summary-panel[open]>summary::after{content:'−'}
+.dc-ui3 .consultation-summary-content{margin-block-start:10px;min-width:0}
+.dc-ui3 .consultation-shared-view{display:grid;gap:12px;border:1px solid var(--line);border-radius:12px;padding:14px;min-width:0}
+.dc-ui3 .consultation-shared-view .care-row{flex-wrap:wrap;gap:8px}
+.dc-ui3 .consultation-shared-view .document-review-badge,.dc-ui3 .consultation-summary-editor .care-pill{display:inline-flex;align-items:center;gap:6px}
+.dc-ui3 .consultation-shared-view h3,.dc-ui3 .consultation-summary-editor h3{margin-block:6px}
+.dc-ui3 .consultation-summary-fields{display:grid;gap:10px;margin:0}
+.dc-ui3 .consultation-summary-fields>div{padding:10px;border:1px solid var(--line);border-radius:10px;min-width:0}
+.dc-ui3 .consultation-summary-fields dt{font-weight:650;margin-block-end:6px}
+.dc-ui3 .consultation-summary-fields dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.dc-ui3 .consultation-summary-editor{min-width:0;gap:12px}
+.dc-ui3 .consultation-summary-editor textarea{resize:vertical;min-height:90px;max-width:100%}
+.dc-ui3 .consultation-summary-editor .care-actions{flex-wrap:wrap}
+@media(max-width:600px){.dc-ui3 .consultation-summary-panel,.dc-ui3 .consultation-shared-view{padding:10px}.dc-ui3 .consultation-summary-editor .care-actions .button{flex:1 1 180px}}

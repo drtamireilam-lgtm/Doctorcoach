@@ -36,7 +36,7 @@ test('all preset picker buttons immediately preview and save the exact chosen ap
  const calls=[];
  const node=render({current:themePresets[0].appearance,busy:false,signedIn:true,message:null,edit:a=>calls.push(['edit',a]),save:a=>calls.push(['save',a])},'AppearancePicker');
  const buttons=node.props.children[2].props.children;
- assert.equal(buttons.length,18);
+ assert.equal(buttons.length,themePresets.length);
  for(const [i,button] of buttons.entries()){
   button.props.onClick();assert.deepEqual(calls.at(-1),['save',themePresets[i].appearance]);
   assert.deepEqual(calls.at(-2),['edit',themePresets[i].appearance]);
@@ -73,4 +73,9 @@ test('swatches show actual black and white and every rendered gradient stop is r
   for(const color of t['--dc-button-gradient'].match(/#[0-9a-f]{6}/g))assert.ok(contrast(t['--dc-button-text'],color)>=4.5,`${p.name}: ${color}`);
   for(const color of t['--dc-surface-gradient'].match(/#[0-9a-f]{6}/g))assert.ok(contrast(t['--dc-card-text'],color)>=4.5,`${p.name}: ${color}`);
  }
+});
+
+test('guest toggle previews the new mode without writing account settings',()=>{
+ const calls=[]; const [button]=render({current:{mode:'light',palette:'blue'},busy:false,signedIn:false,message:null,edit:a=>calls.push(['preview',a]),save:a=>calls.push(['save',a])});
+ button.props.onClick();assert.equal(calls.length,1);assert.equal(calls[0][0],'preview');assert.equal(calls[0][1].mode,'dark');
 });

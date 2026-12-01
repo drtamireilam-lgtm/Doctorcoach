@@ -31,12 +31,6 @@ export const defaultServices: ConsultationService[] = [
   { id:'medical-followup', title:'עיון בבדיקות ובממצאים', description:'עיון בבדיקות דם ובממצאים נוספים ומתן דעה רפואית, לפי החומר שהועבר.', provider:'tamir', format:'video', durationMinutes:25, priceAgorot:20000, priceConfirmed:true, status:'listed', bookingUrl:'', paymentUrl:'', paymentInstructions:'', version:0, updatedAt:null },
 ];
 
-export const coachingPackages = [
-  {months:3, priceAgorot:120000, regularPriceAgorot:120000},
-  {months:6, priceAgorot:220000, regularPriceAgorot:240000},
-  {months:12, priceAgorot:450000, regularPriceAgorot:480000},
-];
-
 export class ServiceError extends Error {
   status: number;
   current?: ConsultationService;

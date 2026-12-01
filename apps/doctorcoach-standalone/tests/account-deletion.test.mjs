@@ -14,6 +14,10 @@ async function fixture(t){
  f.sql.prepare("INSERT INTO team_messages(id,client_id,channel,author_id,author_name,author_role,content,created_at) VALUES(?,?,'medical','doctor','test','clinician','private','2026-10-11')").run(messageId,client.userId);
  f.sql.prepare('INSERT INTO message_links(message_id,document_id,video_id) VALUES(?,?,?)').run(messageId,docId,videoId);
  f.sql.prepare("INSERT INTO document_lifecycle(document_id,updated_at,last_action_id) VALUES(?,'2026-10-11','test')").run(docId);
+ f.sql.prepare("INSERT INTO document_review_events(id,document_id,version,state,reviewer_id,reviewer_name,shared_note,created_at) VALUES(?,?,1,'reviewed','doctor','Synthetic clinician','Synthetic review','2026-10-11')").run(crypto.randomUUID(),docId);
+ const appointmentId=crypto.randomUUID();
+ f.sql.prepare("INSERT INTO care_appointments(id,client_id,client_name,service_id,title,provider,duration,price_agorot,preference,state,created_at,updated_at) VALUES(?,?,'Synthetic patient','medical-video','Synthetic visit','tamir',30,100,'fixture','completed','2026-10-11','2026-10-11')").run(appointmentId,client.userId);
+ f.sql.prepare("INSERT INTO consultation_summary_events(id,appointment_id,version,state,content_json,author_id,author_name,created_at) VALUES(?,?,1,'shared','{}','doctor','Synthetic clinician','2026-10-11')").run(crypto.randomUUID(),appointmentId);
  const keys=new Set([`videos/${docId}/attempt`,`videos/${videoId}/attempt`,`videos/${videoId}/old-attempt`,'videos/unrelated/keep']);
  let failure=false;const removed=[];const bucket={async delete(key){if(failure)throw Error('storage unavailable');keys.delete(key);removed.push(key);},async list({prefix}){return {objects:[...keys].filter(k=>k.startsWith(prefix)).map(key=>({key})),truncated:false};}};
  const journal={async record(){}};
@@ -48,7 +52,7 @@ test('purge covers every owned table, removes dependent records and only exact o
  const other=f.sql.prepare('SELECT * FROM training_access WHERE user_id=?').get(stranger.userId);
  const result=await f.store.execute(doctor,f.payload);assert.equal(result.state,'deleted');
  for(const [table,col] of deletionScopes)assert.equal(f.sql.prepare(`SELECT COUNT(*) n FROM ${table} WHERE ${col}=?`).get(client.userId).n,0,table);
- for(const table of ['message_links','document_lifecycle','pain_modification_review_events'])assert.equal(f.sql.prepare(`SELECT COUNT(*) n FROM ${table}`).get().n,0,table);
+ for(const table of ['message_links','consultation_summary_events','document_lifecycle','document_review_events','pain_modification_review_events'])assert.equal(f.sql.prepare(`SELECT COUNT(*) n FROM ${table}`).get().n,0,table);
  assert.deepEqual(f.sql.prepare('SELECT * FROM training_access WHERE user_id=?').get(stranger.userId),other);
  assert.deepEqual([...f.keys],['videos/unrelated/keep']);assert.equal((await deletionStatus(f.db,client.userId)).state,'deleted');
  const calls=f.removed.length;assert.equal((await f.store.execute(doctor,f.payload)).alreadyCompleted,true);assert.equal(f.removed.length,calls);

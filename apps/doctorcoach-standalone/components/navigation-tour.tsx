@@ -1,23 +1,25 @@
 'use client';
-import {Localize} from "../components/language-provider";
+import {Localize,useLanguage} from "../components/language-provider";
 import {useEffect,useRef,useState} from 'react';
-import {navigationTourSteps} from '../lib/navigation-tour';
+import {navigationTourSteps,illustratedTourSteps,type IllustratedTourStep,type TourPreference} from '../lib/navigation-tour';
 
-type Props={simpleTrainee:boolean;activeWorkout:boolean;go:(section:string)=>void;done:(completed:boolean)=>void};
+type Props={simpleTrainee:boolean;activeWorkout:boolean;preference?:TourPreference;go:(section:string)=>boolean;done:(completed:boolean)=>void};
 export function NavigationTour(props:Props){
  // Choose the guide once per launch; a viewport change must not jump steps.
  const [simpleMobile,setSimpleMobile]=useState<boolean|null>(null);
  useEffect(()=>{setSimpleMobile(props.simpleTrainee&&window.matchMedia('(max-width:760px)').matches);},[]);
  return simpleMobile===null?null:<Localize>{<Tour {...props} simpleMobile={simpleMobile}/>}</Localize>;
 }
-function Tour({simpleMobile,activeWorkout,go,done}:Props&{simpleMobile:boolean}){
- const [steps]=useState(()=>navigationTourSteps(simpleMobile,activeWorkout));
+function Tour({simpleMobile,activeWorkout,preference,go,done}:Props&{simpleMobile:boolean}){
+ const [steps]=useState(()=>{const custom=illustratedTourSteps(preference??'general');return custom.length?custom:navigationTourSteps(simpleMobile,activeWorkout);});
+ const en=useLanguage().language==='en',t=(he:string,english:string)=>en?english:he;
  const [index,setIndex]=useState(0);
  const heading=useRef<HTMLHeadingElement>(null);
  const callbacks=useRef({go,done});callbacks.current={go,done};
  const step=steps[index];
+ const visual='cover' in step?step as IllustratedTourStep:null;
  useEffect(()=>{
-  callbacks.current.go(step.section);
+  if(!callbacks.current.go(step.section)){callbacks.current.done(false);return;}
   heading.current?.focus({preventScroll:true});
   let target:Element|null=null;
   const timer=window.setTimeout(()=>{
@@ -30,8 +32,10 @@ function Tour({simpleMobile,activeWorkout,go,done}:Props&{simpleMobile:boolean})
  },[step,simpleMobile]);
  useEffect(()=>{const close=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();callbacks.current.done(false);}};window.addEventListener('keydown',close);return()=>window.removeEventListener('keydown',close);},[]);
  return <Localize>{<aside className="navigation-tour" dir="rtl" aria-labelledby="navigation-tour-title">
-  <span className="eyebrow">סיור באפליקציה · {index+1}/{steps.length}</span>
-  <h2 id="navigation-tour-title" ref={heading} tabIndex={-1}>{step.title}</h2><p>{step.text}</p>
-  <div className="care-actions"><button className="button primary" onClick={()=>index===steps.length-1?done(true):setIndex(i=>i+1)}>{index===steps.length-1?'סיום הסיור':'הבא'}</button>{index>0&&<button className="text-button" onClick={()=>setIndex(i=>i-1)}>הקודם</button>}<button className="text-button" onClick={()=>done(false)}>סגירת הסיור</button></div>
+  <span className="eyebrow">{visual?t('הסיור האישי שלך','Your personal tour'):'סיור באפליקציה'} · {index+1}/{steps.length}</span>
+  {visual&&<img className="personal-tour-cover" src={`/doctorcoach-clear/${visual.cover}-cover.webp`} alt="" width={480} height={160}/>}
+  <progress className="personal-tour-progress" max={steps.length} value={index+1} aria-label={t('התקדמות בסיור','Tour progress')}/>
+  <h2 id="navigation-tour-title" ref={heading} tabIndex={-1}>{visual&&en?visual.titleEn:step.title}</h2><p>{visual&&en?visual.textEn:step.text}</p>
+  <div className="care-actions"><button className="button primary" onClick={()=>index===steps.length-1?done(true):setIndex(i=>i+1)}>{index===steps.length-1?t('סיום הסיור','Finish tour'):t('הבא','Next')}</button>{index>0&&<button className="text-button" onClick={()=>setIndex(i=>i-1)}>{t('הקודם','Back')}</button>}<button className="text-button" onClick={()=>done(false)}>{t('סגירת הסיור','Close tour')}</button></div>
  </aside>}</Localize>;
 }

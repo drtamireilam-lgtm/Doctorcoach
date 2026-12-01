@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parseProgramDictation,spokenNumber,PROGRAM_DICTATION_LIMIT} from '../lib/program-dictation.ts';
+import {finalizeImport,matchExerciseForRow} from '../lib/program-import.ts';
+test('Hebrew conversational example resolves actual values and leaves unspecified weight blank',()=>{
+ const p=parseProgramDictation('יום ראשון, אימון חזה ויד אחורית. לחיצת חזה במוט, ארבעה סטים, שמונה חזרות, RPE 8, מנוחה שתי דקות. לאחר מכן לחיצת חזה בשיפוע, שלושה סטים, עשר חזרות, RPE 7.');
+ assert.equal(p.rows.length,2);assert.equal(p.unassigned.length,0);assert.deepEqual(p.rows.map(({name,dayId,sets,reps,rpe,rest,weight,issues})=>({name,dayId,sets,reps,rpe,rest,weight,issues})),[
+ {name:'לחיצת חזה במוט',dayId:'1',sets:'4',reps:'8',rpe:'8',rest:'120',weight:'',issues:[]},
+ {name:'לחיצת חזה בשיפוע',dayId:'1',sets:'3',reps:'10',rpe:'7',rest:'',weight:'',issues:[]}]);
+});
+test('English prefix and suffix fields, range, decimal, mass, explicit rest and tempo',()=>{
+ const p=parseProgramDictation('Monday. Bench press, sets 4, reps eight to ten, RPE seven point five, weight fifty kg, rest two minutes, tempo 3-0-2-0.',{language:'en'});
+ const r=p.rows[0];assert.equal(r.name,'Bench press');assert.equal(r.dayId,'2');assert.equal(r.sets,'4');assert.equal(r.reps,'8-10');assert.equal(r.rpe,'7.5');assert.equal(r.weight,'50');assert.equal(r.weightUnit,'kg');assert.equal(r.rest,'120');assert.equal(r.tempo,'3-0-2-0');assert.deepEqual(r.issues,[]);
+});
+test('Days and sections: warmup and durations, stretch, selected default day',()=>{
+ const p=parseProgramDictation('חימום. הליכה 1 סט 5 דקות. מתיחות. מתיחת ירך 2 סטים 30 שניות. יום 7. סקוואט 3 סטים 8 חזרות RPE 8.',{defaultDay:'4'});
+ assert.deepEqual(p.rows.map(r=>[r.dayId,r.section,r.reps,r.unit]),[['4','warmup','5','minutes'],['4','stretch','30','seconds'],['7','main','8','']]);assert.ok(p.rows.every(r=>!r.issues.length));
+});
+test('Combined dose, pounds per side, clock rest and spoken decimal',()=>{
+ const p=parseProgramDictation('Day 3: bench press 3x8, 100 lb per side, RPE 7.5, rest 1:30',{language:'en'}),r=p.rows[0];
+ assert.equal(r.sets,'3');assert.equal(r.reps,'8');assert.equal(r.weight,'100');assert.equal(r.weightUnit,'lb');assert.equal(r.loadBasis,'per-side');assert.equal(r.rest,'1:30');assert.equal(spokenNumber('שבע נקודה חמש'),'7.5');assert.deepEqual(r.issues,[]);
+});
+test('Missing, ambiguous, contradictory and unknown data need review; never invented',()=>{
+ let p=parseProgramDictation('יום ראשון לחיצת חזה. סקוואט 3 סטים 8 חזרות RPE 7 RPE 8 מנוחה 2. יום 8.');
+ assert.equal(p.rows[0].name,'לחיצת חזה');assert.equal(p.rows[0].sets,'');assert.ok(p.rows[0].issues.length>=2);assert.equal(p.rows[1].rpe,'');assert.equal(p.rows[1].rest,'');assert.ok(p.rows[1].issues.length>=2);assert.deepEqual(p.unassigned,['יום 8']);
+ p=parseProgramDictation('Bench press, 3 sets, 8 reps, RPE 8, weight -5 kg',{language:'en'});assert.equal(p.rows[0].weight,'');assert.ok(p.rows[0].issues.length);
+});
+test('Explicit supersets stay as notes, individual exercises retained',()=>{
+ const p=parseProgramDictation('סופר סט: לחיצת חזה ארבעה סטים שמונה חזרות RPE 8 ואז פרפר 4 סטים 10 חזרות RPE 7. סיום סופר סט. סקוואט 3 סטים 8 חזרות RPE 7.');
+ assert.equal(p.rows.length,3);assert.equal(p.rows[0].name,'לחיצת חזה');assert.equal(p.rows[1].name,'פרפר');assert.match(p.rows[0].notes,/סופר־סט 1/);assert.match(p.rows[1].notes,/סופר־סט 1/);assert.equal(p.rows[2].notes,'');
+});
+test('Local parser enforces limits without silently truncating rows',()=>{
+ assert.throws(()=>parseProgramDictation('x'.repeat(PROGRAM_DICTATION_LIMIT+1)));
+ assert.throws(()=>parseProgramDictation(Array.from({length:61},()=> 'Bench press 3 sets 8 reps RPE 8').join('\n')));
+});
+test('Existing import recognition, validation and finalization with sourced values',()=>{
+ const p=parseProgramDictation('Day 1. Barbell bench press, four sets, eight reps, RPE 8, rest two minutes. Day 2. Squat, three sets, six to eight reps, RPE 7, weight 60 kg.',{language:'en'});
+ const rows=p.rows.map(row=>({...row,...matchExerciseForRow(row.name)})),items=finalizeImport(rows);
+ assert.equal(items.length,2);assert.equal(items[0].sets,4);assert.equal(items[0].reps,8);assert.equal(items[0].targetRpe,8);assert.equal(items[0].restSeconds,120);assert.equal(items[0].weightUnspecified,true);assert.equal(items[1].dayId,'2');assert.equal(items[1].reps,6);assert.equal(items[1].repsMax,8);assert.equal(items[1].weight,60);assert.equal(items[1].targetRpe,7);assert.equal(items[0].importSource.sheet,'Program dictation');
+ assert.throws(()=>finalizeImport(parseProgramDictation('Bench press',{language:'en'}).rows.map(row=>({...row,...matchExerciseForRow(row.name)}))));
+});
