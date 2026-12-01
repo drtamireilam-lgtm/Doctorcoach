@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {simpleReviewRows,simpleNearestPose} from '../src/simple-review.mjs';
+const sample=(t,angles,status='measured')=>({t,angles,status,personCount:1});
+const candidate={kind:'pose-cycle-candidate',bottomAt:1,ascentEnd:2};
+test('three criteria per lift; insufficient evidence never invents a pass or fail',()=>{for(const lift of ['squat','bench','deadlift']){const rows=simpleReviewRows(lift);assert.equal(rows.length,3);assert.ok(rows.every(r=>r.state==='unknown'));}});
+test('estimated bilateral extension and manual override stay distinct',()=>{const rows=simpleReviewRows('bench',{candidate,samples:[sample(2,{leftElbow:179,rightElbow:175})],manual:{contact:'fail'}});assert.deepEqual(rows.map(r=>[r.state,r.source]),[['fail','manual'],['unknown','none'],['pass','estimate']]);});
+test('one-sided or ambiguous landmark does not pass',()=>{assert.equal(simpleReviewRows('bench',{candidate,samples:[sample(2,{leftElbow:179})]})[2].state,'unknown');assert.equal(simpleReviewRows('bench',{candidate,samples:[sample(2,{leftElbow:179,rightElbow:180},'ambiguous')]})[2].state,'unknown');});
+test('confirmed depth is scoped to the selected rep and conflicting marks remain unknown',()=>{const marked={t:1,result:'below',confirmed:true};assert.equal(simpleReviewRows('squat',{candidate,depthReviews:[marked]})[0].state,'pass');assert.equal(simpleReviewRows('squat',{candidate:{...candidate,bottomAt:3},depthReviews:[marked]})[0].state,'unknown');assert.equal(simpleReviewRows('squat',{candidate,depthReviews:[marked,{...marked,result:'above'}]})[0].state,'unknown');});
+test('skeleton nearest sample never bridges missing or distant data',()=>{const a=sample(0,{}),b=sample(.2,{},'no-pose');assert.equal(simpleNearestPose([a,b],.05),a);assert.equal(simpleNearestPose([a,b],.19),null);assert.equal(simpleNearestPose([a],.2),null);});

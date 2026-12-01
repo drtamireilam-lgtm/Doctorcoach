@@ -1,0 +1,7 @@
+# Powerlifting Judge 2.6 — simple review
+
+Owner requested a substantially simpler mobile-first flow: choose squat/bench/deadlift, choose video, analyze or toggle the skeleton, see three compact review rows. Expanded rows show the evidence source and allow a manual pass/fail/uncertain correction. All original research controls remain in optional disclosures, including the detailed squat depth overlay.
+
+The skeleton uses the same pinned local pose model and is drawn over time-matched observed samples, including shoulders, elbows, wrists, pelvis, knees, ankles and feet. The button starts a local scan when needed; subsequent clicks toggle display. Playback overlays only use a matching confident single-person sample (no filling gaps). Video is not uploaded. Missing model/landmarks are explained rather than fabricated.
+
+Results distinguish AI geometry estimates, confirmed squat depth markings and user decisions. Chest contact, chest pause and controlled lowering are left uncertain without human verification rather than inferred from pose alone. This is visual review, not official competition judging. The 31 local unit tests and standalone build pass. Prior depth browser smoke on commit e3e9c708e594750674cff4bd8b6924d54594db6b passed. New browser acceptance covers the simple three-lift flow at 320/390/1280 pixels, HE/EN, collapsed controls, manual overrides, source resets, unavailable-model fallback, horizontal overflow, and the preserved depth overlay; pending CI at checkpoint.

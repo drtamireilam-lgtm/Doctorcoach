@@ -21,8 +21,10 @@ jobs:
           node-version: 24
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
-      - run: node --test research/powerlifting-judge/tests/squat-depth-overlay.test.mjs research/powerlifting-judge/tests/engine.test.mjs
+      - run: node --test research/powerlifting-judge/tests/squat-depth-overlay.test.mjs research/powerlifting-judge/tests/engine.test.mjs research/powerlifting-judge/tests/simple-review.test.mjs
       - run: node research/powerlifting-judge/scripts/build.mjs
       - run: pnpm exec playwright install --with-deps chromium
       - name: Browser overlay review using a synthetic video
         run: node research/powerlifting-judge/scripts/browser-squat-depth-smoke.mjs research/powerlifting-judge/fixtures/synthetic-depth.webm
+      - name: Simple three-lift review flow
+        run: node research/powerlifting-judge/scripts/browser-simple-review-smoke.mjs research/powerlifting-judge/fixtures/synthetic-depth.webm

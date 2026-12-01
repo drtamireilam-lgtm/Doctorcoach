@@ -1,0 +1,33 @@
+// Compact review: automated observations are provisional; manual criteria remain reviewable.
+export const SIMPLE_CRITERIA={squat:['depth','knees','return'],bench:['contact','pause','elbows'],deadlift:['knees','hips','control']};
+export function simpleNearestPose(samples,time,maxDistance=.11){
+ if(!Array.isArray(samples)||!Number.isFinite(time)||!Number.isFinite(maxDistance)||maxDistance<0||maxDistance>.12)return null;
+ let best=null,d=maxDistance+1e-9;for(const row of samples){const delta=Math.abs(row?.t-time);if(delta<d){best=row;d=delta;}}
+ return best?.status==='measured'&&best.personCount===1?best:null;
+}
+export function simpleReviewRows(lift,{samples=[],candidate=null,depthReviews=[],manual={}}={}){
+ const keys=SIMPLE_CRITERIA[lift]??[],rows=keys.map(key=>({key,state:'unknown',source:'none',detail:null}));
+ const get=key=>rows.find(r=>r.key===key);
+ const set=(key,state,source,detail=null)=>{const row=get(key);if(row)Object.assign(row,{state,source,detail});};
+ const complete=candidate&&['pose-cycle-candidate','pose-ascent-candidate'].includes(candidate.kind)&&Number.isFinite(candidate.ascentEnd);
+ const top=complete?simpleNearestPose(samples,candidate.ascentEnd,.025):null;
+ function extension(key,joint){
+  const a=top?.angles?.['left'+joint],b=top?.angles?.['right'+joint];
+  if(![a,b].every(x=>Number.isFinite(x)&&x>=0&&x<=180))return;
+  // A 2D projection can suggest extension but cannot prove legal lockout.
+  const detail=[a,b];const state=Math.min(a,b)>=170?'pass':Math.min(a,b)<155?'fail':'unknown';
+  set(key,state,'estimate',detail);
+ }
+ if(lift==='squat'){
+  if(candidate&&Number.isFinite(candidate.bottomAt)){
+   const relevant=depthReviews.filter(r=>r?.confirmed&&Number.isFinite(r.t)&&Math.abs(r.t-candidate.bottomAt)<=.3);
+   const states=new Set(relevant.map(r=>r.result));
+   if(states.size===1&&states.has('below'))set('depth','pass','marks');
+   if(states.size===1&&states.has('above'))set('depth','fail','marks');
+  }else if(depthReviews.length===1&&depthReviews[0]?.confirmed){const r=depthReviews[0];if(r.result==='below'||r.result==='above')set('depth',r.result==='below'?'pass':'fail','marks');}
+  extension('knees','Knee');if(complete&&candidate.kind==='pose-cycle-candidate')set('return','pass','estimate');
+ }else if(lift==='bench')extension('elbows','Elbow');
+ else if(lift==='deadlift'){extension('knees','Knee');extension('hips','Hip');}
+ for(const row of rows)if(['pass','fail','unknown'].includes(manual[row.key]))Object.assign(row,{state:manual[row.key],source:'manual',detail:null});
+ return rows;
+}

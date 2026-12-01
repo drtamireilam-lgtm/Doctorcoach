@@ -10,7 +10,7 @@
  <header><div class="brand"><span class="brandmark">DC</span><div><b>DoctorCoach</b><small>POWERLIFTING LAB</small></div></div><button id="language" class="quiet" aria-label="English">EN</button></header>
  <section class="intro">
   <div class="eyebrow"><b data-i="lab">אב־טיפוס מקומי</b><span class="pill" data-i="experimental">ניסיוני</span></div>
-  <h1>Powerlifting Judge<span> 2.4</span></h1>
+  <h1>Powerlifting Judge<span> 2.6</span></h1>
   <p data-i="intro">תרגול פקודות שיפוט וסקירת הרמה. ניתוח ראשוני במכשיר, ללא העלאה לענן.</p>
   <div class="notice" data-i="notice">מיועד לצפייה ולתרגול בלבד. לא לקבלת החלטות בזמן הרמה תחת עומס. פקודות בסימולציה אינן שיפוט רשמי.</div>
  </section>
@@ -21,23 +21,34 @@
    <button data-lift="bench" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="10" cy="27" r="4"/><path d="M15 28h18l7 12M9 34h28M13 34v9m20-9v9M24 28V12M7 10h34M7 7v6m34-6v6"/></svg><b>Bench</b><small data-i="bench">לחיצת חזה</small></button>
    <button data-lift="deadlift" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="23" cy="7" r="4"/><path d="M22 14v14l-6 15m6-15 7 15m-7-26 12 12M8 29h34M8 24v10m34-10v10"/></svg><b>Deadlift</b><small data-i="deadlift">דדליפט</small></button>
   </div>
-  <div id="sequence" class="sequence" dir="ltr"></div>
+  <div id="sequence" class="sequence" dir="ltr" hidden></div>
  </section>
  <section class="panel">
   <div class="sectionhead"><span class="num">02</span><h2 data-i="source">מקור וידאו והרצה</h2></div>
+  <label class="button primary simple-upload" for="videoFile"><span aria-hidden="true">＋</span><span data-i="simpleUpload">בחרו סרטון</span></label><input id="videoFile" class="visually-hidden" type="file" accept="video/*">
+  <p class="muted" data-i="simpleUploadHint">בחרו צילום צד ברור של המתאמן והמוט.</p>
+  <details class="simple-advanced"><summary data-i="simpleOtherSources">מקורות נוספים</summary>
   <div class="controls">
    <button id="demo" class="primary" data-i="demo">הדגמת הרמה סינתטית</button>
-   <label class="button" for="videoFile" data-i="video">בחירת סרטון מהמכשיר</label><input id="videoFile" class="visually-hidden" type="file" accept="video/*">
    <button id="camera" data-i="camera">תצוגת מצלמה</button>
    <label class="button" for="jsonFile" data-i="import">יבוא נתוני תצפית JSON</label><input id="jsonFile" class="visually-hidden" type="file" accept=".json,application/json">
   </div>
   <div class="row"><label for="scenario" data-i="scenario">תרחיש הדגמה</label><select id="scenario"></select></div>
   <label class="check"><input id="sound" type="checkbox"><span data-i="sound">קול באנגלית בהדגמה בלבד</span></label>
   <button id="voiceTest" class="quiet" data-i="voice">בדיקת קול</button>
+  </details>
   <div id="viewer" class="viewer" hidden>
    <div class="videoWrap"><video id="player" playsinline muted controls></video><span id="marker" class="marker" hidden></span><svg id="poseOverlay" class="pose-overlay" hidden aria-hidden="true"></svg><svg id="depthOverlay" class="depth-overlay" hidden aria-hidden="true"><rect class="depth-hitbox" width="100%" height="100%" fill="transparent"/><line id="depthKneeLine" hidden/><circle id="depthHipDot" hidden/></svg></div>
+   <section id="simpleReview" class="simple-review" hidden>
+    <div class="simple-actions"><button class="primary" id="simpleAnalyze" data-i="simpleAnalyze">נתח הרמה</button><button id="simpleSkeleton" aria-pressed="false"><span aria-hidden="true">◎</span> <span id="simpleSkeletonLabel" data-i="simpleSkeleton">הצג שלד</span></button></div>
+    <p id="simpleStatus" class="muted" role="status"></p><button id="simpleStop" data-i="stop" hidden>עצירה</button>
+    <div class="sectionhead"><h2 data-i="simpleResults">תוצאות ההרמה</h2><span class="pill" data-i="simplePreliminary">סקירה ראשונית</span></div>
+    <div id="simpleCandidateWrap" hidden><label for="simpleCandidate" data-i="simpleRep">חזרה</label><select id="simpleCandidate"></select><button id="simpleJump" data-i="simpleViewRep">צפה בפריים</button></div>
+    <div id="simpleRows" class="simple-rows" role="group" aria-label="Review criteria"></div>
+    <p class="muted" data-i="simpleLimit">הערכת זוויות אינה שיפוט רשמי. אפשר לאשר או לתקן כל שורה.</p>
+   </section>
    <section class="depth-review-panel" id="depthPanel">
-    <div class="sectionhead"><h2 data-i="depth">סקוואט: בדיקת עומק על הסרטון</h2></div>
+    <details id="depthDetails"><summary data-i="depth">סקוואט: בדיקת עומק על הסרטון</summary>
     <div class="depth-legend"><span><i class="depth-line-key"></i><span data-i="depthKneeLegend">קו ירוק – גובה החלק העליון של הפיקה</span></span><span><i class="depth-dot-key"></i><span data-i="depthHipLegend">נקודה אדומה – קפל הירך</span></span></div>
     <p data-i="depthHelp">השהו בתחתית, סמנו את שני המשטחים באותו צד ואשרו שהם גלויים. הקו אופקי בפריים עם מצלמה ישרה.</p>
     <div class="controls"><button id="depthScan" data-i="depthScan">איתור תחתיות בסרטון</button><select id="depthCandidateSelect" aria-label="Bottom frame candidates" disabled></select><button id="depthCandidateGo" disabled data-i="depthCandidateGo">עבור לפריים</button></div>
@@ -50,7 +61,8 @@
     <div class="controls"><select id="depthSavedSelect" aria-label="Reviewed frames" disabled></select><button id="depthSavedGo" disabled data-i="depthSavedGo">חזרה לפריים מסומן</button></div>
     <details><summary data-i="visual">הערכה חזותית עצמאית לפני סימון (אופציונלי)</summary><div class="controls"><select id="visual"><option value="indeterminate" data-i="indeterminate">לא ודאי</option><option value="below" data-i="below">ירך מתחת לברך</option><option value="above" data-i="above">ירך מעל לברך</option></select><button id="lockVisual" data-i="lock">נעילת הערכה</button></div></details>
     <p class="muted" data-i="depthSurfaceLimit">איתור התחתית הוא הצעה לפי מרכזי מפרקים בלבד. הסימון של המשטחים דורש אישור אנושי. התוצאה מתייחסת לעומק המדויק לפי הסימון בלבד, לא לתוצאה רשמית של ההרמה.</p>
-   </section>
+   </details></section>
+   <details class="simple-advanced" id="simpleTracking"><summary data-i="simpleTracking">מעקב מוט וכלים מתקדמים</summary>
    <p class="muted" data-i="mark">בסרטון מושהה, געו בנקודה ייחודית בקצה המוט כדי להתחיל מעקב חזותי. ניתוח המפרקים זמין בנפרד בהמשך העמוד.</p>
    <div class="bar-proposal-panel">
    <p class="muted" data-i="barScanHelp">איתור גאומטרי ניסיוני. חובה לאשר את המיקום.</p>
@@ -69,10 +81,11 @@
    <p id="hybridStatus" class="muted" hidden></p><p class="muted" data-i="smartExplanation">ב-Smart Hub, דגימות המבוססות על פלטה בלבד מסומנות כזמניות. הן אינן משמשות למדידת מהירות; לאחר איבוד מעקב יש לסמן מחדש את אותה נקודה.</p>
    <div class="controls"><button id="smartAdvance" disabled data-i="smartAdvance">התקדם 0.25 שנ׳ לסימון מחדש</button><button id="smartExport" disabled data-i="smartExport">יצוא איכות המעקב</button></div><p id="smartStatus" role="status" class="muted"></p>
    <h3 data-i="bcTitle">Technique Intelligence 13.0 · כיסוי ומעקב מקוטע</h3><p class="muted" data-i="bcHelp">לאחר אובדן המוט, סמנו מחדש את אותו מרכז בפריים ברור. כל סימון מחדש פותח מקטע נפרד.</p><p id="bcStatus" role="status"></p><p id="bcGaps" class="muted"></p>
-  </div>
+  </details></div>
   <div class="status" id="status" role="status" data-i="ready">בחרו מקור כדי להתחיל.</div>
-  <button id="halt" class="quiet" data-i="stop">עצירה</button>
+  <button id="halt" class="quiet" data-i="stop" hidden>עצירה</button>
  </section>
+ <details id="advancedReview" class="advanced-review"><summary data-i="simpleAdvanced">כלים מתקדמים (אופציונלי)</summary>
  <section class="panel">
   <div class="sectionhead"><span class="num">03</span><h2 data-i="review">סקירת התוצאה</h2><span id="sourceTag" class="pill"></span></div>
   <div class="metrics"><div><small data-i="cues">פקודות מאושרות בלוגיקה</small><strong id="cueCount">0</strong></div><div><small data-i="frames">דגימות</small><strong id="frameCount">0</strong></div><div><small data-i="observations">תצפיות מוט בלבד</small><strong id="obsCount">0</strong></div></div>
@@ -254,6 +267,7 @@
   <p data-i="rpeLimit" class="muted">התאמה ניסיונית בלבד, לפי נתונים אישיים מאותו תרגיל ומשקל. נדרשים לפחות שישה רישומים משלושה אימונים, טווח מדידות ושגיאת בדיקה סבירה. ללא ניבוי מחוץ לטווח וללא המלצת עומס.</p>
  </section>
 
+ </details>
  <footer><span data-i="footer">עיבוד מקומי · ללא שמירת וידאו או שליחתו · נדרשת בדיקת חומרה ותיוג עצמאי.</span><a href="https://www.powerlifting.sport/rules/codes/info/technical-rules" target="_blank" rel="noreferrer">IPF 2026</a></footer>
 </main>
 <script type="module">/*__SCRIPT__*/</script>

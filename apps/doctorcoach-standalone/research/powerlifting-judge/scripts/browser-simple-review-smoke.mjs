@@ -1,0 +1,31 @@
+import {chromium} from '@playwright/test';
+import {createServer} from 'node:http';
+import {readFile} from 'node:fs/promises';
+import assert from 'node:assert/strict';
+const html=await readFile(new URL('../dist/DoctorCoach-Powerlifting-Judge.html',import.meta.url));
+const fixture=process.argv[2];if(!fixture)throw Error('Video fixture required');
+const server=createServer((req,res)=>{if(req.url!=='/'){res.writeHead(404);res.end();return;}res.setHeader('content-type','text/html;charset=utf-8');res.end(html);});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+try{
+ for(const [width,english] of [[320,false],[390,true],[1280,true]]){
+  const page=await browser.newPage({viewport:{width,height:850}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('http://127.0.0.1:'+server.address().port);if(english)await page.locator('#language').click();
+  assert.equal(await page.locator('#advancedReview').getAttribute('open'),null);
+  for(const lift of ['squat','bench','deadlift']){
+   await page.locator('[data-lift='+lift+']').click();await page.locator('#videoFile').setInputFiles(fixture);
+   await page.waitForFunction(()=>document.querySelector('video').readyState>=2);
+   const rows=page.locator('.simple-row');assert.equal(await rows.count(),3);assert.equal(await page.locator('.simple-state[data-state=unknown]').count(),3);
+   assert.equal(await page.locator('#simpleAnalyze').isVisible(),true);assert.equal(await page.locator('#simpleSkeleton').isVisible(),true);
+   assert.equal(await page.locator('#simpleTracking').getAttribute('open'),null);
+   assert.equal(await page.locator('#posePanel').isVisible(),false);
+   await rows.first().locator('summary').click();await rows.first().locator('.simple-verdicts button').first().click();assert.equal(await rows.first().locator('.simple-state').getAttribute('data-state'),'pass');
+   await rows.nth(1).locator('summary').click();await rows.nth(1).locator('.simple-verdicts button').nth(1).click();assert.equal(await rows.nth(1).locator('.simple-state').getAttribute('data-state'),'fail');
+   if(lift==='squat'){
+    await page.locator('#simpleSkeleton').click();await page.waitForFunction(()=>document.querySelector('#simpleStop').hidden&&!document.querySelector('#simpleAnalyze').disabled);
+    assert.equal(await page.locator('#simpleSkeleton').getAttribute('aria-pressed'),'false');assert.equal(await page.locator('#poseOverlay').isVisible(),false);
+   }
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true);
+  }
+  assert.deepEqual(errors,[]);await page.close();console.log('PASS simple review',width,english?'EN':'HE');
+ }
+}finally{await browser.close();await new Promise(r=>server.close(r));}
