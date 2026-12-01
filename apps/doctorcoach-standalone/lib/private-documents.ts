@@ -1,8 +1,9 @@
+import type {DocumentReview} from './document-review-types.ts';
 import {TrainingError} from './training.ts';
 export const MAX_DOCUMENT_BYTES=10*1024*1024;
 export const documentCategories=['blood','visit','discharge','imaging','other'] as const;
 export type DocumentCategory=typeof documentCategories[number];
-export type PrivateDocument={id:string;clientId:string;uploaderId:string;uploaderName:string;purpose:'medical'|'message';channel:string;category:string;filename:string;mime:string;bytes:number;createdAt:string;canArchive:boolean};
+export type PrivateDocument={id:string;clientId:string;uploaderId:string;uploaderName:string;purpose:'medical'|'message';channel:string;category:string;filename:string;mime:string;bytes:number;createdAt:string;canArchive:boolean;review?:DocumentReview};
 export async function readDocumentBody(request:Request,expected:number,mime:string){
  if(!request.body||!Number.isSafeInteger(expected)||expected<8||expected>MAX_DOCUMENT_BYTES||!['application/pdf','image/png','image/jpeg'].includes(mime))throw new TrainingError('קובץ לא תקין.');const reader=request.body.getReader(),parts:Uint8Array[]=[];let size=0;
  try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>expected){await reader.cancel();throw new TrainingError('גודל הקובץ שונה מהגודל שנבחר.');}parts.push(value);}}finally{reader.releaseLock();}

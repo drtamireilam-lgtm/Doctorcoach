@@ -14,6 +14,9 @@ on:
       - 'apps/doctorcoach-standalone/scripts/onboarding-visual-smoke.mjs'
       - 'apps/doctorcoach-standalone/lib/*navigation*.ts'
       - 'apps/doctorcoach-standalone/scripts/premium-ui-3-browser-smoke.mjs'
+      - 'apps/doctorcoach-standalone/components/document-review.tsx'
+      - 'apps/doctorcoach-standalone/lib/document-review*.ts'
+      - 'apps/doctorcoach-standalone/scripts/document-review-browser.mjs'
       - '.github/workflows/navigation-refresh.yml'
   workflow_dispatch:
 permissions:
@@ -21,7 +24,7 @@ permissions:
 jobs:
   navigation:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -84,6 +87,12 @@ jobs:
           DC_EDITOR_WIDTHS: '320,390,1363'
           DC_EDITOR_EVIDENCE: .sites-runtime/program-editor-evidence
         run: node --experimental-strip-types scripts/program-editor-ux-browser.mjs
+      - name: Medical document review and patient readback
+        if: matrix.theme == 'dark'
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_DOCUMENT_REVIEW_EVIDENCE: .sites-runtime/document-review-evidence
+        run: node --experimental-strip-types scripts/document-review-browser.mjs
       - name: Medical record patient and clinician access
         if: matrix.theme == 'dark'
         env:
@@ -113,5 +122,6 @@ jobs:
             apps/doctorcoach-standalone/.sites-runtime/program-editor-evidence
             apps/doctorcoach-standalone/.sites-runtime/owner-only-evidence
             apps/doctorcoach-standalone/.sites-runtime/medical-record-evidence
+            apps/doctorcoach-standalone/.sites-runtime/document-review-evidence
           include-hidden-files: true
           retention-days: 7

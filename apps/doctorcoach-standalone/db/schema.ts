@@ -308,3 +308,5 @@ export const appearancePreferences=sqliteTable('appearance_preferences',{customJ
 export const retrospectiveWorkoutDrafts = sqliteTable('retrospective_workout_drafts', {
  ownerId:text('owner_id').primaryKey(),payloadJson:text('payload_json').notNull(),version:integer('version').notNull().default(1),updatedAt:text('updated_at').notNull(),
 });
+
+export const documentReviewEvents=sqliteTable('document_review_events',{id:text('id').primaryKey(),documentId:text('document_id').notNull().references(()=>privateDocuments.id,{onDelete:'cascade'}),version:integer('version').notNull(),state:text('state').notNull(),reviewerId:text('reviewer_id').notNull(),reviewerName:text('reviewer_name').notNull(),sharedNote:text('shared_note').notNull().default(''),createdAt:text('created_at').notNull()},t=>[uniqueIndex('document_review_version').on(t.documentId,t.version),check('document_review_state',sql`${t.state} IN ('in_review','reviewed')`),check('document_review_positive_version',sql`${t.version}>0`),check('document_review_note_length',sql`length(${t.sharedNote})<=4000`)]);

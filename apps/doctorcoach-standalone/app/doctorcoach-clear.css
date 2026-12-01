@@ -537,3 +537,11 @@ html[data-custom-theme] .dc-home-daily-actions{--dc-text:var(--dc-card-text);--d
 @media(max-width:480px){.patient-file-grid,.medical-passport-nav{grid-template-columns:1fr}.patient-file-grid button{min-height:68px}.medical-staff-entry>.button{width:100%}}
 /* Save confirmation must remain readable in both themes. */
 .dc-ui3 .dc-medical-passport .care-success{background:#113b29!important;color:#c6f7da!important;border-color:#7ecba1!important}
+
+/* Clinical document review, separate from document archive/delete lifecycle. */
+.document-review-status{display:grid;gap:7px;min-width:0;justify-items:start;margin-block:8px}
+.document-review-badge{font-size:.82rem;font-weight:700;padding:5px 10px;border-radius:999px;border:1px solid currentColor;line-height:1.4}
+.document-review-badge.pending{background:#fff3dc;color:#784800}.document-review-badge.in_review{background:#e4efff;color:#164a87}.document-review-badge.reviewed{background:#e2f6e9;color:#195833}
+.document-review-status small{color:var(--muted)}
+.document-review-note{width:100%;min-width:0;border:1px solid var(--line);border-radius:12px;padding:12px;overflow-wrap:anywhere}.document-review-note p{margin:6px 0 0;white-space:pre-wrap}
+.document-review-editor{margin-block-start:10px;min-width:0}.document-review-editor summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:650}.document-review-editor form{display:grid;gap:10px;min-width:0}.document-review-editor textarea,.document-review-editor select{width:100%;min-width:0}.document-review-editor .care-check{white-space:normal}.document-review-queue-card{margin-block:8px}.document-review-queue-card .care-actions{flex-wrap:wrap}.document-review-queue-card p{overflow-wrap:anywhere}

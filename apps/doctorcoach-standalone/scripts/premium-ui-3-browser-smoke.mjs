@@ -696,6 +696,7 @@ try{
  responses['/api/account']={signedIn:true,canManageServices:false,careRole:'coach'};
  responses['/api/dashboard']={role:'coach',canAdmin:false,newUsers:1,unread:0,clients:[{id:'synthetic-client',name:'Synthetic QA Trainee',phone:'',goal:'Strength training',createdAt:now,unread:0,appointments:[],activity:null}],reviews:[],requests:[],audit:[]};
  responses['/api/staff-review-queue']={items:[],limited:false};
+ responses['/api/documents/reviews']={items:[],limited:false};
  responses['/api/team-tasks']={tasks:[],options:[],limited:false,selfEmail:'qa-coach@example.test',today:day};
  responses['/api/user-management']={users:[{user_id:'synthetic-client',display_name:'Synthetic QA Trainee',email:'qa-trainee@example.test',role:'trainee',approval:'approved',status:'active',coach_id:'synthetic-coach',coach_name:'Synthetic QA Coach',guidance_mode:'coached',version:1,joined_at:Date.now(),secretary:0,owner:0,can_edit:true}],coaches:[{user_id:'synthetic-coach',display_name:'Synthetic QA Coach'}],hasMore:false,coachesTruncated:false,permission:'owner',viewerId:'synthetic-owner'};
  for(const width of matrixWidths)for(const language of ['he','en'])for(const section of (workout4?[]:['dashboard','users'])){
