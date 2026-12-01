@@ -192,11 +192,19 @@ try{
    assert.equal(await editor().locator('[data-dictation-review-field=reason]').inputValue(),'Synthetic reason for visit');
    await editor().locator('[data-dictation-apply]').click();assert.equal(await field('reason').inputValue(),'Synthetic reason for visit');
    assert.deepEqual(await page.evaluate(()=>window.__dictationCalls),{started:1,stopped:1,aborted:0,local:true});
+   // Closing a summary must abort a live microphone and must not apply the transcript.
+   await editor().locator('[data-dictation-open=findings]').click();await editor().locator('[data-dictation-start]').click();
+   await page.waitForFunction(()=>window.__dictationCalls.started===2);
+   await panel().locator('summary').click();await page.waitForFunction(()=>window.__dictationCalls.aborted===1);
+   await panel().locator('summary').click();await editor().locator('[data-dictation-review]').waitFor();
+   page.once('dialog',dialog=>dialog.accept());
+   await editor().locator('[data-consultation-dictation]').getByRole('button',{name:en?'Close':'סגירה',exact:true}).click();
+   assert.equal(await field('findings').inputValue(),'');assert.equal(summaryWrites,0);
    // Legacy/server-only recognition must not be invoked; native keyboard/manual input fallback.
    await page.evaluate(()=>{class LegacyRecognition{start(){window.__dictationCalls.started++;}}Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:LegacyRecognition});});
    await editor().locator('[data-dictation-open=full]').click();await editor().locator('[data-dictation-start]').click();
    await page.waitForFunction(()=>document.querySelector('[data-dictation-transcript]')?.readOnly===false);
-   assert.equal(await page.evaluate(()=>window.__dictationCalls.started),1);
+   assert.equal(await page.evaluate(()=>window.__dictationCalls.started),2);
    await editor().locator('[data-dictation-transcript]').fill(en?'Synthetic restriction\nFindings: Synthetic observed finding\nRecommendations: Synthetic documented advice\nTests: Synthetic investigation':'Synthetic restriction\nממצאים: Synthetic observed finding\nהמלצות: Synthetic documented advice\nבדיקות: Synthetic investigation');
    await editor().locator('[data-dictation-review]').click();assert.equal(await editor().locator('[data-dictation-apply]').isDisabled(),true);
    assert.equal(await editor().locator('[data-dictation-unassigned]').inputValue(),'Synthetic restriction');

@@ -19,12 +19,11 @@ export function ConsultationDictation({target,content,en,onApply,onClose}:Props)
  }
  useEffect(()=>{
   entry.current?.focus();
-  const details=root.current?.closest('details');
   const interrupt=()=>{if(recognizer.current||pending.current){abortRecognition();setStage('idle');setPartial('');setNotice('interrupted');}};
-  const onToggle=()=>{if(details&&!details.open)interrupt();};
+  const onToggle=()=>{if(root.current?.closest('details:not([open])'))interrupt();};
   const onVisibility=()=>{if(document.visibilityState==='hidden')interrupt();};
-  details?.addEventListener('toggle',onToggle);document.addEventListener('visibilitychange',onVisibility);window.addEventListener('pagehide',interrupt);
-  return()=>{details?.removeEventListener('toggle',onToggle);document.removeEventListener('visibilitychange',onVisibility);window.removeEventListener('pagehide',interrupt);abortRecognition();};
+  document.addEventListener('toggle',onToggle,true);document.addEventListener('visibilitychange',onVisibility);window.addEventListener('pagehide',interrupt);
+  return()=>{document.removeEventListener('toggle',onToggle,true);document.removeEventListener('visibilitychange',onVisibility);window.removeEventListener('pagehide',interrupt);abortRecognition();};
  },[]);
  async function start(){
   if(active||review)return;
@@ -32,6 +31,7 @@ export function ConsultationDictation({target,content,en,onApply,onClose}:Props)
   const instance=await prepareLocalRecognition(window as unknown as RecognitionHost,language);
   if(generation.current!==token)return;
   pending.current=false;
+  if(document.visibilityState==='hidden'||root.current?.closest('details:not([open])')){setStage('idle');setNotice('interrupted');return;}
   if(!instance){setStage('idle');setNotice('fallback');entry.current?.focus();return;}
   const seen=new Set<number>();recognizer.current=instance;
   const current=()=>generation.current===token&&recognizer.current===instance;
