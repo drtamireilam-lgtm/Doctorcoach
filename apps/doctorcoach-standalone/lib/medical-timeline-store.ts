@@ -20,6 +20,7 @@ export function medicalTimelineStore(db:D1Database,config:CareConfig={}){
      review_rows AS (SELECT r.* FROM medical_reviews r JOIN allowed c ON r.client_id=c.client_id ORDER BY r.updated_at DESC LIMIT 50),
      events AS (
      SELECT 'visit:'||a.id AS id,'visit' AS kind,a.id AS recordId,COALESCE(a.starts_at,a.created_at) AS at,a.title AS label,a.state AS state,'' AS actor FROM care_appointments a JOIN allowed c ON a.client_id=c.client_id WHERE a.provider='tamir'
+     UNION ALL SELECT 'consultation-summary:'||a.id,'consultation_summary',a.id,s.created_at,a.title,'shared',s.author_name FROM care_appointments a JOIN allowed c ON a.client_id=c.client_id JOIN consultation_summary_events s ON s.appointment_id=a.id AND s.state='shared' AND s.version=(SELECT MAX(v.version) FROM consultation_summary_events v WHERE v.appointment_id=a.id AND v.state='shared') WHERE a.provider='tamir'
      UNION ALL SELECT 'document:'||d.id,'document_upload',d.id,d.created_at,d.filename,'',d.uploader_name FROM document_rows d
      UNION ALL SELECT 'document-review:'||e.id,'document_review',d.id,e.created_at,d.filename,e.state,e.reviewer_name FROM document_review_events e JOIN document_rows d ON d.id=e.document_id
      UNION ALL SELECT 'recommendation:'||n.id,'recommendation',n.id,n.created_at,'','',n.author_name FROM note_rows n

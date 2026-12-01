@@ -37,6 +37,7 @@ export function combinedProgressTimeline(feed:TrainingFeed,records:WellnessRecor
   if(!Number.isFinite(Date.parse(item.at)))continue;
   let title:[string,string],category:ProgressCategory='medical',destination:ProgressEvent['destination']='passport';
   switch(item.kind){
+   case 'consultation_summary':title=['סיכום ייעוץ רפואי שותף','Medical consultation summary shared'];category='visits';destination='appointment';break;
    case 'visit':title=visitStates[item.state]??['תור רפואי מתועד','Recorded medical visit'];category='visits';destination='appointment';break;
    case 'document_upload':title=['מסמך רפואי הועלה','Medical document uploaded'];category='documents';break;
    case 'document_review':title=item.state==='reviewed'?['מסמך רפואי נבדק','Medical document reviewed']:['מסמך רפואי סומן בבדיקה','Medical document marked in review'];category='documents';break;

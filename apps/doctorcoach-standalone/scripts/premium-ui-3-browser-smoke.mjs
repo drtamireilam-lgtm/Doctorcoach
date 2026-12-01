@@ -42,7 +42,8 @@ const feed={ownerId:'synthetic-ui3',active,history,stats:{total:4,week:3,sets:12
 const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jerusalem',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const access={mode:'self',canBuild:true,canStart:true,selfUntil:'2099-01-01',programId:null,programTitle:null};
 const onboarding={intake:{answers:{name:'חשבון בדיקה מקומי'},completed:true,tourCompleted:true,version:1,updatedAt:now},consents:{terms:true,privacy:true,health:true,team:true},consentRevision:'2026-09-28.1',reviews:[],team:[],staffRole:null,canAdmin:false,trainingBlocked:false};
-const medicalTimelineMode=process.env.DC_MEDICAL_TIMELINE_ONLY==='1';
+const consultationSummaryMode=process.env.DC_CONSULT_SUMMARY_ONLY==='1';
+const medicalTimelineMode=process.env.DC_MEDICAL_TIMELINE_ONLY==='1'||consultationSummaryMode;
 const timelineClient='timeline-patient',timelineDoc='11111111-1111-4111-8111-111111111111',timelineVisit='22222222-2222-4222-8222-222222222222',timelineNote='33333333-3333-4333-8333-333333333333',timelineEpisode='44444444-4444-4444-8444-444444444444';
 let timelineAllowed=true,timelineClinical=true,timelineReads=0;
 const timelineEvents=[
@@ -53,6 +54,13 @@ const timelineEvents=[
 ];
 const timelineEpisodeRecord={id:timelineEpisode,kind:'episode',slot:timelineEpisode,day:'2026-11-22',data:{label:'Synthetic knee episode',region:'ברך',side:'שמאל',status:'active'},version:1,updatedAt:'2026-11-22T10:00:00Z',authorName:'Synthetic clinician'};
 const timelineReturn={id:'synthetic-return',kind:'return',slot:timelineEpisode,day:'2026-11-22',data:{episodeId:timelineEpisode,stage:'הערכה',milestones:'[]',restrictions:'',criteria:'',plan:'',nextReview:''},version:1,updatedAt:'2026-11-22T10:00:00Z',authorName:'Synthetic clinician'};
+let consultationActor='clinician',consultationStatus='scheduled',consultationVersion=1,summaryDenied=false;
+let summaryRows=[],summaryWrites=0;
+const consultationAppointment=()=>({id:timelineVisit,clientId:consultationActor==='clinician'?timelineClient:feed.ownerId,clientName:'Synthetic patient',serviceId:'medical-video',title:'Synthetic consultation',provider:'tamir',duration:30,priceAgorot:5000,preference:'Synthetic visit',state:consultationStatus,startsAt:'2026-11-30T10:00:00Z',endsAt:'2026-11-30T10:30:00Z',meetingUrl:'',staffNote:'',paymentState:'confirmed',paymentReference:'',version:consultationVersion,createdAt:'2026-11-29T10:00:00Z',updatedAt:'2026-11-30T10:00:00Z',calendarStatus:'none'});
+function summaryResponse(owner){
+ const a=consultationAppointment(),latest=summaryRows.at(-1)??null,shared=[...summaryRows].reverse().find(x=>x.state==='shared')??null;
+ return {clientId:owner,appointment:{id:a.id,title:a.title,state:a.state,startsAt:a.startsAt},canEdit:consultationActor==='clinician',canShare:consultationActor==='clinician'&&consultationStatus==='completed',...(consultationActor==='clinician'?{editor:{version:latest?.version??0,latest}}:{}),shared};
+}
 const responses={
  '/api/preferences/appearance':{ownerId:'synthetic-ui3',version:1,appearance},
  '/api/preferences/home':{ownerId:'synthetic-ui3',version:0,arrangement:{primary:['training','progress','consult'],secondary:['metrics','learning','support']}},
@@ -101,10 +109,22 @@ try{
    const week=u.searchParams.get('week')??currentWeek(),sessions=responses['/api/training'].history,planned=4;
    return route.fulfill({status:r.method()==='GET'?200:405,json:{...weeklyProgress(sessions,[],week,planned),ownerId:'synthetic-ui3',self:true,goalVersion:1,smart:weeklySmartSummary(sessions,week,planned,false),nextGoal:week===currentWeek()?{week:shiftDay(week,7),planned:3,version:1}:null}});
   }
+  if(consultationSummaryMode&&u.pathname==='/api/appointments'){
+   const a=consultationAppointment();
+   if(r.method()==='POST'){const p=r.postDataJSON();assert.equal(p.action,'complete');assert.equal(p.id,timelineVisit);consultationStatus='completed';consultationVersion++;return route.fulfill({json:{appointment:consultationAppointment()}});}
+   const manage=u.searchParams.get('manage')==='1',view=u.searchParams.get('view');
+   return route.fulfill({json:{appointments:manage&&(view==='history')!==(consultationStatus==='completed')?[]:[a],canComplete:consultationActor==='clinician',canConfigureCalendar:false,pendingCount:0,nextOffset:null}});
+  }
+  if(consultationSummaryMode&&u.pathname==='/api/consultation-summary'){
+   if(summaryDenied)return route.fulfill({status:403,json:{error:'Synthetic permission revoked'}});
+   if(r.method()==='POST'){assert.equal(consultationActor,'clinician');const p=r.postDataJSON();assert.equal(p.appointmentId,timelineVisit);assert.equal(p.clientId,timelineClient);assert.equal(p.version,summaryRows.length);if(p.state==='shared'){assert.equal(consultationStatus,'completed');assert.equal(p.confirmed,true);}summaryWrites++;summaryRows.push({version:p.version+1,state:p.state,content:p.content,authorName:'Synthetic clinician',createdAt:new Date().toISOString()});return route.fulfill({json:summaryResponse(p.clientId)});}
+   return route.fulfill({json:summaryResponse(u.searchParams.get('client'))});
+  }
   if(medicalTimelineMode&&u.pathname==='/api/medical-timeline'){
    timelineReads++;if(!timelineAllowed)return route.fulfill({status:403,json:{error:'Synthetic consent revoked'}});
    const owner=u.searchParams.get('client')??feed.ownerId;
-   return route.fulfill({json:u.searchParams.has('visit')?{clientId:owner,visit:{id:timelineVisit,title:'Synthetic consultation',state:'completed',startsAt:'2026-11-30T10:00:00Z',createdAt:'2026-11-29T10:00:00Z',staffNote:'Synthetic recorded team update',feedbackResponse:''}}:{clientId:owner,events:timelineEvents,limited:false}});
+   const shared=consultationSummaryMode?summaryRows.filter(x=>x.state==='shared').at(-1):null;
+   return route.fulfill({json:u.searchParams.has('visit')?{clientId:owner,visit:{id:timelineVisit,title:'Synthetic consultation',state:consultationSummaryMode?consultationStatus:'completed',startsAt:'2026-11-30T10:00:00Z',createdAt:'2026-11-29T10:00:00Z',staffNote:'Synthetic recorded team update',feedbackResponse:''}}:{clientId:owner,events:shared?[...timelineEvents,{id:'consultation-summary:'+timelineVisit,kind:'consultation_summary',recordId:timelineVisit,at:shared.createdAt,label:'Synthetic consultation',state:'shared',actor:'Synthetic clinician'}]:timelineEvents,limited:false}});
   }
   if(medicalTimelineMode&&u.pathname==='/api/care/team'){
    const bundle={...responses['/api/care'],profile:{...responses['/api/care'].profile,userId:timelineClient,name:'Synthetic patient'},training:{...feed,ownerId:timelineClient,active:null},canViewMedical:timelineClinical,viewerRole:timelineClinical?'clinician':'coach',canManagePrograms:false};
@@ -139,7 +159,40 @@ try{
   return route.continue();
  });
  const page=await context.newPage();const duplicateKeyErrors=[];page.on('console',m=>{if(m.type()==='error'&&m.text().includes('Encountered two children with the same key'))duplicateKeyErrors.push(m.text());});page.setDefaultTimeout(120000);page.setDefaultNavigationTimeout(120000);page.on('pageerror',e=>{errors.push(e.message);console.error('Browser error:',e.message);});
- if(medicalTimelineMode){
+ if(consultationSummaryMode){
+  page.setDefaultTimeout(25000);const cases=[];
+  const panel=()=>page.locator('[data-consultation-summary="'+timelineVisit+'"]').first();
+  const editor=()=>panel().locator('[data-consultation-editor]');
+  const shared=()=>panel().locator('[data-consultation-shared]');
+  const field=key=>editor().locator('[data-consultation-field='+key+']');
+  const save=state=>editor().locator('[data-consultation-save='+state+']');
+  const setRole=role=>{consultationActor=role;responses['/api/account']={signedIn:true,canManageServices:role==='clinician',careRole:role==='clinician'?'clinician':null};if(role==='clinician')responses['/api/user-management']={permission:'owner'};else delete responses['/api/user-management'];};
+  for(const language of ['he','en'])for(const width of [320,390,1440]){
+   await page.setViewportSize({width,height:900});consultationStatus='scheduled';consultationVersion=1;summaryRows=[];summaryWrites=0;summaryDenied=false;
+   const en=language==='en',base=origin+'/?lang='+language+'&summaryWidth='+width;
+   setRole('clinician');await page.goto(base+'#appointments');await panel().locator('summary').click();await editor().waitFor();
+   assert.equal(await save('shared').isDisabled(),true);
+   await field('reason').fill('Synthetic reason for visit');await field('findings').fill('Synthetic observed finding');await field('recommendations').fill('Synthetic documented advice');await field('trainingLimitations').fill('Synthetic restriction');await field('tests').fill('Synthetic investigation');await field('followupDate').fill('2026-12-15');
+   await save('draft').click();await page.waitForFunction(()=>document.querySelector('[data-consultation-field=reason]')?.value==='Synthetic reason for visit'&&document.querySelector('[data-consultation-save=draft]')?.disabled===true);
+   assert.equal(summaryWrites,1);assert.equal(summaryRows[0].state,'draft');assert.equal(await shared().count(),0);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await editor().screenshot({path:join(evidence,'draft-'+language+'-'+width+'.png')});
+   setRole('patient');await page.goto(base+'&patient=draft#appointments');await panel().locator('summary').click();await panel().locator('[data-consultation-empty]').waitFor();assert.equal(await editor().count(),0);assert.equal(await panel().getByText('Synthetic reason for visit',{exact:true}).count(),0);
+   setRole('clinician');await page.goto(base+'&complete=1#appointments');await page.locator('.appointment-card').getByRole('button',{name:en?'Mark appointment completed':'סימון המפגש כהסתיים',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-consultation-summary]'));
+   await page.getByRole('button',{name:en?'Consultation history':'היסטוריית ייעוצים',exact:true}).click();const record=page.locator('.care-stack details').filter({has:page.locator('[data-consultation-summary="'+timelineVisit+'"]')}).first();await record.locator(':scope>summary').click();await panel().locator('summary').click();await editor().waitFor();
+   assert.equal(await field('reason').inputValue(),'Synthetic reason for visit');assert.equal(await save('shared').isDisabled(),true);
+   await editor().locator('[data-consultation-confirm]').check();await save('shared').click();await shared().waitFor();assert.equal(summaryRows.length,2);assert.equal(summaryRows[1].state,'shared');assert.equal(summaryWrites,2);assert.ok(await shared().getByText('Synthetic observed finding',{exact:true}).isVisible());
+   setRole('patient');await page.goto(base+'&patient=shared#history?timeline=1');const ev=page.locator('[data-timeline-event="consultation-summary:'+timelineVisit+'"] button');await ev.waitFor();await ev.click();await shared().waitFor();assert.equal(await editor().count(),0);assert.ok(await shared().getByText('Synthetic documented advice',{exact:true}).isVisible());
+   const popupPromise=page.waitForEvent('popup');await shared().locator('[data-consultation-print]').click();const popup=await popupPromise;await popup.waitForLoadState();assert.match(await popup.locator('body').innerText(),/Synthetic observed finding/);assert.match(await popup.locator('body').innerText(),/2026-12-15/);await popup.close();
+   await shared().screenshot({path:join(evidence,'shared-'+language+'-'+width+'.png')});
+   setRole('clinician');await page.goto(base+'&revision=1#team?client='+timelineClient+'&tab=progress');await page.locator('[data-timeline-event="consultation-summary:'+timelineVisit+'"] button').click();await editor().waitFor();await field('findings').fill('Synthetic private revision');await save('draft').click();await page.waitForFunction(()=>document.querySelector('[data-consultation-field=findings]')?.value==='Synthetic private revision'&&document.querySelector('[data-consultation-save=draft]')?.disabled===true);
+   assert.equal(summaryRows.length,3);assert.equal(summaryRows[2].state,'draft');assert.ok(await shared().getByText('Synthetic observed finding',{exact:true}).isVisible());
+   setRole('patient');await page.goto(base+'&patient=revision#history?timeline=1');await page.locator('[data-timeline-event="consultation-summary:'+timelineVisit+'"] button').click();await shared().waitFor();assert.ok(await shared().getByText('Synthetic observed finding',{exact:true}).isVisible());assert.equal(await panel().getByText('Synthetic private revision',{exact:true}).count(),0);assert.equal(await editor().count(),0);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   cases.push({language,width,draft:true,sharing:true,pdf:true,timeline:true,privateRevision:true,appointment:true});console.log('PASS structured consultation summary',language,width,theme);
+  }
+  setRole('clinician');summaryDenied=true;await page.goto(origin+'/?lang=en&denied=1#team?client='+timelineClient+'&tab=progress');await page.locator('[data-timeline-event="consultation-summary:'+timelineVisit+'"] button').click();await panel().locator('.care-gate').waitFor();assert.equal(await editor().count(),0);assert.equal(await shared().count(),0);
+  assert.deepEqual(errors,[]);assert.deepEqual(duplicateKeyErrors,[]);await writeFile(join(evidence,'consultation-summary-results.json'),JSON.stringify({theme,cases,denied:true,errors},null,2));console.log(JSON.stringify({theme,consultationSummaries:cases,errors}));
+ }else if(medicalTimelineMode){
   page.setDefaultTimeout(25000);
   const cases=[];
   const timeline=page.locator('.progress-timeline');

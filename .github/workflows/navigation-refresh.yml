@@ -20,6 +20,9 @@ on:
       - 'apps/doctorcoach-standalone/components/staff-file-shortcuts.tsx'
       - 'apps/doctorcoach-standalone/components/progress-timeline.tsx'
       - 'apps/doctorcoach-standalone/lib/medical-timeline*.ts'
+      - 'apps/doctorcoach-standalone/components/consultation-summary.tsx'
+      - 'apps/doctorcoach-standalone/lib/consultation-summary*.ts'
+      - 'apps/doctorcoach-standalone/drizzle/0067_consultation_summary_events.sql'
       - 'apps/doctorcoach-standalone/components/medical-passport.tsx'
       - 'apps/doctorcoach-standalone/components/team-overview.tsx'
       - 'apps/doctorcoach-standalone/components/staff-activity.tsx'
@@ -36,7 +39,7 @@ permissions:
 jobs:
   navigation:
     runs-on: ubuntu-latest
-    timeout-minutes: 26
+    timeout-minutes: 28
     strategy:
       fail-fast: false
       matrix:
@@ -85,6 +88,13 @@ jobs:
           DC_MEDICAL_TIMELINE_ONLY: '1'
           DC_UI3_THEME: ${{ matrix.theme }}
           DC_UI3_EVIDENCE: .sites-runtime/medical-timeline-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - name: Structured consultation summary private draft and patient sharing
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_CONSULT_SUMMARY_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/consultation-summary-evidence
         run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
       - name: Bilingual navigation and search on real application shell
         env:
@@ -159,5 +169,6 @@ jobs:
             apps/doctorcoach-standalone/.sites-runtime/doctor-home-evidence
             apps/doctorcoach-standalone/.sites-runtime/staff-file-shortcuts
             apps/doctorcoach-standalone/.sites-runtime/medical-timeline-evidence
+            apps/doctorcoach-standalone/.sites-runtime/consultation-summary-evidence
           include-hidden-files: true
           retention-days: 7

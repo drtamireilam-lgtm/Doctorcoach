@@ -614,3 +614,22 @@ html[data-custom-theme] .dc-home-daily-actions{--dc-text:var(--dc-card-text);--d
 .dc-ui3 .medical-timeline-dates .care-grid{margin-block-start:10px}
 .dc-ui3 .medical-timeline-context p{margin-block:8px 0}
 @media(max-width:600px){.dc-ui3 .medical-timeline-filter{grid-template-columns:1fr;gap:7px}.dc-ui3 .medical-timeline-event{padding:10px;gap:8px}.dc-ui3 .medical-timeline-icon{width:32px;height:32px}}
+
+/* Structured consultation summary — private draft and shared snapshot visibly distinct. */
+.dc-ui3 .consultation-summary-panel{border:1px solid var(--line);border-radius:12px;padding:12px;color:var(--text);background:var(--card);min-width:0}
+.dc-ui3 .consultation-summary-panel>summary{display:flex;align-items:center;gap:9px;font-weight:650;cursor:pointer;min-height:38px;list-style:none}
+.dc-ui3 .consultation-summary-panel>summary::after{content:'+';margin-inline-start:auto}
+.dc-ui3 .consultation-summary-panel[open]>summary::after{content:'−'}
+.dc-ui3 .consultation-summary-content{margin-block-start:10px;min-width:0}
+.dc-ui3 .consultation-shared-view{display:grid;gap:12px;border:1px solid var(--line);border-radius:12px;padding:14px;min-width:0}
+.dc-ui3 .consultation-shared-view .care-row{flex-wrap:wrap;gap:8px}
+.dc-ui3 .consultation-shared-view .document-review-badge,.dc-ui3 .consultation-summary-editor .care-pill{display:inline-flex;align-items:center;gap:6px}
+.dc-ui3 .consultation-shared-view h3,.dc-ui3 .consultation-summary-editor h3{margin-block:6px}
+.dc-ui3 .consultation-summary-fields{display:grid;gap:10px;margin:0}
+.dc-ui3 .consultation-summary-fields>div{padding:10px;border:1px solid var(--line);border-radius:10px;min-width:0}
+.dc-ui3 .consultation-summary-fields dt{font-weight:650;margin-block-end:6px}
+.dc-ui3 .consultation-summary-fields dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.dc-ui3 .consultation-summary-editor{min-width:0;gap:12px}
+.dc-ui3 .consultation-summary-editor textarea{resize:vertical;min-height:90px;max-width:100%}
+.dc-ui3 .consultation-summary-editor .care-actions{flex-wrap:wrap}
+@media(max-width:600px){.dc-ui3 .consultation-summary-panel,.dc-ui3 .consultation-shared-view{padding:10px}.dc-ui3 .consultation-summary-editor .care-actions .button{flex:1 1 180px}}

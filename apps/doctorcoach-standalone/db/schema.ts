@@ -169,6 +169,8 @@ export const careAppointments = sqliteTable('care_appointments', {
   version:integer('version').notNull().default(1), createdAt:text('created_at').notNull(), updatedAt:text('updated_at').notNull(),
 },t=>[index('appointments_client_created').on(t.clientId,t.createdAt),index('appointments_provider_time').on(t.provider,t.state,t.startsAt)]);
 
+export const consultationSummaryEvents=sqliteTable('consultation_summary_events',{id:text('id').primaryKey().notNull(),appointmentId:text('appointment_id').notNull().references(()=>careAppointments.id,{onDelete:'cascade'}),version:integer('version').notNull(),state:text('state').notNull(),contentJson:text('content_json').notNull(),authorId:text('author_id').notNull(),authorName:text('author_name').notNull(),createdAt:text('created_at').notNull()},t=>[uniqueIndex('consultation_summary_version').on(t.appointmentId,t.version)]);
+
 export const appointmentStatusHistory = sqliteTable('appointment_status_history', {
  id:integer('id').primaryKey({autoIncrement:true}),appointmentId:text('appointment_id').notNull(),fromState:text('from_state'),toState:text('to_state').notNull(),version:integer('version').notNull(),changedAt:text('changed_at').notNull(),
 },t=>[index('appointment_history_record').on(t.appointmentId,t.version)]);
