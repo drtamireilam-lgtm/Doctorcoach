@@ -5,9 +5,9 @@ import type {TrainingFeed} from '../lib/training';
 import type {WellnessBundle} from '../lib/wellness';
 import {progressTimeline,filterProgress,type ProgressCategory} from '../lib/progress-timeline';
 import {useCareResource} from '../hooks/use-care';
-export function ProgressTimeline({feed,go,clientId,onWorkoutHistory}:{feed:TrainingFeed;go?:(section:string)=>void;clientId?:string;onWorkoutHistory?:()=>void}){
+export function ProgressTimeline({feed,go,clientId,onWorkoutHistory,initialCategory,initialFrom}:{feed:TrainingFeed;go?:(section:string)=>void;clientId?:string;onWorkoutHistory?:()=>void;initialCategory?:ProgressCategory;initialFrom?:string}){
  const resource=useCareResource<WellnessBundle>('/api/wellness'+(clientId?'?client='+encodeURIComponent(clientId):''));
- const [category,setCategory]=useState<ProgressCategory|'all'>('all'),[from,setFrom]=useState(''),[to,setTo]=useState(''),[limit,setLimit]=useState(20);
+ const [category,setCategory]=useState<ProgressCategory|'all'>(initialCategory??'all'),[from,setFrom]=useState(initialFrom??''),[to,setTo]=useState(''),[limit,setLimit]=useState(20);
  const invalid=!!from&&!!to&&from>to;
  const events=invalid?[]:filterProgress(progressTimeline(feed,resource.data?.records??[]),category,from,to);
  return <Localize>{<section className="panel care-form progress-timeline" aria-labelledby="progress-timeline-title"><div className="section-heading compact"><div><h2 id="progress-timeline-title">{clientId?'התקדמות המתאמן במקום אחד':'הדרך שלך במקום אחד'}</h2><p>אימונים, תזונה, מוכנות וכאב לפי תאריך הדיווח.</p></div><button className="text-button" disabled={resource.loading} onClick={resource.reload}>רענון מדידות</button></div>

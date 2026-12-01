@@ -15,3 +15,14 @@ test('pending filter searches only supplied authorized roster and orders by pend
  assert.deepEqual(clients.map(c=>c.userId),['1','2','3']);
  assert.equal(visibleStaffClients(clients,'missing').length,0);
 });
+test('file metric shortcuts preserve only recognized tab-specific destinations and the current client',()=>{
+ const client='client&tab=messages',program='program + & ? #',session='session&client=other';
+ assert.deepEqual(staffClientTarget(staffClientHref(client,'programs','active-program',program)),{client,tab:'programs',focus:'active-program',record:program});
+ assert.deepEqual(staffClientTarget(staffClientHref(client,'progress','session',session)),{client,tab:'progress',focus:'session',record:session});
+ for(const [tab,focus] of [['recovery','readiness'],['recovery','return'],['nutrition','daily'],['nutrition','weekly'],['checkins','pending'],['videos','pending'],['documents','medical-documents'],['summary','notes'],['progress','week']]){
+  assert.deepEqual(staffClientTarget(staffClientHref(client,tab,focus)),{client,tab,focus});
+ }
+ assert.deepEqual(staffClientTarget('#team?client=abc&tab=programs&focus=medical-documents&record=secret'),{client:'abc',tab:'programs'});
+ assert.deepEqual(staffClientTarget('#team?client=abc&tab=progress&focus=week&record=other'),{client:'abc',tab:'progress',focus:'week'});
+ assert.deepEqual(staffClientTarget(staffClientHref(client,'progress','session','x'.repeat(201))),{client,tab:'progress',focus:'session'});
+});

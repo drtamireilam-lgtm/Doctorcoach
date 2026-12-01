@@ -562,3 +562,29 @@ html[data-custom-theme] .dc-home-daily-actions{--dc-text:var(--dc-card-text);--d
 .dc-ui3 .doctor-work-actions{display:flex;gap:10px;flex-wrap:wrap}
 .dc-ui3 .doctor-task-anchor{scroll-margin-top:80px;outline-offset:4px;min-width:0}
 @media(max-width:600px){.dc-ui3 .doctor-work-center{padding:14px;gap:12px}.dc-ui3 .doctor-work-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dc-ui3 .doctor-work-metric{padding:11px;min-height:118px}.dc-ui3 .doctor-work-metric:last-child{grid-column:1/-1;min-height:100px}.dc-ui3 .doctor-work-actions .button{flex:1 1 180px}.dc-ui3 .dc-doctor-task-nav button{white-space:normal;line-height:1.15}}
+
+/* Staff file metrics are real buttons and lead to their existing authorized sections. */
+.dc-ui3 .staff-file-shortcuts{display:grid;gap:14px;padding:clamp(14px,2.4vw,24px)}
+.dc-ui3 .staff-file-shortcuts h2,.dc-ui3 .staff-file-shortcuts p{margin-block:0 5px}
+.dc-ui3 .staff-file-shortcut-grid,.dc-ui3 .staff-wellness-shortcuts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:10px}
+.dc-ui3 .staff-file-metric{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:7px;min-width:0;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--text);text-align:start;cursor:pointer;min-height:116px;white-space:normal;overflow-wrap:anywhere;word-break:normal}
+.dc-ui3 .staff-file-metric>span{font-size:14px;font-weight:650;line-height:1.4;padding-inline-end:18px}
+.dc-ui3 .staff-file-metric .staff-file-metric-number{font-size:28px;line-height:1.1;font-variant-numeric:tabular-nums}
+.dc-ui3 .staff-file-metric .staff-file-metric-value{font-size:16px;line-height:1.45}
+.dc-ui3 .staff-file-metric>small{font-size:12px;line-height:1.4}
+.dc-ui3 .staff-file-arrow{position:absolute;inset-inline-end:12px;inset-block-start:12px;opacity:.75}
+.dc-ui3 .staff-file-metric:hover,.dc-ui3 .staff-file-metric:focus-visible,.dc-ui3 .staff-file-recent-workout:focus-visible,.dc-ui3 .staff-file-medical-link:focus-visible,.dc-ui3 .staff-indicator-link:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+.dc-ui3 .staff-file-anchor,.dc-ui3 [id^="staff-program-"],.dc-ui3 [id^="staff-session-"]{scroll-margin-top:calc(132px + env(safe-area-inset-top));min-width:0;outline-offset:3px}
+.dc-ui3 .staff-file-quick-links{display:flex;flex-wrap:wrap;gap:8px}
+.dc-ui3 .staff-file-quick-links .button{min-width:0;white-space:normal;flex-wrap:wrap;text-align:start}
+.dc-ui3 .staff-indicator-link{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;text-align:start;cursor:pointer;text-decoration:none;color:inherit;max-width:100%;white-space:normal}
+.dc-ui3 .staff-indicator-link svg{flex-shrink:0}
+.dc-ui3 .staff-file-recent-workout,.dc-ui3 .staff-file-medical-link{color:var(--text);border:1px solid var(--line);padding:12px;border-radius:12px;background:var(--card);text-align:start;width:100%;cursor:pointer}
+.dc-ui3 .staff-file-recent-workout{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px}
+.dc-ui3 .staff-file-medical-link h3{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+@media(max-width:600px){.dc-ui3 .staff-file-shortcut-grid,.dc-ui3 .staff-wellness-shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))}.dc-ui3 .staff-file-metric{padding:11px}.dc-ui3 .staff-file-quick-links .button{flex:1 1 130px}}
+
+.dc-ui3 .staff-file-return{position:sticky;top:calc(64px + env(safe-area-inset-top));z-index:9;display:flex;justify-content:flex-start;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;margin-block:8px}
+.dc-ui3 .staff-file-return .button{min-height:38px;white-space:normal}
+
+@media(max-width:640px){.dc-ui3 .staff-file-tabs>[data-slot=tabs-list]{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:14px}.dc-ui3 .staff-file-tabs>[data-slot=tabs-list]>[data-slot=tabs-trigger]{min-height:54px;padding:7px 4px;font-size:12px;line-height:1.3;gap:4px;border-radius:11px}.dc-ui3 .staff-file-tabs>[data-slot=tabs-list]>[data-slot=tabs-trigger] svg{width:17px;height:17px}}

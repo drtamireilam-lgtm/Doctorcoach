@@ -7,6 +7,15 @@ const normalize = (text: string) => text.trim().replace(/\s+/g, ' ');
 const dictionary = new Map(hebrew.map((text, index) => [normalize(text), english[index]]));
 // New privacy labels are kept explicit instead of partially translating consent text.
 for(const [he,en] of [
+ ["חזרה לסקירת התיק","Back to file overview"],
+ ["אימונים אחרונים שנשמרו","Recently recorded workouts"],
+ ["טרם נשמרו אימונים.","No workouts recorded yet."],
+ ["הצגת כל הדיווחים","Show all reports"],
+ ["דיווחים הממתינים למענה","Reports awaiting a response"],
+ ["אין דיווחים ממתינים למענה.","No reports awaiting a response."],
+ ["הצגת כל הסרטונים","Show all videos"],
+ ["סרטונים הממתינים למשוב","Videos awaiting feedback"],
+ ["אין סרטונים הממתינים למשוב.","No videos awaiting feedback."],
  ["כלי ניתוח טכניקה מתקדמים · LAB","Advanced technique tools · LAB"],
  ["מנוחה (שניות / דקות:שניות)","Rest (seconds / mm:ss)"],
  ["העריכה שבמכשיר השתנתה בזמן הפעולה. רעננו ובדקו לפני מחיקה.","The device draft changed during this action. Reload and review before discarding."],
