@@ -1,0 +1,51 @@
+import {spokenNumber,spokenNumberPattern as num} from './program-dictation.ts';
+import {toKg,type LoadUnit} from './load-units.ts';
+import type {Unit} from './training.ts';
+
+export type SetVoiceValues={weight:number;amount:number;actualRpe:number};
+export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'incomplete'|'ambiguous'|'invalid'|'unit'|'basis'};
+type Field='weight'|'amount'|'effort';
+type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string};
+const limits={reps:100,seconds:3600,minutes:180};
+const mass='kg|kgs|kilograms?|ק[״"׳\']?ג|קילו(?:גרם)?|lb|lbs|pounds?|פאונד|ליברות';
+const units='reps?|repetitions?|חזרות|חזרה|seconds?|secs?|שניות|שנייה|שניה|minutes?|mins?|דקות|דקה';
+const effort='rpe|rir|אר\\s*פי\\s*אי|אר\\s*איי\\s*אר';
+const basis='per side|each side|לכל צד|total|כולל';
+const before='(?<![\\p{L}\\p{N}])',after='(?![\\p{L}\\p{N}])';
+const number=(s:string)=>{const n=spokenNumber(s);return n===null?null:Number(n);};
+const unitOf=(u:string):Unit=>/^(sec|שנ)/i.test(u)?'seconds':/^(min|דק)/i.test(u)?'minutes':'reps';
+const massOf=(u:string):LoadUnit=>/^(lb|pound|פאונד|ליבר)/i.test(u)?'lb':'kg';
+/** Interpret actual performed values only. No target, pain score or plan is modified. */
+export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:LoadUnit;perSide?:boolean}):SetVoiceResult{
+ if(!text.trim()||text.length>600)return {ok:false,reason:'incomplete'};
+ if(/[-−]\s*\d/u.test(text))return {ok:false,reason:'invalid'};
+ const matches:Match[]=[];
+ const scan=(pat:string,fn:(m:RegExpMatchArray)=>Omit<Match,'start'|'end'>|null)=>{for(const m of text.matchAll(new RegExp(before+pat+after,'giu'))){const result=fn(m);if(result&&m.index!==undefined)matches.push({...result,start:m.index,end:m.index+m[0].length});}};
+ const weight=(v:string,u?:string,b?:string)=>{const n=number(v);return n===null?null:{field:'weight' as const,value:n,unit:u,basis:b};};
+ scan('(?:weight|load|משקל)\\s*[:=]?\\s*('+num+')(?:\\s*('+mass+'))?(?:\\s+('+basis+'))?',m=>weight(m[1],m[2],m[3]));
+ scan('('+num+')\\s*('+mass+')(?:\\s+('+basis+'))?',m=>weight(m[1],m[2],m[3]));
+ const amount=(n:string,u:string)=>{const v=number(n);return v===null?null:{field:'amount' as const,value:v,unit:u};};
+ scan('('+num+')\\s*('+units+')',m=>amount(m[1],m[2]));
+ scan('('+units+')\\s*[:=]?\\s*('+num+')',m=>amount(m[2],m[1]));
+ const rpe=(n:string,label:string)=>{const v=number(n);return v===null?null:{field:'effort' as const,value:/^(rir|אר\s*איי\s*אר)$/iu.test(label)?10-v:v};};
+ scan('('+effort+')\\s*(?:actual|בפועל)?\\s*[:=]?\\s*('+num+')',m=>rpe(m[2],m[1]));
+ scan('('+num+')\\s*('+effort+')',m=>rpe(m[1],m[2]));
+ const used:Match[]=[],fields=new Map<Field,Match>();
+ for(const m of matches.sort((a,b)=>a.start-b.start||b.end-a.end)){
+  if(used.some(x=>m.start<x.end&&m.end>x.start))continue;
+  if(fields.has(m.field))return {ok:false,reason:'ambiguous'};used.push(m);fields.set(m.field,m);
+ }
+ const rest=Array.from(text).join('').split('').map((c,i)=>used.some(m=>i>=m.start&&i<m.end)?' ':c).join('')
+  .replace(/(?:^|\s)(?:i did|i completed|did|completed|performed|עשיתי|ביצעתי|בצעתי|ביצוע|בפועל|actual|and|עם|של)(?=\s|$|[,.:])/giu,' ')
+  .replace(/[,.:;!?\s،]/g,'').trim();
+ if(rest)return {ok:false,reason:'ambiguous'};
+ const w=fields.get('weight'),a=fields.get('amount'),e=fields.get('effort');
+ if(!w||!a||!e)return {ok:false,reason:'incomplete'};
+ const perSide=!!w.basis&&/^(per side|each side|לכל צד)$/iu.test(w.basis);
+ if(w.basis&&perSide!==!!options.perSide)return {ok:false,reason:'basis'};
+ const weightKg=toKg(w.value,w.unit?massOf(w.unit):options.displayUnit);
+ const sourceUnit=unitOf(a.unit??'');let n=a.value;
+ if(sourceUnit!==options.unit){if(sourceUnit==='reps'||options.unit==='reps')return {ok:false,reason:'unit'};n=sourceUnit==='minutes'?n*60:n/60;}
+ if(!Number.isFinite(weightKg)||weightKg<0||weightKg>1000||!Number.isInteger(n)||n<1||n>limits[options.unit]||!Number.isFinite(e.value)||e.value<1||e.value>10||!Number.isInteger(e.value*2))return {ok:false,reason:'invalid'};
+ return {ok:true,values:{weight:weightKg,amount:n,actualRpe:e.value}};
+}

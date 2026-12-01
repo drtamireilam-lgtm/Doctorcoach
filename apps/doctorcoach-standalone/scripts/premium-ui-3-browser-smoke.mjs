@@ -19,6 +19,7 @@ import {defaultAppearance} from '../lib/appearance.ts';
 import {appearanceWithMode,colorsFor,contrast} from '../lib/advanced-theme.ts';
 import {chromium} from '@playwright/test';
 const workout4=process.env.DC_WORKOUT4==='1';
+const voiceSetMode=process.env.DC_SET_VOICE_ONLY==='1';
 const offline=process.env.DC_OFFLINE==='1';
 // Explicit widths let focused acceptance include the narrowest supported screen.
 const configuredWidths=process.env.DC_UI3_WIDTHS?.split(',').map(Number);
@@ -708,6 +709,35 @@ try{
   await page.goto(origin+'/?lang=he#workout');await page.reload();await page.locator('.workout-exercises .care-form').waitFor();assert.equal(await page.locator('.dc-workout-guide').count(),0,'No active training guidance during a medical review');
   assert.deepEqual(errors,[]);await writeFile(join(evidence,'navigation-results.json'),JSON.stringify({cases,weekChecks,staff:true,homeStory:true,portraitFallback:true,medicalHold:true,errors},null,2));console.log(JSON.stringify({navigationRefresh:cases,weekChecks,staff:true,errors}));
   }
+ }else if(voiceSetMode){
+  delete responses['/api/user-management'];responses['/api/account']={signedIn:true,canManageServices:false,careRole:null};
+  const cases=[];
+  for(const language of ['he','en'])for(const width of [320,390,1440]){
+   for(const close of cleanups.splice(0))close();
+   trainingFixture=platform({after:fn=>cleanups.push(fn)});await trainingFixture.connect();failSetWrites=false;
+   await trainingFixture.training.savePlan(client.userId,{...defaultPrescription('bench'),sets:3,reps:10,weight:20,targetRpe:8});
+   const started=await trainingFixture.training.start(client.userId,{requestId:randomUUID(),before:0});
+   responses['/api/program']={...responses['/api/program'],items:await trainingFixture.training.getPlan(client.userId)};
+   await page.setViewportSize({width,height:900});await page.goto(origin+'/?lang='+language+'&voice='+started.id+'#workout');await page.reload();
+   if(await page.locator('.session-exercise .exercise-disclosure-toggle').first().getAttribute('aria-expanded')==='false')await page.locator('.session-exercise .exercise-disclosure-toggle').first().click();
+   const t=(he,en)=>language==='he'?he:en,first=page.locator('.set-line').first(),second=page.locator('.set-line').nth(1);
+   const launch=page.locator('[data-set-voice-open]'),start=page.locator('[data-set-voice-start]'),entry=page.locator('[data-set-voice-transcript]'),review=page.locator('[data-set-voice-review]'),apply=page.locator('[data-set-voice-apply]');
+   const message=t('עשיתי שישים קילו, עשר חזרות, RPE שש','I did sixty kg, ten reps, RPE six');
+   await page.evaluate(transcript=>{window.setVoiceCalls={start:0,stop:0};class LocalSpeech{processLocally=false;static async available(opts){return opts.processLocally?'available':'unavailable';}start(){if(!this.processLocally)throw Error('Remote recognition forbidden');window.setVoiceCalls.start++;this.onresult?.({resultIndex:0,results:[{isFinal:true,0:{transcript}},{isFinal:false,0:{transcript:'discarded interim'}}]});}stop(){window.setVoiceCalls.stop++;this.onend?.();}abort(){}}Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:LocalSpeech});},message);
+   await launch.waitFor();assert.equal(await launch.count(),1);await launch.click();await start.click();await page.waitForFunction(text=>document.querySelector('[data-set-voice-transcript]')?.value===text,message);
+   assert.equal(await review.isDisabled(),true);await start.click();await review.click();await page.locator('[data-set-voice-values]').waitFor();assert.deepEqual(await page.evaluate(()=>window.setVoiceCalls),{start:1,stop:1});
+   await page.waitForTimeout(1150);let persisted=(await trainingFixture.training.feed(client.userId)).active;assert.equal(persisted.completedSets,0);assert.equal(persisted.items[0].results[0].weight,20);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await apply.click();await first.locator('[data-completed-summary]').waitFor();persisted=(await trainingFixture.training.feed(client.userId)).active;assert.equal(persisted.completedSets,1);assert.equal(persisted.items[0].results[0].weight,60);assert.equal(persisted.items[0].results[0].amount,10);assert.equal(persisted.items[0].results[0].actualRpe,6);assert.equal(persisted.items[0].targetRpe,8);assert.ok(persisted.items[0].results[1].weight>60);
+   await page.evaluate(()=>{class Legacy{start(){window.setVoiceCalls.start++;}}Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:Legacy});});
+   await launch.click();await start.click();await page.locator('[data-set-voice-input] [role=status]').filter({hasText:t('לא זמין','unavailable')}).waitFor();assert.equal(await page.evaluate(()=>window.setVoiceCalls.start),1);
+   await entry.fill(t('62.5 קילו 10 חזרות RPE 7 RPE 8','62.5 kg 10 reps RPE 7 RPE 8'));await review.click();await page.locator('[data-set-voice-input] [role=alert]').waitFor();assert.equal(await apply.count(),0);
+   await entry.fill(t('62.5 קילו 10 חזרות RPE 8','62.5 kg 10 reps RPE 8'));await review.click();await apply.waitFor();
+   failSetWrites=true;await apply.click();await second.locator('.unsaved-note').waitFor();await page.waitForFunction(()=>!document.querySelectorAll('.set-line')[1]?.querySelector('.set-save')?.disabled);persisted=(await trainingFixture.training.feed(client.userId)).active;assert.equal(persisted.completedSets,1);
+   failSetWrites=false;await second.locator('.set-save').click();await second.locator('[data-completed-summary]').waitFor();persisted=(await trainingFixture.training.feed(client.userId)).active;assert.equal(persisted.completedSets,2);assert.equal(persisted.items[0].results[1].weight,62.5);assert.equal(persisted.items[0].results[1].actualRpe,8);assert.equal(persisted.items[0].results[0].weight,60);
+   cases.push({language,width,local:true,fallback:true,explicitApproval:true,nextLoad:true,retry:true});console.log('PASS active set voice',language,width,theme);
+  }
+  assert.deepEqual(errors,[]);await writeFile(join(evidence,'set-voice-results.json'),JSON.stringify({theme,cases,errors},null,2));
  }else{
  const screenshotResponses=structuredClone(responses);
  // Actual React save/edit/resume/finish flow backed by a disposable SQLite store.

@@ -15,6 +15,7 @@ const single=Object.entries(aliases).filter(([,n])=>n>=1&&n<=9).map(([v])=>escap
 const compound='(?:'+tens+')(?:[ -]+(?:ו[ ]*)?(?:'+single+'))';
 const whole='(?:\\d+(?:[.,]\\d+)?|'+compound+'|'+word+')';
 const num='(?:'+whole+'(?:\\s+(?:point|נקודה)\\s+'+whole+')?)';
+export const spokenNumberPattern=num;
 const range=num+'(?:\\s*(?:[-–—]|עד|to)\\s*'+num+')?';
 const before='(?<![\\p{L}\\p{N}])',after='(?![\\p{L}\\p{N}])';
 const durationUnit='minutes?|mins?|דקות|דקה|seconds?|secs?|שניות|שנייה|שניה';

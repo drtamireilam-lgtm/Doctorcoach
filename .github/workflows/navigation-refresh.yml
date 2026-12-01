@@ -11,6 +11,9 @@ on:
       - 'apps/doctorcoach-standalone/lib/program-dictation.ts'
       - 'apps/doctorcoach-standalone/tests/program-dictation.test.mjs'
       - 'apps/doctorcoach-standalone/components/training-workspace.tsx'
+      - 'apps/doctorcoach-standalone/components/set-voice-input.tsx'
+      - 'apps/doctorcoach-standalone/lib/set-dictation.ts'
+      - 'apps/doctorcoach-standalone/tests/set-dictation.test.mjs'
       - 'apps/doctorcoach-standalone/scripts/program-editor-ux-browser.mjs'
       - 'apps/doctorcoach-standalone/components/onboarding-workspace.tsx'
       - 'apps/doctorcoach-standalone/lib/onboarding*.ts'
@@ -62,7 +65,14 @@ jobs:
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: node --experimental-strip-types --test tests/navigation-directory.test.mjs tests/mobile-navigation.test.mjs tests/navigation-tour.test.mjs tests/trainee-ux-refactor.test.mjs tests/trainee-home-ui.test.mjs tests/consultation-dictation.test.mjs tests/program-dictation.test.mjs
+      - run: node --experimental-strip-types --test tests/navigation-directory.test.mjs tests/mobile-navigation.test.mjs tests/navigation-tour.test.mjs tests/trainee-ux-refactor.test.mjs tests/trainee-home-ui.test.mjs tests/consultation-dictation.test.mjs tests/program-dictation.test.mjs tests/set-dictation.test.mjs
+      - name: Bilingual active workout set voice report and next load
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_SET_VOICE_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/set-voice-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
       - name: Bilingual workout program voice dictation and safe draft editing
         if: matrix.theme == 'light'
         env:
@@ -179,6 +189,7 @@ jobs:
             apps/doctorcoach-standalone/.sites-runtime/self-program-evidence
             apps/doctorcoach-standalone/.sites-runtime/program-editor-evidence
             apps/doctorcoach-standalone/.sites-runtime/program-voice-evidence
+            apps/doctorcoach-standalone/.sites-runtime/set-voice-evidence
             apps/doctorcoach-standalone/.sites-runtime/owner-only-evidence
             apps/doctorcoach-standalone/.sites-runtime/medical-record-evidence
             apps/doctorcoach-standalone/.sites-runtime/document-review-evidence
