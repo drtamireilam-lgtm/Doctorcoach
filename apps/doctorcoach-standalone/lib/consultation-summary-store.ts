@@ -15,7 +15,9 @@ export function parseConsultationContent(input:unknown):ConsultationContent{
  for(const f of consultationFields)out[f.key]=textField(p[f.key]??'',f.he,4000);
  const day=textField(p.followupDate??'','מועד מעקב',10);
  if(day&&(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(day+'T12:00:00Z'))||new Date(day+'T12:00:00Z').toISOString().slice(0,10)!==day||day<'2000-01-01'||day>'2100-12-31'))throw new TrainingError('בחרו מועד מעקב תקין.');
- out.followupDate=day;return out;
+ out.followupDate=day;
+ if(p.actions!==undefined){if(!Array.isArray(p.actions)||p.actions.length>12)throw new TrainingError('ניתן לבחור עד 12 משימות למטופל.');const ids=new Set<string>();const actions=p.actions.map(value=>{const action=inputRecord(value),id=validId(action.id),title=textField(action.title,'הנחיה למטופל',300,2);if(ids.has(id))throw new TrainingError('מזהה משימה כפול.');ids.add(id);return {id,title};});if(actions.length)out.actions=actions;}
+ return out;
 }
 export function consultationSummaryStore(db:D1Database,config:CareConfig={}){
  const care=careStore(db,config),docs=privateDocumentStore(db,config);
@@ -80,4 +82,5 @@ export function consultationSummaryStore(db:D1Database,config:CareConfig={}){
   await docs.requireGuard(permission);return get(user,clientId,id);
  }};
 }
+
 
