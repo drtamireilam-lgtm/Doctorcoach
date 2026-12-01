@@ -6,6 +6,10 @@ on:
       - 'apps/doctorcoach-standalone/components/site-areas.tsx'
       - 'apps/doctorcoach-standalone/components/program-day-overview.tsx'
       - 'apps/doctorcoach-standalone/components/care-workspace.tsx'
+      - 'apps/doctorcoach-standalone/components/program-excel-import.tsx'
+      - 'apps/doctorcoach-standalone/components/program-voice-input.tsx'
+      - 'apps/doctorcoach-standalone/lib/program-dictation.ts'
+      - 'apps/doctorcoach-standalone/tests/program-dictation.test.mjs'
       - 'apps/doctorcoach-standalone/components/training-workspace.tsx'
       - 'apps/doctorcoach-standalone/scripts/program-editor-ux-browser.mjs'
       - 'apps/doctorcoach-standalone/components/onboarding-workspace.tsx'
@@ -58,7 +62,15 @@ jobs:
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: node --experimental-strip-types --test tests/navigation-directory.test.mjs tests/mobile-navigation.test.mjs tests/navigation-tour.test.mjs tests/trainee-ux-refactor.test.mjs tests/trainee-home-ui.test.mjs tests/consultation-dictation.test.mjs
+      - run: node --experimental-strip-types --test tests/navigation-directory.test.mjs tests/mobile-navigation.test.mjs tests/navigation-tour.test.mjs tests/trainee-ux-refactor.test.mjs tests/trainee-home-ui.test.mjs tests/consultation-dictation.test.mjs tests/program-dictation.test.mjs
+      - name: Bilingual workout program voice dictation and safe draft editing
+        if: matrix.theme == 'light'
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_PROGRAM_VOICE_ONLY: '1'
+          DC_EDITOR_WIDTHS: '320,390,1363'
+          DC_EDITOR_EVIDENCE: .sites-runtime/program-voice-evidence
+        run: node --experimental-strip-types scripts/program-editor-ux-browser.mjs
       - name: Structured consultation summary, local dictation and patient sharing
         env:
           DC_CHROMIUM: /usr/bin/google-chrome
@@ -166,6 +178,7 @@ jobs:
             apps/doctorcoach-standalone/.sites-runtime/progress-topics-evidence
             apps/doctorcoach-standalone/.sites-runtime/self-program-evidence
             apps/doctorcoach-standalone/.sites-runtime/program-editor-evidence
+            apps/doctorcoach-standalone/.sites-runtime/program-voice-evidence
             apps/doctorcoach-standalone/.sites-runtime/owner-only-evidence
             apps/doctorcoach-standalone/.sites-runtime/medical-record-evidence
             apps/doctorcoach-standalone/.sites-runtime/document-review-evidence
