@@ -6,6 +6,8 @@ import {doctorHomeCounts} from '../lib/doctor-home';
 import {israelDay} from '../lib/workout-context';
 import type {StaffActivity} from '../lib/staff-activity';
 import type {DocumentReviewQueue as Queue} from '../lib/document-review-types';
+import {MedicalFollowupQueue} from './medical-followup-queue';
+import type {MedicalFollowups} from '../lib/medical-followup';
 import {DocumentReviewQueueView} from './document-review';
 
 type ClientSummary={appointments:{id:string;state:string;startsAt:string|null}[];activity?:StaffActivity|null};
@@ -20,10 +22,12 @@ export function DoctorHomeDashboard({clients,unread,medicalRequests,go,onReports
  const {language}=useLanguage(),en=language==='en',t=(he:string,english:string)=>en?english:he;
  const today=israelDay(new Date().toISOString());
  const appointments=useCareResource<{appointments:ClientSummary['appointments'];nextOffset?:number|null}>('/api/appointments?manage=1&view=active&from='+today+'&to='+today);
+ const followups=useCareResource<MedicalFollowups>('/api/medical-followups');
  const documents=useCareResource<Queue>('/api/documents/reviews'),counts=doctorHomeCounts(clients);
  const appointmentCount=appointments.data&&!appointments.error&&!appointments.loading?String(doctorHomeCounts([{appointments:appointments.data.appointments}]).today)+(appointments.data.nextOffset!=null?'+':''):'—';
  const docCount=documents.data&&!documents.error&&!documents.loading?String(documents.data.items.length)+(documents.data.limited?'+':''):'—';
  const tiles=[
+  {id:'followups',Icon:CalendarDays,title:t('מטופלים למעקב','Patients for follow-up'),value:followups.data&&!followups.loading&&!followups.error?String(followups.data.items.length)+(followups.data.limited?'+':''):'—',detail:t('מעקבים רפואיים פתוחים','Open medical follow-ups'),open:()=>jumpToDoctorTask('doctor-followups')},
   {id:'appointments',Icon:CalendarDays,title:t('תורים היום','Visits today'),value:appointmentCount,detail:appointments.error?t('לא זמין כרגע','Currently unavailable'):t('תורים מתואמים','Scheduled visits'),open:()=>go('appointments')},
   {id:'messages',Icon:MessageCircle,title:t('הודעות שלא נקראו','Unread messages'),value:unread,detail:t('לפתיחת ההודעות','Open conversations'),open:()=>go('messages')},
   {id:'documents',Icon:FileText,title:t('מסמכים לעיון','Documents to review'),value:docCount,detail:documents.error?t('לא זמין כרגע','Currently unavailable'):t('ממתינים / בבדיקה','Pending / in review'),open:()=>jumpToDoctorTask('doctor-documents')},
@@ -32,11 +36,13 @@ export function DoctorHomeDashboard({clients,unread,medicalRequests,go,onReports
  ];
  return <>
   <section className="doctor-work-center" data-doctor-home data-no-translate>
-   <div className="doctor-work-center-intro"><div><span className="eyebrow">DoctorCoach · {t('רופא מטפל','Clinician')}</span><h1>{t('לוח העבודה הרפואי','Medical workspace')}</h1><p>{t('התורים, ההודעות והמעקב שלך במקום אחד.','Your appointments, messages and follow-up in one place.')}</p><small>{new Intl.DateTimeFormat(en?'en-GB':'he-IL',{dateStyle:'full',timeZone:'Asia/Jerusalem'}).format(new Date())}</small></div><button type="button" className="button secondary" disabled={loading||documents.loading||appointments.loading} onClick={()=>{refresh();void documents.reload();void appointments.reload();}}>{t('רענון','Refresh')}</button></div>
+   <div className="doctor-work-center-intro"><div><span className="eyebrow">DoctorCoach · {t('רופא מטפל','Clinician')}</span><h1>{t('לוח העבודה הרפואי','Medical workspace')}</h1><p>{t('התורים, ההודעות והמעקב שלך במקום אחד.','Your appointments, messages and follow-up in one place.')}</p><small>{new Intl.DateTimeFormat(en?'en-GB':'he-IL',{dateStyle:'full',timeZone:'Asia/Jerusalem'}).format(new Date())}</small></div><button type="button" className="button secondary" disabled={loading||documents.loading||appointments.loading||followups.loading} onClick={()=>{refresh();void documents.reload();void appointments.reload();void followups.reload();}}>{t('רענון','Refresh')}</button></div>
    <div className="doctor-work-metrics" aria-label={t('תמונת מצב רפואית','Medical overview')}>{tiles.map(({id,Icon,title,value,detail,open})=><button type="button" className="doctor-work-metric" data-doctor-metric={id} key={id} onClick={open}><span className="doctor-work-metric-icon"><Icon size={21} aria-hidden="true"/></span><span className="doctor-work-metric-number">{loading?'—':value}</span><strong>{title}</strong><small>{detail}</small><ArrowUpRight size={15} className="doctor-work-arrow" aria-hidden="true"/></button>)}</div>
    <div className="doctor-work-actions"><button type="button" className="button primary" data-doctor-action="patients" onClick={()=>go('team')}><Users size={19}/>{t('פתיחת תיק מטופל','Open patient file')}</button><button type="button" className="button secondary" data-doctor-action="personal" onClick={()=>go('home')}><Dumbbell size={19}/>{t('הבית האישי שלי','My personal home')}</button></div>
    <p className="care-muted">{t('הסיכום מבוסס על המידע המורשה הזמין בלוח. דיווחים כוללים רק מידע ששותף. סימן + מציין נתונים חלקיים; אפשר לפתוח את הרשימות.','Summary reflects the authorized data available on this dashboard. Reports include shared activity only. A + indicates partial counts; open the lists for details.')}</p>
   </section>
+  <MedicalFollowupQueue resource={followups}/>
   <div id="doctor-documents" className="doctor-task-anchor" tabIndex={-1}><DocumentReviewQueueView resource={documents}/></div>
  </>;
 }
+

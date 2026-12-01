@@ -139,6 +139,11 @@ try{
   if(medicalTimelineMode&&u.pathname==='/api/team-tasks')return route.fulfill({json:{tasks:[],options:[],today:day,selfEmail:'synthetic@example.invalid'}});
   if(medicalTimelineMode&&u.pathname==='/api/documents/lifecycle')return route.fulfill({json:{documents:[]}});
   if(medicalTimelineMode&&u.pathname==='/api/pain-modifications')return route.fulfill({json:{ownerId:timelineClient,reviews:[]}});
+  if(process.env.DC_DOCTOR_HOME_ONLY==='1'&&u.pathname==='/api/medical-followups'&&r.method()==='POST'){
+   const p=r.postDataJSON(),data=responses[u.pathname],item=data?.items?.find(x=>x.id===p.id&&x.version===p.version);if(!item)return route.fulfill({status:409,json:{error:'Synthetic conflict'}});
+   if(p.action==='complete')data.items=data.items.filter(x=>x.id!==p.id);else if(p.action==='reschedule'){item.dueDay=p.dueDay;item.version++;item.coordination='open';}else return route.fulfill({status:400,json:{error:'Synthetic invalid action'}});
+   return route.fulfill({json:{ok:true}});
+  }
   if(u.pathname.startsWith('/api/')){
    if(u.pathname==='/api/onboarding'&&r.method()==='POST'&&r.postDataJSON()?.action==='tour'){
     const current=responses['/api/onboarding'];if(current.intake?.completed)current.intake.tourCompleted=true;
@@ -252,6 +257,7 @@ try{
    assert.ok(await page.getByText('Synthetic current document comment',{exact:true}).isVisible());
    await page.goto(base+'&visit=1#history?timeline=1');await event('visit:'+timelineVisit).waitFor();await event('visit:'+timelineVisit).click();await page.getByText('Synthetic recorded team update',{exact:true}).waitFor();await event('visit:'+timelineVisit).click();assert.equal(await page.locator('[data-medical-visit]').count(),0);
    responses['/api/account']={signedIn:true,canManageServices:true,careRole:'clinician'};
+   await page.goto(base+'&direct=1#team?client='+timelineClient+'&tab=progress&focus=visit&record='+timelineVisit);await page.locator('[data-followup-visit] [data-medical-visit="'+timelineVisit+'"]').waitFor();await page.locator('[data-followup-visit]').getByText('Synthetic recorded team update',{exact:true}).waitFor();
    await page.goto(base+'&staff=1#team?client='+timelineClient+'&tab=summary');await page.locator('[data-staff-action=timeline]').click();await event('recommendation:'+timelineNote).waitFor();
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await timeline.locator('select').selectOption('medical');assert.equal(await timeline.locator('[data-timeline-event]').count(),1);
@@ -275,16 +281,23 @@ try{
   responses['/api/user-management']={permission:'owner',users:[]};responses['/api/account']=account;
   const cases=[];
   for(const language of ['he','en'])for(const width of [320,390,1440]){
+   responses['/api/medical-followups']={today:day,limited:false,items:[{id:'followup-1',appointmentId:'synthetic-linked-visit',clientId:'synthetic-client',clientName:'Synthetic patient',dueDay:day,state:'open',version:1,coordination:'open'},{id:'followup-2',appointmentId:'synthetic-linked-visit-2',clientId:'synthetic-client',clientName:'Synthetic second patient',dueDay:shiftDay(day,-1),state:'open',version:1,coordination:'unavailable'}]};
    await page.setViewportSize({width,height:900});
    await page.goto(origin+'/?lang='+language+'&doctorWidth='+width);
    await page.waitForFunction(()=>location.hash==='#dashboard');
    const center=page.locator('[data-doctor-home]');await center.waitFor();
-   await page.waitForFunction(()=>document.querySelector('[data-doctor-metric=documents] .doctor-work-metric-number')?.textContent==='1'&&document.querySelector('[data-doctor-metric=appointments] .doctor-work-metric-number')?.textContent==='1');
-   assert.deepEqual(await center.locator('.doctor-work-metric-number').allTextContents(),['1','3','1','2','0']);
+   await page.waitForFunction(()=>document.querySelector('[data-doctor-metric=documents] .doctor-work-metric-number')?.textContent==='1'&&document.querySelector('[data-doctor-metric=appointments] .doctor-work-metric-number')?.textContent==='1'&&document.querySelector('[data-doctor-metric=followups] .doctor-work-metric-number')?.textContent==='2');
+   assert.deepEqual(await center.locator('.doctor-work-metric-number').allTextContents(),['2','1','3','1','2','0']);
    assert.equal(await page.locator('.dc-premium-hero').count(),0,'Doctor work center is the first home, not training.');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    if(width<1000){const nav=page.locator('.dc-doctor-task-nav');assert.deepEqual(await nav.locator('button').evaluateAll(nodes=>nodes.map(n=>n.dataset.navTarget)),['dashboard','team','messages','appointments','more']);assert.equal(await nav.locator('[aria-current=page]').getAttribute('data-nav-target'),'dashboard');}
    await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:join(evidence,'doctor-home-'+language+'-'+width+'.png')});
+   await center.locator('[data-doctor-metric=followups]').click();assert.equal(await page.evaluate(()=>document.activeElement?.id),'doctor-followups');
+   const followQueue=page.locator('[data-medical-followup-queue]'),firstFollow=followQueue.locator('[data-medical-followup=followup-1]');
+   assert.match(await firstFollow.locator('a').getAttribute('href'),/#team\?client=synthetic-client&tab=progress&focus=visit&record=synthetic-linked-visit/);
+   await firstFollow.getByRole('button',{name:language==='en'?'Reschedule':'קביעת מועד חדש',exact:true}).click();await firstFollow.locator('input[type=date]').fill(shiftDay(day,2));
+   await firstFollow.getByRole('button',{name:language==='en'?'Save new date':'שמירת מועד חדש',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-medical-followup=followup-1]')?.getAttribute('data-medical-followup')==='followup-1'&&!document.querySelector('[data-medical-followup=followup-1] input[type=date]'));
+   page.once('dialog',d=>d.accept());await firstFollow.getByRole('button',{name:language==='en'?'Mark completed':'סימון כהושלם',exact:true}).click();await firstFollow.waitFor({state:'detached'});await page.waitForFunction(()=>document.querySelector('[data-doctor-metric=followups] .doctor-work-metric-number')?.textContent==='1');
    await center.locator('[data-doctor-metric=documents]').click();assert.equal(await page.evaluate(()=>document.activeElement?.id),'doctor-documents');
    await center.locator('[data-doctor-metric=reports]').click();assert.equal(await page.evaluate(()=>document.activeElement?.id),'doctor-patient-roster');
    await center.locator('[data-doctor-metric=medical]').click();assert.equal(await page.evaluate(()=>document.activeElement?.id),'doctor-medical-requests');

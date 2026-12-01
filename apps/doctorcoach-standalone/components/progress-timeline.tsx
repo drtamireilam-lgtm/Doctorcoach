@@ -13,7 +13,7 @@ import {translateText} from '../lib/localization';
 import {useCareResource} from '../hooks/use-care';
 import {CareGate} from './care-ui';
 import {ConsultationSummaryPanel} from './consultation-summary';
-type Props={feed:TrainingFeed;go?:(section:string)=>void;clientId?:string;onWorkoutHistory?:(sessionId?:string)=>void;initialCategory?:ProgressCategory;initialFrom?:string;includeMedical?:boolean;onOpen?:(event:ProgressEvent)=>void};
+type Props={feed:TrainingFeed;go?:(section:string)=>void;clientId?:string;onWorkoutHistory?:(sessionId?:string)=>void;initialCategory?:ProgressCategory;initialFrom?:string;initialVisitId?:string;includeMedical?:boolean;onOpen?:(event:ProgressEvent)=>void};
 type ClinicalResource=ReturnType<typeof useCareResource<MedicalTimeline>>;
 const categories:{id:ProgressCategory|'all';he:string;en:string}[]=[
  {id:'all',he:'כל התחומים',en:'All categories'},{id:'visits',he:'ייעוצים ותורים',en:'Medical visits'},{id:'documents',he:'מסמכים ובדיקות',en:'Medical documents'},{id:'medical',he:'מעקב רפואי',en:'Medical follow-up'},{id:'training',he:'אימונים',en:'Workouts'},{id:'nutrition',he:'תזונה ומדידות',en:'Nutrition and measurements'},{id:'recovery',he:'שיקום וכאב',en:'Rehabilitation and pain'},{id:'readiness',he:'מוכנות',en:'Readiness'}
@@ -36,7 +36,7 @@ function ClinicalTimelineResource(props:Props){
  const medical=useCareResource<MedicalTimeline>('/api/medical-timeline'+(props.clientId?'?client='+encodeURIComponent(props.clientId):''));
  return <TimelineBody {...props} medical={medical}/>;
 }
-function TimelineBody({feed,go,clientId,onWorkoutHistory,initialCategory,initialFrom,onOpen,medical}:Props&{medical?:ClinicalResource}){
+function TimelineBody({feed,go,clientId,onWorkoutHistory,initialCategory,initialFrom,initialVisitId,onOpen,medical}:Props&{medical?:ClinicalResource}){
  const {language}=useLanguage(),en=language==='en',t=(he:string,english:string)=>en?english:he;
  const resource=useCareResource<WellnessBundle>('/api/wellness'+(clientId?'?client='+encodeURIComponent(clientId):''));
  const [category,setCategory]=useState<ProgressCategory|'all'>(initialCategory??'all'),[from,setFrom]=useState(initialFrom??''),[to,setTo]=useState(''),[limit,setLimit]=useState(20),[visit,setVisit]=useState<string|null>(null);
@@ -54,7 +54,7 @@ function TimelineBody({feed,go,clientId,onWorkoutHistory,initialCategory,initial
   go?.(event.destination);
  }
  const available=categories.filter(c=>medical||!['medical','documents','visits'].includes(c.id));
- return <Localize><section className="panel care-form progress-timeline" aria-labelledby="progress-timeline-title"><div className="section-heading compact"><div><h2 id="progress-timeline-title" data-no-translate>{medical?t('ציר זמן רפואי והתקדמות','Medical and progress timeline'):t('התקדמות המתאמן במקום אחד','Progress timeline')}</h2><p data-no-translate>{medical?t('ייעוצים, מסמכים, המלצות, שיקום ואימונים לפי תאריך.','Visits, documents, recommendations, rehabilitation and workouts by date.'):t('אימונים, תזונה, מוכנות וכאב לפי תאריך הדיווח.','Workouts, nutrition, readiness and pain by report date.')}</p></div><button className="text-button" disabled={resource.loading||medical?.loading} onClick={()=>{void resource.reload();void medical?.reload();}} data-no-translate>{t('רענון ציר הזמן','Refresh timeline')}</button></div>
+ return <Localize><section className="panel care-form progress-timeline" aria-labelledby="progress-timeline-title">{initialVisitId&&medical&&expected&&<div className="panel care-form" data-followup-visit><VisitDetail id={initialVisitId} clientId={clientId} expected={expected} showSummary/></div>}<div className="section-heading compact"><div><h2 id="progress-timeline-title" data-no-translate>{medical?t('ציר זמן רפואי והתקדמות','Medical and progress timeline'):t('התקדמות המתאמן במקום אחד','Progress timeline')}</h2><p data-no-translate>{medical?t('ייעוצים, מסמכים, המלצות, שיקום ואימונים לפי תאריך.','Visits, documents, recommendations, rehabilitation and workouts by date.'):t('אימונים, תזונה, מוכנות וכאב לפי תאריך הדיווח.','Workouts, nutrition, readiness and pain by report date.')}</p></div><button className="text-button" disabled={resource.loading||medical?.loading} onClick={()=>{void resource.reload();void medical?.reload();}} data-no-translate>{t('רענון ציר הזמן','Refresh timeline')}</button></div>
  <div className="medical-timeline-filter"><label className="care-field" data-no-translate>{t('תחום','Category')}<select value={category} onChange={e=>{setCategory(e.target.value as ProgressCategory|'all');setLimit(20);setVisit(null);}}>{available.map(({id,he,en:english})=><option key={id} value={id}>{en?english:he}</option>)}</select></label><details open={!!initialFrom} className="medical-timeline-dates"><summary data-no-translate>{t('סינון לפי תאריכים','Filter by dates')}{from||to?' · '+(from||'—')+' – '+(to||'—'):''}</summary><div className="care-grid two"><label className="care-field">מתאריך<input type="date" value={from} onChange={e=>{setFrom(e.target.value);setLimit(20);setVisit(null);}}/></label><label className="care-field">עד תאריך<input type="date" value={to} onChange={e=>{setTo(e.target.value);setLimit(20);setVisit(null);}}/></label></div></details></div>
  {invalid&&<p role="alert">תאריך ההתחלה צריך להיות לפני תאריך הסיום.</p>}
  {(resource.loading||medical?.loading)&&<p role="status" data-no-translate>{t('טוענים דיווחים ואירועים…','Loading check-ins and events…')}</p>}
@@ -69,3 +69,4 @@ function TimelineBody({feed,go,clientId,onWorkoutHistory,initialCategory,initial
  {events.length>limit&&<button className="button secondary" onClick={()=>setLimit(n=>n+20)}>הצגת דיווחים נוספים ({events.length-limit})</button>}
  </section></Localize>;
 }
+

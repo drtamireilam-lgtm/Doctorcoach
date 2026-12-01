@@ -23,6 +23,12 @@ on:
       - 'apps/doctorcoach-standalone/scripts/premium-ui-3-browser-smoke.mjs'
       - 'apps/doctorcoach-standalone/components/document-review.tsx'
       - 'apps/doctorcoach-standalone/components/doctor-home-dashboard.tsx'
+      - 'apps/doctorcoach-standalone/components/medical-followup-queue.tsx'
+      - 'apps/doctorcoach-standalone/lib/medical-followup.ts'
+      - 'apps/doctorcoach-standalone/lib/followup-task-write.ts'
+      - 'apps/doctorcoach-standalone/lib/team-tasks-store.ts'
+      - 'apps/doctorcoach-standalone/drizzle/0068_consultation_followup_tasks.sql'
+      - 'apps/doctorcoach-standalone/tests/medical-followups.test.mjs'
       - 'apps/doctorcoach-standalone/components/care-workspace.tsx'
       - 'apps/doctorcoach-standalone/components/staff-file-shortcuts.tsx'
       - 'apps/doctorcoach-standalone/components/progress-timeline.tsx'
@@ -65,7 +71,21 @@ jobs:
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: node --experimental-strip-types --test tests/navigation-directory.test.mjs tests/mobile-navigation.test.mjs tests/navigation-tour.test.mjs tests/trainee-ux-refactor.test.mjs tests/trainee-home-ui.test.mjs tests/consultation-dictation.test.mjs tests/program-dictation.test.mjs tests/set-dictation.test.mjs
+      - run: node --experimental-strip-types --test tests/navigation-directory.test.mjs tests/mobile-navigation.test.mjs tests/navigation-tour.test.mjs tests/trainee-ux-refactor.test.mjs tests/trainee-home-ui.test.mjs tests/consultation-dictation.test.mjs tests/program-dictation.test.mjs tests/set-dictation.test.mjs tests/medical-followups.test.mjs tests/team-tasks.test.mjs tests/consultation-summary.test.mjs
+      - name: Role-aware medical home and installed-app entry
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_DOCTOR_HOME_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/doctor-home-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
+      - name: Medical and progress timeline exact event navigation
+        env:
+          DC_CHROMIUM: /usr/bin/google-chrome
+          DC_MEDICAL_TIMELINE_ONLY: '1'
+          DC_UI3_THEME: ${{ matrix.theme }}
+          DC_UI3_EVIDENCE: .sites-runtime/medical-timeline-evidence
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
       - name: Bilingual active workout set voice report and next load
         env:
           DC_CHROMIUM: /usr/bin/google-chrome
@@ -100,13 +120,6 @@ jobs:
           DC_CHROMIUM: /usr/bin/google-chrome
           DC_UI3_THEME: ${{ matrix.theme }}
         run: node --experimental-strip-types scripts/onboarding-visual-smoke.mjs
-      - name: Role-aware medical home and installed-app entry
-        env:
-          DC_CHROMIUM: /usr/bin/google-chrome
-          DC_DOCTOR_HOME_ONLY: '1'
-          DC_UI3_THEME: ${{ matrix.theme }}
-          DC_UI3_EVIDENCE: .sites-runtime/doctor-home-evidence
-        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
       - name: Patient and trainee file metric shortcuts
         if: matrix.theme == 'dark'
         env:
@@ -114,13 +127,6 @@ jobs:
           DC_STAFF_FILE_SHORTCUTS: '1'
           DC_DASHBOARD_EVIDENCE: .sites-runtime/staff-file-shortcuts
         run: node --experimental-strip-types scripts/dashboard-layout-browser-smoke.mjs
-      - name: Medical and progress timeline exact event navigation
-        env:
-          DC_CHROMIUM: /usr/bin/google-chrome
-          DC_MEDICAL_TIMELINE_ONLY: '1'
-          DC_UI3_THEME: ${{ matrix.theme }}
-          DC_UI3_EVIDENCE: .sites-runtime/medical-timeline-evidence
-        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
       - name: Bilingual navigation and search on real application shell
         env:
           DC_CHROMIUM: /usr/bin/google-chrome

@@ -1,5 +1,6 @@
 import {smartNotifications,type SmartNotification} from './smart-notifications.ts';
 import {notificationPreferencesStore,quietNow} from './notification-preferences.ts';
+import {teamTasksStore} from './team-tasks-store.ts';
 import {careStore} from './care-store.ts';
 import type {CareConfig} from './care-store.ts';
 import type {StaffIdentity} from './staff.ts';
@@ -47,8 +48,11 @@ export function notificationsStore(db:D1Database,config:CareConfig={}){
  if(messageIndex<0&&finalUnread.n)items.unshift({id:'messages:'+finalUnread.latest,category:'team',section:'messages',text:finalUnread.n+' הודעות חדשות',kind:'messages',count:finalUnread.n});
  const roleNow=staff?await careStore(db,config).staffFor(u.email):null;
  if(staff&&(!roleNow||roleNow.role!==staff.role))items.splice(0,items.length,...items.filter(i=>i.section!=='messages'));
+ const coordination=roleNow?.role==='coordinator'?await teamTasksStore(db,config).coordinatorFollowupNotification(u):null;
+ if(coordination?.n&&(await onboardingStore(db,config).consentState(u.userId)).notifications){items.push({id:'care-followup:'+coordination.id+':'+coordination.version,category:'team',section:'dashboard',kind:'care-followup',text:`${coordination.n} משימות תיאום מעקב ממתינות`,count:coordination.n});}
  const dismissed=new Set(dismissals.results.map(d=>d.notification_id));
  const quiet=quietNow(prefs.preferences);
  return {enabled:true,quiet,items:quiet?[]:[...new Map([...items,...extra].filter(i=>prefs.preferences.categories[i.category]&&!dismissed.has(i.id)).map(i=>[i.id,i])).values()]};
  }};
 }
+
