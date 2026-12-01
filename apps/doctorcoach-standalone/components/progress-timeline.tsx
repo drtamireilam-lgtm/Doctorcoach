@@ -29,7 +29,7 @@ function VisitDetail({id,clientId,expected,showSummary=false}:{id:string;clientI
  {r.error||!v?<CareGate {...r} section="care"/>:<><h4>{t('פרטי הייעוץ המתועד','Recorded visit details')}</h4><strong data-no-translate>{v.title}</strong><p>{translateText(appointmentStates[v.state]??v.state,language)} · {v.startsAt?appointmentDate(v.startsAt,language):t('טרם נקבע מועד','No scheduled date')}</p>
  {v.staffNote&&<><h5>{t('עדכון מהצוות','Team update')}</h5><p data-no-translate className="care-preserve">{v.staffNote}</p></>}
  {v.feedbackResponse&&<><h5>{t('משוב שנשלח לאחר הייעוץ','Feedback after the visit')}</h5><p data-no-translate className="care-preserve">{v.feedbackResponse}</p></>}
- {!v.staffNote&&!v.feedbackResponse&&<p>{t('לא נשמר עדכון נוסף בפרטי התור.','No additional update was saved in the appointment record.')}</p>}{expected&&['scheduled','completed','followup'].includes(v.state)&&<ConsultationPreparationPanel appointmentId={id} clientId={expected} initialOpen={v.state==='scheduled'}/>}{expected&&<ConsultationSummaryPanel appointmentId={id} clientId={expected} initialOpen={showSummary}/>}</>}
+ {!v.staffNote&&!v.feedbackResponse&&<p>{t('לא נשמר עדכון נוסף בפרטי התור.','No additional update was saved in the appointment record.')}</p>}{!clientId&&expected&&['scheduled','completed','followup'].includes(v.state)&&<ConsultationPreparationPanel appointmentId={id} clientId={expected} initialOpen={v.state==='scheduled'}/>}{expected&&<ConsultationSummaryPanel appointmentId={id} clientId={expected} initialOpen={showSummary} clinicianWorkspace={!!clientId}/>}</>}
  </div>;
 }
 export function ProgressTimeline(props:Props){return (props.includeMedical??!props.clientId)?<ClinicalTimelineResource {...props}/>:<TimelineBody {...props}/>;}

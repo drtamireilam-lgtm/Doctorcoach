@@ -393,3 +393,12 @@ html.light .onboarding-progress{background:#fff;color:#1b1b24;border-color:#d8d8
 
 /* Lead with the illustrated routes, rather than a second generic image on the welcome step. */
 .onboarding-page[data-onboarding-step=welcome] .onboarding-content>.care-muted{margin-bottom:10px}.onboarding-page[data-onboarding-step=welcome] .onboarding-why{margin:10px 0 16px}.onboarding-page[data-onboarding-step=welcome] .onboarding-step-outline{margin-bottom:0}.onboarding-page[data-onboarding-step=safety] .onboarding-visual img{height:clamp(100px,15vw,170px)}
+
+/* Keep the clinician's existing record and editor on one responsive surface. */
+.dc-consultation-workspace-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));align-items:start;gap:16px;min-width:0}
+.dc-consultation-workspace-context,.dc-consultation-workspace-writing{min-width:0;scroll-margin-top:100px;overflow-wrap:anywhere}
+.dc-consultation-workspace-grid .button,.dc-consultation-workspace-grid .care-pill,.consultation-summary-content [data-consultation-workspace] .button{white-space:normal;max-width:100%;overflow-wrap:anywhere}
+.dc-consultation-workspace-grid .consultation-summary-fields{min-width:0}
+.dc-consultation-workspace-grid h3 svg{vertical-align:middle}
+.dc-consultation-workspace-grid .medical-record-entry{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.dc-consultation-workspace-grid .consultation-summary-panel{min-width:0}

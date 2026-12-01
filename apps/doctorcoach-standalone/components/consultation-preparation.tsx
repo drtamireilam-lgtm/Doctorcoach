@@ -10,20 +10,20 @@ import {patientMedicalHref} from '../lib/medical-timeline-navigation';
 import {staffClientHref} from '../lib/staff-navigation';
 import type {ConsultationPreparation,PreparationContent} from '../lib/consultation-preparation';
 
-export function ConsultationPreparationPanel({appointmentId,clientId,initialOpen=false}:{appointmentId:string;clientId:string;initialOpen?:boolean}){
+export function ConsultationPreparationPanel({appointmentId,clientId,initialOpen=false,embedded=false}:{appointmentId:string;clientId:string;initialOpen?:boolean;embedded?:boolean}){
  const en=useLanguage().language==='en',[loaded,setLoaded]=useState(initialOpen);
  return <details className="consultation-summary-panel" open={initialOpen} data-consultation-preparation={appointmentId} onToggle={e=>{if(e.currentTarget.open)setLoaded(true);}}>
  <summary data-no-translate><ClipboardList size={19} aria-hidden="true"/> {en?'Prepare for the consultation':'הכנה לייעוץ הרפואי'}</summary>
- {loaded&&<PreparationContentView appointmentId={appointmentId} clientId={clientId}/>}
+ {loaded&&<PreparationContentView appointmentId={appointmentId} clientId={clientId} embedded={embedded}/>}
  </details>;
 }
-function PreparationContentView({appointmentId,clientId}:{appointmentId:string;clientId:string}){
+function PreparationContentView({appointmentId,clientId,embedded}:{appointmentId:string;clientId:string;embedded:boolean}){
  const r=useCareResource<ConsultationPreparation>('/api/consultation-preparation?'+new URLSearchParams({appointment:appointmentId,client:clientId}));
  const d=!r.loading&&!r.error&&r.data?.appointmentId===appointmentId&&r.data.clientId===clientId?r.data:null;
  if(!d)return <CareGate {...r} section="appointments"/>;
- return <PreparationEditor key={d.appointmentId+':'+d.version} d={d} onSaved={r.setData} reload={r.reload}/>;
+ return <PreparationEditor key={d.appointmentId+':'+d.version} d={d} embedded={embedded} onSaved={r.setData} reload={r.reload}/>;
 }
-function PreparationEditor({d,onSaved,reload}:{d:ConsultationPreparation;onSaved:(value:ConsultationPreparation)=>void;reload:()=>void}){
+function PreparationEditor({d,onSaved,reload,embedded}:{d:ConsultationPreparation;embedded:boolean;onSaved:(value:ConsultationPreparation)=>void;reload:()=>void}){
  const {language}=useLanguage(),en=language==='en',t=(h:string,e:string)=>en?e:h,a=useCareAction();
  const [draft,setDraft]=useState<PreparationContent>(d.content),[selected,setSelected]=useState(''),prior=useRef<{fingerprint:string;id:string}|null>(null);
  const available=[...new Map([...d.availableDocuments,...d.documents].map(f=>[f.id,f])).values()];
@@ -46,8 +46,8 @@ function PreparationEditor({d,onSaved,reload}:{d:ConsultationPreparation;onSaved
    {draft.documentIds.map(id=><div key={id} className="care-row"><span dir="auto">{available.find(f=>f.id===id)?.filename??t('מסמך שאינו זמין','Unavailable document')}</span><button type="button" className="text-button" disabled={a.busy} onClick={()=>setDraft(v=>({...v,documentIds:v.documentIds.filter(x=>x!==id)}))}>{t('הסרת שיוך','Unlink')}</button></div>)}
    <p className="care-muted">{t('השמירה משתפת את העדכון רק עם הרופא המורשה. ניתן לעדכן עד תחילת המפגש. אין זה ערוץ למענה דחוף.','Saving shares this update only with the authorized clinician. You can edit until the visit starts. This is not an urgent-care channel.')}</p>
    <button type="button" data-preparation-share className="button primary" disabled={a.busy||!changed||(!filled&&!d.version)} onClick={()=>void save()}>{t('שמירה ושיתוף עם הרופא','Save and share with clinician')}</button>
-  </>:d.version?<><div><strong>{t('מה השתנה','What changed')}</strong><p className="care-preserve" dir="auto">{d.content.changes||t('לא נמסר עדכון','No update provided')}</p></div><div><strong>{t('שאלות לקראת הייעוץ','Questions for the visit')}</strong><p className="care-preserve" dir="auto">{d.content.questions||t('לא נמסרו שאלות','No questions provided')}</p></div>{d.documents.map(f=><a key={f.id} className="button secondary" href={link('documents',f.id)}><FileText size={16}/><span dir="auto">{f.filename}</span><ArrowUpRight size={16}/></a>)}</>:<p className="care-muted">{t('טרם שותף עדכון לקראת מפגש זה.','No preparation has been shared for this visit.')}</p>}
-  <div className="care-actions"><a className="button secondary" href={link('patient')}>{t('רקע רפואי ותרופות','Medical background and medications')} <ArrowUpRight size={16}/></a><a className="button secondary" href={link('documents')}>{t('מסמכים ובדיקות','Documents and tests')} <ArrowUpRight size={16}/></a><a className="button secondary" href={link('professional')}>{t('ייעוצים והמלצות קודמים','Previous consultations and recommendations')} <ArrowUpRight size={16}/></a><button type="button" className="text-button" disabled={a.busy} onClick={reload}>{t('רענון','Refresh')}</button></div>
+  </>:d.version?<><div><strong>{t('מה השתנה','What changed')}</strong><p className="care-preserve" dir="auto">{d.content.changes||t('לא נמסר עדכון','No update provided')}</p></div><div><strong>{t('שאלות לקראת הייעוץ','Questions for the visit')}</strong><p className="care-preserve" dir="auto">{d.content.questions||t('לא נמסרו שאלות','No questions provided')}</p></div>{d.documents.map(f=><a key={f.id} className="button secondary" href={embedded?'/api/documents/'+encodeURIComponent(f.id)+'?inline=1':link('documents',f.id)} target={embedded?'_blank':undefined} rel={embedded?'noopener noreferrer':undefined}><FileText size={16}/><span dir="auto">{f.filename}</span><ArrowUpRight size={16}/></a>)}</>:<p className="care-muted">{t('טרם שותף עדכון לקראת מפגש זה.','No preparation has been shared for this visit.')}</p>}
+  {!embedded&&<div className="care-actions"><a className="button secondary" href={link('patient')}>{t('רקע רפואי ותרופות','Medical background and medications')} <ArrowUpRight size={16}/></a><a className="button secondary" href={link('documents')}>{t('מסמכים ובדיקות','Documents and tests')} <ArrowUpRight size={16}/></a><a className="button secondary" href={link('professional')}>{t('ייעוצים והמלצות קודמים','Previous consultations and recommendations')} <ArrowUpRight size={16}/></a><button type="button" className="text-button" disabled={a.busy} onClick={reload}>{t('רענון','Refresh')}</button></div>}{embedded&&<button type="button" className="text-button" disabled={a.busy} onClick={reload}>{t('רענון הכנת המטופל','Refresh patient preparation')}</button>}
   <CareFeedback {...a}/>
  </section>;
 }

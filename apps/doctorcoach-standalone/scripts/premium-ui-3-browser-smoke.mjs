@@ -117,6 +117,10 @@ try{
    const manage=u.searchParams.get('manage')==='1',view=u.searchParams.get('view');
    return route.fulfill({json:{appointments:manage&&(view==='history')!==(consultationStatus==='completed')?[]:[a],canComplete:consultationActor==='clinician',canConfigureCalendar:false,pendingCount:0,nextOffset:null}});
   }
+  if(consultationSummaryMode&&u.pathname==='/api/consultation-workspace'){
+   assert.equal(consultationActor,'clinician');
+   return route.fulfill({json:{clientId:u.searchParams.get('client'),appointmentId:timelineVisit,background:{age:'40',history:'Synthetic clinical history',additionalHistory:'',medications:'Synthetic medication',allergies:'Synthetic allergy',priorInjuries:'',priorSurgeries:'',restrictions:'',reportedDiagnosis:'',updatedAt:now},documents:[{id:timelineDoc,filename:'Synthetic recent medical file.pdf',category:'blood',createdAt:now,reviewState:'pending'}],previous:{appointmentId:timelineNote,title:'Synthetic previous visit',startsAt:'2026-11-18T10:00:00Z',summary:{version:1,state:'shared',authorName:'Synthetic clinician',createdAt:'2026-11-18T10:00:00Z',content:{reason:'Synthetic previous reason',findings:'',recommendations:'Synthetic previous recommendation',trainingLimitations:'',tests:'',followupDate:''}}}}});
+  }
   if(consultationSummaryMode&&u.pathname==='/api/consultation-preparation'){
    const isPatient=consultationActor==='patient',canEdit=isPatient&&consultationStatus==='scheduled',doc={id:timelineDoc,filename:'Synthetic existing preparation.pdf',category:'blood'};
    if(r.method()==='POST'){assert.ok(canEdit);const p=r.postDataJSON();assert.equal(p.appointmentId,timelineVisit);assert.equal(p.version,preparation.version);assert.equal(p.confirmed,true);preparation={version:p.version+1,submittedAt:now,content:p.content};}
@@ -199,7 +203,11 @@ try{
   for(const language of ['he','en'])for(const width of [320,390,1440]){
    await page.setViewportSize({width,height:900});consultationStatus='scheduled';consultationVersion=1;summaryRows=[];summaryWrites=0;summaryDenied=false;patientProgress={acknowledgedAt:null,items:[]};patientFiles=[];preparation={version:0,submittedAt:null,content:{changes:'',questions:'',documentIds:[]}};
    const en=language==='en',base=origin+'/?lang='+language+'&summaryWidth='+width;
-   setRole('clinician');await page.goto(base+'#appointments');await panel().locator('summary').click();await editor().waitFor();
+   setRole('clinician');await page.goto(base+'#appointments');await panel().locator(':scope > summary').click();await editor().waitFor();
+   const workspace=panel().locator('[data-consultation-workspace]');await workspace.waitFor();await panel().locator('[data-workspace-background]').getByText('Synthetic medication',{exact:true}).waitFor();await panel().locator('[data-workspace-previous]').getByText('Synthetic previous recommendation',{exact:true}).waitFor();assert.equal(await panel().locator('[data-consultation-preparation]').count(),1);assert.equal(await page.locator('[data-consultation-preparation]').count(),1);
+   const file=panel().locator('[data-workspace-documents] article a');assert.match(await file.getAttribute('href'),/inline=1/);assert.equal(await file.getAttribute('target'),'_blank');
+   await workspace.locator('[data-workspace-jump=editor]').click();assert.equal(await page.evaluate(()=>document.activeElement?.classList.contains('dc-consultation-workspace-writing')),true);
+   await workspace.locator('[data-workspace-jump=context]').click();assert.equal(await page.evaluate(()=>document.activeElement?.classList.contains('dc-consultation-workspace-context')),true);
    assert.equal(await save('shared').isDisabled(),true);
    // Synthetic on-device implementation: never requests microphone or uses a remote service.
    await page.evaluate(()=>{
@@ -224,8 +232,8 @@ try{
    // Closing a summary must abort a live microphone and must not apply the transcript.
    await editor().locator('[data-dictation-open=findings]').click();await editor().locator('[data-dictation-start]').click();
    await page.waitForFunction(()=>window.__dictationCalls.started===2);
-   await panel().locator('summary').click();await page.waitForFunction(()=>window.__dictationCalls.aborted===1);
-   await panel().locator('summary').click();await editor().locator('[data-dictation-review]').waitFor();
+   await panel().locator(':scope > summary').click();await page.waitForFunction(()=>window.__dictationCalls.aborted===1);
+   await panel().locator(':scope > summary').click();await editor().locator('[data-dictation-review]').waitFor();
    page.once('dialog',dialog=>dialog.accept());
    await editor().locator('[data-consultation-dictation]').getByRole('button',{name:en?'Close':'סגירה',exact:true}).click();
    assert.equal(await field('findings').inputValue(),'');assert.equal(summaryWrites,0);
@@ -245,14 +253,14 @@ try{
    await save('draft').click();await editor().locator('small').filter({hasText:en?'Private draft saved':'טיוטה פרטית נשמרה'}).waitFor();await page.waitForFunction(()=>document.querySelector('[data-consultation-field=reason]')?.value==='Synthetic reason for visit'&&document.querySelector('[data-consultation-save=draft]')?.disabled===true);
    assert.equal(summaryWrites,1);assert.equal(summaryRows[0].state,'draft');assert.equal(await shared().count(),0);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await editor().screenshot({path:join(evidence,'draft-'+language+'-'+width+'.png')});
-   setRole('patient');await page.goto(base+'&patient=draft#appointments');await panel().locator('summary').click();await panel().locator('[data-consultation-empty]').waitFor();assert.equal(await editor().count(),0);assert.equal(await panel().getByText('Synthetic reason for visit',{exact:true}).count(),0);
+   setRole('patient');await page.goto(base+'&patient=draft#appointments');await panel().locator(':scope > summary').click();await panel().locator('[data-consultation-empty]').waitFor();assert.equal(await editor().count(),0);assert.equal(await panel().locator('[data-consultation-workspace]').count(),0);assert.equal(await panel().getByText('Synthetic reason for visit',{exact:true}).count(),0);
    const prep=()=>page.locator('[data-consultation-preparation="'+timelineVisit+'"]').first();
    await prep().locator('[data-preparation-changes]').fill('Synthetic pre-visit change');await prep().locator('[data-preparation-questions]').fill('Synthetic pre-visit question');
    await prep().locator('[data-preparation-document]').selectOption(timelineDoc);await prep().locator('[data-preparation-link]').click();await prep().locator('[data-preparation-share]').click();
    await page.waitForFunction(()=>document.querySelector('[data-preparation-share]')?.disabled===true&&document.querySelector('[data-preparation-changes]')?.value==='Synthetic pre-visit change');
    assert.equal(preparation.version,1);assert.deepEqual(preparation.content.documentIds,[timelineDoc]);assert.equal(preparation.content.questions,'Synthetic pre-visit question');
-   setRole('clinician');await page.goto(base+'&complete=1#appointments');await prep().getByText('Synthetic pre-visit change',{exact:true}).waitFor();assert.equal(await prep().locator('[data-preparation-share]').count(),0);assert.match(await prep().getByRole('link',{name:'Synthetic existing preparation.pdf'}).getAttribute('href'),/focus=medical-documents&record=/);await page.locator('.appointment-card').getByRole('button',{name:en?'Mark appointment completed':'סימון המפגש כהסתיים',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-consultation-summary]'));
-   await page.getByRole('button',{name:en?'Consultation history':'היסטוריית ייעוצים',exact:true}).click();const record=page.locator('.care-stack details').filter({has:page.locator('[data-consultation-summary="'+timelineVisit+'"]')}).first();await record.locator(':scope>summary').click();await panel().locator('summary').click();await editor().waitFor();
+   setRole('clinician');await page.goto(base+'&complete=1#appointments');await panel().locator(':scope > summary').click();await prep().getByText('Synthetic pre-visit change',{exact:true}).waitFor();assert.equal(await prep().locator('[data-preparation-share]').count(),0);assert.match(await prep().getByRole('link',{name:'Synthetic existing preparation.pdf'}).getAttribute('href'),/inline=1/);await page.locator('.appointment-card').getByRole('button',{name:en?'Mark appointment completed':'סימון המפגש כהסתיים',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-consultation-summary]'));
+   await page.getByRole('button',{name:en?'Consultation history':'היסטוריית ייעוצים',exact:true}).click();const record=page.locator('.care-stack details').filter({has:page.locator('[data-consultation-summary="'+timelineVisit+'"]')}).first();await record.locator(':scope>summary').click();await panel().locator(':scope > summary').click();await editor().waitFor();
    assert.equal(await field('reason').inputValue(),'Synthetic reason for visit');assert.equal(await save('shared').isDisabled(),true);
    await editor().locator('[data-consultation-confirm]').check();await save('shared').click();await shared().waitFor();assert.equal(summaryRows.length,2);assert.equal(summaryRows[1].state,'shared');assert.equal(summaryWrites,2);assert.ok(await shared().getByText('Synthetic observed finding',{exact:true}).isVisible());
    setRole('patient');await page.goto(base+'&patient=shared#history?timeline=1');const ev=page.locator('[data-timeline-event="consultation-summary:'+timelineVisit+'"] button');await ev.waitFor();await ev.click();await shared().waitFor();assert.equal(await editor().count(),0);assert.ok(await shared().getByText('Synthetic documented advice',{exact:true}).isVisible());
