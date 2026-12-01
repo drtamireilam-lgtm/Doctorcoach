@@ -172,7 +172,38 @@ try{
    const en=language==='en',base=origin+'/?lang='+language+'&summaryWidth='+width;
    setRole('clinician');await page.goto(base+'#appointments');await panel().locator('summary').click();await editor().waitFor();
    assert.equal(await save('shared').isDisabled(),true);
-   await field('reason').fill('Synthetic reason for visit');await field('findings').fill('Synthetic observed finding');await field('recommendations').fill('Synthetic documented advice');await field('trainingLimitations').fill('Synthetic restriction');await field('tests').fill('Synthetic investigation');await field('followupDate').fill('2026-12-15');
+   // Synthetic on-device implementation: never requests microphone or uses a remote service.
+   await page.evaluate(()=>{
+    window.__dictationCalls={started:0,stopped:0,aborted:0,local:false};
+    class SyntheticLocalRecognition{
+     processLocally=false;lang='';continuous=false;interimResults=false;
+     static async available(options){return options.processLocally===true?'available':'unavailable';}
+     start(){if(!this.processLocally)throw new Error('Remote recognition must never start');window.__dictationCalls.started++;window.__dictationCalls.local=true;
+      this.onresult?.({resultIndex:0,results:[{isFinal:true,0:{transcript:'Synthetic reason for visit'}},{isFinal:false,0:{transcript:'discarded interim'}}]});}
+     stop(){window.__dictationCalls.stopped++;this.onend?.();}abort(){window.__dictationCalls.aborted++;}
+    }
+    Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:SyntheticLocalRecognition});
+   });
+   await editor().locator('[data-dictation-open=reason]').click();
+   assert.equal(await save('draft').isDisabled(),true);await editor().locator('[data-dictation-start]').click();
+   await page.waitForFunction(()=>document.querySelector('[data-dictation-transcript]')?.value==='Synthetic reason for visit');
+   assert.equal(await field('reason').inputValue(),'');assert.equal(await editor().locator('[data-dictation-review]').isDisabled(),true);
+   await editor().locator('[data-dictation-start]').click();await editor().locator('[data-dictation-review]').click();
+   assert.equal(await editor().locator('[data-dictation-review-field=reason]').inputValue(),'Synthetic reason for visit');
+   await editor().locator('[data-dictation-apply]').click();assert.equal(await field('reason').inputValue(),'Synthetic reason for visit');
+   assert.deepEqual(await page.evaluate(()=>window.__dictationCalls),{started:1,stopped:1,aborted:0,local:true});
+   // Legacy/server-only recognition must not be invoked; native keyboard/manual input fallback.
+   await page.evaluate(()=>{class LegacyRecognition{start(){window.__dictationCalls.started++;}}Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:LegacyRecognition});});
+   await editor().locator('[data-dictation-open=full]').click();await editor().locator('[data-dictation-start]').click();
+   await page.waitForFunction(()=>document.querySelector('[data-dictation-transcript]')?.readOnly===false);
+   assert.equal(await page.evaluate(()=>window.__dictationCalls.started),1);
+   await editor().locator('[data-dictation-transcript]').fill(en?'Synthetic restriction\nFindings: Synthetic observed finding\nRecommendations: Synthetic documented advice\nTests: Synthetic investigation':'Synthetic restriction\nממצאים: Synthetic observed finding\nהמלצות: Synthetic documented advice\nבדיקות: Synthetic investigation');
+   await editor().locator('[data-dictation-review]').click();assert.equal(await editor().locator('[data-dictation-apply]').isDisabled(),true);
+   assert.equal(await editor().locator('[data-dictation-unassigned]').inputValue(),'Synthetic restriction');
+   await editor().locator('[data-consultation-dictation] select').selectOption('trainingLimitations');await editor().locator('[data-dictation-assign]').click();
+   assert.equal(await editor().locator('[data-dictation-review-field=trainingLimitations]').inputValue(),'Synthetic restriction');
+   await editor().locator('[data-dictation-apply]').click();assert.equal(summaryWrites,0);
+   assert.equal(await field('reason').inputValue(),'Synthetic reason for visit');assert.equal(await field('findings').inputValue(),'Synthetic observed finding');assert.equal(await field('recommendations').inputValue(),'Synthetic documented advice');assert.equal(await field('trainingLimitations').inputValue(),'Synthetic restriction');assert.equal(await field('tests').inputValue(),'Synthetic investigation');await field('followupDate').fill('2026-12-15');
    await save('draft').click();await page.waitForFunction(()=>document.querySelector('[data-consultation-field=reason]')?.value==='Synthetic reason for visit'&&document.querySelector('[data-consultation-save=draft]')?.disabled===true);
    assert.equal(summaryWrites,1);assert.equal(summaryRows[0].state,'draft');assert.equal(await shared().count(),0);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await editor().screenshot({path:join(evidence,'draft-'+language+'-'+width+'.png')});
@@ -188,7 +219,7 @@ try{
    assert.equal(summaryRows.length,3);assert.equal(summaryRows[2].state,'draft');assert.ok(await shared().getByText('Synthetic observed finding',{exact:true}).isVisible());
    setRole('patient');await page.goto(base+'&patient=revision#history?timeline=1');await page.locator('[data-timeline-event="consultation-summary:'+timelineVisit+'"] button').click();await shared().waitFor();assert.ok(await shared().getByText('Synthetic observed finding',{exact:true}).isVisible());assert.equal(await panel().getByText('Synthetic private revision',{exact:true}).count(),0);assert.equal(await editor().count(),0);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-   cases.push({language,width,draft:true,sharing:true,pdf:true,timeline:true,privateRevision:true,appointment:true});console.log('PASS structured consultation summary',language,width,theme);
+   cases.push({language,width,draft:true,sharing:true,pdf:true,timeline:true,privateRevision:true,appointment:true,localDictation:true,fullDictationReview:true});console.log('PASS structured consultation summary',language,width,theme);
   }
   setRole('clinician');summaryDenied=true;await page.goto(origin+'/?lang=en&denied=1#team?client='+timelineClient+'&tab=progress');await page.locator('[data-timeline-event="consultation-summary:'+timelineVisit+'"] button').click();await panel().locator('.care-gate').waitFor();assert.equal(await editor().count(),0);assert.equal(await shared().count(),0);
   assert.deepEqual(errors,[]);assert.deepEqual(duplicateKeyErrors,[]);await writeFile(join(evidence,'consultation-summary-results.json'),JSON.stringify({theme,cases,denied:true,errors},null,2));console.log(JSON.stringify({theme,consultationSummaries:cases,errors}));

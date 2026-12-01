@@ -1,6 +1,6 @@
 'use client';
-import {useRef,useState} from 'react';
-import {ClipboardList,FileDown,LockKeyhole,CheckCircle2} from 'lucide-react';
+import {useId,useRef,useState} from 'react';
+import {ClipboardList,FileDown,LockKeyhole,CheckCircle2,Mic} from 'lucide-react';
 import {useLanguage} from './language-provider';
 import {useCareResource,useCareAction,careRequest} from '../hooks/use-care';
 import {CareFeedback,CareGate} from './care-ui';
@@ -8,6 +8,8 @@ import {consultationFields,emptyConsultation,consultationFilled,type Consultatio
 import {requestId} from '../lib/request-id';
 import {appointmentDate} from '../lib/appointments';
 import {printReport} from '../lib/print-report';
+import {ConsultationDictation} from './consultation-dictation';
+import type {DictationTarget} from '../lib/consultation-dictation';
 
 export function ConsultationSummaryPanel({appointmentId,clientId,initialOpen=false}:{appointmentId:string;clientId:string;initialOpen?:boolean}){
  const en=useLanguage().language==='en',[loaded,setLoaded]=useState(initialOpen);
@@ -42,23 +44,28 @@ function ConsultationSummaryContent({appointmentId,clientId}:{appointmentId:stri
 function ConsultationEditor({d,onSaved,reload}:{d:ConsultationSummary;onSaved:(v:ConsultationSummary)=>void;reload:()=>void}){
  const en=useLanguage().language==='en',t=(he:string,english:string)=>en?english:he;
  const initial=d.editor!.latest?.content??emptyConsultation(),version=d.editor!.version,[content,setContent]=useState<ConsultationContent>(()=>({...initial})),[confirmed,setConfirmed]=useState(false),a=useCareAction();
+ const fieldId=useId();
+ const [dictation,setDictation]=useState<DictationTarget|null>(null);
  const prior=useRef<{fingerprint:string;id:string}|null>(null),changed=JSON.stringify(initial)!==JSON.stringify(content),filled=consultationFilled(content),shareChanged=changed||d.editor!.latest?.state!=='shared';
  const edit=(key:keyof ConsultationContent,value:string)=>{setContent(c=>({...c,[key]:value}));setConfirmed(false);prior.current=null;};
  async function save(state:'draft'|'shared'){
-  if(a.busy||state==='shared'&&(!confirmed||!d.canShare||!filled||!shareChanged))return;
+  if(a.busy||dictation||state==='shared'&&(!confirmed||!d.canShare||!filled||!shareChanged))return;
   const fingerprint=JSON.stringify({version,state,content});if(prior.current?.fingerprint!==fingerprint)prior.current={fingerprint,id:requestId()};
   const result=await a.run(()=>careRequest<ConsultationSummary>('/api/consultation-summary',{appointmentId:d.appointment.id,clientId:d.clientId,version,state,content,requestId:prior.current!.id,confirmed:state==='shared'&&confirmed}),t('הסיכום נשמר.','Summary saved.'));
   if(result){prior.current=null;setConfirmed(false);onSaved(result);}
  }
  return <section className="panel care-form consultation-summary-editor" data-consultation-editor>
-  <div className="care-row"><div><span className="care-pill"><LockKeyhole size={15}/>{t('עריכה פרטית של הרופא','Private clinician editor')}</span><h3>{t('כתיבת סיכום ייעוץ','Write consultation summary')}</h3></div><button type="button" className="text-button" onClick={()=>{if(!changed||window.confirm(t('לרענן ולוותר על שינויים שלא נשמרו?','Reload and discard unsaved changes?')))reload();}}>{t('טעינה מחדש','Reload')}</button></div>
+  <div className="care-row"><div><span className="care-pill"><LockKeyhole size={15}/>{t('עריכה פרטית של הרופא','Private clinician editor')}</span><h3>{t('כתיבת סיכום ייעוץ','Write consultation summary')}</h3></div><button type="button" className="text-button" disabled={!!dictation||a.busy} onClick={()=>{if(!changed||window.confirm(t('לרענן ולוותר על שינויים שלא נשמרו?','Reload and discard unsaved changes?')))reload();}}>{t('טעינה מחדש','Reload')}</button></div>
   <p className="care-muted">{t('כתבו רק ממצאים, בדיקות והמלצות שתועדו או ניתנו בפועל. הטיוטה אינה מוצגת למטופל; שיתוף מחייב פעולה נפרדת.','Record only findings, tests and recommendations actually documented or given. Drafts are hidden from the patient; sharing requires a separate action.')}</p>
   {d.editor!.latest&&<small>{d.editor!.latest.state==='draft'?t('טיוטה פרטית נשמרה','Private draft saved'):t('הגרסה האחרונה שותפה','Latest version shared')} · {d.editor!.latest.createdAt.slice(0,10)}</small>}
-  {consultationFields.map(f=><label className="care-field" key={f.key}>{en?f.en:f.he}<textarea data-consultation-field={f.key} maxLength={4000} rows={3} disabled={a.busy} value={content[f.key]} onChange={e=>edit(f.key,e.target.value)}/></label>)}
-  <label className="care-field">{t('מועד למעקב הבא (אופציונלי)','Next follow-up date (optional)')}<input data-consultation-field="followupDate" type="date" min="2000-01-01" max="2100-12-31" value={content.followupDate} onChange={e=>edit('followupDate',e.target.value)} disabled={a.busy}/></label>
-  {!d.canShare?<p className="inline-note">{t('ניתן לשמור טיוטה כעת. לשיתוף המטופל, סמנו תחילה את הייעוץ כבוצע או למעקב באזור התורים.','Save a draft now. To share, first mark the visit completed or for follow-up in the appointment area.')}</p>:<label className="care-check"><input data-consultation-confirm type="checkbox" checked={confirmed} disabled={a.busy||!filled||!shareChanged} onChange={e=>setConfirmed(e.target.checked)}/>{t('אישרתי את תוכן הסיכום ואני בוחר לשתף גרסה זו עם המטופל.','I have reviewed this summary and explicitly choose to share this version with the patient.')}</label>}
+  <div className="care-actions"><button type="button" className="button secondary" data-dictation-open="full" disabled={a.busy||!!dictation} onClick={()=>setDictation('full')}><Mic size={18}/>{t('הכתבת ייעוץ מלא','Dictate full consultation')}</button></div>
+  {dictation==='full'&&<ConsultationDictation target="full" content={content} en={en} onClose={()=>setDictation(null)} onApply={next=>{setContent(next);setConfirmed(false);prior.current=null;setDictation(null);}}/>}
+  {consultationFields.map(f=><div className="care-stack" key={f.key}><div className="care-row"><label htmlFor={`${fieldId}-${f.key}`}>{en?f.en:f.he}</label><button type="button" className="button secondary" aria-label={t('הכתבה — '+f.he,'Dictate — '+f.en)} data-dictation-open={f.key} disabled={a.busy||!!dictation} onClick={()=>setDictation(f.key)}><Mic size={16}/>{t('הכתבה','Dictate')}</button></div><div className="care-field"><textarea id={`${fieldId}-${f.key}`} aria-label={en?f.en:f.he} data-consultation-field={f.key} maxLength={4000} rows={3} disabled={a.busy||!!dictation} value={content[f.key]} onChange={e=>edit(f.key,e.target.value)}/></div>{dictation===f.key&&<ConsultationDictation target={f.key} content={content} en={en} onClose={()=>setDictation(null)} onApply={next=>{setContent(next);setConfirmed(false);prior.current=null;setDictation(null);}}/>}</div>)}
+  <label className="care-field">{t('מועד למעקב הבא (אופציונלי)','Next follow-up date (optional)')}<input data-consultation-field="followupDate" type="date" min="2000-01-01" max="2100-12-31" value={content.followupDate} onChange={e=>edit('followupDate',e.target.value)} disabled={a.busy||!!dictation}/></label>
+  {!d.canShare?<p className="inline-note">{t('ניתן לשמור טיוטה כעת. לשיתוף המטופל, סמנו תחילה את הייעוץ כבוצע או למעקב באזור התורים.','Save a draft now. To share, first mark the visit completed or for follow-up in the appointment area.')}</p>:<label className="care-check"><input data-consultation-confirm type="checkbox" checked={confirmed} disabled={a.busy||!!dictation||!filled||!shareChanged} onChange={e=>setConfirmed(e.target.checked)}/>{t('אישרתי את תוכן הסיכום ואני בוחר לשתף גרסה זו עם המטופל.','I have reviewed this summary and explicitly choose to share this version with the patient.')}</label>}
   {d.shared&&d.editor!.latest?.state==='draft'&&<p className="care-muted">{t('המטופל ממשיך לראות את הגרסה ששותפה לפני הטיוטה הזאת.','The patient still sees the version shared before this draft.')}</p>}
-  <div className="care-actions"><button type="button" className="button secondary" data-consultation-save="draft" disabled={a.busy||!changed} onClick={()=>void save('draft')}>{t('שמירת טיוטה פרטית','Save private draft')}</button><button type="button" className="button primary" data-consultation-save="shared" disabled={a.busy||!d.canShare||!confirmed||!filled||!shareChanged} onClick={()=>void save('shared')}>{t('שמירה ושיתוף סיכום','Save and share summary')}</button></div>
+  <div className="care-actions"><button type="button" className="button secondary" data-consultation-save="draft" disabled={a.busy||!!dictation||!changed} onClick={()=>void save('draft')}>{t('שמירת טיוטה פרטית','Save private draft')}</button><button type="button" className="button primary" data-consultation-save="shared" disabled={a.busy||!!dictation||!d.canShare||!confirmed||!filled||!shareChanged} onClick={()=>void save('shared')}>{t('שמירה ושיתוף סיכום','Save and share summary')}</button></div>
   <CareFeedback {...a}/>
  </section>;
 }
+
