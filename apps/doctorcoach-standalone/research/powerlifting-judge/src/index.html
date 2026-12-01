@@ -48,6 +48,19 @@
     <div id="simpleScoreboard" class="simple-scoreboard" role="group" aria-label="Rep results"></div>
     <button id="simpleAddRep" class="quiet" data-i="simpleAddRep">הוסף חזרה בפריים הנוכחי</button>
     <div id="simpleRows" class="simple-rows" role="group" aria-label="Review criteria"></div>
+    <details id="benchReview" class="bench-review" hidden><summary data-i="benchTitle">בדיקת עומק מרפקים והשהיה</summary>
+     <p class="muted" data-i="benchInstructions">השהו בתחתית, צלמו את הפריים וסמנו בכל צד את פני הכתף העליונים ואת תחתית המרפק. צד שאינו גלוי נותר לא ודאי.</p>
+     <div class="controls"><button id="benchCapture" data-i="benchCapture">צלם פריים נוכחי</button><button id="benchClear" data-i="benchClear">אפס סימונים</button></div>
+     <p id="benchTime" class="muted"></p><canvas id="benchCanvas" hidden aria-label="Bench press depth frame"></canvas>
+     <div id="benchMarkButtons" class="controls"><button data-bench-mark="left:shoulder" data-i="benchLeftShoulder">כתף שמאל</button><button data-bench-mark="left:elbow" data-i="benchLeftElbow">תחתית מרפק שמאל</button><button data-bench-mark="right:shoulder" data-i="benchRightShoulder">כתף ימין</button><button data-bench-mark="right:elbow" data-i="benchRightElbow">תחתית מרפק ימין</button></div>
+     <p class="muted" id="benchMarkHint"></p>
+     <label class="check"><input id="benchBottom" type="checkbox"><span data-i="benchBottom">זהו פריים התחתית</span></label>
+     <label class="check"><input id="benchLevel" type="checkbox"><span data-i="benchLevel">המצלמה ישרה והגובה ניתן להשוואה</span></label>
+     <label class="check"><input id="benchLeft" type="checkbox"><span data-i="benchLeft">שני המשטחים בצד שמאל גלויים</span></label>
+     <label class="check"><input id="benchRight" type="checkbox"><span data-i="benchRight">שני המשטחים בצד ימין גלויים</span></label>
+     <p id="benchDepthResult" class="notice"></p><button id="benchSave" data-i="benchSave">שמור ממצאי פריים לחזרה</button>
+     <p id="benchPauseResult" class="muted"></p><p class="muted" data-i="benchLimit">מדידת השהיה אינה אישור מגע או פקודת Press. אין זמן השהיה קבוע בשיפוט IPF. נדרשת סקירה אנושית.</p>
+    </details>
     <details id="simpleFaultDetails"><summary data-i="simpleFaultTitle">סיבות פסילה נוספות (אופציונלי)</summary>
      <label class="check"><input type="checkbox" id="simpleCommandMode"><span data-i="simpleCommandMode">בדיקת פקודות תחרות</span></label><div id="simpleFaults" class="simple-faults"></div>
     </details>

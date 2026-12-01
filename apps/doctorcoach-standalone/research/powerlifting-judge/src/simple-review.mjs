@@ -1,11 +1,11 @@
 // Compact review: automated observations are provisional; manual criteria remain reviewable.
-export const SIMPLE_CRITERIA={squat:['depth','knees','return'],bench:['contact','pause','elbows'],deadlift:['knees','hips','control']};
+export const SIMPLE_CRITERIA={squat:['depth','knees','return'],bench:['contact','elbowDepth','pause','elbows'],deadlift:['knees','hips','control']};
 export function simpleNearestPose(samples,time,maxDistance=.11){
  if(!Array.isArray(samples)||!Number.isFinite(time)||!Number.isFinite(maxDistance)||maxDistance<0||maxDistance>.12)return null;
  let best=null,d=maxDistance+1e-9;for(const row of samples){const delta=Math.abs(row?.t-time);if(delta<d){best=row;d=delta;}}
  return best?.status==='measured'&&best.personCount===1?best:null;
 }
-export function simpleReviewRows(lift,{samples=[],candidate=null,depthReviews=[],manual={}}={}){
+export function simpleReviewRows(lift,{samples=[],candidate=null,depthReviews=[],benchDepth=null,manual={}}={}){
  const keys=SIMPLE_CRITERIA[lift]??[],rows=keys.map(key=>({key,state:'unknown',source:'none',detail:null}));
  const get=key=>rows.find(r=>r.key===key);
  const set=(key,state,source,detail=null)=>{const row=get(key);if(row)Object.assign(row,{state,source,detail});};
@@ -26,7 +26,10 @@ export function simpleReviewRows(lift,{samples=[],candidate=null,depthReviews=[]
    if(states.size===1&&states.has('above'))set('depth','fail','marks');
   }else if(depthReviews.length===1&&depthReviews[0]?.confirmed){const r=depthReviews[0];if(r.result==='below'||r.result==='above')set('depth',r.result==='below'?'pass':'fail','marks');}
   extension('knees','Knee');if(complete&&candidate.kind==='pose-cycle-candidate')set('return','pass','estimate');
- }else if(lift==='bench')extension('elbows','Elbow');
+ }else if(lift==='bench'){
+  if(benchDepth&&['pass','fail'].includes(benchDepth.state)&&benchDepth.source==='manual-surface-marks')set('elbowDepth',benchDepth.state,'marks');
+  extension('elbows','Elbow');
+ }
  else if(lift==='deadlift'){extension('knees','Knee');extension('hips','Hip');}
  for(const row of rows)if(['pass','fail','unknown'].includes(manual[row.key]))Object.assign(row,{state:manual[row.key],source:'manual',detail:null});
  return rows;

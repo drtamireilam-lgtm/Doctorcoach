@@ -14,10 +14,24 @@ try{
   for(const lift of ['squat','bench','deadlift']){
    await page.locator('[data-lift='+lift+']').click();await page.locator('#videoFile').setInputFiles(fixture);
    await page.waitForFunction(()=>document.querySelector('video').readyState>=2);
-   const rows=page.locator('.simple-row');assert.equal(await rows.count(),3);assert.equal(await page.locator('.simple-state[data-state=unknown]').count(),3);
+   const rows=page.locator('.simple-row');const count=lift==='bench'?4:3;assert.equal(await rows.count(),count);assert.equal(await page.locator('.simple-state[data-state=unknown]').count(),count);
    assert.equal(await page.locator('#simpleAnalyze').isVisible(),true);assert.equal(await page.locator('#simpleSkeleton').isVisible(),true);
    assert.equal(await page.locator('#simpleTracking').getAttribute('open'),null);
    assert.equal(await page.locator('#posePanel').isVisible(),false);
+   assert.equal(await page.locator('#benchReview').isVisible(),lift==='bench');
+   if(lift==='bench'){
+    await page.locator('#benchReview').evaluate(el=>el.open=true);
+    await page.locator('#benchCapture').click();
+    const cv=page.locator('#benchCanvas'),box=await cv.boundingBox();assert.ok(box&&box.width>0);
+    const mark=async(key,x,y)=>{await page.locator('[data-bench-mark="'+key+'"]').click();await cv.click({position:{x:box.width*x,y:box.height*y}})};
+    await mark('left:shoulder',.35,.4);await mark('left:elbow',.4,.55);
+    await page.locator('#benchBottom').check();await page.locator('#benchLevel').check();await page.locator('#benchLeft').check();await page.locator('#benchSave').click();
+    assert.equal(await rows.nth(1).locator('.simple-state').getAttribute('data-state'),'unknown');
+    await mark('right:shoulder',.65,.4);await mark('right:elbow',.7,.55);
+    await page.locator('#benchRight').check();await page.locator('#benchSave').click();
+    assert.equal(await rows.nth(1).locator('.simple-state').getAttribute('data-state'),'pass');
+   }
+
    await rows.first().locator('summary').click();await rows.first().locator('.simple-verdicts button').first().click();assert.equal(await rows.first().locator('.simple-state').getAttribute('data-state'),'pass');
    await rows.nth(1).locator('summary').click();await rows.nth(1).locator('.simple-verdicts button').nth(1).click();assert.equal(await rows.nth(1).locator('.simple-state').getAttribute('data-state'),'fail');
    assert.equal(await page.locator('.simple-light[data-light=red]').count(),1);
@@ -30,7 +44,7 @@ try{
    await page.locator('#simpleFaultDetails').evaluate(el=>el.open=true);await page.locator('#simpleCommandMode').check();
    await page.locator('[data-fault=commands] input').check();assert.equal(await page.locator('.simple-score').first().locator('.simple-reason[data-color=yellow]').count()>=1,true);
    await page.locator('.simple-score').nth(1).click();assert.equal(await page.locator('#simpleCommandMode').isChecked(),false);
-   for(let i=0;i<3;i++){await rows.nth(i).locator('summary').click();await rows.nth(i).locator('.simple-verdicts button').first().click();}
+   for(let i=0;i<count;i++){await rows.nth(i).locator('summary').click();await rows.nth(i).locator('.simple-verdicts button').first().click();}
    await page.locator('#simpleAllChecked').check();assert.equal(await page.locator('.simple-light[data-light=white]').count(),1);
    if(lift==='squat'){
     await page.locator('#simpleSkeleton').click();await page.waitForFunction(()=>document.querySelector('#simpleStop').hidden&&!document.querySelector('#simpleAnalyze').disabled);
