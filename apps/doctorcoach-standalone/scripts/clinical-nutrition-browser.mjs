@@ -1,0 +1,35 @@
+// Actual built Worker; exclusively synthetic identity, disposable D1/R2 and intercepted local responses.
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {chromium,devices} from '@playwright/test';
+import {pilotRuntime} from '../standalone/scripts/fixtures/pilot-runtime.mjs';
+import {todayIsrael} from '../lib/wellness.ts';
+import {currentWeek} from '../lib/care.ts';
+let r,browser;
+try{
+ r=await pilotRuntime();const actor=r.actor('a');await actor.login();
+ await actor.json('/api/wellness',{id:randomUUID(),kind:'assessment',day:todayIsrael(),version:0,data:{goal:'SYNTHETIC nutrition context',medications:'SYNTHETIC medications',shareTeam:false}});
+ await actor.json('/api/wellness',{id:randomUUID(),kind:'weekly',day:currentWeek(),version:0,data:{success:'SYNTHETIC weekly report',appetite:'reduced',tolerance:'some-issues',access:'difficult'}});
+ browser=await chromium.launch({headless:true,executablePath:process.env.DC_CHROMIUM||undefined,args:['--no-sandbox']});
+ for(const lang of ['he','en']){
+  const {defaultBrowserType,...device}=devices['Pixel 7'],context=await browser.newContext({...device,serviceWorkers:'block'}),page=await context.newPage(),errors=[],external=[];
+  await context.route('**/*',async route=>{const q=route.request(),u=new URL(q.url());if(u.origin!==r.origin){external.push(u.origin);return route.abort()}
+   const response=await r.fetch(new Request(q.url(),{method:q.method(),headers:await q.allHeaders(),...(['GET','HEAD'].includes(q.method())?{}:{body:q.postDataBuffer()})})),body=Buffer.from(await response.arrayBuffer()),headers=Object.fromEntries([...response.headers].filter(([k])=>!['set-cookie','content-length','content-encoding','transfer-encoding'].includes(k)));
+   if(response.headers.getSetCookie().length)headers['set-cookie']=response.headers.getSetCookie().join('\n');
+   await route.fulfill({status:response.status,headers,body});
+  });
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(r.origin+'/?lang='+lang+'#home');await page.locator('.dc-home-support-list [data-nav-target="nutrition"]').waitFor();
+  await page.locator('.dc-home-support-list [data-nav-target="nutrition"]').click();await page.waitForURL(u=>u.hash==='#nutrition');await page.locator('.nutrition-scope').getByText(lang==='he'?'ליאור זליקסון · דיאטן קליני מוסמך':'Lior Zelikson · Clinical dietitian',{exact:true}).waitFor();
+  assert.equal(await page.locator('[data-nutrition-pathway]').count(),0,'anonymous visitor must not see personal pathway');
+  const cookie=actor.cookies.split('; ').find(v=>v.startsWith('__Host-dc_session='));assert.ok(cookie);
+  await context.addCookies([{name:'__Host-dc_session',value:cookie.slice('__Host-dc_session='.length),url:r.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
+  await page.reload();await page.locator('[data-nutrition-pathway]').waitFor();
+  const pathway=page.locator('[data-nutrition-pathway]');await pathway.getByRole('button',{name:new RegExp(lang==='he'?'הערכה ראשונית':'Initial assessment')}).click();console.log('assessment tab',lang,await page.locator('[role=tab][aria-selected=true]').allTextContents());
+  await page.waitForFunction(()=>Array.from(document.querySelectorAll('textarea')).some(t=>t.value==='SYNTHETIC medications'&&t.getBoundingClientRect().height>0));
+  await pathway.getByRole('button',{name:new RegExp(lang==='he'?'מעקב שבועי':'Weekly check-in')}).click();
+  await page.locator('fieldset').getByText(lang==='he'?'תיאבון השבוע (רשות)':'Appetite this week (optional)',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment and weekly tabs');
+ }
+}finally{await browser?.close();await r?.close();}

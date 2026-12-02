@@ -97,6 +97,9 @@ jobs:
         run: |
           DC_UI3_THEME=light node --experimental-strip-types scripts/onboarding-visual-smoke.mjs
           DC_UI3_THEME=dark node --experimental-strip-types scripts/onboarding-visual-smoke.mjs
+      - name: Clinical nutrition pathway and privacy on mobile
+        if: matrix.engine == 'chromium' && matrix.lang == 'he'
+        run: node --experimental-strip-types scripts/clinical-nutrition-browser.mjs
       - name: Retain synthetic evidence, including failed cases
         if: always()
         uses: actions/upload-artifact@v4

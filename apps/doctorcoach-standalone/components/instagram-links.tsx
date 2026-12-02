@@ -2,7 +2,7 @@ import {Localize} from "../components/language-provider";
 import { Camera, ArrowUpLeft } from 'lucide-react';
 import {visibleTeamProfiles} from '../lib/team-profiles';
 
-const profiles=visibleTeamProfiles.map(member=>({name:member.name,handle:member.instagram}));
+const profiles=visibleTeamProfiles.filter(member=>member.instagram).map(member=>({name:member.name,handle:member.instagram}));
 
 export function InstagramLinks() {
   return (

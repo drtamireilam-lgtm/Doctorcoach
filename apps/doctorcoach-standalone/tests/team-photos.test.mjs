@@ -6,9 +6,9 @@ import {teamPhotoStore,readTeamPhotoBody,MAX_TEAM_PHOTO_BYTES} from '../lib/team
 import {platform,doctor,coach,client} from './platform-db.mjs';
 const png=new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,0]);
 function fixture(t){const f=platform(t),objects=new Map();const bucket={async put(key,bytes){objects.set(key,bytes.slice());},async delete(key){objects.delete(key);}};return {...f,objects,bucket,photos:teamPhotoStore(f.db,doctor.email)};}
-test('only Tamir has a public profile',()=>{
- assert.deepEqual(visibleTeamProfiles.map(p=>p.id),['tamir']);
- assert.deepEqual(teamProfiles.map(p=>p.id),['tamir']);assert.equal(teamProfiles[0].instagram,'dr.tamireilam');
+test('Tamir and Lior have public profiles; photo publication stays separate',()=>{
+ assert.deepEqual(visibleTeamProfiles.map(p=>p.id),['tamir','lior']);
+ assert.deepEqual(teamProfiles.map(p=>p.id),['tamir','lior']);assert.equal(teamProfiles[0].instagram,'dr.tamireilam');assert.equal(teamProfiles[1].name,'ליאור זליקסון');assert.equal(teamProfiles[1].instagram,'');
 });
 test('portraits are independent, bounded to known public members, and publication is administrator-only',async t=>{
  const f=fixture(t);await f.connect();

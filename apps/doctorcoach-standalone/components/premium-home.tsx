@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useRef,type ReactNode} from 'react';
 import type {HomeArrangement,HomePrimary,HomeSecondary} from '../lib/home-layout';
-import {ArrowLeft,ArrowRight,HeartPulse,FolderHeart,UserRound,Watch,MessagesSquare,CalendarDays,Stethoscope,TrendingUp,Dumbbell,BookOpen,Accessibility,Gavel} from 'lucide-react';
+import {ArrowLeft,ArrowRight,HeartPulse,FolderHeart,UserRound,Watch,MessagesSquare,CalendarDays,Stethoscope,TrendingUp,Dumbbell,BookOpen,Accessibility,Gavel,Utensils} from 'lucide-react';
 import {useCareResource} from '../hooks/use-care';
 import type {ActivityFeed} from '../lib/activity';
 import type {WellnessBundle} from '../lib/wellness';
@@ -93,7 +93,7 @@ export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout
    <header className="dc-home-chapter-heading"><span aria-hidden="true">{String(secondaryOrder.indexOf('support')+2).padStart(2,'0')}</span><div><h2 id="dc-home-support" tabIndex={-1}>{t('הליווי שלך','Your support')}</h2><p>{t('התיק האישי, הצוות והתורים שלך','Your file, team and appointments')}</p></div></header>
    <div className="dc-home-support-panel"><div className="dc-home-art dc-home-support-art"><img src="/doctorcoach-clear/support-cover.webp" alt="" width="1080" height="608" loading="lazy"/><span className="dc-home-art-symbol"><FolderHeart size={25} aria-hidden="true"/></span></div>
    <nav className="dc-home-support-list" aria-label={t('הליווי שלך','Your support')}>{[
-    {id:'care',icon:FolderHeart,label:t('התיק שלי','My file')},{id:'messages',icon:MessagesSquare,label:t('הודעות לצוות','Team messages')},{id:'appointments',icon:CalendarDays,label:t('התורים שלי','My appointments')},{id:'recovery',icon:HeartPulse,label:t('שיקום ומעקב כאב','Recovery & pain tracking')}
+    {id:'care',icon:FolderHeart,label:t('התיק שלי','My file')},{id:'messages',icon:MessagesSquare,label:t('הודעות לצוות','Team messages')},{id:'appointments',icon:CalendarDays,label:t('התורים שלי','My appointments')},{id:'nutrition',icon:Utensils,label:t('תזונה קלינית · ליאור זליקסון','Clinical nutrition · Lior Zelikson')},{id:'recovery',icon:HeartPulse,label:t('שיקום ומעקב כאב','Recovery & pain tracking')}
    ].map(({id,icon:Icon,label})=><button type="button" key={id} data-nav-target={id} onClick={()=>go(id)}><Icon size={24} aria-hidden="true"/><strong>{label}</strong><Arrow size={18} aria-hidden="true"/></button>)}</nav>
    </div>
    <button type="button" className="button secondary dc-home-all-tools" onClick={()=>go('more')}>{t('לכל הכלים והאפשרויות','All tools and actions')}<Arrow size={18}/></button>
