@@ -1,0 +1,10 @@
+# Smart Recovery 12.0 — draft candidate
+
+Extends existing daily readiness and progress; no duplicate reporting table or new consent scope.
+- Sleep hours, energy and perceived stress remain the three core daily fields. Optional integer 0–10 ratings: sleep quality, perceived recovery, muscle soreness and fatigue. No defaults; zero is a legitimate answer. Older clients preserve omitted optional ratings; explicit null clears a rating. Existing pre-workout readiness snapshots remain immutable after later edits.
+- Selectable daily self-report chart across 14 Israel-local dates with gaps, per-metric coverage, recent/previous 7-day means, and a mean difference only with >=3 reports in each period. The comparison is descriptive, not a clinical threshold or composite readiness score.
+- Original prescribed versus recorded actual RPE on matched completed resistance sets, with explicit pair coverage. RIR is canonically RPE. Only a preserved original prescription of the same exercise/occurrence/day/set is compared; free, swapped, added or missing-target sets never invent a target.
+- Weekly mapped primary/assisting set counts versus previous 7 days reuse the existing muscle map and coverage disclosure. Documented sets are not physiological load; cardio, warmups and unmapped sets are not imputed.
+- Deload review reuses the existing strict repeated-comparable-workout rule against a current plan, withholding it if the feed is capped. No autonomous prescription or medical clearance.
+- Existing coach board adds paired effort, an optional fatigue trend for the active clinic program author, review filter and direct progress navigation. External workspace coaches receive only authorized current-program training aggregates, not private daily reports. Notes/raw daily records are not added to the decision endpoint. Recheck scope and captured fatigue snapshot before return.
+- Existing daily wellness JSON / training session snapshots store the new fields, so no new migration beyond the stacked calendar migration 0072. No live deployment.

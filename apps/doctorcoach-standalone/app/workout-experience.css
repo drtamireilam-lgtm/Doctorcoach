@@ -421,3 +421,19 @@
 .dc-coach-calendar-row small{flex-basis:100%;color:var(--muted)}
 .dc-coach-next-action{font-size:.85rem;font-weight:600;margin:0;overflow-wrap:anywhere}
 .dc-coach-next-action small{font-weight:400;color:var(--muted)}
+
+/* Smart Recovery 12.0: one optional section, responsive and readable in both directions. */
+.dc-recovery-shell,.dc-recovery-stack,.dc-recovery-panel{display:grid;gap:14px;min-width:0}
+.dc-recovery-toggle{display:flex;align-items:center;text-align:start;gap:12px;border:0;background:transparent;color:inherit;min-height:48px;width:100%;padding:4px;cursor:pointer}
+.dc-recovery-toggle span{display:grid;gap:4px;flex:1;min-width:0}
+.dc-recovery-toggle small,.dc-recovery-panel small,.dc-recovery-panel p{color:var(--muted);font-size:.85rem;overflow-wrap:anywhere}
+.dc-recovery-panel{border:1px solid var(--dc-border,var(--line));border-radius:16px;padding:14px;background:var(--dc-surface,var(--raised))}
+.dc-recovery-panel header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dc-recovery-metrics,.dc-recovery-averages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.dc-recovery-metrics button,.dc-recovery-averages>div{display:grid;gap:5px;min-width:0;min-height:66px;padding:9px;border-radius:10px;border:1px solid var(--dc-border,var(--line));background:transparent;color:inherit;text-align:start}
+.dc-recovery-metrics button[aria-pressed=true]{outline:2px solid var(--dc-chart-1,var(--accent))}
+.dc-recovery-metrics button strong,.dc-recovery-averages strong{font-size:1.2rem;font-variant-numeric:tabular-nums}
+.dc-recovery-groups{display:grid;gap:7px}
+.dc-recovery-groups>div{display:grid;gap:4px;padding:9px;border-bottom:1px solid var(--dc-border,var(--line))}
+.dc-recovery-review{border:1px solid #d97706;border-radius:10px;padding:12px;display:grid;gap:7px}
+@media(max-width:480px){.dc-recovery-panel{padding:10px}.dc-recovery-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dc-recovery-averages>div{padding:7px}.dc-recovery-panel small{font-size:.75rem}}

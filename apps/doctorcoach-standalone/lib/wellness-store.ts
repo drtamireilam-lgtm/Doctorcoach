@@ -7,7 +7,7 @@ import type {CareConfig} from './care-store.ts';
 import type {StaffIdentity} from './staff.ts';
 import {inputRecord,integerField,textField,validId} from './care.ts';
 import {TrainingError} from './training.ts';
-import {dayField,parseWellness,todayIsrael} from './wellness.ts';
+import {dayField,parseWellness,todayIsrael,recoveryOptionalFields} from './wellness.ts';
 import {extraBodyMetrics} from './body-measurements.ts';
 import type {WellnessBundle,WellnessKind,WellnessRecord} from './wellness.ts';
 type Row={id:string;kind:WellnessKind;slot:string;day:string;content_json:string;version:number;author_name:string;updated_at:string};
@@ -69,6 +69,12 @@ export function wellnessStore(db:D1Database,config:CareConfig={}){
   if(kind==='daily'&&version>0){
    const previous=await db.prepare("SELECT content_json FROM wellness_records WHERE id=? AND client_id=? AND kind='daily' AND slot=? AND version=?").bind(id,clientId,day,version).first<{content_json:string}>();
    if(previous){const old=JSON.parse(previous.content_json);for(const metric of extraBodyMetrics)if(raw[metric.key]===undefined&&old[metric.key]!==undefined)raw[metric.key]=old[metric.key];}
+  }
+  // Old readiness forms do not know the new optional recovery dimensions. Omission
+  // preserves a saved value, explicit null clears it; same day/version only.
+  if(kind==='readiness'&&version>0){
+   const previous=await db.prepare("SELECT content_json FROM wellness_records WHERE id=? AND client_id=? AND kind='readiness' AND slot=? AND version=?").bind(id,clientId,day,version).first<{content_json:string}>();
+   if(previous){const old=JSON.parse(previous.content_json);for(const key of recoveryOptionalFields)if(raw[key]===undefined&&old[key]!==undefined)raw[key]=old[key];}
   }
   const data=parseWellness(kind,raw);
   if(kind==='plan'&&data.mode==='macros'&&['calories','protein','carbs','fat'].some(k=>data[k]===null))throw new TrainingError('בתוכנית לפי ערכים יש למלא קלוריות וחלבון, פחמימות ושומן.');

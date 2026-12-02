@@ -3,11 +3,12 @@ import {trainingSessionFromRow} from './training-store.ts';
 import {TrainingError,withOccurrenceIds,type PlanItem} from './training.ts';
 import {CONSENT_REVISION} from './intake.ts';
 import {programAuthorGuard,type ProgramAuthorConfig} from './program-author.ts';
+import {recoveryEffort,recoveryReadiness,recoveryRange,type CoachRecoverySummary,type ReadinessDay} from './smart-recovery.ts';
 import {israelDay} from './workout-context.ts';
 import {shiftCalendarDay} from './training-calendar.ts';
 import {israelMidnight} from './staff-activity.ts';
 type Guard={sql:string;args:(string|number)[]};
-type RosterRow={clientId:string;programId:string|null;itemsJson:string|null;total:number;calendarAllowed:number;planned:number;recorded:number;lastUnrecordedDay:string|null};
+type RosterRow={clientId:string;programId:string|null;itemsJson:string|null;total:number;calendarAllowed:number;planned:number;recorded:number;lastUnrecordedDay:string|null;readinessJson:string|null};
 type SessionRow=Parameters<typeof trainingSessionFromRow>[0]&{owner_id:string};
 
 /** Scoped server-side projection. The supplied roster SQL is built only by the
@@ -22,6 +23,11 @@ export async function readCoachTrainingDecisions(db:D1Database,roster:Guard,scop
  const today=israelDay(now),from=shiftCalendarDay(today,-14),to=shiftCalendarDay(today,-1);
  // Each Israel-local date has its own UTC boundary (including DST transition days).
  const bounds=Array.from({length:14},(_,i)=>{const day=shiftCalendarDay(from,i);return {day,start:israelMidnight(day),end:israelMidnight(shiftCalendarDay(day,1))};});
+ const recoveryStart=recoveryRange(today).start;
+ // Daily self-reports already live in the clinic's shared wellness record.
+ // Do not expose even numeric daily reports to external workspaces or another
+ // clinic program author. Only the fatigue trend is projected onto this board.
+ const readinessProjection=scope.kind==='clinic'?`CASE WHEN r.calendarAllowed=1 THEN (SELECT json_group_array(json_object('day',w.day,'data',json_object('fatigue',json_extract(w.content_json,'$.fatigue')))) FROM (SELECT day,content_json FROM wellness_records WHERE client_id=r.clientId AND kind='readiness' AND day BETWEEN ? AND ? ORDER BY day) w) ELSE NULL END`:'NULL';
  const calendarAuthor=scope.kind==='clinic'?'p.author_email=?':'p.id IS NOT NULL';
  // Keep this projection strictly narrower than performance review: shared team
  // performance may be visible to multiple clinicians/coaches, but the calendar
@@ -48,7 +54,7 @@ export async function readCoachTrainingDecisions(db:D1Database,roster:Guard,scop
  JOIN dates d ON d.day=e.day
  WHERE r.calendarAllowed=1 AND EXISTS(SELECT 1 FROM json_each(r.itemsJson) i WHERE COALESCE(json_extract(i.value,'$.dayId'),'1')=e.day_id AND COALESCE(json_extract(i.value,'$.exerciseId'),'') NOT LIKE 'cardio:%' AND json_type(i.value,'$.cardio') IS NULL)
  ), calendar AS (SELECT clientId,COUNT(*) planned,SUM(recorded) recorded,MAX(CASE WHEN recorded=0 THEN day END) lastUnrecordedDay FROM due GROUP BY clientId)
- SELECT r.*,COALESCE(c.planned,0) planned,COALESCE(c.recorded,0) recorded,c.lastUnrecordedDay FROM selected r LEFT JOIN calendar c ON c.clientId=r.clientId ORDER BY r.clientId`).bind(...roster.args,JSON.stringify(['terms','privacy','health','team']),CONSENT_REVISION,...(scope.kind==='clinic'?[scope.viewerEmail,...author!.args]:[scope.id,scope.ownerId]),decisionPageSize,page*decisionPageSize,JSON.stringify(bounds)).all<RosterRow>()).results;
+ SELECT r.*,COALESCE(c.planned,0) planned,COALESCE(c.recorded,0) recorded,c.lastUnrecordedDay,${readinessProjection} readinessJson FROM selected r LEFT JOIN calendar c ON c.clientId=r.clientId ORDER BY r.clientId`).bind(...roster.args,JSON.stringify(['terms','privacy','health','team']),CONSENT_REVISION,...(scope.kind==='clinic'?[scope.viewerEmail,...author!.args]:[scope.id,scope.ownerId]),decisionPageSize,page*decisionPageSize,JSON.stringify(bounds),...(scope.kind==='clinic'?[recoveryStart,today]:[])).all<RosterRow>()).results;
  const rows=await rosterQuery(),total=rows[0]?.total??0;
  const cutoff=new Date(Date.parse(now)-61*86400000).toISOString().slice(0,10);
  const clients:DecisionPage['clients']=[];
@@ -62,7 +68,10 @@ export async function readCoachTrainingDecisions(db:D1Database,roster:Guard,scop
    const history=sessions.filter(s=>s.owner_id===r.clientId);
    const plan=r.itemsJson?withOccurrenceIds(JSON.parse(r.itemsJson) as PlanItem[]):[];
    const calendar:CoachCalendarSummary|null=r.calendarAllowed?{from,to,planned:r.planned,recorded:r.recorded,unrecorded:r.planned-r.recorded,lastUnrecordedDay:r.lastUnrecordedDay}:null;
-   clients.push({...clientDecision(r.clientId,r.programId,plan,history.slice(0,50).map(trainingSessionFromRow),now,history.length>50),calendar});
+   const saved=history.slice(0,50).map(trainingSessionFromRow),limited=history.length>50,decision=clientDecision(r.clientId,r.programId,plan,saved,now,limited);
+   const daily=r.readinessJson===null?null:recoveryReadiness(JSON.parse(r.readinessJson) as ReadinessDay[],today);
+   const recovery:CoachRecoverySummary|null=r.programId?{effort:recoveryEffort(saved,today,now).recent,fatigue:daily?.summary.fatigue??null,reportDays:daily?.reportDays??null,deloadReview:limited?null:decision.exercises.filter(e=>e.kind==='decline'||e.kind==='plateau').length,historyLimited:limited}:null;
+   clients.push({...decision,calendar,recovery});
   }
  }
  // Consent, membership, role, author grant, current assignment and exact plan
