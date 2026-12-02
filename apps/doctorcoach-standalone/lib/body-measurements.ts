@@ -33,3 +33,13 @@ export function bodyMeasurementComparison(from:BodyMeasurementPoint|undefined,to
  const days=(to.time-from.time)/86400000,delta=to.value-from.value;
  return {days,delta,weekly:days>=7?delta*7/days:null};
 }
+/** Trailing calendar-day averages of historical measurements, never filling unmeasured days.
+ * Require at least two distinct recorded days; count is shown alongside each average.
+ */
+export function bodyWeightAverages(points:readonly BodyMeasurementPoint[],days:3|7){
+ const sorted=[...points].sort((a,b)=>a.time-b.time);
+ return sorted.map((p,i)=>{
+  const window=sorted.slice(0,i+1).filter(q=>q.time>=p.time-(days-1)*86400000);
+  return {...p,count:window.length,average:window.length>=2?window.reduce((n,q)=>n+q.value,0)/window.length:null};
+ });
+}

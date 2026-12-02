@@ -645,6 +645,10 @@ try{
    await dashboard.getByRole('button',{name:'RPE',exact:true}).click();await dashboard.locator('[data-progress-chart="rpe"]').waitFor();
    await dashboard.getByRole('button',{name:en?'7 days':'7 ימים',exact:true}).click();assert.equal(await dashboard.locator('[data-progress-kpi="workouts"] strong').innerText(),'3');
    await dashboard.locator('[data-progress-exercise="bench"]').click();await dashboard.locator('[data-progress-chart="weight"]').waitFor();
+   await dashboard.getByRole('button',{name:en?'Compare exercises':'השוואת תרגילים',exact:true}).click();
+   const multi=dashboard.locator('[data-progress-multi]');await multi.locator('[data-comparison-exercise="deadlift"]').check();assert.equal(await multi.locator('[data-comparison-series]').count(),2);
+   await multi.getByRole('button',{name:'%',exact:true}).click();await multi.locator('[data-progress-comparison-metric="percent"]').waitFor();
+   await dashboard.getByRole('button',{name:en?'Single exercise':'תרגיל בודד',exact:true}).click();await dashboard.locator('[data-progress-chart="weight"]').waitFor();
    const muscleMap=dashboard.locator('.dc-period-muscles');await muscleMap.waitFor();assert.equal(await muscleMap.locator('[data-muscle-kpi="sessions"]').innerText(),'3');assert.equal(await muscleMap.locator('[data-muscle-kpi="sets"]').innerText(),'12');
    assert.equal(await muscleMap.locator('.dc-muscle-figure svg').count(),2);await muscleMap.locator('[data-muscle-group="chest"]').click();assert.equal(await muscleMap.locator('[data-muscle-selected]').getAttribute('data-muscle-selected'),'chest');
    await muscleMap.locator('.dc-muscle-expand').click();await muscleMap.locator('[data-muscle-group="lower-leg"]').click();assert.equal(await muscleMap.locator('[data-muscle-selected]').getAttribute('data-muscle-selected'),'lower-leg');await muscleMap.locator('.dc-muscle-expand').click();
