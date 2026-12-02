@@ -245,3 +245,12 @@ restore an older backup over newer records, or remove audit data automatically.
 Destructive rollback requires a separate approved retention/recovery decision.
 No remote schema, backup restore, merge or deployment is performed by these
 commands or this review.
+
+### Smart Program 9.0 (0071)
+After the preceding application migrations, the reviewed release requires the
+additive `drizzle/0071_coach_program_cycles.sql`. It creates one private planning
+table, scope index and account-deletion insert/update barriers; no existing
+program or training rows are modified. Include it in the structural preflight,
+backup/restore verification and isolated staging acceptance before serving this
+feature. Do not apply the remote migration or deploy without the normal release
+gate and owner authorization.
