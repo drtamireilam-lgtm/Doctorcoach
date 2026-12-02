@@ -27,6 +27,7 @@ import {workoutGuideState} from '../lib/first-workout-guide';
 import type {NextWorkoutContext} from '../lib/post-workout-coach';
 import {WorkoutPrescription} from './workout-prescription';
 import {NextSetCalculation} from './next-set-calculation';
+import {PendingSetLoad} from './pending-set-load';
 import {previousSetPerformance} from '../lib/workout-experience';
 import {CardioPlanComposer,CardioPrescriptionSummary} from './cardio-editor';
 import {CardioWorkoutPlayer,CardioResultSummary} from './cardio-player';
@@ -63,7 +64,7 @@ import {PreWorkoutReadiness} from './pre-workout-readiness';
 import {SetTargetEditor} from './set-target-editor';
 import {EffortInput,EffortScaleSelect} from './effort-input';
 import {effortName,effortValue,effortTarget} from '../lib/effort';
-import {setEstimated1RM,previewNextSetLoad,loadSteps,automaticSetDraft,openingSetLoad,mergeSetDraft} from '../lib/set-load';
+import {setEstimated1RM,previewNextSetLoad,loadSteps,automaticSetDraft,openingSetLoad,mergeSetDraft,pendingSetLoadStatus} from '../lib/set-load';
 
 import {WarmupSets} from './warmup-sets';
 import {WarmupSetEditor} from './warmup-set-editor';
@@ -179,6 +180,7 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,focusMode}:{item:S
   const opening=index===0&&!saved.done&&!(active?.before)&&!item.results.some(s=>(s.painDuring??0)>0)?openingSetLoad(item,controller.feed.history,active??undefined):null;
   const pending=active?workoutGuideState(active).target:null;
   const isNext=pending?.kind==='set'&&pending.item===item&&pending.index===index;
+  const pendingLoad=isNext&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps'&&active?pendingSetLoadStatus(item,index,active,draft,toKg(step,displayUnit)):null;
   const painRelevant=(active?.before??0)>0||(draft.painDuring??0)>0;
   const snapshot=JSON.stringify([active?.id,planItemKey(item),index,saved,savedTarget]);
   useEffect(()=>{if(voiceOpen&&(!isNext||saved.done)){setVoiceOpen(false);voiceSnapshot.current='';}},[isNext,saved.done,voiceOpen]);
@@ -235,6 +237,7 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,focusMode}:{item:S
    {compactUpcoming&&<div className="dc-upcoming-set" data-no-translate><div><strong>{english?'Set':'סט'} {index+1}</strong><small>{english?'Coming up':'בהמשך האימון'}</small></div><button type="button" className="set-edit" aria-expanded={false} aria-controls={entryId} onClick={()=>setUpcomingOpen(true)}>{english?'Open set':'פתיחת סט'}</button></div>}
    <div className="set-entry-body" id={entryId} ref={entryBody} hidden={compactSaved||compactUpcoming} onFocusCapture={()=>{focusWasInEntry.current=true;}} onBlurCapture={e=>{if(e.relatedTarget&&!e.currentTarget.contains(e.relatedTarget as Node))focusWasInEntry.current=false;}}>
    {isNext&&<strong className="next-set-badge">הסט הבא לביצוע</strong>}
+   {pendingLoad&&<PendingSetLoad assessment={pendingLoad} disabled={entryBusy||hasOtherDraft||!!recovered} onRefresh={()=>{if(active)editDraft(automaticSetDraft(item,index,active,draft,true,toKg(step,displayUnit)));}}/>}
    {opening?.weight!=null&&<span className="care-muted">משקל פתיחה מוצע מהאימון הקודם: {number(fromKg(opening.weight,displayUnit))} {displayUnit}</span>}
    {previous&&previous.amount!==null&&previous.weight!==null&&<p className="set-previous-performance">ביצוע קודם: <bdi dir="ltr">{item.unit==='reps'?`${number(fromKg(previous.weight??0,displayUnit))} ${displayUnit}${item.load?.basis==='per-side'?' לכל צד':''} × ${previous.amount}`:`${previous.amount} ${unitLabels[item.unit]}`}{previous.actualRpe!=null?` · ${effortName(item.effortScale)} ${effortValue(previous.actualRpe,item.effortScale)}`:""}</bdi></p>}
    <div className="set-check">{saved.done&&<Check size={20} aria-label="בוצע"/>}<span>סט {index+1}{item.setReps?.[index]&&` · ${item.setReps[index].min}${item.setReps[index].max!==item.setReps[index].min?'–'+item.setReps[index].max:''}`} · {effortTarget({...item,targetRpe:targetRpeForSet(item,index)})}</span></div>
@@ -246,7 +249,7 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,focusMode}:{item:S
    {workoutSection(item)==='main'&&<div className="smart-set-metrics" aria-live="polite"><span>e1RM: <strong dir="ltr">{estimate===null?'—':number(fromKg(estimate,displayUnit))+' '+displayUnit}</strong></span>{suggestion.calculatedWeight===null&&suggestion.text.includes('כאב')&&<span className="care-error">דווח כאב — פנו לצוות</span>}</div>}
    {dirty&&<p className="unsaved-note" role="status">{autosaveFailure==='recovered-conflict'?'שוחזרה עריכה מהמכשיר, אך הביצוע בשרת השתנה. בדקו את הערכים ושמרו ידנית או בטלו את השחזור.':autosaveFailure?'השמירה האוטומטית לא אושרה. השינויים נשארו במסך; בדקו ושמרו ידנית.':rowBusy?'שומר שינויים…':'השינויים נשמרים אוטומטית. עד לאישור השמירה אפשר לשמור ידנית.'}</p>}
    {dirty&&recovered&&<><p className="care-muted">שוחזרו ערכים שטרם אושרו בשרת מהמכשיר הזה.</p><button type="button" className="button secondary" disabled={rowBusy} onClick={async()=>{if(discarding)return;setDiscarding(true);try{if(await controller.discardSetDraft?.(item,index)){const fresh=controller.currentSetSnapshot?.(item,index);if(!fresh)return;recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('');setDraft(fresh);}}finally{setDiscarding(false);}}}>ביטול השחזור וטעינת הערכים מהשרת</button></>}
-   <NextSetCalculation item={item} index={index} suggestion={suggestion} expanded preview={!saved.done||dirty} actualRpe={draft.actualRpe} targetRpe={draft.targetRpe} sourceWeight={draft.weight}/>
+   <NextSetCalculation item={item} index={index} suggestion={suggestion} expanded={saved.done||draft.actualRpe!=null||painRelevant} preview={!saved.done||dirty} actualRpe={draft.actualRpe} targetRpe={draft.targetRpe} sourceWeight={draft.weight}/>
    <details className="smart-set-options"><summary>אפשרויות סט · כאב וסרטון</summary><div className="care-grid">{!painRelevant&&painControl}</div><button type="button" className="text-button set-video-button" onClick={()=>setVideoOpen(true)}>סרטון לסט</button>
    {workoutSection(item)==='main'&&index+1<item.results.length&&<><label className="care-check"><Checkbox className="dc-checkbox" checked={autoNextLoad} onCheckedChange={v=>setAutoNextLoad(v===true)} disabled={entryBusy}/><span>עדכון אוטומטי של משקל הסט הבא</span></label><CareSelect label={`מדרגת משקל זמינה (${displayUnit})`} value={String(step)} onChange={v=>setStep(Number(v))} disabled={entryBusy} options={[{value:'0',label:'ללא עיגול לציוד'},...loadSteps.map(n=>({value:String(n),label:String(n)}))]}/>{suggestion.weight!==null&&!item.results[index+1].done&&<button className="button secondary" disabled={rowBusy||!saved.done||dirty||hasOtherDraft||item.results[index+1].weight===suggestion.weight} onClick={()=>controller.patch({action:'nextLoad',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,step:toKg(step,displayUnit)})}>החלת משקל מותאם לציוד: {number(fromKg(suggestion.weight,displayUnit))} {displayUnit}</button>}{hasOtherDraft&&<span className="care-muted">שמרו תחילה את השינויים בסטים האחרים</span>}</>}
    {saved.done&&<button type="button" className="text-button danger-text" disabled={rowBusy||dirty} onClick={()=>persist(false)}>ביטול סימון בוצע</button>}

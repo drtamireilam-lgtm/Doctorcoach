@@ -126,3 +126,34 @@ test('high-rep feedback identifies the heuristic and never implies an e1RM resul
   assert.match(text(blocked),language==='en'?/same repetition count/:/אותה כמות חזרות/);
  }
 });
+
+test('next-set estimate explicitly separates a retained manual load and the next effort target',()=>{
+ for(const language of ['he','en']){
+  const tree=load('next-set-calculation.tsx',language).NextSetCalculation({item:{targetRpes:[8,9],results:[{weight:100,actualRpe:6},{amount:5,weight:93.125,weightSource:'manual'}]},index:0,suggestion:{weight:105,calculatedWeight:108.1,relativePercent:8.1},expanded:true});
+  const saved=nodes(tree,n=>n.props?.['data-load-detail']==='manual-choice')[0];
+  assert.match(text(saved),/93[.,]125/); assert.match(text(saved),language==='en'?/Manual next load retained/:/המשקל הידני/);
+  const target=nodes(tree,n=>n.props?.['data-load-detail']==='next-target')[0];
+  assert.match(text(target),/RPE\s+9.*5/);
+  assert.match(text(tree),language==='en'?/Next set estimate/:/אומדן לסט הבא/);
+ }
+});
+test('pending load labels source and lets the athlete explicitly refresh only a valid stale estimate',()=>{
+ for(const language of ['he','en']){
+  let actions=0;
+  const render=load('pending-set-load.tsx',language).PendingSetLoad;
+  const options={onRefresh:()=>actions++};
+  for(const state of ['planned','manual','automatic','recorded']){
+   const tree=render({...options,assessment:{state,recommendation:105}});
+   assert.equal(tree.props['data-load-state'],state);
+   assert.equal(nodes(tree,n=>n.type==='button').length,0);
+  }
+  const blocked=render({...options,assessment:{state:'review',recommendation:null}});
+  assert.match(text(blocked),language==='en'?/not a current recommendation/:/אינו המלצה עדכנית/);
+  assert.equal(nodes(blocked,n=>n.type==='button').length,0);
+  const stale=render({...options,assessment:{state:'review',recommendation:97.2973}});
+  const button=nodes(stale,n=>n.type==='button')[0];
+  assert.match(text(button),/97[.,]2973/);
+  button.props.onClick();assert.equal(actions,1);
+  assert.equal(nodes(render({...options,assessment:{state:'review',recommendation:105},disabled:true}),n=>n.type==='button')[0].props.disabled,true);
+ }
+});
