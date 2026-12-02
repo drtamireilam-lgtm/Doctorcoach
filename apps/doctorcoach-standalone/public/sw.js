@@ -1,5 +1,5 @@
 /* DoctorCoach PWA: cache only this explicit set of non-personal assets. */
-const CACHE = 'doctorcoach-static-v5';
+const CACHE = 'doctorcoach-static-v6';
 const OFFLINE = '/offline.html';
 const STATIC = [OFFLINE, '/icons/icon-192-drc-v1.png', '/icons/icon-512-drc-v1.png', '/icons/maskable-512-drc-v1.png', '/icons/apple-touch-icon-drc-v1.png', '/icons/favicon-32-drc-v1.png', '/icons/favicon-64-drc-v1.png', '/branding/doctorcoach-drc-v1.webp'];
 

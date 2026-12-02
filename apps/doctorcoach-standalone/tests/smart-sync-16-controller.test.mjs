@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import ts from 'typescript';
+import {readFileSync} from 'node:fs';
+import {randomUUID} from 'node:crypto';
+import * as domain from '../lib/workout-sync.ts';
+import * as training from '../lib/training.ts';
+import * as drafts from '../lib/workout-drafts.ts';
+import * as days from '../lib/workout-days.ts';
+import * as api from '../lib/api-response.ts';
+import {platform,client} from './platform-db.mjs';
+const source=ts.transpileModule(readFileSync(new URL('../hooks/use-training.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+function device(){const records=new Map();return {records,async queueWorkoutSet(q){if(records.has(q.key))return false;records.set(q.key,structuredClone(q));return true;},async queuedWorkoutSets(owner){return [...records.values()].filter(q=>q.ownerId===owner).map(q=>structuredClone(q));},async acknowledgeQueuedSet(q){const old=records.get(q.key);if(old&&old.revision!==q.revision)return false;records.delete(q.key);return true;}};}
+async function server(t){
+ const f=platform(t);await f.connect();const prescription={...training.defaultPrescription('bench'),sets:3,reps:8,weight:20,targetRpe:8,occurrenceId:'slot'};
+ await f.training.savePlan(client.userId,prescription);await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ const state={offline:false,denied:false,loseResponse:false,writes:0,owner:client.userId};
+ const fetch=async(url,init)=>{
+  if(state.offline)throw Error('network unavailable');if(state.denied)return Response.json({error:'signed out'},{status:401});
+  if(url==='/api/program')return Response.json({split:null,items:[prescription],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}});
+  if(url==='/api/logs')return Response.json({logs:[]});if(url==='/api/favorites')return Response.json({favorites:[]});
+  if(url==='/api/training'&&init.method==='GET')return Response.json(await f.training.feed(state.owner));
+  if(url==='/api/training'&&init.method==='PATCH'){
+   state.writes++;try{const saved=await f.training.patch(state.owner,JSON.parse(init.body));if(state.loseResponse){state.loseResponse=false;throw new Error('lost response');}return Response.json({session:saved});}catch(error){if(!error.status)throw error;return Response.json({error:error.message,session:error.session},{status:error.status});}
+  }
+  throw new Error('unexpected API');
+ };
+ return {f,fetch,state};
+}
+function mount(s,storage){
+ const states=[],exports={};let cursor=0;
+ const react={useState(v){const i=cursor++;if(!(i in states))states[i]=typeof v==='function'?v():v;return [states[i],next=>{states[i]=typeof next==='function'?next(states[i]):next;}];},useRef(v){const i=cursor++;return states[i]??(states[i]={current:v});},useCallback:fn=>fn,useEffect:()=>{}};
+ const modules={'react':react,'../lib/workout-sync':domain,'../lib/workout-sync-cache':storage,'../lib/workout-drafts':drafts,'../lib/workout-draft-cache':{loadWorkoutDrafts:async()=>[],clearWorkoutDrafts:async()=>{},rememberWorkoutDraft:async()=>{},acknowledgeWorkoutDraft:async()=>true},'../lib/training':training,'../lib/workout-days':days,'../lib/api-response':api};
+ vm.runInNewContext(source,{exports,require:key=>modules[key]??{},fetch:s.fetch,AbortSignal,Response,JSON,Error,queueMicrotask,setTimeout,clearTimeout});
+ return ()=>{cursor=0;return exports.useTraining();};
+}
+const action=(index,weight)=>({action:'set',exerciseId:'bench',occurrenceId:'slot',setIndex:index,done:true,amount:8,weight,actualRpe:7,targetRpe:8,weightSource:'manual',autoNextLoad:false});
+test('controller keeps verified active workout during disconnection, persists multiple sets, prevents finish, then restores and replays on fresh authenticated mount',async t=>{
+ const s=await server(t),storage=device();let render=mount(s,storage);assert.equal(await render().refresh(),true);
+ s.state.offline=true;assert.equal(await render().refresh(),false);assert.equal(render().offline,true);assert.equal(render().auth,'ready');
+ assert.ok(await render().patch(action(0,31.25)));assert.ok(await render().patch(action(1,32.5)));
+ let c=render();assert.equal(c.queuedSets.length,2);assert.equal(c.feed.active.completedSets,0);assert.equal(s.state.writes,0);assert.equal(storage.records.size,2);
+ assert.equal(await c.patch({action:'finish',after:0}),null);assert.equal(s.state.writes,0);
+ render=mount(s,storage);assert.equal(await render().refresh(),false);assert.equal(render().feed.active,null);assert.equal(render().queuedSets.length,0);
+ s.state.offline=false;assert.equal(await render().refresh(),true);c=render();assert.equal(c.queuedSets.length,0);assert.equal(c.feed.active.completedSets,2);assert.equal(c.feed.active.items[0].results[1].weight,32.5);assert.equal(storage.records.size,0);assert.equal(s.state.writes,2);
+});
+test('lost response after committed write never sends the same completion again, and sign out hides queue',async t=>{
+ const s=await server(t),storage=device(),render=mount(s,storage);await render().refresh();s.state.loseResponse=true;
+ assert.ok(await render().patch(action(0,33)));assert.equal(render().queuedSets.length,1);assert.equal(s.state.writes,1);
+ await render().refresh();assert.equal(render().queuedSets.length,0);assert.equal(render().feed.active.completedSets,1);assert.equal(s.state.writes,1);
+ s.state.offline=true;await render().refresh();await render().patch(action(1,34));assert.equal(storage.records.size,1);
+ s.state.offline=false;s.state.denied=true;await render().refresh();assert.equal(render().auth,'required');assert.equal(render().queuedSets.length,0);assert.equal(render().feed.active,null);assert.equal(storage.records.size,1);assert.equal(s.state.writes,1);
+});
+test('changed server set remains authoritative and queue remains visible for review; no automatic overwrite',async t=>{
+ const s=await server(t),storage=device(),render=mount(s,storage);await render().refresh();s.state.offline=true;await render().refresh();await render().patch(action(0,34));
+ const current=(await s.f.training.feed(client.userId)).active;
+ await s.f.training.patch(client.userId,{...action(0,55),id:current.id,version:current.version});
+ s.state.offline=false;await render().refresh();const c=render();
+ assert.equal(c.syncIssue,true);assert.equal(c.queuedSets.length,1);assert.equal(c.feed.active.items[0].results[0].weight,55);assert.equal(s.state.writes,0);
+ assert.equal(await c.discardQueuedSet(c.queuedSets[0]),true);assert.equal(render().queuedSets.length,0);assert.equal((await s.f.training.feed(client.userId)).active.items[0].results[0].weight,55);
+});
+test('when device storage is unavailable, offline completion is not reported as saved; online server save is still possible',async t=>{
+ const s=await server(t),storage=device();storage.queueWorkoutSet=async()=>{throw Error('quota');};const render=mount(s,storage);await render().refresh();
+ s.state.offline=true;await render().refresh();assert.equal(await render().patch(action(0,32)),null);assert.equal(render().queuedSets.length,0);assert.equal(s.state.writes,0);
+ s.state.offline=false;await render().refresh();assert.ok(await render().patch(action(0,32)));assert.equal(render().feed.active.completedSets,1);assert.equal(s.state.writes,1);
+});
+test('stale UI and an existing durable queue entry never trigger a blind second write',async t=>{
+ const s=await server(t),storage=device(),render=mount(s,storage);await render().refresh();const stale=render();
+ assert.ok(await stale.patch(action(0,30)));assert.equal(s.state.writes,1);
+ assert.equal(await stale.patch(action(1,31)),null);assert.equal(s.state.writes,1);
+ const fresh=render();storage.queueWorkoutSet=async()=>false;storage.queuedWorkoutSets=async()=>{throw Error('device unavailable');};
+ assert.equal(await fresh.patch(action(1,31)),null);assert.equal(s.state.writes,1);
+});

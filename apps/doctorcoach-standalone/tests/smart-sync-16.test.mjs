@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {defaultPrescription,updateSet,targetRpeForSet} from '../lib/training.ts';
+import {prepareQueuedSet,matchQueuedSet,queuedSetPayload,localWorkoutView,reconcileWorkoutQueue,validQueuedSet} from '../lib/workout-sync.ts';
+const item={...defaultPrescription('bench'),occurrenceId:'slot',name:'Synthetic',sets:3,results:Array.from({length:3},()=>({done:false,amount:8,weight:20,actualRpe:null}))};
+const session={id:'session',status:'active',planMode:'self',programId:null,items:[item],before:0,after:null,version:1,plannedSets:3,completedSets:0,startedAt:'2026-12-02T10:00:00Z',finishedAt:null};
+const action=(i=0,patch={})=>({action:'set',exerciseId:'bench',occurrenceId:'slot',setIndex:i,done:true,amount:8,weight:30,actualRpe:7,weightSource:'manual',targetRpe:targetRpeForSet(item,i),...patch});
+const q=(i=0,p={})=>prepareQueuedSet('owner',session,action(i,p));
+function apply(s,p){return {...s,version:s.version+1,items:updateSet(s.items,p)};}
+test('local display completes multiple sets without mutating confirmed history or server version',()=>{
+ const a=q(),b=q(1,{weight:32});const projected=localWorkoutView(session,'owner',[a,b]);
+ assert.equal(projected.completedSets,2);assert.equal(projected.items[0].results[1].weight,32);assert.equal(projected.version,1);assert.equal(session.items[0].results[0].done,false);
+ assert.equal(localWorkoutView(session,'other',[a]),session);assert.equal(localWorkoutView(null,'owner',[a]),null);
+});
+test('replay is exact occurrence, current version, no automatic load transfer, sequential and acknowledged once',async()=>{
+ const entries=[q(),q(1,{weight:32})];let server=session,writes=[],acks=[];
+ const result=await reconcileWorkoutQueue('owner',session,[],entries,async p=>{writes.push(p);assert.equal(p.version,server.version);assert.equal(p.autoNextLoad,false);server=apply(server,p);return server;},async x=>{acks.push(x.key);return true;});
+ assert.deepEqual(writes.map(p=>p.version),[1,2]);assert.equal(acks.length,2);assert.equal(result.remaining.length,0);assert.equal(result.session.version,3);
+ assert.equal(server.items[0].results[1].weight,32);
+});
+test('lost success response is acknowledged on fresh read without duplicate write',async()=>{
+ const entry=q();let server=session,writes=0;
+ const attempt=await reconcileWorkoutQueue('owner',session,[],[entry],async p=>{writes++;server=apply(server,p);throw Error('lost response');},async()=>true);
+ assert.equal(attempt.remaining.length,1);
+ const next=await reconcileWorkoutQueue('owner',server,[],attempt.remaining,async()=>{throw Error('duplicate');},async()=>true);
+ assert.equal(writes,1);assert.equal(next.remaining.length,0);assert.equal(next.acknowledged.length,1);
+});
+test('conflicting values, different owner, replacement occurrence, changed prescription and closed workouts do not overwrite',async()=>{
+ const entry=q();
+ const changed=apply(session,action(0,{weight:50}));
+ for(const [owner,s] of [['other',session],['owner',changed],['owner',{...session,items:[{...item,exerciseId:'goblet'}]}],['owner',{...session,items:[{...item,effortScale:'rir'}]}],['owner',{...session,status:'completed'}]]){
+  assert.equal(matchQueuedSet(entry,owner,s),'conflict');
+  assert.equal(localWorkoutView(s,owner,[entry]),s);
+  const r=await reconcileWorkoutQueue(owner,s,[],[entry],async()=>{throw Error('forbidden');},async()=>{throw Error('forbidden');});
+  assert.equal(r.remaining.length,1);assert.equal(r.conflicts.length,1);
+ }
+});
+test('authorization or version failure preserves queue and stops further attempts; CAS mismatch cannot remove newer edit',async()=>{
+ const entries=[q(),q(1)];let writes=0;
+ const r=await reconcileWorkoutQueue('owner',session,[],entries,async()=>{writes++;throw Error('403');},async()=>true);
+ assert.equal(writes,1);assert.equal(r.remaining.length,2);
+ const success=apply(session,action());
+ const newer=await reconcileWorkoutQueue('owner',success,[],[entries[0]],async()=>{throw Error('duplicate');},async()=>false);
+ assert.equal(newer.remaining.length,1);
+});
+test('queue stores validated numeric data only and ignores injected payload fields',()=>{
+ const entry=q();
+ assert.equal(validQueuedSet(entry),true);
+ assert.equal(validQueuedSet({...entry,ownerId:'other'}),false);
+ assert.equal(validQueuedSet({...entry,desired:{...entry.desired,weight:NaN}}),false);
+ const injected={...entry,desired:{...entry.desired,id:'foreign',action:'cancel',version:99}};
+ const payload=queuedSetPayload(injected,session);assert.equal(payload.id,'session');assert.equal(payload.action,'set');assert.equal(payload.version,1);
+ assert.throws(()=>prepareQueuedSet('owner',session,action(0,{amount:0})));
+ assert.throws(()=>prepareQueuedSet('owner',{...session,planMode:'coached'},action(0,{targetRpe:3})));
+});
+test('no IndexedDB fails explicitly; nothing claims local persistence',async()=>{
+ const cache=await import('../lib/workout-sync-cache.ts');
+ await assert.rejects(cache.queueWorkoutSet(q()),/Offline storage unavailable/);
+ await assert.rejects(cache.queuedWorkoutSets('owner'),/Offline storage unavailable/);
+});

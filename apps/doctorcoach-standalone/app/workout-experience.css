@@ -479,3 +479,11 @@
 .dc-swap-card>span:first-child{display:grid;gap:5px;flex:1;min-width:0;overflow-wrap:anywhere}
 .dc-swap-card small{font-size:.8rem;color:var(--muted)}
 .dc-swap-preview{padding:12px;border:1px solid var(--dc-border,var(--line));border-radius:12px}
+
+/* Smart Sync — explicit local-only state, not a server-save success color. */
+.dc-workout-sync{display:grid;gap:.75rem;border:1px solid var(--border);padding:1rem;}
+.dc-workout-sync-heading{display:flex;align-items:center;gap:.75rem;}
+.dc-workout-sync-heading strong{font-size:1.05rem;}
+.dc-workout-sync p{margin:0;line-height:1.6;}
+.dc-workout-sync-entry{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.65rem 0;flex-wrap:wrap;}
+.dc-workout-sync-entry small{display:block;}

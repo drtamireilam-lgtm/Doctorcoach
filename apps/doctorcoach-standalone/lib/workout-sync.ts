@@ -1,0 +1,70 @@
+import {completion,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
+import {cachedSetKey,setDraftFields,sameDraftFields,type SetDraftContext,type SetDraftFields} from './workout-drafts.ts';
+type Snapshot=SetDraftFields&{done:boolean};
+export type QueuedSet=SetDraftContext&{key:string;revision:string;createdAt:number;fingerprint:string;base:Snapshot;desired:Snapshot};
+export type QueueMatch='pending'|'acknowledged'|'conflict';
+const snapshot=(item:SessionExercise,index:number):Snapshot=>({...setDraftFields({...item.results[index],targetRpe:targetRpeForSet(item,index)}),done:item.results[index].done});
+const same=(a:Snapshot,b:Snapshot)=>a.done===b.done&&sameDraftFields(a,b);
+const identity=(session:TrainingSession,item:SessionExercise)=>JSON.stringify([session.planMode??null,session.programId??null,item.unit,item.effortScale??null,item.sets,item.side??null,item.load?.basis??null,item.customExercise?.id??null]);
+function find(session:TrainingSession,context:SetDraftContext){return session.items.find(i=>exerciseOccurrenceKey(i)===context.occurrenceId&&i.exerciseId===context.exerciseId&&!i.cardio&&i.results[context.setIndex]);}
+export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:Record<string,unknown>):QueuedSet{
+ if(!ownerId||session.status!=='active'||action.action!=='set'||typeof action.exerciseId!=='string'||typeof action.occurrenceId!=='string'||!Number.isInteger(action.setIndex)||Number(action.setIndex)<0)throw new TrainingError('לא ניתן לשמור את הסט במכשיר.');
+ const ctx={ownerId,sessionId:session.id,exerciseId:action.exerciseId,occurrenceId:action.occurrenceId,setIndex:Number(action.setIndex)};
+ const item=find(session,ctx);if(!item)throw new TrainingError('הסט אינו שייך לאימון הפעיל.');
+ const base=snapshot(item,ctx.setIndex),target=action.targetRpe===undefined?base.targetRpe:parseRpe(action.targetRpe);
+ if(target!==base.targetRpe&&(session.planMode==='coached'||base.done))throw new TrainingError('יעד המאמץ אינו ניתן לשינוי בסט זה.');
+ const updated=updateSet([item],action)[0].results[ctx.setIndex];
+ return {...ctx,key:cachedSetKey(ctx),revision:crypto.randomUUID(),createdAt:Date.now(),fingerprint:identity(session,item),base,desired:{...setDraftFields({...updated,targetRpe:target}),done:updated.done}};
+}
+function validSnapshot(s:unknown,base=false):s is Snapshot{
+ if(!s||typeof s!=='object')return false;
+ const x=s as Snapshot;
+ return typeof x.done==='boolean'&&(base&&x.amount===null||Number.isInteger(x.amount)&&x.amount!>=1&&x.amount!<=3600)&&(base&&x.weight===null||typeof x.weight==='number'&&Number.isFinite(x.weight)&&x.weight>=0&&x.weight<=1000)&&
+ [x.actualRpe,x.targetRpe].every(v=>v===null||typeof v==='number'&&v>=1&&v<=10&&Number.isInteger(v*2))&&
+ (x.painDuring===null||Number.isInteger(x.painDuring)&&x.painDuring>=0&&x.painDuring<=10)&&
+ (x.weightSource===undefined||x.weightSource==='automatic'||x.weightSource==='manual');
+}
+export function validQueuedSet(value:unknown):value is QueuedSet{
+ if(!value||typeof value!=='object')return false;const q=value as QueuedSet;
+ return [q.ownerId,q.sessionId,q.exerciseId,q.occurrenceId,q.revision,q.fingerprint].every(v=>typeof v==='string'&&v.length>0)&&Number.isInteger(q.setIndex)&&q.setIndex>=0&&q.setIndex<20&&q.key===cachedSetKey(q)&&Number.isFinite(q.createdAt)&&validSnapshot(q.base,true)&&validSnapshot(q.desired);
+}
+export function matchQueuedSet(q:QueuedSet,owner:string,session:TrainingSession|null):QueueMatch{
+ if(!validQueuedSet(q)||q.ownerId!==owner||!session||q.sessionId!==session.id)return 'conflict';
+ const item=find(session,q);if(!item||identity(session,item)!==q.fingerprint)return 'conflict';
+ const current=snapshot(item,q.setIndex);
+ if(same(q.desired,current))return 'acknowledged';
+ if(session.status!=='active'||!same(q.base,current))return 'conflict';
+ return 'pending';
+}
+/** Never replay an automatic next-set recommendation against a potentially changed workout. */
+export function queuedSetPayload(q:QueuedSet,session:TrainingSession){return {id:session.id,version:session.version,action:'set',exerciseId:q.exerciseId,occurrenceId:q.occurrenceId,setIndex:q.setIndex,...setDraftFields(q.desired),done:q.desired.done,autoNextLoad:false};}
+export function localWorkoutView(session:TrainingSession|null,owner:string|undefined,entries:readonly QueuedSet[]){
+ if(!session||!owner||!entries.length)return session;
+ const pending=entries.filter(q=>matchQueuedSet(q,owner,session)==='pending');
+ if(!pending.length)return session;
+ const items=session.items.map(item=>{
+  const selected=pending.filter(q=>q.exerciseId===item.exerciseId&&q.occurrenceId===exerciseOccurrenceKey(item));if(!selected.length)return item;
+  const targets=Array.from({length:item.sets},(_,i)=>selected.some(q=>q.setIndex===i)?selected.find(q=>q.setIndex===i)!.desired.targetRpe:targetRpeForSet(item,i));
+  return {...item,targetRpes:targets,results:item.results.map((result,i)=>{const q=selected.find(q=>q.setIndex===i);if(!q)return result;const {targetRpe:_target,...fields}=q.desired;return fields;})};
+ });
+ return {...session,items,completedSets:completion(items)};
+}
+export type SyncResult={session:TrainingSession|null;remaining:QueuedSet[];acknowledged:QueuedSet[];conflicts:QueuedSet[];error:unknown};
+export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|null,history:readonly TrainingSession[],entries:readonly QueuedSet[],write:(payload:ReturnType<typeof queuedSetPayload>)=>Promise<TrainingSession>,ack:(q:QueuedSet)=>Promise<boolean>,canContinue:()=>boolean=()=>true):Promise<SyncResult>{
+ let session=active;const remaining:QueuedSet[]=[],acknowledged:QueuedSet[]=[],conflicts:QueuedSet[]=[];let error:unknown=null;
+ for(const q of [...entries].sort((a,b)=>a.createdAt-b.createdAt||a.key.localeCompare(b.key))){
+  if(!canContinue()||error){remaining.push(q);continue;}
+  const candidate=q.sessionId===session?.id?session:history.find(s=>s.id===q.sessionId)??null,match=matchQueuedSet(q,owner,candidate);
+  if(match==='conflict'){remaining.push(q);conflicts.push(q);continue;}
+  try{
+   if(match==='pending'){
+    if(!session||candidate!==session)throw new Error('Workout is not active');
+    const next=await write(queuedSetPayload(q,session));
+    if(next.id!==session.id||matchQueuedSet(q,owner,next)!=='acknowledged')throw new Error('Workout save could not be confirmed');
+    session=next;
+   }
+   if(await ack(q))acknowledged.push(q);else remaining.push(q);
+  }catch(e){remaining.push(q);error=e;}
+ }
+ return {session,remaining,acknowledged,conflicts,error};
+}

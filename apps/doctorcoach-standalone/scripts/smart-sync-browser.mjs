@@ -1,0 +1,68 @@
+// Synthetic isolated React + real Chromium IndexedDB + SQLite training store.
+// Never accesses any real account or live application.
+import assert from 'node:assert/strict';
+import {mkdir,mkdtemp,writeFile,realpath} from 'node:fs/promises';
+import {resolve,join} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {createServer} from 'vite';
+import react from '@vitejs/plugin-react';
+import {chromium} from '@playwright/test';
+import {platform,client} from '../tests/platform-db.mjs';
+import {defaultPrescription} from '../lib/training.ts';
+const runtime=resolve('.sites-runtime');await mkdir(runtime,{recursive:true});
+const dir=await mkdtemp(join(runtime,'smart-sync-')),cleanup=[];
+const f=platform({after:fn=>cleanup.push(fn)});await f.connect();
+const prescription={...defaultPrescription('bench'),occurrenceId:'synthetic-slot',sets:3,reps:8,weight:20,targetRpe:8};
+await f.training.savePlan(client.userId,prescription);
+const started=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+await writeFile(join(dir,'index.html'),'<html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="/main.tsx"></script></html>');
+await writeFile(join(dir,'main.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {useTraining} from '../../hooks/use-training';import {WorkoutSyncStatus} from '../../components/workout-sync-status';import {WorkoutWorkspace} from '../../components/training-workspace';import {LanguageProvider} from '../../components/language-provider';import * as cache from '../../lib/workout-sync-cache';
+function App(){const c=useTraining();window.__sync=c;window.__cache=cache;return <WorkoutWorkspace controller={c} go={()=>{}}/>}
+createRoot(document.getElementById('root')).render(<LanguageProvider><App/></LanguageProvider>);`);
+let writes=0,failAfterCommit=false,denied=false,server,browser;
+try{
+ server=await createServer({configFile:false,root:dir,cacheDir:join(dir,'cache'),plugins:[react(),{name:'synthetic-workout-api',configureServer(vite){
+ vite.middlewares.use(async(req,res,next)=>{
+  const url=new URL(req.url,'http://localhost');if(!url.pathname.startsWith('/api/'))return next();
+  const respond=(code,data)=>{res.statusCode=code;res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));};
+  try{
+   if(denied&&url.pathname==='/api/training')return respond(401,{error:'signed out'});
+   if(url.pathname==='/api/program')return respond(200,{items:[prescription],split:null,access:{canStart:true,canBuild:true,mode:'self',programId:null},workoutPreference:{mode:'fixed',version:0}});
+   if(url.pathname==='/api/logs')return respond(200,{logs:[]});
+   if(url.pathname==='/api/favorites')return respond(200,{favorites:[]});
+   if(url.pathname==='/api/training'){
+    if(req.method==='GET')return respond(200,await f.training.feed(client.userId));
+    let body='';for await(const bytes of req)body+=bytes;const payload=JSON.parse(body);writes++;
+    const session=await f.training.patch(client.userId,payload);
+    if(failAfterCommit){failAfterCommit=false;res.destroy();return;}return respond(200,{session});
+   }
+   return respond(200,{});
+  }catch(e){return respond(e.status??500,{error:e.message,session:e.session});}
+ });
+ }}],resolve:{alias:{'@':resolve('.')}},server:{watch:null,host:'127.0.0.1',port:37894,strictPort:true,fs:{allow:[resolve('.'),await realpath('node_modules')]}}});
+ await server.listen();browser=await chromium.launch({executablePath:process.env.DC_CHROMIUM??'/usr/bin/chromium',headless:true,args:['--no-sandbox']});
+ const context=await browser.newContext({viewport:{width:390,height:844}}),page=await context.newPage();
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('http://127.0.0.1:37894/?lang=he');await page.waitForFunction(()=>window.__sync?.auth==='ready'&&window.__sync.feed.active?.id);
+ const patch=async(index,weight)=>page.evaluate(async({index,weight})=>{const c=window.__sync,item=c.feed.active.items[0];return !!await c.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,done:true,amount:8,weight,actualRpe:7,weightSource:'manual',targetRpe:8,autoNextLoad:false});},{index,weight});
+ await context.setOffline(true);await page.waitForFunction(()=>window.__sync.offline);
+ assert.equal(await patch(0,31.25),true);await page.waitForFunction(()=>window.__sync.queuedSets.length===1);
+ assert.equal(await patch(1,32.5),true);await page.waitForFunction(()=>window.__sync.queuedSets.length===2);
+ assert.equal(writes,0);assert.equal((await f.training.feed(client.userId)).active.completedSets,0);
+ assert.equal(await page.locator('[data-completed-summary]').count(),2);
+ assert.equal(await page.getByText('נשמר במכשיר — ממתין לסנכרון',{exact:false}).count(),2);
+ assert.equal(await page.getByRole('button',{name:'סיום ושמירת אימון'}).isDisabled(),true);
+ const queue=await page.evaluate(async()=>({own:(await window.__cache.queuedWorkoutSets('client')).length,other:(await window.__cache.queuedWorkoutSets('other')).length}));assert.deepEqual(queue,{own:2,other:0});
+ // Close the page without reconnecting. Fresh authenticated load replays the durable queue.
+ await page.close();await context.setOffline(false);const reload=await context.newPage();await reload.goto('http://127.0.0.1:37894/?lang=he');
+ await reload.waitForFunction(()=>window.__sync?.auth==='ready'&&window.__sync.queuedSets.length===0&&window.__sync.feed.active.completedSets===2);
+ assert.equal(writes,2);assert.equal((await f.training.feed(client.userId)).active.items[0].results[1].weight,32.5);
+ // Simulate a dropped response AFTER the server committed; the next read must not replay it.
+ failAfterCommit=true;await reload.evaluate(async()=>{const c=window.__sync,item=c.feed.active.items[0];await c.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:2,done:true,amount:8,weight:33,actualRpe:8,weightSource:'manual',targetRpe:8,autoNextLoad:false});});
+ await reload.waitForFunction(()=>window.__sync.queuedSets.length===1);assert.equal(writes,3);
+ await reload.evaluate(async()=>window.__sync.refresh());await reload.waitForFunction(()=>window.__sync.queuedSets.length===0&&window.__sync.feed.active.completedSets===3);assert.equal(writes,3);
+ // CAS prevents a late ack from deleting a different revision, real IndexedDB.
+ const cas=await reload.evaluate(async()=>{const cache=window.__cache,context={ownerId:'cas',sessionId:'demo',exerciseId:'bench',occurrenceId:'slot',setIndex:0};const base={done:false,amount:8,weight:20,actualRpe:null,targetRpe:8,painDuring:null},entry={...context,key:JSON.stringify(['cas','demo','slot','bench',0]),revision:'a',fingerprint:'sample',createdAt:1,base,desired:{...base,done:true}};const first=await cache.queueWorkoutSet(entry),duplicate=await cache.queueWorkoutSet({...entry,revision:'b'}),wrongAck=await cache.acknowledgeQueuedSet({...entry,revision:'b'}),remaining=(await cache.queuedWorkoutSets('cas')).length;await cache.acknowledgeQueuedSet(entry);return {first,duplicate,wrongAck,remaining};});assert.deepEqual(cas,{first:true,duplicate:false,wrongAck:false,remaining:1});
+ denied=true;await reload.evaluate(async()=>window.__sync.refresh());await reload.waitForFunction(()=>window.__sync.auth==='required');assert.equal(await reload.locator('.set-line').count(),0);
+ assert.deepEqual(errors,[]);console.log('PASS: actual workout UI + real IndexedDB, offline two sets, separate pending status, finish blocked, close/reopen + sequential sync, lost-response deduplication, CAS and logout isolation.');
+}finally{await browser?.close();await server?.close();for(const fn of cleanup)fn();}
