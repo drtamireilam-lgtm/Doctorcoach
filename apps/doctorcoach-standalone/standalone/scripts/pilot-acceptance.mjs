@@ -49,7 +49,7 @@ let stage='startup',browser;
 const check=(name,details={})=>{report.checks.push({name,...details});console.log('PASS',name);};
 const saveReport=()=>writeFile(resolve(evidence,'results.json'),JSON.stringify(report,null,2));
 async function api(page,path,body,method=body===undefined?'GET':'POST'){
- return page.evaluate(async({path,body,method})=>{const r=await fetch(path,{method,headers:{'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:r.status,value:await r.json()};},{path,body,method});
+ return page.evaluate(async({path,body,method})=>{const r=await fetch(path,{method,cache:'no-store',headers:{'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:r.status,value:await r.json()};},{path,body,method});
 }
 async function json(page,path,body,method){const r=await api(page,path,body,method);assert.equal(r.status,200,path+': '+JSON.stringify(r.value));return r.value;}
 async function touchQuickValues(page,row,fields,ranges,lang,width){
@@ -264,8 +264,17 @@ async function workoutJourney(r,page,lang,width,owner){
  assert.match(await row.locator('.workout-recommendation').innerText(),highRepScenario?/61[.,]5/:/62[.,]8571/);
  if(highRepScenario){assert.match(await row.locator('.workout-recommendation').innerText(),lang==='he'?/ללא אומדן e1RM/:/no e1RM estimate/);assert.match(await row.locator('.smart-set-metrics').innerText(),/e1RM:\s*—/);}
  await row.locator('.set-save').click();await row.locator('.completed-set-summary').waitFor();
+ // The UI may have applied the saved response while a read on another
+ // Worker request still observes the prior version. Verify the exact persisted
+ // values from a fresh GET; never accept a rounded, manual or stale load.
+ await page.waitForFunction(async ({expectedNext,workoutReps})=>{
+  const response=await fetch('/api/training',{cache:'no-store'});if(!response.ok)return false;
+  const data=await response.json(),results=data.active?.items?.[0]?.results;
+  return results?.[0]?.done===true&&results[0].actualRpe===6&&results[0].amount===workoutReps&&results[0].weight===60&&results[1].weightSource==='automatic'&&Math.abs(results[1].weight-expectedNext)<0.0001;
+ },{expectedNext,workoutReps});
  session=(await json(page,'/api/training')).active;assert.equal(session.items[0].results[0].actualRpe,6);assert.equal(session.items[0].results[0].amount,workoutReps);assert.equal(session.items[0].results[0].weight,60);
- assert.ok(Math.abs(session.items[0].results[1].weight-expectedNext)<0.0001,'continuous recommendation must not be rounded to equipment increments');
+ assert.equal(session.items[0].results[1].weightSource,'automatic');
+ assert.ok(Math.abs(session.items[0].results[1].weight-expectedNext)<0.0001,'continuous recommendation must not be rounded to equipment increments: actual '+session.items[0].results[1].weight);
  const firstNextLoad=session.items[0].results[1].weight;
  // Smart Training 5.2 actual set-row proof: correction without opt-in retains
  // the old number but the UI warns that it is not a current recommendation.
