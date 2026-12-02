@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {platform,doctor,coach,client,stranger} from './platform-db.mjs';
+import {activityStore} from '../lib/activity-store.ts';
 import {staffActivity} from '../lib/staff-activity-store.ts';
 import {israelMidnight,matchesActivity,activityTotals} from '../lib/staff-activity.ts';
 import {dashboardStore} from '../lib/dashboard-store.ts';
@@ -33,3 +34,14 @@ test('current program start is distinct from old/cancelled workouts; pending rep
 test('filters preserve unknown versus zero, and distinguish no recorded workout from unstarted program',()=>{const a={completedThisWeek:0,programTitle:'Plan',programStarted:true,pendingCheckins:1};assert.equal(matchesActivity(null,'all'),true);for(const filter of ['trained','notStarted','noWorkout','pending'])assert.equal(matchesActivity(null,filter),false);assert.equal(matchesActivity(a,'notStarted'),false);assert.equal(matchesActivity(a,'noWorkout'),true);assert.equal(matchesActivity(a,'pending'),true);assert.equal(matchesActivity({...a,programTitle:null},'noWorkout'),false);});
 test('dashboard exposes summaries only on authorized care clients, never coordinator grants',async t=>{const f=platform(t);await f.connect();const coord={userId:'coord',email:'coord@example.test'};await f.care.saveStaff(doctor,{...coord,name:'Coordinator',role:'coordinator',active:true});const invite=await f.care.createInvite(doctor,{emails:[doctor.email,coach.email,coord.email]});await f.care.acceptInvite(client,{code:invite.code,consent:true});session(f);const d=await dashboardStore(f.db,config).get(coach);assert.equal(d.clients.length,1);assert.ok(d.clients[0].activity);assert.equal(d.clients.some(c=>c.id===stranger.userId),false);const scheduling=await dashboardStore(f.db,config).get(coord);assert.equal('activity' in scheduling.clients[0],false);});
 test('missing health consent does not present zero activity and withdrawal during assembly rejects response',async t=>{const f=platform(t);await f.connect();f.sql.prepare("UPDATE user_consents SET accepted=0 WHERE consent_id='health'").run();assert.equal(await staffActivity(f.db,client.userId,config),null);f.sql.prepare("UPDATE user_consents SET accepted=1,revision=? WHERE consent_id='health'").run(CONSENT_REVISION);const prepare=f.db.prepare.bind(f.db);let fired=false;f.db.prepare=q=>{const s=prepare(q);if(!q.startsWith('SELECT COUNT(*) AS n FROM care_checkins'))return s;return {bind(...args){const b=s.bind(...args);return {...b,async first(){const value=await b.first();if(!fired){fired=true;f.sql.prepare("UPDATE user_consents SET accepted=0 WHERE consent_id='health'").run();}return value;}};}};};await assert.rejects(()=>dashboardStore(f.db,config).get(coach),e=>e.status===403);});
+
+test('weekly goal is exposed for comparable activity scope only and never from another account',async t=>{
+ const f=platform(t);await f.connect();const at=new Date('2026-10-14T12:00:00Z');
+ f.sql.prepare("INSERT INTO weekly_goals(client_id,week,planned_sessions,updated_at) VALUES(?,?,?,?)").run(client.userId,'2026-10-11',4,at.toISOString());
+ f.sql.prepare("INSERT INTO weekly_goals(client_id,week,planned_sessions,updated_at) VALUES(?,?,?,?)").run(stranger.userId,'2026-10-11',9,at.toISOString());
+ assert.equal((await staffActivity(f.db,client.userId,config,at,coach)).weeklyGoal,undefined);
+ await activityStore(f.db).mutate(client,{accountScope:client.userId,action:'share',coachEmail:coach.email,steps:false,cardio:true,heartRate:false,version:0});
+ assert.equal((await staffActivity(f.db,client.userId,config,at,coach)).weeklyGoal,4);
+ await activityStore(f.db).mutate(client,{accountScope:client.userId,action:'share',coachEmail:coach.email,steps:false,cardio:false,heartRate:false,version:1});
+ assert.equal((await staffActivity(f.db,client.userId,config,at,coach)).weeklyGoal,undefined);
+});

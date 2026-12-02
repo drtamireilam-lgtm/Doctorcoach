@@ -27,13 +27,14 @@ jobs:
       - name: Prepare pinned anatomy and check types
         run: npm run typecheck
       - name: Training, program, analytics and private review regressions
-        run: node --experimental-strip-types --test tests/set-load.test.mjs tests/smart-training-5-1.test.mjs tests/smart-training-5-2.test.mjs tests/smart-training-5-3.test.mjs tests/smart-training-5-4.test.mjs tests/smart-training-5-5.test.mjs tests/smart-progress-6.test.mjs tests/smart-progress-6-1.test.mjs tests/smart-progress-6-ui.test.mjs tests/progress-dashboard.test.mjs tests/adaptive-progression.test.mjs tests/assisted-load-metrics.test.mjs tests/program-progression.test.mjs tests/smart-workout-ui.test.mjs tests/smart-program-builder.test.mjs tests/training-analytics.test.mjs tests/pain-modifications.test.mjs tests/pain-modification-store.test.mjs tests/pain-review-lifecycle.test.mjs tests/pain-workspace-auth.test.mjs tests/pain-modifications-owner-ui.test.mjs
+        run: node --experimental-strip-types --test tests/set-load.test.mjs tests/smart-training-5-1.test.mjs tests/smart-training-5-2.test.mjs tests/smart-training-5-3.test.mjs tests/smart-training-5-4.test.mjs tests/smart-training-5-5.test.mjs tests/smart-coach-8.test.mjs tests/smart-coach-8-ui.test.mjs tests/staff-activity.test.mjs tests/smart-progress-6.test.mjs tests/smart-progress-6-1.test.mjs tests/smart-progress-6-ui.test.mjs tests/progress-dashboard.test.mjs tests/adaptive-progression.test.mjs tests/assisted-load-metrics.test.mjs tests/program-progression.test.mjs tests/smart-workout-ui.test.mjs tests/smart-program-builder.test.mjs tests/training-analytics.test.mjs tests/pain-modifications.test.mjs tests/pain-modification-store.test.mjs tests/pain-review-lifecycle.test.mjs tests/pain-workspace-auth.test.mjs tests/pain-modifications-owner-ui.test.mjs
       - name: Bilingual synthetic component acceptance
         env:
           DC_CHROMIUM: /usr/bin/google-chrome
         run: |
           node --experimental-strip-types scripts/smart-training-browser.mjs
           node --experimental-strip-types scripts/coach-training-decisions-browser.mjs
+          node --experimental-strip-types scripts/smart-coach-browser.mjs
           node --experimental-strip-types scripts/smart-progress-browser.mjs
           node --experimental-strip-types scripts/pain-modifications-browser.mjs
       - name: Upload synthetic screenshots and results
@@ -44,6 +45,7 @@ jobs:
           path: |
             apps/doctorcoach-standalone/.sites-runtime/smart-training-evidence
             apps/doctorcoach-standalone/.sites-runtime/coach-decision-evidence
+            apps/doctorcoach-standalone/.sites-runtime/smart-coach-evidence
             apps/doctorcoach-standalone/.sites-runtime/smart-progress-evidence
             apps/doctorcoach-standalone/.sites-runtime/pain-review-evidence
           if-no-files-found: warn

@@ -352,3 +352,48 @@
 .dc-weight-legend .dc-weight-seven{border-color:#159b72;border-top-style:dashed}
 .dc-weight-reading span{font-size:.85rem}
 @media(max-width:480px){.dc-comparison-plot text{font-size:22px}.dc-comparison-chart .dc-progress-chart-options button{min-width:56px}}
+
+/* Smart Coach 8.0 — one responsive, scope-aware trainer roster. */
+.dc-smart-coach{display:grid;gap:16px;min-width:0;max-width:100%;padding:clamp(12px,2vw,22px);border:1px solid var(--dc-border,var(--line));border-radius:22px;background:var(--dc-surface,var(--card))}
+.dc-smart-coach h2,.dc-smart-coach h3,.dc-smart-coach p{margin:0}
+.dc-smart-coach-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.dc-smart-coach-header h2{font-size:clamp(1.4rem,3vw,2rem);margin:5px 0}
+.dc-smart-coach-header p,.dc-coach-week small,.dc-coach-list-tools small{color:var(--muted);font-size:.85rem}
+.dc-coach-summary-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.dc-coach-summary-tile{display:grid;text-align:start;gap:9px;min-width:0;padding:14px;border-radius:16px;border:1px solid var(--dc-border,var(--line));background:var(--dc-surface-elevated,var(--raised));font:inherit;color:var(--text);cursor:pointer}
+.dc-coach-summary-tile[aria-pressed=true]{outline:2px solid var(--dc-chart-1,var(--accent));outline-offset:-2px}
+.dc-coach-summary-tile strong{font-size:clamp(1.65rem,3vw,2.15rem);font-variant-numeric:tabular-nums;line-height:1}
+.dc-coach-summary-tile span{font-size:.85rem;overflow-wrap:anywhere}
+.dc-coach-summary-tile[data-coach-filter=attention] svg{color:#c47b24}.dc-coach-summary-tile[data-coach-filter=progress] svg{color:#159b72}.dc-coach-summary-tile[data-coach-filter=messages] svg{color:#4c90df}
+.dc-coach-week{display:grid;gap:10px;padding:16px;border:1px solid var(--dc-border,var(--line));border-radius:16px;background:var(--dc-surface-elevated,var(--raised))}
+.dc-coach-week>div:first-child{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.dc-coach-week strong{font-size:1.8rem;font-variant-numeric:tabular-nums}
+.dc-coach-bar{height:9px;border-radius:99px;background:var(--dc-border,var(--line));overflow:hidden}
+.dc-coach-bar i{display:block;height:100%;background:#159b72;border-radius:99px}
+.dc-coach-list-tools{display:grid;gap:10px;min-width:0}
+.dc-coach-extra-filters,.dc-coach-actions,.dc-coach-preview-tabs,.dc-coach-pager{display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0}
+.dc-coach-extra-filters button{min-height:44px;font-size:.8rem}
+.dc-coach-extra-filters button[aria-pressed=true],.dc-coach-preview-tabs button[aria-pressed=true]{outline:2px solid var(--dc-chart-1,var(--accent));outline-offset:-2px}
+.dc-coach-body,.dc-coach-roster{display:grid;gap:12px;min-width:0;align-items:start}
+.dc-coach-client{display:grid;gap:10px;min-width:0;padding:14px;border:1px solid var(--dc-border,var(--line));border-radius:16px;background:var(--dc-surface-elevated,var(--raised))}
+.dc-coach-main{display:flex;align-items:center;gap:10px;text-align:start;color:inherit;background:none;border:0;padding:0;min-width:0;min-height:48px;cursor:pointer;font:inherit}
+.dc-coach-main[aria-pressed=true]{outline:2px solid var(--dc-chart-1,var(--accent));outline-offset:5px;border-radius:9px}
+.dc-coach-avatar{display:grid;place-items:center;flex:0 0 42px;height:42px;border-radius:50%;background:var(--dc-border,var(--line));font-size:.85rem;font-weight:750}
+.dc-coach-person{display:grid;gap:3px;flex:1;min-width:0;overflow-wrap:anywhere}
+.dc-coach-person small,.dc-coach-activity,.dc-coach-reason{font-size:.82rem;color:var(--muted);overflow-wrap:anywhere}
+.dc-coach-status{flex:none;font-size:.73rem;font-weight:700;padding:5px 8px;border-radius:99px;border:1px solid var(--dc-border,var(--line));white-space:nowrap}
+.dc-coach-status[data-kind=attention]{background:#f7dfbf;color:#854300}
+.dc-coach-status[data-kind=progress]{background:#d5f3e3;color:#126742}
+.dc-coach-status[data-kind=stable],.dc-coach-status[data-kind=unknown]{background:var(--dc-border,var(--line));color:var(--text)}
+.dc-coach-chevron{flex:none}.dc-smart-coach[dir=ltr] .dc-coach-chevron{transform:rotate(180deg)}
+.dc-coach-activity{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+.dc-coach-activity strong{color:var(--text);font-size:.85rem;font-variant-numeric:tabular-nums}
+.dc-coach-actions .button{flex:1 1 auto;min-height:44px;font-size:.8rem;padding-inline:9px;white-space:normal;min-width:0}
+.dc-coach-preview{display:grid;gap:14px;min-width:0;padding:16px;border:1px solid var(--dc-border,var(--line));border-radius:18px;background:var(--dc-surface-elevated,var(--raised));overflow-wrap:anywhere;scroll-margin-top:100px}
+.dc-coach-preview header{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.dc-coach-preview header button{min-height:44px;min-width:44px}
+.dc-coach-preview-tabs button{flex:1 1 auto;min-height:44px;padding-inline:8px;font-size:.8rem}
+.dc-coach-pager{justify-content:center}
+@media(min-width:1051px){.dc-coach-has-preview{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)}.dc-coach-preview{position:sticky;top:90px}.dc-coach-roster:not(.dc-coach-has-preview .dc-coach-roster){grid-template-columns:repeat(2,minmax(0,1fr))}.dc-coach-pager{grid-column:1/-1}}
+@media(max-width:650px){.dc-coach-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dc-coach-summary-tile{padding:12px}.dc-coach-client{padding:11px}.dc-coach-avatar{flex-basis:34px;height:34px}.dc-coach-chevron{display:none}.dc-coach-main{gap:7px}.dc-coach-status{padding:5px;font-size:.7rem}}
+.dc-coach-program-preview{display:grid;gap:8px;min-width:0}.dc-coach-program-preview>div{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--dc-border,var(--line));overflow-wrap:anywhere}.dc-coach-program-preview small{color:var(--muted);font-size:.8rem}
