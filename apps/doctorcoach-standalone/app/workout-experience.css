@@ -415,3 +415,9 @@
 .dc-cycle-prescription{display:flex;gap:8px;flex-wrap:wrap;align-items:center;min-width:0}.dc-cycle-day,.dc-coach-program-preview{display:grid;gap:6px}.dc-cycle-day>div,.dc-cycle-compare-list>div{display:grid;gap:4px;border-bottom:1px solid var(--dc-border,var(--line));padding:8px 0;overflow-wrap:anywhere}.dc-cycle-day small,.dc-cycle-compare-list small{color:var(--muted)}
 .dc-prescription-compare{border:1px solid var(--dc-border,var(--line));border-radius:12px;padding:12px;min-width:0}.dc-prescription-compare>summary{font-weight:700;cursor:pointer;min-height:36px;align-content:center}.dc-prescription-compare[open]>*+*{margin-top:10px}.dc-cycle-compare-counts{display:flex;gap:10px;flex-wrap:wrap}.dc-cycle-batch-list{display:grid;gap:6px;max-height:280px;overflow-y:auto}
 @media(max-width:480px){.dc-cycle-planner,.dc-cycle-editor,.dc-cycle-selected{padding:10px}.dc-cycle-fields{grid-template-columns:1fr}.dc-cycle-timeline button{min-width:104px}.dc-cycle-weeks{grid-template-columns:repeat(2,minmax(0,1fr))}.dc-cycle-entry .button{width:100%}}
+
+/* Smart Coach 11.0 — compact calendar evidence and review prompt */
+.dc-coach-calendar-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px 12px;padding:9px 12px;border-radius:10px;background:var(--dc-border,var(--line));font-size:.83rem;min-width:0}
+.dc-coach-calendar-row small{flex-basis:100%;color:var(--muted)}
+.dc-coach-next-action{font-size:.85rem;font-weight:600;margin:0;overflow-wrap:anywhere}
+.dc-coach-next-action small{font-weight:400;color:var(--muted)}
