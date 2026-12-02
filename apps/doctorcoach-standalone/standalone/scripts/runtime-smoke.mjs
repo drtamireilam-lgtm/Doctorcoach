@@ -78,6 +78,20 @@ try{
  const firstOccurrence=randomUUID(),secondOccurrence=randomUUID();
  await json('/api/program',{occurrenceId:firstOccurrence,exerciseId:'goblet',sets:2,reps:5,weight:100,targetRpe:8,effortScale:'rir',unit:'reps',notes:'',side:'left',warmupSets:[{amount:10,weight:20},{amount:5,weight:60}]});
  await json('/api/program',{occurrenceId:secondOccurrence,exerciseId:'goblet',sets:3,reps:6,weight:80,targetRpe:9,effortScale:'rpe',unit:'reps',notes:''});
+ // Built API checks: calendar stays private, scheduling never creates a session.
+ const calendarDay=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jerusalem',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ const calendarUrl='/api/training-calendar?from='+calendarDay+'&to='+calendarDay;
+ const calendarPayload={action:'schedule',day:calendarDay,version:0,kind:'workout',dayId:'1',planMode:'self',programId:null,reminder:true,expectedOwnerId:owner};
+ assert.equal((await request('/api/training-calendar',{...calendarPayload,expectedOwnerId:'wrong-account'})).status,409);
+ assert.equal((await json(calendarUrl)).entries.length,0);
+ await json('/api/training-calendar',calendarPayload);
+ const calendarHttp=await request(calendarUrl);assert.equal(calendarHttp.status,200);assert.match(calendarHttp.headers.get('cache-control'),/no-store/);
+ const calendarLoaded=await calendarHttp.json();assert.equal(calendarLoaded.entries.length,1);assert.equal(calendarLoaded.entries[0].reminder,true);
+ assert.equal(calendarLoaded.actual.length,0);assert.equal((await request('/api/training-calendar',calendarPayload)).status,409);
+ await json('/api/training-calendar',{action:'delete',day:calendarDay,version:1,confirmed:true,expectedOwnerId:owner});
+ assert.equal((await json(calendarUrl)).entries.length,0);
+ console.log('PASS: built calendar HTTP owner binding, persistence, no-store, version conflict and deletion.');
+
  await json('/api/program',{occurrenceId:randomUUID(),exerciseId:'leg-press',sets:2,reps:10,weight:105*.45359237,load:{sourceValue:105,sourceUnit:'lb',basis:'total'},unit:'reps',notes:''});
  await json('/api/program',{occurrenceId:randomUUID(),exerciseId:'adduction',sets:2,reps:10,weight:135*.45359237,load:{sourceValue:135,sourceUnit:'lb',basis:'per-side'},unit:'reps',notes:''});
  const loadProgram=await json('/api/program');assert.equal(loadProgram.items.length,4);assert.equal(loadProgram.items[2].load.sourceValue,105);assert.equal(loadProgram.items[2].weight,105*.45359237);
