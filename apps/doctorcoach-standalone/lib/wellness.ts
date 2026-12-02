@@ -1,7 +1,7 @@
 import {inputRecord,integerField,textField,validId} from './care.ts';
 import {TrainingError} from './training.ts';
 import {bodyMetrics} from './body-measurements.ts';
-import {nutritionAssessmentFields,nutritionWeeklyFields,nutritionWeeklyOptions} from './nutrition-care-pathway.ts';
+import {nutritionAssessmentFields,nutritionDiaryFields,nutritionReviewFields,nutritionWeeklyFields,nutritionWeeklyOptions} from './nutrition-care-pathway.ts';
 import {rehabStages,parseMilestones} from './rehab-journey.ts';
 export const recoveryOptionalFields=['sleepQuality','recovery','soreness','fatigue'] as const;
 export const bodyRegions=['כתף','מרפק','שורש כף יד','צוואר','גב תחתון','ירך','ברך','קרסול'] as const;
@@ -22,14 +22,16 @@ export function parseWellness(kind:WellnessKind,input:unknown):WellnessRecord['d
   const measurements=Object.fromEntries(bodyMetrics.filter(m=>['weight','waist','hip'].includes(m.key)||p[m.key]!==undefined).map(m=>[m.key,num(m.key,m.he,m.min,m.max)]));
   const hasMeasurement=Object.values(measurements).some(v=>v!==null);
   const adherence=p.adherence===undefined||p.adherence===null||p.adherence===''?null:integerField(p.adherence,'התמדה בתוכנית',0,10);
-  if(!hasMeasurement&&adherence===null)throw new TrainingError('יש להזין לפחות מדידה אחת או דיווח התמדה.');
-  const dayType=hasMeasurement&&(p.dayType===undefined||p.dayType===null||p.dayType===''||p.dayType==='unspecified')?null:pick(p.dayType,'סוג יום',['training','rest']);
+  const diary=Object.fromEntries(nutritionDiaryFields.filter(key=>p[key]!==undefined).map(key=>[key,text(key,key,1500)]));
+  const note=text('note','דיווח תזונה',1500);
+  if(!hasMeasurement&&adherence===null&&!note.trim()&&!Object.values(diary).some(v=>v.trim()))throw new TrainingError('יש להזין לפחות מדידה אחת, דיווח התמדה או תיעוד ביומן.');
+  const dayType=(p.dayType===undefined||p.dayType===null||p.dayType===''||p.dayType==='unspecified')?null:pick(p.dayType,'סוג יום',['training','rest']);
   const {weight,waist,hip,...extra}=measurements;
-  return {weight,waist,hip,adherence,dayType,note:text('note','דיווח תזונה',1500),...extra};
+  return {weight,waist,hip,adherence,dayType,note,...extra,...diary};
  }
  case 'readiness':return {sleep:num('sleep','שעות שינה',0,24,true),energy:integerField(p.energy,'אנרגיה',0,10),stress:integerField(p.stress,'עומס מורגש',0,10),note:text('note','תחושה היום',1000),...Object.fromEntries(recoveryOptionalFields.filter(key=>p[key]!==undefined).map(key=>[key,p[key]===null||p[key]===''?null:integerField(p[key],'מדד התאוששות',0,10)]))};
  case 'weekly':return {success:text('success','מה עבד השבוע',2000,2),difficulty:text('difficulty','מה היה קשה'),question:text('question','שאלה לדיאטן'),...Object.fromEntries(nutritionWeeklyFields.filter(key=>p[key]!==undefined).map(key=>[key,pick(p[key],key,nutritionWeeklyOptions[key])]))};
- case 'weeklyReview':return {response:text('response','מענה הדיאטן',4000,2)};
+ case 'weeklyReview':return {response:text('response','מענה הדיאטן',4000,2),...Object.fromEntries(nutritionReviewFields.filter(key=>p[key]!==undefined).map(key=>[key,text(key,'נושאים למעקב',1500)]))};
  case 'rehab':return {...(p.episodeId?{episodeId:validId(p.episodeId)}:{}),region:pick(p.region,'אזור בגוף',bodyRegions),side:pick(p.side,'צד',['ימין','שמאל','מרכז']),motion:text('motion','תנועה שנמדדה',100,2),pain:integerField(p.pain,'כאב',0,10),rom:num('rom','טווח תנועה במעלות',0,360),functionScore:integerField(p.functionScore,'תפקוד',0,10),response:pick(p.response,'תגובה לאימון',['לפני אימון','אחרי אימון','למחרת','ללא אימון']),note:text('note','הערה',1500)};
  case 'episode':return {label:text('label','שם הפציעה או הבעיה',150,2),region:pick(p.region,'אזור בגוף',bodyRegions),side:pick(p.side,'צד',['ימין','שמאל','מרכז']),status:pick(p.status,'מצב',['active','closed'])};
  case 'return':return {...(p.episodeId?{episodeId:validId(p.episodeId)}:{}),stage:pick(p.stage,'שלב חזרה',rehabStages),goal:text('goal','יעד',1500,2),criteria:text('criteria','תנאים להתקדמות',3000,2),limits:text('limits','מגבלות והנחיות',3000),milestones:parseMilestones(p.milestones)};

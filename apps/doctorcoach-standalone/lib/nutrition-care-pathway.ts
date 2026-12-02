@@ -1,5 +1,7 @@
 import type {WellnessBundle,WellnessRecord} from './wellness.ts';
-export const nutritionAssessmentFields=['diagnoses','medications','supplements','accessNeeds'] as const;
+export const nutritionAssessmentFields=['diagnoses','medications','supplements','accessNeeds','labContext','careQuestions'] as const;
+export const nutritionReviewFields=['followUp'] as const;
+export const nutritionDiaryFields=['mealDescription','toleranceNotes','hydrationContext'] as const;
 export const nutritionWeeklyFields=['appetite','tolerance','access'] as const;
 export const nutritionWeeklyOptions={
  appetite:['not-reported','usual','reduced','increased','variable'],

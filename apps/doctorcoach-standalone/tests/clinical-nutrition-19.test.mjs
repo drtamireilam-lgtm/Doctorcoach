@@ -27,3 +27,16 @@ test('care pathway reflects documentation, matches weekly replies by slot, and d
 test('Lior is an explicitly supplied clinical dietitian profile, not an account grant or photo publication',()=>{
  const l=visibleTeamProfiles.find(p=>p.id==='lior');assert.equal(l.name,'ליאור זליקסון');assert.equal(l.instagram,'');assert.ok(!photoMembers.includes('lior'));assert.ok(l.bio.includes('אימות מקצועי'));
 });
+test('food and tolerance journal can be recorded without weighing, targets or calorie calculations',()=>{
+ const p=parseWellness('daily',{mealDescription:'Synthetic account of meals',toleranceNotes:'Synthetic experience',hydrationContext:'Synthetic drinks',dayType:'unspecified'});
+ assert.equal(p.mealDescription,'Synthetic account of meals');assert.equal(p.toleranceNotes,'Synthetic experience');assert.equal(p.hydrationContext,'Synthetic drinks');
+ assert.equal(p.weight,null);assert.equal(p.adherence,null);assert.equal(p.dayType,null);
+ assert.throws(()=>parseWellness('daily',{mealDescription:'   '}));
+ assert.throws(()=>parseWellness('daily',{mealDescription:'x'.repeat(1501)}));
+});
+test('patient-provided lab context and professional follow-up topics remain human-authored text',()=>{
+ const a=parseWellness('assessment',{goal:'Synthetic goal',labContext:'SYNTHETIC test date and units',careQuestions:'SYNTHETIC question'});
+ assert.equal(a.labContext,'SYNTHETIC test date and units');assert.equal(a.careQuestions,'SYNTHETIC question');
+ const r=parseWellness('weeklyReview',{response:'Synthetic response',followUp:'Synthetic topic to discuss'});
+ assert.equal(r.followUp,'Synthetic topic to discuss');assert.throws(()=>parseWellness('weeklyReview',{response:'Synthetic response',followUp:'x'.repeat(1501)}));
+});

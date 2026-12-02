@@ -1,4 +1,4 @@
-import {nutritionAssessmentFields,nutritionWeeklyFields} from './nutrition-care-pathway.ts';
+import {nutritionAssessmentFields,nutritionDiaryFields,nutritionReviewFields,nutritionWeeklyFields} from './nutrition-care-pathway.ts';
 import {requireNutritionCredential,nutritionCredentialGuard} from './nutrition-authority.ts';
 import {requireWellnessWriteAccess,wellnessWriteGuard} from './wellness-write-guard.ts';
 import {healthConsentGuard,requireHealthConsent} from './consent-server.ts';
@@ -69,7 +69,7 @@ export function wellnessStore(db:D1Database,config:CareConfig={}){
   // fields from the same owner/version; an explicit null still clears the measurement.
   if(kind==='daily'&&version>0){
    const previous=await db.prepare("SELECT content_json FROM wellness_records WHERE id=? AND client_id=? AND kind='daily' AND slot=? AND version=?").bind(id,clientId,day,version).first<{content_json:string}>();
-   if(previous){const old=JSON.parse(previous.content_json);for(const metric of extraBodyMetrics)if(raw[metric.key]===undefined&&old[metric.key]!==undefined)raw[metric.key]=old[metric.key];}
+   if(previous){const old=JSON.parse(previous.content_json);for(const key of [...extraBodyMetrics.map(m=>m.key),...nutritionDiaryFields])if(raw[key]===undefined&&old[key]!==undefined)raw[key]=old[key];}
   }
   // Old readiness forms do not know the new optional recovery dimensions. Omission
   // preserves a saved value, explicit null clears it; same day/version only.
@@ -78,9 +78,9 @@ export function wellnessStore(db:D1Database,config:CareConfig={}){
    if(previous){const old=JSON.parse(previous.content_json);for(const key of recoveryOptionalFields)if(raw[key]===undefined&&old[key]!==undefined)raw[key]=old[key];}
   }
   // Older nutrition forms must not erase newly recorded clinical context.
-  if((kind==='assessment'||kind==='weekly')&&version>0){
+  if((kind==='assessment'||kind==='weekly'||kind==='weeklyReview')&&version>0){
    const slot=kind==='assessment'?'current':day,previous=await db.prepare('SELECT content_json FROM wellness_records WHERE id=? AND client_id=? AND kind=? AND slot=? AND version=?').bind(id,clientId,kind,slot,version).first<{content_json:string}>();
-   if(previous){const old=JSON.parse(previous.content_json);for(const key of kind==='assessment'?nutritionAssessmentFields:nutritionWeeklyFields)if(raw[key]===undefined&&old[key]!==undefined)raw[key]=old[key];}
+   if(previous){const old=JSON.parse(previous.content_json);for(const key of kind==='assessment'?nutritionAssessmentFields:kind==='weekly'?nutritionWeeklyFields:nutritionReviewFields)if(raw[key]===undefined&&old[key]!==undefined)raw[key]=old[key];}
   }
   const data=parseWellness(kind,raw);
   if(kind==='plan'&&data.mode==='macros'&&['calories','protein','carbs','fat'].some(k=>data[k]===null))throw new TrainingError('בתוכנית לפי ערכים יש למלא קלוריות וחלבון, פחמימות ושומן.');
