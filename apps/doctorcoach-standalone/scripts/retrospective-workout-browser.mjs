@@ -24,6 +24,8 @@ await f.training.savePlan(client.userId, {
   occurrenceId: "synthetic-a",
   dayId: "1",
 });
+// A personal plan can remain in history after the subscription expires.
+f.sql.prepare("UPDATE training_access SET self_until='2020-01-01' WHERE user_id=?").run(client.userId);
 const store = retrospectiveWorkoutStore(f.db),
   fixture = join(root, ".sites-runtime/retrospective"),
   output = join(fixture, "evidence");
@@ -236,6 +238,7 @@ try {
             .waitFor();
           const feed = await f.training.feed(client.userId);
           assert.equal(feed.history.length, 1);
+          assert.equal(f.sql.prepare("SELECT self_until FROM training_access WHERE user_id=?").get(client.userId).self_until,"2020-01-01");
           assert.equal(feed.history[0].retrospective.date, "2026-10-20");
           assert.equal(feed.history[0].retrospective.time, "19:45");
           assert.equal(feed.history[0].retrospective.performedAt, "2026-10-20T16:45:00.000Z");

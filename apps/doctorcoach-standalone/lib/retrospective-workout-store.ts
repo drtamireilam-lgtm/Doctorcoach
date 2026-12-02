@@ -1,11 +1,10 @@
 import { TrainingError, isRecord, withOccurrenceIds } from "./training.ts";
 import { trainingStore, trainingSessionFromRow } from "./training-store.ts";
 import { trainingAccess } from "./training-access.ts";
-import { trainingWriteGuard } from "./training-write-guard.ts";
+import { workspaceAssignmentGuard, workspaceProgramId } from "./coach-workspace-guard.ts";
 import { healthConsentGuard, requireHealthConsent } from "./consent-server.ts";
-import { requireTrainingAllowed } from "./safety-store.ts";
 import { combineCareGuards } from "./care-write-guard.ts";
-import type { ProgramAuthorConfig } from "./program-author.ts";
+import { programAuthorGuard, type ProgramAuthorConfig } from "./program-author.ts";
 import {
   israelDateStart,
   parseRetrospectiveWorkout,
@@ -85,16 +84,18 @@ export function retrospectiveWorkoutStore(
       programToken: await hash([access.mode, access.programId, plan]),
     };
   }
+  // Recording activity that already occurred is not authorization to begin a workout.
+  // Keep the existing health-data consent policy; no plan, subscription or clinical
+  // clearance for future training is required to record or correct personal history.
+  async function canRecord(owner: string) {
+    const guard = healthConsentGuard(owner);
+    const result = await db.prepare(`SELECT CASE WHEN ${guard.sql} THEN 1 ELSE 0 END AS allowed`)
+      .bind(...guard.args).first<{allowed:number}>();
+    return !!result?.allowed;
+  }
   async function authorize(owner: string) {
     await requireHealthConsent(db, owner);
-    await requireTrainingAllowed(db, owner);
-    const ctx = await context(owner);
-    if (!ctx.access.canStart)
-      throw new TrainingError(
-        "אין כרגע הרשאה לשמירת אימון. התוכנית וההרשאות הקיימות נשארות ללא שינוי.",
-        403,
-      );
-    return ctx;
+    return context(owner);
   }
   async function entry(owner: string, id: string) {
     const row = await db.prepare("SELECT * FROM training_sessions WHERE id=? AND owner_id=? AND status='completed' AND retrospective_json IS NOT NULL")
@@ -116,35 +117,34 @@ export function retrospectiveWorkoutStore(
         409,
       );
   }
-  // The mutation guard covers the current entitlement, consent, readiness and exact coached snapshot.
-  async function writeGuard(
-    owner: string,
-    ctx: Awaited<ReturnType<typeof context>>,
-  ) {
-    const base = combineCareGuards(
-      trainingWriteGuard(
-        owner,
-        { planMode: ctx.access.mode, programId: ctx.programId },
-        config,
-      ),
-      healthConsentGuard(owner),
-    );
-    if (ctx.access.mode === "coached")
-      return combineCareGuards(base, {
-        sql: ctx.programId?.startsWith("workspace-")
-          ? "EXISTS(SELECT 1 FROM workspace_programs WHERE id=? AND client_id=? AND items_json=?)"
-          : "EXISTS(SELECT 1 FROM care_programs WHERE id=? AND client_id=? AND items_json=?)",
-        args: [ctx.programId!, owner, JSON.stringify(ctx.plan)],
+  // Free logging has no relationship to current training access. Only when a
+  // new entry cites a program do we recheck that exact, currently visible plan.
+  function writeGuard(owner: string, ctx: Awaited<ReturnType<typeof context>>, source: unknown) {
+    const consent = healthConsentGuard(owner);
+    if (source !== "program") return consent;
+    if (ctx.access.mode === "coached") {
+      const id = ctx.programId;
+      if (!id) throw new TrainingError("אין תוכנית משויכת לתיעוד; אפשר לבחור אימון חופשי.", 409);
+      const items = JSON.stringify(ctx.plan);
+      if (workspaceProgramId(id)) return combineCareGuards(consent, workspaceAssignmentGuard(owner,id,items));
+      const author = programAuthorGuard(config);
+      return combineCareGuards(consent, {
+        sql: `EXISTS(SELECT 1 FROM training_access a JOIN care_programs p ON p.id=a.program_id AND p.client_id=a.user_id
+          JOIN care_connections c ON c.client_id=p.client_id AND c.staff_email=p.author_email
+          LEFT JOIN care_staff s ON s.email=p.author_email WHERE a.user_id=? AND a.mode='coached'
+          AND a.program_id=? AND p.applied_at IS NOT NULL AND c.active=1 AND c.scope='care'
+          AND ${author.sql} AND p.items_json=?)`,
+        args: [owner,id,...author.args,items],
       });
-    return combineCareGuards(base, {
-      sql: `(${selfSnapshotSql})=?`,
-      args: [owner, ctx.selfFingerprint!],
+    }
+    return combineCareGuards(consent, {
+      sql: `EXISTS(SELECT 1 FROM training_access WHERE user_id=? AND mode='self') AND (${selfSnapshotSql})=?`,
+      args: [owner,owner,ctx.selfFingerprint!],
     });
   }
   return {
     async loadEntry(owner: string, id: string) {
       const session = await entry(owner, id), meta = session.retrospective!;
-      const access = await trainingAccess(db, owner, config);
       const draft: RetrospectiveDraft = {
         requestId: session.id, version: session.version, source: meta.source,
         programId: session.programId, dayId: workoutDayId(session.items[0]),
@@ -163,11 +163,10 @@ export function retrospectiveWorkoutStore(
             : item.results.map(set => ({done: set.done, amount: set.amount, weight: set.weight, actualRpe: set.actualRpe ?? null})),
         })),
       };
-      return {draft, plan: meta.prescription, programId: session.programId, programToken: "", canSave: access.canStart};
+      return {draft, plan: meta.prescription, programId: session.programId, programToken: "", canSave: await canRecord(owner)};
     },
     async correct(owner: string, payload: unknown) {
       await requireHealthConsent(db, owner);
-      await requireTrainingAllowed(db, owner);
       if (!isRecord(payload) || typeof payload.requestId !== "string") throw new TrainingError("רישום לא תקין.");
       const original = await entry(owner, payload.requestId), meta = original.retrospective!;
       // Version is part of the correction identity: an identical retry of one edit
@@ -178,9 +177,8 @@ export function retrospectiveWorkoutStore(
           (payload.programId ?? null) !== (original.programId ?? null) ||
           String(payload.dayId ?? "1") !== workoutDayId(original.items[0]))
         throw new TrainingError("התיעוד השתנה. טענו מחדש לפני תיקון.", 409);
-      const ctx = await authorize(owner);
       const parsed = parseRetrospectiveWorkout(payload, meta.prescription);
-      const guard = combineCareGuards(trainingWriteGuard(owner, {planMode: ctx.access.mode, programId: ctx.programId}, config), healthConsentGuard(owner));
+      const guard = healthConsentGuard(owner);
       const nextDay = new Date(Date.parse(parsed.date + "T12:00:00Z") + 86400000).toISOString().slice(0,10);
       const duplicateSql = "NOT EXISTS(SELECT 1 FROM training_sessions WHERE owner_id=? AND id<>? AND status='completed' AND COALESCE(finished_at,started_at)>=? AND COALESCE(finished_at,started_at)<?)";
       const duplicateArgs = [owner, original.id, israelDateStart(parsed.date), israelDateStart(nextDay)];
@@ -205,7 +203,7 @@ export function retrospectiveWorkoutStore(
           .bind(JSON.stringify(parsed.items), parsed.at, parsed.at, parsed.before ?? 0, parsed.after, planned, completed,
             JSON.stringify({...original.finishFeedback, note: parsed.note}), JSON.stringify(metadata), ...args),
         // A guarded statement can affect zero rows without throwing (for example
-        // entitlement expiry between statements). Keep no journal for a denied edit.
+        // consent withdrawal between statements). Keep no journal for a denied edit.
         db.prepare(`DELETE FROM retrospective_workout_revisions WHERE session_id=? AND owner_id=? AND version=? AND corrected_at=? AND snapshot_json=? AND NOT EXISTS(SELECT 1 FROM training_sessions WHERE id=? AND owner_id=? AND json_extract(retrospective_json,'$.correctionFingerprint')=?)`)
           .bind(original.id,owner,original.version,at,auditSnapshot,original.id,owner,fingerprint),
       ]);
@@ -230,7 +228,7 @@ export function retrospectiveWorkoutStore(
         plan: withOccurrenceIds(ctx.plan),
         programId: ctx.programId,
         programToken: ctx.programToken,
-        canSave: ctx.access.canStart,
+        canSave: await canRecord(owner),
       };
     },
     async saveDraft(owner: string, payload: unknown) {
@@ -248,7 +246,7 @@ export function retrospectiveWorkoutStore(
           "האימון כבר נשמר בהיסטוריה; לא ניתן להחזיר אותו לטיוטה.",
           409,
         );
-      const g = await writeGuard(owner, ctx),
+      const g = writeGuard(owner, ctx, payload.source),
         at = new Date().toISOString();
       const row =
         Number(payload.version) === 0
@@ -295,7 +293,6 @@ export function retrospectiveWorkoutStore(
     },
     async submit(owner: string, payload: unknown) {
       await requireHealthConsent(db, owner);
-      await requireTrainingAllowed(db, owner);
       if (!isRecord(payload)) throw new TrainingError("רישום לא תקין.");
       const content = Object.fromEntries(
           Object.entries(payload).filter(
@@ -316,7 +313,7 @@ export function retrospectiveWorkoutStore(
       const ctx = await authorize(owner);
       checkProgram(payload, ctx);
       const parsed = parseRetrospectiveWorkout(payload, ctx.plan),
-        g = await writeGuard(owner, ctx);
+        g = writeGuard(owner, ctx, payload.source);
       const nextDay = new Date(
           Date.parse(parsed.date + "T12:00:00Z") + 86400000,
         )
