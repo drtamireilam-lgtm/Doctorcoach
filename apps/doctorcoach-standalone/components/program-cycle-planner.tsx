@@ -1,4 +1,5 @@
 'use client';
+import {SmartGoals} from './smart-goals';
 import {TrainingCalendar} from './training-calendar';
 import {useEffect,useRef,useState} from 'react';
 import {CalendarRange,Copy,Plus,Trash2,ChevronUp,ChevronDown} from 'lucide-react';
@@ -32,7 +33,7 @@ export function ProgramCyclePlanner(props:Props){
  return <section className="dc-cycle-planner care-stack" data-program-cycles data-no-translate onKeyDown={e=>{if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault();}} dir={en?'ltr':'rtl'}>
   <header className="dc-cycle-header"><div><span className="eyebrow">Smart Program 9.0</span><h3>{t('מחזורי אימון','Training cycles')}</h3></div><button type="button" className="button primary" disabled={props.disabled||resource.loading||!!resource.error||!resource.data||resource.data.cycles.length>=cycleLimits.cycles} onClick={create}><Plus size={17}/>{t('מחזור חדש','New cycle')}</button></header>
   <p className="care-muted">{t('בנו תוכנית לשבועות ולחודשים מראש, לפי בלוקים. כל בלוק הוא תוכנית אימון נפרדת בעורך. המעבר בין בלוקים אינו מפרסם תוכנית או משנה אימונים אוטומטית.','Plan weeks and months in blocks. Each block is a separate workout prescription. Moving between blocks never publishes or changes workouts automatically.')}</p>
-  <TrainingCalendar clientId={props.clientId} workspaceId={props.workspaceId}/>
+  <TrainingCalendar clientId={props.clientId} workspaceId={props.workspaceId}/><SmartGoals clientId={props.clientId} workspaceId={props.workspaceId}/>
   {resource.loading?<p role="status">{t('טוענים מחזורים שמורים…','Loading saved cycles…')}</p>:resource.error||!resource.data?<p role="alert">{t('לא ניתן לטעון את המחזורים העדכניים.','Current cycles are unavailable.')} <button type="button" className="text-button" onClick={resource.reload}>{t('רענון','Refresh')}</button></p>:<>
    <div className="dc-cycle-list">{resource.data.cycles.map(c=><button type="button" key={c.id} className="dc-cycle-list-item" aria-pressed={selected===c.id} onClick={()=>choose(c.id)}><strong><bdi>{c.title}</bdi></strong><small><bdi>{c.startDay}</bdi> · {c.weeks} {t('שבועות','weeks')} · {c.blockCount} {t('בלוקים','blocks')}</small></button>)}</div>
    {!resource.data.cycles.length&&!fresh&&<p>{t('אין מחזורים עדיין. צרו את המחזור הראשון.','No cycles yet. Create your first cycle.')}</p>}

@@ -7,7 +7,7 @@ type RequestRow={id:string;user_id:string;requester_email:string|null;kind:strin
 type Job={user_id:string;request_id:string;state:string;started_at:string;completed_at:string|null};
 // Exact ownership predicates only. Shared catalogs and staff records are excluded.
 export const deletionScopes=[
- ['training_calendar_entries','owner_id'],['coach_program_cycles','client_id'],['coach_program_cycles','owner_id'],['pain_modification_reviews','owner_id'],
+ ['personal_goals','owner_id'],['personal_goals','author_id'],['training_calendar_entries','owner_id'],['coach_program_cycles','client_id'],['coach_program_cycles','owner_id'],['pain_modification_reviews','owner_id'],
  ['activity_cardio_weekly_goals','owner_id'],['activity_step_days','owner_id'],['activity_shares','owner_id'],['activity_step_goals','owner_id'],['activity_connections','owner_id'],
  ['staff_workout_reviews','client_id'],['staff_workout_reviews','staff_id'],['care_tasks','client_id'],['workspace_client_events','client_id'],['workspace_messages','client_id'],['workspace_chat_reads','client_id'],['workspace_programs','client_id'],['workspace_drafts','client_id'],['workspace_clients','client_id'],['coach_program_templates','owner_id'],['import_exercise_mappings','owner_id'],['google_calendar_connection','owner_id'],['google_calendar_states','user_id'],
  ['pilot_redemptions','user_id'],['program_items','owner_id'],['workout_logs','owner_id'],['exercise_favorites','owner_id'],
@@ -38,7 +38,7 @@ export function accountDeletionStore(db:D1Database,bucket:Bucket|null,adminEmail
  }
  async function fileRows(target:string){return (await db.prepare('SELECT id,object_key FROM media_assets WHERE owner_id=? UNION ALL SELECT id,object_key FROM private_documents WHERE client_id=?').bind(target,target).all<{id:string;object_key:string}>()).results;}
  return {
-  async preview(actor:StaffIdentity,id:string){const {job,target}=await resolve(actor,validId(id));const counts:Record<string,number>={};for(const [table,col] of deletionScopes)counts[table]=(table==='coach_program_cycles'?(counts[table]??0):0)+((await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${col}=?`).bind(target).first<{n:number}>())?.n??0);
+  async preview(actor:StaffIdentity,id:string){const {job,target}=await resolve(actor,validId(id));const counts:Record<string,number>={};for(const [table,col] of deletionScopes)counts[table]=(['coach_program_cycles','personal_goals'].includes(table)?(counts[table]??0):0)+((await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${col}=?${table==='personal_goals'&&col==='author_id'?' AND owner_id<>author_id':''}`).bind(target).first<{n:number}>())?.n??0);
    const rows=await fileRows(target);return {requestId:id,state:job?.state??'pending',enabled,counts,fileCount:rows.length};},
   async execute(actor:StaffIdentity,payload:unknown){
    if(!isAdmin(actor,adminEmails))throw new TrainingError('הרשאת מנהל נדרשת.',403);

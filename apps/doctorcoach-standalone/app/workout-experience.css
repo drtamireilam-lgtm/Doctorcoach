@@ -437,3 +437,18 @@
 .dc-recovery-groups>div{display:grid;gap:4px;padding:9px;border-bottom:1px solid var(--dc-border,var(--line))}
 .dc-recovery-review{border:1px solid #d97706;border-radius:10px;padding:12px;display:grid;gap:7px}
 @media(max-width:480px){.dc-recovery-panel{padding:10px}.dc-recovery-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dc-recovery-averages>div{padding:7px}.dc-recovery-panel small{font-size:.75rem}}
+
+/* Smart Goals 13.0: one compact home/coach surface, no extra navigation. */
+.dc-goals-shell,.dc-goals-content,.dc-goal-card,.dc-goal-editor{display:grid;gap:12px;min-width:0}
+.dc-goals-heading,.dc-goal-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.dc-goals-heading h3{display:flex;align-items:center;gap:8px;margin:0}
+.dc-goal-card{padding:12px;border:1px solid var(--dc-border,var(--line));border-radius:14px}
+.dc-goal-card p,.dc-goal-card small{margin:0;color:var(--muted);font-size:.83rem;overflow-wrap:anywhere}
+.dc-goal-value{font-size:1.3rem;font-variant-numeric:tabular-nums}
+.dc-goal-milestones{display:flex;justify-content:space-between;gap:4px;font-size:.75rem;color:var(--muted)}
+.dc-goal-milestones span[data-achieved=true]{color:var(--text);font-weight:700}
+.dc-goal-achievement{display:flex;align-items:center;gap:4px}
+.dc-goal-actions{display:flex;flex-wrap:wrap;gap:7px}
+.dc-goal-actions button{flex:1;min-width:0;min-height:44px}
+.dc-goal-editor{border-top:1px solid var(--dc-border,var(--line));padding-top:12px}
+.dc-goal-editor select,.dc-goal-editor input{max-width:100%;min-width:0}
