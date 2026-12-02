@@ -49,6 +49,7 @@ import {ProgramDayOverview} from './program-day-overview';
 import {PersonalBuildAccess} from './personal-build-access';
 import {ProgressOverview} from './progress-overview';
 import {ProgressDashboard} from './progress-dashboard';
+import {MonthlyProgressSummary} from './monthly-progress-summary';
 import {ExerciseDisclosure} from './exercise-disclosure';
 import {WorkoutModePreference} from './workout-mode-preference';
 import {nextAssignedWorkout,startWorkoutChoice} from '../lib/workout-choice';
@@ -310,7 +311,7 @@ export function HistoryWorkspace({controller,go,weeklyPlanReady=false,weeklyBloc
   const painChart=chartData.length>1&&<section className="panel progress-chart"><div className="section-heading compact"><h2>תחושה לאורך האימונים</h2><div className="chart-legend"><span><i/>לפני</span><span><i/>אחרי</span></div></div><p>דיווח עצמי בסולם 0–10 · שמונת האימונים האחרונים לכל היותר</p><div className="pain-chart" dir="ltr" aria-label="גרף דרגת כאב לפני ואחרי אימון"><ResponsiveContainer width="100%" height={240}><LineChart data={chartData} margin={{top:12,right:18,bottom:4,left:-22}}><CartesianGrid stroke="var(--dc-chart-grid)" strokeDasharray="3 4"/><XAxis dataKey="date" tick={{fill:'var(--dc-card-muted)',fontSize:12}} axisLine={false} tickLine={false}/><YAxis domain={[0,10]} ticks={[0,2,4,6,8,10]} tick={{fill:'var(--dc-card-muted)',fontSize:12}} axisLine={false} tickLine={false}/><Tooltip labelFormatter={label=>`תאריך ${label}`} formatter={(value,name)=>[value,name==='before'?'לפני האימון':'אחרי האימון']}/><Line type="linear" dataKey="before" stroke="var(--dc-chart-2)" strokeDasharray="5 3" strokeWidth={2} dot={{r:4}} isAnimationActive={false}/><Line type="linear" dataKey="after" stroke="var(--dc-chart-1)" strokeWidth={2} dot={{r:4}} isAnimationActive={false}/></LineChart></ResponsiveContainer></div></section>;
   return <Localize>{<div><div className="workspace-heading"><div><span className="eyebrow">התמדה שאפשר לראות</span><h1>ההתקדמות שלי</h1><p>אפשר לסדר את כרטיסי ההתקדמות לפי מה שחשוב לכם.</p></div></div>
     {controller.auth==='ready'&&<ProgressOverview key={controller.feed.ownerId??'unverified'} controller={controller} go={s=>go(s as Parameters<typeof go>[0])} painChart={painChart}
-     overviewContent={<><TrainingInsights history={history} view="overview"/>{controller.feed.ownerId&&<WeeklyProgressCard key={'weekly:'+controller.feed.ownerId} ownerId={controller.feed.ownerId} canPlan={weeklyPlanReady} blocked={weeklyBlocked}/>}</>}
+     overviewContent={<>{controller.feed.ownerId&&<MonthlyProgressSummary key={controller.feed.ownerId} ownerId={controller.feed.ownerId}/>}<TrainingInsights history={history} view="overview"/>{controller.feed.ownerId&&<WeeklyProgressCard key={'weekly:'+controller.feed.ownerId} ownerId={controller.feed.ownerId} canPlan={weeklyPlanReady} blocked={weeklyBlocked}/>}</>}
      activityContent={<><ActivityDashboard expanded/><CardioProgress history={history}/></>}>
     <ProgressDashboard key={'progress:'+(controller.feed.ownerId??'unverified')} controller={controller}/>
     <RetrospectiveWorkout controller={controller}/>

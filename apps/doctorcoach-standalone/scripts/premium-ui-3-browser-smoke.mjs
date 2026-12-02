@@ -9,6 +9,8 @@ import {defaultPrescription} from '../lib/training.ts';
 import {weeklyProgress,shiftDay} from '../lib/weekly-progress.ts';
 import {weeklySmartSummary} from '../lib/weekly-smart-summary.ts';
 import {weeklyProgressStore} from '../lib/weekly-progress-store.ts';
+import {monthWindows,monthMetrics,monthlyComparison} from '../lib/monthly-progress.ts';
+import {readMonthlyProgress} from '../lib/monthly-progress-store.ts';
 import {currentWeek} from '../lib/care.ts';
 import {mkdir,mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
@@ -106,6 +108,15 @@ try{
   }
   if(trainingFixture&&u.pathname==='/api/messages'&&r.method()==='GET'&&!u.searchParams.has('client'))return route.fulfill({status:200,json:{ownerId:client.userId,threads:[]}});
   if(trainingFixture&&u.pathname==='/api/wellness'&&r.method()==='GET')return route.fulfill({status:200,json:{...responses['/api/wellness'],ownerId:client.userId}});
+  if(u.pathname==='/api/progress/monthly'){
+   if(r.method()!=='GET')return route.fulfill({status:405,json:{error:'Unsupported synthetic monthly operation'}});
+   try{
+    const month=u.searchParams.get('month');
+    if(trainingFixture)return route.fulfill({json:await readMonthlyProgress(trainingFixture.db,client.userId,month)});
+    const w=monthWindows(month),sessions=responses['/api/training'].history;
+    return route.fulfill({json:monthlyComparison('synthetic-ui3',w.month,monthMetrics(sessions,w.current),monthMetrics(sessions,w.previous))});
+   }catch(e){return route.fulfill({status:e.status??400,json:{error:e.message}});}
+  }
   if(u.pathname==='/api/progress'){
    if(trainingFixture){try{const store=weeklyProgressStore(trainingFixture.db),data=r.method()==='GET'?await store.report(client,client.userId,u.searchParams.get('week')??undefined):r.method()==='POST'?await store.saveGoal(client,r.postDataJSON()):null;return route.fulfill({status:data?200:405,json:data??{error:'Unsupported synthetic progress operation'}});}catch(e){return route.fulfill({status:e.status??400,json:{error:e.message}});}}
    const week=u.searchParams.get('week')??currentWeek(),sessions=responses['/api/training'].history,planned=4;
@@ -625,11 +636,13 @@ try{
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await report.screenshot({path:join(evidence,`weekly-summary-${language}-${width}.png`),style:'.topbar,.mobile-bottom-nav,.dc-task-nav,.whatsapp-booking{visibility:hidden!important}'});
 
+   await page.locator('[data-month-summary] .dc-month-metrics').waitFor();
    await page.locator('[data-progress-topic=strength]').click();
    await dashboard.locator('[data-progress-exercise="bench"]').waitFor();assert.equal(await dashboard.locator('[data-progress-kpi="workouts"] strong').innerText(),'4');
    assert.equal(await dashboard.locator('[data-progress-exercise]').count(),2);
    await dashboard.locator('[data-progress-exercise="deadlift"]').click();assert.equal(await dashboard.locator('[data-progress-exercise="deadlift"]').getAttribute('aria-pressed'),'true');
    await dashboard.getByRole('button',{name:'e1RM',exact:true}).click();await dashboard.locator('[data-progress-chart="estimate"]').waitFor();
+   await dashboard.getByRole('button',{name:'RPE',exact:true}).click();await dashboard.locator('[data-progress-chart="rpe"]').waitFor();
    await dashboard.getByRole('button',{name:en?'7 days':'7 ימים',exact:true}).click();assert.equal(await dashboard.locator('[data-progress-kpi="workouts"] strong').innerText(),'3');
    await dashboard.locator('[data-progress-exercise="bench"]').click();await dashboard.locator('[data-progress-chart="weight"]').waitFor();
    const muscleMap=dashboard.locator('.dc-period-muscles');await muscleMap.waitFor();assert.equal(await muscleMap.locator('[data-muscle-kpi="sessions"]').innerText(),'3');assert.equal(await muscleMap.locator('[data-muscle-kpi="sets"]').innerText(),'12');

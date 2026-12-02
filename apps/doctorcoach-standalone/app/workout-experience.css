@@ -320,3 +320,19 @@
 .dc-decision-client>.button{justify-self:start;min-height:44px;white-space:normal}
 .dc-decision-evidence{list-style:none;padding:0;display:grid;gap:4px}
 .dc-decision-evidence li{display:grid;gap:2px;padding:6px 0;border-block-start:1px solid var(--dc-border,var(--line));font-size:.82rem}
+/* Smart Progress: summaries and local comparison, within existing topic cards. */
+.dc-month-summary,.dc-photo-compare{min-width:0;overflow-wrap:anywhere}
+.dc-month-header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.dc-month-header h2{margin:0}
+.dc-month-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:8px}
+.dc-month-metrics article,.dc-photo-slot{display:grid;gap:6px;min-width:0;border:1px solid var(--dc-border,var(--line));border-radius:12px;padding:12px}
+.dc-month-metrics article strong{font-size:1.5rem;line-height:1.2}
+.dc-month-metrics article span,.dc-month-range,.dc-month-summary small{font-size:.85rem;line-height:1.5}
+.dc-photo-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}
+.dc-photo-slot input{min-width:0;width:100%;max-width:100%;font-size:.85rem}
+.dc-photo-frame{aspect-ratio:3/4;display:grid;place-items:center;min-width:0;overflow:hidden;border-radius:8px;background:var(--dc-surface-elevated,var(--card));border:1px solid var(--dc-border,var(--line));text-align:center}
+.dc-photo-frame img{width:100%;height:100%;object-fit:contain;max-width:100%;max-height:100%}
+.dc-photo-frame span{font-size:.8rem;padding:4px;color:var(--dc-text-secondary,var(--muted))}
+.dc-photo-slot .button{white-space:normal;min-height:44px}
+@media(max-width:380px){.dc-photo-slot{padding:6px}.dc-photo-slot .care-field{font-size:.78rem}}
+.dc-progress-chart-options{flex-wrap:wrap}
