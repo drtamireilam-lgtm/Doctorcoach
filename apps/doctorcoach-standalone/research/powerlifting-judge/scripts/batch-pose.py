@@ -16,7 +16,7 @@ def process(job):
     clip=row.get('clip')
     if not clip or not pathlib.Path(clip).is_file(): return row
     try:
-        trace=extractor.extract_trace(clip,model)
+        trace=extractor.extract_trace(clip,model,start=row.get('start',0),duration=row.get('duration',60),roi=row.get('roi'))
         p=out/(row['id']+'.json'); p.write_text(json.dumps(trace,allow_nan=False))
         row.update(trace=str(p),status='processed',frames=len(trace['samples']))
     except Exception as e:
