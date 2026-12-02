@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {sessionOpeningLoad} from '../lib/session-opening-load.ts';
+import {workoutActionState} from '../lib/workout-action-state.ts';
+import {defaultPrescription} from '../lib/training.ts';
+import {platform,client} from './platform-db.mjs';
+import {randomUUID} from 'node:crypto';
+const plan=(reps=5)=>({...defaultPrescription('goblet'),occurrenceId:'slot',name:'test',sets:2,reps,weight:100,targetRpe:8,results:[{done:false,amount:reps,weight:100,actualRpe:null},{done:false,amount:reps,weight:100,actualRpe:null}]});
+const current=(i=plan(),over={})=>({id:'active',status:'active',planMode:'self',programId:null,startedAt:'2026-12-02T10:00:00Z',finishedAt:null,before:0,after:null,items:[i],...over});
+const prior=(i,day,weights=[100,100],efforts=[6,6],over={})=>({...current(i),id:day,status:'completed',startedAt:day+'T08:00:00Z',finishedAt:day+'T09:00:00Z',after:0,items:[{...i,results:weights.map((weight,n)=>({done:true,amount:i.reps,weight,actualRpe:efforts[n]}))}],...over});
+const evaluate=(i,rows,over={})=>sessionOpeningLoad(i,current(i,over),rows);
+test('two compatible easy workouts suggest 2.5% on latest actual opening load, preserving plan and source',()=>{
+ const i=plan(),older=prior(i,'2026-11-22',[97.5,95]),newer=prior(i,'2026-11-29',[100,102]);const snapshot=JSON.stringify([i,older,newer]);
+ const r=evaluate(i,[older,newer]);assert.equal(r.reason,'increase');assert.equal(r.weight,102.5);assert.equal(r.percent,2.5);assert.deepEqual(r.evidence.map(e=>e.id),[newer.id,older.id]);assert.equal(JSON.stringify([i,older,newer]),snapshot);
+});
+test('one session holds, latest harder or low-rep shortfall reduces, neutral effort holds',()=>{
+ const i=plan(),old=prior(i,'2026-11-20');
+ assert.equal(evaluate(i,[old]).reason,'insufficient');assert.equal(evaluate(i,[old]).weight,100);
+ const hard=prior(i,'2026-11-25',[100,97.5],[8,9]);assert.equal(evaluate(i,[old,hard]).weight,97.5);
+ hard.items[0].results[1].actualRpe=8;hard.items[0].results[1].amount=4;assert.equal(evaluate(i,[old,hard]).reason,'reduce');
+ hard.items[0].results[1].amount=5;assert.equal(evaluate(i,[old,hard]).reason,'decline');
+});
+test('readiness and reported overall effort veto increases, missing readiness is shown explicitly',()=>{
+ const i=plan(),rows=[prior(i,'2026-11-20'),prior(i,'2026-11-25')];
+ const ready={data:{sleep:6,energy:3,stress:5}};assert.equal(evaluate(i,rows,{readiness:ready}).reason,'fatigue');
+ assert.equal(evaluate(i,rows,{readiness:{data:{sleep:7,energy:8,stress:8}}}).weight,100);
+ assert.equal(evaluate(i,rows).readinessReported,false);
+ rows[1].finishFeedback={effort:9,note:''};assert.equal(evaluate(i,rows).reason,'fatigue');
+});
+test('declining opening load prevents increase; high-rep guard preserves same-rep method',()=>{
+ const i=plan(),rows=[prior(i,'2026-11-20',[100,100]),prior(i,'2026-11-25',[98,98])];
+ assert.equal(evaluate(i,rows).reason,'decline');assert.equal(evaluate(i,rows).weight,98);
+ const high=plan(15);assert.equal(evaluate(high,[prior(high,'2026-11-20'),prior(high,'2026-11-25')]).weight,102.5);
+ const veryHigh=plan(25);assert.equal(evaluate(veryHigh,[prior(veryHigh,'2026-11-20'),prior(veryHigh,'2026-11-25')]).weight,100);
+ const mixed=prior(high,'2026-11-25');mixed.items[0].results[0].amount=14;assert.equal(evaluate(high,[mixed]).weight,null);
+});
+test('pain, missing post report, incomplete latest workout or changed prescription never falls back to older easy data',()=>{
+ const i=plan(),old=prior(i,'2026-11-20');
+ for(const over of [{after:null},{after:1},{before:1},{followup:{pain:2}}])assert.equal(evaluate(i,[old,prior(i,'2026-11-25',[100,100],[6,6],over)]).weight,null);
+ const incomplete=prior(i,'2026-11-25');incomplete.items[0].results[1].done=false;assert.equal(evaluate(i,[old,incomplete]).reason,'incompatible');
+ const changed=prior({...i,reps:6},'2026-11-25');assert.equal(evaluate(i,[old,changed]).weight,null);
+ assert.equal(evaluate(i,[old],{before:null}).weight,null);
+});
+test('isolates program/day/side, ignores future and obsolete records, blocks ambiguous same-day chronology',()=>{
+ const i=plan(),old=prior(i,'2026-11-20');
+ const foreign=prior(i,'2026-11-29',[100,100],[6,6],{programId:'other'});
+ const future=prior(i,'2026-12-03');const obsolete=prior(i,'2026-09-01');
+ assert.equal(evaluate(i,[foreign,future,obsolete,old]).evidence.length,1);
+ const side=prior({...i,side:'left'},'2026-11-29');assert.equal(evaluate(i,[old,side]).reason,'incompatible');
+ const retro=prior(i,'2026-11-28',[100,100],[6,6],{id:'retro',retrospective:{date:'2026-11-20',performedAt:null}});
+ assert.equal(evaluate(i,[old,retro]).reason,'ambiguous');
+ const earlier=prior(i,'2026-11-29',[100,100],[6,6],{id:'retrospective',retrospective:{date:'2026-11-18',performedAt:null}});
+ assert.deepEqual(evaluate(i,[earlier,old]).evidence.map(e=>e.id),[old.id,earlier.id]);
+});
+test('coach envelope, manual choice and already recorded effort are protected',()=>{
+ const i=plan(),rows=[prior(i,'2026-11-20',[105,105],[6,6],{planMode:'coached',programId:'p'}),prior(i,'2026-11-25',[105,105],[6,6],{planMode:'coached',programId:'p'})];
+ assert.equal(evaluate(i,rows,{planMode:'coached',programId:'p'}).reason,'plan-limit');
+ i.results[0].weightSource='manual';assert.equal(evaluate(i,[prior(i,'2026-11-20')]).weight,null);
+ delete i.results[0].weightSource;i.results[0].actualRpe=8;assert.equal(evaluate(i,[]).weight,null);
+});
+test('action overview shares the multi-session estimate and withholds stale saved automatic references',()=>{
+ const i=plan(),s=current(i);
+ assert.equal(workoutActionState(s,[prior(i,'2026-11-20'),prior(i,'2026-11-25')]).reference.weight,102.5);
+ i.results[0]={done:true,amount:5,weight:100,actualRpe:9};i.results[1]={done:false,amount:5,weight:105,weightSource:'automatic',actualRpe:null};s.completedSets=1;
+ assert.equal(workoutActionState(s,[]).reference,null);
+});
+test('explicit first-set choice persists as manual without altering prescribed plan or marking it complete',async t=>{
+ const f=platform(t);await f.connect();await f.training.savePlan(client.userId,{...defaultPrescription('goblet'),sets:2,reps:5,weight:100,targetRpe:8});
+ for(let n=0;n<2;n++){
+  let h=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  for(let j=0;j<2;j++)h=await f.training.patch(client.userId,{id:h.id,version:h.version,action:'set',exerciseId:'goblet',setIndex:j,done:true,amount:5,weight:100,actualRpe:6});
+  await f.training.patch(client.userId,{id:h.id,version:h.version,action:'finish',after:0});
+  await new Promise(resolve=>setTimeout(resolve,5));
+ }
+ let s=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ const feed=await f.training.feed(client.userId),trend=sessionOpeningLoad(feed.active.items[0],feed.active,feed.history);
+ assert.equal(trend.weight,102.5);assert.equal(trend.evidence.length,2);assert.equal(feed.active.items[0].results[0].weight,100);
+ s=await f.training.patch(client.userId,{id:s.id,version:s.version,action:'set',exerciseId:'goblet',setIndex:0,done:false,amount:5,weight:trend.weight,weightSource:'manual'});
+ const saved=(await f.training.feed(client.userId)).active.items[0];assert.equal(saved.results[0].weight,102.5);assert.equal(saved.results[0].done,false);assert.equal(saved.results[0].weightSource,'manual');assert.equal((await f.training.getPlan(client.userId))[0].weight,100);
+});
+test('fractional loads round toward the prior load and never exceed the per-workout bound',()=>{
+ const i={...plan(),weight:.001};
+ const rows=[prior(i,'2026-11-20',[.001,.001]),prior(i,'2026-11-25',[.001,.001])];
+ assert.equal(evaluate(i,rows).weight,.001);
+ const d=plan();const r=evaluate(d,[prior(d,'2026-11-20',[97.1234,97.1234]),prior(d,'2026-11-25',[97.1234,97.1234])]);
+ assert.ok(r.weight>=97.1234&&r.weight<=97.1234*1.025);
+});

@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {nextSetLoad} from '../lib/set-load.ts';
 import {workoutActionState} from '../lib/workout-action-state.ts';
 import {revealWorkoutTool,workoutToolAnchor,workoutSetAnchor,workoutWarmupAnchor} from '../lib/workout-navigation.ts';
 const set=(done=false,weight=20,amount=10,actualRpe=null,over={})=>({done,weight,amount,actualRpe,...over});
 const item=(over={})=>({exerciseId:'bench',occurrenceId:'slot',name:'Bench',unit:'reps',sets:2,reps:10,targetRpe:8,weight:20,notes:'',results:[set(),set()],...over});
 const session=(items,completedSets=0,over={})=>({id:'active',status:'active',planMode:'self',programId:null,startedAt:'2026-11-30T10:00:00Z',finishedAt:null,before:0,after:null,items,plannedSets:items.filter(i=>!i.cardio).reduce((n,i)=>n+i.results.length,0),completedSets,version:1,...over});
 test('next action is a read-only saved snapshot with a matching historical performance, not a performed set',()=>{
- const i=item(),s=session([i]),prior=session([item({results:[set(true,18,10,8),set(true,18,10,8)]})],2,{id:'prior',status:'completed',finishedAt:'2026-11-29T11:00:00Z'});
+ const i=item(),s=session([i]),prior=session([item({results:[set(true,18,10,8),set(true,18,10,8)]})],2,{id:'prior',status:'completed',finishedAt:'2026-11-29T11:00:00Z',after:0});
  const input=structuredClone(s);const a=workoutActionState(s,[prior]);
  assert.equal(a.target.kind,'set');assert.equal(a.target.anchor,workoutSetAnchor(s.id,i,0));assert.equal(a.position,1);assert.equal(a.total,1);assert.equal(a.saved.weight,20);assert.equal(a.saved.done,false);assert.equal(a.targetRpe,8);assert.equal(a.previous.weight,18);assert.equal(a.reference.source,'opening');assert.deepEqual(s,input);
  assert.equal(workoutActionState(s,[prior],true).reference,null);
@@ -15,7 +16,7 @@ test('next action is a read-only saved snapshot with a matching historical perfo
 });
 test('automatic stored next load and preceding saved performance are shown only within existing engine guards',()=>{
  const i=item({targetRpes:[8,8],results:[set(true,20,10,6),set(false,21,10,null,{weightSource:'automatic'})]}),s=session([i],1);
- const a=workoutActionState(s,[]);assert.equal(a.target.index,1);assert.deepEqual(a.reference,{source:'saved-automatic',weight:21});assert.equal(a.preceding.actualRpe,6);
+ const compatible=nextSetLoad(i,0,s,0).weight;i.results[1].weight=compatible;const a=workoutActionState(s,[]);assert.equal(a.target.index,1);assert.deepEqual(a.reference,{source:'saved-automatic',weight:compatible});assert.equal(a.preceding.actualRpe,6);
  assert.equal(workoutActionState({...s,before:2},[]).reference,null);
  assert.equal(workoutActionState({...s,before:null},[]).reference,null);
  assert.equal(workoutActionState(s,[],true).reference,null);
