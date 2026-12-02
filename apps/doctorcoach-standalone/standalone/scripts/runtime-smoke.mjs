@@ -319,6 +319,24 @@ try{
  cookies=firstCookies;assert.equal((await request(decisionUrl)).status,403);
  await db.prepare('DELETE FROM training_calendar_entries WHERE id=?').bind(coachCalendarId).run();
  console.log('PASS: built Smart Coach calendar summary, owner-scoped roster, no-store and trainee denial. Synthetic data only.');
+ // Smart Recovery 12.0: optional ratings reuse the existing daily record.
+ const recoveryAt=dayOffset=>new Date(Date.parse(calendarDay+'T12:00:00Z')+dayOffset*86400000).toISOString().slice(0,10);
+ const recoveryIds=[];
+ cookies=firstCookies;
+ for(const offset of [-13,-12,-11,-6,-5,0]){
+  const id=randomUUID();recoveryIds.push(id);
+  const daily={id,kind:'readiness',day:recoveryAt(offset),version:0,data:{sleep:7,energy:6,stress:3,note:'SYNTHETIC PRIVATE RECOVERY NOTE',fatigue:offset<=-7?2:6,soreness:0,sleepQuality:8,recovery:5}};
+  assert.ok((await json('/api/wellness',daily)).records.some(r=>r.id===id&&r.data.fatigue===daily.data.fatigue));
+ }
+ const recoveryToday=(await json('/api/wellness')).records.find(r=>r.id===recoveryIds.at(-1));assert.equal(recoveryToday.data.soreness,0);
+ await json('/api/wellness',{id:recoveryToday.id,kind:'readiness',day:calendarDay,version:recoveryToday.version,data:{sleep:7,energy:7,stress:3,note:'SYNTHETIC PRIVATE RECOVERY NOTE'}});
+ assert.equal((await json('/api/wellness')).records.find(r=>r.id===recoveryToday.id).data.fatigue,6);
+ cookies=doctorCookies;const recoveryDecision=(await json(decisionUrl)).clients.find(c=>c.clientId===owner).recovery;
+ assert.equal(recoveryDecision.reportDays,6);assert.equal(recoveryDecision.fatigue.change,4);assert.ok(!JSON.stringify(recoveryDecision).includes('SYNTHETIC PRIVATE RECOVERY NOTE'));
+ assert.ok(recoveryDecision.effort.paired>0);
+ for(const id of recoveryIds)await db.prepare("DELETE FROM wellness_records WHERE id=? AND client_id=?").bind(id,owner).run();
+ console.log('PASS: built Smart Recovery optional daily ratings, compatibility, paired RPE and author-scoped fatigue trend.');
+
 
 
  // Exercise actual D1 rollback, not only the SQLite test adapter.

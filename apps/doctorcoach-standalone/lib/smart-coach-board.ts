@@ -5,7 +5,7 @@ import type {StaffActivity} from './staff-activity.ts';
 export type CoachBoardClient={id:string;name:string;goal?:string;activity?:(WorkspaceActivity&{weeklyGoal?:number|null})|null;unread?:number;pendingCheckins?:number;pendingVideos?:number};
 export type CoachBoardStatus='attention'|'progress'|'stable'|'unknown';
 export type CoachBoardReason='decline'|'plateau'|'no-program'|'not-started'|'no-recent-workout'|'unrecorded-schedule'|'progressing'|'stable'|'insufficient';
-export type CoachBoardFilter='all'|'attention'|'progress'|'messages'|'pending'|'stable'|'unknown'|'calendar'|'action';
+export type CoachBoardFilter='all'|'attention'|'progress'|'messages'|'pending'|'stable'|'unknown'|'calendar'|'action'|'recovery';
 export type CoachBoardRow=CoachBoardClient&{status:CoachBoardStatus;reason:CoachBoardReason;decision?:ClientDecision;pending:number};
 const count=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)&&v>=0?Math.floor(v):0;
 const knownCount=(v:unknown)=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
@@ -19,18 +19,20 @@ export function coachBoardRows(roster:readonly CoachBoardClient[],decisions:read
   return {...c,decision,reason,status,pending:count(c.pendingCheckins)+count(c.pendingVideos)};
  }).sort((a,b)=>({attention:0,unknown:1,progress:2,stable:3}[a.status]-{attention:0,unknown:1,progress:2,stable:3}[b.status])||coachActionPriority(a)-coachActionPriority(b)||count(b.unread)-count(a.unread)||b.pending-a.pending||a.name.localeCompare(b.name));
 }
+export function recoveryReview(row:CoachBoardRow){return (row.decision?.recovery?.deloadReview??0)>0||(row.decision?.recovery?.fatigue?.change??0)>0;}
 export function matchesCoachBoard(row:CoachBoardRow,filter:CoachBoardFilter,query=''){
- return (filter==='all'||(filter==='messages'?count(row.unread)>0:filter==='pending'?row.pending>0:filter==='calendar'?(row.decision?.calendar?.unrecorded??0)>0:filter==='action'?coachNextAction(row)!==null:row.status===filter))&&(row.name+' '+(row.goal??'')+' '+(row.activity?.programTitle??'')).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+ return (filter==='all'||(filter==='messages'?count(row.unread)>0:filter==='pending'?row.pending>0:filter==='calendar'?(row.decision?.calendar?.unrecorded??0)>0:filter==='action'?coachNextAction(row)!==null:filter==='recovery'?recoveryReview(row):row.status===filter))&&(row.name+' '+(row.goal??'')+' '+(row.activity?.programTitle??'')).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
 }
 export function coachBoardTotals(rows:readonly CoachBoardRow[]){
  const activity=rows.filter(r=>r.activity&&knownCount(r.activity.completedThisWeek));
  const goals=activity.filter(r=>knownCount(r.activity!.weeklyGoal)&&r.activity!.weeklyGoal!>0);
  return {clients:rows.length,attention:rows.filter(r=>r.status==='attention').length,progress:rows.filter(r=>r.status==='progress').length,stable:rows.filter(r=>r.status==='stable').length,unknown:rows.filter(r=>r.status==='unknown').length,messages:rows.filter(r=>count(r.unread)>0).length,pending:rows.filter(r=>r.pending>0).length,completed:activity.reduce((n,r)=>n+r.activity!.completedThisWeek,0),trained:activity.filter(r=>r.activity!.completedThisWeek>0).length,activityCoverage:activity.length,messageCoverage:rows.filter(r=>knownCount(r.unread)).length,goalCoverage:goals.length,planned:goals.reduce((n,r)=>n+r.activity!.weeklyGoal!,0),goalCompleted:goals.reduce((n,r)=>n+r.activity!.completedThisWeek,0)};
 }
-export type CoachAction={kind:'review-trend'|'review-calendar'|'review-program'|'review-activity'|'messages'|'checkins'|'videos';tab:'progress'|'programs'|'messages'|'checkins'|'videos'};
+export type CoachAction={kind:'review-trend'|'review-calendar'|'review-program'|'review-activity'|'review-recovery'|'messages'|'checkins'|'videos';tab:'progress'|'programs'|'messages'|'checkins'|'videos'};
 export function coachNextAction(row:CoachBoardRow):CoachAction|null{
  if(row.reason==='decline'||row.reason==='plateau')return {kind:'review-trend',tab:'progress'};
  if(row.reason==='unrecorded-schedule')return {kind:'review-calendar',tab:'programs'};
+ if(recoveryReview(row))return {kind:'review-recovery',tab:'progress'};
  if(count(row.unread)>0)return {kind:'messages',tab:'messages'};
  if(count(row.pendingCheckins)>0)return {kind:'checkins',tab:'checkins'};
  if(count(row.pendingVideos)>0)return {kind:'videos',tab:'videos'};
@@ -38,7 +40,7 @@ export function coachNextAction(row:CoachBoardRow):CoachAction|null{
  if(row.reason==='no-recent-workout')return {kind:'review-activity',tab:'progress'};
  return null;
 }
-const actionPriority:Record<CoachAction['kind'],number>={'review-trend':0,'review-calendar':1,messages:2,checkins:3,videos:4,'review-program':5,'review-activity':6};
+const actionPriority:Record<CoachAction['kind'],number>={'review-trend':0,'review-calendar':1,'review-recovery':2,messages:3,checkins:4,videos:5,'review-program':6,'review-activity':7};
 export function coachActionPriority(row:CoachBoardRow){const action=coachNextAction(row);return action?actionPriority[action.kind]:99;}
 export function coachCalendarTotals(rows:readonly CoachBoardRow[]){
  const covered=rows.filter(r=>r.decision?.calendar!=null),scheduled=covered.filter(r=>r.decision!.calendar!.planned>0);

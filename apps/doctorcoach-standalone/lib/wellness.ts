@@ -2,6 +2,7 @@ import {inputRecord,integerField,textField,validId} from './care.ts';
 import {TrainingError} from './training.ts';
 import {bodyMetrics} from './body-measurements.ts';
 import {rehabStages,parseMilestones} from './rehab-journey.ts';
+export const recoveryOptionalFields=['sleepQuality','recovery','soreness','fatigue'] as const;
 export const bodyRegions=['כתף','מרפק','שורש כף יד','צוואר','גב תחתון','ירך','ברך','קרסול'] as const;
 export type WellnessKind='assessment'|'plan'|'daily'|'weekly'|'weeklyReview'|'rehab'|'episode'|'return'|'readiness';
 export type WellnessRecord={id:string;kind:WellnessKind;slot:string;day:string;data:Record<string,string|number|boolean|null>;version:number;authorName:string;updatedAt:string};
@@ -25,7 +26,7 @@ export function parseWellness(kind:WellnessKind,input:unknown):WellnessRecord['d
   const {weight,waist,hip,...extra}=measurements;
   return {weight,waist,hip,adherence,dayType,note:text('note','דיווח תזונה',1500),...extra};
  }
- case 'readiness':return {sleep:num('sleep','שעות שינה',0,24,true),energy:integerField(p.energy,'אנרגיה',0,10),stress:integerField(p.stress,'עומס מורגש',0,10),note:text('note','תחושה היום',1000)};
+ case 'readiness':return {sleep:num('sleep','שעות שינה',0,24,true),energy:integerField(p.energy,'אנרגיה',0,10),stress:integerField(p.stress,'עומס מורגש',0,10),note:text('note','תחושה היום',1000),...Object.fromEntries(recoveryOptionalFields.filter(key=>p[key]!==undefined).map(key=>[key,p[key]===null||p[key]===''?null:integerField(p[key],'מדד התאוששות',0,10)]))};
  case 'weekly':return {success:text('success','מה עבד השבוע',2000,2),difficulty:text('difficulty','מה היה קשה'),question:text('question','שאלה לדיאטן')};
  case 'weeklyReview':return {response:text('response','מענה הדיאטן',4000,2)};
  case 'rehab':return {...(p.episodeId?{episodeId:validId(p.episodeId)}:{}),region:pick(p.region,'אזור בגוף',bodyRegions),side:pick(p.side,'צד',['ימין','שמאל','מרכז']),motion:text('motion','תנועה שנמדדה',100,2),pain:integerField(p.pain,'כאב',0,10),rom:num('rom','טווח תנועה במעלות',0,360),functionScore:integerField(p.functionScore,'תפקוד',0,10),response:pick(p.response,'תגובה לאימון',['לפני אימון','אחרי אימון','למחרת','ללא אימון']),note:text('note','הערה',1500)};

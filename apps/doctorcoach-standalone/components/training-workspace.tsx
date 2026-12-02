@@ -1,4 +1,5 @@
 'use client';
+import {SmartRecovery} from './smart-recovery';
 import {TrainingCalendar} from './training-calendar';
 import {TechniqueMovementProfile} from './technique-movement-profile';
 import {TechniqueIntelligenceReview} from './technique-intelligence-review';
@@ -316,6 +317,7 @@ export function HistoryWorkspace({controller,go,weeklyPlanReady=false,weeklyBloc
      overviewContent={<>{controller.feed.ownerId&&<MonthlyProgressSummary key={controller.feed.ownerId} ownerId={controller.feed.ownerId}/>}<TrainingInsights history={history} view="overview"/>{controller.feed.ownerId&&<WeeklyProgressCard key={'weekly:'+controller.feed.ownerId} ownerId={controller.feed.ownerId} canPlan={weeklyPlanReady} blocked={weeklyBlocked}/>}</>}
      activityContent={<><ActivityDashboard expanded/><CardioProgress history={history}/></>}>
     <ProgressDashboard key={'progress:'+(controller.feed.ownerId??'unverified')} controller={controller}/>
+    {controller.auth==='ready'&&<SmartRecovery key={'recovery:'+(controller.feed.ownerId??'unverified')} feed={controller.feed} ownerId={controller.feed.ownerId} program={controller.access?.canStart?{id:controller.access.programId,mode:controller.access.mode}:undefined} onOpenReadiness={()=>go('readiness')}/>}
     <RetrospectiveWorkout controller={controller}/>
     <CompletedMuscleMap key={controller.feed.ownerId??'unverified'} history={sourceHistory} periodComparison/>
     {anatomy3dLabEnabled&&<details key={'technique:'+(controller.feed.ownerId??'unverified')} className="panel browse-advanced dc-progress-technique"><summary>כלי ניתוח טכניקה מתקדמים · LAB</summary><div className="care-stack"><TechniqueTrainingReviewPanel/><TechniqueIntelligenceReview/><TechniqueMovementProfile/></div></details>}
