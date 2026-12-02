@@ -33,6 +33,8 @@ const workoutOnly=process.env.DC_PILOT_WORKOUT_ONLY==='1';
 const highRepScenario=process.env.DC_PILOT_HIGH_REPS==='1';
 const openingTrendScenario=process.env.DC_PILOT_OPENING_TREND==='1';
 const deloadScenario=process.env.DC_PILOT_DELOAD==='1';
+const decisionsScenario=process.env.DC_PILOT_DECISIONS==='1';
+assert.ok(!decisionsScenario||deloadScenario,'coach decisions use the completed deload history fixture');
 assert.ok(!deloadScenario||workoutOnly&&highRepScenario&&!openingTrendScenario,'deload uses its own high-rep workout-only fixture');
 assert.ok(!openingTrendScenario||highRepScenario&&workoutOnly,'opening trend uses high-rep workout-only fixture');
 assert.ok(!highRepScenario||workoutOnly,'high-rep scenario uses workout-only fixture');
@@ -175,6 +177,62 @@ async function workoutJourney(r,page,lang,width,owner){
   await summary.screenshot({path:resolve(evidence,`${lang}-${width}-deload-finish.png`)});
   const feed=await json(page,'/api/training');assert.equal(feed.active,null);assert.equal(feed.history[0].id,session.id);assert.equal(feed.stats.total,5);assert.equal(feed.history[0].items[0].results[0].weight,60);
   assert.deepEqual(await json(page,'/api/program'),program);
+  if(decisionsScenario){
+   const url='/api/care/team?trainingDecisions=1';
+   assert.equal((await api(page,url)).status,403,'trainee cannot access coach decisions');
+   const trainee=r.actor('a');trainee.cookies=(await page.context().cookies()).map(c=>c.name+'='+c.value).join('; ');
+   const other=r.actor('coachB');await other.login();const otherBoard=await other.json(url);assert.ok(!otherBoard.clients.some(c=>c.clientId===a));
+   // Recheck the read-only view using the coach's real browser session.
+   await page.context().clearCookies();await r.resetLocalResendWindow(r.identities.coach.email);await login(page,r,'coach',lang,'team');
+   const boardResult=await json(page,url);assert.equal(boardResult.clients.length,1);assert.equal(boardResult.clients[0].clientId,a);assert.equal(boardResult.clients[0].kind,'plateau');
+   const requestWrites=[],watch=req=>{if(!['GET','HEAD'].includes(req.method())&&['/api/training','/api/program','/api/care/team','/api/care/draft'].includes(new URL(req.url()).pathname))requestWrites.push(req.method());};
+   page.on('request',watch);
+   try{
+    await page.getByRole('tab',{name:lang==='he'?'החלטות אימון':'Training decisions',exact:true}).click();
+    const board=page.locator('[data-coach-decisions]'),card=board.locator('[data-client-status=plateau]');await card.waitFor();
+    await board.locator('[data-decision-filter=plateau]').click();assert.equal(await board.locator('[data-client-status]').count(),1);
+    await card.locator('summary').first().click();const exercise=card.locator('[data-exercise-status=plateau]');await exercise.locator('summary').click();assert.equal(await exercise.locator('li:visible').count(),4);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    await board.screenshot({path:resolve(evidence,`${lang}-${width}-coach-decisions.png`)});
+    await card.getByRole('button',{name:lang==='he'?'פתיחת תיק המתאמן':'Open trainee file',exact:true}).click();
+    await page.waitForURL(u=>u.hash.includes('client=')&&u.hash.includes('tab=progress'));
+    assert.deepEqual(requestWrites,[]);
+   }finally{page.off('request',watch);}
+   assert.deepEqual(await trainee.json('/api/program'),program);
+   assert.deepEqual(await trainee.json('/api/training'),feed);
+   // The standalone external workspace uses the same decision component but a
+   // separate scope guard, assigned program table and real API path.
+   const workspaceId=randomUUID(),b=r.identities.b.id,externalUrl='/api/coach-workspaces?trainingDecisions=1&workspace='+workspaceId;
+   await other.json('/api/coach-workspaces',{action:'profile',id:workspaceId,version:0,profile:{name:'Synthetic Coach B',businessName:'Synthetic Gym',specialties:'Strength',bio:''}});
+   await owner.json('/api/coach-workspaces',{action:'license',workspaceId,version:1,plan:'pilot',state:'active',licenseUntil:new Date(Date.now()+30*86400000).toISOString()});
+   const invite=await other.json('/api/coach-workspaces',{action:'invite',workspaceId,email:r.identities.b.email});
+   const bActor=r.actor('b');await bActor.login();await bActor.json('/api/coach-workspaces',{action:'accept',code:invite.code,consent:true,profile:{name:'Synthetic trainee B',goal:'Strength',experience:'Beginner',equipment:'Weights',days:3}});
+   const programId=randomUUID();await other.json('/api/coach-workspaces/programs',{action:'assign',workspaceId,clientId:b,id:programId,title:'Synthetic external plan',items});
+   for(const offset of [28,21,14,7]){
+    let h=(await bActor.json('/api/training',{requestId:randomUUID(),before:0})).session;
+    for(let j=0;j<4;j++){const saved=await bActor.json('/api/training',{action:'set',id:h.id,version:h.version,exerciseId:'goblet',setIndex:j,done:true,amount:workoutReps,weight:60,actualRpe:8},'PATCH');h=saved.session??saved;}
+    await bActor.json('/api/training',{action:'finish',id:h.id,version:h.version,after:0},'PATCH');
+    const day=new Date(Date.now()-offset*86400000).toISOString().slice(0,10);
+    await r.db.prepare('UPDATE training_sessions SET started_at=?,finished_at=? WHERE id=?').bind(day+'T08:00:00.000Z',day+'T09:00:00.000Z',h.id).run();
+   }
+   assert.equal((await other.json(externalUrl)).clients[0].kind,'stable');
+   assert.equal((await api(page,externalUrl)).status,404,'different coach cannot read external workspace');
+   assert.equal((await other.json(url)).clients[0].reason,'no-program','clinic board does not expose workspace program history');
+   const externalBefore=await bActor.json('/api/training'),externalPlan=await bActor.json('/api/program');
+   await page.goto('about:blank');await page.context().clearCookies();
+   const pair=other.cookies.split('; ').find(v=>v.startsWith('__Host-dc_session='));assert.ok(pair);
+   await page.context().addCookies([{name:'__Host-dc_session',value:pair.slice('__Host-dc_session='.length),url:r.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
+   await page.goto(r.origin+'/coaching?lang='+lang);
+   await page.getByRole('button',{name:lang==='he'?'החלטות אימון':'Training decisions',exact:true}).click();
+   const externalBoard=page.locator('[data-coach-decisions]'),externalCard=externalBoard.locator('[data-client-status=stable]');await externalCard.waitFor();assert.equal(await externalBoard.locator('[data-client-status]').count(),1);
+   await externalCard.locator('summary').first().click();const externalExercise=externalCard.locator('[data-exercise-status=stable]');await externalExercise.locator('summary').click();assert.equal(await externalExercise.locator('li:visible').count(),3);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await externalBoard.screenshot({path:resolve(evidence,`${lang}-${width}-external-coach-decisions.png`)});
+   await externalCard.getByRole('button',{name:lang==='he'?'פתיחת תיק המתאמן':'Open trainee file',exact:true}).click();
+   await page.getByRole('heading',{name:'Synthetic trainee B',exact:true}).waitFor();
+   assert.deepEqual(await bActor.json('/api/training'),externalBefore);assert.deepEqual(await bActor.json('/api/program'),externalPlan);
+   (report.smartTraining55??=[]).push({language:lang,width,plateau:true,isolatedOtherCoach:true,traineeDenied:true,planUnchanged:true,historyUnchanged:true,readOnly:true,externalStable:true,externalPlanUnchanged:true,externalHistoryUnchanged:true});
+  }
   check(stage,{deload:true,priorWorkouts:4,openingEvidence:4,finishEvidence:4,planUnchanged:true,readOnly:true,realPersistence:true});
   return {sessionId:session.id,coach};
  }

@@ -298,3 +298,25 @@
 .dc-deload details{width:100%}
 .dc-deload ul{list-style:none;padding:0;display:grid;gap:6px}
 .dc-deload li{display:grid;gap:2px;padding:6px 0;border-block-start:1px solid var(--dc-border,var(--line));line-height:1.4}
+.dc-decision-board,.dc-decision-client,.dc-decision-exercise,.dc-decision-exercises,.dc-decision-list{display:grid;gap:10px;min-width:0;overflow-wrap:anywhere}
+.dc-decision-board p,.dc-decision-client p,.dc-decision-exercise p{margin:0;line-height:1.5}
+.dc-decision-board h2,.dc-decision-client h3{margin:0}
+.dc-decision-board small{color:var(--dc-text-secondary,var(--muted));line-height:1.5}
+.dc-decision-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0}
+.dc-decision-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:6px}
+.dc-decision-filters .button{justify-content:space-between;white-space:normal;min-height:44px;min-width:0;text-align:start}
+.dc-decision-filters .button[aria-pressed=true]{outline:2px solid var(--dc-text-primary,currentColor);outline-offset:-2px}
+.dc-decision-status{display:inline-flex;align-items:center;gap:6px;font-size:.84rem;font-weight:650;white-space:normal}
+.dc-decision-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#75808d;flex-shrink:0}
+.dc-decision-status[data-kind=decline] .dc-decision-dot{background:#d1354a}
+.dc-decision-status[data-kind=plateau] .dc-decision-dot{background:#c28423}
+.dc-decision-status[data-kind=progressing] .dc-decision-dot{background:#188a52}
+.dc-decision-status[data-kind=stable] .dc-decision-dot{background:#307dc6}
+.dc-decision-client{padding:12px;border:1px solid var(--dc-border,var(--line));border-radius:12px}
+.dc-decision-exercise{border-block-start:1px solid var(--dc-border,var(--line));padding-block:10px}
+.dc-decision-client summary,.dc-decision-exercise summary{cursor:pointer;min-height:44px;align-content:center}
+.dc-decision-counts{display:flex;flex-wrap:wrap;gap:6px 12px}
+.dc-decision-counts>span{display:inline-flex;align-items:center;gap:4px}
+.dc-decision-client>.button{justify-self:start;min-height:44px;white-space:normal}
+.dc-decision-evidence{list-style:none;padding:0;display:grid;gap:4px}
+.dc-decision-evidence li{display:grid;gap:2px;padding:6px 0;border-block-start:1px solid var(--dc-border,var(--line));font-size:.82rem}

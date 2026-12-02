@@ -6,9 +6,9 @@ import {compatible,historicalPain,limits,supported,time} from './session-opening
 
 export type DeloadEvidence={id:string;day:string;sets:number;minWeight:number;maxWeight:number;reps:number;meanRpe:number;hardSets:number};
 export type DeloadSignal={kind:'plateau'|'decline';evidence:DeloadEvidence[];spanDays:number};
-type Observed={weight:number;reps:number;rpe:number;hard:boolean};
+export type Observed={weight:number;reps:number;rpe:number;hard:boolean};
 const dayMs=86400000;
-function observe(item:SessionExercise):Observed[]|null{
+export function observe(item:SessionExercise):Observed[]|null{
  const observed:Observed[]=[];
  for(const [n,r] of item.results.entries()){
   const {min,max}=limits(item,n),target=targetRpeForSet(item,n);
@@ -17,6 +17,9 @@ function observe(item:SessionExercise):Observed[]|null{
   observed.push({weight:r.weight,reps:r.amount!,rpe:r.actualRpe,hard:r.actualRpe>target+.5||r.amount!<min});
  }
  return observed;
+}
+export function deloadEvidence(id:string,day:string,sets:Observed[]):DeloadEvidence{
+ return {id,day,sets:sets.length,minWeight:Math.min(...sets.map(x=>x.weight)),maxWeight:Math.max(...sets.map(x=>x.weight)),reps:sets.reduce((n,x)=>n+x.reps,0),meanRpe:sets.reduce((n,x)=>n+x.rpe,0)/sets.length,hardSets:sets.filter(x=>x.hard).length};
 }
 /** Four consecutive comparable workouts on distinct days over 14–60 days.
  * No proxy for physiological fatigue or medical clearance. No plan mutation.
@@ -57,7 +60,7 @@ export function trainingDeloadSignal(item:SessionExercise,reference:TrainingSess
   const matches=s.items.filter(i=>exerciseOccurrenceKey(i)===exerciseOccurrenceKey(item)&&workoutDayId(i)===workoutDayId(item));
   if(matches.length!==1||!compatible(item,matches[0]))return null;
   const sets=observe(matches[0]);if(!sets)return null;
-  rows.push({sets,evidence:{id:s.id,day,sets:sets.length,minWeight:Math.min(...sets.map(x=>x.weight)),maxWeight:Math.max(...sets.map(x=>x.weight)),reps:sets.reduce((n,x)=>n+x.reps,0),meanRpe:sets.reduce((n,x)=>n+x.rpe,0)/sets.length,hardSets:sets.filter(x=>x.hard).length}});
+  rows.push({sets,evidence:deloadEvidence(s.id,day,sets)});
  }
  // Repeated above-target effort or shortfall in at least half of each of the
  // three latest workouts; merely maintaining a successful dose is not stagnation.
