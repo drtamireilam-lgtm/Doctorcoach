@@ -468,3 +468,14 @@
 .dc-report-table th{font-weight:600}
 .dc-report-table td{font-variant-numeric:tabular-nums}
 @media(max-width:480px){.dc-report-paper{padding:8px}.dc-report-table th,.dc-report-table td{padding:6px 4px;font-size:.75rem}}
+
+/* Smart Exercise 15.0 — quick, explicitly selected alternatives */
+.dc-swap-dialog{max-height:min(90dvh,900px);overflow-y:auto}
+.dc-swap-stack,.dc-swap-candidates,.dc-swap-preview{display:grid;gap:10px;min-width:0}
+.dc-swap-filters{display:flex;flex-wrap:wrap;gap:6px}
+.dc-swap-filters button{font-size:.8rem;min-height:44px}
+.dc-swap-filters button[aria-pressed=true],.dc-swap-card[aria-pressed=true]{outline:2px solid var(--dc-chart-1,var(--accent));outline-offset:1px}
+.dc-swap-card{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px;border:1px solid var(--dc-border,var(--line));border-radius:12px;background:transparent;color:inherit;text-align:start;min-height:64px}
+.dc-swap-card>span:first-child{display:grid;gap:5px;flex:1;min-width:0;overflow-wrap:anywhere}
+.dc-swap-card small{font-size:.8rem;color:var(--muted)}
+.dc-swap-preview{padding:12px;border:1px solid var(--dc-border,var(--line));border-radius:12px}

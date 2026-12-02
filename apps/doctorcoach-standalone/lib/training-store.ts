@@ -1,3 +1,5 @@
+import {replaceSessionExercise,swapReason,swapBlockedByResults} from './smart-exercise.ts';
+import {requireSwapRestrictions,swapRestrictionGuard,swapAvailability,requireSwapPainFree,swapPainGuard} from './swap-restriction.ts';
 import {moveSessionExercise,changeSessionSetCount} from './session-flexibility.ts';
 import {cardioActivity,isCardioExerciseId,parseCardioPrescription} from './cardio.ts';
 import {applyCardioAction,cardioActionFingerprint} from './cardio-player.ts';
@@ -88,6 +90,11 @@ export function trainingStore(db: D1Database,config:ProgramAuthorConfig={}) {
       await requirePlanGuard(guard,owner);
       return getPlan(owner);
     },
+    async alternatives(owner:string,id:string,target:Record<string,unknown>){
+      const s=await getSession(owner,id);if(!s)throw new TrainingError('האימון לא נמצא.',404);
+      const item=resolveSessionExercise(s.items,target);
+      return swapAvailability(db,owner,s,item,config);
+    },
     async feed(owner: string): Promise<TrainingFeed> {
       const cutoff = new Date(Date.now() - 7 * 86400000).toISOString();
       const [active, history, stats] = await Promise.all([
@@ -164,6 +171,7 @@ export function trainingStore(db: D1Database,config:ProgramAuthorConfig={}) {
       if(payload.action==='cardio'&&session.items.some(i=>i.cardioResult?.actionIds.includes(String(payload.actionId)))){const selected=resolveSessionExercise(session.items,payload);if(selected.cardioResult?.actionPayloads?.[String(payload.actionId)]!==cardioActionFingerprint(payload))throw new TrainingError('מזהה פעולה כבר בשימוש.',409);return session;}
       if (session.status !== 'active' || session.version !== payload.version) throw new TrainingError('האימון עודכן בחלון אחר. מוצגת הגרסה העדכנית; נסו שוב.', 409, session);
       if(!['finish','cancel'].includes(String(payload.action))){const access=await trainingAccess(db,owner,config);if(!access.canStart||(access.mode==='coached'&&(session.planMode!=='coached'||session.programId!==access.programId))||(access.mode==='self'&&session.planMode==='coached'))throw new TrainingError('האימון אינו שייך למסלול או לתוכנית הפעילים. אפשר לסיים או לבטל אותו.',403);}
+      let swapTarget:SessionExercise|undefined;
       let items = session.items; let status: TrainingSession['status'] = session.status; let after = session.after; let finishedAt = session.finishedAt;
       if(['set','warmupSet','swap','nextLoad','effortScale'].includes(String(payload.action))&&resolveSessionExercise(items,payload).cardio)throw new TrainingError('פעולת כוח אינה זמינה לפעילות אירובית.');
       if(payload.action==='moveExercise')items=moveSessionExercise(items,payload);
@@ -200,14 +208,16 @@ export function trainingStore(db: D1Database,config:ProgramAuthorConfig={}) {
         const suggestion=nextSetLoad(item,index,session,payload.step);if(suggestion.weight===null)throw new TrainingError(suggestion.text);
         items=items.map(i=>i!==item?i:{...i,results:i.results.map((r,j)=>j===index+1?{...r,weight:suggestion.weight!,weightSource:'automatic' as const,actualRpe:null}:r)});
       } else if (payload.action === 'swap') {
-        const current=resolveSessionExercise(items,payload);if(current.cardio)throw new TrainingError('לא ניתן להחליף אירובי בתרגיל כוח.');const replacement=byId.get(String(payload.replacementId))??(await availableCustomExercises(db,owner,session.planMode==='coached'?owner:undefined)).find(e=>e.id===payload.replacementId);
-        if(session.planMode==='coached'){
-          if(!current||!replacement||!current.approvedSubstitutions?.includes(replacement.id))throw new TrainingError('אפשר לבחור רק חלופה שהמאמן אישר בתוכנית.',403);
-        }else await requireSelfAccess(db,owner,config);
-        if(!current||!replacement||(current.results.some(r=>r.done)||current.warmupResults?.some(r=>r.done))||payload.confirmed!==true)throw new TrainingError('החלפה אפשרית לפני ביצוע סטים, ולאחר אישור בחירת החלופה.');
-        const defaults=customId(replacement.id)?customPrescription(replacement as import('./custom-exercise-types.ts').CustomExercise):defaultPrescription(replacement.id),unit=session.planMode==='coached'?current.unit:defaults.unit,reps=unit===current.unit?current.reps:defaults.reps;
-        const approvedSubstitutions=session.planMode==='coached'?[...current.approvedSubstitutions!.filter(id=>id!==replacement.id),current.exerciseId]:undefined;
-        items=items.map(i=>i!==current?i:{...current,customExercise:defaults.customExercise,...(unit!==current.unit?{warmupSets:[],warmupResults:[]}:{}),approvedSubstitutions,exerciseId:replacement.id,name:replacement.name,unit,reps,repsMax:unit==='reps'?current.repsMax:null,tempo:unit==='reps'?current.tempo:null,weight:0,load:undefined,swappedFrom:current.swappedFrom??current.name,notes:current.swappedFrom?current.notes:`הוחלף מ־${current.name}. ${current.notes}`,results:Array.from({length:current.sets},()=>({done:false,amount:reps,weight:0,actualRpe:null}))});
+        const current=resolveSessionExercise(items,payload);
+        if(typeof payload.replacementId!=='string'||payload.replacementId.length>200||payload.confirmed!==true)throw new TrainingError('נדרשת בחירה ואישור של תרגיל חלופי.');
+        const replacement=byId.get(payload.replacementId)??(current.prescription?.customExercise?.id===payload.replacementId?current.prescription.customExercise:undefined)??(await availableCustomExercises(db,owner,session.planMode==='coached'?owner:undefined)).find(e=>e.id===payload.replacementId);
+        if(session.planMode==='coached'&&(!replacement||!current.approvedSubstitutions?.includes(replacement.id)))throw new TrainingError('אפשר לבחור רק חלופה שהמאמן אישר בתוכנית.',403);
+        if(session.planMode!=='coached')await requireSelfAccess(db,owner,config);
+        if(!replacement||swapBlockedByResults(current))throw new TrainingError('החלפה אפשרית לפני תיעוד סטים, חימום או כאב.');
+        await requireSwapRestrictions(db,owner);
+        await requireSwapPainFree(db,owner,session.id,current);swapTarget=current;
+        const next=replaceSessionExercise(current,replacement,session.planMode==='coached',swapReason(payload.reason));
+        items=items.map(i=>i===current?next:i);
       } else if (payload.action === 'finish') {
         if (!isScore(payload.after)) throw new TrainingError('דרגת הכאב צריכה להיות בין 0 ל־10.');
         if (!completion(items)&&!items.some(i=>i.cardioResult?.status==='completed')) throw new TrainingError('סמנו לפחות סט אחד שבוצע לפני שמירת האימון.');
@@ -216,7 +226,7 @@ export function trainingStore(db: D1Database,config:ProgramAuthorConfig={}) {
       } else if (payload.action === 'cancel') { status = 'cancelled'; finishedAt = new Date().toISOString(); }
       else throw new TrainingError('פעולה לא מוכרת.');
       // Closing a workout remains possible after revocation; further training edits do not.
-      const guard=['finish','cancel'].includes(String(payload.action))?null:combineCareGuards(trainingWriteGuard(owner,session,config),healthConsentGuard(owner));
+      const guard=['finish','cancel'].includes(String(payload.action))?null:combineCareGuards(trainingWriteGuard(owner,session,config),healthConsentGuard(owner),...(swapTarget?[swapRestrictionGuard(owner),swapPainGuard(owner,session.id,swapTarget),{sql:'NOT EXISTS(SELECT 1 FROM account_deletions WHERE user_id=?)',args:[owner]}]:[]));
       const row = await db.prepare(`UPDATE training_sessions SET items_json = ?, status = ?, pain_after = ?, finished_at = ?, completed_sets = ?, planned_sets = ?, finish_feedback_json = ?, version = version + 1 WHERE id = ? AND owner_id = ? AND version = ? AND status = 'active' ${guard?`AND ${guard.sql}`:''} RETURNING *`)
         .bind(JSON.stringify(items), status, after, finishedAt, completion(items), items.reduce((sum,item)=>sum+(item.cardio?0:item.sets),0), payload.action==='finish'?JSON.stringify(finishFeedback(payload.feedback)):session.finishFeedback?JSON.stringify(session.finishFeedback):null, session.id, owner, session.version,...(guard?.args??[])).first<Row>();
       if (!row){

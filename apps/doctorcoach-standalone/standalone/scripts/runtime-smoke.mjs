@@ -96,6 +96,22 @@ try{
  await json('/api/program',{occurrenceId:randomUUID(),exerciseId:'adduction',sets:2,reps:10,weight:135*.45359237,load:{sourceValue:135,sourceUnit:'lb',basis:'per-side'},unit:'reps',notes:''});
  const loadProgram=await json('/api/program');assert.equal(loadProgram.items.length,4);assert.equal(loadProgram.items[2].load.sourceValue,105);assert.equal(loadProgram.items[2].weight,105*.45359237);
  await json('/api/program',loadProgram.items[2]);assert.equal((await json('/api/program')).items[2].weight,105*.45359237);
+ // Smart Exercise 15: an isolated cancelled synthetic workout keeps the existing
+ // completed-workout assertions unchanged. Test the built HTTP path and actual D1.
+ let swapSession=(await json('/api/training',{requestId:randomUUID(),before:0})).session;
+ const swapUrl='/api/training/alternatives?session='+swapSession.id+'&exercise=goblet&occurrence='+firstOccurrence;
+ let eligibility=await request(swapUrl);assert.equal(eligibility.status,200);assert.match(eligibility.headers.get('cache-control'),/no-store/);
+ assert.equal((await eligibility.json()).allowed,true);
+ const swapRequest={action:'swap',id:swapSession.id,version:swapSession.version,exerciseId:'goblet',occurrenceId:firstOccurrence,replacementId:'bench',reason:'equipment-busy',confirmed:true};
+ const savedSwapCookies=cookies;cookies='';assert.equal((await request(swapUrl)).status,401);cookies=savedSwapCookies;
+ assert.equal((await request('/api/training',{...swapRequest,confirmed:false},{},'PATCH')).status,400);
+ swapSession=(await json('/api/training',swapRequest,'PATCH')).session;
+ const swapped=swapSession.items.find(i=>i.occurrenceId===firstOccurrence);
+ assert.equal(swapped.exerciseId,'bench');assert.equal(swapped.prescription.exerciseId,'goblet');assert.equal(swapped.weightUnspecified,true);
+ assert.equal(swapped.swapReason,'equipment-busy');assert.equal(swapped.results.length,2);assert.deepEqual(swapped.warmupResults,[]);
+ assert.equal((await request('/api/training',swapRequest,{},'PATCH')).status,409);
+ await json('/api/training',{action:'cancel',id:swapSession.id,version:swapSession.version},'PATCH');
+ console.log('PASS: built Smart Exercise HTTP eligibility, authentication, explicit selection, version conflicts, exact occurrence, retained prescription and cleared load.');
  let session=(await json('/api/training',{requestId:randomUUID(),before:0})).session;
  assert.equal(session.plannedSets,9);assert.equal(session.items[2].load.sourceUnit,'lb');assert.equal(session.items[3].load.basis,'per-side');
  assert.notEqual(session.items[0].occurrenceId,session.items[1].occurrenceId);
