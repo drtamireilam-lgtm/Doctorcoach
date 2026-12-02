@@ -1,3 +1,4 @@
+import {readCoachTrainingDecisions} from './coach-training-decision-store.ts';
 import {activityPrivacy} from './activity-privacy.ts';
 import {nutritionTextGuard,requireNutritionText,nutritionCredentialGuard,requireNutritionCredential} from './nutrition-authority.ts';
 import {careConnectionGuard,combineCareGuards,staffRoleGuard} from './care-write-guard.ts';
@@ -73,7 +74,15 @@ async function previewInvite(user:StaffIdentity,payload:unknown){const p=inputRe
   }
   return {
     staffFor,requireStaff,authorize,bundle,programGuard,
-    async teamOverview(user:StaffIdentity){const me=await requireStaff(user);const people=await clients(user),staff=await roster();await requireTeamRead(me,people);return {me,clients:people,staff,canManage:isAdmin(user,config.adminEmails)};},
+    async trainingDecisions(user:StaffIdentity,page:number){
+      const me=await requireStaff(user);
+      if(!canAuthorPrograms(user,me.role,config))throw new TrainingError('לוח החלטות זמין למאמנים מורשים בלבד.',403);
+      const people=await clients(user),role=staffRoleGuard(me.email,me.role,config);
+      const result=await readCoachTrainingDecisions(db,{sql:`SELECT l.client_id AS clientId FROM care_connections l WHERE l.staff_email=? AND l.active=1 AND l.scope='care' AND l.client_id IN (SELECT value FROM json_each(?)) AND ${role.sql}`,args:[me.email,JSON.stringify(people.map(p=>p.userId)),...role.args]},{kind:'clinic',config},page);
+      if(!result.clients.length)await requireTeamRead(me);
+      return result;
+    },
+    async teamOverview(user:StaffIdentity){const me=await requireStaff(user);const people=await clients(user),staff=await roster();await requireTeamRead(me,people);return {me,clients:people,staff,canManage:isAdmin(user,config.adminEmails),canReviewTraining:canAuthorPrograms(user,me.role,config)};},
     async roster(user:StaffIdentity){const me=await requireStaff(user),people=await roster();await requireTeamRead(me);return people;},
     async saveStaff(user:StaffIdentity,payload:unknown){if(config.userManagementEnabled)throw new TrainingError('Use confirmed user management',403);if(!isAdmin(user,config.adminEmails))throw new TrainingError('רק מנהל המערכת יכול לנהל הרשאות.',403);const p=inputRecord(payload);const email=validEmail(p.email);if(isStaff({userId:'lookup',email},config.clinicianEmails)||isStaff({userId:'lookup',email},config.adminEmails))throw new TrainingError('הרשאת חשבון הבעלים מנוהלת בהגדרות השרת.');if(config.exclusiveMedical&&p.role==='clinician')throw new TrainingError('גישה רפואית מוגדרת לחשבון הרופא בלבד בהגדרות השרת.',403);const name=textField(p.name,'שם איש הצוות',100,2);if(!['coach','clinician','dietitian','coordinator'].includes(String(p.role))||typeof p.active!=='boolean')throw new TrainingError('יש לבחור תפקיד ומצב חשבון.');await db.prepare('INSERT INTO care_staff(email,name,role,active,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(email) DO UPDATE SET name=excluded.name,role=excluded.role,active=excluded.active,updated_at=excluded.updated_at').bind(email,name,p.role,p.active?1:0,now()).run();return roster();},
     async saveProfile(user:StaffIdentity,payload:unknown){const p=parseProfile(payload);const args=[p.name,p.goal,p.experience,p.equipment,p.days,JSON.stringify(p.medical),now()];const row=p.version===0?await db.prepare('INSERT INTO care_profiles(user_id,name,goal,experience,equipment,days,medical_json,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(user_id) DO NOTHING RETURNING user_id').bind(user.userId,...args).first():await db.prepare('UPDATE care_profiles SET name=?,goal=?,experience=?,equipment=?,days=?,medical_json=?,updated_at=?,version=version+1 WHERE user_id=? AND version=? RETURNING user_id').bind(...args,user.userId,p.version).first();if(!row)throw new TrainingError('השאלון עודכן בחלון אחר. טענו מחדש לפני שמירה.',409);return bundle(user,user.userId);},
