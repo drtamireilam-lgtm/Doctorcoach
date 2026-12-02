@@ -41,6 +41,7 @@ try{
  assert.equal((await request('/auth/signin')).status,200);
  assert.equal((await (await request('/api/account',undefined,{'oai-authenticated-user-id':'doctor','oai-authenticated-user-email':'doctor@example.test'})).json()).signedIn,false);
  assert.equal((await request('/api/preferences/appearance')).status,401);
+ assert.equal((await request('/api/progress/monthly')).status,401);
  await json('/auth/send',{email:'first@example.test'});
  const pending=await json('/auth/pending',{});
  assert.equal(pending.pending,true);assert.equal(pending.email,'first@example.test');
@@ -139,6 +140,12 @@ try{
  assert.equal((await json('/api/training/retrospective',retroEdit,'PATCH')).version,correctedRetro.version);
  assert.equal((await db.prepare('SELECT count(*) AS n FROM retrospective_workout_revisions WHERE session_id=?').bind(retro.id).first()).n,1);
  assert.equal((await request('/api/training/retrospective',{...retroEdit,note:'stale'},{},'PATCH')).status,409);
+ const monthResponse=await request('/api/progress/monthly?month=2026-10');
+ assert.equal(monthResponse.status,200);assert.match(monthResponse.headers.get('cache-control'),/no-store/);
+ const month=await monthResponse.json();assert.equal(month.ownerId,owner);assert.equal(month.current.workouts,1);
+ assert.equal(month.current.workingSets,1);assert.equal(month.current.volumeKg,284);assert.equal(month.current.effortReports,1);
+ assert.equal((await request('/api/progress/monthly?month=2026-13')).status,400);
+ assert.equal((await request('/api/progress/monthly?month=2026-10&client=other')).status,403);
  const video=randomUUID(),videoKey='preserved/private/video',videoBytes=new Uint8Array([0,255,1,2,3,0,4]);
  await db.prepare("INSERT INTO media_assets(id,owner_id,kind,exercise_id,caption,mime,bytes,object_key,status,published,created_at) VALUES(?,?,'review','goblet','','video/mp4',?,?,'ready',0,?)").bind(video,owner,videoBytes.length,videoKey,at).run();
  await bucket.put(videoKey,videoBytes,{httpMetadata:{contentType:'video/mp4'},customMetadata:{fixture:'private'}});
@@ -153,6 +160,7 @@ try{
  assert.equal((await request('/api/training/corrections?session='+session.id)).status,404);
  assert.ok([403,404].includes((await request('/api/training/corrections',liveCorrection,{},'PATCH')).status));
  assert.equal((await request('/api/training/retrospective?session='+retro.id)).status,404);
+ assert.equal((await json('/api/progress/monthly?month=2026-10')).current.workouts,0);
  assert.ok([403,404].includes((await request('/api/training/retrospective',retroEdit,{},'PATCH')).status));
  const secondAppearance=await json('/api/preferences/appearance?userId=forged-other');
  assert.equal(secondAppearance.appearance,null);assert.equal(secondAppearance.version,0);assert.notEqual(secondAppearance.ownerId,initialAppearance.ownerId);
