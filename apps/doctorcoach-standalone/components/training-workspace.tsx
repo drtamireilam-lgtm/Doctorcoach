@@ -28,6 +28,8 @@ import type {NextWorkoutContext} from '../lib/post-workout-coach';
 import {WorkoutPrescription} from './workout-prescription';
 import {NextSetCalculation} from './next-set-calculation';
 import {PendingSetLoad} from './pending-set-load';
+import {SessionOpeningLoad} from './session-opening-load';
+import {sessionOpeningLoad} from '../lib/session-opening-load';
 import {previousSetPerformance} from '../lib/workout-experience';
 import {CardioPlanComposer,CardioPrescriptionSummary} from './cardio-editor';
 import {CardioWorkoutPlayer,CardioResultSummary} from './cardio-player';
@@ -64,7 +66,7 @@ import {PreWorkoutReadiness} from './pre-workout-readiness';
 import {SetTargetEditor} from './set-target-editor';
 import {EffortInput,EffortScaleSelect} from './effort-input';
 import {effortName,effortValue,effortTarget} from '../lib/effort';
-import {setEstimated1RM,previewNextSetLoad,loadSteps,automaticSetDraft,openingSetLoad,mergeSetDraft,pendingSetLoadStatus} from '../lib/set-load';
+import {setEstimated1RM,previewNextSetLoad,loadSteps,automaticSetDraft,mergeSetDraft,pendingSetLoadStatus} from '../lib/set-load';
 
 import {WarmupSets} from './warmup-sets';
 import {WarmupSetEditor} from './warmup-set-editor';
@@ -177,9 +179,9 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,focusMode}:{item:S
   const dirty=draft.weightSource!==saved.weightSource||draft.amount!==saved.amount||draft.weight!==saved.weight||draft.actualRpe!==saved.actualRpe||draft.painDuring!==saved.painDuring||draft.targetRpe!==savedTarget;
   useEffect(()=>{const key=planItemKey(item)+':'+index;onDirty(key,dirty);return()=>onDirty(key,false)},[item.occurrenceId,item.exerciseId,index,dirty,onDirty]);
   const estimate=hasExternalResistance(item)?setEstimated1RM(draft,item.unit):null;const suggestion=previewNextSetLoad(item,index,controller.feed.active??{before:0,after:null},draft,toKg(step,displayUnit));
-  const opening=index===0&&!saved.done&&!(active?.before)&&!item.results.some(s=>(s.painDuring??0)>0)?openingSetLoad(item,controller.feed.history,active??undefined):null;
   const pending=active?workoutGuideState(active).target:null;
   const isNext=pending?.kind==='set'&&pending.item===item&&pending.index===index;
+  const opening=isNext&&index===0&&active&&!dirty&&!saved.done&&draft.actualRpe==null&&draft.weightSource!=='manual'?sessionOpeningLoad(item,active,controller.feed.history):null;
   const pendingLoad=isNext&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps'&&active?pendingSetLoadStatus(item,index,active,draft,toKg(step,displayUnit)):null;
   const painRelevant=(active?.before??0)>0||(draft.painDuring??0)>0;
   const snapshot=JSON.stringify([active?.id,planItemKey(item),index,saved,savedTarget]);
@@ -238,7 +240,7 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,focusMode}:{item:S
    <div className="set-entry-body" id={entryId} ref={entryBody} hidden={compactSaved||compactUpcoming} onFocusCapture={()=>{focusWasInEntry.current=true;}} onBlurCapture={e=>{if(e.relatedTarget&&!e.currentTarget.contains(e.relatedTarget as Node))focusWasInEntry.current=false;}}>
    {isNext&&<strong className="next-set-badge">הסט הבא לביצוע</strong>}
    {pendingLoad&&<PendingSetLoad assessment={pendingLoad} disabled={entryBusy||hasOtherDraft||!!recovered} onRefresh={()=>{if(active)editDraft(automaticSetDraft(item,index,active,draft,true,toKg(step,displayUnit)));}}/>}
-   {opening?.weight!=null&&<span className="care-muted">משקל פתיחה מוצע מהאימון הקודם: {number(fromKg(opening.weight,displayUnit))} {displayUnit}</span>}
+   {opening&&<SessionOpeningLoad trend={opening} scale={item.effortScale} disabled={entryBusy||hasOtherDraft||!!recovered||controller.auth!=='ready'} onApply={()=>{if(!active||dirty||hasOtherDraft||recovered||entryBusy)return;const fresh=sessionOpeningLoad(item,active,controller.feed.history);if(fresh.weight!==null&&fresh.weight===opening.weight)editDraft({...draft,weight:fresh.weight,weightSource:'manual'});}}/>}
    {previous&&previous.amount!==null&&previous.weight!==null&&<p className="set-previous-performance">ביצוע קודם: <bdi dir="ltr">{item.unit==='reps'?`${number(fromKg(previous.weight??0,displayUnit))} ${displayUnit}${item.load?.basis==='per-side'?' לכל צד':''} × ${previous.amount}`:`${previous.amount} ${unitLabels[item.unit]}`}{previous.actualRpe!=null?` · ${effortName(item.effortScale)} ${effortValue(previous.actualRpe,item.effortScale)}`:""}</bdi></p>}
    <div className="set-check">{saved.done&&<Check size={20} aria-label="בוצע"/>}<span>סט {index+1}{item.setReps?.[index]&&` · ${item.setReps[index].min}${item.setReps[index].max!==item.setReps[index].min?'–'+item.setReps[index].max:''}`} · {effortTarget({...item,targetRpe:targetRpeForSet(item,index)})}</span></div>
    {isNext&&!saved.done&&<div data-no-translate className="care-actions"><button type="button" data-set-voice-open className="button secondary" disabled={entryBusy||!!recovered||controller.auth!=='ready'} onClick={()=>{voiceSnapshot.current=snapshot;setVoiceOpen(true);}}><Mic size={18}/>{english?'Voice report':'דיווח קולי'}</button></div>}

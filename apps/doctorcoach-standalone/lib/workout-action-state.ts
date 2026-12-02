@@ -1,7 +1,8 @@
 import {workoutGuideState} from './first-workout-guide.ts';
 import {workoutNavigationTargets} from './workout-navigation.ts';
 import {previousSetPerformance} from './workout-experience.ts';
-import {nextSetLoad,openingSetLoad} from './set-load.ts';
+import {pendingSetLoadStatus} from './set-load.ts';
+import {sessionOpeningLoad} from './session-opening-load.ts';
 import {targetRpeForSet,type TrainingSession, type SetResult} from './training.ts';
 
 /** The action overview reads the same persisted snapshot and recommendation engine as the existing set editor.
@@ -18,9 +19,9 @@ export function workoutActionState(session:TrainingSession,history:TrainingSessi
  // with the user's equipment selection. Manual values remain manual.
  let reference:null|{weight:number;source:'saved-automatic'|'opening'}=null;
  if(!unconfirmed&&kind==='set'&&saved&&saved.actualRpe==null){
-  if(index>0&&saved.weightSource==='automatic'&&saved.weight!==null&&nextSetLoad(item,index-1,session,0).weight!==null)reference={weight:saved.weight,source:'saved-automatic'};
+  if(index>0&&saved.weightSource==='automatic'&&saved.weight!==null&&pendingSetLoadStatus(item,index,session,{...saved,targetRpe:targetRpeForSet(item,index)},0).state==='automatic')reference={weight:saved.weight,source:'saved-automatic'};
   else if(index===0&&saved.weightSource!=='manual'){
-   const proposal=openingSetLoad(item,history,session);if(proposal.weight!==null)reference={weight:proposal.weight,source:'opening'};
+   const proposal=sessionOpeningLoad(item,session,history);if(proposal.weight!==null)reference={weight:proposal.weight,source:'opening'};
   }
  }
  const recorded=(r:SetResult|null)=>r&&r.done?r:null;

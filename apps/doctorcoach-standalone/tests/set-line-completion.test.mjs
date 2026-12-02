@@ -6,6 +6,7 @@ import ts from 'typescript';
 import {randomUUID} from 'node:crypto';
 import * as training from '../lib/training.ts';
 import * as loads from '../lib/set-load.ts';
+import * as openingLoads from '../lib/session-opening-load.ts';
 import * as units from '../lib/load-units.ts';
 import * as effort from '../lib/effort.ts';
 import * as sections from '../lib/workout-sections.ts';
@@ -25,6 +26,7 @@ function setLine({effects=false,document:doc}={}){
  const react={useState:initial=>{const n=cursor++;if(!(n in state))state[n]=typeof initial==='function'?initial():initial;return [state[n],v=>{state[n]=typeof v==='function'?v(state[n]):v}]},useRef:initial=>{const n=cursor++;return state[n]??(state[n]={current:initial})},useEffect:(effect,deps)=>{if(!effects)return;const n=cursor++,old=state[n];if(!old||deps.some((value,i)=>!Object.is(value,old[i]))){state[n]=deps;pendingEffects.push(effect)}}};
  const modules={'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language:'he'})},'react':react,'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})},'../lib/content':{exercises:[],templates:[]},'./load-unit-picker':{useLoadUnit:()=> 'kg'},'../lib/localization':{displayLocale:()=> 'he-IL'},'../lib/training':training,'../lib/set-load':loads,'../lib/load-units':units,'../lib/effort':effort,'../lib/workout-sections':sections,'../lib/workout-navigation':navigation,'../lib/first-workout-guide':guide,'../lib/workout-days':days,'../lib/workout-experience':experience};
  modules['../lib/set-autosave']=autosave;
+ modules['../lib/session-opening-load']=openingLoads;modules['./session-opening-load']={SessionOpeningLoad:'SessionOpeningLoad'};
  vm.runInNewContext(code,{exports,document:doc,setTimeout,clearTimeout,queueMicrotask,require:name=>modules[name]??{}});
  const render=props=>{cursor=0;return exports.RenderSetLine({focusMode:false,...props})};render.flush=()=>{for(const fn of pendingEffects.splice(0))fn()};return render;
 }

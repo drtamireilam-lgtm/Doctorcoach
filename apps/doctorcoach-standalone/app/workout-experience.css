@@ -285,3 +285,11 @@
 .dc-pending-load .button bdi{white-space:nowrap;font-variant-numeric:tabular-nums}
 
 .compact-set-recommendation{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;overflow-wrap:anywhere}
+
+/* 5.3: historical reference is distinct from the saved set input. */
+.dc-opening-load{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0;padding:12px;border:1px solid var(--dc-border,var(--line));border-radius:12px;background:var(--dc-surface-elevated,transparent);overflow-wrap:anywhere}
+.dc-opening-load small{font-size:.78rem;line-height:1.5;color:var(--dc-text-secondary,var(--muted))}
+.dc-opening-number{font-weight:700;font-size:1.25rem;direction:ltr}
+.dc-opening-load .button{min-height:44px;max-width:100%;white-space:normal;text-align:start;font-size:.85rem}
+.dc-opening-load details{max-width:100%}
+.dc-opening-load ul{padding-inline-start:16px;font-size:.8rem;margin-block:6px}
