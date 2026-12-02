@@ -8,6 +8,7 @@ import {pilotRuntime} from './fixtures/pilot-runtime.mjs';
 import {localPilotTransport} from './fixtures/pilot-browser-transport.mjs';
 import {importFile} from './fixtures/pilot-import-files.mjs';
 import {defaultPrescription} from '../../lib/training.ts';
+import {nextSetLoad} from '../../lib/set-load.ts';
 
 const evidence=resolve(process.env.DC_PILOT_EVIDENCE??'.sites-runtime/pilot-evidence');await mkdir(evidence,{recursive:true});
 const report={testedAt:new Date().toISOString(),checkoutSha:process.env.DC_PILOT_CHECKOUT_SHA??null,prHeadSha:process.env.DC_PILOT_PR_HEAD_SHA??null,scope:'Local synthetic browser simulation; real built Worker handlers and disposable D1/R2; no live account/provider/device acceptance',checks:[],failures:[],browserErrors:[],externalRequests:[],transportErrors:[]};
@@ -143,6 +144,28 @@ async function workoutJourney(r,page,lang,width,owner){
  session=(await json(page,'/api/training')).active;assert.equal(session.items[0].results[0].actualRpe,6);assert.equal(session.items[0].results[0].amount,workoutReps);assert.equal(session.items[0].results[0].weight,60);
  assert.ok(Math.abs(session.items[0].results[1].weight-expectedNext)<0.0001,'continuous recommendation must not be rounded to equipment increments');
  const firstNextLoad=session.items[0].results[1].weight;
+ // Smart Training 5.2 actual set-row proof: correction without opt-in retains
+ // the old number but the UI warns that it is not a current recommendation.
+ if(highRepScenario){
+  const nextRow=page.locator('.set-line').nth(1);
+  await nextRow.locator('[data-load-state=automatic]').waitFor();
+  const changed=await json(page,'/api/training',{action:'set',id:session.id,version:session.version,exerciseId:'goblet',setIndex:0,done:true,amount:workoutReps,weight:60,actualRpe:9,autoNextLoad:false,step:0},'PATCH');
+  session=changed.session??changed;
+  assert.equal(session.items[0].results[1].weight,firstNextLoad);
+  const freshEstimate=nextSetLoad(session.items[0],0,session,0).weight;
+  assert.ok(freshEstimate<60);
+  await page.reload();await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();
+  await nextRow.locator('[data-load-state=review]').waitFor();
+  await nextRow.screenshot({path:resolve(evidence,`${lang}-${width}-stale-auto-load.png`)});
+  await nextRow.getByRole('button',{name:lang==='he'?/השתמשו באומדן המעודכן/:/Use updated estimate/}).click();
+  await nextRow.locator('[data-load-state=automatic]').waitFor();
+  await page.waitForFunction(async weight=>{const r=await fetch('/api/training');const data=await r.json();return Math.abs(data.active?.items?.[0]?.results?.[1]?.weight-weight)<1e-6;},freshEstimate);
+  session=(await json(page,'/api/training')).active;
+  const restored=await json(page,'/api/training',{action:'set',id:session.id,version:session.version,exerciseId:'goblet',setIndex:0,done:true,amount:workoutReps,weight:60,actualRpe:6,autoNextLoad:true,step:0},'PATCH');
+  session=restored.session??restored;assert.ok(Math.abs(session.items[0].results[1].weight-firstNextLoad)<1e-6);
+  (report.smartTraining52??=[]).push({language:lang,width,stale:firstNextLoad,refreshed:freshEstimate,persisted:true});console.log('PASS Smart Training 5.2 stale refresh persisted',lang,width);
+ }
+
  const stale=await api(page,'/api/training',{action:'set',id:session.id,version:session.version-1,exerciseId:'goblet',setIndex:0,done:true,amount:workoutReps,weight:1,actualRpe:6},'PATCH');assert.equal(stale.status,409);
  await page.reload();await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();await page.locator('.set-line').first().waitFor();
  assert.equal((await json(page,'/api/training')).active.items[0].results[0].weight,60);
@@ -165,7 +188,7 @@ async function workoutJourney(r,page,lang,width,owner){
  const oldSession=await logout(page,r,lang);await localFreshLoginWindow(r,'a',(p,b)=>api(page,p,b));
  await login(page,r,'a',lang,'history');const freshCookies=(await page.context().cookies()).map(c=>c.name+'='+c.value).join('; ');assert.notEqual(freshCookies,oldSession);
  const history=(await json(page,'/api/training')).history;assert.equal(history[0].id,session.id);assert.equal(history[0].items[0].results[0].weight,60);assert.equal(history[0].items[0].results[0].actualRpe,6);assert.equal((await json(page,'/api/program')).access.programTitle,title);
- await page.reload();await page.locator('#workout-history-list').waitFor();assert.equal((await json(page,'/api/training')).history[0].id,session.id);
+ await page.reload();await page.locator('[data-progress-topic="strength"]').click();await page.locator('#workout-history-list').waitFor();assert.equal((await json(page,'/api/training')).history[0].id,session.id);
  assert.equal(history[0].items[0].results[3].weight,57.125);
  const techReviewFile=process.env.DC_PILOT_TECH_REVIEW_FILE;
  if(techReviewFile){
@@ -213,7 +236,7 @@ async function workoutJourney(r,page,lang,width,owner){
    const messages=await trainee.json('/api/messages?client='+encodeURIComponent(a)+'&channel=training'),m=messages.messages.find(x=>x.id===posts[0].id);assert.equal(m.authorRole,'coach');assert.equal(m.content,posts[0].content);assert.ok(m.content.includes('SYNTHETIC coach reviewed for discussion'));assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    assert.deepEqual((await trainee.json('/api/training')).history[0],before);assert.deepEqual(await trainee.json('/api/program'),program);
   }finally{page.off('request',watch);}
-  await viewAs(page,r,trainee,lang);await page.goto(r.origin+'/?lang='+lang+'#history');await page.locator('#workout-history-list').waitFor();assert.equal(await page.locator('[data-coach-technique-feedback]').count(),0);
+  await viewAs(page,r,trainee,lang);await page.goto(r.origin+'/?lang='+lang+'#history');await page.locator('[data-progress-topic="strength"]').click();await page.locator('#workout-history-list').waitFor();assert.equal(await page.locator('[data-coach-technique-feedback]').count(),0);
  }
 
  check(stage,{savedWorkout:session.id,actualRpe:6,repetitions:workoutReps,weight:60,nextLoad:firstNextLoad,completedSets:4,fatigueCeiling:58,manualFinalLoad:57.125,realPersistence:true,techniqueReviewReadOnly:!!techReviewFile,techniqueSeriesReadOnly:!!seriesFile,movementProfileReadOnly:!!profileFile,coachFeedbackSentSynthetic:!!feedbackPayload});

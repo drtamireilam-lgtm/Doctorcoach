@@ -5,13 +5,37 @@ import {duringPain} from './workout-context.ts';
 import {highReps,validWeight,supportedEffort,highRepRelative,highRepDecline} from './high-rep-load.ts';
 import {workoutSection} from './workout-sections.ts';
 export const loadSteps=[0.25,0.5,1,1.25,2.5,5];
+function withPendingDraft(item:SessionExercise,index:number,session:Pick<TrainingSession,'before'|'after'>&Partial<Pick<TrainingSession,'items'>>,draft:SetResult&{targetRpe:number|null}){
+ const adjusted={...item,targetRpes:Array.from({length:item.results.length},(_,n)=>n===index?draft.targetRpe:targetRpeForSet(item,n)),results:item.results.map((r,n)=>n===index?draft:r)};
+ const items=(session.items??[item]).map(i=>exerciseOccurrenceKey(i)===exerciseOccurrenceKey(item)?adjusted:i);
+ return {adjusted,session:{...session,items}};
+}
 /** Recalculate the unperformed set from its saved predecessor, never from its own target as actual effort. */
 export function automaticSetDraft(item:SessionExercise,index:number,session:Pick<TrainingSession,'before'|'after'>&Partial<Pick<TrainingSession,'items'>>,draft:SetResult&{targetRpe:number|null},enabled=true,step=2.5){
  if(!enabled||draft.weightSource==='manual'||index<1||draft.done||draft.actualRpe!=null||(draft.painDuring??0)>0)return draft;
- const adjusted={...item,targetRpes:Array.from({length:item.results.length},(_,n)=>n===index?draft.targetRpe:targetRpeForSet(item,n)),results:item.results.map((r,n)=>n===index?draft:r)};
- const items=(session.items??[item]).map(i=>exerciseOccurrenceKey(i)===exerciseOccurrenceKey(item)?adjusted:i);
- const weight=nextSetLoad(adjusted,index-1,{...session,items},step).weight;
+ const {adjusted,session:current}=withPendingDraft(item,index,session,draft);
+ const weight=nextSetLoad(adjusted,index-1,current,step).weight;
  return weight!==null&&weight>0&&weight<=1000?{...draft,weight,weightSource:'automatic' as const}:draft;
+}
+export type PendingSetLoadAssessment={state:'planned'|'manual'|'automatic'|'review'|'recorded';recommendation:number|null};
+/** Read-only reconciliation. A stored automatic load may reflect an earlier rep/effort
+ * target or a different equipment increment. Never silently reinterpret it as the
+ * current recommendation. Preserve numeric entries and distinguish their provenance. */
+export function pendingSetLoadStatus(item:SessionExercise,index:number,session:Pick<TrainingSession,'before'|'after'>&Partial<Pick<TrainingSession,'items'>>,draft:SetResult&{targetRpe:number|null},step=0):PendingSetLoadAssessment{
+ if(draft.done||draft.actualRpe!=null)return {state:'recorded',recommendation:null};
+ if(draft.weightSource==='manual')return {state:'manual',recommendation:null};
+ if(draft.weightSource!=='automatic')return {state:'planned',recommendation:null};
+ if(index<1||!item.results[index])return {state:'review',recommendation:null};
+ const {adjusted,session:current}=withPendingDraft(item,index,session,draft);
+ const recommendation=nextSetLoad(adjusted,index-1,current,step).weight;
+ // The saved source does not persist its equipment setting. Check all supported
+ // settings (including lb) before flagging a stored load as incompatible.
+ const accepted=[0,...loadSteps,...loadSteps.map(n=>toKg(n,'lb'))];
+ const compatible=validWeight(draft.weight)&&recommendation!==null&&accepted.some(n=>{
+  const value=nextSetLoad(adjusted,index-1,current,n).weight;
+  return value!==null&&Math.abs(value-draft.weight!)<1e-6;
+ });
+ return {state:compatible?'automatic':'review',recommendation};
 }
 const effort=supportedEffort;
 const factor=(reps:number,rpe:number)=>{const effective=reps+10-rpe;return effective===1?1:1+effective/30;};
@@ -40,6 +64,7 @@ export function nextSetLoad(item:SessionExercise,index:number,session:Pick<Train
  if(!next)return none('זה הסט האחרון בתרגיל.');
  if(next.done||item.results.slice(index+1).some(s=>s.done))return none('כבר נשמר ביצוע בסט מאוחר יותר.');
  if(session.before!==0||(session.after??0)>0||(source.painDuring??0)>0||(next.painDuring??0)>0||(duringPain(session.items??[item])??0)>0)return none('דווח כאב — התאמת העומס תיעשה עם הצוות.');
+ if(next.actualRpe!=null)return none('כבר דווח מאמץ בפועל בסט הבא; המשקל שהוזן נשמר.');
  const high=item.unit==='reps'&&highReps(source.amount);
  if(!validWeight(source.weight)||source.amount===null||!effort(source.actualRpe)||(!high&&estimate===null))return none(item.effortScale==='rir'?'לחישוב נדרשים משקל חיצוני, 1–35 חזרות ו־RIR בין 0 ל־4.':'לחישוב נדרשים משקל חיצוני, 1–35 חזרות ו־RPE בין 6 ל־10.');
  if(!effort(target))return none(item.effortScale==='rir'?'להתאמת משקל נדרש RIR יעד בין 0 ל־4.':'להתאמת משקל נדרש RPE יעד בין 6 ל־10.');
