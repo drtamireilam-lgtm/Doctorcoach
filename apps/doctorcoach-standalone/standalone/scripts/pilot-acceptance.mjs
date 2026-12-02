@@ -370,7 +370,9 @@ async function importsJourney(r,page,lang,width){
   await page.locator('.excel-import input[type=file]').setInputFiles(importFile(format));
   if(format==='pdf')await page.getByRole('checkbox',{name:t('השוויתי למקור ובדקתי שהשורות והעמודות בטבלה נכונות'),exact:true}).check();
   await page.getByRole('button',{name:t('קריאה ובדיקת שורות התוכנית'),exact:true}).click();
-  await page.getByText('SYNTHETIC unknown lift',{exact:true}).first().waitFor();
+  // A previously published draft can contain the same name in a collapsed
+  // details element. Wait specifically for the newly imported visible row.
+  await page.locator('.import-preview-card > summary').getByText('SYNTHETIC unknown lift',{exact:true}).waitFor();
   assert.equal(await page.locator('.import-preview-card').count(),3);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   const ambiguous=page.locator('.import-row-editor').filter({hasText:'leg curl machine'});await ambiguous.locator(':scope > summary').click();await ambiguous.locator('[data-recognition-review="ambiguous-variant"]').waitFor();
   await ambiguous.getByRole('button',{name:/Seated Leg Curl/}).click();
