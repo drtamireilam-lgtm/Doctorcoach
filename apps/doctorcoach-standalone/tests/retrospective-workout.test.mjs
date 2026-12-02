@@ -423,3 +423,116 @@ test("actual workout time is retained separately from creation and duplicate che
   assert.equal((await store.submit(client.userId, p)).id, saved.id);
   await assert.rejects(() => store.submit(client.userId, {...p, time: "19:46"}), e => e.status === 409);
 });
+
+test("every consented account can record, save drafts and correct past workouts without any training entitlement or plan", async t => {
+  const f = platform(t, {now: now.toISOString()}); await f.connect();
+  f.sql.prepare("DELETE FROM training_access WHERE user_id=?").run(client.userId);
+  const store=retrospectiveWorkoutStore(f.db), ctx=await store.load(client.userId);
+  assert.equal(ctx.canSave,true);assert.deepEqual(ctx.plan,[]);assert.equal(ctx.programId,null);
+  const p=input(),draft=await store.saveDraft(client.userId,p);assert.equal(draft.version,1);
+  const saved=await store.submit(client.userId,{...p,version:draft.version});
+  assert.equal(saved.status,"completed");assert.equal(saved.planMode,"self");assert.equal(saved.programId,null);
+  const edit=await store.loadEntry(client.userId,saved.id);assert.equal(edit.canSave,true);
+  const corrected=await store.correct(client.userId,{...edit.draft,note:"historical correction"});
+  assert.equal(corrected.finishFeedback.note,"historical correction");
+  assert.equal((await f.training.feed(client.userId)).history[0].id,saved.id);
+  assert.equal((await f.training.feed(client.userId)).active,null);
+  assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM training_access WHERE user_id=?").get(client.userId).n,0);
+  await assert.rejects(()=>f.training.start(client.userId,{requestId:randomUUID(),before:0}),e=>e.status===403);
+  await assert.rejects(()=>f.training.savePlan(client.userId,defaultPrescription("goblet")),e=>e.status===403);
+  await assert.rejects(()=>store.loadEntry("stranger",saved.id),e=>e.status===404);
+});
+
+test("expired self membership still permits citing the owner's unchanged plan and does not restore entitlement", async t => {
+  const f=platform(t,{now:now.toISOString()});await f.connect();
+  await f.training.savePlan(client.userId,{...defaultPrescription("goblet"),targetRpe:8});
+  f.sql.prepare("UPDATE training_access SET self_until='2020-01-01' WHERE user_id=?").run(client.userId);
+  const store=retrospectiveWorkoutStore(f.db),ctx=await store.load(client.userId),p={...input(),source:"program",dayId:"1",programId:ctx.programId,programToken:ctx.programToken};
+  p.exercises[0].sourceOccurrenceId=ctx.plan[0].occurrenceId;
+  const draft=await store.saveDraft(client.userId,p);
+  const saved=await store.submit(client.userId,{...p,version:draft.version});
+  assert.equal(saved.retrospective.prescription[0].targetRpe,8);
+  assert.equal(ctx.canSave,true);
+  assert.equal(f.sql.prepare("SELECT self_until FROM training_access WHERE user_id=?").get(client.userId).self_until,"2020-01-01");
+  await assert.rejects(()=>f.training.start(client.userId,{requestId:randomUUID(),before:0}),e=>e.status===403);
+});
+
+test("a medical hold and incomplete intake do not prevent recording facts about past activity or change medical status", async t => {
+  const f=platform(t,{now:now.toISOString()});await f.connect();
+  f.sql.prepare("UPDATE user_intakes SET completed=0 WHERE user_id=?").run(client.userId);
+  f.sql.prepare("INSERT INTO medical_reviews(id,client_id,flags_json,urgency,state,created_at,updated_at) VALUES(?,?,'[]','routine','pending',?,?)").run(randomUUID(),client.userId,now.toISOString(),now.toISOString());
+  const before=f.sql.prepare("SELECT * FROM medical_reviews WHERE client_id=?").all(client.userId);
+  const store=retrospectiveWorkoutStore(f.db),p=input();
+  assert.equal((await store.load(client.userId)).canSave,true);
+  const saved=await store.submit(client.userId,p);
+  await store.correct(client.userId,{...(await store.loadEntry(client.userId,saved.id)).draft,note:"past activity"});
+  assert.deepEqual(f.sql.prepare("SELECT * FROM medical_reviews WHERE client_id=?").all(client.userId),before);
+  assert.equal(f.sql.prepare("SELECT completed FROM user_intakes WHERE user_id=?").get(client.userId).completed,0);
+  await assert.rejects(()=>f.training.start(client.userId,{requestId:randomUUID(),before:0}),e=>e.status===403);
+});
+
+test("missing or withdrawn health-data consent still blocks every personal record write", async t => {
+  const f=platform(t,{now:now.toISOString()});await f.connect();
+  const store=retrospectiveWorkoutStore(f.db),saved=await store.submit(client.userId,input());
+  f.sql.prepare("UPDATE user_consents SET accepted=0 WHERE user_id=? AND consent_id='health'").run(client.userId);
+  assert.equal((await store.load(client.userId)).canSave,false);
+  const edit=await store.loadEntry(client.userId,saved.id);
+  assert.equal(edit.canSave,false);
+  await assert.rejects(()=>store.saveDraft(client.userId,{...input(),date:"2026-10-21"}),e=>e.status===403);
+  await assert.rejects(()=>store.submit(client.userId,{...input(),date:"2026-10-21"}),e=>e.status===403);
+  await assert.rejects(()=>store.correct(client.userId,{...edit.draft,note:"denied"}),e=>e.status===403);
+  assert.equal((await f.training.feed(client.userId)).history[0].version,saved.version);
+});
+
+test("program references still require the current authorized assignment; revocation cannot be used to cite a program", async t => {
+  const f=platform(t,{now:now.toISOString()});await f.connect();
+  await f.care.assign(coach,client.userId,{id:randomUUID(),title:"Original synthetic plan",items:[{...defaultPrescription("goblet"),targetRpe:8}]});
+  const store=retrospectiveWorkoutStore(f.db),ctx=await store.load(client.userId);
+  const p={...input(),source:"program",dayId:"1",programId:ctx.programId,programToken:ctx.programToken};
+  p.exercises[0].sourceOccurrenceId=ctx.plan[0].occurrenceId;
+  const saved=await store.submit(client.userId,p);
+  f.sql.prepare("UPDATE care_connections SET active=0 WHERE client_id=? AND staff_email=?").run(client.userId,coach.email);
+  const newCtx=await store.load(client.userId);
+  assert.equal(newCtx.canSave,true);assert.deepEqual(newCtx.plan,[]);
+  await assert.rejects(()=>store.submit(client.userId,{...p,requestId:randomUUID(),date:"2026-10-21"}),e=>e.status===409);
+  const corrected=await store.correct(client.userId,{...(await store.loadEntry(client.userId,saved.id)).draft,note:"historical snapshot"});
+  assert.equal(corrected.programId,saved.programId);assert.deepEqual(corrected.retrospective.prescription,saved.retrospective.prescription);
+  const free=await store.submit(client.userId,{...input(),date:"2026-10-21"});
+  assert.equal(free.programId,null);
+});
+
+test("assignment revocation between validation and commit denies program-linked recording while free logging stays available", async t => {
+  const f=platform(t,{now:now.toISOString()});await f.connect();
+  await f.care.assign(coach,client.userId,{id:randomUUID(),title:"Synthetic plan",items:[defaultPrescription("goblet")]});
+  const store=retrospectiveWorkoutStore(f.db),ctx=await store.load(client.userId),p={...input(),source:"program",dayId:"1",programId:ctx.programId,programToken:ctx.programToken};
+  p.exercises[0].sourceOccurrenceId=ctx.plan[0].occurrenceId;
+  const batch=f.db.batch.bind(f.db);
+  f.db.batch=async statements=>{f.sql.prepare("UPDATE care_connections SET active=0 WHERE client_id=? AND staff_email=?").run(client.userId,coach.email);return batch(statements);};
+  await assert.rejects(()=>store.submit(client.userId,p),e=>e.status===409);
+  assert.equal((await f.training.feed(client.userId)).stats.total,0);
+  assert.equal((await store.submit(client.userId,input())).status,"completed");
+});
+
+test("external-coach program association respects the current licensed workspace, free and historical editing do not require it", async t => {
+  const {coachWorkspacesStore}=await import("../lib/coach-workspaces.ts");
+  const {doctor}=await import("./platform-db.mjs");
+  const f=platform(t,{now:now.toISOString()});await f.connect();
+  const config={ownerProgramEmails:doctor.email,clinicianEmails:doctor.email,adminEmails:doctor.email};
+  const workspace=coachWorkspacesStore(f.db,config), external={userId:"external",email:"external@example.test"}, id=randomUUID();
+  await workspace.saveProfile(external,{id,version:0,profile:{name:"External Coach",businessName:"Synthetic Gym",specialties:"Strength",bio:""}});
+  await workspace.license(doctor,{workspaceId:id,version:1,plan:"pilot",state:"active",licenseUntil:"2027-01-01T00:00:00Z"});
+  const invite=await workspace.invite(external,{workspaceId:id,email:client.email});
+  await workspace.accept(client,{code:invite.code,consent:true,profile:{name:"Synthetic trainee",goal:"Strength",experience:"Beginner",equipment:"Weights",days:3}});
+  await workspace.assign(external,id,client.userId,{id:randomUUID(),title:"Synthetic plan",items:[defaultPrescription("goblet")]});
+  const store=retrospectiveWorkoutStore(f.db,config),ctx=await store.load(client.userId),p={...input(),source:"program",dayId:"1",programId:ctx.programId,programToken:ctx.programToken};
+  p.exercises[0].sourceOccurrenceId=ctx.plan[0].occurrenceId;
+  const saved=await store.submit(client.userId,p);
+  assert.equal(saved.programId,ctx.programId);
+  f.sql.prepare("UPDATE coach_workspaces SET state='paused' WHERE id=?").run(id);
+  const noPlan=await store.load(client.userId);assert.equal(noPlan.canSave,true);assert.deepEqual(noPlan.plan,[]);
+  await assert.rejects(()=>store.submit(client.userId,{...p,requestId:randomUUID(),date:"2026-10-21"}),e=>e.status===409);
+  const corrected=await store.correct(client.userId,{...(await store.loadEntry(client.userId,saved.id)).draft,note:"Historical edit"});
+  assert.equal(corrected.programId,saved.programId);
+  const free=await store.submit(client.userId,{...input(),date:"2026-10-21"});
+  assert.equal(free.programId,null);
+});

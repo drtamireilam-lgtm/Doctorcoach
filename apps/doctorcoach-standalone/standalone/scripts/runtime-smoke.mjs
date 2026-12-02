@@ -41,6 +41,7 @@ try{
  assert.equal((await request('/auth/signin')).status,200);
  assert.equal((await (await request('/api/account',undefined,{'oai-authenticated-user-id':'doctor','oai-authenticated-user-email':'doctor@example.test'})).json()).signedIn,false);
  assert.equal((await request('/api/preferences/appearance')).status,401);
+ assert.equal((await request('/api/training/retrospective')).status,401);
  await json('/auth/send',{email:'first@example.test'});
  const pending=await json('/auth/pending',{});
  assert.equal(pending.pending,true);assert.equal(pending.email,'first@example.test');
@@ -126,7 +127,13 @@ try{
  // Real authenticated HTTP path for retrospective creation and owner-only correction.
  assert.equal((await request('/api/training/retrospective',undefined,{origin:'https://foreign.example.test'},'PATCH')).status,403);
  const retroPayload={requestId:randomUUID(),version:0,source:'free',date:'2026-10-20',time:'19:45',durationMinutes:null,before:null,after:null,note:'',exercises:[{id:randomUUID(),exerciseId:'goblet',name:'',sets:[{done:true,amount:8,weight:33.125,actualRpe:7}]}]};
- const retro=await json('/api/training/retrospective',retroPayload);
+ // Historical recording is an account feature, not an active training grant.
+ const originalAccess=await db.prepare('SELECT mode,program_id,self_until FROM training_access WHERE user_id=?').bind(owner).first();
+ assert.ok(originalAccess);await db.prepare("UPDATE training_access SET mode='coached',program_id=NULL,self_until=NULL WHERE user_id=?").bind(owner).run();
+ const noTrainingContext=await json('/api/training/retrospective');assert.equal(noTrainingContext.canSave,true);assert.deepEqual(noTrainingContext.plan,[]);
+ assert.equal((await request('/api/training',{requestId:randomUUID(),before:0})).status,403);
+ const retroDraft=await json('/api/training/retrospective',retroPayload,'PUT');assert.equal(retroDraft.version,1);
+ const retro=await json('/api/training/retrospective',{...retroPayload,version:retroDraft.version});
  const retroContext=await json('/api/training/retrospective?session='+retro.id);
  const retroEdit={...retroContext.draft,date:'2026-10-21',time:'00:30',note:'Synthetic correction'};
  retroEdit.exercises[0].sets[0].weight=35.5;
@@ -139,6 +146,9 @@ try{
  assert.equal((await json('/api/training/retrospective',retroEdit,'PATCH')).version,correctedRetro.version);
  assert.equal((await db.prepare('SELECT count(*) AS n FROM retrospective_workout_revisions WHERE session_id=?').bind(retro.id).first()).n,1);
  assert.equal((await request('/api/training/retrospective',{...retroEdit,note:'stale'},{},'PATCH')).status,409);
+ assert.equal((await db.prepare('SELECT mode,program_id,self_until FROM training_access WHERE user_id=?').bind(owner).first()).mode,'coached');
+ assert.equal((await request('/api/training',{requestId:randomUUID(),before:0})).status,403);
+ await db.prepare('UPDATE training_access SET mode=?,program_id=?,self_until=? WHERE user_id=?').bind(originalAccess.mode,originalAccess.program_id,originalAccess.self_until,owner).run();
  const video=randomUUID(),videoKey='preserved/private/video',videoBytes=new Uint8Array([0,255,1,2,3,0,4]);
  await db.prepare("INSERT INTO media_assets(id,owner_id,kind,exercise_id,caption,mime,bytes,object_key,status,published,created_at) VALUES(?,?,'review','goblet','','video/mp4',?,?,'ready',0,?)").bind(video,owner,videoBytes.length,videoKey,at).run();
  await bucket.put(videoKey,videoBytes,{httpMetadata:{contentType:'video/mp4'},customMetadata:{fixture:'private'}});

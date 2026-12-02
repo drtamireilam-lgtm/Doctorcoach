@@ -296,8 +296,8 @@ function RetrospectiveWorkoutEditor({
             <h2>{sessionId ? t("תיקון אימון שבוצע", "Correct a recorded workout") : t("תיעוד אימון בדיעבד", "Record a past workout")}</h2>
             <p>
               {t(
-                sessionId ? "מתקנים את הביצוע בלבד. התוכנית המקורית, מועד ההזנה והגרסאות הקודמות נשמרים." : "מתוך התוכנית או אימון חופשי. מזינים רק מה שזוכרים; שדות ריקים נשארים ללא דיווח.",
-                sessionId ? "Correct what you performed. The original prescription, recording date and previous versions are retained." : "Use your program or log a free workout. Enter only what you remember; empty fields remain unreported.",
+                sessionId ? "מתקנים את הביצוע בלבד. התוכנית המקורית, מועד ההזנה והגרסאות הקודמות נשמרים." : "תיעוד אימון שכבר בוצע פתוח גם בלי מנוי או תוכנית פעילה. מזינים רק מה שזוכרים; שדות ריקים נשארים ללא דיווח.",
+                sessionId ? "Correct what you performed. The original prescription, recording date and previous versions are retained." : "Record an already completed workout with or without an active subscription or plan. Enter only what you remember; empty fields remain unreported.",
               )}
             </p>
             {busy && !draft && (
@@ -879,8 +879,8 @@ function RetrospectiveWorkoutEditor({
                 {!context.canSave && (
                   <p role="alert">
                     {t(
-                      "אין כרגע הרשאה לשמירת אימון. הטיוטה הקיימת נשמרת.",
-                      "Workout saving is not currently available. Your existing draft is retained.",
+                      "יש לעדכן את הסכמות הפרטיות בתיק שלי לפני שמירת מידע אישי. אין צורך במנוי; הטיוטה הקיימת נשמרת.",
+                      "Update privacy and health-data consents in My File before saving personal information. No subscription is required; your existing draft is retained.",
                     )}
                   </p>
                 )}
