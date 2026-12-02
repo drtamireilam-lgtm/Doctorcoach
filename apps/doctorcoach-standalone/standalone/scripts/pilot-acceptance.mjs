@@ -80,8 +80,16 @@ async function touchQuickValues(page,row,fields,ranges,lang,width){
   check(`${lang}/${width} touch sliders`,{repetitions:[35,1,workoutReps],actualRpe:[6,8.5,6.5,6],targetRpe:8,targetLocked:true,minimumTouchHeight:44,noHorizontalOverflow:true});
  }finally{await cdp.detach();}
 }
+// In the WebKit TLS fixture, do not tear down a document while its real
+// background GETs are still in flight. The journey checks below still assert
+// every UI/API result, and browser/transport errors remain fatal.
+async function settleDocument(page){
+ if(engine==='webkit'&&page.url().startsWith('https://127.0.0.1:'))await page.waitForLoadState('networkidle');
+}
+async function settledGoto(page,url){await settleDocument(page);return page.goto(url);}
+async function settledReload(page){await settleDocument(page);return page.reload();}
 async function login(page,r,key,lang,section){
- await page.goto(r.origin+'/auth/signin?lang='+lang+'&return_to='+encodeURIComponent('/?lang='+lang+'#'+section));
+ await settledGoto(page,r.origin+'/auth/signin?lang='+lang+'&return_to='+encodeURIComponent('/?lang='+lang+'#'+section));
  // The explicit local resend check can leave a pending code challenge. Wait
  // for sign-in initialization, then use the existing switch-email UI.
  await page.waitForFunction(()=>{const button=document.querySelector('#email-form button');return button&&!button.disabled;});
@@ -95,7 +103,7 @@ async function login(page,r,key,lang,section){
 }
 async function logout(page,r,lang){
  const cookies=(await page.context().cookies()).map(c=>c.name+'='+c.value).join('; ');
- await page.goto(r.origin+'/auth/signout?lang='+lang+'&return_to=%2F');await page.locator('#logout').click();
+ await settledGoto(page,r.origin+'/auth/signout?lang='+lang+'&return_to=%2F');await page.locator('#logout').click();
  await page.waitForURL(url=>url.pathname==='/');assert.equal((await json(page,'/api/account')).signedIn,false);
  const replay=r.actor('a');replay.cookies=cookies;assert.equal((await replay.request('/auth/status',{})).status,401);
  return cookies;
@@ -109,10 +117,10 @@ async function localFreshLoginWindow(r,key,request){
  await r.resetLocalResendWindow(email);
 }
 async function viewAs(page,r,actor,lang){
- await page.goto('about:blank');await page.context().clearCookies();
+ await settledGoto(page,'about:blank');await page.context().clearCookies();
  const pair=actor.cookies.split('; ').find(value=>value.startsWith('__Host-dc_session='));assert.ok(pair);
  await page.context().addCookies([{name:'__Host-dc_session',value:pair.slice('__Host-dc_session='.length),url:r.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
- await page.goto(r.origin+'/?lang='+lang+'#appointments');
+ await settledGoto(page,r.origin+'/?lang='+lang+'#appointments');
 }
 async function manage(r,owner,key,coachKey){
  const users=await owner.json('/api/user-management');const user=users.users.find(u=>u.user_id===r.identities[key].id);
@@ -130,7 +138,7 @@ async function workoutJourney(r,page,lang,width,owner){
  try{assert.notEqual((await api(page,'/api/care/draft',payload)).status,200);assert.equal((await r.db.prepare('SELECT COUNT(*) n FROM coach_program_drafts').first()).n,0);}finally{await r.db.exec('DROP TRIGGER pilot_fail_save;');}
  const draft=await json(page,'/api/care/draft',payload);assert.equal((await api(page,'/api/care/draft',payload)).status,409,'stale repeated draft cannot overwrite');
  assert.deepEqual((await json(page,'/api/care/draft?client='+a)).draft.items,draft.draft.items);
- await page.reload();await page.getByRole('button',{name:lang==='he'?'טעינת הטיוטה השמורה':en[he.indexOf('טעינת הטיוטה השמורה')],exact:true}).waitFor();
+ await settledReload(page);await page.getByRole('button',{name:lang==='he'?'טעינת הטיוטה השמורה':en[he.indexOf('טעינת הטיוטה השמורה')],exact:true}).waitFor();
  const assignment={action:'assign',clientId:a,id:payload.requestId,title,items,draftVersion:draft.version};
  await json(page,'/api/care/team',assignment);await json(page,'/api/care/team',assignment);
  assert.equal((await r.db.prepare('SELECT COUNT(*) n FROM care_programs WHERE id=?').bind(payload.requestId).first()).n,1);
@@ -146,7 +154,7 @@ async function workoutJourney(r,page,lang,width,owner){
    const day=new Date(Date.now()-offset*86400000).toISOString().slice(0,10);
    await r.db.prepare('UPDATE training_sessions SET started_at=?,finished_at=? WHERE id=?').bind(day+'T08:00:00.000Z',day+'T09:00:00.000Z',h.id).run();
   }
-  await page.reload();await page.locator('.plan-workspace').waitFor();
+  await settledReload(page);await page.locator('.plan-workspace').waitFor();
  }
  if(openingTrendScenario){
   for(let n=0;n<2;n++){
@@ -154,7 +162,7 @@ async function workoutJourney(r,page,lang,width,owner){
    for(let j=0;j<4;j++){const written=await json(page,'/api/training',{action:'set',id:h.id,version:h.version,exerciseId:'goblet',setIndex:j,done:true,amount:workoutReps,weight:60,actualRpe:6},'PATCH');h=written.session??written;}
    await json(page,'/api/training',{action:'finish',id:h.id,version:h.version,after:0},'PATCH');
   }
-  await page.reload();await page.locator('.plan-workspace').waitFor();
+  await settledReload(page);await page.locator('.plan-workspace').waitFor();
  }
  await page.getByRole('button',{name:lang==='he'?'התחלת אימון':'Start workout',exact:true}).click();
  await page.getByRole('dialog').locator('button.button.primary.wide').click();
@@ -175,7 +183,7 @@ async function workoutJourney(r,page,lang,width,owner){
    assert.deepEqual(await json(page,'/api/training'),before);assert.deepEqual(await json(page,'/api/program'),program);assert.deepEqual(mutations,[]);
   }finally{page.off('request',watch);}
   for(let j=0;j<4;j++){const written=await json(page,'/api/training',{action:'set',id:session.id,version:session.version,exerciseId:'goblet',setIndex:j,done:true,amount:workoutReps,weight:60,actualRpe:9},'PATCH');session=written.session??written;}
-  await page.reload();await page.locator('.finish-card .button.primary').click();const dialog=page.getByRole('dialog');await dialog.locator('input').first().fill('0');await dialog.locator('button[type=submit]').click();await page.locator('.workout-saved').waitFor();
+  await settledReload(page);await page.locator('.finish-card .button.primary').click();const dialog=page.getByRole('dialog');await dialog.locator('input').first().fill('0');await dialog.locator('button[type=submit]').click();await page.locator('.workout-saved').waitFor();
   const summary=page.locator('.dc-post-workout [data-deload=plateau]');await summary.waitFor();await summary.locator('summary').click();assert.equal(await summary.locator('li:visible').count(),4);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   await summary.screenshot({path:resolve(evidence,`${lang}-${width}-deload-finish.png`)});
@@ -223,10 +231,10 @@ async function workoutJourney(r,page,lang,width,owner){
    assert.equal((await api(page,externalUrl)).status,404,'different coach cannot read external workspace');
    assert.equal((await other.json(url)).clients[0].reason,'no-program','clinic board does not expose workspace program history');
    const externalBefore=await bActor.json('/api/training'),externalPlan=await bActor.json('/api/program');
-   await page.goto('about:blank');await page.context().clearCookies();
+   await settledGoto(page,'about:blank');await page.context().clearCookies();
    const pair=other.cookies.split('; ').find(v=>v.startsWith('__Host-dc_session='));assert.ok(pair);
    await page.context().addCookies([{name:'__Host-dc_session',value:pair.slice('__Host-dc_session='.length),url:r.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
-   await page.goto(r.origin+'/coaching?lang='+lang);
+   await settledGoto(page,r.origin+'/coaching?lang='+lang);
    await page.getByRole('button',{name:lang==='he'?'החלטות אימון':'Training decisions',exact:true}).click();
    const externalBoard=page.locator('[data-coach-decisions]'),externalCard=externalBoard.locator('[data-client-status=stable]');await externalCard.waitFor();assert.equal(await externalBoard.locator('[data-client-status]').count(),1);
    await externalCard.locator('summary').first().click();const externalExercise=externalCard.locator('[data-exercise-status=stable]');await externalExercise.locator('summary').click();assert.equal(await externalExercise.locator('li:visible').count(),3);
@@ -269,7 +277,7 @@ async function workoutJourney(r,page,lang,width,owner){
   assert.equal(session.items[0].results[1].weight,firstNextLoad);
   const freshEstimate=nextSetLoad(session.items[0],0,session,0).weight;
   assert.ok(freshEstimate<60);
-  await page.reload();await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();
+  await settledReload(page);await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();
   await nextRow.locator('[data-load-state=review]').waitFor();
   await nextRow.screenshot({path:resolve(evidence,`${lang}-${width}-stale-auto-load.png`)});
   await nextRow.getByRole('button',{name:lang==='he'?/השתמשו באומדן המעודכן/:/Use updated estimate/}).click();
@@ -282,7 +290,7 @@ async function workoutJourney(r,page,lang,width,owner){
  }
 
  const stale=await api(page,'/api/training',{action:'set',id:session.id,version:session.version-1,exerciseId:'goblet',setIndex:0,done:true,amount:workoutReps,weight:1,actualRpe:6},'PATCH');assert.equal(stale.status,409);
- await page.reload();await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();await page.locator('.set-line').first().waitFor();
+ await settledReload(page);await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();await page.locator('.set-line').first().waitFor();
  assert.equal((await json(page,'/api/training')).active.items[0].results[0].weight,60);
  for(const [index,weight] of [[1,59],[2,58]]){
   const set=page.locator('.set-line').nth(index),inputs=set.locator('.smart-set-fields input[type=number]');
@@ -293,7 +301,7 @@ async function workoutJourney(r,page,lang,width,owner){
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  await page.screenshot({path:resolve(evidence,`${lang}-${width}-fatigue-ceiling.png`),fullPage:true});
  const last=page.locator('.set-line').nth(3),lastFields=last.locator('.smart-set-fields input[type=number]');await lastFields.nth(0).fill('57.125');await lastFields.nth(1).fill(String(workoutReps));await lastFields.nth(3).fill('8');await last.locator('.set-save').click();await last.locator('.completed-set-summary').waitFor();
- await page.reload();await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();
+ await settledReload(page);await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();
  session=(await json(page,'/api/training')).active;assert.equal(session.completedSets,4);assert.equal(session.items[0].results[3].weight,57.125);assert.equal(session.items[0].results[3].weightSource,'manual');
  await page.locator('.finish-card .button.primary').click();const dialog=page.getByRole('dialog');await dialog.locator('input').first().fill('0');await dialog.locator('button[type=submit]').click();await page.locator('.workout-saved').waitFor();
  // Weekly aggregate intentionally rounds to one decimal; stored set loads above
@@ -303,7 +311,7 @@ async function workoutJourney(r,page,lang,width,owner){
  const oldSession=await logout(page,r,lang);await localFreshLoginWindow(r,'a',(p,b)=>api(page,p,b));
  await login(page,r,'a',lang,'history');const freshCookies=(await page.context().cookies()).map(c=>c.name+'='+c.value).join('; ');assert.notEqual(freshCookies,oldSession);
  const history=(await json(page,'/api/training')).history;assert.equal(history[0].id,session.id);assert.equal(history[0].items[0].results[0].weight,60);assert.equal(history[0].items[0].results[0].actualRpe,6);assert.equal((await json(page,'/api/program')).access.programTitle,title);
- await page.reload();await page.locator('[data-progress-topic="strength"]').click();await page.locator('#workout-history-list').waitFor();assert.equal((await json(page,'/api/training')).history[0].id,session.id);
+ await settledReload(page);await page.locator('[data-progress-topic="strength"]').click();await page.locator('#workout-history-list').waitFor();assert.equal((await json(page,'/api/training')).history[0].id,session.id);
  assert.equal(history[0].items[0].results[3].weight,57.125);
  const techReviewFile=process.env.DC_PILOT_TECH_REVIEW_FILE;
  if(techReviewFile){
@@ -336,7 +344,7 @@ async function workoutJourney(r,page,lang,width,owner){
    await panel.locator('[data-profile-comparison]').getByText(/RPE \+1\.0/).waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await add(5,original,7);await panel.getByRole('alert').waitFor();assert.equal(await panel.locator('tbody tr').count(),4);
    const downloadPromise=page.waitForEvent('download');await panel.locator('[data-profile-download]').click();const dl=await downloadPromise,content=await readFile(await dl.path());const payload=JSON.parse(content);assert.equal(payload.sessions.length,4);assert.equal(payload.automaticLoadAdjustment,false);assert.equal(payload.ownerId,undefined);
-   await page.reload();await panel.waitFor();assert.equal(await panel.locator('tbody tr').count(),0);await panel.locator('[data-profile-import-confirm]').check();await panel.locator('[data-profile-import]').setInputFiles({name:'profile.json',mimeType:'application/json',buffer:content});await panel.locator('tbody tr').nth(3).waitFor();await panel.locator('[data-profile-comparison]').getByText(/RPE \+1\.0/).waitFor();
+   await settledReload(page);await panel.waitFor();assert.equal(await panel.locator('tbody tr').count(),0);await panel.locator('[data-profile-import-confirm]').check();await panel.locator('[data-profile-import]').setInputFiles({name:'profile.json',mimeType:'application/json',buffer:content});await panel.locator('tbody tr').nth(3).waitFor();await panel.locator('[data-profile-comparison]').getByText(/RPE \+1\.0/).waitFor();
    if(process.env.DC_PILOT_TECH_FEEDBACK==='1'){const draft=panel.locator('[data-technique-feedback-draft]');await draft.getByText(/RPE \+1\.0/).waitFor();await draft.locator('[data-feedback-date]').selectOption('2026-10-01');const p=page.waitForEvent('download');await draft.locator('[data-feedback-download]').click();const d=await p;assert.equal(JSON.parse(await readFile(await d.path())).profile.sessions.length,1);await draft.locator('[data-feedback-date]').selectOption('2026-10-04');const q=page.waitForEvent('download');await draft.locator('[data-feedback-download]').click();const f=await q;feedbackPayload=await readFile(await f.path());assert.equal(JSON.parse(feedbackPayload).profile.sessions.length,4);}
    await panel.locator('[data-profile-import-confirm]').check();await panel.locator('[data-profile-import]').setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...payload,independentlyValidated:true}))});await panel.getByRole('alert').waitFor();assert.equal(await panel.locator('tbody tr').count(),4);await panel.locator('[data-profile-clear]').click();assert.equal(await panel.locator('tbody tr').count(),0);assert.deepEqual((await json(page,'/api/training')).history[0],before);assert.deepEqual(mutations,[]);
   }finally{page.off('request',observe);}
@@ -344,14 +352,14 @@ async function workoutJourney(r,page,lang,width,owner){
 
  if(feedbackPayload){
   const trainee=r.actor('a');trainee.cookies=(await page.context().cookies()).map(c=>c.name+'='+c.value).join('; ');const before=(await trainee.json('/api/training')).history[0],program=await trainee.json('/api/program');
-  await r.resetLocalResendWindow(r.identities.coach.email);await coach.login();await viewAs(page,r,coach,lang);await page.goto(r.origin+'/?lang='+lang+'#team?client='+a+'&tab=progress');
+  await r.resetLocalResendWindow(r.identities.coach.email);await coach.login();await viewAs(page,r,coach,lang);await settledGoto(page,r.origin+'/?lang='+lang+'#team?client='+a+'&tab=progress');
   const panel=page.locator('[data-coach-technique-feedback="review"]');await panel.waitFor();assert.equal((await json(page,'/api/account')).careRole,'coach');const posts=[];const watch=req=>{if(req.method()==='POST'&&new URL(req.url()).pathname==='/api/messages')posts.push(req.postDataJSON());};page.on('request',watch);
   try{await panel.locator('[data-coach-feedback-file]').setInputFiles({name:'feedback.json',mimeType:'application/json',buffer:feedbackPayload});await panel.locator('[data-coach-feedback-decision]').waitFor();await panel.locator('[data-coach-feedback-decision]').selectOption('reviewed-for-discussion');await panel.locator('[data-coach-feedback-note]').fill('SYNTHETIC coach reviewed for discussion');assert.equal(await panel.locator('[data-coach-feedback-send]').count(),0);
    await panel.locator('[data-coach-feedback-source]').check();await panel.locator('[data-coach-feedback-preview]').waitFor();assert.equal(await panel.locator('[data-coach-feedback-send]').isEnabled(),false);assert.equal(posts.length,0);await panel.locator('[data-coach-feedback-confirm]').check();await panel.locator('[data-coach-feedback-send]').click();await panel.getByText(lang==='he'?'המשוב נשלח בהודעה למתאמן.':'Feedback sent to the trainee’s messages.',{exact:true}).waitFor();assert.equal(posts.length,1);assert.equal(posts[0].clientId,a);assert.equal(posts[0].channel,'training');
    const messages=await trainee.json('/api/messages?client='+encodeURIComponent(a)+'&channel=training'),m=messages.messages.find(x=>x.id===posts[0].id);assert.equal(m.authorRole,'coach');assert.equal(m.content,posts[0].content);assert.ok(m.content.includes('SYNTHETIC coach reviewed for discussion'));assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    assert.deepEqual((await trainee.json('/api/training')).history[0],before);assert.deepEqual(await trainee.json('/api/program'),program);
   }finally{page.off('request',watch);}
-  await viewAs(page,r,trainee,lang);await page.goto(r.origin+'/?lang='+lang+'#history');await page.locator('[data-progress-topic="strength"]').click();await page.locator('#workout-history-list').waitFor();assert.equal(await page.locator('[data-coach-technique-feedback]').count(),0);
+  await viewAs(page,r,trainee,lang);await settledGoto(page,r.origin+'/?lang='+lang+'#history');await page.locator('[data-progress-topic="strength"]').click();await page.locator('#workout-history-list').waitFor();assert.equal(await page.locator('[data-coach-technique-feedback]').count(),0);
  }
 
  const medicalTimeline=await json(page,'/api/medical-timeline');assert.equal(medicalTimeline.clientId,a);assert.ok(Array.isArray(medicalTimeline.events));
@@ -366,7 +374,7 @@ async function importsJourney(r,page,lang,width){
  for(const format of ['csv','xlsx','pdf']){
   stage=`${lang}/${width} import ${format}`;console.log('PILOT',stage);
   const old=await json(page,'/api/care/draft?client='+a);if(old.draft)await json(page,'/api/care/draft',{action:'discard',clientId:a,version:old.version});
-  await page.goto(r.origin+'/?lang='+lang+'#team?client='+a+'&tab=programs');await page.locator('.program-builder-tools > summary').click();await page.locator('.excel-import > summary').click();
+  await settledGoto(page,r.origin+'/?lang='+lang+'#team?client='+a+'&tab=programs');await page.locator('.program-builder-tools > summary').click();await page.locator('.excel-import > summary').click();
   await page.locator('.excel-import input[type=file]').setInputFiles(importFile(format));
   if(format==='pdf')await page.getByRole('checkbox',{name:t('השוויתי למקור ובדקתי שהשורות והעמודות בטבלה נכונות'),exact:true}).check();
   await page.getByRole('button',{name:t('קריאה ובדיקת שורות התוכנית'),exact:true}).click();
@@ -384,7 +392,7 @@ async function importsJourney(r,page,lang,width){
   const [known,curl,unknown]=draft.draft.items;assert.equal(known.exerciseId,'barbell-bench');assert.equal(curl.exerciseId,'seated-curl');assert.equal(unknown.customExercise.name,'SYNTHETIC unknown lift');assert.equal(unknown.importSource.matchingStatus,'CUSTOM_EXERCISE');assert.match(unknown.exerciseId,/^import-[a-f0-9]{16}$/);assert.equal(unknown.importSource.matchedLibraryId,null);
   assert.deepEqual(known.setReps,[{min:8,max:8},{min:10,max:10}]);assert.deepEqual(known.targetRpes,[7,8]);assert.equal(known.weight,33.125);assert.match(known.importSource.fileSha256,/^[a-f0-9]{64}$/);
   assert.equal((await r.db.prepare('SELECT COUNT(*) n FROM custom_exercises').first()).n,0,'unmatched import does not create a catalog entry');
-  await page.reload();await page.getByRole('button',{name:t('טעינת הטיוטה השמורה'),exact:true}).click();await page.getByRole('alertdialog').getByRole('button',{name:t('טעינת הטיוטה'),exact:true}).click();
+  await settledReload(page);await page.getByRole('button',{name:t('טעינת הטיוטה השמורה'),exact:true}).click();await page.getByRole('alertdialog').getByRole('button',{name:t('טעינת הטיוטה'),exact:true}).click();
   assert.deepEqual((await json(page,'/api/care/draft?client='+a)).draft.items,draft.draft.items);
   const review=page.getByRole('button',{name:new RegExp(t('בדיקת כל ימי התוכנית לפני פרסום').replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))});
   if(format==='csv'){
@@ -461,7 +469,7 @@ async function rolesAndCalendar(r,page,owner,sessionId,lang,width){
  const rejected=await create();assert.equal((await owner.json('/api/appointments',{action:'cancel',id:rejected.appointment.id,version:rejected.appointment.version})).appointment.state,'cancelled');
  await r.setCalendarFailure(true);let result=await secretary.json('/api/appointments',{action:'schedule',id:appointment.id,version:appointment.version,startsAt:new Date(Date.now()+20*86400000).toISOString(),staffNote:'SYNTHETIC SECRETARY MUST NOT WRITE'});appointment=result.appointment;assert.equal((await r.db.prepare('SELECT staff_note FROM care_appointments WHERE id=?').bind(appointment.id).first()).staff_note,'','existing server ignores unauthorized clinical edits');assert.equal(appointment.state,'scheduled');assert.equal(result.calendarSync.status,'error');assert.equal((await r.calendarState()).creates,0);
  const listing=await secretary.json('/api/appointments?manage=1&view=active');assert.ok(!JSON.stringify(listing).includes('SYNTHETIC PRIVATE PREFERENCE'));assert.ok(JSON.stringify(listing).includes('error'));
- await page.reload();await page.getByRole('alert').filter({hasText:t('הייעוץ אושר, אך הסנכרון ל-Google Calendar נכשל.')}).first().waitFor();
+ await settledReload(page);await page.getByRole('alert').filter({hasText:t('הייעוץ אושר, אך הסנכרון ל-Google Calendar נכשל.')}).first().waitFor();
  assert.ok(!(await page.locator('main').innerText()).includes('SYNTHETIC PRIVATE PREFERENCE'));await page.screenshot({path:resolve(evidence,`${lang}-${width}-calendar-failure.png`),fullPage:true});
  for(const actor of [a,b,coach])assert.equal((await actor.request('/api/appointments',{action:'retryCalendar',id:appointment.id,version:appointment.version})).status,403);
  for(const action of ['complete','noShow','followup','requestFeedback'])assert.equal((await secretary.request('/api/appointments',{action,id:appointment.id,version:appointment.version})).status,403);
@@ -495,10 +503,10 @@ try{
     if(response.headers.getSetCookie().length)headers['set-cookie']=response.headers.getSetCookie().join('\n');
     await route.fulfill({status:response.status,headers,body});
    }catch(error){if(!closing){report.transportErrors.push(String(error));await route.abort().catch(()=>{});}}});
-   page=await context.newPage();page.setDefaultTimeout(20000);page.on('pageerror',e=>report.browserErrors.push(e.message));page.on('console',message=>{if(message.type()==='error'&&!message.text().includes('status of'))console.error('PILOT browser console',message.text());});page.on('response',response=>{if(response.status()>=400)console.error('PILOT HTTP',response.status(),new URL(response.url()).pathname);});
+   page=await context.newPage();page.setDefaultTimeout(20000);page.on('pageerror',e=>{report.browserErrors.push(e.message);console.error('PILOT pageerror',stage,page.url(),e.message);});page.on('console',message=>{if(message.type()==='error'&&!message.text().includes('status of'))console.error('PILOT browser console',message.text());});page.on('response',response=>{if(response.status()>=400)console.error('PILOT HTTP',response.status(),new URL(response.url()).pathname);});
    const owner=r.actor('owner');await owner.login();const {sessionId}=await workoutJourney(r,page,lang,width,owner);if(!workoutOnly){await importsJourney(r,page,lang,width);
    await rolesAndCalendar(r,page,owner,sessionId,lang,width);}
-   assert.deepEqual((await r.calendarState()).blocked,[]);await saveReport();
+   await settleDocument(page);assert.deepEqual((await r.calendarState()).blocked,[]);await saveReport();
   }catch(e){report.failures.push({stage,message:String(e),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();console.error('PILOT FAILED',stage,String(e));if(page)console.error('PILOT alerts',await page.getByRole('alert').allTextContents());if(page)await page.screenshot({path:resolve(evidence,'failure-'+lang+'.png'),fullPage:true}).catch(()=>{});throw e;}
   finally{closing=true;await page?.close();await context?.unrouteAll({behavior:'wait'});await context?.close();await transport?.close();await runtime.close();}
  }
