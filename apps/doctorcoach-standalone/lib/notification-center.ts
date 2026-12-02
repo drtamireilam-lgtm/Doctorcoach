@@ -1,6 +1,6 @@
 import type {NotificationCategory} from './notification-preferences.ts';
 export type NotificationItem={id:string;category:NotificationCategory;section:string;text:string;kind?:NotificationKind;at?:string;count?:number};
-export type NotificationKind='consultation-tasks'|'care-followup'|'active-workout'|'record'|'weekly'|'goal'|'goal-pending'|'followup'|'rom'|'document'|'messages'|'appointment'|'appointment-cancelled'|'consultation-feedback'|'program'|'checkin';
+export type NotificationKind='calendar-workout'|'consultation-tasks'|'care-followup'|'active-workout'|'record'|'weekly'|'goal'|'goal-pending'|'followup'|'rom'|'document'|'messages'|'appointment'|'appointment-cancelled'|'consultation-feedback'|'program'|'checkin';
 const kinds:Record<string,NotificationKind>={'consultation-tasks':'consultation-tasks','care-followup':'care-followup',training:'active-workout',record:'record',weekly:'weekly',goal:'goal','goal-pending':'goal-pending',followup:'followup',rom:'rom',document:'document',messages:'messages',appointments:'appointment','appointment-cancelled':'appointment-cancelled','consultation-feedback':'consultation-feedback',program:'program',checkin:'checkin'};
 export const notificationKind=(item:NotificationItem):NotificationKind|undefined=>item.kind??(Object.hasOwn(kinds,item.id.split(':')[0])?kinds[item.id.split(':')[0]]:undefined);
 export function notificationDismissible(id:string){
@@ -18,6 +18,7 @@ export function notificationCopy(item:NotificationItem,language:'he'|'en'){
  switch(notificationKind(item)){
   case 'consultation-tasks':return {title:t('תזכורת אישית','Personal reminder'),description:t('משימות ממתינות לעדכון בתיק האישי.','Tasks are waiting for an update in your personal file.'),action:t('למשימות שלי','My tasks')};
   case 'care-followup':return {title:t('משימות תיאום מעקב','Follow-up coordination'),description:count?t(`${count} משימות תיאום ממתינות לך.`,`${count} coordination tasks are waiting.`):t('משימת תיאום מעקב ממתינה.','A coordination task is waiting.'),action:t('למשימות הצוות','Open team tasks')};
+  case 'calendar-workout':return {title:t('אימון מתוכנן היום','Workout planned today'),description:t('האימון מופיע ביומן האימונים שלך.','Your training calendar has a workout scheduled today.'),action:t('לתוכנית שלי','My plan')};
   case 'active-workout':return {title:t('אימון ממתין להמשך','Workout in progress'),description:t('יש אימון פתוח. המשיכו מהמקום שבו עצרתם.','You have an open workout. Continue where you left off.'),action:t('המשך אימון','Resume workout')};
   case 'record':return {title:t('שיאים חדשים באימון','New workout bests'),description:count&&count>0?t(`${count} שיאים חדשים לפי ההיסטוריה הזמינה.`,`${count} new bests in your available history.`):t('שיא חדש תועד בהיסטוריה הזמינה.','A new best was recorded in your available history.'),action:t('לצפייה באימון','View workout')};
   case 'weekly':return {title:t('סיכום התקדמות שבועי','Weekly progress summary'),description:t('הסיכום של השבוע הקודם זמין לצפייה.','Your previous week’s summary is available.'),action:t('הצגת הסיכום','View summary')};

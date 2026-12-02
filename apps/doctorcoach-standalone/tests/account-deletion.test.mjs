@@ -45,6 +45,7 @@ test('purge covers every owned table, removes dependent records and only exact o
  f.sql.prepare("INSERT INTO pain_modification_reviews(id,owner_id,coach_email,request_json,report_json,actor_id,created_at,updated_at) VALUES('pain-review-parent',?,?,'{}','{}',?,'2026-11-16','2026-11-16')").run(client.userId,doctor.email,client.userId);
  // Cycle records may belong to the subject as trainee or author; seed valid rows for both paths.
  for(const [owner,id] of [[stranger.userId,client.userId],[client.userId,stranger.userId]])f.sql.prepare("INSERT INTO coach_program_cycles(id,owner_id,client_id,title,start_day,blocks_json,version,created_at,updated_at) VALUES(?,?,?,'Cycle','2026-11-01','[{}]',1,'2026-11-01','2026-11-01')").run(crypto.randomUUID(),owner,id);
+ f.sql.prepare("INSERT INTO training_calendar_entries(id,owner_id,day,kind,plan_mode,created_at,updated_at) VALUES(?,?,'2026-12-02','rest','self','2026-12-01','2026-12-01')").run(crypto.randomUUID(),client.userId);
  // Seed each direct scope not already populated; defaults are left to the schema.
  for(const [table,col] of deletionScopes){if(f.sql.prepare(`SELECT COUNT(*) n FROM ${table} WHERE ${col}=?`).get(client.userId).n)continue;
   const info=f.sql.prepare(`PRAGMA table_info(${table})`).all();const columns=info.filter(c=>c.name===col||c.notnull&&c.dflt_value===null);

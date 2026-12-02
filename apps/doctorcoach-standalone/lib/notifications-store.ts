@@ -1,3 +1,4 @@
+import {trainingCalendarStore} from './training-calendar-store.ts';
 import {consultationRemindersStore} from './consultation-reminders-store.ts';
 import {smartNotifications,type SmartNotification} from './smart-notifications.ts';
 import {notificationPreferencesStore,quietNow} from './notification-preferences.ts';
@@ -39,6 +40,8 @@ export function notificationsStore(db:D1Database,config:CareConfig={}){
  const prefs=await notificationPreferencesStore(db).get(u.userId);
  const dismissals=await db.prepare('SELECT notification_id FROM notification_dismissals WHERE user_id=?').bind(u.userId).all<{notification_id:string}>();
  const extra=await smartNotifications(db,u.userId);
+ const calendarReminder=await trainingCalendarStore(db,config).reminder(u.userId);
+ if(calendarReminder)items.push(calendarReminder);
  // Consent and message permissions are checked again after additional reads.
  const latest=await onboardingStore(db,config).consentState(u.userId);
  if(!latest.notifications)return {enabled:false,items:[]};
