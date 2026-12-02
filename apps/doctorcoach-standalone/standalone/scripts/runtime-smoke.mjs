@@ -214,6 +214,17 @@ try{
  console.log('PASS: built HTTP dietitian nutrition scope, medical redaction, cross-trainee denial and immediate revocation.');
  cookies=coachACookies;
  assert.equal((await json('/api/account')).careRole,'coach');
+ const cyclePayload={action:'save',clientId:owner,id:randomUUID(),title:'Synthetic eight week cycle',startDay:'2026-11-29',version:0,blocks:[{id:randomUUID(),title:'Volume',weeks:4,focus:'volume',notes:'Synthetic private block',items:[{exerciseId:'bench',sets:3,reps:8,unit:'reps',weight:20,notes:'',targetRpe:7,dayId:'1'}],programId:null},{id:randomUUID(),title:'Strength',weeks:4,focus:'strength',notes:'',items:[],programId:null}]};
+ const cycleCreated=await json('/api/program-cycles',cyclePayload);assert.equal(cycleCreated.cycle.version,1);
+ const cycleUrl='/api/program-cycles?client='+encodeURIComponent(owner)+'&cycle='+cyclePayload.id;
+ const cycleRead=await request(cycleUrl);assert.equal(cycleRead.status,200);assert.match(cycleRead.headers.get('cache-control'),/no-store/);
+ assert.equal((await cycleRead.json()).cycle.blocks[0].items[0].sets,3);
+ assert.equal((await json('/api/program-cycles?client='+encodeURIComponent(owner))).cycles[0].weeks,8);
+ assert.equal((await request('/api/program-cycles',cyclePayload)).status,409);
+ cookies=coachBCookies;assert.equal((await request(cycleUrl)).status,403);
+ cookies=firstCookies;assert.equal((await request(cycleUrl)).status,403);
+ cookies=coachACookies;assert.equal((await json('/api/program-cycles',{...cycleCreated.cycle,action:'save',clientId:owner,title:'Updated synthetic cycle'})).cycle.version,2);
+ console.log('PASS: built HTTP private multi-week cycle persisted, compare scope, version conflict and no-store. Synthetic data only.');
  const roster=await json('/api/care/team');assert.deepEqual(roster.clients.map(c=>c.userId),[owner]);
  const visible=await json('/api/care/team?client='+encodeURIComponent(owner));
  assert.equal(visible.canViewMedical,false);assert.equal(Object.hasOwn(visible.profile,'medical'),false);
