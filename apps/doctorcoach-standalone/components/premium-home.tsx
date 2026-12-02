@@ -9,6 +9,7 @@ import type {TeamPhoto} from '../lib/team-photo-store';
 import {anatomy3dLabEnabled} from '../lib/anatomy-lab';
 import {homeSummary} from '../lib/home-summary';
 import {ownedWellness,type PersonalHomeActions} from '../lib/home-actions';
+import {SmartGoals} from './smart-goals';
 import {HomeActionUpdates,HomeWeeklyPreview} from './home-action-updates';
 import {useLanguage} from './language-provider';
 import {PremiumCard,ProgressRing} from './premium-ui';
@@ -109,6 +110,7 @@ export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout
   </section>
   {!firstWeekPrimary&&firstWeekContent}
   {!personalActions&&followupContent}
+  {owner&&returning&&<SmartGoals key={'goals:'+owner} ownerId={owner}/>}
   {layoutControl}
   {anatomy3dLabEnabled&&<section className="dc-judge-shortcut-area" aria-label="Powerlifting Judge"><button type="button" className="dc-judge-shortcut" data-nav-target="judge" onClick={()=>go('judge')} aria-label="Powerlifting Judge"><span className="dc-judge-art"><img src="/doctorcoach-clear/judge-cover.webp" alt="" width="1080" height="608" loading="lazy"/><span className="dc-judge-symbol"><Gavel size={26} strokeWidth={1.8} aria-hidden="true"/></span></span><span className="dc-judge-copy"><strong dir="ltr">Powerlifting Judge</strong><small>{t('סקוואט, בנץ׳ ודדליפט · ניתוח סרטון ותרגול פקודות','Squat, bench & deadlift · video review and command practice')}</small><span className="dc-judge-badge">{t('LAB · ניסיוני','LAB · Experimental')}</span></span><Arrow size={23} aria-hidden="true"/></button></section>}
   {secondaryOrder.map(id=>chapters[id])}

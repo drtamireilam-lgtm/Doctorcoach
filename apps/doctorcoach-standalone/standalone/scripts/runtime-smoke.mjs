@@ -336,6 +336,24 @@ try{
  assert.ok(recoveryDecision.effort.paired>0);
  for(const id of recoveryIds)await db.prepare("DELETE FROM wellness_records WHERE id=? AND client_id=?").bind(id,owner).run();
  console.log('PASS: built Smart Recovery optional daily ratings, compatibility, paired RPE and author-scoped fatigue trend.');
+ // Smart Goals 13.0: personal target stays private; coach proposal requires acceptance.
+ const goalUrl='/api/personal-goals',goalOwnerUrl=goalUrl+'?client='+encodeURIComponent(owner),goalDeadline=recoveryAt(30);
+ const goalPayload={action:'create',id:randomUUID(),version:0,kind:'workouts',target:4,startDay:calendarDay,endDay:goalDeadline,expectedOwnerId:owner};
+ cookies=firstCookies;
+ assert.equal((await request(goalUrl,{...goalPayload,expectedOwnerId:'forged-account'})).status,409);
+ await json(goalUrl,goalPayload);
+ const personalGoalRead=await request(goalUrl);assert.equal(personalGoalRead.status,200);assert.match(personalGoalRead.headers.get('cache-control'),/no-store/);
+ assert.ok((await personalGoalRead.json()).goals.some(g=>g.id===goalPayload.id&&g.progress.current>=1));
+ cookies=doctorCookies;assert.equal((await json(goalOwnerUrl)).goals.length,0);
+ const proposal={...goalPayload,id:randomUUID(),clientId:owner};
+ await json(goalUrl,proposal);const proposed=(await json(goalOwnerUrl)).goals[0];assert.equal(proposed.status,'proposed');assert.equal(proposed.progress.current,null);
+ cookies=firstCookies;await json(goalUrl,{action:'accept',id:proposal.id,version:1,expectedOwnerId:owner});assert.equal((await json(goalUrl)).goals.length,2);
+ cookies=doctorCookies;const sharedGoal=(await json(goalOwnerUrl)).goals[0];assert.equal(sharedGoal.status,'active');assert.ok(sharedGoal.progress.current>=1);
+ cookies=coachBCookies;assert.equal((await request(goalOwnerUrl)).status,403);
+ cookies=firstCookies;await json(goalUrl,{action:'archive',id:goalPayload.id,version:1,confirmed:true,expectedOwnerId:owner});
+ await json(goalUrl,{action:'archive',id:proposal.id,version:2,confirmed:true,expectedOwnerId:owner});
+ console.log('PASS: built Smart Goals private target, actual progress, scoped coach proposal and explicit acceptance.');
+
 
 
 
