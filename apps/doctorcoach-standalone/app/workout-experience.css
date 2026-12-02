@@ -452,3 +452,19 @@
 .dc-goal-actions button{flex:1;min-width:0;min-height:44px}
 .dc-goal-editor{border-top:1px solid var(--dc-border,var(--line));padding-top:12px}
 .dc-goal-editor select,.dc-goal-editor input{max-width:100%;min-width:0}
+
+/* Smart Reports 14.0: responsive, one optional export area in Progress. */
+.dc-reports-shell,.dc-reports-content,.dc-report-paper,.dc-report-paper section{display:grid;gap:14px;min-width:0}
+.dc-report-options{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.dc-report-options .button{min-height:44px}
+.dc-report-options .care-check{display:flex;align-items:center;gap:6px;min-height:44px;padding:8px 10px;border:1px solid var(--dc-border,var(--line));border-radius:10px}
+.dc-report-paper{border:1px solid var(--dc-border,var(--line));padding:14px;border-radius:16px}
+.dc-report-paper header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.dc-report-paper header img{max-width:150px;height:auto;object-fit:contain;background:#fff;border-radius:8px;padding:4px}
+.dc-report-paper header p,.dc-report-notes p,.dc-report-paper small{font-size:.83rem;color:var(--muted);margin:4px 0}
+.dc-report-table-wrap{max-width:100%;overflow-x:auto}
+.dc-report-table{border-collapse:collapse;width:100%;font-size:.82rem;min-width:360px}
+.dc-report-table th,.dc-report-table td{text-align:start;padding:8px 6px;border-bottom:1px solid var(--dc-border,var(--line));overflow-wrap:anywhere}
+.dc-report-table th{font-weight:600}
+.dc-report-table td{font-variant-numeric:tabular-nums}
+@media(max-width:480px){.dc-report-paper{padding:8px}.dc-report-table th,.dc-report-table td{padding:6px 4px;font-size:.75rem}}
