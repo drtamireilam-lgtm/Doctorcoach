@@ -28,6 +28,8 @@ import type {NextWorkoutContext} from '../lib/post-workout-coach';
 import {WorkoutPrescription} from './workout-prescription';
 import {NextSetCalculation} from './next-set-calculation';
 import {PendingSetLoad} from './pending-set-load';
+import {TrainingDeload} from './training-deload';
+import {trainingDeloadSignal} from '../lib/training-deload';
 import {SessionOpeningLoad} from './session-opening-load';
 import {sessionOpeningLoad} from '../lib/session-opening-load';
 import {previousSetPerformance} from '../lib/workout-experience';
@@ -182,6 +184,7 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,focusMode}:{item:S
   const pending=active?workoutGuideState(active).target:null;
   const isNext=pending?.kind==='set'&&pending.item===item&&pending.index===index;
   const opening=isNext&&index===0&&active&&!dirty&&!saved.done&&draft.actualRpe==null&&draft.weightSource!=='manual'?sessionOpeningLoad(item,active,controller.feed.history):null;
+  const deload=isNext&&index===0&&active&&controller.auth==='ready'&&(draft.painDuring??0)===0?trainingDeloadSignal(item,active,controller.feed.history):null;
   const pendingLoad=isNext&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps'&&active?pendingSetLoadStatus(item,index,active,draft,toKg(step,displayUnit)):null;
   const painRelevant=(active?.before??0)>0||(draft.painDuring??0)>0;
   const snapshot=JSON.stringify([active?.id,planItemKey(item),index,saved,savedTarget]);
@@ -240,6 +243,7 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,focusMode}:{item:S
    <div className="set-entry-body" id={entryId} ref={entryBody} hidden={compactSaved||compactUpcoming} onFocusCapture={()=>{focusWasInEntry.current=true;}} onBlurCapture={e=>{if(e.relatedTarget&&!e.currentTarget.contains(e.relatedTarget as Node))focusWasInEntry.current=false;}}>
    {isNext&&<strong className="next-set-badge">הסט הבא לביצוע</strong>}
    {pendingLoad&&<PendingSetLoad assessment={pendingLoad} disabled={entryBusy||hasOtherDraft||!!recovered} onRefresh={()=>{if(active)editDraft(automaticSetDraft(item,index,active,draft,true,toKg(step,displayUnit)));}}/>}
+   {deload&&<TrainingDeload signal={deload} scale={item.effortScale}/>}
    {opening&&<SessionOpeningLoad trend={opening} scale={item.effortScale} disabled={entryBusy||hasOtherDraft||!!recovered||controller.auth!=='ready'} onApply={()=>{if(!active||dirty||hasOtherDraft||recovered||entryBusy)return;const fresh=sessionOpeningLoad(item,active,controller.feed.history);if(fresh.weight!==null&&fresh.weight===opening.weight)editDraft({...draft,weight:fresh.weight,weightSource:'manual'});}}/>}
    {previous&&previous.amount!==null&&previous.weight!==null&&<p className="set-previous-performance">ביצוע קודם: <bdi dir="ltr">{item.unit==='reps'?`${number(fromKg(previous.weight??0,displayUnit))} ${displayUnit}${item.load?.basis==='per-side'?' לכל צד':''} × ${previous.amount}`:`${previous.amount} ${unitLabels[item.unit]}`}{previous.actualRpe!=null?` · ${effortName(item.effortScale)} ${effortValue(previous.actualRpe,item.effortScale)}`:""}</bdi></p>}
    <div className="set-check">{saved.done&&<Check size={20} aria-label="בוצע"/>}<span>סט {index+1}{item.setReps?.[index]&&` · ${item.setReps[index].min}${item.setReps[index].max!==item.setReps[index].min?'–'+item.setReps[index].max:''}`} · {effortTarget({...item,targetRpe:targetRpeForSet(item,index)})}</span></div>

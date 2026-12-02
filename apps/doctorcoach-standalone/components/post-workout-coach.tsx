@@ -5,6 +5,9 @@ import type {TrainingController} from '../hooks/use-training';
 import {postWorkoutFeedback,postWorkoutNext,type NextWorkoutContext} from '../lib/post-workout-coach';
 import {useLanguage} from './language-provider';
 import {WorkoutFollowupForm} from './workout-context';
+import {exercises} from '../lib/content';
+import {TrainingDeload} from './training-deload';
+import {trainingDeloadSignal} from '../lib/training-deload';
 import {workoutDayLabel} from '../lib/workout-days';
 
 export type PostWorkoutSection='history'|'plan'|'readiness'|'messages'|'home'|'membership'|'care';
@@ -19,6 +22,10 @@ export function PostWorkoutCoach({session,controller,context,go}:{session:Traini
  const pain=(value:number|null)=>value===null?t('לא דווח','Not reported'):`${n(value)}/10`;
  const day=(value:string)=>new Intl.DateTimeFormat(en?'en-GB':'he-IL',{dateStyle:'medium',timeZone:'Asia/Jerusalem'}).format(new Date(value+'T12:00:00Z'));
  const best=feedback.best;
+ const deloads=context.blocked||!context.profileReady?[]:saved.items.flatMap(item=>{
+  const signal=trainingDeloadSignal(item,saved,history);
+  return signal?[{item,signal}]:[];
+ });
  const nextDay=next.kind==='ready'&&next.day?(controller.access?.mode==='self'?controller.split?.days.find(d=>d.id===next.day)?.label:undefined)??(en?'Workout '+next.day:workoutDayLabel(next.day)):null;
  const nextCopy:Record<typeof next.kind,[string,string,string,string,PostWorkoutSection|null]> = {
   review:['ממתינים לבירור רפואי','Medical review pending','הצעד הבא אינו אימון חדש. אפשר לפנות לצוות דרך ההודעות.','The next step is not a new workout. Contact your team through messages.','messages'],
@@ -38,6 +45,7 @@ export function PostWorkoutCoach({session,controller,context,go}:{session:Traini
     {(next.kind==='ready'||next.kind==='choose')&&<button type="button" className="button secondary" data-post-workout-action="readiness" onClick={()=>go('readiness')}>{t('עדכון מוכנות','Check readiness')}</button>}
    </div>
   </div>
+  {deloads.map(({item,signal})=><TrainingDeload key={item.occurrenceId??item.exerciseId} signal={signal} name={en?(exercises.find(e=>e.id===item.exerciseId)?.en??item.name):item.name} scale={item.effortScale}/>)}
   <div className="dc-post-workout-grid">
    <article><CheckCircle size={19} aria-hidden="true"/><strong>{t('מה תועד','What was recorded')}</strong>
     {feedback.plannedSets>0&&<p><bdi>{feedback.sets}/{feedback.plannedSets}</bdi> {t('סטים נשמרו','sets saved')}</p>}{feedback.cardioPlanned>0&&<p><bdi>{feedback.cardio}/{feedback.cardioPlanned}</bdi> {t('פעילויות אירובי נשמרו','cardio activities saved')}</p>}

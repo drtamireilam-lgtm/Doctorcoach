@@ -32,6 +32,8 @@ const mobileTouch=process.env.DC_PILOT_MOBILE_TOUCH==='1';
 const workoutOnly=process.env.DC_PILOT_WORKOUT_ONLY==='1';
 const highRepScenario=process.env.DC_PILOT_HIGH_REPS==='1';
 const openingTrendScenario=process.env.DC_PILOT_OPENING_TREND==='1';
+const deloadScenario=process.env.DC_PILOT_DELOAD==='1';
+assert.ok(!deloadScenario||workoutOnly&&highRepScenario&&!openingTrendScenario,'deload uses its own high-rep workout-only fixture');
 assert.ok(!openingTrendScenario||highRepScenario&&workoutOnly,'opening trend uses high-rep workout-only fixture');
 assert.ok(!highRepScenario||workoutOnly,'high-rep scenario uses workout-only fixture');
 const workoutReps=highRepScenario?15:10;const expectedNext=highRepScenario?61.5:62.857142857;
@@ -130,6 +132,16 @@ async function workoutJourney(r,page,lang,width,owner){
  await logout(page,r,lang);await login(page,r,'a',lang,'plan');
  const plan=await json(page,'/api/program');assert.equal(plan.access.programTitle,title);assert.equal(plan.items[0].weight,60);
  await page.locator('.plan-workspace').waitFor();await page.waitForFunction(()=>/60/.test(document.querySelector('.plan-workspace')?.innerText??''));assert.match(await page.locator('.plan-workspace').innerText(),/60/);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ if(deloadScenario){
+  for(const offset of [28,21,14,7]){
+   let h=(await json(page,'/api/training',{requestId:randomUUID(),before:0})).session;
+   for(let j=0;j<4;j++){const written=await json(page,'/api/training',{action:'set',id:h.id,version:h.version,exerciseId:'goblet',setIndex:j,done:true,amount:workoutReps,weight:60,actualRpe:9},'PATCH');h=written.session??written;}
+   await json(page,'/api/training',{action:'finish',id:h.id,version:h.version,after:0},'PATCH');
+   const day=new Date(Date.now()-offset*86400000).toISOString().slice(0,10);
+   await r.db.prepare('UPDATE training_sessions SET started_at=?,finished_at=? WHERE id=?').bind(day+'T08:00:00.000Z',day+'T09:00:00.000Z',h.id).run();
+  }
+  await page.reload();await page.locator('.plan-workspace').waitFor();
+ }
  if(openingTrendScenario){
   for(let n=0;n<2;n++){
    let h=(await json(page,'/api/training',{requestId:randomUUID(),before:0})).session;
@@ -144,6 +156,28 @@ async function workoutJourney(r,page,lang,width,owner){
  assert.equal((await json(page,'/api/training',{requestId:session.id,before:session.before})).session.id,session.id);
  const disclosure=page.locator('.session-exercise .exercise-disclosure-toggle').first();await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();await page.locator('.set-line').first().waitFor();
  const row=page.locator('.set-line').first(),fields=row.locator('.smart-set-fields input[type=number]');
+ if(deloadScenario){
+  const panel=row.locator('[data-deload=plateau]');await panel.waitFor();
+  assert.equal(await fields.nth(0).inputValue(),'60');
+  const before=await json(page,'/api/training'),program=await json(page,'/api/program'),mutations=[];
+  const watch=req=>{if(!['GET','HEAD'].includes(req.method())&&['/api/training','/api/program'].includes(new URL(req.url()).pathname))mutations.push(req.method());};
+  page.on('request',watch);
+  try{
+   await panel.locator('summary').click();assert.equal(await panel.locator('li:visible').count(),4);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await panel.screenshot({path:resolve(evidence,`${lang}-${width}-deload-opening.png`)});
+   assert.deepEqual(await json(page,'/api/training'),before);assert.deepEqual(await json(page,'/api/program'),program);assert.deepEqual(mutations,[]);
+  }finally{page.off('request',watch);}
+  for(let j=0;j<4;j++){const written=await json(page,'/api/training',{action:'set',id:session.id,version:session.version,exerciseId:'goblet',setIndex:j,done:true,amount:workoutReps,weight:60,actualRpe:9},'PATCH');session=written.session??written;}
+  await page.reload();await page.locator('.finish-card .button.primary').click();const dialog=page.getByRole('dialog');await dialog.locator('input').first().fill('0');await dialog.locator('button[type=submit]').click();await page.locator('.workout-saved').waitFor();
+  const summary=page.locator('.dc-post-workout [data-deload=plateau]');await summary.waitFor();await summary.locator('summary').click();assert.equal(await summary.locator('li:visible').count(),4);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  await summary.screenshot({path:resolve(evidence,`${lang}-${width}-deload-finish.png`)});
+  const feed=await json(page,'/api/training');assert.equal(feed.active,null);assert.equal(feed.history[0].id,session.id);assert.equal(feed.stats.total,5);assert.equal(feed.history[0].items[0].results[0].weight,60);
+  assert.deepEqual(await json(page,'/api/program'),program);
+  check(stage,{deload:true,priorWorkouts:4,openingEvidence:4,finishEvidence:4,planUnchanged:true,readOnly:true,realPersistence:true});
+  return {sessionId:session.id,coach};
+ }
  if(openingTrendScenario){
   const panel=row.locator('[data-opening-reason=increase]');await panel.waitFor();assert.equal(await fields.nth(0).inputValue(),'60');
   await panel.screenshot({path:resolve(evidence,`${lang}-${width}-opening-history.png`)});
@@ -403,6 +437,6 @@ try{
   }catch(e){report.failures.push({stage,message:String(e),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();console.error('PILOT FAILED',stage,String(e));if(page)console.error('PILOT alerts',await page.getByRole('alert').allTextContents());if(page)await page.screenshot({path:resolve(evidence,'failure-'+lang+'.png'),fullPage:true}).catch(()=>{});throw e;}
   finally{closing=true;await page?.close();await context?.unrouteAll({behavior:'wait'});await context?.close();await transport?.close();await runtime.close();}
  }
- assert.equal(report.checks.length,((workoutOnly?1:6)+(mobileTouch?1:0))*matrix.length,'every selected journey must complete');assert.deepEqual(report.transportErrors,[]);assert.deepEqual(report.browserErrors,[]);assert.deepEqual(report.externalRequests,[]);check('all browser requests local; no browser JavaScript errors');await saveReport();
+ assert.equal(report.checks.length,((workoutOnly?1:6)+(mobileTouch&&!deloadScenario?1:0))*matrix.length,'every selected journey must complete');assert.deepEqual(report.transportErrors,[]);assert.deepEqual(report.browserErrors,[]);assert.deepEqual(report.externalRequests,[]);check('all browser requests local; no browser JavaScript errors');await saveReport();
 }catch(error){if(!report.failures.length)report.failures.push({stage,message:String(error),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();throw error;}
 finally{await browser?.close();}
