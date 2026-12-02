@@ -29,6 +29,10 @@ const selectedLanguage=process.env.DC_PILOT_LANGUAGE;assert.ok(!selectedLanguage
 const engine=process.env.DC_PILOT_ENGINE??'chromium';assert.ok(['chromium','webkit'].includes(engine),'DC_PILOT_ENGINE must be chromium or webkit');
 const iphone=devices['iPhone 13'];const {defaultBrowserType,...iphoneContext}=iphone;
 const mobileTouch=process.env.DC_PILOT_MOBILE_TOUCH==='1';
+const android=process.env.DC_PILOT_ANDROID==='1';
+assert.ok(!android||engine==='chromium'&&mobileTouch,'Android emulation requires Chromium mobile touch');
+const touchDevice=android?devices['Pixel 7']:iphone;
+const {defaultBrowserType:_touchBrowser,...touchContext}=touchDevice;
 const workoutOnly=process.env.DC_PILOT_WORKOUT_ONLY==='1';
 const highRepScenario=process.env.DC_PILOT_HIGH_REPS==='1';
 const openingTrendScenario=process.env.DC_PILOT_OPENING_TREND==='1';
@@ -40,7 +44,7 @@ assert.ok(!openingTrendScenario||highRepScenario&&workoutOnly,'opening trend use
 assert.ok(!highRepScenario||workoutOnly,'high-rep scenario uses workout-only fixture');
 const workoutReps=highRepScenario?15:10;const expectedNext=highRepScenario?61.5:62.857142857;
 assert.ok(!mobileTouch||engine==='chromium','mobile touch CDP checks require Chromium');
-const matrix=(engine==='webkit'||mobileTouch?[{lang:'he',width:iphone.viewport.width},{lang:'en',width:iphone.viewport.width}]:[{lang:'he',width:390},{lang:'en',width:1440}]).filter(value=>!selectedLanguage||value.lang===selectedLanguage);report.matrix=matrix;report.engine=engine;report.device=engine==='webkit'?'Playwright iPhone 13 / touch viewport on Linux (not physical iOS)':mobileTouch?'Chromium iPhone 13 viewport and emulated touch (not Safari or physical iOS)':'Desktop Chromium with responsive viewport';
+const matrix=(engine==='webkit'||mobileTouch?[{lang:'he',width:touchDevice.viewport.width},{lang:'en',width:touchDevice.viewport.width}]:[{lang:'he',width:390},{lang:'en',width:1440}]).filter(value=>!selectedLanguage||value.lang===selectedLanguage);report.matrix=matrix;report.engine=engine;report.device=engine==='webkit'?'Playwright iPhone 13 / touch viewport on Linux (not physical iOS)':mobileTouch?(android?'Playwright Pixel 7 / Chromium touch emulation on Linux (not physical Android)':'Chromium iPhone 13 viewport and emulated touch (not Safari or physical iOS)'):'Desktop Chromium with responsive viewport';
 let stage='startup',browser;
 const check=(name,details={})=>{report.checks.push({name,...details});console.log('PASS',name);};
 const saveReport=()=>writeFile(resolve(evidence,'results.json'),JSON.stringify(report,null,2));
@@ -350,6 +354,7 @@ async function workoutJourney(r,page,lang,width,owner){
   await viewAs(page,r,trainee,lang);await page.goto(r.origin+'/?lang='+lang+'#history');await page.locator('[data-progress-topic="strength"]').click();await page.locator('#workout-history-list').waitFor();assert.equal(await page.locator('[data-coach-technique-feedback]').count(),0);
  }
 
+ const medicalTimeline=await json(page,'/api/medical-timeline');assert.equal(medicalTimeline.clientId,a);assert.ok(Array.isArray(medicalTimeline.events));
  check(stage,{savedWorkout:session.id,actualRpe:6,repetitions:workoutReps,weight:60,nextLoad:firstNextLoad,completedSets:4,fatigueCeiling:58,manualFinalLoad:57.125,realPersistence:true,techniqueReviewReadOnly:!!techReviewFile,techniqueSeriesReadOnly:!!seriesFile,movementProfileReadOnly:!!profileFile,coachFeedbackSentSynthetic:!!feedbackPayload});
  return {sessionId:session.id,coach};
 }
@@ -477,7 +482,7 @@ try{
   let r=runtime;
   try{
    if(engine==='webkit'){transport=await localPilotTransport(runtime,error=>{if(!closing)report.transportErrors.push(error);});r={...runtime,origin:transport.origin};}
-   context=await browser.newContext({...(engine==='webkit'?{...iphoneContext,ignoreHTTPSErrors:true}:mobileTouch?{...iphoneContext}:{viewport:{width,height:900}}),serviceWorkers:'block'});
+   context=await browser.newContext({...(engine==='webkit'?{...iphoneContext,ignoreHTTPSErrors:true}:mobileTouch?{...touchContext}:{viewport:{width,height:900}}),serviceWorkers:'block'});
    report.transport=engine==='webkit'?'HTTPS loopback; native WebKit cookies; only local self-signed certificate':'Intercepted local Worker responses';
    await context.route('**/*',async route=>{try{
     const request=route.request(),u=new URL(request.url());if(u.origin!==r.origin){report.externalRequests.push(u.origin);return route.abort();}

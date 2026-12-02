@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import {signLink} from '../crypto.ts';
 import {googleCalendarStore} from '../../lib/google-calendar.ts';
 import {themePresets} from '../../lib/advanced-theme.ts';
+import {consents,CONSENT_REVISION} from '../../lib/intake.ts';
 import {runtimeFixture} from './fixtures/runtime-fixture.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const origin='https://doctorcoach-isolated-staging.dr-tamireilam.workers.dev',project='https://auth.example.test';
@@ -71,9 +72,20 @@ try{
  await json('/api/preferences/appearance',{appearance:{mode:'light',palette:'pink'},version:appearanceVersion,expectedOwnerId:owner});
  console.log('PASS: all configured premium themes persisted through built HTTP owner-scoped preferences. This is not browser visual QA.');
 
- const at=new Date().toISOString(),revision='2026-09-28.1';
- for(const id of ['terms','privacy','health','team','media'])await db.prepare('INSERT INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,?,?,1,?)').bind(randomUUID(),owner,id,revision,at).run();
- await db.prepare("INSERT INTO user_intakes(user_id,answers_json,completed,created_at,updated_at) VALUES(?,'{}',1,?,?)").bind(owner,at,at).run();
+ const at=new Date().toISOString(),revision=CONSENT_REVISION;
+ // The newly registered trainee must complete the real onboarding API, rather
+ // than being silently seeded as ready. A separate synthetic entitlement follows.
+ const initialIntake=await json('/api/onboarding');assert.equal(initialIntake.intake,null);assert.equal(initialIntake.firstWeek.ownerId,owner);
+ assert.equal((await request('/api/training',{requestId:randomUUID(),before:0})).status,403);
+ const consentChoices=Object.fromEntries(consents.map(c=>[c.id,c.required||c.id==='media']));
+ const intakePayload={answers:{name:'Synthetic trainee',phone:'0500000000',care_path:'independent',current_injury:'no',red_flags:['none'],age:35,medical_history:['אין מחלות רקע משמעותיות'],training_frequency:'3–4',training_style:['Powerlifting'],specific_goals:['העלאת כוח']},version:0,complete:true,consents:consentChoices,consentRevision:revision,teamEmails:[],teamGrants:[]};
+ assert.equal((await request('/api/onboarding',{...intakePayload,consents:{...consentChoices,health:false}})).status,400);
+ assert.equal((await json('/api/onboarding')).intake,null);
+ const completedIntake=await json('/api/onboarding',intakePayload);
+ assert.equal(completedIntake.intake.completed,true);assert.equal(completedIntake.trainingBlocked,false);assert.equal(completedIntake.intake.version,1);
+ assert.equal((await request('/api/onboarding',intakePayload)).status,409);
+ assert.equal((await json('/api/onboarding')).intake.answers.name,'Synthetic trainee');
+ console.log('PASS: built HTTP registered trainee, required consent, real onboarding completion, stale revision denial and training precondition.');
  await db.prepare("INSERT INTO training_access(user_id,mode,self_until,updated_at) VALUES(?,'self',?,?)").bind(owner,new Date(Date.now()+86400000).toISOString(),at).run();
  const firstOccurrence=randomUUID(),secondOccurrence=randomUUID();
  await json('/api/program',{occurrenceId:firstOccurrence,exerciseId:'goblet',sets:2,reps:5,weight:100,targetRpe:8,effortScale:'rir',unit:'reps',notes:'',side:'left',warmupSets:[{amount:10,weight:20},{amount:5,weight:60}]});
@@ -204,7 +216,7 @@ try{
  assert.equal(secondAppearance.ownerId,secondOwner);
  const secondCookies=cookies;
  for(const id of [owner,secondOwner]){
-  await db.prepare("INSERT INTO care_profiles(user_id,name,goal,experience,equipment,days,medical_json,updated_at) VALUES(?,'Synthetic trainee','Strength','Beginner','Weights',3,?,?)").bind(id,JSON.stringify({medicalHistory:'SYNTHETIC MEDICAL SECRET'}),at).run();
+  await db.prepare("INSERT INTO care_profiles(user_id,name,goal,experience,equipment,days,medical_json,updated_at) VALUES(?,'Synthetic trainee','Strength','Beginner','Weights',3,?,?) ON CONFLICT(user_id) DO UPDATE SET medical_json=excluded.medical_json").bind(id,JSON.stringify({medicalHistory:'SYNTHETIC MEDICAL SECRET'}),at).run();
   for(const consent of ['terms','privacy','health','team','media'])await db.prepare('INSERT OR IGNORE INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,?,?,1,?)').bind('runtime-'+id+'-'+consent,id,consent,revision,at).run();
  }
  const linkedLogin=async(email,principal)=>{
@@ -230,6 +242,11 @@ try{
  assert.equal((await json('/api/account')).canManageServices,true);
  assert.equal((await json('/api/care/team?client='+encodeURIComponent(owner))).canViewMedical,true);
  assert.equal((await request('/api/documents/'+document)).status,200);
+ const timelineUrl='/api/medical-timeline?client='+encodeURIComponent(owner),doctorTimeline=await request(timelineUrl);assert.equal(doctorTimeline.status,200);assert.match(doctorTimeline.headers.get('cache-control'),/no-store/);const timeline=await doctorTimeline.json();
+ assert.equal(timeline.clientId,owner);assert.ok(timeline.events.some(e=>e.recordId===document&&e.kind==='document_upload'));assert.ok(!JSON.stringify(timeline).includes('SYNTHETIC PRIVATE NOTE'));
+ cookies=firstCookies;const personalTimeline=await json('/api/medical-timeline');assert.deepEqual(personalTimeline.events,timeline.events);
+ cookies=coachACookies;assert.equal((await request(timelineUrl)).status,403);
+ console.log('PASS: built D1 medical timeline, bounded compound groups, owner and clinician scope, no private notes, coach denial.');
  cookies=dietitianCookies;
  assert.equal((await json('/api/account')).careRole,'dietitian');
  const nutritionView=await json('/api/care/team?client='+encodeURIComponent(owner));

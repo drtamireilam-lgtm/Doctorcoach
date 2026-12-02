@@ -83,3 +83,11 @@ test('document archive between query and final response discards the snapshot',a
  f.db.prepare=q=>{const stmt=prepare(q);if(!q.startsWith('WITH allowed AS'))return stmt;return {bind(...args){const b=stmt.bind(...args);return {...b,async all(){const r=await b.all();fired=true;f.sql.prepare("UPDATE private_documents SET status='archived' WHERE id=?").run(f.doc);return r;}}}}};
  await assert.rejects(f.store.list(doctor,client.userId),e=>e.status===403);assert.equal(fired,true);
 });
+test('bounded D1-compatible event groups retain the globally newest 300 rows and stable tie order',async t=>{
+ const f=await fixture(t);
+ for(let i=0;i<305;i++)f.sql.prepare("INSERT INTO care_appointments(id,client_id,client_name,service_id,title,provider,duration,price_agorot,preference,state,starts_at,ends_at,staff_note,payment_reference,created_at,updated_at) VALUES(?,?,?,'medical-video','Synthetic visit','tamir',30,5000,'','completed',?,?,'','',?,?)").run('bulk-'+String(i).padStart(3,'0'),client.userId,'Synthetic','2026-12-02T10:00:00Z','2026-12-02T10:30:00Z',at,at);
+ const result=await f.store.list(client,client.userId);
+ assert.equal(result.events.length,300);assert.equal(result.limited,true);
+ const tied=result.events.filter(e=>e.recordId.startsWith('bulk-')).map(e=>e.recordId);
+ assert.ok(tied.length>290);assert.deepEqual(tied,[...tied].sort());assert.ok(tied.includes('bulk-000'));assert.ok(!tied.includes('bulk-304'));
+});

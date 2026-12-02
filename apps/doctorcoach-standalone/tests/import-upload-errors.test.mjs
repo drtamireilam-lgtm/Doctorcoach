@@ -7,7 +7,7 @@ import * as jsx from 'react/jsx-runtime';
 const source=readFileSync(new URL('../components/program-excel-import.tsx',import.meta.url),'utf8');
 function fixture(language,pdfError){
  const states=[],exports={};let cursor=0,reads=0;
- const modules={'react':{useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return [states[i],v=>{states[i]=typeof v==='function'?v(states[i]):v;}];}},'react/jsx-runtime':jsx,'./language-provider':{useLanguage:()=>({language}),Localize:'Localize'},'../hooks/use-custom-exercises':{useCustomExercises:()=>({exercises:[]})},'../hooks/use-care':{useCareResource:()=>({data:{items:[]}}),useCareAction:()=>({})},'../lib/program-import':{duplicateImportRowNumbers:()=>[]},'../lib/pdf-program-reader':{readProgramPdf:async()=>{throw new Error(pdfError);}}};
+ const modules={'react':{useState(initial){const i=cursor++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return [states[i],v=>{states[i]=typeof v==='function'?v(states[i]):v;}];},useRef(initial){const i=cursor++;return states[i]??(states[i]={current:initial});},useEffect(){/* voiceSignal is zero in upload-only fixtures */}},'react/jsx-runtime':jsx,'./language-provider':{useLanguage:()=>({language}),Localize:'Localize'},'../hooks/use-custom-exercises':{useCustomExercises:()=>({exercises:[]})},'../hooks/use-care':{useCareResource:()=>({data:{items:[]}}),useCareAction:()=>({})},'../lib/program-import':{duplicateImportRowNumbers:()=>[]},'../lib/pdf-program-reader':{readProgramPdf:async()=>{throw new Error(pdfError);}}};
  vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,require:k=>modules[k]??{},Uint8Array,crypto:globalThis.crypto});
  function render(){cursor=0;return exports.ProgramExcelImport({hasDraft:false,onAccept:()=>{throw new Error('must not save');}});}
  function find(node,predicate){if(!node||typeof node!=='object')return null;if(predicate(node))return node;for(const child of [node.props?.children].flat(Infinity)){const match=find(child,predicate);if(match)return match;}return null;}
@@ -28,4 +28,12 @@ test('scanned PDF without a page number still explains the supported replacement
 });
 test('specific Hebrew parser guidance remains available rather than becoming a generic failure',async()=>{
  const detail='ה־PDF מוגן בסיסמה. העלו עותק ללא סיסמה.';assert.equal(await fixture('he',detail).upload('locked.pdf'),detail);
+});
+
+test('locked PDF and excessive page count give actionable English guidance',async()=>{
+ assert.match(await fixture('en','ה־PDF מוגן בסיסמה. העלו עותק ללא סיסמה.').upload('locked.pdf'),/password-protected.*unprotected copy/);
+ assert.match(await fixture('en','אפשר לייבא PDF עד 20 עמודים. פצלו את הקובץ.').upload('long.pdf'),/20 pages.*Split/);
+});
+test('untranslated parser errors never appear as Hebrew in an English upload',async()=>{
+ const message=await fixture('en','תקלה פנימית לא צפויה').upload('broken.pdf');assert.match(message,/XLSX, CSV or PDF/);assert.doesNotMatch(message,/[א-ת]/);
 });

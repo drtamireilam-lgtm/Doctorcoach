@@ -1,6 +1,6 @@
 'use client';
 import {Check,ArrowLeft,ArrowRight,ClipboardList,HeartPulse,Play} from 'lucide-react';
-import {StartButton} from './training-workspace';
+import {StartButton} from './start-workout-button';
 import {HomeActivitySummary} from './home-activity-summary';
 import {homeWorkoutPreview} from '../lib/home-workout';
 import {workoutDayLabel} from '../lib/workout-days';

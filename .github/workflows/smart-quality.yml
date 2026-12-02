@@ -1,0 +1,107 @@
+name: DoctorCoach Smart Quality — candidate gate
+on:
+  push:
+    branches: ['stabilize/smart-quality-*']
+  pull_request:
+    branches: ['main', 'stabilize/smart-quality-*']
+    paths:
+      - 'apps/doctorcoach-standalone/**'
+      - '.github/workflows/smart-quality.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  foundation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.2'
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+  standalone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: apps/doctorcoach-standalone
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.2'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '11.25.0'
+          package_json_file: apps/doctorcoach-standalone/package.json
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build:standalone
+      - name: Initial home bundle size budget
+        run: |
+          mkdir -p .sites-runtime/quality-evidence
+          node scripts/initial-bundle-budget.mjs | tee .sites-runtime/quality-evidence/bundle.json
+      - name: Real built Worker and disposable D1/R2 synthetic API journey
+        run: node --experimental-strip-types standalone/scripts/runtime-smoke.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quality-bundle-${{ github.sha }}
+          path: apps/doctorcoach-standalone/.sites-runtime/quality-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+  mobile-emulation:
+    needs: [standalone, foundation]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+        lang: [he, en]
+    defaults:
+      run:
+        working-directory: apps/doctorcoach-standalone
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.2'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '11.25.0'
+          package_json_file: apps/doctorcoach-standalone/package.json
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps ${{ matrix.engine }}
+      - run: pnpm build:standalone
+      - name: Synthetic account, onboarding, workout and history on mobile emulation
+        env:
+          DC_PILOT_ENGINE: ${{ matrix.engine }}
+          DC_PILOT_LANGUAGE: ${{ matrix.lang }}
+          DC_PILOT_MOBILE_TOUCH: ${{ matrix.engine == 'chromium' && '1' || '0' }}
+          DC_PILOT_ANDROID: ${{ matrix.engine == 'chromium' && '1' || '0' }}
+          DC_PILOT_CHECKOUT_SHA: ${{ github.sha }}
+          DC_PILOT_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node --experimental-strip-types standalone/scripts/pilot-acceptance.mjs
+      - name: Real Chromium IndexedDB offline queue and sync journey
+        if: matrix.engine == 'chromium'
+        env:
+          DC_SYNC_LANGUAGE: ${{ matrix.lang }}
+        run: node --experimental-strip-types scripts/smart-sync-browser.mjs
+      - name: Bilingual onboarding and navigation at mobile and desktop widths, light and dark
+        if: matrix.engine == 'chromium' && matrix.lang == 'he'
+        run: |
+          DC_UI3_THEME=light node --experimental-strip-types scripts/onboarding-visual-smoke.mjs
+          DC_UI3_THEME=dark node --experimental-strip-types scripts/onboarding-visual-smoke.mjs
+      - name: Retain synthetic evidence, including failed cases
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-mobile-${{ matrix.engine }}-${{ matrix.lang }}-${{ github.sha }}
+          path: apps/doctorcoach-standalone/.sites-runtime/pilot-evidence/
+          if-no-files-found: warn
+          retention-days: 7

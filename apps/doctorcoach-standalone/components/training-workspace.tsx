@@ -1,4 +1,6 @@
 'use client';
+import {StartButton} from './start-workout-button';
+export {StartButton} from './start-workout-button';
 import {WorkoutSyncStatus} from './workout-sync-status';
 import {localWorkoutView} from '../lib/workout-sync';
 import {SmartExerciseSwap} from './smart-exercise-swap';
@@ -101,7 +103,7 @@ import { durationLabel, formatDate, unitLabels, unitMax, nextLoad, targetRpeForS
 import type { PlanItem, SessionExercise, SetResult, TrainingSession, Unit } from '../lib/training';
 import type { TrainingController } from '../hooks/use-training';
 
-type WorkspaceProps = { controller: TrainingController; go: (section: 'care'|'membership'|'home'|'library'|'injuries'|'plan'|'workout'|'history'|'consult'|'pro'|'readiness'|'messages') => void };
+export type WorkspaceProps = { controller: TrainingController; go: (section: 'care'|'membership'|'home'|'library'|'injuries'|'plan'|'workout'|'history'|'consult'|'pro'|'readiness'|'messages') => void };
 const byId = new Map(exercises.map(e=>[e.id,e]));
 const number = (value: number) => new Intl.NumberFormat(displayLocale(), { maximumFractionDigits: 4 }).format(value);
 const prescription = (item: PlanItem) => item.cardio ? `${item.cardio.targets.durationSeconds??'—'} שניות · ${item.cardio.targets.distanceMeters??'—'} מטרים` : `${item.sets} × ${repetitionLabel(item)} ${unitLabels[item.unit]}${item.weightUnspecified?' · לא הוגדר משקל':item.weight ? ` · ${number(fromKg(item.weight,item.load?.sourceUnit??'kg'))} ${item.load?.sourceUnit??'kg'}${item.load?.basis==='per-side'?' לכל צד':''}` : ''}${item.targetRpe ? ` · ${effortTarget(item)}` : ''}`;
@@ -110,7 +112,7 @@ function Score({ value, onChange, label }: { value:number; onChange:(n:number)=>
   const labelId = useId();
   return <Localize>{<div className="score-input"><div><label id={labelId}>{label}</label><b dir="ltr" style={{unicodeBidi:"isolate"}}>{value} / 10</b></div><Slider aria-labelledby={labelId} className="dc-slider" dir="rtl" value={[value]} min={0} max={10} step={1} onValueChange={v=>onChange(v[0])}/><div className="score-scale"><span>0 · ללא כאב</span><span>10 · כאב מרבי</span></div></div>}</Localize>;
 }
-function StartDialog({controller,onClose,go,initialDay}:WorkspaceProps&{onClose:()=>void;initialDay?:string}) {
+export function StartDialog({controller,onClose,go,initialDay}:WorkspaceProps&{onClose:()=>void;initialDay?:string}) {
   const [before,setBefore] = useState(0);
   const [readinessPending,setReadinessPending]=useState(false);const [painPending,setPainPending]=useState(false);
  const discardPain=()=>!painPending||window.confirm(document.documentElement.lang==='en'?'This pain report is not confirmed saved. Continue and close the report draft?':'יש דיווח כאב שטרם נשמר. להמשיך ולסגור את טיוטת הדיווח?');
@@ -124,11 +126,6 @@ function StartDialog({controller,onClose,go,initialDay}:WorkspaceProps&{onClose:
   const [requestId] = useState(()=>createRequestId());
   async function start() { if(!startReady||!selected.length||controller.busy||readinessPending||!discardPain())return;setAttempted(true); const session = await controller.start(requestId,before,currentDay); if(session){onClose();go(session.status==='active'?'workout':'history')} }
   return <Localize>{<Dialog open onOpenChange={open=>{if(!open&&!controller.busy&&!readinessPending&&discardPain())onClose()}}><DialogContent className="dc-dialog" style={{maxHeight:'calc(100dvh - 32px)',overflowY:'auto'}} dir="rtl" showCloseButton={false} onEscapeKeyDown={e=>{if(controller.busy||readinessPending)e.preventDefault()}} onInteractOutside={e=>{if(controller.busy||readinessPending)e.preventDefault()}}><DialogClose disabled={controller.busy||readinessPending} className="install-close" aria-label="סגירה"><X size={20}/></DialogClose><div className="dialog-icon"><Dumbbell size={26}/></div><DialogTitle>מתחילים אימון</DialogTitle><DialogDescription>{selected.length} תרגילים ו־{selected.reduce((sum,item)=>sum+item.sets,0)} סטים בתוכנית. במהלך האימון אפשר לתעד את מה שבוצע בפועל.</DialogDescription>{controller.access?.mode==='self'&&days.length>1&&<CareSelect label="בחירת אימון מהתוכנית" value={currentDay??'choose'} onChange={setDayId} disabled={controller.busy} options={[{value:'choose',label:'בחרו אימון לפני ההתחלה'},...days.map(id=>({value:id,label:controller.split?.days.find(d=>d.id===id)?.label??workoutDayLabel(id)}))]}/>} {controller.access?.mode==='coached'&&days.length>1&&<><WorkoutModePreference controller={controller}/>{controller.workoutPreference.mode==='flexible'?<CareSelect label="בחירת אימון מהתוכנית" value={currentDay??'choose'} onChange={setDayId} disabled={controller.busy} options={[{value:'choose',label:'בחרו אימון לפני ההתחלה'},...days.map(id=>({value:id,label:workoutDayLabel(id)}))]}/>:<p className="inline-note">האימון הבא בסדר הקבוע: {currentDay&&workoutDayLabel(currentDay)}</p>}</>}<div aria-live="polite">{startReady&&!selected.length&&days.length>1&&(controller.access?.mode==='self'||controller.workoutPreference.mode==='flexible')?<p role="status">בחרו אימון לפני ההתחלה.</p>:!startReady||!selected.length?<><p role="alert">התוכנית אינה זמינה כרגע. טענו אותה מחדש לפני התחלת האימון.</p>{controller.auth==='required'&&<a className="button primary" href="/signin-with-chatgpt?return_to=%2F%23plan" target="_top">התחברות מחדש</a>}<button className="button secondary" disabled={controller.busy} onClick={()=>controller.refresh()}>טעינת התוכנית מחדש</button></>:null}{attempted&&controller.startError&&<p className="care-error" role="alert">{controller.startError}</p>}</div><Score value={before} onChange={setBefore} label="רמת כאב לפני האימון"/><PreWorkoutReadiness disabled={controller.busy} onPending={setReadinessPending}/><WorkoutPainReport controller={controller} context={{timing:'before',items:selected.map(i=>({exerciseId:i.exerciseId,name:planExerciseName(i,byId.get(i.exerciseId)?.name),en:i.customExercise?.en??byId.get(i.exerciseId)?.en}))}} onDirty={setPainPending}/><button className="button primary wide" disabled={controller.busy||readinessPending||!startReady||!selected.length} onClick={start}>{controller.busy?<LoaderCircle className="spin" size={19}/>:<Play size={19}/>}התחלת האימון</button></DialogContent></Dialog>}</Localize>;
-}
-export function StartButton({controller,go,wide=false,initialDay}:WorkspaceProps&{wide?:boolean;initialDay?:string}) {
-  const [open,setOpen]=useState(false);
-  const active=controller.feed.active;
-  return <Localize>{<><button className={`button primary ${wide?'wide':''}`} disabled={controller.busy||controller.auth!=='ready'||(!active&&(!controller.plan.length||!controller.access?.canStart))} onClick={async()=>{if(active){go('workout');return;}if(await controller.refresh())setOpen(true);}}><Play size={18}/>{active?'המשך האימון הפעיל':'התחלת אימון'}</button>{open&&<StartDialog controller={controller} go={go} initialDay={initialDay} onClose={()=>setOpen(false)}/>}</>}</Localize>;
 }
 
 export function TrainingDashboard({controller,go}:WorkspaceProps) {
