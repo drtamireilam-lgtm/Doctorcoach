@@ -61,6 +61,19 @@
      <p id="benchDepthResult" class="notice"></p><button id="benchSave" data-i="benchSave">שמור ממצאי פריים לחזרה</button>
      <p id="benchPauseResult" class="muted"></p><p class="muted" data-i="benchLimit">מדידת השהיה אינה אישור מגע או פקודת Press. אין זמן השהיה קבוע בשיפוט IPF. נדרשת סקירה אנושית.</p>
     </details>
+    <details id="deadliftReview" class="bench-review" hidden><summary data-i="deadliftTitle">בדיקת נעילה וקו הכתף</summary>
+     <p class="muted" data-i="deadliftInstructions">השהו בנקודת הנעילה. סמנו את מרכז המוט ואת החלק הקדמי של הדלתואיד הנראה בצילום צד ישר.</p>
+     <div class="controls"><button id="deadliftCapture" data-i="benchCapture">צלם פריים נוכחי</button><button id="deadliftClear" data-i="benchClear">אפס סימונים</button></div>
+     <p id="deadliftTime" class="muted"></p><canvas id="deadliftCanvas" hidden aria-label="Deadlift lockout frame"></canvas>
+     <div class="controls" id="deadliftMarkButtons"><button data-dl-mark="bar" data-i="deadliftMarkBar">מרכז המוט</button><button data-dl-mark="deltoid" data-i="deadliftMarkDeltoid">דלתואיד קדמי</button></div>
+     <p id="deadliftHint" class="muted"></p>
+     <label for="deadliftFacing" data-i="deadliftFacing">כיוון הפנים בתמונה</label><select id="deadliftFacing"><option value="unknown" data-i="simpleUnknown">לא ודאי</option><option value="left" data-i="poseLeft">שמאל</option><option value="right" data-i="poseRight">ימין</option></select>
+     <label class="check"><input type="checkbox" id="deadliftFinish"><span data-i="deadliftFinish">זהו פריים הסיום בנעילה</span></label>
+     <label class="check"><input type="checkbox" id="deadliftSide"><span data-i="deadliftSide">צילום צד ישר ומצלמה מאוזנת</span></label>
+     <label class="check"><input type="checkbox" id="deadliftVisible"><span data-i="deadliftVisible">מרכז המוט והדלתואיד הקדמי גלויים</span></label>
+     <p id="deadliftResult" class="notice" role="status"></p><button id="deadliftSave" data-i="benchSave">שמור ממצאי פריים לחזרה</button>
+     <p id="deadliftReturnResult" class="muted"></p><p class="muted" data-i="deadliftLimit">מעקב המוט מודד תנועה בתמונה בלבד. נעילה, פקודת Down והורדה בשתי ידיים דורשות סקירה אנושית.</p>
+    </details>
     <details id="simpleFaultDetails"><summary data-i="simpleFaultTitle">סיבות פסילה נוספות (אופציונלי)</summary>
      <label class="check"><input type="checkbox" id="simpleCommandMode"><span data-i="simpleCommandMode">בדיקת פקודות תחרות</span></label><div id="simpleFaults" class="simple-faults"></div>
     </details>

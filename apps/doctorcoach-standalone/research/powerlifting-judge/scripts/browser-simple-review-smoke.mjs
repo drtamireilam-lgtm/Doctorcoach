@@ -1,11 +1,11 @@
-import {chromium} from '@playwright/test';
+import {chromium} from 'playwright';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 const html=await readFile(new URL('../dist/DoctorCoach-Powerlifting-Judge.html',import.meta.url));
 const fixture=process.argv[2];if(!fixture)throw Error('Video fixture required');
 const server=createServer((req,res)=>{if(req.url!=='/'){res.writeHead(404);res.end();return;}res.setHeader('content-type','text/html;charset=utf-8');res.end(html);});
-await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']});
 try{
  for(const [width,english] of [[320,false],[390,true],[1280,true]]){
   const page=await browser.newPage({viewport:{width,height:850}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -14,11 +14,22 @@ try{
   for(const lift of ['squat','bench','deadlift']){
    await page.locator('[data-lift='+lift+']').click();await page.locator('#videoFile').setInputFiles(fixture);
    await page.waitForFunction(()=>document.querySelector('video').readyState>=2);
-   const rows=page.locator('.simple-row');const count=lift==='bench'?4:3;assert.equal(await rows.count(),count);assert.equal(await page.locator('.simple-state[data-state=unknown]').count(),count);
+   const rows=page.locator('.simple-row');const count=lift==='squat'?3:4;assert.equal(await rows.count(),count);assert.equal(await page.locator('.simple-state[data-state=unknown]').count(),count);
    assert.equal(await page.locator('#simpleAnalyze').isVisible(),true);assert.equal(await page.locator('#simpleSkeleton').isVisible(),true);
    assert.equal(await page.locator('#simpleTracking').getAttribute('open'),null);
    assert.equal(await page.locator('#posePanel').isVisible(),false);
    assert.equal(await page.locator('#benchReview').isVisible(),lift==='bench');
+   assert.equal(await page.locator('#deadliftReview').isVisible(),lift==='deadlift');
+   if(lift==='deadlift'){
+    await page.locator('#deadliftReview').evaluate(el=>el.open=true);await page.locator('#deadliftCapture').click();
+    const cv=page.locator('#deadliftCanvas'),box=await cv.boundingBox();assert.ok(box&&box.width>0);
+    const mark=async(key,x,y)=>{await page.locator('[data-dl-mark="'+key+'"]').click();await cv.click({position:{x:box.width*x,y:box.height*y}})};
+    await mark('bar',.6,.65);await mark('deltoid',.45,.25);
+    await page.locator('#deadliftFacing').selectOption('right');await page.locator('#deadliftFinish').check();await page.locator('#deadliftSide').check();
+    assert.equal(await page.locator('#deadliftSave').isDisabled(),true);
+    await page.locator('#deadliftVisible').check();await page.locator('#deadliftSave').click();
+    assert.equal(await rows.nth(2).locator('.simple-state').getAttribute('data-state'),'pass');
+   }
    if(lift==='bench'){
     await page.locator('#benchReview').evaluate(el=>el.open=true);
     await page.locator('#benchCapture').click();
