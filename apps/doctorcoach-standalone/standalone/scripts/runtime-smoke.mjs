@@ -353,6 +353,18 @@ try{
  cookies=firstCookies;await json(goalUrl,{action:'archive',id:goalPayload.id,version:1,confirmed:true,expectedOwnerId:owner});
  await json(goalUrl,{action:'archive',id:proposal.id,version:2,confirmed:true,expectedOwnerId:owner});
  console.log('PASS: built Smart Goals private target, actual progress, scoped coach proposal and explicit acceptance.');
+ // Smart Reports 14.0: selected report metrics only, private no-store response,
+ // actual recorded values, and scoped professional reports. All data synthetic.
+ const reportUrl='/api/progress/reports?kind=training&period=month&anchor='+calendarDay+'&metrics=attendance,strength';
+ cookies=firstCookies;const personalReport=await request(reportUrl);assert.equal(personalReport.status,200);assert.match(personalReport.headers.get('cache-control'),/no-store/);
+ const ownReport=await personalReport.json();assert.equal(ownReport.ownerId,owner);assert.deepEqual(ownReport.sections.map(s=>s.metric),['attendance','strength']);assert.ok(ownReport.sections[0].rows.find(r=>r.key==='workouts').current>=1);assert.ok(!JSON.stringify(ownReport).includes('SYNTHETIC PRIVATE NOTE'));
+ cookies=doctorCookies;const scopedReport=await json(reportUrl+'&client='+encodeURIComponent(owner));assert.equal(scopedReport.scope,'coached');assert.equal(scopedReport.ownerId,owner);
+ assert.equal((await request('/api/progress/reports?kind=training&period=month&anchor='+calendarDay+'&metrics=recovery&client='+encodeURIComponent(owner))).status,403);
+ cookies=coachBCookies;assert.equal((await request(reportUrl+'&client='+encodeURIComponent(owner))).status,403);
+ cookies=firstCookies;assert.equal((await json('/api/progress/reports?kind=rehab&period=year&anchor='+calendarDay+'&metrics=rehab')).kind,'rehab');
+ assert.equal((await request('/report-fonts/dc-report-regular.ttf')).status,200);
+ console.log('PASS: built Smart Reports selected metrics, owner scope, author-only report, rehab mode and local PDF font asset.');
+
 
 
 
