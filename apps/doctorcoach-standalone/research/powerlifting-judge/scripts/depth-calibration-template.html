@@ -1,0 +1,60 @@
+<!doctype html><html lang="he" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DoctorCoach | Squat Depth Calibration</title>
+<style>
+body{margin:0;background:#0b1320;color:#f1f5f9;font:16px system-ui;line-height:1.5}main{max-width:1000px;margin:auto;padding:20px}h1{font-size:28px;margin:8px 0}p{color:#b8c9db}.card{background:#142235;border:1px solid #263b52;padding:16px;border-radius:18px;margin:12px 0}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}button,select,input{font:inherit}button,select{background:#223952;color:white;border:1px solid #426080;border-radius:10px;padding:10px 14px;cursor:pointer}button.active{background:#087f78;border-color:#29baab}button:disabled{opacity:.45}button.primary{background:#0c766d}button.danger{background:#76313a}.figure{position:relative;width:min(100%,400px);margin:auto;direction:ltr;user-select:none;touch-action:manipulation}.figure img{display:block;width:100%;border-radius:10px}.figure svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}label{display:flex;gap:8px;margin:6px 0}.notice{background:#20344c;border-radius:10px;padding:12px}.small{font-size:13px;color:#a4bbcd}.zoom .figure{width:min(100%,700px)}#view.zoom{position:fixed;inset:8px;z-index:10;overflow:auto;box-sizing:border-box;margin:0}#closeZoom,#zoomControls{display:none}#view.zoom #zoomControls{display:flex;margin-bottom:10px}#view.zoom #closeZoom{display:inline-block;margin-bottom:10px}.progress{height:8px;background:#33475d;border-radius:20px;overflow:hidden}.progress div{height:100%;background:#21a89a}.frames{display:flex;gap:8px;overflow:auto;direction:ltr}.frames button{flex:0 0 70px;padding:3px}.frames img{display:block;width:64px;height:94px;object-fit:contain;border-radius:5px}.frames span{font-size:12px}.columns{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:720px){main{padding:12px}.columns{grid-template-columns:1fr}h1{font-size:23px}}
+</style>
+<main><div class="small">DOCTORCOACH · RESEARCH LAB</div><h1>כיול עומק סקוואט</h1><p>בחרו את הפריים התחתון האמיתי, סמנו את קפל הירך ואת הקצה העליון של הפיקה באותו צד. אם לא ניתן לראות אותם, בחרו ״לא ניתן לקבוע״. אין כאן קביעה רשמית של תקינות ההרמה.</p>
+<div class="card"><div class="row"><button id="prev">הקודם</button><strong id="position"></strong><button id="next">הבא</button><button id="zoom">הגדלה</button><button id="download">ייצוא כיול JSON</button></div><p id="progressText" class="small"></p><div class="progress"><div id="progress"></div></div></div>
+<div class="columns"><section class="card" id="view"><button id="closeZoom">סגור הגדלה</button><div id="zoomControls" class="row"><button id="zoomKnee">ראש פיקה</button><button id="zoomHip">קפל ירך</button><span id="zoomInstruction" class="small"></span></div><div class="figure" id="figure"><img id="photo" alt="פריים מסרטון סקוואט"><svg id="overlay" viewBox="0 0 1000 1000" preserveAspectRatio="none"></svg></div><p class="small" id="time"></p><div id="frames" class="frames"></div></section><section class="card">
+<h2>1. סימון אנטומי</h2><div class="row"><button id="knee">סמן ראש פיקה</button><button id="hip">סמן קפל ירך</button><button id="clear">איפוס סימונים</button></div><div class="notice" id="instruction">בחרו נקודה לסימון.</div>
+<h2>2. איכות הראיה</h2><label><input type="checkbox" id="bottom">אני רואה את התחתית בפועל</label><label><input type="checkbox" id="sideVisible">שני המשטחים גלויים באותו צד</label><label><input type="checkbox" id="level">צילום צד ורצפה אופקית בפריים</label><label>איזה צד סומן? <select id="anatomicalSide"><option value="unknown">לא בטוח</option><option value="left">צד שמאל</option><option value="right">צד ימין</option></select></label><label>טווח אי־ודאות (פתיחת סימון) <select id="uncertainty"><option value=".008">צר</option><option value=".015" selected>בינוני</option><option value=".03">רחב</option></select></label><div id="result" class="notice">לא ודאי</div>
+<h2>3. שמירת חוות דעת</h2><div class="row"><button class="primary" id="save">שמור מדידה</button><button class="danger" id="skip">לא ניתן לקבוע</button></div><p class="small">יש לשמור רק פריימים ברורים. המדידה אינה פסק שיפוט. מקור התמונות: מאגר Mendeley Data, DOI 10.17632/kgbb3yn47p.3, CC BY 4.0 (Prashanth et al.)</p>
+</section></div>
+</main>
+<script type="application/json" id="data"><!-- CALIBRATION_DATA --></script>
+<script>
+'use strict';
+const cases=JSON.parse(document.getElementById('data').textContent);
+const $=id=>document.getElementById(id);
+let index=0,frameIndex=0,marks={},action='',saved={},zoomed=false;
+const pct=x=>Math.max(0,Math.min(1,x));
+const current=()=>cases[index];
+const frame=()=>current().frames[frameIndex];
+const coords=e=>{const r=$('photo').getBoundingClientRect();return {x:pct((e.clientX-r.left)/r.width),y:pct((e.clientY-r.top)/r.height)}};
+function assess(){
+ const d=marks.hip&&marks.knee?marks.hip.y-marks.knee.y:null;
+ const evidence=$('bottom').checked&&$('sideVisible').checked&&$('level').checked;
+ const band=Number($('uncertainty').value);
+ return {difference:d,pixels:d===null?null:Math.round(d*frame().height),result:evidence&&d!==null?(d>band?'below':d< -band?'above':'indeterminate'):'indeterminate',confirmed:evidence&&d!==null,uncertainty:band};
+}
+function draw(){
+ const svg=$('overlay');svg.replaceChildren();
+ const add=(n,a)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',n);Object.entries(a).forEach(([k,v])=>e.setAttribute(k,v));svg.append(e)};
+ if(marks.knee)add('line',{x1:0,x2:1000,y1:marks.knee.y*1000,y2:marks.knee.y*1000,stroke:'#39ef82','stroke-width':4,'vector-effect':'non-scaling-stroke'});
+ if(marks.hip)add('circle',{cx:marks.hip.x*1000,cy:marks.hip.y*1000,r:8,fill:'#ff354f',stroke:'#fff','stroke-width':2,'vector-effect':'non-scaling-stroke'});
+ const a=assess(),dict={below:'הנקודה מתחת לקו',above:'הנקודה מעל לקו',indeterminate:'לא ניתן לקבוע בוודאות'};
+ $('result').textContent=dict[a.result]+(a.pixels!==null?' · הפרש בגובה: '+a.pixels+' פיקסלים':'');
+ $('save').disabled=!a.confirmed;
+ $('knee').classList.toggle('active',action==='knee');$('hip').classList.toggle('active',action==='hip');
+ $('zoomKnee').classList.toggle('active',action==='knee');$('zoomHip').classList.toggle('active',action==='hip');$('instruction').textContent=action==='knee'?'לחצו על הקצה העליון של הפיקה':action==='hip'?'לחצו על קפל הירך הגלוי':'בחרו נקודה לסימון או פריים אחר.';$('zoomInstruction').textContent=$('instruction').textContent;
+}
+function resetForm(){marks={};action='';$('bottom').checked=false;$('sideVisible').checked=false;$('level').checked=false;$('uncertainty').value='.015';$('anatomicalSide').value='unknown';}
+function showFrame(){const f=frame();$('photo').src=f.src;$('time').textContent='זמן: '+f.t.toFixed(1)+' שנ׳ · פריים מוצע: '+current().proposedTime.toFixed(1)+' שנ׳';
+ $('frames').replaceChildren();current().frames.forEach((f,i)=>{const b=document.createElement('button');b.classList.toggle('active',i===frameIndex);const im=document.createElement('img');im.src=f.src;im.alt='';const s=document.createElement('span');s.textContent=f.t.toFixed(1)+'s';b.append(im,s);b.onclick=()=>{frameIndex=i;resetForm();showFrame()};$('frames').append(b)});draw()}
+function show(){
+ resetForm();const c=current(),existing=saved[c.id];frameIndex=existing?Math.max(0,c.frames.findIndex(f=>f.t===existing.t)):c.frames.reduce((b,f,i)=>Math.abs(f.t-c.proposedTime)<Math.abs(c.frames[b].t-c.proposedTime)?i:b,0);
+ if(existing?.status==='reviewed'){marks=structuredClone(existing.marks);$('bottom').checked=existing.evidence.bottom;$('sideVisible').checked=existing.evidence.sideVisible;$('level').checked=existing.evidence.level;$('uncertainty').value=String(existing.uncertainty);$('anatomicalSide').value=existing.evidence.anatomicalSide??'unknown';}
+ $('position').textContent=(index+1)+' / '+cases.length;$('prev').disabled=index===0;$('next').disabled=index===cases.length-1;
+ const n=Object.keys(saved).length;$('progressText').textContent=n+' מקרים נשמרו מתוך '+cases.length;$('progress').style.width=(100*n/cases.length)+'%';
+ showFrame();
+}
+function record(status){const c=current(),f=frame(),a=assess();saved[c.id]={id:c.id,group:c.group,split:c.split,t:f.t,status,marks:status==='reviewed'?structuredClone(marks):null,evidence:{bottom:$('bottom').checked,sideVisible:$('sideVisible').checked,level:$('level').checked,anatomicalSide:$('anatomicalSide').value},uncertainty:a.uncertainty,result:status==='reviewed'?a.result:'indeterminate',difference:status==='reviewed'?a.difference:null,officialJudgment:null};if(index<cases.length-1)index++;show()}
+$('photo').addEventListener('click',e=>{if(!action)return;marks[action]=coords(e);action='';draw()});
+$('knee').onclick=()=>{action='knee';draw()};$('hip').onclick=()=>{action='hip';draw()};$('zoomKnee').onclick=$('knee').onclick;$('zoomHip').onclick=$('hip').onclick;$('clear').onclick=()=>{resetForm();draw()};
+for(const id of ['bottom','sideVisible','level','uncertainty','anatomicalSide'])$(id).onchange=draw;
+$('prev').onclick=()=>{if(index>0){index--;show()}};$('next').onclick=()=>{if(index<cases.length-1){index++;show()}};
+function setZoom(v){zoomed=v;$('view').classList.toggle('zoom',v);$('zoom').textContent=v?'הקטנה':'הגדלה'}
+$('zoom').onclick=()=>setZoom(!zoomed);$('closeZoom').onclick=()=>setZoom(false);document.addEventListener('keydown',e=>{if(e.key==='Escape')setZoom(false)});
+$('save').onclick=()=>{if(assess().confirmed)record('reviewed')};$('skip').onclick=()=>record('unreviewable');
+$('download').onclick=()=>{const data={schema:'dc-depth-surface-review-v1',source:'Mendeley DOI 10.17632/kgbb3yn47p.3',reviewedAt:new Date().toISOString(),totalCases:cases.length,reviews:Object.values(saved),officialJudgment:null};const u=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='DoctorCoach-Depth-Calibration.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),500)};
+show();
+</script></html>

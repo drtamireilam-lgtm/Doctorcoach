@@ -1,0 +1,26 @@
+{
+  "schema": "dc-motion-research-v1",
+  "summary": {
+    "development-squat": {
+      "n": 112,
+      "baselineWithCandidate": 41,
+      "researchWithCandidate": 64
+    },
+    "development-other": {
+      "n": 0,
+      "baselineWithCandidate": 0,
+      "researchWithCandidate": 0
+    },
+    "holdout-squat": {
+      "n": 30,
+      "baselineWithCandidate": 14,
+      "researchWithCandidate": 21
+    },
+    "holdout-other": {
+      "n": 30,
+      "baselineWithCandidate": 2,
+      "researchWithCandidate": 5
+    }
+  },
+  "warning": "Clip-level candidate presence, not validated repetition counting or judging."
+}

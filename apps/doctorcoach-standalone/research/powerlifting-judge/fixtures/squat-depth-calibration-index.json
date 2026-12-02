@@ -1,0 +1,218 @@
+[
+  {
+    "id": "case-001",
+    "sourceId": "subject_002_squat_good_side",
+    "group": "subject_002",
+    "split": "development",
+    "proposedTime": 8.4,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-002",
+    "sourceId": "subject_003_squat_bad_side",
+    "group": "subject_003",
+    "split": "development",
+    "proposedTime": 24,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-003",
+    "sourceId": "subject_004_squat_bad_side",
+    "group": "subject_004",
+    "split": "holdout",
+    "proposedTime": 13.2,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-004",
+    "sourceId": "subject_004_squat_good_side",
+    "group": "subject_004",
+    "split": "holdout",
+    "proposedTime": 14,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-005",
+    "sourceId": "subject_005_squat_bad_side",
+    "group": "subject_005",
+    "split": "development",
+    "proposedTime": 20.4,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-006",
+    "sourceId": "subject_005_squat_good_side",
+    "group": "subject_005",
+    "split": "development",
+    "proposedTime": 3.2,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-007",
+    "sourceId": "subject_009_squat_bad_side",
+    "group": "subject_009",
+    "split": "holdout",
+    "proposedTime": 9,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-008",
+    "sourceId": "subject_010_squat_good_side",
+    "group": "subject_010",
+    "split": "development",
+    "proposedTime": 1,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-009",
+    "sourceId": "subject_011_squat_bad_side",
+    "group": "subject_011",
+    "split": "holdout",
+    "proposedTime": 22.6,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-010",
+    "sourceId": "subject_011_squat_good_side",
+    "group": "subject_011",
+    "split": "holdout",
+    "proposedTime": 12.4,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-011",
+    "sourceId": "subject_012_squat_bad_side",
+    "group": "subject_012",
+    "split": "development",
+    "proposedTime": 2.2,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-012",
+    "sourceId": "subject_012_squat_good_side",
+    "group": "subject_012",
+    "split": "development",
+    "proposedTime": 2.4,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-013",
+    "sourceId": "subject_013_squat_bad_side",
+    "group": "subject_013",
+    "split": "holdout",
+    "proposedTime": 12.6,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-014",
+    "sourceId": "subject_013_squat_good_side",
+    "group": "subject_013",
+    "split": "holdout",
+    "proposedTime": 13.4,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-015",
+    "sourceId": "subject_014_squat_good_side",
+    "group": "subject_014",
+    "split": "holdout",
+    "proposedTime": 13.4,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-016",
+    "sourceId": "subject_016_squat_bad_side",
+    "group": "subject_016",
+    "split": "development",
+    "proposedTime": 18.4,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-017",
+    "sourceId": "subject_016_squat_good_side",
+    "group": "subject_016",
+    "split": "development",
+    "proposedTime": 4,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-018",
+    "sourceId": "subject_017_squat_good_side",
+    "group": "subject_017",
+    "split": "development",
+    "proposedTime": 18.4,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-019",
+    "sourceId": "subject_018_squat_bad_side",
+    "group": "subject_018",
+    "split": "development",
+    "proposedTime": 13,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-020",
+    "sourceId": "subject_018_squat_good_side",
+    "group": "subject_018",
+    "split": "development",
+    "proposedTime": 8.4,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-021",
+    "sourceId": "subject_019_squat_bad_side",
+    "group": "subject_019",
+    "split": "development",
+    "proposedTime": 10,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-022",
+    "sourceId": "subject_019_squat_good_side",
+    "group": "subject_019",
+    "split": "development",
+    "proposedTime": 4.4,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-023",
+    "sourceId": "subject_020_squat_good_side",
+    "group": "subject_020",
+    "split": "development",
+    "proposedTime": 29.2,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-024",
+    "sourceId": "subject_021_squat_bad_side",
+    "group": "subject_021",
+    "split": "development",
+    "proposedTime": 27.4,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-025",
+    "sourceId": "subject_022_squat_bad_side",
+    "group": "subject_022",
+    "split": "development",
+    "proposedTime": 5,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-026",
+    "sourceId": "subject_022_squat_good_side",
+    "group": "subject_022",
+    "split": "development",
+    "proposedTime": 24.4,
+    "proposedSide": "left"
+  },
+  {
+    "id": "case-027",
+    "sourceId": "subject_024_squat_good_side",
+    "group": "subject_024",
+    "split": "development",
+    "proposedTime": 0.6,
+    "proposedSide": "right"
+  }
+]

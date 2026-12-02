@@ -1,0 +1,114 @@
+{
+  "schema": "dc-deadlift-exploratory-research-v1",
+  "date": "2026-12-02",
+  "model": "MediaPipe Pose Landmarker 0.10.32",
+  "modelSha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+  "samplingHz": 5,
+  "trainingPerformed": false,
+  "officialLabels": 0,
+  "independentValidation": false,
+  "clips": [
+    {
+      "id": "fitnessscape",
+      "lift": "deadlift",
+      "group": "live-instruction",
+      "frames": 37,
+      "observed": 36,
+      "coverage": 97.297,
+      "complete": 2,
+      "partial": 0,
+      "reversals": 1
+    },
+    {
+      "id": "army-sumo-side",
+      "lift": "deadlift",
+      "group": "live-instruction",
+      "frames": 50,
+      "observed": 13,
+      "coverage": 26,
+      "complete": 0,
+      "partial": 1,
+      "reversals": 0
+    },
+    {
+      "id": "army-sumo-alt",
+      "lift": "deadlift",
+      "group": "live-instruction",
+      "frames": 50,
+      "observed": 41,
+      "coverage": 82,
+      "complete": 0,
+      "partial": 2,
+      "reversals": 0
+    },
+    {
+      "id": "animated-conventional",
+      "lift": "deadlift",
+      "group": "animation",
+      "frames": 152,
+      "observed": 4,
+      "coverage": 2.632,
+      "complete": 0,
+      "partial": 0,
+      "reversals": 0
+    },
+    {
+      "id": "animated-sumo",
+      "lift": "deadlift",
+      "group": "animation",
+      "frames": 111,
+      "observed": 38,
+      "coverage": 34.234,
+      "complete": 0,
+      "partial": 1,
+      "reversals": 0
+    },
+    {
+      "id": "bench-control",
+      "lift": "bench",
+      "group": "live-instruction",
+      "frames": 36,
+      "observed": 32,
+      "coverage": 88.889,
+      "complete": 1,
+      "partial": 0,
+      "reversals": null
+    },
+    {
+      "id": "squat-control",
+      "lift": "squat",
+      "group": "live-instruction",
+      "frames": 70,
+      "observed": 70,
+      "coverage": 100,
+      "complete": 4,
+      "partial": 0,
+      "reversals": null
+    }
+  ],
+  "barReturn": {
+    "status": "observed",
+    "start": 0.8,
+    "top": 2.2,
+    "end": 4.3,
+    "duration": 2.1,
+    "sampleCount": 36,
+    "source": "sampled-image-bar-return",
+    "officialJudgment": null,
+    "method": "10 Hz offline template matching; visually checked sample montage; reviewed first ascent",
+    "camera": "oblique",
+    "notEvidenceOf": [
+      "ground contact",
+      "grip control",
+      "command compliance",
+      "legal lockout"
+    ]
+  },
+  "sources": {
+    "fitnessscape": "https://commons.wikimedia.org/wiki/File:Deadlift_-_exercise_demonstration_video.webm",
+    "army": "https://commons.wikimedia.org/wiki/File:Free_Weight_Training_Assistive_Exercise-_Assistive_Sumo_Deadlift.webm",
+    "conventional": "https://commons.wikimedia.org/wiki/File:PesoMuerto.webm",
+    "sumo": "https://commons.wikimedia.org/wiki/File:Peso_Muerto_sumo.webm",
+    "rules": "https://www.powerlifting.sport/fileadmin/ipf/data/rules/technical-rules/english/2026_IPF_Technical_Rulebook__effective_01_March_2026__v3.pdf"
+  }
+}

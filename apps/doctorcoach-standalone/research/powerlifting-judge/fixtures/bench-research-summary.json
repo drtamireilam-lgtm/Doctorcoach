@@ -1,0 +1,126 @@
+{
+  "schema": "dc-bench-research-v1",
+  "total": 9,
+  "processed": 9,
+  "frames": 453,
+  "officialAccuracy": null,
+  "rows": [
+    {
+      "id": "competition-2020",
+      "exercise": "bench",
+      "frames": 75,
+      "measured": 31,
+      "coverage": 22.667,
+      "candidateCount": 0,
+      "context": [],
+      "pause": []
+    },
+    {
+      "id": "rack-flat",
+      "exercise": "bench",
+      "frames": 50,
+      "measured": 40,
+      "coverage": 24,
+      "candidateCount": 0,
+      "context": [],
+      "pause": []
+    },
+    {
+      "id": "rack-curl",
+      "exercise": "other",
+      "frames": 45,
+      "measured": 42,
+      "coverage": 91.111,
+      "candidateCount": 0,
+      "context": [],
+      "pause": []
+    },
+    {
+      "id": "rack-pulldown",
+      "exercise": "other",
+      "frames": 45,
+      "measured": 42,
+      "coverage": 88.889,
+      "candidateCount": 1,
+      "context": [
+        {
+          "projection": "upright-image",
+          "observed": 19,
+          "medianHorizontalFraction": 0.03325753505896554,
+          "officialJudgment": null
+        }
+      ],
+      "pause": [
+        null
+      ]
+    },
+    {
+      "id": "rack-squat",
+      "exercise": "other",
+      "frames": 45,
+      "measured": 41,
+      "coverage": 73.333,
+      "candidateCount": 0,
+      "context": [],
+      "pause": []
+    },
+    {
+      "id": "rack-incline",
+      "exercise": "other",
+      "frames": 50,
+      "measured": 50,
+      "coverage": 92,
+      "candidateCount": 0,
+      "context": [],
+      "pause": []
+    },
+    {
+      "id": "fitnessscape-bench",
+      "exercise": "bench",
+      "frames": 36,
+      "measured": 36,
+      "coverage": 88.889,
+      "candidateCount": 1,
+      "context": [
+        {
+          "projection": "horizontal-image",
+          "observed": 16,
+          "medianHorizontalFraction": 0.9868837424921152,
+          "officialJudgment": null
+        }
+      ],
+      "pause": [
+        {
+          "status": "observed",
+          "duration": 0.2,
+          "start": 3.3,
+          "end": 3.5,
+          "sampleCount": 3,
+          "resolution": 0.11,
+          "source": "sampled-bar-stillness",
+          "officialJudgment": null
+        }
+      ]
+    },
+    {
+      "id": "open-squat",
+      "exercise": "other",
+      "frames": 70,
+      "measured": 70,
+      "coverage": 100,
+      "candidateCount": 0,
+      "context": [],
+      "pause": []
+    },
+    {
+      "id": "open-deadlift",
+      "exercise": "other",
+      "frames": 37,
+      "measured": 36,
+      "coverage": 97.297,
+      "candidateCount": 0,
+      "context": [],
+      "pause": []
+    }
+  ]
+}
