@@ -10,7 +10,9 @@ export type DecisionKind='decline'|'plateau'|'progressing'|'stable'|'unknown';
 export type DecisionReason='decline'|'plateau'|'progressing'|'stable'|'insufficient'|'incompatible'|'unsupported'|'mixed'|'stale'|'history-limit';
 export type DecisionEvidence=Omit<DeloadEvidence,'id'>;
 export type ExerciseDecision={key:string;exerciseId:string;name?:string;nameEn?:string;dayId:string;side:'both'|'left'|'right';scale?:EffortScale;kind:DecisionKind;reason:DecisionReason;evidence:DecisionEvidence[]};
-export type ClientDecision={clientId:string;programId:string|null;kind:DecisionKind;exercises:ExerciseDecision[];reason?:'no-program'|'no-strength'};
+// A calendar snapshot contains only due strength workout slots, never appointment or reminder data.
+export type CoachCalendarSummary={from:string;to:string;planned:number;recorded:number;unrecorded:number;lastUnrecordedDay:string|null};
+export type ClientDecision={calendar?:CoachCalendarSummary|null;clientId:string;programId:string|null;kind:DecisionKind;exercises:ExerciseDecision[];reason?:'no-program'|'no-strength'};
 export type DecisionPage={clients:ClientDecision[];page:number;pageSize:number;total:number};
 export const decisionPriority:Record<DecisionKind,number>={decline:0,plateau:1,unknown:2,progressing:3,stable:4};
 export const decisionKinds:DecisionKind[]=['decline','plateau','progressing','stable','unknown'];

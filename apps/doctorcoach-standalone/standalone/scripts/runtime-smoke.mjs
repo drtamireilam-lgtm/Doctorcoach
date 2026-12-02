@@ -304,6 +304,22 @@ try{
  await json('/api/training',{id:importedSession.id,version:importedSession.version,action:'finish',after:0},'PATCH');
  assert.equal((await db.prepare('SELECT COUNT(*) n FROM custom_exercises').first()).n,globalCustomCount);
  console.log('PASS: built HTTP Smart Import 3 unknown exercises, over-64KB draft, reload, guarded assignment, cross-user isolation, per-set reps/RPE, manual weights and no global library inserts. Synthetic data only.');
+ // Smart Coach 11.0: actual built, owner-scoped aggregate; seed past dates in
+ // the isolated DB because the calendar API deliberately cannot rewrite history.
+ const priorDay=new Date(Date.parse(calendarDay+'T12:00:00Z')-86400000).toISOString().slice(0,10);
+ const coachCalendarId=randomUUID();
+ await db.prepare("INSERT INTO training_calendar_entries(id,owner_id,day,kind,day_id,plan_mode,program_id,reminder,created_at,updated_at) VALUES(?,?,?,'workout','1','coached',?,1,?,?)").bind(coachCalendarId,owner,priorDay,importRequest,at,at).run();
+ cookies=doctorCookies;
+ const decisionUrl='/api/care/team?trainingDecisions=1&page=0',decisionResponse=await request(decisionUrl);
+ assert.equal(decisionResponse.status,200);assert.match(decisionResponse.headers.get('cache-control'),/no-store/);
+ const decisionPage=await decisionResponse.json(),doctorDecision=decisionPage.clients.find(c=>c.clientId===owner);
+ assert.equal(doctorDecision.calendar.planned,1);assert.equal(doctorDecision.calendar.recorded,0);assert.equal(doctorDecision.calendar.lastUnrecordedDay,priorDay);
+ assert.ok(!JSON.stringify(doctorDecision.calendar).includes('reminder'));
+ cookies=coachBCookies;assert.ok(!(await json(decisionUrl)).clients.some(c=>c.clientId===owner));
+ cookies=firstCookies;assert.equal((await request(decisionUrl)).status,403);
+ await db.prepare('DELETE FROM training_calendar_entries WHERE id=?').bind(coachCalendarId).run();
+ console.log('PASS: built Smart Coach calendar summary, owner-scoped roster, no-store and trainee denial. Synthetic data only.');
+
 
  // Exercise actual D1 rollback, not only the SQLite test adapter.
  cookies='';await json('/auth/send',{email:'rollback@example.test'});await json('/auth/verify',{code:'123456'});

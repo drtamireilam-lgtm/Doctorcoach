@@ -32,3 +32,12 @@ test('a denied decision page hides saved roster details and prevents stale navig
  const props={roster,scope:'test',endpoint:'/api/test?trainingDecisions=1',onOpen:()=>assert.fail('No stale navigation')};
  f.render(props);await tick();const nodes=f.render(props);assert.ok(nodes.some(n=>n.props?.role==='alert'));assert.ok(!nodes.some(n=>n.props?.['data-coach-client']));f.cleanup();
 });
+
+for(const language of ['he','en'])test('11.0 calendar filter and context-sensitive review action, '+language,async()=>{
+ const opens=[],f=fixture(language,async()=>({page:0,pageSize:50,total:2,clients:[{clientId:'a',kind:'progressing',exercises:[],calendar:{from:'2026-11-18',to:'2026-12-01',planned:4,recorded:2,unrecorded:2,lastUnrecordedDay:'2026-12-01'}},{clientId:'b',kind:'unknown',exercises:[],calendar:null}]}));
+ const props={roster,scope:'test',endpoint:'/api/test?trainingDecisions=1',onOpen:(id,tab)=>opens.push([id,tab])},render=()=>f.render(props);
+ render();await tick();assert.equal(render().find(n=>'data-coach-calendar-count' in (n.props??{})).props.children,'2/4');
+ render().find(n=>n.props?.['data-coach-filter']==='calendar').props.onClick();assert.deepEqual(render().filter(n=>n.props?.['data-coach-client']).map(n=>n.props['data-coach-client']),['a']);
+ render().find(n=>n.props?.className==='dc-coach-main').props.onClick();render().find(n=>'data-coach-next-action' in (n.props??{})).props.onClick();assert.deepEqual(opens,[['a','programs']]);
+ props.roster=roster.slice(1);props.scope='changed';assert.ok(!render().some(n=>n.props?.['data-coach-client']==='a'));f.cleanup();
+});

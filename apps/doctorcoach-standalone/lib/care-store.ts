@@ -78,7 +78,7 @@ async function previewInvite(user:StaffIdentity,payload:unknown){const p=inputRe
       const me=await requireStaff(user);
       if(!canAuthorPrograms(user,me.role,config))throw new TrainingError('לוח החלטות זמין למאמנים מורשים בלבד.',403);
       const people=await clients(user),role=staffRoleGuard(me.email,me.role,config);
-      const result=await readCoachTrainingDecisions(db,{sql:`SELECT l.client_id AS clientId FROM care_connections l WHERE l.staff_email=? AND l.active=1 AND l.scope='care' AND l.client_id IN (SELECT value FROM json_each(?)) AND ${role.sql}`,args:[me.email,JSON.stringify(people.map(p=>p.userId)),...role.args]},{kind:'clinic',config},page);
+      const result=await readCoachTrainingDecisions(db,{sql:`SELECT l.client_id AS clientId FROM care_connections l WHERE l.staff_email=? AND l.active=1 AND l.scope='care' AND l.client_id IN (SELECT value FROM json_each(?)) AND ${role.sql}`,args:[me.email,JSON.stringify(people.map(p=>p.userId)),...role.args]},{kind:'clinic',config,viewerEmail:me.email},page);
       if(!result.clients.length)await requireTeamRead(me);
       return result;
     },
