@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {chromium,devices} from '@playwright/test';
 import {pilotRuntime} from '../standalone/scripts/fixtures/pilot-runtime.mjs';
+import {CONSENT_REVISION} from '../lib/intake.ts';
 import {todayIsrael} from '../lib/wellness.ts';
 import {currentWeek} from '../lib/care.ts';
 let r,browser;
@@ -20,7 +21,9 @@ try{
  await r.db.prepare("INSERT INTO nutrition_credentials(email,qualification,reference,issuer,active,verified_by,verified_at,version) VALUES(?,'clinical_dietitian','SYNTHETIC-LICENSE','Synthetic issuer',1,?,?,1)").bind(diet.email,r.identities.owner.email,at).run();
  await r.db.prepare("INSERT INTO care_connections(id,client_id,staff_email,medical_access,nutrition_access,active,created_at,scope) VALUES(?,?,?,0,1,1,?,'care')").bind(randomUUID(),actor.id,diet.email,at).run();
  const worklist=await diet.json('/api/nutrition-worklist');assert.equal(worklist.clients.length,1);assert.equal(worklist.clients[0].pendingReviews,1);assert.ok(!JSON.stringify(worklist).includes('journal-only entry'));
- const owner=r.actor('owner');await owner.login();const referralUrl='/api/coordinated-referrals?client='+actor.id;
+ const owner=r.actor('owner');await owner.login();
+ for(const a of [actor,diet,owner])await r.db.prepare("INSERT INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,?,?,1,?)").bind(randomUUID(),a.id,'notifications',CONSENT_REVISION,at).run();
+ const referralUrl='/api/coordinated-referrals?client='+actor.id;
  browser=await chromium.launch({headless:true,executablePath:process.env.DC_CHROMIUM||undefined,args:['--no-sandbox']});
  for(const lang of ['he','en']){
   const referralId=randomUUID(),referralSummary='SYNTHETIC referral '+lang;
@@ -43,6 +46,12 @@ try{
   const cookie=actor.cookies.split('; ').find(v=>v.startsWith('__Host-dc_session='));assert.ok(cookie);
   await context.addCookies([{name:'__Host-dc_session',value:cookie.slice('__Host-dc_session='.length),url:r.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
   await page.reload();await page.locator('[data-nutrition-pathway]').waitFor();
+  await page.locator('.dc-notification-trigger').click();const notificationCenter=page.locator('.dc-notification-center');
+  await notificationCenter.locator('[data-notification-kind="joint-referral-approval"]').waitFor();
+  await notificationCenter.locator('[data-notification-kind="joint-plan-approval"]').waitFor();
+  assert.equal(await notificationCenter.locator('[data-notification-kind="joint-referral-approval"] .dc-notification-dismiss').count(),0);
+  await notificationCenter.locator('[data-notification-kind="joint-referral-approval"] .dc-notification-row').click();await notificationCenter.waitFor({state:'hidden'});
+  await page.locator('#referrals-title').waitFor();
   const referrals=page.locator('[data-coordinated-referrals]'),patientCard=referrals.locator('article').filter({hasText:referralSummary});
   await patientCard.getByRole('button',{name:lang==='he'?'אישור שיתוף':'Approve sharing',exact:true}).click();
   const confirm=referrals.getByRole('group',{name:lang==='he'?'אישור הפעולה':'Confirm action'});await confirm.locator('input[type=checkbox]').check();await confirm.getByRole('button',{name:lang==='he'?'אישור':'Confirm',exact:true}).click();
@@ -69,6 +78,11 @@ try{
   const dietCookie=diet.cookies.split('; ').find(v=>v.startsWith('__Host-dc_session='));assert.ok(dietCookie);
   await context.addCookies([{name:'__Host-dc_session',value:dietCookie.slice('__Host-dc_session='.length),url:r.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
   await page.goto(r.origin+'/?lang='+lang+'#dashboard');await page.locator('[data-dietitian-worklist]').waitFor();
+  await page.locator('.dc-notification-trigger').click();const staffNotifications=page.locator('.dc-notification-center');
+  await staffNotifications.locator('[data-notification-kind="joint-referral-incoming"]').waitFor();
+  await staffNotifications.locator('[data-notification-kind="joint-review"]').waitFor();
+  await staffNotifications.locator('[data-notification-kind="joint-due"]').waitFor();
+  await staffNotifications.locator('[data-notification-kind="joint-review"] .dc-notification-row').click();await staffNotifications.waitFor({state:'hidden'});await page.locator('#clinical-board-title').waitFor();
   const board=page.locator('[data-clinical-board]'),boardCard=board.locator('article').filter({hasText:'Synthetic a'});
   await boardCard.getByRole('link',{name:lang==='he'?'תוכנית הטיפול':'Open care plan',exact:true}).waitFor();
   await board.getByRole('combobox',{name:lang==='he'?'סינון תיקים':'Filter files'}).selectOption('review');
@@ -96,6 +110,6 @@ try{
   assert.ok(!(await diet.json(planUrl)).items.some(x=>x.id===goalId||x.id===taskId));
   await page.locator('fieldset').getByText(lang==='he'?'נושאים שהדיאטן מבקש לבדוק במעקב הבא (רשות)':'Topics for the dietitian to revisit at follow-up (optional)',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress, withdrawal and clinical board filters/deep links');
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress, withdrawal and clinical board filters/deep links; in-app clinical notifications');
  }
 }finally{await browser?.close();await r?.close();}
