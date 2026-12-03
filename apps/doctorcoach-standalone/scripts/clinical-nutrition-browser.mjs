@@ -24,6 +24,10 @@ try{
  browser=await chromium.launch({headless:true,executablePath:process.env.DC_CHROMIUM||undefined,args:['--no-sandbox']});
  for(const lang of ['he','en']){
   const referralId=randomUUID(),referralSummary='SYNTHETIC referral '+lang;
+  const planUrl='/api/joint-care-plan?client='+actor.id,goalId=randomUUID(),goalTitle='SYNTHETIC joint goal '+lang,taskId=randomUUID(),taskTitle='SYNTHETIC joint task '+lang;
+  await owner.json(planUrl,{action:'create',id:goalId,kind:'goal',assignee:'patient',title:goalTitle,detail:'SYNTHETIC discussion item',confirmed:true});
+  await owner.json(planUrl,{action:'create',id:taskId,kind:'task',assignee:'dietitian',title:taskTitle,detail:'SYNTHETIC follow-up item',confirmed:true});
+  assert.ok(!(await diet.json(planUrl)).items.some(x=>x.id===goalId||x.id===taskId));
   await owner.json(referralUrl,{action:'create',id:referralId,category:'follow-up',summary:referralSummary,question:'SYNTHETIC coordination question',confirmed:true});
   assert.ok(!(await diet.json(referralUrl)).referrals.some(x=>x.id===referralId));
   const {defaultBrowserType,...device}=devices['Pixel 7'],context=await browser.newContext({...device,serviceWorkers:'block'}),page=await context.newPage(),errors=[],external=[];
@@ -44,6 +48,17 @@ try{
   const confirm=referrals.getByRole('group',{name:lang==='he'?'אישור הפעולה':'Confirm action'});await confirm.locator('input[type=checkbox]').check();await confirm.getByRole('button',{name:lang==='he'?'אישור':'Confirm',exact:true}).click();
   await patientCard.getByRole('button',{name:lang==='he'?'ביטול השיתוף':'Withdraw sharing',exact:true}).waitFor();
   assert.ok((await diet.json(referralUrl)).referrals.some(x=>x.id===referralId&&x.state==='shared'));
+  const joint=page.locator('[data-joint-care-plan]'),goal=joint.locator('article').filter({hasText:goalTitle}),task=joint.locator('article').filter({hasText:taskTitle});
+  const planConfirm=joint.getByRole('group',{name:lang==='he'?'אישור פעולה בתוכנית':'Confirm plan action'});
+  for(const card of [goal,task]){
+   await card.getByRole('button',{name:lang==='he'?'אישור שיתוף':'Approve sharing',exact:true}).click();
+   await planConfirm.locator('input[type=checkbox]').check();await planConfirm.getByRole('button',{name:lang==='he'?'אישור':'Confirm',exact:true}).click();
+   await card.getByRole('button',{name:lang==='he'?'ביטול שיתוף':'Withdraw sharing',exact:true}).waitFor();
+  }
+  await goal.getByRole('button',{name:lang==='he'?'מבקש/ת בדיקה':'Review requested',exact:true}).click();
+  await planConfirm.locator('input[type=checkbox]').check();await planConfirm.getByRole('button',{name:lang==='he'?'אישור':'Confirm',exact:true}).click();
+  await goal.getByRole('button',{name:lang==='he'?'מבקש/ת בדיקה':'Review requested',exact:true}).waitFor({state:'hidden'});
+  assert.ok((await diet.json(planUrl)).items.some(x=>x.id===goalId&&x.progress==='needs-review'));
   const pathway=page.locator('[data-nutrition-pathway]');await pathway.getByRole('button',{name:new RegExp(lang==='he'?'הערכה ראשונית':'Initial assessment')}).click();console.log('assessment tab',lang,await page.locator('[role=tab][aria-selected=true]').allTextContents());
   await page.waitForFunction(()=>['SYNTHETIC medications','SYNTHETIC lab context'].every(value=>Array.from(document.querySelectorAll('textarea')).some(t=>t.value===value&&t.getBoundingClientRect().height>0)));
   await pathway.getByRole('button',{name:new RegExp(lang==='he'?'מעקב שבועי':'Weekly check-in')}).click();
@@ -63,8 +78,16 @@ try{
   await staffCard.getByText(lang==='he'?'טופלה':'Completed',{exact:false}).waitFor();
   const completed=(await actor.json('/api/coordinated-referrals')).referrals.find(x=>x.id===referralId);assert.equal(completed.state,'completed');
   await actor.json('/api/coordinated-referrals',{action:'revoke',id:referralId,version:completed.version,confirmed:true});assert.ok(!(await diet.json(referralUrl)).referrals.some(x=>x.id===referralId));
+  const staffPlan=page.locator('[data-joint-care-plan]'),staffTask=staffPlan.locator('article').filter({hasText:taskTitle});
+  await staffTask.getByRole('button',{name:lang==='he'?'הושלם':'Completed',exact:true}).click();
+  const staffPlanConfirm=staffPlan.getByRole('group',{name:lang==='he'?'אישור פעולה בתוכנית':'Confirm plan action'});await staffPlanConfirm.locator('input[type=checkbox]').check();await staffPlanConfirm.getByRole('button',{name:lang==='he'?'אישור':'Confirm',exact:true}).click();
+  await staffTask.getByRole('button',{name:lang==='he'?'הושלם':'Completed',exact:true}).waitFor({state:'hidden'});
+  const planItems=(await actor.json('/api/joint-care-plan')).items;
+  assert.equal(planItems.find(x=>x.id===taskId).progress,'done');
+  for(const x of planItems.filter(x=>x.id===goalId||x.id===taskId))await actor.json('/api/joint-care-plan',{action:'revoke',id:x.id,version:x.version,confirmed:true});
+  assert.ok(!(await diet.json(planUrl)).items.some(x=>x.id===goalId||x.id===taskId));
   await page.locator('fieldset').getByText(lang==='he'?'נושאים שהדיאטן מבקש לבדוק במעקב הבא (רשות)':'Topics for the dietitian to revisit at follow-up (optional)',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file');
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress and withdrawal');
  }
 }finally{await browser?.close();await r?.close();}

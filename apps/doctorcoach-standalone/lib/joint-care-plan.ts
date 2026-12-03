@@ -1,0 +1,9 @@
+export const careRoles=['patient','physician','dietitian'] as const;
+export const careKinds=['goal','task'] as const;
+export const careProgress=['not-started','in-progress','needs-review','done'] as const;
+export type JointRole=typeof careRoles[number];
+export type JointKind=typeof careKinds[number];
+export type JointProgress=typeof careProgress[number];
+export type JointConsent='pending'|'shared'|'declined'|'revoked'|'cancelled';
+export type JointItem={id:string;kind:JointKind;assignee:JointRole;author:Exclude<JointRole,'patient'>;title:string;detail:string;dueDay:string|null;consent:JointConsent;progress:JointProgress;version:number;createdAt:string;updatedAt:string;consentAt:string|null;progressAt:string|null};
+export type JointPlan={viewer:JointRole|'setup-pending';canCreate:boolean;items:JointItem[]};

@@ -1,0 +1,96 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {platform,doctor,coach,client,stranger,verifySyntheticDietitian} from './platform-db.mjs';
+import {jointCarePlanStore} from '../lib/joint-care-plan-store.ts';
+import {onboardingStore} from '../lib/onboarding-store.ts';
+import {CONSENT_REVISION} from '../lib/intake.ts';
+const diet={userId:'dietitian-synthetic',email:'diet@example.test'};
+const config={adminEmails:doctor.email,clinicianEmails:doctor.email,ownerProgramEmails:doctor.email,liorEmail:diet.email,exclusiveMedical:true};
+const input=(other={})=>({id:randomUUID(),action:'create',kind:'goal',assignee:'patient',title:'SYNTHETIC goal',detail:'SYNTHETIC discussion item',dueDay:'2027-01-01',confirmed:true,...other});
+const change=(r,action,other={})=>({id:r.id,version:r.version,action,confirmed:true,...other});
+async function fixture(t){
+ const f=platform(t);await f.connect();
+ await f.care.saveStaff(doctor,{email:diet.email,name:'Synthetic dietitian',role:'dietitian',active:true});verifySyntheticDietitian(f,diet.email);
+ const invite=await f.care.createInvite(doctor,{emails:[doctor.email,diet.email]});await f.care.acceptInvite(client,{code:invite.code,consent:true});
+ return {...f,plan:jointCarePlanStore(f.db,config),u:client.userId};
+}
+const item=(data,id)=>data.items.find(r=>r.id===id);
+test('exact two-professional care plan: staff proposal, explicit patient approval, patient-reported progress and withdrawal',async t=>{
+ const f=await fixture(t),p=input(),u=f.u;
+ const pending=jointCarePlanStore(f.db,{...config,liorEmail:undefined});
+ assert.deepEqual(await pending.list(doctor,u),{viewer:'setup-pending',canCreate:false,items:[]});
+ await assert.rejects(()=>pending.change(doctor,u,p),e=>e.status===403);
+ for(const a of [coach,stranger,client])await assert.rejects(()=>f.plan.change(a,u,p),e=>e.status===403);
+ await assert.rejects(()=>f.plan.change(doctor,u,{...p,confirmed:false}),e=>e.status===400);
+ const draft=item(await f.plan.change(doctor,u,p),p.id);
+ assert.equal(draft.consent,'pending');assert.equal(draft.author,'physician');assert.equal(draft.dueDay,p.dueDay);
+ assert.deepEqual((await f.plan.list(diet,u)).items,[]);
+ assert.equal(item(await f.plan.list(client,u),p.id).detail,p.detail);
+ await assert.rejects(()=>f.plan.change(diet,u,change(draft,'progress',{progress:'done'})),e=>e.status===409);
+ await assert.rejects(()=>f.plan.change(doctor,u,change(draft,'share')),e=>e.status===403);
+ await assert.rejects(()=>f.plan.change(client,u,change(draft,'progress',{progress:'done'})),e=>e.status===409);
+ const shared=item(await f.plan.change(client,u,change(draft,'share',{detail:'tampered',assignee:'physician'})),p.id);
+ assert.equal(shared.consent,'shared');assert.ok(shared.consentAt);assert.equal(shared.detail,p.detail);assert.equal(shared.assignee,'patient');
+ assert.equal(item(await f.plan.list(diet,u),p.id).progress,'not-started');
+ await assert.rejects(()=>f.plan.change(doctor,u,change(shared,'progress',{progress:'done'})),e=>e.status===409);
+ const review=item(await f.plan.change(client,u,change(shared,'progress',{progress:'needs-review'})),p.id);assert.ok(review.progressAt);
+ assert.equal(item(await f.plan.list(diet,u),p.id).progress,'needs-review');
+ await assert.rejects(()=>f.plan.change(client,u,change(shared,'progress',{progress:'done'})),e=>e.status===409);
+ const done=item(await f.plan.change(client,u,change(review,'progress',{progress:'done'})),p.id);
+ assert.equal(item(await f.plan.list(doctor,u),p.id).progress,'done');
+ await f.plan.change(client,u,change(done,'revoke'));assert.deepEqual((await f.plan.list(diet,u)).items,[]);assert.deepEqual((await f.plan.list(doctor,u)).items,[]);
+ assert.equal(item(await f.plan.list(client,u),p.id).consent,'revoked');
+ const exported=await onboardingStore(f.db,config).export(client);assert.ok(exported.jointCarePlan.some(row=>row.id===p.id));assert.ok(!JSON.stringify(exported.jointCarePlan).includes(diet.email));
+});
+test('dietitian can propose task for physician; only assignee updates; declines, qualification revocation and withdrawn consent remain private',async t=>{
+ const f=await fixture(t),u=f.u,p=input({kind:'task',assignee:'physician',dueDay:''});
+ const draft=item(await f.plan.change(diet,u,p),p.id);assert.equal(draft.author,'dietitian');assert.equal(draft.dueDay,null);
+ assert.deepEqual((await f.plan.list(doctor,u)).items,[]);
+ const shared=item(await f.plan.change(client,u,change(draft,'share')),p.id);
+ await assert.rejects(()=>f.plan.change(diet,u,change(shared,'progress',{progress:'done'})),e=>e.status===409);
+ await assert.rejects(()=>f.plan.change(client,u,change(shared,'progress',{progress:'done'})),e=>e.status===409);
+ const done=item(await f.plan.change(doctor,u,change(shared,'progress',{progress:'done'})),p.id);assert.equal(done.progress,'done');
+ const q=input({assignee:'dietitian'}),pending=item(await f.plan.change(doctor,u,q),q.id);await f.plan.change(client,u,change(pending,'decline'));
+ assert.equal(item(await f.plan.list(diet,u),q.id),undefined);
+ f.sql.prepare("UPDATE nutrition_credentials SET active=0 WHERE email=?").run(diet.email);
+ assert.deepEqual((await f.plan.list(doctor,u)).items,[]);assert.deepEqual((await f.plan.list(diet,u)).items,[]);
+ await assert.rejects(()=>f.plan.change(doctor,u,change(done,'progress',{progress:'in-progress'})),e=>e.status===409);
+ verifySyntheticDietitian(f,diet.email);
+ f.sql.prepare("INSERT INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,?,?,0,?)").run(randomUUID(),u,'health',CONSENT_REVISION,'2099-01-01T00:00:00Z');
+ assert.deepEqual((await f.plan.list(diet,u)).items,[]);
+ await f.plan.change(client,u,change(done,'revoke'));assert.equal(item(await f.plan.list(client,u),p.id).consent,'revoked');
+});
+test('malformed dates, category and assignment are rejected; changed pair and unrelated client cannot see or modify records',async t=>{
+ const f=await fixture(t),u=f.u;
+ for(const other of [{dueDay:'2027-02-30'},{kind:'prescription'},{assignee:'coach'},{title:' '},{detail:'x'}])await assert.rejects(()=>f.plan.change(doctor,u,input(other)),e=>e.status===400);
+ const p=input({assignee:'dietitian'}),draft=item(await f.plan.change(doctor,u,p),p.id);
+ assert.deepEqual((await f.plan.list(stranger,stranger.userId)).items,[]);
+ await assert.rejects(()=>f.plan.list(stranger,u),e=>e.status===403);
+ await assert.rejects(()=>f.plan.change(stranger,stranger.userId,change(draft,'share')),e=>e.status===409);
+ const shared=item(await f.plan.change(client,u,change(draft,'share')),p.id);
+ const changedPair=jointCarePlanStore(f.db,{...config,liorEmail:'other@example.test'});
+ assert.deepEqual((await changedPair.list(doctor,u)).items,[]);
+ await assert.rejects(()=>changedPair.list(diet,u),e=>e.status===403);
+ const done=item(await f.plan.change(diet,u,change(shared,'progress',{progress:'done'})),p.id);assert.equal(done.progress,'done');
+});
+
+test('author can cancel a mistaken or obsolete item; patient retains history and other professional cannot cancel',async t=>{
+ const f=await fixture(t),u=f.u,p=input(),draft=item(await f.plan.change(doctor,u,p),p.id);
+ const shared=item(await f.plan.change(client,u,change(draft,'share')),p.id);
+ await assert.rejects(()=>f.plan.change(diet,u,change(shared,'cancel')),e=>e.status===409);
+ await assert.rejects(()=>f.plan.change(client,u,change(shared,'cancel')),e=>e.status===403);
+ await f.plan.change(doctor,u,change(shared,'cancel'));
+ assert.deepEqual((await f.plan.list(diet,u)).items,[]);assert.deepEqual((await f.plan.list(doctor,u)).items,[]);
+ assert.equal(item(await f.plan.list(client,u),p.id).consent,'cancelled');
+ await assert.rejects(()=>f.plan.change(client,u,change(shared,'progress',{progress:'done'})),e=>e.status===409);
+});
+test('deletion lock blocks late plan writes and updates at persistence',async t=>{
+ const f=await fixture(t),u=f.u,p=input(),draft=item(await f.plan.change(doctor,u,p),p.id);
+ f.sql.prepare("INSERT INTO account_deletions(user_id,request_id,state,started_at,reviewer_id) VALUES(?,?,'deleting',?,?)").run(u,randomUUID(),new Date().toISOString(),doctor.userId);
+ assert.deepEqual((await f.plan.list(doctor,u)).items,[]);
+ await assert.rejects(()=>f.plan.change(doctor,u,input()),e=>e.status===409);
+ await assert.rejects(()=>f.plan.change(client,u,change(draft,'share')),e=>e.status===409);
+ assert.throws(()=>f.sql.prepare('UPDATE joint_care_items SET detail=? WHERE id=?').run('Late synthetic update',p.id),/account deletion write barrier/);
+ assert.throws(()=>f.sql.prepare('INSERT INTO joint_care_items SELECT ?,client_id,author_id,author_role,physician_email,dietitian_email,kind,assignee,title,detail,due_day,consent_state,progress,version,created_at,updated_at,consent_at,progress_at FROM joint_care_items WHERE id=?').run(randomUUID(),p.id),/account deletion write barrier/);
+});

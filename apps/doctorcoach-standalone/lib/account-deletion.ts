@@ -7,7 +7,7 @@ type RequestRow={id:string;user_id:string;requester_email:string|null;kind:strin
 type Job={user_id:string;request_id:string;state:string;started_at:string;completed_at:string|null};
 // Exact ownership predicates only. Shared catalogs and staff records are excluded.
 export const deletionScopes=[
- ['coordinated_care_referrals','client_id'],
+ ['joint_care_items','client_id'],['coordinated_care_referrals','client_id'],
  ['personal_goals','owner_id'],['personal_goals','author_id'],['training_calendar_entries','owner_id'],['coach_program_cycles','client_id'],['coach_program_cycles','owner_id'],['pain_modification_reviews','owner_id'],
  ['activity_cardio_weekly_goals','owner_id'],['activity_step_days','owner_id'],['activity_shares','owner_id'],['activity_step_goals','owner_id'],['activity_connections','owner_id'],
  ['staff_workout_reviews','client_id'],['staff_workout_reviews','staff_id'],['care_tasks','client_id'],['workspace_client_events','client_id'],['workspace_messages','client_id'],['workspace_chat_reads','client_id'],['workspace_programs','client_id'],['workspace_drafts','client_id'],['workspace_clients','client_id'],['coach_program_templates','owner_id'],['import_exercise_mappings','owner_id'],['google_calendar_connection','owner_id'],['google_calendar_states','user_id'],
@@ -33,7 +33,7 @@ export function accountDeletionStore(db:D1Database,bucket:Bucket|null,adminEmail
   if(!r||r.kind!=='deletion'||r.state!=='pending')throw new TrainingError('בקשת מחיקה פעילה לא נמצאה.',404);
   if(!r.requester_email)throw new TrainingError('יש לאמת מחדש את זהות מבקש המחיקה באמצעות שליחת הבקשה מהחשבון שלו.',409);
   if(r.user_id===actor.userId||isStaff({userId:r.user_id,email:r.requester_email},adminEmails)||await db.prepare('SELECT email FROM care_staff WHERE email=?').bind(r.requester_email.toLowerCase()).first())throw new TrainingError('חשבונות צוות ומנהל דורשים תהליך נפרד; המחיקה נחסמה.',403);
-  const authored=await db.prepare("SELECT 1 AS protected WHERE EXISTS(SELECT 1 FROM coach_program_drafts WHERE coach_id=?) OR EXISTS(SELECT 1 FROM content_reviews WHERE reviewer_id=?) OR EXISTS(SELECT 1 FROM care_invites WHERE created_by=?) OR EXISTS(SELECT 1 FROM media_assets WHERE owner_id=? AND kind='demo') OR EXISTS(SELECT 1 FROM custom_exercises WHERE owner_id=? OR reviewer_id=?) OR EXISTS(SELECT 1 FROM coach_workspaces WHERE owner_id=?) OR EXISTS(SELECT 1 FROM coordinated_care_referrals WHERE sender_id=?)").bind(r.user_id,r.user_id,r.user_id,r.user_id,r.user_id,r.user_id,r.user_id,r.user_id).first();
+  const authored=await db.prepare("SELECT 1 AS protected WHERE EXISTS(SELECT 1 FROM coach_program_drafts WHERE coach_id=?) OR EXISTS(SELECT 1 FROM content_reviews WHERE reviewer_id=?) OR EXISTS(SELECT 1 FROM care_invites WHERE created_by=?) OR EXISTS(SELECT 1 FROM media_assets WHERE owner_id=? AND kind='demo') OR EXISTS(SELECT 1 FROM custom_exercises WHERE owner_id=? OR reviewer_id=?) OR EXISTS(SELECT 1 FROM coach_workspaces WHERE owner_id=?) OR EXISTS(SELECT 1 FROM coordinated_care_referrals WHERE sender_id=?) OR EXISTS(SELECT 1 FROM joint_care_items WHERE author_id=?)").bind(r.user_id,r.user_id,r.user_id,r.user_id,r.user_id,r.user_id,r.user_id,r.user_id,r.user_id).first();
   if(authored)throw new TrainingError('חשבונות צוות ומנהל דורשים תהליך נפרד; המחיקה נחסמה.',403);
   return {job:null,r,target:r.user_id};
  }

@@ -47,6 +47,8 @@ jobs:
           node scripts/initial-bundle-budget.mjs | tee .sites-runtime/quality-evidence/bundle.json
       - name: Real built Worker and disposable D1/R2 synthetic API journey
         run: node --experimental-strip-types standalone/scripts/runtime-smoke.mjs
+      - name: Joint care plan synthetic consent and progress journey
+        run: node --experimental-strip-types scripts/joint-care-plan-runtime.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
