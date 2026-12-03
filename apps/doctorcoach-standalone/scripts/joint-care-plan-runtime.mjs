@@ -65,8 +65,20 @@ try{
  await patient.json(path,{id:checkinId,version:checkin.version,action:'withdraw-checkin',confirmed:true});assert.deepEqual((await owner.json(pathStaff)).pathways.find(x=>x.id===pathId).checkins,[]);
  await patient.json(path,{id:pathId,version:shared.version,action:'revoke',confirmed:true});assert.ok(!(await diet.json(pathStaff)).pathways.some(x=>x.id===pathId));
  assert.equal((await other.request(pathStaff)).status,403);
+ const knowledge='/api/nutrition-knowledge',knowledgeId=randomUUID();
+ const kd=(await diet.json(knowledge,{id:knowledgeId,action:'create',title:'SYNTHETIC knowledge',topic:'general',body:'SYNTHETIC general description',sources:'SYNTHETIC reference',confirmed:true})).drafts.find(x=>x.id===knowledgeId);
+ assert.equal(kd.state,'draft');assert.deepEqual((await patient.json(knowledge)).materials,[]);assert.deepEqual((await other.json(knowledge)).drafts,[]);
+ assert.equal((await diet.request(knowledge,{id:knowledgeId,action:'approve',version:kd.version,confirmed:true})).status,409);
+ const ka=(await owner.json(knowledge,{id:knowledgeId,action:'approve',version:kd.version,confirmed:true})).drafts.find(x=>x.id===knowledgeId);
+ assert.deepEqual((await patient.json(knowledge)).materials,[]);
+ const kp=(await diet.json(knowledge,{id:knowledgeId,action:'publish',version:ka.version,confirmed:true})).drafts.find(x=>x.id===knowledgeId);
+ assert.equal((await patient.json(knowledge)).materials[0].id,knowledgeId);assert.deepEqual((await other.json(knowledge)).materials,[]);
+ assert.equal((await patient.request(knowledge)).headers.get('cache-control'),'private, no-store');
+ assert.equal((await patient.request(knowledge,{id:knowledgeId,action:'withdraw',version:kp.version,confirmed:true})).status,403);
+ await owner.json(knowledge,{id:knowledgeId,action:'withdraw',version:kp.version,confirmed:true});
+ assert.deepEqual((await patient.json(knowledge)).materials,[]);
   const result=await patient.request(p);assert.equal(result.status,200);assert.equal(result.headers.get('cache-control'),'private, no-store');
  const boardResponse=await owner.request(board);assert.equal(boardResponse.status,200);assert.equal(boardResponse.headers.get('cache-control'),'private, no-store');
  assert.equal((await diet.json(board+'?q=nonmatching')).clients.length,0);
- console.log('PASS actual built isolated Worker: all assigned roles, explicit sharing, progress, revocation, scoped clinical board, in-app notifications, scoped nutrition follow-up, condition pathways and private no-store');
+ console.log('PASS actual built isolated Worker: all assigned roles, explicit sharing, progress, revocation, scoped clinical board, in-app notifications, scoped nutrition follow-up, condition pathways, professional knowledge approvals and private no-store');
 }finally{await r?.close();}

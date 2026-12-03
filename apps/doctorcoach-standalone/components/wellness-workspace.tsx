@@ -5,6 +5,7 @@ import {NutritionScope} from './nutrition-scope';
 import {CoordinatedCareReferrals} from './coordinated-care-referrals';
 import {JointCarePlan} from './joint-care-plan';
 import {ConditionPathways} from './condition-pathways';
+import {NutritionKnowledge} from './nutrition-knowledge';
 import {NutritionCarePathway} from './nutrition-care-pathway';
 import {nutritionFollowupSummary,observationSeries} from '../lib/nutrition-followup';
 import {nutritionDiaryFields,nutritionWeeklyOptions} from '../lib/nutrition-care-pathway';
@@ -85,7 +86,7 @@ export function WellnessWorkspace({mode='nutrition',clientId,initialTab='rehab',
  {mode==='nutrition'&&<NutritionScope/>}
  {!b?<CareGate {...resource} section={mode}/>:<><CareFeedback error={resource.error}/>{mode==='nutrition'?<>
  <NutritionCarePathway bundle={b} week={week} onTab={setNutritionTab}/>
- {b.self&&!clientId&&<><CoordinatedCareReferrals/><JointCarePlan/><ConditionPathways/></>}
+ {b.self&&!clientId&&<><CoordinatedCareReferrals/><JointCarePlan/><ConditionPathways/><NutritionKnowledge/></>}
  <div className="training-metrics"><div><span><Apple size={18}/>משקל אחרון</span><strong>{b.summary?.weight??'—'}<small> ק״ג</small></strong></div><div><span>התמדה מדווחת</span><strong>{b.summary?.adherence??'—'}<small> / 10</small></strong></div><div><span>דיווח אחרון</span><strong className="metric-date">{b.summary?.lastDay??'—'}</strong></div></div>
  {!b.canNutrition?<div className="panel care-empty">{b.nutritionShared?'המתאמן שיתף סיכום תזונה. פרטי השאלון והתוכנית זמינים למתאמן ולדיאטן המשויך.':'המתאמן טרם אישר שיתוף סיכום תזונה עם הצוות.'}</div>:<Tabs value={nutritionTab} onValueChange={setNutritionTab} dir="rtl" className="care-tabs"><TabsList>{[['plan','התוכנית'],['assessment','שאלון תזונה'],['daily',english?'Journal & measurements':'יומן ומדידות'],['graphs','התקדמות'],['weekly','דיווח שבועי'],...(b.canFollowup?[['followup',english?'Clinical follow-up':'מעקב קליני']]:[])].map(([v,l])=><TabsTrigger key={v} value={v}>{l}</TabsTrigger>)}</TabsList>
  <TabsContent value="plan">{!b.self&&b.canNutrition&&!b.canPlan&&<p className="note">כתיבת תוכנית ומענה תזונתי דורשים רישום הסמכה פעיל שאומת על ידי הרופא המנהל.</p>}{b.canPlan?form('plan','תוכנית תזונה אישית',find('plan'),b.today):view('plan','תוכנית התזונה שלך')}{b.self&&!find('plan')&&<p className="inline-note">דיאטן קליני משויך עם הסמכה מאומתת יוכל להוסיף תוכנית דרך ״הצוות שלי״.</p>}</TabsContent>

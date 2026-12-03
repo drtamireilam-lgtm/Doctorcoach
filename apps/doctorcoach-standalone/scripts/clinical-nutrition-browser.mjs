@@ -26,6 +26,11 @@ try{
  const referralUrl='/api/coordinated-referrals?client='+actor.id;
  browser=await chromium.launch({headless:true,executablePath:process.env.DC_CHROMIUM||undefined,args:['--no-sandbox']});
  for(const lang of ['he','en']){
+  const knowledgeUrl='/api/nutrition-knowledge',knowledgeId=randomUUID(),knowledgeTitle='SYNTHETIC education '+lang,privateTitle='SYNTHETIC draft '+lang;
+  const draft=(await owner.json(knowledgeUrl,{id:knowledgeId,action:'create',title:knowledgeTitle,topic:'general',body:'SYNTHETIC education text',sources:'SYNTHETIC source',confirmed:true})).drafts.find(x=>x.id===knowledgeId);
+  const approved=(await diet.json(knowledgeUrl,{id:knowledgeId,action:'approve',version:draft.version,confirmed:true})).drafts.find(x=>x.id===knowledgeId);
+  await owner.json(knowledgeUrl,{id:knowledgeId,action:'publish',version:approved.version,confirmed:true});
+  await owner.json(knowledgeUrl,{id:randomUUID(),action:'create',title:privateTitle,topic:'appointments',body:'SYNTHETIC private draft',sources:'SYNTHETIC source',confirmed:true});
   const referralId=randomUUID(),referralSummary='SYNTHETIC referral '+lang;
   const pathwayUrl='/api/condition-pathways?client='+actor.id,pathwayId=randomUUID(),pathwayFocus='SYNTHETIC pathway '+lang,checkinText='SYNTHETIC check-in '+lang;
   await owner.json(pathwayUrl,{id:pathwayId,action:'create',condition:'diabetes',focus:pathwayFocus,confirmed:true});
@@ -49,6 +54,11 @@ try{
   const cookie=actor.cookies.split('; ').find(v=>v.startsWith('__Host-dc_session='));assert.ok(cookie);
   await context.addCookies([{name:'__Host-dc_session',value:cookie.slice('__Host-dc_session='.length),url:r.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
   await page.reload();await page.locator('[data-nutrition-pathway]').waitFor();
+  const patientKnowledge=page.locator('[data-nutrition-knowledge]');
+  await patientKnowledge.getByRole('heading',{name:knowledgeTitle,exact:true}).waitFor();
+  assert.equal(await patientKnowledge.getByRole('heading',{name:privateTitle,exact:true}).count(),0);
+  assert.equal(await patientKnowledge.locator('form').count(),0);
+
   await page.locator('.dc-notification-trigger').click();const notificationCenter=page.locator('.dc-notification-center');
   await notificationCenter.locator('[data-notification-kind="joint-referral-approval"]').waitFor();
   await notificationCenter.locator('[data-notification-kind="joint-plan-approval"]').waitFor();
@@ -98,6 +108,21 @@ try{
   const dietCookie=diet.cookies.split('; ').find(v=>v.startsWith('__Host-dc_session='));assert.ok(dietCookie);
   await context.addCookies([{name:'__Host-dc_session',value:dietCookie.slice('__Host-dc_session='.length),url:r.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
   await page.goto(r.origin+'/?lang='+lang+'#dashboard');await page.locator('[data-dietitian-worklist]').waitFor();
+  const staffKnowledge=page.locator('[data-nutrition-knowledge]'),privateCard=staffKnowledge.locator('article').filter({hasText:privateTitle});
+  await privateCard.getByRole('button',{name:lang==='he'?'אישור מקצועי':'Approve material',exact:true}).click();
+  const knowledgeConfirm=staffKnowledge.getByRole('group',{name:lang==='he'?'אישור פעולה במרכז הידע':'Confirm knowledge action'});
+  await knowledgeConfirm.locator('input[type=checkbox]').check();await knowledgeConfirm.getByRole('button',{name:lang==='he'?'אישור':'Confirm',exact:true}).click();
+  await privateCard.getByRole('button',{name:lang==='he'?'פרסום למטופלים':'Publish to patients',exact:true}).waitFor();
+  assert.ok(!(await actor.json(knowledgeUrl)).materials.some(x=>x.title===privateTitle));
+  await staffKnowledge.getByRole('button',{name:lang==='he'?'חומר הדרכה חדש':'New educational material',exact:true}).click();
+  const knowledgeForm=staffKnowledge.locator('form'),createdTitle='SYNTHETIC UI draft '+lang;
+  await knowledgeForm.getByLabel(lang==='he'?'כותרת':'Title',{exact:true}).fill(createdTitle);
+  await knowledgeForm.getByLabel(lang==='he'?'תוכן הדרכה כללי':'General education text',{exact:true}).fill('SYNTHETIC UI content');
+  await knowledgeForm.getByLabel(lang==='he'?'מקורות ואסמכתאות':'Sources and references',{exact:true}).fill('SYNTHETIC UI reference');
+  await knowledgeForm.locator('input[type=checkbox]').check();await knowledgeForm.locator('button[type=submit]').click();
+  await staffKnowledge.getByRole('heading',{name:createdTitle,exact:true}).waitFor();
+  assert.ok((await owner.json(knowledgeUrl)).drafts.some(x=>x.title===createdTitle&&x.state==='draft'));
+
   await page.locator('.dc-notification-trigger').click();const staffNotifications=page.locator('.dc-notification-center');
   await staffNotifications.locator('[data-notification-kind="joint-referral-incoming"]').waitFor();
   await staffNotifications.locator('[data-notification-kind="joint-review"]').waitFor();
@@ -143,6 +168,6 @@ try{
   await staffFollowup.locator('form button[type=submit]').click();await staffFollowup.locator('dd').getByText(visitSummary,{exact:true}).waitFor();
   assert.ok((await actor.json('/api/wellness')).records.some(x=>x.kind==='nutritionVisit'&&x.data.summary===visitSummary));
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress, withdrawal and clinical board filters/deep links; in-app clinical notifications; manual lab and nutrition visit follow-up; condition pathways and consent');
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress, withdrawal and clinical board filters/deep links; in-app clinical notifications; manual lab and nutrition visit follow-up; condition pathways and consent; private education drafts and review');
  }
 }finally{await browser?.close();await r?.close();}
