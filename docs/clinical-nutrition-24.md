@@ -1,0 +1,8 @@
+# DoctorCoach Clinical Nutrition 24.0 — advanced follow-up (candidate)
+
+- Daily diary now records timing, appetite and context without requiring body measurements. Old form updates preserve the optional fields. No calorie or weight target calculation.
+- Meal images can be deliberately shared via the existing private nutrition message channel with PNG/JPEG attachments; sending is a separate explicit action. Images are not directly attached to daily record objects or automatically shared.
+- Clinical follow-up tab: patient enters observed numeric lab results, dates, names and units as reported, with notes. Trend chart groups exact units and normalized test names only, without interpretation, target ranges, abnormality classification or prescriptions.
+- Verified assigned dietitian matching the exact configured Lior email may document multiple visits on one day, including manually authored assessment, recorded recommendations and follow-up. Optimistic versioning protects edits. Only patient and exact verified assigned dietitian can read lab/visit records; no automatic disclosure to other professionals. Existing consent/role/credential gates remain.
+- Summary of available nutrition records, appetite categories and dates; patient can also see counts of their own rehabilitation/readiness entries and manually present their own report. No automatic combined medical record export or new cross-professional sharing.
+- Existing wellness JSON schema, no migration. Existing account-deletion and export scope covers the new records. No production/LAB deployment, role changes, or real credential assignment.

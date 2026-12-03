@@ -74,7 +74,15 @@ try{
   await page.locator('fieldset').getByText(lang==='he'?'תיאבון השבוע (רשות)':'Appetite this week (optional)',{exact:true}).waitFor();
   await page.getByRole('tab',{name:lang==='he'?'יומן ומדידות':'Journal & measurements',exact:true}).click();
   await page.waitForFunction(()=>Array.from(document.querySelectorAll('textarea')).some(t=>t.value==='SYNTHETIC journal-only entry'&&t.getBoundingClientRect().height>0));
-  await page.goto('about:blank');await context.clearCookies();
+  await page.getByRole('tab',{name:lang==='he'?'מעקב קליני':'Clinical follow-up',exact:true}).click();
+  const followup=page.locator('[data-nutrition-followup]'),testName='SYNTHETIC test '+lang;
+  await followup.getByLabel(lang==='he'?'שם הבדיקה כפי שמופיע בתוצאה':'Test name as reported').fill(testName);
+  await followup.getByLabel(lang==='he'?'יחידות כפי שמופיעות בתוצאה':'Reported units').fill('mg/dL');
+  await followup.getByLabel(lang==='he'?'ערך מספרי שנמדד':'Measured numeric value').fill('10.25');
+  await followup.locator('form button[type=submit]').click();
+  await followup.locator('dd').getByText(testName,{exact:true}).waitFor();
+  assert.ok((await actor.json('/api/wellness')).records.some(x=>x.kind==='nutritionObservation'&&x.data.testName===testName&&x.data.value===10.25));
+    await page.goto('about:blank');await context.clearCookies();
   const dietCookie=diet.cookies.split('; ').find(v=>v.startsWith('__Host-dc_session='));assert.ok(dietCookie);
   await context.addCookies([{name:'__Host-dc_session',value:dietCookie.slice('__Host-dc_session='.length),url:r.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
   await page.goto(r.origin+'/?lang='+lang+'#dashboard');await page.locator('[data-dietitian-worklist]').waitFor();
@@ -109,7 +117,14 @@ try{
   for(const x of planItems.filter(x=>x.id===goalId||x.id===taskId))await actor.json('/api/joint-care-plan',{action:'revoke',id:x.id,version:x.version,confirmed:true});
   assert.ok(!(await diet.json(planUrl)).items.some(x=>x.id===goalId||x.id===taskId));
   await page.locator('fieldset').getByText(lang==='he'?'נושאים שהדיאטן מבקש לבדוק במעקב הבא (רשות)':'Topics for the dietitian to revisit at follow-up (optional)',{exact:true}).waitFor();
-  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress, withdrawal and clinical board filters/deep links; in-app clinical notifications');
+  await page.getByRole('tab',{name:lang==='he'?'מעקב קליני':'Clinical follow-up',exact:true}).click();
+  const staffFollowup=page.locator('[data-nutrition-followup]'),visitSummary='SYNTHETIC nutrition visit '+lang;
+  await staffFollowup.locator('dd').getByText(testName,{exact:true}).waitFor();
+  await staffFollowup.getByLabel(lang==='he'?'הערכה וסיכום המפגש':'Assessment and visit summary').fill(visitSummary);
+  await staffFollowup.getByLabel(lang==='he'?'המלצות שתועדו במפגש':'Recommendations documented at the visit').fill('SYNTHETIC documented discussion');
+  await staffFollowup.locator('form button[type=submit]').click();await staffFollowup.locator('dd').getByText(visitSummary,{exact:true}).waitFor();
+  assert.ok((await actor.json('/api/wellness')).records.some(x=>x.kind==='nutritionVisit'&&x.data.summary===visitSummary));
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress, withdrawal and clinical board filters/deep links; in-app clinical notifications; manual lab and nutrition visit follow-up');
  }
 }finally{await browser?.close();await r?.close();}

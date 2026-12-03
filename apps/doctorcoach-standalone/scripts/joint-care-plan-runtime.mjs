@@ -47,8 +47,16 @@ try{
   await patient.json(p,{id,action:'revoke',version:updated.version,confirmed:true});
   for(const a of [owner,diet])assert.ok(!(await a.json(s)).items.some(x=>x.id===id));
  }
- const result=await patient.request(p);assert.equal(result.status,200);assert.equal(result.headers.get('cache-control'),'private, no-store');
+ const observationId=randomUUID(),visitId=randomUUID(),day=todayIsrael();
+ await patient.json('/api/wellness',{id:observationId,kind:'nutritionObservation',day,version:0,data:{testName:'SYNTHETIC observed test',unit:'mg/dL',value:10.25}});
+ const nutritionFile='/api/wellness?client='+patient.id;
+ assert.ok((await diet.json(nutritionFile)).records.some(x=>x.id===observationId));
+ assert.ok(!(await owner.json(nutritionFile)).records.some(x=>x.id===observationId));
+ await diet.json('/api/wellness',{id:visitId,clientId:patient.id,kind:'nutritionVisit',day,version:0,data:{summary:'SYNTHETIC visit',recommendations:'SYNTHETIC documented discussion'}});
+ assert.ok((await patient.json('/api/wellness')).records.some(x=>x.id===visitId));
+ assert.ok(!(await owner.json(nutritionFile)).records.some(x=>x.id===visitId));
+  const result=await patient.request(p);assert.equal(result.status,200);assert.equal(result.headers.get('cache-control'),'private, no-store');
  const boardResponse=await owner.request(board);assert.equal(boardResponse.status,200);assert.equal(boardResponse.headers.get('cache-control'),'private, no-store');
  assert.equal((await diet.json(board+'?q=nonmatching')).clients.length,0);
- console.log('PASS actual built isolated Worker: all assigned roles, explicit sharing, progress, revocation, scoped clinical board, in-app notifications and private no-store');
+ console.log('PASS actual built isolated Worker: all assigned roles, explicit sharing, progress, revocation, scoped clinical board, in-app notifications, scoped nutrition follow-up and private no-store');
 }finally{await r?.close();}
