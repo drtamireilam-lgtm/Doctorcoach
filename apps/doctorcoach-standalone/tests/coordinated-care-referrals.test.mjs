@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {platform,doctor,coach,client,stranger,verifySyntheticDietitian} from './platform-db.mjs';
+import {coordinatedReferralStore} from '../lib/coordinated-care-referral-store.ts';
+import {onboardingStore} from '../lib/onboarding-store.ts';
+import {CONSENT_REVISION} from '../lib/intake.ts';
+const diet={userId:'dietitian-synthetic',email:'diet@example.test'};
+const config={adminEmails:doctor.email,clinicianEmails:doctor.email,ownerProgramEmails:doctor.email,liorEmail:diet.email,exclusiveMedical:true};
+const input=()=>({id:randomUUID(),action:'create',category:'sports-nutrition',summary:'SYNTHETIC selected clinical summary',question:'SYNTHETIC consultation question',confirmed:true});
+const change=(r,action)=>({id:r.id,action,version:r.version,confirmed:true});
+async function fixture(t){
+ const f=platform(t);await f.connect();await f.care.saveStaff(doctor,{email:diet.email,name:'Synthetic dietitian',role:'dietitian',active:true});verifySyntheticDietitian(f,diet.email);
+ const invite=await f.care.createInvite(doctor,{emails:[doctor.email,diet.email]});await f.care.acceptInvite(client,{code:invite.code,consent:true});
+ return {...f,ref:coordinatedReferralStore(f.db,config)};
+}
+test('only Tamir and the exact configured verified dietitian can refer; patient explicitly shares the immutable summary',async t=>{
+ const f=await fixture(t),p=input(),u=client.userId;
+ const noSetup=coordinatedReferralStore(f.db,{...config,liorEmail:undefined});
+ assert.deepEqual(await noSetup.list(doctor,u),{mode:'setup-pending',canCreate:false,referrals:[]});
+ await assert.rejects(()=>noSetup.change(doctor,u,p),e=>e.status===403);
+ for(const a of [coach,stranger,client])await assert.rejects(()=>f.ref.change(a,u,p),e=>e.status===403);
+ await assert.rejects(()=>f.ref.change(doctor,u,{...p,confirmed:false}),e=>e.status===403);
+ const staged=(await f.ref.change(doctor,u,p)).referrals[0];
+ assert.equal(staged.state,'awaiting-consent');assert.equal(staged.category,'sports-nutrition');assert.equal(staged.direction,'physician-to-dietitian');
+ assert.deepEqual((await f.ref.list(diet,u)).referrals,[]);
+ assert.equal((await f.ref.list(client,u)).referrals[0].summary,p.summary);
+ await assert.rejects(()=>f.ref.change(diet,u,change(staged,'complete')),e=>e.status===409);
+ await assert.rejects(()=>f.ref.change(doctor,u,change(staged,'share')),e=>e.status===403);
+ const shared=(await f.ref.change(client,u,{...change(staged,'share'),summary:'tampered'})).referrals[0];
+ assert.equal(shared.state,'shared');assert.equal(shared.summary,p.summary);assert.ok(shared.consentAt);
+ assert.equal((await f.ref.list(diet,u)).referrals[0].viewer,'recipient');
+ await assert.rejects(()=>f.ref.change(client,u,change(staged,'share')),e=>e.status===409);
+ const completed=(await f.ref.change(diet,u,change(shared,'complete'))).referrals[0];assert.equal(completed.state,'completed');
+ await f.ref.change(client,u,change(completed,'revoke'));assert.deepEqual((await f.ref.list(diet,u)).referrals,[]);
+ assert.equal((await f.ref.list(client,u)).referrals[0].state,'revoked');
+ const exported=await onboardingStore(f.db,config).export(client);assert.ok(exported.coordinatedReferrals.some(row=>row.id===p.id));
+});
+test('reverse referral, decline, missing grants and withdrawn health consent fail closed',async t=>{
+ const f=await fixture(t),u=client.userId,p=input();
+ const draft=(await f.ref.change(diet,u,p)).referrals[0];assert.equal(draft.direction,'dietitian-to-physician');
+ assert.deepEqual((await f.ref.list(doctor,u)).referrals,[]);
+ await f.ref.change(client,u,change(draft,'decline'));assert.deepEqual((await f.ref.list(doctor,u)).referrals,[]);
+ const next=(await f.ref.change(diet,u,input())).referrals.find(r=>r.state==='awaiting-consent');
+ const shared=(await f.ref.change(client,u,change(next,'share'))).referrals.find(r=>r.id===next.id);assert.equal(shared.state,'shared');
+ f.sql.prepare("UPDATE nutrition_credentials SET active=0 WHERE email=?").run(diet.email);
+ assert.deepEqual((await f.ref.list(doctor,u)).referrals,[]);assert.deepEqual((await f.ref.list(diet,u)).referrals,[]);
+ await assert.rejects(()=>f.ref.change(doctor,u,change(shared,'complete')),e=>e.status===409);
+ verifySyntheticDietitian(f,diet.email);
+ f.sql.prepare("INSERT INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,?,?,0,?)").run(randomUUID(),u,'health',CONSENT_REVISION,'2099-01-01T00:00:00Z');
+ assert.deepEqual((await f.ref.list(diet,u)).referrals,[]);
+ await f.ref.change(client,u,change(shared,'revoke'));assert.ok((await f.ref.list(client,u)).referrals.some(r=>r.id===shared.id&&r.state==='revoked'));
+});

@@ -15,14 +15,14 @@ const sqlLine=sql=>sql.replaceAll('--> statement-breakpoint','').split('\n').fil
 const mime={'.mjs':'text/javascript','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.woff2':'font/woff2','.ico':'image/x-icon','.glb':'model/gltf-binary'};
 async function modules(dir){const out=[];for(const e of await readdir(dir,{withFileTypes:true})){const p=path.join(dir,e.name);if(e.isDirectory())out.push(...await modules(p));else if(/\.m?js$/.test(e.name))out.push({type:'ESModule',path:p});}return out;}
 
-export async function pilotRuntime(){
+export async function pilotRuntime({syntheticDietitian=false}={}){
  // Calendar validates an allowlisted origin even in local tests. All requests
  // are dispatched to Miniflare or intercepted built assets, never this host.
  const origin='https://doctorcoach-isolated-staging.dr-tamireilam.workers.dev';let mf,options;
  const calendarBindings={DOCTORCOACH_CALENDAR_ID:'synthetic@group.calendar.google.com',DOCTORCOACH_CALENDAR_CLIENT_ID:'synthetic-client',DOCTORCOACH_CALENDAR_OWNER_EMAIL:'owner@example.test',DOCTORCOACH_CALENDAR_ENCRYPTION_KEY:Buffer.alloc(32,19).toString('base64url')};
  try{
   const entries=await modules(path.join(root,'dist/server'));entries.sort((a,b)=>a.path===path.join(root,'dist/server/index.js')?-1:b.path===path.join(root,'dist/server/index.js')?1:a.path.localeCompare(b.path));
-  options={modules:entries,modulesRoot:path.join(root,'dist/server'),compatibilityDate:'2026-05-15',compatibilityFlags:['nodejs_compat'],d1Databases:['DB'],r2Buckets:['BUCKET'],bindings:{DC_AUTH_ORIGIN:origin,DC_SUPABASE_URL:'https://auth.example.test',DC_SUPABASE_PUBLIC_KEY:'sb_publishable_synthetic',DC_SESSION_KEY:Buffer.alloc(32,7).toString('base64'),DC_LEGACY_ISSUER:'synthetic:pilot',DC_NEW_ACCOUNTS_ENABLED:'true',DC_USER_MANAGEMENT_ENABLED:'true',DOCTORCOACH_ADMIN_EMAILS:'owner@example.test',DOCTORCOACH_CLINICIAN_EMAILS:'owner@example.test',...calendarBindings},outboundService:'pilot-providers'};
+  options={modules:entries,modulesRoot:path.join(root,'dist/server'),compatibilityDate:'2026-05-15',compatibilityFlags:['nodejs_compat'],d1Databases:['DB'],r2Buckets:['BUCKET'],bindings:{DC_AUTH_ORIGIN:origin,DC_SUPABASE_URL:'https://auth.example.test',DC_SUPABASE_PUBLIC_KEY:'sb_publishable_synthetic',DC_SESSION_KEY:Buffer.alloc(32,7).toString('base64'),DC_LEGACY_ISSUER:'synthetic:pilot',DC_NEW_ACCOUNTS_ENABLED:'true',DC_USER_MANAGEMENT_ENABLED:'true',DOCTORCOACH_ADMIN_EMAILS:'owner@example.test',DOCTORCOACH_CLINICIAN_EMAILS:'owner@example.test',...(syntheticDietitian?{DOCTORCOACH_LIOR_EMAIL:'coach-b@example.test'}:{}),...calendarBindings},outboundService:'pilot-providers'};
   // Async test-control service avoids synchronous D1 proxy calls blocking the
   // Node thread that must answer the app's concurrent synthetic provider calls.
   const main={...options,name:'pilot-app',d1Databases:{DB:'pilot-disposable-db'}};

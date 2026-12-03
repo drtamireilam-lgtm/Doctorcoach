@@ -7,7 +7,7 @@ import {todayIsrael} from '../lib/wellness.ts';
 import {currentWeek} from '../lib/care.ts';
 let r,browser;
 try{
- r=await pilotRuntime();const actor=r.actor('a');await actor.login();
+ r=await pilotRuntime({syntheticDietitian:true});const actor=r.actor('a');await actor.login();
  await actor.json('/api/wellness',{id:randomUUID(),kind:'assessment',day:todayIsrael(),version:0,data:{goal:'SYNTHETIC nutrition context',medications:'SYNTHETIC medications',labContext:'SYNTHETIC lab context',shareTeam:false}});
  await actor.json('/api/wellness',{id:randomUUID(),kind:'weekly',day:currentWeek(),version:0,data:{success:'SYNTHETIC weekly report',appetite:'reduced',tolerance:'some-issues',access:'difficult'}});
  await actor.json('/api/wellness',{id:randomUUID(),kind:'daily',day:todayIsrael(),version:0,data:{mealDescription:'SYNTHETIC journal-only entry',toleranceNotes:'SYNTHETIC tolerance note'}});
@@ -20,8 +20,12 @@ try{
  await r.db.prepare("INSERT INTO nutrition_credentials(email,qualification,reference,issuer,active,verified_by,verified_at,version) VALUES(?,'clinical_dietitian','SYNTHETIC-LICENSE','Synthetic issuer',1,?,?,1)").bind(diet.email,r.identities.owner.email,at).run();
  await r.db.prepare("INSERT INTO care_connections(id,client_id,staff_email,medical_access,nutrition_access,active,created_at,scope) VALUES(?,?,?,0,1,1,?,'care')").bind(randomUUID(),actor.id,diet.email,at).run();
  const worklist=await diet.json('/api/nutrition-worklist');assert.equal(worklist.clients.length,1);assert.equal(worklist.clients[0].pendingReviews,1);assert.ok(!JSON.stringify(worklist).includes('journal-only entry'));
+ const owner=r.actor('owner');await owner.login();const referralUrl='/api/coordinated-referrals?client='+actor.id;
  browser=await chromium.launch({headless:true,executablePath:process.env.DC_CHROMIUM||undefined,args:['--no-sandbox']});
  for(const lang of ['he','en']){
+  const referralId=randomUUID(),referralSummary='SYNTHETIC referral '+lang;
+  await owner.json(referralUrl,{action:'create',id:referralId,category:'follow-up',summary:referralSummary,question:'SYNTHETIC coordination question',confirmed:true});
+  assert.ok(!(await diet.json(referralUrl)).referrals.some(x=>x.id===referralId));
   const {defaultBrowserType,...device}=devices['Pixel 7'],context=await browser.newContext({...device,serviceWorkers:'block'}),page=await context.newPage(),errors=[],external=[];
   await context.route('**/*',async route=>{const q=route.request(),u=new URL(q.url());if(u.origin!==r.origin){external.push(u.origin);return route.abort()}
    const response=await r.fetch(new Request(q.url(),{method:q.method(),headers:await q.allHeaders(),...(['GET','HEAD'].includes(q.method())?{}:{body:q.postDataBuffer()})})),body=Buffer.from(await response.arrayBuffer()),headers=Object.fromEntries([...response.headers].filter(([k])=>!['set-cookie','content-length','content-encoding','transfer-encoding'].includes(k)));
@@ -35,6 +39,11 @@ try{
   const cookie=actor.cookies.split('; ').find(v=>v.startsWith('__Host-dc_session='));assert.ok(cookie);
   await context.addCookies([{name:'__Host-dc_session',value:cookie.slice('__Host-dc_session='.length),url:r.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
   await page.reload();await page.locator('[data-nutrition-pathway]').waitFor();
+  const referrals=page.locator('[data-coordinated-referrals]'),patientCard=referrals.locator('article').filter({hasText:referralSummary});
+  await patientCard.getByRole('button',{name:lang==='he'?'אישור שיתוף':'Approve sharing',exact:true}).click();
+  const confirm=referrals.getByRole('group',{name:lang==='he'?'אישור הפעולה':'Confirm action'});await confirm.locator('input[type=checkbox]').check();await confirm.getByRole('button',{name:lang==='he'?'אישור':'Confirm',exact:true}).click();
+  await patientCard.getByRole('button',{name:lang==='he'?'ביטול השיתוף':'Withdraw sharing',exact:true}).waitFor();
+  assert.ok((await diet.json(referralUrl)).referrals.some(x=>x.id===referralId&&x.state==='shared'));
   const pathway=page.locator('[data-nutrition-pathway]');await pathway.getByRole('button',{name:new RegExp(lang==='he'?'הערכה ראשונית':'Initial assessment')}).click();console.log('assessment tab',lang,await page.locator('[role=tab][aria-selected=true]').allTextContents());
   await page.waitForFunction(()=>['SYNTHETIC medications','SYNTHETIC lab context'].every(value=>Array.from(document.querySelectorAll('textarea')).some(t=>t.value===value&&t.getBoundingClientRect().height>0)));
   await pathway.getByRole('button',{name:new RegExp(lang==='he'?'מעקב שבועי':'Weekly check-in')}).click();
@@ -48,6 +57,12 @@ try{
   const work=page.locator('[data-dietitian-worklist]'),link=work.getByRole('link',{name:lang==='he'?'פתיחת תיק התזונה':'Open nutrition file',exact:true});await link.waitFor();
   assert.ok((await link.getAttribute('href')).startsWith('#team?client='));
   await link.click();await page.waitForURL(u=>u.hash.includes('tab=nutrition'));await page.locator('[data-nutrition-pathway]').waitFor();
+  const staffReferrals=page.locator('[data-coordinated-referrals]'),staffCard=staffReferrals.locator('article').filter({hasText:referralSummary});
+  await staffCard.getByRole('button',{name:lang==='he'?'סימון ההפניה כטופלה':'Mark referral completed',exact:true}).click();
+  const staffConfirm=staffReferrals.getByRole('group',{name:lang==='he'?'אישור הפעולה':'Confirm action'});await staffConfirm.locator('input[type=checkbox]').check();await staffConfirm.getByRole('button',{name:lang==='he'?'אישור':'Confirm',exact:true}).click();
+  await staffCard.getByText(lang==='he'?'טופלה':'Completed',{exact:false}).waitFor();
+  const completed=(await actor.json('/api/coordinated-referrals')).referrals.find(x=>x.id===referralId);assert.equal(completed.state,'completed');
+  await actor.json('/api/coordinated-referrals',{action:'revoke',id:referralId,version:completed.version,confirmed:true});assert.ok(!(await diet.json(referralUrl)).referrals.some(x=>x.id===referralId));
   await page.locator('fieldset').getByText(lang==='he'?'נושאים שהדיאטן מבקש לבדוק במעקב הבא (רשות)':'Topics for the dietitian to revisit at follow-up (optional)',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file');
