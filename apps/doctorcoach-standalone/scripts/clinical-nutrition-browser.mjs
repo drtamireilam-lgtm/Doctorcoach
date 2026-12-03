@@ -26,7 +26,7 @@ try{
   const referralId=randomUUID(),referralSummary='SYNTHETIC referral '+lang;
   const planUrl='/api/joint-care-plan?client='+actor.id,goalId=randomUUID(),goalTitle='SYNTHETIC joint goal '+lang,taskId=randomUUID(),taskTitle='SYNTHETIC joint task '+lang;
   await owner.json(planUrl,{action:'create',id:goalId,kind:'goal',assignee:'patient',title:goalTitle,detail:'SYNTHETIC discussion item',confirmed:true});
-  await owner.json(planUrl,{action:'create',id:taskId,kind:'task',assignee:'dietitian',title:taskTitle,detail:'SYNTHETIC follow-up item',confirmed:true});
+  await owner.json(planUrl,{action:'create',id:taskId,kind:'task',assignee:'dietitian',title:taskTitle,detail:'SYNTHETIC follow-up item',dueDay:todayIsrael(),confirmed:true});
   assert.ok(!(await diet.json(planUrl)).items.some(x=>x.id===goalId||x.id===taskId));
   await owner.json(referralUrl,{action:'create',id:referralId,category:'follow-up',summary:referralSummary,question:'SYNTHETIC coordination question',confirmed:true});
   assert.ok(!(await diet.json(referralUrl)).referrals.some(x=>x.id===referralId));
@@ -69,6 +69,14 @@ try{
   const dietCookie=diet.cookies.split('; ').find(v=>v.startsWith('__Host-dc_session='));assert.ok(dietCookie);
   await context.addCookies([{name:'__Host-dc_session',value:dietCookie.slice('__Host-dc_session='.length),url:r.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
   await page.goto(r.origin+'/?lang='+lang+'#dashboard');await page.locator('[data-dietitian-worklist]').waitFor();
+  const board=page.locator('[data-clinical-board]'),boardCard=board.locator('article').filter({hasText:'Synthetic a'});
+  await boardCard.getByRole('link',{name:lang==='he'?'תוכנית הטיפול':'Open care plan',exact:true}).waitFor();
+  await board.getByRole('combobox',{name:lang==='he'?'סינון תיקים':'Filter files'}).selectOption('review');
+  const boardLink=boardCard.getByRole('link',{name:lang==='he'?'תוכנית הטיפול':'Open care plan',exact:true});await boardLink.waitFor();
+  assert.ok((await boardLink.getAttribute('href')).includes('focus=joint-plan'));
+  assert.ok((await boardCard.getByRole('link',{name:lang==='he'?'פתיחת הפניות':'Open referrals',exact:true}).getAttribute('href')).includes('focus=referrals'));
+  await boardLink.click();await page.waitForURL(u=>u.hash.includes('focus=joint-plan'));await page.locator('#staff-file-joint-plan [data-joint-care-plan]').waitFor();
+  await page.goto(r.origin+'/?lang='+lang+'#dashboard');
   const work=page.locator('[data-dietitian-worklist]'),link=work.getByRole('link',{name:lang==='he'?'פתיחת תיק התזונה':'Open nutrition file',exact:true});await link.waitFor();
   assert.ok((await link.getAttribute('href')).startsWith('#team?client='));
   await link.click();await page.waitForURL(u=>u.hash.includes('tab=nutrition'));await page.locator('[data-nutrition-pathway]').waitFor();
@@ -88,6 +96,6 @@ try{
   assert.ok(!(await diet.json(planUrl)).items.some(x=>x.id===goalId||x.id===taskId));
   await page.locator('fieldset').getByText(lang==='he'?'נושאים שהדיאטן מבקש לבדוק במעקב הבא (רשות)':'Topics for the dietitian to revisit at follow-up (optional)',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress and withdrawal');
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress, withdrawal and clinical board filters/deep links');
  }
 }finally{await browser?.close();await r?.close();}

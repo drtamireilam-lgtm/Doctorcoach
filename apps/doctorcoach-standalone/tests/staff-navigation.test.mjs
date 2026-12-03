@@ -26,3 +26,7 @@ test('file metric shortcuts preserve only recognized tab-specific destinations a
  assert.deepEqual(staffClientTarget('#team?client=abc&tab=progress&focus=week&record=other'),{client:'abc',tab:'progress',focus:'week'});
  assert.deepEqual(staffClientTarget(staffClientHref(client,'progress','session','x'.repeat(201))),{client,tab:'progress',focus:'session'});
 });
+
+test('clinical board links retain exact clinical file focus without carrying patient content',()=>{
+ for(const focus of ['joint-plan','referrals'])assert.deepEqual(staffClientTarget(staffClientHref('synthetic-client','nutrition',focus)),{client:'synthetic-client',tab:'nutrition',focus});
+});
