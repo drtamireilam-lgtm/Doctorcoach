@@ -1,0 +1,10 @@
+export const exchangeKinds=['question','checkin','feedback'] as const;
+export type ExchangeKind=typeof exchangeKinds[number];
+export const feedbackChoices=['helpful','needs-clarification','not-applicable'] as const;
+export type FeedbackChoice=typeof feedbackChoices[number];
+export type ExchangeRole='patient'|'dietitian';
+export type ExchangeState='open'|'answered'|'closed'|'withdrawn';
+export type NutritionExchange={id:string;author:ExchangeRole;kind:ExchangeKind;prompt:string;dueDay:string|null;response:string|null;feedbackChoice:FeedbackChoice|null;state:ExchangeState;version:number;createdAt:string;updatedAt:string;respondedAt:string|null;closedAt:string|null;withdrawnAt:string|null;canReply:boolean;canClose:boolean;canWithdraw:boolean};
+export type NutritionExchangeBundle={viewer:ExchangeRole;canSend:boolean;today:string;items:NutritionExchange[];offset:number;limited:boolean};
+export const exchangeCopy:Record<ExchangeKind,{he:string;en:string}>={question:{he:'שאלה לדיאטן',en:'Question for dietitian'},checkin:{he:'בקשת דיווח למעקב',en:'Follow-up check-in request'},feedback:{he:'משוב על הליווי',en:'Care feedback'}};
+export const feedbackCopy:Record<FeedbackChoice,{he:string;en:string}>={helpful:{he:'היה ברור ומועיל',en:'Clear and helpful'},'needs-clarification':{he:'אשמח להבהרה נוספת',en:'I need more clarification'},'not-applicable':{he:'לא רלוונטי כרגע',en:'Not applicable right now'}};

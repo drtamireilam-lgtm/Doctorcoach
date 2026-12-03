@@ -21,8 +21,8 @@ export function NotificationBell({go,ownerId,onFeed,refreshKey}:{go:(section:str
  function select(item:NotificationItem){
   if(!openSection(item.section))return;
   const kind=notificationKind(item);
-  if(kind?.startsWith('joint-')){
-   const target=item.section==='dashboard'?'clinical-board-title':kind==='joint-referral-approval'?'referrals-title':'joint-care-title';
+  if(kind?.startsWith('joint-')||kind?.startsWith('nutrition-')){
+   const target=kind.startsWith('nutrition-')?(item.section==='dashboard'?'dietitian-worklist-title':'nutrition-exchanges-title'):item.section==='dashboard'?'clinical-board-title':kind==='joint-referral-approval'?'referrals-title':'joint-care-title';
    let attempts=0;const reveal=()=>{const node=document.getElementById(target);if(node){node.scrollIntoView({block:'start',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});node.focus({preventScroll:true});}else if(++attempts<90)requestAnimationFrame(reveal);};requestAnimationFrame(reveal);
   }
   if(kind==='weekly'){const week=item.id.slice(7);try{sessionStorage.setItem('doctorcoach-weekly-report',week);}catch{}window.dispatchEvent(new CustomEvent('doctorcoach-weekly-report',{detail:{week}}));}

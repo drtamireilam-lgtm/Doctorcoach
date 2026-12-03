@@ -3,11 +3,13 @@ import type {StaffIdentity} from './staff.ts';
 import {staffRoleGuard} from './care-write-guard.ts';
 import {nutritionCredentialGuard} from './nutrition-authority.ts';
 import {CONSENT_REVISION} from './intake.ts';
+import {configuredDietitian} from './nutrition-exchanges-store.ts';
 import {TrainingError} from './training.ts';
 import type {NutritionWorklist} from './nutrition-worklist.ts';
 
 /** A read-only documentation queue. No clinical grading, meal data, measurements or medical notes. */
-export async function nutritionWorklist(db:D1Database,user:StaffIdentity,config:CareConfig={}):Promise<NutritionWorklist>{
+export async function nutritionWorklist(db:D1Database,user:StaffIdentity,config:CareConfig&{liorEmail?:string}={}):Promise<NutritionWorklist>{
+ const configured=configuredDietitian(config),exact=configured!==null&&configured===user.email.toLowerCase();
  const role=staffRoleGuard(user.email,'dietitian',config),credential=nutritionCredentialGuard(user.email);
  // Evaluate role, verified qualification, active nutrition-specific relationship and
  // latest required consents together with the aggregates in a single DB snapshot.
@@ -19,6 +21,7 @@ export async function nutritionWorklist(db:D1Database,user:StaffIdentity,config:
   FROM care_profiles p JOIN care_connections c ON c.client_id=p.user_id
   CROSS JOIN actor a
   WHERE a.roleAllowed=1 AND a.verified=1 AND c.staff_email=? AND c.scope='care' AND c.active=1 AND c.nutrition_access<>0
+   AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE user_id IN (p.user_id,?))
    AND NOT EXISTS (SELECT 1 FROM json_each(?) required WHERE COALESCE((
      SELECT accepted<>0 AND revision=? FROM user_consents
      WHERE user_id=p.user_id AND consent_id=required.value ORDER BY created_at DESC,rowid DESC LIMIT 1
@@ -29,15 +32,17 @@ export async function nutritionWorklist(db:D1Database,user:StaffIdentity,config:
    EXISTS(SELECT 1 FROM wellness_records w WHERE w.client_id=e.id AND w.kind='plan') AS planRecorded,
    (SELECT COUNT(*) FROM wellness_records w WHERE w.client_id=e.id AND w.kind='weekly'
     AND NOT EXISTS(SELECT 1 FROM wellness_records reply WHERE reply.client_id=e.id AND reply.kind='weeklyReview' AND reply.slot=w.slot AND reply.updated_at>=w.updated_at)) AS pendingReviews,
-   (SELECT MAX(day) FROM wellness_records w WHERE w.client_id=e.id AND w.kind='weekly') AS lastWeekly
-  FROM eligible e ORDER BY pendingReviews DESC,e.name,e.id LIMIT 101
+   (SELECT MAX(day) FROM wellness_records w WHERE w.client_id=e.id AND w.kind='weekly') AS lastWeekly,
+   (SELECT COUNT(*) FROM nutrition_exchanges x WHERE x.client_id=e.id AND x.dietitian_email=? AND x.state='open' AND x.author_role='patient') AS communicationPending,
+   (SELECT COUNT(*) FROM nutrition_exchanges x WHERE x.client_id=e.id AND x.dietitian_email=? AND x.state='answered' AND x.author_role='dietitian' AND x.author_id=?) AS communicationReplies
+  FROM eligible e ORDER BY communicationPending+communicationReplies DESC,pendingReviews DESC,e.name,e.id LIMIT 101
  )
  SELECT a.roleAllowed,a.verified,w.* FROM actor a LEFT JOIN worklist w ON 1=1
- ORDER BY w.pendingReviews DESC,w.name,w.id`)
- .bind(...role.args,...credential.args,user.email.toLowerCase(),JSON.stringify(['terms','privacy','health','team']),CONSENT_REVISION)
- .all<{roleAllowed:number;verified:number;id:string|null;name:string|null;assessmentRecorded:number|null;planRecorded:number|null;pendingReviews:number|null;lastWeekly:string|null}>();
+ ORDER BY w.communicationPending+w.communicationReplies DESC,w.pendingReviews DESC,w.name,w.id`)
+ .bind(...role.args,...credential.args,user.email.toLowerCase(),user.userId,JSON.stringify(['terms','privacy','health','team']),CONSENT_REVISION,exact?configured!:'',exact?configured!:'',user.userId)
+ .all<{roleAllowed:number;verified:number;id:string|null;name:string|null;assessmentRecorded:number|null;planRecorded:number|null;pendingReviews:number|null;lastWeekly:string|null;communicationPending:number|null;communicationReplies:number|null}>();
  const first=result.results[0];if(!first?.roleAllowed)throw new TrainingError('לוח התזונה זמין לדיאטן פעיל בלבד.',403);
  if(!first.verified)return {state:'verification-required',clients:[],limited:false};
  const rows=result.results.filter(r=>r.id!==null);
- return {state:'ready',limited:rows.length>100,clients:rows.slice(0,100).map(r=>({id:r.id!,name:r.name??'',assessmentRecorded:!!r.assessmentRecorded,planRecorded:!!r.planRecorded,pendingReviews:r.pendingReviews??0,lastWeekly:r.lastWeekly}))};
+ return {state:'ready',limited:rows.length>100,clients:rows.slice(0,100).map(r=>({id:r.id!,name:r.name??'',assessmentRecorded:!!r.assessmentRecorded,planRecorded:!!r.planRecorded,pendingReviews:r.pendingReviews??0,lastWeekly:r.lastWeekly,...(exact?{communicationPending:r.communicationPending??0,communicationReplies:r.communicationReplies??0}:{})}))};
 }

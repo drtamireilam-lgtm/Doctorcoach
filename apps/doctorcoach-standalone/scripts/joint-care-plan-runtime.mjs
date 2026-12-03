@@ -91,8 +91,23 @@ try{
  assert.equal((await patient.request(knowledge,{id:knowledgeId,action:'withdraw',version:kp.version,confirmed:true})).status,403);
  await owner.json(knowledge,{id:knowledgeId,action:'withdraw',version:kp.version,confirmed:true});
  assert.deepEqual((await patient.json(knowledge)).materials,[]);
+ const exchange='/api/nutrition-exchanges',exchangeStaff=exchange+'?client='+patient.id;
+ const commAlerts=async a=>Object.fromEntries((await a.json('/api/notifications')).items.filter(x=>x.id.startsWith('nutrition-communication:')).map(x=>[x.kind,x.count]));
+ const questionId=randomUUID(),requestId=randomUUID();
+ const q=(await patient.json(exchange,{action:'create',id:questionId,kind:'question',prompt:'SYNTHETIC private question',confirmed:true})).items.find(x=>x.id===questionId);
+ const req=(await diet.json(exchangeStaff,{action:'create',id:requestId,kind:'feedback',prompt:'SYNTHETIC feedback request',dueDay:todayIsrael(),confirmed:true})).items.find(x=>x.id===requestId);
+ for(const a of [owner,other]){assert.equal((await a.request(exchangeStaff)).status,403);assert.deepEqual(await commAlerts(a),{});}
+ assert.deepEqual(await commAlerts(diet),{'nutrition-incoming':1});assert.deepEqual(await commAlerts(patient),{'nutrition-due':1});
+ assert.equal((await diet.json('/api/nutrition-worklist')).clients[0].communicationPending,1);
+ const answered=(await diet.json(exchangeStaff,{action:'reply',id:questionId,version:q.version,response:'SYNTHETIC manual reply',confirmed:true})).items.find(x=>x.id===questionId);
+ const feedback=(await patient.json(exchange,{action:'reply',id:requestId,version:req.version,response:'SYNTHETIC feedback',feedbackChoice:'helpful',confirmed:true})).items.find(x=>x.id===requestId);
+ assert.equal(feedback.feedbackChoice,'helpful');assert.deepEqual(await commAlerts(diet),{'nutrition-reply':1});assert.deepEqual(await commAlerts(patient),{'nutrition-reply':1});
+ assert.equal((await patient.request(exchange)).headers.get('cache-control'),'private, no-store');
+ await diet.json(exchangeStaff,{action:'close',id:requestId,version:feedback.version,confirmed:true});
+ await patient.json(exchange,{action:'withdraw',id:questionId,version:answered.version,confirmed:true});
+ assert.ok(!(await diet.json(exchangeStaff)).items.some(x=>x.id===questionId));assert.deepEqual(await commAlerts(diet),{});assert.deepEqual(await commAlerts(patient),{});
   const result=await patient.request(p);assert.equal(result.status,200);assert.equal(result.headers.get('cache-control'),'private, no-store');
  const boardResponse=await owner.request(board);assert.equal(boardResponse.status,200);assert.equal(boardResponse.headers.get('cache-control'),'private, no-store');
  assert.equal((await diet.json(board+'?q=nonmatching')).clients.length,0);
- console.log('PASS actual built isolated Worker: all assigned roles, explicit sharing, progress, revocation, scoped clinical board, in-app notifications, scoped nutrition follow-up, condition pathways, professional knowledge approvals, scoped clinical workspace and scheduling, and private no-store');
+ console.log('PASS actual built isolated Worker: all assigned roles, explicit sharing, progress, revocation, scoped clinical board, in-app notifications, scoped nutrition follow-up, condition pathways, professional knowledge approvals, scoped clinical workspace and scheduling, private nutrition exchanges and reminders, and private no-store');
 }finally{await r?.close();}

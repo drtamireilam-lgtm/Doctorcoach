@@ -33,6 +33,8 @@ try{
   const approved=(await diet.json(knowledgeUrl,{id:knowledgeId,action:'approve',version:draft.version,confirmed:true})).drafts.find(x=>x.id===knowledgeId);
   await owner.json(knowledgeUrl,{id:knowledgeId,action:'publish',version:approved.version,confirmed:true});
   await owner.json(knowledgeUrl,{id:randomUUID(),action:'create',title:privateTitle,topic:'appointments',body:'SYNTHETIC private draft',sources:'SYNTHETIC source',confirmed:true});
+  const exchangeUrl='/api/nutrition-exchanges?client='+actor.id,requestId=randomUUID(),requestText='SYNTHETIC private feedback request '+lang,questionText='SYNTHETIC private question '+lang,replyText='SYNTHETIC dietitian reply '+lang;
+  await diet.json(exchangeUrl,{action:'create',id:requestId,kind:'feedback',prompt:requestText,dueDay:todayIsrael(),confirmed:true});
   const appointmentTitle='SYNTHETIC appointment '+lang,appointmentId=await seedNutritionAppointment(r,diet,actor,appointmentTitle),clinicalUrl='/api/clinical-workspace?client='+actor.id;
   const referralId=randomUUID(),referralSummary='SYNTHETIC referral '+lang;
   const pathwayUrl='/api/condition-pathways?client='+actor.id,pathwayId=randomUUID(),pathwayFocus='SYNTHETIC pathway '+lang,checkinText='SYNTHETIC check-in '+lang;
@@ -60,6 +62,15 @@ try{
   const patientWorkspace=page.locator('[data-clinical-workspace]');await patientWorkspace.locator('[data-period-report]').waitFor();
   await patientWorkspace.locator('[data-clinical-appointment="'+appointmentId+'"]').getByText(appointmentTitle,{exact:true}).waitFor();
   assert.equal(await patientWorkspace.getByRole('button',{name:lang==='he'?'קביעת מועד מוסכם':'Set agreed time'}).count(),0);
+  const patientComms=page.locator('[data-nutrition-exchanges]'),requestCard=patientComms.locator('[data-nutrition-exchange="'+requestId+'"]');
+  await requestCard.getByRole('button',{name:lang==='he'?'מענה':'Reply',exact:true}).click();
+  const feedbackForm=patientComms.getByRole('form',{name:lang==='he'?'מענה לפנייה':'Reply to exchange'});
+  await feedbackForm.getByLabel(lang==='he'?'בחירת משוב':'Feedback choice').selectOption('helpful');await feedbackForm.locator('textarea').fill('SYNTHETIC patient feedback '+lang);
+  await feedbackForm.locator('input[type=checkbox]').check();await feedbackForm.locator('button[type=submit]').click();await feedbackForm.waitFor({state:'hidden'});
+  await patientComms.getByRole('button',{name:lang==='he'?'שאלה או משוב חדשים':'New question or feedback',exact:true}).click();
+  const questionForm=patientComms.getByRole('form',{name:lang==='he'?'פנייה תזונתית חדשה':'New nutrition exchange'});
+  await questionForm.locator('textarea').fill(questionText);await questionForm.locator('input[type=checkbox]').check();await questionForm.locator('button[type=submit]').click();await questionForm.waitFor({state:'hidden'});
+  const question=(await actor.json('/api/nutrition-exchanges')).items.find(x=>x.prompt===questionText);assert.ok(question);assert.equal((await owner.request(exchangeUrl)).status,403);
   const patientKnowledge=page.locator('[data-nutrition-knowledge]');
   await patientKnowledge.getByRole('heading',{name:knowledgeTitle,exact:true}).waitFor();
   assert.equal(await patientKnowledge.getByRole('heading',{name:privateTitle,exact:true}).count(),0);
@@ -150,7 +161,17 @@ try{
   await page.goto(r.origin+'/?lang='+lang+'#dashboard');
   const work=page.locator('[data-dietitian-worklist]'),link=work.getByRole('link',{name:lang==='he'?'פתיחת תיק התזונה':'Open nutrition file',exact:true});await link.waitFor();
   assert.ok((await link.getAttribute('href')).startsWith('#team?client='));
+  await work.getByRole('link',{name:lang==='he'?'פתיחת תקשורת פרטית':'Open private communication',exact:true}).waitFor();
+  assert.ok((await work.getByRole('link',{name:lang==='he'?'פתיחת תקשורת פרטית':'Open private communication',exact:true}).getAttribute('href')).includes('focus=communication'));
   await link.click();await page.waitForURL(u=>u.hash.includes('tab=nutrition'));await page.locator('[data-nutrition-pathway]').waitFor();
+  const staffComms=page.locator('[data-nutrition-exchanges]'),staffQuestion=staffComms.locator('[data-nutrition-exchange="'+question.id+'"]');
+  await staffQuestion.getByRole('button',{name:lang==='he'?'מענה':'Reply',exact:true}).click();
+  const replyForm=staffComms.getByRole('form',{name:lang==='he'?'מענה לפנייה':'Reply to exchange'});
+  await replyForm.locator('textarea').fill(replyText);await replyForm.locator('input[type=checkbox]').check();await replyForm.locator('button[type=submit]').click();await replyForm.waitFor({state:'hidden'});
+  const answeredQuestion=(await actor.json('/api/nutrition-exchanges')).items.find(x=>x.id===question.id);assert.equal(answeredQuestion.response,replyText);
+  const answeredReq=(await diet.json(exchangeUrl)).items.find(x=>x.id===requestId);assert.equal(answeredReq.feedbackChoice,'helpful');
+  await diet.json(exchangeUrl,{action:'close',id:requestId,version:answeredReq.version,confirmed:true});
+  await actor.json('/api/nutrition-exchanges',{action:'withdraw',id:question.id,version:answeredQuestion.version,confirmed:true});
   const sharedWorkspace=page.locator('[data-clinical-workspace]');await sharedWorkspace.locator('[data-period-report]').waitFor();
   const appointment=sharedWorkspace.locator('[data-clinical-appointment="'+appointmentId+'"]');
   await appointment.getByRole('button',{name:lang==='he'?'קביעת מועד מוסכם':'Set agreed time',exact:true}).click();
@@ -191,6 +212,6 @@ try{
   await staffFollowup.locator('form button[type=submit]').click();await staffFollowup.locator('dd').getByText(visitSummary,{exact:true}).waitFor();
   assert.ok((await actor.json('/api/wellness')).records.some(x=>x.kind==='nutritionVisit'&&x.data.summary===visitSummary));
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress, withdrawal and clinical board filters/deep links; in-app clinical notifications; manual lab and nutrition visit follow-up; condition pathways and consent; private education drafts and review; shared workspace, scoped scheduling and clinical follow-up link');
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress, withdrawal and clinical board filters/deep links; in-app clinical notifications; manual lab and nutrition visit follow-up; condition pathways and consent; private education drafts and review; shared workspace, scoped scheduling and clinical follow-up link; private nutrition communication and structured feedback');
  }
 }finally{await browser?.close();await r?.close();}

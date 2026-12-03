@@ -28,5 +28,5 @@ test('file metric shortcuts preserve only recognized tab-specific destinations a
 });
 
 test('clinical board links retain exact clinical file focus without carrying patient content',()=>{
- for(const focus of ['joint-plan','referrals','joint-workspace','followup'])assert.deepEqual(staffClientTarget(staffClientHref('synthetic-client','nutrition',focus)),{client:'synthetic-client',tab:'nutrition',focus});
+ for(const focus of ['joint-plan','referrals','joint-workspace','followup','communication'])assert.deepEqual(staffClientTarget(staffClientHref('synthetic-client','nutrition',focus)),{client:'synthetic-client',tab:'nutrition',focus});
 });

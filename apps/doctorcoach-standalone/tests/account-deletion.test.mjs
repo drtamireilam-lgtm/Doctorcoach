@@ -53,6 +53,7 @@ test('purge covers every owned table, removes dependent records and only exact o
  const pathwayId=crypto.randomUUID();
  f.sql.prepare("INSERT INTO condition_pathways(id,client_id,author_id,author_role,physician_email,dietitian_email,condition_key,focus,consent_state,created_at,updated_at,consent_at) VALUES(?,?,?,'physician',?,?,'other','Synthetic focus','shared','2026-12-01','2026-12-01','2026-12-01')").run(pathwayId,client.userId,doctor.userId,doctor.email,'dietitian@example.test');
  f.sql.prepare("INSERT INTO condition_pathway_checkins(id,pathway_id,client_id,observations,questions,context,created_at,updated_at) VALUES(?,?,?,'Synthetic observation','','','2026-12-01','2026-12-01')").run(crypto.randomUUID(),pathwayId,client.userId);
+ f.sql.prepare("INSERT INTO nutrition_exchanges(id,client_id,dietitian_email,author_id,author_role,kind,prompt,created_at,updated_at) VALUES(?,?,?,?,'patient','question','Synthetic question','2026-12-01','2026-12-01')").run(crypto.randomUUID(),client.userId,'dietitian@example.test',client.userId);
  // Seed each direct scope not already populated; defaults are left to the schema.
  for(const [table,col] of deletionScopes){if(f.sql.prepare(`SELECT COUNT(*) n FROM ${table} WHERE ${col}=?`).get(client.userId).n)continue;
   const info=f.sql.prepare(`PRAGMA table_info(${table})`).all();const columns=info.filter(c=>c.name===col||c.notnull&&c.dflt_value===null);
@@ -66,6 +67,14 @@ test('purge covers every owned table, removes dependent records and only exact o
  assert.deepEqual(f.sql.prepare('SELECT * FROM training_access WHERE user_id=?').get(stranger.userId),other);
  assert.deepEqual([...f.keys],['videos/unrelated/keep']);assert.equal((await deletionStatus(f.db,client.userId)).state,'deleted');
  const calls=f.removed.length;assert.equal((await f.store.execute(doctor,f.payload)).alreadyCompleted,true);assert.equal(f.removed.length,calls);
+});
+test('former professional participation in another patient exchange requires separate deletion handling',async t=>{
+ const f=await fixture(t),id=crypto.randomUUID();
+ f.sql.prepare("INSERT INTO nutrition_exchanges(id,client_id,dietitian_email,author_id,author_role,kind,prompt,created_at,updated_at) VALUES(?,?,?,?,'dietitian','checkin','Synthetic request','2026-12-01','2026-12-01')").run(id,stranger.userId,client.email,client.userId);
+ await assert.rejects(()=>f.store.preview(doctor,f.payload.id),e=>e.status===403);await assert.rejects(()=>f.store.execute(doctor,f.payload),e=>e.status===403);
+ f.sql.prepare('DELETE FROM nutrition_exchanges WHERE id=?').run(id);
+ f.sql.prepare("INSERT INTO nutrition_exchanges(id,client_id,dietitian_email,author_id,author_role,kind,prompt,response,responder_id,state,created_at,updated_at,responded_at) VALUES(?,?,?,?,'patient','question','Synthetic question','Synthetic reply',?,'answered','2026-12-01','2026-12-01','2026-12-01')").run(id,stranger.userId,client.email,stranger.userId,client.userId);
+ await assert.rejects(()=>f.store.preview(doctor,f.payload.id),e=>e.status===403);await assert.rejects(()=>f.store.execute(doctor,f.payload),e=>e.status===403);
 });
 test('storage failure locks access but does not falsely complete or discard retry metadata',async t=>{
  const f=await fixture(t);f.failFiles(true);await assert.rejects(f.store.execute(doctor,f.payload));
