@@ -55,8 +55,18 @@ try{
  await diet.json('/api/wellness',{id:visitId,clientId:patient.id,kind:'nutritionVisit',day,version:0,data:{summary:'SYNTHETIC visit',recommendations:'SYNTHETIC documented discussion'}});
  assert.ok((await patient.json('/api/wellness')).records.some(x=>x.id===visitId));
  assert.ok(!(await owner.json(nutritionFile)).records.some(x=>x.id===visitId));
+  const path='/api/condition-pathways',pathStaff=path+'?client='+patient.id,pathId=randomUUID(),checkinId=randomUUID();
+ const draft=(await owner.json(pathStaff,{id:pathId,action:'create',condition:'crohn',focus:'SYNTHETIC documentation focus',confirmed:true})).pathways.find(x=>x.id===pathId);
+ assert.equal(draft.consent,'pending');assert.ok(!(await diet.json(pathStaff)).pathways.some(x=>x.id===pathId));
+ const shared=(await patient.json(path,{id:pathId,action:'share',version:draft.version,confirmed:true})).pathways.find(x=>x.id===pathId);
+ assert.equal(shared.consent,'shared');
+ const checkin=(await patient.json(path,{id:checkinId,pathwayId:pathId,version:shared.version,action:'submit',observations:'SYNTHETIC observation',confirmed:true})).pathways.find(x=>x.id===pathId).checkins[0];
+ assert.ok((await diet.json(pathStaff)).pathways.find(x=>x.id===pathId).checkins.some(x=>x.id===checkinId));
+ await patient.json(path,{id:checkinId,version:checkin.version,action:'withdraw-checkin',confirmed:true});assert.deepEqual((await owner.json(pathStaff)).pathways.find(x=>x.id===pathId).checkins,[]);
+ await patient.json(path,{id:pathId,version:shared.version,action:'revoke',confirmed:true});assert.ok(!(await diet.json(pathStaff)).pathways.some(x=>x.id===pathId));
+ assert.equal((await other.request(pathStaff)).status,403);
   const result=await patient.request(p);assert.equal(result.status,200);assert.equal(result.headers.get('cache-control'),'private, no-store');
  const boardResponse=await owner.request(board);assert.equal(boardResponse.status,200);assert.equal(boardResponse.headers.get('cache-control'),'private, no-store');
  assert.equal((await diet.json(board+'?q=nonmatching')).clients.length,0);
- console.log('PASS actual built isolated Worker: all assigned roles, explicit sharing, progress, revocation, scoped clinical board, in-app notifications, scoped nutrition follow-up and private no-store');
+ console.log('PASS actual built isolated Worker: all assigned roles, explicit sharing, progress, revocation, scoped clinical board, in-app notifications, scoped nutrition follow-up, condition pathways and private no-store');
 }finally{await r?.close();}

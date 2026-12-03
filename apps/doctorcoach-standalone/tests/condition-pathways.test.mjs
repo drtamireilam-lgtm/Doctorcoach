@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {platform,doctor,coach,client,stranger,verifySyntheticDietitian} from './platform-db.mjs';
+import {conditionPathwaysStore} from '../lib/condition-pathways-store.ts';
+import {conditions,conditionCopy} from '../lib/condition-pathways.ts';
+import {onboardingStore} from '../lib/onboarding-store.ts';
+import {CONSENT_REVISION} from '../lib/intake.ts';
+const diet={userId:'dietitian-synthetic',email:'diet@example.test'};
+const config={adminEmails:doctor.email,clinicianEmails:doctor.email,ownerProgramEmails:doctor.email,liorEmail:diet.email,exclusiveMedical:true};
+const proposal=(other={})=>({id:randomUUID(),action:'create',condition:'diabetes',focus:'SYNTHETIC discussion focus',dueDay:'2027-01-01',confirmed:true,...other});
+const change=(r,action,extra={})=>({id:r.id,version:r.version,action,confirmed:true,...extra});
+const checkin=(p,extra={})=>({id:randomUUID(),action:'submit',pathwayId:p.id,version:p.version,observations:'SYNTHETIC personal observations',context:'SYNTHETIC context',questions:'SYNTHETIC questions',confirmed:true,...extra});
+async function fixture(t){
+ const f=platform(t);await f.connect();await f.care.saveStaff(doctor,{email:diet.email,name:'Synthetic dietitian',role:'dietitian',active:true});verifySyntheticDietitian(f,diet.email);
+ const invite=await f.care.createInvite(doctor,{emails:[doctor.email,diet.email]});await f.care.acceptInvite(client,{code:invite.code,consent:true});
+ return {...f,store:conditionPathwaysStore(f.db,config),u:client.userId};
+}
+test('physician or exact dietitian proposes pathway; patient individually consents to pathway and each check-in; withdrawal removes access',async t=>{
+ const f=await fixture(t),u=f.u,p=proposal();
+ for(const a of [coach,stranger,client])await assert.rejects(()=>f.store.change(a,u,p),e=>e.status===403);
+ const draft=(await f.store.change(doctor,u,p)).pathways[0];assert.equal(draft.consent,'pending');
+ assert.deepEqual((await f.store.list(diet,u)).pathways,[]);
+ await assert.rejects(()=>f.store.change(client,u,checkin(draft)),e=>e.status===409);
+ const shared=(await f.store.change(client,u,change(draft,'share'))).pathways[0];
+ assert.equal(shared.consent,'shared');assert.equal((await f.store.list(diet,u)).pathways[0].focus,p.focus);
+ await assert.rejects(()=>f.store.change(diet,u,checkin(shared)),e=>e.status===403);
+ await assert.rejects(()=>f.store.change(client,u,checkin(shared,{confirmed:false})),e=>e.status===400);
+ const c=checkin(shared),saved=(await f.store.change(client,u,c)).pathways[0].checkins[0];assert.equal(saved.observations,c.observations);
+ assert.equal((await f.store.list(doctor,u)).pathways[0].checkins[0].id,c.id);assert.equal((await f.store.list(diet,u)).pathways[0].checkins[0].id,c.id);
+ await assert.rejects(()=>f.store.change(client,u,{...c,id:randomUUID(),version:draft.version}),e=>e.status===409);
+ await f.store.change(client,u,change(saved,'withdraw-checkin'));assert.deepEqual((await f.store.list(diet,u)).pathways[0].checkins,[]);
+ assert.equal((await f.store.list(client,u)).pathways[0].checkins[0].state,'withdrawn');
+ await f.store.change(client,u,change(shared,'revoke'));assert.deepEqual((await f.store.list(doctor,u)).pathways,[]);assert.deepEqual((await f.store.list(diet,u)).pathways,[]);
+ await assert.rejects(()=>f.store.change(client,u,checkin(shared)),e=>e.status===409);
+ const e=await onboardingStore(f.db,config).export(client);assert.ok(e.conditionPathways.some(x=>x.id===p.id));assert.ok(e.conditionPathwayCheckins.some(x=>x.id===c.id));assert.ok(!JSON.stringify(e.conditionPathways).includes(diet.email));
+});
+test('reverse author, all condition labels, exact team, credentials, current consent and account lock fail closed',async t=>{
+ const f=await fixture(t),u=f.u;
+ for(const condition of conditions)assert.ok(conditionCopy[condition].promptHe&&conditionCopy[condition].promptEn);
+ await assert.rejects(()=>f.store.change(diet,u,proposal({condition:'unknown'})),e=>e.status===400);
+ const draft=(await f.store.change(diet,u,proposal({condition:'pku'}))).pathways[0];assert.equal(draft.author,'dietitian');assert.deepEqual((await f.store.list(doctor,u)).pathways,[]);
+ const shared=(await f.store.change(client,u,change(draft,'share'))).pathways[0];
+ const c=(await f.store.change(client,u,checkin(shared))).pathways[0].checkins[0];
+ assert.deepEqual((await conditionPathwaysStore(f.db,{...config,liorEmail:undefined}).list(doctor,u)).pathways,[]);
+ f.sql.prepare('UPDATE nutrition_credentials SET active=0 WHERE email=?').run(diet.email);
+ assert.deepEqual((await f.store.list(doctor,u)).pathways,[]);assert.deepEqual((await f.store.list(diet,u)).pathways,[]);
+ await assert.rejects(()=>f.store.change(client,u,checkin(shared)),e=>e.status===409);
+ verifySyntheticDietitian(f,diet.email);
+ f.sql.prepare("INSERT INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,?,?,0,?)").run(randomUUID(),u,'health',CONSENT_REVISION,'2099-01-01T00:00:00Z');
+ assert.deepEqual((await f.store.list(doctor,u)).pathways,[]);
+ await f.store.change(client,u,change(c,'withdraw-checkin'));await f.store.change(client,u,change(shared,'revoke'));
+ assert.equal((await f.store.list(client,u)).pathways[0].consent,'revoked');
+});
+test('decline, cancel and foreign IDs remain bounded to patient; deletion barriers prevent late writes',async t=>{
+ const f=await fixture(t),u=f.u,p=proposal(),draft=(await f.store.change(doctor,u,p)).pathways[0];
+ await assert.rejects(()=>f.store.change(stranger,stranger.userId,change(draft,'share')),e=>e.status===409);
+ await f.store.change(client,u,change(draft,'decline'));assert.deepEqual((await f.store.list(diet,u)).pathways,[]);
+ const q=proposal(),pending=(await f.store.change(doctor,u,q)).pathways.find(x=>x.id===q.id);
+ await assert.rejects(()=>f.store.change(diet,u,change(pending,'cancel')),e=>e.status===409);
+ await f.store.change(doctor,u,change(pending,'cancel'));assert.equal((await f.store.list(client,u)).pathways.find(x=>x.id===q.id).consent,'cancelled');
+ f.sql.prepare("INSERT INTO account_deletions(user_id,request_id,state,reviewer_id,started_at) VALUES(?,?,'deleting',?,?)").run(u,randomUUID(),doctor.userId,new Date().toISOString());
+ await assert.rejects(()=>f.store.change(doctor,u,proposal()),e=>e.status===409);
+ assert.throws(()=>f.sql.prepare("UPDATE condition_pathways SET focus=? WHERE id=?").run('Late observation',q.id),/account deletion write barrier/);
+});

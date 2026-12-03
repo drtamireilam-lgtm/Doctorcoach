@@ -27,6 +27,9 @@ try{
  browser=await chromium.launch({headless:true,executablePath:process.env.DC_CHROMIUM||undefined,args:['--no-sandbox']});
  for(const lang of ['he','en']){
   const referralId=randomUUID(),referralSummary='SYNTHETIC referral '+lang;
+  const pathwayUrl='/api/condition-pathways?client='+actor.id,pathwayId=randomUUID(),pathwayFocus='SYNTHETIC pathway '+lang,checkinText='SYNTHETIC check-in '+lang;
+  await owner.json(pathwayUrl,{id:pathwayId,action:'create',condition:'diabetes',focus:pathwayFocus,confirmed:true});
+  assert.ok(!(await diet.json(pathwayUrl)).pathways.some(x=>x.id===pathwayId));
   const planUrl='/api/joint-care-plan?client='+actor.id,goalId=randomUUID(),goalTitle='SYNTHETIC joint goal '+lang,taskId=randomUUID(),taskTitle='SYNTHETIC joint task '+lang;
   await owner.json(planUrl,{action:'create',id:goalId,kind:'goal',assignee:'patient',title:goalTitle,detail:'SYNTHETIC discussion item',confirmed:true});
   await owner.json(planUrl,{action:'create',id:taskId,kind:'task',assignee:'dietitian',title:taskTitle,detail:'SYNTHETIC follow-up item',dueDay:todayIsrael(),confirmed:true});
@@ -68,7 +71,16 @@ try{
   await planConfirm.locator('input[type=checkbox]').check();await planConfirm.getByRole('button',{name:lang==='he'?'אישור':'Confirm',exact:true}).click();
   await goal.getByRole('button',{name:lang==='he'?'מבקש/ת בדיקה':'Review requested',exact:true}).waitFor({state:'hidden'});
   assert.ok((await diet.json(planUrl)).items.some(x=>x.id===goalId&&x.progress==='needs-review'));
-  const pathway=page.locator('[data-nutrition-pathway]');await pathway.getByRole('button',{name:new RegExp(lang==='he'?'הערכה ראשונית':'Initial assessment')}).click();console.log('assessment tab',lang,await page.locator('[role=tab][aria-selected=true]').allTextContents());
+  const condition=page.locator('[data-condition-pathways]'),conditionCard=condition.locator('article').filter({hasText:pathwayFocus});
+  await conditionCard.getByRole('button',{name:lang==='he'?'אישור שיתוף':'Approve sharing',exact:true}).click();
+  const pathConfirm=condition.getByRole('group',{name:lang==='he'?'אישור פעולה במסלול':'Confirm pathway action'});await pathConfirm.locator('input[type=checkbox]').check();await pathConfirm.getByRole('button',{name:lang==='he'?'אישור':'Confirm',exact:true}).click();
+  await conditionCard.getByRole('button',{name:lang==='he'?'ביטול שיתוף המסלול':'Withdraw pathway sharing',exact:true}).waitFor();
+  await conditionCard.locator('form textarea').first().fill(checkinText);
+  await conditionCard.locator('form input[type=checkbox]').check();
+  await conditionCard.locator('form button[type=submit]').click();
+  await conditionCard.getByText(checkinText,{exact:true}).waitFor();
+  assert.ok((await diet.json(pathwayUrl)).pathways.find(x=>x.id===pathwayId).checkins.some(x=>x.observations===checkinText));
+    const pathway=page.locator('[data-nutrition-pathway]');await pathway.getByRole('button',{name:new RegExp(lang==='he'?'הערכה ראשונית':'Initial assessment')}).click();console.log('assessment tab',lang,await page.locator('[role=tab][aria-selected=true]').allTextContents());
   await page.waitForFunction(()=>['SYNTHETIC medications','SYNTHETIC lab context'].every(value=>Array.from(document.querySelectorAll('textarea')).some(t=>t.value===value&&t.getBoundingClientRect().height>0)));
   await pathway.getByRole('button',{name:new RegExp(lang==='he'?'מעקב שבועי':'Weekly check-in')}).click();
   await page.locator('fieldset').getByText(lang==='he'?'תיאבון השבוע (רשות)':'Appetite this week (optional)',{exact:true}).waitFor();
@@ -118,13 +130,19 @@ try{
   assert.ok(!(await diet.json(planUrl)).items.some(x=>x.id===goalId||x.id===taskId));
   await page.locator('fieldset').getByText(lang==='he'?'נושאים שהדיאטן מבקש לבדוק במעקב הבא (רשות)':'Topics for the dietitian to revisit at follow-up (optional)',{exact:true}).waitFor();
   await page.getByRole('tab',{name:lang==='he'?'מעקב קליני':'Clinical follow-up',exact:true}).click();
-  const staffFollowup=page.locator('[data-nutrition-followup]'),visitSummary='SYNTHETIC nutrition visit '+lang;
+  const staffPath=page.locator('[data-condition-pathways]').locator('article').filter({hasText:pathwayFocus});
+  await staffPath.getByText(checkinText,{exact:true}).waitFor();
+  const currentPath=(await actor.json('/api/condition-pathways')).pathways.find(x=>x.id===pathwayId),currentCheckin=currentPath.checkins.find(x=>x.observations===checkinText);
+  await actor.json('/api/condition-pathways',{id:currentCheckin.id,version:currentCheckin.version,action:'withdraw-checkin',confirmed:true});
+  assert.deepEqual((await diet.json(pathwayUrl)).pathways.find(x=>x.id===pathwayId).checkins,[]);
+  await actor.json('/api/condition-pathways',{id:pathwayId,version:currentPath.version,action:'revoke',confirmed:true});
+    const staffFollowup=page.locator('[data-nutrition-followup]'),visitSummary='SYNTHETIC nutrition visit '+lang;
   await staffFollowup.locator('dd').getByText(testName,{exact:true}).waitFor();
   await staffFollowup.getByLabel(lang==='he'?'הערכה וסיכום המפגש':'Assessment and visit summary').fill(visitSummary);
   await staffFollowup.getByLabel(lang==='he'?'המלצות שתועדו במפגש':'Recommendations documented at the visit').fill('SYNTHETIC documented discussion');
   await staffFollowup.locator('form button[type=submit]').click();await staffFollowup.locator('dd').getByText(visitSummary,{exact:true}).waitFor();
   assert.ok((await actor.json('/api/wellness')).records.some(x=>x.kind==='nutritionVisit'&&x.data.summary===visitSummary));
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress, withdrawal and clinical board filters/deep links; in-app clinical notifications; manual lab and nutrition visit follow-up');
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress, withdrawal and clinical board filters/deep links; in-app clinical notifications; manual lab and nutrition visit follow-up; condition pathways and consent');
  }
 }finally{await browser?.close();await r?.close();}

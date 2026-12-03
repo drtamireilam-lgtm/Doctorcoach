@@ -1,0 +1,7 @@
+# DoctorCoach Clinical Nutrition 25.0 — condition-specific documentation pathways (candidate)
+
+- Both exact configured professionals (Tamir and Lior), with current grants and verified dietitian credentials, may propose a documentation pathway and manually select a follow-up topic/date. Types cover diabetes, Crohn's, ulcerative colitis, PKU, homocystinuria and other medical conditions. Categories are not diagnoses or automatic treatment eligibility.
+- Patient must explicitly approve each pathway before it is shared with both. Each questionnaire/check-in contains a condition-specific descriptive prompt, optional contextual information and questions, and requires separate explicit approval to share. The patient can withdraw each report or the whole pathway. Staff see only currently shared reports within current consent and exact pair; author can withdraw their own pathway.
+- No automatic diagnosis, nutrition prescriptions, dosing, dietary limits, clinical recommendations, triage or condition-specific service availability; no external notifications. Public future-service disclosure remains unchanged. Nothing is automatically published or referred.
+- New additive migration 0076 creates two tables, three indexes and four account-deletion barriers; composite foreign key prevents cross-patient check-ins. Patient export and existing account deletion include both tables. No live DB migration or deploy without approval.
+- All tests use synthetic identities. No Lior real role or environment configuration changes. Prior release 167 remains active in LAB.
