@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {CONSENT_REVISION} from '../lib/intake.ts';
 import {todayIsrael} from '../lib/wellness.ts';
+import {shiftCalendarDay} from '../lib/training-calendar.ts';
+import {seedNutritionAppointment} from '../standalone/scripts/fixtures/nutrition-appointment.mjs';
 import {pilotRuntime} from '../standalone/scripts/fixtures/pilot-runtime.mjs';
 let r;
 try{
@@ -62,7 +64,19 @@ try{
  assert.equal(shared.consent,'shared');
  const checkin=(await patient.json(path,{id:checkinId,pathwayId:pathId,version:shared.version,action:'submit',observations:'SYNTHETIC observation',confirmed:true})).pathways.find(x=>x.id===pathId).checkins[0];
  assert.ok((await diet.json(pathStaff)).pathways.find(x=>x.id===pathId).checkins.some(x=>x.id===checkinId));
+ const clinical='/api/clinical-workspace',clinicalStaff=clinical+'?client='+patient.id;
+ const appointmentId=await seedNutritionAppointment(r,diet,patient);
+ for(const a of [patient,diet,owner]){
+  const response=await a.json(a===patient?clinical:clinicalStaff);assert.equal(response.report.activePathways,1);assert.equal(response.report.sharedCheckins,1);assert.ok(response.appointments.some(x=>x.id===appointmentId));assert.ok(!JSON.stringify(response).includes('SYNTHETIC PRIVATE'));assert.equal(response.canManageAppointments,a===diet);
+ }
+ assert.equal((await other.request(clinicalStaff)).status,403);assert.equal((await patient.request(clinical,{id:appointmentId,action:'schedule',version:1,localTime:shiftCalendarDay(day,2)+'T12:00',confirmed:true})).status,403);
+ assert.equal((await owner.request(clinicalStaff,{id:appointmentId,action:'schedule',version:1,localTime:shiftCalendarDay(day,2)+'T12:00',confirmed:true})).status,403);
+ const scheduled=(await diet.json(clinicalStaff,{id:appointmentId,action:'schedule',version:1,localTime:shiftCalendarDay(day,2)+'T12:00',confirmed:true})).appointments.find(x=>x.id===appointmentId);
+ assert.equal(scheduled.state,'scheduled');assert.equal(scheduled.version,2);assert.equal((await patient.json(clinical)).appointments.find(x=>x.id===appointmentId).startsAt,scheduled.startsAt);
+ assert.equal((await owner.json(board+'?filter=appointments')).clients[0].nextNutritionAt,scheduled.startsAt);
+ assert.equal((await diet.request(clinicalStaff)).headers.get('cache-control'),'private, no-store');
  await patient.json(path,{id:checkinId,version:checkin.version,action:'withdraw-checkin',confirmed:true});assert.deepEqual((await owner.json(pathStaff)).pathways.find(x=>x.id===pathId).checkins,[]);
+ assert.equal((await diet.json(clinicalStaff)).report.sharedCheckins,0);
  await patient.json(path,{id:pathId,version:shared.version,action:'revoke',confirmed:true});assert.ok(!(await diet.json(pathStaff)).pathways.some(x=>x.id===pathId));
  assert.equal((await other.request(pathStaff)).status,403);
  const knowledge='/api/nutrition-knowledge',knowledgeId=randomUUID();
@@ -80,5 +94,5 @@ try{
   const result=await patient.request(p);assert.equal(result.status,200);assert.equal(result.headers.get('cache-control'),'private, no-store');
  const boardResponse=await owner.request(board);assert.equal(boardResponse.status,200);assert.equal(boardResponse.headers.get('cache-control'),'private, no-store');
  assert.equal((await diet.json(board+'?q=nonmatching')).clients.length,0);
- console.log('PASS actual built isolated Worker: all assigned roles, explicit sharing, progress, revocation, scoped clinical board, in-app notifications, scoped nutrition follow-up, condition pathways, professional knowledge approvals and private no-store');
+ console.log('PASS actual built isolated Worker: all assigned roles, explicit sharing, progress, revocation, scoped clinical board, in-app notifications, scoped nutrition follow-up, condition pathways, professional knowledge approvals, scoped clinical workspace and scheduling, and private no-store');
 }finally{await r?.close();}

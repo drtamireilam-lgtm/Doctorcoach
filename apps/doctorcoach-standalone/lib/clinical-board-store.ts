@@ -27,7 +27,7 @@ export async function clinicalBoard(db:D1Database,user:StaffIdentity,config:Conf
  if(q.length>100)throw new TrainingError('חיפוש ארוך מדי.');
  const filter=(options.filter??'all') as BoardFilter;
  if(!boardFilters.includes(filter))throw new TrainingError('סינון לא תקין.');
- const filters:Record<BoardFilter,string>={all:'1=1','my-work':'incomingReferrals+myOpenItems>0',referrals:'openReferrals>0',tasks:'openGoals+openTasks>0',review:'reviewRequests>0',due:'overdue+dueSoon>0',consent:'awaitingPatientApproval>0'};
+ const filters:Record<BoardFilter,string>={all:'1=1','my-work':'incomingReferrals+myOpenItems>0',referrals:'openReferrals>0',tasks:'openGoals+openTasks>0',review:'reviewRequests>0',due:'overdue+dueSoon>0',consent:'awaitingPatientApproval>0',appointments:'activeNutritionAppointments>0',pathways:'activePathways>0'};
  const physician=staffRoleGuard(team.physician,'clinician',config),dietitian=staffRoleGuard(team.dietitian,'dietitian',config),credential=nutritionCredentialGuard(team.dietitian);
  const result=await db.prepare(`WITH authority AS (
   SELECT CASE WHEN (${actor.sql}) THEN 1 ELSE 0 END AS actorAllowed,
@@ -65,12 +65,19 @@ export async function clinicalBoard(db:D1Database,user:StaffIdentity,config:Conf
   FROM joint_care_items i JOIN eligible e ON e.id=i.client_id
   WHERE i.physician_email=? AND i.dietitian_email=? AND (i.consent_state='shared' OR (i.consent_state='pending' AND i.author_id=? AND i.author_role=?))
   GROUP BY i.client_id
+ ), appts AS (
+  SELECT a.client_id,COUNT(*) AS activeNutritionAppointments,MIN(CASE WHEN a.state='scheduled' AND julianday(a.starts_at)>=julianday(?) THEN a.starts_at END) AS nextNutritionAt
+  FROM care_appointments a JOIN eligible e ON e.id=a.client_id WHERE a.provider='lior' AND a.state IN ('requested','scheduled','cancel_requested','followup') GROUP BY a.client_id
+ ), paths AS (
+  SELECT p.client_id,COUNT(*) AS activePathways FROM condition_pathways p JOIN eligible e ON e.id=p.client_id
+  WHERE p.physician_email=? AND p.dietitian_email=? AND p.consent_state='shared' GROUP BY p.client_id
  ), combined AS (
   SELECT e.id,e.name,COALESCE(r.openReferrals,0) AS openReferrals,COALESCE(r.incomingReferrals,0) AS incomingReferrals,
    COALESCE(p.openGoals,0) AS openGoals,COALESCE(p.openTasks,0) AS openTasks,COALESCE(p.myOpenItems,0) AS myOpenItems,
    COALESCE(p.reviewRequests,0) AS reviewRequests,COALESCE(p.dueSoon,0) AS dueSoon,COALESCE(p.overdue,0) AS overdue,p.nextDueDay,
-   COALESCE(r.awaiting,0)+COALESCE(p.awaiting,0) AS awaitingPatientApproval
-  FROM eligible e LEFT JOIN refs r ON r.client_id=e.id LEFT JOIN plan p ON p.client_id=e.id
+   COALESCE(r.awaiting,0)+COALESCE(p.awaiting,0) AS awaitingPatientApproval,
+   COALESCE(a.activeNutritionAppointments,0) AS activeNutritionAppointments,a.nextNutritionAt,COALESCE(c.activePathways,0) AS activePathways
+  FROM eligible e LEFT JOIN refs r ON r.client_id=e.id LEFT JOIN plan p ON p.client_id=e.id LEFT JOIN appts a ON a.client_id=e.id LEFT JOIN paths c ON c.client_id=e.id
  ), worklist AS (
   SELECT * FROM combined WHERE ${filters[filter]} ORDER BY nextDueDay IS NULL,nextDueDay,name,id LIMIT 101
  )
@@ -78,7 +85,7 @@ export async function clinicalBoard(db:D1Database,user:StaffIdentity,config:Conf
  ORDER BY w.nextDueDay IS NULL,w.nextDueDay,w.name,w.id`)
  .bind(...actor.args,...physician.args,...dietitian.args,...credential.args,user.userId,team.physician,team.dietitian,JSON.stringify(['terms','privacy','health','team']),CONSENT_REVISION,q,
   email,user.userId,email,team.physician,team.dietitian,team.dietitian,team.physician,user.userId,email,
-  viewer,today,shiftCalendarDay(today,7),today,user.userId,viewer,team.physician,team.dietitian,user.userId,viewer)
+  viewer,today,shiftCalendarDay(today,7),today,user.userId,viewer,team.physician,team.dietitian,user.userId,viewer,new Date().toISOString(),team.physician,team.dietitian)
  .all<ClinicalBoardRow&{actorAllowed:number;teamAllowed:number;verified:number}>();
  const first=result.results[0];
  if(!first?.actorAllowed)throw deny();

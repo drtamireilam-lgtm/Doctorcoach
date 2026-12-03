@@ -6,6 +6,7 @@ import {CoordinatedCareReferrals} from './coordinated-care-referrals';
 import {JointCarePlan} from './joint-care-plan';
 import {ConditionPathways} from './condition-pathways';
 import {NutritionKnowledge} from './nutrition-knowledge';
+import {ClinicalWorkspace} from './clinical-workspace';
 import {NutritionCarePathway} from './nutrition-care-pathway';
 import {nutritionFollowupSummary,observationSeries} from '../lib/nutrition-followup';
 import {nutritionDiaryFields,nutritionWeeklyOptions} from '../lib/nutrition-care-pathway';
@@ -63,7 +64,7 @@ export function TrackingChart({rows,metric,title,unit}:{rows:WellnessRecord[];me
  return <Localize>{<section className="panel wellness-chart"><h2>{title}</h2><p className="care-muted">{unit} · עד 60 מדידות אחרונות</p>{!data.length?<div className="care-empty">הגרף יתחיל במדידה הראשונה שלך.</div>:<><div dir="ltr" role="img" aria-label={title}><ResponsiveContainer width="100%" height={230}><LineChart data={data} margin={{left:0,right:20,top:15,bottom:5}}><CartesianGrid stroke="var(--dc-chart-grid)" strokeDasharray="3 4"/><XAxis dataKey="date" tick={{fill:'var(--dc-card-muted)',fontSize:12}} tickFormatter={s=>String(s).slice(5)}/><YAxis domain={trackingDomain(metric)} tick={{fill:'var(--dc-card-muted)',fontSize:12}}/><Tooltip formatter={v=>[v,unit]}/><Line type="linear" dataKey="value" stroke="var(--dc-chart-1)" strokeWidth={2.5} dot={{r:4}} isAnimationActive={false}/></LineChart></ResponsiveContainer></div><details className="chart-values"><summary>הצגת המדידות בטבלה</summary><table><thead><tr><th>תאריך</th><th>{unit}</th></tr></thead><tbody>{data.map((d,i)=><tr key={i}><td>{d.date}</td><td>{String(d.value)}</td></tr>)}</tbody></table></details></>}</section>}</Localize>;
 }
 export function NutritionPricing({includeScope=true}:{includeScope?:boolean}){return <NutritionServiceCatalog includeScope={includeScope}/>;}
-export function WellnessWorkspace({mode='nutrition',clientId,initialTab='rehab',initialEpisodeId,initialNutritionTab,initialRecordId}:{mode?:'nutrition'|'recovery';clientId?:string;initialTab?:'rehab'|'readiness'|'return';initialEpisodeId?:string;initialNutritionTab?:'daily'|'weekly';initialRecordId?:string}){
+export function WellnessWorkspace({mode='nutrition',clientId,initialTab='rehab',initialEpisodeId,initialNutritionTab,initialRecordId}:{mode?:'nutrition'|'recovery';clientId?:string;initialTab?:'rehab'|'readiness'|'return';initialEpisodeId?:string;initialNutritionTab?:'daily'|'weekly'|'followup';initialRecordId?:string}){
  const english=useLanguage().language==='en';
  const resource=useCareResource<WellnessBundle>('/api/wellness'+(clientId?'?client='+encodeURIComponent(clientId):'')),b=resource.data;
  const [nutritionTab,setNutritionTab]=useState(initialNutritionTab??'plan');
@@ -86,7 +87,7 @@ export function WellnessWorkspace({mode='nutrition',clientId,initialTab='rehab',
  {mode==='nutrition'&&<NutritionScope/>}
  {!b?<CareGate {...resource} section={mode}/>:<><CareFeedback error={resource.error}/>{mode==='nutrition'?<>
  <NutritionCarePathway bundle={b} week={week} onTab={setNutritionTab}/>
- {b.self&&!clientId&&<><CoordinatedCareReferrals/><JointCarePlan/><ConditionPathways/><NutritionKnowledge/></>}
+ {b.self&&!clientId&&<><ClinicalWorkspace/><CoordinatedCareReferrals/><JointCarePlan/><ConditionPathways/><NutritionKnowledge/></>}
  <div className="training-metrics"><div><span><Apple size={18}/>משקל אחרון</span><strong>{b.summary?.weight??'—'}<small> ק״ג</small></strong></div><div><span>התמדה מדווחת</span><strong>{b.summary?.adherence??'—'}<small> / 10</small></strong></div><div><span>דיווח אחרון</span><strong className="metric-date">{b.summary?.lastDay??'—'}</strong></div></div>
  {!b.canNutrition?<div className="panel care-empty">{b.nutritionShared?'המתאמן שיתף סיכום תזונה. פרטי השאלון והתוכנית זמינים למתאמן ולדיאטן המשויך.':'המתאמן טרם אישר שיתוף סיכום תזונה עם הצוות.'}</div>:<Tabs value={nutritionTab} onValueChange={setNutritionTab} dir="rtl" className="care-tabs"><TabsList>{[['plan','התוכנית'],['assessment','שאלון תזונה'],['daily',english?'Journal & measurements':'יומן ומדידות'],['graphs','התקדמות'],['weekly','דיווח שבועי'],...(b.canFollowup?[['followup',english?'Clinical follow-up':'מעקב קליני']]:[])].map(([v,l])=><TabsTrigger key={v} value={v}>{l}</TabsTrigger>)}</TabsList>
  <TabsContent value="plan">{!b.self&&b.canNutrition&&!b.canPlan&&<p className="note">כתיבת תוכנית ומענה תזונתי דורשים רישום הסמכה פעיל שאומת על ידי הרופא המנהל.</p>}{b.canPlan?form('plan','תוכנית תזונה אישית',find('plan'),b.today):view('plan','תוכנית התזונה שלך')}{b.self&&!find('plan')&&<p className="inline-note">דיאטן קליני משויך עם הסמכה מאומתת יוכל להוסיף תוכנית דרך ״הצוות שלי״.</p>}</TabsContent>
