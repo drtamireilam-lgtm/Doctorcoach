@@ -13,7 +13,7 @@ try{
  r=await pilotRuntime({syntheticDietitian:true});const actor=r.actor('a');await actor.login();
  await actor.json('/api/wellness',{id:randomUUID(),kind:'assessment',day:todayIsrael(),version:0,data:{goal:'SYNTHETIC nutrition context',medications:'SYNTHETIC medications',labContext:'SYNTHETIC lab context',shareTeam:false}});
  await actor.json('/api/wellness',{id:randomUUID(),kind:'weekly',day:currentWeek(),version:0,data:{success:'SYNTHETIC weekly report',appetite:'reduced',tolerance:'some-issues',access:'difficult'}});
- await actor.json('/api/wellness',{id:randomUUID(),kind:'daily',day:todayIsrael(),version:0,data:{mealDescription:'SYNTHETIC journal-only entry',toleranceNotes:'SYNTHETIC tolerance note'}});
+ const journalRecordId=randomUUID();await actor.json('/api/wellness',{id:journalRecordId,kind:'daily',day:todayIsrael(),version:0,data:{mealDescription:'SYNTHETIC journal-only entry',toleranceNotes:'SYNTHETIC tolerance note'}});
  // This is a disposable synthetic fixture, not a real credential or staff grant.
  const diet=r.actor('coachB'),at=new Date().toISOString();
  await r.db.prepare("UPDATE care_staff SET role='dietitian' WHERE email=?").bind(diet.email).run();
@@ -22,10 +22,19 @@ try{
  assert.deepEqual(await diet.json('/api/nutrition-worklist'),{state:'verification-required',clients:[],limited:false});
  await r.db.prepare("INSERT INTO nutrition_credentials(email,qualification,reference,issuer,active,verified_by,verified_at,version) VALUES(?,'clinical_dietitian','SYNTHETIC-LICENSE','Synthetic issuer',1,?,?,1)").bind(diet.email,r.identities.owner.email,at).run();
  await r.db.prepare("INSERT INTO care_connections(id,client_id,staff_email,medical_access,nutrition_access,active,created_at,scope) VALUES(?,?,?,0,1,1,?,'care')").bind(randomUUID(),actor.id,diet.email,at).run();
- const worklist=await diet.json('/api/nutrition-worklist');assert.equal(worklist.clients.length,1);assert.equal(worklist.clients[0].pendingReviews,1);assert.ok(!JSON.stringify(worklist).includes('journal-only entry'));
+ const worklist=await diet.json('/api/nutrition-worklist');assert.equal(worklist.clients.length,1);assert.equal(worklist.clients[0].pendingReviews,1);assert.equal(worklist.clients[0].journalPending,1);assert.ok(!JSON.stringify(worklist).includes('journal-only entry'));
  const owner=r.actor('owner');await owner.login();
  for(const a of [actor,diet,owner])await r.db.prepare("INSERT INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,?,?,1,?)").bind(randomUUID(),a.id,'notifications',CONSENT_REVISION,at).run();
- const referralUrl='/api/coordinated-referrals?client='+actor.id;
+ const referralUrl='/api/coordinated-referrals?client='+actor.id,journalUrl='/api/nutrition-journal?client='+actor.id;
+ assert.equal((await owner.request(journalUrl)).status,403);
+ // Reuse the existing authorized nutrition attachment workflow, with a synthetic one-pixel PNG.
+ const photoId=randomUUID(),photo=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3v0AAAAASUVORK5CYII=','base64');
+ await actor.json('/api/documents',{id:photoId,clientId:actor.id,purpose:'message',channel:'nutrition',category:'other',filename:'synthetic-meal.png',mime:'image/png',bytes:photo.length});
+ const putPhoto=await r.fetch(new Request(r.origin+'/api/documents/'+photoId,{method:'PUT',headers:{origin:r.origin,cookie:actor.cookies,'content-type':'image/png'},body:photo}));assert.equal(putPhoto.status,200);
+ await actor.json('/api/messages',{id:randomUUID(),clientId:actor.id,channel:'nutrition',content:'SYNTHETIC meal photo',documentId:photoId});
+ const downloaded=await r.fetch(new Request(r.origin+'/api/documents/'+photoId,{headers:{cookie:diet.cookies}}));assert.equal(downloaded.status,200);assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),photo);
+ const blockedPhoto=await r.fetch(new Request(r.origin+'/api/documents/'+photoId,{headers:{cookie:owner.cookies}}));assert.equal(blockedPhoto.status,403);
+
  browser=await chromium.launch({headless:true,executablePath:process.env.DC_CHROMIUM||undefined,args:['--no-sandbox']});
  for(const lang of ['he','en']){
   const knowledgeUrl='/api/nutrition-knowledge',knowledgeId=randomUUID(),knowledgeTitle='SYNTHETIC education '+lang,privateTitle='SYNTHETIC draft '+lang;
@@ -59,6 +68,12 @@ try{
   const cookie=actor.cookies.split('; ').find(v=>v.startsWith('__Host-dc_session='));assert.ok(cookie);
   await context.addCookies([{name:'__Host-dc_session',value:cookie.slice('__Host-dc_session='.length),url:r.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
   await page.reload();await page.locator('[data-nutrition-pathway]').waitFor();
+  await page.getByRole('tab',{name:lang==='he'?'יומן חכם':'Smart journal',exact:true}).click();
+  const patientJournal=page.locator('[data-nutrition-journal]');await patientJournal.locator('[data-journal-entry="'+journalRecordId+'"]').waitFor();
+  assert.equal(await patientJournal.getByRole('button',{name:lang==='he'?'הוספת משוב מקצועי':'Add professional feedback'}).count(),0);
+  const photoLink=patientJournal.getByRole('link',{name:lang==='he'?'תיעוד תמונת ארוחה בערוץ התזונה':'Share meal photo in nutrition channel'});
+  await photoLink.click();await page.waitForURL(u=>u.hash==='#messages?channel=nutrition');await page.locator('[data-message-channel="nutrition"][aria-pressed="true"]').waitFor();
+  await page.goto(r.origin+'/?lang='+lang+'#nutrition');await page.locator('[data-nutrition-pathway]').waitFor();
   const patientWorkspace=page.locator('[data-clinical-workspace]');await patientWorkspace.locator('[data-period-report]').waitFor();
   await patientWorkspace.locator('[data-clinical-appointment="'+appointmentId+'"]').getByText(appointmentTitle,{exact:true}).waitFor();
   assert.equal(await patientWorkspace.getByRole('button',{name:lang==='he'?'קביעת מועד מוסכם':'Set agreed time'}).count(),0);
@@ -163,7 +178,18 @@ try{
   assert.ok((await link.getAttribute('href')).startsWith('#team?client='));
   await work.getByRole('link',{name:lang==='he'?'פתיחת תקשורת פרטית':'Open private communication',exact:true}).waitFor();
   assert.ok((await work.getByRole('link',{name:lang==='he'?'פתיחת תקשורת פרטית':'Open private communication',exact:true}).getAttribute('href')).includes('focus=communication'));
-  await link.click();await page.waitForURL(u=>u.hash.includes('tab=nutrition'));await page.locator('[data-nutrition-pathway]').waitFor();
+  const journalLink=work.getByRole('link',{name:lang==='he'?'פתיחת יומן חכם':'Open smart journal',exact:true});await journalLink.click();await page.waitForURL(u=>u.hash.includes('focus=journal'));await page.locator('[data-nutrition-pathway]').waitFor();
+  const journal=page.locator('#staff-file-nutrition-journal [data-nutrition-journal]'),journalCard=journal.locator('[data-journal-entry="'+journalRecordId+'"]'),journalNote='SYNTHETIC journal review '+lang;
+  await journalCard.getByRole('button',{name:lang==='he'?'הוספת משוב מקצועי':'Add professional feedback',exact:true}).click();
+  const reviewForm=journalCard.locator('form');await reviewForm.locator('textarea').fill(journalNote);await reviewForm.locator('input[type=checkbox]').check();await reviewForm.locator('button[type=submit]').click();
+  await journal.getByText(journalNote,{exact:true}).waitFor();
+  const verifiedJournal=await actor.json('/api/nutrition-journal');assert.ok(verifiedJournal.reviews.some(x=>x.note===journalNote));assert.equal(verifiedJournal.entries[0].reviewed,true);
+  const version=verifiedJournal.entries[0].version;
+  // Make a new source revision for the next language without changing the original fixture text.
+  await actor.json('/api/wellness',{id:journalRecordId,kind:'daily',day:todayIsrael(),version,data:{mealDescription:'SYNTHETIC journal-only entry',toleranceNotes:'SYNTHETIC tolerance note',appetiteDaily:lang==='he'?'usual':'variable'}});
+  assert.equal((await diet.json(journalUrl)).entries[0].reviewed,false);
+  await page.goto(r.origin+'/?lang='+lang+'#team?client='+encodeURIComponent(actor.id)+'&tab=nutrition&focus=weekly');await page.locator('[data-nutrition-pathway]').waitFor();
+
   const staffComms=page.locator('[data-nutrition-exchanges]'),staffQuestion=staffComms.locator('[data-nutrition-exchange="'+question.id+'"]');
   await staffQuestion.getByRole('button',{name:lang==='he'?'מענה':'Reply',exact:true}).click();
   const replyForm=staffComms.getByRole('form',{name:lang==='he'?'מענה לפנייה':'Reply to exchange'});
@@ -212,6 +238,6 @@ try{
   await staffFollowup.locator('form button[type=submit]').click();await staffFollowup.locator('dd').getByText(visitSummary,{exact:true}).waitFor();
   assert.ok((await actor.json('/api/wellness')).records.some(x=>x.kind==='nutritionVisit'&&x.data.summary===visitSummary));
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress, withdrawal and clinical board filters/deep links; in-app clinical notifications; manual lab and nutrition visit follow-up; condition pathways and consent; private education drafts and review; shared workspace, scoped scheduling and clinical follow-up link; private nutrition communication and structured feedback');
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress, withdrawal and clinical board filters/deep links; in-app clinical notifications; manual lab and nutrition visit follow-up; condition pathways and consent; private education drafts and review; shared workspace, scoped scheduling and clinical follow-up link; private nutrition communication and structured feedback; smart journal, photo channel and version-bound review');
  }
 }finally{await browser?.close();await r?.close();}
