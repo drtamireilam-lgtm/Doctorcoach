@@ -39,7 +39,7 @@ export function AnatomyModelViewer({model,language,onExercise,onMuscle,onRegion,
  const listedHidden=navigationHidden(model.structures,effectiveHidden,navigationArea);
  const [tendonMode,setTendonMode]=useState(false),[tendonId,setTendonId]=useState<string|null>(null),[tendonSide,setTendonSide]=useState<'both'|TendonSide>('both'),[tendonMuscles,setTendonMuscles]=useState(true),[tendonCard,setTendonCard]=useState(false),[tendonTab,setTendonTab]=useState<'anatomy'|'load'|'injury'>('anatomy');
  const canTendons=model.id==='detailed'&&!exerciseId&&!muscleLinks;
- const selectedTendon=tendonTarget(tendonId);
+ const selectedTendon=canTendons&&tendonId?tendonTarget(tendonId):undefined;
  const chooseTendon=(id:string|null)=>{setTendonId(id);setTendonCard(!!id);setTendonTab('anatomy');};
  const [hover,setHover]=useState<string|null>(null),[detailsOpen,setDetailsOpen]=useState(false);
  const [anchor,setAnchor]=useState<{x:number;y:number;width:number;height:number;obscured:boolean}|null>(null);
