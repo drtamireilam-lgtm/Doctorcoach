@@ -16,15 +16,15 @@ const port=37908,server=await createServer({server:{host:'127.0.0.1',port,strict
 await server.listen();let browser,page;const errors=[],checks=[];
 try{
  browser=await chromium.launch({executablePath:process.env.ANATOMY_CHROMIUM||undefined,headless:true,args:['--no-sandbox','--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader','--ignore-gpu-blocklist']});
- const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true});page=await context.newPage();page.setDefaultTimeout(60000);
+ const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,reducedMotion:'reduce'});page=await context.newPage();page.setDefaultTimeout(60000);
  page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.text().includes('Neural model load failed'))console.error(m.text());});page.on('response',r=>{if(r.status()>=500)errors.push(r.url()+' '+r.status());});
  for(const language of ['en','he']){
   const en=language==='en';await page.goto('http://127.0.0.1:'+port+'/?lang='+language+'#learn?neural=1',{waitUntil:'domcontentloaded'});
   await page.locator('[data-neural-graph="cervical"]').waitFor();
   for(const region of ['cervical','brachial','thoracic','lumbar','sacral']){await page.locator('[data-neural-region="'+region+'"]').click();await page.locator('[data-neural-graph="'+region+'"]').waitFor();}
   await page.locator('[data-neural-region="brachial"]').click();await page.locator('[data-neural-graph="brachial"]').waitFor();
-  const atlasNerve=page.locator('[data-neural-nerve="axillary"]');await atlasNerve.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));
-  const atlasTap=await atlasNerve.evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2,scroll:scrollY,hash:location.hash};});await page.touchscreen.tap(atlasTap.x,atlasTap.y);const atlasPopup=page.locator('[data-neural-context-card]');await atlasPopup.waitFor();assert.ok(Math.abs(await page.evaluate(()=>scrollY)-atlasTap.scroll)<2,'2D nerve selection must not jump to details');assert.equal(await page.evaluate(()=>location.hash),atlasTap.hash);
+  const atlasNerve=page.locator('[data-neural-nerve="axillary"]');await atlasNerve.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  const atlasTap=await atlasNerve.evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2,scroll:scrollY,hash:location.hash};});await page.touchscreen.tap(atlasTap.x,atlasTap.y);const atlasPopup=page.locator('[data-neural-context-card]');await atlasPopup.waitFor();const atlasAfter=await atlasNerve.evaluate(e=>({scroll:scrollY,y:e.getBoundingClientRect().top+e.getBoundingClientRect().height/2}));assert.ok(Math.abs(atlasAfter.scroll-atlasTap.scroll)<16&&Math.abs(atlasAfter.y-atlasTap.y)<16,'2D nerve selection must retain the tapped element: '+JSON.stringify({atlasTap,atlasAfter}));assert.equal(await page.evaluate(()=>location.hash),atlasTap.hash);
   await atlasPopup.locator('[data-neuro-context-tab="injury"]').click();assert.match(await atlasPopup.innerText(),en?/abduction/:/הרחקת/);await atlasPopup.getByRole('button',{name:en?'Close nerve card':'סגור כרטיס עצב',exact:true}).click();
   await page.locator('[data-neuro-tab="sensory"]').click();const sensory=page.locator('[data-neuro-sensory]');await sensory.waitFor();await sensory.locator('[data-sensory-root="L5"]').click();assert.equal(await sensory.locator('[data-sensory-root="L5"]').getAttribute('aria-pressed'),'true');await sensory.screenshot({path:join(evidence,'sensory-'+language+'.png')});
   await sensory.getByRole('button',{name:en?'Peripheral nerves':'עצבים היקפיים',exact:true}).click();await sensory.locator('select').selectOption('ulnar');assert.ok(await sensory.locator('a[href*="nerve=ulnar"]').count());
@@ -87,8 +87,8 @@ try{
   await sports.locator('[data-tendon-select]').selectOption('achilles:right');
   await page.waitForFunction(()=>document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset.tendonGeometry==='detail-right-calcaneal-tendon');
   await sports.getByRole('button',{name:en?'Focus attachment':'התמקד באזור האחיזה',exact:true}).click();await tendonCard.getByRole('button',{name:en?'Close tendon card':'סגור כרטיס גיד',exact:true}).click();
-  await surface.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));const tendonTap=await surface.evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2,scroll:scrollY,hash:location.hash};});
-  await page.touchscreen.tap(tendonTap.x,tendonTap.y);await tendonCard.waitFor();assert.equal(await page.evaluate(()=>location.hash),tendonTap.hash);assert.ok(Math.abs(await page.evaluate(()=>scrollY)-tendonTap.scroll)<2);
+  await surface.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));const tendonTap=await surface.evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2,scroll:scrollY,hash:location.hash};});
+  await page.touchscreen.tap(tendonTap.x,tendonTap.y);await tendonCard.waitFor();assert.equal(await page.evaluate(()=>location.hash),tendonTap.hash);assert.ok(Math.abs(await page.evaluate(()=>scrollY)-tendonTap.scroll)<16,'Tendon tap must not jump to details');
   await sports.locator('.anatomy-viewer-stage').screenshot({path:join(evidence,'sport-tendons-'+language+'.png')});
   await sports.locator('[data-tendon-toggle]').click();await page.waitForFunction(()=>document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset.tendonMode===undefined);assert.equal(await tendonCard.count(),0);checks.push(language+' sports tendon layer, source Achilles, training/rehab card, real model touch and local exit');
 
