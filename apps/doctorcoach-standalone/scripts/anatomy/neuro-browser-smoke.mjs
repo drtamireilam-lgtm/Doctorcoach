@@ -23,8 +23,8 @@ try{
   await page.locator('[data-neural-graph="cervical"]').waitFor();
   for(const region of ['cervical','brachial','thoracic','lumbar','sacral']){await page.locator('[data-neural-region="'+region+'"]').click();await page.locator('[data-neural-graph="'+region+'"]').waitFor();}
   await page.locator('[data-neural-region="brachial"]').click();await page.locator('[data-neural-graph="brachial"]').waitFor();
-  const atlasNerve=page.locator('[data-neural-nerve="axillary"]');await atlasNerve.evaluate(e=>e.scrollIntoView({block:'center'}));
-  const atlasScroll=await page.evaluate(()=>scrollY),atlasHash=await page.evaluate(()=>location.hash);await atlasNerve.click();const atlasPopup=page.locator('[data-neural-context-card]');await atlasPopup.waitFor();assert.ok(Math.abs(await page.evaluate(()=>scrollY)-atlasScroll)<2,'2D nerve selection must not jump to details');assert.equal(await page.evaluate(()=>location.hash),atlasHash);
+  const atlasNerve=page.locator('[data-neural-nerve="axillary"]');await atlasNerve.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));
+  const atlasTap=await atlasNerve.evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2,scroll:scrollY,hash:location.hash};});await page.touchscreen.tap(atlasTap.x,atlasTap.y);const atlasPopup=page.locator('[data-neural-context-card]');await atlasPopup.waitFor();assert.ok(Math.abs(await page.evaluate(()=>scrollY)-atlasTap.scroll)<2,'2D nerve selection must not jump to details');assert.equal(await page.evaluate(()=>location.hash),atlasTap.hash);
   await atlasPopup.locator('[data-neuro-context-tab="injury"]').click();assert.match(await atlasPopup.innerText(),en?/abduction/:/הרחקת/);await atlasPopup.getByRole('button',{name:en?'Close nerve card':'סגור כרטיס עצב',exact:true}).click();
   await page.locator('[data-neuro-tab="sensory"]').click();const sensory=page.locator('[data-neuro-sensory]');await sensory.waitFor();await sensory.locator('[data-sensory-root="L5"]').click();assert.equal(await sensory.locator('[data-sensory-root="L5"]').getAttribute('aria-pressed'),'true');await sensory.screenshot({path:join(evidence,'sensory-'+language+'.png')});
   await sensory.getByRole('button',{name:en?'Peripheral nerves':'עצבים היקפיים',exact:true}).click();await sensory.locator('select').selectOption('ulnar');assert.ok(await sensory.locator('a[href*="nerve=ulnar"]').count());
@@ -66,7 +66,7 @@ try{
   await neuro3d.locator('select').nth(1).selectOption('right');
   await neuro3d.getByRole('button',{name:en?'Focus nerve':'התמקד בעצב',exact:true}).click();
   await popup.getByRole('button',{name:en?'Close nerve card':'סגור כרטיס עצב',exact:true}).click();
-  await stage.evaluate(e=>e.scrollIntoView({block:'center'}));
+  await stage.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));
   await page.waitForFunction(()=>document.querySelector('.neuro-3d-stage')?.dataset.anchorVisible==='true');
   const tap=await stage.evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.left+Number(e.dataset.anchorX)*r.width,y:r.top+Number(e.dataset.anchorY)*r.height,scroll:window.scrollY};});
   await page.touchscreen.tap(tap.x,tap.y);await popup.waitFor();assert.equal(await page.evaluate(()=>location.hash),hash);assert.ok(Math.abs(await page.evaluate(()=>scrollY)-tap.scroll)<2,'nerve tap must not scroll the page');
