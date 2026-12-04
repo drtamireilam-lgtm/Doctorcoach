@@ -1,0 +1,14 @@
+.tendon-toolbar{padding:12px;border:1px solid var(--border);border-radius:12px}
+.tendon-toolbar p{margin:0;color:var(--muted)}
+.tendon-toolbar select{max-width:100%;min-height:44px}
+.tendon-context-card{position:absolute;z-index:12;top:8px;inset-inline-end:8px;width:min(280px,calc(100% - 16px));max-height:65%;display:flex;flex-direction:column;gap:7px;overflow:hidden;padding:9px;border:1px solid #577366;border-radius:12px;background:#142c35;color:#f7fafb;box-shadow:0 8px 24px #0008;font-size:.82rem}
+.tendon-context-card header{display:flex;align-items:flex-start;justify-content:space-between;gap:6px}
+.tendon-context-card small{display:block;color:#bfd1d5;font-size:.72rem;line-height:1.3}
+.tendon-context-card button,.tendon-reopen{color:#f7fafb;background:#283d45;border:1px solid #65817e;border-radius:7px;padding:7px;min-height:36px;cursor:pointer;font-size:.78rem;line-height:1.2}
+.tendon-context-card button[aria-pressed=true]{background:#30655b;border-color:#5fcead}
+.tendon-context-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.tendon-context-body{overflow:auto;overscroll-behavior:contain;display:grid;gap:5px;min-height:0;touch-action:pan-y}
+.tendon-context-body p{margin:0;line-height:1.4}.tendon-context-body a{color:#9ce6da}
+.tendon-reopen{position:absolute;z-index:12;top:8px;inset-inline-end:8px}
+.anatomy-model-viewer[data-tendon-mode=true] .anatomy-selection-details,.anatomy-model-viewer[data-tendon-mode=true] .anatomy-viewer-depth{display:none}
+@media(max-width:400px){.tendon-context-card{font-size:.77rem;padding:7px}.tendon-context-card button{min-height:34px}}

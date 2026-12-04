@@ -78,6 +78,20 @@ try{
   await neuro3d.locator('[data-neuro-3d-select]').selectOption('');await page.waitForFunction(()=>document.querySelector('.neuro-3d-stage')?.dataset.visibleNerves==='36');
   await neuro3d.getByRole('button',{name:en?'Reset view':'איפוס תצוגה',exact:true}).click();await canvas.screenshot({path:join(evidence,'roots-'+language+'.png')});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.locator('[data-neuro-tab="atlas"]').click();await page.locator('[data-neural-graph="cervical"]').waitFor();assert.equal(await page.locator('canvas').count(),0);checks.push(language+' five educational modules, linked atlas, verified 3D load, isolation, camera and disposal');
+  await page.goto('http://127.0.0.1:'+port+'/?lang='+language+'#learn?atlas=detailed',{waitUntil:'domcontentloaded'});
+  const sports=page.locator('[data-model-id="detailed"]');await sports.locator('[data-tendon-toggle]').click();
+  const surface=sports.locator('.anatomy-model-canvas');await page.waitForFunction(()=>document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset.tendonMarkers==='16');
+  await sports.locator('[data-tendon-select]').selectOption('supraspinatus:right');const tendonCard=sports.locator('[data-tendon-context]');await tendonCard.waitFor();
+  assert.match(await tendonCard.innerText(),en?/greater tubercle/:/הגבשושית הגדולה/);await tendonCard.locator('[data-tendon-tab="load"]').click();assert.match(await tendonCard.innerText(),en?/overhead/:/מעל הראש/);
+  await tendonCard.locator('[data-tendon-tab="injury"]').click();assert.match(await tendonCard.innerText(),en?/rehabilitation/i:/שיקום/);
+  await sports.locator('[data-tendon-select]').selectOption('achilles:right');
+  await page.waitForFunction(()=>document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset.tendonGeometry==='detail-right-calcaneal-tendon');
+  await sports.getByRole('button',{name:en?'Focus attachment':'התמקד באזור האחיזה',exact:true}).click();await tendonCard.getByRole('button',{name:en?'Close tendon card':'סגור כרטיס גיד',exact:true}).click();
+  await surface.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));const tendonTap=await surface.evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2,scroll:scrollY,hash:location.hash};});
+  await page.touchscreen.tap(tendonTap.x,tendonTap.y);await tendonCard.waitFor();assert.equal(await page.evaluate(()=>location.hash),tendonTap.hash);assert.ok(Math.abs(await page.evaluate(()=>scrollY)-tendonTap.scroll)<2);
+  await sports.locator('.anatomy-viewer-stage').screenshot({path:join(evidence,'sport-tendons-'+language+'.png')});
+  await sports.locator('[data-tendon-toggle]').click();await page.waitForFunction(()=>document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset.tendonMode===undefined);assert.equal(await tendonCard.count(),0);checks.push(language+' sports tendon layer, source Achilles, training/rehab card, real model touch and local exit');
+
  }
  assert.deepEqual(errors,[]);await writeFile(join(evidence,'neuro-browser.json'),JSON.stringify({checks,errors},null,2));console.log(JSON.stringify({checks,errors}));
 }catch(error){console.error(error);if(page){console.error((await page.locator('body').innerText()).slice(0,5000));await page.screenshot({path:join(evidence,'failure.png'),fullPage:true}).catch(()=>{});}process.exitCode=1;}finally{await browser?.close();await server.close();process.exit(process.exitCode??0);}
