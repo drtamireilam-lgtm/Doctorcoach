@@ -1,3 +1,4 @@
+import {pickNearbyNerve} from './nerve-picking';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
@@ -6,7 +7,7 @@ import type {NeuroAnchor} from './neuro-context-card';
 import {meshBase,modelMuscleSupply,modelMuscleSlug,modelNerves} from './neuro-3d-mapping';
 type Options={selected:string;selectedMuscle:string;side:'both'|'left'|'right';bones:boolean;muscles:boolean;nerves:boolean;origins:boolean;relatedOnly:boolean;xray:boolean;isolate:boolean};
 type Layer='nerve'|'origin'|'bone'|'muscle';
-export type NeuroScene={update:(o:Options)=>void;view:(v:'front'|'back'|'left')=>void;focus:()=>void;reset:()=>void;dispose:()=>void};
+export type NeuroScene={update:(o:Options)=>void;view:(v:'front'|'back'|'left')=>void;focus:(pathOnly?:boolean)=>void;reset:()=>void;dispose:()=>void};
 export async function createNeuroScene(host:HTMLElement,signal:AbortSignal,onSelect:(name:string,side:'left'|'right')=>void,onAnchor:(anchor:NeuroAnchor)=>void):Promise<NeuroScene>{
  const [r,m]=await Promise.all([fetch('/anatomy/neuro-3d.glb.gz',{signal}),fetch('/anatomy/neuro-3d-source-and-license.json',{signal})]);if(!r.ok||!m.ok)throw Error('Neural asset unavailable');
  const manifest=await m.json() as {objects:{name:string;layer:Layer}[];sha256:string;gzipSha256:string};const layers=new Map(manifest.objects.map(x=>[THREE.PropertyBinding.sanitizeNodeName(x.name),x]));
@@ -63,16 +64,16 @@ export async function createNeuroScene(host:HTMLElement,signal:AbortSignal,onSel
   Object.assign(host.dataset,{visibleNerves:String(visibleNerves),visibleOrigins:String(visibleOrigins),visibleMuscles:String(visibleMuscles),linkedMuscles:String(linkedMuscles),partialMuscles:String(partialMuscles),xray:String(o.xray)});
   draw();
  }
- function focus(){
-  const b=new THREE.Box3();for(const e of entries)if(e.mesh.visible&&last.selected&&(e.layer==='nerve'&&meshBase(e.name)===last.selected||e.layer==='muscle'&&modelMuscleSupply(e.name,last.selected)))b.expandByObject(e.mesh);
+ function focus(pathOnly=false){
+  const b=new THREE.Box3();for(const e of entries)if(last.selected&&(pathOnly?(e.layer==='nerve'&&meshBase(e.name)===last.selected&&(last.side==='both'||e.name.endsWith(last.side==='right'?'.r':'.l'))):(e.mesh.visible&&(e.layer==='nerve'&&meshBase(e.name)===last.selected||e.layer==='muscle'&&modelMuscleSupply(e.name,last.selected)))))b.expandByObject(e.mesh);
   if(!b.isEmpty())fit(b.getCenter(new THREE.Vector3()),b.getSize(new THREE.Vector3()),new THREE.Vector3(0,0,1));
  }
- const ray=new THREE.Raycaster();let down:{x:number;y:number;id:number}|null=null;
+ let down:{x:number;y:number;id:number}|null=null;
  const pointerDown=(ev:PointerEvent)=>{if(ev.isPrimary&&ev.button===0)down={x:ev.clientX,y:ev.clientY,id:ev.pointerId};else down=null;};
  const pointerUp=(ev:PointerEvent)=>{const start=down;down=null;if(!start||ev.pointerId!==start.id||Math.hypot(ev.clientX-start.x,ev.clientY-start.y)>6)return;
   const rect=renderer.domElement.getBoundingClientRect();if(!rect.width||!rect.height)return;
-  ray.setFromCamera(new THREE.Vector2((ev.clientX-rect.left)/rect.width*2-1,-(ev.clientY-rect.top)/rect.height*2+1),camera);
-  const hit=ray.intersectObjects(entries.filter(e=>e.mesh.visible&&(!last.xray||e.layer==='nerve'||e.layer==='origin')).map(e=>e.mesh),false)[0];
+  const visible=entries.filter(e=>e.mesh.visible&&(!last.xray||e.layer==='nerve'||e.layer==='origin'));
+  const hit=pickNearbyNerve(camera,rect,ev.clientX,ev.clientY,ev.pointerType,ray=>{const h=ray.intersectObjects(visible.map(e=>e.mesh),false)[0];return h&&visible.some(e=>e.mesh===h.object&&e.layer==='nerve')?h:null;},last.xray||!last.bones&&!last.muscles);
   const chosen=entries.find(e=>e.mesh===hit?.object&&e.layer==='nerve');
   if(chosen&&hit&&modelNerves.some(x=>x[2]===meshBase(chosen.name))){pickedPoint=hit.point.clone();pickedName=meshBase(chosen.name);pickedSide=chosen.name.endsWith('.l')?'left':'right';onSelect(pickedName,pickedSide);if(last.selected===pickedName&&last.side===pickedSide)emitAnchor();}
  };

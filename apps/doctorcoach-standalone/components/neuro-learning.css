@@ -50,3 +50,5 @@
 @media(max-width:400px){.neuro-context-card{font-size:.78rem;padding:7px}.neuro-context-header strong{font-size:.88rem}.neuro-context-card button{min-height:34px}}
 .neuro-atlas-context{position:fixed;z-index:1000;max-height:265px;touch-action:pan-y}
 [data-neuro-3d]>.neuro-context-card{max-height:265px}
+
+[data-neuro-3d] .neuro-context-tabs{grid-template-columns:1.5fr 1fr 1fr}

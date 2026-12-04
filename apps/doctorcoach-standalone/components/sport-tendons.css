@@ -26,3 +26,5 @@
 .atlas-advanced-neural[open] .anatomy-region-list{margin-block:8px}
 .atlas-neural-basic button,.atlas-peel-actions button{min-height:40px}
 .anatomy-model-viewer .anatomy-annotation-card > .atlas-muscle-nerve{display:grid;gap:5px}
+
+.nerve-pathway-summary{display:grid;gap:5px}.nerve-pathway-summary strong{color:#f4d492}.detailed-neural-card .tendon-context-tabs{grid-template-columns:1.5fr 1fr 1fr}.detailed-neural-card [data-nerve-show-path],.neuro-context-card [data-nerve-show-path]{background:#30655b;border-color:#5fcead;font-weight:600}

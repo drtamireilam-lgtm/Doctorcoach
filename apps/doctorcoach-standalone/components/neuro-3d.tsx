@@ -3,6 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {neuralRegions} from '../lib/neural-atlas';
 import {modelNerves,modelNerveInfo,initialModelSelection,hasModelMuscle} from '../lib/neuro-3d-mapping';
 import {contextCardPlacement,nerveInjuryEffects,type NeuroAnchor} from '../lib/neuro-context-card';
+import {NervePathwaySummary} from './nerve-pathway-summary';
 import {muscles} from '../lib/anatomy-catalog';
 import {useLanguage} from './language-provider';
 import type {NeuroScene} from '../lib/neuro-3d-scene';
@@ -12,10 +13,10 @@ export function Neuro3D(){
  const {language}=useLanguage(),he=language==='he',t=(h:string,e:string)=>he?h:e;
  const host=useRef<HTMLDivElement>(null),scene=useRef<NeuroScene|null>(null);
  const [status,setStatus]=useState<'idle'|'loading'|'ready'|'error'>('idle'),[attempt,setAttempt]=useState(0),[selected,setSelected]=useState(''),[selectedMuscle,setSelectedMuscle]=useState(''),[side,setSide]=useState<Side>('both'),[bones,setBones]=useState(true),[musclesVisible,setMuscles]=useState(false),[nerves,setNerves]=useState(true),[origins,setOrigins]=useState(true),[isolate,setIsolate]=useState(false),[relatedOnly,setRelatedOnly]=useState(false),[xray,setXray]=useState(true);
- const [panelOpen,setPanelOpen]=useState(false),[panelTab,setPanelTab]=useState<'muscle'|'origin'|'injury'>('muscle'),[anchor,setAnchor]=useState<NeuroAnchor>({x:.5,y:.5,width:0,height:0,visible:false});
+ const [panelOpen,setPanelOpen]=useState(false),[panelTab,setPanelTab]=useState<'muscle'|'origin'|'injury'>('origin'),[anchor,setAnchor]=useState<NeuroAnchor>({x:.5,y:.5,width:0,height:0,visible:false});
  const chosen=modelNerveInfo(selected);
  const closePanel=()=>setPanelOpen(false);
- const selectNerve=(name:string)=>{setSelected(name);setSelectedMuscle('');setNerves(true);setPanelOpen(!!name);setPanelTab('muscle');if(!name){setRelatedOnly(false);setIsolate(false);}};
+ const selectNerve=(name:string)=>{setSelected(name);setSelectedMuscle('');setNerves(true);setPanelOpen(!!name);setPanelTab('origin');if(!name){setRelatedOnly(false);setIsolate(false);setSide('both');}};
  useEffect(()=>{const sync=()=>{const next=initialModelSelection(window.location.hash);selectNerve(next.selected);setSide(next.side);if(next.selectedMuscle){setSelectedMuscle(next.selectedMuscle);setMuscles(true);setRelatedOnly(true);setIsolate(true);}};sync();window.addEventListener('hashchange',sync);return()=>window.removeEventListener('hashchange',sync);},[]);
  useEffect(()=>{if(!attempt||!host.current)return;const abort=new AbortController();setStatus('loading');import('../lib/neuro-3d-scene').then(m=>m.createNeuroScene(host.current!,abort.signal,(name,pickedSide)=>{selectNerve(name);setSide(pickedSide);},setAnchor)).then(s=>{if(abort.signal.aborted){s.dispose();return;}scene.current=s;setStatus('ready');}).catch(error=>{if(!abort.signal.aborted){console.warn('Neural model load failed:',error);setStatus('error');}});return()=>{abort.abort();scene.current?.dispose();scene.current=null;};},[attempt]);
  useEffect(()=>{scene.current?.update({selected,selectedMuscle,side,bones,muscles:musclesVisible,nerves,origins,isolate,relatedOnly,xray});},[selected,selectedMuscle,side,bones,musclesVisible,nerves,origins,isolate,relatedOnly,xray,status]);
@@ -30,7 +31,7 @@ export function Neuro3D(){
  const roots=chosen?.model[0]==='thoracic'?'T1–T11':chosen?.nerve.roots.join(' · ')??'';
  const card=chosen&&panelOpen?<article className="neuro-context-card" data-neuro-supply data-neuro-context-card role="region" aria-label={t('מידע על העצב הנבחר','Selected nerve information')} dir={he?'rtl':'ltr'} style={status==='ready'&&anchor.width?{...placement,right:'auto'}:undefined} onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();closePanel();}}}>
   <header className="neuro-context-header"><div><strong>{label(selected)}</strong><small dir="ltr">{roots}</small></div><button type="button" className="neuro-context-close" aria-label={t('סגור כרטיס עצב','Close nerve card')} onClick={closePanel}>×</button></header>
-  <div className="neuro-context-tabs" aria-label={t('מידע לפי נושא','Information topics')}>{([['muscle',t('שרירים','Muscles')],['origin',t('מקור','Origin')],['injury',t('פגיעה','Injury')]] as const).map(([id,name])=><button type="button" key={id} data-neuro-context-tab={id} aria-pressed={panelTab===id} onClick={()=>setPanelTab(id)}>{name}</button>)}</div>
+  <div className="neuro-context-tabs" aria-label={t('מידע לפי נושא','Information topics')}>{([['origin',t('מסלול ותפקיד','Path & function')],['muscle',t('שרירים','Muscles')],['injury',t('פגיעה','Injury')]] as const).map(([id,name])=><button type="button" key={id} data-neuro-context-tab={id} aria-pressed={panelTab===id} onClick={()=>setPanelTab(id)}>{name}</button>)}</div>
   <div className="neuro-context-body" data-neuro-context-body>
    {panelTab==='muscle'?<>
     {entries.length===0?<p>{t('לא קיימים שרירים מקושרים. עצב תחושתי אינו מעצבב שריר.','No mapped muscles. Sensory nerves do not supply muscle.')}</p>:<>
@@ -39,7 +40,7 @@ export function Neuro3D(){
      <small>{visibleSupply.size} {t('שרירים מיוצגים במודל','muscles represented in model')}</small>
     </>}
    </>:panelTab==='origin'?<>
-    <strong>{chosen.region.name[language]}</strong><strong dir="ltr">{roots}</strong><p>{chosen.model[0]==='thoracic'?t('עצבים בין־צלעיים T1–T11. המודל אינו מפריד בין הרמות.','Intercostal nerves T1–T11. Geometry does not distinguish the levels.'):chosen.nerve.description[language]}</p>
+    <button className="neuro-context-action" type="button" data-nerve-show-path disabled={status!=='ready'} onClick={()=>{setNerves(true);setOrigins(false);setBones(false);setMuscles(false);setRelatedOnly(false);setSelectedMuscle('');setIsolate(true);scene.current?.focus(true);}}>{t('הצג את מסלול העצב במודל','Show nerve pathway in model')}</button><NervePathwaySummary name={selected} language={language}/><strong>{chosen.region.name[language]}</strong><strong dir="ltr">{roots}</strong><small>{t('המודל מציג את הגאומטריה הקיימת בלבד, לא את כל הענפים.','The model shows available geometry only, not all branches.')}</small>
     <button className="neuro-context-action" type="button" onClick={()=>{setOrigins(true);setNerves(true);scene.current?.reset();}}>{t('הצג שורשים במודל','Show roots in model')}</button><small>{t('רמות שכיחות של תרומה לעצב; אין מעקב אחר סיב בודד.','Usual contributing levels; not individual fiber tracing.')}</small>
    </>:<>
     <p>{nerveInjuryEffects[chosen.nerve.id]?.[language]??t('ייתכנו שינויים בתפקוד בהתאם לסוג העצב והיקף הפגיעה.','Function may change depending on nerve type and extent of injury.')}</p><small>{t('דוגמאות לימודיות בלבד. הביטוי משתנה לפי מיקום וחומרת הפגיעה; לא ניתן לאבחן לפי המודל.','Educational examples only. Findings vary with lesion location and severity; the model cannot diagnose.')}</small>
