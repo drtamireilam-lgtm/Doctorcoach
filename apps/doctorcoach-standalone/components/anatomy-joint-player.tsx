@@ -8,9 +8,10 @@ import type {createAnatomyCanvas} from '../lib/anatomy-canvas';
 import type {JointScope} from '../lib/anatomy-joint-context';
 
 const model=anatomyModels.find(m=>m.id==='musculoskeletal')!;
-export function AnatomyJointPlayer({language}:{language:'en'|'he'}){
+export function AnatomyJointPlayer({language,initialMovement}:{language:'en'|'he';initialMovement?:string}){
  const he=language==='he',host=useRef<HTMLDivElement>(null),controller=useRef<Awaited<ReturnType<typeof createAnatomyCanvas>>|null>(null);
- const [region,setRegion]=useState('elbow'),[movementId,setMovementId]=useState('elbow-flexion'),[side,setSide]=useState<JointSide>('both');
+ const initial=movementById(initialMovement??'')??movementById('elbow-flexion')!;
+ const [region,setRegion]=useState(initial.region),[movementId,setMovementId]=useState(initial.id),[side,setSide]=useState<JointSide>('both');
  const movement=movementById(movementId)!;
  const [loaded,setLoaded]=useState(false),[error,setError]=useState(false),[attempt,setAttempt]=useState(0),[playing,setPlaying]=useState(false),[speed,setSpeed]=useState(1),[phase,setPhase]=useState(0),[reduced,setReduced]=useState(true);
  const [reference,setReference]=useState(false),[bones,setBones]=useState(true),[muscles,setMuscles]=useState(true);

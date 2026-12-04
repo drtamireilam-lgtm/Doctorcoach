@@ -1,0 +1,497 @@
+{
+  "source": "Z-Anatomy / Models of human anatomy (Z-Anatomy.zip, Startup.blend)",
+  "sourceUrl": "https://github.com/Z-Anatomy/Models-of-human-anatomy",
+  "archiveUrl": "https://raw.githubusercontent.com/Z-Anatomy/Models-of-human-anatomy/master/Z-Anatomy.zip",
+  "archiveSha256": "e029688545627bd0214b269e1063143abb580aad72b2c2445d6d8a9a0d9da736",
+  "license": "CC BY-SA 4.0",
+  "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+  "attribution": "Z-Anatomy contributors; adapted by DoctorCoach. Selected source objects, evaluated curves, source pose preserved, materials replaced and dense meshes decimated. Derivative geometry licensed CC BY-SA 4.0. Not clinical validation.",
+  "sha256": "668e197526afba2f32e787db58c7d9785c6107dfbc49d0b65f650d2c8262638f",
+  "gzipSha256": "575dbdc5bfa90025d2b8d1974e4fbe30502674fff8c44cf321fdd12f72892183",
+  "objects": [
+    {
+      "name": "Median nerve.r",
+      "layer": "nerve"
+    },
+    {
+      "name": "Median nerve.l",
+      "layer": "nerve"
+    },
+    {
+      "name": "Ulnar nerve.r",
+      "layer": "nerve"
+    },
+    {
+      "name": "Ulnar nerve.l",
+      "layer": "nerve"
+    },
+    {
+      "name": "Radial nerve.r",
+      "layer": "nerve"
+    },
+    {
+      "name": "Radial nerve.l",
+      "layer": "nerve"
+    },
+    {
+      "name": "Axillary nerve.r",
+      "layer": "nerve"
+    },
+    {
+      "name": "Axillary nerve.l",
+      "layer": "nerve"
+    },
+    {
+      "name": "Musculocutaneous nerve.r",
+      "layer": "nerve"
+    },
+    {
+      "name": "Musculocutaneous nerve.l",
+      "layer": "nerve"
+    },
+    {
+      "name": "Suprascapular nerve.r",
+      "layer": "nerve"
+    },
+    {
+      "name": "Suprascapular nerve.l",
+      "layer": "nerve"
+    },
+    {
+      "name": "Long thoracic nerve.r",
+      "layer": "nerve"
+    },
+    {
+      "name": "Long thoracic nerve.l",
+      "layer": "nerve"
+    },
+    {
+      "name": "Sciatic nerve.r",
+      "layer": "nerve"
+    },
+    {
+      "name": "Sciatic nerve.l",
+      "layer": "nerve"
+    },
+    {
+      "name": "Femoral nerve.r",
+      "layer": "nerve"
+    },
+    {
+      "name": "Femoral nerve.l",
+      "layer": "nerve"
+    },
+    {
+      "name": "Obturator nerve.r",
+      "layer": "nerve"
+    },
+    {
+      "name": "Obturator nerve.l",
+      "layer": "nerve"
+    },
+    {
+      "name": "Tibial nerve.r",
+      "layer": "nerve"
+    },
+    {
+      "name": "Tibial nerve.l",
+      "layer": "nerve"
+    },
+    {
+      "name": "Common fibular nerve.r",
+      "layer": "nerve"
+    },
+    {
+      "name": "Common fibular nerve.l",
+      "layer": "nerve"
+    },
+    {
+      "name": "Superficial fibular nerve.r",
+      "layer": "nerve"
+    },
+    {
+      "name": "Superficial fibular nerve.l",
+      "layer": "nerve"
+    },
+    {
+      "name": "Deep fibular nerve.r",
+      "layer": "nerve"
+    },
+    {
+      "name": "Deep fibular nerve.l",
+      "layer": "nerve"
+    },
+    {
+      "name": "Saphenous nerve.r",
+      "layer": "nerve"
+    },
+    {
+      "name": "Saphenous nerve.l",
+      "layer": "nerve"
+    },
+    {
+      "name": "Sural nerve.r",
+      "layer": "nerve"
+    },
+    {
+      "name": "Sural nerve.l",
+      "layer": "nerve"
+    },
+    {
+      "name": "Lateral femoral cutaneous nerve.r",
+      "layer": "nerve"
+    },
+    {
+      "name": "Lateral femoral cutaneous nerve.l",
+      "layer": "nerve"
+    },
+    {
+      "name": "Intercostal nerves.r",
+      "layer": "nerve"
+    },
+    {
+      "name": "Intercostal nerves.l",
+      "layer": "nerve"
+    },
+    {
+      "name": "Scapula.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Scapula.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Clavicle.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Clavicle.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Humerus.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Humerus.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Radius.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Radius.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Ulna.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Ulna.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Hip bone.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Hip bone.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Femur.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Femur.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Tibia.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Tibia.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Fibula.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Fibula.l",
+      "layer": "bone"
+    },
+    {
+      "name": "First rib.r",
+      "layer": "bone"
+    },
+    {
+      "name": "First rib.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Second rib.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Second rib.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Third rib.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Third rib.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Fourth rib.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Fourth rib.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Fifth rib.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Fifth rib.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Sixth rib.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Sixth rib.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Seventh rib.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Seventh rib.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Eighth rib.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Eighth rib.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Ninth rib.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Ninth rib.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Tenth rib.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Tenth rib.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Eleventh rib.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Eleventh rib.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Twelfth rib.r",
+      "layer": "bone"
+    },
+    {
+      "name": "Twelfth rib.l",
+      "layer": "bone"
+    },
+    {
+      "name": "Long head of biceps brachii.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Long head of biceps brachii.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Short head of biceps brachii.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Short head of biceps brachii.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Long head of triceps brachii.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Long head of triceps brachii.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Lateral head of triceps brachii.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Lateral head of triceps brachii.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Acromial part of deltoid muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Acromial part of deltoid muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Gluteus maximus muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Gluteus maximus muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Rectus femoris muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Rectus femoris muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Tibialis anterior muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Tibialis anterior muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Medial head of gastrocnemius.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Medial head of gastrocnemius.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Lateral head of gastrocnemius.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Lateral head of gastrocnemius.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Sacrum",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra C3",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra C4",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra C5",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra C6",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra C7",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra T1",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra T2",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra T3",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra T4",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra T5",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra T6",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra T7",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra T8",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra T9",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra T10",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra T11",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra T12",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra L1",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra L2",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra L3",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra L4",
+      "layer": "bone"
+    },
+    {
+      "name": "Vertebra L5",
+      "layer": "bone"
+    }
+  ]
+}

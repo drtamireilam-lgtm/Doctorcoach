@@ -115,5 +115,6 @@ export function nerveAtlasHref(region?:NeuralRegion,nerve?:string,muscle?:string
 }
 export function readNeuralHash(hash:string){
  const q=new URLSearchParams(hash.split('?')[1]??''),region=neuralRegion(q.get('plexus'))??neuralRegions[0],nerve=region.nerves.find(n=>n.id===q.get('nerve'));
- return {open:q.get('neural')==='1',region:region.id,nerve:nerve?.id??'',muscle:q.get('muscle')??'',side:q.get('side')==='left'?'left' as const:q.get('side')==='right'?'right' as const:'both' as const};
+ const requested=q.get('module');const module:'3d'|'sensory'|'exam'|'pathology'|'motion'|undefined=requested==='3d'||requested==='sensory'||requested==='exam'||requested==='pathology'||requested==='motion'?requested:undefined;
+ return {...(module?{module,initialMovement:q.get('movement')??undefined}:{}),open:q.get('neural')==='1',region:region.id,nerve:nerve?.id??'',muscle:q.get('muscle')??'',side:q.get('side')==='left'?'left' as const:q.get('side')==='right'?'right' as const:'both' as const};
 }

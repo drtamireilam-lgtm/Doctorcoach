@@ -497,6 +497,16 @@ try{
   const path=shoulder.locator('[data-neural-muscle-links] a[href*="nerve=axillary"]').first();await path.waitFor();await path.click();await nerves.locator('[data-neural-muscle="deltoid"]').waitFor();
   assert.equal(await nerves.getAttribute('dir'),en?'ltr':'rtl');assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   console.log('Check passed:',checks.length+1);checks.push(language+' five neural diagrams, branch selection and round trip to muscle atlas');
+  await page.locator('[data-neuro-tab="sensory"]').click();const sensory=page.locator('[data-neuro-sensory]');await sensory.waitFor();await sensory.locator('[data-sensory-root="L5"]').click();assert.equal(await sensory.locator('[data-sensory-root="L5"]').getAttribute('aria-pressed'),'true');
+  await sensory.getByRole('button',{name:en?'Peripheral nerves':'עצבים היקפיים',exact:true}).click();await sensory.locator('select').selectOption('ulnar');assert.ok(await sensory.locator('a[href*="nerve=ulnar"]').count());
+  await page.locator('[data-neuro-tab="exam"]').click();const exam=page.locator('[data-neuro-exam]');await exam.waitFor();await exam.locator('[data-myotome="L4"]').click();assert.ok(await exam.locator('a[href*="nerve=deep-fibular"]').count());
+  await page.locator('[data-neuro-tab="pathology"]').click();const pathology=page.locator('[data-neuro-pathology]');await pathology.waitFor();await pathology.locator('[data-pathology="acl"]').click();assert.equal(await pathology.locator('svg').count(),2);
+  await page.locator('[data-neuro-tab="motion"]').click();const motion=page.locator('[data-neuro-motion]');await motion.waitFor();await motion.locator('[data-neuro-movement]').selectOption('elbow-extension');assert.ok(await motion.locator('a[href*="nerve=radial"]').count());
+  await page.locator('[data-neuro-tab="3d"]').click();const neuro3d=page.locator('[data-neuro-3d]');await neuro3d.waitFor();await neuro3d.locator('[data-neuro-3d-select]').selectOption('Median nerve');await neuro3d.getByRole('button',{name:en?'Load 3D model':'טען את המודל',exact:true}).click();await neuro3d.locator('canvas').waitFor();await page.waitForFunction(()=>document.querySelector('[data-neuro-3d]')?.getAttribute('data-status')==='ready');
+  await neuro3d.getByRole('button',{name:en?'Isolate nerve':'בודד עצב',exact:true}).click();await neuro3d.getByRole('button',{name:en?'Focus nerve':'התמקד בעצב',exact:true}).click();assert.ok(await neuro3d.locator('a[href*="nerve=median"]').count());assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.locator('[data-neuro-tab="atlas"]').click();await page.locator('[data-neural-graph="cervical"]').waitFor();assert.equal(await page.locator('[data-neuro-3d] canvas').count(),0);
+  checks.push(language+' five neuro learning modules, root and nerve links, 3D layer isolation and cleanup');
+
 
  }
  assert.deepEqual(serverErrors,[]);console.log('Check passed:',checks.length+1);checks.push('migrated local app returns no HTTP 5xx responses');
