@@ -16,5 +16,5 @@ export function nutritionCareOverview(bundle:WellnessBundle,week:string){
  const reviews=new Map(records.filter(r=>r.kind==='weeklyReview').map(r=>[r.slot,r]));
  const pending=records.filter(r=>r.kind==='weekly'&&(!reviews.has(r.slot)||reviews.get(r.slot)!.updatedAt<r.updatedAt)).sort((a,b)=>b.day.localeCompare(a.day));
  const current=records.find(r=>r.kind==='weekly'&&r.slot===week);
- return {assessmentRecorded:!!assessment,planRecorded:!!plan,weeklyRecorded:!!current,pendingReviewCount:pending.length,latestWeekly:latest('weekly')?.day??null,planUpdatedAt:plan?.updatedAt??null};
+ return {assessmentRecorded:!!assessment,planRecorded:!!plan||bundle.personalPlanRecorded===true,weeklyRecorded:!!current,pendingReviewCount:pending.length,latestWeekly:latest('weekly')?.day??null,planUpdatedAt:plan?.updatedAt??null};
 }

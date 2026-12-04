@@ -1,3 +1,4 @@
+import {personalNutritionPlanStore} from './personal-nutrition-plan-store.ts';
 import {nutritionAssessmentFields,nutritionDiaryFields,nutritionReviewFields,nutritionWeeklyFields} from './nutrition-care-pathway.ts';
 import {requireNutritionCredential,nutritionCredentialGuard} from './nutrition-authority.ts';
 import {requireWellnessWriteAccess,wellnessWriteGuard} from './wellness-write-guard.ts';
@@ -47,6 +48,7 @@ export function wellnessStore(db:D1Database,config:CareConfig&{liorEmail?:string
   const revisions=await db.prepare("SELECT id,'return' AS kind,'current' AS slot,day,content_json,version,author_name,updated_at,baseline FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY record_id ORDER BY version DESC) AS position FROM return_plan_revisions WHERE client_id=?) WHERE position<=50 ORDER BY version DESC").bind(clientId).all<Row&{baseline:number}>();
   const totals=await db.prepare("SELECT COALESCE(json_extract(content_json,'$.episodeId'),'current') AS slot,COUNT(*) AS total FROM return_plan_revisions WHERE client_id=? GROUP BY slot").bind(clientId).all<{slot:string;total:number}>();
   const count=await db.prepare('SELECT COUNT(*) AS total FROM return_plan_revisions WHERE client_id=?').bind(clientId).first<{total:number}>();
+  const personalPlanRecorded=(a.self||canDocumentVisit)&&!!(await personalNutritionPlanStore(db,config).activeFor(user,clientId));
   if(!a.self){
    const options={clientId,email:a.staff!.email,role:a.staff!.role};
    // Validate captured capabilities and optional team sharing together after
@@ -58,7 +60,7 @@ export function wellnessStore(db:D1Database,config:CareConfig&{liorEmail?:string
    const allowed=await db.prepare(`SELECT CASE WHEN ${guard.sql} THEN 1 ELSE 0 END AS allowed`).bind(...guard.args).first<{allowed:number}>();
    if(!allowed?.allowed)throw new TrainingError('הרשאות התיק או השיתוף השתנו בזמן הטעינה. רעננו לפני צפייה.',403);
   }
-  return {returnHistoryTotals:Object.fromEntries(totals.results.map(r=>[r.slot,r.total])),records:[...unique.values()],returnHistory:revisions.results.map(r=>({...rowRecord(r),baseline:!!r.baseline})),returnHistoryTotal:count?.total??0,self:a.self,canFollowup,canDocumentVisit,canNutrition:a.nutrition,canPlan:!a.self&&a.nutrition&&nutritionVerified,canReturn:!a.self&&a.medical,today:todayIsrael(),summary,nutritionShared:shared};
+  return {personalPlanRecorded,returnHistoryTotals:Object.fromEntries(totals.results.map(r=>[r.slot,r.total])),records:[...unique.values()],returnHistory:revisions.results.map(r=>({...rowRecord(r),baseline:!!r.baseline})),returnHistoryTotal:count?.total??0,self:a.self,canFollowup,canDocumentVisit,canNutrition:a.nutrition,canPlan:!a.self&&a.nutrition&&nutritionVerified,canReturn:!a.self&&a.medical,today:todayIsrael(),summary,nutritionShared:shared};
  }
  return {bundle,async save(user:StaffIdentity,clientId:string,payload:unknown){
   const a=await care.authorize(user,clientId),p=inputRecord(payload),kind=textField(p.kind,'סוג רשומה',30,1) as WellnessKind;

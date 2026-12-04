@@ -25,6 +25,7 @@ try{
  const worklist=await diet.json('/api/nutrition-worklist');assert.equal(worklist.clients.length,1);assert.equal(worklist.clients[0].pendingReviews,1);assert.equal(worklist.clients[0].journalPending,1);assert.ok(!JSON.stringify(worklist).includes('journal-only entry'));
  const owner=r.actor('owner');await owner.login();
  for(const a of [actor,diet,owner])await r.db.prepare("INSERT INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,?,?,1,?)").bind(randomUUID(),a.id,'notifications',CONSENT_REVISION,at).run();
+ const personalPlanUrl='/api/personal-nutrition-plan?client='+actor.id;assert.equal((await owner.request(personalPlanUrl)).status,403);let priorPersonalPlan=null;
  const referralUrl='/api/coordinated-referrals?client='+actor.id,journalUrl='/api/nutrition-journal?client='+actor.id;
  assert.equal((await owner.request(journalUrl)).status,403);
  // Reuse the existing authorized nutrition attachment workflow, with a synthetic one-pixel PNG.
@@ -68,6 +69,9 @@ try{
   const cookie=actor.cookies.split('; ').find(v=>v.startsWith('__Host-dc_session='));assert.ok(cookie);
   await context.addCookies([{name:'__Host-dc_session',value:cookie.slice('__Host-dc_session='.length),url:r.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
   await page.reload();await page.locator('[data-nutrition-pathway]').waitFor();
+  const patientPersonal=page.locator('[data-personal-nutrition-plan]');await patientPersonal.waitFor();
+  if(priorPersonalPlan){await patientPersonal.locator('[data-nutrition-plan="'+priorPersonalPlan+'"]').waitFor();}else assert.equal(await patientPersonal.locator('[data-nutrition-plan]').count(),0);
+  assert.equal(await patientPersonal.getByRole('button',{name:lang==='he'?'יצירת טיוטת תוכנית':'Create plan draft',exact:true}).count(),0);
   await page.getByRole('tab',{name:lang==='he'?'יומן חכם':'Smart journal',exact:true}).click();
   const patientJournal=page.locator('[data-nutrition-journal]');await patientJournal.locator('[data-journal-entry="'+journalRecordId+'"]').waitFor();
   assert.equal(await patientJournal.getByRole('button',{name:lang==='he'?'הוספת משוב מקצועי':'Add professional feedback'}).count(),0);
@@ -178,6 +182,7 @@ try{
   assert.ok((await link.getAttribute('href')).startsWith('#team?client='));
   await work.getByRole('link',{name:lang==='he'?'פתיחת תקשורת פרטית':'Open private communication',exact:true}).waitFor();
   assert.ok((await work.getByRole('link',{name:lang==='he'?'פתיחת תקשורת פרטית':'Open private communication',exact:true}).getAttribute('href')).includes('focus=communication'));
+  const personalLink=work.getByRole('link',{name:lang==='he'?'ניהול תוכנית אישית':'Manage personal plan',exact:true});assert.ok((await personalLink.getAttribute('href')).includes('focus=personal-plan'));
   const journalLink=work.getByRole('link',{name:lang==='he'?'פתיחת יומן חכם':'Open smart journal',exact:true});await journalLink.click();await page.waitForURL(u=>u.hash.includes('focus=journal'));await page.locator('[data-nutrition-pathway]').waitFor();
   const journal=page.locator('#staff-file-nutrition-journal [data-nutrition-journal]'),journalCard=journal.locator('[data-journal-entry="'+journalRecordId+'"]'),journalNote='SYNTHETIC journal review '+lang;
   await journalCard.getByRole('button',{name:lang==='he'?'הוספת משוב מקצועי':'Add professional feedback',exact:true}).click();
@@ -188,6 +193,27 @@ try{
   // Make a new source revision for the next language without changing the original fixture text.
   await actor.json('/api/wellness',{id:journalRecordId,kind:'daily',day:todayIsrael(),version,data:{mealDescription:'SYNTHETIC journal-only entry',toleranceNotes:'SYNTHETIC tolerance note',appetiteDaily:lang==='he'?'usual':'variable'}});
   assert.equal((await diet.json(journalUrl)).entries[0].reviewed,false);
+  const personal=page.locator('#staff-file-personal-nutrition-plan [data-personal-nutrition-plan]');
+  const planTitle='SYNTHETIC personalized plan '+lang;
+  await personal.getByRole('button',{name:lang==='he'?'יצירת טיוטת תוכנית':'Create plan draft',exact:true}).click();
+  const editor=personal.locator('[data-personal-plan-editor]');
+  await editor.getByLabel(lang==='he'?'כותרת התוכנית':'Plan title',{exact:true}).fill(planTitle);
+  await editor.getByLabel(lang==='he'?'תזונה מספקת':'Adequate nourishment',{exact:true}).check();
+  await editor.getByRole('button',{name:lang==='he'?'הוספת אפשרות ארוחה':'Add meal option',exact:true}).click();
+  await editor.locator('details summary').first().click();await editor.locator('details').first().getByLabel(lang==='he'?'לחם':'Bread',{exact:true}).check();
+  await editor.locator('details summary').nth(1).click();await editor.locator('details').nth(1).getByLabel(lang==='he'?'אורז':'Rice',{exact:true}).check();
+  await editor.getByLabel(lang==='he'?'בדיקת אלרגיות והגבלות':'Allergy and restriction review',{exact:true}).fill('SYNTHETIC allergy discussion');
+  await editor.getByLabel(lang==='he'?'נושאים למעקב':'Follow-up topics',{exact:true}).fill('SYNTHETIC agreed follow-up');
+  await editor.getByRole('button',{name:lang==='he'?'שמירת טיוטה פרטית':'Save private draft',exact:true}).click();
+  await editor.waitFor({state:'hidden'});const draftPlan=(await diet.json(personalPlanUrl)).plans.find(x=>x.content.title===planTitle);assert.equal(draftPlan.state,'draft');
+  assert.ok(!(await actor.json('/api/personal-nutrition-plan')).plans.some(x=>x.id===draftPlan.id));
+  await personal.getByRole('button',{name:lang==='he'?'אישור מקצועי ושיתוף':'Review and share',exact:true}).click();const planConfirmation=personal.locator('[data-plan-confirmation]');
+  assert.ok(await planConfirmation.locator('button[type=submit]').isDisabled());
+  for(const box of await planConfirmation.locator('input[type=checkbox]').all())await box.check();
+  await planConfirmation.locator('button[type=submit]').click();await planConfirmation.waitFor({state:'hidden'});
+  const patientPlan=await actor.json('/api/personal-nutrition-plan');assert.equal(patientPlan.activeId,draftPlan.id);
+  assert.equal(patientPlan.plans.find(x=>x.id===draftPlan.id).content.meals[0].foods[0],'bread');assert.equal(patientPlan.plans.find(x=>x.id===draftPlan.id).content.meals[0].alternatives[0],'rice');
+  priorPersonalPlan=draftPlan.id;
   await page.goto(r.origin+'/?lang='+lang+'#team?client='+encodeURIComponent(actor.id)+'&tab=nutrition&focus=weekly');await page.locator('[data-nutrition-pathway]').waitFor();
 
   const staffComms=page.locator('[data-nutrition-exchanges]'),staffQuestion=staffComms.locator('[data-nutrition-exchange="'+question.id+'"]');
@@ -238,6 +264,6 @@ try{
   await staffFollowup.locator('form button[type=submit]').click();await staffFollowup.locator('dd').getByText(visitSummary,{exact:true}).waitFor();
   assert.ok((await actor.json('/api/wellness')).records.some(x=>x.kind==='nutritionVisit'&&x.data.summary===visitSummary));
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress, withdrawal and clinical board filters/deep links; in-app clinical notifications; manual lab and nutrition visit follow-up; condition pathways and consent; private education drafts and review; shared workspace, scoped scheduling and clinical follow-up link; private nutrition communication and structured feedback; smart journal, photo channel and version-bound review');
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress, withdrawal and clinical board filters/deep links; in-app clinical notifications; manual lab and nutrition visit follow-up; condition pathways and consent; private education drafts and review; shared workspace, scoped scheduling and clinical follow-up link; private nutrition communication and structured feedback; smart journal, photo channel and version-bound review; private personal plan draft, food selections, explicit approval and patient revision');
  }
 }finally{await browser?.close();await r?.close();}
