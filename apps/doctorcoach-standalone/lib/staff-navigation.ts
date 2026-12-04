@@ -1,7 +1,7 @@
 import type {CareClient} from './care.ts';
 const tabs=new Set(['summary','programs','checkins','videos','nutrition','recovery','progress','assignments','documents','messages']);
 const focusByTab:Record<string,readonly string[]>={
- summary:['notes','background','tasks'],programs:['active-program'],checkins:['pending'],videos:['pending'],nutrition:['personal-plan','journal','daily','weekly','joint-plan','referrals','joint-workspace','followup','communication'],recovery:['readiness','rehab','return'],progress:['workouts','week','session','timeline','visit'],documents:['medical-background','medical-recommendations','medical-documents','medical-injuries','medical-labs'],
+ summary:['notes','background','tasks'],programs:['active-program'],checkins:['pending'],videos:['pending'],nutrition:['personal-plan','journal','daily','weekly','joint-plan','referrals','joint-workspace','joint-reviews','followup','communication'],recovery:['readiness','rehab','return'],progress:['workouts','week','session','timeline','visit'],documents:['medical-background','medical-recommendations','medical-documents','medical-injuries','medical-labs'],
 };
 export type StaffFileTarget={tab:string;focus?:string;record?:string};
 export type StaffClientTarget=StaffFileTarget&{client:string|null};

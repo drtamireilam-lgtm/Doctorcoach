@@ -27,7 +27,7 @@ export async function clinicalBoard(db:D1Database,user:StaffIdentity,config:Conf
  if(q.length>100)throw new TrainingError('חיפוש ארוך מדי.');
  const filter=(options.filter??'all') as BoardFilter;
  if(!boardFilters.includes(filter))throw new TrainingError('סינון לא תקין.');
- const filters:Record<BoardFilter,string>={all:'1=1','my-work':'incomingReferrals+myOpenItems>0',referrals:'openReferrals>0',tasks:'openGoals+openTasks>0',review:'reviewRequests>0',due:'overdue+dueSoon>0',consent:'awaitingPatientApproval>0',appointments:'activeNutritionAppointments>0',pathways:'activePathways>0'};
+ const filters:Record<BoardFilter,string>={all:'1=1','my-work':'incomingReferrals+myOpenItems+summaryReviewPending>0',referrals:'openReferrals>0',tasks:'openGoals+openTasks>0',review:'reviewRequests>0',due:'overdue+dueSoon>0',consent:'awaitingPatientApproval+summaryConsentPending>0',appointments:'activeNutritionAppointments>0',pathways:'activePathways>0',summaries:'summaryReviewPending+summaryConsentPending>0'};
  const physician=staffRoleGuard(team.physician,'clinician',config),dietitian=staffRoleGuard(team.dietitian,'dietitian',config),credential=nutritionCredentialGuard(team.dietitian);
  const result=await db.prepare(`WITH authority AS (
   SELECT CASE WHEN (${actor.sql}) THEN 1 ELSE 0 END AS actorAllowed,
@@ -71,13 +71,19 @@ export async function clinicalBoard(db:D1Database,user:StaffIdentity,config:Conf
  ), paths AS (
   SELECT p.client_id,COUNT(*) AS activePathways FROM condition_pathways p JOIN eligible e ON e.id=p.client_id
   WHERE p.physician_email=? AND p.dietitian_email=? AND p.consent_state='shared' GROUP BY p.client_id
+ ), summaries AS (
+  SELECT j.client_id,SUM(CASE WHEN j.state='shared' AND j.author_role<>? AND j.author_id<>? THEN 1 ELSE 0 END) AS incoming,
+   SUM(CASE WHEN j.state='pending' AND j.author_role=? AND j.author_id=? THEN 1 ELSE 0 END) AS awaiting
+  FROM joint_care_reviews j JOIN eligible e ON e.id=j.client_id
+  WHERE j.physician_email=? AND j.dietitian_email=? AND j.state IN ('shared','pending') AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE user_id IN (j.author_id,j.reviewer_id))
+  GROUP BY j.client_id
  ), combined AS (
   SELECT e.id,e.name,COALESCE(r.openReferrals,0) AS openReferrals,COALESCE(r.incomingReferrals,0) AS incomingReferrals,
    COALESCE(p.openGoals,0) AS openGoals,COALESCE(p.openTasks,0) AS openTasks,COALESCE(p.myOpenItems,0) AS myOpenItems,
    COALESCE(p.reviewRequests,0) AS reviewRequests,COALESCE(p.dueSoon,0) AS dueSoon,COALESCE(p.overdue,0) AS overdue,p.nextDueDay,
    COALESCE(r.awaiting,0)+COALESCE(p.awaiting,0) AS awaitingPatientApproval,
-   COALESCE(a.activeNutritionAppointments,0) AS activeNutritionAppointments,a.nextNutritionAt,COALESCE(c.activePathways,0) AS activePathways
-  FROM eligible e LEFT JOIN refs r ON r.client_id=e.id LEFT JOIN plan p ON p.client_id=e.id LEFT JOIN appts a ON a.client_id=e.id LEFT JOIN paths c ON c.client_id=e.id
+   COALESCE(a.activeNutritionAppointments,0) AS activeNutritionAppointments,a.nextNutritionAt,COALESCE(c.activePathways,0) AS activePathways,COALESCE(j.incoming,0) AS summaryReviewPending,COALESCE(j.awaiting,0) AS summaryConsentPending
+  FROM eligible e LEFT JOIN refs r ON r.client_id=e.id LEFT JOIN plan p ON p.client_id=e.id LEFT JOIN appts a ON a.client_id=e.id LEFT JOIN paths c ON c.client_id=e.id LEFT JOIN summaries j ON j.client_id=e.id
  ), worklist AS (
   SELECT * FROM combined WHERE ${filters[filter]} ORDER BY nextDueDay IS NULL,nextDueDay,name,id LIMIT 101
  )
@@ -85,7 +91,7 @@ export async function clinicalBoard(db:D1Database,user:StaffIdentity,config:Conf
  ORDER BY w.nextDueDay IS NULL,w.nextDueDay,w.name,w.id`)
  .bind(...actor.args,...physician.args,...dietitian.args,...credential.args,user.userId,team.physician,team.dietitian,JSON.stringify(['terms','privacy','health','team']),CONSENT_REVISION,q,
   email,user.userId,email,team.physician,team.dietitian,team.dietitian,team.physician,user.userId,email,
-  viewer,today,shiftCalendarDay(today,7),today,user.userId,viewer,team.physician,team.dietitian,user.userId,viewer,new Date().toISOString(),team.physician,team.dietitian)
+  viewer,today,shiftCalendarDay(today,7),today,user.userId,viewer,team.physician,team.dietitian,user.userId,viewer,new Date().toISOString(),team.physician,team.dietitian,viewer,user.userId,viewer,user.userId,team.physician,team.dietitian)
  .all<ClinicalBoardRow&{actorAllowed:number;teamAllowed:number;verified:number}>();
  const first=result.results[0];
  if(!first?.actorAllowed)throw deny();

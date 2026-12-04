@@ -1,4 +1,5 @@
 'use client';
+import {JointCareReviews} from './joint-care-reviews';
 import {useState} from 'react';
 import {useLanguage} from './language-provider';
 import {useCareResource,useCareAction,careRequest} from '../hooks/use-care';
@@ -48,6 +49,7 @@ export function ClinicalWorkspace({clientId}:{clientId?:string}){
    {b.viewer==='dietitian'&&clientId&&<a className="button secondary" href={staffClientHref(clientId,'nutrition','followup')}>{t('פתיחת סיכומי ביקור ומעקב קליני','Open visit summaries and clinical follow-up')}</a>}
    {b.viewer==='dietitian'&&<p className="care-muted">{t('ביטולים, חיובים וסליקה נשארים במסלול התיאום הקיים. לאחר מפגש ניתן לתעד את סיכומו בלשונית המעקב הקליני.','Cancellations, charges and payments remain in the existing coordination workflow. Document visit summaries in the Clinical follow-up tab.')}</p>}
   </>}
+  <JointCareReviews key={clientId??'self'} clientId={clientId}/>
   <CareFeedback {...action}/>
  </section>;
 }

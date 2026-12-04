@@ -34,11 +34,16 @@ export async function jointCareNotifications(db:D1Database,user:StaffIdentity,co
  COALESCE(SUM(CASE WHEN ?=1 AND i.consent_state='shared' AND i.progress='needs-review' AND i.assignee<>? THEN 1 ELSE 0 END),0) AS reviews,
  COALESCE(SUM(CASE WHEN i.consent_state='shared' AND i.assignee=? AND i.progress<>'done' AND i.due_day<=? THEN 1 ELSE 0 END),0) AS due
  FROM joint_care_items i JOIN eligible e ON e.id=i.client_id WHERE i.physician_email=? AND i.dietitian_email=?
+ ), summaries AS (
+ SELECT COALESCE(SUM(CASE WHEN ?=0 AND j.state='pending' THEN 1 ELSE 0 END),0) AS summaryConsent,
+ COALESCE(SUM(CASE WHEN ?=1 AND j.state='shared' AND j.author_role<>? AND j.author_id<>? THEN 1 ELSE 0 END),0) AS summaryReview,
+ COALESCE(SUM(CASE WHEN j.state='published' AND j.next_review_day<=? AND j.next_review_day>=? THEN 1 ELSE 0 END),0) AS summaryDue
+ FROM joint_care_reviews j JOIN eligible e ON e.id=j.client_id WHERE j.physician_email=? AND j.dietitian_email=? AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE user_id IN (j.author_id,j.reviewer_id))
  )
- SELECT refs.n AS referrals,plan.* FROM refs CROSS JOIN plan`)
+ SELECT refs.n AS referrals,plan.*,summaries.* FROM refs CROSS JOIN plan CROSS JOIN summaries`)
  .bind(...p.args,...d.args,...c.args,CONSENT_REVISION,user.userId,user.userId,staff?1:0,user.userId,staff?1:0,user.userId,physician,dietitian,JSON.stringify(['terms','privacy','health','team']),CONSENT_REVISION,
- physician,dietitian,dietitian,physician,staff?1:0,staff?1:0,email,staff?1:0,viewer,staff?1:0,viewer,viewer,endDay,physician,dietitian)
- .first<{referrals:number;approvals:number;assigned:number;reviews:number;due:number}>();
+ physician,dietitian,dietitian,physician,staff?1:0,staff?1:0,email,staff?1:0,viewer,staff?1:0,viewer,viewer,endDay,physician,dietitian,staff?1:0,staff?1:0,viewer,user.userId,endDay,today,physician,dietitian)
+ .first<{referrals:number;approvals:number;assigned:number;reviews:number;due:number;summaryConsent:number;summaryReview:number;summaryDue:number}>();
  if(!row)return [];
  const items:NotificationItem[]=[];
  const add=(kind:NotificationKind,count:number,text:string)=>{if(count>0)items.push({id:'joint-care:'+kind,category:'team',section:staff?'dashboard':'nutrition',kind,count,text});};
@@ -47,5 +52,8 @@ export async function jointCareNotifications(db:D1Database,user:StaffIdentity,co
  add('joint-assigned',row.assigned,'יעדים ומשימות באחריותך ממתינים לעדכון');
  add('joint-review',row.reviews,'בקשות לעיון בפריטי טיפול משותפים');
  add('joint-due',row.due,'תאריכי יעד בתוכנית הטיפול הגיעו או קרובים');
+ add('joint-summary-consent',row.summaryConsent,'סיכומים משותפים ממתינים להסכמתך');
+ add('joint-summary-review',row.summaryReview,'סיכומים משותפים ממתינים לאישור מקצועי');
+ add('joint-summary-due',row.summaryDue,'מועד מעקב מוסכם קרוב');
  return items;
 }

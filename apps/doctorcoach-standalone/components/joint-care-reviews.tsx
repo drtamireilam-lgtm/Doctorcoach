@@ -1,0 +1,50 @@
+'use client';
+import {useState} from 'react';
+import {useLanguage} from './language-provider';
+import {useCareResource,useCareAction,careRequest} from '../hooks/use-care';
+import {CareGate,CareFeedback} from './care-ui';
+import {requestId} from '../lib/request-id';
+import {shiftCalendarDay} from '../lib/training-calendar';
+import type {JointReview,JointReviewBundle} from '../lib/joint-care-review';
+type Act='share'|'decline'|'revoke'|'publish'|'cancel';
+export function JointCareReviews({clientId}:{clientId?:string}){
+ const en=useLanguage().language==='en',t=(h:string,e:string)=>en?e:h,[offset,setOffset]=useState(0),[creating,setCreating]=useState(false),[title,setTitle]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState(''),[meeting,setMeeting]=useState(''),[next,setNext]=useState(''),[summary,setSummary]=useState(''),[steps,setSteps]=useState(''),[ack,setAck]=useState(false),[choice,setChoice]=useState<{item:JointReview;action:Act}|null>(null);
+ const url='/api/joint-care-reviews'+(clientId?'?client='+encodeURIComponent(clientId):''),r=useCareResource<JointReviewBundle>(url+(clientId?'&':'?')+'offset='+offset),a=useCareAction(),b=r.data;
+ const stateCopy={pending:t('ממתין להסכמת המטופל','Awaiting patient consent'),shared:t('ממתין לאישור איש המקצוע השני','Awaiting second professional review'),published:t('סיכום משותף מאושר','Approved joint summary'),declined:t('שיתוף נדחה','Sharing declined'),revoked:t('שיתוף בוטל','Sharing revoked'),cancelled:t('סיכום נמשך','Summary withdrawn')};
+ const roleCopy=(role:string)=>role==='physician'?t('רופא','Physician'):t('דיאטן','Dietitian');
+ const actionCopy:Record<Act,string>={share:t('אישור שיתוף עם שני אנשי המקצוע','Consent to share with both professionals'),decline:t('דחיית שיתוף','Decline sharing'),revoke:t('ביטול שיתוף','Revoke sharing'),publish:t('אישור מקצועי ופרסום סיכום','Approve and publish summary'),cancel:t('משיכת הסיכום','Withdraw summary')};
+ async function send(payload:unknown){const result=await a.run(()=>careRequest<JointReviewBundle>(url,payload),t('העדכון נשמר.','Update saved.'));if(result){setCreating(false);setChoice(null);setAck(false);setTitle('');setSummary('');setSteps('');setMeeting('');setNext('');setFrom('');setTo('');if(offset)setOffset(0);else r.setData(result);}else void r.reload();}
+ function pick(item:JointReview,action:Act){setChoice({item,action});setCreating(false);setAck(false);}
+ return <section className="panel care-stack" data-joint-care-reviews dir={en?'ltr':'rtl'} aria-labelledby="joint-care-reviews-title">
+  <div className="care-row"><h2 id="joint-care-reviews-title" tabIndex={-1}>{t('ישיבות מעקב וסיכום משותף','Review meetings and joint summaries')}</h2><button type="button" className="button secondary" disabled={r.loading||a.busy} onClick={()=>void r.reload()}>{t('רענון','Refresh')}</button></div>
+  <p className="care-muted">{t('תיעוד ידני של התקדמות והחלטות שכבר התקבלו. רק לאחר הסכמה מפורשת של המטופל, איש המקצוע השני יכול לעיין ולאשר את הסיכום. אין העברה אוטומטית של בדיקות, מסמכים או יומנים.','Manual documentation of progress and decisions already made. The second professional can review and approve only after explicit patient consent. Tests, documents and journals are not transferred automatically.')}</p>
+  {!b||r.error?<CareGate {...r} section="nutrition"/>:<>
+   {!b.available&&<p className="note">{t('שיתוף חדש מחייב אימות הצוות, שיוך והסכמות תקפות. היסטוריה אישית נשמרת.','New sharing requires verified staff, assignment and current consent. Personal history is retained.')}</p>}
+   {b.available&&b.viewer!=='patient'&&b.viewer!=='setup-pending'&&!creating&&<button type="button" className="button primary" onClick={()=>{setCreating(true);setChoice(null);setAck(false);}}>{t('יצירת הצעת סיכום משותף','Create joint summary proposal')}</button>}
+   {creating&&b.available&&<form className="care-form" data-joint-review-form onSubmit={async e=>{e.preventDefault();if(ack)await send({action:'create',id:requestId(),title,periodFrom:from||shiftCalendarDay(b.today,-29),periodTo:to||b.today,meetingDay:meeting,nextReviewDay:next,summary,nextSteps:steps,confirmed:true});}}>
+    <label className="care-field">{t('כותרת','Title')}<input required minLength={2} maxLength={180} value={title} onChange={e=>setTitle(e.target.value)}/></label>
+    <div className="care-columns"><label className="care-field">{t('מתאריך','Period from')}<input type="date" required max={b.today} value={from||shiftCalendarDay(b.today,-29)} onChange={e=>setFrom(e.target.value)}/></label><label className="care-field">{t('עד תאריך','Period through')}<input type="date" required max={b.today} value={to||b.today} onChange={e=>setTo(e.target.value)}/></label></div>
+    <label className="care-field">{t('תאריך מפגש שהתקיים (רשות)','Actual meeting date (optional)')}<input type="date" max={b.today} value={meeting} onChange={e=>setMeeting(e.target.value)}/></label>
+    <label className="care-field">{t('התקדמות והחלטות שתועדו','Documented progress and decisions')}<textarea required minLength={2} maxLength={3000} value={summary} onChange={e=>setSummary(e.target.value)}/></label>
+    <label className="care-field">{t('נושאים מוסכמים למעקב (רשות)','Agreed follow-up topics (optional)')}<textarea maxLength={2000} value={steps} onChange={e=>setSteps(e.target.value)}/></label>
+    <label className="care-field">{t('מועד מעקב מתוכנן (רשות)','Planned review date (optional)')}<input type="date" min={b.today} max={shiftCalendarDay(b.today,365)} value={next} onChange={e=>setNext(e.target.value)}/></label>
+    <p className="care-muted">{t('לאחר שליחה אי אפשר לערוך את ההצעה. ניתן למשוך וליצור הצעה חדשה.','Submitted text cannot be edited. Withdraw it and create a new proposal if needed.')}</p>
+    <label className="care-check"><input type="checkbox" checked={ack} onChange={e=>setAck(e.target.checked)}/><span>{t('בדקתי את התוכן והמידע נחוץ לשיתוף. אני מאשר/ת להציג אותו למטופל לבקשת הסכמה.','I reviewed the content and it is appropriate to share. I authorize presenting it to the patient for consent.')}</span></label>
+    <div className="care-actions"><button type="submit" className="button primary" disabled={!ack||a.busy}>{t('שליחה לאישור המטופל','Send for patient consent')}</button><button type="button" className="button secondary" onClick={()=>setCreating(false)}>{t('ביטול','Cancel')}</button></div>
+   </form>}
+   {!b.items.length&&<p>{t('אין סיכומים מתועדים.','No documented summaries.')}</p>}
+   {b.items.map(item=><article className="care-note care-stack" data-joint-review={item.id} key={item.id}>
+    <strong dir="auto" data-no-translate>{item.title}</strong><p>{item.state==='published'&&!item.currentPair?t('סיכום שאושר בעבר — אינו משותף כעת','Previously approved — not currently shared'):stateCopy[item.state]} · {roleCopy(item.author)}</p><p>{item.periodFrom} – {item.periodTo}{item.meetingDay?' · '+t('מפגש','Meeting')+': '+item.meetingDay:''}</p>
+    <p dir="auto" data-no-translate>{item.summary}</p>{item.nextSteps&&<><strong>{t('נושאים למעקב','Follow-up topics')}</strong><p dir="auto" data-no-translate>{item.nextSteps}</p></>}{item.nextReviewDay&&<p>{t('מעקב מתוכנן','Planned review')}: {item.nextReviewDay}</p>}{item.reviewer&&item.reviewedAt&&<p>{t('אישור איש המקצוע השני','Second professional approval')}: {roleCopy(item.reviewer)} · {item.reviewedAt.slice(0,10)}</p>}
+    {(item.state!=='published'||!item.currentPair)&&<p className="care-muted">{t('אינו סיכום משותף מאושר ופעיל.','Not an active approved joint summary.')}</p>}
+    <div className="care-actions">{b.viewer==='patient'&&item.state==='pending'&&<>{b.available&&item.currentPair&&<button type="button" className="button secondary" onClick={()=>pick(item,'share')}>{actionCopy.share}</button>}<button type="button" className="button secondary" onClick={()=>pick(item,'decline')}>{actionCopy.decline}</button></>}{b.viewer==='patient'&&['shared','published'].includes(item.state)&&<button type="button" className="button secondary" onClick={()=>pick(item,'revoke')}>{actionCopy.revoke}</button>}
+    {b.available&&b.viewer!=='patient'&&b.viewer!==item.author&&item.state==='shared'&&<button type="button" className="button primary" onClick={()=>pick(item,'publish')}>{actionCopy.publish}</button>}{b.available&&b.viewer===item.author&&['pending','shared','published'].includes(item.state)&&<button type="button" className="button secondary" onClick={()=>pick(item,'cancel')}>{actionCopy.cancel}</button>}</div>
+    {choice?.item.id===item.id&&<form className="care-form" data-joint-review-confirm onSubmit={async e=>{e.preventDefault();if(ack)await send({action:choice.action,id:item.id,version:choice.item.version,confirmed:true});}}>
+     <h3>{actionCopy[choice.action]}</h3><label className="care-check"><input type="checkbox" checked={ack} onChange={e=>setAck(e.target.checked)}/><span>{choice.action==='publish'?t('עיינתי בתוכן המדויק, ואני מאשר/ת אותו מקצועית לשיתוף כסיכום משותף עם המטופל.','I reviewed this exact text and professionally approve sharing it as a joint patient summary.'):choice.action==='share'?t('אני מסכים/ה ששני אנשי המקצוע המוגדרים יקראו את התוכן הזה לצורך מעקב הטיפול.','I consent to both designated professionals reading this content for care follow-up.'):t('אני מאשר/ת את הפעולה.','I confirm this action.')}</span></label>
+     <div className="care-actions"><button type="submit" className="button primary" disabled={!ack||a.busy}>{t('אישור','Confirm')}</button><button type="button" className="button secondary" onClick={()=>setChoice(null)}>{t('ביטול','Cancel')}</button></div>
+    </form>}
+   </article>)}
+   {(offset>0||b.limited)&&<div className="care-actions"><button type="button" className="button secondary" disabled={!offset||a.busy} onClick={()=>{setChoice(null);setOffset(Math.max(0,offset-50));}}>{t('עמוד קודם','Previous page')}</button><button type="button" className="button secondary" disabled={!b.limited||a.busy} onClick={()=>{setChoice(null);setOffset(offset+50);}}>{t('עמוד הבא','Next page')}</button></div>}
+  </>}<CareFeedback {...a}/>
+ </section>;
+}

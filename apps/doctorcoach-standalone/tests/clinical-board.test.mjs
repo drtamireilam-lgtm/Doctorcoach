@@ -51,7 +51,7 @@ test('joint board counts only visible exact-pair referrals and plan items; own p
  f.sql.prepare("INSERT INTO joint_care_items(id,client_id,author_id,author_role,physician_email,dietitian_email,kind,assignee,title,detail,due_day,consent_state,progress,created_at,updated_at,consent_at) VALUES(?,?,?,'physician',?,?,'task','physician','SECRET SYNTHETIC legacy','SECRET SYNTHETIC detail','2026-01-01','shared','needs-review',?,?,?)").run(randomUUID(),u,doctor.userId,doctor.email,coach.email,now,now,now);
  const a=await f.board(doctor),b=await f.board(diet);
  assert.equal(a.today,'2026-12-03');
- const expected={id:u,name:a.clients[0].name,openReferrals:2,incomingReferrals:1,openGoals:1,openTasks:2,myOpenItems:1,reviewRequests:1,dueSoon:1,overdue:1,nextDueDay:'2026-12-02',awaitingPatientApproval:2,activeNutritionAppointments:0,nextNutritionAt:null,activePathways:0};
+ const expected={id:u,name:a.clients[0].name,openReferrals:2,incomingReferrals:1,openGoals:1,openTasks:2,myOpenItems:1,reviewRequests:1,dueSoon:1,overdue:1,nextDueDay:'2026-12-02',awaitingPatientApproval:2,activeNutritionAppointments:0,nextNutritionAt:null,activePathways:0,summaryReviewPending:0,summaryConsentPending:0};
  assert.deepEqual(a.clients,[expected]);assert.deepEqual(b.clients,[{...expected,awaitingPatientApproval:1}]);
  assert.ok(!JSON.stringify([a,b]).includes('SECRET SYNTHETIC'));
  assert.ok(!JSON.stringify([a,b]).includes(diet.email));
