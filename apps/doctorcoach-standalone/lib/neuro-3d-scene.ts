@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {gunzipSync} from 'fflate';
+import {decodeNeuroAsset} from './neuro-3d-asset';
 type Options={selected:string;side:'both'|'left'|'right';bones:boolean;muscles:boolean;nerves:boolean;isolate:boolean};
 type Layer='nerve'|'bone'|'muscle';
 export type NeuroScene={update:(o:Options)=>void;view:(v:'front'|'back'|'left')=>void;focus:()=>void;reset:()=>void;dispose:()=>void};
 export async function createNeuroScene(host:HTMLElement,signal:AbortSignal):Promise<NeuroScene>{
  const [r,m]=await Promise.all([fetch('/anatomy/neuro-3d.glb.gz',{signal}),fetch('/anatomy/neuro-3d-source-and-license.json',{signal})]);if(!r.ok||!m.ok)throw Error('Neural asset unavailable');
- const manifest=await m.json() as {objects:{name:string;layer:Layer}[]};const layers=new Map(manifest.objects.map(x=>[THREE.PropertyBinding.sanitizeNodeName(x.name),x]));
- const data=gunzipSync(new Uint8Array(await r.arrayBuffer()));const gltf=await new GLTFLoader().parseAsync(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength) as ArrayBuffer,'');
+ const manifest=await m.json() as {objects:{name:string;layer:Layer}[];sha256:string;gzipSha256:string};const layers=new Map(manifest.objects.map(x=>[THREE.PropertyBinding.sanitizeNodeName(x.name),x]));
+ const data=await decodeNeuroAsset(await r.arrayBuffer(),manifest,signal);const gltf=await new GLTFLoader().parseAsync(data,'');
  const scene=new THREE.Scene(),root=gltf.scene;scene.add(root);scene.background=new THREE.Color('#10222b');
  const entries:{mesh:THREE.Mesh;name:string;layer:Layer}[]=[];root.traverse(o=>{if(o instanceof THREE.Mesh){const entry=layers.get(o.name);if(!entry)throw Error('Unknown source object '+o.name);entries.push({mesh:o,name:entry.name,layer:entry.layer});}});
  if(entries.length!==manifest.objects.length)throw Error('Incomplete neural asset');

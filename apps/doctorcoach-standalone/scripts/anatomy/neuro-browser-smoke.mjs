@@ -1,0 +1,37 @@
+/** Focused real application smoke for the six neuroanatomy tabs; only synthetic/local data. */
+import {chromium} from '@playwright/test';
+import {createServer} from 'vite';
+import {mkdir,writeFile,mkdtemp} from 'node:fs/promises';
+import {spawnSync} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import assert from 'node:assert/strict';
+const evidence=resolve(process.env.NEURO_EVIDENCE_DIR??join(tmpdir(),'dc-neuro-evidence'));
+await mkdir(evidence,{recursive:true});
+const fixture=await mkdtemp(join(tmpdir(),'dc-neuro-fixture-')),config=join(fixture,'wrangler.json');
+await writeFile(config,JSON.stringify({name:'doctorcoach-neuro-local-tests',compatibility_date:'2026-10-14',d1_databases:[{binding:'DB',database_name:'site-creator-d1',database_id:'00000000-0000-4000-8000-000000000000',migrations_dir:resolve('drizzle')}]}));
+const migrate=spawnSync(process.execPath,['node_modules/wrangler/bin/wrangler.js','d1','migrations','apply','DB','--local','--config',config,'--persist-to',resolve('.wrangler/state')],{encoding:'utf8',timeout:120000,env:{...process.env,CI:'true',WRANGLER_SEND_METRICS:'false',CLOUDFLARE_CF_FETCH_ENABLED:'false'}});
+assert.equal(migrate.status,0,'Local synthetic migrations failed: '+migrate.stdout+migrate.stderr);
+const port=37908,server=await createServer({server:{host:'127.0.0.1',port,strictPort:true}});
+await server.listen();let browser,page;const errors=[],checks=[];
+try{
+ browser=await chromium.launch({executablePath:process.env.ANATOMY_CHROMIUM||undefined,headless:true,args:['--no-sandbox','--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader','--ignore-gpu-blocklist']});
+ const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true});page=await context.newPage();page.setDefaultTimeout(60000);
+ page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.text().includes('Neural model load failed'))console.error(m.text());});page.on('response',r=>{if(r.status()>=500)errors.push(r.url()+' '+r.status());});
+ for(const language of ['en','he']){
+  const en=language==='en';await page.goto('http://127.0.0.1:'+port+'/?lang='+language+'#learn?neural=1',{waitUntil:'domcontentloaded'});
+  await page.locator('[data-neural-graph="cervical"]').waitFor();
+  for(const region of ['cervical','brachial','thoracic','lumbar','sacral']){await page.locator('[data-neural-region="'+region+'"]').click();await page.locator('[data-neural-graph="'+region+'"]').waitFor();}
+  await page.locator('[data-neuro-tab="sensory"]').click();const sensory=page.locator('[data-neuro-sensory]');await sensory.waitFor();await sensory.locator('[data-sensory-root="L5"]').click();assert.equal(await sensory.locator('[data-sensory-root="L5"]').getAttribute('aria-pressed'),'true');await sensory.screenshot({path:join(evidence,'sensory-'+language+'.png')});
+  await sensory.getByRole('button',{name:en?'Peripheral nerves':'עצבים היקפיים',exact:true}).click();await sensory.locator('select').selectOption('ulnar');assert.ok(await sensory.locator('a[href*="nerve=ulnar"]').count());
+  await page.locator('[data-neuro-tab="exam"]').click();const exam=page.locator('[data-neuro-exam]');await exam.waitFor();await exam.locator('[data-myotome="L4"]').click();assert.ok(await exam.locator('a[href*="nerve=deep-fibular"]').count());await exam.screenshot({path:join(evidence,'exam-'+language+'.png')});
+  await page.locator('[data-neuro-tab="pathology"]').click();const pathology=page.locator('[data-neuro-pathology]');await pathology.waitFor();await pathology.locator('[data-pathology="acl"]').click();assert.equal(await pathology.locator('svg').count(),2);await pathology.screenshot({path:join(evidence,'pathology-'+language+'.png')});
+  await page.locator('[data-neuro-tab="motion"]').click();const motion=page.locator('[data-neuro-motion]');await motion.waitFor();await motion.locator('[data-neuro-movement]').selectOption('elbow-extension');assert.ok(await motion.locator('a[href*="nerve=radial"]').count());await motion.screenshot({path:join(evidence,'motion-'+language+'.png')});
+  await page.locator('[data-neuro-tab="3d"]').click();const neuro3d=page.locator('[data-neuro-3d]');await neuro3d.waitFor();await neuro3d.locator('[data-neuro-3d-select]').selectOption('Median nerve');
+  await neuro3d.getByRole('button',{name:en?'Load 3D model':'טען את המודל',exact:true}).click();await page.waitForFunction(()=>['ready','error'].includes(document.querySelector('[data-neuro-3d]')?.getAttribute('data-status')??''));
+  assert.equal(await neuro3d.getAttribute('data-status'),'ready','Actual compressed/decoded nerve asset must load');const canvas=neuro3d.locator('canvas');await canvas.waitFor();assert.equal(await page.locator('canvas').count(),1);await canvas.screenshot({path:join(evidence,'model-'+language+'.png')});
+  await neuro3d.getByRole('button',{name:en?'Isolate nerve':'בודד עצב',exact:true}).click();await neuro3d.getByRole('button',{name:en?'Focus nerve':'התמקד בעצב',exact:true}).click();assert.ok(await neuro3d.locator('a[href*="nerve=median"]').count());await canvas.screenshot({path:join(evidence,'median-'+language+'.png')});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.locator('[data-neuro-tab="atlas"]').click();await page.locator('[data-neural-graph="cervical"]').waitFor();assert.equal(await page.locator('canvas').count(),0);checks.push(language+' five educational modules, linked atlas, verified 3D load, isolation, camera and disposal');
+ }
+ assert.deepEqual(errors,[]);await writeFile(join(evidence,'neuro-browser.json'),JSON.stringify({checks,errors},null,2));console.log(JSON.stringify({checks,errors}));
+}catch(error){console.error(error);if(page){console.error((await page.locator('body').innerText()).slice(0,5000));await page.screenshot({path:join(evidence,'failure.png'),fullPage:true}).catch(()=>{});}process.exitCode=1;}finally{await browser?.close();await server.close();process.exit(process.exitCode??0);}

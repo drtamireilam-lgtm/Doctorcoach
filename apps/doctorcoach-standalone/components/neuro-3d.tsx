@@ -9,7 +9,7 @@ export function Neuro3D(){
  const host=useRef<HTMLDivElement>(null),scene=useRef<NeuroScene|null>(null);
  const [status,setStatus]=useState<'idle'|'loading'|'ready'|'error'>('idle'),[attempt,setAttempt]=useState(0),[selected,setSelected]=useState(''),[side,setSide]=useState<'both'|'left'|'right'>('both'),[bones,setBones]=useState(true),[muscles,setMuscles]=useState(false),[nerves,setNerves]=useState(true),[isolate,setIsolate]=useState(false);
  const chosen=available.find(x=>x[2]===selected);
- useEffect(()=>{if(!attempt||!host.current)return;const abort=new AbortController();setStatus('loading');import('../lib/neuro-3d-scene').then(m=>m.createNeuroScene(host.current!,abort.signal)).then(s=>{if(abort.signal.aborted){s.dispose();return;}scene.current=s;setStatus('ready');}).catch(()=>{if(!abort.signal.aborted)setStatus('error');});return()=>{abort.abort();scene.current?.dispose();scene.current=null;};},[attempt]);
+ useEffect(()=>{if(!attempt||!host.current)return;const abort=new AbortController();setStatus('loading');import('../lib/neuro-3d-scene').then(m=>m.createNeuroScene(host.current!,abort.signal)).then(s=>{if(abort.signal.aborted){s.dispose();return;}scene.current=s;setStatus('ready');}).catch(error=>{if(!abort.signal.aborted){console.warn('Neural model load failed:',error);setStatus('error');}});return()=>{abort.abort();scene.current?.dispose();scene.current=null;};},[attempt]);
  useEffect(()=>{scene.current?.update({selected,side,bones,muscles,nerves,isolate});},[selected,side,bones,muscles,nerves,isolate,status]);
  const nerveName=(r:string,n:string)=>neuralRegions.find(x=>x.id===r)?.nerves.find(x=>x.id===n)?.name[language]??n;
  return <div className="care-stack" data-neuro-3d data-status={status}>

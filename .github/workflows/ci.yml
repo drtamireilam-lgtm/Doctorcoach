@@ -130,6 +130,17 @@ jobs:
         run: node --experimental-strip-types scripts/import-browser-smoke.mjs
       - name: Standalone TypeScript
         run: npm run typecheck
+      - name: Focused bilingual neuroanatomy browser and source-model load
+        if: startsWith(github.ref_name, 'stabilize/smart-quality-neuroanatomy-')
+        run: |
+          ANATOMY_CHROMIUM="$(command -v google-chrome)" node scripts/anatomy/neuro-browser-smoke.mjs
+      - name: Retain focused neuroanatomy screenshots
+        if: always() && startsWith(github.ref_name, 'stabilize/smart-quality-neuroanatomy-')
+        uses: actions/upload-artifact@v4
+        with:
+          name: neuroanatomy-browser-evidence-${{ github.sha }}
+          path: /tmp/dc-neuro-evidence
+          if-no-files-found: ignore
       - name: Offline cardio migration and native contracts
         if: env.CARDIO_CHECKS == 'true'
         run: node --experimental-strip-types --test tests/cardio-migration*.test.mjs tests/native-activity-client.test.mjs
