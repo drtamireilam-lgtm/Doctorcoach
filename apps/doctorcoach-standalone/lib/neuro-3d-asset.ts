@@ -1,5 +1,5 @@
 /** Fetch may already decompress a .gz asset when a server sends Content-Encoding. */
-const maxRawBytes=16*1024*1024,maxTransportBytes=9*1024*1024;
+const maxRawBytes=16*1024*1024,maxTransportBytes=13*1024*1024;
 const isGlb=(bytes:ArrayBuffer)=>bytes.byteLength>=12&&new DataView(bytes).getUint32(0,true)===0x46546c67;
 async function checksum(bytes:ArrayBuffer,expected:string){
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');

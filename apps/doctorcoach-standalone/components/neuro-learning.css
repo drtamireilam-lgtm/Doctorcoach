@@ -16,3 +16,10 @@
 .neuro-paths,.neuro-table{display:grid;gap:.5rem}
 .neuro-paths .neural-path-link{display:grid;grid-template-columns:minmax(60px,.8fr) 1fr 1fr}
 @media(max-width:640px){.neuro-grid{grid-template-columns:1fr}.neuro-tabs a{flex:1 1 40%;text-align:center}.neuro-paths .neural-path-link{grid-template-columns:1fr}.neuro-3d-stage{min-height:330px}}
+.neuro-layer-presets{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
+.neuro-layer-presets button{min-height:44px;white-space:normal;text-align:center}
+.neuro-layer-controls button{min-height:44px}
+.neuro-muscle-supply{display:grid;gap:.5rem}
+.neuro-muscle-supply small{display:block;margin-top:.2rem}
+.neuro-muscle-supply .neural-path-link{align-items:center}
+@media(max-width:400px){.neuro-layer-presets{grid-template-columns:1fr}}

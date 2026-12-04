@@ -1,6 +1,6 @@
 import {neuralRegions, nervesForMuscle} from './neural-atlas.ts';
 import {jointMovements} from './anatomy-joint-movements.ts';
-export const neuroTabs=[['atlas','מקלעות','Plexuses'],['3d','עצבים בתלת־ממד','3D nerves'],['sensory','דרמטומים ותחושה','Dermatomes & sensation'],['exam','מיוטומים ורפלקסים','Myotomes & reflexes'],['pathology','אנטומיה פתולוגית','Pathological anatomy'],['motion','עצב–שריר–תנועה','Nerve–muscle–motion']] as const;
+export const neuroTabs=[['atlas','מקלעות','Plexuses'],['3d','גוף בתלת־ממד: עצבים ושרירים','3D body: nerves & muscles'],['sensory','דרמטומים ותחושה','Dermatomes & sensation'],['exam','מיוטומים ורפלקסים','Myotomes & reflexes'],['pathology','אנטומיה פתולוגית','Pathological anatomy'],['motion','עצב–שריר–תנועה','Nerve–muscle–motion']] as const;
 export type NeuroTab=typeof neuroTabs[number][0];
 export const neuroHref=(tab:NeuroTab)=>'#learn?neural=1'+(tab==='atlas'?'':'&module='+tab);
 export function neuroTab(hash:string):NeuroTab{const tab=new URLSearchParams(hash.split('?')[1]??'').get('module');return neuroTabs.find(x=>x[0]===tab)?.[0]??'atlas';}

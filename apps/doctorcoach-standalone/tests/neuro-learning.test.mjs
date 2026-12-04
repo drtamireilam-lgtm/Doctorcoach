@@ -10,6 +10,7 @@ import {neuralRegions,readNeuralHash,nervesForMuscle} from '../lib/neural-atlas.
 import {jointMovements} from '../lib/anatomy-joint-movements.ts';
 import {muscles} from '../lib/anatomy-catalog.ts';
 import {decodeNeuroAsset} from '../lib/neuro-3d-asset.ts';
+import {modelNerves,modelNerveInfo,modelMuscleSlug,modelMuscleSupply,modelNerveName,neuralModelHref,initialModelSelection} from '../lib/neuro-3d-mapping.ts';
 test('five deep-linkable modules and the existing atlas remain independent',()=>{
  assert.deepEqual(neuroTabs.map(x=>x[0]),['atlas','3d','sensory','exam','pathology','motion']);
  for(const tab of neuroTabs.map(x=>x[0])){assert.equal(neuroTab(neuroHref(tab)),tab);assert.equal(readNeuralHash(neuroHref(tab)).open,true);assert.equal(readNeuralHash(neuroHref(tab)).module??'atlas',tab);}
@@ -33,7 +34,12 @@ test('source-geometry nerve layer load, name uniqueness, attribution and bilater
  const map=new Map(manifest.objects.map(x=>[PropertyBinding.sanitizeNodeName(x.name),x]));
  const {scene}=await new GLTFLoader().parseAsync(raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.byteLength),'');
  let count=0;scene.updateMatrixWorld(true);scene.traverse(o=>{if(!o.isMesh)return;count++;const x=map.get(o.name);assert.ok(x,o.name);const b=new Box3().setFromObject(o);assert.ok(!b.isEmpty());const c=b.getCenter(new Vector3());assert.ok(c.y>0&&c.y<1.7);if(x.layer==='nerve'){assert.ok(x.name.endsWith('.r')?c.x<0:c.x>0,x.name);assert.ok(o.geometry.attributes.position.count>20,x.name);}});
- assert.equal(count,map.size);assert.equal(count,121);
+ assert.equal(count,map.size);assert.equal(count,233);
+ assert.equal(manifest.objects.filter(x=>x.layer==='origin').length,30);
+ assert.equal(manifest.objects.filter(x=>x.layer==='muscle').length,98);
+ for(const name of ['White matter of spinal cord','Cauda equina','Anterior root of spinal nerve.r','Posterior root of spinal nerve.l','Roots of brachial plexus.r','Posterior cord of brachial plexus.l'])assert.ok(manifest.objects.some(x=>x.name===name&&x.layer==='origin'));
+ for(const o of manifest.objects.filter(x=>x.layer==='muscle'))assert.ok(muscles.some(m=>m.slug===modelMuscleSlug(o.name)),o.name);
+ for(const [region,id,name] of modelNerves){assert.ok(modelNerveInfo(name));assert.ok(manifest.objects.some(x=>x.name===name+'.r'));assert.ok(manifest.objects.some(x=>x.name===name+'.l'));assert.equal(modelNerveName(region,id),name);}
 });
 
 test('neural asset accepts raw GLB after transparent HTTP decompression and verified gzip; rejects corrupted bytes',async()=>{
@@ -44,4 +50,25 @@ test('neural asset accepts raw GLB after transparent HTTP decompression and veri
  assert.deepEqual(Buffer.from(await decodeNeuroAsset(buffer(raw),manifest)),raw);
  const invalid=Buffer.from(raw);invalid[invalid.length-1]^=1;await assert.rejects(decodeNeuroAsset(buffer(invalid),manifest),/checksum/);
  const badGzip=Buffer.from(gzip);badGzip[badGzip.length-1]^=1;await assert.rejects(decodeNeuroAsset(buffer(badGzip),manifest),/checksum/);
+});
+
+test('integrated nerve muscle layers use canonical supply, not spatial proximity',()=>{
+ assert.equal(modelMuscleSupply('Long head of biceps brachii.r','Musculocutaneous nerve'),'full');
+ assert.equal(modelMuscleSupply('Short head of biceps brachii.l','Musculocutaneous nerve'),'full');
+ assert.equal(modelMuscleSupply('Coracobrachialis muscle.r','Musculocutaneous nerve'),'full');
+ assert.equal(modelMuscleSupply('Brachialis muscle.l','Musculocutaneous nerve'),'partial');
+ assert.equal(modelMuscleSupply('Clavicular part of deltoid muscle.r','Axillary nerve'),'full');
+ assert.equal(modelMuscleSupply('Acromial part of deltoid muscle.r','Axillary nerve'),'full');
+ assert.equal(modelMuscleSupply('Scapular spinal part of deltoid muscle.l','Axillary nerve'),'full');
+ assert.equal(modelMuscleSupply('Teres minor muscle.r','Axillary nerve'),'full');
+ assert.equal(modelMuscleSupply('Long head of biceps brachii.r','Axillary nerve'),null);
+ assert.equal(modelMuscleSupply('Tibialis anterior muscle.r','Sciatic nerve'),'full');
+ assert.equal(modelMuscleSupply('Long head of biceps femoris.r','Sciatic nerve'),'full');
+ assert.equal(modelMuscleSupply('Short head of biceps femoris.r','Sciatic nerve'),'full');
+ assert.equal(modelMuscleSupply('Long head of biceps femoris.r','Tibial nerve'),null);
+ assert.equal(modelMuscleSupply('Pectineus muscle.r','Obturator nerve'),'partial');
+ assert.equal(modelMuscleSupply('Long head of biceps brachii.r','Saphenous nerve'),null);
+ assert.deepEqual(initialModelSelection(neuralModelHref('brachial','axillary','left')),{selected:'Axillary nerve',selectedMuscle:'',side:'left'});
+ assert.deepEqual(initialModelSelection(neuralModelHref('brachial','axillary','right','deltoid')),{selected:'Axillary nerve',selectedMuscle:'deltoid',side:'right'});
+ assert.deepEqual(initialModelSelection('#learn?neural=1&module=3d&modelNerve=invalid&side=invalid'),{selected:'',selectedMuscle:'',side:'both'});
 });

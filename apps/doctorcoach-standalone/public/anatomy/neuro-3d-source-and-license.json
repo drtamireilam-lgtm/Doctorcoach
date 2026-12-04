@@ -5,9 +5,9 @@
   "archiveSha256": "e029688545627bd0214b269e1063143abb580aad72b2c2445d6d8a9a0d9da736",
   "license": "CC BY-SA 4.0",
   "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
-  "attribution": "Z-Anatomy contributors; adapted by DoctorCoach. Selected source objects, evaluated curves, source pose preserved, materials replaced and dense meshes decimated. Derivative geometry licensed CC BY-SA 4.0. Not clinical validation.",
-  "sha256": "668e197526afba2f32e787db58c7d9785c6107dfbc49d0b65f650d2c8262638f",
-  "gzipSha256": "575dbdc5bfa90025d2b8d1974e4fbe30502674fff8c44cf321fdd12f72892183",
+  "attribution": "Z-Anatomy contributors; adapted by DoctorCoach. Selected source geometry including spinal cord white matter, cauda equina, spinal nerve roots and selected brachial plexus relays; evaluated curves, source pose preserved, materials replaced and dense meshes decimated. Derivative geometry licensed CC BY-SA 4.0. Not clinical validation.",
+  "sha256": "b0d77dba88a6e3709d3918775f3f57bd34f991259340f2d7d5b0b6ac99a8599f",
+  "gzipSha256": "22281246a13a1d9d1809b2242c4c392a2cb1c9dd329e8dd9a3f1bddb5b8e58d9",
   "objects": [
     {
       "name": "Median nerve.r",
@@ -402,6 +402,430 @@
       "layer": "muscle"
     },
     {
+      "name": "Medial head of triceps brachii.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Medial head of triceps brachii.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Clavicular part of deltoid muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Clavicular part of deltoid muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Scapular spinal part of deltoid muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Scapular spinal part of deltoid muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Teres minor muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Teres minor muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Coracobrachialis muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Coracobrachialis muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Brachialis muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Brachialis muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Supraspinatus muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Supraspinatus muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Infraspinatus muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Infraspinatus muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Serratus anterior muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Serratus anterior muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Brachioradialis muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Brachioradialis muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Superficial head of pronator teres.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Superficial head of pronator teres.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Deep head of pronator teres.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Deep head of pronator teres.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Flexor carpi radialis.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Flexor carpi radialis.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Humeral head of flexor carpi ulnaris.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Humeral head of flexor carpi ulnaris.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Ulnar head of flexor carpi ulnaris.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Ulnar head of flexor carpi ulnaris.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Extensor carpi radialis longus.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Extensor carpi radialis longus.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Extensor carpi radialis brevis.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Extensor carpi radialis brevis.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Extensor digitorum.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Extensor digitorum.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Humeral head of extensor carpi ulnaris.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Humeral head of extensor carpi ulnaris.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Ulnar head of extensor carpi ulnaris.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Ulnar head of extensor carpi ulnaris.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Sartorius muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Sartorius muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Iliacus muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Iliacus muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Pectineus muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Pectineus muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Vastus medialis muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Vastus medialis muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Vastus lateralis muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Vastus lateralis muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Vastus intermedius muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Vastus intermedius muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Long head of biceps femoris.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Long head of biceps femoris.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Short head of biceps femoris.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Short head of biceps femoris.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Semitendinosus muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Semitendinosus muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Semimembranosus muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Semimembranosus muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Adductor longus.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Adductor longus.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Adductor brevis.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Adductor brevis.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Adductor magnus.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Adductor magnus.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Gracilis muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Gracilis muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Soleus muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Soleus muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Fibularis longus muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Fibularis longus muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Fibularis brevis muscle.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Fibularis brevis muscle.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Extensor digitorum longus.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Extensor digitorum longus.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Flexor digitorum longus.r",
+      "layer": "muscle"
+    },
+    {
+      "name": "Flexor digitorum longus.l",
+      "layer": "muscle"
+    },
+    {
+      "name": "Anterior root of spinal nerve.r",
+      "layer": "origin"
+    },
+    {
+      "name": "Anterior root of spinal nerve.l",
+      "layer": "origin"
+    },
+    {
+      "name": "Posterior root of spinal nerve.r",
+      "layer": "origin"
+    },
+    {
+      "name": "Posterior root of spinal nerve.l",
+      "layer": "origin"
+    },
+    {
+      "name": "Spinal ganglion.r",
+      "layer": "origin"
+    },
+    {
+      "name": "Spinal ganglion.l",
+      "layer": "origin"
+    },
+    {
+      "name": "Roots of brachial plexus.r",
+      "layer": "origin"
+    },
+    {
+      "name": "Roots of brachial plexus.l",
+      "layer": "origin"
+    },
+    {
+      "name": "Superior trunk of brachial plexus.r",
+      "layer": "origin"
+    },
+    {
+      "name": "Superior trunk of brachial plexus.l",
+      "layer": "origin"
+    },
+    {
+      "name": "Middle trunk of brachial plexus.r",
+      "layer": "origin"
+    },
+    {
+      "name": "Middle trunk of brachial plexus.l",
+      "layer": "origin"
+    },
+    {
+      "name": "Inferior trunk of brachial plexus.r",
+      "layer": "origin"
+    },
+    {
+      "name": "Inferior trunk of brachial plexus.l",
+      "layer": "origin"
+    },
+    {
+      "name": "Anterior division of superior trunk of brachial plexus.r",
+      "layer": "origin"
+    },
+    {
+      "name": "Anterior division of superior trunk of brachial plexus.l",
+      "layer": "origin"
+    },
+    {
+      "name": "Anterior division of middle trunk of brachial plexus.r",
+      "layer": "origin"
+    },
+    {
+      "name": "Anterior division of middle trunk of brachial plexus.l",
+      "layer": "origin"
+    },
+    {
+      "name": "Anterior division of inferior trunk of brachial plexus.r",
+      "layer": "origin"
+    },
+    {
+      "name": "Anterior division of inferior trunk of brachial plexus.l",
+      "layer": "origin"
+    },
+    {
+      "name": "Posterior division of superior trunk of brachial plexus.r",
+      "layer": "origin"
+    },
+    {
+      "name": "Posterior division of superior trunk of brachial plexus.l",
+      "layer": "origin"
+    },
+    {
+      "name": "Posterior division of middle trunk of brachial plexus.r",
+      "layer": "origin"
+    },
+    {
+      "name": "Posterior division of middle trunk of brachial plexus.l",
+      "layer": "origin"
+    },
+    {
+      "name": "Posterior division of inferior trunk of brachial plexus.r",
+      "layer": "origin"
+    },
+    {
+      "name": "Posterior division of inferior trunk of brachial plexus.l",
+      "layer": "origin"
+    },
+    {
+      "name": "Posterior cord of brachial plexus.r",
+      "layer": "origin"
+    },
+    {
+      "name": "Posterior cord of brachial plexus.l",
+      "layer": "origin"
+    },
+    {
       "name": "Sacrum",
       "layer": "bone"
     },
@@ -492,6 +916,30 @@
     {
       "name": "Vertebra L5",
       "layer": "bone"
+    },
+    {
+      "name": "Atlas (C1)",
+      "layer": "bone"
+    },
+    {
+      "name": "Axis (C2)",
+      "layer": "bone"
+    },
+    {
+      "name": "Manubrium of sternum",
+      "layer": "bone"
+    },
+    {
+      "name": "Body of sternum",
+      "layer": "bone"
+    },
+    {
+      "name": "White matter of spinal cord",
+      "layer": "origin"
+    },
+    {
+      "name": "Cauda equina",
+      "layer": "origin"
     }
   ]
 }
