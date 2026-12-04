@@ -42,13 +42,17 @@ function Graph({region,nerve,root,language,onNerve,onRoot}:{region:AtlasRegion;n
 }
 export function NeuralAtlas({selection}:{selection:ReturnType<typeof readNeuralHash>}){
  const {language}=useLanguage(),he=language==='he',t=(h:string,e:string)=>he?h:e;
- const region=neuralRegion(selection.region)??neuralRegions[0],selected=region.nerves.find(n=>n.id===selection.nerve),selectedMuscle=bySlug.get(selection.muscle);
+ const region=neuralRegion(selection.region)??neuralRegions[0],selectedMuscle=bySlug.get(selection.muscle);
+ const [selectedId,setSelectedId]=useState(selection.nerve);
+ useEffect(()=>{setSelectedId(selection.nerve);setContext(null);},[selection.region,selection.nerve]);
+ const selected=region.nerves.find(n=>n.id===selectedId);
  const [root,setRoot]=useState(''),[query,setQuery]=useState(''),[showOutside,setShowOutside]=useState(false);
  const side=selection.side;
- const [context,setContext]=useState<{id:string;anchor:NeuroAnchor}|null>(null),[contextTab,setContextTab]=useState<'muscle'|'origin'|'injury'>('muscle');
- useEffect(()=>{if(!context)return;const close=()=>setContext(null);const escape=(e:KeyboardEvent)=>{if(e.key==='Escape')close();};window.addEventListener('scroll',close);window.addEventListener('resize',close);window.addEventListener('keydown',escape);return()=>{window.removeEventListener('scroll',close);window.removeEventListener('resize',close);window.removeEventListener('keydown',escape);};},[context]);
- const choose=(id:string,element?:Element)=>{setRoot('');if(element){const r=element.getBoundingClientRect(),width=window.innerWidth,height=window.innerHeight;setContext({id,anchor:{x:(r.left+r.width/2)/width,y:(r.top+r.height/2)/height,width,height,visible:true}});setContextTab('muscle');}window.location.hash=nerveAtlasHref(region.id,id,selectedMuscle?.slug,side);};
- const pickRoot=(id:string)=>{setRoot(r=>r===id?'':id);if(selected)window.location.hash=nerveAtlasHref(region.id,undefined,undefined,side);};
+ const [context,setContext]=useState<{id:string;anchor:NeuroAnchor;element:Element}|null>(null),[contextTab,setContextTab]=useState<'muscle'|'origin'|'injury'>('muscle');
+ const getAnchor=(element:Element):NeuroAnchor=>{const r=element.getBoundingClientRect(),width=window.innerWidth,height=window.innerHeight,x=(r.left+r.width/2)/width,y=(r.top+r.height/2)/height;return {x,y,width,height,visible:x>=0&&x<=1&&y>=0&&y<=1};};
+ useEffect(()=>{if(!context)return;const element=context.element;const reposition=()=>{if(!element.isConnected){setContext(null);return;}const anchor=getAnchor(element);setContext(c=>c&&c.element===element?{...c,anchor}:c);};const escape=(e:KeyboardEvent)=>{if(e.key==='Escape')setContext(null);};window.addEventListener('scroll',reposition,{passive:true,capture:true});window.addEventListener('resize',reposition);window.addEventListener('keydown',escape);return()=>{window.removeEventListener('scroll',reposition,true);window.removeEventListener('resize',reposition);window.removeEventListener('keydown',escape);};},[context?.element]);
+ const choose=(id:string,element?:Element)=>{setRoot('');setSelectedId(id);if(element){setContext({id,element,anchor:getAnchor(element)});setContextTab('muscle');}};
+ const pickRoot=(id:string)=>{setRoot(r=>r===id?'':id);setSelectedId('');setContext(null);};
  const kind=(n:Nerve)=>({motor:t('מוטורי','Motor'),sensory:t('תחושתי','Sensory'),mixed:t('מעורב','Mixed'),context:t('הקשר','Context')})[n.kind];
  const filter=(n:Nerve)=>{if(root&&!n.roots.includes(root))return false;const q=query.trim().toLocaleLowerCase();return !q||(n.name.he+' '+n.name.en+' '+n.roots.join(' ')).toLocaleLowerCase().includes(q)||nerveMuscles(region,n).some(x=>{const m=bySlug.get(x.supply.slug);return m&&anatomyMatches(m,q);});};
  const gym=selected?nerveMuscles(region,selected):[];
@@ -59,8 +63,8 @@ export function NeuralAtlas({selection}:{selection:ReturnType<typeof readNeuralH
  <div className="neural-region-head"><h2>{region.name[language]}</h2><strong dir="ltr">{region.levels}</strong><p>{region.description[language]}</p></div>
  <div className="care-actions"><label>{t('צד להמחשה במפת השרירים','Side for muscle-atlas navigation')}<select value={side} onChange={e=>{window.location.hash=nerveAtlasHref(region.id,selected?.id,selectedMuscle?.slug,e.target.value as AnatomySide);}}><option value="both">{t('שני הצדדים','Both sides')}</option><option value="right">{t('ימין','Right')}</option><option value="left">{t('שמאל','Left')}</option></select></label></div>
  <div className="neural-legend">{(['motor','sensory','mixed','context'] as const).map(k=><span key={k}><i style={{background:kindColor[k]}}/>{kind({kind:k} as Nerve)}</span>)}</div>
- <h3>{t('רמות שורש','Spinal levels')}</h3><div className="anatomy-region-list neural-roots" dir="ltr">{region.roots.map(r=><button type="button" key={r} aria-pressed={root===r} onClick={()=>pickRoot(r)}>{r}</button>)}<button type="button" aria-pressed={!root&&!selected} onClick={()=>{setRoot('');window.location.hash=nerveAtlasHref(region.id,undefined,undefined,side);}}>{t('הכול','All')}</button></div>
- <Graph region={region} nerve={selection.nerve} root={root} language={language} onNerve={choose} onRoot={pickRoot}/>
+ <h3>{t('רמות שורש','Spinal levels')}</h3><div className="anatomy-region-list neural-roots" dir="ltr">{region.roots.map(r=><button type="button" key={r} aria-pressed={root===r} onClick={()=>pickRoot(r)}>{r}</button>)}<button type="button" aria-pressed={!root&&!selected} onClick={()=>{setRoot('');setSelectedId('');setContext(null);}}>{t('הכול','All')}</button></div>
+ <Graph region={region} nerve={selectedId} root={root} language={language} onNerve={choose} onRoot={pickRoot}/>
  {region.id==='brachial'&&<p className="care-muted">{t('קווים מקווקווים: ענפים שיוצאים משורש או מגזע לפני המיתרים.','Dashed lines: branches leaving a root or trunk before the cords.')}</p>}
  <p className="care-muted">{t('תרשים קשרים סכמטי, לא חתך אנטומי בקנה מידה. הקווים מציינים חיבורי רמות ומסלולים טיפוסיים; אין ייצוג מדויק של סיבים בודדים או גאומטריית עצבים בתלת־ממד.','Schematic connections, not a scaled anatomical cross-section. Lines represent typical level and pathway relationships; they do not depict individual fascicles or 3D nerve geometry.')}</p>
  {selectedMuscle&&<div className="neural-context"><strong>{t('שריר שנבחר','Selected muscle')}: {he?selectedMuscle.name:selectedMuscle.en}</strong><div className="care-actions">{selectedIn.map(({region:r,nerve:n})=><a className="button secondary" href={nerveAtlasHref(r.id,n.id,selectedMuscle.slug,side)} key={r.id+n.id}>{n.name[language]}</a>)}</div><a href={muscleHref(selectedMuscle.slug,side)}>{t('חזרה לשריר במפה','Back to muscle in atlas')}</a></div>}
