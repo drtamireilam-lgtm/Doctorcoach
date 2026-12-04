@@ -3,7 +3,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {decodeNeuroAsset} from './neuro-3d-asset';
 import {meshBase,modelMuscleSupply,modelMuscleSlug,modelNerves} from './neuro-3d-mapping';
-type Options={selected:string;selectedMuscle:string;side:'both'|'left'|'right';bones:boolean;muscles:boolean;nerves:boolean;origins:boolean;relatedOnly:boolean;isolate:boolean};
+type Options={selected:string;selectedMuscle:string;side:'both'|'left'|'right';bones:boolean;muscles:boolean;nerves:boolean;origins:boolean;relatedOnly:boolean;xray:boolean;isolate:boolean};
 type Layer='nerve'|'origin'|'bone'|'muscle';
 export type NeuroScene={update:(o:Options)=>void;view:(v:'front'|'back'|'left')=>void;focus:()=>void;reset:()=>void;dispose:()=>void};
 export async function createNeuroScene(host:HTMLElement,signal:AbortSignal,onSelect:(name:string,side:'left'|'right')=>void):Promise<NeuroScene>{
@@ -17,7 +17,7 @@ export async function createNeuroScene(host:HTMLElement,signal:AbortSignal,onSel
  if(signal.aborted){disposeModel();throw Error('Aborted');}
  let renderer:THREE.WebGLRenderer;try{renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'low-power'});}catch(e){disposeModel();throw e;}
  const camera=new THREE.PerspectiveCamera(37,1,.005,25),controls=new OrbitControls(camera,renderer.domElement);
- const bound=new THREE.Box3().setFromObject(root),center=bound.getCenter(new THREE.Vector3()),size=bound.getSize(new THREE.Vector3());let last:Options={selected:'',selectedMuscle:'',side:'both',bones:true,muscles:false,nerves:true,origins:true,relatedOnly:false,isolate:false};
+ const bound=new THREE.Box3().setFromObject(root),center=bound.getCenter(new THREE.Vector3()),size=bound.getSize(new THREE.Vector3());let last:Options={selected:'',selectedMuscle:'',side:'both',bones:true,muscles:false,nerves:true,origins:true,relatedOnly:false,xray:true,isolate:false};
  renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));host.appendChild(renderer.domElement);renderer.domElement.style.width='100%';renderer.domElement.style.height='100%';
  scene.add(new THREE.HemisphereLight(0xffffff,0x728699,2.1));const light=new THREE.DirectionalLight(0xffffff,2.2);light.position.set(3,4,5);scene.add(light);
  controls.enableDamping=false;controls.minDistance=.035;controls.maxDistance=8;
@@ -37,11 +37,15 @@ export async function createNeuroScene(host:HTMLElement,signal:AbortSignal,onSel
    const supply=e.layer==='muscle'?modelMuscleSupply(e.name,o.selected):null;
    e.mesh.visible=side&&(e.layer==='origin'?o.origins:e.layer==='nerve'?o.nerves&&(!o.isolate||!o.selected||match):e.layer==='bone'?o.bones:o.muscles&&(!o.relatedOnly||!o.selected||!!supply)&&(!o.selectedMuscle||modelMuscleSlug(e.name)===o.selectedMuscle));
    const mat=e.mesh.material as THREE.MeshStandardMaterial;
+   // Context is deliberately translucent in X-ray mode; selected nerve geometry stays opaque.
+   const translucent=o.xray&&(e.layer==='bone'||e.layer==='muscle');
+   if(mat.transparent!==translucent){mat.transparent=translucent;mat.depthWrite=!translucent;mat.needsUpdate=true;}
+   mat.opacity=translucent?(e.layer==='bone'?.22:.42):1;
    if(e.layer==='nerve'){mat.color.set(match||!o.selected?0xffbc49:0x827141);mat.emissive.set(match?0x463000:0x000000);if(e.mesh.visible&&nerveNames.has(meshBase(e.name)))visibleNerves++;}
    if(e.layer==='origin'){mat.color.set(0xffd78a);mat.emissive.set(0x1c1203);if(e.mesh.visible)visibleOrigins++;}
    if(e.layer==='muscle'){mat.color.set(supply==='full'?0x43d6bc:supply==='partial'?0x74a4e5:0x91443c);mat.emissive.set(supply==='full'?0x0b4034:supply==='partial'?0x142845:0);if(e.mesh.visible){visibleMuscles++;if(supply==='full')linkedMuscles++;if(supply==='partial')partialMuscles++;}}
   }
-  Object.assign(host.dataset,{visibleNerves:String(visibleNerves),visibleOrigins:String(visibleOrigins),visibleMuscles:String(visibleMuscles),linkedMuscles:String(linkedMuscles),partialMuscles:String(partialMuscles)});
+  Object.assign(host.dataset,{visibleNerves:String(visibleNerves),visibleOrigins:String(visibleOrigins),visibleMuscles:String(visibleMuscles),linkedMuscles:String(linkedMuscles),partialMuscles:String(partialMuscles),xray:String(o.xray)});
   draw();
  }
  function focus(){
@@ -53,7 +57,7 @@ export async function createNeuroScene(host:HTMLElement,signal:AbortSignal,onSel
  const pointerUp=(ev:PointerEvent)=>{const start=down;down=null;if(!start||ev.pointerId!==start.id||Math.hypot(ev.clientX-start.x,ev.clientY-start.y)>6)return;
   const rect=renderer.domElement.getBoundingClientRect();if(!rect.width||!rect.height)return;
   ray.setFromCamera(new THREE.Vector2((ev.clientX-rect.left)/rect.width*2-1,-(ev.clientY-rect.top)/rect.height*2+1),camera);
-  const hit=ray.intersectObjects(entries.filter(e=>e.mesh.visible).map(e=>e.mesh),false)[0];
+  const hit=ray.intersectObjects(entries.filter(e=>e.mesh.visible&&(!last.xray||e.layer==='nerve'||e.layer==='origin')).map(e=>e.mesh),false)[0];
   const chosen=entries.find(e=>e.mesh===hit?.object&&e.layer==='nerve');
   if(chosen&&modelNerves.some(x=>x[2]===meshBase(chosen.name)))onSelect(meshBase(chosen.name),chosen.name.endsWith('.l')?'left':'right');
  };

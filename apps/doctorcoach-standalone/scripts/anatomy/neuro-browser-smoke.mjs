@@ -36,7 +36,9 @@ try{
   assert.equal(await stage.getAttribute('data-visible-muscles'),'0');assert.equal(await stage.getAttribute('data-visible-origins'),'30');
   await neuro3d.getByRole('button',{name:en?'Nerve + supplied muscles':'עצב + שרירים מעוצבבים',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.neuro-3d-stage')?.dataset.linkedMuscles==='6');
-  assert.equal(await stage.getAttribute('data-partial-muscles'),'2');
+  assert.equal(await stage.getAttribute('data-partial-muscles'),'2');assert.equal(await stage.getAttribute('data-xray'),'true');
+  await neuro3d.getByRole('button',{name:en?'X-ray context':'שקיפות עצמות ושרירים',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.neuro-3d-stage')?.dataset.xray==='false');
+  await neuro3d.getByRole('button',{name:en?'X-ray context':'שקיפות עצמות ושרירים',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.neuro-3d-stage')?.dataset.xray==='true');
   assert.ok(await neuro3d.locator('[data-neuro-supplied-muscle="biceps-brachii"]').count());
   await neuro3d.locator('[data-neuro-supplied-muscle="biceps-brachii"]').getByRole('button',{name:en?'Show with nerve':'הצג עם העצב',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.neuro-3d-stage')?.dataset.visibleMuscles==='4');
   await neuro3d.getByRole('button',{name:en?'Show all supplied muscles again':'הצג שוב את כל השרירים המעוצבבים',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.neuro-3d-stage')?.dataset.visibleMuscles==='8');
