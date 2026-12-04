@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {decodeNeuroAsset} from './neuro-3d-asset';
+import type {NeuroAnchor} from './neuro-context-card';
 import {meshBase,modelMuscleSupply,modelMuscleSlug,modelNerves} from './neuro-3d-mapping';
 type Options={selected:string;selectedMuscle:string;side:'both'|'left'|'right';bones:boolean;muscles:boolean;nerves:boolean;origins:boolean;relatedOnly:boolean;xray:boolean;isolate:boolean};
 type Layer='nerve'|'origin'|'bone'|'muscle';
 export type NeuroScene={update:(o:Options)=>void;view:(v:'front'|'back'|'left')=>void;focus:()=>void;reset:()=>void;dispose:()=>void};
-export async function createNeuroScene(host:HTMLElement,signal:AbortSignal,onSelect:(name:string,side:'left'|'right')=>void):Promise<NeuroScene>{
+export async function createNeuroScene(host:HTMLElement,signal:AbortSignal,onSelect:(name:string,side:'left'|'right')=>void,onAnchor:(anchor:NeuroAnchor)=>void):Promise<NeuroScene>{
  const [r,m]=await Promise.all([fetch('/anatomy/neuro-3d.glb.gz',{signal}),fetch('/anatomy/neuro-3d-source-and-license.json',{signal})]);if(!r.ok||!m.ok)throw Error('Neural asset unavailable');
  const manifest=await m.json() as {objects:{name:string;layer:Layer}[];sha256:string;gzipSha256:string};const layers=new Map(manifest.objects.map(x=>[THREE.PropertyBinding.sanitizeNodeName(x.name),x]));
  const data=await decodeNeuroAsset(await r.arrayBuffer(),manifest,signal);const gltf=await new GLTFLoader().parseAsync(data,'');
@@ -21,7 +22,21 @@ export async function createNeuroScene(host:HTMLElement,signal:AbortSignal,onSel
  renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));host.appendChild(renderer.domElement);renderer.domElement.style.width='100%';renderer.domElement.style.height='100%';
  scene.add(new THREE.HemisphereLight(0xffffff,0x728699,2.1));const light=new THREE.DirectionalLight(0xffffff,2.2);light.position.set(3,4,5);scene.add(light);
  controls.enableDamping=false;controls.minDistance=.035;controls.maxDistance=8;
- const draw=()=>renderer.render(scene,camera);
+ let pickedPoint:THREE.Vector3|null=null,pickedName='',pickedSide:'left'|'right'|'both'='both',lastAnchor='';
+ function emitAnchor(){
+  const width=host.clientWidth,height=host.clientHeight;if(!width||!height)return;
+  const target=pickedPoint&&pickedName===last.selected&&(last.side==='both'||last.side===pickedSide)?pickedPoint:null;
+  const entry=last.selected?entries.find(e=>e.layer==='nerve'&&e.mesh.visible&&meshBase(e.name)===last.selected):undefined;
+  // Use a real surface point for a list selection rather than the empty
+  // centre of a curved nerve's bounding box. A direct click retains its hit.
+  function surfacePoint(mesh:THREE.Mesh){const position=mesh.geometry.getAttribute('position'),index=mesh.geometry.index;const count=index?index.count:position.count;const i=Math.max(0,Math.floor(count/6)*3);const p=new THREE.Vector3();for(let k=0;k<3;k++)p.add(new THREE.Vector3().fromBufferAttribute(position,index?index.getX(i+k):i+k));return mesh.localToWorld(p.divideScalar(3));}
+  const p=target?.clone()??(entry?surfacePoint(entry.mesh):null);
+  const projected=p?.project(camera),x=projected?(projected.x+1)/2:0.5,y=projected?(1-projected.y)/2:0.5;
+  const visible=!!projected&&projected.z>=-1&&projected.z<=1&&x>=0&&x<=1&&y>=0&&y<=1;
+  const anchor={x:Math.round(x*1000)/1000,y:Math.round(y*1000)/1000,width,height,visible};
+  const key=JSON.stringify(anchor);if(key!==lastAnchor){lastAnchor=key;Object.assign(host.dataset,{anchorX:String(anchor.x),anchorY:String(anchor.y),anchorVisible:String(anchor.visible)});onAnchor(anchor);}
+ }
+ const draw=()=>{renderer.render(scene,camera);emitAnchor();};
  function fit(c:THREE.Vector3,s:THREE.Vector3,dir:THREE.Vector3){const distance=Math.max(s.y,s.x/Math.max(camera.aspect,.6),s.z)*1.65+.04;controls.target.copy(c);camera.position.copy(c).addScaledVector(dir,distance);camera.lookAt(c);controls.update();draw();}
  const view=(v:'front'|'back'|'left')=>fit(center,size,new THREE.Vector3(v==='left'?1:0,0,v==='front'?1:v==='back'?-1:0));
  const resize=()=>{const w=Math.max(host.clientWidth,300),h=Math.max(host.clientHeight,320);camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h,false);draw();};
@@ -59,7 +74,7 @@ export async function createNeuroScene(host:HTMLElement,signal:AbortSignal,onSel
   ray.setFromCamera(new THREE.Vector2((ev.clientX-rect.left)/rect.width*2-1,-(ev.clientY-rect.top)/rect.height*2+1),camera);
   const hit=ray.intersectObjects(entries.filter(e=>e.mesh.visible&&(!last.xray||e.layer==='nerve'||e.layer==='origin')).map(e=>e.mesh),false)[0];
   const chosen=entries.find(e=>e.mesh===hit?.object&&e.layer==='nerve');
-  if(chosen&&modelNerves.some(x=>x[2]===meshBase(chosen.name)))onSelect(meshBase(chosen.name),chosen.name.endsWith('.l')?'left':'right');
+  if(chosen&&hit&&modelNerves.some(x=>x[2]===meshBase(chosen.name))){pickedPoint=hit.point.clone();pickedName=meshBase(chosen.name);pickedSide=chosen.name.endsWith('.l')?'left':'right';onSelect(pickedName,pickedSide);if(last.selected===pickedName&&last.side===pickedSide)emitAnchor();}
  };
  const cancel=()=>{down=null;};
  renderer.domElement.addEventListener('pointerdown',pointerDown);renderer.domElement.addEventListener('pointerup',pointerUp);renderer.domElement.addEventListener('pointercancel',cancel);

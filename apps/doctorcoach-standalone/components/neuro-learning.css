@@ -23,3 +23,30 @@
 .neuro-muscle-supply small{display:block;margin-top:.2rem}
 .neuro-muscle-supply .neural-path-link{align-items:center}
 @media(max-width:400px){.neuro-layer-presets{grid-template-columns:1fr}}
+/* Contextual popover lives in the same stage, not below the model. Physical
+   left/top correspond to camera coordinates even in an RTL interface. */
+.neuro-context-stage{position:relative;isolation:isolate;min-width:0}
+.neuro-context-stage[hidden]{display:none}
+.neuro-context-card{box-sizing:border-box;border:1px solid #d4b263;border-radius:12px;background:#122630;color:#f5f5ec;padding:9px;display:flex;flex-direction:column;gap:6px;box-shadow:0 6px 22px #0008;min-width:0;overflow:hidden;text-align:start;max-width:100%;font-size:.82rem;line-height:1.35}
+.neuro-context-stage>.neuro-context-card{position:absolute;z-index:3;max-height:52%;width:min(280px,calc(100% - 16px));top:8px;right:8px;touch-action:pan-y}
+.neuro-context-header{display:flex;align-items:flex-start;justify-content:space-between;gap:6px;flex-shrink:0}
+.neuro-context-header>div{min-width:0;overflow-wrap:anywhere}
+.neuro-context-header strong{font-size:.95rem}
+.neuro-context-header small,.neuro-context-body small{display:block;color:#c0ced2;line-height:1.35}
+.neuro-context-card button{color:#f4f5ed;background:#293f49;border:1px solid #526974;border-radius:7px;padding:6px;min-height:34px;cursor:pointer;font-size:.78rem;line-height:1.2;white-space:normal}
+.neuro-context-card button:focus-visible,.neuro-context-reopen:focus-visible{outline:2px solid #ffe4a3;outline-offset:2px}
+.neuro-context-card button[aria-pressed=true]{background:#71562d;border-color:#e8bd68;color:#fff}
+.neuro-context-close{flex-shrink:0;min-width:34px;font-size:1.1rem!important}
+.neuro-context-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;flex-shrink:0}
+.neuro-context-body{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;display:flex;flex-direction:column;gap:7px}
+.neuro-context-body p{margin:0;line-height:1.42}
+.neuro-context-action{flex-shrink:0;width:100%}
+.neuro-context-muscles{display:flex;flex-direction:column;gap:5px}
+.neuro-context-muscle{display:flex;align-items:center;justify-content:space-between;gap:5px;border-bottom:1px solid #3b535d;padding:4px 0}
+.neuro-context-muscle>div{min-width:0;overflow-wrap:anywhere}
+.neuro-context-muscle button{flex-shrink:0;min-width:42px}
+.neuro-context-pin{position:absolute;z-index:2;width:12px;height:12px;border:2px solid #fff4cf;border-radius:50%;background:#ffba49;box-shadow:0 0 0 4px #ffba4944;transform:translate(-50%,-50%);pointer-events:none}
+.neuro-context-reopen{position:absolute;z-index:3;top:8px;inset-inline-end:8px;border:1px solid #d4b263;border-radius:8px;padding:8px;background:#122630;color:#fff;cursor:pointer}
+@media(max-width:400px){.neuro-context-card{font-size:.78rem;padding:7px}.neuro-context-header strong{font-size:.88rem}.neuro-context-card button{min-height:34px}}
+.neuro-atlas-context{position:fixed;z-index:1000;max-height:265px;touch-action:pan-y}
+[data-neuro-3d]>.neuro-context-card{max-height:265px}

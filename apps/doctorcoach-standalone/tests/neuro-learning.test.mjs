@@ -72,3 +72,13 @@ test('integrated nerve muscle layers use canonical supply, not spatial proximity
  assert.deepEqual(initialModelSelection(neuralModelHref('brachial','axillary','right','deltoid')),{selected:'Axillary nerve',selectedMuscle:'deltoid',side:'right'});
  assert.deepEqual(initialModelSelection('#learn?neural=1&module=3d&modelNerve=invalid&side=invalid'),{selected:'',selectedMuscle:'',side:'both'});
 });
+
+test('context card placement stays within mobile and desktop stages, with injury content for each modeled nerve',async()=>{
+ const {contextCardPlacement,nerveInjuryEffects}=await import('../lib/neuro-context-card.ts');
+ const {modelNerves}=await import('../lib/neuro-3d-mapping.ts');
+ for(const [,id] of modelNerves){assert.ok(nerveInjuryEffects[id]?.he,id);assert.ok(nerveInjuryEffects[id]?.en,id);}
+ for(const width of [288,316,390,768,1200])for(const height of [330,540])for(const x of [0,.1,.5,.9,1])for(const y of [0,.1,.5,.9,1]){
+  const pos=contextCardPlacement({x,y,width,height,visible:true},Math.min(255,height*.52));
+  assert.ok(pos.left>=0&&pos.top>=0&&pos.left+pos.width<=width&&pos.top+pos.maxHeight<=height);
+ }
+});

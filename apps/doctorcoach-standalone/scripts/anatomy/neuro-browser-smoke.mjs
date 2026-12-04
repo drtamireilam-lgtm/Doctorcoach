@@ -22,6 +22,10 @@ try{
   const en=language==='en';await page.goto('http://127.0.0.1:'+port+'/?lang='+language+'#learn?neural=1',{waitUntil:'domcontentloaded'});
   await page.locator('[data-neural-graph="cervical"]').waitFor();
   for(const region of ['cervical','brachial','thoracic','lumbar','sacral']){await page.locator('[data-neural-region="'+region+'"]').click();await page.locator('[data-neural-graph="'+region+'"]').waitFor();}
+  await page.locator('[data-neural-region="brachial"]').click();await page.locator('[data-neural-graph="brachial"]').waitFor();
+  const atlasNerve=page.locator('[data-neural-nerve="axillary"]');await atlasNerve.evaluate(e=>e.scrollIntoView({block:'center'}));
+  const atlasScroll=await page.evaluate(()=>scrollY);await atlasNerve.click();const atlasPopup=page.locator('[data-neural-context-card]');await atlasPopup.waitFor();assert.ok(Math.abs(await page.evaluate(()=>scrollY)-atlasScroll)<2,'2D nerve selection must not jump to details');
+  await atlasPopup.locator('[data-neuro-context-tab="injury"]').click();assert.match(await atlasPopup.innerText(),en?/abduction/:/הרחקת/);await atlasPopup.getByRole('button',{name:en?'Close nerve card':'סגור כרטיס עצב',exact:true}).click();
   await page.locator('[data-neuro-tab="sensory"]').click();const sensory=page.locator('[data-neuro-sensory]');await sensory.waitFor();await sensory.locator('[data-sensory-root="L5"]').click();assert.equal(await sensory.locator('[data-sensory-root="L5"]').getAttribute('aria-pressed'),'true');await sensory.screenshot({path:join(evidence,'sensory-'+language+'.png')});
   await sensory.getByRole('button',{name:en?'Peripheral nerves':'עצבים היקפיים',exact:true}).click();await sensory.locator('select').selectOption('ulnar');assert.ok(await sensory.locator('a[href*="nerve=ulnar"]').count());
   await page.locator('[data-neuro-tab="exam"]').click();const exam=page.locator('[data-neuro-exam]');await exam.waitFor();await exam.locator('[data-myotome="L4"]').click();assert.ok(await exam.locator('a[href*="nerve=deep-fibular"]').count());await exam.screenshot({path:join(evidence,'exam-'+language+'.png')});
@@ -30,7 +34,7 @@ try{
   await page.locator('[data-neuro-tab="3d"]').click();const neuro3d=page.locator('[data-neuro-3d]');await neuro3d.waitFor();await neuro3d.locator('[data-neuro-3d-select]').selectOption('Musculocutaneous nerve');
   await neuro3d.getByRole('button',{name:en?'Load 3D model':'טען את המודל',exact:true}).click();await page.waitForFunction(()=>['ready','error'].includes(document.querySelector('[data-neuro-3d]')?.getAttribute('data-status')??''));
   assert.equal(await neuro3d.getAttribute('data-status'),'ready','Actual compressed/decoded nerve asset must load');const canvas=neuro3d.locator('canvas');await canvas.waitFor();assert.equal(await page.locator('canvas').count(),1);await canvas.screenshot({path:join(evidence,'model-'+language+'.png')});
-  await neuro3d.getByRole('button',{name:en?'Isolate nerve':'בודד עצב',exact:true}).click();await neuro3d.getByRole('button',{name:en?'Focus nerve':'התמקד בעצב',exact:true}).click();assert.ok(await neuro3d.locator('a[href*="nerve=musculocutaneous"]').count());
+  await neuro3d.getByRole('button',{name:en?'Isolate nerve':'בודד עצב',exact:true}).click();await neuro3d.getByRole('button',{name:en?'Focus nerve':'התמקד בעצב',exact:true}).click();assert.ok(await neuro3d.locator('.neuro-context-stage [data-neuro-context-card]').count());
   const stage=neuro3d.locator('.neuro-3d-stage');
   await page.waitForFunction(()=>document.querySelector('.neuro-3d-stage')?.dataset.visibleNerves==='2');
   assert.equal(await stage.getAttribute('data-visible-muscles'),'0');assert.equal(await stage.getAttribute('data-visible-origins'),'30');
@@ -46,6 +50,28 @@ try{
   await neuro3d.locator('[data-neuro-3d-select]').selectOption('Axillary nerve');await page.waitForFunction(()=>document.querySelector('.neuro-3d-stage')?.dataset.linkedMuscles==='8');
   assert.equal(await stage.getAttribute('data-partial-muscles'),'0');assert.ok(await neuro3d.locator('[data-neuro-supplied-muscle="deltoid"]').count());
   await neuro3d.getByRole('button',{name:en?'Focus nerve':'התמקד בעצב',exact:true}).click();await canvas.screenshot({path:join(evidence,'axillary-'+language+'.png')});
+  const popup=neuro3d.locator('.neuro-context-stage [data-neuro-context-card]');await popup.waitFor();
+  const hash=await page.evaluate(()=>location.hash);
+  await popup.locator('[data-neuro-context-tab="origin"]').click();assert.match(await popup.innerText(),/C5/);
+  await popup.locator('[data-neuro-context-tab="injury"]').click();assert.match(await popup.innerText(),en?/abduction/:/הרחקת/);
+  assert.equal(await page.evaluate(()=>location.hash),hash);assert.equal(await popup.locator('a').count(),0);
+  await popup.locator('[data-neuro-context-tab="muscle"]').click();
+  await popup.getByRole('button',{name:en?'Close nerve card':'סגור כרטיס עצב',exact:true}).click();assert.equal(await popup.count(),0);
+  await neuro3d.getByRole('button',{name:en?'Nerve information':'מידע על העצב',exact:true}).click();await popup.waitFor();
+  const containment=await page.evaluate(()=>{const s=document.querySelector('.neuro-context-stage').getBoundingClientRect(),p=document.querySelector('[data-neuro-context-card]').getBoundingClientRect();return p.left>=s.left&&p.right<=s.right&&p.top>=s.top&&p.bottom<=s.bottom;});assert.ok(containment,'popup remains inside the stage');
+  await stage.screenshot({path:join(evidence,'context-'+language+'.png')});
+  // Re-open through actual model raycasting, not by invoking a React handler.
+  await neuro3d.getByRole('button',{name:en?'Nerves only':'עצבים בלבד',exact:true}).click();
+  await neuro3d.getByRole('button',{name:en?'Spinal cord & roots':'חוט שדרה ושורשים',exact:true}).click();
+  await neuro3d.locator('select').nth(1).selectOption('right');
+  await neuro3d.getByRole('button',{name:en?'Focus nerve':'התמקד בעצב',exact:true}).click();
+  await popup.getByRole('button',{name:en?'Close nerve card':'סגור כרטיס עצב',exact:true}).click();
+  await stage.evaluate(e=>e.scrollIntoView({block:'center'}));
+  await page.waitForFunction(()=>document.querySelector('.neuro-3d-stage')?.dataset.anchorVisible==='true');
+  const tap=await stage.evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.left+Number(e.dataset.anchorX)*r.width,y:r.top+Number(e.dataset.anchorY)*r.height,scroll:window.scrollY};});
+  await page.touchscreen.tap(tap.x,tap.y);await popup.waitFor();assert.equal(await page.evaluate(()=>location.hash),hash);assert.ok(Math.abs(await page.evaluate(()=>scrollY)-tap.scroll)<2,'nerve tap must not scroll the page');
+  await neuro3d.locator('select').nth(1).selectOption('both');await neuro3d.getByRole('button',{name:en?'Spinal cord & roots':'חוט שדרה ושורשים',exact:true}).click();
+
   await neuro3d.getByRole('button',{name:en?'Nerves only':'עצבים בלבד',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.neuro-3d-stage')?.dataset.visibleMuscles==='0');
   await neuro3d.getByRole('button',{name:en?'Spinal cord & roots':'חוט שדרה ושורשים',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.neuro-3d-stage')?.dataset.visibleOrigins==='0');
   await neuro3d.getByRole('button',{name:en?'Spinal cord & roots':'חוט שדרה ושורשים',exact:true}).click();
