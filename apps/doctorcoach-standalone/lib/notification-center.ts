@@ -1,10 +1,10 @@
 import type {NotificationCategory} from './notification-preferences.ts';
 export type NotificationItem={id:string;category:NotificationCategory;section:string;text:string;kind?:NotificationKind;at?:string;count?:number};
-export type NotificationKind='nutrition-incoming'|'nutrition-reply'|'nutrition-due'|'joint-referral-incoming'|'joint-referral-approval'|'joint-plan-approval'|'joint-assigned'|'joint-review'|'joint-due'|'calendar-workout'|'consultation-tasks'|'care-followup'|'active-workout'|'record'|'weekly'|'goal'|'goal-pending'|'followup'|'rom'|'document'|'messages'|'appointment'|'appointment-cancelled'|'consultation-feedback'|'program'|'checkin';
+export type NotificationKind='nutrition-plan-pending'|'nutrition-plan-due'|'nutrition-incoming'|'nutrition-reply'|'nutrition-due'|'joint-referral-incoming'|'joint-referral-approval'|'joint-plan-approval'|'joint-assigned'|'joint-review'|'joint-due'|'calendar-workout'|'consultation-tasks'|'care-followup'|'active-workout'|'record'|'weekly'|'goal'|'goal-pending'|'followup'|'rom'|'document'|'messages'|'appointment'|'appointment-cancelled'|'consultation-feedback'|'program'|'checkin';
 const kinds:Record<string,NotificationKind>={'consultation-tasks':'consultation-tasks','care-followup':'care-followup',training:'active-workout',record:'record',weekly:'weekly',goal:'goal','goal-pending':'goal-pending',followup:'followup',rom:'rom',document:'document',messages:'messages',appointments:'appointment','appointment-cancelled':'appointment-cancelled','consultation-feedback':'consultation-feedback',program:'program',checkin:'checkin'};
 export const notificationKind=(item:NotificationItem):NotificationKind|undefined=>item.kind??(Object.hasOwn(kinds,item.id.split(':')[0])?kinds[item.id.split(':')[0]]:undefined);
 export function notificationDismissible(id:string){
- return /^[-a-zA-Z0-9_:]{1,180}$/.test(id)&&!['messages','appointments','program','joint-care','nutrition-communication'].includes(id.split(':')[0]);
+ return /^[-a-zA-Z0-9_:]{1,180}$/.test(id)&&!['messages','appointments','program','joint-care','nutrition-communication','nutrition-plan-followup'].includes(id.split(':')[0]);
 }
 export const notificationCenterCategories=['training','progress','team','appointments','rehab'] as const;
 export type NotificationFilter='all'|NotificationCategory;
@@ -16,6 +16,8 @@ export function notificationCopy(item:NotificationItem,language:'he'|'en'){
  const he=language==='he',t=(h:string,e:string)=>he?h:e;
  const count=item.count;
  switch(notificationKind(item)){
+  case 'nutrition-plan-pending':return {title:t('משוב תוכנית למענה','Plan feedback awaiting reply'),description:t('משובי מטופלים ממתינים למענה.','Patient feedback awaits a reply.'),action:t('למעקב התוכנית','Open plan follow-up')};
+  case 'nutrition-plan-due':return {title:t('מועד מעקב תזונתי','Nutrition follow-up date'),description:t('מועד המעקב קרוב או עבר.','The follow-up date is near or past.'),action:t('למעקב התוכנית','Open plan follow-up')};
   case 'nutrition-incoming':return {title:t('פניות תזונה למענה','Nutrition exchanges awaiting reply'),description:t(`${count??0} פניות פרטיות ממתינות למענה.`,`${count??0} private exchanges await a reply.`),action:t('לתקשורת התזונתית','Open nutrition communication')};
   case 'nutrition-reply':return {title:t('מענה בתקשורת תזונתית','Nutrition reply available'),description:t(`${count??0} תשובות ממתינות לעיון שלך.`,`${count??0} replies are ready for your review.`),action:t('למענה','Review replies')};
   case 'nutrition-due':return {title:t('תזכורת לדיווח מתוכנן','Planned check-in reminder'),description:t(`${count??0} בקשות דיווח עם תאריך יעד שעבר או עד שבעה ימים מהיום.`,`${count??0} check-in requests have a past due date or a date within seven days.`),action:t('לדיווח','Open check-ins')};

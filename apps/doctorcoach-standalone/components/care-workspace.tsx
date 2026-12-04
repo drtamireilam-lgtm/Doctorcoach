@@ -128,7 +128,7 @@ function ClientWorkspace({id,onBack,initialTarget,onNavigate,pendingVideos,refre
  const sessionId=focus==='session'&&record&&[data?.training.active,...(data?.training.history??[])].some(s=>s?.id===record)?record:undefined;
  const requestedProgram=record??data?.activeProgramId;
  const activeProgramId=focus==='active-program'&&requestedProgram&&data?.programs.some(p=>p.id===requestedProgram)?requestedProgram:undefined;
- const passportSection=focus==='medical-documents'?'documents':focus==='medical-recommendations'?'professional':focus==='medical-injuries'?'injuries':'patient';
+ const passportSection=focus==='medical-labs'?'labs':focus==='medical-documents'?'documents':focus==='medical-recommendations'?'professional':focus==='medical-injuries'?'injuries':'patient';
  const recoverySection=focus==='readiness'?'readiness':focus==='return'?'return':'rehab';
  const anchor=focus==='notes'?'staff-file-notes':focus==='background'?'staff-file-background':focus==='tasks'?'staff-file-tasks':focus==='joint-plan'?'staff-file-joint-plan':focus==='referrals'?'staff-file-referrals':focus==='joint-workspace'?'staff-file-joint-workspace':focus==='personal-plan'?'staff-file-personal-nutrition-plan':focus==='journal'?'staff-file-nutrition-journal':focus==='communication'?'staff-file-communication':focus==='followup'?'staff-file-nutrition-followup':activeProgramId?staffProgramAnchor(activeProgramId):focus==='active-program'?'staff-file-program-list':sessionId?staffSessionAnchor(sessionId):'staff-file-tab-'+selectedTab;
  const jump=(target:string)=>{const node=document.getElementById(target);if(node){node.focus({preventScroll:true});node.scrollIntoView({block:'start',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});}};

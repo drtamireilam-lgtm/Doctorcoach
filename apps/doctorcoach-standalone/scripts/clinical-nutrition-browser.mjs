@@ -72,6 +72,18 @@ try{
   const patientPersonal=page.locator('[data-personal-nutrition-plan]');await patientPersonal.waitFor();
   if(priorPersonalPlan){await patientPersonal.locator('[data-nutrition-plan="'+priorPersonalPlan+'"]').waitFor();}else assert.equal(await patientPersonal.locator('[data-nutrition-plan]').count(),0);
   assert.equal(await patientPersonal.getByRole('button',{name:lang==='he'?'יצירת טיוטת תוכנית':'Create plan draft',exact:true}).count(),0);
+  const follow=patientPersonal.locator('[data-nutrition-plan-followup]');await follow.waitFor();
+  await page.goto(r.origin+'/?lang='+lang+'#care?medical=labs');
+  const labForm=page.locator('[data-lab-entry-form]');await labForm.waitFor();
+  await labForm.getByLabel(lang==='he'?'שם הבדיקה כפי שמופיע בדוח':'Test name as reported',{exact:true}).fill('SYNTHETIC lab '+lang);
+  await labForm.locator('input[type=number]').fill('0');
+  await labForm.getByLabel(lang==='he'?'יחידה מהדוח':'Reported unit',{exact:true}).fill('synthetic-unit');
+  await labForm.locator('input[type=checkbox]').check();await labForm.locator('button[type=submit]').click();
+  const labRecord=page.locator('[data-lab-record]').filter({hasText:'SYNTHETIC lab '+lang});await labRecord.waitFor();
+  const recorded=(await actor.json('/api/medical-labs')).items.find(x=>x.analyte==='SYNTHETIC lab '+lang);assert.equal(recorded.numericValue,0);
+  assert.ok((await owner.json('/api/medical-labs?queue=1')).items.some(x=>x.clientId===actor.id));
+  await owner.json('/api/medical-labs?client='+actor.id,{action:'review',id:recorded.id,version:recorded.version,note:'SYNTHETIC review',confirmed:true});
+  await page.goto(r.origin+'/?lang='+lang+'#nutrition');await page.locator('[data-nutrition-pathway]').waitFor();
   await page.getByRole('tab',{name:lang==='he'?'יומן חכם':'Smart journal',exact:true}).click();
   const patientJournal=page.locator('[data-nutrition-journal]');await patientJournal.locator('[data-journal-entry="'+journalRecordId+'"]').waitFor();
   assert.equal(await patientJournal.getByRole('button',{name:lang==='he'?'הוספת משוב מקצועי':'Add professional feedback'}).count(),0);
@@ -213,6 +225,12 @@ try{
   await planConfirmation.locator('button[type=submit]').click();await planConfirmation.waitFor({state:'hidden'});
   const patientPlan=await actor.json('/api/personal-nutrition-plan');assert.equal(patientPlan.activeId,draftPlan.id);
   assert.equal(patientPlan.plans.find(x=>x.id===draftPlan.id).content.meals[0].foods[0],'bread');assert.equal(patientPlan.plans.find(x=>x.id===draftPlan.id).content.meals[0].alternatives[0],'rice');
+  const feedbackId=randomUUID();await actor.json('/api/nutrition-plan-followup',{action:'create',id:feedbackId,planId:draftPlan.id,kind:'question',note:'SYNTHETIC plan feedback '+lang,confirmed:true});
+  const staffFollowups=personal.locator('[data-nutrition-plan-followup]');
+  await staffFollowups.locator('button').first().click();
+  await staffFollowups.locator('[data-plan-followup="'+feedbackId+'"]').waitFor();
+  await diet.json('/api/nutrition-plan-followup?client='+actor.id,{action:'review',id:feedbackId,version:1,response:'SYNTHETIC plan response',confirmed:true});
+  assert.equal((await actor.json('/api/nutrition-plan-followup')).items.find(x=>x.id===feedbackId).state,'reviewed');
   priorPersonalPlan=draftPlan.id;
   await page.goto(r.origin+'/?lang='+lang+'#team?client='+encodeURIComponent(actor.id)+'&tab=nutrition&focus=weekly');await page.locator('[data-nutrition-pathway]').waitFor();
 

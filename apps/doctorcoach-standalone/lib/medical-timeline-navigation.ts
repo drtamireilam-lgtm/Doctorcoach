@@ -1,5 +1,5 @@
 import type {ProgressEvent} from './progress-timeline.ts';
-export type MedicalPassportFocus='patient'|'professional'|'documents'|'injuries';
+export type MedicalPassportFocus='patient'|'professional'|'documents'|'injuries'|'labs';
 export function medicalPassportFocus(kind:ProgressEvent['medicalKind']):MedicalPassportFocus{
  return kind==='document_upload'||kind==='document_review'?'documents':kind==='recommendation'||kind==='review_request'||kind==='review_response'?'professional':kind==='injury'?'injuries':'patient';
 }
@@ -9,7 +9,7 @@ export function patientMedicalHref(section:MedicalPassportFocus,record?:string){
 export function patientMedicalTarget(hash:string):{section:MedicalPassportFocus;record?:string}|null{
  const [route,query]=hash.split('?');if(route!=='#care')return null;
  const p=new URLSearchParams(query),section=p.get('medical'),record=p.get('record');
- if(section!=='patient'&&section!=='professional'&&section!=='documents'&&section!=='injuries')return null;
+ if(section!=='patient'&&section!=='professional'&&section!=='documents'&&section!=='injuries'&&section!=='labs')return null;
  return {section,...(section!=='patient'&&record&&record.length<=200?{record}:{})};
 }
 export function staffTimelineTarget(event:ProgressEvent):{tab:string;focus?:string;record?:string}{

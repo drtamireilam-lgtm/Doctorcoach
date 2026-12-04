@@ -10,6 +10,7 @@ import {onboardingStore} from './onboarding-store.ts';
 import {currentWeek} from './care.ts';
 import {staffRoleGuard} from './care-write-guard.ts';
 import {CONSENT_REVISION} from './intake.ts';
+import {nutritionPlanFollowupNotifications} from './nutrition-plan-followup-notifications.ts';
 import {nutritionExchangeNotifications} from './nutrition-exchange-notifications.ts';
 import {jointCareNotifications} from './joint-care-notifications.ts';
 export function notificationsStore(db:D1Database,config:CareConfig&{liorEmail?:string}={},options:{inAppJointCare?:boolean}={}){
@@ -62,12 +63,12 @@ export function notificationsStore(db:D1Database,config:CareConfig&{liorEmail?:s
  if(due.n)items.push({id:'consultation-tasks:'+due.today,category:'team',section:'home',text:'עדכון אישי ממתין לך באפליקציה.'});
  // Only the authenticated in-app feed opts in; background device delivery never does.
  if(options.inAppJointCare&&prefs.preferences.categories.team&&!quietNow(prefs.preferences)){
-  items.push(...await jointCareNotifications(db,u,config),...await nutritionExchangeNotifications(db,u,config));
+  items.push(...await jointCareNotifications(db,u,config),...await nutritionExchangeNotifications(db,u,config),...await nutritionPlanFollowupNotifications(db,u,config));
   if(!(await onboardingStore(db,config).consentState(u.userId)).notifications)return {enabled:false,items:[]};
  }
  const dismissed=new Set(dismissals.results.map(d=>d.notification_id));
  const quiet=quietNow(prefs.preferences);
- return {enabled:true,quiet,items:quiet?[]:[...new Map([...items,...extra].filter(i=>prefs.preferences.categories[i.category]&&(!dismissed.has(i.id)||i.id.startsWith('joint-care:')||i.id.startsWith('nutrition-communication:'))).map(i=>[i.id,i])).values()]};
+ return {enabled:true,quiet,items:quiet?[]:[...new Map([...items,...extra].filter(i=>prefs.preferences.categories[i.category]&&(!dismissed.has(i.id)||i.id.startsWith('joint-care:')||i.id.startsWith('nutrition-communication:')||i.id.startsWith('nutrition-plan-followup:'))).map(i=>[i.id,i])).values()]};
  }};
 }
 

@@ -1,0 +1,38 @@
+'use client';
+import {useState} from 'react';
+import {useLanguage} from './language-provider';
+import {useCareResource,useCareAction,careRequest} from '../hooks/use-care';
+import {CareGate,CareFeedback} from './care-ui';
+import {requestId} from '../lib/request-id';
+import {followupKinds,followupKindCopy,followupExperiences,experienceCopy,type PlanFollowupBundle,type PlanFollowup,type FollowupKind,type FollowupExperience} from '../lib/integrated-care';
+import {goalCopy,type PlanGoal} from '../lib/personal-nutrition-plan';
+import {shiftCalendarDay} from '../lib/training-calendar';
+export function NutritionPlanFollowup({clientId}:{clientId?:string}){
+ const en=useLanguage().language==='en',lang=en?'en':'he',t=(h:string,e:string)=>en?e:h,[offset,setOffset]=useState(0),[kind,setKind]=useState<FollowupKind>('read'),[goal,setGoal]=useState<PlanGoal|''>(''),[experience,setExperience]=useState<FollowupExperience>('not-reported'),[note,setNote]=useState(''),[ack,setAck]=useState(false),[selected,setSelected]=useState<{x:PlanFollowup;action:'review'|'withdraw'}|null>(null),[response,setResponse]=useState(''),[confirm,setConfirm]=useState(false);
+ const q=new URLSearchParams({offset:String(offset)});if(clientId)q.set('client',clientId);const r=useCareResource<PlanFollowupBundle>('/api/nutrition-plan-followup?'+q),a=useCareAction(),b=r.data;
+ async function send(payload:unknown){const next=await a.run(()=>careRequest<PlanFollowupBundle>('/api/nutrition-plan-followup'+(clientId?'?client='+encodeURIComponent(clientId):''),payload),t('העדכון נשמר.','Update saved.'));if(next){if(offset)setOffset(0);else r.setData(next);setSelected(null);setConfirm(false);setAck(false);setNote('');setResponse('');}else void r.reload();}
+ const active=b?.active,hasRead=b?.items.some(x=>x.planId===active?.id&&x.kind==='read'&&x.state!=='withdrawn');
+ return <section className="panel care-stack" data-nutrition-plan-followup id="nutrition-plan-followup-title" tabIndex={-1} dir={en?'ltr':'rtl'}>
+  <div className="care-row"><h2>{t('מעקב ומשוב לתוכנית התזונה','Nutrition plan follow-up')}</h2><button className="button secondary" type="button" disabled={a.busy||r.loading} onClick={()=>void r.reload()}>{t('רענון','Refresh')}</button></div>
+  <p className="care-muted">{t('המשוב שייך לגרסת התוכנית שאושרה, ואינו משנה אותה אוטומטית. זהו מעקב אישי, ללא דירוג, יעדי משקל או טיפול חירום.','Feedback belongs to an approved plan revision and never edits it automatically. This is personal follow-up without scores, weight targets or emergency care.')}</p>
+  {!b||r.error?<CareGate {...r} section="nutrition"/>:!b.available?<p>{t('השיתוף אינו זמין כרגע.','Sharing is currently unavailable.')}</p>:<>
+   {active?<div className="care-note"><p>{t('גרסה פעילה','Active revision')}: {active.revision}</p>{active.followupDay&&<p>{t('תאריך מעקב מתוכנן','Planned follow-up date')}: {active.followupDay}{active.followupDay<=shiftCalendarDay(b.today,7)?' · '+t('מועד קרוב או עבר','Due soon or past due'):''}</p>}</div>:<p>{t('אין גרסה פעילה למשוב חדש. ההיסטוריה נשמרה.','No active revision for new feedback. History is retained.')}</p>}
+   {b.viewer==='patient'&&active&&offset===0&&<form className="care-form" onSubmit={async e=>{e.preventDefault();if(ack)await send({action:'create',id:requestId(),planId:active.id,kind,note:kind==='read'?'':note,goal,experience,confirmed:true});}}>
+    <label className="care-field">{t('סוג משוב','Feedback type')}<select value={kind} onChange={e=>{setKind(e.target.value as FollowupKind);setAck(false);}}>{followupKinds.map(k=><option key={k} value={k} disabled={k==='read'&&!!hasRead}>{followupKindCopy[k][lang]}</option>)}</select></label>
+    {kind==='read'&&hasRead&&<p>{t('כבר אישרתם קריאה לגרסה זו.','You already acknowledged this revision.')}</p>}
+    {kind==='checkin'&&<><label className="care-field">{t('יעד מהתוכנית','Plan goal')}<select required value={goal} onChange={e=>setGoal(e.target.value as PlanGoal)}><option value="">{t('בחרו','Choose')}</option>{active.goals.map(g=><option key={g} value={g}>{goalCopy[g][lang]}</option>)}</select></label><label className="care-field">{t('החוויה האישית שלי','My experience')}<select value={experience} onChange={e=>setExperience(e.target.value as FollowupExperience)}>{followupExperiences.map(x=><option value={x} key={x}>{experienceCopy[x][lang]}</option>)}</select></label></>}
+    {kind!=='read'&&<label className="care-field">{t('מה תרצו לשתף?','What would you like to share?')}<textarea maxLength={2000} required={kind==='question'||kind==='change'} minLength={kind==='question'||kind==='change'?2:undefined} value={note} onChange={e=>setNote(e.target.value)}/></label>}
+    <label className="care-check"><input type="checkbox" checked={ack} onChange={e=>setAck(e.target.checked)}/><span>{t('אני מאשר/ת שיתוף עם הדיאטן המוגדר בלבד.','I confirm sharing with the designated dietitian only.')}</span></label>
+    <button type="submit" className="button primary" disabled={!ack||a.busy||kind==='read'&&!!hasRead||kind==='checkin'&&!goal}>{t('שליחת משוב','Send feedback')}</button>
+   </form>}
+   <h3>{t('ציר זמן משוב לפי גרסה','Feedback timeline by revision')}</h3>{!b.items.length&&<p>{t('טרם תועד משוב.','No feedback recorded yet.')}</p>}
+   {b.items.map(x=><article className="care-note care-stack" key={x.id} data-plan-followup={x.id}><strong>{followupKindCopy[x.kind][lang]} · {t('גרסה','Revision')} {x.planRevision}</strong><p>{x.createdAt.slice(0,10)} · {x.state==='reviewed'?t('נענה','Reviewed'):x.state==='withdrawn'?t('שיתוף בוטל','Sharing withdrawn'):t('ממתין לעיון','Awaiting review')}</p>
+    {x.goal&&<p>{goalCopy[x.goal][lang]} · {x.experience?experienceCopy[x.experience][lang]:''}</p>}{x.note&&<p dir="auto" data-no-translate>{x.note}</p>}{x.response&&<div><strong>{t('מענה מקצועי','Professional response')}</strong><p dir="auto" data-no-translate>{x.response}</p></div>}
+    {b.viewer==='dietitian'&&x.state==='pending'&&<button className="button secondary" type="button" onClick={()=>{setSelected({x,action:'review'});setConfirm(false);setResponse('');}}>{t('מענה מקצועי','Respond')}</button>}
+    {b.viewer==='patient'&&x.state!=='withdrawn'&&<button className="button secondary" type="button" onClick={()=>{setSelected({x,action:'withdraw'});setConfirm(false);}}>{t('ביטול שיתוף','Withdraw sharing')}</button>}
+    {selected?.x.id===x.id&&<form className="care-form" onSubmit={async e=>{e.preventDefault();if(confirm)await send({action:selected.action,id:x.id,version:x.version,response,confirmed:true});}}>{selected.action==='review'&&<label className="care-field">{t('מענה למטופל','Response to patient')}<textarea required minLength={2} maxLength={2000} value={response} onChange={e=>setResponse(e.target.value)}/></label>}<label className="care-check"><input type="checkbox" checked={confirm} onChange={e=>setConfirm(e.target.checked)}/><span>{t('אני מאשר/ת את הפעולה.','I confirm this action.')}</span></label><div className="care-actions"><button type="submit" className="button primary" disabled={!confirm||a.busy}>{t('אישור','Confirm')}</button><button type="button" className="button secondary" onClick={()=>setSelected(null)}>{t('ביטול','Cancel')}</button></div></form>}
+   </article>)}
+   {(b.limited||offset>0)&&<div className="care-actions"><button type="button" className="button secondary" disabled={!offset||a.busy} onClick={()=>{setOffset(Math.max(0,offset-50));setSelected(null);}}>{t('עמוד קודם','Previous page')}</button><button type="button" className="button secondary" disabled={!b.limited||a.busy} onClick={()=>{setOffset(offset+50);setSelected(null);}}>{t('עמוד הבא','Next page')}</button></div>}
+  </>}<CareFeedback {...a}/>
+ </section>;
+}

@@ -1,4 +1,5 @@
 'use client';
+import {NutritionPlanFollowup} from './nutrition-plan-followup';
 import {useState} from 'react';
 import {useLanguage} from './language-provider';
 import {useCareResource,useCareAction,careRequest} from '../hooks/use-care';
@@ -34,6 +35,7 @@ export function PersonalNutritionPlan({clientId,onJournal}:{clientId?:string;onJ
   </article>)}
   {(b.historyLimited||offset>0)&&<div className="care-actions"><button className="button secondary" type="button" disabled={offset===0||action.busy||!!editing||!!confirm} onClick={()=>setOffset(Math.max(0,offset-50))}>{t('עמוד קודם','Previous page')}</button><button className="button secondary" type="button" disabled={!b.historyLimited||action.busy||!!editing||!!confirm} onClick={()=>setOffset(offset+50)}>{t('עמוד הבא','Next page')}</button></div>}
   </>}
+  {b?.available&&<NutritionPlanFollowup key={b.activeId??'none'} clientId={clientId}/>}
   <CareFeedback {...action}/>
  </section>;
 }

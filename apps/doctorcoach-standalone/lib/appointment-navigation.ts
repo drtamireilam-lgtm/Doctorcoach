@@ -12,3 +12,6 @@ export function appointmentGroups(appointments:Appointment[],query='',provider='
  return groups;
 }
 export function feedbackEligible(a:Appointment,now=Date.now()){return ['completed','followup'].includes(a.state)&&!!a.endsAt&&new Date(a.endsAt).getTime()<=now;}
+export function consultationJourney(a:Pick<Appointment,'state'|'startsAt'|'paymentState'>){
+ return {cancelled:['cancelled','no_show'].includes(a.state),scheduled:!!a.startsAt&&['scheduled','completed','followup'].includes(a.state),paid:a.paymentState==='confirmed',reported:a.paymentState==='reported',refunded:a.paymentState==='refunded',refundPending:a.paymentState==='refund_pending',preparation:['scheduled','completed','followup'].includes(a.state),finished:['completed','followup'].includes(a.state)};
+}
