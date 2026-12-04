@@ -455,7 +455,7 @@ try{
  }
  for(const language of ['en','he']){
   const en=language==='en';
-  await page.goto('http://127.0.0.1:'+port+'/?lang='+language+'#learn',{waitUntil:'domcontentloaded'});
+  await page.goto('http://127.0.0.1:'+port+'/?lang='+language+'#learn?atlas=musculoskeletal',{waitUntil:'domcontentloaded'});
   const layered=page.locator('[data-model-id="musculoskeletal"]');await layered.locator('canvas').waitFor();
   await page.waitForFunction(()=>{const b=document.querySelector('[data-model-id="musculoskeletal"] [aria-label="Camera"] button,[data-model-id="musculoskeletal"] [aria-label="מצלמה"] button');return b&&!b.disabled;});
   await layered.getByRole('button',{name:en?'Reset':'איפוס',exact:true}).click();assert.equal(await layered.getByRole('combobox',{name:/^(Select structure|בחירת מבנה|Select body region|בחירת אזור בגוף)$/}).locator('option').count(),380);

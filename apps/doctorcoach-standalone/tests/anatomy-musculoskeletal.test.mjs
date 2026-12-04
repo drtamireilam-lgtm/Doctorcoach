@@ -33,7 +33,7 @@ test('layers and individual sides remain independent and canonical learning IDs 
  assert.equal(detailModelForStructure(m.structures.find(s=>s.id==='right-biceps-brachii')).id,'arm');assert.equal(detailModelForStructure(m.structures.find(s=>s.id==='left-biceps-brachii')),undefined);
 });
 test('fresh overview opens the layered model while explicit skeleton and map links remain supported',()=>{
- assert.equal(anatomyOverviewFromHash('#learn'),'musculoskeletal');assert.equal(anatomyOverviewFromHash('#learn?atlas=musculoskeletal'),'musculoskeletal');
+ assert.equal(anatomyOverviewFromHash('#learn'),'detailed');assert.equal(anatomyOverviewFromHash('#learn?atlas=musculoskeletal'),'musculoskeletal');
  assert.equal(anatomyOverviewFromHash('#learn?atlas=skeleton'),'skeleton');assert.equal(anatomyOverviewFromHash('#learn?atlas=body'),'body');
  assert.equal(anatomyOverviewFromHash('#learn?region=elbow'),'body');
 });

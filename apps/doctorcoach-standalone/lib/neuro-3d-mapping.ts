@@ -56,3 +56,9 @@ export function modelMuscleSupply(name:string,selected:string):'full'|'partial'|
 export const hasModelMuscle=(slug:string)=>Object.values(sourceMuscles).includes(slug);
 
 export function linkedNeuralMuscles(nerve:string){const paths=modelNerveInfo(nerve)?.supply??[];const map=new Map<string,'full'|'partial'>();for(const {supply} of paths){if(!supply.note||!map.has(supply.slug))map.set(supply.slug,supply.note?'partial':'full');}return map;}
+/** Resolve directly documented innervation first; an ancestor mesh is a visual
+ * context only when the supplying branch has no independent source geometry. */
+export function muscleNerveChoices(slug:string){
+ const rows=neuralRegions.flatMap(region=>region.nerves.flatMap(nerve=>nerve.muscles.filter(s=>s.slug===slug).map(supply=>({region,nerve,supply}))));
+ return rows.map(({region,nerve,supply})=>({id:region.id+':'+nerve.id,label:nerve.name,roots:nerve.roots,modelName:modelNerveName(region.id,nerve.id),exact:modelNerves.some(x=>x[0]===region.id&&x[1]===nerve.id),note:supply.note}));
+}

@@ -11,21 +11,24 @@ type Props={language:'he'|'en';value:NeuralLayerOptions;status:'idle'|'loading'|
 export function DetailedNeuralControls({language,value,status,onChange,onPick,onFocus,onRetry,onOnly,onOpen}:Props){
  const he=language==='he',t=(h:string,e:string)=>he?h:e;
  return <section className="care-stack tendon-toolbar" data-detailed-neural-toolbar>
-  <p>{t('שכבת עצבים מאוחדת על המודל הגדול. מסלולי המקור הותאמו בקירוב למנח השלד הקיים; זו המחשה ללמידה, לא מפת עצבוב קלינית מדויקת.','Integrated neural layer on the large atlas. Source paths are approximately registered to the existing skeleton pose; educational, not clinically precise.')}</p>
-  <small>{t('מקור מסלולי העצבים:','Nerve path source:')} <a href="https://github.com/Z-Anatomy/Models-of-human-anatomy" target="_blank" rel="noreferrer">Z-Anatomy</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a> · {t('עיבוד והתאמת מנח DoctorCoach','Pose registration by DoctorCoach')}</small>
+  <p>{t('בחרו עצב כדי לראות את השרירים שהוא מפעיל. אפשר להוסיף את השלד לפי הצורך.','Choose a nerve to see the muscles it supplies. Add the skeleton if you need context.')}</p>
   {status==='loading'&&<p role="status">{t('טוען ומיישר את שכבת העצבים…','Loading and aligning nerve layer…')}</p>}
   {status==='error'&&<p role="alert">{t('שכבת התלת־ממד לא נטענה. אפשר להמשיך ללמוד דרך רשימת העצבים.','The 3D layer could not load. You can still use the nerve information list.')} <button type="button" onClick={onRetry}>{t('נסה שוב','Retry')}</button></p>}
   <label>{t('בחירת עצב','Select nerve')}<select data-detailed-neural-select value={value.selected} onChange={e=>onPick(e.target.value)}><option value="">{t('כל העצבים','All nerves')}</option>{modelNerves.map(([r,n,name])=>{const info=modelNerveInfo(name);return <option key={name} value={name}>{r==='thoracic'?t('עצבים בין־צלעיים (קבוצה)','Intercostal nerves (group)'):info?.nerve.name[language]??name}{he?' · '+name:''}</option>})}</select></label>
+  <div className="anatomy-region-list atlas-neural-basic"><button type="button" aria-pressed={value.context==='bones'} onClick={()=>onChange({context:value.context==='bones'?'none':'bones'})}>{t('הוסף שלד','Add skeleton')}</button><button type="button" disabled={!value.selected} aria-pressed={value.context==='related'} onClick={()=>onChange({context:'related',selectedMuscle:'',isolate:true,nerves:true,xray:true})}>{t('עצב ושרירים מקושרים','Nerve & linked muscles')}</button><button type="button" disabled={status!=='ready'||!value.selected} onClick={onFocus}>{t('התמקד בעצב','Focus nerve')}</button><button type="button" disabled={!value.selected} onClick={onOpen}>{t('מידע על העצב','Nerve information')}</button></div>
+  <details className="atlas-advanced-neural" data-neural-advanced><summary>{t('אפשרויות תצוגה נוספות','More display options')}</summary>
   <div className="anatomy-region-list" role="group" aria-label={t('שכבות עצביות','Neural layers')}>
    <button type="button" aria-pressed={value.nerves} onClick={()=>onChange({nerves:!value.nerves})}>{t('עצבים היקפיים','Peripheral nerves')}</button><button type="button" aria-pressed={value.origins} onClick={()=>onChange({origins:!value.origins})}>{t('חוט שדרה ושורשים','Spinal cord & roots')}</button><button type="button" aria-pressed={value.xray} onClick={()=>onChange({xray:!value.xray})}>{t('שקיפות מבנים','Translucent context')}</button>
    <button type="button" aria-pressed={value.isolate} disabled={!value.selected} onClick={()=>onChange({isolate:!value.isolate,nerves:true})}>{t('בודד עצב','Isolate nerve')}</button>
   </div>
   <div className="anatomy-region-list" role="group" aria-label={t('הקשר אנטומי','Anatomical context')}>
-   <button type="button" aria-pressed={value.context==='none'} onClick={onOnly}>{t('עצבים בלבד','Nerves only')}</button><button type="button" aria-pressed={value.context==='bones'} onClick={()=>onChange({context:'bones'})}>{t('עצבים ושלד','Nerves & skeleton')}</button><button type="button" aria-pressed={value.context==='all'} onClick={()=>onChange({context:'all',selectedMuscle:''})}>{t('עצבים עם המודל','Nerves with atlas')}</button><button type="button" disabled={!value.selected} aria-pressed={value.context==='related'} onClick={()=>onChange({context:'related',selectedMuscle:'',isolate:true,nerves:true,xray:true})}>{t('עצב ושרירים מקושרים','Nerve & linked muscles')}</button>
+   <button type="button" aria-pressed={value.context==='none'} onClick={onOnly}>{t('עצבים בלבד','Nerves only')}</button>
    <label>{t('צד','Side')}<select data-detailed-neural-side value={value.side} onChange={e=>onChange({side:e.target.value as NeuralLayerOptions['side']})}><option value="both">{t('שניהם','Both')}</option><option value="right">{t('ימין','Right')}</option><option value="left">{t('שמאל','Left')}</option></select></label>
-   <button type="button" disabled={status!=='ready'||!value.selected} onClick={onFocus}>{t('התמקד בעצב','Focus nerve')}</button>
-   <button type="button" disabled={!value.selected} onClick={onOpen}>{t('מידע על העצב','Nerve information')}</button>
+
   </div>
+  <small>{t('המסלולים הותאמו בקירוב למנח השלד. מיועד ללמידה ולא לאבחון.','Source paths are approximately registered to the skeleton. Educational, not diagnostic.')}</small>
+  <small>{t('מקור מסלולי העצבים:','Nerve path source:')} <a href="https://github.com/Z-Anatomy/Models-of-human-anatomy" target="_blank" rel="noreferrer">Z-Anatomy</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a> · {t('עיבוד והתאמת מנח DoctorCoach','Pose registration by DoctorCoach')}</small>
+  </details>
  </section>;
 }
 export function DetailedNeuralCard({language,value,tab,onTab,onClose,onChange,model,anchor,inline=false}:{language:'he'|'en';value:NeuralLayerOptions;tab:NerveTab;onTab:(t:NerveTab)=>void;onClose:()=>void;onChange:(patch:Partial<NeuralLayerOptions>)=>void;model:AnatomyModel;anchor:NeuroAnchor;inline?:boolean}){

@@ -41,9 +41,9 @@ test('hiding one side never hides the opposite bone and original regional routin
  assert.equal(anatomyModels[0].id,'body');assert.equal(modelForRegion('forearm').id,'forearm');assert.equal(modelForRegion('shoulder').id,'shoulder');
 });
 test('fresh overview opens layered body while old surface links and region return modes remain compatible',()=>{
- assert.equal(anatomyOverviewFromHash('#learn'),'musculoskeletal');assert.equal(anatomyOverviewFromHash('#learn?atlas=skeleton'),'skeleton');
+ assert.equal(anatomyOverviewFromHash('#learn'),'detailed');assert.equal(anatomyOverviewFromHash('#learn?atlas=skeleton'),'skeleton');
  assert.equal(anatomyOverviewFromHash('#learn?atlas=body'),'body');assert.equal(anatomyOverviewFromHash('#learn?region=elbow'),'body');
- assert.equal(anatomyOverviewFromHash('#learn?region=elbow','skeleton'),'skeleton');assert.equal(anatomyOverviewFromHash('#learn?atlas=invalid'),'musculoskeletal');
+ assert.equal(anatomyOverviewFromHash('#learn?region=elbow','skeleton'),'skeleton');assert.equal(anatomyOverviewFromHash('#learn?atlas=invalid'),'detailed');
 });
 test('regional detail links require the actual same-side bone source',()=>{
  const model=skeleton();assert.equal(detailModelForStructure(model.structures.find(s=>s.id==='right-humerus')).id,'arm');

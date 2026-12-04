@@ -14,3 +14,15 @@
 @media(max-width:400px){.tendon-context-card{font-size:.77rem;padding:7px}.tendon-context-card button{min-height:34px}}
 .detailed-neural-card{border-color:#b48a3d}.detailed-neural-inline{position:relative;inset:auto;width:100%;max-height:340px}
 .neural-detailed-muscle{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 0;border-bottom:1px solid #53706b}.neural-detailed-muscle>div{min-width:0;overflow-wrap:anywhere}.neural-detailed-muscle button{flex-shrink:0}
+.atlas-simple-layer-bar{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.atlas-simple-layer-bar button{min-height:46px;padding:7px 5px;border:1px solid var(--border,#668087);border-radius:10px;color:inherit;background:transparent;font-weight:600;overflow-wrap:anywhere;cursor:pointer}
+.atlas-simple-layer-bar button[aria-pressed=true]{background:#174d47;color:white;border-color:#5fcead;box-shadow:inset 0 0 0 1px #5fcead}
+.atlas-simple-hint{margin:0;font-size:.85rem}
+.atlas-muscle-nerve{display:grid;gap:5px;border-block-start:1px solid #5e7b77;padding-block-start:7px}
+.atlas-muscle-nerve>div{display:grid;gap:4px}.atlas-muscle-nerve button{min-height:36px;white-space:normal}.atlas-muscle-nerve button[aria-pressed=true]{background:#245f54;color:white}
+@media(max-width:430px){.atlas-simple-layer-bar{grid-template-columns:repeat(3,minmax(0,1fr))}.atlas-simple-layer-bar button{font-size:.8rem}}
+.atlas-advanced-neural{border:1px solid var(--border);border-radius:10px;padding:8px}
+.atlas-advanced-neural summary{cursor:pointer;padding:5px;font-size:.84rem}
+.atlas-advanced-neural[open] .anatomy-region-list{margin-block:8px}
+.atlas-neural-basic button,.atlas-peel-actions button{min-height:40px}
+.anatomy-model-viewer .anatomy-annotation-card > .atlas-muscle-nerve{display:grid;gap:5px}

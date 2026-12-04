@@ -141,14 +141,14 @@ export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|n
   if(o.enabled){for(const mesh of meshes){const spec=modelSpec.structures.find(s=>s.id===mesh.name);if(!spec)continue;const sideMatches=o.side==='both'||spec.side===o.side||spec.side==='midline';const supply=spec.layer==='muscle'?linked.get(spec.learningId??spec.id):undefined;
    if(o.context==='none')mesh.visible=false;
    else if(o.context==='bones')mesh.visible=sideMatches&&spec.layer==='bone';
-   else if(o.context==='related')mesh.visible=sideMatches&&(spec.layer==='bone'||!!supply&&(!o.selectedMuscle||spec.learningId===o.selectedMuscle));
+   else if(o.context==='related')mesh.visible=sideMatches&&!!supply&&(!o.selectedMuscle||spec.learningId===o.selectedMuscle);
    else mesh.visible=mesh.visible&&sideMatches;
    for(const mat of Array.isArray(mesh.material)?mesh.material:[mesh.material])if(mat instanceof THREE.MeshStandardMaterial){
     if(supply&&mesh.visible){mat.emissive.set(supply==='full'?0x176d62:0x314d88);mat.emissiveIntensity=.6;}
     if(o.xray&&mesh.visible){const transparent=true;if(mat.transparent!==transparent)mat.needsUpdate=true;mat.transparent=true;mat.depthWrite=false;mat.opacity=supply?.65:spec.layer==='bone'?.18:.28;}
    }
   }}
-  const c=neural.counts();Object.assign(host.dataset,{neuralEnabled:String(o.enabled),neuralNerves:String(c.nerves),neuralRoots:String(c.roots),neuralSelection:o.selected,neuralContext:o.context,neuralXray:String(o.xray),neuralLinkedMuscles:String(meshes.filter(m=>m.visible&&!!linked.get(modelSpec.structures.find(s=>s.id===m.name)?.learningId??'')).length)});render();
+  const c=neural.counts();Object.assign(host.dataset,{neuralEnabled:String(o.enabled),neuralNerves:String(c.nerves),neuralRoots:String(c.roots),neuralSelection:o.selected,neuralContext:o.context,neuralXray:String(o.xray),neuralLinkedMuscles:String(meshes.filter(m=>m.visible&&!!linked.get(modelSpec.structures.find(s=>s.id===m.name)?.learningId??'')).length),neuralBodyMeshes:String(meshes.filter(m=>m.visible).length)});render();
  },
  focusNeural(){if(!neural||!neuralOptions)return;const mesh=neural.meshFor(neuralOptions.selected,neuralOptions.side);if(!mesh)return;const p=neural.surfacePoint(mesh),dir=camera.position.clone().sub(controls.target).normalize();neuralHit=null;controls.target.copy(p);camera.position.copy(p).addScaledVector(dir,Math.max(controls.minDistance*1.1,size.y*.30));controls.update();render();remember();},
  updateTendonMode(id:string|null,side:'both'|TendonSide,showMuscles:boolean){
@@ -172,5 +172,5 @@ export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|n
   for(const mesh of meshes){const structure=modelSpec.structures.find(s=>s.id===mesh.name);if(!structure)continue;mesh.visible=shown.has(structure.id);
    const paint=exerciseMaterialRole(roles.get(structure.id),structure.id===selected),color=anatomyColor(structure.layer,paint.selectedBase);
    for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material])if(material instanceof THREE.MeshStandardMaterial){material.color.set(modelSpec.id==='detailed'?'#ffffff':color);material.emissive.set(paint.emissive);material.emissiveIntensity=paint.intensity;}
-  }render();}};
+  }Object.assign(host.dataset,{baseVisibleMuscles:String(modelSpec.structures.filter(s=>s.layer==='muscle'&&shown.has(s.id)).length),baseVisibleBones:String(modelSpec.structures.filter(s=>s.layer==='bone'&&shown.has(s.id)).length)});render();}};
 }

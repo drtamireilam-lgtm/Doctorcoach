@@ -1,0 +1,6 @@
+# Simple layer learning — owner UX decision
+Fresh anatomy overview uses the detailed shared atlas, with nerves hidden and unloaded until requested. Existing explicit legacy model links still work.
+- Five immediate presets: Full body, Muscles, Skeleton, Tendons, Nerves. Independent presets do not stack all anatomical systems. Nerves initially show only source nerve/root meshes; optional skeleton context and selected linked muscle groups are available. Technical controls/references are collapsed.
+- Peel superficial muscles, then deep muscles; restore each layer; individual structure hide and restore are reversible. No automatic nerve visibility during peeling.
+- On an existing local muscle card, directly documented innervation names/roots appear with explicit Show nerve actions for represented source paths. Non-modeled branches are learning-only or explicitly labeled parent nerve. Choosing one retains the same URL, camera and muscle selection, and displays only the chosen muscle group and same-side nerve; hide nerve restores the previous base view. Selecting another structure clears that reveal. No full nerve layer opens during the muscle-first action.
+- No new clinical claims, source mesh or database changes. Clinical and pose-registration limitations remain.
