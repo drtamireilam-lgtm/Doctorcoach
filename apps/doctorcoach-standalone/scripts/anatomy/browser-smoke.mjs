@@ -486,6 +486,18 @@ try{
   const fullDraw=Number(await joints.locator('canvas').getAttribute('data-joint-triangles'));await joints.getByRole('button',{name:en?'Joint region':'אזור המפרק',exact:true}).click();assert.equal(await joints.getAttribute('data-scope'),'joint');assert.ok(Number(await joints.locator('canvas').getAttribute('data-joint-triangles'))<fullDraw);
   await joints.getByRole('button',{name:en?'Bones and muscles — source pose':'עצמות ושרירים — מנח מקור',exact:true}).click();assert.ok(await joints.getByRole('button',{name:en?'▶ Play':'▶ הפעלה',exact:true}).isDisabled());await page.getByRole('button',{name:en?'Return to anatomical atlas':'חזרה לאטלס האנטומי',exact:true}).click();await page.locator('[data-model-id="skeleton"] canvas').waitFor();assert.equal(await page.locator('[data-joint-player]').count(),0);assert.equal(await page.locator('canvas').count(),1);
   console.log('Check passed:',checks.length+1);checks.push(language+' joint library replaces atlas scene, moves left hip, guards muscles, fits mobile and restores skeleton');
+  await page.locator('[data-neural-entry]').click();const nerves=page.locator('[data-neural-atlas]');await nerves.waitFor();
+  for(const plexus of ['cervical','brachial','thoracic','lumbar','sacral']){
+   await nerves.locator('[data-neural-region="'+plexus+'"]').click();await nerves.locator('[data-neural-graph="'+plexus+'"]').waitFor();assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  }
+  await nerves.locator('[data-neural-region="brachial"]').click();await nerves.locator('[data-neural-graph="brachial"]').waitFor();
+  await nerves.locator('[data-neural-nerve="axillary"]').click();await nerves.locator('[data-neural-muscle="deltoid"]').waitFor();
+  await nerves.locator('[data-neural-muscle="deltoid"]').click();await page.waitForURL(u=>u.hash.includes('muscle=deltoid'));
+  const shoulder=page.locator('[data-model-id="shoulder"]');await shoulder.locator('canvas').waitFor();await openDetails(shoulder);
+  const path=shoulder.locator('[data-neural-muscle-links] a[href*="nerve=axillary"]').first();await path.waitFor();await path.click();await nerves.locator('[data-neural-muscle="deltoid"]').waitFor();
+  assert.equal(await nerves.getAttribute('dir'),en?'ltr':'rtl');assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  console.log('Check passed:',checks.length+1);checks.push(language+' five neural diagrams, branch selection and round trip to muscle atlas');
+
  }
  assert.deepEqual(serverErrors,[]);console.log('Check passed:',checks.length+1);checks.push('migrated local app returns no HTTP 5xx responses');
  assert.deepEqual(errors,[]);console.log('Check passed:',checks.length+1);checks.push('no uncaught browser errors');

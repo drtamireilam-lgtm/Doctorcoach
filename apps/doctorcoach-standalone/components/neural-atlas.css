@@ -1,0 +1,21 @@
+.neural-atlas{--neural-line:var(--border,#64748b);min-width:0;overflow:hidden}
+.neural-title h1{margin:.2rem 0}.neural-title p{margin:.5rem 0 1rem}
+.neural-regions{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}
+.neural-regions>a{display:flex;flex-direction:column;gap:5px;padding:12px;border:1px solid var(--neural-line);border-radius:12px;color:inherit;text-decoration:none;min-width:0}
+.neural-regions>a[aria-current=page]{border:2px solid #d4a64e;background:color-mix(in srgb,#d4a64e 12%,transparent)}
+.neural-region-head{padding:13px;border-inline-start:4px solid #d4a64e;background:color-mix(in srgb,#d4a64e 8%,transparent);border-radius:10px}
+.neural-region-head h2{margin:0}.neural-region-head p{margin:6px 0 0}
+.neural-legend{display:flex;gap:12px;flex-wrap:wrap}.neural-legend span{display:flex;align-items:center;gap:6px}.neural-legend i{height:10px;width:10px;border-radius:50%}
+.neural-roots button{min-height:44px;color:inherit}.neural-roots button[aria-pressed=true]{outline:2px solid #d4a64e}
+.neural-diagram{background:#101e28;border-radius:13px;overflow:auto;max-width:100%;max-height:580px;overscroll-behavior:contain;min-width:0;box-shadow:inset 0 0 0 1px #3f5361}
+.neural-diagram svg{display:block;max-width:none;flex-shrink:0}.neural-graph-heading{font:600 14px system-ui;fill:#c5d6e0}.neural-graph-label{font:13px system-ui}.neural-svg-button{cursor:pointer}.neural-svg-button:focus-visible rect{stroke:white;stroke-width:3}
+.neural-layout{display:grid;grid-template-columns:minmax(220px,.8fr) minmax(0,1.2fr);gap:14px;align-items:start}
+.neural-list{display:grid;gap:6px}.neural-list button{display:flex;align-items:center;justify-content:space-between;text-align:start;gap:10px;padding:11px 9px;min-height:48px;border:1px solid var(--neural-line);border-inline-start-width:4px;border-radius:9px;background:transparent;color:inherit;overflow-wrap:anywhere;cursor:pointer}
+.neural-list button[aria-pressed=true]{background:color-mix(in srgb,#d4a64e 14%,transparent);outline:2px solid #d4a64e}.neural-list small,.neural-muscles small,.neural-path-link small{display:block;font-size:.8rem;font-weight:400;opacity:.9}.neural-list button>span:last-child{font-size:.75rem;text-align:end;flex-shrink:0;max-width:42%}
+.neural-selected{border:1px solid var(--neural-line);border-radius:12px;padding:14px;min-width:0;position:sticky;top:12px}
+.neural-muscles{display:grid;gap:8px}.neural-muscles a,.neural-path-link{display:flex;flex-direction:column;gap:4px;padding:11px;border:1px solid var(--neural-line);border-radius:9px;text-decoration:none;color:inherit}
+.neural-muscles a span{font-size:.8rem;opacity:.85}.neural-muscles .neural-muscle-chosen{outline:2px solid #d4a64e}
+.neural-muscle-links{display:grid;gap:8px;margin:10px 0;min-width:0}.neural-muscle-links h4{margin:0}.neural-path-link{flex-direction:row;align-items:center;justify-content:space-between}.neural-path-link>span:last-child{font-size:.75rem;flex-shrink:0}
+.neural-context,.neural-education{padding:12px;border:1px solid var(--neural-line);border-radius:10px}
+@media(max-width:720px){.neural-layout{grid-template-columns:minmax(0,1fr)}.neural-selected{position:static;grid-row:1}.neural-regions{grid-template-columns:repeat(2,minmax(0,1fr))}.neural-diagram{max-height:420px}.neural-path-link{flex-wrap:wrap}}
+.neural-branch-tree ul{list-style:none;padding-inline-start:14px;margin:7px 0}.neural-branch-tree li{border-inline-start:1px solid #b48c46;padding-inline-start:9px;margin:5px 0}.neural-branch-tree button{min-height:40px;padding:7px 9px;color:inherit;background:transparent;border:1px solid var(--neural-line);border-radius:8px;text-align:start}.neural-branch-tree small{display:block;font-size:.72rem}.neural-branch-tree button[aria-pressed=true]{outline:2px solid #d4a64e;background:color-mix(in srgb,#d4a64e 10%,transparent)}
