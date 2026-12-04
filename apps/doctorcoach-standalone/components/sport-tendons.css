@@ -12,3 +12,5 @@
 .tendon-reopen{position:absolute;z-index:12;top:8px;inset-inline-end:8px}
 .anatomy-model-viewer[data-tendon-mode=true] .anatomy-selection-details,.anatomy-model-viewer[data-tendon-mode=true] .anatomy-viewer-depth{display:none}
 @media(max-width:400px){.tendon-context-card{font-size:.77rem;padding:7px}.tendon-context-card button{min-height:34px}}
+.detailed-neural-card{border-color:#b48a3d}.detailed-neural-inline{position:relative;inset:auto;width:100%;max-height:340px}
+.neural-detailed-muscle{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 0;border-bottom:1px solid #53706b}.neural-detailed-muscle>div{min-width:0;overflow-wrap:anywhere}.neural-detailed-muscle button{flex-shrink:0}

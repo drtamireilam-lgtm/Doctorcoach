@@ -20,7 +20,6 @@ import {anatomyOverviewFromHash,type AnatomyOverview} from '../lib/anatomy-overv
 import {LearningMotion} from './anatomy-learning-motion';
 import {NeuralMuscleLinks} from './neural-atlas';
 import {nerveAtlasHref} from '../lib/neural-atlas';
-import {neuralModelHref} from '../lib/neuro-3d-mapping';
 import {MuscleExercises} from './anatomy-exercises';
 const muscleRegions=regions.map(r=>({id:r.id,muscleSlugs:regionMuscles(r.id).map(m=>m.slug)}));
 export function AnatomyWorkspace({onExercise}:{onExercise:(id:string)=>void}){
@@ -46,7 +45,7 @@ export function AnatomyWorkspace({onExercise}:{onExercise:(id:string)=>void}){
  const innervationSource=typeof card?.innervationReference==='string'?card.innervationReference:card?.innervationReference?.source;
  return <section className="anatomy-workspace care-stack anatomy-atlas" dir={language==='en'?'ltr':'rtl'} data-no-translate>
   <div className="workspace-heading"><div><span className="eyebrow">DoctorCoach · {language==='he'?'אנטומיה ולמידה':'Anatomy & learning'}</span><h1>{t.title}</h1><p>{t.intro}</p><small>{muscles.length} {t.count}</small></div><BookOpen size={28}/></div>
-  <a className="button primary" href={neuralModelHref()}>{language==='he'?'גוף תלת־ממדי: עצבים ושרירים':'3D body: nerves & muscles'}</a>
+  <a className="button primary" href="#learn?atlas=detailed&nerves=1">{language==='he'?'גוף תלת־ממדי: עצבים ושרירים':'3D body: nerves & muscles'}</a>
   <a className="button secondary" href={nerveAtlasHref()}>{language==='he'?'פתיחת אטלס עצבים ומקלעות':'Open nerve & plexus atlas'}</a>
   {contextExercise&&<div className="panel atlas-exercise-context"><span>{language==='he'?'לומדים בהקשר לתרגיל':'Learning in the context of'}: <strong>{language==='he'?contextExercise.name:contextExercise.en}</strong></span><button type="button" className="text-button" onClick={()=>onExercise(contextExercise.id)}>{language==='he'?'חזרה לתרגיל':'Back to exercise'} ↗</button></div>}
   <div className="browse-search-panel"><div className="search-box"><Search size={20} aria-hidden="true"/><input type="search" maxLength={120} value={state.search} placeholder={t.search} aria-label={t.search} onChange={e=>update({search:e.target.value,muscle:undefined},true,overview)}/></div><label className="library-filter">{t.region}<select value={anatomy3dLabEnabled&&overview?"__body":region} onChange={e=>e.target.value==="__body"?showBody():openRegion(e.target.value)}>{anatomy3dLabEnabled&&<option value="__body">{language==='he'?'הגוף המלא':'Full body'}</option>}{regions.map(r=><option value={r.id} key={r.id}>{regionLabel(r.id)}{anatomy3dLabEnabled?(modelForRegion(r.id)?' · 3D':(language==='he'?' · תוכן לימודי':' · Learning content')):''}</option>)}</select></label>{state.search&&<button className="text-button" onClick={()=>update({search:''},true,overview)}>{t.clear}</button>}</div>

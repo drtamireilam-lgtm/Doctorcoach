@@ -54,3 +54,5 @@ export function modelMuscleSupply(name:string,selected:string):'full'|'partial'|
  return paths.some(p=>!p.supply.note)?'full':'partial';
 }
 export const hasModelMuscle=(slug:string)=>Object.values(sourceMuscles).includes(slug);
+
+export function linkedNeuralMuscles(nerve:string){const paths=modelNerveInfo(nerve)?.supply??[];const map=new Map<string,'full'|'partial'>();for(const {supply} of paths){if(!supply.note||!map.has(supply.slug))map.set(supply.slug,supply.note?'partial':'full');}return map;}

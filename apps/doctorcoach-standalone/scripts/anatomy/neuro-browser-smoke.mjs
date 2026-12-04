@@ -91,6 +91,29 @@ try{
   await page.touchscreen.tap(tendonTap.x,tendonTap.y);await tendonCard.waitFor();assert.equal(await page.evaluate(()=>location.hash),tendonTap.hash);assert.ok(Math.abs(await page.evaluate(()=>scrollY)-tendonTap.scroll)<16,'Tendon tap must not jump to details');
   await sports.locator('.anatomy-viewer-stage').screenshot({path:join(evidence,'sport-tendons-'+language+'.png')});
   await sports.locator('[data-tendon-toggle]').click();await page.waitForFunction(()=>document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset.tendonMode===undefined);assert.equal(await tendonCard.count(),0);checks.push(language+' sports tendon layer, source Achilles, training/rehab card, real model touch and local exit');
+  const integratedHash=await page.evaluate(()=>location.hash);
+  await sports.locator('[data-detailed-neural-toggle]').click();
+  await page.waitForFunction(()=>{const d=document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset;return d?.neuralNerves==='36'&&d?.neuralRoots==='30';});
+  assert.equal(await sports.locator('canvas').count(),1);assert.equal(await page.evaluate(()=>location.hash),integratedHash);
+  await sports.locator('[data-detailed-neural-select]').selectOption('Axillary nerve');const nerveCard=sports.locator('[data-detailed-neural-card]');await nerveCard.waitFor();
+  await nerveCard.locator('[data-detailed-neural-tab="origin"]').click();assert.match(await nerveCard.innerText(),/C5/);
+  await nerveCard.locator('[data-detailed-neural-tab="injury"]').click();assert.match(await nerveCard.innerText(),en?/abduction/:/הרחקת/);
+  await nerveCard.locator('[data-detailed-neural-tab="muscle"]').click();await nerveCard.locator('[data-detailed-neural-muscle="deltoid"]').getByRole('button',{name:en?'Show muscle with nerve':'הצג את השריר עם העצב'}).click();
+  await page.waitForFunction(()=>{const d=document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset;return d?.neuralNerves==='2'&&Number(d.neuralLinkedMuscles)>0&&d.neuralContext==='related';});
+  await sports.locator('[data-tendon-toggle]').click();await page.waitForFunction(()=>{const d=document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset;return d?.neuralNerves==='2'&&d.tendonMarkers==='16';});
+  await sports.locator('[data-tendon-toggle]').click();
+  await sports.getByRole('button',{name:en?'Nerves only':'עצבים בלבד',exact:true}).click();
+  await sports.locator('[data-detailed-neural-side]').selectOption('right');await page.waitForFunction(()=>{const d=document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset;return d?.neuralNerves==='1'&&d.neuralLinkedMuscles==='0'&&d.neuralContext==='none';});
+  await sports.getByRole('button',{name:en?'Focus nerve':'התמקד בעצב',exact:true}).click();
+  await nerveCard.getByRole('button',{name:en?'Close nerve card':'סגור כרטיס עצב',exact:true}).click();
+  await surface.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  await page.waitForFunction(()=>document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset.neuralAnchorVisible==='true');
+  const nerveTap=await surface.evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.left+Number(e.dataset.neuralAnchorX)*r.width,y:r.top+Number(e.dataset.neuralAnchorY)*r.height,scroll:scrollY};});
+  await page.touchscreen.tap(nerveTap.x,nerveTap.y);await nerveCard.waitFor();assert.equal(await page.evaluate(()=>location.hash),integratedHash);assert.ok(Math.abs(await page.evaluate(()=>scrollY)-nerveTap.scroll)<16);
+  await nerveCard.locator('[data-detailed-neural-tab="muscle"]').click();await nerveCard.locator('[data-detailed-neural-muscle="deltoid"]').getByRole('button',{name:en?'Show muscle with nerve':'הצג את השריר עם העצב'}).click();
+  await sports.locator('.anatomy-viewer-stage').screenshot({path:join(evidence,'integrated-large-neural-'+language+'.png')});
+  await sports.locator('[data-detailed-neural-toggle]').click();await page.waitForFunction(()=>document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset.neuralEnabled==='false');assert.equal(await nerveCard.count(),0);assert.equal(await sports.locator('canvas').count(),1);checks.push(language+' one large atlas, registered nerves, source roots, linked muscles, simultaneous tendon layer and actual local nerve touch');
+
 
  }
  assert.deepEqual(errors,[]);await writeFile(join(evidence,'neuro-browser.json'),JSON.stringify({checks,errors},null,2));console.log(JSON.stringify({checks,errors}));
