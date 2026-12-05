@@ -1,9 +1,8 @@
 'use client';
-import {apiResponseFailure} from '../lib/api-response';
+import {careRequest,CareRequestError} from '../lib/care-request';
+export {careRequest,CareRequestError} from '../lib/care-request';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {emptyResource,resourceForUrl,failedResource} from '../lib/care-resource-state';
-export class CareRequestError extends Error {constructor(message:string,public status:number){super(message);}}
-export async function careRequest<T>(url:string,body?:unknown,method='POST'):Promise<T>{let response:Response;try{response=await fetch(url,{method:body?method:'GET',cache:'no-store',headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined});}catch{throw new CareRequestError('אין חיבור לשרת. הנתונים נשארו בטופס; נסו שוב.',0);}const data=await response.json().catch(()=>null) as (T&{error?:string})|null;const failure=apiResponseFailure(response,data!==null);if(failure)throw new CareRequestError(failure.message,failure.status);if(!response.ok||!data)throw new CareRequestError(data?.error??'לא ניתן להשלים את הפעולה כרגע.',response.status);return data;}
 export function useCareResource<T>(url:string){
  const [state,setState]=useState(()=>emptyResource<T>(url));
  const scope=useRef({url,epoch:0});const sequence=useRef(0);
