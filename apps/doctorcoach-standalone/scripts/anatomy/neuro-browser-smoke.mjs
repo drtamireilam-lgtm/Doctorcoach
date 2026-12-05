@@ -178,6 +178,34 @@ try{
   await page.waitForFunction(()=>document.querySelector('[data-injury-canvas]')?.dataset.injuryNerveMeshes==='0');
   await page.locator('a[href="#learn"]').last().click();await page.locator('[data-model-id="detailed"] canvas').waitFor();assert.equal(await page.locator('canvas').count(),1);
   checks.push(language+' 30 sports injury cards, muscle/tendon/nerve highlights, missing ligament context, bilingual one-scene lifecycle');
+  await page.locator('a[href="#learn?pain=1"]').first().click();
+  const patterns=page.locator('[data-pain-pattern-learning]');await patterns.waitFor();
+  assert.equal(await page.locator('canvas').count(),0,'public educational pain page must not require a second model');
+  const patternHash=await page.evaluate(()=>location.hash);
+  assert.equal(await patterns.locator('[data-pattern-origin]').count(),0);
+  await patterns.locator('[data-pattern-example]').selectOption('shoulder-referred');
+  assert.equal(await patterns.locator('[data-pattern-origin]').count(),1);
+  assert.equal(await patterns.locator('[data-pattern-point]').count(),2);
+  const rightX=await patterns.locator('[data-pattern-origin]').getAttribute('cx');
+  await patterns.locator('[data-pattern-side-select]').selectOption('left');
+  const leftX=await patterns.locator('[data-pattern-origin]').getAttribute('cx');
+  assert.equal(Number(rightX)+Number(leftX),200);
+  await patterns.locator('[data-pattern-example]').selectOption('lumbar-root');
+  await patterns.locator('[data-pattern-root-link]').click();
+  assert.equal(await patterns.locator('[data-pattern-root]').inputValue(),'L5');
+  assert.equal(await patterns.locator('[data-pattern-point]').count(),1);
+  await patterns.locator('[data-pattern-root]').selectOption('S4–5');
+  assert.equal(await patterns.locator('[data-pattern-point]').count(),0);
+  await patterns.locator('[data-pattern-tab="nerves"]').click();
+  assert.equal(await patterns.locator('[data-pattern-nerve] option').count(),9);
+  await patterns.locator('[data-pattern-nerve]').selectOption('ulnar');await patterns.locator('[data-pattern-path]').click();
+  assert.ok(await patterns.locator('[data-pattern-path-content]').count());
+  await patterns.locator('[data-pattern-nerve]').selectOption('tibial');
+  assert.equal(await patterns.locator('[data-pattern-point]').count(),0);
+  assert.equal(await page.evaluate(()=>location.hash),patternHash);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await patterns.screenshot({path:join(evidence,'pain-sensation-'+language+'.png')});
+  checks.push(language+' public educational pain and sensory map, local examples, separate roots and nerves, mirrored side, inline pathway, no diagnosis or navigation');
 
 
  }

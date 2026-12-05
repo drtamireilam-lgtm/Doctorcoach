@@ -1,4 +1,5 @@
 'use client';
+import {PainPatternLearning} from './pain-pattern-learning';
 import {PainModifications} from './pain-modifications';
 import {defaultPrescription,type PlanItem} from '../lib/training';
 import {useEffect,useRef,useState} from 'react';
@@ -28,6 +29,7 @@ export function AnatomyPainWorkspace({expectedOwner,auth,context,embedded=false,
  return <section hidden={!visible} className="care-stack" data-no-translate dir={he?'rtl':'ltr'}>
   {embedded?<h3>{title}</h3>:<h1>{title}</h1>}
   <p>{he?'דיווחים פרטיים לחשבון שלך. הסימון אינו אבחנה ואינו משנה את תוכנית האימון.':'Reports are private to your account. Marking pain does not diagnose a condition or change your program.'}</p>
+  {!access.show&&!embedded&&<PainPatternLearning language={language} defaultOpen/>}
   {!access.show&&<div className="panel"><p role="status">{resource.loading||auth==='loading'?(he?'בודקים גישה ומעדכנים היסטוריה…':'Checking access and updating history…'):resource.status===401||auth==='required'?(he?'יש להתחבר כדי לשמור ולצפות בדיווחים.':'Sign in to save and view reports.'):resource.status===403?(he?'יש לעדכן את ההסכמות בתיק שלי לפני דיווח כאב.':'Update your health consents in My File before using pain reports.'):(he?'לא ניתן לאמת גישה לדיווחים כרגע. הטיוטה באותו חשבון נשארת בזיכרון בלבד.':'Access cannot be verified right now. The same-account draft stays in memory only.')}</p>{resource.status===401||auth==='required'?<a className="button primary" href="/signin-with-chatgpt?return_to=%2F%23learn%3Fpain%3D1" target="_top">{he?'התחברות':'Sign in'}</a>:<button type="button" disabled={resource.loading} onClick={()=>void resource.reload()}>{he?'ניסיון נוסף':'Retry'}</button>}{!embedded&&<a href="#onboarding">{he?'לתיק שלי ולהסכמות':'My File and consents'}</a>}</div>}
   {access.mount&&resource.data&&<div hidden={!access.show} inert={!access.show}><PrivatePain sceneToken={sceneToken.current} key={resource.data.ownerId} language={language} bundle={resource.data} invalidate={resource.reload} context={context} onDirty={onDirty} items={items} trainingBlocked={trainingBlocked}/></div>}
  </section>;
@@ -75,6 +77,7 @@ function PrivatePain({sceneToken,language,bundle,invalidate,context,onDirty,item
  return <>
   <div className="panel care-stack"><h3>{he?'דיווח חדש':'New report'}</h3>
    <AnatomyPainMap sceneToken={sceneToken} readOnly={frozen} language={language} point={history?.data??point} historyView={history?.data.view} onPick={(p,mode,pickedView)=>{if(frozen)return;setHistory(null);setPoint(p);setPlacement(mode);setView(pickedView);change();}}/>
+   {!history&&<PainPatternLearning language={language} locationArea={selected?.navigationArea}/>}
    <fieldset disabled={frozen} className="anatomy-pain-fieldset"><legend>{he?'פרטי הדיווח':'Report details'}</legend>
    {history&&<p role="status">{he?'מוצג סמן מההיסטוריה.':'Showing a historical marker.'}<button type="button" onClick={()=>setHistory(null)}>{he?'חזרה לדיווח החדש':'Return to the new draft'}</button></p>}
    <p role="status">{displayed?(he?'נקודת התמצאות: ':'Location reference: ')+displayed[language]:(he?'טרם סומנה נקודה.':'No point selected yet.')}{(history?.data.placement??placement)==='centre'&&displayed&&(he?' · מרכז משוער של המבנה':' · approximate structure centre')}</p>

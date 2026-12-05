@@ -1,0 +1,14 @@
+.pain-pattern-learning{min-width:0;display:block;padding:12px}.pain-pattern-learning>summary{font-weight:700;cursor:pointer;line-height:1.55}
+.pain-pattern-content{padding-block-start:12px}
+.pain-pattern-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.pain-pattern-tabs button,.pain-pattern-content>button{min-height:44px;border:1px solid var(--border);background:transparent;color:inherit;border-radius:9px;padding:7px;overflow-wrap:anywhere}
+.pain-pattern-tabs button[aria-pressed=true]{background:#174d47;border-color:#64d1b4;color:#fff}
+.pain-pattern-controls{display:flex;flex-wrap:wrap;gap:8px}.pain-pattern-controls label{min-width:0;flex:1 1 140px;display:grid;gap:4px;font-size:.85rem}.pain-pattern-controls select{width:100%;min-width:0;min-height:44px}
+.pain-pattern-layout{display:grid;grid-template-columns:minmax(130px,.75fr) minmax(0,1.25fr);gap:10px;align-items:start}
+.pain-pattern-diagram{display:grid;place-items:center;background:#142a34;border:1px solid #526975;border-radius:12px;padding:6px;color:#d8e4ed}
+.pain-pattern-diagram svg{width:100%;max-width:190px;height:auto}
+.pain-pattern-info{display:grid;gap:8px;min-width:0}.pain-pattern-info h3,.pain-pattern-info p{margin:0;overflow-wrap:anywhere;line-height:1.5}
+.pain-pattern-info button{min-height:42px}.pain-pattern-key{display:grid;gap:5px;font-size:.78rem}
+.pain-pattern-key span{display:flex;align-items:center;gap:6px}.pain-pattern-key i{width:12px;height:12px;border-radius:50%;background:#e69bd9;flex-shrink:0}.pain-pattern-key i.pattern-source{background:transparent;border:2px solid #ffbc49}
+.pain-pattern-definitions{border:1px solid var(--border);border-radius:9px;padding:8px}
+@media(max-width:390px){.pain-pattern-layout{grid-template-columns:minmax(100px,.65fr) minmax(0,1.35fr);gap:7px}.pain-pattern-info{font-size:.83rem}.pain-pattern-tabs button{font-size:.78rem}}
