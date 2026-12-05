@@ -1,8 +1,15 @@
 /* DoctorCoach PWA: cache only this explicit set of non-personal assets. */
-const CACHE = 'doctorcoach-static-v6';
+const CACHE = 'doctorcoach-static-v7';
 const OFFLINE = '/offline.html';
 const STATIC = [OFFLINE, '/icons/icon-192-drc-v1.png', '/icons/icon-512-drc-v1.png', '/icons/maskable-512-drc-v1.png', '/icons/apple-touch-icon-drc-v1.png', '/icons/favicon-32-drc-v1.png', '/icons/favicon-64-drc-v1.png', '/branding/doctorcoach-drc-v1.webp'];
 
+// Explicit public artwork only. Load on demand, not during installation.
+const PUBLIC_COVERS = [
+  '/doctorcoach-clear/training-cover.webp','/doctorcoach-clear/progress-cover.webp',
+  '/doctorcoach-clear/consult-cover.webp','/doctorcoach-clear/anatomy-cover.webp',
+  '/doctorcoach-clear/exercises-cover.webp','/doctorcoach-clear/support-cover.webp',
+  '/doctorcoach-clear/judge-cover.webp'
+];
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     // Offline assets are optional. A redirect, failed icon or unavailable cache
@@ -42,6 +49,23 @@ self.addEventListener('fetch', (event) => {
       try { const cache = await caches.open(CACHE);const offline = await cache.match(OFFLINE);if(offline)return offline; } catch { /* No offline cache. */ }
       return new Response('DoctorCoach: נדרש חיבור לאינטרנט', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     }));
+    return;
+  }
+  if (PUBLIC_COVERS.includes(url.pathname) && !url.search && !request.headers?.has('Range')) {
+    event.respondWith((async () => {
+      // Request anonymous public artwork only, and admit only a real WebP
+      // response; never cache HTML, redirects, private/no-store or partial data.
+      let cache;
+      try { cache = await caches.open(CACHE); const cached = await cache.match(url.pathname); if (cached) return cached; } catch { /* Network fallback. */ }
+      let response;
+      try { response = await fetch(url.pathname, { credentials: 'omit', redirect: 'error' }); } catch { return fetch(request); }
+      const publicImage = response.status === 200 && !response.redirected && /^image\/webp(?:;|$)/i.test(response.headers.get('Content-Type') || '');
+      if (!publicImage) return fetch(request);
+      if (cache && !/(?:private|no-store)/i.test(response.headers.get('Cache-Control') || '')) {
+        try { await cache.put(url.pathname, response.clone()); } catch { /* Keep online response usable. */ }
+      }
+      return response;
+    })());
     return;
   }
   if (STATIC.includes(url.pathname) && !url.search) {

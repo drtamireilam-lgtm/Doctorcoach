@@ -12,7 +12,8 @@ function fixture(){
  const active={...historical,id:'ongoing',status:'active',finishedAt:null};
  const modules={'react':{useState(v){const i=cursor++;if(!(i in states))states[i]=typeof v==='function'?v():v;return [states[i],v=>{states[i]=typeof v==='function'?v(states[i]):v;}];},useRef(v){const i=cursor++;return states[i]??(states[i]={current:v});},useCallback:fn=>fn,useEffect:()=>{}},'../lib/api-response':responseHelpers,'../lib/training':{workCompletion:items=>items.reduce((n,i)=>n+i.results.filter(s=>s.done).length,0)}};
  const fetch=async(url,options)=>{let body;
-  if(url==='/api/program')body={split:null,items:[],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}};
+  if(url==='/api/training/bootstrap')body={program:{split:null,items:[],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},feed:{ownerId:'synthetic',active,history:[historical],stats:{total:1,week:1,sets:1}},logs:[],favorites:[]};
+  else if(url==='/api/program')body={split:null,items:[],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}};
   else if(url==='/api/training')body={ownerId:'synthetic',active,history:[historical],stats:{total:1,week:1,sets:1}};
   else if(url==='/api/logs')body={logs:[]};else if(url==='/api/favorites')body={favorites:[]};
   else {assert.equal(url,'/api/training/corrections');assert.equal(options.method,'PATCH');calls++;if(fail)return Response.json({error:'conflict'},{status:409});body={...historical,version:4,items:[{...item,results:[{...item.results[0],weight:22.6}]}]};}

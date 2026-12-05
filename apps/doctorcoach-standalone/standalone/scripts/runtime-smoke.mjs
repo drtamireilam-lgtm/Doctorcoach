@@ -43,6 +43,7 @@ try{
  assert.equal((await (await request('/api/account',undefined,{'oai-authenticated-user-id':'doctor','oai-authenticated-user-email':'doctor@example.test'})).json()).signedIn,false);
  assert.equal((await request('/api/preferences/appearance')).status,401);
  assert.equal((await request('/api/progress/monthly')).status,401);
+ assert.equal((await request('/api/training/bootstrap')).status,401);
  await json('/auth/send',{email:'first@example.test'});
  const pending=await json('/auth/pending',{});
  assert.equal(pending.pending,true);assert.equal(pending.email,'first@example.test');
@@ -108,6 +109,13 @@ try{
  await json('/api/program',{occurrenceId:randomUUID(),exerciseId:'adduction',sets:2,reps:10,weight:135*.45359237,load:{sourceValue:135,sourceUnit:'lb',basis:'per-side'},unit:'reps',notes:''});
  const loadProgram=await json('/api/program');assert.equal(loadProgram.items.length,4);assert.equal(loadProgram.items[2].load.sourceValue,105);assert.equal(loadProgram.items[2].weight,105*.45359237);
  await json('/api/program',loadProgram.items[2]);assert.equal((await json('/api/program')).items[2].weight,105*.45359237);
+ const bootstrapHttp=await request('/api/training/bootstrap?client=forged-other');
+ assert.equal(bootstrapHttp.status,200);assert.match(bootstrapHttp.headers.get('cache-control'),/private, no-store/);
+ assert.match(bootstrapHttp.headers.get('server-timing'),/dc-auth;dur=[\d.]+, dc-training-read;dur=[\d.]+/);
+ const bootstrap=await bootstrapHttp.json();assert.equal(bootstrap.feed.ownerId,owner);
+ assert.deepEqual(bootstrap.program,await json('/api/program'));assert.deepEqual(bootstrap.feed,await json('/api/training'));
+ assert.deepEqual(bootstrap.logs,(await json('/api/logs')).logs);assert.deepEqual(bootstrap.favorites,(await json('/api/favorites')).favorites);
+ console.log('PERFORMANCE: four authenticated read responses match one owner-scoped uncached bootstrap',bootstrapHttp.headers.get('server-timing'));
  // Smart Exercise 15: an isolated cancelled synthetic workout keeps the existing
  // completed-workout assertions unchanged. Test the built HTTP path and actual D1.
  let swapSession=(await json('/api/training',{requestId:randomUUID(),before:0})).session;
@@ -215,6 +223,7 @@ try{
  const secondOwner=(await db.prepare('SELECT principal_id FROM dc_identity_aliases WHERE subject=?').bind(await subjectFor('second@example.test')).first()).principal_id;
  assert.equal(secondAppearance.ownerId,secondOwner);
  const secondCookies=cookies;
+ const foreignBootstrap=await json('/api/training/bootstrap?client='+encodeURIComponent(owner));assert.equal(foreignBootstrap.feed.ownerId,secondOwner);assert.deepEqual(foreignBootstrap.program.items,[]);assert.deepEqual(foreignBootstrap.feed.history,[]);
  for(const id of [owner,secondOwner]){
   await db.prepare("INSERT INTO care_profiles(user_id,name,goal,experience,equipment,days,medical_json,updated_at) VALUES(?,'Synthetic trainee','Strength','Beginner','Weights',3,?,?) ON CONFLICT(user_id) DO UPDATE SET medical_json=excluded.medical_json").bind(id,JSON.stringify({medicalHistory:'SYNTHETIC MEDICAL SECRET'}),at).run();
   for(const consent of ['terms','privacy','health','team','media'])await db.prepare('INSERT OR IGNORE INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,?,?,1,?)').bind('runtime-'+id+'-'+consent,id,consent,revision,at).run();

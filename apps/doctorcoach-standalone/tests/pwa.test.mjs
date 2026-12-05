@@ -20,9 +20,9 @@ function worker(fetchImpl = async () => new Response('online')) {
   });
   return { handlers, stored, deleted };
 }
-function request(app, path, { method = 'GET', mode = 'cors' } = {}) {
+function request(app, path, { method = 'GET', mode = 'cors', headers = new Headers() } = {}) {
   let result;
-  app.handlers.fetch({ request: { url: new URL(path, origin).href, method, mode }, respondWith(value) { result = value; } });
+  app.handlers.fetch({ request: { url: new URL(path, origin).href, method, mode, headers }, respondWith(value) { result = value; } });
   return result;
 }
 
@@ -86,4 +86,21 @@ test('activation only removes old DoctorCoach caches', async () => {
   app.handlers.activate({ waitUntil(value) { result = value; } });
   await result;
   assert.deepEqual(app.deleted, ['doctorcoach-static-v0', 'doctorcoach-static-v1', 'doctorcoach-static-v2', 'doctorcoach-static-v3']);
+});
+
+test('public home WebP covers are cached only on demand without credentials',async()=>{
+ const path='/doctorcoach-clear/training-cover.webp',requests=[];
+ const app=worker(async(url,init)=>{requests.push({url,init});return new Response('fake public image',{headers:{'Content-Type':'image/webp','Cache-Control':'public'}});});
+ assert.equal(app.stored.size,0);assert.equal(await (await request(app,path)).text(),'fake public image');
+ assert.equal(requests.length,1);assert.equal(requests[0].init.credentials,'omit');assert.equal(requests[0].init.redirect,'error');
+ assert.equal(app.stored.has(path),true);assert.equal(await (await request(app,path)).text(),'fake public image');assert.equal(requests.length,1);
+ assert.equal(request(app,path+'?account=other'),undefined);assert.equal(request(app,path,{headers:new Headers({Range:'bytes=0-4'})}),undefined);
+ assert.equal(request(app,'/doctorcoach-clear/private-photo.webp'),undefined);assert.equal(request(app,'/api/training/bootstrap'),undefined);
+});
+test('public artwork cache rejects HTML, partial and private responses',async()=>{
+ for(const response of [
+  new Response('login',{headers:{'Content-Type':'text/html'}}),
+  new Response('private',{headers:{'Content-Type':'image/webp','Cache-Control':'private, no-store'}}),
+  new Response('partial',{status:206,headers:{'Content-Type':'image/webp'}})
+ ]){const app=worker(async()=>response);await request(app,'/doctorcoach-clear/training-cover.webp');assert.equal(app.stored.size,0);}
 });

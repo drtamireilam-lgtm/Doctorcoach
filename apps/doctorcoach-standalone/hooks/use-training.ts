@@ -9,6 +9,7 @@ import {splitDays,type ProgramSplit} from '../lib/program-split';
 import type {WorkoutPreference,WorkoutChoiceMode} from '../lib/workout-choice';
 import {apiResponseFailure} from '../lib/api-response';
 import type {TrainingAccess} from '../lib/training-access';
+import type {TrainingBootstrap} from '../lib/training-bootstrap';
 import {customId} from '../lib/custom-exercise-types';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { defaultPrescription,workCompletion,targetRpeForSet } from '../lib/training';
@@ -27,6 +28,21 @@ async function request<T>(url: string, method = 'GET', body?: unknown, timeoutMs
   if(failure)throw new ApiError(failure.message,failure.status);
   if (!response.ok || !json) throw new ApiError(json?.error ?? 'לא ניתן לטעון נתונים כרגע. נסו שוב.', response.status, json?.session);
   return json;
+}
+/** Use one private request normally; only an absent route on an older
+ * server permits the legacy compatibility path. No retry of writes. */
+async function requestBootstrap(deadline:number):Promise<TrainingBootstrap>{
+ try{return await request<TrainingBootstrap>('/api/training/bootstrap','GET',undefined,deadline);}
+ catch(error){
+  if(!(error instanceof ApiError)||![404,405].includes(error.status))throw error;
+  const [program,feed,l,f]=await Promise.all([
+   request<TrainingBootstrap['program']>('/api/program','GET',undefined,deadline),
+   request<TrainingFeed>('/api/training','GET',undefined,deadline),
+   request<{logs:LegacyLog[]}>('/api/logs','GET',undefined,deadline),
+   request<{favorites:string[]}>('/api/favorites','GET',undefined,deadline)
+  ]);
+  return {program,feed,logs:l.logs,favorites:f.favorites};
+ }
 }
 export function useTraining() {
  const [split,setSplit]=useState<ProgramSplit|null>(null),[selectedPlanDay,setSelectedPlanDay]=useState('1');
@@ -70,7 +86,7 @@ export function useTraining() {
     const sequence=++refreshSequence.current;setRefreshing(true);
     try {
       const deadline=offlineRef.current?3500:15000;
-      const [p, rawFeed, l, f] = await Promise.all([request<{split:ProgramSplit|null;items:PlanItem[];access:TrainingAccess;workoutPreference:WorkoutPreference}>('/api/program','GET',undefined,deadline), request<TrainingFeed>('/api/training','GET',undefined,deadline), request<{logs:LegacyLog[]}>('/api/logs','GET',undefined,deadline), request<{favorites:string[]}>('/api/favorites','GET',undefined,deadline)]);
+      const {program:p,feed:rawFeed,logs,favorites:loadedFavorites}=await requestBootstrap(deadline);
       if(sequence!==refreshSequence.current)return false;
       let t=rawFeed;
       setConnection(false);setSyncIssue(false);
@@ -105,7 +121,7 @@ export function useTraining() {
       if(sequence!==refreshSequence.current)return false;
       pendingDrafts.current=recovered;setCachedDrafts(recovered);
       currentServer.current={ownerId:t.ownerId,session:t.active};
-      const effectiveSplit=p.split??(p.items.some(i=>workoutDayId(i)!=='1')?{kind:'custom' as const,days:splitDays('custom',Math.max(...p.items.map(i=>Number(workoutDayId(i))))),version:0}:null);setSplit(effectiveSplit);setSelectedPlanDay(old=>effectiveSplit?.days.some(d=>d.id===old)?old:'1');setWorkoutPreference(p.workoutPreference);setPlan(p.items); setAccess(p.access); setFeed(t); setLegacy(l.logs); setFavorites(f.favorites); setAuth('ready'); return true;
+      const effectiveSplit=p.split??(p.items.some(i=>workoutDayId(i)!=='1')?{kind:'custom' as const,days:splitDays('custom',Math.max(...p.items.map(i=>Number(workoutDayId(i))))),version:0}:null);setSplit(effectiveSplit);setSelectedPlanDay(old=>effectiveSplit?.days.some(d=>d.id===old)?old:'1');setWorkoutPreference(p.workoutPreference);setPlan(p.items); setAccess(p.access); setFeed(t); setLegacy(logs); setFavorites(loadedFavorites); setAuth('ready'); return true;
     } catch (error) {
       if(sequence!==refreshSequence.current)return false;
       if (error instanceof ApiError && error.status === 401) clearAccount();
