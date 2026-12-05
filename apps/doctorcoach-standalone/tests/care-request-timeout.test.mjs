@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {careRequest,CareRequestError} from '../lib/care-request.ts';
+import {emptyResource,failedResource} from '../lib/care-resource-state.ts';
+const url='/api/dashboard';
+const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json'}});
+test('successful private GET retains no-store and returns real data',async()=>{
+ let request;
+ const data=await careRequest(url,undefined,'POST',{timeoutMs:100,fetcher:async(_,init)=>{request=init;return json({clients:[]});}});
+ assert.deepEqual(data,{clients:[]});assert.equal(request.method,'GET');assert.equal(request.cache,'no-store');assert.equal(request.signal.aborted,false);
+});
+test('hung GET settles as timeout and aborts transport',async()=>{
+ let signal;
+ await assert.rejects(careRequest(url,undefined,'POST',{timeoutMs:10,fetcher:(_,init)=>{signal=init.signal;return new Promise(()=>{});}}),e=>e instanceof CareRequestError&&e.status===408);
+ assert.equal(signal.aborted,true);
+});
+test('hung JSON body is covered by same deadline and retry can succeed',async()=>{
+ let signal;
+ await assert.rejects(careRequest(url,undefined,'POST',{timeoutMs:10,fetcher:async(_,init)=>{signal=init.signal;return {ok:true,status:200,json:()=>new Promise(()=>{})};}}),e=>e.status===408);
+ assert.equal(signal.aborted,true);
+ assert.deepEqual(await careRequest(url,undefined,'POST',{timeoutMs:100,fetcher:async()=>json({clients:[]})}),{clients:[]});
+});
+test('authentication and authorization errors remain distinct and clear private data',async()=>{
+ const current={...emptyResource(url),data:{clients:[{id:'synthetic'}]},loading:false};
+ for(const status of [401,403]){
+  await assert.rejects(careRequest(url,undefined,'POST',{timeoutMs:100,fetcher:async()=>json({error:'Denied'},status)}),e=>e.status===status);
+  assert.equal(failedResource(current,url,'Denied',status).data,null);
+ }
+ const failure=failedResource(current,url,'Timed out',408);
+ assert.equal(failure.loading,false);assert.equal(failure.data,null);
+});
+test('writes are not aborted or retried by the read deadline',async()=>{
+ let calls=0;
+ const result=await careRequest(url,{id:'synthetic'},'POST',{timeoutMs:1,fetcher:async(_,init)=>{calls++;assert.equal(init.method,'POST');assert.equal(init.signal,undefined);await new Promise(r=>setTimeout(r,20));return json({ok:true});}});
+ assert.deepEqual(result,{ok:true});assert.equal(calls,1);
+});
+test('non-JSON success and network failure are not mistaken for empty data',async()=>{
+ await assert.rejects(careRequest(url,undefined,'POST',{timeoutMs:100,fetcher:async()=>new Response('<html>error</html>')}),e=>e.status===502);
+ await assert.rejects(careRequest(url,undefined,'POST',{timeoutMs:100,fetcher:async()=>{throw new Error('offline');}}),e=>e.status===0);
+});
