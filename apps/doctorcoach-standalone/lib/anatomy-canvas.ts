@@ -1,3 +1,4 @@
+import {createVerifiedAnatomyCache} from './verified-anatomy-cache';
 import {pickNearbyNerve} from './nerve-picking';
 import {AnatomyRendererUnavailableError} from './anatomy-load-status';
 import {exerciseMaterialRole} from './anatomy-training';
@@ -16,14 +17,20 @@ import type {JointScope} from './anatomy-joint-context';
 import type {JointRoleFilter} from './joint-muscle-roles';
 import {tendonTargets,tendonTarget,type TendonSide} from './sport-tendons';
 import type {NeuralLayerOptions,loadAnatomyNeuralLayer} from './anatomy-neural-layer';
+const publicAnatomyCache=createVerifiedAnatomyCache<AnatomyModel>(32*1024*1024);
 export type AnatomyCamera='front'|'back'|'left'|'right';
 /** A single owned scene. Render only on changes; stop listeners and free all GPU resources. */
 export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|null)=>void,signal:AbortSignal,options:{model?:AnatomyModel;onTendonPick?:(id:string|null)=>void;onNervePick?:(name:string,side:'left'|'right')=>void;onNerveAnchor?:(point:{x:number;y:number;width:number;height:number;visible:boolean})=>void;onPainPick?:(point:PainPoint,placement:'surface'|'centre',view:AnatomyCamera)=>void;camera?:CameraState|null;onCameraChange?:(state:CameraState)=>void;onAnchor?:(point:{x:number;y:number;width:number;height:number;obscured:boolean}|null)=>void;onHover?:(id:string|null)=>void;motion?:ExerciseMotionProfile;jointMotion?:{movement:JointMovement;side:JointSide}}={}){
  const modelSpec=options.model??anatomyModels[1];
- const response=await fetch(modelSpec.src,{signal});
- if(!response.ok)throw new Error('Model request failed');
- const bytes=await decodeAnatomyAsset(await response.arrayBuffer(),modelSpec,signal);
- await validateAnatomyAsset(bytes,modelSpec);
+ const assetStart=performance.now();
+ // Only registered, bundled specs are eligible. Custom callers still pass the full validation gate.
+ const produce=async()=>{const response=await fetch(modelSpec.src,{signal});
+  if(!response.ok)throw new Error('Model request failed');
+  const bytes=await decodeAnatomyAsset(await response.arrayBuffer(),modelSpec,signal);
+  await validateAnatomyAsset(bytes,modelSpec);return bytes;};
+ const {bytes,hit}=anatomyModels.includes(modelSpec)?await publicAnatomyCache.load(modelSpec,signal,produce):{bytes:await produce(),hit:false};
+ const assetMs=Math.round(performance.now()-assetStart);
+ const structureById=new Map(modelSpec.structures.map(s=>[s.id,s]));
  if(signal.aborted)throw new DOMException('Aborted','AbortError');
  const gltf=await new GLTFLoader().parseAsync(bytes,'');
  const model=gltf.scene;const meshes:THREE.Mesh[]=[];
@@ -53,8 +60,9 @@ export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|n
    const bone=meshes.find(m=>m.name===t.bone);if(!bone)continue;
    const bounds=new THREE.Box3().setFromObject(bone),v=bounds.getSize(new THREE.Vector3()).multiply(new THREE.Vector3(...t.point)).add(bounds.min);
    // Snap the approximate landmark to a real source-surface vertex.
-   const positions=bone.geometry.getAttribute('position');let closest=new THREE.Vector3(),dist=Infinity;
-   for(let i=0;i<positions.count;i++){const p=bone.localToWorld(new THREE.Vector3().fromBufferAttribute(positions,i));const d=p.distanceToSquared(v);if(d<dist){dist=d;closest=p;}}
+   const positions=bone.geometry.getAttribute('position'),closest=new THREE.Vector3(),sample=new THREE.Vector3();let dist=Infinity;
+   bone.updateWorldMatrix(true,false);
+   for(let i=0;i<positions.count;i++){sample.fromBufferAttribute(positions,i).applyMatrix4(bone.matrixWorld);const d=sample.distanceToSquared(v);if(d<dist){dist=d;closest.copy(sample);}}
    const pin=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0xffd166,depthTest:false}));pin.name=t.id;pin.position.copy(closest);pin.visible=false;pin.renderOrder=30;scene.add(pin);tendonMarkers.set(t.id,pin);
   }
   if(!tendonMarkers.size)geometry.dispose();
@@ -78,7 +86,7 @@ export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|n
  // OrbitControls owns pinch/wheel; one-finger vertical movement remains page scrolling.
  renderer.domElement.style.touchAction='pan-y';
  renderer.domElement.setAttribute('aria-label',modelSpec.en);renderer.domElement.setAttribute('role','img');
- host.appendChild(renderer.domElement);let disposed=false;
+ host.appendChild(renderer.domElement);Object.assign(host.dataset,{anatomyAssetCache:hit?'hit':'miss',anatomyAssetLoadMs:String(assetMs)});let disposed=false;
  let selectedId:string|null=null,hoverId:string|null=null;
  let neural:Awaited<ReturnType<typeof loadAnatomyNeuralLayer>>|null=null,neuralLoading:Promise<void>|null=null,neuralOptions:NeuralLayerOptions|null=null;
  let neuralHit:{name:string;side:'left'|'right';point:THREE.Vector3}|null=null,lastNerveAnchor='';
@@ -105,11 +113,15 @@ export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|n
   const hit=probe.intersectObjects(meshes.filter(m=>m.visible),false)[0];
   options.onAnchor?.({x:(projected.x+1)*width/2,y:(1-projected.y)*height/2,width,height,obscured:projected.z<-1||projected.z>1||!tendonMode&&!!hit&&hit.object!==mesh&&hit.distance<distance});
  }
- const render=()=>{if(!disposed){renderer.render(scene,camera);projectAnchor();nerveAnchor();if(jointRig)renderer.domElement.dataset.jointTriangles=String(renderer.info.render.triangles);}};controls.addEventListener('change',render);
+ let cameraFrame=0;
+ const render=()=>{if(cameraFrame){cancelAnimationFrame(cameraFrame);cameraFrame=0;}if(!disposed){renderer.render(scene,camera);projectAnchor();nerveAnchor();if(jointRig)renderer.domElement.dataset.jointTriangles=String(renderer.info.render.triangles);}};
+ const scheduleCameraRender=()=>{if(!disposed&&!cameraFrame)cameraFrame=requestAnimationFrame(()=>{cameraFrame=0;render();});};
+ controls.addEventListener('change',scheduleCameraRender);
  const snapshot=():CameraState=>({position:camera.position.toArray() as [number,number,number],target:controls.target.toArray() as [number,number,number]});
  const remember=()=>options.onCameraChange?.(snapshot());controls.addEventListener('end',remember);
  const restored=readCameraState(options.camera);if(restored){camera.position.fromArray(restored.position);controls.target.fromArray(restored.target);controls.update();}
- const resize=()=>{const width=Math.max(host.clientWidth,1),height=Math.max(host.clientHeight,1);renderer.setSize(width,height);camera.aspect=width/height;camera.updateProjectionMatrix();render();};
+ let lastWidth=0,lastHeight=0;
+ const resize=()=>{const width=Math.max(host.clientWidth,1),height=Math.max(host.clientHeight,1);if(width===lastWidth&&height===lastHeight)return;lastWidth=width;lastHeight=height;renderer.setSize(width,height);camera.aspect=width/height;camera.updateProjectionMatrix();render();};
  const observer=new ResizeObserver(resize);observer.observe(host);resize();
  let down:{x:number;y:number}|null=null;const pointers=new Set<number>();let gesture=false;
  const pointerDown=(event:PointerEvent)=>{pointers.add(event.pointerId);if(pointers.size>1){gesture=true;down=null;}else {gesture=false;down={x:event.clientX,y:event.clientY};}};
@@ -124,7 +136,7 @@ export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|n
  const hover=(event:PointerEvent)=>{if(tendonMode||neuralOptions?.enabled||event.pointerType!=='mouse'||pointers.size||!options.onHover||event.timeStamp-hoverAt<80)return;hoverAt=event.timeStamp;const bounds=renderer.domElement.getBoundingClientRect();raycaster.setFromCamera(new THREE.Vector2((event.clientX-bounds.left)/bounds.width*2-1,-(event.clientY-bounds.top)/bounds.height*2+1),camera);const id=raycaster.intersectObjects(meshes.filter(m=>m.visible),false)[0]?.object.name??null;if(id&&id!==hoverId){hoverId=id;options.onHover(id);projectAnchor();}};
  const leave=(event:PointerEvent)=>{if(event.relatedTarget instanceof Element&&event.relatedTarget.closest('.anatomy-annotation-card'))return;hoverId=null;options.onHover?.(null);projectAnchor();};
  const canvas=renderer.domElement;canvas.addEventListener('pointerdown',pointerDown);canvas.addEventListener('pointerup',pointerUp);canvas.addEventListener('pointercancel',cancel);canvas.addEventListener('pointermove',hover);canvas.addEventListener('pointerleave',leave);
- function dispose(){if(disposed)return;disposed=true;observer.disconnect();controls.removeEventListener('change',render);controls.removeEventListener('end',remember);controls.dispose();canvas.removeEventListener('pointerdown',pointerDown);canvas.removeEventListener('pointerup',pointerUp);canvas.removeEventListener('pointercancel',cancel);canvas.removeEventListener('pointermove',hover);canvas.removeEventListener('pointerleave',leave);rig?.dispose();jointRig?.dispose();marker.geometry.dispose();marker.material.dispose();const pins=[...tendonMarkers.values()];pins[0]?.geometry.dispose();for(const pin of pins)pin.material.dispose();neural?.dispose();neural=null;releaseModel();renderer.dispose();renderer.forceContextLoss();canvas.remove();signal.removeEventListener('abort',dispose);}
+ function dispose(){if(disposed)return;disposed=true;if(cameraFrame)cancelAnimationFrame(cameraFrame);observer.disconnect();controls.removeEventListener('change',scheduleCameraRender);controls.removeEventListener('end',remember);controls.dispose();canvas.removeEventListener('pointerdown',pointerDown);canvas.removeEventListener('pointerup',pointerUp);canvas.removeEventListener('pointercancel',cancel);canvas.removeEventListener('pointermove',hover);canvas.removeEventListener('pointerleave',leave);rig?.dispose();jointRig?.dispose();marker.geometry.dispose();marker.material.dispose();const pins=[...tendonMarkers.values()];pins[0]?.geometry.dispose();for(const pin of pins)pin.material.dispose();neural?.dispose();neural=null;releaseModel();renderer.dispose();renderer.forceContextLoss();canvas.remove();signal.removeEventListener('abort',dispose);}
  signal.addEventListener('abort',dispose,{once:true});
  function focusIds(ids:readonly string[],visibleOnly=true){
   const wanted=new Set(ids),targets=meshes.filter(m=>wanted.has(m.name)&&(!visibleOnly||m.visible));if(!targets.length)return;
@@ -140,7 +152,7 @@ export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|n
  },
  updateNeuralLayer(o:NeuralLayerOptions,linked:ReadonlyMap<string,'full'|'partial'>){
   neuralOptions=o;restoreNeuralMaterials();if(!neural)return;neural.update(o);
-  if(o.enabled){for(const mesh of meshes){const spec=modelSpec.structures.find(s=>s.id===mesh.name);if(!spec)continue;const sideMatches=o.side==='both'||spec.side===o.side||spec.side==='midline';const supply=spec.layer==='muscle'?linked.get(spec.learningId??spec.id):undefined;
+  if(o.enabled){for(const mesh of meshes){const spec=structureById.get(mesh.name);if(!spec)continue;const sideMatches=o.side==='both'||spec.side===o.side||spec.side==='midline';const supply=spec.layer==='muscle'?linked.get(spec.learningId??spec.id):undefined;
    if(o.context==='none')mesh.visible=false;
    else if(o.context==='bones')mesh.visible=sideMatches&&spec.layer==='bone';
    else if(o.context==='related')mesh.visible=sideMatches&&!!supply&&(!o.selectedMuscle||spec.learningId===o.selectedMuscle);
@@ -150,7 +162,7 @@ export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|n
     if(o.xray&&mesh.visible){const transparent=true;if(mat.transparent!==transparent)mat.needsUpdate=true;mat.transparent=true;mat.depthWrite=false;mat.opacity=supply?.65:spec.layer==='bone'?.18:.28;}
    }
   }}
-  const c=neural.counts();Object.assign(host.dataset,{neuralEnabled:String(o.enabled),neuralNerves:String(c.nerves),neuralRoots:String(c.roots),neuralSelection:o.selected,neuralContext:o.context,neuralXray:String(o.xray),neuralLinkedMuscles:String(meshes.filter(m=>m.visible&&!!linked.get(modelSpec.structures.find(s=>s.id===m.name)?.learningId??'')).length),neuralBodyMeshes:String(meshes.filter(m=>m.visible).length)});render();
+  const c=neural.counts();Object.assign(host.dataset,{neuralEnabled:String(o.enabled),neuralNerves:String(c.nerves),neuralRoots:String(c.roots),neuralSelection:o.selected,neuralContext:o.context,neuralXray:String(o.xray),neuralLinkedMuscles:String(meshes.filter(m=>m.visible&&!!linked.get(structureById.get(m.name)?.learningId??'')).length),neuralBodyMeshes:String(meshes.filter(m=>m.visible).length)});render();
  },
  focusNeural(fullPath=false){if(!neural||!neuralOptions)return;const mesh=neural.meshFor(neuralOptions.selected,neuralOptions.side,fullPath);if(!mesh)return;const bounds=new THREE.Box3().setFromObject(mesh);if(fullPath&&neuralOptions.side==='both')for(const entry of neural.entries)if(entry.layer==='nerve'&&entry.name.replace(/\.[rl]$/,'')===neuralOptions.selected)bounds.expandByObject(entry.mesh);const p=fullPath?bounds.getCenter(new THREE.Vector3()):neural.surfacePoint(mesh),dir=camera.position.clone().sub(controls.target).normalize();const halfFov=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)*Math.min(camera.aspect,1));const distance=fullPath?bounds.getSize(new THREE.Vector3()).length()/2/Math.sin(halfFov)*1.15:size.y*.30;neuralHit=null;controls.target.copy(p);camera.position.copy(p).addScaledVector(dir,Math.max(controls.minDistance*1.1,distance));controls.update();render();remember();},
  /** Educational healthy-tissue highlight; no simulated damage or diagnostic inference. */
@@ -170,7 +182,7 @@ export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|n
  updateTendonMode(id:string|null,side:'both'|TendonSide,showMuscles:boolean){
   restoreNeuralMaterials();tendonMode=true;tendonSelection=id;const target=tendonTarget(id);const related=new Set(target?.related??[]);
   for(const [key,pin] of tendonMarkers){const t=targetById.get(key)!;pin.visible=side==='both'||t.side===side;pin.material.color.set(key===id?0x42e3c1:0xffd166);pin.scale.setScalar(key===id?1.4:1);}
-  for(const mesh of meshes){const structure=modelSpec.structures.find(s=>s.id===mesh.name);if(!structure)continue;const sideMatches=side==='both'||structure.side===side||structure.side==='midline';const real=targets.some(t=>t.geometry===mesh.name);mesh.visible=sideMatches&&(structure.layer==='bone'||real||showMuscles&&related.has(mesh.name));
+  for(const mesh of meshes){const structure=structureById.get(mesh.name);if(!structure)continue;const sideMatches=side==='both'||structure.side===side||structure.side==='midline';const real=targets.some(t=>t.geometry===mesh.name);mesh.visible=sideMatches&&(structure.layer==='bone'||real||showMuscles&&related.has(mesh.name));
    for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material])if(material instanceof THREE.MeshStandardMaterial){material.color.set('#ffffff');material.emissive.set(real?0x377b77:related.has(mesh.name)&&showMuscles?0x176d62:0);material.emissiveIntensity=real?0.65:related.has(mesh.name)&&showMuscles?.45:0;}
   }
   host.dataset.tendonMode='true';host.dataset.tendonMarkers=String([...tendonMarkers.values()].filter(p=>p.visible).length);host.dataset.tendonSelection=id??'';host.dataset.tendonGeometry=target?.geometry??'';render();
@@ -210,7 +222,7 @@ export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|n
   restoreNeuralMaterials();tendonMode=false;tendonSelection=null;for(const pin of tendonMarkers.values())pin.visible=false;delete host.dataset.tendonMode;delete host.dataset.tendonMarkers;delete host.dataset.tendonSelection;delete host.dataset.tendonGeometry;selectedId=selected;
   if(!selected){hoverId=null;pickedAnchor=null;}
   const shown=new Set(visibleStructureIds(modelSpec,visible,isolated,hidden));
-  for(const mesh of meshes){const structure=modelSpec.structures.find(s=>s.id===mesh.name);if(!structure)continue;mesh.visible=shown.has(structure.id);
+  for(const mesh of meshes){const structure=structureById.get(mesh.name);if(!structure)continue;mesh.visible=shown.has(structure.id);
    const paint=exerciseMaterialRole(roles.get(structure.id),structure.id===selected),color=anatomyColor(structure.layer,paint.selectedBase);
    for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material])if(material instanceof THREE.MeshStandardMaterial){material.color.set(modelSpec.id==='detailed'?'#ffffff':color);material.emissive.set(paint.emissive);material.emissiveIntensity=paint.intensity;}
   }Object.assign(host.dataset,{baseVisibleMuscles:String(modelSpec.structures.filter(s=>s.layer==='muscle'&&shown.has(s.id)).length),baseVisibleBones:String(modelSpec.structures.filter(s=>s.layer==='bone'&&shown.has(s.id)).length)});render();}};

@@ -177,6 +177,9 @@ try{
   await injuries.locator('[data-injury-region="back"]').click();await injuries.locator('[data-injury-select]').selectOption('lumbar-radiculopathy');
   await page.waitForFunction(()=>document.querySelector('[data-injury-canvas]')?.dataset.injuryNerveMeshes==='0');
   await page.locator('a[href="#learn"]').last().click();await page.locator('[data-model-id="detailed"] canvas').waitFor();assert.equal(await page.locator('canvas').count(),1);
+  const cacheHost=page.locator('[data-model-id="detailed"] .anatomy-model-canvas');
+  await page.waitForFunction(()=>document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset.anatomyAssetCache==='hit');
+  checks.push(language+' repeated detailed asset reused verified bytes in '+await cacheHost.getAttribute('data-anatomy-asset-load-ms')+' ms (asset only, not rendering)');
   checks.push(language+' 30 sports injury cards, muscle/tendon/nerve highlights, missing ligament context, bilingual one-scene lifecycle');
   await page.locator('a[href="#learn?pain=1"]').first().click();
   const patterns=page.locator('[data-pain-pattern-learning]');await patterns.waitFor();

@@ -16,8 +16,11 @@ export function publishedDemos(videos:VideoAsset[]=[]){
 }
 
 function LinkedPreview({url,symbol}:{url:string;symbol:string}){
- const [src,setSrc]=useState('');
+ const [src,setSrc]=useState(''),[visible,setVisible]=useState(false);
+ const ref=useRef<HTMLDivElement>(null);
+ useEffect(()=>{const node=ref.current;if(!node||typeof IntersectionObserver==='undefined'){setVisible(true);return;}const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)){setVisible(true);observer.disconnect();}});observer.observe(node);return()=>observer.disconnect();},[]);
  useEffect(()=>{
+  if(!visible)return;
   const controller=new AbortController();
   let link:URL;
   try{link=new URL(url);}catch{return;}
@@ -31,8 +34,8 @@ function LinkedPreview({url,symbol}:{url:string;symbol:string}){
      if(typeof data.thumbnail_url==='string'&&data.thumbnail_url.startsWith('https://'))setSrc(data.thumbnail_url);}).catch(()=>{});
   }
   return ()=>controller.abort();
- },[url]);
- return src?<img className="exercise-preview-frame" src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={()=>setSrc('')}/>:<div className="exercise-symbol" aria-hidden="true">{symbol}</div>;
+ },[url,visible]);
+ return <div className="exercise-preview-frame" ref={ref}>{src?<img className="exercise-preview-frame" src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={()=>setSrc('')}/>:<div className="exercise-symbol" aria-hidden="true">{symbol}</div>}</div>;
 }
 
 function UploadedFrame({video,symbol}:{video:VideoAsset;symbol:string}){
