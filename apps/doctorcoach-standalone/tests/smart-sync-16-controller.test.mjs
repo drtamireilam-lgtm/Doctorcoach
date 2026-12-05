@@ -18,6 +18,7 @@ async function server(t){
  const state={offline:false,denied:false,loseResponse:false,writes:0,owner:client.userId};
  const fetch=async(url,init)=>{
   if(state.offline)throw Error('network unavailable');if(state.denied)return Response.json({error:'signed out'},{status:401});
+  if(url==='/api/training/bootstrap'&&init.method==='GET')return Response.json({program:{split:null,items:[prescription],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},feed:await f.training.feed(state.owner),logs:[],favorites:[]});
   if(url==='/api/program')return Response.json({split:null,items:[prescription],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}});
   if(url==='/api/logs')return Response.json({logs:[]});if(url==='/api/favorites')return Response.json({favorites:[]});
   if(url==='/api/training'&&init.method==='GET')return Response.json(await f.training.feed(state.owner));
