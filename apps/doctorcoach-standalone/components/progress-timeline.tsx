@@ -1,6 +1,6 @@
 'use client';
 import {Localize,useLanguage} from "./language-provider";
-import {useState} from 'react';
+import {useMemo,useState} from 'react';
 import {ArrowUpRight,CalendarDays,FileText,HeartPulse,ClipboardList,Activity,Dumbbell,Apple} from 'lucide-react';
 import type {TrainingFeed} from '../lib/training';
 import type {WellnessBundle} from '../lib/wellness';
@@ -43,7 +43,8 @@ function TimelineBody({feed,go,clientId,onWorkoutHistory,initialCategory,initial
  const [category,setCategory]=useState<ProgressCategory|'all'>(initialCategory??'all'),[from,setFrom]=useState(initialFrom??''),[to,setTo]=useState(''),[limit,setLimit]=useState(20),[visit,setVisit]=useState<string|null>(null);
  const invalid=!!from&&!!to&&from>to,expected=clientId??feed.ownerId;
  const clinical=medical&&!medical.error&&!medical.loading&&expected&&medical.data?.clientId===expected?medical.data.events:[];
- const events=invalid?[]:filterProgress(combinedProgressTimeline(feed,resource.data?.records??[],clinical,resource.data?.returnHistory??[]),category,from,to);
+ const timeline=useMemo(()=>combinedProgressTimeline(feed,resource.data?.records??[],clinical,resource.data?.returnHistory??[]),[feed,resource.data,clinical]);
+ const events=useMemo(()=>invalid?[]:filterProgress(timeline,category,from,to),[invalid,timeline,category,from,to]);
  function open(event:ProgressEvent){
   if(event.destination==='appointment'){setVisit(v=>v===event.id?null:event.id);return;}
   if(onOpen){onOpen(event);return;}

@@ -81,7 +81,7 @@ const AppointmentsWorkspace=lazy(()=>import('../components/appointments-workspac
 const TrainingDashboard=lazy(()=>import('../components/training-workspace').then(m=>({default:m.TrainingDashboard})));
 const PlanWorkspace=lazy(()=>import('../components/training-workspace').then(m=>({default:m.PlanWorkspace})));
 const WorkoutWorkspace=lazy(()=>import('../components/training-workspace').then(m=>({default:m.WorkoutWorkspace})));
-const HistoryWorkspace=lazy(()=>import('../components/training-workspace').then(m=>({default:m.HistoryWorkspace})));
+const HistoryWorkspace=lazy(()=>import('../components/training-history-workspace').then(m=>({default:m.HistoryWorkspace})));
 const ConsultationWorkspace=lazy(()=>import('../components/service-workspace').then(m=>({default:m.ConsultationWorkspace})));
 const ServiceAdminWorkspace=lazy(()=>import('../components/service-workspace').then(m=>({default:m.ServiceAdminWorkspace})));
 const WellnessWorkspace=lazy(()=>import('../components/wellness-workspace').then(m=>({default:m.WellnessWorkspace})));

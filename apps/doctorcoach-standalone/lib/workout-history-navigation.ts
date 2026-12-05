@@ -9,5 +9,5 @@ function revealTarget(target:HTMLElement|null){
  while(node){if(node.tagName==='DETAILS')(node as HTMLDetailsElement).open=true;node=node.parentElement;}
  target.focus({preventScroll:true});target.scrollIntoView({block:'start',behavior:'auto'});return true;
 }
-export function revealWorkoutHistory(sessionId:string,doc:Pick<Document,'getElementById'>=document){return revealTarget(doc.getElementById(workoutHistoryAnchor(sessionId)));}
-export function revealWorkoutHistoryList(doc:Pick<Document,'getElementById'>=document){return revealTarget(doc.getElementById('workout-history-list'));}
+export function revealWorkoutHistory(sessionId:string,doc:Pick<Document,'getElementById'>=document){const target=doc.getElementById(workoutHistoryAnchor(sessionId));if(!target){requestProgressTopic('strength');return false;}return revealTarget(target);}
+export function revealWorkoutHistoryList(doc:Pick<Document,'getElementById'>=document){const target=doc.getElementById('workout-history-list');if(!target){requestProgressTopic('strength');return false;}return revealTarget(target);}

@@ -320,10 +320,22 @@ async function workoutJourney(r,page,lang,width,owner){
  const oldSession=await logout(page,r,lang);await localFreshLoginWindow(r,'a',(p,b)=>api(page,p,b));
  await login(page,r,'a',lang,'history');const freshCookies=(await page.context().cookies()).map(c=>c.name+'='+c.value).join('; ');assert.notEqual(freshCookies,oldSession);
  const history=(await json(page,'/api/training')).history;assert.equal(history[0].id,session.id);assert.equal(history[0].items[0].results[0].weight,60);assert.equal(history[0].items[0].results[0].actualRpe,6);assert.equal((await json(page,'/api/program')).access.programTitle,title);
- await settledReload(page);await page.locator('[data-progress-topic="strength"]').click();await page.locator('#workout-history-list').waitFor();assert.equal((await json(page,'/api/training')).history[0].id,session.id);
+ await settledReload(page);await page.locator('[data-progress-topic="overview"]').waitFor();
+ // Measure actual component work, not a machine-dependent wall-clock limit.
+ assert.equal(await page.locator('#workout-history-list').count(),0,'unvisited strength panel must not mount its history');
+ assert.equal(await page.locator('#medical-progress-timeline').getAttribute('data-deferred-mounted'),'false');
+ await page.locator('[data-progress-topic="strength"]').click();await page.locator('#workout-history-list').waitFor();assert.equal((await json(page,'/api/training')).history[0].id,session.id);
+ const historyEntry=page.locator('details.history-session').first();
+ assert.equal(await historyEntry.getAttribute('data-deferred-mounted'),'false');
+ assert.equal(await historyEntry.locator('.session-details').count(),0);
+ await page.locator('#workout-history-list').click();await historyEntry.locator(':scope > summary').click();
+ await historyEntry.locator('.session-details').waitFor();assert.equal(await historyEntry.getAttribute('data-deferred-mounted'),'true');
+ await historyEntry.locator(':scope > summary').click();assert.equal(await historyEntry.locator('.session-details').count(),1);
+ console.log('PERFORMANCE verified lazy progress topics, timeline and native session disclosure',lang,width);
  assert.equal(history[0].items[0].results[3].weight,57.125);
  const techReviewFile=process.env.DC_PILOT_TECH_REVIEW_FILE;
  if(techReviewFile){
+  const technique=page.locator('.dc-progress-technique');if(await technique.getAttribute('open')===null)await technique.locator(':scope > summary').click();
   const panel=page.locator('[data-technique-review="local-only"]');await panel.waitFor();const before=(await json(page,'/api/training')).history[0],mutations=[];
   const listener=req=>{if(!['GET','HEAD'].includes(req.method())&&['/api/training','/api/program'].includes(new URL(req.url()).pathname))mutations.push(req.method());};page.on('request',listener);
   try{await panel.locator('input[type=file]').setInputFiles(resolve(techReviewFile));await panel.locator('tbody tr').first().waitFor();assert.ok(await panel.locator('tbody tr').count()>0);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.deepEqual((await json(page,'/api/training')).history[0],before);assert.deepEqual(mutations,[]);
@@ -333,6 +345,7 @@ async function workoutJourney(r,page,lang,width,owner){
 
  const seriesFile=process.env.DC_PILOT_TECH_SERIES_FILE;
  if(seriesFile){
+  const technique=page.locator('.dc-progress-technique');if(await technique.getAttribute('open')===null)await technique.locator(':scope > summary').click();
   const panel=page.locator('[data-technique-intelligence="local-only"]');await panel.waitFor();const prior=(await json(page,'/api/training')).history[0],mutations=[];
   const observe=req=>{if(!['GET','HEAD'].includes(req.method())&&['/api/training','/api/program'].includes(new URL(req.url()).pathname))mutations.push(req.method());};page.on('request',observe);
   try{const original=JSON.parse(await readFile(resolve(seriesFile),'utf8')),second=structuredClone(original);for(const r of second.groups.flat())r.angleExcursion-=1;
@@ -346,6 +359,7 @@ async function workoutJourney(r,page,lang,width,owner){
 
  const profileFile=process.env.DC_PILOT_MOVEMENT_PROFILE_FILE;let feedbackPayload=null;
  if(profileFile){
+  const technique=page.locator('.dc-progress-technique');if(await technique.getAttribute('open')===null)await technique.locator(':scope > summary').click();
   const panel=page.locator('[data-movement-profile="local-only"]');await panel.waitFor();const before=(await json(page,'/api/training')).history[0],mutations=[];
   const observe=req=>{if(!['GET','HEAD'].includes(req.method())&&['/api/training','/api/program'].includes(new URL(req.url()).pathname))mutations.push(req.method());};page.on('request',observe);
   try{const original=JSON.parse(await readFile(resolve(profileFile),'utf8'));const add=async(day,series,rpe,weight=100)=>{await panel.locator('[data-profile-series]').setInputFiles({name:'synthetic-session.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(series))});await panel.locator('[data-profile-date]').waitFor();await panel.locator('[data-profile-date]').fill('2026-10-0'+day);await panel.locator('[data-profile-weight]').fill(String(weight));await panel.locator('[data-profile-reps]').fill(String(series.groups.flat().length));await panel.locator('[data-profile-rpe]').fill(String(rpe));await panel.locator('[data-profile-attest]').check();await panel.locator('[data-profile-add]').click();};

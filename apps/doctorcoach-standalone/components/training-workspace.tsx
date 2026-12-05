@@ -4,20 +4,12 @@ export {StartButton} from './start-workout-button';
 import {WorkoutSyncStatus} from './workout-sync-status';
 import {localWorkoutView} from '../lib/workout-sync';
 import {SmartExerciseSwap} from './smart-exercise-swap';
-import {SmartReports} from './smart-reports';
-import {SmartRecovery} from './smart-recovery';
 import {TrainingCalendar} from './training-calendar';
-import {TechniqueMovementProfile} from './technique-movement-profile';
-import {TechniqueIntelligenceReview} from './technique-intelligence-review';
-import {TechniqueTrainingReviewPanel} from './technique-training-review';
 import {anatomy3dLabEnabled} from '../lib/anatomy-lab';
 import {SetValueSlider} from './set-value-slider';
 import {SetVoiceInput} from './set-voice-input';
 import type {SetVoiceValues} from '../lib/set-dictation';
 import {WorkoutSetReadback} from './workout-set-readback';
-import {workoutHistoryAnchor} from '../lib/workout-history-navigation';
-import {completedMuscleDisplayHistory} from '../lib/completed-muscle-map';
-import {CompletedMuscleMap} from './completed-muscle-map';
 import {WorkoutMuscleMap} from './workout-muscle-map';
 import {WorkoutPainReport} from './workout-pain-report';
 import {painContextForSession} from '../lib/anatomy-pain-context';
@@ -27,7 +19,6 @@ import {SessionFlexibility,SessionPrescription} from './session-flexibility';
 import {draftRecovery,setDraftFields} from '../lib/workout-drafts';
 import {setAutosaveAction} from '../lib/set-autosave';
 import {RetrospectiveWorkout} from './retrospective-workout';
-import {CompletedWorkoutCorrection} from './completed-workout-correction';
 import {recordedWorkoutDuration} from '../lib/retrospective-display';
 import {RestTimer} from './rest-timer';
 import {FirstWorkoutGuide} from './first-workout-guide';
@@ -44,8 +35,6 @@ import {previousSetPerformance} from '../lib/workout-experience';
 import {CardioPlanComposer,CardioPrescriptionSummary} from './cardio-editor';
 import {CardioWorkoutPlayer,CardioResultSummary} from './cardio-player';
 import {ActivityDashboard} from './activity-dashboard';
-import {CardioProgress} from './cardio-progress';
-import {workoutExportCsv} from '../lib/workout-export';
 import {workoutProgress} from '../lib/workout-progress';
 import {LoadUnitPicker,useLoadUnit} from './load-unit-picker';
 import {fromKg,toKg,hasTotalLoad,hasExternalResistance} from '../lib/load-units';
@@ -55,9 +44,6 @@ import {FinishWorkoutDialog,SavedWorkout} from './workout-finish';
 import {ProgramSplitPicker} from './program-split-picker';
 import {ProgramDayOverview} from './program-day-overview';
 import {PersonalBuildAccess} from './personal-build-access';
-import {ProgressOverview} from './progress-overview';
-import {ProgressDashboard} from './progress-dashboard';
-import {MonthlyProgressSummary} from './monthly-progress-summary';
 import {ExerciseDisclosure} from './exercise-disclosure';
 import {WorkoutModePreference} from './workout-mode-preference';
 import {nextAssignedWorkout,startWorkoutChoice} from '../lib/workout-choice';
@@ -67,10 +53,8 @@ import {CustomExerciseInstructions} from './custom-exercise-instructions';
 import {RepetitionRange} from './repetition-range';
 import {repetitionLabel} from '../lib/training';
 import {TempoEditor,TempoDetails} from './exercise-tempo';
-import {WeeklyProgressCard} from './weekly-progress';
 import {Localize,useLanguage} from "../components/language-provider";
 import {displayLocale} from "../lib/localization";
-import {ProgressTimeline} from './progress-timeline';
 import {assignedDays,workoutDayId,workoutDayLabel,planItemKey} from '../lib/workout-days';
 import {WorkoutContext,WorkoutFollowupForm} from './workout-context';
 import {PreWorkoutReadiness} from './pre-workout-readiness';
@@ -86,13 +70,10 @@ import {workoutSection,workoutSections,type WorkoutSection} from '../lib/workout
 import {VideoWorkspace} from './video-workspace';
 import {WorkoutDemo} from './workout-demo';
 import {CareSelect} from './care-ui';
-import {TrainingInsights} from './training-insights';
-import {PerformancePanel} from './performance-workspace';
 import {workoutStartReady} from '../lib/workout-start-state';
 import {requestId as createRequestId} from '../lib/request-id';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Activity, ArrowLeft, Check, CircleCheck, Clock3, Download, Dumbbell, HeartPulse, LoaderCircle, Mic, Pencil, Play, Plus, Printer, RotateCcw, Trash2, X } from 'lucide-react';
-import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid } from 'recharts';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Activity, ArrowLeft, Check, CircleCheck, Clock3, Dumbbell, HeartPulse, LoaderCircle, Mic, Pencil, Play, Plus, Printer, RotateCcw, Trash2, X } from 'lucide-react';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from './ui/dialog';
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogCancel } from './ui/alert-dialog';
 import { Checkbox } from './ui/checkbox';
@@ -198,7 +179,7 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,focusMode}:{item:S
   const snapshot=JSON.stringify([active?.id,planItemKey(item),index,saved,savedTarget]);
   useEffect(()=>{if(voiceOpen&&(!isNext||saved.done)){setVoiceOpen(false);voiceSnapshot.current='';}},[isNext,saved.done,voiceOpen]);
   const painControl=<CareSelect label={`כאב במהלך סט ${index+1} (רשות)`} value={draft.painDuring==null?'none':String(draft.painDuring)} onChange={value=>editDraft({...draft,painDuring:value==='none'?null:Number(value)})} disabled={entryBusy} options={[{value:'none',label:'לא דווח'},...Array.from({length:11},(_,n)=>({value:String(n),label:String(n)}))]}/>;
-  const previous=active?previousSetPerformance(item,index,active,controller.feed.history):null;
+  const previous=useMemo(()=>active?previousSetPerformance(item,index,active,controller.feed.history):null,[item,index,active,controller.feed.history]);
   const persist=async(done:boolean,value=draft)=>{const result=await controller.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,...value,done,autoNextLoad:autoNextLoad&&!hasOtherDraft&&!controller.offline&&!controller.queuedSets?.length,step:toKg(step,displayUnit)});if(result){recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('')}return result;};
   const applyVoice=async(values:SetVoiceValues):Promise<string|null>=>{
    if(voiceSaving.current||rowBusy||!active||!isNext||saved.done||voiceSnapshot.current!==snapshot||recoveryConflict.current)return english?'This set changed. Close the report and check the current set.':'הסט השתנה. סגרו את הדיווח ובדקו את הסט הנוכחי.';
@@ -296,37 +277,6 @@ function OwnedWorkoutWorkspace({controller,go,blocked=false,guideAvailable=false
     <div className="workout-layout"><div className="workout-exercises">{blocked?<div className="panel care-form"><h2>האימון מושהה לבירור רפואי</h2><p>אפשר לשמור את הסטים שכבר נשמרו או לבטל את האימון. שינויים שלא נשמרו לא ייכללו בסיכום.</p>{session.items.map(item=><p key={planItemKey(item)}>{item.name}: {item.results.filter(result=>result.done).length} / {item.sets} סטים נשמרו</p>)}</div>:<WorkoutSections items={session.items}>{(item,i)=>item.cardio?<div id={workoutExerciseAnchor(session.id,item)} tabIndex={-1} data-workout-current={currentTarget?.item===item?'true':undefined} key={session.id+':'+planItemKey(item)}><CardioWorkoutPlayer session={session} item={item} controller={controller} blocked={blocked}/><ExerciseAnatomyLinks exerciseId={item.exerciseId} includePainLink={false}/><WorkoutPainReport anchorId={workoutToolAnchor(session.id,item,'pain')} controller={controller} context={painContextForSession(session,item,'during')} onDirty={dirty=>setPainDrafts(old=>old[planItemKey(item)]===dirty?old:{...old,[planItemKey(item)]:dirty})}/><SessionFlexibility item={item} controller={controller} hasDraft={dirtySets.size>0}/></div>:<ExerciseDisclosure className="panel session-exercise" anchorId={workoutExerciseAnchor(session.id,item)} key={session.id+':'+planItemKey(item)} title={item.name} number={i+1} initialOpen={currentTarget?.item===item} currentWorkoutTarget={currentTarget?.item===item} summary={<WorkoutPrescription item={item} symbol={byId.get(item.exerciseId)?.symbol} completed={item.results.filter(r=>r.done).length}/>}><div className="session-exercise-heading"><div><p>{session.planMode==='coached'&&`${workoutDayLabel(workoutDayId(item))} · `}בתוכנית: {prescription(item.prescription??item)}</p></div>{(controller.access?.canBuild||(session.planMode==='coached'&&!!item.approvedSubstitutions?.length))&&<SmartExerciseSwap item={item} controller={controller} hasDraft={dirtySets.size>0||painDirty||syncBlocked}/>}<span className="set-count">{item.results.filter(r=>r.done).length}/{item.sets}</span></div><details id={workoutToolAnchor(session.id,item,'demo')} tabIndex={-1} className="workout-exercise-settings"><summary data-no-translate>{english?"Exercise video & settings":"סרטון הדגמה והגדרות תרגיל"}</summary><WorkoutDemo key={item.exerciseId} exerciseId={item.exerciseId}/><EffortScaleSelect value={item.effortScale} disabled={controller.busy||dirtySets.size>0} onChange={effortScale=>{void controller.patch({action:'effortScale',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,effortScale});}}/><TempoDetails item={item}/><CustomExerciseInstructions item={item}/>{item.notes&&<p className="session-notes">{item.notes}</p>}<LoadUnitPicker/></details>{item.load?.basis==='per-side'&&<p className="care-muted">המשקל נמדד לכל צד. לא מחושב משקל כולל, e1RM או עומס מומלץ.</p>}<WorkoutPainReport anchorId={workoutToolAnchor(session.id,item,'pain')} controller={controller} context={painContextForSession(session,item,'during')} onDirty={dirty=>setPainDrafts(old=>old[planItemKey(item)]===dirty?old:{...old,[planItemKey(item)]:dirty})}/><WarmupSets sessionId={session.id} item={item} onSave={controller.patch} disabled={controller.busy} onDraftChange={reportDirty}/><h4 className="working-set-heading">{workoutSection(item)==='main'?'סטי עבודה':'ביצוע פעילות ההכנה'}</h4><div className="set-list">{item.results.map((_,index)=><SetLine key={`${session.id}-${item.exerciseId}-${index}`} item={item} index={index} controller={controller} focusMode={focusMode} onDirty={reportDirty} hasOtherDraft={[...dirtySets].some(k=>k!==planItemKey(item)+':'+index)}/>)}</div><ExerciseJumpLinks session={session} item={item} busy={controller.busy}/><div className="workout-exercise-extras care-stack"><SessionFlexibility item={item} controller={controller} hasDraft={dirtySets.size>0}/><ExerciseAnatomyLinks exerciseId={item.exerciseId} includePainLink={false}/></div></ExerciseDisclosure>}</WorkoutSections>}</div><aside className="workout-sidebar"><RestTimer sessionId={session.id}/><div id="workout-finish-card" tabIndex={-1} className="panel finish-card"><CircleCheck size={26}/><h3>{allComplete?(cardioPlanned?'כל הפעילויות הושלמו':'כל הסטים סומנו'):'מסיימים להיום?'}</h3><p>{allComplete?'אפשר לסכם את האימון ולשמור בהיסטוריה.':'אפשר לשמור גם אימון חלקי. רק הסטים שסומנו ייספרו כביצוע.'}</p><button className="button primary wide" disabled={syncBlocked||(!session.completedSets&&!session.items.some(i=>i.cardioResult?.status==='completed'))||controller.busy||(!blocked&&dirtySets.size>0)} onClick={()=>{if(!painDirty||window.confirm(document.documentElement.lang==='en'?'This pain report is not confirmed saved. Continue to the workout summary?':'יש דיווח כאב שטרם נשמר. להמשיך לסיכום האימון?'))setFinish(true);}}>סיום ושמירת אימון</button>{!blocked&&dirtySets.size>0&&<p className="unsaved-note" role="status">יש שינויים בערכים שטרם נשמרו. לחצו ״שמירת שינוי״ בסטים שערכּתם לפני סיום האימון.</p>}<button className="text-button danger-text" disabled={controller.busy||syncBlocked} onClick={()=>setCancel(true)}>ביטול האימון</button></div></aside></div>
     {<FinishWorkoutDialog key={session.id} open={finish} controller={controller} session={session} onClose={()=>setFinish(false)} onSaved={saved=>{onDraftChange?.(false);setFinish(false);setFirstSaved(controller.auth==='ready'&&!!controller.feed.ownerId&&controller.feed.stats.total===0);setSavedSession(saved);}}/>}
     <AlertDialog open={cancel} onOpenChange={open=>{if(!controller.busy)setCancel(open)}}><AlertDialogContent className="dc-dialog" dir="rtl"><AlertDialogTitle>לבטל את האימון הפעיל?</AlertDialogTitle><AlertDialogDescription>האימון יסומן כמבוטל ולא ייכלל בהיסטוריית האימונים שבוצעו. התוכנית האישית שלך תישאר זמינה.</AlertDialogDescription><div className="dialog-actions"><AlertDialogCancel className="button secondary" disabled={controller.busy}>להמשיך באימון</AlertDialogCancel><button className="button danger" disabled={controller.busy} onClick={async()=>{if(await controller.patch({action:'cancel'})){onDraftChange?.(false);setCancel(false);go('plan')}}}>ביטול אימון</button></div></AlertDialogContent></AlertDialog>
-  </div>}</Localize>;
-}
-
-function HistoryItem({session,controller}:{session:TrainingSession;controller:TrainingController}) {
-  return <Localize>{<details className="history-session" id={workoutHistoryAnchor(session.id)} tabIndex={-1}><summary><div className="history-session-icon"><Check size={21}/></div><div><strong>{formatDate(session.finishedAt??session.startedAt)}{session.planMode==='coached'&&session.items[0]&&` · ${workoutDayLabel(workoutDayId(session.items[0]))}`}</strong><span>{session.completedSets} / {session.plannedSets} סטים · {recordedWorkoutDuration(session)}</span></div><span className="history-pain">כאב {session.before??'—'} ← {session.after??'—'}</span><span className="history-expand">פרטי האימון +</span></summary><div className="session-details">{session.retrospective&&<p className="inline-note">תיעוד בדיעבד · {session.retrospective.time?`שעת ביצוע (ישראל): ${session.retrospective.time} · `:''}מועד הזנה: {formatDate(session.retrospective.recordedAt)} · {session.retrospective.source==='program'?'מתוך התוכנית':'אימון חופשי'}</p>}{session.retrospective&&<RetrospectiveWorkout controller={controller} sessionId={session.id}/>}
-{!session.retrospective&&<CompletedWorkoutCorrection session={session} controller={controller}/>}<WorkoutContext session={session}/><WorkoutFollowupForm session={session} controller={controller}/><WorkoutPainReport controller={controller} context={painContextForSession(session,undefined,'after')}/><WorkoutSections items={session.items}>{item=><div key={planItemKey(item)}><strong>{item.name}</strong><SessionPrescription item={item}/>{item.cardio?<><CardioResultSummary item={item}/></>:<>{!!item.warmupResults?.length&&<WorkoutSetReadback item={item} warmup/>}<WorkoutSetReadback item={item}/><TempoDetails item={item}/><CustomExerciseInstructions item={item}/>{item.notes&&<small>{item.notes}</small>}</>}</div>}</WorkoutSections></div></details>}</Localize>;
-}
-export function HistoryWorkspace({controller,go,weeklyPlanReady=false,weeklyBlocked=false}:WorkspaceProps&{weeklyPlanReady?:boolean;weeklyBlocked?:boolean}) {
-  const sourceHistory=controller.feed.history,history=completedMuscleDisplayHistory(sourceHistory);const legacy=controller.legacy;
-  const chartData=history.slice(0,8).reverse().map(s=>({date:new Intl.DateTimeFormat(displayLocale(),{timeZone:'Asia/Jerusalem',day:'numeric',month:'numeric'}).format(new Date(s.finishedAt??s.startedAt)),before:s.before,after:s.after}));
-  function download(){
-    const csv=workoutExportCsv(history);
-    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const anchor=document.createElement('a');anchor.href=url;anchor.download='DoctorCoach-workouts.csv';anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-  }
-  const painChart=chartData.length>1&&<section className="panel progress-chart"><div className="section-heading compact"><h2>תחושה לאורך האימונים</h2><div className="chart-legend"><span><i/>לפני</span><span><i/>אחרי</span></div></div><p>דיווח עצמי בסולם 0–10 · שמונת האימונים האחרונים לכל היותר</p><div className="pain-chart" dir="ltr" aria-label="גרף דרגת כאב לפני ואחרי אימון"><ResponsiveContainer width="100%" height={240}><LineChart data={chartData} margin={{top:12,right:18,bottom:4,left:-22}}><CartesianGrid stroke="var(--dc-chart-grid)" strokeDasharray="3 4"/><XAxis dataKey="date" tick={{fill:'var(--dc-card-muted)',fontSize:12}} axisLine={false} tickLine={false}/><YAxis domain={[0,10]} ticks={[0,2,4,6,8,10]} tick={{fill:'var(--dc-card-muted)',fontSize:12}} axisLine={false} tickLine={false}/><Tooltip labelFormatter={label=>`תאריך ${label}`} formatter={(value,name)=>[value,name==='before'?'לפני האימון':'אחרי האימון']}/><Line type="linear" dataKey="before" stroke="var(--dc-chart-2)" strokeDasharray="5 3" strokeWidth={2} dot={{r:4}} isAnimationActive={false}/><Line type="linear" dataKey="after" stroke="var(--dc-chart-1)" strokeWidth={2} dot={{r:4}} isAnimationActive={false}/></LineChart></ResponsiveContainer></div></section>;
-  return <Localize>{<div><div className="workspace-heading"><div><span className="eyebrow">התמדה שאפשר לראות</span><h1>ההתקדמות שלי</h1><p>אפשר לסדר את כרטיסי ההתקדמות לפי מה שחשוב לכם.</p></div></div>
-    {controller.auth==='ready'&&<ProgressOverview key={controller.feed.ownerId??'unverified'} controller={controller} go={s=>go(s as Parameters<typeof go>[0])} painChart={painChart}
-     overviewContent={<>{controller.feed.ownerId&&<MonthlyProgressSummary key={controller.feed.ownerId} ownerId={controller.feed.ownerId}/>}<TrainingInsights history={history} view="overview"/>{controller.feed.ownerId&&<WeeklyProgressCard key={'weekly:'+controller.feed.ownerId} ownerId={controller.feed.ownerId} canPlan={weeklyPlanReady} blocked={weeklyBlocked}/>}</>}
-     activityContent={<><ActivityDashboard expanded/><CardioProgress history={history}/></>}>
-    <ProgressDashboard key={'progress:'+(controller.feed.ownerId??'unverified')} controller={controller}/>
-    {controller.auth==='ready'&&controller.feed.ownerId&&<SmartReports key={'reports:'+controller.feed.ownerId} ownerId={controller.feed.ownerId}/>}
-    {controller.auth==='ready'&&<SmartRecovery key={'recovery:'+(controller.feed.ownerId??'unverified')} feed={controller.feed} ownerId={controller.feed.ownerId} program={controller.access?.canStart?{id:controller.access.programId,mode:controller.access.mode}:undefined} onOpenReadiness={()=>go('readiness')}/>}
-    <RetrospectiveWorkout controller={controller}/>
-    <CompletedMuscleMap key={controller.feed.ownerId??'unverified'} history={sourceHistory} periodComparison/>
-    {anatomy3dLabEnabled&&<details key={'technique:'+(controller.feed.ownerId??'unverified')} className="panel browse-advanced dc-progress-technique"><summary>כלי ניתוח טכניקה מתקדמים · LAB</summary><div className="care-stack"><TechniqueTrainingReviewPanel/><TechniqueIntelligenceReview/><TechniqueMovementProfile/></div></details>}
-    <div className="care-actions"><button className="button secondary" disabled={!history.length||controller.auth!=='ready'} onClick={download}><Download size={18}/>ייצוא CSV</button></div>
-    <details className="panel browse-advanced"><summary>סיכום כלל האימונים</summary><dl className="care-definition"><dt>אימונים מפורטים שנשמרו</dt><dd>{controller.feed.stats.total}</dd><dt>סטים שבוצעו</dt><dd>{controller.feed.stats.sets}</dd></dl></details>
-    {history.length>0&&<details className="panel browse-advanced dc-progress-advanced-analysis"><summary>ניתוח ביצועים מתקדם</summary><div className="care-stack"><PerformancePanel history={history}/><TrainingInsights history={history} view="advanced"/></div></details>}
-    <>{history.length?<details className="panel browse-advanced"><summary id="workout-history-list" tabIndex={-1}>האימונים שלך · {history.length}</summary><p className="history-limit">מציגים עד 50 אימונים אחרונים</p><div className="history-sessions">{history.map(s=><HistoryItem key={s.id} session={s} controller={controller}/>)}</div></details>:<div className="panel compact-empty"><Activity size={34}/><h3>האימון הראשון יופיע כאן</h3><p>התחילו אימון מתוך התוכנית, סמנו סטים ובחרו ״סיום ושמירת אימון״.</p><button className="button primary" onClick={()=>go('plan')}>לתוכנית שלי</button></div>}</>
-    {!!legacy.length&&<details className="panel legacy-history"><summary>רישומים מהגרסה הקודמת</summary><p>נשמרו כפי שתועדו, ללא פירוט סטים. אינם כלולים בסיכום האימונים המפורטים.</p><div className="legacy-table"><table><thead><tr><th>תאריך</th><th>תרגילים</th><th>כאב לפני</th><th>כאב אחרי</th></tr></thead><tbody>{legacy.map(l=><tr key={l.id}><td>{formatDate(l.createdAt)}</td><td>{l.exerciseCount}</td><td>{l.before}</td><td>{l.after}</td></tr>)}</tbody></table></div></details>}
-    </ProgressOverview>}
   </div>}</Localize>;
 }
 

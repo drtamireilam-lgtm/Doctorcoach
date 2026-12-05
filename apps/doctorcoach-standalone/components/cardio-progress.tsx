@@ -1,5 +1,5 @@
 'use client';
-import {useSyncExternalStore} from 'react';
+import {useMemo,useSyncExternalStore} from 'react';
 import type {TrainingSession} from '../lib/training';
 import {cardioActivity} from '../lib/cardio';
 import {cardioProgressSummary} from '../lib/cardio-progress';
@@ -12,7 +12,7 @@ const serverTimezone=()=>'UTC';
 export function CardioProgress({history}:{history:TrainingSession[]}){
  const {language}=useLanguage(),en=language==='en',t=(he:string,english:string)=>en?english:he;
  const timezone=useSyncExternalStore(subscribeTimezone,browserTimezone,serverTimezone);
- const summary=cardioProgressSummary(history,{timezone}),number=(n:number|null|undefined)=>n==null?'—':new Intl.NumberFormat(en?'en-US':'he-IL',{maximumFractionDigits:1}).format(n),name=(id:string)=>{const a=cardioActivity(id);return (en?a?.nameEn:a?.name)??id;};
+ const summary=useMemo(()=>cardioProgressSummary(history,{timezone}),[history,timezone]),number=(n:number|null|undefined)=>n==null?'—':new Intl.NumberFormat(en?'en-US':'he-IL',{maximumFractionDigits:1}).format(n),name=(id:string)=>{const a=cardioActivity(id);return (en?a?.nameEn:a?.name)??id;};
  const weeks=summary.weeks.slice(-8),latest=weeks.at(-1);
  const paceUnit=(unit:string)=>unit==='seconds/500m'?t('שניות ל־500 מטר','sec/500m'):unit==='seconds/100m'?t('שניות ל־100 מטר','sec/100m'):t('שניות לק״מ','sec/km');
  return <section className="panel cardio-progress" data-no-translate dir={en?'ltr':'rtl'}><h2>{t('התקדמות באירובי','Cardio progress')}</h2>
