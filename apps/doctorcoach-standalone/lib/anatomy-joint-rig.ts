@@ -4,6 +4,7 @@ import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import type {AnatomyModel} from './anatomy-models.ts';
 import {channelsFor,jointAssetSha,type JointChannel,type JointMovement,type JointSide,type Landmark} from './anatomy-joint-movements.ts';
 import {loopProgress} from './anatomy-joint-playback.ts';
+import {jointRoleColors,muscleRoleMap,roleVisibleIds,type JointRoleFilter,type JointMuscleRole} from './joint-muscle-roles.ts';
 import {jointContext,type JointScope} from './anatomy-joint-context.ts';
 
 /** Owned scene only: unchanged source buffers, provisional source-coordinate pivots. */
@@ -11,9 +12,9 @@ export function createJointRig(root:THREE.Object3D,meshes:THREE.Mesh[],model:Ana
  if(model.id!=='musculoskeletal'||model.asset.glbSha256!==jointAssetSha)throw new Error('Joint source requires re-audit');
  if(meshes.length!==379||meshes.some(m=>m.parent!==root||m.position.length()>1e-9||m.quaternion.angleTo(new THREE.Quaternion())>1e-9||!m.scale.equals(new THREE.Vector3(1,1,1))))throw new Error('Unexpected joint source transforms');
  const specs=new Map(model.structures.map(s=>[s.id,s])),byId=new Map(meshes.map(m=>[m.name,m]));
- const layers=new Map(meshes.map(m=>[m,m.layers.mask]));let groups:THREE.Group[]=[],batches:THREE.Mesh[]=[],channels:JointChannel[]=[],axes:THREE.Vector3[]=[],disposed=false,associated=new Set<string>();
+ const layers=new Map(meshes.map(m=>[m,m.layers.mask]));let groups:THREE.Group[]=[],batches:THREE.Mesh[]=[],channels:JointChannel[]=[],axes:THREE.Vector3[]=[],disposed=false,associated=new Set<string>(),roles=new Map<string,JointMuscleRole>(),roleFilter:JointRoleFilter|null=null;
  let scope:JointScope='body',context={bones:new Set<string>(),muscles:new Set<string>()},view={reference:true,bones:true,muscles:false};
- function associate(movement:JointMovement,side:JointSide){associated=new Set(model.structures.filter(s=>s.layer==='muscle'&&(side==='both'||s.side===side)&&movement.muscles.includes(s.learningId??s.id.replace(/^(left|right)-/,''))).map(s=>s.id));}
+ function associate(movement:JointMovement,side:JointSide){roles=muscleRoleMap(model,movement.id,side);associated=new Set(model.structures.filter(s=>s.layer==='muscle'&&(side==='both'||s.side===side)&&movement.muscles.includes(s.learningId??s.id.replace(/^(left|right)-/,''))).map(s=>s.id));}
  function locate(p:Landmark|readonly [number,number,number]):THREE.Vector3{
   if(Array.isArray(p))return new THREE.Vector3(...p);
   const point=p as Landmark,mesh=byId.get(point.bone);if(!mesh)throw new Error('Missing landmark source');
@@ -37,7 +38,7 @@ export function createJointRig(root:THREE.Object3D,meshes:THREE.Mesh[],model:Ana
   if(disposed)throw new Error('Joint rig disposed');if(movement.status!=='prototype')throw new Error('Movement unavailable');
   const next=channelsFor(movement,side),ids=new Set<string>();
   for(const c of next){if(ids.has(c.id)||c.bones.some(id=>specs.get(id)?.layer!=='bone')||c.bones.length===0||c.parent&&!ids.has(c.parent))throw new Error('Invalid joint channels');ids.add(c.id);}
-  clear();channels=next;associate(movement,side);context=jointContext(model,movement,side);
+  clear();channels=next;associate(movement,side);context=jointContext(model,movement,side);for(const id of roles.keys())context.muscles.add(id);
   try{
    const pivots=channels.map(c=>locate(c.pivot));
    axes=channels.map((c,i)=>{
@@ -65,12 +66,12 @@ export function createJointRig(root:THREE.Object3D,meshes:THREE.Mesh[],model:Ana
  function neutral(bones=true,muscles=false,movement?:JointMovement,side:JointSide='both'){
   if(disposed)return;if(movement){associate(movement,side);if(movement.status==='blocked')scope='body';}groups.forEach(g=>g.quaternion.identity());view={reference:true,bones,muscles};
   for(const batch of batches){const mat=batch.material as THREE.MeshStandardMaterial;mat.transparent=muscles;mat.opacity=muscles?.2:1;mat.depthWrite=!muscles;}
-  for(const mesh of meshes){const s=specs.get(mesh.name)!;if(mesh.name.endsWith('-patella'))mesh.layers.set(0);if(s.layer==='muscle')for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material])if(material instanceof THREE.MeshStandardMaterial)material.color.setHex(associated.has(s.id)?0xef7858:0x712e35);}
+  for(const mesh of meshes){const s=specs.get(mesh.name)!;if(mesh.name.endsWith('-patella'))mesh.layers.set(0);if(s.layer==='muscle')for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material])if(material instanceof THREE.MeshStandardMaterial)material.color.setHex(roles.has(s.id)?jointRoleColors[roles.get(s.id)!]:associated.has(s.id)?0xef7858:0x712e35);}
   visibility();
  }
  function visibility(){
   for(const batch of batches)batch.visible=view.bones&&(scope==='body'||batch.userData.jointContext);
-  for(const mesh of meshes){const bone=specs.get(mesh.name)?.layer==='bone';mesh.visible=bone?view.bones&&(view.reference||!mesh.name.endsWith('-patella'))&&(scope==='body'||context.bones.has(mesh.name)):view.reference&&view.muscles&&(scope==='body'||context.muscles.has(mesh.name));}
+  for(const mesh of meshes){const bone=specs.get(mesh.name)?.layer==='bone';mesh.visible=bone?view.bones&&(view.reference||!mesh.name.endsWith('-patella'))&&(scope==='body'||context.bones.has(mesh.name)):view.reference&&view.muscles&&(scope==='body'||context.muscles.has(mesh.name))&&(roleFilter===null||roles.has(mesh.name)&&(roleFilter==='all'||roles.get(mesh.name)===roleFilter));}
  }
  function pose(phase:number,reference=false,bones=true,muscles=false){
   if(disposed)return;if(reference){neutral(bones,muscles);return;}const progress=loopProgress(phase);
@@ -78,5 +79,5 @@ export function createJointRig(root:THREE.Object3D,meshes:THREE.Mesh[],model:Ana
   view={reference:false,bones,muscles:false};batches.forEach(batch=>{const mat=batch.material as THREE.MeshStandardMaterial;mat.transparent=false;mat.opacity=1;mat.depthWrite=true;});
   for(const mesh of meshes)if(mesh.name.endsWith('-patella'))mesh.layers.set(1);visibility();
  }
- return {configure,pose,neutral,contextIds:()=>[...context.bones],getScope:()=>scope,setScope(value:JointScope){if(disposed||scope===value)return false;scope=value;visibility();return true;},dispose(){if(disposed)return;clear();disposed=true;}};
+ return {configure,pose,neutral,roleIds:(filter:JointRoleFilter)=>roleVisibleIds(roles,filter),roleCounts:()=>({primary:meshes.filter(m=>m.visible&&roles.get(m.name)==='primary').length,assist:meshes.filter(m=>m.visible&&roles.get(m.name)==='assist').length,stabilize:meshes.filter(m=>m.visible&&roles.get(m.name)==='stabilize').length}),getRoleFilter:()=>roleFilter,setRoleFilter(value:JointRoleFilter|null){roleFilter=value;visibility();},contextIds:()=>[...context.bones],getScope:()=>scope,setScope(value:JointScope){if(disposed||scope===value)return false;scope=value;visibility();return true;},dispose(){if(disposed)return;clear();disposed=true;}};
 }

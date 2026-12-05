@@ -88,3 +88,24 @@ test('focused scope retains pose/source geometry and reduces rendered bone verti
 
 
 
+
+test('all supported movement profiles map named roles to side-specific source meshes without simulating muscle contraction',async()=>{
+ const {jointMuscleProfiles,jointRoleColors,jointRoleCoverage,muscleRoleMap}=await import('../lib/joint-muscle-roles.ts');
+ const {muscleFor}=await import('../lib/anatomy-catalog.ts');
+ const {root,meshes,model}=sourceScene(),rig=createJointRig(root,meshes,model);
+ assert.deepEqual(Object.keys(jointMuscleProfiles).sort(),jointMovements.filter(m=>m.status==='prototype').map(m=>m.id).sort());
+ for(const [id,profile] of Object.entries(jointMuscleProfiles)){
+  assert.equal(new Set(profile.entries.map(e=>e.slug)).size,profile.entries.length);
+  assert.ok(profile.entries.every(e=>muscleFor(e.slug)),id+' missing catalog label');
+  const map=muscleRoleMap(model,id,'right');
+  assert.ok([...map.keys()].every(id=>model.structures.find(s=>s.id===id).side==='right'));
+ }
+ rig.configure(movementById('elbow-flexion'),'right');rig.setRoleFilter('all');rig.neutral(true,true);
+ assert.deepEqual(rig.roleCounts(),{primary:2,assist:1,stabilize:0});
+ for(const mesh of meshes.filter(m=>m.visible&&muscleRoleMap(model,'elbow-flexion','right').has(m.name)))assert.equal(mesh.material.color.getHex(),jointRoleColors[muscleRoleMap(model,'elbow-flexion','right').get(mesh.name)]);
+ rig.setRoleFilter('primary');assert.deepEqual(rig.roleCounts(),{primary:2,assist:0,stabilize:0});
+ rig.pose(.25);assert.deepEqual(rig.roleCounts(),{primary:0,assist:0,stabilize:0});
+ rig.configure(movementById('shoulder-abduction'),'right');rig.setRoleFilter('stabilize');rig.neutral(true,true);assert.ok(rig.roleCounts().stabilize>0);
+ assert.ok(jointRoleCoverage(model,'fingers-abduction','right').every(e=>!e.represented));
+ rig.dispose();for(const mesh of meshes){mesh.geometry.dispose();mesh.material.dispose();}
+});

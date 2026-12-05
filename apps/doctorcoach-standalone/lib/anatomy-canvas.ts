@@ -13,6 +13,7 @@ import type {ExerciseMotionProfile,MotionMode} from './anatomy-exercise-motion';
 import {createJointRig} from './anatomy-joint-rig';
 import type {JointMovement,JointSide} from './anatomy-joint-movements';
 import type {JointScope} from './anatomy-joint-context';
+import type {JointRoleFilter} from './joint-muscle-roles';
 import {tendonTargets,tendonTarget,type TendonSide} from './sport-tendons';
 import type {NeuralLayerOptions,loadAnatomyNeuralLayer} from './anatomy-neural-layer';
 export type AnatomyCamera='front'|'back'|'left'|'right';
@@ -175,7 +176,32 @@ export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|n
   host.dataset.tendonMode='true';host.dataset.tendonMarkers=String([...tendonMarkers.values()].filter(p=>p.visible).length);host.dataset.tendonSelection=id??'';host.dataset.tendonGeometry=target?.geometry??'';render();
  },
  focusTendon(id:string){const target=tendonTarget(id),pin=tendonMarkers.get(id);if(!target||!pin)return;const p=pin.position.clone();const dir=new THREE.Vector3(0,0,target.tendon.view==='back'?-1:1);const distance=Math.max(controls.minDistance*1.1,size.y*.30);controls.target.copy(p);camera.position.copy(p).addScaledVector(dir,distance);controls.update();render();remember();},
- setPainMarker(point:PainPoint|null){marker.visible=!!point;renderer.domElement.dataset.painMarker=point?'visible':'hidden';if(point)marker.position.set(point.x,point.y,point.z).multiply(modelSize).add(modelBounds.min);render();},placePainAtStructure(id:string){const mesh=meshes.find(m=>m.name===id&&m.visible);if(mesh)options.onPainPick?.(normalizedPoint(id,new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3())),'centre',painView());},setJointMovement(movement:JointMovement,side:JointSide){jointRig?.configure(movement,side);render();},setJointScope(scope:JointScope){if(jointRig?.setScope(scope))render();},focusJointContext(){if(jointRig)focusIds(jointRig.contextIds(),false);},setJointPose(phase:number,reference=false,bones=true,muscles=false){jointRig?.pose(phase,reference,bones,muscles);render();},setJointNeutral(bones=true,muscles=false,movement?:JointMovement,side:JointSide='both'){jointRig?.neutral(bones,muscles,movement,side);render();},setExercisePose(degrees:number,mode:MotionMode,bones=true,muscles=true){rig?.pose(degrees,mode,bones,muscles);render();},focus(id:string){focusIds([id]);},focusStructures(ids:readonly string[]){focusIds(ids,false);},pan(horizontal:number,vertical:number){
+ /** Capture the real, static, colour-coded source pose using the same renderer.
+  * A separate camera frames reference anatomy; restore the live bone pose in the
+  * same event turn. No second WebGL scene, geometry deformation or activity estimate. */
+ captureJointRoleReference(movement:JointMovement,side:JointSide,filter:JointRoleFilter,orientation:'front'|'back',phase:number,bones:boolean,reference:boolean,muscles:boolean){
+  if(!jointRig||movement.status!=='prototype'||disposed)return null;
+  const ids=jointRig.roleIds(filter);if(!ids.length)return null;
+  const priorScope=jointRig.getScope(),priorFilter=jointRig.getRoleFilter();
+  try{
+   jointRig.setScope('joint');jointRig.setRoleFilter(filter);jointRig.neutral(true,true,movement,side);
+   model.updateMatrixWorld(true);
+   const box=new THREE.Box3();for(const mesh of meshes)if(ids.includes(mesh.name)&&mesh.visible)box.expandByObject(mesh);
+   if(box.isEmpty())return null;
+   const target=box.getCenter(new THREE.Vector3()),extent=box.getSize(new THREE.Vector3()),preview=camera.clone();
+   const halfFov=Math.atan(Math.tan(THREE.MathUtils.degToRad(preview.fov)/2)*Math.min(preview.aspect,1));
+   const distance=Math.max(extent.length()/2/Math.sin(halfFov)*1.25,controls.minDistance*1.1);
+   preview.position.copy(target).add(new THREE.Vector3(0,0,orientation==='back'?-distance:distance));preview.lookAt(target);preview.updateMatrixWorld(true);
+   renderer.render(scene,preview);const src=renderer.domElement.toDataURL('image/png');
+   return src.startsWith('data:image/png;base64,')?src:null;
+  }finally{
+   jointRig.setScope(priorScope);jointRig.setRoleFilter(priorFilter);
+   if(reference)jointRig.neutral(bones,muscles,movement,side);else jointRig.pose(phase,false,bones,false);
+   render();
+  }
+ },
+ setJointRoleFilter(value:JointRoleFilter|null){if(jointRig){jointRig.setRoleFilter(value);const c=jointRig.roleCounts();Object.assign(host.dataset,{jointRolePrimary:String(c.primary),jointRoleAssist:String(c.assist),jointRoleStabilize:String(c.stabilize)});render();}},
+ setPainMarker(point:PainPoint|null){marker.visible=!!point;renderer.domElement.dataset.painMarker=point?'visible':'hidden';if(point)marker.position.set(point.x,point.y,point.z).multiply(modelSize).add(modelBounds.min);render();},placePainAtStructure(id:string){const mesh=meshes.find(m=>m.name===id&&m.visible);if(mesh)options.onPainPick?.(normalizedPoint(id,new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3())),'centre',painView());},setJointMovement(movement:JointMovement,side:JointSide){jointRig?.configure(movement,side);render();},setJointScope(scope:JointScope){if(jointRig?.setScope(scope))render();},focusJointContext(){if(jointRig)focusIds(jointRig.contextIds(),false);},setJointPose(phase:number,reference=false,bones=true,muscles=false){jointRig?.pose(phase,reference,bones,muscles);if(jointRig&&!reference)Object.assign(host.dataset,{jointRolePrimary:'0',jointRoleAssist:'0',jointRoleStabilize:'0'});render();},setJointNeutral(bones=true,muscles=false,movement?:JointMovement,side:JointSide='both'){jointRig?.neutral(bones,muscles,movement,side);if(jointRig){const c=jointRig.roleCounts();Object.assign(host.dataset,{jointRolePrimary:String(c.primary),jointRoleAssist:String(c.assist),jointRoleStabilize:String(c.stabilize)});}render();},setExercisePose(degrees:number,mode:MotionMode,bones=true,muscles=true){rig?.pose(degrees,mode,bones,muscles);render();},focus(id:string){focusIds([id]);},focusStructures(ids:readonly string[]){focusIds(ids,false);},pan(horizontal:number,vertical:number){
   const distance=-camera.position.distanceTo(controls.target)*.12;
   const offset=new THREE.Vector3().setFromMatrixColumn(camera.matrix,0).multiplyScalar(horizontal*distance)
    .addScaledVector(new THREE.Vector3().setFromMatrixColumn(camera.matrix,1),vertical*distance);

@@ -206,6 +206,39 @@ try{
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await patterns.screenshot({path:join(evidence,'pain-sensation-'+language+'.png')});
   checks.push(language+' public educational pain and sensory map, local examples, separate roots and nerves, mirrored side, inline pathway, no diagnosis or navigation');
+  await page.locator('a[href="#learn"]').last().click();
+  await page.getByRole('button',{name:en?'Joint movements':'תנועות מפרקים',exact:true}).click();
+  const joint=page.locator('[data-joint-player]'),rolePanel=joint.locator('[data-joint-role-panel]');
+  await joint.getByRole('combobox',{name:en?'Movement region':'אזור תנועה',exact:true}).selectOption('elbow');
+  await joint.getByRole('combobox',{name:en?'Joint movement':'תנועת מפרק',exact:true}).selectOption('elbow-flexion');
+  await joint.getByRole('combobox',{name:en?'Movement side':'צד התנועה',exact:true}).selectOption('right');
+  const photo=joint.locator('[data-joint-role-image]');
+  await page.waitForFunction(()=>{const img=document.querySelector('[data-joint-role-image]');if(!img?.complete||!img.naturalWidth)return false;const c=document.createElement('canvas');c.width=c.height=64;const ctx=c.getContext('2d');ctx.drawImage(img,0,0,64,64);const d=ctx.getImageData(0,0,64,64).data;let colored=0;for(let i=0;i<d.length;i+=4){if(d[i+3]>20&&Math.max(d[i],d[i+1],d[i+2])-Math.min(d[i],d[i+1],d[i+2])>25)colored++;}return colored>10;});
+  const allPhoto=await photo.getAttribute('src');
+  const slider=joint.getByRole('slider',{name:en?'Cycle position':'מיקום במחזור'});
+  await slider.focus();await slider.press('End');
+  const host=joint.locator('[data-joint-phase]'),phase=await host.getAttribute('data-joint-phase');
+  assert.notEqual(phase,'0');
+  await rolePanel.locator('[data-joint-role-filter="primary"]').click();
+  await page.waitForFunction(src=>document.querySelector('[data-joint-role-image]')?.getAttribute('src')!==src,allPhoto);
+  assert.equal(await host.getAttribute('data-joint-phase'),phase);
+  assert.equal(await rolePanel.locator('[data-joint-role-group]').count(),1);
+  await joint.getByRole('button',{name:en?'Bones and muscles — source pose':'עצמות ושרירים — מנח מקור',exact:true}).click();
+  await page.waitForFunction(()=>{const d=document.querySelector('[data-joint-phase]')?.dataset;return d?.jointRolePrimary==='2'&&d.jointRoleAssist==='0';});
+  await rolePanel.locator('[data-joint-role-filter="assist"]').click();
+  await page.waitForFunction(()=>{const d=document.querySelector('[data-joint-phase]')?.dataset;return d?.jointRolePrimary==='0'&&d.jointRoleAssist==='1';});
+  assert.equal(await page.locator('canvas').count(),1);
+  await joint.getByRole('combobox',{name:en?'Movement region':'אזור תנועה',exact:true}).selectOption('shoulder');
+  await joint.getByRole('combobox',{name:en?'Joint movement':'תנועת מפרק',exact:true}).selectOption('shoulder-abduction');
+  await rolePanel.locator('[data-joint-role-filter="stabilize"]').click();
+  await page.waitForFunction(()=>Number(document.querySelector('[data-joint-phase]')?.dataset.jointRoleStabilize)>0);
+  await joint.getByRole('button',{name:en?'Bone motion':'תנועת עצמות',exact:true}).click();
+  await photo.waitFor();
+  await rolePanel.locator('[data-joint-role-filter="all"]').click();
+  await joint.screenshot({path:join(evidence,'joint-muscle-roles-'+language+'.png')});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  checks.push(language+' joint muscle roles, nonblank real source reference, filter preserves phase, isolated source role colours, single canvas');
+
 
 
  }
