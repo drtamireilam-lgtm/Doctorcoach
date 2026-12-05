@@ -40,11 +40,11 @@ try{
    return respond(200,{});
   }catch(e){return respond(e.status??500,{error:e.message,session:e.session});}
  });
- }}],resolve:{alias:{'@':resolve('.')}},server:{watch:null,host:'127.0.0.1',port:37894,strictPort:true,fs:{allow:[resolve('.'),await realpath('node_modules')]}}});
- await server.listen();browser=await chromium.launch({executablePath:process.env.DC_CHROMIUM||undefined,headless:true,args:['--no-sandbox']});
+ }}],resolve:{alias:{'@':resolve('.')}},server:{watch:null,host:'127.0.0.1',port:37894,strictPort:false,fs:{allow:[resolve('.'),await realpath('node_modules')]}}});
+ await server.listen();const address=server.httpServer?.address();assert.ok(address&&typeof address==='object');const origin='http://127.0.0.1:'+address.port;browser=await chromium.launch({executablePath:process.env.DC_CHROMIUM||undefined,headless:true,args:['--no-sandbox']});
  const context=await browser.newContext({viewport:{width:390,height:844}}),page=await context.newPage();
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto('http://127.0.0.1:37894/?lang='+language);await page.waitForFunction(()=>window.__sync?.auth==='ready'&&window.__sync.feed.active?.id);
+ await page.goto(origin+'/?lang='+language);await page.waitForFunction(()=>window.__sync?.auth==='ready'&&window.__sync.feed.active?.id);
  const patch=async(index,weight)=>page.evaluate(async({index,weight})=>{const c=window.__sync,item=c.feed.active.items[0];return !!await c.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,done:true,amount:8,weight,actualRpe:7,weightSource:'manual',targetRpe:8,autoNextLoad:false});},{index,weight});
  await context.setOffline(true);await page.waitForFunction(()=>window.__sync.offline);
  assert.equal(await patch(0,31.25),true);await page.waitForFunction(()=>window.__sync.queuedSets.length===1);
@@ -55,7 +55,7 @@ try{
  assert.equal(await page.getByRole('button',{name:language==='he'?'סיום ושמירת אימון':'Finish and save workout'}).isDisabled(),true);
  const queue=await page.evaluate(async()=>({own:(await window.__cache.queuedWorkoutSets('client')).length,other:(await window.__cache.queuedWorkoutSets('other')).length}));assert.deepEqual(queue,{own:2,other:0});
  // Close the page without reconnecting. Fresh authenticated load replays the durable queue.
- await page.close();await context.setOffline(false);const reload=await context.newPage();await reload.goto('http://127.0.0.1:37894/?lang='+language);
+ await page.close();await context.setOffline(false);const reload=await context.newPage();await reload.goto(origin+'/?lang='+language);
  await reload.waitForFunction(()=>window.__sync?.auth==='ready'&&window.__sync.queuedSets.length===0&&window.__sync.feed.active.completedSets===2);
  assert.equal(writes,2);assert.equal((await f.training.feed(client.userId)).active.items[0].results[1].weight,32.5);
  // Simulate a dropped response AFTER the server committed; the next read must not replay it.

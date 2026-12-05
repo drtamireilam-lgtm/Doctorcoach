@@ -1,4 +1,6 @@
 'use client';
+import {AnatomyQualityControl} from './anatomy-quality-control';
+import type {AnatomyRenderQuality} from '../lib/anatomy-render-budget';
 import {anatomyLoadFailure,anatomyLoadFailureMessage} from '../lib/anatomy-load-status';
 import {readAnatomyView,writeAnatomyView} from '../lib/anatomy-view-storage';
 import type {ExerciseMuscleLink} from '../lib/anatomy-exercise-profiles';
@@ -31,6 +33,8 @@ export function AnatomyModelViewer({model,language,onExercise,onMuscle,onRegion,
  const layers=[...new Set(model.structures.map(s=>s.layer))];
  const host=useRef<HTMLDivElement|null>(null),controller=useRef<Awaited<ReturnType<typeof createAnatomyCanvas>>|null>(null),camera=useRef<CameraState|null>(null);
  const [hydrated,setHydrated]=useState(false),[started,start]=useState(false),[loaded,setLoaded]=useState(false),[error,setError]=useState<'renderer'|'model'|null>(null),[attempt,retry]=useState(0);
+ const [quality,setQuality]=useState<AnatomyRenderQuality>('auto');
+ useEffect(()=>{if(loaded)controller.current?.setRenderQuality(quality);},[loaded,quality]);
  const [selection,setSelection]=useState<string|null>(null),[visible,setVisible]=useState<Set<AtlasLayer>>(new Set(layers)),[isolated,isolate]=useState(false);
  const onSelection=useRef(onSelectStructure);onSelection.current=onSelectStructure;
  function select(id:string|null){if(revealRef.current&&revealRef.current!==id){setRevealedMuscle(null);setNeural(previous=>({...previous,enabled:false,selected:'',selectedMuscle:'',context:'none',isolate:false}));setNeuralCard(false);}setSelection(id);onSelection.current?.(id);}
@@ -156,6 +160,7 @@ export function AnatomyModelViewer({model,language,onExercise,onMuscle,onRegion,
   {!started?<button className="primary-button" disabled={!hydrated} onClick={()=>start(true)}>{model.id==='shoulder'?(he?'פתיחת מודל הכתף':'Open shoulder model'):(he?'פתיחת המודל':'Open model')}</button>:<>
    {!loaded&&!error&&<p role="status">{he?'טוען מודל…':'Loading model…'}</p>}
    {error&&<div role="alert"><p>{anatomyLoadFailureMessage(error,language)}</p><button onClick={()=>retry(n=>n+1)}>{he?'ניסיון נוסף':'Retry'}</button></div>}
+   <AnatomyQualityControl language={language} value={quality} onChange={setQuality} disabled={!loaded||!!error}/>
    <div className="anatomy-viewer-stage anatomy-studio-stage" onPointerLeave={()=>setHover(null)} style={{display:error?'none':'block'}}>
     <div ref={host} className="anatomy-model-canvas" />
     {canTendons&&neural.enabled&&neuralStatus==='ready'&&neuralCard&&neural.selected&&<DetailedNeuralCard language={language} value={neural} tab={neuralTab} onTab={setNeuralTab} onClose={()=>{setNeuralCard(false);if(revealedMuscle)updateNeural({context:'related',selectedMuscle:selected?.learningId??'',isolate:true,origins:false});}} onChange={updateNeural} model={model} anchor={neuralAnchor} onFocusPath={()=>controller.current?.focusNeural(true)}/>}

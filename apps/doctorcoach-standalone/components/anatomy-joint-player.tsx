@@ -1,5 +1,8 @@
 'use client';
 import './anatomy-stage.css';
+import {AnatomyQualityControl} from './anatomy-quality-control';
+import type {AnatomyRenderQuality} from '../lib/anatomy-render-budget';
+import {useAnatomyInView} from '../hooks/use-anatomy-in-view';
 import './anatomy-joint-roles.css';
 import {useEffect,useRef,useState} from 'react';
 import {anatomyModels} from '../lib/anatomy-models';
@@ -17,6 +20,8 @@ export function AnatomyJointPlayer({language,initialMovement}:{language:'en'|'he
  const [region,setRegion]=useState(initial.region),[movementId,setMovementId]=useState(initial.id),[side,setSide]=useState<JointSide>('both');
  const movement=movementById(movementId)!;
  const [loaded,setLoaded]=useState(false),[error,setError]=useState(false),[attempt,setAttempt]=useState(0),[playing,setPlaying]=useState(false),[speed,setSpeed]=useState(1),[phase,setPhase]=useState(0),[reduced,setReduced]=useState(true);
+ const [quality,setQuality]=useState<AnatomyRenderQuality>('auto');const inView=useAnatomyInView(host,loaded);
+ useEffect(()=>{if(loaded)controller.current?.setRenderQuality(quality);},[loaded,quality]);
  const [reference,setReference]=useState(false),[bones,setBones]=useState(true),[muscles,setMuscles]=useState(true);
  const [scope,setScope]=useState<JointScope>('body');
  const [roleFilter,setRoleFilter]=useState<JointRoleFilter>('all'),[showPreview,setShowPreview]=useState(true),[preview,setPreview]=useState<string|null>(null),[previewView,setPreviewView]=useState<'auto'|'front'|'back'>('auto');
@@ -48,17 +53,17 @@ export function AnatomyJointPlayer({language,initialMovement}:{language:'en'|'he
   s.setJointRoleFilter(roleFilter);
   if(!showPreview||reference){setPreview(null);return;}
   try{setPreview(s.captureJointRoleReference(movement,side,roleFilter,previewView==='auto'?(profile?.view??'front'):previewView,playback.current.phase,bones,reference,muscles));}catch{setPreview(null);}
- },[movement,side,loaded,error,roleFilter,reference,showPreview,previewView,bones,muscles]);
+ },[movement,side,loaded,error,roleFilter,reference,showPreview,previewView,bones,muscles,quality]);
  useEffect(()=>{const media=matchMedia('(prefers-reduced-motion: reduce)');const sync=()=>{setReduced(media.matches);if(media.matches)stop();};const hide=()=>{if(document.hidden)stop();};sync();media.addEventListener('change',sync);document.addEventListener('visibilitychange',hide);return()=>{media.removeEventListener('change',sync);document.removeEventListener('visibilitychange',hide);};},[]);
  useEffect(()=>{
-  if(!playing||!loaded||error||reduced||reference||movement.status==='blocked')return;
+  if(!playing||!loaded||!inView||error||reduced||reference||movement.status==='blocked')return;
   let frame=0,last=0,rendered=0,labelled=0;
-  const tick=(now:number)=>{if(last)playback.current=advancePlayback(playback.current,(now-last)/1000,latest.current.movement);last=now;if(now-rendered>=1000/30){rendered=now;draw();if(now-labelled>=200){labelled=now;setPhase(playback.current.phase);}}frame=requestAnimationFrame(tick);};frame=requestAnimationFrame(tick);return()=>cancelAnimationFrame(frame);
- },[playing,loaded,error,reduced,reference,movement]);
+  const tick=(now:number)=>{if(last)playback.current=advancePlayback(playback.current,(now-last)/1000,latest.current.movement);last=now;if(now-rendered>=1000/(controller.current?.getAnimationFps()??30)){rendered=now;draw();if(now-labelled>=200){labelled=now;setPhase(playback.current.phase);}}frame=requestAnimationFrame(tick);};frame=requestAnimationFrame(tick);return()=>cancelAnimationFrame(frame);
+ },[playing,loaded,inView,error,reduced,reference,movement]);
  function reset(){stop();playback.current=resetPlayback(playback.current,movement);setPhase(playback.current.phase);draw();}
  const available=jointMovements.filter(m=>m.status==='prototype').length,channels=channelsFor(movement,side),first=channels[0],excursion=first?Math.abs(first.to-first.from):0;
  const associated=model.structures.filter(s=>s.layer==='muscle'&&s.side===(side==='both'?'right':side)&&movement.muscles.includes(s.learningId??s.id.replace(/^(left|right)-/,'')));
- return <section className="panel care-stack" data-joint-player data-movement={movementId} data-side={side} data-scope={scope} data-playing={playing?'true':'false'} data-reference={reference?'true':'false'} dir={he?'rtl':'ltr'} data-no-translate>
+ return <section className="panel care-stack" data-joint-player data-motion-in-view={String(inView)} data-movement={movementId} data-side={side} data-scope={scope} data-playing={playing?'true':'false'} data-reference={reference?'true':'false'} dir={he?'rtl':'ltr'} data-no-translate>
   <h2>{he?'תנועות מפרקים — עצמות ושרירים':'Joint movements — bones & muscles'}</h2>
   <p role="note">{he?'אב־טיפוס לימודי: צירי העצמות דורשים כיול אנטומי. זו אינה הדגמה קלינית מאומתת.':'Learning prototype: bone axes require anatomical calibration. This is not a clinically validated demonstration.'}</p>
   <div className="anatomy-region-list"><label>{he?'אזור':'Region'}<select aria-label={he?'אזור תנועה':'Movement region'} value={region} onChange={e=>{stop();setRegion(e.target.value);setMovementId(jointMovements.find(m=>m.region===e.target.value)!.id);}}>{jointRegions.map(([id,en,heName])=><option key={id} value={id}>{he?heName:en}</option>)}</select></label><label>{he?'תנועה':'Movement'}<select aria-label={he?'תנועת מפרק':'Joint movement'} value={movementId} onChange={e=>{stop();setMovementId(e.target.value);}}>{jointMovements.filter(m=>m.region===region).map(m=><option key={m.id} value={m.id}>{m[language]}{m.status==='blocked'?(he?' · לא זמין':' · Unavailable'):''}</option>)}</select></label><button type="button" className="button primary" disabled={!loaded||error||reduced||reference||movement.status==='blocked'} aria-pressed={playing} onClick={()=>{playback.current=togglePlayback(playback.current);setPlaying(playback.current.playing);setPhase(playback.current.phase);}}>{playing?(he?'⏸ עצירה':'⏸ Pause'):(he?'▶ הפעלה':'▶ Play')}</button></div>
@@ -68,6 +73,7 @@ export function AnatomyJointPlayer({language,initialMovement}:{language:'en'|'he
   {error&&<p role="alert">{he?'נתוני המודל או התנועה אינם זמינים.':'Model or movement data unavailable.'}<button onClick={()=>{stop();setAttempt(n=>n+1);}}>{he?'ניסיון נוסף':'Retry'}</button></p>}
   <div className="anatomy-region-list" aria-label={he?'היקף התצוגה':'View scope'}><button type="button" disabled={!loaded} aria-pressed={scope==='body'} onClick={()=>changeScope('body')}>{he?'גוף מלא':'Full body'}</button><button type="button" disabled={!loaded||movement.status==='blocked'} aria-pressed={scope==='joint'} onClick={()=>changeScope('joint')}>{he?'אזור המפרק':'Joint region'}</button></div>
   <p className="care-muted">{he?'תצוגת אזור המפרק מסתירה אזורים לא קשורים כדי להפחית עומס ציור, ושומרת את גאומטריית המקור ואת שלב התנועה.':'Joint region hides unrelated anatomy to reduce rendering work, preserving source geometry and playback phase.'}</p>
+  <AnatomyQualityControl language={language} value={quality} onChange={setQuality} disabled={!loaded||error}/>
   <div className={'joint-role-stage'+(!reference&&showPreview&&profile?' joint-role-stage-split':'')}>
    <div className="joint-role-visual"><small>{reference?(he?'מנח מקור — שרירים בצבעי תפקיד':'Source pose — muscle role colours'):(he?'תנועת עצמות בתלת־ממד':'3D bone motion')}</small><div className="anatomy-model-canvas anatomy-studio-stage" ref={host} data-joint-phase="0" style={{height:'min(52vh,440px)',minHeight:280,width:'100%',overflow:'hidden',borderRadius:20}}/></div>
    {!reference&&showPreview&&profile&&<div className="joint-role-preview" data-joint-role-preview><strong>{he?'מפת שרירים — מנח ייחוס סטטי':'Muscle map — static reference pose'}</strong>{preview?<img data-joint-role-image src={preview} alt={he?'שרירי התנועה במנח המקור בצבעים לפי תפקיד':'Source-pose muscles coloured by role'}/>:<p>{roleRows.some(e=>e.represented)?(he?'תצוגת הייחוס אינה זמינה כרגע. רשימת השרירים מופיעה בהמשך.':'Reference view unavailable right now. Muscle list is below.'):(he?'לקבוצה זו אין גאומטריית שריר במודל הנוכחי.':'No muscle geometry for this group in the current model.')}</p>}<label>{he?'מבט ייחוס':'Reference view'}<select aria-label={he?'מבט ייחוס':'Reference view'} value={previewView} onChange={e=>setPreviewView(e.target.value as typeof previewView)}><option value="auto">{he?'לפי התנועה':'By movement'}</option><option value="front">{he?'קדמי':'Front'}</option><option value="back">{he?'אחורי':'Back'}</option></select></label><small>{he?'אותם שרירים במנח המקור; התמונה אינה מונפשת.':'Same source muscles in a stationary pose; the image is not animated.'}</small></div>}

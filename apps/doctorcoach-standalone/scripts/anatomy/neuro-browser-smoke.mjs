@@ -79,7 +79,17 @@ try{
   await neuro3d.getByRole('button',{name:en?'Reset view':'איפוס תצוגה',exact:true}).click();await canvas.screenshot({path:join(evidence,'roots-'+language+'.png')});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.locator('[data-neuro-tab="atlas"]').click();await page.locator('[data-neural-graph="cervical"]').waitFor();assert.equal(await page.locator('canvas').count(),0);checks.push(language+' five educational modules, linked atlas, verified 3D load, isolation, camera and disposal');
   await page.goto('http://127.0.0.1:'+port+'/?lang='+language+'#learn',{waitUntil:'domcontentloaded'});
-  const sports=page.locator('[data-model-id="detailed"]');await sports.locator('canvas').waitFor();assert.equal(await sports.locator('[data-detailed-neural-toolbar]').count(),0);assert.notEqual(await sports.locator('.anatomy-model-canvas').getAttribute('data-neural-loaded'),'true');
+  const sports=page.locator('[data-model-id="detailed"]');await sports.locator('canvas').waitFor();
+  const qualityHost=sports.locator('.anatomy-model-canvas'),qualitySelect=sports.locator('[data-anatomy-quality-select]');
+  await page.waitForFunction(()=>document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset.anatomyQuality==='auto');
+  const readyMs=Number(await qualityHost.getAttribute('data-anatomy-scene-ready-ms'));assert.ok(Number.isFinite(readyMs)&&readyMs>=0);
+  const originalAsset=await qualityHost.getAttribute('data-anatomy-asset-cache');await qualitySelect.selectOption('economy');
+  await page.waitForFunction(()=>document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset.anatomyQuality==='economy');
+  assert.ok(Number(await qualityHost.getAttribute('data-anatomy-pixel-ratio'))<=1);assert.equal(await qualityHost.getAttribute('data-anatomy-animation-fps'),'20');
+  await qualitySelect.selectOption('detail');await page.waitForFunction(()=>document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset.anatomyQuality==='detail');
+  assert.equal(await qualityHost.getAttribute('data-anatomy-animation-fps'),'30');assert.equal(await qualityHost.getAttribute('data-anatomy-asset-cache'),originalAsset);assert.equal(await sports.locator('canvas').count(),1);
+  await qualitySelect.selectOption('auto');await page.waitForFunction(()=>document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset.anatomyQuality==='auto');
+  checks.push(language+' automatic mobile render budget, manual detail/economy, no new canvas or asset reload; source scene ready '+readyMs+' ms (synthetic browser)');assert.equal(await sports.locator('[data-detailed-neural-toolbar]').count(),0);assert.notEqual(await sports.locator('.anatomy-model-canvas').getAttribute('data-neural-loaded'),'true');
   await sports.locator('[data-atlas-preset="muscles"]').click();await page.waitForFunction(()=>{const d=document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset;return Number(d?.baseVisibleMuscles)>0&&d.baseVisibleBones==='0';});
   await sports.locator('[data-peel-superficial]').click();assert.equal(await sports.locator('[data-peel-superficial]').getAttribute('aria-pressed'),'true');await sports.locator('[data-peel-superficial]').click();
   await sports.getByRole('combobox',{name:en?'Select structure':'בחירת מבנה',exact:true}).selectOption('detail-acromial-part-of-right-deltoid');
@@ -241,6 +251,14 @@ try{
   await joint.screenshot({path:join(evidence,'joint-muscle-roles-'+language+'.png')});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   checks.push(language+' joint muscle roles, nonblank real source reference, filter preserves phase, isolated source role colours, single canvas');
+  // Observe the canvas visibility gate independently of motion preference.
+  await host.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));
+  await page.waitForFunction(()=>document.querySelector('[data-joint-player]')?.dataset.motionInView==='true');
+  await page.evaluate(()=>window.scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'}));
+  await page.waitForFunction(()=>document.querySelector('[data-joint-player]')?.dataset.motionInView==='false');
+  await host.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));
+  await page.waitForFunction(()=>document.querySelector('[data-joint-player]')?.dataset.motionInView==='true');
+  checks.push(language+' offscreen animation visibility gate restores in-view state');
 
 
 

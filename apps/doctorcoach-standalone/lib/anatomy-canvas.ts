@@ -1,3 +1,4 @@
+import {anatomyRenderBudget,anatomyAssetCacheLimit,currentAnatomyDevice,type AnatomyRenderQuality} from './anatomy-render-budget';
 import {createVerifiedAnatomyCache} from './verified-anatomy-cache';
 import {pickNearbyNerve} from './nerve-picking';
 import {AnatomyRendererUnavailableError} from './anatomy-load-status';
@@ -17,7 +18,7 @@ import type {JointScope} from './anatomy-joint-context';
 import type {JointRoleFilter} from './joint-muscle-roles';
 import {tendonTargets,tendonTarget,type TendonSide} from './sport-tendons';
 import type {NeuralLayerOptions,loadAnatomyNeuralLayer} from './anatomy-neural-layer';
-const publicAnatomyCache=createVerifiedAnatomyCache<AnatomyModel>(32*1024*1024);
+const publicAnatomyCache=createVerifiedAnatomyCache<AnatomyModel>(anatomyAssetCacheLimit(currentAnatomyDevice()));
 export type AnatomyCamera='front'|'back'|'left'|'right';
 /** A single owned scene. Render only on changes; stop listeners and free all GPU resources. */
 export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|null)=>void,signal:AbortSignal,options:{model?:AnatomyModel;onTendonPick?:(id:string|null)=>void;onNervePick?:(name:string,side:'left'|'right')=>void;onNerveAnchor?:(point:{x:number;y:number;width:number;height:number;visible:boolean})=>void;onPainPick?:(point:PainPoint,placement:'surface'|'centre',view:AnatomyCamera)=>void;camera?:CameraState|null;onCameraChange?:(state:CameraState)=>void;onAnchor?:(point:{x:number;y:number;width:number;height:number;obscured:boolean}|null)=>void;onHover?:(id:string|null)=>void;motion?:ExerciseMotionProfile;jointMotion?:{movement:JointMovement;side:JointSide}}={}){
@@ -43,7 +44,8 @@ export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|n
  try{if(options.motion&&options.jointMotion)throw new Error('Only one motion adapter per scene');if(options.motion)rig=createExerciseRig(model,meshes,modelSpec,options.motion);if(options.jointMotion){jointRig=createJointRig(model,meshes,modelSpec);jointRig.configure(options.jointMotion.movement,options.jointMotion.side);}}catch(cause){jointRig?.dispose();releaseModel();throw cause;}
  let renderer:THREE.WebGLRenderer;
  try{renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'low-power'});}catch(cause){rig?.dispose();jointRig?.dispose();releaseModel();throw new AnatomyRendererUnavailableError(cause);}
- renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.5));renderer.outputColorSpace=THREE.SRGBColorSpace;
+ let quality:AnatomyRenderQuality='auto',budget=anatomyRenderBudget(quality,Math.max(host.clientWidth,1),Math.max(host.clientHeight,1),currentAnatomyDevice());
+ renderer.setPixelRatio(budget.ratio);renderer.outputColorSpace=THREE.SRGBColorSpace;
  renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.0;
  const scene=new THREE.Scene();scene.add(model);
  const box=new THREE.Box3().setFromObject(model),center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());
@@ -120,9 +122,16 @@ export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|n
  const snapshot=():CameraState=>({position:camera.position.toArray() as [number,number,number],target:controls.target.toArray() as [number,number,number]});
  const remember=()=>options.onCameraChange?.(snapshot());controls.addEventListener('end',remember);
  const restored=readCameraState(options.camera);if(restored){camera.position.fromArray(restored.position);controls.target.fromArray(restored.target);controls.update();}
- let lastWidth=0,lastHeight=0;
- const resize=()=>{const width=Math.max(host.clientWidth,1),height=Math.max(host.clientHeight,1);if(width===lastWidth&&height===lastHeight)return;lastWidth=width;lastHeight=height;renderer.setSize(width,height);camera.aspect=width/height;camera.updateProjectionMatrix();render();};
- const observer=new ResizeObserver(resize);observer.observe(host);resize();
+ let lastWidth=0,lastHeight=0,lastRatio=0;
+ const resize=()=>{if(disposed)return;const width=Math.max(host.clientWidth,1),height=Math.max(host.clientHeight,1);budget=anatomyRenderBudget(quality,width,height,currentAnatomyDevice());
+  const changed=width!==lastWidth||height!==lastHeight||budget.ratio!==lastRatio;
+  Object.assign(host.dataset,{anatomyQuality:quality,anatomyQualityProfile:budget.profile,anatomyPixelRatio:budget.ratio.toFixed(3),anatomyAnimationFps:String(budget.fps)});
+  if(!changed)return;lastWidth=width;lastHeight=height;lastRatio=budget.ratio;
+  if(renderer.getPixelRatio()!==budget.ratio)renderer.setPixelRatio(budget.ratio);renderer.setSize(width,height);
+  host.dataset.anatomyRenderPixels=String(renderer.domElement.width*renderer.domElement.height);
+  camera.aspect=width/height;camera.updateProjectionMatrix();render();
+ };
+ const observer=new ResizeObserver(resize);observer.observe(host);resize();host.dataset.anatomySceneReadyMs=String(Math.round(performance.now()-assetStart));
  let down:{x:number;y:number}|null=null;const pointers=new Set<number>();let gesture=false;
  const pointerDown=(event:PointerEvent)=>{pointers.add(event.pointerId);if(pointers.size>1){gesture=true;down=null;}else {gesture=false;down={x:event.clientX,y:event.clientY};}};
  const raycaster=new THREE.Raycaster();
@@ -146,7 +155,7 @@ export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|n
   const distance=Math.max(extent.length()/2/Math.sin(halfFov)*1.1,controls.minDistance*1.1);
   controls.target.copy(target);camera.position.copy(target).addScaledVector(direction,distance);controls.update();render();remember();
  }
- return {dispose,snapshot,
+ return {dispose,snapshot,setRenderQuality(value:AnatomyRenderQuality){if(value!==quality){quality=value;resize();}},getAnimationFps(){return budget.fps;},
  async loadNeuralLayer(){if(neural)return;if(!options.onNervePick||modelSpec.id!=='detailed')throw Error('Neural layer unavailable');if(neuralLoading)return neuralLoading;
   neuralLoading=import('./anatomy-neural-layer').then(async m=>{const layer=await m.loadAnatomyNeuralLayer(center,modelSpec.asset.glbSha256,signal);if(disposed||signal.aborted){layer.dispose();throw Error('Aborted');}neural=layer;scene.add(layer.group);host.dataset.neuralLoaded='true';render();}).finally(()=>{neuralLoading=null;});return neuralLoading;
  },

@@ -1,5 +1,8 @@
 'use client';
 import './anatomy-stage.css';
+import {AnatomyQualityControl} from './anatomy-quality-control';
+import type {AnatomyRenderQuality} from '../lib/anatomy-render-budget';
+import {useAnatomyInView} from '../hooks/use-anatomy-in-view';
 import {useEffect,useRef,useState} from 'react';
 import {useLanguage} from './language-provider';
 import {anatomy3dLabEnabled} from '../lib/anatomy-lab';
@@ -19,6 +22,8 @@ function MotionPlayer({profile}:{profile:ExerciseMotionProfile}){
  const model=anatomyModels.find(m=>m.id===profile.modelId)!;
  const host=useRef<HTMLDivElement>(null),controller=useRef<Awaited<ReturnType<typeof createAnatomyCanvas>>|null>(null);
  const [loaded,setLoaded]=useState(false),[error,setError]=useState(false),[attempt,setAttempt]=useState(0);
+ const [quality,setQuality]=useState<AnatomyRenderQuality>('auto');const inView=useAnatomyInView(host,loaded);
+ useEffect(()=>{if(loaded)controller.current?.setRenderQuality(quality);},[loaded,quality]);
  const [mode,setMode]=useState<MotionMode>('motion'),[bones,setBones]=useState(true),[muscles,setMuscles]=useState(true);
  const [playing,setPlaying]=useState(false),[speed,setSpeed]=useState(1),[angle,setAngle]=useState(0),[reduced,setReduced]=useState(true),[picked,setPicked]=useState<string|null>(null);
  const phase=useRef(0),actualAngle=useRef(0),view=useRef({mode,bones,muscles});view.current={mode,bones,muscles};
@@ -35,23 +40,24 @@ function MotionPlayer({profile}:{profile:ExerciseMotionProfile}){
  useEffect(()=>{const q=matchMedia('(prefers-reduced-motion: reduce)');const sync=()=>{setReduced(q.matches);if(q.matches)setPlaying(false);};const hide=()=>{if(document.hidden)setPlaying(false);};sync();q.addEventListener('change',sync);document.addEventListener('visibilitychange',hide);return()=>{q.removeEventListener('change',sync);document.removeEventListener('visibilitychange',hide);};},[]);
  useEffect(()=>{apply(actualAngle.current);},[mode,bones,muscles,loaded]);
  useEffect(()=>{
-  if(!playing||!loaded||reduced||mode==='muscles')return;
+  if(!playing||!loaded||!inView||reduced||mode==='muscles')return;
   let frame=0,last=0,rendered=0,labelled=0;
   const tick=(now:number)=>{if(last)phase.current+=Math.min(now-last,100)/1000*speed;last=now;
-   if(now-rendered>=1000/30){rendered=now;const a=exercisePoseAngle(phase.current,profile);actualAngle.current=a;const v=view.current;controller.current?.setExercisePose(a,v.mode,v.bones,v.muscles);if(host.current)host.current.dataset.motionAngle=a.toFixed(2);if(now-labelled>=200){labelled=now;setAngle(a);}}
+   if(now-rendered>=1000/(controller.current?.getAnimationFps()??30)){rendered=now;const a=exercisePoseAngle(phase.current,profile);actualAngle.current=a;const v=view.current;controller.current?.setExercisePose(a,v.mode,v.bones,v.muscles);if(host.current)host.current.dataset.motionAngle=a.toFixed(2);if(now-labelled>=200){labelled=now;setAngle(a);}}
    frame=requestAnimationFrame(tick);
   };frame=requestAnimationFrame(tick);return()=>cancelAnimationFrame(frame);
- },[playing,loaded,reduced,mode,speed,profile]);
+ },[playing,loaded,inView,reduced,mode,speed,profile]);
  function seek(value:number){setPlaying(false);const a=boundedDegrees(value,profile.maxDegrees);actualAngle.current=a;phase.current=Math.acos(1-2*a/profile.maxDegrees)*profile.secondsPerRep/(2*Math.PI);setAngle(a);apply(a);if(host.current)host.current.dataset.motionAngle=a.toFixed(2);}
  function changeMode(value:MotionMode){seek(0);setMode(value);setPicked(null);}
  const roles=[['primary',he?'עיקריים':'Primary'],['secondary',he?'מסייעים':'Assisting'],['stabilizer',he?'מייצבים':'Stabilizers']] as const;
- return <section className="panel care-stack" dir={he?'rtl':'ltr'} aria-label={he?'אב־טיפוס תנועה אנטומית':'Anatomical motion prototype'} data-exercise-motion={profile.exerciseId} data-motion-playing={playing?'true':'false'} data-motion-mode={mode} data-no-translate>
+ return <section className="panel care-stack" dir={he?'rtl':'ltr'} aria-label={he?'אב־טיפוס תנועה אנטומית':'Anatomical motion prototype'} data-exercise-motion={profile.exerciseId} data-motion-in-view={String(inView)} data-motion-playing={playing?'true':'false'} data-motion-mode={mode} data-no-translate>
   <h3>{he?'כפיפת מרפקים במוט — אב־טיפוס קינמטי':'Barbell Biceps Curl — kinematic prototype'}</h3>
   <p role="note">{he?'תנועת עצמות ניסיונית; כיול צירי המפרקים והסקירה הקלינית ממתינים. אין הדמיה של אחיזת מוט, כוחות או כיווץ שרירים.':'Experimental bone motion; joint-axis calibration and clinical review are pending. Bar grip, forces and muscle contraction are not simulated.'}</p>
   <nav className="anatomy-region-list" aria-label={he?'מצב ההדגמה':'Demonstration mode'}>{([['motion',he?'הדגמת תנועה':'Movement demonstration'],['muscles',he?'שרירים פעילים — מנח ייחוס':'Active muscles — reference pose'],['joints',he?'שלד ומפרקים':'Skeleton and joints']] as const).map(([id,label])=><button key={id} type="button" aria-pressed={mode===id} onClick={()=>changeMode(id)}>{label}</button>)}</nav>
   {mode==='muscles'?<p role="status">{he?'העצמות והשרירים מוחזרים למנח המקורי. עיוות שרירים בתנועה חסום עד לאימות נקודות החיבור וה־Skinning.':'Bones and muscles return to the original pose. Moving muscle deformation is blocked until attachments and skinning are validated.'}</p>:<p>{he?'השרירים מוסתרים בזמן התנועה כדי לא להציג חיבורים שגויים. סמני המפרקים הם צירים סכמטיים, לא רקמות מפרק.':'Muscles are hidden during motion to avoid incorrect attachments. Joint markers are schematic axes, not joint tissues.'}</p>}
   {!loaded&&!error&&<p role="status">{he?'טוען את המודל האנטומי הקיים…':'Loading the existing anatomical model…'}</p>}
   {error&&<div role="alert"><p>{he?'המודל או נתוני המקור אינם זמינים להדגמה. האטלס וסרטון הביצוע נשארים זמינים.':'Model/source data unavailable for this demonstration. The atlas and execution video remain available.'}</p><button onClick={()=>{setPlaying(false);setAttempt(n=>n+1);}}>{he?'ניסיון נוסף':'Retry'}</button></div>}
+  <AnatomyQualityControl language={language} value={quality} onChange={setQuality} disabled={!loaded||error}/>
   <div ref={host} className="anatomy-model-canvas anatomy-studio-stage" data-motion-angle="0" style={{display:error?'none':'block',height:'min(55vh,480px)',minHeight:280,width:'100%',borderRadius:20,overflow:'hidden'}}/>
   <p className="care-muted">{he?'גרירה לסיבוב • צביטה או גלילה להגדלה':'Drag to rotate • Pinch or wheel to zoom'}</p>
   <div className="anatomy-region-list"><button type="button" disabled={!loaded||reduced||mode==='muscles'} aria-pressed={playing} onClick={()=>{setAngle(actualAngle.current);setPlaying(v=>!v);}}>{playing?(he?'עצירה':'Pause'):(he?'הפעלה':'Play')}</button><button type="button" disabled={!loaded} onClick={()=>{seek(0);setBones(true);setMuscles(true);controller.current?.setView('front');}}>{he?'איפוס תנועה':'Reset motion'}</button><button type="button" disabled={!loaded} onClick={()=>controller.current?.focus('right-radius')}>{he?'תקריב אמה':'Focus forearm'}</button><button type="button" disabled={!loaded} onClick={()=>controller.current?.setView('front')}>{he?'מבט קדמי':'Front view'}</button></div>
