@@ -88,7 +88,7 @@ const controllerProbe={name:'synthetic-workout-controller',enforce:'pre',transfo
  return code.slice(0,start)+code.slice(start,end).replace('return {','const syntheticController = {')+"\n if(typeof window!=='undefined')window.__workoutController=syntheticController;return syntheticController;"+code.slice(end);
 }};
 const server=await createServer({configFile:false,cacheDir:resolve('.sites-runtime/ui3-vite-cache'),define:{'process.env.NEXT_PUBLIC_DC_ANATOMY_TARGET':JSON.stringify('local-development')},resolve:{alias:{'@':resolve('.')}},root:fixture,publicDir:resolve('public'),plugins:[controllerProbe,react()],server:{host:'127.0.0.1',port:0,strictPort:false,fs:{allow:[resolve('.')]}}});
-let browser,trainingFixture,failSetWrites=false,failTrainingReads=false,patchGate=null,releasePatch=null,trainingReads=0,portraitAccountGate=null;const cleanups=[],errors=[],checks=[],workoutChecks=[];
+let browser,trainingFixture,failSetWrites=false,failTrainingReads=false,patchGate=null,releasePatch=null,trainingReads=0,portraitAccountGate=null,doctorDashboardGate=null,doctorDashboardDenied=false;const cleanups=[],errors=[],checks=[],workoutChecks=[];
 try{
  await server.listen();const origin=new URL(server.resolvedUrls.local[0]).origin;browser=await chromium.launch({executablePath:process.env.DC_CHROMIUM||undefined,headless:true,args:['--no-sandbox']});
  const context=await browser.newContext({viewport:{width:390,height:900},reducedMotion:'reduce'});
@@ -97,6 +97,8 @@ try{
   if(u.pathname==='/lab-motion/index.html'&&u.origin===origin)return route.fulfill({status:200,contentType:'text/html',body:'<!doctype html><h1>Powerlifting Judge fixture</h1>'});
   if(u.hostname!=='127.0.0.1')return route.abort();
   if(u.pathname==='/api/account'&&portraitAccountGate)await portraitAccountGate;
+  if(u.pathname==='/api/dashboard'&&doctorDashboardGate)await doctorDashboardGate;
+  if(u.pathname==='/api/dashboard'&&doctorDashboardDenied)return route.fulfill({status:403,json:{error:'Synthetic permission change'}});
   if(u.pathname==='/api/training'&&trainingFixture){
    if(r.method()==='GET')trainingReads++;
    if(failTrainingReads&&r.method()==='GET')return route.fulfill({status:503,json:{error:'Synthetic complete disconnection'}});
@@ -332,7 +334,7 @@ try{
   const reports={week:day,completedThisWeek:1,completedTotal:3,lastCompletedAt:now,programTitle:'Synthetic plan',programStarted:true,pendingCheckins:2};
   const dashboard={role:'clinician',canAdmin:false,newUsers:1,unread:3,clients:[{id:'synthetic-client',name:'Synthetic patient',phone:'',createdAt:now,unread:3,activity:reports,appointments:[{id:'today',title:'Synthetic visit',state:'scheduled',startsAt:now,paymentState:'unpaid'},{id:'other',title:'Later',state:'scheduled',startsAt:new Date(Date.now()+86400000).toISOString(),paymentState:'unpaid'}]}],reviews:[],requests:[],audit:[]};
   const pendingFile={id:'synthetic-doc',clientId:'synthetic-client',clientName:'Synthetic patient',filename:'Synthetic medical document.pdf',category:'blood',createdAt:now,review:{state:'pending',version:0,reviewerName:null,updatedAt:null,sharedNote:''}};
-  responses['/api/dashboard']=dashboard;responses['/api/appointments']={...responses['/api/appointments'],appointments:dashboard.clients[0].appointments.map(a=>({...responses['/api/appointments'].appointments[0],...a})),nextOffset:null};responses['/api/documents/reviews']={items:[pendingFile],limited:false};responses['/api/staff-review-queue']={items:[],limited:false};
+  responses['/api/dashboard']=dashboard;responses['/api/medical-labs']={items:[],limited:false};responses['/api/messages']={ownerId:'synthetic-doctor',threads:[{clientId:'synthetic-client',name:'Synthetic patient',channel:'medical',unread:3,latestAt:now,available:true}]};responses['/api/appointments']={...responses['/api/appointments'],appointments:dashboard.clients[0].appointments.map(a=>({...responses['/api/appointments'].appointments[0],...a})),nextOffset:null};responses['/api/documents/reviews']={items:[pendingFile],limited:false};responses['/api/staff-review-queue']={items:[],limited:false};
   responses['/api/user-management']={permission:'owner',users:[]};responses['/api/account']=account;
   const cases=[];
   for(const language of ['he','en'])for(const width of [320,390,1440]){
@@ -343,7 +345,8 @@ try{
    await page.waitForFunction(()=>location.hash==='#dashboard');
    const center=page.locator('[data-doctor-home]');await center.waitFor();
    await page.waitForFunction(()=>document.querySelector('[data-doctor-metric=documents] .doctor-work-metric-number')?.textContent==='1'&&document.querySelector('[data-doctor-metric=appointments] .doctor-work-metric-number')?.textContent==='1'&&document.querySelector('[data-doctor-metric=followups] .doctor-work-metric-number')?.textContent==='2'&&document.querySelector('[data-doctor-metric=overdue-tasks] .doctor-work-metric-number')?.textContent==='1');
-   assert.deepEqual(await center.locator('.doctor-work-metric-number').allTextContents(),['2','1','1','3','1','2','0']);
+   await page.waitForFunction(()=>Array.from(document.querySelectorAll('[data-doctor-home] .doctor-work-metric-number')).map(n=>n.textContent).join(',')==='0,2,1,1,3,1,2,0');
+   assert.deepEqual(await center.locator('.doctor-work-metric-number').allTextContents(),['0','2','1','1','3','1','2','0']);
    await center.locator('[data-doctor-metric=overdue-tasks]').click();assert.equal(await page.evaluate(()=>document.activeElement?.id),'doctor-overdue-tasks');assert.match(await page.locator('[data-open-consultation-task=synthetic-task] a').getAttribute('href'),/#team\?client=synthetic-client&tab=progress&focus=visit&record=synthetic-linked-visit/);
    assert.equal(await page.locator('.dc-premium-hero').count(),0,'Doctor work center is the first home, not training.');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
@@ -375,6 +378,20 @@ try{
   await page.goto(origin+'/?lang=en&delay=1');await page.locator('.content .care-empty[role=status]').waitFor();
   assert.equal(await page.locator('[data-doctor-home]').count(),0);
   await page.locator('.dc-find-shortcut').click();await page.waitForFunction(()=>location.hash==='#more');release();portraitAccountGate=null;await page.locator('.dc-directory-search').waitFor();assert.equal(await page.evaluate(()=>location.hash),'#more');
+  // A slow roster must not block authorized independent clinical queues or navigation.
+  let releaseRoster;doctorDashboardGate=new Promise(resolve=>{releaseRoster=resolve;});
+  try{
+   await page.setViewportSize({width:390,height:900});
+   await page.goto(origin+'/?lang=en&slowRoster=1#dashboard');
+   const center=page.locator('[data-doctor-home]');await center.waitFor({timeout:10000});
+   await page.waitForFunction(()=>{const count=id=>document.querySelector('[data-doctor-metric='+id+'] .doctor-work-metric-number')?.textContent;return count('documents')==='1'&&count('appointments')==='1'&&count('messages')==='3'&&count('reports')==='—'&&count('medical')==='—';},{},{timeout:10000});
+   assert.equal(await center.locator('[data-doctor-action=patients]').isEnabled(),true);
+  }finally{releaseRoster();doctorDashboardGate=null;}
+  await page.waitForFunction(()=>document.querySelector('[data-doctor-metric=reports] .doctor-work-metric-number')?.textContent==='2');
+  // A revoked permission must remove the independently mounted clinical surface.
+  doctorDashboardDenied=true;await page.goto(origin+'/?lang=en&deniedRoster=1#dashboard');
+  await page.getByRole('alert').filter({hasText:'Synthetic permission change'}).waitFor();
+  assert.equal(await page.locator('[data-doctor-home]').count(),0);doctorDashboardDenied=false;
   // A failed document request is never represented as zero.
   delete responses['/api/documents/reviews'];delete responses['/api/appointments'];await page.goto(origin+'/?lang=en&docerror=1');await page.locator('[data-doctor-home]').waitFor();await page.waitForFunction(()=>document.querySelector('[data-doctor-metric=documents] small')?.textContent==='Currently unavailable');assert.equal(await page.locator('[data-doctor-metric=documents] .doctor-work-metric-number').innerText(),'—');await page.waitForFunction(()=>document.querySelector('[data-doctor-metric=appointments] small')?.textContent==='Currently unavailable');assert.equal(await page.locator('[data-doctor-metric=appointments] .doctor-work-metric-number').innerText(),'—');
   // Role isolation: no patient, coach, signed-out or admin-only default redirects.

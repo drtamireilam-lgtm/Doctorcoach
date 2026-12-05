@@ -9,6 +9,11 @@ export function doctorInitialDestination(hash:string,account:{access:string;care
  if(hash&&hash!=='#launch')return null;
  return doctorHomeEnabled(account)?'dashboard':hash==='#launch'?'plan':null;
 }
+// An already verified account can open the shell while the roster is in flight.
+ // Explicit denial or a non-clinician response always takes precedence.
+export function doctorDashboardVisible(verifiedClinician:boolean,role:string|null|undefined,status:number){
+ return ![401,403,404].includes(status)&&(role==='clinician'||!role&&verifiedClinician);
+}
 type AppointmentSummary={id:string;state:string;startsAt:string|null};
 type ClientSummary={appointments:AppointmentSummary[];activity?:StaffActivity|null};
 export function doctorHomeCounts(clients:ClientSummary[],now=new Date()){
