@@ -45,7 +45,7 @@ export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|n
  // Separate, optional landmark layer. Existing asset inventory and validation are untouched.
  const tendonMarkers=new Map<string,THREE.Mesh<THREE.SphereGeometry,THREE.MeshBasicMaterial>>();
  const targets=tendonTargets(),targetById=new Map(targets.map(t=>[t.id,t]));
- let tendonMode=false,tendonSelection:string|null=null;
+ let tendonMode=false,tendonSelection:string|null=null,injuryMarker=false;
  if(modelSpec.id==='detailed'&&options.onTendonPick){
   const radius=Math.max(size.y*.006,.005),geometry=new THREE.SphereGeometry(radius,14,10);
   for(const t of targets){
@@ -114,7 +114,7 @@ export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|n
  const pointerDown=(event:PointerEvent)=>{pointers.add(event.pointerId);if(pointers.size>1){gesture=true;down=null;}else {gesture=false;down={x:event.clientX,y:event.clientY};}};
  const raycaster=new THREE.Raycaster();
  if(options.motion||options.jointMotion)raycaster.layers.enable(1);
- const pointerUp=(event:PointerEvent)=>{pointers.delete(event.pointerId);const point=down;down=null;if(gesture||!point||Math.hypot(event.clientX-point.x,event.clientY-point.y)>6)return;const bounds=renderer.domElement.getBoundingClientRect();raycaster.setFromCamera(new THREE.Vector2((event.clientX-bounds.left)/bounds.width*2-1,-(event.clientY-bounds.top)/bounds.height*2+1),camera);if(tendonMode){const pin=raycaster.intersectObjects([...tendonMarkers.values()].filter(m=>m.visible),false)[0];if(pin){options.onTendonPick?.(pin.object.name);return;}}
+ const pointerUp=(event:PointerEvent)=>{pointers.delete(event.pointerId);const point=down;down=null;if(gesture||!point||Math.hypot(event.clientX-point.x,event.clientY-point.y)>6)return;const bounds=renderer.domElement.getBoundingClientRect();raycaster.setFromCamera(new THREE.Vector2((event.clientX-bounds.left)/bounds.width*2-1,-(event.clientY-bounds.top)/bounds.height*2+1),camera);if(tendonMode||injuryMarker){const pin=raycaster.intersectObjects([...tendonMarkers.values()].filter(m=>m.visible),false)[0];if(pin){options.onTendonPick?.(pin.object.name);return;}}
  const hit=raycaster.intersectObjects(meshes.filter(m=>m.visible),false)[0];
  if(neuralOptions?.enabled&&neural){const picked=pickNearbyNerve(camera,bounds,event.clientX,event.clientY,event.pointerType,ray=>{const candidate=neural!.pick(ray);if(!candidate)return null;const body=neuralOptions!.xray?null:ray.intersectObjects(meshes.filter(m=>m.visible),false)[0];return !body||candidate.point.distanceTo(ray.ray.origin)<=body.distance+.0001?candidate:null;},neuralOptions.context==='none'||neuralOptions.xray&&!hit);if(picked){neuralHit=picked;options.onNervePick?.(picked.name,picked.side);return;}}
  if(tendonMode){const target=targets.find(t=>t.geometry===hit?.object.name);if(target)options.onTendonPick?.(target.id);return;}pickedAnchor=hit?{id:hit.object.name,point:hit.point.clone()}:null;onSelect(hit?.object.name??null);if(hit)options.onPainPick?.(normalizedPoint(hit.object.name,hit.point),'surface',painView());};
@@ -152,6 +152,20 @@ export async function createAnatomyCanvas(host:HTMLElement,onSelect:(id:string|n
   const c=neural.counts();Object.assign(host.dataset,{neuralEnabled:String(o.enabled),neuralNerves:String(c.nerves),neuralRoots:String(c.roots),neuralSelection:o.selected,neuralContext:o.context,neuralXray:String(o.xray),neuralLinkedMuscles:String(meshes.filter(m=>m.visible&&!!linked.get(modelSpec.structures.find(s=>s.id===m.name)?.learningId??'')).length),neuralBodyMeshes:String(meshes.filter(m=>m.visible).length)});render();
  },
  focusNeural(fullPath=false){if(!neural||!neuralOptions)return;const mesh=neural.meshFor(neuralOptions.selected,neuralOptions.side,fullPath);if(!mesh)return;const bounds=new THREE.Box3().setFromObject(mesh);if(fullPath&&neuralOptions.side==='both')for(const entry of neural.entries)if(entry.layer==='nerve'&&entry.name.replace(/\.[rl]$/,'')===neuralOptions.selected)bounds.expandByObject(entry.mesh);const p=fullPath?bounds.getCenter(new THREE.Vector3()):neural.surfacePoint(mesh),dir=camera.position.clone().sub(controls.target).normalize();const halfFov=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)*Math.min(camera.aspect,1));const distance=fullPath?bounds.getSize(new THREE.Vector3()).length()/2/Math.sin(halfFov)*1.15:size.y*.30;neuralHit=null;controls.target.copy(p);camera.position.copy(p).addScaledVector(dir,Math.max(controls.minDistance*1.1,distance));controls.update();render();remember();},
+ /** Educational healthy-tissue highlight; no simulated damage or diagnostic inference. */
+ updateInjury(g:{direct:readonly string[];context:readonly string[];marker?:string;nerve?:string},side:'left'|'right',showContext:boolean){
+  restoreNeuralMaterials();tendonMode=false;tendonSelection=null;injuryMarker=!!g.marker;selectedId=null;hoverId=null;pickedAnchor=null;
+  const direct=new Set(g.direct),context=new Set(g.context);
+  for(const [key,pin] of tendonMarkers){pin.visible=key===g.marker;pin.material.color.set(0xffbc49);pin.scale.setScalar(1.5);}
+  for(const mesh of meshes){const target=direct.has(mesh.name),related=context.has(mesh.name);mesh.visible=target||related&&(showContext||!direct.size&&!g.marker&&!g.nerve);
+   for(const mat of Array.isArray(mesh.material)?mesh.material:[mesh.material])if(mat instanceof THREE.MeshStandardMaterial){
+    mat.color.set(target?0xffb347:0xb1c8cf);mat.emissive.set(target?0xb35d00:0x153c46);mat.emissiveIntensity=target?.75:.35;
+    const translucent=!target&&(!!direct.size||!!g.marker||!!g.nerve);if(mat.transparent!==translucent)mat.needsUpdate=true;mat.transparent=translucent;mat.depthWrite=!translucent;mat.opacity=translucent?.32:1;
+   }
+  }
+  neuralOptions={enabled:!!g.nerve,selected:g.nerve??'',side,origins:false,nerves:true,isolate:true,xray:true,context:'all',selectedMuscle:''};neural?.update(neuralOptions);
+  Object.assign(host.dataset,{injuryDirect:String(meshes.filter(m=>m.visible&&direct.has(m.name)).length),injuryContext:String(meshes.filter(m=>m.visible&&context.has(m.name)).length),injuryMarker:g.marker??'',injuryNerve:g.nerve??'',injuryNerveMeshes:String(neural?.counts().nerves??0)});render();
+ },
  updateTendonMode(id:string|null,side:'both'|TendonSide,showMuscles:boolean){
   restoreNeuralMaterials();tendonMode=true;tendonSelection=id;const target=tendonTarget(id);const related=new Set(target?.related??[]);
   for(const [key,pin] of tendonMarkers){const t=targetById.get(key)!;pin.visible=side==='both'||t.side===side;pin.material.color.set(key===id?0x42e3c1:0xffd166);pin.scale.setScalar(key===id?1.4:1);}

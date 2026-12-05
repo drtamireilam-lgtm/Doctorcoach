@@ -147,6 +147,37 @@ try{
   }
   checks.push(language+' all 18 nerves: distinct route and function, isolated 3D path, 4 small-nerve touch picks');
   await sports.locator('[data-detailed-neural-toggle]').click();await page.waitForFunction(()=>document.querySelector('[data-model-id="detailed"] .anatomy-model-canvas')?.dataset.neuralEnabled==='false');assert.equal(await nerveCard.count(),0);assert.equal(await sports.locator('canvas').count(),1);checks.push(language+' one large atlas, registered nerves, source roots, linked muscles, separate layer presets, muscle-first reveal and actual local nerve touch');
+  await page.locator('[data-injury-atlas-entry]').click();
+  const injuries=page.locator('[data-sports-injury-atlas]');await injuries.waitFor();
+  const ic=injuries.locator('[data-injury-canvas]');
+  await page.waitForFunction(()=>document.querySelector('[data-sports-injury-atlas]')?.dataset.status==='ready');
+  await page.waitForFunction(()=>document.querySelector('[data-injury-canvas]')?.dataset.injuryMarker==='supraspinatus:right');
+  assert.equal(await page.locator('canvas').count(),1);
+  assert.equal(await injuries.getAttribute('data-injury-coverage'),'marker');
+  const injuryHash=await page.evaluate(()=>location.hash);
+  const all=[];for(const region of ['shoulder','elbow','wrist','back','hip','thigh','knee','ankle']){
+   await injuries.locator('[data-injury-region="'+region+'"]').click();
+   all.push(...await injuries.locator('[data-injury-select] option').evaluateAll(opts=>opts.map(x=>x.value)));
+  }
+  assert.equal(new Set(all).size,30);
+  await injuries.locator('[data-injury-region="thigh"]').click();
+  await injuries.locator('[data-injury-select]').selectOption('quadriceps-strain');await page.waitForFunction(()=>document.querySelector('[data-injury-canvas]')?.dataset.injuryDirect==='4');
+  await injuries.locator('[data-injury-side]').selectOption('left');await page.waitForFunction(()=>document.querySelector('[data-injury-canvas]')?.dataset.injuryDirect==='4');
+  await injuries.getByRole('button',{name:en?'Anatomical context':'מבנים סביבתיים',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-injury-canvas]')?.dataset.injuryContext==='0');
+  await injuries.locator('[data-injury-region="knee"]').click();await injuries.locator('[data-injury-select]').selectOption('acl-injury');
+  await page.waitForFunction(()=>{const d=document.querySelector('[data-injury-canvas]')?.dataset;return d?.injuryDirect==='0'&&d.injuryContext==='3';});
+  assert.equal(await injuries.getAttribute('data-injury-coverage'),'context');assert.match(await injuries.locator('[data-injury-coverage-note]').innerText(),en?/not separately modeled/:/אינם מיוצגים/);
+  await injuries.locator('[data-injury-region="ankle"]').click();await injuries.locator('[data-injury-select]').selectOption('achilles-tendinopathy');await page.waitForFunction(()=>document.querySelector('[data-injury-canvas]')?.dataset.injuryDirect==='1');
+  assert.equal(await ic.getAttribute('data-injury-marker'),'');
+  await injuries.locator('[data-injury-region="wrist"]').click();await injuries.locator('[data-injury-select]').selectOption('carpal-tunnel');
+  await page.waitForFunction(()=>{const d=document.querySelector('[data-injury-canvas]')?.dataset;return d?.injuryNerve==='Median nerve'&&d.injuryNerveMeshes==='1';});
+  await injuries.getByRole('button',{name:en?'Show nerve path':'הצג מסלול עצב',exact:true}).click();
+  assert.equal(await page.evaluate(()=>location.hash),injuryHash);assert.equal(await page.locator('canvas').count(),1);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await injuries.screenshot({path:join(evidence,'sport-injuries-'+language+'.png')});
+  await injuries.locator('[data-injury-region="back"]').click();await injuries.locator('[data-injury-select]').selectOption('lumbar-radiculopathy');
+  await page.waitForFunction(()=>document.querySelector('[data-injury-canvas]')?.dataset.injuryNerveMeshes==='0');
+  await page.locator('a[href="#learn"]').last().click();await page.locator('[data-model-id="detailed"] canvas').waitFor();assert.equal(await page.locator('canvas').count(),1);
+  checks.push(language+' 30 sports injury cards, muscle/tendon/nerve highlights, missing ligament context, bilingual one-scene lifecycle');
 
 
  }

@@ -1,0 +1,19 @@
+.sports-injury-atlas{min-width:0}
+.injury-atlas-regions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.injury-atlas-regions button{min-height:44px;border:1px solid var(--border);background:transparent;color:inherit;border-radius:10px;padding:8px;overflow-wrap:anywhere}
+.injury-atlas-regions button[aria-pressed=true]{background:#174d47;color:#fff;border-color:#64d1b4}
+.injury-atlas-filters{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:8px}
+.injury-atlas-filters label{display:grid;gap:4px;min-width:0;font-size:.85rem}
+.injury-atlas-filters select{width:100%;min-width:0;min-height:44px}
+.injury-atlas-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:12px;align-items:start}
+.injury-atlas-card{display:grid;gap:7px;border:1px solid var(--border);border-radius:14px;padding:14px;min-width:0}
+.injury-atlas-card h2,.injury-atlas-card p{margin:0}
+.injury-atlas-card p{line-height:1.5}
+.injury-atlas-legend{display:flex;flex-wrap:wrap;gap:9px;font-size:.8rem}
+.injury-atlas-legend span{display:flex;align-items:center;gap:5px}.injury-atlas-legend i{display:inline-block;width:12px;height:12px;border-radius:50%;background:#ffbc49}.injury-atlas-legend .injury-context{background:#93b8c2}
+.injury-coverage{font-size:.82rem;color:var(--muted);padding:8px;border:1px solid var(--border);border-radius:7px}
+.injury-atlas-visual{min-width:0}.injury-atlas-controls button{min-height:44px}
+.injury-safety{padding:12px;border:1px solid var(--border);border-radius:10px}
+@media(max-width:640px){.injury-atlas-layout{grid-template-columns:minmax(0,1fr)}.injury-atlas-regions{grid-template-columns:repeat(2,minmax(0,1fr))}.injury-atlas-card{padding:10px}.injury-atlas-filters{grid-template-columns:minmax(0,1fr) minmax(0,93px)}}
+.injury-atlas-visual .anatomy-viewer-stage{height:clamp(380px,56vh,560px);min-height:380px;position:relative;overflow:hidden;border:1px solid var(--border);border-radius:16px}
+.injury-atlas-visual .anatomy-model-canvas{height:100%;width:100%;min-width:0}.injury-atlas-visual canvas{display:block;max-width:100%}
