@@ -102,6 +102,13 @@ jobs:
       - name: Clinical nutrition pathway and privacy on mobile
         if: matrix.engine == 'chromium' && matrix.lang == 'he'
         run: node --experimental-strip-types scripts/clinical-nutrition-browser.mjs
+      - name: Clinical home independent loading and authorization isolation
+        if: matrix.engine == 'chromium' && matrix.lang == 'he'
+        env:
+          DC_DOCTOR_HOME_ONLY: '1'
+          DC_UI3_THEME: dark
+          DC_UI3_EVIDENCE: .sites-runtime/pilot-evidence/doctor-home
+        run: node --experimental-strip-types scripts/premium-ui-3-browser-smoke.mjs
       - name: Retain synthetic evidence, including failed cases
         if: always()
         uses: actions/upload-artifact@v4
