@@ -27,7 +27,8 @@ try{
   const url=new URL(req.url,'http://localhost');if(!url.pathname.startsWith('/api/'))return next();
   const respond=(code,data)=>{res.statusCode=code;res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));};
   try{
-   if(denied&&url.pathname==='/api/training')return respond(401,{error:'signed out'});
+   if(denied&&['/api/training','/api/training/bootstrap'].includes(url.pathname))return respond(401,{error:'signed out'});
+   if(url.pathname==='/api/training/bootstrap'&&req.method==='GET')return respond(200,{program:{items:[prescription],split:null,access:{canStart:true,canBuild:true,mode:'self',programId:null},workoutPreference:{mode:'fixed',version:0}},feed:await f.training.feed(client.userId),logs:[],favorites:[]});
    if(url.pathname==='/api/program')return respond(200,{items:[prescription],split:null,access:{canStart:true,canBuild:true,mode:'self',programId:null},workoutPreference:{mode:'fixed',version:0}});
    if(url.pathname==='/api/logs')return respond(200,{logs:[]});
    if(url.pathname==='/api/favorites')return respond(200,{favorites:[]});
