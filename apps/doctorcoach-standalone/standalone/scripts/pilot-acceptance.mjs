@@ -52,6 +52,15 @@ async function api(page,path,body,method=body===undefined?'GET':'POST'){
  return page.evaluate(async({path,body,method})=>{const r=await fetch(path,{method,cache:'no-store',headers:{'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:r.status,value:await r.json()};},{path,body,method});
 }
 async function json(page,path,body,method){const r=await api(page,path,body,method);assert.equal(r.status,200,path+': '+JSON.stringify(r.value));return r.value;}
+// Serialize real authenticated reads in the runner rather than scheduling async
+// fetches in the page's animation-frame polling loop. A navigation cannot leave
+// another polling fetch behind, and a real HTTP/authentication failure still fails.
+async function waitForTraining(page,predicate,label){
+ const deadline=Date.now()+20000;
+ do{if(predicate(await json(page,'/api/training')))return;await new Promise(resolve=>setTimeout(resolve,100));}while(Date.now()<deadline);
+ assert.fail('Timed out verifying persisted training: '+label);
+}
+
 async function touchQuickValues(page,row,fields,ranges,lang,width){
  const cdp=await page.context().newCDPSession(page);
  async function drag(range,to){
@@ -252,7 +261,7 @@ async function workoutJourney(r,page,lang,width,owner){
   const panel=row.locator('[data-opening-reason=increase]');await panel.waitFor();assert.equal(await fields.nth(0).inputValue(),'60');
   await panel.screenshot({path:resolve(evidence,`${lang}-${width}-opening-history.png`)});
   await panel.getByRole('button',{name:lang==='he'?'בחירת האומדן לסט הראשון':'Use estimate for first set'}).click();
-  await page.waitForFunction(async()=>{const r=await fetch('/api/training');const d=await r.json();const s=d.active?.items?.[0]?.results?.[0];return s?.weight===61.5&&s.weightSource==='manual'&&!s.done;});
+  await waitForTraining(page,d=>{const s=d.active?.items?.[0]?.results?.[0];return s?.weight===61.5&&s.weightSource==='manual'&&!s.done;},'manual opening load');
   assert.equal(await fields.nth(0).inputValue(),'61.5');assert.equal((await json(page,'/api/program')).items[0].weight,60);
   (report.smartTraining53??=[]).push({language:lang,width,priorWorkouts:2,initial:60,applied:61.5,manual:true,planUnchanged:true});console.log('PASS Smart Training 5.3 opening estimate persisted',lang,width);
  }
@@ -267,11 +276,10 @@ async function workoutJourney(r,page,lang,width,owner){
  // The UI may have applied the saved response while a read on another
  // Worker request still observes the prior version. Verify the exact persisted
  // values from a fresh GET; never accept a rounded, manual or stale load.
- await page.waitForFunction(async ({expectedNext,workoutReps})=>{
-  const response=await fetch('/api/training',{cache:'no-store'});if(!response.ok)return false;
-  const data=await response.json(),results=data.active?.items?.[0]?.results;
+ await waitForTraining(page,data=>{
+  const results=data.active?.items?.[0]?.results;
   return results?.[0]?.done===true&&results[0].actualRpe===6&&results[0].amount===workoutReps&&results[0].weight===60&&results[1].weightSource==='automatic'&&Math.abs(results[1].weight-expectedNext)<0.0001;
- },{expectedNext,workoutReps});
+ },'automatic next-set load');
  session=(await json(page,'/api/training')).active;assert.equal(session.items[0].results[0].actualRpe,6);assert.equal(session.items[0].results[0].amount,workoutReps);assert.equal(session.items[0].results[0].weight,60);
  assert.equal(session.items[0].results[1].weightSource,'automatic');
  assert.ok(Math.abs(session.items[0].results[1].weight-expectedNext)<0.0001,'continuous recommendation must not be rounded to equipment increments: actual '+session.items[0].results[1].weight);
@@ -291,7 +299,7 @@ async function workoutJourney(r,page,lang,width,owner){
   await nextRow.screenshot({path:resolve(evidence,`${lang}-${width}-stale-auto-load.png`)});
   await nextRow.getByRole('button',{name:lang==='he'?/השתמשו באומדן המעודכן/:/Use updated estimate/}).click();
   await nextRow.locator('[data-load-state=automatic]').waitFor();
-  await page.waitForFunction(async weight=>{const r=await fetch('/api/training');const data=await r.json();return Math.abs(data.active?.items?.[0]?.results?.[1]?.weight-weight)<1e-6;},freshEstimate);
+  await waitForTraining(page,data=>Math.abs(data.active?.items?.[0]?.results?.[1]?.weight-freshEstimate)<1e-6,'refreshed next-set load');
   session=(await json(page,'/api/training')).active;
   const restored=await json(page,'/api/training',{action:'set',id:session.id,version:session.version,exerciseId:'goblet',setIndex:0,done:true,amount:workoutReps,weight:60,actualRpe:6,autoNextLoad:true,step:0},'PATCH');
   session=restored.session??restored;assert.ok(Math.abs(session.items[0].results[1].weight-firstNextLoad)<1e-6);
