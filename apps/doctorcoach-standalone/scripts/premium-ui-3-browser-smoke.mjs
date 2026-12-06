@@ -417,9 +417,9 @@ try{
    await page.setViewportSize({width,height:900});
    for(const section of ['pro','consult','contact']){
     await page.goto(origin+'/?lang='+language+'&ownerWidth='+width+'#'+section);await page.locator('.dc-ui3').waitFor();await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
-    if(section==='pro'){await page.locator('.team-card h2').waitFor();assert.equal(await page.locator('.team-card').count(),1);assert.match(await page.locator('.team-card h2').innerText(),language==='he'?/תמיר עילם/:/Tamir Eilam/);}
+    if(section==='pro'){const names=page.locator('.team-card h2');await names.first().waitFor();assert.equal(await names.count(),2);assert.deepEqual(await names.allTextContents(),language==='he'?['ד״ר תמיר עילם','ליאור זליקסון']:['Dr. Tamir Eilam','Lior Zelikson']);assert.equal(await page.locator('.team-card').nth(1).locator('img.team-portrait').count(),0);assert.equal(await page.locator('.team-card').nth(1).locator('a[href="#nutrition"]').count(),1);}
     if(section==='consult'){await page.locator('.consultation-workspace .service-catalog .service-card').first().waitFor();assert.equal(await page.locator('.consultation-workspace .service-catalog .service-card').count(),3);}
-    const content=await page.locator('main').innerText();assert.doesNotMatch(content,/נדב|Nadav|ליאור זליקסון|Lior Zelikson|Retired coach service|Retired dietitian service/iu);assert.doesNotMatch(await page.locator('main a[href]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href')).join(' ')),/nadav\.ron|liorzelikson|נדב/u);
+    const content=await page.locator('main').innerText();assert.doesNotMatch(content,/נדב|Nadav|Retired coach service|Retired dietitian service/iu);assert.doesNotMatch(await page.locator('main a[href]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href')).join(' ')),/nadav\.ron|liorzelikson|נדב/u);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:join(evidence,`owner-${section}-${language}-${width}.png`),fullPage:true});cases.push({language,width,section});
    }
   }
