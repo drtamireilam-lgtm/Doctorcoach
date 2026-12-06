@@ -839,8 +839,20 @@ try{
    await entry.fill('');await consent.check();await provider.click();await page.waitForFunction(text=>document.querySelector('[data-set-voice-transcript]')?.value===text,providerText);
    assert.equal(await page.evaluate(()=>window.providerStarts),1);assert.equal(await consent.isChecked(),false);assert.equal(await provider.isDisabled(),true);
    await review.click();await apply.waitFor();
-   failSetWrites=true;await apply.click();await second.locator('.unsaved-note').waitFor();await page.waitForFunction(()=>!document.querySelectorAll('.set-line')[1]?.querySelector('.set-save')?.disabled);persisted=(await trainingFixture.training.feed(client.userId)).active;assert.equal(persisted.completedSets,1);
-   failSetWrites=false;await second.locator('.set-save').click();await second.locator('[data-completed-summary]').waitFor();persisted=(await trainingFixture.training.feed(client.userId)).active;assert.equal(persisted.completedSets,2);assert.equal(persisted.items[0].results[1].weight,62.5);assert.equal(persisted.items[0].results[1].actualRpe,8);assert.equal(persisted.items[0].results[0].weight,60);
+   // Explicit set saves now enter the durable device queue before the PATCH.
+   // A server rejection must retain the reviewed values, show pending sync,
+   // and never claim that the account has saved the set.
+   failSetWrites=true;await apply.click();
+   const sync=page.locator('.dc-workout-sync'),retry=sync.getByRole('button',{name:t('בדוק חיבור וסנכרן','Check connection and sync'),exact:true});
+   await second.locator('[data-completed-summary] strong').filter({hasText:t('נשמר במכשיר — ממתין לסנכרון','Saved on device — pending sync')}).waitFor();
+   await sync.getByRole('alert').waitFor();await page.waitForFunction(()=>document.querySelector('[data-save-state]')?.getAttribute('data-save-state')==='pending');
+   assert.equal(await second.locator('.set-edit').isDisabled(),true);
+   assert.equal(await page.locator('.finish-card .button.primary').isDisabled(),true);
+   persisted=(await trainingFixture.training.feed(client.userId)).active;assert.equal(persisted.completedSets,1);assert.equal(persisted.items[0].results[1].done,false);
+   failSetWrites=false;await retry.click();await sync.waitFor({state:'hidden'});
+   await second.locator('[data-completed-summary] strong').filter({hasText:t('נשמר','Saved')}).waitFor();
+   await page.waitForFunction(()=>document.querySelector('[data-save-state]')?.getAttribute('data-save-state')==='saved');
+   persisted=(await trainingFixture.training.feed(client.userId)).active;assert.equal(persisted.completedSets,2);assert.equal(persisted.items[0].results[1].weight,62.5);assert.equal(persisted.items[0].results[1].actualRpe,8);assert.equal(persisted.items[0].results[0].weight,60);
    cases.push({language,width,local:true,fallback:true,webkitProviderOptIn:true,explicitApproval:true,nextLoad:true,retry:true});console.log('PASS active set voice',language,width,theme);
   }
   assert.deepEqual(errors,[]);await writeFile(join(evidence,'set-voice-results.json'),JSON.stringify({theme,cases,errors},null,2));
