@@ -99,6 +99,12 @@ try{
   if(u.pathname==='/api/account'&&portraitAccountGate)await portraitAccountGate;
   if(u.pathname==='/api/dashboard'&&doctorDashboardGate)await doctorDashboardGate;
   if(u.pathname==='/api/dashboard'&&doctorDashboardDenied)return route.fulfill({status:403,json:{error:'Synthetic permission change'}});
+  // The synthetic shell must serve the current bootstrap contract, not a false 401.
+  // Stateful workout fixtures deliberately exercise the supported legacy fallback.
+  if(u.pathname==='/api/training/bootstrap'&&r.method()==='GET'){
+   if(trainingFixture)return route.fulfill({status:404,json:{error:'Synthetic legacy training route'}});
+   return route.fulfill({json:{program:responses['/api/program'],feed:responses['/api/training'],logs:responses['/api/logs'].logs,favorites:responses['/api/favorites'].favorites}});
+  }
   if(u.pathname==='/api/training'&&trainingFixture){
    if(r.method()==='GET')trainingReads++;
    if(failTrainingReads&&r.method()==='GET')return route.fulfill({status:503,json:{error:'Synthetic complete disconnection'}});
