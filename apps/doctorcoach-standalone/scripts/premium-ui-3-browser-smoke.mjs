@@ -649,9 +649,10 @@ try{
    const originalTraining=responses['/api/training'];
    responses['/api/training']={...feed,history:history.map(s=>({...s,items:[...s.items,{...s.items[0],exerciseId:'deadlift',name:'דדליפט',results:[{done:true,amount:5,weight:100,actualRpe:8}],sets:1}],plannedSets:4,completedSets:4})),stats:{...feed.stats,sets:16}};
    await page.goto(`${origin}/?lang=${language}#history`);await page.reload();
-   const dashboard=page.locator('.dc-progress-dashboard');await dashboard.waitFor({state:'attached'});
+   const dashboard=page.locator('.dc-progress-dashboard');
    const report=page.locator('.dc-weekly-prominent');await report.locator('.dc-weekly-smart').waitFor();assert.equal(await page.locator('.weekly-progress').count(),1);
-   assert.equal(await page.evaluate(()=>!!(document.querySelector('.dc-weekly-prominent').compareDocumentPosition(document.querySelector('.dc-progress-dashboard'))&Node.DOCUMENT_POSITION_FOLLOWING)),true);
+   // Performance 2 mounts the strength dashboard only after visiting its topic.
+   assert.equal(await dashboard.count(),0,'Strength dashboard must not mount before opening the strength topic');
    await report.locator('[data-weekly-previous]').click();await report.locator('[data-smart-week="'+shiftDay(currentWeek(),-7)+'"]').waitFor();
    assert.equal(await report.locator('.dc-weekly-next-goal').count(),0);
    await report.locator('[data-weekly-next]').click();await report.locator('[data-smart-week="'+currentWeek()+'"]').waitFor();
@@ -661,6 +662,8 @@ try{
 
    await page.locator('[data-month-summary] .dc-month-metrics').waitFor();
    await page.locator('[data-progress-topic=strength]').click();
+   await dashboard.waitFor();assert.equal(await report.isVisible(),false);
+   assert.equal(await page.evaluate(()=>!!(document.querySelector('.dc-weekly-prominent').compareDocumentPosition(document.querySelector('.dc-progress-dashboard'))&Node.DOCUMENT_POSITION_FOLLOWING)),true);
    await dashboard.locator('[data-progress-exercise="bench"]').waitFor();assert.equal(await dashboard.locator('[data-progress-kpi="workouts"] strong').innerText(),'4');
    assert.equal(await dashboard.locator('[data-progress-exercise]').count(),2);
    await dashboard.locator('[data-progress-exercise="deadlift"]').click();assert.equal(await dashboard.locator('[data-progress-exercise="deadlift"]').getAttribute('aria-pressed'),'true');

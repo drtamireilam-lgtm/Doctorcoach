@@ -5,7 +5,7 @@ import {Popover,PopoverContent,PopoverTrigger} from './ui/popover';
 import {useCareResource,useCareAction,careRequest} from '../hooks/use-care';
 import {useLanguage} from './language-provider';
 import {notificationCenterCategories,notificationCopy,notificationDismissible,notificationGroups,notificationKind,type NotificationItem,type NotificationFilter} from '../lib/notification-center';
-import {revealWorkoutHistory} from '../lib/workout-history-navigation';
+import {scheduleWorkoutHistoryReveal} from '../lib/workout-history-navigation';
 import type {HomeNotificationFeed as Feed} from '../lib/home-actions';
 const categories={training:{he:'אימונים',en:'Training',icon:Dumbbell},progress:{he:'התקדמות',en:'Progress',icon:Trophy},team:{he:'הצוות',en:'Team',icon:MessageSquare},appointments:{he:'תורים',en:'Appointments',icon:CalendarDays},rehab:{he:'שיקום',en:'Rehabilitation',icon:HeartPulse}};
 export function NotificationBell({go,ownerId,onFeed,refreshKey}:{go:(section:string)=>boolean|void;ownerId:string;onFeed?:(feed:Feed|null)=>void;refreshKey?:string}){
@@ -26,7 +26,7 @@ export function NotificationBell({go,ownerId,onFeed,refreshKey}:{go:(section:str
    let attempts=0;const reveal=()=>{const node=document.getElementById(target);if(node){node.scrollIntoView({block:'start',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});node.focus({preventScroll:true});}else if(++attempts<90)requestAnimationFrame(reveal);};requestAnimationFrame(reveal);
   }
   if(kind==='weekly'){const week=item.id.slice(7);try{sessionStorage.setItem('doctorcoach-weekly-report',week);}catch{}window.dispatchEvent(new CustomEvent('doctorcoach-weekly-report',{detail:{week}}));}
-  if(kind==='record'||kind==='followup'){const id=item.id.slice(item.id.indexOf(':')+1);let attempts=0;const reveal=()=>{if(!revealWorkoutHistory(id)&&++attempts<8)requestAnimationFrame(reveal);};requestAnimationFrame(reveal);}
+  if(kind==='record'||kind==='followup'){const id=item.id.slice(item.id.indexOf(':')+1);scheduleWorkoutHistoryReveal(id);}
  }
  function openPreferences(){if(!openSection('settings'))return;try{sessionStorage.setItem('doctorcoach-settings-topic','notifications');}catch{}window.dispatchEvent(new CustomEvent('doctorcoach-settings-topic',{detail:'notifications'}));}
  const time=(at:string)=>new Intl.DateTimeFormat(he?'he-IL':'en-GB',{timeZone:'Asia/Jerusalem',dateStyle:'medium',timeStyle:'short'}).format(new Date(at));

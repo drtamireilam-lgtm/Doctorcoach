@@ -4,7 +4,7 @@ import {BrainCircuit} from 'lucide-react';
 import {useLanguage} from './language-provider';
 import {personalIntelligence,intelligenceActions} from '../lib/doctorcoach-intelligence';
 import {exercises} from '../lib/content';
-import {revealWorkoutHistory} from '../lib/workout-history-navigation';
+import {scheduleWorkoutHistoryReveal} from '../lib/workout-history-navigation';
 import {requestProgressTopic} from '../lib/progress-topics';
 import type {TrainingFeed} from '../lib/training';
 import type {WellnessBundle} from '../lib/wellness';
@@ -25,7 +25,7 @@ export function DoctorCoachIntelligence({feed,wellness,go}:{feed:TrainingFeed;we
   <div className="care-stack" data-intelligence-actions><h4>{t('הפעולות שלי השבוע','My actions this week')}</h4>{actions.map((action,i)=>{
    if(action.kind==='pain')return <a key={i} className="button secondary" href={action.href}>{t('לסקירת דיווח הכאב: ','Review pain report: ')}<bdi>{action.label}</bdi></a>;
    const label=action.kind==='performance'?t('לביצועים ולהנחיות האימון הקיימות','Open performance & existing training guidance'):action.kind==='readiness'?t('להשלמת דיווח מוכנות','Complete readiness check-in'):action.kind==='workout'?t('לאימון האחרון שתועד השבוע','Open latest recorded workout'):t('להיסטוריית האימונים','Open workout history');
-   return <button key={i} className="button secondary" type="button" onClick={()=>{if(action.kind==='readiness'){go('readiness');return;}requestProgressTopic('strength');if(action.sessionId){let attempts=0;const reveal=()=>{if(!revealWorkoutHistory(action.sessionId!)&&++attempts<30)requestAnimationFrame(reveal);};requestAnimationFrame(reveal);}}}>{label}</button>;
+   return <button key={i} className="button secondary" type="button" onClick={()=>{if(action.kind==='readiness'){go('readiness');return;}requestProgressTopic('strength');if(action.sessionId)scheduleWorkoutHistoryReveal(action.sessionId);}}>{label}</button>;
   })}</div>
   <p className="care-muted">{t('התובנות אינן אבחנה או אישור להתאמן. הן לא משנות משקלים, תוכנית או טיפול אוטומטית. דיווח חסר אינו נחשב לתוצאה תקינה.','Insights are not a diagnosis or clearance to train. They do not automatically change loads, programs or treatment. Missing reports are not treated as normal results.')}</p>
  </section>;
