@@ -1,5 +1,5 @@
 import {analyzePoseMotion} from './pose-motion.mjs';
-import {assessPose,POSE_EDGES} from './pose.mjs';
+import {assessPose,POSE_EDGES,usableLandmark} from './pose.mjs';
 
 // Only complete, continuous, single-person observations qualify. These are
 // joint-centre proxies; never promote them into official surface/bar judgments.
@@ -99,7 +99,16 @@ export function simpleChooseSubject(frames,{width,height,duration,liftHint=null}
  const observed=reviewed.filter(x=>x.report.lift&&x.report.rows.length);
  const coverage=Math.max(0,...reviewed.map(x=>x.report.coverage??0));
  const reason=observed.length>1||reviewed.some(x=>x.report.reason==='ambiguous')?'ambiguous':coverage<.45?'coverage':'no-cycle';
- if(observed.length!==1)return {report:{...empty,coverage,reason},samples:frames.map(f=>blank(f.t))};
+ if(observed.length!==1){
+  // Explicit squat choice permits a single observed track preview, but never a lift verdict.
+  // Do not choose a person if multiple tracks or competing candidates are present.
+  if(!observed.length&&liftHint==='squat'&&reviewed.length===1&&coverage>=.45&&reason==='no-cycle'){
+   const samples=reviewed[0].samples;
+   const sides=['left','right'].map(side=>({side,count:samples.filter(s=>simpleDepthAt(s,side)).length})).sort((a,b)=>b.count-a.count);
+   return {report:{...empty,coverage,reason,depthPreview:true,previewSide:sides[0].count?sides[0].side:null,subjectVerified:false},samples};
+  }
+  return {report:{...empty,coverage,reason},samples:frames.map(f=>blank(f.t))};
+ }
  return {...observed[0],report:{...observed[0].report,subject:'unique-motion-candidate',subjectVerified:false}};
 }
 
@@ -128,6 +137,21 @@ export function simpleReviewChecks(lift,row){
  return result;
 }
 
+
+// Pure image-space geometry. Positive y means the marked hip is lower in the image.
+// Automatic points are joint centres, not the competition-rule anatomical surfaces.
+export function simpleDepthGeometry(hip,knee,{manual=false}={}){
+ const valid=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1;
+ if(!valid(hip)||!valid(knee))return null;
+ if(!manual&&(!usableLandmark(hip)||!usableLandmark(knee)))return null;
+ const delta=hip.y-knee.y, difference=Math.round(delta*1000)/10;
+ return {hip:{x:hip.x,y:hip.y},knee:{x:knee.x,y:knee.y},difference,relation:Math.abs(delta)<=.02?'level':delta>0?'below':'above',source:manual?'manual-surface':'joint-centres'};
+}
+export function simpleDepthAt(sample,side){
+ if(sample?.status!=='measured'||sample.personCount!==1||!['left','right'].includes(side))return null;
+ return simpleDepthGeometry(sample.points?.[side==='left'?23:24],sample.points?.[side==='left'?25:26]);
+}
+
 export function initSimpleJudge({loadModel}){
  const doc=document, el=id=>doc.getElementById(id), file=el('simpleFile'),v=el('simplePlayer'),overlay=el('simpleOverlay'),status=el('simpleStatus'),results=el('simpleResults'),events=el('simpleEvents'),save=el('simpleSave'),cancel=el('simpleCancel'),panel=el('simpleJudge');
  if(!file||!v||typeof v.getContext==='function'||!overlay||typeof overlay.getContext!=='function'||typeof doc.querySelector!=='function')return;
@@ -136,16 +160,16 @@ export function initSimpleJudge({loadModel}){
  const en=()=>doc.documentElement.lang==='en';
  const say=(he,english)=>en()?english:he;
  const statusText=(he,english)=>{status.textContent=say(he,english);};
- const state={epoch:0,url:null,samples:[],frames:[],hint:null,report:null,running:false,exporting:false,raf:null,recorder:null};
+ const state={epoch:0,url:null,samples:[],frames:[],hint:null,report:null,manualDepth:null,depthDraft:null,running:false,exporting:false,raf:null,recorder:null};
  const finite=Number.isFinite;
  const setBusy=busy=>{state.running=busy;file.disabled=busy||state.exporting;cancel.hidden=!busy&&!state.exporting;save.disabled=busy||state.exporting||!state.report;v.controls=!busy&&!state.exporting;};
  function stop(){
-  state.epoch++;v.pause();if(state.recorder?.state==='recording')state.recorder.stop();
+  state.epoch++;endDepthEdit();v.pause();if(state.recorder?.state==='recording')state.recorder.stop();
   state.exporting=false;setBusy(false);
  }
  function clear(){
-  stop();state.samples=[];state.frames=[];state.hint=null;state.report=null;results.hidden=true;events.replaceChildren();el('simpleSummary').textContent='';el('simpleChecks').textContent='';
-  save.hidden=true;overlay.hidden=true;
+  stop();state.samples=[];state.frames=[];state.hint=null;state.report=null;state.manualDepth=null;state.depthDraft=null;results.hidden=true;events.replaceChildren();el('simpleSummary').textContent='';el('simpleChecks').textContent='';
+  save.hidden=true;overlay.hidden=true;if(el('simpleDepthTools'))el('simpleDepthTools').hidden=true;
   if(state.url)URL.revokeObjectURL(state.url);state.url=null;v.removeAttribute('src');v.load();v.hidden=true;
  }
  function waitEvent(name,token,action,ready){
@@ -165,32 +189,99 @@ export function initSimpleJudge({loadModel}){
   const scale=Math.min(1,960/Math.max(v.videoWidth,v.videoHeight));
   const w=Math.max(2,Math.round(v.videoWidth*scale/2)*2),h=Math.max(2,Math.round(v.videoHeight*scale/2)*2);
   if(overlay.width!==w||overlay.height!==h){overlay.width=w;overlay.height=h;}
+  const rect=v.getBoundingClientRect?.();
+  if(rect?.width&&rect?.height&&overlay.style){overlay.style.width=rect.width+'px';overlay.style.height=rect.height+'px';}
   return true;
  }
  const activeRow=at=>state.report?.rows.find(r=>at>=(r.descentStart??r.bottomAt)-.12&&at<=r.ascentEnd+.12);
+ const depthEnabled=()=>state.report&&(state.report.lift||state.hint)==='squat';
+ const exactManual=at=>state.manualDepth&&Math.abs(at-state.manualDepth.at)<=.035?state.manualDepth.geometry:null;
+ function depthLabels(g){
+  return {hip:g.source==='manual-surface'?say('קפל ירך (סומן ידנית)','Hip crease (manual)'):say('מרכז הירך','Hip centre'),
+   knee:g.source==='manual-surface'?say('מעל הברך (סומן ידנית)','Top of knee (manual)'):say('מרכז הברך','Knee centre'),
+   relation:g.relation==='below'?say('הירך נמוכה מהקו','Hip below line'):g.relation==='above'?say('הירך גבוהה מהקו','Hip above line'):say('קרוב לגובה הקו','Near line')};
+ }
+ function drawDepth(context,w,h,g){
+  const {hip,knee}=g, labels=depthLabels(g),hx=hip.x*w,hy=hip.y*h,ky=knee.y*h,kx=knee.x*w;
+  const lw=Math.max(3,w*.008),r=Math.max(5,w*.016),fs=Math.max(10,Math.min(w*.038,h*.046));
+  // Full reference across the athlete, with a contrasting outline and a vertical gap.
+  const x0=Math.max(0,Math.min(hx,kx)-w*.17),x1=Math.min(w,Math.max(hx,kx)+w*.17);
+  context.save();context.lineCap='round';context.shadowColor='#101010';context.shadowBlur=Math.max(2,w*.006);
+  const line=(color,width,x,y,x2,y2)=>{context.strokeStyle=color;context.lineWidth=width;context.beginPath();context.moveTo(x,y);context.lineTo(x2,y2);context.stroke();};
+  line('#153122',lw+3,x0,ky,x1,ky);line('#39f568',lw,x0,ky,x1,ky);
+  context.setLineDash([Math.max(3,w*.012),Math.max(3,w*.009)]);line('#ffffff',Math.max(2,lw*.55),hx,ky,hx,hy);context.setLineDash([]);
+  context.fillStyle='#ff3535';context.strokeStyle='#ffffff';context.lineWidth=Math.max(1.5,w*.004);context.beginPath();context.arc(hx,hy,r,0,Math.PI*2);context.fill();context.stroke();
+  context.fillStyle='#39f568';context.beginPath();context.arc(kx,ky,r*.55,0,Math.PI*2);context.fill();
+  context.shadowBlur=0;context.font='bold '+fs+'px system-ui';context.textBaseline='middle';context.textAlign='center';
+  // Labels live in a dedicated bar to avoid covering anatomical marks.
+  const bar=fs*3.25,y=Math.max(hy,ky)>h-bar-r?0:h-bar;context.fillStyle='rgba(10,20,28,.92)';context.fillRect(0,y,w,bar);
+  context.fillStyle='#39f568';context.fillText(labels.knee,w/2,y+fs*.63,w*.94);
+  context.fillStyle='#ff7777';context.fillText(labels.hip,w/2,y+fs*1.55,w*.94);
+  context.fillStyle='white';context.fillText(labels.relation+' · '+Math.abs(g.difference).toFixed(1)+'% H',w/2,y+fs*2.53,w*.94);
+  context.restore();
+ }
  function marks(context,w,h,at){
   const row=activeRow(at),s=simpleNearestSample(state.samples,at);
-  if(!row||!s)return;
-  const p=s.points;
-  context.lineWidth=Math.max(2,w*.004);context.strokeStyle='#82eccb';context.fillStyle='#82eccb';
-  for(const [i,j] of POSE_EDGES){if(!p[i]||!p[j])continue;context.beginPath();context.moveTo(p[i].x*w,p[i].y*h);context.lineTo(p[j].x*w,p[j].y*h);context.stroke();}
-  for(const pt of p.slice(11)){if(!pt)continue;context.beginPath();context.arc(pt.x*w,pt.y*h,Math.max(2,w*.005),0,Math.PI*2);context.fill();}
-  // Never mislabel joint centres as hip crease or top of kneecap.
-  if(state.report.lift==='squat'&&Math.abs(at-row.bottomAt)<=.115){
-   const hip=p[row.side==='left'?23:24],knee=p[row.side==='left'?25:26];
-   if(hip&&knee){context.save();context.strokeStyle='#75efab';context.setLineDash([Math.max(4,w*.012),Math.max(4,w*.008)]);context.beginPath();context.moveTo(Math.max(0,Math.min(hip.x,knee.x)*w-w*.08),knee.y*h);context.lineTo(Math.min(w,Math.max(hip.x,knee.x)*w+w*.08),knee.y*h);context.stroke();context.restore();context.fillStyle='#ff6978';context.beginPath();context.arc(hip.x*w,hip.y*h,Math.max(4,w*.009),0,Math.PI*2);context.fill();}
+  if(row&&s){
+   const p=s.points;
+   context.lineWidth=Math.max(2,w*.004);context.strokeStyle='#82eccb';context.fillStyle='#82eccb';
+   for(const [i,j] of POSE_EDGES){if(!p[i]||!p[j])continue;context.beginPath();context.moveTo(p[i].x*w,p[i].y*h);context.lineTo(p[j].x*w,p[j].y*h);context.stroke();}
+   for(const pt of p.slice(11)){if(!pt)continue;context.beginPath();context.arc(pt.x*w,pt.y*h,Math.max(2,w*.005),0,Math.PI*2);context.fill();}
+   const label=at<row.bottomAt-.12?say('ירידה','Descent'):Math.abs(at-row.bottomAt)<=.12?say('תחתית משוערת','Estimated bottom'):say('עלייה','Ascent');
+   const fs=Math.max(12,w*.034);context.font='bold '+fs+'px system-ui';context.fillStyle='rgba(10,20,28,.88)';context.fillRect(0,0,w,fs*2.8);context.fillStyle='white';context.textAlign='center';context.fillText(label+' · '+at.toFixed(2)+'s',w/2,fs*1.1,w*.94);context.font=Math.max(10,w*.025)+'px system-ui';context.fillText(say('מרכזי מפרקים בלבד – לא שיפוט','Joint centres only – not a ruling'),w/2,fs*2.15,w*.94);
   }
-  const label=at<row.bottomAt-.12?say('ירידה','Descent'):Math.abs(at-row.bottomAt)<=.12?say('תחתית משוערת','Estimated bottom'):say('עלייה','Ascent');
-  const fs=Math.max(12,w*.034);context.font='bold '+fs+'px system-ui';context.fillStyle='rgba(10,20,28,.88)';context.fillRect(0,0,w,fs*2.8);context.fillStyle='white';context.textAlign='center';context.fillText(label+' · '+at.toFixed(2)+'s',w/2,fs*1.1);context.font=Math.max(10,w*.025)+'px system-ui';context.fillText(say('מרכזי מפרקים בלבד – לא שיפוט','Joint centres only – not a ruling'),w/2,fs*2.15);
+  if(!depthEnabled())return;
+  const manual=exactManual(at),g=state.depthDraft&&!state.exporting?null:(manual||(row&&s?simpleDepthAt(s,row.side):null));
+  if(g)drawDepth(context,w,h,g);
+  else if(state.report.depthPreview&&!state.depthDraft&&s){
+   // Fixed side chosen by observed coverage over the track; never blend sides or fill gaps.
+   const preview=simpleDepthAt(s,state.report.previewSide);if(preview)drawDepth(context,w,h,preview);
+  }
+  // In selection mode a first landmark is shown without inventing the second.
+  const d=state.depthDraft;
+  if(d&&d.knee&&Math.abs(at-d.at)<=.035&&!state.exporting){context.save();context.strokeStyle='#39f568';context.lineWidth=Math.max(3,w*.008);context.beginPath();context.moveTo(0,d.knee.y*h);context.lineTo(w,d.knee.y*h);context.stroke();context.restore();}
+ }
+ function endDepthEdit(){state.depthDraft=null;overlay.classList?.remove('simple-depth-picking');if(el('simpleDepthCancel'))el('simpleDepthCancel').hidden=true;}
+ function updateDepthTools(){
+  const tools=el('simpleDepthTools');if(!tools)return;
+  tools.hidden=!depthEnabled();
+  el('simpleDepthMark').disabled=state.running||state.exporting;el('simpleDepthMark').textContent=say('סימון מדויק ידני בפריים','Mark anatomical points on frame');
+  el('simpleDepthCancel').textContent=say('ביטול סימון','Cancel marking');
+  el('simpleDepthReset').textContent=say('מחיקת סימון ידני','Clear manual marking');
+  el('simpleDepthReset').hidden=!state.manualDepth;
+  const g=exactManual(v.currentTime);
+  const info=el('simpleDepthInfo');const message=state.depthDraft?(state.depthDraft.knee?say('עכשיו געו בקפל הירך באותו צד.','Now tap the hip crease on the same side.'):say('געו בחלק העליון של הברך בצד הגלוי.','Tap the top of the visible knee.')):g?say('סימון ידני בפריים זה: ','Manual frame annotation: ')+depthLabels(g).relation+say(' · לא שיפוט רשמי',' · not an official ruling'):say('קו ירוק: גובה הברך. נקודה אדומה: הירך. אוטומטית מוצגים מרכזי מפרקים בלבד.','Green line: knee height. Red dot: hip. Automatic marks use joint centres only.');
+  if(info.textContent!==message)info.textContent=message;
+ }
+ function beginDepthEdit(){
+  if(!depthEnabled()||state.running||state.exporting||v.seeking||v.readyState<2)return;
+  v.pause();state.depthDraft={at:v.currentTime,knee:null};overlay.classList?.add('simple-depth-picking');
+  el('simpleDepthCancel').hidden=false;updateDepthTools();paint();overlay.scrollIntoView?.({block:'center'});
+ }
+ overlay.addEventListener('click',e=>{
+  const d=state.depthDraft;if(!d||!v.paused||v.seeking||Math.abs(v.currentTime-d.at)>.035)return;
+  const rect=overlay.getBoundingClientRect();if(!rect.width||!rect.height)return;
+  const pt={x:(e.clientX-rect.left)/rect.width,y:(e.clientY-rect.top)/rect.height};
+  if(pt.x<0||pt.x>1||pt.y<0||pt.y>1)return;
+  if(!d.knee){d.knee=pt;updateDepthTools();paint();return;}
+  const geometry=simpleDepthGeometry(pt,d.knee,{manual:true});if(!geometry)return;
+  state.manualDepth={at:d.at,geometry};endDepthEdit();updateDepthTools();paint();
+ });
+ if(el('simpleDepthMark')){
+  el('simpleDepthMark').onclick=beginDepthEdit;
+  el('simpleDepthCancel').onclick=()=>{endDepthEdit();updateDepthTools();paint();};
+  el('simpleDepthReset').onclick=()=>{state.manualDepth=null;endDepthEdit();updateDepthTools();paint();};
  }
  function paint(){
   if(!resize()||!state.report)return;
   ctx.clearRect(0,0,overlay.width,overlay.height);marks(ctx,overlay.width,overlay.height,v.currentTime);
+  if(state.depthDraft&&(v.seeking||Math.abs(v.currentTime-state.depthDraft.at)>.035))endDepthEdit();
+  updateDepthTools();
  }
  function loop(){
   if(!v.paused||state.exporting){paint();state.raf=requestAnimationFrame(loop);}else state.raf=null;
  }
- v.addEventListener('play',()=>{if(state.raf===null)loop();});for(const e of ['seeked','pause','timeupdate'])v.addEventListener(e,paint);
+ v.addEventListener('play',()=>{endDepthEdit();if(state.raf===null)loop();});for(const e of ['seeked','pause','timeupdate'])v.addEventListener(e,paint);
  function show(){
   const r=state.report;if(!r)return;
   results.hidden=false;overlay.hidden=false;events.replaceChildren();
@@ -204,7 +295,7 @@ export function initSimpleJudge({loadModel}){
   el('simpleChecks').textContent=r.rows.length?say('ירוק = אות תנועה שנצפה, כתום = דורש סקירה, אפור = לא ניתן לקבוע. לא אישור שיפוט רשמי.','Green = observed motion signal, amber = review, grey = cannot determine. Not an official ruling.'):(reasons[r.reason]||say('הניתוח חסר.','Analysis unavailable.'))+(Number.isFinite(r.coverage)?say(' כיסוי פריימים: ',' Frame coverage: ')+Math.round(r.coverage*100)+'%':'');
   const choice=doc.createElement('div');choice.className='simple-lift-choice';
   const prompt=doc.createElement('p');prompt.textContent=say('סוג ההרמה לא נכון? בחרו כדי לסרוק מחדש את אותן התצפיות:','Wrong lift? Choose to recheck the same observations:');choice.append(prompt);
-  for(const kind of Object.keys(names)){const b=doc.createElement('button');b.type='button';b.textContent=names[kind];b.disabled=state.hint===kind||state.running||state.exporting;b.onclick=()=>{if(state.running||state.exporting)return;state.hint=kind;selectReport();};choice.append(b);}
+  for(const kind of Object.keys(names)){const b=doc.createElement('button');b.type='button';b.textContent=names[kind];b.disabled=state.hint===kind||state.running||state.exporting;b.onclick=()=>{if(state.running||state.exporting)return;state.hint=kind;state.manualDepth=null;endDepthEdit();selectReport();};choice.append(b);}
   if(state.frames.length)events.append(choice);
   const descriptions={
    'depth-proxy':say('יחס מרכז ירך–ברך (לא קפל ירך)','Hip–knee centre proxy (not hip crease)'),
@@ -272,7 +363,7 @@ export function initSimpleJudge({loadModel}){
  async function exportVideo(){
   if(state.running||state.exporting||!state.report?.rows.length)return;
   const token=state.epoch;
-  state.exporting=true;setBusy(false);statusText('מכינים סרטון מסומן…','Preparing annotated video…');
+  endDepthEdit();state.exporting=true;setBusy(false);statusText('מכינים סרטון מסומן…','Preparing annotated video…');
   let stream,recorder;
   try{
    const canvas=doc.createElement('canvas');resize();canvas.width=overlay.width;canvas.height=overlay.height;
