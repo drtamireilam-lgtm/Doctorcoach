@@ -33,15 +33,17 @@ test('deadlift-like ascent with hands below hips is not confused with squat',()=
 
 test('file selection alone invokes model scan and returns a clear result without any second action',async()=>{
  const {initSimpleJudge}=await import('../src/simple-judge.mjs');
+ const draws=[];
  class E{
-  constructor(){this.hidden=false;this.disabled=false;this.children=[];this.listeners={};this.textContent='';}
+  constructor(){this.hidden=false;this.disabled=false;this.children=[];this.listeners={};this.textContent='';this.style={};this.classList={add(){},remove(){}};}
   append(...n){this.children.push(...n);} replaceChildren(){this.children=[];}
   addEventListener(k,cb){(this.listeners[k]??=[]).push(cb);}
   removeEventListener(k,cb){this.listeners[k]=(this.listeners[k]??[]).filter(x=>x!==cb);}
-  emit(k){for(const f of [...(this.listeners[k]??[])])f();}
-  getContext(){return {clearRect(){},drawImage(){}};}
+  emit(k,event){for(const f of [...(this.listeners[k]??[])])f(event);}
+  getBoundingClientRect(){return {width:200,height:300,left:10,top:20};}
+  getContext(){return {clearRect(){},drawImage(){},save(){},restore(){},beginPath(){},moveTo(x,y){draws.push(['move',x,y]);},lineTo(x,y){draws.push(['line',x,y]);},stroke(){},fill(){},setLineDash(){},arc(x,y,r){draws.push(['arc',x,y,r]);},fillRect(){},fillText(t){draws.push(['text',t]);}};}
  }
- const ids=['simpleFile','simplePlayer','simpleOverlay','simpleStatus','simpleResults','simpleEvents','simpleSave','simpleCancel','simpleJudge','simpleSummary','simpleChecks','simpleVerdict','language'];
+ const ids=['simpleFile','simplePlayer','simpleOverlay','simpleStatus','simpleResults','simpleEvents','simpleSave','simpleCancel','simpleJudge','simpleSummary','simpleChecks','simpleVerdict','language','simpleDepthTools','simpleDepthInfo','simpleDepthMark','simpleDepthCancel','simpleDepthReset'];
  const els=Object.fromEntries(ids.map(k=>[k,new E()]));
  const player=els.simplePlayer;
  player.getContext=undefined;player.videoWidth=512;player.videoHeight=910;player.duration=.8;player.readyState=2;player.seeking=false;player.paused=true;player._t=0;
@@ -54,6 +56,16 @@ test('file selection alone invokes model scan and returns a clear result without
   els.simpleFile.files=[new Blob(['video'],{type:'video/mp4'})];els.simpleFile.onchange();
   for(let i=0;i<100&&els.simpleStatus.textContent!=='הניתוח הסתיים';i++)await new Promise(r=>setTimeout(r,5));
   assert.equal(loaded,1);assert.equal(samples,4);assert.equal(els.simpleResults.hidden,false);assert.match(els.simpleSummary.textContent,/לא ניתן/);assert.equal(els.simpleVerdict.textContent,'אין מספיק תצפיות לקביעת שיפוט');assert.equal(els.simpleFile.disabled,false);
+  const squat=els.simpleEvents.children[0].children.find(e=>e.textContent==='סקוואט');
+  assert.ok(squat);squat.onclick();assert.equal(els.simpleDepthTools.hidden,false);
+  els.simpleDepthMark.onclick();
+  els.simpleOverlay.emit('click',{clientX:130,clientY:170});
+  assert.match(els.simpleDepthInfo.textContent,/קפל הירך/);
+  els.simpleOverlay.emit('click',{clientX:90,clientY:230});
+  assert.match(els.simpleDepthInfo.textContent,/סימון ידני בפריים זה.*הירך נמוכה/);
+  assert.ok(draws.some(d=>d[0]==='arc'&&Math.abs(d[1]-els.simpleOverlay.width*.4)<.001&&Math.abs(d[2]-els.simpleOverlay.height*.7)<.001));
+  assert.ok(draws.some(d=>d[0]==='text'&&d[1].includes('סומן ידנית')));
+  els.simpleDepthReset.onclick();assert.match(els.simpleDepthInfo.textContent,/קו ירוק/);
  }finally{globalThis.document=old;}
 });
 
@@ -112,4 +124,31 @@ test('failure reason distinguishes no body evidence from no complete cycle',asyn
  const still=seq.map(s=>({t:s.t,people:[{...seq[0],t:s.t}]}));
  assert.equal(simpleChooseSubject(empty,dims).report.reason,'coverage');
  assert.equal(simpleChooseSubject(still,dims).report.reason,'no-cycle');
+});
+test('squat overlay uses visible points and reports signed image-space difference',async()=>{
+ const {simpleDepthGeometry,simpleDepthAt}=await import('../src/simple-judge.mjs');
+ const hip=pt(.4,.64),knee=pt(.61,.56);
+ const g=simpleDepthGeometry(hip,knee);
+ assert.equal(g.relation,'below');assert.equal(g.difference,8);assert.equal(g.source,'joint-centres');
+ assert.equal(simpleDepthGeometry(pt(.4,.50),knee).relation,'above');
+ assert.equal(simpleDepthGeometry(pt(.4,.57),knee).relation,'level');
+ assert.equal(simpleDepthGeometry({...hip,visibility:.3},knee),null);
+ assert.equal(simpleDepthGeometry({...hip,x:1.2},knee),null);
+ assert.equal(simpleDepthAt({status:'ambiguous',personCount:2,points:[]},'left'),null);
+ const s=fixture('squat')[6];assert.equal(simpleDepthAt(s,'left').source,'joint-centres');assert.equal(simpleDepthAt(s,'right'),null);
+});
+test('manual landmarks are explicitly marked, never a legal-depth verdict',async()=>{
+ const {simpleDepthGeometry}=await import('../src/simple-judge.mjs');
+ const g=simpleDepthGeometry({x:.4,y:.75},{x:.65,y:.6},{manual:true});
+ assert.equal(g.source,'manual-surface');assert.equal(g.relation,'below');assert.equal(g.difference,15);
+ assert.equal(g.officialJudgment,undefined);
+ assert.equal(simpleDepthGeometry({x:.4,y:.75},{x:.65,y:.6}),null);
+});
+test('explicit squat selection can preview a single observed track without inventing a rep',async()=>{
+ const {simpleChooseSubject}=await import('../src/simple-judge.mjs');
+ const seq=fixture('squat'),frames=seq.map(s=>({t:s.t,people:[{...seq[0],t:s.t}]})),dims={width:512,height:910,duration:2.6};
+ const result=simpleChooseSubject(frames,{...dims,liftHint:'squat'});
+ assert.equal(result.report.depthPreview,true);assert.equal(result.report.previewSide,'left');assert.equal(result.report.lift,null);assert.equal(result.report.rows.length,0);assert.equal(result.report.officialJudgment,null);
+ assert.equal(simpleChooseSubject(frames,dims).report.depthPreview,undefined);
+ assert.equal(simpleChooseSubject(frames.map(f=>({...f,people:[...f.people,shiftSubject(f.people[0],.32)]})),{...dims,liftHint:'squat'}).report.depthPreview,undefined);
 });
