@@ -359,7 +359,7 @@ export function initSimpleJudge({loadModel}){
  function syncGuideUI(){
   const tools=el('simpleGuideTools');if(!tools)return;
   const plan=simpleGuidedPlan(state.report,v.duration),toggle=el('simpleGuidePlay'),message=el('simpleGuideInfo');
-  tools.hidden=!plan.length;
+  tools.hidden=!plan.length;if(tools.dataset)tools.dataset.phase=state.guideStage?.phase??'idle';
   toggle.disabled=state.running||state.exporting;
   toggle.textContent=state.guiding?say('עצירת סקירה','Stop review'):say('▶ נגן ניתוח מודרך','▶ Play guided review');
   const cue=guideText(state.guideStage);
