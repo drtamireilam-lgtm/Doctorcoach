@@ -59,13 +59,14 @@ function simpleBodyAnchor(sample,width,height){
  if(size<.04||size>.85)return null;
  return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,size};
 }
+export const SIMPLE_MAX_PEOPLE=5;
 export function simpleChooseSubject(frames,{width,height,duration,liftHint=null}){
  const dims={width,height,duration,liftHint},blank=t=>({t,status:'no-pose',personCount:0,points:[],angles:{}});
  if(!Array.isArray(frames)||!frames.length||frames.length>300||!Number.isFinite(width)||!Number.isFinite(height)||width<16||height<16)return {report:{lift:null,rows:[],reason:'invalid',officialJudgment:null},samples:[]};
  const tracks=[];let next=0,overloaded=false;
  for(const [fi,frame] of frames.entries()){
   if(!Number.isFinite(frame.t)||(fi&&frame.t<=frames[fi-1].t))return {report:{lift:null,rows:[],reason:'invalid',officialJudgment:null},samples:[]};
-  const candidates=(frame.people??[]).slice(0,2).map(sample=>({sample:{...sample,t:frame.t},anchor:simpleBodyAnchor(sample,width,height)})).filter(c=>c.anchor);
+  const candidates=(frame.people??[]).slice(0,SIMPLE_MAX_PEOPLE).map(sample=>({sample:{...sample,t:frame.t},anchor:simpleBodyAnchor(sample,width,height)})).filter(c=>c.anchor);
   const pairs=[];
   for(const [ci,c] of candidates.entries())for(const tr of tracks){
    const gap=frame.t-tr.last;
@@ -86,7 +87,7 @@ export function simpleChooseSubject(frames,{width,height,duration,liftHint=null}
    if(used.has(ci))continue;
    // Unresolved near-collision is a discontinuity, not a new guessed identity.
    if(pairs.some(x=>x.ci===ci))continue;
-   if(tracks.length>=12){overloaded=true;break;}
+   if(tracks.length>=24){overloaded=true;break;}
    tracks.push({id:++next,last:frame.t,anchor:c.anchor,samples:new Map([[fi,c.sample]])});
   }
  }
@@ -389,6 +390,7 @@ export function initSimpleJudge({loadModel}){
  function show(){
   const r=state.report;if(!r)return;
   results.hidden=false;overlay.hidden=false;events.replaceChildren();
+  if(results.dataset){results.dataset.lift=r.lift??'';results.dataset.reason=r.reason??'';results.dataset.coverage=Number.isFinite(r.coverage)?String(r.coverage):'';results.dataset.subjectVerified='false';results.dataset.officialJudgment='unverified';}
   const names={squat:say('סקוואט','Squat'),bench:say('בנץ׳ פרס','Bench press'),deadlift:say('דדליפט','Deadlift')};
   const lift=r.lift||state.hint;
   el('simpleSummary').textContent=lift?(state.hint?say('הרמה שנבחרה: ','Selected lift: '):say('הרמה שזוהתה: ','Detected lift: '))+names[lift]+(r.rows.length?' · '+r.rows.length+say(' רצפי תנועה',' motion sequences'):''):say('לא ניתן לזהות הרמה בוודאות','Lift could not be identified reliably');
@@ -409,6 +411,7 @@ export function initSimpleJudge({loadModel}){
   const statuses={observed:say('אות חיובי נצפה','Positive signal observed'),review:say('דורש סקירה','Needs review'),borderline:say('גבולי','Borderline'),unknown:say('לא אומת','Not verified')};
   for(const [n,row] of r.rows.entries()){
    const item=doc.createElement('div');item.className='simple-rep';
+   if(item.dataset){item.dataset.rep=String(n+1);item.dataset.bottomAt=String(row.bottomAt);item.dataset.ascentEnd=String(row.ascentEnd);item.dataset.depthProxy=Number.isFinite(row.jointCentreDifference)?String(row.jointCentreDifference):'';item.dataset.endKneeAngle=Number.isFinite(row.endKneeAngle)?String(row.endKneeAngle):'';item.dataset.endHipAngle=Number.isFinite(row.endHipAngle)?String(row.endHipAngle):'';item.dataset.endElbowAngle=Number.isFinite(row.endElbowAngle)?String(row.endElbowAngle):'';}
    const head=doc.createElement('h3');head.textContent=say('חזרה משוערת ','Estimated rep ')+(n+1);item.append(head);
    const details=doc.createElement('p');details.textContent=say('משך עלייה משוער: ','Estimated ascent: ')+row.ascentSeconds.toFixed(2)+' s';item.append(details);
    for(const check of simpleReviewChecks(r.lift,row)){
@@ -452,7 +455,7 @@ export function initSimpleJudge({loadModel}){
     if(token!==state.epoch)return;
     await seek(i/5,token);
     frameCtx.drawImage(v,0,0,frameCanvas.width,frameCanvas.height);
-    const people=(model.detect(frameCanvas).landmarks??[]).slice(0,2).map(p=>assessPose([p],frameCanvas.width,frameCanvas.height));
+    const people=(model.detect(frameCanvas).landmarks??[]).slice(0,SIMPLE_MAX_PEOPLE).map(p=>assessPose([p],frameCanvas.width,frameCanvas.height));
     peopleFrames.push({t:v.currentTime,people});
     if(i%4===0)statusText('מנתחים את הסרטון… '+Math.round((i+1)/count*100)+'%','Analyzing your video… '+Math.round((i+1)/count*100)+'%');
     await new Promise(resolve=>setTimeout(resolve,0));
