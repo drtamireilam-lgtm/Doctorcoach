@@ -47,6 +47,59 @@ export function simpleNearestSample(samples,time){
  return nearest?.status==='measured'&&nearest.personCount===1?nearest:null;
 }
 
+// Match an observed torso across contiguous frames; never interpolate, merge
+// crossing tracks, or select a second person simply because they are nearer the camera.
+function simpleBodyAnchor(sample,width,height){
+ const pts=sample?.points;
+ if(sample?.status!=='measured'||!pts)return null;
+ const shoulder=[pts[11],pts[12]].filter(Boolean),hip=[pts[23],pts[24]].filter(Boolean);
+ if(!shoulder.length||!hip.length)return null;
+ const avg=rows=>({x:rows.reduce((a,p)=>a+p.x,0)/rows.length*width/height,y:rows.reduce((a,p)=>a+p.y,0)/rows.length});
+ const a=avg(shoulder),b=avg(hip),size=Math.hypot(a.x-b.x,a.y-b.y);
+ if(size<.04||size>.85)return null;
+ return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,size};
+}
+export function simpleChooseSubject(frames,{width,height,duration}){
+ const dims={width,height,duration},blank=t=>({t,status:'no-pose',personCount:0,points:[],angles:{}});
+ if(!Array.isArray(frames)||!frames.length||frames.length>300||!Number.isFinite(width)||!Number.isFinite(height)||width<16||height<16)return {report:{lift:null,rows:[],reason:'invalid',officialJudgment:null},samples:[]};
+ const tracks=[];let next=0,overloaded=false;
+ for(const [fi,frame] of frames.entries()){
+  if(!Number.isFinite(frame.t)||(fi&&frame.t<=frames[fi-1].t))return {report:{lift:null,rows:[],reason:'invalid',officialJudgment:null},samples:[]};
+  const candidates=(frame.people??[]).slice(0,2).map(sample=>({sample:{...sample,t:frame.t},anchor:simpleBodyAnchor(sample,width,height)})).filter(c=>c.anchor);
+  const pairs=[];
+  for(const [ci,c] of candidates.entries())for(const tr of tracks){
+   const gap=frame.t-tr.last;
+   if(gap<=0||gap>.25+1e-6)continue;
+   const ratio=c.anchor.size/tr.anchor.size,dist=Math.hypot(c.anchor.x-tr.anchor.x,c.anchor.y-tr.anchor.y);
+   if(ratio<.72||ratio>1.38||dist>Math.max(.035,tr.anchor.size*.38))continue;
+   pairs.push({ci,tr,score:dist/Math.max(.04,tr.anchor.size)+Math.abs(Math.log(ratio))*.45});
+  }
+  const used=new Set(),seen=new Set();
+  for(const pair of pairs.sort((a,b)=>a.score-b.score)){
+   if(used.has(pair.ci)||seen.has(pair.tr.id))continue;
+   const otherForCandidate=pairs.filter(x=>x.ci===pair.ci&&x.tr.id!==pair.tr.id);
+   const otherForTrack=pairs.filter(x=>x.tr.id===pair.tr.id&&x.ci!==pair.ci);
+   if([...otherForCandidate,...otherForTrack].some(x=>x.score-pair.score<.15))continue;
+   const c=candidates[pair.ci];pair.tr.samples.set(fi,c.sample);pair.tr.last=frame.t;pair.tr.anchor=c.anchor;used.add(pair.ci);seen.add(pair.tr.id);
+  }
+  for(const [ci,c] of candidates.entries()){
+   if(used.has(ci))continue;
+   // Unresolved near-collision is a discontinuity, not a new guessed identity.
+   if(pairs.some(x=>x.ci===ci))continue;
+   if(tracks.length>=12){overloaded=true;break;}
+   tracks.push({id:++next,last:frame.t,anchor:c.anchor,samples:new Map([[fi,c.sample]])});
+  }
+ }
+ const empty={lift:null,rows:[],reason:overloaded?'ambiguous':'coverage',officialJudgment:null};
+ if(overloaded)return {report:empty,samples:frames.map(f=>blank(f.t))};
+ const observed=tracks.map(tr=>{
+  const samples=frames.map((f,i)=>tr.samples.get(i)??blank(f.t));
+  return {samples,report:simpleJudgeReview(samples,dims)};
+ }).filter(x=>x.report.lift&&x.report.rows.length);
+ if(observed.length!==1)return {report:{...empty,reason:observed.length?'ambiguous':'coverage'},samples:frames.map(f=>blank(f.t))};
+ return {...observed[0],report:{...observed[0].report,subject:'unique-motion-candidate',subjectVerified:false}};
+}
+
 export function initSimpleJudge({loadModel}){
  const doc=document, el=id=>doc.getElementById(id), file=el('simpleFile'),v=el('simplePlayer'),overlay=el('simpleOverlay'),status=el('simpleStatus'),results=el('simpleResults'),events=el('simpleEvents'),save=el('simpleSave'),cancel=el('simpleCancel'),panel=el('simpleJudge');
  if(!file||!v||typeof v.getContext==='function'||!overlay||typeof overlay.getContext!=='function'||typeof doc.querySelector!=='function')return;
@@ -113,9 +166,9 @@ export function initSimpleJudge({loadModel}){
  function show(){
   const r=state.report;if(!r)return;
   results.hidden=false;overlay.hidden=false;events.replaceChildren();
-  el('simpleSummary').textContent=r.lift?say('זוהה '+({squat:'סקוואט',bench:'בנץ׳ פרס',deadlift:'דדליפט'}[r.lift])+' · '+r.rows.length+' רצפי תנועה משוערים',({squat:'Squat',bench:'Bench press',deadlift:'Deadlift'}[r.lift])+' · '+r.rows.length+' estimated motion sequences'):say('לא ניתן לזהות הרמה בוודאות','Lift could not be identified reliably');
+  el('simpleSummary').textContent=r.lift?say('זוהה מועמד ל־'+({squat:'סקוואט',bench:'בנץ׳ פרס',deadlift:'דדליפט'}[r.lift])+' · '+r.rows.length+' רצפי תנועה משוערים',({squat:'Squat',bench:'Bench press',deadlift:'Deadlift'}[r.lift])+' · '+r.rows.length+' estimated motion sequences'):say('לא ניתן לזהות הרמה בוודאות','Lift could not be identified reliably');
   el('simpleVerdict').textContent=say('שיפוט: לא ודאי','Judgment: uncertain');
-  el('simpleChecks').textContent=r.lift==='squat'?say('תחתית ותנועה סומנו לפי מרכזי מפרקים. עומק חוקי, מסלול המוט ונעילה לא אומתו.','Bottom and motion marked from joint centres. Legal depth, bar path and lockout are unverified.'):r.lift==='bench'?say('זוהו שלבי תנועה. מגע בחזה, עצירה, עומק, ירידת המוט ונעילה לא אומתו.','Motion phases detected. Chest contact, pause, depth, downward bar motion and lockout are unverified.'):r.lift==='deadlift'?say('זוהתה עלייה משוערת. ירידה חוזרת, תנודות מוט, Hitching ונעילה לא אומתו.','Estimated ascent detected. Bar reversal, oscillation, hitching and lockout are unverified.'):say('הצילום אינו מאפשר זיהוי אמין. נסו סרטון קצר, בו המתאמן נראה מהצד ללא הסתרות.','Try a short, unobstructed side-view recording of one lifter.');
+  el('simpleChecks').textContent=r.lift==='squat'?say('תחתית ותנועה סומנו לפי מרכזי מפרקים. עומק חוקי, מסלול המוט ונעילה לא אומתו.','Bottom and motion marked from joint centres. Legal depth, bar path and lockout are unverified.'):r.lift==='bench'?say('זוהו שלבי תנועה. מגע בחזה, עצירה, עומק, ירידת המוט ונעילה לא אומתו.','Motion phases detected. Chest contact, pause, depth, downward bar motion and lockout are unverified.'):r.lift==='deadlift'?say('זוהתה עלייה משוערת. ירידה חוזרת, תנודות מוט, Hitching ונעילה לא אומתו.','Estimated ascent detected. Bar reversal, oscillation, hitching and lockout are unverified.'):say('הצילום אינו מאפשר זיהוי אמין. נסו סרטון קצר, בו המתאמן נראה מהצד ללא הסתרות.','Try a short, unobstructed side-view recording of one lifter. Multiple plausible subjects cannot be distinguished.');
   for(const [n,row] of r.rows.entries()){
    const b=doc.createElement('button');b.type='button';b.className='simple-jump';b.textContent=say('חזרה '+(n+1)+' · '+row.bottomAt.toFixed(2)+' שנ׳','Rep '+(n+1)+' · '+row.bottomAt.toFixed(2)+'s');b.onclick=()=>{v.pause();v.currentTime=row.bottomAt;};
    const item=doc.createElement('div');item.className='simple-rep';
@@ -142,17 +195,19 @@ export function initSimpleJudge({loadModel}){
    const model=await loadModel();if(token!==state.epoch)return;
    const frameCanvas=doc.createElement('canvas'),scale=Math.min(1,512/Math.max(v.videoWidth,v.videoHeight));frameCanvas.width=Math.max(16,Math.round(v.videoWidth*scale/2)*2);frameCanvas.height=Math.max(16,Math.round(v.videoHeight*scale/2)*2);
    const frameCtx=frameCanvas.getContext('2d',{willReadFrequently:true});
-   const count=Math.max(1,Math.ceil(v.duration*5));
+   const count=Math.max(1,Math.ceil(v.duration*5)),peopleFrames=[];
    for(let i=0;i<count;i++){
     if(token!==state.epoch)return;
     await seek(i/5,token);
     frameCtx.drawImage(v,0,0,frameCanvas.width,frameCanvas.height);
-    state.samples.push({t:v.currentTime,...assessPose(model.detect(frameCanvas).landmarks??[],frameCanvas.width,frameCanvas.height)});
+    const people=(model.detect(frameCanvas).landmarks??[]).slice(0,2).map(p=>assessPose([p],frameCanvas.width,frameCanvas.height));
+    peopleFrames.push({t:v.currentTime,people});
     if(i%4===0)statusText('מנתחים את הסרטון… '+Math.round((i+1)/count*100)+'%','Analyzing your video… '+Math.round((i+1)/count*100)+'%');
     await new Promise(resolve=>setTimeout(resolve,0));
    }
    if(token!==state.epoch)return;
-   state.report=simpleJudgeReview(state.samples,{width:v.videoWidth,height:v.videoHeight,duration:v.duration});
+   const selection=simpleChooseSubject(peopleFrames,{width:v.videoWidth,height:v.videoHeight,duration:v.duration});
+   state.samples=selection.samples;state.report=selection.report;
    setBusy(false);show();statusText('הניתוח הסתיים','Analysis complete');
    if(state.report.rows.length){v.currentTime=state.report.rows[0].bottomAt;}
   }catch(e){if(token!==state.epoch)return;state.samples=[];state.report=null;statusText(e.message==='duration'?'יש לבחור סרטון עד 60 שניות.':'לא ניתן לנתח את הסרטון. נסו סרטון אחר.',e.message==='duration'?'Choose a clip up to 60 seconds.':'Could not analyze video. Try another clip.');}
