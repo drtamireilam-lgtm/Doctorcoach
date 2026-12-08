@@ -76,15 +76,15 @@ try{
  assert.match(await guide.locator('#simpleSummary').innerText(),/סקוואט/);
  assert.equal(await guide.locator('#simpleGuideTools').isVisible(),true);
  await guide.locator('#simpleGuidePlay').click();
- await guide.waitForFunction(()=>document.querySelector('#simpleGuideInfo').textContent.includes('עצירה בנקודת העומק'));
- assert.ok(await guide.evaluate(()=>{const v=document.querySelector('#simplePlayer');return v.paused&&Math.abs(v.currentTime-1.4)<.08;}));
+ await guide.waitForFunction(()=>document.querySelector('#simpleGuideTools').dataset.phase==='bottom');
+ assert.ok(await guide.evaluate(()=>{const v=document.querySelector('#simplePlayer');const rep=document.querySelector('#simpleResults [data-rep]');return v.paused&&Math.abs(v.currentTime-Number(rep.dataset.bottomAt))<.08&&Math.abs(Number(rep.dataset.bottomAt)-1.4)<.08;}));
  await guide.waitForFunction(()=>{const v=document.querySelector('#simplePlayer');return !v.paused&&v.playbackRate===.5;});
- await guide.waitForFunction(()=>document.querySelector('#simpleGuideInfo').textContent.includes('סיכום הניתוח'));
- assert.ok(await guide.evaluate(()=>{const v=document.querySelector('#simplePlayer');return v.paused&&Math.abs(v.currentTime-2.6)<.08;}));
+ await guide.waitForFunction(()=>document.querySelector('#simpleGuideTools').dataset.phase==='summary');
+ assert.ok(await guide.evaluate(()=>{const v=document.querySelector('#simplePlayer');const rep=document.querySelector('#simpleResults [data-rep]');return v.paused&&Math.abs(v.currentTime-Number(rep.dataset.ascentEnd))<.08&&Math.abs(Number(rep.dataset.ascentEnd)-2.6)<.08;}));
  await guide.waitForFunction(()=>document.querySelector('#simpleStatus').textContent==='הסקירה המודרכת הסתיימה');
  assert.ok(await guide.evaluate(()=>{const v=document.querySelector('#simplePlayer');return v.controls&&v.playbackRate===1;}));
  await guide.locator('#simpleGuidePlay').click();
- await guide.waitForFunction(()=>document.querySelector('#simpleGuideInfo').textContent.includes('עצירה בנקודת העומק'));
+ await guide.waitForFunction(()=>document.querySelector('#simpleGuideTools').dataset.phase==='bottom');
  await guide.locator('#simpleGuidePlay').click();
  assert.ok(await guide.evaluate(()=>{const v=document.querySelector('#simplePlayer');return v.paused&&v.controls&&v.playbackRate===1;}));
  if(await guide.locator('#simpleSave').isVisible()){
