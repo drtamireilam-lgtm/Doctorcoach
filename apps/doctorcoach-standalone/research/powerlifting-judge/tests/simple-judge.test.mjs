@@ -43,7 +43,7 @@ test('file selection alone invokes model scan and returns a clear result without
   getBoundingClientRect(){return {width:200,height:300,left:10,top:20};}
   getContext(){return {clearRect(){},drawImage(){},save(){},restore(){},beginPath(){},moveTo(x,y){draws.push(['move',x,y]);},lineTo(x,y){draws.push(['line',x,y]);},stroke(){},fill(){},setLineDash(){},arc(x,y,r){draws.push(['arc',x,y,r]);},fillRect(){},fillText(t){draws.push(['text',t]);}};}
  }
- const ids=['simpleFile','simplePlayer','simpleOverlay','simpleStatus','simpleResults','simpleEvents','simpleSave','simpleCancel','simpleJudge','simpleSummary','simpleChecks','simpleVerdict','language','simpleDepthTools','simpleDepthInfo','simpleDepthMark','simpleDepthCancel','simpleDepthReset'];
+ const ids=['simpleFile','simplePlayer','simpleOverlay','simpleStatus','simpleResults','simpleEvents','simpleSave','simpleCancel','simpleJudge','simpleSummary','simpleChecks','simpleVerdict','language','simpleDepthTools','simpleDepthInfo','simpleDepthMark','simpleDepthCancel','simpleDepthReset','simpleGuideTools','simpleGuidePlay','simpleGuideInfo'];
  const els=Object.fromEntries(ids.map(k=>[k,new E()]));
  const player=els.simplePlayer;
  player.getContext=undefined;player.videoWidth=512;player.videoHeight=910;player.duration=.8;player.readyState=2;player.seeking=false;player.paused=true;player._t=0;
@@ -55,7 +55,7 @@ test('file selection alone invokes model scan and returns a clear result without
   initSimpleJudge({loadModel:async()=>{loaded++;return{detect(){samples++;return{landmarks:[]};}}}});
   els.simpleFile.files=[new Blob(['video'],{type:'video/mp4'})];els.simpleFile.onchange();
   for(let i=0;i<100&&els.simpleStatus.textContent!=='הניתוח הסתיים';i++)await new Promise(r=>setTimeout(r,5));
-  assert.equal(loaded,1);assert.equal(samples,4);assert.equal(els.simpleResults.hidden,false);assert.match(els.simpleSummary.textContent,/לא ניתן/);assert.equal(els.simpleVerdict.textContent,'אין מספיק תצפיות לקביעת שיפוט');assert.equal(els.simpleFile.disabled,false);
+  assert.equal(loaded,1);assert.equal(samples,4);assert.equal(els.simpleResults.hidden,false);assert.match(els.simpleSummary.textContent,/לא ניתן/);assert.equal(els.simpleVerdict.textContent,'אין מספיק תצפיות לקביעת שיפוט');assert.equal(els.simpleFile.disabled,false);assert.equal(els.simpleGuideTools.hidden,true);
   const squat=els.simpleEvents.children[0].children.find(e=>e.textContent==='סקוואט');
   assert.ok(squat);squat.onclick();assert.equal(els.simpleDepthTools.hidden,false);
   els.simpleDepthMark.onclick();
@@ -151,4 +151,33 @@ test('explicit squat selection can preview a single observed track without inven
  assert.equal(result.report.depthPreview,true);assert.equal(result.report.previewSide,'left');assert.equal(result.report.lift,null);assert.equal(result.report.rows.length,0);assert.equal(result.report.officialJudgment,null);
  assert.equal(simpleChooseSubject(frames,dims).report.depthPreview,undefined);
  assert.equal(simpleChooseSubject(frames.map(f=>({...f,people:[...f.people,shiftSubject(f.people[0],.32)]})),{...dims,liftHint:'squat'}).report.depthPreview,undefined);
+});
+test('guided clip uses observed depth, half-speed ascent and an end summary hold for every lift',async()=>{
+ const {simpleGuidedPlan}=await import('../src/simple-judge.mjs');
+ for(const lift of ['squat','bench','deadlift']){
+  const plan=simpleGuidedPlan({lift,rows:[{bottomAt:1,ascentEnd:2},{bottomAt:3,ascentEnd:4}]},5);
+  assert.deepEqual(plan.map(x=>x.phase),['approach','bottom','ascent','finish','approach','bottom','ascent','summary']);
+  assert.deepEqual(plan.filter(x=>x.kind==='hold').map(x=>x.at),[1,2,3,4]);
+  assert.ok(plan.filter(x=>x.phase==='ascent').every(x=>x.rate===.5));
+  assert.equal(plan.at(-1).ms,2800);
+ }
+ assert.deepEqual(simpleGuidedPlan({lift:'squat',rows:[]},5),[]);
+ assert.deepEqual(simpleGuidedPlan({lift:'squat',rows:[{bottomAt:3,ascentEnd:2}]},5),[]);
+ assert.deepEqual(simpleGuidedPlan({lift:'squat',rows:[{bottomAt:1,ascentEnd:3},{bottomAt:2,ascentEnd:4}]},5),[]);
+});
+test('guided playback and export share the same timing driver, freezes do not advance media',async()=>{
+ const {simpleRunGuide,simpleGuidedPlan}=await import('../src/simple-judge.mjs');
+ let clock=0,at=0,playing=false,rate=1,phase=null;const events=[],seen=[];
+ const plan=simpleGuidedPlan({lift:'squat',rows:[{bottomAt:1,ascentEnd:2}]},3);
+ const result=await simpleRunGuide(plan,{active:()=>true,seek:async t=>{at=t;},play:async()=>{playing=true;},pause:()=>{playing=false;},rate:r=>{rate=r;},time:()=>at,paused:()=>!playing,stage:s=>{phase=s.phase;events.push([s.phase,at,clock]);},draw:()=>{seen.push([phase,at,playing]);},now:()=>clock,wait:async ms=>{clock+=ms;if(playing)at+=ms/1000*rate;}});
+ assert.equal(result,true);assert.deepEqual(events.map(x=>x[0]),['approach','bottom','ascent','summary']);
+ assert.ok(seen.filter(x=>x[0]==='bottom').every(x=>x[1]===1&&!x[2]));
+ assert.ok(seen.filter(x=>x[0]==='summary').every(x=>x[1]===2&&!x[2]));
+ assert.ok(events[3][2]-events[2][2]>=1900);assert.ok(clock-events[3][2]>=2800);
+});
+test('guide cancellation during hold prevents any next playback action',async()=>{
+ const {simpleRunGuide}=await import('../src/simple-judge.mjs');
+ let clock=0,active=true,played=0;
+ const result=await simpleRunGuide([{kind:'hold',phase:'bottom',at:1,ms:1700},{kind:'play',phase:'ascent',from:1,to:2,rate:.5}],{active:()=>active,seek:async()=>{},play:async()=>{played++;},pause:()=>{},rate:()=>{},time:()=>1,paused:()=>true,stage:()=>{},draw:()=>{},now:()=>clock,wait:async ms=>{clock+=ms;active=false;}});
+ assert.equal(result,false);assert.equal(played,0);
 });

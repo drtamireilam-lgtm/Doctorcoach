@@ -152,6 +152,44 @@ export function simpleDepthAt(sample,side){
  return simpleDepthGeometry(sample.points?.[side==='left'?23:24],sample.points?.[side==='left'?25:26]);
 }
 
+
+// Build a deterministic presentation from observed motion boundaries only.
+// The original video remains unchanged; the guided clip ends at the last observed finish.
+export function simpleGuidedPlan(report,duration){
+ if(!report||!['squat','bench','deadlift'].includes(report.lift)||!Number.isFinite(duration)||duration<=0||duration>60||!Array.isArray(report.rows)||!report.rows.length||report.rows.length>40)return [];
+ const rows=report.rows;
+ if(rows.some((r,i)=>!Number.isFinite(r.bottomAt)||!Number.isFinite(r.ascentEnd)||r.bottomAt<0||r.ascentEnd<=r.bottomAt||r.ascentEnd>duration||(i&&r.bottomAt<rows[i-1].ascentEnd)))return [];
+ const plan=[];let cursor=0;
+ for(const [i,row] of rows.entries()){
+  if(row.bottomAt>cursor+.025)plan.push({kind:'play',phase:'approach',from:cursor,to:row.bottomAt,rate:1,rep:i});
+  plan.push({kind:'hold',phase:'bottom',at:row.bottomAt,ms:1700,rep:i});
+  plan.push({kind:'play',phase:'ascent',from:row.bottomAt,to:row.ascentEnd,rate:.5,rep:i});
+  plan.push({kind:'hold',phase:i===rows.length-1?'summary':'finish',at:row.ascentEnd,ms:i===rows.length-1?2800:1500,rep:i});
+  cursor=row.ascentEnd;
+ }
+ return plan;
+}
+export async function simpleRunGuide(plan,{active,seek,play,pause,rate,time,paused,stage,draw,wait=ms=>new Promise(r=>setTimeout(r,ms)),now=()=>performance.now()}){
+ for(const step of plan){
+  if(!active())return false;
+  pause();await seek(step.kind==='hold'?step.at:step.from);if(!active())return false;
+  stage(step);draw();
+  if(step.kind==='hold'){
+   const end=now()+step.ms;while(active()&&now()<end){draw();await wait(Math.min(33,Math.max(1,end-now())));}
+  }else{
+   rate(step.rate);await play();if(!active())return false;
+   const deadline=now()+1000*(step.to-step.from)/step.rate+8000;
+   while(active()&&time()<step.to-.025){
+    if(paused()||now()>deadline)throw Error('guide playback stopped');
+    draw();await wait(25);
+   }
+   if(!active())return false;
+   pause();await seek(step.to);if(!active())return false;draw();
+  }
+ }
+ return active();
+}
+
 export function initSimpleJudge({loadModel}){
  const doc=document, el=id=>doc.getElementById(id), file=el('simpleFile'),v=el('simplePlayer'),overlay=el('simpleOverlay'),status=el('simpleStatus'),results=el('simpleResults'),events=el('simpleEvents'),save=el('simpleSave'),cancel=el('simpleCancel'),panel=el('simpleJudge');
  if(!file||!v||typeof v.getContext==='function'||!overlay||typeof overlay.getContext!=='function'||typeof doc.querySelector!=='function')return;
@@ -160,16 +198,16 @@ export function initSimpleJudge({loadModel}){
  const en=()=>doc.documentElement.lang==='en';
  const say=(he,english)=>en()?english:he;
  const statusText=(he,english)=>{status.textContent=say(he,english);};
- const state={epoch:0,url:null,samples:[],frames:[],hint:null,report:null,manualDepth:null,depthDraft:null,running:false,exporting:false,raf:null,recorder:null};
+ const state={epoch:0,url:null,samples:[],frames:[],hint:null,report:null,manualDepth:null,depthDraft:null,guiding:false,guideId:0,guideStage:null,running:false,exporting:false,raf:null,recorder:null};
  const finite=Number.isFinite;
- const setBusy=busy=>{state.running=busy;file.disabled=busy||state.exporting;cancel.hidden=!busy&&!state.exporting;save.disabled=busy||state.exporting||!state.report;v.controls=!busy&&!state.exporting;};
+ const setBusy=busy=>{state.running=busy;file.disabled=busy||state.exporting;cancel.hidden=!busy&&!state.exporting;save.disabled=busy||state.exporting||!state.report;v.controls=!busy&&!state.exporting&&!state.guiding;syncGuideUI();};
  function stop(){
-  state.epoch++;endDepthEdit();v.pause();if(state.recorder?.state==='recording')state.recorder.stop();
-  state.exporting=false;setBusy(false);
+  state.epoch++;stopGuided();endDepthEdit();v.pause();if(state.recorder?.state==='recording')state.recorder.stop();
+  state.exporting=false;state.guideStage=null;v.playbackRate=1;setBusy(false);
  }
  function clear(){
-  stop();state.samples=[];state.frames=[];state.hint=null;state.report=null;state.manualDepth=null;state.depthDraft=null;results.hidden=true;events.replaceChildren();el('simpleSummary').textContent='';el('simpleChecks').textContent='';
-  save.hidden=true;overlay.hidden=true;if(el('simpleDepthTools'))el('simpleDepthTools').hidden=true;
+  stop();state.samples=[];state.frames=[];state.hint=null;state.report=null;state.manualDepth=null;state.depthDraft=null;state.guideStage=null;v.playbackRate=1;results.hidden=true;events.replaceChildren();el('simpleSummary').textContent='';el('simpleChecks').textContent='';
+  save.hidden=true;overlay.hidden=true;if(el('simpleGuideTools'))el('simpleGuideTools').hidden=true;if(el('simpleDepthTools'))el('simpleDepthTools').hidden=true;
   if(state.url)URL.revokeObjectURL(state.url);state.url=null;v.removeAttribute('src');v.load();v.hidden=true;
  }
  function waitEvent(name,token,action,ready){
@@ -212,12 +250,46 @@ export function initSimpleJudge({loadModel}){
   context.setLineDash([Math.max(3,w*.012),Math.max(3,w*.009)]);line('#ffffff',Math.max(2,lw*.55),hx,ky,hx,hy);context.setLineDash([]);
   context.fillStyle='#ff3535';context.strokeStyle='#ffffff';context.lineWidth=Math.max(1.5,w*.004);context.beginPath();context.arc(hx,hy,r,0,Math.PI*2);context.fill();context.stroke();
   context.fillStyle='#39f568';context.beginPath();context.arc(kx,ky,r*.55,0,Math.PI*2);context.fill();
+  if(state.guideStage){context.restore();return;}
   context.shadowBlur=0;context.font='bold '+fs+'px system-ui';context.textBaseline='middle';context.textAlign='center';
   // Labels live in a dedicated bar to avoid covering anatomical marks.
   const bar=fs*3.25,y=Math.max(hy,ky)>h-bar-r?0:h-bar;context.fillStyle='rgba(10,20,28,.92)';context.fillRect(0,y,w,bar);
   context.fillStyle='#39f568';context.fillText(labels.knee,w/2,y+fs*.63,w*.94);
   context.fillStyle='#ff7777';context.fillText(labels.hip,w/2,y+fs*1.55,w*.94);
   context.fillStyle='white';context.fillText(labels.relation+' · '+Math.abs(g.difference).toFixed(1)+'% H',w/2,y+fs*2.53,w*.94);
+  context.restore();
+ }
+ function guideText(step){
+  const r=state.report,row=r?.rows[step?.rep];if(!row)return null;
+  const fmt=(value,unit)=>Number.isFinite(value)?value.toFixed(1)+unit:say('לא אומת','Unverified');
+  const rep=say('חזרה משוערת ','Estimated rep ')+(step.rep+1)+' / '+r.rows.length;
+  if(step.phase==='bottom'){
+   if(r.lift==='squat'){
+    const g=exactManual(row.bottomAt)||simpleDepthAt(simpleNearestSample(state.samples,row.bottomAt),row.side);
+    return {title:say('עצירה בנקודת העומק','Pause at estimated depth'),detail:g?depthLabels(g).relation+' · '+Math.abs(g.difference).toFixed(1)+'% H · '+(g.source==='manual-surface'?say('סומן ידנית','manual mark'):say('מרכזי מפרקים','joint centres')):say('נקודות העומק לא אומתו','Depth points unverified'),rep};
+   }
+   return {title:r.lift==='bench'?say('עצירה בנקודה התחתונה','Pause at estimated bottom'):say('נקודת תחילת העלייה','Estimated ascent start'),detail:r.lift==='bench'?say('מגע ועצירה על החזה לא אומתו','Chest contact and pause unverified'):say('מסלול המוט לא אומת','Bar path unverified'),rep};
+  }
+  if(step.phase==='ascent')return {title:say('עלייה · הילוך איטי ×0.5','Ascent · 0.5× slow motion'),detail:say('משך העלייה המקורי המשוער: ','Estimated original ascent: ')+fmt(row.ascentSeconds,'s'),rep};
+  if(step.phase==='finish'||step.phase==='summary'){
+   const angles=r.lift==='bench'?say('יישור מרפק: ','Elbow extension: ')+fmt(row.endElbowAngle,'°'):say('ברך: ','Knee: ')+fmt(row.endKneeAngle,'°')+say(' · ירך: ',' · Hip: ')+fmt(row.endHipAngle,'°');
+   const checks=(step.phase==='summary'?r.rows.flatMap(x=>simpleReviewChecks(r.lift,x)):simpleReviewChecks(r.lift,row)),positive=checks.filter(x=>x.status==='observed').length,review=checks.filter(x=>x.status==='review'||x.status==='borderline').length,unknown=checks.filter(x=>x.status==='unknown').length;
+   const limitation=r.lift==='squat'?say('עומק חוקי ומסלול המוט לא אומתו','Legal depth and bar path unverified'):r.lift==='bench'?say('מגע, עצירה ועומק חוקי לא אומתו','Contact, pause and legal depth unverified'):say('תנודות מוט, ירידה חוזרת ו-Hitching לא אומתו','Bar reversal, oscillation and hitching unverified');
+   return {title:step.phase==='summary'?say('סיכום הניתוח','Review summary'):say('סיום העלייה','Estimated finish'),detail:angles,rep,limitation,summary:say(positive+' אותות חיוביים · '+review+' לסקירה · '+unknown+' לא אומתו',positive+' positive · '+review+' review · '+unknown+' unverified')};
+  }
+  return {title:say('הכנה / ירידה','Setup / descent'),detail:say('סריקת תנועה שנצפתה','Observed movement review'),rep};
+ }
+ function drawGuide(context,w,h,at){
+  const cue=guideText(state.guideStage);if(!cue)return;
+  const fs=Math.max(11,Math.min(w*.04,h*.043)),line=fs*1.3,bar=line*(cue.summary?5:3);
+  // Keep the animated instructional card away from the anatomical marks.
+  const row=activeRow(at),sample=simpleNearestSample(state.samples,at),g=state.report.lift==='squat'&&(exactManual(at)||(row&&sample?simpleDepthAt(sample,row.side):null));
+  const y=g&&Math.min(g.hip.y,g.knee.y)*h<bar+5&&Math.max(g.hip.y,g.knee.y)*h<h-bar-5?Math.max(0,h-bar):0;
+  context.save();context.fillStyle='rgba(10,20,28,.94)';context.fillRect(0,y,w,bar);
+  context.textAlign='center';context.textBaseline='middle';context.fillStyle='#b1c3c5';context.font=fs*.75+'px system-ui';context.fillText(cue.rep,w/2,y+line*.5,w*.94);
+  context.fillStyle='#fff';context.font='bold '+fs+'px system-ui';context.fillText(cue.title,w/2,y+line*1.5,w*.94);
+  context.font=fs*.88+'px system-ui';context.fillText(cue.detail,w/2,y+line*2.5,w*.94);
+  if(cue.summary){context.fillText(cue.summary,w/2,y+line*3.5,w*.94);context.fillStyle='#f3c56b';context.fillText(cue.limitation,w/2,y+line*4.5,w*.94);}
   context.restore();
  }
  function marks(context,w,h,at){
@@ -227,10 +299,10 @@ export function initSimpleJudge({loadModel}){
    context.lineWidth=Math.max(2,w*.004);context.strokeStyle='#82eccb';context.fillStyle='#82eccb';
    for(const [i,j] of POSE_EDGES){if(!p[i]||!p[j])continue;context.beginPath();context.moveTo(p[i].x*w,p[i].y*h);context.lineTo(p[j].x*w,p[j].y*h);context.stroke();}
    for(const pt of p.slice(11)){if(!pt)continue;context.beginPath();context.arc(pt.x*w,pt.y*h,Math.max(2,w*.005),0,Math.PI*2);context.fill();}
-   const label=at<row.bottomAt-.12?say('ירידה','Descent'):Math.abs(at-row.bottomAt)<=.12?say('תחתית משוערת','Estimated bottom'):say('עלייה','Ascent');
-   const fs=Math.max(12,w*.034);context.font='bold '+fs+'px system-ui';context.fillStyle='rgba(10,20,28,.88)';context.fillRect(0,0,w,fs*2.8);context.fillStyle='white';context.textAlign='center';context.fillText(label+' · '+at.toFixed(2)+'s',w/2,fs*1.1,w*.94);context.font=Math.max(10,w*.025)+'px system-ui';context.fillText(say('מרכזי מפרקים בלבד – לא שיפוט','Joint centres only – not a ruling'),w/2,fs*2.15,w*.94);
+   if(!state.guideStage){const label=at<row.bottomAt-.12?say('ירידה','Descent'):Math.abs(at-row.bottomAt)<=.12?say('תחתית משוערת','Estimated bottom'):say('עלייה','Ascent');
+   const fs=Math.max(12,w*.034);context.font='bold '+fs+'px system-ui';context.fillStyle='rgba(10,20,28,.88)';context.fillRect(0,0,w,fs*2.8);context.fillStyle='white';context.textAlign='center';context.fillText(label+' · '+at.toFixed(2)+'s',w/2,fs*1.1,w*.94);context.font=Math.max(10,w*.025)+'px system-ui';context.fillText(say('מרכזי מפרקים בלבד – לא שיפוט','Joint centres only – not a ruling'),w/2,fs*2.15,w*.94);}
   }
-  if(!depthEnabled())return;
+  if(!depthEnabled()){drawGuide(context,w,h,at);return;}
   const manual=exactManual(at),g=state.depthDraft&&!state.exporting?null:(manual||(row&&s?simpleDepthAt(s,row.side):null));
   if(g)drawDepth(context,w,h,g);
   else if(state.report.depthPreview&&!state.depthDraft&&s){
@@ -240,21 +312,22 @@ export function initSimpleJudge({loadModel}){
   // In selection mode a first landmark is shown without inventing the second.
   const d=state.depthDraft;
   if(d&&d.knee&&Math.abs(at-d.at)<=.035&&!state.exporting){context.save();context.strokeStyle='#39f568';context.lineWidth=Math.max(3,w*.008);context.beginPath();context.moveTo(0,d.knee.y*h);context.lineTo(w,d.knee.y*h);context.stroke();context.restore();}
+  drawGuide(context,w,h,at);
  }
  function endDepthEdit(){state.depthDraft=null;overlay.classList?.remove('simple-depth-picking');if(el('simpleDepthCancel'))el('simpleDepthCancel').hidden=true;}
  function updateDepthTools(){
   const tools=el('simpleDepthTools');if(!tools)return;
   tools.hidden=!depthEnabled();
-  el('simpleDepthMark').disabled=state.running||state.exporting;el('simpleDepthMark').textContent=say('סימון מדויק ידני בפריים','Mark anatomical points on frame');
+  el('simpleDepthMark').disabled=state.running||state.exporting||state.guiding;el('simpleDepthMark').textContent=say('סימון מדויק ידני בפריים','Mark anatomical points on frame');
   el('simpleDepthCancel').textContent=say('ביטול סימון','Cancel marking');
   el('simpleDepthReset').textContent=say('מחיקת סימון ידני','Clear manual marking');
-  el('simpleDepthReset').hidden=!state.manualDepth;
+  el('simpleDepthReset').hidden=!state.manualDepth;el('simpleDepthReset').disabled=state.running||state.exporting||state.guiding;
   const g=exactManual(v.currentTime);
   const info=el('simpleDepthInfo');const message=state.depthDraft?(state.depthDraft.knee?say('עכשיו געו בקפל הירך באותו צד.','Now tap the hip crease on the same side.'):say('געו בחלק העליון של הברך בצד הגלוי.','Tap the top of the visible knee.')):g?say('סימון ידני בפריים זה: ','Manual frame annotation: ')+depthLabels(g).relation+say(' · לא שיפוט רשמי',' · not an official ruling'):say('קו ירוק: גובה הברך. נקודה אדומה: הירך. אוטומטית מוצגים מרכזי מפרקים בלבד.','Green line: knee height. Red dot: hip. Automatic marks use joint centres only.');
   if(info.textContent!==message)info.textContent=message;
  }
  function beginDepthEdit(){
-  if(!depthEnabled()||state.running||state.exporting||v.seeking||v.readyState<2)return;
+  if(!depthEnabled()||state.running||state.exporting||state.guiding||v.seeking||v.readyState<2)return;
   v.pause();state.depthDraft={at:v.currentTime,knee:null};overlay.classList?.add('simple-depth-picking');
   el('simpleDepthCancel').hidden=false;updateDepthTools();paint();overlay.scrollIntoView?.({block:'center'});
  }
@@ -282,6 +355,37 @@ export function initSimpleJudge({loadModel}){
   if(!v.paused||state.exporting){paint();state.raf=requestAnimationFrame(loop);}else state.raf=null;
  }
  v.addEventListener('play',()=>{endDepthEdit();if(state.raf===null)loop();});for(const e of ['seeked','pause','timeupdate'])v.addEventListener(e,paint);
+ function syncGuideUI(){
+  const tools=el('simpleGuideTools');if(!tools)return;
+  const plan=simpleGuidedPlan(state.report,v.duration),toggle=el('simpleGuidePlay'),message=el('simpleGuideInfo');
+  tools.hidden=!plan.length;
+  toggle.disabled=state.running||state.exporting;
+  toggle.textContent=state.guiding?say('עצירת סקירה','Stop review'):say('▶ נגן ניתוח מודרך','▶ Play guided review');
+  const cue=guideText(state.guideStage);
+  const text=cue?cue.title+' · '+cue.detail+(cue.summary?' · '+cue.summary+' · '+cue.limitation:''):say('עצירה בנקודת העומק / התחלה, עלייה איטית וסיכום בסיום.','Freeze at the observed checkpoint, slow ascent and final summary.');
+  if(message.textContent!==text)message.textContent=text;
+ }
+ function stopGuided(){
+  if(!state.guiding)return;
+  state.guideId++;state.guiding=false;state.guideStage=null;v.pause();v.playbackRate=1;setBusy(state.running);paint();
+ }
+ function guideDriver(plan,active,token,draw){
+  return simpleRunGuide(plan,{active,seek:at=>seek(at,token),play:()=>v.play(),pause:()=>v.pause(),rate:r=>{v.playbackRate=r;},time:()=>v.currentTime,paused:()=>v.paused,stage:step=>{state.guideStage=step;syncGuideUI();},draw});
+ }
+ async function playGuided(){
+  if(state.guiding){stopGuided();return;}
+  if(state.running||state.exporting)return;
+  const plan=simpleGuidedPlan(state.report,v.duration);if(!plan.length)return;
+  const token=state.epoch,id=++state.guideId;
+  endDepthEdit();state.guiding=true;setBusy(false);overlay.scrollIntoView?.({block:'center'});
+  const active=()=>token===state.epoch&&id===state.guideId&&state.guiding;
+  try{
+   const complete=await guideDriver(plan,active,token,paint);
+   if(complete&&active())statusText('הסקירה המודרכת הסתיימה','Guided review complete');
+  }catch{if(active())statusText('הצפייה המודרכת נעצרה, אפשר להמשיך בנגן הרגיל.','Guided review stopped; ordinary playback is available.');}
+  finally{if(active()){state.guiding=false;state.guideStage=null;v.pause();v.playbackRate=1;setBusy(false);paint();}}
+ }
+ if(el('simpleGuidePlay'))el('simpleGuidePlay').onclick=()=>void playGuided();
  function show(){
   const r=state.report;if(!r)return;
   results.hidden=false;overlay.hidden=false;events.replaceChildren();
@@ -295,7 +399,7 @@ export function initSimpleJudge({loadModel}){
   el('simpleChecks').textContent=r.rows.length?say('ירוק = אות תנועה שנצפה, כתום = דורש סקירה, אפור = לא ניתן לקבוע. לא אישור שיפוט רשמי.','Green = observed motion signal, amber = review, grey = cannot determine. Not an official ruling.'):(reasons[r.reason]||say('הניתוח חסר.','Analysis unavailable.'))+(Number.isFinite(r.coverage)?say(' כיסוי פריימים: ',' Frame coverage: ')+Math.round(r.coverage*100)+'%':'');
   const choice=doc.createElement('div');choice.className='simple-lift-choice';
   const prompt=doc.createElement('p');prompt.textContent=say('סוג ההרמה לא נכון? בחרו כדי לסרוק מחדש את אותן התצפיות:','Wrong lift? Choose to recheck the same observations:');choice.append(prompt);
-  for(const kind of Object.keys(names)){const b=doc.createElement('button');b.type='button';b.textContent=names[kind];b.disabled=state.hint===kind||state.running||state.exporting;b.onclick=()=>{if(state.running||state.exporting)return;state.hint=kind;state.manualDepth=null;endDepthEdit();selectReport();};choice.append(b);}
+  for(const kind of Object.keys(names)){const b=doc.createElement('button');b.type='button';b.textContent=names[kind];b.disabled=state.hint===kind||state.running||state.exporting;b.onclick=()=>{if(state.running||state.exporting)return;stopGuided();state.hint=kind;state.manualDepth=null;endDepthEdit();selectReport();};choice.append(b);}
   if(state.frames.length)events.append(choice);
   const descriptions={
    'depth-proxy':say('יחס מרכז ירך–ברך (לא קפל ירך)','Hip–knee centre proxy (not hip crease)'),
@@ -313,7 +417,7 @@ export function initSimpleJudge({loadModel}){
     const finding=doc.createElement('p');finding.textContent=statuses[check.status];
     if(check.value!==null)finding.textContent+=' · '+(check.key==='depth-proxy'?(check.value>0?say('מרכז הירך נמוך יותר ','Hip centre lower '):check.value<0?say('מרכז הירך גבוה יותר ','Hip centre higher '):'')+Math.abs(check.value).toFixed(1)+'% H':check.value.toFixed(1)+'°');
     line.append(label,finding);
-    if(Number.isFinite(check.at)){const jump=doc.createElement('button');jump.type='button';jump.className='quiet';jump.textContent=say('צפה בפריים ','View frame ')+check.at.toFixed(2)+'s';jump.onclick=()=>{v.pause();v.currentTime=check.at;};line.append(jump);}
+    if(Number.isFinite(check.at)){const jump=doc.createElement('button');jump.type='button';jump.className='quiet';jump.textContent=say('צפה בפריים ','View frame ')+check.at.toFixed(2)+'s';jump.onclick=()=>{if(state.exporting)return;stopGuided();v.pause();v.currentTime=check.at;};line.append(jump);}
     item.append(line);
    }
    events.append(item);
@@ -322,7 +426,7 @@ export function initSimpleJudge({loadModel}){
    const unverified=doc.createElement('div');unverified.className='simple-rep';
    for(const check of simpleReviewChecks(lift,{})){const line=doc.createElement('p');line.className='simple-check simple-check-unknown';line.textContent=descriptions[check.key]+' · '+statuses.unknown;unverified.append(line);}events.append(unverified);
    const note=doc.createElement('p');note.textContent=say('סוג ההרמה נבחר, אך אין די תצפיות להצגת ממצאים. אפשר עדיין לצפות בסרטון ולבדוק ידנית.','Lift selected, but there is insufficient evidence for findings. You can still watch the video for manual review.');events.append(note);}
-  save.hidden=!r.rows.length||typeof MediaRecorder==='undefined'||typeof overlay.captureStream!=='function';save.disabled=false;
+  save.hidden=!r.rows.length||typeof MediaRecorder==='undefined'||typeof overlay.captureStream!=='function';save.disabled=state.exporting;syncGuideUI();
   paint();
  }
  function selectReport(){
@@ -362,6 +466,7 @@ export function initSimpleJudge({loadModel}){
  cancel.onclick=()=>{clear();statusText('בחרו סרטון כדי להתחיל','Choose a video to begin');};
  async function exportVideo(){
   if(state.running||state.exporting||!state.report?.rows.length)return;
+  const plan=simpleGuidedPlan(state.report,v.duration);if(!plan.length)return;stopGuided();
   const token=state.epoch;
   endDepthEdit();state.exporting=true;setBusy(false);statusText('מכינים סרטון מסומן…','Preparing annotated video…');
   let stream,recorder;
@@ -373,14 +478,15 @@ export function initSimpleJudge({loadModel}){
    recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);state.recorder=recorder;const chunks=[];
    const stopped=new Promise((res,rej)=>{recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};recorder.onstop=()=>res();recorder.onerror=rej;});
    const draw=()=>{c.drawImage(v,0,0,canvas.width,canvas.height);marks(c,canvas.width,canvas.height,v.currentTime);};
-   draw();recorder.start(500);await v.play();
-   while(token===state.epoch&&!v.ended&&!v.paused){draw();await new Promise(r=>setTimeout(r,33));}
+   draw();recorder.start(500);
+   const completed=await guideDriver(plan,()=>token===state.epoch&&state.exporting,token,draw);
+   if(!completed&&token===state.epoch)throw Error('incomplete guided export');
    if(recorder.state==='recording')recorder.stop();await stopped;if(token!==state.epoch)return;
    if(!chunks.length)throw Error('empty');const type=recorder.mimeType||chunks[0].type;const data=new Blob(chunks,{type}),a=doc.createElement('a'),url=URL.createObjectURL(data);
    a.href=url;a.download='DoctorCoach-Judge-annotated.'+(type.includes('mp4')?'mp4':'webm');a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
    statusText('הסרטון המסומן הוכן (ללא קול).','Annotated video prepared (no audio).');
   }catch{if(token===state.epoch)statusText('ייצוא וידאו אינו נתמך במכשיר זה. אפשר לצפות בסימון בנגן.','Video export unsupported here; annotated playback remains available.');}
-  finally{if(recorder?.state==='recording')recorder.stop();stream?.getTracks().forEach(t=>t.stop());if(token===state.epoch){state.recorder=null;state.exporting=false;setBusy(false);}}
+  finally{if(recorder?.state==='recording')recorder.stop();stream?.getTracks().forEach(t=>t.stop());if(token===state.epoch){state.recorder=null;state.exporting=false;state.guideStage=null;v.pause();v.playbackRate=1;setBusy(false);paint();}}
  }
  save.onclick=()=>void exportVideo();
  el('language').addEventListener('click',()=>{if(state.report)show();else if(!state.running)statusText('בחרו סרטון כדי להתחיל','Choose a video to begin');});
