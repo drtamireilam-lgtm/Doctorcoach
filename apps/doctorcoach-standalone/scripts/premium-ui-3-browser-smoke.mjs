@@ -1062,7 +1062,8 @@ try{
   await page.setViewportSize({width,height:900});
   await page.goto(`${origin}/?lang=${language}#${section}`);
   await page.locator('.dc-ui3').waitFor();await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
-  await page.getByText('Synthetic QA Trainee',{exact:true}).waitFor();
+  if(section==='users')await page.getByRole('cell',{name:'Synthetic QA Trainee',exact:true}).waitFor();
+  else await page.getByText('Synthetic QA Trainee',{exact:true}).filter({visible:true}).waitFor();
   assert.equal(await page.locator('.care-gate').count(),0,`${section} must load synthetic staff data`);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`${section} ${language} ${width}`);
   await page.screenshot({path:join(evidence,`${section}-${width}-${language}.png`),fullPage:true});checks.push({section,width,language,overflow:false});

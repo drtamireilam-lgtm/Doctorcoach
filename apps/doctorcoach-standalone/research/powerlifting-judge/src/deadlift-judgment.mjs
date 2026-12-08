@@ -7,9 +7,9 @@ const djDefault={schema:'dc-deadlift-judgment-v1',available:false,reason:'unavai
 const djEligible=f=>f?.tracked===true&&f.metricEligible===true&&djFinite(f.barY)&&f.barY>=0&&f.barY<=1&&djFinite(f.x)&&f.x>=0&&f.x<=1;
 const djManual=new Set(['seen','not-seen','uncertain']);
 /** User marks the start and end of ascent, including any reversal; this avoids splitting a failed attempt into successful-looking rep candidates. */
-export function reviewDeadliftJudgment({frames=[],source='',lift='',start,top,cameraStable=false,cameraMode='fixed',poseSamples=[],poseSource='',hitching='uncertain',lockout='uncertain'}={}){
+export function reviewCompetitionMotion({frames=[],source='',lift='',start,top,cameraStable=false,cameraMode='fixed',poseSamples=[],poseSource='',hitching='uncertain',lockout='uncertain'}={}){
  const fail=reason=>({...djDefault,reason});
- if(source!=='local-video'||lift!=='deadlift')return fail('local-video-required');
+ if(source!=='local-video'||!['squat','bench','deadlift'].includes(lift))return fail('local-video-required');
  if(!djFinite(start)||!djFinite(top)||start<0||top-start<.25||top-start>30)return fail('mark-ascent');
  if(cameraStable!==true||!['fixed','reference'].includes(cameraMode))return fail('camera-stability-required');
  if(!Array.isArray(frames)||frames.length>18000||frames.some((f,i)=>!djFinite(f?.t)||f.t<0||(i&&f.t<=frames[i-1].t)))return fail('invalid-observations');
@@ -41,7 +41,7 @@ export function reviewDeadliftJudgment({frames=[],source='',lift='',start,top,ca
  }
  for(const e of events){
   // A near-terminal event requires separate human discrimination of shoulder settling.
-  if(e.start>=top-.25&&e.end>=top-.12)e.kind='terminal-settling-review';
+  if(lift==='deadlift'&&e.start>=top-.25&&e.end>=top-.12)e.kind='terminal-settling-review';
   e.depth=djRound(e.depth);
  }
  // Alternating resolvable excursions: direction changes, not automatic disqualification.
@@ -54,7 +54,7 @@ export function reviewDeadliftJudgment({frames=[],source='',lift='',start,top,ca
  let runningPeak=ys[0],maxDisplacement=0;for(const y of ys){runningPeak=Math.min(runningPeak,y);maxDisplacement=Math.max(maxDisplacement,y-runningPeak);}const maxDrop=djRound(maxDisplacement);
  let rawPeak=values[0],rawMaxDrop=0;for(const y of values){rawPeak=Math.min(rawPeak,y);rawMaxDrop=Math.max(rawMaxDrop,y-rawPeak);}
  const hitchIndicators=[];
- if(poseSource==='local-model'&&Array.isArray(poseSamples)&&poseSamples.length<=1800){
+ if(lift==='deadlift'&&poseSource==='local-model'&&Array.isArray(poseSamples)&&poseSamples.length<=1800){
   const p=poseSamples.filter(s=>djFinite(s?.t)&&s.t>=start&&s.t<=top);
   for(const side of ['left','right']){
    const hipIndex=side==='left'?23:24,kneeIndex=side==='left'?25:26;
@@ -70,10 +70,34 @@ export function reviewDeadliftJudgment({frames=[],source='',lift='',start,top,ca
    }
   }
  }
- return {...djDefault,available:true,reason:null,start,top,trace,events,travel:djRound(travel),maxDrop,
+ return {...djDefault,lift,available:true,reason:null,start,top,trace,events,travel:djRound(travel),maxDrop,
   downward:events.some(e=>e.kind==='downward-candidate')?'candidate':events.length?'terminal-review':Math.max(maxDrop,rawMaxDrop)>=noise?'small-change':'none-resolved',
   oscillation:turns>=2?'candidate':turns||rawMaxDrop>=noise?'small-change':'none-resolved',directionChanges:turns,
   hitching:hitchIndicators.length?'candidate':'manual-review',hitchIndicators,
   userObservations:{hitching:djManual.has(hitching)?hitching:'uncertain',lockout:djManual.has(lockout)?lockout:'uncertain'},
   cameraStableUserAttested:true,cameraMode,uncertainty:{dropThresholdImageHeight:drop,noiseThresholdImageHeight:noise,sustainSeconds:hold,singleFeature:true},officialJudgment:null};
+}
+
+export function reviewDeadliftJudgment(options={}) {
+ if(options.lift!=='deadlift')return {...djDefault,reason:'local-video-required'};
+ return reviewCompetitionMotion(options);
+}
+// Human findings are required for all listed criteria. One-sided tracking cannot
+// establish whole-bar descent in bench, and no tracking threshold is a legal tolerance.
+export function competitionVisualReview({motion, findings={}, reviewed=false, pauseStart=null, frames=[], cameraMode='fixed'}={}) {
+ const lift=motion?.lift;
+ const required={squat:['depth','lockout','descent','recovery'],bench:['pause','depth','lockout','descent'],deadlift:['lockout','descent','hitching']}[lift]??[];
+ const observations=Object.fromEntries(required.map(k=>[k,['pass','fail'].includes(findings[k])?findings[k]:'uncertain']));
+ let pause=null;
+ if(lift==='bench'&&Number.isFinite(pauseStart)&&pauseStart>=0&&pauseStart<motion.start&&motion.start-pauseStart<=30&&motion.available){
+  const f=frames.filter(r=>r.t>=pauseStart-.00001&&r.t<=motion.start+.00001);
+  if(f.length>=3&&f[0].t-pauseStart<=.12&&motion.start-f.at(-1).t<=.12&&f.every((r,i)=>djEligible(r)&&(!i||(!r.breakBefore&&!r.manualCheckpoint&&r.t-f[i-1].t<=.12+1e-9))&&(cameraMode!=='reference'||(r.cameraRefValid===true&&djFinite(r.cameraRefY)&&r.cameraRefY>=0&&r.cameraRefY<=1)))){
+   const y=f.map(r=>r.barY-(cameraMode==='reference'?r.cameraRefY-f[0].cameraRefY:0));
+   const range=Math.max(...y)-Math.min(...y);
+   pause={start:pauseStart,end:motion.start,seconds:djRound(motion.start-pauseStart),imageRange:djRound(range),status:range>=.006?'movement-candidate':'no-movement-resolved'};
+  }
+ }
+ const complete=motion?.available===true&&required.length>0&&reviewed===true&&Object.values(observations).every(v=>v==='pass')&&(lift!=='bench'||pause!==null);
+ const verdict=required.length&&Object.values(observations).includes('fail')?'FAIL':complete?'PASS':'UNCERTAIN';
+ return {schema:'dc-competition-visual-review-v3',lift,verdict,observations,reviewed:reviewed===true,pause,scope:'listed visual criteria only; human-reviewed; not official competition judgment',officialJudgment:null};
 }

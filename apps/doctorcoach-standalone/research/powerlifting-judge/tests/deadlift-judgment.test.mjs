@@ -28,3 +28,34 @@ test('two-point background translation correction removes shared image motion; l
  f[4].cameraRefValid=false;assert.equal(review(normal,{frames:f,cameraMode:'reference'}).reason,'reference-lost');
  assert.equal(review(normal,{frames:make(normal),cameraMode:'reference'}).available,false);
 });
+
+import {reviewCompetitionMotion,competitionVisualReview} from '../src/deadlift-judgment.mjs';
+const motion=(lift,ys=normal,opts={})=>reviewCompetitionMotion({frames:make(ys),source:'local-video',lift,start:0,top:(ys.length-1)*.05,cameraStable:true,...opts});
+test('squat and bench retain terminal downward candidates unlike deadlift shoulder settling',()=>{
+ const ys=[.7,.69,.68,.67,.66,.65,.64,.63,.62,.61,.60,.59,.58,.57,.57,.58,.58,.58,.58];
+ for(const lift of ['squat','bench']){const m=motion(lift,ys);assert.equal(m.downward,'candidate');assert.equal(m.hitchIndicators.length,0);}
+ assert.equal(motion('deadlift',ys).downward,'terminal-review');
+});
+test('competition verdict requires recorded manual review, not clean tracking alone',()=>{
+ const m=motion('squat'),findings={depth:'pass',lockout:'pass',descent:'pass',recovery:'pass'};
+ assert.equal(competitionVisualReview({motion:m,findings}).verdict,'UNCERTAIN');
+ assert.equal(competitionVisualReview({motion:m,findings,reviewed:true}).verdict,'PASS');
+ assert.equal(competitionVisualReview({motion:m,findings:{...findings,depth:'fail'},reviewed:true}).verdict,'FAIL');
+ assert.equal(competitionVisualReview({motion:m,findings:{...findings,depth:'uncertain'},reviewed:true}).verdict,'UNCERTAIN');
+ assert.equal(competitionVisualReview({motion:m,findings,reviewed:true}).officialJudgment,null);
+});
+test('bench single feature reversal is not proof of whole-bar motion; pause requires continuous observed window',()=>{
+ const frames=make([.7,.7,.7,.7,.7,.7,.69,.68,.66,.64,.62,.60,.59,.58,.58]);
+ const m=motion('bench',normal,{frames,start:.25,top:.7}),findings={pause:'pass',depth:'pass',lockout:'pass',descent:'pass'};
+ assert.equal(m.available,true);
+ assert.equal(competitionVisualReview({motion:m,findings,reviewed:true}).verdict,'UNCERTAIN');
+ const r=competitionVisualReview({motion:m,findings,reviewed:true,pauseStart:0,frames});
+ assert.equal(r.verdict,'PASS');assert.equal(r.pause.seconds,.25);assert.equal(r.pause.status,'no-movement-resolved');
+ frames[2].tracked=false;
+ assert.equal(competitionVisualReview({motion:m,findings,reviewed:true,pauseStart:0,frames}).verdict,'UNCERTAIN');
+});
+test('deadlift observed thigh support and descent fail independently; oscillation alone does not decide',()=>{
+ const m=motion('deadlift');
+ assert.equal(competitionVisualReview({motion:m,findings:{lockout:'pass',descent:'pass',hitching:'fail'},reviewed:true}).verdict,'FAIL');
+ assert.equal(competitionVisualReview({motion:m,findings:{lockout:'pass',descent:'pass',hitching:'pass'},reviewed:true}).verdict,'PASS');
+});
