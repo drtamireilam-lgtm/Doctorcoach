@@ -44,6 +44,16 @@ try{
  assert.ok(await page.locator('#simpleEvents').innerText().then(t=>t.includes('עומק חוקי')&&t.includes('לא אומת')));
  assert.equal(await page.locator('#simpleFile').isEnabled(),true);
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await page.locator('#simpleDepthMark').click();
+ const canvas=page.locator('#simpleOverlay'),box=await canvas.boundingBox();assert.ok(box&&box.width>0&&box.height>0);
+ await canvas.click({position:{x:box.width*.68,y:box.height*.55}});
+ assert.match(await page.locator('#simpleDepthInfo').innerText(),/קפל הירך/);
+ await canvas.click({position:{x:box.width*.38,y:box.height*.70}});
+ assert.match(await page.locator('#simpleDepthInfo').innerText(),/סימון ידני בפריים זה.*הירך נמוכה/);
+ assert.equal(await page.locator('#simpleDepthReset').isVisible(),true);
+ await page.locator('#simpleDepthReset').click();
+ assert.match(await page.locator('#simpleDepthInfo').innerText(),/קו ירוק/);
  assert.deepEqual(errors,[]);
  console.log('PASS actual pinned MediaPipe model initialization + automatic one-upload scan + honest no-subject outcome, synthetic blank clip');
 }finally{await browser?.close();await new Promise(r=>server.close(r));}
+
