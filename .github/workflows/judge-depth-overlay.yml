@@ -30,3 +30,4 @@ jobs:
         run: |
           ffmpeg -hide_banner -loglevel error -y -f lavfi -i color=c=0x34494f:s=320x240:r=30:d=3 -c:v libvpx -pix_fmt yuv420p /tmp/dc-depth-test.webm
           node research/powerlifting-judge/scripts/browser-squat-depth-smoke.mjs /tmp/dc-depth-test.webm
+          node research/powerlifting-judge/scripts/browser-simple-model-smoke.mjs /tmp/dc-depth-test.webm
