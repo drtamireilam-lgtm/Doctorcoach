@@ -45,11 +45,11 @@ export function reviewCompetitionMotion({frames=[],source='',lift='',start,top,c
   e.depth=djRound(e.depth);
  }
  // Alternating resolvable excursions: direction changes, not automatic disqualification.
- let anchor=ys[0],direction=0,turns=0,extreme=anchor;
- for(const y of ys.slice(1)){
+ let anchor=ys[0],direction=0,turns=0,extreme=anchor;const oscillationEvents=[];
+ for(let i=1;i<ys.length;i++){const y=ys[i];
   if(!direction){if(Math.abs(y-anchor)>=noise){direction=Math.sign(y-anchor);extreme=y;}continue;}
   if((y-extreme)*direction>0)extreme=y;
-  else if((extreme-y)*direction>=noise){turns++;direction=-direction;extreme=y;}
+  else if((extreme-y)*direction>=noise){turns++;oscillationEvents.push({t:rows[i].t,kind:'direction-change-review',excursion:djRound(Math.abs(extreme-y))});direction=-direction;extreme=y;}
  }
  let runningPeak=ys[0],maxDisplacement=0;for(const y of ys){runningPeak=Math.min(runningPeak,y);maxDisplacement=Math.max(maxDisplacement,y-runningPeak);}const maxDrop=djRound(maxDisplacement);
  let rawPeak=values[0],rawMaxDrop=0;for(const y of values){rawPeak=Math.min(rawPeak,y);rawMaxDrop=Math.max(rawMaxDrop,y-rawPeak);}
@@ -72,7 +72,7 @@ export function reviewCompetitionMotion({frames=[],source='',lift='',start,top,c
  }
  return {...djDefault,lift,available:true,reason:null,start,top,trace,events,travel:djRound(travel),maxDrop,
   downward:events.some(e=>e.kind==='downward-candidate')?'candidate':events.length?'terminal-review':Math.max(maxDrop,rawMaxDrop)>=noise?'small-change':'none-resolved',
-  oscillation:turns>=2?'candidate':turns||rawMaxDrop>=noise?'small-change':'none-resolved',directionChanges:turns,
+  oscillation:turns>=2?'candidate':turns||rawMaxDrop>=noise?'small-change':'none-resolved',directionChanges:turns,oscillationEvents:turns>=2?oscillationEvents:[],
   hitching:hitchIndicators.length?'candidate':'manual-review',hitchIndicators,
   userObservations:{hitching:djManual.has(hitching)?hitching:'uncertain',lockout:djManual.has(lockout)?lockout:'uncertain'},
   cameraStableUserAttested:true,cameraMode,uncertainty:{dropThresholdImageHeight:drop,noiseThresholdImageHeight:noise,sustainSeconds:hold,singleFeature:true},officialJudgment:null};

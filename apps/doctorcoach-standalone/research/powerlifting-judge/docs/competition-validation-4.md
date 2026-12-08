@@ -1,0 +1,12 @@
+# Competition Validation 4.0 — LAB
+## Local original-video pilot
+No media or athlete identifiers are stored in Git. Three 30 FPS original videos were inspected offline; a manually selected ascent window, bar feature and two stationary scene features were used. This is development evidence, not a held-out validation set.
+- First two single-patch runs: no full ascent coverage (all three abstained).
+- Multipatch consensus reference run: deadlift 55/55 samples, no resolved downward or oscillation candidate; bench 4/76, squat 2/44 (reference lost, withheld).
+- No independent reviewer labels were available; no accuracy/agreement statistic can be computed. The camera-correction change was selected on these samples, so future held-out footage is needed.
+- No claim of measured thigh support, whole-bar bench descent, legal depth or official competition result. One-sided projection, occlusion and rotation remain limitations.
+## Reproducible private audit
+Run `node scripts/competition-validation.mjs private-cases.json > private-report.json` locally with Node and FFmpeg. Each case has `id`, `video` (local path), `lift`, `start`, `top` (seconds), `seed:[x,y]`, two `references:[[x,y],[x,y]]` in the 180×320 decoded image, `tracker:"red"|"patch"`, `stationaryReferencesAttested:true` only after visual review of the fixed features. Default reference method is multipatch; use `referenceTracker:"patch"` for baseline.
+For independent review, a human inspects original footage before viewing tracking results and records `reference:{sha256:"<exact source SHA-256>",independent:true,descent:"present"|"absent"|"uncertain"}`. Independence is self-attested; the tool checks source identity, not credentials. Label observable image-level descent only, not a legal bench fault. Do not copy the model's provisional output into the reference. Missing, uncertain, abstained, and evaluable comparisons are separately counted. Do not report agreement without evaluable labels. Keep private manifests/reports out of Git.
+## Acceptance
+Slow replay jumps to a flagged event with 0.75 s lead-in and tail, at chosen speed. Direction changes are timestamped review cues; they do not automatically fail an attempt. Multipatch consensus still requires two independently selected background details that agree on translation. Missing/ambiguous tracking abstains; no interpolation or extrapolation. LAB CI and physical-device review still required.

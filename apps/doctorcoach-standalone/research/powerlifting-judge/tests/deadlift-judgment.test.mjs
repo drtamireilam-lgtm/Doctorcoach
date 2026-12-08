@@ -59,3 +59,10 @@ test('deadlift observed thigh support and descent fail independently; oscillatio
  assert.equal(competitionVisualReview({motion:m,findings:{lockout:'pass',descent:'pass',hitching:'fail'},reviewed:true}).verdict,'FAIL');
  assert.equal(competitionVisualReview({motion:m,findings:{lockout:'pass',descent:'pass',hitching:'pass'},reviewed:true}).verdict,'PASS');
 });
+
+test('oscillation produces timestamped review candidates without asserting a legal fault',()=>{
+ const r=motion('deadlift',[.7,.69,.68,.67,.66,.657,.654,.654,.658,.659,.659,.654,.65,.646,.646,.650,.651,.651,.647,.64,.63,.62,.61]);
+ assert.equal(r.oscillation,'candidate');assert.ok(r.oscillationEvents.length>=2);
+ assert.ok(r.oscillationEvents.every(e=>e.t>=r.start&&e.t<=r.top&&e.kind==='direction-change-review'));
+ assert.equal(r.officialJudgment,null);
+});
