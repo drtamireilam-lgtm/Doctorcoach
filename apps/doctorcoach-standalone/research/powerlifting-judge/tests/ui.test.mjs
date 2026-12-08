@@ -128,3 +128,13 @@ test('pose coverage describes relevant same-side joints and clears with lift',()
 test('motion review shows explicitly artificial candidates and resets on change of lift',()=>{
  const h=harness(),e=h.elements;assert.equal(e.get('motionAnalyze').disabled,true);e.get('vbtDemo').click();assert.equal(e.get('motionAnalyze').disabled,false);e.get('motionAnalyze').click();assert.match(e.get('motionStatus').textContent,/מלאכותית/);assert.ok(e.get('motionRows').children.length>0);assert.equal(e.get('motionExport').disabled,false);h.lifts[1].click();assert.equal(e.get('motionExport').disabled,true);assert.equal(e.get('motionRows').children.length,0);e.get('language').click();assert.match(e.get('motionStatus').textContent,/Track a local video/);
 });
+
+test('deadlift full judgment panel is local-video-only, gated and clears on lift change',()=>{
+ const h=harness(),e=h.elements;assert.equal(e.get('djPanel').hidden,true);h.lifts[2].click();assert.equal(e.get('djPanel').hidden,false);
+ assert.equal(e.get('djAnalyze').disabled,true);e.get('vbtDemo').click();assert.equal(e.get('djAnalyze').disabled,true);assert.equal(e.get('djExport').disabled,true);
+ e.get('videoFile').onchange({target:{files:[new Blob(['private-video'])],value:'x'}});const v=e.get('player');v.duration=4;v.currentTime=.5;v.listeners.loadeddata();e.get('djStart').click();
+ v.currentTime=2;v.listeners.seeked();e.get('djTop').click();assert.match(e.get('djWindow').textContent,/0\.50 → 2\.00/);
+ e.get('djCamera').checked=true;e.get('djCamera').onchange();assert.equal(e.get('djAnalyze').disabled,true); // No tracked local-video trace.
+ e.get('language').click();assert.match(e.get('djStatus').textContent,/Local video/);
+ h.lifts[0].click();assert.equal(e.get('djPanel').hidden,true);assert.equal(e.get('djCamera').checked,false);assert.equal(e.get('djExport').disabled,true);
+});
