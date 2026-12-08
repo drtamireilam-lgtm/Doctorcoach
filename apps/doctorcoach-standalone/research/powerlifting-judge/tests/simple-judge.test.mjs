@@ -56,3 +56,25 @@ test('file selection alone invokes model scan and returns a clear result without
   assert.equal(loaded,1);assert.equal(samples,4);assert.equal(els.simpleResults.hidden,false);assert.match(els.simpleSummary.textContent,/לא ניתן/);assert.equal(els.simpleVerdict.textContent,'שיפוט: לא ודאי');assert.equal(els.simpleFile.disabled,false);
  }finally{globalThis.document=old;}
 });
+
+const shiftSubject=(s,dx)=>({...s,points:s.points.map(p=>p?{...p,x:p.x+dx}:null)});
+test('unique moving lifter amid a still spotter survives detection-order changes',async()=>{
+ const {simpleChooseSubject}=await import('../src/simple-judge.mjs');
+ const seq=fixture('squat'),stationary=shiftSubject(seq[0],.32);
+ const frames=seq.map((s,i)=>({t:s.t,people:i%2?[stationary,s]:[s,stationary]}));
+ const result=simpleChooseSubject(frames,{width:512,height:910,duration:2.6});
+ assert.equal(result.report.lift,'squat');assert.equal(result.report.rows.length,1);assert.equal(result.report.subjectVerified,false);
+ assert.ok(result.samples.every(s=>s.points[23]?.x===.5));
+});
+test('two complete simultaneous movement candidates do not get an invented identity',async()=>{
+ const {simpleChooseSubject}=await import('../src/simple-judge.mjs');
+ const seq=fixture('squat'),frames=seq.map(s=>({t:s.t,people:[s,shiftSubject(s,.32)]}));
+ const result=simpleChooseSubject(frames,{width:512,height:910,duration:2.6});
+ assert.equal(result.report.lift,null);assert.equal(result.report.reason,'ambiguous');assert.equal(result.report.officialJudgment,null);
+});
+test('near-overlap and identity crossing do not create a continuous subject track',async()=>{
+ const {simpleChooseSubject}=await import('../src/simple-judge.mjs');
+ const seq=fixture('squat'),frames=seq.map((s,i)=>({t:s.t,people:[s,shiftSubject(s,i>=4&&i<=8?.015:.32)]}));
+ const result=simpleChooseSubject(frames,{width:512,height:910,duration:2.6});
+ assert.equal(result.report.lift,null);assert.equal(result.report.officialJudgment,null);
+});
