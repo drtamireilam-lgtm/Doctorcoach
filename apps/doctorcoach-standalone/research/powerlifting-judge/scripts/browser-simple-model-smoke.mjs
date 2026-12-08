@@ -35,10 +35,15 @@ try{
  assert.ok(requests.has('/pose-assets/vision_bundle.mjs'));
  assert.ok([...requests].some(x=>x.endsWith('.wasm')));
  assert.equal(await page.locator('#simpleResults').isVisible(),true);
- assert.equal(await page.locator('#simpleVerdict').innerText(),'שיפוט: לא ודאי');
+ assert.equal(await page.locator('#simpleVerdict').innerText(),'אין מספיק תצפיות לקביעת שיפוט');
  assert.match(await page.locator('#simpleSummary').innerText(),/לא ניתן/);
  assert.equal(await page.locator('#simpleSave').isVisible(),false);
  assert.equal(await page.locator('#simpleFile').isEnabled(),true);
+ await page.getByRole('button',{name:'סקוואט',exact:true}).click();
+ assert.match(await page.locator('#simpleSummary').innerText(),/הרמה שנבחרה: סקוואט/);
+ assert.ok(await page.locator('#simpleEvents').innerText().then(t=>t.includes('עומק חוקי')&&t.includes('לא אומת')));
+ assert.equal(await page.locator('#simpleFile').isEnabled(),true);
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  assert.deepEqual(errors,[]);
  console.log('PASS actual pinned MediaPipe model initialization + automatic one-upload scan + honest no-subject outcome, synthetic blank clip');
 }finally{await browser?.close();await new Promise(r=>server.close(r));}
