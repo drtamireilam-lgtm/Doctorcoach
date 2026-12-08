@@ -21,9 +21,11 @@ jobs:
           node-version: 24
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
-      - run: node --test research/powerlifting-judge/tests/squat-depth-overlay.test.mjs research/powerlifting-judge/tests/engine.test.mjs
+      - run: node --test research/powerlifting-judge/tests/squat-depth-overlay.test.mjs research/powerlifting-judge/tests/engine.test.mjs research/powerlifting-judge/tests/simple-judge.test.mjs
       - run: node research/powerlifting-judge/scripts/build.mjs
       - run: pnpm exec playwright install --with-deps chromium
+      - name: Install video fixture encoder
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Browser overlay review using a synthetic video
         run: |
           ffmpeg -hide_banner -loglevel error -y -f lavfi -i color=c=0x34494f:s=320x240:r=30:d=3 -c:v libvpx -pix_fmt yuv420p /tmp/dc-depth-test.webm

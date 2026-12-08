@@ -11,3 +11,19 @@
 .depth-legend{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:#eaf2ef}.depth-legend>span{display:flex;align-items:center;gap:6px}.depth-line-key{display:inline-block;width:24px;height:3px;background:#39f568;border-radius:2px}.depth-dot-key{display:inline-block;width:10px;height:10px;border-radius:50%;background:#ff3535;border:1px solid #fff}
 .depth-overlay{position:absolute;pointer-events:none;z-index:4;overflow:hidden}.depth-overlay line{stroke:#39f568;stroke-width:3;vector-effect:non-scaling-stroke}.depth-overlay circle{fill:#ff3535;stroke:white;stroke-width:1.5;vector-effect:non-scaling-stroke}
 #depthResult[data-depth-result="below"]{background:#143e2d;border-color:#39f568;color:#ccffdc}#depthResult[data-depth-result="above"]{background:#442323;border-color:#ff5555;color:#ffdddd}
+
+/* Default user-facing flow: one upload, one report. Research controls are not user navigation. */
+#researchWorkspace[hidden],#simpleJudge[hidden],#simpleJudge [hidden]{display:none!important}
+#researchWorkspace:not([hidden]){display:grid;gap:14px}
+.simple-judge{padding:clamp(16px,5vw,30px);display:grid;gap:12px}
+.simple-judge h1{margin:0;font-size:clamp(28px,7vw,42px);text-align:start}
+.simple-judge p{margin:0}.simple-upload{min-height:62px;font-size:18px;border-radius:13px;width:100%}
+.simple-screen{position:relative;display:grid;place-items:center;overflow:hidden;background:#0a1115;border-radius:14px}
+.simple-screen:has(video[hidden]){display:none}
+.simple-screen video{grid-area:1/1;max-height:65vh;max-width:100%;object-fit:contain}
+.simple-screen canvas{grid-area:1/1;max-height:65vh;max-width:100%;width:auto;height:auto;pointer-events:none;align-self:center;justify-self:center}
+.simple-result{display:grid;gap:12px;padding:14px;border:1px solid var(--border);border-radius:12px}
+.simple-verdict{color:#ffe2ac;font-weight:750}.simple-events{display:flex;gap:8px;flex-wrap:wrap}
+.simple-jump{flex:1 1 auto}.simple-judge #simpleSave{width:100%;min-height:50px}
+
+.simple-events{display:grid;gap:8px}.simple-rep{border-top:1px solid var(--border);padding:8px 0;display:grid;gap:6px}.simple-rep p{font-size:13px;color:var(--muted)}.simple-jump{justify-content:flex-start}

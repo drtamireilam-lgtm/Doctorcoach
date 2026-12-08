@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {simpleJudgeReview,simpleNearestSample} from '../src/simple-judge.mjs';
+const pt=(x,y)=>({x,y,visibility:.99});
+function fixture(lift){
+ const values=[0,0,0,.25,.55,.85,1,.75,.4,.1,0,0,0];
+ return values.map((b,i)=>{
+  const points=Array(33).fill(null), side=[11,23,25,27,13,15];
+  const hipY=.50+.13*b,shY=.25+.13*b;
+  const raw=lift==='bench'?[[.25,.58],[.58,.58],[.78,.68],[.85,.88],[.26,.48+.10*b],[.26,.30+.22*b]]:[[.50,shY],[.5,hipY],[.51+.06*b,.72],[.52,.92],[.45,shY+.03],lift==='deadlift'?[.50,hipY+.15]:[.50,shY+.02]];
+  side.forEach((id,j)=>points[id]=pt(...raw[j]));
+  const a=170-80*b;
+  return {t:i/5,status:'measured',personCount:1,points,angles:{leftKnee:lift==='bench'?170:a,leftHip:lift==='bench'?170:a,leftElbow:lift==='bench'?a:80}};
+ });
+}
+test('one complete squat cycle classified without manual selection; no official verdict',()=>{
+ const r=simpleJudgeReview(fixture('squat'),{width:512,height:910,duration:2.6});assert.equal(r.lift,'squat');assert.equal(r.rows.length,1);assert.equal(r.officialJudgment,null);
+});
+test('bench geometry separates from squat; no official verdict',()=>{
+ const r=simpleJudgeReview(fixture('bench'),{width:910,height:512,duration:2.6});assert.equal(r.lift,'bench');assert.equal(r.rows.length,1);assert.equal(r.officialJudgment,null);
+});
+test('ambiguous or incomplete footage is withheld',()=>{
+ const opts={width:512,height:910,duration:2.6};
+ assert.equal(simpleJudgeReview(fixture('squat').map(s=>({...s,status:'ambiguous',personCount:2})),opts).lift,null);
+ assert.equal(simpleJudgeReview(fixture('squat').slice(0,8),opts).reason,'incomplete');
+ assert.equal(simpleNearestSample([{t:1,status:'ambiguous',personCount:2}],1),null);
+ assert.equal(simpleNearestSample(fixture('squat'),3),null);
+});
+test('deadlift-like ascent with hands below hips is not confused with squat',()=>{
+ const r=simpleJudgeReview(fixture('deadlift'),{width:512,height:910,duration:2.6});
+ assert.equal(r.lift,'deadlift');assert.equal(r.rows.length,1);assert.equal(r.officialJudgment,null);
+});
+
+test('file selection alone invokes model scan and returns a clear result without any second action',async()=>{
+ const {initSimpleJudge}=await import('../src/simple-judge.mjs');
+ class E{
+  constructor(){this.hidden=false;this.disabled=false;this.children=[];this.listeners={};this.textContent='';}
+  append(...n){this.children.push(...n);} replaceChildren(){this.children=[];}
+  addEventListener(k,cb){(this.listeners[k]??=[]).push(cb);}
+  removeEventListener(k,cb){this.listeners[k]=(this.listeners[k]??[]).filter(x=>x!==cb);}
+  emit(k){for(const f of [...(this.listeners[k]??[])])f();}
+  getContext(){return {clearRect(){},drawImage(){}};}
+ }
+ const ids=['simpleFile','simplePlayer','simpleOverlay','simpleStatus','simpleResults','simpleEvents','simpleSave','simpleCancel','simpleJudge','simpleSummary','simpleChecks','simpleVerdict','language'];
+ const els=Object.fromEntries(ids.map(k=>[k,new E()]));
+ const player=els.simplePlayer;
+ player.getContext=undefined;player.videoWidth=512;player.videoHeight=910;player.duration=.8;player.readyState=2;player.seeking=false;player.paused=true;player._t=0;
+ Object.defineProperty(player,'currentTime',{get(){return this._t},set(t){this._t=t;queueMicrotask(()=>this.emit('seeked'))}});
+ player.pause=()=>{player.paused=true;};player.removeAttribute=()=>{player.src='';};player.load=()=>{if(player.src)queueMicrotask(()=>player.emit('loadeddata'));};
+ const old=globalThis.document;globalThis.document={getElementById:k=>els[k],querySelector(){},createElement:()=>new E(),documentElement:{lang:'he'}};
+ let loaded=0,samples=0;
+ try{
+  initSimpleJudge({loadModel:async()=>{loaded++;return{detect(){samples++;return{landmarks:[]};}}}});
+  els.simpleFile.files=[new Blob(['video'],{type:'video/mp4'})];els.simpleFile.onchange();
+  for(let i=0;i<100&&els.simpleStatus.textContent!=='הניתוח הסתיים';i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(loaded,1);assert.equal(samples,4);assert.equal(els.simpleResults.hidden,false);assert.match(els.simpleSummary.textContent,/לא ניתן/);assert.equal(els.simpleVerdict.textContent,'שיפוט: לא ודאי');assert.equal(els.simpleFile.disabled,false);
+ }finally{globalThis.document=old;}
+});

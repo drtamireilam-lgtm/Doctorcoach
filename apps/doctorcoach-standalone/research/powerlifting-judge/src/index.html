@@ -8,6 +8,22 @@
 <body>
 <main>
  <header><div class="brand"><span class="brandmark">DC</span><div><b>DoctorCoach</b><small>POWERLIFTING LAB</small></div></div><button id="language" class="quiet" aria-label="English">EN</button></header>
+ <section class="panel simple-judge" id="simpleJudge">
+  <h1>Powerlifting Judge</h1>
+  <p data-i="simpleIntro">בחרו סרטון של הרמה. הניתוח מתחיל אוטומטית ומציג את שלבי התנועה על הסרטון.</p>
+  <label class="button primary simple-upload" for="simpleFile" data-i="simpleUpload">בחר סרטון לניתוח</label>
+  <input id="simpleFile" type="file" accept="video/*" class="visually-hidden">
+  <p id="simpleStatus" role="status" aria-live="polite">בחרו סרטון כדי להתחיל</p>
+  <button id="simpleCancel" type="button" class="quiet" hidden data-i="simpleCancel">ביטול</button>
+  <div class="simple-screen"><video id="simplePlayer" controls playsinline muted hidden></video><canvas id="simpleOverlay" aria-hidden="true" hidden></canvas></div>
+  <section id="simpleResults" class="simple-result" hidden>
+   <h2 id="simpleSummary"></h2><p id="simpleVerdict" class="simple-verdict"></p><p id="simpleChecks"></p>
+   <div id="simpleEvents" class="simple-events"></div>
+   <button id="simpleSave" class="primary" hidden data-i="simpleSave">שמירת סרטון מסומן</button>
+  </section>
+  <p class="muted" data-i="simplePrivacy">עיבוד במכשיר בלבד · ניתוח ניסיוני · עד 60 שניות · לא שיפוט רשמי.</p>
+ </section>
+ <div id="researchWorkspace" hidden>
  <section class="intro">
   <div class="eyebrow"><b data-i="lab">אב־טיפוס מקומי</b><span class="pill" data-i="experimental">ניסיוני</span></div>
   <h1>Powerlifting Judge<span> 2.4</span></h1>
@@ -278,6 +294,7 @@
   <p data-i="rpeLimit" class="muted">התאמה ניסיונית בלבד, לפי נתונים אישיים מאותו תרגיל ומשקל. נדרשים לפחות שישה רישומים משלושה אימונים, טווח מדידות ושגיאת בדיקה סבירה. ללא ניבוי מחוץ לטווח וללא המלצת עומס.</p>
  </section>
 
+ </div>
  <footer><span data-i="footer">עיבוד מקומי · ללא שמירת וידאו או שליחתו · נדרשת בדיקת חומרה ותיוג עצמאי.</span><a href="https://www.powerlifting.sport/rules/codes/info/technical-rules" target="_blank" rel="noreferrer">IPF 2026</a></footer>
 </main>
 <script type="module">/*__SCRIPT__*/</script>
