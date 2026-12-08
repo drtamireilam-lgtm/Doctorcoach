@@ -29,7 +29,16 @@ export function simpleJudgeReview(samples,{width,height,duration}){
   if(rows.length)candidates.push({lift:kind,rows});
  }
  if(candidates.length!==1)return empty;
- return {...empty,...candidates[0],reason:null,officialJudgment:null};
+ const chosen=candidates[0];
+ const rows=chosen.rows.map(row=>{
+  const bottom=simpleNearestSample(samples,row.bottomAt),end=simpleNearestSample(samples,row.ascentEnd);
+  const side=row.side,hip=side==='left'?23:24,knee=side==='left'?25:26;
+  const a=bottom?.points?.[hip],b=bottom?.points?.[knee];
+  return {...row,ascentSeconds:Math.round((row.ascentEnd-row.bottomAt)*100)/100,
+   jointCentreDifference:chosen.lift==='squat'&&a&&b?Math.round((a.y-b.y)*1000)/10:null,
+   endKneeAngle:end?.angles?.[side+'Knee']??null,endHipAngle:end?.angles?.[side+'Hip']??null,endElbowAngle:end?.angles?.[side+'Elbow']??null};
+ });
+ return {...empty,lift:chosen.lift,rows,reason:null,officialJudgment:null};
 }
 export function simpleNearestSample(samples,time){
  if(!Number.isFinite(time))return null;
@@ -86,6 +95,10 @@ export function initSimpleJudge({loadModel}){
   for(const [i,j] of POSE_EDGES){if(!p[i]||!p[j])continue;context.beginPath();context.moveTo(p[i].x*w,p[i].y*h);context.lineTo(p[j].x*w,p[j].y*h);context.stroke();}
   for(const pt of p.slice(11)){if(!pt)continue;context.beginPath();context.arc(pt.x*w,pt.y*h,Math.max(2,w*.005),0,Math.PI*2);context.fill();}
   // Never mislabel joint centres as hip crease or top of kneecap.
+  if(state.report.lift==='squat'&&Math.abs(at-row.bottomAt)<=.115){
+   const hip=p[row.side==='left'?23:24],knee=p[row.side==='left'?25:26];
+   if(hip&&knee){context.save();context.strokeStyle='#75efab';context.setLineDash([Math.max(4,w*.012),Math.max(4,w*.008)]);context.beginPath();context.moveTo(Math.max(0,Math.min(hip.x,knee.x)*w-w*.08),knee.y*h);context.lineTo(Math.min(w,Math.max(hip.x,knee.x)*w+w*.08),knee.y*h);context.stroke();context.restore();context.fillStyle='#ff6978';context.beginPath();context.arc(hip.x*w,hip.y*h,Math.max(4,w*.009),0,Math.PI*2);context.fill();}
+  }
   const label=at<row.bottomAt-.12?say('ירידה','Descent'):Math.abs(at-row.bottomAt)<=.12?say('תחתית משוערת','Estimated bottom'):say('עלייה','Ascent');
   const fs=Math.max(12,w*.034);context.font='bold '+fs+'px system-ui';context.fillStyle='rgba(10,20,28,.88)';context.fillRect(0,0,w,fs*2.8);context.fillStyle='white';context.textAlign='center';context.fillText(label+' · '+at.toFixed(2)+'s',w/2,fs*1.1);context.font=Math.max(10,w*.025)+'px system-ui';context.fillText(say('מרכזי מפרקים בלבד – לא שיפוט','Joint centres only – not a ruling'),w/2,fs*2.15);
  }
@@ -104,7 +117,14 @@ export function initSimpleJudge({loadModel}){
   el('simpleVerdict').textContent=say('שיפוט: לא ודאי','Judgment: uncertain');
   el('simpleChecks').textContent=r.lift==='squat'?say('תחתית ותנועה סומנו לפי מרכזי מפרקים. עומק חוקי, מסלול המוט ונעילה לא אומתו.','Bottom and motion marked from joint centres. Legal depth, bar path and lockout are unverified.'):r.lift==='bench'?say('זוהו שלבי תנועה. מגע בחזה, עצירה, עומק, ירידת המוט ונעילה לא אומתו.','Motion phases detected. Chest contact, pause, depth, downward bar motion and lockout are unverified.'):r.lift==='deadlift'?say('זוהתה עלייה משוערת. ירידה חוזרת, תנודות מוט, Hitching ונעילה לא אומתו.','Estimated ascent detected. Bar reversal, oscillation, hitching and lockout are unverified.'):say('הצילום אינו מאפשר זיהוי אמין. נסו סרטון קצר, בו המתאמן נראה מהצד ללא הסתרות.','Try a short, unobstructed side-view recording of one lifter.');
   for(const [n,row] of r.rows.entries()){
-   const b=doc.createElement('button');b.type='button';b.className='simple-jump';b.textContent=say('חזרה '+(n+1)+' · '+row.bottomAt.toFixed(2)+' שנ׳','Rep '+(n+1)+' · '+row.bottomAt.toFixed(2)+'s');b.onclick=()=>{v.pause();v.currentTime=row.bottomAt;};events.append(b);
+   const b=doc.createElement('button');b.type='button';b.className='simple-jump';b.textContent=say('חזרה '+(n+1)+' · '+row.bottomAt.toFixed(2)+' שנ׳','Rep '+(n+1)+' · '+row.bottomAt.toFixed(2)+'s');b.onclick=()=>{v.pause();v.currentTime=row.bottomAt;};
+   const item=doc.createElement('div');item.className='simple-rep';
+   const details=doc.createElement('p');
+   const duration=say('משך עלייה משוער: ','Estimated ascent: ')+row.ascentSeconds.toFixed(2)+' s';
+   const proxy=r.lift==='squat'&&Number.isFinite(row.jointCentreDifference)?say(' · הפרש מרכזי מפרקים: ',' · joint-centre difference: ')+(row.jointCentreDifference>0?'+':'')+row.jointCentreDifference.toFixed(1)+'% H':'';
+   const last=r.lift==='bench'?row.endElbowAngle:row.endKneeAngle;
+   const angle=Number.isFinite(last)?say(' · זווית סיום מוקרן: ',' · projected end angle: ')+last.toFixed(1)+'°':'';
+   details.textContent=duration+proxy+angle;item.append(b,details);events.append(item);
   }
   save.hidden=!r.rows.length||typeof MediaRecorder==='undefined'||typeof overlay.captureStream!=='function';save.disabled=false;
   paint();

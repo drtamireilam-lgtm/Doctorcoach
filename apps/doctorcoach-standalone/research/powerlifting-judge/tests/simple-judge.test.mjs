@@ -30,3 +30,29 @@ test('deadlift-like ascent with hands below hips is not confused with squat',()=
  const r=simpleJudgeReview(fixture('deadlift'),{width:512,height:910,duration:2.6});
  assert.equal(r.lift,'deadlift');assert.equal(r.rows.length,1);assert.equal(r.officialJudgment,null);
 });
+
+test('file selection alone invokes model scan and returns a clear result without any second action',async()=>{
+ const {initSimpleJudge}=await import('../src/simple-judge.mjs');
+ class E{
+  constructor(){this.hidden=false;this.disabled=false;this.children=[];this.listeners={};this.textContent='';}
+  append(...n){this.children.push(...n);} replaceChildren(){this.children=[];}
+  addEventListener(k,cb){(this.listeners[k]??=[]).push(cb);}
+  removeEventListener(k,cb){this.listeners[k]=(this.listeners[k]??[]).filter(x=>x!==cb);}
+  emit(k){for(const f of [...(this.listeners[k]??[])])f();}
+  getContext(){return {clearRect(){},drawImage(){}};}
+ }
+ const ids=['simpleFile','simplePlayer','simpleOverlay','simpleStatus','simpleResults','simpleEvents','simpleSave','simpleCancel','simpleJudge','simpleSummary','simpleChecks','simpleVerdict','language'];
+ const els=Object.fromEntries(ids.map(k=>[k,new E()]));
+ const player=els.simplePlayer;
+ player.getContext=undefined;player.videoWidth=512;player.videoHeight=910;player.duration=.8;player.readyState=2;player.seeking=false;player.paused=true;player._t=0;
+ Object.defineProperty(player,'currentTime',{get(){return this._t},set(t){this._t=t;queueMicrotask(()=>this.emit('seeked'))}});
+ player.pause=()=>{player.paused=true;};player.removeAttribute=()=>{player.src='';};player.load=()=>{if(player.src)queueMicrotask(()=>player.emit('loadeddata'));};
+ const old=globalThis.document;globalThis.document={getElementById:k=>els[k],querySelector(){},createElement:()=>new E(),documentElement:{lang:'he'}};
+ let loaded=0,samples=0;
+ try{
+  initSimpleJudge({loadModel:async()=>{loaded++;return{detect(){samples++;return{landmarks:[]};}}}});
+  els.simpleFile.files=[new Blob(['video'],{type:'video/mp4'})];els.simpleFile.onchange();
+  for(let i=0;i<100&&els.simpleStatus.textContent!=='הניתוח הסתיים';i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(loaded,1);assert.equal(samples,4);assert.equal(els.simpleResults.hidden,false);assert.match(els.simpleSummary.textContent,/לא ניתן/);assert.equal(els.simpleVerdict.textContent,'שיפוט: לא ודאי');assert.equal(els.simpleFile.disabled,false);
+ }finally{globalThis.document=old;}
+});

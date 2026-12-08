@@ -25,3 +25,5 @@
 .simple-result{display:grid;gap:12px;padding:14px;border:1px solid var(--border);border-radius:12px}
 .simple-verdict{color:#ffe2ac;font-weight:750}.simple-events{display:flex;gap:8px;flex-wrap:wrap}
 .simple-jump{flex:1 1 auto}.simple-judge #simpleSave{width:100%;min-height:50px}
+
+.simple-events{display:grid;gap:8px}.simple-rep{border-top:1px solid var(--border);padding:8px 0;display:grid;gap:6px}.simple-rep p{font-size:13px;color:var(--muted)}.simple-jump{justify-content:flex-start}
