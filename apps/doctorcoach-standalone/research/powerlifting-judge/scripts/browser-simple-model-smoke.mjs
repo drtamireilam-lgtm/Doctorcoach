@@ -13,9 +13,21 @@ const assets=new Map([
  ['/pose-assets/vision_bundle.mjs',['local-runtime/vision_bundle.mjs','text/javascript']],
  ...['vision_wasm_internal.js','vision_wasm_internal.wasm','vision_wasm_nosimd_internal.js','vision_wasm_nosimd_internal.wasm'].map(f=>['/pose-assets/wasm/'+f,['local-runtime/wasm/'+f,f.endsWith('.wasm')?'application/wasm':'text/javascript']])
 ]);
+// Synthetic fixture tests the real browser video player and guide controller,
+// separately from the pinned model sanity test above. No person or judgment data.
+const guideMarkup=(await readFile(new URL('src/index.html',root),'utf8')).split(' <div id="researchWorkspace"')[0]
+ .replace('/*__STYLE__*/',await readFile(new URL('src/style.css',root),'utf8'));
+const guideFixture=guideMarkup+`</main><script type="module">
+import {initSimpleJudge} from '/src/simple-judge.mjs';
+const values=[0,0,0,.15,.35,.60,.85,1,.8,.55,.3,.1,0,0,0];let i=0;
+function pose(b){const raw=Array(33).fill(null),p=(x,y)=>({x,y,visibility:.99,presence:.99});const points=[[.43,.17+.28*b],[.45-.10*b,.40+.28*b],[.47+.13*b,.66+.02*b],[.47,.90],[.43,.2+.28*b],[.43,.18+.28*b]];points.forEach((v,j)=>raw[[11,23,25,27,13,15][j]]=p(...v));return raw;}
+initSimpleJudge({loadModel:async()=>({detect(){return {landmarks:[pose(values[Math.min(i++,values.length-1)])]};}})});
+</script></body></html>`;
+for(const name of ['simple-judge','pose-motion','pose'])assets.set('/src/'+name+'.mjs',['src/'+name+'.mjs','text/javascript']);
 const requests=new Set();
 const server=createServer(async(req,res)=>{
  const path=new URL(req.url,'http://127.0.0.1').pathname,asset=assets.get(path);
+ if(path==='/guide-fixture'){res.writeHead(200,{'content-type':'text/html;charset=utf-8'});res.end(guideFixture);return;}
  if(!asset){res.writeHead(404);res.end();return;}
  try{const data=await readFile(new URL(asset[0],root));requests.add(path);res.writeHead(200,{'content-type':asset[1]});res.end(data);}
  catch{res.writeHead(500);res.end();}
@@ -38,6 +50,7 @@ try{
  assert.equal(await page.locator('#simpleVerdict').innerText(),'אין מספיק תצפיות לקביעת שיפוט');
  assert.match(await page.locator('#simpleSummary').innerText(),/לא ניתן/);
  assert.equal(await page.locator('#simpleSave').isVisible(),false);
+ assert.equal(await page.locator('#simpleGuideTools').isVisible(),false);
  assert.equal(await page.locator('#simpleFile').isEnabled(),true);
  await page.getByRole('button',{name:'סקוואט',exact:true}).click();
  assert.match(await page.locator('#simpleSummary').innerText(),/הרמה שנבחרה: סקוואט/);
@@ -55,5 +68,31 @@ try{
  assert.match(await page.locator('#simpleDepthInfo').innerText(),/קו ירוק/);
  assert.deepEqual(errors,[]);
  console.log('PASS actual pinned MediaPipe model initialization + automatic one-upload scan + honest no-subject outcome, synthetic blank clip');
+ const guide=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,acceptDownloads:true}),guideErrors=[];
+ guide.on('pageerror',e=>guideErrors.push(e.message));
+ await guide.goto('http://127.0.0.1:'+server.address().port+'/guide-fixture');
+ await guide.locator('#simpleFile').setInputFiles(file);
+ await guide.waitForFunction(()=>document.querySelector('#simpleStatus').textContent==='הניתוח הסתיים');
+ assert.match(await guide.locator('#simpleSummary').innerText(),/סקוואט/);
+ assert.equal(await guide.locator('#simpleGuideTools').isVisible(),true);
+ await guide.locator('#simpleGuidePlay').click();
+ await guide.waitForFunction(()=>document.querySelector('#simpleGuideInfo').textContent.includes('עצירה בנקודת העומק'));
+ assert.ok(await guide.evaluate(()=>{const v=document.querySelector('#simplePlayer');return v.paused&&Math.abs(v.currentTime-1.4)<.08;}));
+ await guide.waitForFunction(()=>{const v=document.querySelector('#simplePlayer');return !v.paused&&v.playbackRate===.5;});
+ await guide.waitForFunction(()=>document.querySelector('#simpleGuideInfo').textContent.includes('סיכום הניתוח'));
+ assert.ok(await guide.evaluate(()=>{const v=document.querySelector('#simplePlayer');return v.paused&&Math.abs(v.currentTime-2.6)<.08;}));
+ await guide.waitForFunction(()=>document.querySelector('#simpleStatus').textContent==='הסקירה המודרכת הסתיימה');
+ assert.ok(await guide.evaluate(()=>{const v=document.querySelector('#simplePlayer');return v.controls&&v.playbackRate===1;}));
+ await guide.locator('#simpleGuidePlay').click();
+ await guide.waitForFunction(()=>document.querySelector('#simpleGuideInfo').textContent.includes('עצירה בנקודת העומק'));
+ await guide.locator('#simpleGuidePlay').click();
+ assert.ok(await guide.evaluate(()=>{const v=document.querySelector('#simplePlayer');return v.paused&&v.controls&&v.playbackRate===1;}));
+ if(await guide.locator('#simpleSave').isVisible()){
+  const downloaded=guide.waitForEvent('download',{timeout:30000});await guide.locator('#simpleSave').click();
+  const clip=await downloaded;assert.equal(await clip.failure(),null);assert.match(clip.suggestedFilename(),/DoctorCoach-Judge-annotated/);
+  const path=await clip.path();assert.ok(path&&(await readFile(path)).length>1000);
+ }
+ assert.deepEqual(guideErrors,[]);await guide.close();
+ console.log('PASS synthetic guided freeze, half-speed ascent, summary, stop and supported video export');
 }finally{await browser?.close();await new Promise(r=>server.close(r));}
 
