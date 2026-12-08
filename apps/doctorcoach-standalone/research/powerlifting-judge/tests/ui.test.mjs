@@ -128,3 +128,24 @@ test('pose coverage describes relevant same-side joints and clears with lift',()
 test('motion review shows explicitly artificial candidates and resets on change of lift',()=>{
  const h=harness(),e=h.elements;assert.equal(e.get('motionAnalyze').disabled,true);e.get('vbtDemo').click();assert.equal(e.get('motionAnalyze').disabled,false);e.get('motionAnalyze').click();assert.match(e.get('motionStatus').textContent,/מלאכותית/);assert.ok(e.get('motionRows').children.length>0);assert.equal(e.get('motionExport').disabled,false);h.lifts[1].click();assert.equal(e.get('motionExport').disabled,true);assert.equal(e.get('motionRows').children.length,0);e.get('language').click();assert.match(e.get('motionStatus').textContent,/Track a local video/);
 });
+
+test('deadlift full judgment panel is local-video-only, gated and clears on lift change',()=>{
+ const h=harness(),e=h.elements;assert.equal(e.get('djPanel').hidden,true);h.lifts[2].click();assert.equal(e.get('djPanel').hidden,false);
+ assert.equal(e.get('djAnalyze').disabled,true);e.get('vbtDemo').click();assert.equal(e.get('djAnalyze').disabled,true);assert.equal(e.get('djExport').disabled,true);
+ e.get('videoFile').onchange({target:{files:[new Blob(['private-video'])],value:'x'}});const v=e.get('player');v.duration=4;v.currentTime=.5;v.listeners.loadeddata();e.get('djStart').click();
+ v.currentTime=2;v.listeners.seeked();e.get('djTop').click();assert.match(e.get('djWindow').textContent,/0\.50 → 2\.00/);
+ e.get('djCamera').checked=true;e.get('djCamera').onchange();assert.equal(e.get('djAnalyze').disabled,true); // No tracked local-video trace.
+ e.get('language').click();assert.match(e.get('djStatus').textContent,/Local video/);
+ h.lifts[0].click();assert.equal(e.get('djPanel').hidden,true);assert.equal(e.get('djCamera').checked,false);assert.equal(e.get('djExport').disabled,true);
+});
+
+test('deadlift reference UI requires same paused seed frame and separates background points from bar seed',()=>{
+ const w=180,h=320,a=new Uint8Array(w*h*4);let seed=1;for(let i=0;i<a.length;i+=4){seed=(Math.imul(seed,1664525)+1013904223)>>>0;const v=seed>>>24;a[i]=v;a[i+1]=v;a[i+2]=v;a[i+3]=255;}
+ const harn=harness(a),e=harn.elements;harn.lifts[2].click();e.get('videoFile').onchange({target:{files:[new Blob(['private-video'])],value:'x'}});
+ const v=e.get('player');v.videoWidth=w;v.videoHeight=h;v.duration=4;v.currentTime=.5;v.listeners.loadeddata();
+ assert.equal(e.get('djRefA').disabled,true);v.listeners.click({clientX:90,clientY:200});assert.equal(e.get('djRefA').disabled,false);
+ e.get('djRefA').click();v.listeners.click({clientX:35,clientY:50});assert.match(e.get('djRefStatus').textContent,/1\/2/);
+ e.get('djRefB').click();v.listeners.click({clientX:140,clientY:50});assert.match(e.get('djRefStatus').textContent,/2\/2/);
+ assert.equal(e.get('track').disabled,false);
+ v.currentTime=1;v.listeners.seeking();v.listeners.seeked();assert.match(e.get('djRefStatus').textContent,/0\/2/);assert.equal(e.get('djRefA').disabled,true);
+});
