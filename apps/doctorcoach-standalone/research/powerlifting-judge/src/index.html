@@ -219,7 +219,10 @@
     <p data-i="djHelp">עקבו אחר מרכז המוט לאורך כל ההרמה. סמנו בווידאו המושהה את תחילת העלייה ואת סוף הנעילה לפני ההורדה, כולל כל ירידה באמצע העלייה.</p>
     <div class="row"><button id="djStart" type="button" data-i="djMarkStart">סמן תחילת עלייה</button><button id="djTop" type="button" data-i="djMarkTop">סמן סוף עלייה</button><button id="djClear" type="button" data-i="djClear">נקה סימונים</button></div>
     <p id="djWindow" class="status"></p>
-    <label class="check"><input id="djCamera" type="checkbox"><span data-i="djCamera">בדקתי שהמצלמה קבועה לאורך הקטע (ללא תזוזה, שינוי זום או חיתוך).</span></label>
+    <div class="row"><button id="djRefA" type="button" data-i="djRefA">סמן רקע 1</button><button id="djRefB" type="button" data-i="djRefB">סמן רקע 2</button></div>
+    <p id="djRefStatus" class="muted"></p><p data-i="djRefHelp" class="muted">לפני מעקב המוט, באותו פריים התחלתי, סמנו שני פרטי רקע קבועים ומרוחקים. נדרש ללא שינוי זום, חיתוך או סיבוב.</p>
+    <label for="djCameraMode" data-i="djMode">תיקון תמונה</label><select id="djCameraMode"><option value="fixed" data-i="djFixed">מצלמה קבועה</option><option value="reference" data-i="djReference">תיקון תזוזה לפי רקע</option></select>
+    <label class="check"><input id="djCamera" type="checkbox"><span data-i="djCamera">אישרתי את מצב המצלמה שנבחר; ללא שינוי זום, סיבוב או חיתוך. במצב רקע, שתי הנקודות קבועות.</span></label>
     <label for="djHitch" data-i="djHitchManual">תצפית אנושית: תמיכה ממשית של המוט בירכיים</label>
     <select id="djHitch"><option value="uncertain" data-i="djUncertain">לא ודאי</option><option value="seen" data-i="djSeen">נראה</option><option value="not-seen" data-i="djNotSeen">לא נראה</option></select>
     <label for="djLock" data-i="djLockManual">תצפית אנושית: נעילה מלאה</label>
@@ -229,7 +232,7 @@
     <div class="metrics"><div><small data-i="djDown">ירידה לפני נעילה</small><strong id="djDown"></strong></div><div><small data-i="djOsc">תנודות</small><strong id="djOsc"></strong></div><div><small data-i="djHitchLabel">חשד ל-Hitching</small><strong id="djHitchStatus"></strong></div><div><small data-i="djLockLabel">נעילה (תצפית אנושית)</small><strong id="djLockStatus"></strong></div></div>
     <p data-i="djChart" class="muted">גובה יחסי בתמונה מול זמן; אפור: גולמי, ירוק: מסונן</p><svg id="djPlot" viewBox="0 0 360 144" width="100%" hidden role="img" aria-label="Relative bar height"><path id="djRaw" fill="none" stroke="#8995a8" stroke-width="1"/><path id="djLine" fill="none" stroke="#39be98" stroke-width="2"/><g id="djEvents"></g></svg>
     <p id="djDetail" class="muted"></p><ul id="djReviewRows"></ul>
-    <p data-i="djLimit" class="muted">מועמדים לסקירה בלבד, לא PASS/FAIL אוטומטי. תנודה קטנה או השהיה אינה בהכרח ירידה. שקיעה בסוף בעת החזרת הכתפיים והחלקה לאורך הירך ללא תמיכה אינן עילת פסילה. תמיכה בירך מחייבת בדיקה חזותית; חשד לפי מודל גוף אינו הוכחה. אין פיצוי אוטומטי על תזוזת מצלמה.</p>
+    <p data-i="djLimit" class="muted">מועמדים לסקירה בלבד, לא PASS/FAIL אוטומטי. תנודה קטנה או השהיה אינה בהכרח ירידה. שקיעה בסוף בעת החזרת הכתפיים והחלקה לאורך הירך ללא תמיכה אינן עילת פסילה. תמיכה בירך מחייבת בדיקה חזותית; חשד לפי מודל גוף אינו הוכחה. תיקון רקע הוא קירוב לתזוזת תמונה בלבד; לא מתקן זום, סיבוב ופרספקטיבה.</p>
     <button id="djExport" disabled data-i="djExport">ייצוא דוח שיפוט</button>
    </div>
 

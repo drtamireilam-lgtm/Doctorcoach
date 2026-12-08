@@ -7,19 +7,22 @@ const djDefault={schema:'dc-deadlift-judgment-v1',available:false,reason:'unavai
 const djEligible=f=>f?.tracked===true&&f.metricEligible===true&&djFinite(f.barY)&&f.barY>=0&&f.barY<=1&&djFinite(f.x)&&f.x>=0&&f.x<=1;
 const djManual=new Set(['seen','not-seen','uncertain']);
 /** User marks the start and end of ascent, including any reversal; this avoids splitting a failed attempt into successful-looking rep candidates. */
-export function reviewDeadliftJudgment({frames=[],source='',lift='',start,top,cameraStable=false,poseSamples=[],poseSource='',hitching='uncertain',lockout='uncertain'}={}){
+export function reviewDeadliftJudgment({frames=[],source='',lift='',start,top,cameraStable=false,cameraMode='fixed',poseSamples=[],poseSource='',hitching='uncertain',lockout='uncertain'}={}){
  const fail=reason=>({...djDefault,reason});
  if(source!=='local-video'||lift!=='deadlift')return fail('local-video-required');
  if(!djFinite(start)||!djFinite(top)||start<0||top-start<.25||top-start>30)return fail('mark-ascent');
- if(cameraStable!==true)return fail('camera-stability-required');
+ if(cameraStable!==true||!['fixed','reference'].includes(cameraMode))return fail('camera-stability-required');
  if(!Array.isArray(frames)||frames.length>18000||frames.some((f,i)=>!djFinite(f?.t)||f.t<0||(i&&f.t<=frames[i-1].t)))return fail('invalid-observations');
  const rows=frames.filter(f=>f.t>=start-.00001&&f.t<=top+.00001);
  if(rows.length<4||rows[0].t-start>.12||top-rows.at(-1).t>.12)return fail('incomplete-ascent');
  if(rows.some((f,i)=>!djEligible(f)||(i>0&&(f.breakBefore===true||f.manualCheckpoint===true||f.t-rows[i-1].t>.12+1e-9))))return fail('tracking-gap');
  if(rows.at(-1).t-rows[0].t<.25)return fail('incomplete-ascent');
  // Median filter only over existing observations; never interpolate or stitch across gaps.
- const ys=rows.map((f,i)=>djMedian(rows.slice(Math.max(0,i-1),Math.min(rows.length,i+2)).map(q=>q.barY)));
- const trace=rows.map((f,i)=>({t:f.t,rawY:f.barY,y:djRound(ys[i])}));
+ const useRef=cameraMode==='reference';
+ if(useRef&&rows.some(f=>f.cameraRefValid!==true||!djFinite(f.cameraRefY)||f.cameraRefY<0||f.cameraRefY>1))return fail('reference-lost');
+ const values=rows.map(f=>f.barY-(useRef?f.cameraRefY-rows[0].cameraRefY:0));
+ const ys=rows.map((f,i)=>djMedian(values.slice(Math.max(0,i-1),Math.min(rows.length,i+2))));
+ const trace=rows.map((f,i)=>({t:f.t,rawY:djRound(values[i]),y:djRound(ys[i])}));
  const travel=ys[0]-Math.min(...ys);
  if(travel<.025)return fail('insufficient-rise');
  // Thresholds flag resolvable image changes, NOT legal tolerance. Small changes remain uncertain.
@@ -49,7 +52,7 @@ export function reviewDeadliftJudgment({frames=[],source='',lift='',start,top,ca
   else if((extreme-y)*direction>=noise){turns++;direction=-direction;extreme=y;}
  }
  let runningPeak=ys[0],maxDisplacement=0;for(const y of ys){runningPeak=Math.min(runningPeak,y);maxDisplacement=Math.max(maxDisplacement,y-runningPeak);}const maxDrop=djRound(maxDisplacement);
- let rawPeak=rows[0].barY,rawMaxDrop=0;for(const f of rows){rawPeak=Math.min(rawPeak,f.barY);rawMaxDrop=Math.max(rawMaxDrop,f.barY-rawPeak);}
+ let rawPeak=values[0],rawMaxDrop=0;for(const y of values){rawPeak=Math.min(rawPeak,y);rawMaxDrop=Math.max(rawMaxDrop,y-rawPeak);}
  const hitchIndicators=[];
  if(poseSource==='local-model'&&Array.isArray(poseSamples)&&poseSamples.length<=1800){
   const p=poseSamples.filter(s=>djFinite(s?.t)&&s.t>=start&&s.t<=top);
@@ -62,7 +65,7 @@ export function reviewDeadliftJudgment({frames=[],source='',lift='',start,top,ca
     const nearest=t=>rows.reduce((best,f)=>Math.abs(f.t-t)<Math.abs(best.t-t)?f:best,rows[0]);
     const f=nearest(b.t),before=nearest(a.t),after=nearest(c.t);if([f,before,after].some((q,j)=>Math.abs(q.t-[b.t,a.t,c.t][j])>.12))continue;
     const hip=b.points[hipIndex].y,knee=b.points[kneeIndex].y;
-    if(f.barY<Math.min(hip,knee)-.02||f.barY>Math.max(hip,knee)+.02||Math.abs(f.barY-before.barY)>.008||f.barY-after.barY<.006)continue;
+    if(f.barY<Math.min(hip,knee)-.02||f.barY>Math.max(hip,knee)+.02||Math.abs(values[rows.indexOf(f)]-values[rows.indexOf(before)])>.008||values[rows.indexOf(f)]-values[rows.indexOf(after)]<.006)continue;
     hitchIndicators.push({t:b.t,side,kind:'knee-reflexion-stall-candidate',kneeChangeDegrees:djRound(angle(a)-angle(b))});
    }
   }
@@ -72,5 +75,5 @@ export function reviewDeadliftJudgment({frames=[],source='',lift='',start,top,ca
   oscillation:turns>=2?'candidate':turns||rawMaxDrop>=noise?'small-change':'none-resolved',directionChanges:turns,
   hitching:hitchIndicators.length?'candidate':'manual-review',hitchIndicators,
   userObservations:{hitching:djManual.has(hitching)?hitching:'uncertain',lockout:djManual.has(lockout)?lockout:'uncertain'},
-  cameraStableUserAttested:true,uncertainty:{dropThresholdImageHeight:drop,noiseThresholdImageHeight:noise,sustainSeconds:hold,singleFeature:true},officialJudgment:null};
+  cameraStableUserAttested:true,cameraMode,uncertainty:{dropThresholdImageHeight:drop,noiseThresholdImageHeight:noise,sustainSeconds:hold,singleFeature:true},officialJudgment:null};
 }

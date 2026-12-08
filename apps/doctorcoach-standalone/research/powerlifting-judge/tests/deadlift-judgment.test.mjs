@@ -22,3 +22,9 @@ test('possible hitching is a synchronized re-flexion/stall cue, not proof of sup
 test('missing interval endpoints or a time gap cannot yield a green review',()=>{
  const f=make(normal);assert.equal(review(normal,{frames:f.slice(4)}).available,false);assert.equal(review(normal,{frames:[...f.slice(0,4),...f.slice(8)]}).reason,'tracking-gap');
 });
+test('two-point background translation correction removes shared image motion; loss abstains',()=>{
+ const f=make(normal).map((row,i)=>({...row,barY:row.barY+i*.002,cameraRefY:.3+i*.002,cameraRefValid:true}));
+ const r=review(normal,{frames:f,cameraMode:'reference'});assert.equal(r.available,true);assert.equal(r.downward,'none-resolved');assert.equal(r.travel,review(normal).travel);
+ f[4].cameraRefValid=false;assert.equal(review(normal,{frames:f,cameraMode:'reference'}).reason,'reference-lost');
+ assert.equal(review(normal,{frames:make(normal),cameraMode:'reference'}).available,false);
+});
