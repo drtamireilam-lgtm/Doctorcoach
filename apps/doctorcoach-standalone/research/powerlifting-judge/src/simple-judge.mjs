@@ -1,0 +1,168 @@
+import {analyzePoseMotion} from './pose-motion.mjs';
+import {assessPose,POSE_EDGES} from './pose.mjs';
+
+// Only complete, continuous, single-person observations qualify. These are
+// joint-centre proxies; never promote them into official surface/bar judgments.
+export function simpleJudgeReview(samples,{width,height,duration}){
+ const measured=samples.filter(s=>s.status==='measured'&&s.personCount===1);
+ const dims={width,height}, candidates=[];
+ const sideIds={left:[11,23,25,13,15],right:[12,24,26,14,16]};
+ const coverage=samples.length?measured.length/samples.length:0;
+ const complete=Number.isFinite(duration)&&duration>0&&samples.length>=2&&samples[0].t<=.25&&duration-samples.at(-1).t<=.45;
+ const empty={lift:null,rows:[],coverage,complete,officialJudgment:null,reason:!complete?'incomplete':coverage<.45?'coverage':'ambiguous'};
+ if(!complete||coverage<.45)return empty;
+ for(const kind of ['squat','bench','deadlift']){
+  const motion=analyzePoseMotion(samples,kind,dims);
+  const rows=motion.rows.filter(r=>r.kind!=='pose-partial-extension').filter(r=>{
+   const ids=sideIds[r.side];if(!ids)return false;
+   const segment=measured.filter(s=>s.t>=(r.descentStart??r.bottomAt)-.01&&s.t<=r.ascentEnd+.01);
+   let good=0,usable=0;
+   for(const s of segment){
+    const [sh,hip,knee,elbow,wrist]=ids.map(id=>s.points[id]);
+    if(!sh||!hip||!wrist)continue;usable++;
+    const horizontally=Math.abs(sh.x-hip.x)*width>Math.abs(sh.y-hip.y)*height*1.25;
+    const wristAbove=wrist.y<hip.y-.025;
+    if(kind==='bench'?horizontally&&wristAbove:kind==='squat'?wristAbove&&!horizontally:!wristAbove&&!horizontally&&wrist.y>hip.y+.02)good++;
+   }
+   return usable>=4&&usable>=segment.length*.65&&good/usable>=.75;
+  });
+  if(rows.length)candidates.push({lift:kind,rows});
+ }
+ if(candidates.length!==1)return empty;
+ return {...empty,...candidates[0],reason:null,officialJudgment:null};
+}
+export function simpleNearestSample(samples,time){
+ if(!Number.isFinite(time))return null;
+ let nearest=null;
+ for(const s of samples){if(Math.abs(s.t-time)>.115)continue;if(!nearest||Math.abs(s.t-time)<Math.abs(nearest.t-time))nearest=s;}
+ return nearest?.status==='measured'&&nearest.personCount===1?nearest:null;
+}
+
+export function initSimpleJudge({loadModel}){
+ const doc=document, el=id=>doc.getElementById(id), file=el('simpleFile'),v=el('simplePlayer'),overlay=el('simpleOverlay'),status=el('simpleStatus'),results=el('simpleResults'),events=el('simpleEvents'),save=el('simpleSave'),cancel=el('simpleCancel'),panel=el('simpleJudge');
+ if(!file||!v||typeof v.getContext==='function'||!overlay||typeof overlay.getContext!=='function'||typeof doc.querySelector!=='function')return;
+ const ctx=overlay.getContext('2d');
+ if(!ctx)return;
+ const en=()=>doc.documentElement.lang==='en';
+ const say=(he,english)=>en()?english:he;
+ const statusText=(he,english)=>{status.textContent=say(he,english);};
+ const state={epoch:0,url:null,samples:[],report:null,running:false,exporting:false,raf:null,recorder:null};
+ const finite=Number.isFinite;
+ const setBusy=busy=>{state.running=busy;file.disabled=busy||state.exporting;cancel.hidden=!busy&&!state.exporting;save.disabled=busy||state.exporting||!state.report;v.controls=!busy&&!state.exporting;};
+ function stop(){
+  state.epoch++;v.pause();if(state.recorder?.state==='recording')state.recorder.stop();
+  state.exporting=false;setBusy(false);
+ }
+ function clear(){
+  stop();state.samples=[];state.report=null;results.hidden=true;events.replaceChildren();el('simpleSummary').textContent='';el('simpleChecks').textContent='';
+  save.hidden=true;overlay.hidden=true;
+  if(state.url)URL.revokeObjectURL(state.url);state.url=null;v.removeAttribute('src');v.load();v.hidden=true;
+ }
+ function waitEvent(name,token,action,ready){
+  return new Promise((resolve,reject)=>{
+   if(token!==state.epoch)return reject(Error('cancelled'));
+   let timer;const cleanup=()=>{v.removeEventListener(name,done);v.removeEventListener('error',fail);clearTimeout(timer);};
+   const done=()=>{cleanup();token===state.epoch?resolve():reject(Error('cancelled'));};
+   const fail=()=>{cleanup();reject(Error('video unavailable'));};
+   if(ready?.())return done();
+   v.addEventListener(name,done,{once:true});v.addEventListener('error',fail,{once:true});timer=setTimeout(fail,12000);
+   try{action?.();}catch{fail();}
+  });
+ }
+ function seek(at,token){return waitEvent('seeked',token,()=>v.currentTime=at,()=>!v.seeking&&v.readyState>=2&&Math.abs(v.currentTime-at)<.008);}
+ function resize(){
+  if(!v.videoWidth||!v.videoHeight)return false;
+  const scale=Math.min(1,960/Math.max(v.videoWidth,v.videoHeight));
+  const w=Math.max(2,Math.round(v.videoWidth*scale/2)*2),h=Math.max(2,Math.round(v.videoHeight*scale/2)*2);
+  if(overlay.width!==w||overlay.height!==h){overlay.width=w;overlay.height=h;}
+  return true;
+ }
+ const activeRow=at=>state.report?.rows.find(r=>at>=(r.descentStart??r.bottomAt)-.12&&at<=r.ascentEnd+.12);
+ function marks(context,w,h,at){
+  const row=activeRow(at),s=simpleNearestSample(state.samples,at);
+  if(!row||!s)return;
+  const p=s.points;
+  context.lineWidth=Math.max(2,w*.004);context.strokeStyle='#82eccb';context.fillStyle='#82eccb';
+  for(const [i,j] of POSE_EDGES){if(!p[i]||!p[j])continue;context.beginPath();context.moveTo(p[i].x*w,p[i].y*h);context.lineTo(p[j].x*w,p[j].y*h);context.stroke();}
+  for(const pt of p.slice(11)){if(!pt)continue;context.beginPath();context.arc(pt.x*w,pt.y*h,Math.max(2,w*.005),0,Math.PI*2);context.fill();}
+  // Never mislabel joint centres as hip crease or top of kneecap.
+  const label=at<row.bottomAt-.12?say('ירידה','Descent'):Math.abs(at-row.bottomAt)<=.12?say('תחתית משוערת','Estimated bottom'):say('עלייה','Ascent');
+  const fs=Math.max(12,w*.034);context.font='bold '+fs+'px system-ui';context.fillStyle='rgba(10,20,28,.88)';context.fillRect(0,0,w,fs*2.8);context.fillStyle='white';context.textAlign='center';context.fillText(label+' · '+at.toFixed(2)+'s',w/2,fs*1.1);context.font=Math.max(10,w*.025)+'px system-ui';context.fillText(say('מרכזי מפרקים בלבד – לא שיפוט','Joint centres only – not a ruling'),w/2,fs*2.15);
+ }
+ function paint(){
+  if(!resize()||!state.report)return;
+  ctx.clearRect(0,0,overlay.width,overlay.height);marks(ctx,overlay.width,overlay.height,v.currentTime);
+ }
+ function loop(){
+  if(!v.paused||state.exporting){paint();state.raf=requestAnimationFrame(loop);}else state.raf=null;
+ }
+ v.addEventListener('play',()=>{if(state.raf===null)loop();});for(const e of ['seeked','pause','timeupdate'])v.addEventListener(e,paint);
+ function show(){
+  const r=state.report;if(!r)return;
+  results.hidden=false;overlay.hidden=false;events.replaceChildren();
+  el('simpleSummary').textContent=r.lift?say('זוהה '+({squat:'סקוואט',bench:'בנץ׳ פרס',deadlift:'דדליפט'}[r.lift])+' · '+r.rows.length+' רצפי תנועה משוערים',({squat:'Squat',bench:'Bench press',deadlift:'Deadlift'}[r.lift])+' · '+r.rows.length+' estimated motion sequences'):say('לא ניתן לזהות הרמה בוודאות','Lift could not be identified reliably');
+  el('simpleVerdict').textContent=say('שיפוט: לא ודאי','Judgment: uncertain');
+  el('simpleChecks').textContent=r.lift==='squat'?say('תחתית ותנועה סומנו לפי מרכזי מפרקים. עומק חוקי, מסלול המוט ונעילה לא אומתו.','Bottom and motion marked from joint centres. Legal depth, bar path and lockout are unverified.'):r.lift==='bench'?say('זוהו שלבי תנועה. מגע בחזה, עצירה, עומק, ירידת המוט ונעילה לא אומתו.','Motion phases detected. Chest contact, pause, depth, downward bar motion and lockout are unverified.'):r.lift==='deadlift'?say('זוהתה עלייה משוערת. ירידה חוזרת, תנודות מוט, Hitching ונעילה לא אומתו.','Estimated ascent detected. Bar reversal, oscillation, hitching and lockout are unverified.'):say('הצילום אינו מאפשר זיהוי אמין. נסו סרטון קצר, בו המתאמן נראה מהצד ללא הסתרות.','Try a short, unobstructed side-view recording of one lifter.');
+  for(const [n,row] of r.rows.entries()){
+   const b=doc.createElement('button');b.type='button';b.className='simple-jump';b.textContent=say('חזרה '+(n+1)+' · '+row.bottomAt.toFixed(2)+' שנ׳','Rep '+(n+1)+' · '+row.bottomAt.toFixed(2)+'s');b.onclick=()=>{v.pause();v.currentTime=row.bottomAt;};events.append(b);
+  }
+  save.hidden=!r.rows.length||typeof MediaRecorder==='undefined'||typeof overlay.captureStream!=='function';save.disabled=false;
+  paint();
+ }
+ async function analyze(f){
+  clear();const token=state.epoch;
+  if(!f)return;
+  if(f.size>150*1024*1024){statusText('הסרטון גדול מדי. נסו קטע קצר עד 150MB.','Video is too large. Try a short clip up to 150 MB.');return;}
+  setBusy(true);statusText('פותחים את הסרטון…','Opening video…');
+  try{
+   state.url=URL.createObjectURL(f);v.hidden=false;
+   await waitEvent('loadeddata',token,()=>{v.src=state.url;v.load();},()=>false);
+   if(!finite(v.duration)||v.duration<=0||v.duration>60)throw Error('duration');
+   v.pause();statusText('טוענים מנגנון ניתוח…','Loading analysis…');
+   const model=await loadModel();if(token!==state.epoch)return;
+   const frameCanvas=doc.createElement('canvas'),scale=Math.min(1,512/Math.max(v.videoWidth,v.videoHeight));frameCanvas.width=Math.max(16,Math.round(v.videoWidth*scale/2)*2);frameCanvas.height=Math.max(16,Math.round(v.videoHeight*scale/2)*2);
+   const frameCtx=frameCanvas.getContext('2d',{willReadFrequently:true});
+   const count=Math.max(1,Math.ceil(v.duration*5));
+   for(let i=0;i<count;i++){
+    if(token!==state.epoch)return;
+    await seek(i/5,token);
+    frameCtx.drawImage(v,0,0,frameCanvas.width,frameCanvas.height);
+    state.samples.push({t:v.currentTime,...assessPose(model.detect(frameCanvas).landmarks??[],frameCanvas.width,frameCanvas.height)});
+    if(i%4===0)statusText('מנתחים את הסרטון… '+Math.round((i+1)/count*100)+'%','Analyzing your video… '+Math.round((i+1)/count*100)+'%');
+    await new Promise(resolve=>setTimeout(resolve,0));
+   }
+   if(token!==state.epoch)return;
+   state.report=simpleJudgeReview(state.samples,{width:v.videoWidth,height:v.videoHeight,duration:v.duration});
+   setBusy(false);show();statusText('הניתוח הסתיים','Analysis complete');
+   if(state.report.rows.length){v.currentTime=state.report.rows[0].bottomAt;}
+  }catch(e){if(token!==state.epoch)return;state.samples=[];state.report=null;statusText(e.message==='duration'?'יש לבחור סרטון עד 60 שניות.':'לא ניתן לנתח את הסרטון. נסו סרטון אחר.',e.message==='duration'?'Choose a clip up to 60 seconds.':'Could not analyze video. Try another clip.');}
+  finally{if(token===state.epoch)setBusy(false);}
+ }
+ file.onchange=()=>{const f=file.files?.[0];file.value='';if(f)void analyze(f);};
+ cancel.onclick=()=>{clear();statusText('בחרו סרטון כדי להתחיל','Choose a video to begin');};
+ async function exportVideo(){
+  if(state.running||state.exporting||!state.report?.rows.length)return;
+  const token=state.epoch;
+  state.exporting=true;setBusy(false);statusText('מכינים סרטון מסומן…','Preparing annotated video…');
+  let stream,recorder;
+  try{
+   const canvas=doc.createElement('canvas');resize();canvas.width=overlay.width;canvas.height=overlay.height;
+   const c=canvas.getContext('2d');if(!c||typeof canvas.captureStream!=='function')throw Error('unsupported');
+   await seek(0,token);stream=canvas.captureStream(30);
+   const mime=['video/mp4','video/webm;codecs=vp8','video/webm'].find(m=>MediaRecorder.isTypeSupported?.(m));
+   recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);state.recorder=recorder;const chunks=[];
+   const stopped=new Promise((res,rej)=>{recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};recorder.onstop=()=>res();recorder.onerror=rej;});
+   const draw=()=>{c.drawImage(v,0,0,canvas.width,canvas.height);marks(c,canvas.width,canvas.height,v.currentTime);};
+   draw();recorder.start(500);await v.play();
+   while(token===state.epoch&&!v.ended&&!v.paused){draw();await new Promise(r=>setTimeout(r,33));}
+   if(recorder.state==='recording')recorder.stop();await stopped;if(token!==state.epoch)return;
+   if(!chunks.length)throw Error('empty');const type=recorder.mimeType||chunks[0].type;const data=new Blob(chunks,{type}),a=doc.createElement('a'),url=URL.createObjectURL(data);
+   a.href=url;a.download='DoctorCoach-Judge-annotated.'+(type.includes('mp4')?'mp4':'webm');a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+   statusText('הסרטון המסומן הוכן (ללא קול).','Annotated video prepared (no audio).');
+  }catch{if(token===state.epoch)statusText('ייצוא וידאו אינו נתמך במכשיר זה. אפשר לצפות בסימון בנגן.','Video export unsupported here; annotated playback remains available.');}
+  finally{if(recorder?.state==='recording')recorder.stop();stream?.getTracks().forEach(t=>t.stop());if(token===state.epoch){state.recorder=null;state.exporting=false;setBusy(false);}}
+ }
+ save.onclick=()=>void exportVideo();
+ el('language').addEventListener('click',()=>{if(state.report)show();else if(!state.running)statusText('בחרו סרטון כדי להתחיל','Choose a video to begin');});
+ statusText('בחרו סרטון כדי להתחיל','Choose a video to begin');
+}
