@@ -1063,7 +1063,7 @@ try{
   await page.goto(`${origin}/?lang=${language}#${section}`);
   await page.locator('.dc-ui3').waitFor();await page.waitForFunction(mode=>document.documentElement.classList.contains(mode),theme);
   if(section==='users')await page.getByRole('cell',{name:'Synthetic QA Trainee',exact:true}).waitFor();
-  else await page.getByText('Synthetic QA Trainee',{exact:true}).filter({visible:true}).waitFor();
+  else {const roster=page.locator('details').filter({has:page.locator('#doctor-patient-roster')});await roster.locator('summary').first().click();await roster.getByRole('heading',{name:'Synthetic QA Trainee',exact:true}).waitFor();const file=roster.locator('article').filter({has:page.getByRole('heading',{name:'Synthetic QA Trainee',exact:true})}).locator('a[href*="synthetic-client"]').first();await file.waitFor();}
   assert.equal(await page.locator('.care-gate').count(),0,`${section} must load synthetic staff data`);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`${section} ${language} ${width}`);
   await page.screenshot({path:join(evidence,`${section}-${width}-${language}.png`),fullPage:true});checks.push({section,width,language,overflow:false});
