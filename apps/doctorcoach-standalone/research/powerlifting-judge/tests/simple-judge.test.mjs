@@ -181,3 +181,28 @@ test('guide cancellation during hold prevents any next playback action',async()=
  const result=await simpleRunGuide([{kind:'hold',phase:'bottom',at:1,ms:1700},{kind:'play',phase:'ascent',from:1,to:2,rate:.5}],{active:()=>active,seek:async()=>{},play:async()=>{played++;},pause:()=>{},rate:()=>{},time:()=>1,paused:()=>true,stage:()=>{},draw:()=>{},now:()=>clock,wait:async ms=>{clock+=ms;active=false;}});
  assert.equal(result,false);assert.equal(played,0);
 });
+test('unique squat candidate can be detected as the fifth person amongst four still spotters',async()=>{
+ const {simpleChooseSubject,SIMPLE_MAX_PEOPLE}=await import('../src/simple-judge.mjs');
+ assert.equal(SIMPLE_MAX_PEOPLE,5);
+ const seq=fixture('squat'),stationary=[-.36,-.18,.18,.36].map(dx=>shiftSubject(seq[0],dx));
+ const frames=seq.map((s,i)=>({t:s.t,people:i%2?[...stationary,s]:[s,...stationary.reverse()]}));
+ const r=simpleChooseSubject(frames,{width:512,height:910,duration:2.6});
+ assert.equal(r.report.lift,'squat');assert.equal(r.report.rows.length,1);assert.equal(r.report.subjectVerified,false);
+});
+test('crowd tracking refuses competing complete motion even in the fifth detection',async()=>{
+ const {simpleChooseSubject}=await import('../src/simple-judge.mjs');
+ const seq=fixture('squat'),stationary=[-.36,-.18,.18].map(dx=>shiftSubject(seq[0],dx));
+ const frames=seq.map(s=>({t:s.t,people:[s,...stationary,shiftSubject(s,.36)]}));
+ const r=simpleChooseSubject(frames,{width:512,height:910,duration:2.6});
+ assert.equal(r.report.lift,null);assert.equal(r.report.reason,'ambiguous');
+});
+test('private reference audit separates timing from anatomical agreement and records abstention',async()=>{
+ const {compareSquatReference}=await import('../scripts/squat-reference-audit.mjs');
+ const hash='a'.repeat(64),caseInfo={sha256:hash,reference:{sourceSha256:hash,bottomAt:13,depth:'uncertain',independent:false}};
+ const r=compareSquatReference(caseInfo,{status:'completed',lift:'squat',rows:[{bottomAt:13.2,depthProxy:4}]});
+ assert.equal(r.status,'timing-compared');assert.equal(r.timingErrorSeconds,.2);assert.equal(r.withinQuarterSecond,true);
+ assert.equal(r.anatomicalAgreement,null);assert.equal(r.officialJudgment,null);assert.equal(r.referenceIndependent,false);
+ assert.equal(compareSquatReference(caseInfo,{status:'completed',lift:null,rows:[]}).status,'abstained-or-unmatched');
+ assert.equal(compareSquatReference(caseInfo,{status:'failed'}).status,'scan-unavailable');
+ assert.equal(compareSquatReference({...caseInfo,sha256:'b'.repeat(64)},{status:'completed',lift:'squat',rows:[]}).status,'unlabeled');
+});
