@@ -53,7 +53,7 @@ test('file selection alone invokes model scan and returns a clear result without
   initSimpleJudge({loadModel:async()=>{loaded++;return{detect(){samples++;return{landmarks:[]};}}}});
   els.simpleFile.files=[new Blob(['video'],{type:'video/mp4'})];els.simpleFile.onchange();
   for(let i=0;i<100&&els.simpleStatus.textContent!=='הניתוח הסתיים';i++)await new Promise(r=>setTimeout(r,5));
-  assert.equal(loaded,1);assert.equal(samples,4);assert.equal(els.simpleResults.hidden,false);assert.match(els.simpleSummary.textContent,/לא ניתן/);assert.equal(els.simpleVerdict.textContent,'שיפוט: לא ודאי');assert.equal(els.simpleFile.disabled,false);
+  assert.equal(loaded,1);assert.equal(samples,4);assert.equal(els.simpleResults.hidden,false);assert.match(els.simpleSummary.textContent,/לא ניתן/);assert.equal(els.simpleVerdict.textContent,'אין מספיק תצפיות לקביעת שיפוט');assert.equal(els.simpleFile.disabled,false);
  }finally{globalThis.document=old;}
 });
 
@@ -77,4 +77,39 @@ test('near-overlap and identity crossing do not create a continuous subject trac
  const seq=fixture('squat'),frames=seq.map((s,i)=>({t:s.t,people:[s,shiftSubject(s,i>=4&&i<=8?.015:.32)]}));
  const result=simpleChooseSubject(frames,{width:512,height:910,duration:2.6});
  assert.equal(result.report.lift,null);assert.equal(result.report.officialJudgment,null);
+});
+
+test('per-criterion results distinguish observed geometry from legal depth',async()=>{
+ const {simpleReviewChecks}=await import('../src/simple-judge.mjs');
+ const checks=simpleReviewChecks('squat',{jointCentreDifference:4,endKneeAngle:175,endHipAngle:150,bottomAt:1,ascentEnd:2});
+ assert.equal(checks.find(c=>c.key==='depth-proxy').status,'observed');
+ assert.equal(checks.find(c=>c.key==='legal-depth').status,'unknown');
+ assert.equal(checks.find(c=>c.key==='knee-extension').status,'observed');
+ assert.equal(checks.find(c=>c.key==='hip-extension').status,'review');
+ assert.equal(checks.find(c=>c.key==='hip-extension').at,2);
+ assert.equal(simpleReviewChecks('squat',{jointCentreDifference:-4}).find(c=>c.key==='depth-proxy').status,'review');
+});
+test('bench and deadlift do not treat untracked bar motion as success',async()=>{
+ const {simpleReviewChecks}=await import('../src/simple-judge.mjs');
+ for(const lift of ['bench','deadlift']){
+  const checks=simpleReviewChecks(lift,{endElbowAngle:172,endKneeAngle:172,endHipAngle:172,bottomAt:1,ascentEnd:2});
+  assert.equal(checks.find(c=>c.key==='bar-reversal').status,'unknown');
+  assert.equal(checks.find(c=>c.key=== (lift==='bench'?'pause':'hitching')).status,'unknown');
+ }
+});
+test('manual lift hint rechecks same frames, and never fabricates a cycle or identity',async()=>{
+ const {simpleChooseSubject}=await import('../src/simple-judge.mjs');
+ const seq=fixture('squat'),frames=seq.map(s=>({t:s.t,people:[s]}));
+ const dims={width:512,height:910,duration:2.6};
+ assert.equal(simpleChooseSubject(frames,{...dims,liftHint:'squat'}).report.lift,'squat');
+ assert.equal(simpleChooseSubject(frames,{...dims,liftHint:'bench'}).report.lift,null);
+ assert.equal(simpleChooseSubject(frames.map(f=>({...f,people:[...f.people,shiftSubject(f.people[0],.32)]})),{...dims,liftHint:'squat'}).report.reason,'ambiguous');
+});
+test('failure reason distinguishes no body evidence from no complete cycle',async()=>{
+ const {simpleChooseSubject}=await import('../src/simple-judge.mjs');
+ const seq=fixture('squat'),dims={width:512,height:910,duration:2.6};
+ const empty=seq.map(s=>({t:s.t,people:[]}));
+ const still=seq.map(s=>({t:s.t,people:[{...seq[0],t:s.t}]}));
+ assert.equal(simpleChooseSubject(empty,dims).report.reason,'coverage');
+ assert.equal(simpleChooseSubject(still,dims).report.reason,'no-cycle');
 });
