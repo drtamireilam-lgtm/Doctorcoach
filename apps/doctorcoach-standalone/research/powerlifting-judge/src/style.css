@@ -33,3 +33,7 @@
 .simple-check{border:1px solid var(--border);border-inline-start:4px solid #94a3b8;border-radius:9px;padding:10px;display:grid;gap:5px;min-width:0}
 .simple-check-observed{border-inline-start-color:#75efab}.simple-check-review,.simple-check-borderline{border-inline-start-color:#f3c56b}
 .simple-check button{justify-self:start;max-width:100%;white-space:normal}.simple-check p{overflow-wrap:anywhere}.simple-rep h3{margin:8px 0 2px}
+
+.simple-depth-tools{display:grid;gap:8px;border:1px solid var(--border);border-radius:10px;padding:10px}.simple-depth-tools p{font-size:13px}
+.simple-depth-actions{display:flex;gap:6px;flex-wrap:wrap}.simple-depth-actions button{flex:1 1 150px;white-space:normal;min-width:0}
+.simple-screen canvas.simple-depth-picking{pointer-events:auto;cursor:crosshair;touch-action:manipulation;z-index:2}
