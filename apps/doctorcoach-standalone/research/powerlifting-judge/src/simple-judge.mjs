@@ -3,15 +3,15 @@ import {assessPose,POSE_EDGES} from './pose.mjs';
 
 // Only complete, continuous, single-person observations qualify. These are
 // joint-centre proxies; never promote them into official surface/bar judgments.
-export function simpleJudgeReview(samples,{width,height,duration}){
+export function simpleJudgeReview(samples,{width,height,duration,liftHint=null}){
  const measured=samples.filter(s=>s.status==='measured'&&s.personCount===1);
  const dims={width,height}, candidates=[];
  const sideIds={left:[11,23,25,13,15],right:[12,24,26,14,16]};
  const coverage=samples.length?measured.length/samples.length:0;
  const complete=Number.isFinite(duration)&&duration>0&&samples.length>=2&&samples[0].t<=.25&&duration-samples.at(-1).t<=.45;
- const empty={lift:null,rows:[],coverage,complete,officialJudgment:null,reason:!complete?'incomplete':coverage<.45?'coverage':'ambiguous'};
+ const empty={lift:null,rows:[],coverage,complete,officialJudgment:null,reason:!complete?'incomplete':coverage<.45?'coverage':'no-cycle'};
  if(!complete||coverage<.45)return empty;
- for(const kind of ['squat','bench','deadlift']){
+ for(const kind of ['squat','bench','deadlift'].filter(kind=>!liftHint||kind===liftHint)){
   const motion=analyzePoseMotion(samples,kind,dims);
   const rows=motion.rows.filter(r=>r.kind!=='pose-partial-extension').filter(r=>{
    const ids=sideIds[r.side];if(!ids)return false;
@@ -28,7 +28,7 @@ export function simpleJudgeReview(samples,{width,height,duration}){
   });
   if(rows.length)candidates.push({lift:kind,rows});
  }
- if(candidates.length!==1)return empty;
+ if(candidates.length!==1)return {...empty,reason:candidates.length>1?'ambiguous':'no-cycle'};
  const chosen=candidates[0];
  const rows=chosen.rows.map(row=>{
   const bottom=simpleNearestSample(samples,row.bottomAt),end=simpleNearestSample(samples,row.ascentEnd);
@@ -59,8 +59,8 @@ function simpleBodyAnchor(sample,width,height){
  if(size<.04||size>.85)return null;
  return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,size};
 }
-export function simpleChooseSubject(frames,{width,height,duration}){
- const dims={width,height,duration},blank=t=>({t,status:'no-pose',personCount:0,points:[],angles:{}});
+export function simpleChooseSubject(frames,{width,height,duration,liftHint=null}){
+ const dims={width,height,duration,liftHint},blank=t=>({t,status:'no-pose',personCount:0,points:[],angles:{}});
  if(!Array.isArray(frames)||!frames.length||frames.length>300||!Number.isFinite(width)||!Number.isFinite(height)||width<16||height<16)return {report:{lift:null,rows:[],reason:'invalid',officialJudgment:null},samples:[]};
  const tracks=[];let next=0,overloaded=false;
  for(const [fi,frame] of frames.entries()){
@@ -92,12 +92,40 @@ export function simpleChooseSubject(frames,{width,height,duration}){
  }
  const empty={lift:null,rows:[],reason:overloaded?'ambiguous':'coverage',officialJudgment:null};
  if(overloaded)return {report:empty,samples:frames.map(f=>blank(f.t))};
- const observed=tracks.map(tr=>{
+ const reviewed=tracks.map(tr=>{
   const samples=frames.map((f,i)=>tr.samples.get(i)??blank(f.t));
   return {samples,report:simpleJudgeReview(samples,dims)};
- }).filter(x=>x.report.lift&&x.report.rows.length);
- if(observed.length!==1)return {report:{...empty,reason:observed.length?'ambiguous':'coverage'},samples:frames.map(f=>blank(f.t))};
+ });
+ const observed=reviewed.filter(x=>x.report.lift&&x.report.rows.length);
+ const coverage=Math.max(0,...reviewed.map(x=>x.report.coverage??0));
+ const reason=observed.length>1||reviewed.some(x=>x.report.reason==='ambiguous')?'ambiguous':coverage<.45?'coverage':'no-cycle';
+ if(observed.length!==1)return {report:{...empty,coverage,reason},samples:frames.map(f=>blank(f.t))};
  return {...observed[0],report:{...observed[0].report,subject:'unique-motion-candidate',subjectVerified:false}};
+}
+
+
+// Measured image signals only. Green describes an observed signal, not a legal lift.
+// Do not call wrist motion bar motion or joint centres anatomical surfaces.
+export function simpleReviewChecks(lift,row){
+ const result=[];
+ const add=(key,status,value=null,at=null)=>result.push({key,status,value,at});
+ const extension=(key,angle)=>add(key,!Number.isFinite(angle)?'unknown':angle>=170?'observed':angle<160?'review':'borderline',Number.isFinite(angle)?angle:null,row.ascentEnd);
+ if(lift==='squat'){
+  const d=row.jointCentreDifference;
+  add('depth-proxy',!Number.isFinite(d)?'unknown':d>2?'observed':d< -2?'review':'borderline',Number.isFinite(d)?d:null,row.bottomAt);
+  add('legal-depth','unknown',null,row.bottomAt);
+  extension('knee-extension',row.endKneeAngle);extension('hip-extension',row.endHipAngle);
+  add('bar-path','unknown',null,row.bottomAt);
+ }else if(lift==='bench'){
+  add('chest-contact','unknown',null,row.bottomAt);add('pause','unknown',null,row.bottomAt);
+  add('bench-depth','unknown',null,row.bottomAt);extension('elbow-extension',row.endElbowAngle);
+  add('bar-reversal','unknown',null,row.bottomAt);
+ }else if(lift==='deadlift'){
+  extension('knee-extension',row.endKneeAngle);extension('hip-extension',row.endHipAngle);
+  add('bar-reversal','unknown',null,row.ascentEnd);add('oscillation','unknown',null,row.ascentEnd);
+  add('hitching','unknown',null,row.ascentEnd);
+ }
+ return result;
 }
 
 export function initSimpleJudge({loadModel}){
@@ -108,7 +136,7 @@ export function initSimpleJudge({loadModel}){
  const en=()=>doc.documentElement.lang==='en';
  const say=(he,english)=>en()?english:he;
  const statusText=(he,english)=>{status.textContent=say(he,english);};
- const state={epoch:0,url:null,samples:[],report:null,running:false,exporting:false,raf:null,recorder:null};
+ const state={epoch:0,url:null,samples:[],frames:[],hint:null,report:null,running:false,exporting:false,raf:null,recorder:null};
  const finite=Number.isFinite;
  const setBusy=busy=>{state.running=busy;file.disabled=busy||state.exporting;cancel.hidden=!busy&&!state.exporting;save.disabled=busy||state.exporting||!state.report;v.controls=!busy&&!state.exporting;};
  function stop(){
@@ -116,7 +144,7 @@ export function initSimpleJudge({loadModel}){
   state.exporting=false;setBusy(false);
  }
  function clear(){
-  stop();state.samples=[];state.report=null;results.hidden=true;events.replaceChildren();el('simpleSummary').textContent='';el('simpleChecks').textContent='';
+  stop();state.samples=[];state.frames=[];state.hint=null;state.report=null;results.hidden=true;events.replaceChildren();el('simpleSummary').textContent='';el('simpleChecks').textContent='';
   save.hidden=true;overlay.hidden=true;
   if(state.url)URL.revokeObjectURL(state.url);state.url=null;v.removeAttribute('src');v.load();v.hidden=true;
  }
@@ -166,21 +194,50 @@ export function initSimpleJudge({loadModel}){
  function show(){
   const r=state.report;if(!r)return;
   results.hidden=false;overlay.hidden=false;events.replaceChildren();
-  el('simpleSummary').textContent=r.lift?say('זוהה מועמד ל־'+({squat:'סקוואט',bench:'בנץ׳ פרס',deadlift:'דדליפט'}[r.lift])+' · '+r.rows.length+' רצפי תנועה משוערים',({squat:'Squat',bench:'Bench press',deadlift:'Deadlift'}[r.lift])+' · '+r.rows.length+' estimated motion sequences'):say('לא ניתן לזהות הרמה בוודאות','Lift could not be identified reliably');
-  el('simpleVerdict').textContent=say('שיפוט: לא ודאי','Judgment: uncertain');
-  el('simpleChecks').textContent=r.lift==='squat'?say('תחתית ותנועה סומנו לפי מרכזי מפרקים. עומק חוקי, מסלול המוט ונעילה לא אומתו.','Bottom and motion marked from joint centres. Legal depth, bar path and lockout are unverified.'):r.lift==='bench'?say('זוהו שלבי תנועה. מגע בחזה, עצירה, עומק, ירידת המוט ונעילה לא אומתו.','Motion phases detected. Chest contact, pause, depth, downward bar motion and lockout are unverified.'):r.lift==='deadlift'?say('זוהתה עלייה משוערת. ירידה חוזרת, תנודות מוט, Hitching ונעילה לא אומתו.','Estimated ascent detected. Bar reversal, oscillation, hitching and lockout are unverified.'):say('הצילום אינו מאפשר זיהוי אמין. נסו סרטון קצר, בו המתאמן נראה מהצד ללא הסתרות.','Try a short, unobstructed side-view recording of one lifter. Multiple plausible subjects cannot be distinguished.');
+  const names={squat:say('סקוואט','Squat'),bench:say('בנץ׳ פרס','Bench press'),deadlift:say('דדליפט','Deadlift')};
+  const lift=r.lift||state.hint;
+  el('simpleSummary').textContent=lift?(state.hint?say('הרמה שנבחרה: ','Selected lift: '):say('הרמה שזוהתה: ','Detected lift: '))+names[lift]+(r.rows.length?' · '+r.rows.length+say(' רצפי תנועה',' motion sequences'):''):say('לא ניתן לזהות הרמה בוודאות','Lift could not be identified reliably');
+  const allChecks=r.rows.flatMap(row=>simpleReviewChecks(r.lift,row));
+  const positive=allChecks.filter(c=>c.status==='observed').length,review=allChecks.filter(c=>['review','borderline'].includes(c.status)).length,unknown=allChecks.filter(c=>c.status==='unknown').length;
+  el('simpleVerdict').textContent=r.rows.length?say('נצפו '+positive+' אותות חיוביים · '+review+' לסקירה · '+unknown+' לא אומתו',positive+' positive signals · '+review+' to review · '+unknown+' unverified'):say('אין מספיק תצפיות לקביעת שיפוט','Not enough evidence for a ruling');
+  const reasons={coverage:say('לא נמצאו מספיק פריימים רציפים של מתאמן אחד; ייתכן שהגוף מוסתר או יצא מהתמונה.','Not enough continuous frames of one lifter; the body may be obscured or out of frame.'),ambiguous:say('נמצאו מספר מועמדים או שהמעקב לא מאפשר להבחין ביניהם.','Multiple candidates or unresolved tracking overlap.'),'no-cycle':say('נראה גוף, אך לא זוהה רצף ירידה ועלייה או התחלה וסיום מלאים.','Body detected, but no complete motion sequence with start/end was identified.'),incomplete:say('חסר חלק מהסרטון.','Part of the clip was missing.')};
+  el('simpleChecks').textContent=r.rows.length?say('ירוק = אות תנועה שנצפה, כתום = דורש סקירה, אפור = לא ניתן לקבוע. לא אישור שיפוט רשמי.','Green = observed motion signal, amber = review, grey = cannot determine. Not an official ruling.'):(reasons[r.reason]||say('הניתוח חסר.','Analysis unavailable.'))+(Number.isFinite(r.coverage)?say(' כיסוי פריימים: ',' Frame coverage: ')+Math.round(r.coverage*100)+'%':'');
+  const choice=doc.createElement('div');choice.className='simple-lift-choice';
+  const prompt=doc.createElement('p');prompt.textContent=say('סוג ההרמה לא נכון? בחרו כדי לסרוק מחדש את אותן התצפיות:','Wrong lift? Choose to recheck the same observations:');choice.append(prompt);
+  for(const kind of Object.keys(names)){const b=doc.createElement('button');b.type='button';b.textContent=names[kind];b.disabled=state.hint===kind||state.running||state.exporting;b.onclick=()=>{if(state.running||state.exporting)return;state.hint=kind;selectReport();};choice.append(b);}
+  if(state.frames.length)events.append(choice);
+  const descriptions={
+   'depth-proxy':say('יחס מרכז ירך–ברך (לא קפל ירך)','Hip–knee centre proxy (not hip crease)'),
+   'legal-depth':say('עומק חוקי: קפל הירך מול החלק העליון של הברך','Legal depth: hip crease vs top of knee'),
+   'knee-extension':say('יישור ברך מוקרן','Projected knee extension'),'hip-extension':say('יישור ירך מוקרן','Projected hip extension'),'elbow-extension':say('יישור מרפק מוקרן','Projected elbow extension'),
+   'bar-path':say('מסלול המוט','Bar path'),'chest-contact':say('מגע המוט בחזה','Chest contact'),'pause':say('עצירה על החזה','Chest pause'),'bench-depth':say('עומק בנץ׳','Bench depth'),'bar-reversal':say('ירידה חוזרת של המוט בעלייה','Downward bar motion during ascent'),'oscillation':say('תנודות המוט','Bar oscillation'),'hitching':say('Hitching / תמיכה בירכיים','Hitching / thigh support')};
+  const statuses={observed:say('אות חיובי נצפה','Positive signal observed'),review:say('דורש סקירה','Needs review'),borderline:say('גבולי','Borderline'),unknown:say('לא אומת','Not verified')};
   for(const [n,row] of r.rows.entries()){
-   const b=doc.createElement('button');b.type='button';b.className='simple-jump';b.textContent=say('חזרה '+(n+1)+' · '+row.bottomAt.toFixed(2)+' שנ׳','Rep '+(n+1)+' · '+row.bottomAt.toFixed(2)+'s');b.onclick=()=>{v.pause();v.currentTime=row.bottomAt;};
    const item=doc.createElement('div');item.className='simple-rep';
-   const details=doc.createElement('p');
-   const duration=say('משך עלייה משוער: ','Estimated ascent: ')+row.ascentSeconds.toFixed(2)+' s';
-   const proxy=r.lift==='squat'&&Number.isFinite(row.jointCentreDifference)?say(' · הפרש מרכזי מפרקים: ',' · joint-centre difference: ')+(row.jointCentreDifference>0?'+':'')+row.jointCentreDifference.toFixed(1)+'% H':'';
-   const last=r.lift==='bench'?row.endElbowAngle:row.endKneeAngle;
-   const angle=Number.isFinite(last)?say(' · זווית סיום מוקרן: ',' · projected end angle: ')+last.toFixed(1)+'°':'';
-   details.textContent=duration+proxy+angle;item.append(b,details);events.append(item);
+   const head=doc.createElement('h3');head.textContent=say('חזרה משוערת ','Estimated rep ')+(n+1);item.append(head);
+   const details=doc.createElement('p');details.textContent=say('משך עלייה משוער: ','Estimated ascent: ')+row.ascentSeconds.toFixed(2)+' s';item.append(details);
+   for(const check of simpleReviewChecks(r.lift,row)){
+    const line=doc.createElement('div');line.className='simple-check simple-check-'+check.status;
+    const label=doc.createElement('strong');label.textContent=descriptions[check.key];
+    const finding=doc.createElement('p');finding.textContent=statuses[check.status];
+    if(check.value!==null)finding.textContent+=' · '+(check.key==='depth-proxy'?(check.value>0?say('מרכז הירך נמוך יותר ','Hip centre lower '):check.value<0?say('מרכז הירך גבוה יותר ','Hip centre higher '):'')+Math.abs(check.value).toFixed(1)+'% H':check.value.toFixed(1)+'°');
+    line.append(label,finding);
+    if(Number.isFinite(check.at)){const jump=doc.createElement('button');jump.type='button';jump.className='quiet';jump.textContent=say('צפה בפריים ','View frame ')+check.at.toFixed(2)+'s';jump.onclick=()=>{v.pause();v.currentTime=check.at;};line.append(jump);}
+    item.append(line);
+   }
+   events.append(item);
   }
+  if(!r.rows.length&&lift){
+   const unverified=doc.createElement('div');unverified.className='simple-rep';
+   for(const check of simpleReviewChecks(lift,{})){const line=doc.createElement('p');line.className='simple-check simple-check-unknown';line.textContent=descriptions[check.key]+' · '+statuses.unknown;unverified.append(line);}events.append(unverified);
+   const note=doc.createElement('p');note.textContent=say('סוג ההרמה נבחר, אך אין די תצפיות להצגת ממצאים. אפשר עדיין לצפות בסרטון ולבדוק ידנית.','Lift selected, but there is insufficient evidence for findings. You can still watch the video for manual review.');events.append(note);}
   save.hidden=!r.rows.length||typeof MediaRecorder==='undefined'||typeof overlay.captureStream!=='function';save.disabled=false;
   paint();
+ }
+ function selectReport(){
+  const selection=simpleChooseSubject(state.frames,{width:v.videoWidth,height:v.videoHeight,duration:v.duration,liftHint:state.hint});
+  state.samples=selection.samples;state.report=selection.report;show();
+  if(state.report.rows.length)v.currentTime=state.report.rows[0].bottomAt;
  }
  async function analyze(f){
   clear();const token=state.epoch;
@@ -192,7 +249,7 @@ export function initSimpleJudge({loadModel}){
    await waitEvent('loadeddata',token,()=>{v.src=state.url;v.load();},()=>false);
    if(!finite(v.duration)||v.duration<=0||v.duration>60)throw Error('duration');
    v.pause();statusText('טוענים מנגנון ניתוח…','Loading analysis…');
-   const model=await loadModel();if(token!==state.epoch)return;
+   let model;try{model=await loadModel();}catch{throw Error('model');}if(token!==state.epoch)return;
    const frameCanvas=doc.createElement('canvas'),scale=Math.min(1,512/Math.max(v.videoWidth,v.videoHeight));frameCanvas.width=Math.max(16,Math.round(v.videoWidth*scale/2)*2);frameCanvas.height=Math.max(16,Math.round(v.videoHeight*scale/2)*2);
    const frameCtx=frameCanvas.getContext('2d',{willReadFrequently:true});
    const count=Math.max(1,Math.ceil(v.duration*5)),peopleFrames=[];
@@ -206,11 +263,8 @@ export function initSimpleJudge({loadModel}){
     await new Promise(resolve=>setTimeout(resolve,0));
    }
    if(token!==state.epoch)return;
-   const selection=simpleChooseSubject(peopleFrames,{width:v.videoWidth,height:v.videoHeight,duration:v.duration});
-   state.samples=selection.samples;state.report=selection.report;
-   setBusy(false);show();statusText('הניתוח הסתיים','Analysis complete');
-   if(state.report.rows.length){v.currentTime=state.report.rows[0].bottomAt;}
-  }catch(e){if(token!==state.epoch)return;state.samples=[];state.report=null;statusText(e.message==='duration'?'יש לבחור סרטון עד 60 שניות.':'לא ניתן לנתח את הסרטון. נסו סרטון אחר.',e.message==='duration'?'Choose a clip up to 60 seconds.':'Could not analyze video. Try another clip.');}
+   state.frames=peopleFrames;setBusy(false);selectReport();statusText('הניתוח הסתיים','Analysis complete');
+  }catch(e){if(token!==state.epoch)return;state.samples=[];state.report=null;statusText(e.message==='duration'?'יש לבחור סרטון עד 60 שניות.':e.message==='model'?'לא ניתן לנתח: מנגנון זיהוי הגוף לא נטען. בדקו חיבור ורעננו.':'לא ניתן לקרוא את פריימי הסרטון במכשיר. נסו MP4 קצר.',e.message==='duration'?'Choose a clip up to 60 seconds.':e.message==='model'?'Could not analyze: pose model failed to load. Check connection and refresh.':'Could not read video frames on this device. Try a short MP4.');}
   finally{if(token===state.epoch)setBusy(false);}
  }
  file.onchange=()=>{const f=file.files?.[0];file.value='';if(f)void analyze(f);};
@@ -241,3 +295,4 @@ export function initSimpleJudge({loadModel}){
  el('language').addEventListener('click',()=>{if(state.report)show();else if(!state.running)statusText('בחרו סרטון כדי להתחיל','Choose a video to begin');});
  statusText('בחרו סרטון כדי להתחיל','Choose a video to begin');
 }
+
