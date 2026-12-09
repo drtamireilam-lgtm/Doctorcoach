@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'apps/doctorcoach-standalone/research/powerlifting-judge/server/rtmo*'
+      - 'apps/doctorcoach-standalone/research/powerlifting-judge/server/athlete*'
+      - 'apps/doctorcoach-standalone/research/powerlifting-judge/server/tests/athlete-track.test.mjs'
       - '.github/workflows/judge-rtmo-validation.yml'
 permissions:
   contents: read
@@ -55,9 +57,16 @@ jobs:
           ROOT="${RUNNER_TEMP}/dc-rtmo-benchmark"
           sudo apt-get update && sudo apt-get install -y ffmpeg
           ffmpeg -v error -f lavfi -i color=c=gray:s=144x256:r=30:d=1 -c:v libx264 -pix_fmt yuv420p "${RUNNER_TEMP}/blank.mp4"
-          node --test server/tests/rtmo.test.mjs
+          node --test server/tests/rtmo.test.mjs server/tests/athlete-track.test.mjs
           "$ROOT/benchmark-offline.sh" "${RUNNER_TEMP}/smoke" "${RUNNER_TEMP}/blank.mp4"
           python -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["poseStatus"]=="native-model-ran" and r["detection"]["framesWithPeople"]==0 and r["releaseEligible"] is False' "${RUNNER_TEMP}/smoke/blank.mp4.json"
+          python - "${RUNNER_TEMP}/track-plan.json" <<'PY'
+          import json,sys
+          trace=[{"t":i/10,"segment":0,"y":.3,"pair":{"a":{"x":.2,"y":.3},"b":{"x":.8,"y":.3},"y":.3}} for i in range(10)]
+          with open(sys.argv[1],"w") as f: json.dump({"start":0,"end":1,"fps":5,"trace":trace},f)
+          PY
+          PYTHONPATH="$ROOT/vendor" PYTHONNOUSERSITE=1 python "$ROOT/server/rtmo_track.py" "${RUNNER_TEMP}/blank.mp4" "$ROOT/models/rtmo-m.onnx" 144 256 "${RUNNER_TEMP}/track-plan.json" > "${RUNNER_TEMP}/track-smoke.jsonl"
+          python -c 'import json,sys; rows=[json.loads(x) for x in open(sys.argv[1])]; assert len(rows)==5 and all(not r["observations"] for r in rows)' "${RUNNER_TEMP}/track-smoke.jsonl"
           find "$ROOT" -type d -name __pycache__ -prune -exec rm -rf {} +
           tar -C "${RUNNER_TEMP}" -czf "${RUNNER_TEMP}/dc-rtmo-benchmark-linux-x64-py312.tar.gz" dc-rtmo-benchmark
           sha256sum "${RUNNER_TEMP}/dc-rtmo-benchmark-linux-x64-py312.tar.gz" > "${RUNNER_TEMP}/dc-rtmo-benchmark-linux-x64-py312.sha256"
