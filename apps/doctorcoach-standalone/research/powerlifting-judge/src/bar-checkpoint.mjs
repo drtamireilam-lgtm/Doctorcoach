@@ -44,7 +44,7 @@ export function createBarCheckpointScanner(){
  return {add(t,image){const o=plateObservation(image,previous?.pair);if(!o)return;
   if(previous){const dy=backgroundShift(previous,o);if(dy===null){segment++;shift=0;}else shift+=dy;}
   samples.push({t,segment,pair:o.pair,y:o.pair?o.pair.y-shift:null});previous=o;
- },finish(){return findBarCheckpoint(samples);}};
+ },finish(){return findBarCheckpoint(samples);},observations(){return samples.map(s=>({t:s.t,segment:s.segment,pair:s.pair,y:s.y}));}};
 }
 export function findBarCheckpoint(samples){
  const candidates=[];
