@@ -1,0 +1,39 @@
+name: Judge native server validation
+on:
+  pull_request:
+    paths:
+      - 'apps/doctorcoach-standalone/research/powerlifting-judge/server/**'
+      - 'apps/doctorcoach-standalone/research/powerlifting-judge/src/bar-checkpoint.mjs'
+      - '.github/workflows/judge-native-server-validation.yml'
+permissions:
+  contents: read
+jobs:
+  server-local-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/doctorcoach-standalone/research/powerlifting-judge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install video tools
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg zip
+      - name: Run authenticated server and acceptance-gate tests
+        run: node --test server/tests/*.test.mjs tests/bar-checkpoint.test.mjs
+  native-runtime-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/doctorcoach-standalone/research/powerlifting-judge
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build isolated server image (no publish)
+        run: docker build -f server/Dockerfile -t dc-judge-native-smoke .
+      - name: Verify installed native runtime
+        run: |
+          docker run --rm --network none dc-judge-native-smoke python3 -c "from mediapipe.tasks.python.vision import PoseLandmarker; from mediapipe.tasks.python import BaseOptions; import numpy; print('native imports ok')"
+          docker run --rm --network none dc-judge-native-smoke node --test server/tests/server-judge.test.mjs
