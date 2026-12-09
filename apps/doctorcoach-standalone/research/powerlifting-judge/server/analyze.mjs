@@ -24,7 +24,7 @@ export async function inspectVideo(file){
  if(!Number.isInteger(w)||!Number.isInteger(h)||w<32||h<32||w>4096||h>4096||w*h>9e6||!Number.isFinite(duration)||duration<=0||duration>60||!p.format.format_name.split(',').some(x=>['mov','mp4','webm','matroska'].includes(x)))throw Error('invalid-video-format');
  return {path,width:w,height:h,duration};
 }
-async function scanBars(v){
+export async function scanBars(v){
  const [w,h]=dimensions(v.width,v.height,256),size=w*h*4,scanner=createBarCheckpointScanner();
  const child=spawn(FFMPEG,['-nostdin','-v','error',...protocol,'-i',v.path,'-map','0:v:0','-an','-sn','-vf',`fps=10,scale=${w}:${h},setsar=1`,'-pix_fmt','rgba','-f','rawvideo','-'],{stdio:['ignore','pipe','ignore']});
  const done=new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',code=>code===0?resolve():reject(Error('decoder-error')));});done.catch(()=>{});
