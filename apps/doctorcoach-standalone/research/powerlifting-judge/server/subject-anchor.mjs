@@ -7,8 +7,8 @@ const avg=(p,q)=>p&&q?{x:(p.x+q.x)/2,y:(p.y+q.y)/2}:null;
 const norm=(a,b,aspect)=>Math.hypot((a.x-b.x)*aspect,a.y-b.y);
 export function barAnchorAt(trace,t,maxGap=.11){
  let best=null,d=maxGap;
- for(const s of trace??[]){if(!s?.pair)continue;const dt=Math.abs(s.t-t);if(dt<=d){d=dt;best=s;}}
- if(!best)return null;
+ for(const s of trace??[]){if(!s||!finite(s.t))continue;const dt=Math.abs(s.t-t);if(dt<=d){d=dt;best=s;}}
+ if(!best?.pair)return null;
  const {a,b}=best.pair;
  if(![a?.x,a?.y,b?.x,b?.y].every(finite)||b.x-a.x<.2)return null;
  return {a,b,center:{x:(a.x+b.x)/2,y:(a.y+b.y)/2}};
