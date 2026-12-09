@@ -104,3 +104,28 @@ jobs:
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
+  full-model-validation-bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: apps/doctorcoach-standalone/research/powerlifting-judge
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build hash-verified full model test bundle (public model only)
+        run: |
+          set -euo pipefail
+          ROOT="${RUNNER_TEMP}/dc-full-model-validation"
+          mkdir -p "$ROOT"
+          cp server/model-manifest.json server/native_pose.py server/native_roi.py "$ROOT/"
+          curl --fail --location --silent --show-error --max-time 60 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task' -o "$ROOT/full.task"
+          echo "4eaa5eb7a98365221087693fcc286334cf0858e2eb6e15b506aa4a7ecdcec4ad  $ROOT/full.task" | sha256sum --check
+          test "$(stat -c '%s' "$ROOT/full.task")" = 9398198
+          python3 -m py_compile "$ROOT/native_pose.py" "$ROOT/native_roi.py"
+          rm -rf "$ROOT/__pycache__"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dc-full-model-validation
+          path: ${{ runner.temp }}/dc-full-model-validation/
+          retention-days: 1
+          if-no-files-found: error
