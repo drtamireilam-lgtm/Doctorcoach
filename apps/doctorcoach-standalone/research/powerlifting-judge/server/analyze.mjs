@@ -1,13 +1,15 @@
 import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {stat,realpath,access,mkdtemp,rm} from 'node:fs/promises';
+import {stat,realpath,access,mkdtemp,rm,writeFile,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
 import {createBarCheckpointScanner} from '../src/bar-checkpoint.mjs';
-import {assessPose,POSE_MODEL_SHA} from '../src/pose.mjs';
+import {assessPose} from '../src/pose.mjs';
 import {simpleChooseSubject,simpleReviewChecks} from '../src/simple-judge.mjs';
 import {refineSquatCheckpoint} from './refine.mjs';
+import {barAnchorAt,chooseAnchoredObservations} from './subject-anchor.mjs';
 const exec=promisify(execFile);
 const FFMPEG='ffmpeg',FFPROBE='ffprobe',MAX_SIZE=150*1024*1024;
 const protocol=['-protocol_whitelist','file,pipe'];
@@ -38,7 +40,7 @@ async function scanBars(v){
   }
   await done;
   if(buffer.length||!index||index/10<v.duration-.5)throw Error('incomplete-decode');
-  const checkpoint=scanner.finish();return {frames:index,checkpoint};
+  const checkpoint=scanner.finish(),trace=scanner.observations();return {frames:index,checkpoint,trace};
  }finally{clearTimeout(timer);if(child.exitCode===null)child.kill('SIGKILL');}
 }
 async function nativeFrames(v,modelPath,{start=0,end=v.duration,fps=5}={}){
@@ -53,9 +55,52 @@ async function scanNativePose(v,modelPath){
  if(!modelPath)return {status:'model-not-configured',selection:null};
  try{
   await access(modelPath);
+  const manifest=JSON.parse(await readFile(new URL('./model-manifest.json',import.meta.url),'utf8'));
+  const info=await stat(modelPath);
+  if(!manifest.models.some(m=>m.bytes===info.size))throw Error('model-size');
+  const modelSha=createHash('sha256').update(await readFile(modelPath)).digest('hex');
+  const modelInfo=manifest.models.find(m=>m.bytes===info.size&&m.sha256===modelSha);
+  if(!modelInfo)throw Error('model-hash');
   const {frames,width,height}=await nativeFrames(v,modelPath);
-  return {status:'native-model-ran',selection:simpleChooseSubject(frames,{width,height,duration:v.duration}),width,height};
+  return {status:'native-model-ran',modelSha,modelName:modelInfo.name,selection:simpleChooseSubject(frames,{width,height,duration:v.duration}),width,height};
  }catch{return {status:'model-unavailable-or-inference-failed',selection:null};}
+}
+async function anchoredFrames(v,modelPath,trace,{start,end,fps=5}){
+ const [w,h]=dimensions(v.width,v.height,896);
+ const tmp=await mkdtemp(join(tmpdir(),'dc-judge-roi-'));
+ try{
+  const path=join(tmp,'plan.json');
+  await writeFile(path,JSON.stringify({start,end,fps,samples:trace.filter(s=>s.t>=start-.12&&s.t<=end+.12)}),{mode:0o600});
+  const {stdout}=await exec('python3',[fileURLToPath(new URL('./native_roi.py',import.meta.url)),v.path,modelPath,String(w),String(h),path],{timeout:fps===30?120000:180000,maxBuffer:64*1024*1024});
+  const rows=stdout.trim().split('\n').filter(Boolean).map(JSON.parse);
+  if(!rows.length||rows.length>300||rows.at(-1).t<end-2/fps)throw Error('incomplete-roi');
+  const counts={candidate:0,missing:0,ambiguous:0};
+  const frames=rows.map(row=>{
+   const result=chooseAnchoredObservations(row.observations,barAnchorAt(trace,row.t),w/h);
+   counts[result.status]++;
+   return {t:row.t,people:result.people.map(p=>assessPose([p],w,h))};
+  });
+  return {frames,width:w,height:h,counts};
+ }finally{await rm(tmp,{recursive:true,force:true});}
+}
+async function selectAnchoredSubject(v,modelPath,bars,pose){
+ const b=bars.checkpoint;
+ if(pose.status!=='native-model-ran'||pose.selection?.report.rows.length||!b)return {status:'not-run',reason:'no-bar-candidate-or-native-unique-cycle',selection:null};
+ const start=Math.max(0,b.descentStart-.4),end=Math.min(v.duration,b.ascentEnd+.35);
+ if(end-start<1||end-start>10)return {status:'unverified',reason:'invalid-bar-window',selection:null};
+ try{
+  // Only keep the camera-stabilization segment enclosing observed bar reversal.
+  const near=bars.trace.reduce((a,s)=>Math.abs(s.t-b.bottomAt)<Math.abs(a.t-b.bottomAt)?s:a);
+  const trace=bars.trace.filter(s=>s.segment===near.segment);
+  const f=await anchoredFrames(v,modelPath,trace,{start,end});
+  const relative=f.frames.map(x=>({...x,t:x.t-start}));
+  const selected=simpleChooseSubject(relative,{width:f.width,height:f.height,duration:end-start,liftHint:'squat'});
+  const rows=selected.report.rows.map(row=>({...row,bottomAt:row.bottomAt+start,ascentEnd:row.ascentEnd+start,descentStart:row.descentStart===null?null:row.descentStart+start}));
+  const count=f.counts.candidate;
+  const report={status:'unverified',reason:'insufficient-bar-coupled-pose-evidence',counts:f.counts,frames:f.frames.length,selection:null};
+  if(count/f.frames.length<.75||selected.report.lift!=='squat'||rows.length!==1||Math.abs(rows[0].bottomAt-b.bottomAt)>.35)return report;
+  return {...report,status:'candidate',reason:null,selection:{report:{...selected.report,rows,subject:'bar-coupled-provisional',subjectVerified:false},samples:selected.samples.map(s=>({...s,t:s.t+start}))},trace,width:f.width,height:f.height};
+ }catch{return {status:'unverified',reason:'bar-anchored-inference-failed',selection:null};}
 }
 async function refineNativeSquat(v,pose,bar,modelPath){
  const observed=pose.selection?.report;
@@ -66,7 +111,7 @@ async function refineNativeSquat(v,pose,bar,modelPath){
  for(const row of observed.rows){
   const start=Math.max(0,row.bottomAt-.7),end=Math.min(v.duration,row.bottomAt+.7);
   try{
-   const f=await nativeFrames(v,modelPath,{start,end,fps:30});
+   const f=pose.anchorTrace?await anchoredFrames(v,modelPath,pose.anchorTrace,{start,end,fps:30}):await nativeFrames(v,modelPath,{start,end,fps:30});
    const result=refineSquatCheckpoint({coarse:pose.selection.samples,row,frames:f.frames,width:f.width,height:f.height,bar:observed.rows.length===1?bar:null});
    rows.push({coarseAt:row.bottomAt,...result});
   }catch{rows.push({coarseAt:row.bottomAt,status:'unverified',reason:'fine-inference-failed',checkpoint:null,anatomicalDepthVerified:false,officialJudgment:null});}
@@ -75,12 +120,14 @@ async function refineNativeSquat(v,pose,bar,modelPath){
 }
 export async function analyzeVideo(file,{modelPath=process.env.DC_POSE_MODEL_PATH}={}){
  const video=await inspectVideo(file);
- const [bars,pose]=await Promise.all([scanBars(video),scanNativePose(video,modelPath)]);
+ const [bars,initialPose]=await Promise.all([scanBars(video),scanNativePose(video,modelPath)]);
+ const anchored=await selectAnchoredSubject(video,modelPath,bars,initialPose);
+ const pose=anchored.selection?{...initialPose,selection:anchored.selection,anchorTrace:anchored.trace}:initialPose;
  const observed=pose.selection?.report;
  const finePose=await refineNativeSquat(video,pose,bars.checkpoint,modelPath);
  const report={schema:'dc-server-judge-v1',duration:video.duration,width:video.width,height:video.height,
-  decodedFrames:bars.frames,poseStatus:pose.status,poseModelSha:pose.status==='native-model-ran'?POSE_MODEL_SHA:null,
-  checkpoint:bars.checkpoint,finePose,estimatedLift:observed?.lift??null,poseRows:observed?.rows??[],
+  decodedFrames:bars.frames,poseStatus:pose.status,poseModelSha:pose.modelSha??null,poseModelVariant:pose.modelName??null,
+  checkpoint:bars.checkpoint,subjectAnchor:{status:anchored.status,reason:anchored.reason,counts:anchored.counts??null,frames:anchored.frames??null,subjectVerified:false},finePose,estimatedLift:observed?.lift??null,poseRows:observed?.rows??[],
   checks:observed?.rows?.flatMap(row=>simpleReviewChecks(observed.lift,row))??[],
   anatomy:{hipCrease:null,topOfKnee:null,verified:false},officialJudgment:null,
   releaseEligible:false,status:'incomplete',
