@@ -23,7 +23,7 @@ const values=[0,0,0,.15,.35,.60,.85,1,.8,.55,.3,.1,0,0,0];let i=0;
 function pose(b){const raw=Array(33).fill(null),p=(x,y)=>({x,y,visibility:.99,presence:.99});const points=[[.43,.17+.28*b],[.45-.10*b,.40+.28*b],[.47+.13*b,.66+.02*b],[.47,.90],[.43,.2+.28*b],[.43,.18+.28*b]];points.forEach((v,j)=>raw[[11,23,25,27,13,15][j]]=p(...v));return raw;}
 initSimpleJudge({loadModel:async()=>({detect(){return {landmarks:[pose(values[Math.min(i++,values.length-1)])]};}})});
 </script></body></html>`;
-for(const name of ['simple-judge','pose-motion','pose'])assets.set('/src/'+name+'.mjs',['src/'+name+'.mjs','text/javascript']);
+for(const name of ['simple-judge','pose-motion','pose','bar-checkpoint'])assets.set('/src/'+name+'.mjs',['src/'+name+'.mjs','text/javascript']);
 const requests=new Set();
 const server=createServer(async(req,res)=>{
  const path=new URL(req.url,'http://127.0.0.1').pathname,asset=assets.get(path);
