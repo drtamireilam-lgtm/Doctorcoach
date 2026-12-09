@@ -25,7 +25,7 @@ test('missing wrists and inconsistent lower body abstain',()=>{
  assert.equal(torsoAgreement(obs('left',c),obs('right',d),1),false);
 });
 test('bar anchor does not fabricate a measurement through absent frames',()=>{
- const trace=[{t:1,pair:{a:bar.a,b:bar.b}},{t:1.2,pair:null}];
+ const trace=[{t:1,pair:{a:bar.a,b:bar.b}},{t:1.1,pair:null}];
  assert.equal(barAnchorAt(trace,1.02).center.x,.5);
- assert.equal(barAnchorAt(trace,1.2),null);
+ assert.equal(barAnchorAt(trace,1.1),null);
 });
