@@ -11,6 +11,6 @@ for(const file of files){
   await writeFile(join(out,name+'.json'),JSON.stringify(report,null,2),{mode:0o600});
   let exported=false;
   if(report.checkpoint)exported=await renderDiagnostic(file,report,join(out,name+'.diagnostic.mp4'));
-  console.log(JSON.stringify({name,frames:report.decodedFrames,checkpoint:report.checkpoint?.bottomAt??null,pose:report.poseStatus,releaseEligible:report.releaseEligible,exported}));
+  console.log(JSON.stringify({name,frames:report.decodedFrames,checkpoint:report.checkpoint?.bottomAt??null,pose:report.poseStatus,finePose:report.finePose?.status,releaseEligible:report.releaseEligible,exported}));
  }catch(e){console.log(JSON.stringify({name,error:e.message.slice(0,160),releaseEligible:false}));process.exitCode=1;}
 }
