@@ -41,7 +41,7 @@ test('file selection alone invokes model scan and returns a clear result without
   removeEventListener(k,cb){this.listeners[k]=(this.listeners[k]??[]).filter(x=>x!==cb);}
   emit(k,event){for(const f of [...(this.listeners[k]??[])])f(event);}
   getBoundingClientRect(){return {width:200,height:300,left:10,top:20};}
-  getContext(){return {clearRect(){},drawImage(){},save(){},restore(){},beginPath(){},moveTo(x,y){draws.push(['move',x,y]);},lineTo(x,y){draws.push(['line',x,y]);},stroke(){},fill(){},setLineDash(){},arc(x,y,r){draws.push(['arc',x,y,r]);},fillRect(){},fillText(t){draws.push(['text',t]);}};}
+  getContext(){return {clearRect(){},drawImage(){},getImageData(x,y,w,h){return {width:w,height:h,data:new Uint8ClampedArray(w*h*4)};},save(){},restore(){},beginPath(){},moveTo(x,y){draws.push(['move',x,y]);},lineTo(x,y){draws.push(['line',x,y]);},stroke(){},fill(){},setLineDash(){},arc(x,y,r){draws.push(['arc',x,y,r]);},fillRect(){},fillText(t){draws.push(['text',t]);}};}
  }
  const ids=['simpleFile','simplePlayer','simpleOverlay','simpleStatus','simpleResults','simpleEvents','simpleSave','simpleCancel','simpleJudge','simpleSummary','simpleChecks','simpleVerdict','language','simpleDepthTools','simpleDepthInfo','simpleDepthMark','simpleDepthCancel','simpleDepthReset','simpleGuideTools','simpleGuidePlay','simpleGuideInfo'];
  const els=Object.fromEntries(ids.map(k=>[k,new E()]));
@@ -54,7 +54,8 @@ test('file selection alone invokes model scan and returns a clear result without
  try{
   initSimpleJudge({loadModel:async()=>{loaded++;return{detect(){samples++;return{landmarks:[]};}}}});
   els.simpleFile.files=[new Blob(['video'],{type:'video/mp4'})];els.simpleFile.onchange();
-  for(let i=0;i<100&&els.simpleStatus.textContent!=='הניתוח הסתיים';i++)await new Promise(r=>setTimeout(r,5));
+  for(let i=0;i<400&&els.simpleStatus.textContent!=='הניתוח הסתיים';i++)await new Promise(r=>setTimeout(r,5));
+   assert.equal(els.simpleStatus.textContent,'הניתוח הסתיים');
   assert.equal(loaded,1);assert.equal(samples,4);assert.equal(els.simpleResults.hidden,false);assert.match(els.simpleSummary.textContent,/לא ניתן/);assert.equal(els.simpleVerdict.textContent,'אין מספיק תצפיות לקביעת שיפוט');assert.equal(els.simpleFile.disabled,false);assert.equal(els.simpleGuideTools.hidden,true);
   const squat=els.simpleEvents.children[0].children.find(e=>e.textContent==='סקוואט');
   assert.ok(squat);squat.onclick();assert.equal(els.simpleDepthTools.hidden,false);
