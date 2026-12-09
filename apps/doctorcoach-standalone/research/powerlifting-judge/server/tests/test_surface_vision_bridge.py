@@ -6,9 +6,9 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from surface_vision_bridge import build_request,validated_result,remote_inference
 
 def frame():
-    return {'frameId':'f00001','frameIndex':1,'timestamp':.03333,'roi':[10,20,110,120],'sourceWidth':200,'sourceHeight':200,'image':Image.new('RGB',(100,100),'gray')}
+    return {'frameId':'f00001','frameIndex':1,'timestamp':.03333,'roi':[10,20,110,120],'sourceWidth':200,'sourceHeight':200,'sourceSha256':'a'*64,'sourceFrameRgbSha256':'b'*64,'image':Image.new('RGB',(100,100),'gray')}
 def result():
-    return {'frames':[{'frameId':'f00001','athlete':'identified','side':'near','hipCrease':{'visibility':'visible','x':.5,'y':.5},'topOfKnee':{'visibility':'occluded','x':None,'y':None},'observation':'synthetic test only'}]}
+    return {'frames':[{'frameId':'f00001','athlete':'identified','side':'left','hipCrease':{'visibility':'visible','x':.5,'y':.5},'topOfKnee':{'visibility':'occluded','x':None,'y':None},'observation':'synthetic test only'}]}
 
 class BridgeTests(unittest.TestCase):
     def test_no_upload_without_permission(self):
@@ -33,6 +33,11 @@ class BridgeTests(unittest.TestCase):
             elif change=='invalid-coordinates':r['hipCrease']['x']=2
             else:r['side']='unknown'
             with self.assertRaises(ValueError):validated_result(v,[frame()])
+    def test_bad_input_never_transmitted(self):
+        with patch.dict(os.environ,{'OPENAI_API_KEY':'not-real','DOCTORCOACH_VISION_MODEL':'mock-only'}):
+            f=frame();f['sourceFrameRgbSha256']=None
+            with self.assertRaisesRegex(ValueError,'provenance'):
+                remote_inference([f],allow_private_upload=True,transport=lambda _:self.fail('Transport invoked'))
     def test_mock_provider_only(self):
         response={'status':'completed','output':[{'type':'message','content':[{'type':'output_text','text':json.dumps(result())}]}]}
         with patch.dict(os.environ,{'OPENAI_API_KEY':'not-real','DOCTORCOACH_VISION_MODEL':'mock-only'}):
