@@ -8,7 +8,7 @@ on:
       - 'apps/doctorcoach-standalone/research/powerlifting-judge/server/surface*'
       - 'apps/doctorcoach-standalone/research/powerlifting-judge/server/anatomical*'
       - 'apps/doctorcoach-standalone/research/powerlifting-judge/server/tests/leg-depth.test.mjs'
-      - 'apps/doctorcoach-standalone/research/powerlifting-judge/server/tests/test_surface_evidence.py'
+      - 'apps/doctorcoach-standalone/research/powerlifting-judge/server/tests/test_surface_*.py'
       - 'apps/doctorcoach-standalone/research/powerlifting-judge/server/tests/athlete-track.test.mjs'
       - '.github/workflows/judge-rtmo-validation.yml'
 permissions:
@@ -63,7 +63,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y ffmpeg
           ffmpeg -v error -f lavfi -i color=c=gray:s=144x256:r=30:d=1 -c:v libx264 -pix_fmt yuv420p "${RUNNER_TEMP}/blank.mp4"
           node --test server/tests/rtmo.test.mjs server/tests/athlete-track.test.mjs server/tests/leg-depth.test.mjs
-          PYTHONPATH="$ROOT/vendor" PYTHONNOUSERSITE=1 python -m unittest discover -s server/tests -p test_surface_evidence.py
+          PYTHONPATH="$ROOT/vendor" PYTHONNOUSERSITE=1 python -m unittest discover -s server/tests -p 'test_surface_*.py'
           "$ROOT/benchmark-offline.sh" "${RUNNER_TEMP}/smoke" "${RUNNER_TEMP}/blank.mp4"
           python -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["poseStatus"]=="native-model-ran" and r["detection"]["framesWithPeople"]==0 and r["releaseEligible"] is False' "${RUNNER_TEMP}/smoke/blank.mp4.json"
           python - "${RUNNER_TEMP}/track-plan.json" <<'PY'
