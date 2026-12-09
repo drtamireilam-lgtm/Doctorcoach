@@ -36,4 +36,16 @@ test('reference checkpoint alone cannot authorize a release',()=>{
  const report={checkpoint:{bottomAt:2.6,ascentEnd:5},releaseEligible:false,anatomy:{verified:false}};
  const gate=assessCase(ref,report);assert.equal(gate.bottomMatch,true);assert.equal(gate.finishMatch,true);assert.equal(gate.eligible,false);
 });
+test('diagnostic freeze overlays only explicitly provisional joint-centre geometry',async()=>{
+ const output=join(dir,'synthetic-review.mp4');
+ const report={duration:2,poseRows:[{ascentEnd:1.8}],finePose:{status:'candidate',rows:[{checkpoint:{t:1,hipCentre:{x:.4,y:.6},kneeCentre:{x:.5,y:.6}}}]}};
+ assert.equal(await renderDiagnostic(video,report,output),true);
+ const info=JSON.parse(execFileSync('ffprobe',['-v','error','-show_entries','format=duration:stream=codec_name','-of','json',output],{encoding:'utf8'}));
+ assert.equal(info.streams[0].codec_name,'h264');assert.ok(Number(info.format.duration)>3.5);
+ // A yellow line must persist for the hold, not be baked onto descent/ascent.
+ const rgb=at=>execFileSync('ffmpeg',['-v','error','-ss',String(at),'-i',output,'-frames:v','1','-vf','crop=2:2:50:432','-pix_fmt','rgb24','-f','rawvideo','-']);
+ const yellow=b=>b[0]>140&&b[1]>140&&b[2]<100;
+ assert.equal(yellow(rgb(.5)),false);assert.equal(yellow(rgb(1.2)),true);
+ assert.equal(yellow(rgb(2.5)),true);assert.equal(yellow(rgb(3.2)),false);
+});
 test.after(async()=>{await rm(dir,{recursive:true,force:true});});
