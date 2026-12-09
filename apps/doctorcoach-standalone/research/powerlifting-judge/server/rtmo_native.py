@@ -11,9 +11,12 @@ import math
 COCO_MAP = [0,2,5,7,8,11,12,13,14,15,16,23,24,25,26,27,28]
 SOURCE = "https://download.openmmlab.com/mmpose/v1/projects/rtmo/onnx_sdk/rtmo-m_16xb16-600e_body7-640x640-39e78cc4_20231211.zip"
 
+MODEL_SHA = "750d872151ff4652f02c738efc3a547e112ce9b688fe920bc17f948e8c3afdac"
+MODEL_BYTES = 89269977
+
 def verify_model(path):
     p=Path(path).resolve(); m=json.loads(p.with_name("model-provenance.json").read_text())
-    if m.get("source")!=SOURCE or not (0<p.stat().st_size<=250_000_000) or p.stat().st_size!=m.get("bytes"):
+    if m.get("source")!=SOURCE or m.get("sha256")!=MODEL_SHA or p.stat().st_size!=MODEL_BYTES or p.stat().st_size!=m.get("bytes"):
         raise ValueError("Unexpected model provenance")
     with p.open("rb") as f:
         if hashlib.file_digest(f,"sha256").hexdigest()!=m.get("sha256"):raise ValueError("Model checksum mismatch")
