@@ -1,11 +1,20 @@
 """Local native CPU pose inference. No network calls or model downloads."""
 import hashlib
+from pathlib import Path
 import json
 import os
 import subprocess
 import sys
 
-MODEL_SHA = "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
+def approved_model(path):
+    manifest=json.loads(Path(__file__).with_name("model-manifest.json").read_text())
+    limit=max(m["bytes"] for m in manifest["models"])
+    with open(path,"rb") as f:
+        model=f.read(limit+1)
+    digest=hashlib.sha256(model).hexdigest()
+    if not any(len(model)==m["bytes"] and digest==m["sha256"] for m in manifest["models"]):
+        raise ValueError("Unapproved model artifact")
+    return model
 
 def main():
     video, model_path, width, height, duration, *window = sys.argv[1:]
@@ -14,10 +23,7 @@ def main():
     if not (0 <= start < end <= duration and fps in (5, 30)) or (fps == 30 and end - start > 2):
         raise ValueError("Invalid sample window")
     max_frames = min(300, int((end - start) * fps + .999))
-    with open(model_path, "rb") as f:
-        model = f.read(5_777_747)
-    if len(model) != 5_777_746 or hashlib.sha256(model).hexdigest() != MODEL_SHA:
-        raise ValueError("Unapproved model artifact")
+    model = approved_model(model_path)
     import mediapipe as mp
     import numpy as np
     from mediapipe.tasks.python import BaseOptions
