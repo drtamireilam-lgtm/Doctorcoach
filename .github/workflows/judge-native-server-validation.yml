@@ -73,7 +73,7 @@ jobs:
           python -m pip install --no-deps --only-binary=:all: --target "$PACKAGE/vendor" 'mediapipe==0.10.21'
           curl --fail --location --silent --show-error --max-time 60 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task' -o "$PACKAGE/models/model.task"
           echo "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a  $PACKAGE/models/model.task" | sha256sum --check
-          printf '%s\n' '#!/bin/sh' 'set -eu' 'ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)' 'export PYTHONPATH="$ROOT/vendor"' 'export DC_POSE_MODEL_PATH="$ROOT/models/model.task"' 'export PYTHONNOUSERSITE=1' 'exec node "$ROOT/server/validate-local.mjs" "$@"' > "$PACKAGE/validate-offline.sh"
+          printf '%s\n' '#!/bin/sh' 'set -eu' 'ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)' 'export PYTHONPATH="$ROOT/vendor"' 'export DC_POSE_MODEL_PATH="$ROOT/models/model.task"' 'export PYTHONNOUSERSITE=1' 'export LD_LIBRARY_PATH="$ROOT/lib:${LD_LIBRARY_PATH:-}"' 'exec node "$ROOT/server/validate-local.mjs" "$@"' > "$PACKAGE/validate-offline.sh"
           chmod +x "$PACKAGE/validate-offline.sh"
           python -m pip list --path "$PACKAGE/vendor" --format=freeze > "$PACKAGE/dependency-versions.txt"
           printf '%s\n' "$GITHUB_SHA" > "$PACKAGE/source-commit.txt"
@@ -83,6 +83,9 @@ jobs:
           set -euo pipefail
           PACKAGE="${RUNNER_TEMP}/doctorcoach-judge-native"
           sudo apt-get update && sudo apt-get install -y ffmpeg libportaudio2
+          mkdir -p "$PACKAGE/lib" "$PACKAGE/licenses"
+          cp -L /usr/lib/x86_64-linux-gnu/libportaudio.so.2 "$PACKAGE/lib/"
+          cp /usr/share/doc/libportaudio2/copyright "$PACKAGE/licenses/libportaudio2.txt"
           ffmpeg -v error -f lavfi -i color=c=gray:s=144x256:r=30:d=2 -c:v libx264 -pix_fmt yuv420p "${RUNNER_TEMP}/smoke.mp4"
           "$PACKAGE/validate-offline.sh" "${RUNNER_TEMP}/smoke-result" "${RUNNER_TEMP}/smoke.mp4"
           python -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["poseStatus"]=="native-model-ran" and r["releaseEligible"] is False' "${RUNNER_TEMP}/smoke-result/smoke.mp4.json"
