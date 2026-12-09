@@ -5,7 +5,7 @@ runs the experimental plate-reversal detector, and optionally calls native
 MediaPipe CPU with the existing approved pose model. The model is **not**
 bundled, downloaded, or substituted automatically; mount the existing
 5,777,746-byte model.task and set DC_POSE_MODEL_PATH. The adapter verifies
-its SHA-256 before inference. It reports pose centers, not anatomical surfaces.
+its SHA-256 before inference. It reports pose centers, not anatomical surfaces. A unique coarse squat cycle triggers a bounded second 30 Hz pass around each bottom (maximum 3). Fine points must match the same coarse track, be continuous, and agree across pose signals and the bar candidate when present. No anatomical or official ruling is generated. The diagnostic uses yellow/cyan joint-centre overlays only during the freeze and labels them explicitly.
 
 No public endpoint or app integration is enabled. Do not deploy or expose it as
 a replacement for the existing Judge. No production credentials or patient
@@ -17,7 +17,7 @@ and processing time. It deletes per-request temporary input/output on completion
 
 ## Development
 - Server tests: node --test server/tests/*.test.mjs (requires FFmpeg).
-- Container build and native inference are not yet verified in this environment.
+- Container build and native CPU inference passed CI on synthetic no-person frames on the prior revision; real competition inference and the new fine pass still require validation.
 - Node 22+, ffmpeg/ffprobe with libx264 and drawtext, Python 3.11/3.12,
   zip, optional native Python requirements (see requirements.txt).
 - Run: DC_JUDGE_SERVICE_TOKEN='<32+ character private token>' DC_POSE_MODEL_PATH=/readonly/model.task node server/http.mjs
