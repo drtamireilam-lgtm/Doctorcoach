@@ -36,7 +36,7 @@ jobs:
       - name: Verify installed native runtime
         run: |
           docker run --rm --network none dc-judge-native-smoke python3 -c "from mediapipe.tasks.python.vision import PoseLandmarker; from mediapipe.tasks.python import BaseOptions; import numpy; print('native imports ok')"
-          docker run --rm --network none dc-judge-native-smoke node --test server/tests/server-judge.test.mjs
+          docker run --rm --network none dc-judge-native-smoke sh -ec 'node --test server/tests/*.test.mjs'
       - name: Fetch approved public pose model for synthetic smoke only
         run: |
           curl --fail --location --silent --show-error --max-time 60 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task' -o "${RUNNER_TEMP}/model.task"
@@ -45,3 +45,6 @@ jobs:
       - name: Run actual CPU inference on synthetic non-person frames
         run: |
           docker run --rm --network none -v "${RUNNER_TEMP}/model.task:/models/model.task:ro" -e DC_POSE_MODEL_PATH=/models/model.task dc-judge-native-smoke sh -ec 'ffmpeg -v error -f lavfi -i color=c=gray:s=144x256:r=10:d=2 -c:v libx264 -pix_fmt yuv420p /tmp/smoke.mp4; node --input-type=module -e "import {analyzeVideo} from \"./server/analyze.mjs\"; const r=await analyzeVideo(\"/tmp/smoke.mp4\"); if(r.poseStatus!==\"native-model-ran\" || r.releaseEligible!==false || r.estimatedLift!==null) throw new Error(JSON.stringify(r)); console.log(\"Native CPU inference and abstention verified on synthetic input\");"'
+      - name: Verify second pass at 30 Hz on synthetic frames only
+        run: |
+          docker run --rm --network none -v "${RUNNER_TEMP}/model.task:/models/model.task:ro" dc-judge-native-smoke sh -ec 'ffmpeg -v error -f lavfi -i color=c=gray:s=144x256:r=30:d=2 -c:v libx264 -pix_fmt yuv420p /tmp/fine.mp4; python3 server/native_pose.py /tmp/fine.mp4 /models/model.task 144 256 2 0.3 1.5 30 > /tmp/fine.jsonl; python3 -c "import json; rows=[json.loads(x) for x in open(\"/tmp/fine.jsonl\")]; assert len(rows)==36 and abs(rows[0][\"t\"]-.3)<1e-6 and all(not r[\"poses\"] for r in rows); print(\"36 native high-rate samples; no fabricated person\")"'
