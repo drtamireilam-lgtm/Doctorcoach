@@ -42,8 +42,8 @@ def main():
            "-map","0:v:0","-an","-sn","-vf",f"trim=start={start}:end={end},setpts=PTS-STARTPTS,fps={fps},scale={w}:{h},setsar=1",
            "-frames:v",str(count),"-pix_fmt","rgb24","-f","rawvideo","-"]
     def nearest(t):
-        valid=[s for s in samples if s.get("pair") and abs(s["t"]-t)<=.11]
-        return min(valid,key=lambda x:abs(x["t"]-t))["pair"] if valid else None
+        valid=[s for s in samples if abs(s["t"]-t)<=.11]
+        return min(valid,key=lambda x:abs(x["t"]-t)).get("pair") if valid else None
     with PoseLandmarker.create_from_options(options) as model:
         proc=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
         try:
