@@ -49,7 +49,7 @@ jobs:
         run: |
           docker run --rm --network none -v "${RUNNER_TEMP}/model.task:/models/model.task:ro" dc-judge-native-smoke sh -ec 'ffmpeg -v error -f lavfi -i color=c=gray:s=144x256:r=30:d=2 -c:v libx264 -pix_fmt yuv420p /tmp/fine.mp4; python3 server/native_pose.py /tmp/fine.mp4 /models/model.task 144 256 2 0.3 1.5 30 > /tmp/fine.jsonl; python3 -c "import json; rows=[json.loads(x) for x in open(\"/tmp/fine.jsonl\")]; assert len(rows)==36 and abs(rows[0][\"t\"]-.3)<1e-6 and all(not r[\"poses\"] for r in rows); print(\"36 native high-rate samples; no fabricated person\")"'
   portable-runtime-build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:
@@ -68,9 +68,8 @@ jobs:
           PACKAGE="${RUNNER_TEMP}/doctorcoach-judge-native"
           mkdir -p "$PACKAGE/vendor" "$PACKAGE/models"
           cp -r src server "$PACKAGE/"
-          # CPU-only inference distribution; use headless OpenCV instead of GUI OpenCV.
-          python -m pip install --only-binary=:all: --target "$PACKAGE/vendor" 'numpy==1.26.4' 'protobuf==4.25.8' 'opencv-contrib-python-headless==4.11.0.86' 'absl-py' 'flatbuffers' 'sounddevice' 'matplotlib'
-          python -m pip install --no-deps --only-binary=:all: --target "$PACKAGE/vendor" 'mediapipe==0.10.21'
+          # Install complete declared MediaPipe runtime, not an unverified subset.
+          python -m pip install --only-binary=:all: --target "$PACKAGE/vendor" -r server/requirements.txt 'opencv-contrib-python==4.11.0.86' 'jax==0.4.38' 'jaxlib==0.4.38'
           curl --fail --location --silent --show-error --max-time 60 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task' -o "$PACKAGE/models/model.task"
           echo "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a  $PACKAGE/models/model.task" | sha256sum --check
           printf '%s\n' '#!/bin/sh' 'set -eu' 'ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)' 'export PYTHONPATH="$ROOT/vendor"' 'export DC_POSE_MODEL_PATH="$ROOT/models/model.task"' 'export PYTHONNOUSERSITE=1' 'export LD_LIBRARY_PATH="$ROOT/lib:${LD_LIBRARY_PATH:-}"' 'exec node "$ROOT/server/validate-local.mjs" "$@"' > "$PACKAGE/validate-offline.sh"
@@ -88,6 +87,7 @@ jobs:
           cp /usr/share/doc/libportaudio2/copyright "$PACKAGE/licenses/libportaudio2.txt"
           ffmpeg -v error -f lavfi -i color=c=gray:s=144x256:r=30:d=2 -c:v libx264 -pix_fmt yuv420p "${RUNNER_TEMP}/smoke.mp4"
           ffprobe -v error -protocol_whitelist file,pipe -select_streams v:0 -show_entries stream=width,height:stream_side_data=rotation:format=duration,format_name -of json "${RUNNER_TEMP}/smoke.mp4"
+          PYTHONPATH="$PACKAGE/vendor" PYTHONNOUSERSITE=1 LD_LIBRARY_PATH="$PACKAGE/lib" python -S "$PACKAGE/server/native_pose.py" "${RUNNER_TEMP}/smoke.mp4" "$PACKAGE/models/model.task" 144 256 2 0 2 5 > "${RUNNER_TEMP}/pose-smoke.jsonl"
           "$PACKAGE/validate-offline.sh" "${RUNNER_TEMP}/smoke-result" "${RUNNER_TEMP}/smoke.mp4"
           python -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["poseStatus"]=="native-model-ran" and r["releaseEligible"] is False' "${RUNNER_TEMP}/smoke-result/smoke.mp4.json"
           # Test the bundle's own dependencies rather than runner site packages.
