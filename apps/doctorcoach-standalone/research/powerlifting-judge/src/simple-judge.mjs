@@ -1,4 +1,4 @@
-import {createBarCheckpointScanner} from './bar-checkpoint.mjs';
+import {createBarCheckpointScanner,createSidePlateCheckpointScanner,createFarYellowPlateCheckpointScanner} from './bar-checkpoint.mjs';
 import {analyzePoseMotion} from './pose-motion.mjs';
 import {assessPose,POSE_EDGES,usableLandmark} from './pose.mjs';
 
@@ -155,12 +155,30 @@ export function simpleDepthAt(sample,side){
 }
 
 
+// Automatic timing-only fallback. Side scouts remain provisional and must not
+// be used when side signals conflict or any candidate is malformed.
+const SIDE_TIMING_SOURCES=new Set(['side-plate-reversal-candidate','far-yellow-plate-reversal-candidate']);
+const barTimingRow=r=>r?.source==='paired-plate-reversal'||(SIDE_TIMING_SOURCES.has(r?.source)&&r.releaseEligible===false&&r.anatomicalDepthVerified===false&&r.officialJudgment===null);
+export function simpleAutomaticBarRows(paired,side,yellow,duration){
+ if(!Number.isFinite(duration)||duration<=0||duration>60)return [];
+ if(paired){return paired.source==='paired-plate-reversal'&&Number.isFinite(paired.bottomAt)&&Number.isFinite(paired.ascentEnd)&&paired.bottomAt>=0&&paired.ascentEnd>paired.bottomAt&&paired.ascentEnd<=duration?[paired]:[];}
+ if(!Array.isArray(side)||!Array.isArray(yellow)||(side.length&&yellow.length))return [];
+ const windows=side.length?side:yellow,source=side.length?'side-plate-reversal-candidate':'far-yellow-plate-reversal-candidate';
+ if(windows.length>24)return [];
+ const rows=[];
+ for(const w of windows){
+  if(w?.source!==source||!barTimingRow(w)||![w.observedStart,w.bottomAt,w.observedEnd].every(Number.isFinite)||w.observedStart<0||w.observedStart>=w.bottomAt||w.bottomAt>=w.observedEnd||w.observedEnd>duration||(rows.length&&w.observedStart<rows.at(-1).ascentEnd))return [];
+  rows.push({...w,descentStart:w.observedStart,ascentEnd:w.observedEnd,ascentSeconds:w.observedEnd-w.bottomAt});
+ }
+ return rows;
+}
+
 // Build a deterministic presentation from observed motion boundaries only.
 // The original video remains unchanged; the guided clip ends at the last observed finish.
 export function simpleGuidedPlan(report,duration){
  if(!report||!['squat','bench','deadlift','bar'].includes(report.lift)||!Number.isFinite(duration)||duration<=0||duration>60||!Array.isArray(report.rows)||!report.rows.length||report.rows.length>40)return [];
  const rows=report.rows;
- if(report.lift==='bar'&&rows.some(r=>r.source!=='paired-plate-reversal'))return [];
+ if(report.lift==='bar'&&rows.some(r=>!barTimingRow(r)))return [];
  if(rows.some((r,i)=>!Number.isFinite(r.bottomAt)||!Number.isFinite(r.ascentEnd)||r.bottomAt<0||r.ascentEnd<=r.bottomAt||r.ascentEnd>duration||(i&&r.bottomAt<rows[i-1].ascentEnd)))return [];
  const plan=[];let cursor=0;
  for(const [i,row] of rows.entries()){
@@ -201,16 +219,16 @@ export function initSimpleJudge({loadModel}){
  const en=()=>doc.documentElement.lang==='en';
  const say=(he,english)=>en()?english:he;
  const statusText=(he,english)=>{status.textContent=say(he,english);};
- const state={epoch:0,url:null,samples:[],frames:[],hint:null,report:null,checkpoint:null,manualDepth:null,depthDraft:null,guiding:false,guideId:0,guideStage:null,running:false,exporting:false,raf:null,recorder:null};
+ const state={epoch:0,url:null,samples:[],frames:[],report:null,barRows:[],guiding:false,guideId:0,guideStage:null,running:false,exporting:false,raf:null,recorder:null};
  const finite=Number.isFinite;
  const setBusy=busy=>{state.running=busy;file.disabled=busy||state.exporting;cancel.hidden=!busy&&!state.exporting;save.disabled=busy||state.exporting||!state.report;v.controls=!busy&&!state.exporting&&!state.guiding;syncGuideUI();};
  function stop(){
-  state.epoch++;stopGuided();endDepthEdit();v.pause();if(state.recorder?.state==='recording')state.recorder.stop();
+  state.epoch++;stopGuided();v.pause();if(state.recorder?.state==='recording')state.recorder.stop();
   state.exporting=false;state.guideStage=null;v.playbackRate=1;setBusy(false);
  }
  function clear(){
-  stop();state.samples=[];state.frames=[];state.hint=null;state.report=null;state.checkpoint=null;state.manualDepth=null;state.depthDraft=null;state.guideStage=null;v.playbackRate=1;results.hidden=true;events.replaceChildren();el('simpleSummary').textContent='';el('simpleChecks').textContent='';
-  save.hidden=true;overlay.hidden=true;if(el('simpleGuideTools'))el('simpleGuideTools').hidden=true;if(el('simpleDepthTools'))el('simpleDepthTools').hidden=true;
+  stop();state.samples=[];state.frames=[];state.report=null;state.barRows=[];state.guideStage=null;v.playbackRate=1;results.hidden=true;events.replaceChildren();el('simpleSummary').textContent='';el('simpleChecks').textContent='';
+  save.hidden=true;overlay.hidden=true;if(el('simpleGuideTools'))el('simpleGuideTools').hidden=true;
   if(state.url)URL.revokeObjectURL(state.url);state.url=null;v.removeAttribute('src');v.load();v.hidden=true;
  }
  function waitEvent(name,token,action,ready){
@@ -235,50 +253,20 @@ export function initSimpleJudge({loadModel}){
   return true;
  }
  const activeRow=at=>state.report?.rows.find(r=>at>=(r.descentStart??r.bottomAt)-.12&&at<=r.ascentEnd+.12);
- const depthEnabled=()=>state.report&&(state.report.lift||state.hint)==='squat';
- const exactManual=at=>state.manualDepth&&Math.abs(at-state.manualDepth.at)<=.035?state.manualDepth.geometry:null;
- function depthLabels(g){
-  return {hip:g.source==='manual-surface'?say('קפל ירך (סומן ידנית)','Hip crease (manual)'):say('מרכז הירך','Hip centre'),
-   knee:g.source==='manual-surface'?say('מעל הברך (סומן ידנית)','Top of knee (manual)'):say('מרכז הברך','Knee centre'),
-   relation:g.relation==='below'?say('הירך נמוכה מהקו','Hip below line'):g.relation==='above'?say('הירך גבוהה מהקו','Hip above line'):say('קרוב לגובה הקו','Near line')};
- }
- function drawDepth(context,w,h,g){
-  const {hip,knee}=g, labels=depthLabels(g),hx=hip.x*w,hy=hip.y*h,ky=knee.y*h,kx=knee.x*w;
-  const lw=Math.max(3,w*.008),r=Math.max(5,w*.016),fs=Math.max(10,Math.min(w*.038,h*.046));
-  // Full reference across the athlete, with a contrasting outline and a vertical gap.
-  const x0=Math.max(0,Math.min(hx,kx)-w*.17),x1=Math.min(w,Math.max(hx,kx)+w*.17);
-  context.save();context.lineCap='round';context.shadowColor='#101010';context.shadowBlur=Math.max(2,w*.006);
-  const line=(color,width,x,y,x2,y2)=>{context.strokeStyle=color;context.lineWidth=width;context.beginPath();context.moveTo(x,y);context.lineTo(x2,y2);context.stroke();};
-  line('#153122',lw+3,x0,ky,x1,ky);line('#39f568',lw,x0,ky,x1,ky);
-  context.setLineDash([Math.max(3,w*.012),Math.max(3,w*.009)]);line('#ffffff',Math.max(2,lw*.55),hx,ky,hx,hy);context.setLineDash([]);
-  context.fillStyle='#ff3535';context.strokeStyle='#ffffff';context.lineWidth=Math.max(1.5,w*.004);context.beginPath();context.arc(hx,hy,r,0,Math.PI*2);context.fill();context.stroke();
-  context.fillStyle='#39f568';context.beginPath();context.arc(kx,ky,r*.55,0,Math.PI*2);context.fill();
-  if(state.guideStage){context.restore();return;}
-  context.shadowBlur=0;context.font='bold '+fs+'px system-ui';context.textBaseline='middle';context.textAlign='center';
-  // Labels live in a dedicated bar to avoid covering anatomical marks.
-  const bar=fs*3.25,y=Math.max(hy,ky)>h-bar-r?0:h-bar;context.fillStyle='rgba(10,20,28,.92)';context.fillRect(0,y,w,bar);
-  context.fillStyle='#39f568';context.fillText(labels.knee,w/2,y+fs*.63,w*.94);
-  context.fillStyle='#ff7777';context.fillText(labels.hip,w/2,y+fs*1.55,w*.94);
-  context.fillStyle='white';context.fillText(labels.relation+' · '+Math.abs(g.difference).toFixed(1)+'% H',w/2,y+fs*2.53,w*.94);
-  context.restore();
- }
  function guideText(step){
   const r=state.report,row=r?.rows[step?.rep];if(!row)return null;
   const fmt=(value,unit)=>Number.isFinite(value)?value.toFixed(1)+unit:say('לא אומת','Unverified');
-  const rep=(row.source==='paired-plate-reversal'?say('תצפית מוט ','Bar observation '):say('חזרה משוערת ','Estimated rep '))+(step.rep+1)+' / '+r.rows.length;
+  const rep=(barTimingRow(row)?say('תצפית מוט ','Bar observation '):say('חזרה משוערת ','Estimated rep '))+(step.rep+1)+' / '+r.rows.length;
   if(step.phase==='bottom'){
-   if(row.source==='paired-plate-reversal'){const g=exactManual(row.bottomAt);return {title:say('עצירה משוערת בהיפוך המוט','Estimated bar reversal checkpoint'),detail:g?depthLabels(g).relation+say(' · סומן ידנית',' · manually marked'):say('זוהתה תנועת פלטות בלבד; אנטומיה לא אומתה','Plate motion only; anatomy unverified'),rep};}
-   if(r.lift==='squat'){
-    const g=exactManual(row.bottomAt)||simpleDepthAt(simpleNearestSample(state.samples,row.bottomAt),row.side);
-    return {title:say('עצירה בנקודת העומק','Pause at estimated depth'),detail:g?depthLabels(g).relation+' · '+Math.abs(g.difference).toFixed(1)+'% H · '+(g.source==='manual-surface'?say('סומן ידנית','manual mark'):say('מרכזי מפרקים','joint centres')):say('נקודות העומק לא אומתו','Depth points unverified'),rep};
-   }
+   if(barTimingRow(row))return {title:say('עצירה משוערת בהיפוך המוט','Estimated bar reversal checkpoint'),detail:say('תנועת מוט בלבד; עומק אנטומי לא אומת','Bar motion only; anatomical depth unverified'),rep};
+   if(r.lift==='squat')return {title:say('עצירה בתחתית משוערת','Pause at estimated bottom'),detail:say('עומק אנטומי לא אומת; אין סימון של נקודות משוערות','Anatomical depth unverified; no guessed landmarks'),rep};
    return {title:r.lift==='bench'?say('עצירה בנקודה התחתונה','Pause at estimated bottom'):say('נקודת תחילת העלייה','Estimated ascent start'),detail:r.lift==='bench'?say('מגע ועצירה על החזה לא אומתו','Chest contact and pause unverified'):say('מסלול המוט לא אומת','Bar path unverified'),rep};
   }
-  if(step.phase==='ascent')return {title:say('עלייה · הילוך איטי ×0.5','Ascent · 0.5× slow motion'),detail:say('משך העלייה המקורי המשוער: ','Estimated original ascent: ')+fmt(row.ascentSeconds,'s'),rep};
+  if(step.phase==='ascent')return {title:say('עלייה · הילוך איטי ×0.5','Ascent · 0.5× slow motion'),detail:(barTimingRow(row)?say('חלון תנועה לאחר ההיפוך: ','Motion window after reversal: '):say('משך העלייה המקורי המשוער: ','Estimated original ascent: '))+fmt(row.ascentSeconds,'s'),rep};
   if(step.phase==='finish'||step.phase==='summary'){
-   if(row.source==='paired-plate-reversal')return {title:say('סיכום ראשוני של תנועת המוט','Provisional bar motion summary'),detail:say('נקודת היפוך משוערת; סיום והרמה לא אומתו','Estimated reversal; finish and lift unverified'),rep,summary:say('לא בוצע שיפוט אנטומי','No anatomical ruling'),limitation:say('נדרשת בדיקה של הפריים','Frame review required')};
+   if(barTimingRow(row))return {title:say('סיכום ראשוני של תנועת המוט','Provisional bar motion summary'),detail:say('נקודת היפוך משוערת; סיום והרמה לא אומתו','Estimated reversal; finish and lift unverified'),rep,summary:say('לא בוצע שיפוט אנטומי','No anatomical ruling'),limitation:say('עומק לא אומת','Depth unverified')};
    const angles=r.lift==='bench'?say('יישור מרפק: ','Elbow extension: ')+fmt(row.endElbowAngle,'°'):say('ברך: ','Knee: ')+fmt(row.endKneeAngle,'°')+say(' · ירך: ',' · Hip: ')+fmt(row.endHipAngle,'°');
-   const checks=(step.phase==='summary'?r.rows.flatMap(x=>simpleReviewChecks(r.lift,x)):simpleReviewChecks(r.lift,row)),positive=checks.filter(x=>x.status==='observed').length,review=checks.filter(x=>x.status==='review'||x.status==='borderline').length,unknown=checks.filter(x=>x.status==='unknown').length;
+   const checks=(step.phase==='summary'?r.rows.flatMap(x=>simpleReviewChecks(r.lift,x)):simpleReviewChecks(r.lift,row)).filter(c=>c.key!=='depth-proxy'),positive=checks.filter(x=>x.status==='observed').length,review=checks.filter(x=>x.status==='review'||x.status==='borderline').length,unknown=checks.filter(x=>x.status==='unknown').length;
    const limitation=r.lift==='squat'?say('עומק חוקי ומסלול המוט לא אומתו','Legal depth and bar path unverified'):r.lift==='bench'?say('מגע, עצירה ועומק חוקי לא אומתו','Contact, pause and legal depth unverified'):say('תנודות מוט, ירידה חוזרת ו-Hitching לא אומתו','Bar reversal, oscillation and hitching unverified');
    return {title:step.phase==='summary'?say('סיכום הניתוח','Review summary'):say('סיום העלייה','Estimated finish'),detail:angles,rep,limitation,summary:say(positive+' אותות חיוביים · '+review+' לסקירה · '+unknown+' לא אומתו',positive+' positive · '+review+' review · '+unknown+' unverified')};
   }
@@ -287,9 +275,7 @@ export function initSimpleJudge({loadModel}){
  function drawGuide(context,w,h,at){
   const cue=guideText(state.guideStage);if(!cue)return;
   const fs=Math.max(11,Math.min(w*.04,h*.043)),line=fs*1.3,bar=line*(cue.summary?5:3);
-  // Keep the animated instructional card away from the anatomical marks.
-  const row=activeRow(at),sample=simpleNearestSample(state.samples,at),g=state.report.lift==='squat'&&(exactManual(at)||(row&&sample?simpleDepthAt(sample,row.side):null));
-  const y=g&&Math.min(g.hip.y,g.knee.y)*h<bar+5&&Math.max(g.hip.y,g.knee.y)*h<h-bar-5?Math.max(0,h-bar):0;
+  const y=0;
   context.save();context.fillStyle='rgba(10,20,28,.94)';context.fillRect(0,y,w,bar);
   context.textAlign='center';context.textBaseline='middle';context.fillStyle='#b1c3c5';context.font=fs*.75+'px system-ui';context.fillText(cue.rep,w/2,y+line*.5,w*.94);
   context.fillStyle='#fff';context.font='bold '+fs+'px system-ui';context.fillText(cue.title,w/2,y+line*1.5,w*.94);
@@ -307,59 +293,16 @@ export function initSimpleJudge({loadModel}){
    if(!state.guideStage){const label=at<row.bottomAt-.12?say('ירידה','Descent'):Math.abs(at-row.bottomAt)<=.12?say('תחתית משוערת','Estimated bottom'):say('עלייה','Ascent');
    const fs=Math.max(12,w*.034);context.font='bold '+fs+'px system-ui';context.fillStyle='rgba(10,20,28,.88)';context.fillRect(0,0,w,fs*2.8);context.fillStyle='white';context.textAlign='center';context.fillText(label+' · '+at.toFixed(2)+'s',w/2,fs*1.1,w*.94);context.font=Math.max(10,w*.025)+'px system-ui';context.fillText(say('מרכזי מפרקים בלבד – לא שיפוט','Joint centres only – not a ruling'),w/2,fs*2.15,w*.94);}
   }
-  if(!depthEnabled()){drawGuide(context,w,h,at);return;}
-  const manual=exactManual(at),g=state.depthDraft&&!state.exporting?null:(manual||(row&&s?simpleDepthAt(s,row.side):null));
-  if(g)drawDepth(context,w,h,g);
-  else if(state.report.depthPreview&&!state.depthDraft&&s){
-   // Fixed side chosen by observed coverage over the track; never blend sides or fill gaps.
-   const preview=simpleDepthAt(s,state.report.previewSide);if(preview)drawDepth(context,w,h,preview);
-  }
-  // In selection mode a first landmark is shown without inventing the second.
-  const d=state.depthDraft;
-  if(d&&d.knee&&Math.abs(at-d.at)<=.035&&!state.exporting){context.save();context.strokeStyle='#39f568';context.lineWidth=Math.max(3,w*.008);context.beginPath();context.moveTo(0,d.knee.y*h);context.lineTo(w,d.knee.y*h);context.stroke();context.restore();}
   drawGuide(context,w,h,at);
- }
- function endDepthEdit(){state.depthDraft=null;overlay.classList?.remove('simple-depth-picking');if(el('simpleDepthCancel'))el('simpleDepthCancel').hidden=true;}
- function updateDepthTools(){
-  const tools=el('simpleDepthTools');if(!tools)return;
-  tools.hidden=!depthEnabled();
-  el('simpleDepthMark').disabled=state.running||state.exporting||state.guiding;el('simpleDepthMark').textContent=say('סימון מדויק ידני בפריים','Mark anatomical points on frame');
-  el('simpleDepthCancel').textContent=say('ביטול סימון','Cancel marking');
-  el('simpleDepthReset').textContent=say('מחיקת סימון ידני','Clear manual marking');
-  el('simpleDepthReset').hidden=!state.manualDepth;el('simpleDepthReset').disabled=state.running||state.exporting||state.guiding;
-  const g=exactManual(v.currentTime);
-  const info=el('simpleDepthInfo');const message=state.depthDraft?(state.depthDraft.knee?say('עכשיו געו בקפל הירך באותו צד.','Now tap the hip crease on the same side.'):say('געו בחלק העליון של הברך בצד הגלוי.','Tap the top of the visible knee.')):g?say('סימון ידני בפריים זה: ','Manual frame annotation: ')+depthLabels(g).relation+say(' · לא שיפוט רשמי',' · not an official ruling'):say('קו ירוק: גובה הברך. נקודה אדומה: הירך. אוטומטית מוצגים מרכזי מפרקים בלבד.','Green line: knee height. Red dot: hip. Automatic marks use joint centres only.');
-  if(info.textContent!==message)info.textContent=message;
- }
- function beginDepthEdit(){
-  if(!depthEnabled()||state.running||state.exporting||state.guiding||v.seeking||v.readyState<2)return;
-  v.pause();state.depthDraft={at:v.currentTime,knee:null};overlay.classList?.add('simple-depth-picking');
-  el('simpleDepthCancel').hidden=false;updateDepthTools();paint();overlay.scrollIntoView?.({block:'center'});
- }
- overlay.addEventListener('click',e=>{
-  const d=state.depthDraft;if(!d||!v.paused||v.seeking||Math.abs(v.currentTime-d.at)>.035)return;
-  const rect=overlay.getBoundingClientRect();if(!rect.width||!rect.height)return;
-  const pt={x:(e.clientX-rect.left)/rect.width,y:(e.clientY-rect.top)/rect.height};
-  if(pt.x<0||pt.x>1||pt.y<0||pt.y>1)return;
-  if(!d.knee){d.knee=pt;updateDepthTools();paint();return;}
-  const geometry=simpleDepthGeometry(pt,d.knee,{manual:true});if(!geometry)return;
-  state.manualDepth={at:d.at,geometry};endDepthEdit();updateDepthTools();paint();
- });
- if(el('simpleDepthMark')){
-  el('simpleDepthMark').onclick=beginDepthEdit;
-  el('simpleDepthCancel').onclick=()=>{endDepthEdit();updateDepthTools();paint();};
-  el('simpleDepthReset').onclick=()=>{state.manualDepth=null;endDepthEdit();updateDepthTools();paint();};
  }
  function paint(){
   if(!resize()||!state.report)return;
   ctx.clearRect(0,0,overlay.width,overlay.height);marks(ctx,overlay.width,overlay.height,v.currentTime);
-  if(state.depthDraft&&(v.seeking||Math.abs(v.currentTime-state.depthDraft.at)>.035))endDepthEdit();
-  updateDepthTools();
  }
  function loop(){
   if(!v.paused||state.exporting){paint();state.raf=requestAnimationFrame(loop);}else state.raf=null;
  }
- v.addEventListener('play',()=>{endDepthEdit();if(state.raf===null)loop();});for(const e of ['seeked','pause','timeupdate'])v.addEventListener(e,paint);
+ v.addEventListener('play',()=>{if(state.raf===null)loop();});for(const e of ['seeked','pause','timeupdate'])v.addEventListener(e,paint);
  function syncGuideUI(){
   const tools=el('simpleGuideTools');if(!tools)return;
   const plan=simpleGuidedPlan(state.report,v.duration),toggle=el('simpleGuidePlay'),message=el('simpleGuideInfo');
@@ -367,7 +310,7 @@ export function initSimpleJudge({loadModel}){
   toggle.disabled=state.running||state.exporting;
   toggle.textContent=state.guiding?say('עצירת סקירה','Stop review'):say('▶ נגן ניתוח מודרך','▶ Play guided review');
   const cue=guideText(state.guideStage);
-  const text=cue?cue.title+' · '+cue.detail+(cue.summary?' · '+cue.summary+' · '+cue.limitation:''):say('עצירה בנקודת העומק / התחלה, עלייה איטית וסיכום בסיום.','Freeze at the observed checkpoint, slow ascent and final summary.');
+  const text=cue?cue.title+' · '+cue.detail+(cue.summary?' · '+cue.summary+' · '+cue.limitation:''):say('עצירה בנקודת התנועה המשוערת, עלייה איטית וסיכום בסיום.','Freeze at the estimated motion checkpoint, slow ascent and final summary.');
   if(message.textContent!==text)message.textContent=text;
  }
  function stopGuided(){
@@ -382,7 +325,7 @@ export function initSimpleJudge({loadModel}){
   if(state.running||state.exporting)return;
   const plan=simpleGuidedPlan(state.report,v.duration);if(!plan.length)return;
   const token=state.epoch,id=++state.guideId;
-  endDepthEdit();state.guiding=true;setBusy(false);overlay.scrollIntoView?.({block:'center'});
+  state.guiding=true;setBusy(false);overlay.scrollIntoView?.({block:'center'});
   const active=()=>token===state.epoch&&id===state.guideId&&state.guiding;
   try{
    const complete=await guideDriver(plan,active,token,paint);
@@ -396,19 +339,14 @@ export function initSimpleJudge({loadModel}){
   results.hidden=false;overlay.hidden=false;events.replaceChildren();
   if(results.dataset){results.dataset.lift=r.lift??'';results.dataset.reason=r.reason??'';results.dataset.coverage=Number.isFinite(r.coverage)?String(r.coverage):'';results.dataset.subjectVerified='false';results.dataset.officialJudgment='unverified';}
   const names={bar:say('תנועת מוט משוערת','Estimated bar motion'),squat:say('סקוואט','Squat'),bench:say('בנץ׳ פרס','Bench press'),deadlift:say('דדליפט','Deadlift')};
-  const lift=r.lift||state.hint;
-  el('simpleSummary').textContent=lift==='bar'?say('נמצאה נקודת היפוך משוערת במוט','Estimated bar reversal found'):lift?(state.hint?say('הרמה שנבחרה: ','Selected lift: '):say('הרמה שזוהתה: ','Detected lift: '))+names[lift]+(r.rows.length?' · '+r.rows.length+say(' רצפי תנועה',' motion sequences'):''):say('לא ניתן לזהות הרמה בוודאות','Lift could not be identified reliably');
-  const allChecks=r.rows.flatMap(row=>simpleReviewChecks(r.lift,row));
+  const lift=r.lift;
+  el('simpleSummary').textContent=lift==='bar'?say('נקודות היפוך משוערות במוט: ','Estimated bar reversals: ')+r.rows.length:lift?say('הרמה שזוהתה: ','Detected lift: ')+names[lift]+(r.rows.length?' · '+r.rows.length+say(' רצפי תנועה',' motion sequences'):''):say('לא ניתן לזהות הרמה בוודאות','Lift could not be identified reliably');
+  const allChecks=r.rows.flatMap(row=>simpleReviewChecks(r.lift,row)).filter(c=>c.key!=='depth-proxy');
   const positive=allChecks.filter(c=>c.status==='observed').length,review=allChecks.filter(c=>['review','borderline'].includes(c.status)).length,unknown=allChecks.filter(c=>c.status==='unknown').length;
-  el('simpleVerdict').textContent=r.rows[0]?.source==='paired-plate-reversal'?say('נקודת היפוך משוערת בלבד – עומק אנטומי לא אומת','Estimated reversal only – anatomical depth unverified'):r.rows.length?say('נצפו '+positive+' אותות חיוביים · '+review+' לסקירה · '+unknown+' לא אומתו',positive+' positive signals · '+review+' to review · '+unknown+' unverified'):say('אין מספיק תצפיות לקביעת שיפוט','Not enough evidence for a ruling');
-  const reasons={model:say('זיהוי הגוף לא זמין. אפשר לצפות ולסמן ידנית לאחר בחירת סקוואט.','Pose detection unavailable. Watch and mark manually after selecting squat.'),coverage:say('לא נמצאו מספיק פריימים רציפים של מתאמן אחד; ייתכן שהגוף מוסתר או יצא מהתמונה.','Not enough continuous frames of one lifter; the body may be obscured or out of frame.'),ambiguous:say('נמצאו מספר מועמדים או שהמעקב לא מאפשר להבחין ביניהם.','Multiple candidates or unresolved tracking overlap.'),'no-cycle':say('נראה גוף, אך לא זוהה רצף ירידה ועלייה או התחלה וסיום מלאים.','Body detected, but no complete motion sequence with start/end was identified.'),incomplete:say('חסר חלק מהסרטון.','Part of the clip was missing.')};
-  el('simpleChecks').textContent=r.rows[0]?.source==='paired-plate-reversal'?say('תוצאה ראשונית לפי תנועת פלטות בלבד; ייתכן הבדל מנקודת העומק האנטומית.','Provisional result based on plate movement only; anatomical depth may occur at a different frame.'):r.rows.length?say('ירוק = אות תנועה שנצפה, כתום = דורש סקירה, אפור = לא ניתן לקבוע. לא אישור שיפוט רשמי.','Green = observed motion signal, amber = review, grey = cannot determine. Not an official ruling.'):(reasons[r.reason]||say('הניתוח חסר.','Analysis unavailable.'))+(Number.isFinite(r.coverage)?say(' כיסוי פריימים: ',' Frame coverage: ')+Math.round(r.coverage*100)+'%':'');
-  const choice=doc.createElement('div');choice.className='simple-lift-choice';
-  const prompt=doc.createElement('p');prompt.textContent=r.rows[0]?.source==='paired-plate-reversal'||r.reason==='model'?say('סוג ההרמה לא אומת. אפשר לבחור לצורך סקירה ידנית:','Lift type unverified. Choose for manual review:'):say('סוג ההרמה לא נכון? בחרו כדי לסרוק מחדש את אותן התצפיות:','Wrong lift? Choose to recheck the same observations:');choice.append(prompt);
-  for(const kind of ['squat','bench','deadlift']){const b=doc.createElement('button');b.type='button';b.textContent=names[kind];b.disabled=state.hint===kind||state.running||state.exporting;b.onclick=()=>{if(state.running||state.exporting)return;stopGuided();state.hint=kind;state.manualDepth=null;endDepthEdit();selectReport();};choice.append(b);}
-  if(state.frames.length||state.checkpoint||r.reason==='model')events.append(choice);
+  el('simpleVerdict').textContent=barTimingRow(r.rows[0])?say('תזמון משוער בלבד – עומק אנטומי לא אומת','Estimated timing only – anatomical depth unverified'):r.rows.length?say('נצפו '+positive+' אותות חיוביים · '+review+' לסקירה · '+unknown+' לא אומתו',positive+' positive signals · '+review+' to review · '+unknown+' unverified'):say('אין מספיק תצפיות לקביעת שיפוט','Not enough evidence for a ruling');
+  const reasons={model:say('מנגנון זיהוי הגוף לא זמין כרגע. נסו שוב מאוחר יותר; לא נדרש סימון.','Body detection unavailable. Retry later; no annotation is required.'),coverage:say('לא נמצאו מספיק פריימים רציפים של מתאמן אחד. לצילום הבא: הציבו מצלמה מהצד וודאו שהגוף והברכיים בתוך התמונה וללא הסתרה.','Not enough continuous frames of one lifter. Next time use a side view with the body and knees visible and unobstructed.'),ambiguous:say('נמצאו מספר מועמדים או שהמעקב לא מאפשר להבחין ביניהם.','Multiple candidates or unresolved tracking overlap.'),'no-cycle':say('נראה גוף, אך לא זוהה רצף ירידה ועלייה או התחלה וסיום מלאים.','Body detected, but no complete motion sequence with start/end was identified.'),incomplete:say('חסר חלק מהסרטון.','Part of the clip was missing.')};
+  el('simpleChecks').textContent=barTimingRow(r.rows[0])?say('תוצאה ראשונית לפי תנועת פלטות בלבד; ייתכן הבדל מנקודת העומק האנטומית.','Provisional result based on plate movement only; anatomical depth may occur at a different frame.'):r.rows.length?say('ירוק = אות תנועה שנצפה, כתום = דורש סקירה, אפור = לא ניתן לקבוע. לא אישור שיפוט רשמי.','Green = observed motion signal, amber = review, grey = cannot determine. Not an official ruling.'):(reasons[r.reason]||say('הניתוח חסר.','Analysis unavailable.'))+(Number.isFinite(r.coverage)?say(' כיסוי פריימים: ',' Frame coverage: ')+Math.round(r.coverage*100)+'%':'');
   const descriptions={
-   'depth-proxy':say('יחס מרכז ירך–ברך (לא קפל ירך)','Hip–knee centre proxy (not hip crease)'),
    'legal-depth':say('עומק חוקי: קפל הירך מול החלק העליון של הברך','Legal depth: hip crease vs top of knee'),
    'knee-extension':say('יישור ברך מוקרן','Projected knee extension'),'hip-extension':say('יישור ירך מוקרן','Projected hip extension'),'elbow-extension':say('יישור מרפק מוקרן','Projected elbow extension'),
    'bar-path':say('מסלול המוט','Bar path'),'chest-contact':say('מגע המוט בחזה','Chest contact'),'pause':say('עצירה על החזה','Chest pause'),'bench-depth':say('עומק בנץ׳','Bench depth'),'bar-reversal':say('ירידה חוזרת של המוט בעלייה','Downward bar motion during ascent'),'oscillation':say('תנודות המוט','Bar oscillation'),'hitching':say('Hitching / תמיכה בירכיים','Hitching / thigh support')};
@@ -416,31 +354,27 @@ export function initSimpleJudge({loadModel}){
   for(const [n,row] of r.rows.entries()){
    const item=doc.createElement('div');item.className='simple-rep';
    if(item.dataset){item.dataset.rep=String(n+1);item.dataset.bottomAt=String(row.bottomAt);item.dataset.ascentEnd=String(row.ascentEnd);item.dataset.depthProxy=Number.isFinite(row.jointCentreDifference)?String(row.jointCentreDifference):'';item.dataset.endKneeAngle=Number.isFinite(row.endKneeAngle)?String(row.endKneeAngle):'';item.dataset.endHipAngle=Number.isFinite(row.endHipAngle)?String(row.endHipAngle):'';item.dataset.endElbowAngle=Number.isFinite(row.endElbowAngle)?String(row.endElbowAngle):'';}
-   const head=doc.createElement('h3');head.textContent=(row.source==='paired-plate-reversal'?say('תצפית מוט משוערת ','Estimated bar observation '):say('חזרה משוערת ','Estimated rep '))+(n+1);item.append(head);
-   const details=doc.createElement('p');details.textContent=say('משך עלייה משוער: ','Estimated ascent: ')+row.ascentSeconds.toFixed(2)+' s';item.append(details);
-   for(const check of simpleReviewChecks(r.lift,row)){
+   const head=doc.createElement('h3');head.textContent=(barTimingRow(row)?say('תצפית מוט משוערת ','Estimated bar observation '):say('חזרה משוערת ','Estimated rep '))+(n+1);item.append(head);
+   const details=doc.createElement('p');details.textContent=(barTimingRow(row)?say('חלון תנועה לאחר ההיפוך: ','Motion window after reversal: '):say('משך עלייה משוער: ','Estimated ascent: '))+row.ascentSeconds.toFixed(2)+' s';item.append(details);
+   for(const check of simpleReviewChecks(r.lift,row).filter(c=>c.key!=='depth-proxy')){
     const line=doc.createElement('div');line.className='simple-check simple-check-'+check.status;
     const label=doc.createElement('strong');label.textContent=descriptions[check.key];
     const finding=doc.createElement('p');finding.textContent=statuses[check.status];
-    if(check.value!==null)finding.textContent+=' · '+(check.key==='depth-proxy'?(check.value>0?say('מרכז הירך נמוך יותר ','Hip centre lower '):check.value<0?say('מרכז הירך גבוה יותר ','Hip centre higher '):'')+Math.abs(check.value).toFixed(1)+'% H':check.value.toFixed(1)+'°');
+    if(check.value!==null)finding.textContent+=' · '+check.value.toFixed(1)+'°';
     line.append(label,finding);
     if(Number.isFinite(check.at)){const jump=doc.createElement('button');jump.type='button';jump.className='quiet';jump.textContent=say('צפה בפריים ','View frame ')+check.at.toFixed(2)+'s';jump.onclick=()=>{if(state.exporting)return;stopGuided();v.pause();v.currentTime=check.at;};line.append(jump);}
     item.append(line);
    }
    events.append(item);
   }
-  if(!r.rows.length&&lift){
-   const unverified=doc.createElement('div');unverified.className='simple-rep';
-   for(const check of simpleReviewChecks(lift,{})){const line=doc.createElement('p');line.className='simple-check simple-check-unknown';line.textContent=descriptions[check.key]+' · '+statuses.unknown;unverified.append(line);}events.append(unverified);
-   const note=doc.createElement('p');note.textContent=say('סוג ההרמה נבחר, אך אין די תצפיות להצגת ממצאים. אפשר עדיין לצפות בסרטון ולבדוק ידנית.','Lift selected, but there is insufficient evidence for findings. You can still watch the video for manual review.');events.append(note);}
   save.hidden=!r.rows.length||typeof MediaRecorder==='undefined'||typeof overlay.captureStream!=='function';save.disabled=state.exporting;syncGuideUI();
   paint();
  }
  function selectReport(){
-  const selection=simpleChooseSubject(state.frames,{width:v.videoWidth,height:v.videoHeight,duration:v.duration,liftHint:state.hint});
+  const selection=simpleChooseSubject(state.frames,{width:v.videoWidth,height:v.videoHeight,duration:v.duration,liftHint:null});
   state.samples=selection.samples;state.report=selection.report;
-  if(!state.report.rows.length&&state.checkpoint&&state.hint!=='deadlift'){
-   state.samples=[];state.report={lift:state.hint||'bar',rows:[state.checkpoint],reason:'bar-only',coverage:0,officialJudgment:null};
+  if(!state.report.rows.length&&state.barRows.length){
+   state.samples=[];state.report={lift:'bar',rows:state.barRows,reason:'bar-only',coverage:0,officialJudgment:null};
   }else if(!state.report.rows.length&&!state.frames.length)state.report={...state.report,reason:'model'};
   show();
   if(state.report.rows.length)v.currentTime=state.report.rows[0].bottomAt;
@@ -473,19 +407,19 @@ export function initSimpleJudge({loadModel}){
    const poseReview=simpleChooseSubject(state.frames,{width:v.videoWidth,height:v.videoHeight,duration:v.duration,liftHint:null});
    if(!poseReview.report.rows.length){
     statusText('זיהוי גוף לא מספיק; בודקים תנועת מוט…','Insufficient pose evidence; reviewing bar motion…');
-    const scanner=createBarCheckpointScanner(),small=doc.createElement('canvas'),factor=Math.min(1,256/Math.max(v.videoWidth,v.videoHeight));
+    const scanner=createBarCheckpointScanner(),sideScanner=createSidePlateCheckpointScanner(),yellowScanner=createFarYellowPlateCheckpointScanner(),small=doc.createElement('canvas'),factor=Math.min(1,256/Math.max(v.videoWidth,v.videoHeight));
     small.width=Math.max(32,Math.round(v.videoWidth*factor/2)*2);small.height=Math.max(32,Math.round(v.videoHeight*factor/2)*2);
     const cx=small.getContext('2d',{willReadFrequently:true});
     if(cx)for(let i=0;i<Math.ceil(v.duration*10);i++){
      if(token!==state.epoch)return;
-     await seek(i/10,token);cx.drawImage(v,0,0,small.width,small.height);scanner.add(v.currentTime,cx.getImageData(0,0,small.width,small.height));
+     await seek(i/10,token);cx.drawImage(v,0,0,small.width,small.height);const image=cx.getImageData(0,0,small.width,small.height);scanner.add(v.currentTime,image);sideScanner.add(v.currentTime,image);yellowScanner.add(v.currentTime,image);
      if(i%10===0){statusText('בודקים תנועת מוט… '+Math.round((i+1)/Math.ceil(v.duration*10)*100)+'%','Reviewing bar motion… '+Math.round((i+1)/Math.ceil(v.duration*10)*100)+'%');await new Promise(resolve=>setTimeout(resolve,0));}
     }
-    state.checkpoint=scanner.finish();
+    state.barRows=simpleAutomaticBarRows(scanner.finish(),sideScanner.finish(),yellowScanner.finish(),v.duration);
    }
    if(token!==state.epoch)return;
    setBusy(false);selectReport();
-   statusText(state.checkpoint?'נמצאה נקודת היפוך משוערת; אנטומיה לא אומתה':'הניתוח הסתיים',state.checkpoint?'Estimated reversal found; anatomy unverified':'Analysis complete');
+   statusText(state.barRows.length?'נמצאו נקודות היפוך משוערות; אנטומיה לא אומתה':'הניתוח הסתיים',state.barRows.length?'Estimated reversals found; anatomy unverified':'Analysis complete');
   }catch(e){if(token!==state.epoch)return;state.samples=[];state.report=null;statusText(e.message==='duration'?'יש לבחור סרטון עד 60 שניות.':e.message==='model'?'לא ניתן לנתח: מנגנון זיהוי הגוף לא נטען. בדקו חיבור ורעננו.':'לא ניתן לקרוא את פריימי הסרטון במכשיר. נסו MP4 קצר.',e.message==='duration'?'Choose a clip up to 60 seconds.':e.message==='model'?'Could not analyze: pose model failed to load. Check connection and refresh.':'Could not read video frames on this device. Try a short MP4.');}
   finally{if(token===state.epoch)setBusy(false);}
  }
@@ -495,7 +429,7 @@ export function initSimpleJudge({loadModel}){
   if(state.running||state.exporting||!state.report?.rows.length)return;
   const plan=simpleGuidedPlan(state.report,v.duration);if(!plan.length)return;stopGuided();
   const token=state.epoch;
-  endDepthEdit();state.exporting=true;setBusy(false);statusText('מכינים סרטון מסומן…','Preparing annotated video…');
+  state.exporting=true;setBusy(false);statusText('מכינים סרטון מסומן…','Preparing annotated video…');
   let stream,recorder;
   try{
    const canvas=doc.createElement('canvas');resize();canvas.width=overlay.width;canvas.height=overlay.height;

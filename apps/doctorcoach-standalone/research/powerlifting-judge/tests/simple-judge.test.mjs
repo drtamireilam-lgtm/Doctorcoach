@@ -57,16 +57,12 @@ test('file selection alone invokes model scan and returns a clear result without
   for(let i=0;i<400&&els.simpleStatus.textContent!=='הניתוח הסתיים';i++)await new Promise(r=>setTimeout(r,5));
    assert.equal(els.simpleStatus.textContent,'הניתוח הסתיים');
   assert.equal(loaded,1);assert.equal(samples,4);assert.equal(els.simpleResults.hidden,false);assert.match(els.simpleSummary.textContent,/לא ניתן/);assert.equal(els.simpleVerdict.textContent,'אין מספיק תצפיות לקביעת שיפוט');assert.equal(els.simpleFile.disabled,false);assert.equal(els.simpleGuideTools.hidden,true);
-  const squat=els.simpleEvents.children[0].children.find(e=>e.textContent==='סקוואט');
-  assert.ok(squat);squat.onclick();assert.equal(els.simpleDepthTools.hidden,false);
-  els.simpleDepthMark.onclick();
-  els.simpleOverlay.emit('click',{clientX:130,clientY:170});
-  assert.match(els.simpleDepthInfo.textContent,/קפל הירך/);
-  els.simpleOverlay.emit('click',{clientX:90,clientY:230});
-  assert.match(els.simpleDepthInfo.textContent,/סימון ידני בפריים זה.*הירך נמוכה/);
-  assert.ok(draws.some(d=>d[0]==='arc'&&Math.abs(d[1]-els.simpleOverlay.width*.4)<.001&&Math.abs(d[2]-els.simpleOverlay.height*.7)<.001));
-  assert.ok(draws.some(d=>d[0]==='text'&&d[1].includes('סומן ידנית')));
-  els.simpleDepthReset.onclick();assert.match(els.simpleDepthInfo.textContent,/קו ירוק/);
+  const buttons=els.simpleEvents.children.flatMap(e=>e.children).filter(e=>e.textContent==='סקוואט'||e.textContent==='בנץ׳ פרס'||e.textContent==='דדליפט');
+  assert.equal(buttons.length,0,'failed automatic analysis must not ask for a manually selected lift');
+  assert.equal(els.simpleOverlay.listeners.click?.length??0,0,'ordinary user must not enter manual landmark annotation');
+  assert.equal(els.simpleDepthMark.onclick,undefined);
+  assert.equal(draws.filter(d=>d[0]==='arc').length,0);
+  assert.match(els.simpleChecks.textContent,/צלמ|צילום|תמונה/);
  }finally{globalThis.document=old;}
 });
 
@@ -206,4 +202,59 @@ test('private reference audit separates timing from anatomical agreement and rec
  assert.equal(compareSquatReference(caseInfo,{status:'completed',lift:null,rows:[]}).status,'abstained-or-unmatched');
  assert.equal(compareSquatReference(caseInfo,{status:'failed'}).status,'scan-unavailable');
  assert.equal(compareSquatReference({...caseInfo,sha256:'b'.repeat(64)},{status:'completed',lift:'squat',rows:[]}).status,'unlabeled');
+});
+
+ test('default upload-only markup contains no manual anatomical editor',async()=>{
+ const {readFile}=await import('node:fs/promises');const markup=(await readFile(new URL('../src/index.html',import.meta.url),'utf8')).split(' <div id="researchWorkspace"')[0];
+ assert.doesNotMatch(markup,/simpleDepthMark|simpleDepthTools|simpleDepthReset/);
+ });
+ test('automatic side timing produces only provisional review windows and refuses conflicting scouts',async()=>{
+ const {simpleAutomaticBarRows,simpleGuidedPlan}=await import('../src/simple-judge.mjs');
+ const w=(t,source='far-yellow-plate-reversal-candidate')=>({bottomAt:t,observedStart:t-.5,observedEnd:t+.5,source,releaseEligible:false,anatomicalDepthVerified:false,officialJudgment:null});
+ const rows=simpleAutomaticBarRows(null,[],[w(2),w(4)],6);
+ assert.deepEqual(rows.map(r=>r.bottomAt),[2,4]);assert.ok(rows.every(r=>r.officialJudgment===null&&!r.anatomicalDepthVerified&&!r.releaseEligible));
+ assert.ok(simpleGuidedPlan({lift:'bar',rows},6).length);
+ assert.deepEqual(simpleAutomaticBarRows(null,[w(2,'side-plate-reversal-candidate')],[w(3)],6),[]);
+ assert.deepEqual(simpleAutomaticBarRows(null,[],[{...w(2),releaseEligible:true}],6),[]);
+ });
+
+test('one upload automatically reaches multi-window timing-only guide without any user selection',async()=>{
+ const {initSimpleJudge}=await import('../src/simple-judge.mjs');
+ let player;
+ class E{
+  constructor(){this.hidden=false;this.disabled=false;this.children=[];this.listeners={};this.textContent='';this.style={};this.dataset={};}
+  append(...n){this.children.push(...n);}replaceChildren(){this.children=[];}
+  addEventListener(k,cb){(this.listeners[k]??=[]).push(cb);}
+  removeEventListener(k,cb){this.listeners[k]=(this.listeners[k]??[]).filter(x=>x!==cb);}
+  emit(k){for(const f of [...(this.listeners[k]??[])])f();}
+  getBoundingClientRect(){return {width:200,height:300,left:0,top:0};}
+  getContext(){return {clearRect(){},drawImage(){},getImageData(x,y,w,h){
+   const data=new Uint8ClampedArray(w*h*4),t=player.currentTime,cy=.328125*h+Math.round(.1640625*h*Math.max(0,1-Math.abs(t-2),1-Math.abs(t-6)));
+   for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){
+    const bg=yy<h*.19?((Math.floor(xx/7)+Math.floor(yy/6))%2?160:65):110;
+    const yellow=(xx-.722222*w)**2+(yy-cy)**2<(.083333*w)**2;
+    data.set(yellow?[220,200,35,255]:[bg,bg,bg,255],(yy*w+xx)*4);
+   }
+   return {width:w,height:h,data};
+  }};}
+ }
+ const ids=['simpleFile','simplePlayer','simpleOverlay','simpleStatus','simpleResults','simpleEvents','simpleSave','simpleCancel','simpleJudge','simpleSummary','simpleChecks','simpleVerdict','language','simpleGuideTools','simpleGuidePlay','simpleGuideInfo'];
+ const els=Object.fromEntries(ids.map(k=>[k,new E()]));player=els.simplePlayer;
+ player.getContext=undefined;player.videoWidth=512;player.videoHeight=910;player.duration=8;player.readyState=2;player.seeking=false;player.paused=true;player._t=0;
+ Object.defineProperty(player,'currentTime',{get(){return this._t},set(t){this._t=t;queueMicrotask(()=>this.emit('seeked'))}});
+ player.pause=()=>{player.paused=true};player.removeAttribute=()=>{player.src=''};player.load=()=>{if(player.src)queueMicrotask(()=>player.emit('loadeddata'))};
+ const old=globalThis.document;globalThis.document={getElementById:k=>els[k],querySelector(){},createElement:()=>new E(),documentElement:{lang:'he'}};
+ try{
+  initSimpleJudge({loadModel:async()=>({detect(){return {landmarks:[]}}})});
+  els.simpleFile.files=[new Blob(['synthetic video'],{type:'video/mp4'})];els.simpleFile.onchange();
+  for(let i=0;i<2400&&!els.simpleStatus.textContent.includes('אנטומיה לא אומתה');i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(els.simpleResults.dataset.lift,'bar');
+  assert.equal(els.simpleResults.dataset.officialJudgment,'unverified');
+  assert.equal(els.simpleEvents.children.length,2);
+  assert.ok(Math.abs(Number(els.simpleEvents.children[0].dataset.bottomAt)-2)<=.15);
+  assert.ok(Math.abs(Number(els.simpleEvents.children[1].dataset.bottomAt)-6)<=.15);
+  assert.equal(els.simpleGuideTools.hidden,false);
+  assert.match(els.simpleVerdict.textContent,/עומק אנטומי לא אומת/);
+  assert.equal(els.simpleOverlay.listeners.click?.length??0,0);
+ }finally{globalThis.document=old;}
 });
