@@ -58,7 +58,7 @@ def choose(frames, times, center):
     return dict(index=int(np.median(votes)), reason=None, votes=votes)
 
 
-def replay(video, plan):
+def replay(video, plan, *, auto_zoom=False):
     times = frame_times(video)
     results = []
     for group in iter_windows(video, plan):
@@ -67,6 +67,8 @@ def replay(video, plan):
         center = group['barWindow']['bottomAt']
         row = dict(candidateIndex=group['candidateIndex'], coarseTime=center,
                    coarseFrame=sparse[4]['frameIndex'], cue=None, decoded=0, **FLAGS)
+        if auto_zoom:
+            row['inset'] = dict(crop=None, reason='resource-bound')
         results.append(row)
         if hi-lo+1 > 90 or (hi-lo+1)*plan['width']*plan['height'] > 50000000:
             row['reason'] = 'resource-bound'
@@ -82,9 +84,13 @@ def replay(video, plan):
             row['cue'] = dict(frameIndex=i, timestamp=times[i],
                               sourceFrameRgbSha256=rgb_digest(pixels[i]),
                               votes=[lo+j for j in choice['votes']])
+        if auto_zoom:
+            from surface_replay_zoom import auto_inset
+            row['inset'] = auto_inset(pixels, times, row['cue'])
     if sha(video) != plan['sha256']:
         raise ValueError('Video changed while selecting replay')
-    return dict(schema='dc-private-motion-replay-v1', sourceSha256=plan['sha256'],
+    schema = 'dc-private-motion-replay-zoom-v1' if auto_zoom else 'dc-private-motion-replay-v1'
+    return dict(schema=schema, sourceSha256=plan['sha256'],
                 timingOnly=True, windows=results, **FLAGS)
 
 
@@ -92,7 +98,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('video', type=Path)
     parser.add_argument('output')
+    parser.add_argument('--auto-zoom', action='store_true')
     args = parser.parse_args()
-    result = replay(args.video, automatic_plan(args.video))
+    result = replay(args.video, automatic_plan(args.video), auto_zoom=args.auto_zoom)
     with open(args.output, 'x', opener=lambda p, flags: os.open(p, flags, 0o600)) as out:
         json.dump(result, out, allow_nan=False, indent=2)
