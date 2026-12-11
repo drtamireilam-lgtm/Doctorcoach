@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {createBarCheckpointScanner,createSidePlateCheckpointScanner} from '../src/bar-checkpoint.mjs';
+import {createBarCheckpointScanner,createSidePlateCheckpointScanner,createFarYellowPlateCheckpointScanner} from '../src/bar-checkpoint.mjs';
 import {assessPose} from '../src/pose.mjs';
 import {simpleChooseSubject,simpleReviewChecks} from '../src/simple-judge.mjs';
 import {refineSquatCheckpoint} from './refine.mjs';
@@ -46,6 +46,7 @@ async function scanBarFrames(v,scanner){
 export async function scanBars(v){return scanBarFrames(v,createBarCheckpointScanner());}
 // This route is research-only and deliberately not used by analyzeVideo.
 export async function scanSideBars(v){const r=await scanBarFrames(v,createSidePlateCheckpointScanner());return {frames:r.frames,windows:r.checkpoint,trace:r.trace};}
+export async function scanFarYellowBars(v){const r=await scanBarFrames(v,createFarYellowPlateCheckpointScanner());return {frames:r.frames,windows:r.checkpoint,trace:r.trace};}
 async function nativeFrames(v,modelPath,{start=0,end=v.duration,fps=5}={}){
  const [w,h]=dimensions(v.width,v.height,512);
  const {stdout}=await exec('python3',[fileURLToPath(new URL('./native_pose.py',import.meta.url)),v.path,modelPath,String(w),String(h),String(v.duration),String(start),String(end),String(fps)],{timeout:fps===5?240000:90000,maxBuffer:32*1024*1024});
