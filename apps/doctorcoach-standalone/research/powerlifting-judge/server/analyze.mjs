@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {createBarCheckpointScanner,createSidePlateCheckpointScanner,createFarYellowPlateCheckpointScanner} from '../src/bar-checkpoint.mjs';
 import {assessPose} from '../src/pose.mjs';
-import {simpleChooseSubject,simpleReviewChecks} from '../src/simple-judge.mjs';
+import {simpleChooseSubject,simpleReviewChecks,simpleAutomaticBarRows} from '../src/simple-judge.mjs';
 import {refineSquatCheckpoint} from './refine.mjs';
 import {barAnchorAt,chooseAnchoredObservations} from './subject-anchor.mjs';
 const exec=promisify(execFile);
@@ -47,6 +47,20 @@ export async function scanBars(v){return scanBarFrames(v,createBarCheckpointScan
 // This route is research-only and deliberately not used by analyzeVideo.
 export async function scanSideBars(v){const r=await scanBarFrames(v,createSidePlateCheckpointScanner());return {frames:r.frames,windows:r.checkpoint,trace:r.trace};}
 export async function scanFarYellowBars(v){const r=await scanBarFrames(v,createFarYellowPlateCheckpointScanner());return {frames:r.frames,windows:r.checkpoint,trace:r.trace};}
+// Offline research intake: run all timing scouts on the SAME decoded frames.
+// Keep the existing conservative browser selection policy. No surfaces are
+// inferred; this merely determines which exact source frames to sample.
+export async function scanAutomaticSurfacePlan(v){
+ const scanners=[createBarCheckpointScanner(),createSidePlateCheckpointScanner(),createFarYellowPlateCheckpointScanner()];
+ const combined={add(t,image){for(const scanner of scanners)scanner.add(t,image);},finish(){return scanners.map(s=>s.finish());},observations(){return [];}};
+ const result=await scanBarFrames(v,combined),[paired,side,yellow]=result.checkpoint;
+ const windows=simpleAutomaticBarRows(paired,side,yellow,v.duration).map(row=>({
+  source:row.source,bottomAt:row.bottomAt,observedStart:row.descentStart,observedEnd:row.ascentEnd,
+  anatomicalDepthVerified:false,officialJudgment:null,releaseEligible:false
+ }));
+ return {decodedSamples:result.frames,scoutCounts:{paired:paired?1:0,side:side.length,yellow:yellow.length},windows};
+}
+
 async function nativeFrames(v,modelPath,{start=0,end=v.duration,fps=5}={}){
  const [w,h]=dimensions(v.width,v.height,512);
  const {stdout}=await exec('python3',[fileURLToPath(new URL('./native_pose.py',import.meta.url)),v.path,modelPath,String(w),String(h),String(v.duration),String(start),String(end),String(fps)],{timeout:fps===5?240000:90000,maxBuffer:32*1024*1024});

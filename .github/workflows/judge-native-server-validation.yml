@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   server-local-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
       run:
@@ -19,8 +19,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Install video tools
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg zip
+      - name: Install video tools if missing
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null || ! command -v zip >/dev/null; then
+            test -s /etc/apt/sources.list.d/ubuntu.sources
+            apt_opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_opts[@]}" update
+            sudo apt-get "${apt_opts[@]}" install -y ffmpeg zip
+          fi
       - name: Run authenticated server and acceptance-gate tests
         run: node --test server/tests/*.test.mjs tests/bar-checkpoint.test.mjs
   native-runtime-build:
@@ -81,9 +88,19 @@ jobs:
         run: |
           set -euo pipefail
           PACKAGE="${RUNNER_TEMP}/doctorcoach-judge-native"
-          sudo apt-get update && sudo apt-get install -y ffmpeg libportaudio2
+          # Only these Ubuntu packages are needed. Use the runner's signed
+          # Ubuntu source for this command; an unrelated third-party mirror
+          # must not break the smoke test. Never change global APT trust.
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null || ! test -s /usr/share/doc/libportaudio2/copyright || ! ldconfig -p | grep 'libportaudio.so.2 .*x86-64' >/dev/null; then
+            test -s /etc/apt/sources.list.d/ubuntu.sources
+            apt_opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_opts[@]}" update
+            sudo apt-get "${apt_opts[@]}" install -y ffmpeg libportaudio2
+          fi
+          portaudio=$(ldconfig -p | awk '/libportaudio.so.2 .*x86-64/ && !found {path=$NF; found=1} END {print path}')
+          test -n "$portaudio" && test -f "$portaudio"
           mkdir -p "$PACKAGE/lib" "$PACKAGE/licenses"
-          cp -L "$(ldconfig -p | awk '/libportaudio.so.2 .*x86-64/ {print $NF; exit}')" "$PACKAGE/lib/libportaudio.so.2"
+          cp -L "$portaudio" "$PACKAGE/lib/libportaudio.so.2"
           cp /usr/share/doc/libportaudio2/copyright "$PACKAGE/licenses/libportaudio2.txt"
           ffmpeg -v error -f lavfi -i color=c=gray:s=144x256:r=30:d=2 -c:v libx264 -pix_fmt yuv420p "${RUNNER_TEMP}/smoke.mp4"
           ffprobe -v error -protocol_whitelist file,pipe -select_streams v:0 -show_entries stream=width,height:stream_side_data=rotation:format=duration,format_name -of json "${RUNNER_TEMP}/smoke.mp4"

@@ -61,7 +61,12 @@ jobs:
         run: |
           set -euo pipefail
           ROOT="${RUNNER_TEMP}/dc-rtmo-benchmark"
-          sudo apt-get update && sudo apt-get install -y ffmpeg
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            test -s /etc/apt/sources.list.d/ubuntu.sources
+            apt_opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_opts[@]}" update
+            sudo apt-get "${apt_opts[@]}" install -y ffmpeg
+          fi
           ffmpeg -v error -f lavfi -i color=c=gray:s=144x256:r=30:d=1 -c:v libx264 -pix_fmt yuv420p "${RUNNER_TEMP}/blank.mp4"
           node --test server/tests/rtmo.test.mjs server/tests/athlete-track.test.mjs server/tests/leg-depth.test.mjs server/tests/surface_clip_review_page.test.mjs
           PYTHONPATH="$ROOT/vendor" PYTHONNOUSERSITE=1 python -m unittest discover -s server/tests -p 'test_surface_*.py'
