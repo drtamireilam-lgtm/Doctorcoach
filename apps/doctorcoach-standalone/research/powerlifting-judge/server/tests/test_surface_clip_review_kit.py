@@ -23,4 +23,11 @@ class BlindKitTests(unittest.TestCase):
             p=Path(folder);v=p/'source.mp4';v.write_bytes(b'not source')
             spec=p/'spec.json';spec.write_text(json.dumps({'cases':[{'video':v.name,'sourceSha256':'0'*64,'sessionId':'S'}]}))
             with self.assertRaisesRegex(ValueError,'Source mismatch'):build(spec,p,p/'review')
+    def test_multi_rep_kit_has_no_model_count_or_anchor(self):
+        with tempfile.TemporaryDirectory() as folder:
+            p=Path(folder);v=p/'source.mp4'
+            subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=size=160x120:rate=30:duration=1.1','-c:v','libx264','-pix_fmt','yuv420p',str(v)],check=True)
+            spec=p/'spec.json';spec.write_text(json.dumps({'cases':[{'sessionId':'test-session','video':v.name,'sourceSha256':sha(v),'referenceAt':.6,'modelRepCount':99}]}))
+            out=p/'review';data=build(spec,p,out,multi_rep=True)
+            self.assertEqual(data['schema'],'dc-blind-multi-clip-kit-v1');page=(out/'index.html').read_text();self.assertIn('dc-private-multi-clip-review-v1',page);self.assertNotIn('modelRepCount',page);self.assertNotIn('referenceAt',page)
 if __name__=='__main__':unittest.main()

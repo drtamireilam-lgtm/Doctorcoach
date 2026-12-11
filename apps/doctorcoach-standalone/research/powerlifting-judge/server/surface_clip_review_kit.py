@@ -11,7 +11,7 @@ from surface_dataset import sha,frame_times
 
 TILE=4
 LONG_EDGE=512
-def build(specfile,media,out):
+def build(specfile,media,out,*,multi_rep=False):
     spec=json.loads(Path(specfile).read_text());root=Path(media).resolve();out=Path(out).resolve()
     cases=spec.get('cases',[])
     if not 1<=len(cases)<=24 or len({c.get('sourceSha256') for c in cases})!=len(cases):raise ValueError('Invalid cases')
@@ -50,11 +50,15 @@ def build(specfile,media,out):
             proc.stdout.close()
         clips.append({'id':key,'sessionId':c['sessionId'],'sourceSha256':c['sourceSha256'],'sourceWidth':w,'sourceHeight':h,'previewWidth':pw,'previewHeight':ph,'times':t,'sheets':sheets,'video':key+'/original.mp4'})
     # Whitelist fields only: no previous reviews, coordinates, filenames or anchors.
-    data={'schema':'dc-blind-clip-kit-v1','tile':TILE,'clips':clips}
-    template=Path(__file__).with_name('surface_clip_review_page.html').read_text()
+    data={'schema':'dc-blind-multi-clip-kit-v1' if multi_rep else 'dc-blind-clip-kit-v1','tile':TILE,'clips':clips}
+    template=Path(__file__).with_name('surface_multi_clip_review_page.html' if multi_rep else 'surface_clip_review_page.html').read_text()
     (out/'index.html').write_text(template.replace('__PRIVATE_CLIP_METADATA__',json.dumps(data,separators=(',',':')).replace('<','\\u003c')),encoding='utf8')
     (out/'manifest.json').write_text(json.dumps(data,indent=2))
     (out/'README_HE.txt').write_text('ערכת סקירה עצמאית פרטית. חלצו את כל הקבצים ופתחו index.html בדפדפן מקומי. צפו בסרטון המלא ללא תוצאות המודל. בחרו טווח פריימים קצר סביב השפל, צד אנטומי, והערכת מיקום יחסית במישור התמונה. אם מוסתר או לא ברור, בחרו לא ניתן לקבוע. יש לשמור ולייצא את כל הסקירות לפני יציאה. שני סוקרים עובדים בנפרד ואינם רואים תוצאות זה של זה. תמונות התצוגה המוקטנות משמשות לבחירת זמן; הסרטון המקורי נשמר לעיון אנטומי. אין לשלוח את הקבצים הפרטיים לשירות חיצוני. אין כאן שיפוט רשמי.\n',encoding='utf8')
+    if multi_rep:
+        (out/'README_HE.txt').write_text('ערכת סקירה עצמאית פרטית למספר חזרות. חלצו ופתחו index.html בדפדפן מקומי. כל סוקר צופה בסרטון המלא ומסמן כל חזרה לפי סדר התרחשותה, ללא תוצאות המודל או מספר חזרות שהוצע מראש. אפשר לתעד טווח שפל גם אם האנטומיה אינה ברורה; אין לסמן נקודות מוסתרות. אם התזמון אינו ברור, תעדו חזרה כזמן לא ברור. בסיום אשרו שכל החזרות תועדו וייצאו JSON. שני סוקרים עובדים בנפרד. אין לשלוח את החומר הפרטי לשירות חיצוני. הערכה זו אינה שיפוט רשמי.\n',encoding='utf8')
     return data
 if __name__=='__main__':
-    a=build(*sys.argv[1:]);print(json.dumps({'clips':len(a['clips']),'frames':sum(len(x['times']) for x in a['clips']),'sheets':sum(len(x['sheets']) for x in a['clips'])}))
+    import argparse
+    p=argparse.ArgumentParser();p.add_argument('specfile');p.add_argument('media');p.add_argument('out');p.add_argument('--multi-rep',action='store_true');args=p.parse_args()
+    a=build(args.specfile,args.media,args.out,multi_rep=args.multi_rep);print(json.dumps({'clips':len(a['clips']),'frames':sum(len(x['times']) for x in a['clips']),'sheets':sum(len(x['sheets']) for x in a['clips'])}))
