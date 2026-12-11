@@ -2,10 +2,25 @@
 No downloads, remote hosts, provider credentials or paid calls. Local output is
 an unverified candidate and follows the existing exact-frame v2 contract.
 """
-import base64,hashlib,http.client,io,json,os,subprocess,sys,tempfile,time,socket,re
+import base64,copy,hashlib,http.client,io,json,os,subprocess,sys,tempfile,time,socket,re
 from pathlib import Path
 from surface_dataset import sha
 from surface_vision_bridge import PROMPT,SCHEMA,validate_input_frames,validated_result,build_frames,is_digest
+
+# A plain number-or-null schema permits an uncertain point with numeric
+# coordinates. Constrain generation as well as retaining the strict validator.
+def strict_protocol_schema():
+    schema=copy.deepcopy(SCHEMA)
+    props=schema['properties']['frames']['items']['properties']
+    def point(statuses,coordinate):
+        return {'type':'object','additionalProperties':False,'required':['visibility','x','y'],
+                'properties':{'visibility':{'type':'string','enum':statuses},'x':coordinate,'y':coordinate}}
+    for name in ('hipCrease','topOfKnee'):
+        props[name]={'anyOf':[point(['visible'],{'type':'number','minimum':0,'maximum':1}),
+                              point(['uncertain','occluded'],{'type':'null'})]}
+    return schema
+
+LOCAL_PROMPT=PROMPT+'\nIf there is no clearly identifiable lifting athlete, use athlete uncertain, side unknown, both surfaces uncertain and both coordinates null. Do not output coordinates for an uncertain or occluded surface.'
 
 def preflight(manifest,root):
     root=Path(root).resolve()
@@ -26,12 +41,12 @@ def preflight(manifest,root):
 
 def local_request(model,frames):
     validate_input_frames(frames)
-    items=[{'type':'text','text':PROMPT}]
+    items=[{'type':'text','text':LOCAL_PROMPT}]
     for f in frames:
         b=io.BytesIO();f['image'].save(b,format='PNG')
         if b.tell()>2*1024*1024:raise ValueError('Frame payload limit')
         items.extend([{'type':'text','text':f"frameId={f['frameId']}; timestamp={f['timestamp']:.6f}; crop={f['image'].width}x{f['image'].height}"},{'type':'image_url','image_url':{'url':'data:image/png;base64,'+base64.b64encode(b.getvalue()).decode()}}])
-    req={'model':model,'messages':[{'role':'user','content':items}],'temperature':0,'max_tokens':3500,'stream':False,'response_format':{'type':'json_schema','schema':SCHEMA}}
+    req={'model':model,'messages':[{'role':'user','content':items}],'temperature':0,'max_tokens':3500,'stream':False,'response_format':{'type':'json_schema','schema':strict_protocol_schema()}}
     data=json.dumps(req,separators=(',',':')).encode()
     if len(data)>18*1024*1024:raise ValueError('Request payload too large')
     return data
@@ -90,13 +105,61 @@ def run_local(frames,manifest,root):
                 try:process.wait(timeout=10)
                 except subprocess.TimeoutExpired:process.kill();process.wait()
 
+def isolated_network_snapshot(dev,route,ipv6):
+    # Require an OS network namespace with no non-loopback interface or route.
+    interfaces=[line.split(':',1)[0].strip() for line in dev.splitlines()[2:] if ':' in line]
+    routes=[row.split() for row in route.splitlines() if row.strip()]
+    if interfaces!=['lo'] or (routes and routes[0][0]!='Iface'):return False
+    return (all(row[0]=='lo' for row in routes[1:]) and
+            all(row.split()[-1]=='lo' for row in ipv6.splitlines() if row.strip()))
+
+def require_isolated_network():
+    try:
+        dev=Path('/proc/net/dev').read_text();route=Path('/proc/net/route').read_text()
+        ipv6=Path('/proc/net/ipv6_route').read_text() if Path('/proc/net/ipv6_route').exists() else ''
+    except OSError as e:raise RuntimeError('OS network isolation cannot be verified') from e
+    if not isolated_network_snapshot(dev,route,ipv6):raise RuntimeError('OS network isolation missing: run in an isolated network namespace')
+
+def run_local_cli(frames,manifest,root):
+    """Run a trusted llama-mtmd-cli directly, with no HTTP transport.
+
+    The caller must establish OS-level network isolation before any private
+    frames are passed to the executable. Every result is still only a candidate.
+    """
+    require_isolated_network();validate_input_frames(frames)
+    paths=preflight(manifest,root);schema=strict_protocol_schema();rows=[];requests=[]
+    options=['--offline','--no-mmproj-offload','-ngl','0','-c','4096','-t','4','-n','700','--temp','0']
+    with tempfile.TemporaryDirectory(prefix='dc-isolated-vision-') as d:
+        d=Path(d);schema_path=d/'schema.json';schema_path.write_text(json.dumps(schema))
+        env={'PATH':os.defpath,'HOME':str(d),'TMPDIR':str(d),'LANG':'C.UTF-8','HF_HUB_OFFLINE':'1','TRANSFORMERS_OFFLINE':'1','LLAMA_ARG_OFFLINE':'1'}
+        for i,f in enumerate(frames):
+            require_isolated_network()
+            img=d/f'frame-{i:02}.png';f['image'].save(img,format='PNG')
+            if img.stat().st_size>2*1024*1024:raise ValueError('Frame payload limit')
+            prompt=PROMPT+f"\nframeId={f['frameId']}; timestamp={f['timestamp']:.6f}; crop={f['image'].width}x{f['image'].height}"+LOCAL_PROMPT[len(PROMPT):]
+            args=[str(paths['binary']),'-m',str(paths['weights']),'--mmproj',str(paths['projector']),'--image',str(img),'-p',prompt,'--json-schema-file',str(schema_path),*options]
+            x=subprocess.run(args,cwd=d,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=240)
+            if x.returncode!=0:raise RuntimeError('Local CLI failed: '+str(x.returncode))
+            if len(x.stdout)>1_000_000:raise ValueError('Local CLI response too large')
+            value=json.loads(x.stdout);validated_result(value,[f]);rows.extend(value['frames'])
+            requests.append({'prompt':prompt,'schema':schema,'imagePngSha256':sha(img),'options':options})
+    result=validated_result({'frames':rows},frames)
+    result.update({'modelRequested':manifest['modelId'],'modelReported':manifest['modelId']+'@'+manifest['weights']['sha256']+':'+manifest['projector']['sha256'],'requestSha256':hashlib.sha256(json.dumps({'model':manifest,'requests':requests},sort_keys=True,separators=(',',':')).encode()).hexdigest(),'localInference':True,'localRuntimeSha256':manifest['binary']['sha256'],'localTransport':'llama-mtmd-cli-offline'})
+    return result
+
 if __name__=='__main__':
-    manifest_file,package_root,video,plan,output=sys.argv[1:]
+    import argparse
+    a=argparse.ArgumentParser();a.add_argument('manifest_file');a.add_argument('package_root');a.add_argument('video');a.add_argument('plan');a.add_argument('output');a.add_argument('--isolated-cli',action='store_true');a.add_argument('--center-only',action='store_true');args=a.parse_args()
+    manifest_file,package_root,video,plan,output=args.manifest_file,args.package_root,args.video,args.plan,args.output
+    if args.center_only and not args.isolated_cli:raise ValueError('Center-only is an isolated CLI research smoke option')
+    if args.isolated_cli:require_isolated_network()
     manifest=json.loads(Path(manifest_file).read_text())
     preflight(manifest,package_root)
     rows=[r for r in json.loads(Path(plan).read_text()) if r['name']==Path(video).name]
     if len(rows)!=1:raise ValueError('Expected unique source scan')
     frames=build_frames(video,rows[0])
     if not frames:raise ValueError('No automatic sampling window')
-    result=run_local(frames,manifest,package_root)
+    if args.center_only:frames=[min(frames,key=lambda f:abs(f['timestamp']-rows[0]['checkpoint']['bottomAt']))]
+    result=(run_local_cli if args.isolated_cli else run_local)(frames,manifest,package_root)
+    if args.center_only:result['sampleMode']='automatic-window-center-only'
     with Path(output).open('x') as f:json.dump(result,f,indent=2)

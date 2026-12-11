@@ -6,6 +6,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from surface_dataset import sha
 from surface_vision_bridge import rgb_digest
 from surface_local_vision import preflight,local_request,parse_local_response,command,request,run_local
+import surface_local_vision as adapter
 
 def frame():
     im=Image.new('RGB',(100,100),'gray')
@@ -34,6 +35,53 @@ class LocalVisionTests(unittest.TestCase):
         self.assertTrue(req['messages'][0]['content'][-1]['image_url']['url'].startswith('data:image/png;base64,'))
         self.assertNotIn('api_key',req)
         with self.assertRaises(ValueError):local_request('synthetic-test',[frame(),frame()])
+    def test_local_schema_requires_null_for_uncertain_or_occluded_points(self):
+        req=json.loads(local_request('synthetic-test',[frame()]))
+        props=req['response_format']['schema']['properties']['frames']['items']['properties']
+        for name in ('hipCrease','topOfKnee'):
+            self.assertIn('anyOf',props[name])
+            versions=props[name]['anyOf']
+            by_status={status:v['properties'] for v in versions for status in v['properties']['visibility']['enum']}
+            for status in ('uncertain','occluded'):
+                self.assertEqual(by_status[status]['x']['type'],'null')
+                self.assertEqual(by_status[status]['y']['type'],'null')
+            self.assertEqual(by_status['visible']['x']['type'],'number')
+            self.assertEqual(by_status['visible']['y']['type'],'number')
+    def test_cli_network_snapshot_fails_closed_for_any_nonloopback_interface(self):
+        check=getattr(adapter,'isolated_network_snapshot',None)
+        self.assertIsNotNone(check)
+        dev='header\nheader\n lo: 0 0 0 0\n'; route='Iface Destination Gateway Flags\n'
+        self.assertTrue(check(dev,route,''))
+        self.assertTrue(check(dev,'','0 0 0 0 0 0 0 0 0 lo\n')) # kernel may omit an empty IPv4 route table header
+        self.assertFalse(check(dev+' eth0: 0 0 0 0\n',route,''))
+        self.assertFalse(check(dev,route+'eth0 00000000 00000000 0003\n',''))
+        self.assertFalse(check(dev,route,'0 0 0 0 0 0 0 0 0 eth0\n'))
+        self.assertFalse(check('',route,''))
+    def test_isolated_cli_subprocess_contract_and_fail_closed(self):
+        runner=getattr(adapter,'run_local_cli',None)
+        self.assertIsNotNone(runner)
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);m=mock_manifest(root);p=root/'binary'
+            p.write_text('''#!/usr/bin/python3
+import json,os,sys
+from pathlib import Path
+assert '--offline' in sys.argv and not os.environ.get('OPENAI_API_KEY') and not os.environ.get('HTTP_PROXY')
+assert Path(sys.argv[sys.argv.index('--image')+1]).is_file()
+schema=json.loads(Path(sys.argv[sys.argv.index('--json-schema-file')+1]).read_text())
+assert 'anyOf' in schema['properties']['frames']['items']['properties']['hipCrease']
+point={'visibility':'uncertain','x':None,'y':None}
+print(json.dumps({'frames':[{'frameId':'f00001','athlete':'uncertain','side':'unknown','hipCrease':point,'topOfKnee':point,'observation':'synthetic blank only'}]}))
+''')
+            p.chmod(0o700);m['binary'].update({'sha256':sha(p),'bytes':p.stat().st_size})
+            with patch.object(adapter,'require_isolated_network',side_effect=RuntimeError('network isolation missing')):
+                with self.assertRaisesRegex(RuntimeError,'network isolation'):runner([frame()],m,root)
+            with patch.object(adapter,'require_isolated_network'),patch.dict(os.environ,{'OPENAI_API_KEY':'synthetic-not-real','HTTP_PROXY':'http://example.invalid'}):
+                out=runner([frame()],m,root)
+            self.assertFalse(out['releaseEligible']);self.assertEqual(out['localTransport'],'llama-mtmd-cli-offline')
+            self.assertIsNone(out['frames'][0]['candidates']['hipCrease']['pointPx'])
+            p.write_text(p.read_text().replace("'x':None","'x':0.5"));m['binary'].update({'sha256':sha(p),'bytes':p.stat().st_size})
+            with patch.object(adapter,'require_isolated_network'):
+                with self.assertRaisesRegex(ValueError,'Hidden geometry'):runner([frame()],m,root)
     def test_candidate_mapping_and_unknown(self):
         with tempfile.TemporaryDirectory() as d:
             m=mock_manifest(Path(d));f=frame();data=local_request(m['modelId'],[f])
