@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {createBarCheckpointScanner} from '../src/bar-checkpoint.mjs';
+import {createBarCheckpointScanner,createSidePlateCheckpointScanner} from '../src/bar-checkpoint.mjs';
 import {assessPose} from '../src/pose.mjs';
 import {simpleChooseSubject,simpleReviewChecks} from '../src/simple-judge.mjs';
 import {refineSquatCheckpoint} from './refine.mjs';
@@ -24,8 +24,8 @@ export async function inspectVideo(file){
  if(!Number.isInteger(w)||!Number.isInteger(h)||w<32||h<32||w>4096||h>4096||w*h>9e6||!Number.isFinite(duration)||duration<=0||duration>60||!p.format.format_name.split(',').some(x=>['mov','mp4','webm','matroska'].includes(x)))throw Error('invalid-video-format');
  return {path,width:w,height:h,duration};
 }
-export async function scanBars(v){
- const [w,h]=dimensions(v.width,v.height,256),size=w*h*4,scanner=createBarCheckpointScanner();
+async function scanBarFrames(v,scanner){
+ const [w,h]=dimensions(v.width,v.height,256),size=w*h*4;
  const child=spawn(FFMPEG,['-nostdin','-v','error',...protocol,'-i',v.path,'-map','0:v:0','-an','-sn','-vf',`fps=10,scale=${w}:${h},setsar=1`,'-pix_fmt','rgba','-f','rawvideo','-'],{stdio:['ignore','pipe','ignore']});
  const done=new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',code=>code===0?resolve():reject(Error('decoder-error')));});done.catch(()=>{});
  let buffer=Buffer.alloc(0),index=0;
@@ -43,6 +43,9 @@ export async function scanBars(v){
   const checkpoint=scanner.finish(),trace=scanner.observations();return {frames:index,checkpoint,trace};
  }finally{clearTimeout(timer);if(child.exitCode===null)child.kill('SIGKILL');}
 }
+export async function scanBars(v){return scanBarFrames(v,createBarCheckpointScanner());}
+// This route is research-only and deliberately not used by analyzeVideo.
+export async function scanSideBars(v){const r=await scanBarFrames(v,createSidePlateCheckpointScanner());return {frames:r.frames,windows:r.checkpoint,trace:r.trace};}
 async function nativeFrames(v,modelPath,{start=0,end=v.duration,fps=5}={}){
  const [w,h]=dimensions(v.width,v.height,512);
  const {stdout}=await exec('python3',[fileURLToPath(new URL('./native_pose.py',import.meta.url)),v.path,modelPath,String(w),String(h),String(v.duration),String(start),String(end),String(fps)],{timeout:fps===5?240000:90000,maxBuffer:32*1024*1024});
