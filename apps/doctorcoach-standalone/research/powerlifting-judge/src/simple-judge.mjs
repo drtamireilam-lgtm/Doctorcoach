@@ -188,6 +188,23 @@ export function simpleCanAdjustDepth(report,rep,duration){
  return report.lift==='squat'||(report.lift==='bar'&&barTimingRow(r));
 }
 
+// The zoom crop is expressed entirely in original video coordinates.
+ // Zoom/pan never modify a measurement or convert pixels to physical distance.
+const clampUnit=x=>Math.max(0,Math.min(1,x));
+export function simpleZoomViewport(scale=1,cx=.5,cy=.5){
+ const z=Number.isFinite(scale)?Math.max(1,Math.min(4,scale)):1,span=1/z;
+ const center=x=>Number.isFinite(x)?clampUnit(x):.5;
+ const origin=x=>Math.max(0,Math.min(1-span,center(x)-span/2));
+ return {scale:z,left:origin(cx),top:origin(cy),span};
+}
+export function simpleZoomSourcePoint(view,x,y){
+ if(!Number.isFinite(x)||!Number.isFinite(y))return null;
+ return {x:view.left+clampUnit(x)*view.span,y:view.top+clampUnit(y)*view.span};
+}
+export function simpleZoomPan(view,dx,dy){
+ return simpleZoomViewport(view.scale,view.left+view.span/2-dx*view.span,view.top+view.span/2-dy*view.span);
+}
+
 // Build a deterministic presentation from observed motion boundaries only.
 // The original video remains unchanged; the guided clip ends at the last observed finish.
 export function simpleGuidedPlan(report,duration){
@@ -234,7 +251,7 @@ export function initSimpleJudge({loadModel}){
  const en=()=>doc.documentElement.lang==='en';
  const say=(he,english)=>en()?english:he;
  const statusText=(he,english)=>{status.textContent=say(he,english);};
- const state={epoch:0,url:null,mediaReady:false,samples:[],frames:[],report:null,barRows:[],measurements:new Map(),adjustment:null,editSerial:0,dragging:null,guiding:false,guideId:0,guideStage:null,running:false,exporting:false,raf:null,recorder:null};
+ const state={epoch:0,url:null,mediaReady:false,samples:[],frames:[],report:null,barRows:[],measurements:new Map(),adjustment:null,editSerial:0,dragging:null,zoom:simpleZoomViewport(),panMode:false,guiding:false,guideId:0,guideStage:null,running:false,exporting:false,raf:null,recorder:null};
  const finite=Number.isFinite;
  const setBusy=busy=>{state.running=busy;file.disabled=busy||state.exporting;cancel.hidden=!busy&&!state.exporting;save.disabled=busy||state.exporting||!state.report;v.controls=!busy&&!state.exporting&&!state.guiding;syncGuideUI();syncQuickAdjustment();};
  function stop(){
@@ -285,8 +302,8 @@ export function initSimpleJudge({loadModel}){
   }
  }
  function closeAdjustment(){
-  state.editSerial++;state.adjustment=null;state.dragging=null;
-  overlay.classList?.remove('simple-adjust-picking');
+  state.editSerial++;state.adjustment=null;state.dragging=null;state.zoom=simpleZoomViewport();state.panMode=false;
+  overlay.classList?.remove('simple-adjust-picking');overlay.classList?.remove('simple-zoom-pan');syncZoomUI();
   if(adjustPanel())adjustPanel().hidden=true;
   syncQuickAdjustment();
  }
@@ -301,8 +318,29 @@ export function initSimpleJudge({loadModel}){
   const sign=g.signedPixels>0?'+':g.signedPixels<0?'−':'';
   return relation+' · '+sign+Math.abs(g.signedPixels)+' px · '+sign+Math.abs(g.signedPercent).toFixed(1)+'% '+say('מגובה הפריים','of frame height')+' · '+say('סימון המשתמש, לא שיפוט רשמי','User-adjusted, not an official ruling');
  }
+ function syncZoomUI(){
+  const tools=el('simpleZoomTools');if(!tools)return;
+  const open=!!state.adjustment;tools.hidden=!open;
+  const z=state.zoom.scale;
+  el('simpleZoomOut').disabled=z<=1;el('simpleZoomIn').disabled=z>=4;
+  el('simpleZoomReset').textContent=z.toFixed(z%1===0?0:1)+'×';
+  el('simpleZoomReset').setAttribute?.('aria-label',say('אפס זום','Reset zoom'));
+  el('simpleZoomIn').setAttribute?.('aria-label',say('הגדל זום','Zoom in'));
+  el('simpleZoomOut').setAttribute?.('aria-label',say('הקטן זום','Zoom out'));
+  const pan=el('simpleZoomPan');pan.disabled=z<=1;pan.setAttribute?.('aria-pressed',String(state.panMode));
+  pan.textContent=state.panMode?say('סיים הזזה','Finish moving'):say('הזז תמונה','Move image');
+  if(state.panMode)overlay.classList?.add('simple-zoom-pan');else overlay.classList?.remove('simple-zoom-pan');
+  el('simpleZoomHint').textContent=state.panMode?say('גרור את התמונה למיקום הרצוי. לאחר מכן חזור לסימון.','Drag the image into position, then return to marking.'):say('הגדל ב־+; לחץ על המכפיל לאיפוס. הזזה אינה משנה את הסימונים.','Use + to zoom; tap the magnification to reset. Moving does not change markers.');
+ }
+ function changeZoom(z){
+  if(!state.adjustment)return;
+  const old=state.zoom;
+  state.zoom=simpleZoomViewport(z,old.left+old.span/2,old.top+old.span/2);
+  if(state.zoom.scale===1)state.panMode=false;
+  syncAdjustment();paint();
+ }
  function syncAdjustment(){
-  const t=adjustPanel();if(!t)return;
+  const t=adjustPanel();if(!t)return;syncZoomUI();
   const e=state.adjustment,m=e&&state.measurements.get(e.key);t.hidden=!e||!m;if(!e||!m)return;
   if(el('simpleAdjustTitle'))el('simpleAdjustTitle').textContent=say('מדידה בפריים שבחרת','Measure selected frame');
   el('simpleAdjustKnee').textContent=say('קו ברך ירוק','Green knee line');
@@ -339,11 +377,17 @@ export function initSimpleJudge({loadModel}){
   const rect=overlay.getBoundingClientRect();if(!rect.width||!rect.height)return;
   const nx=(e.clientX-rect.left)/rect.width,ny=(e.clientY-rect.top)/rect.height;
   if(!Number.isFinite(nx)||!Number.isFinite(ny)||(initial&&(nx<0||nx>1||ny<0||ny>1)))return;
-  const x=Math.max(0,Math.min(1,nx)),y=Math.max(0,Math.min(1,ny));
+  // Move the crop in pan mode, never the anatomy markers.
+  if(state.panMode||(state.dragging&&state.dragging.handle==='pan')){
+   if(initial){state.dragging={pointerId:e.pointerId,handle:'pan',nx,ny,view:state.zoom};try{overlay.setPointerCapture?.(e.pointerId);}catch{}}
+   if(state.dragging?.pointerId!==e.pointerId||state.dragging.handle!=='pan')return;
+   e.preventDefault?.();state.zoom=simpleZoomPan(state.dragging.view,nx-state.dragging.nx,ny-state.dragging.ny);paint();return;
+  }
+  const {x,y}=simpleZoomSourcePoint(state.zoom,nx,ny);
   if(initial){
    // Existing marks are draggable directly; otherwise use the chosen tool.
-   const red=m.hip&&Math.hypot((x-m.hip.x)*rect.width,(y-m.hip.y)*rect.height)<=24;
-   const green=m.kneeY!==null&&Math.abs(y-m.kneeY)*rect.height<=18;
+   const red=m.hip&&Math.hypot((x-m.hip.x)*rect.width*state.zoom.scale,(y-m.hip.y)*rect.height*state.zoom.scale)<=24;
+   const green=m.kneeY!==null&&Math.abs(y-m.kneeY)*rect.height*state.zoom.scale<=18;
    const handle=vEdit.handle==='hip'&&!m.hip?'hip':vEdit.handle==='knee'&&m.kneeY===null?'knee':red?'hip':green?'knee':vEdit.handle;
    state.dragging={pointerId:e.pointerId,handle};vEdit.handle=handle;try{overlay.setPointerCapture?.(e.pointerId);}catch{}
   }
@@ -364,26 +408,34 @@ export function initSimpleJudge({loadModel}){
   overlay.addEventListener('pointerdown',e=>editPoint(e,true));
   overlay.addEventListener('pointermove',e=>editPoint(e));
   overlay.addEventListener('pointerup',finishDrag);overlay.addEventListener('pointercancel',finishDrag);
-  el('simpleAdjustKnee').onclick=()=>{if(state.adjustment){state.adjustment.handle='knee';syncAdjustment();}};
-  el('simpleAdjustHip').onclick=()=>{if(state.adjustment){state.adjustment.handle='hip';syncAdjustment();}};
+  if(el('simpleZoomTools')){
+   el('simpleZoomIn').onclick=()=>changeZoom(state.zoom.scale+.5);
+   el('simpleZoomOut').onclick=()=>changeZoom(state.zoom.scale-.5);
+   el('simpleZoomReset').onclick=()=>changeZoom(1);
+   el('simpleZoomPan').onclick=()=>{if(state.adjustment&&state.zoom.scale>1){state.panMode=!state.panMode;syncAdjustment();paint();}};
+   syncZoomUI();
+  }
+  el('simpleAdjustKnee').onclick=()=>{if(state.adjustment){state.panMode=false;state.adjustment.handle='knee';syncAdjustment();}};
+  el('simpleAdjustHip').onclick=()=>{if(state.adjustment){state.panMode=false;state.adjustment.handle='hip';syncAdjustment();}};
   el('simpleAdjustClear').onclick=()=>{const e=state.adjustment,m=e&&state.measurements.get(e.key);if(m){m.kneeY=null;m.hip=null;e.handle='knee';syncAdjustment();paint();}};
   el('simpleAdjustDone').onclick=()=>{closeAdjustment();if(state.report)show();else paint();};
   if(el('simpleAdjustResume'))el('simpleAdjustResume').onclick=()=>{closeAdjustment();if(state.report)show();v.play().catch(()=>paint());};
  }
- function drawManualGap(c,w,h,m){
+ function drawManualGap(c,w,h,m,view=simpleZoomViewport()){
   if(!m||m.kneeY===null&&!m.hip)return;
-  const ky=m.kneeY===null?null:m.kneeY*h,hx=m.hip?m.hip.x*w:null,hy=m.hip?m.hip.y*h:null;
+  const ky=m.kneeY===null?null:(m.kneeY-view.top)*view.scale*h,hx=m.hip?(m.hip.x-view.left)*view.scale*w:null,hy=m.hip?(m.hip.y-view.top)*view.scale*h:null;
+  const sourceHeight=h*view.scale;
   const fs=Math.max(11,Math.min(w*.035,h*.034)),lw=Math.max(3,w*.007),xScale=w*.94;
   c.save();c.lineCap='round';
   const line=(color,width,x,y,x2,y2)=>{c.strokeStyle=color;c.lineWidth=width;c.beginPath();c.moveTo(x,y);c.lineTo(x2,y2);c.stroke();};
   if(ky!==null){
    line('#0b2014',lw+3,0,ky,w,ky);line('#39f568',lw,0,ky,w,ky);
    // A relative image-height ruler: 0 is the manually placed knee line.
-   const top=Math.max(0,ky-.20*h),bottom=Math.min(h,ky+.20*h);
-   line('#e8edf1',Math.max(1,w*.003),xScale,top,xScale,bottom);
+   const top=Math.max(0,ky-.20*sourceHeight),bottom=Math.min(h,ky+.20*sourceHeight);
+   if(bottom>=top)line('#e8edf1',Math.max(1,w*.003),xScale,top,xScale,bottom);
    c.font='bold '+fs*.75+'px system-ui';c.textAlign='right';c.textBaseline='middle';
    for(let k=-10;k<=10;k++){
-    const yy=ky+k*.02*h;if(yy<fs*.5||yy>h-fs*.5)continue;
+    const yy=ky+k*.02*sourceHeight;if(yy<fs*.5||yy>h-fs*.5)continue;
     const len=(k%2===0?.032:.018)*w;
     line(k===0?'#39f568':'#e8edf1',k===0?lw:Math.max(1,w*.002),xScale-len,yy,xScale,yy);
     if(k===0||k%2===0){c.fillStyle='rgba(10,20,28,.82)';c.fillRect(xScale-w*.15,yy-fs*.48,w*.11,fs*.96);c.fillStyle=k===0?'#39f568':'#fff';c.fillText(k===0?'0':(k>0?'+':'−')+Math.abs(k*2)+'%',xScale-len-4,yy);}
@@ -395,6 +447,7 @@ export function initSimpleJudge({loadModel}){
   if(ky!==null&&m.hip){
    c.setLineDash?.([Math.max(3,w*.01),Math.max(3,w*.008)]);line('#ff7777',Math.max(2,w*.004),hx,hy,xScale,hy);c.setLineDash?.([]);
    line('#fff',Math.max(2,w*.005),xScale,ky,xScale,hy);
+   if(view.scale>1){c.restore();return;} // Keep the enlarged anatomy unobstructed; the measurement remains in the panel.
    const g=simpleManualDepthGap(m.kneeY,m.hip,v.videoHeight),bar=fs*2.5,yy=Math.max(hy,ky)>h-bar?0:h-bar;
    c.fillStyle='rgba(10,20,28,.94)';c.fillRect(0,yy,w,bar);c.font='bold '+fs*.85+'px system-ui';c.textAlign='center';c.textBaseline='middle';c.fillStyle='white';
    const relation=g?.relation==='below'?say('מתחת לקו','Below line'):g?.relation==='above'?say('מעל לקו','Above line'):say('בגובה הקו','Level with line');
@@ -442,14 +495,19 @@ export function initSimpleJudge({loadModel}){
    if(!state.guideStage){const label=at<row.bottomAt-.12?say('ירידה','Descent'):Math.abs(at-row.bottomAt)<=.12?say('תחתית משוערת','Estimated bottom'):say('עלייה','Ascent');
    const fs=Math.max(12,w*.034);context.font='bold '+fs+'px system-ui';context.fillStyle='rgba(10,20,28,.88)';context.fillRect(0,0,w,fs*2.8);context.fillStyle='white';context.textAlign='center';context.fillText(label+' · '+at.toFixed(2)+'s',w/2,fs*1.1,w*.94);context.font=Math.max(10,w*.025)+'px system-ui';context.fillText(say('מרכזי מפרקים בלבד – לא שיפוט','Joint centres only – not a ruling'),w/2,fs*2.15,w*.94);}
   }
-  const manual=visibleManual(at);if(manual)drawManualGap(context,w,h,manual);
+  const manual=visibleManual(at);if(manual)drawManualGap(context,w,h,manual,state.adjustment?state.zoom:simpleZoomViewport());
   drawGuide(context,w,h,at);
  }
  function paint(){
   if(state.adjustment){const m=state.measurements.get(state.adjustment.key);if(!m||!v.paused||v.seeking||!sameFrame(v.currentTime,m.at))closeAdjustment();}
   syncQuickAdjustment();
   if(!state.mediaReady||!resize())return;
-  ctx.clearRect(0,0,overlay.width,overlay.height);marks(ctx,overlay.width,overlay.height,v.currentTime);
+  ctx.clearRect(0,0,overlay.width,overlay.height);
+  if(state.adjustment&&state.zoom.scale>1){
+   const q=state.zoom;
+   ctx.drawImage(v,q.left*v.videoWidth,q.top*v.videoHeight,q.span*v.videoWidth,q.span*v.videoHeight,0,0,overlay.width,overlay.height);
+  }
+  marks(ctx,overlay.width,overlay.height,v.currentTime);
  }
  function loop(){
   if(!v.paused||state.exporting){paint();state.raf=requestAnimationFrame(loop);}else state.raf=null;

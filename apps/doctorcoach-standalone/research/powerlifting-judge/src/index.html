@@ -16,6 +16,15 @@
   <p id="simpleStatus" role="status" aria-live="polite">בחרו סרטון כדי להתחיל</p>
   <button id="simpleCancel" type="button" class="quiet" hidden data-i="simpleCancel">ביטול</button>
   <div class="simple-screen"><video id="simplePlayer" controls playsinline muted hidden></video><canvas id="simpleOverlay" aria-hidden="true" hidden></canvas></div>
+  <section id="simpleZoomTools" class="simple-zoom-tools" hidden aria-label="Video zoom">
+   <div class="simple-zoom-actions">
+    <button id="simpleZoomOut" type="button" aria-label="הקטן זום">−</button>
+    <button id="simpleZoomReset" type="button" class="quiet" aria-label="אפס זום">1×</button>
+    <button id="simpleZoomIn" type="button" aria-label="הגדל זום">+</button>
+    <button id="simpleZoomPan" type="button" class="quiet" aria-pressed="false">הזז תמונה</button>
+   </div>
+   <p id="simpleZoomHint" class="muted"></p>
+  </section>
   <button id="simpleAdjustQuick" type="button" class="primary" hidden>סמן בפריים הנוכחי</button>
   <div id="simpleGuideTools" class="simple-guide-tools" hidden>
    <button id="simpleGuidePlay" type="button" class="primary">▶ נגן ניתוח מודרך</button>

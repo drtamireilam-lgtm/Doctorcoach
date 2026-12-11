@@ -84,6 +84,11 @@ try{
  await guide.locator('#simpleAdjustQuick').click();
  assert.match(await guide.locator('#simpleAdjustInfo').innerText(),/0.83s/);
  assert.ok(await guide.evaluate(()=>{const v=document.querySelector('#simplePlayer');return v.paused&&Math.abs(v.currentTime-.83)<.01;}));
+ await guide.locator('#simpleZoomIn').click();await guide.locator('#simpleZoomIn').click();
+ assert.equal(await guide.locator('#simpleZoomReset').innerText(),'2×');
+ assert.ok(await guide.evaluate(()=>{const v=document.querySelector('#simplePlayer');return v.paused&&Math.abs(v.currentTime-.83)<.01;}));
+ await guide.locator('#simpleZoomReset').click();
+ assert.equal(await guide.locator('#simpleZoomReset').innerText(),'1×');
  await guide.locator('#simpleAdjustDone').click();
  await guide.locator('[data-adjust-depth="0"]').click();
  await guide.waitForFunction(()=>!document.querySelector('#simpleAdjustTools').hidden);
@@ -96,7 +101,17 @@ try{
  assert.match(await guide.locator('#simpleAdjustMeasurement').innerText(),/מתחת לקו הברך.*px/);
  await guide.mouse.move(hip.x,hip.y);await guide.mouse.down();await guide.mouse.move(above.x,above.y,{steps:6});await guide.mouse.up();
  assert.match(await guide.locator('#simpleAdjustMeasurement').innerText(),/מעל לקו הברך.*px/);
+ const originalMeasure=await guide.locator('#simpleAdjustMeasurement').innerText();
+ await guide.locator('#simpleZoomIn').click();await guide.locator('#simpleZoomIn').click();
+ assert.equal(await guide.locator('#simpleAdjustMeasurement').innerText(),originalMeasure);
+ await guide.locator('#simpleZoomPan').click();
+ await oc.scrollIntoViewIfNeeded();const panBox=await oc.boundingBox();const px=panBox.x+panBox.width*.5,py=panBox.y+panBox.height*.5;
+ await guide.mouse.move(px,py);await guide.mouse.down();await guide.mouse.move(px+panBox.width*.1,py-panBox.height*.1,{steps:5});await guide.mouse.up();
+ assert.equal(await guide.locator('#simpleAdjustMeasurement').innerText(),originalMeasure);
+ await guide.locator('#simpleZoomPan').click();await guide.locator('#simpleZoomReset').click();
+ assert.equal(await guide.locator('#simpleAdjustMeasurement').innerText(),originalMeasure);
  await guide.locator('#simpleAdjustDone').click();
+ assert.equal(await guide.locator('#simpleZoomTools').isVisible(),false);
  assert.equal(await guide.locator('#simpleAdjustTools').isVisible(),false);
  assert.match(await guide.locator('#simpleEvents').innerText(),/סימון המשתמש, לא שיפוט רשמי/);
 

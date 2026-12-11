@@ -234,7 +234,7 @@ test('private reference audit separates timing from anatomical agreement and rec
 
 test('one upload automatically reaches multi-window timing-only guide without any user selection',async()=>{
  const {initSimpleJudge}=await import('../src/simple-judge.mjs');
- let player;const manualDraws=[];
+ let player;const manualDraws=[],zoomDraws=[];
  class E{
   constructor(){this.hidden=false;this.disabled=false;this.children=[];this.listeners={};this.textContent='';this.style={};this.dataset={};this.classList={add(){},remove(){},toggle(){}};}
   append(...n){this.children.push(...n);}replaceChildren(){this.children=[];}
@@ -242,7 +242,7 @@ test('one upload automatically reaches multi-window timing-only guide without an
   removeEventListener(k,cb){this.listeners[k]=(this.listeners[k]??[]).filter(x=>x!==cb);}
   emit(k,e){for(const f of [...(this.listeners[k]??[])])f(e);}
   getBoundingClientRect(){return {width:200,height:300,left:0,top:0};}
-  getContext(){return {clearRect(){},drawImage(){},save(){},restore(){},beginPath(){},moveTo(){},lineTo(){},stroke(){},fill(){},fillText(){},fillRect(){},arc(){manualDraws.push(1)},setLineDash(){},getImageData(x,y,w,h){
+  getContext(){return {clearRect(){},drawImage(...args){if(args.length===9)zoomDraws.push(args.slice(1));},save(){},restore(){},beginPath(){},moveTo(){},lineTo(){},stroke(){},fill(){},fillText(){},fillRect(){},arc(){manualDraws.push(1)},setLineDash(){},getImageData(x,y,w,h){
    const data=new Uint8ClampedArray(w*h*4),t=player.currentTime,cy=.328125*h+Math.round(.1640625*h*Math.max(0,1-Math.abs(t-2),1-Math.abs(t-6)));
    for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){
     const bg=yy<h*.19?((Math.floor(xx/7)+Math.floor(yy/6))%2?160:65):110;
@@ -252,7 +252,7 @@ test('one upload automatically reaches multi-window timing-only guide without an
    return {width:w,height:h,data};
   }};}
  }
- const ids=['simpleFile','simplePlayer','simpleOverlay','simpleStatus','simpleResults','simpleEvents','simpleSave','simpleCancel','simpleJudge','simpleSummary','simpleChecks','simpleVerdict','language','simpleGuideTools','simpleGuidePlay','simpleGuideInfo','simpleAdjustQuick','simpleAdjustTools','simpleAdjustInfo','simpleAdjustKnee','simpleAdjustHip','simpleAdjustClear','simpleAdjustDone','simpleAdjustMeasurement'];
+ const ids=['simpleFile','simplePlayer','simpleOverlay','simpleStatus','simpleResults','simpleEvents','simpleSave','simpleCancel','simpleJudge','simpleSummary','simpleChecks','simpleVerdict','language','simpleGuideTools','simpleGuidePlay','simpleGuideInfo','simpleAdjustQuick','simpleAdjustTools','simpleAdjustInfo','simpleAdjustKnee','simpleAdjustHip','simpleAdjustClear','simpleAdjustDone','simpleAdjustMeasurement','simpleZoomTools','simpleZoomIn','simpleZoomOut','simpleZoomReset','simpleZoomPan','simpleZoomHint'];
  const els=Object.fromEntries(ids.map(k=>[k,new E()]));player=els.simplePlayer;
  player.getContext=undefined;player.videoWidth=512;player.videoHeight=910;player.duration=8;player.readyState=2;player.seeking=false;player.paused=true;player._t=0;
  Object.defineProperty(player,'currentTime',{get(){return this._t},set(t){this._t=t;queueMicrotask(()=>this.emit('seeked'))}});
@@ -277,7 +277,24 @@ test('one upload automatically reaches multi-window timing-only guide without an
   els.simpleAdjustQuick.onclick();
   assert.equal(player.currentTime,3.5,'manual review must never seek to a model checkpoint');
   assert.equal(els.simpleAdjustTools.hidden,false);assert.match(els.simpleAdjustInfo.textContent,/3.50s/);
-  els.simpleAdjustDone.onclick();
+  // Zooming crops original video pixels, preserves the selected timestamp,
+  // and maps new annotations back into the original 910px frame.
+  assert.equal(els.simpleZoomTools.hidden,false);
+  els.simpleZoomIn.onclick();els.simpleZoomIn.onclick();
+  assert.equal(els.simpleZoomReset.textContent,'2×');
+  assert.deepEqual(zoomDraws.at(-1).slice(0,4),[128,227.5,256,455]);
+  const zoomPtr=(x,y)=>({clientX:x,clientY:y,pointerId:1,preventDefault(){}});
+  els.simpleOverlay.emit('pointerdown',zoomPtr(150,120));els.simpleOverlay.emit('pointerup',zoomPtr(150,120));
+  els.simpleOverlay.emit('pointerdown',zoomPtr(50,180));els.simpleOverlay.emit('pointerup',zoomPtr(50,180));
+  const measured=els.simpleAdjustMeasurement.textContent;assert.match(measured,/\+91 px.*\+10.0%/);
+  els.simpleZoomPan.onclick();
+  els.simpleOverlay.emit('pointerdown',zoomPtr(100,150));els.simpleOverlay.emit('pointermove',zoomPtr(150,180));els.simpleOverlay.emit('pointerup',zoomPtr(150,180));
+  assert.deepEqual(zoomDraws.at(-1).slice(0,4),[64,182,256,455]);
+  assert.equal(els.simpleAdjustMeasurement.textContent,measured,'panning never changes geometry');
+  els.simpleZoomPan.onclick();els.simpleZoomReset.onclick();
+  assert.equal(els.simpleZoomReset.textContent,'1×');assert.equal(els.simpleAdjustMeasurement.textContent,measured);
+  assert.equal(player.currentTime,3.5);
+  els.simpleAdjustDone.onclick();assert.equal(els.simpleZoomTools.hidden,true);
   const open=els.simpleEvents.children[0].children.find(e=>e.dataset?.adjustDepth==='0');assert.ok(open);
   await open.onclick();await new Promise(r=>setTimeout(r,5));
   assert.equal(els.simpleAdjustTools.hidden,false);assert.equal(els.simpleAdjustMeasurement.textContent.includes('px'),false);
@@ -296,7 +313,7 @@ test('one upload automatically reaches multi-window timing-only guide without an
   assert.match(els.simpleAdjustMeasurement.textContent,/מעל/);
   els.simpleAdjustDone.onclick();assert.equal(els.simpleAdjustTools.hidden,true);
   assert.ok(els.simpleEvents.children[0].children.some(e=>e.textContent.includes('מעל לקו הברך')));
-  manualDraws.length=0;player.currentTime=3.5;await new Promise(r=>setTimeout(r,5));assert.equal(manualDraws.length,0,'manual mark must not be carried to other frames');
+  manualDraws.length=0;player.currentTime=3.7;await new Promise(r=>setTimeout(r,5));assert.equal(manualDraws.length,0,'manual mark must not be carried to other frames');
   const open2=els.simpleEvents.children[1].children.find(e=>e.dataset?.adjustDepth==='1');assert.ok(open2);await open2.onclick();await new Promise(r=>setTimeout(r,5));
   assert.equal(els.simpleAdjustMeasurement.textContent.includes('px'),false,'marks must not leak between reps');
   els.simpleCancel.onclick();assert.equal(els.simpleAdjustTools.hidden,true);assert.equal(els.simpleAdjustQuick.hidden,true);
@@ -318,3 +335,15 @@ test('one upload automatically reaches multi-window timing-only guide without an
  assert.equal(simpleCanAdjustDepth({lift:'squat',rows:[]},0,8),false);
  assert.equal(simpleCanAdjustDepth({lift:'squat',rows:[{...row,anatomicalDepthVerified:true}]},0,8),false);
  });
+
+test('bounded zoom and pan preserve inverse mapping to source image coordinates',async()=>{
+ const {simpleZoomViewport,simpleZoomSourcePoint,simpleZoomPan}=await import('../src/simple-judge.mjs');
+ const full=simpleZoomViewport();assert.deepEqual(full,{scale:1,left:0,top:0,span:1});
+ const z=simpleZoomViewport(2,.5,.5);assert.deepEqual(z,{scale:2,left:.25,top:.25,span:.5});
+ assert.deepEqual(simpleZoomSourcePoint(z,.75,.4),{x:.625,y:.45});
+ const q=simpleZoomPan(z,.25,-.5);assert.deepEqual(q,{scale:2,left:.125,top:.5,span:.5});
+ assert.deepEqual(simpleZoomPan(z,5,-5),{scale:2,left:0,top:.5,span:.5});
+ assert.deepEqual(simpleZoomViewport(99,1,0),{scale:4,left:.75,top:0,span:.25});
+ assert.deepEqual(simpleZoomViewport(-2),full);
+ assert.equal(simpleZoomSourcePoint(q,NaN,.5),null);
+});
