@@ -5,6 +5,7 @@ import json,sys,math,statistics
 from pathlib import Path
 from PIL import Image
 from surface_dataset import sha
+from surface_training_integrity import alias, check_assignments
 from surface_landmark_model import consensus, LANDMARKS
 from surface_vision_bridge import rgb_digest,is_digest
 
@@ -25,6 +26,7 @@ def evaluate(doc,root,outputs):
     if doc.get('schema')!='dc-surface-review-v1':raise ValueError('Invalid review manifest')
     root=Path(root).resolve();frames=doc.get('frames',[])
     if len(frames)>20000:raise ValueError('Frame limit')
+    check_assignments(frames,root)
     index={};train_sessions=set();test_sessions=set();train_sources=set();test_sources=set();train_images=set();test_images=set()
     for f in frames:
         k=key(f)
@@ -53,7 +55,7 @@ def evaluate(doc,root,outputs):
         if f.get('split')!='holdout':continue
         labels=consensus(f);side=eligible_side(f)
         if labels is None or side is None:continue
-        eligible.add(k);sessions.add(f['sessionId']);counts['reviewedFrames']+=1
+        eligible.add(k);sessions.add(alias(f['sessionId']));counts['reviewedFrames']+=1
         if all(v['visible'] for v in labels.values()):counts['bothVisibleFrames']+=1
         else:counts['obscuredFrames']+=1
         path=(root/f['image']).resolve()

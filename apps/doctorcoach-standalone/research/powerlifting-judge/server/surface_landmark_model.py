@@ -4,6 +4,7 @@ import sys,json,hashlib,math
 from pathlib import Path
 import numpy as np
 from PIL import Image
+from surface_training_integrity import alias, check_assignments
 
 GRID=96
 LANDMARKS=("hipCrease","topOfKnee")
@@ -12,7 +13,7 @@ GATE={"trainSessions":6,"holdoutSessions":3,"trainVisible":48,"holdoutVisible":2
 def sha(p):
     with Path(p).open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
 def validpoint(p,w,h):
-    return isinstance(p,list) and len(p)==2 and all(isinstance(x,(int,float)) and math.isfinite(x) for x in p) and 0<=p[0]<w and 0<=p[1]<h
+    return isinstance(p,list) and len(p)==2 and all(type(x) in (int,float) and math.isfinite(x) for x in p) and 0<=p[0]<w and 0<=p[1]<h
 
 def consensus(frame):
     w,h=frame["width"],frame["height"];reviews=frame.get("reviews",[])
@@ -20,7 +21,9 @@ def consensus(frame):
     for r in reviews:
         # Independence and athlete/side are reviewer attestations, not inferred.
         if all(r.get(k)==frame.get(k) and frame.get(k) is not None for k in ("frameId","sourceSha256","imageSha256","frameIndex")) and r.get("independent") is True and r.get("athleteConfirmed") is True and r.get("sameSideConfirmed") is True and r.get("side") in ("left","right") and r.get("reviewerId"):
-            rs[r["reviewerId"]]=r
+            reviewer = alias(r["reviewerId"])
+            if not reviewer or reviewer in rs:return None
+            rs[reviewer]=r
     if len(rs)<2:return None
     rr=list(rs.values())
     if len({r["side"] for r in rr})!=1:return None
@@ -43,6 +46,7 @@ def readiness(doc,root):
     if doc.get("schema")!="dc-surface-review-v1":raise ValueError("Unknown dataset schema")
     frames=doc.get("frames",[])
     if len(frames)>20000:raise ValueError("Frame limit")
+    check_assignments(frames,root)
     sessions={"train":set(),"holdout":set()};sources={"train":set(),"holdout":set()};images={"train":set(),"holdout":set()}
     counts={"trainVisible":0,"holdoutVisible":0,"trainObscured":0,"holdoutObscured":0}
     admitted=[];ignored=0;all_ids=set()
@@ -57,7 +61,7 @@ def readiness(doc,root):
         labels=consensus(f);split=f.get("split","unassigned")
         if labels is None or split not in sessions:ignored+=1;continue
         if not f.get("sessionId") or not f.get("sourceSha256"):raise ValueError("Missing grouping")
-        sessions[split].add(f["sessionId"]);sources[split].add(f["sourceSha256"]);images[split].add(f["imageSha256"])
+        sessions[split].add(alias(f["sessionId"]));sources[split].add(f["sourceSha256"]);images[split].add(f["imageSha256"])
         if all(v["visible"] for v in labels.values()):counts[split+"Visible"]+=1
         if any(not v["visible"] for v in labels.values()):counts[split+"Obscured"]+=1
         admitted.append((f,labels,split,image))
@@ -69,7 +73,7 @@ def readiness(doc,root):
 def roi_crop(img,roi):
     w,h=img.size
     u=[roi.get(k) for k in ("x","y","width","height")]
-    if not all(isinstance(x,(int,float)) and math.isfinite(x) for x in u):raise ValueError("Invalid ROI")
+    if not all(type(x) in (int,float) and math.isfinite(x) for x in u):raise ValueError("Invalid ROI")
     x,y,rw,rh=u
     if not (x>=0 and y>=0 and rw>0 and rh>0 and x+rw<=1.00001 and y+rh<=1.00001):raise ValueError("Invalid ROI bounds")
     box=(round(x*w),round(y*h),round((x+rw)*w),round((y+rh)*h))
