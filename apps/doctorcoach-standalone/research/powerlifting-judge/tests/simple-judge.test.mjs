@@ -43,7 +43,7 @@ test('file selection alone invokes model scan and returns a clear result without
   getBoundingClientRect(){return {width:200,height:300,left:10,top:20};}
   getContext(){return {clearRect(){},drawImage(){},getImageData(x,y,w,h){return {width:w,height:h,data:new Uint8ClampedArray(w*h*4)};},save(){},restore(){},beginPath(){},moveTo(x,y){draws.push(['move',x,y]);},lineTo(x,y){draws.push(['line',x,y]);},stroke(){},fill(){},setLineDash(){},arc(x,y,r){draws.push(['arc',x,y,r]);},fillRect(){},fillText(t){draws.push(['text',t]);}};}
  }
- const ids=['simpleFile','simplePlayer','simpleOverlay','simpleStatus','simpleResults','simpleEvents','simpleSave','simpleCancel','simpleJudge','simpleSummary','simpleChecks','simpleVerdict','language','simpleDepthTools','simpleDepthInfo','simpleDepthMark','simpleDepthCancel','simpleDepthReset','simpleGuideTools','simpleGuidePlay','simpleGuideInfo'];
+ const ids=['simpleFile','simplePlayer','simpleOverlay','simpleStatus','simpleResults','simpleEvents','simpleSave','simpleCancel','simpleJudge','simpleSummary','simpleChecks','simpleVerdict','language','simpleDepthTools','simpleDepthInfo','simpleDepthMark','simpleDepthCancel','simpleDepthReset','simpleGuideTools','simpleGuidePlay','simpleGuideInfo','simpleAdjustQuick','simpleAdjustTools','simpleAdjustInfo','simpleAdjustKnee','simpleAdjustHip','simpleAdjustClear','simpleAdjustDone','simpleAdjustMeasurement'];
  const els=Object.fromEntries(ids.map(k=>[k,new E()]));
  const player=els.simplePlayer;
  player.getContext=undefined;player.videoWidth=512;player.videoHeight=910;player.duration=.8;player.readyState=2;player.seeking=false;player.paused=true;player._t=0;
@@ -63,6 +63,19 @@ test('file selection alone invokes model scan and returns a clear result without
   assert.equal(els.simpleDepthMark.onclick,undefined);
   assert.equal(draws.filter(d=>d[0]==='arc').length,0);
   assert.match(els.simpleChecks.textContent,/צלמ|צילום|תמונה/);
+  assert.equal(player.currentTime,0);
+  assert.equal(els.simpleAdjustQuick.hidden,false,'no detection must still allow manual frame selection');
+  player.currentTime=.37;await new Promise(r=>setTimeout(r,5));
+  els.simpleAdjustQuick.onclick();
+  assert.equal(player.currentTime,.37);assert.equal(els.simpleAdjustTools.hidden,false);
+  assert.match(els.simpleAdjustInfo.textContent,/0.37s/);
+  const ptr=(x,y)=>({clientX:x,clientY:y,pointerId:1,preventDefault(){}});
+  els.simpleOverlay.emit('pointerdown',ptr(160,150));els.simpleOverlay.emit('pointerup',ptr(160,150));
+  els.simpleOverlay.emit('pointerdown',ptr(70,180));els.simpleOverlay.emit('pointerup',ptr(70,180));
+  assert.match(els.simpleAdjustMeasurement.textContent,/מתחת.*px/);
+  player.currentTime=.5;await new Promise(r=>setTimeout(r,5));
+  assert.equal(els.simpleAdjustTools.hidden,true);assert.equal(els.simpleAdjustQuick.hidden,false);
+  els.simpleAdjustQuick.onclick();assert.doesNotMatch(els.simpleAdjustMeasurement.textContent,/px/);
  }finally{globalThis.document=old;}
 });
 
@@ -204,7 +217,7 @@ test('private reference audit separates timing from anatomical agreement and rec
  assert.equal(compareSquatReference({...caseInfo,sha256:'b'.repeat(64)},{status:'completed',lift:'squat',rows:[]}).status,'unlabeled');
 });
 
- test('default upload-only markup does not expose an editor until a timed candidate is selected',async()=>{
+ test('default upload-only markup keeps the optional current-frame editor hidden initially',async()=>{
  const {readFile}=await import('node:fs/promises');const markup=(await readFile(new URL('../src/index.html',import.meta.url),'utf8')).split(' <div id="researchWorkspace"')[0];
  assert.doesNotMatch(markup,/simpleDepthMark|simpleDepthTools|simpleDepthReset/);
  assert.match(markup,/id="simpleAdjustTools"[^>]*hidden/);
@@ -259,6 +272,12 @@ test('one upload automatically reaches multi-window timing-only guide without an
   assert.equal(els.simpleOverlay.listeners.click?.length??0,0);
   assert.equal(els.simpleAdjustTools.hidden,true);
   await new Promise(r=>setTimeout(r,5));assert.equal(els.simpleAdjustQuick.hidden,false);
+  assert.equal(player.currentTime,0,'automatic timing does not jump to a candidate');
+  player.currentTime=3.5;await new Promise(r=>setTimeout(r,5));
+  els.simpleAdjustQuick.onclick();
+  assert.equal(player.currentTime,3.5,'manual review must never seek to a model checkpoint');
+  assert.equal(els.simpleAdjustTools.hidden,false);assert.match(els.simpleAdjustInfo.textContent,/3.50s/);
+  els.simpleAdjustDone.onclick();
   const open=els.simpleEvents.children[0].children.find(e=>e.dataset?.adjustDepth==='0');assert.ok(open);
   await open.onclick();await new Promise(r=>setTimeout(r,5));
   assert.equal(els.simpleAdjustTools.hidden,false);assert.equal(els.simpleAdjustMeasurement.textContent.includes('px'),false);

@@ -55,7 +55,16 @@ try{
  assert.equal(await page.getByRole('button',{name:'סקוואט',exact:true}).filter({visible:true}).count(),0);
  assert.equal(await page.locator('#simpleDepthMark').count(),0);
  assert.equal(await page.locator('#simpleDepthTools').count(),0);
- assert.equal(await page.locator('#simpleAdjustTools').isVisible(),false);assert.equal(await page.locator('#simpleAdjustQuick').isVisible(),false);
+ assert.equal(await page.locator('#simpleAdjustTools').isVisible(),false);assert.equal(await page.locator('#simpleAdjustQuick').isVisible(),true);
+ assert.equal(await page.locator('#simplePlayer').evaluate(v=>v.currentTime),0);
+ // The no-detection case must allow free choice of frame via the normal player.
+ await page.locator('#simplePlayer').evaluate(v=>{v.currentTime=.73;});
+ await page.waitForFunction(()=>{const v=document.querySelector('#simplePlayer');return !v.seeking&&Math.abs(v.currentTime-.73)<.01;});
+ await page.locator('#simpleAdjustQuick').click();
+ assert.ok(await page.locator('#simpleAdjustTools').isVisible());
+ assert.match(await page.locator('#simpleAdjustInfo').innerText(),/0.73s/);
+ assert.ok(await page.evaluate(()=>{const v=document.querySelector('#simplePlayer');return v.paused&&Math.abs(v.currentTime-.73)<.01;}));
+ await page.locator('#simpleAdjustDone').click();
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  assert.deepEqual(errors,[]);
  console.log('PASS actual pinned MediaPipe model initialization + automatic one-upload scan + honest no-subject outcome, synthetic blank clip');
@@ -69,6 +78,13 @@ try{
  assert.equal(await guide.locator('#simpleDepthTools').count(),0);
  assert.equal(await guide.locator('#simpleAdjustTools').isVisible(),false);
  const findings=await guide.locator('#simpleEvents').innerText();assert.match(findings,/עומק חוקי.*לא אומת/s);assert.doesNotMatch(findings,/יחס מרכז ירך/);
+ // Seek to a frame not proposed by the model, then use the one-tap marker.
+ await guide.locator('#simplePlayer').evaluate(v=>{v.currentTime=.83;});
+ await guide.waitForFunction(()=>!document.querySelector('#simplePlayer').seeking);
+ await guide.locator('#simpleAdjustQuick').click();
+ assert.match(await guide.locator('#simpleAdjustInfo').innerText(),/0.83s/);
+ assert.ok(await guide.evaluate(()=>{const v=document.querySelector('#simplePlayer');return v.paused&&Math.abs(v.currentTime-.83)<.01;}));
+ await guide.locator('#simpleAdjustDone').click();
  await guide.locator('[data-adjust-depth="0"]').click();
  await guide.waitForFunction(()=>!document.querySelector('#simpleAdjustTools').hidden);
  assert.ok(await guide.evaluate(()=>{const v=document.querySelector('#simplePlayer');return v.paused&&Math.abs(v.currentTime-Number(document.querySelector('[data-rep]').dataset.bottomAt))<.03;}));

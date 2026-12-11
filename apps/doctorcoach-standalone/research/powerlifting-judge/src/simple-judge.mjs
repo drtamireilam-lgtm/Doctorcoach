@@ -234,15 +234,15 @@ export function initSimpleJudge({loadModel}){
  const en=()=>doc.documentElement.lang==='en';
  const say=(he,english)=>en()?english:he;
  const statusText=(he,english)=>{status.textContent=say(he,english);};
- const state={epoch:0,url:null,samples:[],frames:[],report:null,barRows:[],measurements:new Map(),adjustment:null,editSerial:0,dragging:null,guiding:false,guideId:0,guideStage:null,running:false,exporting:false,raf:null,recorder:null};
+ const state={epoch:0,url:null,mediaReady:false,samples:[],frames:[],report:null,barRows:[],measurements:new Map(),adjustment:null,editSerial:0,dragging:null,guiding:false,guideId:0,guideStage:null,running:false,exporting:false,raf:null,recorder:null};
  const finite=Number.isFinite;
- const setBusy=busy=>{state.running=busy;file.disabled=busy||state.exporting;cancel.hidden=!busy&&!state.exporting;save.disabled=busy||state.exporting||!state.report;v.controls=!busy&&!state.exporting&&!state.guiding;syncGuideUI();};
+ const setBusy=busy=>{state.running=busy;file.disabled=busy||state.exporting;cancel.hidden=!busy&&!state.exporting;save.disabled=busy||state.exporting||!state.report;v.controls=!busy&&!state.exporting&&!state.guiding;syncGuideUI();syncQuickAdjustment();};
  function stop(){
   state.epoch++;closeAdjustment();stopGuided();v.pause();if(state.recorder?.state==='recording')state.recorder.stop();
   state.exporting=false;state.guideStage=null;v.playbackRate=1;setBusy(false);
  }
  function clear(){
-  stop();state.samples=[];state.frames=[];state.report=null;state.barRows=[];state.measurements.clear();state.guideStage=null;v.playbackRate=1;results.hidden=true;events.replaceChildren();el('simpleSummary').textContent='';el('simpleChecks').textContent='';
+  stop();state.mediaReady=false;state.samples=[];state.frames=[];state.report=null;state.barRows=[];state.measurements.clear();state.guideStage=null;v.playbackRate=1;results.hidden=true;events.replaceChildren();el('simpleSummary').textContent='';el('simpleChecks').textContent='';
   save.hidden=true;overlay.hidden=true;if(el('simpleGuideTools'))el('simpleGuideTools').hidden=true;if(el('simpleAdjustQuick'))el('simpleAdjustQuick').hidden=true;
   if(state.url)URL.revokeObjectURL(state.url);state.url=null;v.removeAttribute('src');v.load();v.hidden=true;
  }
@@ -268,15 +268,22 @@ export function initSimpleJudge({loadModel}){
   return true;
  }
  const activeRow=at=>state.report?.rows.find(r=>at>=(r.descentStart??r.bottomAt)-.12&&at<=r.ascentEnd+.12);
- // Only accessible after an automatic estimated checkpoint is available.
+ // Manual review is independent of model/timing output. A marker belongs
+ // only to the decoded frame the user chose, never to a guessed bottom.
  const adjustPanel=()=>el('simpleAdjustTools');
+ const sameFrame=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<.008;
+ const manualAt=at=>[...state.measurements.values()].find(m=>sameFrame(m.at,at));
+ function canUseManualFrame(){
+  return state.mediaReady&&!state.running&&!state.exporting&&!state.guiding&&!v.seeking&&v.readyState>=2&&Number.isFinite(v.currentTime)&&v.currentTime>=0&&v.currentTime<=v.duration&&!!v.videoWidth&&!!v.videoHeight;
+ }
  function syncQuickAdjustment(){
   const button=el('simpleAdjustQuick');if(!button)return;
-  const rep=state.report?.rows?.findIndex((r,i)=>simpleCanAdjustDepth(state.report,i,v.duration)&&Math.abs(v.currentTime-r.bottomAt)<=.02)??-1;
-  button.hidden=rep<0||!v.paused||v.seeking||state.running||state.exporting||!!state.adjustment;
-  if(!button.hidden){button.textContent=state.report.lift==='bar'?say('אם זה סקוואט: מדידת עומק אופציונלית','If this is a squat: optional depth measurement'):say('מדידת עומק אופציונלית','Optional depth measurement');button.onclick=()=>openAdjustment(rep);}
+  button.hidden=!canUseManualFrame()||!!state.adjustment;
+  if(!button.hidden){
+   button.textContent=v.paused?say('סמן בפריים הנוכחי','Mark current frame'):say('עצור וסמן בפריים הנוכחי','Pause and mark current frame');
+   button.onclick=()=>{if(!canUseManualFrame())return;v.pause();openCurrentAdjustment();};
+  }
  }
-
  function closeAdjustment(){
   state.editSerial++;state.adjustment=null;state.dragging=null;
   overlay.classList?.remove('simple-adjust-picking');
@@ -286,12 +293,7 @@ export function initSimpleJudge({loadModel}){
  function visibleManual(at){
   if(!state.exporting&&!v.paused)return null;
   if(state.guideStage&&state.guideStage.phase!=='bottom')return null;
-  if(state.guideStage?.phase==='bottom'){
-   const m=state.measurements.get(state.guideStage.rep);
-   return m&&Math.abs(at-m.at)<=.02?m:null;
-  }
-  const m=state.adjustment?state.measurements.get(state.adjustment.rep):[...state.measurements.values()].find(x=>Math.abs(at-x.at)<=.02);
-  return m&&Math.abs(at-m.at)<=.02?m:null;
+  return manualAt(at)??null;
  }
  function measurementText(g){
   if(!g)return say('מקמו את שני הסמנים רק אם הם נראים בבירור.','Place both markers only if they are clearly visible.');
@@ -301,31 +303,39 @@ export function initSimpleJudge({loadModel}){
  }
  function syncAdjustment(){
   const t=adjustPanel();if(!t)return;
-  const e=state.adjustment,m=e&&state.measurements.get(e.rep);t.hidden=!e||!m;if(!e||!m)return;
-  if(el('simpleAdjustTitle'))el('simpleAdjustTitle').textContent=say('מדידת עומק אופציונלית','Optional depth measurement');
+  const e=state.adjustment,m=e&&state.measurements.get(e.key);t.hidden=!e||!m;if(!e||!m)return;
+  if(el('simpleAdjustTitle'))el('simpleAdjustTitle').textContent=say('מדידה בפריים שבחרת','Measure selected frame');
   el('simpleAdjustKnee').textContent=say('קו ברך ירוק','Green knee line');
   el('simpleAdjustHip').textContent=say('נקודת ירך אדומה','Red hip point');
   el('simpleAdjustClear').textContent=say('נקה','Clear');
-  el('simpleAdjustDone').textContent=say('סיום','Done');
+  el('simpleAdjustDone').textContent=say('סיום סימון','Done marking');
+  if(el('simpleAdjustResume'))el('simpleAdjustResume').textContent=say('▶ המשך ניגון','▶ Resume playback');
   el('simpleAdjustKnee').setAttribute?.('aria-pressed',String(e.handle==='knee'));
   el('simpleAdjustHip').setAttribute?.('aria-pressed',String(e.handle==='hip'));
-  el('simpleAdjustInfo').textContent=say('פריים עצירה משוער · ','Estimated checkpoint · ')+m.at.toFixed(2)+'s · '+(e.handle==='knee'?say('געו בגבול העליון של הברך כדי למקם קו אופקי, או גררו את הקו.','Tap the top of the knee to place the horizontal line, or drag it.'):say('געו בקפל הירך כדי למקם את הנקודה, או גררו אותה.','Tap the hip crease to place the point, or drag it.'))+' '+say('אם נקודה מוסתרת, אל תסמנו אותה.','Do not mark a hidden point.');
+  el('simpleAdjustInfo').textContent=say('פריים שנבחר · ','Selected frame · ')+m.at.toFixed(2)+'s · '+(e.handle==='knee'?say('געו בגבול העליון של הברך כדי למקם קו אופקי, או גררו את הקו.','Tap the top of the knee to place the horizontal line, or drag it.'):say('געו בקפל הירך כדי למקם את הנקודה, או גררו אותה.','Tap the hip crease to place the point, or drag it.'))+' '+say('אם נקודה מוסתרת, אל תסמנו אותה.','Do not mark a hidden point.');
   el('simpleAdjustMeasurement').textContent=measurementText(simpleManualDepthGap(m.kneeY,m.hip,v.videoHeight));
+ }
+ function openCurrentAdjustment(rep=null){
+  if(!adjustPanel()||!canUseManualFrame()||!v.paused)return;
+  closeAdjustment();
+  const at=v.currentTime,old=manualAt(at);
+  const key=old?.key??(rep===null?'frame:'+at:rep);
+  if(!old)state.measurements.set(key,{key,rep,at,kneeY:null,hip:null});
+  state.adjustment={key,handle:'knee'};overlay.hidden=false;overlay.classList?.add('simple-adjust-picking');
+  syncAdjustment();paint();overlay.scrollIntoView?.({block:'center'});
  }
  async function openAdjustment(rep){
   if(!adjustPanel()||state.running||state.exporting||!simpleCanAdjustDepth(state.report,rep,v.duration))return;
   stopGuided();closeAdjustment();v.pause();const token=state.epoch,serial=state.editSerial,row=state.report.rows[rep];
   try{
    await seek(row.bottomAt,token);
-   if(token!==state.epoch||serial!==state.editSerial||!v.paused||v.seeking||Math.abs(v.currentTime-row.bottomAt)>.02)return;
-   const old=state.measurements.get(rep);
-   if(!old||Math.abs(old.at-v.currentTime)>.02)state.measurements.set(rep,{rep,at:v.currentTime,kneeY:null,hip:null});
-   state.adjustment={rep,handle:'knee'};overlay.classList?.add('simple-adjust-picking');syncAdjustment();paint();overlay.scrollIntoView?.({block:'center'});
+   if(token!==state.epoch||serial!==state.editSerial||!v.paused||v.seeking||!sameFrame(v.currentTime,row.bottomAt))return;
+   openCurrentAdjustment(rep);
   }catch{if(token===state.epoch&&serial===state.editSerial)statusText('לא ניתן לעצור בפריים הזה.','Could not pause at this frame.');}
  }
  function editPoint(e,initial=false){
-  const vEdit=state.adjustment,m=vEdit&&state.measurements.get(vEdit.rep);
-  if(!m||!v.paused||v.seeking||state.running||state.exporting||Math.abs(v.currentTime-m.at)>.02)return;
+  const vEdit=state.adjustment,m=vEdit&&state.measurements.get(vEdit.key);
+  if(!m||!v.paused||v.seeking||state.running||state.exporting||!sameFrame(v.currentTime,m.at))return;
   const rect=overlay.getBoundingClientRect();if(!rect.width||!rect.height)return;
   const nx=(e.clientX-rect.left)/rect.width,ny=(e.clientY-rect.top)/rect.height;
   if(!Number.isFinite(nx)||!Number.isFinite(ny)||(initial&&(nx<0||nx>1||ny<0||ny>1)))return;
@@ -345,7 +355,7 @@ export function initSimpleJudge({loadModel}){
  function finishDrag(e){
   if(!state.dragging||state.dragging.pointerId!==e.pointerId)return;
   const handle=state.dragging.handle;state.dragging=null;
-  const a=state.adjustment,m=a&&state.measurements.get(a.rep);
+  const a=state.adjustment,m=a&&state.measurements.get(a.key);
   if(a&&m&&handle==='knee'&&!m.hip)a.handle='hip';
   try{overlay.releasePointerCapture?.(e.pointerId);}catch{}syncAdjustment();paint();
  }
@@ -356,8 +366,9 @@ export function initSimpleJudge({loadModel}){
   overlay.addEventListener('pointerup',finishDrag);overlay.addEventListener('pointercancel',finishDrag);
   el('simpleAdjustKnee').onclick=()=>{if(state.adjustment){state.adjustment.handle='knee';syncAdjustment();}};
   el('simpleAdjustHip').onclick=()=>{if(state.adjustment){state.adjustment.handle='hip';syncAdjustment();}};
-  el('simpleAdjustClear').onclick=()=>{const e=state.adjustment,m=e&&state.measurements.get(e.rep);if(m){m.kneeY=null;m.hip=null;e.handle='knee';syncAdjustment();paint();}};
-  el('simpleAdjustDone').onclick=()=>{closeAdjustment();show();};
+  el('simpleAdjustClear').onclick=()=>{const e=state.adjustment,m=e&&state.measurements.get(e.key);if(m){m.kneeY=null;m.hip=null;e.handle='knee';syncAdjustment();paint();}};
+  el('simpleAdjustDone').onclick=()=>{closeAdjustment();if(state.report)show();else paint();};
+  if(el('simpleAdjustResume'))el('simpleAdjustResume').onclick=()=>{closeAdjustment();if(state.report)show();v.play().catch(()=>paint());};
  }
  function drawManualGap(c,w,h,m){
   if(!m||m.kneeY===null&&!m.hip)return;
@@ -423,7 +434,7 @@ export function initSimpleJudge({loadModel}){
  }
  function marks(context,w,h,at){
   const row=activeRow(at),s=simpleNearestSample(state.samples,at);
-  if(row&&s){
+  if(row&&s&&!state.adjustment){
    const p=s.points;
    context.lineWidth=Math.max(2,w*.004);context.strokeStyle='#82eccb';context.fillStyle='#82eccb';
    for(const [i,j] of POSE_EDGES){if(!p[i]||!p[j])continue;context.beginPath();context.moveTo(p[i].x*w,p[i].y*h);context.lineTo(p[j].x*w,p[j].y*h);context.stroke();}
@@ -435,15 +446,15 @@ export function initSimpleJudge({loadModel}){
   drawGuide(context,w,h,at);
  }
  function paint(){
-  if(state.adjustment){const m=state.measurements.get(state.adjustment.rep);if(!m||!v.paused||v.seeking||Math.abs(v.currentTime-m.at)>.02)closeAdjustment();}
+  if(state.adjustment){const m=state.measurements.get(state.adjustment.key);if(!m||!v.paused||v.seeking||!sameFrame(v.currentTime,m.at))closeAdjustment();}
   syncQuickAdjustment();
-  if(!resize()||!state.report)return;
+  if(!state.mediaReady||!resize())return;
   ctx.clearRect(0,0,overlay.width,overlay.height);marks(ctx,overlay.width,overlay.height,v.currentTime);
  }
  function loop(){
   if(!v.paused||state.exporting){paint();state.raf=requestAnimationFrame(loop);}else state.raf=null;
  }
- v.addEventListener('play',()=>{closeAdjustment();if(state.raf===null)loop();});for(const e of ['seeked','pause','timeupdate'])v.addEventListener(e,paint);
+ v.addEventListener('play',()=>{closeAdjustment();if(state.raf===null)loop();});for(const e of ['seeking','seeked','pause','timeupdate','loadeddata'])v.addEventListener(e,paint);
  function syncGuideUI(){
   const tools=el('simpleGuideTools');if(!tools)return;
   const plan=simpleGuidedPlan(state.report,v.duration),toggle=el('simpleGuidePlay'),message=el('simpleGuideInfo');
@@ -506,7 +517,7 @@ export function initSimpleJudge({loadModel}){
     if(Number.isFinite(check.at)){const jump=doc.createElement('button');jump.type='button';jump.className='quiet';jump.textContent=say('צפה בפריים ','View frame ')+check.at.toFixed(2)+'s';jump.onclick=()=>{if(state.exporting)return;closeAdjustment();stopGuided();v.pause();v.currentTime=check.at;};line.append(jump);}
     item.append(line);
    }
-   const manual=state.measurements.get(n),gap=manual&&simpleManualDepthGap(manual.kneeY,manual.hip,v.videoHeight);
+   const manual=manualAt(row.bottomAt),gap=manual&&simpleManualDepthGap(manual.kneeY,manual.hip,v.videoHeight);
    if(gap){const summary=doc.createElement('p');summary.className='simple-adjust-measurement';summary.textContent=measurementText(gap);item.append(summary);}
    if(adjustPanel()&&simpleCanAdjustDepth(r,n,v.duration)){
     const edit=doc.createElement('button');edit.type='button';edit.className='quiet simple-adjust-open';if(edit.dataset)edit.dataset.adjustDepth=String(n);
@@ -525,7 +536,6 @@ export function initSimpleJudge({loadModel}){
    state.samples=[];state.report={lift:'bar',rows:state.barRows,reason:'bar-only',coverage:0,officialJudgment:null};
   }else if(!state.report.rows.length&&!state.frames.length)state.report={...state.report,reason:'model'};
   show();
-  if(state.report.rows.length)v.currentTime=state.report.rows[0].bottomAt;
  }
  async function analyze(f){
   clear();const token=state.epoch;
@@ -536,7 +546,7 @@ export function initSimpleJudge({loadModel}){
    state.url=URL.createObjectURL(f);v.hidden=false;
    await waitEvent('loadeddata',token,()=>{v.src=state.url;v.load();},()=>false);
    if(!finite(v.duration)||v.duration<=0||v.duration>60)throw Error('duration');
-   v.pause();statusText('טוענים מנגנון ניתוח…','Loading analysis…');
+   state.mediaReady=true;v.pause();statusText('טוענים מנגנון ניתוח…','Loading analysis…');
    let model;try{model=await loadModel();}catch{model=null;}if(token!==state.epoch)return;
    const frameCanvas=doc.createElement('canvas'),scale=Math.min(1,512/Math.max(v.videoWidth,v.videoHeight));frameCanvas.width=Math.max(16,Math.round(v.videoWidth*scale/2)*2);frameCanvas.height=Math.max(16,Math.round(v.videoHeight*scale/2)*2);
    const frameCtx=frameCanvas.getContext('2d',{willReadFrequently:true});
@@ -566,6 +576,8 @@ export function initSimpleJudge({loadModel}){
     state.barRows=simpleAutomaticBarRows(scanner.finish(),sideScanner.finish(),yellowScanner.finish(),v.duration);
    }
    if(token!==state.epoch)return;
+   // Give normal playback back at the start, not at an estimated checkpoint.
+   await seek(0,token);if(token!==state.epoch)return;
    setBusy(false);selectReport();
    statusText(state.barRows.length?'נמצאו נקודות היפוך משוערות; אנטומיה לא אומתה':'הניתוח הסתיים',state.barRows.length?'Estimated reversals found; anatomy unverified':'Analysis complete');
   }catch(e){if(token!==state.epoch)return;state.samples=[];state.report=null;statusText(e.message==='duration'?'יש לבחור סרטון עד 60 שניות.':e.message==='model'?'לא ניתן לנתח: מנגנון זיהוי הגוף לא נטען. בדקו חיבור ורעננו.':'לא ניתן לקרוא את פריימי הסרטון במכשיר. נסו MP4 קצר.',e.message==='duration'?'Choose a clip up to 60 seconds.':e.message==='model'?'Could not analyze: pose model failed to load. Check connection and refresh.':'Could not read video frames on this device. Try a short MP4.');}

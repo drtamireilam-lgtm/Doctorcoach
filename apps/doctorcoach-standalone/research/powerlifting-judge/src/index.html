@@ -16,11 +16,11 @@
   <p id="simpleStatus" role="status" aria-live="polite">בחרו סרטון כדי להתחיל</p>
   <button id="simpleCancel" type="button" class="quiet" hidden data-i="simpleCancel">ביטול</button>
   <div class="simple-screen"><video id="simplePlayer" controls playsinline muted hidden></video><canvas id="simpleOverlay" aria-hidden="true" hidden></canvas></div>
+  <button id="simpleAdjustQuick" type="button" class="primary" hidden>סמן בפריים הנוכחי</button>
   <div id="simpleGuideTools" class="simple-guide-tools" hidden>
    <button id="simpleGuidePlay" type="button" class="primary">▶ נגן ניתוח מודרך</button>
    <p id="simpleGuideInfo" role="status" aria-live="polite">עצירה בנקודת התנועה המשוערת, עלייה איטית וסיכום בסיום.</p>
   </div>
-  <button id="simpleAdjustQuick" type="button" class="quiet" hidden>מדידת עומק אופציונלית</button>
   <section id="simpleAdjustTools" class="simple-adjust-tools" hidden>
    <strong id="simpleAdjustTitle">מדידת עומק אופציונלית</strong>
    <p id="simpleAdjustInfo" role="status" aria-live="polite"></p>
@@ -28,7 +28,8 @@
     <button id="simpleAdjustKnee" type="button">קו ברך ירוק</button>
     <button id="simpleAdjustHip" type="button">נקודת ירך אדומה</button>
     <button id="simpleAdjustClear" type="button" class="quiet">נקה</button>
-    <button id="simpleAdjustDone" type="button" class="primary">סיום</button>
+    <button id="simpleAdjustDone" type="button" class="quiet">סיום סימון</button>
+    <button id="simpleAdjustResume" type="button" class="primary">▶ המשך ניגון</button>
    </div>
    <p id="simpleAdjustMeasurement" class="simple-adjust-measurement" role="status" aria-live="polite"></p>
   </section>
