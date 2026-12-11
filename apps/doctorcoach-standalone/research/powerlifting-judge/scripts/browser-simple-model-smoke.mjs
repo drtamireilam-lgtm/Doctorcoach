@@ -55,6 +55,7 @@ try{
  assert.equal(await page.getByRole('button',{name:'סקוואט',exact:true}).filter({visible:true}).count(),0);
  assert.equal(await page.locator('#simpleDepthMark').count(),0);
  assert.equal(await page.locator('#simpleDepthTools').count(),0);
+ assert.equal(await page.locator('#simpleAdjustTools').isVisible(),false);assert.equal(await page.locator('#simpleAdjustQuick').isVisible(),false);
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  assert.deepEqual(errors,[]);
  console.log('PASS actual pinned MediaPipe model initialization + automatic one-upload scan + honest no-subject outcome, synthetic blank clip');
@@ -66,7 +67,23 @@ try{
  assert.match(await guide.locator('#simpleSummary').innerText(),/סקוואט/);
  assert.equal(await guide.locator('#simpleGuideTools').isVisible(),true);
  assert.equal(await guide.locator('#simpleDepthTools').count(),0);
+ assert.equal(await guide.locator('#simpleAdjustTools').isVisible(),false);
  const findings=await guide.locator('#simpleEvents').innerText();assert.match(findings,/עומק חוקי.*לא אומת/s);assert.doesNotMatch(findings,/יחס מרכז ירך/);
+ await guide.locator('[data-adjust-depth="0"]').click();
+ await guide.waitForFunction(()=>!document.querySelector('#simpleAdjustTools').hidden);
+ assert.ok(await guide.evaluate(()=>{const v=document.querySelector('#simplePlayer');return v.paused&&Math.abs(v.currentTime-Number(document.querySelector('[data-rep]').dataset.bottomAt))<.03;}));
+ const oc=guide.locator('#simpleOverlay'),ob=await oc.boundingBox();assert.ok(ob&&ob.width>0&&ob.height>0);
+ const point=(x,y)=>({x:ob.x+ob.width*x,y:ob.y+ob.height*y});
+ // Place knee reference, then hip point. Drag hip across the fixed line.
+ const knee=point(.75,.55),hip=point(.38,.70),above=point(.38,.40);
+ await guide.mouse.click(knee.x,knee.y);await guide.mouse.click(hip.x,hip.y);
+ assert.match(await guide.locator('#simpleAdjustMeasurement').innerText(),/מתחת לקו הברך.*px/);
+ await guide.mouse.move(hip.x,hip.y);await guide.mouse.down();await guide.mouse.move(above.x,above.y,{steps:6});await guide.mouse.up();
+ assert.match(await guide.locator('#simpleAdjustMeasurement').innerText(),/מעל לקו הברך.*px/);
+ await guide.locator('#simpleAdjustDone').click();
+ assert.equal(await guide.locator('#simpleAdjustTools').isVisible(),false);
+ assert.match(await guide.locator('#simpleEvents').innerText(),/סימון המשתמש, לא שיפוט רשמי/);
+
  await guide.locator('#simpleGuidePlay').click();
  await guide.waitForFunction(()=>document.querySelector('#simpleGuideTools').dataset.phase==='bottom');
  assert.ok(await guide.evaluate(()=>{const v=document.querySelector('#simplePlayer');const rep=document.querySelector('#simpleResults [data-rep]');return v.paused&&Math.abs(v.currentTime-Number(rep.dataset.bottomAt))<.08&&Math.abs(Number(rep.dataset.bottomAt)-1.4)<.08;}));

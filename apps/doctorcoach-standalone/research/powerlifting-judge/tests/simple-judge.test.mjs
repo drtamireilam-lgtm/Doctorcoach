@@ -204,9 +204,10 @@ test('private reference audit separates timing from anatomical agreement and rec
  assert.equal(compareSquatReference({...caseInfo,sha256:'b'.repeat(64)},{status:'completed',lift:'squat',rows:[]}).status,'unlabeled');
 });
 
- test('default upload-only markup contains no manual anatomical editor',async()=>{
+ test('default upload-only markup does not expose an editor until a timed candidate is selected',async()=>{
  const {readFile}=await import('node:fs/promises');const markup=(await readFile(new URL('../src/index.html',import.meta.url),'utf8')).split(' <div id="researchWorkspace"')[0];
  assert.doesNotMatch(markup,/simpleDepthMark|simpleDepthTools|simpleDepthReset/);
+ assert.match(markup,/id="simpleAdjustTools"[^>]*hidden/);
  });
  test('automatic side timing produces only provisional review windows and refuses conflicting scouts',async()=>{
  const {simpleAutomaticBarRows,simpleGuidedPlan}=await import('../src/simple-judge.mjs');
@@ -220,15 +221,15 @@ test('private reference audit separates timing from anatomical agreement and rec
 
 test('one upload automatically reaches multi-window timing-only guide without any user selection',async()=>{
  const {initSimpleJudge}=await import('../src/simple-judge.mjs');
- let player;
+ let player;const manualDraws=[];
  class E{
-  constructor(){this.hidden=false;this.disabled=false;this.children=[];this.listeners={};this.textContent='';this.style={};this.dataset={};}
+  constructor(){this.hidden=false;this.disabled=false;this.children=[];this.listeners={};this.textContent='';this.style={};this.dataset={};this.classList={add(){},remove(){},toggle(){}};}
   append(...n){this.children.push(...n);}replaceChildren(){this.children=[];}
   addEventListener(k,cb){(this.listeners[k]??=[]).push(cb);}
   removeEventListener(k,cb){this.listeners[k]=(this.listeners[k]??[]).filter(x=>x!==cb);}
-  emit(k){for(const f of [...(this.listeners[k]??[])])f();}
+  emit(k,e){for(const f of [...(this.listeners[k]??[])])f(e);}
   getBoundingClientRect(){return {width:200,height:300,left:0,top:0};}
-  getContext(){return {clearRect(){},drawImage(){},getImageData(x,y,w,h){
+  getContext(){return {clearRect(){},drawImage(){},save(){},restore(){},beginPath(){},moveTo(){},lineTo(){},stroke(){},fill(){},fillText(){},fillRect(){},arc(){manualDraws.push(1)},setLineDash(){},getImageData(x,y,w,h){
    const data=new Uint8ClampedArray(w*h*4),t=player.currentTime,cy=.328125*h+Math.round(.1640625*h*Math.max(0,1-Math.abs(t-2),1-Math.abs(t-6)));
    for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){
     const bg=yy<h*.19?((Math.floor(xx/7)+Math.floor(yy/6))%2?160:65):110;
@@ -238,7 +239,7 @@ test('one upload automatically reaches multi-window timing-only guide without an
    return {width:w,height:h,data};
   }};}
  }
- const ids=['simpleFile','simplePlayer','simpleOverlay','simpleStatus','simpleResults','simpleEvents','simpleSave','simpleCancel','simpleJudge','simpleSummary','simpleChecks','simpleVerdict','language','simpleGuideTools','simpleGuidePlay','simpleGuideInfo'];
+ const ids=['simpleFile','simplePlayer','simpleOverlay','simpleStatus','simpleResults','simpleEvents','simpleSave','simpleCancel','simpleJudge','simpleSummary','simpleChecks','simpleVerdict','language','simpleGuideTools','simpleGuidePlay','simpleGuideInfo','simpleAdjustQuick','simpleAdjustTools','simpleAdjustInfo','simpleAdjustKnee','simpleAdjustHip','simpleAdjustClear','simpleAdjustDone','simpleAdjustMeasurement'];
  const els=Object.fromEntries(ids.map(k=>[k,new E()]));player=els.simplePlayer;
  player.getContext=undefined;player.videoWidth=512;player.videoHeight=910;player.duration=8;player.readyState=2;player.seeking=false;player.paused=true;player._t=0;
  Object.defineProperty(player,'currentTime',{get(){return this._t},set(t){this._t=t;queueMicrotask(()=>this.emit('seeked'))}});
@@ -256,5 +257,45 @@ test('one upload automatically reaches multi-window timing-only guide without an
   assert.equal(els.simpleGuideTools.hidden,false);
   assert.match(els.simpleVerdict.textContent,/עומק אנטומי לא אומת/);
   assert.equal(els.simpleOverlay.listeners.click?.length??0,0);
+  assert.equal(els.simpleAdjustTools.hidden,true);
+  await new Promise(r=>setTimeout(r,5));assert.equal(els.simpleAdjustQuick.hidden,false);
+  const open=els.simpleEvents.children[0].children.find(e=>e.dataset?.adjustDepth==='0');assert.ok(open);
+  await open.onclick();await new Promise(r=>setTimeout(r,5));
+  assert.equal(els.simpleAdjustTools.hidden,false);assert.equal(els.simpleAdjustMeasurement.textContent.includes('px'),false);
+  const pointer=(x,y,id=1)=>({clientX:x,clientY:y,pointerId:id,preventDefault(){}});
+  els.simpleOverlay.emit('pointerdown',pointer(100,160));els.simpleOverlay.emit('pointerup',pointer(100,160));
+  els.simpleOverlay.emit('pointerdown',pointer(80,160));els.simpleOverlay.emit('pointerup',pointer(80,160));
+  assert.match(els.simpleAdjustMeasurement.textContent,/בגובה/);
+  els.simpleOverlay.emit('pointerdown',pointer(80,160));els.simpleOverlay.emit('pointermove',pointer(80,190));els.simpleOverlay.emit('pointerup',pointer(80,190));
+  assert.match(els.simpleAdjustMeasurement.textContent,/מתחת/);
+  els.simpleOverlay.emit('pointerdown',pointer(80,190));els.simpleOverlay.emit('pointermove',pointer(80,130));els.simpleOverlay.emit('pointerup',pointer(80,130));
+  assert.match(els.simpleAdjustMeasurement.textContent,/מעל/);
+  // Drag the green line vertically; the red point stays fixed.
+  els.simpleOverlay.emit('pointerdown',pointer(180,160));els.simpleOverlay.emit('pointermove',pointer(140,100));els.simpleOverlay.emit('pointerup',pointer(140,100));
+  assert.match(els.simpleAdjustMeasurement.textContent,/מתחת/);
+  els.simpleOverlay.emit('pointerdown',pointer(180,100));els.simpleOverlay.emit('pointermove',pointer(160,160));els.simpleOverlay.emit('pointerup',pointer(160,160));
+  assert.match(els.simpleAdjustMeasurement.textContent,/מעל/);
+  els.simpleAdjustDone.onclick();assert.equal(els.simpleAdjustTools.hidden,true);
+  assert.ok(els.simpleEvents.children[0].children.some(e=>e.textContent.includes('מעל לקו הברך')));
+  manualDraws.length=0;player.currentTime=3.5;await new Promise(r=>setTimeout(r,5));assert.equal(manualDraws.length,0,'manual mark must not be carried to other frames');
+  const open2=els.simpleEvents.children[1].children.find(e=>e.dataset?.adjustDepth==='1');assert.ok(open2);await open2.onclick();await new Promise(r=>setTimeout(r,5));
+  assert.equal(els.simpleAdjustMeasurement.textContent.includes('px'),false,'marks must not leak between reps');
+  els.simpleCancel.onclick();assert.equal(els.simpleAdjustTools.hidden,true);assert.equal(els.simpleAdjustQuick.hidden,true);
  }finally{globalThis.document=old;}
 });
+
+ test('manual depth gap is signed vertical image distance only, and never fills missing points',async()=>{
+ const {simpleManualDepthGap,simpleCanAdjustDepth}=await import('../src/simple-judge.mjs');
+ assert.equal(simpleManualDepthGap(null,{x:.5,y:.7},1001),null);
+ const below=simpleManualDepthGap(.6,{x:.9,y:.7},1001),above=simpleManualDepthGap(.6,{x:.1,y:.5},1001);
+ assert.equal(below.signedPixels,100);assert.equal(below.signedPercent,10);assert.equal(below.relation,'below');
+ assert.equal(above.signedPixels,-100);assert.equal(above.relation,'above');
+ assert.equal(simpleManualDepthGap(.6,{x:.2,y:.6},1001).relation,'level');
+ assert.equal(simpleManualDepthGap(.6,{x:1.1,y:.7},1001),null);
+ assert.equal(below.officialJudgment,null);assert.equal(below.anatomicalDepthVerified,false);
+ const row={bottomAt:2,ascentEnd:3};
+ assert.equal(simpleCanAdjustDepth({lift:'squat',rows:[row]},0,8),true);
+ assert.equal(simpleCanAdjustDepth({lift:'bench',rows:[row]},0,8),false);
+ assert.equal(simpleCanAdjustDepth({lift:'squat',rows:[]},0,8),false);
+ assert.equal(simpleCanAdjustDepth({lift:'squat',rows:[{...row,anatomicalDepthVerified:true}]},0,8),false);
+ });

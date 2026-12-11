@@ -35,3 +35,5 @@
 
 
 .simple-guide-tools{display:grid;gap:8px;border:1px solid var(--border);border-radius:12px;padding:11px}.simple-guide-tools button{min-height:50px;width:100%;font-size:16px;white-space:normal}.simple-guide-tools p{font-size:13px;color:var(--muted)}
+
+.simple-adjust-tools{display:grid;gap:8px;border:1px solid var(--border);border-radius:10px;padding:12px}.simple-adjust-tools[hidden]{display:none}.simple-adjust-info{font-size:13px}.simple-adjust-actions{display:flex;gap:7px;flex-wrap:wrap}.simple-adjust-actions button{flex:1 1 120px;min-width:0;white-space:normal}.simple-adjust-actions button[aria-pressed=true]{outline:2px solid currentColor}.simple-adjust-actions #simpleAdjustKnee{color:#39f568}.simple-adjust-actions #simpleAdjustHip{color:#ff7777}.simple-adjust-measurement{font-weight:700;font-variant-numeric:tabular-nums}.simple-screen canvas.simple-adjust-picking{pointer-events:auto;cursor:crosshair;touch-action:none;z-index:2}
