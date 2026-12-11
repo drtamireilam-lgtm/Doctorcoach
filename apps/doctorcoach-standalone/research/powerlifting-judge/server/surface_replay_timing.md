@@ -40,3 +40,35 @@ rendering. Its magnification is relative to the source's displayed width.
 The moving area can include plates, racks and other people or cover an
 occlusion. This is framing only. It never establishes visibility, identity,
 depth, a landmark, or whether the motion is a squat. No deployment.
+
+## Optional visual interference warnings (3.27)
+
+    python3 server/surface_replay_timing.py LOCAL_VIDEO PRIVATE_REPORT.json --check-obstructions
+
+This option includes automatic framing and a screen record per window.
+It tests for substantial overlap by a circular red, yellow or blue region in
+the lower part of the crop, or for a long straight neutral strip with contrast
+on both edges. Warnings are tentative. A similar background feature can
+trigger one, while a dark, clipped or oblique plate may be missed. The screen
+cannot establish which object is in front, authenticate a body surface or
+award depth. A negative result stays unverified. No cue means no inset.
+replay_caption checks the warning again against the source before rendering.
+Render it on the selected frame only. No model is needed for this check.
+
+## Neighboring frame comparison (3.28)
+
+    python3 server/surface_replay_timing.py LOCAL_VIDEO PRIVATE_REPORT.json --neighbors
+
+Includes the zoom and obstruction screens. Inspect all presentation timestamps
+within 100 ms of the original cue, using the same fixed crop. The cue is never
+replaced. Summarize repeated warnings, intermittent warnings or unverified
+visibility. Missing coverage, discontinuous timestamps or no crop cannot
+create a comparison. An equipment warning does not establish occlusion of a
+specific point. No warning is not evidence that a landmark is visible.
+
+Call surface_replay_neighbors.comparison with the original decoded frame map,
+the source timestamps and the window. It rechecks stored evidence and returns
+the first, selected and last RGB patch with exact timestamps, or an empty
+list. Display in chronological order. Do not copy geometry between frames,
+treat one frame as a label for another or use time samples as independent
+clips. Only generic code and synthetic tests belong in Git.
