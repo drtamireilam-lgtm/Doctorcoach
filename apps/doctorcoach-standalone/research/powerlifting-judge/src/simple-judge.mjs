@@ -274,7 +274,12 @@ export function initSimpleJudge({loadModel}){
    try{action?.();}catch{fail();}
   });
  }
- function seek(at,token){return waitEvent('seeked',token,()=>v.currentTime=at,()=>!v.seeking&&v.readyState>=2&&Math.abs(v.currentTime-at)<.008);}
+ async function seek(at,token){
+  await waitEvent('seeked',token,()=>v.currentTime=at,()=>!v.seeking&&v.readyState>=2&&sameTime(v.currentTime,at));
+  // A concurrent seek can complete this listener. Never inspect or freeze
+  // an unrelated target. Allow one microsecond for media clock conversion.
+  if(v.seeking||v.readyState<2||!Number.isFinite(v.currentTime)||Math.abs(v.currentTime-at)>1e-6)throw Error('seek interrupted');
+ }
  function resize(){
   if(!v.videoWidth||!v.videoHeight)return false;
   const scale=Math.min(1,960/Math.max(v.videoWidth,v.videoHeight));
@@ -288,8 +293,10 @@ export function initSimpleJudge({loadModel}){
  // Manual review is independent of model/timing output. A marker belongs
  // only to the decoded frame the user chose, never to a guessed bottom.
  const adjustPanel=()=>el('simpleAdjustTools');
- const sameFrame=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<.008;
- const manualAt=at=>[...state.measurements.values()].find(m=>sameFrame(m.at,at));
+ // Nearby times can straddle a frame boundary. Reuse an edit only at
+ // the same media clock value, even if two nearby times decode alike.
+ const sameTime=(a,b)=>Number.isFinite(a)&&a===b;
+ const manualAt=at=>[...state.measurements.values()].find(m=>sameTime(m.at,at));
  function canUseManualFrame(){
   return state.mediaReady&&!state.running&&!state.exporting&&!state.guiding&&!v.seeking&&v.readyState>=2&&Number.isFinite(v.currentTime)&&v.currentTime>=0&&v.currentTime<=v.duration&&!!v.videoWidth&&!!v.videoHeight;
  }
@@ -350,7 +357,7 @@ export function initSimpleJudge({loadModel}){
   if(el('simpleAdjustResume'))el('simpleAdjustResume').textContent=say('▶ המשך ניגון','▶ Resume playback');
   el('simpleAdjustKnee').setAttribute?.('aria-pressed',String(e.handle==='knee'));
   el('simpleAdjustHip').setAttribute?.('aria-pressed',String(e.handle==='hip'));
-  el('simpleAdjustInfo').textContent=say('פריים שנבחר · ','Selected frame · ')+m.at.toFixed(2)+'s · '+(e.handle==='knee'?say('געו בגבול העליון של הברך כדי למקם קו אופקי, או גררו את הקו.','Tap the top of the knee to place the horizontal line, or drag it.'):say('געו בקפל הירך כדי למקם את הנקודה, או גררו אותה.','Tap the hip crease to place the point, or drag it.'))+' '+say('אם נקודה מוסתרת, אל תסמנו אותה.','Do not mark a hidden point.');
+  el('simpleAdjustInfo').textContent=say('פריים שנבחר · ','Selected frame · ')+m.at.toFixed(3).replace(/(\.\d\d)0$/,'$1')+'s · '+(e.handle==='knee'?say('געו בגבול העליון של הברך כדי למקם קו אופקי, או גררו את הקו.','Tap the top of the knee to place the horizontal line, or drag it.'):say('געו בקפל הירך כדי למקם את הנקודה, או גררו אותה.','Tap the hip crease to place the point, or drag it.'))+' '+say('אם נקודה מוסתרת, אל תסמנו אותה.','Do not mark a hidden point.');
   el('simpleAdjustMeasurement').textContent=measurementText(simpleManualDepthGap(m.kneeY,m.hip,v.videoHeight));
  }
  function openCurrentAdjustment(rep=null){
@@ -367,13 +374,13 @@ export function initSimpleJudge({loadModel}){
   stopGuided();closeAdjustment();v.pause();const token=state.epoch,serial=state.editSerial,row=state.report.rows[rep];
   try{
    await seek(row.bottomAt,token);
-   if(token!==state.epoch||serial!==state.editSerial||!v.paused||v.seeking||!sameFrame(v.currentTime,row.bottomAt))return;
+   if(token!==state.epoch||serial!==state.editSerial||!v.paused||v.seeking||!sameTime(v.currentTime,row.bottomAt))return;
    openCurrentAdjustment(rep);
   }catch{if(token===state.epoch&&serial===state.editSerial)statusText('לא ניתן לעצור בפריים הזה.','Could not pause at this frame.');}
  }
  function editPoint(e,initial=false){
   const vEdit=state.adjustment,m=vEdit&&state.measurements.get(vEdit.key);
-  if(!m||!v.paused||v.seeking||state.running||state.exporting||!sameFrame(v.currentTime,m.at))return;
+  if(!m||!v.paused||v.seeking||state.running||state.exporting||!sameTime(v.currentTime,m.at))return;
   const rect=overlay.getBoundingClientRect();if(!rect.width||!rect.height)return;
   const nx=(e.clientX-rect.left)/rect.width,ny=(e.clientY-rect.top)/rect.height;
   if(!Number.isFinite(nx)||!Number.isFinite(ny)||(initial&&(nx<0||nx>1||ny<0||ny>1)))return;
@@ -499,10 +506,11 @@ export function initSimpleJudge({loadModel}){
   drawGuide(context,w,h,at);
  }
  function paint(){
-  if(state.adjustment){const m=state.measurements.get(state.adjustment.key);if(!m||!v.paused||v.seeking||!sameFrame(v.currentTime,m.at))closeAdjustment();}
+  if(state.adjustment){const m=state.measurements.get(state.adjustment.key);if(!m||!v.paused||v.seeking||!sameTime(v.currentTime,m.at))closeAdjustment();}
   syncQuickAdjustment();
   if(!state.mediaReady||!resize())return;
   ctx.clearRect(0,0,overlay.width,overlay.height);
+  if(v.seeking||v.readyState<2)return;
   if(state.adjustment&&state.zoom.scale>1){
    const q=state.zoom;
    ctx.drawImage(v,q.left*v.videoWidth,q.top*v.videoHeight,q.span*v.videoWidth,q.span*v.videoHeight,0,0,overlay.width,overlay.height);

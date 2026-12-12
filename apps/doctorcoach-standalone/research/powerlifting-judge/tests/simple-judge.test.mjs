@@ -295,8 +295,22 @@ test('one upload automatically reaches multi-window timing-only guide without an
   assert.equal(els.simpleZoomReset.textContent,'1×');assert.equal(els.simpleAdjustMeasurement.textContent,measured);
   assert.equal(player.currentTime,3.5);
   els.simpleAdjustDone.onclick();assert.equal(els.simpleZoomTools.hidden,true);
+  // A 6ms difference can cross a presentation boundary, even on a 25fps video.
+  // Input time and media readiness must both match before restoring an annotation.
+  player.seeking=true;manualDraws.length=0;player.emit('seeking');
+  assert.equal(manualDraws.length,0,'no stale marks during seek');
+  player.seeking=false;player.currentTime=3.494;await Promise.resolve();
+  els.simpleAdjustQuick.onclick();
+  assert.doesNotMatch(els.simpleAdjustMeasurement.textContent,/px/,'adjacent seek must start empty');
+  els.simpleAdjustDone.onclick();
+  player.currentTime=3.5;await Promise.resolve();els.simpleAdjustQuick.onclick();
+  assert.equal(els.simpleAdjustMeasurement.textContent,measured,'returning to the exact time restores the original');
+  els.simpleAdjustDone.onclick();
+  const target=Number(els.simpleEvents.children[0].dataset.bottomAt);
+  player.currentTime=target-.006;await Promise.resolve();
   const open=els.simpleEvents.children[0].children.find(e=>e.dataset?.adjustDepth==='0');assert.ok(open);
   await open.onclick();await new Promise(r=>setTimeout(r,5));
+  assert.equal(player.currentTime,target,'a close timestamp must not bypass the requested seek');
   assert.equal(els.simpleAdjustTools.hidden,false);assert.equal(els.simpleAdjustMeasurement.textContent.includes('px'),false);
   const pointer=(x,y,id=1)=>({clientX:x,clientY:y,pointerId:id,preventDefault(){}});
   els.simpleOverlay.emit('pointerdown',pointer(100,160));els.simpleOverlay.emit('pointerup',pointer(100,160));
@@ -314,7 +328,11 @@ test('one upload automatically reaches multi-window timing-only guide without an
   els.simpleAdjustDone.onclick();assert.equal(els.simpleAdjustTools.hidden,true);
   assert.ok(els.simpleEvents.children[0].children.some(e=>e.textContent.includes('מעל לקו הברך')));
   manualDraws.length=0;player.currentTime=3.7;await new Promise(r=>setTimeout(r,5));assert.equal(manualDraws.length,0,'manual mark must not be carried to other frames');
-  const open2=els.simpleEvents.children[1].children.find(e=>e.dataset?.adjustDepth==='1');assert.ok(open2);await open2.onclick();await new Promise(r=>setTimeout(r,5));
+  const open2=els.simpleEvents.children[1].children.find(e=>e.dataset?.adjustDepth==='1');assert.ok(open2);
+  const superseded=open2.onclick();player.currentTime=4.321;await superseded;
+  assert.equal(els.simpleAdjustTools.hidden,true,'another seek cannot finish the previous edit request');
+  assert.match(els.simpleStatus.textContent,/לא ניתן לעצור/);
+  await open2.onclick();await new Promise(r=>setTimeout(r,5));
   assert.equal(els.simpleAdjustMeasurement.textContent.includes('px'),false,'marks must not leak between reps');
   els.simpleCancel.onclick();assert.equal(els.simpleAdjustTools.hidden,true);assert.equal(els.simpleAdjustQuick.hidden,true);
  }finally{globalThis.document=old;}
