@@ -32,6 +32,7 @@ class BlindTests(unittest.TestCase):
 
     def test_import_only_unmarked_source_pixels(self):
         doc = build(self.root, [(self.video, self.report)])
+        self.assertEqual(doc['developmentSourceSha256s'], [sha(self.video)])
         self.assertEqual(sorted(f['frameIndex'] for f in doc['frames']), [12, 15, 18])
         for f in doc['frames']:
             self.assertTrue(f['developmentOnly'])

@@ -33,3 +33,23 @@ new recording sessions. The remaining upload produced zero automatic timing
 windows with the existing paired and side scouts; coverage is still unverified.
 No new independent anatomical or timing labels and no deployment. Only generic
 code, synthetic tests and aggregate documentation belong in Git/CI.
+
+### Keeping development exposures out of holdout (3.40)
+
+Keep the private list of development source SHA-256 digests with the cohort.
+When assembling or subsetting a review manifest, include the **union** of the
+development inventories and all suspected copies of those recordings in the
+top-level JSON array `developmentSourceSha256s`. Copy the list even when the
+corresponding development frames have been removed. The development intake
+builder includes all its input digests automatically. Original manifests
+without a registry still need the private list added when assembling a new
+cohort. Never publish that list.
+
+Both training readiness and offline evaluation check the list, development
+flags and prior estimates before filtering unassigned frames. A known
+development source or a named session shared with one is excluded from
+holdout, including other frames without a development flag. When both images are available,
+the checks also reject holdout pixels identical to a pending development
+frame. Other frames from unlisted re-encodes can still slip through.
+These checks cannot infer missing session provenance or establish independence. Continue screening source copies and checking the
+private inventory against the manifest before each evaluation.

@@ -91,3 +91,55 @@ class TrainingIntegrityTests(unittest.TestCase):
         self.frames[1].update(sessionId='unassigned')
         with self.assertRaisesRegex(ValueError, 'grouping'):
             readiness(self.doc, self.root)
+
+    def assert_excluded(self, pattern='Development footage'):
+        from surface_vision_evaluate import evaluate
+        for fn in (lambda: readiness(self.doc, self.root),
+                   lambda: evaluate(self.doc, self.root, [])):
+            with self.assertRaisesRegex(ValueError, pattern):
+                fn()
+
+    def test_later_unassigned_development_frame_blocks_entire_recording(self):
+        a, b = self.frames
+        a.update(split='holdout', reviews=[], developmentOnly=False)
+        b.update(sourceSha256=a['sourceSha256'], frameIndex=a['frameIndex']+1,
+                 sessionId='unassigned', split='unassigned', developmentOnly=True, reviews=[])
+        self.assert_excluded()
+
+    def test_legacy_estimate_excludes_other_clip_from_same_session(self):
+        self.frames[0].update(previousEstimate={'status':'provisional'}, split='unassigned')
+        self.frames[1].update(split='holdout', sessionId=' S０ ', reviews=[])
+        self.assert_excluded()
+
+    def test_private_exclusion_list_applies_even_without_original_frame(self):
+        self.doc['developmentSourceSha256s'] = [self.frames[1]['sourceSha256']]
+        self.frames[1].update(split='holdout', reviews=[])
+        self.assert_excluded()
+
+    def test_invalid_provenance_cannot_silently_disable_protection(self):
+        self.frames[1].update(split='holdout', reviews=[])
+        for bad in (None, '0'*64, ['bad']):
+            self.doc['developmentSourceSha256s'] = bad
+            self.assert_excluded('Invalid development')
+        del self.doc['developmentSourceSha256s']
+        self.frames[0].update(developmentOnly='true', split='unassigned')
+        self.assert_excluded('Invalid development')
+
+    def test_exclusion_is_not_a_blanket_ban_on_training_or_unrelated_holdout(self):
+        from surface_vision_evaluate import evaluate
+        self.frames[0].update(developmentOnly=True)
+        self.frames[1].update(split='holdout', reviews=[])
+        status, rows = readiness(self.doc, self.root)
+        self.assertEqual(len(rows), 1)
+        self.assertFalse(status['ready'])
+        self.assertFalse(evaluate(self.doc, self.root, [])['releaseEligible'])
+
+    def test_unlisted_copy_of_pending_development_pixels_is_excluded(self):
+        a, b = self.frames
+        a.update(split='holdout', reviews=[])
+        path = self.root / b['image']
+        with Image.open(self.root / a['image']) as im:
+            im.save(path, compress_level=0)
+        b.update(imageSha256=sha(path), split='unassigned', reviews=[], developmentOnly=True)
+        self.assertNotEqual(a['imageSha256'], b['imageSha256'])
+        self.assert_excluded()

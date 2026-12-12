@@ -46,7 +46,7 @@ def readiness(doc,root):
     if doc.get("schema")!="dc-surface-review-v1":raise ValueError("Unknown dataset schema")
     frames=doc.get("frames",[])
     if len(frames)>20000:raise ValueError("Frame limit")
-    check_assignments(frames,root)
+    check_assignments(frames, root, development_sources=doc.get('developmentSourceSha256s', []))
     sessions={"train":set(),"holdout":set()};sources={"train":set(),"holdout":set()};images={"train":set(),"holdout":set()}
     counts={"trainVisible":0,"holdoutVisible":0,"trainObscured":0,"holdoutObscured":0}
     admitted=[];ignored=0;all_ids=set()

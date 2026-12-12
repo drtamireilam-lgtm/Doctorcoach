@@ -26,7 +26,7 @@ def evaluate(doc,root,outputs):
     if doc.get('schema')!='dc-surface-review-v1':raise ValueError('Invalid review manifest')
     root=Path(root).resolve();frames=doc.get('frames',[])
     if len(frames)>20000:raise ValueError('Frame limit')
-    check_assignments(frames,root)
+    check_assignments(frames, root, development_sources=doc.get('developmentSourceSha256s', []))
     index={};train_sessions=set();test_sessions=set();train_sources=set();test_sources=set();train_images=set();test_images=set()
     for f in frames:
         k=key(f)

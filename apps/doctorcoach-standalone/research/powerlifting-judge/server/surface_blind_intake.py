@@ -85,7 +85,8 @@ def build(root, inputs):
     if not frames:
         raise ValueError('No complete replay comparisons')
     secrets.SystemRandom().shuffle(frames)
-    doc = dict(schema='dc-surface-review-v1', frames=frames)
+    doc = dict(schema='dc-surface-review-v1', frames=frames,
+               developmentSourceSha256s=sorted(seen))
     with (root/'manifest.json').open('x') as out:
         json.dump(doc, out, allow_nan=False, indent=2)
     return doc
