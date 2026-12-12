@@ -1,3 +1,4 @@
+import {checkIndexedExport} from './check-indexed-export.mjs';
 import {chromium} from '@playwright/test';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
@@ -181,11 +182,19 @@ try{
  await guide.waitForFunction(()=>document.querySelector('#simpleGuideTools').dataset.phase==='bottom');
  await guide.locator('#simpleGuidePlay').click();
  assert.ok(await guide.evaluate(()=>{const v=document.querySelector('#simplePlayer');return v.paused&&v.controls&&v.playbackRate===1;}));
- if(await guide.locator('#simpleSave').isVisible()){
-  const downloaded=guide.waitForEvent('download',{timeout:30000});await guide.locator('#simpleSave').click();
-  const clip=await downloaded;assert.equal(await clip.failure(),null);assert.match(clip.suggestedFilename(),/DoctorCoach-Judge-annotated/);
-  const path=await clip.path();assert.ok(path&&(await readFile(path)).length>1000);
- }
+ // Exercise saving during ordinary playback, without pausing the player first.
+ assert.ok(await guide.locator('#simpleSave').isVisible(),'Chromium export support required');
+ const downloaded=guide.waitForEvent('download',{timeout:30000});
+ await guide.locator('#simplePlayer').evaluate(async v=>{
+  await v.play();
+  if(v.paused)throw Error('playback did not start');
+  document.querySelector('#simpleSave').click();
+  if(!v.paused)throw Error('export failed to pause before rewind');
+ });
+ const clip=await downloaded;assert.equal(await clip.failure(),null);
+ assert.match(clip.suggestedFilename(),/DoctorCoach-Judge-annotated/);
+ const path=await clip.path();assert.ok(path);
+ console.log('PASS decoded guided export',JSON.stringify(checkIndexedExport(path)));
  assert.deepEqual(guideErrors,[]);await guide.close();
  console.log('PASS synthetic guided freeze, half-speed ascent, summary, stop and supported video export');
 }finally{await browser?.close();await new Promise(r=>server.close(r));}

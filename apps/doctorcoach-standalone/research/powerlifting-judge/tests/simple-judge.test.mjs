@@ -334,6 +334,30 @@ test('one upload automatically reaches multi-window timing-only guide without an
   assert.match(els.simpleStatus.textContent,/לא ניתן לעצור/);
   await open2.onclick();await new Promise(r=>setTimeout(r,5));
   assert.equal(els.simpleAdjustMeasurement.textContent.includes('px'),false,'marks must not leak between reps');
+  // Model a running media clock advancing while the export rewind settles.
+  // Stop at capture setup: encoding is covered by the browser smoke.
+  els.simpleAdjustDone.onclick();
+  const capture=[],rewinds=[];
+  const element=document.createElement;
+  document.createElement=name=>{
+   const node=element(name);
+   if(name==='canvas')node.captureStream=()=>{capture.push(player.currentTime);throw Error('capture probe');};
+   return node;
+  };
+  const dispatch=player.emit.bind(player);
+  player.emit=(event,...args)=>{
+   if(event==='seeked'&&player.currentTime===0){
+    rewinds.push(player.paused);
+    if(!player.paused)player._t+=.004;
+   }
+   return dispatch(event,...args);
+  };
+  player.paused=false;
+  els.simpleSave.onclick();
+  await new Promise(r=>setTimeout(r,5));
+  assert.deepEqual(rewinds,[true],'pause before rewinding a playing clip for export');
+  assert.deepEqual(capture,[0],'recording must begin on the first frame');
+  assert.ok(player.paused&&player.controls&&!els.simpleSave.disabled,'release controls if capture fails');
   els.simpleCancel.onclick();assert.equal(els.simpleAdjustTools.hidden,true);assert.equal(els.simpleAdjustQuick.hidden,true);
  }finally{globalThis.document=old;}
 });

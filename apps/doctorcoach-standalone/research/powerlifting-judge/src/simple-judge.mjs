@@ -660,12 +660,16 @@ export function initSimpleJudge({loadModel}){
   try{
    const canvas=doc.createElement('canvas');resize();canvas.width=overlay.width;canvas.height=overlay.height;
    const c=canvas.getContext('2d');if(!c||typeof canvas.captureStream!=='function')throw Error('unsupported');
+   // Export may start during ordinary playback. Freeze the media clock
+   // before rewinding so it cannot advance while the seek settles.
+   v.pause();
    await seek(0,token);stream=canvas.captureStream(30);
    const mime=['video/mp4','video/webm;codecs=vp8','video/webm'].find(m=>MediaRecorder.isTypeSupported?.(m));
    recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);state.recorder=recorder;const chunks=[];
    const stopped=new Promise((res,rej)=>{recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};recorder.onstop=()=>res();recorder.onerror=rej;});
    const draw=()=>{c.drawImage(v,0,0,canvas.width,canvas.height);marks(c,canvas.width,canvas.height,v.currentTime);};
-   draw();recorder.start(500);
+   // No guide stage yet. Do not capture an unrelated manual mark at t=0.
+   c.drawImage(v,0,0,canvas.width,canvas.height);recorder.start(500);
    const completed=await guideDriver(plan,()=>token===state.epoch&&state.exporting,token,draw);
    if(!completed&&token===state.epoch)throw Error('incomplete guided export');
    if(recorder.state==='recording')recorder.stop();await stopped;if(token!==state.epoch)return;
