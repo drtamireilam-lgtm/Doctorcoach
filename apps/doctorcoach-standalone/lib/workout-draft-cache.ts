@@ -8,7 +8,17 @@ function database() {
   let settled=false;
   const request=indexedDB.open('doctorcoach-pending-workouts',1);
   request.onupgradeneeded=()=>{const store=request.result.createObjectStore(table,{keyPath:'key'});store.createIndex('ownerSession',['ownerId','sessionId']);};
-  request.onsuccess=()=>{if(settled){request.result.close();return;}settled=true;request.result.onversionchange=()=>{request.result.close();opening=null;};resolve(request.result);};
+  request.onsuccess=()=>{
+   const db=request.result;
+   if(settled){db.close();return;}
+   settled=true;
+   // A forced close leaves the resolved promise pointing to an unusable
+   // connection. A delayed event must not evict a newer connection.
+   const invalidate=()=>{if(opening===pending)opening=null;};
+   db.onclose=invalidate;
+   db.onversionchange=()=>{db.close();invalidate();};
+   resolve(db);
+  };
   request.onerror=()=>{settled=true;reject(request.error??new Error('Device draft storage unavailable'));};
   request.onblocked=()=>{settled=true;reject(new Error('Device draft storage is blocked'));};
   });

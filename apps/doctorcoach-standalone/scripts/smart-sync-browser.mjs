@@ -17,8 +17,8 @@ const prescription={...defaultPrescription('bench'),occurrenceId:'synthetic-slot
 await f.training.savePlan(client.userId,prescription);
 const started=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
 await writeFile(join(dir,'index.html'),'<html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="/main.tsx"></script></html>');
-await writeFile(join(dir,'main.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {useTraining} from '../../hooks/use-training';import {WorkoutSyncStatus} from '../../components/workout-sync-status';import {WorkoutWorkspace} from '../../components/training-workspace';import {LanguageProvider,Localize} from '../../components/language-provider';import * as cache from '../../lib/workout-sync-cache';
-function App(){const c=useTraining();window.__sync=c;window.__cache=cache;return <><WorkoutWorkspace controller={c} go={()=>{}}/><Localize><div data-sync-notice role="status">{c.notice}</div></Localize></>}
+await writeFile(join(dir,'main.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {useTraining} from '../../hooks/use-training';import {WorkoutSyncStatus} from '../../components/workout-sync-status';import {WorkoutWorkspace} from '../../components/training-workspace';import {LanguageProvider,Localize} from '../../components/language-provider';import * as cache from '../../lib/workout-sync-cache';import {loadWorkoutDrafts} from '../../lib/workout-draft-cache';
+function App(){const c=useTraining();window.__sync=c;window.__cache=cache;window.__drafts=loadWorkoutDrafts;return <><WorkoutWorkspace controller={c} go={()=>{}}/><Localize><div data-sync-notice role="status">{c.notice}</div></Localize></>}
 createRoot(document.getElementById('root')).render(<LanguageProvider><App/></LanguageProvider>);`);
 let reads=0,writes=0,committedWrites=0,denied=false,server,browser;
 try{
@@ -453,6 +453,16 @@ try{
  const effortSession=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
  const effortContext=await browser.newContext({viewport:{width:390,height:844}});
  const effortPage=await effortContext.newPage();
+ await effortPage.addInitScript(()=>{
+  const open=IDBFactory.prototype.open;
+  IDBFactory.prototype.open=function(...args){
+   const request=open.apply(this,args);
+   if(args[0]==='doctorcoach-pending-workouts'){
+    request.addEventListener('success',()=>{window.draftDb=request.result;});
+   }
+   return request;
+  };
+ });
  effortPage.on('pageerror',e=>errors.push(e.message));
  await effortPage.goto(origin+'/?lang='+language);
  const ready=()=>effortPage.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,effortSession.id);
@@ -488,8 +498,32 @@ try{
   assert.equal(writes,beforeWrites+1);
  }
  await offlineCorrection(9,97.5,'automatic');
+ // Simulate the draft connection being terminated while the page is offline.
+ // Keep the real IndexedDB and leave the page before any server autosave.
+ const beforeDraft=writes;
+ await effortContext.setOffline(true);
+ await effortPage.waitForFunction(()=>window.__sync.offline);
+ await effortPage.evaluate(()=>{
+  window.draftDb.close();
+  window.draftDb.dispatchEvent(new Event('close'));
+ });
  await nextWeight.fill('96.375');
- await effortPage.waitForFunction(()=>!window.__sync.busy&&window.__sync.feed.active.items[0].results[1].weightSource==='manual');
+ const savedDraft=await effortPage.evaluate(async()=>{
+  const {ownerId,active}=window.__sync.feed;
+  const records=await window.__drafts(ownerId,active.id);
+  return records.find(d=>d.setIndex===1)?.fields;
+ });
+ assert.equal(savedDraft?.weight,96.375,'manual weight must reach IndexedDB before leaving offline');
+ assert.equal(writes,beforeDraft);
+ await effortPage.goto('about:blank');
+ await effortContext.setOffline(false);
+ await effortPage.goto(origin+'/?lang='+language);
+ await ready();
+ await effortPage.waitForFunction(()=>!window.__sync.busy&&window.__sync.feed.active.items[0].results[1].weightSource==='manual',null,{timeout:8000});
+ const recovered=(await f.training.feed(client.userId)).active.items[0].results[1];
+ assert.deepEqual([recovered.weight,recovered.weightSource,recovered.actualRpe,recovered.done],[96.375,'manual',null,false]);
+ assert.equal(writes,beforeDraft+1);
+ console.log('PASS: offline manual draft survived a simulated IndexedDB close and reopened once without completing the set.',language);
  await offlineCorrection(6,96.375,'manual');
  // The first queued correction must not overwrite the second set the user actually did.
  // Only the second queued set should update the as-yet untouched third set.

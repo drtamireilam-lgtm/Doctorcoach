@@ -46,3 +46,38 @@ test('unavailable device storage rejects explicitly and can be retried without c
  await assert.rejects(()=>cache.rememberWorkoutDraft(record()),/Device draft storage unavailable/);
  await assert.rejects(()=>cache.loadWorkoutDrafts(context.ownerId,context.sessionId),/Device draft storage unavailable/);
 });
+
+test('a forced draft connection close reopens on the next edit and stale close events leave the replacement usable',async t=>{
+ const connections=[],writes=[];
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'indexedDB');
+ t.after(()=>{if(previous)Object.defineProperty(globalThis,'indexedDB',previous);else delete globalThis.indexedDB;});
+ Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:{open(){
+  const db={
+   closed:false,close(){this.closed=true;},
+   transaction(){
+    if(this.closed)throw new Error('transaction on closed connection');
+    const tx={objectStore:()=>({put:d=>writes.push(d.revision)})};
+    queueMicrotask(()=>tx.oncomplete());
+    return tx;
+   }
+  };
+  connections.push(db);
+  const request={result:db};
+  queueMicrotask(()=>request.onsuccess());
+  return request;
+ }}});
+ const cache=await import('../lib/workout-draft-cache.ts?closed');
+ await cache.rememberWorkoutDraft(record());
+ const first=connections[0];
+ first.close();first.onclose?.();
+ await cache.rememberWorkoutDraft({...record(),revision:'b'});
+ assert.equal(connections.length,2);
+ first.onclose?.();
+ await cache.rememberWorkoutDraft({...record(),revision:'c'});
+ assert.equal(connections.length,2);
+ connections[1].onversionchange();
+ assert.ok(connections[1].closed);
+ await cache.rememberWorkoutDraft({...record(),revision:'d'});
+ assert.equal(connections.length,3);
+ assert.deepEqual(writes,['revision-a','b','c','d']);
+});
