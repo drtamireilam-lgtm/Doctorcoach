@@ -260,3 +260,15 @@ Code f3652365501184f2f2221bdc0b94d2217b37d577. In the local Chromium build of b0
 - Chromium controller and IndexedDB sync journeys passed in both languages including held reads with and without pagehide, zero extra writes, lost-response deduplication and corrected RPE with manual weight. All 133 targeted tests passed. TypeScript, isolated build and configuration, local Worker smoke and home bundle budget passed (1,820,837 bytes raw, 475,523 gzip).
 
 See [draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) for head CI. Keep [pilot](doctorcoach-6-pilot-he.md) on hold. Real device app-switcher snapshots, browser cache restores, physical iPhone and Android, microphone and external provider accounts remain unverified without those devices and test accounts. Signed-in candidate testing on LAB requires an approved deployment. No deployment or merge.
+
+## 2026-12-13 | Draft acknowledgement between press and release
+
+Six workflows passed on 70729b6. The [English WebKit job](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/49140042086/job/151163984834) stopped before the new privacy assertions. The [failure capture](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/49140042086/artifacts/16686748980) and log showed only a draft at 58 kg × 10, RPE 6. The synthetic account still had two completed sets.
+
+Code a716aaa17eb7e7961f3d7726b3bd09f61271aae6. Reproduced locally on the built Worker with English WebKit at 390 px. The button was enabled at pointerdown (973 ms). Its top moved from 308 to 381 and back to 328 px during the response. Pointerup hit the button at 2,133 ms without a native click. CI did not capture individual events, so the exact timing there remains unknown.
+
+- Defer publishing a successful draft receipt while its own button is pressed. Allow the native click to request completion using the existing account, version and value checks. Cancellation releases the receipt without completing anything. Cap the delay at 2.5 seconds if release is lost.
+- Four new tests failed before and passed after the change. All 433 targeted tests passed, including cancellation, lost release, acknowledged versions and queued writes. TypeScript, isolated build and config, local Worker smoke and home budget passed (1,820,855 raw bytes, 475,535 gzip).
+- Held the third draft until pointerdown in a local WebKit trace. Button top stayed at 308 px from press through native click at 3,743 ms. Exactly one completion reached the Worker. The unmodified full WebKit EN pilot journey also passed through four sets, history, import, isolation, session restore and synthetic Calendar. No external requests or browser JavaScript errors.
+
+See [draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) for head CI. The same [pilot gates](doctorcoach-6-pilot-he.md) remain open, including physical iPhone and Android checks and isolated provider verification. No merge or deployment.
