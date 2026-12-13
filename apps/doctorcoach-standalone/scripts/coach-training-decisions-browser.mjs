@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdir,mkdtemp,readFile,realpath,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {createServer} from 'vite';
+import {fixtureSocket,listenFixture} from './training-fixture-server.mjs';
 import react from '@vitejs/plugin-react';
 import {chromium} from '@playwright/test';
 import {clientDecision} from '../lib/coach-training-decisions.ts';
@@ -19,21 +20,21 @@ const unknown=clientDecision('not-rostered',null,[],[],now);
 const roster=rows.map(r=>({id:r.clientId,name:'Synthetic '+r.clientId}));
 await writeFile(join(fixture,'index.html'),'<html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="/main.tsx"></script></html>');
 await writeFile(join(fixture,'main.tsx'),`import React from 'react';import{createRoot}from'react-dom/client';import{CoachDecisionDashboard}from'../../components/coach-training-decisions';import{LanguageProvider}from'../../components/language-provider';${css}function App(){const [opened,setOpened]=React.useState('');return <LanguageProvider><main style={{maxWidth:1000,margin:'auto',padding:12}}><CoachDecisionDashboard endpoint="/api/synthetic?trainingDecisions=1" roster={${JSON.stringify(roster)}} onOpen={setOpened}/><output data-opened>{opened}</output></main></LanguageProvider>}createRoot(document.getElementById('root')).render(<App/>);`);
-const server=await createServer({configFile:false,root:fixture,cacheDir:join(fixture,'cache'),plugins:[react()],resolve:{alias:{'@':resolve('.')}},server:{watch:null,host:'127.0.0.1',port:37889,strictPort:true,fs:{allow:[resolve('.'),await realpath('node_modules')]}}});
+const server=await createServer({configFile:false,root:fixture,cacheDir:join(fixture,'cache'),plugins:[react()],resolve:{alias:{'@':resolve('.')}},server:{watch:null,...fixtureSocket(37889),fs:{allow:[resolve('.'),await realpath('node_modules')]}}});
 const results=[],errors=[],unsafe=[];let browser;
 try{
- await server.listen();browser=await chromium.launch({executablePath:process.env.DC_CHROMIUM??'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
+ const origin=await listenFixture(server);browser=await chromium.launch({executablePath:process.env.DC_CHROMIUM??'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
  for(const language of ['he','en'])for(const width of [320,390,430,768,1280]){
   const context=await browser.newContext({viewport:{width,height:936},reducedMotion:'reduce'}),page=await context.newPage();let denied=false;
   page.on('pageerror',e=>errors.push(e.message));const t=(he,en)=>language==='he'?he:en;
   await context.route('**/*',route=>{
    const request=route.request(),url=new URL(request.url());
-   if(url.origin!=='http://127.0.0.1:37889'||request.method()!=='GET'){unsafe.push(request.url());return route.abort();}
+   if(url.origin!==origin||request.method()!=='GET'){unsafe.push(request.url());return route.abort();}
    if(url.pathname==='/api/synthetic')return route.fulfill({status:denied?403:200,contentType:'application/json',body:JSON.stringify(denied?{error:'forbidden'}:{clients:url.searchParams.get('page')==='1'?[rows[4]]:[...rows,unknown],page:Number(url.searchParams.get('page')),total:51,pageSize:50})});
    if(url.pathname.startsWith('/api/')){unsafe.push(request.url());return route.abort();}
    return route.continue();
   });
-  await page.goto('http://127.0.0.1:37889/?lang='+language,{waitUntil:'domcontentloaded'});await page.locator('html[lang="'+language+'"]').waitFor();
+  await page.goto(origin+'/?lang='+language,{waitUntil:'domcontentloaded'});await page.locator('html[lang="'+language+'"]').waitFor();
   const board=page.locator('[data-coach-decisions]'),cards=board.locator('[data-client-status]');
   await cards.first().waitFor();assert.equal(await cards.count(),5);
   assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(n=>n.dataset.clientStatus)),['decline','plateau','unknown','progressing','stable']);
