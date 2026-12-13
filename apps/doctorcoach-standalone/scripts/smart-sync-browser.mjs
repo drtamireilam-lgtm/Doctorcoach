@@ -586,6 +586,36 @@ try{
  assert.equal(upcoming.done,false);assert.equal(upcoming.actualRpe,null);
  assert.equal(await effortPage.locator('.set-line').nth(2).locator('.smart-set-fields input[type=number]').first().inputValue(),'105');
  console.log('PASS: offline correction plus second set retained the performed weight and updated set three once.',language);
+ // A live correction can see an older server value than a manual draft on this device.
+ const manualTab=await effortContext.newPage();
+ manualTab.on('pageerror',e=>errors.push(e.message));
+ await manualTab.goto(origin+'/?lang='+language);
+ await manualTab.waitForFunction(()=>window.__sync?.feed.active?.completedSets===2&&!window.__sync.busy);
+ await manualTab.evaluate(()=>window.dispatchEvent(new Event('offline')));
+ await manualTab.waitForFunction(()=>window.__sync.offline);
+ const beforeLive=writes;
+ const manualWeight=manualTab.locator('.set-line').nth(2).locator('.smart-set-fields input[type=number]').first();
+ await manualWeight.fill('103.125');
+ await manualTab.waitForFunction(async()=>{
+  const {ownerId,active}=window.__sync.feed;
+  return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.weight===103.125);
+ },null,{timeout:5000});
+ assert.equal(writes,beforeLive);
+ await nextRow.locator('.completed-set-summary .set-edit').click();
+ await nextRow.locator('.smart-set-fields input[type=number]').nth(3).fill('9');
+ await nextRow.locator('.set-save').click();
+ await effortPage.waitForFunction(()=>!window.__sync.busy&&window.__sync.feed.active.items[0].results[1].actualRpe===9);
+ const live=(await f.training.feed(client.userId)).active.items[0];
+ assert.equal(live.targetRpe,8);
+ assert.equal(live.results[2].weight,105,'autofill changed the base of another tab’s manual draft');
+ assert.equal(writes,beforeLive+1);
+ await manualTab.close();
+ await effortPage.reload();await ready();
+ await effortPage.waitForFunction(()=>!window.__sync.busy&&window.__sync.feed.active.items[0].results[2].weightSource==='manual',null,{timeout:8000});
+ const restoredThird=(await f.training.feed(client.userId)).active.items[0].results[2];
+ assert.deepEqual([restoredThird.weight,restoredThird.actualRpe,restoredThird.done],[103.125,null,false]);
+ assert.equal(writes,beforeLive+2);
+ console.log('PASS: online RPE correction protected the other tab’s offline 103.125 kg draft through reload.',language);
  await effortContext.close();
  console.log('PASS: offline RPE correction updated 105 to 97.5 and retained manual 96.375 after reload.',language);
  assert.deepEqual(errors,[]);console.log('PASS: actual workout UI + real IndexedDB, offline two sets, separate pending status, finish blocked, close/reopen + sequential sync, lost-response deduplication, CAS, synthetic visibility and persisted page restore with logout isolation.');

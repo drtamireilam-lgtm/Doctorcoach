@@ -120,6 +120,26 @@ export function useTraining() {
       stats: session.status === 'completed' && !known ? { total: old.stats.total + 1, week: old.stats.week + 1, sets: old.stats.sets + workCompletion(session.items) } : old.stats };
     });
   }, []);
+  // The next set can have an unsubmitted edit in another tab. Changing its
+  // server weight would turn a recoverable draft into a conflict on reload.
+  const canAutofill=useCallback(async(ownerId:string,session:TrainingSession,exerciseId:string,occurrenceId:string,index:number,checkQueue=false)=>{
+    const key=cachedSetKey({ownerId,sessionId:session.id,exerciseId,occurrenceId,setIndex:index+1});
+    try{
+      // Replay already checks the sequence. Direct autosaves bypass the queue.
+      const [drafts,queue]=await Promise.all([
+        loadWorkoutDrafts(ownerId,session.id,'if-supported'),
+        checkQueue?queuedWorkoutSets(ownerId,'if-supported'):[]
+      ]);
+      if(queue.some(q=>q.key===key)||pendingDrafts.current[key])return false;
+      const draft=drafts.find(d=>d.key===key);
+      if(!draft)return true;
+      // Retire a matching receipt before a new recommendation changes its base.
+      return sessionDraftMode(ownerId,session,draft)==='synced'&&await acknowledgeWorkoutDraft(key,draft.revision);
+    }catch{
+      // Save the performed set even if we cannot verify the next set.
+      return false;
+    }
+  },[]);
   const refresh = useCallback(async () => {
     if(lock.current||refreshInProgress.current)return false;
     refreshInProgress.current=true;
@@ -140,13 +160,9 @@ export function useTraining() {
           if(sequence!==refreshSequence.current)return false;
           const replay=(entries:QueuedSet[])=>reconcileWorkoutQueue(owner,active,t.history,entries,
             async payload=>{
-              // An unsubmitted next-set edit may have been stored after the
-              // correction, even in a different tab. Preserve it on reconnect.
-              if(payload.autoNextLoad){
-                const nextKey=cachedSetKey({ownerId:owner,sessionId:payload.id,exerciseId:payload.exerciseId,occurrenceId:payload.occurrenceId,setIndex:payload.setIndex+1});
-                const drafts=await loadWorkoutDrafts(owner,payload.id).catch(()=>null);
+              if(payload.autoNextLoad&&active){
+                payload.autoNextLoad=await canAutofill(owner,active,payload.exerciseId,payload.occurrenceId,payload.setIndex);
                 if(sequence!==refreshSequence.current)throw new Error('Workout refresh superseded');
-                if(!drafts||pendingDrafts.current[nextKey]||drafts.some(d=>d.key===nextKey))payload.autoNextLoad=false;
               }
               try{return (await request<{session:TrainingSession}>('/api/training','PATCH',payload,undefined,owner)).session;}
               catch(error){
@@ -209,7 +225,7 @@ export function useTraining() {
         setResumeStatus(previous=>previous&&!identityChecked?'retry':null);
       }
     }
-  }, [clearAccount,replaceQueue,setConnection]);
+  }, [clearAccount,replaceQueue,setConnection,canAutofill]);
   useEffect(() => {let mounted=true;queueMicrotask(()=>{if(mounted)void refresh();});return()=>{mounted=false;};}, [refresh]);
   // Mobile browsers can resume without focus or restore a cached page without
   // remounting. A read started before suspension cannot validate the new session.
@@ -373,14 +389,14 @@ export function useTraining() {
     const item=action.action==='set'?session.items.find(i=>i.exerciseId===action.exerciseId&&i.occurrenceId===action.occurrenceId):null;
     const ctx=item?draftContext(item,Number(action.setIndex)):null;
     const cached=ctx?pendingDrafts.current[cachedSetKey(ctx)]:null;
-    let queued:QueuedSet|undefined;
+    let queued:QueuedSet|undefined,queueReadable=true;
     if(explicitSet){
       const record=prepareQueuedSet(feed.ownerId,session,action);
       if(queueRef.current.some(q=>q.key===record.key)){setNotice('הסט כבר ממתין לסנכרון. לא נשלחה פעולה כפולה.');return null;}
       try{
         if(!await queueWorkoutSet(record)){try{replaceQueue(await queuedWorkoutSets(feed.ownerId));}catch{setSyncIssue(true);}setNotice('הסט כבר נשמר במכשיר בחלון אחר. סנכרנו לפני עריכה.');return null;}
         queued=record;replaceQueue([...queueRef.current,record]);
-        try{replaceQueue(await queuedWorkoutSets(feed.ownerId));}catch{/* Already durably queued. */}
+        try{replaceQueue(await queuedWorkoutSets(feed.ownerId));}catch{queueReadable=false;}
         if(!queueRef.current.some(q=>q.key===record.key&&q.revision===record.revision)){setNotice('התור השתנה בחלון אחר. סנכרנו לפני עריכה.');return null;}
       }catch{
         if(offlineRef.current||queueRef.current.some(q=>q.sessionId===session.id)){setNotice('לא ניתן לשמור במכשיר. הסט נשאר במסך; אל תסגרו את האפליקציה.');return null;}
@@ -392,7 +408,11 @@ export function useTraining() {
     }
     onStarted?.();
     try{
-      const result=await write<{session:TrainingSession}>('/api/training','PATCH',{id:session.id,version:session.version,...action});
+      const payload:Record<string,unknown>={id:session.id,version:session.version,...action};
+      if(ctx&&item&&action.done===true&&action.autoNextLoad===true&&item.results[ctx.setIndex+1]){
+        payload.autoNextLoad=queueReadable&&await canAutofill(ctx.ownerId,session,ctx.exerciseId,ctx.occurrenceId,ctx.setIndex,!queued);
+      }
+      const result=await write<{session:TrainingSession}>('/api/training','PATCH',payload);
       if(onStarted&&beforeDraftDisplay)await beforeDraftDisplay();
       syncSession(result.session);
       try {

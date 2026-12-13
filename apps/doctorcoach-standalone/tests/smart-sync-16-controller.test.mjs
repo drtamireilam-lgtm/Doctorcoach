@@ -32,7 +32,7 @@ async function server(t){
 function mount(s,storage){
  const states=[],exports={};let cursor=0;
  const react={useState(v){const i=cursor++;if(!(i in states))states[i]=typeof v==='function'?v():v;return [states[i],next=>{states[i]=typeof next==='function'?next(states[i]):next;}];},useRef(v){const i=cursor++;return states[i]??(states[i]={current:v});},useCallback:fn=>fn,useEffect:()=>{}};
- const modules={'react':react,'../lib/workout-sync':domain,'../lib/workout-sync-cache':storage,'../lib/workout-drafts':drafts,'../lib/workout-draft-cache':{loadWorkoutDrafts:storage.loadWorkoutDrafts??(async()=>[]),clearWorkoutDrafts:async()=>{},rememberWorkoutDraft:async()=>{},acknowledgeWorkoutDraft:async()=>true},'../lib/training':training,'../lib/workout-days':days,'../lib/api-response':api};
+ const modules={'react':react,'../lib/workout-sync':domain,'../lib/workout-sync-cache':storage,'../lib/workout-drafts':drafts,'../lib/workout-draft-cache':{loadWorkoutDrafts:storage.loadWorkoutDrafts??(async()=>[]),clearWorkoutDrafts:async()=>{},rememberWorkoutDraft:async()=>{},acknowledgeWorkoutDraft:storage.acknowledgeWorkoutDraft??(async()=>true)},'../lib/training':training,'../lib/workout-days':days,'../lib/api-response':api};
  vm.runInNewContext(source,{exports,require:key=>modules[key]??{},fetch:s.fetch,AbortSignal,Response,JSON,Error,queueMicrotask,setTimeout,clearTimeout});
  return ()=>{cursor=0;return exports.useTraining();};
 }
@@ -434,4 +434,55 @@ for(const variant of ['correction','conflict','already saved','different owner',
   }
  }else assert.equal(result.status,'completed');
  assert.equal(s.state.writes,2);
+});
+
+for(const variant of ['manual draft','autosave','memory only','storage error','other occurrence','other account','other workout','already synced','replaced receipt','queued successor','unreadable queue','no draft'])test('live RPE correction with next set on device: '+variant,async t=>{
+ const s=await server(t),storage=device();
+ let stored=[],unreadable=false;
+ storage.loadWorkoutDrafts=async()=>{if(unreadable)throw Error('interrupted');return stored;};
+ storage.acknowledgeWorkoutDraft=async(key,revision)=>{
+  if(variant==='replaced receipt')return false;
+  stored=stored.filter(d=>d.key!==key||d.revision!==revision);
+  return true;
+ };
+ const render=mount(s,storage);
+ await render().refresh();
+ const first={...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5};
+ await render().patch(first);
+ const session=render().feed.active,item=session.items[0];
+ const base={...item.results[1],targetRpe:8};
+ assert.equal(base.weight,105);
+ const context={ownerId:s.state.owner,sessionId:session.id,exerciseId:'bench',occurrenceId:'slot',setIndex:1};
+ if(variant==='other occurrence')context.occurrenceId='repeated';
+ if(variant==='other account')context.ownerId='another';
+ if(variant==='other workout')context.sessionId='older';
+ const fields={...base,weight:103.125,weightSource:'manual'};
+ if(variant==='queued successor')await storage.queueWorkoutSet(domain.prepareQueuedSet(s.state.owner,session,action(1,103.125)));
+ else if(variant==='memory only')assert.equal(await render().rememberSetDraft(item,1,fields,base),true);
+ else if(variant==='unreadable queue')storage.queuedWorkoutSets=async()=>{throw Error('interrupted');};
+ else if(variant==='storage error')unreadable=true;
+ else if(variant!=='no draft')stored=[drafts.makeWorkoutDraft(context,base,['already synced','replaced receipt'].includes(variant)?base:fields)];
+ const correction={...first,actualRpe:9};
+ await render().patch(correction,variant==='autosave'||variant==='queued successor'?()=>{}:undefined);
+ const current=(await s.f.training.feed(s.state.owner)).active;
+ const [corrected,next]=current.items[0].results;
+ assert.deepEqual([corrected.actualRpe,current.items[0].targetRpe,current.completedSets],[9,8,1]);
+ assert.equal(next.weight,['manual draft','autosave','memory only','storage error','queued successor','replaced receipt','unreadable queue'].includes(variant)?105:97.5);
+ assert.equal(next.actualRpe,null);assert.equal(next.done,false);
+ assert.equal(s.state.writes,2);
+ if(variant==='already synced')assert.equal(stored.length,0,'old synced draft must not reappear as a conflict');
+ if(variant==='queued successor'){
+  await render().refresh();
+  const second=render().feed.active.items[0].results[1];
+  assert.deepEqual([second.weight,second.done],[103.125,true]);
+  assert.equal(s.state.writes,3);
+ }
+ assert.equal(storage.records.size,0);
+ assert.equal(correction.autoNextLoad,true);
+ if(variant==='manual draft'||variant==='autosave'){
+  await render().refresh();
+  const recovered=render().recoverSetDraft(current.items[0],1);
+  assert.equal(drafts.draftRecovery(recovered,context,{...next,targetRpe:8}),'restore');
+  assert.equal(recovered.fields.weight,103.125);
+ }
 });
