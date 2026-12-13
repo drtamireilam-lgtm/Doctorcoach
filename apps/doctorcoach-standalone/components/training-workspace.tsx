@@ -211,14 +211,41 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,focusMode}:{item:S
   const releaseSave=()=>setSavePressed(false);
   const autosaveAction=active?setAutosaveAction(item,index,draft,{enabled:autoNextLoad&&!hasOtherDraft,step:toKg(step,displayUnit)}):null;
   const autosaveSignature=active&&autosaveAction?JSON.stringify([active.id,autosaveAction]):'';
+  // The press guard handles a debounce that hasn't fired yet. Once the draft
+  // is in flight, accept one explicit completion for this exact row and values.
+  const [draftWrite,setDraftWrite]=useState<{key:string;requested:boolean;version:number|null}|null>(null);
+  const draftKey=()=>JSON.stringify([controller.feed.ownerId,active?.id,planItemKey(item),item.exerciseId,index,
+    draft.weight,draft.amount,draft.actualRpe,draft.targetRpe,draft.painDuring,draft.weightSource]);
+  const sameWrite=!!draftWrite&&draftWrite.key===draftKey()&&!saved.done&&!pendingSync&&!discarding&&
+    !voiceOpen&&!recoveryConflict.current&&controller.auth==='ready';
+  const canRequest=sameWrite&&!draftWrite.requested&&draftWrite.version===null;
+  const completeSet=()=>{
+    if(canRequest){
+      setDraftWrite(current=>current===draftWrite?{...current,requested:true}:current);
+      return;
+    }
+    if(entryBusy||draftWrite?.requested)return;
+    return saved.done&&!dirty?setEditingCompleted(false):persist(true);
+  };
+  useEffect(()=>{
+    if(!draftWrite?.requested||draftWrite.version===null||rowBusy)return;
+    setDraftWrite(null);
+    // Use this render's controller, with the version acknowledged by the server.
+    if(sameWrite&&!dirty&&active?.version===draftWrite.version&&!controller.queuedSets?.length)void persist(true);
+  },[draftWrite,rowBusy,sameWrite,dirty,active,controller,persist]);
   useEffect(()=>{
     if(!dirty){autosaveAttempt.current='';return;}
-    if(savePressed||autosaveBlocked.current||voiceOpen||voiceSaving.current||!active||rowBusy||controller.offline||!!controller.queuedSets?.length||controller.auth!=='ready'||!autosaveAction||autosaveAttempt.current===autosaveSignature)return;
+    if(savePressed||draftWrite||autosaveBlocked.current||voiceOpen||voiceSaving.current||!active||rowBusy||controller.offline||!!controller.queuedSets?.length||controller.auth!=='ready'||!autosaveAction||autosaveAttempt.current===autosaveSignature)return;
     const timer=setTimeout(()=>{
-      void controller.patch(autosaveAction,()=>{autosaveAttempt.current=autosaveSignature;setAutosaveFailure('')}).then(result=>{if(!result&&autosaveAttempt.current===autosaveSignature){autosaveBlocked.current=true;setAutosaveFailure(autosaveSignature)}});
+      const key=draftKey();
+      if(!saved.done)setDraftWrite({key,requested:false,version:null});
+      void controller.patch(autosaveAction,()=>{autosaveAttempt.current=autosaveSignature;setAutosaveFailure('')}).then(result=>{
+        if(!result&&autosaveAttempt.current===autosaveSignature){autosaveBlocked.current=true;setAutosaveFailure(autosaveSignature);}
+        if(!saved.done)setDraftWrite(current=>current?.key===key&&current.requested&&result?{...current,version:result.version}:null);
+      });
     },900);
     return()=>clearTimeout(timer);
-  },[dirty,active,controller,rowBusy,voiceOpen,savePressed,autosaveAction,autosaveSignature]);
+  },[dirty,active,controller,rowBusy,voiceOpen,savePressed,draftWrite,autosaveAction,autosaveSignature]);
 
   const compactSaved=saved.done&&(pendingSync||!dirty&&!editingCompleted&&!recovered);
   const firstIncomplete=item.results.findIndex(r=>!r.done);
@@ -252,7 +279,7 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,focusMode}:{item:S
     onPointerUp={releaseSave} onPointerCancel={releaseSave} onPointerLeave={releaseSave}
     onKeyDown={e=>{if(e.key===' ')setSavePressed(true);}}
     onKeyUp={releaseSave} onBlur={releaseSave}
-    onClick={()=>saved.done&&!dirty?setEditingCompleted(false):persist(true)} disabled={entryBusy} aria-busy={rowBusy}>{rowBusy&&<LoaderCircle className="spin" size={16} aria-hidden="true"/>}{saved.done?(dirty?'שמירת שינוי':'סגירת העריכה'):'סיום סט'}</button>
+    onClick={completeSet} disabled={!!draftWrite?.requested||(entryBusy&&!canRequest)} aria-busy={rowBusy}>{rowBusy&&<LoaderCircle className="spin" size={16} aria-hidden="true"/>}{saved.done?(dirty?'שמירת שינוי':'סגירת העריכה'):'סיום סט'}</button>
    {workoutSection(item)==='main'&&<div className="smart-set-metrics" aria-live="polite"><span>e1RM: <strong dir="ltr">{estimate===null?'—':number(fromKg(estimate,displayUnit))+' '+displayUnit}</strong></span>{suggestion.calculatedWeight===null&&suggestion.text.includes('כאב')&&<span className="care-error">דווח כאב — פנו לצוות</span>}</div>}
    {dirty&&<p className="unsaved-note" role="status">{controller.offline||controller.queuedSets?.length?<span data-no-translate>{english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}</span>:autosaveFailure==='recovered-conflict'?'שוחזרה עריכה מהמכשיר, אך הביצוע בשרת השתנה. בדקו את הערכים ושמרו ידנית או בטלו את השחזור.':autosaveFailure?'השמירה האוטומטית לא אושרה. השינויים נשארו במסך; בדקו ושמרו ידנית.':rowBusy?'שומר שינויים…':'השינויים נשמרים אוטומטית. עד לאישור השמירה אפשר לשמור ידנית.'}</p>}
    {dirty&&recovered&&<><p className="care-muted">שוחזרו ערכים שטרם אושרו בשרת מהמכשיר הזה.</p><button type="button" className="button secondary" disabled={rowBusy} onClick={async()=>{if(discarding)return;setDiscarding(true);try{if(await controller.discardSetDraft?.(item,index)){const fresh=controller.currentSetSnapshot?.(item,index);if(!fresh)return;recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('');setDraft(fresh);}}finally{setDiscarding(false);}}}>ביטול השחזור וטעינת הערכים מהשרת</button></>}

@@ -151,3 +151,43 @@ for(const gesture of ['pointer cancel','drag away','space blur'])test(gesture+' 
  assert.equal(writes[0].done,false);
  assert.equal(writes[0].weight,58);
 });
+
+for(const scenario of ['confirmed','rejected','changed owner','changed session','changed version','changed fields','no click']){
+ test('complete during in-flight draft: '+scenario,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let item={...training.defaultPrescription('goblet'),name:'Synthetic squat',sets:1,results:[{done:false,weight:60,amount:10,actualRpe:6}]};
+  const session={id:'flight',items:[item],before:0,version:7};
+  const writes=[],draft=Promise.withResolvers();
+  const controller={auth:'ready',busy:false,feed:{ownerId:'test',active:session,history:[]},patch:async(action,started)=>{
+   writes.push(action);
+   if(started){controller.busy=true;started();return draft.promise;}
+   return controller.feed.active;
+  }};
+  const render=setLine({effects:true});
+  const draw=()=>{const controls=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+  const save=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+  draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.onChange({target:{value:'58'}});
+  draw();t.mock.timers.tick(900);
+  assert.deepEqual(writes.map(x=>x.done),[false]);
+  const button=save();
+  assert.equal(button.disabled,false);
+  if(scenario!=='no click'){
+   button.onClick();button.onClick();
+   assert.equal(save().disabled,true);
+  }
+  assert.equal(writes.length,1);
+  item=training.updateSet([item],writes[0])[0];
+  const receipt={...session,version:8,items:[item]};
+  controller.busy=false;
+  controller.feed.active={...receipt};
+  if(scenario==='changed owner')controller.feed.ownerId='other';
+  if(scenario==='changed session')controller.feed.active.id='other';
+  if(scenario==='changed version')controller.feed.active.version++;
+  if(scenario==='changed fields')item={...item,results:[{...item.results[0],actualRpe:9}]};
+  draft.resolve(scenario==='rejected'?null:receipt);
+  await new Promise(resolve=>setImmediate(resolve));
+  draw();draw();draw();
+  assert.deepEqual(writes.map(x=>x.done),scenario==='confirmed'?[false,true]:[false]);
+  if(scenario==='confirmed')assert.deepEqual([writes[1].weight,writes[1].amount,writes[1].actualRpe,writes[1].autoNextLoad],[58,10,6,true]);
+ });
+}

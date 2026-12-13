@@ -43,6 +43,7 @@ assert.ok(!deloadScenario||workoutOnly&&highRepScenario&&!openingTrendScenario,'
 assert.ok(!openingTrendScenario||highRepScenario&&workoutOnly,'opening trend uses high-rep workout-only fixture');
 assert.ok(!highRepScenario||workoutOnly,'high-rep scenario uses workout-only fixture');
 const holdThirdSet=(lang,width)=>lang==='en'&&width===390&&!highRepScenario;
+const isSecondDraft=body=>body.action==='set'&&body.setIndex===1&&body.done===false&&body.actualRpe===6;
 const workoutReps=highRepScenario?15:10;const expectedNext=highRepScenario?61.5:62.857142857;
 assert.ok(!mobileTouch||engine==='chromium','mobile touch CDP checks require Chromium');
 const matrix=(engine==='webkit'||mobileTouch?[{lang:'he',width:touchDevice.viewport.width},{lang:'en',width:touchDevice.viewport.width}]:[{lang:'he',width:390},{lang:'en',width:1440}]).filter(value=>!selectedLanguage||value.lang===selectedLanguage);report.matrix=matrix;report.engine=engine;report.device=engine==='webkit'?'Playwright iPhone 13 / touch viewport on Linux (not physical iOS)':mobileTouch?(android?'Playwright Pixel 7 / Chromium touch emulation on Linux (not physical Android)':'Chromium iPhone 13 viewport and emulated touch (not Safari or physical iOS)'):'Desktop Chromium with responsive viewport';
@@ -137,7 +138,7 @@ async function manage(r,owner,key,coachKey){
  return owner.json('/api/user-management',{action:'update',userId:user.user_id,version:user.version,role:'trainee',approval:'approved',status:'active',coachId:coachKey?r.identities[coachKey].id:null,guidanceMode:coachKey?'coached':'awaiting_assignment',confirmed:true,operationId:randomUUID()});
 }
 
-async function workoutJourney(r,page,lang,width,owner){
+async function workoutJourney(r,page,lang,width,owner,draftGate){
  stage=`${lang}/${width} workout`;const a=r.identities.a.id,coach=r.actor('coach');
  await manage(r,owner,'a','coach');await manage(r,owner,'b','coachB');
  await login(page,r,'coach',lang,'team?client='+a+'&tab=programs');
@@ -312,7 +313,7 @@ async function workoutJourney(r,page,lang,width,owner){
  assert.equal((await json(page,'/api/training')).active.items[0].results[0].weight,60);
  for(const [index,weight] of [[1,59],[2,58]]){
   const set=page.locator('.set-line').nth(index),inputs=set.locator('.smart-set-fields input[type=number]');
-  await inputs.nth(0).fill(String(weight));await inputs.nth(1).fill(String(workoutReps));await inputs.nth(3).fill('6');
+  const duringDraft=index===1&&!!draftGate;
   const hold=index===2&&holdThirdSet(lang,width);
   const writes=[];
   const observe=req=>{
@@ -322,15 +323,30 @@ async function workoutJourney(r,page,lang,width,owner){
   };
   page.on('request',observe);
   try{
-   // Hold through the 900 ms draft debounce. A slow draft must not disable
-   // Complete set between pointerdown and click. Keep the real Worker handler.
-   await set.locator('.set-save').click({delay:hold?1150:0});
+   await inputs.nth(0).fill(String(weight));await inputs.nth(1).fill(String(workoutReps));
+   // Exercise both sides of the debounce boundary. Hold the second draft
+   // before the real Worker, then press the third button before autosave.
+   const button=set.locator('.set-save');
+   if(duringDraft){
+    try{
+     await Promise.all([page.waitForRequest(req=>req.method()==='PATCH'&&new URL(req.url()).pathname==='/api/training'&&isSecondDraft(req.postDataJSON())),inputs.nth(3).fill('6')]);
+     await set.locator('.set-save[aria-busy=true]').waitFor();
+     assert.ok(await button.isEnabled(),'completion must remain available during this set’s draft');
+     await button.click();
+     assert.ok(await button.isDisabled(),'one completion queued');
+     assert.equal(writes.filter(w=>w.done).length,0);
+    }finally{draftGate.resolve();}
+   }else{
+    await inputs.nth(3).fill('6');
+    await button.click({delay:hold?1150:0});
+   }
    await set.locator('.completed-set-summary').waitFor();
    await waitForTraining(page,data=>{
     const result=data.active?.items[0]?.results[index];
     return data.active?.id===session.id&&result?.done===true&&result.weight===weight&&result.amount===workoutReps&&result.actualRpe===6;
    },'manual set '+(index+1));
    assert.deepEqual(writes.filter(w=>w.done),[{done:true,weight,amount:workoutReps,actualRpe:6}]);
+   if(duringDraft)console.log('PASS second set clicked during paused draft, confirmed one completion',lang,width);
    if(hold)console.log('PASS third set held across autosave, confirmed one completion',lang,width);
   }catch(error){
    const active=(await json(page,'/api/training').catch(()=>null))?.active;
@@ -570,10 +586,12 @@ try{
    if(engine==='webkit'){transport=await localPilotTransport(runtime,error=>{if(!closing)report.transportErrors.push(error);},cancelled=>{(report.cancelledTransportReads??=[]).push(cancelled);console.log('PILOT confirmed disconnected read',cancelled.method,cancelled.path,cancelled.phase);});r={...runtime,origin:transport.origin};}
    context=await browser.newContext({...(engine==='webkit'?{...iphoneContext,ignoreHTTPSErrors:true}:mobileTouch?{...touchContext}:{viewport:{width,height:900}}),serviceWorkers:'block'});
    report.transport=engine==='webkit'?'HTTPS loopback; native WebKit cookies; only local self-signed certificate':'Intercepted local Worker responses';
+   const draftGate=holdThirdSet(lang,width)?Promise.withResolvers():null;
    await context.route('**/*',async route=>{try{
     const request=route.request(),u=new URL(request.url());if(u.origin!==r.origin){report.externalRequests.push(u.origin);return route.abort();}
     if(u.pathname==='/api/training'&&request.method()==='PATCH'){
      const body=request.postDataJSON();
+     if(draftGate&&isSecondDraft(body))await draftGate.promise;
      if(holdThirdSet(lang,width)&&body.action==='set'&&body.setIndex===2&&body.done===false)await new Promise(resolve=>setTimeout(resolve,900));
      // Keep the pending summary visible long enough to expose premature reloads.
      if(lang==='he'&&!highRepScenario&&body.action==='set'&&body.setIndex===3&&body.done===true)await new Promise(resolve=>setTimeout(resolve,1000));
@@ -586,7 +604,7 @@ try{
     await route.fulfill({status:response.status,headers,body});
    }catch(error){if(!closing){report.transportErrors.push(String(error));await route.abort().catch(()=>{});}}});
    page=await context.newPage();page.setDefaultTimeout(20000);page.on('pageerror',e=>{report.browserErrors.push(e.message);console.error('PILOT pageerror',stage,page.url(),e.message);});page.on('console',message=>{if(message.type()==='error'&&!message.text().includes('status of'))console.error('PILOT browser console',message.text());});page.on('response',response=>{if(response.status()>=400)console.error('PILOT HTTP',response.status(),new URL(response.url()).pathname);});
-   const owner=r.actor('owner');await owner.login();const {sessionId}=await workoutJourney(r,page,lang,width,owner);if(!workoutOnly){await importsJourney(r,page,lang,width);
+   const owner=r.actor('owner');await owner.login();const {sessionId}=await workoutJourney(r,page,lang,width,owner,draftGate);if(!workoutOnly){await importsJourney(r,page,lang,width);
    await rolesAndCalendar(r,page,owner,sessionId,lang,width);}
    await settleDocument(page);assert.deepEqual((await r.calendarState()).blocked,[]);await saveReport();
   }catch(e){report.failures.push({stage,message:String(e),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();console.error('PILOT FAILED',stage,String(e));if(page)console.error('PILOT alerts',await page.getByRole('alert').allTextContents());if(page)await page.screenshot({path:resolve(evidence,'failure-'+lang+'.png'),fullPage:true}).catch(()=>{});throw e;}
