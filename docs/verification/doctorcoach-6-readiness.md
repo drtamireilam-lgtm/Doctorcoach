@@ -212,3 +212,15 @@ Code d1fd46fa6dfe0394f56666cdf7a5517f1198c98d. Five new test cases failed on 1c4
 - TypeScript, isolated build, configuration, local Worker smoke and home budget passed (1,818,983 bytes raw, 474,904 gzip). No real user, Google account, provider call, email or invitation was involved.
 
 Check [draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) for head-specific CI. Keep the [pilot](doctorcoach-6-pilot-he.md) on hold. Real external test-provider access and physical iPhone, Android and microphone validation remain unavailable. Signed-in acceptance of this candidate on LAB requires separately approved deployment. No merge or deployment.
+
+## 2026-12-13 | Mobile nerve atlas return navigation
+
+Code 29e0889b78740f0d662d1f062b5b9f6d25d5981e on draft #150, following 8a012e7 (seven workflows green). LAB still serves v187, deployment 5633415d-80fe-41dd-ad94-7a92d6cad0af. The draft stays based on e7ef497.
+
+- Reproduced on the local build at 8a012e7. Select axillary from the brachial plexus, open the deltoid and go Back. No nerve was selected. Starting from a radial nerve link and choosing axillary before following the 3D link restored radial instead.
+- Save the tapped nerve in the existing atlas history entry immediately before following a muscle or model link in the same tab. Preserve the source muscle, side and other history state. Tapping the nerve still leaves the URL and scroll position alone.
+- The new browser regression failed before the patch and passed after it. All 22 local Chromium neuroanatomy checks passed in the bilingual suite, including 3D loading and touch selection. All 16 targeted nerve tests and TypeScript passed.
+- A separate 390 × 844 touch simulation against the isolated build passed 12 return trips (Chromium 158 and WebKit 27.2 × Hebrew and English × linked muscle, source muscle and model). Verified Back, Forward, closed popover, preserved state and no history rewrite on Ctrl-click. These are navigation results. WebKit 3D rendering was outside this check.
+- Isolated build, static configuration, local Worker smoke and home budget passed (1,818,983 bytes raw, 474,916 gzip). Only disposable fixtures were used.
+
+See [draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) for CI on the exact head. [Pilot](doctorcoach-6-pilot-he.md) remains on hold. Physical devices, microphone input and external test-provider accounts were unavailable. Signed-in LAB testing of this candidate still requires separate deployment approval. No merge or deployment.
