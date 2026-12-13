@@ -44,7 +44,8 @@ export async function acknowledgeWorkoutDraft(key:string,revision:string) {
  });
  return exact;
 }
-export async function loadWorkoutDrafts(ownerId:string,sessionId:string):Promise<CachedSetDraft[]> {
+export async function loadWorkoutDrafts(ownerId:string,sessionId:string,mode:'required'|'if-supported'='required'):Promise<CachedSetDraft[]> {
+ if(mode==='if-supported'&&typeof indexedDB==='undefined')return [];
  const db=await database();
  return new Promise((resolve,reject)=>{
   const request=db.transaction(table,'readonly').objectStore(table).index('ownerSession').getAll(IDBKeyRange.only([ownerId,sessionId]));

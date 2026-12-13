@@ -8,6 +8,13 @@ export async function withWorkoutWriteLock<T>(sessionId:string,work:()=>Promise<
  if(!locks?.request)return work();
  return locks.request('dc-workout:'+sessionId,{mode:'exclusive',ifAvailable:true},async lock=>lock?work():busy());
 }
+// Draft writes can overlap each other and ordinary set saves. Only finishing
+// requires exclusive access from the final draft read to the server receipt.
+export async function withDraftLock<T>(sessionId:string,mode:'shared'|'exclusive',work:()=>Promise<T>,busy:()=>T):Promise<T>{
+ const locks=typeof navigator==='undefined'?undefined:navigator.locks;
+ if(!locks?.request)return work();
+ return locks.request('dc-workout-drafts:'+sessionId,{mode,ifAvailable:true},async lock=>lock?work():busy());
+}
 type Snapshot=SetDraftFields&{done:boolean};
 export type QueuedSet=SetDraftContext&{key:string;revision:string;createdAt:number;fingerprint:string;base:Snapshot;desired:Snapshot;nextLoad?:{version:number;step:number}};
 export type QueueMatch='pending'|'acknowledged'|'conflict';

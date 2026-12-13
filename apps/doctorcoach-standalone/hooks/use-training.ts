@@ -1,5 +1,5 @@
 'use client';
-import {withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
+import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
 import {queueWorkoutSet,queuedWorkoutSets,acknowledgeQueuedSet} from '../lib/workout-sync-cache';
 import type {CompletedSetCorrection} from '../lib/completed-workout-corrections';
 import {cachedSetKey,draftRecovery,sameDraftFields,makeWorkoutDraft,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
@@ -74,6 +74,13 @@ async function requestBootstrap(deadline:number,previousOwner?:string):Promise<T
  }
  return verifiedTraining({program,feed,logs:l.logs,favorites:f.favorites});
 }
+type DraftRevision=Pick<CachedSetDraft,'key'|'revision'>;
+function sessionDraftMode(ownerId:string,session:TrainingSession,record:CachedSetDraft){
+ const item=session.items.find(i=>planItemKey(i)===record.occurrenceId&&i.exerciseId===record.exerciseId);
+ if(!item||!Number.isInteger(record.setIndex)||!item.results[record.setIndex])return 'ignore';
+ const ctx={ownerId,sessionId:session.id,exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:record.setIndex};
+ return draftRecovery(record,ctx,{...item.results[record.setIndex],targetRpe:targetRpeForSet(item,record.setIndex)});
+}
 export function useTraining() {
  const [split,setSplit]=useState<ProgramSplit|null>(null),[selectedPlanDay,setSelectedPlanDay]=useState('1');
   const [workoutPreference,setWorkoutPreference]=useState<WorkoutPreference>({mode:'fixed',version:0});
@@ -87,6 +94,7 @@ export function useTraining() {
   const pendingDrafts=useRef<Record<string,CachedSetDraft>>({});
   const [queuedSets,setQueuedSets]=useState<QueuedSet[]>([]),queueRef=useRef<QueuedSet[]>([]);
   const [offline,setOffline]=useState(false),offlineRef=useRef(false);
+  const [finishDrafts,setFinishDrafts]=useState<DraftRevision[]>([]);
   const [syncIssue,setSyncIssue]=useState(false);
   const setConnection=useCallback((value:boolean)=>{offlineRef.current=value;setOffline(value);},[]);
   const replaceQueue=useCallback((value:QueuedSet[])=>{queueRef.current=value;setQueuedSets(value);},[]);
@@ -101,7 +109,7 @@ export function useTraining() {
   const refreshSequence=useRef(0);
   const [refreshing,setRefreshing]=useState(false);
   const notify = useCallback((text: string) => setNotice(text), []);
-  const clearAccount = useCallback(() => { currentServer.current={session:null};setNotice('');setStartError('');replaceQueue([]);setConnection(false);setSyncIssue(false);pendingDrafts.current={};setCachedDrafts({});setSplit(null);setSelectedPlanDay('1');setWorkoutPreference({mode:'fixed',version:0}); setAuth('required'); setAccess(null); setPlan([]); setLegacy([]); setFavorites([]); setFeed(emptyFeed); }, [replaceQueue,setConnection]);
+  const clearAccount = useCallback(() => { currentServer.current={session:null};setNotice('');setStartError('');setFinishDrafts([]);replaceQueue([]);setConnection(false);setSyncIssue(false);pendingDrafts.current={};setCachedDrafts({});setSplit(null);setSelectedPlanDay('1');setWorkoutPreference({mode:'fixed',version:0}); setAuth('required'); setAccess(null); setPlan([]); setLegacy([]); setFavorites([]); setFeed(emptyFeed); }, [replaceQueue,setConnection]);
   const syncSession = useCallback((session: TrainingSession) => {
     currentServer.current={...currentServer.current,session:session.status==='active'?session:currentServer.current.session?.id===session.id?null:currentServer.current.session};
     setFeed(old => {
@@ -171,10 +179,7 @@ export function useTraining() {
       if(t.ownerId&&t.active){
         try {
           for(const record of await loadWorkoutDrafts(t.ownerId,t.active.id)){
-            const item=t.active.items.find(i=>i.occurrenceId===record.occurrenceId&&i.exerciseId===record.exerciseId);
-            if(!item||!Number.isInteger(record.setIndex)||!item.results[record.setIndex])continue;
-            const ctx={ownerId:t.ownerId,sessionId:t.active.id,exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:record.setIndex};
-            const mode=draftRecovery(record,ctx,{...item.results[record.setIndex],targetRpe:targetRpeForSet(item,record.setIndex)});
+            const mode=sessionDraftMode(t.ownerId,t.active,record);
             if(mode==='ignore')continue;
             if(mode==='synced'){await acknowledgeWorkoutDraft(record.key,record.revision);continue;}
             recovered[record.key]=record;
@@ -182,7 +187,7 @@ export function useTraining() {
         } catch {setNotice('שחזור עריכות במכשיר אינו זמין. שמירה רגילה לשרת עדיין זמינה.');}
       }
       if(sequence!==refreshSequence.current)return false;
-      pendingDrafts.current=recovered;setCachedDrafts(recovered);
+      pendingDrafts.current=recovered;setCachedDrafts(recovered);setFinishDrafts([]);
       currentServer.current={ownerId:t.ownerId,session:t.active};
       const effectiveSplit=p.split??(p.items.some(i=>workoutDayId(i)!=='1')?{kind:'custom' as const,days:splitDays('custom',Math.max(...p.items.map(i=>Number(workoutDayId(i))))),version:0}:null);setSplit(effectiveSplit);setSelectedPlanDay(old=>effectiveSplit?.days.some(d=>d.id===old)?old:'1');setWorkoutPreference(p.workoutPreference);setPlan(p.items); setAccess(p.access); setFeed(t); setLegacy(logs); setFavorites(loadedFavorites); setAuth('ready'); return true;
     } catch (error) {
@@ -307,7 +312,11 @@ export function useTraining() {
     const record=makeWorkoutDraft(ctx,base,fields,pendingDrafts.current[cachedSetKey(ctx)],conflicted);
     if(draftRecovery(record,ctx,base)==='ignore')return false;
     pendingDrafts.current[record.key]=record;
-    try {await rememberWorkoutDraft(record);return true;}catch{setNotice('העריכה נשארה במסך אך לא נשמרה במכשיר. שמרו לשרת לפני יציאה.');return false;}
+    try {
+      return await withDraftLock(ctx.sessionId,'shared',async()=>{
+        await rememberWorkoutDraft(record);return true;
+      },()=>{otherTabBusy();return false;});
+    }catch{setNotice('העריכה נשארה במסך אך לא נשמרה במכשיר. שמרו לשרת לפני יציאה.');return false;}
   };
   const forgetDraft=async(record:CachedSetDraft)=>{
     const exact=await acknowledgeWorkoutDraft(record.key,record.revision);
@@ -323,12 +332,14 @@ export function useTraining() {
     if(!record)return true;
     try {const discarded=await forgetDraft(record);if(!discarded)setNotice('העריכה שבמכשיר השתנתה בזמן הפעולה. רעננו ובדקו לפני מחיקה.');return discarded;}catch{setNotice('לא ניתן למחוק כרגע את העריכה שבמכשיר. נסו שוב.');return false;}
   };
-  const patch = async (action: Record<string, unknown>, onStarted?: () => void, beforeDraftDisplay?: () => void|Promise<void>) => mutate(async () => {
+  const patch = async (action: Record<string, unknown>, onStarted?: () => void, beforeDraftDisplay?: () => void|Promise<void>,discard?:readonly DraftRevision[]) => {
+   const commit=async()=>{
     const session=currentServer.current.session;
     if (!feed.active||!session||!feed.ownerId||currentServer.current.ownerId!==feed.ownerId||session.id!==feed.active.id) return null;
     if(session.version!==feed.active.version){setNotice('גרסת האימון השתנתה. בדקו את הערכים המעודכנים לפני השמירה.');return null;}
     const explicitSet=action.action==='set'&&!onStarted;
     if(!explicitSet&&(offlineRef.current||queueRef.current.some(q=>q.sessionId===session.id))){setNotice('יש סטים הממתינים לסנכרון. סנכרנו לפני שינוי או סיום האימון.');return null;}
+    let checkedDrafts:CachedSetDraft[]=[];
     if(action.action==='finish'||action.action==='cancel'){
       // Another tab can commit an offline edit after this tab opened the summary.
       try{
@@ -338,8 +349,23 @@ export function useTraining() {
           setNotice('יש סטים הממתינים לסנכרון. סנכרנו לפני שינוי או סיום האימון.');
           return null;
         }
+        if(action.action==='finish'){
+          const pending:DraftRevision[]=[];
+          for(const draft of await loadWorkoutDrafts(feed.ownerId,session.id,'if-supported')){
+            const mode=sessionDraftMode(feed.ownerId,session,draft);
+            if(mode==='ignore')continue;
+            checkedDrafts.push(draft);
+            if(mode!=='synced')pending.push({key:draft.key,revision:draft.revision});
+          }
+          // A confirmation applies only to the exact revisions shown earlier.
+          if(pending.some(d=>!discard?.some(r=>r.key===d.key&&r.revision===d.revision))){
+            setFinishDrafts(pending);
+            return null;
+          }
+          setFinishDrafts([]);
+        }
       }catch{
-        setSyncIssue(true);
+        setFinishDrafts([]);setSyncIssue(true);
         setNotice('לא ניתן לקרוא את תור הסנכרון במכשיר. בדקו את החיבור או שטח האחסון.');
         return null;
       }
@@ -372,7 +398,11 @@ export function useTraining() {
       try {
         if(queued&&matchQueuedSet(queued,feed.ownerId,result.session)==='acknowledged'&&await acknowledgeQueuedSet(queued))replaceQueue(queueRef.current.filter(q=>q.key!==queued!.key||q.revision!==queued!.revision));
         if(cached&&sameDraftFields(cached.fields,action as Partial<SetResult>&{targetRpe?:number|null}))await forgetDraft(cached);
-        if(['finish','cancel'].includes(String(action.action)))await clearWorkoutDrafts(feed.ownerId,session.id);
+        if(action.action==='cancel')await clearWorkoutDrafts(feed.ownerId,session.id);
+        // Without Web Locks a second tab may have created or replaced a draft.
+        if(action.action==='finish')for(const draft of checkedDrafts){
+          await acknowledgeWorkoutDraft(draft.key,draft.revision);
+        }
       }catch{setNotice('האימון נשמר בשרת. ניקוי העריכה במכשיר ייבדק בטעינה הבאה.');}
       if(action.action==='finish')setNotice('האימון נשמר בהיסטוריה. כל הכבוד על ההתמדה!');
       else if(action.action==='cancel')setNotice('האימון בוטל. אפשר להתחיל אימון חדש.');
@@ -385,7 +415,11 @@ export function useTraining() {
       if(queued)setSyncIssue(true);
       throw error;
     }
-  },undefined,action.action==='set'&&!onStarted,feed.active?.id);
+   };
+   const id=feed.active?.id;
+   const work=action.action==='finish'&&id?()=>withDraftLock(id,'exclusive',commit,otherTabBusy):commit;
+   return mutate(work,undefined,action.action==='set'&&!onStarted,id);
+  };
   const discardQueuedSet=async(q:QueuedSet)=>{
     if(lock.current||refreshInProgress.current||offlineRef.current||auth!=='ready'||q.ownerId!==currentServer.current.ownerId)return false;
     lock.current=true;setBusy(true);
@@ -403,6 +437,6 @@ export function useTraining() {
   },onError);
   const followup=async(session:TrainingSession,pain:number)=>mutate(async()=>{const result=await write<{session:TrainingSession}>('/api/training','PATCH',{action:'followup',id:session.id,version:session.version,pain});syncSession(result.session);setNotice('הדיווח ליום שאחרי נשמר באימון.');return result.session;});
  const saveSplit=async(value:ProgramSplit)=>{let failure:Error|undefined;const saved=await mutate(async()=>{const result=await write<{split:ProgramSplit}>('/api/program','POST',{...value,action:'split'});setSplit(result.split);setSelectedPlanDay('1');setNotice('חלוקת האימונים נשמרה. כעת בחרו תרגילים לכל אימון.');return true;},error=>{failure=error;});if(failure)throw failure;return saved;};
-  return {resumeStatus,offline,queuedSets:queuedSets.filter(q=>q.ownerId===feed.ownerId),syncIssue,discardQueuedSet,split,saveSplit,selectedPlanDay,setSelectedPlanDay,workoutPreference,saveWorkoutPreference,access,plan,legacy,favorites,feed,auth,notice,startError,busy:busy||refreshing,notify,refresh,savePlan,add,remove,useTemplate,toggleFavorite,start,patch,followup,correctCompletedSet,recoverSetDraft,rememberSetDraft,discardSetDraft,currentSetSnapshot};
+  return {finishDrafts,resumeStatus,offline,queuedSets:queuedSets.filter(q=>q.ownerId===feed.ownerId),syncIssue,discardQueuedSet,split,saveSplit,selectedPlanDay,setSelectedPlanDay,workoutPreference,saveWorkoutPreference,access,plan,legacy,favorites,feed,auth,notice,startError,busy:busy||refreshing,notify,refresh,savePlan,add,remove,useTemplate,toggleFavorite,start,patch,followup,correctCompletedSet,recoverSetDraft,rememberSetDraft,discardSetDraft,currentSetSnapshot};
 }
 export type TrainingController = ReturnType<typeof useTraining>;

@@ -5,11 +5,11 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import * as jsx from 'react/jsx-runtime';
-function fixture(patch){
+function fixture(patch,{blocked=false,finishDrafts=[],confirm}={}){
  const states=[],exports={};let cursor=0,saved=null,closed=0;
  const modules={'react':{useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return [states[i],v=>{states[i]=v;}];}},'react/jsx-runtime':jsx,'./language-provider':{Localize:'Localize',useLanguage:()=>({language:'he'})},'./ui/dialog':Object.fromEntries(['Dialog','DialogContent','DialogTitle','DialogDescription','DialogClose'].map(k=>[k,k])),'../lib/anatomy-pain-context':painContext,'./workout-pain-report':{WorkoutPainReport:'WorkoutPainReport'},'../lib/workout-finish':{},'../lib/training':{},'./video-workspace':{}};
- vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../components/workout-finish.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,require:k=>modules[k]});
- const render=(open=true)=>{cursor=0;return exports.FinishWorkoutDialog({controller:{busy:false,patch,feed:{history:[]}},session:{id:'synthetic-session',items:[],status:'active'},open,onClose:()=>{closed++;},onSaved:s=>{saved=s;}});};
+ vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../components/workout-finish.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,require:k=>modules[k],window:{confirm}});
+ const render=(open=true)=>{cursor=0;return exports.FinishWorkoutDialog({blocked,controller:{busy:false,patch,finishDrafts,feed:{history:[]}},session:{id:'synthetic-session',items:[],status:'active'},open,onClose:()=>{closed++;},onSaved:s=>{saved=s;}});};
  function find(node,predicate){if(!node||typeof node!=='object')return null;if(predicate(node))return node;for(const child of [node.props?.children].flat(Infinity)){const result=find(child,predicate);if(result)return result;}return null;}
  return {render,find,renderSaved:()=>exports.SavedWorkout({session:{id:'synthetic-session',items:[],status:'active'},controller:{feed:{history:[]}},go:()=>{}}),get saved(){return saved;},get closed(){return closed;}};
 }
@@ -52,4 +52,24 @@ test('saved workout keeps heading semantics and announces the confirmation separ
  const f=fixture(async()=>null),tree=f.renderSaved();
  const heading=f.find(tree,n=>n.type==='h1');assert.ok(heading);assert.equal(heading.props.role,undefined);
  const notice=f.find(tree,n=>n.type==='p'&&n.props.role==='status');assert.ok(notice);
+});
+
+test('a stale summary requires review, with explicit confirmation only when editing is paused',async()=>{
+ const finishDrafts=[{key:'synthetic-set',revision:'first'}];
+ let allow=false,asked=0;
+ const calls=[],patch=async(...args)=>{calls.push(args);return null;};
+ const submit=f=>f.find(f.render(),n=>n.type==='form').props.onSubmit({preventDefault(){}});
+ const confirm=()=>{asked++;return allow;};
+ const normal=fixture(patch,{finishDrafts,confirm});
+ assert.ok(normal.find(normal.render(),n=>n.props?.['data-review-set-edits']));
+ await submit(normal);
+ assert.equal(asked,0);assert.equal(calls.length,0);
+ const paused=fixture(patch,{blocked:true,finishDrafts,confirm});
+ await submit(paused);
+ assert.equal(asked,1);assert.equal(calls.length,0);
+ allow=true;
+ await submit(paused);
+ assert.equal(asked,2);assert.equal(calls.length,1);
+ assert.equal(calls[0][3],finishDrafts);
+ assert.deepEqual(Object.keys(calls[0][0]).sort(),['action','after','feedback']);
 });

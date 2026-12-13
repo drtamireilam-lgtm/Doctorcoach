@@ -354,6 +354,37 @@ try{
  assert.equal(committedWrites,7);
  await reload.getByRole('button',{name:he?'סיום ושמירת אימון':'Finish and save workout',exact:true}).click();
  assert.equal(await dialog.locator('input[type=number][required]').inputValue(),'0');
+ // A manual correction in another offline tab is a draft, not a queued set.
+ // Finish must detect it even with a clean queue and an already open summary.
+ const editing=await context.newPage();
+ editing.on('pageerror',e=>errors.push(e.message));
+ await editing.goto(origin+'/?lang='+language);
+ await editing.waitForFunction(()=>window.__sync?.feed.active?.completedSets===3&&!window.__sync.busy);
+ await editing.evaluate(()=>window.dispatchEvent(new Event('offline')));
+ await editing.waitForFunction(()=>window.__sync.offline);
+ const disclosure=editing.locator('.session-exercise .exercise-disclosure-toggle').first();
+ if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();
+ const edited=editing.locator('.set-line').nth(2);
+ await edited.locator('.completed-set-summary .set-edit').click();
+ await edited.locator('.smart-set-fields input[type=number]').first().fill('82.125');
+ const draftsOnDevice=()=>editing.evaluate(async()=>{
+  const {ownerId,active}=window.__sync.feed;
+  return (await window.__drafts(ownerId,active.id)).map(d=>d.fields.weight);
+ });
+ await editing.waitForFunction(async()=>{const {ownerId,active}=window.__sync.feed;return (await window.__drafts(ownerId,active.id)).some(d=>d.fields.weight===82.125);},null,{timeout:5000});
+ assert.equal(await editing.evaluate(()=>window.__sync.queuedSets.length),0);
+ await dialog.locator('button[type=submit]').click();
+ await reload.waitForFunction(()=>!window.__sync.busy&&(!window.__sync.feed.active||window.__sync.finishDrafts?.length));
+ assert.deepEqual(await draftsOnDevice(),[82.125],'finish deleted a correction stored only in the other tab');
+ assert.equal(writes,7,'stale summary must not be submitted over an offline draft');
+ await dialog.getByRole('alert').filter({hasText:he?'עריכת סט':'set edit'}).waitFor();
+ await editing.close();
+ await dialog.locator('[data-review-set-edits]').click();
+ await reload.waitForFunction(()=>!window.__sync.busy&&window.__sync.feed.active?.items[0].results[2].weight===82.125,null,{timeout:8000});
+ assert.equal(writes,8);
+ await reload.getByRole('button',{name:he?'סיום ושמירת אימון':'Finish and save workout',exact:true}).click();
+ assert.equal(await dialog.locator('input[type=number][required]').inputValue(),'0');
+ console.log('PASS: stale finish protected the other tab’s manual draft, restored 82.125 kg and retained summary input.',language);
  // The terminal request has passed its final queue read, but has not reached
  // the server. An offline edit in another tab must not be reported saved.
  const late=await context.newPage();
@@ -372,6 +403,11 @@ try{
  await dialog.locator('button[type=submit]').click();
  try{
   assert.equal((await finishStarted).postDataJSON().action,'finish');
+  const lateDraft=await late.evaluate(async()=>{
+   const c=window.__sync,item=c.feed.active.items[0],base={...item.results[2],targetRpe:8};
+   return c.rememberSetDraft(item,2,{...base,weight:92.125},base);
+  });
+  assert.equal(lateDraft,false,'a draft was accepted while finish held the workout');
   const accepted=await late.evaluate(async()=>{
    const c=window.__sync,item=c.feed.active.items[0];
    return !!await c.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:2,done:true,amount:8,weight:90,actualRpe:9,weightSource:'manual',targetRpe:8,autoNextLoad:false});
@@ -389,8 +425,8 @@ try{
  await reload.waitForFunction(()=>window.__sync?.auth==='ready'&&!window.__sync.busy);
  const history=await reload.evaluate(id=>window.__sync.feed.history.filter(s=>s.id===id),voiceSession.id);
  assert.equal(history.length,1);
- assert.deepEqual(history[0].items[0].results.map(r=>[r.weight,r.actualRpe]),[...reports.slice(0,2).map(([,w,e])=>[w,e]),[81.25,8]]);
- assert.equal(writes,8);assert.equal(committedWrites,8);
+ assert.deepEqual(history[0].items[0].results.map(r=>[r.weight,r.actualRpe]),[...reports.slice(0,2).map(([,w,e])=>[w,e]),[82.125,8]]);
+ assert.equal(writes,9);assert.equal(committedWrites,9);
  console.log('PASS: stale finish blocked, cross-tab correction synced once, summary draft retained and corrected history verified.');
  console.log('PASS: simulated microphone denial, manual transcript, two simulated results, confirmed RIR conversion, next load and reloaded history.');
  // Race a second device's save after bootstrap, just before offline replay.
@@ -435,7 +471,7 @@ try{
  assert.equal(await review.evaluate(async()=>(await window.__cache.queuedWorkoutSets('client')).length),0);
  const stored=(await f.training.feed(client.userId)).active;
  assert.equal(stored.items[0].results[0].weight,56);assert.equal(stored.version,raced.version+1);
- assert.equal(writes,9);assert.equal(committedWrites,8);
+ assert.equal(writes,10);assert.equal(committedWrites,9);
  await review.locator('.finish-card .button.primary').click();
  const finalDialog=review.getByRole('dialog');
  await finalDialog.locator('input[type=number][required]').fill('0');
@@ -446,7 +482,7 @@ try{
  const saved=await review.evaluate(id=>window.__sync.feed.history.filter(s=>s.id===id),raced.id);
  assert.equal(saved.length,1);assert.equal(saved[0].completedSets,1);
  assert.equal(saved[0].items[0].results[0].weight,56);assert.equal(saved[0].items[0].results[0].actualRpe,8);
- assert.equal(writes,10);assert.equal(committedWrites,9);
+ assert.equal(writes,11);assert.equal(committedWrites,10);
  await isolated.close();
  console.log('PASS: late conflict kept 56 kg on server, showed 57.125 kg on device and discarded only the local copy.',language);
  // Save an RPE correction offline, then reopen with real IndexedDB and a fresh server read.
@@ -508,12 +544,11 @@ try{
   window.draftDb.dispatchEvent(new Event('close'));
  });
  await nextWeight.fill('96.375');
- const savedDraft=await effortPage.evaluate(async()=>{
+ await effortPage.waitForFunction(async()=>{
   const {ownerId,active}=window.__sync.feed;
   const records=await window.__drafts(ownerId,active.id);
-  return records.find(d=>d.setIndex===1)?.fields;
- });
- assert.equal(savedDraft?.weight,96.375,'manual weight must reach IndexedDB before leaving offline');
+  return records.find(d=>d.setIndex===1)?.fields.weight===96.375;
+ },null,{timeout:5000});
  assert.equal(writes,beforeDraft);
  await effortPage.goto('about:blank');
  await effortContext.setOffline(false);

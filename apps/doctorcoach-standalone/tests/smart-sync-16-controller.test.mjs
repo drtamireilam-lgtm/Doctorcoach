@@ -399,3 +399,39 @@ test('draft receipt may wait for a held button before publishing the new workout
  assert.equal(render().busy,false);
  assert.equal(s.state.writes,1);
 });
+
+for(const variant of ['correction','conflict','already saved','different owner','different session','different occurrence','unreadable','newer edit'])test('finish checks local drafts: '+variant,async t=>{
+ const s=await server(t),storage=device();
+ let stored=[],unreadable=false;
+ storage.loadWorkoutDrafts=async()=>{if(unreadable)throw Error('interrupted');return stored;};
+ const render=mount(s,storage);
+ await render().refresh();await render().patch(action(0,30));
+ const session=render().feed.active,item=session.items[0];
+ const ctx={ownerId:s.state.owner,sessionId:session.id,exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:0};
+ if(variant==='different owner')ctx.ownerId='another';
+ if(variant==='different session')ctx.sessionId='older';
+ if(variant==='different occurrence')ctx.occurrenceId='repeated';
+ const saved={...item.results[0],targetRpe:8};
+ const draft=drafts.makeWorkoutDraft(ctx,variant==='conflict'?{...saved,weight:25}:saved,variant==='already saved'?saved:{...saved,weight:33.125,actualRpe:9});
+ stored=[draft];unreadable=variant==='unreadable';
+ const finish={action:'finish',after:0};
+ const result=await render().patch(finish);
+ if(['correction','conflict','unreadable','newer edit'].includes(variant)){
+  assert.equal(result?.status,undefined,'must not finish over an unverified device draft');
+  assert.equal(s.state.writes,1);
+  assert.equal((await s.f.training.feed(s.state.owner)).active.id,session.id);
+  if(unreadable)assert.equal(render().syncIssue,true);
+  else assert.equal(render().finishDrafts.length,1);
+  if(variant==='newer edit'){
+   const previous=render().finishDrafts;
+   stored=[{...draft,revision:'replacement'}];
+   assert.equal(await render().patch(finish,undefined,undefined,previous),null);
+   assert.equal(s.state.writes,1);
+   assert.equal((await render().patch(finish,undefined,undefined,render().finishDrafts)).status,'completed');
+  }else{
+   stored=[];unreadable=false;
+   assert.equal((await render().patch(finish)).status,'completed');
+  }
+ }else assert.equal(result.status,'completed');
+ assert.equal(s.state.writes,2);
+});
