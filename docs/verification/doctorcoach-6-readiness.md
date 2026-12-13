@@ -224,3 +224,15 @@ Code 29e0889b78740f0d662d1f062b5b9f6d25d5981e on draft #150, following 8a012e7 (
 - Isolated build, static configuration, local Worker smoke and home budget passed (1,818,983 bytes raw, 474,916 gzip). Only disposable fixtures were used.
 
 See [draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) for CI on the exact head. [Pilot](doctorcoach-6-pilot-he.md) remains on hold. Physical devices, microphone input and external test-provider accounts were unavailable. Signed-in LAB testing of this candidate still requires separate deployment approval. No merge or deployment.
+
+## 2026-12-13 | Next weight after consecutive offline sets
+
+Verified [#140](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/140) ancestry and the [launch checklist](2026-12-06-final-launch-readiness.md). Cloudflare still serves 100% of LAB on Worker 187, version 5633415d-80fe-41dd-ad94-7a92d6cad0af. Retained e7ef497 as the draft base. Main 748e9ff and draft dc9cff2 were unchanged and the seven prior workflows passed on the draft.
+
+Code 2a69e06d19578621383cdb57a022ff6680309a0e. On dc9cff2, a synthetic trainee corrected the first effort to 9 and logged 100 kg × 8 at RPE 6 with target 8 while offline. Both sets synced, but set three still showed the plan's 20 kg after reload. The form omitted automatic adjustment on the second save and replay disabled it for all batches. Reproduced in local Chromium and the controller, including a lost final response.
+
+- Retain the adjustment preference. Only the last set in an ordered, consecutive sequence of the same exercise occurrence may ask the server to calculate the next weight. Require all earlier writes and local acknowledgements, one revision per write and the matching starting revision. There is no separate weight PATCH. Mixed batches, conflicting changes, gaps, uncertain acknowledgements and changed server versions keep set-only replay. Manual weight, pending draft, disabled adjustment and pain guards remain in place.
+- Local React, real browser IndexedDB, simulated connectivity and disposable SQLite. Both HE and EN at 390 × 844 passed in Chromium 158 (full sync script) and WebKit 27.2 (focused touch simulation of the RPE portion). Exactly two writes, corrected effort 9, performed 100 kg at 6, target 8, third set 105 kg with no actual RPE and still unfinished after reload. The single correction and manual 96.375 kg scenarios also passed.
+- 91 focused tests passed, zero skipped. Covered a lost final response without duplicate writes, a manual 94.375 kg third set, an unsaved draft, pain, stale version, disabled adjustment, mixed occurrences and reversed replay. TypeScript, isolated build and configuration, local Worker smoke and home budget passed (1,819,237 bytes raw, 475,016 gzip).
+
+See [draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) for head CI. Keep the [pilot](doctorcoach-6-pilot-he.md) on hold. Physical devices, real microphone and isolated external provider accounts were unavailable. Signed-in candidate testing on LAB requires separately approved deployment. No merge or deployment.
