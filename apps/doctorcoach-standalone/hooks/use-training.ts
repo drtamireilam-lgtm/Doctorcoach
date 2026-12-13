@@ -1,5 +1,5 @@
 'use client';
-import {prepareQueuedSet,matchQueuedSet,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
+import {withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
 import {queueWorkoutSet,queuedWorkoutSets,acknowledgeQueuedSet} from '../lib/workout-sync-cache';
 import type {CompletedSetCorrection} from '../lib/completed-workout-corrections';
 import {cachedSetKey,draftRecovery,sameDraftFields,makeWorkoutDraft,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
@@ -93,16 +93,27 @@ export function useTraining() {
       setConnection(false);setSyncIssue(false);
       if(t.ownerId){
         try{
-          const records=await queuedWorkoutSets(t.ownerId);
+          const owner=t.ownerId,active=t.active;
+          const records=await queuedWorkoutSets(owner);
           if(sequence!==refreshSequence.current)return false;
-          const result=await reconcileWorkoutQueue(t.ownerId,t.active,t.history,records,
-            async payload=>(await request<{session:TrainingSession}>('/api/training','PATCH',payload,undefined,rawFeed.ownerId)).session,
+          const replay=(entries:QueuedSet[])=>reconcileWorkoutQueue(owner,active,t.history,entries,
+            async payload=>(await request<{session:TrainingSession}>('/api/training','PATCH',payload,undefined,owner)).session,
             acknowledgeQueuedSet,()=>sequence===refreshSequence.current);
+          // Another tab may already have acknowledged or discarded an entry
+          // between our initial read and acquisition. Only replay fresh records.
+          const result=active&&records.some(q=>q.sessionId===active.id)
+            ?await withWorkoutWriteLock(active.id,async()=>replay(await queuedWorkoutSets(owner)),()=>null)
+            :await replay(records);
           if(sequence!==refreshSequence.current)return false;
-          if(result.error instanceof ApiError&&result.error.status===401){clearAccount();return false;}
-          t={...t,active:result.session};
-          replaceQueue(result.remaining);setSyncIssue(result.conflicts.length>0||!!result.error);
-          if(result.error instanceof ApiError&&result.error.status===0)setConnection(true);
+          if(!result){
+            // Preserve the pending indicator and let the next refresh reconcile.
+            replaceQueue(records);
+          }else{
+            if(result.error instanceof ApiError&&result.error.status===401){clearAccount();return false;}
+            t={...t,active:result.session};
+            replaceQueue(result.remaining);setSyncIssue(result.conflicts.length>0||!!result.error);
+            if(result.error instanceof ApiError&&result.error.status===0)setConnection(true);
+          }
         }catch{replaceQueue(queueRef.current.filter(q=>q.ownerId===t.ownerId));setSyncIssue(true);setNotice('לא ניתן לקרוא את תור הסנכרון במכשיר. בדקו את החיבור או שטח האחסון.');}
       }else replaceQueue([]);
       const recovered:Record<string,CachedSetDraft>={};
@@ -174,7 +185,8 @@ export function useTraining() {
   },[resumePending,busy,refreshing,refresh]);
   useEffect(()=>{if(!offline&&(!queuedSets.length||syncIssue))return;const id=setInterval(()=>{if(navigator.onLine&&document.visibilityState==='visible')void refresh();},30000);return()=>clearInterval(id);},[offline,queuedSets.length,syncIssue,refresh]);
   useEffect(() => { if (!notice) return; const id = setTimeout(() => setNotice(''), 6000); return () => clearTimeout(id); }, [notice]);
-  async function mutate<T>(work: () => Promise<T>,onError?:(error:Error)=>void,deviceSet=false): Promise<T|null> {
+  const otherTabBusy=()=>{setNotice('חלון אחר מעדכן את האימון. השינוי לא נשמר. בדקו את האימון ונסו שוב.');return null;};
+  async function mutate<T>(work: () => Promise<T>,onError?:(error:Error)=>void,deviceSet=false,sessionId?:string): Promise<T|null> {
     // Ignore callbacks captured by a previous account, even after refresh completes.
     if (!feed.ownerId||feed.ownerId!==currentServer.current.ownerId) return null;
     if (lock.current||refreshing||refreshInProgress.current) return null;
@@ -182,7 +194,7 @@ export function useTraining() {
     if (auth !== 'ready') { setNotice(auth === 'loading' ? 'הנתונים עדיין נטענים.' : 'יש להתחבר ולטעון את התוכנית כדי לשמור שינויים.'); return null; }
     ++refreshSequence.current;setRefreshing(false);
     lock.current = true; setBusy(true);
-    try { return await work(); }
+    try { return sessionId?await withWorkoutWriteLock<T|null>(sessionId,work,otherTabBusy):await work(); }
     catch (error) {
       if (error instanceof ApiError) { if (error.status === 401) clearAccount(); else if (error.session) syncSession(error.session); }
       setNotice((error as Error).message);onError?.(error as Error); return null;
@@ -303,15 +315,16 @@ export function useTraining() {
       if(queued)setSyncIssue(true);
       throw error;
     }
-  },undefined,action.action==='set'&&!onStarted);
+  },undefined,action.action==='set'&&!onStarted,feed.active?.id);
   const discardQueuedSet=async(q:QueuedSet)=>{
     if(lock.current||refreshInProgress.current||offlineRef.current||auth!=='ready'||q.ownerId!==currentServer.current.ownerId)return false;
     lock.current=true;setBusy(true);
-    try{if(!await acknowledgeQueuedSet(q)){setNotice('התור השתנה בחלון אחר. רעננו.');return false;}
+    try{return await withWorkoutWriteLock(q.sessionId,async()=>{
+      if(!await acknowledgeQueuedSet(q)){setNotice('התור השתנה בחלון אחר. רעננו.');return false;}
       replaceQueue(queueRef.current.filter(x=>x.key!==q.key||x.revision!==q.revision));
       const cached=pendingDrafts.current[q.key];if(cached&&sameDraftFields(cached.fields,q.desired))await forgetDraft(cached);
       return true;
-    }catch{setNotice('לא ניתן להסיר את העריכה מהמכשיר.');return false;}finally{lock.current=false;setBusy(false);}
+    },()=>{otherTabBusy();return false;});}catch{setNotice('לא ניתן להסיר את העריכה מהמכשיר.');return false;}finally{lock.current=false;setBusy(false);}
   };
   const correctCompletedSet=async(payload:CompletedSetCorrection,onError?:(error:Error)=>void)=>mutate(async()=>{
     const saved=await write<TrainingSession>('/api/training/corrections','PATCH',payload);

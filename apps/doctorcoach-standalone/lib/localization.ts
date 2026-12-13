@@ -720,6 +720,7 @@ for(const [he,en] of [
  ['אני מאשר/ת התראות שירות כלליות לטלפון על עדכונים בחשבון. הפעלה דורשת גם אישור נפרד במכשיר. DoctorCoach שומרת כתובת רישום למכשיר המשויכת לחשבון, ופונה לשירות ההתראות של הדפדפן. ההתראה אינה מכילה תוכן רפואי או הודעות מהצוות; התוכן זמין לאחר כניסה לחשבון. ניתן לבטל כאן או בהגדרות המכשיר. אין בכך אישור לדוא״ל או לפרסום שיווקי.','I consent to generic device service notifications about account updates. Activation also requires separate device permission. DoctorCoach stores a device registration endpoint linked to my account and contacts the browser push service. The notification contains no medical content or team messages; details are available after sign-in. I can withdraw consent here or in device settings. This does not authorize email or marketing.'],
  ['יש לאשר עדכונים בתוך האפליקציה והתראות לטלפון באזור הפרטיות.','Approve both in-app updates and device notifications in Privacy first.'],
  ['מדיניות פרטיות','Privacy policy'],
+ ['חלון אחר מעדכן את האימון. השינוי לא נשמר. בדקו את האימון ונסו שוב.','Another tab is updating this workout. Your change was not saved. Review the workout and try again.'],
 ] as const)dictionary.set(normalize(he),en);
 for(const [he,en] of stretchTranslations)if(!dictionary.has(normalize(he)))dictionary.set(normalize(he),en);
 const phrases = [...dictionary.keys()].filter(text => text.length > 1).sort((a,b) => b.length-a.length);

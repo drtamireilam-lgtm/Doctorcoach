@@ -1,5 +1,13 @@
 import {completion,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
 import {cachedSetKey,setDraftFields,sameDraftFields,type SetDraftContext,type SetDraftFields} from './workout-drafts.ts';
+// Keep the queue check, HTTP write and acknowledgement together across tabs.
+// Do not wait and run a captured edit against a potentially finished workout.
+// Browsers without Web Locks retain the existing IndexedDB and server checks.
+export async function withWorkoutWriteLock<T>(sessionId:string,work:()=>Promise<T>,busy:()=>T):Promise<T>{
+ const locks=typeof navigator==='undefined'?undefined:navigator.locks;
+ if(!locks?.request)return work();
+ return locks.request('dc-workout:'+sessionId,{mode:'exclusive',ifAvailable:true},async lock=>lock?work():busy());
+}
 type Snapshot=SetDraftFields&{done:boolean};
 export type QueuedSet=SetDraftContext&{key:string;revision:string;createdAt:number;fingerprint:string;base:Snapshot;desired:Snapshot};
 export type QueueMatch='pending'|'acknowledged'|'conflict';

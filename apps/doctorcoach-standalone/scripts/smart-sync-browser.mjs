@@ -17,8 +17,8 @@ const prescription={...defaultPrescription('bench'),occurrenceId:'synthetic-slot
 await f.training.savePlan(client.userId,prescription);
 const started=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
 await writeFile(join(dir,'index.html'),'<html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="/main.tsx"></script></html>');
-await writeFile(join(dir,'main.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {useTraining} from '../../hooks/use-training';import {WorkoutSyncStatus} from '../../components/workout-sync-status';import {WorkoutWorkspace} from '../../components/training-workspace';import {LanguageProvider} from '../../components/language-provider';import * as cache from '../../lib/workout-sync-cache';
-function App(){const c=useTraining();window.__sync=c;window.__cache=cache;return <WorkoutWorkspace controller={c} go={()=>{}}/>}
+await writeFile(join(dir,'main.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {useTraining} from '../../hooks/use-training';import {WorkoutSyncStatus} from '../../components/workout-sync-status';import {WorkoutWorkspace} from '../../components/training-workspace';import {LanguageProvider,Localize} from '../../components/language-provider';import * as cache from '../../lib/workout-sync-cache';
+function App(){const c=useTraining();window.__sync=c;window.__cache=cache;return <><WorkoutWorkspace controller={c} go={()=>{}}/><Localize><div data-sync-notice role="status">{c.notice}</div></Localize></>}
 createRoot(document.getElementById('root')).render(<LanguageProvider><App/></LanguageProvider>);`);
 let reads=0,writes=0,committedWrites=0,denied=false,server,browser;
 try{
@@ -81,7 +81,34 @@ try{
  ]),[0,0,null,2]);
  assert.equal(await reload.locator('[data-completed-summary]').count(),0);
  assert.equal(writes,0);
- await reload.evaluate(()=>window.__sync.refresh());
+ // Start a second signed-in tab while the first replay is still in flight.
+ // A competing replay must not submit or discard the first tab's queue.
+ let resumeReplay;
+ const replayHeld=new Promise(resolve=>{resumeReplay=resolve;});
+ const replayStarted=reload.waitForRequest(r=>r.url()===origin+'/api/training'&&r.method()==='PATCH');
+ await reload.route('**/api/training',async route=>{
+  await replayHeld;
+  await route.continue();
+ },{times:1});
+ await reload.evaluate(()=>{window.replaying=window.__sync.refresh();});
+ await replayStarted;
+ const competing=await context.newPage();
+ competing.on('pageerror',e=>errors.push(e.message));
+ try{
+  await competing.goto(origin+'/?lang='+language);
+  await competing.waitForFunction(()=>window.__sync?.auth==='ready'&&!window.__sync.busy);
+  assert.equal(writes,0,'a concurrent tab replayed the same pending request');
+  assert.equal(await competing.evaluate(()=>window.__sync.queuedSets.length),2);
+  assert.equal(await competing.evaluate(()=>window.__sync.discardQueuedSet(window.__sync.queuedSets[0])),false);
+  assert.equal(await competing.evaluate(async()=>(await window.__cache.queuedWorkoutSets('client')).length),2);
+ }finally{
+  resumeReplay();
+ }
+ await reload.evaluate(()=>window.replaying);
+ await competing.evaluate(()=>window.__sync.refresh());
+ await competing.waitForFunction(()=>window.__sync.queuedSets.length===0&&window.__sync.feed.active.completedSets===2);
+ await competing.close();
+ console.log('PASS: overlapping replay and discard deferred while two offline sets synced exactly once.');
  await reload.waitForFunction(()=>window.__sync?.auth==='ready'&&window.__sync.queuedSets.length===0&&window.__sync.feed.active.completedSets===2);
  assert.equal(writes,2);assert.equal((await f.training.feed(client.userId)).active.items[0].results[1].weight,32.5);
  console.log('PASS: changed account during reconnect, two pending sets hidden and restored only to the original owner.');
@@ -256,7 +283,36 @@ try{
  assert.equal(committedWrites,7);
  await reload.getByRole('button',{name:he?'סיום ושמירת אימון':'Finish and save workout',exact:true}).click();
  assert.equal(await dialog.locator('input[type=number][required]').inputValue(),'0');
+ // The terminal request has passed its final queue read, but has not reached
+ // the server. An offline edit in another tab must not be reported saved.
+ const late=await context.newPage();
+ late.on('pageerror',e=>errors.push(e.message));
+ await late.goto(origin+'/?lang='+language);
+ await late.waitForFunction(()=>window.__sync?.feed.active?.completedSets===3&&!window.__sync.busy);
+ await late.evaluate(()=>window.dispatchEvent(new Event('offline')));
+ await late.waitForFunction(()=>window.__sync.offline);
+ let resumeFinish;
+ const finishHeld=new Promise(resolve=>{resumeFinish=resolve;});
+ const finishStarted=reload.waitForRequest(r=>r.url()===origin+'/api/training'&&r.method()==='PATCH');
+ await reload.route('**/api/training',async route=>{
+  await finishHeld;
+  await route.continue();
+ },{times:1});
  await dialog.locator('button[type=submit]').click();
+ try{
+  assert.equal((await finishStarted).postDataJSON().action,'finish');
+  const accepted=await late.evaluate(async()=>{
+   const c=window.__sync,item=c.feed.active.items[0];
+   return !!await c.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:2,done:true,amount:8,weight:90,actualRpe:9,weightSource:'manual',targetRpe:8,autoNextLoad:false});
+  });
+  assert.equal(accepted,false,'late offline edit was marked saved during finish');
+  assert.equal(await late.evaluate(async()=>(await window.__cache.queuedWorkoutSets('client')).length),0);
+  await late.locator('[data-sync-notice]').filter({hasText:he?'השינוי לא נשמר':'Your change was not saved'}).waitFor({timeout:4000});
+ }finally{
+  resumeFinish();
+ }
+ await late.close();
+ console.log('PASS: offline edit after the last finish check did not enter the queue.');
  await reload.waitForFunction(()=>window.__sync.feed.active===null&&!window.__sync.busy);
  await reload.reload();
  await reload.waitForFunction(()=>window.__sync?.auth==='ready'&&!window.__sync.busy);

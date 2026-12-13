@@ -162,3 +162,55 @@ test('interactive training writes identify the displayed account without changin
  }
  assert.equal(seen.length,0);
 });
+test('a concurrent cancellation blocks an offline completion and releases the workout after failure',{timeout:5000},async t=>{
+ const s=await server(t),storage=device(),fetch=s.fetch;
+ const started=Promise.withResolvers(),release=Promise.withResolvers();
+ s.fetch=async(url,init)=>{
+  if(init.method==='PATCH'&&JSON.parse(init.body).action==='cancel'){
+   started.resolve();await release.promise;
+   return Response.json({error:'synthetic cancellation failed'},{status:503});
+  }
+  return fetch(url,init);
+ };
+ const a=mount(s,storage),b=mount(s,storage);
+ await a().refresh();await b().refresh();
+ s.state.offline=true;await b().refresh();s.state.offline=false;
+ const cancelling=a().patch({action:'cancel'});
+ await started.promise;
+ try{
+  assert.equal(await b().patch(action(0,35)),null);
+  assert.match(b().notice,/השינוי לא נשמר/);
+  assert.equal(storage.records.size,0);
+ }finally{release.resolve();}
+ assert.equal(await cancelling,null);
+ assert.ok(await b().patch(action(0,35)));
+ assert.equal(storage.records.size,1);
+ await b().refresh();
+ assert.equal(s.state.writes,1);
+ assert.equal(b().feed.active.items[0].results[0].weight,35);
+});
+test('a replay cannot recreate a queued revision discarded before it acquired the lock',async t=>{
+ const s=await server(t),storage=device(),render=mount(s,storage);
+ await render().refresh();s.state.offline=true;await render().refresh();
+ await render().patch(action(0,42));s.state.offline=false;
+ const read=storage.queuedWorkoutSets;
+ storage.queuedWorkoutSets=async owner=>{
+  const snapshot=await read(owner);
+  if(snapshot.length)await storage.acknowledgeQueuedSet(snapshot[0]);
+  return snapshot;
+ };
+ await render().refresh();
+ assert.equal(s.state.writes,0);assert.equal(render().queuedSets.length,0);
+ assert.equal(render().feed.active.completedSets,0);
+});
+test('unavailable Web Locks preserves single-tab queue checks and never retries a failed write',async t=>{
+ const nav=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{}});
+ t.after(()=>Object.defineProperty(globalThis,'navigator',nav));
+ const s=await server(t),storage=device(),render=mount(s,storage);await render().refresh();
+ s.state.offline=true;await render().refresh();await render().patch(action(0,38));
+ assert.equal(await render().patch({action:'cancel'}),null);
+ s.state.offline=false;s.state.loseResponse=true;await render().refresh();
+ assert.equal(s.state.writes,1);assert.equal(storage.records.size,1);
+ await render().refresh();assert.equal(storage.records.size,0);assert.equal(s.state.writes,1);
+});
