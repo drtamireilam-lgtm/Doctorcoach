@@ -101,3 +101,64 @@ test('failed queue read delays finish, other sessions do not prevent retry',asyn
  assert.equal((await render().patch({action:'finish',after:0})).status,'completed');
  assert.equal(storage.records.size,1);assert.equal(s.state.writes,2);
 });
+test('a callback retained before switching accounts cannot send changes as the new owner',async t=>{
+ const s=await server(t),storage=device(),render=mount(s,storage);
+ await render().refresh();const old=render();
+ old.notify('first account notice');
+ old.setSelectedPlanDay('3');
+ s.state.owner='second-synthetic';
+ assert.equal(await render().refresh(),true);
+ assert.equal(render().feed.ownerId,'second-synthetic');
+ const prior=s.state.writes;
+ assert.equal(await old.toggleFavorite('bench'),null);
+ assert.equal(await old.followup(old.feed.active,2),null);
+ assert.equal(await old.rememberSetDraft(old.feed.active.items[0],0,action(0,40),action(0,20)),false);
+ assert.equal(s.state.writes,prior);
+ assert.equal(render().notice,'');
+ assert.equal(render().selectedPlanDay,'1');
+});
+test('a changed account during reconnect hides the previous feed and retains its offline set until verified again',async t=>{
+ const s=await server(t),storage=device(),fetch=s.fetch,headers=[];
+ let switched=true;
+ s.fetch=async(url,init)=>{
+  if(init.method==='PATCH'){
+   const expected=init.headers['X-DC-Training-Owner'];
+   headers.push(expected);
+   if(switched&&expected===encodeURIComponent(client.userId))return Response.json({error:'account changed'},{status:401});
+  }
+  return fetch(url,init);
+ };
+ const render=mount(s,storage);await render().refresh();
+ s.state.offline=true;await render().refresh();await render().patch(action(0,40));
+ s.state.offline=false;
+ assert.equal(await render().refresh(),false);
+ assert.equal(render().auth,'required');assert.equal(render().feed.active,null);
+ assert.equal(render().queuedSets.length,0);assert.equal(storage.records.size,1);assert.equal(s.state.writes,0);
+ switched=false;
+ assert.equal(await render().refresh(),true);
+ assert.equal(render().feed.active.items[0].results[0].weight,40);
+ assert.equal(s.state.writes,1);assert.equal(storage.records.size,0);
+ assert.deepEqual(headers,[client.userId,client.userId].map(encodeURIComponent));
+});
+test('interactive training writes identify the displayed account without changing the saved JSON',async t=>{
+ const s=await server(t),storage=device(),fetch=s.fetch,seen=[];
+ s.fetch=async(url,init)=>{
+  if(init.method==='GET')return fetch(url,init);
+  seen.push([url,init.method,init.headers['X-DC-Training-Owner'],JSON.parse(init.body)]);
+  return Response.json({error:'account changed'},{status:401});
+ };
+ const render=mount(s,storage);
+ for(const [url,method,body,invoke] of [
+  ['/api/favorites','PUT',{exerciseId:'bench',favorite:true},c=>c.toggleFavorite('bench')],
+  ['/api/program','POST',{exerciseId:'bench'},c=>c.savePlan({exerciseId:'bench'})],
+  ['/api/program','PATCH',{mode:'fixed',version:0},c=>c.saveWorkoutPreference('fixed')],
+  ['/api/program','DELETE',{exerciseId:'bench',dayId:'1'},c=>c.remove('bench')],
+  ['/api/training','POST',{requestId:'synthetic',before:0},c=>c.start('synthetic',0)],
+  ['/api/training/corrections','PATCH',{sessionId:'past'},c=>c.correctCompletedSet({sessionId:'past'})]
+ ]){
+  await render().refresh();assert.equal(await invoke(render()),null);
+  assert.deepEqual(seen.shift(),[url,method,encodeURIComponent(client.userId),body]);
+  assert.equal(render().auth,'required');assert.equal(render().feed.active,null);
+ }
+ assert.equal(seen.length,0);
+});

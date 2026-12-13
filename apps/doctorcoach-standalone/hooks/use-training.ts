@@ -19,9 +19,9 @@ class ApiError extends Error {
   status: number; session?: TrainingSession;
   constructor(message: string, status: number, session?: TrainingSession) { super(message); this.status = status; this.session = session; }
 }
-async function request<T>(url: string, method = 'GET', body?: unknown, timeoutMs=15000): Promise<T> {
+async function request<T>(url: string, method = 'GET', body?: unknown, timeoutMs=15000,expectedOwner?:string): Promise<T> {
   let response: Response;
-  try { response = await fetch(url, { method, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs), headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined }); }
+  try { response = await fetch(url, { method, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs), headers: body ? { 'Content-Type': 'application/json', ...(expectedOwner?{'X-DC-Training-Owner':encodeURIComponent(expectedOwner)}:{}) } : undefined, body: body ? JSON.stringify(body) : undefined }); }
   catch { throw new ApiError('אין חיבור לשרת. השינוי לא אושר; בדקו את החיבור ונסו שוב.', 0); }
   const json = await response.json().catch(() => null) as ({ error?: string; session?: TrainingSession } & T) | null;
   const failure=apiResponseFailure(response,json!==null);
@@ -69,7 +69,7 @@ export function useTraining() {
   const refreshSequence=useRef(0);
   const [refreshing,setRefreshing]=useState(false);
   const notify = useCallback((text: string) => setNotice(text), []);
-  const clearAccount = useCallback(() => { currentServer.current={session:null};replaceQueue([]);setConnection(false);setSyncIssue(false);pendingDrafts.current={};setCachedDrafts({});setSplit(null);setSelectedPlanDay('1');setWorkoutPreference({mode:'fixed',version:0}); setAuth('required'); setAccess(null); setPlan([]); setLegacy([]); setFavorites([]); setFeed(emptyFeed); }, [replaceQueue,setConnection]);
+  const clearAccount = useCallback(() => { currentServer.current={session:null};setNotice('');setStartError('');replaceQueue([]);setConnection(false);setSyncIssue(false);pendingDrafts.current={};setCachedDrafts({});setSplit(null);setSelectedPlanDay('1');setWorkoutPreference({mode:'fixed',version:0}); setAuth('required'); setAccess(null); setPlan([]); setLegacy([]); setFavorites([]); setFeed(emptyFeed); }, [replaceQueue,setConnection]);
   const syncSession = useCallback((session: TrainingSession) => {
     currentServer.current={...currentServer.current,session:session.status==='active'?session:currentServer.current.session?.id===session.id?null:currentServer.current.session};
     setFeed(old => {
@@ -88,6 +88,7 @@ export function useTraining() {
       const deadline=offlineRef.current?3500:15000;
       const {program:p,feed:rawFeed,logs,favorites:loadedFavorites}=await requestBootstrap(deadline);
       if(sequence!==refreshSequence.current)return false;
+      if(currentServer.current.ownerId&&currentServer.current.ownerId!==rawFeed.ownerId)clearAccount();
       let t=rawFeed;
       setConnection(false);setSyncIssue(false);
       if(t.ownerId){
@@ -95,7 +96,7 @@ export function useTraining() {
           const records=await queuedWorkoutSets(t.ownerId);
           if(sequence!==refreshSequence.current)return false;
           const result=await reconcileWorkoutQueue(t.ownerId,t.active,t.history,records,
-            async payload=>(await request<{session:TrainingSession}>('/api/training','PATCH',payload)).session,
+            async payload=>(await request<{session:TrainingSession}>('/api/training','PATCH',payload,undefined,rawFeed.ownerId)).session,
             acknowledgeQueuedSet,()=>sequence===refreshSequence.current);
           if(sequence!==refreshSequence.current)return false;
           if(result.error instanceof ApiError&&result.error.status===401){clearAccount();return false;}
@@ -174,6 +175,8 @@ export function useTraining() {
   useEffect(()=>{if(!offline&&(!queuedSets.length||syncIssue))return;const id=setInterval(()=>{if(navigator.onLine&&document.visibilityState==='visible')void refresh();},30000);return()=>clearInterval(id);},[offline,queuedSets.length,syncIssue,refresh]);
   useEffect(() => { if (!notice) return; const id = setTimeout(() => setNotice(''), 6000); return () => clearTimeout(id); }, [notice]);
   async function mutate<T>(work: () => Promise<T>,onError?:(error:Error)=>void,deviceSet=false): Promise<T|null> {
+    // Ignore callbacks captured by a previous account, even after refresh completes.
+    if (!feed.ownerId||feed.ownerId!==currentServer.current.ownerId) return null;
     if (lock.current||refreshing||refreshInProgress.current) return null;
     if(!deviceSet&&offlineRef.current){setNotice('פעולה זו דורשת חיבור לשרת. אפשר לשמור סטים במכשיר בלבד.');return null;}
     if (auth !== 'ready') { setNotice(auth === 'loading' ? 'הנתונים עדיין נטענים.' : 'יש להתחבר ולטעון את התוכנית כדי לשמור שינויים.'); return null; }
@@ -185,28 +188,31 @@ export function useTraining() {
       setNotice((error as Error).message);onError?.(error as Error); return null;
     } finally { lock.current = false; setBusy(false); }
   }
+  function write<T>(url:string,method:'POST'|'PUT'|'PATCH'|'DELETE',body:unknown){
+    return request<T>(url,method,body,undefined,feed.ownerId);
+  }
   const saveWorkoutPreference=async(mode:WorkoutChoiceMode)=>mutate(async()=>{
-    const result=await request<{workoutPreference:WorkoutPreference}>('/api/program','PATCH',{mode,version:workoutPreference.version});
+    const result=await write<{workoutPreference:WorkoutPreference}>('/api/program','PATCH',{mode,version:workoutPreference.version});
     setWorkoutPreference(result.workoutPreference);setNotice('העדפת האימון נשמרה.');return true;
   });
   const savePlan = async (item: (Omit<PlanItem,'side'>&{side?:PlanItem['side']|null})|Pick<PlanItem,'exerciseId'>) => mutate(async () => {
     const payload={...item};if('customExercise' in payload)delete payload.customExercise;
-    const saved = await request<{item:PlanItem}>('/api/program','POST',payload);
+    const saved = await write<{item:PlanItem}>('/api/program','POST',payload);
     setPlan(old => old.some(x => planItemKey(x)===planItemKey(saved.item)) ? old.map(x => planItemKey(x)===planItemKey(saved.item) ? saved.item : x) : [...old,saved.item]);
     setNotice('פרטי התרגיל נשמרו.'); return saved.item;
   });
   const add = async (id: string) => {
     await savePlan({...customId(id)?{exerciseId:id}:defaultPrescription(id),dayId:selectedPlanDay,occurrenceId:crypto.randomUUID()});
   };
-  const remove = async (exerciseId: string,dayId='1',occurrenceId?:string) => mutate(async () => { await request('/api/program','DELETE',{exerciseId,dayId,occurrenceId}); setPlan(old=>old.filter(x=>occurrenceId?x.occurrenceId!==occurrenceId:x.exerciseId!==exerciseId||workoutDayId(x)!==dayId)); setNotice('התרגיל הוסר מהתוכנית.'); return true; });
-  const useTemplate = async (templateId: string) => mutate(async () => { const saved = await request<{items:PlanItem[];access:TrainingAccess}>('/api/program','POST',{templateId,dayId:selectedPlanDay}); setPlan(saved.items); setNotice('התרגילים נוספו. ההתאמות הקיימות נשמרו.'); return true; });
+  const remove = async (exerciseId: string,dayId='1',occurrenceId?:string) => mutate(async () => { await write('/api/program','DELETE',{exerciseId,dayId,occurrenceId}); setPlan(old=>old.filter(x=>occurrenceId?x.occurrenceId!==occurrenceId:x.exerciseId!==exerciseId||workoutDayId(x)!==dayId)); setNotice('התרגיל הוסר מהתוכנית.'); return true; });
+  const useTemplate = async (templateId: string) => mutate(async () => { const saved = await write<{items:PlanItem[];access:TrainingAccess}>('/api/program','POST',{templateId,dayId:selectedPlanDay}); setPlan(saved.items); setNotice('התרגילים נוספו. ההתאמות הקיימות נשמרו.'); return true; });
   const toggleFavorite = async (exerciseId: string) => mutate(async () => {
     const favorite = !favorites.includes(exerciseId);
-    const saved = await request<{favorites:string[]}>('/api/favorites','PUT',{exerciseId,favorite});
+    const saved = await write<{favorites:string[]}>('/api/favorites','PUT',{exerciseId,favorite});
     setFavorites(saved.favorites); setNotice(favorite ? 'התרגיל נשמר במועדפים.' : 'התרגיל הוסר מהמועדפים.');
     return true;
   });
-  const start = async (requestId: string, before: number, dayId?:string) => {setStartError('');return mutate(async () => { const result = await request<{session:TrainingSession}>('/api/training','POST',{requestId,before,dayId}); syncSession(result.session); return result.session; },error=>setStartError(error.message));};
+  const start = async (requestId: string, before: number, dayId?:string) => {setStartError('');return mutate(async () => { const result = await write<{session:TrainingSession}>('/api/training','POST',{requestId,before,dayId}); syncSession(result.session); return result.session; },error=>setStartError(error.message));};
   const draftContext=(item:SessionExercise,index:number):SetDraftContext|null=>feed.ownerId&&feed.active?{ownerId:feed.ownerId,sessionId:feed.active.id,exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:index}:null;
   const currentSetSnapshot=(item:SessionExercise,index:number)=>{
     const ctx=draftContext(item,index),current=currentServer.current;
@@ -216,7 +222,7 @@ export function useTraining() {
   };
   const recoverSetDraft=(item:SessionExercise,index:number)=>{const ctx=draftContext(item,index);return ctx&&!queueRef.current.some(q=>q.key===cachedSetKey(ctx))?cachedDrafts[cachedSetKey(ctx)]:undefined;};
   const rememberSetDraft=async(item:SessionExercise,index:number,fields:SetResult&{targetRpe:number|null},base:SetResult&{targetRpe:number|null},conflicted=false)=>{
-    const ctx=draftContext(item,index);if(!ctx||auth!=='ready'||queueRef.current.some(q=>q.key===cachedSetKey(ctx)))return false;
+    const ctx=draftContext(item,index);if(!ctx||ctx.ownerId!==currentServer.current.ownerId||ctx.sessionId!==currentServer.current.session?.id||auth!=='ready'||queueRef.current.some(q=>q.key===cachedSetKey(ctx)))return false;
     const record=makeWorkoutDraft(ctx,base,fields,pendingDrafts.current[cachedSetKey(ctx)],conflicted);
     if(draftRecovery(record,ctx,base)==='ignore')return false;
     pendingDrafts.current[record.key]=record;
@@ -279,7 +285,7 @@ export function useTraining() {
     }
     onStarted?.();
     try{
-      const result=await request<{session:TrainingSession}>('/api/training','PATCH',{id:session.id,version:session.version,...action});
+      const result=await write<{session:TrainingSession}>('/api/training','PATCH',{id:session.id,version:session.version,...action});
       syncSession(result.session);
       try {
         if(queued&&matchQueuedSet(queued,feed.ownerId,result.session)==='acknowledged'&&await acknowledgeQueuedSet(queued))replaceQueue(queueRef.current.filter(q=>q.key!==queued!.key||q.revision!==queued!.revision));
@@ -308,11 +314,11 @@ export function useTraining() {
     }catch{setNotice('לא ניתן להסיר את העריכה מהמכשיר.');return false;}finally{lock.current=false;setBusy(false);}
   };
   const correctCompletedSet=async(payload:CompletedSetCorrection,onError?:(error:Error)=>void)=>mutate(async()=>{
-    const saved=await request<TrainingSession>('/api/training/corrections','PATCH',payload);
+    const saved=await write<TrainingSession>('/api/training/corrections','PATCH',payload);
     syncSession(saved);return saved;
   },onError);
-  const followup=async(session:TrainingSession,pain:number)=>mutate(async()=>{const result=await request<{session:TrainingSession}>('/api/training','PATCH',{action:'followup',id:session.id,version:session.version,pain});syncSession(result.session);setNotice('הדיווח ליום שאחרי נשמר באימון.');return result.session;});
- const saveSplit=async(value:ProgramSplit)=>{let failure:Error|undefined;const saved=await mutate(async()=>{const result=await request<{split:ProgramSplit}>('/api/program','POST',{...value,action:'split'});setSplit(result.split);setSelectedPlanDay('1');setNotice('חלוקת האימונים נשמרה. כעת בחרו תרגילים לכל אימון.');return true;},error=>{failure=error;});if(failure)throw failure;return saved;};
+  const followup=async(session:TrainingSession,pain:number)=>mutate(async()=>{const result=await write<{session:TrainingSession}>('/api/training','PATCH',{action:'followup',id:session.id,version:session.version,pain});syncSession(result.session);setNotice('הדיווח ליום שאחרי נשמר באימון.');return result.session;});
+ const saveSplit=async(value:ProgramSplit)=>{let failure:Error|undefined;const saved=await mutate(async()=>{const result=await write<{split:ProgramSplit}>('/api/program','POST',{...value,action:'split'});setSplit(result.split);setSelectedPlanDay('1');setNotice('חלוקת האימונים נשמרה. כעת בחרו תרגילים לכל אימון.');return true;},error=>{failure=error;});if(failure)throw failure;return saved;};
   return {offline,queuedSets:queuedSets.filter(q=>q.ownerId===feed.ownerId),syncIssue,discardQueuedSet,split,saveSplit,selectedPlanDay,setSelectedPlanDay,workoutPreference,saveWorkoutPreference,access,plan,legacy,favorites,feed,auth,notice,startError,busy:busy||refreshing,notify,refresh,savePlan,add,remove,useTemplate,toggleFavorite,start,patch,followup,correctCompletedSet,recoverSetDraft,rememberSetDraft,discardSetDraft,currentSetSnapshot};
 }
 export type TrainingController = ReturnType<typeof useTraining>;

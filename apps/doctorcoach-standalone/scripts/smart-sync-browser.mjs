@@ -56,9 +56,35 @@ try{
  assert.equal(await page.getByRole('button',{name:language==='he'?'סיום ושמירת אימון':'Finish and save workout'}).isDisabled(),true);
  const queue=await page.evaluate(async()=>({own:(await window.__cache.queuedWorkoutSets('client')).length,other:(await window.__cache.queuedWorkoutSets('other')).length}));assert.deepEqual(queue,{own:2,other:0});
  // Close the page without reconnecting. Fresh authenticated load replays the durable queue.
- await page.close();await context.setOffline(false);const reload=await context.newPage();await reload.goto(origin+'/?lang='+language);
+ await page.close();await context.setOffline(false);const reload=await context.newPage();
+ // Simulate a cookie switch between bootstrap and the first queued PATCH.
+ let attempted=0;
+ await reload.route('**/api/training',async route=>{
+  attempted++;
+  assert.equal(route.request().method(),'PATCH');
+  assert.equal(route.request().headers()['x-dc-training-owner'],encodeURIComponent(client.userId));
+  await route.fulfill({status:401,json:{error:'synthetic account changed'}});
+ },{times:1});
+ await reload.goto(origin+'/?lang='+language);
+ await reload.waitForFunction(()=>window.__sync?.auth==='required'&&!window.__sync.busy);
+ assert.equal(attempted,1);assert.equal(writes,0);
+ assert.equal(await reload.evaluate(()=>window.__sync.feed.active),null);
+ await reload.route('**/api/training/bootstrap',route=>route.fulfill({json:{
+  program:{items:[],split:null,access:{canStart:false,canBuild:true},workoutPreference:{mode:'fixed',version:0}},
+  feed:{ownerId:'other',active:null,history:[],stats:{total:0,week:0,sets:0}},logs:[],favorites:[]
+ }}),{times:1});
+ await reload.evaluate(()=>window.__sync.refresh());
+ await reload.waitForFunction(()=>window.__sync.feed.ownerId==='other'&&!window.__sync.busy);
+ assert.deepEqual(await reload.evaluate(async()=>[
+  window.__sync.queuedSets.length,window.__sync.plan.length,window.__sync.feed.active,
+  (await window.__cache.queuedWorkoutSets('client')).length
+ ]),[0,0,null,2]);
+ assert.equal(await reload.locator('[data-completed-summary]').count(),0);
+ assert.equal(writes,0);
+ await reload.evaluate(()=>window.__sync.refresh());
  await reload.waitForFunction(()=>window.__sync?.auth==='ready'&&window.__sync.queuedSets.length===0&&window.__sync.feed.active.completedSets===2);
  assert.equal(writes,2);assert.equal((await f.training.feed(client.userId)).active.items[0].results[1].weight,32.5);
+ console.log('PASS: changed account during reconnect, two pending sets hidden and restored only to the original owner.');
  // Simulate a dropped response AFTER the server committed; the next read must not replay it.
  let dropResponse=true;
  await reload.route('**/api/training',async route=>{

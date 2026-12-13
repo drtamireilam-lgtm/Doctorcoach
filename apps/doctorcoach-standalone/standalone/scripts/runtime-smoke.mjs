@@ -116,6 +116,31 @@ try{
  assert.deepEqual(bootstrap.program,await json('/api/program'));assert.deepEqual(bootstrap.feed,await json('/api/training'));
  assert.deepEqual(bootstrap.logs,(await json('/api/logs')).logs);assert.deepEqual(bootstrap.favorites,(await json('/api/favorites')).favorites);
  console.log('PERFORMANCE: four authenticated read responses match one owner-scoped uncached bootstrap',bootstrapHttp.headers.get('server-timing'));
+ const currentOwner={'X-DC-Training-Owner':encodeURIComponent(owner)};
+ assert.equal((await request('/api/program',loadProgram.items[2],currentOwner,'POST')).status,200);
+ // A stale tab still displays a different synthetic account. Use the valid
+ // current cookie and verify rejection before any mutation or session lookup.
+ const staleOwner={'X-DC-Training-Owner':'other-synthetic'};
+ for(const [url,method,payload] of [
+  ['/api/favorites','PUT',{exerciseId:'goblet',favorite:true}],
+  ['/api/program','POST',loadProgram.items[0]],
+  ['/api/program','DELETE',{exerciseId:'goblet',occurrenceId:firstOccurrence}],
+  ['/api/program','PATCH',{mode:'fixed',version:bootstrap.program.workoutPreference.version}],
+  ['/api/training','POST',{requestId:randomUUID(),before:0}],
+  ['/api/training','PATCH',{action:'cancel',id:'unrelated',version:1}],
+  ['/api/training/corrections','PATCH',{sessionId:'unrelated',version:1}],
+ ]){
+  const denied=await request(url,payload,staleOwner,method);
+  assert.equal(denied.status,401,method+' '+url+' must reject an account change');
+  assert.match(denied.headers.get('cache-control'),/no-store/);
+  assert.deepEqual(Object.keys(await denied.json()),['error']);
+ }
+ const checked=await json('/api/training/bootstrap');
+ assert.deepEqual(checked.favorites,bootstrap.favorites);
+ assert.deepEqual(checked.feed,bootstrap.feed);
+ assert.deepEqual(checked.program.items,bootstrap.program.items);
+ assert.deepEqual(checked.program.workoutPreference,bootstrap.program.workoutPreference);
+ console.log('PASS: stale training owner rejected before all seven writes and original account state unchanged.');
  // Smart Exercise 15: an isolated cancelled synthetic workout keeps the existing
  // completed-workout assertions unchanged. Test the built HTTP path and actual D1.
  let swapSession=(await json('/api/training',{requestId:randomUUID(),before:0})).session;
