@@ -321,3 +321,15 @@ Code 3784f2537bee5b0faf4a489594fa085bf0202e13. In local Chromium on dd659d3, one
 - All 204 focused tests passed including 12 new controller cases. TypeScript, isolated build, configuration, local Worker smoke and home budget passed (1,822,111 raw bytes, 475,927 gzip).
 
 See [draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) for CI. Keep [pilot](doctorcoach-6-pilot-he.md) on hold. Signed-in candidate LAB checks require an approved deployment. Physical iPhone and Android app switching, real microphone and external provider checks require unavailable devices or isolated test accounts. No deployment or merge.
+
+## 2026-12-13 | Private views on a focus-only account switch
+
+Verified [#140](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/140) ancestry and the [launch checklist](2026-12-06-final-launch-readiness.md). Isolated LAB still serves Worker 187 at 100% (5633415d-80fe-41dd-ad94-7a92d6cad0af). Retained e7ef497 as the base. Main remained at 748e9ff. The previous draft 949f89c passed all seven workflows.
+
+Code 9f362d8a72fb2a27528c0548050a8f87eddb33b5. In the local Chromium build of 949f89c, a window remained visible while synthetic accounts changed. With only blur and focus events and the session reply held, the previous medical review and inbox search were visible. A separate delayed bootstrap test also failed to enter verification on focus. This was reproduced using fictitious records only.
+
+- Apply the session cover synchronously on focus, including returns without a visibility event. Reject an earlier in-flight read. A focus paired with the current page restore reuses its check. Another window blur ends that reuse.
+- Local built Worker with disposable D1/R2 and synthetic accounts, HE and EN, Chromium 158 (Pixel 7 emulation, 412 px) and WebKit 27.2 (iPhone 13 emulation, 390 px). Verified immediate concealment, continued concealment on 503, same-account retry preserving input, removal of the prior response after a switch, and signed-out and restricted-account transitions. No external browser requests. Simulated lifecycle events do not prove OS split-screen behavior. This change covers return to a window, not continuous detection of a cookie change while it stays unfocused.
+- Chromium sync journeys in both languages rejected held responses after focus and refocus, confirmed the new 401, and retained the single bootstrap for simultaneous restore and focus. All 183 focused tests, TypeScript, isolated build and configuration, local Worker smoke and home bundle budget passed (1,822,297 raw bytes, 475,974 gzip).
+
+See [draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) for head CI. Keep [pilot](doctorcoach-6-pilot-he.md) on hold. Physical devices, real microphone and isolated provider accounts remain unavailable. Signed-in LAB acceptance requires an approved candidate deployment. No deployment or merge.
