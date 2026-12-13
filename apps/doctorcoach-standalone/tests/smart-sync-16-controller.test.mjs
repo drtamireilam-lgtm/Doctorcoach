@@ -313,3 +313,41 @@ for(const variant of ['automatic','manual','disabled','changed version','second 
  assert.equal(next.actualRpe,variant==='second edit'?7:null);
  assert.equal(s.state.writes,['manual','second edit'].includes(variant)?3:2);
 });
+
+for(const variant of ['automatic','manual third','third draft','disabled','newer server','pain','lost last response']){
+ test('reconnecting consecutive offline sets uses the last effort once: '+variant,async t=>{
+  const s=await server(t),storage=device(),render=mount(s,storage);
+  await render().refresh();
+  if(variant==='manual third')await render().patch({...action(2,94.375),actualRpe:null,done:false});
+  const base=render().feed.active,initialWrites=s.state.writes;
+  s.state.offline=true;await render().refresh();
+  await render().patch({...action(0,100),actualRpe:9,autoNextLoad:true,step:2.5,painDuring:variant==='pain'?2:0});
+  await render().patch({...action(1,100),actualRpe:6,autoNextLoad:variant!=='disabled',step:2.5});
+  assert.equal(storage.records.size,2);
+  if(variant==='third draft'){
+   const context={ownerId:client.userId,sessionId:base.id,exerciseId:'bench',occurrenceId:'slot',setIndex:2};
+   const fields={...base.items[0].results[2],targetRpe:8};
+   storage.loadWorkoutDrafts=async()=>[drafts.makeWorkoutDraft(context,fields,{...fields,weight:91.375,weightSource:'manual'})];
+  }
+  if(variant==='newer server')await s.f.training.patch(client.userId,{id:base.id,version:base.version,...action(2,20),weightSource:undefined,actualRpe:null,done:false,targetRpe:9});
+  const request=s.fetch;
+  s.fetch=async(url,init)=>{
+   if(variant==='lost last response'&&init.method==='PATCH'&&JSON.parse(init.body).setIndex===1)s.state.loseResponse=true;
+   return request(url,init);
+  };
+  s.state.offline=false;
+  await mount(s,storage)().refresh();
+  if(variant==='lost last response')assert.equal(storage.records.size,1);
+  const reopened=mount(s,storage);await reopened().refresh();
+  const current=reopened().feed.active;
+  assert.equal(storage.records.size,0);
+  assert.equal(s.state.writes-initialWrites,2);
+  assert.equal(current.completedSets,2);
+  const [first,second,third]=current.items[0].results;
+  assert.deepEqual([first.actualRpe,second.actualRpe,second.weight,third.actualRpe??null,third.done],[9,6,100,null,false]);
+  const automatic=variant==='automatic'||variant==='lost last response';
+  assert.equal(third.weight,automatic?105:variant==='manual third'?94.375:20);
+  assert.equal(third.weightSource,automatic?'automatic':base.items[0].results[2].weightSource);
+  if(variant==='third draft')assert.equal(reopened().recoverSetDraft(current.items[0],2)?.fields.weight,91.375);
+ });
+}

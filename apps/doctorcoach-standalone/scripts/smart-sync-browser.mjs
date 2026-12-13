@@ -485,6 +485,32 @@ try{
  await nextWeight.fill('96.375');
  await effortPage.waitForFunction(()=>!window.__sync.busy&&window.__sync.feed.active.items[0].results[1].weightSource==='manual');
  await offlineCorrection(6,96.375,'manual');
+ // The first queued correction must not overwrite the second set the user actually did.
+ // Only the second queued set should update the as-yet untouched third set.
+ const beforePair=writes;
+ await effortContext.setOffline(true);
+ await effortPage.waitForFunction(()=>window.__sync.offline);
+ await firstRow.locator('.completed-set-summary .set-edit').click();
+ await firstFields.nth(3).fill('9');
+ await firstRow.locator('.set-save').click();
+ await effortPage.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy);
+ await nextWeight.fill('100');
+ await nextRow.locator('.smart-set-fields input[type=number]').nth(3).fill('6');
+ await nextRow.locator('.set-save').click();
+ await effortPage.waitForFunction(()=>window.__sync.queuedSets.length===2&&!window.__sync.busy);
+ assert.equal(writes,beforePair);
+ await effortContext.setOffline(false);await ready();
+ await effortPage.reload();await ready();
+ const synced=(await f.training.feed(client.userId)).active;
+ const [corrected,performed,upcoming]=synced.items[0].results;
+ assert.equal(writes,beforePair+2);
+ assert.equal(synced.completedSets,2);
+ assert.deepEqual([corrected.actualRpe,performed.weight,performed.actualRpe,synced.items[0].targetRpe],[9,100,6,8]);
+ assert.equal(upcoming.weight,105);
+ assert.equal(upcoming.weightSource,'automatic');
+ assert.equal(upcoming.done,false);assert.equal(upcoming.actualRpe,null);
+ assert.equal(await effortPage.locator('.set-line').nth(2).locator('.smart-set-fields input[type=number]').first().inputValue(),'105');
+ console.log('PASS: offline correction plus second set retained the performed weight and updated set three once.',language);
  await effortContext.close();
  console.log('PASS: offline RPE correction updated 105 to 97.5 and retained manual 96.375 after reload.',language);
  assert.deepEqual(errors,[]);console.log('PASS: actual workout UI + real IndexedDB, offline two sets, separate pending status, finish blocked, close/reopen + sequential sync, lost-response deduplication, CAS, synthetic visibility and persisted page restore with logout isolation.');

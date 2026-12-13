@@ -85,3 +85,27 @@ test('replay keeps legacy and malformed calculation preferences set-only',()=>{
   assert.equal(legacy.weight,entry.desired.weight);
  }
 });
+
+test('only the final contiguous confirmed set can request recalculation in a replay batch',async()=>{
+ const entry=(i,time)=>({...q(i,{autoNextLoad:true,step:1.25}),createdAt:time});
+ const first=entry(0,1),second=entry(1,2);
+ for(const variant of ['confirmed','reversed','ack failed','version jump','already applied','other occurrence','conflict']){
+  const entries=variant==='reversed'?[{...first,createdAt:3},second]:[first,second];
+  let server=session;
+  if(variant==='already applied')server=apply(server,action());
+  if(variant==='conflict')server=apply(server,action(0,{weight:42}));
+  if(variant==='other occurrence'){
+   server={...session,items:[item,{...item,occurrenceId:'extra'}]};
+   entries[0]={...prepareQueuedSet('owner',server,action(0,{occurrenceId:'extra'})),createdAt:1};
+  }
+  const flags=[];
+  await reconcileWorkoutQueue('owner',server,[],entries,async payload=>{
+   flags.push(payload.autoNextLoad);
+   if(payload.autoNextLoad)assert.equal(payload.step,1.25);
+   server=apply(server,payload);
+   if(variant==='version jump')server={...server,version:server.version+1};
+   return server;
+  },async e=>variant!=='ack failed'||e.setIndex!==0);
+  assert.deepEqual(flags,variant==='confirmed'?[false,true]:['already applied','conflict'].includes(variant)?[false]:[false,false],variant);
+ }
+});

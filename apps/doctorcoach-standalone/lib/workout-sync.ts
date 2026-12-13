@@ -54,12 +54,12 @@ export function matchQueuedSet(q:QueuedSet,owner:string,session:TrainingSession|
  if(session.status!=='active'||!same(q.base,current))return 'conflict';
  return 'pending';
 }
-// Only a single, version-matched edit may request a fresh server calculation.
-// Older queue records and batches retain the original set-only replay behavior.
-export function queuedSetPayload(q:QueuedSet,session:TrainingSession,single=false){
+// The intent belongs to the revision at reconnect. PATCH always uses the latest
+// confirmed revision, even when earlier sets in this replay advanced it.
+export function queuedSetPayload(q:QueuedSet,session:TrainingSession,allowCalculation=false,baseVersion=session.version){
  const intent=q.nextLoad;
  const next=find(session,q)?.results[q.setIndex+1];
- const recalculate=single&&q.desired.done&&intent?.version===session.version&&
+ const recalculate=allowCalculation&&q.desired.done&&intent?.version===baseVersion&&
   Number.isFinite(intent.step)&&intent.step>=0&&intent.step<=5&&
   !!next&&!next.done&&next.weightSource!=='manual'&&next.actualRpe==null;
  return {id:session.id,version:session.version,action:'set',exerciseId:q.exerciseId,occurrenceId:q.occurrenceId,setIndex:q.setIndex,
@@ -79,14 +79,25 @@ export function localWorkoutView(session:TrainingSession|null,owner:string|undef
 export type SyncResult={session:TrainingSession|null;remaining:QueuedSet[];acknowledged:QueuedSet[];conflicts:QueuedSet[];error:unknown};
 export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|null,history:readonly TrainingSession[],entries:readonly QueuedSet[],write:(payload:ReturnType<typeof queuedSetPayload>)=>Promise<TrainingSession>,ack:(q:QueuedSet)=>Promise<boolean>,canContinue:()=>boolean=()=>true):Promise<SyncResult>{
  let session=active;const remaining:QueuedSet[]=[],acknowledged:QueuedSet[]=[],conflicts:QueuedSet[]=[];let error:unknown=null;
- for(const q of [...entries].sort((a,b)=>a.createdAt-b.createdAt||a.key.localeCompare(b.key))){
+ const ordered=[...entries].sort((a,b)=>a.createdAt-b.createdAt||a.key.localeCompare(b.key));
+ // Never autofill over another queued set. Only the end of one uninterrupted
+ // sequence of completed sets from the same exercise occurrence is eligible.
+ const consecutive=ordered.every((entry,i)=>i===0||(
+  entry.sessionId===ordered[0].sessionId&&entry.occurrenceId===ordered[0].occurrenceId&&
+  entry.exerciseId===ordered[0].exerciseId&&entry.setIndex===ordered[0].setIndex+i&&
+  ordered[i-1].desired.done
+ ));
+ let confirmedWrites=0;
+ for(const q of ordered){
   if(!canContinue()||error){remaining.push(q);continue;}
   const candidate=q.sessionId===session?.id?session:history.find(s=>s.id===q.sessionId)??null,match=matchQueuedSet(q,owner,candidate);
   if(match==='conflict'){remaining.push(q);conflicts.push(q);continue;}
   try{
    if(match==='pending'){
     if(!session||candidate!==session)throw new Error('Workout is not active');
-    const next=await write(queuedSetPayload(q,session,entries.length===1));
+    const lastInSequence=consecutive&&confirmedWrites===ordered.length-1&&
+     acknowledged.length===confirmedWrites&&active!==null&&session.version===active.version+confirmedWrites;
+    const next=await write(queuedSetPayload(q,session,lastInSequence,active?.version));
     if(next.id!==session.id||next.status!=='active'||!(next.version>session.version))throw new Error('Unexpected workout revision');
     const outcome=matchQueuedSet(q,owner,next);
     if(outcome!=='acknowledged'){
@@ -97,6 +108,7 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
      throw new Error('Workout save could not be confirmed');
     }
     session=next;
+    confirmedWrites++;
    }
    if(await ack(q))acknowledged.push(q);else remaining.push(q);
   }catch(e){remaining.push(q);error=e;}
