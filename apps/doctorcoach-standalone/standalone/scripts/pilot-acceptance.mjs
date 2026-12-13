@@ -42,6 +42,7 @@ assert.ok(!decisionsScenario||deloadScenario,'coach decisions use the completed 
 assert.ok(!deloadScenario||workoutOnly&&highRepScenario&&!openingTrendScenario,'deload uses its own high-rep workout-only fixture');
 assert.ok(!openingTrendScenario||highRepScenario&&workoutOnly,'opening trend uses high-rep workout-only fixture');
 assert.ok(!highRepScenario||workoutOnly,'high-rep scenario uses workout-only fixture');
+const holdThirdSet=(lang,width)=>lang==='en'&&width===390&&!highRepScenario;
 const workoutReps=highRepScenario?15:10;const expectedNext=highRepScenario?61.5:62.857142857;
 assert.ok(!mobileTouch||engine==='chromium','mobile touch CDP checks require Chromium');
 const matrix=(engine==='webkit'||mobileTouch?[{lang:'he',width:touchDevice.viewport.width},{lang:'en',width:touchDevice.viewport.width}]:[{lang:'he',width:390},{lang:'en',width:1440}]).filter(value=>!selectedLanguage||value.lang===selectedLanguage);report.matrix=matrix;report.engine=engine;report.device=engine==='webkit'?'Playwright iPhone 13 / touch viewport on Linux (not physical iOS)':mobileTouch?(android?'Playwright Pixel 7 / Chromium touch emulation on Linux (not physical Android)':'Chromium iPhone 13 viewport and emulated touch (not Safari or physical iOS)'):'Desktop Chromium with responsive viewport';
@@ -311,7 +312,32 @@ async function workoutJourney(r,page,lang,width,owner){
  assert.equal((await json(page,'/api/training')).active.items[0].results[0].weight,60);
  for(const [index,weight] of [[1,59],[2,58]]){
   const set=page.locator('.set-line').nth(index),inputs=set.locator('.smart-set-fields input[type=number]');
-  await inputs.nth(0).fill(String(weight));await inputs.nth(1).fill(String(workoutReps));await inputs.nth(3).fill('6');await set.locator('.set-save').click();await set.locator('.completed-set-summary').waitFor();
+  await inputs.nth(0).fill(String(weight));await inputs.nth(1).fill(String(workoutReps));await inputs.nth(3).fill('6');
+  const hold=index===2&&holdThirdSet(lang,width);
+  const writes=[];
+  const observe=req=>{
+   if(req.method()!=='PATCH'||new URL(req.url()).pathname!=='/api/training')return;
+   const body=req.postDataJSON();
+   if(body.action==='set'&&body.setIndex===index)writes.push({done:body.done,weight:body.weight,amount:body.amount,actualRpe:body.actualRpe});
+  };
+  page.on('request',observe);
+  try{
+   // Hold through the 900 ms draft debounce. A slow draft must not disable
+   // Complete set between pointerdown and click. Keep the real Worker handler.
+   await set.locator('.set-save').click({delay:hold?1150:0});
+   await set.locator('.completed-set-summary').waitFor();
+   await waitForTraining(page,data=>{
+    const result=data.active?.items[0]?.results[index];
+    return data.active?.id===session.id&&result?.done===true&&result.weight===weight&&result.amount===workoutReps&&result.actualRpe===6;
+   },'manual set '+(index+1));
+   assert.deepEqual(writes.filter(w=>w.done),[{done:true,weight,amount:workoutReps,actualRpe:6}]);
+   if(hold)console.log('PASS third set held across autosave, confirmed one completion',lang,width);
+  }catch(error){
+   const active=(await json(page,'/api/training').catch(()=>null))?.active;
+   const stored=active?.items[0]?.results[index];
+   console.error('PILOT set diagnostic',{index,writes,completed:active?.completedSets,done:stored?.done,weight:stored?.weight,actualRpe:stored?.actualRpe,summary:await set.locator('.completed-set-summary').isVisible()});
+   throw error;
+  }finally{page.off('request',observe);}
  }
  await page.locator('.set-line').nth(2).locator('.completed-set-summary').getByText(lang==='he'?'ירידה בביצוע בשלושה סטים: לא מוצעת עלייה במשקל.':'Declining performance across three sets: no increase suggested.',{exact:true}).waitFor();
  session=(await json(page,'/api/training')).active;assert.equal(session.items[0].results[3].weight,58);
@@ -527,6 +553,10 @@ try{
    report.transport=engine==='webkit'?'HTTPS loopback; native WebKit cookies; only local self-signed certificate':'Intercepted local Worker responses';
    await context.route('**/*',async route=>{try{
     const request=route.request(),u=new URL(request.url());if(u.origin!==r.origin){report.externalRequests.push(u.origin);return route.abort();}
+    if(holdThirdSet(lang,width)&&u.pathname==='/api/training'&&request.method()==='PATCH'){
+     const body=request.postDataJSON();
+     if(body.action==='set'&&body.setIndex===2&&body.done===false)await new Promise(resolve=>setTimeout(resolve,900));
+    }
     if(transport)return route.continue();
     // Transport only: every response comes from built assets or the real Worker.
     const response=await r.fetch(new Request(request.url(),{method:request.method(),headers:await request.allHeaders(),...(['GET','HEAD'].includes(request.method())?{}:{body:request.postDataBuffer()})}));

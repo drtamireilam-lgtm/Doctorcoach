@@ -15,6 +15,7 @@ import * as guide from '../lib/first-workout-guide.ts';
 import * as days from '../lib/workout-days.ts';
 import * as experience from '../lib/workout-experience.ts';
 import * as autosave from '../lib/set-autosave.ts';
+import * as deload from '../lib/training-deload.ts';
 import {platform,client} from './platform-db.mjs';
 
 // Exercise the real component handlers with React-like state across renders,
@@ -22,10 +23,11 @@ import {platform,client} from './platform-db.mjs';
 function setLine({effects=false,document:doc}={}){
  const source=readFileSync(new URL('../components/training-workspace.tsx',import.meta.url),'utf8')+'\nexports.RenderSetLine=SetLine;';
  const code=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
- const state=[];let cursor=0;const exports={},pendingEffects=[];
- const react={useMemo:fn=>fn(),useState:initial=>{const n=cursor++;if(!(n in state))state[n]=typeof initial==='function'?initial():initial;return [state[n],v=>{state[n]=typeof v==='function'?v(state[n]):v}]},useRef:initial=>{const n=cursor++;return state[n]??(state[n]={current:initial})},useEffect:(effect,deps)=>{if(!effects)return;const n=cursor++,old=state[n];if(!old||deps.some((value,i)=>!Object.is(value,old[i]))){state[n]=deps;pendingEffects.push(effect)}}};
+ const state=[];let cursor=0;const exports={},pendingEffects=[],cleanups=[];
+ const react={useMemo:fn=>fn(),useState:initial=>{const n=cursor++;if(!(n in state))state[n]=typeof initial==='function'?initial():initial;return [state[n],v=>{state[n]=typeof v==='function'?v(state[n]):v}]},useRef:initial=>{const n=cursor++;return state[n]??(state[n]={current:initial})},useEffect:(effect,deps)=>{if(!effects)return;const n=cursor++,old=state[n];if(!old||deps.some((value,i)=>!Object.is(value,old[i]))){state[n]=deps;pendingEffects.push(()=>{cleanups[n]?.();cleanups[n]=effect()})}}};
  const modules={'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language:'he'})},'react':react,'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})},'../lib/content':{exercises:[],templates:[]},'./load-unit-picker':{useLoadUnit:()=> 'kg'},'../lib/localization':{displayLocale:()=> 'he-IL'},'../lib/training':training,'../lib/set-load':loads,'../lib/load-units':units,'../lib/effort':effort,'../lib/workout-sections':sections,'../lib/workout-navigation':navigation,'../lib/first-workout-guide':guide,'../lib/workout-days':days,'../lib/workout-experience':experience};
  modules['../lib/set-autosave']=autosave;
+ modules['../lib/training-deload']=deload;
  modules['../lib/session-opening-load']=openingLoads;modules['./session-opening-load']={SessionOpeningLoad:'SessionOpeningLoad'};
  vm.runInNewContext(code,{exports,document:doc,setTimeout,clearTimeout,queueMicrotask,require:name=>modules[name]??{}});
  const render=props=>{cursor=0;return exports.RenderSetLine({focusMode:false,...props})};render.flush=()=>{for(const fn of pendingEffects.splice(0))fn()};return render;
@@ -122,4 +124,30 @@ test('focused view compacts upcoming sets without removing their fields',()=>{
  assert.equal(draw(false).find(n=>n.props?.className==='set-entry-body').props.hidden,false);
  draw(true).find(n=>n.props?.className==='set-edit').props.onClick();
  assert.equal(draw(true).find(n=>n.props?.className==='set-entry-body').props.hidden,false);
+});
+
+for(const gesture of ['pointer cancel','drag away','space blur'])test(gesture+' resumes draft autosave without completing the set',t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const item={...training.defaultPrescription('goblet'),name:'Synthetic squat',sets:1,results:[{done:false,weight:60,amount:10,actualRpe:6}]};
+ const writes=[];
+ const controller={auth:'ready',busy:false,feed:{active:{id:'press',items:[item],before:0},history:[]},patch:async action=>{writes.push(action);return true;}};
+ const render=setLine({effects:true}),props={item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}};
+ const draw=()=>{const controls=nodes(render(props));render.flush();return controls;};
+ const save=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+ draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.onChange({target:{value:'58'}});
+ const button=save();
+ t.mock.timers.tick(850);
+ if(gesture==='space blur')button.onKeyDown({key:' '});
+ else button.onPointerDown({isPrimary:true,button:0});
+ const pressed=save();
+ t.mock.timers.tick(1200);
+ assert.equal(writes.length,0);
+ if(gesture==='space blur')pressed.onBlur();
+ else if(gesture==='drag away')pressed.onPointerLeave();
+ else pressed.onPointerCancel();
+ draw();
+ t.mock.timers.tick(900);
+ assert.equal(writes.length,1);
+ assert.equal(writes[0].done,false);
+ assert.equal(writes[0].weight,58);
 });
