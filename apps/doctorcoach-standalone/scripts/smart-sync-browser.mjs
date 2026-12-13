@@ -179,33 +179,39 @@ try{
  assert.equal(await reload.locator('.set-line').count(),0);
  // Hold a valid read across suspension, then expire the synthetic session.
  // The pre-suspension read must not repopulate the signed-out workout.
- denied=false;
- let release,arrived;
- const held=new Promise(resolve=>{release=resolve;});
- const intercepted=new Promise(resolve=>{arrived=resolve;});
- await reload.route('**/api/training/bootstrap',async route=>{
-  const response=await route.fetch();
-  arrived(response.status());
-  await held;
-  await route.fulfill({response});
- },{times:1});
- await reload.evaluate(()=>{window.__oldRead=window.__sync.refresh();});
- assert.equal(await intercepted,200);
- denied=true;
- await reload.evaluate(()=>{
-  window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
-  window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
- });
- // The old request can release its lock before React runs the pending
- // foreground effect. Wait for the new authorization result, not the idle gap.
- const revalidated=reload.waitForResponse(r=>new URL(r.url()).pathname==='/api/training/bootstrap'&&r.status()===401);
- release();
- assert.equal(await reload.evaluate(()=>window.__oldRead),false);
- await revalidated;
- await reload.waitForFunction(()=>window.__sync.auth==='required'&&!window.__sync.busy,null,{timeout:5000});
- assert.equal(reads,beforeResume+5);
- assert.equal(writes,3);
- assert.equal(await reload.evaluate(()=>window.__sync.feed.active),null);
+ for(const withHide of [true,false]){
+  const initialReads=reads;
+  denied=false;
+  assert.equal(await reload.evaluate(()=>window.__sync.refresh()),true);
+  let release,arrived;
+  const held=new Promise(resolve=>{release=resolve;});
+  const intercepted=new Promise(resolve=>{arrived=resolve;});
+  await reload.route('**/api/training/bootstrap',async route=>{
+   const response=await route.fetch();
+   arrived(response.status());
+   await held;
+   await route.fulfill({response});
+  },{times:1});
+  await reload.evaluate(()=>{window.__oldRead=window.__sync.refresh();});
+  assert.equal(await intercepted,200);
+  denied=true;
+  await reload.evaluate(withHide=>{
+   if(withHide)window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+   window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+  },withHide);
+  assert.equal(await reload.evaluate(()=>window.__sync.resumeStatus),'checking');
+  // The old request can release its lock before React runs the pending
+  // foreground effect. Wait for the new authorization result, not the idle gap.
+  const revalidated=reload.waitForResponse(r=>new URL(r.url()).pathname==='/api/training/bootstrap'&&r.status()===401);
+  release();
+  await Promise.all([revalidated,reload.evaluate(()=>window.__oldRead).then(value=>
+   assert.equal(value,false,'pre-restore response accepted with pagehide='+withHide))]);
+  await reload.waitForFunction(()=>window.__sync.auth==='required'&&!window.__sync.busy,null,{timeout:5000});
+  assert.equal(reads,initialReads+3);
+  assert.equal(await reload.evaluate(()=>window.__sync.resumeStatus),null);
+  assert.equal(writes,3);
+  assert.equal(await reload.evaluate(()=>window.__sync.feed.active),null);
+ }
  // Start a separate workout on the same disposable store. No audio or provider.
  const old=(await f.training.feed(client.userId)).active;
  await f.training.patch(client.userId,{id:old.id,version:old.version,action:'finish',after:0});

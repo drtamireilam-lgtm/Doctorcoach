@@ -149,30 +149,76 @@ async function resumedAccount(page,r,a,b,secretary,lang,width){
  const oldReview=page.getByText(markerA,{exact:false}).first(),newReview=page.getByText(markerB,{exact:false}).first();
  const search=page.locator('.message-inbox-tools input[type=search]');
  await oldReview.waitFor();await search.fill('fixture-private-search');
- async function resume(actor,status=200){
-  const read=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/training/bootstrap');
-  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+ async function resume(actor,status=200,hold=false){
+  const gate=Promise.withResolvers();
+  if(hold)r.bootstrapGate=gate.promise;
+  const bootstrap=message=>new URL(message.url()).pathname==='/api/training/bootstrap';
+  const read=page.waitForResponse(bootstrap);
+  const started=page.waitForRequest(bootstrap);
+  let snapshot;
+  try{
+   const hiddenImmediately=await page.evaluate(()=>{
+    window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+    return getComputedStyle(document.querySelector('.message-inbox-tools input')??document.body).visibility==='hidden';
+   });
+   await started;
+   if(hold)snapshot={hiddenImmediately,review:await oldReview.isVisible(),search:await search.isVisible(),
+    checking:await page.locator('#dc-session-check').isVisible()};
+  }finally{gate.resolve();delete r.bootstrapGate;}
   const response=await read;
+  if(hold)assert.deepEqual(snapshot,{hiddenImmediately:true,review:false,search:false,checking:true},
+   'hide the previous account before painting and throughout the session read');
   assert.equal(response.status(),status);
   if(actor)assert.equal((await response.json()).feed.ownerId,actor.id);
   await response.finished();
  }
  await page.waitForLoadState('networkidle');
- await resume(a);
+ await resume(a,200,true);
+ await oldReview.waitFor();
  assert.equal(await search.inputValue(),'fixture-private-search','same account must retain local input');
- await setFixtureSession(page,r,b);await resume(b);await newReview.waitFor();
+ // A transient error is not proof of identity. Preserve the form behind the
+ // retry screen, even for an account with an active offline workout.
+ r.bootstrapUnavailable=true;
+ await resume(null,503);
+ const retry=page.locator('#dc-session-check button');
+ await retry.waitFor();assert.equal(await search.isVisible(),false);
+ await retry.click();await oldReview.waitFor();
+ assert.equal(await search.inputValue(),'fixture-private-search');
+ await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+ assert.equal(await oldReview.isVisible(),false,'cover before the page is cached');
+ await setFixtureSession(page,r,b);await resume(b,200,true);await newReview.waitFor();
  assert.equal(await oldReview.count(),0,'previous medical response still mounted after account switch');
  assert.equal(await search.inputValue(),'','previous inbox search must be cleared');
  await setFixtureSession(page,r,secretary);await resume(null,403);
  await newReview.waitFor({state:'detached'});
  await search.waitFor({state:'detached'});
  await setFixtureSession(page,r,b);await resume(b);await newReview.waitFor();await search.waitFor();
+ // A genuine network failure permits only an already-open workout.
+ const exercise=page.locator('.session-exercise .exercise-disclosure-toggle').first();
+ async function disconnectedRestore(){
+  const failed=page.waitForEvent('requestfailed',{predicate:req=>new URL(req.url()).pathname==='/api/training/bootstrap'});
+  await page.route('**/api/training/bootstrap',route=>route.abort(),{times:1});
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+  await failed;
+ }
+ await disconnectedRestore();await retry.waitFor();
+ await page.evaluate(()=>location.hash='#workout');
+ await exercise.waitFor({state:'attached'});
+ assert.equal(await exercise.isVisible(),false,'cannot open a different workspace before verification');
+ await retry.click();await exercise.waitFor();await newReview.waitFor();
+ await page.waitForLoadState('networkidle');
+ await disconnectedRestore();
+ await page.locator('#dc-session-check').waitFor({state:'detached'});
+ assert.equal(await exercise.isVisible(),true,'keep the open workout available offline');
+ assert.equal(await newReview.count(),0,'no medical review in offline workout');
+ await page.evaluate(()=>location.hash='#messages');
+ await retry.waitFor();await retry.click();await newReview.waitFor();await search.waitFor();
  await page.context().clearCookies();await resume(null,401);
  await newReview.waitFor({state:'detached'});
  assert.equal(await newReview.count(),0,'medical response still mounted after sign-out');
  assert.equal(await search.count(),0,'previous inbox still mounted after sign-out');
  assert.equal(new URL(page.url()).hash,'#messages');
- check(stage,{previousReviewCleared:true,inboxReset:true,sameAccountPreserved:true,simulatedPageRestore:true});
+ check(stage,{hiddenDuringVerification:true,offlineWorkoutPreserved:true,retryAfterUnavailable:true,previousReviewCleared:true,inboxReset:true,sameAccountPreserved:true,simulatedPageRestore:true});
 }
 async function manage(r,owner,key,coachKey){
  const users=await owner.json('/api/user-management');const user=users.users.find(u=>u.user_id===r.identities[key].id);
@@ -632,6 +678,13 @@ try{
    const draftGate=holdThirdSet(lang,width)?Promise.withResolvers():null;
    await context.route('**/*',async route=>{try{
     const request=route.request(),u=new URL(request.url());if(u.origin!==r.origin){report.externalRequests.push(u.origin);return route.abort();}
+    if(u.pathname==='/api/training/bootstrap'){
+     if(r.bootstrapGate)await r.bootstrapGate;
+     if(r.bootstrapUnavailable){
+      delete r.bootstrapUnavailable;
+      return route.fulfill({status:503,json:{error:'fixture unavailable'}});
+     }
+    }
     if(u.pathname==='/api/training'&&request.method()==='PATCH'){
      const body=request.postDataJSON();
      if(draftGate&&isSecondDraft(body))await draftGate.promise;

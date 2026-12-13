@@ -12,6 +12,7 @@ import type {TrainingAccess} from '../lib/training-access';
 import type {TrainingBootstrap} from '../lib/training-bootstrap';
 import {customId} from '../lib/custom-exercise-types';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {flushSync} from 'react-dom';
 import { defaultPrescription,workCompletion,targetRpeForSet } from '../lib/training';
 import type { LegacyLog, PlanItem, TrainingFeed, TrainingSession,SessionExercise,SetResult } from '../lib/training';
 const emptyFeed: TrainingFeed = { active: null, history: [], stats: { total: 0, week: 0, sets: 0 } };
@@ -90,6 +91,8 @@ export function useTraining() {
   const setConnection=useCallback((value:boolean)=>{offlineRef.current=value;setOffline(value);},[]);
   const replaceQueue=useCallback((value:QueuedSet[])=>{queueRef.current=value;setQueuedSets(value);},[]);
   const refreshInProgress=useRef(false);
+  const suspended=useRef(false);
+  const [resumeStatus,setResumeStatus]=useState<'checking'|'retry'|null>(null);
   const [auth, setAuth] = useState<'loading'|'ready'|'required'|'error'>('loading');
   const [notice, setNotice] = useState('');
   const [startError,setStartError]=useState('');
@@ -113,10 +116,12 @@ export function useTraining() {
     if(lock.current||refreshInProgress.current)return false;
     refreshInProgress.current=true;
     const sequence=++refreshSequence.current;setRefreshing(true);
+    let identityChecked=false;
     try {
       const deadline=offlineRef.current?3500:15000;
       const {program:p,feed:rawFeed,logs,favorites:loadedFavorites}=await requestBootstrap(deadline,currentServer.current.ownerId);
       if(sequence!==refreshSequence.current)return false;
+      identityChecked=true;
       if(currentServer.current.ownerId&&currentServer.current.ownerId!==rawFeed.ownerId)clearAccount();
       let t=rawFeed;
       setConnection(false);setSyncIssue(false);
@@ -182,6 +187,7 @@ export function useTraining() {
       const effectiveSplit=p.split??(p.items.some(i=>workoutDayId(i)!=='1')?{kind:'custom' as const,days:splitDays('custom',Math.max(...p.items.map(i=>Number(workoutDayId(i))))),version:0}:null);setSplit(effectiveSplit);setSelectedPlanDay(old=>effectiveSplit?.days.some(d=>d.id===old)?old:'1');setWorkoutPreference(p.workoutPreference);setPlan(p.items); setAccess(p.access); setFeed(t); setLegacy(logs); setFavorites(loadedFavorites); setAuth('ready'); return true;
     } catch (error) {
       if(sequence!==refreshSequence.current)return false;
+      identityChecked=error instanceof ApiError&&(error.status===401||error.status===403);
       if (error instanceof ApiError && error.status === 401) clearAccount();
       else if(error instanceof ApiError&&error.status===0&&currentServer.current.ownerId&&currentServer.current.session){setConnection(true);setNotice('אין חיבור. אפשר לתעד סטים באימון שכבר פתוח במכשיר.');}
       else {
@@ -191,27 +197,39 @@ export function useTraining() {
         setAuth('error');setNotice((error as Error).message);
       }
       return false;
-    } finally {refreshInProgress.current=false;setRefreshing(false);}
+    } finally {
+      refreshInProgress.current=false;setRefreshing(false);
+      // A stale or background read must never uncover the suspended workspace.
+      if(sequence===refreshSequence.current&&!suspended.current){
+        setResumeStatus(previous=>previous&&!identityChecked?'retry':null);
+      }
+    }
   }, [clearAccount,replaceQueue,setConnection]);
   useEffect(() => {let mounted=true;queueMicrotask(()=>{if(mounted)void refresh();});return()=>{mounted=false;};}, [refresh]);
   // Mobile browsers can resume without focus or restore a cached page without
   // remounting. A read started before suspension cannot validate the new session.
   const [resumePending,setResumePending]=useState(false);
   useEffect(()=>{
-    let suspendedRead:number|undefined;
-    const suspend=()=>{suspendedRead=refreshInProgress.current?refreshSequence.current:undefined;};
+    const cover=()=>{
+      // Commit before a browser can freeze this document or paint a restored frame.
+      if(currentServer.current.ownerId||auth==='error')flushSync(()=>setResumeStatus('checking'));
+    };
+    const suspend=()=>{suspended.current=true;cover();};
     const resume=()=>{
       if(document.visibilityState!=='visible')return;
+      const wasSuspended=suspended.current;
+      suspended.current=false;
       if(lock.current){setResumePending(true);return;}
       if(!refreshInProgress.current){void refresh();return;}
-      if(suspendedRead===refreshSequence.current){
+      if(wasSuspended){
         // Discard the stale read. Keep its lock until finally so replay stays serial.
         ++refreshSequence.current;
         setResumePending(true);
       }
     };
-    const visibility=()=>{if(document.visibilityState==='visible')resume();else suspend();};
-    const restore=(event:PageTransitionEvent)=>{if(event.persisted)resume();};
+    const visibility=()=>{if(document.visibilityState==='visible'){cover();resume();}else suspend();};
+    // A persisted restore is a session boundary even if pagehide was missed.
+    const restore=(event:PageTransitionEvent)=>{if(event.persisted){suspend();resume();}};
     const online=()=>{void refresh();};
     const lost=()=>{if(currentServer.current.ownerId&&currentServer.current.session)setConnection(true);};
     window.addEventListener('online',online);
@@ -228,7 +246,7 @@ export function useTraining() {
       window.removeEventListener('pageshow',restore);
       document.removeEventListener('visibilitychange',visibility);
     };
-  },[refresh,setConnection]);
+  },[refresh,setConnection,auth]);
   useEffect(()=>{
     if(!resumePending||busy||refreshing)return;
     setResumePending(false);
@@ -384,6 +402,6 @@ export function useTraining() {
   },onError);
   const followup=async(session:TrainingSession,pain:number)=>mutate(async()=>{const result=await write<{session:TrainingSession}>('/api/training','PATCH',{action:'followup',id:session.id,version:session.version,pain});syncSession(result.session);setNotice('הדיווח ליום שאחרי נשמר באימון.');return result.session;});
  const saveSplit=async(value:ProgramSplit)=>{let failure:Error|undefined;const saved=await mutate(async()=>{const result=await write<{split:ProgramSplit}>('/api/program','POST',{...value,action:'split'});setSplit(result.split);setSelectedPlanDay('1');setNotice('חלוקת האימונים נשמרה. כעת בחרו תרגילים לכל אימון.');return true;},error=>{failure=error;});if(failure)throw failure;return saved;};
-  return {offline,queuedSets:queuedSets.filter(q=>q.ownerId===feed.ownerId),syncIssue,discardQueuedSet,split,saveSplit,selectedPlanDay,setSelectedPlanDay,workoutPreference,saveWorkoutPreference,access,plan,legacy,favorites,feed,auth,notice,startError,busy:busy||refreshing,notify,refresh,savePlan,add,remove,useTemplate,toggleFavorite,start,patch,followup,correctCompletedSet,recoverSetDraft,rememberSetDraft,discardSetDraft,currentSetSnapshot};
+  return {resumeStatus,offline,queuedSets:queuedSets.filter(q=>q.ownerId===feed.ownerId),syncIssue,discardQueuedSet,split,saveSplit,selectedPlanDay,setSelectedPlanDay,workoutPreference,saveWorkoutPreference,access,plan,legacy,favorites,feed,auth,notice,startError,busy:busy||refreshing,notify,refresh,savePlan,add,remove,useTemplate,toggleFavorite,start,patch,followup,correctCompletedSet,recoverSetDraft,rememberSetDraft,discardSetDraft,currentSetSnapshot};
 }
 export type TrainingController = ReturnType<typeof useTraining>;
