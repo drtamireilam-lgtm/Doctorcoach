@@ -179,7 +179,7 @@ try{
  assert.equal(await reload.locator('.set-line').count(),0);
  // Hold a valid read across suspension, then expire the synthetic session.
  // The pre-suspension read must not repopulate the signed-out workout.
- for(const withHide of [true,false]){
+ for(const boundary of ['pagehide','pageshow','focus','refocus']){
   const initialReads=reads;
   denied=false;
   assert.equal(await reload.evaluate(()=>window.__sync.refresh()),true);
@@ -192,20 +192,28 @@ try{
    await held;
    await route.fulfill({response});
   },{times:1});
-  await reload.evaluate(()=>{window.__oldRead=window.__sync.refresh();});
+  await reload.evaluate(boundary=>{
+   if(boundary==='refocus')window.dispatchEvent(new Event('focus'));
+   else window.__oldRead=window.__sync.refresh();
+  },boundary);
   assert.equal(await intercepted,200);
   denied=true;
-  await reload.evaluate(withHide=>{
-   if(withHide)window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+  await reload.evaluate(boundary=>{
+   if(boundary==='focus'||boundary==='refocus'){
+    if(boundary==='refocus')window.dispatchEvent(new Event('blur'));
+    window.dispatchEvent(new Event('focus'));
+    return;
+   }
+   if(boundary==='pagehide')window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
    window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
-  },withHide);
+  },boundary);
   assert.equal(await reload.evaluate(()=>window.__sync.resumeStatus),'checking');
   // The old request can release its lock before React runs the pending
   // foreground effect. Wait for the new authorization result, not the idle gap.
   const revalidated=reload.waitForResponse(r=>new URL(r.url()).pathname==='/api/training/bootstrap'&&r.status()===401);
   release();
-  await Promise.all([revalidated,reload.evaluate(()=>window.__oldRead).then(value=>
-   assert.equal(value,false,'pre-restore response accepted with pagehide='+withHide))]);
+  if(boundary!=='refocus')assert.equal(await reload.evaluate(()=>window.__oldRead),false,'stale response accepted after '+boundary);
+  await revalidated;
   await reload.waitForFunction(()=>window.__sync.auth==='required'&&!window.__sync.busy,null,{timeout:5000});
   assert.equal(reads,initialReads+3);
   assert.equal(await reload.evaluate(()=>window.__sync.resumeStatus),null);

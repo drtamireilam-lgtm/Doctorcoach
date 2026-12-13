@@ -157,7 +157,7 @@ async function resumedAccount(page,r,a,b,secretary,lang,width){
  const oldReview=page.getByText(markerA,{exact:false}).first(),newReview=page.getByText(markerB,{exact:false}).first();
  const search=page.locator('.message-inbox-tools input[type=search]');
  await oldReview.waitFor();await search.fill('fixture-private-search');
- async function resume(actor,status=200,hold=false){
+ async function resume(actor,status=200,hold=false,focusOnly=false){
   const gate=Promise.withResolvers();
   if(hold)r.bootstrapGate=gate.promise;
   const bootstrap=message=>new URL(message.url()).pathname==='/api/training/bootstrap';
@@ -165,10 +165,11 @@ async function resumedAccount(page,r,a,b,secretary,lang,width){
   const started=page.waitForRequest(bootstrap);
   let snapshot;
   try{
-   const hiddenImmediately=await page.evaluate(()=>{
-    window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+   const hiddenImmediately=await page.evaluate(focusOnly=>{
+    if(focusOnly)window.dispatchEvent(new Event('focus'));
+    else window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
     return getComputedStyle(document.querySelector('.message-inbox-tools input')??document.body).visibility==='hidden';
-   });
+   },focusOnly);
    await started;
    if(hold)snapshot={hiddenImmediately,review:await oldReview.isVisible(),search:await search.isVisible(),
     checking:await page.locator('#dc-session-check').isVisible()};
@@ -186,12 +187,15 @@ async function resumedAccount(page,r,a,b,secretary,lang,width){
  assert.equal(await search.inputValue(),'fixture-private-search','same account must retain local input');
  // A transient error is not proof of identity. Preserve the form behind the
  // retry screen, even for an account with an active offline workout.
- r.bootstrapUnavailable=true;
- await resume(null,503);
  const retry=page.locator('#dc-session-check button');
- await retry.waitFor();assert.equal(await search.isVisible(),false);
- await retry.click();await oldReview.waitFor();
- assert.equal(await search.inputValue(),'fixture-private-search');
+ for(const focusOnly of [false,true]){
+  r.bootstrapUnavailable=true;
+  if(focusOnly)await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+  await resume(null,503,true,focusOnly);
+  await retry.waitFor();assert.equal(await search.isVisible(),false);
+  await retry.click();await oldReview.waitFor();
+  assert.equal(await search.inputValue(),'fixture-private-search');
+ }
  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
  assert.equal(await oldReview.isVisible(),false,'cover before the page is cached');
  await setFixtureSession(page,r,b);await resume(b,200,true);await newReview.waitFor();
@@ -244,13 +248,18 @@ async function resumedAccount(page,r,a,b,secretary,lang,width){
  assert.equal((await (await feedA).json()).ownerId,a.id);
  await page.locator('.dc-notification-center').waitFor();
  assert.equal(await appointment.count(),0,'B appointment visible to A');
- await setFixtureSession(page,r,b);await resume(b);await newReview.waitFor();await search.waitFor();
+ // A visible split-screen window can lose focus without ever being hidden.
+ await page.waitForLoadState('networkidle');
+ await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+ await setFixtureSession(page,r,b);await resume(b,200,true,true);
+ await newReview.waitFor();await search.waitFor();
+ assert.equal(await oldReview.count(),0,'previous response retained after focus-only switch');
  await page.context().clearCookies();await resume(null,401);
  await newReview.waitFor({state:'detached'});
  assert.equal(await newReview.count(),0,'medical response still mounted after sign-out');
  assert.equal(await search.count(),0,'previous inbox still mounted after sign-out');
  assert.equal(new URL(page.url()).hash,'#messages');
- check(stage,{hiddenDuringVerification:true,offlineWorkoutPreserved:true,offlineAppointmentsHidden:true,retryAfterUnavailable:true,previousReviewCleared:true,inboxReset:true,sameAccountPreserved:true,simulatedPageRestore:true});
+ check(stage,{hiddenDuringVerification:true,focusOnlySwitch:true,offlineWorkoutPreserved:true,offlineAppointmentsHidden:true,retryAfterUnavailable:true,previousReviewCleared:true,inboxReset:true,sameAccountPreserved:true,simulatedPageRestore:true});
 }
 async function manage(r,owner,key,coachKey){
  const users=await owner.json('/api/user-management');const user=users.users.find(u=>u.user_id===r.identities[key].id);

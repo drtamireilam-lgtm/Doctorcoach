@@ -231,6 +231,7 @@ export function useTraining() {
   // remounting. A read started before suspension cannot validate the new session.
   const [resumePending,setResumePending]=useState(false);
   useEffect(()=>{
+    let foregroundRead:number|undefined;
     const cover=()=>{
       // Commit before a browser can freeze this document or paint a restored frame.
       if(currentServer.current.ownerId||auth==='error')flushSync(()=>setResumeStatus('checking'));
@@ -241,12 +242,25 @@ export function useTraining() {
       const wasSuspended=suspended.current;
       suspended.current=false;
       if(lock.current){setResumePending(true);return;}
-      if(!refreshInProgress.current){void refresh();return;}
+      if(!refreshInProgress.current){
+        void refresh();
+        foregroundRead=refreshSequence.current;
+        return;
+      }
       if(wasSuspended){
         // Discard the stale read. Keep its lock until finally so replay stays serial.
         ++refreshSequence.current;
         setResumePending(true);
       }
+    };
+    // Split-screen or a second window can change the account without hiding
+    // this page. Only reuse a check started on this same foreground return.
+    const blur=()=>{foregroundRead=undefined;};
+    const focus=()=>{
+      if(document.visibilityState!=='visible')return;
+      if(refreshInProgress.current&&foregroundRead===refreshSequence.current)return;
+      suspend();
+      resume();
     };
     const visibility=()=>{if(document.visibilityState==='visible'){cover();resume();}else suspend();};
     // A persisted restore is a session boundary even if pagehide was missed.
@@ -255,14 +269,16 @@ export function useTraining() {
     const lost=()=>{if(currentServer.current.ownerId&&currentServer.current.session)setConnection(true);};
     window.addEventListener('online',online);
     window.addEventListener('offline',lost);
-    window.addEventListener('focus',resume);
+    window.addEventListener('blur',blur);
+    window.addEventListener('focus',focus);
     window.addEventListener('pagehide',suspend);
     window.addEventListener('pageshow',restore);
     document.addEventListener('visibilitychange',visibility);
     return()=>{
       window.removeEventListener('online',online);
       window.removeEventListener('offline',lost);
-      window.removeEventListener('focus',resume);
+      window.removeEventListener('blur',blur);
+      window.removeEventListener('focus',focus);
       window.removeEventListener('pagehide',suspend);
       window.removeEventListener('pageshow',restore);
       document.removeEventListener('visibilitychange',visibility);
