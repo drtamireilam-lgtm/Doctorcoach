@@ -126,7 +126,16 @@ export function useTraining() {
           const records=await queuedWorkoutSets(owner);
           if(sequence!==refreshSequence.current)return false;
           const replay=(entries:QueuedSet[])=>reconcileWorkoutQueue(owner,active,t.history,entries,
-            async payload=>(await request<{session:TrainingSession}>('/api/training','PATCH',payload,undefined,owner)).session,
+            async payload=>{
+              try{return (await request<{session:TrainingSession}>('/api/training','PATCH',payload,undefined,owner)).session;}
+              catch(error){
+                // A pre-reload write can commit after bootstrap. Let reconciliation
+                // verify the exact queued snapshot before acknowledging this revision.
+                if(error instanceof ApiError&&error.status===409&&error.session?.status==='active'&&
+                   error.session.id===payload.id&&error.session.version>payload.version)return error.session;
+                throw error;
+              }
+            },
             acknowledgeQueuedSet,()=>sequence===refreshSequence.current);
           // Another tab may already have acknowledged or discarded an entry
           // between our initial read and acquisition. Only replay fresh records.

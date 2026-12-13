@@ -236,3 +236,35 @@ test('mixed fallback reads clear the old view before offline replay and leave it
  assert.equal(s.state.writes,1);assert.equal(storage.records.size,0);
  assert.equal(render().feed.active.items[0].results[0].weight,39);
 });
+
+for(const same of [true,false])test('replay racing a late '+(same?'matching':'different')+' completion checks the version conflict before clearing the queue',async t=>{
+ const s=await server(t),storage=device(),send=s.fetch;
+ let committed;
+ s.fetch=async(url,init)=>{
+  if(url==='/api/training'&&init.method==='PATCH'&&!committed){
+   // The original request lands after bootstrap read the old version.
+   const payload=JSON.parse(init.body);
+   committed=await s.f.training.patch(client.userId,{...payload,weight:same?57.125:56});
+  }
+  return send(url,init);
+ };
+ const first=mount(s,storage);
+ await first().refresh();s.state.offline=true;await first().refresh();
+ await first().patch(action(0,57.125));assert.equal(storage.records.size,1);
+ s.state.offline=false;
+ const reload=mount(s,storage);
+ await reload().refresh();
+ assert.equal(s.state.writes,1);
+ assert.equal(storage.records.size,same?0:1);
+ assert.equal(reload().syncIssue,!same);
+ assert.equal(reload().queuedSets.length,same?0:1);
+ const current=(await s.f.training.feed(client.userId)).active;
+ assert.equal(current.version,committed.version);
+ assert.equal(current.completedSets,1);
+ assert.equal(current.items[0].results[0].weight,same?57.125:56);
+ if(same){
+  assert.equal(reload().feed.active.version,current.version);
+  assert.ok(await reload().patch({action:'finish',after:0}));
+  assert.equal((await s.f.training.feed(client.userId)).history.length,1);
+ }
+});

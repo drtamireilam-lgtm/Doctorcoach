@@ -343,7 +343,26 @@ async function workoutJourney(r,page,lang,width,owner){
  session=(await json(page,'/api/training')).active;assert.equal(session.items[0].results[3].weight,58);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  await page.screenshot({path:resolve(evidence,`${lang}-${width}-fatigue-ceiling.png`),fullPage:true});
- const last=page.locator('.set-line').nth(3),lastFields=last.locator('.smart-set-fields input[type=number]');await lastFields.nth(0).fill('57.125');await lastFields.nth(1).fill(String(workoutReps));await lastFields.nth(3).fill('8');await last.locator('.set-save').click();await last.locator('.completed-set-summary').waitFor();
+ const last=page.locator('.set-line').nth(3),lastFields=last.locator('.smart-set-fields input[type=number]');await lastFields.nth(0).fill('57.125');await lastFields.nth(1).fill(String(workoutReps));await lastFields.nth(3).fill('8');
+ // A pending IndexedDB summary is visible before the PATCH completes.
+ // Confirm the exact server receipt and local queue cleanup before reloading.
+ const [receipt]=await Promise.all([
+  page.waitForResponse(response=>{
+   const request=response.request();
+   if(request.method()!=='PATCH'||new URL(request.url()).pathname!=='/api/training')return false;
+   const body=request.postDataJSON();
+   return body.id===session.id&&body.action==='set'&&body.exerciseId==='goblet'&&body.setIndex===3&&body.done===true;
+  }),
+  last.locator('.set-save').click(),
+ ]);
+ assert.equal(receipt.status(),200);
+ const confirmed=(await receipt.json()).session;
+ assert.equal(confirmed.id,session.id);assert.equal(confirmed.completedSets,4);
+ const finalSet=confirmed.items[0].results[3];
+ assert.equal(finalSet.done,true);assert.equal(finalSet.weight,57.125);assert.equal(finalSet.weightSource,'manual');
+ assert.equal(finalSet.amount,workoutReps);assert.equal(finalSet.actualRpe,8);
+ await last.locator('.completed-set-summary .set-edit:enabled').waitFor();
+ console.log('PASS fourth set confirmed before reload',lang,width);
  await settledReload(page);await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();
  session=(await json(page,'/api/training')).active;assert.equal(session.completedSets,4);assert.equal(session.items[0].results[3].weight,57.125);assert.equal(session.items[0].results[3].weightSource,'manual');
  await page.locator('.finish-card .button.primary').click();const dialog=page.getByRole('dialog');await dialog.locator('input').first().fill('0');await dialog.locator('button[type=submit]').click();await page.locator('.workout-saved').waitFor();
@@ -553,9 +572,11 @@ try{
    report.transport=engine==='webkit'?'HTTPS loopback; native WebKit cookies; only local self-signed certificate':'Intercepted local Worker responses';
    await context.route('**/*',async route=>{try{
     const request=route.request(),u=new URL(request.url());if(u.origin!==r.origin){report.externalRequests.push(u.origin);return route.abort();}
-    if(holdThirdSet(lang,width)&&u.pathname==='/api/training'&&request.method()==='PATCH'){
+    if(u.pathname==='/api/training'&&request.method()==='PATCH'){
      const body=request.postDataJSON();
-     if(body.action==='set'&&body.setIndex===2&&body.done===false)await new Promise(resolve=>setTimeout(resolve,900));
+     if(holdThirdSet(lang,width)&&body.action==='set'&&body.setIndex===2&&body.done===false)await new Promise(resolve=>setTimeout(resolve,900));
+     // Keep the pending summary visible long enough to expose premature reloads.
+     if(lang==='he'&&!highRepScenario&&body.action==='set'&&body.setIndex===3&&body.done===true)await new Promise(resolve=>setTimeout(resolve,1000));
     }
     if(transport)return route.continue();
     // Transport only: every response comes from built assets or the real Worker.
