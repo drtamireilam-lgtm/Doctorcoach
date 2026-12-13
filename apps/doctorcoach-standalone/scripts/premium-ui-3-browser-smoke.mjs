@@ -110,6 +110,9 @@ try{
    if(failTrainingReads&&r.method()==='GET')return route.fulfill({status:503,json:{error:'Synthetic complete disconnection'}});
    if(failSetWrites&&r.method()==='PATCH'&&r.postDataJSON()?.action==='set')return route.fulfill({status:503,json:{error:'Synthetic offline write failure'}});
    if(patchGate&&r.method()==='PATCH')await patchGate;
+   // Reproduce slow persistence of the corrected load. The local summary can
+   // already display 61.5 while the disposable store still holds 60.
+   if(workout4&&r.method()==='PATCH'&&r.postDataJSON().weight===61.5)await new Promise(resolve=>setTimeout(resolve,1250));
    try{const json=r.method()==='GET'?await trainingFixture.training.feed(client.userId):r.method()==='PATCH'?{session:await trainingFixture.training.patch(client.userId,r.postDataJSON())}:null;
     return route.fulfill({status:json?200:405,json:json??{error:'Unsupported synthetic training operation'}});
    }catch(e){return route.fulfill({status:e.status??400,json:{error:e.message}});}
@@ -908,6 +911,7 @@ try{
    assert.match(await guide.locator('.dc-workout-action-previous').innerText(),/20/);
    assert.equal(await page.locator('.session-exercise[data-workout-current=true]').count(),1);
 
+   await page.locator('[data-save-state="saved"]').waitFor();
    assert.equal((await trainingFixture.training.feed(client.userId)).active.completedSets,1);
    const timer=page.locator('#workout-rest-timer');const initialClock=await timer.locator('output').textContent();
    await guide.locator('[data-guide-action=rest]').click();await page.waitForFunction(()=>document.activeElement?.id==='workout-rest-timer');
@@ -1006,8 +1010,18 @@ try{
   assert.equal(await fields().nth(0).inputValue(),'60');assert.equal(await fields().nth(3).inputValue(),'6');
   await fields().nth(3).fill('8');await page.waitForFunction(()=>document.querySelectorAll('.set-line')[1]?.querySelector('.smart-set-fields input[type=number]')?.value==='60');const automaticNext=page.locator('.set-line').nth(1).locator('.smart-set-fields input[type=number]');assert.equal(await automaticNext.nth(1).inputValue(),'10');assert.equal(await automaticNext.nth(2).inputValue(),'8');assert.equal(await automaticNext.nth(3).inputValue(),'','Actual effort remains empty on the next set');
   await fields().nth(0).fill('61.5');await first.locator('.set-save').click();await first.locator('.set-save.saved').waitFor({state:'attached'});await first.locator('[data-completed-summary]').waitFor();
-  assert.equal((await trainingFixture.training.feed(client.userId)).active.items[0].results[0].weight,61.5);
-  if(workout4){const second=page.locator('.set-line').nth(1);await second.locator('.smart-set-fields input[type=number]').nth(0).fill('63.125');const fits=await second.locator('.smart-set-fields input[type=number]').nth(0).evaluate(input=>{const style=getComputedStyle(input),ctx=document.createElement('canvas').getContext('2d');ctx.font=style.font;const spinner=style.appearance==='textfield'?0:16;return ctx.measureText(input.value).width<=input.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)-spinner;});assert.equal(fits,true,'Decimal load must fit visibly in the input');await second.locator('.smart-set-fields input[type=number]').nth(3).fill('8');await second.locator('.set-save').click();await second.locator('.set-save.saved').waitFor({state:'attached'});await second.locator('[data-completed-summary]').waitFor();assert.equal((await trainingFixture.training.feed(client.userId)).active.items[0].results[1].weight,63.125);}
+  // A queued set also has .saved and a completed summary. Require a clear
+  // queue and an acknowledged workout before asserting the persisted values.
+  await page.locator('[data-save-state="saved"]').waitFor();
+  const edited=(await trainingFixture.training.feed(client.userId)).active;
+  assert.equal(edited.id,started.id);
+  const corrected=edited.items[0].results[0];
+  assert.deepEqual([corrected.done,corrected.weight,corrected.actualRpe],[true,61.5,8]);
+  if(workout4){const second=page.locator('.set-line').nth(1);await second.locator('.smart-set-fields input[type=number]').nth(0).fill('63.125');const fits=await second.locator('.smart-set-fields input[type=number]').nth(0).evaluate(input=>{const style=getComputedStyle(input),ctx=document.createElement('canvas').getContext('2d');ctx.font=style.font;const spinner=style.appearance==='textfield'?0:16;return ctx.measureText(input.value).width<=input.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)-spinner;});assert.equal(fits,true,'Decimal load must fit visibly in the input');await second.locator('.smart-set-fields input[type=number]').nth(3).fill('8');await second.locator('.set-save').click();await second.locator('.set-save.saved').waitFor({state:'attached'});await second.locator('[data-completed-summary]').waitFor();
+   await page.locator('[data-save-state="saved"]').waitFor();
+   const manual=(await trainingFixture.training.feed(client.userId)).active.items[0].results[1];
+   assert.deepEqual([manual.done,manual.weight,manual.weightSource,manual.actualRpe],[true,63.125,'manual',8]);
+  }
   await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,`workout-saved-set-${width}-${language}.png`),fullPage:true});
   await page.locator('.finish-card .button.primary').click();const dialog=page.getByRole('dialog');
   await dialog.locator('input').first().fill('0');await dialog.locator('button[type=submit]').click();await page.locator('.workout-saved').waitFor();
