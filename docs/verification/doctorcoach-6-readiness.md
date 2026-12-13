@@ -169,3 +169,15 @@ Code 14beb9ed40451e1584458a8a2670409b81057b42. Reproduced in both the controller
 - Focused sync, load, autosave, target and completion checks passed, including nine new cases covering the correction, equipment, draft and queue safeguards. TypeScript, isolated build, configuration, home budget (1,818,983 raw bytes, 474,923 gzip) and built Worker smoke passed. Only synthetic identities and simulated providers were used.
 
 Next verify the new push and PR checks. This offline scenario uses Chromium. Signed-in acceptance of the deployed candidate, physical iPhone and Android, real microphone and isolated external provider access remain unavailable here. Hold pilot per the [pilot plan](doctorcoach-6-pilot-he.md). No merge or deployment.
+
+## 2026-12-13 | Recover the workout keyboard after stopping dictation
+
+Cloudflare still reports 100% of LAB traffic on version 187 (5633415d-80fe-41dd-ad94-7a92d6cad0af). Verified #140 ancestry, the Dec 6 checklist and the existing draft base e7ef497. Main 748e9ff and draft 6e1eedf were unchanged. All seven workflows were green on that prior head, including [Smart Quality](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/49097305328).
+
+Code b783f6f5a43a65123645198310aa8d9766d6e9b4. A final result emitted by stop() put the set form back into Listening. If the speech engine then omitted the end event, the transcript remained read-only and the keyboard and review controls stayed disabled. Reproduced the wrong state in English and the blocked keyboard past 8.5 seconds in Hebrew, with synthetic speech in Chromium.
+
+- After Stop the form accepts final text without resuming recording. Normal end restores editing immediately. If end never arrives, after five seconds the form detaches callbacks, aborts recognition, clears interim text, keeps confirmed text and offers manual editing. The same recovery handles a thrown stop. No automatic provider retry, consent reuse or set completion.
+- Added a regression to scripts/smart-sync-browser.mjs. Passed locally in Chromium at 390 × 844 in HE and EN with simulated local speech and a simulated browser provider. Tested a normal delayed end, an omitted end, an obsolete result after editing, and a denied microphone. The user can correct and review the report without a write until confirmation. Saved values, next load, offline replay and history passed with synthetic accounts, real IndexedDB and disposable SQLite.
+- 130 focused tests passed with none skipped. TypeScript, isolated build, config and built Worker smoke passed. Initial home JS was 1,818,983 bytes raw and 474,916 gzip. These are size measurements only.
+
+Check CI for the new head in [draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150). Keep the [pilot](doctorcoach-6-pilot-he.md) on hold. No physical iPhone, Android, real microphone or external test provider was available. Signed-in LAB acceptance of the candidate requires a separately approved deployment. No deployment or merge.
