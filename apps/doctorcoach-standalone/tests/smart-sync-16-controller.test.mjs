@@ -32,7 +32,7 @@ async function server(t){
 function mount(s,storage){
  const states=[],exports={};let cursor=0;
  const react={useState(v){const i=cursor++;if(!(i in states))states[i]=typeof v==='function'?v():v;return [states[i],next=>{states[i]=typeof next==='function'?next(states[i]):next;}];},useRef(v){const i=cursor++;return states[i]??(states[i]={current:v});},useCallback:fn=>fn,useEffect:()=>{}};
- const modules={'react':react,'../lib/workout-sync':domain,'../lib/workout-sync-cache':storage,'../lib/workout-drafts':drafts,'../lib/workout-draft-cache':{loadWorkoutDrafts:async()=>[],clearWorkoutDrafts:async()=>{},rememberWorkoutDraft:async()=>{},acknowledgeWorkoutDraft:async()=>true},'../lib/training':training,'../lib/workout-days':days,'../lib/api-response':api};
+ const modules={'react':react,'../lib/workout-sync':domain,'../lib/workout-sync-cache':storage,'../lib/workout-drafts':drafts,'../lib/workout-draft-cache':{loadWorkoutDrafts:storage.loadWorkoutDrafts??(async()=>[]),clearWorkoutDrafts:async()=>{},rememberWorkoutDraft:async()=>{},acknowledgeWorkoutDraft:async()=>true},'../lib/training':training,'../lib/workout-days':days,'../lib/api-response':api};
  vm.runInNewContext(source,{exports,require:key=>modules[key]??{},fetch:s.fetch,AbortSignal,Response,JSON,Error,queueMicrotask,setTimeout,clearTimeout});
  return ()=>{cursor=0;return exports.useTraining();};
 }
@@ -277,4 +277,39 @@ for(const same of [true,false])test('replay racing a late '+(same?'matching':'di
   assert.ok(await reload().patch({action:'finish',after:0}));
   assert.equal((await s.f.training.feed(client.userId)).history.length,1);
  }
+});
+
+for(const variant of ['automatic','manual','disabled','changed version','second edit','later draft','unreadable drafts','5 kg step'])test('offline RPE correction and next load: '+variant,async t=>{
+ const s=await server(t),storage=device(),render=mount(s,storage);
+ await render().refresh();
+ const first={...action(0,100),amount:8,actualRpe:6,autoNextLoad:true,step:2.5};
+ await render().patch(first);
+ const original=render().feed.active;
+ assert.equal(original.items[0].results[1].weight,105);
+ if(variant==='manual')await render().patch({...action(1,96.375),actualRpe:null,done:false});
+ s.state.offline=true;await render().refresh();
+ await render().patch({...first,actualRpe:9,autoNextLoad:variant!=='disabled',step:variant==='5 kg step'?5:2.5});
+ if(variant==='later draft'){
+  const context={ownerId:client.userId,sessionId:original.id,exerciseId:'bench',occurrenceId:'slot',setIndex:1};
+  const base={...original.items[0].results[1],targetRpe:8};
+  const draft=drafts.makeWorkoutDraft(context,base,{...base,weight:93.125,weightSource:'manual'});
+  storage.loadWorkoutDrafts=async()=>[draft];
+ }
+ if(variant==='unreadable drafts')storage.loadWorkoutDrafts=async()=>{throw Error('offline storage blocked');};
+ if(variant==='second edit')await render().patch(action(1,94));
+ if(variant==='changed version')await s.f.training.patch(client.userId,{...action(2,89),id:original.id,version:original.version,actualRpe:null,done:false});
+ s.state.offline=false;
+ const restored=mount(s,storage);await restored().refresh();
+ assert.equal(storage.records.size,0);
+ const current=(await s.f.training.feed(client.userId)).active;
+ const [corrected,next]=current.items[0].results;
+ assert.equal(corrected.actualRpe,9);
+ assert.equal(current.items[0].targetRpe,8);
+ const expected={automatic:97.5,manual:96.375,'second edit':94,'5 kg step':100};
+ assert.equal(next.weight,expected[variant]??105);
+ if(variant==='later draft')assert.equal(restored().recoverSetDraft(current.items[0],1)?.fields.weight,93.125);
+ assert.equal(next.weightSource,['manual','second edit'].includes(variant)?'manual':'automatic');
+ assert.equal(next.done,variant==='second edit');
+ assert.equal(next.actualRpe,variant==='second edit'?7:null);
+ assert.equal(s.state.writes,['manual','second edit'].includes(variant)?3:2);
 });

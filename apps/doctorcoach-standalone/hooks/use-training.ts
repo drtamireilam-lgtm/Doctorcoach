@@ -127,6 +127,14 @@ export function useTraining() {
           if(sequence!==refreshSequence.current)return false;
           const replay=(entries:QueuedSet[])=>reconcileWorkoutQueue(owner,active,t.history,entries,
             async payload=>{
+              // An unsubmitted next-set edit may have been stored after the
+              // correction, even in a different tab. Preserve it on reconnect.
+              if(payload.autoNextLoad){
+                const nextKey=cachedSetKey({ownerId:owner,sessionId:payload.id,exerciseId:payload.exerciseId,occurrenceId:payload.occurrenceId,setIndex:payload.setIndex+1});
+                const drafts=await loadWorkoutDrafts(owner,payload.id).catch(()=>null);
+                if(sequence!==refreshSequence.current)throw new Error('Workout refresh superseded');
+                if(!drafts||pendingDrafts.current[nextKey]||drafts.some(d=>d.key===nextKey))payload.autoNextLoad=false;
+              }
               try{return (await request<{session:TrainingSession}>('/api/training','PATCH',payload,undefined,owner)).session;}
               catch(error){
                 // A pre-reload write can commit after bootstrap. Let reconciliation

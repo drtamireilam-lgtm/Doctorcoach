@@ -395,5 +395,49 @@ try{
  assert.equal(writes,10);assert.equal(committedWrites,9);
  await isolated.close();
  console.log('PASS: late conflict kept 56 kg on server, showed 57.125 kg on device and discarded only the local copy.',language);
+ // Save an RPE correction offline, then reopen with real IndexedDB and a fresh server read.
+ const effortSession=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ const effortContext=await browser.newContext({viewport:{width:390,height:844}});
+ const effortPage=await effortContext.newPage();
+ effortPage.on('pageerror',e=>errors.push(e.message));
+ await effortPage.goto(origin+'/?lang='+language);
+ const ready=()=>effortPage.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,effortSession.id);
+ await ready();
+ const firstRow=effortPage.locator('.set-line').first(),nextRow=effortPage.locator('.set-line').nth(1);
+ const firstFields=firstRow.locator('.smart-set-fields input[type=number]');
+ const nextWeight=nextRow.locator('.smart-set-fields input[type=number]').first();
+ await firstFields.nth(0).fill('100');await firstFields.nth(1).fill('8');await firstFields.nth(3).fill('6');
+ await firstRow.locator('.set-save').click();
+ await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
+ assert.equal(await nextWeight.inputValue(),'105');
+ async function offlineCorrection(actual,expected,source){
+  const beforeWrites=writes;
+  await effortContext.setOffline(true);
+  await effortPage.waitForFunction(()=>window.__sync.offline);
+  await firstRow.locator('.completed-set-summary .set-edit').click();
+  assert.equal(await firstFields.nth(2).inputValue(),'8');
+  await firstFields.nth(3).fill(String(actual));
+  await firstRow.locator('.set-save').click();
+  await effortPage.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy);
+  assert.equal(writes,beforeWrites);
+  await effortContext.setOffline(false);
+  await ready();
+  const active=(await f.training.feed(client.userId)).active;
+  const [first,second]=active.items[0].results;
+  assert.equal(first.actualRpe,actual);assert.equal(active.items[0].targetRpe,8);
+  assert.equal(second.weight,expected);assert.equal(second.weightSource,source);
+  assert.equal(second.actualRpe,null);assert.equal(second.done,false);
+  assert.equal(active.completedSets,1);assert.equal(writes,beforeWrites+1);
+  await effortPage.reload();await ready();
+  assert.equal(await nextWeight.inputValue(),String(expected));
+  assert.equal(await nextRow.locator('[data-load-state]').getAttribute('data-load-state'),source);
+  assert.equal(writes,beforeWrites+1);
+ }
+ await offlineCorrection(9,97.5,'automatic');
+ await nextWeight.fill('96.375');
+ await effortPage.waitForFunction(()=>!window.__sync.busy&&window.__sync.feed.active.items[0].results[1].weightSource==='manual');
+ await offlineCorrection(6,96.375,'manual');
+ await effortContext.close();
+ console.log('PASS: offline RPE correction updated 105 to 97.5 and retained manual 96.375 after reload.',language);
  assert.deepEqual(errors,[]);console.log('PASS: actual workout UI + real IndexedDB, offline two sets, separate pending status, finish blocked, close/reopen + sequential sync, lost-response deduplication, CAS, synthetic visibility and persisted page restore with logout isolation.');
 }finally{await browser?.close();await server?.close();for(const fn of cleanup)fn();}

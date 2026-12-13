@@ -73,3 +73,15 @@ test('late conflict retains both queued entries and stops before a second write'
   assert.equal(other.session,session);assert.deepEqual(other.remaining,entries);assert.ok(other.error);
  }
 });
+
+test('replay keeps legacy and malformed calculation preferences set-only',()=>{
+ const entry=q(0,{autoNextLoad:true,step:0});
+ const payload=queuedSetPayload(entry,session,true);
+ assert.equal(payload.autoNextLoad,true);
+ assert.equal(payload.step,0);
+ for(const nextLoad of [undefined,null,{version:1,step:NaN},{version:1,step:-1},{version:1,step:50},{version:0,step:2.5}]){
+  const legacy=queuedSetPayload({...entry,nextLoad},session,true);
+  assert.equal(legacy.autoNextLoad,false);assert.ok(!('step' in legacy));
+  assert.equal(legacy.weight,entry.desired.weight);
+ }
+});
