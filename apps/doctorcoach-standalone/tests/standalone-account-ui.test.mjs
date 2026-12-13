@@ -5,13 +5,13 @@ import {authPage} from '../standalone/page.ts';
 import {legacyLinkPage} from '../standalone/legacy-link-page.ts';
 const script=html=>html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
 const flush=async()=>{for(let n=0;n<4;n++)await new Promise(resolve=>setImmediate(resolve));};
-async function ui({incoming='',responses={},isolatedStaging=false}={}){
+async function ui({incoming='',responses={},isolatedStaging=false,globals={}}={}){
  const response=authPage({signout:false,returnTo:'/#program',english:false,isolatedStaging}),html=await response.text(),nodes=new Map(),calls=[],redirects=[];
  for(const m of html.matchAll(/id="([^"]+)"/g))nodes.set(m[1],{hidden: new RegExp('id="'+m[1]+'" hidden').test(html),disabled:false,value:'',textContent:'',listeners:{},addEventListener(event,fn){this.listeners[event]=fn;},focus(){this.focused=true;}});
  for(const id of ['email-form','code-form','new-form','link-form']){const node=nodes.get(id),fields={email:{value:'new@example.test',focus(){}},code:{value:'123456',focus(){}},confirmed:{checked:false}};node.fields=fields;node.elements={namedItem:name=>fields[name]};node.querySelector=selector=>selector.includes('code')?fields.code:selector.includes('email')?fields.email:{disabled:false};}
  const location={hash:incoming?'#legacy_proof='+encodeURIComponent(incoming):'',pathname:'/auth/signin',search:'',assign:url=>redirects.push(url)};
  const history={replaceState(){location.hash='';}};
- const context={URL,URLSearchParams,Date,Error,Object,encodeURIComponent,location,history,setInterval(){},document:{getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[...nodes.values()]},fetch:async(path,init)=>{calls.push([path,JSON.parse(init.body)]);const value=responses[path]??(path==='/auth/status'?{status:401}:{});return {ok:!value.status||value.status<400,status:value.status||200,json:async()=>value};}};
+ const context={...globals,URL,URLSearchParams,Date,Error,Object,encodeURIComponent,location,history,setInterval(){},document:{getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[...nodes.values()]},fetch:async(path,init)=>{calls.push([path,JSON.parse(init.body)]);const value=responses[path]??(path==='/auth/status'?{status:401}:{});return {ok:!value.status||value.status<400,status:value.status||200,json:async()=>value};}};
  new vm.Script(script(html)).runInNewContext(context);await flush();
  return {nodes,calls,redirects,location,async event(id,event='click'){nodes.get(id).listeners[event]({preventDefault(){},target:nodes.get(id)});await flush();}};
 }
@@ -92,4 +92,27 @@ test('HE/EN sign-in offers Google, Apple and email with one submit per method',a
   assert.equal((html.match(/id="oauth-google"/g)||[]).length,1);assert.equal((html.match(/id="oauth-apple"/g)||[]).length,1);
   assert.equal((html.match(/id="email-form"/g)||[]).length,1);
  }
+});
+
+for(const mode of ['confirmed','rejected','unconfirmed','fallback','blocked'])test('other tabs receive only confirmed, anonymous sign-out: '+mode,async()=>{
+ const signals=[];
+ const globals={
+  BroadcastChannel:class{
+   constructor(key){if(mode==='fallback'||mode==='blocked')throw Error('disabled');this.key=key;}
+   postMessage(value){signals.push([this.key,value]);}
+   close(){signals.push('closed');}
+  },
+  localStorage:{
+   setItem(key,value){if(mode==='blocked')throw Error('disabled');signals.push([key,value]);},
+   removeItem(key){signals.push(['removed',key]);}
+  }
+ };
+ const response=mode==='rejected'?{status:503}:{signedOut:mode!=='unconfirmed'};
+ const f=await ui({globals,responses:{'/auth/status':{linked:false},'/auth/logout':response}});
+ assert.deepEqual(signals,[]);
+ await f.event('account-signout');
+ const event=['dc-session-v1','signed-out'];
+ assert.deepEqual(signals,mode==='confirmed'?[event,'closed']:mode==='fallback'?[event,['removed',event[0]]]:[]);
+ assert.equal(f.redirects.length,['rejected','unconfirmed'].includes(mode)?0:1);
+ assert.equal(f.calls.filter(([path])=>path==='/auth/logout').length,1);
 });

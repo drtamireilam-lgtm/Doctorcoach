@@ -1,3 +1,4 @@
+import {sessionChannel,signoutSignal} from '../lib/session-signal.ts';
 const escape=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 export function authPage({signout,returnTo,english,isolatedStaging=false}:{signout:boolean;returnTo:string;english:boolean;isolatedStaging?:boolean}){
  const nonce=crypto.randomUUID(),lang=english?'en':'he';
@@ -59,8 +60,25 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  el('new-form')?.addEventListener('submit',e=>{e.preventDefault();if(!e.target.elements.namedItem('confirmed').checked)return;void work(async()=>{try{await account(await call('/auth/register',{confirmed:true}));}catch(error){if(error.status===409){message.textContent=labels.accountNote;el('account-title').focus();}else throw error;}});});
  el('start')?.addEventListener('click',()=>void work(async()=>{const r=await call('/auth/link/start',{});if(!r.handoffUrl)throw Object.assign(new Error(),{status:503});const handoff=new URL(r.handoffUrl);handoff.searchParams.set('lang','${lang}');location.assign(handoff.href);}));
  el('link-form')?.addEventListener('submit',e=>{e.preventDefault();if(!e.target.elements.namedItem('confirmed').checked||!incoming)return;void work(async()=>{await account(await call('/auth/link',{proof:incoming,confirmed:true}));incoming='';});});
- async function logout(){await call('/auth/logout',{});incoming='';location.assign('/auth/signin?lang=${lang}&return_to='+encodeURIComponent(target));}
- el('account-signout')?.addEventListener('click',()=>void work(logout));el('logout')?.addEventListener('click',()=>void work(async()=>{await call('/auth/logout',{});location.assign(target);}));el('restart')?.addEventListener('click',()=>void work(logout));
+ function notifySignout(){
+  const key='${sessionChannel}',signal='${signoutSignal}';
+  try{
+   const channel=new BroadcastChannel(key);
+   try{channel.postMessage(signal);}finally{channel.close();}
+  }catch{
+   try{localStorage.setItem(key,signal);localStorage.removeItem(key);}catch{/* Resume checks remain available. */}
+  }
+ }
+ async function logout(destination='/auth/signin?lang=${lang}&return_to='+encodeURIComponent(target)){
+  const receipt=await call('/auth/logout',{});
+  if(receipt.signedOut!==true)throw new Error('Sign-out not confirmed');
+  notifySignout();
+  incoming='';
+  location.assign(destination);
+ }
+ el('account-signout')?.addEventListener('click',()=>void work(logout));
+ el('logout')?.addEventListener('click',()=>void work(()=>logout(target)));
+ el('restart')?.addEventListener('click',()=>void work(logout));
  ${signout?'':"void loadProviders();setInterval(tick,1000);void work(async()=>{try{await account(await call('/auth/status',{}));}catch(e){if(e.status!==401)throw e;if(incoming)message.textContent=labels.session;const pending=await call('/auth/pending',{});if(pending.pending===true){email=pending.email;resendAt=pending.resendAt;showCode();}else{const issue=new URLSearchParams(location.search).get('oauth_error');if(issue)message.textContent=issue==='cancelled'?oauthLabels.cancelled:oauthLabels.failed;}}});"}
  </script></body></html>`;
  return new Response(html,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':`default-src 'none'; img-src 'self'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,'X-Content-Type-Options':'nosniff'}});

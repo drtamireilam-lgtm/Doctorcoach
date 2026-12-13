@@ -21,7 +21,8 @@ import {recoveryTarget} from '../lib/recovery-navigation';
 
 
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import {createPortal} from 'react-dom';
+import {createPortal,flushSync} from 'react-dom';
+import {listenForSignout} from '../lib/session-signal';
 import {WorkspaceLoadBoundary,WorkspaceLoading} from '../components/workspace-load-boundary';
 import {workoutNavigation} from '../lib/workout-navigation';
 import { ArrowLeft, ArrowRight, CalendarDays, Check, ClipboardList, Dumbbell, HeartPulse, Home, History, Menu, Play, Settings2, ShieldCheck, UserRound, Users, Film, Gavel, X } from 'lucide-react';
@@ -99,6 +100,13 @@ const nav: {id: Section; label: string; icon: typeof Home}[] = [
 ];
 function Brand({compact=false,onHome}:{compact?:boolean;onHome:()=>void}) {const {language}=useLanguage();return <Localize><button type="button" className={`brand dc-brand-home ${compact?'brand-compact':'brand-full'}`} onClick={onHome} aria-label={language==='en'?'DoctorCoach — back to home':'DoctorCoach — חזרה לדף הבית'}><img className="brand-art" src="/branding/doctorcoach-drc-v1.webp" width={compact?40:176} height={compact?40:176} alt=""/>{!compact&&<small className="brand-tagline">להמשיך לנוע. בצורה חכמה.</small>}</button></Localize>}
 export default function HomePage(){
+  // Retire the entire old controller, including outstanding requests and portals.
+  // Leave the owner-scoped offline queue intact for the next verified sign-in.
+  const [generation,setGeneration]=useState(0);
+  useLayoutEffect(()=>listenForSignout(()=>flushSync(()=>setGeneration(n=>n+1))),[]);
+  return <SessionWorkspace key={generation}/>;
+}
+function SessionWorkspace(){
   const controller=useTraining();
   const owner=controller.feed.ownerId;
   const identity=owner?'owner:'+owner:controller.auth==='loading'?undefined:controller.auth;

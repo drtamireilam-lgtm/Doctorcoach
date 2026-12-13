@@ -226,7 +226,7 @@ export function useTraining() {
       }
     }
   }, [clearAccount,replaceQueue,setConnection,canAutofill]);
-  useEffect(() => {let mounted=true;queueMicrotask(()=>{if(mounted)void refresh();});return()=>{mounted=false;};}, [refresh]);
+  useEffect(() => {let mounted=true;queueMicrotask(()=>{if(mounted)void refresh();});return()=>{mounted=false;++refreshSequence.current;};}, [refresh]);
   // Mobile browsers can resume without focus or restore a cached page without
   // remounting. A read started before suspension cannot validate the new session.
   const [resumePending,setResumePending]=useState(false);

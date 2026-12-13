@@ -259,7 +259,46 @@ async function resumedAccount(page,r,a,b,secretary,lang,width){
  assert.equal(await newReview.count(),0,'medical response still mounted after sign-out');
  assert.equal(await search.count(),0,'previous inbox still mounted after sign-out');
  assert.equal(new URL(page.url()).hash,'#messages');
- check(stage,{hiddenDuringVerification:true,focusOnlySwitch:true,offlineWorkoutPreserved:true,offlineAppointmentsHidden:true,retryAfterUnavailable:true,previousReviewCleared:true,inboxReset:true,sameAccountPreserved:true,simulatedPageRestore:true});
+ // Leave the first page open and signed in. Do not focus it to trigger a refresh.
+ await setFixtureSession(page,r,b);await resume(b);await newReview.waitFor();await search.waitFor();
+ await search.fill('fixture-private-after-relogin');
+ await page.waitForLoadState('networkidle');
+ const accountTab=await page.context().newPage();
+ try{
+  await settledGoto(accountTab,r.origin+'/auth/signout?lang='+lang+'&return_to=%2F');
+  assert.equal(await newReview.count(),1);
+  // Simulate a delayed successful read from before sign-out. Ensure it cannot
+  // restore the old session, even with no focus or page transition on this tab.
+  await page.evaluate(()=>{
+   const fetchNow=window.fetch,release=Promise.withResolvers();
+   window.releaseOldBootstrap=release.resolve;
+   window.fetch=async(...args)=>{
+    const response=await fetchNow(...args);
+    if(new URL(response.url).pathname==='/api/training/bootstrap'){
+     window.fetch=fetchNow;
+     window.oldBootstrapStatus=response.status;
+     await release.promise;
+    }
+    return response;
+   };
+   window.dispatchEvent(new Event('online'));
+  });
+  await page.waitForFunction(()=>window.oldBootstrapStatus!==undefined);
+  assert.equal(await page.evaluate(()=>window.oldBootstrapStatus),200);
+  if(lang==='en')await accountTab.evaluate(()=>Object.defineProperty(window,'BroadcastChannel',{value:undefined}));
+  const signedOut=accountTab.waitForResponse(response=>new URL(response.url()).pathname==='/auth/logout');
+  await accountTab.locator('#logout').click();
+  assert.equal((await signedOut).status(),200);
+  await accountTab.waitForURL(url=>url.pathname==='/');
+  assert.equal((await json(accountTab,'/api/account')).signedIn,false);
+  await newReview.waitFor({state:'detached',timeout:5000});
+  await page.evaluate(()=>window.releaseOldBootstrap());
+  await page.waitForLoadState('networkidle');
+  assert.equal(await newReview.count(),0,'old response returned after sign-out in another tab');
+  assert.equal(await search.count(),0,'previous inbox retained after sign-out in another tab');
+  assert.equal(new URL(page.url()).hash,'#messages');
+ }finally{await accountTab.close();}
+ check(stage,{otherTabSignout:true,hiddenDuringVerification:true,focusOnlySwitch:true,offlineWorkoutPreserved:true,offlineAppointmentsHidden:true,retryAfterUnavailable:true,previousReviewCleared:true,inboxReset:true,sameAccountPreserved:true,simulatedPageRestore:true});
 }
 async function manage(r,owner,key,coachKey){
  const users=await owner.json('/api/user-management');const user=users.users.find(u=>u.user_id===r.identities[key].id);
