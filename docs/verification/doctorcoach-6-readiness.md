@@ -333,3 +333,16 @@ Code 9f362d8a72fb2a27528c0548050a8f87eddb33b5. In the local Chromium build of 94
 - Chromium sync journeys in both languages rejected held responses after focus and refocus, confirmed the new 401, and retained the single bootstrap for simultaneous restore and focus. All 183 focused tests, TypeScript, isolated build and configuration, local Worker smoke and home bundle budget passed (1,822,297 raw bytes, 475,974 gzip).
 
 See [draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) for head CI. Keep [pilot](doctorcoach-6-pilot-he.md) on hold. Physical devices, real microphone and isolated provider accounts remain unavailable. Signed-in LAB acceptance requires an approved candidate deployment. No deployment or merge.
+
+## 2026-12-14 | Sign-out while a second tab remains open
+
+Rechecked [#140](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/140) ancestry and the [launch checklist](2026-12-06-final-launch-readiness.md). Cloudflare still serves 100% of isolated LAB on Worker 187, version 5633415d-80fe-41dd-ad94-7a92d6cad0af. Kept e7ef497 as the base. Main remained at 748e9ff. The previous draft 571c0da passed all seven workflows.
+
+Code addbd97e5717ba6c70063fc300ef248e29517384. In the local Chromium build of 571c0da, after confirmed sign-out in another tab the first tab still displayed a synthetic medical review for the entire five-second observation. No focus or resume event occurred. Three sign-out script cases also failed before the fix.
+
+- A confirmed standalone logout sends only a fixed signed-out signal using BroadcastChannel, with a temporary storage event as fallback. On receipt, remount the session workspace and check the server afresh. Invalidate outstanding training reads and keep the owner-scoped durable workout queue. Neither account identifiers nor tokens are carried by the signal.
+- Tested the built Worker with disposable D1/R2 and two same-origin pages in each of HE and EN, Chromium 158 (Pixel 7 emulation, 412 px) and WebKit 27.2 (iPhone 13 emulation, 390 px). The first tab removed the review and private inbox search without refocusing. Releasing a held authenticated response after logout did not restore either. English exercised the fallback with the sender's BroadcastChannel disabled. No external browser requests.
+- 192 targeted tests passed, including rejected and unconfirmed sign-out and blocked browser communication. TypeScript, isolated build and configuration, local Worker smoke and home budget passed (1,822,739 raw bytes, 476,160 gzip).
+- This covers confirmed logout from the standalone UI in the same browser storage partition. Frozen pages or browsers blocking both methods may need the existing resume checks. Session-only unsaved form input is cleared on sign-out. No claim of immediate cross-device revocation or detection of arbitrary cookie changes.
+
+See [draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) for head CI. Keep [pilot](doctorcoach-6-pilot-he.md) on hold. Signed-in LAB testing requires an approved candidate deployment. Physical iPhone and Android, real microphone and isolated external provider accounts remain unavailable. No deployment or merge.
