@@ -127,11 +127,52 @@ async function localFreshLoginWindow(r,key,request){
  assert.equal((await request('/auth/send',{email})).status,429);
  await r.resetLocalResendWindow(email);
 }
-async function viewAs(page,r,actor,lang){
- await settledGoto(page,'about:blank');await page.context().clearCookies();
+async function setFixtureSession(page,r,actor){
+ await page.context().clearCookies();
  const pair=actor.cookies.split('; ').find(value=>value.startsWith('__Host-dc_session='));assert.ok(pair);
  await page.context().addCookies([{name:'__Host-dc_session',value:pair.slice('__Host-dc_session='.length),url:r.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
+}
+async function viewAs(page,r,actor,lang){
+ await settledGoto(page,'about:blank');await setFixtureSession(page,r,actor);
  await settledGoto(page,r.origin+'/?lang='+lang+'#appointments');
+}
+
+async function resumedAccount(page,r,a,b,secretary,lang,width){
+ stage=lang+'/'+width+' account change on mobile resume';
+ const markerA='FIXTURE-REVIEW-A',markerB='FIXTURE-REVIEW-B',now=new Date().toISOString();
+ for(const [actor,response] of [[a,markerA],[b,markerB]]){
+  await r.db.prepare("INSERT INTO medical_reviews(id,client_id,flags_json,urgency,state,response,reviewer,created_at,updated_at) VALUES(?,?,'[]','routine','cleared',?,'Fixture',?,?)")
+   .bind(randomUUID(),actor.id,response,now,now).run();
+ }
+ await settledGoto(page,'about:blank');await setFixtureSession(page,r,a);
+ await settledGoto(page,r.origin+'/?lang='+lang+'#messages');
+ const oldReview=page.getByText(markerA,{exact:false}).first(),newReview=page.getByText(markerB,{exact:false}).first();
+ const search=page.locator('.message-inbox-tools input[type=search]');
+ await oldReview.waitFor();await search.fill('fixture-private-search');
+ async function resume(actor,status=200){
+  const read=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/training/bootstrap');
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+  const response=await read;
+  assert.equal(response.status(),status);
+  if(actor)assert.equal((await response.json()).feed.ownerId,actor.id);
+  await response.finished();
+ }
+ await page.waitForLoadState('networkidle');
+ await resume(a);
+ assert.equal(await search.inputValue(),'fixture-private-search','same account must retain local input');
+ await setFixtureSession(page,r,b);await resume(b);await newReview.waitFor();
+ assert.equal(await oldReview.count(),0,'previous medical response still mounted after account switch');
+ assert.equal(await search.inputValue(),'','previous inbox search must be cleared');
+ await setFixtureSession(page,r,secretary);await resume(null,403);
+ await newReview.waitFor({state:'detached'});
+ await search.waitFor({state:'detached'});
+ await setFixtureSession(page,r,b);await resume(b);await newReview.waitFor();await search.waitFor();
+ await page.context().clearCookies();await resume(null,401);
+ await newReview.waitFor({state:'detached'});
+ assert.equal(await newReview.count(),0,'medical response still mounted after sign-out');
+ assert.equal(await search.count(),0,'previous inbox still mounted after sign-out');
+ assert.equal(new URL(page.url()).hash,'#messages');
+ check(stage,{previousReviewCleared:true,inboxReset:true,sameAccountPreserved:true,simulatedPageRestore:true});
 }
 async function manage(r,owner,key,coachKey){
  const users=await owner.json('/api/user-management');const user=users.users.find(u=>u.user_id===r.identities[key].id);
@@ -572,6 +613,8 @@ async function rolesAndCalendar(r,page,owner,sessionId,lang,width){
  result=await secretary.json('/api/appointments',{action:'cancel',id:appointment.id,version:appointment.version});assert.equal(result.appointment.state,'cancelled');assert.equal((await r.calendarState()).events.length,0);
  assert.ok((await a.json('/api/appointments')).appointments.some(x=>x.id===appointment.id&&x.state==='cancelled'));
  await viewAs(page,r,a,lang);await page.locator('details.browse-advanced > summary').click();await page.locator('details.browse-advanced .appointment-card').first().waitFor();assert.equal(await page.locator('details.browse-advanced .appointment-card').count(),2);assert.ok((await page.locator('main').innerText()).includes(t('בוטל')));assert.equal(await page.getByText(t('תיאום מועד'),{exact:true}).count(),0);
+ await resumedAccount(page,r,a,b,secretary,lang,width);
+ stage=lang+'/'+width+' consultations and Calendar';
  const secretaryRow=(await owner.json('/api/user-management')).users.find(u=>u.user_id===secretary.id);
  await owner.json('/api/user-management',{action:'secretary',userId:secretary.id,version:secretaryRow.version,secretary:false,confirmed:true,operationId:randomUUID()});assert.equal((await secretary.request('/api/appointments?manage=1')).status,403);
  check(stage,{language:lang,width,requestedCancellationIsExistingRejection:true,syntheticCalendarCreates:1,noLiveEvents:true});
@@ -610,6 +653,6 @@ try{
   }catch(e){report.failures.push({stage,message:String(e),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();console.error('PILOT FAILED',stage,String(e));if(page)console.error('PILOT alerts',await page.getByRole('alert').allTextContents());if(page)await page.screenshot({path:resolve(evidence,'failure-'+lang+'.png'),fullPage:true}).catch(()=>{});throw e;}
   finally{closing=true;await page?.close();await context?.unrouteAll({behavior:'wait'});await context?.close();await transport?.close();await runtime.close();}
  }
- assert.equal(report.checks.length,((workoutOnly?1:6)+(mobileTouch&&!deloadScenario?1:0))*matrix.length,'every selected journey must complete');assert.deepEqual(report.transportErrors,[]);assert.deepEqual(report.browserErrors,[]);assert.deepEqual(report.externalRequests,[]);check('all browser requests local; no browser JavaScript errors');await saveReport();
+ assert.equal(report.checks.length,((workoutOnly?1:7)+(mobileTouch&&!deloadScenario?1:0))*matrix.length,'every selected journey must complete');assert.deepEqual(report.transportErrors,[]);assert.deepEqual(report.browserErrors,[]);assert.deepEqual(report.externalRequests,[]);check('all browser requests local; no browser JavaScript errors');await saveReport();
 }catch(error){if(!report.failures.length)report.failures.push({stage,message:String(error),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();throw error;}
 finally{await browser?.close();}

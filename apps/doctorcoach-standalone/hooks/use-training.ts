@@ -184,7 +184,12 @@ export function useTraining() {
       if(sequence!==refreshSequence.current)return false;
       if (error instanceof ApiError && error.status === 401) clearAccount();
       else if(error instanceof ApiError&&error.status===0&&currentServer.current.ownerId&&currentServer.current.session){setConnection(true);setNotice('אין חיבור. אפשר לתעד סטים באימון שכבר פתוח במכשיר.');}
-      else { setAuth('error'); setNotice((error as Error).message); }
+      else {
+        // A restricted account can be signed in but denied the training bootstrap.
+        // Drop the previous owner's view without deleting their durable offline queue.
+        if(error instanceof ApiError&&error.status===403)clearAccount();
+        setAuth('error');setNotice((error as Error).message);
+      }
       return false;
     } finally {refreshInProgress.current=false;setRefreshing(false);}
   }, [clearAccount,replaceQueue,setConnection]);

@@ -351,3 +351,30 @@ for(const variant of ['automatic','manual third','third draft','disabled','newer
   if(variant==='third draft')assert.equal(reopened().recoverSetDraft(current.items[0],2)?.fields.weight,91.375);
  });
 }
+
+test('denied bootstrap clears visible private data while keeping offline sets for the original account',async t=>{
+ const s=await server(t),storage=device(),fetch=s.fetch;
+ let restricted=false;
+ s.fetch=(...args)=>restricted?Response.json({error:'Administrative account'},{status:403}):fetch(...args);
+ const render=mount(s,storage);
+ await render().refresh();
+ s.state.offline=true;await render().refresh();
+ await render().patch(action(0,51.25));
+ assert.equal(render().queuedSets.length,1);
+ s.state.offline=false;
+ restricted=true;
+ assert.equal(await render().refresh(),false);
+ const denied=render();
+ assert.equal(denied.auth,'error');
+ assert.equal(denied.feed.ownerId,undefined);
+ assert.equal(denied.feed.active,null);
+ assert.equal(denied.plan.length,0);
+ assert.equal(denied.queuedSets.length,0);
+ assert.equal(storage.records.size,1);
+ assert.equal(s.state.writes,0);
+ restricted=false;
+ await render().refresh();
+ assert.equal(render().feed.active.items[0].results[0].weight,51.25);
+ assert.equal(s.state.writes,1);
+ assert.equal(storage.records.size,0);
+});
