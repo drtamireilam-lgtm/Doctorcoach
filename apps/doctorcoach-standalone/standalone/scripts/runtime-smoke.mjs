@@ -495,7 +495,9 @@ try{
  // Actual built HTTP routes + real local D1 + synthetic Google failure/retry/readback.
  const calendarBindings={DOCTORCOACH_CALENDAR_TEST_ENABLED:'true',DOCTORCOACH_CALENDAR_ID:'synthetic@group.calendar.google.com',DOCTORCOACH_CALENDAR_CLIENT_ID:'synthetic-client',DOCTORCOACH_CALENDAR_OWNER_EMAIL:'doctor@example.test',DOCTORCOACH_CALENDAR_ENCRYPTION_KEY:Buffer.alloc(32,19).toString('base64url')};
  await control('bindings',{bindings:{DC_USER_MANAGEMENT_ENABLED:'true',...calendarBindings}});
- const calendarDb=await mf.getD1Database('DB','runtime-app'),calendar=googleCalendarStore(calendarDb,{clientId:'synthetic-client',ownerEmail:'doctor@example.test',adminEmails:'doctor@example.test',encryptionKey:calendarBindings.DOCTORCOACH_CALENDAR_ENCRYPTION_KEY,origin,calendarId:calendarBindings.DOCTORCOACH_CALENDAR_ID},providerFetch);
+ const calendarDb=await mf.getD1Database('DB','runtime-app');
+ const calendarConfig={clientId:'synthetic-client',ownerEmail:'doctor@example.test',adminEmails:'doctor@example.test',encryptionKey:calendarBindings.DOCTORCOACH_CALENDAR_ENCRYPTION_KEY,origin,calendarId:calendarBindings.DOCTORCOACH_CALENDAR_ID};
+ const calendar=googleCalendarStore(calendarDb,calendarConfig,providerFetch);
  const calendarOwner={userId:'legacy-doctor',email:'doctor@example.test'};await calendar.credentials(calendarOwner,'SYNTHETIC-CLIENT-SECRET',0);const begin=await calendar.begin(calendarOwner);await calendar.finish(calendarOwner,begin.state,begin.state,'SYNTHETIC-CODE');
  let live=await makeConsultation();cookies=doctorCookies;await control('calendarFailure',{value:true});let outcome=await json('/api/appointments',{action:'schedule',id:live.id,version:live.version,startsAt:new Date(Date.now()+40*86400000).toISOString()});live=outcome.appointment;assert.equal(live.state,'scheduled');assert.equal(outcome.calendarSync.status,'error');
  assert.equal((await request('/api/appointments',{action:'retryCalendar',id:live.id,version:[live.version]})).status,400);const beforeRetry=(await providerState()).creates;await control('calendarFailure',{value:false});outcome=await json('/api/appointments',{action:'retryCalendar',id:live.id,version:live.version});assert.equal(outcome.calendarSync.status,'synced');assert.equal((await providerState()).creates-beforeRetry,1);await json('/api/appointments',{action:'retryCalendar',id:live.id,version:live.version});assert.equal((await providerState()).creates-beforeRetry,1);
@@ -504,6 +506,32 @@ try{
  cookies=coachBCookies;assert.equal((await request('/api/appointments',{action:'retryCalendar',id:live.id,version:live.version})).status,403);cookies=firstCookies;assert.equal((await request('/api/appointments',{action:'retryCalendar',id:live.id,version:live.version})).status,403);
  cookies=doctorCookies;outcome=await json('/api/appointments',{action:'cancel',id:live.id,version:live.version});assert.equal(outcome.calendarSync.status,'synced');assert.equal(new Map((await providerState()).events).has(receipt.event_id),false);
  console.log('PASS: built Worker Calendar approval failure, explicit retry and readback receipt, repeated retry without duplicate, reschedule same event, cancellation, coach/client denial. Google and every identity are SYNTHETIC; no live event created.');
+ // Interleave a second authenticated HTTP action with the provider lookup.
+ // Both operations use the same local D1 queue and the synthetic provider.
+ const raced=await makeConsultation();
+ cookies=doctorCookies;
+ await control('calendarFailure',{value:true});
+ const scheduledRace=await json('/api/appointments',{action:'schedule',id:raced.id,version:raced.version,startsAt:new Date(Date.now()+43*86400000).toISOString()});
+ assert.equal(scheduledRace.calendarSync.status,'error');
+ await control('calendarFailure',{value:false});
+ const createsBeforeCancel=(await providerState()).creates;
+ let cancellation;
+ const duringLookup=googleCalendarStore(calendarDb,calendarConfig,async(url,init)=>{
+  const response=await providerFetch(url,init);
+  if(!cancellation&&url.includes('/events/')&&(init.method??'GET')==='GET'){
+   cancellation=await json('/api/appointments',{action:'cancel',id:raced.id,version:scheduledRace.appointment.version});
+  }
+  return response;
+ });
+ assert.equal((await duringLookup.sync(raced.id)).status,'pending');
+ assert.equal(cancellation.appointment.state,'cancelled');
+ assert.equal(cancellation.calendarSync.status,'pending');
+ assert.equal((await providerState()).creates,createsBeforeCancel);
+ const reconciled=await json('/api/appointments',{action:'retryCalendar',id:raced.id,version:cancellation.appointment.version});
+ assert.equal(reconciled.calendarSync.status,'synced');
+ assert.equal((await providerState()).creates,createsBeforeCancel);
+ assert.equal((await providerState()).events.length,0);
+ console.log('PASS: authenticated cancellation during synthetic Calendar lookup prevented event creation and the newest version synced.');
  cookies=firstCookies;assert.deepEqual((await json('/api/preferences/appearance')).appearance,{mode:'light',palette:'pink'});await json('/auth/refresh',{});const beforeLogout=cookies;await json('/auth/logout',{});cookies=beforeLogout;
  assert.equal((await request('/auth/status',{})).status,401);assert.equal((await json('/api/account')).signedIn,false);
  assert.deepEqual((await providerState()).blocked,[]);

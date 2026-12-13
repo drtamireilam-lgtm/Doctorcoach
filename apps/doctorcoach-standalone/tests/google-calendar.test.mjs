@@ -65,3 +65,67 @@ test('LAB OAuth can connect while all legacy appointments remain disabled; only 
  assert.equal((await scoped.sync(synthetic.id)).status,'synced');assert.equal(g.events.size,1);assert.equal(g.events.has(await calendarEventId(old.id)),false);assert.equal(g.events.has(await calendarEventId(synthetic.id)),true);
  assert.deepEqual(await scoped.pendingIds(),[]);assert.equal(p.sql.prepare('SELECT last_attempt_at FROM google_calendar_sync WHERE appointment_id=?').get(old.id).last_attempt_at,null);
 });
+
+for(const scenario of ['cancel before create','reschedule before update','cancel during token refresh','cancel after create','cancel during failed create']){
+ test('calendar ignores superseded work: '+scenario,async t=>{
+  const p=platform(t),g=provider(),mutations=[];
+  let change=null,refreshPending=false;
+  async function changeOnce(){
+   const edit=change;
+   change=null;
+   await edit();
+  }
+  const f=async(url,init={})=>{
+   const event=new URL(url).pathname.includes('/events');
+   const method=init.method??'GET';
+   if(event&&method!=='GET')mutations.push(method);
+   if(change&&scenario==='cancel during token refresh'){
+    if(event&&method==='POST'&&!refreshPending){
+     refreshPending=true;
+     return Response.json({},{status:401});
+    }
+    if(refreshPending&&url.endsWith('/token'))await changeOnce();
+   }
+   if(change&&event&&scenario==='cancel during failed create'&&method==='POST'){
+    await changeOnce();
+    return Response.json({},{status:503});
+   }
+   const response=await g.f(url,init);
+   if(change&&event&&(
+    (method==='GET'&&scenario.includes('before'))||
+    (method==='POST'&&scenario==='cancel after create')
+   ))await changeOnce();
+   return response;
+  };
+  const {s}=await linked(p,{...g,f});
+  let a=await scheduled(p);
+  const eventId=await calendarEventId(a.id);
+  const move=async days=>{
+   a=await p.appointments.update(doctor,{action:'schedule',id:a.id,version:a.version,startsAt:new Date(Date.now()+days*86400000).toISOString()});
+  };
+  const reschedule=scenario==='reschedule before update';
+  if(reschedule){
+   assert.equal((await s.sync(a.id)).status,'synced');
+   await move(9);
+   mutations.length=0;
+  }
+  const receipt=()=>p.sql.prepare('SELECT synced_version,last_synced_at,event_id FROM google_calendar_sync WHERE appointment_id=?').get(a.id);
+  const previous=receipt();
+  change=reschedule?()=>move(11):async()=>{a=await p.appointments.update(doctor,{action:'cancel',id:a.id,version:a.version});};
+  assert.equal((await s.sync(a.id)).status,'pending');
+  assert.equal(change,null);
+  assert.deepEqual(mutations,scenario.includes('before')?[]:['POST']);
+  assert.deepEqual(receipt(),previous);
+  assert.equal((await s.statuses([a.id]))[a.id],'pending');
+  assert.ok((await s.pendingIds()).includes(a.id));
+  assert.equal(p.sql.prepare('SELECT lease_id FROM google_calendar_connection').get().lease_id,null);
+  assert.equal((await s.status(doctor)).error,'');
+  mutations.length=0;
+  assert.equal((await s.sync(a.id)).status,'synced');
+  assert.deepEqual(mutations,reschedule?['PUT']:scenario==='cancel after create'?['DELETE']:[]);
+  assert.equal(receipt().synced_version,a.version);
+  assert.equal(g.events.size,reschedule?1:0);
+  if(reschedule)assert.equal(g.events.get(eventId).start.dateTime,a.startsAt);
+  assert.equal((await s.sync(a.id)).status,'unchanged');
+ });
+}
