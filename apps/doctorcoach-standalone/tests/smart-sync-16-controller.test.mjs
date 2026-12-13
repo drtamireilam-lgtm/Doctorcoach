@@ -378,3 +378,24 @@ test('denied bootstrap clears visible private data while keeping offline sets fo
  assert.equal(s.state.writes,1);
  assert.equal(storage.records.size,0);
 });
+
+test('draft receipt may wait for a held button before publishing the new workout version',async t=>{
+ const s=await server(t),render=mount(s,device());
+ await render().refresh();
+ const version=render().feed.active.version;
+ const release=Promise.withResolvers();
+ let acknowledged=false;
+ const pending=render().patch({...action(0,38),done:false},()=>{},()=>{acknowledged=true;return release.promise;});
+ await new Promise(resolve=>setImmediate(resolve));
+ try{
+  assert.equal(acknowledged,true);
+  assert.equal(s.state.writes,1);
+  assert.equal((await s.f.training.feed(s.state.owner)).active.version,version+1);
+  assert.equal(render().feed.active.version,version);
+  assert.equal(render().busy,true);
+ }finally{release.resolve();}
+ assert.equal((await pending).version,version+1);
+ assert.equal(render().feed.active.version,version+1);
+ assert.equal(render().busy,false);
+ assert.equal(s.state.writes,1);
+});

@@ -205,10 +205,31 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,focusMode}:{item:S
     });
     return()=>{cancelled=true;};
   },[recovered,active,controller.feed.ownerId,item,index,saved,savedTarget,controller.offline]);
-  // A draft write disables the button and can swallow a click between press and
-  // release. Pause this row's debounce until release, even if the user cancels.
+  // A receipt can move the button between pointerdown and click in WebKit.
+  // Pause the debounce and defer an in-flight draft's visual update until the
+  // native gesture ends. Only a click can request completion.
   const [savePressed,setSavePressed]=useState(false);
-  const releaseSave=()=>setSavePressed(false);
+  const pressing=useRef(false),releaseReceipt=useRef<(()=>void)|null>(null);
+  const pressSave=()=>{pressing.current=true;setSavePressed(true);};
+  const releaseSave=()=>{
+    pressing.current=false;setSavePressed(false);
+    // Let the browser dispatch click after pointerup/keyup, including on touch.
+    if(releaseReceipt.current)setTimeout(releaseReceipt.current,100);
+  };
+  const beforeDraftDisplay=()=>{
+    if(!pressing.current)return;
+    return new Promise<void>(resolve=>{
+      const release=()=>{
+        clearTimeout(deadline);
+        if(releaseReceipt.current===release)releaseReceipt.current=null;
+        resolve();
+      };
+      // Never strand the workout lock if the release event is lost.
+      const deadline=setTimeout(release,2500);
+      releaseReceipt.current=release;
+    });
+  };
+  useEffect(()=>()=>{releaseReceipt.current?.();},[]);
   const autosaveAction=active?setAutosaveAction(item,index,draft,{enabled:autoNextLoad&&!hasOtherDraft,step:toKg(step,displayUnit)}):null;
   const autosaveSignature=active&&autosaveAction?JSON.stringify([active.id,autosaveAction]):'';
   // The press guard handles a debounce that hasn't fired yet. Once the draft
@@ -239,7 +260,7 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,focusMode}:{item:S
     const timer=setTimeout(()=>{
       const key=draftKey();
       if(!saved.done)setDraftWrite({key,requested:false,version:null});
-      void controller.patch(autosaveAction,()=>{autosaveAttempt.current=autosaveSignature;setAutosaveFailure('')}).then(result=>{
+      void controller.patch(autosaveAction,()=>{autosaveAttempt.current=autosaveSignature;setAutosaveFailure('')},beforeDraftDisplay).then(result=>{
         if(!result&&autosaveAttempt.current===autosaveSignature){autosaveBlocked.current=true;setAutosaveFailure(autosaveSignature);}
         if(!saved.done)setDraftWrite(current=>current?.key===key&&current.requested&&result?{...current,version:result.version}:null);
       });
@@ -275,9 +296,9 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,focusMode}:{item:S
    <div className="smart-set-fields" onFocus={e=>{if(e.target instanceof HTMLInputElement&&e.target.type!=='range')e.target.select();}} onKeyDown={e=>{if(e.key!=='Enter'||e.nativeEvent.isComposing||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!(e.target instanceof HTMLInputElement))return;const fields=Array.from(e.currentTarget.querySelectorAll<HTMLInputElement>('input:not(:disabled):not([type=range])')),position=fields.indexOf(e.target);if(position<0)return;e.preventDefault();(fields[position+1]??entryBody.current?.querySelector<HTMLButtonElement>('.set-save'))?.focus();}}><label><span>{displayUnit}{item.load?.basis==='per-side'?' · לכל צד':''}</span><input aria-label={`משקל בסט ${index+1} של ${item.name}`} type="number" inputMode="decimal" enterKeyHint="next" min="0" max={displayUnit==='lb'?2204.62:1000} step="any" value={draft.weight===null?'':Number(fromKg(draft.weight,displayUnit).toFixed(4))} disabled={entryBusy} onChange={e=>editDraft({...draft,weight:e.target.value===''?null:toKg(Number(e.target.value),displayUnit),weightSource:'manual'})}/></label><div className="repetition-entry"><label><span>{unitLabels[item.unit]}</span><input aria-label={`${unitLabels[item.unit]} בסט ${index+1} של ${item.name}`} type="number" inputMode="numeric" enterKeyHint="next" min="1" max={unitMax[item.unit]} value={draft.amount??''} disabled={entryBusy} onChange={e=>editDraft(automaticSetDraft(item,index,controller.feed.active??{before:0,after:null},{...draft,amount:e.target.value===''?null:Number(e.target.value)},autoNextLoad&&!controller.offline&&!controller.queuedSets?.length,toKg(step,displayUnit)))}/></label>{item.unit==='reps'&&<SetValueSlider label={`חזרות בסט ${index+1} · מחוון`} labelEn={`Reps set ${index+1} slider`} value={draft.amount} min={1} max={35} disabled={entryBusy} onChange={amount=>editDraft(automaticSetDraft(item,index,controller.feed.active??{before:0,after:null},{...draft,amount},autoNextLoad&&!controller.offline&&!controller.queuedSets?.length,toKg(step,displayUnit)))}/>}</div><EffortInput slider target scale={item.effortScale} value={draft.targetRpe} onChange={targetRpe=>editDraft(automaticSetDraft(item,index,controller.feed.active??{before:0,after:null},{...draft,targetRpe},autoNextLoad&&!controller.offline&&!controller.queuedSets?.length,toKg(step,displayUnit)))} disabled={entryBusy||saved.done||controller.feed.active?.planMode==='coached'} ariaLabel={`${effortName(item.effortScale)} יעד בסט ${index+1} של ${item.name}`}/><EffortInput slider enterKeyHint="done" scale={item.effortScale} value={draft.actualRpe} onChange={actualRpe=>editDraft({...draft,actualRpe})} disabled={entryBusy} ariaLabel={`${effortName(item.effortScale)} בסט ${index+1} של ${item.name}`}/></div>
    {painRelevant&&painControl}
    <button className={`set-save ${saved.done&&!dirty?'saved':''}`}
-    onPointerDown={e=>{if(e.isPrimary&&e.button===0)setSavePressed(true);}}
+    onPointerDown={e=>{if(e.isPrimary&&e.button===0)pressSave();}}
     onPointerUp={releaseSave} onPointerCancel={releaseSave} onPointerLeave={releaseSave}
-    onKeyDown={e=>{if(e.key===' ')setSavePressed(true);}}
+    onKeyDown={e=>{if(e.key===' ')pressSave();}}
     onKeyUp={releaseSave} onBlur={releaseSave}
     onClick={completeSet} disabled={!!draftWrite?.requested||(entryBusy&&!canRequest)} aria-busy={rowBusy}>{rowBusy&&<LoaderCircle className="spin" size={16} aria-hidden="true"/>}{saved.done?(dirty?'שמירת שינוי':'סגירת העריכה'):'סיום סט'}</button>
    {workoutSection(item)==='main'&&<div className="smart-set-metrics" aria-live="polite"><span>e1RM: <strong dir="ltr">{estimate===null?'—':number(fromKg(estimate,displayUnit))+' '+displayUnit}</strong></span>{suggestion.calculatedWeight===null&&suggestion.text.includes('כאב')&&<span className="care-error">דווח כאב — פנו לצוות</span>}</div>}

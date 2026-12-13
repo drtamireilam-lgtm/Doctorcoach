@@ -191,3 +191,32 @@ for(const scenario of ['confirmed','rejected','changed owner','changed session',
   if(scenario==='confirmed')assert.deepEqual([writes[1].weight,writes[1].amount,writes[1].actualRpe,writes[1].autoNextLoad],[58,10,6,true]);
  });
 }
+
+for(const end of ['click','cancel','lost release'])test('draft acknowledged during a held press: '+end,async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const item={...training.defaultPrescription('goblet'),name:'Synthetic squat',sets:1,results:[{done:false,weight:60,amount:10,actualRpe:6}]};
+ const session={id:'held',items:[item],before:0,version:7};
+ const writes=[];let beforeDisplay;
+ const controller={auth:'ready',busy:false,feed:{ownerId:'test',active:session,history:[]},patch:async(action,started,defer)=>{
+  writes.push(action);controller.busy=true;started();beforeDisplay=defer;
+  return new Promise(()=>{});
+ }};
+ const render=setLine({effects:true});
+ const draw=()=>{const controls=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+ const save=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+ draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.onChange({target:{value:'58'}});
+ draw();t.mock.timers.tick(900);
+ save().onPointerDown({isPrimary:true,button:0});
+ assert.equal(typeof beforeDisplay,'function');
+ let released=false;
+ const waiting=beforeDisplay().then(()=>{released=true;});
+ t.mock.timers.tick(1150);await Promise.resolve();
+ assert.equal(released,false,'keep the native button stable until release');
+ if(end==='click'){save().onPointerUp();save().onClick();assert.equal(save().disabled,true);}
+ if(end==='cancel')save().onPointerCancel();
+ t.mock.timers.tick(end==='lost release'?2500:150);
+ await waiting;
+ assert.equal(released,true);
+ assert.equal(save().disabled,end==='click');
+ assert.deepEqual(writes.map(x=>x.done),[false]);
+});

@@ -323,7 +323,7 @@ export function useTraining() {
     if(!record)return true;
     try {const discarded=await forgetDraft(record);if(!discarded)setNotice('העריכה שבמכשיר השתנתה בזמן הפעולה. רעננו ובדקו לפני מחיקה.');return discarded;}catch{setNotice('לא ניתן למחוק כרגע את העריכה שבמכשיר. נסו שוב.');return false;}
   };
-  const patch = async (action: Record<string, unknown>, onStarted?: () => void) => mutate(async () => {
+  const patch = async (action: Record<string, unknown>, onStarted?: () => void, beforeDraftDisplay?: () => void|Promise<void>) => mutate(async () => {
     const session=currentServer.current.session;
     if (!feed.active||!session||!feed.ownerId||currentServer.current.ownerId!==feed.ownerId||session.id!==feed.active.id) return null;
     if(session.version!==feed.active.version){setNotice('גרסת האימון השתנתה. בדקו את הערכים המעודכנים לפני השמירה.');return null;}
@@ -367,6 +367,7 @@ export function useTraining() {
     onStarted?.();
     try{
       const result=await write<{session:TrainingSession}>('/api/training','PATCH',{id:session.id,version:session.version,...action});
+      if(onStarted&&beforeDraftDisplay)await beforeDraftDisplay();
       syncSession(result.session);
       try {
         if(queued&&matchQueuedSet(queued,feed.ownerId,result.session)==='acknowledged'&&await acknowledgeQueuedSet(queued))replaceQueue(queueRef.current.filter(q=>q.key!==queued!.key||q.revision!==queued!.revision));
