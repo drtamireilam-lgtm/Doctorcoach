@@ -86,19 +86,21 @@ export function nextSetLoad(item:SessionExercise,index:number,session:Pick<Train
  const fatigueLimited=declining&&raw>weight;
  const guarded=fatigueLimited?weight:raw;
  const cap=high ? .025 : .05;
+ const lower=weight*(1-cap),upper=weight*(1+cap);
+ const bounded=Math.max(lower,Math.min(upper,guarded));
  // Explicit continuous mode keeps decimal loads; existing equipment modes and
  // the conservative 5% per-set guard remain unchanged.
  if(step===0){
-  const bounded=Math.max(weight*(1-cap),Math.min(weight*(1+cap),guarded));
-  const result=fatigueLimited||bounded===weight?weight:high?bounded:Math.round(bounded*10000)/10000;
+  const precise=high?bounded:Math.round(bounded*10000)/10000;
+  const result=bounded===weight?weight:Math.max(lower,Math.min(upper,precise));
   return {weight:result>0&&result<=1000?result:null,calculatedWeight,relativePercent,text,estimate,fatigueLimited,method};
  }
  if(!loadSteps.some(n=>Math.abs(n-step)<1e-8||Math.abs(toKg(n,'lb')-step)<1e-8))return {weight:null,calculatedWeight,relativePercent,text,estimate,method};
- // Product guardrail, not a clinical threshold: at most 5% per set, rounded toward the current load.
- const bounded=Math.max(weight*(1-cap),Math.min(weight*(1+cap),guarded));
+ // The equipment step is already in kg. Rounding again to hundredths of a kg
+ // can move a pound increment off-grid or reverse a held decimal load.
  const rounded=bounded>weight?Math.floor((bounded+1e-8)/step)*step:bounded<weight?Math.ceil((bounded-1e-8)/step)*step:weight;
  const directional=bounded>weight?Math.max(weight,rounded):Math.min(weight,rounded);
- const result=fatigueLimited||bounded===weight?weight:high?Math.max(weight*(1-cap),Math.min(weight*(1+cap),directional)):Math.round(directional*100)/100;
+ const result=Math.max(lower,Math.min(upper,directional));
  if(result<=0||result>1000)return {weight:null,calculatedWeight,relativePercent,estimate,text,method};
  return {weight:result,calculatedWeight,relativePercent,estimate,text,fatigueLimited,method};
 }

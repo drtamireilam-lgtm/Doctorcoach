@@ -226,3 +226,50 @@ test('assisted machine results do not expose an external-load strength estimate'
  const i={...item(6),exerciseId:'assisted-pull-up'};
  assert.equal(nextSetLoad(i,0,session).estimate,null);
 });
+
+test('a step too large for the RPE adjustment holds the exact decimal load in both directions',()=>{
+ for(const [effort,weight] of [[7,20.124],[9,24.876]]){
+  const i=item(effort);
+  i.results[0].weight=weight;
+  const suggestion=nextSetLoad(i,0,session,5);
+  assert.equal(Math.sign(suggestion.relativePercent),Math.sign(8-effort));
+  assert.equal(suggestion.weight,weight);
+ }
+});
+
+test('pound steps stay on the selected grid and within the change limit after conversion',async()=>{
+ const {toKg,fromKg}=await import('../lib/load-units.ts');
+ for(const [effort,expected] of [[6,105],[10,95],[7,102.5],[9,97.5]]){
+  const i=item(effort);
+  i.results[0].weight=toKg(100,'lb');
+  const result=nextSetLoad(i,0,session,toKg(2.5,'lb'));
+  assert.ok(Math.abs(fromKg(result.weight,'lb')-expected)<1e-8,JSON.stringify(result));
+ }
+});
+
+test('an RPE correction with no available equipment step preserves the logged decimal and manual next set on reload',async t=>{
+ const f=platform(t);await f.connect();
+ await f.training.savePlan(client.userId,{...defaultPrescription('goblet'),sets:2,reps:5,weight:20,targetRpe:8});
+ let s=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ async function save(setIndex,weight,actualRpe){
+  s=await f.training.patch(client.userId,{id:s.id,version:s.version,action:'set',exerciseId:'goblet',setIndex,done:setIndex===0,amount:5,weight,weightSource:'manual',actualRpe,autoNextLoad:true,step:5});
+  return (await f.training.feed(client.userId)).active.items[0].results;
+ }
+ const first=await save(0,20.124,7);
+ assert.equal(first[1].weight,20.124);
+ assert.equal(first[1].weightSource,'automatic');
+ const corrected=await save(0,20.124,9);
+ assert.equal(corrected[1].weight,20);
+ await save(1,19.875,null);
+ const manual=await save(0,20.124,6);
+ assert.equal(manual[0].actualRpe,6);
+ assert.equal(manual[1].weight,19.875);
+ assert.equal(manual[1].weightSource,'manual');
+});
+
+test('continuous display precision never pushes an RPE change past the five percent cap',()=>{
+ const i=item(6);
+ i.results[0].weight=20.125;
+ const {weight}=nextSetLoad(i,0,session,0);
+ assert.ok(weight>20.125 && weight<=20.125*1.05);
+});
