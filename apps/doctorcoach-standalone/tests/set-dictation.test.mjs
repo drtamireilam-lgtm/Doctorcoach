@@ -32,3 +32,33 @@ test('Existing next-set calculation consumes actual report; pain and target rema
  assert.ok(previewNextSetLoad(item,0,{before:0,after:null},draft,0).weight>60);
  assert.equal(previewNextSetLoad(item,0,{before:0,after:null},{...draft,painDuring:4},0).weight,null);
 });
+
+test('all accepted RIR labels convert reserves once, including Hebrew speech spellings and conjunctions',()=>{
+ for(const label of ['RIR','R.I.R.','אר אי אר','אר איי אר','אראיאר','ואר אי אר','ו־אר איי אר']){
+  for(const [spoken,rpe] of [['0',10],['2',8],['2.5',7.5]]){
+   const text='80 קילו 8 חזרות '+label+' '+spoken;
+   assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:80,amount:8,actualRpe:rpe}},text);
+  }
+ }
+ assert.equal(parseSetDictation('80 קילו 8 חזרות 2 אר אי אר',opts).values.actualRpe,8);
+ assert.equal(parseSetDictation('80 קילו 8 חזרות אר פי אי 2',opts).values.actualRpe,2);
+ assert.equal(parseSetDictation('80 קילו 8 חזרות אר אי אר 10',opts).ok,false);
+});
+
+test('half steps and sub-kilogram values survive voice and keyboard review',()=>{
+ for(const text of ['.5 kg 8 reps RPE seven and a half','משקל 0.5 קילו 8 חזרות אר פי אי שבע וחצי','weight .5 kg 8 reps RIR two and a half']){
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:0.5,amount:8,actualRpe:7.5}},text);
+ }
+ assert.equal(parseSetDictation('שמונים וחצי קילו שמונה חזרות אר פי אי 7 וחצי',opts).values.weight,80.5);
+ for(const text of ['-.5 kg 8 reps RPE 7','..5 kg 8 reps RPE 7','80 kg 8.5 reps RPE 7','80 kg 8 reps RPE 7.5 and a half','80 kg 8 reps RPE 7 וחצי RIR 2','80 kg 8 reps RPE 7 and 8']){
+  assert.equal(parseSetDictation(text,opts).ok,false,text);
+ }
+});
+
+test('ambiguous decimal punctuation cannot silently become a whole load or effort',()=>{
+ for(const t of ['80 kg 8 reps RIR.5','80 kg 8 reps R.P.E.7',',5 kg 8 reps RPE 7','80 kg 8 reps RPE.5']){
+  assert.equal(parseSetDictation(t,opts).ok,false,t);
+ }
+ assert.equal(parseSetDictation('80 kg,8 reps,R.I.R. .5',opts).values.actualRpe,9.5);
+ assert.equal(parseSetDictation('80,5 kg,8 reps,RPE 7,5',opts).values.weight,80.5);
+});

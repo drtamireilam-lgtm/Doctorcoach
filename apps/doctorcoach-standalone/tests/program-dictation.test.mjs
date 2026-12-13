@@ -39,3 +39,24 @@ test('Existing import recognition, validation and finalization with sourced valu
  assert.equal(items.length,2);assert.equal(items[0].sets,4);assert.equal(items[0].reps,8);assert.equal(items[0].targetRpe,8);assert.equal(items[0].restSeconds,120);assert.equal(items[0].weightUnspecified,true);assert.equal(items[1].dayId,'2');assert.equal(items[1].reps,6);assert.equal(items[1].repsMax,8);assert.equal(items[1].weight,60);assert.equal(items[1].targetRpe,7);assert.equal(items[0].importSource.sheet,'Program dictation');
  assert.throws(()=>finalizeImport(parseProgramDictation('Bench press',{language:'en'}).rows.map(row=>({...row,...matchExerciseForRow(row.name)}))));
 });
+
+test('workout plans preserve fractional loads and keep dictated RIR as a target in its own scale',()=>{
+ for(const [text,weight,rpe,rir] of [
+  ['Bench press 3 sets 8 reps .5 kg RPE seven and a half','0.5','7.5',''],
+  ['לחיצת חזה 3 סטים 8 חזרות שמונים וחצי קילו אר אי אר שתיים וחצי','80.5','','2.5'],
+  ['לחיצת חזה 3 סטים 8 חזרות 80 קילו אר פי איי שבע וחצי','80','7.5',''],
+ ]){
+  const r=parseProgramDictation(text).rows[0];
+  assert.deepEqual([r.weight,r.rpe,r.rir,r.issues],[weight,rpe,rir,[]],text);
+ }
+ for(const value of ['-.5 kg','−0.5 kg','weight -5 kg','- 5 kg']){
+  const r=parseProgramDictation('Bench press 3 sets 8 reps '+value+' RPE 7').rows[0];
+  assert.equal(r.weight,'',value);assert.ok(r.issues.length,value);
+ }
+});
+
+test('confirmed program import converts a spoken reserve target once and preserves the fractional load',()=>{
+ const rows=parseProgramDictation('Barbell bench press, 3 sets 8 reps .5 kg אר אי אר שתיים וחצי').rows;
+ const [item]=finalizeImport(rows.map(row=>({...row,...matchExerciseForRow(row.name)})));
+ assert.deepEqual([item.weight,item.effortScale,item.targetRpe],[0.5,'rir',7.5]);
+});

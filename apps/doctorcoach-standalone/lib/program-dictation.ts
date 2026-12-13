@@ -13,11 +13,16 @@ const word=Object.keys(aliases).sort((a,b)=>b.length-a.length).map(escape).join(
 const tens='עשרים|שלושים|ארבעים|חמישים|שישים|שבעים|שמונים|תשעים|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety';
 const single=Object.entries(aliases).filter(([,n])=>n>=1&&n<=9).map(([v])=>escape(v)).join('|');
 const compound='(?:'+tens+')(?:[ -]+(?:ו[ ]*)?(?:'+single+'))';
-const whole='(?:\\d+(?:[.,]\\d+)?|'+compound+'|'+word+')';
-const num='(?:'+whole+'(?:\\s+(?:point|נקודה)\\s+'+whole+')?)';
+const whole='(?:\\d+(?:[.,]\\d+)?|\\.\\d+|'+compound+'|'+word+')';
+const halfSuffix='\\s+(?:וחצי|and\\s+a\\s+half)';
+const halfEnd=new RegExp(halfSuffix+'$','iu');
+const num='(?:'+whole+'(?:(?:\\s+(?:point|נקודה)\\s+'+whole+')|'+halfSuffix+')?)';
+// Use identical labels for matching a report and deciding which scale it uses.
+export const spokenRir='rir|אר\\s*איי?\\s*אר';
+export const spokenRpe='rpe|אר\\s*פי\\s*איי?';
 export const spokenNumberPattern=num;
 const range=num+'(?:\\s*(?:[-–—]|עד|to)\\s*'+num+')?';
-const before='(?<![\\p{L}\\p{N}])',after='(?![\\p{L}\\p{N}])';
+const before='(?<![\\p{L}\\p{N}.])',after='(?![\\p{L}\\p{N}])';
 const durationUnit='minutes?|mins?|דקות|דקה|seconds?|secs?|שניות|שנייה|שניה';
 const massUnit='kg|kgs|kilograms?|ק[״"׳\']?ג|קילו(?:גרם)?|lb|lbs|pounds?|פאונד|ליברות';
 const dayNames:Record<string,string>={sunday:'1',monday:'2',tuesday:'3',wednesday:'4',thursday:'5',friday:'6',saturday:'7',ראשון:'1',שני:'2',שלישי:'3',רביעי:'4',חמישי:'5',שישי:'6',שבת:'7'};
@@ -26,6 +31,13 @@ const sectionPattern=/^(?:חימום|warm[- ]?up|מתיחות|stretch(?:ing|es)?
 const tidy=(s:string)=>s.trim().replace(/^[\s,;:–—-]+|[\s,;:.–—-]+$/g,'').trim();
 export function spokenNumber(raw:string):string|null{
  const v=raw.trim().toLowerCase().replace(/\s+/g,' ');
+ if(/^\.\d+$/.test(v))return '0'+v;
+ if(halfEnd.test(v)){
+  const base=v.replace(halfEnd,'');
+  if(halfEnd.test(base))return null;
+  const n=spokenNumber(base);
+  return n!==null&&/^\d+$/.test(n)?n+'.5':null;
+ }
  if(/^\d+(?:[.,]\d+)?$/.test(v))return v.replace(',','.');
  const decimal=v.split(/\s+(?:point|נקודה)\s+/);
  if(decimal.length===2){const a=spokenNumber(decimal[0]),b=spokenNumber(decimal[1]);return a!==null&&b!==null&&/^\d+$/.test(a)&&/^\d+$/.test(b)?a+'.'+b:null;}
@@ -43,7 +55,7 @@ function captures(text:string):Capture[]{
   scan('('+numberPattern+')\\s+(?:'+label+')',m=>{const value=convert(m[1]);return value===null?null:{field:key,value};});
   scan('(?:'+label+')\\s*[:=]?\\s*('+numberPattern+')',m=>{const value=convert(m[1]);return value===null?null:{field:key,value};});
  }
- field('סטים|סט|sets?','sets');field('חזרות|חזרה|reps?|repetitions?','reps',range);field('rpe|אר\\s*פי\\s*אי|מאמץ','rpe');field('rir|אר\\s*איי\\s*אר','rir');
+ field('סטים|סט|sets?','sets');field('חזרות|חזרה|reps?|repetitions?','reps',range);field(spokenRpe+'|מאמץ','rpe');field(spokenRir,'rir');
  // Combined dose is explicit; the two captures have the same span and are applied together below.
  scan('('+num+')\\s*[x×*]\\s*('+range+')',m=>{const a=spokenNumber(m[1]),b=spokenRange(m[2]);return a!==null&&b!==null?{field:'sets',value:a,unit:b}:null;});
  const restValue=(raw:string,u:string)=>{const n=spokenNumber(raw);return n===null?null:String(Number(n)*(/^(min|דק)/i.test(u)?60:1));};
@@ -69,6 +81,10 @@ function rowFromText(raw:string,dayId:string,sourceDay:string,section:WorkoutSec
   if(c.field==='sets'&&c.unit){assign('sets',c.value);assign('reps',c.unit);continue;}
   if(c.field==='rest'&&c.unit==='unspecified'){issue('זמן מנוחה ללא יחידה: יש לבחור שניות או דקות.','Rest has no explicit unit; choose seconds or minutes.');continue;}
   if(c.field==='duration'){assign('reps',c.value);unit=c.unit??'';continue;}
+  // The suffix matcher starts at the number, after any leading sign.
+  if(c.field==='weight'&&/[-−]\s*$/u.test(raw.slice(0,c.start))){
+   values.weight='';issue('משקל שלילי לא תקין.','Invalid negative weight.');continue;
+  }
   assign(c.field,c.value);
   if(c.field==='weight'){weightUnit=c.unit?(/^(lb|pound|פאונד|ליבר)/i.test(c.unit)?'lb':'kg'):'';loadBasis=c.basis??'';}
  }

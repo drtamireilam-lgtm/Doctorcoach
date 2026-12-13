@@ -126,11 +126,79 @@ try{
   window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
   window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
  });
+ // The old request can release its lock before React runs the pending
+ // foreground effect. Wait for the new authorization result, not the idle gap.
+ const revalidated=reload.waitForResponse(r=>new URL(r.url()).pathname==='/api/training/bootstrap'&&r.status()===401);
  release();
  assert.equal(await reload.evaluate(()=>window.__oldRead),false);
+ await revalidated;
  await reload.waitForFunction(()=>window.__sync.auth==='required'&&!window.__sync.busy,null,{timeout:5000});
  assert.equal(reads,beforeResume+5);
  assert.equal(writes,3);
  assert.equal(await reload.evaluate(()=>window.__sync.feed.active),null);
+ // Start a separate workout on the same disposable store. No audio or provider.
+ const old=(await f.training.feed(client.userId)).active;
+ await f.training.patch(client.userId,{id:old.id,version:old.version,action:'finish',after:0});
+ const voiceSession=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ denied=false;
+ await reload.addInitScript(()=>{
+  window.SpeechRecognition=class {
+   start(){
+    if(!window.syntheticTranscript){this.onerror({error:'not-allowed'});return;}
+    this.onstart();
+    const result={isFinal:true,0:{transcript:window.syntheticTranscript}};
+    this.onresult({resultIndex:0,results:[result]});
+    this.onend();
+   }
+   stop(){}
+   abort(){}
+  };
+ });
+ await reload.reload();
+ await reload.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,voiceSession.id);
+ const voice=key=>reload.locator('[data-set-voice-'+key+']');
+ const he=language==='he';
+ const reports=[
+  [he?'.5 קילו 8 חזרות אר אי אר 2':'.5 kg 8 reps RIR 2',0.5,8],
+  [he?'שמונים קילו שמונה חזרות אר אי אר שלוש וחצי':'80 kg eight reps RIR three and a half',80,6.5],
+  [he?'80 וחצי קילו 8 חזרות אר פי אי שבע וחצי':'80 and a half kg 8 reps RPE seven and a half',80.5,7.5],
+ ];
+ for(const [index,[transcript,weight,actualRpe]] of reports.entries()){
+  await voice('open').click();
+  assert.ok(await voice('provider-start').isDisabled());
+  await reload.evaluate(text=>{window.syntheticTranscript=text;},index?transcript:'');
+  await voice('provider-consent').check();
+  await voice('provider-start').click();
+  if(!index){
+   assert.ok(await voice('transcript').isEditable());
+   await voice('keyboard').click();
+   await voice('transcript').fill(transcript);
+  }
+  assert.equal(await voice('transcript').inputValue(),transcript);
+  await voice('review').click();
+  await voice('values').waitFor();
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),[weight+' kg','8',String(actualRpe)]);
+  assert.equal(writes,3+index);
+  await voice('apply').click();
+  await reload.waitForFunction(n=>window.__sync.feed.active?.completedSets===n&&!window.__sync.busy&&window.__sync.queuedSets.length===0,index+1);
+  const item=(await f.training.feed(client.userId)).active.items[0];
+  const saved=item.results[index];
+  assert.deepEqual([saved.weight,saved.amount,saved.actualRpe,saved.weightSource],[weight,8,actualRpe,'manual']);
+  assert.equal(item.targetRpe,8);
+  if(index===1)assert.ok(item.results[2].weight>80&&item.results[2].weightSource==='automatic');
+  assert.equal(committedWrites,4+index);
+ }
+ await reload.getByRole('button',{name:he?'סיום ושמירת אימון':'Finish and save workout',exact:true}).click();
+ const dialog=reload.getByRole('dialog');
+ await dialog.locator('input[type=number][required]').fill('0');
+ await dialog.locator('button[type=submit]').click();
+ await reload.waitForFunction(()=>window.__sync.feed.active===null&&!window.__sync.busy);
+ await reload.reload();
+ await reload.waitForFunction(()=>window.__sync?.auth==='ready'&&!window.__sync.busy);
+ const history=await reload.evaluate(id=>window.__sync.feed.history.filter(s=>s.id===id),voiceSession.id);
+ assert.equal(history.length,1);
+ assert.deepEqual(history[0].items[0].results.map(r=>[r.weight,r.actualRpe]),reports.map(([,w,e])=>[w,e]));
+ assert.equal(writes,7);assert.equal(committedWrites,7);
+ console.log('PASS: simulated microphone denial, manual transcript, two simulated results, confirmed RIR conversion, next load and reloaded history.');
  assert.deepEqual(errors,[]);console.log('PASS: actual workout UI + real IndexedDB, offline two sets, separate pending status, finish blocked, close/reopen + sequential sync, lost-response deduplication, CAS, synthetic visibility and persisted page restore with logout isolation.');
 }finally{await browser?.close();await server?.close();for(const fn of cleanup)fn();}
