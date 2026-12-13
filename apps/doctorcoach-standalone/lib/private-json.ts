@@ -4,3 +4,8 @@ export function privateJson(data: unknown, init?: ResponseInit): Response {
   headers.set('Cache-Control', 'private, no-store');
   return Response.json(data, { ...init, headers });
 }
+
+/** Bind each split training read to its authenticated owner without changing its JSON shape. */
+export function privateTrainingJson(owner:string,data:unknown):Response{
+  return privateJson(data,{headers:{'X-DC-Training-Owner':encodeURIComponent(owner)}});
+}

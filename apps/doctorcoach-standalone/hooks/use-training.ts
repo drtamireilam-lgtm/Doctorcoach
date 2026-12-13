@@ -19,7 +19,7 @@ class ApiError extends Error {
   status: number; session?: TrainingSession;
   constructor(message: string, status: number, session?: TrainingSession) { super(message); this.status = status; this.session = session; }
 }
-async function request<T>(url: string, method = 'GET', body?: unknown, timeoutMs=15000,expectedOwner?:string): Promise<T> {
+async function trainingResponse<T>(url: string, method = 'GET', body?: unknown, timeoutMs=15000,expectedOwner?:string) {
   let response: Response;
   try { response = await fetch(url, { method, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs), headers: body ? { 'Content-Type': 'application/json', ...(expectedOwner?{'X-DC-Training-Owner':encodeURIComponent(expectedOwner)}:{}) } : undefined, body: body ? JSON.stringify(body) : undefined }); }
   catch { throw new ApiError('אין חיבור לשרת. השינוי לא אושר; בדקו את החיבור ונסו שוב.', 0); }
@@ -27,22 +27,51 @@ async function request<T>(url: string, method = 'GET', body?: unknown, timeoutMs
   const failure=apiResponseFailure(response,json!==null);
   if(failure)throw new ApiError(failure.message,failure.status);
   if (!response.ok || !json) throw new ApiError(json?.error ?? 'לא ניתן לטעון נתונים כרגע. נסו שוב.', response.status, json?.session);
-  return json;
+  return {value:json,owner:response.headers.get('X-DC-Training-Owner')};
 }
-/** Use one private request normally; only an absent route on an older
- * server permits the legacy compatibility path. No retry of writes. */
-async function requestBootstrap(deadline:number):Promise<TrainingBootstrap>{
- try{return await request<TrainingBootstrap>('/api/training/bootstrap','GET',undefined,deadline);}
+async function request<T>(url:string,method='GET',body?:unknown,timeoutMs=15000,expectedOwner?:string):Promise<T>{
+  return (await trainingResponse<T>(url,method,body,timeoutMs,expectedOwner)).value;
+}
+const accountChanged=()=>new ApiError('לא ניתן לאמת את חשבון האימון. התחברו מחדש.',401);
+function verifiedTraining(data:TrainingBootstrap):TrainingBootstrap{
+ const owner=data.feed?.ownerId;
+ if(typeof owner!=='string'||!owner.trim()||!Array.isArray(data.logs)||
+    data.logs.some(log=>!log||typeof log!=='object'||('ownerId' in log&&log.ownerId!==owner)))throw accountChanged();
+ return data;
+}
+/** Use one private request normally. Only a missing read route permits
+ * the split reads, and each must identify the same authenticated owner. */
+async function requestBootstrap(deadline:number,previousOwner?:string):Promise<TrainingBootstrap>{
+ try{return verifiedTraining(await request<TrainingBootstrap>('/api/training/bootstrap','GET',undefined,deadline));}
  catch(error){
   if(!(error instanceof ApiError)||![404,405].includes(error.status))throw error;
-  const [program,feed,l,f]=await Promise.all([
-   request<TrainingBootstrap['program']>('/api/program','GET',undefined,deadline),
-   request<TrainingFeed>('/api/training','GET',undefined,deadline),
-   request<{logs:LegacyLog[]}>('/api/logs','GET',undefined,deadline),
-   request<{favorites:string[]}>('/api/favorites','GET',undefined,deadline)
-  ]);
-  return {program,feed,logs:l.logs,favorites:f.favorites};
  }
+ let marker:string|undefined;
+ let failure:unknown;
+ async function part<T>(url:string,ownerOf?:(value:T)=>string|undefined){
+  const response=await trainingResponse<T>(url,'GET',undefined,deadline).catch(error=>{
+   // A fast disconnect must not hide another read's denial or account change.
+   if(error instanceof ApiError&&[401,403].includes(error.status))throw accountChanged();
+   failure??=error;
+   return null;
+  });
+  if(!response)return null;
+  const owner=ownerOf?ownerOf(response.value):response.owner;
+  if(!owner||(marker!==undefined&&marker!==owner))throw accountChanged();
+  marker=owner;
+  return response.value;
+ }
+ const [program,feed,l,f]=await Promise.all([
+  part<TrainingBootstrap['program']>('/api/program'),
+  part<TrainingFeed>('/api/training',value=>value.ownerId?encodeURIComponent(value.ownerId):undefined),
+  part<{logs:LegacyLog[]}>('/api/logs'),
+  part<{favorites:string[]}>('/api/favorites')
+ ]);
+ if(!program||!feed||!l||!f){
+  if(previousOwner&&marker&&marker!==encodeURIComponent(previousOwner))throw accountChanged();
+  throw failure??accountChanged();
+ }
+ return verifiedTraining({program,feed,logs:l.logs,favorites:f.favorites});
 }
 export function useTraining() {
  const [split,setSplit]=useState<ProgramSplit|null>(null),[selectedPlanDay,setSelectedPlanDay]=useState('1');
@@ -86,7 +115,7 @@ export function useTraining() {
     const sequence=++refreshSequence.current;setRefreshing(true);
     try {
       const deadline=offlineRef.current?3500:15000;
-      const {program:p,feed:rawFeed,logs,favorites:loadedFavorites}=await requestBootstrap(deadline);
+      const {program:p,feed:rawFeed,logs,favorites:loadedFavorites}=await requestBootstrap(deadline,currentServer.current.ownerId);
       if(sequence!==refreshSequence.current)return false;
       if(currentServer.current.ownerId&&currentServer.current.ownerId!==rawFeed.ownerId)clearAccount();
       let t=rawFeed;

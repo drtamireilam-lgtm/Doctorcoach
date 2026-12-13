@@ -116,6 +116,13 @@ try{
  assert.deepEqual(bootstrap.program,await json('/api/program'));assert.deepEqual(bootstrap.feed,await json('/api/training'));
  assert.deepEqual(bootstrap.logs,(await json('/api/logs')).logs);assert.deepEqual(bootstrap.favorites,(await json('/api/favorites')).favorites);
  console.log('PERFORMANCE: four authenticated read responses match one owner-scoped uncached bootstrap',bootstrapHttp.headers.get('server-timing'));
+ for(const path of ['/api/program','/api/logs','/api/favorites']){
+  const read=await request(path,undefined,{'X-DC-Training-Owner':'other-synthetic'});
+  assert.equal(read.status,200);
+  assert.equal(read.headers.get('X-DC-Training-Owner'),encodeURIComponent(owner));
+  assert.match(read.headers.get('cache-control'),/private, no-store/);
+ }
+ console.log('PASS: all split training reads identify the authenticated owner and ignore client-supplied identity.');
  const currentOwner={'X-DC-Training-Owner':encodeURIComponent(owner)};
  assert.equal((await request('/api/program',loadProgram.items[2],currentOwner,'POST')).status,200);
  // A stale tab still displays a different synthetic account. Use the valid

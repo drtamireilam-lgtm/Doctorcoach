@@ -81,6 +81,23 @@ try{
  ]),[0,0,null,2]);
  assert.equal(await reload.locator('[data-completed-summary]').count(),0);
  assert.equal(writes,0);
+ // The normal bootstrap is temporarily missing. A different account supplied
+ // one of the four fallback responses. No partial data or replay is allowed.
+ await reload.route('**/api/training/bootstrap',route=>route.fulfill({status:405,json:{error:'unavailable'}}),{times:1});
+ for(const name of ['program','logs','favorites']){
+  await reload.route('**/api/'+name,route=>route.fulfill({
+   headers:{'X-DC-Training-Owner':name==='favorites'?'other':encodeURIComponent(client.userId)},
+   json:name==='favorites'?{favorites:['bench']}:name==='logs'?{logs:[]}:{items:[prescription],access:{canStart:true},split:null,workoutPreference:{mode:'fixed',version:0}}
+  }),{times:1});
+ }
+ assert.equal(await reload.evaluate(()=>window.__sync.refresh()),false);
+ await reload.waitForFunction(()=>window.__sync.auth==='required'&&!window.__sync.busy);
+ assert.deepEqual(await reload.evaluate(async()=>[
+  window.__sync.feed.active,window.__sync.plan.length,window.__sync.favorites.length,
+  window.__sync.queuedSets.length,(await window.__cache.queuedWorkoutSets('client')).length
+ ]),[null,0,0,0,2]);
+ assert.equal(writes,0);
+ console.log('PASS: mixed fallback responses cleared the view before replay and retained both offline sets.');
  // Start a second signed-in tab while the first replay is still in flight.
  // A competing replay must not submit or discard the first tab's queue.
  let resumeReplay;

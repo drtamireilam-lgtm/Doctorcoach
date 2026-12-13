@@ -87,7 +87,7 @@ const controllerProbe={name:'synthetic-workout-controller',enforce:'pre',transfo
  const end=code.indexOf('};',start)+2;
  return code.slice(0,start)+code.slice(start,end).replace('return {','const syntheticController = {')+"\n if(typeof window!=='undefined')window.__workoutController=syntheticController;return syntheticController;"+code.slice(end);
 }};
-const server=await createServer({configFile:false,cacheDir:resolve('.sites-runtime/ui3-vite-cache'),define:{'process.env.NEXT_PUBLIC_DC_ANATOMY_TARGET':JSON.stringify('local-development')},resolve:{alias:{'@':resolve('.')}},root:fixture,publicDir:resolve('public'),plugins:[controllerProbe,react()],server:{host:'127.0.0.1',port:0,strictPort:false,fs:{allow:[resolve('.')]}}});
+const server=await createServer({configFile:false,cacheDir:resolve('.sites-runtime/ui3-vite-cache'),define:{'process.env.NEXT_PUBLIC_DC_ANATOMY_TARGET':JSON.stringify('local-development')},resolve:{alias:{'@':resolve('.')}},root:fixture,publicDir:resolve('public'),plugins:[controllerProbe,react()],server:{watch:null,host:'127.0.0.1',port:0,strictPort:false,fs:{allow:[resolve('.')]}}});
 let browser,trainingFixture,failSetWrites=false,failTrainingReads=false,patchGate=null,releasePatch=null,trainingReads=0,portraitAccountGate=null,doctorDashboardGate=null,doctorDashboardDenied=false;const cleanups=[],errors=[],checks=[],workoutChecks=[];
 try{
  await server.listen();const origin=new URL(server.resolvedUrls.local[0]).origin;browser=await chromium.launch({executablePath:process.env.DC_CHROMIUM||undefined,headless:true,args:['--no-sandbox']});
@@ -206,7 +206,9 @@ try{
     responses['/api/notifications']={...old,items:old.items.filter(i=>i.id!==payload.id)};return route.fulfill({status:200,json:{ok:true}});
    }
    if(r.method()!=='GET')return route.fulfill({status:405,json:{error:'Synthetic screenshot fixture does not accept mutations'}});
-   const value=responses[u.pathname];return route.fulfill({status:value?200:401,json:value??{error:'No synthetic data for this resource'}});
+   const headers=trainingFixture&&['/api/program','/api/logs','/api/favorites'].includes(u.pathname)
+    ?{'X-DC-Training-Owner':encodeURIComponent(client.userId)}:undefined;
+   const value=responses[u.pathname];return route.fulfill({status:value?200:401,headers,json:value??{error:'No synthetic data for this resource'}});
   }
   return route.continue();
  });

@@ -214,3 +214,25 @@ test('unavailable Web Locks preserves single-tab queue checks and never retries 
  assert.equal(s.state.writes,1);assert.equal(storage.records.size,1);
  await render().refresh();assert.equal(storage.records.size,0);assert.equal(s.state.writes,1);
 });
+test('mixed fallback reads clear the old view before offline replay and leave its queue intact',async t=>{
+ const s=await server(t),storage=device(),fetch=s.fetch;
+ let mismatch=false;
+ s.fetch=async(url,init)=>{
+  if(!mismatch||init.method!=='GET')return fetch(url,init);
+  if(url==='/api/training/bootstrap')return Response.json({},{status:404});
+  const response=await fetch(url,init);
+  response.headers.set('X-DC-Training-Owner',url==='/api/program'?'other':client.userId);
+  return response;
+ };
+ const render=mount(s,storage);await render().refresh();
+ s.state.offline=true;await render().refresh();await render().patch(action(0,39));
+ s.state.offline=false;mismatch=true;
+ assert.equal(await render().refresh(),false);
+ const c=render();
+ assert.equal(c.auth,'required');assert.equal(c.feed.active,null);
+ assert.equal(c.plan.length+c.legacy.length+c.favorites.length+c.queuedSets.length,0);
+ assert.equal(s.state.writes,0);assert.equal(storage.records.size,1);
+ mismatch=false;await render().refresh();
+ assert.equal(s.state.writes,1);assert.equal(storage.records.size,0);
+ assert.equal(render().feed.active.items[0].results[0].weight,39);
+});
