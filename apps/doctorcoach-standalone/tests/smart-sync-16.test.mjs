@@ -57,4 +57,5 @@ test('no IndexedDB fails explicitly; nothing claims local persistence',async()=>
  const cache=await import('../lib/workout-sync-cache.ts');
  await assert.rejects(cache.queueWorkoutSet(q()),/Offline storage unavailable/);
  await assert.rejects(cache.queuedWorkoutSets('owner'),/Offline storage unavailable/);
+ assert.deepEqual(await cache.queuedWorkoutSets('owner','if-supported'),[]);
 });

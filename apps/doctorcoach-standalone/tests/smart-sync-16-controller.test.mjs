@@ -73,3 +73,31 @@ test('stale UI and an existing durable queue entry never trigger a blind second 
  const fresh=render();storage.queueWorkoutSet=async()=>false;storage.queuedWorkoutSets=async()=>{throw Error('device unavailable');};
  assert.equal(await fresh.patch(action(1,31)),null);assert.equal(s.state.writes,1);
 });
+for(const terminal of ['finish','cancel']){
+ test('a stale tab cannot '+terminal+' over a set already queued by a second tab',async t=>{
+  const s=await server(t),storage=device(),first=mount(s,storage),second=mount(s,storage);
+  await first().refresh();await first().patch(action(0,30));await second().refresh();
+  s.state.offline=true;await second().refresh();await second().patch(action(1,32.5));
+  s.state.offline=false;
+  assert.equal(first().queuedSets.length,0);
+  assert.equal(await first().patch({action:terminal,after:0}),null);
+  assert.equal(s.state.writes,1);assert.equal(first().queuedSets.length,1);
+  assert.equal((await s.f.training.feed(client.userId)).active.completedSets,1);
+  await first().refresh();assert.equal(s.state.writes,2);
+  assert.equal(first().feed.active.items[0].results[1].weight,32.5);
+  assert.equal(storage.records.size,0);
+  assert.ok(await first().patch({action:terminal,after:0}));assert.equal(s.state.writes,3);
+ });
+}
+test('failed queue read delays finish, other sessions do not prevent retry',async t=>{
+ const s=await server(t),storage=device(),render=mount(s,storage);
+ await render().refresh();await render().patch(action(0,30));
+ const read=storage.queuedWorkoutSets;
+ storage.queuedWorkoutSets=async()=>{throw Error('interrupted');};
+ assert.equal(await render().patch({action:'finish',after:0}),null);assert.equal(s.state.writes,1);
+ storage.queuedWorkoutSets=read;
+ const other=domain.prepareQueuedSet(client.userId,{...render().feed.active,id:'other-session'},action(1,40));
+ await storage.queueWorkoutSet(other);
+ assert.equal((await render().patch({action:'finish',after:0})).status,'completed');
+ assert.equal(storage.records.size,1);assert.equal(s.state.writes,2);
+});

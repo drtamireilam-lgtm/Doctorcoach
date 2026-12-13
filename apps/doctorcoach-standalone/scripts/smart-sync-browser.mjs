@@ -142,6 +142,16 @@ try{
  const voiceSession=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
  denied=false;
  await reload.addInitScript(()=>{
+  // Keep the actual IndexedDB implementation. Simulate an unexpected
+  // connection close before finish, as can happen on mobile resume.
+  const open=indexedDB.open.bind(indexedDB);
+  indexedDB.open=(...args)=>{
+   const request=open(...args);
+   if(args[0]==='doctorcoach-workout-sync'){
+    request.addEventListener('success',()=>{window.queueDb=request.result;});
+   }
+   return request;
+  };
   window.SpeechRecognition=class {
    start(){
     if(!window.syntheticTranscript){this.onerror({error:'not-allowed'});return;}
@@ -191,14 +201,44 @@ try{
  await reload.getByRole('button',{name:he?'סיום ושמירת אימון':'Finish and save workout',exact:true}).click();
  const dialog=reload.getByRole('dialog');
  await dialog.locator('input[type=number][required]').fill('0');
+ // A second tab corrects the final set after this summary was opened.
+ const second=await context.newPage();
+ second.on('pageerror',e=>errors.push(e.message));
+ await second.goto(origin+'/?lang='+language);
+ await second.waitForFunction(()=>window.__sync?.feed.active?.completedSets===3&&!window.__sync.busy);
+ await second.evaluate(()=>window.dispatchEvent(new Event('offline')));
+ await second.waitForFunction(()=>window.__sync.offline);
+ assert.ok(await second.evaluate(async()=>{
+  const c=window.__sync,item=c.feed.active.items[0];
+  return !!await c.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:2,done:true,amount:8,weight:81.25,actualRpe:8,weightSource:'manual',targetRpe:8,autoNextLoad:false});
+ }));
+ await second.waitForFunction(()=>window.__sync.queuedSets.length===1);
+ await second.close();
+ await reload.evaluate(()=>{
+  window.queueDb.close();
+  window.queueDb.dispatchEvent(new Event('close'));
+ });
+ assert.equal(await reload.evaluate(()=>window.__sync.queuedSets.length),0);
+ await dialog.locator('button[type=submit]').click();
+ await reload.waitForFunction(()=>!window.__sync.busy&&(!window.__sync.feed.active||window.__sync.queuedSets.length===1));
+ assert.equal(writes,6,'stale summary must not close over an offline correction');
+ assert.equal((await f.training.feed(client.userId)).active.items[0].results[2].weight,80.5);
+ await dialog.getByRole('alert').filter({hasText:he?'לסנכרון':'sync'}).waitFor();
+ await dialog.locator('.install-close').click();
+ await reload.getByRole('button',{name:he?'בדוק חיבור וסנכרן':'Check connection and sync'}).click();
+ await reload.waitForFunction(()=>!window.__sync.busy&&window.__sync.queuedSets.length===0&&window.__sync.feed.active?.items[0].results[2].weight===81.25);
+ assert.equal(committedWrites,7);
+ await reload.getByRole('button',{name:he?'סיום ושמירת אימון':'Finish and save workout',exact:true}).click();
+ assert.equal(await dialog.locator('input[type=number][required]').inputValue(),'0');
  await dialog.locator('button[type=submit]').click();
  await reload.waitForFunction(()=>window.__sync.feed.active===null&&!window.__sync.busy);
  await reload.reload();
  await reload.waitForFunction(()=>window.__sync?.auth==='ready'&&!window.__sync.busy);
  const history=await reload.evaluate(id=>window.__sync.feed.history.filter(s=>s.id===id),voiceSession.id);
  assert.equal(history.length,1);
- assert.deepEqual(history[0].items[0].results.map(r=>[r.weight,r.actualRpe]),reports.map(([,w,e])=>[w,e]));
- assert.equal(writes,7);assert.equal(committedWrites,7);
+ assert.deepEqual(history[0].items[0].results.map(r=>[r.weight,r.actualRpe]),[...reports.slice(0,2).map(([,w,e])=>[w,e]),[81.25,8]]);
+ assert.equal(writes,8);assert.equal(committedWrites,8);
+ console.log('PASS: stale finish blocked, cross-tab correction synced once, summary draft retained and corrected history verified.');
  console.log('PASS: simulated microphone denial, manual transcript, two simulated results, confirmed RIR conversion, next load and reloaded history.');
  assert.deepEqual(errors,[]);console.log('PASS: actual workout UI + real IndexedDB, offline two sets, separate pending status, finish blocked, close/reopen + sequential sync, lost-response deduplication, CAS, synthetic visibility and persisted page restore with logout isolation.');
 }finally{await browser?.close();await server?.close();for(const fn of cleanup)fn();}

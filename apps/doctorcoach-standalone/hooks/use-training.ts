@@ -242,6 +242,21 @@ export function useTraining() {
     if(session.version!==feed.active.version){setNotice('גרסת האימון השתנתה. בדקו את הערכים המעודכנים לפני השמירה.');return null;}
     const explicitSet=action.action==='set'&&!onStarted;
     if(!explicitSet&&(offlineRef.current||queueRef.current.some(q=>q.sessionId===session.id))){setNotice('יש סטים הממתינים לסנכרון. סנכרנו לפני שינוי או סיום האימון.');return null;}
+    if(action.action==='finish'||action.action==='cancel'){
+      // Another tab can commit an offline edit after this tab opened the summary.
+      try{
+        const records=await queuedWorkoutSets(feed.ownerId,'if-supported');
+        replaceQueue(records);
+        if(records.some(q=>q.sessionId===session.id)){
+          setNotice('יש סטים הממתינים לסנכרון. סנכרנו לפני שינוי או סיום האימון.');
+          return null;
+        }
+      }catch{
+        setSyncIssue(true);
+        setNotice('לא ניתן לקרוא את תור הסנכרון במכשיר. בדקו את החיבור או שטח האחסון.');
+        return null;
+      }
+    }
     const item=action.action==='set'?session.items.find(i=>i.exerciseId===action.exerciseId&&i.occurrenceId===action.occurrenceId):null;
     const ctx=item?draftContext(item,Number(action.setIndex)):null;
     const cached=ctx?pendingDrafts.current[cachedSetKey(ctx)]:null;
