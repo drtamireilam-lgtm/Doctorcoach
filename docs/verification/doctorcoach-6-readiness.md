@@ -272,3 +272,15 @@ Code a716aaa17eb7e7961f3d7726b3bd09f61271aae6. Reproduced locally on the built W
 - Held the third draft until pointerdown in a local WebKit trace. Button top stayed at 308 px from press through native click at 3,743 ms. Exactly one completion reached the Worker. The unmodified full WebKit EN pilot journey also passed through four sets, history, import, isolation, session restore and synthetic Calendar. No external requests or browser JavaScript errors.
 
 See [draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) for head CI. The same [pilot gates](doctorcoach-6-pilot-he.md) remain open, including physical iPhone and Android checks and isolated provider verification. No merge or deployment.
+
+## 2026-12-13 | Appointment privacy when an open workout resumes offline
+
+Cloudflare still serves 100% of isolated LAB on Worker 187, version 5633415d-80fe-41dd-ad94-7a92d6cad0af. Retained base e7ef497 after rechecking [#140](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/140) ancestry and the [launch checklist](2026-12-06-final-launch-readiness.md). Main 748e9ff and draft 19828af were unchanged. All seven workflows passed on the previous draft.
+
+Code 683b20708f6839c706206caf5502f72db9b32aaf. On the 19828af local Chromium build, opening a synthetic appointment notification over an active workout, simulating a persisted page restore and interrupting the training bootstrap left the appointment time visible. The previous cover hid the medical review but the offline workout exception also revealed the open notification portal. This was cached client UI with disposable data. No live user exposure was tested or established.
+
+- Unmount the bell and its portal when the session is unverified and clear the account's cached home notifications. Preserve the active workout. Once the same account reconnects, load a fresh feed with the center closed. After a cookie switch, verify the newly authenticated account's own feed.
+- The regression uses a local D1 appointment and notification consent fixture with the real local Worker feed. No message, invitation, Calendar event or push notification was sent. The old build failed on the visible appointment. After the fix, the focused journey passed HE and EN on Chromium (Pixel 7 emulation, 412 px) and WebKit (iPhone 13 emulation, 390 px), including loss of connectivity with the popover open, reconnect, account switch during disconnection, 403 and logout.
+- 173 focused tests passed with no skips. TypeScript, isolated build and configuration, local Worker smoke and home bundle budget passed (1,820,891 raw bytes, 475,544 gzip).
+
+See [draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) for head CI. Keep [pilot](doctorcoach-6-pilot-he.md) on hold. The new physical test covers app-switcher previews, real radio loss and account changes. These, real microphone and external provider acceptance remain open without physical devices and isolated test providers. Signed-in LAB testing requires an approved candidate deployment. No deployment or merge.
