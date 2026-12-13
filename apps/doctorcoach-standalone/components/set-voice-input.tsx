@@ -12,11 +12,11 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
  const t=(he:string,english:string)=>en?english:he;
  const [language,setLanguage]=useState<DictationLanguage>(en?'en-US':'he-IL'),[stage,setStage]=useState<'idle'|'checking'|'starting'|'recording'|'stopping'>('idle'),[text,setText]=useState(''),[partial,setPartial]=useState(''),[notice,setNotice]=useState(''),[error,setError]=useState(''),[review,setReview]=useState<SetVoiceValues|null>(null),[saving,setSaving]=useState(false);
  const [localStatus,setLocalStatus]=useState<LocalRecognitionAvailability|null>(null),[providerConsent,setProviderConsent]=useState(false),[providerAvailable,setProviderAvailable]=useState(false);
- const timeout=useRef<ReturnType<typeof setTimeout>|null>(null);
+ const timeout=useRef<ReturnType<typeof setTimeout>|null>(null),stopping=useRef(false);
  const root=useRef<HTMLElement|null>(null),entry=useRef<HTMLTextAreaElement|null>(null),recognizer=useRef<LocalRecognition|null>(null),token=useRef(0),pending=useRef(false),applying=useRef(false);
  const active=stage!=='idle',disabled=busy||saving;
- function clearStartTimeout(){if(timeout.current!==null){clearTimeout(timeout.current);timeout.current=null;}}
- function abort(){clearStartTimeout();token.current++;pending.current=false;const r=recognizer.current;recognizer.current=null;if(r){r.onresult=null;r.onend=null;r.onerror=null;r.onstart=null;try{r.abort();}catch{}}}
+ function clearRecognitionTimeout(){stopping.current=false;if(timeout.current!==null){clearTimeout(timeout.current);timeout.current=null;}}
+ function abort(){clearRecognitionTimeout();token.current++;pending.current=false;const r=recognizer.current;recognizer.current=null;if(r){r.onresult=null;r.onend=null;r.onerror=null;r.onstart=null;try{r.abort();}catch{}}}
  useEffect(()=>{
   entry.current?.focus();setProviderAvailable(recognitionConstructors(window as unknown as RecognitionHost).length>0);const interrupt=()=>{if(pending.current||recognizer.current){abort();setStage('idle');setPartial('');setNotice(t('ההכתבה נעצרה כשהמסך הוסתר.','Dictation stopped when the screen was hidden.'));}};
   const toggle=()=>{if(root.current?.closest('details:not([open]),[hidden]'))interrupt();};const visibility=()=>{if(document.visibilityState==='hidden')interrupt();};
@@ -26,10 +26,10 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
  },[]);
  function runRecognition(r:LocalRecognition,id:number,provider:boolean){
   recognizer.current=r;const seen=new Set<number>(),current=()=>token.current===id&&recognizer.current===r;let heard=false;
-  const markStarted=()=>{if(!current())return;clearStartTimeout();setStage('recording');};
+  const markStarted=()=>{if(!current()||stopping.current)return;clearRecognitionTimeout();setStage('recording');};
   r.onstart=markStarted;
   r.onresult=e=>{if(!current())return;markStarted();const v=readRecognitionEvent(e,seen);setPartial(v.partialText);if(v.finalText){heard=true;setText(old=>joinDictation(old,v.finalText,' '));}};
-  r.onend=()=>{if(!current())return;clearStartTimeout();recognizer.current=null;setStage('idle');setPartial('');if(!heard&&provider)setNotice(t('לא התקבל תמלול. בדקו את הרשאות המיקרופון או השתמשו במקלדת.','No transcript received. Check microphone permissions or use the keyboard.'));};
+  r.onend=()=>{if(!current())return;clearRecognitionTimeout();recognizer.current=null;setStage('idle');setPartial('');if(!heard&&provider)setNotice(t('לא התקבל תמלול. בדקו את הרשאות המיקרופון או השתמשו במקלדת.','No transcript received. Check microphone permissions or use the keyboard.'));};
   r.onerror=e=>{if(!current())return;abort();setStage('idle');setPartial('');setNotice(recognitionFailure(e.error,en));};
   try{
    if(provider){setStage('starting');timeout.current=setTimeout(()=>{if(current()){abort();setStage('idle');setPartial('');setNotice(t('לא התקבלה גישה למיקרופון. באייפון נסו לפתוח בספארי או השתמשו במיקרופון המקלדת.','Microphone access timed out. On iPhone try Safari or use keyboard dictation.'));}},12000);}
@@ -56,7 +56,22 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
   const ok=await installLocalRecognition(window as unknown as RecognitionHost,language);if(token.current!==id)return;pending.current=false;setStage('idle');setLocalStatus(ok?null:'downloadable');
   setNotice(ok?t('חבילת השפה הותקנה. לחצו שוב על הכתבה מקומית.','Language pack installed. Start local dictation again.'):t('ההתקנה לא הושלמה. נסו שוב או השתמשו במקלדת.','Installation did not finish. Retry or use keyboard dictation.'));
  }
- const stop=()=>{if(stage==='checking'||stage==='starting'||stage==='stopping'||!recognizer.current){abort();setStage('idle');setPartial('');return;}try{setStage('stopping');recognizer.current.stop();}catch{abort();setStage('idle');setPartial('');}};
+ const stop=()=>{
+  const r=recognizer.current;
+  if(stage!=='recording'||!r){abort();setStage('idle');setPartial('');return;}
+  // stop() can emit final text synchronously or never deliver an end event.
+  // Keep accepting final chunks without returning to the recording state.
+  const id=token.current;
+  const recover=()=>{
+   if(token.current!==id||recognizer.current!==r)return;
+   abort();setStage('idle');setPartial('');
+   setNotice(t('ההכתבה נעצרה. בדקו את התמלול והשלימו במקלדת את מה שחסר.','Dictation stopped. Check the transcript and use the keyboard to fill in anything missing.'));
+  };
+  stopping.current=true;
+  setStage('stopping');
+  timeout.current=setTimeout(recover,5000);
+  try{r.stop();}catch{recover();}
+ };
  const close=()=>{if(disabled)return;if((text.trim()||active)&&!window.confirm(t('לבטל את הדיווח הקולי שלא נשמר?','Discard this unsaved voice report?')))return;abort();onClose();};
  const amountLabel=unit==='reps'?t('חזרות','Reps'):unit==='seconds'?t('שניות','Seconds'):t('דקות','Minutes');
  const parse=()=>{const parsed=parseSetDictation(text,{unit,displayUnit,perSide});if(parsed.ok){setReview(parsed.values);setError('');}else setError(({incomplete:t('יש לציין משקל, כמות ו־RPE או RIR.','Specify weight, amount and RPE or RIR.'),ambiguous:t('הדיווח אינו חד משמעי. השאירו ערך אחד לכל שדה.','Report is ambiguous. Use one value per field.'),invalid:t('אחד הערכים מחוץ לטווח התקין.','A value is outside the allowed range.'),unit:t('יחידת הכמות אינה מתאימה לתרגיל.','Amount unit does not match this exercise.'),basis:t('המשקל הכולל / לכל צד אינו תואם להגדרת התרגיל.','Total/per-side load does not match the exercise.')})[parsed.reason]);};

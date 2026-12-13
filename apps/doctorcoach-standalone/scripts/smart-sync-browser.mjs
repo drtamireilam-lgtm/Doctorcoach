@@ -246,6 +246,54 @@ try{
  for(const [index,[transcript,weight,actualRpe]] of reports.entries()){
   await voice('open').click();
   assert.ok(await voice('provider-start').isDisabled());
+  // Some recognition engines deliver a final chunk during stop(), then
+  // never signal end. Keep final text and make manual editing available.
+  if(!index){
+   await reload.evaluate(text=>{
+    window.savedSpeech=window.SpeechRecognition;
+    window.abortCount=0;
+    window.SpeechRecognition=class {
+     processLocally=false;
+     static async available(){return 'available';}
+     start(){this.onstart();}
+     stop(){
+      const result=this.onresult,end=this.onend;
+      result({resultIndex:0,results:[{isFinal:true,0:{transcript:text}},{isFinal:false,0:{transcript:'interim'}}]});
+      window.finishSpeech=end;
+      window.lateSpeech=()=>{
+       result({resultIndex:1,results:[{}, {isFinal:true,0:{transcript:'stale'}}]});
+       end();
+      };
+     }
+     abort(){window.abortCount++;}
+    };
+   },he?'8 חזרות':'8 reps');
+   await voice('start').click();
+   await voice('start').click();
+   const status=voice('input').getByRole('status');
+   assert.equal(await status.innerText(),he?'מסיים תמלול…':'Finishing…');
+   assert.ok(await voice('review').isDisabled());
+   await reload.evaluate(()=>window.finishSpeech());
+   await voice('keyboard').click();
+   assert.equal(await voice('transcript').inputValue(),he?'8 חזרות':'8 reps');
+   assert.equal(await reload.evaluate(()=>window.abortCount),0);
+   await voice('transcript').fill('');
+   await voice('provider-consent').check();
+   await voice('provider-start').click();
+   await voice('start').click();
+   assert.equal(await status.innerText(),he?'מסיים תמלול…':'Finishing…');
+   await reload.waitForFunction(()=>!document.querySelector('[data-set-voice-keyboard]').disabled,null,{timeout:8500});
+   assert.equal(await reload.evaluate(()=>window.abortCount),1);
+   assert.match(await status.innerText(),he?/מקלדת/:/keyboard/);
+   assert.ok(await voice('provider-start').isDisabled());
+   assert.equal(await voice('transcript').inputValue(),he?'8 חזרות':'8 reps');
+   await voice('keyboard').click();
+   await voice('transcript').fill(transcript);
+   await reload.evaluate(()=>{window.lateSpeech();window.SpeechRecognition=window.savedSpeech;});
+   assert.equal(await voice('transcript').inputValue(),transcript);
+   assert.equal(writes,3);
+   console.log('PASS: late final during stop, missing speech end, manual recovery and stale callback isolation.',language);
+  }
   await reload.evaluate(text=>{window.syntheticTranscript=text;},index?transcript:'');
   await voice('provider-consent').check();
   await voice('provider-start').click();
