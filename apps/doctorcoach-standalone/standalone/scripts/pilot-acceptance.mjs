@@ -7,6 +7,7 @@ import {chromium,webkit,devices} from '@playwright/test';
 import {pilotRuntime} from './fixtures/pilot-runtime.mjs';
 import {localPilotTransport} from './fixtures/pilot-browser-transport.mjs';
 import {importFile} from './fixtures/pilot-import-files.mjs';
+import {CONSENT_REVISION} from '../../lib/intake.ts';
 import {defaultPrescription} from '../../lib/training.ts';
 import {nextSetLoad} from '../../lib/set-load.ts';
 
@@ -140,6 +141,13 @@ async function viewAs(page,r,actor,lang){
 async function resumedAccount(page,r,a,b,secretary,lang,width){
  stage=lang+'/'+width+' account change on mobile resume';
  const markerA='FIXTURE-REVIEW-A',markerB='FIXTURE-REVIEW-B',now=new Date().toISOString();
+ // A local, scheduled appointment exercises the real notification feed and its
+ // portaled popover without sending anything to Calendar or a user.
+ await r.db.prepare("INSERT INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,'notifications',?,1,?)")
+  .bind(randomUUID(),b.id,CONSENT_REVISION,now).run();
+ await r.db.prepare(`INSERT INTO care_appointments(id,client_id,client_name,service_id,title,provider,duration,price_agorot,preference,state,starts_at,ends_at,created_at,updated_at)
+  VALUES(?,?,'Synthetic B','medical-video','Fixture','Fixture',30,0,'','scheduled',?,?,?,?)`)
+  .bind(randomUUID(),b.id,new Date(Date.now()+3600000).toISOString(),new Date(Date.now()+5400000).toISOString(),now,now).run();
  for(const [actor,response] of [[a,markerA],[b,markerB]]){
   await r.db.prepare("INSERT INTO medical_reviews(id,client_id,flags_json,urgency,state,response,reviewer,created_at,updated_at) VALUES(?,?,'[]','routine','cleared',?,'Fixture',?,?)")
    .bind(randomUUID(),actor.id,response,now,now).run();
@@ -206,19 +214,43 @@ async function resumedAccount(page,r,a,b,secretary,lang,width){
  await exercise.waitFor({state:'attached'});
  assert.equal(await exercise.isVisible(),false,'cannot open a different workspace before verification');
  await retry.click();await exercise.waitFor();await newReview.waitFor();
+ const bell=page.locator('.dc-notification-trigger');
+ const appointment=page.locator('[data-notification-kind="appointment"]');
+ await bell.click();await appointment.waitFor();
  await page.waitForLoadState('networkidle');
  await disconnectedRestore();
  await page.locator('#dc-session-check').waitFor({state:'detached'});
  assert.equal(await exercise.isVisible(),true,'keep the open workout available offline');
  assert.equal(await newReview.count(),0,'no medical review in offline workout');
+ assert.equal(await appointment.count(),0,'appointment details retained during offline workout');
+ assert.equal(await bell.count(),0,'notification center accessible before identity check');
+ const refreshed=page.waitForResponse(res=>new URL(res.url()).pathname==='/api/notifications'&&res.status()===200);
+ await page.locator('.dc-workout-sync > button').click();
+ assert.equal((await (await refreshed).json()).ownerId,b.id);
+ await bell.waitFor();
+ assert.equal(await appointment.count(),0,'previously open notification must stay closed');
+ await bell.click();await appointment.waitFor();
+ // Switch synthetic cookies while the popover is open, then lose the
+ // session check. A can only open its own notification feed after retry.
+ await setFixtureSession(page,r,a);
+ await disconnectedRestore();
+ await page.locator('#dc-session-check').waitFor({state:'detached'});
+ assert.equal(await page.locator('.dc-notification-center').count(),0);
+ assert.equal(await bell.count(),0);
  await page.evaluate(()=>location.hash='#messages');
- await retry.waitFor();await retry.click();await newReview.waitFor();await search.waitFor();
+ await retry.waitFor();await retry.click();await oldReview.waitFor();await search.waitFor();
+ const feedA=page.waitForResponse(res=>new URL(res.url()).pathname==='/api/notifications'&&res.status()===200);
+ await bell.click();
+ assert.equal((await (await feedA).json()).ownerId,a.id);
+ await page.locator('.dc-notification-center').waitFor();
+ assert.equal(await appointment.count(),0,'B appointment visible to A');
+ await setFixtureSession(page,r,b);await resume(b);await newReview.waitFor();await search.waitFor();
  await page.context().clearCookies();await resume(null,401);
  await newReview.waitFor({state:'detached'});
  assert.equal(await newReview.count(),0,'medical response still mounted after sign-out');
  assert.equal(await search.count(),0,'previous inbox still mounted after sign-out');
  assert.equal(new URL(page.url()).hash,'#messages');
- check(stage,{hiddenDuringVerification:true,offlineWorkoutPreserved:true,retryAfterUnavailable:true,previousReviewCleared:true,inboxReset:true,sameAccountPreserved:true,simulatedPageRestore:true});
+ check(stage,{hiddenDuringVerification:true,offlineWorkoutPreserved:true,offlineAppointmentsHidden:true,retryAfterUnavailable:true,previousReviewCleared:true,inboxReset:true,sameAccountPreserved:true,simulatedPageRestore:true});
 }
 async function manage(r,owner,key,coachKey){
  const users=await owner.json('/api/user-management');const user=users.users.find(u=>u.user_id===r.identities[key].id);
