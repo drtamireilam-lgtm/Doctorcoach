@@ -128,10 +128,49 @@ export function useTraining() {
       else if(error instanceof ApiError&&error.status===0&&currentServer.current.ownerId&&currentServer.current.session){setConnection(true);setNotice('אין חיבור. אפשר לתעד סטים באימון שכבר פתוח במכשיר.');}
       else { setAuth('error'); setNotice((error as Error).message); }
       return false;
-    } finally {refreshInProgress.current=false;if(sequence===refreshSequence.current)setRefreshing(false);}
+    } finally {refreshInProgress.current=false;setRefreshing(false);}
   }, [clearAccount,replaceQueue,setConnection]);
   useEffect(() => {let mounted=true;queueMicrotask(()=>{if(mounted)void refresh();});return()=>{mounted=false;};}, [refresh]);
-  useEffect(()=>{const online=()=>{void refresh();},lost=()=>{if(currentServer.current.ownerId&&currentServer.current.session)setConnection(true);};window.addEventListener('online',online);window.addEventListener('offline',lost);window.addEventListener('focus',online);return()=>{window.removeEventListener('online',online);window.removeEventListener('offline',lost);window.removeEventListener('focus',online);};},[refresh,setConnection]);
+  // Mobile browsers can resume without focus or restore a cached page without
+  // remounting. A read started before suspension cannot validate the new session.
+  const [resumePending,setResumePending]=useState(false);
+  useEffect(()=>{
+    let suspendedRead:number|undefined;
+    const suspend=()=>{suspendedRead=refreshInProgress.current?refreshSequence.current:undefined;};
+    const resume=()=>{
+      if(document.visibilityState!=='visible')return;
+      if(lock.current){setResumePending(true);return;}
+      if(!refreshInProgress.current){void refresh();return;}
+      if(suspendedRead===refreshSequence.current){
+        // Discard the stale read. Keep its lock until finally so replay stays serial.
+        ++refreshSequence.current;
+        setResumePending(true);
+      }
+    };
+    const visibility=()=>{if(document.visibilityState==='visible')resume();else suspend();};
+    const restore=(event:PageTransitionEvent)=>{if(event.persisted)resume();};
+    const online=()=>{void refresh();};
+    const lost=()=>{if(currentServer.current.ownerId&&currentServer.current.session)setConnection(true);};
+    window.addEventListener('online',online);
+    window.addEventListener('offline',lost);
+    window.addEventListener('focus',resume);
+    window.addEventListener('pagehide',suspend);
+    window.addEventListener('pageshow',restore);
+    document.addEventListener('visibilitychange',visibility);
+    return()=>{
+      window.removeEventListener('online',online);
+      window.removeEventListener('offline',lost);
+      window.removeEventListener('focus',resume);
+      window.removeEventListener('pagehide',suspend);
+      window.removeEventListener('pageshow',restore);
+      document.removeEventListener('visibilitychange',visibility);
+    };
+  },[refresh,setConnection]);
+  useEffect(()=>{
+    if(!resumePending||busy||refreshing)return;
+    setResumePending(false);
+    if(document.visibilityState==='visible')void refresh();
+  },[resumePending,busy,refreshing,refresh]);
   useEffect(()=>{if(!offline&&(!queuedSets.length||syncIssue))return;const id=setInterval(()=>{if(navigator.onLine&&document.visibilityState==='visible')void refresh();},30000);return()=>clearInterval(id);},[offline,queuedSets.length,syncIssue,refresh]);
   useEffect(() => { if (!notice) return; const id = setTimeout(() => setNotice(''), 6000); return () => clearTimeout(id); }, [notice]);
   async function mutate<T>(work: () => Promise<T>,onError?:(error:Error)=>void,deviceSet=false): Promise<T|null> {

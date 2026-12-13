@@ -20,13 +20,14 @@ await writeFile(join(dir,'index.html'),'<html><meta charset="utf-8"><meta name="
 await writeFile(join(dir,'main.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {useTraining} from '../../hooks/use-training';import {WorkoutSyncStatus} from '../../components/workout-sync-status';import {WorkoutWorkspace} from '../../components/training-workspace';import {LanguageProvider} from '../../components/language-provider';import * as cache from '../../lib/workout-sync-cache';
 function App(){const c=useTraining();window.__sync=c;window.__cache=cache;return <WorkoutWorkspace controller={c} go={()=>{}}/>}
 createRoot(document.getElementById('root')).render(<LanguageProvider><App/></LanguageProvider>);`);
-let writes=0,committedWrites=0,denied=false,server,browser;
+let reads=0,writes=0,committedWrites=0,denied=false,server,browser;
 try{
  server=await createServer({configFile:false,root:dir,cacheDir:join(dir,'cache'),define:{'process.env.NEXT_PUBLIC_DC_ANATOMY_TARGET':JSON.stringify('local-development')},publicDir:resolve('public'),plugins:[react(),{name:'synthetic-workout-api',configureServer(vite){
  vite.middlewares.use(async(req,res,next)=>{
   const url=new URL(req.url,'http://localhost');if(!url.pathname.startsWith('/api/'))return next();
   const respond=(code,data)=>{res.statusCode=code;res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));};
   try{
+   if(url.pathname==='/api/training/bootstrap'&&req.method==='GET')reads++;
    if(denied&&['/api/training','/api/training/bootstrap'].includes(url.pathname))return respond(401,{error:'signed out'});
    if(url.pathname==='/api/training/bootstrap'&&req.method==='GET')return respond(200,{program:{items:[prescription],split:null,access:{canStart:true,canBuild:true,mode:'self',programId:null},workoutPreference:{mode:'fixed',version:0}},feed:await f.training.feed(client.userId),logs:[],favorites:[]});
    if(url.pathname==='/api/program')return respond(200,{items:[prescription],split:null,access:{canStart:true,canBuild:true,mode:'self',programId:null},workoutPreference:{mode:'fixed',version:0}});
@@ -70,6 +71,66 @@ try{
  await reload.evaluate(async()=>window.__sync.refresh());await reload.waitForFunction(()=>window.__sync.queuedSets.length===0&&window.__sync.feed.active.completedSets===3);assert.equal(writes,3);assert.equal(committedWrites,3);assert.equal((await f.training.feed(client.userId)).active.version,started.version+3);
  // CAS prevents a late ack from deleting a different revision, real IndexedDB.
  const cas=await reload.evaluate(async()=>{const cache=window.__cache,context={ownerId:'cas',sessionId:'demo',exerciseId:'bench',occurrenceId:'slot',setIndex:0};const base={done:false,amount:8,weight:20,actualRpe:null,targetRpe:8,painDuring:null},entry={...context,key:JSON.stringify(['cas','demo','slot','bench',0]),revision:'a',fingerprint:'sample',createdAt:1,base,desired:{...base,done:true}};const first=await cache.queueWorkoutSet(entry),duplicate=await cache.queueWorkoutSet({...entry,revision:'b'}),wrongAck=await cache.acknowledgeQueuedSet({...entry,revision:'b'}),remaining=(await cache.queuedWorkoutSets('cas')).length;await cache.acknowledgeQueuedSet(entry);return {first,duplicate,wrongAck,remaining};});assert.deepEqual(cas,{first:true,duplicate:false,wrongAck:false,remaining:1});
- denied=true;await reload.evaluate(async()=>window.__sync.refresh());await reload.waitForFunction(()=>window.__sync.auth==='required');assert.equal(await reload.locator('.set-line').count(),0);
- assert.deepEqual(errors,[]);console.log('PASS: actual workout UI + real IndexedDB, offline two sets, separate pending status, finish blocked, close/reopen + sequential sync, lost-response deduplication, CAS and logout isolation.');
+ // Simulate mobile lifecycle events without a window focus event.
+ reload.on('pageerror',e=>errors.push(e.message));
+ const beforeResume=reads;
+ await reload.evaluate(()=>{
+  Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
+  document.dispatchEvent(new Event('visibilitychange'));
+  window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:false}));
+ });
+ assert.equal(await reload.evaluate(()=>window.__sync.busy),false);
+ denied=true;
+ await reload.evaluate(()=>{
+  delete document.visibilityState;
+  if(document.visibilityState!=='visible')throw Error('Expected foreground document');
+  document.dispatchEvent(new Event('visibilitychange'));
+ });
+ await reload.waitForFunction(()=>window.__sync.auth==='required',null,{timeout:5000});
+ assert.equal(reads,beforeResume+1);
+ assert.equal(await reload.locator('.set-line').count(),0);
+ assert.equal(await reload.evaluate(()=>window.__sync.feed.active),null);
+ // A restored page can be shown without another visibilitychange. Read the
+ // session again and coalesce the simultaneous focus event into that read.
+ denied=false;
+ await reload.evaluate(()=>{
+  window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+ });
+ await reload.waitForFunction(()=>window.__sync.auth==='ready'&&window.__sync.feed.active?.completedSets===3,null,{timeout:5000});
+ assert.equal(reads,beforeResume+2);
+ denied=true;
+ await reload.evaluate(()=>{
+  window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+  window.dispatchEvent(new Event('focus'));
+ });
+ await reload.waitForFunction(()=>window.__sync.auth==='required',null,{timeout:5000});
+ assert.equal(reads,beforeResume+3);
+ assert.equal(writes,3);
+ assert.equal(await reload.locator('.set-line').count(),0);
+ // Hold a valid read across suspension, then expire the synthetic session.
+ // The pre-suspension read must not repopulate the signed-out workout.
+ denied=false;
+ let release,arrived;
+ const held=new Promise(resolve=>{release=resolve;});
+ const intercepted=new Promise(resolve=>{arrived=resolve;});
+ await reload.route('**/api/training/bootstrap',async route=>{
+  const response=await route.fetch();
+  arrived(response.status());
+  await held;
+  await route.fulfill({response});
+ },{times:1});
+ await reload.evaluate(()=>{window.__oldRead=window.__sync.refresh();});
+ assert.equal(await intercepted,200);
+ denied=true;
+ await reload.evaluate(()=>{
+  window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+  window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+ });
+ release();
+ assert.equal(await reload.evaluate(()=>window.__oldRead),false);
+ await reload.waitForFunction(()=>window.__sync.auth==='required'&&!window.__sync.busy,null,{timeout:5000});
+ assert.equal(reads,beforeResume+5);
+ assert.equal(writes,3);
+ assert.equal(await reload.evaluate(()=>window.__sync.feed.active),null);
+ assert.deepEqual(errors,[]);console.log('PASS: actual workout UI + real IndexedDB, offline two sets, separate pending status, finish blocked, close/reopen + sequential sync, lost-response deduplication, CAS, synthetic visibility and persisted page restore with logout isolation.');
 }finally{await browser?.close();await server?.close();for(const fn of cleanup)fn();}
