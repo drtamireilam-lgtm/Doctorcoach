@@ -284,3 +284,15 @@ Code 683b20708f6839c706206caf5502f72db9b32aaf. On the 19828af local Chromium bui
 - 173 focused tests passed with no skips. TypeScript, isolated build and configuration, local Worker smoke and home bundle budget passed (1,820,891 raw bytes, 475,544 gzip).
 
 See [draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) for head CI. Keep [pilot](doctorcoach-6-pilot-he.md) on hold. The new physical test covers app-switcher previews, real radio loss and account changes. These, real microphone and external provider acceptance remain open without physical devices and isolated test providers. Signed-in LAB testing requires an approved candidate deployment. No deployment or merge.
+
+## 2026-12-13 | Recover the next manual edit after the draft database closes
+
+Rechecked [#140](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/140) ancestry and the [launch checklist](2026-12-06-final-launch-readiness.md). Cloudflare serves 100% of isolated LAB on Worker 187, version 5633415d-80fe-41dd-ad94-7a92d6cad0af. Kept e7ef497 as the base. Main 748e9ff and draft 4608f90 were unchanged. All seven workflows passed on the previous draft.
+
+Code 3cb2f84ff4bf9f17ab34e38bdee43f66a3b38462. In local Chromium on 4608f90, after simulating an unexpected IndexedDB connection close while offline, the next manual edit to 96.375 kg triggered a device save warning. No draft was stored. Reopening showed the previous 97.5 kg recommendation. The draft store retained the closed connection until page reload.
+
+- Invalidate only the matching cached connection on close or version change. Open a new connection on the next operation. Existing owner, session and revision checks remain unchanged. This covers writes after the close event. It does not recover an already aborted write or erased storage.
+- The connection lifecycle test failed on the old code and passed after the fix, including a delayed close from the old connection. All 121 targeted tests passed. TypeScript, isolated build and configuration, local Worker smoke and home bundle budget passed (1,820,916 raw bytes, 475,545 gzip).
+- Used synthetic accounts, the React workout UI, real browser IndexedDB and a disposable SQLite server. Simulated disconnection and a database close event. HE and EN at 390 × 844 passed in Chromium (full sync journey) and WebKit (focused touch emulation). Correcting set one from RPE 6 to 9 at target 8 changed the suggested 105 kg to 97.5. Entering 96.375 manually offline persisted before leaving, with zero server writes. Reopening online saved the draft exactly once, with the set unfinished and actual RPE empty. A further effort correction and reload retained 96.375 kg.
+
+See [draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) for head CI. Keep [pilot](doctorcoach-6-pilot-he.md) on hold. Physical iPhone and Android storage interruptions, app switching, real microphone and external provider checks require unavailable devices or isolated test accounts. Signed-in LAB acceptance requires an approved candidate deployment. No deployment or merge.
