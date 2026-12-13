@@ -59,3 +59,17 @@ test('no IndexedDB fails explicitly; nothing claims local persistence',async()=>
  await assert.rejects(cache.queuedWorkoutSets('owner'),/Offline storage unavailable/);
  assert.deepEqual(await cache.queuedWorkoutSets('owner','if-supported'),[]);
 });
+
+test('late conflict retains both queued entries and stops before a second write',async()=>{
+ const entries=[{...q(),createdAt:1},{...q(1),createdAt:2}];
+ const changed=apply(session,action(0,{weight:56}));
+ let writes=0,acks=0;
+ const r=await reconcileWorkoutQueue('owner',session,[],entries,async()=>{writes++;return changed;},async()=>{acks++;return true;});
+ assert.equal(writes,1);assert.equal(acks,0);
+ assert.equal(r.session,changed);assert.deepEqual(r.conflicts,[entries[0]]);
+ assert.deepEqual(r.remaining,entries);
+ for(const invalid of [{...changed,id:'other'},{...changed,version:session.version},{...changed,status:'completed'}]){
+  const other=await reconcileWorkoutQueue('owner',session,[],entries,async()=>invalid,async()=>assert.fail('unexpected acknowledgement'));
+  assert.equal(other.session,session);assert.deepEqual(other.remaining,entries);assert.ok(other.error);
+ }
+});

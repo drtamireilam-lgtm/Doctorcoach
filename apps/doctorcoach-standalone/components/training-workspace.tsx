@@ -2,7 +2,7 @@
 import {StartButton} from './start-workout-button';
 export {StartButton} from './start-workout-button';
 import {WorkoutSyncStatus} from './workout-sync-status';
-import {localWorkoutView} from '../lib/workout-sync';
+import {localWorkoutView,matchQueuedSet} from '../lib/workout-sync';
 import {SmartExerciseSwap} from './smart-exercise-swap';
 import {TrainingCalendar} from './training-calendar';
 import {anatomy3dLabEnabled} from '../lib/anatomy-lab';
@@ -150,7 +150,9 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,focusMode}:{item:S
   const [upcomingOpen,setUpcomingOpen]=useState(false);
   const english=useLanguage().language==='en';
   const entryBody=useRef<HTMLDivElement>(null),editButton=useRef<HTMLButtonElement>(null),focusWasInEntry=useRef(false);
-  const pendingSync=!!controller.queuedSets?.some(q=>q.sessionId===controller.feed.active?.id&&q.exerciseId===item.exerciseId&&q.occurrenceId===planItemKey(item)&&q.setIndex===index);
+  const queued=controller.queuedSets?.find(q=>q.sessionId===controller.feed.active?.id&&q.exerciseId===item.exerciseId&&q.occurrenceId===planItemKey(item)&&q.setIndex===index);
+  const pendingSync=!!queued;
+  const serverConflict=queued&&controller.feed.ownerId&&matchQueuedSet(queued,controller.feed.ownerId,controller.feed.active)==='conflict';
   const [discarding,setDiscarding]=useState(false),rowBusy=controller.busy||discarding||pendingSync;
   const [voiceOpen,setVoiceOpen]=useState(false),voiceSnapshot=useRef(''),voiceSaving=useRef(false);const entryBusy=rowBusy||voiceOpen;
   const [autoNextLoad,setAutoNextLoad]=useState(true);const [step,setStep]=useState(0);const [videoOpen,setVideoOpen]=useState(false);const saved=item.results[index],savedTarget=targetRpeForSet(item,index);const [draft,setDraft]=useState({...saved,targetRpe:savedTarget});
@@ -229,11 +231,11 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,focusMode}:{item:S
   },[compactSaved,rowBusy]);
   return <Localize><div id={active?workoutSetAnchor(active.id,item,index):undefined} tabIndex={-1} aria-label={`סט ${index+1} של ${item.name}`} className={`set-line smart-set-line ${saved.done?'done':''} ${isNext?'next-pending-set':''}`}>
    {saved.done&&<div className="completed-set-summary" data-completed-summary>
-    <div><strong data-no-translate>{english?'Set':'סט'} {index+1} · {pendingSync?(english?'Saved on device — pending sync':'נשמר במכשיר — ממתין לסנכרון'):(english?'Saved':'נשמר')}</strong><p><bdi dir="ltr">{saved.weight!=null?`${number(fromKg(saved.weight,displayUnit))} ${displayUnit}${item.load?.basis==='per-side'?' לכל צד':''} × `:''}{saved.amount??'—'} {unitLabels[item.unit]}</bdi></p><small>{effortTarget({...item,targetRpe:savedTarget})} · {effortName(item.effortScale)} בפועל: {effortValue(saved.actualRpe,item.effortScale)??'—'}</small>{saved.painDuring!=null&&<p className={saved.painDuring>0?'care-error':'care-muted'}>כאב שדווח בסט: <bdi>{saved.painDuring}/10</bdi></p>}</div>
+    <div><strong data-no-translate>{english?'Set':'סט'} {index+1} · {serverConflict?(english?'On server':'בשרת'):pendingSync?(english?'Saved on device — pending sync':'נשמר במכשיר — ממתין לסנכרון'):(english?'Saved':'נשמר')}</strong><p><bdi dir="ltr">{saved.weight!=null?`${number(fromKg(saved.weight,displayUnit))} ${displayUnit}${item.load?.basis==='per-side'?' לכל צד':''} × `:''}{saved.amount??'—'} {unitLabels[item.unit]}</bdi></p><small>{effortTarget({...item,targetRpe:savedTarget})} · {effortName(item.effortScale)} בפועל: {effortValue(saved.actualRpe,item.effortScale)??'—'}</small>{saved.painDuring!=null&&<p className={saved.painDuring>0?'care-error':'care-muted'}>כאב שדווח בסט: <bdi>{saved.painDuring}/10</bdi></p>}</div>
     <button type="button" ref={editButton} className="set-edit" aria-expanded={!compactSaved} aria-controls={entryId} disabled={rowBusy||dirty||!!recovered} onClick={()=>setEditingCompleted(v=>!v)}>{compactSaved?'עריכת סט':'סגירת העריכה'}</button>
     {compactSaved&&!pendingSync&&<><NextSetCalculation item={item} index={index} suggestion={suggestion} expanded={suggestion.calculatedWeight===null}/>{pending&&<button type="button" className="button secondary set-next" disabled={rowBusy||hasOtherDraft} onClick={()=>revealWorkoutTarget(pending.anchor)}>{pending.kind==='set'?'לסט הבא':'להמשך האימון'}</button>}</>}
    </div>}
-   {pendingSync&&!saved.done&&<p data-no-translate role="status" className="care-muted">{english?'Saved on device — pending sync':'נשמר במכשיר — ממתין לסנכרון'}</p>}{compactUpcoming&&<div className="dc-upcoming-set" data-no-translate><div><strong>{english?'Set':'סט'} {index+1}</strong><small>{english?'Coming up':'בהמשך האימון'}</small></div><button type="button" className="set-edit" aria-expanded={false} aria-controls={entryId} onClick={()=>setUpcomingOpen(true)}>{english?'Open set':'פתיחת סט'}</button></div>}
+   {pendingSync&&!saved.done&&<p data-no-translate role="status" className="care-muted">{serverConflict?(english?'Review the local entry before syncing':'יש לבדוק את העריכה במכשיר לפני סנכרון'):english?'Saved on device — pending sync':'נשמר במכשיר — ממתין לסנכרון'}</p>}{compactUpcoming&&<div className="dc-upcoming-set" data-no-translate><div><strong>{english?'Set':'סט'} {index+1}</strong><small>{english?'Coming up':'בהמשך האימון'}</small></div><button type="button" className="set-edit" aria-expanded={false} aria-controls={entryId} onClick={()=>setUpcomingOpen(true)}>{english?'Open set':'פתיחת סט'}</button></div>}
    <div className="set-entry-body" id={entryId} ref={entryBody} hidden={compactSaved||compactUpcoming} onFocusCapture={()=>{focusWasInEntry.current=true;}} onBlurCapture={e=>{if(e.relatedTarget&&!e.currentTarget.contains(e.relatedTarget as Node))focusWasInEntry.current=false;}}>
    {isNext&&<strong className="next-set-badge">הסט הבא לביצוע</strong>}
    {pendingLoad&&<PendingSetLoad assessment={pendingLoad} disabled={entryBusy||hasOtherDraft||!!recovered} onRefresh={()=>{if(active)editDraft(automaticSetDraft(item,index,active,draft,true,toKg(step,displayUnit)));}}/>}

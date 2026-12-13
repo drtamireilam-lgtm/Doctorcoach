@@ -1,7 +1,7 @@
 'use client';
 import {useLanguage} from './language-provider';
 import type {TrainingController} from '../hooks/use-training';
-import {matchQueuedSet} from '../lib/workout-sync';
+import {matchQueuedSet,serverSetForQueue,type QueuedSet} from '../lib/workout-sync';
 import {CloudOff,RefreshCw,Clock3} from 'lucide-react';
 export function WorkoutSyncStatus({controller}:{controller:TrainingController}){
  const en=useLanguage().language==='en',t=(h:string,e:string)=>en?e:h;
@@ -9,6 +9,12 @@ export function WorkoutSyncStatus({controller}:{controller:TrainingController}){
  if(controller.auth!=='ready'||(!entries.length&&!offline))return null;
  const session=controller.feed.active,owner=controller.feed.ownerId;
  const blocked=entries.filter(q=>!owner||matchQueuedSet(q,owner,session)==='conflict'||controller.syncIssue);
+ const values=(fields:QueuedSet['desired'])=><>
+  {fields.done?t('הושלם','Complete'):t('לא הושלם','Incomplete')} · <bdi>{fields.weight==null?'—':fields.weight+' kg'} × {fields.amount??'—'}</bdi>
+  {' · '}{t('יעד','Target')} <bdi>RPE {fields.targetRpe??'—'}</bdi> · {t('בפועל','Actual')} <bdi>RPE {fields.actualRpe??'—'}</bdi>
+  {fields.weightSource&&<> · {fields.weightSource==='manual'?t('משקל ידני','Manual weight'):t('משקל אוטומטי','Automatic weight')}</>}
+  {fields.painDuring!=null&&<> · {t('כאב','Pain')} <bdi>{fields.painDuring}/10</bdi></>}
+ </>;
  return <section className="panel dc-workout-sync" data-no-translate aria-label={t('סנכרון אימון','Workout sync')}>
   <div className="dc-workout-sync-heading">{offline?<CloudOff size={24}/>:<Clock3 size={24}/>}<div>
    <strong>{offline?t('ללא חיבור — תיעוד במכשיר','Offline — device logging'):t('סטים ממתינים לאישור השרת','Sets waiting for server confirmation')}</strong>
@@ -16,7 +22,15 @@ export function WorkoutSyncStatus({controller}:{controller:TrainingController}){
   </div></div>
   <p>{t('סטים שמסומנים כשמורים במכשיר עדיין אינם בהיסטוריית החשבון. כשהחיבור חוזר נבדוק את הגרסה בשרת ונסנכרן ללא כפילויות. סיום האימון דורש אישור מהשרת.','Sets marked saved on this device are not yet in account history. When the connection returns, the server version is checked and sets are synced without duplicates. Finishing the workout requires server confirmation.')}</p>
   {blocked.length>0&&<div role="alert"><strong>{t('נדרשת בדיקה לפני סנכרון','Review required before sync')}</strong><p>{t('השינוי נשמר במכשיר. אם האימון או הערכים בשרת השתנו, לא נדרוס אותם אוטומטית.','Your changes remain on this device. If the workout or server values changed, they will not be overwritten automatically.')}</p>
-   {blocked.map(q=><div className="dc-workout-sync-entry" key={q.key}><div><bdi>{session?.items.find(i=>i.occurrenceId===q.occurrenceId&&i.exerciseId===q.exerciseId)?.name??q.exerciseId}</bdi> · {t('סט','Set')} {q.setIndex+1}<small><bdi>{q.desired.weight} kg · {q.desired.amount} · RPE {q.desired.actualRpe??'—'}</bdi></small></div><button className="button secondary" type="button" disabled={offline||controller.busy} onClick={()=>{if(window.confirm(t('למחוק את הפריט המקומי בלבד? הערכים בשרת לא ישתנו.','Discard this local entry only? Server values will not change.')))void controller.discardQueuedSet(q);}}>{t('הסר מהתור','Discard local entry')}</button></div>)}
+   {blocked.map(q=>{
+    const server=owner?serverSetForQueue(q,owner,session):null;
+    return <div className="dc-workout-sync-entry" key={q.key}>
+     <div><bdi>{server?.name??q.exerciseId}</bdi> · {t('סט','Set')} {q.setIndex+1}
+      <small data-sync-value="device"><strong>{t('במכשיר','On device')}</strong> · {values(q.desired)}</small>
+      {server&&owner&&matchQueuedSet(q,owner,session)==='conflict'&&<small data-sync-value="server"><strong>{t('בשרת','On server')}</strong> · {values(server.fields)}</small>}
+     </div>
+     <button className="button secondary" type="button" disabled={offline||controller.busy} onClick={()=>{if(window.confirm(t('למחוק את הפריט המקומי בלבד? הערכים בשרת לא ישתנו.','Discard this local entry only? Server values will not change.')))void controller.discardQueuedSet(q);}}>{t('הסר מהתור','Discard local entry')}</button></div>;
+   })}
   </div>}
   <button className="button secondary" type="button" disabled={controller.busy} onClick={()=>void controller.refresh()}><RefreshCw size={16}/>{t('בדוק חיבור וסנכרן','Check connection and sync')}</button>
  </section>;

@@ -36,10 +36,15 @@ export function validQueuedSet(value:unknown):value is QueuedSet{
  if(!value||typeof value!=='object')return false;const q=value as QueuedSet;
  return [q.ownerId,q.sessionId,q.exerciseId,q.occurrenceId,q.revision,q.fingerprint].every(v=>typeof v==='string'&&v.length>0)&&Number.isInteger(q.setIndex)&&q.setIndex>=0&&q.setIndex<20&&q.key===cachedSetKey(q)&&Number.isFinite(q.createdAt)&&validSnapshot(q.base,true)&&validSnapshot(q.desired);
 }
+export function serverSetForQueue(q:QueuedSet,owner:string,session:TrainingSession|null){
+ if(!validQueuedSet(q)||q.ownerId!==owner||!session||q.sessionId!==session.id)return null;
+ const item=find(session,q);
+ if(!item||identity(session,item)!==q.fingerprint)return null;
+ return {name:item.name,fields:snapshot(item,q.setIndex)};
+}
 export function matchQueuedSet(q:QueuedSet,owner:string,session:TrainingSession|null):QueueMatch{
- if(!validQueuedSet(q)||q.ownerId!==owner||!session||q.sessionId!==session.id)return 'conflict';
- const item=find(session,q);if(!item||identity(session,item)!==q.fingerprint)return 'conflict';
- const current=snapshot(item,q.setIndex);
+ const current=serverSetForQueue(q,owner,session)?.fields;
+ if(!current||!session)return 'conflict';
  if(same(q.desired,current))return 'acknowledged';
  if(session.status!=='active'||!same(q.base,current))return 'conflict';
  return 'pending';
@@ -68,7 +73,15 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
    if(match==='pending'){
     if(!session||candidate!==session)throw new Error('Workout is not active');
     const next=await write(queuedSetPayload(q,session));
-    if(next.id!==session.id||matchQueuedSet(q,owner,next)!=='acknowledged')throw new Error('Workout save could not be confirmed');
+    if(next.id!==session.id||next.status!=='active'||!(next.version>session.version))throw new Error('Unexpected workout revision');
+    const outcome=matchQueuedSet(q,owner,next);
+    if(outcome!=='acknowledged'){
+     // The owner-scoped PATCH can return a newer snapshot on a version conflict.
+     // Keep the unconfirmed edits for review, but never render the stale bootstrap over it.
+     if(outcome==='conflict')conflicts.push(q);
+     session=next;
+     throw new Error('Workout save could not be confirmed');
+    }
     session=next;
    }
    if(await ack(q))acknowledged.push(q);else remaining.push(q);

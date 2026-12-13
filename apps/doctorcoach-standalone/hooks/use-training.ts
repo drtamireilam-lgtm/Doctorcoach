@@ -360,6 +360,7 @@ export function useTraining() {
     try{return await withWorkoutWriteLock(q.sessionId,async()=>{
       if(!await acknowledgeQueuedSet(q)){setNotice('התור השתנה בחלון אחר. רעננו.');return false;}
       replaceQueue(queueRef.current.filter(x=>x.key!==q.key||x.revision!==q.revision));
+      if(!queueRef.current.length)setSyncIssue(false);
       const cached=pendingDrafts.current[q.key];if(cached&&sameDraftFields(cached.fields,q.desired))await forgetDraft(cached);
       return true;
     },()=>{otherTabBusy();return false;});}catch{setNotice('לא ניתן להסיר את העריכה מהמכשיר.');return false;}finally{lock.current=false;setBusy(false);}

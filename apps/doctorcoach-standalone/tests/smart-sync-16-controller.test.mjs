@@ -262,8 +262,18 @@ for(const same of [true,false])test('replay racing a late '+(same?'matching':'di
  assert.equal(current.version,committed.version);
  assert.equal(current.completedSets,1);
  assert.equal(current.items[0].results[0].weight,same?57.125:56);
+ assert.equal(reload().feed.active.version,current.version);
+ if(!same){
+  const [pending]=reload().queuedSets;
+  assert.equal(pending.desired.weight,57.125);
+  assert.equal(domain.matchQueuedSet(pending,client.userId,reload().feed.active),'conflict');
+  assert.equal(reload().feed.active.items[0].results[0].weight,56);
+  assert.ok(await reload().discardQueuedSet(pending));
+  assert.equal(reload().syncIssue,false);
+  assert.equal(reload().feed.active.items[0].results[0].weight,56);
+  assert.equal(s.state.writes,1);
+ }
  if(same){
-  assert.equal(reload().feed.active.version,current.version);
   assert.ok(await reload().patch({action:'finish',after:0}));
   assert.equal((await s.f.training.feed(client.userId)).history.length,1);
  }
