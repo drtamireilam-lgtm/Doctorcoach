@@ -13,7 +13,8 @@ import type {TrainingBootstrap} from '../lib/training-bootstrap';
 import {customId} from '../lib/custom-exercise-types';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {flushSync} from 'react-dom';
-import { defaultPrescription,workCompletion,targetRpeForSet,resolveSessionExercise } from '../lib/training';
+import {finishFeedback,type FinishFeedback} from '../lib/workout-finish';
+import { defaultPrescription,workCompletion,targetRpeForSet,resolveSessionExercise,isScore } from '../lib/training';
 import type { LegacyLog, PlanItem, TrainingFeed, TrainingSession,SessionExercise,SetResult } from '../lib/training';
 const emptyFeed: TrainingFeed = { active: null, history: [], stats: { total: 0, week: 0, sets: 0 } };
 class ApiError extends Error {
@@ -74,6 +75,14 @@ async function requestBootstrap(deadline:number,previousOwner?:string):Promise<T
  }
  return verifiedTraining({program,feed,logs:l.logs,favorites:f.favorites});
 }
+type FinishAttempt={ownerId:string;id:string;version:number;after:number;feedback:FinishFeedback|null};
+// An idempotent finish returns the first saved summary, even when a later
+// request supplied different feedback. Compare the normalized values.
+function finishStatus(attempt:FinishAttempt,saved:TrainingSession){
+ if(attempt.after!==saved.after||(attempt.feedback?.effort??null)!==(saved.finishFeedback?.effort??null)||
+    (attempt.feedback?.note??'')!==(saved.finishFeedback?.note??''))return 'different';
+ return saved.version===attempt.version+1?'confirmed':'updated';
+}
 type ExerciseReviewReason='draft'|'unavailable'|'queued';
 type DraftRevision=Pick<CachedSetDraft,'key'|'revision'>;
 function sessionDraftMode(ownerId:string,session:TrainingSession,record:CachedSetDraft){
@@ -105,6 +114,12 @@ export function useTraining() {
   const suspended=useRef(false);
   const [resumeStatus,setResumeStatus]=useState<'checking'|'retry'|null>(null);
   const [auth, setAuth] = useState<'loading'|'ready'|'required'|'error'>('loading');
+  const [finishAttempt,setFinishAttempt]=useState<FinishAttempt|null>(null);
+  const dismissFinishReview=useCallback(()=>setFinishAttempt(null),[]);
+  const submitted=auth==='ready'&&finishAttempt?.ownerId===feed.ownerId?finishAttempt:null;
+  const receipt=submitted&&feed.active?.id!==submitted.id?feed.history.find(s=>s.id===submitted.id&&s.status==='completed'):null;
+  const finishReview=submitted&&receipt?{submitted,saved:receipt,status:finishStatus(submitted,receipt)}:null;
+  const checkingFinish=!!submitted&&feed.active?.id===submitted.id;
   const [notice, setNotice] = useState('');
   const [startError,setStartError]=useState('');
   const [busy, setBusy] = useState(false);
@@ -112,7 +127,7 @@ export function useTraining() {
   const refreshSequence=useRef(0);
   const [refreshing,setRefreshing]=useState(false);
   const notify = useCallback((text: string) => setNotice(text), []);
-  const clearAccount = useCallback(() => { currentServer.current={session:null};setNotice('');setStartError('');setReview(null);setFinishDrafts([]);replaceQueue([]);setConnection(false);setSyncIssue(false);pendingDrafts.current={};setCachedDrafts({});setSplit(null);setSelectedPlanDay('1');setWorkoutPreference({mode:'fixed',version:0}); setAuth('required'); setAccess(null); setPlan([]); setLegacy([]); setFavorites([]); setFeed(emptyFeed); }, [replaceQueue,setConnection]);
+  const clearAccount = useCallback(() => { currentServer.current={session:null};setNotice('');setStartError('');setFinishAttempt(null);setReview(null);setFinishDrafts([]);replaceQueue([]);setConnection(false);setSyncIssue(false);pendingDrafts.current={};setCachedDrafts({});setSplit(null);setSelectedPlanDay('1');setWorkoutPreference({mode:'fixed',version:0}); setAuth('required'); setAccess(null); setPlan([]); setLegacy([]); setFavorites([]); setFeed(emptyFeed); }, [replaceQueue,setConnection]);
   const syncSession = useCallback((session: TrainingSession) => {
     currentServer.current={...currentServer.current,session:session.status==='active'?session:currentServer.current.session?.id===session.id?null:currentServer.current.session};
     setFeed(old => {
@@ -213,6 +228,8 @@ export function useTraining() {
       if(sequence!==refreshSequence.current)return false;
       pendingDrafts.current=recovered;setCachedDrafts(recovered);setReview(null);setFinishDrafts([]);
       currentServer.current={ownerId:t.ownerId,session:t.active};
+      // A verified, still-active workout can be edited and submitted again.
+      setFinishAttempt(old=>old&&(old.ownerId!==t.ownerId||t.active?.id===old.id)?null:old);
       const effectiveSplit=p.split??(p.items.some(i=>workoutDayId(i)!=='1')?{kind:'custom' as const,days:splitDays('custom',Math.max(...p.items.map(i=>Number(workoutDayId(i))))),version:0}:null);setSplit(effectiveSplit);setSelectedPlanDay(old=>effectiveSplit?.days.some(d=>d.id===old)?old:'1');setWorkoutPreference(p.workoutPreference);setPlan(p.items); setAccess(p.access); setFeed(t); setLegacy(logs); setFavorites(loadedFavorites); setAuth('ready'); return true;
     } catch (error) {
       if(sequence!==refreshSequence.current)return false;
@@ -453,13 +470,30 @@ export function useTraining() {
         setNotice('הסט נשמר במכשיר וממתין לסנכרון.');return localWorkoutView(session,feed.ownerId,queueRef.current);
       }
     }
+    const attempt:FinishAttempt|null=action.action==='finish'&&isScore(action.after)
+      ?{ownerId:feed.ownerId,id:session.id,version:session.version,after:action.after,feedback:finishFeedback(action.feedback)}:null;
     onStarted?.();
     try{
       const payload:Record<string,unknown>={id:session.id,version:session.version,...action};
       if(ctx&&item&&action.done===true&&action.autoNextLoad===true&&item.results[ctx.setIndex+1]){
         payload.autoNextLoad=queueReadable&&await canAutofill(ctx.ownerId,session,ctx.exerciseId,ctx.occurrenceId,ctx.setIndex,!queued);
       }
-      const result=await write<{session:TrainingSession}>('/api/training','PATCH',payload);
+      const result=await write<{session:TrainingSession}>('/api/training','PATCH',payload).catch(error=>{
+        // A concurrent finish can also arrive as a version conflict.
+        if(attempt&&error instanceof ApiError&&error.status===409&&error.session?.status==='completed'){
+          return {session:error.session};
+        }
+        throw error;
+      });
+      if(attempt){
+        if(result.session?.id!==attempt.id||result.session.status!=='completed')throw new ApiError('לא התקבל אישור לסיום האימון.',502);
+        if(finishStatus(attempt,result.session)!=='confirmed'){
+          setFinishAttempt(attempt);
+          syncSession(result.session);
+          return null;
+        }
+      }
+      if(closing)setFinishAttempt(null);
       if(onStarted&&beforeDraftDisplay)await beforeDraftDisplay();
       syncSession(result.session);
       try {
@@ -474,6 +508,11 @@ export function useTraining() {
       else if(action.action==='cancel')setNotice('האימון בוטל. אפשר להתחיל אימון חדש.');
       return result.session;
     }catch(error){
+      if(attempt&&error instanceof ApiError&&(error.status===0||error.status>=500)){
+        // Keep only in memory. An owner-verified refresh can resolve a lost
+        // response from history without sending a second finish request.
+        setFinishAttempt(attempt);
+      }
       if(error instanceof ApiError&&error.status===0){
         setConnection(true);
         if(queued){setNotice('הסט נשמר במכשיר וממתין לסנכרון.');return localWorkoutView(session,feed.ownerId,queueRef.current);}
@@ -503,6 +542,6 @@ export function useTraining() {
   },onError);
   const followup=async(session:TrainingSession,pain:number)=>mutate(async()=>{const result=await write<{session:TrainingSession}>('/api/training','PATCH',{action:'followup',id:session.id,version:session.version,pain});syncSession(result.session);setNotice('הדיווח ליום שאחרי נשמר באימון.');return result.session;});
  const saveSplit=async(value:ProgramSplit)=>{let failure:Error|undefined;const saved=await mutate(async()=>{const result=await write<{split:ProgramSplit}>('/api/program','POST',{...value,action:'split'});setSplit(result.split);setSelectedPlanDay('1');setNotice('חלוקת האימונים נשמרה. כעת בחרו תרגילים לכל אימון.');return true;},error=>{failure=error;});if(failure)throw failure;return saved;};
-  return {exerciseReview,finishDrafts,resumeStatus,offline,queuedSets:queuedSets.filter(q=>q.ownerId===feed.ownerId),syncIssue,discardQueuedSet,split,saveSplit,selectedPlanDay,setSelectedPlanDay,workoutPreference,saveWorkoutPreference,access,plan,legacy,favorites,feed,auth,notice,startError,busy:busy||refreshing,notify,refresh,savePlan,add,remove,useTemplate,toggleFavorite,start,patch,followup,correctCompletedSet,recoverSetDraft,rememberSetDraft,discardSetDraft,currentSetSnapshot};
+  return {finishReview,dismissFinishReview,checkingFinish,exerciseReview,finishDrafts,resumeStatus,offline,queuedSets:queuedSets.filter(q=>q.ownerId===feed.ownerId),syncIssue,discardQueuedSet,split,saveSplit,selectedPlanDay,setSelectedPlanDay,workoutPreference,saveWorkoutPreference,access,plan,legacy,favorites,feed,auth,notice,startError,busy:busy||refreshing,notify,refresh,savePlan,add,remove,useTemplate,toggleFavorite,start,patch,followup,correctCompletedSet,recoverSetDraft,rememberSetDraft,discardSetDraft,currentSetSnapshot};
 }
 export type TrainingController = ReturnType<typeof useTraining>;

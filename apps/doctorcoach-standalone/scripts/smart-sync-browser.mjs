@@ -714,6 +714,58 @@ try{
   await tabs.close();
   console.log('PASS: stale removal protected the offline third set and restored 87.625 kg exactly once.',language);
  }
+ // A finish may return a previous summary or lose its response after commit.
+ for(const lost of [false,true]){
+  const prior=(await f.training.feed(client.userId)).active;
+  if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
+  let active=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  active=await f.training.patch(client.userId,{id:active.id,version:active.version,action:'set',
+   exerciseId:'bench',occurrenceId:active.items[0].occurrenceId,setIndex:0,done:true,weight:100,amount:8,weightSource:'manual',targetRpe:8,actualRpe:7});
+  const tabs=await browser.newContext({viewport:{width:320,height:680},hasTouch:true});
+  const viewer=await tabs.newPage();
+  viewer.on('pageerror',e=>errors.push(e.message));
+  await viewer.goto(origin+'/?lang='+language);
+  await viewer.waitForFunction(()=>window.__sync?.feed.active?.completedSets===1&&!window.__sync.busy);
+  const beforeFinish=writes;
+  await viewer.locator('.finish-card .button.primary').click();
+  const summary=viewer.getByRole('dialog');
+  await summary.locator('input[type=number][required]').fill('4');
+  await summary.locator('input[type=number]:not([required])').first().fill('7.5');
+  await summary.locator('textarea').first().fill('local test note');
+  if(lost)await viewer.route('**/api/training',async route=>{
+   if(route.request().method()!=='PATCH')return route.continue();
+   const response=await route.fetch();
+   assert.equal(response.status(),200);
+   await route.abort('failed');
+  });
+  else await f.training.patch(client.userId,{id:active.id,version:active.version,action:'finish',after:1,feedback:{effort:6,note:'earlier test note'}});
+  await summary.locator('button[type=submit]').click();
+  if(lost){
+   await viewer.waitForFunction(()=>window.__sync.offline&&!window.__sync.busy,null,{timeout:5000});
+   assert.equal(await summary.locator('textarea').first().inputValue(),'local test note');
+   await summary.locator('[data-check-finish]').click({timeout:5000});
+  }
+  await viewer.waitForFunction(()=>!window.__sync.busy&&!window.__sync.feed.active,null,{timeout:5000});
+  assert.equal(await viewer.locator('.workout-saved').count(),0,'a different summary was reported as saved');
+  const review=viewer.locator('[data-finish-review]');
+  await review.waitFor({timeout:5000});
+  assert.equal(await review.getAttribute('data-finish-review'),lost?'confirmed':'different');
+  assert.match(await review.innerText(),/local test note/);
+  if(!lost)assert.match(await review.innerText(),/earlier test note/);
+  await review.locator('[data-dismiss-finish]').click();
+  const next=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  await viewer.evaluate(()=>window.__sync.refresh());
+  await viewer.waitForFunction(id=>window.__sync.feed.active?.id===id&&!window.__sync.busy,next.id);
+  await viewer.locator('.finish-card').waitFor();
+  assert.equal(await viewer.getByRole('dialog').count(),0,'the next workout reopened the previous finish dialog');
+  await viewer.reload();
+  await viewer.waitForFunction(()=>window.__sync?.auth==='ready'&&!window.__sync.busy);
+  const history=await viewer.evaluate(id=>window.__sync.feed.history.filter(s=>s.id===id),active.id);
+  assert.equal(history.length,1);assert.equal(writes,beforeFinish+1);
+  assert.deepEqual([history[0].after,history[0].finishFeedback.effort,history[0].finishFeedback.note],lost?[4,7.5,'local test note']:[1,6,'earlier test note']);
+  await tabs.close();
+  console.log('PASS: finish receipt verified without a second write.',lost?'lost':'different',language);
+ }
  // Alternate two exercises offline. Either reconnect between rounds or
  // lose a receipt during the first round or while syncing all four sets.
  for(const scenario of ['midway','lost-first','lost-second']){

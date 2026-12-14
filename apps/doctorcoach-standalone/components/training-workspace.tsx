@@ -40,7 +40,7 @@ import {LoadUnitPicker,useLoadUnit} from './load-unit-picker';
 import {fromKg,toKg,hasTotalLoad,hasExternalResistance} from '../lib/load-units';
 import {NextWorkoutSet,ExerciseJumpLinks} from './workout-navigation';
 import {workoutExerciseAnchor,workoutSetAnchor,workoutToolAnchor,revealWorkoutTarget} from '../lib/workout-navigation';
-import {FinishWorkoutDialog,SavedWorkout} from './workout-finish';
+import {FinishReview,FinishWorkoutDialog,SavedWorkout} from './workout-finish';
 import {ProgramSplitPicker} from './program-split-picker';
 import {ProgramDayOverview} from './program-day-overview';
 import {PersonalBuildAccess} from './personal-build-access';
@@ -323,6 +323,8 @@ function OwnedWorkoutWorkspace({controller,go,blocked=false,guideAvailable=false
   const reportDirty=useCallback((key:string,dirty:boolean)=>setDirtySets(old=>{if(old.has(key)===dirty)return old;const next=new Set(old);if(dirty)next.add(key);else next.delete(key);return next}),[]);
   useEffect(()=>{if(!dirtySets.size&&!painDirty)return;const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=''};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[dirtySets.size,painDirty]);
   const serverSession=controller.feed.active,session=controller.queuedSets?.length?localWorkoutView(serverSession,controller.feed.ownerId,controller.queuedSets):serverSession;const syncPending=!!controller.queuedSets?.some(q=>q.sessionId===serverSession?.id),syncBlocked=!!controller.offline||syncPending; const [finish,setFinish]=useState(false);const [cancel,setCancel]=useState<string|null>(null);const [cancelFailed,setCancelFailed]=useState(false);const [savedSession,setSavedSession]=useState<TrainingSession|null>(null);const [firstSaved,setFirstSaved]=useState(false);
+  useEffect(()=>controller.dismissFinishReview,[controller.dismissFinishReview]);
+  if(controller.finishReview)return <FinishReview review={controller.finishReview} go={go} onDismiss={()=>{setFinish(false);controller.dismissFinishReview();}}/>;
   if(savedSession)return <SavedWorkout session={savedSession} controller={controller} go={go} firstWorkout={firstSaved} postContext={postContext}/>;
   if(!session&&blocked)return <Localize><div className="panel care-empty"><h2>פתיחת אימון מושהית עד לבירור רפואי</h2><button className="button primary" onClick={()=>go('messages')}>להודעות לצוות</button></div></Localize>;
   if(!session)return <Localize>{<div className="panel compact-empty"><WorkoutSyncStatus controller={controller}/><Dumbbell size={34}/><h1>מוכנים לאימון?</h1><p>התוכנית מוכנה? התחילו אימון וסמנו כל סט שביצעתם.</p><StartButton controller={controller} go={go}/><button className="text-button" onClick={()=>go('plan')}>חזרה לתוכנית</button></div>}</Localize>;

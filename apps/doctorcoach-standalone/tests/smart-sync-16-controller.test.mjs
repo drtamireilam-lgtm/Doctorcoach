@@ -5,6 +5,7 @@ import ts from 'typescript';
 import {readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import * as domain from '../lib/workout-sync.ts';
+import * as summary from '../lib/workout-finish.ts';
 import * as training from '../lib/training.ts';
 import * as drafts from '../lib/workout-drafts.ts';
 import * as days from '../lib/workout-days.ts';
@@ -37,7 +38,7 @@ async function server(t,targetRpe=8,extra){
 function mount(s,storage){
  const states=[],exports={};let cursor=0;
  const react={useState(v){const i=cursor++;if(!(i in states))states[i]=typeof v==='function'?v():v;return [states[i],next=>{states[i]=typeof next==='function'?next(states[i]):next;}];},useRef(v){const i=cursor++;return states[i]??(states[i]={current:v});},useCallback:fn=>fn,useEffect:()=>{}};
- const modules={'react':react,'../lib/workout-sync':domain,'../lib/workout-sync-cache':storage,'../lib/workout-drafts':drafts,'../lib/workout-draft-cache':{loadWorkoutDrafts:storage.loadWorkoutDrafts??(async()=>[]),clearWorkoutDrafts:async()=>{},rememberWorkoutDraft:async()=>{},acknowledgeWorkoutDraft:storage.acknowledgeWorkoutDraft??(async()=>true)},'../lib/training':training,'../lib/workout-days':days,'../lib/api-response':api};
+ const modules={'react':react,'../lib/workout-finish':summary,'../lib/workout-sync':domain,'../lib/workout-sync-cache':storage,'../lib/workout-drafts':drafts,'../lib/workout-draft-cache':{loadWorkoutDrafts:storage.loadWorkoutDrafts??(async()=>[]),clearWorkoutDrafts:async()=>{},rememberWorkoutDraft:async()=>{},acknowledgeWorkoutDraft:storage.acknowledgeWorkoutDraft??(async()=>true)},'../lib/training':training,'../lib/workout-days':days,'../lib/api-response':api};
  vm.runInNewContext(source,{exports,require:key=>modules[key]??{},fetch:s.fetch,AbortSignal,Response,JSON,Error,queueMicrotask,setTimeout,clearTimeout});
  return ()=>{cursor=0;return exports.useTraining();};
 }
@@ -894,3 +895,70 @@ test('removing an untouched set leaves earlier drafts intact and holds the draft
  assert.equal(view().recoverSetDraft(view().feed.active.items[0],0).fields.weight,71.125);
  assert.equal(s.state.writes,1);
 });
+
+for(const variant of ['pain','effort','note','same','legacy','new version','concurrent','lost','lost before commit','gateway','owner switch','denied','wrong workout']){
+ test('finish receipt: '+variant,async t=>{
+  const s=await server(t),view=mount({fetch:(...args)=>s.fetch(...args)},device());
+  await view().refresh();await view().patch(action(0,77));
+  const active=view().feed.active,initial=s.state.writes;
+  const finish={action:'finish',after:4,feedback:{effort:7.5,note:'  local test note  '}};
+  if(variant==='legacy')finish.feedback={effort:null,note:''};
+  const earlier={...finish,id:active.id,version:active.version};
+  const request=s.fetch;
+  if(['lost','owner switch','denied'].includes(variant))s.state.loseResponse=true;
+  else if(variant==='lost before commit')s.state.offline=true;
+  else if(variant==='gateway')s.fetch=async(url,init)=>{
+   const response=await request(url,init);
+   return init.method==='PATCH'?new Response('gateway',{status:502}):response;
+  };
+  else if(variant==='wrong workout')s.fetch=async()=>Response.json({session:{...active,id:'other',status:'completed',after:4}});
+  else{
+   if(variant==='new version'){
+    const updated=await s.f.training.patch(client.userId,{id:active.id,version:active.version,...action(0,81)});
+    earlier.version=updated.version;
+   }
+   if(variant==='pain'||variant==='concurrent')earlier.after=1;
+   if(variant==='effort')earlier.feedback={...finish.feedback,effort:5};
+   if(variant==='note')earlier.feedback={...finish.feedback,note:'different'};
+   if(variant==='legacy')delete earlier.feedback;
+   const saved=await s.f.training.patch(client.userId,earlier);
+   if(variant==='concurrent')s.fetch=async(url,init)=>init.method==='PATCH'?Response.json({session:saved,error:'concurrent'},{status:409}):request(url,init);
+  }
+  const result=await view().patch(finish);
+  if(['same','legacy'].includes(variant)){
+   assert.equal(result?.status,'completed');assert.equal(view().finishReview,null);return;
+  }
+  assert.equal(result,null,'a completed session alone does not confirm the submitted summary');
+  assert.doesNotMatch(view().notice,/האימון נשמר בהיסטוריה/);
+  if(variant==='wrong workout'){
+   assert.equal(view().feed.active.id,active.id);assert.equal(view().feed.history.length,0);return;
+  }
+  if(['owner switch','denied','lost','gateway','lost before commit'].includes(variant)){
+   assert.equal(view().finishReview,null);
+   s.state.offline=false;
+   if(variant==='owner switch')s.state.owner='second-synthetic';
+   if(variant==='denied')s.state.denied=true;
+   await view().refresh();
+   if(['owner switch','denied'].includes(variant)){
+    assert.equal(view().finishReview,null);
+    s.state.owner=client.userId;s.state.denied=false;
+    await view().refresh();assert.equal(view().finishReview,null);return;
+   }
+   if(variant==='lost before commit'){
+    assert.equal(view().finishReview,null);assert.equal(view().feed.active.id,active.id);
+    assert.equal(view().checkingFinish,false);
+    assert.equal(s.state.writes,initial);
+    assert.equal((await view().patch(finish)).status,'completed');
+    assert.equal(view().finishReview,null);return;
+   }
+   assert.equal(s.state.writes,initial+1);
+  }
+  assert.equal(view().feed.history.length,1);assert.equal(view().feed.stats.total,1);
+  const review=view().finishReview;
+  assert.equal(review.saved.id,active.id);
+  assert.equal(review.submitted.feedback.note,'local test note');
+  assert.equal(review.status,['lost','gateway'].includes(variant)?'confirmed':variant==='new version'?'updated':'different');
+  view().dismissFinishReview();await view().refresh();
+  assert.equal(view().finishReview,null);
+ });
+}
