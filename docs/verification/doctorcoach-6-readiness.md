@@ -617,3 +617,14 @@ Code da2fccd982ba81e6ad62e33991ed1e1fc29ef0ad. Compared [#140](https://github.co
 - TypeScript, isolated build and configuration, local Worker smoke with synthetic providers and initial home budget passed (1,831,993 raw bytes, 479,543 gzip). Added the [device scenario](doctorcoach-6-pilot-he.md).
 
 [Draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) tracks CI. The pilot remains on hold. Signed-in candidate testing requires approved LAB deployment. No physical iPhone or Android, cellular connection, hardware microphone or dedicated provider accounts were available. No merge or deployment.
+
+## 2026-12-15 | Pain order and duration in workout history
+
+Code 1a4c9a2e15cc64ada7837723c54946e1334cf411. Confirmed [#140](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/140) ancestry and reviewed the [launch checklist](2026-12-06-final-launch-readiness.md). Isolated LAB still serves Worker 187 (5633415d-80fe-41dd-ad94-7a92d6cad0af) at 100%. Kept the matched base e7ef497. Main stayed at 748e9ff. The prior candidate 8562e3e passed all seven workflows including [CI](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/49406733364) and [Smart Quality](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/49406733411).
+
+- In Chromium at 390 px, English history read “Pain 6 ← 2” for pain falling from 6 to 2. A missing retrospective duration and the during-sets label stayed in Hebrew. A 75-minute workout read “1 hours and 15 min”. Two new unit tests and the browser assertion failed before the fix.
+- The compact row labels both time points, including zero and missing scores. Expanded details identify the highest reported set pain and preserve original notes. History, dashboard and finish use the selected language for durations. Reported minutes stay distinct from the interval until a past workout was entered. No stored values, scoring or permissions changed.
+- All 602 related tests passed. The progress browser regression opens a notification, checks both pain directions, missing data, a peak of 5 for sets scored 0, 5 and 3, a Hebrew note and durations. Focused Chromium dark and WebKit light touch simulations passed in HE and EN at 320, 390, 430, 768 and 1440 px with synthetic data. Changing language and back kept the record open without horizontal page overflow. Headless WebKit ran with host dependency preflight skipped.
+- TypeScript, isolated build and configuration, local Worker smoke with synthetic providers and initial home budget passed (1,832,949 raw bytes, 479,973 gzip). Added the [device scenario](doctorcoach-6-pilot-he.md).
+
+[Draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) tracks CI. The pilot remains on hold. Signed-in candidate testing requires approved LAB deployment. No physical iPhone or Android, cellular connection, hardware microphone or dedicated provider accounts were available. No merge or deployment.
