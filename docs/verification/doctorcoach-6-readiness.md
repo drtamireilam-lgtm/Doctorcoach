@@ -628,3 +628,14 @@ Code 1a4c9a2e15cc64ada7837723c54946e1334cf411. Confirmed [#140](https://github.c
 - TypeScript, isolated build and configuration, local Worker smoke with synthetic providers and initial home budget passed (1,832,949 raw bytes, 479,973 gzip). Added the [device scenario](doctorcoach-6-pilot-he.md).
 
 [Draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) tracks CI. The pilot remains on hold. Signed-in candidate testing requires approved LAB deployment. No physical iPhone or Android, cellular connection, hardware microphone or dedicated provider accounts were available. No merge or deployment.
+
+## 2026-12-15 | Offline pain report and the next exercise
+
+Code 17acd8ac87d886c6bbb47d19ec07de58903cfce6. Confirmed [#140](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/140) ancestry and reviewed the [launch checklist](2026-12-06-final-launch-readiness.md). The isolated LAB deployment still routes 100% to Worker 187 (5633415d-80fe-41dd-ad94-7a92d6cad0af). Retained the matched e7ef497 base. Main remained at 748e9ff. All seven workflows passed on 7b8d77b including [CI](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/49418758840) and [Smart Quality](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/49418758889).
+
+- Reproduced on 7b8d77b in English Chromium. With pain 4 saved locally for exercise A, exercise B at 20 kg × 8, target 7 and actual 9 still displayed a 19.0244 kg preview. Its session came from the last server response, so the existing whole-workout pain check missed unsynced sets in other exercises.
+- Use the active workout with pending sets applied for the read-only preview. Until a session is known, leave baseline pain unknown. The server calculation, persisted results and sync protocol are unchanged.
+- Extended the two-exercise browser regression. With pain 4 the preview explains the hold before reconnection and both planned second sets stay unchanged after sync and reload. With zero, the preview and automatic updates still work. Both cases preserve manual second loads (96.375 and 21.125 kg), targets and actual efforts, one history entry, four sets and exactly five writes including finish.
+- Focused HE and EN simulations at 390 × 844 used synthetic accounts, local SQLite and browser IndexedDB. Chromium used browser offline mode. Headless WebKit used simulated offline and online events with host preflight skipped. All 622 related tests, typecheck, isolated build, configuration, local Worker smoke with synthetic providers and initial home budget passed (1,832,949 raw bytes, 479,972 gzip).
+
+[Draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) tracks CI. Added a [device acceptance step](doctorcoach-6-pilot-he.md). The pilot remains on hold. The candidate needs an approved LAB deployment for signed-in checks. No physical iPhone, Android, cellular loss, hardware microphone or isolated external provider accounts were available. No merge or deployment.
