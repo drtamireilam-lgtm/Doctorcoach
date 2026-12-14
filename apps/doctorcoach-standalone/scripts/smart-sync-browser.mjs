@@ -279,9 +279,60 @@ try{
  for(const [index,[transcript,weight,actualRpe]] of reports.entries()){
   await voice('open').click();
   assert.ok(await voice('provider-start').isDisabled());
-  // Some recognition engines deliver a final chunk during stop(), then
-  // never signal end. Keep final text and make manual editing available.
   if(!index){
+   // A hung capability check must not start the mic when it resolves late.
+   // A retry can itself stall before the browser signals that audio started.
+   const status=voice('input').getByRole('status');
+   await reload.evaluate(()=>{
+    window.savedSpeech=window.SpeechRecognition;
+    window.localStarts=window.localAborts=0;
+    window.SpeechRecognition=class {
+     processLocally=false;
+     static available(){
+      if(window.releaseLocal)return Promise.resolve('available');
+      return new Promise(resolve=>{window.releaseLocal=()=>resolve('available');});
+     }
+     start(){
+      window.localStarts++;
+      const start=this.onstart,result=this.onresult;
+      window.lateStart=()=>{
+       start();
+       result({resultIndex:0,results:[{isFinal:true,0:{transcript:'stale'}}]});
+      };
+     }
+     abort(){window.localAborts++;}
+    };
+   });
+   await voice('transcript').fill(transcript);
+   await voice('provider-consent').check();
+   await voice('start').click();
+   assert.equal(await status.innerText(),he?'בודק תמיכה מקומית…':'Checking local support…');
+   assert.ok(await voice('keyboard').isDisabled());
+   await reload.waitForFunction(()=>!document.querySelector('[data-set-voice-keyboard]').disabled,null,{timeout:8500});
+   assert.match(await status.innerText(),he?/מקלדת/:/keyboard/);
+   assert.equal(await voice('transcript').inputValue(),transcript);
+   assert.ok(await voice('provider-start').isDisabled());
+   assert.ok(await voice('review').isEnabled());
+   await voice('start').click();
+   await reload.waitForFunction(()=>window.localStarts===1);
+   await reload.evaluate(()=>window.releaseLocal());
+   assert.equal(await status.innerText(),he?'מתחיל הכתבה…':'Starting dictation…');
+   await reload.waitForFunction(()=>!document.querySelector('[data-set-voice-keyboard]').disabled,null,{timeout:16500});
+   assert.match(await status.innerText(),he?/מקלדת/:/keyboard/);
+   assert.deepEqual(await reload.evaluate(()=>[window.localStarts,window.localAborts]),[1,1]);
+   assert.equal(await voice('transcript').inputValue(),transcript);
+   await voice('keyboard').click();
+   await voice('transcript').fill(reports[1][0]);
+   await reload.evaluate(()=>{window.lateStart();window.SpeechRecognition=window.savedSpeech;});
+   assert.equal(await voice('transcript').inputValue(),reports[1][0]);
+   assert.ok(await voice('review').isEnabled());
+   assert.ok(await voice('provider-start').isDisabled());
+   assert.equal(writes,3);
+   await voice('transcript').fill('');
+   console.log('PASS: stalled local speech check and startup, late callbacks and manual recovery.',language);
+
+   // Some recognition engines deliver a final chunk during stop(), then
+   // never signal end. Keep final text and make manual editing available.
    await reload.evaluate(text=>{
     window.savedSpeech=window.SpeechRecognition;
     window.abortCount=0;
@@ -303,7 +354,6 @@ try{
    },he?'8 חזרות':'8 reps');
    await voice('start').click();
    await voice('start').click();
-   const status=voice('input').getByRole('status');
    assert.equal(await status.innerText(),he?'מסיים תמלול…':'Finishing…');
    assert.ok(await voice('review').isDisabled());
    await reload.evaluate(()=>window.finishSpeech());

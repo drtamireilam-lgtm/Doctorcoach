@@ -24,24 +24,39 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
   document.addEventListener('toggle',toggle,true);document.addEventListener('visibilitychange',visibility);window.addEventListener('pagehide',interrupt);
   return()=>{observer.disconnect();document.removeEventListener('toggle',toggle,true);document.removeEventListener('visibilitychange',visibility);window.removeEventListener('pagehide',interrupt);abort();};
  },[]);
- function runRecognition(r:LocalRecognition,id:number,provider:boolean){
+ function runRecognition(r:LocalRecognition,id:number){
   recognizer.current=r;const seen=new Set<number>(),current=()=>token.current===id&&recognizer.current===r;let heard=false;
   const markStarted=()=>{if(!current()||stopping.current)return;clearRecognitionTimeout();setStage('recording');};
   r.onstart=markStarted;
   r.onresult=e=>{if(!current())return;markStarted();const v=readRecognitionEvent(e,seen);setPartial(v.partialText);if(v.finalText){heard=true;setText(old=>joinDictation(old,v.finalText,' '));}};
-  r.onend=()=>{if(!current())return;clearRecognitionTimeout();recognizer.current=null;setStage('idle');setPartial('');if(!heard&&provider)setNotice(t('לא התקבל תמלול. בדקו את הרשאות המיקרופון או השתמשו במקלדת.','No transcript received. Check microphone permissions or use the keyboard.'));};
+  r.onend=()=>{if(!current())return;clearRecognitionTimeout();recognizer.current=null;setStage('idle');setPartial('');if(!heard)setNotice(t('לא התקבל תמלול. בדקו את הרשאות המיקרופון או השתמשו במקלדת.','No transcript received. Check microphone permissions or use the keyboard.'));};
   r.onerror=e=>{if(!current())return;abort();setStage('idle');setPartial('');setNotice(recognitionFailure(e.error,en));};
   try{
-   if(provider){setStage('starting');timeout.current=setTimeout(()=>{if(current()){abort();setStage('idle');setPartial('');setNotice(t('לא התקבלה גישה למיקרופון. באייפון נסו לפתוח בספארי או השתמשו במיקרופון המקלדת.','Microphone access timed out. On iPhone try Safari or use keyboard dictation.'));}},12000);}
-   r.start();if(current()&&!provider)setStage('recording');
+   // start() can return before the engine has actually started listening.
+   // Arm this first so even synchronous start/result events cancel it.
+   setStage('starting');
+   timeout.current=setTimeout(()=>{
+    if(!current())return;
+    abort();setStage('idle');setPartial('');
+    setNotice(t('ההכתבה לא התחילה. אפשר לנסות שוב או להשתמש במקלדת.','Dictation did not start. Try again or use the keyboard.'));
+   },12000);
+   r.start();
   }catch{abort();setStage('idle');setNotice(recognitionFailure('service-not-allowed',en));}
  }
  async function start(){
   if(active||disabled||review)return;const id=++token.current;pending.current=true;setStage('checking');setNotice('');setError('');setPartial('');setProviderConsent(false);
-  const result=await inspectLocalRecognition(window as unknown as RecognitionHost,language);if(token.current!==id)return;pending.current=false;setLocalStatus(result.status);
+  timeout.current=setTimeout(()=>{
+   if(token.current!==id||!pending.current)return;
+   abort();setStage('idle');
+   setNotice(t('בדיקת התמיכה המקומית התעכבה. אפשר להמשיך במקלדת או לנסות שוב.','Local speech check timed out. Use the keyboard or try again.'));
+  },5000);
+  const result=await inspectLocalRecognition(window as unknown as RecognitionHost,language);
+  // A late availability result must never cancel a retry or start its microphone.
+  if(token.current!==id)return;
+  clearRecognitionTimeout();pending.current=false;setLocalStatus(result.status);
   if(document.visibilityState==='hidden'||root.current?.closest('details:not([open]),[hidden]')){setStage('idle');return;}
   if(!result.recognition){setStage('idle');setNotice(result.status==='downloadable'?t('חבילת השפה המקומית עדיין לא הותקנה. אפשר להוריד אותה.','The local language pack is not installed. Download it first.'):t('תמלול מקומי לא זמין. אפשר לבחור הכתבת דפדפן או מיקרופון מקלדת.','Local recognition is unavailable. Choose browser dictation or keyboard microphone.'));return;}
-  runRecognition(result.recognition,id,false);
+  runRecognition(result.recognition,id);
  }
  function startProvider(){
   if(active||disabled||review||!providerConsent||!providerAvailable)return;
@@ -49,7 +64,7 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
   const r=prepareWorkoutBrowserRecognition(window as unknown as RecognitionHost,language,true);
   if(!r){setNotice(t('מנגנון הדיבור אינו זמין בדפדפן הזה. השתמשו במיקרופון המקלדת.','Speech recognition is unavailable in this browser. Use keyboard dictation.'));return;}
   // No await between direct approved gesture and the browser start call.
-  runRecognition(r,id,true);
+  runRecognition(r,id);
  }
  async function installPack(){
   if(active||disabled||localStatus!=='downloadable')return;const id=++token.current;pending.current=true;setStage('checking');setNotice('');
@@ -78,7 +93,7 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
  async function apply(){if(!review||active||disabled||applying.current)return;applying.current=true;setSaving(true);try{const failure=await onApply(review);if(failure)setError(failure);}finally{applying.current=false;setSaving(false);}}
  return <section ref={root} className="panel care-form set-voice-input" data-set-voice-input data-no-translate>
   <div className="care-row"><strong>{t('דיווח קולי','Voice report')} · {t('סט','Set')} {index+1} · <bdi>{name}</bdi></strong><button className="button secondary" type="button" disabled={disabled} onClick={close}><X size={16}/>{t('סגירה','Close')}</button></div>
-  {!review?<><p className="care-muted">{t('אמרו את המשקל, הכמות ו־RPE בפועל.','Say the weight, amount and actual RPE.')} {unit==='reps'?t('למשל: עשיתי 80 קילו, 8 חזרות, RPE 7.','Example: I did 80 kg, 8 reps, RPE 7.'):t('ציינו את יחידת הזמן במפורש.','Specify the time unit explicitly.')}</p><label className="care-field">{t('שפת ההכתבה','Dictation language')}<select value={language} disabled={active||disabled} onChange={e=>{setLanguage(e.target.value==='en-US'?'en-US':'he-IL');setLocalStatus(null);setProviderConsent(false);setNotice('');}}><option value="he-IL">עברית</option><option value="en-US">English</option></select></label><button type="button" className="button secondary" data-set-voice-start disabled={disabled} onClick={active?stop:()=>void start()}>{active?<Square size={16}/>:<Mic size={16}/>} {stage==='recording'?t('עצירת הכתבה','Stop dictation'):active?t('ביטול','Cancel'):t('התחלת הכתבה מקומית','Start local dictation')}</button><p role="status" className="care-muted">{stage==='recording'?t('מקשיב עכשיו…','Listening…'):stage==='checking'?t('בודק תמיכה מקומית…','Checking local support…'):stage==='starting'?t('מבקש גישה למיקרופון…','Requesting microphone access…'):stage==='stopping'?t('מסיים תמלול…','Finishing…'):notice}</p>
+  {!review?<><p className="care-muted">{t('אמרו את המשקל, הכמות ו־RPE בפועל.','Say the weight, amount and actual RPE.')} {unit==='reps'?t('למשל: עשיתי 80 קילו, 8 חזרות, RPE 7.','Example: I did 80 kg, 8 reps, RPE 7.'):t('ציינו את יחידת הזמן במפורש.','Specify the time unit explicitly.')}</p><label className="care-field">{t('שפת ההכתבה','Dictation language')}<select value={language} disabled={active||disabled} onChange={e=>{setLanguage(e.target.value==='en-US'?'en-US':'he-IL');setLocalStatus(null);setProviderConsent(false);setNotice('');}}><option value="he-IL">עברית</option><option value="en-US">English</option></select></label><button type="button" className="button secondary" data-set-voice-start disabled={disabled} onClick={active?stop:()=>void start()}>{active?<Square size={16}/>:<Mic size={16}/>} {stage==='recording'?t('עצירת הכתבה','Stop dictation'):active?t('ביטול','Cancel'):t('התחלת הכתבה מקומית','Start local dictation')}</button><p role="status" className="care-muted">{stage==='recording'?t('מקשיב עכשיו…','Listening…'):stage==='checking'?t('בודק תמיכה מקומית…','Checking local support…'):stage==='starting'?t('מתחיל הכתבה…','Starting dictation…'):stage==='stopping'?t('מסיים תמלול…','Finishing…'):notice}</p>
     {localStatus==='downloadable'&&<button type="button" className="button secondary" data-set-voice-install disabled={active||disabled} onClick={()=>void installPack()}>{t('הורדת חבילת שפה מקומית','Download local language pack')}</button>}
   {!active&&providerAvailable&&<div className="panel care-form" data-set-voice-provider><strong>{t('הכתבת דפדפן / מכשיר','Browser / device dictation')}</strong><p className="care-muted">{t('מתאים גם לדפדפנים שאין בהם תמלול מקומי. ייתכן שהשמע יעובד אצל ספק הדפדפן או המכשיר. אמרו רק משקל, חזרות ומאמץ, בלי שמות, פרטי זיהוי או מידע רפואי.','Works with browsers lacking local speech. The device or browser provider may process audio remotely. Say only weight, reps and effort; no names, identifiers or medical information.')}</p><label className="care-check"><input type="checkbox" data-set-voice-provider-consent checked={providerConsent} disabled={disabled} onChange={e=>setProviderConsent(e.target.checked)}/>{t('אני מאשר שימוש במנגנון הדיבור של הדפדפן לדיווח זה','I agree to browser speech processing for this report')}</label><button type="button" className="button primary" data-set-voice-provider-start disabled={disabled||!providerConsent} onClick={startProvider}><Mic size={17}/>{t('התחלת הכתבת דפדפן','Start browser dictation')}</button></div>}
   <button type="button" className="button secondary" data-set-voice-keyboard disabled={active||disabled} onClick={()=>{entry.current?.focus();entry.current?.scrollIntoView({block:'nearest'});}}>{t('פתיחת מקלדת להכתבה 🎙','Open keyboard for dictation')}</button>
