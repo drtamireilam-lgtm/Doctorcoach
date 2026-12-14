@@ -133,10 +133,22 @@ export function updateSet(items: SessionExercise[], value: Record<string, unknow
   return items.map((item, i) => i !== index ? item : { ...item, results: item.results.map((set, j) => j !== value.setIndex ? set : { done: value.done as boolean, amount, weight, actualRpe,weightSource:set.weightSource==='manual'||value.weightSource==='manual'||weight!==set.weight&&value.weightSource!=='automatic'?'manual':value.weightSource==='automatic'?'automatic':set.weightSource,...(painDuring===undefined?{}:{painDuring:painDuring as number|null}) }) });
 }
 
-export function formatDate(value: string): string {
+const workoutCalendars = new Map<'he' | 'en', Intl.DateTimeFormat>();
+
+export function formatDate(value: string, language: 'he' | 'en' = 'he'): string {
   const date = new Date(value.includes('T') ? value : value.replace(' ', 'T') + 'Z');
-  return Number.isNaN(date.getTime()) ? 'תאריך לא זמין' : new Intl.DateTimeFormat('he-IL', { timeZone:'Asia/Jerusalem', day: 'numeric', month: 'short', year: 'numeric' }).format(date);
+  if (Number.isNaN(date.getTime())) return language === 'en' ? 'Date unavailable' : 'תאריך לא זמין';
+
+  let calendar = workoutCalendars.get(language);
+  if (!calendar) {
+    calendar = new Intl.DateTimeFormat(language === 'en' ? 'en-GB' : 'he-IL', {
+      timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'short', year: 'numeric',
+    });
+    workoutCalendars.set(language, calendar);
+  }
+  return calendar.format(date);
 }
+
 export function durationLabel(start: string, end: string): string {
   const minutes = Math.max(0, Math.round((Date.parse(end) - Date.parse(start)) / 60000));
   if (minutes < 1) return 'פחות מדקה';

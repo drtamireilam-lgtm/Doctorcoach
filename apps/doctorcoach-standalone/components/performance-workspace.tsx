@@ -1,5 +1,5 @@
 'use client';
-import {Localize} from "../components/language-provider";
+import {Localize,useLanguage} from "../components/language-provider";
 import {useMemo,useState} from 'react';
 import {LineChart,Line,XAxis,YAxis,Tooltip,ResponsiveContainer,CartesianGrid} from 'recharts';
 import {CareSelect} from './care-ui';
@@ -8,9 +8,10 @@ import {performancePoints,performanceSummary} from '../lib/performance';
 import type {EstimateMethod} from '../lib/performance';
 import type {TrainingSession} from '../lib/training';
 export function PerformancePanel({history}:{history:TrainingSession[]}){
+ const {language}=useLanguage();
  const options=useMemo(()=>[...new Map(history.flatMap(s=>s.items.map(i=>[i.exerciseId,i.name] as const))).entries()],[history]);const [chosen,setChosen]=useState('');const selected=chosen||options[0]?.[0]||'';
  const [method,setMethod]=useState<EstimateMethod>('effort');
- const points=performancePoints(history,selected,method).map(point=>({...point,date:formatDate(point.at)}));
+ const points=performancePoints(history,selected,method).map(point=>({...point,date:formatDate(point.at,language)}));
  const hasChart=points.some(point=>point.e1rm!==null||point.weight!==null);
  const latest=history.find(s=>s.items.some(i=>i.exerciseId===selected)),matches=latest?.items.filter(i=>i.exerciseId===selected)??[],item=matches.length===1?matches[0]:null,suggestion=item&&latest?nextLoad(item,latest):null;
  const completed=history.reduce((n,s)=>n+s.completedSets,0),planned=history.reduce((n,s)=>n+s.plannedSets,0),adherence=planned?Math.round(completed/planned*100):null;

@@ -5,7 +5,7 @@ import type {TrainingSession} from '../lib/training';
 import {formatDate} from '../lib/training';
 import {useMemo} from 'react';
 import {WhatsAppBooking} from './whatsapp-booking';
-import {Localize} from './language-provider';
+import {Localize,useLanguage} from './language-provider';
 import {displayLocale} from '../lib/localization';
 import {Check,Activity,Download} from 'lucide-react';
 import {Line,LineChart,ResponsiveContainer,Tooltip,XAxis,YAxis,CartesianGrid} from 'recharts';
@@ -43,10 +43,19 @@ import {PerformancePanel} from './performance-workspace';
 import {DeferredDetails} from './deferred-details';
 
 function HistoryItem({session,controller}:{session:TrainingSession;controller:TrainingController}) {
-  return <Localize>{<DeferredDetails className="history-session" id={workoutHistoryAnchor(session.id)} tabIndex={-1}><summary><div className="history-session-icon"><Check size={21}/></div><div><strong>{formatDate(session.finishedAt??session.startedAt)}{session.planMode==='coached'&&session.items[0]&&` · ${workoutDayLabel(workoutDayId(session.items[0]))}`}</strong><span>{session.completedSets} / {session.plannedSets} סטים · {recordedWorkoutDuration(session)}</span></div><span className="history-pain">כאב {session.before??'—'} ← {session.after??'—'}</span><span className="history-expand">פרטי האימון +</span></summary><div className="session-details">{session.retrospective&&<p className="inline-note">תיעוד בדיעבד · {session.retrospective.time?`שעת ביצוע (ישראל): ${session.retrospective.time} · `:''}מועד הזנה: {formatDate(session.retrospective.recordedAt)} · {session.retrospective.source==='program'?'מתוך התוכנית':'אימון חופשי'}</p>}{session.retrospective&&<RetrospectiveWorkout controller={controller} sessionId={session.id}/>}
+  const {language}=useLanguage();
+  const english=language==='en';
+  const past=session.retrospective;
+  return <Localize>{<DeferredDetails className="history-session" id={workoutHistoryAnchor(session.id)} tabIndex={-1}><summary><div className="history-session-icon"><Check size={21}/></div><div><strong>{formatDate(session.finishedAt??session.startedAt,language)}{session.planMode==='coached'&&session.items[0]&&` · ${workoutDayLabel(workoutDayId(session.items[0]))}`}</strong><span>{session.completedSets} / {session.plannedSets} סטים · {recordedWorkoutDuration(session)}</span></div><span className="history-pain">כאב {session.before??'—'} ← {session.after??'—'}</span><span className="history-expand">פרטי האימון +</span></summary><div className="session-details">
+  {past&&<p className="inline-note" data-no-translate>
+    {english?'Past workout':'תיעוד בדיעבד'} · {past.time&&(english?`Workout time (Israel) ${past.time} · `:`שעת ביצוע (ישראל): ${past.time} · `)}
+    {english?'Logged on ':'מועד הזנה: '}{formatDate(past.recordedAt,language)} · {past.source==='program'?(english?'From program':'מתוך התוכנית'):(english?'Free workout':'אימון חופשי')}
+  </p>}
+  {session.retrospective&&<RetrospectiveWorkout controller={controller} sessionId={session.id}/>}
 {!session.retrospective&&<CompletedWorkoutCorrection session={session} controller={controller}/>}<WorkoutContext session={session}/><WorkoutFollowupForm session={session} controller={controller}/><WorkoutPainReport controller={controller} context={painContextForSession(session,undefined,'after')}/><WorkoutSections items={session.items}>{item=><div key={planItemKey(item)}><strong>{item.name}</strong><SessionPrescription item={item}/>{item.cardio?<><CardioResultSummary item={item}/></>:<>{!!item.warmupResults?.length&&<WorkoutSetReadback item={item} warmup/>}<WorkoutSetReadback item={item}/><TempoDetails item={item}/><CustomExerciseInstructions item={item}/>{item.notes&&<small>{item.notes}</small>}</>}</div>}</WorkoutSections></div></DeferredDetails>}</Localize>;
 }
 export function HistoryWorkspace({controller,go,weeklyPlanReady=false,weeklyBlocked=false}:WorkspaceProps&{weeklyPlanReady?:boolean;weeklyBlocked?:boolean}) {
+  const {language}=useLanguage();
   const sourceHistory=controller.feed.history,history=useMemo(()=>completedMuscleDisplayHistory(sourceHistory),[sourceHistory]);const legacy=controller.legacy;
   const chartData=history.slice(0,8).reverse().map(s=>({date:new Intl.DateTimeFormat(displayLocale(),{timeZone:'Asia/Jerusalem',day:'numeric',month:'numeric'}).format(new Date(s.finishedAt??s.startedAt)),before:s.before,after:s.after}));
   function download(){
@@ -68,7 +77,7 @@ export function HistoryWorkspace({controller,go,weeklyPlanReady=false,weeklyBloc
     <details className="panel browse-advanced"><summary>סיכום כלל האימונים</summary><dl className="care-definition"><dt>אימונים מפורטים שנשמרו</dt><dd>{controller.feed.stats.total}</dd><dt>סטים שבוצעו</dt><dd>{controller.feed.stats.sets}</dd></dl></details>
     {history.length>0&&<DeferredDetails className="panel browse-advanced dc-progress-advanced-analysis"><summary>ניתוח ביצועים מתקדם</summary><div className="care-stack"><PerformancePanel history={history}/><TrainingInsights history={history} view="advanced"/></div></DeferredDetails>}
     <>{history.length?<details className="panel browse-advanced"><summary id="workout-history-list" tabIndex={-1}>האימונים שלך · {history.length}</summary><p className="history-limit">מציגים עד 50 אימונים אחרונים</p><div className="history-sessions">{history.map(s=><HistoryItem key={s.id} session={s} controller={controller}/>)}</div></details>:<div className="panel compact-empty"><Activity size={34}/><h3>האימון הראשון יופיע כאן</h3><p>התחילו אימון מתוך התוכנית, סמנו סטים ובחרו ״סיום ושמירת אימון״.</p><button className="button primary" onClick={()=>go('plan')}>לתוכנית שלי</button></div>}</>
-    {!!legacy.length&&<details className="panel legacy-history"><summary>רישומים מהגרסה הקודמת</summary><p>נשמרו כפי שתועדו, ללא פירוט סטים. אינם כלולים בסיכום האימונים המפורטים.</p><div className="legacy-table"><table><thead><tr><th>תאריך</th><th>תרגילים</th><th>כאב לפני</th><th>כאב אחרי</th></tr></thead><tbody>{legacy.map(l=><tr key={l.id}><td>{formatDate(l.createdAt)}</td><td>{l.exerciseCount}</td><td>{l.before}</td><td>{l.after}</td></tr>)}</tbody></table></div></details>}
+    {!!legacy.length&&<details className="panel legacy-history"><summary>רישומים מהגרסה הקודמת</summary><p>נשמרו כפי שתועדו, ללא פירוט סטים. אינם כלולים בסיכום האימונים המפורטים.</p><div className="legacy-table"><table><thead><tr><th>תאריך</th><th>תרגילים</th><th>כאב לפני</th><th>כאב אחרי</th></tr></thead><tbody>{legacy.map(l=><tr key={l.id}><td>{formatDate(l.createdAt,language)}</td><td>{l.exerciseCount}</td><td>{l.before}</td><td>{l.after}</td></tr>)}</tbody></table></div></details>}
     </ProgressOverview>}
   </div>}</Localize>;
 }

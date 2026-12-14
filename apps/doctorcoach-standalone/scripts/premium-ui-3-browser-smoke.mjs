@@ -441,6 +441,10 @@ try{
   }
   assert.deepEqual(errors,[]);assert.deepEqual(duplicateKeyErrors,[]);await writeFile(join(evidence,'self-program-results.json'),JSON.stringify({theme,cases,errors},null,2));console.log(JSON.stringify({theme,selfProgram:cases,errors}));
  }else if(process.env.DC_PROGRESS_TOPICS_ONLY==='1'){
+  const performedDay=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jerusalem'}).format(new Date(history[1].finishedAt));
+  const retrospective={source:'free',date:performedDay,recordedAt:history[0].finishedAt,durationMinutes:30,before:0,prescription:[],requestFingerprint:'synthetic'};
+  responses['/api/training']={...feed,history:history.map((session,i)=>i===1?{...session,retrospective}:session)};
+  responses['/api/logs']={logs:[{id:1,exerciseCount:1,before:0,after:0,createdAt:'2026-06-30 21:00:00'}]};
   const dates=['2026-11-01','2026-11-08','2026-11-22'];
   responses['/api/wellness']={...responses['/api/wellness'],canNutrition:true,records:dates.map((day,i)=>({id:'measure-'+i,kind:'daily',slot:day,day,data:{weight:[80,79.5,79.2][i],armRight:[31,32,33][i]},version:1,authorName:'Synthetic',updatedAt:day+'T08:00:00Z'}))};
   responses['/api/preferences/progress']={order:['consistency','performance','recovery','body','timeline'],version:0};
@@ -475,6 +479,18 @@ try{
    await page.locator('.dc-notification-center [data-notification-kind=record] .dc-notification-row').click();
    await page.waitForFunction(id=>document.getElementById(id)?.open&&document.activeElement===document.getElementById(id),workoutHistoryAnchor(history[0].id));
    await expectOnly('strength');await page.locator('.history-session').first().waitFor();
+   const expectedDates=await page.evaluate(([lang,finished])=>{
+    const calendar=new Intl.DateTimeFormat(lang==='en'?'en-GB':'he-IL',{day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Jerusalem'});
+    return [calendar.format(new Date(finished)),calendar.format(new Date('2026-07-01T12:00:00Z'))];
+   },[language,history[0].finishedAt]);
+   assert.equal(await page.locator('.history-session > summary strong').first().textContent(),expectedDates[0]);
+   assert.equal(await page.locator('.legacy-history tbody td').first().textContent(),expectedDates[1]);
+   const past=page.locator('.history-session').nth(1);
+   await past.locator(':scope > summary').click();
+   const note=await past.locator('.session-details > .inline-note').first().innerText();
+   assert.ok(note.includes(expectedDates[0]),note);
+   assert.match(note,language==='en'?/Logged on /:/מועד הזנה/);
+   await past.locator(':scope > summary').click();
    await verifyActionEdges(page.locator('.history-session > summary').first());
    await verifyActionEdges(page.locator('.dc-progress-exercise-card').first());
    await verifyInlineBooking(page);
