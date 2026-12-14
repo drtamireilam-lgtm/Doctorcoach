@@ -40,7 +40,7 @@ import {LoadUnitPicker,useLoadUnit} from './load-unit-picker';
 import {fromKg,toKg,hasTotalLoad,hasExternalResistance} from '../lib/load-units';
 import {NextWorkoutSet,ExerciseJumpLinks} from './workout-navigation';
 import {workoutExerciseAnchor,workoutSetAnchor,workoutToolAnchor,revealWorkoutTarget} from '../lib/workout-navigation';
-import {type FinishDraft,UnsentSummary,FinishReview,FinishWorkoutDialog,SavedWorkout} from './workout-finish';
+import {type FinishDraft,UnsentSummary,FinishReview,FinishWorkoutDialog as ControlledFinishDialog,SavedWorkout} from './workout-finish';
 import {ProgramSplitPicker} from './program-split-picker';
 import {ProgramDayOverview} from './program-day-overview';
 import {PersonalBuildAccess} from './personal-build-access';
@@ -72,7 +72,7 @@ import {WorkoutDemo} from './workout-demo';
 import {CareSelect} from './care-ui';
 import {workoutStartReady} from '../lib/workout-start-state';
 import {requestId as createRequestId} from '../lib/request-id';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Activity, ArrowLeft, Check, CircleCheck, Clock3, Dumbbell, HeartPulse, LoaderCircle, Mic, Pencil, Play, Plus, Printer, RotateCcw, Trash2, X } from 'lucide-react';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from './ui/dialog';
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogCancel } from './ui/alert-dialog';
@@ -313,6 +313,34 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,focusMode}:{item:S
    <Dialog open={videoOpen} onOpenChange={setVideoOpen}><DialogContent className="dc-dialog feedback-dialog" dir="rtl"><DialogTitle>סרטון סט {index+1} · {item.name}</DialogTitle><DialogDescription>העלאת סרטון אישי למשוב הצוות.</DialogDescription>{videoOpen&&controller.feed.active&&<VideoWorkspace kind="review" exerciseId={item.exerciseId} context={{exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,sessionId:controller.feed.active.id}}/>}</DialogContent></Dialog></div></Localize>;
 }
 
+// One in-memory draft per owner-keyed workspace. Only the dialog needs each
+// keystroke. The workout subscribes to identity changes for its leave guard.
+function createSummaryStore(){
+  let current:FinishDraft|null=null;
+  const listeners=new Set<()=>void>();
+  return {
+    read:()=>current,
+    sessionId:()=>current?.sessionId??null,
+    subscribe(listener:()=>void){
+      listeners.add(listener);
+      return ()=>{listeners.delete(listener);};
+    },
+    write(next:FinishDraft|null){
+      current=next;
+      listeners.forEach(listener=>listener());
+    }
+  };
+}
+type SummaryStore=ReturnType<typeof createSummaryStore>;
+type FinishDialogProps=Omit<Parameters<typeof ControlledFinishDialog>[0],'draft'|'onDraft'>;
+function FinishWorkoutDialog({store,...props}:FinishDialogProps&{store:SummaryStore}){
+  const draft=useSyncExternalStore(store.subscribe,store.read,store.read);
+  return <ControlledFinishDialog {...props} draft={draft} onDraft={store.write}/>;
+}
+function RecoveredSummary({store,completed,onDismiss}:{store:SummaryStore;completed:boolean;onDismiss:()=>void}){
+  const draft=useSyncExternalStore(store.subscribe,store.read,store.read);
+  return draft&&<UnsentSummary draft={draft} completed={completed} onDismiss={onDismiss}/>;
+}
 export function WorkoutWorkspace(props:WorkspaceProps&{blocked?:boolean;guideAvailable?:boolean;postContext?:NextWorkoutContext;onDraftChange?:(dirty:boolean)=>void}){return <OwnedWorkoutWorkspace key={props.controller.feed.ownerId??'unverified'} {...props}/>;}
 function OwnedWorkoutWorkspace({controller,go,blocked=false,guideAvailable=false,postContext,onDraftChange}:WorkspaceProps&{blocked?:boolean;guideAvailable?:boolean;postContext?:NextWorkoutContext;onDraftChange?:(dirty:boolean)=>void}) {
   const [dirtySets,setDirtySets]=useState<Set<string>>(new Set());
@@ -321,18 +349,19 @@ function OwnedWorkoutWorkspace({controller,go,blocked=false,guideAvailable=false
  const [painDrafts,setPainDrafts]=useState<Record<string,boolean>>({});const painDirty=Object.values(painDrafts).some(Boolean);
   // The owner-keyed workspace survives a foreground refresh. Keep drafts
   // in memory here so a new active session never inherits the previous form.
-  const [summary,setSummary]=useState<FinishDraft|null>(null);
-  const dirty=dirtySets.size>0||painDirty||!!summary&&!controller.finishReview;
+  const [summaryStore]=useState(createSummaryStore);
+  const summaryId=useSyncExternalStore(summaryStore.subscribe,summaryStore.sessionId,summaryStore.sessionId);
+  const dirty=dirtySets.size>0||painDirty||!!summaryId&&!controller.finishReview;
   useEffect(()=>{onDraftChange?.(dirty);return()=>onDraftChange?.(false)},[dirty,onDraftChange]);
   const reportDirty=useCallback((key:string,dirty:boolean)=>setDirtySets(old=>{if(old.has(key)===dirty)return old;const next=new Set(old);if(dirty)next.add(key);else next.delete(key);return next}),[]);
   useEffect(()=>{if(!dirty)return;const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=''};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[dirty]);
   const serverSession=controller.feed.active,session=controller.queuedSets?.length?localWorkoutView(serverSession,controller.feed.ownerId,controller.queuedSets):serverSession;const syncPending=!!controller.queuedSets?.some(q=>q.sessionId===serverSession?.id),syncBlocked=!!controller.offline||syncPending; const [finishId,setFinishId]=useState<string|null>(null);const finish=finishId===session?.id;const [cancel,setCancel]=useState<string|null>(null);const [cancelFailed,setCancelFailed]=useState(false);const [savedSession,setSavedSession]=useState<TrainingSession|null>(null);const [firstSaved,setFirstSaved]=useState(false);
   useEffect(()=>controller.dismissFinishReview,[controller.dismissFinishReview]);
-  if(controller.finishReview)return <FinishReview review={controller.finishReview} go={go} onDismiss={()=>{setSummary(null);setFinishId(null);controller.dismissFinishReview();}}/>;
+  if(controller.finishReview)return <FinishReview review={controller.finishReview} go={go} onDismiss={()=>{summaryStore.write(null);setFinishId(null);controller.dismissFinishReview();}}/>;
   if(savedSession)return <SavedWorkout session={savedSession} controller={controller} go={go} firstWorkout={firstSaved} postContext={postContext}/>;
-  if(summary&&summary.sessionId!==session?.id&&controller.auth==='ready'&&controller.feed.ownerId){
-    const completed=controller.feed.history.some(s=>s.id===summary.sessionId&&s.status==='completed');
-    return <UnsentSummary draft={summary} completed={completed} onDismiss={()=>{setSummary(null);setFinishId(null);}}/>;
+  if(summaryId&&summaryId!==session?.id&&controller.auth==='ready'&&controller.feed.ownerId){
+    const completed=controller.feed.history.some(s=>s.id===summaryId&&s.status==='completed');
+    return <RecoveredSummary store={summaryStore} completed={completed} onDismiss={()=>{summaryStore.write(null);setFinishId(null);}}/>;
   }
   if(!session&&blocked)return <Localize><div className="panel care-empty"><h2>פתיחת אימון מושהית עד לבירור רפואי</h2><button className="button primary" onClick={()=>go('messages')}>להודעות לצוות</button></div></Localize>;
   if(!session)return <Localize>{<div className="panel compact-empty"><WorkoutSyncStatus controller={controller}/><Dumbbell size={34}/><h1>מוכנים לאימון?</h1><p>התוכנית מוכנה? התחילו אימון וסמנו כל סט שביצעתם.</p><StartButton controller={controller} go={go}/><button className="text-button" onClick={()=>go('plan')}>חזרה לתוכנית</button></div>}</Localize>;
@@ -340,17 +369,24 @@ function OwnedWorkoutWorkspace({controller,go,blocked=false,guideAvailable=false
   const cancelDrafts=cancelFailed?controller.finishDrafts:undefined;
   const guideReady=guideAvailable&&controller.auth==='ready'&&!syncBlocked&&!!controller.feed.ownerId;
   const currentTarget=workoutGuideState(session).target;
-  return <Localize>{<div className="workout-workspace"><div className="workspace-heading"><div><span className="eyebrow">האימון הפעיל · {formatDate(session.startedAt)}{session.planMode==='coached'&&session.items[0]&&` · ${workoutDayLabel(workoutDayId(session.items[0]))}`}</span><h1>עוד סט, עוד צעד</h1><p>אפשר להמשיך מהמקום שבו עצרתם. חיווי השמירה מציג אם העריכות האחרונות אושרו בחשבון.</p></div><span data-save-state={controller.busy?'saving':syncBlocked||dirtySets.size>0||painDirty?'pending':'saved'} className={`save-state ${controller.busy?'saving':''}`} role="status">{controller.busy?<><LoaderCircle size={16} className="spin"/>שומרים…</>:syncBlocked?<><Clock3 size={16}/><span data-no-translate>{english?'Device only — not synced':'במכשיר בלבד — טרם סונכרן'}</span></>:dirtySets.size>0||painDirty?<><Clock3 size={16}/>יש עריכות שטרם אושרו</>:<><Check size={16}/>הביצוע השמור מוצג</>}</span></div>
+  return <Localize>{<div className="workout-workspace"><div className="workspace-heading"><div><span className="eyebrow">האימון הפעיל · {formatDate(session.startedAt)}{session.planMode==='coached'&&session.items[0]&&` · ${workoutDayLabel(workoutDayId(session.items[0]))}`}</span><h1>עוד סט, עוד צעד</h1><p>אפשר להמשיך מהמקום שבו עצרתם. חיווי השמירה מציג אם העריכות האחרונות אושרו בחשבון.</p></div><span data-save-state={controller.busy?'saving':syncBlocked||dirty?'pending':'saved'} className={`save-state ${controller.busy?'saving':''}`} role="status">
+      {controller.busy?<><LoaderCircle size={16} className="spin"/>שומרים…</>
+       :controller.checkingFinish?<><Clock3 size={16}/><span data-no-translate>{english?'Summary not confirmed':'שמירת הסיכום לא אושרה'}</span></>
+       :syncBlocked?<><Clock3 size={16}/><span data-no-translate>{english?'Device only — not synced':'במכשיר בלבד — טרם סונכרן'}</span></>
+       :dirtySets.size>0||painDirty?<><Clock3 size={16}/>יש עריכות שטרם אושרו</>
+       :summaryId?<><Clock3 size={16}/><span data-no-translate>{english?'Workout summary not sent':'סיכום האימון טרם נשלח'}</span></>
+       :<><Check size={16}/>הביצוע השמור מוצג</>}
+    </span></div>
     <WorkoutSyncStatus controller={controller}/>
     {!blocked&&(guideReady?<FirstWorkoutGuide key={controller.feed.ownerId+':'+session.id} ownerId={controller.feed.ownerId!} session={session} history={controller.feed.history} completedWorkouts={controller.feed.stats.total} busy={controller.busy} dirty={dirtySets.size>0||painDirty} painAvailable={anatomy3dLabEnabled} exerciseName={item=>english?(byId.get(item.exerciseId)?.en??item.name):item.name}/>:<NextWorkoutSet session={session} busy={controller.busy}/>)}<details className="workout-context-disclosure" open={(session.before??0)>0}><summary>כאב ומוכנות באימון</summary><WorkoutContext session={session}/></details><div className="workout-summary">{session.plannedSets>0&&<div><strong dir="ltr">{session.completedSets}<small> / {session.plannedSets}</small></strong><span>סטים שבוצעו</span></div>}{cardioPlanned>0&&<p>{cardioCompleted}/{cardioPlanned} פעילויות אירובי הושלמו</p>}<Progress value={percentage} className="dc-progress" aria-label="התקדמות האימון"/><span>{percentage}%</span></div>
     {!blocked&&<div className="dc-workout-view" data-no-translate><div><strong>{english?'Workout view':'תצוגת האימון'}</strong><small>{focusMode?(english?'One upcoming set at a time':'מתמקדים בסט הבא בכל תרגיל'):(english?'All pending sets are open':'כל הסטים שטרם בוצעו פתוחים')}</small></div><div className="dc-workout-view-options" role="group" aria-label={english?'Workout view':'תצוגת האימון'}><button type="button" aria-pressed={focusMode} onClick={()=>setFocusMode(true)}>{english?'Focused':'ממוקד'}</button><button type="button" aria-pressed={!focusMode} onClick={()=>setFocusMode(false)}>{english?'All sets':'כל הסטים'}</button></div></div>}
     <div className="workout-layout"><div className="workout-exercises">{blocked?<div className="panel care-form"><h2>האימון מושהה לבירור רפואי</h2><p>אפשר לשמור את הסטים שכבר נשמרו או לבטל את האימון. שינויים שלא נשמרו לא ייכללו בסיכום.</p>{session.items.map(item=><p key={planItemKey(item)}>{item.name}: {item.results.filter(result=>result.done).length} / {item.sets} סטים נשמרו</p>)}</div>:<WorkoutSections items={session.items}>{(item,i)=>item.cardio?<div id={workoutExerciseAnchor(session.id,item)} tabIndex={-1} data-workout-current={currentTarget?.item===item?'true':undefined} key={session.id+':'+planItemKey(item)}><CardioWorkoutPlayer session={session} item={item} controller={controller} blocked={blocked}/><ExerciseAnatomyLinks exerciseId={item.exerciseId} includePainLink={false}/><WorkoutPainReport anchorId={workoutToolAnchor(session.id,item,'pain')} controller={controller} context={painContextForSession(session,item,'during')} onDirty={dirty=>setPainDrafts(old=>old[planItemKey(item)]===dirty?old:{...old,[planItemKey(item)]:dirty})}/><SessionFlexibility item={item} controller={controller} hasDraft={dirtySets.size>0}/></div>:<ExerciseDisclosure className="panel session-exercise" anchorId={workoutExerciseAnchor(session.id,item)} key={session.id+':'+planItemKey(item)} title={item.name} number={i+1} initialOpen={currentTarget?.item===item} currentWorkoutTarget={currentTarget?.item===item} summary={<WorkoutPrescription item={item} symbol={byId.get(item.exerciseId)?.symbol} completed={item.results.filter(r=>r.done).length}/>}><div className="session-exercise-heading"><div><p>{session.planMode==='coached'&&`${workoutDayLabel(workoutDayId(item))} · `}בתוכנית: {prescription(item.prescription??item)}</p></div>{(controller.access?.canBuild||(session.planMode==='coached'&&!!item.approvedSubstitutions?.length))&&<SmartExerciseSwap item={item} controller={controller} hasDraft={dirtySets.size>0||painDirty||syncBlocked}/>}<span className="set-count">{item.results.filter(r=>r.done).length}/{item.sets}</span></div><details id={workoutToolAnchor(session.id,item,'demo')} tabIndex={-1} className="workout-exercise-settings"><summary data-no-translate>{english?"Exercise video & settings":"סרטון הדגמה והגדרות תרגיל"}</summary><WorkoutDemo key={item.exerciseId} exerciseId={item.exerciseId}/><EffortScaleSelect value={item.effortScale} disabled={controller.busy||dirtySets.size>0} onChange={effortScale=>{void controller.patch({action:'effortScale',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,effortScale});}}/><TempoDetails item={item}/><CustomExerciseInstructions item={item}/>{item.notes&&<p className="session-notes">{item.notes}</p>}<LoadUnitPicker/></details>{item.load?.basis==='per-side'&&<p className="care-muted">המשקל נמדד לכל צד. לא מחושב משקל כולל, e1RM או עומס מומלץ.</p>}<WorkoutPainReport anchorId={workoutToolAnchor(session.id,item,'pain')} controller={controller} context={painContextForSession(session,item,'during')} onDirty={dirty=>setPainDrafts(old=>old[planItemKey(item)]===dirty?old:{...old,[planItemKey(item)]:dirty})}/><WarmupSets sessionId={session.id} item={item} onSave={controller.patch} disabled={controller.busy} onDraftChange={reportDirty}/><h4 className="working-set-heading">{workoutSection(item)==='main'?'סטי עבודה':'ביצוע פעילות ההכנה'}</h4><div className="set-list">{item.results.map((_,index)=><SetLine key={`${session.id}-${item.exerciseId}-${index}`} item={item} index={index} controller={controller} focusMode={focusMode} onDirty={reportDirty} hasOtherDraft={[...dirtySets].some(k=>k!==planItemKey(item)+':'+index)}/>)}</div><ExerciseJumpLinks session={session} item={item} busy={controller.busy}/><div className="workout-exercise-extras care-stack"><SessionFlexibility item={item} controller={controller} hasDraft={dirtySets.size>0}/><ExerciseAnatomyLinks exerciseId={item.exerciseId} includePainLink={false}/></div></ExerciseDisclosure>}</WorkoutSections>}</div><aside className="workout-sidebar"><RestTimer sessionId={session.id}/><div id="workout-finish-card" tabIndex={-1} className="panel finish-card"><CircleCheck size={26}/><h3>{allComplete?(cardioPlanned?'כל הפעילויות הושלמו':'כל הסטים סומנו'):'מסיימים להיום?'}</h3><p>{allComplete?'אפשר לסכם את האימון ולשמור בהיסטוריה.':'אפשר לשמור גם אימון חלקי. רק הסטים שסומנו ייספרו כביצוע.'}</p><button className="button primary wide" disabled={syncBlocked||(!session.completedSets&&!session.items.some(i=>i.cardioResult?.status==='completed'))||controller.busy||(!blocked&&dirtySets.size>0)} onClick={()=>{if(!painDirty||window.confirm(document.documentElement.lang==='en'?'This pain report is not confirmed saved. Continue to the workout summary?':'יש דיווח כאב שטרם נשמר. להמשיך לסיכום האימון?'))setFinishId(session.id);}}>סיום ושמירת אימון</button>{!blocked&&dirtySets.size>0&&<p className="unsaved-note" role="status">יש שינויים בערכים שטרם נשמרו. לחצו ״שמירת שינוי״ בסטים שערכּתם לפני סיום האימון.</p>}<button className="text-button danger-text" disabled={controller.busy||syncBlocked} onClick={()=>{setCancelFailed(false);setCancel(session.id)}}>ביטול האימון</button></div></aside></div>
-    {<FinishWorkoutDialog key={session.id} open={finish} draft={summary} onDraft={setSummary} blocked={blocked} controller={controller} session={session} onClose={()=>setFinishId(null)} onSaved={saved=>{setSummary(null);onDraftChange?.(false);setFinishId(null);setFirstSaved(controller.auth==='ready'&&!!controller.feed.ownerId&&controller.feed.stats.total===0);setSavedSession(saved);}}/>}
+    {<FinishWorkoutDialog key={session.id} open={finish} store={summaryStore} blocked={blocked} controller={controller} session={session} onClose={()=>setFinishId(null)} onSaved={saved=>{summaryStore.write(null);onDraftChange?.(false);setFinishId(null);setFirstSaved(controller.auth==='ready'&&!!controller.feed.ownerId&&controller.feed.stats.total===0);setSavedSession(saved);}}/>}
     <AlertDialog open={cancel===session.id} onOpenChange={open=>{if(!controller.busy&&!open)setCancel(null)}}>
       <AlertDialogContent className="dc-dialog" dir={english?'ltr':'rtl'} style={{maxHeight:'calc(100dvh - 32px)',overflowY:'auto'}} data-no-translate>
         <AlertDialogTitle>{english?'Cancel the active workout?':'לבטל את האימון הפעיל?'}</AlertDialogTitle>
         <AlertDialogDescription>{english?'This workout will be marked as cancelled and excluded from your workout history. Your plan will stay available.':'האימון יסומן כמבוטל ולא ייכלל בהיסטוריית האימונים שבוצעו. התוכנית האישית שלך תישאר זמינה.'}</AlertDialogDescription>
-        {summary&&<p data-no-translate>{english?'Cancelling will also discard your unsent workout summary.':'ביטול האימון ימחק גם את טיוטת הסיכום שלא נשלחה.'}</p>}
+        {summaryId&&<p data-no-translate>{english?'Cancelling will also discard your unsent workout summary.':'ביטול האימון ימחק גם את טיוטת הסיכום שלא נשלחה.'}</p>}
         {syncBlocked?<p role="alert" className="care-error">{english?'Return to the workout and sync your sets before cancelling.':'חזרו לאימון וסנכרנו את הסטים לפני הביטול.'}</p>
          :cancelDrafts?.length?<p role="alert" className="care-error">{english?'This device has a set edit that has not synced. Cancelling will discard it.':'במכשיר יש עריכת סט שטרם סונכרנה. ביטול האימון ימחק אותה.'}</p>
          :cancelFailed&&<p role="alert" className="care-error">{english?'Cancellation was not confirmed. Check your connection and device storage, then retry.':'לא התקבל אישור לביטול. בדקו את החיבור ואת האחסון במכשיר ונסו שוב.'}</p>}
@@ -362,7 +398,7 @@ function OwnedWorkoutWorkspace({controller,go,blocked=false,guideAvailable=false
           <button type="button" className="button danger" disabled={controller.busy||syncBlocked} onClick={async()=>{
             if(cancelDrafts?.length&&!window.confirm(english?'Discard the local set edits and cancel this workout?':'למחוק את עריכות הסט המקומיות ולבטל את האימון?'))return;
             const result=await controller.patch({action:'cancel'},undefined,undefined,cancelDrafts);
-            if(result?.status==='cancelled'){setSummary(null);onDraftChange?.(false);setCancel(null);go('plan');}
+            if(result?.status==='cancelled'){summaryStore.write(null);onDraftChange?.(false);setCancel(null);go('plan');}
             else setCancelFailed(true);
           }}>{english?'Cancel workout':'ביטול אימון'}</button>
         </div>

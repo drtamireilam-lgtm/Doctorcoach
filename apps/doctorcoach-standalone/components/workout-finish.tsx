@@ -6,7 +6,7 @@ import {scheduleWorkoutHistoryReveal} from '../lib/workout-history-navigation';
 import {recordedWorkoutDuration} from '../lib/retrospective-display';
 import {WorkoutPainReport} from './workout-pain-report';
 import {painContextForSession} from '../lib/anatomy-pain-context';
-import {useState} from 'react';
+import {memo,useState} from 'react';
 import {Localize,useLanguage} from './language-provider';
 import {Dialog,DialogContent,DialogTitle,DialogDescription} from './ui/dialog';
 import {workoutFinishSummary,workoutMetricDifference} from '../lib/workout-finish';
@@ -79,6 +79,16 @@ export function UnsentSummary({draft,completed,onDismiss}:{draft:FinishDraft;com
   <button type="button" className="button secondary wide" onClick={onDismiss}>{en?'Discard draft and continue':'מחיקת הטיוטה והמשך'}</button>
  </section>;
 }
+// Refresh the summary and pain context when the controller or workout changes.
+// Editing the note alone does not affect the comparison with prior workouts.
+const FinishContext=memo(function FinishContext({session,controller,onDirty}:{
+ session:TrainingSession;controller:TrainingController;onDirty:(dirty:boolean)=>void
+}){
+ return <>
+  <WorkoutFinishSummary session={session} history={controller.feed.history}/>
+  <WorkoutPainReport controller={controller} context={painContextForSession(session,undefined,'after')} onDirty={onDirty}/>
+ </>;
+});
 export function FinishWorkoutDialog({controller,session,blocked=false,open=true,onClose,onSaved,draft,onDraft}:{draft:FinishDraft|null;onDraft:(draft:FinishDraft|null)=>void;controller:TrainingController;session:TrainingSession;blocked?:boolean;open?:boolean;onClose:()=>void;onSaved:(session:TrainingSession)=>void}){
  const [painPending,setPainPending]=useState(false);const discardPain=()=>!painPending||window.confirm(document.documentElement.lang==='en'?'This pain report is not confirmed saved. Continue and close the report draft?':'יש דיווח כאב שטרם נשמר. להמשיך ולסגור את טיוטת הדיווח?');
  const [error,setError]=useState('');
@@ -105,7 +115,7 @@ export function FinishWorkoutDialog({controller,session,blocked=false,open=true,
   :error&&controller.syncIssue
    ?(english?'Check device storage and try again. Your summary is still here.':'בדקו את האחסון במכשיר ונסו שוב. הסיכום נשאר כאן.')
    :null;
- return <Localize><Dialog open={open} onOpenChange={open=>{if(!open&&!controller.busy&&discardPain())onClose();}}><DialogContent className="dc-dialog" dir="rtl" style={{maxHeight:'calc(100dvh - 32px)',overflowY:'auto'}} showCloseButton={false} onEscapeKeyDown={e=>{if(controller.busy)e.preventDefault();}} onInteractOutside={e=>{if(controller.busy)e.preventDefault();}}><button type="button" className="install-close" disabled={controller.busy} aria-label="סגירה" onClick={()=>{if(!controller.busy&&discardPain())onClose();}}>×</button><DialogTitle>מסכמים את האימון</DialogTitle><DialogDescription>בדקו מה בוצע והוסיפו דיווח סיום. נתוני הסטים כבר שמורים ואין צורך להזין אותם שוב. דיווח הסיום נשאר כטיוטה בסגירה ופתיחה של החלון כל עוד נשארים במסך האימון. הטיוטה טרם נשמרה בשרת ותימחק ברענון או ביציאה מהמסך.</DialogDescription><WorkoutFinishSummary session={session} history={controller.feed.history}/><WorkoutPainReport controller={controller} context={painContextForSession(session,undefined,'after')} onDirty={setPainPending}/><form className="care-form" onSubmit={async e=>{e.preventDefault();
+ return <Localize><Dialog open={open} onOpenChange={open=>{if(!open&&!controller.busy&&discardPain())onClose();}}><DialogContent className="dc-dialog" dir="rtl" style={{maxHeight:'calc(100dvh - 32px)',overflowY:'auto'}} showCloseButton={false} onEscapeKeyDown={e=>{if(controller.busy)e.preventDefault();}} onInteractOutside={e=>{if(controller.busy)e.preventDefault();}}><button type="button" className="install-close" disabled={controller.busy} aria-label="סגירה" onClick={()=>{if(!controller.busy&&discardPain())onClose();}}>×</button><DialogTitle>מסכמים את האימון</DialogTitle><DialogDescription>בדקו מה בוצע והוסיפו דיווח סיום. נתוני הסטים כבר שמורים ואין צורך להזין אותם שוב. דיווח הסיום נשאר כטיוטה בסגירה ופתיחה של החלון כל עוד נשארים במסך האימון. הטיוטה טרם נשמרה בשרת ותימחק ברענון או ביציאה מהמסך.</DialogDescription><FinishContext session={session} controller={controller} onDirty={setPainPending}/><form className="care-form" onSubmit={async e=>{e.preventDefault();
   if(controller.checkingFinish||pending||(review&&!blocked)||!discardPain())return;
   if(review&&!window.confirm(english?'Discard the local set edits and finish with the values already saved?':'למחוק את עריכות הסט המקומיות ולסיים עם הערכים שכבר נשמרו?'))return;
   setError('');

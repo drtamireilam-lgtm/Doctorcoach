@@ -730,10 +730,43 @@ try{
   await viewer.locator('.finish-card .button.primary').click();
   const dialog=viewer.getByRole('dialog'),note=dialog.locator('textarea').first();
   const leaveBlocked=()=>viewer.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true})));
+  if(outcome==='finish'){
+   // The first character activates the leave guard. Subsequent edits
+   // should not revisit the existing workout history in memory.
+   await note.fill('x');
+   await viewer.evaluate(()=>{
+    const {feed}=window.__sync,original=Object.getOwnPropertyDescriptor(feed,'history');
+    let reads=0;
+    Object.defineProperty(feed,'history',{configurable:true,get(){reads++;return original.value;}});
+    window.endHistoryProbe=()=>{Object.defineProperty(feed,'history',original);return reads;};
+   });
+   const text=language==='he'?'אבגדהוזחטיאבגדהוזחטי':'abcdefghijklmnopqrst';
+   const start=Date.now();
+   await note.pressSequentially(text);
+   const count=await viewer.evaluate(()=>window.endHistoryProbe());
+   console.log('Finish input, 20 characters',language,count,'history reads',Date.now()-start,'ms');
+   assert.equal(await note.inputValue(),'x'+text);
+   assert.equal(count,0,'typing repeatedly read unchanged history');
+   // A real set change must still update the visible summary without
+   // overwriting the unsent note or silently marking it as saved.
+   active=await f.training.patch(client.userId,{id:active.id,version:active.version,action:'set',
+    exerciseId:'bench',occurrenceId:active.items[0].occurrenceId,setIndex:1,done:true,weight:90,amount:8,weightSource:'manual',targetRpe:8,actualRpe:7});
+   await viewer.evaluate(()=>window.__sync.refresh());
+   await viewer.waitForFunction(()=>window.__sync.feed.active.completedSets===2&&!window.__sync.busy);
+   assert.equal(await dialog.locator('.workout-finish-stats bdi').textContent(),'2 / '+active.plannedSets);
+   assert.equal(await note.inputValue(),'x'+text);
+   await dialog.locator('.install-close').click();
+   const indicator=viewer.locator('[data-save-state]');
+   assert.equal(await indicator.getAttribute('data-save-state'),'pending','the workout showed saved with an unsent summary');
+   assert.match(await indicator.innerText(),language==='he'?/סיכום האימון טרם נשלח/:/Workout summary not sent/);
+   await viewer.locator('.finish-card .button.primary').click();
+   assert.equal(await note.inputValue(),'x'+text);
+  }
   await note.fill('test draft only');
   const protectedNote=await leaveBlocked();
   await note.fill('');
   assert.equal(await leaveBlocked(),false);
+  assert.equal(await viewer.locator('[data-save-state]').getAttribute('data-save-state'),'saved');
   if(outcome==='finish'){
    await dialog.locator('input[type=number][required]').fill('0');
    await dialog.locator('input[type=number]:not([required])').first().fill('7.5');
@@ -799,6 +832,7 @@ try{
   if(lost){
    await viewer.waitForFunction(()=>window.__sync.offline&&!window.__sync.busy,null,{timeout:5000});
    assert.equal(await summary.locator('textarea').first().inputValue(),'local test note');
+   assert.match(await viewer.locator('[data-save-state]').textContent(),language==='he'?/שמירת הסיכום לא אושרה/:/Summary not confirmed/);
    await summary.locator('[data-check-finish]').click({timeout:5000});
   }
   await viewer.waitForFunction(()=>!window.__sync.busy&&!window.__sync.feed.active,null,{timeout:5000});
