@@ -1,3 +1,4 @@
+import {checkLocalDictationRecovery} from './local-dictation-recovery.mjs';
 // Real ProgramBuilder + disposable synthetic coach draft store. No real accounts, LAB or provider calls.
 import assert from 'node:assert/strict';
 import {mkdir,mkdtemp,writeFile,readFile,rm,realpath} from 'node:fs/promises';
@@ -29,6 +30,7 @@ for(const language of ['he','en'])for(const width of (process.env.DC_EDITOR_WIDT
   const text=t('יום ראשון. לחיצת חזה במוט, ארבעה סטים, שמונה חזרות, RPE 8, מנוחה שתי דקות. יום שני. סקוואט, שלושה סטים, שש עד שמונה חזרות, RPE 7, משקל 60 ק״ג.','Sunday. Barbell bench press, four sets, eight reps, RPE 8, rest two minutes. Monday. Squat, three sets, six to eight reps, RPE 7, weight 60 kg.');
   await page.evaluate(transcript=>{window.voiceCalls={start:0,stop:0,abort:0};class LocalSpeech{processLocally=false;static async available(opts){return opts.processLocally===true?'available':'unavailable';}start(){if(!this.processLocally)throw Error('remote recognition forbidden');window.voiceCalls.start++;this.onresult?.({resultIndex:0,results:[{isFinal:true,0:{transcript}},{isFinal:false,0:{transcript:'discarded interim'}}]});}stop(){window.voiceCalls.stop++;this.onend?.();}abort(){window.voiceCalls.abort++;}}Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:LocalSpeech});},text);
   await btn.click();await entry.waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
+   if(width===390)await checkLocalDictationRecovery(page,'program-voice',language);
   await start.click();await page.waitForFunction(s=>document.querySelector('[data-program-voice-transcript]')?.value===s,text);assert.equal(await review.isDisabled(),true);await start.click();await review.click();await page.locator('[data-program-voice-preview]').waitFor();
   assert.deepEqual(await page.evaluate(()=>window.voiceCalls),{start:1,stop:1,abort:0});assert.equal((await drafts.get(coach,client.userId)).draft?.items?.length??0,0);assert.equal(await save.isDisabled(),true);await confirm.check();await save.click();
   await page.waitForFunction(()=>!document.querySelector('[data-program-voice-preview]'));

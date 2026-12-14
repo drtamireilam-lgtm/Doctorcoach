@@ -1,3 +1,4 @@
+import {checkLocalDictationRecovery} from './local-dictation-recovery.mjs';
 import {verifyInlineBooking,verifyActionEdges} from './fixtures/home-booking-browser.mjs';
 import {workoutHistoryAnchor} from '../lib/workout-history-navigation.ts';
 import {workoutExerciseAnchor,workoutSetAnchor,workoutToolAnchor} from '../lib/workout-navigation.ts';
@@ -247,6 +248,7 @@ try{
     Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:SyntheticLocalRecognition});
    });
    await editor().locator('[data-dictation-open=reason]').click();
+   if(width===390)await checkLocalDictationRecovery(page,'dictation',language);
    assert.equal(await save('draft').isDisabled(),true);await editor().locator('[data-dictation-start]').click();
    await page.waitForFunction(()=>document.querySelector('[data-dictation-transcript]')?.value==='Synthetic reason for visit');
    assert.equal(await field('reason').inputValue(),'');assert.equal(await editor().locator('[data-dictation-review]').isDisabled(),true);
