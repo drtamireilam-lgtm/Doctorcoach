@@ -497,3 +497,11 @@ Code a77a557279793b03a46c0d93b263fb7f02978c27. Confirmed [#140](https://github.c
 - Drafts remain in memory. A reload, process termination or leaving the workout workspace can discard them. Actual mobile lifecycle and browser prompts require physical tests.
 
 [Draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) tracks CI. The pilot remains on hold. Signed-in candidate testing requires approved LAB deployment. No physical iPhone or Android, cellular connection, microphone or isolated external provider accounts were available. No merge or deployment.
+
+### Follow-up on the workout pain flow
+
+Code 38e22d08ed481393d3fed66d6bff2d28c8bb707f. On d138ed1 the [isolated pain checks](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/49284232750) failed at 320, 390, 430 and 768 px. Their direct dialog fixture lacked the new parent draft state. Supplied the same state binding as the workout workspace. The original assertion still checks the exact unsent note after saving a separate pain report.
+
+The local browser also reported duplicate React keys when multiple reports referenced the same exercise occurrence. Reproduced duplicate review entries for occurrences a, a, b. List each exercise and occurrence pair once per review, retain all reports and distinct occurrences, and scope selection to the report, exercise and occurrence. The browser test now fails on duplicate key console errors.
+
+At 320 px local Chromium HE and EN passed both complete pain journeys with no duplicate key errors. 96 focused tests and a further regression for shared occurrence labels and unkeyed plan rows passed. TypeScript, isolated build, configuration, local Worker smoke and home budget passed (1,828,956 bytes raw, 478,294 gzip). Synthetic data only. The physical and signed-in checks above remain open.
