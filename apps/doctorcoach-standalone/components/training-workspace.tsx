@@ -172,7 +172,9 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,focusMode}:{item:S
   useEffect(()=>{const old=previousSaved.current,fresh={...saved,targetRpe:savedTarget};previousSaved.current=fresh;setDraft(d=>mergeSetDraft(old,fresh,d));},[saved.done,saved.amount,saved.weight,saved.actualRpe,saved.painDuring,saved.weightSource,savedTarget]);
   const dirty=draft.weightSource!==saved.weightSource||draft.amount!==saved.amount||draft.weight!==saved.weight||draft.actualRpe!==saved.actualRpe||draft.painDuring!==saved.painDuring||draft.targetRpe!==savedTarget;
   useEffect(()=>{const key=planItemKey(item)+':'+index;onDirty(key,dirty);return()=>onDirty(key,false)},[item.occurrenceId,item.exerciseId,index,dirty,onDirty]);
-  const estimate=hasExternalResistance(item)?setEstimated1RM(draft,item.unit):null;const suggestion=previewNextSetLoad(item,index,controller.feed.active??{before:0,after:null},draft,toKg(step,displayUnit));
+  const estimate=hasExternalResistance(item)?setEstimated1RM(draft,item.unit):null;
+  // A queued set in another exercise may already contain a pain report.
+  const suggestion=previewNextSetLoad(item,index,active??{before:null,after:null},draft,toKg(step,displayUnit));
   const pending=active?workoutGuideState(active).target:null;
   const isNext=pending?.kind==='set'&&planItemKey(pending.item)===planItemKey(item)&&pending.item.exerciseId===item.exerciseId&&pending.index===index;
   const opening=!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&!dirty&&!saved.done&&draft.actualRpe==null&&draft.weightSource!=='manual'?sessionOpeningLoad(item,active,controller.feed.history):null;

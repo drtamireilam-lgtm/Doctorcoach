@@ -1102,7 +1102,9 @@ try{
  }
  // Alternate two exercises offline. Either reconnect between rounds or
  // lose a receipt during the first round or while syncing all four sets.
- for(const scenario of ['midway','lost-first','lost-second']){
+ for(const scenario of ['midway','lost-first','lost-second','pain']){
+ // Compare a positive pain report with an explicit zero before either set reaches the server.
+ const pain=scenario==='pain',checkPain=pain||scenario==='midway';
  const reconnectMidway=scenario!=='lost-second';
  const prior=(await f.training.feed(client.userId)).active;
  if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
@@ -1142,9 +1144,14 @@ try{
    const mid=(await f.training.feed(client.userId)).active;
    for(const item of mid.items){
     const [first,next]=item.results;
+    if(pain){
+     const original=workout.items.find(p=>p.occurrenceId===item.occurrenceId);
+     assert.deepEqual(next,original.results[1]);
+     continue;
+    }
+    assert.equal(next.done,false);assert.equal(next.actualRpe,null);
     assert.equal(next.weightSource,'automatic',item.exerciseId);
     assert.ok(item.exerciseId==='bench'?next.weight>first.weight:next.weight<first.weight);
-    assert.equal(next.done,false);assert.equal(next.actualRpe,null);
    }
    await newContext.setOffline(true);
    await entry.waitForFunction(()=>window.__sync.offline);
@@ -1158,6 +1165,17 @@ try{
    await inputs.first().fill(String(weight));
    await inputs.nth(2).fill(String(target));
    await inputs.nth(3).fill(String(effort));
+   if(checkPain&&index===0&&position===0){
+    await row.locator('.smart-set-options > summary').click();
+    await row.locator('.smart-set-options [role=combobox]').first().click();
+    await entry.getByRole('option',{name:pain?'4':'0',exact:true}).click();
+   }
+   if(checkPain&&index===0&&position===1){
+    const preview=row.locator('.workout-recommendation:visible');
+    await preview.waitFor();
+    assert.equal(await preview.locator('[data-load-detail=practical]').count(),pain?0:1,await preview.innerText());
+    if(pain)assert.match(await preview.innerText(),language==='en'?/Pain reported/:/דווח כאב/);
+   }
    await row.locator('.set-save').click();
    await entry.waitForFunction(n=>window.__sync.queuedSets.length===n&&!window.__sync.busy,++count);
   }
@@ -1182,9 +1200,11 @@ try{
  const saved=await entry.evaluate(id=>window.__sync.feed.history.filter(s=>s.id===id),workout.id);
  assert.equal(saved.length,1);assert.equal(saved[0].completedSets,4);assert.equal(writes,before+5);
  for(const item of saved[0].items)assert.deepEqual(item.results.map((r,i)=>[r.weight,item.targetRpes[i],r.actualRpe]),expected[item.exerciseId]);
+ if(checkPain)assert.equal(saved[0].items[0].results[0].painDuring,pain?4:0);
  await newContext.close();
  await f.training.removePlan(client.userId,program.items[1]);
- console.log(reconnectMidway?'PASS: independent next loads after reconnect and manual overrides in history.':'PASS: alternating offline exercises recovered four sets and one history entry after a lost receipt.',scenario,language);
+ if(pain)console.log('PASS: offline pain blocked cross-exercise recommendations and persisted through sync.',language);
+ else console.log(reconnectMidway?'PASS: independent next loads after reconnect and manual overrides in history.':'PASS: alternating offline exercises recovered four sets and one history entry after a lost receipt.',scenario,language);
  }
  for(const scenario of ['independent','retry','third','resized','coached']){
  const thirdQueued=scenario==='third';
