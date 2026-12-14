@@ -149,11 +149,24 @@ export function formatDate(value: string, language: 'he' | 'en' = 'he'): string 
   return calendar.format(date);
 }
 
-export function durationLabel(start: string, end: string): string {
-  const minutes = Math.max(0, Math.round((Date.parse(end) - Date.parse(start)) / 60000));
-  if (minutes < 1) return 'פחות מדקה';
-  if (minutes < 60) return `${minutes} דקות`;
-  return `${Math.floor(minutes / 60)} שעות${minutes % 60 ? ` ו־${minutes % 60} דקות` : ''}`;
+export function workoutMinutesLabel(minutes: number, language: 'he' | 'en'): string {
+  if (language === 'en') return `${minutes} min`;
+  if (minutes === 1) return 'דקה אחת';
+  if (minutes === 2) return 'שתי דקות';
+  return `${minutes} דקות`;
+}
+
+export function durationLabel(start: string, end: string, language: 'he' | 'en' = 'he'): string {
+  const minutes = Math.round((Date.parse(end) - Date.parse(start)) / 60000);
+  if (!Number.isFinite(minutes) || minutes < 0) return language === 'en' ? 'Duration unavailable' : 'משך לא זמין';
+  if (minutes === 0) return language === 'en' ? 'Less than a minute' : 'פחות מדקה';
+  if (minutes < 60) return workoutMinutesLabel(minutes, language);
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  const label = language === 'en' ? `${hours} h` : hours === 1 ? 'שעה' : hours === 2 ? 'שעתיים' : `${hours} שעות`;
+  if (!rest) return label;
+  const join = language === 'en' ? ' ' : rest <= 2 ? ' ו' : ' ו־';
+  return label + join + workoutMinutesLabel(rest, language);
 }
 
 export function parseRpe(value: unknown): number|null {

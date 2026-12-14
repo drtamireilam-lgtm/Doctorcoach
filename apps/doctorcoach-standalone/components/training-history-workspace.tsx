@@ -46,7 +46,19 @@ function HistoryItem({session,controller}:{session:TrainingSession;controller:Tr
   const {language}=useLanguage();
   const english=language==='en';
   const past=session.retrospective;
-  return <Localize>{<DeferredDetails className="history-session" id={workoutHistoryAnchor(session.id)} tabIndex={-1}><summary><div className="history-session-icon"><Check size={21}/></div><div><strong>{formatDate(session.finishedAt??session.startedAt,language)}{session.planMode==='coached'&&session.items[0]&&` · ${workoutDayLabel(workoutDayId(session.items[0]))}`}</strong><span>{session.completedSets} / {session.plannedSets} סטים · {recordedWorkoutDuration(session)}</span></div><span className="history-pain">כאב {session.before??'—'} ← {session.after??'—'}</span><span className="history-expand">פרטי האימון +</span></summary><div className="session-details">
+  return <Localize>{<DeferredDetails className="history-session" id={workoutHistoryAnchor(session.id)} tabIndex={-1}>
+  <summary>
+    <div className="history-session-icon"><Check size={21}/></div>
+    <div>
+      <strong>{formatDate(session.finishedAt??session.startedAt,language)}{session.planMode==='coached'&&session.items[0]&&` · ${workoutDayLabel(workoutDayId(session.items[0]))}`}</strong>
+      <span data-no-translate><bdi dir="ltr">{session.completedSets} / {session.plannedSets}</bdi> {english?'sets':'סטים'} · {recordedWorkoutDuration(session,language)}</span>
+    </div>
+    <span className="history-pain" data-no-translate>
+      {english?'Pain':'כאב'} · <bdi dir={english?'ltr':'rtl'}>{english?'Before':'לפני'} {session.before??'—'}</bdi> · <bdi dir={english?'ltr':'rtl'}>{english?'After':'אחרי'} {session.after??'—'}</bdi>
+    </span>
+    <span className="history-expand">פרטי האימון +</span>
+  </summary>
+  <div className="session-details">
   {past&&<p className="inline-note" data-no-translate>
     {english?'Past workout':'תיעוד בדיעבד'} · {past.time&&(english?`Workout time (Israel) ${past.time} · `:`שעת ביצוע (ישראל): ${past.time} · `)}
     {english?'Logged on ':'מועד הזנה: '}{formatDate(past.recordedAt,language)} · {past.source==='program'?(english?'From program':'מתוך התוכנית'):(english?'Free workout':'אימון חופשי')}

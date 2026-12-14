@@ -38,9 +38,11 @@ function WorkoutAchievements({summary,english}:{summary:ReturnType<typeof workou
  </section>;
 }
 export function WorkoutFinishSummary({session,history}:{session:TrainingSession;history:TrainingSession[]}){
- const summary=workoutFinishSummary(session,history),english=useLanguage().language==='en';
- const elapsed=session.retrospective?recordedWorkoutDuration(session):durationLabel(session.startedAt,session.finishedAt??new Date().toISOString());
- const duration=english?elapsed.replace('משך לא דווח','Duration not reported').replace('פחות מדקה','Less than a minute').replace(' שעות',' h').replace(' דקות',' min').replace(' ו־',' '):elapsed;
+ const {language}=useLanguage();
+ const summary=workoutFinishSummary(session,history),english=language==='en';
+ const duration=session.retrospective
+  ? recordedWorkoutDuration(session,language)
+  : durationLabel(session.startedAt,session.finishedAt??new Date().toISOString(),language);
  return <Localize><div className="finish-summary">{summary.cardio.completed>0&&<><p>{summary.cardio.completed} פעילויות אירובי · {summary.cardio.minutes===null?'—':number(summary.cardio.minutes)} דקות</p>{session.items.filter(i=>i.cardio).map(item=><CardioResultSummary key={item.occurrenceId??item.exerciseId} item={item}/>)}</>}<div className="workout-finish-stats"><div><span>משך האימון</span><strong>{duration}</strong></div><div><span>תרגילים שהושלמו</span><strong>{summary.completedExercises}</strong></div><div><span>סטים שבוצעו</span><strong><bdi dir="ltr">{summary.sets} / {session.plannedSets}</bdi></strong></div><div><span>נפח עומס חיצוני</span><strong>{summary.volumeKg===null?"—":number(summary.volumeKg)} <small>{summary.volumeKg===null?"":"kg × reps"}</small></strong></div></div><p className="care-muted">הנפח כולל רק סטי עבודה שסומנו כבוצעו, בחזרות ועם עומס כולל ידוע. חימום, מתיחות ואירובי אינם נכללים.</p>{summary.volumeExcludedSets>0&&<p className="care-muted">סטים ללא עומס כולל ידוע לא נכללו בנפח: {summary.volumeExcludedSets}</p>}{summary.sets<session.plannedSets&&<p className="care-muted">זהו אימון חלקי. רק סטים שסומנו כבוצעו נכללים בסיכום.</p>}<WorkoutAchievements summary={summary} english={english}/><details className="finish-set-details"><summary>{english?'Recorded sets':'פירוט הסטים שבוצעו'}</summary>{session.items.filter(item=>!item.cardio).map((item,index)=><section key={item.occurrenceId??index}><h3 data-no-translate>{item.name}</h3>{!!item.warmupResults?.length&&<WorkoutSetReadback item={item} warmup/>}<WorkoutSetReadback item={item}/></section>)}</details></div></Localize>;
 }
 export function FinishReview({review,onDismiss,go}:{review:NonNullable<TrainingController['finishReview']>;onDismiss:()=>void;go:(section:'history')=>void}){
