@@ -64,9 +64,29 @@ export function FinishReview({review,onDismiss,go}:{review:NonNullable<TrainingC
   <button className="button secondary wide" type="button" data-dismiss-finish onClick={onDismiss}>{en?'Close':'סגירה'}</button>
  </section>;
 }
-export function FinishWorkoutDialog({controller,session,blocked=false,open=true,onClose,onSaved}:{controller:TrainingController;session:TrainingSession;blocked?:boolean;open?:boolean;onClose:()=>void;onSaved:(session:TrainingSession)=>void}){
+export type FinishDraft={sessionId:string;after:string;effort:string;note:string};
+export function UnsentSummary({draft,completed,onDismiss}:{draft:FinishDraft;completed:boolean;onDismiss:()=>void}){
+ const en=useLanguage().language==='en';
+ return <section className="panel care-form" data-no-translate data-unsent-summary={completed?'completed':'unavailable'} dir={en?'ltr':'rtl'}>
+  <h1>{en?'Unsent workout summary':'סיכום אימון שלא נשלח'}</h1>
+  <p role="alert">{completed
+    ?(en?'This workout already appears in history. This draft was not added to it.':'האימון כבר מופיע בהיסטוריה. הטיוטה הזו לא נוספה אליו.')
+    :(en?'The workout for this draft is no longer active.':'האימון שאליו שייכת הטיוטה כבר אינו פעיל.')}</p>
+  {draft.after!==''&&<p>{en?'Pain after workout':'כאב אחרי האימון'} <bdi>{draft.after}</bdi></p>}
+  {draft.effort!==''&&<p>{en?'Effort':'מאמץ'} <bdi>{draft.effort}</bdi></p>}
+  {draft.note&&<p dir="auto" style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{draft.note}</p>}
+  <p>{en?'Copy what you need before leaving. The draft will be discarded.':'אפשר להעתיק את הפרטים לפני היציאה. הטיוטה תימחק.'}</p>
+  <button type="button" className="button secondary wide" onClick={onDismiss}>{en?'Discard draft and continue':'מחיקת הטיוטה והמשך'}</button>
+ </section>;
+}
+export function FinishWorkoutDialog({controller,session,blocked=false,open=true,onClose,onSaved,draft,onDraft}:{draft:FinishDraft|null;onDraft:(draft:FinishDraft|null)=>void;controller:TrainingController;session:TrainingSession;blocked?:boolean;open?:boolean;onClose:()=>void;onSaved:(session:TrainingSession)=>void}){
  const [painPending,setPainPending]=useState(false);const discardPain=()=>!painPending||window.confirm(document.documentElement.lang==='en'?'This pain report is not confirmed saved. Continue and close the report draft?':'יש דיווח כאב שטרם נשמר. להמשיך ולסגור את טיוטת הדיווח?');
- const [after,setAfter]=useState(''),[effort,setEffort]=useState(''),[note,setNote]=useState(''),[error,setError]=useState('');
+ const [error,setError]=useState('');
+ const {after,effort,note}=draft?.sessionId===session.id?draft:{after:'',effort:'',note:''};
+ function edit(field:'after'|'effort'|'note',value:string){
+  const next={sessionId:session.id,after,effort,note,[field]:value};
+  onDraft(next.after||next.effort||next.note?next:null);
+ }
  const english=useLanguage().language==='en';
  const pending=controller.queuedSets?.some(q=>q.sessionId===session.id);
  const drafts=controller.finishDrafts;
@@ -90,7 +110,7 @@ export function FinishWorkoutDialog({controller,session,blocked=false,open=true,
   if(review&&!window.confirm(english?'Discard the local set edits and finish with the values already saved?':'למחוק את עריכות הסט המקומיות ולסיים עם הערכים שכבר נשמרו?'))return;
   setError('');
   const saved=await controller.patch({action:'finish',after:Number(after),feedback:{effort:effort===''?null:Number(effort),note}},undefined,undefined,review?drafts:undefined);
-  if(saved?.status==='completed')onSaved(saved);else setError('לא התקבל אישור שמירה. הסיכום נשאר כאן; בדקו את ההודעה ונסו שוב.');}}><label className="care-field">רמת כאב אחרי האימון (0–10)<input required type="number" min="0" max="10" step="1" value={after} disabled={controller.busy||controller.checkingFinish} onChange={e=>setAfter(e.target.value)}/></label><label className="care-field">מאמץ כללי באימון (1–10, רשות)<input type="number" min="1" max="10" step="0.5" value={effort} disabled={controller.busy||controller.checkingFinish} onChange={e=>setEffort(e.target.value)}/></label><label className="care-field">הערה לצוות (רשות)<textarea rows={3} maxLength={500} value={note} disabled={controller.busy||controller.checkingFinish} onChange={e=>setNote(e.target.value)}/><small>{note.length}/500 · נשמרת עם האימון לצוות המורשה לצפות בו.</small></label>{controller.checkingFinish&&<div data-no-translate>
+  if(saved?.status==='completed')onSaved(saved);else setError('לא התקבל אישור שמירה. הסיכום נשאר כאן; בדקו את ההודעה ונסו שוב.');}}><label className="care-field">רמת כאב אחרי האימון (0–10)<input required type="number" min="0" max="10" step="1" value={after} disabled={controller.busy||controller.checkingFinish} onChange={e=>edit('after',e.target.value)}/></label><label className="care-field">מאמץ כללי באימון (1–10, רשות)<input type="number" min="1" max="10" step="0.5" value={effort} disabled={controller.busy||controller.checkingFinish} onChange={e=>edit('effort',e.target.value)}/></label><label className="care-field">הערה לצוות (רשות)<textarea rows={3} maxLength={500} value={note} disabled={controller.busy||controller.checkingFinish} onChange={e=>edit('note',e.target.value)}/><small>{note.length}/500 · נשמרת עם האימון לצוות המורשה לצפות בו.</small></label>{controller.checkingFinish&&<div data-no-translate>
   <p role="alert">{english?'No confirmation yet. Check history before resubmitting.':'עדיין אין אישור שמירה. בדקו את ההיסטוריה לפני שליחה חוזרת.'}</p>
   <button type="button" data-check-finish className="button secondary wide" disabled={controller.busy} onClick={()=>void controller.refresh()}>{english?'Check history':'בדיקת ההיסטוריה'}</button>
  </div>}{review?reviewWarning:syncMessage?<p role="alert" className="care-error" data-no-translate>{syncMessage}</p>:error&&!controller.checkingFinish&&<p role="alert" className="care-error">{error}</p>}<button type="button" className="button secondary wide" disabled={controller.busy} onClick={()=>{if(!controller.busy&&discardPain())onClose();}}>חזרה לאימון ללא סיום</button><button type="submit" className="button primary wide" disabled={controller.busy||controller.checkingFinish||pending||(review&&!blocked)||after===''}>{controller.busy?'שומרים…':'שמירה וסיום האימון'}</button></form></DialogContent></Dialog></Localize>;

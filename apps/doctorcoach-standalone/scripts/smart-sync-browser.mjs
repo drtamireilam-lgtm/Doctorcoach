@@ -714,6 +714,62 @@ try{
   await tabs.close();
   console.log('PASS: stale removal protected the offline third set and restored 87.625 kg exactly once.',language);
  }
+ // A foreground refresh can replace the workout before a summary is submitted.
+ for(const outcome of ['finish','cancel','signout']){
+  const prior=(await f.training.feed(client.userId)).active;
+  if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
+  let active=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  active=await f.training.patch(client.userId,{id:active.id,version:active.version,action:'set',
+   exerciseId:'bench',occurrenceId:active.items[0].occurrenceId,setIndex:0,done:true,weight:100,amount:8,weightSource:'manual',targetRpe:8,actualRpe:7});
+  const tabs=await browser.newContext({viewport:{width:320,height:680},hasTouch:true});
+  const viewer=await tabs.newPage();
+  viewer.on('pageerror',e=>errors.push(e.message));
+  await viewer.goto(origin+'/?lang='+language);
+  await viewer.waitForFunction(()=>window.__sync?.feed.active?.completedSets===1&&!window.__sync.busy);
+  const initial=writes;
+  await viewer.locator('.finish-card .button.primary').click();
+  const dialog=viewer.getByRole('dialog'),note=dialog.locator('textarea').first();
+  const leaveBlocked=()=>viewer.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true})));
+  await note.fill('test draft only');
+  const protectedNote=await leaveBlocked();
+  await note.fill('');
+  assert.equal(await leaveBlocked(),false);
+  if(outcome==='finish'){
+   await dialog.locator('input[type=number][required]').fill('0');
+   await dialog.locator('input[type=number]:not([required])').first().fill('7.5');
+  }
+  await note.fill('private draft '+outcome);
+  if(outcome==='cancel')await dialog.locator('.install-close').click();
+  if(outcome==='signout')denied=true;
+  else{
+   await f.training.patch(client.userId,{id:active.id,version:active.version,action:outcome,after:2,feedback:{effort:6,note:'other test note'}});
+   await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  }
+  await viewer.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+  await viewer.waitForFunction(id=>!window.__sync.busy&&window.__sync.feed.active?.id!==id,active.id);
+  if(outcome==='signout'){
+   assert.equal(await viewer.evaluate(()=>window.__sync.auth),'required');
+   denied=false;
+   await viewer.evaluate(()=>window.__sync.refresh());
+  }else{
+   const recovery=viewer.locator('[data-unsent-summary]');
+   assert.match(await viewer.locator('body').innerText(),/private draft/,'foreground refresh erased the unsent summary');
+   assert.equal(await recovery.getAttribute('data-unsent-summary'),outcome==='finish'?'completed':'unavailable');
+   if(outcome==='finish')assert.deepEqual(await recovery.locator('bdi').allTextContents(),['0','7.5']);
+   assert.equal(await leaveBlocked(),true);
+   await recovery.locator('button').click();
+  }
+  assert.equal(protectedNote,true,'note-only draft must guard navigation');
+  await viewer.locator('.finish-card').waitFor();
+  assert.equal(await leaveBlocked(),false);
+  assert.equal(await dialog.count(),0);
+  assert.doesNotMatch(await viewer.locator('body').innerText(),/private draft/);
+  assert.equal(writes,initial);
+  const completed=(await f.training.feed(client.userId)).history.find(x=>x.id===active.id);
+  assert.equal(completed?.finishFeedback?.note,outcome==='finish'?'other test note':undefined);
+  await tabs.close();
+  console.log('PASS: unsubmitted summary on foreground return.',outcome,language);
+ }
  // A finish may return a previous summary or lose its response after commit.
  for(const lost of [false,true]){
   const prior=(await f.training.feed(client.userId)).active;
