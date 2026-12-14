@@ -523,3 +523,55 @@ for(const variant of ['projection','inherited','override','response lost','other
  if(variant!=='response lost')assert.deepEqual([item.results[2].weight,item.results[2].weightSource,item.results[2].actualRpe],[100,'automatic',null]);
  await fresh().refresh();assert.equal(s.state.writes,2);
 });
+
+for(const variant of ['lost receipt','second request blocked','same target','manual third','other edit','new revision','missing evidence','damaged evidence'])test('interrupted first-target sync: '+variant,async t=>{
+ const s=await server(t,null),storage=device(),render=mount(s,storage);
+ await render().refresh();s.state.offline=true;await render().refresh();
+ const first={...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5};
+ const target=variant==='same target'?8:7.5;
+ await render().patch(first);
+ await render().patch({...action(1,96.375),actualRpe:6,targetRpe:target,autoNextLoad:true,step:2.5});
+ const second=[...storage.records.values()].find(q=>q.setIndex===1);
+ assert.ok(second);
+ if(variant==='missing evidence')delete second.predecessor;
+ if(variant==='damaged evidence')second.predecessor={version:1,desired:{}};
+ s.state.offline=false;
+ const read=async()=> (await s.f.training.feed(client.userId)).active;
+ if(variant==='other edit'){
+  const base=await read();
+  await s.f.training.patch(client.userId,{...first,id:base.id,version:base.version,weight:99,autoNextLoad:false});
+ }else{
+  const blocked=variant==='second request blocked';
+  s.state.loseResponse=!blocked;
+  const interrupted=mount({...s,fetch:(url,init)=>{
+   if(blocked&&init.method==='PATCH'&&JSON.parse(init.body).setIndex===1)throw Error('offline again');
+   return s.fetch(url,init);
+  }},storage);
+  await interrupted().refresh();
+  const afterFirst=await read();
+  assert.equal(afterFirst.completedSets,1);assert.equal(s.state.writes,1);
+  assert.equal(storage.records.size,blocked?1:2);
+  if(variant==='new revision')await s.f.training.patch(client.userId,{...first,id:afterFirst.id,version:afterFirst.version,autoNextLoad:false});
+ }
+ if(variant==='manual third'){
+  const base=await read(),item=base.items[0];
+  const ctx={ownerId:client.userId,sessionId:base.id,exerciseId:'bench',occurrenceId:'slot',setIndex:2};
+  const saved={...item.results[2],targetRpe:8};
+  storage.loadWorkoutDrafts=async()=>[drafts.makeWorkoutDraft(ctx,saved,{...saved,weight:98.125,weightSource:'manual'})];
+ }
+ const retry=mount(s,storage);
+ await retry().refresh();
+ await retry().refresh();
+ const current=await read(),item=current.items[0];
+ if(['other edit','new revision','missing evidence','damaged evidence'].includes(variant)){
+  assert.equal(current.completedSets,1);assert.equal(item.results[1].done,false);
+  assert.equal(storage.records.size,variant==='other edit'?2:1);assert.equal(retry().syncIssue,true);
+  return;
+ }
+ assert.equal(current.completedSets,2);assert.equal(storage.records.size,0);assert.equal(s.state.writes,2);
+ assert.equal(training.targetRpeForSet(item,1),target);
+ assert.deepEqual([item.results[1].weight,item.results[1].weightSource,item.results[1].actualRpe],[96.375,'manual',6]);
+ assert.equal(training.targetRpeForSet(item,2),8);
+ assert.equal(item.results[2].weight,variant==='manual third'?20:100);
+ assert.equal(item.results[2].actualRpe??null,null);
+});

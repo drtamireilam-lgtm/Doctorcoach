@@ -16,13 +16,13 @@ export async function withDraftLock<T>(sessionId:string,mode:'shared'|'exclusive
  return locks.request('dc-workout-drafts:'+sessionId,{mode,ifAvailable:true},async lock=>lock?work():busy());
 }
 type Snapshot=SetDraftFields&{done:boolean};
-export type QueuedSet=SetDraftContext&{key:string;revision:string;createdAt:number;fingerprint:string;base:Snapshot;desired:Snapshot;nextLoad?:{version:number;step:number}};
+export type QueuedSet=SetDraftContext&{key:string;revision:string;createdAt:number;fingerprint:string;base:Snapshot;desired:Snapshot;predecessor?:{version:number;desired:Snapshot};nextLoad?:{version:number;step:number}};
 export type QueueMatch='pending'|'acknowledged'|'conflict';
 const snapshot=(item:SessionExercise,index:number):Snapshot=>({...setDraftFields({...item.results[index],targetRpe:targetRpeForSet(item,index)}),done:item.results[index].done});
 const same=(a:Snapshot,b:Snapshot)=>a.done===b.done&&sameDraftFields(a,b);
 const identity=(session:TrainingSession,item:SessionExercise)=>JSON.stringify([session.planMode??null,session.programId??null,item.unit,item.effortScale??null,item.sets,item.side??null,item.load?.basis??null,item.customExercise?.id??null]);
 function find(session:TrainingSession,context:SetDraftContext){return session.items.find(i=>exerciseOccurrenceKey(i)===context.occurrenceId&&i.exerciseId===context.exerciseId&&!i.cardio&&i.results[context.setIndex]);}
-export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:Record<string,unknown>):QueuedSet{
+export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:Record<string,unknown>,queue:readonly QueuedSet[]=[]):QueuedSet{
  if(!ownerId||session.status!=='active'||action.action!=='set'||typeof action.exerciseId!=='string'||typeof action.occurrenceId!=='string'||!Number.isInteger(action.setIndex)||Number(action.setIndex)<0)throw new TrainingError('לא ניתן לשמור את הסט במכשיר.');
  const ctx={ownerId,sessionId:session.id,exerciseId:action.exerciseId,occurrenceId:action.occurrenceId,setIndex:Number(action.setIndex)};
  const item=find(session,ctx);if(!item)throw new TrainingError('הסט אינו שייך לאימון הפעיל.');
@@ -34,7 +34,14 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  const nextLoad=action.autoNextLoad===true&&updated.done&&next&&!next.done&&next.weightSource!=='manual'&&next.actualRpe==null&&
   typeof action.step==='number'&&Number.isFinite(action.step)&&action.step>=0&&action.step<=5
   ?{version:session.version,step:action.step}:undefined;
- return {...ctx,key:cachedSetKey(ctx),revision:crypto.randomUUID(),createdAt:Date.now(),fingerprint:identity(session,item),base,...(nextLoad?{nextLoad}:{}),desired:{...setDraftFields({...updated,targetRpe:target}),done:updated.done}};
+ // The preceding record may already have been deleted when we reopen the
+ // workout. Retain its exact expected result only for the first shared target.
+ const prior=queue.length===1?queue[0]:undefined;
+ const predecessor=prior&&session.planMode!=='coached'&&!item.targetRpes&&item.targetRpe==null&&
+  prior.occurrenceId===ctx.occurrenceId&&prior.exerciseId===ctx.exerciseId&&prior.setIndex===ctx.setIndex-1&&
+  matchQueuedSet(prior,ownerId,session)==='pending'&&prior.desired.done&&prior.desired.targetRpe!==null
+  ?{version:session.version,desired:{...setDraftFields(prior.desired),done:true}}:undefined;
+ return {...ctx,key:cachedSetKey(ctx),revision:crypto.randomUUID(),createdAt:Date.now(),fingerprint:identity(session,item),base,...(predecessor?{predecessor}:{}),...(nextLoad?{nextLoad}:{}),desired:{...setDraftFields({...updated,targetRpe:target}),done:updated.done}};
 }
 function validSnapshot(s:unknown,base=false):s is Snapshot{
  if(!s||typeof s!=='object')return false;
@@ -54,6 +61,17 @@ export function serverSetForQueue(q:QueuedSet,owner:string,session:TrainingSessi
  if(!item||identity(session,item)!==q.fingerprint)return null;
  return {name:item.name,fields:snapshot(item,q.setIndex)};
 }
+// A lost receipt may account for exactly one revision. Extra revisions or a
+// different result must not authorize an override or automatic load change.
+function confirmedPredecessor(q:QueuedSet,session:TrainingSession){
+ const prior=q.predecessor;
+ if(!prior||q.setIndex<1||session.planMode==='coached'||q.base.done||q.base.targetRpe!==null||
+    !Number.isSafeInteger(prior.version)||prior.version<1||session.version!==prior.version+1||
+    !validSnapshot(prior.desired)||!prior.desired.done||prior.desired.targetRpe===null)return false;
+ const item=find(session,q);
+ return !!item&&!item.targetRpes&&item.targetRpe===prior.desired.targetRpe&&
+  same(snapshot(item,q.setIndex-1),prior.desired);
+}
 export function matchQueuedSet(q:QueuedSet,owner:string,session:TrainingSession|null,confirmedDefault?:number):QueueMatch{
  const current=serverSetForQueue(q,owner,session)?.fields;
  if(!current||!session)return 'conflict';
@@ -62,10 +80,10 @@ export function matchQueuedSet(q:QueuedSet,owner:string,session:TrainingSession|
  if(same(q.base,current))return 'pending';
  // The server expands the first independent target to the entire occurrence.
  // Accept only this field changing to the requested target (including retry),
- // or to a default just established by a confirmed write in this replay.
+ // or to a default established by a confirmed write, including a lost receipt.
  if(session.planMode!=='coached'&&!q.base.done&&q.base.targetRpe===null&&current.targetRpe!==null&&
     current.targetRpe===find(session,q)?.targetRpe&&
-    (current.targetRpe===q.desired.targetRpe||current.targetRpe===confirmedDefault)&&
+    (current.targetRpe===q.desired.targetRpe||current.targetRpe===confirmedDefault||confirmedPredecessor(q,session))&&
     same({...q.base,targetRpe:current.targetRpe},current))return 'pending';
  return 'conflict';
 }
@@ -119,7 +137,11 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
     if(!session||candidate!==session)throw new Error('Workout is not active');
     const lastInSequence=consecutive&&confirmedWrites===ordered.length-1&&
      acknowledged.length===confirmedWrites&&active!==null&&session.version===active.version+confirmedWrites;
-    const next=await write(queuedSetPayload(q,session,lastInSequence,active?.version));
+    // Retry only the tail, whether the previous receipt was removed locally
+    // or was just recognized and acknowledged during this pass.
+    const resumed=consecutive&&confirmedWrites===0&&acknowledged.length===ordered.length-1&&
+     ordered.length<=2&&confirmedPredecessor(q,session);
+    const next=await write(queuedSetPayload(q,session,lastInSequence||resumed,resumed?session.version-1:active?.version));
     if(next.id!==session.id||next.status!=='active'||!(next.version>session.version))throw new Error('Unexpected workout revision');
     const outcome=matchQueuedSet(q,owner,next);
     if(outcome!=='acknowledged'){

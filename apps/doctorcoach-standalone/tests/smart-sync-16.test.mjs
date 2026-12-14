@@ -125,3 +125,30 @@ test('offline first target stays within its occurrence and respects individual t
  const changed={...base,items:[{...blank,targetRpes:[8,null,null]}]};
  assert.equal(matchQueuedSet(first,'owner',changed),'conflict');
 });
+
+test('first-target recovery stays local to one adjacent pending pair and respects disabled autofill',async()=>{
+ const blank={...item,targetRpe:null},active={...session,items:[blank,{...blank,occurrenceId:'extra'}]};
+ const first=prepareQueuedSet('owner',active,action(0,{targetRpe:8}));
+ const choose=queue=>prepareQueuedSet('owner',active,action(1,{targetRpe:7.5,autoNextLoad:false}),queue);
+ for(const queue of [[{...first,ownerId:'another'}],[{...first,sessionId:'other'}],[first,first],
+  [prepareQueuedSet('owner',active,action(0,{occurrenceId:'extra',targetRpe:8}))],
+  [prepareQueuedSet('owner',active,action(0,{done:false,targetRpe:8}))]]){
+  assert.equal(choose(queue).predecessor,undefined);
+ }
+ const second=choose([first]);
+ assert.ok(second.predecessor);
+ const committed=apply(active,action(0,{targetRpe:8}));
+ committed.items[0].targetRpe=8;
+ const writes=[];
+ const result=await reconcileWorkoutQueue('owner',committed,[],[second],async p=>{
+  writes.push(p);
+  const updated=apply(committed,p);
+  updated.items[0].targetRpes=[8,p.targetRpe,8];
+  return updated;
+ },async()=>true);
+ assert.equal(result.remaining.length,0);
+ assert.equal(writes.length,1);
+ assert.equal(writes[0].autoNextLoad,false);
+ assert.equal(writes[0].targetRpe,7.5);
+ assert.equal('predecessor' in writes[0],false);
+});

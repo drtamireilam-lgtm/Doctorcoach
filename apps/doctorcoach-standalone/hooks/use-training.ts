@@ -407,7 +407,7 @@ export function useTraining() {
     const cached=ctx?pendingDrafts.current[cachedSetKey(ctx)]:null;
     let queued:QueuedSet|undefined,queueReadable=true;
     if(explicitSet){
-      const record=prepareQueuedSet(feed.ownerId,session,action);
+      const record=prepareQueuedSet(feed.ownerId,session,action,queueRef.current);
       if(queueRef.current.some(q=>q.key===record.key)){setNotice('הסט כבר ממתין לסנכרון. לא נשלחה פעולה כפולה.');return null;}
       try{
         if(!await queueWorkoutSet(record)){try{replaceQueue(await queuedWorkoutSets(feed.ownerId));}catch{setSyncIssue(true);}setNotice('הסט כבר נשמר במכשיר בחלון אחר. סנכרנו לפני עריכה.');return null;}
