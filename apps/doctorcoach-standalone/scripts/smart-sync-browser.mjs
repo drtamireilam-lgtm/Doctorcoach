@@ -627,7 +627,8 @@ try{
  console.log('PASS: online RPE correction protected the other tab’s offline 103.125 kg draft through reload.',language);
  await effortContext.close();
  console.log('PASS: offline RPE correction updated 105 to 97.5 and retained manual 96.375 after reload.',language);
- for(const scenario of ['independent','retry','coached']){
+ for(const scenario of ['independent','retry','third','coached']){
+ const thirdQueued=scenario==='third';
  const coached=scenario==='coached',interrupt=scenario!=='independent';
  // Compare a new independent target with coach-prescribed per-set targets.
  // The next queued set must keep the manually entered load in both modes.
@@ -653,22 +654,24 @@ try{
  const beforeEntry=writes;
  await newContext.setOffline(true);
  await entry.waitForFunction(()=>window.__sync.offline);
- for(const index of [0,1]){
+ for(const index of thirdQueued?[0,1,2]:[0,1]){
   const row=entry.locator('.set-line').nth(index),inputs=row.locator('.smart-set-fields input[type=number]');
-  await inputs.first().fill(index?'96.375':'100');
+  await inputs.first().fill(['100','96.375','95.125'][index]);
   if(!coached&&!index)await inputs.nth(2).fill('8');
   assert.equal(await inputs.nth(2).inputValue(),coached&&index?'7.5':'8');
   if(!coached&&interrupt&&index===1)await inputs.nth(2).fill('7.5');
-  await inputs.nth(3).fill('6');
+  if(index===2)await inputs.nth(2).fill('9');
+  await inputs.nth(3).fill(index===2?'8.5':'6');
   await row.locator('.set-save').click();
   await entry.waitForFunction(n=>window.__sync.queuedSets.length===n&&!window.__sync.busy,index+1);
  }
  assert.equal(writes,beforeEntry);
  if(interrupt){
-  // The server commits set one, but the client never receives its receipt.
+  // Drop the penultimate receipt after the server commits the set.
+  const committed=thirdQueued?2:1;
   let dropped=false;
   await entry.route('**/api/training',async route=>{
-   if(dropped||route.request().method()!=='PATCH')return route.continue();
+   if(dropped||route.request().method()!=='PATCH'||route.request().postDataJSON().setIndex!==committed-1)return route.continue();
    dropped=true;
    const response=await route.fetch();
    assert.equal(response.status(),200);
@@ -676,21 +679,22 @@ try{
   });
   await newContext.setOffline(false);
   await entry.waitForFunction(()=>window.__sync.syncIssue&&window.__sync.queuedSets.length===2,null,{timeout:10000});
-  assert.equal(writes,beforeEntry+1);
-  assert.equal((await f.training.feed(client.userId)).active.completedSets,1);
+  assert.equal(writes,beforeEntry+committed);
+  assert.equal((await f.training.feed(client.userId)).active.completedSets,committed);
   await entry.reload();
  }else await newContext.setOffline(false);
  await settled();
  await entry.reload();await settled();
  const restored=(await f.training.feed(client.userId)).active;
- const [opening,manual,automatic]=restored.items[0].results;
- assert.equal(restored.completedSets,2);assert.equal(restored.items[0].targetRpe,8);
- if(interrupt)assert.deepEqual(restored.items[0].targetRpes,[8,7.5,8]);
+ const [opening,manual,third]=restored.items[0].results;
+ assert.equal(restored.completedSets,thirdQueued?3:2);assert.equal(restored.items[0].targetRpe,8);
+ if(interrupt)assert.deepEqual(restored.items[0].targetRpes,[8,7.5,thirdQueued?9:8]);
  assert.deepEqual([opening.actualRpe,manual.weight,manual.weightSource,manual.actualRpe],[6,96.375,'manual',6]);
- assert.equal(automatic.weightSource,'automatic');assert.ok(automatic.weight>96.375);assert.equal(automatic.actualRpe,null);
- assert.equal(writes,beforeEntry+2);
+ if(thirdQueued)assert.deepEqual([third.weight,third.weightSource,third.actualRpe],[95.125,'manual',8.5]);
+ else {assert.equal(third.weightSource,'automatic');assert.ok(third.weight>96.375);assert.equal(third.actualRpe,null);}
+ assert.equal(writes,beforeEntry+restored.completedSets);
  await newContext.close();
- console.log(scenario,interrupt?'PASS: lost first receipt recovered distinct RPE targets, manual weight and next load without duplicates.':'PASS: new offline target inherited, manual second set saved once and third load recalculated.',language);
+ console.log(scenario,thirdQueued?'PASS: lost second receipt recovered three distinct targets and manual loads exactly once.':interrupt?'PASS: lost first receipt recovered distinct RPE targets, manual weight and next load without duplicates.':'PASS: new offline target inherited, manual second set saved once and third load recalculated.',language);
  }
  assert.deepEqual(errors,[]);console.log('PASS: actual workout UI + real IndexedDB, offline two sets, separate pending status, finish blocked, close/reopen + sequential sync, lost-response deduplication, CAS, synthetic visibility and persisted page restore with logout isolation.');
 }finally{await browser?.close();await server?.close();for(const fn of cleanup)fn();}

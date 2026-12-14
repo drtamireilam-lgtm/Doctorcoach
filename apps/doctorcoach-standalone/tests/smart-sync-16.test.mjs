@@ -181,3 +181,33 @@ test('resuming a prescribed sequence requires the exact preceding sets and revis
   assert.deepEqual(flags,expected,variant);
  }
 });
+
+test('retry infers a shared target only from the exact per-set expansion, including untouched sets',()=>{
+ const active={...session,plannedSets:5,items:[{...item,sets:5,targetRpe:null,results:Array.from({length:5},()=>({...item.results[0]}))}]};
+ const queue=[];
+ for(const [index,targetRpe] of [[1,8],[2,7.5],[3,9]]){
+  const edit=action(index,{targetRpe,autoNextLoad:false});
+  queue.push({...prepareQueuedSet('owner',active,edit,queue),createdAt:index});
+ }
+ const [first,second,third]=queue;
+ const one=apply(active,action(1,first.desired));
+ one.items[0].targetRpe=8;
+ const legacy=structuredClone(second);
+ delete legacy.predecessor.sharedTarget;
+ assert.equal(matchQueuedSet(legacy,'owner',one),'pending');
+ const both=apply(one,action(2,second.desired));
+ both.items[0].targetRpes=[8,8,7.5,8,8];
+ assert.equal(matchQueuedSet(third,'owner',both),'pending');
+ assert.deepEqual(localWorkoutView(both,'owner',[third]).items[0].targetRpes,[8,8,7.5,9,8]);
+ for(const index of [0,1,2,3,4]){
+  const other=structuredClone(both);
+  other.items[0].targetRpes[index]=6;
+  assert.equal(matchQueuedSet(third,'owner',other),'conflict');
+ }
+ const unproven=structuredClone(third);
+ delete unproven.predecessor.sharedTarget;
+ assert.equal(matchQueuedSet(unproven,'owner',both),'conflict');
+ const changed=structuredClone(both);
+ changed.items[0].results[1].weight=45;
+ assert.equal(matchQueuedSet(third,'owner',changed),'conflict');
+});

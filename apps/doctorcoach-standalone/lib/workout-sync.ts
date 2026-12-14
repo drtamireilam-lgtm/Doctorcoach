@@ -16,7 +16,7 @@ export async function withDraftLock<T>(sessionId:string,mode:'shared'|'exclusive
  return locks.request('dc-workout-drafts:'+sessionId,{mode,ifAvailable:true},async lock=>lock?work():busy());
 }
 type Snapshot=SetDraftFields&{done:boolean};
-export type QueuedSet=SetDraftContext&{key:string;revision:string;createdAt:number;fingerprint:string;base:Snapshot;desired:Snapshot;predecessor?:{version:number;desired:Snapshot;earlier?:Snapshot[]};nextLoad?:{version:number;step:number}};
+export type QueuedSet=SetDraftContext&{key:string;revision:string;createdAt:number;fingerprint:string;base:Snapshot;desired:Snapshot;predecessor?:{version:number;desired:Snapshot;earlier?:Snapshot[];sharedTarget?:true};nextLoad?:{version:number;step:number}};
 export type QueueMatch='pending'|'acknowledged'|'conflict';
 const snapshot=(item:SessionExercise,index:number):Snapshot=>({...setDraftFields({...item.results[index],targetRpe:targetRpeForSet(item,index)}),done:item.results[index].done});
 const same=(a:Snapshot,b:Snapshot)=>a.done===b.done&&sameDraftFields(a,b);
@@ -38,14 +38,14 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  // the expected results, never a nested copy of the queue or another exercise.
  const sharedTarget=session.planMode!=='coached'&&!item.targetRpes&&item.targetRpe==null;
  let predecessor:QueuedSet['predecessor'];
- if((nextLoad||sharedTarget&&queue.length===1)&&queue.length>0&&queue.length<=ctx.setIndex){
+ if((nextLoad||sharedTarget)&&queue.length>0&&queue.length<=ctx.setIndex){
   const prefix=[...queue].sort(replayOrder);
   if(prefix.every((prior,i)=>prior.occurrenceId===ctx.occurrenceId&&prior.exerciseId===ctx.exerciseId&&
      prior.setIndex===ctx.setIndex-prefix.length+i&&matchQueuedSet(prior,ownerId,session)==='pending'&&
      prior.desired.done&&prior.desired.targetRpe!==null)){
    const earlier=prefix.map(prior=>({...setDraftFields(prior.desired),done:true}));
    const desired=earlier.pop()!;
-   predecessor={version:session.version,desired,...(earlier.length?{earlier}:{})};
+   predecessor={version:session.version,desired,...(earlier.length?{earlier}:{}),...(sharedTarget?{sharedTarget:true}:{})};
   }
  }
  return {...ctx,key:cachedSetKey(ctx),revision:crypto.randomUUID(),createdAt:Date.now(),fingerprint:identity(session,item),base,...(predecessor?{predecessor}:{}),...(nextLoad?{nextLoad}:{}),desired:{...setDraftFields({...updated,targetRpe:target}),done:updated.done}};
@@ -70,7 +70,7 @@ export function serverSetForQueue(q:QueuedSet,owner:string,session:TrainingSessi
 }
 // Account for every revision since the offline edit, including any sets
 // acknowledged and removed before reload. Older adjacent pairs have no earlier array.
-function confirmedPrefixVersion(q:QueuedSet,session:TrainingSession,minCount:number){
+function confirmedPrefix(q:QueuedSet,session:TrainingSession,minCount:number){
  const prior=q.predecessor;
  if(!prior||!Number.isSafeInteger(prior.version)||prior.version<1)return;
  const earlier=prior.earlier===undefined?[]:prior.earlier;
@@ -80,13 +80,22 @@ function confirmedPrefixVersion(q:QueuedSet,session:TrainingSession,minCount:num
  if(!item)return;
  const prefix=[...earlier,prior.desired];
  if(prefix.every((expected,i)=>validSnapshot(expected)&&expected.done&&expected.targetRpe!==null&&
-    same(snapshot(item,q.setIndex-prefix.length+i),expected)))return prior.version;
+    same(snapshot(item,q.setIndex-prefix.length+i),expected)))return {version:prior.version,prefix};
 }
-function confirmedPredecessor(q:QueuedSet,session:TrainingSession){
- // Only the first independent target can establish an exercise-wide default.
- const item=find(session,q);
- return !!item&&!item.targetRpes&&q.predecessor?.earlier===undefined&&
-  confirmedPrefixVersion(q,session,1)!==undefined&&item.targetRpe===q.predecessor?.desired.targetRpe;
+function confirmedSharedTarget(q:QueuedSet,session:TrainingSession){
+ const prior=q.predecessor,item=find(session,q);
+ if(!prior||!item)return false;
+ const confirmed=confirmedPrefix(q,session,1);
+ if(!confirmed)return false;
+ // Older adjacent pairs could only establish a single exercise-wide target.
+ if(prior.sharedTarget!==true)return prior.earlier===undefined&&!item.targetRpes&&item.targetRpe===prior.desired.targetRpe;
+ // The first edit sets the default. A later differing target expands it to
+ // per-set targets. Verify that expansion, including sets outside the queue.
+ const {prefix}=confirmed,initial=prefix[0].targetRpe,start=q.setIndex-prefix.length;
+ if(item.targetRpe!==initial)return false;
+ if(!prefix.some(set=>set.targetRpe!==initial))return !item.targetRpes;
+ const targets=item.targetRpes;
+ return targets?.length===item.sets&&item.results.every((_,i)=>targets[i]===(prefix[i-start]?.targetRpe??initial));
 }
 export function matchQueuedSet(q:QueuedSet,owner:string,session:TrainingSession|null,confirmedDefault?:number):QueueMatch{
  const current=serverSetForQueue(q,owner,session)?.fields;
@@ -99,7 +108,7 @@ export function matchQueuedSet(q:QueuedSet,owner:string,session:TrainingSession|
  // or to a default established by a confirmed write, including a lost receipt.
  if(session.planMode!=='coached'&&!q.base.done&&q.base.targetRpe===null&&current.targetRpe!==null&&
     current.targetRpe===find(session,q)?.targetRpe&&
-    (current.targetRpe===q.desired.targetRpe||current.targetRpe===confirmedDefault||confirmedPredecessor(q,session))&&
+    (current.targetRpe===q.desired.targetRpe||current.targetRpe===confirmedDefault||confirmedSharedTarget(q,session))&&
     same({...q.base,targetRpe:current.targetRpe},current))return 'pending';
  return 'conflict';
 }
@@ -156,7 +165,7 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
     const atTail=consecutive&&acknowledged.length===ordered.length-1&&active!==null&&
      session.version===active.version+confirmedWrites;
     const resumedVersion=atTail&&q.nextLoad&&q.nextLoad.version<active.version
-     ?confirmedPrefixVersion(q,session,acknowledged.length):undefined;
+     ?confirmedPrefix(q,session,acknowledged.length)?.version:undefined;
     const allowCalculation=atTail&&(confirmedWrites===acknowledged.length||resumedVersion!==undefined);
     const next=await write(queuedSetPayload(q,session,allowCalculation,resumedVersion??active?.version));
     if(next.id!==session.id||next.status!=='active'||!(next.version>session.version))throw new Error('Unexpected workout revision');

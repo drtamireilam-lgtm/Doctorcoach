@@ -604,3 +604,47 @@ for(const mode of ['coached','self'])for(const blocked of [false,true])test('res
  assert.deepEqual([0,1,2].map(i=>training.targetRpeForSet(item,i)),mode==='coached'?[8,7.5,8]:[8,8,8]);
  assert.deepEqual(item.results.map(r=>[r.weight,r.weightSource,r.actualRpe??null]),[[100,'manual',6],[96.375,'manual',6],[100,'automatic',null]]);
 });
+
+for(const variant of ['lost first','lost second','blocked third','same first two','extra revision','missing evidence','damaged evidence'])test('three independent offline targets: '+variant,async t=>{
+ const s=await server(t,null),storage=device(),render=mount(s,storage);
+ const targets=[8,variant==='same first two'?8:7.5,9];
+ const edits=[100,96.375,95.125].map((weight,i)=>({...action(i,weight),targetRpe:targets[i],actualRpe:i===2?8.5:6,autoNextLoad:true,step:2.5}));
+ await render().refresh();s.state.offline=true;await render().refresh();
+ for(const edit of edits)await render().patch(edit);
+ assert.equal(storage.records.size,3);assert.equal(s.state.writes,0);
+ s.state.offline=false;
+ const committed=variant==='lost first'?1:2;
+ const interrupted=mount({...s,fetch:(url,init)=>{
+  if(init.method==='PATCH'){
+   const index=JSON.parse(init.body).setIndex;
+   if(variant==='blocked third'){
+    if(index===2)throw Error('offline again');
+   }else if(index===committed-1)s.state.loseResponse=true;
+  }
+  return s.fetch(url,init);
+ }},storage);
+ await interrupted().refresh();
+ const feed=()=>s.f.training.feed(client.userId);
+ const partial=(await feed()).active;
+ assert.equal(partial.completedSets,committed);assert.equal(s.state.writes,committed);
+ assert.equal(storage.records.size,variant==='blocked third'?1:4-committed);
+ const third=[...storage.records.values()].find(q=>q.setIndex===2);
+ if(variant==='extra revision')await s.f.training.patch(client.userId,{...edits[0],id:partial.id,version:partial.version,autoNextLoad:false});
+ if(variant==='missing evidence')delete third.predecessor;
+ if(variant==='damaged evidence')third.predecessor={version:1,earlier:[{}],desired:{}};
+ const retry=mount(s,storage);await retry().refresh();
+ const saved=(await feed()).active;
+ if(['extra revision','missing evidence','damaged evidence'].includes(variant)){
+  assert.equal(saved.completedSets,2);assert.equal(storage.records.size,1);assert.equal(retry().syncIssue,true);
+  assert.equal(await retry().patch({action:'finish',after:0}),null);assert.equal(s.state.writes,2);
+  return;
+ }
+ assert.equal(saved.completedSets,3);assert.equal(storage.records.size,0);assert.equal(s.state.writes,3);
+ assert.equal((await retry().patch({action:'finish',after:0})).status,'completed');
+ const reopened=mount(s,storage);await reopened().refresh();
+ const {active,history}=reopened().feed;
+ assert.equal(active,null);assert.equal(history.length,1);assert.equal(s.state.writes,4);
+ const item=history[0].items[0];
+ assert.deepEqual(Array.from(item.targetRpes),targets);
+ assert.deepEqual(Array.from(item.results,r=>[r.weight,r.weightSource,r.actualRpe]),edits.map(e=>[e.weight,'manual',e.actualRpe]));
+});
