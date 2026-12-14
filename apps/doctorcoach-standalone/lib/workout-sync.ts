@@ -8,8 +8,8 @@ export async function withWorkoutWriteLock<T>(sessionId:string,work:()=>Promise<
  if(!locks?.request)return work();
  return locks.request('dc-workout:'+sessionId,{mode:'exclusive',ifAvailable:true},async lock=>lock?work():busy());
 }
-// Draft writes can overlap each other and ordinary set saves. Only finishing
-// requires exclusive access from the final draft read to the server receipt.
+// Draft writes can overlap each other and ordinary set saves. Finishing and
+// cancelling require exclusive access from the final read to the server receipt.
 export async function withDraftLock<T>(sessionId:string,mode:'shared'|'exclusive',work:()=>Promise<T>,busy:()=>T):Promise<T>{
  const locks=typeof navigator==='undefined'?undefined:navigator.locks;
  if(!locks?.request)return work();

@@ -183,6 +183,8 @@ test('a concurrent cancellation blocks an offline completion and releases the wo
  const cancelling=a().patch({action:'cancel'});
  await started.promise;
  try{
+  const item=b().feed.active.items[0],base={...item.results[0],targetRpe:8};
+  assert.equal(await b().rememberSetDraft(item,0,{...base,weight:38},base),false);
   assert.equal(await b().patch(action(0,35)),null);
   assert.match(b().notice,/השינוי לא נשמר/);
   assert.equal(storage.records.size,0);
@@ -405,7 +407,8 @@ test('draft receipt may wait for a held button before publishing the new workout
  assert.equal(s.state.writes,1);
 });
 
-for(const variant of ['correction','conflict','already saved','different owner','different session','different occurrence','unreadable','newer edit'])test('finish checks local drafts: '+variant,async t=>{
+for(const terminal of ['finish','cancel'])
+for(const variant of ['correction','conflict','already saved','different owner','different session','different occurrence','unreadable','newer edit'])test(terminal+' checks local drafts: '+variant,async t=>{
  const s=await server(t),storage=device();
  let stored=[],unreadable=false;
  storage.loadWorkoutDrafts=async()=>{if(unreadable)throw Error('interrupted');return stored;};
@@ -419,10 +422,11 @@ for(const variant of ['correction','conflict','already saved','different owner',
  const saved={...item.results[0],targetRpe:8};
  const draft=drafts.makeWorkoutDraft(ctx,variant==='conflict'?{...saved,weight:25}:saved,variant==='already saved'?saved:{...saved,weight:33.125,actualRpe:9});
  stored=[draft];unreadable=variant==='unreadable';
- const finish={action:'finish',after:0};
- const result=await render().patch(finish);
+ const request=terminal==='finish'?{action:'finish',after:0}:{action:'cancel'};
+ const expected=terminal==='finish'?'completed':'cancelled';
+ const result=await render().patch(request);
  if(['correction','conflict','unreadable','newer edit'].includes(variant)){
-  assert.equal(result?.status,undefined,'must not finish over an unverified device draft');
+  assert.equal(result?.status,undefined,'must not close over an unverified device draft');
   assert.equal(s.state.writes,1);
   assert.equal((await s.f.training.feed(s.state.owner)).active.id,session.id);
   if(unreadable)assert.equal(render().syncIssue,true);
@@ -430,15 +434,44 @@ for(const variant of ['correction','conflict','already saved','different owner',
   if(variant==='newer edit'){
    const previous=render().finishDrafts;
    stored=[{...draft,revision:'replacement'}];
-   assert.equal(await render().patch(finish,undefined,undefined,previous),null);
+   assert.equal(await render().patch(request,undefined,undefined,previous),null);
    assert.equal(s.state.writes,1);
-   assert.equal((await render().patch(finish,undefined,undefined,render().finishDrafts)).status,'completed');
+   assert.equal((await render().patch(request,undefined,undefined,render().finishDrafts)).status,expected);
   }else{
    stored=[];unreadable=false;
-   assert.equal((await render().patch(finish)).status,'completed');
+   assert.equal((await render().patch(request)).status,expected);
   }
- }else assert.equal(result.status,'completed');
+ }else assert.equal(result.status,expected);
  assert.equal(s.state.writes,2);
+});
+
+test('cancellation only cleans the confirmed draft revision without Web Locks',async t=>{
+ const nav=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{}});
+ t.after(()=>Object.defineProperty(globalThis,'navigator',nav));
+ const s=await server(t),storage=device(),request=s.fetch;
+ let stored=[],acknowledged=[];
+ storage.loadWorkoutDrafts=async()=>stored;
+ storage.acknowledgeWorkoutDraft=async(key,revision)=>{
+  acknowledged.push({key,revision});
+  stored=stored.filter(d=>d.key!==key||d.revision!==revision);
+  return false;
+ };
+ s.fetch=async(url,init)=>{
+  if(init.method==='PATCH')stored=[{...stored[0],revision:'newer'}];
+  return request(url,init);
+ };
+ const view=mount(s,storage);await view().refresh();
+ const session=view().feed.active,item=session.items[0],base={...item.results[0],targetRpe:8};
+ const context={ownerId:s.state.owner,sessionId:session.id,exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:0};
+ const draft=drafts.makeWorkoutDraft(context,base,{...base,weight:93.125});
+ stored=[draft];
+ assert.equal(await view().patch({action:'cancel'}),null);
+ assert.equal(acknowledged.length,0);
+ assert.equal((await view().patch({action:'cancel'},undefined,undefined,view().finishDrafts)).status,'cancelled');
+ assert.deepEqual(acknowledged,[{key:draft.key,revision:draft.revision}]);
+ assert.equal(stored[0].revision,'newer');
+ assert.equal(s.state.writes,1);
 });
 
 for(const variant of ['manual draft','autosave','memory only','storage error','other occurrence','other account','other workout','already synced','replaced receipt','queued successor','unreadable queue','no draft'])test('live RPE correction with next set on device: '+variant,async t=>{

@@ -3,7 +3,7 @@ import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,local
 import {queueWorkoutSet,queuedWorkoutSets,acknowledgeQueuedSet} from '../lib/workout-sync-cache';
 import type {CompletedSetCorrection} from '../lib/completed-workout-corrections';
 import {cachedSetKey,draftRecovery,sameDraftFields,makeWorkoutDraft,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
-import {rememberWorkoutDraft,loadWorkoutDrafts,acknowledgeWorkoutDraft,clearWorkoutDrafts} from '../lib/workout-draft-cache';
+import {rememberWorkoutDraft,loadWorkoutDrafts,acknowledgeWorkoutDraft} from '../lib/workout-draft-cache';
 import {planItemKey,workoutDayId} from '../lib/workout-days';
 import {splitDays,type ProgramSplit} from '../lib/program-split';
 import type {WorkoutPreference,WorkoutChoiceMode} from '../lib/workout-choice';
@@ -370,6 +370,7 @@ export function useTraining() {
     try {const discarded=await forgetDraft(record);if(!discarded)setNotice('העריכה שבמכשיר השתנתה בזמן הפעולה. רעננו ובדקו לפני מחיקה.');return discarded;}catch{setNotice('לא ניתן למחוק כרגע את העריכה שבמכשיר. נסו שוב.');return false;}
   };
   const patch = async (action: Record<string, unknown>, onStarted?: () => void, beforeDraftDisplay?: () => void|Promise<void>,discard?:readonly DraftRevision[]) => {
+   const closing=action.action==='finish'||action.action==='cancel';
    const commit=async()=>{
     const session=currentServer.current.session;
     if (!feed.active||!session||!feed.ownerId||currentServer.current.ownerId!==feed.ownerId||session.id!==feed.active.id) return null;
@@ -377,8 +378,8 @@ export function useTraining() {
     const explicitSet=action.action==='set'&&!onStarted;
     if(!explicitSet&&(offlineRef.current||queueRef.current.some(q=>q.sessionId===session.id))){setNotice('יש סטים הממתינים לסנכרון. סנכרנו לפני שינוי או סיום האימון.');return null;}
     let checkedDrafts:CachedSetDraft[]=[];
-    if(action.action==='finish'||action.action==='cancel'){
-      // Another tab can commit an offline edit after this tab opened the summary.
+    if(closing){
+      // Another tab can save a local edit after the finish or cancel dialog opens.
       try{
         const records=await queuedWorkoutSets(feed.ownerId,'if-supported');
         replaceQueue(records);
@@ -386,21 +387,19 @@ export function useTraining() {
           setNotice('יש סטים הממתינים לסנכרון. סנכרנו לפני שינוי או סיום האימון.');
           return null;
         }
-        if(action.action==='finish'){
-          const pending:DraftRevision[]=[];
-          for(const draft of await loadWorkoutDrafts(feed.ownerId,session.id,'if-supported')){
-            const mode=sessionDraftMode(feed.ownerId,session,draft);
-            if(mode==='ignore')continue;
-            checkedDrafts.push(draft);
-            if(mode!=='synced')pending.push({key:draft.key,revision:draft.revision});
-          }
-          // A confirmation applies only to the exact revisions shown earlier.
-          if(pending.some(d=>!discard?.some(r=>r.key===d.key&&r.revision===d.revision))){
-            setFinishDrafts(pending);
-            return null;
-          }
-          setFinishDrafts([]);
+        const pending:DraftRevision[]=[];
+        for(const draft of await loadWorkoutDrafts(feed.ownerId,session.id,'if-supported')){
+          const mode=sessionDraftMode(feed.ownerId,session,draft);
+          if(mode==='ignore')continue;
+          checkedDrafts.push(draft);
+          if(mode!=='synced')pending.push({key:draft.key,revision:draft.revision});
         }
+        // A confirmation applies only to the exact revisions shown earlier.
+        if(pending.some(d=>!discard?.some(r=>r.key===d.key&&r.revision===d.revision))){
+          setFinishDrafts(pending);
+          return null;
+        }
+        setFinishDrafts([]);
       }catch{
         setFinishDrafts([]);setSyncIssue(true);
         setNotice('לא ניתן לקרוא את תור הסנכרון במכשיר. בדקו את החיבור או שטח האחסון.');
@@ -439,9 +438,8 @@ export function useTraining() {
       try {
         if(queued&&matchQueuedSet(queued,feed.ownerId,result.session)==='acknowledged'&&await acknowledgeQueuedSet(queued))replaceQueue(queueRef.current.filter(q=>q.key!==queued!.key||q.revision!==queued!.revision));
         if(cached&&sameDraftFields(cached.fields,action as Partial<SetResult>&{targetRpe?:number|null}))await forgetDraft(cached);
-        if(action.action==='cancel')await clearWorkoutDrafts(feed.ownerId,session.id);
         // Without Web Locks a second tab may have created or replaced a draft.
-        if(action.action==='finish')for(const draft of checkedDrafts){
+        if(closing)for(const draft of checkedDrafts){
           await acknowledgeWorkoutDraft(draft.key,draft.revision);
         }
       }catch{setNotice('האימון נשמר בשרת. ניקוי העריכה במכשיר ייבדק בטעינה הבאה.');}
@@ -458,7 +456,7 @@ export function useTraining() {
     }
    };
    const id=feed.active?.id;
-   const work=action.action==='finish'&&id?()=>withDraftLock(id,'exclusive',commit,otherTabBusy):commit;
+   const work=closing&&id?()=>withDraftLock(id,'exclusive',commit,otherTabBusy):commit;
    return mutate(work,undefined,action.action==='set'&&!onStarted,id);
   };
   const discardQueuedSet=async(q:QueuedSet)=>{
