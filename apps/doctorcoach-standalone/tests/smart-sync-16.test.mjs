@@ -109,3 +109,19 @@ test('only the final contiguous confirmed set can request recalculation in a rep
   assert.deepEqual(flags,variant==='confirmed'?[false,true]:['already applied','conflict'].includes(variant)?[false]:[false,false],variant);
  }
 });
+
+test('offline first target stays within its occurrence and respects individual targets and coached sessions',()=>{
+ const blank={...item,targetRpe:null},other={...blank,occurrenceId:'extra'};
+ const base={...session,items:[blank,other]};
+ const first=prepareQueuedSet('owner',base,action(0,{targetRpe:8}));
+ const projected=localWorkoutView(base,'owner',[first]);
+ assert.deepEqual(projected.items[0].targetRpes,[8,8,8]);
+ assert.equal(targetRpeForSet(projected.items[1],1),null);
+ const individual={...base,items:[{...blank,targetRpes:[null,7.5,null]}]};
+ assert.deepEqual(localWorkoutView(individual,'owner',[first]).items[0].targetRpes,[8,7.5,null]);
+ const coached={...base,planMode:'coached'};
+ assert.throws(()=>prepareQueuedSet('owner',coached,action(0,{targetRpe:8})));
+ assert.equal(localWorkoutView(coached,'owner',[first]),coached);
+ const changed={...base,items:[{...blank,targetRpes:[8,null,null]}]};
+ assert.equal(matchQueuedSet(first,'owner',changed),'conflict');
+});

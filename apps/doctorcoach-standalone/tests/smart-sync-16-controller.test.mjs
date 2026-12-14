@@ -12,8 +12,8 @@ import * as api from '../lib/api-response.ts';
 import {platform,client} from './platform-db.mjs';
 const source=ts.transpileModule(readFileSync(new URL('../hooks/use-training.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 function device(){const records=new Map();return {records,async queueWorkoutSet(q){if(records.has(q.key))return false;records.set(q.key,structuredClone(q));return true;},async queuedWorkoutSets(owner){return [...records.values()].filter(q=>q.ownerId===owner).map(q=>structuredClone(q));},async acknowledgeQueuedSet(q){const old=records.get(q.key);if(old&&old.revision!==q.revision)return false;records.delete(q.key);return true;}};}
-async function server(t){
- const f=platform(t);await f.connect();const prescription={...training.defaultPrescription('bench'),sets:3,reps:8,weight:20,targetRpe:8,occurrenceId:'slot'};
+async function server(t,targetRpe=8){
+ const f=platform(t);await f.connect();const prescription={...training.defaultPrescription('bench'),sets:3,reps:8,weight:20,targetRpe,occurrenceId:'slot'};
  await f.training.savePlan(client.userId,prescription);await f.training.start(client.userId,{requestId:randomUUID(),before:0});
  const state={offline:false,denied:false,loseResponse:false,writes:0,owner:client.userId};
  const fetch=async(url,init)=>{
@@ -485,4 +485,41 @@ for(const variant of ['manual draft','autosave','memory only','storage error','o
   assert.equal(drafts.draftRecovery(recovered,context,{...next,targetRpe:8}),'restore');
   assert.equal(recovered.fields.weight,103.125);
  }
+});
+
+for(const variant of ['projection','inherited','override','response lost','other target','other weight'])test('first independent target while offline: '+variant,async t=>{
+ const s=await server(t,null),storage=device(),render=mount(s,storage);
+ await render().refresh();s.state.offline=true;await render().refresh();
+ const projected=await render().patch({...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5});
+ if(variant==='projection'){
+  assert.equal(training.targetRpeForSet(projected.items[0],1),8);
+  assert.equal(training.targetRpeForSet(render().feed.active.items[0],1),null);
+  return;
+ }
+ const secondTarget=variant==='override'?7.5:8;
+ await render().patch({...action(1,96.375),actualRpe:6,targetRpe:secondTarget,autoNextLoad:true,step:2.5});
+ assert.equal(s.state.writes,0);
+ if(variant.startsWith('other')){
+  const current=(await s.f.training.feed(client.userId)).active;
+  await s.f.training.patch(client.userId,{...action(1,variant==='other weight'?88:20),id:current.id,version:current.version,done:false,actualRpe:null,weightSource:undefined,targetRpe:variant==='other target'?9:8});
+ }
+ s.state.offline=false;s.state.loseResponse=variant==='response lost';
+ const fresh=mount(s,storage);
+ await fresh().refresh();
+ if(variant==='response lost')await fresh().refresh();
+ const active=(await s.f.training.feed(client.userId)).active,item=active.items[0];
+ if(variant.startsWith('other')){
+  assert.ok(fresh().queuedSets.some(q=>q.setIndex===1));
+  assert.equal(item.results[1].done,false);
+  assert.equal(item.results[1].weight,variant==='other weight'?88:20);
+  assert.equal(training.targetRpeForSet(item,1),variant==='other target'?9:8);
+  return;
+ }
+ assert.equal(fresh().queuedSets.length,0);
+ assert.equal(active.completedSets,2);
+ assert.equal(training.targetRpeForSet(item,1),secondTarget);
+ assert.equal(training.targetRpeForSet(item,2),8);
+ assert.deepEqual([item.results[1].weight,item.results[1].weightSource,item.results[1].actualRpe],[96.375,'manual',6]);
+ if(variant!=='response lost')assert.deepEqual([item.results[2].weight,item.results[2].weightSource,item.results[2].actualRpe],[100,'automatic',null]);
+ await fresh().refresh();assert.equal(s.state.writes,2);
 });

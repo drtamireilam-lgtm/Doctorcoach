@@ -626,5 +626,42 @@ try{
  console.log('PASS: online RPE correction protected the other tab’s offline 103.125 kg draft through reload.',language);
  await effortContext.close();
  console.log('PASS: offline RPE correction updated 105 to 97.5 and retained manual 96.375 after reload.',language);
+ {
+ // Starting without a prescribed target, the first independent target applies
+ // to the exercise. The next queued set must keep the manually entered load.
+ const prior=(await f.training.feed(client.userId)).active;
+ await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
+ await f.training.savePlan(client.userId,{...prescription,targetRpe:null});
+ const blank=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ assert.equal(blank.items[0].targetRpe??null,null);
+ const newContext=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+ const entry=await newContext.newPage();entry.on('pageerror',e=>errors.push(e.message));
+ await entry.goto(origin+'/?lang='+language);
+ const settled=()=>entry.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,blank.id,{timeout:10000});
+ await settled();
+ const beforeEntry=writes;
+ await newContext.setOffline(true);
+ await entry.waitForFunction(()=>window.__sync.offline);
+ for(const index of [0,1]){
+  const row=entry.locator('.set-line').nth(index),inputs=row.locator('.smart-set-fields input[type=number]');
+  await inputs.first().fill(index?'96.375':'100');
+  if(!index)await inputs.nth(2).fill('8');
+  assert.equal(await inputs.nth(2).inputValue(),'8');
+  await inputs.nth(3).fill('6');
+  await row.locator('.set-save').click();
+  await entry.waitForFunction(n=>window.__sync.queuedSets.length===n&&!window.__sync.busy,index+1);
+ }
+ assert.equal(writes,beforeEntry);
+ await newContext.setOffline(false);await settled();
+ await entry.reload();await settled();
+ const restored=(await f.training.feed(client.userId)).active;
+ const [opening,manual,automatic]=restored.items[0].results;
+ assert.equal(restored.completedSets,2);assert.equal(restored.items[0].targetRpe,8);
+ assert.deepEqual([opening.actualRpe,manual.weight,manual.weightSource,manual.actualRpe],[6,96.375,'manual',6]);
+ assert.equal(automatic.weightSource,'automatic');assert.ok(automatic.weight>96.375);assert.equal(automatic.actualRpe,null);
+ assert.equal(writes,beforeEntry+2);
+ await newContext.close();
+ console.log('PASS: new offline target inherited, manual second set saved once and third load recalculated.',language);
+ }
  assert.deepEqual(errors,[]);console.log('PASS: actual workout UI + real IndexedDB, offline two sets, separate pending status, finish blocked, close/reopen + sequential sync, lost-response deduplication, CAS, synthetic visibility and persisted page restore with logout isolation.');
 }finally{await browser?.close();await server?.close();for(const fn of cleanup)fn();}
