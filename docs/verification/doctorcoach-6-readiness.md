@@ -346,3 +346,15 @@ Code addbd97e5717ba6c70063fc300ef248e29517384. In the local Chromium build of 57
 - This covers confirmed logout from the standalone UI in the same browser storage partition. Frozen pages or browsers blocking both methods may need the existing resume checks. Session-only unsaved form input is cleared on sign-out. No claim of immediate cross-device revocation or detection of arbitrary cookie changes.
 
 See [draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) for head CI. Keep [pilot](doctorcoach-6-pilot-he.md) on hold. Signed-in LAB testing requires an approved candidate deployment. Physical iPhone and Android, real microphone and isolated external provider accounts remain unavailable. No deployment or merge.
+
+## 2026-12-14 | Signing in to a different account in a second tab
+
+Code b26346da9059617636ed2faae5d00a2dd0b3ff4e. Rechecked [#140](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/140) and the [launch checklist](2026-12-06-final-launch-readiness.md). Isolated LAB remains on Worker 187, 100% version 5633415d-80fe-41dd-ad94-7a92d6cad0af. Kept e7ef497 as the base. Main remained at 748e9ff. The prior draft 356df6a passed seven workflows.
+
+- On 356df6a, open a sign-in form before starting session A, view A's synthetic medical review and enter an inbox search, then verify B's code in the waiting tab. Chromium displayed B's review there while A's review stayed visible in the original tab for the full five-second observation. No explicit sign-out occurred. Five new script cases also failed before the change.
+- Confirmed email verification (including pending account linking), registration and linking now invalidate the other tab's workspace. The signal carries no account data. Each receiving workspace loads the current identity from the server. Rejected codes, unconfirmed responses and status reads send no signal. This also clears unsaved session-only input on repeat authentication as the same user. The owner-scoped offline queue is retained.
+- The built local Worker, disposable D1/R2 and synthetic authentication passed the two-tab regression in Hebrew and English on Chromium 158 (Pixel 7 emulation, 412 px) and WebKit 27.2 (iPhone 13 emulation, 390 px). Without refocusing, A's review disappeared, B's appeared, the inbox search was empty and the messages route remained. English forced the storage fallback on the sender. All browser requests were local.
+- 200 targeted tests passed. TypeScript, isolated build and configuration, local Worker smoke and home budget passed (1,822,763 raw bytes, 476,168 gzip).
+- Scope is active tabs in the same browser storage partition. Frozen tabs and browsers blocking both signals may need the existing resume checks. OAuth callbacks and arbitrary cookie changes remain outside this sign-in signal.
+
+See [draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) for head CI. Keep the [pilot](doctorcoach-6-pilot-he.md) on hold. Signed-in LAB testing needs an approved candidate deployment. Physical phones, microphone and isolated external provider accounts were unavailable. No deployment or merge.
