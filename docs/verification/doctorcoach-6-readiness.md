@@ -527,3 +527,14 @@ Code a2265c7ee2719c4faaf1abced458adde0c3f6d37. Confirmed [#140](https://github.c
 - Passed 363 focused tests, the full English Chromium sync scenario, TypeScript, isolated build and configuration, local Worker smoke and home budget (1,829,588 raw bytes, 478,547 gzip). Added the two-device check to the [pilot plan](doctorcoach-6-pilot-he.md).
 
 [Draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) tracks CI. The pilot remains on hold. Signed-in candidate testing requires approved LAB deployment. No physical iPhone or Android, cellular connection, microphone or isolated external provider accounts were available. No merge or deployment.
+
+## 2026-12-14 | Next-day pain after a lost response or competing edit
+
+Code 52b121f63a1e7bde69d83d4228ff8612298b6cf1. Confirmed [#140](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/140) ancestry and reviewed the [launch checklist](2026-12-06-final-launch-readiness.md). Cloudflare still reports isolated Worker 187 (5633415d-80fe-41dd-ad94-7a92d6cad0af) at 100%. Kept the matched base e7ef497. Main stayed at 748e9ff. The prior candidate 0fbee10 passed all seven workflows.
+
+- On 0fbee10 a lost response after saving pain 0 led to a version conflict on retry. Hebrew Chromium asked to refresh even though the score was saved. In English WebKit another writer's score 3 silently replaced an unsaved 8 in the history form.
+- The controller checks workout identity, completion time, newer version, next-day date in Israel and score before confirming a response or recovering a stale retry. The history form keeps the local choice visible alongside a conflicting saved score and blocks submission until the user discards the choice. No local persistence, API or schema changes.
+- In the synthetic React and SQLite harness at 320 × 680 in Chromium and WebKit, HE and EN, retry confirmed zero after one committed write. The history form retained 8 against 3 after a rejected save and 7 against 0 after foreground refresh. Discard showed the saved value each time. The exercise results were unchanged. The conflicting writer and dropped response were simulated.
+- Of 460 focused tests, the only initial failure detected an override of existing English copy. Removed the override and all 14 localization tests passed. Full English Chromium sync, final English check-in scenario, TypeScript, isolated build, configuration, local Worker smoke and home budget passed (1,830,961 bytes raw, 478,988 gzip). Added the two-device check to the [pilot plan](doctorcoach-6-pilot-he.md).
+
+[Draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) tracks CI. The pilot remains on hold. Drafts are limited to the mounted form. Signed-in candidate checks require an approved LAB deployment. No physical iPhone or Android, cellular connection, microphone or dedicated provider accounts were available. No merge or deployment.
