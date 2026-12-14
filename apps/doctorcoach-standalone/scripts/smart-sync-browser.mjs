@@ -1186,7 +1186,7 @@ try{
  await f.training.removePlan(client.userId,program.items[1]);
  console.log(reconnectMidway?'PASS: independent next loads after reconnect and manual overrides in history.':'PASS: alternating offline exercises recovered four sets and one history entry after a lost receipt.',scenario,language);
  }
- for(const scenario of ['independent','retry','third','coached']){
+ for(const scenario of ['independent','retry','third','resized','coached']){
  const thirdQueued=scenario==='third';
  const coached=scenario==='coached',interrupt=scenario!=='independent';
  // Compare a new independent target with coach-prescribed per-set targets.
@@ -1210,6 +1210,14 @@ try{
  await entry.goto(origin+'/?lang='+language);
  const settled=()=>entry.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,workout.id,{timeout:10000});
  await settled();
+ if(scenario==='resized'){
+  // An untouched set-count edit must not switch a shared target to per-set mode.
+  for(const [count,name] of [[2,he?'הסרת הסט האחרון שטרם תועד':'Remove last untouched set'],[3,he?'הוספת סט לאימון':'Add workout set']]){
+   await entry.getByRole('button',{name,exact:true}).click();
+   await entry.waitForFunction(n=>!window.__sync.busy&&window.__sync.feed.active.items[0].sets===n,count);
+  }
+  await entry.reload();await settled();
+ }
  const beforeEntry=writes;
  await newContext.setOffline(true);
  await entry.waitForFunction(()=>window.__sync.offline);
