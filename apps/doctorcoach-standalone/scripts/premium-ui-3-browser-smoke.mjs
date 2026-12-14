@@ -1,4 +1,4 @@
-import {verifyHomeBooking,verifyCheckinEdges} from './fixtures/home-booking-browser.mjs';
+import {verifyInlineBooking,verifyActionEdges} from './fixtures/home-booking-browser.mjs';
 import {workoutHistoryAnchor} from '../lib/workout-history-navigation.ts';
 import {workoutExerciseAnchor,workoutSetAnchor,workoutToolAnchor} from '../lib/workout-navigation.ts';
 import {verifyWorkoutRecovery} from './fixtures/workout-recovery-browser.mjs';
@@ -475,6 +475,9 @@ try{
    await page.locator('.dc-notification-center [data-notification-kind=record] .dc-notification-row').click();
    await page.waitForFunction(id=>document.getElementById(id)?.open&&document.activeElement===document.getElementById(id),workoutHistoryAnchor(history[0].id));
    await expectOnly('strength');await page.locator('.history-session').first().waitFor();
+   await verifyActionEdges(page.locator('.history-session > summary').first());
+   await verifyActionEdges(page.locator('.dc-progress-exercise-card').first());
+   await verifyInlineBooking(page);
    // Existing arrangement editor stays accessible and shows all original sections when editing.
    await page.locator('.progress-layout-controls .care-actions button').first().click();assert.equal(await page.locator('[data-progress-card]:visible').count(),5);
    await page.locator('.progress-layout-controls .care-actions button').first().click();await expectOnly('strength');
@@ -619,7 +622,7 @@ try{
     await page.locator('.dc-home-primary-grid').screenshot({path:join(evidence,'home-primary-he-390.png'),style:'.topbar,.mobile-bottom-nav,.whatsapp-booking{visibility:hidden!important}'});
     await page.locator('.dc-home-learning-grid').screenshot({path:join(evidence,'home-learning-he-390.png'),style:'.topbar,.mobile-bottom-nav,.whatsapp-booking{visibility:hidden!important}'});
    }
-   await verifyHomeBooking(page);
+   await verifyInlineBooking(page);
    const profile=page.locator('.dc-home-profile');
    assert.equal(await profile.getAttribute('data-nav-target'),'care');
    assert.equal(await profile.getAttribute('aria-label'),en?'My file':'התיק שלי');
@@ -938,7 +941,7 @@ try{
    const follow=page.locator('.dc-home-followup');await follow.waitFor();assert.equal(await follow.getAttribute('data-home-followup'),previous.id);
    await follow.locator('.dc-home-followup-heading .button').click();const form=follow.locator('[data-workout-followup]');await form.waitFor();await follow.screenshot({path:join(evidence,`home-followup-${language}-${width}.png`),style:'.mobile-bottom-nav,.topbar,.toast{visibility:hidden!important}'});
    const select=form.locator('[data-slot=select-trigger]');await select.click();await page.getByRole('option',{name:'0',exact:true}).click();
-   await verifyCheckinEdges(form.locator('[data-followup-save]'));
+   await verifyActionEdges(form.locator('[data-followup-save]'));
    await form.locator('[data-followup-save]').click();await follow.waitFor({state:'detached'});
    const checked=(await trainingFixture.training.feed(client.userId)).history[0];assert.equal(checked.followup.pain,0);assert.deepEqual(checked.items,priorSets);
    await page.reload();await page.locator('.dc-premium-hero').waitFor();assert.equal(await page.locator('.dc-home-followup').count(),0,'A confirmed report is no longer due');

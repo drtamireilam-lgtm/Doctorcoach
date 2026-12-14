@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export async function verifyHomeBooking(page) {
+export async function verifyInlineBooking(page) {
  const booking=page.locator('.whatsapp-booking');
  assert.equal(await booking.count(),1);
  assert.ok(await booking.evaluate(link=>{
@@ -12,10 +12,10 @@ export async function verifyHomeBooking(page) {
    link.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));
   window.scrollBy({top:innerHeight,behavior:'instant'});
   return reachable && link.getBoundingClientRect().bottom<=0;
- }),'Home must keep one accessible WhatsApp link with a reachable touch target that scrolls away');
+ }),'The page must keep one accessible WhatsApp link with a reachable touch target that scrolls away');
 }
 
-export async function verifyCheckinEdges(action) {
+export async function verifyActionEdges(action) {
  // Align the control with the former floating link and hit-test without opening WhatsApp.
  const reachable=await action.evaluate(button=>{
   const mobile=matchMedia('(max-width:760px)').matches;
@@ -25,5 +25,5 @@ export async function verifyCheckinEdges(action) {
   const box=button.getBoundingClientRect();
   return [box.left+6,box.right-6].every(x=>button.contains(document.elementFromPoint(x,box.top+box.height/2)));
  });
- assert.ok(reachable,'Both edges of the home check-in action must receive taps while scrolling');
+ assert.ok(reachable,'Both edges must receive taps while scrolling');
 }
