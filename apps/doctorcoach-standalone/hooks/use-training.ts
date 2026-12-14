@@ -538,6 +538,15 @@ export function useTraining() {
   };
   const correctCompletedSet=async(payload:CompletedSetCorrection,onError?:(error:Error)=>void)=>mutate(async()=>{
     const saved=await write<TrainingSession>('/api/training/corrections','PATCH',payload);
+    // A replay returns the latest workout. An unrelated edit may advance the
+    // version, but a superseded set must leave the draft open for review.
+    const matches=saved.items?.filter(item=>item.occurrenceId===payload.occurrenceId&&item.exerciseId===payload.exerciseId);
+    const set=matches?.length===1?matches[0].results?.[payload.setIndex]:undefined;
+    if(saved.id!==payload.sessionId||saved.status!=='completed'||saved.retrospective||
+       !Number.isInteger(saved.version)||saved.version<=payload.version||set?.done!==true||
+       set.amount!==payload.amount||set.weight!==payload.weight||set.actualRpe!==payload.actualRpe){
+      throw new ApiError('לא ניתן לאשר את התיקון. טענו מחדש את האימון ובדקו את הסט.',409);
+    }
     syncSession(saved);return saved;
   },onError);
   const followup=async(session:TrainingSession,pain:number)=>mutate(async()=>{const result=await write<{session:TrainingSession}>('/api/training','PATCH',{action:'followup',id:session.id,version:session.version,pain});syncSession(result.session);setNotice('הדיווח ליום שאחרי נשמר באימון.');return result.session;});

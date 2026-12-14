@@ -8,6 +8,7 @@ import {createServer} from 'vite';
 import react from '@vitejs/plugin-react';
 import {chromium} from '@playwright/test';
 import {platform,client,coach} from '../tests/platform-db.mjs';
+import {completedWorkoutCorrectionStore} from '../lib/completed-workout-correction-store.ts';
 import {defaultPrescription} from '../lib/training.ts';
 const language=process.env.DC_SYNC_LANGUAGE??'he';assert.ok(['he','en'].includes(language));
 const runtime=resolve('.sites-runtime');await mkdir(runtime,{recursive:true});
@@ -18,7 +19,14 @@ await f.training.savePlan(client.userId,prescription);
 const started=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
 await writeFile(join(dir,'index.html'),'<html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="/main.tsx"></script></html>');
 await writeFile(join(dir,'main.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {useTraining} from '../../hooks/use-training';import {WorkoutSyncStatus} from '../../components/workout-sync-status';import {WorkoutWorkspace} from '../../components/training-workspace';import {LanguageProvider,Localize} from '../../components/language-provider';import * as cache from '../../lib/workout-sync-cache';import {loadWorkoutDrafts} from '../../lib/workout-draft-cache';
-function App(){const c=useTraining();window.__sync=c;window.__cache=cache;window.__drafts=loadWorkoutDrafts;return <><WorkoutWorkspace controller={c} go={()=>{}}/><Localize><div data-sync-notice role="status">{c.notice}</div></Localize></>}
+import {CompletedWorkoutCorrection} from '../../components/completed-workout-correction';
+const correctId=new URLSearchParams(location.search).get('correct');
+function App(){const c=useTraining();window.__sync=c;window.__cache=cache;window.__drafts=loadWorkoutDrafts;
+ if(correctId){
+  const session=c.feed.history.find(s=>s.id===correctId);
+  return session?<CompletedWorkoutCorrection session={session} controller={c}/>:null;
+ }
+ return <><WorkoutWorkspace controller={c} go={()=>{}}/><Localize><div data-sync-notice role="status">{c.notice}</div></Localize></>}
 createRoot(document.getElementById('root')).render(<LanguageProvider><App/></LanguageProvider>);`);
 const program={items:[prescription],split:null,access:{canStart:true,canBuild:true,mode:'self',programId:null},workoutPreference:{mode:'fixed',version:0}};
 let reads=0,writes=0,committedWrites=0,denied=false,server,browser;
@@ -855,6 +863,57 @@ try{
   assert.deepEqual([history[0].after,history[0].finishFeedback.effort,history[0].finishFeedback.note],lost?[4,7.5,'local test note']:[1,6,'earlier test note']);
   await tabs.close();
   console.log('PASS: finish receipt verified without a second write.',lost?'lost':'different',language);
+ }
+ // A historical correction can commit before the connection drops. A retry
+ // returns the latest workout, which may contain a newer edit to the same set.
+ {
+  const prior=(await f.training.feed(client.userId)).active;
+  if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
+  let past=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  past=await f.training.patch(client.userId,{id:past.id,version:past.version,action:'set',
+   exerciseId:'bench',occurrenceId:past.items[0].occurrenceId,setIndex:0,done:true,weight:100,amount:8,weightSource:'manual',targetRpe:8,actualRpe:7});
+  past=await f.training.patch(client.userId,{id:past.id,version:past.version,action:'finish',after:0});
+  const ongoing=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  const tabs=await browser.newContext({viewport:{width:320,height:680},hasTouch:true});
+  const viewer=await tabs.newPage(),store=completedWorkoutCorrectionStore(f.db),requests=[];
+  viewer.on('pageerror',e=>errors.push(e.message));
+  await viewer.route('**/api/training/corrections',async route=>{
+   const payload=route.request().postDataJSON();
+   requests.push(payload);
+   const saved=await store.correct(client.userId,payload);
+   if(requests.length%2===1)return route.abort('failed');
+   await route.fulfill({json:saved});
+  });
+  await viewer.goto(origin+'/?lang='+language+'&correct='+past.id);
+  const editor=viewer.locator('.completed-workout-correction'),weight=editor.locator('input[step="any"]');
+  const save=editor.locator('button[type="submit"]');
+  for(const overwritten of [true,false]){
+   await editor.locator('button').first().click();
+   assert.equal(await weight.inputValue(),overwritten?'100':'105');
+   await weight.fill('102.375');
+   await save.click();
+   await editor.getByRole('alert').waitFor();
+   const first=requests.at(-1);
+   if(overwritten)await store.correct(client.userId,{...first,version:first.version+1,requestId:randomUUID(),weight:105});
+   await save.click();
+   const reload=editor.getByRole('button',{name:language==='he'?'טעינה מחדש וביטול העריכה':'Reload and discard changes'});
+   await editor.getByRole('status').or(reload).waitFor({timeout:5000});
+   assert.deepEqual(requests.at(-1),first);
+   assert.equal(await editor.getByRole('status').count(),overwritten?0:1,'a replaced correction must not be announced as saved');
+   if(overwritten){
+    assert.equal(await weight.inputValue(),'102.375');
+    assert.equal(await save.isDisabled(),true);
+    await reload.click();
+    await editor.getByRole('status').waitFor();
+   }
+   const expected=overwritten?105:102.375;
+   assert.equal(await viewer.evaluate(id=>window.__sync.feed.history.find(s=>s.id===id).items[0].results[0].weight,past.id),expected);
+   assert.equal(f.sql.prepare('SELECT count(*) AS n FROM retrospective_workout_revisions WHERE session_id=?').get(past.id).n,overwritten?2:3);
+  }
+  assert.equal(requests.length,4);
+  assert.deepEqual((await f.training.feed(client.userId)).active,ongoing);
+  await tabs.close();
+  console.log('PASS: history correction retry distinguishes a superseded set from a confirmed edit without duplicate revisions.',language);
  }
  // Alternate two exercises offline. Either reconnect between rounds or
  // lose a receipt during the first round or while syncing all four sets.

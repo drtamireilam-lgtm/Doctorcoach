@@ -647,6 +647,7 @@ for(const [he,en] of [
  ["טעינת התוכנית מחדש", "Reload program"],
  ["התחברות מחדש", "Sign in again"],
  ["החיבור לחשבון פג. התחברו מחדש כדי להמשיך.", "Your sign-in expired. Sign in again to continue."],
+ ["לא ניתן לאשר את התיקון. טענו מחדש את האימון ובדקו את הסט.", "Unable to confirm the correction. Reload the workout and check the set."],
  ["לא התקבלה תשובת נתונים מהשרת. טענו מחדש ונסו שוב.", "The server did not return data. Reload and retry."],
  ["תרגיל בתוכנית אינו זמין. פנו למאמן לעדכון התוכנית לפני פתיחת האימון.", "A program exercise is unavailable. Ask your coach to update the program before starting."],
  ["שורת סיום הטבלה", "Last table row"],
