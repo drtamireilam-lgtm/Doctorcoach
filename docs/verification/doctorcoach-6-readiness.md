@@ -583,3 +583,14 @@ Code aa595c05828da579684db9ed9e006ba1aaeac330. Confirmed [#140](https://github.c
 - TypeScript, isolated build and configuration, local Worker smoke with synthetic providers and initial home budget passed (1,831,993 raw bytes, 479,548 gzip). Added the [device scenario](doctorcoach-6-pilot-he.md).
 
 [Draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) tracks CI. The pilot remains on hold. Signed-in candidate checks require an approved LAB deployment. No physical iPhone or Android, cellular connection, microphone or dedicated provider accounts were available. No merge or deployment.
+
+## 2026-12-14 | Manual recovery during local set dictation startup
+
+Code 8ad58e6538d6ce6bccc54db2121a577a9ddd4651. Confirmed [#140](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/140) ancestry and reviewed the [launch checklist](2026-12-06-final-launch-readiness.md). Isolated LAB still serves Worker 187 (5633415d-80fe-41dd-ad94-7a92d6cad0af) at 100%. Kept the matched base e7ef497. Main stayed at 748e9ff. The prior candidate 68add5a passed all seven workflows including [CI](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/49371061911) and [Smart Quality](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/49371061895).
+
+- On 68add5a a synthetic local availability promise never settled. The English Chromium regression timed out after 8.5 seconds waiting for keyboard access. The earlier stop recovery only applied after recording. Local start also displayed Listening before the engine confirmed it.
+- Allow 5 seconds for the local check. Use the existing 12-second browser startup limit for both local and consented recognition. Only a start or result event switches to Listening. Timing out invalidates the attempt, releases any recognizer and restores manual review with the typed text intact.
+- At 390 × 844 in English and Hebrew, the full Chromium sync journey and a focused WebKit run of its voice section passed with synthetic speech, disposable SQLite and browser IndexedDB. A late capability result during retry triggered no extra start. The stalled recognizer aborted once. Delayed start and transcript callbacks left manual edits intact. No automatic provider fallback or set write occurred. All three reports saved on confirmation, with target RPE 8 and next load checked. WebKit ran headless after skipping the GTK dependency preflight.
+- 559 focused tests, TypeScript, isolated build and configuration, local Worker smoke with synthetic providers and initial home budget passed (1,831,993 raw bytes, 479,538 gzip). Added the [device scenario](doctorcoach-6-pilot-he.md).
+
+[Draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) tracks CI. The pilot remains on hold. Signed-in candidate testing requires approved LAB deployment. No physical iPhone or Android, cellular connection, microphone or isolated external provider accounts were available. No merge or deployment.
