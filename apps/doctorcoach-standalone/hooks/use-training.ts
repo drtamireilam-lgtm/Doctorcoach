@@ -13,6 +13,7 @@ import type {TrainingBootstrap} from '../lib/training-bootstrap';
 import {customId} from '../lib/custom-exercise-types';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {flushSync} from 'react-dom';
+import {followupDay} from '../lib/workout-context';
 import {finishFeedback,type FinishFeedback} from '../lib/workout-finish';
 import { defaultPrescription,workCompletion,targetRpeForSet,resolveSessionExercise,isScore } from '../lib/training';
 import type { LegacyLog, PlanItem, TrainingFeed, TrainingSession,SessionExercise,SetResult } from '../lib/training';
@@ -549,7 +550,30 @@ export function useTraining() {
     }
     syncSession(saved);return saved;
   },onError);
-  const followup=async(session:TrainingSession,pain:number)=>mutate(async()=>{const result=await write<{session:TrainingSession}>('/api/training','PATCH',{action:'followup',id:session.id,version:session.version,pain});syncSession(result.session);setNotice('הדיווח ליום שאחרי נשמר באימון.');return result.session;});
+  const followup=async(session:TrainingSession,pain:number)=>mutate(async()=>{
+    let saved:TrainingSession;
+    try {
+      const result=await write<{session:TrainingSession}>('/api/training','PATCH',{action:'followup',id:session.id,version:session.version,pain});
+      saved=result.session;
+    } catch(error) {
+      // A retry after a lost reply hits the version guard. Only the current
+      // report on this exact workout and day can confirm the requested score.
+      if(!(error instanceof ApiError)||!error.session)throw error;
+      // mutate syncs attached sessions, so never forward an unverified one.
+      if(error.status!==409)throw new ApiError(error.message,error.status);
+      saved=error.session;
+    }
+    const message='הדיווח לא אושר. בדקו את הערך השמור בהיסטוריית האימון.';
+    if(!session.finishedAt||saved?.id!==session.id||saved.status!=='completed'||saved.finishedAt!==session.finishedAt||
+       !Number.isInteger(saved.version)||saved.version<=session.version||
+       (saved.followup&&(saved.followup.day!==followupDay(session.finishedAt)||!isScore(saved.followup.pain)))){
+      throw new ApiError(message,409);
+    }
+    if(!saved.followup||saved.followup.pain!==pain)throw new ApiError(message,409,saved);
+    syncSession(saved);
+    setNotice('הדיווח ליום שאחרי נשמר באימון.');
+    return saved;
+  });
  const saveSplit=async(value:ProgramSplit)=>{let failure:Error|undefined;const saved=await mutate(async()=>{const result=await write<{split:ProgramSplit}>('/api/program','POST',{...value,action:'split'});setSplit(result.split);setSelectedPlanDay('1');setNotice('חלוקת האימונים נשמרה. כעת בחרו תרגילים לכל אימון.');return true;},error=>{failure=error;});if(failure)throw failure;return saved;};
   return {finishReview,dismissFinishReview,checkingFinish,exerciseReview,finishDrafts,resumeStatus,offline,queuedSets:queuedSets.filter(q=>q.ownerId===feed.ownerId),syncIssue,discardQueuedSet,split,saveSplit,selectedPlanDay,setSelectedPlanDay,workoutPreference,saveWorkoutPreference,access,plan,legacy,favorites,feed,auth,notice,startError,busy:busy||refreshing,notify,refresh,savePlan,add,remove,useTemplate,toggleFavorite,start,patch,followup,correctCompletedSet,recoverSetDraft,rememberSetDraft,discardSetDraft,currentSetSnapshot};
 }

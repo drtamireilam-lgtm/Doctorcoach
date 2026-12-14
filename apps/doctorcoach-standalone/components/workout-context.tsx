@@ -16,13 +16,40 @@ export function WorkoutContext({session}:{session:TrainingSession}){
   <small className="care-muted">דיווח עצמי לעיון הצוות. אינו אישור רפואי או שינוי אוטומטי בתוכנית.</small>
  </section>}</Localize>;
 }
-export function WorkoutFollowupForm({session,controller}:{session:TrainingSession;controller:TrainingController}){
+type CheckInProps={session:TrainingSession;controller:TrainingController};
+export function WorkoutFollowupForm(props:CheckInProps){
+ return <NextDayCheckIn key={props.controller.feed.ownerId+':'+props.session.id} {...props}/>;
+}
+function NextDayCheckIn({session,controller}:CheckInProps){
  const en=useLanguage().language==='en',t=(he:string,english:string)=>en?english:he;
- const [pain,setPain]=useState(session.followup?String(session.followup.pain):'none');
+ const saved=String(session.followup?.pain??'none');
+ const [draft,setDraft]=useState<{base:string;value:string}|null>(null);
  const [today,setToday]=useState(''),[error,setError]=useState(false);
+ const pain=draft?.value??saved;
+ const conflict=draft!==null&&draft.base!==saved&&pain!==saved;
  useEffect(()=>{setToday(israelDay(new Date().toISOString()));},[]);
- useEffect(()=>{setPain(session.followup?String(session.followup.pain):'none');setError(false);},[session.followup?.pain]);
+ useEffect(()=>{
+  if(draft?.value===saved){setDraft(null);setError(false);}
+ },[draft,saved]);
  if(!session.finishedAt||!today||today<followupDay(session.finishedAt))return null;
  const day=followupDay(session.finishedAt);
- return <div className="care-form" data-no-translate data-workout-followup={session.id}><h3>{t('איך הרגשת ביום שאחרי האימון?','How did you feel the day after the workout?')}</h3><p>{t(`דיווח על ${day}. אם לא זכור לך, אפשר להשאיר ללא דיווח.`,`Report for ${day}. If you do not remember, leave it unreported.`)}</p><CareSelect label={t('כאב ביום שאחרי (0–10)','Next-day pain (0–10)')} value={pain} disabled={controller.busy} onChange={v=>{setPain(v);setError(false);}} options={[{value:'none',label:t('לא דווח','Not reported')},...Array.from({length:11},(_,n)=>({value:String(n),label:String(n)}))]}/><button className="button secondary" data-followup-save type="button" disabled={controller.auth!=='ready'||controller.busy||pain==='none'||Number(pain)===session.followup?.pain} onClick={async()=>{setError(false);if(!await controller.followup(session,Number(pain)))setError(true);}}>{session.followup?t('עדכון הדיווח','Update check-in'):t('שמירת הדיווח','Save check-in')}</button>{error&&<p role="alert" className="care-error">{t('הדיווח טרם אושר. בדקו את החיבור ונסו שוב.','The report has not been confirmed. Check your connection and try again.')}</p>}</div>;
+ const disabled=controller.auth!=='ready'||controller.busy;
+ const discard=()=>{setDraft(null);setError(false);};
+ return <div className="care-form" data-no-translate data-workout-followup={session.id}>
+  <h3>{t('איך הרגשת ביום שאחרי האימון?','How did you feel the day after the workout?')}</h3>
+  <p>{t(`דיווח על ${day}. אם לא זכור לך, אפשר להשאיר ללא דיווח.`,`Report for ${day}. If you do not remember, leave it unreported.`)}</p>
+  <CareSelect label={t('כאב ביום שאחרי (0–10)','Next-day pain (0–10)')} value={pain} disabled={disabled||conflict}
+   onChange={value=>{setDraft(value===saved?null:{base:saved,value});setError(false);}}
+   options={[{value:'none',label:t('לא דווח','Not reported')},...Array.from({length:11},(_,n)=>({value:String(n),label:String(n)}))]}/>
+  <button className="button secondary" data-followup-save type="button" disabled={disabled||conflict||pain==='none'||pain===saved}
+   onClick={async()=>{setError(false);if(!await controller.followup(session,Number(pain)))setError(true);}}>
+   {session.followup?t('עדכון הדיווח','Update check-in'):t('שמירת הדיווח','Save check-in')}
+  </button>
+  {conflict?<div>
+   <p role="alert" className="care-error">{t('הדיווח השתנה. הבחירה שלך לא נשמרה. הערך השמור כעת','The check-in changed. Your selection was not saved. Current value')} <bdi>{saved==='none'?t('לא דווח','Not reported'):saved+'/10'}</bdi></p>
+   <button className="button secondary" type="button" data-followup-discard disabled={disabled} onClick={discard}>
+    {t('ביטול הבחירה והצגת הערך השמור','Discard selection and show saved value')}
+   </button>
+  </div>:error&&<p role="alert" className="care-error">{t('הדיווח טרם אושר. בדקו את החיבור ונסו שוב.','The report has not been confirmed. Check your connection and try again.')}</p>}
+ </div>;
 }
