@@ -211,3 +211,56 @@ test('retry infers a shared target only from the exact per-set expansion, includ
  changed.items[0].results[1].weight=45;
  assert.equal(matchQueuedSet(third,'owner',changed),'conflict');
 });
+
+test('interleaved retries require every intervening result in the same workout and never borrow a target',async()=>{
+ const blank={...item,targetRpe:null};
+ const start={...session,items:[blank,{...blank,occurrenceId:'extra'}]};
+ const queue=[];
+ for(const [occurrenceId,setIndex,targetRpe,weight] of [['slot',0,8,90],['extra',0,7,60],['slot',1,7.5,91],['extra',1,9,61]]){
+  const edit=action(setIndex,{occurrenceId,targetRpe,weight,autoNextLoad:true,step:2.5});
+  queue.push({...prepareQueuedSet('owner',start,edit,queue),createdAt:queue.length});
+ }
+ function commit(base,q){
+  const next=apply(base,action(q.setIndex,{...q.desired,occurrenceId:q.occurrenceId}));
+  const row=next.items.find(x=>x.occurrenceId===q.occurrenceId);
+  if(!q.setIndex)row.targetRpe=q.desired.targetRpe;
+  else row.targetRpes=[row.targetRpe,q.desired.targetRpe,row.targetRpe];
+  return next;
+ }
+ const [a,b,c,d]=queue,partial=commit(commit(start,a),b);
+ assert.equal(matchQueuedSet(c,'owner',partial),'pending');
+ const after=commit(partial,c);
+ assert.equal(matchQueuedSet(d,'owner',after),'pending');
+ for(const variant of ['other owner','changed prior','different exercise','other occurrence','revision jump','missing set','changed target']){
+  const changed=structuredClone(after),row=changed.items[0];
+  if(variant==='changed prior')row.results[0].weight=77;
+  if(variant==='different exercise')row.exerciseId='goblet';
+  if(variant==='other occurrence')row.occurrenceId='third';
+  if(variant==='revision jump')changed.version++;
+  if(variant==='missing set')row.results[1].done=false;
+  if(variant==='changed target')row.targetRpes[1]=7;
+  assert.equal(matchQueuedSet(d,variant==='other owner'?'someone':'owner',changed),'conflict',variant);
+ }
+ const [firstOther]=d.predecessor.otherSets;
+ for(const otherSets of [undefined,null,{},[firstOther,firstOther],[firstOther,null],[firstOther,{...firstOther,occurrenceId:'extra'}]]){
+  const corrupt={...d,predecessor:{...d.predecessor,otherSets}};
+  assert.equal(matchQueuedSet(corrupt,'owner',after),'conflict');
+ }
+ const onlyLast=await reconcileWorkoutQueue('owner',after,[],[d],async payload=>{
+  assert.equal(payload.autoNextLoad,false);
+  return commit(after,d);
+ },async()=>true);
+ assert.equal(onlyLast.error,null);assert.equal(onlyLast.remaining.length,0);
+ for(const variant of ['foreign owner','foreign session','duplicate']){
+  const bad=variant==='foreign owner'?{...b,ownerId:'another'}:variant==='foreign session'?{...b,sessionId:'other'}:b;
+  const queued=prepareQueuedSet('owner',start,action(1,{targetRpe:7.5}),variant==='duplicate'?[a,b,b]:[a,bad]);
+  assert.equal(queued.predecessor,undefined,variant);
+ }
+ const writes=[];
+ let current=partial;
+ const result=await reconcileWorkoutQueue('owner',current,[],[b,c,d],async payload=>{
+  writes.push(payload);current=commit(current,payload.occurrenceId==='slot'?c:d);return current;
+ },async()=>true);
+ assert.equal(result.remaining.length,0);
+ assert.deepEqual(writes.map(p=>[p.occurrenceId,p.targetRpe,p.autoNextLoad,'predecessor' in p]),[['slot',7.5,false,false],['extra',9,false,false]]);
+});
