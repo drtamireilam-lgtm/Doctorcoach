@@ -45,14 +45,19 @@ export function postWorkoutNext(input:{context:NextWorkoutContext;access:Trainin
  return {kind:'care' as const};
 }
 /** Offer one recent due report, without a new deadline or a second notification system. */
-export function recentWorkoutFollowup(history:TrainingSession[],now:string){
+export type CheckInTarget={id:string;day:string};
+export function recentWorkoutFollowup(history:TrainingSession[],now:string,editing?:CheckInTarget){
  if(!validTime(now))return null;
  const today=israelDay(now),todayTime=Date.parse(today+'T12:00:00Z');
  const eligible=history.flatMap(session=>{
   const status=postWorkoutFollowup(session,now);
-  if(status?.kind!=='due')return [];
+  // Keep the current server record visible while the form compares a local
+  // choice with a concurrent report. The same seven-day limit still applies.
+  if(!status||status.kind==='upcoming')return [];
+  if(status.kind==='recorded'&&(editing?.id!==session.id||editing.day!==status.day))return [];
   const age=(todayTime-Date.parse(status.day+'T12:00:00Z'))/86400000;
   return age>=0&&age<7?[{session,day:status.day}]:[];
  }).sort((a,b)=>b.session.finishedAt!.localeCompare(a.session.finishedAt!)||b.session.id.localeCompare(a.session.id));
- return eligible.length?{...eligible[0],count:eligible.length}:null;
+ const current=editing&&eligible.find(row=>row.session.id===editing.id&&row.day===editing.day);
+ return eligible.length?{...(current||eligible[0]),count:eligible.length}:null;
 }

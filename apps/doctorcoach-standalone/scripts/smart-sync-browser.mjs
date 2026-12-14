@@ -21,9 +21,13 @@ await writeFile(join(dir,'index.html'),'<html><meta charset="utf-8"><meta name="
 await writeFile(join(dir,'main.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {useTraining} from '../../hooks/use-training';import {WorkoutSyncStatus} from '../../components/workout-sync-status';import {WorkoutWorkspace} from '../../components/training-workspace';import {LanguageProvider,Localize} from '../../components/language-provider';import * as cache from '../../lib/workout-sync-cache';import {loadWorkoutDrafts} from '../../lib/workout-draft-cache';
 import {CompletedWorkoutCorrection} from '../../components/completed-workout-correction';
 import {WorkoutFollowupForm} from '../../components/workout-context';
+import {HomeWorkoutFollowup} from '../../components/home-workout-followup';
 const checkinId=new URLSearchParams(location.search).get('checkin');
 const correctId=new URLSearchParams(location.search).get('correct');
 function App(){const c=useTraining();window.__sync=c;window.__cache=cache;window.__drafts=loadWorkoutDrafts;
+ if(checkinId==='home'){
+  return c.auth==='ready'&&c.feed.ownerId&&!c.feed.active?<HomeWorkoutFollowup key={'home-followup:'+c.feed.ownerId} controller={c} go={()=>false}/>:null;
+ }
  if(checkinId){
   const session=c.feed.history.find(s=>s.id===checkinId);
   return session?<><WorkoutFollowupForm session={session} controller={c}/><Localize><div data-sync-notice>{c.notice}</div></Localize></>:null;
@@ -984,6 +988,67 @@ try{
   assert.deepEqual(latest.items,past.items);
   await tabs.close();
   console.log('PASS: next-day check-in confirmed zero after a lost response and retained conflicting drafts on retry and refresh.',language);
+ }
+ // Home must not switch an open draft to another due workout or drop the
+ // final card before a competing score has been reviewed.
+ {
+  const prior=(await f.training.feed(client.userId)).active;
+  if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
+  const due=async days=>{
+   let past=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+   past=await f.training.patch(client.userId,{id:past.id,version:past.version,action:'set',
+    exerciseId:'bench',occurrenceId:past.items[0].occurrenceId,setIndex:0,done:true,weight:100,amount:8,weightSource:'manual',targetRpe:8,actualRpe:7});
+   past=await f.training.patch(client.userId,{id:past.id,version:past.version,action:'finish',after:0});
+   const end=Date.now()-days*86400000;
+   f.sql.prepare('UPDATE training_sessions SET started_at=?,finished_at=? WHERE id=? AND owner_id=?')
+    .run(new Date(end-1800000).toISOString(),new Date(end).toISOString(),past.id,client.userId);
+   return past;
+  };
+  const older=await due(3),newer=await due(2);
+  const tabs=await browser.newContext({viewport:{width:320,height:680},hasTouch:true}),viewer=await tabs.newPage();
+  viewer.on('pageerror',e=>errors.push(e.message));
+  await viewer.goto(origin+'/?lang='+language+'&checkin=home');
+  const card=viewer.locator('[data-home-followup]'),open=card.locator('button[aria-expanded]');
+  const select=card.locator('[data-slot=select-trigger]'),save=card.locator('[data-followup-save]');
+  const before=committedWrites;
+  for(const [past,local,remote] of [[newer,8,0],[older,0,3]]){
+   await open.waitFor();
+   assert.equal(await card.getAttribute('data-home-followup'),past.id);
+   assert.equal(await open.getAttribute('aria-expanded'),'false');
+   await open.click();
+   await select.waitFor();
+   assert.equal(await card.locator('h3').count(),0,'home already labels the check-in');
+   await select.click();
+   await viewer.getByRole('option',{name:String(local),exact:true}).click();
+   await f.training.patch(client.userId,{action:'followup',id:past.id,version:past.version,pain:remote});
+   if(past===newer)await viewer.evaluate(()=>window.__sync.refresh());
+   else await save.click();
+   await viewer.waitForFunction(id=>!window.__sync.busy&&window.__sync.feed.history.find(s=>s.id===id)?.followup!=null,past.id);
+   assert.equal(await card.count(),1,'the last conflicting home check-in disappeared');
+   assert.equal(await card.getAttribute('data-home-followup'),past.id,'the home check-in moved to another workout');
+   assert.equal(await select.textContent(),String(local));
+   assert.ok((await card.getByRole('alert').textContent()).includes(remote+'/10'));
+   assert.equal(await save.isDisabled(),true);
+   await card.locator('[data-followup-discard]').click();
+  }
+  await card.waitFor({state:'detached'});
+  assert.equal(committedWrites,before);
+  const next=await due(1);
+  await viewer.evaluate(()=>window.__sync.refresh());
+  await open.click();
+  await select.click();
+  await viewer.getByRole('option',{name:'0',exact:true}).click();
+  await save.click();
+  await card.waitFor({state:'detached'});
+  assert.equal(committedWrites,before+1);
+  const {history}=await f.training.feed(client.userId);
+  for(const [past,pain] of [[newer,0],[older,3],[next,0]]){
+   const recorded=history.find(s=>s.id===past.id);
+   assert.equal(recorded.followup.pain,pain);
+   assert.equal(recorded.version,past.version+1);
+  }
+  await tabs.close();
+  console.log('PASS: home check-in retained competing scores on refresh and stale save, then advanced without carrying over the draft.',language);
  }
  // Alternate two exercises offline. Either reconnect between rounds or
  // lose a receipt during the first round or while syncing all four sets.
