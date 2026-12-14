@@ -516,3 +516,14 @@ Code a25a52c2c1abad3b7c30b0957918d40aa4279763. Verified [#140](https://github.co
 - Full English Chromium sync scenario, 347 focused tests, TypeScript, isolated build and configuration, local Worker smoke and home budget passed (1,828,956 bytes raw, 478,295 gzip). Added the manual keyboard case to the [pilot checklist](doctorcoach-6-pilot-he.md).
 
 [Draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) tracks CI. The pilot remains on hold. Leaving the workout workspace or reloading can discard in-memory drafts. Signed-in candidate testing requires approved LAB deployment. No physical iPhone or Android, cellular connection, microphone or isolated external provider accounts were available. No merge or deployment.
+
+## 2026-12-14 | Confirm the actual historical set after a dropped response
+
+Code a2265c7ee2719c4faaf1abced458adde0c3f6d37. Confirmed [#140](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/140) ancestry and reviewed the [launch checklist](2026-12-06-final-launch-readiness.md). Isolated LAB still serves Worker 187 (5633415d-80fe-41dd-ad94-7a92d6cad0af) at 100%. Kept the matched base e7ef497. Main stayed at 748e9ff. The prior candidate ee4176e passed all seven workflows.
+
+- On ee4176e, a synthetic correction to 102.375 kg committed in SQLite. We dropped the reply, wrote 105 kg from a second writer, then retried the first request. The store correctly returned 105 kg. Hebrew Chromium still announced success for the old edit and closed the draft. The controller regression also failed before the fix.
+- The controller checks the completed session ID, newer version, unique exercise occurrence, recorded set, repetitions, weight and actual RPE. A mismatch keeps the draft visible and blocks another submission until explicit reload. A newer version changing another set can still confirm the intended values. The store and retry protocol are unchanged.
+- In the local React editor at 320 × 680 in Chromium and WebKit, HE and EN, reload showed 105 kg and exactly two revisions. A second dropped response without a competing edit recovered 102.375 kg with one further revision. The active workout was unchanged. Playwright routed correction requests to the real store with synthetic records. The competing edit was simulated.
+- Passed 363 focused tests, the full English Chromium sync scenario, TypeScript, isolated build and configuration, local Worker smoke and home budget (1,829,588 raw bytes, 478,547 gzip). Added the two-device check to the [pilot plan](doctorcoach-6-pilot-he.md).
+
+[Draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) tracks CI. The pilot remains on hold. Signed-in candidate testing requires approved LAB deployment. No physical iPhone or Android, cellular connection, microphone or isolated external provider accounts were available. No merge or deployment.
