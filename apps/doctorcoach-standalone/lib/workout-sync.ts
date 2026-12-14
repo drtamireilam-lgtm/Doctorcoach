@@ -16,7 +16,7 @@ export async function withDraftLock<T>(sessionId:string,mode:'shared'|'exclusive
  return locks.request('dc-workout-drafts:'+sessionId,{mode,ifAvailable:true},async lock=>lock?work():busy());
 }
 type Snapshot=SetDraftFields&{done:boolean};
-export type QueuedSet=SetDraftContext&{key:string;revision:string;createdAt:number;fingerprint:string;base:Snapshot;desired:Snapshot;predecessor?:{version:number;desired:Snapshot};nextLoad?:{version:number;step:number}};
+export type QueuedSet=SetDraftContext&{key:string;revision:string;createdAt:number;fingerprint:string;base:Snapshot;desired:Snapshot;predecessor?:{version:number;desired:Snapshot;earlier?:Snapshot[]};nextLoad?:{version:number;step:number}};
 export type QueueMatch='pending'|'acknowledged'|'conflict';
 const snapshot=(item:SessionExercise,index:number):Snapshot=>({...setDraftFields({...item.results[index],targetRpe:targetRpeForSet(item,index)}),done:item.results[index].done});
 const same=(a:Snapshot,b:Snapshot)=>a.done===b.done&&sameDraftFields(a,b);
@@ -34,13 +34,20 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  const nextLoad=action.autoNextLoad===true&&updated.done&&next&&!next.done&&next.weightSource!=='manual'&&next.actualRpe==null&&
   typeof action.step==='number'&&Number.isFinite(action.step)&&action.step>=0&&action.step<=5
   ?{version:session.version,step:action.step}:undefined;
- // The preceding record may already have been deleted when we reopen the
- // workout. Retain its exact expected result only for the first shared target.
- const prior=queue.length===1?queue[0]:undefined;
- const predecessor=prior&&session.planMode!=='coached'&&!item.targetRpes&&item.targetRpe==null&&
-  prior.occurrenceId===ctx.occurrenceId&&prior.exerciseId===ctx.exerciseId&&prior.setIndex===ctx.setIndex-1&&
-  matchQueuedSet(prior,ownerId,session)==='pending'&&prior.desired.done&&prior.desired.targetRpe!==null
-  ?{version:session.version,desired:{...setDraftFields(prior.desired),done:true}}:undefined;
+ // Earlier records may already be gone from IndexedDB on retry. Keep only
+ // the expected results, never a nested copy of the queue or another exercise.
+ const sharedTarget=session.planMode!=='coached'&&!item.targetRpes&&item.targetRpe==null;
+ let predecessor:QueuedSet['predecessor'];
+ if((nextLoad||sharedTarget&&queue.length===1)&&queue.length>0&&queue.length<=ctx.setIndex){
+  const prefix=[...queue].sort(replayOrder);
+  if(prefix.every((prior,i)=>prior.occurrenceId===ctx.occurrenceId&&prior.exerciseId===ctx.exerciseId&&
+     prior.setIndex===ctx.setIndex-prefix.length+i&&matchQueuedSet(prior,ownerId,session)==='pending'&&
+     prior.desired.done&&prior.desired.targetRpe!==null)){
+   const earlier=prefix.map(prior=>({...setDraftFields(prior.desired),done:true}));
+   const desired=earlier.pop()!;
+   predecessor={version:session.version,desired,...(earlier.length?{earlier}:{})};
+  }
+ }
  return {...ctx,key:cachedSetKey(ctx),revision:crypto.randomUUID(),createdAt:Date.now(),fingerprint:identity(session,item),base,...(predecessor?{predecessor}:{}),...(nextLoad?{nextLoad}:{}),desired:{...setDraftFields({...updated,targetRpe:target}),done:updated.done}};
 }
 function validSnapshot(s:unknown,base=false):s is Snapshot{
@@ -61,16 +68,25 @@ export function serverSetForQueue(q:QueuedSet,owner:string,session:TrainingSessi
  if(!item||identity(session,item)!==q.fingerprint)return null;
  return {name:item.name,fields:snapshot(item,q.setIndex)};
 }
-// A lost receipt may account for exactly one revision. Extra revisions or a
-// different result must not authorize an override or automatic load change.
-function confirmedPredecessor(q:QueuedSet,session:TrainingSession){
+// Account for every revision since the offline edit, including any sets
+// acknowledged and removed before reload. Older adjacent pairs have no earlier array.
+function confirmedPrefixVersion(q:QueuedSet,session:TrainingSession,minCount:number){
  const prior=q.predecessor;
- if(!prior||q.setIndex<1||session.planMode==='coached'||q.base.done||q.base.targetRpe!==null||
-    !Number.isSafeInteger(prior.version)||prior.version<1||session.version!==prior.version+1||
-    !validSnapshot(prior.desired)||!prior.desired.done||prior.desired.targetRpe===null)return false;
+ if(!prior||!Number.isSafeInteger(prior.version)||prior.version<1)return;
+ const earlier=prior.earlier===undefined?[]:prior.earlier;
+ if(!Array.isArray(earlier)||earlier.length>=q.setIndex||earlier.length+1<minCount||
+    session.version!==prior.version+earlier.length+1)return;
  const item=find(session,q);
- return !!item&&!item.targetRpes&&item.targetRpe===prior.desired.targetRpe&&
-  same(snapshot(item,q.setIndex-1),prior.desired);
+ if(!item)return;
+ const prefix=[...earlier,prior.desired];
+ if(prefix.every((expected,i)=>validSnapshot(expected)&&expected.done&&expected.targetRpe!==null&&
+    same(snapshot(item,q.setIndex-prefix.length+i),expected)))return prior.version;
+}
+function confirmedPredecessor(q:QueuedSet,session:TrainingSession){
+ // Only the first independent target can establish an exercise-wide default.
+ const item=find(session,q);
+ return !!item&&!item.targetRpes&&q.predecessor?.earlier===undefined&&
+  confirmedPrefixVersion(q,session,1)!==undefined&&item.targetRpe===q.predecessor?.desired.targetRpe;
 }
 export function matchQueuedSet(q:QueuedSet,owner:string,session:TrainingSession|null,confirmedDefault?:number):QueueMatch{
  const current=serverSetForQueue(q,owner,session)?.fields;
@@ -135,13 +151,14 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
   try{
    if(match==='pending'){
     if(!session||candidate!==session)throw new Error('Workout is not active');
-    const lastInSequence=consecutive&&confirmedWrites===ordered.length-1&&
-     acknowledged.length===confirmedWrites&&active!==null&&session.version===active.version+confirmedWrites;
-    // Retry only the tail, whether the previous receipt was removed locally
-    // or was just recognized and acknowledged during this pass.
-    const resumed=consecutive&&confirmedWrites===0&&acknowledged.length===ordered.length-1&&
-     ordered.length<=2&&confirmedPredecessor(q,session);
-    const next=await write(queuedSetPayload(q,session,lastInSequence||resumed,resumed?session.version-1:active?.version));
+    // A replay can start with one lost receipt, then write more sets. Only
+    // the final set may resume its original calculation, after every prior ack.
+    const atTail=consecutive&&acknowledged.length===ordered.length-1&&active!==null&&
+     session.version===active.version+confirmedWrites;
+    const resumedVersion=atTail&&q.nextLoad&&q.nextLoad.version<active.version
+     ?confirmedPrefixVersion(q,session,acknowledged.length):undefined;
+    const allowCalculation=atTail&&(confirmedWrites===acknowledged.length||resumedVersion!==undefined);
+    const next=await write(queuedSetPayload(q,session,allowCalculation,resumedVersion??active?.version));
     if(next.id!==session.id||next.status!=='active'||!(next.version>session.version))throw new Error('Unexpected workout revision');
     const outcome=matchQueuedSet(q,owner,next);
     if(outcome!=='acknowledged'){

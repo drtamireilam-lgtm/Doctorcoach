@@ -7,7 +7,7 @@ import {randomUUID} from 'node:crypto';
 import {createServer} from 'vite';
 import react from '@vitejs/plugin-react';
 import {chromium} from '@playwright/test';
-import {platform,client} from '../tests/platform-db.mjs';
+import {platform,client,coach} from '../tests/platform-db.mjs';
 import {defaultPrescription} from '../lib/training.ts';
 const language=process.env.DC_SYNC_LANGUAGE??'he';assert.ok(['he','en'].includes(language));
 const runtime=resolve('.sites-runtime');await mkdir(runtime,{recursive:true});
@@ -20,6 +20,7 @@ await writeFile(join(dir,'index.html'),'<html><meta charset="utf-8"><meta name="
 await writeFile(join(dir,'main.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {useTraining} from '../../hooks/use-training';import {WorkoutSyncStatus} from '../../components/workout-sync-status';import {WorkoutWorkspace} from '../../components/training-workspace';import {LanguageProvider,Localize} from '../../components/language-provider';import * as cache from '../../lib/workout-sync-cache';import {loadWorkoutDrafts} from '../../lib/workout-draft-cache';
 function App(){const c=useTraining();window.__sync=c;window.__cache=cache;window.__drafts=loadWorkoutDrafts;return <><WorkoutWorkspace controller={c} go={()=>{}}/><Localize><div data-sync-notice role="status">{c.notice}</div></Localize></>}
 createRoot(document.getElementById('root')).render(<LanguageProvider><App/></LanguageProvider>);`);
+const program={items:[prescription],split:null,access:{canStart:true,canBuild:true,mode:'self',programId:null},workoutPreference:{mode:'fixed',version:0}};
 let reads=0,writes=0,committedWrites=0,denied=false,server,browser;
 try{
  server=await createServer({configFile:false,root:dir,cacheDir:join(dir,'cache'),define:{'process.env.NEXT_PUBLIC_DC_ANATOMY_TARGET':JSON.stringify('local-development')},publicDir:resolve('public'),plugins:[react(),{name:'synthetic-workout-api',configureServer(vite){
@@ -29,8 +30,8 @@ try{
   try{
    if(url.pathname==='/api/training/bootstrap'&&req.method==='GET')reads++;
    if(denied&&['/api/training','/api/training/bootstrap'].includes(url.pathname))return respond(401,{error:'signed out'});
-   if(url.pathname==='/api/training/bootstrap'&&req.method==='GET')return respond(200,{program:{items:[prescription],split:null,access:{canStart:true,canBuild:true,mode:'self',programId:null},workoutPreference:{mode:'fixed',version:0}},feed:await f.training.feed(client.userId),logs:[],favorites:[]});
-   if(url.pathname==='/api/program')return respond(200,{items:[prescription],split:null,access:{canStart:true,canBuild:true,mode:'self',programId:null},workoutPreference:{mode:'fixed',version:0}});
+   if(url.pathname==='/api/training/bootstrap'&&req.method==='GET')return respond(200,{program,feed:await f.training.feed(client.userId),logs:[],favorites:[]});
+   if(url.pathname==='/api/program')return respond(200,program);
    if(url.pathname==='/api/logs')return respond(200,{logs:[]});
    if(url.pathname==='/api/favorites')return respond(200,{favorites:[]});
    if(url.pathname==='/api/training'){
@@ -626,18 +627,28 @@ try{
  console.log('PASS: online RPE correction protected the other tab’s offline 103.125 kg draft through reload.',language);
  await effortContext.close();
  console.log('PASS: offline RPE correction updated 105 to 97.5 and retained manual 96.375 after reload.',language);
- for(const interrupt of [false,true]){
- // Starting without a prescribed target, the first independent target applies
- // to the exercise. The next queued set must keep the manually entered load.
+ for(const scenario of ['independent','retry','coached']){
+ const coached=scenario==='coached',interrupt=scenario!=='independent';
+ // Compare a new independent target with coach-prescribed per-set targets.
+ // The next queued set must keep the manually entered load in both modes.
  const prior=(await f.training.feed(client.userId)).active;
  await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
- await f.training.savePlan(client.userId,{...prescription,targetRpe:null});
- const blank=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
- assert.equal(blank.items[0].targetRpe??null,null);
+ if(coached){
+  const id=randomUUID();
+  program.items=[{...prescription,targetRpes:[8,7.5,8]}];
+  await f.care.assign(coach,client.userId,{id,title:'Synthetic plan',items:program.items});
+  program.access={canStart:true,canBuild:false,mode:'coached',programId:id};
+ }else{
+  program.items=[{...prescription,targetRpe:null}];
+  await f.training.savePlan(client.userId,program.items[0]);
+ }
+ const workout=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ assert.equal(workout.planMode,coached?'coached':'self');
+ assert.equal(workout.items[0].targetRpe??null,coached?8:null);
  const newContext=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
  const entry=await newContext.newPage();entry.on('pageerror',e=>errors.push(e.message));
  await entry.goto(origin+'/?lang='+language);
- const settled=()=>entry.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,blank.id,{timeout:10000});
+ const settled=()=>entry.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,workout.id,{timeout:10000});
  await settled();
  const beforeEntry=writes;
  await newContext.setOffline(true);
@@ -645,9 +656,9 @@ try{
  for(const index of [0,1]){
   const row=entry.locator('.set-line').nth(index),inputs=row.locator('.smart-set-fields input[type=number]');
   await inputs.first().fill(index?'96.375':'100');
-  if(!index)await inputs.nth(2).fill('8');
-  assert.equal(await inputs.nth(2).inputValue(),'8');
-  if(interrupt&&index===1)await inputs.nth(2).fill('7.5');
+  if(!coached&&!index)await inputs.nth(2).fill('8');
+  assert.equal(await inputs.nth(2).inputValue(),coached&&index?'7.5':'8');
+  if(!coached&&interrupt&&index===1)await inputs.nth(2).fill('7.5');
   await inputs.nth(3).fill('6');
   await row.locator('.set-save').click();
   await entry.waitForFunction(n=>window.__sync.queuedSets.length===n&&!window.__sync.busy,index+1);
@@ -679,7 +690,7 @@ try{
  assert.equal(automatic.weightSource,'automatic');assert.ok(automatic.weight>96.375);assert.equal(automatic.actualRpe,null);
  assert.equal(writes,beforeEntry+2);
  await newContext.close();
- console.log(interrupt?'PASS: lost first receipt recovered distinct RPE targets, manual weight and next load without duplicates.':'PASS: new offline target inherited, manual second set saved once and third load recalculated.',language);
+ console.log(scenario,interrupt?'PASS: lost first receipt recovered distinct RPE targets, manual weight and next load without duplicates.':'PASS: new offline target inherited, manual second set saved once and third load recalculated.',language);
  }
  assert.deepEqual(errors,[]);console.log('PASS: actual workout UI + real IndexedDB, offline two sets, separate pending status, finish blocked, close/reopen + sequential sync, lost-response deduplication, CAS, synthetic visibility and persisted page restore with logout isolation.');
 }finally{await browser?.close();await server?.close();for(const fn of cleanup)fn();}

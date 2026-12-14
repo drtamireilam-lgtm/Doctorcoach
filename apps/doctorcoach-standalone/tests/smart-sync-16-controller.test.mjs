@@ -9,12 +9,16 @@ import * as training from '../lib/training.ts';
 import * as drafts from '../lib/workout-drafts.ts';
 import * as days from '../lib/workout-days.ts';
 import * as api from '../lib/api-response.ts';
-import {platform,client} from './platform-db.mjs';
+import {platform,client,coach} from './platform-db.mjs';
 const source=ts.transpileModule(readFileSync(new URL('../hooks/use-training.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 function device(){const records=new Map();return {records,async queueWorkoutSet(q){if(records.has(q.key))return false;records.set(q.key,structuredClone(q));return true;},async queuedWorkoutSets(owner){return [...records.values()].filter(q=>q.ownerId===owner).map(q=>structuredClone(q));},async acknowledgeQueuedSet(q){const old=records.get(q.key);if(old&&old.revision!==q.revision)return false;records.delete(q.key);return true;}};}
 async function server(t,targetRpe=8){
  const f=platform(t);await f.connect();const prescription={...training.defaultPrescription('bench'),sets:3,reps:8,weight:20,targetRpe,occurrenceId:'slot'};
- await f.training.savePlan(client.userId,prescription);await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ if(Array.isArray(targetRpe)){
+  prescription.targetRpe=targetRpe[0];prescription.targetRpes=targetRpe;
+  await f.care.assign(coach,client.userId,{id:randomUUID(),title:'Synthetic plan',items:[prescription]});
+ }else await f.training.savePlan(client.userId,prescription);
+ await f.training.start(client.userId,{requestId:randomUUID(),before:0});
  const state={offline:false,denied:false,loseResponse:false,writes:0,owner:client.userId};
  const fetch=async(url,init)=>{
   if(state.offline)throw Error('network unavailable');if(state.denied)return Response.json({error:'signed out'},{status:401});
@@ -574,4 +578,29 @@ for(const variant of ['lost receipt','second request blocked','same target','man
  assert.equal(training.targetRpeForSet(item,2),8);
  assert.equal(item.results[2].weight,variant==='manual third'?20:100);
  assert.equal(item.results[2].actualRpe??null,null);
+});
+
+for(const mode of ['coached','self'])for(const blocked of [false,true])test('resume '+mode+' targets after '+(blocked?'second request blocked':'first receipt lost'),async t=>{
+ const s=await server(t,mode==='coached'?[8,7.5,8]:8),storage=device(),render=mount(s,storage);
+ const read=async()=> (await s.f.training.feed(client.userId)).active;
+ const start=await read();
+ assert.equal(start.planMode,mode);
+ await render().refresh();s.state.offline=true;await render().refresh();
+ for(const index of [0,1]){
+  await render().patch({...action(index,index?96.375:100),occurrenceId:training.exerciseOccurrenceKey(start.items[0]),
+   targetRpe:training.targetRpeForSet(start.items[0],index),actualRpe:6,autoNextLoad:true,step:2.5});
+ }
+ assert.equal(storage.records.size,2);
+ s.state.offline=false;s.state.loseResponse=!blocked;
+ const interrupted=mount({...s,fetch:(url,init)=>{
+  if(blocked&&init.method==='PATCH'&&JSON.parse(init.body).setIndex===1)throw Error('offline again');
+  return s.fetch(url,init);
+ }},storage);
+ await interrupted().refresh();
+ assert.equal((await read()).completedSets,1);assert.equal(storage.records.size,blocked?1:2);
+ const retry=mount(s,storage);await retry().refresh();await retry().refresh();
+ const current=await read(),item=current.items[0];
+ assert.equal(current.completedSets,2);assert.equal(storage.records.size,0);assert.equal(s.state.writes,2);
+ assert.deepEqual([0,1,2].map(i=>training.targetRpeForSet(item,i)),mode==='coached'?[8,7.5,8]:[8,8,8]);
+ assert.deepEqual(item.results.map(r=>[r.weight,r.weightSource,r.actualRpe??null]),[[100,'manual',6],[96.375,'manual',6],[100,'automatic',null]]);
 });

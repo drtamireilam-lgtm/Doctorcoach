@@ -152,3 +152,32 @@ test('first-target recovery stays local to one adjacent pending pair and respect
  assert.equal(writes[0].targetRpe,7.5);
  assert.equal('predecessor' in writes[0],false);
 });
+
+test('resuming a prescribed sequence requires the exact preceding sets and revision count',async()=>{
+ const active={...session,planMode:'coached',programId:'program',plannedSets:4,
+  items:[{...item,sets:4,targetRpe:8,targetRpes:[8,7.5,8,8],results:[...item.results,{...item.results[0]}]}]};
+ const queue=[];
+ for(const index of [0,1,2]){
+  const edit=action(index,{targetRpe:index===1?7.5:8,weight:100-index,autoNextLoad:true,step:1.25});
+  queue.push({...prepareQueuedSet('owner',active,edit,queue),createdAt:index});
+ }
+ for(const variant of ['lost first','lost second','both removed','extra revision','other result','damaged','legacy','manual','ack failed','other program']){
+  const [first,second,third]=structuredClone(queue);
+  let server=apply(active,action(0,first.desired));
+  if(variant!=='lost first')server=apply(server,action(1,second.desired));
+  if(variant==='extra revision')server.version++;
+  if(variant==='other result')server.items[0].results[0].weight=90;
+  if(variant==='damaged')third.predecessor={version:1,desired:second.desired,earlier:[null]};
+  if(variant==='legacy')delete third.predecessor;
+  if(variant==='manual')server.items[0].results[3]={...server.items[0].results[3],weightSource:'manual'};
+  if(variant==='other program')server.programId='different';
+  const entries=variant==='lost first'?[first,second,third]:['lost second','ack failed'].includes(variant)?[second,third]:[third];
+  const flags=[];
+  await reconcileWorkoutQueue('owner',server,[],entries,async payload=>{
+   assert.equal(payload.version,server.version);assert.equal('predecessor' in payload,false);
+   flags.push(payload.autoNextLoad);server=apply(server,payload);return server;
+  },async()=>variant!=='ack failed');
+  const expected=variant==='lost first'?[false,true]:variant==='other program'?[]:[['lost second','both removed'].includes(variant)];
+  assert.deepEqual(flags,expected,variant);
+ }
+});
