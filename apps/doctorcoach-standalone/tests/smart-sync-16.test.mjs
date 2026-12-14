@@ -290,3 +290,28 @@ test('fresh replay calculates separately for repeated exercise occurrences and s
   assert.deepEqual(writes.filter(p=>p.autoNextLoad).map(p=>p.step),expected,variant);
  }
 });
+
+test('resuming a mixed pair requires the precise earlier result and revision, with no evidence in the PATCH',async()=>{
+ const active={...session,items:[item,{...item,occurrenceId:'extra'}]};
+ for(const variant of ['receipt','removed','wrong receipt','changed result','different occurrence','other owner','bad snapshot','missing version','gap','ack failed']){
+  const first={...prepareQueuedSet('owner',active,action()),createdAt:1};
+  const second=prepareQueuedSet('owner',active,action(variant==='gap'?2:0,{occurrenceId:'extra',autoNextLoad:true,step:1.25}),[first]);
+  const partial=apply(active,queuedSetPayload(first,active));
+  if(variant==='wrong receipt')first.revision='replacement';
+  if(variant==='changed result')partial.items[0].results[0].weight=77;
+  if(variant==='different occurrence')partial.items[0].occurrenceId='unrelated';
+  if(variant==='other owner')second.nextLoad.priorExercise.key='foreign';
+  if(variant==='bad snapshot')second.nextLoad.priorExercise.desired=null;
+  if(variant==='missing version')delete second.baseVersion;
+  const entries=['receipt','wrong receipt','ack failed'].includes(variant)?[first,second]:[second];
+  const writes=[];
+  const replay=await reconcileWorkoutQueue('owner',partial,[],entries,async payload=>{
+   writes.push(payload);return apply(partial,payload);
+  },async q=>variant!=='ack failed'||q===second);
+  assert.equal(replay.error,null,variant);
+  assert.equal(writes.length,1,variant);
+  assert.equal(writes[0].autoNextLoad,['receipt','removed'].includes(variant),variant);
+  assert.equal(writes[0].version,partial.version);
+  assert.equal('priorExercise' in writes[0]||'nextLoad' in writes[0],false);
+ }
+});

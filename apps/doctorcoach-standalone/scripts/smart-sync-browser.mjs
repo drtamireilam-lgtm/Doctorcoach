@@ -628,8 +628,9 @@ try{
  await effortContext.close();
  console.log('PASS: offline RPE correction updated 105 to 97.5 and retained manual 96.375 after reload.',language);
  // Alternate two exercises offline. Either reconnect between rounds or
- // lose the second receipt while syncing all four sets.
- for(const reconnectMidway of [true,false]){
+ // lose a receipt during the first round or while syncing all four sets.
+ for(const scenario of ['midway','lost-first','lost-second']){
+ const reconnectMidway=scenario!=='lost-second';
  const prior=(await f.training.feed(client.userId)).active;
  if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
  program.items=[{...prescription,sets:2,targetRpe:null},{...defaultPrescription('goblet'),occurrenceId:'second-slot',sets:2,reps:8,weight:12,targetRpe:null}];
@@ -645,11 +646,23 @@ try{
  await entry.waitForFunction(()=>window.__sync.offline);
  const expected={bench:[[100,8,6],[96.375,7.5,8]],goblet:[[20,7,reconnectMidway?9:6.5],[21.125,8.5,9]]};
  let count=0;
+ const loseReceipt=offset=>entry.route('**/api/training',async route=>{
+  if(route.request().method()!=='PATCH'||writes!==before+offset)return route.continue();
+  const response=await route.fetch();
+  assert.equal(response.status(),200);
+  await route.abort('failed');
+ });
  const settled=()=>entry.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,workout.id,{timeout:10000});
  for(const index of [0,1]){
   if(index===1&&reconnectMidway){
    assert.equal(writes,before);
+   if(scenario==='lost-first')await loseReceipt(0);
    await newContext.setOffline(false);
+   if(scenario==='lost-first'){
+    await entry.waitForFunction(()=>window.__sync.syncIssue&&window.__sync.queuedSets.length===2,null,{timeout:10000});
+    assert.equal(writes,before+1);
+    await entry.reload();
+   }
    await settled();
    await entry.reload();await settled();
    assert.equal(writes,before+2);
@@ -677,12 +690,7 @@ try{
   }
  }
  assert.equal(writes,before+(reconnectMidway?2:0));
- if(!reconnectMidway)await entry.route('**/api/training',async route=>{
-  if(route.request().method()!=='PATCH'||writes!==before+1)return route.continue();
-  const response=await route.fetch();
-  assert.equal(response.status(),200);
-  await route.abort('failed');
- });
+ if(!reconnectMidway)await loseReceipt(1);
  await newContext.setOffline(false);
  if(!reconnectMidway){
   await entry.waitForFunction(()=>window.__sync.syncIssue&&window.__sync.queuedSets.length===3,null,{timeout:10000});
@@ -703,7 +711,7 @@ try{
  for(const item of saved[0].items)assert.deepEqual(item.results.map((r,i)=>[r.weight,item.targetRpes[i],r.actualRpe]),expected[item.exerciseId]);
  await newContext.close();
  await f.training.removePlan(client.userId,program.items[1]);
- console.log(reconnectMidway?'PASS: independent next loads after reconnect and manual overrides in history.':'PASS: alternating offline exercises recovered four sets and one history entry after a lost receipt.',language);
+ console.log(reconnectMidway?'PASS: independent next loads after reconnect and manual overrides in history.':'PASS: alternating offline exercises recovered four sets and one history entry after a lost receipt.',scenario,language);
  }
  for(const scenario of ['independent','retry','third','coached']){
  const thirdQueued=scenario==='third';
