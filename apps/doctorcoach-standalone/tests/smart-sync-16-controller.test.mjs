@@ -810,3 +810,87 @@ for(const variant of ['lost first','blocked second','draft','manual','prior pain
   if(variant==='draft')assert.equal(reopened().recoverSetDraft(goblet,1)?.fields.weight,91.375);
  });
 }
+
+const changes={
+ removeSet:{},swap:{replacementId:'barbell-bench',confirmed:true},addSet:{},effortScale:{effortScale:'rir'},nextLoad:{setIndex:1,step:2.5}
+};
+for(const name of Object.keys(changes))test('stale exercise change checks the durable queue: '+name,async t=>{
+ const s=await server(t),storage=device(),first=mount(s,storage),other=mount(s,storage);
+ await first().refresh();
+ if(name==='nextLoad')await first().patch(action(1,100));
+ await other().refresh();
+ const initial=s.state.writes;
+ s.state.offline=true;await other().refresh();
+ await other().patch(action(2,87.625));
+ s.state.offline=false;
+ assert.equal(first().queuedSets.length,0);
+ const result=await first().patch({action:name,exerciseId:'bench',occurrenceId:'slot',...changes[name]});
+ assert.equal(s.state.writes,initial);
+ assert.equal(result,null);
+ assert.equal(first().queuedSets.length,1);
+ await first().refresh();await first().refresh();
+ assert.equal(s.state.writes,initial+1);
+ assert.equal(storage.records.size,0);
+ const saved=first().feed.active.items[0];
+ assert.equal(saved.exerciseId,'bench');assert.equal(saved.sets,3);
+ assert.equal(saved.results[2].weight,87.625);assert.equal(saved.results[2].done,true);
+});
+
+for(const name of ['removeSet','swap','nextLoad']){
+ for(const variant of ['draft','conflict','unreadable','other owner','other occurrence','synced','legacy action']){
+  test('exercise change checks local edits: '+name+' '+variant,async t=>{
+   const s=await server(t),storage=device();
+   let stored=[],unreadable=false;
+   storage.loadWorkoutDrafts=async()=>{if(unreadable)throw Error('interrupted');return stored;};
+   const view=mount(s,storage);await view().refresh();
+   if(name==='nextLoad')await view().patch(action(1,100));
+   const initial=s.state.writes,session=view().feed.active,item=session.items[0];
+   const ctx={ownerId:s.state.owner,sessionId:session.id,exerciseId:'bench',occurrenceId:'slot',setIndex:2};
+   if(variant==='other owner')ctx.ownerId='another';
+   if(variant==='other occurrence')ctx.occurrenceId='repeated';
+   const base={...item.results[2],targetRpe:8};
+   const edit=drafts.makeWorkoutDraft(ctx,variant==='conflict'?{...base,weight:55}:base,
+    variant==='synced'?base:{...base,weight:87.625,weightSource:'manual'});
+   stored=[edit];unreadable=variant==='unreadable';
+   const change={action:name,exerciseId:'bench',...(variant==='legacy action'?{}:{occurrenceId:'slot'}),...changes[name]};
+   const result=await view().patch(change);
+   if(['draft','conflict','unreadable','legacy action'].includes(variant)){
+    assert.equal(s.state.writes,initial);
+    assert.equal(result,null);
+    assert.equal(view().feed.active.version,session.version);
+    assert.equal(view().exerciseReview(item),unreadable?'unavailable':'draft');
+    stored=[];unreadable=false;
+    assert.ok(await view().patch(change));
+   }else assert.ok(result);
+   assert.equal(s.state.writes,initial+1);
+   assert.equal(view().exerciseReview(item),undefined);
+  });
+ }
+}
+
+test('removing an untouched set leaves earlier drafts intact and holds the draft lock until acknowledgement',{timeout:5000},async t=>{
+ const s=await server(t),storage=device(),request=s.fetch;
+ const started=Promise.withResolvers(),release=Promise.withResolvers();
+ let edits=[];
+ storage.loadWorkoutDrafts=async()=>edits;
+ s.fetch=async(url,init)=>{
+  if(init.method==='PATCH'){started.resolve();await release.promise;}
+  return request(url,init);
+ };
+ const view=mount(s,storage),other=mount(s,storage);
+ await view().refresh();await other().refresh();
+ const session=view().feed.active,item=session.items[0];
+ const ctx={ownerId:s.state.owner,sessionId:session.id,exerciseId:'bench',occurrenceId:'slot',setIndex:0};
+ const base={...item.results[0],targetRpe:8};
+ edits=[drafts.makeWorkoutDraft(ctx,base,{...base,weight:71.125,weightSource:'manual'})];
+ const removal=view().patch({action:'removeSet',exerciseId:'bench',occurrenceId:'slot'});
+ await started.promise;
+ try{
+  assert.equal(await other().rememberSetDraft(item,2,{...base,weight:87.625},base),false);
+  assert.match(other().notice,/השינוי לא נשמר/);
+ }finally{release.resolve();}
+ assert.equal((await removal).items[0].sets,2);
+ await view().refresh();
+ assert.equal(view().recoverSetDraft(view().feed.active.items[0],0).fields.weight,71.125);
+ assert.equal(s.state.writes,1);
+});

@@ -1,5 +1,6 @@
 'use client';
 import {useState} from 'react';
+import {ExerciseEditReview} from './session-flexibility';
 import {Search,Repeat2,Check,ChevronDown} from 'lucide-react';
 import {useLanguage} from './language-provider';
 import {useCustomExercises} from '../hooks/use-custom-exercises';
@@ -45,6 +46,7 @@ function SwapChoice({item,controller,blocked,onClose}:{item:SessionExercise;cont
    {item.setReps&&<p>{t('יעדי החזרות לכל סט נשמרים.','Per-set repetition targets are retained.')}</p>}
    <p>{t('המשקל, החימום, הקצב וההערות הספציפיות לתרגיל מתאפסים. בחרו משקל חדש המתאים לתרגיל; אין העברת משקל אוטומטית.','Load, warm-ups, tempo and exercise-specific notes are cleared. Choose a new load for the exercise; no automatic weight transfer.')}</p>
   </section>}
+  <ExerciseEditReview item={item} controller={controller} onClose={onClose}/>
   <button type="button" className="button primary" disabled={blocked||!available||!candidate||controller.busy} onClick={async()=>{if(blocked||!available||!candidate||controller.busy)return;if(await controller.patch({action:'swap',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,replacementId:candidate.exercise.id,...(reason?{reason}:{}),confirmed:true}))onClose();}}>{t('אישור החלפה לאימון הזה','Confirm replacement for this workout')}</button>
  </div>;
 }

@@ -15,7 +15,7 @@ function fixture(language,allowed=true,coached=false){
  const item={...defaultPrescription('barbell-bench'),name:'Bench',occurrenceId:'bench',sets:2,results:[{done:false,amount:8,weight:80}],approvedSubstitutions:coached?['bench']:undefined};
  const availability={ownerId:'owner',sessionId:'session',version:1,allowed,reason:allowed?null:'medical-limits'};
  const controller={feed:{ownerId:'owner',active:{id:'session',version:1,planMode:coached?'coached':'self'}},busy:false,patch:async p=>{calls.push(p);return true;}};
- const mocks={'react':{useState(v){const n=key+':'+cursor++;if(!states.has(n))states.set(n,typeof v==='function'?v():v);return [states.get(n),f=>states.set(n,typeof f==='function'?f(states.get(n)):f)];}},'react/jsx-runtime':jsx,'lucide-react':new Proxy({},{get:()=>()=>null}),'./language-provider':{useLanguage:()=>({language})},'../hooks/use-custom-exercises':{useCustomExercises:()=>({exercises})},'../hooks/use-care':{useCareResource:()=>({data:availability,loading:false,error:'',reload:async()=>{}})},'./ui/dialog':{Dialog:'Dialog',DialogContent:'DialogContent',DialogTitle:'DialogTitle',DialogDescription:'DialogDescription'},'./exercise-muscle-summary':{ExerciseMuscleSummary:'Muscles'},'./workout-demo':{WorkoutDemo:'Video'},'../lib/smart-exercise':smart,'../lib/coach-exercise-picker':picker,'../lib/effort':effort};
+ const mocks={'./session-flexibility':{ExerciseEditReview:'EditReview'},'react':{useState(v){const n=key+':'+cursor++;if(!states.has(n))states.set(n,typeof v==='function'?v():v);return [states.get(n),f=>states.set(n,typeof f==='function'?f(states.get(n)):f)];}},'react/jsx-runtime':jsx,'lucide-react':new Proxy({},{get:()=>()=>null}),'./language-provider':{useLanguage:()=>({language})},'../hooks/use-custom-exercises':{useCustomExercises:()=>({exercises})},'../hooks/use-care':{useCareResource:()=>({data:availability,loading:false,error:'',reload:async()=>{}})},'./ui/dialog':{Dialog:'Dialog',DialogContent:'DialogContent',DialogTitle:'DialogTitle',DialogDescription:'DialogDescription'},'./exercise-muscle-summary':{ExerciseMuscleSummary:'Muscles'},'./workout-demo':{WorkoutDemo:'Video'},'../lib/smart-exercise':smart,'../lib/coach-exercise-picker':picker,'../lib/effort':effort};
  vm.runInNewContext(source,{exports,require:k=>mocks[k],URLSearchParams});
  const nodes=n=>!n||typeof n!=='object'?[]:[n,...[n.props?.children].flat(Infinity).flatMap(nodes)];
  const render=(fn,props)=>{key=fn.name;cursor=0;return nodes(fn(props));};
@@ -27,6 +27,9 @@ for(const language of ['he','en'])test('one explicit candidate selection and pre
  assert.equal(panel.filter(n=>n.props?.['data-swap-candidate']).length,1);assert.ok(panel.find(n=>n.type==='button'&&n.props.className==='button primary').props.disabled);
  panel.find(n=>n.props?.['data-swap-candidate']==='bench').props.onClick();panel=f.child(choice);
  assert.ok(panel.some(n=>n.type==='Video'));assert.ok(panel.some(n=>n.type==='Muscles'));
+ const review=panel.find(n=>n.type==='EditReview');
+ assert.equal(review.props.item,choice.props.item);
+ assert.equal(review.props.onClose,choice.props.onClose);
  const confirm=panel.find(n=>n.type==='button'&&n.props.className==='button primary');assert.equal(confirm.props.disabled,false);await confirm.props.onClick();
  assert.equal(f.calls[0].replacementId,'bench');assert.equal(f.calls[0].confirmed,true);assert.equal(f.calls[0].reason,undefined,'do not assign a reason the trainee did not choose');
 });

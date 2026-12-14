@@ -673,6 +673,47 @@ try{
   await tabs.close();
   console.log('PASS: stale cancellation protected a 101.625 kg offline edit, resumed the workout and allowed a fresh cancellation.',language);
  }
+ // A stale tab still sees an untouched last set while another tab edits it.
+ {
+  let active=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  for(const setIndex of [0,1])active=await f.training.patch(client.userId,{
+   id:active.id,version:active.version,action:'set',exerciseId:'bench',occurrenceId:active.items[0].occurrenceId,
+   setIndex,done:true,weight:100,amount:8,weightSource:'manual',targetRpe:8,actualRpe:8
+  });
+  const tabs=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+  const [viewer,editor]=await Promise.all([tabs.newPage(),tabs.newPage()]);
+  for(const tab of [viewer,editor]){
+   tab.on('pageerror',e=>errors.push(e.message));
+   await tab.goto(origin+'/?lang='+language);
+   await tab.waitForFunction(()=>window.__sync?.feed.active?.completedSets===2&&!window.__sync.busy);
+  }
+  const beforeRemove=writes;
+  await editor.evaluate(()=>window.dispatchEvent(new Event('offline')));
+  await editor.waitForFunction(()=>window.__sync.offline);
+  await editor.locator('.set-line').nth(2).locator('.smart-set-fields input[type=number]').first().fill('87.625');
+  await editor.waitForFunction(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.weight===87.625);
+  },null,{timeout:5000});
+  await editor.close();
+  const remove=viewer.getByRole('button',{name:language==='he'?'הסרת הסט האחרון שטרם תועד':'Remove last untouched set'});
+  await remove.click({timeout:5000});
+  await viewer.waitForFunction(()=>!window.__sync.busy&&(window.__sync.feed.active.items[0].sets===2||document.querySelector('[data-review-exercise]')),null,{timeout:5000});
+  assert.equal(writes,beforeRemove,'a stale tab removed the set holding the offline edit');
+  const reviewEdit=viewer.locator('.session-flexibility [data-review-exercise]');
+  assert.match(await reviewEdit.innerText(),language==='he'?/בדיקת העריכות/:/Review edits/);
+  await reviewEdit.click();
+  const restored=()=>viewer.waitForFunction(()=>!window.__sync?.busy&&window.__sync?.feed.active?.items[0].results[2]?.weight===87.625,null,{timeout:8000});
+  await restored();await viewer.reload();await restored();
+  assert.equal(writes,beforeRemove+1);
+  const resumed=(await f.training.feed(client.userId)).active;
+  assert.equal(resumed.completedSets,2);
+  assert.equal(resumed.items[0].sets,3);
+  assert.equal(resumed.items[0].results[2].weightSource,'manual');
+  assert.equal(await remove.isDisabled(),true);
+  await tabs.close();
+  console.log('PASS: stale removal protected the offline third set and restored 87.625 kg exactly once.',language);
+ }
  // Alternate two exercises offline. Either reconnect between rounds or
  // lose a receipt during the first round or while syncing all four sets.
  for(const scenario of ['midway','lost-first','lost-second']){
