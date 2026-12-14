@@ -1,4 +1,4 @@
-import {sessionChannel,signoutSignal} from '../lib/session-signal.ts';
+import {sessionChannel,sessionChangedSignal,signoutSignal} from '../lib/session-signal.ts';
 const escape=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 export function authPage({signout,returnTo,english,isolatedStaging=false}:{signout:boolean;returnTo:string;english:boolean;isolatedStaging?:boolean}){
  const nonce=crypto.randomUUID(),lang=english?'en':'he';
@@ -52,16 +52,23 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  function showCode(){el('email-form').hidden=true;el('code-form').hidden=false;el('code-form').querySelector('[name=code]').value='';el('code-form').querySelector('[name=code]').focus();message.textContent=labels.sent;tick();}
  async function send(){await call('/auth/send',{email});resendAt=Date.now()+60000;showCode();}
  el('email-form')?.addEventListener('submit',e=>{e.preventDefault();email=e.target.elements.namedItem('email').value;void work(send);});
- el('code-form')?.addEventListener('submit',e=>{e.preventDefault();void work(async()=>{const field=e.target.elements.namedItem('code'),r=await call('/auth/verify',{code:field.value});field.value='';await account(r);});});
+ el('code-form')?.addEventListener('submit',e=>{e.preventDefault();void work(async()=>{const field=e.target.elements.namedItem('code'),r=await call('/auth/verify',{code:field.value});field.value='';await changedAccount(r,'authenticated');});});
  el('resend')?.addEventListener('click',()=>{if(Date.now()>=resendAt)void work(send);});
  async function loadProviders(){try{const available=await call('/auth/providers',{});for(const provider of ['google','apple']){oauthProviders[provider]=available[provider]===true;el('oauth-'+provider+'-state').textContent=oauthProviders[provider]?'':oauthLabels.pending;}el('oauth-status').textContent=oauthLabels.ready;}catch{for(const provider of ['google','apple'])el('oauth-'+provider+'-state').textContent=oauthLabels.pending;}controls();}
  for(const provider of ['google','apple'])el('oauth-'+provider)?.addEventListener('click',()=>{if(!oauthProviders[provider])return;void work(async()=>{const r=await call('/auth/oauth/start',{provider,returnTo:target,english:${english}});location.assign(r.url);});});
  el('switch-email')?.addEventListener('click',()=>{el('code-form').hidden=true;el('email-form').hidden=false;el('email-form').querySelector('[name=email]').focus();});
- el('new-form')?.addEventListener('submit',e=>{e.preventDefault();if(!e.target.elements.namedItem('confirmed').checked)return;void work(async()=>{try{await account(await call('/auth/register',{confirmed:true}));}catch(error){if(error.status===409){message.textContent=labels.accountNote;el('account-title').focus();}else throw error;}});});
+ el('new-form')?.addEventListener('submit',e=>{e.preventDefault();if(!e.target.elements.namedItem('confirmed').checked)return;void work(async()=>{try{await changedAccount(await call('/auth/register',{confirmed:true}),'linked');}catch(error){if(error.status===409){message.textContent=labels.accountNote;el('account-title').focus();}else throw error;}});});
  el('start')?.addEventListener('click',()=>void work(async()=>{const r=await call('/auth/link/start',{});if(!r.handoffUrl)throw Object.assign(new Error(),{status:503});const handoff=new URL(r.handoffUrl);handoff.searchParams.set('lang','${lang}');location.assign(handoff.href);}));
- el('link-form')?.addEventListener('submit',e=>{e.preventDefault();if(!e.target.elements.namedItem('confirmed').checked||!incoming)return;void work(async()=>{await account(await call('/auth/link',{proof:incoming,confirmed:true}));incoming='';});});
- function notifySignout(){
-  const key='${sessionChannel}',signal='${signoutSignal}';
+ el('link-form')?.addEventListener('submit',e=>{e.preventDefault();if(!e.target.elements.namedItem('confirmed').checked||!incoming)return;void work(async()=>{await changedAccount(await call('/auth/link',{proof:incoming,confirmed:true}),'linked');incoming='';});});
+ // An accepted code replaces the session even when linking is still pending.
+ // A status read never signals a change.
+ async function changedAccount(receipt,field){
+  if(receipt?.[field]!==true)throw new Error('Account change not confirmed');
+  notifySessionChange('${sessionChangedSignal}');
+  await account(receipt);
+ }
+ function notifySessionChange(signal){
+  const key='${sessionChannel}';
   try{
    const channel=new BroadcastChannel(key);
    try{channel.postMessage(signal);}finally{channel.close();}
@@ -72,7 +79,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  async function logout(destination='/auth/signin?lang=${lang}&return_to='+encodeURIComponent(target)){
   const receipt=await call('/auth/logout',{});
   if(receipt.signedOut!==true)throw new Error('Sign-out not confirmed');
-  notifySignout();
+  notifySessionChange('${signoutSignal}');
   incoming='';
   location.assign(destination);
  }

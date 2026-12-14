@@ -100,12 +100,13 @@ async function settleDocument(page){
 }
 async function settledGoto(page,url){await settleDocument(page);return page.goto(url);}
 async function settledReload(page){await settleDocument(page);return page.reload();}
-async function login(page,r,key,lang,section){
+async function login(page,r,key,lang,section,beforeEmail){
  await settledGoto(page,r.origin+'/auth/signin?lang='+lang+'&return_to='+encodeURIComponent('/?lang='+lang+'#'+section));
  // The explicit local resend check can leave a pending code challenge. Wait
  // for sign-in initialization, then use the existing switch-email UI.
  await page.waitForFunction(()=>{const button=document.querySelector('#email-form button');return button&&!button.disabled;});
  if(await page.locator('#code-form').isVisible())await page.locator('#switch-email').click();
+ if(beforeEmail)await beforeEmail();
  await page.locator('#email-form input').fill(r.identities[key].email);await page.locator('#email-form button').click();await page.locator('#code-form:visible').waitFor();
  const challengePresent=(await page.context().cookies(r.origin)).some(c=>c.name==='__Host-dc_challenge'&&c.secure&&c.httpOnly);assert.ok(challengePresent,'browser must retain the real secure challenge cookie');
  const code=await r.provider.codeFor(r.identities[key].email);await page.locator('#code-form input').fill(code);assert.equal(await page.locator('#code-form input').inputValue(),code,'browser must retain entered synthetic OTP');await page.locator('#code-form button').first().click();
@@ -297,8 +298,23 @@ async function resumedAccount(page,r,a,b,secretary,lang,width){
   assert.equal(await newReview.count(),0,'old response returned after sign-out in another tab');
   assert.equal(await search.count(),0,'previous inbox retained after sign-out in another tab');
   assert.equal(new URL(page.url()).hash,'#messages');
+  // A sign-in form opened before A's session can still verify B in another
+  // window. The inbox must switch without waiting for focus in the first one.
+  await r.resetLocalResendWindow(r.identities.b.email);
+  await login(accountTab,r,'b',lang,'messages',async()=>{
+   await setFixtureSession(page,r,a);await resume(a);await oldReview.waitFor();await search.waitFor();
+   await search.fill('fixture-account-a-private');
+   await page.waitForLoadState('networkidle');
+   if(lang==='en')await accountTab.evaluate(()=>Object.defineProperty(window,'BroadcastChannel',{value:undefined}));
+  });
+  await accountTab.getByText(markerB,{exact:false}).first().waitFor();
+  await oldReview.waitFor({state:'detached',timeout:5000});
+  await newReview.waitFor();await search.waitFor();
+  assert.equal(await search.inputValue(),'','previous search retained after sign-in in another tab');
+  assert.equal(new URL(page.url()).hash,'#messages');
+  await settleDocument(accountTab);
  }finally{await accountTab.close();}
- check(stage,{otherTabSignout:true,hiddenDuringVerification:true,focusOnlySwitch:true,offlineWorkoutPreserved:true,offlineAppointmentsHidden:true,retryAfterUnavailable:true,previousReviewCleared:true,inboxReset:true,sameAccountPreserved:true,simulatedPageRestore:true});
+ check(stage,{otherTabSignin:true,otherTabSignout:true,hiddenDuringVerification:true,focusOnlySwitch:true,offlineWorkoutPreserved:true,offlineAppointmentsHidden:true,retryAfterUnavailable:true,previousReviewCleared:true,inboxReset:true,sameAccountPreserved:true,simulatedPageRestore:true});
 }
 async function manage(r,owner,key,coachKey){
  const users=await owner.json('/api/user-management');const user=users.users.find(u=>u.user_id===r.identities[key].id);

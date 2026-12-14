@@ -22,7 +22,7 @@ import {recoveryTarget} from '../lib/recovery-navigation';
 
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {createPortal,flushSync} from 'react-dom';
-import {listenForSignout} from '../lib/session-signal';
+import {listenForSessionChange} from '../lib/session-signal';
 import {WorkspaceLoadBoundary,WorkspaceLoading} from '../components/workspace-load-boundary';
 import {workoutNavigation} from '../lib/workout-navigation';
 import { ArrowLeft, ArrowRight, CalendarDays, Check, ClipboardList, Dumbbell, HeartPulse, Home, History, Menu, Play, Settings2, ShieldCheck, UserRound, Users, Film, Gavel, X } from 'lucide-react';
@@ -103,7 +103,7 @@ export default function HomePage(){
   // Retire the entire old controller, including outstanding requests and portals.
   // Leave the owner-scoped offline queue intact for the next verified sign-in.
   const [generation,setGeneration]=useState(0);
-  useLayoutEffect(()=>listenForSignout(()=>flushSync(()=>setGeneration(n=>n+1))),[]);
+  useLayoutEffect(()=>listenForSessionChange(()=>flushSync(()=>setGeneration(n=>n+1))),[]);
   return <SessionWorkspace key={generation}/>;
 }
 function SessionWorkspace(){

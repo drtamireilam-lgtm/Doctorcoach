@@ -116,3 +116,34 @@ for(const mode of ['confirmed','rejected','unconfirmed','fallback','blocked'])te
  assert.equal(f.redirects.length,['rejected','unconfirmed'].includes(mode)?0:1);
  assert.equal(f.calls.filter(([path])=>path==='/auth/logout').length,1);
 });
+
+for(const mode of ['verified','unlinked','rejected','unconfirmed','registration','link','status','blocked'])test('session replacement signal: '+mode,async()=>{
+ const events=[];
+ const globals={BroadcastChannel:class{
+  constructor(key){if(mode==='blocked')throw Error('disabled');this.key=key;}
+  postMessage(data){events.push([this.key,data]);}
+  close(){}
+ }};
+ const verify=mode==='rejected'?{status:401}:{authenticated:mode!=='unconfirmed',linked:mode!=='unlinked'};
+ const responses={'/auth/send':{sent:true},'/auth/verify':verify};
+ if(mode==='status')responses['/auth/status']={authenticated:true,linked:true};
+ if(mode==='registration'||mode==='link'){
+  responses['/auth/status']={authenticated:true,linked:false,canRegister:true,linkingReady:true};
+  responses['/auth/register']=responses['/auth/link']={linked:true};
+  responses['/auth/link/inspect']={existingEmail:'old@example.test',signInEmail:'new@example.test'};
+ }
+ const f=await ui({globals,responses,incoming:mode==='link'?'fixture-proof':''});
+ assert.deepEqual(events,[],'reading status or inspecting a link cannot reset another tab');
+ if(mode==='registration'||mode==='link'){
+  const form=mode==='link'?'link-form':'new-form';
+  f.nodes.get(form).fields.confirmed.checked=true;
+  await f.event(form,'submit');
+ }else if(mode!=='status'){
+  await f.event('email-form','submit');
+  assert.deepEqual(events,[]);
+  await f.event('code-form','submit');
+ }
+ const signal=['dc-session-v1','session-changed'];
+ assert.deepEqual(events,['verified','unlinked','registration','link'].includes(mode)?[signal]:[]);
+ assert.deepEqual(f.redirects,['verified','registration','link','status','blocked'].includes(mode)?['/#program']:[]);
+});
