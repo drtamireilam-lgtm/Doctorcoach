@@ -3,7 +3,7 @@ import {userManagement} from './user-management.ts';
 import {returnWithLanguage} from '../lib/auth-language.ts';
 import {authStore,type AuthSettings} from './auth-store.ts';
 import {AuthFailure,type AuthProvider} from './provider.ts';
-import {authPage} from './page.ts';
+import {authPage,oauthCompletion} from './page.ts';
 import {signLink,random} from './crypto.ts';
 import {oauthFlow,oauthCookie,oauthCookieValue,isSocialProvider} from './oauth.ts';
 export const sessionCookie='__Host-dc_session',challengeCookie='__Host-dc_challenge';
@@ -33,8 +33,12 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
     const codes=url.searchParams.getAll('code');if(codes.length!==1||!codes[0]||!provider.oauth)throw new AuthFailure(401);
     const tokens=await provider.oauth.exchange(codes[0],state.verifier),r=await store.acceptOAuth(tokens);
     if(state.previousSid)await store.logout(state.previousSid);
-    const destination=r.user?origin+target:origin+'/auth/signin?lang='+(english?'en':'he')+'&return_to='+encodeURIComponent(target);
-    const headers=new Headers({Location:destination,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});headers.append('Set-Cookie',setCookie(sessionCookie,r.sid,43200));headers.append('Set-Cookie',oauthCookieValue('',0));headers.append('Set-Cookie',setCookie(challengeCookie,'',0));return new Response(null,{status:303,headers});
+    const destination=r.user?target:'/auth/signin?lang='+(english?'en':'he')+'&return_to='+encodeURIComponent(target);
+    const response=oauthCompletion(origin,destination,english);
+    response.headers.append('Set-Cookie',setCookie(sessionCookie,r.sid,43200));
+    response.headers.append('Set-Cookie',oauthCookieValue('',0));
+    response.headers.append('Set-Cookie',setCookie(challengeCookie,'',0));
+    return response;
    }catch{
     const headers=new Headers({Location:origin+'/auth/signin?lang='+(english?'en':'he')+'&return_to='+encodeURIComponent(target)+'&oauth_error='+problem,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});headers.append('Set-Cookie',oauthCookieValue('',0));return new Response(null,{status:303,headers});
    }

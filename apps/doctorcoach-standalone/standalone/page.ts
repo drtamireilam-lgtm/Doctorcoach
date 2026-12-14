@@ -1,5 +1,33 @@
 import {sessionChannel,sessionChangedSignal,signoutSignal} from '../lib/session-signal.ts';
 const escape=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const sessionNotifier=`function notifySessionChange(signal){
+  const key='${sessionChannel}';
+  try{
+   const channel=new BroadcastChannel(key);
+   try{channel.postMessage(signal);}finally{channel.close();}
+  }catch{
+   try{localStorage.setItem(key,signal);localStorage.removeItem(key);}catch{/* Resume checks remain available. */}
+  }
+ }`;
+
+// Run on our own origin after the browser has processed the session cookie.
+// Replace the callback history entry and never send the grant as a referrer.
+export function oauthCompletion(origin:string,destination:string,english:boolean){
+ const nonce=crypto.randomUUID();
+ const html=`<!doctype html><html lang="${english?'en':'he'}"><head><meta charset="utf-8">
+ <title>DoctorCoach</title>
+ <script nonce="${nonce}">
+ ${sessionNotifier}
+ notifySessionChange('${sessionChangedSignal}');
+ location.replace(location.origin+${JSON.stringify(destination).replaceAll('<','\\u003c')});
+ </script></head><body><a href="${escape(origin+destination)}">${english?'Continue':'המשך'}</a></body></html>`;
+ return new Response(html,{headers:{
+  'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer',
+  'Content-Security-Policy':`default-src 'none'; script-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'`,
+  'X-Content-Type-Options':'nosniff'
+ }});
+}
+
 export function authPage({signout,returnTo,english,isolatedStaging=false}:{signout:boolean;returnTo:string;english:boolean;isolatedStaging?:boolean}){
  const nonce=crypto.randomUUID(),lang=english?'en':'he';
  const oauthLabels=english?{google:'Continue with Google',apple:'Continue with Apple',or:'Or sign in by email',checking:'Checking sign-in options…',pending:'Awaiting provider setup',ready:'Choose an available sign-in option, or use an email code.',failed:'Social sign-in could not be completed. Try again or use an email code.',cancelled:'Sign-in was canceled. You can try again or use an email code.'}:{google:'המשך עם Google',apple:'המשך עם Apple',or:'או כניסה בקוד לדוא״ל',checking:'בודקים אפשרויות כניסה…',pending:'ממתין להגדרת הספק',ready:'בחרו אפשרות כניסה זמינה, או היכנסו עם קוד לדוא״ל.',failed:'הכניסה דרך הספק לא הושלמה. נסו שוב או היכנסו עם קוד לדוא״ל.',cancelled:'הכניסה בוטלה. אפשר לנסות שוב או להיכנס עם קוד לדוא״ל.'};
@@ -67,15 +95,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   notifySessionChange('${sessionChangedSignal}');
   await account(receipt);
  }
- function notifySessionChange(signal){
-  const key='${sessionChannel}';
-  try{
-   const channel=new BroadcastChannel(key);
-   try{channel.postMessage(signal);}finally{channel.close();}
-  }catch{
-   try{localStorage.setItem(key,signal);localStorage.removeItem(key);}catch{/* Resume checks remain available. */}
-  }
- }
+ ${sessionNotifier}
  async function logout(destination='/auth/signin?lang=${lang}&return_to='+encodeURIComponent(target)){
   const receipt=await call('/auth/logout',{});
   if(receipt.signedOut!==true)throw new Error('Sign-out not confirmed');

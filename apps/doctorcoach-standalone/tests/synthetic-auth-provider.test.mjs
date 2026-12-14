@@ -31,3 +31,19 @@ test('synthetic OTP expiry/outage fail closed and other outbound origins are blo
  p.outage=true;assert.equal((await p.fetch(post('/auth/v1/otp',{email:'b@example.test'}))).status,503);
  await assert.rejects(()=>p.fetch(new Request('https://example.com/')),/Blocked synthetic provider destination/);
 });
+
+test('local social login requires opt-in and a matching single-use PKCE grant',async()=>{
+ const p=syntheticAuthProvider(),email='social@example.test',verifier='a'.repeat(43);
+ const challenge=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))).toString('base64url');
+ p.identities.set(email,{subject:'fixture-user'});
+ assert.throws(()=>p.authorize(email,challenge));
+ p.enableSocial();
+ const code=p.authorize(email,challenge);
+ const exchange=value=>p.fetch(post('/auth/v1/token?grant_type=pkce',{auth_code:code,code_verifier:value}));
+ assert.equal((await exchange('b'.repeat(43))).status,401);
+ const tokens=await (await exchange(verifier)).json();
+ const claims=JSON.parse(Buffer.from(tokens.access_token.split('.')[1],'base64url'));
+ assert.equal(claims.sub,'fixture-user');
+ assert.equal(claims.amr[0].method,'oauth');
+ assert.equal((await exchange(verifier)).status,401);
+});

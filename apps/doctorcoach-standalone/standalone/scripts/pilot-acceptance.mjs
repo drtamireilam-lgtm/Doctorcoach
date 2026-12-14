@@ -313,8 +313,28 @@ async function resumedAccount(page,r,a,b,secretary,lang,width){
   assert.equal(await search.inputValue(),'','previous search retained after sign-in in another tab');
   assert.equal(new URL(page.url()).hash,'#messages');
   await settleDocument(accountTab);
+  // The provider and authorization grant are synthetic. The Worker exchanges the
+  // one-use grant locally and sets its own session cookie on the callback.
+  await search.fill('fixture-account-b-private');
+  await r.provider.enableSocial();
+  const provider=lang==='he'?'google':'apple';
+  const start=await json(accountTab,'/auth/oauth/start',{provider,english:lang==='en',returnTo:'/?lang='+lang+'#messages'});
+  const auth=new URL(start.url);
+  assert.equal(auth.searchParams.get('provider'),provider);
+  const callback=new URL(auth.searchParams.get('redirect_to'));
+  assert.equal(callback.href,(r.workerOrigin??r.origin)+'/auth/oauth/callback');
+  callback.searchParams.set('code',await r.provider.authorize(a.email,auth.searchParams.get('code_challenge')));
+  if(lang==='en')await accountTab.addInitScript(()=>Object.defineProperty(window,'BroadcastChannel',{value:undefined}));
+  await accountTab.goto(r.origin+callback.pathname+callback.search,{waitUntil:'commit'});
+  await accountTab.waitForURL(u=>u.pathname==='/'&&u.hash==='#messages'&&u.search==='?lang='+lang);
+  await accountTab.getByText(markerA,{exact:false}).first().waitFor();
+  await newReview.waitFor({state:'detached',timeout:5000});
+  await oldReview.waitFor();await search.waitFor();
+  assert.equal(await search.inputValue(),'','previous search retained after OAuth in another tab');
+  assert.equal(new URL(page.url()).hash,'#messages');
+  await settleDocument(accountTab);
  }finally{await accountTab.close();}
- check(stage,{otherTabSignin:true,otherTabSignout:true,hiddenDuringVerification:true,focusOnlySwitch:true,offlineWorkoutPreserved:true,offlineAppointmentsHidden:true,retryAfterUnavailable:true,previousReviewCleared:true,inboxReset:true,sameAccountPreserved:true,simulatedPageRestore:true});
+ check(stage,{syntheticOAuth:lang==='he'?'google':'apple',otherTabSignin:true,otherTabSignout:true,hiddenDuringVerification:true,focusOnlySwitch:true,offlineWorkoutPreserved:true,offlineAppointmentsHidden:true,retryAfterUnavailable:true,previousReviewCleared:true,inboxReset:true,sameAccountPreserved:true,simulatedPageRestore:true});
 }
 async function manage(r,owner,key,coachKey){
  const users=await owner.json('/api/user-management');const user=users.users.find(u=>u.user_id===r.identities[key].id);
@@ -768,7 +788,7 @@ try{
   stage=`${lang}/${width} fixture startup`;const runtime=await pilotRuntime();let transport,context,page,closing=false;
   let r=runtime;
   try{
-   if(engine==='webkit'){transport=await localPilotTransport(runtime,error=>{if(!closing)report.transportErrors.push(error);},cancelled=>{(report.cancelledTransportReads??=[]).push(cancelled);console.log('PILOT confirmed disconnected read',cancelled.method,cancelled.path,cancelled.phase);});r={...runtime,origin:transport.origin};}
+   if(engine==='webkit'){transport=await localPilotTransport(runtime,error=>{if(!closing)report.transportErrors.push(error);},cancelled=>{(report.cancelledTransportReads??=[]).push(cancelled);console.log('PILOT confirmed disconnected read',cancelled.method,cancelled.path,cancelled.phase);});r={...runtime,origin:transport.origin,workerOrigin:runtime.origin};}
    context=await browser.newContext({...(engine==='webkit'?{...iphoneContext,ignoreHTTPSErrors:true}:mobileTouch?{...touchContext}:{viewport:{width,height:900}}),serviceWorkers:'block'});
    report.transport=engine==='webkit'?'HTTPS loopback; native WebKit cookies; only local self-signed certificate':'Intercepted local Worker responses';
    const draftGate=holdThirdSet(lang,width)?Promise.withResolvers():null;

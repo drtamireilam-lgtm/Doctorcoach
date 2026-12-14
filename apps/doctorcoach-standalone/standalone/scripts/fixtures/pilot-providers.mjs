@@ -8,6 +8,8 @@ export default {async fetch(req,env){
  if(url.hostname==='pilot-fixture-control'){
   const {action,email,subject,value}=await req.json();
   if(action==='identity'){auth.identities.set(email,{subject});return Response.json({ok:true});}
+  if(action==='enableSocial'){auth.enableSocial();return Response.json(true);}
+  if(action==='authorize')return Response.json(auth.authorize(email,value));
   if(action==='code')return Response.json(auth.codeFor(email));
   if(action==='calendarFailure'){calendarFailure=value;return Response.json({ok:true});}
   if(action==='authFailure'){auth.outage=value;return Response.json({ok:true});}
