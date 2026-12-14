@@ -125,7 +125,7 @@ export function useTraining() {
   const canAutofill=useCallback(async(ownerId:string,session:TrainingSession,exerciseId:string,occurrenceId:string,index:number,checkQueue=false)=>{
     const key=cachedSetKey({ownerId,sessionId:session.id,exerciseId,occurrenceId,setIndex:index+1});
     try{
-      // Replay already checks the sequence. Direct autosaves bypass the queue.
+      // Unlocked replay can race a new queued set. Direct autosaves bypass the queue.
       const [drafts,queue]=await Promise.all([
         loadWorkoutDrafts(ownerId,session.id,'if-supported'),
         checkQueue?queuedWorkoutSets(ownerId,'if-supported'):[]
@@ -158,10 +158,12 @@ export function useTraining() {
           const owner=t.ownerId,active=t.active;
           const records=await queuedWorkoutSets(owner);
           if(sequence!==refreshSequence.current)return false;
+          const pendingActive=active&&records.some(q=>q.sessionId===active.id);
+          const unlocked=pendingActive&&(typeof navigator==='undefined'||!navigator.locks?.request);
           const replay=(entries:QueuedSet[])=>reconcileWorkoutQueue(owner,active,t.history,entries,
             async payload=>{
               if(payload.autoNextLoad&&active){
-                payload.autoNextLoad=await canAutofill(owner,active,payload.exerciseId,payload.occurrenceId,payload.setIndex);
+                payload.autoNextLoad=await canAutofill(owner,active,payload.exerciseId,payload.occurrenceId,payload.setIndex,!!unlocked);
                 if(sequence!==refreshSequence.current)throw new Error('Workout refresh superseded');
               }
               try{return (await request<{session:TrainingSession}>('/api/training','PATCH',payload,undefined,owner)).session;}
@@ -176,7 +178,7 @@ export function useTraining() {
             acknowledgeQueuedSet,()=>sequence===refreshSequence.current);
           // Another tab may already have acknowledged or discarded an entry
           // between our initial read and acquisition. Only replay fresh records.
-          const result=active&&records.some(q=>q.sessionId===active.id)
+          const result=pendingActive
             ?await withWorkoutWriteLock(active.id,async()=>replay(await queuedWorkoutSets(owner)),()=>null)
             :await replay(records);
           if(sequence!==refreshSequence.current)return false;
@@ -186,7 +188,10 @@ export function useTraining() {
           }else{
             if(result.error instanceof ApiError&&result.error.status===401){clearAccount();return false;}
             t={...t,active:result.session};
-            replaceQueue(result.remaining);setSyncIssue(result.conflicts.length>0||!!result.error);
+            // Another tab may have queued a manual set while a PATCH was in flight.
+            const remaining=unlocked?await queuedWorkoutSets(owner):result.remaining;
+            if(sequence!==refreshSequence.current)return false;
+            replaceQueue(remaining);setSyncIssue(result.conflicts.length>0||!!result.error);
             if(result.error instanceof ApiError&&result.error.status===0)setConnection(true);
           }
         }catch{replaceQueue(queueRef.current.filter(q=>q.ownerId===t.ownerId));setSyncIssue(true);setNotice('לא ניתן לקרוא את תור הסנכרון במכשיר. בדקו את החיבור או שטח האחסון.');}

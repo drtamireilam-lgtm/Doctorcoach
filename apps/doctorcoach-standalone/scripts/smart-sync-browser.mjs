@@ -627,11 +627,11 @@ try{
  console.log('PASS: online RPE correction protected the other tab’s offline 103.125 kg draft through reload.',language);
  await effortContext.close();
  console.log('PASS: offline RPE correction updated 105 to 97.5 and retained manual 96.375 after reload.',language);
- // Alternate two exercises offline, then lose the receipt for the second
- // exercise's first set. Both later sets have individual target overrides.
- {
+ // Alternate two exercises offline. Either reconnect between rounds or
+ // lose the second receipt while syncing all four sets.
+ for(const reconnectMidway of [true,false]){
  const prior=(await f.training.feed(client.userId)).active;
- await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
+ if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
  program.items=[{...prescription,sets:2,targetRpe:null},{...defaultPrescription('goblet'),occurrenceId:'second-slot',sets:2,reps:8,weight:12,targetRpe:null}];
  for(const item of program.items)await f.training.savePlan(client.userId,item);
  const workout=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
@@ -643,31 +643,53 @@ try{
  const before=writes;
  await newContext.setOffline(true);
  await entry.waitForFunction(()=>window.__sync.offline);
- const expected={bench:[[100,8,6],[96.375,7.5,8]],goblet:[[20,7,6.5],[21.125,8.5,9]]};
+ const expected={bench:[[100,8,6],[96.375,7.5,8]],goblet:[[20,7,reconnectMidway?9:6.5],[21.125,8.5,9]]};
  let count=0;
- for(const index of [0,1])for(const [position,item] of workout.items.entries()){
-  const toggle=entry.locator('.session-exercise .exercise-disclosure-toggle').nth(position);
-  if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
-  const row=entry.locator('.set-line').nth(position*2+index),inputs=row.locator('.smart-set-fields input[type=number]');
-  const [weight,target,effort]=expected[item.exerciseId][index];
-  await inputs.first().fill(String(weight));
-  await inputs.nth(2).fill(String(target));
-  await inputs.nth(3).fill(String(effort));
-  await row.locator('.set-save').click();
-  await entry.waitForFunction(n=>window.__sync.queuedSets.length===n&&!window.__sync.busy,++count);
+ const settled=()=>entry.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,workout.id,{timeout:10000});
+ for(const index of [0,1]){
+  if(index===1&&reconnectMidway){
+   assert.equal(writes,before);
+   await newContext.setOffline(false);
+   await settled();
+   await entry.reload();await settled();
+   assert.equal(writes,before+2);
+   const mid=(await f.training.feed(client.userId)).active;
+   for(const item of mid.items){
+    const [first,next]=item.results;
+    assert.equal(next.weightSource,'automatic',item.exerciseId);
+    assert.ok(item.exerciseId==='bench'?next.weight>first.weight:next.weight<first.weight);
+    assert.equal(next.done,false);assert.equal(next.actualRpe,null);
+   }
+   await newContext.setOffline(true);
+   await entry.waitForFunction(()=>window.__sync.offline);
+   count=0;
+  }
+  for(const [position,item] of workout.items.entries()){
+   const toggle=entry.locator('.session-exercise .exercise-disclosure-toggle').nth(position);
+   if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
+   const row=entry.locator('.set-line').nth(position*2+index),inputs=row.locator('.smart-set-fields input[type=number]');
+   const [weight,target,effort]=expected[item.exerciseId][index];
+   await inputs.first().fill(String(weight));
+   await inputs.nth(2).fill(String(target));
+   await inputs.nth(3).fill(String(effort));
+   await row.locator('.set-save').click();
+   await entry.waitForFunction(n=>window.__sync.queuedSets.length===n&&!window.__sync.busy,++count);
+  }
  }
- assert.equal(writes,before);
- await entry.route('**/api/training',async route=>{
+ assert.equal(writes,before+(reconnectMidway?2:0));
+ if(!reconnectMidway)await entry.route('**/api/training',async route=>{
   if(route.request().method()!=='PATCH'||writes!==before+1)return route.continue();
   const response=await route.fetch();
   assert.equal(response.status(),200);
   await route.abort('failed');
  });
  await newContext.setOffline(false);
- await entry.waitForFunction(()=>window.__sync.syncIssue&&window.__sync.queuedSets.length===3,null,{timeout:10000});
- assert.equal((await f.training.feed(client.userId)).active.completedSets,2);
- await entry.reload();
- await entry.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,workout.id,{timeout:10000});
+ if(!reconnectMidway){
+  await entry.waitForFunction(()=>window.__sync.syncIssue&&window.__sync.queuedSets.length===3,null,{timeout:10000});
+  assert.equal((await f.training.feed(client.userId)).active.completedSets,2);
+  await entry.reload();
+ }
+ await settled();
  assert.equal(writes,before+4);
  await entry.locator('.finish-card .button.primary').click();
  const dialog=entry.getByRole('dialog');
@@ -681,7 +703,7 @@ try{
  for(const item of saved[0].items)assert.deepEqual(item.results.map((r,i)=>[r.weight,item.targetRpes[i],r.actualRpe]),expected[item.exerciseId]);
  await newContext.close();
  await f.training.removePlan(client.userId,program.items[1]);
- console.log('PASS: alternating offline exercises recovered four sets and one history entry after a lost receipt.',language);
+ console.log(reconnectMidway?'PASS: independent next loads after reconnect and manual overrides in history.':'PASS: alternating offline exercises recovered four sets and one history entry after a lost receipt.',language);
  }
  for(const scenario of ['independent','retry','third','coached']){
  const thirdQueued=scenario==='third';

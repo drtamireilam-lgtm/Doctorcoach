@@ -12,18 +12,19 @@ import * as api from '../lib/api-response.ts';
 import {platform,client,coach} from './platform-db.mjs';
 const source=ts.transpileModule(readFileSync(new URL('../hooks/use-training.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 function device(){const records=new Map();return {records,async queueWorkoutSet(q){if(records.has(q.key))return false;records.set(q.key,structuredClone(q));return true;},async queuedWorkoutSets(owner){return [...records.values()].filter(q=>q.ownerId===owner).map(q=>structuredClone(q));},async acknowledgeQueuedSet(q){const old=records.get(q.key);if(old&&old.revision!==q.revision)return false;records.delete(q.key);return true;}};}
-async function server(t,targetRpe=8){
+async function server(t,targetRpe=8,extra){
  const f=platform(t);await f.connect();const prescription={...training.defaultPrescription('bench'),sets:3,reps:8,weight:20,targetRpe,occurrenceId:'slot'};
  if(Array.isArray(targetRpe)){
   prescription.targetRpe=targetRpe[0];prescription.targetRpes=targetRpe;
   await f.care.assign(coach,client.userId,{id:randomUUID(),title:'Synthetic plan',items:[prescription]});
  }else await f.training.savePlan(client.userId,prescription);
+ if(extra)await f.training.savePlan(client.userId,extra);
  await f.training.start(client.userId,{requestId:randomUUID(),before:0});
  const state={offline:false,denied:false,loseResponse:false,writes:0,owner:client.userId};
  const fetch=async(url,init)=>{
   if(state.offline)throw Error('network unavailable');if(state.denied)return Response.json({error:'signed out'},{status:401});
-  if(url==='/api/training/bootstrap'&&init.method==='GET')return Response.json({program:{split:null,items:[prescription],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},feed:await f.training.feed(state.owner),logs:[],favorites:[]});
-  if(url==='/api/program')return Response.json({split:null,items:[prescription],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}});
+  if(url==='/api/training/bootstrap'&&init.method==='GET')return Response.json({program:{split:null,items:extra?[prescription,extra]:[prescription],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},feed:await f.training.feed(state.owner),logs:[],favorites:[]});
+  if(url==='/api/program')return Response.json({split:null,items:extra?[prescription,extra]:[prescription],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}});
   if(url==='/api/logs')return Response.json({logs:[]});if(url==='/api/favorites')return Response.json({favorites:[]});
   if(url==='/api/training'&&init.method==='GET')return Response.json(await f.training.feed(state.owner));
   if(url==='/api/training'&&init.method==='PATCH'){
@@ -647,4 +648,85 @@ for(const variant of ['lost first','lost second','blocked third','same first two
  const item=history[0].items[0];
  assert.deepEqual(Array.from(item.targetRpes),targets);
  assert.deepEqual(Array.from(item.results,r=>[r.weight,r.weightSource,r.actualRpe]),edits.map(e=>[e.weight,'manual',e.actualRpe]));
+});
+
+// The in-memory device can receive consecutive edits within one millisecond.
+// Preserve the simulated user order for interruption and pain checks.
+function orderMixedEdits(storage){
+ let time=0;
+ for(const entry of storage.records.values())entry.createdAt=++time;
+}
+
+for(const variant of ['both','manual','draft','disabled','later pain','new version','correction','next queued','lost last']){
+ test('mixed offline loads: '+variant,async t=>{
+  const extra={...training.defaultPrescription('goblet'),sets:3,reps:8,weight:12,targetRpe:8,occurrenceId:'extra'};
+  const s=await server(t,8,extra),storage=device(),render=mount(s,storage);
+  await render().refresh();
+  const first={...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5};
+  if(variant==='manual')await render().patch({...action(1,94.375),actualRpe:null,done:false});
+  if(variant==='correction')await render().patch(first);
+  const base=render().feed.active,initial=s.state.writes;
+  s.state.offline=true;await render().refresh();
+  await render().patch({...first,actualRpe:variant==='correction'?9:6,autoNextLoad:variant!=='disabled'});
+  await render().patch({...first,exerciseId:'goblet',occurrenceId:'extra',actualRpe:9,painDuring:variant==='later pain'?2:0});
+  if(variant==='next queued')await render().patch({...first,setIndex:1,weight:96.375});
+  if(variant==='draft'){
+   const context={ownerId:client.userId,sessionId:base.id,exerciseId:'bench',occurrenceId:'slot',setIndex:1};
+   const fields={...base.items.find(i=>i.exerciseId==='bench').results[1],targetRpe:8};
+   storage.loadWorkoutDrafts=async()=>[drafts.makeWorkoutDraft(context,fields,{...fields,weight:91.375,weightSource:'manual'})];
+  }
+  if(variant==='new version')await s.f.training.patch(client.userId,{id:base.id,version:base.version,...action(2,20),weightSource:undefined,actualRpe:null,done:false,targetRpe:9});
+  orderMixedEdits(storage);
+  const request=s.fetch,patches=[];
+  s.fetch=async(url,init)=>{
+   if(init.method==='PATCH'){
+    patches.push(JSON.parse(init.body));
+    if(variant==='lost last'&&patches.length===2)s.state.loseResponse=true;
+   }
+   return request(url,init);
+  };
+  s.state.offline=false;
+  await mount(s,storage)().refresh();
+  const reopened=mount(s,storage);await reopened().refresh();
+  const {items}=reopened().feed.active;
+  const bench=items.find(i=>i.exerciseId==='bench'),goblet=items.find(i=>i.exerciseId==='goblet');
+  const blocked=variant==='later pain'||variant==='new version';
+  assert.equal(storage.records.size,0);
+  assert.equal(s.state.writes-initial,variant==='next queued'?3:2);
+  assert.equal(bench.results[1].weight,({manual:94.375,draft:20,disabled:20,correction:97.5,'next queued':96.375})[variant]??(blocked?20:105));
+  assert.equal(goblet.results[1].weight,blocked?12:97.5);
+  assert.equal(goblet.results[1].actualRpe??null,null);assert.equal(goblet.results[1].done,false);
+  if(variant==='draft')assert.equal(reopened().recoverSetDraft(bench,1)?.fields.weight,91.375);
+  if(variant==='next queued'){
+   assert.deepEqual(patches.map(p=>[p.exerciseId,p.setIndex,p.autoNextLoad]),[['bench',0,false],['goblet',0,true],['bench',1,true]]);
+   assert.equal(bench.results[1].weightSource,'manual');assert.equal(bench.results[2].weight,100);
+  }
+  if(blocked)assert.ok(patches.every(p=>!p.autoNextLoad));
+ });
+}
+
+test('without Web Locks a second tab can queue a manual weight during mixed replay',async t=>{
+ const extra={...training.defaultPrescription('goblet'),sets:3,reps:8,weight:12,targetRpe:8,occurrenceId:'extra'};
+ const s=await server(t,8,extra),storage=device(),render=mount(s,storage);
+ await render().refresh();const base=render().feed.active;
+ s.state.offline=true;await render().refresh();
+ const bench={...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5};
+ const goblet={...bench,exerciseId:'goblet',occurrenceId:'extra'};
+ await render().patch(bench);await render().patch(goblet);
+ orderMixedEdits(storage);
+ const manual=domain.prepareQueuedSet(client.userId,base,{...goblet,setIndex:1,weight:81.125,autoNextLoad:false});
+ const request=s.fetch;
+ s.fetch=async(url,init)=>{
+  if(init.method==='PATCH'&&JSON.parse(init.body).exerciseId==='bench')assert.equal(await storage.queueWorkoutSet(manual),true);
+  return request(url,init);
+ };
+ s.state.offline=false;
+ const retry=mount(s,storage);await retry().refresh();
+ const read=async()=> (await s.f.training.feed(client.userId)).active.items.find(i=>i.exerciseId==='goblet');
+ assert.equal((await read()).results[1].weight,12);
+ assert.equal(retry().queuedSets.length,1);
+ await retry().refresh();
+ const result=(await read()).results[1];
+ assert.deepEqual([result.weight,result.weightSource,result.done],[81.125,'manual',true]);
+ assert.equal(storage.records.size,0);assert.equal(s.state.writes,3);
 });

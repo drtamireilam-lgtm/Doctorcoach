@@ -19,7 +19,7 @@ type Snapshot=SetDraftFields&{done:boolean};
 type SetLocation=Pick<SetDraftContext,'occurrenceId'|'exerciseId'|'setIndex'>;
 type OtherSet=SetLocation&{fingerprint:string;desired:Snapshot};
 type Predecessor={version:number;desired:Snapshot;earlier?:Snapshot[];sharedTarget?:true;otherSets?:OtherSet[]};
-export type QueuedSet=SetDraftContext&{key:string;revision:string;createdAt:number;fingerprint:string;base:Snapshot;desired:Snapshot;predecessor?:Predecessor;nextLoad?:{version:number;step:number}};
+export type QueuedSet=SetDraftContext&{key:string;revision:string;createdAt:number;fingerprint:string;baseVersion?:number;base:Snapshot;desired:Snapshot;predecessor?:Predecessor;nextLoad?:{version:number;step:number}};
 export type QueueMatch='pending'|'acknowledged'|'conflict';
 const snapshot=(item:SessionExercise,index:number):Snapshot=>({...setDraftFields({...item.results[index],targetRpe:targetRpeForSet(item,index)}),done:item.results[index].done});
 const same=(a:Snapshot,b:Snapshot)=>a.done===b.done&&sameDraftFields(a,b);
@@ -57,7 +57,7 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
    }));
   }
  }
- return {...ctx,key:cachedSetKey(ctx),revision:crypto.randomUUID(),createdAt:Date.now(),fingerprint:identity(session,item),base,...(predecessor?{predecessor}:{}),...(nextLoad?{nextLoad}:{}),desired:{...setDraftFields({...updated,targetRpe:target}),done:updated.done}};
+ return {...ctx,key:cachedSetKey(ctx),revision:crypto.randomUUID(),createdAt:Date.now(),fingerprint:identity(session,item),baseVersion:session.version,base,...(predecessor?{predecessor}:{}),...(nextLoad?{nextLoad}:{}),desired:{...setDraftFields({...updated,targetRpe:target}),done:updated.done}};
 }
 function validSnapshot(s:unknown,base=false):s is Snapshot{
  if(!s||typeof s!=='object')return false;
@@ -166,33 +166,53 @@ export function localWorkoutView(session:TrainingSession|null,owner:string|undef
  });
  return {...session,items,completedSets:completion(items)};
 }
+// When exercises alternate, a later set (including a pain report) can
+// invalidate an earlier suggestion. Check the entire batch before any write.
+// Only a fresh batch may adjust more than one exercise during replay.
+function mixedLoadCandidates(owner:string,active:TrainingSession|null,ordered:QueuedSet[]){
+ if(!active||!ordered.some(q=>q.occurrenceId!==ordered[0].occurrenceId))return;
+ const last=new Map<string,QueuedSet>();
+ for(const q of ordered){
+  if(q.baseVersion!==active.version||matchQueuedSet(q,owner,active)!=='pending'||
+     !q.desired.done||(q.desired.painDuring??0)>0)return;
+  const previous=last.get(q.occurrenceId);
+  if(previous){
+   if(q.exerciseId!==previous.exerciseId||q.setIndex!==previous.setIndex+1)return;
+  }else{
+   const item=find(active,q);
+   if(!item||item.results.slice(0,q.setIndex).some(r=>!r.done))return;
+  }
+  last.set(q.occurrenceId,q);
+ }
+ return last;
+}
 export type SyncResult={session:TrainingSession|null;remaining:QueuedSet[];acknowledged:QueuedSet[];conflicts:QueuedSet[];error:unknown};
 export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|null,history:readonly TrainingSession[],entries:readonly QueuedSet[],write:(payload:ReturnType<typeof queuedSetPayload>)=>Promise<TrainingSession>,ack:(q:QueuedSet)=>Promise<boolean>,canContinue:()=>boolean=()=>true):Promise<SyncResult>{
  let session=active;const remaining:QueuedSet[]=[],acknowledged:QueuedSet[]=[],conflicts:QueuedSet[]=[];let error:unknown=null;
  const ordered=[...entries].sort(replayOrder);
  const established=new Map<string,number>();
- // Never autofill over another queued set. Only the end of one uninterrupted
- // sequence of completed sets from the same exercise occurrence is eligible.
+ const mixed=mixedLoadCandidates(owner,active,ordered);
+ // A previously interrupted calculation still requires a single contiguous
+ // occurrence and a verified record of all earlier commits.
  const consecutive=ordered.every((entry,i)=>i===0||(
   entry.sessionId===ordered[0].sessionId&&entry.occurrenceId===ordered[0].occurrenceId&&
   entry.exerciseId===ordered[0].exerciseId&&entry.setIndex===ordered[0].setIndex+i&&
   ordered[i-1].desired.done
  ));
  let confirmedWrites=0;
- for(const q of ordered){
+ for(const [index,q] of ordered.entries()){
   if(!canContinue()||error){remaining.push(q);continue;}
   const candidate=q.sessionId===session?.id?session:history.find(s=>s.id===q.sessionId)??null,match=matchQueuedSet(q,owner,candidate,candidate===session?established.get(q.occurrenceId):undefined);
   if(match==='conflict'){remaining.push(q);conflicts.push(q);continue;}
   try{
    if(match==='pending'){
     if(!session||candidate!==session)throw new Error('Workout is not active');
-    // A replay can start with one lost receipt, then write more sets. Only
-    // the final set may resume its original calculation, after every prior ack.
-    const atTail=consecutive&&acknowledged.length===ordered.length-1&&active!==null&&
-     session.version===active.version+confirmedWrites;
+    const verified=active!==null&&acknowledged.length===index&&session.version===active.version+confirmedWrites;
+    const atTail=verified&&consecutive&&index===ordered.length-1;
     const resumedVersion=atTail&&!q.predecessor?.otherSets&&q.nextLoad&&q.nextLoad.version<active.version
      ?confirmedPrefix(q,session,acknowledged.length)?.version:undefined;
-    const allowCalculation=atTail&&(confirmedWrites===acknowledged.length||resumedVersion!==undefined);
+    const fresh=verified&&confirmedWrites===index;
+    const allowCalculation=resumedVersion!==undefined||(fresh&&(atTail||mixed?.get(q.occurrenceId)===q));
     const next=await write(queuedSetPayload(q,session,allowCalculation,resumedVersion??active?.version));
     if(next.id!==session.id||next.status!=='active'||!(next.version>session.version))throw new Error('Unexpected workout revision');
     const outcome=matchQueuedSet(q,owner,next);

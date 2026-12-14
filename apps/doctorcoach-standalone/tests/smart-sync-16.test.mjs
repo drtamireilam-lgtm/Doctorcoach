@@ -264,3 +264,29 @@ test('interleaved retries require every intervening result in the same workout a
  assert.equal(result.remaining.length,0);
  assert.deepEqual(writes.map(p=>[p.occurrenceId,p.targetRpe,p.autoNextLoad,'predecessor' in p]),[['slot',7.5,false,false],['extra',9,false,false]]);
 });
+
+test('fresh replay calculates separately for repeated exercise occurrences and stops on uncertainty',async()=>{
+ const active={...session,items:[item,{...item,occurrenceId:'extra'}]};
+ for(const variant of ['fresh','missing revision','other owner','later conflict','ack failed','version jump','gap','later pain','unfinished']){
+  const entries=['slot','extra'].map((occurrenceId,i)=>({
+   ...prepareQueuedSet('owner',active,action(0,{occurrenceId,autoNextLoad:true,step:i?1.25:2.5})),createdAt:i
+  }));
+  if(variant==='missing revision')delete entries[1].baseVersion;
+  if(variant==='other owner')entries[1].ownerId='another';
+  if(variant==='later conflict')entries[1].base.weight=79;
+  if(variant==='gap')entries.push({...prepareQueuedSet('owner',active,action(2)),createdAt:2});
+  if(variant==='later pain')entries[1].desired.painDuring=2;
+  if(variant==='unfinished')entries[1].desired.done=false;
+  const writes=[];
+  let server=active;
+  await reconcileWorkoutQueue('owner',active,[],entries,async payload=>{
+   assert.equal('baseVersion' in payload,false);
+   writes.push(payload);
+   server=apply(server,payload);
+   if(variant==='version jump')server.version++;
+   return server;
+  },async()=>variant!=='ack failed');
+  const expected=variant==='fresh'?[2.5,1.25]:['ack failed','version jump'].includes(variant)?[2.5]:[];
+  assert.deepEqual(writes.filter(p=>p.autoNextLoad).map(p=>p.step),expected,variant);
+ }
+});
