@@ -2,6 +2,7 @@
 import {useEffect,useRef,type ReactNode} from 'react';
 import type {HomeArrangement,HomePrimary,HomeSecondary} from '../lib/home-layout';
 import {ArrowLeft,ArrowRight,HeartPulse,FolderHeart,UserRound,Watch,MessagesSquare,CalendarDays,Stethoscope,TrendingUp,Dumbbell,BookOpen,Accessibility,Gavel,Utensils} from 'lucide-react';
+import {WhatsAppBooking} from './whatsapp-booking';
 import {useCareResource} from '../hooks/use-care';
 import type {ActivityFeed} from '../lib/activity';
 import type {WellnessBundle} from '../lib/wellness';
@@ -99,7 +100,12 @@ export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout
    <button type="button" className="button secondary dc-home-all-tools" onClick={()=>go('more')}>{t('לכל הכלים והאפשרויות','All tools and actions')}<Arrow size={18}/></button>
   </section>};
  return <div className="dc-premium dc-ui3-home dc-home-story" dir={english?'ltr':'rtl'}>
-  <header className="dc-ui3-greeting"><div><span className="dc-premium-kicker">DoctorCoach</span><h1>{t('שלום','Hello')}{name?', '+name:''}</h1><p>{returning?t('מה תרצו לעשות היום?','What would you like to do today?'):t('האימון, הבריאות והלמידה שלך — במקום אחד','Your training, health and learning — together')}</p></div><button type="button" className="dc-icon-button dc-home-profile" onClick={()=>go('care')} aria-label={t('התיק שלי','My file')} data-nav-target="care"><UserRound size={22} aria-hidden="true"/><span>{t('התיק שלי','My file')}</span></button></header>
+  <header className="dc-ui3-greeting"><div><span className="dc-premium-kicker">DoctorCoach</span><h1>{t('שלום','Hello')}{name?', '+name:''}</h1><p>{returning?t('מה תרצו לעשות היום?','What would you like to do today?'):t('האימון, הבריאות והלמידה שלך — במקום אחד','Your training, health and learning — together')}</p></div>
+   <div className="dc-home-quick-links">
+    <button type="button" className="dc-icon-button dc-home-profile" onClick={()=>go('care')} aria-label={t('התיק שלי','My file')} data-nav-target="care"><UserRound size={22} aria-hidden="true"/><span>{t('התיק שלי','My file')}</span></button>
+    <WhatsAppBooking/>
+   </div>
+  </header>
   <nav className="dc-home-section-index" aria-label={t('קפיצה בתוך דף הבית','Jump within home')}>
    <span className="dc-home-section-index-label">{t('קפיצה לאזור בדף','Jump to a section')}</span>
    <div className="dc-home-section-index-items">{secondaryOrder.map(id=>{const shortcut=chapterShortcuts[id],Icon=shortcut.icon;return <button type="button" key={id} data-home-jump={id} aria-controls={'dc-home-section-'+id} aria-label={t('קפיצה לאזור: ','Jump to section: ')+shortcut.description} onClick={()=>jumpToChapter(id)}><Icon size={19} strokeWidth={1.8} aria-hidden="true"/><span>{shortcut.title}</span></button>;})}</div>
