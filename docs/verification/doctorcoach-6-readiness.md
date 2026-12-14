@@ -485,3 +485,15 @@ Code 5a8bea710990c808de691ffcb595f253b16a41cd. Confirmed [#140](https://github.c
 - 320 focused tests passed including 13 receipt scenarios covering access changes, wrong workout, conflict, failed delivery, gateway error and legacy feedback. TypeScript, isolated build and configuration, local Worker smoke and home budget passed (1,828,956 bytes raw and 478,296 gzip). Updated the [pilot checklist](doctorcoach-6-pilot-he.md).
 
 [Draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) tracks CI. The pilot remains on hold. Signed-in candidate testing requires approved LAB deployment. No physical iPhone or Android, cellular connection, microphone or isolated external provider accounts were available. No merge or deployment.
+
+## 2026-12-14 | Recover an unsubmitted summary when the active workout changes
+
+Code a77a557279793b03a46c0d93b263fb7f02978c27. Confirmed [#140](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/140) ancestry and reviewed the [launch checklist](2026-12-06-final-launch-readiness.md). Cloudflare reported 100% of isolated LAB on Worker 187 (5633415d-80fe-41dd-ad94-7a92d6cad0af). Kept base e7ef497. Main stayed at 748e9ff. The prior candidate 182e462 passed seven workflows.
+
+- On 182e462, enter a note, pain 0 and effort 7.5 in the finish dialog. Before submitting, finish elsewhere and start another workout. On a simulated persisted page return, Hebrew Chromium lost the draft and opened the finish dialog on the replacement workout.
+- Scope the open dialog to one workout ID and keep raw draft fields in the owner-keyed workspace. If the workout ends, let that owner copy the draft before discarding it. Keep the existing submitted receipt review separate. Include unsent summaries in navigation and unload guards, warn on cancellation and clear on successful finish, cancellation or account exit.
+- Synthetic SQLite, local React and IndexedDB, 320 × 680 mobile emulation in Chromium and WebKit in HE and EN. Simulated a foreground return after completion with replacement, cancellation with replacement and a 401 followed by reauthentication. The old draft remained readable only for the same signed-in owner, with no browser writes or changes to the earlier history entry. The replacement dialog stayed closed. A note alone cancelled the synthetic beforeunload event and clearing it released the guard. Full English Chromium sync suite passed.
+- 339 focused tests and an additional session isolation regression passed. TypeScript, isolated build and configuration, local Worker smoke and home budget passed (1,828,956 bytes raw, 478,312 gzip). Updated the [pilot checklist](doctorcoach-6-pilot-he.md).
+- Drafts remain in memory. A reload, process termination or leaving the workout workspace can discard them. Actual mobile lifecycle and browser prompts require physical tests.
+
+[Draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) tracks CI. The pilot remains on hold. Signed-in candidate testing requires approved LAB deployment. No physical iPhone or Android, cellular connection, microphone or isolated external provider accounts were available. No merge or deployment.
