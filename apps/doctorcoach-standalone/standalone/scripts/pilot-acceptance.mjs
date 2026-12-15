@@ -44,7 +44,7 @@ assert.ok(!deloadScenario||workoutOnly&&highRepScenario&&!openingTrendScenario,'
 assert.ok(!openingTrendScenario||highRepScenario&&workoutOnly,'opening trend uses high-rep workout-only fixture');
 assert.ok(!highRepScenario||workoutOnly,'high-rep scenario uses workout-only fixture');
 const holdThirdSet=(lang,width)=>lang==='en'&&width===390&&!highRepScenario;
-const isSecondDraft=body=>body.action==='set'&&body.setIndex===1&&body.done===false&&body.actualRpe===6;
+const isDraft=(body,index)=>body.action==='set'&&body.setIndex===index&&body.done===false&&body.actualRpe===6;
 const workoutReps=highRepScenario?15:10;const expectedNext=highRepScenario?61.5:62.857142857;
 assert.ok(!mobileTouch||engine==='chromium','mobile touch CDP checks require Chromium');
 const matrix=(engine==='webkit'||mobileTouch?[{lang:'he',width:touchDevice.viewport.width},{lang:'en',width:touchDevice.viewport.width}]:[{lang:'he',width:390},{lang:'en',width:1440}]).filter(value=>!selectedLanguage||value.lang===selectedLanguage);report.matrix=matrix;report.engine=engine;report.device=engine==='webkit'?'Playwright iPhone 13 / touch viewport on Linux (not physical iOS)':mobileTouch?(android?'Playwright Pixel 7 / Chromium touch emulation on Linux (not physical Android)':'Chromium iPhone 13 viewport and emulated touch (not Safari or physical iOS)'):'Desktop Chromium with responsive viewport';
@@ -560,7 +560,7 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  for(const [index,weight] of [[1,59],[2,58]]){
   const set=page.locator('.set-line').nth(index),inputs=set.locator('.smart-set-fields input[type=number]');
   const duringDraft=index===1&&!!draftGate;
-  const hold=index===2&&holdThirdSet(lang,width);
+  const hold=index===2&&!!draftGate;
   const writes=[];
   const observe=req=>{
    if(req.method()!=='PATCH'||new URL(req.url()).pathname!=='/api/training')return;
@@ -570,21 +570,41 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
   page.on('request',observe);
   try{
    await inputs.nth(0).fill(String(weight));await inputs.nth(1).fill(String(workoutReps));
-   // Exercise both sides of the debounce boundary. Hold the second draft
-   // before the real Worker, then press the third button before autosave.
+   // The second click precedes its receipt. The third receipt must arrive
+   // between native pointerdown and pointerup, independent of scrolling time.
    const button=set.locator('.set-save');
    if(duringDraft){
     try{
-     await Promise.all([page.waitForRequest(req=>req.method()==='PATCH'&&new URL(req.url()).pathname==='/api/training'&&isSecondDraft(req.postDataJSON())),inputs.nth(3).fill('6')]);
+     await Promise.all([page.waitForRequest(req=>req.method()==='PATCH'&&new URL(req.url()).pathname==='/api/training'&&isDraft(req.postDataJSON(),1)),inputs.nth(3).fill('6')]);
      await set.locator('.set-save[aria-busy=true]').waitFor();
      assert.ok(await button.isEnabled(),'completion must remain available during this set’s draft');
      await button.click();
      assert.ok(await button.isDisabled(),'one completion queued');
      assert.equal(writes.filter(w=>w.done).length,0);
-    }finally{draftGate.resolve();}
+    }finally{draftGate.second.resolve();}
+   }else if(hold){
+    try{
+     const [draft]=await Promise.all([
+      page.waitForRequest(req=>req.method()==='PATCH'&&new URL(req.url()).pathname==='/api/training'&&isDraft(req.postDataJSON(),2)),
+      inputs.nth(3).fill('6')
+     ]);
+     await set.locator('.set-save[aria-busy=true]').waitFor();
+     await button.hover();
+     await button.evaluate(b=>b.addEventListener('pointerdown',()=>{b.dataset.pressed='yes';},{once:true}));
+     await page.mouse.down();
+     try{
+      assert.equal(await button.getAttribute('data-pressed'),'yes','press must land on the draft button');
+      draftGate.third.resolve();
+      const [response]=await Promise.all([draft.response(),page.waitForTimeout(1150)]);
+      assert.equal(response?.status(),200);
+      assert.equal(await response.finished(),null);
+      assert.ok(await button.isEnabled(),'keep the button enabled through the draft receipt');
+      assert.equal(writes.filter(w=>w.done).length,0,'a hold alone must not finish the set');
+     }finally{await page.mouse.up();}
+    }finally{draftGate.third.resolve();}
    }else{
     await inputs.nth(3).fill('6');
-    await button.click({delay:hold?1150:0});
+    await button.click();
    }
    await set.locator('.completed-set-summary').waitFor();
    await waitForTraining(page,data=>{
@@ -830,11 +850,11 @@ try{
  for(const {lang,width} of matrix){
   stage=`${lang}/${width} fixture startup`;const runtime=await pilotRuntime();let transport,context,page,closing=false;
   let r=runtime;
+  const draftGate=holdThirdSet(lang,width)?{second:Promise.withResolvers(),third:Promise.withResolvers()}:null;
   try{
    if(engine==='webkit'){transport=await localPilotTransport(runtime,error=>{if(!closing)report.transportErrors.push(error);},cancelled=>{(report.cancelledTransportReads??=[]).push(cancelled);console.log('PILOT confirmed disconnected read',cancelled.method,cancelled.path,cancelled.phase);});r={...runtime,origin:transport.origin,workerOrigin:runtime.origin};}
    context=await browser.newContext({...(engine==='webkit'?{...iphoneContext,ignoreHTTPSErrors:true}:mobileTouch?{...touchContext}:{viewport:{width,height:900}}),serviceWorkers:'block'});
    report.transport=engine==='webkit'?'HTTPS loopback; native WebKit cookies; only local self-signed certificate':'Intercepted local Worker responses';
-   const draftGate=holdThirdSet(lang,width)?Promise.withResolvers():null;
    await context.route('**/*',async route=>{try{
     const request=route.request(),u=new URL(request.url());if(u.origin!==r.origin){report.externalRequests.push(u.origin);return route.abort();}
     if(u.pathname==='/api/training/bootstrap'){
@@ -846,8 +866,8 @@ try{
     }
     if(u.pathname==='/api/training'&&request.method()==='PATCH'){
      const body=request.postDataJSON();
-     if(draftGate&&isSecondDraft(body))await draftGate.promise;
-     if(holdThirdSet(lang,width)&&body.action==='set'&&body.setIndex===2&&body.done===false)await new Promise(resolve=>setTimeout(resolve,900));
+     if(draftGate&&isDraft(body,1))await draftGate.second.promise;
+     if(draftGate&&isDraft(body,2))await draftGate.third.promise;
      // Keep the pending summary visible long enough to expose premature reloads.
      if(lang==='he'&&!highRepScenario&&body.action==='set'&&body.setIndex===3&&body.done===true)await new Promise(resolve=>setTimeout(resolve,1000));
     }
@@ -864,7 +884,7 @@ try{
    await rolesAndCalendar(r,page,owner,sessionId,lang,width);}
    await settleDocument(page);assert.deepEqual((await r.calendarState()).blocked,[]);await saveReport();
   }catch(e){report.failures.push({stage,message:String(e),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();console.error('PILOT FAILED',stage,String(e));if(page)console.error('PILOT alerts',await page.getByRole('alert').allTextContents());if(page)await page.screenshot({path:resolve(evidence,'failure-'+lang+'.png'),fullPage:true}).catch(()=>{});throw e;}
-  finally{closing=true;await page?.close();await context?.unrouteAll({behavior:'wait'});await context?.close();await transport?.close();await runtime.close();}
+  finally{closing=true;draftGate?.second.resolve();draftGate?.third.resolve();await page?.close();await context?.unrouteAll({behavior:'wait'});await context?.close();await transport?.close();await runtime.close();}
  }
  assert.equal(report.checks.length,((workoutOnly?1:7)+(mobileTouch&&!deloadScenario?1:0))*matrix.length,'every selected journey must complete');assert.deepEqual(report.transportErrors,[]);assert.deepEqual(report.browserErrors,[]);assert.deepEqual(report.externalRequests,[]);check('all browser requests local; no browser JavaScript errors');await saveReport();
 }catch(error){if(!report.failures.length)report.failures.push({stage,message:String(error),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();throw error;}
