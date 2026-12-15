@@ -64,3 +64,20 @@ test('persisted stale estimate can be deliberately refreshed and then later manu
  assert.equal(s.items[0].results[1].weight,101.375);assert.equal(s.items[0].results[1].weightSource,'manual');
  assert.equal((await f.training.getPlan(client.userId))[0].weight,100);
 });
+
+test('an explicit equipment change requires review even when the previous grid explains the load',()=>{
+ const i=item(),d=draft(i);
+ assert.deepEqual(pendingSetLoadStatus(i,1,session,d,5,'selected'),{state:'review',recommendation:100});
+ assert.deepEqual(pendingSetLoadStatus(i,1,session,d,0,'selected'),{state:'review',recommendation:97.2973});
+ assert.equal(pendingSetLoadStatus(i,1,session,d,2.5,'selected').state,'automatic');
+ assert.equal(pendingSetLoadStatus(i,1,session,d,5).state,'automatic');
+ assert.equal(i.results[1].weight,97.5);
+ const poundStep=2.5*0.45359237;
+ const poundLoad=nextSetLoad(i,0,session,poundStep).weight;
+ assert.notEqual(poundLoad,d.weight);
+ assert.deepEqual(pendingSetLoadStatus(i,1,session,d,poundStep,'selected'),{state:'review',recommendation:poundLoad});
+ assert.equal(pendingSetLoadStatus(i,1,session,{...d,weight:poundLoad},poundStep,'selected').state,'automatic');
+ assert.deepEqual(pendingSetLoadStatus(i,1,session,{...d,weightSource:'manual'},5,'selected'),{state:'manual',recommendation:null});
+ assert.deepEqual(pendingSetLoadStatus(i,1,session,{...d,actualRpe:7},5,'selected'),{state:'recorded',recommendation:null});
+ assert.deepEqual(pendingSetLoadStatus(i,1,{...session,hasDraftPain:true},d,5,'selected'),{state:'review',recommendation:null});
+});

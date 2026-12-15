@@ -145,7 +145,7 @@ export function PlanWorkspace({controller,go}:WorkspaceProps) {
   </div>}</Localize>;
 }
 
-type LoadOptions={enabled:boolean;step:number;stepUnit:LoadUnit};
+type LoadOptions={enabled:boolean;step:number;stepUnit:LoadUnit;stepSelected?:boolean};
 type SetLoadControls={incoming:LoadOptions;outgoing:LoadOptions;update:(patch:Partial<LoadOptions>)=>void};
 const defaultLoadOptions:LoadOptions={enabled:true,step:0,stepUnit:'kg'};
 const loadKey=(sessionId:string,item:SessionExercise,index:number)=>
@@ -167,7 +167,8 @@ function readLoadOptions(ownerId?:string):Map<string,LoadOptions>|null{
       const [key,value]=entry;
       if(typeof key!=='string'||typeof value?.enabled!=='boolean'||(value.step!==0&&!loadSteps.includes(value.step)))return null;
       if(value.stepUnit!=='kg'&&value.stepUnit!=='lb')return null;
-      choices.set(key,{enabled:value.enabled,step:value.step,stepUnit:value.stepUnit});
+      // A zero step may be an explicit choice to stop rounding or just the default.
+      choices.set(key,{enabled:value.enabled,step:value.step,stepUnit:value.stepUnit,stepSelected:value.step>0||value.stepSelected===true});
     }
   }catch{return null;}
   return choices;
@@ -264,7 +265,7 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,hasDraftPain,focus
   const isNext=pending?.kind==='set'&&planItemKey(pending.item)===planItemKey(item)&&pending.item.exerciseId===item.exerciseId&&pending.index===index;
   const opening=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&!dirty&&!saved.done&&draft.actualRpe==null&&draft.weightSource!=='manual'?sessionOpeningLoad(item,active,controller.feed.history):null;
   const deload=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&controller.auth==='ready'&&(draft.painDuring??0)===0?trainingDeloadSignal(item,active,controller.feed.history):null;
-  const pendingLoad=!controller.offline&&!controller.queuedSets?.length&&isNext&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps'&&active?pendingSetLoadStatus(item,index,loadContext,draft,incomingStep):null;
+  const pendingLoad=!controller.offline&&!controller.queuedSets?.length&&isNext&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps'&&active?pendingSetLoadStatus(item,index,loadContext,draft,incomingStep,incoming.stepSelected?'selected':'unknown'):null;
   const painRelevant=(active?.before??0)>0||(draft.painDuring??0)>0;
   const snapshot=JSON.stringify([active?.id,planItemKey(item),index,saved,savedTarget]);
   useEffect(()=>{if(voiceOpen&&(!isNext||saved.done)){setVoiceOpen(false);voiceSnapshot.current='';}},[isNext,saved.done,voiceOpen]);
@@ -397,7 +398,7 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,hasDraftPain,focus
    {workoutSection(item)==='main'&&index+1<item.results.length&&<><label className="care-check"><Checkbox className="dc-checkbox" checked={autoNextLoad} onCheckedChange={v=>update({enabled:v===true})} disabled={entryBusy}/><span>עדכון אוטומטי של משקל הסט הבא</span></label><CareSelect
      label={mixedUnits?stepLabel:`${stepLabel} (${displayUnit})`}
      value={selectedStep} disabled={entryBusy}
-     onChange={v=>{if(v!==selectedStep)update({step:Number(v),stepUnit:displayUnit});}}
+     onChange={v=>{if(v!==selectedStep)update({step:Number(v),stepUnit:displayUnit,stepSelected:true});}}
      options={[
       {value:'0',label:'ללא עיגול לציוד'},
       ...(mixedUnits?[{value:selectedStep,label:selectedStep}]:[]),

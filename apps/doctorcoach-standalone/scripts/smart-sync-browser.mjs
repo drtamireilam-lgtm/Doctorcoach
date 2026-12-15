@@ -718,6 +718,31 @@ try{
   console.log('PASS: same-tab reload retained equipment across kg/lb and restored autofill, and quota failure kept the current choice.',language);
  }
  await offlineCorrection(9,97.5,'automatic');
+ // A different equipment grid changes the estimate, never the saved weight without confirmation.
+ {
+  const before=writes;
+  const options=firstRow.locator('.smart-set-options');
+  await firstRow.locator('.set-edit').click();
+  await options.locator('summary').click();
+  await options.getByRole('combobox').last().click();
+  await effortPage.getByRole('option',{name:'5',exact:true}).click();
+  const status=nextRow.locator('[data-load-state]');
+  assert.equal(await status.getAttribute('data-load-state'),'review');
+  assert.equal(await nextWeight.inputValue(),'97.5');
+  await effortPage.reload();await ready();
+  assert.equal(await status.getAttribute('data-load-state'),'review');
+  const apply=status.getByRole('button');
+  assert.match(await apply.innerText(),/100 kg/);
+  assert.equal(await nextWeight.inputValue(),'97.5');
+  assert.equal(writes,before);
+  await apply.click();
+  await effortPage.waitForFunction(()=>!window.__sync.busy&&window.__sync.feed.active.items[0].results[1].weight===100);
+  assert.equal(await status.getAttribute('data-load-state'),'automatic');
+  const adjusted=(await f.training.feed(client.userId)).active.items[0].results[1];
+  assert.deepEqual([adjusted.weight,adjusted.weightSource,adjusted.done,adjusted.actualRpe],[100,'automatic',false,null]);
+  assert.equal(writes,before+1);
+  console.log('PASS: new equipment estimate required confirmation and saved exactly once.',language);
+ }
  // Simulate the draft connection being terminated while the page is offline.
  // Keep the real IndexedDB and leave the page before any server autosave.
  const beforeDraft=writes;

@@ -280,6 +280,7 @@ test('same-tab reload restores only the matching owner, workout, exercise occurr
  const restored=mount(),row=restored.options(session)(item,1);
  assert.equal(row.incoming.enabled,false);
  assert.equal(row.incoming.step,2.5);
+ assert.equal(row.incoming.stepSelected,true);
  assert.equal(row.outgoing.enabled,true);
  assert.equal(mount('two').options(session)(item,1).incoming.step,0);
  assert.equal(mount().options({...session,id:'different'})(item,1).incoming.enabled,true);
@@ -337,4 +338,8 @@ test('pound equipment remains on the pound grid after changing display to kg unt
  assert.equal(picker().value,'2.5');
  assert.equal(render.options(controller.feed.active)(item,1).incoming.step,2.5);
  assert.equal(render.options(controller.feed.active)(item,1).incoming.stepUnit,'kg');
+ picker().onChange('0');
+ const continuous=render.options(controller.feed.active)(item,1).incoming;
+ assert.equal(continuous.step,0);
+ assert.equal(continuous.stepSelected,true);
 });

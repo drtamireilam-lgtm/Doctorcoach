@@ -23,20 +23,20 @@ export type PendingSetLoadAssessment={state:'planned'|'manual'|'automatic'|'revi
 /** Read-only reconciliation. A stored automatic load may reflect an earlier rep/effort
  * target or a different equipment increment. Never silently reinterpret it as the
  * current recommendation. Preserve numeric entries and distinguish their provenance. */
-export function pendingSetLoadStatus(item:SessionExercise,index:number,session:LoadContext,draft:SetResult&{targetRpe:number|null},step=0):PendingSetLoadAssessment{
+export function pendingSetLoadStatus(item:SessionExercise,index:number,session:LoadContext,draft:SetResult&{targetRpe:number|null},step=0,equipment:'unknown'|'selected'='unknown'):PendingSetLoadAssessment{
  if(draft.done||draft.actualRpe!=null)return {state:'recorded',recommendation:null};
  if(draft.weightSource==='manual')return {state:'manual',recommendation:null};
  if(draft.weightSource!=='automatic')return {state:'planned',recommendation:null};
  if(index<1||!item.results[index])return {state:'review',recommendation:null};
  const {adjusted,session:current}=withPendingDraft(item,index,session,draft);
  const recommendation=nextSetLoad(adjusted,index-1,current,step).weight;
- // The saved source does not persist its equipment setting. Check all supported
- // settings (including lb) before flagging a stored load as incompatible.
- const accepted=[0,...loadSteps,...loadSteps.map(n=>toKg(n,'lb'))];
- const compatible=validWeight(draft.weight)&&recommendation!==null&&accepted.some(n=>{
-  const value=nextSetLoad(adjusted,index-1,current,n).weight;
-  return value!==null&&Math.abs(value-draft.weight!)<1e-6;
- });
+ // Older sessions can lack the equipment choice. Only in that case accept
+ // a load calculated for another supported increment (including pounds).
+ const matches=(value:number|null)=>value!==null&&Math.abs(value-draft.weight!)<1e-6;
+ const compatible=validWeight(draft.weight)&&recommendation!==null&&(
+  matches(recommendation)||equipment==='unknown'&&[0,...loadSteps,...loadSteps.map(n=>toKg(n,'lb'))]
+   .some(n=>n!==step&&matches(nextSetLoad(adjusted,index-1,current,n).weight))
+ );
  return {state:compatible?'automatic':'review',recommendation};
 }
 const effort=supportedEffort;
