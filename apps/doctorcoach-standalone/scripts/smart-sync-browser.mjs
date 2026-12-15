@@ -1155,6 +1155,38 @@ try{
    }
    await newContext.setOffline(true);
    await entry.waitForFunction(()=>window.__sync.offline);
+   if(scenario==='midway'){
+    // A pain change is local until the next set is submitted. The saved
+    // recommendation in the other exercise must react before any queue write.
+    for(const toggle of await entry.locator('.session-exercise .exercise-disclosure-toggle').all()){
+     if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
+    }
+    const rows=entry.locator('.set-line');
+    const summary=rows.nth(0).locator('[data-completed-summary]');
+    const estimate=summary.locator('[data-load-detail=practical]');
+    await estimate.waitFor();
+    const previous=await estimate.innerText();
+    const editPain=async(row,value)=>{
+     if(value===4)await row.locator('.smart-set-options > summary').click();
+     await row.locator('[role=combobox]:visible').first().click();
+     await entry.getByRole('option',{name:String(value),exact:true}).click();
+    };
+    await editPain(rows.nth(3),4);
+    await entry.locator('.session-exercise .exercise-disclosure-toggle').nth(1).click();
+    await estimate.waitFor({state:'detached'});
+    assert.equal(await estimate.count(),0,await summary.innerText());
+    assert.match(await summary.innerText(),language==='en'?/Pain reported/:/דווח כאב/);
+    await editPain(rows.nth(1),4);
+    await entry.locator('.session-exercise .exercise-disclosure-toggle').nth(1).click();
+    await editPain(rows.nth(3),0);
+    assert.equal(await estimate.count(),0,'a second pain draft is still open');
+    await editPain(rows.nth(1),0);
+    assert.equal(await estimate.innerText(),previous);
+    assert.equal(await rows.nth(1).locator('.smart-set-fields input[type=number]').first().inputValue(),'105');
+    assert.equal(await entry.evaluate(()=>window.__sync.queuedSets.length),0);
+    assert.equal(writes,before+2);
+    console.log('PASS: unsubmitted pain held the saved estimate until both draft reports returned to zero.',language);
+   }
    count=0;
   }
   for(const [position,item] of workout.items.entries()){

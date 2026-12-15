@@ -1,7 +1,21 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';
-import {setEstimated1RM,nextSetLoad,previewNextSetLoad,automaticSetDraft,openingSetLoad} from '../lib/set-load.ts';import {platform,client} from './platform-db.mjs';import {defaultPrescription} from '../lib/training.ts';
+import {setEstimated1RM,nextSetLoad,previewNextSetLoad,automaticSetDraft,pendingSetLoadStatus,openingSetLoad} from '../lib/set-load.ts';import {platform,client} from './platform-db.mjs';import {defaultPrescription} from '../lib/training.ts';
 const item=(rpe=8)=>({...defaultPrescription('goblet'),name:'בדיקה',sets:2,reps:5,weight:100,targetRpe:8,results:[{done:true,amount:5,weight:100,actualRpe:rpe},{done:false,amount:5,weight:100,actualRpe:null}]});
 const session={before:0,after:null};
+
+test('local pain in a different set suspends preview and auto-fill without changing recorded loads',()=>{
+ const exercise=item(6),current={...session,items:[exercise],hasDraftPain:true};
+ const before=structuredClone(exercise);
+ const draft={...exercise.results[1],targetRpe:8,weight:105,weightSource:'automatic'};
+ const preview=previewNextSetLoad(exercise,0,current,exercise.results[0]);
+ assert.equal(preview.weight,null);
+ assert.match(preview.text,/כאב/);
+ assert.equal(automaticSetDraft(exercise,1,current,{...draft,amount:7}).weight,105);
+ assert.deepEqual(pendingSetLoadStatus(exercise,1,current,draft),{state:'review',recommendation:null});
+ assert.deepEqual(pendingSetLoadStatus(exercise,1,current,{...draft,weight:96.375,weightSource:'manual'}),{state:'manual',recommendation:null});
+ assert.equal(previewNextSetLoad(exercise,0,{...current,hasDraftPain:false},exercise.results[0]).weight,105);
+ assert.deepEqual(exercise,before);
+});
 
 const declining=()=>({...item(6),sets:4,results:[100,98,96].map(weight=>({done:true,amount:5,weight,actualRpe:6})).concat([{done:false,amount:5,weight:96,actualRpe:null}])});
 test('three declining working-set estimates prevent an increase without inventing a fatigue reduction',()=>{
