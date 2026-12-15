@@ -10,6 +10,7 @@ import * as training from '../lib/training.ts';
 import * as drafts from '../lib/workout-drafts.ts';
 import * as days from '../lib/workout-days.ts';
 import * as api from '../lib/api-response.ts';
+import {readTrainingBootstrap} from '../lib/training-bootstrap.ts';
 import {platform,client,coach} from './platform-db.mjs';
 const source=ts.transpileModule(readFileSync(new URL('../hooks/use-training.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 function device(){const records=new Map();return {records,async queueWorkoutSet(q){if(records.has(q.key))return false;records.set(q.key,structuredClone(q));return true;},async queuedWorkoutSets(owner){return [...records.values()].filter(q=>q.ownerId===owner).map(q=>structuredClone(q));},async acknowledgeQueuedSet(q){const old=records.get(q.key);if(old&&old.revision!==q.revision)return false;records.delete(q.key);return true;}};}
@@ -411,6 +412,70 @@ for(const variant of ['automatic','manual third','third draft','disabled','newer
  });
 }
 
+function useStoredAccess(s){
+ const fetch=s.fetch;
+ s.fetch=async(url,init)=>{
+  if(url!=='/api/training/bootstrap'||s.state.offline||s.state.denied)return fetch(url,init);
+  const data=await readTrainingBootstrap(s.f.db,client.userId);
+  // A stale program association can differ even with a valid entitlement.
+  if(s.state.alternateAccess)data.program.access=s.state.alternateAccess;
+  return Response.json(data);
+ };
+}
+for(const change of ['expired','coach disconnected','self to coached','coached to self','new assignment']){
+ test(`verified access change pauses queued and stale workout edits until restoration: ${change}`,async t=>{
+  const coached=change!=='expired'&&change!=='self to coached';
+  const s=await server(t,coached?[8,8,8]:8),storage=device();
+  useStoredAccess(s);
+  const render=mount(s,storage);
+  await render().refresh();const old=render(),session=old.feed.active;
+  const expiry=s.f.sql.prepare('UPDATE training_access SET self_until=? WHERE user_id=?');
+  const connection=s.f.sql.prepare('UPDATE care_connections SET active=? WHERE client_id=? AND staff_email=?');
+  s.state.offline=true;await render().refresh();assert.ok(await render().patch(action(0,57.125)));
+  const [pending]=storage.records.values();
+  if(change==='expired')expiry.run('2000-01-01',client.userId);
+  else if(change==='coach disconnected')connection.run(0,client.userId,coach.email);
+  else s.state.alternateAccess=change==='coached to self'?{mode:'self',programId:null,canStart:true}:{mode:'coached',programId:randomUUID(),canStart:true};
+  s.state.offline=false;assert.equal(await render().refresh(),true);
+  const paused=render();
+  assert.equal(paused.access.canStart,!!s.state.alternateAccess);
+  assert.equal(s.state.writes,0);assert.equal(paused.workoutAccessPaused,true);
+  assert.equal(paused.feed.active.id,session.id);assert.equal(paused.feed.active.completedSets,0);
+  assert.equal(paused.queuedSets.length,1);assert.equal(paused.syncIssue,true);
+  assert.equal(await old.patch(action(1,60)),null);
+  assert.equal(await paused.patch({action:'addSet',exerciseId:'bench',occurrenceId:'slot'}),null);
+  assert.equal(await paused.patch({action:'cancel'}),null);
+  s.state.offline=true;await render().refresh();
+  assert.equal(await render().patch(action(1,60)),null);
+  assert.deepEqual([...storage.records.values()],[pending]);assert.equal(s.state.writes,0);
+  if(change==='expired')expiry.run(old.access.selfUntil,client.userId);
+  else if(change==='coach disconnected')connection.run(1,client.userId,coach.email);
+  else delete s.state.alternateAccess;
+  s.state.offline=false;await render().refresh();
+  assert.equal(render().workoutAccessPaused,false);
+  assert.equal(s.state.writes,1);assert.equal(storage.records.size,0);
+  assert.equal(render().feed.active.completedSets,1);
+  assert.equal(render().feed.active.items[0].results[0].weight,57.125);
+ });
+}
+for(const closing of ['finish','cancel']){
+ test(`confirmed set recovered after access expires still permits ${closing}`,async t=>{
+  const s=await server(t),storage=device();useStoredAccess(s);
+  const render=mount(s,storage);await render().refresh();
+  s.state.loseResponse=true;await render().patch(action(0,55));
+  assert.equal(storage.records.size,1);assert.equal(s.state.writes,1);
+  s.f.sql.prepare("UPDATE training_access SET self_until='2000-01-01' WHERE user_id=?").run(client.userId);
+  await render().refresh();
+  assert.equal(storage.records.size,0);assert.equal(s.state.writes,1);
+  assert.equal(render().workoutAccessPaused,true);
+  assert.equal(await render().patch(action(1,60)),null);
+  assert.equal(storage.records.size,0);assert.equal(s.state.writes,1);
+  const saved=await render().patch({action:closing,after:0});
+  assert.equal(saved.status,closing==='finish'?'completed':'cancelled');
+  assert.equal(saved.completedSets,1);assert.equal(s.state.writes,2);
+  assert.equal(render().workoutAccessPaused,false);
+ });
+}
 test('denied bootstrap clears visible private data while keeping offline sets for the original account',async t=>{
  const s=await server(t),storage=device(),fetch=s.fetch;
  let restricted=false;

@@ -42,6 +42,15 @@ async function trainingResponse<T>(url: string, method = 'GET', body?: unknown, 
 async function request<T>(url:string,method='GET',body?:unknown,timeoutMs=15000,expectedOwner?:string):Promise<T>{
   return (await trainingResponse<T>(url,method,body,timeoutMs,expectedOwner)).value;
 }
+// Mirror the active-session check in trainingStore.patch. A verified change
+// pauses local edits too. The server still authorizes each individual write.
+function workoutPaused(session:TrainingSession|null,access?:TrainingAccess|null){
+  if(!session||!access)return false;
+  return access.canStart===false||
+    (access.mode==='coached'&&(session.planMode!=='coached'||session.programId!==access.programId))||
+    (access.mode==='self'&&session.planMode==='coached');
+}
+const inactiveProgram='האימון אינו שייך למסלול או לתוכנית הפעילים. אפשר לסיים או לבטל אותו.';
 const accountChanged=()=>new ApiError('לא ניתן לאמת את חשבון האימון. התחברו מחדש.',401);
 function verifiedTraining(data:TrainingBootstrap):TrainingBootstrap{
  const owner=data.feed?.ownerId;
@@ -107,7 +116,7 @@ export function useTraining() {
   const [legacy, setLegacy] = useState<LegacyLog[]>([]);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [feed, setFeed] = useState<TrainingFeed>(emptyFeed);
-  const currentServer=useRef<{ownerId?:string;session:TrainingSession|null}>({session:null});
+  const currentServer=useRef<{ownerId?:string;session:TrainingSession|null;access?:TrainingAccess}>({session:null});
   const [cachedDrafts,setCachedDrafts]=useState<Record<string,CachedSetDraft>>({});
   const pendingDrafts=useRef<Record<string,CachedSetDraft>>({});
   const [queuedSets,setQueuedSets]=useState<QueuedSet[]>([]),queueRef=useRef<QueuedSet[]>([]);
@@ -188,6 +197,9 @@ export function useTraining() {
           const unlocked=pendingActive&&(typeof navigator==='undefined'||!navigator.locks?.request);
           const replay=(entries:QueuedSet[])=>reconcileWorkoutQueue(owner,active,t.history,entries,
             async payload=>{
+              // Still acknowledge a matching receipt, even if access expired
+              // after the write. Only pending mutations reach this callback.
+              if(workoutPaused(active,p.access))throw new ApiError(inactiveProgram,403);
               if(payload.autoNextLoad&&active){
                 payload.autoNextLoad=await canAutofill(owner,active,payload.exerciseId,payload.occurrenceId,payload.setIndex,!!unlocked);
                 if(sequence!==refreshSequence.current)throw new Error('Workout refresh superseded');
@@ -236,7 +248,7 @@ export function useTraining() {
       }
       if(sequence!==refreshSequence.current)return false;
       pendingDrafts.current=recovered;setCachedDrafts(recovered);setReview(null);setFinishDrafts([]);
-      currentServer.current={ownerId:t.ownerId,session:t.active};
+      currentServer.current={ownerId:t.ownerId,session:t.active,access:p.access};
       // A verified, still-active workout can be edited and submitted again.
       setFinishAttempt(old=>old&&(old.ownerId!==t.ownerId||t.active?.id===old.id)?null:old);
       const effectiveSplit=p.split??(p.items.some(i=>workoutDayId(i)!=='1')?{kind:'custom' as const,days:splitDays('custom',Math.max(...p.items.map(i=>Number(workoutDayId(i))))),version:0}:null);setSplit(effectiveSplit);setSelectedPlanDay(old=>effectiveSplit?.days.some(d=>d.id===old)?old:'1');setWorkoutPreference(p.workoutPreference);setPlan(p.items); setAccess(p.access); setFeed(t); setLegacy(logs); setFavorites(loadedFavorites); setAuth('ready'); return true;
@@ -407,6 +419,7 @@ export function useTraining() {
    const commit=async()=>{
     const session=currentServer.current.session;
     if (!feed.active||!session||!feed.ownerId||currentServer.current.ownerId!==feed.ownerId||session.id!==feed.active.id) return null;
+    if(!closing&&workoutPaused(session,currentServer.current.access)){setNotice(inactiveProgram);return null;}
     if(session.version!==feed.active.version){setNotice('גרסת האימון השתנתה. בדקו את הערכים המעודכנים לפני השמירה.');return null;}
     const explicitSet=action.action==='set'&&!onStarted;
     if(!explicitSet&&(offlineRef.current||queueRef.current.some(q=>q.sessionId===session.id))){setNotice('יש סטים הממתינים לסנכרון. סנכרנו לפני שינוי או סיום האימון.');return null;}
@@ -579,6 +592,6 @@ export function useTraining() {
     return saved;
   });
  const saveSplit=async(value:ProgramSplit)=>{let failure:Error|undefined;const saved=await mutate(async()=>{const result=await write<{split:ProgramSplit}>('/api/program','POST',{...value,action:'split'});setSplit(result.split);setSelectedPlanDay('1');setNotice('חלוקת האימונים נשמרה. כעת בחרו תרגילים לכל אימון.');return true;},error=>{failure=error;});if(failure)throw failure;return saved;};
-  return {finishReview,dismissFinishReview,checkingFinish,exerciseReview,finishDrafts,resumeStatus,offline,queuedSets:queuedSets.filter(q=>q.ownerId===feed.ownerId),syncIssue,discardQueuedSet,split,saveSplit,selectedPlanDay,setSelectedPlanDay,workoutPreference,saveWorkoutPreference,access,plan,legacy,favorites,feed,auth,notice,startError,busy:busy||refreshing,notify,refresh,savePlan,add,remove,useTemplate,toggleFavorite,start,patch,followup,correctCompletedSet,recoverSetDraft,rememberSetDraft,discardSetDraft,currentSetSnapshot};
+  return {workoutAccessPaused:workoutPaused(feed.active,access),finishReview,dismissFinishReview,checkingFinish,exerciseReview,finishDrafts,resumeStatus,offline,queuedSets:queuedSets.filter(q=>q.ownerId===feed.ownerId),syncIssue,discardQueuedSet,split,saveSplit,selectedPlanDay,setSelectedPlanDay,workoutPreference,saveWorkoutPreference,access,plan,legacy,favorites,feed,auth,notice,startError,busy:busy||refreshing,notify,refresh,savePlan,add,remove,useTemplate,toggleFavorite,start,patch,followup,correctCompletedSet,recoverSetDraft,rememberSetDraft,discardSetDraft,currentSetSnapshot};
 }
 export type TrainingController = ReturnType<typeof useTraining>;

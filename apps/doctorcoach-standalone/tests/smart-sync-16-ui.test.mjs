@@ -79,3 +79,17 @@ for(const language of ['he','en'])test('interrupted replay waits for verificatio
   assert.equal(confirmed.nodes.find(n=>n.type==='button').props.disabled,offline);
  }
 });
+
+for(const language of ['he','en'])test('paused workout offers an access recheck and keeps the queued values '+language,async()=>{
+ const renderPaused=queuedSets=>render(language,{workoutAccessPaused:true,syncIssue:queuedSets.length>0,offline:false,queuedSets});
+ for(const queued of [[],[q]]){
+  const r=renderPaused(queued);
+  assert.ok(r.text.includes(language==='he'?'הגישה':'access'));
+  assert.ok(r.nodes.some(n=>n.props?.['data-access-paused']));
+  assert.equal(r.text.includes('30 kg'),queued.length>0);
+  assert.doesNotMatch(r.text,/Offline — device logging|תיעוד במכשיר/);
+  const retry=r.nodes.find(n=>n.type==='button'&&n.props.children.includes(language==='he'?'בדיקת גישה מחדש':'Recheck access'));
+  await retry.props.onClick();
+  assert.deepEqual(r.calls,['refresh']);
+ }
+});

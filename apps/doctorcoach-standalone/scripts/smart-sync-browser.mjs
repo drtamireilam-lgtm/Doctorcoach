@@ -76,7 +76,19 @@ try{
  const queue=await page.evaluate(async()=>({own:(await window.__cache.queuedWorkoutSets('client')).length,other:(await window.__cache.queuedWorkoutSets('other')).length}));assert.deepEqual(queue,{own:2,other:0});
  // Close the page without reconnecting. Fresh authenticated load replays the durable queue.
  await page.close();await context.setOffline(false);const reload=await context.newPage();
- // Simulate a cookie switch between bootstrap and the first queued PATCH.
+ // The owner returns after access expired. Only confirmed sets count.
+ await reload.route('**/api/training/bootstrap',async route=>route.fulfill({json:{
+  program:{...program,access:{...program.access,canStart:false,canBuild:false}},
+  feed:await f.training.feed(client.userId),logs:[],favorites:[]
+ }}),{times:1});
+ await reload.goto(origin+'/?lang='+language);
+ await reload.waitForFunction(()=>window.__sync?.workoutAccessPaused&&!window.__sync.busy);
+ assert.equal(writes,0);
+ assert.equal(await reload.locator('.set-save').count(),0);
+ assert.match(await reload.locator('.workout-summary').innerText(),/0\s*\/\s*3/);
+ assert.equal(await reload.locator('.dc-workout-sync-entry').count(),2);
+ assert.equal(await reload.evaluate(async()=>(await window.__cache.queuedWorkoutSets('client')).length),2);
+ // On recheck access is restored, then the cookie switches before the first queued PATCH.
  let attempted=0;
  await reload.route('**/api/training',async route=>{
   attempted++;
@@ -84,7 +96,7 @@ try{
   assert.equal(route.request().headers()['x-dc-training-owner'],encodeURIComponent(client.userId));
   await route.fulfill({status:401,json:{error:'synthetic account changed'}});
  },{times:1});
- await reload.goto(origin+'/?lang='+language);
+ await reload.locator('[data-access-paused]').getByRole('button',{name:language==='he'?'בדיקת גישה מחדש':'Recheck access'}).click();
  await reload.waitForFunction(()=>window.__sync?.auth==='required'&&!window.__sync.busy);
  assert.equal(attempted,1);assert.equal(writes,0);
  assert.equal(await reload.evaluate(()=>window.__sync.feed.active),null);
