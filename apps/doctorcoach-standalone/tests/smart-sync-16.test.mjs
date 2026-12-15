@@ -182,6 +182,28 @@ test('resuming a prescribed sequence requires the exact preceding sets and revis
  }
 });
 
+test('retry of a late first target verifies the blank on an already completed set',()=>{
+ const blank={...session,items:[{...item,targetRpe:null}]};
+ const active=apply(blank,action(0,{targetRpe:null}));
+ const first=prepareQueuedSet('owner',active,action(1,{targetRpe:8}));
+ const next=prepareQueuedSet('owner',active,action(2,{targetRpe:7.5}),[first]);
+ const server=apply(active,action(1,first.desired));
+ server.items[0].targetRpe=8;
+ server.items[0].targetRpes=[null,8,8];
+ assert.equal(matchQueuedSet(next,'owner',server),'pending');
+ for(const completedBefore of [undefined,null,{},[],[0,0],[1],[2],[-1],[3]]){
+  const damaged={...next,predecessor:{...next.predecessor,completedBefore}};
+  assert.equal(matchQueuedSet(damaged,'owner',server),'conflict');
+ }
+ for(const variant of ['changed target','reopened','extra revision']){
+  const changed=structuredClone(server);
+  if(variant==='changed target')changed.items[0].targetRpes[0]=8;
+  if(variant==='reopened')changed.items[0].results[0].done=false;
+  if(variant==='extra revision')changed.version++;
+  assert.equal(matchQueuedSet(next,'owner',changed),'conflict',variant);
+ }
+});
+
 test('retry infers a shared target only from the exact per-set expansion, including untouched sets',()=>{
  const active={...session,plannedSets:5,items:[{...item,sets:5,targetRpe:null,results:Array.from({length:5},()=>({...item.results[0]}))}]};
  const queue=[];

@@ -18,7 +18,7 @@ export async function withDraftLock<T>(sessionId:string,mode:'shared'|'exclusive
 type Snapshot=SetDraftFields&{done:boolean};
 type SetLocation=Pick<SetDraftContext,'occurrenceId'|'exerciseId'|'setIndex'>;
 type OtherSet=SetLocation&{fingerprint:string;desired:Snapshot};
-type Predecessor={version:number;desired:Snapshot;earlier?:Snapshot[];sharedTarget?:true;otherSets?:OtherSet[]};
+type Predecessor={version:number;desired:Snapshot;earlier?:Snapshot[];sharedTarget?:true;completedBefore?:number[];otherSets?:OtherSet[]};
 export type QueuedSet=SetDraftContext&{key:string;revision:string;createdAt:number;fingerprint:string;baseVersion?:number;base:Snapshot;desired:Snapshot;predecessor?:Predecessor;nextLoad?:{version:number;step:number;priorExercise?:OtherSet&{key:string;revision:string}}};
 export type QueueMatch='pending'|'acknowledged'|'conflict';
 const snapshot=(item:SessionExercise,index:number):Snapshot=>({...setDraftFields({...item.results[index],targetRpe:targetRpeForSet(item,index)}),done:item.results[index].done});
@@ -51,11 +51,12 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
   const needsProof=!mixed||(sharedTarget&&target!==prefix[0]?.desired?.targetRpe);
   if(prefix.length&&needsProof&&new Set(queue.map(q=>q.key)).size===queue.length&&
      queue.every(prior=>matchQueuedSet(prior,ownerId,session)==='pending'&&prior.desired.done)&&
-     prefix.every((prior,i)=>prior.exerciseId===ctx.exerciseId&&prior.setIndex===ctx.setIndex-prefix.length+i&&prior.desired.targetRpe!==null)){
+     prefix.every((prior,i)=>prior.exerciseId===ctx.exerciseId&&prior.setIndex===ctx.setIndex-prefix.length+i&&(sharedTarget||prior.desired.targetRpe!==null))){
    const result=(q:QueuedSet)=>({...setDraftFields(q.desired),done:true});
    const earlier=prefix.map(result);
    const desired=earlier.pop()!;
    predecessor={version:session.version,desired,...(earlier.length?{earlier}:{}),...(sharedTarget?{sharedTarget:true}:{})};
+   if(sharedTarget&&item.results.some(r=>r.done))predecessor.completedBefore=item.results.flatMap((r,i)=>r.done?[i]:[]);
    if(mixed)predecessor.otherSets=queue.filter(q=>q.occurrenceId!==ctx.occurrenceId).map(otherSet);
   }
  }
@@ -114,7 +115,7 @@ function confirmedPrefix(q:QueuedSet,session:TrainingSession,minCount:number){
  const item=find(session,q);
  if(!item)return;
  const prefix=[...earlier,prior.desired];
- if(prefix.every((expected,i)=>validSnapshot(expected)&&expected.done&&expected.targetRpe!==null&&
+ if(prefix.every((expected,i)=>validSnapshot(expected)&&expected.done&&(prior.sharedTarget===true||expected.targetRpe!==null)&&
     same(snapshot(item,q.setIndex-prefix.length+i),expected)))return {version:prior.version,prefix};
 }
 function confirmedExercisePair(q:QueuedSet,session:TrainingSession,acknowledged:QueuedSet[]){
@@ -135,13 +136,21 @@ function confirmedSharedTarget(q:QueuedSet,session:TrainingSession){
  if(!confirmed)return false;
  // Older adjacent pairs could only establish a single exercise-wide target.
  if(prior.sharedTarget!==true)return prior.earlier===undefined&&!item.targetRpes&&item.targetRpe===prior.desired.targetRpe;
- // The first edit sets the default. A later differing target expands it to
- // per-set targets. Verify that expansion, including sets outside the queue.
- const {prefix}=confirmed,initial=prefix[0].targetRpe,start=q.setIndex-prefix.length;
- if(item.targetRpe!==initial)return false;
- if(!prefix.some(set=>set.targetRpe!==initial))return !item.targetRpes;
+ // The first non-empty target applies only to unfinished sets. Account for
+ // both earlier queued blanks and sets already completed before disconnect.
+ const {prefix}=confirmed,start=q.setIndex-prefix.length;
+ const initial=prefix.find(set=>set.targetRpe!==null)?.targetRpe;
+ if(initial==null||item.targetRpe!==initial)return false;
+ const done=prior.completedBefore===undefined?[]:prior.completedBefore;
+ if(!Array.isArray(done)||done.length>item.sets||
+    !done.every((n,i)=>Number.isInteger(n)&&item.results[n]?.done&&(i===0||n>done[i-1])))return false;
+ if(!done.length&&!prefix.some(set=>set.targetRpe!==initial))return !item.targetRpes;
  const targets=item.targetRpes;
- return targets?.length===item.sets&&item.results.every((_,i)=>targets[i]===(prefix[i-start]?.targetRpe??initial));
+ return targets?.length===item.sets&&item.results.every((result,i)=>{
+  const edit=prefix[i-start];
+  if(edit)return targets[i]===edit.targetRpe;
+  return result.done===done.includes(i)&&targets[i]===(result.done?null:initial);
+ });
 }
 export function matchQueuedSet(q:QueuedSet,owner:string,session:TrainingSession|null,confirmedDefault?:number):QueueMatch{
  const current=serverSetForQueue(q,owner,session)?.fields;
@@ -180,7 +189,8 @@ export function localWorkoutView(session:TrainingSession|null,owner:string|undef
    ?selected.find(q=>q.desired.targetRpe!==null)?.desired.targetRpe:undefined;
   const targets=Array.from({length:item.sets},(_,i)=>{
    const queued=selected.find(q=>q.setIndex===i);
-   return queued?queued.desired.targetRpe:initial??targetRpeForSet(item,i);
+   if(queued)return queued.desired.targetRpe;
+   return initial!=null&&!item.results[i].done?initial:targetRpeForSet(item,i);
   });
   return {...item,targetRpes:targets,results:item.results.map((result,i)=>{const q=selected.find(q=>q.setIndex===i);if(!q)return result;const {targetRpe:_target,...fields}=q.desired;return fields;})};
  });

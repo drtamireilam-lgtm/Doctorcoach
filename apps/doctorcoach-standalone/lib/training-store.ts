@@ -189,7 +189,15 @@ export function trainingStore(db: D1Database,config:ProgramAuthorConfig={}) {
          if(target!==targetRpeForSet(item,index)){
           if(session.planMode==='coached')throw new TrainingError('יעד המאמץ נקבע על ידי המאמן.',403);
           if(item.results[index].done)throw new TrainingError('לא ניתן לשנות יעד של סט שכבר בוצע.',409);
-          items=items.map(i=>i!==item?i:!i.targetRpes&&i.targetRpe==null?{...i,targetRpe:target}:{...i,targetRpes:Array.from({length:i.sets},(_,j)=>j===index?target:targetRpeForSet(i,j))});
+          items=items.map(i=>{
+           if(i!==item)return i;
+           // A first target can guide the remaining sets, never rewrite a completed set.
+           if(!i.targetRpes&&i.targetRpe==null){
+            const targets=i.results.some(r=>r.done)?i.results.map(r=>r.done?null:target):undefined;
+            return {...i,targetRpe:target,...(targets?{targetRpes:targets}:{})};
+           }
+           return {...i,targetRpes:i.results.map((_,j)=>j===index?target:targetRpeForSet(i,j))};
+          });
          }
         }
         items = updateSet(items, payload);

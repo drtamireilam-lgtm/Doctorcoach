@@ -526,6 +526,62 @@ for(const variant of ['manual draft','autosave','memory only','storage error','o
  }
 });
 
+for(const variant of ['online','projection','lost second','all offline','out of order','manual next'])test('late first target keeps a completed set untargeted: '+variant,async t=>{
+ const s=await server(t,null),storage=device(),render=mount(s,storage);
+ await render().refresh();
+ const early=variant==='out of order'?2:0;
+ const targets=item=>Array.from(item.results,(_,i)=>training.targetRpeForSet(item,i));
+ if(variant==='all offline'){s.state.offline=true;await render().refresh();}
+ await render().patch({...action(early,100),targetRpe:null,actualRpe:9});
+ if(variant==='manual next')await render().patch({...action(2,94.375),targetRpe:null,actualRpe:null,done:false});
+ if(variant==='projection'||variant==='lost second'){s.state.offline=true;await render().refresh();}
+ const second=await render().patch({...action(1,96.375),actualRpe:6,autoNextLoad:true,step:2.5});
+ const expected=early===2?[8,8,null]:[null,8,8];
+ if(variant==='projection'){
+  assert.deepEqual(targets(second.items[0]),expected);
+  assert.deepEqual(targets(render().feed.active.items[0]),[null,null,null]);
+  return;
+ }
+ const interrupt=s.state.offline;
+ if(interrupt){
+  await render().patch({...action(2,95.125),targetRpe:7.5});
+  orderMixedEdits(storage);
+  const request=s.fetch;
+  s.state.offline=false;
+  const reconnect=mount({...s,fetch:(url,init)=>{
+   if(init.method==='PATCH'&&JSON.parse(init.body).setIndex===1)s.state.loseResponse=true;
+   return request(url,init);
+  }},storage);
+  await reconnect().refresh();
+  assert.equal(s.state.writes,2);
+  assert.equal(storage.records.size,2);
+  expected[2]=7.5;
+ }
+ const retry=mount(s,storage);await retry().refresh();
+ assert.equal(storage.records.size,0);
+ const item=retry().feed.active.items[0];
+ assert.deepEqual(targets(item),expected);
+ assert.equal(item.results[early].actualRpe,9);
+ if(early===0){
+  const next=item.results[2];
+  if(interrupt||variant==='manual next')assert.deepEqual([next.weight,next.weightSource],[interrupt?95.125:94.375,'manual']);
+  else assert.deepEqual([next.weight,next.weightSource],[100,'automatic']);
+ }
+ assert.equal(s.state.writes,interrupt||variant==='manual next'?3:2);
+ if(variant==='online'||variant==='manual next'){
+  const corrected=await retry().patch({...action(1,96.375),actualRpe:9,autoNextLoad:true,step:2.5});
+  const row=corrected.items[0];
+  assert.deepEqual(targets(row),expected);
+  assert.equal(row.results[1].actualRpe,9);
+  assert.equal(row.results[2].weight,variant==='manual next'?94.375:95);
+ }
+ await retry().patch({action:'finish',after:0});
+ const reopened=mount(s,storage);await reopened().refresh();
+ assert.equal(reopened().feed.history.length,1);
+ assert.deepEqual(targets(reopened().feed.history[0].items[0]),expected);
+ assert.equal(reopened().feed.history[0].items[0].results[early].actualRpe,9);
+});
+
 for(const variant of ['projection','inherited','override','response lost','other target','other weight'])test('first independent target while offline: '+variant,async t=>{
  const s=await server(t,null),storage=device(),render=mount(s,storage);
  await render().refresh();s.state.offline=true;await render().refresh();
