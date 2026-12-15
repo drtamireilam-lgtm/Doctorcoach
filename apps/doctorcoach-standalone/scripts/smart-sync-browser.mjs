@@ -392,6 +392,32 @@ try{
    assert.equal(writes,3);
    await voice('transcript').fill(transcript);
   }
+  if(index===1){
+   // Editing a reviewed report must not relabel the same number in another unit.
+   const settings=reload.locator('.workout-exercise-settings').first();
+   if(!await settings.evaluate(d=>d.open))await settings.locator('summary').first().click();
+   const picker=settings.locator('.load-unit-picker select');
+   const bare=he?'משקל 125 חזרות 8 אר אי אר 3.5':'weight 125 reps 8 RIR 3.5';
+   assert.equal(await voice('transcript').inputValue(),transcript);
+   await voice('transcript').fill(bare);
+   await voice('review').click();
+   const weightLabel=voice('values').locator('strong').first();
+   assert.equal(await weightLabel.innerText(),'125 kg');
+   await picker.selectOption('lb');
+   assert.equal(await weightLabel.innerText(),'275.5778 lb');
+   await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).click();
+   await voice('review').click();
+   assert.equal(await voice('apply').count(),0,'a change of unit requires clarification');
+   assert.match(await voice('input').getByRole('alert').innerText(),he?/קילו.*פאונד/:/kg.*lb/);
+   assert.equal(await voice('transcript').inputValue(),bare);
+   assert.equal(writes,3+index);
+   await voice('transcript').fill(transcript);
+   await voice('review').click();
+   assert.equal(await weightLabel.innerText(),'275.5778 lb');
+   await picker.selectOption('kg');
+   await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).click();
+   console.log('PASS: changed display unit requires explicit mass on transcript edit.',language);
+  }
   assert.equal(await voice('transcript').inputValue(),transcript);
   await voice('review').click();
   await voice('values').waitFor();

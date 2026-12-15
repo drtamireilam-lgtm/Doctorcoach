@@ -15,6 +15,14 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
  const timeout=useRef<ReturnType<typeof setTimeout>|null>(null),stopping=useRef(false);
  const root=useRef<HTMLElement|null>(null),entry=useRef<HTMLTextAreaElement|null>(null),recognizer=useRef<LocalRecognition|null>(null),token=useRef(0),pending=useRef(false),applying=useRef(false);
  const active=stage!=='idle',disabled=busy||saving;
+ // Display preferences can change in a different tab while speech is pending.
+ // Keep a reviewed mass in kg. Re-parsing an existing transcript after a
+ // switch needs an explicit unit, even if the display later switches back.
+ const implicitUnit=useRef<LoadUnit|null>(displayUnit);
+ useEffect(()=>{
+  if(!active&&!text.trim())implicitUnit.current=displayUnit;
+  else if(implicitUnit.current!==displayUnit)implicitUnit.current=null;
+ },[active,text,displayUnit]);
  function clearRecognitionTimeout(){stopping.current=false;if(timeout.current!==null){clearTimeout(timeout.current);timeout.current=null;}}
  function abort(){clearRecognitionTimeout();token.current++;pending.current=false;const r=recognizer.current;recognizer.current=null;if(r){r.onresult=null;r.onend=null;r.onerror=null;r.onstart=null;try{r.abort();}catch{}}}
  useEffect(()=>{
@@ -89,7 +97,9 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
  };
  const close=()=>{if(disabled)return;if((text.trim()||active)&&!window.confirm(t('לבטל את הדיווח הקולי שלא נשמר?','Discard this unsaved voice report?')))return;abort();onClose();};
  const amountLabel=unit==='reps'?t('חזרות','Reps'):unit==='seconds'?t('שניות','Seconds'):t('דקות','Minutes');
- const parse=()=>{const parsed=parseSetDictation(text,{unit,displayUnit,perSide});if(parsed.ok){setReview(parsed.values);setError('');}else setError(({incomplete:t('יש לציין משקל, כמות ו־RPE או RIR.','Specify weight, amount and RPE or RIR.'),decimal:t('בדקו את הפסיק. לחצי כתבו 0.5. בין שדות הוסיפו רווח אחרי הפסיק.','Check the comma. Write 0.5 for half. Between fields, add a space after the comma.'),ambiguous:t('הדיווח אינו חד משמעי. השאירו ערך אחד לכל שדה.','Report is ambiguous. Use one value per field.'),invalid:t('אחד הערכים מחוץ לטווח התקין.','A value is outside the allowed range.'),unit:t('יחידת הכמות אינה מתאימה לתרגיל.','Amount unit does not match this exercise.'),basis:t('המשקל הכולל / לכל צד אינו תואם להגדרת התרגיל.','Total/per-side load does not match the exercise.')})[parsed.reason]);};
+ const parse=()=>{const parsed=parseSetDictation(text,{unit,displayUnit,perSide,requireMassUnit:implicitUnit.current!==displayUnit});if(parsed.ok){setReview(parsed.values);setError('');}else setError(({
+  massUnit:t('יחידת התצוגה השתנתה. הוסיפו קילו או פאונד אחרי המשקל ובדקו שוב.','The display unit changed. Add kg or lb after the weight and review again.'),
+  incomplete:t('יש לציין משקל, כמות ו־RPE או RIR.','Specify weight, amount and RPE or RIR.'),decimal:t('בדקו את הפסיק. לחצי כתבו 0.5. בין שדות הוסיפו רווח אחרי הפסיק.','Check the comma. Write 0.5 for half. Between fields, add a space after the comma.'),ambiguous:t('הדיווח אינו חד משמעי. השאירו ערך אחד לכל שדה.','Report is ambiguous. Use one value per field.'),invalid:t('אחד הערכים מחוץ לטווח התקין.','A value is outside the allowed range.'),unit:t('יחידת הכמות אינה מתאימה לתרגיל.','Amount unit does not match this exercise.'),basis:t('המשקל הכולל / לכל צד אינו תואם להגדרת התרגיל.','Total/per-side load does not match the exercise.')})[parsed.reason]);};
  async function apply(){if(!review||active||disabled||applying.current)return;applying.current=true;setSaving(true);try{const failure=await onApply(review);if(failure)setError(failure);}finally{applying.current=false;setSaving(false);}}
  return <section ref={root} className="panel care-form set-voice-input" data-set-voice-input data-no-translate>
   <div className="care-row"><strong>{t('דיווח קולי','Voice report')} · {t('סט','Set')} {index+1} · <bdi>{name}</bdi></strong><button className="button secondary" type="button" disabled={disabled} onClick={close}><X size={16}/>{t('סגירה','Close')}</button></div>

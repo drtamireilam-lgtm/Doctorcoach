@@ -3,7 +3,7 @@ import {toKg,type LoadUnit} from './load-units.ts';
 import type {Unit} from './training.ts';
 
 export type SetVoiceValues={weight:number;amount:number;actualRpe:number};
-export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'incomplete'|'ambiguous'|'decimal'|'invalid'|'unit'|'basis'};
+export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'incomplete'|'ambiguous'|'decimal'|'invalid'|'unit'|'massUnit'|'basis'};
 type Field='weight'|'amount'|'effort';
 type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string};
 const limits={reps:100,seconds:3600,minutes:180};
@@ -32,7 +32,7 @@ function normalizeHundreds(text:string){
  });
 }
 /** Interpret actual performed values only. No target, pain score or plan is modified. */
-export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:LoadUnit;perSide?:boolean}):SetVoiceResult{
+export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:LoadUnit;perSide?:boolean;requireMassUnit?:boolean}):SetVoiceResult{
  if(!text.trim()||text.length>600)return {ok:false,reason:'incomplete'};
  // A dot between an acronym and a digit could be punctuation or a decimal.
  // Ask for clarification instead of turning RIR.5 into five reserves.
@@ -82,6 +82,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  if(!w||!a||!e)return {ok:false,reason:'incomplete'};
  const perSide=!!w.basis&&/^(per side|each side|לכל צד)$/iu.test(w.basis);
  if(w.basis&&perSide!==!!options.perSide)return {ok:false,reason:'basis'};
+ if(options.requireMassUnit&&!w.unit)return {ok:false,reason:'massUnit'};
  const weightKg=toKg(w.value,w.unit?massOf(w.unit):options.displayUnit);
  const sourceUnit=unitOf(a.unit??'');let n=a.value;
  if(sourceUnit!==options.unit){if(sourceUnit==='reps'||options.unit==='reps')return {ok:false,reason:'unit'};n=sourceUnit==='minutes'?n*60:n/60;}

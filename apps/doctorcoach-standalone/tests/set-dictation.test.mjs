@@ -99,3 +99,20 @@ test('natural phrasing still rejects corrections, competing loads, targets and m
   'one hundred kg for eight minutes at RPE 7','one hundred kg for eight reps at RPE 7 at',
  ])assert.equal(parseSetDictation(text,opts).ok,false,text);
 });
+
+test('after a display unit change, only an explicit mass can resolve an in-progress report',()=>{
+ for(const [bare,kg,lb] of [
+  ['weight 125 reps 8 RIR 3.5','kg','lb'],
+  ['משקל 125 חזרות 8 אר אי אר 3.5','קילו','פאונד'],
+ ]){
+  for(const displayUnit of ['kg','lb']){
+   const settings={...opts,displayUnit,requireMassUnit:true};
+   assert.deepEqual(parseSetDictation(bare,settings),{ok:false,reason:'massUnit'});
+   for(const [label,weight] of [[kg,125],[lb,56.69904625]]){
+    assert.deepEqual(parseSetDictation(bare.replace('125','125 '+label),settings),
+     {ok:true,values:{weight,amount:8,actualRpe:6.5}});
+   }
+   assert.equal(parseSetDictation(bare,{...opts,displayUnit}).values.weight,displayUnit==='kg'?125:56.69904625);
+  }
+ }
+});
