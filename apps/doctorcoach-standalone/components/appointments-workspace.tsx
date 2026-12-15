@@ -14,7 +14,7 @@ import {Checkbox} from './ui/checkbox';
 import {careRequest,useCareAction,useCareResource} from '../hooks/use-care';
 import {useServiceCatalog} from '../hooks/use-services';
 import {CareConfirm,CareFeedback,CareGate,CareSelect} from './care-ui';
-import {appointmentDate,appointmentStates,calendarEvent,israelAppointmentTime,paymentStates,calendarMutationFeedback,type AppointmentMutationResult} from '../lib/appointments';
+import {traineeAppointmentPageSize,appointmentDate,appointmentStates,calendarEvent,israelAppointmentTime,paymentStates,calendarMutationFeedback,type AppointmentMutationResult} from '../lib/appointments';
 import type {Appointment} from '../lib/appointments';
 import {providerNames,servicePrice} from '../lib/services';
 function saveCalendar(appointment:Appointment){const url=URL.createObjectURL(new Blob([calendarEvent(appointment)],{type:'text/calendar;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='DoctorCoach-appointment.ics';a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);}
@@ -43,22 +43,34 @@ function ConsultationHistory(){
 export function AppointmentsWorkspace({manage=false,initialServiceId=''}:{manage?:boolean;initialServiceId?:string}){
  const {language}=useLanguage();
  const [view,setView]=useState('active'),[offset,setOffset]=useState(0);
- const resource=useCareResource<AppointmentPage>('/api/appointments'+(manage?'?manage=1&view=active&offset='+offset:''));
+ const resource=useCareResource<AppointmentPage>('/api/appointments'+(manage?'?manage=1&view=active&offset='+offset:offset?'?offset='+offset:''));
  const [requestOpen,setRequestOpen]=useState(!!initialServiceId),[query,setQuery]=useState(''),[provider,setProvider]=useState('all');
  useEffect(()=>{if(initialServiceId)setRequestOpen(true);},[initialServiceId]);
  const groups=appointmentGroups(resource.data?.appointments??[],query,provider);
+ const history:Appointment[]=[],active:Appointment[]=[];
+ if(!manage)for(const visit of resource.data?.appointments??[]){
+  const closed=['completed','cancelled','no_show'].includes(visit.state);
+  if(closed&&(!visit.feedbackRequestedAt||visit.feedbackRespondedAt))history.push(visit);
+  else active.push(visit);
+ }
  const renderCards=(rows:Appointment[])=>rows.map(a=><AppointmentCard key={a.id+'-'+a.version} appointment={a} manage={manage} canComplete={resource.data?.canComplete??false} reload={resource.reload}/>);
  return <Localize><section className="care-stack">{manage&&resource.data?.canConfigureCalendar!==false&&<details className="panel"><summary>חיבור וסנכרון Google Calendar</summary><GoogleCalendarSettings/></details>}
  <div className="care-row"><h2><CalendarDays size={22}/>{manage?'ניהול בקשות ותורים':'התורים שלי'}</h2><button className="text-button" onClick={resource.reload} disabled={resource.loading}>רענון</button></div>
  {manage&&<><p className="care-pill" role="status">בקשות חדשות הממתינות לאישור: {resource.data?.pendingCount??groups.pending.length}</p><div className="care-actions" aria-label="תצוגת ייעוצים"><button className={'button '+(view==='active'?'primary':'secondary')} aria-pressed={view==='active'} onClick={()=>setView('active')}>ייעוצים פעילים</button><button className={'button '+(view==='history'?'primary':'secondary')} aria-pressed={view==='history'} onClick={()=>setView('history')}>היסטוריית ייעוצים</button></div></>}
+ {/* Keep an unfinished request mounted across page reads, hidden until the response is verified. */}
+ {!manage&&(resource.data||resource.loading)&&<details hidden={!resource.data} className="panel appointment-request-toggle" open={requestOpen} onToggle={e=>setRequestOpen(e.currentTarget.open)}><summary>בקשה לתור חדש</summary><AppointmentRequest reload={()=>offset?setOffset(0):resource.reload()} initialServiceId={initialServiceId}/></details>}
  {manage&&view==='history'?<ConsultationHistory/>:!resource.data?<CareGate {...resource} section={manage?'team':'appointments'}/>:<>
  {resource.error&&<CareFeedback error={resource.error}/>}
  {manage?<><div className="panel appointment-list-tools"><label className="care-field">חיפוש לפי מתאמן או שירות<input type="search" value={query} maxLength={100} onChange={e=>setQuery(e.target.value)}/></label><CareSelect label="נותן השירות" value={provider} onChange={setProvider} options={[{value:'all',label:translateText('כולם',language)},...Object.entries(providerNames).map(([value,label])=>({value,label:translateText(label,language)}))]}/></div>
  {([['pending','ממתינים לאישור'],['upcoming','ייעוצים קרובים'],['attention','דורשים טיפול']] as const).map(([group,label])=><section className="care-stack" key={group} aria-label={label}><h3>{label} ({groups[group].length})</h3>{renderCards(groups[group])}{!groups[group].length&&<p className="panel care-empty">אין ייעוצים בקטגוריה זו.</p>}</section>)}
  <div className="care-actions">{offset>0&&<button className="button secondary" onClick={()=>setOffset(Math.max(0,offset-100))}>העמוד הקודם</button>}{resource.data.nextOffset!=null&&<button className="button secondary" onClick={()=>setOffset(resource.data!.nextOffset!)}>העמוד הבא</button>}</div>
- </>:<><details className="panel appointment-request-toggle" open={requestOpen} onToggle={e=>setRequestOpen(e.currentTarget.open)}><summary>בקשה לתור חדש</summary><AppointmentRequest reload={resource.reload} initialServiceId={initialServiceId}/></details>
- {renderCards(resource.data.appointments.filter(a=>!['completed','cancelled','no_show'].includes(a.state)||a.feedbackRequestedAt&&!a.feedbackRespondedAt))}
- {resource.data.appointments.some(a=>['completed','cancelled','no_show'].includes(a.state))&&<details className="panel browse-advanced"><summary>תורים קודמים וביטולים</summary><div className="care-stack">{renderCards(resource.data.appointments.filter(a=>['completed','cancelled','no_show'].includes(a.state)&&(!a.feedbackRequestedAt||a.feedbackRespondedAt)))}</div></details>}
- {!resource.data.appointments.length&&<p className="panel care-empty">התורים שלך יופיעו כאן לאחר שליחת בקשה.</p>}</>}
+ </>:<>
+ {(offset>0||resource.data.nextOffset!=null)&&<div className="care-actions">
+  {offset>0&&<button className="button secondary" disabled={resource.loading} onClick={()=>setOffset(Math.max(0,offset-traineeAppointmentPageSize))}>העמוד הקודם</button>}
+  {resource.data.nextOffset!=null&&<button className="button secondary" disabled={resource.loading} onClick={()=>setOffset(resource.data!.nextOffset!)}>העמוד הבא</button>}
+ </div>}
+ {renderCards(active)}
+ {history.length>0&&<details className="panel browse-advanced" open={offset>0}><summary>תורים קודמים וביטולים</summary><div className="care-stack">{renderCards(history)}</div></details>}
+ {offset===0&&!resource.data.appointments.length&&<p className="panel care-empty">התורים שלך יופיעו כאן לאחר שליחת בקשה.</p>}</>}
  </>}</section></Localize>;
 }

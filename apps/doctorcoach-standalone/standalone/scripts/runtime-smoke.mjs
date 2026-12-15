@@ -355,6 +355,24 @@ try{
  const approve=async(a,days)=>{cookies=doctorCookies;return json('/api/appointments',{action:'schedule',id:a.id,version:a.version,startsAt:new Date(Date.now()+days*86400000).toISOString()});};
  let approval=await approve(consultation,20);consultation=approval.appointment;assert.equal(approval.calendarSync.status,'disabled');assert.equal(consultation.state,'scheduled');
  consultation=(await approve(consultation,21)).appointment;
+ // The trainee must be able to reach an older scheduled visit even after many closures.
+ await db.prepare(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<50)
+   INSERT INTO care_appointments(id,client_id,client_name,service_id,title,provider,duration,price_agorot,preference,state,created_at,updated_at)
+   SELECT 'page-test-' || n,?,'Synthetic','medical-video','Synthetic','tamir',30,30000,'','cancelled',?,? FROM seq`)
+   .bind(owner,consultation.startsAt,consultation.startsAt).run();
+ cookies=firstCookies;
+ const myVisits=await json('/api/appointments');
+ assert.equal(myVisits.appointments[0].id,consultation.id);
+ assert.equal(myVisits.appointments.length,50);assert.equal(myVisits.nextOffset,50);
+ const olderVisits=await json('/api/appointments?offset=50');
+ assert.equal(olderVisits.nextOffset,null);assert.equal(olderVisits.appointments.length,1);
+ assert.equal(new Set([...myVisits.appointments,...olderVisits.appointments].map(a=>a.id)).size,51);
+ assert.equal((await request('/api/appointments?offset=-1')).status,400);
+ cookies=secondCookies;
+ assert.deepEqual((await json('/api/appointments?offset=50')).appointments,[]);
+ assert.equal((await json('/api/appointments')).nextOffset,null);
+ await db.prepare("DELETE FROM care_appointments WHERE client_id=? AND id LIKE 'page-test-%'").bind(owner).run();
+ cookies=doctorCookies;
  consultation=(await json('/api/appointments',{action:'cancel',id:consultation.id,version:consultation.version})).appointment;
  assert.equal(consultation.state,'cancelled');assert.equal((await json('/api/appointments?manage=1&view=history&status=cancelled&query=SYNTHETIC')).appointments.length,1);
  for(const action of ['complete','noShow']){
@@ -365,7 +383,12 @@ try{
   assert.ok(!(await json('/api/appointments?manage=1&view=active')).appointments.some(row=>row.id===a.id));
   assert.ok((await json('/api/appointments?manage=1&view=history&from=2000-01-01&to=2000-01-01')).appointments.some(row=>row.id===a.id));
  }
- assert.equal((await db.prepare('SELECT COUNT(*) n FROM appointment_status_history').first()).n,9);
+ // Synthetic history inserts also generate append-only audit rows.
+ const transitions=await db.prepare(`SELECT COUNT(*) AS total,
+    SUM(CASE WHEN appointment_id LIKE 'page-test-%' THEN 1 ELSE 0 END) AS seeded
+    FROM appointment_status_history`).first();
+ assert.equal(transitions.seeded,50);
+ assert.equal(transitions.total-transitions.seeded,9);
  console.log('PASS: built HTTP consultations request, pending count, approval, disabled Calendar, reschedule, cancel, explicit completion/no-show, scoped history/date search, transition audit and coach denial.');
 
  // Smart Import 3: actual built API + local D1 only; these are synthetic rows, not the missing user workbook.

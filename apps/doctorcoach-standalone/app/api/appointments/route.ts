@@ -12,12 +12,13 @@ const store=()=>appointmentsStore(getRawDb(),[clinicalEmails(),env.DOCTORCOACH_O
 export async function GET(request:Request){try{
  const user=await getChatGPTUser();if(!user)throw new TrainingError('יש להתחבר כדי לצפות בתורים.',401);
  const params=new URL(request.url).searchParams,manage=params.get('manage')==='1';
- const filters=manage?{view:params.get('view')??undefined,query:params.get('query')??undefined,dateFrom:params.get('from')??undefined,dateTo:params.get('to')??undefined,status:params.get('status')??undefined,offset:Number(params.get('offset')??0)}:{};
- const records=await store().list(user,manage,filters);
+ const offset=Number(params.get('offset')??0);
+ const filters=manage?{view:params.get('view')??undefined,query:params.get('query')??undefined,dateFrom:params.get('from')??undefined,dateTo:params.get('to')??undefined,status:params.get('status')??undefined,offset}:{offset};
+ const {appointments:records,nextOffset}=await store().listPage(user,manage,filters);
  const ids=records.map(a=>a.id),calendar=serverCalendar();const statuses=manage?await calendar.statuses(ids):{};const details=manage?await calendar.details(ids):{};
  return privateJson({canConfigureCalendar:user.administration!=='secretary',pendingCount:manage?await store().pendingCount(user):undefined,
   canComplete:user.administration!=='secretary'&&clinicalEmails().split(',').some(e=>e.trim().toLowerCase()===user.email.toLowerCase()),
-  nextOffset:manage&&records.length===100?(filters.offset??0)+100:null,
+  nextOffset,
   appointments:records.map(a=>({...a,...(manage?{calendarStatus:statuses[a.id]??'none',calendarSync:details[a.id]??null}:{})}))});
 }catch(e){return apiError(e);}}
 export async function POST(request:Request){try{
