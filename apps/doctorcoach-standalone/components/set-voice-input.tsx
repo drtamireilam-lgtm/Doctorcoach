@@ -1,7 +1,8 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {Mic,Square,Check,X} from 'lucide-react';
-import {inspectLocalRecognition,installLocalRecognition,recognitionConstructors,readRecognitionEvent,joinDictation,type DictationLanguage,type LocalRecognition,type RecognitionHost,type LocalRecognitionAvailability} from '../lib/consultation-dictation';
+import {inspectLocalRecognition,recognitionConstructors,readRecognitionEvent,joinDictation,type DictationLanguage,type LocalRecognition,type RecognitionHost} from '../lib/consultation-dictation';
+import {useLocalLanguagePack} from '../hooks/use-local-dictation';
 import {prepareWorkoutBrowserRecognition,recognitionFailure} from '../lib/training-voice-recognition';
 import {parseSetDictation,type SetVoiceValues} from '../lib/set-dictation';
 import {fromKg,type LoadUnit} from '../lib/load-units';
@@ -11,7 +12,8 @@ type Props={english:boolean;index:number;name:string;unit:Unit;displayUnit:LoadU
 export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,scale,busy,onClose,onApply}:Props){
  const t=(he:string,english:string)=>en?english:he;
  const [language,setLanguage]=useState<DictationLanguage>(en?'en-US':'he-IL'),[stage,setStage]=useState<'idle'|'checking'|'starting'|'recording'|'stopping'>('idle'),[text,setText]=useState(''),[partial,setPartial]=useState(''),[notice,setNotice]=useState(''),[error,setError]=useState(''),[review,setReview]=useState<SetVoiceValues|null>(null),[saving,setSaving]=useState(false);
- const [localStatus,setLocalStatus]=useState<LocalRecognitionAvailability|null>(null),[providerConsent,setProviderConsent]=useState(false),[providerAvailable,setProviderAvailable]=useState(false);
+ const {localStatus,setPack,resetPack,installPack}=useLocalLanguagePack(en,setNotice);
+ const [providerConsent,setProviderConsent]=useState(false),[providerAvailable,setProviderAvailable]=useState(false);
  const timeout=useRef<ReturnType<typeof setTimeout>|null>(null),stopping=useRef(false);
  const root=useRef<HTMLElement|null>(null),entry=useRef<HTMLTextAreaElement|null>(null),recognizer=useRef<LocalRecognition|null>(null),token=useRef(0),pending=useRef(false),applying=useRef(false);
  const active=stage!=='idle',disabled=busy||saving;
@@ -52,7 +54,7 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
   }catch{abort();setStage('idle');setNotice(recognitionFailure('service-not-allowed',en));}
  }
  async function start(){
-  if(active||disabled||review)return;const id=++token.current;pending.current=true;setStage('checking');setNotice('');setError('');setPartial('');setProviderConsent(false);
+  if(active||disabled||review)return;const id=++token.current;pending.current=true;resetPack();setStage('checking');setNotice('');setError('');setPartial('');setProviderConsent(false);
   timeout.current=setTimeout(()=>{
    if(token.current!==id||!pending.current)return;
    abort();setStage('idle');
@@ -61,23 +63,19 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
   const result=await inspectLocalRecognition(window as unknown as RecognitionHost,language);
   // A late availability result must never cancel a retry or start its microphone.
   if(token.current!==id)return;
-  clearRecognitionTimeout();pending.current=false;setLocalStatus(result.status);
+  clearRecognitionTimeout();pending.current=false;
   if(document.visibilityState==='hidden'||root.current?.closest('details:not([open]),[hidden]')){setStage('idle');return;}
+  setPack(result.pack??null);
   if(!result.recognition){setStage('idle');setNotice(result.status==='downloadable'?t('חבילת השפה המקומית עדיין לא הותקנה. אפשר להוריד אותה.','The local language pack is not installed. Download it first.'):t('תמלול מקומי לא זמין. אפשר לבחור הכתבת דפדפן או מיקרופון מקלדת.','Local recognition is unavailable. Choose browser dictation or keyboard microphone.'));return;}
   runRecognition(result.recognition,id);
  }
  function startProvider(){
   if(active||disabled||review||!providerConsent||!providerAvailable)return;
-  const id=++token.current;setProviderConsent(false);setNotice('');setError('');setPartial('');
+  const id=++token.current;resetPack();setProviderConsent(false);setNotice('');setError('');setPartial('');
   const r=prepareWorkoutBrowserRecognition(window as unknown as RecognitionHost,language,true);
   if(!r){setNotice(t('מנגנון הדיבור אינו זמין בדפדפן הזה. השתמשו במיקרופון המקלדת.','Speech recognition is unavailable in this browser. Use keyboard dictation.'));return;}
   // No await between direct approved gesture and the browser start call.
   runRecognition(r,id);
- }
- async function installPack(){
-  if(active||disabled||localStatus!=='downloadable')return;const id=++token.current;pending.current=true;setStage('checking');setNotice('');
-  const ok=await installLocalRecognition(window as unknown as RecognitionHost,language);if(token.current!==id)return;pending.current=false;setStage('idle');setLocalStatus(ok?null:'downloadable');
-  setNotice(ok?t('חבילת השפה הותקנה. לחצו שוב על הכתבה מקומית.','Language pack installed. Start local dictation again.'):t('ההתקנה לא הושלמה. נסו שוב או השתמשו במקלדת.','Installation did not finish. Retry or use keyboard dictation.'));
  }
  const stop=()=>{
   const r=recognizer.current;
@@ -103,8 +101,8 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
  async function apply(){if(!review||active||disabled||applying.current)return;applying.current=true;setSaving(true);try{const failure=await onApply(review);if(failure)setError(failure);}finally{applying.current=false;setSaving(false);}}
  return <section ref={root} className="panel care-form set-voice-input" data-set-voice-input data-no-translate>
   <div className="care-row"><strong>{t('דיווח קולי','Voice report')} · {t('סט','Set')} {index+1} · <bdi>{name}</bdi></strong><button className="button secondary" type="button" disabled={disabled} onClick={close}><X size={16}/>{t('סגירה','Close')}</button></div>
-  {!review?<><p className="care-muted">{t('אמרו את המשקל, הכמות ו־RPE בפועל.','Say the weight, amount and actual RPE.')} {unit==='reps'?t('למשל: עשיתי 80 קילו, 8 חזרות, RPE 7.','Example: I did 80 kg, 8 reps, RPE 7.'):t('ציינו את יחידת הזמן במפורש.','Specify the time unit explicitly.')}</p><label className="care-field">{t('שפת ההכתבה','Dictation language')}<select value={language} disabled={active||disabled} onChange={e=>{setLanguage(e.target.value==='en-US'?'en-US':'he-IL');setLocalStatus(null);setProviderConsent(false);setNotice('');}}><option value="he-IL">עברית</option><option value="en-US">English</option></select></label><button type="button" className="button secondary" data-set-voice-start disabled={disabled} onClick={active?stop:()=>void start()}>{active?<Square size={16}/>:<Mic size={16}/>} {stage==='recording'?t('עצירת הכתבה','Stop dictation'):active?t('ביטול','Cancel'):t('התחלת הכתבה מקומית','Start local dictation')}</button><p role="status" className="care-muted">{stage==='recording'?t('מקשיב עכשיו…','Listening…'):stage==='checking'?t('בודק תמיכה מקומית…','Checking local support…'):stage==='starting'?t('מתחיל הכתבה…','Starting dictation…'):stage==='stopping'?t('מסיים תמלול…','Finishing…'):notice}</p>
-    {localStatus==='downloadable'&&<button type="button" className="button secondary" data-set-voice-install disabled={active||disabled} onClick={()=>void installPack()}>{t('הורדת חבילת שפה מקומית','Download local language pack')}</button>}
+  {!review?<><p className="care-muted">{t('אמרו את המשקל, הכמות ו־RPE בפועל.','Say the weight, amount and actual RPE.')} {unit==='reps'?t('למשל: עשיתי 80 קילו, 8 חזרות, RPE 7.','Example: I did 80 kg, 8 reps, RPE 7.'):t('ציינו את יחידת הזמן במפורש.','Specify the time unit explicitly.')}</p><label className="care-field">{t('שפת ההכתבה','Dictation language')}<select value={language} disabled={active||disabled} onChange={e=>{setLanguage(e.target.value==='en-US'?'en-US':'he-IL');resetPack();setProviderConsent(false);setNotice('');}}><option value="he-IL">עברית</option><option value="en-US">English</option></select></label><button type="button" className="button secondary" data-set-voice-start disabled={disabled} onClick={active?stop:()=>void start()}>{active?<Square size={16}/>:<Mic size={16}/>} {stage==='recording'?t('עצירת הכתבה','Stop dictation'):active?t('ביטול','Cancel'):t('התחלת הכתבה מקומית','Start local dictation')}</button><p role="status" className="care-muted">{stage==='recording'?t('מקשיב עכשיו…','Listening…'):stage==='checking'?t('בודק תמיכה מקומית…','Checking local support…'):stage==='starting'?t('מתחיל הכתבה…','Starting dictation…'):stage==='stopping'?t('מסיים תמלול…','Finishing…'):notice}</p>
+    {localStatus==='downloadable'&&<button type="button" className="button secondary" data-set-voice-install disabled={active||disabled} onClick={()=>{setProviderConsent(false);void installPack();}}>{t('הורדת חבילת שפה מקומית','Download local language pack')}</button>}
   {!active&&providerAvailable&&<div className="panel care-form" data-set-voice-provider><strong>{t('הכתבת דפדפן / מכשיר','Browser / device dictation')}</strong><p className="care-muted">{t('מתאים גם לדפדפנים שאין בהם תמלול מקומי. ייתכן שהשמע יעובד אצל ספק הדפדפן או המכשיר. אמרו רק משקל, חזרות ומאמץ, בלי שמות, פרטי זיהוי או מידע רפואי.','Works with browsers lacking local speech. The device or browser provider may process audio remotely. Say only weight, reps and effort; no names, identifiers or medical information.')}</p><label className="care-check"><input type="checkbox" data-set-voice-provider-consent checked={providerConsent} disabled={disabled} onChange={e=>setProviderConsent(e.target.checked)}/>{t('אני מאשר שימוש במנגנון הדיבור של הדפדפן לדיווח זה','I agree to browser speech processing for this report')}</label><button type="button" className="button primary" data-set-voice-provider-start disabled={disabled||!providerConsent} onClick={startProvider}><Mic size={17}/>{t('התחלת הכתבת דפדפן','Start browser dictation')}</button></div>}
   <button type="button" className="button secondary" data-set-voice-keyboard disabled={active||disabled} onClick={()=>{entry.current?.focus();entry.current?.scrollIntoView({block:'nearest'});}}>{t('פתיחת מקלדת להכתבה 🎙','Open keyboard for dictation')}</button>
 <label className="care-field">{t('התמלול','Transcript')}<textarea ref={entry} data-set-voice-transcript dir="auto" rows={3} value={text} readOnly={active||disabled} onChange={e=>{setText(e.target.value);setError('');}}/></label>{text.length>600&&<p role="alert" className="care-error">{t('הדיווח ארוך מדי. קצרו אותו לסט אחד.','Report is too long. Limit it to one set.')}</p>}{partial&&<p className="care-muted">{t('תמלול זמני: ','Interim: ')}{partial}</p>}<p className="care-muted">{t('הכתבה מקומית אינה שולחת שמע לשירות חיצוני. באייפון, אפשר ללחוץ על מיקרופון המקלדת לאחר פתיחתה; יש להפעיל הכתבה בהגדרות המקלדת.','Local dictation does not send audio to an external service. On iPhone, open the keyboard and tap its microphone; enable Dictation in keyboard settings if needed.')}</p><button type="button" className="button primary" data-set-voice-review disabled={active||disabled||!text.trim()||text.length>600} onClick={parse}>{t('בדיקת הערכים','Review values')}</button></>:<>

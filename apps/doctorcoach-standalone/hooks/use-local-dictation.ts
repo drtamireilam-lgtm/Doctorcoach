@@ -1,10 +1,33 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
-import {inspectLocalRecognition,installLocalRecognition,joinDictation,readRecognitionEvent,
- type DictationLanguage,type LocalRecognition,type LocalRecognitionAvailability,type RecognitionHost} from '../lib/consultation-dictation';
+import {inspectLocalRecognition,joinDictation,readRecognitionEvent,
+ type DictationLanguage,type LocalRecognition,type LocalPack,type RecognitionHost} from '../lib/consultation-dictation';
 
 type Stage='idle'|'checking'|'starting'|'recording'|'stopping';
 type Attempt={engine?:LocalRecognition;timer?:ReturnType<typeof setTimeout>;stopping?:boolean};
+
+// A pack download does not record audio. Keep the keyboard and review
+// available even if the browser never resolves the installation promise.
+export function useLocalLanguagePack(en:boolean,setNotice:(message:string)=>void){
+ const [pack,setPack]=useState<LocalPack|null>(null);
+ const pending=useRef<LocalPack|null>(null);
+ useEffect(()=>()=>{pending.current=null;},[]);
+ function resetPack(){pending.current=null;setPack(null);}
+ async function installPack(){
+  if(!pack||pending.current)return;
+  pending.current=pack;
+  setPack(null);
+  setNotice(en?'Downloading the language pack. You can keep typing.':'חבילת השפה בהורדה. אפשר להמשיך להקליד.');
+  let ok=false;
+  try{ok=await pack.install();}catch{/* The browser may reject the download. */}
+  if(pending.current!==pack)return;
+  pending.current=null;
+  if(!ok)setPack(pack);
+  setNotice(ok?(en?'Language pack installed. Start local dictation again.':'חבילת השפה הותקנה. לחצו שוב על התחלת הכתבה מקומית.')
+   :(en?'Installation did not finish. Retry or type here.':'ההתקנה לא הושלמה. נסו שוב או הקלידו כאן.'));
+ }
+ return {localStatus:pack?'downloadable':null,setPack,resetPack,installPack};
+}
 
 // Clinical notes and program drafts only allow on-device speech. The editors
 // own their review and save steps. This hook only changes the draft transcript.
@@ -15,7 +38,8 @@ export function useLocalDictation(en:boolean,initialTranscript=''){
  const [stage,setStage]=useState<Stage>('idle');
  const [language,setLanguage]=useState<DictationLanguage>(en?'en-US':'he-IL');
  const [transcript,setTranscript]=useState(initialTranscript),[partial,setPartial]=useState('');
- const [notice,setNotice]=useState(''),[localStatus,setLocalStatus]=useState<LocalRecognitionAvailability|null>(null);
+ const [notice,setNotice]=useState('');
+ const {localStatus,setPack,resetPack,installPack}=useLocalLanguagePack(en,setNotice);
  const hidden=()=>document.visibilityState==='hidden'||root.current?.closest('details:not([open]),[hidden]');
 
  function release(attempt:Attempt,cancel:boolean){
@@ -60,13 +84,13 @@ export function useLocalDictation(en:boolean,initialTranscript=''){
   if(current.current||hidden())return;
   const attempt:Attempt={};
   current.current=attempt;
-  setStage('checking');setNotice('');setPartial('');
+  resetPack();setStage('checking');setNotice('');setPartial('');
   waitForSignal(attempt,5000);
   try{
-   const {status,recognition:r}=await inspectLocalRecognition(window as unknown as RecognitionHost,language);
+   const {status,recognition:r,pack}=await inspectLocalRecognition(window as unknown as RecognitionHost,language);
    if(current.current!==attempt)return;
-   setLocalStatus(status);
    if(hidden()){interrupt();return;}
+   setPack(pack??null);
    if(!r){
     finish(attempt,status==='downloadable'
      ?t('יש להוריד חבילת שפה מקומית לפני ההכתבה.','Download the local language pack before dictating.')
@@ -102,18 +126,8 @@ export function useLocalDictation(en:boolean,initialTranscript=''){
   setStage('stopping');waitForSignal(attempt,5000);
   try{attempt.engine.stop();}catch{finish(attempt,t('בדקו את התמלול והשלימו במקלדת.','Check the transcript and finish with the keyboard.'));}
  }
- async function installPack(){
-  if(current.current||localStatus!=='downloadable')return;
-  const attempt:Attempt={};
-  current.current=attempt;setStage('checking');setNotice('');
-  const ok=await installLocalRecognition(window as unknown as RecognitionHost,language);
-  if(current.current!==attempt)return;
-  if(ok)setLocalStatus(null);
-  finish(attempt,ok?t('חבילת השפה הותקנה. לחצו שוב על התחלת הכתבה מקומית.','Language pack installed. Start local dictation again.')
-   :t('ההתקנה לא הושלמה. נסו שוב או הקלידו כאן.','Installation did not finish. Retry or type here.'));
- }
  function changeLanguage(value:DictationLanguage){
-  setLanguage(value);setLocalStatus(null);setNotice('');
+  setLanguage(value);resetPack();setNotice('');
  }
  const status=stage==='checking'?t('בודק תמיכה מקומית…','Checking local support…'):
   stage==='starting'?t('מתחיל הכתבה…','Starting dictation…'):

@@ -1,3 +1,4 @@
+import {checkLocalPackRecovery} from './local-dictation-recovery.mjs';
 // Synthetic isolated React + real Chromium IndexedDB + SQLite training store.
 // Never accesses any real account or live application.
 import assert from 'node:assert/strict';
@@ -292,6 +293,8 @@ try{
   await voice('open').click();
   assert.ok(await voice('provider-start').isDisabled());
   if(!index){
+   await checkLocalPackRecovery(reload,'set-voice',language);
+   assert.equal(writes,3);
    // A hung capability check must not start the mic when it resolves late.
    // A retry can itself stall before the browser signals that audio started.
    const status=voice('input').getByRole('status');
