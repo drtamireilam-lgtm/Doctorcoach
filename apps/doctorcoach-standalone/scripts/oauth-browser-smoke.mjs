@@ -67,6 +67,36 @@ try{
  await page.goto(origin+'/auth/signin?lang=en&oauth_error=cancelled');
  await page.getByRole('status').filter({hasText:'Sign-in was canceled.'}).waitFor();
  checks.push('canceled callback provides localized feedback without provider error details');
+ // Exercise the real form with local replies only, including the smallest supported screen.
+ await page.setViewportSize({width:320,height:568});
+ for(const lang of ['he','en']){
+  const requests=[];
+  await page.route('**/auth/send',route=>{requests.push('send');return route.fulfill({json:{sent:true}});});
+  await page.route('**/auth/verify',route=>{requests.push('verify');return route.fulfill({status:401,json:{}});});
+  await page.goto(origin+'/auth/signin?lang='+lang);
+  await page.locator('[name=email]').fill('mobile@example.test');
+  await page.locator('#email-form button').click();
+  const code=page.locator('[name=code]');
+  const feedback=page.getByRole('status').filter({hasText:lang==='he'?/הקוד נשלח|הקוד שגוי/:/A code was sent|The code is incorrect/});
+  const inView=async locator=>locator.evaluate(el=>{
+   const rect=el.getBoundingClientRect();
+   return rect.top>=-1&&rect.bottom<=innerHeight+1;
+  });
+  await code.waitFor();
+  assert.ok(await inView(feedback)&&await inView(code),lang+' sent notice and code field in view');
+  await code.fill('123456');
+  await page.locator('#code-form button').first().click();
+  await feedback.filter({hasText:lang==='he'?'הקוד שגוי':'incorrect'}).waitFor();
+  assert.ok(await inView(feedback)&&await inView(code),lang+' rejection and code field in view');
+  await page.locator('#switch-email').click();
+  assert.equal(await feedback.count(),0);
+  assert.equal(await code.inputValue(),'');
+  assert.equal(await page.locator('[name=email]').evaluate(el=>el===document.activeElement),true);
+  assert.deepEqual(requests,['send','verify']);
+  await page.unroute('**/auth/send');
+  await page.unroute('**/auth/verify');
+ }
+ checks.push('HE/EN email code feedback stays in view at 320 × 568 and clears on email switch');
  assert.deepEqual(errors,[]);checks.push('no browser JavaScript errors');
  const report={scope:'Real authPage UI with isolated HTTP provider fixture, not a real Google/Apple login',origin,node:process.version,browser:browser.version(),checks,errors};
  await writeFile(resolve(evidence,'checks.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));

@@ -7,7 +7,7 @@ const script=html=>html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
 const flush=async()=>{for(let n=0;n<4;n++)await new Promise(resolve=>setImmediate(resolve));};
 async function ui({incoming='',responses={},isolatedStaging=false,globals={}}={}){
  const response=authPage({signout:false,returnTo:'/#program',english:false,isolatedStaging}),html=await response.text(),nodes=new Map(),calls=[],redirects=[];
- for(const m of html.matchAll(/id="([^"]+)"/g))nodes.set(m[1],{hidden: new RegExp('id="'+m[1]+'" hidden').test(html),disabled:false,value:'',textContent:'',listeners:{},addEventListener(event,fn){this.listeners[event]=fn;},focus(){this.focused=true;}});
+ for(const m of html.matchAll(/id="([^"]+)"/g))nodes.set(m[1],{hidden: new RegExp('id="'+m[1]+'" hidden').test(html),disabled:false,value:'',textContent:'',listeners:{},addEventListener(event,fn){this.listeners[event]=fn;},focus(){this.focused=true;},scrollIntoView(){this.scrolled=true;}});
  for(const id of ['email-form','code-form','new-form','link-form']){const node=nodes.get(id),fields={email:{value:'new@example.test',focus(){}},code:{value:'123456',focus(){}},confirmed:{checked:false}};node.fields=fields;node.elements={namedItem:name=>fields[name]};node.querySelector=selector=>selector.includes('code')?fields.code:selector.includes('email')?fields.email:{disabled:false};}
  const location={hash:incoming?'#legacy_proof='+encodeURIComponent(incoming):'',pathname:'/auth/signin',search:'',assign:url=>redirects.push(url)};
  const history={replaceState(){location.hash='';}};
@@ -43,18 +43,23 @@ test('returned proof is cleared from address bar, inspected and never linked bef
 test('wrong code and repeated immediate resend show feedback without duplicate send requests',async()=>{
  const f=await ui({responses:{'/auth/send':{sent:true},'/auth/verify':{status:401}}});await f.event('email-form','submit');assert.equal(f.nodes.get('resend').disabled,true);
  await f.event('resend');assert.equal(f.calls.filter(([p])=>p==='/auth/send').length,1);
- await f.event('code-form','submit');assert.match(f.nodes.get('message').textContent,/הקוד שגוי/);assert.ok(!f.calls.some(([p])=>p==='/auth/register'));
+ await f.event('code-form','submit');assert.match(f.nodes.get('code-message').textContent,/הקוד שגוי/);assert.ok(!f.calls.some(([p])=>p==='/auth/register'));
+ assert.equal(f.nodes.get('code-message').scrolled,true);
 });
 
 test('switch email restores entry and sends the replacement address',async()=>{
  const f=await ui({responses:{'/auth/send':{sent:true}}});
  await f.event('email-form','submit');
  assert.equal(f.nodes.get('code-form').hidden,false);
+ f.nodes.get('code-form').fields.code.value='123456';
  // Exercise restoration even when an earlier account response hid the form.
  f.nodes.get('email-form').hidden=true;
  await f.event('switch-email');
  assert.equal(f.nodes.get('email-form').hidden,false);
  assert.equal(f.nodes.get('code-form').hidden,true);
+ assert.equal(f.nodes.get('code-form').fields.code.value,'');
+ assert.equal(f.nodes.get('message').textContent,'');
+ assert.equal(f.nodes.get('code-message').textContent,'');
  f.nodes.get('email-form').fields.email.value='replacement@example.test';
  await f.event('email-form','submit');
  assert.equal(f.calls.filter(([p])=>p==='/auth/send').at(-1)[1].email,'replacement@example.test');
