@@ -129,3 +129,47 @@ for(const scenario of ['cancel before create','reschedule before update','cancel
   assert.equal((await s.sync(a.id)).status,'unchanged');
  });
 }
+
+for(const fault of ['missing id','different id','foreign marker','different lookup id','foreign lookup marker']){
+ test('Calendar cancellation rejects '+fault+' and retries only the intended event',async t=>{
+  const p=platform(t),g=provider(),{s}=await linked(p,g),a=await scheduled(p);
+  assert.equal((await s.sync(a.id)).status,'synced');
+  const id=await calendarEventId(a.id);
+  const receipt=()=>p.sql.prepare('SELECT synced_version,last_synced_at,event_id FROM google_calendar_sync WHERE appointment_id=?').get(a.id);
+  const previous=receipt();
+  const cancelled=await p.appointments.update(doctor,{action:'cancel',id:a.id,version:a.version});
+  let reads=0;
+  const inject=async(url,init)=>{
+   const response=await g.f(url,init);
+   if(!url.includes('/events/')||(init.method??'GET')!=='GET')return response;
+   reads++;
+   if(fault==='different lookup id'&&reads===1)return Response.json({...g.events.get(id),id:'unrelated'});
+   if(fault==='foreign lookup marker'||(fault==='foreign marker'&&reads===2))
+    return Response.json({status:'cancelled',id,extendedProperties:{private:{doctorcoachAppointment:'other'}}});
+   if(reads===2&&fault==='missing id')return Response.json({status:'cancelled'});
+   if(reads===2&&fault==='different id')return Response.json({id:'other',status:'cancelled'});
+   return response;
+  };
+  const broken=googleCalendarStore(p.db,config,inject);
+  assert.equal((await broken.sync(a.id)).status,'error');
+  assert.equal((await s.statuses([a.id]))[a.id],'error');
+  assert.deepEqual(receipt(),previous);
+  assert.ok((await s.pendingIds()).includes(a.id));
+  const deletes=()=>g.calls.filter(c=>c.method==='DELETE').length;
+  assert.equal(deletes(),fault.includes('lookup')?0:1);
+  assert.equal((await s.sync(a.id,undefined,true)).status,'synced');
+  assert.equal(receipt().synced_version,cancelled.version);
+  assert.equal(deletes(),1);
+  assert.equal(g.events.size,0);
+ });
+}
+test('Calendar cancellation feedback keeps the local cancellation distinct from provider confirmation on retry',async()=>{
+ const {calendarMutationFeedback}=await import('../lib/appointments.ts');
+ const feedback=(action,status,state='cancelled')=>calendarMutationFeedback({appointment:{provider:'tamir',state},calendarSync:{status}},action);
+ for(const action of ['cancel','retryCalendar']){
+  assert.match(feedback(action,'synced'),/בוטל והביטול אומת/);
+  assert.match(feedback(action,'pending'),/בוטל.*ממתין/);
+  for(const status of ['error','disabled'])assert.match(feedback(action,status).error,/בוטל.*לא אומת/);
+ }
+ assert.match(feedback('retryCalendar','synced','cancel_requested'),/נשמר וסונכרן/);
+});

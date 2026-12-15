@@ -504,7 +504,20 @@ try{
  const receipt=await calendarDb.prepare('SELECT event_id,last_synced_at,last_attempt_at FROM google_calendar_sync WHERE appointment_id=?').bind(live.id).first();assert.ok(receipt.event_id);assert.ok(receipt.last_synced_at);assert.ok(receipt.last_attempt_at);const event=new Map((await providerState()).events).get(receipt.event_id);assert.equal(event.summary,'DoctorCoach — ייעוץ רפואי');assert.equal(event.start.timeZone,'Asia/Jerusalem');assert.ok(!JSON.stringify(event).includes('SYNTHETIC PRIVATE'));
  outcome=await json('/api/appointments',{action:'schedule',id:live.id,version:live.version,startsAt:new Date(Date.now()+41*86400000).toISOString()});live=outcome.appointment;assert.equal(outcome.calendarSync.status,'synced');assert.equal(new Map((await providerState()).events).get(receipt.event_id).start.dateTime,live.startsAt);assert.equal((await providerState()).creates-beforeRetry,1);
  cookies=coachBCookies;assert.equal((await request('/api/appointments',{action:'retryCalendar',id:live.id,version:live.version})).status,403);cookies=firstCookies;assert.equal((await request('/api/appointments',{action:'retryCalendar',id:live.id,version:live.version})).status,403);
- cookies=doctorCookies;outcome=await json('/api/appointments',{action:'cancel',id:live.id,version:live.version});assert.equal(outcome.calendarSync.status,'synced');assert.equal(new Map((await providerState()).events).has(receipt.event_id),false);
+ cookies=doctorCookies;
+ await control('wrongCancellationReceipt',{id:receipt.event_id});
+ outcome=await json('/api/appointments',{action:'cancel',id:live.id,version:live.version});
+ assert.equal(outcome.appointment.state,'cancelled');
+ assert.equal(outcome.calendarSync.status,'error','a different event cannot confirm cancellation');
+ const historyStatus=async()=>(await json('/api/appointments?manage=1&view=history&status=cancelled')).appointments.find(a=>a.id===live.id).calendarStatus;
+ assert.equal(await historyStatus(),'error');
+ const retry=await json('/api/appointments',{action:'retryCalendar',id:live.id,version:outcome.appointment.version});
+ assert.equal(retry.appointment.state,'cancelled');
+ assert.equal(retry.calendarSync.status,'synced');
+ assert.equal(await historyStatus(),'synced');
+ assert.equal((await providerState()).creates-beforeRetry,1);
+ assert.equal(new Map((await providerState()).events).has(receipt.event_id),false);
+ console.log('PASS: mismatched cancellation receipt stayed unverified in history until an explicit retry confirmed absence.');
  console.log('PASS: built Worker Calendar approval failure, explicit retry and readback receipt, repeated retry without duplicate, reschedule same event, cancellation, coach/client denial. Google and every identity are SYNTHETIC; no live event created.');
  // Interleave a second authenticated HTTP action with the provider lookup.
  // Both operations use the same local D1 queue and the synthetic provider.
