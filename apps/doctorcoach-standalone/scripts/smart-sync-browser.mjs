@@ -1202,6 +1202,41 @@ try{
    const row=entry.locator('.set-line').nth(position*2+index),inputs=row.locator('.smart-set-fields input[type=number]');
    const [weight,target,effort]=expected[item.exerciseId][index];
    await inputs.first().fill(String(weight));
+   if(scenario==='midway'&&index===1&&position===0){
+    // Keep an unsaved manual load while changing display units offline.
+    const settings=entry.locator('.workout-exercise-settings').first();
+    await settings.locator('summary').first().click();
+    const picker=settings.locator('.load-unit-picker select');
+    await entry.evaluate(blocked=>{
+     const write=Storage.prototype.setItem,storage=Object.getOwnPropertyDescriptor(window,'localStorage');
+     if(blocked)Object.defineProperty(window,'localStorage',{configurable:true,get(){throw new DOMException('Blocked','SecurityError');}});
+     else Storage.prototype.setItem=function(key,value){
+      if(key==='doctorcoach:display-load-unit')throw new DOMException('Full','QuotaExceededError');
+      return write.call(this,key,value);
+     };
+     window.restoreUnitStorage=()=>{
+      if(!blocked)Storage.prototype.setItem=write;
+      else if(storage)Object.defineProperty(window,'localStorage',storage);
+      else delete window.localStorage;
+     };
+    },language==='en');
+    await picker.selectOption('lb');
+    assert.equal(await picker.inputValue(),'lb');
+    const notice=settings.locator('.load-unit-picker [role=status]');
+    assert.match(await notice.innerText(),language==='en'?/reload/:/רענון/);
+    assert.equal(await inputs.first().inputValue(),String(Number((weight/0.45359237).toFixed(4))));
+    assert.equal(await entry.locator('.load-unit-picker select').nth(1).inputValue(),'lb');
+    assert.match(await entry.locator('[data-load-detail=practical]').first().innerText(),/231\.4854 lb/);
+    await entry.evaluate(()=>window.restoreUnitStorage());
+    await picker.selectOption('kg');
+    assert.equal(await notice.count(),0);
+    assert.equal(await inputs.first().inputValue(),String(weight));
+    assert.equal(await entry.evaluate(()=>localStorage.getItem('doctorcoach:display-load-unit')),'kg');
+    assert.equal(writes,before+2);
+    assert.equal(await entry.evaluate(()=>window.__sync.queuedSets.length),0);
+    await settings.locator('summary').first().click();
+    console.log('PASS: offline display units, manual draft and storage recovery.',language);
+   }
    await inputs.nth(2).fill(String(target));
    await inputs.nth(3).fill(String(effort));
    if(checkPain&&index===0&&position===0){
