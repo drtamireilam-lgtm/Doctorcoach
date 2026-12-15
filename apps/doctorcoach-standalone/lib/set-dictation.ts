@@ -7,7 +7,7 @@ export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'inc
 type Field='weight'|'amount'|'effort';
 type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string};
 const limits={reps:100,seconds:3600,minutes:180};
-const mass='kg|kgs|kilograms?|ק[״"׳\']?ג|קילו(?:גרם)?|lb|lbs|pounds?|פאונד|ליברות';
+const mass='kg|kgs|kilos?|kilograms?|ק[״"׳\']?ג|קילו(?:גרם)?|lb|lbs|pounds?|פאונד|ליברות';
 const units='reps?|repetitions?|חזרות|חזרה|seconds?|secs?|שניות|שנייה|שניה|minutes?|mins?|דקות|דקה';
 const effort=spokenRpe+'|'+spokenRir;
 const isRir=new RegExp('^(?:'+spokenRir+')$','iu');
@@ -16,6 +16,21 @@ const before='(?<![\\p{L}\\p{N}.])',after='(?![\\p{L}\\p{N}])';
 const number=(s:string)=>{const n=spokenNumber(s);return n===null?null:Number(n);};
 const unitOf=(u:string):Unit=>/^(sec|שנ)/i.test(u)?'seconds':/^(min|דק)/i.test(u)?'minutes':'reps';
 const massOf=(u:string):LoadUnit=>/^(lb|pound|פאונד|ליבר)/i.test(u)?'lb':'kg';
+// Fold hundreds only when the entire phrase ends in a mass unit. A count
+// following a bare weight label may belong to the next field instead.
+const hundred='(?:one|two|three|four|five|six|seven|eight|nine)\\s+hundred|מאה|מאתיים|(?:שלוש|ארבע|חמש|שש|שבע|שמונה|תשע)\\s+מאות';
+// Never turn a second load after a comma into decimal digits of the first.
+const spokenLoad=new RegExp(before+'(?<!\\d,)'+'('+hundred+')(?:\\s+(?:and\\s+|ו[-־ ]?)?('+num+'))?(?=(?:\\s+(?:and\\s+a\\s+half|וחצי))?\\s+(?:'+mass+')'+after+')','giu');
+function normalizeHundreds(text:string){
+ return text.replace(spokenLoad,(raw:string,base:string,tail?:string)=>{
+  const [first,scale]=base.split(/\s+/);
+  const count=number(first);
+  const remainder=tail?number(tail):0;
+  if(count===null||remainder===null||remainder>=100||
+     (tail&&(/\d/.test(tail)||remainder===0||/[א-ת]/.test(base)!==/[א-ת]/.test(tail))))return raw;
+  return String(count*(scale?100:1)+remainder);
+ });
+}
 /** Interpret actual performed values only. No target, pain score or plan is modified. */
 export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:LoadUnit;perSide?:boolean}):SetVoiceResult{
  if(!text.trim()||text.length>600)return {ok:false,reason:'incomplete'};
@@ -28,6 +43,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?('+num+')(?=\\s*(?:'+units+'|'+mass+'))','giu'),'$1$2');
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?(?='+effort+')','giu'),'$1');
  if(/[-−]\s*\.?\d/u.test(text))return {ok:false,reason:'invalid'};
+ text=normalizeHundreds(text);
  const matches:Match[]=[];
  const scan=(pat:string,fn:(m:RegExpMatchArray)=>Omit<Match,'start'|'end'>|null)=>{for(const m of text.matchAll(new RegExp(before+pat+after,'giu'))){const result=fn(m);if(result&&m.index!==undefined)matches.push({...result,start:m.index,end:m.index+m[0].length});}};
  const weight=(v:string,u?:string,b?:string)=>{const n=number(v);return n===null?null:{field:'weight' as const,value:n,unit:u,basis:b};};
@@ -49,7 +65,16 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  for(const comma of text.matchAll(/(?<!\d),(?=\d)/g)){
   if(!used.some(field=>field.end===comma.index))return {ok:false,reason:'decimal'};
  }
- const rest=Array.from(text).join('').split('').map((c,i)=>used.some(m=>i>=m.start&&i<m.end)?' ':c).join('')
+ // Only consume "for" and "at" between the fields they actually join.
+ let unmatched='',cursor=0;
+ for(const [i,m] of used.entries()){
+  const gap=text.slice(cursor,m.start),previous=used[i-1]?.field;
+  const connector=(previous==='weight'&&m.field==='amount'&&/^\s+for\s+$/i.test(gap))||
+   (previous==='amount'&&m.field==='effort'&&/^\s+at\s+$/i.test(gap));
+  unmatched+=(connector?'':gap)+' ';
+  cursor=m.end;
+ }
+ const rest=(unmatched+text.slice(cursor))
   .replace(/(?:^|\s)(?:i did|i completed|did|completed|performed|עשיתי|ביצעתי|בצעתי|ביצוע|בפועל|actual|and|עם|של)(?=\s|$|[,.:])/giu,' ')
   .replace(/[,.:;!?\s،]/g,'').trim();
  if(rest)return {ok:false,reason:'ambiguous'};

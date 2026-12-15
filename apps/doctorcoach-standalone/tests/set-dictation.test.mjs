@@ -73,3 +73,29 @@ test('a leading comma after speech or a pause cannot inflate a load, count or ef
   assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:0.5,amount:8,actualRpe:9.5}},text);
  }
 });
+
+test('spoken hundreds with explicit mass, half steps and natural connectors reach set review',()=>{
+ for(const [text,weight] of [
+  ['עשיתי מאה ועשרים קילו שמונה חזרות אר פי אי שבע וחצי',120],
+  ['מאה עשרים וחמש וחצי קילו שמונה חזרות אר אי אר שתיים וחצי',125.5],
+  ['מאתיים וחצי קילו 8 חזרות RPE 7.5',200.5],
+  ['שלוש מאות ועשר קילו 8 חזרות RPE 7.5',310],
+  ['I did one hundred kilos for eight reps at RPE seven and a half',100],
+  ['weight one hundred and twenty-five and a half kg for 8 reps at RIR 2.5',125.5],
+  ['two hundred twenty five pounds for eight repetitions at RPE 7.5',225*0.45359237],
+  ['90 kg for 8 reps at RPE 7.5',90],
+ ])assert.deepEqual(parseSetDictation(text,{...opts,displayUnit:'lb'}),{ok:true,values:{weight,amount:8,actualRpe:7.5}},text);
+});
+
+test('natural phrasing still rejects corrections, competing loads, targets and misplaced connectors',()=>{
+ for(const text of [
+  'one hundred kg and twenty kg for eight reps at RPE 7',
+  'weight 80,one hundred kg 8 reps RPE 7','משקל 80,מאה ועשרים קילו 8 חזרות RPE 7',
+  'one hundred and 20 kg 8 reps RPE 7','one hundred hundred kg 8 reps RPE 7',
+  'מאה ומאתיים קילו 8 חזרות RPE 7','מאה ולא עשרים קילו 8 חזרות RPE 7',
+  'one hundred kg for eight reps at target RPE 7','one hundred kg for eight reps at RPE 7 not 8',
+  'one hundred kg for eight reps at RPE 7 and pain 3','for 100 kg 8 reps RPE 7',
+  '100 kg at 8 reps for RPE 7','one hundred kilos per side for 8 reps at RPE 7',
+  'one hundred kg for eight minutes at RPE 7','one hundred kg for eight reps at RPE 7 at',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});

@@ -273,7 +273,7 @@ try{
  const he=language==='he';
  const reports=[
   [he?'.5 קילו 8 חזרות אר אי אר 2':'.5 kg 8 reps RIR 2',0.5,8],
-  [he?'שמונים קילו שמונה חזרות אר אי אר שלוש וחצי':'80 kg eight reps RIR three and a half',80,6.5],
+  [he?'מאה עשרים וחמש קילו שמונה חזרות אר אי אר שלוש וחצי':'one hundred and twenty-five kilos for eight reps at RIR three and a half',125,6.5],
   [he?'80 וחצי קילו 8 חזרות אר פי אי שבע וחצי':'80 and a half kg 8 reps RPE seven and a half',80.5,7.5],
  ];
  for(const [index,[transcript,weight,actualRpe]] of reports.entries()){
@@ -403,7 +403,7 @@ try{
   const saved=item.results[index];
   assert.deepEqual([saved.weight,saved.amount,saved.actualRpe,saved.weightSource],[weight,8,actualRpe,'manual']);
   assert.equal(item.targetRpe,8);
-  if(index===1)assert.ok(item.results[2].weight>80&&item.results[2].weightSource==='automatic');
+  if(index===1)assert.ok(item.results[2].weight>weight&&item.results[2].weightSource==='automatic');
   assert.equal(committedWrites,4+index);
  }
  await reload.getByRole('button',{name:he?'סיום ושמירת אימון':'Finish and save workout',exact:true}).click();
