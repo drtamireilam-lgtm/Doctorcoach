@@ -7,7 +7,7 @@ import {fromKg,toKg} from '../lib/load-units';
 import {unitMax,type TrainingSession,type SessionExercise} from '../lib/training';
 import {useLanguage} from './language-provider';
 
-type Draft={snapshot:TrainingSession;itemIndex:number;setIndex:number;amount:string;weight:string;effort:string;originalWeight:string};
+type Draft={editing?:boolean;snapshot:TrainingSession;itemIndex:number;setIndex:number;amount:string;weight:string;effort:string;originalWeight:string};
 type Controller=Pick<TrainingController,'auth'|'busy'|'access'|'correctCompletedSet'|'refresh'>;
 function draftFor(snapshot:TrainingSession,itemIndex:number,setIndex:number):Draft {
  const item=snapshot.items[itemIndex],set=item.results[setIndex],weight=set.weight==null?'':String(fromKg(set.weight,item.load?.sourceUnit??'kg'));
@@ -16,10 +16,21 @@ function draftFor(snapshot:TrainingSession,itemIndex:number,setIndex:number):Dra
 
 const correctable=(session:TrainingSession,item:SessionExercise,index:number)=>!!item.occurrenceId&&canCorrectCompletedSet(session,item,index);
 
+// Follow a newer feed only until the first input or submission. Never rebase
+// typed values or retry an unconfirmed request against a different version.
+function displayedDraft(opened:Draft|null,session:TrainingSession):Draft|null {
+ if(!opened||opened.snapshot.id!==session.id)return null;
+ if(opened.editing||session.version<=opened.snapshot.version)return opened;
+ const selected=opened.snapshot.items[opened.itemIndex];
+ const matches=session.items.filter(item=>item.occurrenceId===selected.occurrenceId&&item.exerciseId===selected.exerciseId);
+ if(matches.length!==1||!correctable(session,matches[0],opened.setIndex))return null;
+ return draftFor(session,session.items.indexOf(matches[0]),opened.setIndex);
+}
+
 /** Explicit historical corrections never share active-workout autosave or apply load recommendations. */
 export function CompletedWorkoutCorrection({session,controller}:{session:TrainingSession;controller:Controller}) {
  const en=useLanguage().language==='en',t=(he:string,english:string)=>en?english:he;
- const [draft,setDraft]=useState<Draft|null>(null),[saving,setSaving]=useState(false),[conflict,setConflict]=useState(false),[error,setError]=useState(''),[receipt,setReceipt]=useState<CompletedSetCorrection|'reloaded'|null>(null);
+ const [opened,setDraft]=useState<Draft|null>(null),[saving,setSaving]=useState(false),[conflict,setConflict]=useState(false),[error,setError]=useState(''),[receipt,setReceipt]=useState<CompletedSetCorrection|'reloaded'|null>(null);
  const lock=useRef(false),blocked=useRef(false),identities=useRef(new Map<string,string>());
  const eligible=session.items.some(item=>item.results.some((_,index)=>correctable(session,item,index)));
  if(controller.auth!=='ready'||!controller.access?.canStart||!eligible)return null;
@@ -30,6 +41,7 @@ export function CompletedWorkoutCorrection({session,controller}:{session:Trainin
  if(receipt==='reloaded')message=t('האימון נטען מחדש והעריכה שלא נשמרה בוטלה. פתחו שוב לתיקון.','The workout was reloaded and unsaved edits were discarded. Reopen to correct it.');
  else if(changed)message=t('הסט השתנה לאחר התיקון. פתחו שוב את הסט כדי לבדוק את הערכים העדכניים.','This set changed after your correction. Reopen the set to check the latest values.');
  else if(confirmed)message=t('התיקון נשמר בהיסטוריית האימון.','The correction was saved in workout history.');
+ const draft=displayedDraft(opened,session);
  const snapshot=draft?.snapshot??session,item=draft?snapshot.items[draft.itemIndex]:null,unit=item?.load?.sourceUnit??'kg',disabled=saving||controller.busy;
  // Compare raw inputs against the opened snapshot, including cleared fields.
  const original=draft&&draftFor(snapshot,draft.itemIndex,draft.setIndex);
@@ -42,7 +54,10 @@ export function CompletedWorkoutCorrection({session,controller}:{session:Trainin
   setDraft(draftFor(snapshot,itemIndex,setIndex));
   setError('');
  };
- const edit=(patch:Partial<Draft>)=>{if(!lock.current&&!controller.busy)setDraft(old=>old?{...old,...patch}:old);};
+ const edit=(patch:Pick<Partial<Draft>,'amount'|'weight'|'effort'>)=>{
+  if(lock.current||controller.busy||!draft)return;
+  setDraft(old=>old?{...(old===opened?draft:old),...patch,editing:true}:old);
+ };
  const open=()=>{
   if(lock.current||controller.busy||blocked.current)return;
   let itemIndex=session.items.findIndex(candidate=>candidate.results.some((_,index)=>correctable(session,candidate,index)));
@@ -65,6 +80,7 @@ export function CompletedWorkoutCorrection({session,controller}:{session:Trainin
   const values={sessionId:snapshot.id,version:snapshot.version,exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:draft.setIndex,amount,weight,actualRpe},key=JSON.stringify(values);
   let requestId=identities.current.get(key);if(!requestId){requestId=crypto.randomUUID();identities.current.set(key,requestId);}
   const payload:CompletedSetCorrection={...values,requestId};
+  setDraft({...draft,editing:true});
   lock.current=true;setSaving(true);setError('');setReceipt(null);
   const failure=(cause:Error&{status?:number})=>{
    if(cause.status===409){blocked.current=true;setConflict(true);setError(t('האימון השתנה מאז פתיחת העורך. העריכה נשמרה על המסך. טענו מחדש לפני תיקון נוסף.','This workout changed after the editor opened. Your edits remain on screen. Reload before another correction.'));}

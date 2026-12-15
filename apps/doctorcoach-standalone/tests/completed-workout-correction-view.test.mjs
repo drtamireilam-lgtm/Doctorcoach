@@ -136,3 +136,64 @@ test('confirmation tracks the specific set index and workout across history refr
  assert.equal(f.by('aria-label','Set').props.value,1);
  assert.equal(f.by('aria-label','Repetitions').props.value,'7');
 });
+
+for(const language of ['he','en'])test('reconnect before typing follows the selected occurrence and submits the displayed version in '+language,async()=>{
+ const f=fixture(language),en=language==='en',occurrence=en?'Exercise occurrence':'מופע תרגיל',reps=en?'Repetitions':'חזרות';
+ f.open();f.change(occurrence,'second');
+ const [first,second]=f.session.items;
+ const latest={...second,results:[{...done,weight:units.toKg(56,'lb'),actualRpe:9.5}]};
+ f.session={...f.session,version:6,items:[latest,first]};
+ assert.equal(f.by('aria-label',occurrence).props.value,'second');
+ assert.equal(f.by('aria-label',en?'Weight (lb)':'משקל (lb)').props.value,'56');
+ assert.equal(f.by('aria-label','RIR').props.value,'0.5');
+ assert.equal(f.calls.length,0);
+ f.change(reps,'11');
+ await f.submit();
+ assert.equal(f.calls.length,1);
+ const p=f.calls[0];
+ assert.equal(p.version,6);
+ assert.equal(p.occurrenceId,'second');
+ assert.equal(p.amount,11);
+ assert.equal(p.weight,latest.results[0].weight);
+ assert.equal(p.actualRpe,9.5);
+});
+
+test('a refresh before editing keeps the selected set index, then freezes the snapshot on first edit',async()=>{
+ const f=fixture();f.open();f.change('Set','1');
+ const [item,other]=f.session.items;
+ const update=(version,weight)=>{f.session={...f.session,version,items:[{...item,results:[done,{...done,amount:6,weight}]},other]};};
+ update(5,27.5);
+ assert.equal(f.by('aria-label','Weight (kg)').props.value,'27.5');
+ f.change('RPE','8');
+ update(6,30);
+ assert.equal(f.by('aria-label','Weight (kg)').props.value,'27.5');
+ assert.equal(f.by('aria-label','RPE').props.value,'8');
+ await f.submit();
+ assert.equal(f.calls[0].version,5);
+ assert.equal(f.calls[0].setIndex,1);
+});
+
+test('a lost confirmation and a newer feed still permit the exact original retry',async()=>{
+ const f=fixture();f.open();f.change('Repetitions','10');
+ f.controller.correctCompletedSet=async(p,onError)=>{f.calls.push(p);onError(Object.assign(new Error('lost'),{status:0}));return null;};
+ await f.submit();
+ const [item,other]=f.session.items;
+ f.session={...f.session,version:4,items:[{...item,results:[{...done,amount:10},done]},other]};
+ await f.submit();
+ assert.equal(f.calls.length,2);
+ assert.deepEqual(f.calls[1],f.calls[0]);
+});
+
+test('a refreshed selection never falls back to another occurrence or account workout',()=>{
+ const f=fixture();f.open();f.change('Exercise occurrence','second');
+ const [first,second]=f.session.items;
+ for(const items of [[first],[first,second,second],[first,{...second,results:[{...done,done:false}]}]]){
+  f.session={...f.session,version:5,items};
+  assert.equal(f.button('Save correction'),undefined);
+ }
+ f.session={...f.session,version:6,items:[first,second]};
+ f.change('Repetitions','13');
+ f.session={...f.session,id:'different'};
+ assert.equal(f.button('Save correction'),undefined);
+ assert.equal(f.calls.length,0);
+});

@@ -87,9 +87,41 @@ try {
   await open();
   assert.ok(await occurrence.isEnabled());
   assert.equal(requests.length,beforeCancel);
+  // Another device corrects the selected set before the first keystroke.
+  await occurrence.selectOption('second');
+  saved=await store.correct(client.userId,{sessionId:saved.id,version:saved.version,requestId:randomUUID(),exerciseId:'goblet',occurrenceId:'second',setIndex:0,amount:9,weight:toKg(60,'lb'),actualRpe:9.5});
+  const reconnect=async version=>{
+   await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+   await page.waitForFunction(v=>JSON.parse(document.querySelector('[data-testid=feed]').textContent).history[0].version===v,version);
+  };
+  await reconnect(saved.version);
+  assert.equal(await weight.inputValue(),'60');
+  assert.equal(await page.getByLabel('RIR',{exact:true}).inputValue(),'0.5');
+  assert.equal(requests.length,beforeCancel);
+  await page.getByLabel(t('חזרות','Repetitions'),{exact:true}).fill('11');
+  // Drop the reply after SQLite has committed. Reconnect must not replace the retry ID.
+  await page.route('**/api/training/corrections',async route=>{
+   const response=await route.fetch();
+   assert.equal(response.status(),200);
+   await route.abort();
+  },{times:1});
+  await save().click();
+  await page.getByRole('alert').waitFor();
+  const afterDrop=(await f.training.feed(client.userId)).history[0];
+  assert.equal(afterDrop.version,saved.version+1);
+  assert.equal(afterDrop.items[1].results[0].amount,11);
+  assert.equal(afterDrop.items[1].results[0].weight,toKg(60,'lb'));
+  assert.equal(afterDrop.items[1].results[0].actualRpe,9.5);
+  await reconnect(afterDrop.version);
+  await save().click();
+  await page.getByText(t('התיקון נשמר בהיסטוריית האימון.','The correction was saved in workout history.'),{exact:true}).waitFor();
+  assert.equal(requests.length,beforeCancel+2);
+  assert.deepEqual(requests[beforeCancel],requests[beforeCancel+1]);
+  assert.equal((await f.training.feed(client.userId)).history[0].version,afterDrop.version);
+  await open();
   const geometry=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));assert.ok(geometry.scroll<=width+1,JSON.stringify(geometry));
   const targets=await page.locator('input,select,button').evaluateAll(nodes=>nodes.filter(n=>n.getBoundingClientRect().width>0).map(n=>({tag:n.tagName,height:n.getBoundingClientRect().height,width:n.getBoundingClientRect().width})));assert.ok(targets.every(n=>n.height>=40&&n.width>=40),JSON.stringify(targets));
-  await page.screenshot({path:join(evidence,`correction-${language}-${width}.png`),fullPage:true});results.push({language,width,decimalLbRir:true,retry:true,supersededAfterReconnect:true,conflict:true,activePreserved:true,geometry});console.log('PASS completed correction',language,width);await context.close();
+  await page.screenshot({path:join(evidence,`correction-${language}-${width}.png`),fullPage:true});results.push({language,width,decimalLbRir:true,retry:true,supersededAfterReconnect:true,refreshBeforeTyping:true,lostReply:true,conflict:true,activePreserved:true,geometry});console.log('PASS completed correction',language,width);await context.close();
  }
  assert.deepEqual(errors,[]);await writeFile(join(evidence,'results.json'),JSON.stringify({results,errors},null,2));console.log(JSON.stringify({passed:results.length,errors}));
 }finally{await browser?.close();await server.close();await rm(fixture,{recursive:true,force:true});for(const fn of cleanup.reverse())await fn();}
