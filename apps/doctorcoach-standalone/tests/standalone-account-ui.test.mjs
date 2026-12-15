@@ -11,7 +11,7 @@ async function ui({incoming='',responses={},isolatedStaging=false,globals={}}={}
  for(const id of ['email-form','code-form','new-form','link-form']){const node=nodes.get(id),fields={email:{value:'new@example.test',focus(){}},code:{value:'123456',focus(){}},confirmed:{checked:false}};node.fields=fields;node.elements={namedItem:name=>fields[name]};node.querySelector=selector=>selector.includes('code')?fields.code:selector.includes('email')?fields.email:{disabled:false};}
  const location={hash:incoming?'#legacy_proof='+encodeURIComponent(incoming):'',pathname:'/auth/signin',search:'',assign:url=>redirects.push(url)};
  const history={replaceState(){location.hash='';}};
- const context={...globals,URL,URLSearchParams,Date,Error,Object,encodeURIComponent,location,history,setInterval(){},document:{getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[...nodes.values()]},fetch:async(path,init)=>{calls.push([path,JSON.parse(init.body)]);const value=responses[path]??(path==='/auth/status'?{status:401}:{});return {ok:!value.status||value.status<400,status:value.status||200,json:async()=>value};}};
+ const context={AbortController,setTimeout,clearTimeout,...globals,URL,URLSearchParams,Date,Error,Object,encodeURIComponent,location,history,setInterval(){},document:{getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[...nodes.values()]},fetch:async(path,init)=>{calls.push([path,JSON.parse(init.body)]);const value=responses[path]??(path==='/auth/status'?{status:401}:{});if(typeof value==='function')return value(init);return {ok:!value.status||value.status<400,status:value.status||200,json:async()=>value};}};
  new vm.Script(script(html)).runInNewContext(context);await flush();
  return {nodes,calls,redirects,location,async event(id,event='click'){nodes.get(id).listeners[event]({preventDefault(){},target:nodes.get(id)});await flush();}};
 }
@@ -151,4 +151,53 @@ for(const mode of ['verified','unlinked','rejected','unconfirmed','registration'
  const signal=['dc-session-v1','session-changed'];
  assert.deepEqual(events,['verified','unlinked','registration','link'].includes(mode)?[signal]:[]);
  assert.deepEqual(f.redirects,['verified','registration','link','status','blocked'].includes(mode)?['/#program']:[]);
+});
+
+for(const stalled of ['/auth/status','/auth/pending'])test('stalled '+stalled+' unlocks sign-in and allows one manual recheck without sending email',async()=>{
+ const timers=new Map();
+ const globals={
+  setTimeout(fn,ms){timers.set(fn,ms);return fn;},
+  clearTimeout(fn){timers.delete(fn);}
+ };
+ const responses={'/auth/providers':{google:true},'/auth/pending':{pending:true,email:'mobile@example.test',resendAt:Date.now()+60000}};
+ let signal;
+ responses[stalled]=init=>{
+  signal=init.signal;
+  const wait=()=>new Promise((_,reject)=>signal?.addEventListener('abort',()=>reject(new Error('aborted')),{once:true}));
+  // Exercise both an unanswered request and a stalled response body.
+  return stalled==='/auth/status'?wait():{ok:true,json:wait};
+ };
+ const f=await ui({responses,globals,isolatedStaging:true});
+ assert.equal(f.nodes.get('oauth-google').disabled,true);
+ assert.equal(timers.size,1);
+ const [[expire,ms]]=timers;
+ assert.ok(ms>0&&ms<=20000);
+ expire();await flush();
+ assert.equal(signal.aborted,true);
+ assert.equal(timers.size,0);
+ assert.equal(f.nodes.get('oauth-google').disabled,false);
+ assert.equal(f.nodes.get('oauth-apple').disabled,true);
+ assert.equal(f.nodes.get('retry-signin').hidden,false);
+ assert.equal(f.calls.filter(([p])=>p===stalled).length,1);
+ assert.deepEqual(f.redirects,[]);
+ assert.equal(f.nodes.get('account').hidden,true);
+ responses[stalled]=stalled==='/auth/status'?{status:401}:{pending:true,email:'mobile@example.test',resendAt:Date.now()+60000};
+ await Promise.all([f.event('retry-signin'),f.event('retry-signin')]);
+ assert.equal(f.nodes.get('retry-signin').hidden,true);
+ assert.equal(f.nodes.get('code-form').hidden,false);
+ assert.equal(f.nodes.get('resend').disabled,true);
+ assert.equal(timers.size,0);
+ assert.equal(f.calls.filter(([p])=>p===stalled).length,2);
+ assert.ok(f.calls.every(([p])=>['/auth/providers','/auth/status','/auth/pending'].includes(p)));
+});
+
+test('retrying an unavailable session check returns an existing linked session to the original destination',async()=>{
+ const responses={'/auth/status':{status:503}};
+ const f=await ui({responses,isolatedStaging:true});
+ assert.equal(f.nodes.get('retry-signin').hidden,false);
+ assert.deepEqual(f.redirects,[]);
+ responses['/auth/status']={authenticated:true,linked:true};
+ await f.event('retry-signin');
+ assert.deepEqual(f.redirects,['/#program']);
+ assert.ok(!f.calls.some(([path])=>path==='/auth/pending'));
 });
