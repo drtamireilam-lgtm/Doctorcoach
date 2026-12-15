@@ -7,6 +7,8 @@ const normalize = (text: string) => text.trim().replace(/\s+/g, ' ');
 const dictionary = new Map(hebrew.map((text, index) => [normalize(text), english[index]]));
 // New privacy labels are kept explicit instead of partially translating consent text.
 for(const [he,en] of [
+ ["התכנון השתנה. השינוי לא נשמר. בדקו את היומן לפני ניסיון נוסף.", "The plan changed. Your change was not saved. Check the calendar before trying again."],
+ ["התכנון השתנה או שהתאריך תפוס. השינוי לא נשמר. בדקו את היומן לפני ניסיון נוסף.", "The plan changed or the date is taken. Your change was not saved. Check the calendar before trying again."],
  ["ציר זמן רפואי","Medical timeline"],
  ["ייעוצים, מסמכים, המלצות ומעקב לפי תאריך","Visits, documents, recommendations and follow-up by date"],
  ["חזרה לסקירת התיק","Back to file overview"],

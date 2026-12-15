@@ -101,9 +101,17 @@ try{
  const calendarHttp=await request(calendarUrl);assert.equal(calendarHttp.status,200);assert.match(calendarHttp.headers.get('cache-control'),/no-store/);
  const calendarLoaded=await calendarHttp.json();assert.equal(calendarLoaded.entries.length,1);assert.equal(calendarLoaded.entries[0].reminder,true);
  assert.equal(calendarLoaded.actual.length,0);assert.equal((await request('/api/training-calendar',calendarPayload)).status,409);
- await json('/api/training-calendar',{action:'delete',day:calendarDay,version:1,confirmed:true,expectedOwnerId:owner});
+ const removePlan={action:'delete',day:calendarDay,version:1,entryId:calendarLoaded.entries[0].id,confirmed:true,expectedOwnerId:owner};
+ await json('/api/training-calendar',removePlan);
+ await json('/api/training-calendar',{...calendarPayload,kind:'rest',dayId:null,reminder:false});
+ const replacementPlan=(await json(calendarUrl)).entries[0];
+ assert.notEqual(replacementPlan.id,removePlan.entryId);
+ assert.equal(replacementPlan.version,removePlan.version);
+ assert.equal((await request('/api/training-calendar',removePlan)).status,409,'old tab must not remove the replacement');
+ assert.deepEqual((await json(calendarUrl)).entries,[replacementPlan]);
+ await json('/api/training-calendar',{...removePlan,entryId:replacementPlan.id});
  assert.equal((await json(calendarUrl)).entries.length,0);
- console.log('PASS: built calendar HTTP owner binding, persistence, no-store, version conflict and deletion.');
+ console.log('PASS: built calendar HTTP owner binding, persistence, no-store, stale replacement conflict and confirmed deletion.');
 
  await json('/api/program',{occurrenceId:randomUUID(),exerciseId:'leg-press',sets:2,reps:10,weight:105*.45359237,load:{sourceValue:105,sourceUnit:'lb',basis:'total'},unit:'reps',notes:''});
  await json('/api/program',{occurrenceId:randomUUID(),exerciseId:'adduction',sets:2,reps:10,weight:135*.45359237,load:{sourceValue:135,sourceUnit:'lb',basis:'per-side'},unit:'reps',notes:''});
