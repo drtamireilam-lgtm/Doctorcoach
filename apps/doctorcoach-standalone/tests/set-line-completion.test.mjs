@@ -20,12 +20,12 @@ import {platform,client} from './platform-db.mjs';
 
 // Exercise the real component handlers with React-like state across renders,
 // and persist through the real owner-scoped store rather than a patch mock.
-function setLine({effects=false,document:doc,storage,owner}={}){
+function setLine({effects=false,document:doc,storage,owner,useLoadUnit=()=> 'kg'}={}){
  const source=readFileSync(new URL('../components/training-workspace.tsx',import.meta.url),'utf8')+'\nexports.RenderSetLine=SetLine;exports.useOptions=useSetLoadOptions;';
  const code=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  const state=[];let cursor=0;const exports={},pendingEffects=[],cleanups=[];
  const react={useMemo:fn=>fn(),useState:initial=>{const n=cursor++;if(!(n in state))state[n]=typeof initial==='function'?initial():initial;return [state[n],v=>{state[n]=typeof v==='function'?v(state[n]):v}]},useRef:initial=>{const n=cursor++;return state[n]??(state[n]={current:initial})},useEffect:(effect,deps)=>{if(!effects)return;const n=cursor++,old=state[n];if(!old||deps.some((value,i)=>!Object.is(value,old[i]))){state[n]=deps;pendingEffects.push(()=>{cleanups[n]?.();cleanups[n]=effect()})}}};
- const modules={'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language:'he'})},'react':react,'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})},'../lib/content':{exercises:[],templates:[]},'./load-unit-picker':{useLoadUnit:()=> 'kg'},'../lib/localization':{displayLocale:()=> 'he-IL'},'../lib/training':training,'../lib/set-load':loads,'../lib/load-units':units,'../lib/effort':effort,'../lib/workout-sections':sections,'../lib/workout-navigation':navigation,'../lib/first-workout-guide':guide,'../lib/workout-days':days,'../lib/workout-experience':experience};
+ const modules={'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language:'he'})},'react':react,'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})},'../lib/content':{exercises:[],templates:[]},'./load-unit-picker':{useLoadUnit},'../lib/localization':{displayLocale:()=> 'he-IL'},'../lib/training':training,'../lib/set-load':loads,'../lib/load-units':units,'../lib/effort':effort,'../lib/workout-sections':sections,'../lib/workout-navigation':navigation,'../lib/first-workout-guide':guide,'../lib/workout-days':days,'../lib/workout-experience':experience};
  modules['../lib/set-autosave']=autosave;
  modules['../lib/training-deload']=deload;
  modules['../lib/session-opening-load']=openingLoads;modules['./session-opening-load']={SessionOpeningLoad:'SessionOpeningLoad'};
@@ -288,7 +288,7 @@ test('same-tab reload restores only the matching owner, workout, exercise occurr
  }
  const [key]=values.keys();
  const valid=values.get(key);
- for(const damaged of ['{',valid.replace('2.5','-1'),valid.replace('false','"false"')]){
+ for(const damaged of ['{',valid.replace('2.5','-1'),valid.replace('kg','oz'),valid.replace('false','"false"')]){
   values.set(key,damaged);
   const recovered=mount();
   const controls=recovered.options(session)(item,1).incoming;
@@ -315,4 +315,26 @@ test('failed preference writes retain the current choice in memory and retire an
  full=false;current().update({step:5});current();
  assert.equal(view.preferences(session).temporary,false);
  assert.equal(values.size,1);
+});
+
+test('pound equipment remains on the pound grid after changing display to kg until explicitly replaced',async()=>{
+ const item={...training.defaultPrescription('bench'),name:'Bench',sets:2,targetRpe:8,results:[
+  {done:false,weight:100,amount:8,actualRpe:6},{done:false,weight:100,amount:9,actualRpe:null}
+ ]};
+ const writes=[],controller={busy:false,feed:{active:{id:'unit-change',items:[item],before:0},history:[]},patch:async p=>{writes.push(p);return true;}};
+ let unit='lb';
+ const render=setLine({useLoadUnit:()=>unit});
+ const draw=()=>nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));
+ const picker=()=>draw().find(n=>n.props?.label?.startsWith('מדרגת משקל')).props;
+ picker().onChange('2.5');
+ unit='kg';
+ const selected=picker();
+ assert.equal(selected.options.find(o=>o.value===selected.value).label,'2.5 lb');
+ assert.equal(writes.length,0);
+ await draw().find(n=>n.props?.className?.startsWith('set-save')).props.onClick();
+ assert.equal(writes[0].step,units.toKg(2.5,'lb'));
+ picker().onChange('2.5');
+ assert.equal(picker().value,'2.5');
+ assert.equal(render.options(controller.feed.active)(item,1).incoming.step,2.5);
+ assert.equal(render.options(controller.feed.active)(item,1).incoming.stepUnit,'kg');
 });

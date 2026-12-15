@@ -37,7 +37,7 @@ import {CardioWorkoutPlayer,CardioResultSummary} from './cardio-player';
 import {ActivityDashboard} from './activity-dashboard';
 import {workoutProgress} from '../lib/workout-progress';
 import {LoadUnitPicker,useLoadUnit} from './load-unit-picker';
-import {fromKg,toKg,hasTotalLoad,hasExternalResistance} from '../lib/load-units';
+import {type LoadUnit,fromKg,toKg,hasTotalLoad,hasExternalResistance} from '../lib/load-units';
 import {NextWorkoutSet,ExerciseJumpLinks} from './workout-navigation';
 import {workoutExerciseAnchor,workoutSetAnchor,workoutToolAnchor,revealWorkoutTarget} from '../lib/workout-navigation';
 import {type FinishDraft,UnsentSummary,FinishReview,FinishWorkoutDialog as ControlledFinishDialog,SavedWorkout} from './workout-finish';
@@ -145,16 +145,16 @@ export function PlanWorkspace({controller,go}:WorkspaceProps) {
   </div>}</Localize>;
 }
 
-type LoadOptions={enabled:boolean;step:number};
+type LoadOptions={enabled:boolean;step:number;stepUnit:LoadUnit};
 type SetLoadControls={incoming:LoadOptions;outgoing:LoadOptions;update:(patch:Partial<LoadOptions>)=>void};
-const defaultLoadOptions:LoadOptions={enabled:true,step:0};
+const defaultLoadOptions:LoadOptions={enabled:true,step:0,stepUnit:'kg'};
 const loadKey=(sessionId:string,item:SessionExercise,index:number)=>
   JSON.stringify([sessionId,planItemKey(item),item.exerciseId,index]);
 
 // A single tab-local snapshot of control choices, never the set results.
 // OwnedWorkoutWorkspace remounts on account changes. The keys also include
 // the workout, exercise occurrence, exercise identity and source set.
-const loadOptionsKey='doctorcoach:set-load-options:v1';
+const loadOptionsKey='doctorcoach:set-load-options:v2';
 function readLoadOptions(ownerId?:string):Map<string,LoadOptions>|null{
   const choices=new Map<string,LoadOptions>();
   if(!ownerId)return choices;
@@ -166,7 +166,8 @@ function readLoadOptions(ownerId?:string):Map<string,LoadOptions>|null{
       if(!Array.isArray(entry)||entry.length!==2)return null;
       const [key,value]=entry;
       if(typeof key!=='string'||typeof value?.enabled!=='boolean'||(value.step!==0&&!loadSteps.includes(value.step)))return null;
-      choices.set(key,{enabled:value.enabled,step:value.step});
+      if(value.stepUnit!=='kg'&&value.stepUnit!=='lb')return null;
+      choices.set(key,{enabled:value.enabled,step:value.step,stepUnit:value.stepUnit});
     }
   }catch{return null;}
   return choices;
@@ -215,7 +216,7 @@ function useSetLoadOptions(session:TrainingSession|null,ownerId?:string){
 }
 
 function SetLine({item,index,controller,onDirty,hasOtherDraft,hasDraftPain,focusMode,loadOptions}:{item:SessionExercise;focusMode:boolean;index:number;controller:TrainingController;hasOtherDraft:boolean;hasDraftPain:boolean;onDirty:(key:string,dirty:boolean,pain:boolean)=>void;loadOptions:SetLoadControls}) {
-  const {incoming,outgoing:{enabled:autoNextLoad,step},update}=loadOptions;
+  const {incoming,outgoing:{enabled:autoNextLoad,step,stepUnit},update}=loadOptions;
   const displayUnit=useLoadUnit();
   const [editingCompleted,setEditingCompleted]=useState(false);
   const [upcomingOpen,setUpcomingOpen]=useState(false);
@@ -250,10 +251,15 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,hasDraftPain,focus
   const estimate=hasExternalResistance(item)?setEstimated1RM(draft,item.unit):null;
   // Include unsent edits as well as queued sets, even in collapsed exercises.
   const loadContext={before:active?.before??null,after:active?.after??null,items:active?.items,hasDraftPain};
-  const incomingStep=toKg(incoming.step,displayUnit);
+  // The equipment stays the same when the display changes, including in another tab.
+  const incomingStep=toKg(incoming.step,incoming.stepUnit);
+  const outgoingStep=toKg(step,stepUnit);
+  const mixedUnits=step>0&&stepUnit!==displayUnit;
+  const selectedStep=mixedUnits?step+' '+stepUnit:String(step);
+  const stepLabel=english?'Equipment increment':'מדרגת משקל זמינה';
   const recalculateDraft=(next:typeof draft,enabled=incoming.enabled)=>
     editDraft(automaticSetDraft(item,index,loadContext,next,enabled&&!controller.offline&&!controller.queuedSets?.length,incomingStep));
-  const suggestion=previewNextSetLoad(item,index,loadContext,draft,toKg(step,displayUnit));
+  const suggestion=previewNextSetLoad(item,index,loadContext,draft,outgoingStep);
   const pending=active?workoutGuideState(active).target:null;
   const isNext=pending?.kind==='set'&&planItemKey(pending.item)===planItemKey(item)&&pending.item.exerciseId===item.exerciseId&&pending.index===index;
   const opening=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&!dirty&&!saved.done&&draft.actualRpe==null&&draft.weightSource!=='manual'?sessionOpeningLoad(item,active,controller.feed.history):null;
@@ -264,7 +270,7 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,hasDraftPain,focus
   useEffect(()=>{if(voiceOpen&&(!isNext||saved.done)){setVoiceOpen(false);voiceSnapshot.current='';}},[isNext,saved.done,voiceOpen]);
   const painControl=<CareSelect label={`כאב במהלך סט ${index+1} (רשות)`} value={draft.painDuring==null?'none':String(draft.painDuring)} onChange={value=>editDraft({...draft,painDuring:value==='none'?null:Number(value)})} disabled={entryBusy} options={[{value:'none',label:'לא דווח'},...Array.from({length:11},(_,n)=>({value:String(n),label:String(n)}))]}/>;
   const previous=useMemo(()=>active?previousSetPerformance(item,index,active,controller.feed.history):null,[item,index,active,controller.feed.history]);
-  const persist=async(done:boolean,value=draft)=>{const result=await controller.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,...value,done,autoNextLoad:autoNextLoad&&!hasOtherDraft,step:toKg(step,displayUnit)});if(result){recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('')}return result;};
+  const persist=async(done:boolean,value=draft)=>{const result=await controller.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,...value,done,autoNextLoad:autoNextLoad&&!hasOtherDraft,step:outgoingStep});if(result){recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('')}return result;};
   const applyVoice=async(values:SetVoiceValues):Promise<string|null>=>{
    if(voiceSaving.current||rowBusy||!active||!isNext||saved.done||voiceSnapshot.current!==snapshot||recoveryConflict.current)return english?'This set changed. Close the report and check the current set.':'הסט השתנה. סגרו את הדיווח ובדקו את הסט הנוכחי.';
    voiceSaving.current=true;const next={...draft,...values,weightSource:'manual' as const};editDraft(next);autosaveBlocked.current=true;setVoiceOpen(false);
@@ -312,7 +318,7 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,hasDraftPain,focus
     });
   };
   useEffect(()=>()=>{releaseReceipt.current?.();},[]);
-  const autosaveAction=active?setAutosaveAction(item,index,draft,{enabled:autoNextLoad&&!hasOtherDraft,step:toKg(step,displayUnit)}):null;
+  const autosaveAction=active?setAutosaveAction(item,index,draft,{enabled:autoNextLoad&&!hasOtherDraft,step:outgoingStep}):null;
   const autosaveSignature=active&&autosaveAction?JSON.stringify([active.id,autosaveAction]):'';
   // The press guard handles a debounce that hasn't fired yet. Once the draft
   // is in flight, accept one explicit completion for this exact row and values.
@@ -388,7 +394,15 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,hasDraftPain,focus
    {dirty&&recovered&&<><p className="care-muted">שוחזרו ערכים שטרם אושרו בשרת מהמכשיר הזה.</p><button type="button" className="button secondary" disabled={rowBusy} onClick={async()=>{if(discarding)return;setDiscarding(true);try{if(await controller.discardSetDraft?.(item,index)){const fresh=controller.currentSetSnapshot?.(item,index);if(!fresh)return;recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('');setDraft(fresh);}}finally{setDiscarding(false);}}}>ביטול השחזור וטעינת הערכים מהשרת</button></>}
    <NextSetCalculation item={item} index={index} suggestion={suggestion} expanded={saved.done||draft.actualRpe!=null||painRelevant} preview={!saved.done||dirty} actualRpe={draft.actualRpe} targetRpe={draft.targetRpe} sourceWeight={draft.weight}/>
    <details className="smart-set-options"><summary>אפשרויות סט · כאב וסרטון</summary><div className="care-grid">{!painRelevant&&painControl}</div><button type="button" className="text-button set-video-button" onClick={()=>setVideoOpen(true)}>סרטון לסט</button>
-   {workoutSection(item)==='main'&&index+1<item.results.length&&<><label className="care-check"><Checkbox className="dc-checkbox" checked={autoNextLoad} onCheckedChange={v=>update({enabled:v===true})} disabled={entryBusy}/><span>עדכון אוטומטי של משקל הסט הבא</span></label><CareSelect label={`מדרגת משקל זמינה (${displayUnit})`} value={String(step)} onChange={v=>update({step:Number(v)})} disabled={entryBusy} options={[{value:'0',label:'ללא עיגול לציוד'},...loadSteps.map(n=>({value:String(n),label:String(n)}))]}/>{suggestion.weight!==null&&!item.results[index+1].done&&<button className="button secondary" disabled={rowBusy||!saved.done||dirty||hasOtherDraft||item.results[index+1].weight===suggestion.weight} onClick={()=>controller.patch({action:'nextLoad',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,step:toKg(step,displayUnit)})}>החלת משקל מותאם לציוד: {number(fromKg(suggestion.weight,displayUnit))} {displayUnit}</button>}{hasOtherDraft&&<span className="care-muted">שמרו תחילה את השינויים בסטים האחרים</span>}</>}
+   {workoutSection(item)==='main'&&index+1<item.results.length&&<><label className="care-check"><Checkbox className="dc-checkbox" checked={autoNextLoad} onCheckedChange={v=>update({enabled:v===true})} disabled={entryBusy}/><span>עדכון אוטומטי של משקל הסט הבא</span></label><CareSelect
+     label={mixedUnits?stepLabel:`${stepLabel} (${displayUnit})`}
+     value={selectedStep} disabled={entryBusy}
+     onChange={v=>{if(v!==selectedStep)update({step:Number(v),stepUnit:displayUnit});}}
+     options={[
+      {value:'0',label:'ללא עיגול לציוד'},
+      ...(mixedUnits?[{value:selectedStep,label:selectedStep}]:[]),
+      ...loadSteps.map(n=>({value:String(n),label:mixedUnits?n+' '+displayUnit:String(n)}))
+     ]}/>{suggestion.weight!==null&&!item.results[index+1].done&&<button className="button secondary" disabled={rowBusy||!saved.done||dirty||hasOtherDraft||item.results[index+1].weight===suggestion.weight} onClick={()=>controller.patch({action:'nextLoad',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,step:outgoingStep})}>החלת משקל מותאם לציוד: {number(fromKg(suggestion.weight,displayUnit))} {displayUnit}</button>}{hasOtherDraft&&<span className="care-muted">שמרו תחילה את השינויים בסטים האחרים</span>}</>}
    {saved.done&&<button type="button" className="text-button danger-text" disabled={rowBusy||dirty} onClick={()=>persist(false)}>ביטול סימון בוצע</button>}
    <a className="text-button" href="#learn?article=doctorcoach">איך DoctorCoach עובד</a></details>
    </div>

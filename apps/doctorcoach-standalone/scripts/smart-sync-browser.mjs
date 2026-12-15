@@ -644,8 +644,19 @@ try{
    await options.locator('summary').click();
    assert.equal(writes,before,'restoring preferences must not submit an edit');
   };
+  const settings=effortPage.locator('.workout-exercise-settings').first();
+  const changeUnit=async unit=>{
+   if(!await settings.evaluate(d=>d.open))await settings.locator('summary').first().click();
+   await settings.locator('.load-unit-picker select').selectOption(unit);
+  };
+  await changeUnit('lb');
+  assert.equal(await options.getByRole('combobox').last().innerText(),'2.5 kg');
   await reopen();
   await inputs.nth(1).fill('9');
+  await effortPage.waitForFunction(()=>!window.__sync.busy&&window.__sync.feed.active.items[0].results[1].amount===9);
+  assert.equal((await f.training.feed(client.userId)).active.items[0].results[1].weight,100,'a display switch must not reinterpret a 2.5 kg increment as pounds');
+  assert.equal(await options.getByRole('combobox').last().innerText(),'2.5 kg');
+  await changeUnit('kg');
   await checkDraft(9,8,100);
   await options.getByRole('checkbox').click();
   await reopen();
@@ -657,7 +668,7 @@ try{
   await effortPage.evaluate(()=>{
    const write=Storage.prototype.setItem;
    Storage.prototype.setItem=function(key,value){
-    if(this===sessionStorage&&key==='doctorcoach:set-load-options:v1'){
+    if(this===sessionStorage&&key==='doctorcoach:set-load-options:v2'){
      Storage.prototype.setItem=write;
      throw new DOMException('Full','QuotaExceededError');
     }
@@ -668,7 +679,7 @@ try{
   await options.getByRole('checkbox').click();
   await warning.waitFor();
   assert.equal(await options.getByRole('checkbox').isChecked(),true);
-  assert.equal(await effortPage.evaluate(()=>sessionStorage.getItem('doctorcoach:set-load-options:v1')),null);
+  assert.equal(await effortPage.evaluate(()=>sessionStorage.getItem('doctorcoach:set-load-options:v2')),null);
   await options.getByRole('checkbox').click();
   await warning.waitFor({state:'detached'});
   await options.getByRole('checkbox').click();
@@ -678,7 +689,7 @@ try{
   await checkDraft(8,8,105);
   await effortPage.reload();await ready();
   assert.equal(await nextWeight.inputValue(),'105');
-  console.log('PASS: same-tab reload restored equipment and autofill, and quota failure kept the current choice.',language);
+  console.log('PASS: same-tab reload retained equipment across kg/lb and restored autofill, and quota failure kept the current choice.',language);
  }
  await offlineCorrection(9,97.5,'automatic');
  // Simulate the draft connection being terminated while the page is offline.
