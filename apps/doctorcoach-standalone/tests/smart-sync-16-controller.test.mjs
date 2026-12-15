@@ -59,6 +59,57 @@ test('lost response after committed write never sends the same completion again,
  s.state.offline=true;await render().refresh();await render().patch(action(1,34));assert.equal(storage.records.size,1);
  s.state.offline=false;s.state.denied=true;await render().refresh();assert.equal(render().auth,'required');assert.equal(render().queuedSets.length,0);assert.equal(render().feed.active,null);assert.equal(storage.records.size,1);assert.equal(s.state.writes,1);
 });
+function interruptedBody(error,status=200){
+ const stream=new ReadableStream({
+  start(controller){controller.enqueue(new TextEncoder().encode('{"session":'));},
+  pull(controller){controller.error(error);}
+ });
+ return new Response(stream,{status,headers:{'Content-Type':'application/json'}});
+}
+for(const replay of [false,true])for(const error of [new TypeError('connection closed'),new DOMException('aborted','AbortError'),new DOMException('expired','TimeoutError')]){
+ test(`interrupted training body after committed ${replay?'replay':'save'} (${error.name}) recovers without a second write`,async t=>{
+  const s=await server(t),storage=device(),fetch=s.fetch;
+  s.fetch=async(url,init)=>{
+   const response=await fetch(url,init);
+   return init.method==='PATCH'&&response.ok?interruptedBody(error):response;
+  };
+  const render=mount(s,storage);
+  await render().refresh();
+  if(replay){s.state.offline=true;await render().refresh();}
+  const local=await render().patch(action(0,57.125));
+  if(replay){s.state.offline=false;await render().refresh();}
+  const pending=render();
+  assert.equal(pending.offline,true);assert.equal(pending.syncIssue,false);
+  assert.ok(local);assert.equal(storage.records.size,1);assert.equal(pending.queuedSets.length,1);
+  assert.equal(await pending.discardQueuedSet(pending.queuedSets[0]),false);
+  assert.equal(s.state.writes,1);
+  assert.equal(await render().refresh(),true);
+  const c=render(),saved=c.feed.active.items[0].results[0];
+  assert.equal(c.offline,false);assert.equal(c.queuedSets.length,0);assert.equal(storage.records.size,0);
+  assert.equal(s.state.writes,1);assert.equal(c.feed.active.completedSets,1);
+  assert.equal(saved.weight,57.125);assert.equal(saved.weightSource,'manual');assert.equal(saved.actualRpe,7);
+ });
+}
+for(const variant of ['malformed JSON','login redirect','401','403','503']){
+ test(`interrupted training body handling keeps ${variant} out of automatic offline replay`,async t=>{
+  const s=await server(t),storage=device(),fetch=s.fetch;
+  s.fetch=async(url,init)=>{
+   if(init.method!=='PATCH')return fetch(url,init);
+   if(variant==='malformed JSON')return new Response('{"session":',{headers:{'Content-Type':'application/json'}});
+   const response=interruptedBody(new TypeError('connection closed'),Number(variant)||200);
+   if(variant==='login redirect')Object.defineProperties(response,{redirected:{value:true},url:{value:'https://example.test/login'}});
+   return response;
+  };
+  const render=mount(s,storage);await render().refresh();
+  assert.equal(await render().patch(action(0,57.125)),null);
+  const c=render();assert.equal(c.offline,false);assert.equal(storage.records.size,1);
+  if(variant==='401'||variant==='login redirect'){
+   assert.equal(c.auth,'required');assert.equal(c.feed.active,null);assert.equal(c.queuedSets.length,0);
+  }else{
+   assert.equal(c.syncIssue,true);assert.equal(c.queuedSets.length,1);
+  }
+ });
+}
 test('changed server set remains authoritative and queue remains visible for review; no automatic overwrite',async t=>{
  const s=await server(t),storage=device(),render=mount(s,storage);await render().refresh();s.state.offline=true;await render().refresh();await render().patch(action(0,34));
  const current=(await s.f.training.feed(client.userId)).active;

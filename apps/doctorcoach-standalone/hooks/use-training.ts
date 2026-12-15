@@ -22,11 +22,18 @@ class ApiError extends Error {
   status: number; session?: TrainingSession;
   constructor(message: string, status: number, session?: TrainingSession) { super(message); this.status = status; this.session = session; }
 }
+const connectionLost=()=>new ApiError('אין חיבור לשרת. השינוי לא אושר; בדקו את החיבור ונסו שוב.', 0);
 async function trainingResponse<T>(url: string, method = 'GET', body?: unknown, timeoutMs=15000,expectedOwner?:string) {
   let response: Response;
   try { response = await fetch(url, { method, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs), headers: body ? { 'Content-Type': 'application/json', ...(expectedOwner?{'X-DC-Training-Owner':encodeURIComponent(expectedOwner)}:{}) } : undefined, body: body ? JSON.stringify(body) : undefined }); }
-  catch { throw new ApiError('אין חיבור לשרת. השינוי לא אושר; בדקו את החיבור ונסו שוב.', 0); }
-  const json = await response.json().catch(() => null) as ({ error?: string; session?: TrainingSession } & T) | null;
+  catch { throw connectionLost(); }
+  const json = await response.json().catch(error => {
+    // Headers can arrive before a disconnect. Reconcile against the owner's
+    // next bootstrap, preserving HTTP denials, sign-in redirects and invalid JSON.
+    if(response.ok&&!response.redirected&&response.headers.get('content-type')?.includes('application/json')&&
+       ['TypeError','AbortError','TimeoutError'].includes(error?.name))throw connectionLost();
+    return null;
+  }) as ({ error?: string; session?: TrainingSession } & T) | null;
   const failure=apiResponseFailure(response,json!==null);
   if(failure)throw new ApiError(failure.message,failure.status);
   if (!response.ok || !json) throw new ApiError(json?.error ?? 'לא ניתן לטעון נתונים כרגע. נסו שוב.', response.status, json?.session);
@@ -210,8 +217,9 @@ export function useTraining() {
             // Another tab may have queued a manual set while a PATCH was in flight.
             const remaining=unlocked?await queuedWorkoutSets(owner):result.remaining;
             if(sequence!==refreshSequence.current)return false;
-            replaceQueue(remaining);setSyncIssue(result.conflicts.length>0||!!result.error);
-            if(result.error instanceof ApiError&&result.error.status===0)setConnection(true);
+            const disconnected=result.error instanceof ApiError&&result.error.status===0;
+            replaceQueue(remaining);setSyncIssue(result.conflicts.length>0||(!disconnected&&!!result.error));
+            if(disconnected)setConnection(true);
           }
         }catch{replaceQueue(queueRef.current.filter(q=>q.ownerId===t.ownerId));setSyncIssue(true);setNotice('לא ניתן לקרוא את תור הסנכרון במכשיר. בדקו את החיבור או שטח האחסון.');}
       }else replaceQueue([]);
