@@ -21,7 +21,7 @@ import {platform,client} from './platform-db.mjs';
 // Exercise the real component handlers with React-like state across renders,
 // and persist through the real owner-scoped store rather than a patch mock.
 function setLine({effects=false,document:doc}={}){
- const source=readFileSync(new URL('../components/training-workspace.tsx',import.meta.url),'utf8')+'\nexports.RenderSetLine=SetLine;';
+ const source=readFileSync(new URL('../components/training-workspace.tsx',import.meta.url),'utf8')+'\nexports.RenderSetLine=SetLine;exports.useOptions=useSetLoadOptions;';
  const code=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  const state=[];let cursor=0;const exports={},pendingEffects=[],cleanups=[];
  const react={useMemo:fn=>fn(),useState:initial=>{const n=cursor++;if(!(n in state))state[n]=typeof initial==='function'?initial():initial;return [state[n],v=>{state[n]=typeof v==='function'?v(state[n]):v}]},useRef:initial=>{const n=cursor++;return state[n]??(state[n]={current:initial})},useEffect:(effect,deps)=>{if(!effects)return;const n=cursor++,old=state[n];if(!old||deps.some((value,i)=>!Object.is(value,old[i]))){state[n]=deps;pendingEffects.push(()=>{cleanups[n]?.();cleanups[n]=effect()})}}};
@@ -30,7 +30,13 @@ function setLine({effects=false,document:doc}={}){
  modules['../lib/training-deload']=deload;
  modules['../lib/session-opening-load']=openingLoads;modules['./session-opening-load']={SessionOpeningLoad:'SessionOpeningLoad'};
  vm.runInNewContext(code,{exports,document:doc,setTimeout,clearTimeout,queueMicrotask,require:name=>modules[name]??{}});
- const render=props=>{cursor=0;return exports.RenderSetLine({focusMode:false,...props})};render.flush=()=>{for(const fn of pendingEffects.splice(0))fn()};return render;
+ const options=session=>{cursor=0;return exports.useOptions(session)};
+ const render=props=>{
+  const loadOptions=options(props.controller.feed.active)(props.item,props.index);
+  return exports.RenderSetLine({focusMode:false,...props,loadOptions});
+ };
+ render.options=options;
+ render.flush=()=>{for(const fn of pendingEffects.splice(0))fn()};return render;
 }
 function nodes(node){if(!node||typeof node!=='object')return [];return [node,...[node.props?.children].flat(Infinity).flatMap(nodes)];}
 function label(node){if(node==null||typeof node==='boolean')return '';if(typeof node==='string'||typeof node==='number')return String(node);return (Array.isArray(node)?node:[node.props?.children]).flat(Infinity).map(label).join('');}
@@ -219,4 +225,35 @@ for(const end of ['click','cancel','lost release'])test('draft acknowledged duri
  assert.equal(released,true);
  assert.equal(save().disabled,end==='click');
  assert.deepEqual(writes.map(x=>x.done),[false]);
+});
+
+
+test('a pending set uses only its predecessor’s controls, and a manual load survives rep and target changes',()=>{
+ const item={...training.defaultPrescription('bench'),occurrenceId:'first',name:'Bench',sets:3,targetRpe:8,results:[
+  {done:true,weight:100,amount:8,actualRpe:6},
+  {done:false,weight:105,amount:8,actualRpe:null,weightSource:'automatic'},
+  {done:false,weight:100,amount:8,actualRpe:null},
+ ]};
+ const other={...item,occurrenceId:'repeat'};
+ const session={id:'load-controls',items:[item,other],before:0};
+ const controller={busy:false,feed:{active:session,history:[]}};
+ const render=setLine(),options=()=>render.options(session);
+ options()(item,0).update({step:2.5});
+ options()(item,1).update({enabled:false});
+ assert.equal(options()(other,1).incoming.step,0);
+ assert.equal(options()(item,2).incoming.enabled,false);
+ assert.equal(render.options({...session,id:'next'})(item,1).incoming.step,0);
+ const draw=()=>nodes(render({item,index:1,controller,hasOtherDraft:false,onDirty:()=>{}}));
+ const input=prefix=>draw().find(n=>n.props?.['aria-label']?.startsWith(prefix)).props;
+ const target=()=>draw().find(n=>n.props?.ariaLabel?.startsWith('RPE יעד')).props;
+ input('חזרות בסט').onChange({target:{value:'9'}});
+ assert.equal(input('משקל בסט').value,100);
+ options()(item,0).update({enabled:false});
+ target().onChange(9);
+ assert.equal(input('משקל בסט').value,100);
+ options()(item,0).update({enabled:true});
+ input('משקל בסט').onChange({target:{value:'101.375'}});
+ input('חזרות בסט').onChange({target:{value:'8'}});
+ target().onChange(8);
+ assert.equal(input('משקל בסט').value,101.375);
 });

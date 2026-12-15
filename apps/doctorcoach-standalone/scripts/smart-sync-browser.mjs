@@ -617,6 +617,40 @@ try{
   assert.equal(await nextRow.locator('[data-load-state]').getAttribute('data-load-state'),source);
   assert.equal(writes,beforeWrites+1);
  }
+ // Set 1's options control the estimate into set 2. Set 2's own options only affect set 3.
+ {
+  const options=firstRow.locator('.smart-set-options');
+  await firstRow.locator('.set-edit').click();
+  await options.locator('summary').click();
+  await options.getByRole('combobox').last().click();
+  await effortPage.getByRole('option',{name:'2.5',exact:true}).click();
+  const inputs=nextRow.locator('.smart-set-fields input[type=number]');
+  const checkDraft=async(amount,targetRpe,weight)=>{
+   assert.equal(await nextWeight.inputValue(),String(weight));
+   await effortPage.waitForFunction(([amount,targetRpe,weight])=>{
+    const c=window.__sync,item=c.feed.active.items[0],set=item.results[1];
+    return !c.busy&&set.amount===amount&&(item.targetRpes?.[1]??item.targetRpe)===targetRpe&&set.weight===weight;
+   },[amount,targetRpe,weight],{timeout:8000});
+   const item=(await f.training.feed(client.userId)).active.items[0];
+   assert.equal(item.results[1].weight,weight);
+   assert.equal(item.results[1].weightSource,'automatic');
+   assert.equal(item.results[1].actualRpe,null);
+   assert.equal(item.results[2].weight,20);
+  };
+  await inputs.nth(1).fill('9');
+  await checkDraft(9,8,100);
+  await options.getByRole('checkbox').click();
+  await inputs.nth(2).fill('9');
+  await checkDraft(9,9,100);
+  await options.getByRole('checkbox').click();
+  await nextRow.locator('.effort-entry input[type=range]').first().fill('8');
+  await checkDraft(9,8,100);
+  await nextRow.locator('.repetition-entry input[type=range]').fill('8');
+  await checkDraft(8,8,105);
+  await effortPage.reload();await ready();
+  assert.equal(await nextWeight.inputValue(),'105');
+  console.log('PASS: next-set edits respected the previous row’s equipment and autofill controls.',language);
+ }
  await offlineCorrection(9,97.5,'automatic');
  // Simulate the draft connection being terminated while the page is offline.
  // Keep the real IndexedDB and leave the page before any server autosave.
