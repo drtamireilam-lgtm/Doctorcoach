@@ -24,6 +24,17 @@ export function CompletedWorkoutCorrection({session,controller}:{session:Trainin
  const eligible=session.items.some(item=>item.results.some((_,index)=>correctable(session,item,index)));
  if(controller.auth!=='ready'||!controller.access?.canStart||!eligible)return null;
  const snapshot=draft?.snapshot??session,item=draft?snapshot.items[draft.itemIndex]:null,unit=item?.load?.sourceUnit??'kg',disabled=saving||controller.busy;
+ // Compare raw inputs against the opened snapshot, including cleared fields.
+ const original=draft&&draftFor(snapshot,draft.itemIndex,draft.setIndex);
+ const dirty=!!(draft&&original&&(draft.amount!==original.amount||draft.weight!==original.weight||draft.effort!==original.effort));
+ const selectionLocked=disabled||conflict||dirty;
+ const select=(itemIndex:number,setIndex:number)=>{
+  if(lock.current||blocked.current||selectionLocked)return;
+  const selected=snapshot.items[itemIndex];
+  if(!selected||!correctable(snapshot,selected,setIndex))return;
+  setDraft(draftFor(snapshot,itemIndex,setIndex));
+  setError('');
+ };
  const edit=(patch:Partial<Draft>)=>{if(!lock.current&&!controller.busy)setDraft(old=>old?{...old,...patch}:old);};
  const open=()=>{
   if(lock.current||controller.busy||blocked.current)return;
@@ -60,8 +71,13 @@ export function CompletedWorkoutCorrection({session,controller}:{session:Trainin
   {draft&&item&&<form className="care-form" onSubmit={event=>{event.preventDefault();return save();}}>
    <h4>{t('תיקון סט שתועד','Correct a recorded set')}</h4>
    <p className="care-muted">{t('התיקון מתועד עם הערכים הקודמים. זמני האימון, התוכנית המקורית ושאר הסטים נשמרים. אין שמירה אוטומטית.','Corrections are audited with the previous values. Workout times, the original prescription and other sets are preserved. Changes save only when you confirm.')}</p>
-   <label className="care-field">{t('מופע תרגיל','Exercise occurrence')}<select className="service-select" aria-label={t('מופע תרגיל','Exercise occurrence')} value={item.occurrenceId} disabled={disabled} onChange={event=>{if(lock.current||controller.busy)return;const index=snapshot.items.findIndex(i=>i.occurrenceId===event.target.value);if(index<0)return;const selected=snapshot.items[index],setIndex=selected.results.findIndex((_,n)=>correctable(snapshot,selected,n));if(setIndex>=0)setDraft(draftFor(snapshot,index,setIndex));}}>{snapshot.items.map((candidate,index)=>candidate.results.some((_,n)=>correctable(snapshot,candidate,n))&&<option key={candidate.occurrenceId} value={candidate.occurrenceId}>{index+1}. {candidate.name}</option>)}</select></label>
-   <label className="care-field">{t('סט','Set')}<select className="service-select" aria-label={t('סט','Set')} value={draft.setIndex} disabled={disabled} onChange={event=>{if(!lock.current&&!controller.busy){const index=Number(event.target.value);if(correctable(snapshot,item,index))setDraft(draftFor(snapshot,draft.itemIndex,index));}}}>{item.results.map((_,index)=>correctable(snapshot,item,index)&&<option value={index} key={index}>{t('סט','Set')} {index+1}</option>)}</select></label>
+   <label className="care-field">{t('מופע תרגיל','Exercise occurrence')}<select className="service-select" aria-label={t('מופע תרגיל','Exercise occurrence')} value={item.occurrenceId} disabled={selectionLocked} onChange={event=>{
+    const index=snapshot.items.findIndex(i=>i.occurrenceId===event.target.value);
+    const selected=snapshot.items[index];
+    if(selected)select(index,selected.results.findIndex((_,n)=>correctable(snapshot,selected,n)));
+   }}>{snapshot.items.map((candidate,index)=>candidate.results.some((_,n)=>correctable(snapshot,candidate,n))&&<option key={candidate.occurrenceId} value={candidate.occurrenceId}>{index+1}. {candidate.name}</option>)}</select></label>
+   <label className="care-field">{t('סט','Set')}<select className="service-select" aria-label={t('סט','Set')} value={draft.setIndex} disabled={selectionLocked} onChange={event=>select(draft.itemIndex,Number(event.target.value))}>{item.results.map((_,index)=>correctable(snapshot,item,index)&&<option value={index} key={index}>{t('סט','Set')} {index+1}</option>)}</select></label>
+   {dirty&&!conflict&&<p className="care-muted" data-no-translate>{t('שמרו או בטלו את התיקון לפני מעבר לסט או לתרגיל אחר.','Save or cancel this correction before switching sets or exercises.')}</p>}
    <div className="form-grid">
     <label className="care-field">{t('חזרות','Repetitions')}<input aria-label={t('חזרות','Repetitions')} type="number" dir="ltr" inputMode="numeric" min={1} max={unitMax.reps} step={1} required value={draft.amount} disabled={disabled} onChange={event=>edit({amount:event.target.value})}/></label>
     <label className="care-field">{t(`משקל (${unit})`,`Weight (${unit})`)}{item.load?.basis==='per-side'&&t(' · לכל צד',' · per side')}<input aria-label={t(`משקל (${unit})`,`Weight (${unit})`)} type="number" dir="ltr" inputMode="decimal" min={0} max={fromKg(1000,unit)} step="any" required value={draft.weight} disabled={disabled} onChange={event=>edit({weight:event.target.value})}/></label>

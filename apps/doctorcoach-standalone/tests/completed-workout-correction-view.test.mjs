@@ -58,3 +58,43 @@ test('a legacy item without a resolved occurrence ID cannot open correction cont
 test('Hebrew conflict feedback retains decimal edits and gates retry until reload',async()=>{
  const f=fixture('he');f.open();f.change('משקל (kg)','37.9');f.controller.correctCompletedSet=async(p,onError)=>{f.calls.push(p);onError(Object.assign(new Error('synthetic conflict'),{status:409}));return null;};await f.submit();assert.match(f.by('role','alert').props.children,/האימון השתנה/);assert.equal(f.by('aria-label','משקל (kg)').props.value,'37.9');await f.submit();assert.equal(f.calls.length,1);await f.button('טעינה מחדש וביטול העריכה').props.onClick();assert.match(f.by('role','status').props.children,/האימון נטען מחדש/);assert.equal(f.render().some(n=>n.type==='form'),false);
 });
+
+for(const [field,value,original] of [['Weight (kg)','37.875','22.6'],['Repetitions','','8'],['RPE','8.5','']]){
+ test('switching set or exercise cannot discard edited '+field,()=>{
+  const f=fixture();f.open();
+  const select=label=>f.by('aria-label',label).props;
+  f.change(field,value);
+  f.change('Set','1');
+  assert.equal(select('Set').value,0);
+  f.change('Exercise occurrence','second');
+  assert.equal(select('Exercise occurrence').value,'first');
+  assert.equal(select(field).value,value);
+  assert.ok(select('Set').disabled&&select('Exercise occurrence').disabled);
+  f.change(field,original);
+  assert.ok(!select('Set').disabled&&!select('Exercise occurrence').disabled);
+  f.change('Set','1');
+  assert.equal(select('Repetitions').value,'6');
+  f.change('Exercise occurrence','second');
+  assert.equal(select('RIR').value,'2');
+  assert.equal(f.calls.length,0);
+ });
+}
+
+test('clearing RIR protects the current occurrence, and conflict still requires reload after reverting',async()=>{
+ const f=fixture();f.open();
+ f.change('Exercise occurrence','second');
+ f.change('RIR','');
+ assert.equal(f.by('aria-label','Exercise occurrence').props.disabled,true);
+ f.controller.correctCompletedSet=async(p,onError)=>{
+  f.calls.push(p);onError(Object.assign(new Error('conflict'),{status:409}));return null;
+ };
+ await f.submit();
+ f.change('RIR','2');
+ f.change('Exercise occurrence','first');
+ assert.equal(f.by('aria-label','Exercise occurrence').props.value,'second');
+ assert.ok(f.by('aria-label','Exercise occurrence').props.disabled);
+ assert.equal(f.calls.length,1);
+ await f.button('Reload and discard changes').props.onClick();
+ f.open();
+ assert.equal(f.by('aria-label','Exercise occurrence').props.disabled,false);
+});
