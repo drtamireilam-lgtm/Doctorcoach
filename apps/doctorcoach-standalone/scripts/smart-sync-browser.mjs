@@ -584,6 +584,8 @@ try{
  const summary=row.locator('[data-completed-summary]');
  assert.match(await summary.innerText(),/56 kg/);
  assert.ok((await summary.innerText()).includes(he?'בשרת':'On server'));
+ // Retain a copy for a separate context that still has this conflict after finish.
+ const historicalEdit=await review.evaluate(()=>window.__sync.queuedSets[0]);
  assert.equal(await review.locator('.finish-card .button.primary').isDisabled(),true);
  review.once('dialog',dialog=>dialog.accept());
  await panel.getByRole('button').click();
@@ -1499,6 +1501,33 @@ try{
  if(thirdQueued)assert.deepEqual([third.weight,third.weightSource,third.actualRpe],[95.125,'manual',8.5]);
  else {assert.equal(third.weightSource,'automatic');assert.ok(third.weight>96.375);assert.equal(third.actualRpe,null);}
  assert.equal(writes,beforeEntry+restored.completedSets);
+ if(scenario==='retry'){
+  // Keep the older workout unresolved while correcting the active set.
+  assert.equal(await entry.evaluate(q=>window.__cache.queueWorkoutSet(q),historicalEdit),true);
+  await entry.reload();
+  await entry.waitForFunction(()=>window.__sync?.syncIssue&&!window.__sync.busy);
+  const old=entry.locator('.dc-workout-sync-entry');
+  assert.match(await old.innerText(),/57\.125 kg/);
+  const second=entry.locator('.set-line').nth(1),next=entry.locator('.set-line').nth(2);
+  const correct=async rpe=>{
+   if(await second.locator('.set-entry-body').isHidden())await second.locator('.set-edit').click();
+   await second.locator('.smart-set-fields input[type=number]').nth(3).fill(String(rpe));
+   await entry.waitForFunction(n=>window.__sync.feed.active.items[0].results[1].actualRpe===n&&!window.__sync.busy,rpe,{timeout:10000});
+  };
+  await correct(9);
+  assert.equal(await next.locator('[data-load-state]').getAttribute('data-load-state'),'automatic');
+  assert.ok((await f.training.feed(client.userId)).active.items[0].results[2].weight<96.375);
+  await next.locator('.smart-set-fields input[type=number]').first().fill('94.375');
+  await entry.waitForFunction(()=>window.__sync.feed.active.items[0].results[2].weight===94.375&&!window.__sync.busy,null,{timeout:10000});
+  await correct(6);
+  assert.equal(await next.locator('[data-load-state]').getAttribute('data-load-state'),'manual');
+  const current=(await f.training.feed(client.userId)).active;
+  assert.equal(current.items[0].results[2].weight,94.375);
+  assert.equal(current.completedSets,2);
+  assert.deepEqual(await entry.evaluate(()=>window.__cache.queuedWorkoutSets('client')),[historicalEdit]);
+  assert.equal(writes,beforeEntry+restored.completedSets+3);
+  console.log('PASS: an older conflict preserved active RPE autosave, automatic recalculation and manual override.',language);
+ }
  await newContext.close();
  console.log(scenario,thirdQueued?'PASS: lost second receipt recovered three distinct targets and manual loads exactly once.':interrupt?'PASS: lost first receipt recovered distinct RPE targets, manual weight and next load without duplicates.':'PASS: new offline target inherited, manual second set saved once and third load recalculated.',language);
  }

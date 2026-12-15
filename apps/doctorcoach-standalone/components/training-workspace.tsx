@@ -223,6 +223,9 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,hasDraftPain,focus
   const [upcomingOpen,setUpcomingOpen]=useState(false);
   const english=useLanguage().language==='en';
   const entryBody=useRef<HTMLDivElement>(null),editButton=useRef<HTMLButtonElement>(null),focusWasInEntry=useRef(false);
+  // Unresolved history still affects trends, but belongs to a different
+  // workout and must not disable live autosave or this set's load controls.
+  const pendingWorkout=controller.queuedSets?.some(q=>q.sessionId===controller.feed.active?.id);
   const queued=controller.queuedSets?.find(q=>q.sessionId===controller.feed.active?.id&&q.exerciseId===item.exerciseId&&q.occurrenceId===planItemKey(item)&&q.setIndex===index);
   const pendingSync=!!queued;
   const serverConflict=queued&&controller.feed.ownerId&&matchQueuedSet(queued,controller.feed.ownerId,controller.feed.active)==='conflict';
@@ -259,13 +262,13 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,hasDraftPain,focus
   const selectedStep=mixedUnits?step+' '+stepUnit:String(step);
   const stepLabel=english?'Equipment increment':'מדרגת משקל זמינה';
   const recalculateDraft=(next:typeof draft,enabled=incoming.enabled)=>
-    editDraft(automaticSetDraft(item,index,loadContext,next,enabled&&!controller.offline&&!controller.queuedSets?.length,incomingStep));
+    editDraft(automaticSetDraft(item,index,loadContext,next,enabled&&!controller.offline&&!pendingWorkout,incomingStep));
   const suggestion=previewNextSetLoad(item,index,loadContext,draft,outgoingStep);
   const pending=active?workoutGuideState(active).target:null;
   const isNext=pending?.kind==='set'&&planItemKey(pending.item)===planItemKey(item)&&pending.item.exerciseId===item.exerciseId&&pending.index===index;
   const opening=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&!dirty&&!saved.done&&draft.actualRpe==null&&draft.weightSource!=='manual'?sessionOpeningLoad(item,active,controller.feed.history):null;
   const deload=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&controller.auth==='ready'&&(draft.painDuring??0)===0?trainingDeloadSignal(item,active,controller.feed.history):null;
-  const pendingLoad=!controller.offline&&!controller.queuedSets?.length&&isNext&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps'&&active?pendingSetLoadStatus(item,index,loadContext,draft,incomingStep,incoming.stepSelected?'selected':'unknown'):null;
+  const pendingLoad=!controller.offline&&!pendingWorkout&&isNext&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps'&&active?pendingSetLoadStatus(item,index,loadContext,draft,incomingStep,incoming.stepSelected?'selected':'unknown'):null;
   const painRelevant=(active?.before??0)>0||(draft.painDuring??0)>0;
   const snapshot=JSON.stringify([active?.id,planItemKey(item),index,saved,savedTarget]);
   useEffect(()=>{if(voiceOpen&&(!isNext||saved.done)){setVoiceOpen(false);voiceSnapshot.current='';}},[isNext,saved.done,voiceOpen]);
@@ -341,11 +344,11 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,hasDraftPain,focus
     if(!draftWrite?.requested||draftWrite.version===null||rowBusy)return;
     setDraftWrite(null);
     // Use this render's controller, with the version acknowledged by the server.
-    if(sameWrite&&!dirty&&active?.version===draftWrite.version&&!controller.queuedSets?.length)void persist(true);
+    if(sameWrite&&!dirty&&active?.version===draftWrite.version&&!pendingWorkout)void persist(true);
   },[draftWrite,rowBusy,sameWrite,dirty,active,controller,persist]);
   useEffect(()=>{
     if(!dirty){autosaveAttempt.current='';return;}
-    if(savePressed||draftWrite||autosaveBlocked.current||voiceOpen||voiceSaving.current||!active||rowBusy||controller.offline||!!controller.queuedSets?.length||controller.auth!=='ready'||!autosaveAction||autosaveAttempt.current===autosaveSignature)return;
+    if(savePressed||draftWrite||autosaveBlocked.current||voiceOpen||voiceSaving.current||!active||rowBusy||controller.offline||!!pendingWorkout||controller.auth!=='ready'||!autosaveAction||autosaveAttempt.current===autosaveSignature)return;
     const timer=setTimeout(()=>{
       const key=draftKey();
       if(!saved.done)setDraftWrite({key,requested:false,version:null});
@@ -391,7 +394,7 @@ function SetLine({item,index,controller,onDirty,hasOtherDraft,hasDraftPain,focus
     onKeyUp={releaseSave} onBlur={releaseSave}
     onClick={completeSet} disabled={!!draftWrite?.requested||(entryBusy&&!canRequest)} aria-busy={rowBusy}>{rowBusy&&<LoaderCircle className="spin" size={16} aria-hidden="true"/>}{saved.done?(dirty?'שמירת שינוי':'סגירת העריכה'):'סיום סט'}</button>
    {workoutSection(item)==='main'&&<div className="smart-set-metrics" aria-live="polite"><span>e1RM: <strong dir="ltr">{estimate===null?'—':number(fromKg(estimate,displayUnit))+' '+displayUnit}</strong></span>{suggestion.calculatedWeight===null&&suggestion.text.includes('כאב')&&<span className="care-error">דווח כאב — פנו לצוות</span>}</div>}
-   {dirty&&<p className="unsaved-note" role="status">{controller.offline||controller.queuedSets?.length?<span data-no-translate>{english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}</span>:autosaveFailure==='recovered-conflict'?'שוחזרה עריכה מהמכשיר, אך הביצוע בשרת השתנה. בדקו את הערכים ושמרו ידנית או בטלו את השחזור.':autosaveFailure?'השמירה האוטומטית לא אושרה. השינויים נשארו במסך; בדקו ושמרו ידנית.':rowBusy?'שומר שינויים…':'השינויים נשמרים אוטומטית. עד לאישור השמירה אפשר לשמור ידנית.'}</p>}
+   {dirty&&<p className="unsaved-note" role="status">{controller.offline||pendingWorkout?<span data-no-translate>{english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}</span>:autosaveFailure==='recovered-conflict'?'שוחזרה עריכה מהמכשיר, אך הביצוע בשרת השתנה. בדקו את הערכים ושמרו ידנית או בטלו את השחזור.':autosaveFailure?'השמירה האוטומטית לא אושרה. השינויים נשארו במסך; בדקו ושמרו ידנית.':rowBusy?'שומר שינויים…':'השינויים נשמרים אוטומטית. עד לאישור השמירה אפשר לשמור ידנית.'}</p>}
    {dirty&&recovered&&<><p className="care-muted">שוחזרו ערכים שטרם אושרו בשרת מהמכשיר הזה.</p><button type="button" className="button secondary" disabled={rowBusy} onClick={async()=>{if(discarding)return;setDiscarding(true);try{if(await controller.discardSetDraft?.(item,index)){const fresh=controller.currentSetSnapshot?.(item,index);if(!fresh)return;recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('');setDraft(fresh);}}finally{setDiscarding(false);}}}>ביטול השחזור וטעינת הערכים מהשרת</button></>}
    <NextSetCalculation item={item} index={index} suggestion={suggestion} expanded={saved.done||draft.actualRpe!=null||painRelevant} preview={!saved.done||dirty} actualRpe={draft.actualRpe} targetRpe={draft.targetRpe} sourceWeight={draft.weight}/>
    <details className="smart-set-options"><summary>אפשרויות סט · כאב וסרטון</summary><div className="care-grid">{!painRelevant&&painControl}</div><button type="button" className="text-button set-video-button" onClick={()=>setVideoOpen(true)}>סרטון לסט</button>

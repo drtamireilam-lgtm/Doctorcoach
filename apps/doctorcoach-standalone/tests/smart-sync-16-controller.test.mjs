@@ -1198,3 +1198,52 @@ for(const variant of ['pain','effort','note','same','legacy','new version','conc
   assert.equal(view().finishReview,null);
  });
 }
+
+for(const variant of ['fresh','lost receipt','manual next','changed first','old receipt']){
+ test('replay keeps the current RPE sequence separate from a previous workout: '+variant,async t=>{
+  const s=await server(t,null),storage=device(),render=mount(s,storage);
+  await render().refresh();
+  const previous=render().feed.active;
+  s.state.offline=true;await render().refresh();
+  await render().patch(action(0,variant==='old receipt'?55:60));
+  const [old]=storage.records.values();
+  const remote=(session,edit)=>s.f.training.patch(client.userId,{id:session.id,version:session.version,...edit});
+  const saved=await remote(previous,action(0,55));
+  await remote(saved,{action:'finish',after:0});
+  const active=await s.f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  if(variant==='manual next')await remote(active,{...action(2,94.375),done:false,actualRpe:null,targetRpe:null});
+  // The other tab can leave a matching receipt locally after the next workout opens.
+  if(variant==='old receipt')storage.records.delete(old.key);
+  s.state.offline=false;await render().refresh();
+  assert.equal(render().feed.active.id,active.id);assert.equal(render().syncIssue,variant!=='old receipt');
+  s.state.offline=true;await render().refresh();
+  await render().patch({...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5});
+  await render().patch({...action(1,96.375),actualRpe:6,targetRpe:7.5,autoNextLoad:true,step:2.5});
+  if(variant==='old receipt')storage.records.set(old.key,old);
+  orderMixedEdits(storage);
+  s.state.offline=false;s.state.loseResponse=!['fresh','old receipt'].includes(variant);
+  await render().refresh();
+  if(variant==='changed first'){
+   const partial=(await s.f.training.feed(client.userId)).active;
+   await remote(partial,action(0,80));
+  }
+  const reopen=mount(s,storage);await reopen().refresh();
+  const current=reopen().feed.active,row=current.items[0];
+  assert.equal(current.id,active.id);
+  assert.equal(reopen().feed.history.length,1);
+  assert.equal(reopen().feed.history[0].items[0].results[0].weight,55);
+  assert.deepEqual(reopen().queuedSets.filter(q=>q.sessionId===previous.id),variant==='old receipt'?[]:[old]);
+  if(variant==='changed first'){
+   assert.equal(current.completedSets,1);assert.equal(row.results[0].weight,80);
+   assert.equal(row.results[1].done,false);assert.equal(storage.records.size,3);
+   assert.equal(s.state.writes,1);return;
+  }
+  assert.equal(current.completedSets,2);
+  assert.deepEqual(row.targetRpes,[8,7.5,8]);
+  assert.equal(row.results[1].weight,96.375);assert.equal(row.results[1].actualRpe,6);
+  assert.equal(row.results[2].weight,variant==='manual next'?94.375:100);
+  assert.equal(row.results[2].weightSource,variant==='manual next'?'manual':'automatic');
+  assert.equal(storage.records.size,variant==='old receipt'?0:1);
+  assert.equal(s.state.writes,2);
+ });
+}

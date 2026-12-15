@@ -29,7 +29,14 @@ function otherSet(q:QueuedSet):OtherSet{
  return {occurrenceId:q.occurrenceId,exerciseId:q.exerciseId,setIndex:q.setIndex,fingerprint:q.fingerprint,
   desired:{...setDraftFields(q.desired),done:q.desired.done}};
 }
-export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:Record<string,unknown>,queue:readonly QueuedSet[]=[]):QueuedSet{
+// A device may still hold edits for workouts closed on another device.
+// Only exclude independently valid records for the same owner. Malformed or
+// foreign records must never help establish a trusted sequence.
+function workoutBatch(owner:string,session:TrainingSession,entries:readonly QueuedSet[]){
+ return entries.filter(q=>q.sessionId===session.id||q.ownerId!==owner||!validQueuedSet(q));
+}
+export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:Record<string,unknown>,entries:readonly QueuedSet[]=[]):QueuedSet{
+ const queue=workoutBatch(ownerId,session,entries);
  if(!ownerId||session.status!=='active'||action.action!=='set'||typeof action.exerciseId!=='string'||typeof action.occurrenceId!=='string'||!Number.isInteger(action.setIndex)||Number(action.setIndex)<0)throw new TrainingError('לא ניתן לשמור את הסט במכשיר.');
  const ctx={ownerId,sessionId:session.id,exerciseId:action.exerciseId,occurrenceId:action.occurrenceId,setIndex:Number(action.setIndex)};
  const item=find(session,ctx);if(!item)throw new TrainingError('הסט אינו שייך לאימון הפעיל.');
@@ -221,28 +228,33 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
  let session=active;const remaining:QueuedSet[]=[],acknowledged:QueuedSet[]=[],conflicts:QueuedSet[]=[];let error:unknown=null;
  const ordered=[...entries].sort(replayOrder);
  const established=new Map<string,number>();
- const mixed=mixedLoadCandidates(owner,active,ordered);
+ // Keep global replay order for acknowledgements and conflicts. A different
+ // workout cannot advance this session's version or count as a prior set.
+ const batch=active?workoutBatch(owner,active,ordered):[];
+ const receipts:QueuedSet[]=[];
+ const mixed=mixedLoadCandidates(owner,active,batch);
  // A single exercise may resume from a verified contiguous prefix.
- const consecutive=ordered.every((entry,i)=>i===0||(
-  entry.sessionId===ordered[0].sessionId&&entry.occurrenceId===ordered[0].occurrenceId&&
-  entry.exerciseId===ordered[0].exerciseId&&entry.setIndex===ordered[0].setIndex+i&&
-  ordered[i-1].desired.done
+ const consecutive=batch.every((entry,i)=>i===0||(
+  entry.sessionId===batch[0].sessionId&&entry.occurrenceId===batch[0].occurrenceId&&
+  entry.exerciseId===batch[0].exerciseId&&entry.setIndex===batch[0].setIndex+i&&
+  batch[i-1].desired.done
  ));
  let confirmedWrites=0;
- for(const [index,q] of ordered.entries()){
+ for(const q of ordered){
   if(!canContinue()||error){remaining.push(q);continue;}
   const candidate=q.sessionId===session?.id?session:history.find(s=>s.id===q.sessionId)??null,match=matchQueuedSet(q,owner,candidate,candidate===session?established.get(q.occurrenceId):undefined);
   if(match==='conflict'){remaining.push(q);conflicts.push(q);continue;}
   try{
    if(match==='pending'){
     if(!session||candidate!==session)throw new Error('Workout is not active');
-    const verified=active!==null&&acknowledged.length===index&&session.version===active.version+confirmedWrites;
-    const last=verified&&index===ordered.length-1;
+    const index=receipts.length;
+    const verified=active!==null&&batch[index]===q&&session.version===active.version+confirmedWrites;
+    const last=verified&&index===batch.length-1;
     const atTail=last&&consecutive;
     let resumedVersion:number|undefined;
     if(last&&q.nextLoad&&q.nextLoad.version<active.version){
-     if(!confirmedWrites&&q.nextLoad.priorExercise)resumedVersion=confirmedExercisePair(q,session,acknowledged);
-     else if(atTail&&!q.predecessor?.otherSets)resumedVersion=confirmedPrefix(q,session,acknowledged.length)?.version;
+     if(!confirmedWrites&&q.nextLoad.priorExercise)resumedVersion=confirmedExercisePair(q,session,receipts);
+     else if(atTail&&!q.predecessor?.otherSets)resumedVersion=confirmedPrefix(q,session,index)?.version;
     }
     const fresh=verified&&confirmedWrites===index;
     const allowCalculation=resumedVersion!==undefined||(fresh&&(atTail||mixed?.get(q.occurrenceId)===q));
@@ -264,7 +276,10 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
     session=next;
     confirmedWrites++;
    }
-   if(await ack(q))acknowledged.push(q);else remaining.push(q);
+   if(await ack(q)){
+    acknowledged.push(q);
+    if(q.sessionId===active?.id)receipts.push(q);
+   }else remaining.push(q);
   }catch(e){remaining.push(q);error=e;}
  }
  return {session,remaining,acknowledged,conflicts,error};
