@@ -1,7 +1,7 @@
 'use client';
 import {useRef,useState} from 'react';
 import type {TrainingController} from '../hooks/use-training';
-import {canCorrectCompletedSet,type CompletedSetCorrection} from '../lib/completed-workout-corrections';
+import {canCorrectCompletedSet,matchesCompletedSetCorrection,type CompletedSetCorrection} from '../lib/completed-workout-corrections';
 import {canonicalEffort,effortName,effortValue} from '../lib/effort';
 import {fromKg,toKg} from '../lib/load-units';
 import {unitMax,type TrainingSession,type SessionExercise} from '../lib/training';
@@ -19,10 +19,17 @@ const correctable=(session:TrainingSession,item:SessionExercise,index:number)=>!
 /** Explicit historical corrections never share active-workout autosave or apply load recommendations. */
 export function CompletedWorkoutCorrection({session,controller}:{session:TrainingSession;controller:Controller}) {
  const en=useLanguage().language==='en',t=(he:string,english:string)=>en?english:he;
- const [draft,setDraft]=useState<Draft|null>(null),[saving,setSaving]=useState(false),[conflict,setConflict]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
+ const [draft,setDraft]=useState<Draft|null>(null),[saving,setSaving]=useState(false),[conflict,setConflict]=useState(false),[error,setError]=useState(''),[receipt,setReceipt]=useState<CompletedSetCorrection|'reloaded'|null>(null);
  const lock=useRef(false),blocked=useRef(false),identities=useRef(new Map<string,string>());
  const eligible=session.items.some(item=>item.results.some((_,index)=>correctable(session,item,index)));
  if(controller.auth!=='ready'||!controller.access?.canStart||!eligible)return null;
+ // A refresh may advance the session for an unrelated set or follow-up.
+ const confirmed=receipt&&receipt!=='reloaded'&&receipt.sessionId===session.id?receipt:null;
+ const changed=confirmed&&session.version>confirmed.version&&!matchesCompletedSetCorrection(session,confirmed);
+ let message='';
+ if(receipt==='reloaded')message=t('האימון נטען מחדש והעריכה שלא נשמרה בוטלה. פתחו שוב לתיקון.','The workout was reloaded and unsaved edits were discarded. Reopen to correct it.');
+ else if(changed)message=t('הסט השתנה לאחר התיקון. פתחו שוב את הסט כדי לבדוק את הערכים העדכניים.','This set changed after your correction. Reopen the set to check the latest values.');
+ else if(confirmed)message=t('התיקון נשמר בהיסטוריית האימון.','The correction was saved in workout history.');
  const snapshot=draft?.snapshot??session,item=draft?snapshot.items[draft.itemIndex]:null,unit=item?.load?.sourceUnit??'kg',disabled=saving||controller.busy;
  // Compare raw inputs against the opened snapshot, including cleared fields.
  const original=draft&&draftFor(snapshot,draft.itemIndex,draft.setIndex);
@@ -38,8 +45,16 @@ export function CompletedWorkoutCorrection({session,controller}:{session:Trainin
  const edit=(patch:Partial<Draft>)=>{if(!lock.current&&!controller.busy)setDraft(old=>old?{...old,...patch}:old);};
  const open=()=>{
   if(lock.current||controller.busy||blocked.current)return;
-  const itemIndex=session.items.findIndex(candidate=>candidate.results.some((_,index)=>correctable(session,candidate,index))),selected=session.items[itemIndex];
-  setDraft(draftFor(session,itemIndex,selected.results.findIndex((_,index)=>correctable(session,selected,index))));setError('');setMessage('');
+  let itemIndex=session.items.findIndex(candidate=>candidate.results.some((_,index)=>correctable(session,candidate,index)));
+  let setIndex=session.items[itemIndex].results.findIndex((_,index)=>correctable(session,session.items[itemIndex],index));
+  if(changed){
+   const index=session.items.findIndex(i=>i.occurrenceId===confirmed.occurrenceId&&i.exerciseId===confirmed.exerciseId);
+   if(index>=0&&correctable(session,session.items[index],confirmed.setIndex)){
+    itemIndex=index;
+    setIndex=confirmed.setIndex;
+   }
+  }
+  setDraft(draftFor(session,itemIndex,setIndex));setError('');setReceipt(null);
  };
  const save=async()=>{
   if(!draft||!item?.occurrenceId||lock.current||controller.busy||blocked.current||controller.auth!=='ready'||!controller.access?.canStart)return;
@@ -50,19 +65,19 @@ export function CompletedWorkoutCorrection({session,controller}:{session:Trainin
   const values={sessionId:snapshot.id,version:snapshot.version,exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:draft.setIndex,amount,weight,actualRpe},key=JSON.stringify(values);
   let requestId=identities.current.get(key);if(!requestId){requestId=crypto.randomUUID();identities.current.set(key,requestId);}
   const payload:CompletedSetCorrection={...values,requestId};
-  lock.current=true;setSaving(true);setError('');setMessage('');
+  lock.current=true;setSaving(true);setError('');setReceipt(null);
   const failure=(cause:Error&{status?:number})=>{
    if(cause.status===409){blocked.current=true;setConflict(true);setError(t('האימון השתנה מאז פתיחת העורך. העריכה נשמרה על המסך. טענו מחדש לפני תיקון נוסף.','This workout changed after the editor opened. Your edits remain on screen. Reload before another correction.'));}
    else setError(cause.status===401||cause.status===403?t('אין כרגע הרשאה לשמור את התיקון. התחברו ובדקו את הגישה.','You cannot save this correction right now. Sign in and check your access.'):t('התיקון לא אושר כשמור. הערכים נשארו בעורך; אפשר לנסות שוב.','The correction was not confirmed as saved. Your values remain in the editor; you can retry.'));
   };
-  try {const saved=await controller.correctCompletedSet(payload,failure);if(saved){setDraft(null);setMessage(t('התיקון נשמר בהיסטוריית האימון.','The correction was saved in workout history.'));}else if(!blocked.current)setError(old=>old||t('השמירה לא אושרה. הערכים נשארו בעורך; אפשר לנסות שוב.','Saving was not confirmed. Your values remain in the editor; you can retry.'));}
+  try {const saved=await controller.correctCompletedSet(payload,failure);if(saved){setDraft(null);setReceipt({...payload,version:saved.version});}else if(!blocked.current)setError(old=>old||t('השמירה לא אושרה. הערכים נשארו בעורך; אפשר לנסות שוב.','Saving was not confirmed. Your values remain in the editor; you can retry.'));}
   catch(cause){failure(cause as Error&{status?:number});}
   finally{lock.current=false;setSaving(false);}
  };
  const reload=async()=>{
   if(lock.current||controller.busy)return;
   lock.current=true;setSaving(true);
-  try {if(await controller.refresh()){setDraft(null);blocked.current=false;setConflict(false);setError('');setMessage(t('האימון נטען מחדש והעריכה שלא נשמרה בוטלה. פתחו שוב לתיקון.','The workout was reloaded and unsaved edits were discarded. Reopen to correct it.'));}else setError(t('לא ניתן לטעון מחדש כרגע. העריכה נשארה על המסך.','Unable to reload right now. Your edits remain on screen.'));}
+  try {if(await controller.refresh()){setDraft(null);blocked.current=false;setConflict(false);setError('');setReceipt('reloaded');}else setError(t('לא ניתן לטעון מחדש כרגע. העריכה נשארה על המסך.','Unable to reload right now. Your edits remain on screen.'));}
   catch{setError(t('לא ניתן לטעון מחדש כרגע. העריכה נשארה על המסך.','Unable to reload right now. Your edits remain on screen.'));}
   finally{lock.current=false;setSaving(false);}
  };

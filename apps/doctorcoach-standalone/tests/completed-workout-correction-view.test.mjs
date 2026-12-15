@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync,existsSync} from 'node:fs';
 import ts from 'typescript';
+import * as corrections from '../lib/completed-workout-corrections.ts';
 import * as jsx from 'react/jsx-runtime';
 import * as units from '../lib/load-units.ts';
 import * as effort from '../lib/effort.ts';
@@ -13,8 +14,7 @@ function fixture(language='en'){
  assert.ok(existsSync(file),'Completed correction UI is missing');
  const states=[],exports={},calls=[];let cursor=0,session={id:'completed',version:3,status:'completed',items:[{exerciseId:'bench',occurrenceId:'first',name:'Bench',unit:'reps',results:[{...done},{...done,amount:6}]},{exerciseId:'bench',occurrenceId:'second',name:'Bench',unit:'reps',effortScale:'rir',load:{sourceUnit:'lb',basis:'total'},results:[{...done,weight:units.toKg(50,'lb'),actualRpe:8}]}]};
  const controller={auth:'ready',busy:false,access:{canStart:true},correctCompletedSet:async p=>{calls.push(p);return {...session,version:4};},refresh:async()=>true};
- const eligible=(s,i,n)=>s.status==='completed'&&!s.retrospective&&i.unit==='reps'&&!i.cardio&&(!i.workoutSection||i.workoutSection==='main')&&i.results[n]?.done;
- const modules={'react/jsx-runtime':jsx,'react':{useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return [states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},useRef(initial){const i=cursor++;if(!(i in states))states[i]={current:initial};return states[i];}},'./language-provider':{useLanguage:()=>({language})},'../lib/load-units':units,'../lib/effort':effort,'../lib/completed-workout-corrections':{canCorrectCompletedSet:eligible},'../lib/training':{unitMax:{reps:100}}};
+ const modules={'react/jsx-runtime':jsx,'react':{useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return [states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},useRef(initial){const i=cursor++;if(!(i in states))states[i]={current:initial};return states[i];}},'./language-provider':{useLanguage:()=>({language})},'../lib/load-units':units,'../lib/effort':effort,'../lib/completed-workout-corrections':corrections,'../lib/training':{unitMax:{reps:100}}};
  vm.runInNewContext(ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,require:key=>{assert.ok(key in modules,key);return modules[key];},crypto:globalThis.crypto,structuredClone});
  function render(){cursor=0;return nodes(exports.CompletedWorkoutCorrection({session,controller}));}
  const by=(key,value)=>render().find(n=>n.props?.[key]===value);
@@ -97,4 +97,42 @@ test('clearing RIR protects the current occurrence, and conflict still requires 
  await f.button('Reload and discard changes').props.onClick();
  f.open();
  assert.equal(f.by('aria-label','Exercise occurrence').props.disabled,false);
+});
+
+for(const language of ['he','en'])test('a later update to this exact historical set replaces its save confirmation in '+language,async()=>{
+ const f=fixture(language),en=language==='en',status=()=>f.by('role','status')?.props.children;
+ f.open();
+ f.change(en?'Exercise occurrence':'מופע תרגיל','second');
+ f.change('RIR','');
+ await f.submit();
+ const success=status();
+ assert.match(success,en?/correction was saved/:/התיקון נשמר/);
+ const [first,second]=f.session.items;
+ const recorded={...second,results:[{...second.results[0],actualRpe:null}]};
+ f.session={...f.session,version:5,items:[recorded,{...first,results:[{...done,weight:25}]}]};
+ assert.equal(status(),success,'an edit to another occurrence must not invalidate the confirmation');
+ f.session={...f.session,version:6,items:[first,{...second,results:[{...done,weight:recorded.results[0].weight,actualRpe:10}]}]};
+ assert.match(status(),en?/set changed after your correction/:/הסט השתנה לאחר התיקון/);
+ f.open();
+ assert.equal(status(),undefined);
+ assert.equal(f.by('aria-label',en?'Exercise occurrence':'מופע תרגיל').props.value,'second');
+ assert.equal(f.by('aria-label','RIR').props.value,'0');
+ assert.equal(f.calls.length,1);
+});
+
+test('confirmation tracks the specific set index and workout across history refreshes',async()=>{
+ const f=fixture(),status=()=>f.by('role','status')?.props.children;
+ f.open();f.change('Set','1');f.change('Weight (kg)','0');await f.submit();
+ const [item,other]=f.session.items;
+ const refresh=(version,amount)=>{f.session={...f.session,version,items:[{...item,results:[{...done,amount:12},{...done,amount,weight:0}]},other]};};
+ refresh(5,6);
+ assert.match(status(),/correction was saved/);
+ refresh(6,7);
+ assert.match(status(),/set changed after your correction/);
+ const current=f.session;
+ f.session={...current,id:'another-workout'};
+ assert.equal(status(),undefined);
+ f.session=current;f.open();
+ assert.equal(f.by('aria-label','Set').props.value,1);
+ assert.equal(f.by('aria-label','Repetitions').props.value,'7');
 });

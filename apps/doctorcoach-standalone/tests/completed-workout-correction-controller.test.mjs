@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
+import * as corrections from '../lib/completed-workout-corrections.ts';
 import {followupDay} from '../lib/workout-context.ts';
 import {defaultPrescription,isScore} from '../lib/training.ts';
 import * as responseHelpers from '../lib/api-response.ts';
@@ -12,7 +13,7 @@ function fixture(receipt=saved=>saved,checkinStatus=200){
  const item={...defaultPrescription('goblet'),occurrenceId:'slot',name:'Synthetic',results:[{done:true,amount:8,weight:20,actualRpe:7}]};
  const historical={id:'past',status:'completed',version:3,items:[item],startedAt:'2026-11-01T10:00:00Z',finishedAt:'2026-11-01T11:00:00Z',plannedSets:3,completedSets:1,before:0,after:0};
  const active={...historical,id:'ongoing',status:'active',finishedAt:null};
- const modules={'react':{useState(v){const i=cursor++;if(!(i in states))states[i]=typeof v==='function'?v():v;return [states[i],v=>{states[i]=typeof v==='function'?v(states[i]):v;}];},useRef(v){const i=cursor++;return states[i]??(states[i]={current:v});},useCallback:fn=>fn,useEffect:()=>{}},'../lib/api-response':responseHelpers,'../lib/workout-context':{followupDay},'../lib/training':{isScore,workCompletion:items=>items.reduce((n,i)=>n+i.results.filter(s=>s.done).length,0)}};
+ const modules={'../lib/completed-workout-corrections':corrections,'react':{useState(v){const i=cursor++;if(!(i in states))states[i]=typeof v==='function'?v():v;return [states[i],v=>{states[i]=typeof v==='function'?v(states[i]):v;}];},useRef(v){const i=cursor++;return states[i]??(states[i]={current:v});},useCallback:fn=>fn,useEffect:()=>{}},'../lib/api-response':responseHelpers,'../lib/workout-context':{followupDay},'../lib/training':{isScore,workCompletion:items=>items.reduce((n,i)=>n+i.results.filter(s=>s.done).length,0)}};
  const fetch=async(url,options)=>{let body;
   if(url==='/api/training/bootstrap')body={program:{split:null,items:[],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},feed:{ownerId:'synthetic',active,history:[historical],stats:{total:1,week:1,sets:1}},logs:[],favorites:[]};
   else if(url==='/api/program')body={split:null,items:[],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}};

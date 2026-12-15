@@ -59,7 +59,18 @@ try {
   await save().click();await page.getByText(t('התיקון נשמר בהיסטוריית האימון.','The correction was saved in workout history.'),{exact:true}).waitFor();
   assert.equal(requests[start].requestId,requests[start+1].requestId);
   let saved=(await f.training.feed(client.userId)).history[0];assert.equal(saved.items[1].results[0].weight,toKg(57.9,'lb'));assert.equal(saved.items[1].results[0].actualRpe,8);assert.deepEqual(saved.items[0],original.items[0]);assert.equal(saved.startedAt,original.startedAt);assert.equal(saved.finishedAt,original.finishedAt);assert.equal(saved.retrospective,null);assert.equal((await f.training.feed(client.userId)).active.id,active.id);
-  await open();await page.getByLabel(t('משקל (kg)','Weight (kg)'),{exact:true}).fill('22.6');
+  // A later correction on another client reaches this mounted editor on reconnect.
+  saved=await store.correct(client.userId,{sessionId:saved.id,version:saved.version,requestId:randomUUID(),exerciseId:'goblet',occurrenceId:'second',setIndex:0,amount:9,weight:toKg(56,'lb'),actualRpe:8});
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await page.waitForFunction(v=>JSON.parse(document.querySelector('[data-testid=feed]').textContent).history[0].version===v,saved.version);
+  assert.match(await page.getByRole('status').textContent(),language==='he'?/הסט השתנה לאחר התיקון/:/set changed after your correction/);
+  await open();
+  assert.equal(await occurrence.inputValue(),'second');
+  assert.equal(await weight.inputValue(),'56');
+  assert.equal(await page.getByRole('status').count(),0);
+  assert.equal(requests.length,start+2);
+  await occurrence.selectOption('first');
+  await page.getByLabel(t('משקל (kg)','Weight (kg)'),{exact:true}).fill('22.6');
   saved=await store.correct(client.userId,{sessionId:saved.id,version:saved.version,requestId:randomUUID(),exerciseId:'goblet',occurrenceId:'first',setIndex:0,amount:10,weight:24.5,actualRpe:7});
   await save().click();await page.getByRole('alert').waitFor();assert.equal(await save().isDisabled(),true);await page.getByLabel(t('משקל (kg)','Weight (kg)'),{exact:true}).fill('23.9');assert.equal(await save().isDisabled(),true);
   await page.getByRole('button',{name:t('טעינה מחדש וביטול העריכה','Reload and discard changes'),exact:true}).click();await open();assert.equal(await page.getByLabel(t('משקל (kg)','Weight (kg)'),{exact:true}).inputValue(),'24.5');
@@ -78,7 +89,7 @@ try {
   assert.equal(requests.length,beforeCancel);
   const geometry=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));assert.ok(geometry.scroll<=width+1,JSON.stringify(geometry));
   const targets=await page.locator('input,select,button').evaluateAll(nodes=>nodes.filter(n=>n.getBoundingClientRect().width>0).map(n=>({tag:n.tagName,height:n.getBoundingClientRect().height,width:n.getBoundingClientRect().width})));assert.ok(targets.every(n=>n.height>=40&&n.width>=40),JSON.stringify(targets));
-  await page.screenshot({path:join(evidence,`correction-${language}-${width}.png`),fullPage:true});results.push({language,width,decimalLbRir:true,retry:true,conflict:true,activePreserved:true,geometry});console.log('PASS completed correction',language,width);await context.close();
+  await page.screenshot({path:join(evidence,`correction-${language}-${width}.png`),fullPage:true});results.push({language,width,decimalLbRir:true,retry:true,supersededAfterReconnect:true,conflict:true,activePreserved:true,geometry});console.log('PASS completed correction',language,width);await context.close();
  }
  assert.deepEqual(errors,[]);await writeFile(join(evidence,'results.json'),JSON.stringify({results,errors},null,2));console.log(JSON.stringify({passed:results.length,errors}));
 }finally{await browser?.close();await server.close();await rm(fixture,{recursive:true,force:true});for(const fn of cleanup.reverse())await fn();}

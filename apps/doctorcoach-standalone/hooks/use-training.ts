@@ -1,7 +1,7 @@
 'use client';
 import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
 import {queueWorkoutSet,queuedWorkoutSets,acknowledgeQueuedSet} from '../lib/workout-sync-cache';
-import type {CompletedSetCorrection} from '../lib/completed-workout-corrections';
+import {matchesCompletedSetCorrection,type CompletedSetCorrection} from '../lib/completed-workout-corrections';
 import {cachedSetKey,draftRecovery,sameDraftFields,makeWorkoutDraft,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
 import {rememberWorkoutDraft,loadWorkoutDrafts,acknowledgeWorkoutDraft} from '../lib/workout-draft-cache';
 import {planItemKey,workoutDayId} from '../lib/workout-days';
@@ -541,11 +541,7 @@ export function useTraining() {
     const saved=await write<TrainingSession>('/api/training/corrections','PATCH',payload);
     // A replay returns the latest workout. An unrelated edit may advance the
     // version, but a superseded set must leave the draft open for review.
-    const matches=saved.items?.filter(item=>item.occurrenceId===payload.occurrenceId&&item.exerciseId===payload.exerciseId);
-    const set=matches?.length===1?matches[0].results?.[payload.setIndex]:undefined;
-    if(saved.id!==payload.sessionId||saved.status!=='completed'||saved.retrospective||
-       !Number.isInteger(saved.version)||saved.version<=payload.version||set?.done!==true||
-       set.amount!==payload.amount||set.weight!==payload.weight||set.actualRpe!==payload.actualRpe){
+    if(!Number.isInteger(saved.version)||saved.version<=payload.version||!matchesCompletedSetCorrection(saved,payload)){
       throw new ApiError('לא ניתן לאשר את התיקון. טענו מחדש את האימון ובדקו את הסט.',409);
     }
     syncSession(saved);return saved;
