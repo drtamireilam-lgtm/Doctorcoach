@@ -1,4 +1,4 @@
-import { TrainingError } from './training.ts';
+import { TrainingError, WorkoutAccessChanged } from './training.ts';
 import { ServiceError } from './services.ts';
 import { privateJson } from './private-json.ts';
 
@@ -21,6 +21,7 @@ export async function readTrainingPayload(request:Request,owner:string,maxChars?
 }
 export function apiError(error: unknown): Response {
   if (error instanceof ServiceError) return privateJson({ error: error.message, current: error.current }, { status: error.status });
+  if (error instanceof WorkoutAccessChanged) return privateJson({ error: error.message, code: error.code }, { status: error.status });
   if (error instanceof TrainingError) return privateJson({ error: error.message, session: error.session }, { status: error.status });
   // Keep database diagnostics server-side and do not log user payloads.
   console.error('DoctorCoach database operation failed', error instanceof Error ? error.message : 'unknown error');

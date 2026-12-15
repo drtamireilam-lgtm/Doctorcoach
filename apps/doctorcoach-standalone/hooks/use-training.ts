@@ -19,8 +19,8 @@ import { defaultPrescription,workCompletion,targetRpeForSet,resolveSessionExerci
 import type { LegacyLog, PlanItem, TrainingFeed, TrainingSession,SessionExercise,SetResult } from '../lib/training';
 const emptyFeed: TrainingFeed = { active: null, history: [], stats: { total: 0, week: 0, sets: 0 } };
 class ApiError extends Error {
-  status: number; session?: TrainingSession;
-  constructor(message: string, status: number, session?: TrainingSession) { super(message); this.status = status; this.session = session; }
+  status: number; session?: TrainingSession; accessChanged: boolean;
+  constructor(message: string, status: number, session?: TrainingSession, accessChanged=false) { super(message); this.status = status; this.session = session; this.accessChanged = accessChanged; }
 }
 const connectionLost=()=>new ApiError('אין חיבור לשרת. השינוי לא אושר; בדקו את החיבור ונסו שוב.', 0);
 async function trainingResponse<T>(url: string, method = 'GET', body?: unknown, timeoutMs=15000,expectedOwner?:string) {
@@ -33,20 +33,24 @@ async function trainingResponse<T>(url: string, method = 'GET', body?: unknown, 
     if(response.ok&&!response.redirected&&response.headers.get('content-type')?.includes('application/json')&&
        ['TypeError','AbortError','TimeoutError'].includes(error?.name))throw connectionLost();
     return null;
-  }) as ({ error?: string; session?: TrainingSession } & T) | null;
+  }) as ({ error?: string; session?: TrainingSession; code?: string } & T) | null;
   const failure=apiResponseFailure(response,json!==null);
   if(failure)throw new ApiError(failure.message,failure.status);
-  if (!response.ok || !json) throw new ApiError(json?.error ?? 'לא ניתן לטעון נתונים כרגע. נסו שוב.', response.status, json?.session);
+  if (!response.ok || !json) throw new ApiError(json?.error ?? 'לא ניתן לטעון נתונים כרגע. נסו שוב.', response.status, json?.session,
+    response.status===403&&json?.code==='workout_access_changed');
   return {value:json,owner:response.headers.get('X-DC-Training-Owner')};
 }
 async function request<T>(url:string,method='GET',body?:unknown,timeoutMs=15000,expectedOwner?:string):Promise<T>{
   return (await trainingResponse<T>(url,method,body,timeoutMs,expectedOwner)).value;
 }
+// A PATCH can supersede an earlier successful read for this workout only.
+// The next verified bootstrap re-evaluates access before replaying local edits.
+type WorkoutAccess=TrainingAccess & {deniedWorkoutId?:string};
 // Mirror the active-session check in trainingStore.patch. A verified change
 // pauses local edits too. The server still authorizes each individual write.
-function workoutPaused(session:TrainingSession|null,access?:TrainingAccess|null){
+function workoutPaused(session:TrainingSession|null,access?:WorkoutAccess|null){
   if(!session||!access)return false;
-  return access.canStart===false||
+  return access.deniedWorkoutId===session.id||access.canStart===false||
     (access.mode==='coached'&&(session.planMode!=='coached'||session.programId!==access.programId))||
     (access.mode==='self'&&session.planMode==='coached');
 }
@@ -111,12 +115,12 @@ function sessionDraftMode(ownerId:string,session:TrainingSession,record:CachedSe
 export function useTraining() {
  const [split,setSplit]=useState<ProgramSplit|null>(null),[selectedPlanDay,setSelectedPlanDay]=useState('1');
   const [workoutPreference,setWorkoutPreference]=useState<WorkoutPreference>({mode:'fixed',version:0});
-  const [access,setAccess]=useState<TrainingAccess|null>(null);
+  const [access,setAccess]=useState<WorkoutAccess|null>(null);
   const [plan, setPlan] = useState<PlanItem[]>([]);
   const [legacy, setLegacy] = useState<LegacyLog[]>([]);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [feed, setFeed] = useState<TrainingFeed>(emptyFeed);
-  const currentServer=useRef<{ownerId?:string;session:TrainingSession|null;access?:TrainingAccess}>({session:null});
+  const currentServer=useRef<{ownerId?:string;session:TrainingSession|null;access?:WorkoutAccess}>({session:null});
   const [cachedDrafts,setCachedDrafts]=useState<Record<string,CachedSetDraft>>({});
   const pendingDrafts=useRef<Record<string,CachedSetDraft>>({});
   const [queuedSets,setQueuedSets]=useState<QueuedSet[]>([]),queueRef=useRef<QueuedSet[]>([]);
@@ -187,6 +191,7 @@ export function useTraining() {
       identityChecked=true;
       if(currentServer.current.ownerId&&currentServer.current.ownerId!==rawFeed.ownerId)clearAccount();
       let t=rawFeed;
+      let verifiedAccess:WorkoutAccess=p.access;
       setConnection(false);setSyncIssue(false);
       if(t.ownerId){
         try{
@@ -225,6 +230,9 @@ export function useTraining() {
             replaceQueue(records);
           }else{
             if(result.error instanceof ApiError&&result.error.status===401){clearAccount();return false;}
+            if(active&&result.error instanceof ApiError&&result.error.accessChanged){
+              verifiedAccess={...p.access,deniedWorkoutId:active.id};
+            }
             t={...t,active:result.session};
             // Another tab may have queued a manual set while a PATCH was in flight.
             const remaining=unlocked?await queuedWorkoutSets(owner):result.remaining;
@@ -248,10 +256,10 @@ export function useTraining() {
       }
       if(sequence!==refreshSequence.current)return false;
       pendingDrafts.current=recovered;setCachedDrafts(recovered);setReview(null);setFinishDrafts([]);
-      currentServer.current={ownerId:t.ownerId,session:t.active,access:p.access};
+      currentServer.current={ownerId:t.ownerId,session:t.active,access:verifiedAccess};
       // A verified, still-active workout can be edited and submitted again.
       setFinishAttempt(old=>old&&(old.ownerId!==t.ownerId||t.active?.id===old.id)?null:old);
-      const effectiveSplit=p.split??(p.items.some(i=>workoutDayId(i)!=='1')?{kind:'custom' as const,days:splitDays('custom',Math.max(...p.items.map(i=>Number(workoutDayId(i))))),version:0}:null);setSplit(effectiveSplit);setSelectedPlanDay(old=>effectiveSplit?.days.some(d=>d.id===old)?old:'1');setWorkoutPreference(p.workoutPreference);setPlan(p.items); setAccess(p.access); setFeed(t); setLegacy(logs); setFavorites(loadedFavorites); setAuth('ready'); return true;
+      const effectiveSplit=p.split??(p.items.some(i=>workoutDayId(i)!=='1')?{kind:'custom' as const,days:splitDays('custom',Math.max(...p.items.map(i=>Number(workoutDayId(i))))),version:0}:null);setSplit(effectiveSplit);setSelectedPlanDay(old=>effectiveSplit?.days.some(d=>d.id===old)?old:'1');setWorkoutPreference(p.workoutPreference);setPlan(p.items); setAccess(verifiedAccess); setFeed(t); setLegacy(logs); setFavorites(loadedFavorites); setAuth('ready'); return true;
     } catch (error) {
       if(sequence!==refreshSequence.current)return false;
       identityChecked=error instanceof ApiError&&(error.status===401||error.status===403);
@@ -538,6 +546,12 @@ export function useTraining() {
       if(error instanceof ApiError&&error.status===0){
         setConnection(true);
         if(queued){setNotice('הסט נשמר במכשיר וממתין לסנכרון.');return localWorkoutView(session,feed.ownerId,queueRef.current);}
+      }
+      const current=currentServer.current;
+      if(!closing&&error instanceof ApiError&&error.accessChanged&&current.access&&
+         current.ownerId===feed.ownerId&&current.session?.id===session.id){
+        current.access={...current.access,deniedWorkoutId:session.id};
+        setAccess(current.access);
       }
       if(queued)setSyncIssue(true);
       throw error;

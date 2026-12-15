@@ -9,6 +9,7 @@ import * as summary from '../lib/workout-finish.ts';
 import * as training from '../lib/training.ts';
 import * as drafts from '../lib/workout-drafts.ts';
 import * as days from '../lib/workout-days.ts';
+import {apiError} from '../lib/api-helpers.ts';
 import * as api from '../lib/api-response.ts';
 import {readTrainingBootstrap} from '../lib/training-bootstrap.ts';
 import {platform,client,coach} from './platform-db.mjs';
@@ -30,7 +31,7 @@ async function server(t,targetRpe=8,extra){
   if(url==='/api/logs')return Response.json({logs:[]});if(url==='/api/favorites')return Response.json({favorites:[]});
   if(url==='/api/training'&&init.method==='GET')return Response.json(await f.training.feed(state.owner));
   if(url==='/api/training'&&init.method==='PATCH'){
-   state.writes++;try{const saved=await f.training.patch(state.owner,JSON.parse(init.body));if(state.loseResponse){state.loseResponse=false;throw new Error('lost response');}return Response.json({session:saved});}catch(error){if(!error.status)throw error;return Response.json({error:error.message,session:error.session},{status:error.status});}
+   state.writes++;try{const saved=await f.training.patch(state.owner,JSON.parse(init.body));if(state.loseResponse){state.loseResponse=false;throw new Error('lost response');}return Response.json({session:saved});}catch(error){if(!error.status)throw error;return apiError(error);}
   }
   throw new Error('unexpected API');
  };
@@ -422,6 +423,69 @@ function useStoredAccess(s){
   return Response.json(data);
  };
 }
+for(const timing of ['online','replay','during update']){
+ test(`workout access lost after a successful read pauses edits on PATCH denial: ${timing}`,async t=>{
+  const coached=timing==='replay';
+  const s=await server(t,coached?[8,8,8]:8),storage=device();
+  useStoredAccess(s);
+  const expiry=s.f.sql.prepare('UPDATE training_access SET self_until=? WHERE user_id=?');
+  const connection=s.f.sql.prepare('UPDATE care_connections SET active=? WHERE client_id=? AND staff_email=?');
+  const expire=()=>expiry.run('2000-01-01',client.userId);
+  let revokeOnReplay=false;
+  const fetch=s.fetch;
+  s.fetch=(url,init)=>{
+   if(revokeOnReplay&&init.method==='PATCH')connection.run(0,client.userId,coach.email);
+   return fetch(url,init);
+  };
+  const render=mount(s,storage);
+  await render().refresh();const old=render();
+  assert.equal(old.workoutAccessPaused,false);
+  if(coached){
+   s.state.offline=true;await render().refresh();
+   assert.ok(await render().patch(action(0,57.125)));
+   s.state.offline=false;revokeOnReplay=true;
+   assert.equal(await render().refresh(),true);
+   revokeOnReplay=false;
+  }else{
+   if(timing==='during update'){
+    const prepare=s.f.db.prepare;
+    s.f.db.prepare=query=>{
+     if(query.startsWith('UPDATE training_sessions SET items_json')){
+      s.f.db.prepare=prepare;
+      expire();
+     }
+     return prepare(query);
+    };
+   }else expire();
+   assert.equal(await old.patch(action(0,57.125)),null);
+  }
+  const paused=render(),pending=[...storage.records.values()];
+  assert.equal(paused.syncIssue,true);
+  assert.equal(paused.workoutAccessPaused,true);
+  assert.equal(paused.feed.active.completedSets,0);
+  assert.equal(paused.queuedSets.length,1);assert.equal(pending.length,1);
+  assert.equal(await old.patch(action(1,60)),null);
+  s.state.offline=true;await paused.refresh();
+  assert.equal(render().workoutAccessPaused,true);
+  assert.equal(await render().patch(action(1,60)),null);
+  assert.deepEqual([...storage.records.values()],pending);assert.equal(s.state.writes,1);
+  if(coached)connection.run(1,client.userId,coach.email);
+  else expiry.run(old.access.selfUntil,client.userId);
+  s.state.offline=false;await render().refresh();
+  assert.equal(render().workoutAccessPaused,false);
+  assert.equal(s.state.writes,2);assert.equal(storage.records.size,0);
+  assert.equal(render().feed.active.completedSets,1);
+  assert.equal(render().feed.active.items[0].results[0].weight,57.125);
+ });
+}
+test('a coach-locked set count does not pause other workout edits',async t=>{
+ const s=await server(t,[8,8,8]);useStoredAccess(s);
+ const render=mount(s,device());await render().refresh();
+ assert.equal(await render().patch({action:'addSet',exerciseId:'bench',occurrenceId:'slot'}),null);
+ assert.equal(s.state.writes,1);assert.equal(render().workoutAccessPaused,false);
+ assert.ok(await render().patch(action(0,55)));
+ assert.equal(render().feed.active.completedSets,1);
+});
 for(const change of ['expired','coach disconnected','self to coached','coached to self','new assignment']){
  test(`verified access change pauses queued and stale workout edits until restoration: ${change}`,async t=>{
   const coached=change!=='expired'&&change!=='self to coached';

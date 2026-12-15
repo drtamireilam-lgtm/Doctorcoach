@@ -37,6 +37,13 @@ export class TrainingError extends Error {
   }
 }
 
+export class WorkoutAccessChanged extends TrainingError {
+  readonly code = 'workout_access_changed';
+  constructor() {
+    super('האימון אינו שייך למסלול או לתוכנית הפעילים. אפשר לסיים או לבטל אותו.', 403);
+  }
+}
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
