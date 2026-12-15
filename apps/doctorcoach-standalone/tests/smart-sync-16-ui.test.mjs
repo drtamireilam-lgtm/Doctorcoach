@@ -64,3 +64,18 @@ for(const language of ['he','en'])test('offline conflict compares the completed 
   assert.doesNotMatch(compare(current,history).text,/Bench|56 kg|99 kg|2026/);
  }
 });
+
+for(const language of ['he','en'])test('interrupted replay waits for verification before inferring conflicts '+language,()=>{
+ const partial={...session,items:updateSet(session.items,{exerciseId:'bench',occurrenceId:'slot',setIndex:0,done:true,amount:8,weight:55,actualRpe:8})};
+ const feed={ownerId:'owner',active:partial};
+ const pending=render(language,{feed,offline:true,syncIssue:false});
+ assert.ok(pending.text.includes(language==='he'?'סטים בתור הסנכרון':'sets in the sync queue'));
+ assert.equal(pending.nodes.some(n=>n.props?.role==='alert'),false);
+ assert.equal(pending.nodes.some(n=>n.props?.['data-sync-value']==='server'),false);
+ for(const offline of [true,false]){
+  const confirmed=render(language,{feed,offline,syncIssue:true});
+  assert.ok(confirmed.nodes.some(n=>n.props?.role==='alert'));
+  assert.match(confirmed.text,/30 kg.*55 kg/);
+  assert.equal(confirmed.nodes.find(n=>n.type==='button').props.disabled,offline);
+ }
+});

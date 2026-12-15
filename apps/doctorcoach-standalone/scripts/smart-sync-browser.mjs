@@ -1232,6 +1232,17 @@ try{
   await tabs.close();
   console.log('PASS: home check-in retained competing scores on refresh and stale save, then advanced without carrying over the draft.',language);
  }
+ // The page is already offline before reconnect. Observe the failed PATCH
+ // before checking the post-replay state, even if the queue size is unchanged.
+ const reconnectWithLostReceipt=async(entry,remaining)=>{
+  const failed=entry.waitForEvent('requestfailed',{predicate:req=>req.method()==='PATCH'&&new URL(req.url()).pathname==='/api/training',timeout:10000});
+  await entry.context().setOffline(false);
+  await failed;
+  await entry.waitForFunction(()=>window.__sync.offline&&!window.__sync.busy,null,{timeout:10000});
+  assert.equal(await entry.evaluate(()=>window.__sync.queuedSets.length),remaining);
+  assert.equal(await entry.evaluate(()=>window.__sync.syncIssue),false);
+  assert.equal(await entry.locator('.dc-workout-sync [role=alert]').count(),0);
+ };
  // Alternate two exercises offline. Either reconnect between rounds or
  // lose a receipt during the first round or while syncing all four sets.
  for(const scenario of ['midway','lost-first','lost-second','pain']){
@@ -1263,13 +1274,12 @@ try{
  for(const index of [0,1]){
   if(index===1&&reconnectMidway){
    assert.equal(writes,before);
-   if(scenario==='lost-first')await loseReceipt(0);
-   await newContext.setOffline(false);
    if(scenario==='lost-first'){
-    await entry.waitForFunction(()=>window.__sync.syncIssue&&window.__sync.queuedSets.length===2,null,{timeout:10000});
+    await loseReceipt(0);
+    await reconnectWithLostReceipt(entry,2);
     assert.equal(writes,before+1);
     await entry.reload();
-   }
+   }else await newContext.setOffline(false);
    await settled();
    await entry.reload();await settled();
    assert.equal(writes,before+2);
@@ -1380,13 +1390,12 @@ try{
   }
  }
  assert.equal(writes,before+(reconnectMidway?2:0));
- if(!reconnectMidway)await loseReceipt(1);
- await newContext.setOffline(false);
  if(!reconnectMidway){
-  await entry.waitForFunction(()=>window.__sync.syncIssue&&window.__sync.queuedSets.length===3,null,{timeout:10000});
+  await loseReceipt(1);
+  await reconnectWithLostReceipt(entry,3);
   assert.equal((await f.training.feed(client.userId)).active.completedSets,2);
   await entry.reload();
- }
+ }else await newContext.setOffline(false);
  await settled();
  assert.equal(writes,before+4);
  await entry.locator('.finish-card .button.primary').click();
@@ -1463,8 +1472,7 @@ try{
    assert.equal(response.status(),200);
    await route.abort('failed');
   });
-  await newContext.setOffline(false);
-  await entry.waitForFunction(()=>window.__sync.syncIssue&&window.__sync.queuedSets.length===2,null,{timeout:10000});
+  await reconnectWithLostReceipt(entry,2);
   assert.equal(writes,beforeEntry+committed);
   assert.equal((await f.training.feed(client.userId)).active.completedSets,committed);
   await entry.reload();

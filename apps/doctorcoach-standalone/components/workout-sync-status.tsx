@@ -10,7 +10,10 @@ export function WorkoutSyncStatus({controller}:{controller:TrainingController}){
  const entries=(controller.queuedSets??[]).filter(q=>q.ownerId===controller.feed.ownerId),offline=!!controller.offline;
  if(controller.auth!=='ready'||(!entries.length&&!offline))return null;
  const session=controller.feed.active,owner=controller.feed.ownerId;
- const blocked=entries.filter(q=>!owner||matchQueuedSet(q,owner,session)==='conflict'||controller.syncIssue);
+ // A partial replay can change the shared RPE target before later sets
+ // are checked. Wait for reconciliation before inferring a new conflict.
+ const blocked=controller.syncIssue?entries:offline?[]:
+  entries.filter(q=>!owner||matchQueuedSet(q,owner,session)==='conflict');
  const values=(fields:QueuedSet['desired'])=><>
   {fields.done?t('הושלם','Complete'):t('לא הושלם','Incomplete')} · <bdi>{fields.weight==null?'—':fields.weight+' kg'} × {fields.amount??'—'}</bdi>
   {' · '}{t('יעד','Target')} <bdi>RPE {fields.targetRpe??'—'}</bdi> · {t('בפועל','Actual')} <bdi>RPE {fields.actualRpe??'—'}</bdi>
