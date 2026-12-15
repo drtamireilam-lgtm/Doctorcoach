@@ -62,3 +62,14 @@ test('ambiguous decimal punctuation cannot silently become a whole load or effor
  assert.equal(parseSetDictation('80 kg,8 reps,R.I.R. .5',opts).values.actualRpe,9.5);
  assert.equal(parseSetDictation('80,5 kg,8 reps,RPE 7,5',opts).values.weight,80.5);
 });
+
+test('a leading comma after speech or a pause cannot inflate a load, count or effort',()=>{
+ for(const text of [
+  'I did ,5 kg 8 reps RPE 7','עשיתי ,5 קילו 8 חזרות אר פי אי 7',
+  '8 reps and ,5 lb RIR 2','80 kg ,5 reps RPE 7','80 קילו 8 חזרות ,5 אר אי אר',
+  '80 kg 8 reps,,5 RIR',',5 kg 8 reps RPE 7',
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:false,reason:'decimal'},text);
+ for(const text of ['I did 0,5 kg,8 reps,RIR 0,5','עשיתי 0.5 קילו,8 חזרות,אר אי אר 0.5']){
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:0.5,amount:8,actualRpe:9.5}},text);
+ }
+});

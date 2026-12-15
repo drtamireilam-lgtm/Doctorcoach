@@ -3,7 +3,7 @@ import {toKg,type LoadUnit} from './load-units.ts';
 import type {Unit} from './training.ts';
 
 export type SetVoiceValues={weight:number;amount:number;actualRpe:number};
-export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'incomplete'|'ambiguous'|'invalid'|'unit'|'basis'};
+export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'incomplete'|'ambiguous'|'decimal'|'invalid'|'unit'|'basis'};
 type Field='weight'|'amount'|'effort';
 type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string};
 const limits={reps:100,seconds:3600,minutes:180};
@@ -21,7 +21,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  if(!text.trim()||text.length>600)return {ok:false,reason:'incomplete'};
  // A dot between an acronym and a digit could be punctuation or a decimal.
  // Ask for clarification instead of turning RIR.5 into five reserves.
- if(/^\s*,\d|\bR\s*\.?\s*(?:P\s*\.?\s*E|I\s*\.?\s*R)\.\d/iu.test(text))return {ok:false,reason:'ambiguous'};
+ if(/\bR\s*\.?\s*(?:P\s*\.?\s*E|I\s*\.?\s*R)\.\d/iu.test(text))return {ok:false,reason:'ambiguous'};
  // Mobile dictation often adds punctuation to acronyms and attaches the
  // Hebrew conjunction to numbers/labels. Normalize only these explicit forms.
  text=text.replace(/\bR\s*\.?\s*P\s*\.?\s*E\.?(?=\s|\d|:|$)/giu,'RPE').replace(/\bR\s*\.?\s*I\s*\.?\s*R\.?(?=\s|\d|:|$)/giu,'RIR');
@@ -43,6 +43,11 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  for(const m of matches.sort((a,b)=>a.start-b.start||b.end-a.end)){
   if(used.some(x=>m.start<x.end&&m.end>x.start))continue;
   if(fields.has(m.field))return {ok:false,reason:'ambiguous'};used.push(m);fields.set(m.field,m);
+ }
+ // Keep decimal commas (0,5) and compact field separators (80 kg,8 reps).
+ // Stripping an unattached comma from "I did ,5 kg" would yield 5 kg.
+ for(const comma of text.matchAll(/(?<!\d),(?=\d)/g)){
+  if(!used.some(field=>field.end===comma.index))return {ok:false,reason:'decimal'};
  }
  const rest=Array.from(text).join('').split('').map((c,i)=>used.some(m=>i>=m.start&&i<m.end)?' ':c).join('')
   .replace(/(?:^|\s)(?:i did|i completed|did|completed|performed|עשיתי|ביצעתי|בצעתי|ביצוע|בפועל|actual|and|עם|של)(?=\s|$|[,.:])/giu,' ')

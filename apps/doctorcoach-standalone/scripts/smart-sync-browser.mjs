@@ -383,6 +383,13 @@ try{
   if(!index){
    assert.ok(await voice('transcript').isEditable());
    await voice('keyboard').click();
+   const unclear=he?'עשיתי ,5 קילו 8 חזרות אר אי אר 2':'I did ,5 kg 8 reps RIR 2';
+   await voice('transcript').fill(unclear);
+   await voice('review').click();
+   assert.equal(await voice('apply').count(),0);
+   assert.match(await voice('input').getByRole('alert').innerText(),/0\.5/);
+   assert.equal(await voice('transcript').inputValue(),unclear);
+   assert.equal(writes,3);
    await voice('transcript').fill(transcript);
   }
   assert.equal(await voice('transcript').inputValue(),transcript);
