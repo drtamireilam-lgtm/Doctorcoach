@@ -5,13 +5,13 @@ import ts from 'typescript';
 import * as jsx from 'react/jsx-runtime';
 import {readFileSync} from 'node:fs';
 import {prepareQueuedSet,matchQueuedSet,serverSetForQueue} from '../lib/workout-sync.ts';
-import {defaultPrescription,updateSet} from '../lib/training.ts';
+import {defaultPrescription,updateSet,formatDate} from '../lib/training.ts';
 const source=ts.transpileModule(readFileSync(new URL('../components/workout-sync-status.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const item={...defaultPrescription('bench'),occurrenceId:'slot',name:'Bench',sets:1,results:[{done:false,amount:8,weight:20}]};
 const session={id:'session',status:'active',items:[item],version:1};
 const q=prepareQueuedSet('owner',session,{action:'set',exerciseId:'bench',occurrenceId:'slot',setIndex:0,done:true,amount:8,weight:30,actualRpe:7});
 function render(language,patch={}){const exports={},calls=[],controller={auth:'ready',feed:{ownerId:'owner',active:session},queuedSets:[q],offline:true,syncIssue:false,busy:false,refresh:async()=>calls.push('refresh'),discardQueuedSet:async q=>calls.push(q.key),...patch};
- const mocks={'react/jsx-runtime':jsx,'./language-provider':{useLanguage:()=>({language})},'../lib/workout-sync':{matchQueuedSet,serverSetForQueue},'lucide-react':new Proxy({},{get:()=>()=>null})};
+ const mocks={'../lib/training':{formatDate},'react/jsx-runtime':jsx,'./language-provider':{useLanguage:()=>({language})},'../lib/workout-sync':{matchQueuedSet,serverSetForQueue},'lucide-react':new Proxy({},{get:()=>()=>null})};
  vm.runInNewContext(source,{exports,require:k=>mocks[k],window:{confirm:()=>true}});
  const tree=exports.WorkoutSyncStatus({controller});
  const children=n=>!n||typeof n!=='object'?[]:[n,...[n.props?.children].flat(Infinity).flatMap(children)];
@@ -41,4 +41,26 @@ for(const language of ['he','en'])test('conflict comparison is scoped to the sam
   assert.doesNotMatch(compare(other).text,/55 kg|Bench/);
  }
  assert.doesNotMatch(compare(session).text,/20 kg/);
+});
+
+for(const language of ['he','en'])test('offline conflict compares the completed workout even after another workout starts '+language,()=>{
+ const completed={...session,status:'completed',startedAt:'2026-12-15T10:00:00Z',finishedAt:'2026-12-15T11:00:00Z',
+  items:updateSet(session.items,{exerciseId:'bench',occurrenceId:'slot',setIndex:0,done:true,amount:8,weight:56,actualRpe:9,painDuring:2})};
+ const current={...session,id:'next',items:[{...item,name:'Next bench',results:[{done:true,amount:8,weight:99}]}]};
+ const compare=(active,history,ownerId='owner')=>render(language,{offline:false,feed:{ownerId,active,history},syncIssue:true});
+ for(const active of [null,current]){
+  const r=compare(active,[{...completed,id:'unrelated',items:current.items},completed]);
+  assert.ok(r.text.includes(language==='he'?'אימון שהסתיים':'Completed workout'));
+  assert.ok(r.text.includes(formatDate(completed.startedAt,language)));
+  assert.match(r.text,/30 kg.*RPE\s+7.*56 kg.*RPE\s+9.*2\s*\/10/);
+  assert.doesNotMatch(r.text,/Next bench|99 kg/);
+  assert.equal(r.nodes.filter(n=>n.props?.['data-sync-value']==='server').length,1);
+  assert.deepEqual(r.calls,[]);
+ }
+ assert.equal(compare(null,[completed],'other').tree,null);
+ for(const history of [[],[{...completed,id:'other'}],[{...completed,status:'cancelled'}],
+    [{...completed,items:[{...completed.items[0],occurrenceId:'other-slot'}]}],
+    [{...completed,items:[{...completed.items[0],effortScale:'rir'}]}]]){
+  assert.doesNotMatch(compare(current,history).text,/Bench|56 kg|99 kg|2026/);
+ }
 });

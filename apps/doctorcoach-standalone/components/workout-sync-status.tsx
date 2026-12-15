@@ -1,10 +1,12 @@
 'use client';
+import {formatDate} from '../lib/training';
 import {useLanguage} from './language-provider';
 import type {TrainingController} from '../hooks/use-training';
 import {matchQueuedSet,serverSetForQueue,type QueuedSet} from '../lib/workout-sync';
 import {CloudOff,RefreshCw,Clock3} from 'lucide-react';
 export function WorkoutSyncStatus({controller}:{controller:TrainingController}){
- const en=useLanguage().language==='en',t=(h:string,e:string)=>en?e:h;
+ const {language}=useLanguage();
+ const en=language==='en',t=(h:string,e:string)=>en?e:h;
  const entries=(controller.queuedSets??[]).filter(q=>q.ownerId===controller.feed.ownerId),offline=!!controller.offline;
  if(controller.auth!=='ready'||(!entries.length&&!offline))return null;
  const session=controller.feed.active,owner=controller.feed.ownerId;
@@ -23,11 +25,18 @@ export function WorkoutSyncStatus({controller}:{controller:TrainingController}){
   <p>{t('סטים שמסומנים כשמורים במכשיר עדיין אינם בהיסטוריית החשבון. כשהחיבור חוזר נבדוק את הגרסה בשרת ונסנכרן ללא כפילויות. סיום האימון דורש אישור מהשרת.','Sets marked saved on this device are not yet in account history. When the connection returns, the server version is checked and sets are synced without duplicates. Finishing the workout requires server confirmation.')}</p>
   {blocked.length>0&&<div role="alert"><strong>{t('נדרשת בדיקה לפני סנכרון','Review required before sync')}</strong><p>{t('השינוי נשמר במכשיר. אם האימון או הערכים בשרת השתנו, לא נדרוס אותם אוטומטית.','Your changes remain on this device. If the workout or server values changed, they will not be overwritten automatically.')}</p>
    {blocked.map(q=>{
-    const server=owner?serverSetForQueue(q,owner,session):null;
+    // Another device may have finished the queued workout before reconnect.
+    // Compare the same session and occurrence without projecting edits onto history.
+    const completed=q.sessionId!==session?.id
+     ?controller.feed.history?.find(s=>s.id===q.sessionId&&s.status==='completed'):undefined;
+    const source=completed??session;
+    const server=owner?serverSetForQueue(q,owner,source):null;
     return <div className="dc-workout-sync-entry" key={q.key}>
-     <div><bdi>{server?.name??q.exerciseId}</bdi> · {t('סט','Set')} {q.setIndex+1}
+     <div>
+      {server&&completed&&<small>{t('אימון שהסתיים','Completed workout')} · <bdi>{formatDate(completed.startedAt,language)}</bdi></small>}
+      <bdi>{server?.name??q.exerciseId}</bdi> · {t('סט','Set')} {q.setIndex+1}
       <small data-sync-value="device"><strong>{t('במכשיר','On device')}</strong> · {values(q.desired)}</small>
-      {server&&owner&&matchQueuedSet(q,owner,session)==='conflict'&&<small data-sync-value="server"><strong>{t('בשרת','On server')}</strong> · {values(server.fields)}</small>}
+      {server&&owner&&matchQueuedSet(q,owner,source)==='conflict'&&<small data-sync-value="server"><strong>{t('בשרת','On server')}</strong> · {values(server.fields)}</small>}
      </div>
      <button className="button secondary" type="button" disabled={offline||controller.busy} onClick={()=>{if(window.confirm(t('למחוק את הפריט המקומי בלבד? הערכים בשרת לא ישתנו.','Discard this local entry only? Server values will not change.')))void controller.discardQueuedSet(q);}}>{t('הסר מהתור','Discard local entry')}</button></div>;
    })}
