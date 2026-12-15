@@ -637,11 +637,40 @@ try{
    assert.equal(item.results[1].actualRpe,null);
    assert.equal(item.results[2].weight,20);
   };
+  const reopen=async()=>{
+   const before=writes;
+   await effortPage.reload();await ready();
+   await firstRow.locator('.set-edit').click();
+   await options.locator('summary').click();
+   assert.equal(writes,before,'restoring preferences must not submit an edit');
+  };
+  await reopen();
   await inputs.nth(1).fill('9');
   await checkDraft(9,8,100);
   await options.getByRole('checkbox').click();
+  await reopen();
   await inputs.nth(2).fill('9');
   await checkDraft(9,9,100);
+  assert.equal(await options.getByRole('checkbox').isChecked(),false);
+  assert.equal(await options.getByRole('combobox').last().innerText(),'2.5');
+  // A full tab store must neither revert the toggle nor leave stale preferences behind.
+  await effortPage.evaluate(()=>{
+   const write=Storage.prototype.setItem;
+   Storage.prototype.setItem=function(key,value){
+    if(this===sessionStorage&&key==='doctorcoach:set-load-options:v1'){
+     Storage.prototype.setItem=write;
+     throw new DOMException('Full','QuotaExceededError');
+    }
+    return write.call(this,key,value);
+   };
+  });
+  const warning=effortPage.getByRole('status').filter({hasText:language==='en'?'Load settings':'הגדרות המשקל'});
+  await options.getByRole('checkbox').click();
+  await warning.waitFor();
+  assert.equal(await options.getByRole('checkbox').isChecked(),true);
+  assert.equal(await effortPage.evaluate(()=>sessionStorage.getItem('doctorcoach:set-load-options:v1')),null);
+  await options.getByRole('checkbox').click();
+  await warning.waitFor({state:'detached'});
   await options.getByRole('checkbox').click();
   await nextRow.locator('.effort-entry input[type=range]').first().fill('8');
   await checkDraft(9,8,100);
@@ -649,7 +678,7 @@ try{
   await checkDraft(8,8,105);
   await effortPage.reload();await ready();
   assert.equal(await nextWeight.inputValue(),'105');
-  console.log('PASS: next-set edits respected the previous row’s equipment and autofill controls.',language);
+  console.log('PASS: same-tab reload restored equipment and autofill, and quota failure kept the current choice.',language);
  }
  await offlineCorrection(9,97.5,'automatic');
  // Simulate the draft connection being terminated while the page is offline.

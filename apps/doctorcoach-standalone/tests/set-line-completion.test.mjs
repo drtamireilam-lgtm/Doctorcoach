@@ -20,7 +20,7 @@ import {platform,client} from './platform-db.mjs';
 
 // Exercise the real component handlers with React-like state across renders,
 // and persist through the real owner-scoped store rather than a patch mock.
-function setLine({effects=false,document:doc}={}){
+function setLine({effects=false,document:doc,storage,owner}={}){
  const source=readFileSync(new URL('../components/training-workspace.tsx',import.meta.url),'utf8')+'\nexports.RenderSetLine=SetLine;exports.useOptions=useSetLoadOptions;';
  const code=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  const state=[];let cursor=0;const exports={},pendingEffects=[],cleanups=[];
@@ -29,13 +29,15 @@ function setLine({effects=false,document:doc}={}){
  modules['../lib/set-autosave']=autosave;
  modules['../lib/training-deload']=deload;
  modules['../lib/session-opening-load']=openingLoads;modules['./session-opening-load']={SessionOpeningLoad:'SessionOpeningLoad'};
- vm.runInNewContext(code,{exports,document:doc,setTimeout,clearTimeout,queueMicrotask,require:name=>modules[name]??{}});
- const options=session=>{cursor=0;return exports.useOptions(session)};
+ vm.runInNewContext(code,{exports,document:doc,sessionStorage:storage,setTimeout,clearTimeout,queueMicrotask,require:name=>modules[name]??{}});
+ const preferences=session=>{cursor=0;return exports.useOptions(session,owner)};
+ const options=session=>preferences(session).optionsForSet;
+
  const render=props=>{
   const loadOptions=options(props.controller.feed.active)(props.item,props.index);
   return exports.RenderSetLine({focusMode:false,...props,loadOptions});
  };
- render.options=options;
+ render.options=options;render.preferences=preferences;
  render.flush=()=>{for(const fn of pendingEffects.splice(0))fn()};return render;
 }
 function nodes(node){if(!node||typeof node!=='object')return [];return [node,...[node.props?.children].flat(Infinity).flatMap(nodes)];}
@@ -256,4 +258,61 @@ test('a pending set uses only its predecessor’s controls, and a manual load su
  input('חזרות בסט').onChange({target:{value:'8'}});
  target().onChange(8);
  assert.equal(input('משקל בסט').value,101.375);
+});
+
+test('same-tab reload restores only the matching owner, workout, exercise occurrence and set controls',()=>{
+ const values=new Map();
+ const storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
+ const item={exerciseId:'bench',occurrenceId:'first',name:'Private name',results:[
+  {done:true,weight:104.875,actualRpe:7.5,painDuring:1},{done:false},{done:false}
+ ]};
+ const session={id:'open',items:[item],before:0};
+ const mount=(owner='one')=>setLine({effects:true,storage,owner});
+ const denied=setLine({effects:true,owner:'one',storage:{getItem(){throw Error('disabled')}}});
+ assert.equal(denied.preferences(session).temporary,true);
+ denied.flush();
+ assert.equal(denied.options(session)(item,0).outgoing.step,0);
+ const first=mount();
+ first.options(session)(item,0).update({enabled:false,step:2.5});
+ first.options(session);first.flush();
+ assert.equal(values.size,1);
+ assert.doesNotMatch([...values.values()][0],/104\.875|actualRpe|painDuring|Private name/);
+ const restored=mount(),row=restored.options(session)(item,1);
+ assert.equal(row.incoming.enabled,false);
+ assert.equal(row.incoming.step,2.5);
+ assert.equal(row.outgoing.enabled,true);
+ assert.equal(mount('two').options(session)(item,1).incoming.step,0);
+ assert.equal(mount().options({...session,id:'different'})(item,1).incoming.enabled,true);
+ for(const changed of [{exerciseId:'goblet'},{occurrenceId:'other'}]){
+  assert.equal(mount().options(session)({...item,...changed},1).incoming.enabled,true);
+ }
+ const [key]=values.keys();
+ const valid=values.get(key);
+ for(const damaged of ['{',valid.replace('2.5','-1'),valid.replace('false','"false"')]){
+  values.set(key,damaged);
+  const recovered=mount();
+  const controls=recovered.options(session)(item,1).incoming;
+  assert.equal(recovered.preferences(session).temporary,true);
+  assert.equal(controls.step,0);
+  assert.equal(controls.enabled,true);
+ }
+});
+
+test('failed preference writes retain the current choice in memory and retire an older saved selection',()=>{
+ const values=new Map();
+ let full=false;
+ const storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>{if(full)throw Error('quota');values.set(k,v)},removeItem:k=>values.delete(k)};
+ const item={exerciseId:'bench',occurrenceId:'one',results:[{},{}]};
+ const session={id:'open',items:[item]};
+ const view=setLine({effects:true,storage,owner:'client'});
+ const current=()=>{const options=view.options(session)(item,0);view.flush();return options;};
+ current().update({step:2.5});current();
+ assert.equal(values.size,1);
+ full=true;current().update({enabled:false});current();
+ assert.equal(current().outgoing.enabled,false);
+ assert.equal(view.preferences(session).temporary,true);
+ assert.equal(values.size,0);
+ full=false;current().update({step:5});current();
+ assert.equal(view.preferences(session).temporary,false);
+ assert.equal(values.size,1);
 });
