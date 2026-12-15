@@ -686,3 +686,15 @@ Code 9962d48a4f15ce3b73643d7e8114357c37b5bfee. Rechecked [#140](https://github.c
 - 816 focused tests passed along with typecheck, isolated build, configuration, local Worker smoke and initial home budget (1,833,021 raw bytes, 480,001 gzip).
 
 [Draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) tracks CI. Added a [device acceptance step](doctorcoach-6-pilot-he.md). Pilot remains on hold. Physical iPhone and Android devices, cellular loss, a hardware microphone and dedicated external test accounts were unavailable. Signed-in candidate checks on LAB await approved deployment. No merge or deployment.
+
+## 2026-12-15 | First RPE target after a completed set
+
+Code 717ecd795db761941f740a80511e5a422294b4ef. Verified [#140](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/140) in the ancestry of base e7ef497 and checked the [launch criteria](2026-12-06-final-launch-readiness.md). Isolated LAB still serves Worker 187 (5633415d-80fe-41dd-ad94-7a92d6cad0af) at 100%. Main stayed at 748e9ff. The prior candidate cf0eebf passed all seven workflows including [CI](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/49445465998) and [Smart Quality](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/49445466014).
+
+- Six regressions failed on cf0eebf. Entering target 8 for the first time on set 2 assigned it retrospectively to completed set 1. With three offline sets and a lost receipt for set 2, the last set could also remain in the queue.
+- The server and offline view now apply the first independent target only to unfinished sets. Completed sets retain their blank target and actual effort, including out-of-order completion. Retry checks account for sets finished before disconnection and blank targets within the queued sequence. Missing or inconsistent evidence, changed targets and unexpected revisions were tested. No backfill or schema change.
+- Controller and SQLite tests verified that correcting actual RPE on set 2 from 6 to 9 at 96.375 kg for eight reps with a 2.5 kg increment changed the automatic third load from 100 to 95 kg. A manual 94.375 kg survived the same correction.
+- HE and EN touch simulations at 390 × 844 dropped the response after the second write, reloaded, finished and reopened history. Each saw one workout, targets [unset, 8, 9], actuals [6, 6, 8.5], loads [100, 96.375, 95.125] kg and exactly three set writes. Chromium used offline mode, WebKit used connectivity events with host preflight skipped. Both used synthetic accounts, browser IndexedDB and local SQLite.
+- 964 focused tests passed, followed by six cases with additional correction and history assertions. Typecheck, isolated build, configuration, local Worker smoke and initial home budget passed (1,833,450 raw bytes, 480,133 gzip).
+
+[Draft #150](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/150) tracks CI. Added a [device acceptance step](doctorcoach-6-pilot-he.md). Pilot remains on hold. Physical iPhone and Android devices, cellular loss, a hardware microphone and dedicated external test accounts were unavailable. Signed-in candidate checks on LAB await approved deployment. No merge or deployment.
