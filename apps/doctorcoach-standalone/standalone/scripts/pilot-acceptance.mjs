@@ -100,6 +100,49 @@ async function settleDocument(page){
 }
 async function settledGoto(page,url){await settleDocument(page);return page.goto(url);}
 async function settledReload(page){await settleDocument(page);return page.reload();}
+async function languageWithoutStorage(context,r,lang,width){
+ stage=lang+'/'+width+' storage-restricted entry';
+ const entry=await context.newPage();
+ const errors=[];
+ entry.on('pageerror',error=>errors.push(error.message));
+ try{
+  await entry.addInitScript(mode=>{
+   if(mode==='blocked')Object.defineProperty(window,'localStorage',{get(){throw new DOMException('Storage blocked','SecurityError');}});
+   else{
+    const write=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(key,value){
+     if(key==='doctorcoach-language')throw new DOMException('Storage full','QuotaExceededError');
+     return write.call(this,key,value);
+    };
+   }
+  },lang==='en'?'blocked':'full');
+  await entry.goto(r.origin+'/?lang='+lang+'&entry=pilot#home');
+  const toggle=entry.locator('.header-language-toggle');
+  await toggle.waitFor({timeout:12000});
+  const direction=code=>entry.locator('html[lang="'+code+'"][dir="'+(code==='he'?'rtl':'ltr')+'"]');
+  await direction(lang).waitFor({timeout:5000});
+  const opposite=lang==='he'?'en':'he';
+  await toggle.click();
+  await direction(opposite).waitFor({timeout:5000});
+  const target=new URL(entry.url());
+  assert.equal(target.searchParams.get('lang'),opposite);
+  assert.equal(target.searchParams.get('entry'),'pilot');
+  assert.equal(target.hash,'#home');
+  // Open the canonical plan URL in a fresh document with only the language hint.
+  target.searchParams.delete('entry');
+  target.hash='plan';
+  await settledGoto(entry,target.href);
+  await direction(opposite).waitFor({timeout:5000});
+  const signIn=entry.locator('main a[href^="/signin-with-chatgpt"][href*="lang='+opposite+'"]:visible').first();
+  await signIn.waitFor({timeout:12000});
+  const href=new URL(await signIn.getAttribute('href'),r.origin);
+  assert.equal(href.searchParams.get('lang'),opposite);
+  assert.equal(href.searchParams.get('return_to'),'/?lang='+opposite+'#plan');
+  await settleDocument(entry);
+  assert.deepEqual(errors,[]);
+  console.log('PASS',stage,opposite);
+ }finally{await entry.close();}
+}
 async function login(page,r,key,lang,section,beforeEmail){
  await settledGoto(page,r.origin+'/auth/signin?lang='+lang+'&return_to='+encodeURIComponent('/?lang='+lang+'#'+section));
  // The explicit local resend check can leave a pending code challenge. Wait
@@ -816,6 +859,7 @@ try{
     await route.fulfill({status:response.status,headers,body});
    }catch(error){if(!closing){report.transportErrors.push(String(error));await route.abort().catch(()=>{});}}});
    page=await context.newPage();page.setDefaultTimeout(20000);page.on('pageerror',e=>{report.browserErrors.push(e.message);console.error('PILOT pageerror',stage,page.url(),e.message);});page.on('console',message=>{if(message.type()==='error'&&!message.text().includes('status of'))console.error('PILOT browser console',message.text());});page.on('response',response=>{if(response.status()>=400)console.error('PILOT HTTP',response.status(),new URL(response.url()).pathname);});
+   if(!workoutOnly)await languageWithoutStorage(context,r,lang,width);
    const owner=r.actor('owner');await owner.login();const {sessionId}=await workoutJourney(r,page,lang,width,owner,draftGate);if(!workoutOnly){await importsJourney(r,page,lang,width);
    await rolesAndCalendar(r,page,owner,sessionId,lang,width);}
    await settleDocument(page);assert.deepEqual((await r.calendarState()).blocked,[]);await saveReport();
