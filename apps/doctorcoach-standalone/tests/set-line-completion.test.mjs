@@ -13,6 +13,9 @@ import * as sections from '../lib/workout-sections.ts';
 import * as navigation from '../lib/workout-navigation.ts';
 import * as guide from '../lib/first-workout-guide.ts';
 import * as days from '../lib/workout-days.ts';
+import * as sync from '../lib/workout-sync.ts';
+import * as progress from '../lib/workout-progress.ts';
+import * as painContext from '../lib/anatomy-pain-context.ts';
 import * as experience from '../lib/workout-experience.ts';
 import * as autosave from '../lib/set-autosave.ts';
 import * as deload from '../lib/training-deload.ts';
@@ -26,6 +29,14 @@ function setLine({effects=false,document:doc,storage,owner,useLoadUnit=()=> 'kg'
  const state=[];let cursor=0;const exports={},pendingEffects=[],cleanups=[];
  const react={useMemo:fn=>fn(),useState:initial=>{const n=cursor++;if(!(n in state))state[n]=typeof initial==='function'?initial():initial;return [state[n],v=>{state[n]=typeof v==='function'?v(state[n]):v}]},useRef:initial=>{const n=cursor++;return state[n]??(state[n]={current:initial})},useEffect:(effect,deps)=>{if(!effects)return;const n=cursor++,old=state[n];if(!old||deps.some((value,i)=>!Object.is(value,old[i]))){state[n]=deps;pendingEffects.push(()=>{cleanups[n]?.();cleanups[n]=effect()})}}};
  const modules={'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language:'he'})},'react':react,'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})},'../lib/content':{exercises:[],templates:[]},'./load-unit-picker':{useLoadUnit},'../lib/localization':{displayLocale:()=> 'he-IL'},'../lib/training':training,'../lib/set-load':loads,'../lib/load-units':units,'../lib/effort':effort,'../lib/workout-sections':sections,'../lib/workout-navigation':navigation,'../lib/first-workout-guide':guide,'../lib/workout-days':days,'../lib/workout-experience':experience};
+ react.useCallback=fn=>fn;
+ react.useSyncExternalStore=(_,read)=>read();
+ modules['../lib/workout-progress']=progress;
+ modules['../lib/anatomy-pain-context']=painContext;
+ modules['./workout-sections']={WorkoutSections:'WorkoutSections'};
+ const calls={projection:0,target:0};
+ modules['../lib/workout-sync']={...sync,localWorkoutView(...args){calls.projection++;return sync.localWorkoutView(...args)}};
+ modules['../lib/first-workout-guide']={...guide,workoutGuideState(s){calls.target++;return guide.workoutGuideState(s)}};
  modules['../lib/set-autosave']=autosave;
  modules['../lib/training-deload']=deload;
  modules['../lib/session-opening-load']=openingLoads;modules['./session-opening-load']={SessionOpeningLoad:'SessionOpeningLoad'};
@@ -35,7 +46,18 @@ function setLine({effects=false,document:doc,storage,owner,useLoadUnit=()=> 'kg'
 
  const render=props=>{
   const loadOptions=options(props.controller.feed.active)(props.item,props.index);
-  return exports.RenderSetLine({focusMode:false,...props,loadOptions});
+  const {history}=props.controller.feed;const active=props.active??props.controller.feed.active;
+  const previous=experience.previousSetPerformance(props.item,props.index,active,history);
+  return exports.RenderSetLine({focusMode:false,...props,loadOptions,active,previous,pending:guide.workoutGuideState(active).target});
+ };
+ render.workspace=controller=>{
+  // Render the actual parent and its working rows with independent hook state.
+  const owner=exports.WorkoutWorkspace({controller,go:()=>{}});
+  const tree=owner.type(owner.props);
+  const section=nodes(tree).find(n=>n.type==='WorkoutSections');
+  const rows=section.props.items.flatMap((item,i)=>nodes(section.props.children(item,i)).filter(n=>n.type?.name==='SetLine'));
+  const rendered=rows.map(row=>{cursor=0;state.length=0;return nodes(row.type(row.props))});
+  return {calls,rendered};
  };
  render.options=options;render.preferences=preferences;
  render.flush=()=>{for(const fn of pendingEffects.splice(0))fn()};return render;
@@ -342,4 +364,45 @@ test('pound equipment remains on the pound grid after changing display to kg unt
  const continuous=render.options(controller.feed.active)(item,1).incoming;
  assert.equal(continuous.step,0);
  assert.equal(continuous.stepSelected,true);
+});
+
+test('offline workspace shares queue projection, navigation and history across working rows',()=>{
+ const items=Array.from({length:8},(_,i)=>({...training.defaultPrescription('bench'),name:'Bench',sets:5,occurrenceId:'slot-'+i,
+  results:Array.from({length:5},()=>({done:false,amount:5,weight:100}))}));
+ const active={id:'active',status:'active',startedAt:'2026-12-01T10:00:00Z',planMode:'self',programId:null,before:0,version:1,items,plannedSets:40,completedSets:0};
+ const queuedSets=items.map(item=>sync.prepareQueuedSet('owner',active,{action:'set',exerciseId:'bench',occurrenceId:item.occurrenceId,setIndex:0,weight:90,amount:5,actualRpe:8,done:true}));
+ let reads=0;
+ const history=Array.from({length:50},(_,i)=>{
+  const at=new Date(Date.parse(active.startedAt)-(i+1)*86400000).toISOString();
+  return {...active,id:'past-'+i,status:'completed',get finishedAt(){reads++;return at},
+   items:items.map((item,j)=>({...item,results:item.results.map((r,k)=>({...r,done:true,weight:50+j*5+k+i}))}))};
+ });
+ const {calls,rendered}=setLine().workspace({auth:'ready',access:{canBuild:false},offline:true,queuedSets,feed:{active,ownerId:'owner',history}});
+ assert.equal(rendered.length,40);
+ for(const [index,row] of rendered.entries()){
+  const previous=row.find(node=>node.props?.className==='set-previous-performance');
+  assert.ok(label(previous).includes((50+index)+' kg'));
+  assert.equal(row.some(node=>node.props?.className==='next-set-badge'),index===1);
+ }
+ assert.equal(active.completedSets,0);
+ assert.deepEqual(calls,{projection:1,target:1});
+ assert.ok(reads<=2*history.length,'history was scanned again for individual rows: '+reads);
+});
+
+test('discarding an offline set cannot autosave its projected fields while the editor catches up',t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const item={...training.defaultPrescription('bench'),occurrenceId:'slot',name:'Bench',sets:1,results:[{done:false,amount:5,weight:100}]};
+ const active={id:'active',planMode:'self',programId:null,items:[item],plannedSets:1,completedSets:0,version:1,before:0,startedAt:'2026-12-01T10:00:00Z',status:'active'};
+ const q=sync.prepareQueuedSet('owner',active,{action:'set',exerciseId:'bench',occurrenceId:'slot',setIndex:0,weight:90,weightSource:'manual',amount:5,actualRpe:7,done:true});
+ const projected=sync.localWorkoutView(active,'owner',[q]);
+ const writes=[],controller={auth:'ready',feed:{ownerId:'owner',active,history:[]},busy:false,offline:true,queuedSets:[q],patch:async action=>{writes.push(action);return true;}};
+ const render=setLine({effects:true});
+ const draw=s=>{const controls=nodes(render({active:s,item:s.items[0],index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+ draw(projected);controller.offline=false;controller.queuedSets=[];
+ draw(active);t.mock.timers.tick(1000); // delay the next paint beyond the debounce
+ assert.deepEqual(writes,[]);
+ const field=draw(active).find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props;
+ assert.equal(field.value,100);
+ field.onChange({target:{value:'96.375'}});draw(active);t.mock.timers.tick(900);
+ assert.deepEqual(writes.map(a=>[a.weight,a.done]),[[96.375,false]]);
 });
