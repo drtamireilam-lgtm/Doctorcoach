@@ -471,3 +471,37 @@ test("same-day assigned history cannot create record alerts from a midnight plac
     assert.equal(summary.sets, 1);
   }
 });
+
+test("two assigned days logged on one date without a known order require a one-time workout choice", async t => {
+  const { homeWorkoutPreview, todayWorkoutItems } = await import('../lib/home-workout.ts');
+  const { startWorkoutChoice } = await import('../lib/workout-choice.ts');
+  const f = platform(t, { now: now.toISOString() });
+  await f.connect();
+  const days = ["1", "2", "3"];
+  await f.care.assign(coach, client.userId, {
+    id: randomUUID(), title: "Test", items: days.map(dayId => ({ ...defaultPrescription("goblet"), dayId, targetRpe: 8 })),
+  });
+  const store = retrospectiveWorkoutStore(f.db);
+  const ctx = await store.load(client.userId);
+  for (const dayId of ["1", "2"]) {
+    const p = { ...input(), source: "program", programId: ctx.programId, programToken: ctx.programToken,
+      dayId, ...(dayId === "1" ? { time: "19:45" } : { acknowledgeDuplicate: true }) };
+    p.exercises[0].sourceOccurrenceId = ctx.plan.find(item => item.dayId === dayId).occurrenceId;
+    await store.submit(client.userId, p);
+  }
+  const { history } = await f.training.feed(client.userId);
+  assert.equal(history.length, 2);
+  const preview = homeWorkoutPreview(ctx.plan, history, "coached", "fixed", ctx.programId);
+  assert.equal(preview.day, undefined);
+  assert.equal(todayWorkoutItems(ctx.plan, history, "coached", "fixed", ctx.programId, null).kind, "choose");
+  const dayId = startWorkoutChoice("fixed", days, preview.day, "3");
+  const active = await f.training.start(client.userId, { requestId: randomUUID(), before: 0, dayId });
+  assert.deepEqual(active.items.map(i => i.dayId), ["3"]);
+  const logged = await f.training.patch(client.userId, {
+    id: active.id, version: active.version, action: "set", exerciseId: "goblet",
+    setIndex: 0, amount: 8, weight: 35, done: true, actualRpe: 8,
+  });
+  await f.training.patch(client.userId, { id: active.id, version: logged.version, action: "finish", after: 0 });
+  const updated = await f.training.feed(client.userId);
+  assert.equal(homeWorkoutPreview(ctx.plan, updated.history, "coached", "fixed", ctx.programId).day, "1");
+});
