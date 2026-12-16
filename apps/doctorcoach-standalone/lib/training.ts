@@ -5,7 +5,7 @@ import {parseLoadMetadata,fromKg,hasExternalResistance,type LoadMetadata} from '
 import type {EffortScale} from './effort.ts';
 import type {CustomExercise} from './custom-exercise-types.ts';
 import {defaultWorkoutSection,workoutSection,type WorkoutSection} from './workout-sections.ts';
-import {highReps,comparableHighRep,highRepRelative,highRepDecline,supportedEffort} from './high-rep-load.ts';
+import {highReps,comparableHighRep,highRepRelative,highRepDecline,supportedEffort,validWeight} from './high-rep-load.ts';
 import {duringPain} from './workout-context.ts';
 export type Unit = 'reps' | 'seconds' | 'minutes';
 export type ExerciseTempo={eccentric:number;bottom:number;concentric:number;top:number};
@@ -193,12 +193,15 @@ export function nextLoad(item:SessionExercise,session:TrainingSession):{weight:n
   const sets=item.results.filter(s=>s.done);
   if(session.before===null)return {weight:null,text:'לא דווח כאב לפני האימון; אין מספיק מידע להצעת עומס.'};
   if(session.before>0||(session.after??0)>0||(duringPain(session.items??[item])??0)>0||(session.followup?.pain??0)>0)return {weight:null,text:'דווח כאב. יש להתייעץ עם הצוות לפני שינוי עומס.'};
-  if(item.unit!=='reps'||item.results.some((_,i)=>targetRpeForSet(item,i)==null)||sets.length!==item.sets||sets.some(s=>!s.actualRpe||s.weight===null||s.amount===null||s.weight<=0))return {weight:null,text:'הצעה תוצג לאחר השלמת כל הסטים עם משקל ויעד מאמץ ודיווח מאמץ בפועל.'};
+  if(item.unit!=='reps'||item.results.length!==item.sets||!sets.length||sets.length!==item.sets||
+     sets.some((s,i)=>!supportedEffort(targetRpeForSet(item,i))||!supportedEffort(s.actualRpe)||!validWeight(s.weight)||s.amount===null))return {weight:null,text:'הצעה תוצג לאחר השלמת כל הסטים עם משקל ויעד מאמץ ודיווח מאמץ בפועל.'};
   if(new Set(sets.map(s=>s.weight)).size!==1)return {weight:null,text:'נרשמו משקלים שונים. בחרו עומס להמשך יחד עם המאמן.'};
   const weight=sets[0].weight;
   if(weight===null||sets.some(s=>s.amount===null))return {weight:null,text:"חסרים נתוני ביצוע לחישוב."};
+  // The exercise-level count may describe only the first imported set.
+  const ranges=sets.map((_,i)=>repRangeForSet(item,i));
   // High repetitions use observed effort at an identical rep count, never extrapolated e1RM.
-  if(item.reps>10||sets.some(s=>s.amount!>10)){
+  if(ranges.some(r=>r.max>10)||sets.some(s=>s.amount!>10)){
    if(!highReps(item.reps)||(item.repsMax!=null&&item.repsMax!==item.reps)||item.setReps?.some(r=>r.min!==item.reps||r.max!==item.reps)||!sets.every((s,i)=>comparableHighRep(s,item.reps)&&supportedEffort(targetRpeForSet(item,i))))return {weight:null,text:'בטווח 11–35 נדרשים סטים עם אותו מספר חזרות ויעדי מאמץ תקינים.'};
    const adjustments=sets.map((s,i)=>highRepRelative(item.reps,s.actualRpe!,targetRpeForSet(item,i)!)!);
    // Only unanimous easier sets justify an increase; a difficult set can veto it.
@@ -206,10 +209,17 @@ export function nextLoad(item:SessionExercise,session:TrainingSession):{weight:n
    const result=weight*(1+change);
    return {weight:result>0&&result<=1000?result:null,text:change>0?'הצעה שמרנית לפי מאמץ מדווח: עלייה של עד 2.5%.':change<0?'הצעה שמרנית לפי מאמץ מדווח: הפחתה של עד 2.5%.':'הצעה שמרנית לפי מאמץ מדווח: אותו עומס.'};
   }
-  const factor=sets.some((s,i)=>s.amount!==null&&s.amount<item.reps||s.actualRpe!>targetRpeForSet(item,i)!+0.5)?0.975:sets.every((s,i)=>s.actualRpe!<targetRpeForSet(item,i)!-0.5)?1.025:1;
-  return {weight:Math.round(weight*factor*4)/4,text:factor>1?'הצעה לדיון עם המאמן: עלייה של כ־2.5%':factor<1?'הצעה לדיון עם המאמן: הפחתה של כ־2.5%':'הצעה לדיון עם המאמן: אותו עומס'};
+  const reduce=sets.some((s,i)=>s.amount!<ranges[i].min||s.actualRpe!>targetRpeForSet(item,i)!+0.5);
+  const increase=sets.every((s,i)=>s.amount!>=ranges[i].max&&s.actualRpe!<targetRpeForSet(item,i)!-0.5);
+  const rounded=Math.round(weight*(reduce?0.975:increase?1.025:1)*4)/4;
+  // A quarter-kilo step cannot reverse a decision or round a hold away from the logged load.
+  const result=validWeight(rounded)&&(reduce?rounded<weight:increase&&rounded>weight)?rounded:weight;
+  return {weight:result,text:result>weight?'הצעה לדיון עם המאמן: עלייה של כ־2.5%':result<weight?'הצעה לדיון עם המאמן: הפחתה של כ־2.5%':'הצעה לדיון עם המאמן: אותו עומס'};
 }
 
+export function repRangeForSet(item:Pick<PlanItem,'setReps'|'reps'|'repsMax'>,index:number){
+  return item.setReps?.[index]??{min:item.reps,max:item.repsMax??item.reps};
+}
 export function targetRpeForSet(item:Pick<PlanItem,'targetRpe'|'targetRpes'>,index:number):number|null{return item.targetRpes&&index<item.targetRpes.length?item.targetRpes[index]:item.targetRpe??null;}
 
 export function resizedSetTargets(item:PlanItem,sets:number):(number|null)[]|undefined{return item.targetRpes?Array.from({length:Math.max(0,Math.min(20,sets))},(_,i)=>targetRpeForSet(item,i)):undefined;}
