@@ -423,3 +423,18 @@ test("actual workout time is retained separately from creation and duplicate che
   assert.equal((await store.submit(client.userId, p)).id, saved.id);
   await assert.rejects(() => store.submit(client.userId, {...p, time: "19:46"}), e => e.status === 409);
 });
+
+test("a date-only workout alongside a timed workout cannot establish a new PR after reload", async t => {
+  const { performanceSummary } = await import('../lib/performance.ts');
+  const f = platform(t, { now: now.toISOString() });
+  await f.connect();
+  const store = retrospectiveWorkoutStore(f.db);
+  const timed = { ...input(), time: "19:45" };
+  timed.exercises[0].sets[0].weight = 50;
+  await store.submit(client.userId, timed);
+  await store.submit(client.userId, { ...input(), acknowledgeDuplicate: true });
+  const feed = await f.training.feed(client.userId);
+  const points = performancePoints(feed.history, 'goblet');
+  assert.equal(points.length, 2);
+  assert.deepEqual(performanceSummary(points), { best: 68.3, last: null, isPr: false });
+});

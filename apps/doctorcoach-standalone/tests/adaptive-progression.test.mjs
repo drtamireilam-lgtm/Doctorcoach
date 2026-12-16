@@ -80,3 +80,12 @@ test('same-day date-only evidence cannot claim latest exposure from upload time'
  known.finishedAt='2026-10-02T11:00:00Z';known.items[0].results[0].done=false;
  assert.equal(adaptiveProgression(item(),'p',feed([old,known]),{strategy:'load',requiredSessions:1,loadStep:2.5}).patch,null);
 });
+
+test('a policy cannot split equal timestamps by ID when choosing source workouts',()=>{
+ const a=session('a'),b=session('b');
+ a.finishedAt='2026-10-02T10:00:00Z';
+ b.finishedAt='2026-10-02T13:00:00+03:00';
+ const policy={strategy:'load',requiredSessions:1,loadStep:2.5};
+ assert.equal(adaptiveProgression(item(),'p',feed([a,b]),policy).patch,null);
+ assert.deepEqual(adaptiveProgression(item(),'p',feed([a,b]),{...policy,requiredSessions:2}).patch,{weight:102.5});
+});

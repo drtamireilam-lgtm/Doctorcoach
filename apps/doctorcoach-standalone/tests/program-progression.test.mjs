@@ -137,3 +137,13 @@ test('a missing or unsupported individual effort target blocks both proposals',(
   assert.equal(progressionProposal(plan,'p',feed([s])).weight,null);
  }
 });
+
+test('equally timed workouts with opposite results cannot select a coach proposal by ID',()=>{
+ const a=session({id:'a'}),b=session({id:'b'});
+ b.items[0].results.forEach(r=>r.actualRpe=9);
+ for(const history of [[a,b],[b,a]]){
+  const proposal=progressionProposal(item(),'p',feed(history));
+  assert.equal(proposal.weight,null);
+  assert.equal(proposal.sourceId,null);
+ }
+});
