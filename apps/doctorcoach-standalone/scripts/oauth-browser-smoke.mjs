@@ -76,7 +76,7 @@ try{
  for(const lang of ['he','en']){
   const requests=[];
   await page.route('**/auth/send',route=>{requests.push('send');return route.fulfill({json:{sent:true}});});
-  await page.route('**/auth/verify',route=>{requests.push('verify');return route.fulfill({status:401,json:{}});});
+  await page.route('**/auth/verify',route=>{requests.push(route.request().postDataJSON());return route.fulfill({status:401,json:{}});});
   await page.goto(origin+'/auth/signin?lang='+lang);
   await page.locator('[name=email]').fill('mobile@example.test');
   await page.locator('#email-form button').click();
@@ -88,7 +88,23 @@ try{
   });
   await code.waitFor();
   assert.ok(await inView(feedback)&&await inView(code),lang+' sent notice and code field in view');
-  await code.fill('123456');
+  // Single insertions exercise native maxlength before the input event.
+  const insertCode=async value=>{
+   await code.fill('');
+   await page.keyboard.insertText(value);
+  };
+  await insertCode('012345678');
+  assert.equal(await code.evaluate(el=>el.validity.valid),false,lang+' must not submit an eight-digit prefix');
+  for(const invalid of ['012X3456','01234','12345678 extra']){
+   await insertCode(invalid);
+   assert.equal(await code.evaluate(el=>el.validity.valid),false);
+  }
+  for(const [formatted,expected] of [[' 012-345 ','012345'],['0123456','0123456'],['\u200f0123\u202f4567\u200e','01234567']]){
+   await insertCode(formatted);
+   assert.equal(await code.inputValue(),expected);
+   assert.equal(await code.evaluate(el=>el.validity.valid),true);
+  }
+  assert.deepEqual(requests,['send']);
   await page.locator('#code-form button').first().click();
   await feedback.filter({hasText:lang==='he'?'הקוד שגוי':'incorrect'}).waitFor();
   assert.ok(await inView(feedback)&&await inView(code),lang+' rejection and code field in view');
@@ -96,11 +112,11 @@ try{
   assert.equal(await feedback.count(),0);
   assert.equal(await code.inputValue(),'');
   assert.equal(await page.locator('[name=email]').evaluate(el=>el===document.activeElement),true);
-  assert.deepEqual(requests,['send','verify']);
+  assert.deepEqual(requests,['send',{code:'01234567'}]);
   await page.unroute('**/auth/send');
   await page.unroute('**/auth/verify');
  }
- checks.push('HE/EN email code feedback stays in view at 320 × 568 and clears on email switch');
+ checks.push('HE/EN email codes retain leading zeros, reject overlength input and require confirmation. Feedback stays in view at 320 × 568 and clears on email switch');
  // Leave the local response body incomplete until the browser aborts the request.
  stallStart=true;
  await page.clock.install();
