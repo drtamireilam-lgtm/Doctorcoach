@@ -315,7 +315,7 @@ try{
  const he=language==='he';
  const reports=[
   [he?'.5 קילו 8 חזרות אר אי אר 2':'.5 kg 8 reps RIR 2',0.5,8],
-  [he?'מאה עשרים וחמש קילו שמונה חזרות אר אי אר שלוש וחצי':'one hundred and twenty-five kilos for eight reps at RIR three and a half',125,6.5],
+  [he?'מאה עשרים וחמש נקודה שתיים חמש קילו שמונה חזרות אר אי אר שלוש וחצי':'one hundred and twenty-five point two five kilos for eight reps at RIR three and a half',125.25,6.5],
   [he?'80 וחצי קילו 8 חזרות אר פי אי שבע וחצי':'80 and a half kg 8 reps RPE seven and a half',80.5,7.5],
  ];
  for(const [index,[transcript,weight,actualRpe]] of reports.entries()){
@@ -457,7 +457,7 @@ try{
    assert.equal(writes,3+index);
    await voice('transcript').fill(transcript);
    await voice('review').click();
-   assert.equal(await weightLabel.innerText(),'275.5778 lb');
+   assert.equal(await weightLabel.innerText(),'276.129 lb');
    await picker.selectOption('kg');
    await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).click();
    console.log('PASS: changed display unit requires explicit mass on transcript edit.',language);

@@ -13,7 +13,8 @@ const word=Object.keys(aliases).sort((a,b)=>b.length-a.length).map(escape).join(
 const tens='עשרים|שלושים|ארבעים|חמישים|שישים|שבעים|שמונים|תשעים|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety';
 const single=Object.entries(aliases).filter(([,n])=>n>=1&&n<=9).map(([v])=>escape(v)).join('|');
 const compound='(?:'+tens+')(?:[ -]+(?:ו[ ]*)?(?:'+single+'))';
-const whole='(?:\\d+(?:[.,]\\d+)?|\\.\\d+|'+compound+'|'+word+')';
+export const spokenIntegerWords='(?:'+compound+'|'+word+')';
+const whole='(?:\\d+(?:[.,]\\d+)?|\\.\\d+|'+spokenIntegerWords+')';
 const halfSuffix='\\s+(?:וחצי|and\\s+a\\s+half)';
 const halfEnd=new RegExp(halfSuffix+'$','iu');
 const num='(?:'+whole+'(?:(?:\\s+(?:point|נקודה)\\s+'+whole+')|'+halfSuffix+')?)';

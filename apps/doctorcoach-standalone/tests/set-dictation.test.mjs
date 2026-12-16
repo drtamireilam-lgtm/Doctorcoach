@@ -116,3 +116,30 @@ test('after a display unit change, only an explicit mass can resolve an in-progr
   }
  }
 });
+
+test('spoken fractional loads keep individual digits and leading zeros before an explicit mass unit',()=>{
+ for(const [phrase,weight] of [
+  ['one hundred point five kg',100.5],['שלוש מאות נקודה חמש קילו',300.5],
+  ['one hundred and twenty-five point two five kilos',125.25],
+  ['מאה עשרים וחמש נקודה שתיים חמש קילו',125.25],
+  ['eighty point zero five kg',80.05],['שמונים נקודה אפס חמש קילו',80.05],
+  ['80 point one two five kg',80.125],['80 נקודה אחת שתיים חמש קילו',80.125],
+  ['two hundred point 25 pounds',200.25*0.45359237],
+  ['three hundred and five point 5 kg',305.5],
+  ['one hundred point twenty five kg',100.25],
+ ]){
+  assert.deepEqual(parseSetDictation(phrase+' 8 reps RIR 2.5',{...opts,displayUnit:'lb',requireMassUnit:true}),
+   {ok:true,values:{weight,amount:8,actualRpe:7.5}},phrase);
+ }
+});
+
+test('fractional loads never join separate fields, corrections or an ambiguous decimal',()=>{
+ for(const phrase of [
+  '80 point two hundred kg','80 point hundred kg','שמונים נקודה שלוש מאות קילו',
+  '80 point two חמש kg','80 נקודה שתיים five קילו','one hundred point מאה kg',
+  'weight 80 point two five','one hundred point two, five kg','80 point two and five kg',
+  'one hundred point two point five kg','80 point five and a half kg','80 point zero five kg and 70 kg',
+  'weight 80,one hundred point five kg','80 point two five kg target','מאה נקודה שתיים לא חמש קילו',
+  'שמונים נקודה שתיים, חמש קילו','80 point one two five six kg','80 point two five minutes',
+ ])assert.equal(parseSetDictation(phrase+' 8 reps RPE 7',opts).ok,false,phrase);
+});
