@@ -666,6 +666,30 @@ try{
  await firstRow.locator('.set-save').click();
  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
  assert.equal(await nextWeight.inputValue(),'105');
+ // An interrupted correction must not replay the valid first digit on reopen.
+ {
+  const priorWrites=writes;
+  await firstRow.locator('.completed-set-summary .set-edit').click();
+  await firstFields.nth(3).fill('9');
+  await firstFields.nth(3).pressSequentially(',');
+  await firstFields.nth(3).blur();
+  assert.ok(await firstRow.locator('.set-save').isDisabled());
+  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===0));
+  await effortPage.waitForTimeout(1150);
+  assert.equal(writes,priorWrites);
+  await effortPage.reload();await ready();
+  await effortPage.waitForTimeout(1400);
+  const [original,following]=(await f.training.feed(client.userId)).active.items[0].results;
+  assert.deepEqual([writes-priorWrites,original.actualRpe,following.weight],[0,6,105],'unfinished correction was committed on reload');
+  assert.ok(await firstRow.locator('.set-save').isDisabled());
+  assert.equal(await firstFields.nth(3).getAttribute('aria-invalid'),'true');
+  if(language==='he')await firstRow.locator('.set-entry-body > button.secondary').click();
+  else await firstFields.nth(3).fill('6');
+  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
+  assert.equal(await firstFields.nth(3).inputValue(),'6');
+  assert.equal(writes,priorWrites);
+  console.log('PASS: unfinished RPE correction survived reload without changing the saved effort or next load.',language);
+ }
  async function offlineCorrection(actual,expected,source){
   const beforeWrites=writes;
   await effortContext.setOffline(true);

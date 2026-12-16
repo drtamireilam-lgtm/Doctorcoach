@@ -2,7 +2,7 @@
 import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
 import {queueWorkoutSet,queuedWorkoutSets,acknowledgeQueuedSet} from '../lib/workout-sync-cache';
 import {matchesCompletedSetCorrection,type CompletedSetCorrection} from '../lib/completed-workout-corrections';
-import {cachedSetKey,draftRecovery,sameDraftFields,makeWorkoutDraft,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
+import {cachedSetKey,draftRecovery,sameDraftFields,makeWorkoutDraft,type IncompleteEffort,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
 import {rememberWorkoutDraft,loadWorkoutDrafts,acknowledgeWorkoutDraft} from '../lib/workout-draft-cache';
 import {planItemKey,workoutDayId} from '../lib/workout-days';
 import {splitDays,type ProgramSplit} from '../lib/program-split';
@@ -280,7 +280,7 @@ export function useTraining() {
         } catch {setNotice('שחזור עריכות במכשיר אינו זמין. שמירה רגילה לשרת עדיין זמינה.');}
       }
       if(sequence!==refreshSequence.current)return false;
-      pendingDrafts.current=recovered;setCachedDrafts(recovered);setReview(null);setFinishDrafts([]);
+      pendingDrafts.current={...recovered};setCachedDrafts(recovered);setReview(null);setFinishDrafts([]);
       currentServer.current={ownerId:t.ownerId,session:t.active,access:verifiedAccess};
       // A verified, still-active workout can be edited and submitted again.
       setFinishAttempt(old=>old&&(old.ownerId!==t.ownerId||t.active?.id===old.id)?null:old);
@@ -419,14 +419,19 @@ export function useTraining() {
     return selected&&result?{...result,targetRpe:targetRpeForSet(selected,index)}:null;
   };
   const recoverSetDraft=(item:SessionExercise,index:number)=>{const ctx=draftContext(item,index);return ctx&&!queueRef.current.some(q=>q.key===cachedSetKey(ctx))?cachedDrafts[cachedSetKey(ctx)]:undefined;};
-  const rememberSetDraft=async(item:SessionExercise,index:number,fields:SetResult&{targetRpe:number|null},base:SetResult&{targetRpe:number|null},conflicted=false)=>{
+  const rememberSetDraft=async(item:SessionExercise,index:number,fields:SetResult&{targetRpe:number|null},base:SetResult&{targetRpe:number|null},conflicted=false,incompleteEffort?:IncompleteEffort)=>{
     const ctx=draftContext(item,index);if(!ctx||ctx.ownerId!==currentServer.current.ownerId||ctx.sessionId!==currentServer.current.session?.id||auth!=='ready'||queueRef.current.some(q=>q.key===cachedSetKey(ctx)))return false;
-    const record=makeWorkoutDraft(ctx,base,fields,pendingDrafts.current[cachedSetKey(ctx)],conflicted);
-    if(draftRecovery(record,ctx,base)==='ignore')return false;
+    const record=makeWorkoutDraft(ctx,base,fields,pendingDrafts.current[cachedSetKey(ctx)],conflicted,incompleteEffort);
+    const mode=draftRecovery(record,ctx,base);
+    if(mode==='ignore')return false;
     pendingDrafts.current[record.key]=record;
     try {
       return await withDraftLock(ctx.sessionId,'shared',async()=>{
-        await rememberWorkoutDraft(record);return true;
+        await rememberWorkoutDraft(record);
+        // Re-entering the server value leaves nothing to autosave. Retire
+        // this exact revision so a restored row can collapse again.
+        if(mode==='synced'&&cachedDrafts[record.key]?.incompleteEffort)return forgetDraft(record);
+        return true;
       },()=>{otherTabBusy();return false;});
     }catch{setNotice('העריכה נשארה במסך אך לא נשמרה במכשיר. שמרו לשרת לפני יציאה.');return false;}
   };
@@ -554,7 +559,7 @@ export function useTraining() {
       syncSession(result.session);
       try {
         if(queued&&matchQueuedSet(queued,feed.ownerId,result.session)==='acknowledged'&&await acknowledgeQueuedSet(queued))replaceQueue(queueRef.current.filter(q=>q.key!==queued!.key||q.revision!==queued!.revision));
-        if(cached&&sameDraftFields(cached.fields,action as Partial<SetResult>&{targetRpe?:number|null}))await forgetDraft(cached);
+        if(cached&&!cached.incompleteEffort&&sameDraftFields(cached.fields,action as Partial<SetResult>&{targetRpe?:number|null}))await forgetDraft(cached);
         // Without Web Locks a second tab may have created or replaced a draft.
         if(closing)for(const draft of checkedDrafts){
           await acknowledgeWorkoutDraft(draft.key,draft.revision);
@@ -592,9 +597,15 @@ export function useTraining() {
     lock.current=true;setBusy(true);
     try{return await withWorkoutWriteLock(q.sessionId,async()=>{
       if(!await acknowledgeQueuedSet(q)){setNotice('התור השתנה בחלון אחר. רעננו.');return false;}
-      replaceQueue(queueRef.current.filter(x=>x.key!==q.key||x.revision!==q.revision));
-      if(!queueRef.current.length)setSyncIssue(false);
-      const cached=pendingDrafts.current[q.key];if(cached&&sameDraftFields(cached.fields,q.desired))await forgetDraft(cached);
+      // Keep the queued row hidden from draft recovery until its own
+      // IndexedDB copy has been retired. A newer revision remains editable.
+      try{
+        const cached=pendingDrafts.current[q.key];
+        if(cached&&!cached.incompleteEffort&&sameDraftFields(cached.fields,q.desired))await forgetDraft(cached);
+      }finally{
+        replaceQueue(queueRef.current.filter(x=>x.key!==q.key||x.revision!==q.revision));
+        if(!queueRef.current.length)setSyncIssue(false);
+      }
       return true;
     },()=>{otherTabBusy();return false;});}catch{setNotice('לא ניתן להסיר את העריכה מהמכשיר.');return false;}finally{lock.current=false;setBusy(false);}
   };

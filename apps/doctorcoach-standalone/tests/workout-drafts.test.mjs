@@ -81,3 +81,20 @@ test('a forced draft connection close reopens on the next edit and stale close e
  assert.equal(connections.length,3);
  assert.deepEqual(writes,['revision-a','b','c','d']);
 });
+
+test('interrupted effort edits retain other fields without replaying intermediate digits',()=>{
+ const initial={...saved,actualRpe:6};
+ for(const [marker,expected] of [['actual',[6,7]],['target',[9,8]],['both',[6,8]]]){
+  const draft=api.makeWorkoutDraft(context,initial,{...initial,actualRpe:9,targetRpe:7,weight:97.125,weightSource:'manual'},undefined,false,marker);
+  assert.deepEqual([draft.fields.actualRpe,draft.fields.targetRpe],expected);
+  assert.equal(draft.fields.weight,97.125);
+  assert.equal(draft.fields.weightSource,'manual');
+  assert.equal(api.draftRecovery(draft,context,initial),'restore');
+  assert.equal(api.draftRecovery(draft,context,{...initial,actualRpe:8}),'conflict');
+  assert.equal(api.draftRecovery(draft,{...context,ownerId:'another'},initial),'ignore');
+  assert.equal(api.draftRecovery({...draft,incompleteEffort:'bad'},context,initial),'ignore');
+ }
+ const same=api.makeWorkoutDraft(context,initial,{...initial,actualRpe:9},undefined,false,'actual');
+ assert.equal(api.draftRecovery(same,context,initial),'restore');
+ assert.equal(api.draftRecovery(api.makeWorkoutDraft(context,initial,initial,same),context,initial),'synced');
+});
