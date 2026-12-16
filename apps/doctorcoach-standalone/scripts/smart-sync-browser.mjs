@@ -520,7 +520,7 @@ try{
  if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();
  const edited=editing.locator('.set-line').nth(2);
  await edited.locator('.completed-set-summary .set-edit').click();
- await edited.locator('.smart-set-fields input[type=number]').first().fill('82.125');
+ await edited.locator('.smart-set-fields input:not([type=range])').first().fill('82.125');
  const draftsOnDevice=()=>editing.evaluate(async()=>{
   const {ownerId,active}=window.__sync.feed;
   return (await window.__drafts(ownerId,active.id)).map(d=>d.fields.weight);
@@ -593,7 +593,7 @@ try{
  await review.addStyleTag({path:'app/workout-experience.css'});
  await isolated.setOffline(true);
  await review.waitForFunction(()=>window.__sync.offline);
- const row=review.locator('.set-line').first(),fields=row.locator('.smart-set-fields input[type=number]');
+ const row=review.locator('.set-line').first(),fields=row.locator('.smart-set-fields input:not([type=range])');
  await fields.nth(0).fill('57.125');await fields.nth(1).fill('8');await fields.nth(3).fill('7');
  await row.locator('.set-save').click();
  await review.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy);
@@ -660,8 +660,8 @@ try{
  const ready=()=>effortPage.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,effortSession.id);
  await ready();
  const firstRow=effortPage.locator('.set-line').first(),nextRow=effortPage.locator('.set-line').nth(1);
- const firstFields=firstRow.locator('.smart-set-fields input[type=number]');
- const nextWeight=nextRow.locator('.smart-set-fields input[type=number]').first();
+ const firstFields=firstRow.locator('.smart-set-fields input:not([type=range])');
+ const nextWeight=nextRow.locator('.smart-set-fields input:not([type=range])').first();
  await firstFields.nth(0).fill('100');await firstFields.nth(1).fill('8');await firstFields.nth(3).fill('6');
  await firstRow.locator('.set-save').click();
  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
@@ -696,7 +696,7 @@ try{
   await options.locator('summary').click();
   await options.getByRole('combobox').last().click();
   await effortPage.getByRole('option',{name:'2.5',exact:true}).click();
-  const inputs=nextRow.locator('.smart-set-fields input[type=number]');
+  const inputs=nextRow.locator('.smart-set-fields input:not([type=range])');
   const checkDraft=async(amount,targetRpe,weight)=>{
    assert.equal(await nextWeight.inputValue(),String(weight));
    await effortPage.waitForFunction(([amount,targetRpe,weight])=>{
@@ -808,7 +808,15 @@ try{
   window.draftDb.close();
   window.draftDb.dispatchEvent(new Event('close'));
  });
- await nextWeight.fill('96.375');
+ // A number input can silently drop a comma and turn 82,5 kg into 825 kg.
+ await nextWeight.fill('');
+ await nextWeight.pressSequentially('82,5');
+ await nextWeight.press('Enter');
+ assert.equal(await nextWeight.inputValue(),'82.5');
+ await nextWeight.fill('');
+ await effortPage.keyboard.insertText('96,375');
+ await nextWeight.press('Enter');
+ assert.equal(await nextWeight.inputValue(),'96.375');
  await effortPage.waitForFunction(async()=>{
   const {ownerId,active}=window.__sync.feed;
   const records=await window.__drafts(ownerId,active.id);
@@ -835,7 +843,7 @@ try{
  await firstRow.locator('.set-save').click();
  await effortPage.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy);
  await nextWeight.fill('100');
- await nextRow.locator('.smart-set-fields input[type=number]').nth(3).fill('6');
+ await nextRow.locator('.smart-set-fields input:not([type=range])').nth(3).fill('6');
  await nextRow.locator('.set-save').click();
  await effortPage.waitForFunction(()=>window.__sync.queuedSets.length===2&&!window.__sync.busy);
  assert.equal(writes,beforePair);
@@ -849,7 +857,7 @@ try{
  assert.equal(upcoming.weight,105);
  assert.equal(upcoming.weightSource,'automatic');
  assert.equal(upcoming.done,false);assert.equal(upcoming.actualRpe,null);
- assert.equal(await effortPage.locator('.set-line').nth(2).locator('.smart-set-fields input[type=number]').first().inputValue(),'105');
+ assert.equal(await effortPage.locator('.set-line').nth(2).locator('.smart-set-fields input:not([type=range])').first().inputValue(),'105');
  console.log('PASS: offline correction plus second set retained the performed weight and updated set three once.',language);
  // A live correction can see an older server value than a manual draft on this device.
  const manualTab=await effortContext.newPage();
@@ -859,7 +867,7 @@ try{
  await manualTab.evaluate(()=>window.dispatchEvent(new Event('offline')));
  await manualTab.waitForFunction(()=>window.__sync.offline);
  const beforeLive=writes;
- const manualWeight=manualTab.locator('.set-line').nth(2).locator('.smart-set-fields input[type=number]').first();
+ const manualWeight=manualTab.locator('.set-line').nth(2).locator('.smart-set-fields input:not([type=range])').first();
  await manualWeight.fill('103.125');
  await manualTab.waitForFunction(async()=>{
   const {ownerId,active}=window.__sync.feed;
@@ -867,7 +875,7 @@ try{
  },null,{timeout:5000});
  assert.equal(writes,beforeLive);
  await nextRow.locator('.completed-set-summary .set-edit').click();
- await nextRow.locator('.smart-set-fields input[type=number]').nth(3).fill('9');
+ await nextRow.locator('.smart-set-fields input:not([type=range])').nth(3).fill('9');
  await nextRow.locator('.set-save').click();
  await effortPage.waitForFunction(()=>!window.__sync.busy&&window.__sync.feed.active.items[0].results[1].actualRpe===9);
  const live=(await f.training.feed(client.userId)).active.items[0];
@@ -899,7 +907,7 @@ try{
   await prompt.waitFor();
   await editor.evaluate(()=>window.dispatchEvent(new Event('offline')));
   await editor.waitForFunction(()=>window.__sync.offline);
-  await editor.locator('.set-line').nth(2).locator('.smart-set-fields input[type=number]').first().fill('101.625');
+  await editor.locator('.set-line').nth(2).locator('.smart-set-fields input:not([type=range])').first().fill('101.625');
   await editor.waitForFunction(async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.weight===101.625);
@@ -946,7 +954,7 @@ try{
   const beforeRemove=writes;
   await editor.evaluate(()=>window.dispatchEvent(new Event('offline')));
   await editor.waitForFunction(()=>window.__sync.offline);
-  await editor.locator('.set-line').nth(2).locator('.smart-set-fields input[type=number]').first().fill('87.625');
+  await editor.locator('.set-line').nth(2).locator('.smart-set-fields input:not([type=range])').first().fill('87.625');
   await editor.waitForFunction(async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.weight===87.625);
@@ -1380,7 +1388,7 @@ try{
     assert.equal(await estimate.count(),0,'a second pain draft is still open');
     await editPain(rows.nth(1),0);
     assert.equal(await estimate.innerText(),previous);
-    assert.equal(await rows.nth(1).locator('.smart-set-fields input[type=number]').first().inputValue(),'105');
+    assert.equal(await rows.nth(1).locator('.smart-set-fields input:not([type=range])').first().inputValue(),'105');
     assert.equal(await entry.evaluate(()=>window.__sync.queuedSets.length),0);
     assert.equal(writes,before+2);
     console.log('PASS: unsubmitted pain held the saved estimate until both draft reports returned to zero.',language);
@@ -1390,7 +1398,7 @@ try{
   for(const [position,item] of workout.items.entries()){
    const toggle=entry.locator('.session-exercise .exercise-disclosure-toggle').nth(position);
    if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
-   const row=entry.locator('.set-line').nth(position*2+index),inputs=row.locator('.smart-set-fields input[type=number]');
+   const row=entry.locator('.set-line').nth(position*2+index),inputs=row.locator('.smart-set-fields input:not([type=range])');
    const [weight,target,effort]=expected[item.exerciseId][index];
    await inputs.first().fill(String(weight));
    if(scenario==='midway'&&index===1&&position===0){
@@ -1506,7 +1514,7 @@ try{
  await newContext.setOffline(true);
  await entry.waitForFunction(()=>window.__sync.offline);
  for(const index of thirdQueued?[0,1,2]:[0,1]){
-  const row=entry.locator('.set-line').nth(index),inputs=row.locator('.smart-set-fields input[type=number]');
+  const row=entry.locator('.set-line').nth(index),inputs=row.locator('.smart-set-fields input:not([type=range])');
   await inputs.first().fill(['100','96.375','95.125'][index]);
   if(!coached&&!index)await inputs.nth(2).fill('8');
   assert.equal(await inputs.nth(2).inputValue(),coached&&index?'7.5':'8');
@@ -1553,13 +1561,13 @@ try{
   const second=entry.locator('.set-line').nth(1),next=entry.locator('.set-line').nth(2);
   const correct=async rpe=>{
    if(await second.locator('.set-entry-body').isHidden())await second.locator('.set-edit').click();
-   await second.locator('.smart-set-fields input[type=number]').nth(3).fill(String(rpe));
+   await second.locator('.smart-set-fields input:not([type=range])').nth(3).fill(String(rpe));
    await entry.waitForFunction(n=>window.__sync.feed.active.items[0].results[1].actualRpe===n&&!window.__sync.busy,rpe,{timeout:10000});
   };
   await correct(9);
   assert.equal(await next.locator('[data-load-state]').getAttribute('data-load-state'),'automatic');
   assert.ok((await f.training.feed(client.userId)).active.items[0].results[2].weight<96.375);
-  await next.locator('.smart-set-fields input[type=number]').first().fill('94.375');
+  await next.locator('.smart-set-fields input:not([type=range])').first().fill('94.375');
   await entry.waitForFunction(()=>window.__sync.feed.active.items[0].results[2].weight===94.375&&!window.__sync.busy,null,{timeout:10000});
   await correct(6);
   assert.equal(await next.locator('[data-load-state]').getAttribute('data-load-state'),'manual');

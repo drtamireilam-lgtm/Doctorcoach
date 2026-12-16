@@ -953,7 +953,7 @@ try{
    await guide.locator('.dc-workout-guide-more').click();await guide.locator('.dc-workout-guide-explainer').waitFor();await guide.locator('.dc-workout-guide-more').click();
    await guide.locator('[data-guide-action=target]').click();await page.waitForFunction(id=>document.activeElement?.id===id,workoutSetAnchor(previous.id,previous.items[0],0));
    assert.equal((await trainingFixture.training.feed(client.userId)).active.completedSets,0,'Guide navigation must not save or complete a set');
-   const firstLine=page.locator('.set-line').first();const inputs=firstLine.locator('.smart-set-fields input[type=number]');
+   const firstLine=page.locator('.set-line').first();const inputs=firstLine.locator('.smart-set-fields input:not([type=range])');
    await inputs.nth(0).fill('20');await inputs.nth(1).fill('10');await inputs.nth(3).fill('8');await page.waitForTimeout(1100);assert.equal(await guide.getAttribute('data-guide-phase'),'record','Autosaving values must not count as completing a set');
    await firstLine.locator('.set-save').click();await firstLine.locator('[data-completed-summary]').waitFor();
    await page.waitForFunction(()=>document.querySelector('.dc-workout-guide')?.getAttribute('data-guide-phase')==='continue');
@@ -1022,7 +1022,7 @@ try{
   await moved.getByRole('button',{name:language==='en'?'Move earlier':'הקדמת התרגיל',exact:true}).click();
   await page.waitForFunction(expected=>document.querySelectorAll('.session-exercise')[0]?.id===expected,benchAnchor);
   const recovery=offline?await verifyWorkoutRecovery({page,fixture:trainingFixture,owner:client.userId,started,language,width,evidence,setFailure:value=>{failSetWrites=value!==false;failTrainingReads=value==='all';},readCount:()=>trainingReads,pausePatch:value=>{if(value)patchGate=new Promise(resolve=>{releasePatch=resolve;});else{releasePatch?.();patchGate=null;releasePatch=null;}}}):null;
-  const first=page.locator('.set-line').first(),fields=()=>first.locator('.smart-set-fields input[type=number]');
+  const first=page.locator('.set-line').first(),fields=()=>first.locator('.smart-set-fields input:not([type=range])');
   assert.ok(await page.evaluate(()=>document.querySelector('.set-line').getBoundingClientRect().top<document.querySelector('.session-exercise .atlas-exercise-links').getBoundingClientRect().top),'Set entry must precede optional anatomy information');
   if(offline)await first.getByRole('button',{name:language==='en'?'Edit set':'עריכת סט',exact:true}).click();
   await fields().nth(0).fill('');assert.equal(await fields().nth(0).inputValue(),'');
@@ -1059,7 +1059,7 @@ try{
   await first.getByRole('button',{name:language==='en'?'Edit set':'עריכת סט',exact:true}).click();
   assert.equal(await first.locator('.set-entry-body').isVisible(),true,'Editing a completed set is explicit and preserves saved values');
   assert.equal(await fields().nth(0).inputValue(),'60');assert.equal(await fields().nth(3).inputValue(),'6');
-  await fields().nth(3).fill('8');await page.waitForFunction(()=>document.querySelectorAll('.set-line')[1]?.querySelector('.smart-set-fields input[type=number]')?.value==='60');const automaticNext=page.locator('.set-line').nth(1).locator('.smart-set-fields input[type=number]');assert.equal(await automaticNext.nth(1).inputValue(),'10');assert.equal(await automaticNext.nth(2).inputValue(),'8');assert.equal(await automaticNext.nth(3).inputValue(),'','Actual effort remains empty on the next set');
+  await fields().nth(3).fill('8');await page.waitForFunction(()=>document.querySelectorAll('.set-line')[1]?.querySelector('.smart-set-fields input:not([type=range])')?.value==='60');const automaticNext=page.locator('.set-line').nth(1).locator('.smart-set-fields input:not([type=range])');assert.equal(await automaticNext.nth(1).inputValue(),'10');assert.equal(await automaticNext.nth(2).inputValue(),'8');assert.equal(await automaticNext.nth(3).inputValue(),'','Actual effort remains empty on the next set');
   await fields().nth(0).fill('61.5');await first.locator('.set-save').click();await first.locator('.set-save.saved').waitFor({state:'attached'});await first.locator('[data-completed-summary]').waitFor();
   // A queued set also has .saved and a completed summary. Require a clear
   // queue and an acknowledged workout before asserting the persisted values.
@@ -1068,7 +1068,7 @@ try{
   assert.equal(edited.id,started.id);
   const corrected=edited.items[0].results[0];
   assert.deepEqual([corrected.done,corrected.weight,corrected.actualRpe],[true,61.5,8]);
-  if(workout4){const second=page.locator('.set-line').nth(1);await second.locator('.smart-set-fields input[type=number]').nth(0).fill('63.125');const fits=await second.locator('.smart-set-fields input[type=number]').nth(0).evaluate(input=>{const style=getComputedStyle(input),ctx=document.createElement('canvas').getContext('2d');ctx.font=style.font;const spinner=style.appearance==='textfield'?0:16;return ctx.measureText(input.value).width<=input.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)-spinner;});assert.equal(fits,true,'Decimal load must fit visibly in the input');await second.locator('.smart-set-fields input[type=number]').nth(3).fill('8');await second.locator('.set-save').click();await second.locator('.set-save.saved').waitFor({state:'attached'});await second.locator('[data-completed-summary]').waitFor();
+  if(workout4){const second=page.locator('.set-line').nth(1);await second.locator('.smart-set-fields input:not([type=range])').nth(0).fill('63.125');const fits=await second.locator('.smart-set-fields input:not([type=range])').nth(0).evaluate(input=>{const style=getComputedStyle(input),ctx=document.createElement('canvas').getContext('2d');ctx.font=style.font;const spinner=style.appearance==='textfield'?0:16;return ctx.measureText(input.value).width<=input.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)-spinner;});assert.equal(fits,true,'Decimal load must fit visibly in the input');await second.locator('.smart-set-fields input:not([type=range])').nth(3).fill('8');await second.locator('.set-save').click();await second.locator('.set-save.saved').waitFor({state:'attached'});await second.locator('[data-completed-summary]').waitFor();
    await page.locator('[data-save-state="saved"]').waitFor();
    const manual=(await trainingFixture.training.feed(client.userId)).active.items[0].results[1];
    assert.deepEqual([manual.done,manual.weight,manual.weightSource,manual.actualRpe],[true,63.125,'manual',8]);

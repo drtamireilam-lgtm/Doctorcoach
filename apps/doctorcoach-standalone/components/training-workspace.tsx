@@ -224,6 +224,31 @@ function useSetLoadOptions(session:TrainingSession|null,ownerId?:string){
   return {optionsForSet,temporary};
 }
 
+// Native number fields can silently discard the comma in 82,5 before React
+// sees the edit. Keep the text while typing, but only pass complete loads to
+// the draft. A new recommendation or a unit switch must replace stale text.
+function useSetWeightInput(kg:number|null,unit:LoadUnit,change:(kg:number|null)=>void){
+  const [entry,setEntry]=useState<{raw:string;kg:number|null;unit:LoadUnit;blurred?:boolean}|null>(null);
+  const current=entry?.unit===unit&&entry.kg===kg?entry:null;
+  if(entry&&!current)setEntry(null);
+  const formatted=kg===null?'':Number(fromKg(kg,unit).toFixed(4));
+  const incomplete=!!current?.raw&&kg===null;
+  // A trailing separator is normal between keystrokes. Only flag it on exit.
+  const invalid=incomplete&&(current.blurred===true||!/^\d*[.,]$/.test(current.raw));
+  return {
+    value:current&&current.raw!==String(formatted)?current.raw:formatted,
+    invalid,
+    edit(raw:string){
+      const text=raw.trim();
+      const parsed=/^(?:\d+|\d*[.,]\d+)$/.test(text)?toKg(Number(text.replace(',','.')),unit):null;
+      const next=parsed!==null&&parsed<=1000?parsed:null;
+      setEntry({raw,kg:next,unit});
+      change(next);
+    },
+    blur(){setEntry(incomplete?{...current,blurred:true}:null);}
+  };
+}
+
 function SetLine({item,index,controller,active,pending,previous,onDirty,hasOtherDraft,hasDraftPain,focusMode,loadOptions}:{active:TrainingSession;pending:WorkoutGuideTarget|null;previous:SetResult|null;item:SessionExercise;focusMode:boolean;index:number;controller:TrainingController;hasOtherDraft:boolean;hasDraftPain:boolean;onDirty:(key:string,dirty:boolean,pain:boolean)=>void;loadOptions:SetLoadControls}) {
   const {incoming,outgoing:{enabled:autoNextLoad,step,stepUnit},update}=loadOptions;
   const displayUnit=useLoadUnit();
@@ -261,6 +286,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
     recoveryConflict.current=conflict;autosaveBlocked.current=conflict;autosaveAttempt.current='';setDraft(next);setAutosaveFailure(conflict?'recovered-conflict':'');
     if(active)void controller.rememberSetDraft?.(item,index,next,{...saved,targetRpe:savedTarget},conflict);
   }
+  const weightInput=useSetWeightInput(draft.weight,displayUnit,weight=>editDraft({...draft,weight,weightSource:'manual'}));
   const localPain=dirty&&(draft.painDuring??0)>0;
   useEffect(()=>{
     const key=planItemKey(item)+':'+index;
@@ -398,14 +424,17 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
    <div className="set-check">{saved.done&&<Check size={20} aria-label="בוצע"/>}<span>סט {index+1}{item.setReps?.[index]&&` · ${item.setReps[index].min}${item.setReps[index].max!==item.setReps[index].min?'–'+item.setReps[index].max:''}`} · {effortTarget({...item,targetRpe:targetRpeForSet(item,index)})}</span></div>
    {isNext&&!saved.done&&<div data-no-translate className="care-actions"><button type="button" data-set-voice-open className="button secondary" disabled={entryBusy||!!recovered||controller.auth!=='ready'} onClick={()=>{voiceSnapshot.current=snapshot;setVoiceOpen(true);}}><Mic size={18}/>{english?'Voice report':'דיווח קולי'}</button></div>}
    {isNext&&!saved.done&&voiceOpen&&<SetVoiceInput english={english} index={index} name={item.name} unit={item.unit} displayUnit={displayUnit} perSide={item.load?.basis==='per-side'} scale={item.effortScale} busy={rowBusy} onClose={()=>{setVoiceOpen(false);voiceSnapshot.current='';}} onApply={applyVoice}/>}
-   <div className="smart-set-fields" onFocus={e=>{if(e.target instanceof HTMLInputElement&&e.target.type!=='range')e.target.select();}} onKeyDown={e=>{if(e.key!=='Enter'||e.nativeEvent.isComposing||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!(e.target instanceof HTMLInputElement))return;const fields=Array.from(e.currentTarget.querySelectorAll<HTMLInputElement>('input:not(:disabled):not([type=range])')),position=fields.indexOf(e.target);if(position<0)return;e.preventDefault();(fields[position+1]??entryBody.current?.querySelector<HTMLButtonElement>('.set-save'))?.focus();}}><label><span>{displayUnit}{item.load?.basis==='per-side'?' · לכל צד':''}</span><input aria-label={`משקל בסט ${index+1} של ${item.name}`} type="number" inputMode="decimal" enterKeyHint="next" min="0" max={displayUnit==='lb'?2204.62:1000} step="any" value={draft.weight===null?'':Number(fromKg(draft.weight,displayUnit).toFixed(4))} disabled={entryBusy} onChange={e=>editDraft({...draft,weight:e.target.value===''?null:toKg(Number(e.target.value),displayUnit),weightSource:'manual'})}/></label><div className="repetition-entry"><label><span>{unitLabels[item.unit]}</span><input aria-label={`${unitLabels[item.unit]} בסט ${index+1} של ${item.name}`} type="number" inputMode="numeric" enterKeyHint="next" min="1" max={unitMax[item.unit]} value={draft.amount??''} disabled={entryBusy} onChange={e=>recalculateDraft({...draft,amount:e.target.value===''?null:Number(e.target.value)})}/></label>{item.unit==='reps'&&<SetValueSlider label={`חזרות בסט ${index+1} · מחוון`} labelEn={`Reps set ${index+1} slider`} value={draft.amount} min={1} max={35} disabled={entryBusy} onChange={amount=>recalculateDraft({...draft,amount})}/>}</div><EffortInput slider target scale={item.effortScale} value={draft.targetRpe} onChange={targetRpe=>recalculateDraft({...draft,targetRpe})} disabled={entryBusy||saved.done||controller.feed.active?.planMode==='coached'} ariaLabel={`${effortName(item.effortScale)} יעד בסט ${index+1} של ${item.name}`}/><EffortInput slider enterKeyHint="done" scale={item.effortScale} value={draft.actualRpe} onChange={actualRpe=>editDraft({...draft,actualRpe})} disabled={entryBusy} ariaLabel={`${effortName(item.effortScale)} בסט ${index+1} של ${item.name}`}/></div>
+   <div className="smart-set-fields" onFocus={e=>{if(e.target instanceof HTMLInputElement&&e.target.type!=='range')e.target.select();}} onKeyDown={e=>{if(e.key!=='Enter'||e.nativeEvent.isComposing||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!(e.target instanceof HTMLInputElement))return;const fields=Array.from(e.currentTarget.querySelectorAll<HTMLInputElement>('input:not(:disabled):not([type=range])')),position=fields.indexOf(e.target);if(position<0)return;e.preventDefault();(fields[position+1]??entryBody.current?.querySelector<HTMLButtonElement>('.set-save'))?.focus();}}><label><span>{displayUnit}{item.load?.basis==='per-side'?' · לכל צד':''}</span><input aria-label={`משקל בסט ${index+1} של ${item.name}`} type="text" inputMode="decimal" enterKeyHint="next" dir="ltr" autoComplete="off"
+     value={weightInput.value} disabled={entryBusy} aria-invalid={weightInput.invalid}
+     onChange={e=>weightInput.edit(e.target.value)} onBlur={weightInput.blur}/>
+    {weightInput.invalid&&<small role="alert">{english?'Enter a valid weight, e.g. 82.5 or 82,5.':'יש להזין משקל תקין, למשל 82.5 או 82,5.'}</small>}</label><div className="repetition-entry"><label><span>{unitLabels[item.unit]}</span><input aria-label={`${unitLabels[item.unit]} בסט ${index+1} של ${item.name}`} type="number" inputMode="numeric" enterKeyHint="next" min="1" max={unitMax[item.unit]} value={draft.amount??''} disabled={entryBusy} onChange={e=>recalculateDraft({...draft,amount:e.target.value===''?null:Number(e.target.value)})}/></label>{item.unit==='reps'&&<SetValueSlider label={`חזרות בסט ${index+1} · מחוון`} labelEn={`Reps set ${index+1} slider`} value={draft.amount} min={1} max={35} disabled={entryBusy} onChange={amount=>recalculateDraft({...draft,amount})}/>}</div><EffortInput slider target scale={item.effortScale} value={draft.targetRpe} onChange={targetRpe=>recalculateDraft({...draft,targetRpe})} disabled={entryBusy||saved.done||controller.feed.active?.planMode==='coached'} ariaLabel={`${effortName(item.effortScale)} יעד בסט ${index+1} של ${item.name}`}/><EffortInput slider enterKeyHint="done" scale={item.effortScale} value={draft.actualRpe} onChange={actualRpe=>editDraft({...draft,actualRpe})} disabled={entryBusy} ariaLabel={`${effortName(item.effortScale)} בסט ${index+1} של ${item.name}`}/></div>
    {painRelevant&&painControl}
    <button className={`set-save ${saved.done&&!dirty?'saved':''}`}
     onPointerDown={e=>{if(e.isPrimary&&e.button===0)pressSave();}}
     onPointerUp={releaseSave} onPointerCancel={releaseSave} onPointerLeave={releaseSave}
     onKeyDown={e=>{if(e.key===' ')pressSave();}}
     onKeyUp={releaseSave} onBlur={releaseSave}
-    onClick={completeSet} disabled={!!draftWrite?.requested||(entryBusy&&!canRequest)} aria-busy={rowBusy}>{rowBusy&&<LoaderCircle className="spin" size={16} aria-hidden="true"/>}{saved.done?(dirty?'שמירת שינוי':'סגירת העריכה'):'סיום סט'}</button>
+    onClick={completeSet} disabled={draft.weight===null||!!draftWrite?.requested||(entryBusy&&!canRequest)} aria-busy={rowBusy}>{rowBusy&&<LoaderCircle className="spin" size={16} aria-hidden="true"/>}{saved.done?(dirty?'שמירת שינוי':'סגירת העריכה'):'סיום סט'}</button>
    {workoutSection(item)==='main'&&<div className="smart-set-metrics" aria-live="polite"><span>e1RM: <strong dir="ltr">{estimate===null?'—':number(fromKg(estimate,displayUnit))+' '+displayUnit}</strong></span>{suggestion.calculatedWeight===null&&suggestion.text.includes('כאב')&&<span className="care-error">דווח כאב — פנו לצוות</span>}</div>}
    {dirty&&<p className="unsaved-note" role="status">{controller.offline||pendingWorkout?<span data-no-translate>{english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}</span>:autosaveFailure==='recovered-conflict'?'שוחזרה עריכה מהמכשיר, אך הביצוע בשרת השתנה. בדקו את הערכים ושמרו ידנית או בטלו את השחזור.':autosaveFailure?'השמירה האוטומטית לא אושרה. השינויים נשארו במסך; בדקו ושמרו ידנית.':rowBusy?'שומר שינויים…':'השינויים נשמרים אוטומטית. עד לאישור השמירה אפשר לשמור ידנית.'}</p>}
    {dirty&&recovered&&<><p className="care-muted">שוחזרו ערכים שטרם אושרו בשרת מהמכשיר הזה.</p><button type="button" className="button secondary" disabled={rowBusy} onClick={async()=>{if(discarding)return;setDiscarding(true);try{if(await controller.discardSetDraft?.(item,index)){const fresh=controller.currentSetSnapshot?.(item,index);if(!fresh)return;recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('');setDraft(fresh);}}finally{setDiscarding(false);}}}>ביטול השחזור וטעינת הערכים מהשרת</button></>}

@@ -88,6 +88,28 @@ for(const [nextReps,expected,step] of [[5,162.5,2.5],[6,157.5,2.5],[5,160.6579,0
  assert.equal((await f.training.feed(client.userId)).active.items[0].results[1].weight,expected);
 });
 
+for(const unit of ['kg','lb'])test('manual decimal comma preserves '+unit+' through set completion and rejects malformed loads',async()=>{
+ const item={...training.defaultPrescription('goblet'),name:'Synthetic squat',results:[{done:false,weight:20,amount:8,actualRpe:7}]};
+ const writes=[],controller={busy:false,feed:{active:{id:'decimal',items:[item],before:0},history:[]},patch:async action=>{writes.push(action);}};
+ const render=setLine({useLoadUnit:()=>unit}),draw=()=>nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));
+ const field=()=>draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props;
+ const submit=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+ for(const value of ['82,','82,5.1','82,,5','-1','1e2','82 kg','3000']){
+  field().onChange({target:{value}});
+  assert.equal(submit().disabled,true,value);
+  assert.equal(field().value,value);
+  if(value==='82,')assert.equal(field()['aria-invalid'],false);
+  field().onBlur();
+  assert.equal(field()['aria-invalid'],true);
+ }
+ field().onChange({target:{value:'82,50'}});
+ assert.equal(submit().disabled,false);
+ await submit().onClick();
+ assert.equal(writes.length,1);
+ assert.equal(writes[0].weight,units.toKg(82.5,unit));
+ assert.equal(writes[0].weightSource,'manual');
+});
+
 test('clearing a set field preserves a blank draft instead of manufacturing zero',()=>{
  const item={...training.defaultPrescription('goblet'),name:'Synthetic squat',results:[{done:false,weight:20,amount:8,actualRpe:7}]};
  const controller={busy:false,feed:{active:{id:'blank',items:[item],before:0},history:[]}};

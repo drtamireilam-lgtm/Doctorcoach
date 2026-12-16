@@ -432,7 +432,7 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  await page.waitForURL(url=>url.hash==='#workout');let session=(await json(page,'/api/training')).active;assert.ok(session);
  assert.equal((await json(page,'/api/training',{requestId:session.id,before:session.before})).session.id,session.id);
  const disclosure=page.locator('.session-exercise .exercise-disclosure-toggle').first();await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();await page.locator('.set-line').first().waitFor();
- const row=page.locator('.set-line').first(),fields=row.locator('.smart-set-fields input[type=number]');
+ const row=page.locator('.set-line').first(),fields=row.locator('.smart-set-fields input:not([type=range])');
  if(deloadScenario){
   const panel=row.locator('[data-deload=plateau]');await panel.waitFor();
   assert.equal(await fields.nth(0).inputValue(),'60');
@@ -564,7 +564,7 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  await settledReload(page);await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();await page.locator('.set-line').first().waitFor();
  assert.equal((await json(page,'/api/training')).active.items[0].results[0].weight,60);
  for(const [index,weight] of [[1,59],[2,58]]){
-  const set=page.locator('.set-line').nth(index),inputs=set.locator('.smart-set-fields input[type=number]');
+  const set=page.locator('.set-line').nth(index),inputs=set.locator('.smart-set-fields input:not([type=range])');
   const duringDraft=index===1&&!!draftGate;
   const hold=index===2&&!!draftGate;
   const writes=[];
@@ -631,7 +631,7 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  session=(await json(page,'/api/training')).active;assert.equal(session.items[0].results[3].weight,58);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  await page.screenshot({path:resolve(evidence,`${lang}-${width}-fatigue-ceiling.png`),fullPage:true});
- const last=page.locator('.set-line').nth(3),lastFields=last.locator('.smart-set-fields input[type=number]');await lastFields.nth(0).fill('57.125');await lastFields.nth(1).fill(String(workoutReps));await lastFields.nth(3).fill('8');
+ const last=page.locator('.set-line').nth(3),lastFields=last.locator('.smart-set-fields input:not([type=range])');await lastFields.nth(0).fill('57.125');await lastFields.nth(1).fill(String(workoutReps));await lastFields.nth(3).fill('8');
  // A pending IndexedDB summary is visible before the PATCH completes.
  // Confirm the exact server receipt and local queue cleanup before reloading.
  const [receipt]=await Promise.all([
