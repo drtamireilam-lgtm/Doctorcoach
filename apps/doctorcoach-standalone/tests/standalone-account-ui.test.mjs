@@ -30,12 +30,12 @@ test('unlinked user is guided to existing account and cannot silently register o
  assert.ok(!f.calls.some(([p])=>p==='/auth/register'));assert.equal(f.nodes.get('account-title').focused,true);
 });
 test('new account requires a separate unchecked confirmation before posting',async()=>{
- const f=await ui({responses:{'/auth/status':{linked:false,canRegister:true,linkingReady:false},'/auth/register':{linked:true}}});
+ const f=await ui({responses:{'/auth/status':{linked:false,canRegister:true,email:'new@example.test',registrationContext:'current-session',linkingReady:false},'/auth/register':{linked:true}}});
  await f.event('new-form','submit');assert.ok(!f.calls.some(([p])=>p==='/auth/register'));
  f.nodes.get('new-form').fields.confirmed.checked=true;await f.event('new-form','submit');assert.ok(f.calls.some(([p,b])=>p==='/auth/register'&&b.confirmed));assert.deepEqual(f.redirects,['/#program']);
 });
 test('returned proof is cleared from address bar, inspected and never linked before user confirmation',async()=>{
- const f=await ui({incoming:'signed-proof',responses:{'/auth/status':{linked:false,canRegister:true,linkingReady:true},'/auth/link/inspect':{existingEmail:'old@example.test',signInEmail:'new@example.test'},'/auth/link':{linked:true}}});
+ const f=await ui({incoming:'signed-proof',responses:{'/auth/status':{linked:false,canRegister:true,email:'new@example.test',registrationContext:'current-session',linkingReady:true},'/auth/link/inspect':{existingEmail:'old@example.test',signInEmail:'new@example.test'},'/auth/link':{linked:true}}});
  assert.equal(f.location.hash,'');assert.equal(f.nodes.get('review').hidden,false);assert.equal(f.nodes.get('existing-email').textContent,'old@example.test');assert.ok(!f.calls.some(([p])=>p==='/auth/link'));
  await f.event('link-form','submit');assert.ok(!f.calls.some(([p])=>p==='/auth/link'));
  f.nodes.get('link-form').fields.confirmed.checked=true;await f.event('link-form','submit');assert.ok(f.calls.some(([p,b])=>p==='/auth/link'&&b.proof==='signed-proof'&&b.confirmed));
@@ -73,7 +73,7 @@ test('isolated staging offers a separate test account without legacy links or pr
   assert.ok(!html.includes('id="start"'));assert.match(html,/<details open>/);
   new vm.Script(script(html));
  }
- const f=await ui({isolatedStaging:true,incoming:'old-proof',responses:{'/auth/status':{linked:false,canRegister:true,linkingReady:false},'/auth/register':{linked:true}}});
+ const f=await ui({isolatedStaging:true,incoming:'old-proof',responses:{'/auth/status':{linked:false,canRegister:true,email:'new@example.test',registrationContext:'current-session',linkingReady:false},'/auth/register':{linked:true}}});
  assert.equal(f.nodes.get('account').hidden,false);assert.equal(f.nodes.get('new-form').hidden,false);
  assert.ok(!f.calls.some(([p])=>p.startsWith('/auth/link')));
  await f.event('new-form','submit');assert.ok(!f.calls.some(([p])=>p==='/auth/register'));
@@ -133,7 +133,7 @@ for(const mode of ['verified','unlinked','rejected','unconfirmed','registration'
  const responses={'/auth/send':{sent:true},'/auth/verify':verify};
  if(mode==='status')responses['/auth/status']={authenticated:true,linked:true};
  if(mode==='registration'||mode==='link'){
-  responses['/auth/status']={authenticated:true,linked:false,canRegister:true,linkingReady:true};
+  responses['/auth/status']={authenticated:true,linked:false,canRegister:true,email:'new@example.test',registrationContext:'current-session',linkingReady:true};
   responses['/auth/register']=responses['/auth/link']={linked:true};
   responses['/auth/link/inspect']={existingEmail:'old@example.test',signInEmail:'new@example.test'};
  }
@@ -403,4 +403,41 @@ for(const signout of [true,false])for(const english of [false,true])test('interr
  assert.equal(timers.size,0);
  assert.deepEqual(events,['signed-out']);
  assert.deepEqual(f.redirects,[signout?'/#program':'/auth/signin?lang='+(english?'en':'he')+'&return_to=%2F%23program']);
+});
+
+for(const english of [false,true])test('stale registration clears consent without changing accounts '+(english?'EN':'HE'),async()=>{
+ const events=[];
+ const f=await ui({english,isolatedStaging:true,globals:{BroadcastChannel:class{postMessage(v){events.push(v);}close(){}}},responses:{
+  '/auth/status':{authenticated:true,linked:false,canRegister:true,email:'first@example.test',registrationContext:'first-session'},
+  '/auth/register':{status:412}
+ }});
+ const form=f.nodes.get('new-form');
+ form.fields.confirmed.checked=true;
+ await f.event('new-form','submit');
+ assert.equal(f.calls.find(([p])=>p==='/auth/register')[1].registrationContext,'first-session');
+ assert.equal(form.fields.confirmed.checked,false);
+ assert.equal(f.nodes.get('account').hidden,true);
+ assert.match(f.nodes.get('message').textContent,english?/session changed/i:/ההתחברות השתנתה/);
+ form.fields.confirmed.checked=true;
+ await f.event('new-form','submit');
+ assert.equal(f.calls.filter(([p])=>p==='/auth/register').length,1);
+ assert.ok(!f.calls.some(([p])=>p==='/auth/logout'));
+ assert.deepEqual(f.redirects,[]);
+ assert.deepEqual(events,[]);
+});
+
+test('email verification shows the verified address and a lost registration receipt requires rechecking',async()=>{
+ const responses={'/auth/send':{sent:true},'/auth/verify':{authenticated:true,linked:false,canRegister:true,email:'verified@example.test',registrationContext:'verified-session'},'/auth/register':()=>{throw new Error('offline');}};
+ const f=await ui({responses,isolatedStaging:true,english:true});
+ await f.event('email-form','submit');
+ await f.event('code-form','submit');
+ assert.equal(f.nodes.get('registration-email').textContent,'verified@example.test');
+ const form=f.nodes.get('new-form');
+ form.fields.confirmed.checked=true;
+ await f.event('new-form','submit');
+ assert.deepEqual(f.calls.filter(([p])=>p==='/auth/register'),[['/auth/register',{confirmed:true,registrationContext:'verified-session'}]]);
+ assert.equal(form.fields.confirmed.checked,false);
+ assert.equal(f.nodes.get('account').hidden,true);
+ assert.match(f.nodes.get('message').textContent,/not confirmed.*reload/i);
+ assert.deepEqual(f.redirects,[]);
 });

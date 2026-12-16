@@ -216,3 +216,22 @@ test('legacy auth redirects and sign-in language switches retain language and sa
  const unsafe=await f.gateway.handle(new Request(origin+'/signin-with-chatgpt?lang=en&return_to=https%3A%2F%2Fevil.test'),next);
  assert.equal(new URL(unsafe.headers.get('location')).searchParams.get('return_to'),'/?lang=en');
 });
+
+test('new-account confirmation belongs to the session that displayed the offer',async t=>{
+ const f=await setup(t);
+ const first=await f.login('first@example.test'),second=await f.login('second@example.test');
+ const cookieFor=session=>sessionCookie+'='+session.sid;
+ const status=async session=>(await f.api('/auth/status',{},cookieFor(session))).json();
+ const offer=await status(first);
+ const register=(session,registrationContext)=>f.api('/auth/register',{confirmed:true,registrationContext},cookieFor(session));
+ assert.equal((await register(second,offer.registrationContext)).status,412);
+ assert.equal((await register(second,undefined)).status,412);
+ assert.equal((await status(second)).linked,false);
+ assert.equal((await status(first)).linked,false);
+ assert.match(offer.registrationContext,/^[a-f0-9]{64}$/);
+ assert.notEqual(offer.registrationContext,(await status(second)).registrationContext);
+ assert.equal((await register(first,offer.registrationContext)).status,200);
+ assert.equal((await status(first)).linked,true);
+ assert.equal((await status(first)).registrationContext,undefined);
+ assert.equal((await status(second)).linked,false);
+});

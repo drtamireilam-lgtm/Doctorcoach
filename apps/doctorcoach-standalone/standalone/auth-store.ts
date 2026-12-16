@@ -41,7 +41,7 @@ export function authStore(db:D1Database,provider:AuthProvider,settings:AuthSetti
    const sid=random(),hash=await digest(sid),cipher=await vault.seal(tokens,hash),at=now();await db.batch([
     db.prepare('INSERT INTO dc_auth_sessions(id_hash,issuer,subject,email,tokens_cipher,created_at,last_seen,expires_at) SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM dc_auth_challenges WHERE id_hash=? AND consumed_at IS NULL AND expires_at>? AND attempts<=5)').bind(hash,provider.issuer,proof.claims.subject,proof.email,cipher,at,at,at+12*3600000,id,at),
     db.prepare('UPDATE dc_auth_challenges SET consumed_at=? WHERE id_hash=? AND consumed_at IS NULL AND EXISTS(SELECT 1 FROM dc_auth_sessions WHERE id_hash=?)').bind(at,id,hash),
-   ]);if(!await getSession(sid))throw new AuthFailure(401);return {sid,user:await userFor(await external(proof))};
+   ]);if(!await getSession(sid))throw new AuthFailure(401);return {sid,email:proof.email,user:await userFor(await external(proof))};
   },
   async current(sid:string){const v=await validate(sid);return {user:await userFor(v.identity),subject:v.row.subject,email:v.proof.email,authenticatedAt:v.proof.claims.authenticatedAt};},
   async register(sid:string){const v=await validate(sid);if(now()-v.proof.claims.authenticatedAt>10*60000)throw new AuthFailure(401,'Sign in again');const existing=await userFor(v.identity);if(existing)return existing;if(!settings.allowNewAccounts)throw new AuthFailure(403,'New accounts not enabled');const e=email(v.proof.email);

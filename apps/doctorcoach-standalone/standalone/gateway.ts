@@ -4,7 +4,7 @@ import {returnWithLanguage} from '../lib/auth-language.ts';
 import {authStore,type AuthSettings} from './auth-store.ts';
 import {AuthFailure,type AuthProvider} from './provider.ts';
 import {authPage,oauthCompletion} from './page.ts';
-import {signLink,random} from './crypto.ts';
+import {signLink,random,digest} from './crypto.ts';
 import {oauthFlow,oauthCookie,oauthCookieValue,isSocialProvider} from './oauth.ts';
 export const sessionCookie='__Host-dc_session',challengeCookie='__Host-dc_challenge';
 export function cookie(request:Request,name:string){const matches=(request.headers.get('cookie')??'').split(';').map(x=>x.trim()).filter(x=>x.startsWith(name+'='));return matches.length===1?matches[0].slice(name.length+1):'';}
@@ -17,6 +17,11 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
  const linkUrl=settings.legacyLinkUrl?new URL(settings.legacyLinkUrl):null;
  if(linkUrl&&(linkUrl.protocol!=='https:'||linkUrl.username||linkUrl.password||linkUrl.search||linkUrl.hash||linkUrl.origin===origin))throw new Error('Invalid legacy bridge URL');
  const capabilities={canRegister:settings.allowNewAccounts,linkingReady:!!(linkUrl&&settings.externalPrivateKey&&settings.legacyPublicKey)};
+ // The session cookie is shared across tabs. Bind an enrollment offer to its
+ // original session without exposing the cookie or its database lookup hash.
+ const registrationContext=(session:string)=>digest('dc-register-v1:'+session);
+ const registrationOffer=async(session:string,linked:boolean,email:string)=>
+  !linked&&capabilities.canRegister?{registrationContext:await registrationContext(session),email}:{};
  const reply=(status:number,value:unknown,cookies:string[]=[])=>{const h=new Headers({'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});cookies.forEach(c=>h.append('Set-Cookie',c));return new Response(JSON.stringify(value),{status,headers:h});};
  // The client must discard a stale workspace even if the body is interrupted.
  // Ordinary action-specific denials (such as a coached target edit) stay local.
@@ -63,9 +68,15 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
      return reply(200,{url:provider.oauth.authorizationUrl(payload.provider,origin+'/auth/oauth/callback',state.challenge)},[oauthCookieValue(state.value)]);
     }
     if(url.pathname==='/auth/send'){const r=await store.send(String(payload.email??''),req.headers.get('cf-connecting-ip')??'unknown');return reply(200,{sent:true},[setCookie(challengeCookie,r.challenge,600)]);}
-    if(url.pathname==='/auth/verify'){const r=await store.verify(cookie(req,challengeCookie),String(payload.code??''));if(sid)await store.logout(sid);return reply(200,{authenticated:true,linked:!!r.user,...capabilities},[setCookie(sessionCookie,r.sid,43200),setCookie(challengeCookie,'',0)]);}
-    if(url.pathname==='/auth/status'||url.pathname==='/auth/refresh'){const r=await store.current(sid);return reply(200,{authenticated:true,linked:!!r.user,email:r.email,...capabilities});}
-    if(url.pathname==='/auth/register'){if(payload.confirmed!==true)throw new AuthFailure(400);await store.register(sid);return reply(200,{linked:true});}
+    if(url.pathname==='/auth/verify'){const r=await store.verify(cookie(req,challengeCookie),String(payload.code??''));if(sid)await store.logout(sid);return reply(200,{authenticated:true,linked:!!r.user,...capabilities,...await registrationOffer(r.sid,!!r.user,r.email)},[setCookie(sessionCookie,r.sid,43200),setCookie(challengeCookie,'',0)]);}
+    if(url.pathname==='/auth/status'||url.pathname==='/auth/refresh'){const r=await store.current(sid);return reply(200,{authenticated:true,linked:!!r.user,email:r.email,...capabilities,...(url.pathname==='/auth/status'?await registrationOffer(sid,!!r.user,r.email):{})});}
+    if(url.pathname==='/auth/register'){
+     if(payload.confirmed!==true)throw new AuthFailure(400);
+     if(!sid)throw new AuthFailure(401);
+     if(payload.registrationContext!==await registrationContext(sid))throw new AuthFailure(412);
+     await store.register(sid);
+     return reply(200,{linked:true});
+    }
     if(url.pathname==='/auth/link/start'){if(!settings.externalPrivateKey)throw new AuthFailure(503,'Account linking not configured');const r=await store.current(sid);if(r.user)throw new AuthFailure(409);if(at()-r.authenticatedAt>10*60000)throw new AuthFailure(401);const proof=await signLink({iss:origin,aud:settings.legacyIssuer,sub:r.subject,target:r.subject,email:r.email,nonce:random(),iat:at(),exp:at()+5*60000},settings.externalPrivateKey);return reply(200,{proof,...(capabilities.linkingReady?{handoffUrl:linkUrl!.href+'#request='+encodeURIComponent(proof)}:{})});}
     if(url.pathname==='/auth/link/inspect')return reply(200,await store.inspectLink(sid,String(payload.proof??'')));
     if(url.pathname==='/auth/link'){await store.link(sid,String(payload.proof??''),payload.confirmed===true);return reply(200,{linked:true});}

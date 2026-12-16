@@ -70,7 +70,7 @@ test('successful callback creates an opaque session and retains explicit account
  assert.ok(!JSON.stringify([...r.headers]).includes('server-only'));
  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_identity_aliases').get().n,0);
  const status=await(await f.post('/auth/status',{},session)).json();assert.equal(status.linked,false);
- assert.equal((await f.post('/auth/register',{confirmed:true},session)).status,200);
+ assert.equal((await f.post('/auth/register',{confirmed:true,registrationContext:status.registrationContext},session)).status,200);
  assert.equal((await(await f.post('/auth/status',{},session)).json()).linked,true);
 });
 
