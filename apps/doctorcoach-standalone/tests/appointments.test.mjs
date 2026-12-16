@@ -110,3 +110,27 @@ test('trainee history pages break timestamp ties, exclude other owners and stop 
   assert.deepEqual(await p.appointments.list(client,false,{offset:100}),[]);
   await assert.rejects(()=>p.appointments.list(client,false,{offset:-1}));
 });
+
+test('follow-up cannot close a future or ongoing appointment and release its reserved slot',async t=>{
+  const p=platform(t,{now:'2026-12-01T10:00:00Z'}),a=await scheduled(p);
+  const mark=()=>p.appointments.update(doctor,{id:a.id,version:a.version,action:'followup',staffNote:'Review'});
+  const before=await p.appointments.list(client);
+  for(const time of [Date.now(),Date.parse(a.startsAt),Date.parse(a.endsAt)-1]){
+    t.mock.timers.setTime(time);
+    await assert.rejects(mark,e=>e.status===400);
+    assert.deepEqual(await p.appointments.list(client),before);
+  }
+  t.mock.timers.setTime(Date.parse(a.endsAt));
+  const saved=await mark();
+  assert.equal(saved.state,'followup');
+  assert.equal(saved.version,a.version+1);
+});
+
+test('a legacy follow-up with a future booking still reserves the provider until its end',async t=>{
+  const p=platform(t,{now:'2026-12-01T10:00:00Z'}),a=await scheduled(p),b=await p.appointments.create(stranger,request());
+  p.sql.prepare("UPDATE care_appointments SET state='followup',ends_at=? WHERE id=?").run(a.endsAt.replace('.000Z','Z'),a.id);
+  const book=startsAt=>p.appointments.update(doctor,{id:b.id,version:b.version,action:'schedule',startsAt});
+  await assert.rejects(()=>book(a.startsAt),e=>e.status===409);
+  await assert.rejects(()=>book(new Date(Date.parse(a.endsAt)-60000).toISOString()),e=>e.status===409);
+  assert.equal((await book(a.endsAt)).state,'scheduled');
+});

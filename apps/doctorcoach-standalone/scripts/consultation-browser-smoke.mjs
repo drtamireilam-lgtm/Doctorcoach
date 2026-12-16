@@ -38,6 +38,11 @@ try{for(const lang of ['he','en'])for(const width of [390,1440]){
  await page.getByRole('heading',{name:en?'Upcoming consultations (1)':'ייעוצים קרובים (1)',exact:true}).waitFor();
  await page.getByRole('heading',{name:en?'Action required (2)':'דורשים טיפול (2)',exact:true}).waitFor();
  assert.equal(await page.getByText('Completed Synthetic',{exact:true}).count(),0);
+ // A future appointment must keep its slot until cancellation or rescheduling.
+ const followup=en?'Mark as requiring follow-up':'סימון נדרש מעקב';
+ const cardFor=name=>page.locator('.appointment-card').filter({hasText:name});
+ assert.equal(await cardFor('Upcoming Synthetic').getByRole('button',{name:followup,includeHidden:true}).count(),0);
+ assert.equal(await cardFor('Overdue Synthetic').getByRole('button',{name:followup,includeHidden:true}).count(),1);
  const pending=page.locator('.appointment-card').filter({hasText:'Pending Synthetic'});
  await pending.getByRole('button',{name:en?'Schedule consultation':'תיאום מועד',exact:true}).click();
  await pending.locator('input[type="datetime-local"]').fill('2090-01-02T12:00');

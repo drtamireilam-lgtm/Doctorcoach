@@ -36,6 +36,7 @@ for(const [he,en] of [
  ["אפשר להסיר רק את הסט האחרון שעדיין לא תועד.","Only the final untouched set can be removed."],
  ["מספר הסטים נקבע על ידי המאמן.","Your coach sets the number of sets."],
  ["בקשת תור:", "Request an appointment:"],
+ ["אפשר לסמן צורך במעקב רק לאחר סיום המועד שנקבע.","You can mark a visit for follow-up only after its scheduled end time."],
  // Medical record navigation
  ["חזרה למטופלים","Back to patients"],
  ["המלצות הרופא","Medical recommendations"],
