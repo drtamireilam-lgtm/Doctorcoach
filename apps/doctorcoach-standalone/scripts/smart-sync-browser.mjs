@@ -37,7 +37,7 @@ function App(){const c=useTraining();window.__sync=c;window.__cache=cache;window
   const session=c.feed.history.find(s=>s.id===correctId);
   return session?<CompletedWorkoutCorrection session={session} controller={c}/>:null;
  }
- return <><WorkoutWorkspace controller={c} go={()=>{}}/><Localize><div data-sync-notice role="status">{c.notice}</div></Localize></>}
+ return <><WorkoutWorkspace guideAvailable={new URLSearchParams(location.search).has('guide')} controller={c} go={()=>{}}/><Localize><div data-sync-notice role="status">{c.notice}</div></Localize></>}
 createRoot(document.getElementById('root')).render(<LanguageProvider><App/></LanguageProvider>);`);
 const program={items:[prescription],split:null,access:{canStart:true,canBuild:true,mode:'self',programId:null},workoutPreference:{mode:'fixed',version:0}};
 let holdSignOut=false;
@@ -656,7 +656,7 @@ try{
   };
  });
  effortPage.on('pageerror',e=>errors.push(e.message));
- await effortPage.goto(origin+'/?lang='+language);
+ await effortPage.goto(origin+'/?guide=1&lang='+language);
  const ready=()=>effortPage.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,effortSession.id);
  await ready();
  const firstRow=effortPage.locator('.set-line').first(),nextRow=effortPage.locator('.set-line').nth(1);
@@ -772,11 +772,18 @@ try{
   await options.locator('summary').click();
   await options.getByRole('combobox').last().click();
   await effortPage.getByRole('option',{name:'5',exact:true}).click();
+  const guide=effortPage.locator('.dc-workout-action-snapshot');
+  const reference=guide.locator('[data-workout-reference]');
+  const review=guide.locator('[data-workout-load-review]');
   const status=nextRow.locator('[data-load-state]');
   assert.equal(await status.getAttribute('data-load-state'),'review');
+  await review.waitFor({timeout:4000});
+  assert.equal(await reference.count(),0);
   assert.equal(await nextWeight.inputValue(),'97.5');
   await effortPage.reload();await ready();
   assert.equal(await status.getAttribute('data-load-state'),'review');
+  await review.waitFor({timeout:4000});
+  assert.equal(await reference.count(),0);
   const apply=status.getByRole('button');
   assert.match(await apply.innerText(),/100 kg/);
   assert.equal(await nextWeight.inputValue(),'97.5');
@@ -784,6 +791,9 @@ try{
   await apply.click();
   await effortPage.waitForFunction(()=>!window.__sync.busy&&window.__sync.feed.active.items[0].results[1].weight===100);
   assert.equal(await status.getAttribute('data-load-state'),'automatic');
+  await reference.waitFor({timeout:4000});
+  assert.match(await reference.innerText(),/100 kg/);
+  assert.equal(await review.count(),0);
   const adjusted=(await f.training.feed(client.userId)).active.items[0].results[1];
   assert.deepEqual([adjusted.weight,adjusted.weightSource,adjusted.done,adjusted.actualRpe],[100,'automatic',false,null]);
   assert.equal(writes,before+1);

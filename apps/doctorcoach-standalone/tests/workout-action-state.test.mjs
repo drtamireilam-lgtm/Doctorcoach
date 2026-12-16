@@ -41,3 +41,34 @@ test('quick demo and pain navigation open only existing disclosures and focus th
  assert.equal(revealWorkoutTool('missing','pain',{getElementById:()=>null},()=>assert.fail('unexpected')),false);
  assert.notEqual(workoutToolAnchor('s',item(),'demo'),workoutToolAnchor('s',item(),'pain'));
 });
+
+test('the guide respects explicit equipment choices including continuous mode and pound grids',()=>{
+ const i=item({reps:5,weight:100,results:[set(true,100,5,9),set(false,97.5,5,null,{weightSource:'automatic'})]});
+ const s=session([i],1),original=structuredClone(s);
+ // Without a saved selection, retain compatibility with older sessions.
+ assert.equal(workoutActionState(s,[]).reference.weight,97.5);
+ assert.equal(workoutActionState(s,[],false,2.5).reference.weight,97.5);
+ for(const step of [5,0,2.5*0.45359237]){
+  const state=workoutActionState(s,[],false,step);
+  assert.equal(state.reference,null);
+  assert.equal(state.reviewLoad,true);
+  assert.equal(state.saved.weight,97.5);
+  assert.equal(state.targetRpe,8);
+  assert.equal(state.preceding.actualRpe,9);
+  const updated=structuredClone(s);
+  updated.items[0].results[1].weight=nextSetLoad(i,0,s,step).weight;
+  const refreshed=workoutActionState(updated,[],false,step);
+  assert.equal(refreshed.reference.weight,updated.items[0].results[1].weight);
+  assert.equal(refreshed.reviewLoad,false);
+ }
+ assert.deepEqual(s,original);
+});
+
+test('manual, reported and unconfirmed sets never receive an equipment refresh prompt in the guide',()=>{
+ for(const patch of [{weightSource:'manual'},{actualRpe:7},{}]){
+  const i=item({reps:8,weight:100,results:[set(true,100,8,9),set(false,97.5,8,null,{weightSource:'automatic',...patch})]});
+  const state=workoutActionState(session([i],1),[],!Object.keys(patch).length,5);
+  assert.equal(state.reference,null);
+  assert.equal(state.reviewLoad,false);
+ }
+});
