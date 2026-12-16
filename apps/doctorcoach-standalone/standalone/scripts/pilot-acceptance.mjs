@@ -223,7 +223,13 @@ async function resumedAccount(page,r,a,b,secretary,lang,width){
    'hide the previous account before painting and throughout the session read');
   assert.equal(response.status(),status);
   if(actor)assert.equal((await response.json()).feed.ownerId,actor.id);
-  await response.finished();
+  // A cancelled Chromium response can leave finished() pending indefinitely.
+  let timer;
+  try{
+   await Promise.race([response.finished(),new Promise((_,reject)=>{
+    timer=setTimeout(()=>reject(new Error('Resume bootstrap did not finish, HTTP '+status)),20000);
+   })]);
+  }finally{clearTimeout(timer);}
  }
  await page.waitForLoadState('networkidle');
  await resume(a,200,true);

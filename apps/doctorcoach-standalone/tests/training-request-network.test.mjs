@@ -81,3 +81,22 @@ test('partial fallback keeps offline mode for the verified owner only',async()=>
  await assert.rejects(r.bootstrap(3500,owner),e=>e.status===0);
  await assert.rejects(r.bootstrap(3500,'other'),e=>e.status===401);
 });
+
+test('restricted workspace is hidden at headers without cancelling a pending denial body',async()=>{
+ const end=Promise.withResolvers();
+ let cancelled=false;
+ const response=new Response(new ReadableStream({
+  start(controller){end.promise.then(()=>{if(!cancelled)controller.close();});},
+  cancel(){cancelled=true;}
+ }),{status:403,headers:{'X-DC-Workspace-Restricted':'1'}});
+ const request=fixture(async()=>response);
+ let timer;
+ try{
+  const result=await Promise.race([
+   request('/api/training','PATCH',{action:'set'}).catch(error=>error),
+   new Promise(resolve=>{timer=setTimeout(()=>resolve(null),1000);})
+  ]);
+  assert.equal(result?.status,403);
+  assert.equal(cancelled,false);
+ }finally{clearTimeout(timer);end.resolve();}
+});
