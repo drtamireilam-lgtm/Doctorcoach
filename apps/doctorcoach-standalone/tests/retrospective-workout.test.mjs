@@ -438,3 +438,36 @@ test("a date-only workout alongside a timed workout cannot establish a new PR af
   assert.equal(points.length, 2);
   assert.deepEqual(performanceSummary(points), { best: 68.3, last: null, isPr: false });
 });
+
+test("same-day assigned history cannot create record alerts from a midnight placeholder", async t => {
+  const { workoutFinishSummary } = await import('../lib/workout-finish.ts');
+  const { workoutRecordNotifications } = await import('../lib/workout-record-notifications.ts');
+  const f = platform(t, { now: now.toISOString() });
+  await f.connect();
+  await f.care.assign(coach, client.userId, {
+    id: randomUUID(), title: "Test", items: [{ ...defaultPrescription("goblet"), targetRpe: 8 }],
+  });
+  const store = retrospectiveWorkoutStore(f.db);
+  const ctx = await store.load(client.userId);
+  for (const time of [null, "19:45"]) {
+    const p = { ...input(), source: "program", programId: ctx.programId, programToken: ctx.programToken,
+      dayId: "1", ...(time ? { time } : {}), acknowledgeDuplicate: !!time };
+    p.exercises[0].sourceOccurrenceId = ctx.plan[0].occurrenceId;
+    if (time) p.exercises[0].sets[0].weight = 50;
+    await store.submit(client.userId, p);
+  }
+  const { history } = await f.training.feed(client.userId);
+  assert.equal(history.length, 2);
+  const { smartNotifications } = await import('../lib/smart-notifications.ts');
+  const nextDay = new Date("2026-10-21T12:00Z");
+  assert.deepEqual(workoutRecordNotifications(history, nextDay), []);
+  const alerts = await smartNotifications(f.db, client.userId, nextDay);
+  assert.equal(alerts.some(i => i.id.startsWith("record:")), false);
+  assert.ok(alerts.some(i => i.id.startsWith("followup:")));
+  for (const s of history) {
+    const summary = workoutFinishSummary(s, history);
+    assert.equal(summary.recordCount, 0);
+    assert.equal(summary.comparisons[0].orderUnknown, true);
+    assert.equal(summary.sets, 1);
+  }
+});
