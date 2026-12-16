@@ -110,6 +110,33 @@ for(const unit of ['kg','lb'])test('manual decimal comma preserves '+unit+' thro
  assert.equal(writes[0].weightSource,'manual');
 });
 
+for(const scale of ['rpe','rir'])test('decimal '+scale+' target and actual stay distinct and incomplete edits block completion',async()=>{
+ const item={...training.defaultPrescription('goblet'),effortScale:scale,name:'Synthetic squat',targetRpe:8,results:[{done:false,weight:100,amount:8,actualRpe:null}]};
+ const writes=[],controller={busy:false,feed:{active:{id:'decimal-effort',items:[item],before:0},history:[]},patch:async action=>{writes.push(action);}};
+ const render=setLine(),draw=()=>nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));
+ const field=target=>draw().find(n=>n.props?.slider&&!!n.props.target===target).props;
+ const submit=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+ const rir=scale==='rir';
+ field(true).entry.edit(rir?'2,5':'7,5');
+ assert.equal(field(true).value,7.5);
+ for(const text of ['1,','1.2','2,,5','1e0','-1','11']){
+  field(false).entry.edit(text);
+  assert.equal(submit().disabled,true,text);
+  await submit().onClick();
+  assert.equal(writes.length,0);
+ }
+ field(false).onChange(8);
+ assert.equal(submit().disabled,false);
+ field(false).entry.edit('');
+ assert.equal(field(false).value,null);
+ assert.equal(submit().disabled,false);
+ field(false).entry.edit(rir?'0,5':'9,5');
+ await submit().onClick();
+ assert.equal(writes.length,1);
+ assert.equal(writes[0].targetRpe,7.5);
+ assert.equal(writes[0].actualRpe,9.5);
+});
+
 test('clearing a set field preserves a blank draft instead of manufacturing zero',()=>{
  const item={...training.defaultPrescription('goblet'),name:'Synthetic squat',results:[{done:false,weight:20,amount:8,actualRpe:7}]};
  const controller={busy:false,feed:{active:{id:'blank',items:[item],before:0},history:[]}};

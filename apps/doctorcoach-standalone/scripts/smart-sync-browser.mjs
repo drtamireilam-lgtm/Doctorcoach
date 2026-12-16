@@ -1315,7 +1315,7 @@ try{
  const reconnectMidway=scenario!=='lost-second';
  const prior=(await f.training.feed(client.userId)).active;
  if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
- program.items=[{...prescription,sets:2,targetRpe:null},{...defaultPrescription('goblet'),occurrenceId:'second-slot',sets:2,reps:8,weight:12,targetRpe:null}];
+ program.items=[{...prescription,sets:2,targetRpe:null},{...defaultPrescription('goblet'),occurrenceId:'second-slot',sets:2,reps:8,weight:12,targetRpe:null,effortScale:scenario==='lost-first'?'rir':'rpe'}];
  for(const item of program.items)await f.training.savePlan(client.userId,item);
  const workout=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
  assert.equal(workout.items.length,2);
@@ -1326,7 +1326,7 @@ try{
  const before=writes;
  await newContext.setOffline(true);
  await entry.waitForFunction(()=>window.__sync.offline);
- const expected={bench:[[100,8,6],[96.375,7.5,8]],goblet:[[20,7,reconnectMidway?9:6.5],[21.125,8.5,9]]};
+ const expected={bench:[[100,8,6],[96.375,7.5,8]],goblet:[[20,7,scenario==='lost-first'?9.5:reconnectMidway?9:6.5],[21.125,8.5,9]]};
  let count=0;
  const loseReceipt=offset=>entry.route('**/api/training',async route=>{
   if(route.request().method()!=='PATCH'||writes!==before+offset)return route.continue();
@@ -1436,8 +1436,27 @@ try{
     await settings.locator('summary').first().click();
     console.log('PASS: offline display units, manual draft and storage recovery.',language);
    }
-   await inputs.nth(2).fill(String(target));
-   await inputs.nth(3).fill(String(effort));
+   if(scenario==='lost-first'&&item.exerciseId==='goblet'){
+    // Losing the comma in 0,5 RIR would silently persist an RPE of 5.
+    await inputs.nth(2).fill('');
+    await entry.keyboard.insertText(index?'1,5':'3');
+    await inputs.nth(3).fill('');
+    if(!index){
+     await inputs.nth(3).pressSequentially('0,');
+     assert.equal(await inputs.nth(3).getAttribute('aria-invalid'),'false');
+     assert.equal(await row.locator('.set-save').isDisabled(),true);
+     await inputs.nth(3).press('Enter');
+     assert.equal(await inputs.nth(3).getAttribute('aria-invalid'),'true');
+     assert.equal(await inputs.nth(3).evaluate(el=>document.activeElement===el),true);
+    }
+    await inputs.nth(3).pressSequentially(index?'1':'5');
+    await inputs.nth(3).press('Enter');
+    assert.equal(await inputs.nth(3).inputValue(),String(10-effort));
+    assert.equal(await inputs.nth(2).inputValue(),String(10-target));
+   }else{
+    await inputs.nth(2).fill(String(target));
+    await inputs.nth(3).fill(String(effort));
+   }
    if(checkPain&&index===0&&position===0){
     await row.locator('.smart-set-options > summary').click();
     await row.locator('.smart-set-options [role=combobox]').first().click();
