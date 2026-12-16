@@ -18,6 +18,13 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
  if(linkUrl&&(linkUrl.protocol!=='https:'||linkUrl.username||linkUrl.password||linkUrl.search||linkUrl.hash||linkUrl.origin===origin))throw new Error('Invalid legacy bridge URL');
  const capabilities={canRegister:settings.allowNewAccounts,linkingReady:!!(linkUrl&&settings.externalPrivateKey&&settings.legacyPublicKey)};
  const reply=(status:number,value:unknown,cookies:string[]=[])=>{const h=new Headers({'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});cookies.forEach(c=>h.append('Set-Cookie',c));return new Response(JSON.stringify(value),{status,headers:h});};
+ // The client must discard a stale workspace even if the body is interrupted.
+ // Ordinary action-specific denials (such as a coached target edit) stay local.
+ const workspaceDenied=(error:string)=>{
+  const response=reply(403,{error});
+  response.headers.set('X-DC-Workspace-Restricted','1');
+  return response;
+ };
  return {store,async handle(input:Request,next:(request:Request)=>Promise<Response>){const req=sanitize(input),url=new URL(req.url),sid=cookie(req,sessionCookie),at=settings.now??Date.now;
   if(url.origin!==origin)return reply(421,{error:'Wrong application origin'});
   if(url.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(req.method)&&req.headers.get('origin')!==origin)return reply(403,{error:'Same-origin mutation required'});
@@ -91,7 +98,7 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
      const grant=await management.permission(user);
      // Administrative delegation never implies clinical access, even if the
      // secretary also has a physician label or legacy email allowlist entry.
-     if(grant==='secretary'&&url.pathname!=='/api/appointments')return reply(403,{error:'Administrative account: use user management'});
+     if(grant==='secretary'&&url.pathname!=='/api/appointments')return workspaceDenied('Administrative account: use user management');
      const protectedAdmin=['/api/admin/','/api/google-calendar','/api/nutrition-credentials'];
      if(grant!=='owner'&&protectedAdmin.some(p=>url.pathname.startsWith(p)))return reply(403,{error:'Owner permission required'});
      if(req.method==='POST'&&['/api/care/team','/api/care'].includes(url.pathname)){
@@ -100,7 +107,12 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
       if(body?.action==='staff'||body?.action==='teamAssignment')return reply(403,{error:'Use confirmed user management'});
      }
     }
-   }catch(e){const status=(e as {status?:number}).status??503;return reply(status,{error:status===503?'Management service unavailable':(e as Error).message});}
+   }catch(e){
+    const status=(e as {status?:number}).status??503;
+    // Outside management actions a thrown 403 here comes from the active-account check.
+    if(status===403&&!managementPath)return workspaceDenied((e as Error).message);
+    return reply(status,{error:status===503?'Management service unavailable':(e as Error).message});
+   }
   }else if(url.pathname==='/api/user-management')return reply(503,{error:'User management is awaiting approved activation'});
   // This is the ONLY public Worker entrypoint. All request identity headers are
   // stripped above; the existing 51 APIs consume this server-verified principal.

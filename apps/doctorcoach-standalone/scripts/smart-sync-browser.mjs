@@ -130,6 +130,23 @@ try{
  ]),[null,0,0,0,2]);
  assert.equal(writes,0);
  console.log('PASS: mixed fallback responses cleared the view before replay and retained both offline sets.');
+ // The owner passed bootstrap, then lost workspace access before replay.
+ let restrictedAttempts=0;
+ await reload.route('**/api/training',async route=>{
+  restrictedAttempts++;
+  assert.equal(route.request().method(),'PATCH');
+  await route.fulfill({status:403,headers:{'X-DC-Workspace-Restricted':'1'},json:{error:'restricted workspace'}});
+ },{times:1});
+ await reload.evaluate(()=>window.__sync.refresh());
+ await reload.waitForFunction(()=>window.__sync.auth==='error'&&!window.__sync.busy);
+ assert.equal(restrictedAttempts,1);
+ assert.equal(writes,0);
+ assert.deepEqual(await reload.evaluate(async()=>[
+  window.__sync.auth,window.__sync.feed.active?.id??null,window.__sync.plan.length,
+  window.__sync.queuedSets.length,(await window.__cache.queuedWorkoutSets('client')).length
+ ]),['error',null,0,0,2]);
+ assert.equal(await reload.locator('[data-completed-summary],.dc-workout-sync-entry,.set-save').count(),0);
+ console.log('PASS: restricted workspace stayed hidden after a successful bootstrap and denied replay. Both sets remain on device.');
  // Start a second signed-in tab while the first replay is still in flight.
  // A competing replay must not submit or discard the first tab's queue.
  let resumeReplay;

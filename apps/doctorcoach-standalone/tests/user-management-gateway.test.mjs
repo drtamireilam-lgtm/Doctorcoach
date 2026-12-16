@@ -16,3 +16,21 @@ test('disabled accounts are blocked on existing sessions, and secretary never fo
 test('legacy staff mutation endpoint cannot bypass the confirmed management workflow',async t=>{const f=await fixture(t);assert.equal((await f.api(f.owner,'/api/care/team',{action:'staff',role:'clinician'})).status,403);});
 
 test('UID secretary forwards only the redacted appointment API and cannot configure Calendar',async t=>{const f=await fixture(t);assert.equal((await f.api(f.secretary,'/api/appointments?manage=1')).status,200);assert.equal((await f.api(f.secretary,'/api/google-calendar')).status,403);});
+
+test('gateway distinguishes loss of workspace access from a single forbidden action',async t=>{
+ const f=await fixture(t);
+ const header='X-DC-Workspace-Restricted';
+ const forbidden=await f.api(f.regular,'/api/user-management');
+ assert.equal(forbidden.status,403);
+ assert.equal(forbidden.headers.get(header),null);
+ const allowed=await f.api(f.regular,'/api/training',{action:'set'});
+ assert.equal(allowed.status,200);
+ assert.equal(allowed.headers.get(header),null);
+ f.sql.prepare("UPDATE dc_managed_users SET status='inactive' WHERE user_id=?").run(f.regular.userId);
+ for(const user of [f.regular,f.secretary]){
+  const response=await f.api(user,'/api/training',{action:'set'});
+  assert.equal(response.status,403);
+  assert.equal(response.headers.get(header),'1');
+  assert.equal(response.headers.get('cache-control'),'no-store');
+ }
+});

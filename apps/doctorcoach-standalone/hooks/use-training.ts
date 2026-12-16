@@ -22,11 +22,18 @@ class ApiError extends Error {
   status: number; session?: TrainingSession; accessChanged: boolean;
   constructor(message: string, status: number, session?: TrainingSession, accessChanged=false) { super(message); this.status = status; this.session = session; this.accessChanged = accessChanged; }
 }
+class WorkspaceRestricted extends ApiError {
+  constructor(){super('אין הרשאה לבקשה זו.',403);}
+}
 const connectionLost=()=>new ApiError('אין חיבור לשרת. השינוי לא אושר; בדקו את החיבור ונסו שוב.', 0);
 async function trainingResponse<T>(url: string, method = 'GET', body?: unknown, timeoutMs=15000,expectedOwner?:string) {
   let response: Response;
   try { response = await fetch(url, { method, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs), headers: body ? { 'Content-Type': 'application/json', ...(expectedOwner?{'X-DC-Training-Owner':encodeURIComponent(expectedOwner)}:{}) } : undefined, body: body ? JSON.stringify(body) : undefined }); }
   catch { throw connectionLost(); }
+  if(response.status===403&&response.headers.get('X-DC-Workspace-Restricted')==='1'){
+    void response.body?.cancel().catch(()=>{});
+    throw new WorkspaceRestricted();
+  }
   const json = await response.json().catch(error => {
     // Headers can arrive before a disconnect. Reconcile against the owner's
     // next bootstrap, preserving HTTP denials, sign-in redirects and invalid JSON.
@@ -229,6 +236,9 @@ export function useTraining() {
             // Preserve the pending indicator and let the next refresh reconcile.
             replaceQueue(records);
           }else{
+            // Workspace access may have changed since bootstrap. Let the outer
+            // denial handler clear the view before publishing any replay data.
+            if(result.error instanceof WorkspaceRestricted)throw result.error;
             if(result.error instanceof ApiError&&result.error.status===401){clearAccount();return false;}
             if(active&&result.error instanceof ApiError&&result.error.accessChanged){
               verifiedAccess={...p.access,deniedWorkoutId:active.id};
@@ -241,7 +251,11 @@ export function useTraining() {
             replaceQueue(remaining);setSyncIssue(result.conflicts.length>0||(!disconnected&&!!result.error));
             if(disconnected)setConnection(true);
           }
-        }catch{replaceQueue(queueRef.current.filter(q=>q.ownerId===t.ownerId));setSyncIssue(true);setNotice('לא ניתן לקרוא את תור הסנכרון במכשיר. בדקו את החיבור או שטח האחסון.');}
+        }catch(error){
+          if(error instanceof WorkspaceRestricted)throw error;
+          replaceQueue(queueRef.current.filter(q=>q.ownerId===t.ownerId));setSyncIssue(true);
+          setNotice('לא ניתן לקרוא את תור הסנכרון במכשיר. בדקו את החיבור או שטח האחסון.');
+        }
       }else replaceQueue([]);
       const recovered:Record<string,CachedSetDraft>={};
       if(t.ownerId&&t.active){
@@ -356,7 +370,8 @@ export function useTraining() {
     lock.current = true; setBusy(true);
     try { return sessionId?await withWorkoutWriteLock<T|null>(sessionId,work,otherTabBusy):await work(); }
     catch (error) {
-      if (error instanceof ApiError) { if (error.status === 401) clearAccount(); else if (error.session) syncSession(error.session); }
+      if (error instanceof WorkspaceRestricted) { clearAccount(); setAuth('error'); }
+      else if (error instanceof ApiError) { if (error.status === 401) clearAccount(); else if (error.session) syncSession(error.session); }
       setNotice((error as Error).message);onError?.(error as Error); return null;
     } finally { lock.current = false; setBusy(false); }
   }

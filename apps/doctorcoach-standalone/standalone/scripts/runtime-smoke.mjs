@@ -503,12 +503,19 @@ try{
  assert.equal((await request('/api/user-management',managementChange(owner,1,{coachId:'legacy-coach-b'}))).status,403);
  cookies=doctorCookies;await json('/api/user-management',managementChange(owner,1));
  cookies=coachBCookies;assert.equal((await request('/api/care/team?client='+encodeURIComponent(owner))).status,403);
+ const checkRestrictedSave=async()=>{
+  const rejected=await request('/api/training',{action:'set'},{},'PATCH');
+  assert.equal(rejected.status,403);
+  assert.equal(rejected.headers.get('X-DC-Workspace-Restricted'),'1');
+  assert.equal(rejected.headers.get('Cache-Control'),'no-store');
+ };
  cookies=doctorCookies;await json('/api/user-management',{action:'secretary',userId:'legacy-coach-b',version:1,secretary:true,confirmed:true,operationId:randomUUID()});
  cookies=coachBCookies;assert.equal((await json('/api/user-management')).permission,'secretary');const administrativeHistory=await json('/api/appointments?manage=1&view=history');assert.equal(administrativeHistory.canComplete,false);assert.ok(administrativeHistory.appointments.every(a=>!a.preference&&!a.staffNote&&!a.feedbackMessage&&!a.feedbackResponse));assert.equal((await request('/api/messages')).status,403);
+ await checkRestrictedSave();
  cookies=doctorCookies;await json('/api/user-management',{action:'secretary',userId:'legacy-coach-b',version:2,secretary:false,confirmed:true,operationId:randomUUID()});
  cookies=coachBCookies;assert.equal((await request('/api/user-management')).status,403);
  cookies=doctorCookies;await json('/api/user-management',managementChange(owner,2,{status:'inactive'}));
- cookies=firstCookies;assert.equal((await request('/api/training')).status,403);assert.equal((await request('/api/media/'+video)).status,403);
+ cookies=firstCookies;await checkRestrictedSave();assert.equal((await request('/api/training')).status,403);assert.equal((await request('/api/media/'+video)).status,403);
  cookies=doctorCookies;await json('/api/user-management',managementChange(owner,3));
  cookies=firstCookies;assert.equal((await request('/api/training')).status,200);
  // Built Worker HTTP guidance changes, independently of the component harness.

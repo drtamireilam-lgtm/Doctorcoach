@@ -1247,3 +1247,43 @@ for(const variant of ['fresh','lost receipt','manual next','changed first','old 
   assert.equal(s.state.writes,2);
  });
 }
+
+for(const replay of [false,true])test('workspace restriction during '+(replay?'reconnect':'set save')+' hides training and preserves the owner queue',async t=>{
+ const s=await server(t),storage=device(),fetch=s.fetch;
+ let restricted=true,attempts=0;
+ s.fetch=async(url,init)=>{
+  if(init.method!=='PATCH'||!restricted)return fetch(url,init);
+  attempts++;
+  const response=replay?interruptedBody(new TypeError('connection closed'),403):Response.json({error:'restricted'},{status:403});
+  response.headers.set('X-DC-Workspace-Restricted','1');
+  return response;
+ };
+ const render=mount(s,storage);
+ await render().refresh();
+ const stale=render();
+ if(replay){
+  s.state.offline=true;await render().refresh();
+  await render().patch(action(0,51.25));
+  await render().patch(action(1,48.5));
+  s.state.offline=false;
+  await render().refresh();
+ }else await render().patch(action(0,51.25));
+ const denied=render();
+ assert.equal(denied.feed.active,null);
+ assert.equal(denied.feed.ownerId,undefined);
+ assert.equal(denied.auth,'error');
+ assert.equal(denied.plan.length,0);
+ assert.equal(denied.queuedSets.length,0);
+ assert.equal(await stale.patch(action(2,40)),null);
+ assert.equal(attempts,1);
+ assert.equal(s.state.writes,0);
+ const count=replay?2:1;
+ assert.equal(storage.records.size,count);
+ restricted=false;
+ await render().refresh();
+ assert.equal(render().feed.active.completedSets,count);
+ assert.equal(render().feed.active.items[0].results[0].weight,51.25);
+ assert.equal(storage.records.size,0);
+ await render().refresh();
+ assert.equal(s.state.writes,count);
+});
