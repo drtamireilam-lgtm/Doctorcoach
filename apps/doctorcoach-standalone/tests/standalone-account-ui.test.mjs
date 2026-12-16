@@ -201,3 +201,95 @@ test('retrying an unavailable session check returns an existing linked session t
  assert.deepEqual(f.redirects,['/#program']);
  assert.ok(!f.calls.some(([path])=>path==='/auth/pending'));
 });
+
+for(const action of ['send','resend','verify'])test('interrupted '+action+' releases controls and checks state only on demand',async()=>{
+ const timers=new Map(),events=[];
+ const globals={
+  setTimeout(fn,ms){timers.set(fn,ms);return fn;},
+  clearTimeout(fn){timers.delete(fn);},
+  BroadcastChannel:class{postMessage(data){events.push(data);}close(){}}
+ };
+ const responses={'/auth/providers':{google:true},'/auth/send':{sent:true}};
+ if(action==='resend')responses['/auth/pending']={pending:true,email:'new@example.test',resendAt:0};
+ const f=await ui({responses,globals,isolatedStaging:true});
+ const node=id=>f.nodes.get(id);
+ if(action==='verify')await f.event('email-form','submit');
+ const code=node('code-form').fields.code;
+ code.value='123456';
+ let signal;
+ responses[action==='verify'?'/auth/verify':'/auth/send']=init=>{
+  signal=init.signal;
+  const wait=()=>new Promise((_,reject)=>signal?.addEventListener('abort',()=>reject(Error('aborted')),{once:true}));
+  return action==='send'?wait():{ok:true,json:wait};
+ };
+ const submit=()=>action==='resend'?f.event('resend'):f.event(action==='verify'?'code-form':'email-form','submit');
+ await Promise.all([submit(),submit()]);
+ assert.equal(node('oauth-google').disabled,true);
+ assert.equal(timers.size,1);
+ const [[expire,ms]]=timers;
+ assert.ok(ms>0&&ms<=30000);
+ expire();await flush();
+ assert.equal(signal.aborted,true);
+ assert.equal(timers.size,0);
+ assert.equal(node('oauth-google').disabled,false);
+ assert.equal(node('retry-signin').hidden,false);
+ assert.equal(node('retry-signin').scrolled,true);
+ assert.equal(node('code-form').hidden,true);
+ assert.equal(node('email-form').hidden,true);
+ assert.equal(code.value,'');
+ assert.equal(f.calls.filter(([p])=>p==='/auth/status').length,1);
+ assert.deepEqual(events,[]);
+ assert.deepEqual(f.redirects,[]);
+ if(action==='verify'){
+  responses['/auth/status']={status:503};
+  await f.event('retry-signin');
+  assert.equal(node('retry-signin').hidden,false);
+  assert.deepEqual(events,[]);
+  responses['/auth/status']={authenticated:true,linked:true,email:'new@example.test'};
+ }else responses['/auth/pending']={pending:true,email:'new@example.test',resendAt:Date.now()+55000};
+ await Promise.all([f.event('retry-signin'),f.event('retry-signin')]);
+ assert.equal(node('retry-signin').hidden,true);
+ assert.equal(timers.size,0);
+ assert.equal(f.calls.filter(([p])=>p==='/auth/status').length,action==='verify'?3:2);
+ assert.equal(f.calls.filter(([p])=>p==='/auth/send').length,1);
+ assert.equal(f.calls.filter(([p])=>p==='/auth/verify').length,action==='verify'?1:0);
+ assert.deepEqual(events,action==='verify'?['session-changed']:[]);
+ assert.deepEqual(f.redirects,action==='verify'?['/#program']:[]);
+ if(action!=='verify'){
+  assert.equal(node('code-form').hidden,false);
+  assert.equal(node('resend').disabled,true);
+  assert.doesNotMatch(node('code-message').textContent,/הקוד נשלח/);
+ }
+});
+
+test('missing send confirmation never resumes an unrelated challenge or silently retries',async()=>{
+ for(const pending of [{pending:false},{pending:true,email:'other@example.test',resendAt:0}]){
+  const responses={'/auth/send':{sent:false}};
+  const f=await ui({responses,isolatedStaging:true});
+  await f.event('email-form','submit');
+  assert.equal(f.nodes.get('retry-signin').hidden,false);
+  responses['/auth/pending']=pending;
+  await f.event('retry-signin');
+  assert.equal(f.nodes.get('code-form').hidden,true);
+  assert.equal(f.nodes.get('email-form').hidden,false);
+  assert.equal(f.nodes.get('email-form').fields.email.value,'new@example.test');
+  assert.equal(f.calls.filter(([p])=>p==='/auth/send').length,1);
+ }
+});
+
+test('rechecking after a lost verification response cannot accept another tab’s account',async()=>{
+ const events=[];
+ const globals={BroadcastChannel:class{postMessage(data){events.push(data);}close(){}}};
+ const responses={'/auth/send':{sent:true},'/auth/verify':()=>{throw Error('offline');}};
+ const f=await ui({responses,globals,isolatedStaging:true});
+ await f.event('email-form','submit');
+ f.nodes.get('code-form').fields.code.value='123456';
+ await f.event('code-form','submit');
+ responses['/auth/status']={authenticated:true,linked:true,email:'other@example.test'};
+ await f.event('retry-signin');
+ assert.deepEqual(f.redirects,[]);
+ assert.deepEqual(events,[]);
+ assert.equal(f.nodes.get('account').hidden,true);
+ assert.equal(f.nodes.get('restart').hidden,false);
+ assert.ok(!f.calls.some(([p])=>p==='/auth/logout'));
+});

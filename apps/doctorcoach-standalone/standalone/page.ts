@@ -34,6 +34,9 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  const labels=english?{
  title:signout?'Sign out':'Welcome to DoctorCoach',intro:'Choose an available sign-in option or a code sent to your email. Connect an existing account after sign-in.',
  email:'Email address',send:'Continue with Email',code:'Code from your email',verify:'Continue',logout:'Sign out',cancel:'Back to DoctorCoach',
+ mismatch:'The current session does not match this email. Sign out to start again.',
+ check:'Check sign-in status',interrupted:'No confirmation received. Check sign-in status before trying again. This will not send another code.',
+ pending:'A code is pending. Enter the latest code from your email.',noCode:'No active code found for this email. You can request a new one.',
  sent:'A code was sent. Check your inbox and spam folder.',failed:'The action could not be completed. Please try again.',
  invalid:'The code is incorrect, expired or already used. Try again or request a new code.',limited:'Too many attempts. Wait before requesting another code.',unavailable:'The sign-in service is temporarily unavailable. Please try again shortly.',session:'Your session expired. Sign in again to continue.',
  new:'I am using DoctorCoach for the first time',create:'Create my new account',newConfirm:'I have never had a DoctorCoach account and want a separate new account.',newWarning:'A new account will not include an existing program or history. If you have used DoctorCoach before, connect your existing account.',newClosed:'New registration is not available yet.',
@@ -44,6 +47,9 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  }:{
  title:signout?'יציאה מהחשבון':'ברוכים הבאים ל־DoctorCoach',intro:'בחרו אפשרות כניסה זמינה או קוד שנשלח למייל. אחרי הכניסה אפשר לחבר את החשבון הקיים שלכם.',
  email:'כתובת אימייל',send:'המשך עם דוא"ל',code:'הקוד שקיבלתם במייל',verify:'המשך',logout:'יציאה מהחשבון',cancel:'חזרה ל־DoctorCoach',
+ mismatch:'החשבון המחובר אינו תואם לכתובת הזאת. כדי להתחיל מחדש יש לצאת מהחשבון.',
+ check:'בדיקת מצב הכניסה',interrupted:'לא התקבל אישור. בדקו את מצב הכניסה לפני ניסיון נוסף. הבדיקה לא תשלח קוד חדש.',
+ pending:'יש קוד פעיל. הזינו את הקוד האחרון שקיבלתם במייל.',noCode:'לא נמצא קוד פעיל לכתובת הזאת. אפשר לבקש קוד חדש.',
  sent:'הקוד נשלח. בדקו את תיבת הדואר וגם את תיקיית הספאם.',failed:'הפעולה לא הושלמה. נסו שוב.',
  invalid:'הקוד שגוי, פג תוקף או כבר נוצל. נסו שוב או בקשו קוד חדש.',limited:'בוצעו יותר מדי ניסיונות. המתינו לפני בקשת קוד נוסף.',unavailable:'שירות הכניסה אינו זמין כרגע. נסו שוב בעוד זמן קצר.',session:'תוקף הכניסה הסתיים. היכנסו שוב כדי להמשיך.',
  new:'זו הפעם הראשונה שלי ב־DoctorCoach',create:'יצירת החשבון החדש שלי',newConfirm:'אין לי חשבון DoctorCoach קודם ואני רוצה ליצור חשבון חדש ונפרד.',newWarning:'חשבון חדש לא יכלול תוכנית או היסטוריה מהחשבון הקיים. אם השתמשתם בעבר ב־DoctorCoach, בחרו בחיבור החשבון הקיים.',newClosed:'הרשמה חדשה עדיין אינה זמינה.',
@@ -62,8 +68,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  const html=`<!doctype html><html lang="${lang}" dir="${english?'ltr':'rtl'}"><head><meta name="viewport" content="width=device-width, initial-scale=1"><meta charset="utf-8"><title>${labels.title}</title><style nonce="${nonce}">
  :root{color-scheme:light dark;--bg:#0c0c10;--panel:#19191f;--text:#f5f5f7;--muted:#c6c6cf;--line:#555560;--field:#101014;--link:#ff9aa5}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--text);font:17px system-ui;line-height:1.65}main{max-width:540px;margin:5vh auto;padding:28px;background:var(--panel);border:1px solid var(--line);border-radius:18px}h1{font-size:28px;line-height:1.3}h2{font-size:22px}label{display:block;margin:18px 0}input,button{font:inherit;width:100%;padding:14px;border-radius:10px;border:1px solid var(--line);background:var(--field);color:var(--text)}button{cursor:pointer;background:#c91e32;color:#fff;margin:10px 0;min-height:48px}button.secondary{background:var(--field);color:var(--text)}button:disabled{opacity:.55;cursor:default}button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #e5485b;outline-offset:3px}a{color:var(--link)}.checkbox{width:22px;height:22px;vertical-align:middle;margin-inline-end:8px}#message{min-height:1.6em}p,li{color:var(--muted)}li{margin-block:12px}details{margin-block:24px;border-top:1px solid var(--line);padding-top:18px}summary{cursor:pointer;min-height:44px}dt{font-weight:bold}dd{margin:0 0 14px;overflow-wrap:anywhere}footer{margin-top:24px;display:flex;flex-wrap:wrap;gap:18px}.notice{padding:14px;border:1px solid var(--line);border-radius:10px}#resend-state{font-size:15px}@media(prefers-color-scheme:light){:root{--bg:#f4f4f7;--panel:#fff;--text:#17171d;--muted:#4d4d59;--line:#a8a8b2;--field:#fff;--link:#a91528}}@media(max-width:580px){main{margin:16px;padding:22px}}
  </style></head><body><main><img src="/branding/doctorcoach-drc-v1.webp" alt="DoctorCoach" width="80" height="80"><h1>${labels.title}</h1><p id="message" role="status" aria-live="polite" aria-atomic="true"></p>${signout?`<button id="logout">${labels.logout}</button>`:`
- <p id="intro">${labels.intro}</p><section id="social-signin" aria-label="${english?'Google and Apple sign-in':'כניסה באמצעות Google ו־Apple'}"><button type="button" id="oauth-google" class="secondary" disabled aria-describedby="oauth-google-state">${oauthLabels.google}</button><small id="oauth-google-state">${oauthLabels.checking}</small><button type="button" id="oauth-apple" class="secondary" disabled aria-describedby="oauth-apple-state">${oauthLabels.apple}</button><small id="oauth-apple-state">${oauthLabels.checking}</small><p id="oauth-status" role="status" aria-live="polite"></p><p>${oauthLabels.or}</p></section>
  <button id="retry-signin" hidden type="button" class="secondary" aria-describedby="message">${english?'Could not check sign-in. Try again':'בדיקת הכניסה נכשלה. נסו שוב'}</button>
+ <p id="intro">${labels.intro}</p><section id="social-signin" aria-label="${english?'Google and Apple sign-in':'כניסה באמצעות Google ו־Apple'}"><button type="button" id="oauth-google" class="secondary" disabled aria-describedby="oauth-google-state">${oauthLabels.google}</button><small id="oauth-google-state">${oauthLabels.checking}</small><button type="button" id="oauth-apple" class="secondary" disabled aria-describedby="oauth-apple-state">${oauthLabels.apple}</button><small id="oauth-apple-state">${oauthLabels.checking}</small><p id="oauth-status" role="status" aria-live="polite"></p><p>${oauthLabels.or}</p></section>
  <form id="email-form"><label>${labels.email}<input name="email" type="email" autocomplete="email" dir="ltr" required maxlength="254"></label><button>${labels.send}</button></form>
  <form id="code-form" hidden><p id="code-message" role="status" aria-live="polite" aria-atomic="true"></p><label>${labels.code}<input name="code" aria-describedby="code-message" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" maxlength="8" dir="ltr" required></label><button>${labels.verify}</button><button type="button" id="resend" class="secondary">${labels.resend}</button><p id="resend-state" role="timer" aria-live="off"></p><button type="button" id="switch-email" class="secondary">${labels.switchEmail}</button></form>
  <section id="account" hidden aria-labelledby="account-title"><h2 id="account-title" tabindex="-1">${labels.accountTitle}</h2><p>${labels.accountNote}</p>${isolatedStaging?'':`<h3>${labels.old}</h3><ol>${labels.steps.map(s=>`<li>${s}</li>`).join('')}</ol><button id="start">${labels.start}</button><p id="not-ready" class="notice" hidden>${labels.notReady} <a href="https://doctorcoach.dr-tamireilam.chatgpt.site/">${labels.oldApp}</a></p>`}<details${isolatedStaging?' open':''}><summary>${labels.new}</summary><p>${labels.newWarning}</p><p id="new-closed" hidden>${labels.newClosed}</p><form id="new-form" hidden><label><input type="checkbox" name="confirmed" required class="checkbox">${labels.newConfirm}</label><button>${labels.create}</button></form></details><button id="account-signout" class="secondary">${labels.switchEmail}</button></section>
@@ -94,17 +100,53 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  }
  async function account(r){if(r.linked){incoming='';location.assign(target);return;}canRegister=r.canRegister===true;linkingReady=r.linkingReady===true;el('email-form').hidden=true;el('code-form').hidden=true;el('intro').hidden=true;if(el('social-signin'))el('social-signin').hidden=true;el('account').hidden=false;if(el('not-ready'))el('not-ready').hidden=linkingReady;el('new-form').hidden=!canRegister;el('new-closed').hidden=canRegister;el('account-title').focus();
  if(incoming){if(incoming.length>8000)throw Object.assign(new Error(),{path:'/auth/link/inspect'});const info=await call('/auth/link/inspect',{proof:incoming});el('existing-email').textContent=info.existingEmail;el('destination-email').textContent=info.signInEmail;el('account').hidden=true;el('review').hidden=false;el('review-title').focus();}}
- function showCode(){
+ function showCode(notice=labels.sent){
   el('retry-signin').hidden=true;
   el('email-form').hidden=true;el('code-form').hidden=false;
   message.textContent='';
   const field=el('code-form').querySelector('[name=code]');
   field.value='';field.focus();
-  feedback(labels.sent);tick();
+  feedback(notice);tick();
  }
- async function send(){await call('/auth/send',{email});resendAt=Date.now()+60000;showCode();}
- el('email-form')?.addEventListener('submit',e=>{e.preventDefault();email=e.target.elements.namedItem('email').value;void work(send);});
- el('code-form')?.addEventListener('submit',e=>{e.preventDefault();void work(async()=>{const field=e.target.elements.namedItem('code'),r=await call('/auth/verify',{code:field.value});field.value='';await changedAccount(r,'authenticated');});});
+ let interruptedPath='';
+ async function emailAction(path,body,confirmation){
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),30000);
+  try{
+   const receipt=await call(path,body,controller.signal);
+   if(receipt?.[confirmation]===true)return receipt;
+  }catch(error){
+   if(error.status)throw error;
+  }finally{clearTimeout(timer);}
+  // The server may already have set a challenge or session cookie. Never replay the action.
+  interruptedPath=path;
+  el('code-form').querySelector('[name=code]').value='';
+  el('code-form').hidden=true;
+  el('email-form').hidden=true;
+  message.textContent=labels.interrupted;
+  const retry=el('retry-signin');
+  retry.textContent=labels.check;
+  retry.hidden=false;
+  retry.scrollIntoView({block:'center'});
+  return null;
+ }
+ async function send(){
+  if(!await emailAction('/auth/send',{email},'sent'))return;
+  resendAt=Date.now()+60000;showCode();
+ }
+ el('email-form')?.addEventListener('submit',e=>{
+  e.preventDefault();
+  void work(async()=>{email=e.target.elements.namedItem('email').value;await send();});
+ });
+ el('code-form')?.addEventListener('submit',e=>{
+  e.preventDefault();
+  void work(async()=>{
+   const field=e.target.elements.namedItem('code');
+   const receipt=await emailAction('/auth/verify',{code:field.value},'authenticated');
+   if(!receipt)return;
+   field.value='';await changedAccount(receipt,'authenticated');
+  });
+ });
  el('resend')?.addEventListener('click',()=>{if(Date.now()>=resendAt)void work(send);});
  async function loadProviders(){try{const available=await call('/auth/providers',{});for(const provider of ['google','apple']){oauthProviders[provider]=available[provider]===true;el('oauth-'+provider+'-state').textContent=oauthProviders[provider]?'':oauthLabels.pending;}el('oauth-status').textContent=oauthLabels.ready;}catch{for(const provider of ['google','apple'])el('oauth-'+provider+'-state').textContent=oauthLabels.pending;}controls();}
  for(const provider of ['google','apple'])el('oauth-'+provider)?.addEventListener('click',()=>{if(!oauthProviders[provider])return;void work(async()=>{const r=await call('/auth/oauth/start',{provider,returnTo:target,english:${english}});location.assign(r.url);});});
@@ -119,7 +161,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  el('start')?.addEventListener('click',()=>void work(async()=>{const r=await call('/auth/link/start',{});if(!r.handoffUrl)throw Object.assign(new Error(),{status:503});const handoff=new URL(r.handoffUrl);handoff.searchParams.set('lang','${lang}');location.assign(handoff.href);}));
  el('link-form')?.addEventListener('submit',e=>{e.preventDefault();if(!e.target.elements.namedItem('confirmed').checked||!incoming)return;void work(async()=>{await changedAccount(await call('/auth/link',{proof:incoming,confirmed:true}),'linked');incoming='';});});
  // An accepted code replaces the session even when linking is still pending.
- // A status read never signals a change.
+ // Ordinary startup reads never signal a change.
  async function changedAccount(receipt,field){
   if(receipt?.[field]!==true)throw new Error('Account change not confirmed');
   notifySessionChange('${sessionChangedSignal}');
@@ -144,7 +186,10 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   const timer=setTimeout(()=>controller.abort(),20000);
   let session,pending;
   try{
-   try{session=await call('/auth/status',{},controller.signal);}
+   try{
+    session=await call('/auth/status',{},controller.signal);
+    if(interruptedPath&&session?.authenticated!==true)throw new Error('Unconfirmed session');
+   }
    catch(error){
     if(error.status!==401)throw error;
     if(incoming)message.textContent=labels.session;
@@ -155,9 +200,31 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
    retry.scrollIntoView({block:'center'});
    throw error;
   }finally{clearTimeout(timer);}
-  if(session){await account(session);return;}
-  if(pending?.pending===true){
-   email=pending.email;resendAt=pending.resendAt;showCode();
+  const action=interruptedPath;
+  interruptedPath='';
+  const requestedEmail=email.trim().toLowerCase();
+  if(session){
+   if(action&&session.email!==requestedEmail){
+    incoming='';
+    message.textContent=labels.mismatch;
+    el('social-signin').hidden=true;
+    const restart=el('restart');
+    restart.textContent=labels.logout;
+    restart.hidden=false;
+    restart.scrollIntoView({block:'center'});
+    return;
+   }
+   if(action==='/auth/verify')await changedAccount(session,'authenticated');
+   else await account(session);
+   return;
+  }
+  if(pending?.pending===true&&(!action||pending.email===requestedEmail)){
+   email=pending.email;resendAt=pending.resendAt;showCode(action?labels.pending:labels.sent);
+  }else if(action){
+   const field=el('email-form').querySelector('[name=email]');
+   el('email-form').hidden=false;
+   field.value=email;field.focus();
+   message.textContent=labels.noCode;
   }else{
    const issue=new URLSearchParams(location.search).get('oauth_error');
    if(issue)message.textContent=issue==='cancelled'?oauthLabels.cancelled:oauthLabels.failed;
