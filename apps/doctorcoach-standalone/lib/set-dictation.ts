@@ -16,6 +16,10 @@ const before='(?<![\\p{L}\\p{N}.])',after='(?![\\p{L}\\p{N}])';
 const number=(s:string)=>{const n=spokenNumber(s);return n===null?null:Number(n);};
 const unitOf=(u:string):Unit=>/^(sec|שנ)/i.test(u)?'seconds':/^(min|דק)/i.test(u)?'minutes':'reps';
 const massOf=(u:string):LoadUnit=>/^(lb|pound|פאונד|ליבר)/i.test(u)?'lb':'kg';
+// Separate Hebrew prefixes only before a count with its unit or an effort
+// label. Keep the prefix for the field-order check below, including in ל-8.
+const countPrefix=new RegExp('(^|[\\s,;])ל[-־]?(?='+num+'\\s*(?:'+units+')'+after+')','giu');
+const effortPrefix=new RegExp('(^|[\\s,;])ב[-־]?(?=(?:'+effort+'))','giu');
 // Fold hundreds only when the entire phrase ends in a mass unit. A count
 // following a bare weight label may belong to the next field instead.
 const hundred='(?:one|two|three|four|five|six|seven|eight|nine)\\s+hundred|מאה|מאתיים|(?:שלוש|ארבע|חמש|שש|שבע|שמונה|תשע)\\s+מאות';
@@ -55,6 +59,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  text=text.replace(/\bR\s*\.?\s*P\s*\.?\s*E\.?(?=\s|\d|:|$)/giu,'RPE').replace(/\bR\s*\.?\s*I\s*\.?\s*R\.?(?=\s|\d|:|$)/giu,'RIR');
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?('+num+')(?=\\s*(?:'+units+'|'+mass+'))','giu'),'$1$2');
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?(?='+effort+')','giu'),'$1');
+ text=text.replace(countPrefix,'$1ל ').replace(effortPrefix,'$1ב ');
  if(/[-−]\s*\.?\d/u.test(text))return {ok:false,reason:'invalid'};
  // "80 point two hundred" must not turn a second load into 80.2.
  if(ambiguousHundreds.test(text))return {ok:false,reason:'ambiguous'};
@@ -68,7 +73,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  scan('('+num+')\\s*('+units+')',m=>amount(m[1],m[2]));
  scan('('+units+')\\s*[:=]?\\s*('+num+')',m=>amount(m[2],m[1]));
  const rpe=(n:string,label:string)=>{const v=number(n);return v===null?null:{field:'effort' as const,value:isRir.test(label)?10-v:v};};
- scan('('+effort+')\\s*(?:actual|בפועל)?\\s*[:=]?\\s*('+num+')',m=>rpe(m[2],m[1]));
+ scan('('+effort+')(?:\\s*(?:actual|בפועל))?(?:\\s+(?:of|של)(?=\\s))?\\s*[:=]?\\s*('+num+')',m=>rpe(m[2],m[1]));
  scan('('+num+')\\s*('+effort+')',m=>rpe(m[1],m[2]));
  const used:Match[]=[],fields=new Map<Field,Match>();
  for(const m of matches.sort((a,b)=>a.start-b.start||b.end-a.end)){
@@ -80,12 +85,12 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  for(const comma of text.matchAll(/(?<!\d),(?=\d)/g)){
   if(!used.some(field=>field.end===comma.index))return {ok:false,reason:'decimal'};
  }
- // Only consume "for" and "at" between the fields they actually join.
+ // Accept each connector only in its own gap between two recognized fields.
  let unmatched='',cursor=0;
  for(const [i,m] of used.entries()){
   const gap=text.slice(cursor,m.start),previous=used[i-1]?.field;
-  const connector=(previous==='weight'&&m.field==='amount'&&/^\s+for\s+$/i.test(gap))||
-   (previous==='amount'&&m.field==='effort'&&/^\s+at\s+$/i.test(gap));
+  const connector=(previous==='weight'&&m.field==='amount'&&/^(?:[,;]\s*|\s+)(?:for|ל)\s+$/i.test(gap))||
+   (previous==='amount'&&m.field==='effort'&&/^(?:[,;]\s*|\s+)(?:at(?:\s+an)?|ב)\s+$/i.test(gap));
   unmatched+=(connector?'':gap)+' ';
   cursor=m.end;
  }

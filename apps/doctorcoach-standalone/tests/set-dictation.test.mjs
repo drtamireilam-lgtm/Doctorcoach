@@ -143,3 +143,35 @@ test('fractional loads never join separate fields, corrections or an ambiguous d
   'שמונים נקודה שתיים, חמש קילו','80 point one two five six kg','80 point two five minutes',
  ])assert.equal(parseSetDictation(phrase+' 8 reps RPE 7',opts).ok,false,phrase);
 });
+
+test('Hebrew count and effort prefixes reach review with actual RPE or RIR',()=>{
+ for(const text of [
+  'עשיתי 80 קילו ל-8 חזרות ב-RPE 7.5',
+  'עשיתי 80 קילו ל-8 חזרות ב-RPE של 7.5',
+  '80 קילו לשמונה חזרות באר אי אר של שתיים וחצי',
+  '80 ק״ג ל־8 חזרות ב־R.I.R. 2.5',
+  '80 קילו ל8 חזרות בRPE 7 וחצי',
+  'שמונים קילו לשמונה חזרות באר פי אי שבע וחצי',
+  '80 קילו, לשמונה חזרות, באר אי אר שתיים וחצי',
+  '80 קילו ל 8 חזרות ב RPE 7.5',
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:80,amount:8,actualRpe:7.5}},text);
+});
+
+test('English reports can name the actual effort with an article or of',()=>{
+ for(const text of [
+  'I did 80 kg for eight reps at an RPE of seven and a half',
+  '80 kg, 8 reps, at an RIR of 2.5',
+  '80 kg for 8 reps at RPE of 7.5',
+  '80 kg 8 reps RIR of two and a half',
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:80,amount:8,actualRpe:7.5}},text);
+});
+
+test('connectors cannot hide negative values, targets, extra fields or ambiguous punctuation',()=>{
+ for(const text of [
+  '80 קילו -8 חזרות ב-RPE 7','80 קילו ל--8 חזרות ב-RPE 7','80 קילו ל-8 חזרות ב-RPE -7',
+  '80 קילו ל-8 חזרות ביעד RPE 7','80 קילו ל-8 חזרות ב-RIR.5','80 קילו ל-8 חזרות ב-RPE 7 וכאב 3',
+  'לשמונה חזרות 80 קילו ב-RPE 7','80 קילו ב-RPE 7 ל-8 חזרות','80 קילו ל-8 חזרות ב-RPE 7 ב-RPE 8',
+  '80 kg for 8 reps at an RPE target of 7','80 kg for 8 reps at an RIR of ,5',
+  '80 kg for 8 reps at an RIR of -2','80 kg at an RPE of 7 for 8 reps','80 kg 8 reps at an RPE of 7 not 8',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
