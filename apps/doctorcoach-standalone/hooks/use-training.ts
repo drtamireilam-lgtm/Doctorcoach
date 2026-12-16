@@ -30,10 +30,12 @@ async function trainingResponse<T>(url: string, method = 'GET', body?: unknown, 
   let response: Response;
   try { response = await fetch(url, { method, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs), headers: body ? { 'Content-Type': 'application/json', ...(expectedOwner?{'X-DC-Training-Owner':encodeURIComponent(expectedOwner)}:{}) } : undefined, body: body ? JSON.stringify(body) : undefined }); }
   catch { throw connectionLost(); }
-  if(response.status===403&&response.headers.get('X-DC-Workspace-Restricted')==='1'){
+  const signedOut=response.status===401?apiResponseFailure(response,false):null;
+  if(signedOut||(response.status===403&&response.headers.get('X-DC-Workspace-Restricted')==='1')){
     // Hide the workspace at headers. Drain the small denial in the background
     // so Chromium can finish the request even when interception is enabled.
     void response.text().catch(()=>{});
+    if(signedOut)throw new ApiError(signedOut.message,signedOut.status);
     throw new WorkspaceRestricted();
   }
   const json = await response.json().catch(error => {

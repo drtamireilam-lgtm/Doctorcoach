@@ -40,6 +40,8 @@ function App(){const c=useTraining();window.__sync=c;window.__cache=cache;window
  return <><WorkoutWorkspace controller={c} go={()=>{}}/><Localize><div data-sync-notice role="status">{c.notice}</div></Localize></>}
 createRoot(document.getElementById('root')).render(<LanguageProvider><App/></LanguageProvider>);`);
 const program={items:[prescription],split:null,access:{canStart:true,canBuild:true,mode:'self',programId:null},workoutPreference:{mode:'fixed',version:0}};
+let holdSignOut=false;
+const signOutBody=Promise.withResolvers();
 let reads=0,writes=0,committedWrites=0,denied=false,server,browser;
 try{
  server=await createServer({configFile:false,root:dir,cacheDir:join(dir,'cache'),define:{'process.env.NEXT_PUBLIC_DC_ANATOMY_TARGET':JSON.stringify('local-development')},publicDir:resolve('public'),plugins:[react(),{name:'synthetic-workout-api',configureServer(vite){
@@ -48,6 +50,13 @@ try{
   const respond=(code,data)=>{res.statusCode=code;res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));};
   try{
    if(url.pathname==='/api/training/bootstrap'&&req.method==='GET')reads++;
+   if(holdSignOut&&url.pathname==='/api/training'&&req.method==='PATCH'){
+    holdSignOut=false;
+    res.writeHead(401,{'Content-Type':'application/json'});
+    res.write('{"error":');
+    await signOutBody.promise;
+    return res.end('"synthetic account changed"}');
+   }
    if(denied&&['/api/training','/api/training/bootstrap'].includes(url.pathname))return respond(401,{error:'signed out'});
    if(url.pathname==='/api/training/bootstrap'&&req.method==='GET')return respond(200,{program,feed:await f.training.feed(client.userId),logs:[],favorites:[]});
    if(url.pathname==='/api/program')return respond(200,program);
@@ -90,17 +99,20 @@ try{
  assert.equal(await reload.locator('.dc-workout-sync-entry').count(),2);
  assert.equal(await reload.evaluate(async()=>(await window.__cache.queuedWorkoutSets('client')).length),2);
  // On recheck access is restored, then the cookie switches before the first queued PATCH.
- let attempted=0;
- await reload.route('**/api/training',async route=>{
-  attempted++;
-  assert.equal(route.request().method(),'PATCH');
-  assert.equal(route.request().headers()['x-dc-training-owner'],encodeURIComponent(client.userId));
-  await route.fulfill({status:401,json:{error:'synthetic account changed'}});
- },{times:1});
- await reload.locator('[data-access-paused]').getByRole('button',{name:language==='he'?'בדיקת גישה מחדש':'Recheck access'}).click();
- await reload.waitForFunction(()=>window.__sync?.auth==='required'&&!window.__sync.busy);
- assert.equal(attempted,1);assert.equal(writes,0);
- assert.equal(await reload.evaluate(()=>window.__sync.feed.active),null);
+ // Simulate a network stall after the sign-out status has already arrived.
+ holdSignOut=true;
+ const signOut=reload.waitForResponse(r=>r.url()===origin+'/api/training'&&r.request().method()==='PATCH');
+ try{
+  await reload.locator('[data-access-paused]').getByRole('button',{name:language==='he'?'בדיקת גישה מחדש':'Recheck access'}).click();
+  const response=await signOut;
+  assert.equal(response.status(),401);
+  assert.equal(response.request().headers()['x-dc-training-owner'],encodeURIComponent(client.userId));
+  await reload.waitForFunction(()=>window.__sync?.auth==='required'&&!window.__sync.busy,null,{timeout:4000});
+  assert.equal(writes,0);
+  assert.equal(await reload.evaluate(()=>window.__sync.feed.active),null);
+  assert.equal(await reload.locator('.dc-workout-sync-entry,.set-save,[data-completed-summary]').count(),0);
+  console.log('PASS: sign-out hid pending sets before the stalled 401 body finished.');
+ }finally{signOutBody.resolve();}
  await reload.route('**/api/training/bootstrap',route=>route.fulfill({json:{
   program:{items:[],split:null,access:{canStart:false,canBuild:true},workoutPreference:{mode:'fixed',version:0}},
   feed:{ownerId:'other',active:null,history:[],stats:{total:0,week:0,sets:0}},logs:[],favorites:[]

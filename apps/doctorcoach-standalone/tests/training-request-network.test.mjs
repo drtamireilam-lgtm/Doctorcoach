@@ -82,13 +82,13 @@ test('partial fallback keeps offline mode for the verified owner only',async()=>
  await assert.rejects(r.bootstrap(3500,'other'),e=>e.status===401);
 });
 
-test('restricted workspace is hidden at headers without cancelling a pending denial body',async()=>{
+for(const status of [401,403])test('training rejects HTTP '+status+' at headers without cancelling a pending denial body',async()=>{
  const end=Promise.withResolvers();
  let cancelled=false;
  const response=new Response(new ReadableStream({
   start(controller){end.promise.then(()=>{if(!cancelled)controller.close();});},
   cancel(){cancelled=true;}
- }),{status:403,headers:{'X-DC-Workspace-Restricted':'1'}});
+ }),{status,headers:status===403?{'X-DC-Workspace-Restricted':'1'}:{}});
  const request=fixture(async()=>response);
  let timer;
  try{
@@ -96,7 +96,7 @@ test('restricted workspace is hidden at headers without cancelling a pending den
    request('/api/training','PATCH',{action:'set'}).catch(error=>error),
    new Promise(resolve=>{timer=setTimeout(()=>resolve(null),1000);})
   ]);
-  assert.equal(result?.status,403);
+  assert.equal(result?.status,status);
   assert.equal(cancelled,false);
  }finally{clearTimeout(timer);end.resolve();}
 });
