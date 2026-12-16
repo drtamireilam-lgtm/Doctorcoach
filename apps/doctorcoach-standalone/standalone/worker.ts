@@ -5,6 +5,7 @@ import {supabaseProvider} from './provider.ts';
 import {pushStore} from '../lib/push-store';
 import {pushConfig} from '../lib/push-config';
 import {legacyHandoffUrl} from './legacy-handoff.ts';
+const trainingRoutes=new Set(['/api/training','/api/training/bootstrap','/api/training/corrections','/api/program','/api/logs','/api/favorites']);
 export default {async fetch(request:Request,env:Cloudflare.Env,ctx:ExecutionContext){
  try{
   validateStaging(env);
@@ -14,6 +15,18 @@ export default {async fetch(request:Request,env:Cloudflare.Env,ctx:ExecutionCont
   return await gateway.handle(request,async trusted=>{
    const response=await handler.fetch(trusted,env,ctx);
    if(response.ok&&trusted.method==='POST'&&new URL(trusted.url).pathname.startsWith('/api/'))ctx.waitUntil(pushStore(env.DB!,{adminEmails:env.DOCTORCOACH_ADMIN_EMAILS,clinicianEmails:env.DOCTORCOACH_CLINICIAN_EMAILS},pushConfig(env)).dispatch());
+   // WebKit waits for the full 401 body. Only opted-in training clients
+   // use the status alone. Keep authentication, cookies and cache policy.
+   if(response.status===401&&trusted.headers.get('X-DC-Empty-401')==='1'&&trainingRoutes.has(new URL(trusted.url).pathname)){
+    const headers=new Headers(response.headers);
+    for(const key of ['content-type','transfer-encoding','etag'])headers.delete(key);
+    // Compression can turn even zero bytes into a chunked gzip stream.
+    headers.set('Content-Encoding','identity');
+    headers.append('Cache-Control','no-transform');
+    headers.set('Content-Length','0');
+    void response.body?.cancel().catch(()=>{});
+    return new Response(new Uint8Array(0),{status:401,headers});
+   }
    return response;
   });
  }catch{return Response.json({error:'Standalone service is not ready. No identity fallback is allowed.'},{status:503,headers:{'Cache-Control':'no-store'}});}

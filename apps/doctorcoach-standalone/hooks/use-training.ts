@@ -28,7 +28,14 @@ class WorkspaceRestricted extends ApiError {
 const connectionLost=()=>new ApiError('אין חיבור לשרת. השינוי לא אושר; בדקו את החיבור ונסו שוב.', 0);
 async function trainingResponse<T>(url: string, method = 'GET', body?: unknown, timeoutMs=15000,expectedOwner?:string) {
   let response: Response;
-  try { response = await fetch(url, { method, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs), headers: body ? { 'Content-Type': 'application/json', ...(expectedOwner?{'X-DC-Training-Owner':encodeURIComponent(expectedOwner)}:{}) } : undefined, body: body ? JSON.stringify(body) : undefined }); }
+  // The client uses its own localized 401 message. WebKit can buffer the
+  // entire error body before exposing the status to Fetch.
+  const headers:Record<string,string>={'X-DC-Empty-401':'1'};
+  if(body){
+    headers['Content-Type']='application/json';
+    if(expectedOwner)headers['X-DC-Training-Owner']=encodeURIComponent(expectedOwner);
+  }
+  try { response = await fetch(url, { method, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs), headers, body: body ? JSON.stringify(body) : undefined }); }
   catch { throw connectionLost(); }
   const signedOut=response.status===401?apiResponseFailure(response,false):null;
   if(signedOut||(response.status===403&&response.headers.get('X-DC-Workspace-Restricted')==='1')){

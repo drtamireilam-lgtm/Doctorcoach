@@ -43,7 +43,18 @@ try{
  assert.equal((await (await request('/api/account',undefined,{'oai-authenticated-user-id':'doctor','oai-authenticated-user-email':'doctor@example.test'})).json()).signedIn,false);
  assert.equal((await request('/api/preferences/appearance')).status,401);
  assert.equal((await request('/api/progress/monthly')).status,401);
- assert.equal((await request('/api/training/bootstrap')).status,401);
+ const legacySignOut=await request('/api/training/bootstrap');
+ assert.equal(legacySignOut.status,401);
+ assert.ok((await legacySignOut.json()).error);
+ const statusOnly={'X-DC-Empty-401':'1'};
+ async function checkSignOut(response){
+  assert.equal(response.status,401);
+  assert.match(response.headers.get('cache-control'),/no-store/);
+  assert.equal((await response.arrayBuffer()).byteLength,0,'avoid buffering a 401 body in WebKit');
+  assert.equal(response.headers.get('content-length'),'0','empty denial must not be a compressed chunked stream');
+ }
+ await checkSignOut(await request('/api/training/bootstrap',undefined,statusOnly));
+ assert.ok((await (await request('/api/progress/monthly',undefined,statusOnly)).json()).error);
  await json('/auth/send',{email:'first@example.test'});
  const pending=await json('/auth/pending',{});
  assert.equal(pending.pending,true);assert.equal(pending.email,'first@example.test');
@@ -149,6 +160,7 @@ try{
   assert.equal(denied.status,401,method+' '+url+' must reject an account change');
   assert.match(denied.headers.get('cache-control'),/no-store/);
   assert.deepEqual(Object.keys(await denied.json()),['error']);
+  await checkSignOut(await request(url,payload,{...staleOwner,...statusOnly},method));
  }
  const checked=await json('/api/training/bootstrap');
  assert.deepEqual(checked.favorites,bootstrap.favorites);

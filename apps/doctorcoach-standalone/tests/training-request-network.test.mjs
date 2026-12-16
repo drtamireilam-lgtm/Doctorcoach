@@ -100,3 +100,16 @@ for(const status of [401,403])test('training rejects HTTP '+status+' at headers 
   assert.equal(cancelled,false);
  }finally{clearTimeout(timer);end.resolve();}
 });
+
+test('training requests opt into bodyless sign-out across bootstrap, split reads and writes',async()=>{
+ const calls=[];
+ const r=fixture(async(url,init)=>{
+  calls.push([url,init.headers?.['X-DC-Empty-401']]);
+  if(url==='/api/training/bootstrap')return Response.json({}, {status:404});
+  return new Response(null,{status:401});
+ });
+ await assert.rejects(r.bootstrap(3500),e=>e.status===401);
+ await assert.rejects(r('/api/training','PATCH',{action:'set'}),e=>e.status===401);
+ assert.deepEqual(calls.map(([url])=>url),['/api/training/bootstrap','/api/program','/api/training','/api/logs','/api/favorites','/api/training']);
+ for(const [url,flag] of calls)assert.equal(flag,'1',url);
+});
