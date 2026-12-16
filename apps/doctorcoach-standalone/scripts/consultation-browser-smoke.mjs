@@ -12,9 +12,9 @@ import {appointmentDate,israelAppointmentTime} from '../lib/appointments.ts';
 const require=createRequire(import.meta.url),wr=require.resolve('wrangler/package.json'),{build}=createRequire(wr)('esbuild');
 const root=fileURLToPath(new URL('../',import.meta.url)),evidence=root+'/.sites-runtime/consultation-evidence';await mkdir(evidence,{recursive:true});
 await build({entryPoints:[root+'/tests/fixtures/consultation-browser.tsx'],outfile:evidence+'/fixture.js',bundle:true,conditions:['style'],platform:'browser',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'}});
-let db,calendar,events,providerFail;const cleanups=[];
+let db,calendar,events,providerFail,publicEvent=false;const cleanups=[];
 const calendarConfig={clientId:'synthetic',ownerEmail:doctor.email,adminEmails:doctor.email,encryptionKey:randomBytes(32).toString('base64url')};
-async function google(url,init={}){if(url.endsWith('/token'))return Response.json({access_token:'synthetic',refresh_token:'synthetic',scope:CALENDAR_SCOPE});if(url.endsWith('/userinfo'))return Response.json({email:doctor.email,verified_email:true});if(providerFail)return Response.json({error:'SYNTHETIC FAILURE'},{status:503});const id=new URL(url).pathname.split('/').at(-1);if(init.method==='POST'||init.method==='PUT'){const body=JSON.parse(init.body);events.set(body.id,{...body,etag:'"synthetic"'});return Response.json({id:body.id});}if(init.method==='DELETE'){events.delete(id);return new Response(null,{status:204});}return events.has(id)?Response.json(events.get(id)):Response.json({}, {status:404});}
+async function google(url,init={}){if(url.endsWith('/token'))return Response.json({access_token:'synthetic',refresh_token:'synthetic',scope:CALENDAR_SCOPE});if(url.endsWith('/userinfo'))return Response.json({email:doctor.email,verified_email:true});if(providerFail)return Response.json({error:'SYNTHETIC FAILURE'},{status:503});const id=new URL(url).pathname.split('/').at(-1);if(init.method==='POST'||init.method==='PUT'){const body=JSON.parse(init.body);events.set(body.id,{...body,visibility:publicEvent?'public':body.visibility,etag:'"synthetic"'});return Response.json({id:body.id});}if(init.method==='DELETE'){events.delete(id);return new Response(null,{status:204});}return events.has(id)?Response.json(events.get(id)):Response.json({}, {status:404});}
 
 async function reset(){for(const close of cleanups.splice(0))close();db=platform({after:fn=>cleanups.push(fn)});events=new Map();providerFail=true;calendar=googleCalendarStore(db.db,calendarConfig,google);await calendar.credentials(doctor,'SYNTHETIC-SECRET',0);const begin=await calendar.begin(doctor);await calendar.finish(doctor,begin.state,begin.state,'synthetic');for(const [name,state] of [['Pending Synthetic','requested'],['Upcoming Synthetic','scheduled'],['Overdue Synthetic','scheduled'],['Absent Synthetic','scheduled'],['Completed Synthetic','completed'],['Cancelled Synthetic','cancelled'],['NoShow Synthetic','no_show']]){const a=await db.appointments.create(client,{id:randomUUID(),clientName:name,serviceId:'medical-video',expectedPrice:30000,preference:'Synthetic preference'});db.sql.prepare('UPDATE care_appointments SET state=?,starts_at=?,ends_at=? WHERE id=?').run(state,name.startsWith('Upcoming')?'2090-01-01T10:00:00Z':'2000-01-01T10:00:00Z',name.startsWith('Upcoming')?'2090-01-01T10:30:00Z':'2000-01-01T10:30:00Z',a.id);}}
 await reset();
@@ -45,6 +45,23 @@ try{for(const lang of ['he','en'])for(const width of [390,1440]){
  await page.getByRole('heading',{name:en?'Pending consultations (0)':'ממתינים לאישור (0)',exact:true}).waitFor();
  const approved=page.locator('.appointment-card').filter({hasText:'Pending Synthetic'});
  await approved.getByText(en?'The consultation was approved, but Google Calendar synchronization failed.':'הייעוץ אושר, אך הסנכרון ל-Google Calendar נכשל.',{exact:true}).waitFor();assert.equal(events.size,0);await page.screenshot({path:evidence+'/'+lang+'-'+width+'-calendar-failed.png',fullPage:true});providerFail=false;await approved.getByRole('button',{name:en?'Retry Calendar sync':'סנכרן שוב ליומן',exact:true}).click();await approved.getByText(en?'Synchronized':'סונכרן',{exact:false}).waitFor();assert.equal(events.size,1);const persisted=db.sql.prepare("SELECT event_id,last_synced_at FROM google_calendar_sync WHERE appointment_id=(SELECT id FROM care_appointments WHERE client_name='Pending Synthetic')").get();assert.ok(persisted.event_id);assert.ok(persisted.last_synced_at);providerFail=true;await approved.getByRole('button',{name:en?'Retry Calendar sync':'סנכרן שוב ליומן',exact:true}).click();await approved.getByText(en?'The consultation was approved, but Google Calendar synchronization failed.':'הייעוץ אושר, אך הסנכרון ל-Google Calendar נכשל.',{exact:true}).waitFor();providerFail=false;await approved.getByRole('button',{name:en?'Retry Calendar sync':'סנכרן שוב ליומן',exact:true}).click();await approved.getByText(en?'Synchronized':'סונכרן',{exact:false}).waitFor();assert.equal(events.size,1);await page.screenshot({path:evidence+'/'+lang+'-'+width+'-calendar-synced.png',fullPage:true});
+
+ // Even after a prior good receipt, a matching time and ID alone cannot
+ // confirm the privacy of a new write. The appointment remains scheduled.
+ const retrySync=approved.getByRole('button',{name:en?'Retry Calendar sync':'סנכרן שוב ליומן',exact:true});
+ const privacyWarning=approved.getByText(en?'Could not verify that this event is private. Check its privacy settings in Google Calendar and try again.':'לא ניתן לאמת שהאירוע פרטי. בדקו את הגדרות הפרטיות שלו ב־Google Calendar ונסו שוב.',{exact:true});
+ publicEvent=true;
+ await retrySync.click();
+ await privacyWarning.waitFor();
+ assert.equal(events.get(persisted.event_id).visibility,'public');
+ assert.equal(await approved.getByText(en?'Synchronized':'סונכרן',{exact:false}).count(),0);
+ publicEvent=false;
+ await retrySync.click();
+ await privacyWarning.waitFor({state:'detached'});
+ await approved.getByText(en?'Synchronized':'סונכרן',{exact:false}).waitFor();
+ assert.equal(events.size,1);
+ assert.equal(events.get(persisted.event_id).visibility,'private');
+ console.log('PASS Calendar privacy warning and same-event repair',lang,width);
 
  await approved.getByRole('button',{name:en?'Reschedule consultation':'שינוי מועד',exact:true}).click();
  await approved.locator('input[type="datetime-local"]').fill('2090-01-03T12:00');

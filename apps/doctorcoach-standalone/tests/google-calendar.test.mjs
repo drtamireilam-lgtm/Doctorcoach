@@ -173,3 +173,37 @@ test('Calendar cancellation feedback keeps the local cancellation distinct from 
  }
  assert.match(feedback('retryCalendar','synced','cancel_requested'),/נשמר וסונכרן/);
 });
+
+for(const [field,value] of [['visibility','public'],['visibility','default'],['visibility',undefined],['status','tentative'],['status',undefined]]){
+ test('Calendar refuses an unverified event with '+field+'='+value+' and repairs it without duplication',async t=>{
+  const p=platform(t),g=provider();
+  let fault=true;
+  const f=async(url,init)=>{
+   const response=await g.f(url,init);
+   if(!url.includes('/events'))return response;
+   if(fault&&init.method==='POST'){
+    const event=g.events.get(JSON.parse(init.body).id);
+    event[field]=value;
+   }
+   if((init.method??'GET')!=='GET'||!response.ok)return response;
+   const event=await response.json();
+   const fields=new URL(url).searchParams.get('fields').split(',');
+   return Response.json(Object.fromEntries(fields.map(key=>[key,event[key]])));
+  };
+  const {s}=await linked(p,{...g,f}),a=await scheduled(p),id=await calendarEventId(a.id);
+  const receipt=()=>p.sql.prepare('SELECT synced_version,last_synced_at,last_error_code FROM google_calendar_sync WHERE appointment_id=?').get(a.id);
+  const previous=receipt();
+  assert.equal((await s.sync(a.id)).status,'error');
+  assert.equal((await s.statuses([a.id]))[a.id],'error');
+  assert.deepEqual({...receipt()},{...previous,last_error_code:'unverified'});
+  assert.ok((await s.pendingIds()).includes(a.id));
+  assert.equal(p.sql.prepare('SELECT state FROM care_appointments WHERE id=?').get(a.id).state,'scheduled');
+  fault=false;
+  assert.equal((await s.sync(a.id,undefined,true)).status,'synced');
+  assert.equal(receipt().synced_version,a.version);
+  assert.equal(g.events.size,1);
+  assert.equal(g.events.get(id).visibility,'private');
+  assert.equal(g.events.get(id).status,'confirmed');
+  assert.deepEqual(g.calls.filter(c=>c.url.includes('/events')&&c.method!=='GET').map(c=>c.method),['POST','PUT']);
+ });
+}

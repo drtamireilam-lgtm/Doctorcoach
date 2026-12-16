@@ -118,6 +118,8 @@ for(const [he,en] of [
  ["הייעוץ נשמר. הסנכרון ל־Google Calendar עדיין ממתין.", "The consultation was saved. Google Calendar synchronization is still pending."],
  ["הייעוץ בוטל באפליקציה. ביטול האירוע ב־Google Calendar עדיין ממתין לאימות.", "The consultation was cancelled in the app. Google Calendar cancellation is awaiting verification."],
  ["הייעוץ בוטל באפליקציה. ביטול האירוע ב־Google Calendar לא אומת.", "The consultation was cancelled in the app. Google Calendar cancellation could not be verified."],
+ ["לא ניתן לאמת שהאירוע פרטי. בדקו את הגדרות הפרטיות שלו ב־Google Calendar ונסו שוב.", "Could not verify that this event is private. Check its privacy settings in Google Calendar and try again."],
+ ["שמירת האירוע והמועד טרם אומתה ב־Google. יש לנסות שוב.", "Could not verify the confirmed event and its time in Google Calendar. Try again."],
  ["ביטול האירוע טרם אומת ב־Google.", "Google has not yet confirmed the event cancellation."],
  ["האירוע ביומן אינו תואם לתור. נדרשת בדיקה ידנית.", "The calendar event does not match the appointment. Check it manually."],
  ["הסנכרון ל־Google Calendar לא הושלם. הייעוץ נשמר באפליקציה.", "Google Calendar synchronization did not complete. The consultation remains saved in the app."],

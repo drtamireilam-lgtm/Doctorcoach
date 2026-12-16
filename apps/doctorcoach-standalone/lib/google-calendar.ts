@@ -100,10 +100,13 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
     else{const body=JSON.stringify(calendarPayload(a!,eventId));result=await google(found.ok?url+'?sendUpdates=none':root+'?sendUpdates=none',{method:found.ok?'PUT':'POST',headers:{...headers,...(found.ok&&typeof found.json.etag==='string'?{'If-Match':found.json.etag}:{})},body});}
     if(result&&!result.ok)throw calendarProviderError(result.status);
     if(task.operation==='upsert'&&result?.json.id!==eventId)throw new TrainingError('Google לא החזיר אישור אירוע תואם. יש לנסות שוב.',502);
-    const receipt=await google(url+'?fields=id,status,extendedProperties,start,end');
+    const fields=operation==='delete'?'id,status,extendedProperties':'id,status,visibility,extendedProperties,start,end';
+    const receipt=await google(url+'?fields='+fields);
     if(task.operation==='delete'){if(![404,410].includes(receipt.status)&&!(receipt.ok&&receipt.json?.status==='cancelled'&&calendarIdentityMatches(receipt.json,eventId,id,true)))throw new TrainingError('ביטול האירוע טרם אומת ב־Google.',502);}
     else{const expected=calendarPayload(a!,eventId),actual=receipt.json;
-     if(!receipt.ok||!calendarIdentityMatches(actual,eventId,id,false)||actual.status==='cancelled'||!calendarTimeMatches(actual.start,expected.start)||!calendarTimeMatches(actual.end,expected.end))throw new TrainingError('שמירת האירוע והמועד טרם אומתה ב־Google. יש לנסות שוב.',502);
+     if(!receipt.ok||!calendarIdentityMatches(actual,eventId,id,false))throw new TrainingError('שמירת האירוע והמועד טרם אומתה ב־Google. יש לנסות שוב.',502);
+     if(actual.visibility!==expected.visibility)throw new TrainingError('לא ניתן לאמת שהאירוע פרטי. בדקו את הגדרות הפרטיות שלו ב־Google Calendar ונסו שוב.',502);
+     if(actual.status!==expected.status||!calendarTimeMatches(actual.start,expected.start)||!calendarTimeMatches(actual.end,expected.end))throw new TrainingError('שמירת האירוע והמועד טרם אומתה ב־Google. יש לנסות שוב.',502);
     }
     // A request already in transit can still finish. Never stamp its receipt
     // or failure onto a newer operation. The next sync uses the stable event ID.
