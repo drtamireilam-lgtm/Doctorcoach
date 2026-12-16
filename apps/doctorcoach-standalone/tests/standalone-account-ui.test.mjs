@@ -5,10 +5,10 @@ import {authPage} from '../standalone/page.ts';
 import {legacyLinkPage} from '../standalone/legacy-link-page.ts';
 const script=html=>html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
 const flush=async()=>{for(let n=0;n<4;n++)await new Promise(resolve=>setImmediate(resolve));};
-async function ui({incoming='',responses={},isolatedStaging=false,globals={}}={}){
- const response=authPage({signout:false,returnTo:'/#program',english:false,isolatedStaging}),html=await response.text(),nodes=new Map(),calls=[],redirects=[];
+async function ui({incoming='',responses={},isolatedStaging=false,globals={},signout=false,english=false}={}){
+ const response=authPage({signout,returnTo:'/#program',english,isolatedStaging}),html=await response.text(),nodes=new Map(),calls=[],redirects=[];
  for(const m of html.matchAll(/id="([^"]+)"/g))nodes.set(m[1],{hidden: new RegExp('id="'+m[1]+'" hidden').test(html),disabled:false,value:'',textContent:'',listeners:{},addEventListener(event,fn){this.listeners[event]=fn;},focus(){this.focused=true;},scrollIntoView(){this.scrolled=true;}});
- for(const id of ['email-form','code-form','new-form','link-form']){const node=nodes.get(id),fields={email:{value:'new@example.test',focus(){}},code:{value:'123456',focus(){}},confirmed:{checked:false}};node.fields=fields;node.elements={namedItem:name=>fields[name]};node.querySelector=selector=>selector.includes('code')?fields.code:selector.includes('email')?fields.email:{disabled:false};}
+ for(const id of ['email-form','code-form','new-form','link-form']){const node=nodes.get(id);if(!node)continue;const fields={email:{value:'new@example.test',focus(){}},code:{value:'123456',focus(){}},confirmed:{checked:false}};node.fields=fields;node.elements={namedItem:name=>fields[name]};node.querySelector=selector=>selector.includes('code')?fields.code:selector.includes('email')?fields.email:{disabled:false};}
  const location={hash:incoming?'#legacy_proof='+encodeURIComponent(incoming):'',pathname:'/auth/signin',search:'',assign:url=>redirects.push(url)};
  const history={replaceState(){location.hash='';}};
  const context={AbortController,setTimeout,clearTimeout,...globals,URL,URLSearchParams,Date,Error,Object,encodeURIComponent,location,history,setInterval(){},document:{getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[...nodes.values()]},fetch:async(path,init)=>{calls.push([path,JSON.parse(init.body)]);const value=responses[path]??(path==='/auth/status'?{status:401}:{});if(typeof value==='function')return value(init);return {ok:!value.status||value.status<400,status:value.status||200,json:async()=>value};}};
@@ -364,4 +364,43 @@ test('social sign-in keeps email available if the provider destination is not HT
  assert.equal(f.nodes.get('email-form').hidden,false);
  assert.equal(f.nodes.get('oauth-apple').disabled,false);
  assert.match(f.nodes.get('oauth-status').textContent,/קוד/);
+});
+
+for(const signout of [true,false])for(const english of [false,true])test('interrupted '+(signout?'sign-out':'account switch')+' waits for manual retry and confirmed logout '+(english?'EN':'HE'),async()=>{
+ const timers=new Map(),events=[];
+ const globals={
+  setTimeout(fn,ms){timers.set(fn,ms);return fn;},
+  clearTimeout(fn){timers.delete(fn);},
+  BroadcastChannel:class{postMessage(signal){events.push(signal);}close(){}}
+ };
+ let signal;
+ const responses={'/auth/status':{authenticated:true,linked:false},'/auth/logout':init=>{
+  signal=init.signal;
+  const wait=()=>new Promise((_,reject)=>signal?.addEventListener('abort',()=>reject(new Error('aborted')),{once:true}));
+  return english?{ok:true,json:wait}:wait();
+ }};
+ const f=await ui({responses,globals,signout,english,isolatedStaging:true});
+ const id=signout?'logout':'account-signout',button=f.nodes.get(id),message=f.nodes.get('message');
+ const requests=()=>f.calls.filter(([path])=>path==='/auth/logout').length;
+ await Promise.all([f.event(id),f.event(id)]);
+ assert.equal(requests(),1);
+ assert.equal(button.disabled,true);
+ assert.equal(timers.size,1);
+ const [[expire,ms]]=timers;
+ assert.ok(ms>0&&ms<=20000);
+ expire();await flush();
+ assert.equal(signal.aborted,true);
+ assert.equal(timers.size,0);
+ assert.equal(button.disabled,false);
+ assert.equal(message.scrolled,true);
+ assert.match(message.textContent,english?/sign-out.*not confirmed/i:/לא התקבל אישור יציאה/);
+ assert.equal(requests(),1);
+ assert.deepEqual(events,[]);
+ assert.deepEqual(f.redirects,[]);
+ responses['/auth/logout']={signedOut:true};
+ await Promise.all([f.event(id),f.event(id)]);
+ assert.equal(requests(),2);
+ assert.equal(timers.size,0);
+ assert.deepEqual(events,['signed-out']);
+ assert.deepEqual(f.redirects,[signout?'/#program':'/auth/signin?lang='+(english?'en':'he')+'&return_to=%2F%23program']);
 });

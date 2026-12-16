@@ -34,6 +34,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  const labels=english?{
  title:signout?'Sign out':'Welcome to DoctorCoach',intro:'Choose an available sign-in option or a code sent to your email. Connect an existing account after sign-in.',
  email:'Email address',send:'Continue with Email',code:'Code from your email',verify:'Continue',logout:'Sign out',cancel:'Back to DoctorCoach',
+ logoutInterrupted:'Sign-out was not confirmed. Your account may still be open. Check your connection and try signing out again.',
  mismatch:'The current session does not match this email. Sign out to start again.',
  check:'Check sign-in status',interrupted:'No confirmation received. Check sign-in status before trying again. This will not send another code.',
  pending:'A code is pending. Enter the latest code from your email.',noCode:'No active code found for this email. You can request a new one.',
@@ -47,6 +48,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  }:{
  title:signout?'יציאה מהחשבון':'ברוכים הבאים ל־DoctorCoach',intro:'בחרו אפשרות כניסה זמינה או קוד שנשלח למייל. אחרי הכניסה אפשר לחבר את החשבון הקיים שלכם.',
  email:'כתובת אימייל',send:'המשך עם דוא"ל',code:'הקוד שקיבלתם במייל',verify:'המשך',logout:'יציאה מהחשבון',cancel:'חזרה ל־DoctorCoach',
+ logoutInterrupted:'לא התקבל אישור יציאה. ייתכן שהחשבון עדיין מחובר. בדקו את החיבור ונסו לצאת שוב.',
  mismatch:'החשבון המחובר אינו תואם לכתובת הזאת. כדי להתחיל מחדש יש לצאת מהחשבון.',
  check:'בדיקת מצב הכניסה',interrupted:'לא התקבל אישור. בדקו את מצב הכניסה לפני ניסיון נוסף. הבדיקה לא תשלח קוד חדש.',
  pending:'יש קוד פעיל. הזינו את הקוד האחרון שקיבלתם במייל.',noCode:'לא נמצא קוד פעיל לכתובת הזאת. אפשר לבקש קוד חדש.',
@@ -198,8 +200,15 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  }
  ${sessionNotifier}
  async function logout(destination='/auth/signin?lang=${lang}&return_to='+encodeURIComponent(target)){
-  const receipt=await call('/auth/logout',{});
-  if(receipt.signedOut!==true)throw new Error('Sign-out not confirmed');
+  // A dropped reply cannot confirm sign-out. Only the user may retry.
+  let receipt;
+  try{receipt=await timedCall('/auth/logout',{},20000);}
+  catch{/* A network or HTTP error leaves the session state unknown. */}
+  if(receipt?.signedOut!==true){
+   message.textContent=labels.logoutInterrupted;
+   message.scrollIntoView({block:'nearest'});
+   return;
+  }
   notifySessionChange('${signoutSignal}');
   incoming='';
   location.assign(destination);
