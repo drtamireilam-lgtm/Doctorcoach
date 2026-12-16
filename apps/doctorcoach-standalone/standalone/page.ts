@@ -30,7 +30,7 @@ export function oauthCompletion(origin:string,destination:string,english:boolean
 
 export function authPage({signout,returnTo,english,isolatedStaging=false}:{signout:boolean;returnTo:string;english:boolean;isolatedStaging?:boolean}){
  const nonce=crypto.randomUUID(),lang=english?'en':'he';
- const oauthLabels=english?{google:'Continue with Google',apple:'Continue with Apple',or:'Or sign in by email',checking:'Checking sign-in options…',pending:'Awaiting provider setup',ready:'Choose an available sign-in option, or use an email code.',failed:'Social sign-in could not be completed. Try again or use an email code.',cancelled:'Sign-in was canceled. You can try again or use an email code.'}:{google:'המשך עם Google',apple:'המשך עם Apple',or:'או כניסה בקוד לדוא״ל',checking:'בודקים אפשרויות כניסה…',pending:'ממתין להגדרת הספק',ready:'בחרו אפשרות כניסה זמינה, או היכנסו עם קוד לדוא״ל.',failed:'הכניסה דרך הספק לא הושלמה. נסו שוב או היכנסו עם קוד לדוא״ל.',cancelled:'הכניסה בוטלה. אפשר לנסות שוב או להיכנס עם קוד לדוא״ל.'};
+ const oauthLabels=english?{google:'Continue with Google',apple:'Continue with Apple',or:'Or sign in by email',checking:'Checking sign-in options…',pending:'Awaiting provider setup',unknown:'Availability unknown',discoveryFailed:'Could not check Google and Apple availability. Use an email code or reload to check again.',ready:'Choose an available sign-in option, or use an email code.',failed:'Social sign-in could not be completed. Try again or use an email code.',cancelled:'Sign-in was canceled. You can try again or use an email code.'}:{google:'המשך עם Google',apple:'המשך עם Apple',or:'או כניסה בקוד לדוא״ל',checking:'בודקים אפשרויות כניסה…',pending:'ממתין להגדרת הספק',unknown:'הזמינות אינה ידועה',discoveryFailed:'לא ניתן לבדוק את הזמינות של Google ו־Apple. אפשר להיכנס עם קוד במייל או לרענן לבדיקה חוזרת.',ready:'בחרו אפשרות כניסה זמינה, או היכנסו עם קוד לדוא״ל.',failed:'הכניסה דרך הספק לא הושלמה. נסו שוב או היכנסו עם קוד לדוא״ל.',cancelled:'הכניסה בוטלה. אפשר לנסות שוב או להיכנס עם קוד לדוא״ל.'};
  const labels=english?{
  title:signout?'Sign out':'Welcome to DoctorCoach',intro:'Choose an available sign-in option or a code sent to your email. Connect an existing account after sign-in.',
  email:'Email address',send:'Continue with Email',code:'Code from your email',verify:'Continue',logout:'Sign out',cancel:'Back to DoctorCoach',
@@ -109,15 +109,19 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   feedback(notice);tick();
  }
  let interruptedPath='';
- async function emailAction(path,body,confirmation){
+ async function timedCall(path,body,timeout){
   const controller=new AbortController();
-  const timer=setTimeout(()=>controller.abort(),30000);
+  const timer=setTimeout(()=>controller.abort(),timeout);
+  try{return await call(path,body,controller.signal);}
+  finally{clearTimeout(timer);}
+ }
+ async function emailAction(path,body,confirmation){
   try{
-   const receipt=await call(path,body,controller.signal);
+   const receipt=await timedCall(path,body,30000);
    if(receipt?.[confirmation]===true)return receipt;
   }catch(error){
    if(error.status)throw error;
-  }finally{clearTimeout(timer);}
+  }
   // The server may already have set a challenge or session cookie. Never replay the action.
   interruptedPath=path;
   el('code-form').querySelector('[name=code]').value='';
@@ -148,8 +152,33 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   });
  });
  el('resend')?.addEventListener('click',()=>{if(Date.now()>=resendAt)void work(send);});
- async function loadProviders(){try{const available=await call('/auth/providers',{});for(const provider of ['google','apple']){oauthProviders[provider]=available[provider]===true;el('oauth-'+provider+'-state').textContent=oauthProviders[provider]?'':oauthLabels.pending;}el('oauth-status').textContent=oauthLabels.ready;}catch{for(const provider of ['google','apple'])el('oauth-'+provider+'-state').textContent=oauthLabels.pending;}controls();}
- for(const provider of ['google','apple'])el('oauth-'+provider)?.addEventListener('click',()=>{if(!oauthProviders[provider])return;void work(async()=>{const r=await call('/auth/oauth/start',{provider,returnTo:target,english:${english}});location.assign(r.url);});});
+ async function loadProviders(){
+  let available;
+  try{available=await timedCall('/auth/providers',{},15000);}
+  catch{/* Email remains usable even if provider discovery stalls. */}
+  for(const provider of ['google','apple']){
+   oauthProviders[provider]=available?.[provider]===true;
+   el('oauth-'+provider+'-state').textContent=oauthProviders[provider]?'':available?oauthLabels.pending:oauthLabels.unknown;
+  }
+  el('oauth-status').textContent=available?oauthLabels.ready:oauthLabels.discoveryFailed;
+  controls();
+ }
+ for(const provider of ['google','apple'])el('oauth-'+provider)?.addEventListener('click',()=>{
+  if(!oauthProviders[provider])return;
+  void work(async()=>{
+   const status=el('oauth-status');
+   status.textContent='';
+   try{
+    const r=await timedCall('/auth/oauth/start',{provider,returnTo:target,english:${english}},15000);
+    const destination=new URL(r.url);
+    if(destination.protocol!=='https:')throw new Error('Invalid sign-in destination');
+    location.assign(destination.href);
+   }catch(error){
+    status.textContent=error.status===429?labels.limited:error.status===503?labels.unavailable:oauthLabels.failed;
+    status.scrollIntoView({block:'nearest'});
+   }
+  });
+ });
  el('switch-email')?.addEventListener('click',()=>{
   el('code-form').hidden=true;
   el('code-form').querySelector('[name=code]').value='';

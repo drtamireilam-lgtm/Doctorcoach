@@ -293,3 +293,75 @@ test('rechecking after a lost verification response cannot accept another tab’
  assert.equal(f.nodes.get('restart').hidden,false);
  assert.ok(!f.calls.some(([p])=>p==='/auth/logout'));
 });
+
+for(const stage of ['discovery','google','apple'])test('stalled social sign-in keeps email available without replay: '+stage,async()=>{
+ const timers=new Map();
+ const globals={
+  setTimeout(fn,ms){timers.set(fn,ms);return fn;},
+  clearTimeout(fn){timers.delete(fn);}
+ };
+ const responses={'/auth/providers':{google:true,apple:true},'/auth/send':{sent:true}};
+ const discovery=stage==='discovery',path=discovery?'/auth/providers':'/auth/oauth/start';
+ let signal;
+ responses[path]=init=>{
+  signal=init.signal;
+  const wait=()=>new Promise((_,reject)=>signal?.addEventListener('abort',()=>reject(Error('aborted')),{once:true}));
+  return stage==='google'?wait():{ok:true,json:wait};
+ };
+ if(stage==='apple')responses['/auth/pending']={pending:true,email:'new@example.test',resendAt:Date.now()+60000};
+ const f=await ui({globals,responses,isolatedStaging:true});
+ const node=id=>f.nodes.get(id);
+ if(!discovery){
+  if(stage==='apple')node('code-form').fields.code.value='123456';
+  await Promise.all([f.event('oauth-'+stage),f.event('oauth-'+stage)]);
+  assert.equal(node('oauth-google').disabled,true);
+ }
+ assert.equal(timers.size,1);
+ const [[expire,ms]]=timers;
+ assert.ok(ms>0&&ms<=20000);
+ expire();await flush();
+ assert.equal(signal.aborted,true);
+ assert.equal(timers.size,0);
+ assert.equal(node('oauth-google').disabled,discovery);
+ assert.equal(node('oauth-apple').disabled,discovery);
+ assert.match(node('oauth-status').textContent,/קוד/);
+ assert.equal(f.calls.filter(([p])=>p===path).length,1);
+ assert.ok(!f.calls.some(([p])=>p==='/auth/send'||p==='/auth/verify'));
+ assert.deepEqual(f.redirects,[]);
+ if(stage==='apple'){
+  assert.equal(node('code-form').hidden,false);
+  assert.equal(node('code-form').fields.code.value,'123456');
+  assert.equal(node('resend').disabled,true);
+  responses['/auth/verify']={authenticated:true,linked:true};
+  await f.event('code-form','submit');
+  assert.deepEqual(f.redirects,['/#program']);
+ }else{
+  await f.event('email-form','submit');
+  assert.equal(node('code-form').hidden,false);
+  assert.equal(f.calls.filter(([p])=>p==='/auth/send').length,1);
+ }
+});
+
+test('missing provider destination allows manual retry with the original route',async()=>{
+ const responses={'/auth/providers':{google:true},'/auth/oauth/start':{}};
+ const f=await ui({responses,isolatedStaging:true});
+ await f.event('oauth-google');
+ assert.deepEqual(f.redirects,[]);
+ assert.equal(f.nodes.get('oauth-google').disabled,false);
+ assert.equal(f.nodes.get('oauth-apple').disabled,true);
+ const url='https://auth.example.test/auth/v1/authorize?provider=google';
+ responses['/auth/oauth/start']={url};
+ await f.event('oauth-google');
+ assert.deepEqual(f.redirects,[url]);
+ assert.deepEqual(f.calls.filter(([p])=>p==='/auth/oauth/start').map(([,b])=>b),Array(2).fill({provider:'google',returnTo:'/#program',english:false}));
+});
+
+test('social sign-in keeps email available if the provider destination is not HTTPS',async()=>{
+ const responses={'/auth/providers':{apple:true},'/auth/oauth/start':{url:'http://auth.example.test/authorize'}};
+ const f=await ui({responses,isolatedStaging:true});
+ await f.event('oauth-apple');
+ assert.deepEqual(f.redirects,[]);
+ assert.equal(f.nodes.get('email-form').hidden,false);
+ assert.equal(f.nodes.get('oauth-apple').disabled,false);
+ assert.match(f.nodes.get('oauth-status').textContent,/קוד/);
+});

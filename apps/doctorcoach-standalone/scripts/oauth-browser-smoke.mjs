@@ -5,7 +5,7 @@ import {chromium} from '@playwright/test';
 import {authPage} from '../standalone/page.ts';
 import assert from 'node:assert/strict';
 const evidence=resolve(process.env.DC_OAUTH_EVIDENCE??'../../../../outputs/oauth-local');await mkdir(evidence,{recursive:true});
-let available={google:false,apple:false},starts=[];
+let available={google:false,apple:false},starts=[],stallStart=false;
 const server=createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://127.0.0.1');
@@ -19,6 +19,10 @@ const server=createServer(async(req,res)=>{
   if(url.pathname==='/auth/pending'){res.end('{"pending":false}');return;}
   if(url.pathname==='/auth/oauth/start'){
    let raw='';for await(const part of req)raw+=part;starts.push(JSON.parse(raw));
+   if(stallStart){
+    res.write('{"url":"');
+    return;
+   }
    // Simulate a provider outage: the real UI must unlock and preserve email OTP.
    res.statusCode=503;res.end('{"error":"Provider unavailable"}');return;
   }
@@ -97,6 +101,30 @@ try{
   await page.unroute('**/auth/verify');
  }
  checks.push('HE/EN email code feedback stays in view at 320 × 568 and clears on email switch');
+ // Leave the local response body incomplete until the browser aborts the request.
+ stallStart=true;
+ await page.clock.install();
+ for(const [lang,provider] of [['he','google'],['en','apple']]){
+  await page.goto(origin+'/auth/signin?lang='+lang);
+  const email=page.locator('[name=email]'),submit=page.locator('#email-form button');
+  await email.fill('timeout@example.test');
+  const before=starts.length;
+  const response=page.waitForResponse(r=>r.url()===origin+'/auth/oauth/start');
+  await page.locator('#oauth-'+provider).click();
+  await response;
+  assert.equal(await submit.isEnabled(),false);
+  await page.clock.fastForward(20000);
+  await page.locator('#oauth-status').filter({hasText:lang==='he'?'קוד':'email code'}).waitFor({timeout:3000});
+  assert.equal(await submit.isEnabled(),true);
+  assert.equal(await email.inputValue(),'timeout@example.test');
+  assert.equal(starts.length,before+1);
+  assert.equal(starts.at(-1).provider,provider);
+  await page.route('**/auth/send',route=>route.fulfill({json:{sent:true}}));
+  await submit.click();
+  await page.locator('[name=code]').waitFor();
+  await page.unroute('**/auth/send');
+ }
+ checks.push('stalled Google and Apple responses release email entry without repeating sign-in');
  assert.deepEqual(errors,[]);checks.push('no browser JavaScript errors');
  const report={scope:'Real authPage UI with isolated HTTP provider fixture, not a real Google/Apple login',origin,node:process.version,browser:browser.version(),checks,errors};
  await writeFile(resolve(evidence,'checks.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
