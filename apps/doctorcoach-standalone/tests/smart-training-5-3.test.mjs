@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {setAutosaveAction} from '../lib/set-autosave.ts';
 import {sessionOpeningLoad} from '../lib/session-opening-load.ts';
 import {workoutActionState} from '../lib/workout-action-state.ts';
 import {defaultPrescription} from '../lib/training.ts';
@@ -64,7 +65,27 @@ test('action overview shares the multi-session estimate and withholds stale save
  i.results[0]={done:true,amount:5,weight:100,actualRpe:9};i.results[1]={done:false,amount:5,weight:105,weightSource:'automatic',actualRpe:null};s.completedSets=1;
  assert.equal(workoutActionState(s,[]).reference,null);
 });
-test('explicit first-set choice persists as manual without altering prescribed plan or marking it complete',async t=>{
+test('opening estimate follows the active first-set range, including coached overrides and high reps',()=>{
+ const coached={planMode:'coached',programId:'p'};
+ const i={...plan(8),setReps:[{min:4,max:6},{min:8,max:8}]};
+ const rows=['2026-11-20','2026-11-25'].map(day=>prior(i,day,[100,100],[6,6],coached));
+ for(const row of rows)row.items[0].results[0].amount=6;
+ for(const amount of [3,7,8,20,null,4.5]){
+  i.results[0].amount=amount;
+  assert.equal(evaluate(i,rows,coached).weight,null);
+  assert.equal(workoutActionState(current(i,coached),rows).reference,null);
+ }
+ for(const amount of [4,5,6]){
+  i.results[0].amount=amount;
+  assert.equal(evaluate(i,rows,coached).weight,102.5);
+ }
+ const high=plan(15),history=[prior(high,'2026-11-20'),prior(high,'2026-11-25')];
+ high.results[0].amount=16;
+ assert.equal(evaluate(high,history).weight,null);
+ high.results[0].amount=15;
+ assert.equal(evaluate(high,history).weight,102.5);
+});
+test('rep autosave and reload recheck opening eligibility before a manual choice without changing the plan',async t=>{
  const f=platform(t);await f.connect();await f.training.savePlan(client.userId,{...defaultPrescription('goblet'),sets:2,reps:5,weight:100,targetRpe:8});
  for(let n=0;n<2;n++){
   let h=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
@@ -75,6 +96,18 @@ test('explicit first-set choice persists as manual without altering prescribed p
  let s=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
  const feed=await f.training.feed(client.userId),trend=sessionOpeningLoad(feed.active.items[0],feed.active,feed.history);
  assert.equal(trend.weight,102.5);assert.equal(trend.evidence.length,2);assert.equal(feed.active.items[0].results[0].weight,100);
+ // An in-progress rep edit can be saved before the trainee chooses a weight.
+ for(const amount of [20,5]){
+  const item=s.items[0];
+  const edit=setAutosaveAction(item,0,{...item.results[0],amount,targetRpe:8});
+  s=await f.training.patch(client.userId,{id:s.id,version:s.version,...edit});
+  const {active,history}=await f.training.feed(client.userId);
+  const updated=sessionOpeningLoad(active.items[0],active,history);
+  assert.equal(updated.weight,amount===20?null:102.5);
+  assert.equal(workoutActionState(active,history).reference?.weight??null,updated.weight);
+  assert.equal(active.items[0].results[0].weight,100);
+  assert.equal(active.items[0].results[0].done,false);
+ }
  s=await f.training.patch(client.userId,{id:s.id,version:s.version,action:'set',exerciseId:'goblet',setIndex:0,done:false,amount:5,weight:trend.weight,weightSource:'manual'});
  const saved=(await f.training.feed(client.userId)).active.items[0];assert.equal(saved.results[0].weight,102.5);assert.equal(saved.results[0].done,false);assert.equal(saved.results[0].weightSource,'manual');assert.equal((await f.training.getPlan(client.userId))[0].weight,100);
 });
