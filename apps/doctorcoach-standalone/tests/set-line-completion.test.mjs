@@ -14,6 +14,7 @@ import * as sections from '../lib/workout-sections.ts';
 import * as navigation from '../lib/workout-navigation.ts';
 import * as guide from '../lib/first-workout-guide.ts';
 import * as days from '../lib/workout-days.ts';
+import * as drafts from '../lib/workout-drafts.ts';
 import * as sync from '../lib/workout-sync.ts';
 import * as progress from '../lib/workout-progress.ts';
 import * as painContext from '../lib/anatomy-pain-context.ts';
@@ -38,6 +39,7 @@ function setLine({effects=false,document:doc,storage,owner,useLoadUnit=()=> 'kg'
  const calls={projection:0,target:0};
  modules['../lib/workout-sync']={...sync,localWorkoutView(...args){calls.projection++;return sync.localWorkoutView(...args)}};
  modules['../lib/first-workout-guide']={...guide,workoutGuideState(s){calls.target++;return guide.workoutGuideState(s)}};
+ modules['../lib/workout-drafts']=drafts;
  modules['../lib/set-autosave']=autosave;
  modules['../lib/training-deload']=deload;
  modules['../lib/session-opening-load']=openingLoads;modules['./session-opening-load']={SessionOpeningLoad:'SessionOpeningLoad'};
@@ -284,6 +286,7 @@ for(const gesture of ['pointer cancel','drag away','space blur'])test(gesture+' 
  const draw=()=>{const controls=nodes(render(props));render.flush();return controls;};
  const save=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
  draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.onChange({target:{value:'58'}});
+ draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.onBlur();
  const button=save();
  t.mock.timers.tick(850);
  if(gesture==='space blur')button.onKeyDown({key:' '});
@@ -316,6 +319,7 @@ for(const scenario of ['confirmed','rejected','changed owner','changed session',
   const draw=()=>{const controls=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
   const save=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
   draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.onChange({target:{value:'58'}});
+  draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.onBlur();
   draw();t.mock.timers.tick(900);
   assert.deepEqual(writes.map(x=>x.done),[false]);
   const button=save();
@@ -354,6 +358,7 @@ for(const end of ['click','cancel','lost release'])test('draft acknowledged duri
  const draw=()=>{const controls=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
  const save=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
  draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.onChange({target:{value:'58'}});
+ draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.onBlur();
  draw();t.mock.timers.tick(900);
  save().onPointerDown({isPrimary:true,button:0});
  assert.equal(typeof beforeDisplay,'function');
@@ -522,6 +527,43 @@ test('discarding an offline set cannot autosave its projected fields while the e
  assert.deepEqual(writes,[]);
  const field=draw(active).find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props;
  assert.equal(field.value,100);
- field.onChange({target:{value:'96.375'}});draw(active);t.mock.timers.tick(900);
+ field.onChange({target:{value:'96.375'}});
+ draw(active).find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.onBlur();
+ draw(active);t.mock.timers.tick(900);
  assert.deepEqual(writes.map(a=>[a.weight,a.done]),[[96.375,false]]);
+});
+
+for(const [prefix,value] of [['9','96,375'],['105','105.5']])test('paused manual override '+value+' keeps the saved automatic weight until confirmation',async t=>{
+ const f=platform(t);await f.connect();
+ await f.training.savePlan(client.userId,{...training.defaultPrescription('goblet'),sets:2,reps:8,weight:100,targetRpe:8});
+ let session=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ const patch=async fields=>session=await f.training.patch(client.userId,{id:session.id,version:session.version,action:'set',exerciseId:'goblet',amount:8,...fields});
+ const first={setIndex:0,weight:100,done:true,actualRpe:6,autoNextLoad:true,step:2.5};
+ await patch(first);
+ const version=session.version,writes=[];
+ const stored=async()=>{
+  const {weight,weightSource,done,actualRpe}=(await f.training.feed(client.userId)).active.items[0].results[1];
+  return [weight,weightSource,done,actualRpe??null];
+ };
+ assert.deepEqual(await stored(),[105,'automatic',false,null]);
+ t.mock.timers.enable({apis:['setTimeout']});
+ const controller={auth:'ready',busy:false,feed:{active:session,history:[]},patch:action=>{writes.push(patch(action));return writes.at(-1);}};
+ const render=setLine({effects:true});
+ const input=()=>{
+  const controls=nodes(render({item:session.items[0],index:1,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();
+  return controls.find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props;
+ };
+ for(const text of [prefix,value]){
+  input().onChange({target:{value:text}});input();t.mock.timers.tick(1500);
+  await Promise.all(writes);
+  assert.deepEqual(await stored(),[105,'automatic',false,null]);
+  assert.equal(writes.length,0);
+ }
+ input().onBlur();input();t.mock.timers.tick(900);
+ assert.equal(writes.length,1);await writes[0];
+ assert.equal(session.version,version+1);
+ const manual=[Number(value.replace(',','.')),'manual',false,null];
+ assert.deepEqual(await stored(),manual);
+ await patch({...first,actualRpe:9});
+ assert.deepEqual(await stored(),manual);
 });

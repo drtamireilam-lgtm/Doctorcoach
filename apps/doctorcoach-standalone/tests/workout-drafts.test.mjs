@@ -141,3 +141,16 @@ test('a pending target survives recovery only for changed and complete target va
  assert.equal(make(saved,7,'target').reviewTarget,undefined);
  assert.equal(make(saved,7,'actual').reviewTarget,true);
 });
+
+test('unperformed weight review includes a manual choice matching the automatic value',()=>{
+ const base={...saved,weight:105,weightSource:'automatic'};
+ const make=(fields,typing)=>api.makeWorkoutDraft(context,base,{...base,...fields},undefined,false,undefined,{reviewWeight:typing});
+ for(const weight of [9,105,96.375]){
+  const fields={weight,weightSource:'manual'};
+  const draft=make(fields,true);
+  assert.equal(draft.reviewWeight,true);
+  assert.equal(api.draftRecovery(draft,context,base),'restore');
+  assert.equal(make(fields,false).reviewWeight,undefined);
+ }
+ assert.equal(make({},true).reviewWeight,undefined);
+});

@@ -668,6 +668,30 @@ try{
  await firstRow.locator('.set-save').click();
  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
  assert.equal(await nextWeight.inputValue(),'105');
+ // An interrupted manual choice must not lock a prefix over the automatic load.
+ {
+  const priorWrites=writes;
+  await nextWeight.fill('9');
+  await effortPage.waitForTimeout(1400);
+  const automatic=async()=>{
+   const next=(await f.training.feed(client.userId)).active.items[0].results[1];
+   assert.deepEqual([writes-priorWrites,next.weight,next.weightSource,next.done],[0,105,'automatic',false]);
+  };
+  await automatic();
+  assert.ok(await nextWeight.evaluate(el=>el===document.activeElement));
+  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.fields.weight===9&&d.reviewWeight));
+  await effortPage.reload();await ready();
+  await nextRow.locator('.unsaved-note').filter({hasText:he?'בדקו את המשקל':'Check the weight'}).waitFor();
+  await nextWeight.focus();await nextWeight.blur();
+  await effortPage.waitForTimeout(1200);
+  assert.equal(await nextWeight.inputValue(),'9');
+  await automatic();
+  await nextRow.locator('.set-entry-body > button.secondary').click();
+  await nextRow.locator('[data-load-state="automatic"]').waitFor();
+  assert.equal(await nextWeight.inputValue(),'105');
+  await automatic();
+  console.log('PASS: paused override recovered without replacing the automatic next load.',language);
+ }
  // Closing mid-number must preserve the draft without changing the saved set or successor.
  for(const [field,index,marker,originalValue,message] of [
   ['weight',0,'reviewWeight','100',he?'בדקו את המשקל':'Check the weight'],
@@ -870,7 +894,7 @@ try{
  await effortPage.waitForFunction(async()=>{
   const {ownerId,active}=window.__sync.feed;
   const records=await window.__drafts(ownerId,active.id);
-  return records.find(d=>d.setIndex===1)?.fields.weight===96.375;
+  return records.some(d=>d.setIndex===1&&d.fields.weight===96.375&&!d.reviewWeight);
  },null,{timeout:5000});
  assert.equal(writes,beforeDraft);
  await effortPage.goto('about:blank');
@@ -918,10 +942,10 @@ try{
  await manualTab.waitForFunction(()=>window.__sync.offline);
  const beforeLive=writes;
  const manualWeight=manualTab.locator('.set-line').nth(2).locator('.smart-set-fields input:not([type=range])').first();
- await manualWeight.fill('103.125');
+ await manualWeight.fill('103.125');await manualWeight.blur();
  await manualTab.waitForFunction(async()=>{
   const {ownerId,active}=window.__sync.feed;
-  return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.weight===103.125);
+  return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.weight===103.125&&!d.reviewWeight);
  },null,{timeout:5000});
  assert.equal(writes,beforeLive);
  await nextRow.locator('.completed-set-summary .set-edit').click();
@@ -957,10 +981,11 @@ try{
   await prompt.waitFor();
   await editor.evaluate(()=>window.dispatchEvent(new Event('offline')));
   await editor.waitForFunction(()=>window.__sync.offline);
-  await editor.locator('.set-line').nth(2).locator('.smart-set-fields input:not([type=range])').first().fill('101.625');
+  const override=editor.locator('.set-line').nth(2).locator('.smart-set-fields input:not([type=range])').first();
+  await override.fill('101.625');await override.blur();
   await editor.waitForFunction(async()=>{
    const {ownerId,active}=window.__sync.feed;
-   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.weight===101.625);
+   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.weight===101.625&&!d.reviewWeight);
   },null,{timeout:5000});
   await prompt.locator('.button.danger').click();
   await viewer.waitForFunction(()=>!window.__sync.busy&&(!window.__sync.feed.active||window.__sync.finishDrafts.length),null,{timeout:5000});
@@ -1004,10 +1029,11 @@ try{
   const beforeRemove=writes;
   await editor.evaluate(()=>window.dispatchEvent(new Event('offline')));
   await editor.waitForFunction(()=>window.__sync.offline);
-  await editor.locator('.set-line').nth(2).locator('.smart-set-fields input:not([type=range])').first().fill('87.625');
+  const override=editor.locator('.set-line').nth(2).locator('.smart-set-fields input:not([type=range])').first();
+  await override.fill('87.625');await override.blur();
   await editor.waitForFunction(async()=>{
    const {ownerId,active}=window.__sync.feed;
-   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.weight===87.625);
+   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.weight===87.625&&!d.reviewWeight);
   },null,{timeout:5000});
   await editor.close();
   const remove=viewer.getByRole('button',{name:language==='he'?'הסרת הסט האחרון שטרם תועד':'Remove last untouched set'});
@@ -1672,7 +1698,8 @@ try{
   await correct(9);
   assert.equal(await next.locator('[data-load-state]').getAttribute('data-load-state'),'automatic');
   assert.ok((await f.training.feed(client.userId)).active.items[0].results[2].weight<96.375);
-  await next.locator('.smart-set-fields input:not([type=range])').first().fill('94.375');
+  const override=next.locator('.smart-set-fields input:not([type=range])').first();
+  await override.fill('94.375');await override.blur();
   await entry.waitForFunction(()=>window.__sync.feed.active.items[0].results[2].weight===94.375&&!window.__sync.busy,null,{timeout:10000});
   await correct(6);
   assert.equal(await next.locator('[data-load-state]').getAttribute('data-load-state'),'manual');

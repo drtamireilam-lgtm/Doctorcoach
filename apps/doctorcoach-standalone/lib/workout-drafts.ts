@@ -9,6 +9,10 @@ export function setDraftFields(value:Partial<SetResult>&{targetRpe?:number|null}
  return {amount:value.amount??null,weight:value.weight??null,actualRpe:value.actualRpe??null,targetRpe:value.targetRpe??null,painDuring:value.painDuring??null,
   ...(value.weightSource?{weightSource:value.weightSource}:{})};
 }
+// Typing the suggested number can also change an automatic load to manual.
+export function draftWeightChanged(base:Pick<SetResult,'weight'|'weightSource'>,fields:Pick<SetResult,'weight'|'weightSource'>){
+ return fields.weight!==base.weight||fields.weightSource!==base.weightSource;
+}
 export const sameDraftFields=(a:Partial<SetResult>&{targetRpe?:number|null},b:Partial<SetResult>&{targetRpe?:number|null})=>JSON.stringify(setDraftFields(a))===JSON.stringify(setDraftFields(b));
 export function makeWorkoutDraft(context:SetDraftContext,base:SetResult&{targetRpe:number|null},fields:SetResult&{targetRpe:number|null},previous?:CachedSetDraft,conflicted=false,incompleteEffort?:IncompleteEffort,review:SetDraftReview={}):CachedSetDraft {
  const keepBase=conflicted&&previous&&draftRecovery(previous,context,base)!=='ignore';
@@ -18,7 +22,7 @@ export function makeWorkoutDraft(context:SetDraftContext,base:SetResult&{targetR
  if(incompleteEffort==='actual'||incompleteEffort==='both')editable.actualRpe=base.actualRpe??null;
  if(incompleteEffort==='target'||incompleteEffort==='both')editable.targetRpe=base.targetRpe;
  return {...context,
-  ...(review.reviewWeight&&base.done&&fields.weight!==base.weight?{reviewWeight:true}:{}),
+  ...(review.reviewWeight&&draftWeightChanged(base,editable)?{reviewWeight:true}:{}),
   ...(review.reviewAmount&&base.done&&fields.amount!==base.amount?{reviewAmount:true}:{}),
   ...(review.reviewActual&&base.done&&editable.actualRpe!==(base.actualRpe??null)?{reviewActual:true}:{}),
   ...(review.reviewTarget&&!base.done&&editable.targetRpe!==base.targetRpe?{reviewTarget:true}:{}),
