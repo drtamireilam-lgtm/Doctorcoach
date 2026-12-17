@@ -763,6 +763,11 @@ async function importsJourney(r,page,lang,width){
    const target=page.getByRole('textbox',{name:lang==='he'?'RPE יעד לסט 1':'RPE target for set 1',exact:true}).first();
    const ancestors=await page.locator('input[data-program-decimal="0"]').first().locator('xpath=ancestor::details').all();
    for(const details of ancestors)if(!await details.evaluate(node=>node.open))await details.locator(':scope > summary').click();
+   // Changing only the count must not turn the second set of 10 into 8.
+   const count=page.locator('input[data-program-decimal="sets"]').first();
+   assert.equal(await count.inputValue(),'2');
+   await count.fill('3');await count.blur();
+   await count.fill('2');await count.blur();
    await target.fill('');await target.blur();
    assert.equal(await review.locator('xpath=ancestor::form').evaluate(form=>form.checkValidity()),false,'a missing per-set effort target must still block publication');
    await review.click();assert.equal(await page.getByRole('button',{name:t('אישור ופרסום התוכנית למתאמן'),exact:true}).count(),0);
