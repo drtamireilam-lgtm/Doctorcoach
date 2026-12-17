@@ -14,7 +14,7 @@ test('English prefix and suffix fields, range, decimal, mass, explicit rest and 
 });
 test('Days and sections: warmup and durations, stretch, selected default day',()=>{
  const p=parseProgramDictation('חימום. הליכה 1 סט 5 דקות. מתיחות. מתיחת ירך 2 סטים 30 שניות. יום 7. סקוואט 3 סטים 8 חזרות RPE 8.',{defaultDay:'4'});
- assert.deepEqual(p.rows.map(r=>[r.dayId,r.section,r.reps,r.unit]),[['4','warmup','5','minutes'],['4','stretch','30','seconds'],['7','main','8','']]);assert.ok(p.rows.every(r=>!r.issues.length));
+ assert.deepEqual(p.rows.map(r=>[r.dayId,r.section,r.reps,r.unit]),[['4','warmup','5','minutes'],['4','stretch','30','seconds'],['7','main','8','reps']]);assert.ok(p.rows.every(r=>!r.issues.length));
 });
 test('Combined dose, pounds per side, clock rest and spoken decimal',()=>{
  const p=parseProgramDictation('Day 3: bench press 3x8, 100 lb per side, RPE 7.5, rest 1:30',{language:'en'}),r=p.rows[0];
@@ -89,4 +89,42 @@ test('dictated conflicting units, side basis or unresolved numbers cannot become
  }
  const [r]=parseProgramDictation('Squat 3x8 RPE 7 100 kg 100 kilograms').rows;
  assert.deepEqual([r.weight,r.weightUnit,r.issues],['100','kg',[]]);
+});
+
+test('hyphenated repetition counts and both range endpoints survive program import',()=>{
+ for(const [dose,low,high] of [
+  ['3 sets twenty-five reps',25],['3 sets reps twenty-five',25],['3x twenty-five',25],
+  ['3 sets twenty-one to twenty-five reps',21,25],['3x twenty-five–thirty-five',25,35],
+  ['3 sets 8-10 reps',8,10],['3 סטים עשרים-וחמש חזרות',25],['3 סטים עשרים ואחת עד עשרים וחמש חזרות',21,25],
+ ]){
+  const [r]=parseProgramDictation('Squat '+dose+' RPE 7',{language:'en'}).rows;
+  assert.deepEqual([r.reps,r.issues],[high?low+'-'+high:String(low),[]],dose);
+  const [item]=finalizeImport([{...r,...matchExerciseForRow(r.name)}]);
+  assert.deepEqual([item.sets,item.reps,item.repsMax,item.unit,item.targetRpe],[3,low,high,'reps',7],dose);
+ }
+});
+
+test('explicit repetitions override a timed exercise default while unlabelled doses keep it',()=>{
+ for(const [text,unit] of [
+  ['Suitcase carry 3 sets 8 reps RPE 7','reps'],['נשיאת מזוודה 3 סטים 8 חזרות RPE 7','reps'],
+  ['Suitcase carry 3x8 reps RPE 7','reps'],['Suitcase carry 3x8 RPE 7','seconds'],
+  ['Suitcase carry 3 sets 8 seconds RPE 7','seconds'],['Walk 3 sets 8 repetitions RPE 7','reps'],
+ ]){
+  const [r]=parseProgramDictation(text).rows;
+  assert.deepEqual(r.issues,[],text);
+  const [item]=finalizeImport([{...r,...matchExerciseForRow(r.name)}]);
+  assert.deepEqual([item.reps,item.unit],[8,unit],text);
+ }
+});
+
+test('equal numbers in incompatible dose units require review, including a partial rest duration',()=>{
+ for(const dose of ['3 sets 8 reps 8 seconds','3 סטים 8 שניות 8 חזרות','3 sets 8 minutes 8 seconds',
+  '3x8 8 seconds','3 sets 8 reps rest 1 minute 8 seconds']){
+  const [r]=parseProgramDictation('Squat '+dose+' RPE 7').rows;
+  assert.ok(r.issues.length,dose);
+  assert.deepEqual([r.reps,r.unit],['',''],dose);
+  assert.throws(()=>finalizeImport([{...r,...matchExerciseForRow(r.name)}]));
+ }
+ const [r]=parseProgramDictation('Squat 3 sets 8 reps 8 seconds rest RPE 7').rows;
+ assert.deepEqual([r.reps,r.unit,r.rest,r.issues],['8','reps','8',[]]);
 });

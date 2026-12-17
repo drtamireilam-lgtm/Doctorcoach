@@ -4,7 +4,7 @@ import type {WorkoutSection} from './workout-sections.ts';
 export const PROGRAM_DICTATION_LIMIT=20000;
 type ParsedRow=Omit<ImportRow,'exerciseId'|'matchStatus'|'matchConfidence'|'matchConfirmed'>;
 type Field='sets'|'reps'|'weight'|'rpe'|'rir'|'rest'|'tempo'|'duration';
-type Capture={start:number;end:number;field:Field;value:string;unit?:string;basis?:string};
+type Capture={start:number;end:number;field:Field;value:string;unit?:string;basis?:string;combinedReps?:string};
 const hebrewNumbers:Record<string,number>={'אפס':0,'אחת':1,'אחד':1,'שתיים':2,'שתים':2,'שתי':2,'שניים':2,'שנים':2,'שני':2,'שלוש':3,'שלושה':3,'ארבע':4,'ארבעה':4,'חמש':5,'חמישה':5,'שש':6,'שישה':6,'שבע':7,'שבעה':7,'שמונה':8,'תשע':9,'תשעה':9,'עשר':10,'עשרה':10,'אחת עשרה':11,'אחד עשר':11,'שתים עשרה':12,'שתיים עשרה':12,'שנים עשר':12,'שניים עשר':12,'שלוש עשרה':13,'שלושה עשר':13,'ארבע עשרה':14,'ארבעה עשר':14,'חמש עשרה':15,'חמישה עשר':15,'שש עשרה':16,'שישה עשר':16,'שבע עשרה':17,'שבעה עשר':17,'שמונה עשרה':18,'שמונה עשר':18,'תשע עשרה':19,'תשעה עשר':19,'עשרים':20,'שלושים':30,'ארבעים':40,'חמישים':50,'שישים':60,'שבעים':70,'שמונים':80,'תשעים':90,'מאה':100,'מאתיים':200};
 const englishNumbers:Record<string,number>={zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90,hundred:100};
 const aliases={...hebrewNumbers,...englishNumbers};
@@ -22,7 +22,9 @@ const num='(?:'+whole+'(?:(?:\\s+(?:point|נקודה)\\s+'+whole+')|'+halfSuffix
 export const spokenRir='rir|אר\\s*איי?\\s*אר';
 export const spokenRpe='rpe|אר\\s*פי\\s*איי?';
 export const spokenNumberPattern=num;
-const range=num+'(?:\\s*(?:[-–—]|עד|to)\\s*'+num+')?';
+const rangeSeparator='\\s*(?:[-–—]|עד|to)\\s*';
+const range=num+'(?:'+rangeSeparator+num+')?';
+const repLabel='חזרות|חזרה|reps?|repetitions?';
 const before='(?<![\\p{L}\\p{N}.])',after='(?![\\p{L}\\p{N}])';
 const durationUnit='minutes?|mins?|דקות|דקה|seconds?|secs?|שניות|שנייה|שניה';
 export const massUnit='kg|kgs|kilos?|kilograms?|ק[״"׳\']?ג|קילו(?:גרם)?|lb|lbs|pounds?|פאונד|ליברות';
@@ -80,7 +82,16 @@ export function normalizeSpokenLoads(text:string){
 // Unmatched load words can otherwise become part of a custom exercise name.
 const strayLoad=new RegExp(before+'(?:'+massUnit+'|hundred|מאה|מאתיים|מאות)'+after,'iu');
 const trailingNumber=new RegExp(before+'(?:'+num+'|נקודה|point)(?:\\s+and)?[\\s,]*$','iu');
-function spokenRange(raw:string):string|null{const parts=raw.split(/\s*(?:[-–—]|עד|\bto\b)\s*/i);const values=parts.map(spokenNumber);return values.length<=2&&values.every(x=>x!==null)?values.join('-'):null;}
+// Match complete numbers on both sides so twenty-five stays a single count.
+const endpoints=new RegExp('^('+num+')'+rangeSeparator+'('+num+')$','iu');
+function spokenRange(raw:string):string|null{
+ const count=spokenNumber(raw);
+ if(count!==null)return count;
+ const pair=endpoints.exec(raw);
+ if(!pair)return null;
+ const low=spokenNumber(pair[1]),high=spokenNumber(pair[2]);
+ return low===null||high===null?null:low+'-'+high;
+}
 function captures(text:string):Capture[]{
  const found:Capture[]=[];
  function scan(pattern:string,fn:(m:RegExpMatchArray)=>Omit<Capture,'start'|'end'>|null){for(const m of text.matchAll(new RegExp(before+pattern+after,'giu'))){const value=fn(m);if(value&&m.index!==undefined)found.push({...value,start:m.index,end:m.index+m[0].length});}}
@@ -89,9 +100,12 @@ function captures(text:string):Capture[]{
   scan('('+numberPattern+')\\s+(?:'+label+')',m=>{const value=convert(m[1]);return value===null?null:{field:key,value};});
   scan('(?:'+label+')\\s*[:=]?\\s*('+numberPattern+')',m=>{const value=convert(m[1]);return value===null?null:{field:key,value};});
  }
- field('סטים|סט|sets?','sets');field('חזרות|חזרה|reps?|repetitions?','reps',range);field(spokenRpe+'|מאמץ','rpe');field(spokenRir,'rir');
+ field('סטים|סט|sets?','sets');field(repLabel,'reps',range);field(spokenRpe+'|מאמץ','rpe');field(spokenRir,'rir');
  // Combined dose is explicit; the two captures have the same span and are applied together below.
- scan('('+num+')\\s*[x×*]\\s*('+range+')',m=>{const a=spokenNumber(m[1]),b=spokenRange(m[2]);return a!==null&&b!==null?{field:'sets',value:a,unit:b}:null;});
+ scan('('+num+')\\s*[x×*]\\s*('+range+')(?:\\s+('+repLabel+'))?',m=>{
+  const sets=spokenNumber(m[1]),reps=spokenRange(m[2]);
+  return sets!==null&&reps!==null?{field:'sets',value:sets,combinedReps:reps,unit:m[3]?'reps':undefined}:null;
+ });
  const restValue=(raw:string,u:string)=>{const n=spokenNumber(raw);return n===null?null:String(Number(n)*(/^(min|דק)/i.test(u)?60:1));};
  scan('(?:rest|מנוחה)\\s*[:=]?\\s*('+num+')\\s*('+durationUnit+')',m=>{const value=restValue(m[1],m[2]);return value===null?null:{field:'rest',value};});
  scan('('+num+')\\s*('+durationUnit+')\\s+(?:rest|מנוחה)',m=>{const value=restValue(m[1],m[2]);return value===null?null:{field:'rest',value};});
@@ -111,12 +125,24 @@ function rowFromText(source:string,dayId:string,sourceDay:string,section:Workout
  const issue=(he:string,en:string)=>issues.push(language==='he'?he:en);
  const assign=(field:Field,value:string)=>{if(values[field]!==undefined&&values[field]!==value){values[field]='';issue('ערכים סותרים: '+field,'Conflicting values: '+field);}else values[field]=value;};
  let weightUnit='',loadBasis='',unit='';
+ // Bare 3x8 inherits the library unit. Explicit repetitions must survive
+ // exercise matching even for library entries normally timed in seconds.
+ function dose(value:string,explicitUnit:string){
+  if(values.reps!==undefined&&(unit||'reps')!==(explicitUnit||'reps')){
+   values.reps='';unit='';
+   issue('יחידות סותרות. בחרו חזרות, שניות או דקות.','Conflicting units. Choose repetitions, seconds or minutes.');
+   return;
+  }
+  assign('reps',value);
+  unit=values.reps?(explicitUnit||unit):'';
+ }
  for(const c of proposed){
   if(used.some(a=>c.start<a.end&&c.end>a.start))continue;
   used.push(c);
-  if(c.field==='sets'&&c.unit){assign('sets',c.value);assign('reps',c.unit);continue;}
+  if(c.field==='sets'&&c.combinedReps){assign('sets',c.value);dose(c.combinedReps,c.unit??'');continue;}
   if(c.field==='rest'&&c.unit==='unspecified'){issue('זמן מנוחה ללא יחידה: יש לבחור שניות או דקות.','Rest has no explicit unit; choose seconds or minutes.');continue;}
-  if(c.field==='duration'){assign('reps',c.value);unit=c.unit??'';continue;}
+  if(c.field==='reps'){dose(c.value,'reps');continue;}
+  if(c.field==='duration'&&c.unit){dose(c.value,c.unit);continue;}
   // The suffix matcher starts at the number, after any leading sign.
   if(c.field==='weight'&&/[-−]\s*$/u.test(raw.slice(0,c.start))){
    values.weight='';issue('משקל שלילי לא תקין.','Invalid negative weight.');continue;
