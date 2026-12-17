@@ -54,3 +54,31 @@ test('inline prescriptions distinguish mixed sets from uniform repetitions and i
  assert.equal(training.setDoseLabel({...mixed,setReps:undefined}),'2 × 8');
  assert.equal(training.setDoseLabel({...mixed,setReps:[mixed.setReps[1],mixed.setReps[1]]},true),'2 סטים × 10–12');
 });
+
+test('expanded program shows individual targets with no scalar, aligned to the card',()=>{
+ const item={sets:2,targetRpe:null,targetRpes:[7,8]};
+ assert.equal(training.effortSuffix(item),' · RPE יעד \u20667 / 8\u2069');
+ assert.equal(training.setEffortLabel(item,'value'),'RPE 7 / 8');
+});
+
+test('inline effort respects blanks, zero RIR, repeated overrides and missing targets',()=>{
+ const item={sets:3,targetRpe:7,targetRpes:[null,8.5,10],effortScale:'rir'};
+ assert.equal(training.setEffortLabel(item),'RIR יעד \u2066— / 1.5 / 0\u2069');
+ assert.equal(training.setEffortLabel({...item,targetRpes:[10,10,10]}),'RIR יעד 0');
+ assert.equal(training.effortSuffix({...item,targetRpes:[null,null,null]}),'');
+ assert.equal(training.effortSuffix({...item,targetRpes:undefined}),' · RIR יעד 3');
+ assert.equal(training.setEffortLabel({...item,targetRpes:[null,9]},'value'),'RIR — / 1 / 3');
+});
+
+test('coach editor heading uses the individual effort targets even when the exercise default is empty',()=>{
+ const exports={};
+ const modules={'react/jsx-runtime':jsx,'../lib/training':training,'../lib/effort':effort,
+  '../lib/workout-days':{planItemKey:()=> 'synthetic'},'lucide-react':{ChevronDown:()=>null},
+  './language-provider':{Localize:React.Fragment}};
+ const source=readFileSync(new URL('../components/program-exercise-editor.tsx',import.meta.url),'utf8');
+ vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,require:name=>modules[name]});
+ const item=training.parsePlanItem({...training.defaultPrescription('goblet'),sets:2,targetRpe:null,targetRpes:[7,8]});
+ const html=renderToStaticMarkup(React.createElement(exports.ProgramExerciseEditor,{item,title:'Synthetic'}));
+ assert.match(html,/RPE יעד .*7 \/ 8/);
+ assert.doesNotMatch(html,/לא הוגדר/);
+});

@@ -7,9 +7,9 @@ import * as jsx from 'react/jsx-runtime';
 import * as sections from '../lib/workout-sections.ts';
 import * as recommendation from '../lib/training-recommendation.ts';
 import * as effort from '../lib/effort.ts';
-import {targetRpeForSet,repetitionLabel} from '../lib/training.ts';
+import {targetRpeForSet,repetitionLabel,setEffortLabel} from '../lib/training.ts';
 function load(name,language='he',loadUnit='kg'){
- const exports={};const modules={'../lib/training-recommendation':recommendation,'react/jsx-runtime':jsx,'./load-unit-picker':{useLoadUnit:()=>loadUnit},'../lib/load-units':{fromKg:(weight,unit)=>unit==='lb'?weight/0.45359237:weight},'./language-provider':{useLanguage:()=>({language}),Localize:'Localize'},'../lib/workout-sections':sections,'../lib/effort':effort,'../lib/training':{targetRpeForSet,repetitionLabel}};
+ const exports={};const modules={'../lib/training-recommendation':recommendation,'react/jsx-runtime':jsx,'./load-unit-picker':{useLoadUnit:()=>loadUnit},'../lib/load-units':{fromKg:(weight,unit)=>unit==='lb'?weight/0.45359237:weight},'./language-provider':{useLanguage:()=>({language}),Localize:'Localize'},'../lib/workout-sections':sections,'../lib/effort':effort,'../lib/training':{targetRpeForSet,repetitionLabel,setEffortLabel}};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../components/'+name,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,require:k=>modules[k]??{}});return exports;
 }
 function nodes(n,p){return !n||typeof n!=='object'?[]:[...(p(n)?[n]:[]),...[n.props?.children].flat(Infinity).flatMap(c=>nodes(c,p))];}

@@ -800,11 +800,14 @@ async function importsJourney(r,page,lang,width){
    const reps=card.locator('.workout-prescription-summary dd').nth(1);
    await reps.waitFor();
    assert.equal(await reps.innerText(),'8 / 10');
+   assert.equal(await card.locator('.workout-prescription-summary dd').nth(3).innerText(),'RPE 7 / 8');
    assert.equal(await reps.evaluate(el=>getComputedStyle(el).direction),'ltr');
    await card.locator('.exercise-disclosure-toggle').click();
    const details=await card.locator('.program-dose').innerText();
    assert.match(details,/8 \/ 10/);
    assert.match(details,lang==='he'?/חזרות/:/reps/i);
+   assert.match(details,/RPE.*7 \/ 8/);
+   assert.match(details,lang==='he'?/יעד/:/target/i);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await settledGoto(page,'about:blank');
   }

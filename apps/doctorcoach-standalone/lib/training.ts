@@ -2,7 +2,7 @@ import {parseImportSource,parseSetReps,type ImportSource} from './import-source.
 import {parseCardioPrescription,isCardioExerciseId,type CardioPrescription} from './cardio.ts';
 import type {CardioExecution} from './cardio-player.ts';
 import {parseLoadMetadata,fromKg,hasExternalResistance,type LoadMetadata} from './load-units.ts';
-import type {EffortScale} from './effort.ts';
+import {effortName,effortValue,effortTarget,type EffortScale} from './effort.ts';
 import type {CustomExercise} from './custom-exercise-types.ts';
 import {defaultWorkoutSection,workoutSection,type WorkoutSection} from './workout-sections.ts';
 import {highReps,comparableHighRep,highRepRelative,highRepDecline,supportedEffort,validWeight} from './high-rep-load.ts';
@@ -235,6 +235,24 @@ export function repRangeForSet(item:Pick<PlanItem,'setReps'|'reps'|'repsMax'>,in
   return item.setReps?.[index]??{min:item.reps,max:item.repsMax??item.reps};
 }
 export function targetRpeForSet(item:Pick<PlanItem,'targetRpe'|'targetRpes'>,index:number):number|null{return item.targetRpes&&index<item.targetRpes.length?item.targetRpes[index]:item.targetRpe??null;}
+
+type EffortDose=Pick<PlanItem,'sets'|'targetRpe'|'targetRpes'|'effortScale'>;
+/** A card has its own target heading. Inline summaries need an explicit target label. */
+export function setEffortLabel(item:EffortDose,format:'inline'|'card-he'|'value'='inline'):string|null{
+ const targets=Array.from({length:item.sets},(_,index)=>targetRpeForSet(item,index));
+ const first=targets[0];
+ const scale=effortName(item.effortScale);
+ if(targets.every(value=>value===first)){
+  if(first==null)return null;
+  return format==='value'?`${scale} ${effortValue(first,item.effortScale)}`:effortTarget({targetRpe:first,effortScale:item.effortScale});
+ }
+ const list=targets.map(value=>effortValue(value,item.effortScale)??'—').join(' / ');
+ return format==='inline'?`${scale} יעד \u2066${list}\u2069`:`${scale} ${list}`;
+}
+export function effortSuffix(item:EffortDose){
+ const label=setEffortLabel(item);
+ return label?` · ${label}`:'';
+}
 
 export function resizedSetTargets(item:PlanItem,sets:number):(number|null)[]|undefined{return item.targetRpes?Array.from({length:Math.max(0,Math.min(20,sets))},(_,i)=>targetRpeForSet(item,i)):undefined;}
 
