@@ -1,7 +1,7 @@
 'use client';
 import {BrowseResults} from './browse-results';
 import {Localize,useLanguage} from './language-provider';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ArrowRight,ArrowLeft,Search,BookOpen} from 'lucide-react';
 import {FeedbackButton} from './community-entry';
 import {regions,muscles,regionMuscles,muscleMovements,anatomicalSources,injuryMappings,injuryTopics,exerciseFor} from '../lib/anatomy';
@@ -29,7 +29,14 @@ export function AnatomyWorkspace({onExercise}:{onExercise:(id:string)=>void}){
  const [overview,setOverview]=useState(true),[expandedCard,setExpandedCard]=useState(false);
  const [topic,setTopic]=useState('');const detail=useRef<HTMLElement>(null);const pendingFocus=useRef(false);
  useEffect(()=>{function sync(){setExpandedCard(false);const query=new URLSearchParams(window.location.hash.split('?')[1]??'');setOverviewModel(previous=>anatomyOverviewFromHash(window.location.hash,previous));setOverview(query.get('atlas')==='body'||query.get('atlas')==='skeleton'||query.get('atlas')==='musculoskeletal'||query.get('atlas')==='detailed'||!query.has('region')&&!query.has('muscle'));const next=readAnatomyHash(window.location.hash,regions.map(r=>r.id),muscles.map(m=>m.slug));if(next.muscle)next.region=learningRegionForMuscle(next.muscle,next.region,muscleRegions,anatomy3dLabEnabled,regions.some(r=>r.id===query.get('region')));setState(next);setTopic('');}sync();window.addEventListener('hashchange',sync);window.addEventListener('popstate',sync);return()=>{window.removeEventListener('hashchange',sync);window.removeEventListener('popstate',sync);};},[]);
- useEffect(()=>{if(pendingFocus.current&&state.muscle){detail.current?.focus({preventScroll:true});detail.current?.scrollIntoView({block:'start',behavior:'instant'});pendingFocus.current=false;}},[state.muscle]);
+ // A deep link may already select the requested muscle. Each explicit
+ // open creates a new route state, even when the slug stays the same.
+ useLayoutEffect(()=>{
+  if(!pendingFocus.current)return;
+  pendingFocus.current=false;
+  detail.current?.focus({preventScroll:true});
+  detail.current?.querySelector('h2')?.scrollIntoView({block:'center',behavior:'instant'});
+ },[state]);
  const update=(patch:Partial<typeof state>,replace=false,keepBody=false)=>{const next={...state,...patch};window.history[replace?'replaceState':'pushState'](null,'',anatomyHash(next)+(keepBody?'&atlas='+overviewModel:''));setState(next);};
  const contextExercise=state.exercise?exerciseFor(state.exercise):undefined;
  const region=state.region;const muscle=muscles.find(m=>m.slug===state.muscle)??null;
