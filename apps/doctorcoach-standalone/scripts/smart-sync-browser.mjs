@@ -314,8 +314,8 @@ try{
  const voice=key=>reload.locator('[data-set-voice-'+key+']');
  const he=language==='he';
  const reports=[
-  [he?'.5 קילו 8 חזרות אר אי אר 2':'.5 kg 8 reps RIR 2',0.5,8],
-  [he?'מאה עשרים וחמש נקודה שתיים חמש קילו שמונה חזרות אר אי אר שלוש וחצי':'one hundred and twenty-five point two five kilos for eight reps at RIR three and a half',125.25,6.5],
+  [he?'8 חזרות ב־.5 קילו באר אי אר 2':'8 reps with .5 kg at RIR 2',0.5,8],
+  [he?'שמונה חזרות במאה עשרים וחמש נקודה שתיים חמש קילו באר אי אר שלוש וחצי':'eight reps at one hundred and twenty-five point two five kilos at RIR three and a half',125.25,6.5],
   [he?'80 וחצי קילו 8 חזרות אר פי אי שבע וחצי':'80 and a half kg 8 reps RPE seven and a half',80.5,7.5],
  ];
  for(const [index,[transcript,weight,actualRpe]] of reports.entries()){
@@ -433,6 +433,11 @@ try{
    assert.equal(await voice('apply').count(),0);
    assert.match(await voice('input').getByRole('alert').innerText(),/0\.5/);
    assert.equal(await voice('transcript').inputValue(),unclear);
+   assert.equal(writes,3);
+   await voice('transcript').fill(he?'8 חזרות ב-80 קילו ביעד RPE 7':'8 reps with 80 kg at target RPE 7');
+   await voice('review').click();
+   await voice('input').getByRole('alert').waitFor();
+   assert.equal(await voice('apply').count(),0);
    assert.equal(writes,3);
    await voice('transcript').fill(transcript);
   }

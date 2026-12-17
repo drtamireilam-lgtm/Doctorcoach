@@ -175,3 +175,33 @@ test('connectors cannot hide negative values, targets, extra fields or ambiguous
   '80 kg for 8 reps at an RIR of -2','80 kg at an RPE of 7 for 8 reps','80 kg 8 reps at an RPE of 7 not 8',
  ])assert.equal(parseSetDictation(text,opts).ok,false,text);
 });
+
+test('repetitions before an explicit load and actual effort reach the same review in both languages',()=>{
+ for(const text of [
+  'עשיתי שמונה חזרות עם שמונים קילו ב-RPE 7.5',
+  'עשיתי 8 חזרות ב-80 קילו ב-RIR של 2.5',
+  '8 חזרות ב־80 ק״ג באר פי אי שבע וחצי',
+  '8 חזרות ב-80ק״ג ב-RPE 7.5',
+  '8 חזרות במשקל 80 קילו ב-RPE 7.5',
+  '8 חזרות בשמונים קילו, ב־RPE 7,5',
+  'I did 8 reps at 80 kg at RPE 7.5',
+  'I did eight repetitions with eighty kilos at an RIR of two and a half',
+  '8 reps, with 80 kg, RPE 7.5',
+ ])assert.deepEqual(parseSetDictation(text,{...opts,displayUnit:'lb',requireMassUnit:true}),
+  {ok:true,values:{weight:80,amount:8,actualRpe:7.5}},text);
+ assert.deepEqual(parseSetDictation('8 חזרות במאה עשרים וחמש נקודה שתיים חמש קילו באר אי אר שלוש וחצי',opts),
+  {ok:true,values:{weight:125.25,amount:8,actualRpe:6.5}});
+ assert.deepEqual(parseSetDictation('8 reps with 100 lb per side at RPE 6',{...opts,perSide:true}),
+  {ok:true,values:{weight:45.359237,amount:8,actualRpe:6}});
+});
+
+test('repetitions-first connectors cannot conceal an extra number, wrong unit, target or correction',()=>{
+ for(const text of [
+  '8 reps with 80 at RPE 7','8 reps with weight 80 at RPE 7','8 reps at -80 kg at RPE 7',
+  '8 reps at 80 kg at target RPE 7','8 reps at 80 kg at RPE 7 not 8','8 reps with 80 kg per side at RIR 2',
+  '8 reps with 80 kg at RPE 7 and pain 3','8 reps with 80 kg at 90 kg RPE 7','8 reps with ,5 kg at RPE 7',
+  '8 reps at RPE 7 with 80 kg','8 minutes with 80 kg at RPE 7','8 reps with 80 kg at RPE 7 RIR 2',
+  '8 חזרות ב--80 קילו ב-RPE 7','8 חזרות ב -80 קילו ב-RPE 7','8 חזרות ב-80 קילו ביעד RPE 7',
+  '8 חזרות ב-80 קילו ב-RPE 7 ולא 8','8 חזרות ב-80 קילו ב-RPE -7','8 חזרות ב-80 קילו ב-90 קילו RPE 7',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
