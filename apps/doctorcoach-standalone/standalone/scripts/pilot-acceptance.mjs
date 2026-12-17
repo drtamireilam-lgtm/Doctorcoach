@@ -634,9 +634,23 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
    // The second click precedes its receipt. The third receipt must arrive
    // between native pointerdown and pointerup, independent of scrolling time.
    const button=set.locator('.set-save');
+   const actual=inputs.nth(3);
+   await actual.fill('6');
+   if(duringDraft||hold){
+    await page.waitForTimeout(1250);
+    assert.ok(await actual.evaluate(el=>el===document.activeElement));
+    assert.equal(writes.length,0,'typing effort must stay local until confirmation');
+   }
+   const confirmDraft=async()=>{
+    const [request]=await Promise.all([
+     page.waitForRequest(req=>req.method()==='PATCH'&&new URL(req.url()).pathname==='/api/training'&&isDraft(req.postDataJSON(),index)),
+     actual.blur()
+    ]);
+    return request;
+   };
    if(duringDraft){
     try{
-     await Promise.all([page.waitForRequest(req=>req.method()==='PATCH'&&new URL(req.url()).pathname==='/api/training'&&isDraft(req.postDataJSON(),1)),inputs.nth(3).fill('6')]);
+     await confirmDraft();
      await set.locator('.set-save[aria-busy=true]').waitFor();
      assert.ok(await button.isEnabled(),'completion must remain available during this set’s draft');
      await button.click();
@@ -645,10 +659,7 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
     }finally{draftGate.second.resolve();}
    }else if(hold){
     try{
-     const [draft]=await Promise.all([
-      page.waitForRequest(req=>req.method()==='PATCH'&&new URL(req.url()).pathname==='/api/training'&&isDraft(req.postDataJSON(),2)),
-      inputs.nth(3).fill('6')
-     ]);
+     const draft=await confirmDraft();
      await set.locator('.set-save[aria-busy=true]').waitFor();
      await button.hover();
      await button.evaluate(b=>b.addEventListener('pointerdown',()=>{b.dataset.pressed='yes';},{once:true}));
@@ -664,7 +675,6 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
      }finally{await page.mouse.up();}
     }finally{draftGate.third.resolve();}
    }else{
-    await inputs.nth(3).fill('6');
     await button.click();
    }
    await set.locator('.completed-set-summary').waitFor();
@@ -716,6 +726,9 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  const oldSession=await logout(page,r,lang);await localFreshLoginWindow(r,'a',(p,b)=>api(page,p,b));
  await login(page,r,'a',lang,'history');const freshCookies=(await page.context().cookies()).map(c=>c.name+'='+c.value).join('; ');assert.notEqual(freshCookies,oldSession);
  const history=(await json(page,'/api/training')).history;assert.equal(history[0].id,session.id);assert.equal(history[0].items[0].results[0].weight,60);assert.equal(history[0].items[0].results[0].actualRpe,6);assert.equal((await json(page,'/api/program')).access.programTitle,title);
+ // The history widget starts its activity and cardio reads after authentication.
+ // A prior networkidle event can precede both. Wait for their rendered result before reload.
+ if(engine==='webkit')await page.locator('.weekly-activity-summary dl').waitFor({state:'attached'});
  await settledReload(page);await page.locator('[data-progress-topic="overview"]').waitFor();
  // Measure actual component work, not a machine-dependent wall-clock limit.
  assert.equal(await page.locator('#workout-history-list').count(),0,'unvisited strength panel must not mount its history');
