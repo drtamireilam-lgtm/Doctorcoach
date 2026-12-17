@@ -1,6 +1,6 @@
 'use client';
 import {Localize} from "../components/language-provider";
-import {FeedbackButton} from './community-workspace';
+import {FeedbackButton} from './community-entry';
 import {ArrowLeft,ClipboardList} from 'lucide-react';
 import {exercises,guides} from '../lib/content';
 import type {TrainingController} from '../hooks/use-training';

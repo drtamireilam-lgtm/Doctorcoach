@@ -3,7 +3,7 @@ import {BrowseResults} from './browse-results';
 import {Localize,useLanguage} from './language-provider';
 import {useEffect,useRef,useState} from 'react';
 import {ArrowRight,ArrowLeft,Search,BookOpen} from 'lucide-react';
-import {FeedbackButton} from './community-workspace';
+import {FeedbackButton} from './community-entry';
 import {regions,muscles,regionMuscles,muscleMovements,anatomicalSources,injuryMappings,injuryTopics,exerciseFor} from '../lib/anatomy';
 import type {Muscle} from '../lib/anatomy';
 import {AnatomyReference} from './anatomy-reference';
