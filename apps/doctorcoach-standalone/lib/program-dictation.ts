@@ -25,7 +25,7 @@ export const spokenNumberPattern=num;
 const range=num+'(?:\\s*(?:[-–—]|עד|to)\\s*'+num+')?';
 const before='(?<![\\p{L}\\p{N}.])',after='(?![\\p{L}\\p{N}])';
 const durationUnit='minutes?|mins?|דקות|דקה|seconds?|secs?|שניות|שנייה|שניה';
-const massUnit='kg|kgs|kilograms?|ק[״"׳\']?ג|קילו(?:גרם)?|lb|lbs|pounds?|פאונד|ליברות';
+export const massUnit='kg|kgs|kilos?|kilograms?|ק[״"׳\']?ג|קילו(?:גרם)?|lb|lbs|pounds?|פאונד|ליברות';
 const dayNames:Record<string,string>={sunday:'1',monday:'2',tuesday:'3',wednesday:'4',thursday:'5',friday:'6',saturday:'7',ראשון:'1',שני:'2',שלישי:'3',רביעי:'4',חמישי:'5',שישי:'6',שבת:'7'};
 const dayPattern=new RegExp('^(?:יום\\s+|day\\s+|session\\s+|אימון\\s+)?('+Object.keys(dayNames).join('|')+')(?=$|[\\s,:])|^(?:יום(?:\\s+אימון)?|day|session|אימון)\\s+('+num+')(?=$|[\\s,:])','iu');
 const sectionPattern=/^(?:חימום|warm[- ]?up|מתיחות|stretch(?:ing|es)?|תרגילי האימון|אימון עיקרי|main(?: exercises)?)(?=$|[\s,:])/iu;
@@ -47,6 +47,39 @@ export function spokenNumber(raw:string):string|null{
  if(m)return String(aliases[m[1]]+aliases[m[2]]);
  return null;
 }
+// Fold hundreds only when the entire phrase ends in a mass unit. A count
+// following a bare weight label may belong to the next field instead.
+const hundred='(?:one|two|three|four|five|six|seven|eight|nine)\\s+hundred|מאה|מאתיים|(?:שלוש|ארבע|חמש|שש|שבע|שמונה|תשע)\\s+מאות';
+// Join individual digits only between a decimal marker and an explicit
+// mass unit. Keep leading zeros and leave unrelated counts untouched.
+const digitWords=new RegExp(before+'(point|נקודה)\\s+(\\p{L}+(?:\\s+\\p{L}+){1,2})(?=\\s+(?:'+massUnit+')'+after+')','giu');
+function normalizeLoadDigits(text:string){
+ return text.replace(digitWords,(raw:string,marker:string,words:string)=>{
+  if(/[a-z]/i.test(words)&&/[א-ת]/.test(words))return raw;
+  const digits=words.split(/\s+/).map(word=>spokenNumber(word));
+  if(!digits.every(d=>d!==null&&/^\d$/.test(d)))return raw;
+  return marker+' '+digits.join('');
+ });
+}
+// Never turn a second load after a comma into decimal digits of the first.
+const ambiguousHundreds=new RegExp(before+'(?:point|נקודה)\\s+(?:'+hundred+'|hundred)'+after,'iu');
+const fraction='(?:and\\s+a\\s+half|וחצי|(?:point|נקודה)\\s+(?:\\d+|'+spokenIntegerWords+'))';
+const spokenLoad=new RegExp(before+'(?<!\\d,)'+'('+hundred+')(?:\\s+(?:and\\s+|ו[-־ ]?)?('+spokenIntegerWords+'))?(?=(?:\\s+'+fraction+')?\\s+(?:'+massUnit+')'+after+')','giu');
+export function normalizeSpokenLoads(text:string){
+ if(ambiguousHundreds.test(text))return null;
+ text=normalizeLoadDigits(text);
+ return text.replace(spokenLoad,(raw:string,base:string,tail?:string)=>{
+  const [first,scale]=base.split(/\s+/);
+  const count=spokenNumber(first);
+  const remainder=tail?spokenNumber(tail):'0';
+  if(count===null||remainder===null||Number(remainder)>=100||
+     (tail&&(Number(remainder)===0||/[א-ת]/.test(base)!==/[א-ת]/.test(tail))))return raw;
+  return String(Number(count)*(scale?100:1)+Number(remainder));
+ });
+}
+// Unmatched load words can otherwise become part of a custom exercise name.
+const strayLoad=new RegExp(before+'(?:'+massUnit+'|hundred|מאה|מאתיים|מאות)'+after,'iu');
+const trailingNumber=new RegExp(before+'(?:'+num+'|נקודה|point)(?:\\s+and)?[\\s,]*$','iu');
 function spokenRange(raw:string):string|null{const parts=raw.split(/\s*(?:[-–—]|עד|\bto\b)\s*/i);const values=parts.map(spokenNumber);return values.length<=2&&values.every(x=>x!==null)?values.join('-'):null;}
 function captures(text:string):Capture[]{
  const found:Capture[]=[];
@@ -71,7 +104,9 @@ function captures(text:string):Capture[]{
  return found.sort((a,b)=>a.start-b.start||b.end-a.end);
 }
 const sourceLabel=(language:'he'|'en')=>language==='he'?'הכתבת תוכנית':'Program dictation';
-function rowFromText(raw:string,dayId:string,sourceDay:string,section:WorkoutSection,index:number,language:'he'|'en'):ParsedRow{
+function rowFromText(source:string,dayId:string,sourceDay:string,section:WorkoutSection,index:number,language:'he'|'en'):ParsedRow{
+ const normalized=normalizeSpokenLoads(source);
+ const raw=normalized??source;
  const proposed=captures(raw),used:Capture[]=[],values:Partial<Record<Field,string>>={},issues:string[]=[];
  const issue=(he:string,en:string)=>issues.push(language==='he'?he:en);
  const assign=(field:Field,value:string)=>{if(values[field]!==undefined&&values[field]!==value){values[field]='';issue('ערכים סותרים: '+field,'Conflicting values: '+field);}else values[field]=value;};
@@ -86,11 +121,21 @@ function rowFromText(raw:string,dayId:string,sourceDay:string,section:WorkoutSec
   if(c.field==='weight'&&/[-−]\s*$/u.test(raw.slice(0,c.start))){
    values.weight='';issue('משקל שלילי לא תקין.','Invalid negative weight.');continue;
   }
+  if(c.field==='weight'){
+   const nextUnit=c.unit?(/^(lb|pound|פאונד|ליבר)/i.test(c.unit)?'lb':'kg'):'';
+   const nextBasis=c.basis??'';
+   if(values.weight!==undefined&&(weightUnit!==nextUnit||loadBasis!==nextBasis)){
+    values.weight='';issue('יחידות משקל או משקל לכל צד סותרים. בדקו את התמלול.','Conflicting weight units or per-side instructions. Check the transcript.');continue;
+   }
+   weightUnit=nextUnit;loadBasis=nextBasis;
+  }
   assign(c.field,c.value);
-  if(c.field==='weight'){weightUnit=c.unit?(/^(lb|pound|פאונד|ליבר)/i.test(c.unit)?'lb':'kg'):'';loadBasis=c.basis??'';}
  }
  const first=used[0]?.start??raw.length;
  let name=tidy(raw.slice(0,first)).replace(/^(?:תרגיל(?: הבא)?|exercise|next exercise|לאחר מכן|then|next)\s*[:,-]?\s*/iu,'').trim();
+ if(normalized===null||strayLoad.test(name)||(used[0]?.field==='weight'&&trailingNumber.test(name))){
+  values.weight='';issue('משקל לא ברור. בדקו את התמלול והזינו משקל ויחידה.','Unclear weight. Check the transcript and enter a weight and unit.');
+ }
  if(!name)issue('שם התרגיל חסר.','Exercise name is missing.');
  const tail=used.length?tidy(raw.slice(first).split('').map((ch,i)=>used.some(c=>i+first>=c.start&&i+first<c.end)?' ':ch).join('').replace(/\s+/g,' ')):'';
  // Unknown words are retained for review rather than interpreted as exercise parameters.
@@ -101,11 +146,12 @@ function rowFromText(raw:string,dayId:string,sourceDay:string,section:WorkoutSec
  if(values.rpe&&values.rir)issue('יש לבחור RPE או RIR.','Choose RPE or RIR.');
  const superset=/(?:סופר[ -]?סט|super[ -]?set)/iu.test(raw);
  if(superset)issue('סופר־סט: בדקו את ההוראה בהערות; אין קיבוץ אוטומטי.','Superset: review notes; automatic grouping is not supported.');
- const notes=[/[\p{L}\p{N}]/u.test(tail)?tail:'',superset?(language==='he'?'הוראת סופר־סט: ':'Superset instruction: ')+raw:''].filter(Boolean).join('\n').slice(0,500);
+ const notes=[/[\p{L}\p{N}]/u.test(tail)?tail:'',superset?(language==='he'?'הוראת סופר־סט: ':'Superset instruction: ')+source:''].filter(Boolean).join('\n').slice(0,500);
  const negative=/(weight|load|משקל|rpe|rir|sets|סטים|reps|חזרות|rest|מנוחה)\s*[:=]?\s*[-−]\d/giu;
  for(const m of raw.matchAll(negative)){const v=m[1].toLowerCase(),key:Field=/^(weight|load|משקל)$/.test(v)?'weight':/^(sets|סטים)$/.test(v)?'sets':/^(reps|חזרות)$/.test(v)?'reps':/^(rest|מנוחה)$/.test(v)?'rest':v==='rir'?'rir':'rpe';values[key]='';issue('ערך שלילי לא תקין — בדקו במקור.','Negative value — check the original.');}
- if(raw.length>500||name.length>200||notes.length>500)issue('שורה ארוכה: פצלו או בדקו את הטקסט המקורי.','Long row: split or review original text.');
- return {row:index+1,name:name.slice(0,200),originalName:name.slice(0,200),sourceDay,dayId,sourceSheet:sourceLabel(language),sourceKey:'voice:'+index,sourceRow:[raw.slice(0,500)],sets:values.sets??'',reps:values.reps??'',weight:values.weight??'',weightUnit,loadBasis,rpe:values.rpe??'',rir:values.rir??'',rest:values.rest??'',tempo:values.tempo??'',notes,unit,section,issues,ignored:false};
+ if(values.weight===''){weightUnit='';loadBasis='';}
+ if(source.length>500||name.length>200||notes.length>500)issue('שורה ארוכה: פצלו או בדקו את הטקסט המקורי.','Long row: split or review original text.');
+ return {row:index+1,name:name.slice(0,200),originalName:name.slice(0,200),sourceDay,dayId,sourceSheet:sourceLabel(language),sourceKey:'voice:'+index,sourceRow:[source.slice(0,500)],sets:values.sets??'',reps:values.reps??'',weight:values.weight??'',weightUnit,loadBasis,rpe:values.rpe??'',rir:values.rir??'',rest:values.rest??'',tempo:values.tempo??'',notes,unit,section,issues,ignored:false};
 }
 export type ProgramDictationResult={rows:ParsedRow[];unassigned:string[]};
 /** Explicit, local parsing only. No exercise names or prescription values invented. */

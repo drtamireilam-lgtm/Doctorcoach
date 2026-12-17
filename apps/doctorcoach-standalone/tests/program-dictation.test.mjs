@@ -60,3 +60,33 @@ test('confirmed program import converts a spoken reserve target once and preserv
  const [item]=finalizeImport(rows.map(row=>({...row,...matchExerciseForRow(row.name)})));
  assert.deepEqual([item.weight,item.effortScale,item.targetRpe],[0.5,'rir',7.5]);
 });
+
+test('program review keeps the full spoken mass separate from the exercise name and preserves the source',()=>{
+ for(const [text,language,name,weight,unit,basis] of [
+  ['Squat one hundred and twenty-five kg 3x8 RPE 7','en','Squat','125','kg',''],
+  ['סקוואט מאה עשרים וחמש קילו 3 סטים 8 חזרות RPE 7','he','סקוואט','125','kg',''],
+  ['Squat 3x8 RPE 7 weight two hundred and five and a half pounds per side','en','Squat','205.5','lb','per-side'],
+  ['סקוואט 3x8 RPE 7 משקל מאה ועשרים וחמש נקודה אפס חמש קילו','he','סקוואט','125.05','kg',''],
+  ['Squat 3x8 RPE 7 one hundred point two five kilos','en','Squat','100.25','kg',''],
+ ]){
+  const [r]=parseProgramDictation(text,{language}).rows;
+  assert.deepEqual([r.name,r.weight,r.weightUnit,r.loadBasis,r.sets,r.reps,r.rpe,r.issues,r.sourceRow],
+   [name,weight,unit,basis,'3','8','7',[],[text]],text);
+  if(unit==='kg'){
+   const [item]=finalizeImport([{...r,...matchExerciseForRow(r.name)}]);
+   assert.deepEqual([item.weight,item.targetRpe,item.importSource.sourceRow],[Number(weight),7,[text]]);
+  }
+ }
+});
+
+test('dictated conflicting units, side basis or unresolved numbers cannot become a smaller or different load',()=>{
+ for(const load of ['100 kg 100 lb','100 פאונד 100 קילו','80 kg per side 80 kg','80 קילו 80 קילו לכל צד',
+  'one hundred and 20 kg','מאה ומאתיים קילו','מאה ולא עשרים קילו','80 point two hundred kg','-one hundred kg']){
+  const [r]=parseProgramDictation('Squat '+load+' 3x8 RPE 7',{language:'en'}).rows;
+  assert.equal(r.weight,'',load);
+  assert.ok(r.issues.length,load);
+  assert.throws(()=>finalizeImport([{...r,...matchExerciseForRow(r.name)}]),undefined,load);
+ }
+ const [r]=parseProgramDictation('Squat 3x8 RPE 7 100 kg 100 kilograms').rows;
+ assert.deepEqual([r.weight,r.weightUnit,r.issues],['100','kg',[]]);
+});

@@ -1,4 +1,4 @@
-import {spokenRir,spokenRpe,spokenNumber,spokenIntegerWords,spokenNumberPattern as num} from './program-dictation.ts';
+import {massUnit as mass,normalizeSpokenLoads,spokenRir,spokenRpe,spokenNumber,spokenIntegerWords,spokenNumberPattern as num} from './program-dictation.ts';
 import {toKg,type LoadUnit} from './load-units.ts';
 import type {Unit} from './training.ts';
 
@@ -7,7 +7,6 @@ export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'inc
 type Field='weight'|'amount'|'effort';
 type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string};
 const limits={reps:100,seconds:3600,minutes:180};
-const mass='kg|kgs|kilos?|kilograms?|ק[״"׳\']?ג|קילו(?:גרם)?|lb|lbs|pounds?|פאונד|ליברות';
 const units='reps?|repetitions?|חזרות|חזרה|seconds?|secs?|שניות|שנייה|שניה|minutes?|mins?|דקות|דקה';
 const effort=spokenRpe+'|'+spokenRir;
 const isRir=new RegExp('^(?:'+spokenRir+')$','iu');
@@ -22,34 +21,6 @@ const countPrefix=new RegExp('(^|[\\s,;])ל[-־]?(?='+num+'\\s*(?:'+units+')'+af
 const effortPrefix=new RegExp('(^|[\\s,;])ב[-־]?(?=(?:'+effort+'))','giu');
 // Separate before normalizing hundreds so במאה עשרים וחמש keeps its full value.
 const loadPrefix=new RegExp('(^|[\\s,;])ב[-־]?(?=\\.?\\d|(?:משקל|'+spokenIntegerWords+')'+after+')','giu');
-// Fold hundreds only when the entire phrase ends in a mass unit. A count
-// following a bare weight label may belong to the next field instead.
-const hundred='(?:one|two|three|four|five|six|seven|eight|nine)\\s+hundred|מאה|מאתיים|(?:שלוש|ארבע|חמש|שש|שבע|שמונה|תשע)\\s+מאות';
-// Join individual digits only between a decimal marker and an explicit
-// mass unit. Keep leading zeros and leave unrelated counts untouched.
-const digitWords=new RegExp(before+'(point|נקודה)\\s+(\\p{L}+(?:\\s+\\p{L}+){1,2})(?=\\s+(?:'+mass+')'+after+')','giu');
-function normalizeLoadDigits(text:string){
- return text.replace(digitWords,(raw:string,marker:string,words:string)=>{
-  if(/[a-z]/i.test(words)&&/[א-ת]/.test(words))return raw;
-  const digits=words.split(/\s+/).map(word=>spokenNumber(word));
-  if(!digits.every(d=>d!==null&&/^\d$/.test(d)))return raw;
-  return marker+' '+digits.join('');
- });
-}
-// Never turn a second load after a comma into decimal digits of the first.
-const ambiguousHundreds=new RegExp(before+'(?:point|נקודה)\\s+(?:'+hundred+'|hundred)'+after,'iu');
-const fraction='(?:and\\s+a\\s+half|וחצי|(?:point|נקודה)\\s+(?:\\d+|'+spokenIntegerWords+'))';
-const spokenLoad=new RegExp(before+'(?<!\\d,)'+'('+hundred+')(?:\\s+(?:and\\s+|ו[-־ ]?)?('+spokenIntegerWords+'))?(?=(?:\\s+'+fraction+')?\\s+(?:'+mass+')'+after+')','giu');
-function normalizeHundreds(text:string){
- return text.replace(spokenLoad,(raw:string,base:string,tail?:string)=>{
-  const [first,scale]=base.split(/\s+/);
-  const count=number(first);
-  const remainder=tail?number(tail):0;
-  if(count===null||remainder===null||remainder>=100||
-     (tail&&(remainder===0||/[א-ת]/.test(base)!==/[א-ת]/.test(tail))))return raw;
-  return String(count*(scale?100:1)+remainder);
- });
-}
 /** Interpret actual performed values only. No target, pain score or plan is modified. */
 export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:LoadUnit;perSide?:boolean;requireMassUnit?:boolean}):SetVoiceResult{
  if(!text.trim()||text.length>600)return {ok:false,reason:'incomplete'};
@@ -64,8 +35,9 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  text=text.replace(countPrefix,'$1ל ').replace(effortPrefix,'$1ב ').replace(loadPrefix,'$1ב ');
  if(/[-−]\s*\.?\d/u.test(text))return {ok:false,reason:'invalid'};
  // "80 point two hundred" must not turn a second load into 80.2.
- if(ambiguousHundreds.test(text))return {ok:false,reason:'ambiguous'};
- text=normalizeHundreds(normalizeLoadDigits(text));
+ const normalized=normalizeSpokenLoads(text);
+ if(normalized===null)return {ok:false,reason:'ambiguous'};
+ text=normalized;
  const matches:Match[]=[];
  const scan=(pat:string,fn:(m:RegExpMatchArray)=>Omit<Match,'start'|'end'>|null)=>{for(const m of text.matchAll(new RegExp(before+pat+after,'giu'))){const result=fn(m);if(result&&m.index!==undefined)matches.push({...result,start:m.index,end:m.index+m[0].length});}};
  const weight=(v:string,u?:string,b?:string)=>{const n=number(v);return n===null?null:{field:'weight' as const,value:n,unit:u,basis:b};};
