@@ -24,7 +24,7 @@ export function makeWorkoutDraft(context:SetDraftContext,base:SetResult&{targetR
  return {...context,
   ...(review.reviewWeight&&draftWeightChanged(base,editable)?{reviewWeight:true}:{}),
   ...(review.reviewAmount&&fields.amount!==base.amount?{reviewAmount:true}:{}),
-  ...(review.reviewActual&&base.done&&editable.actualRpe!==(base.actualRpe??null)?{reviewActual:true}:{}),
+  ...(review.reviewActual&&editable.actualRpe!==(base.actualRpe??null)?{reviewActual:true}:{}),
   ...(review.reviewTarget&&!base.done&&editable.targetRpe!==base.targetRpe?{reviewTarget:true}:{}),
   ...(incompleteEffort?{incompleteEffort}:{}),key:cachedSetKey(context),revision:crypto.randomUUID(),updatedAt:Date.now(),
   base:keepBase?structuredClone(previous.base):{...setDraftFields(base),done:base.done},fields:editable};

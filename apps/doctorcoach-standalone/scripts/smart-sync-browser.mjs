@@ -668,6 +668,29 @@ try{
  await firstRow.locator('.set-save').click();
  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
  assert.equal(await nextWeight.inputValue(),'105');
+ // A partial effort on an open set would block the previous set's load correction.
+ {
+  const priorWrites=writes,actual=nextRow.locator('.smart-set-fields input:not([type=range])').nth(3);
+  const unchanged=async()=>{
+   const item=(await f.training.feed(client.userId)).active.items[0],r=item.results[1];
+   assert.deepEqual([writes-priorWrites,item.targetRpe,r.actualRpe,r.weight,r.weightSource,r.done],[0,8,null,105,'automatic',false]);
+  };
+  await actual.fill('9');
+  await effortPage.waitForTimeout(1400);await unchanged();
+  assert.ok(await actual.evaluate(el=>el===document.activeElement));
+  await effortPage.waitForFunction(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.reviewActual&&d.fields.actualRpe===9);
+  });
+  await effortPage.reload();await ready();
+  await nextRow.locator('.unsaved-note').filter({hasText:he?'בדקו את המאמץ בפועל':'Check the actual effort'}).waitFor();
+  await actual.focus();await actual.blur();await effortPage.waitForTimeout(1200);
+  assert.equal(await actual.inputValue(),'9');await unchanged();
+  await nextRow.locator('.set-entry-body > button.secondary').click();
+  await nextRow.locator('[data-load-state="automatic"]').waitFor();
+  assert.equal(await actual.inputValue(),'');await unchanged();
+  console.log('PASS: interrupted actual effort on an open set stayed local through reload and discard.',language);
+ }
  // An interrupted manual choice must not lock a prefix over the automatic load.
  {
   const priorWrites=writes;

@@ -601,3 +601,34 @@ for(const [amount,manual,expected] of [[10,false,95],[12,false,97.5],[10,true,96
  assert.equal(session.version,version+1);
  assert.deepEqual(await stored(),[amount,expected,source,false,null]);
 });
+
+for(const [effortScale,values] of [['rpe',['9','9,','9,5']],['rir',['0','0.','0.5']]])test('open set '+effortScale+' stays local until a complete decimal is confirmed',async t=>{
+ const f=platform(t);await f.connect();
+ await f.training.savePlan(client.userId,{...training.defaultPrescription('goblet'),sets:2,reps:8,weight:100,targetRpe:8,effortScale});
+ let session=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ const patch=async fields=>session=await f.training.patch(client.userId,{id:session.id,version:session.version,action:'set',exerciseId:'goblet',amount:8,...fields});
+ const first={setIndex:0,weight:100,done:true,actualRpe:6,autoNextLoad:true,step:2.5};
+ await patch(first);
+ const version=session.version,writes=[];
+ const check=async(delta,actual)=>{
+  const stored=(await f.training.feed(client.userId)).active,item=stored.items[0],r=item.results[1];
+  assert.deepEqual([stored.version,item.targetRpe,r.actualRpe,r.done,r.weight],[version+delta,8,actual,false,105]);
+ };
+ t.mock.timers.enable({apis:['setTimeout']});
+ const controller={auth:'ready',busy:false,feed:{active:session,history:[]},patch:action=>{writes.push(patch(action));return writes.at(-1);}};
+ const render=setLine({effects:true});
+ const entry=()=>{
+  const controls=nodes(render({item:session.items[0],index:1,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();
+  return controls.find(n=>n.props?.slider&&!n.props.target).props.entry;
+ };
+ for(const value of values){
+  entry().edit(value);entry();t.mock.timers.tick(1500);await Promise.all(writes);
+  await check(0,null);assert.equal(writes.length,0);
+ }
+ entry().blur();entry();t.mock.timers.tick(900);
+ assert.equal(writes.length,1);await writes[0];
+ await check(1,9.5);
+ // Once confirmed, an actual effort protects the recorded load against a prior correction.
+ await patch({...first,actualRpe:9});
+ await check(2,9.5);
+});

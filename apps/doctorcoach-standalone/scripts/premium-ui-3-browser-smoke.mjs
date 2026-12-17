@@ -997,7 +997,7 @@ try{
    await guide.locator('[data-guide-action=target]').click();await page.waitForFunction(id=>document.activeElement?.id===id,workoutSetAnchor(previous.id,previous.items[0],0));
    assert.equal((await trainingFixture.training.feed(client.userId)).active.completedSets,0,'Guide navigation must not save or complete a set');
    const firstLine=page.locator('.set-line').first();const inputs=firstLine.locator('.smart-set-fields input:not([type=range])');
-   await inputs.nth(0).fill('20');await inputs.nth(1).fill('10');await inputs.nth(3).fill('8');await page.waitForTimeout(1100);assert.equal(await guide.getAttribute('data-guide-phase'),'record','Autosaving values must not count as completing a set');
+   await inputs.nth(0).fill('20');await inputs.nth(1).fill('10');await inputs.nth(3).fill('8');await inputs.nth(3).blur();await page.waitForTimeout(1100);assert.equal(await guide.getAttribute('data-guide-phase'),'record','Autosaving values must not count as completing a set');
    await firstLine.locator('.set-save').click();await firstLine.locator('[data-completed-summary]').waitFor();
    await page.waitForFunction(()=>document.querySelector('.dc-workout-guide')?.getAttribute('data-guide-phase')==='continue');
    await page.waitForFunction(anchor=>document.querySelector('.dc-workout-action-snapshot')?.getAttribute('data-workout-action-anchor')===anchor,workoutSetAnchor(previous.id,previous.items[0],1));

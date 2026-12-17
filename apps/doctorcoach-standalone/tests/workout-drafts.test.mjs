@@ -113,8 +113,8 @@ test('interrupted completed weight and amount edits retain independent review fl
  assert.equal(api.draftRecovery(make({},both),context,base),'synced');
 });
 
-test('actual effort corrections distinguish a paused prefix, an invalid decimal and an intentional blank',()=>{
- const base={...saved,done:true,actualRpe:6};
+for(const done of [false,true])test('actual effort on '+(done?'completed':'open')+' sets distinguishes a paused prefix, an invalid decimal and an intentional blank',()=>{
+ const base={...saved,done,actualRpe:6};
  const cache=(actualRpe,incomplete)=>api.makeWorkoutDraft(context,base,{...base,actualRpe},undefined,false,incomplete,{reviewActual:true});
  for(const value of [null,9]){
   const draft=cache(value);
