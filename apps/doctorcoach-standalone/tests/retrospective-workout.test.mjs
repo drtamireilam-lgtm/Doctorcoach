@@ -54,6 +54,7 @@ test("past workout editor blocks the whole write at the first invalid set", () =
   draft.exercises.push(second);
   const original = second.sets[0];
   for (const [field, values] of [
+    ["amount", ["8,5", "8.0", "1e1", "-1", "0", "101", 1.5]],
     ["weight", ["82,", "82,,5", "-1", "1000.1", "1e2"]],
     ["actualRpe", ["8.", "8,25", "0", "10.5", "8,5.5"]],
   ]) {
@@ -61,6 +62,44 @@ test("past workout editor blocks the whole write at the first invalid set", () =
       second.sets[1] = { ...original, [field]: value };
       assert.deepEqual(prepareRetrospectiveDraft(draft), { field, row: 1, index: 1 });
     }
+  }
+});
+
+test("past workout counts follow the recorded exercise and occurrence unit", () => {
+  for (const [exerciseId, max] of [[null, 100], ["walk", 180], ["balance", 3600], ["cardio:walking", 86400]]) {
+    const draft = input();
+    const row = draft.exercises[0];
+    row.exerciseId = exerciseId;
+    const set = row.sets[0];
+    for (const [raw, expected] of [["", null], ["  ", null], ["01", 1], [String(max), max]]) {
+      set.amount = raw;
+      assert.equal(prepareRetrospectiveDraft(draft).payload.exercises[0].sets[0].amount, expected);
+      assert.equal(set.amount, raw);
+    }
+    set.amount = String(max + 1);
+    assert.equal(prepareRetrospectiveDraft(draft).field, "amount");
+  }
+  const draft = input();
+  draft.source = "program";
+  draft.exercises[0].sourceOccurrenceId = "second";
+  draft.exercises[0].sets[0].amount = "120";
+  const plan = [
+    { ...defaultPrescription("goblet"), occurrenceId: "first" },
+    { ...defaultPrescription("goblet"), occurrenceId: "second", unit: "seconds" },
+  ];
+  assert.equal(prepareRetrospectiveDraft(draft, plan).payload.exercises[0].sets[0].amount, 120);
+  draft.exercises[0].exerciseId = "assisted-pull-up";
+  assert.equal(prepareRetrospectiveDraft(draft, plan).field, "amount");
+});
+
+test("past session duration and pain retain fractions, zero and missing reports", () => {
+  const draft = { ...input(), durationMinutes: "4,5", before: "0,5", after: "0" };
+  assert.deepEqual(prepareRetrospectiveDraft(draft).payload, { ...draft, durationMinutes: 4.5, before: 0.5, after: 0 });
+  for (const [field, invalid] of [["durationMinutes", [0, "1440.1"]], ["before", [-1, "10.1"]], ["after", ["-1", 11]]]) {
+    for (const value of [...invalid, "4,", "0,,5", "1e1"]) {
+      assert.equal(prepareRetrospectiveDraft({ ...draft, [field]: value }).field, field);
+    }
+    assert.equal(prepareRetrospectiveDraft({ ...draft, [field]: "" }).payload[field], null);
   }
 });
 

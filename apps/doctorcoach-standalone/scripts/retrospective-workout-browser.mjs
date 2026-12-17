@@ -163,13 +163,27 @@ try {
           const finish = page.getByRole("button", { name: t("שמירת האימון בהיסטוריה", "Save workout to history"), exact: true });
           const correct = page.getByRole("button", { name: t("שמירת התיקון", "Save correction"), exact: true });
           async function rejected(input, value, button, expectedWrites) {
-            await input.fill(value);
+            if (await input.inputValue() !== value) await input.fill(value);
             await button.click();
             await page.getByRole("alert").waitFor();
             assert.ok(await input.evaluate(node => document.activeElement === node));
             assert.equal(await input.inputValue(), value);
             assert.deepEqual(writes, expectedWrites);
           }
+          const amount = page.getByLabel(t("כמות בסט", "Amount in set") + " 1 · Synthetic exercise");
+          await amount.pressSequentially("8,5");
+          assert.equal(await amount.inputValue(), "8,5");
+          await rejected(amount, "8,5", saveDraft, []);
+          await amount.fill("8");
+          const duration = page.getByLabel(t("משך האימון בדקות — אם זכור", "Duration in minutes — if known"));
+          await duration.pressSequentially("4,5");
+          const pain = page.getByLabel(t("כאב לפני (0–10)", "Pain before (0–10)"));
+          await page.getByText(t("דיווח כאב — רק אם זכור", "Pain report — only if remembered")).click();
+          await pain.pressSequentially("0,");
+          await page.getByText(t("דיווח כאב — רק אם זכור", "Pain report — only if remembered")).click();
+          await rejected(pain, "0,", saveDraft, []);
+          await pain.clear();
+          await pain.pressSequentially("0,5");
           await rejected(weight, "82,,5", saveDraft, []);
           // Key events reproduce native number inputs silently dropping the comma.
           await weight.clear();
@@ -181,7 +195,11 @@ try {
               exact: true,
             })
             .waitFor();
-          const saved = (await store.load(client.userId)).draft.exercises[0].sets[0];
+          const snapshot = (await store.load(client.userId)).draft;
+          assert.equal(snapshot.durationMinutes, 4.5);
+          assert.equal(snapshot.before, 0.5);
+          const saved = snapshot.exercises[0].sets[0];
+          assert.equal(saved.amount, 8);
           assert.equal(saved.weight, 82.5);
           assert.equal(saved.actualRpe, 8.5);
           await page.reload();
@@ -194,14 +212,17 @@ try {
           await weight.waitFor();
           assert.equal(await weight.inputValue(), "82.5");
           assert.equal(await effort.inputValue(), "8.5");
-          assert.equal(
-            await page
-              .getByLabel(
-                t("כמות בסט", "Amount in set") + " 1 · Synthetic exercise",
-              )
-              .inputValue(),
-            "",
-          );
+          assert.equal(await amount.inputValue(), "8");
+          assert.equal(await duration.inputValue(), "4.5");
+          await rejected(duration, "4,", finish, ["PUT"]);
+          await duration.fill("4,5");
+          await rejected(amount, "1e1", finish, ["PUT"]);
+          await amount.clear();
+          await page.getByText(t("דיווח כאב — רק אם זכור", "Pain report — only if remembered")).click();
+          assert.equal(await pain.inputValue(), "0.5");
+          await pain.clear();
+          const painAfter = page.getByLabel(t("כאב אחרי (0–10)", "Pain after (0–10)"));
+          await painAfter.pressSequentially("0,5");
           const geometry = await page.evaluate(() => ({
             width: innerWidth,
             scroll: document.documentElement.scrollWidth,
@@ -249,6 +270,8 @@ try {
           assert.equal(feed.history[0].items[0].results[0].weight, 33.125);
           assert.equal(feed.history[0].items[0].results[0].actualRpe, 8.5);
           assert.equal(feed.history[0].before, null);
+          assert.equal(feed.history[0].after, 0.5);
+          assert.equal(feed.history[0].retrospective.durationMinutes, 4.5);
           // Same shared screen loads a prescribed copy without prefilling performed numbers.
           await page
             .getByLabel(t("סוג התיעוד", "Workout source"))
@@ -266,7 +289,7 @@ try {
           assert.equal(await page.locator(".retrospective-set").count(), 2);
           assert.equal(
             await page
-              .locator(".retrospective-set input[type=number]")
+              .locator(".retrospective-set input[inputmode=numeric]")
               .first()
               .inputValue(),
             "",
@@ -282,6 +305,8 @@ try {
           assert.equal(await weight.inputValue(),'33.125');
           assert.equal(await page.getByLabel(t('סוג התיעוד','Workout source')).isDisabled(),true);
           assert.equal(await page.getByRole('button',{name:t('שמירת טיוטה','Save draft'),exact:true}).count(),0);
+          await rejected(amount, "101", correct, ["PUT", "POST"]);
+          await amount.fill("9");
           await rejected(effort, "7,25", correct, ["PUT", "POST"]);
           await effort.fill("7,5");
           await weight.fill("35,5");
@@ -301,6 +326,7 @@ try {
           });
           await correct.click();
           await page.getByRole('alert').waitFor();
+          assert.equal(await amount.inputValue(), '9');
           assert.equal(await weight.inputValue(),'35,5');
           assert.equal(await effort.inputValue(),'7,5');
           assert.equal((await f.training.feed(client.userId)).history[0].version,feed.history[0].version);
@@ -311,6 +337,9 @@ try {
           assert.equal(corrected.id,feed.history[0].id);
           assert.equal(corrected.retrospective.recordedAt,feed.history[0].retrospective.recordedAt);
           assert.equal(corrected.retrospective.date,'2026-10-21');
+          assert.equal(corrected.after, 0.5);
+          assert.equal(corrected.retrospective.durationMinutes, 4.5);
+          assert.equal(corrected.items[0].results[0].amount, 9);
           assert.equal(corrected.items[0].results[0].weight,35.5);
           assert.equal(corrected.items[0].results[0].actualRpe,7.5);
           assert.deepEqual(writes, ["PUT", "POST", "PATCH", "PATCH"]);
@@ -318,6 +347,7 @@ try {
           await page.reload();
           await page.getByRole('button',{name:t('תיקון התיעוד','Edit recorded workout'),exact:true}).click();
           await weight.waitFor();assert.equal(await weight.inputValue(),'35.5');
+          assert.equal(await amount.inputValue(), '9');
           assert.equal(await effort.inputValue(), '7.5');
           assert.deepEqual(errors, []);
           results.push({ engine, width, language, result: "PASS", geometry, correctionGeometry, correction:'edit/failure/retry/reload PASS' });

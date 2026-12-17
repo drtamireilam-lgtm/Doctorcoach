@@ -1,13 +1,14 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
 import type { TrainingController } from "../hooks/use-training";
-import { defaultPrescription, type PlanItem } from "../lib/training";
+import type { PlanItem } from "../lib/training";
 import type {
   RetrospectiveDraft,
   RetrospectiveSet,
 } from "../lib/retrospective-workout";
 import {
   prepareRetrospectiveDraft,
+  retrospectiveFields,
   type EditableDraft,
   type EditableExercise,
   type EditableSet,
@@ -216,13 +217,27 @@ function RetrospectiveWorkoutEditor({
   }
   async function save(complete: boolean) {
     if (!draft || lock.current) return;
-    const prepared = prepareRetrospectiveDraft(draft);
+    const prepared = prepareRetrospectiveDraft(draft, context?.plan);
+    if (prepared.field === "durationMinutes" || prepared.field === "before" || prepared.field === "after") {
+      const field = prepared.field;
+      const input = document.getElementById(`${id}-${field}`);
+      const details = input?.closest("details");
+      if (details) details.open = true;
+      setError(field === "durationMinutes"
+        ? t("הזינו משך של 1–1440 דקות או השאירו ריק.", "Enter 1–1440 minutes or leave the duration blank.")
+        : t("הזינו כאב בין 0 ל־10 או השאירו ריק.", "Enter pain from 0 to 10 or leave it blank."));
+      input?.focus();
+      return;
+    }
     if (prepared.field) {
       const { row, index, field } = prepared;
       const label = draft.exercises[row].name + " · " + t("סט", "Set") + " " + (index + 1);
-      const hint = field === "weight"
-        ? t("הזינו משקל בין 0 ל־1000 ק״ג או השאירו ריק.", "Enter 0–1000 kg or leave the weight blank.")
-        : t("הזינו RPE בין 1 ל־10 בקפיצות של חצי או השאירו ריק.", "Enter RPE from 1 to 10 in half steps or leave it blank.");
+      const { max } = retrospectiveFields(draft.exercises[row], context?.plan ?? []);
+      const hint = field === "amount"
+        ? t(`הזינו מספר שלם בין 1 ל־${max} או השאירו ריק.`, `Enter a whole number from 1 to ${max} or leave the amount blank.`)
+        : field === "weight"
+          ? t("הזינו משקל בין 0 ל־1000 ק״ג או השאירו ריק.", "Enter 0–1000 kg or leave the weight blank.")
+          : t("הזינו RPE בין 1 ל־10 בקפיצות של חצי או השאירו ריק.", "Enter RPE from 1 to 10 in half steps or leave it blank.");
       setError(label + " · " + hint);
       document.getElementById(`${id}-${row}-${index}-${field}`)?.focus();
       return;
@@ -434,18 +449,13 @@ function RetrospectiveWorkoutEditor({
                         "Duration in minutes — if known",
                       )}
                       <input
-                        type="number"
-                        min={1}
-                        max={1440}
+                        id={`${id}-durationMinutes`}
+                        type="text"
+                        inputMode="decimal"
+                        dir="ltr"
+                        autoComplete="off"
                         value={draft.durationMinutes ?? ""}
-                        onChange={(e) =>
-                          change({
-                            durationMinutes:
-                              e.target.value === ""
-                                ? null
-                                : Number(e.target.value),
-                          })
-                        }
+                        onChange={(e) => change({ durationMinutes: e.target.value })}
                       />
                     </label>
                   </div>
@@ -531,18 +541,7 @@ function RetrospectiveWorkoutEditor({
                   )}
                   <div className="care-stack">
                     {draft.exercises.map((row, r) => {
-                      const original = context.plan.find(
-                          (i) =>
-                            (i.occurrenceId ??
-                              `${workoutDayId(i)}:${i.exerciseId}`) ===
-                            row.sourceOccurrenceId,
-                        ),
-                        unit =
-                          original?.exerciseId === row.exerciseId
-                            ? original.unit
-                            : row.exerciseId
-                              ? defaultPrescription(row.exerciseId).unit
-                              : "reps";
+                      const { original, unit } = retrospectiveFields(row, context.plan);
                       return (
                         <section
                           className="care-form retrospective-exercise"
@@ -660,28 +659,14 @@ function RetrospectiveWorkoutEditor({
                                       : t("חזרות", "Reps")}
                                   <input
                                     aria-label={`${t("כמות בסט", "Amount in set")} ${n + 1} · ${row.name}`}
-                                    type="number"
+                                    id={`${id}-${r}-${n}-amount`}
+                                    type="text"
                                     inputMode="numeric"
-                                    min={1}
-                                    max={
-                                      row.exerciseId?.startsWith("cardio:")
-                                        ? 86400
-                                        : unit === "seconds"
-                                          ? 3600
-                                          : unit === "minutes"
-                                            ? 180
-                                            : 100
-                                    }
+                                    dir="ltr"
+                                    autoComplete="off"
                                     value={s.amount ?? ""}
                                     placeholder="—"
-                                    onChange={(e) =>
-                                      setChange(r, n, {
-                                        amount:
-                                          e.target.value === ""
-                                            ? null
-                                            : Number(e.target.value),
-                                      })
-                                    }
+                                    onChange={(e) => setChange(r, n, { amount: e.target.value })}
                                   />
                                 </label>
                                 {!row.exerciseId?.startsWith("cardio:") && (
@@ -815,18 +800,13 @@ function RetrospectiveWorkoutEditor({
                             ? t("כאב לפני (0–10)", "Pain before (0–10)")
                             : t("כאב אחרי (0–10)", "Pain after (0–10)")}
                           <input
-                            type="number"
-                            min={0}
-                            max={10}
+                            id={`${id}-${key}`}
+                            type="text"
+                            inputMode="decimal"
+                            dir="ltr"
+                            autoComplete="off"
                             value={draft[key] ?? ""}
-                            onChange={(e) =>
-                              change({
-                                [key]:
-                                  e.target.value === ""
-                                    ? null
-                                    : Number(e.target.value),
-                              })
-                            }
+                            onChange={(e) => change({ [key]: e.target.value })}
                           />
                         </label>
                       ))}
