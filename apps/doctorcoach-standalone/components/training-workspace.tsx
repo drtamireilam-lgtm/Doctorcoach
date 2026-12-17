@@ -1,4 +1,5 @@
 'use client';
+import {normalizeSetDecimal} from '../lib/set-decimal';
 import {StartButton} from './start-workout-button';
 export {StartButton} from './start-workout-button';
 import {WorkoutSyncStatus} from './workout-sync-status';
@@ -224,8 +225,6 @@ function useSetLoadOptions(session:TrainingSession|null,ownerId?:string){
   return {optionsForSet,temporary};
 }
 
-const setDecimal=/^(?:\d+|\d*[.,]\d+)$/;
-
 // Native number fields can silently discard the comma in 82,5 before React
 // sees the edit. Keep the text while typing, but only pass complete loads to
 // the draft. A new recommendation or a unit switch must replace stale text.
@@ -241,8 +240,8 @@ function useSetWeightInput(kg:number|null,unit:LoadUnit,change:(kg:number|null)=
     value:current&&current.raw!==String(formatted)?current.raw:formatted,
     invalid,
     edit(raw:string){
-      const text=raw.trim();
-      const parsed=setDecimal.test(text)?toKg(Number(text.replace(',','.')),unit):null;
+      const text=normalizeSetDecimal(raw);
+      const parsed=text?toKg(Number(text),unit):null;
       const next=parsed!==null&&parsed<=1000?parsed:null;
       setEntry({raw,kg:next,unit});
       change(next);
@@ -263,8 +262,8 @@ function useSetEffortInput(rpe:number|null|undefined,scale:EffortScale='rpe',cha
     value:current?.raw??String(effortValue(rpe,scale)??''),
     invalid:blocked&&(current.blurred===true||!/^\d*[.,]$/.test(current.raw)),
     edit(raw:string){
-      const text=raw.trim();
-      const next=setDecimal.test(text)?canonicalEffort(text.replace(',','.'),scale):null;
+      const text=normalizeSetDecimal(raw);
+      const next=text?canonicalEffort(text,scale):null;
       if(text!==''&&!isRecordedRpe(next)){
         setEntry({raw,scale,base:rpe,blocked:true});
         interrupt();

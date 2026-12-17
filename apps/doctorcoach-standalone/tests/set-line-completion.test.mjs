@@ -8,6 +8,7 @@ import * as training from '../lib/training.ts';
 import * as loads from '../lib/set-load.ts';
 import * as openingLoads from '../lib/session-opening-load.ts';
 import * as units from '../lib/load-units.ts';
+import * as decimals from '../lib/set-decimal.ts';
 import * as effort from '../lib/effort.ts';
 import * as sections from '../lib/workout-sections.ts';
 import * as navigation from '../lib/workout-navigation.ts';
@@ -28,7 +29,7 @@ function setLine({effects=false,document:doc,storage,owner,useLoadUnit=()=> 'kg'
  const code=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  const state=[];let cursor=0;const exports={},pendingEffects=[],cleanups=[];
  const react={useMemo:fn=>fn(),useState:initial=>{const n=cursor++;if(!(n in state))state[n]=typeof initial==='function'?initial():initial;return [state[n],v=>{state[n]=typeof v==='function'?v(state[n]):v}]},useRef:initial=>{const n=cursor++;return state[n]??(state[n]={current:initial})},useEffect:(effect,deps)=>{if(!effects)return;const n=cursor++,old=state[n];if(!old||deps.some((value,i)=>!Object.is(value,old[i]))){state[n]=deps;pendingEffects.push(()=>{cleanups[n]?.();cleanups[n]=effect()})}}};
- const modules={'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language:'he'})},'react':react,'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})},'../lib/content':{exercises:[],templates:[]},'./load-unit-picker':{useLoadUnit},'../lib/localization':{displayLocale:()=> 'he-IL'},'../lib/training':training,'../lib/set-load':loads,'../lib/load-units':units,'../lib/effort':effort,'../lib/workout-sections':sections,'../lib/workout-navigation':navigation,'../lib/first-workout-guide':guide,'../lib/workout-days':days,'../lib/workout-experience':experience};
+ const modules={'../lib/set-decimal':decimals,'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language:'he'})},'react':react,'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})},'../lib/content':{exercises:[],templates:[]},'./load-unit-picker':{useLoadUnit},'../lib/localization':{displayLocale:()=> 'he-IL'},'../lib/training':training,'../lib/set-load':loads,'../lib/load-units':units,'../lib/effort':effort,'../lib/workout-sections':sections,'../lib/workout-navigation':navigation,'../lib/first-workout-guide':guide,'../lib/workout-days':days,'../lib/workout-experience':experience};
  react.useCallback=fn=>fn;
  react.useSyncExternalStore=(_,read)=>read();
  modules['../lib/workout-progress']=progress;

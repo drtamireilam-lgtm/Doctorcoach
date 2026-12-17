@@ -1,8 +1,9 @@
 'use client';
+import {normalizeSetDecimal} from '../lib/set-decimal';
 import {useRef,useState} from 'react';
 import type {TrainingController} from '../hooks/use-training';
 import {canCorrectCompletedSet,matchesCompletedSetCorrection,type CompletedSetCorrection} from '../lib/completed-workout-corrections';
-import {canonicalEffort,effortName,effortValue} from '../lib/effort';
+import {canonicalEffort,effortName,effortValue,isRecordedRpe} from '../lib/effort';
 import {fromKg,toKg} from '../lib/load-units';
 import {unitMax,type TrainingSession,type SessionExercise} from '../lib/training';
 import {useLanguage} from './language-provider';
@@ -73,8 +74,13 @@ export function CompletedWorkoutCorrection({session,controller}:{session:Trainin
  };
  const save=async()=>{
   if(!draft||!item?.occurrenceId||lock.current||controller.busy||blocked.current||controller.auth!=='ready'||!controller.access?.canStart)return;
-  const amount=Number(draft.amount),weight=draft.weight===draft.originalWeight?item.results[draft.setIndex].weight:toKg(Number(draft.weight),unit),actualRpe=canonicalEffort(draft.effort,item.effortScale);
-  if(!draft.amount.trim()||!Number.isInteger(amount)||amount<1||amount>unitMax.reps||!draft.weight.trim()||weight===null||!Number.isFinite(weight)||weight<0||weight>1000||actualRpe!==null&&(!Number.isFinite(actualRpe)||actualRpe<1||actualRpe>10||!Number.isInteger(actualRpe*2))){
+  const amount=Number(draft.amount),load=normalizeSetDecimal(draft.weight),effort=normalizeSetDecimal(draft.effort);
+  // Keep the original kg when only the decimal separator changed in a lb display.
+  const weight=!load?null:load===draft.originalWeight?item.results[draft.setIndex].weight:toKg(Number(load),unit);
+  const actualRpe=effort===null?null:canonicalEffort(effort,item.effortScale);
+  if(!draft.amount.trim()||!Number.isInteger(amount)||amount<1||amount>unitMax.reps||
+     weight===null||!Number.isFinite(weight)||weight<0||weight>1000||
+     effort===null||(effort!==''&&!isRecordedRpe(actualRpe))){
    setError(t('בדקו חזרות (1–100), משקל (0–1000 ק״ג) ומאמץ במדרגות של חצי. מאמץ לא ידוע אפשר להשאיר ריק.','Check repetitions (1–100), weight (0–1000 kg) and effort in half steps. Leave unknown effort blank.'));return;
   }
   const values={sessionId:snapshot.id,version:snapshot.version,exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:draft.setIndex,amount,weight,actualRpe},key=JSON.stringify(values);
@@ -111,8 +117,8 @@ export function CompletedWorkoutCorrection({session,controller}:{session:Trainin
    {dirty&&!conflict&&<p className="care-muted" data-no-translate>{t('שמרו או בטלו את התיקון לפני מעבר לסט או לתרגיל אחר.','Save or cancel this correction before switching sets or exercises.')}</p>}
    <div className="form-grid">
     <label className="care-field">{t('חזרות','Repetitions')}<input aria-label={t('חזרות','Repetitions')} type="number" dir="ltr" inputMode="numeric" min={1} max={unitMax.reps} step={1} required value={draft.amount} disabled={disabled} onChange={event=>edit({amount:event.target.value})}/></label>
-    <label className="care-field">{t(`משקל (${unit})`,`Weight (${unit})`)}{item.load?.basis==='per-side'&&t(' · לכל צד',' · per side')}<input aria-label={t(`משקל (${unit})`,`Weight (${unit})`)} type="number" dir="ltr" inputMode="decimal" min={0} max={fromKg(1000,unit)} step="any" required value={draft.weight} disabled={disabled} onChange={event=>edit({weight:event.target.value})}/></label>
-    <label className="care-field">{effortName(item.effortScale)}<input aria-label={effortName(item.effortScale)} type="number" dir="ltr" inputMode="decimal" min={item.effortScale==='rir'?0:1} max={item.effortScale==='rir'?9:10} step={0.5} value={draft.effort} disabled={disabled} placeholder={t('לא ידוע','Unknown')} onChange={event=>edit({effort:event.target.value})}/></label>
+    <label className="care-field">{t(`משקל (${unit})`,`Weight (${unit})`)}{item.load?.basis==='per-side'&&t(' · לכל צד',' · per side')}<input aria-label={t(`משקל (${unit})`,`Weight (${unit})`)} type="text" dir="ltr" inputMode="decimal" autoComplete="off" required value={draft.weight} disabled={disabled} onChange={event=>edit({weight:event.target.value})}/></label>
+    <label className="care-field">{effortName(item.effortScale)}<input aria-label={effortName(item.effortScale)} type="text" dir="ltr" inputMode="decimal" autoComplete="off" value={draft.effort} disabled={disabled} placeholder={t('לא ידוע','Unknown')} onChange={event=>edit({effort:event.target.value})}/></label>
    </div>
    <div className="care-actions"><button type="submit" className="button primary" disabled={disabled||conflict}>{saving?t('שומרים…','Saving…'):t('שמירת התיקון','Save correction')}</button><button type="button" className="button secondary" disabled={disabled} onClick={()=>{if(!lock.current){setDraft(null);if(!blocked.current)setError('');}}}>{t('ביטול','Cancel')}</button></div>
   </form>}

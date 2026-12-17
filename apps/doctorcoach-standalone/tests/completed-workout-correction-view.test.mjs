@@ -6,6 +6,7 @@ import ts from 'typescript';
 import * as corrections from '../lib/completed-workout-corrections.ts';
 import * as jsx from 'react/jsx-runtime';
 import * as units from '../lib/load-units.ts';
+import * as decimals from '../lib/set-decimal.ts';
 import * as effort from '../lib/effort.ts';
 const file=new URL('../components/completed-workout-correction.tsx',import.meta.url);
 const done={done:true,amount:8,weight:22.6,actualRpe:null,painDuring:0};
@@ -14,7 +15,7 @@ function fixture(language='en'){
  assert.ok(existsSync(file),'Completed correction UI is missing');
  const states=[],exports={},calls=[];let cursor=0,session={id:'completed',version:3,status:'completed',items:[{exerciseId:'bench',occurrenceId:'first',name:'Bench',unit:'reps',results:[{...done},{...done,amount:6}]},{exerciseId:'bench',occurrenceId:'second',name:'Bench',unit:'reps',effortScale:'rir',load:{sourceUnit:'lb',basis:'total'},results:[{...done,weight:units.toKg(50,'lb'),actualRpe:8}]}]};
  const controller={auth:'ready',busy:false,access:{canStart:true},correctCompletedSet:async p=>{calls.push(p);return {...session,version:4};},refresh:async()=>true};
- const modules={'react/jsx-runtime':jsx,'react':{useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return [states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},useRef(initial){const i=cursor++;if(!(i in states))states[i]={current:initial};return states[i];}},'./language-provider':{useLanguage:()=>({language})},'../lib/load-units':units,'../lib/effort':effort,'../lib/completed-workout-corrections':corrections,'../lib/training':{unitMax:{reps:100}}};
+ const modules={'../lib/set-decimal':decimals,'react/jsx-runtime':jsx,'react':{useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return [states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},useRef(initial){const i=cursor++;if(!(i in states))states[i]={current:initial};return states[i];}},'./language-provider':{useLanguage:()=>({language})},'../lib/load-units':units,'../lib/effort':effort,'../lib/completed-workout-corrections':corrections,'../lib/training':{unitMax:{reps:100}}};
  vm.runInNewContext(ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,require:key=>{assert.ok(key in modules,key);return modules[key];},crypto:globalThis.crypto,structuredClone});
  function render(){cursor=0;return nodes(exports.CompletedWorkoutCorrection({session,controller}));}
  const by=(key,value)=>render().find(n=>n.props?.[key]===value);
@@ -196,4 +197,40 @@ test('a refreshed selection never falls back to another occurrence or account wo
  f.session={...f.session,id:'different'};
  assert.equal(f.button('Save correction'),undefined);
  assert.equal(f.calls.length,0);
+});
+
+for(const language of ['he','en'])test('history accepts decimal commas and retries the same normalized correction in '+language,async()=>{
+ const f=fixture(language),kg=language==='he'?'משקל (kg)':'Weight (kg)';
+ f.open();
+ f.controller.correctCompletedSet=async p=>{f.calls.push(p);return null;};
+ for(const label of [kg,'RPE']){
+  const input=f.by('aria-label',label).props;
+  assert.equal(input.inputMode,'decimal');
+  assert.equal(input.type,'text');
+ }
+ f.change(kg,'82,125');f.change('RPE','8,5');
+ await f.submit();
+ assert.equal(f.calls[0].weight,82.125);
+ assert.equal(f.calls[0].actualRpe,8.5);
+ assert.equal(f.by('aria-label',kg).props.value,'82,125');
+ f.change(kg,'82.125');f.change('RPE','8.5');
+ await f.submit();
+ assert.deepEqual(f.calls[0],f.calls[1]);
+});
+
+test('history preserves half a reserve and rejects partial, mixed and malformed numbers before sending',async()=>{
+ const f=fixture();f.open();f.change('Exercise occurrence','second');
+ f.change('Weight (lb)','57,9');f.change('RIR','0,5');
+ for(const [label,correct] of [['Weight (lb)','57,9'],['RIR','0,5']]){
+  for(const raw of ['1,','1.','1,2.5','2,,5','1e1','0x2','-0.5']){
+   f.change(label,raw);await f.submit();
+   assert.ok(f.by('role','alert'));
+   assert.equal(f.calls.length,0,raw);
+  }
+  f.change(label,correct);
+ }
+ await f.submit();
+ assert.equal(f.calls.length,1);
+ assert.equal(f.calls[0].weight,units.toKg(57.9,'lb'));
+ assert.equal(f.calls[0].actualRpe,9.5);
 });

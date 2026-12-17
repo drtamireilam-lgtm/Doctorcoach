@@ -1165,15 +1165,24 @@ try{
    await route.fulfill({json:saved});
   });
   await viewer.goto(origin+'/?lang='+language+'&correct='+past.id);
-  const editor=viewer.locator('.completed-workout-correction'),weight=editor.locator('input[step="any"]');
+  const editor=viewer.locator('.completed-workout-correction'),weight=editor.getByLabel(language==='he'?'משקל (kg)':'Weight (kg)',{exact:true});
   const save=editor.locator('button[type="submit"]');
   for(const overwritten of [true,false]){
    await editor.locator('button').first().click();
    assert.equal(await weight.inputValue(),overwritten?'100':'105');
-   await weight.fill('102.375');
+   await weight.fill('');
+   await weight.pressSequentially('102,375');
+   const effort=editor.getByLabel('RPE',{exact:true});
+   await effort.fill('8,');
+   await save.click();
+   await editor.getByRole('alert').waitFor();
+   assert.equal(requests.length,overwritten?0:2);
+   await effort.fill('8,5');
    await save.click();
    await editor.getByRole('alert').waitFor();
    const first=requests.at(-1);
+   assert.equal(first.weight,102.375);
+   assert.equal(first.actualRpe,8.5);
    if(overwritten)await store.correct(client.userId,{...first,version:first.version+1,requestId:randomUUID(),weight:105});
    await save.click();
    const reload=editor.getByRole('button',{name:language==='he'?'טעינה מחדש וביטול העריכה':'Reload and discard changes'});
@@ -1181,7 +1190,7 @@ try{
    assert.deepEqual(requests.at(-1),first);
    assert.equal(await editor.getByRole('status').count(),overwritten?0:1,'a replaced correction must not be announced as saved');
    if(overwritten){
-    assert.equal(await weight.inputValue(),'102.375');
+    assert.equal(await weight.inputValue(),'102,375');
     assert.equal(await save.isDisabled(),true);
     await reload.click();
     await editor.getByRole('status').waitFor();
