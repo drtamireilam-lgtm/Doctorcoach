@@ -431,7 +431,7 @@ export function useTraining() {
         // Re-entering the server value leaves nothing to autosave. Retire
         // this exact revision so a restored row can collapse again.
         const restored=cachedDrafts[record.key];
-        if(mode==='synced'&&(restored?.incompleteEffort||restored?.reviewWeight||restored?.reviewAmount))return forgetDraft(record);
+        if(mode==='synced'&&(restored?.incompleteEffort||restored?.reviewWeight||restored?.reviewAmount||restored?.reviewActual))return forgetDraft(record);
         return true;
       },()=>{otherTabBusy();return false;});
     }catch{setNotice('העריכה נשארה במסך אך לא נשמרה במכשיר. שמרו לשרת לפני יציאה.');return false;}

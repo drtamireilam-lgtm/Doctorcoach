@@ -2,7 +2,7 @@ import {isRecord, type SetResult} from './training.ts';
 export type SetDraftFields=Pick<SetResult,'amount'|'weight'|'weightSource'> & {actualRpe:number|null;targetRpe:number|null;painDuring:number|null};
 export type SetDraftContext={ownerId:string;sessionId:string;exerciseId:string;occurrenceId:string;setIndex:number};
 export type IncompleteEffort='target'|'actual'|'both';
-export type SetDraftReview={reviewWeight?:boolean;reviewAmount?:boolean};
+export type SetDraftReview={reviewWeight?:boolean;reviewAmount?:boolean;reviewActual?:boolean};
 export type CachedSetDraft=SetDraftContext & SetDraftReview & {incompleteEffort?:IncompleteEffort;key:string;revision:string;updatedAt:number;base:SetDraftFields & {done:boolean};fields:SetDraftFields};
 export const cachedSetKey=(context:SetDraftContext)=>JSON.stringify([context.ownerId,context.sessionId,context.occurrenceId,context.exerciseId,context.setIndex]);
 export function setDraftFields(value:Partial<SetResult>&{targetRpe?:number|null}):SetDraftFields {
@@ -20,6 +20,7 @@ export function makeWorkoutDraft(context:SetDraftContext,base:SetResult&{targetR
  return {...context,
   ...(review.reviewWeight&&base.done&&fields.weight!==base.weight?{reviewWeight:true}:{}),
   ...(review.reviewAmount&&base.done&&fields.amount!==base.amount?{reviewAmount:true}:{}),
+  ...(review.reviewActual&&base.done&&editable.actualRpe!==(base.actualRpe??null)?{reviewActual:true}:{}),
   ...(incompleteEffort?{incompleteEffort}:{}),key:cachedSetKey(context),revision:crypto.randomUUID(),updatedAt:Date.now(),
   base:keepBase?structuredClone(previous.base):{...setDraftFields(base),done:base.done},fields:editable};
 }
@@ -36,8 +37,9 @@ export function draftRecovery(record:unknown,context:SetDraftContext,saved:Parti
  if(!isRecord(record)||record.key!==cachedSetKey(context)||!['ownerId','sessionId','exerciseId','occurrenceId','setIndex'].every(k=>record[k]===context[k as keyof SetDraftContext])||
   typeof record.revision!=='string'||!record.revision||!validFields(record.fields)||!validFields(record.base)||!isRecord(record.base)||typeof record.base.done!=='boolean')return 'ignore';
  const fields=record.fields as SetDraftFields,base=record.base as CachedSetDraft['base'];
- if(record.reviewAmount!==undefined&&record.reviewAmount!==true)return 'ignore';
- if(record.reviewWeight!==undefined&&record.reviewWeight!==true)return 'ignore';
+ for(const flag of ['reviewWeight','reviewAmount','reviewActual']){
+  if(record[flag]!==undefined&&record[flag]!==true)return 'ignore';
+ }
  if(record.incompleteEffort!==undefined&&!['target','actual','both'].some(v=>v===record.incompleteEffort))return 'ignore';
  if(!record.incompleteEffort&&sameDraftFields(fields,saved))return 'synced';
  return base.done===saved.done&&sameDraftFields(base,saved)?'restore':'conflict';

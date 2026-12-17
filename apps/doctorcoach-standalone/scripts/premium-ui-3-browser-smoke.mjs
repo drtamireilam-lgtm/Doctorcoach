@@ -1102,7 +1102,9 @@ try{
   await first.getByRole('button',{name:language==='en'?'Edit set':'עריכת סט',exact:true}).click();
   assert.equal(await first.locator('.set-entry-body').isVisible(),true,'Editing a completed set is explicit and preserves saved values');
   assert.equal(await fields().nth(0).inputValue(),'60');assert.equal(await fields().nth(3).inputValue(),'6');
-  await fields().nth(3).fill('8');await page.waitForFunction(()=>document.querySelectorAll('.set-line')[1]?.querySelector('.smart-set-fields input:not([type=range])')?.value==='60');const automaticNext=page.locator('.set-line').nth(1).locator('.smart-set-fields input:not([type=range])');assert.equal(await automaticNext.nth(1).inputValue(),'10');assert.equal(await automaticNext.nth(2).inputValue(),'8');assert.equal(await automaticNext.nth(3).inputValue(),'','Actual effort remains empty on the next set');
+  await fields().nth(3).fill('8');
+  await fields().nth(3).press('Enter');
+  await page.waitForFunction(()=>document.querySelectorAll('.set-line')[1]?.querySelector('.smart-set-fields input:not([type=range])')?.value==='60');const automaticNext=page.locator('.set-line').nth(1).locator('.smart-set-fields input:not([type=range])');assert.equal(await automaticNext.nth(1).inputValue(),'10');assert.equal(await automaticNext.nth(2).inputValue(),'8');assert.equal(await automaticNext.nth(3).inputValue(),'','Actual effort remains empty on the next set');
   await fields().nth(0).fill('61.5');await first.locator('.set-save').click();await first.locator('.set-save.saved').waitFor({state:'attached'});await first.locator('[data-completed-summary]').waitFor();
   // A queued set also has .saved and a completed summary. Require a clear
   // queue and an acknowledged workout before asserting the persisted values.

@@ -112,3 +112,20 @@ test('interrupted completed weight and amount edits retain independent review fl
  assert.equal(make({weight:2},both).reviewAmount,undefined);
  assert.equal(api.draftRecovery(make({},both),context,base),'synced');
 });
+
+test('actual effort corrections distinguish a paused prefix, an invalid decimal and an intentional blank',()=>{
+ const base={...saved,done:true,actualRpe:6};
+ const cache=(actualRpe,incomplete)=>api.makeWorkoutDraft(context,base,{...base,actualRpe},undefined,false,incomplete,{reviewActual:true});
+ for(const value of [null,9]){
+  const draft=cache(value);
+  assert.equal(draft.reviewActual,true);
+  assert.equal(draft.fields.actualRpe,value);
+  assert.equal(api.draftRecovery(draft,context,base),'restore');
+  assert.equal(api.draftRecovery({...draft,reviewActual:'bad'},context,base),'ignore');
+ }
+ const invalid=cache(9,'actual');
+ assert.equal(invalid.reviewActual,undefined);
+ assert.equal(invalid.fields.actualRpe,6);
+ assert.equal(api.draftRecovery(invalid,context,base),'restore');
+ assert.equal(api.draftRecovery(cache(6),context,base),'synced');
+});

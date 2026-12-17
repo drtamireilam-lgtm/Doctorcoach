@@ -574,6 +574,24 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
   session=(await json(page,'/api/training')).active;
   assert.equal(session.version,paused.version+1,'exactly one write for the completed correction');
   console.log('PASS paused repetition correction and slider',lang,width);
+  await row.locator('.set-save.saved:enabled').waitFor();
+  const actual=fields.nth(3);
+  await actual.fill('9');
+  await page.waitForTimeout(1450);
+  const midEffort=(await json(page,'/api/training')).active;
+  assert.deepEqual([midEffort.version,midEffort.items[0].results[0].actualRpe,midEffort.items[0].results[1].weight],
+   [session.version,6,firstNextLoad],'typing a decimal effort must not save its integer prefix');
+  assert.ok(await actual.evaluate(el=>el===document.activeElement));
+  await actual.pressSequentially(lang==='he'?',5':'.5');
+  await actual.press('Enter');
+  await waitForTraining(page,d=>d.active?.items[0].results[0].actualRpe===9.5&&d.active.items[0].results[1].weight===57.8571,'decimal actual and recalculated load');
+  await row.locator('.set-save.saved:enabled').waitFor();
+  assert.equal(await fields.nth(2).inputValue(),'8');
+  await ranges.nth(2).fill('6');
+  await waitForTraining(page,d=>d.active?.items[0].results[0].actualRpe===6&&d.active.items[0].results[1].weight===firstNextLoad,'actual slider restores estimate');
+  session=(await json(page,'/api/training')).active;
+  assert.equal(session.version,midEffort.version+2,'exactly one save each for keyboard and slider');
+  console.log('PASS paused decimal effort and slider',lang,width);
  }
  // Smart Training 5.2 actual set-row proof: correction without opt-in retains
  // the old number but the UI warns that it is not a current recommendation.

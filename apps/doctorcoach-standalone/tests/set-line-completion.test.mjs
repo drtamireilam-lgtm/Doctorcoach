@@ -206,12 +206,14 @@ test('focused view compacts upcoming sets without removing their fields',()=>{
  assert.equal(draw(true).find(n=>n.props?.className==='set-entry-body').props.hidden,false);
 });
 
-for(const [kind,values,weight,nextLoad] of [
+for(const [kind,values,weight,nextLoad,actual=6] of [
  ['weight',['6','65','65,','65,5'],65.5,68.619],
- ['reps',['','1','10'],60,62.8571]
+ ['reps',['','1','10'],60,62.8571],
+ ['rpe',['','9','9,','9,5'],60,57.8571,9.5],
+ ['rir',['','0','0.','0.5'],60,57.8571,9.5]
 ])for(const manual of [false,true])test('paused '+kind+' correction keeps the '+(manual?'manual':'automatic')+' next load until blur',async t=>{
  const f=platform(t);await f.connect();
- await f.training.savePlan(client.userId,{...training.defaultPrescription('goblet'),sets:2,reps:10,weight:60,targetRpe:8});
+ await f.training.savePlan(client.userId,{...training.defaultPrescription('goblet'),sets:2,reps:10,weight:60,targetRpe:8,effortScale:kind==='rir'?'rir':'rpe'});
  let session=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
  const patch=async fields=>session=await f.training.patch(client.userId,{id:session.id,version:session.version,action:'set',exerciseId:'goblet',amount:10,...fields});
  await patch({setIndex:0,amount:kind==='reps'?8:10,weight:60,done:true,actualRpe:6,autoNextLoad:true,step:0});
@@ -222,16 +224,22 @@ for(const [kind,values,weight,nextLoad] of [
  const render=setLine({effects:true});
  const draw=()=>{const controls=nodes(render({item:session.items[0],index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
  draw().find(n=>n.props?.className==='set-edit').props.onClick();
- const field=()=>draw().find(n=>kind==='reps'?n.type==='input'&&n.props.type==='number':n.props?.['aria-label']?.startsWith('משקל בסט')).props;
+ const field=()=>{
+  const controls=draw();
+  if(kind==='rpe'||kind==='rir')return controls.find(n=>n.props?.slider&&!n.props.target).props.entry;
+  const input=controls.find(n=>kind==='reps'?n.type==='input'&&n.props.type==='number':n.props?.['aria-label']?.startsWith('משקל בסט')).props;
+  return {edit:value=>input.onChange({target:{value}}),blur:input.onBlur};
+ };
  for(const value of values){
-  field().onChange({target:{value}});draw();t.mock.timers.tick(1500);
+  field().edit(value);draw();t.mock.timers.tick(1500);
   assert.equal(writes.length,0,value);
  }
- field().onBlur();draw();t.mock.timers.tick(900);
+ field().blur();draw();t.mock.timers.tick(900);
  assert.equal(writes.length,1);await writes[0];
  const stored=(await f.training.feed(client.userId)).active;
  const [first,next]=stored.items[0].results;
- assert.deepEqual([stored.version,first.weight,first.amount,first.done,first.actualRpe],[version+1,weight,10,true,6]);
+ assert.deepEqual([stored.version,first.weight,first.amount,first.done,first.actualRpe],[version+1,weight,10,true,actual]);
+ assert.equal(stored.items[0].targetRpe,8);
  assert.deepEqual([next.weight,next.weightSource,next.done],manual?[59.125,'manual',false]:[nextLoad,'automatic',false]);
 });
 

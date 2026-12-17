@@ -671,7 +671,8 @@ try{
  // Closing mid-number must preserve the draft without changing the saved set or successor.
  for(const [field,index,marker,originalValue,message] of [
   ['weight',0,'reviewWeight','100',he?'בדקו את המשקל':'Check the weight'],
-  ['amount',1,'reviewAmount','8',he?'בדקו את הכמות':'Check the recorded amount']
+  ['amount',1,'reviewAmount','8',he?'בדקו את הכמות':'Check the recorded amount'],
+  ['actualRpe',3,'reviewActual','6',he?'בדקו את המאמץ בפועל':'Check the actual effort']
  ]){
   const priorWrites=writes,input=firstFields.nth(index);
   await firstRow.locator('.completed-set-summary .set-edit').click();
@@ -683,7 +684,7 @@ try{
   await effortPage.waitForTimeout(1250);
   assert.equal(await input.inputValue(),'1');
   const [original,following]=(await f.training.feed(client.userId)).active.items[0].results;
-  assert.deepEqual([writes-priorWrites,original.weight,original.amount,following.weight],[0,100,8,105]);
+  assert.deepEqual([writes-priorWrites,original.weight,original.amount,original.actualRpe,following.weight],[0,100,8,6,105]);
   if(he)await firstRow.locator('.set-entry-body > button.secondary').click();
   else await input.fill(originalValue);
   await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
@@ -1637,7 +1638,9 @@ try{
   const second=entry.locator('.set-line').nth(1),next=entry.locator('.set-line').nth(2);
   const correct=async rpe=>{
    if(await second.locator('.set-entry-body').isHidden())await second.locator('.set-edit').click();
-   await second.locator('.smart-set-fields input:not([type=range])').nth(3).fill(String(rpe));
+   const actual=second.locator('.smart-set-fields input:not([type=range])').nth(3);
+   await actual.fill(String(rpe));
+   await actual.blur();
    await entry.waitForFunction(n=>window.__sync.feed.active.items[0].results[1].actualRpe===n&&!window.__sync.busy,rpe,{timeout:10000});
   };
   await correct(9);
