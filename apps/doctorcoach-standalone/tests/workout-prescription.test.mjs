@@ -32,3 +32,25 @@ for(const language of ['he','en']){
   assert.match(render(item,language),/<dd dir="auto">RPE — \/ 9<\/dd>/);
  });
 }
+
+for(const language of ['he','en']){
+ test(`${language}: the trainee sees every active repetition range in set order`,()=>{
+  const item=training.parsePlanItem({...training.defaultPrescription('goblet'),sets:3,reps:8,
+   setReps:[{min:8,max:8},{min:10,max:12},{min:6,max:6}],targetRpes:[7,8,9]});
+  const html=render(item,language);
+  assert.match(html,/<dd dir="ltr">8 \/ 10–12 \/ 6<\/dd>/);
+  assert.match(html,/RPE 7 \/ 8 \/ 9/);
+ });
+ test(`${language}: identical ranges stay compact even if the scalar differs`,()=>{
+  const item=training.parsePlanItem({...training.defaultPrescription('goblet'),sets:2,reps:8,
+   setReps:[{min:6,max:9},{min:6,max:9}]});
+  assert.match(render(item,language),/<dd dir="ltr">6–9<\/dd>/);
+ });
+}
+
+test('inline prescriptions distinguish mixed sets from uniform repetitions and isolate their order',()=>{
+ const mixed={sets:2,reps:8,setReps:[{min:8,max:8},{min:10,max:12}]};
+ assert.equal(training.setDoseLabel(mixed),'2 סטים · \u20668 / 10–12\u2069');
+ assert.equal(training.setDoseLabel({...mixed,setReps:undefined}),'2 × 8');
+ assert.equal(training.setDoseLabel({...mixed,setReps:[mixed.setReps[1],mixed.setReps[1]]},true),'2 סטים × 10–12');
+});

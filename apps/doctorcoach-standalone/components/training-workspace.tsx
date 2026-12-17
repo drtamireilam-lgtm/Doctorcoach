@@ -52,7 +52,7 @@ import {useCustomExercises} from '../hooks/use-custom-exercises';
 import {planExerciseName} from '../lib/custom-exercise-types';
 import {CustomExerciseInstructions} from './custom-exercise-instructions';
 import {RepetitionRange} from './repetition-range';
-import {repetitionLabel} from '../lib/training';
+import {setDoseLabel} from '../lib/training';
 import {TempoEditor,TempoDetails} from './exercise-tempo';
 import {Localize,useLanguage} from "../components/language-provider";
 import {displayLocale} from "../lib/localization";
@@ -89,7 +89,7 @@ import type { TrainingController } from '../hooks/use-training';
 export type WorkspaceProps = { controller: TrainingController; go: (section: 'care'|'membership'|'home'|'library'|'injuries'|'plan'|'workout'|'history'|'consult'|'pro'|'readiness'|'messages') => void };
 const byId = new Map(exercises.map(e=>[e.id,e]));
 const number = (value: number) => new Intl.NumberFormat(displayLocale(), { maximumFractionDigits: 4 }).format(value);
-const prescription = (item: PlanItem) => item.cardio ? `${item.cardio.targets.durationSeconds??'—'} שניות · ${item.cardio.targets.distanceMeters??'—'} מטרים` : `${item.sets} × ${repetitionLabel(item)} ${unitLabels[item.unit]}${item.weightUnspecified?' · לא הוגדר משקל':item.weight ? ` · ${number(fromKg(item.weight,item.load?.sourceUnit??'kg'))} ${item.load?.sourceUnit??'kg'}${item.load?.basis==='per-side'?' לכל צד':''}` : ''}${item.targetRpe ? ` · ${effortTarget(item)}` : ''}`;
+const prescription = (item: PlanItem) => item.cardio ? `${item.cardio.targets.durationSeconds??'—'} שניות · ${item.cardio.targets.distanceMeters??'—'} מטרים` : `${setDoseLabel(item)} ${unitLabels[item.unit]}${item.weightUnspecified?' · לא הוגדר משקל':item.weight ? ` · ${number(fromKg(item.weight,item.load?.sourceUnit??'kg'))} ${item.load?.sourceUnit??'kg'}${item.load?.basis==='per-side'?' לכל צד':''}` : ''}${item.targetRpe ? ` · ${effortTarget(item)}` : ''}`;
 
 function Score({ value, onChange, label }: { value:number; onChange:(n:number)=>void; label:string }) {
   const labelId = useId();

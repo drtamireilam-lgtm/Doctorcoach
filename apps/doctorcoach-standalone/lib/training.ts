@@ -118,7 +118,21 @@ export function parsePlanItem(value: unknown, fallback?: PlanItem): PlanItem {
   return { exerciseId: value.exerciseId,...(restSeconds===undefined?{}:{restSeconds}),...(setReps?{setReps}:{}),...(importSource?{importSource}:{}),...(cardio?{cardio}:{}),...(load?{load}:{}),...(warmupSets===undefined?{}:{warmupSets}),...(side===undefined?{}:{side:side as PlanItem['side']}),...(occurrenceId===undefined?{}:{occurrenceId}),...(defaults.customExercise?{customExercise:defaults.customExercise}:{}),sets, reps, unit: unit as Unit, weight, notes: notes.trim(), targetRpe, effortScale,workoutSection:workoutSection as WorkoutSection,...(targetRpes?{targetRpes}:{}),...(tempo===undefined?{}:{tempo}),...(repsMax===undefined?{}:{repsMax:repsMax as number|null}),...(weightUnspecified===undefined?{}:{weightUnspecified:weightUnspecified as boolean}) };
 }
 
-export const repetitionLabel=(item:Pick<PlanItem,'reps'|'repsMax'>)=>item.repsMax!=null&&item.repsMax!==item.reps?`${item.reps}–${item.repsMax}`:String(item.reps);
+type RepetitionDose=Pick<PlanItem,'reps'|'repsMax'|'setReps'>;
+const rangeLabel=(min:number,max?:number|null)=>max!=null&&max!==min?`${min}–${max}`:String(min);
+function repetitionLabels(item:RepetitionDose){
+ const ranges=item.setReps;
+ if(!ranges?.length)return [rangeLabel(item.reps,item.repsMax)];
+ const labels=ranges.map(({min,max})=>rangeLabel(min,max));
+ return labels.every(label=>label===labels[0])?[labels[0]]:labels;
+}
+export const repetitionLabel=(item:RepetitionDose)=>repetitionLabels(item).join(' / ');
+export function setDoseLabel(item:RepetitionDose & Pick<PlanItem,'sets'>,showSets=false){
+ const labels=repetitionLabels(item);
+ if(labels.length===1)return `${item.sets}${showSets?' סטים':''} × ${labels[0]}`;
+ // Isolate the ordered list so RTL text cannot reverse the sets or range endpoints.
+ return `${item.sets} סטים · \u2066${labels.join(' / ')}\u2069`;
+}
 
 export function completion(items: SessionExercise[]) {
   return items.reduce((sum, item) => sum + (item.cardio?0:item.results.filter(set => set.done).length), 0);

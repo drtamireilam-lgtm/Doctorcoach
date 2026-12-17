@@ -792,6 +792,22 @@ async function importsJourney(r,page,lang,width){
   assert.equal((await otherTrainee.json('/api/care')).programs.length,0,'authenticated trainee B cannot see A imported program');
   assert.equal((await r.db.prepare('SELECT COUNT(*) n FROM custom_exercises').first()).n,0,'assignment does not promote unknown exercises to the catalog');
   await page.screenshot({path:resolve(evidence,`${lang}-${width}-${format}-assigned.png`),fullPage:true});
+  if(format==='pdf'){
+   // Check the final assignment in the trainee's own program, including the collapsed card.
+   await settledGoto(page,'about:blank');await setFixtureSession(page,r,trainee);
+   await settledGoto(page,r.origin+'/?lang='+lang+'#plan');
+   const card=page.locator('.program-rows .exercise-disclosure').first();
+   const reps=card.locator('.workout-prescription-summary dd').nth(1);
+   await reps.waitFor();
+   assert.equal(await reps.innerText(),'8 / 10');
+   assert.equal(await reps.evaluate(el=>getComputedStyle(el).direction),'ltr');
+   await card.locator('.exercise-disclosure-toggle').click();
+   const details=await card.locator('.program-dose').innerText();
+   assert.match(details,/8 \/ 10/);
+   assert.match(details,lang==='he'?/חזרות/:/reps/i);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await settledGoto(page,'about:blank');
+  }
   await trainee.json('/auth/logout',{});check(stage,{items:3,realDraftAndAssignment:true,freshTraineeSession:true});
  }
  await otherTrainee.json('/auth/logout',{});
