@@ -261,7 +261,7 @@ for(const [kind,values,weight,nextLoad,actual=6] of [
  const field=()=>{
   const controls=draw();
   if(kind==='rpe'||kind==='rir')return controls.find(n=>n.props?.slider&&!n.props.target).props.entry;
-  const input=controls.find(n=>kind==='reps'?n.type==='input'&&n.props.type==='number':n.props?.['aria-label']?.startsWith('משקל בסט')).props;
+  const input=controls.find(n=>kind==='reps'?n.type==='input'&&n.props.inputMode==='numeric':n.props?.['aria-label']?.startsWith('משקל בסט')).props;
   return {edit:value=>input.onChange({target:{value}}),blur:input.onBlur};
  };
  for(const value of values){
@@ -631,4 +631,27 @@ for(const [effortScale,values] of [['rpe',['9','9,','9,5']],['rir',['0','0.','0.
  // Once confirmed, an actual effort protects the recorded load against a prior correction.
  await patch({...first,actualRpe:9});
  await check(2,9.5);
+});
+
+for(const [unit,max] of [['reps',100],['seconds',3600],['minutes',180]])test('set completion requires a whole amount in '+unit,async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const item={...training.defaultPrescription('bench'),unit,name:'Synthetic',sets:1,results:[{done:false,weight:75,amount:8}]};
+ const writes=[],cached=[];
+ const controller={auth:'ready',busy:false,feed:{active:{id:'amount',items:[item],before:0},history:[]},
+  rememberSetDraft:(_item,_index,draft)=>cached.push(draft.amount),patch:async action=>{writes.push(action);return true;}};
+ const render=setLine({effects:true}),props={item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}};
+ const draw=()=>{const controls=nodes(render(props));render.flush();return controls;};
+ const input=()=>draw().find(n=>n.type==='input'&&n.props.inputMode==='numeric').props;
+ const save=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+ for(const raw of ['8,5','8.5','8.','1e1','0','-1','',String(max+1),'9000']){
+  input().onChange({target:{value:raw}});input().onBlur();
+  assert.equal(input().value,raw);assert.equal(input()['aria-invalid'],true);
+  assert.equal(cached.at(-1),null);
+  assert.ok(save().disabled);await save().onClick();t.mock.timers.tick(1500);
+  assert.equal(writes.length,0,raw);
+ }
+ input().onChange({target:{value:String(max)}});
+ assert.equal(input()['aria-invalid'],false);assert.equal(save().disabled,false);
+ await save().onClick();
+ assert.deepEqual(writes.map(x=>[x.amount,x.done,x.weight]),[[max,true,75]]);
 });

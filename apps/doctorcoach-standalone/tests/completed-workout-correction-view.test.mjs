@@ -234,3 +234,13 @@ test('history preserves half a reserve and rejects partial, mixed and malformed 
  assert.equal(f.calls[0].weight,units.toKg(57.9,'lb'));
  assert.equal(f.calls[0].actualRpe,9.5);
 });
+
+test('history rejects malformed repetition counts without converting input to another number',async()=>{
+ const f=fixture();f.open();
+ for(const raw of ['8,5','8.0','1e1','0x10','0','101','']){
+  f.change('Repetitions',raw);await f.submit();
+  assert.ok(f.by('role','alert'));assert.equal(f.calls.length,0,raw);
+ }
+ f.change('Repetitions','10');await f.submit();
+ assert.deepEqual(f.calls.map(x=>x.amount),[10]);
+});

@@ -867,13 +867,33 @@ try{
  }
  await offlineCorrection(9,97.5,'automatic');
  {
-  const priorWrites=writes,reps=nextRow.locator('.repetition-entry input[type=number]');
+  const priorWrites=writes,reps=nextRow.locator('.repetition-entry input:not([type=range])');
   const checkSaved=async()=>{
    const r=(await f.training.feed(client.userId)).active.items[0].results[1];
    assert.deepEqual([writes-priorWrites,r.amount,r.weight,r.weightSource,r.done],[0,8,97.5,'automatic',false]);
    assert.equal(await nextWeight.inputValue(),'97.5');
    assert.equal(await nextRow.locator('[data-load-state]').count(),0);
   };
+  // A native numeric field can turn 8,5 into 85 before the app sees it.
+  const saveAmount=nextRow.locator('.set-save');
+  await reps.fill('');await reps.pressSequentially('8,5');await reps.blur();
+  assert.equal(await reps.inputValue(),'8,5');
+  for(const raw of ['8,5','8.5','1e1','0','101','']){
+   if(raw!=='8,5')await reps.fill(raw);
+   assert.equal(await reps.getAttribute('aria-invalid'),'true',raw);
+   assert.ok(await saveAmount.isDisabled(),raw);
+  }
+  await reps.blur();await effortPage.waitForTimeout(1200);await checkSaved();
+  await effortContext.setOffline(true);await effortPage.waitForFunction(()=>window.__sync.offline);
+  await reps.fill('7');
+  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.fields.amount===7));
+  await reps.fill('9000');await reps.blur();
+  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.reviewAmount&&d.fields.amount===null));
+  assert.ok(await saveAmount.isDisabled());
+  await effortContext.setOffline(false);await effortPage.reload();await ready();
+  await nextRow.locator('.repetition-entry [role=alert]').filter({hasText:he?'מספר שלם':'whole number'}).waitFor();
+  assert.equal(await reps.inputValue(),'');assert.ok(await saveAmount.isDisabled());await checkSaved();
+  console.log('PASS: invalid amounts stayed out of sync and required re-entry after reload.',language);
   await reps.fill('1');
   await effortPage.waitForTimeout(1400);await checkSaved();
   assert.ok(await reps.evaluate(el=>el===document.activeElement));
@@ -1278,6 +1298,12 @@ try{
   for(const overwritten of [true,false]){
    await editor.locator('button').first().click();
    assert.equal(await weight.inputValue(),overwritten?'100':'105');
+   const count=editor.getByLabel(language==='he'?'חזרות':'Repetitions',{exact:true});
+   await count.fill('');await count.pressSequentially('8,5');
+   assert.equal(await count.inputValue(),'8,5');await save.click();
+   await editor.getByRole('alert').waitFor();
+   assert.equal(requests.length,overwritten?0:2);
+   await count.fill('8');
    await weight.fill('');
    await weight.pressSequentially('102,375');
    const effort=editor.getByLabel('RPE',{exact:true});

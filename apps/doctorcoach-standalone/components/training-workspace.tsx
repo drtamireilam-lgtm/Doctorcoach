@@ -1,5 +1,5 @@
 'use client';
-import {normalizeSetDecimal} from '../lib/set-decimal';
+import {normalizeSetDecimal,parseSetAmount} from '../lib/set-decimal';
 import {StartButton} from './start-workout-button';
 export {StartButton} from './start-workout-button';
 import {WorkoutSyncStatus} from './workout-sync-status';
@@ -333,6 +333,12 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
   // Keep the draft recoverable, including the need to review an interrupted edit.
   const [review,setReview]=useState<SetDraftReview>({});
   const typingAmount=useRef(false);
+  // Keep invalid text on screen, but cache a missing amount for re-entry.
+  // Never recover a numeric prefix or let it change the next load.
+  const [amountText,setAmountText]=useState('');
+  const amountMax=unitMax[item.unit];
+  const amountInvalid=parseSetAmount(String(draft.amount??''),amountMax)===null;
+  const amountError=english?'Enter a whole number from 1 to '+amountMax+'.':'יש להזין מספר שלם בין 1 ל־'+amountMax+'.';
   const reviewPending=review.reviewWeight||review.reviewAmount||review.reviewActual||review.reviewTarget;
   function editDraft(next:typeof draft,targetBlocked:boolean=targetInput.blocked,actualBlocked:boolean=actualInput.blocked,checks=review){
     const pending={
@@ -370,7 +376,8 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
   const stepLabel=english?'Equipment increment':'מדרגת משקל זמינה';
   const recalculateDraft=(next:typeof draft,enabled=incoming.enabled,targetBlocked:boolean=targetInput.blocked,checks=review):void=>
     editDraft(automaticSetDraft(item,index,loadContext,next,enabled&&!checks.reviewAmount&&!controller.offline&&!pendingWorkout,incomingStep),targetBlocked,actualInput.blocked,checks);
-  function changeAmount(amount:number|null,typing:boolean){
+  function changeAmount(amount:number|null,typing:boolean,raw=''){
+    setAmountText(amount===null?raw:'');
     typingAmount.current=typing;
     // A prefix like 1 in 10 can raise the weight even if the final count has no estimate.
     recalculateDraft({...draft,amount},incoming.enabled,targetInput.blocked,{...review,reviewAmount:typing});
@@ -408,7 +415,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
       if(recoveryConflict.current){autosaveBlocked.current=true;setAutosaveFailure('recovered-conflict');}
       else if(mode==='restore'&&!controller.offline&&apply){autosaveBlocked.current=false;autosaveAttempt.current='';setAutosaveFailure('');}
       if(apply){
-        typingAmount.current=false;
+        typingAmount.current=false;setAmountText('');
         setReview({
           reviewTarget:recovered.reviewTarget===true&&!saved.done&&recovered.fields.targetRpe!==savedTarget,
           reviewWeight:recovered.reviewWeight===true&&draftWeightChanged(saved,recovered.fields),
@@ -448,7 +455,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
     });
   };
   useEffect(()=>()=>{releaseReceipt.current?.();},[]);
-  const autosaveAction=active&&!effortBlocked&&!reviewPending?setAutosaveAction(item,index,draft,{enabled:autoNextLoad&&!hasOtherDraft,step:outgoingStep}):null;
+  const autosaveAction=active&&!amountInvalid&&!effortBlocked&&!reviewPending?setAutosaveAction(item,index,draft,{enabled:autoNextLoad&&!hasOtherDraft,step:outgoingStep}):null;
   const autosaveSignature=active&&autosaveAction?JSON.stringify([active.id,autosaveAction]):'';
   // The press guard handles a debounce that hasn't fired yet. Once the draft
   // is in flight, accept one explicit completion for this exact row and values.
@@ -459,7 +466,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
     !voiceOpen&&!recoveryConflict.current&&controller.auth==='ready';
   const canRequest=sameWrite&&!draftWrite.requested&&draftWrite.version===null;
   const completeSet=()=>{
-    if(effortBlocked)return;
+    if(effortBlocked||amountInvalid)return;
     if(canRequest){
       setDraftWrite(current=>current===draftWrite?{...current,requested:true}:current);
       return;
@@ -518,16 +525,21 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
      (fields[position+1]??entryBody.current?.querySelector<HTMLButtonElement>('.set-save'))?.focus();}}><label><span>{displayUnit}{item.load?.basis==='per-side'?' · לכל צד':''}</span><input aria-label={`משקל בסט ${index+1} של ${item.name}`} type="text" inputMode="decimal" enterKeyHint="next" dir="ltr" autoComplete="off"
      value={weightInput.value} disabled={entryBusy} aria-invalid={weightInput.invalid}
      onChange={e=>weightInput.edit(e.target.value)} onBlur={finishWeightEdit}/>
-    {weightInput.invalid&&<small role="alert">{english?'Enter a valid weight, e.g. 82.5 or 82,5.':'יש להזין משקל תקין, למשל 82.5 או 82,5.'}</small>}</label><div className="repetition-entry"><label><span>{unitLabels[item.unit]}</span><input aria-label={`${unitLabels[item.unit]} בסט ${index+1} של ${item.name}`} type="number" inputMode="numeric" enterKeyHint="next" min="1" max={unitMax[item.unit]} value={draft.amount??''} disabled={entryBusy} onChange={e=>changeAmount(e.target.value===''?null:Number(e.target.value),true)} onBlur={finishAmountEdit}/></label>{item.unit==='reps'&&<SetValueSlider label={`חזרות בסט ${index+1} · מחוון`} labelEn={`Reps set ${index+1} slider`} value={draft.amount} min={1} max={35} disabled={entryBusy} onChange={amount=>changeAmount(amount,false)}/>}</div><EffortInput slider target scale={item.effortScale} value={draft.targetRpe} entry={targetInput} onChange={targetInput.select} disabled={entryBusy||saved.done||controller.feed.active?.planMode==='coached'} ariaLabel={`${effortName(item.effortScale)} יעד בסט ${index+1} של ${item.name}`}/><EffortInput slider enterKeyHint="done" scale={item.effortScale} value={draft.actualRpe} entry={actualInput} onChange={actualInput.select} disabled={entryBusy} ariaLabel={`${effortName(item.effortScale)} בסט ${index+1} של ${item.name}`}/></div>
+    {weightInput.invalid&&<small role="alert">{english?'Enter a valid weight, e.g. 82.5 or 82,5.':'יש להזין משקל תקין, למשל 82.5 או 82,5.'}</small>}</label><div className="repetition-entry"><label><span>{unitLabels[item.unit]}</span><input aria-label={`${unitLabels[item.unit]} בסט ${index+1} של ${item.name}`} type="text" inputMode="numeric" enterKeyHint="next" dir="ltr" autoComplete="off"
+     value={draft.amount??amountText} disabled={entryBusy} aria-invalid={amountInvalid}
+     aria-describedby={amountInvalid&&entryId?entryId+'-amount-error':undefined}
+     onChange={e=>changeAmount(parseSetAmount(e.target.value,amountMax),true,e.target.value)} onBlur={finishAmountEdit}/></label>
+    {amountInvalid&&<small id={entryId?entryId+'-amount-error':undefined} data-no-translate role="alert">{amountError}</small>}
+    {item.unit==='reps'&&<SetValueSlider label={`חזרות בסט ${index+1} · מחוון`} labelEn={`Reps set ${index+1} slider`} value={draft.amount} min={1} max={35} disabled={entryBusy} onChange={amount=>changeAmount(amount,false)}/>}</div><EffortInput slider target scale={item.effortScale} value={draft.targetRpe} entry={targetInput} onChange={targetInput.select} disabled={entryBusy||saved.done||controller.feed.active?.planMode==='coached'} ariaLabel={`${effortName(item.effortScale)} יעד בסט ${index+1} של ${item.name}`}/><EffortInput slider enterKeyHint="done" scale={item.effortScale} value={draft.actualRpe} entry={actualInput} onChange={actualInput.select} disabled={entryBusy} ariaLabel={`${effortName(item.effortScale)} בסט ${index+1} של ${item.name}`}/></div>
    {painRelevant&&painControl}
    <button className={`set-save ${saved.done&&!dirty?'saved':''}`}
     onPointerDown={e=>{if(e.isPrimary&&e.button===0)pressSave();}}
     onPointerUp={releaseSave} onPointerCancel={releaseSave} onPointerLeave={releaseSave}
     onKeyDown={e=>{if(e.key===' ')pressSave();}}
     onKeyUp={releaseSave} onBlur={releaseSave}
-    onClick={completeSet} disabled={effortBlocked||draft.weight===null||!!draftWrite?.requested||(entryBusy&&!canRequest)} aria-busy={rowBusy}>{rowBusy&&<LoaderCircle className="spin" size={16} aria-hidden="true"/>}{saved.done?(dirty?'שמירת שינוי':'סגירת העריכה'):'סיום סט'}</button>
+    onClick={completeSet} disabled={effortBlocked||amountInvalid||draft.weight===null||!!draftWrite?.requested||(entryBusy&&!canRequest)} aria-busy={rowBusy}>{rowBusy&&<LoaderCircle className="spin" size={16} aria-hidden="true"/>}{saved.done?(dirty?'שמירת שינוי':'סגירת העריכה'):'סיום סט'}</button>
    {!effortBlocked&&workoutSection(item)==='main'&&<div className="smart-set-metrics" aria-live="polite"><span>e1RM: <strong dir="ltr">{estimate===null?'—':number(fromKg(estimate,displayUnit))+' '+displayUnit}</strong></span>{suggestion.calculatedWeight===null&&suggestion.text.includes('כאב')&&<span className="care-error">דווח כאב — פנו לצוות</span>}</div>}
-   {dirty&&<p className="unsaved-note" role="status">{effortBlocked?<span data-no-translate>{english?'Complete the effort entry to save this set.':'יש להשלים את ערך המאמץ כדי לשמור את הסט.'}</span>:controller.offline||pendingWorkout?<span data-no-translate>{english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}</span>:autosaveFailure==='recovered-conflict'?'שוחזרה עריכה מהמכשיר, אך הביצוע בשרת השתנה. בדקו את הערכים ושמרו ידנית או בטלו את השחזור.':autosaveFailure?'השמירה האוטומטית לא אושרה. השינויים נשארו במסך; בדקו ושמרו ידנית.':rowBusy?'שומר שינויים…':review.reviewTarget?<span data-no-translate>{english?'Check the effort target before saving.':'בדקו את יעד המאמץ לפני השמירה.'}</span>:review.reviewActual?<span data-no-translate>{english?'Check the actual effort before saving.':'בדקו את המאמץ בפועל לפני השמירה.'}</span>:review.reviewAmount?<span data-no-translate>{english?'Check the recorded amount before saving.':'בדקו את הכמות שדווחה לפני השמירה.'}</span>:review.reviewWeight?<span data-no-translate>{english?'Check the weight before saving.':'בדקו את המשקל לפני השמירה.'}</span>:'השינויים נשמרים אוטומטית. עד לאישור השמירה אפשר לשמור ידנית.'}</p>}
+   {dirty&&<p className="unsaved-note" role="status">{amountInvalid?<span data-no-translate>{english?'Correct the amount before saving.':'יש לתקן את הכמות לפני השמירה.'}</span>:effortBlocked?<span data-no-translate>{english?'Complete the effort entry to save this set.':'יש להשלים את ערך המאמץ כדי לשמור את הסט.'}</span>:controller.offline||pendingWorkout?<span data-no-translate>{english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}</span>:autosaveFailure==='recovered-conflict'?'שוחזרה עריכה מהמכשיר, אך הביצוע בשרת השתנה. בדקו את הערכים ושמרו ידנית או בטלו את השחזור.':autosaveFailure?'השמירה האוטומטית לא אושרה. השינויים נשארו במסך; בדקו ושמרו ידנית.':rowBusy?'שומר שינויים…':review.reviewTarget?<span data-no-translate>{english?'Check the effort target before saving.':'בדקו את יעד המאמץ לפני השמירה.'}</span>:review.reviewActual?<span data-no-translate>{english?'Check the actual effort before saving.':'בדקו את המאמץ בפועל לפני השמירה.'}</span>:review.reviewAmount?<span data-no-translate>{english?'Check the recorded amount before saving.':'בדקו את הכמות שדווחה לפני השמירה.'}</span>:review.reviewWeight?<span data-no-translate>{english?'Check the weight before saving.':'בדקו את המשקל לפני השמירה.'}</span>:'השינויים נשמרים אוטומטית. עד לאישור השמירה אפשר לשמור ידנית.'}</p>}
    {dirty&&recovered&&<><p className="care-muted">שוחזרו ערכים שטרם אושרו בשרת מהמכשיר הזה.</p><button type="button" className="button secondary" disabled={rowBusy} onClick={async()=>{if(discarding)return;setDiscarding(true);try{if(await controller.discardSetDraft?.(item,index)){const fresh=controller.currentSetSnapshot?.(item,index);if(!fresh)return;recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('');setReview({});targetInput.restore(fresh.targetRpe,false);actualInput.restore(fresh.actualRpe,false);setDraft(fresh);}}finally{setDiscarding(false);}}}>ביטול השחזור וטעינת הערכים מהשרת</button></>}
    {!effortBlocked&&<NextSetCalculation item={item} index={index} suggestion={suggestion} expanded={saved.done||draft.actualRpe!=null||painRelevant} preview={!saved.done||dirty} actualRpe={draft.actualRpe} targetRpe={draft.targetRpe} sourceWeight={draft.weight}/>}
    <details className="smart-set-options"><summary>אפשרויות סט · כאב וסרטון</summary><div className="care-grid">{!painRelevant&&painControl}</div><button type="button" className="text-button set-video-button" onClick={()=>setVideoOpen(true)}>סרטון לסט</button>
