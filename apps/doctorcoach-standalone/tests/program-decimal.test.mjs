@@ -42,3 +42,13 @@ test('editing one target keeps the other sets, uniform fallback and opening weig
   for(const index of [-1,0.5,3])assert.equal(programDecimalPatch(item,index,'8'),null);
   for(const raw of ['8,','8.25','85'])assert.equal(programDecimalPatch(item,1,raw),null);
 });
+
+test('set count changes retain independent targets and apply the default only to added sets',()=>{
+  const plan={...item,targetRpes:[6,null,8.5]};
+  const grown=programDecimalPatch(plan,'sets','12');
+  assert.deepEqual(grown,{sets:12,targetRpes:[6,null,8.5,...Array(9).fill(7)]});
+  assert.deepEqual(programDecimalPatch(plan,'sets','2'),{sets:2,targetRpes:[6,null]});
+  assert.deepEqual(programDecimalPatch(item,'sets','20'),{sets:20});
+  assert.deepEqual(plan.targetRpes,[6,null,8.5]);
+  for(const raw of ['','0','21','1.5','2,0','1e2','-1','1 2'])assert.equal(programDecimalPatch(plan,'sets',raw),null);
+});

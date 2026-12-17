@@ -8,7 +8,7 @@ import {useLanguage} from './language-provider';
 
 export type ProgramDecimalProps={
   item:PlanItem;
-  field:'weight'|'target'|number; // A number is the zero-based set index.
+  field:'sets'|'weight'|'target'|number; // A number is the zero-based set index.
   required?:boolean;
   setPending:Dispatch<SetStateAction<Set<object>>>;
   onChange:(patch:Partial<PlanItem>)=>void;
@@ -33,13 +33,14 @@ export function ProgramDecimalField({item,field,required,setPending,onChange}:Pr
     };
   },[dirty,setPending]);
 
+  const sets=field==='sets';
   const weight=field==='weight';
   const setNumber=typeof field==='number'?field+1:null;
   const effort=effortName(item.effortScale);
   const target=typeof field==='number'?targetRpeForSet(item,field):item.targetRpe;
   const displayed=effortValue(target,item.effortScale);
-  const current=weight?(item.weightUnspecified?'':item.weight):displayed;
-  const label=weight?(english?'Opening weight (kg)':'משקל פתיחה (ק״ג)')
+  const current=sets?item.sets:weight?(item.weightUnspecified?'':item.weight):displayed;
+  const label=sets?(english?'Sets':'סטים'):weight?(english?'Opening weight (kg)':'משקל פתיחה (ק״ג)')
     :setNumber?(english?`${effort} target for set ${setNumber}`:`${effort} יעד לסט ${setNumber}`)
     :effort+(english?' target':' יעד');
   const range=item.effortScale==='rir'?'0–9':'1–10';
@@ -54,8 +55,8 @@ export function ProgramDecimalField({item,field,required,setPending,onChange}:Pr
   return <>
   <label className="care-field" data-no-translate>
     <span>{label}</span>
-    <input type="text" inputMode="decimal" dir="ltr" autoComplete="off" data-program-decimal={field}
-      placeholder={weight?(english?'Weight unspecified':'לא הוגדר משקל'):range}
+    <input type="text" inputMode={sets?"numeric":"decimal"} dir="ltr" autoComplete="off" data-program-decimal={field}
+      placeholder={sets?'1–20':weight?(english?'Weight unspecified':'לא הוגדר משקל'):range}
       value={raw??current??''} required={required} aria-invalid={invalid}
       onChange={event=>{setRaw(event.target.value);setInvalid(false);}}
       onBlur={commit} onKeyDown={event=>{
@@ -63,7 +64,9 @@ export function ProgramDecimalField({item,field,required,setPending,onChange}:Pr
         if(event.key==='Enter'){event.preventDefault();commit();}
         if(event.key==='Escape'){event.preventDefault();setRaw(null);setInvalid(false);}
       }}/>
-    {invalid&&<small role="alert">{weight
+    {invalid&&<small role="alert">{sets
+      ?(english?'Enter a whole number from 1 to 20.':'הזינו מספר שלם בין 1 ל־20.')
+      :weight
       ?(english?'Enter 0–1000 kg or leave blank.':'הזינו 0 עד 1000 ק״ג או השאירו ריק.')
       :(english?'Enter a target in half steps within ':'הזינו יעד בקפיצות של חצי בטווח ')+range}</small>}
   </label>

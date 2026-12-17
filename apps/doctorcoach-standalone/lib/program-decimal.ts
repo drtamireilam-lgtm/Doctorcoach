@@ -1,8 +1,14 @@
 import {canonicalEffort,isRecordedRpe} from './effort.ts';
 import {normalizeSetDecimal} from './set-decimal.ts';
-import {targetRpeForSet,type PlanItem} from './training.ts';
+import {resizedSetTargets,targetRpeForSet,type PlanItem} from './training.ts';
 
-export function programDecimalPatch(item:PlanItem,field:'weight'|'target'|number,raw:string){
+export function programDecimalPatch(item:PlanItem,field:'sets'|'weight'|'target'|number,raw:string){
+  if(field==='sets'){
+    const sets=Number(raw);
+    if(!/^\d+$/.test(raw.trim())||sets<1||sets>20)return null;
+    // Resize once from the last committed prescription, preserving explicit blanks.
+    return item.targetRpes?{sets,targetRpes:resizedSetTargets(item,sets)}:{sets};
+  }
   const text=normalizeSetDecimal(raw);
   if(text===null)return null;
   if(field==='weight'){

@@ -21,7 +21,7 @@ import react from '@vitejs/plugin-react';
 import {defaultServices} from '../lib/services.ts';
 import {defaultAppearance} from '../lib/appearance.ts';
 import {appearanceWithMode,colorsFor,contrast} from '../lib/advanced-theme.ts';
-import {chromium} from '@playwright/test';
+import {chromium,webkit} from '@playwright/test';
 const workout4=process.env.DC_WORKOUT4==='1';
 const voiceSetMode=process.env.DC_SET_VOICE_ONLY==='1';
 const offline=process.env.DC_OFFLINE==='1';
@@ -92,7 +92,7 @@ const controllerProbe={name:'synthetic-workout-controller',enforce:'pre',transfo
 const server=await createServer({configFile:false,cacheDir:resolve('.sites-runtime/ui3-vite-cache'),define:{'process.env.NEXT_PUBLIC_DC_ANATOMY_TARGET':JSON.stringify('local-development')},resolve:{alias:{'@':resolve('.')}},root:fixture,publicDir:resolve('public'),plugins:[controllerProbe,react()],server:{watch:null,host:'127.0.0.1',port:0,strictPort:false,fs:{allow:[resolve('.')]}}});
 let browser,trainingFixture,failSetWrites=false,failTrainingReads=false,patchGate=null,releasePatch=null,trainingReads=0,portraitAccountGate=null,doctorDashboardGate=null,doctorDashboardDenied=false;const cleanups=[],errors=[],checks=[],workoutChecks=[];
 try{
- await server.listen();const origin=new URL(server.resolvedUrls.local[0]).origin;browser=await chromium.launch({executablePath:process.env.DC_CHROMIUM||undefined,headless:true,args:['--no-sandbox']});
+ await server.listen();const origin=new URL(server.resolvedUrls.local[0]).origin;browser=process.env.DC_SELF_SETS_ONLY==='1'&&process.env.DC_EDITOR_ENGINE==='webkit'?await webkit.launch():await chromium.launch({executablePath:process.env.DC_CHROMIUM||undefined,headless:true,args:['--no-sandbox']});
  const context=await browser.newContext({viewport:{width:390,height:900},reducedMotion:'reduce'});
  await context.route('**/*',async route=>{
   const r=route.request(),u=new URL(r.url());
@@ -432,6 +432,49 @@ try{
    }
   }
   assert.deepEqual(errors,[]);assert.deepEqual(duplicateKeyErrors,[]);await writeFile(join(evidence,'owner-results.json'),JSON.stringify({cases,errors},null,2));console.log(JSON.stringify({ownerOnly:cases,errors}));
+ }else if(process.env.DC_SELF_SETS_ONLY==='1'){
+  page.setDefaultTimeout(25000);
+  const local=platform({after:fn=>cleanups.push(fn)});await local.connect();
+  let writes=0;
+  await page.route(origin+'/api/program',async route=>{
+   if(route.request().method()!=='POST')return route.fallback();
+   writes++;
+   const saved=await local.training.savePlan(client.userId,route.request().postDataJSON());
+   responses['/api/program'].items=await local.training.getPlan(client.userId);
+   return route.fulfill({json:{item:saved}});
+  });
+  responses['/api/training']={...feed,active:null};
+  for(const language of ['he','en'])for(const width of configuredWidths??[320,390]){
+   const before=writes;
+   await local.training.savePlan(client.userId,{...item,weight:82.5,targetRpe:7,targetRpes:[6,8.5,9]});
+   responses['/api/program'].items=await local.training.getPlan(client.userId);
+   await page.setViewportSize({width,height:900});
+   await page.goto(origin+'/?lang='+language+'&setsWidth='+width+'#plan');
+   const edit=async()=>{
+    await page.locator('.program-rows .exercise-disclosure-toggle').first().click();
+    await page.locator('.program-rows .program-row-actions .icon-label').first().click();
+   };
+   await edit();
+   const form=page.locator('.plan-edit-form');
+   const count=form.locator('[data-program-decimal=sets]');
+   assert.equal(await count.inputValue(),'3');
+   await count.fill('21');await count.blur();
+   assert.equal(await count.getAttribute('aria-invalid'),'true');
+   assert.ok(await form.locator('button[type=submit]').isDisabled());
+   assert.equal(writes,before);
+   await count.clear();await count.pressSequentially('4');await count.blur();
+   await form.locator('button[type=submit]').click();
+   await form.waitFor({state:'hidden'});
+   assert.equal(writes,before+1);
+   const [saved]=await local.training.getPlan(client.userId);
+   assert.equal(saved.weight,82.5);
+   assert.deepEqual(saved.targetRpes,[6,8.5,9,7]);
+   await page.reload();await edit();
+   assert.equal(await count.inputValue(),'4');
+   assert.equal(await form.locator('[data-program-decimal="1"]').inputValue(),'8.5');
+   console.log('PASS self plan set count',language,width);
+  }
+  assert.deepEqual(errors,[]);
  }else if(process.env.DC_PROGRAM_NAV_ONLY==='1'){
   responses['/api/program']={...responses['/api/program'],split:{kind:'ab',days:[{id:'1',label:'A'},{id:'2',label:'B'}],version:1},items:[{...item,dayId:'1',occurrenceId:'program-a',workoutSection:'main'},{...defaultPrescription('goblet'),dayId:'2',occurrenceId:'program-b',workoutSection:'warmup'}]};
   responses['/api/training']={...feed,active:null};const cases=[];
