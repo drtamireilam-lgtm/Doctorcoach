@@ -26,3 +26,19 @@ test('uniform RPE and RIR edits leave opening weight and original load units int
   }
   for(const text of ['0','7,','7,25','7.5.5','11'])assert.equal(programDecimalPatch(item,'target',text),null);
 });
+
+test('editing one target keeps the other sets, uniform fallback and opening weight',()=>{
+  for(const [effortScale,raw,expected] of [['rir','0,5',9.5],['rpe','8,5',8.5],['rir','0',10],['rpe','',null]]){
+    const original={...item,effortScale,targetRpes:[6,7,null]};
+    const patch=programDecimalPatch(original,1,raw);
+    assert.deepEqual(patch,{targetRpes:[6,expected,null]});
+    const saved=parsePlanItem({...original,...patch});
+    assert.equal(saved.targetRpe,7);
+    assert.equal(saved.weight,82.5);
+    assert.deepEqual(saved.targetRpes,[6,expected,null]);
+    assert.deepEqual(original.targetRpes,[6,7,null]);
+  }
+  assert.deepEqual(programDecimalPatch(item,0,'7.5'),{targetRpes:[7.5,7,7]});
+  for(const index of [-1,0.5,3])assert.equal(programDecimalPatch(item,index,'8'),null);
+  for(const raw of ['8,','8.25','85'])assert.equal(programDecimalPatch(item,1,raw),null);
+});
