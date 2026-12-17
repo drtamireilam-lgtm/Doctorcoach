@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { platform, client, coach } from "./platform-db.mjs";
 import { defaultPrescription } from "../lib/training.ts";
+import { prepareRetrospectiveDraft } from "../lib/retrospective-editor.ts";
 import { parseRetrospectiveWorkout } from "../lib/retrospective-workout.ts";
 import { retrospectiveWorkoutStore } from "../lib/retrospective-workout-store.ts";
 import { performancePoints } from "../lib/performance.ts";
@@ -26,6 +27,43 @@ const input = () => ({
   ],
 });
 const now = new Date("2026-11-13T10:00:00Z");
+test("past workout editor normalizes decimal keys without mutating the retry draft", () => {
+  const draft = input();
+  const sets = draft.exercises[0].sets;
+  sets.push(
+    { done: true, amount: 5, weight: "82,5", actualRpe: "8,5" },
+    { done: true, amount: 4, weight: "0", actualRpe: "" },
+    { done: false, amount: null, weight: "", actualRpe: null },
+  );
+  const { payload } = prepareRetrospectiveDraft(draft);
+  assert.deepEqual(payload.exercises[0].sets, [
+    sets[0],
+    { ...sets[1], weight: 82.5, actualRpe: 8.5 },
+    { ...sets[2], weight: 0, actualRpe: null },
+    { ...sets[3], weight: null, actualRpe: null },
+  ]);
+  assert.equal(sets[1].weight, "82,5");
+  assert.equal(sets[1].actualRpe, "8,5");
+  Object.assign(sets[1], { weight: "82.5", actualRpe: "8.5" });
+  assert.deepEqual(prepareRetrospectiveDraft(draft).payload, payload);
+});
+
+test("past workout editor blocks the whole write at the first invalid set", () => {
+  const draft = input();
+  const second = input().exercises[0];
+  draft.exercises.push(second);
+  const original = second.sets[0];
+  for (const [field, values] of [
+    ["weight", ["82,", "82,,5", "-1", "1000.1", "1e2"]],
+    ["actualRpe", ["8.", "8,25", "0", "10.5", "8,5.5"]],
+  ]) {
+    for (const value of values) {
+      second.sets[1] = { ...original, [field]: value };
+      assert.deepEqual(prepareRetrospectiveDraft(draft), { field, row: 1, index: 1 });
+    }
+  }
+});
+
 test("parser preserves unknown values and validates real Israel dates, not UTC today", () => {
   const p = input();
   p.exercises[0].sets[0] = {

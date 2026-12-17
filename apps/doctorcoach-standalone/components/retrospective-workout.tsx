@@ -4,9 +4,14 @@ import type { TrainingController } from "../hooks/use-training";
 import { defaultPrescription, type PlanItem } from "../lib/training";
 import type {
   RetrospectiveDraft,
-  RetrospectiveExercise,
   RetrospectiveSet,
 } from "../lib/retrospective-workout";
+import {
+  prepareRetrospectiveDraft,
+  type EditableDraft,
+  type EditableExercise,
+  type EditableSet,
+} from "../lib/retrospective-editor";
 import { cardioActivities } from "../lib/cardio";
 import { exercises } from "../lib/content";
 import { workoutDayId, workoutDayLabel } from "../lib/workout-days";
@@ -73,7 +78,7 @@ function RetrospectiveWorkoutEditor({
     id = useId();
   const [open, setOpen] = useState(false),
     [context, setContext] = useState<Context | null>(null),
-    [draft, setDraft] = useState<RetrospectiveDraft | null>(null),
+    [draft, setDraft] = useState<EditableDraft | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
@@ -134,7 +139,7 @@ function RetrospectiveWorkoutEditor({
       lock.current = false;
     }
   }
-  function change(patch: Partial<RetrospectiveDraft>) {
+  function change(patch: Partial<EditableDraft>) {
     setDraft((old) =>
       old
         ? {
@@ -149,7 +154,7 @@ function RetrospectiveWorkoutEditor({
     setSaved(false);
     setMessage("");
   }
-  function rowChange(index: number, patch: Partial<RetrospectiveExercise>) {
+  function rowChange(index: number, patch: Partial<EditableExercise>) {
     if (draft)
       change({
         exercises: draft.exercises.map((e, n) =>
@@ -160,7 +165,7 @@ function RetrospectiveWorkoutEditor({
   function setChange(
     row: number,
     index: number,
-    patch: Partial<RetrospectiveSet>,
+    patch: Partial<EditableSet>,
   ) {
     if (draft)
       rowChange(row, {
@@ -211,16 +216,28 @@ function RetrospectiveWorkoutEditor({
   }
   async function save(complete: boolean) {
     if (!draft || lock.current) return;
+    const prepared = prepareRetrospectiveDraft(draft);
+    if (prepared.field) {
+      const { row, index, field } = prepared;
+      const label = draft.exercises[row].name + " · " + t("סט", "Set") + " " + (index + 1);
+      const hint = field === "weight"
+        ? t("הזינו משקל בין 0 ל־1000 ק״ג או השאירו ריק.", "Enter 0–1000 kg or leave the weight blank.")
+        : t("הזינו RPE בין 1 ל־10 בקפיצות של חצי או השאירו ריק.", "Enter RPE from 1 to 10 in half steps or leave it blank.");
+      setError(label + " · " + hint);
+      document.getElementById(`${id}-${row}-${index}-${field}`)?.focus();
+      return;
+    }
+    const { payload } = prepared;
     lock.current = true;
     setBusy(true);
     setError("");
     setMessage("");
     try {
       if (complete) {
-        const result = await api<{version:number}>(sessionId ? "PATCH" : "POST", draft);
+        const result = await api<{version:number}>(sessionId ? "PATCH" : "POST", payload);
         dirty.current = false;
         setSaved(false);
-        setDraft(sessionId ? {...draft, version: result.version} : empty());
+        setDraft(sessionId ? {...payload, version: result.version} : empty());
         const refreshed = await controller.refresh();
         setMessage(
           sessionId ? t("התיקון נשמר. הגרסה הקודמת נשמרה ביומן השינויים.", "Correction saved. The previous version is retained in the audit history.") : refreshed
@@ -234,8 +251,8 @@ function RetrospectiveWorkoutEditor({
               ),
         );
       } else {
-        const result = await api<{ version: number }>("PUT", draft);
-        setDraft({ ...draft, version: result.version });
+        const result = await api<{ version: number }>("PUT", payload);
+        setDraft({ ...payload, version: result.version });
         dirty.current = false;
         setSaved(true);
         setMessage(
@@ -678,20 +695,14 @@ function RetrospectiveWorkoutEditor({
                                       : t("משקל ק״ג", "Weight kg")}
                                     <input
                                       aria-label={`${t("משקל בסט", "Weight in set")} ${n + 1} · ${row.name}`}
-                                      type="number"
+                                      id={`${id}-${r}-${n}-weight`}
+                                      type="text"
                                       inputMode="decimal"
-                                      min={0}
-                                      max={1000}
-                                      step="any"
+                                      dir="ltr"
                                       value={s.weight ?? ""}
                                       placeholder="—"
                                       onChange={(e) =>
-                                        setChange(r, n, {
-                                          weight:
-                                            e.target.value === ""
-                                              ? null
-                                              : Number(e.target.value),
-                                        })
+                                        setChange(r, n, { weight: e.target.value })
                                       }
                                     />
                                   </label>
@@ -700,20 +711,14 @@ function RetrospectiveWorkoutEditor({
                                   RPE
                                   <input
                                     aria-label={`RPE ${n + 1} · ${row.name}`}
-                                    type="number"
+                                    id={`${id}-${r}-${n}-actualRpe`}
+                                    type="text"
                                     inputMode="decimal"
-                                    min={1}
-                                    max={10}
-                                    step={0.5}
+                                    dir="ltr"
                                     value={s.actualRpe ?? ""}
                                     placeholder="—"
                                     onChange={(e) =>
-                                      setChange(r, n, {
-                                        actualRpe:
-                                          e.target.value === ""
-                                            ? null
-                                            : Number(e.target.value),
-                                      })
+                                      setChange(r, n, { actualRpe: e.target.value })
                                     }
                                   />
                                 </label>
