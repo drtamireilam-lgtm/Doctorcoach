@@ -557,6 +557,23 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
   session=(await json(page,'/api/training')).active;
   assert.equal(session.version,interim.version+2,'exactly one write per correction');
   (report.weightCorrections??=[]).push({lang,width,paused:true,blur:true,explicitSave:true,writes:2});console.log('PASS paused weight correction and explicit save',lang,width);
+  await row.locator('.set-save.saved:enabled').waitFor();
+  await ranges.first().fill('8');
+  await waitForTraining(page,d=>d.active?.items[0].results[0].amount===8&&d.active.items[0].results[1].weight===60,'reps slider adjusts next load');
+  await row.locator('.set-save.saved:enabled').waitFor();
+  const reps=fields.nth(1);
+  await reps.fill('1');
+  await page.waitForTimeout(1450);
+  const paused=(await json(page,'/api/training')).active;
+  assert.deepEqual([paused.version,paused.items[0].results[0].amount,paused.items[0].results[1].weight],
+   [session.version+1,8,60],'a pause while correcting reps must not change the workout or recommendation');
+  assert.ok(await reps.evaluate(el=>el===document.activeElement));
+  await reps.pressSequentially('0');
+  await reps.blur();
+  await waitForTraining(page,d=>d.active?.items[0].results[0].amount===10&&d.active.items[0].results[1].weight===firstNextLoad,'corrected reps and next load');
+  session=(await json(page,'/api/training')).active;
+  assert.equal(session.version,paused.version+1,'exactly one write for the completed correction');
+  console.log('PASS paused repetition correction and slider',lang,width);
  }
  // Smart Training 5.2 actual set-row proof: correction without opt-in retains
  // the old number but the UI warns that it is not a current recommendation.

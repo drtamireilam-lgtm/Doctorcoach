@@ -98,3 +98,17 @@ test('interrupted effort edits retain other fields without replaying intermediat
  assert.equal(api.draftRecovery(same,context,initial),'restore');
  assert.equal(api.draftRecovery(api.makeWorkoutDraft(context,initial,initial,same),context,initial),'synced');
 });
+
+test('interrupted completed weight and amount edits retain independent review flags',()=>{
+ const base={...saved,done:true},both={reviewWeight:true,reviewAmount:true};
+ const make=(fields,review)=>api.makeWorkoutDraft(context,base,{...base,...fields},undefined,false,undefined,review);
+ const draft=make({weight:2,amount:1},both);
+ assert.equal(draft.reviewAmount,true);
+ assert.equal(draft.reviewWeight,true);
+ assert.equal(api.draftRecovery(draft,context,base),'restore');
+ assert.equal(api.draftRecovery({...draft,reviewAmount:'yes'},context,base),'ignore');
+ assert.equal(api.draftRecovery(draft,context,{...base,amount:8}),'conflict');
+ assert.equal(make({amount:1},both).reviewWeight,undefined);
+ assert.equal(make({weight:2},both).reviewAmount,undefined);
+ assert.equal(api.draftRecovery(make({},both),context,base),'synced');
+});

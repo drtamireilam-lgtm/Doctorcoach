@@ -668,23 +668,27 @@ try{
  await firstRow.locator('.set-save').click();
  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
  assert.equal(await nextWeight.inputValue(),'105');
- // Closing mid-number must preserve the draft without silently lowering both loads.
- {
-  const priorWrites=writes;
+ // Closing mid-number must preserve the draft without changing the saved set or successor.
+ for(const [field,index,marker,originalValue,message] of [
+  ['weight',0,'reviewWeight','100',he?'בדקו את המשקל':'Check the weight'],
+  ['amount',1,'reviewAmount','8',he?'בדקו את הכמות':'Check the recorded amount']
+ ]){
+  const priorWrites=writes,input=firstFields.nth(index);
   await firstRow.locator('.completed-set-summary .set-edit').click();
-  await firstFields.first().fill('1');
-  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===0&&d.fields.weight===1&&d.reviewWeight));
+  await input.fill('1');
+  await effortPage.waitForFunction(async([key,flag])=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===0&&d.fields[key]===1&&d[flag]),[field,marker]);
   await effortPage.reload();await ready();
-  await firstRow.locator('.unsaved-note').filter({hasText:he?'בדקו את המשקל':'Check the weight'}).waitFor();
+  await firstRow.locator('.unsaved-note').filter({hasText:message}).waitFor();
+  await input.focus();await input.blur(); // Looking at the recovered draft is not confirmation.
   await effortPage.waitForTimeout(1250);
-  assert.equal(await firstFields.first().inputValue(),'1');
+  assert.equal(await input.inputValue(),'1');
   const [original,following]=(await f.training.feed(client.userId)).active.items[0].results;
-  assert.deepEqual([writes-priorWrites,original.weight,following.weight],[0,100,105]);
+  assert.deepEqual([writes-priorWrites,original.weight,original.amount,following.weight],[0,100,8,105]);
   if(he)await firstRow.locator('.set-entry-body > button.secondary').click();
-  else await firstFields.first().fill('100');
+  else await input.fill(originalValue);
   await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
   assert.equal(writes,priorWrites);
-  console.log('PASS: interrupted weight correction requires review on reload.',language);
+  console.log('PASS: interrupted '+field+' correction requires review on reload.',language);
  }
  // An interrupted correction must not replay the valid first digit on reopen.
  {

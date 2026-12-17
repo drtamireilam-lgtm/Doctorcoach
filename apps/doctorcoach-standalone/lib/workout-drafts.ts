@@ -2,21 +2,25 @@ import {isRecord, type SetResult} from './training.ts';
 export type SetDraftFields=Pick<SetResult,'amount'|'weight'|'weightSource'> & {actualRpe:number|null;targetRpe:number|null;painDuring:number|null};
 export type SetDraftContext={ownerId:string;sessionId:string;exerciseId:string;occurrenceId:string;setIndex:number};
 export type IncompleteEffort='target'|'actual'|'both';
-export type CachedSetDraft=SetDraftContext & {reviewWeight?:true;incompleteEffort?:IncompleteEffort;key:string;revision:string;updatedAt:number;base:SetDraftFields & {done:boolean};fields:SetDraftFields};
+export type SetDraftReview={reviewWeight?:boolean;reviewAmount?:boolean};
+export type CachedSetDraft=SetDraftContext & SetDraftReview & {incompleteEffort?:IncompleteEffort;key:string;revision:string;updatedAt:number;base:SetDraftFields & {done:boolean};fields:SetDraftFields};
 export const cachedSetKey=(context:SetDraftContext)=>JSON.stringify([context.ownerId,context.sessionId,context.occurrenceId,context.exerciseId,context.setIndex]);
 export function setDraftFields(value:Partial<SetResult>&{targetRpe?:number|null}):SetDraftFields {
  return {amount:value.amount??null,weight:value.weight??null,actualRpe:value.actualRpe??null,targetRpe:value.targetRpe??null,painDuring:value.painDuring??null,
   ...(value.weightSource?{weightSource:value.weightSource}:{})};
 }
 export const sameDraftFields=(a:Partial<SetResult>&{targetRpe?:number|null},b:Partial<SetResult>&{targetRpe?:number|null})=>JSON.stringify(setDraftFields(a))===JSON.stringify(setDraftFields(b));
-export function makeWorkoutDraft(context:SetDraftContext,base:SetResult&{targetRpe:number|null},fields:SetResult&{targetRpe:number|null},previous?:CachedSetDraft,conflicted=false,incompleteEffort?:IncompleteEffort,reviewWeight=false):CachedSetDraft {
+export function makeWorkoutDraft(context:SetDraftContext,base:SetResult&{targetRpe:number|null},fields:SetResult&{targetRpe:number|null},previous?:CachedSetDraft,conflicted=false,incompleteEffort?:IncompleteEffort,review:SetDraftReview={}):CachedSetDraft {
  const keepBase=conflicted&&previous&&draftRecovery(previous,context,base)!=='ignore';
  // An unfinished decimal is not a measurement. Cache only which fields need
  // re-entry and keep the server values in place of any intermediate digits.
  const editable=setDraftFields(fields);
  if(incompleteEffort==='actual'||incompleteEffort==='both')editable.actualRpe=base.actualRpe??null;
  if(incompleteEffort==='target'||incompleteEffort==='both')editable.targetRpe=base.targetRpe;
- return {...context,...(reviewWeight&&base.done&&fields.weight!==base.weight?{reviewWeight:true}:{}),...(incompleteEffort?{incompleteEffort}:{}),key:cachedSetKey(context),revision:crypto.randomUUID(),updatedAt:Date.now(),
+ return {...context,
+  ...(review.reviewWeight&&base.done&&fields.weight!==base.weight?{reviewWeight:true}:{}),
+  ...(review.reviewAmount&&base.done&&fields.amount!==base.amount?{reviewAmount:true}:{}),
+  ...(incompleteEffort?{incompleteEffort}:{}),key:cachedSetKey(context),revision:crypto.randomUUID(),updatedAt:Date.now(),
   base:keepBase?structuredClone(previous.base):{...setDraftFields(base),done:base.done},fields:editable};
 }
 function validFields(value:unknown) {
@@ -32,6 +36,7 @@ export function draftRecovery(record:unknown,context:SetDraftContext,saved:Parti
  if(!isRecord(record)||record.key!==cachedSetKey(context)||!['ownerId','sessionId','exerciseId','occurrenceId','setIndex'].every(k=>record[k]===context[k as keyof SetDraftContext])||
   typeof record.revision!=='string'||!record.revision||!validFields(record.fields)||!validFields(record.base)||!isRecord(record.base)||typeof record.base.done!=='boolean')return 'ignore';
  const fields=record.fields as SetDraftFields,base=record.base as CachedSetDraft['base'];
+ if(record.reviewAmount!==undefined&&record.reviewAmount!==true)return 'ignore';
  if(record.reviewWeight!==undefined&&record.reviewWeight!==true)return 'ignore';
  if(record.incompleteEffort!==undefined&&!['target','actual','both'].some(v=>v===record.incompleteEffort))return 'ignore';
  if(!record.incompleteEffort&&sameDraftFields(fields,saved))return 'synced';
