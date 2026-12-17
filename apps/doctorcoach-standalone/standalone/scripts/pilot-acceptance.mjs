@@ -760,13 +760,14 @@ async function importsJourney(r,page,lang,width){
   assert.deepEqual((await json(page,'/api/care/draft?client='+a)).draft.items,draft.draft.items);
   const review=page.getByRole('button',{name:new RegExp(t('בדיקת כל ימי התוכנית לפני פרסום').replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))});
   if(format==='csv'){
-   const target=page.getByRole('spinbutton',{name:'RPE יעד לסט 1',exact:true}).first();
-   const ancestors=await page.locator('input[aria-label="RPE יעד לסט 1"]').first().locator('xpath=ancestor::details').all();
+   const target=page.getByRole('textbox',{name:lang==='he'?'RPE יעד לסט 1':'RPE target for set 1',exact:true}).first();
+   const ancestors=await page.locator('input[data-program-decimal="0"]').first().locator('xpath=ancestor::details').all();
    for(const details of ancestors)if(!await details.evaluate(node=>node.open))await details.locator(':scope > summary').click();
-   await target.fill('');
+   await target.fill('');await target.blur();
    assert.equal(await review.locator('xpath=ancestor::form').evaluate(form=>form.checkValidity()),false,'a missing per-set effort target must still block publication');
    await review.click();assert.equal(await page.getByRole('button',{name:t('אישור ופרסום התוכנית למתאמן'),exact:true}).count(),0);
-   await target.fill('7');
+   await target.fill('7,0');await target.blur();
+   assert.equal(await target.inputValue(),'7');
   }
   const equipment=await review.locator('xpath=ancestor::form').locator('input[type=number][min=\"0.01\"][max=\"50\"]').evaluateAll(inputs=>inputs.map(input=>{const value=input.value;const checks=[0.25,1.25,2.5,5,50,0,51].map(n=>{input.value=String(n);return input.checkValidity()});input.value=value;return checks}));
   assert.ok(equipment.length>0,'equipment increments are present');
