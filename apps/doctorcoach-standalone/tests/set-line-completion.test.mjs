@@ -206,6 +206,32 @@ test('focused view compacts upcoming sets without removing their fields',()=>{
  assert.equal(draw(true).find(n=>n.props?.className==='set-entry-body').props.hidden,false);
 });
 
+for(const manual of [false,true])test('paused weight correction keeps the '+(manual?'manual':'automatic')+' next load until blur',async t=>{
+ const f=platform(t);await f.connect();
+ await f.training.savePlan(client.userId,{...training.defaultPrescription('goblet'),sets:2,reps:10,weight:60,targetRpe:8});
+ let session=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ const patch=async fields=>session=await f.training.patch(client.userId,{id:session.id,version:session.version,action:'set',exerciseId:'goblet',amount:10,...fields});
+ await patch({setIndex:0,weight:60,done:true,actualRpe:6,autoNextLoad:true,step:0});
+ if(manual)await patch({setIndex:1,weight:59.125,weightSource:'manual',done:false});
+ const version=session.version,writes=[];
+ t.mock.timers.enable({apis:['setTimeout']});
+ const controller={auth:'ready',busy:false,feed:{active:session,history:[]},patch:action=>{writes.push(patch(action));return writes.at(-1);}};
+ const render=setLine({effects:true});
+ const draw=()=>{const controls=nodes(render({item:session.items[0],index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+ draw().find(n=>n.props?.className==='set-edit').props.onClick();
+ const field=()=>draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props;
+ for(const value of ['6','65','65,','65,5']){
+  field().onChange({target:{value}});draw();t.mock.timers.tick(1500);
+  assert.equal(writes.length,0,value);
+ }
+ field().onBlur();draw();t.mock.timers.tick(900);
+ assert.equal(writes.length,1);await writes[0];
+ const stored=(await f.training.feed(client.userId)).active;
+ const [first,next]=stored.items[0].results;
+ assert.deepEqual([stored.version,first.weight,first.done,first.actualRpe],[version+1,65.5,true,6]);
+ assert.deepEqual([next.weight,next.weightSource,next.done],manual?[59.125,'manual',false]:[68.619,'automatic',false]);
+});
+
 for(const gesture of ['pointer cancel','drag away','space blur'])test(gesture+' resumes draft autosave without completing the set',t=>{
  t.mock.timers.enable({apis:['setTimeout']});
  const item={...training.defaultPrescription('goblet'),name:'Synthetic squat',sets:1,results:[{done:false,weight:60,amount:10,actualRpe:6}]};

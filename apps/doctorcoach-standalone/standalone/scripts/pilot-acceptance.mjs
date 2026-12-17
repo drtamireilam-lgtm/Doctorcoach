@@ -538,6 +538,26 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  assert.equal(session.items[0].results[1].weightSource,'automatic');
  assert.ok(Math.abs(session.items[0].results[1].weight-expectedNext)<0.0001,'continuous recommendation must not be rounded to equipment increments: actual '+session.items[0].results[1].weight);
  const firstNextLoad=session.items[0].results[1].weight;
+ if(!highRepScenario){
+  await row.locator('.completed-set-summary .set-edit:enabled').click();
+  const corrected=fields.first();
+  await corrected.fill('6');
+  await page.waitForTimeout(1450); // Longer than the 900 ms autosave delay.
+  const interim=(await json(page,'/api/training')).active;
+  assert.deepEqual([interim.version,interim.items[0].results[0].weight,interim.items[0].results[1].weight],
+   [session.version,60,firstNextLoad],'typing a correction must not commit a prefix or change the next load');
+  assert.ok(await corrected.evaluate(el=>el===document.activeElement));
+  await corrected.pressSequentially('5');
+  await corrected.blur();
+  await waitForTraining(page,d=>d.active?.items[0].results[0].weight===65&&Math.abs(d.active.items[0].results[1].weight-68.095238)<0.0001,'corrected weight and automatic next set');
+  await row.locator('.set-save.saved:enabled').waitFor();
+  await corrected.fill('60');
+  await row.locator('.set-save').click();
+  await waitForTraining(page,d=>d.active?.items[0].results[0].weight===60&&d.active.items[0].results[1].weight===firstNextLoad,'explicit correction and restored next set');
+  session=(await json(page,'/api/training')).active;
+  assert.equal(session.version,interim.version+2,'exactly one write per correction');
+  (report.weightCorrections??=[]).push({lang,width,paused:true,blur:true,explicitSave:true,writes:2});console.log('PASS paused weight correction and explicit save',lang,width);
+ }
  // Smart Training 5.2 actual set-row proof: correction without opt-in retains
  // the old number but the UI warns that it is not a current recommendation.
  if(highRepScenario){

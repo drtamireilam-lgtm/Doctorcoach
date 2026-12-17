@@ -419,9 +419,9 @@ export function useTraining() {
     return selected&&result?{...result,targetRpe:targetRpeForSet(selected,index)}:null;
   };
   const recoverSetDraft=(item:SessionExercise,index:number)=>{const ctx=draftContext(item,index);return ctx&&!queueRef.current.some(q=>q.key===cachedSetKey(ctx))?cachedDrafts[cachedSetKey(ctx)]:undefined;};
-  const rememberSetDraft=async(item:SessionExercise,index:number,fields:SetResult&{targetRpe:number|null},base:SetResult&{targetRpe:number|null},conflicted=false,incompleteEffort?:IncompleteEffort)=>{
+  const rememberSetDraft=async(item:SessionExercise,index:number,fields:SetResult&{targetRpe:number|null},base:SetResult&{targetRpe:number|null},conflicted=false,incompleteEffort?:IncompleteEffort,reviewWeight=false)=>{
     const ctx=draftContext(item,index);if(!ctx||ctx.ownerId!==currentServer.current.ownerId||ctx.sessionId!==currentServer.current.session?.id||auth!=='ready'||queueRef.current.some(q=>q.key===cachedSetKey(ctx)))return false;
-    const record=makeWorkoutDraft(ctx,base,fields,pendingDrafts.current[cachedSetKey(ctx)],conflicted,incompleteEffort);
+    const record=makeWorkoutDraft(ctx,base,fields,pendingDrafts.current[cachedSetKey(ctx)],conflicted,incompleteEffort,reviewWeight);
     const mode=draftRecovery(record,ctx,base);
     if(mode==='ignore')return false;
     pendingDrafts.current[record.key]=record;
@@ -430,7 +430,7 @@ export function useTraining() {
         await rememberWorkoutDraft(record);
         // Re-entering the server value leaves nothing to autosave. Retire
         // this exact revision so a restored row can collapse again.
-        if(mode==='synced'&&cachedDrafts[record.key]?.incompleteEffort)return forgetDraft(record);
+        if(mode==='synced'&&(cachedDrafts[record.key]?.incompleteEffort||cachedDrafts[record.key]?.reviewWeight))return forgetDraft(record);
         return true;
       },()=>{otherTabBusy();return false;});
     }catch{setNotice('העריכה נשארה במסך אך לא נשמרה במכשיר. שמרו לשרת לפני יציאה.');return false;}

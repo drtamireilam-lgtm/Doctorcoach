@@ -520,12 +520,14 @@ try{
  if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();
  const edited=editing.locator('.set-line').nth(2);
  await edited.locator('.completed-set-summary .set-edit').click();
- await edited.locator('.smart-set-fields input:not([type=range])').first().fill('82.125');
+ const offlineWeight=edited.locator('.smart-set-fields input:not([type=range])').first();
+ await offlineWeight.fill('82.125');
+ await offlineWeight.blur();
  const draftsOnDevice=()=>editing.evaluate(async()=>{
   const {ownerId,active}=window.__sync.feed;
   return (await window.__drafts(ownerId,active.id)).map(d=>d.fields.weight);
  });
- await editing.waitForFunction(async()=>{const {ownerId,active}=window.__sync.feed;return (await window.__drafts(ownerId,active.id)).some(d=>d.fields.weight===82.125);},null,{timeout:5000});
+ await editing.waitForFunction(async()=>{const {ownerId,active}=window.__sync.feed;return (await window.__drafts(ownerId,active.id)).some(d=>d.fields.weight===82.125&&!d.reviewWeight);},null,{timeout:5000});
  assert.equal(await editing.evaluate(()=>window.__sync.queuedSets.length),0);
  await dialog.locator('button[type=submit]').click();
  await reload.waitForFunction(()=>!window.__sync.busy&&(!window.__sync.feed.active||window.__sync.finishDrafts?.length));
@@ -666,6 +668,24 @@ try{
  await firstRow.locator('.set-save').click();
  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
  assert.equal(await nextWeight.inputValue(),'105');
+ // Closing mid-number must preserve the draft without silently lowering both loads.
+ {
+  const priorWrites=writes;
+  await firstRow.locator('.completed-set-summary .set-edit').click();
+  await firstFields.first().fill('1');
+  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===0&&d.fields.weight===1&&d.reviewWeight));
+  await effortPage.reload();await ready();
+  await firstRow.locator('.unsaved-note').filter({hasText:he?'בדקו את המשקל':'Check the weight'}).waitFor();
+  await effortPage.waitForTimeout(1250);
+  assert.equal(await firstFields.first().inputValue(),'1');
+  const [original,following]=(await f.training.feed(client.userId)).active.items[0].results;
+  assert.deepEqual([writes-priorWrites,original.weight,following.weight],[0,100,105]);
+  if(he)await firstRow.locator('.set-entry-body > button.secondary').click();
+  else await firstFields.first().fill('100');
+  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
+  assert.equal(writes,priorWrites);
+  console.log('PASS: interrupted weight correction requires review on reload.',language);
+ }
  // An interrupted correction must not replay the valid first digit on reopen.
  {
   const priorWrites=writes;
