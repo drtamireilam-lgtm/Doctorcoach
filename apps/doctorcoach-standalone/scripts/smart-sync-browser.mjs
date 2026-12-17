@@ -782,6 +782,7 @@ try{
   await options.getByRole('checkbox').click();
   await reopen();
   await inputs.nth(2).fill('9');
+  await inputs.nth(2).blur();
   await checkDraft(9,9,100);
   assert.equal(await options.getByRole('checkbox').isChecked(),false);
   assert.equal(await options.getByRole('combobox').last().innerText(),'2.5');
@@ -1555,7 +1556,7 @@ try{
  if(pain)console.log('PASS: offline pain blocked cross-exercise recommendations and persisted through sync.',language);
  else console.log(reconnectMidway?'PASS: independent next loads after reconnect and manual overrides in history.':'PASS: alternating offline exercises recovered four sets and one history entry after a lost receipt.',scenario,language);
  }
- for(const scenario of ['independent','retry','third','resized','coached']){
+ for(const scenario of ['decimal-target','independent','retry','third','resized','coached']){
  const thirdQueued=scenario==='third';
  const coached=scenario==='coached',interrupt=scenario!=='independent';
  // Compare a new independent target with coach-prescribed per-set targets.
@@ -1579,6 +1580,31 @@ try{
  await entry.goto(origin+'/?lang='+language);
  const settled=()=>entry.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,workout.id,{timeout:10000});
  await settled();
+ if(scenario==='decimal-target'){
+  const before=writes;
+  const target=entry.locator('.set-line').first().locator('.smart-set-fields input:not([type=range])').nth(2);
+  await target.fill('7');
+  await entry.waitForTimeout(1400);
+  assert.equal(writes,before,'first digit must stay local');
+  assert.ok(await target.evaluate(el=>el===document.activeElement));
+  await entry.waitForFunction(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===0&&d.reviewTarget&&d.fields.targetRpe===7);
+  });
+  await entry.reload();await settled();
+  await entry.locator('.unsaved-note').filter({hasText:he?'בדקו את יעד המאמץ':'Check the effort target'}).waitFor();
+  await target.focus();await target.blur();await entry.waitForTimeout(1200);
+  assert.equal(writes,before,'focus alone cannot confirm a recovered target');
+  assert.equal(await target.inputValue(),'7');
+  await target.fill(he?'7,5':'7.5');await target.press('Enter');
+  await entry.waitForFunction(()=>!window.__sync.busy&&window.__sync.feed.active?.items[0].targetRpe===7.5,null,{timeout:8000});
+  const assigned=(await f.training.feed(client.userId)).active.items[0];
+  assert.deepEqual(assigned.results.map((r,j)=>[assigned.targetRpes?.[j]??assigned.targetRpe,r.actualRpe??null,r.done]),Array(3).fill([7.5,null,false]));
+  assert.equal(writes,before+1);
+  await newContext.close();
+  console.log('PASS: interrupted first target recovered locally and assigned one confirmed decimal to all sets.',language);
+  continue;
+ }
  if(scenario==='resized'){
   // An untouched set-count edit must not switch a shared target to per-set mode.
   for(const [count,name] of [[2,he?'הסרת הסט האחרון שטרם תועד':'Remove last untouched set'],[3,he?'הוספת סט לאימון':'Add workout set']]){

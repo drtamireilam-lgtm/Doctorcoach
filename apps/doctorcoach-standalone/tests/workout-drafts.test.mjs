@@ -129,3 +129,15 @@ test('actual effort corrections distinguish a paused prefix, an invalid decimal 
  assert.equal(api.draftRecovery(invalid,context,base),'restore');
  assert.equal(api.draftRecovery(cache(6),context,base),'synced');
 });
+test('a pending target survives recovery only for changed and complete target values on unfinished sets',()=>{
+ const make=(base,targetRpe,incomplete)=>api.makeWorkoutDraft(context,base,{...base,targetRpe},undefined,false,incomplete,{reviewTarget:true});
+ const draft=make(saved,7);
+ assert.equal(draft.reviewTarget,true);
+ assert.equal(api.draftRecovery(draft,context,saved),'restore');
+ assert.equal(api.draftRecovery({...draft,reviewTarget:'yes'},context,saved),'ignore');
+ assert.equal(make(saved,null).reviewTarget,true);
+ assert.equal(make(saved,8).reviewTarget,undefined);
+ assert.equal(make({...saved,done:true},7).reviewTarget,undefined);
+ assert.equal(make(saved,7,'target').reviewTarget,undefined);
+ assert.equal(make(saved,7,'actual').reviewTarget,true);
+});

@@ -206,6 +206,38 @@ test('focused view compacts upcoming sets without removing their fields',()=>{
  assert.equal(draw(true).find(n=>n.props?.className==='set-entry-body').props.hidden,false);
 });
 
+for(const scale of ['rpe','rir'])test('first '+scale+' target propagates the confirmed decimal to untouched sets',async t=>{
+ const f=platform(t);await f.connect();
+ await f.training.savePlan(client.userId,{...training.defaultPrescription('goblet'),sets:3,reps:8,weight:100,targetRpe:null,effortScale:scale});
+ let session=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ const version=session.version,writes=[];
+ t.mock.timers.enable({apis:['setTimeout']});
+ const controller={auth:'ready',busy:false,feed:{active:session,history:[]},patch:action=>{
+  const result=f.training.patch(client.userId,{id:session.id,version:session.version,...action});
+  writes.push(result);return result;
+ }};
+ const render=setLine({effects:true});
+ const target=()=>{
+  const controls=nodes(render({item:session.items[0],index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();
+  return controls.find(n=>n.props?.slider&&n.props.target).props.entry;
+ };
+ const digits=scale==='rpe'?['7','7,','7,5']:['2','2.','2.5'];
+ for(const text of digits){
+  target().edit(text);target();t.mock.timers.tick(1500);
+  if(writes.length){
+   session=await writes.at(-1);
+   const item=session.items[0];
+   assert.deepEqual(item.results.map((_,i)=>training.targetRpeForSet(item,i)),[null,null,null],'premature target at '+text);
+  }
+  assert.equal(writes.length,0);
+ }
+ target().blur();target();t.mock.timers.tick(900);
+ assert.equal(writes.length,1);session=await writes[0];
+ assert.equal(session.version,version+1);
+ const item=(await f.training.feed(client.userId)).active.items[0];
+ assert.deepEqual(item.results.map((r,i)=>[training.targetRpeForSet(item,i),r.actualRpe??null,r.done]),Array(3).fill([7.5,null,false]));
+});
+
 for(const [kind,values,weight,nextLoad,actual=6] of [
  ['weight',['6','65','65,','65,5'],65.5,68.619],
  ['reps',['','1','10'],60,62.8571],
