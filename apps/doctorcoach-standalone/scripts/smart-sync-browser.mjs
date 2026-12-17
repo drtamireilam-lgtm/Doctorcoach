@@ -797,7 +797,7 @@ try{
   await changeUnit('lb');
   assert.equal(await options.getByRole('combobox').last().innerText(),'2.5 kg');
   await reopen();
-  await inputs.nth(1).fill('9');
+  await inputs.nth(1).fill('9');await inputs.nth(1).blur();
   await effortPage.waitForFunction(()=>!window.__sync.busy&&window.__sync.feed.active.items[0].results[1].amount===9);
   assert.equal((await f.training.feed(client.userId)).active.items[0].results[1].weight,100,'a display switch must not reinterpret a 2.5 kg increment as pounds');
   assert.equal(await options.getByRole('combobox').last().innerText(),'2.5 kg');
@@ -838,6 +838,34 @@ try{
   console.log('PASS: same-tab reload retained equipment across kg/lb and restored autofill, and quota failure kept the current choice.',language);
  }
  await offlineCorrection(9,97.5,'automatic');
+ {
+  const priorWrites=writes,reps=nextRow.locator('.repetition-entry input[type=number]');
+  const checkSaved=async()=>{
+   const r=(await f.training.feed(client.userId)).active.items[0].results[1];
+   assert.deepEqual([writes-priorWrites,r.amount,r.weight,r.weightSource,r.done],[0,8,97.5,'automatic',false]);
+   assert.equal(await nextWeight.inputValue(),'97.5');
+   assert.equal(await nextRow.locator('[data-load-state]').count(),0);
+  };
+  await reps.fill('1');
+  await effortPage.waitForTimeout(1400);await checkSaved();
+  assert.ok(await reps.evaluate(el=>el===document.activeElement));
+  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.fields.amount===1&&d.reviewAmount));
+  await effortPage.reload();await ready();
+  await nextRow.locator('.unsaved-note').filter({hasText:he?'בדקו את הכמות':'Check the recorded amount'}).waitFor();
+  await reps.focus();await reps.blur();await effortPage.waitForTimeout(1200);
+  assert.equal(await reps.inputValue(),'1');await checkSaved();
+  await reps.fill('10');await reps.press('Enter');
+  const settled=async(amount,weight)=>{
+   await effortPage.waitForFunction(([n,kg])=>{const c=window.__sync,r=c.feed.active.items[0].results[1];return !c.busy&&r.amount===n&&r.weight===kg&&!r.done;},[amount,weight],{timeout:8000});
+   assert.equal(await nextWeight.inputValue(),String(weight));
+  };
+  await settled(10,95);
+  assert.equal(writes,priorWrites+1);
+  await nextRow.locator('.repetition-entry input[type=range]').fill('8');
+  await settled(8,97.5);
+  assert.equal(writes,priorWrites+2);
+  console.log('PASS: paused rep count recovered without increasing the automatic load.',language);
+ }
  // A different equipment grid changes the estimate, never the saved weight without confirmation.
  {
   const before=writes;

@@ -25,7 +25,7 @@ export async function verifyWorkoutRecovery({page,fixture,owner,started,language
  setFailure(false);await page.waitForTimeout(1500);
  assert.equal((await fixture.training.feed(owner)).active.items[0].results[0].weight,25,'Conflicting recovered data must not auto-replay');
  assert.equal(await inputs().nth(0).inputValue(),'33.125');
- await inputs().nth(1).fill('8');await page.waitForTimeout(1300);
+ await inputs().nth(1).fill('8');await inputs().nth(1).blur();await page.waitForTimeout(1300);
  assert.equal((await fixture.training.feed(owner)).active.items[0].results[0].weight,25,'Editing a conflicted draft must not silently overwrite another saved field');
  assert.equal((await cached())[0].base.weight,20,'Local edits must not rebase a still-unresolved conflict');
  await page.screenshot({path:join(evidence,`recovery-conflict-${language}-${width}.png`),fullPage:true});

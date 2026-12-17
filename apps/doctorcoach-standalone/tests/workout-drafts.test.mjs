@@ -154,3 +154,14 @@ test('unperformed weight review includes a manual choice matching the automatic 
  }
  assert.equal(make({},true).reviewWeight,undefined);
 });
+
+test('interrupted reps on a pending set need review until confirmation or revert',()=>{
+ const make=(amount,reviewAmount)=>api.makeWorkoutDraft(context,saved,{...saved,amount},undefined,false,undefined,{reviewAmount});
+ const pending=make(1,true);
+ assert.equal(pending.reviewAmount,true);
+ assert.equal(api.draftRecovery(pending,context,saved),'restore');
+ assert.equal(make(1,false).reviewAmount,undefined);
+ const reverted=make(saved.amount,true);
+ assert.equal(reverted.reviewAmount,undefined);
+ assert.equal(api.draftRecovery(reverted,context,saved),'synced');
+});

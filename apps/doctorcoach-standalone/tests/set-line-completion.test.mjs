@@ -395,6 +395,7 @@ test('a pending set uses only its predecessor’s controls, and a manual load su
  const input=prefix=>draw().find(n=>n.props?.['aria-label']?.startsWith(prefix)).props;
  const target=()=>draw().find(n=>n.props?.ariaLabel?.startsWith('RPE יעד')).props;
  input('חזרות בסט').onChange({target:{value:'9'}});
+ input('חזרות בסט').onBlur();
  assert.equal(input('משקל בסט').value,100);
  options()(item,0).update({enabled:false});
  target().onChange(9);
@@ -402,6 +403,7 @@ test('a pending set uses only its predecessor’s controls, and a manual load su
  options()(item,0).update({enabled:true});
  input('משקל בסט').onChange({target:{value:'101.375'}});
  input('חזרות בסט').onChange({target:{value:'8'}});
+ input('חזרות בסט').onBlur();
  target().onChange(8);
  assert.equal(input('משקל בסט').value,101.375);
 });
@@ -566,4 +568,36 @@ for(const [prefix,value] of [['9','96,375'],['105','105.5']])test('paused manual
  assert.deepEqual(await stored(),manual);
  await patch({...first,actualRpe:9});
  assert.deepEqual(await stored(),manual);
+});
+
+for(const [amount,manual,expected] of [[10,false,95],[12,false,97.5],[10,true,96.375]])test('pending '+amount+' reps protect the '+(manual?'manual':'automatic')+' load while typing',async t=>{
+ const f=platform(t);await f.connect();
+ await f.training.savePlan(client.userId,{...training.defaultPrescription('goblet'),sets:2,reps:8,weight:100,targetRpe:8});
+ let session=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ const patch=async fields=>session=await f.training.patch(client.userId,{id:session.id,version:session.version,action:'set',exerciseId:'goblet',amount:8,...fields});
+ await patch({setIndex:0,weight:100,done:true,actualRpe:9,autoNextLoad:true,step:2.5});
+ if(manual)await patch({setIndex:1,weight:96.375,weightSource:'manual',done:false});
+ const version=session.version,writes=[],initial=manual?96.375:97.5;
+ const stored=async()=>{
+  const r=(await f.training.feed(client.userId)).active.items[0].results[1];
+  return [r.amount,r.weight,r.weightSource,r.done,r.actualRpe??null];
+ };
+ const source=manual?'manual':'automatic';
+ assert.deepEqual(await stored(),[8,initial,source,false,null]);
+ t.mock.timers.enable({apis:['setTimeout']});
+ const controller={auth:'ready',busy:false,feed:{active:session,history:[]},patch:action=>{writes.push(patch(action));return writes.at(-1);}};
+ const render=setLine({effects:true});
+ render.options(session)(session.items[0],0).update({step:2.5});
+ const input=prefix=>{
+  const controls=nodes(render({item:session.items[0],index:1,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();
+  return controls.find(n=>n.props?.['aria-label']?.startsWith(prefix)).props;
+ };
+ for(const value of ['1',String(amount)]){
+  input('חזרות בסט').onChange({target:{value}});const weight=input('משקל בסט').value;t.mock.timers.tick(1500);await Promise.all(writes);
+  assert.deepEqual(await stored(),[8,initial,source,false,null]);assert.equal(writes.length,0);assert.equal(weight,initial);
+ }
+ input('חזרות בסט').onBlur();input('משקל בסט');t.mock.timers.tick(900);
+ assert.equal(writes.length,1);await writes[0];
+ assert.equal(session.version,version+1);
+ assert.deepEqual(await stored(),[amount,expected,source,false,null]);
 });
