@@ -51,14 +51,24 @@ const empty = (): RetrospectiveDraft => ({
   note: "",
   exercises: [],
 });
-async function api<T>(method: string, body?: unknown, sessionId?: string): Promise<T> {
+class AccountChanged extends Error {}
+
+async function api<T>(ownerId: string, method: string, body?: unknown, sessionId?: string): Promise<T> {
   const response = await fetch("/api/training/retrospective" + (sessionId ? `?session=${encodeURIComponent(sessionId)}` : ""), {
     method,
     cache: "no-store",
-    headers: body ? { "Content-Type": "application/json" } : undefined,
+    headers: {
+      "X-DC-Training-Owner": encodeURIComponent(ownerId),
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(20000),
   });
+  if (
+    response.status === 401 ||
+    response.redirected ||
+    (response.ok && response.headers.get("X-DC-Training-Owner") !== encodeURIComponent(ownerId))
+  ) throw new AccountChanged();
   const data = (await response.json()) as T & { error?: string; code?: string };
   if (!response.ok)
     throw Object.assign(
@@ -67,13 +77,18 @@ async function api<T>(method: string, body?: unknown, sessionId?: string): Promi
     );
   return data;
 }
+type EditorProps = {
+  controller: Pick<TrainingController, "auth" | "refresh">;
+  ownerId: string;
+  sessionId?: string;
+};
+
 function RetrospectiveWorkoutEditor({
   controller,
+  ownerId,
   sessionId,
-}: {
-  controller: Pick<TrainingController, "auth" | "refresh">;
-  sessionId?: string;
-}) {
+  onAccountChanged,
+}: EditorProps & { onAccountChanged: () => void }) {
   const en = useLanguage().language === "en",
     t = (he: string, eng: string) => (en ? eng : he),
     id = useId();
@@ -108,7 +123,7 @@ function RetrospectiveWorkoutEditor({
     setBusy(true);
     setError("");
     try {
-      const data = await api<Context>("GET", undefined, sessionId);
+      const data = await api<Context>(ownerId, "GET", undefined, sessionId);
       setContext(data);
       if (preserve) {
         setMessage(
@@ -130,6 +145,7 @@ function RetrospectiveWorkoutEditor({
       );
       dirty.current = false;
     } catch (e) {
+      if (e instanceof AccountChanged) return onAccountChanged();
       setError(
         en
           ? "Your changes were not saved. Review the current program or reload the saved draft, then try again."
@@ -249,7 +265,7 @@ function RetrospectiveWorkoutEditor({
     setMessage("");
     try {
       if (complete) {
-        const result = await api<{version:number}>(sessionId ? "PATCH" : "POST", payload);
+        const result = await api<{ version: number }>(ownerId, sessionId ? "PATCH" : "POST", payload);
         dirty.current = false;
         setSaved(false);
         setDraft(sessionId ? {...payload, version: result.version} : empty());
@@ -266,7 +282,7 @@ function RetrospectiveWorkoutEditor({
               ),
         );
       } else {
-        const result = await api<{ version: number }>("PUT", payload);
+        const result = await api<{ version: number }>(ownerId, "PUT", payload);
         setDraft({ ...payload, version: result.version });
         dirty.current = false;
         setSaved(true);
@@ -278,6 +294,7 @@ function RetrospectiveWorkoutEditor({
         );
       }
     } catch (e) {
+      if (e instanceof AccountChanged) return onAccountChanged();
       const code = (e as Error & { code?: string }).code;
       const timeErrors: Record<string, string> = {
         invalid_workout_time: "Choose a valid workout time.",
@@ -878,14 +895,35 @@ function RetrospectiveWorkoutEditor({
   );
 }
 
+// Unmount the entire form on identity loss, including unsaved edits and unload listeners.
+function AccountEditor(props: EditorProps) {
+  const [blocked, setBlocked] = useState(false);
+  const en = useLanguage().language === "en";
+  if (!blocked)
+    return <RetrospectiveWorkoutEditor {...props} onAccountChanged={() => setBlocked(true)} />;
+  return (
+    <section className="panel care-stack" data-retro-account-changed>
+      <p role="alert">
+        {en
+          ? "Your account changed or your session expired. Reload and verify your account before continuing."
+          : "החשבון השתנה או שהחיבור פג. טענו מחדש ובדקו באיזה חשבון אתם לפני המשך התיעוד."}
+      </p>
+      <button className="button secondary" type="button" onClick={() => window.location.reload()}>
+        {en ? "Reload" : "טעינה מחדש"}
+      </button>
+    </section>
+  );
+}
+
 export function RetrospectiveWorkout({
   controller,
   sessionId,
 }: {
-  controller: Pick<TrainingController, "auth" | "refresh">;
+  controller: Pick<TrainingController, "auth" | "refresh" | "feed">;
   sessionId?: string;
 }) {
-  return controller.auth === "ready" ? (
-    <RetrospectiveWorkoutEditor controller={controller} sessionId={sessionId} />
+  const ownerId = controller.feed?.ownerId;
+  return controller.auth === "ready" && ownerId ? (
+    <AccountEditor key={JSON.stringify([ownerId, sessionId])} ownerId={ownerId} controller={controller} sessionId={sessionId} />
   ) : null;
 }

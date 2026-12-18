@@ -230,21 +230,35 @@ try{
  assert.equal((await json('/api/training/corrections?session='+session.id)).session.id,session.id);
  assert.equal((await request('/api/training/corrections',{...liveCorrection,weight:102},{},'PATCH')).status,409);
  // Real authenticated HTTP path for retrospective creation and owner-only correction.
- assert.equal((await request('/api/training/retrospective',undefined,{origin:'https://foreign.example.test'},'PATCH')).status,403);
+ assert.equal((await request('/api/training/retrospective',undefined,{...currentOwner,origin:'https://foreign.example.test'},'PATCH')).status,403);
  const retroPayload={requestId:randomUUID(),version:0,source:'free',date:'2026-10-20',time:'19:45',durationMinutes:null,before:null,after:null,note:'',exercises:[{id:randomUUID(),exerciseId:'goblet',name:'',sets:[{done:true,amount:8,weight:33.125,actualRpe:7}]}]};
- const retro=await json('/api/training/retrospective',retroPayload);
- const retroContext=await json('/api/training/retrospective?session='+retro.id);
+ for(const headers of [staleOwner,{}])for(const method of ['GET','PUT','POST','PATCH']){
+  const denied=await request('/api/training/retrospective',method==='GET'?undefined:retroPayload,headers,method);
+  assert.equal(denied.status,401);
+  assert.match(denied.headers.get('cache-control'),/private, no-store/);
+  assert.equal(denied.headers.has('X-DC-Training-Owner'),false);
+ }
+ assert.equal((await db.prepare('SELECT count(*) AS n FROM retrospective_workout_drafts WHERE owner_id=?').bind(owner).first()).n,0);
+ assert.equal((await db.prepare('SELECT count(*) AS n FROM training_sessions WHERE id=?').bind(retroPayload.requestId).first()).n,0);
+ const retroJson=async(url,body,method)=>{
+  const response=await request(url,body,currentOwner,method);
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('X-DC-Training-Owner'),encodeURIComponent(owner));
+  return response.json();
+ };
+ const retro=await retroJson('/api/training/retrospective',retroPayload);
+ const retroContext=await retroJson('/api/training/retrospective?session='+retro.id);
  const retroEdit={...retroContext.draft,date:'2026-10-21',time:'00:30',note:'Synthetic correction'};
  retroEdit.exercises[0].sets[0].weight=35.5;
- const retroResponse=await request('/api/training/retrospective',retroEdit,{},'PATCH');
+ const retroResponse=await request('/api/training/retrospective',retroEdit,currentOwner,'PATCH');
  assert.equal(retroResponse.status,200);assert.match(retroResponse.headers.get('cache-control'),/no-store/);
  const correctedRetro=await retroResponse.json();
  assert.equal(correctedRetro.id,retro.id);assert.equal(correctedRetro.startedAt,'2026-10-20T21:30:00.000Z');
  assert.equal(correctedRetro.retrospective.recordedAt,retro.retrospective.recordedAt);
  assert.equal(correctedRetro.items[0].results[0].weight,35.5);
- assert.equal((await json('/api/training/retrospective',retroEdit,'PATCH')).version,correctedRetro.version);
+ assert.equal((await retroJson('/api/training/retrospective',retroEdit,'PATCH')).version,correctedRetro.version);
  assert.equal((await db.prepare('SELECT count(*) AS n FROM retrospective_workout_revisions WHERE session_id=?').bind(retro.id).first()).n,1);
- assert.equal((await request('/api/training/retrospective',{...retroEdit,note:'stale'},{},'PATCH')).status,409);
+ assert.equal((await request('/api/training/retrospective',{...retroEdit,note:'stale'},currentOwner,'PATCH')).status,409);
  const monthResponse=await request('/api/progress/monthly?month=2026-10');
  assert.equal(monthResponse.status,200);assert.match(monthResponse.headers.get('cache-control'),/no-store/);
  const month=await monthResponse.json();assert.equal(month.ownerId,owner);assert.equal(month.current.workouts,1);
@@ -264,12 +278,15 @@ try{
  assert.equal((await json('/auth/status',{})).linked,false);
  await json('/auth/register',{confirmed:true,registrationContext:secondOffer.registrationContext});
  assert.equal((await json('/api/training')).stats.total,0);
- assert.notEqual((await json('/api/training')).ownerId,owner);
+ const secondFeedOwner=(await json('/api/training')).ownerId;
+ assert.notEqual(secondFeedOwner,owner);
+ const secondTrainingOwner={'X-DC-Training-Owner':encodeURIComponent(secondFeedOwner)};
+ assert.equal((await request('/api/training/retrospective',undefined,currentOwner)).status,401);
  assert.equal((await request('/api/training/corrections?session='+session.id)).status,404);
  assert.ok([403,404].includes((await request('/api/training/corrections',liveCorrection,{},'PATCH')).status));
- assert.equal((await request('/api/training/retrospective?session='+retro.id)).status,404);
+ assert.equal((await request('/api/training/retrospective?session='+retro.id,undefined,secondTrainingOwner)).status,404);
  assert.equal((await json('/api/progress/monthly?month=2026-10')).current.workouts,0);
- assert.ok([403,404].includes((await request('/api/training/retrospective',retroEdit,{},'PATCH')).status));
+ assert.ok([403,404].includes((await request('/api/training/retrospective',retroEdit,secondTrainingOwner,'PATCH')).status));
  const secondAppearance=await json('/api/preferences/appearance?userId=forged-other');
  assert.equal(secondAppearance.appearance,null);assert.equal(secondAppearance.version,0);assert.notEqual(secondAppearance.ownerId,initialAppearance.ownerId);
  assert.ok([403,404].includes((await request('/api/media/'+video)).status));

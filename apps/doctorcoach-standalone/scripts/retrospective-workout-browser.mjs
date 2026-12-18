@@ -41,7 +41,7 @@ await writeFile(
 );
 await writeFile(
   join(fixture, "main.tsx"),
-  `import React from 'react';import{createRoot}from'react-dom/client';import{RetrospectiveWorkout}from'../../components/retrospective-workout';import{LanguageProvider}from'../../components/language-provider';${css}\ncreateRoot(document.getElementById('root')).render(<LanguageProvider><main style={{maxWidth:850,margin:'auto',padding:12}}><RetrospectiveWorkout sessionId={new URLSearchParams(location.search).get('session')??undefined} controller={{auth:'ready',refresh:async()=>true}}/></main></LanguageProvider>);`,
+  `import React from 'react';import{createRoot}from'react-dom/client';import{RetrospectiveWorkout}from'../../components/retrospective-workout';import{LanguageProvider}from'../../components/language-provider';${css}\ncreateRoot(document.getElementById('root')).render(<LanguageProvider><main style={{maxWidth:850,margin:'auto',padding:12}}><RetrospectiveWorkout sessionId={new URLSearchParams(location.search).get('session')??undefined} controller={{auth:'ready',feed:{ownerId:'client'},refresh:async()=>true}}/></main></LanguageProvider>);`,
 );
 const server = await createServer({
   configFile: false,
@@ -70,6 +70,7 @@ const server = await createServer({
                     ? await store.saveDraft(client.userId, payload)
                     : await store.submit(client.userId, payload);
               res.setHeader("Content-Type", "application/json");
+              res.setHeader("X-DC-Training-Owner",encodeURIComponent(client.userId));
               res.end(JSON.stringify(data));
             } catch (e) {
               res.statusCode = e.status ?? 500;
@@ -98,7 +99,7 @@ try {
       headless: true,
       ...(engine === "chromium"
         ? { executablePath: process.env.DC_CHROMIUM ?? "/usr/bin/chromium" }
-        : {}),
+        : { executablePath: process.env.DC_WEBKIT }),
     });
     try {
       for (const width of (process.env.DC_WIDTHS ?? '320,390,430,768,1363').split(',').map(Number))
@@ -154,6 +155,10 @@ try {
             .check();
           const weight = page.getByLabel(t("משקל בסט", "Weight in set") + " 1 · Synthetic exercise");
           const effort = page.getByLabel("RPE 1 · Synthetic exercise");
+          const owners = [];
+          page.on("request",request=>{
+            if(request.url().includes("/api/training/retrospective"))owners.push(request.headers()["x-dc-training-owner"]);
+          });
           const writes = [];
           page.on("request", request => {
             if (request.url().includes("/api/training/retrospective") && request.method() !== "GET")
@@ -349,6 +354,29 @@ try {
           await weight.waitFor();assert.equal(await weight.inputValue(),'35.5');
           assert.equal(await amount.inputValue(), '9');
           assert.equal(await effort.inputValue(), '7.5');
+          // A rejected correction must hide sensitive inputs, even if the
+          // browser received an empty response when the login expired.
+          const denied=page.locator('[data-retro-account-changed]');
+          await page.route('**/api/training/retrospective',r=>r.fulfill({status:401,body:''}));
+          await weight.fill('37');
+          await correct.click();
+          await denied.waitFor({timeout:4000});
+          assert.equal(await weight.count(),0);
+          assert.equal((await f.training.feed(client.userId)).history[0].version,corrected.version);
+          assert.equal(/[א-ת]/.test(await denied.innerText()),language==='he');
+          await page.unroute('**/api/training/retrospective');
+          await page.goto(origin+'?lang='+language);
+          await page.getByRole('button',{name:t('הוספת אימון שבוצע','Log a completed workout'),exact:true}).click();
+          const exerciseName=page.getByLabel(t('או תרגיל בשם חופשי','Or a free-text exercise'),{exact:true});
+          await exerciseName.fill('Synthetic private draft');
+          await page.getByText(t('רענון תוכנית או טעינת טיוטה שמורה','Refresh program or reload saved draft'),{exact:true}).click();
+          await page.route('**/api/training/retrospective',r=>r.fulfill({headers:{'X-DC-Training-Owner':'other-account'},json:{plan:[],draft:null,canSave:true}}));
+          await page.getByRole('button',{name:t('רענון התוכנית בלי למחוק את העריכה','Refresh program without replacing edits'),exact:true}).click();
+          await denied.waitFor({timeout:4000});
+          assert.equal(await exerciseName.count(),0);
+          assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+          assert.deepEqual(writes,['PUT','POST','PATCH','PATCH','PATCH']);
+          assert.ok(owners.length>0&&owners.every(o=>o===encodeURIComponent(client.userId)));
           assert.deepEqual(errors, []);
           results.push({ engine, width, language, result: "PASS", geometry, correctionGeometry, correction:'edit/failure/retry/reload PASS' });
           await context.close();
