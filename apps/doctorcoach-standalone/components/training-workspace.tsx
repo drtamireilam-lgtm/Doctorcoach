@@ -3,7 +3,7 @@ import {normalizeSetDecimal,parseSetAmount} from '../lib/set-decimal';
 import {StartButton} from './start-workout-button';
 export {StartButton} from './start-workout-button';
 import {WorkoutSyncStatus} from './workout-sync-status';
-import {localWorkoutView,matchQueuedSet} from '../lib/workout-sync';
+import {localWorkoutView,matchQueuedSet,queuedSetPayload} from '../lib/workout-sync';
 import {SmartExerciseSwap} from './smart-exercise-swap';
 import {TrainingCalendar} from './training-calendar';
 import {anatomy3dLabEnabled} from '../lib/anatomy-lab';
@@ -392,7 +392,20 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
   const isNext=pending?.kind==='set'&&planItemKey(pending.item)===planItemKey(item)&&pending.item.exerciseId===item.exerciseId&&pending.index===index;
   const opening=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&!dirty&&!saved.done&&draft.actualRpe==null&&draft.weightSource!=='manual'?sessionOpeningLoad(item,active,controller.feed.history):null;
   const deload=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&controller.auth==='ready'&&(draft.painDuring??0)===0?trainingDeloadSignal(item,active,controller.feed.history):null;
-  const pendingLoad=!review.reviewAmount&&!syncBlocked&&isNext&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps'&&active?pendingSetLoadStatus(item,index,loadContext,draft,incomingStep,incoming.stepSelected?'selected':'unknown'):null;
+  const assessLoad=!!active&&isNext&&!saved.done&&!review.reviewAmount&&workoutSection(item)==='main'&&item.unit==='reps';
+  let pendingLoad=assessLoad&&!syncBlocked?pendingSetLoadStatus(item,index,loadContext,draft,incomingStep,incoming.stepSelected?'selected':'unknown'):null;
+  // A queued correction changes the projected effort, but the next input
+  // still holds its previous load. Review it without editing either record.
+  const source=assessLoad&&!pendingSync&&index>0?queuedAt(index-1):undefined;
+  if(source?.base?.done&&!effortBlocked&&!reviewPending){
+    const {ownerId,active:server}=controller.feed;
+    const verified=server&&ownerId&&!controller.syncIssue&&!hasOtherDraft&&
+      !controller.queuedSets.some(q=>q!==source&&q.sessionId===active.id)&&
+      matchQueuedSet(source,ownerId,server)==='pending'&&queuedSetPayload(source,server,true).autoNextLoad;
+    pendingLoad=!verified&&draft.weightSource==='automatic'&&draft.actualRpe==null
+      ?{state:'review' as const,recommendation:null}
+      :pendingSetLoadStatus(item,index,loadContext,draft,source.nextLoad?.step??incomingStep,'selected');
+  }
   const painRelevant=(active?.before??0)>0||(draft.painDuring??0)>0;
   const snapshot=JSON.stringify([active?.id,planItemKey(item),index,saved,savedTarget]);
   useEffect(()=>{if(voiceOpen&&(!isNext||saved.done)){setVoiceOpen(false);voiceSnapshot.current='';}},[isNext,saved.done,voiceOpen]);
@@ -527,7 +540,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
    {pendingSync&&!saved.done&&<p data-no-translate role="status" className="care-muted">{serverConflict?(english?'Review the local entry before syncing':'יש לבדוק את העריכה במכשיר לפני סנכרון'):english?'Saved on device — pending sync':'נשמר במכשיר — ממתין לסנכרון'}</p>}{compactUpcoming&&<div className="dc-upcoming-set" data-no-translate><div><strong>{english?'Set':'סט'} {index+1}</strong><small>{english?'Coming up':'בהמשך האימון'}</small></div><button type="button" className="set-edit" aria-expanded={false} aria-controls={entryId} onClick={()=>setUpcomingOpen(true)}>{english?'Open set':'פתיחת סט'}</button></div>}
    <div className="set-entry-body" id={entryId} ref={entryBody} hidden={compactSaved||compactUpcoming} onFocusCapture={()=>{focusWasInEntry.current=true;}} onBlurCapture={e=>{if(e.relatedTarget&&!e.currentTarget.contains(e.relatedTarget as Node))focusWasInEntry.current=false;}}>
    {isNext&&<strong className="next-set-badge">הסט הבא לביצוע</strong>}
-   {pendingLoad&&<PendingSetLoad assessment={pendingLoad} disabled={entryBusy||hasOtherDraft||!!recovered} onRefresh={()=>{if(active)recalculateDraft(draft,true);}}/>}
+   {pendingLoad&&<PendingSetLoad assessment={pendingLoad} deviceOnly={syncBlocked} disabled={entryBusy||hasOtherDraft||!!recovered} onRefresh={()=>{if(active)recalculateDraft(draft,true);}}/>}
    {deload&&<TrainingDeload signal={deload} scale={item.effortScale}/>}
    {opening&&<SessionOpeningLoad trend={opening} scale={item.effortScale} disabled={entryBusy||hasOtherDraft||!!recovered||controller.auth!=='ready'} onApply={()=>{if(!active||dirty||hasOtherDraft||recovered||entryBusy)return;const fresh=sessionOpeningLoad(item,active,controller.feed.history);if(fresh.weight!==null&&fresh.weight===opening.weight)editDraft({...draft,weight:fresh.weight,weightSource:'manual'});}}/>}
    {previous&&previous.amount!==null&&previous.weight!==null&&<p className="set-previous-performance">ביצוע קודם: <bdi dir="ltr">{item.unit==='reps'?`${number(fromKg(previous.weight??0,displayUnit))} ${displayUnit}${item.load?.basis==='per-side'?' לכל צד':''} × ${previous.amount}`:`${previous.amount} ${unitLabels[item.unit]}`}{previous.actualRpe!=null?` · ${effortName(item.effortScale)} ${effortValue(previous.actualRpe,item.effortScale)}`:""}</bdi></p>}

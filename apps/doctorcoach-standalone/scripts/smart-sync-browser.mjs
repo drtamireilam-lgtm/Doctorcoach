@@ -804,6 +804,18 @@ try{
   await firstRow.locator('.set-save').click();
   await effortPage.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy);
   assert.equal(writes,beforeWrites);
+  // The earlier automatic value is still in the input. Show the corrected
+  // estimate separately until sync, without offering a second write.
+  const pendingLoad=nextRow.locator('[data-load-state]');
+  await pendingLoad.waitFor();
+  assert.equal(await pendingLoad.getAttribute('data-load-state'),source==='automatic'?'review':'manual');
+  assert.equal(await pendingLoad.locator('button').count(),0);
+  assert.equal(await nextWeight.inputValue(),source==='automatic'?'105':String(expected));
+  if(source==='automatic'){
+   assert.equal(await pendingLoad.locator('bdi').innerText(),expected+' kg');
+   assert.match(await pendingLoad.innerText(),he?/אומדן מקומי לפני סנכרון/:/Local estimate pending sync/);
+  }else assert.equal(await nextRow.locator('[data-local-estimate]').count(),0);
+  assert.equal(writes,beforeWrites);
   await effortContext.setOffline(false);
   await ready();
   const active=(await f.training.feed(client.userId)).active;

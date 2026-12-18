@@ -710,3 +710,27 @@ test('disconnect and unrelated pending writes never change a saved hold into a n
  assert.equal(summary().suggestion.weight,60);
  assert.equal(apply().props.disabled,false);
 });
+
+for(const variant of ['correction','manual','pain','draft pain','stale','disabled','conflict','unrelated','recorded','invalid step','multiple edits']){
+ test('offline next load after queued RPE correction: '+variant,()=>{
+  const item={...training.defaultPrescription('bench'),sets:2,occurrenceId:'a',targetRpe:8,name:'Bench',results:[
+   {done:true,weight:100,amount:8,actualRpe:6},{done:false,weight:variant==='manual'?96.375:105,amount:8,weightSource:variant==='manual'?'manual':'automatic',actualRpe:variant==='recorded'?8:null}]};
+  const active={id:'active',status:'active',version:2,items:[item],before:0};
+  const q=sync.prepareQueuedSet('owner',active,{action:'set',exerciseId:'bench',occurrenceId:'a',setIndex:0,weight:100,amount:8,actualRpe:9.5,targetRpe:8,done:true,painDuring:variant==='pain'?3:null,autoNextLoad:variant!=='disabled',step:2.5});
+  if(variant==='invalid step')delete q.nextLoad.step;
+  if(variant==='stale')active.version++;
+  if(variant==='conflict')item.results[0].actualRpe=7;
+  if(variant==='unrelated')q.occurrenceId='b';
+  const projected=sync.localWorkoutView(active,'owner',[q]);
+  const controller={auth:'ready',busy:false,offline:true,queuedSets:[q],feed:{ownerId:'owner',active,history:[]},patch:()=>assert.fail('readback cannot save a set')};
+  if(variant==='multiple edits')controller.queuedSets.push({...q,occurrenceId:'b'});
+  const controls=nodes(setLine()({active:projected,item:projected.items[0],index:1,controller,hasOtherDraft:false,hasDraftPain:variant==='draft pain',onDirty:()=>{}}));
+  const status=controls.find(n=>n.props?.assessment)?.props;
+  if(variant==='unrelated'){assert.equal(status,undefined);return;}
+  assert.equal(status?.deviceOnly,true);
+  assert.equal(status.assessment.state,['manual','recorded'].includes(variant)?variant:'review');
+  assert.equal(status.assessment.recommendation,variant==='correction'?97.5:null);
+  assert.equal(controls.find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.value,variant==='manual'?96.375:105);
+  assert.equal(item.results[0].actualRpe,variant==='conflict'?7:6);
+ });
+}
