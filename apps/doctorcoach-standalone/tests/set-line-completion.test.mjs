@@ -779,3 +779,40 @@ for(const variant of ['first','consecutive','coached','manual','pain','draft pai
   assert.equal(item.results[index].done,false);
  });
 }
+
+for(const variant of ['pair','another round','manual','recorded','disabled','pain','draft pain','stale','conflict','gap','duplicate','invalid key']){
+ test('alternating offline loads stay scoped to their occurrence: '+variant,()=>{
+  // The same lift can occur twice with different loads and equipment steps.
+  const items=['a','b'].map(occurrenceId=>({...training.defaultPrescription('bench'),occurrenceId,sets:3,targetRpe:8,name:'Bench',
+   results:Array.from({length:3},()=>({done:false,weight:20,amount:8,actualRpe:null}))}));
+  const active={id:'active',status:'active',version:2,items,before:0};
+  if(variant==='manual')Object.assign(items[1].results[1],{weight:62.375,weightSource:'manual'});
+  if(variant==='recorded')items[1].results[1].actualRpe=7;
+  const queue=[];
+  const add=(occurrenceId,setIndex,weight,actualRpe,step)=>{
+   const q=sync.prepareQueuedSet('owner',active,{action:'set',exerciseId:'bench',occurrenceId,setIndex,weight,amount:8,actualRpe,targetRpe:8,
+    done:true,painDuring:variant==='pain'&&occurrenceId==='b'?4:0,autoNextLoad:variant!=='disabled'||occurrenceId==='a',step},queue);
+   q.createdAt=10+queue.length;
+   queue.push(q);
+  };
+  add('a',0,100,6,2.5);
+  add('b',variant==='gap'?1:0,60,9,0);
+  if(variant==='another round')add('a',1,100,9,2.5);
+  if(variant==='duplicate')queue.push({...queue[0],createdAt:13});
+  if(variant==='invalid key')Object.assign(queue[1],{key:undefined,createdAt:queue[0].createdAt});
+  if(variant==='stale')queue[1].baseVersion--;
+  if(variant==='conflict')items[1].results[0].weight=25;
+  const projected=sync.localWorkoutView(active,'owner',queue);
+  const controller={auth:'ready',busy:false,offline:true,queuedSets:queue,feed:{ownerId:'owner',active,history:[]},patch:()=>assert.fail('readback cannot save a set')};
+  const estimates=projected.items.map((item,i)=>{
+   const index=item.results.findIndex(r=>!r.done);
+   const controls=nodes(setLine()({active:projected,item,index,controller,hasOtherDraft:false,hasDraftPain:variant==='draft pain',onDirty:()=>{}}));
+   const status=controls.find(n=>n.props?.assessment)?.props;
+   if(status)assert.equal(status.deviceOnly,true);
+   assert.equal(controls.find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.value,items[i].results[index].weight);
+   return status?.assessment.recommendation??null;
+  });
+  const expected={pair:[105,58.5],'another round':[97.5,58.5],manual:[105,null],recorded:[105,null],disabled:[105,null]};
+  assert.deepEqual(estimates,expected[variant]??[null,null]);
+ });
+}

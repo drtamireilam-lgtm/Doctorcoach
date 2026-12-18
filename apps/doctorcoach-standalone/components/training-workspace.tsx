@@ -392,11 +392,14 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
   const isNext=pending?.kind==='set'&&planItemKey(pending.item)===planItemKey(item)&&pending.item.exerciseId===item.exerciseId&&pending.index===index;
   const opening=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&!dirty&&!saved.done&&draft.actualRpe==null&&draft.weightSource!=='manual'?sessionOpeningLoad(item,active,controller.feed.history):null;
   const deload=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&controller.auth==='ready'&&(draft.painDuring??0)===0?trainingDeloadSignal(item,active,controller.feed.history):null;
-  const assessLoad=!!active&&isNext&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps';
-  let pendingLoad=assessLoad&&!review.reviewAmount&&!syncBlocked?pendingSetLoadStatus(item,index,loadContext,draft,incomingStep,incoming.stepSelected?'selected':'unknown'):null;
+  const firstIncomplete=item.results.findIndex(r=>!r.done);
+  const assessLoad=!!active&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps';
+  let pendingLoad=assessLoad&&isNext&&!review.reviewAmount&&!syncBlocked?pendingSetLoadStatus(item,index,loadContext,draft,incomingStep,incoming.stepSelected?'selected':'unknown'):null;
   // The projection includes device-only efforts, but leaves the next
   // weight untouched until the server confirms the performed sets.
-  const source=assessLoad&&!pendingSync&&index>0?queuedAt(index-1):undefined;
+  // Alternating exercises each have an open set, even when the guide
+  // points to a different exercise. Keep the online controls guide-only.
+  const source=assessLoad&&!pendingSync&&index>0&&index===firstIncomplete?queuedAt(index-1):undefined;
   if(source&&(source.base?.done||source.nextLoad)&&!effortBlocked){
     // Keep the status in place across blur so the Save tap lands on the
     // same button. A changed draft cannot use the saved load estimate.
@@ -527,7 +530,6 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
   const loadLabel=!showSavedLoad?undefined:syncBlocked
     ?(english?'Last saved automatic load for next set':'משקל אוטומטי אחרון שנשמר לסט הבא')
     :(english?'Saved automatic load for next set':'משקל אוטומטי שנשמר לסט הבא');
-  const firstIncomplete=item.results.findIndex(r=>!r.done);
   const compactUpcoming=!pendingSync&&focusMode&&!saved.done&&!dirty&&!recovered&&!upcomingOpen&&firstIncomplete>=0&&index>firstIncomplete;
   const entryId=active?workoutSetAnchor(active.id,item,index)+'-entry':undefined;
   useEffect(()=>{

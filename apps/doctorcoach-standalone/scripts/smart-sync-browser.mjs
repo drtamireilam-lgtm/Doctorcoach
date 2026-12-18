@@ -1616,6 +1616,7 @@ try{
  await newContext.setOffline(true);
  await entry.waitForFunction(()=>window.__sync.offline);
  const expected={bench:[[100,8,6],[96.375,7.5,8]],goblet:[[20,7,scenario==='lost-first'?9.5:reconnectMidway?9:6.5],[21.125,8.5,9]]};
+ const estimates=new Map();
  let count=0;
  const loseReceipt=offset=>entry.route('**/api/training',async route=>{
   if(route.request().method()!=='PATCH'||writes!==before+offset)return route.continue();
@@ -1646,6 +1647,7 @@ try{
     }
     assert.equal(next.done,false);assert.equal(next.actualRpe,null);
     assert.equal(next.weightSource,'automatic',item.exerciseId);
+    assert.equal(estimates.get(item.occurrenceId),next.weight+' kg');
     assert.ok(item.exerciseId==='bench'?next.weight>first.weight:next.weight<first.weight);
    }
    await newContext.setOffline(true);
@@ -1759,6 +1761,21 @@ try{
    }
    await row.locator('.set-save').click();
    await entry.waitForFunction(n=>window.__sync.queuedSets.length===n&&!window.__sync.busy,++count);
+  }
+  if(index===0){
+   // Both estimates must survive switching exercises without replacing
+   // either field. A pain report in either exercise suppresses both.
+   for(const [position,item] of workout.items.entries()){
+    const next=entry.locator('.set-line').nth(position*2+1);
+    const estimate=next.locator('[data-local-estimate] bdi');
+    assert.equal(await next.locator('.smart-set-fields input').first().inputValue(),String(item.results[1].weight));
+    if(pain)assert.equal(await estimate.count(),0);
+    else{
+     assert.equal(await estimate.count(),1,item.exerciseId);
+     estimates.set(item.occurrenceId,await estimate.innerText());
+    }
+   }
+   if(!pain)assert.equal(estimates.get(workout.items[0].occurrenceId),'105 kg');
   }
  }
  assert.equal(writes,before+(reconnectMidway?2:0));

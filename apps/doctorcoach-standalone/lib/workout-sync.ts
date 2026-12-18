@@ -194,13 +194,14 @@ function consecutiveSets(batch:readonly QueuedSet[]){
  ));
 }
 // A preview can rely on the current revision only. Leave retries with lost
-// receipts, mixed exercises and conflicting edits to server reconciliation.
+// receipts and conflicting edits to server reconciliation.
 export function queuedLoadStep(owner:string,session:TrainingSession,entries:readonly QueuedSet[],source:QueuedSet){
  if(!source.nextLoad)return null;
  const batch=workoutBatch(owner,session,entries);
  if(!batch.every(q=>q.baseVersion===session.version&&matchQueuedSet(q,owner,session)==='pending'))return null;
  batch.sort(replayOrder);
- if(batch.at(-1)!==source||!consecutiveSets(batch))return null;
+ const tail=batch.at(-1)===source&&consecutiveSets(batch);
+ if(!tail&&mixedLoadCandidates(owner,session,batch)?.get(source.occurrenceId)!==source)return null;
  return queuedSetPayload(source,session,true).autoNextLoad?source.nextLoad.step:null;
 }
 export function localWorkoutView(session:TrainingSession|null,owner:string|undefined,entries:readonly QueuedSet[]){
