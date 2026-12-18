@@ -959,6 +959,24 @@ try{
   assert.deepEqual([adjusted.weight,adjusted.weightSource,adjusted.done,adjusted.actualRpe],[100,'automatic',false,null]);
   assert.equal(writes,before+1);
   console.log('PASS: new equipment estimate required confirmation and saved exactly once.',language);
+  // A new tab has no equipment choice. The saved 5 kg grid must still
+  // agree with the guide and field even though a continuous estimate differs.
+  const fresh=await effortContext.newPage();
+  fresh.on('pageerror',e=>errors.push(e.message));
+  await fresh.goto(origin+'/?guide=1&lang='+language);
+  const rows=fresh.locator('.set-line');
+  const savedLabel=he?'משקל אוטומטי שנשמר לסט הבא':'Saved automatic load for next set';
+  await fresh.locator('[data-workout-reference]').filter({hasText:'100 kg'}).waitFor({timeout:5000});
+  assert.equal(await rows.nth(1).locator('.smart-set-fields input:not([type=range])').first().inputValue(),'100');
+  const practical=rows.first().locator('[data-load-detail="practical"]:visible');
+  await practical.filter({hasText:savedLabel}).waitFor({timeout:4000});
+  assert.equal(await practical.locator('strong').innerText(),'100 kg ↔');
+  await rows.first().locator('.set-edit').click();
+  assert.ok((await practical.innerText()).includes(savedLabel));
+  assert.equal(await practical.locator('strong').innerText(),'100 kg ↔');
+  await fresh.close();
+  assert.equal(writes,before+1);
+  console.log('PASS: fresh tab kept the saved automatic weight in both views without writing.',language);
  }
  // Simulate the draft connection being terminated while the page is offline.
  // Keep the real IndexedDB and leave the page before any server autosave.

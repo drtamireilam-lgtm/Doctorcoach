@@ -6,6 +6,7 @@ import ts from 'typescript';
 import {randomUUID} from 'node:crypto';
 import * as training from '../lib/training.ts';
 import * as loads from '../lib/set-load.ts';
+import {workoutActionState} from '../lib/workout-action-state.ts';
 import * as openingLoads from '../lib/session-opening-load.ts';
 import * as units from '../lib/load-units.ts';
 import * as decimals from '../lib/set-decimal.ts';
@@ -654,4 +655,34 @@ for(const [unit,max] of [['reps',100],['seconds',3600],['minutes',180]])test('se
  assert.equal(input()['aria-invalid'],false);assert.equal(save().disabled,false);
  await save().onClick();
  assert.deepEqual(writes.map(x=>[x.amount,x.done,x.weight]),[[max,true,75]]);
+});
+
+test('fresh tab keeps a compatible automatic weight in the saved set summary after RPE corrections',async t=>{
+ const f=platform(t);await f.connect();
+ await f.training.savePlan(client.userId,{...training.defaultPrescription('goblet'),sets:2,reps:8,weight:60,targetRpe:8});
+ let session=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ for(const [actualRpe,continuous] of [[6,63],[9.5,57.75]]){
+  await f.training.patch(client.userId,{id:session.id,version:session.version,action:'set',exerciseId:'goblet',setIndex:0,done:true,amount:8,weight:60,weightSource:'manual',actualRpe,autoNextLoad:true,step:5});
+  session=(await f.training.feed(client.userId)).active;
+  const item=session.items[0],render=setLine();
+  const controller={busy:false,feed:{active:session,history:[]},patch:()=>assert.fail('readback must not write')};
+  const draw=(props={})=>nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{},...props}));
+  const summary=props=>nodes(draw(props).find(n=>n.props?.['data-completed-summary'])).find(n=>n.props?.suggestion).props;
+  assert.equal(item.results[1].weight,60);
+  assert.deepEqual(workoutActionState(session,[]).reference,{weight:60,source:'saved-automatic'});
+  assert.equal(summary().suggestion.weight,60);
+  assert.match(summary().loadLabel,/משקל אוטומטי שנשמר/);
+  assert.equal(summary({hasDraftPain:true}).suggestion.weight,null);
+  const withNext=patch=>({...item,results:[item.results[0],{...item.results[1],...patch}]});
+  for(const next of [{weight:200},{weightSource:'manual',weight:59.125},{actualRpe:8}]){
+   const result=summary({item:withNext(next)});
+   assert.equal(result.loadLabel,undefined);
+   assert.equal(result.suggestion.weight,next.actualRpe?null:continuous);
+  }
+  render.options(session)(item,0).update({step:0,stepUnit:'kg',stepSelected:true});
+  assert.equal(workoutActionState(session,[],false,0).reviewLoad,true);
+  assert.equal(summary().suggestion.weight,continuous);
+  assert.equal(summary().loadLabel,undefined);
+  assert.equal(item.results[1].weight,60);
+ }
 });
