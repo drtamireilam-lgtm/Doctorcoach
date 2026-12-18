@@ -60,7 +60,10 @@ export async function verifyWorkoutRecovery({page,fixture,owner,started,language
   const c=window.__workoutDraftTest,context={ownerId:'cas-owner',sessionId:'cas-session',exerciseId:'bench',occurrenceId:'slot',setIndex:0};
   const base={done:false,amount:10,weight:20,actualRpe:null,targetRpe:8,painDuring:null};
   const a={...context,key:c.cachedSetKey(context),revision:'a',updatedAt:1,base,fields:c.setDraftFields({...base,weight:33.125})};
-  await c.rememberWorkoutDraft(a);await c.rememberWorkoutDraft({...a,revision:'b',fields:c.setDraftFields({...base,weight:40})});
+  await c.rememberWorkoutDraft(a);
+  await c.rememberWorkoutDraft({...a,revision:'b',fields:c.setDraftFields({...base,weight:40})},a.revision);
+  await c.rememberWorkoutDraft({...a,revision:'stale'},a.revision);
+  await c.rememberWorkoutDraft({...a,revision:'unseen'});
   await c.acknowledgeWorkoutDraft(a.key,'a');
   const own=await c.loadWorkoutDrafts('cas-owner','cas-session'),foreign=await c.loadWorkoutDrafts('foreign','cas-session');
   await c.clearWorkoutDrafts('cas-owner','cas-session');

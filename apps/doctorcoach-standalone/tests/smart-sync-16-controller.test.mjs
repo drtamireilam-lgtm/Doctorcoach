@@ -40,7 +40,7 @@ async function server(t,targetRpe=8,extra){
 function mount(s,storage){
  const states=[],exports={};let cursor=0;
  const react={useState(v){const i=cursor++;if(!(i in states))states[i]=typeof v==='function'?v():v;return [states[i],next=>{states[i]=typeof next==='function'?next(states[i]):next;}];},useRef(v){const i=cursor++;return states[i]??(states[i]={current:v});},useCallback:fn=>fn,useEffect:()=>{}};
- const modules={'react':react,'../lib/workout-finish':summary,'../lib/workout-sync':domain,'../lib/workout-sync-cache':storage,'../lib/workout-drafts':drafts,'../lib/workout-draft-cache':{loadWorkoutDrafts:storage.loadWorkoutDrafts??(async()=>[]),clearWorkoutDrafts:async()=>{},rememberWorkoutDraft:async()=>{},acknowledgeWorkoutDraft:storage.acknowledgeWorkoutDraft??(async()=>true)},'../lib/training':training,'../lib/workout-days':days,'../lib/api-response':api};
+ const modules={'react':react,'../lib/workout-finish':summary,'../lib/workout-sync':domain,'../lib/workout-sync-cache':storage,'../lib/workout-drafts':drafts,'../lib/workout-draft-cache':{loadWorkoutDrafts:storage.loadWorkoutDrafts??(async()=>[]),clearWorkoutDrafts:async()=>{},rememberWorkoutDraft:async()=>true,acknowledgeWorkoutDraft:storage.acknowledgeWorkoutDraft??(async()=>true)},'../lib/training':training,'../lib/workout-days':days,'../lib/api-response':api};
  vm.runInNewContext(source,{exports,require:key=>modules[key]??{},fetch:s.fetch,AbortSignal,Response,JSON,Error,queueMicrotask,setTimeout,clearTimeout});
  return ()=>{cursor=0;return exports.useTraining();};
 }
@@ -1103,6 +1103,26 @@ for(const name of ['removeSet','swap','nextLoad']){
    assert.equal(view().exerciseReview(item),undefined);
   });
  }
+}
+
+for(const variant of ['complete','autosave','offline']){
+ test('a stale tab cannot submit over another tab’s manual draft for the same set: '+variant,async t=>{
+  const s=await server(t),storage=device();
+  let stored=[];
+  storage.loadWorkoutDrafts=async()=>stored;
+  const view=mount(s,storage);
+  await view().refresh();
+  if(variant==='offline'){s.state.offline=true;await view().refresh();}
+  const session=view().feed.active,item=session.items[0],base={...item.results[0],targetRpe:8};
+  const ctx={ownerId:s.state.owner,sessionId:session.id,exerciseId:'bench',occurrenceId:'slot',setIndex:0};
+  stored=[drafts.makeWorkoutDraft(ctx,base,{...base,weight:91.375,weightSource:'manual'})];
+  const autosave=variant==='autosave';
+  const result=await view().patch({...action(0,20),done:!autosave},autosave?()=>assert.fail('stale autosave started'):undefined);
+  assert.equal(result,null);
+  assert.match(view().notice,/רעננו ובדקו את הסט/);
+  assert.equal(s.state.writes,0);
+  assert.equal(storage.records.size,0);
+ });
 }
 
 test('removing an untouched set leaves earlier drafts intact and holds the draft lock until acknowledgement',{timeout:5000},async t=>{

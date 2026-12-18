@@ -140,6 +140,7 @@ export function useTraining() {
   const [feed, setFeed] = useState<TrainingFeed>(emptyFeed);
   const currentServer=useRef<{ownerId?:string;session:TrainingSession|null;access?:WorkoutAccess}>({session:null});
   const [cachedDrafts,setCachedDrafts]=useState<Record<string,CachedSetDraft>>({});
+  const draftWrites=useRef(new WeakMap<CachedSetDraft,Promise<boolean|null>>());
   const pendingDrafts=useRef<Record<string,CachedSetDraft>>({});
   const [queuedSets,setQueuedSets]=useState<QueuedSet[]>([]),queueRef=useRef<QueuedSet[]>([]);
   const [offline,setOffline]=useState(false),offlineRef=useRef(false);
@@ -370,6 +371,7 @@ export function useTraining() {
   },[resumePending,busy,refreshing,refresh]);
   useEffect(()=>{if(!offline&&(!queuedSets.length||syncIssue))return;const id=setInterval(()=>{if(navigator.onLine&&document.visibilityState==='visible')void refresh();},30000);return()=>clearInterval(id);},[offline,queuedSets.length,syncIssue,refresh]);
   useEffect(() => { if (!notice) return; const id = setTimeout(() => setNotice(''), 6000); return () => clearTimeout(id); }, [notice]);
+  const draftChanged=()=>{setNotice('בחלון אחר יש עריכה לסט הזה. השינוי כאן לא נשמר. רעננו ובדקו את הסט לפני המשך.');return null;};
   const otherTabBusy=()=>{setNotice('חלון אחר מעדכן את האימון. השינוי לא נשמר. בדקו את האימון ונסו שוב.');return null;};
   async function mutate<T>(work: () => Promise<T>,onError?:(error:Error)=>void,deviceSet=false,sessionId?:string): Promise<T|null> {
     // Ignore callbacks captured by a previous account, even after refresh completes.
@@ -421,18 +423,22 @@ export function useTraining() {
   const recoverSetDraft=(item:SessionExercise,index:number)=>{const ctx=draftContext(item,index);return ctx&&!queueRef.current.some(q=>q.key===cachedSetKey(ctx))?cachedDrafts[cachedSetKey(ctx)]:undefined;};
   const rememberSetDraft=async(item:SessionExercise,index:number,fields:SetResult&{targetRpe:number|null},base:SetResult&{targetRpe:number|null},conflicted=false,incompleteEffort?:IncompleteEffort,review?:SetDraftReview)=>{
     const ctx=draftContext(item,index);if(!ctx||ctx.ownerId!==currentServer.current.ownerId||ctx.sessionId!==currentServer.current.session?.id||auth!=='ready'||queueRef.current.some(q=>q.key===cachedSetKey(ctx)))return false;
-    const record=makeWorkoutDraft(ctx,base,fields,pendingDrafts.current[cachedSetKey(ctx)],conflicted,incompleteEffort,review);
+    const previous=pendingDrafts.current[cachedSetKey(ctx)];
+    const record=makeWorkoutDraft(ctx,base,fields,previous,conflicted,incompleteEffort,review);
     const mode=draftRecovery(record,ctx,base);
     if(mode==='ignore')return false;
     pendingDrafts.current[record.key]=record;
     try {
-      return await withDraftLock(ctx.sessionId,'shared',async()=>{
-        await rememberWorkoutDraft(record);
+      // A busy lock is transient (null). Only a revision conflict (false) blocks a later retry.
+      const saving=withDraftLock<boolean|null>(ctx.sessionId,'shared',async()=>{
+        if(!await rememberWorkoutDraft(record,previous?.revision)){draftChanged();return false;}
         // Reverting a live or restored edit leaves nothing to autosave.
         // Retire only that revision so it cannot block a later RPE correction.
         if(mode==='synced')return forgetDraft(record);
         return true;
-      },()=>{otherTabBusy();return false;});
+      },otherTabBusy);
+      draftWrites.current.set(record,saving);
+      return await saving??false;
     }catch{setNotice('העריכה נשארה במסך אך לא נשמרה במכשיר. שמרו לשרת לפני יציאה.');return false;}
   };
   const forgetDraft=async(record:CachedSetDraft)=>{
@@ -514,6 +520,16 @@ export function useTraining() {
     const item=action.action==='set'?session.items.find(i=>i.exerciseId===action.exerciseId&&i.occurrenceId===action.occurrenceId):null;
     const ctx=item?draftContext(item,Number(action.setIndex)):null;
     const cached=ctx?pendingDrafts.current[cachedSetKey(ctx)]:null;
+    if(ctx){
+      // A blur may still be writing this tab's revision. Check again before
+      // either enqueueing a completion or sending an autosave to the server.
+      try{
+        if(cached&&await draftWrites.current.get(cached)===false)return draftChanged();
+        const key=cachedSetKey(ctx);
+        const stored=(await loadWorkoutDrafts(ctx.ownerId,ctx.sessionId,'if-supported')).find(d=>d.key===key);
+        if(stored&&stored.revision!==cached?.revision&&sessionDraftMode(ctx.ownerId,session,stored)!=='synced')return draftChanged();
+      }catch{ /* Keep ordinary server saves available when device storage is unavailable. */ }
+    }
     let queued:QueuedSet|undefined,queueReadable=true;
     if(explicitSet){
       const record=prepareQueuedSet(feed.ownerId,session,action,queueRef.current);

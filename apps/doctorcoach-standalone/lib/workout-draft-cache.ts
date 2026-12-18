@@ -35,7 +35,20 @@ async function write(work:(store:IDBObjectStore)=>void) {
   work(tx.objectStore(table));
  });
 }
-export const rememberWorkoutDraft=(record:CachedSetDraft)=>write(store=>{store.put(record);});
+// Compare and replace in one transaction, including in browsers without Web Locks.
+// The previous draft can already be gone after a successful server acknowledgement.
+export async function rememberWorkoutDraft(record:CachedSetDraft,expectedRevision:string|null=null) {
+ let stored=false;
+ await write(store=>{
+  const request=store.get(record.key);
+  request.onsuccess=()=>{
+   if(request.result&&request.result.revision!==expectedRevision)return;
+   store.put(record);
+   stored=true;
+  };
+ });
+ return stored;
+}
 /** Acknowledgement cannot delete a newer edit written while its HTTP request was in flight. */
 export async function acknowledgeWorkoutDraft(key:string,revision:string) {
  let exact=false;

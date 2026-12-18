@@ -56,8 +56,10 @@ test('a forced draft connection close reopens on the next edit and stale close e
    closed:false,close(){this.closed=true;},
    transaction(){
     if(this.closed)throw new Error('transaction on closed connection');
-    const tx={objectStore:()=>({put:d=>writes.push(d.revision)})};
-    queueMicrotask(()=>tx.oncomplete());
+    const tx={objectStore:()=>({
+     get(){const request={};queueMicrotask(()=>{request.onsuccess();tx.oncomplete();});return request;},
+     put:d=>writes.push(d.revision)
+    })};
     return tx;
    }
   };

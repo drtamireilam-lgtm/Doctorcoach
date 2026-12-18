@@ -1077,6 +1077,18 @@ try{
   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.weight===103.125&&!d.reviewWeight);
  },null,{timeout:5000});
  assert.equal(writes,beforeLive);
+ // Reverting an effort edit in the stale tab must not discard the manual tab's revision.
+ const thirdDraft=()=>effortPage.evaluate(async()=>{
+  const {ownerId,active}=window.__sync.feed;
+  return (await window.__drafts(ownerId,active.id)).find(d=>d.setIndex===2);
+ });
+ const protectedDraft=await thirdDraft();
+ assert.equal(protectedDraft.fields.weight,103.125);
+ const staleEffort=effortPage.locator('.set-line').nth(2).locator('.smart-set-fields input:not([type=range])').nth(3);
+ await staleEffort.fill('9');await staleEffort.fill('');await staleEffort.blur();
+ await effortPage.locator('[data-sync-notice]').filter({hasText:language==='he'?'רעננו ובדקו את הסט':'Reload and review the set'}).waitFor({timeout:4000});
+ assert.deepEqual(await thirdDraft(),protectedDraft);
+ assert.equal(writes,beforeLive);
  await nextRow.locator('.completed-set-summary .set-edit').click();
  await nextRow.locator('.smart-set-fields input:not([type=range])').nth(3).fill('9');
  await nextRow.locator('.set-save').click();

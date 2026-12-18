@@ -85,8 +85,10 @@ const responses={
 // Probe is injected only into this synthetic Vite fixture, never production files.
 const controllerProbe={name:'synthetic-workout-controller',enforce:'pre',transform(code,id){
  if(!offline||!id.replaceAll('\\','/').split('?')[0].endsWith('/hooks/use-training.ts'))return;
- const start=code.indexOf('  return {split,saveSplit,');if(start<0)throw new Error('Synthetic controller probe could not find the return object');
- const end=code.indexOf('};',start)+2;
+ // Other controller fields can precede split. Match the return that contains it.
+ const field=code.indexOf('split,saveSplit,');
+ const start=code.lastIndexOf('  return {',field),end=code.indexOf('};',start)+2;
+ if(field<0||start<0||end<=field)throw new Error('Synthetic controller probe could not find the return object');
  return code.slice(0,start)+code.slice(start,end).replace('return {','const syntheticController = {')+"\n if(typeof window!=='undefined')window.__workoutController=syntheticController;return syntheticController;"+code.slice(end);
 }};
 const server=await createServer({configFile:false,cacheDir:resolve('.sites-runtime/ui3-vite-cache'),define:{'process.env.NEXT_PUBLIC_DC_ANATOMY_TARGET':JSON.stringify('local-development')},resolve:{alias:{'@':resolve('.')}},root:fixture,publicDir:resolve('public'),plugins:[controllerProbe,react()],server:{watch:null,host:'127.0.0.1',port:0,strictPort:false,fs:{allow:[resolve('.')]}}});
