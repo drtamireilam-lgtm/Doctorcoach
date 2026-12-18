@@ -92,6 +92,7 @@ function spokenRange(raw:string):string|null{
  const low=spokenNumber(pair[1]),high=spokenNumber(pair[2]);
  return low===null||high===null?null:low+'-'+high;
 }
+const timeUnit=(raw:string)=>/^(min|דק)/i.test(raw)?'minutes':'seconds';
 function captures(text:string):Capture[]{
  const found:Capture[]=[];
  function scan(pattern:string,fn:(m:RegExpMatchArray)=>Omit<Capture,'start'|'end'>|null){for(const m of text.matchAll(new RegExp(before+pattern+after,'giu'))){const value=fn(m);if(value&&m.index!==undefined)found.push({...value,start:m.index,end:m.index+m[0].length});}}
@@ -102,18 +103,33 @@ function captures(text:string):Capture[]{
  }
  field('סטים|סט|sets?','sets');field(repLabel,'reps',range);field(spokenRpe+'|מאמץ','rpe');field(spokenRir,'rir');
  // Combined dose is explicit; the two captures have the same span and are applied together below.
- scan('('+num+')\\s*[x×*]\\s*('+range+')(?:\\s+('+repLabel+'))?',m=>{
+ scan('('+num+')\\s*[x×*]\\s*('+range+')(?:\\s*(?:('+repLabel+')|('+durationUnit+')))?',m=>{
   const sets=spokenNumber(m[1]),reps=spokenRange(m[2]);
-  return sets!==null&&reps!==null?{field:'sets',value:sets,combinedReps:reps,unit:m[3]?'reps':undefined}:null;
+  return sets!==null&&reps!==null?{field:'sets',value:sets,combinedReps:reps,unit:m[3]?'reps':m[4]?timeUnit(m[4]):undefined}:null;
  });
- const restValue=(raw:string,u:string)=>{const n=spokenNumber(raw);return n===null?null:String(Number(n)*(/^(min|דק)/i.test(u)?60:1));};
- scan('(?:rest|מנוחה)\\s*[:=]?\\s*('+num+')\\s*('+durationUnit+')',m=>{const value=restValue(m[1],m[2]);return value===null?null:{field:'rest',value};});
- scan('('+num+')\\s*('+durationUnit+')\\s+(?:rest|מנוחה)',m=>{const value=restValue(m[1],m[2]);return value===null?null:{field:'rest',value};});
+ const restValue=(raw:string,u:string)=>{const n=spokenNumber(raw);return n===null?null:String(Number(n)*(timeUnit(u)==='minutes'?60:1));};
+ scan('(?:rest|מנוחה)\\s*[:=]?\\s*('+num+')\\s*('+durationUnit+')',m=>{const value=restValue(m[1],m[2]);return value===null?null:{field:'rest',value,unit:timeUnit(m[2])};});
  scan('(?:rest|מנוחה)\\s*[:=]?\\s*(\\d{1,2}:\\d{2})',m=>({field:'rest',value:m[1]}));
+ // In "30 seconds rest 2 minutes", the rest instruction owns the second
+ // duration. Keep suffix forms such as "8 reps 30 seconds rest" too.
+ const restStarts=new Set(found.filter(c=>c.field==='rest').map(c=>c.start));
+ scan('('+num+')\\s*('+durationUnit+')\\s+(rest|מנוחה)',m=>{
+  if(m.index!==undefined&&restStarts.has(m.index+m[0].length-m[3].length))return null;
+  const value=restValue(m[1],m[2]);
+  return value===null?null:{field:'rest',value};
+ });
  scan('(?:rest|מנוחה)\\s*[:=]?\\s*('+num+')',m=>{const n=spokenNumber(m[1]);return n===null?null:{field:'rest',value:n,unit:'unspecified'};});
- scan('(?:weight|load|משקל)\\s*[:=]?\\s*('+num+')(?:\\s*('+massUnit+'))?(?:\\s+(per side|each side|לכל צד))?',m=>{const value=spokenNumber(m[1]);return value===null?null:{field:'weight',value,unit:m[2],basis:m[3]?'per-side':undefined};});
+ scan('(?:weight|load|משקל)\\s*[:=]?\\s*('+num+')(?:\\s*('+massUnit+'))?(?:\\s+(per side|each side|לכל צד))?',m=>{
+  // A name can end in "weight". Leave its following count for the dose
+  // matcher. Explicit mass suffixes and later load labels still apply.
+  const prefix=text.slice(0,m.index);
+  if((/^משקל/u.test(m[0])&&/(?:שיווי|שווי)[\s־-]+$/u.test(prefix))||
+     (/^weight/i.test(m[0])&&/\bbody[\s-]+$/i.test(prefix)))return null;
+  const value=spokenNumber(m[1]);
+  return value===null?null:{field:'weight',value,unit:m[2],basis:m[3]?'per-side':undefined};
+ });
  scan('('+num+')\\s*('+massUnit+')(?:\\s+(per side|each side|לכל צד))?',m=>{const value=spokenNumber(m[1]);return value===null?null:{field:'weight',value,unit:m[2],basis:m[3]?'per-side':undefined};});
- scan('('+num+')\\s*('+durationUnit+')',m=>{const value=spokenNumber(m[1]);return value===null?null:{field:'duration',value,unit:/^(min|דק)/i.test(m[2])?'minutes':'seconds'};});
+ scan('('+num+')\\s*('+durationUnit+')',m=>{const value=spokenNumber(m[1]);return value===null?null:{field:'duration',value,unit:timeUnit(m[2])};});
  scan('(?:tempo|טמפו)\\s*[:=]?\\s*('+num+')[ -–—]+('+num+')[ -–—]+('+num+')[ -–—]+('+num+')',m=>{const v=m.slice(1,5).map(spokenNumber);return v.every(x=>x!==null)?{field:'tempo',value:v.join('-')}:null;});
  return found.sort((a,b)=>a.start-b.start||b.end-a.end);
 }
@@ -128,6 +144,10 @@ function rowFromText(source:string,dayId:string,sourceDay:string,section:Workout
  // Bare 3x8 inherits the library unit. Explicit repetitions must survive
  // exercise matching even for library entries normally timed in seconds.
  function dose(value:string,explicitUnit:string){
+  if((explicitUnit==='minutes'||explicitUnit==='seconds')&&value.includes('-')){
+   issue('בחרו משך אחד לכל סט.','Choose one duration per set.');
+   values.reps='';unit='';return;
+  }
   if(values.reps!==undefined&&(unit||'reps')!==(explicitUnit||'reps')){
    values.reps='';unit='';
    issue('יחידות סותרות. בחרו חזרות, שניות או דקות.','Conflicting units. Choose repetitions, seconds or minutes.');
@@ -142,7 +162,17 @@ function rowFromText(source:string,dayId:string,sourceDay:string,section:Workout
   if(c.field==='sets'&&c.combinedReps){assign('sets',c.value);dose(c.combinedReps,c.unit??'');continue;}
   if(c.field==='rest'&&c.unit==='unspecified'){issue('זמן מנוחה ללא יחידה: יש לבחור שניות או דקות.','Rest has no explicit unit; choose seconds or minutes.');continue;}
   if(c.field==='reps'){dose(c.value,'reps');continue;}
-  if(c.field==='duration'&&c.unit){dose(c.value,c.unit);continue;}
+  if(c.field==='duration'&&c.unit){
+   // A second duration can duplicate the work value and silently disappear
+   // from "rest 2 minutes 30 seconds". Require a single rest value instead.
+   const prev=used[used.length-2];
+   if(prev?.field==='rest'&&prev.unit==='minutes'&&c.unit==='seconds'&&/^\s+$/u.test(raw.slice(prev.end,c.start))){
+    values.rest='';values.reps='';unit='';
+    issue('הזינו זמן מנוחה אחד, למשל 2:30.','Enter one rest time, e.g. 2:30.');
+    continue;
+   }
+   dose(c.value,c.unit);continue;
+  }
   // The suffix matcher starts at the number, after any leading sign.
   if(c.field==='weight'&&/[-−]\s*$/u.test(raw.slice(0,c.start))){
    values.weight='';issue('משקל שלילי לא תקין.','Invalid negative weight.');continue;

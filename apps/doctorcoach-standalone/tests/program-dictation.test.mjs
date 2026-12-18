@@ -176,3 +176,51 @@ test('confirmed program retains decimal loads, reserve targets and compact field
   assert.deepEqual([item.sets,item.reps,item.weight,item.effortScale,item.targetRpe],[3,8,weight,'rir',9.5],text);
  }
 });
+
+test('balance and body weight names do not consume the set count as a load',()=>{
+ for(const [name,dose] of [['שיווי משקל','3 סטים 30 שניות'],['שווי משקל','שלושה סטים שלושים שניות'],['Body weight','3 sets 8 reps'],['Body-weight','three sets eight reps']]){
+  const [row]=parseProgramDictation(name+' '+dose+' RPE 7').rows;
+  assert.deepEqual([row.name,row.sets,row.weight,row.issues],[name,'3','',[]]);
+  const [item]=finalizeImport([{...row,...matchExerciseForRow(row.name)}]);
+  assert.equal(item.weightUnspecified,true);
+  if(name==='שיווי משקל')assert.equal(item.customExercise.name,name);
+ }
+ for(const source of ['שיווי משקל 3 סטים 30 שניות משקל 5 קילו','שיווי משקל 5 קילו 3 סטים 30 שניות','Squat weight 5 kg 3x8']){
+  const [row]=parseProgramDictation(source+' RPE 7').rows;
+  assert.deepEqual([row.name,row.sets,row.weight,row.weightUnit,row.issues],[source.startsWith('Squat')?'Squat':'שיווי משקל','3','5','kg',[]]);
+ }
+});
+
+test('work duration before a rest instruction stays separate through import',()=>{
+ for(const [source,rest] of [['שיווי משקל, 3 סטים 30 שניות מנוחה 2 דקות',120],['Balance 3 sets thirty seconds rest two minutes',120],['Balance 3 sets 30 seconds rest 1:15',75],['Balance 3×30 seconds rest 2:30',150],['Balance 3 sets 30 seconds, 1 minute rest',60]]){
+  const [row]=parseProgramDictation(source+' RPE 7').rows;
+  assert.deepEqual(row.issues,[],source);
+  const [item]=finalizeImport([{...row,...matchExerciseForRow(row.name)}]);
+  assert.deepEqual([item.sets,item.reps,item.unit,item.restSeconds,item.targetRpe],[3,30,'seconds',rest,7],source);
+ }
+});
+
+test('timed shorthand overrides the library unit and preserves a separate rest',()=>{
+ for(const [source,reps,unit] of [['Single leg balance 3×30 seconds',30,'seconds'],['Walk 3x30seconds',30,'seconds'],['שיווי משקל 3*2 דקות',2,'minutes'],['Balance three x two minutes',2,'minutes']]){
+  const [row]=parseProgramDictation(source+' rest 1 minute RPE 7').rows;
+  assert.deepEqual(row.issues,[],source);
+  const [item]=finalizeImport([{...row,...matchExerciseForRow(row.name)}]);
+  assert.deepEqual([item.sets,item.reps,item.unit,item.restSeconds],[3,reps,unit,60],source);
+ }
+ for(const dose of ['3x30-45 seconds','3x30 seconds 30 reps','3x30 seconds rest','3x30 seconds rest 2']){
+  const [row]=parseProgramDictation('Balance '+dose+' RPE 7').rows;
+  assert.ok(row.issues.length,dose);
+  assert.throws(()=>finalizeImport([{...row,...matchExerciseForRow(row.name)}]));
+ }
+});
+
+test('balance rest boundaries preserve adjacent loads and flag ambiguous extra seconds',()=>{
+ const [row]=parseProgramDictation('Squat 3 sets 8 reps 30 seconds rest 50 kg RPE 7').rows;
+ assert.deepEqual([row.rest,row.weight,row.reps,row.issues],['30','50','8',[]]);
+ for(const source of ['Balance 3x30 seconds rest 2 minutes 30 seconds RPE 7','שיווי משקל 3 סטים 30 שניות מנוחה 2 דקות 30 שניות RPE 7']){
+  const [ambiguous]=parseProgramDictation(source).rows;
+  assert.ok(ambiguous.issues.length);
+  assert.deepEqual([ambiguous.rest,ambiguous.reps,ambiguous.unit],['','','']);
+  assert.throws(()=>finalizeImport([{...ambiguous,...matchExerciseForRow(ambiguous.name)}]));
+ }
+});

@@ -69,11 +69,23 @@ for(const language of ['he','en'])for(const width of (process.env.DC_EDITOR_WIDT
   const added=saved.draft.items[4];
   assert.deepEqual([added.exerciseId,added.weight,added.effortScale,added.targetRpe],['deadlift',0.75,'rir',9.5]);
   assert.deepEqual(added.importSource.sourceRow,[corrected]);
+  // Read back both durations from the saved draft, including a custom Hebrew name.
+  const balanceText=t('שיווי משקל 3 סטים 30 שניות מנוחה 2 דקות RPE 7','Single leg balance 3×30 seconds rest 2 minutes RPE 7');
+  await btn.click();await entry.fill(balanceText);await review.click();await preview.waitFor();
+  assert.equal(await warning.count(),0);
+  await confirm.check();await save.click();await preview.waitFor({state:'hidden'});
+  saved=await drafts.get(coach,client.userId);
+  assert.equal(saved.draft.items.length,6);
+  const balance=saved.draft.items[5];
+  assert.deepEqual([balance.sets,balance.reps,balance.unit,balance.restSeconds,balance.targetRpe,balance.weightUnspecified],[3,30,'seconds',120,7,true]);
+  assert.deepEqual(balance.importSource.sourceRow,[balanceText]);
+  if(language==='he')assert.equal(balance.customExercise?.name,'שיווי משקל');
+  else assert.equal(balance.exerciseId,'balance');
   // The same number with different units must block confirmation.
   await btn.click();await entry.fill(t('סקוואט 3 סטים 8 חזרות RPE 7 100 קילו 100 פאונד','Squat 3 sets 8 reps RPE 7 100 kg 100 lb'));
   await review.click();await page.locator('[data-program-voice-preview]').waitFor();
   assert.ok(await confirm.isDisabled());assert.ok(await save.isDisabled());
-  assert.equal((await drafts.get(coach,client.userId)).draft.items.length,5);assert.equal(publicationWrites,0);
+  assert.equal((await drafts.get(coach,client.userId)).draft.items.length,6);assert.equal(publicationWrites,0);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);results.push({language,width,localRecognition:true,fallback:true,append:true,replaceOne:true,saveRetry:true,publicationWrites});console.log('PASS program voice dictation',language,width);await context.close();continue;
  }
  const days=page.locator('[data-program-day]'),parts=page.locator('[data-program-part]');assert.equal(await days.count(),7);assert.equal(await parts.count(),3);assert.equal(await days.first().getAttribute('aria-pressed'),'true');await days.nth(1).click();assert.equal(await days.nth(1).getAttribute('aria-pressed'),'true');await parts.first().click();assert.equal(await parts.first().getAttribute('aria-pressed'),'true');assert.match(await page.locator('.coach-exercise-picker > summary').innerText(),language==='he'?/חימום/:/Warmup/);await days.first().click();await parts.nth(1).click();assert.equal(await parts.nth(1).getAttribute('aria-pressed'),'true');await page.locator('.program-day-overview').screenshot({path:join(evidence,`session-navigator-${language}-${width}.png`)});
