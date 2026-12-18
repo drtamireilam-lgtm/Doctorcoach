@@ -470,13 +470,27 @@ try{
  const recoveryAt=dayOffset=>new Date(Date.parse(calendarDay+'T12:00:00Z')+dayOffset*86400000).toISOString().slice(0,10);
  const recoveryIds=[];
  cookies=firstCookies;
+ const wellnessPage=await json('/api/wellness');
+ assert.equal(wellnessPage.viewerId,owner);
+ assert.equal(wellnessPage.ownerId,owner);
+ const staleReadiness={id:randomUUID(),kind:'readiness',day:calendarDay,version:0,data:{sleep:7,energy:6,stress:3}};
+ cookies=secondCookies;
+ for(const expectedViewerId of [wellnessPage.viewerId,undefined]){
+  const rejected=await request('/api/wellness',{...staleReadiness,expectedViewerId});
+  assert.equal(rejected.status,401);
+  assert.match(rejected.headers.get('cache-control'),/private, no-store/);
+  assert.deepEqual(Object.keys(await rejected.json()),['error']);
+ }
+ assert.equal((await db.prepare('SELECT count(*) n FROM wellness_records WHERE id=?').bind(staleReadiness.id).first()).n,0);
+ console.log('PASS: changed session and unbound readiness form rejected without a wellness record.');
+ cookies=firstCookies;
  for(const offset of [-13,-12,-11,-6,-5,0]){
   const id=randomUUID();recoveryIds.push(id);
-  const daily={id,kind:'readiness',day:recoveryAt(offset),version:0,data:{sleep:7,energy:6,stress:3,note:'SYNTHETIC PRIVATE RECOVERY NOTE',fatigue:offset<=-7?2:6,soreness:0,sleepQuality:8,recovery:5}};
+  const daily={id,expectedViewerId:wellnessPage.viewerId,kind:'readiness',day:recoveryAt(offset),version:0,data:{sleep:7,energy:6,stress:3,note:'SYNTHETIC PRIVATE RECOVERY NOTE',fatigue:offset<=-7?2:6,soreness:0,sleepQuality:8,recovery:5}};
   assert.ok((await json('/api/wellness',daily)).records.some(r=>r.id===id&&r.data.fatigue===daily.data.fatigue));
  }
  const recoveryToday=(await json('/api/wellness')).records.find(r=>r.id===recoveryIds.at(-1));assert.equal(recoveryToday.data.soreness,0);
- await json('/api/wellness',{id:recoveryToday.id,kind:'readiness',day:calendarDay,version:recoveryToday.version,data:{sleep:7,energy:7,stress:3,note:'SYNTHETIC PRIVATE RECOVERY NOTE'}});
+ await json('/api/wellness',{expectedViewerId:wellnessPage.viewerId,id:recoveryToday.id,kind:'readiness',day:calendarDay,version:recoveryToday.version,data:{sleep:7,energy:7,stress:3,note:'SYNTHETIC PRIVATE RECOVERY NOTE'}});
  assert.equal((await json('/api/wellness')).records.find(r=>r.id===recoveryToday.id).data.fatigue,6);
  cookies=doctorCookies;const recoveryDecision=(await json(decisionUrl)).clients.find(c=>c.clientId===owner).recovery;
  assert.equal(recoveryDecision.reportDays,6);assert.equal(recoveryDecision.fatigue.change,4);assert.ok(!JSON.stringify(recoveryDecision).includes('SYNTHETIC PRIVATE RECOVERY NOTE'));

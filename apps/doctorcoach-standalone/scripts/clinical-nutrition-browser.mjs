@@ -11,9 +11,9 @@ import {currentWeek} from '../lib/care.ts';
 let r,browser;
 try{
  r=await pilotRuntime({syntheticDietitian:true});const actor=r.actor('a');await actor.login();
- await actor.json('/api/wellness',{id:randomUUID(),kind:'assessment',day:todayIsrael(),version:0,data:{goal:'SYNTHETIC nutrition context',medications:'SYNTHETIC medications',labContext:'SYNTHETIC lab context',shareTeam:false}});
- await actor.json('/api/wellness',{id:randomUUID(),kind:'weekly',day:currentWeek(),version:0,data:{success:'SYNTHETIC weekly report',appetite:'reduced',tolerance:'some-issues',access:'difficult'}});
- const journalRecordId=randomUUID();await actor.json('/api/wellness',{id:journalRecordId,kind:'daily',day:todayIsrael(),version:0,data:{mealDescription:'SYNTHETIC journal-only entry',toleranceNotes:'SYNTHETIC tolerance note'}});
+ await actor.json('/api/wellness',{expectedViewerId:actor.id,id:randomUUID(),kind:'assessment',day:todayIsrael(),version:0,data:{goal:'SYNTHETIC nutrition context',medications:'SYNTHETIC medications',labContext:'SYNTHETIC lab context',shareTeam:false}});
+ await actor.json('/api/wellness',{expectedViewerId:actor.id,id:randomUUID(),kind:'weekly',day:currentWeek(),version:0,data:{success:'SYNTHETIC weekly report',appetite:'reduced',tolerance:'some-issues',access:'difficult'}});
+ const journalRecordId=randomUUID();await actor.json('/api/wellness',{expectedViewerId:actor.id,id:journalRecordId,kind:'daily',day:todayIsrael(),version:0,data:{mealDescription:'SYNTHETIC journal-only entry',toleranceNotes:'SYNTHETIC tolerance note'}});
  // This is a disposable synthetic fixture, not a real credential or staff grant.
  const diet=r.actor('coachB'),at=new Date().toISOString();
  await r.db.prepare("UPDATE care_staff SET role='dietitian' WHERE email=?").bind(diet.email).run();
@@ -211,7 +211,7 @@ try{
   const verifiedJournal=await actor.json('/api/nutrition-journal');assert.ok(verifiedJournal.reviews.some(x=>x.note===journalNote));assert.equal(verifiedJournal.entries[0].reviewed,true);
   const version=verifiedJournal.entries[0].version;
   // Make a new source revision for the next language without changing the original fixture text.
-  await actor.json('/api/wellness',{id:journalRecordId,kind:'daily',day:todayIsrael(),version,data:{mealDescription:'SYNTHETIC journal-only entry',toleranceNotes:'SYNTHETIC tolerance note',appetiteDaily:lang==='he'?'usual':'variable'}});
+  await actor.json('/api/wellness',{expectedViewerId:actor.id,id:journalRecordId,kind:'daily',day:todayIsrael(),version,data:{mealDescription:'SYNTHETIC journal-only entry',toleranceNotes:'SYNTHETIC tolerance note',appetiteDaily:lang==='he'?'usual':'variable'}});
   assert.equal((await diet.json(journalUrl)).entries[0].reviewed,false);
   const personal=page.locator('#staff-file-personal-nutrition-plan [data-personal-nutrition-plan]');
   const planTitle='SYNTHETIC personalized plan '+lang;

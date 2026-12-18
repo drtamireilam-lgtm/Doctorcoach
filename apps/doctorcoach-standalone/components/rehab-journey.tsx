@@ -3,10 +3,12 @@ import {Localize} from "../components/language-provider";
 import {useState} from 'react';
 import {rehabStages,readMilestones,milestoneStatus,type RehabMilestone} from '../lib/rehab-journey';
 import type {WellnessBundle,WellnessRecord} from '../lib/wellness';
-import {careRequest,useCareAction} from '../hooks/use-care';
+import {useWellnessSave} from './wellness-account';
+import {useCareAction} from '../hooks/use-care';
 import {CareConfirm,CareFeedback,CareSelect,careDate} from './care-ui';
 import {requestId} from '../lib/request-id';
 export function RehabJourney({record,canEdit,today,clientId,episodeId,onSaved}:{record?:WellnessRecord;canEdit:boolean;today:string;clientId?:string;episodeId?:string;onSaved:(data:WellnessBundle)=>void}){
+ const saveRecord=useWellnessSave();
  const [id]=useState(()=>record?.id??requestId());
  const [stage,setStage]=useState(String(record?.data.stage??rehabStages[0]));
  const [goal,setGoal]=useState(String(record?.data.goal??'')),[criteria,setCriteria]=useState(String(record?.data.criteria??'')),[limits,setLimits]=useState(String(record?.data.limits??''));
@@ -14,7 +16,7 @@ export function RehabJourney({record,canEdit,today,clientId,episodeId,onSaved}:{
  const [confirm,setConfirm]=useState(false);const action=useCareAction();
  const visible=canEdit?milestones:readMilestones(record?.data.milestones),current=canEdit?stage:String(record?.data.stage??'');
  const edit=(id:string,patch:Partial<RehabMilestone>)=>setMilestones(rows=>rows.map(row=>row.id===id?{...row,...patch}:row));
- const save=async()=>{const result=await action.run(()=>careRequest<WellnessBundle>('/api/wellness',{id,kind:'return',day:today,clientId,version:record?.version??0,data:{episodeId,stage,goal,criteria,limits,milestones:JSON.stringify(milestones)}}),'מסלול השיקום נשמר.');if(result){setConfirm(false);onSaved(result);}};
+ const save=async()=>{const result=await action.run(()=>saveRecord({id,kind:'return',day:today,clientId,version:record?.version??0,data:{episodeId,stage,goal,criteria,limits,milestones:JSON.stringify(milestones)}}),'מסלול השיקום נשמר.');if(result){setConfirm(false);onSaved(result);}};
  return <Localize>{<section className="panel care-form rehab-journey"><h2>מסלול החזרה לפעילות</h2><p className="inline-note">השלב ואישור אבני הדרך נקבעים על ידי הרופא המשויך. השגת אבן דרך אינה מעבירה שלב אוטומטית ואינה מבטלת מגבלה או בירור רפואי.</p>
  {!record&&!canEdit?<p className="care-empty">הרופא המשויך יוכל להוסיף כאן את שלבי הדרך והיעדים האישיים שלך.</p>:<>
  <ol className="rehab-stage-list" aria-label="שלבי מסלול השיקום">{rehabStages.map(s=><li key={s} aria-current={current===s?'step':undefined}><strong>{s}</strong><span>{current===s?'השלב שנבחר':''}</span></li>)}</ol>

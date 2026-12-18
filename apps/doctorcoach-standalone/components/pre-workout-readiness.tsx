@@ -3,16 +3,17 @@ import {Localize} from "../components/language-provider";
 import {useState} from 'react';
 import {useCareResource} from '../hooks/use-care';
 import type {WellnessBundle} from '../lib/wellness';
+import {WellnessAccount} from './wellness-account';
 import {RecordForm} from './wellness-workspace';
 
-export function PreWorkoutReadiness({disabled,onPending}:{disabled:boolean;onPending:(pending:boolean)=>void}){
+export function PreWorkoutReadiness({ownerId,onBlocked,disabled,onPending}:{ownerId:string;onBlocked:()=>void;disabled:boolean;onPending:(pending:boolean)=>void}){
  const resource=useCareResource<WellnessBundle>('/api/wellness');
  const [editing,setEditing]=useState(false);
  const [saving,setSaving]=useState(false);
  const bundle=resource.data;
  const record=bundle?.records.find(r=>r.kind==='readiness'&&r.day===bundle.today);
  const edit=(value:boolean)=>{setEditing(value);onPending(value);};
- return <Localize>{<section className="care-form" aria-label="מוכנות לפני האימון">
+ return <WellnessAccount bundle={bundle} status={resource.status} trainingOwner={ownerId} onBlocked={onBlocked}><Localize>{<section className="care-form" aria-label="מוכנות לפני האימון">
   <h3>איך מגיעים לאימון היום?</h3>
   <p className="care-muted">דיווח יומי אופציונלי על שינה, אנרגיה ועומס. הדיווח השמור של היום יצורף לאימון בעת פתיחתו ויהיה גלוי לצוות המשויך לפי הרשאותיו. עדכון יומי מאוחר יותר לא ישנה את הדיווח שצורף לאימון.</p>
   {resource.loading&&<p role="status">טוענים את הדיווח של היום…</p>}
@@ -26,5 +27,5 @@ export function PreWorkoutReadiness({disabled,onPending}:{disabled:boolean;onPen
    <p className="care-muted">לפני התחלת האימון שמרו את הדיווח, או סגרו אותו ללא שמירת השינויים.</p>
    <button type="button" className="text-button" disabled={saving} onClick={()=>{edit(false);void resource.reload();}}>ביטול השינויים וטעינת הדיווח השמור</button>
   </>}
- </section>}</Localize>;
+ </section>}</Localize></WellnessAccount>;
 }
