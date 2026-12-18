@@ -207,3 +207,70 @@ for(const [field,value] of [['visibility','public'],['visibility','default'],['v
   assert.deepEqual(g.calls.filter(c=>c.url.includes('/events')&&c.method!=='GET').map(c=>c.method),['POST','PUT']);
  });
 }
+
+for(const action of ['schedule','cancel']){
+ test('Calendar '+action+' waits for a single strong event version before writing',async t=>{
+  const p=platform(t),g=provider(),writes=[];
+  const f=async(url,init={})=>{
+   if(url.includes('/events')&&init.method){
+    writes.push([init.method,init.headers['If-Match']]);
+   }
+   return g.f(url,init);
+  };
+  const {s}=await linked(p,{...g,f}),a=await scheduled(p),id=await calendarEventId(a.id);
+  assert.equal((await s.sync(a.id)).status,'synced');
+  assert.deepEqual(writes.splice(0),[['POST',undefined]]);
+  const edited=await p.appointments.update(doctor,{id:a.id,version:a.version,action,
+   ...(action==='schedule'?{startsAt:new Date(Date.now()+10*86400000).toISOString()}:{})});
+  const receipt=()=>p.sql.prepare('SELECT synced_version,last_synced_at,event_id FROM google_calendar_sync WHERE appointment_id=?').get(a.id);
+  const previous=receipt();
+  for(const tag of [undefined,null,12,'','*','W/"old"','"old", "new"','"broken','"bad\nvalue"']){
+   g.events.get(id).etag=tag;
+   const result=await s.sync(a.id);
+   assert.deepEqual(writes,[],String(tag));
+   assert.equal(result.status,'error');
+   const details=(await s.details([a.id]))[a.id];
+   assert.equal(details.errorCode,'unverified');
+   assert.match(details.error,/גרסת האירוע/);
+   assert.equal((await s.statuses([a.id]))[a.id],'error');
+   assert.ok((await s.pendingIds()).includes(a.id));
+   assert.deepEqual(receipt(),previous);
+   assert.equal(g.events.get(id).start.dateTime,a.startsAt);
+   assert.equal(p.sql.prepare('SELECT state FROM care_appointments WHERE id=?').get(a.id).state,edited.state);
+  }
+  g.events.get(id).etag='"fresh"';
+  assert.equal((await s.sync(a.id)).status,'synced');
+  assert.deepEqual(writes,[[action==='cancel'?'DELETE':'PUT','"fresh"']]);
+  assert.equal(receipt().synced_version,edited.version);
+  assert.equal(g.events.size,action==='cancel'?0:1);
+  if(action==='schedule')assert.equal(g.events.get(id).start.dateTime,edited.startsAt);
+  assert.equal((await s.sync(a.id)).status,'unchanged');
+ });
+ test('Calendar '+action+' keeps a concurrent provider edit when the version changes during sync',async t=>{
+  const p=platform(t),g=provider(),{s}=await linked(p,g),a=await scheduled(p);
+  assert.equal((await s.sync(a.id)).status,'synced');
+  const id=await calendarEventId(a.id),event=g.events.get(id);
+  await p.appointments.update(doctor,{id:a.id,version:a.version,action,
+   ...(action==='schedule'?{startsAt:new Date(Date.now()+10*86400000).toISOString()}:{})});
+  const attempts=[];
+  const concurrent=googleCalendarStore(p.db,config,async(url,init)=>{
+   if(url.includes('/events/')&&init.method){
+    attempts.push(init.headers['If-Match']);
+    event.etag='"changed"';
+    event.extendedProperties.private.doctorcoachAppointment='other';
+    if(init.headers['If-Match']==='"test"')return Response.json({message:'SYNTHETIC-SECRET'},{status:412});
+   }
+   return g.f(url,init);
+  });
+  assert.equal((await concurrent.sync(a.id)).status,'error');
+  const details=(await s.details([a.id]))[a.id];
+  assert.equal(details.errorCode,'conflict');
+  assert.match(details.error,/האירוע השתנה/);
+  assert.doesNotMatch(details.error,/SYNTHETIC-SECRET/);
+  assert.ok((await s.pendingIds()).includes(a.id));
+  assert.equal((await concurrent.sync(a.id)).status,'error');
+  assert.deepEqual(attempts,['"test"']);
+  assert.equal(g.events.get(id),event);
+  assert.equal(event.extendedProperties.private.doctorcoachAppointment,'other');
+ });
+}

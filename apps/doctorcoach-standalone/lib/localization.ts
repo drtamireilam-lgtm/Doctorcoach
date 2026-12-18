@@ -122,6 +122,8 @@ for(const [he,en] of [
  ["לא ניתן לאמת שהאירוע פרטי. בדקו את הגדרות הפרטיות שלו ב־Google Calendar ונסו שוב.", "Could not verify that this event is private. Check its privacy settings in Google Calendar and try again."],
  ["שמירת האירוע והמועד טרם אומתה ב־Google. יש לנסות שוב.", "Could not verify the confirmed event and its time in Google Calendar. Try again."],
  ["ביטול האירוע טרם אומת ב־Google.", "Google has not yet confirmed the event cancellation."],
+ ["לא ניתן לאמת את גרסת האירוע ב־Google Calendar. נסו לסנכרן שוב.", "Could not verify the Google Calendar event version. Try syncing again."],
+ ["האירוע השתנה ב־Google Calendar. בדקו אותו לפני סנכרון חוזר.", "The Google Calendar event changed. Check it before syncing again."],
  ["האירוע ביומן אינו תואם לתור. נדרשת בדיקה ידנית.", "The calendar event does not match the appointment. Check it manually."],
  ["הסנכרון ל־Google Calendar לא הושלם. הייעוץ נשמר באפליקציה.", "Google Calendar synchronization did not complete. The consultation remains saved in the app."],
  ["סנכרן שוב ליומן", "Retry Calendar sync"],

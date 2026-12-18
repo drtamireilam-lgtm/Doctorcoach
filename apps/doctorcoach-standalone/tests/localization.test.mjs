@@ -124,3 +124,13 @@ test('cancelled consultation retries report Calendar verification separately in 
   assert.match(translateText(message,'he'),/הייעוץ בוטל/);
  }
 });
+
+test('Calendar distinguishes a missing version from a concurrent edit in both languages',()=>{
+ for(const [he,en] of [
+  ['לא ניתן לאמת את גרסת האירוע ב־Google Calendar. נסו לסנכרן שוב.','Could not verify the Google Calendar event version. Try syncing again.'],
+  ['האירוע השתנה ב־Google Calendar. בדקו אותו לפני סנכרון חוזר.','The Google Calendar event changed. Check it before syncing again.'],
+ ]){
+  assert.equal(translateText(he,'en'),en);
+  assert.equal(translateText(he,'he'),he);
+ }
+});

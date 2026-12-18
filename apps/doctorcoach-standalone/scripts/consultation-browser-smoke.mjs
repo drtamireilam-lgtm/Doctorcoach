@@ -68,12 +68,27 @@ try{for(const lang of ['he','en'])for(const width of [390,1440]){
  assert.equal(events.get(persisted.event_id).visibility,'private');
  console.log('PASS Calendar privacy warning and same-event repair',lang,width);
 
+ // An incomplete version lookup must leave the original event intact
+ // while the appointment moves locally. Restore the tag and retry once.
+ const original=events.get(persisted.event_id);
+ delete original.etag;
  await approved.getByRole('button',{name:en?'Reschedule consultation':'שינוי מועד',exact:true}).click();
  await approved.locator('input[type="datetime-local"]').fill('2090-01-03T12:00');
  await approved.getByRole('button',{name:en?'Confirm and update time':'אישור ועדכון המועד',exact:true}).click();
  // A version refresh remounts the card. Wait for the persisted appointment time
  // before opening a dialog, otherwise the old card's dialog can disappear.
  await approved.locator('.appointment-time').filter({hasText:appointmentDate(israelAppointmentTime('2090-01-03T12:00'),lang)}).waitFor();
+ const versionWarning=approved.getByText(en?'Could not verify the Google Calendar event version. Try syncing again.':'לא ניתן לאמת את גרסת האירוע ב־Google Calendar. נסו לסנכרן שוב.',{exact:true});
+ await versionWarning.waitFor();
+ assert.equal(events.get(persisted.event_id),original);
+ assert.equal(await approved.getByText(en?'Synchronized':'סונכרן',{exact:false}).count(),0);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ original.etag='"current"';
+ await retrySync.click();
+ await versionWarning.waitFor({state:'detached'});
+ await approved.getByText(en?'Synchronized':'סונכרן',{exact:false}).waitFor();
+ assert.equal(events.get(persisted.event_id).start.dateTime,israelAppointmentTime('2090-01-03T12:00'));
+ console.log('PASS Calendar version warning and single-event reschedule',lang,width);
  assert.equal(events.size,1);await page.getByRole('heading',{name:en?'Pending consultations (0)':'ממתינים לאישור (0)',exact:true}).waitFor();
  await page.locator('.appointment-card').filter({hasText:'Pending Synthetic'}).getByRole('button',{name:en?'Cancel request / appointment':'ביטול הבקשה / המפגש',exact:true}).click();
  await page.getByRole('button',{name:en?'Confirm cancellation':'אישור ביטול',exact:true}).click();

@@ -49,6 +49,15 @@ function calendarIdentityMatches(event:Json,eventId:string,appointmentId:string,
  const marker=(event.extendedProperties as {private?:Json}|undefined)?.private?.doctorcoachAppointment;
  return marker===appointmentId||(deleting&&event.status==='cancelled'&&marker===undefined);
 }
+// Bind the write to the exact event version whose ownership was checked.
+// A missing tag, wildcard, weak tag or list cannot establish that condition.
+function calendarVersionHeaders(event:Json){
+ const tag=event.etag;
+ if(typeof tag!=='string'||!/^"[\x21\x23-\x7e\x80-\xff]+"$/.test(tag)){
+  throw new TrainingError('לא ניתן לאמת את גרסת האירוע ב־Google Calendar. נסו לסנכרן שוב.',502);
+ }
+ return {'If-Match':tag};
+}
 function calendarTimeMatches(actual:unknown,expected:{dateTime:string;timeZone:string}){const value=actual as {dateTime?:string;timeZone?:string}|null;return !!value&&typeof value.dateTime==='string'&&Number.isFinite(Date.parse(value.dateTime))&&Date.parse(value.dateTime)===Date.parse(expected.dateTime)&&value.timeZone===expected.timeZone;}
 function calendarProviderError(status:number){return new TrainingError(status===401?'הרשאת Google פגה. יש לחבר מחדש את היומן.':status===403?'Google דחה את הרשאת הכתיבה ליומן.':status===404?'יומן היעד לא נמצא או אינו נגיש.':status===429?'Google הגביל את קצב הבקשות. המתינו ונסו שוב.':'Google לא השלים את הסנכרון. נסו שוב.',status===401?401:status===403?403:status===404?404:status===429?429:503);}
 function calendarErrorCode(error:unknown){const status=error instanceof TrainingError?error.status:0;return status===401?'reauthorize':status===403?'forbidden':status===404?'calendar_not_found':status===429?'rate_limited':status===409?'conflict':status===502?'unverified':status===503?'provider_unavailable':'local_failure';}
@@ -96,8 +105,18 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
     if(!found.ok&&![404,410].includes(found.status))throw calendarProviderError(found.status);
     const stillAuthorized=await db.prepare("SELECT id FROM google_calendar_connection WHERE id='tamir' AND enabled=1 AND revision=? AND lease_id=? AND lease_until>?").bind(l.row.revision,l.id,clock()).first();if(!stillAuthorized)throw new TrainingError('חיבור היומן השתנה במהלך הסנכרון. נדרש ניסיון חוזר.',409);
     await authorize?.();let result:{ok:boolean;status:number;json:Json}|null=null;
-    if(task.operation==='delete'){if(found.ok&&found.json.status!=='cancelled'){result=await google(url+'?sendUpdates=none',{method:'DELETE',headers:{...headers,...(typeof found.json.etag==='string'?{'If-Match':found.json.etag}:{})}});if([404,410].includes(result.status))result={...result,ok:true};}}
-    else{const body=JSON.stringify(calendarPayload(a!,eventId));result=await google(found.ok?url+'?sendUpdates=none':root+'?sendUpdates=none',{method:found.ok?'PUT':'POST',headers:{...headers,...(found.ok&&typeof found.json.etag==='string'?{'If-Match':found.json.etag}:{})},body});}
+    if(operation==='delete'){
+     if(found.ok&&found.json.status!=='cancelled'){
+      result=await google(url+'?sendUpdates=none',{method:'DELETE',headers:calendarVersionHeaders(found.json)});
+      if([404,410].includes(result.status))result={...result,ok:true};
+     }
+    }else{
+     const body=JSON.stringify(calendarPayload(a!,eventId));
+     result=found.ok
+      ?await google(url+'?sendUpdates=none',{method:'PUT',headers:calendarVersionHeaders(found.json),body})
+      :await google(root+'?sendUpdates=none',{method:'POST',body});
+    }
+    if(result?.status===412)throw new TrainingError('האירוע השתנה ב־Google Calendar. בדקו אותו לפני סנכרון חוזר.',409);
     if(result&&!result.ok)throw calendarProviderError(result.status);
     if(task.operation==='upsert'&&result?.json.id!==eventId)throw new TrainingError('Google לא החזיר אישור אירוע תואם. יש לנסות שוב.',502);
     const fields=operation==='delete'?'id,status,extendedProperties':'id,status,visibility,extendedProperties,start,end';
