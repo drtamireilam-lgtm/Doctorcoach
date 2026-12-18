@@ -3,7 +3,7 @@ import {normalizeSetDecimal,parseSetAmount} from '../lib/set-decimal';
 import {StartButton} from './start-workout-button';
 export {StartButton} from './start-workout-button';
 import {WorkoutSyncStatus} from './workout-sync-status';
-import {localWorkoutView,matchQueuedSet,queuedSetPayload} from '../lib/workout-sync';
+import {localWorkoutView,matchQueuedSet,queuedLoadStep} from '../lib/workout-sync';
 import {SmartExerciseSwap} from './smart-exercise-swap';
 import {TrainingCalendar} from './training-calendar';
 import {anatomy3dLabEnabled} from '../lib/anatomy-lab';
@@ -63,7 +63,7 @@ import {ProgramDecimalField} from './program-decimal-field';
 import {SetTargetEditor} from './set-target-editor';
 import {EffortInput,EffortScaleSelect} from './effort-input';
 import {canonicalEffort,effortName,effortValue,effortTarget,isRecordedRpe,type EffortScale} from '../lib/effort';
-import {setEstimated1RM,previewNextSetLoad,loadSteps,automaticSetDraft,mergeSetDraft,pendingSetLoadStatus} from '../lib/set-load';
+import {setEstimated1RM,nextSetLoad,previewNextSetLoad,loadSteps,automaticSetDraft,mergeSetDraft,pendingSetLoadStatus} from '../lib/set-load';
 
 import {WarmupSets} from './warmup-sets';
 import {WarmupSetEditor} from './warmup-set-editor';
@@ -394,19 +394,21 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
   const deload=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&controller.auth==='ready'&&(draft.painDuring??0)===0?trainingDeloadSignal(item,active,controller.feed.history):null;
   const assessLoad=!!active&&isNext&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps';
   let pendingLoad=assessLoad&&!review.reviewAmount&&!syncBlocked?pendingSetLoadStatus(item,index,loadContext,draft,incomingStep,incoming.stepSelected?'selected':'unknown'):null;
-  // A queued correction changes the projected effort, but the next input
-  // still holds its previous load. Review it without editing either record.
+  // The projection includes device-only efforts, but leaves the next
+  // weight untouched until the server confirms the performed sets.
   const source=assessLoad&&!pendingSync&&index>0?queuedAt(index-1):undefined;
-  if(source?.base?.done&&!effortBlocked){
+  if(source&&(source.base?.done||source.nextLoad)&&!effortBlocked){
     // Keep the status in place across blur so the Save tap lands on the
     // same button. A changed draft cannot use the saved load estimate.
     const {ownerId,active:server}=controller.feed;
-    const verified=server&&ownerId&&!controller.syncIssue&&!hasOtherDraft&&!dirty&&
-      !controller.queuedSets.some(q=>q!==source&&q.sessionId===active.id)&&
-      matchQueuedSet(source,ownerId,server)==='pending'&&queuedSetPayload(source,server,true).autoNextLoad;
-    pendingLoad=!verified&&draft.weightSource==='automatic'&&draft.actualRpe==null
+    const stepKg=server&&ownerId&&!controller.syncIssue&&!hasOtherDraft&&!dirty
+      ?queuedLoadStep(ownerId,server,controller.queuedSets,source):null;
+    pendingLoad=stepKg===null&&draft.weightSource==='automatic'&&draft.actualRpe==null
       ?{state:'review' as const,recommendation:null}
-      :pendingSetLoadStatus(item,index,loadContext,draft,source.nextLoad?.step??incomingStep,'selected');
+      :pendingSetLoadStatus(item,index,loadContext,draft,stepKg??incomingStep,'selected');
+    if(stepKg!==null&&pendingLoad.state==='planned'){
+      pendingLoad={state:'planned',recommendation:nextSetLoad(item,index-1,loadContext,stepKg).weight};
+    }
   }
   const painRelevant=(active?.before??0)>0||(draft.painDuring??0)>0;
   const snapshot=JSON.stringify([active?.id,planItemKey(item),index,saved,savedTarget]);

@@ -745,3 +745,37 @@ for(const variant of ['correction','manual','pain','draft pain','stale','disable
   }
  });
 }
+
+for(const variant of ['first','consecutive','coached','manual','pain','draft pain','stale prefix','reordered','duplicate','disabled','foreign']){
+ test('offline next load before the first sync: '+variant,()=>{
+  const item={...training.defaultPrescription('bench'),sets:3,occurrenceId:'a',targetRpe:null,name:'Bench',
+   results:Array.from({length:3},()=>({done:false,weight:20,amount:8,actualRpe:null}))};
+  const active={id:'active',status:'active',version:2,items:[item],before:0};
+  if(variant==='coached'){active.planMode='coached';item.targetRpes=[8,8,6.5];}
+  if(variant==='manual')Object.assign(item.results[2],{weight:92.375,weightSource:'manual'});
+  const queue=[];
+  const add=index=>{
+   const q=sync.prepareQueuedSet('owner',active,{action:'set',exerciseId:'bench',occurrenceId:'a',setIndex:index,weight:100,amount:8,actualRpe:index?9:6,targetRpe:8,done:true,painDuring:!index&&variant==='pain'?3:null,autoNextLoad:variant!=='disabled',step:2.5},queue);
+   q.createdAt=10+index;
+   queue.push(q);
+  };
+  add(0);
+  if(variant!=='first')add(1);
+  if(variant==='stale prefix')queue[0].baseVersion--;
+  if(variant==='reordered')queue[0].createdAt=12;
+  if(variant==='foreign')queue[0].ownerId='other';
+  if(variant==='duplicate')queue.unshift({...queue[0],createdAt:9});
+  const projected=sync.localWorkoutView(active,'owner',queue),index=variant==='first'?1:2;
+  const controller={auth:'ready',busy:false,offline:true,queuedSets:queue,feed:{ownerId:'owner',active,history:[]},patch:()=>assert.fail('readback cannot save a set')};
+  const controls=nodes(setLine()({active:projected,item:projected.items[0],index,controller,hasOtherDraft:false,hasDraftPain:variant==='draft pain',onDirty:()=>{}}));
+  const status=controls.find(n=>n.props?.assessment)?.props;
+  const expected={first:105,consecutive:97.5,coached:95}[variant];
+  if(expected){
+   assert.equal(status?.deviceOnly,true);
+   assert.equal(status.assessment.state,'planned');
+  }
+  assert.equal(status?.assessment.recommendation??null,expected??null);
+  assert.equal(controls.find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.value,variant==='manual'?92.375:20);
+  assert.equal(item.results[index].done,false);
+ });
+}

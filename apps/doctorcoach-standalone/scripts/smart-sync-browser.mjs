@@ -1844,6 +1844,7 @@ try{
   await entry.reload();await settled();
  }
  const beforeEntry=writes;
+ let thirdEstimate;
  await newContext.setOffline(true);
  await entry.waitForFunction(()=>window.__sync.offline);
  for(const index of thirdQueued?[0,1,2]:[0,1]){
@@ -1856,6 +1857,18 @@ try{
   await inputs.nth(3).fill(index===2?'8.5':'6');
   await row.locator('.set-save').click();
   await entry.waitForFunction(n=>window.__sync.queuedSets.length===n&&!window.__sync.busy,index+1);
+  if(index<2&&(scenario==='independent'||coached)){
+   const next=entry.locator('.set-line').nth(index+1);
+   const preview=next.locator('[data-local-estimate][data-load-state="planned"]');
+   await preview.waitFor({timeout:5000});
+   assert.match(await preview.innerText(),he?/אומדן מקומי לפני סנכרון/:/Local estimate pending sync/);
+   assert.equal(await preview.locator('button').count(),0);
+   assert.equal(await next.locator('.smart-set-fields input:not([type=range])').first().inputValue(),'20');
+   const estimate=await preview.locator('bdi').innerText();
+   if(index===0)assert.equal(estimate,coached?'103.7037 kg':'105 kg');
+   else thirdEstimate=estimate;
+   assert.equal(writes,beforeEntry);
+  }
  }
  assert.equal(writes,beforeEntry);
  if(interrupt){
@@ -1883,6 +1896,10 @@ try{
  assert.deepEqual([opening.actualRpe,manual.weight,manual.weightSource,manual.actualRpe],[6,96.375,'manual',6]);
  if(thirdQueued)assert.deepEqual([third.weight,third.weightSource,third.actualRpe],[95.125,'manual',8.5]);
  else {assert.equal(third.weightSource,'automatic');assert.ok(third.weight>96.375);assert.equal(third.actualRpe,null);}
+ if(scenario==='independent'||coached){
+  const confirmed=new Intl.NumberFormat(he?'he-IL':'en-GB',{maximumFractionDigits:4}).format(third.weight);
+  assert.equal(thirdEstimate,confirmed+' kg');
+ }
  assert.equal(writes,beforeEntry+restored.completedSets);
  if(scenario==='retry'){
   // Keep the older workout unresolved while correcting the active set.

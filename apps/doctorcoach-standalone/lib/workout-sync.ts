@@ -186,6 +186,23 @@ export function queuedSetPayload(q:QueuedSet,session:TrainingSession,allowCalcul
   ...setDraftFields(q.desired),done:q.desired.done,autoNextLoad:recalculate,...(recalculate?{step:intent.step}:{})};
 }
 const replayOrder=(a:QueuedSet,b:QueuedSet)=>a.createdAt-b.createdAt||a.key.localeCompare(b.key);
+function consecutiveSets(batch:readonly QueuedSet[]){
+ return batch.every((entry,i)=>i===0||(
+  entry.sessionId===batch[0].sessionId&&entry.occurrenceId===batch[0].occurrenceId&&
+  entry.exerciseId===batch[0].exerciseId&&entry.setIndex===batch[0].setIndex+i&&
+  batch[i-1].desired.done
+ ));
+}
+// A preview can rely on the current revision only. Leave retries with lost
+// receipts, mixed exercises and conflicting edits to server reconciliation.
+export function queuedLoadStep(owner:string,session:TrainingSession,entries:readonly QueuedSet[],source:QueuedSet){
+ if(!source.nextLoad)return null;
+ const batch=workoutBatch(owner,session,entries);
+ if(!batch.every(q=>q.baseVersion===session.version&&matchQueuedSet(q,owner,session)==='pending'))return null;
+ batch.sort(replayOrder);
+ if(batch.at(-1)!==source||!consecutiveSets(batch))return null;
+ return queuedSetPayload(source,session,true).autoNextLoad?source.nextLoad.step:null;
+}
 export function localWorkoutView(session:TrainingSession|null,owner:string|undefined,entries:readonly QueuedSet[]){
  if(!session||!owner||!entries.length)return session;
  const pending=entries.filter(q=>matchQueuedSet(q,owner,session)==='pending').sort(replayOrder);
@@ -234,11 +251,7 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
  const receipts:QueuedSet[]=[];
  const mixed=mixedLoadCandidates(owner,active,batch);
  // A single exercise may resume from a verified contiguous prefix.
- const consecutive=batch.every((entry,i)=>i===0||(
-  entry.sessionId===batch[0].sessionId&&entry.occurrenceId===batch[0].occurrenceId&&
-  entry.exerciseId===batch[0].exerciseId&&entry.setIndex===batch[0].setIndex+i&&
-  batch[i-1].desired.done
- ));
+ const consecutive=consecutiveSets(batch);
  let confirmedWrites=0;
  for(const q of ordered){
   if(!canContinue()||error){remaining.push(q);continue;}
