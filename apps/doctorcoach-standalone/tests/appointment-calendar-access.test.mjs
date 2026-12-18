@@ -118,3 +118,36 @@ test('provider failures keep authorized replies redacted and trainee cancellatio
  f.as(client);
  assert.equal((await f.post('requestCancel')).status,200);
 });
+
+const draft=()=>({id:randomUUID(),clientName:'Synthetic draft',preference:'Private draft time',
+ serviceId:'medical-video',expectedPrice:30000});
+
+test('a stale tab cannot create a consultation for the account now signed in',async t=>{
+ const f=await fixture(t),payload=draft();
+ f.as(client);
+ const page=await (await f.list('')).json();
+ f.as(stranger);
+ const response=await f.post('create',{...payload,expectedOwnerId:page.ownerId,userId:client.userId});
+ assert.equal(response.status,401);
+ assert.match(response.headers.get('cache-control'),/no-store/);
+ assert.deepEqual(Object.keys(await response.json()),['error']);
+ assert.equal(f.sql.prepare('SELECT count(*) n FROM care_appointments WHERE id=?').get(payload.id).n,0);
+});
+
+test('appointment creation needs an exact owner even on first use and retry',async t=>{
+ const f=await fixture(t),payload=draft();
+ f.as(client);
+ for(const expectedOwnerId of [undefined,null,'',[client.userId],stranger.userId]){
+  assert.equal((await f.post('create',{...payload,expectedOwnerId})).status,401);
+ }
+ const page=await (await f.list('?offset=50')).json();
+ assert.deepEqual(page.appointments,[]);
+ assert.equal(page.ownerId,client.userId);
+ for(let i=0;i<2;i++){
+  const result=await f.post('create',{...payload,expectedOwnerId:page.ownerId,userId:stranger.userId});
+  assert.equal(result.status,200);
+  assert.equal((await result.json()).appointment.clientId,client.userId);
+ }
+ assert.equal((await f.post('create',{...payload,expectedOwnerId:stranger.userId})).status,401);
+ assert.equal(f.sql.prepare('SELECT count(*) n FROM care_appointments WHERE id=?').get(payload.id).n,1);
+});

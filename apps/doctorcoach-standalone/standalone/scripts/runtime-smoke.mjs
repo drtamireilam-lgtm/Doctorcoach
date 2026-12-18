@@ -366,7 +366,14 @@ try{
  console.log('PASS: built HTTP legacy account linking, replay denial, reserved staff registration denial, trainee/coach/doctor/admin roles, independent coach rosters, cross-coach read/write/progress denial, medical redaction, private media permissions and immediate revocation.');
 
  // Consultation lifecycle through built HTTP; all records and Google traffic remain synthetic.
- const makeConsultation=async()=>{cookies=firstCookies;return (await json('/api/appointments',{action:'create',id:randomUUID(),serviceId:'medical-video',expectedPrice:30000,clientName:'SYNTHETIC CONSULTATION',preference:'SYNTHETIC PRIVATE PREFERENCE'})).appointment;};
+ cookies=firstCookies;
+ const appointmentOwner=(await json('/api/appointments')).ownerId;
+ assert.equal(appointmentOwner,owner);
+ cookies=secondCookies;
+ const staleDraft={action:'create',expectedOwnerId:appointmentOwner,id:randomUUID(),serviceId:'medical-video',expectedPrice:30000,clientName:'SYNTHETIC STALE',preference:'Private draft'};
+ assert.equal((await request('/api/appointments',staleDraft)).status,401);
+ assert.equal(await db.prepare('SELECT id FROM care_appointments WHERE id=?').bind(staleDraft.id).first(),null);
+ const makeConsultation=async()=>{cookies=firstCookies;return (await json('/api/appointments',{action:'create',expectedOwnerId:appointmentOwner,id:randomUUID(),serviceId:'medical-video',expectedPrice:30000,clientName:'SYNTHETIC CONSULTATION',preference:'SYNTHETIC PRIVATE PREFERENCE'})).appointment;};
  let consultation=await makeConsultation();assert.equal(consultation.state,'requested');
  cookies=coachACookies;assert.equal((await request('/api/appointments?manage=1&view=history')).status,403);
  cookies=doctorCookies;assert.equal((await json('/api/appointments?manage=1&view=active')).pendingCount,1);

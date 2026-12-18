@@ -914,7 +914,7 @@ async function rolesAndCalendar(r,page,owner,sessionId,lang,width){
  check(stage,{ownerProfessionalRole:'physician',separateOwnerGrant:true});
 
  stage=`${lang}/${width} consultations and Calendar`;await r.enableCalendar();
- const create=()=>a.json('/api/appointments',{action:'create',id:randomUUID(),serviceId:'medical-video',expectedPrice:30000,clientName:'SYNTHETIC Pilot',preference:'SYNTHETIC PRIVATE PREFERENCE'});
+ const create=()=>a.json('/api/appointments',{action:'create',expectedOwnerId:a.id,id:randomUUID(),serviceId:'medical-video',expectedPrice:30000,clientName:'SYNTHETIC Pilot',preference:'SYNTHETIC PRIVATE PREFERENCE'});
  let appointment=(await create()).appointment;assert.equal(appointment.state,'requested');assert.ok((await secretary.json('/api/appointments?manage=1&view=active')).appointments.some(x=>x.id===appointment.id));
  await viewAs(page,r,owner,lang);await page.getByRole('heading',{name:t('ניהול בקשות ותורים'),exact:true}).waitFor();
  const ownerCard=page.locator('.appointment-card:visible').filter({hasText:'SYNTHETIC Pilot'}).first();await ownerCard.getByText(t('תיאום מועד'),{exact:true}).click();
