@@ -43,12 +43,12 @@ try {
   for(const name of (process.env.DC_ENGINES??'chromium,webkit').split(',')){
     const browser=name==='webkit'?await webkit.launch():await chromium.launch({executablePath:process.env.DC_CHROMIUM});
     try{
-      for(const lang of ['he','en']){
+      for(const lang of ['he','en'])for(const [exercise,max] of [['bench',100],['balance',3600],['walk',180]]){
         const cleanup=[],f=platform({after:fn=>cleanup.push(fn)});
         const page=await browser.newPage({viewport:{width:390,height:844}});
         try {
           await f.connect();
-          await f.training.savePlan(client.userId,{...defaultPrescription('bench'),warmupSets:[{weight:10,amount:5}]});
+          await f.training.savePlan(client.userId,{...defaultPrescription(exercise),warmupSets:[{weight:10,amount:5}]});
           let session=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
           const initial=session.items[0],errors=[];
           let writes=0,fail=false;
@@ -66,8 +66,37 @@ try {
           const recorded=async()=> (await f.training.feed(client.userId)).active.items[0];
           const clean=()=>page.locator('#active[data-dirty=false] fieldset:enabled').waitFor({timeout:4000});
           const planWeight=page.locator('#plan input').nth(1);
-          const plan=async()=>({...defaultPrescription('bench'),warmupSets:JSON.parse(await page.locator('#plan output').textContent())});
+          const plan=async()=>({...defaultPrescription(exercise),warmupSets:JSON.parse(await page.locator('#plan output').textContent())});
           await page.locator('html[lang='+lang+']').waitFor();
+          const planCount=page.locator('#plan input').first(),count=page.locator('#active input').first();
+          for(const input of [planCount,count]){
+            await input.clear();await input.pressSequentially('8,5');
+            assert.equal(await input.inputValue(),'8,5');
+          }
+          for(const bad of ['8,5','8.0','1e1','0',String(max+1),'']){
+            for(const input of [planCount,count]){
+              if(bad!=='8,5')await input.fill(bad);
+              await input.blur();
+              assert.equal(await input.inputValue(),bad);
+              assert.equal(await input.getAttribute('aria-invalid'),'true');
+              assert.ok(!(await input.evaluate(node=>node.checkValidity())));
+            }
+            assert.match(await page.locator('#active [role=alert]').innerText(),lang==='en'?/whole number/:/מספר שלם/);
+            const invalid=await plan();
+            assert.throws(()=>parsePlanItem(invalid));
+            assert.ok(await save.isDisabled());
+            assert.equal(await page.locator('#active').getAttribute('data-dirty'),'true');
+          }
+          assert.equal(writes,0);
+          assert.equal((await recorded()).warmupResults[0].amount,5);
+          await planCount.fill(String(max));
+          assert.equal(parsePlanItem(await plan()).warmupSets[0].amount,max);
+          await count.fill(String(max));
+          assert.ok(await save.isEnabled());
+          await planCount.fill('8');
+          assert.equal(parsePlanItem(await plan()).warmupSets[0].amount,8);
+          assert.ok(await planCount.evaluate(node=>node.checkValidity()));
+          await count.fill('08');
           await planWeight.clear();
           await planWeight.pressSequentially('32,5');
           assert.equal(parsePlanItem(await plan()).warmupSets[0].weight,32.5);
@@ -91,6 +120,9 @@ try {
           assert.equal((await recorded()).warmupResults[0].weight,32.5);
           assert.equal(await weight.inputValue(),'32.5');
           assert.equal((await recorded()).warmupResults[0].done,true);
+          assert.equal((await recorded()).warmupResults[0].amount,8);
+          assert.equal(await count.inputValue(),'8');
+          await count.fill('09');
           await weight.fill('35.50');
           fail=true;
           await save.click();
@@ -98,18 +130,22 @@ try {
           assert.equal(await weight.inputValue(),'35.50');
           assert.equal(await page.locator('#active').getAttribute('data-dirty'),'true');
           assert.equal((await recorded()).warmupResults[0].weight,32.5);
+          assert.equal((await recorded()).warmupResults[0].amount,8);
+          assert.equal(await count.inputValue(),'09');
           fail=false;
           await save.click();await clean();
           assert.equal(await weight.inputValue(),'35.5');
           const result=await recorded();
           assert.equal(result.warmupResults[0].weight,35.5);
+          assert.equal(result.warmupResults[0].amount,9);
+          assert.equal(await count.inputValue(),'9');
           assert.equal(result.warmupResults[0].done,true);
           assert.deepEqual(result.results,initial.results);
           assert.deepEqual(result.warmupSets,initial.warmupSets);
           assert.equal(writes,3);
           if(lang==='en')assert.doesNotMatch(await page.locator('body').innerText(),/[א-ת]/);
           assert.deepEqual(errors,[]);
-          console.log(name,lang,'PASS');
+          console.log(name,lang,initial.unit,'PASS');
         } finally {await page.close();for(const fn of cleanup)fn();}
       }
     } finally {await browser.close();}

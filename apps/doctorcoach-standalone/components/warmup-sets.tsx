@@ -1,5 +1,7 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
+import {parseSetAmount} from '../lib/set-decimal';
+import {WarmupAmountInput} from './warmup-amount-input';
 import {warmupWeight} from '../lib/warmup-weight';
 import {WarmupWeightInput} from './warmup-weight-input';
 import {Localize,useLanguage} from './language-provider';
@@ -23,18 +25,18 @@ function WarmupRow({item,sessionId,saved,index,onSave,disabled,onDraftChange}:Pr
  useEffect(()=>{if(amount===String(previous.current.amount))setAmount(String(saved.amount));if(weight===String(previous.current.weight))setWeight(String(saved.weight));previous.current=saved;},[saved,amount,weight]);
  const english=useLanguage().language==='en';
  const kg=warmupWeight(weight);
- const valid=kg!==null&&Number.isInteger(Number(amount))&&Number(amount)>=1&&Number(amount)<=unitMax[item.unit];
+ const count=parseSetAmount(amount,unitMax[item.unit]);
  async function save(done:boolean){
-  if(!valid||kg===null||busy)return;
+  if(count===null||kg===null||busy)return;
   setBusy(true);setError('');
   const failure=english?'Set not saved. Try again.':'הסט לא נשמר. נסו שוב.';
   try{
-   const result=await onSave({action:'warmupSet',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,done,amount:Number(amount),weight:kg});
+   const result=await onSave({action:'warmupSet',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,done,amount:count,weight:kg});
    if(result===null||result===false){setError(failure);return;}
    // Match the server's numeric representation only after acknowledgement.
    setWeight(String(kg));
-   setAmount(String(Number(amount)));
+   setAmount(String(count));
   }catch{setError(failure);}finally{setBusy(false);}
  }
- return <Localize><fieldset id={sessionId?workoutWarmupAnchor(sessionId,item,index):undefined} tabIndex={sessionId?-1:undefined} className="care-grid" disabled={disabled||busy}><legend>חימום {index+1}{saved.done&&(english?' · Completed':' · בוצע')}</legend><label className="care-field"><span>{unitLabels[item.unit]}</span><input type="number" min="1" max={unitMax[item.unit]} step="1" value={amount} onChange={e=>setAmount(e.target.value)}/></label><WarmupWeightInput value={weight} onChange={setWeight}/><button type="button" className="primary" disabled={!valid} onClick={()=>void save(dirty?true:!saved.done)}>{busy?'שומר…':dirty?'שמירת ביצוע חימום':saved.done?'ביטול ביצוע חימום':'סימון חימום כבוצע'}</button>{error&&<p role="alert">{error}</p>}</fieldset></Localize>;
+ return <Localize><fieldset id={sessionId?workoutWarmupAnchor(sessionId,item,index):undefined} tabIndex={sessionId?-1:undefined} className="care-grid" disabled={disabled||busy}><legend>חימום {index+1}{saved.done&&(english?' · Completed':' · בוצע')}</legend><label className="care-field"><span>{unitLabels[item.unit]}</span><WarmupAmountInput unit={item.unit} value={amount} onChange={setAmount}/></label><WarmupWeightInput value={weight} onChange={setWeight}/><button type="button" className="primary" disabled={count===null||kg===null} onClick={()=>void save(dirty?true:!saved.done)}>{busy?'שומר…':dirty?'שמירת ביצוע חימום':saved.done?'ביטול ביצוע חימום':'סימון חימום כבוצע'}</button>{error&&<p role="alert">{error}</p>}</fieldset></Localize>;
 }
