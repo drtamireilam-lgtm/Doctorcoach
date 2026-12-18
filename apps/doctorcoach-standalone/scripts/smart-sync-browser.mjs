@@ -1153,6 +1153,51 @@ try{
   await tabs.close();
   console.log('PASS: stale cancellation protected a 101.625 kg offline edit, resumed the workout and allowed a fresh cancellation.',language);
  }
+ // Completing an untouched suggestion queues the set without a draft record.
+ // A stale autosave must see the queue even when the draft cache was empty.
+ {
+  const active=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  const prepared=await f.training.patch(client.userId,{
+   id:active.id,version:active.version,action:'set',exerciseId:'bench',occurrenceId:active.items[0].occurrenceId,
+   setIndex:0,done:true,weight:60,amount:8,weightSource:'manual',targetRpe:8,actualRpe:6,autoNextLoad:true,step:5
+  });
+  assert.equal(prepared.items[0].results[1].weight,60);
+  const tabs=await browser.newContext({viewport:{width:390,height:824},hasTouch:true});
+  const [viewer,editor]=await Promise.all([tabs.newPage(),tabs.newPage()]);
+  for(const tab of [viewer,editor]){
+   tab.on('pageerror',e=>errors.push(e.message));
+   await tab.goto(origin+'/?lang='+language);
+   await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,active.id);
+  }
+  const before=writes;
+  await editor.evaluate(()=>window.dispatchEvent(new Event('offline')));
+  await editor.waitForFunction(()=>window.__sync.offline);
+  await editor.locator('.set-line').nth(1).locator('.set-save').tap();
+  await editor.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy);
+  const pending=await editor.evaluate(()=>window.__sync.queuedSets[0].revision);
+  const row=viewer.locator('.set-line').nth(1),weight=row.locator('.smart-set-fields input:not([type=range])').first();
+  await weight.fill('59.125');await weight.blur();
+  await viewer.locator('[data-sync-notice]').filter({hasText:he?'סנכרנו לפני עריכה':'Sync before editing'}).waitFor({timeout:5000});
+  assert.equal(await viewer.evaluate(()=>window.__sync.queuedSets[0].revision),pending);
+  assert.equal(writes,before);
+  await editor.close();
+  await viewer.evaluate(()=>window.__sync.refresh());
+  const discard=row.getByRole('button',{name:he?'ביטול השחזור וטעינת הערכים מהשרת':'Discard recovery and load server values',exact:true});
+  await discard.waitFor({timeout:5000});
+  assert.equal(await weight.inputValue(),'59.125');
+  await viewer.waitForTimeout(1200);
+  assert.equal(writes,before+1);
+  await discard.tap();await discard.waitFor({state:'hidden'});
+  await viewer.reload();
+  await viewer.waitForFunction(()=>window.__sync?.feed.active?.completedSets===2&&!window.__sync.busy);
+  assert.equal(await viewer.evaluate(()=>window.__sync.queuedSets.length),0);
+  const synced=(await f.training.feed(client.userId)).active,result=synced.items[0].results[1];
+  assert.deepEqual([result.weight,result.actualRpe,result.done],[60,null,true]);
+  assert.equal(writes,before+1);
+  await tabs.close();
+  await f.training.patch(client.userId,{id:synced.id,version:synced.version,action:'cancel'});
+  console.log('PASS: stale autosave preserved the queued 60 kg completion and kept 59.125 kg for manual review.',language);
+ }
  // A stale tab still sees an untouched last set while another tab edits it.
  {
   let active=await f.training.start(client.userId,{requestId:randomUUID(),before:0});

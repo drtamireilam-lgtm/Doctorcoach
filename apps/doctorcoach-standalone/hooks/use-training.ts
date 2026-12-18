@@ -530,6 +530,25 @@ export function useTraining() {
         if(stored&&stored.revision!==cached?.revision&&sessionDraftMode(ctx.ownerId,session,stored)!=='synced')return draftChanged();
       }catch{ /* Keep ordinary server saves available when device storage is unavailable. */ }
     }
+    if(ctx&&onStarted){
+      // Autosave bypasses queueWorkoutSet's unique key. A second tab may
+      // have completed this row offline since the last bootstrap.
+      try{
+        const records=await queuedWorkoutSets(ctx.ownerId,'if-supported');
+        const key=cachedSetKey(ctx);
+        if(records.some(q=>q.key===key)){
+          replaceQueue(records);
+          setNotice('הסט כבר נשמר במכשיר בחלון אחר. סנכרנו לפני עריכה.');
+          return null;
+        }
+      }catch{
+        // Mark this attempt failed so the debounce cannot retry indefinitely.
+        onStarted();
+        setSyncIssue(true);
+        setNotice('לא ניתן לקרוא את תור הסנכרון במכשיר. בדקו את החיבור או שטח האחסון.');
+        return null;
+      }
+    }
     let queued:QueuedSet|undefined,queueReadable=true;
     if(explicitSet){
       const record=prepareQueuedSet(feed.ownerId,session,action,queueRef.current);

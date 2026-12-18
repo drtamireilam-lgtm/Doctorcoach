@@ -132,6 +132,40 @@ test('stale UI and an existing durable queue entry never trigger a blind second 
  const fresh=render();storage.queueWorkoutSet=async()=>false;storage.queuedWorkoutSets=async()=>{throw Error('device unavailable');};
  assert.equal(await fresh.patch(action(1,31)),null);assert.equal(s.state.writes,1);
 });
+for(const variant of ['open set','correction']){
+ test('an autosave cannot supersede a completion queued in another tab: '+variant,async t=>{
+  const s=await server(t),storage=device(),first=mount(s,storage),second=mount(s,storage);
+  await first().refresh();
+  const done=variant==='correction';
+  if(done)await first().patch(action(0,55));
+  await second().refresh();
+  s.state.offline=true;await second().refresh();await second().patch(action(0,60));
+  s.state.offline=false;
+  const before=s.state.writes,revision=[...storage.records.values()][0].revision;
+  let started=false;
+  const result=await first().patch({...action(0,59.125),done},()=>{started=true;});
+  assert.equal(s.state.writes,before);
+  assert.equal(result,null);assert.equal(started,false);
+  assert.equal(first().queuedSets[0].revision,revision);
+  await first().refresh();await second().refresh();
+  assert.equal(storage.records.size,0);
+  assert.equal(s.state.writes,before+1);
+  const saved=second().feed.active.items[0].results[0];
+  assert.deepEqual([saved.done,saved.weight,saved.actualRpe],[true,60,7]);
+ });
+}
+test('an unreadable queue pauses background saving until the queue is readable',async t=>{
+ const s=await server(t),storage=device(),view=mount(s,storage);
+ await view().refresh();
+ const read=storage.queuedWorkoutSets,edit={...action(0,59.125),done:false};
+ storage.queuedWorkoutSets=async()=>{throw Error('interrupted');};
+ assert.equal(await view().patch(edit,()=>{}),null);
+ assert.equal(s.state.writes,0);
+ storage.queuedWorkoutSets=read;
+ await view().refresh();
+ assert.ok(await view().patch(edit,()=>{}));
+ assert.equal(s.state.writes,1);
+});
 for(const terminal of ['finish','cancel']){
  test('a stale tab cannot '+terminal+' over a set already queued by a second tab',async t=>{
   const s=await server(t),storage=device(),first=mount(s,storage),second=mount(s,storage);
