@@ -32,6 +32,15 @@ const dayNames:Record<string,string>={sunday:'1',monday:'2',tuesday:'3',wednesda
 const dayPattern=new RegExp('^(?:יום\\s+|day\\s+|session\\s+|אימון\\s+)?('+Object.keys(dayNames).join('|')+')(?=$|[\\s,:])|^(?:יום(?:\\s+אימון)?|day|session|אימון)\\s+('+num+')(?=$|[\\s,:])','iu');
 const sectionPattern=/^(?:חימום|warm[- ]?up|מתיחות|stretch(?:ing|es)?|תרגילי האימון|אימון עיקרי|main(?: exercises)?)(?=$|[\s,:])/iu;
 const tidy=(s:string)=>s.trim().replace(/^[\s,;:–—-]+|[\s,;:.–—-]+$/g,'').trim();
+// Mobile keyboards may add whitespace after punctuation. A detached
+// mark before a suffix value (", 75 kg") needs clarification. Keep
+// "reps, 75 kg" and ".75 kg" intact.
+export function hasDetachedDecimal(text:string,start:number){
+ if(!/\d/.test(text[start]))return false;
+ let mark=start-1;
+ while(mark>=0&&/\s/.test(text[mark]))mark--;
+ return mark>=0&&/[.,،]/.test(text[mark])&&!/[\p{L}\p{N}]/u.test(text[mark-1]??'');
+}
 export function spokenNumber(raw:string):string|null{
  const v=raw.trim().toLowerCase().replace(/\s+/g,' ');
  if(/^\.\d+$/.test(v))return '0'+v;
@@ -192,14 +201,13 @@ function rowFromText(source:string,dayId:string,sourceDay:string,section:Workout
  // Clear after resolving overlaps so repeated fields cannot restore a bad value.
  let ambiguousComma=false;
  for(const c of used){
-  if(!/[,،]/.test(raw[c.start-1])||!/[0-9]/.test(raw[c.start]))continue;
-  if(/[\p{L}\p{N}]/u.test(raw[c.start-2]??''))continue;
+  if(!hasDetachedDecimal(raw,c.start))continue;
   const field=c.field==='duration'?'reps':c.field;
   values[field]='';
   if(field==='reps'||c.combinedReps){values.reps='';unit='';}
   ambiguousComma=true;
  }
- if(ambiguousComma)issue('פסיק לא ברור. הפרידו שדות ברווח והוסיפו אפס לפני פסיק עשרוני, למשל 0,75 ק״ג.','Ambiguous comma. Separate fields with spaces and include a leading zero for decimals, e.g. 0.75 kg.');
+ if(ambiguousComma)issue('פסיק לא ברור. לשבר כתבו 0,75 ק״ג. בין שדות כתבו למשל 8 חזרות, 75 ק״ג.','Ambiguous comma. For a fraction write 0.75 kg. For separate fields write “8 reps, 75 kg”.');
  const first=used[0]?.start??raw.length;
  let name=tidy(raw.slice(0,first)).replace(/^(?:תרגיל(?: הבא)?|exercise|next exercise|לאחר מכן|then|next)\s*[:,-]?\s*/iu,'').trim();
  if(normalized===null||strayLoad.test(name)||(used[0]?.field==='weight'&&trailingNumber.test(name))){

@@ -225,3 +225,16 @@ test('repetitions-first connectors cannot conceal an extra number, wrong unit, t
   '8 חזרות ב-80 קילו ב-RPE 7 ולא 8','8 חזרות ב-80 קילו ב-RPE -7','8 חזרות ב-80 קילו ב-90 קילו RPE 7',
  ])assert.equal(parseSetDictation(text,opts).ok,false,text);
 });
+
+test('a separated decimal mark cannot turn half a reserve into five or inflate a load',()=>{
+ for(const text of [
+  '100 kg 8 reps . 5 RIR','100 קילו 8 חזרות . 5 אר אי אר',
+  '100 kg 8 reps , 5 RIR','100 קילו 8 חזרות ، 5 אר אי אר',
+  'I did . 75 kg 8 reps RPE 7','עשיתי , 75 קילו 8 חזרות RPE 7',
+  '. 5 kg 8 reps RPE 7','100 kg . 5 reps RPE 7','100 kg 8 reps ,\u00a05 RPE',
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:false,reason:'decimal'},text);
+ for(const text of ['100 kg, 8 reps. 0.5 RIR','100 קילו, 8 חזרות, 0,5 אר אי אר','100 kg 8 reps .5 RIR']){
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:9.5}},text);
+ }
+ assert.equal(parseSetDictation('100 kg. 8 reps, 5 RIR',opts).values.actualRpe,5);
+});

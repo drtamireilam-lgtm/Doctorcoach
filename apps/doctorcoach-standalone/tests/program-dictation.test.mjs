@@ -224,3 +224,19 @@ test('balance rest boundaries preserve adjacent loads and flag ambiguous extra s
   assert.throws(()=>finalizeImport([{...ambiguous,...matchExerciseForRow(ambiguous.name)}]));
  }
 });
+
+test('a space after a detached comma cannot inflate a prescribed load or reserve',()=>{
+ for(const [text,field] of [
+  ['Squat 3 sets 8 reps , 75 lb per side RPE 7','weight'],
+  ['סקוואט 3 סטים 8 חזרות ، 75 קילו RPE 7','weight'],
+  ['Squat 3x8 , 5 RIR','rir'],['סקוואט 3 סטים 8 חזרות , 5 אר אי אר','rir'],
+ ]){
+  const [r]=parseProgramDictation(text).rows;
+  assert.equal(r[field],'',text);
+  assert.deepEqual([r.weightUnit,r.loadBasis,r.sourceRow],['','',[text]]);
+  assert.ok(r.issues.length);
+  assert.throws(()=>finalizeImport([{...r,...matchExerciseForRow(r.name)}]));
+ }
+ const [valid]=parseProgramDictation('Squat 3 sets, 8 reps, 75 kg, 5 RIR').rows;
+ assert.deepEqual([valid.weight,valid.rir,valid.issues],['75','5',[]]);
+});

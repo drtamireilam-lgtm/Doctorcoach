@@ -1,4 +1,4 @@
-import {massUnit as mass,normalizeSpokenLoads,spokenRir,spokenRpe,spokenNumber,spokenIntegerWords,spokenNumberPattern as num} from './program-dictation.ts';
+import {hasDetachedDecimal,massUnit as mass,normalizeSpokenLoads,spokenRir,spokenRpe,spokenNumber,spokenIntegerWords,spokenNumberPattern as num} from './program-dictation.ts';
 import {toKg,type LoadUnit} from './load-units.ts';
 import type {Unit} from './training.ts';
 
@@ -54,6 +54,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   if(used.some(x=>m.start<x.end&&m.end>x.start))continue;
   if(fields.has(m.field))return {ok:false,reason:'ambiguous'};used.push(m);fields.set(m.field,m);
  }
+ if(used.some(m=>hasDetachedDecimal(text,m.start)))return {ok:false,reason:'decimal'};
  // Keep decimal commas (0,5) and compact field separators (80 kg,8 reps).
  // Both commas are stripped as punctuation below. A detached ,5 or ،5
  // would otherwise reach review as five.

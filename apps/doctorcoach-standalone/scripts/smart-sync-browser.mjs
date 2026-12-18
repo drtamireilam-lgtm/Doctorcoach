@@ -430,6 +430,8 @@ try{
    for(const unclear of [
     he?'עשיתי ,5 קילו 8 חזרות אר אי אר 2':'I did ,5 kg 8 reps RIR 2',
     he?'עשיתי ،75 קילו 8 חזרות אר אי אר 2':'I did ،75 kg 8 reps RIR 2',
+    he?'100 קילו 8 חזרות . 5 אר אי אר':'100 kg 8 reps . 5 RIR',
+    he?'עשיתי , 75 קילו 8 חזרות RPE 7':'I did , 75 kg 8 reps RPE 7',
     he?'80 קילו 8 חזרות ،5 אר אי אר':'80 kg 8 reps ،5 RIR',
    ]){
     await voice('transcript').fill(unclear);
