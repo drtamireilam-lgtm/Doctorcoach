@@ -44,11 +44,36 @@ for(const language of ['he','en'])for(const width of (process.env.DC_EDITOR_WIDT
   await btn.click();await entry.fill(t('יום ראשון. נשיאת מזוודה 3 סטים עשרים וחמש חזרות RPE 7.','Sunday. Suitcase carry 3 sets twenty-five reps RPE 7.'));await review.click();await confirm.check();failSave=true;await save.click();await page.waitForFunction(()=>!document.querySelector('[data-program-voice-preview]'));await page.getByRole('button',{name:t('ניסיון שמירה נוסף','Retry saving draft'),exact:true}).click();await page.locator('.program-draft-status').filter({hasText:t('הטיוטה נשמרה','draft was saved')}).waitFor();saved=await drafts.get(coach,client.userId);assert.equal(saved.draft.items.length,4);assert.equal(new Set(saved.draft.items.map(i=>i.occurrenceId)).size,4);assert.equal(publicationWrites,0);
   const carry=saved.draft.items[3];
   assert.deepEqual([carry.exerciseId,carry.unit,carry.reps,carry.repsMax,carry.targetRpe],['suitcase-carry','reps',25,undefined,7]);
+  // The keyboard fallback must not turn a detached decimal comma into a whole load.
+  const ambiguous=t('דדליפט 3 סטים 8 חזרות ,75 קילו RIR 0,5','Deadlift 3 sets 8 reps ,75 kg RIR 0,5');
+  const corrected=ambiguous.replace(',75','0,75'),priorWrites=draftWrites;
+  await btn.click();await entry.fill(ambiguous);await review.click();
+  const preview=page.locator('[data-program-voice-preview]');
+  await preview.waitFor();
+  assert.ok(await confirm.isDisabled()&&await save.isDisabled());
+  const warning=page.locator('.import-row-editor summary .care-error');
+  assert.ok(await warning.isVisible());
+  assert.match(await warning.innerText(),t(/פסיק/,/comma/i));
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
+  assert.equal(draftWrites,priorWrites);
+  await preview.getByRole('button',{name:t('תיקון ההכתבה ופענוח מחדש','Edit transcript and parse again')}).click();
+  assert.equal(await entry.inputValue(),ambiguous);
+  await entry.fill(corrected);
+  page.once('dialog',dialog=>dialog.accept());
+  await review.click();await preview.waitFor();
+  assert.equal(await warning.count(),0);
+  assert.equal(draftWrites,priorWrites);
+  await confirm.check();await save.click();await preview.waitFor({state:'hidden'});
+  saved=await drafts.get(coach,client.userId);
+  assert.equal(saved.draft.items.length,5);
+  const added=saved.draft.items[4];
+  assert.deepEqual([added.exerciseId,added.weight,added.effortScale,added.targetRpe],['deadlift',0.75,'rir',9.5]);
+  assert.deepEqual(added.importSource.sourceRow,[corrected]);
   // The same number with different units must block confirmation.
   await btn.click();await entry.fill(t('סקוואט 3 סטים 8 חזרות RPE 7 100 קילו 100 פאונד','Squat 3 sets 8 reps RPE 7 100 kg 100 lb'));
   await review.click();await page.locator('[data-program-voice-preview]').waitFor();
   assert.ok(await confirm.isDisabled());assert.ok(await save.isDisabled());
-  assert.equal((await drafts.get(coach,client.userId)).draft.items.length,4);assert.equal(publicationWrites,0);
+  assert.equal((await drafts.get(coach,client.userId)).draft.items.length,5);assert.equal(publicationWrites,0);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);results.push({language,width,localRecognition:true,fallback:true,append:true,replaceOne:true,saveRetry:true,publicationWrites});console.log('PASS program voice dictation',language,width);await context.close();continue;
  }
  const days=page.locator('[data-program-day]'),parts=page.locator('[data-program-part]');assert.equal(await days.count(),7);assert.equal(await parts.count(),3);assert.equal(await days.first().getAttribute('aria-pressed'),'true');await days.nth(1).click();assert.equal(await days.nth(1).getAttribute('aria-pressed'),'true');await parts.first().click();assert.equal(await parts.first().getAttribute('aria-pressed'),'true');assert.match(await page.locator('.coach-exercise-picker > summary').innerText(),language==='he'?/חימום/:/Warmup/);await days.first().click();await parts.nth(1).click();assert.equal(await parts.nth(1).getAttribute('aria-pressed'),'true');await page.locator('.program-day-overview').screenshot({path:join(evidence,`session-navigator-${language}-${width}.png`)});

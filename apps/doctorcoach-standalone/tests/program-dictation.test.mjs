@@ -128,3 +128,51 @@ test('equal numbers in incompatible dose units require review, including a parti
  const [r]=parseProgramDictation('Squat 3 sets 8 reps 8 seconds rest RPE 7').rows;
  assert.deepEqual([r.reps,r.unit,r.rest,r.issues],['8','reps','8',[]]);
 });
+
+test('a detached decimal comma cannot inflate a prescribed load or leave a stale mass unit',()=>{
+ for(const [text,language] of [
+  ['Squat ,75 kg 3x8 RPE 7','en'],
+  ['Squat 3 sets 8 reps ,75 lb per side RPE 7','en'],
+  ['Squat 3 sets 8 reps RPE 7 ,75 kg 75 kg','en'],
+  ['Squat 3 sets 8 reps,,75 kg RPE 7','en'],
+  ['Squat 3 sets 8 reps RPE 7 -,75 kg','en'],
+  ['Squat 3 sets 8 reps RPE 7 .,75 kg','en'],
+  ['סקוואט 3 סטים 8 חזרות ،75 קילו RPE 7','he'],
+  ['סקוואט 3 סטים 8 חזרות ,75 קילו RPE 7','he'],
+  ['סקוואט 3 סטים 8 חזרות RPE 7 משקל ,75 ק״ג לכל צד','he'],
+ ]){
+  const [r]=parseProgramDictation(text,{language}).rows;
+  assert.deepEqual([r.weight,r.weightUnit,r.loadBasis,r.sets,r.reps,r.rpe,r.sourceRow],['','','','3','8','7',[text]],text);
+  assert.match(r.issues.join(' '),language==='he'?/פסיק/:/comma/i);
+  assert.throws(()=>finalizeImport([{...r,...matchExerciseForRow(r.name)}]),undefined,text);
+ }
+});
+
+test('detached commas in targets, counts, timed doses and rests require coach review',()=>{
+ for(const [text,field] of [
+  ['Squat 3x8 ,5 RIR','rir'],['סקוואט 3 סטים 8 חזרות ,5 אר פי אי','rpe'],
+  ['Squat ,3 sets 8 reps RPE 7','sets'],['Squat ,3x8 RPE 7','sets'],
+  ['Squat 3 sets ,5 reps RPE 7','reps'],['Squat 3 sets ,5 seconds RPE 7','reps'],
+  ['Squat 3x8 ,5 minutes rest RPE 7','rest'],
+ ]){
+  const [r]=parseProgramDictation(text).rows;
+  assert.equal(r[field],'',text);
+  if(field==='reps')assert.equal(r.unit,'');
+  assert.ok(r.issues.length,text);
+  assert.throws(()=>finalizeImport([{...r,...matchExerciseForRow(r.name)}]));
+ }
+});
+
+test('confirmed program retains decimal loads, reserve targets and compact field separators',()=>{
+ for(const [text,weight] of [
+  ['Squat 3 sets 8 reps 0,75 kg RIR 0,5',0.75],
+  ['סקוואט 3 סטים 8 חזרות 0,75 קילו אר אי אר 0,5',0.75],
+  ['Squat,3 sets,8 reps,75 kg,RIR 0.5',75],
+  ['Squat 3 sets, 8 reps, .75 kg, RIR 0.5',0.75],
+ ]){
+  const [r]=parseProgramDictation(text).rows;
+  assert.deepEqual(r.issues,[],text);
+  const [item]=finalizeImport([{...r,...matchExerciseForRow(r.name)}]);
+  assert.deepEqual([item.sets,item.reps,item.weight,item.effortScale,item.targetRpe],[3,8,weight,'rir',9.5],text);
+ }
+});

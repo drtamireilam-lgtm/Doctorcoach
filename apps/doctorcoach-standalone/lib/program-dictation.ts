@@ -157,6 +157,19 @@ function rowFromText(source:string,dayId:string,sourceDay:string,section:Workout
   }
   assign(c.field,c.value);
  }
+ // A suffix match starts on the digit, so a detached comma can make
+ // ",75 kg" look like 75 kg. Keep ordinary "8 reps,75 kg" separators.
+ // Clear after resolving overlaps so repeated fields cannot restore a bad value.
+ let ambiguousComma=false;
+ for(const c of used){
+  if(!/[,،]/.test(raw[c.start-1])||!/[0-9]/.test(raw[c.start]))continue;
+  if(/[\p{L}\p{N}]/u.test(raw[c.start-2]??''))continue;
+  const field=c.field==='duration'?'reps':c.field;
+  values[field]='';
+  if(field==='reps'||c.combinedReps){values.reps='';unit='';}
+  ambiguousComma=true;
+ }
+ if(ambiguousComma)issue('פסיק לא ברור. הפרידו שדות ברווח והוסיפו אפס לפני פסיק עשרוני, למשל 0,75 ק״ג.','Ambiguous comma. Separate fields with spaces and include a leading zero for decimals, e.g. 0.75 kg.');
  const first=used[0]?.start??raw.length;
  let name=tidy(raw.slice(0,first)).replace(/^(?:תרגיל(?: הבא)?|exercise|next exercise|לאחר מכן|then|next)\s*[:,-]?\s*/iu,'').trim();
  if(normalized===null||strayLoad.test(name)||(used[0]?.field==='weight'&&trailingNumber.test(name))){
