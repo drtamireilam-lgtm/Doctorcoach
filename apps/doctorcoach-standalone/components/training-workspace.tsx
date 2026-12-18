@@ -298,7 +298,9 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
   // Unresolved history still affects trends, but belongs to a different
   // workout and must not disable live autosave or this set's load controls.
   const pendingWorkout=controller.queuedSets?.some(q=>q.sessionId===controller.feed.active?.id);
-  const queued=controller.queuedSets?.find(q=>q.sessionId===controller.feed.active?.id&&q.exerciseId===item.exerciseId&&q.occurrenceId===planItemKey(item)&&q.setIndex===index);
+  const syncBlocked=!!controller.offline||!!pendingWorkout;
+  const queuedAt=(setIndex:number)=>controller.queuedSets?.find(q=>q.sessionId===controller.feed.active?.id&&q.exerciseId===item.exerciseId&&q.occurrenceId===planItemKey(item)&&q.setIndex===setIndex);
+  const queued=queuedAt(index);
   const pendingSync=!!queued;
   const serverConflict=queued&&controller.feed.ownerId&&matchQueuedSet(queued,controller.feed.ownerId,controller.feed.active)==='conflict';
   const [discarding,setDiscarding]=useState(false),rowBusy=controller.busy||discarding||pendingSync;
@@ -375,7 +377,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
   const selectedStep=mixedUnits?step+' '+stepUnit:String(step);
   const stepLabel=english?'Equipment increment':'מדרגת משקל זמינה';
   const recalculateDraft=(next:typeof draft,enabled=incoming.enabled,targetBlocked:boolean=targetInput.blocked,checks=review):void=>
-    editDraft(automaticSetDraft(item,index,loadContext,next,enabled&&!checks.reviewAmount&&!controller.offline&&!pendingWorkout,incomingStep),targetBlocked,actualInput.blocked,checks);
+    editDraft(automaticSetDraft(item,index,loadContext,next,enabled&&!checks.reviewAmount&&!syncBlocked,incomingStep),targetBlocked,actualInput.blocked,checks);
   function changeAmount(amount:number|null,typing:boolean,raw=''){
     setAmountText(amount===null?raw:'');
     typingAmount.current=typing;
@@ -390,7 +392,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
   const isNext=pending?.kind==='set'&&planItemKey(pending.item)===planItemKey(item)&&pending.item.exerciseId===item.exerciseId&&pending.index===index;
   const opening=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&!dirty&&!saved.done&&draft.actualRpe==null&&draft.weightSource!=='manual'?sessionOpeningLoad(item,active,controller.feed.history):null;
   const deload=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&controller.auth==='ready'&&(draft.painDuring??0)===0?trainingDeloadSignal(item,active,controller.feed.history):null;
-  const pendingLoad=!review.reviewAmount&&!controller.offline&&!pendingWorkout&&isNext&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps'&&active?pendingSetLoadStatus(item,index,loadContext,draft,incomingStep,incoming.stepSelected?'selected':'unknown'):null;
+  const pendingLoad=!review.reviewAmount&&!syncBlocked&&isNext&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps'&&active?pendingSetLoadStatus(item,index,loadContext,draft,incomingStep,incoming.stepSelected?'selected':'unknown'):null;
   const painRelevant=(active?.before??0)>0||(draft.painDuring??0)>0;
   const snapshot=JSON.stringify([active?.id,planItemKey(item),index,saved,savedTarget]);
   useEffect(()=>{if(voiceOpen&&(!isNext||saved.done)){setVoiceOpen(false);voiceSnapshot.current='';}},[isNext,saved.done,voiceOpen]);
@@ -498,12 +500,16 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
   // Equipment choices are tab-local. Match the guide's saved load only for
   // a clean readback. Edits and explicit increments still use the live model.
   const next=item.results[index+1];
-  const showSavedLoad=saved.done&&!dirty&&!recovered&&!pendingSync&&!pendingWorkout&&!controller.offline
+  // Losing connectivity does not invalidate this pair. A queued edit to
+  // either row, however, may differ from the last server acknowledgement.
+  const showSavedLoad=saved.done&&!dirty&&!recovered&&!pendingSync
     &&!loadOptions.outgoing.stepSelected&&outgoingStep===0&&suggestion.weight!==null
-    &&next?.weightSource==='automatic'&&next.weight!==null&&next.weight!==suggestion.weight
+    &&next?.weightSource==='automatic'&&next.weight!==null&&next.weight!==suggestion.weight&&!queuedAt(index+1)
     &&pendingSetLoadStatus(item,index+1,loadContext,{...next,targetRpe:targetRpeForSet(item,index+1)}).state==='automatic';
   const displaySuggestion=showSavedLoad?{...suggestion,weight:next.weight}:suggestion;
-  const loadLabel=showSavedLoad?(english?'Saved automatic load for next set':'משקל אוטומטי שנשמר לסט הבא'):undefined;
+  const loadLabel=!showSavedLoad?undefined:syncBlocked
+    ?(english?'Last saved automatic load for next set':'משקל אוטומטי אחרון שנשמר לסט הבא')
+    :(english?'Saved automatic load for next set':'משקל אוטומטי שנשמר לסט הבא');
   const firstIncomplete=item.results.findIndex(r=>!r.done);
   const compactUpcoming=!pendingSync&&focusMode&&!saved.done&&!dirty&&!recovered&&!upcomingOpen&&firstIncomplete>=0&&index>firstIncomplete;
   const entryId=active?workoutSetAnchor(active.id,item,index)+'-entry':undefined;
@@ -560,7 +566,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
       {value:'0',label:'ללא עיגול לציוד'},
       ...(mixedUnits?[{value:selectedStep,label:selectedStep}]:[]),
       ...loadSteps.map(n=>({value:String(n),label:mixedUnits?n+' '+displayUnit:String(n)}))
-     ]}/>{suggestion.weight!==null&&!item.results[index+1].done&&<button className="button secondary" disabled={rowBusy||!saved.done||dirty||hasOtherDraft||item.results[index+1].weight===suggestion.weight} onClick={()=>controller.patch({action:'nextLoad',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,step:outgoingStep})}>החלת משקל מותאם לציוד: {number(fromKg(suggestion.weight,displayUnit))} {displayUnit}</button>}{hasOtherDraft&&<span className="care-muted">שמרו תחילה את השינויים בסטים האחרים</span>}</>}
+     ]}/>{!syncBlocked&&suggestion.weight!==null&&!item.results[index+1].done&&<button className="button secondary" disabled={rowBusy||!saved.done||dirty||hasOtherDraft||item.results[index+1].weight===suggestion.weight} onClick={()=>controller.patch({action:'nextLoad',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,step:outgoingStep})}>החלת משקל מותאם לציוד: {number(fromKg(suggestion.weight,displayUnit))} {displayUnit}</button>}{hasOtherDraft&&<span className="care-muted">שמרו תחילה את השינויים בסטים האחרים</span>}</>}
    {saved.done&&<button type="button" className="text-button danger-text" disabled={rowBusy||dirty} onClick={()=>persist(false)}>ביטול סימון בוצע</button>}
    <a className="text-button" href="#learn?article=doctorcoach">איך DoctorCoach עובד</a></details>
    </div>

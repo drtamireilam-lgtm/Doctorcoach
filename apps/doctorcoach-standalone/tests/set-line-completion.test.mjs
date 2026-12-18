@@ -686,3 +686,27 @@ test('fresh tab keeps a compatible automatic weight in the saved set summary aft
   assert.equal(item.results[1].weight,60);
  }
 });
+
+test('disconnect and unrelated pending writes never change a saved hold into a new equipment estimate',()=>{
+ const item={...training.defaultPrescription('bench'),sets:2,occurrenceId:'a',targetRpe:8,name:'Bench',results:[
+  {done:true,weight:60,amount:8,actualRpe:6},{done:false,weight:60,amount:8,weightSource:'automatic'}]};
+ const active={id:'active',status:'active',version:1,items:[item],before:0};
+ const controller={busy:false,feed:{active,history:[]},patch:()=>assert.fail('readback must not write')};
+ const render=setLine(),draw=(props={})=>nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{},...props}));
+ const summary=props=>nodes(draw(props).find(n=>n.props?.['data-completed-summary'])).find(n=>n.props?.suggestion).props;
+ const apply=()=>draw().find(n=>n.type==='button'&&label(n).includes('החלת משקל מותאם'));
+ assert.equal(summary().suggestion.weight,60);
+ for(const offline of [true,false]){
+  controller.offline=offline;
+  controller.queuedSets=offline?[]:[{sessionId:active.id,exerciseId:'bench',occurrenceId:'b',setIndex:1}];
+  assert.equal(summary().suggestion.weight,60);
+  assert.match(summary().loadLabel,/אחרון שנשמר/);
+  assert.equal(summary({hasDraftPain:true}).suggestion.weight,null);
+  assert.equal(apply(),undefined);
+ }
+ controller.queuedSets=[{sessionId:active.id,exerciseId:'bench',occurrenceId:'a',setIndex:1}];
+ assert.equal(summary().loadLabel,undefined);
+ controller.queuedSets=[];
+ assert.equal(summary().suggestion.weight,60);
+ assert.equal(apply().props.disabled,false);
+});
