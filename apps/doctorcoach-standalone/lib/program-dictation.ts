@@ -142,6 +142,7 @@ function captures(text:string):Capture[]{
  scan('(?:tempo|טמפו)\\s*[:=]?\\s*('+num+')[ -–—]+('+num+')[ -–—]+('+num+')[ -–—]+('+num+')',m=>{const v=m.slice(1,5).map(spokenNumber);return v.every(x=>x!==null)?{field:'tempo',value:v.join('-')}:null;});
  return found.sort((a,b)=>a.start-b.start||b.end-a.end);
 }
+const startsWithNumber=new RegExp('^(?:[.0-9]|'+spokenIntegerWords+after+')','iu');
 const sourceLabel=(language:'he'|'en')=>language==='he'?'הכתבת תוכנית':'Program dictation';
 function rowFromText(source:string,dayId:string,sourceDay:string,section:WorkoutSection,index:number,language:'he'|'en'):ParsedRow{
  const normalized=normalizeSpokenLoads(source);
@@ -182,10 +183,6 @@ function rowFromText(source:string,dayId:string,sourceDay:string,section:Workout
    }
    dose(c.value,c.unit);continue;
   }
-  // The suffix matcher starts at the number, after any leading sign.
-  if(c.field==='weight'&&/[-−]\s*$/u.test(raw.slice(0,c.start))){
-   values.weight='';issue('משקל שלילי לא תקין.','Invalid negative weight.');continue;
-  }
   if(c.field==='weight'){
    const nextUnit=c.unit?(/^(lb|pound|פאונד|ליבר)/i.test(c.unit)?'lb':'kg'):'';
    const nextBasis=c.basis??'';
@@ -196,17 +193,25 @@ function rowFromText(source:string,dayId:string,sourceDay:string,section:Workout
   }
   assign(c.field,c.value);
  }
- // A suffix match starts on the digit, so a detached comma can make
- // ",75 kg" look like 75 kg. Keep ordinary "8 reps,75 kg" separators.
- // Clear after resolving overlaps so repeated fields cannot restore a bad value.
+ // Suffix captures start after a sign or detached comma. Clear them
+ // after resolving overlaps so repetition cannot restore a bad value.
+ // Preserve a spaced separator ("Squat - 3x8") and internal ranges.
+ const signedStarts=new Set<number>();
  let ambiguousComma=false;
  for(const c of used){
-  if(!hasDetachedDecimal(raw,c.start))continue;
+  const beforeValue=raw.slice(0,c.start);
+  const signed=/[-−]\s*$/u.test(beforeValue)&&(
+   c.field==='weight'||(startsWithNumber.test(raw.slice(c.start,c.end))&&
+    !(c===used[0]&&/\s-\s+$/u.test(beforeValue)))
+  );
+  if(signed)signedStarts.add(c.start);
+  else if(hasDetachedDecimal(raw,c.start))ambiguousComma=true;
+  else continue;
   const field=c.field==='duration'?'reps':c.field;
   values[field]='';
   if(field==='reps'||c.combinedReps){values.reps='';unit='';}
-  ambiguousComma=true;
  }
+ if(signedStarts.size)issue('ערך שלילי לא תקין. בדקו את סימן המינוס בתמלול.','Invalid negative value. Check the minus sign in the transcript.');
  if(ambiguousComma)issue('פסיק לא ברור. לשבר כתבו 0,75 ק״ג. בין שדות כתבו למשל 8 חזרות, 75 ק״ג.','Ambiguous comma. For a fraction write 0.75 kg. For separate fields write “8 reps, 75 kg”.');
  const first=used[0]?.start??raw.length;
  let name=tidy(raw.slice(0,first)).replace(/^(?:תרגיל(?: הבא)?|exercise|next exercise|לאחר מכן|then|next)\s*[:,-]?\s*/iu,'').trim();
@@ -225,7 +230,10 @@ function rowFromText(source:string,dayId:string,sourceDay:string,section:Workout
  if(superset)issue('סופר־סט: בדקו את ההוראה בהערות; אין קיבוץ אוטומטי.','Superset: review notes; automatic grouping is not supported.');
  const notes=[/[\p{L}\p{N}]/u.test(tail)?tail:'',superset?(language==='he'?'הוראת סופר־סט: ':'Superset instruction: ')+source:''].filter(Boolean).join('\n').slice(0,500);
  const negative=/(weight|load|משקל|rpe|rir|sets|סטים|reps|חזרות|rest|מנוחה)\s*[:=]?\s*[-−]\d/giu;
- for(const m of raw.matchAll(negative)){const v=m[1].toLowerCase(),key:Field=/^(weight|load|משקל)$/.test(v)?'weight':/^(sets|סטים)$/.test(v)?'sets':/^(reps|חזרות)$/.test(v)?'reps':/^(rest|מנוחה)$/.test(v)?'rest':v==='rir'?'rir':'rpe';values[key]='';issue('ערך שלילי לא תקין — בדקו במקור.','Negative value — check the original.');}
+ for(const m of raw.matchAll(negative)){
+  // In "8 reps -2 RIR" the sign belongs to the reserve count.
+  if(signedStarts.has(m.index+m[0].length-1))continue;
+  const v=m[1].toLowerCase(),key:Field=/^(weight|load|משקל)$/.test(v)?'weight':/^(sets|סטים)$/.test(v)?'sets':/^(reps|חזרות)$/.test(v)?'reps':/^(rest|מנוחה)$/.test(v)?'rest':v==='rir'?'rir':'rpe';values[key]='';issue('ערך שלילי לא תקין — בדקו במקור.','Negative value — check the original.');}
  if(values.weight===''){weightUnit='';loadBasis='';}
  if(source.length>500||name.length>200||notes.length>500)issue('שורה ארוכה: פצלו או בדקו את הטקסט המקורי.','Long row: split or review original text.');
  return {row:index+1,name:name.slice(0,200),originalName:name.slice(0,200),sourceDay,dayId,sourceSheet:sourceLabel(language),sourceKey:'voice:'+index,sourceRow:[source.slice(0,500)],sets:values.sets??'',reps:values.reps??'',weight:values.weight??'',weightUnit,loadBasis,rpe:values.rpe??'',rir:values.rir??'',rest:values.rest??'',tempo:values.tempo??'',notes,unit,section,issues,ignored:false};

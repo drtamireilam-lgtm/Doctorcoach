@@ -58,6 +58,22 @@ for(const language of ['he','en'])for(const width of (process.env.DC_EDITOR_WIDT
   assert.equal(draftWrites,priorWrites);
   await preview.getByRole('button',{name:t('תיקון ההכתבה ופענוח מחדש','Edit transcript and parse again')}).click();
   assert.equal(await entry.inputValue(),ambiguous);
+  // Mobile keyboards can insert a space after the comma. A minus sign
+  // before a reserve count must also survive the trip back to the editor.
+  for(const [invalid,message] of [
+   [ambiguous.replace(',75',', 75'),t(/פסיק/,/comma/i)],
+   [t('דדליפט 3 סטים 8 חזרות 0,75 קילו −0,5 אר אי אר','Deadlift 3 sets 8 reps 0.75 kg -0.5 RIR'),t(/שלילי/,/negative/i)],
+  ]){
+   await entry.fill(invalid);
+   page.once('dialog',dialog=>dialog.accept());
+   await review.click();await preview.waitFor();
+   assert.ok(await confirm.isDisabled()&&await save.isDisabled(),invalid);
+   assert.match(await warning.innerText(),message);
+   assert.equal(draftWrites,priorWrites);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
+   await preview.getByRole('button',{name:t('תיקון ההכתבה ופענוח מחדש','Edit transcript and parse again')}).click();
+   assert.equal(await entry.inputValue(),invalid);
+  }
   await entry.fill(corrected);
   page.once('dialog',dialog=>dialog.accept());
   await review.click();await preview.waitFor();

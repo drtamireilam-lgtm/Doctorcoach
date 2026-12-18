@@ -240,3 +240,36 @@ test('a space after a detached comma cannot inflate a prescribed load or reserve
  const [valid]=parseProgramDictation('Squat 3 sets, 8 reps, 75 kg, 5 RIR').rows;
  assert.deepEqual([valid.weight,valid.rir,valid.issues],['75','5',[]]);
 });
+
+test('signed suffixes cannot silently become positive effort targets, doses or rest times',()=>{
+ for(const [text,field] of [
+  ['Deadlift 3 sets 8 reps 0.75 kg -0.5 RIR','rir'],
+  ['דדליפט 3 סטים 8 חזרות 0,75 קילו −0,5 אר אי אר','rir'],
+  ['Squat 3x8, − 2 RIR 2 RIR','rir'],
+  ['Squat 3 sets 8 reps -2 RIR','rir'],
+  ['Squat 3 sets 8 reps, - 2 RIR','rir'],
+  ['Squat 3 sets 8 reps −two RIR','rir'],
+  ['סקוואט 3 סטים 8 חזרות, -שתיים אר אי אר','rir'],
+  ['Squat 3 sets 8 reps, -5 RPE','rpe'],
+  ['Squat -3x8 RPE 7','sets'],
+  ['Squat -3 sets 8 reps RPE 7','sets'],
+  ['Squat 3 sets, -8 reps RPE 7','reps'],
+  ['Plank 3 sets, −30 seconds RPE 7','reps'],
+  ['Squat 3x8 RPE 7 -90 seconds rest','rest'],
+ ]){
+  const [r]=parseProgramDictation(text,{language:'en'}).rows;
+  assert.equal(r[field],'',text);
+  if(field==='rir')assert.deepEqual([r.sets,r.reps],['3','8']);
+  if(field==='reps'||text.includes('-3x8'))assert.deepEqual([r.reps,r.unit],['','']);
+  assert.match(r.issues.join(' '),/negative/i);
+  assert.deepEqual(r.sourceRow,[text]);
+  assert.throws(()=>finalizeImport([{...r,...matchExerciseForRow(r.name)}]),undefined,text);
+ }
+});
+
+test('legitimate hyphens, ranges, tempo and zero reserves remain importable',()=>{
+ const [r]=parseProgramDictation('Squat - 3 sets 8-10 reps 75 kg 0 RIR tempo 3-0-2-0').rows;
+ assert.deepEqual([r.issues,r.sets,r.reps,r.tempo,r.rir],[[],'3','8-10','3-0-2-0','0']);
+ const [item]=finalizeImport([{...r,...matchExerciseForRow(r.name)}]);
+ assert.deepEqual([item.weight,item.effortScale,item.targetRpe],[75,'rir',10]);
+});
