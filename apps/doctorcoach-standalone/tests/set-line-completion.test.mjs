@@ -724,7 +724,8 @@ for(const variant of ['correction','manual','pain','draft pain','stale','disable
   const projected=sync.localWorkoutView(active,'owner',[q]);
   const controller={auth:'ready',busy:false,offline:true,queuedSets:[q],feed:{ownerId:'owner',active,history:[]},patch:()=>assert.fail('readback cannot save a set')};
   if(variant==='multiple edits')controller.queuedSets.push({...q,occurrenceId:'b'});
-  const controls=nodes(setLine()({active:projected,item:projected.items[0],index:1,controller,hasOtherDraft:false,hasDraftPain:variant==='draft pain',onDirty:()=>{}}));
+  const render=setLine(),draw=()=>nodes(render({active:projected,item:projected.items[0],index:1,controller,hasOtherDraft:false,hasDraftPain:variant==='draft pain',onDirty:()=>{}}));
+  const controls=draw();
   const status=controls.find(n=>n.props?.assessment)?.props;
   if(variant==='unrelated'){assert.equal(status,undefined);return;}
   assert.equal(status?.deviceOnly,true);
@@ -732,5 +733,15 @@ for(const variant of ['correction','manual','pain','draft pain','stale','disable
   assert.equal(status.assessment.recommendation,variant==='correction'?97.5:null);
   assert.equal(controls.find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.value,variant==='manual'?96.375:105);
   assert.equal(item.results[0].actualRpe,variant==='conflict'?7:6);
+  if(variant==='manual'||variant==='correction'){
+   // Pressing Save blurs the effort input between pointerdown and click.
+   // Inserting the status here would move the button out from under the pointer.
+   const effortEntry=()=>draw().find(n=>n.props?.slider&&!n.props.target).props.entry;
+   const state=()=>draw().find(n=>n.props?.assessment)?.props.assessment.state;
+   effortEntry().edit('6');
+   assert.equal(state(),'recorded');
+   effortEntry().blur();
+   assert.equal(state(),'recorded');
+  }
  });
 }

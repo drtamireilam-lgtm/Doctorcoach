@@ -392,14 +392,16 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
   const isNext=pending?.kind==='set'&&planItemKey(pending.item)===planItemKey(item)&&pending.item.exerciseId===item.exerciseId&&pending.index===index;
   const opening=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&!dirty&&!saved.done&&draft.actualRpe==null&&draft.weightSource!=='manual'?sessionOpeningLoad(item,active,controller.feed.history):null;
   const deload=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&controller.auth==='ready'&&(draft.painDuring??0)===0?trainingDeloadSignal(item,active,controller.feed.history):null;
-  const assessLoad=!!active&&isNext&&!saved.done&&!review.reviewAmount&&workoutSection(item)==='main'&&item.unit==='reps';
-  let pendingLoad=assessLoad&&!syncBlocked?pendingSetLoadStatus(item,index,loadContext,draft,incomingStep,incoming.stepSelected?'selected':'unknown'):null;
+  const assessLoad=!!active&&isNext&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps';
+  let pendingLoad=assessLoad&&!review.reviewAmount&&!syncBlocked?pendingSetLoadStatus(item,index,loadContext,draft,incomingStep,incoming.stepSelected?'selected':'unknown'):null;
   // A queued correction changes the projected effort, but the next input
   // still holds its previous load. Review it without editing either record.
   const source=assessLoad&&!pendingSync&&index>0?queuedAt(index-1):undefined;
-  if(source?.base?.done&&!effortBlocked&&!reviewPending){
+  if(source?.base?.done&&!effortBlocked){
+    // Keep the status in place across blur so the Save tap lands on the
+    // same button. A changed draft cannot use the saved load estimate.
     const {ownerId,active:server}=controller.feed;
-    const verified=server&&ownerId&&!controller.syncIssue&&!hasOtherDraft&&
+    const verified=server&&ownerId&&!controller.syncIssue&&!hasOtherDraft&&!dirty&&
       !controller.queuedSets.some(q=>q!==source&&q.sessionId===active.id)&&
       matchQueuedSet(source,ownerId,server)==='pending'&&queuedSetPayload(source,server,true).autoNextLoad;
     pendingLoad=!verified&&draft.weightSource==='automatic'&&draft.actualRpe==null
