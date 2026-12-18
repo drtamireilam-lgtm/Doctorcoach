@@ -1,11 +1,26 @@
 'use client';
-import {createContext,useContext,useEffect,useState,type ReactNode} from 'react';
+import {createContext,useCallback,useContext,useEffect,useState,type ReactNode} from 'react';
 import {careRequest,CareRequestError} from '../hooks/use-care';
 import type {WellnessBundle} from '../lib/wellness';
 import {useLanguage} from './language-provider';
 
 type Save = (payload:Record<string,unknown>)=>Promise<WellnessBundle>;
 const SaveContext=createContext<Save|null>(null);
+
+const StaffDenial=createContext<(()=>void)|null>(null);
+
+// Drop the roster as well as sibling panels and dialogs that still have
+// copies of the patient's data. Only a fresh page can restore the staff view.
+export function StaffAccessBoundary({children}:{children:ReactNode}){
+ const en=useLanguage().language==='en';
+ const [blocked,setBlocked]=useState(false);
+ const block=useCallback(()=>setBlocked(true),[]);
+ if(blocked)return <section className="panel care-stack" data-staff-access-denied>
+  <p role="alert">{en?'Access to this file could not be verified. Reload to check your permissions.':'לא ניתן לאמת את הגישה לתיק. טענו מחדש לבדיקת ההרשאות.'}</p>
+  <button type="button" className="button secondary" onClick={()=>window.location.reload()}>{en?'Reload':'טעינה מחדש'}</button>
+ </section>;
+ return <StaffDenial.Provider value={block}>{children}</StaffDenial.Provider>;
+}
 
 export function useWellnessSave(){
  const save=useContext(SaveContext);
@@ -19,14 +34,20 @@ export function WellnessAccount({bundle,status,trainingOwner,onBlocked,children}
  bundle:WellnessBundle|null;status:number;trainingOwner?:string;onBlocked?:()=>void;children:ReactNode;
 }){
  const en=useLanguage().language==='en';
+ const blockStaff=useContext(StaffDenial);
  const [viewer,setViewer]=useState(bundle?.viewerId);
  const [denied,setDenied]=useState(false);
  // The first anonymous read still needs the public service information and sign-in gate.
- const changed=denied||(status===401&&!!(viewer||trainingOwner))||!!(bundle&&(
+ const changed=denied||((status===401||status===403)&&!!(viewer||trainingOwner||blockStaff))||!!(bundle&&(
   !bundle.viewerId||(viewer&&viewer!==bundle.viewerId)||
   (trainingOwner!==undefined&&(!bundle.self||bundle.viewerId!==trainingOwner))
  ));
- useEffect(()=>{if(changed)onBlocked?.();},[changed,onBlocked]);
+ useEffect(()=>{
+  if(changed){
+   blockStaff?.();
+   onBlocked?.();
+  }
+ },[changed,blockStaff,onBlocked]);
  if(!viewer&&bundle?.viewerId)setViewer(bundle.viewerId);
  if(changed&&!denied)setDenied(true);
  if(changed)return <section className="panel care-stack" data-wellness-account-changed>
@@ -40,7 +61,11 @@ export function WellnessAccount({bundle,status,trainingOwner,onBlocked,children}
    if(result.viewerId!==viewer)throw new CareRequestError('יש לטעון מחדש.',401);
    return result;
   }catch(e){
-   if(e instanceof CareRequestError&&e.status===401)setDenied(true);
+   if(e instanceof CareRequestError&&(e.status===401||e.status===403)){
+    // A user may already have switched tabs while this save was in flight.
+    blockStaff?.();
+    setDenied(true);
+   }
    throw e;
   }
  };

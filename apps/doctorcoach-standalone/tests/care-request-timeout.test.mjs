@@ -38,3 +38,18 @@ test('non-JSON success and network failure are not mistaken for empty data',asyn
  await assert.rejects(careRequest(url,undefined,'POST',{timeoutMs:100,fetcher:async()=>new Response('<html>error</html>')}),e=>e.status===502);
  await assert.rejects(careRequest(url,undefined,'POST',{timeoutMs:100,fetcher:async()=>{throw new Error('offline');}}),e=>e.status===0);
 });
+for(const status of [401,403])for(const method of ['GET','POST']){
+ test('wellness '+method+' recognizes '+status+' before parsing a stalled denial',async()=>{
+  let reads=0,requests=0;
+  const body=method==='POST'?{expectedViewerId:'synthetic'}:undefined;
+  const resource=body?'/api/wellness':'/api/wellness?client=synthetic';
+  const fetcher=async()=>{
+   requests++;
+   return {ok:false,status,json:async()=>{reads++;await new Promise(r=>setTimeout(r,40));return {error:'Private detail'};}};
+  };
+  await assert.rejects(careRequest(resource,body,method,{timeoutMs:10,fetcher}),
+   e=>e instanceof CareRequestError&&e.status===status&&!e.message.includes('Private detail'));
+  assert.equal(requests,1);
+  assert.equal(reads,0);
+ });
+}

@@ -17,13 +17,23 @@ for(const engine of (process.env.DC_ENGINES??'chromium,webkit').split(',')){
    page.on('pageerror',e=>errors.push(e.message));
    page.setDefaultTimeout(5000);
    let ownerId='synthetic-A',status=503;
-   await page.route('**/*',r=>{
+   let staff=false,revoked=false,release;
+   const pendingSave=new Promise(resolve=>{release=resolve;});
+   await page.route('**/*',async r=>{
     const url=new URL(r.request().url());
     if(url.origin!==origin)return r.abort();
     if(url.pathname==='/')return r.fulfill({contentType:'text/html',body:'<!DOCTYPE html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script src="/fixture.js"></script>'});
     const asset=outputFiles.find(f=>f.path.endsWith(url.pathname));
     if(asset)return r.fulfill({contentType:url.pathname.endsWith('.js')?'application/javascript':'text/css',body:asset.text});
     if(url.pathname!=='/api/wellness')return r.abort();
+    if(staff){
+     const file={viewerId:'synthetic-dietitian',self:false,canNutrition:true,canFollowup:true,canDocumentVisit:true,today:'2026-12-01',records:[]};
+     if(r.request().method()==='POST'){
+      writes.push(r.request().postDataJSON());
+      await pendingSave;
+     }else if(revoked)return r.fulfill({status:403,body:''});
+     return r.fulfill({json:file});
+    }
     if(!ownerId)return r.fulfill({status:401,json:{error:'Sign in'}});
     const bundle={viewerId:ownerId,ownerId,self:true,today:'2026-12-01',records:[]};
     if(r.request().method()==='POST'){
@@ -72,6 +82,33 @@ for(const engine of (process.env.DC_ENGINES??'chromium,webkit').split(',')){
    assert.equal(writes.length,3);
    assert.equal(writes[2].expectedViewerId,'synthetic-A');
    assert.equal(await form.count(),0);
+   // The server accepted a save before revocation, but the reply arrives
+   // after a newer read has been denied. No stale panel may reappear.
+   staff=true;
+   await page.goto(origin+'/?staff=1&lang='+lang);
+   const visit=page.locator('[data-nutrition-followup] form');
+   const sibling=page.locator('[data-private-sibling]');
+   await sibling.waitFor();
+   await visit.locator('textarea').nth(0).fill('Synthetic visit summary');
+   await visit.locator('textarea').nth(1).fill('Synthetic discussion');
+   const isSave=req=>req.method()==='POST'&&req.url().endsWith('/api/wellness');
+   await Promise.all([page.waitForRequest(isSave),visit.locator('button[type=submit]').click()]);
+   revoked=true;
+   await refresh.click();
+   const denied=page.locator('[data-staff-access-denied]');
+   await denied.waitFor();
+   assert.equal(await sibling.count(),0);
+   const late=page.waitForResponse(res=>isSave(res.request()));
+   release();
+   await (await late).finished();
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+   assert.equal(await denied.count(),1);
+   assert.equal(await sibling.count(),0);
+   assert.equal(await visit.count(),0);
+   assert.equal(writes.length,4);
+   assert.equal(writes[3].clientId,'synthetic-patient');
+   assert.equal(writes[3].expectedViewerId,'synthetic-dietitian');
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    assert.deepEqual(errors,[]);
    console.log('PASS',engine,lang,width);
    await page.close();

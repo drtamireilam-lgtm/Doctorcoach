@@ -304,6 +304,26 @@ try{
   await staffFollowup.getByLabel(lang==='he'?'המלצות שתועדו במפגש':'Recommendations documented at the visit').fill('SYNTHETIC documented discussion');
   await staffFollowup.locator('form button[type=submit]').click();await staffFollowup.locator('dd').getByText(visitSummary,{exact:true}).waitFor();
   assert.ok((await actor.json('/api/wellness')).records.some(x=>x.kind==='nutritionVisit'&&x.data.summary===visitSummary));
+  // Revoke only the disposable local assignment while a second visit is being edited.
+  const deniedSummary='SYNTHETIC denied visit '+lang;
+  await staffFollowup.getByLabel(lang==='he'?'הערכה וסיכום המפגש':'Assessment and visit summary').fill(deniedSummary);
+  await staffFollowup.getByLabel(lang==='he'?'המלצות שתועדו במפגש':'Recommendations documented at the visit').fill('SYNTHETIC denied discussion');
+  const setLink=active=>r.db.prepare('UPDATE care_connections SET active=? WHERE client_id=? AND staff_email=?').bind(active,actor.id,diet.email).run();
+  await setLink(0);
+  const [denial]=await Promise.all([
+   page.waitForResponse(res=>res.request().method()==='POST'&&new URL(res.url()).pathname==='/api/wellness'),
+   staffFollowup.locator('form button[type=submit]').click(),
+  ]);
+  assert.equal(denial.status(),403);
+  assert.ok(!(await actor.json('/api/wellness')).records.some(x=>x.data.summary===deniedSummary));
+  await page.locator('[data-staff-access-denied], [data-nutrition-followup] form [role=alert]').first().waitFor({timeout:5000});
+  assert.equal(await staffFollowup.count(),0,'Previously read nutrition results must not remain after the server denies access');
+  assert.equal(await page.locator('#staff-file-tab-nutrition, #staff-file-personal-nutrition-plan').count(),0);
+  const denied=page.locator('[data-staff-access-denied]');
+  await denied.waitFor();
+  assert.equal(/[א-ת]/.test(await denied.innerText()),lang==='he');
+  console.log('PASS',lang,'assignment revoked during visit entry, no insert and whole staff file removed');
+  await setLink(1);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress, withdrawal and clinical board filters/deep links; in-app clinical notifications; manual lab and nutrition visit follow-up; condition pathways and consent; private education drafts and review; shared workspace, scoped scheduling and clinical follow-up link; private nutrition communication and structured feedback; smart journal, photo channel and version-bound review; private personal plan draft, food selections, explicit approval and patient revision');
  }
