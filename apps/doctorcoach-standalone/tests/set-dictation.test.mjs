@@ -74,6 +74,26 @@ test('a leading comma after speech or a pause cannot inflate a load, count or ef
  }
 });
 
+test('a detached Arabic comma cannot inflate a live weight, count, duration or reserve',()=>{
+ for(const [text,unit='reps'] of [
+  ['עשיתי ،75 קילו 8 חזרות RPE 7'],['،75 kg 8 reps RPE 7'],
+  ['80 קילו ،5 חזרות RPE 7'],['80 kg 8 reps ،5 RIR'],
+  ['80 קילו 8 חזרות ،5 אר אי אר'],['80 kg 8 reps,،5 RIR'],
+  ['0 kg ،5 minutes RPE 7','seconds'],['0 קילו ،5 שניות RPE 7','seconds'],
+ ])assert.deepEqual(parseSetDictation(text,{...opts,unit}),{ok:false,reason:'decimal'},text);
+});
+
+test('corrected fractions and compact field separators retain actual effort for next-set preview',()=>{
+ for(const text of ['80 kg،8 reps،0.5 RIR','80 קילו،8 חזרות،0,5 אר אי אר']){
+  const report=parseSetDictation(text,opts);
+  assert.deepEqual(report,{ok:true,values:{weight:80,amount:8,actualRpe:9.5}},text);
+  const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:[{done:false,amount:8},{done:false,amount:8}]};
+  const preview=previewNextSetLoad(item,0,{before:0,after:null},report.values,0);
+  assert.ok(preview.weight>0&&preview.weight<80);
+  assert.equal(item.targetRpe,8);
+ }
+});
+
 test('spoken hundreds with explicit mass, half steps and natural connectors reach set review',()=>{
  for(const [text,weight] of [
   ['עשיתי מאה ועשרים קילו שמונה חזרות אר פי אי שבע וחצי',120],

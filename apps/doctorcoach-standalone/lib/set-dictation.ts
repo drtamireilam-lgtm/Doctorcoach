@@ -55,8 +55,9 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   if(fields.has(m.field))return {ok:false,reason:'ambiguous'};used.push(m);fields.set(m.field,m);
  }
  // Keep decimal commas (0,5) and compact field separators (80 kg,8 reps).
- // Stripping an unattached comma from "I did ,5 kg" would yield 5 kg.
- for(const comma of text.matchAll(/(?<!\d),(?=\d)/g)){
+ // Both commas are stripped as punctuation below. A detached ,5 or ،5
+ // would otherwise reach review as five.
+ for(const comma of text.matchAll(/(?<!\d)[,،](?=\d)/g)){
   if(!used.some(field=>field.end===comma.index))return {ok:false,reason:'decimal'};
  }
  // Accept each connector only in its own gap between two recognized fields.

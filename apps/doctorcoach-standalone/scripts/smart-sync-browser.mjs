@@ -427,13 +427,24 @@ try{
   if(!index){
    assert.ok(await voice('transcript').isEditable());
    await voice('keyboard').click();
-   const unclear=he?'עשיתי ,5 קילו 8 חזרות אר אי אר 2':'I did ,5 kg 8 reps RIR 2';
-   await voice('transcript').fill(unclear);
+   for(const unclear of [
+    he?'עשיתי ,5 קילו 8 חזרות אר אי אר 2':'I did ,5 kg 8 reps RIR 2',
+    he?'עשיתי ،75 קילו 8 חזרות אר אי אר 2':'I did ،75 kg 8 reps RIR 2',
+    he?'80 קילו 8 חזרות ،5 אר אי אר':'80 kg 8 reps ،5 RIR',
+   ]){
+    await voice('transcript').fill(unclear);
+    await voice('review').click();
+    assert.equal(await voice('apply').count(),0);
+    assert.match(await voice('input').getByRole('alert').innerText(),/0\.5/);
+    assert.equal(await voice('transcript').inputValue(),unclear);
+    assert.equal(writes,3);
+   }
+   await voice('transcript').fill(he?'80 קילו،8 חזרות،0,5 אר אי אר':'80 kg،8 reps،0.5 RIR');
    await voice('review').click();
-   assert.equal(await voice('apply').count(),0);
-   assert.match(await voice('input').getByRole('alert').innerText(),/0\.5/);
-   assert.equal(await voice('transcript').inputValue(),unclear);
+   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['80 kg','8','9.5']);
    assert.equal(writes,3);
+   await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).click();
+   console.log('PASS: ambiguous commas block confirmation and corrected reserve reaches preview without writes.',language);
    await voice('transcript').fill(he?'8 חזרות ב-80 קילו ביעד RPE 7':'8 reps with 80 kg at target RPE 7');
    await voice('review').click();
    await voice('input').getByRole('alert').waitFor();
