@@ -54,14 +54,19 @@ function setLine({effects=false,document:doc,storage,owner,useLoadUnit=()=> 'kg'
   const previous=experience.previousSetPerformance(props.item,props.index,active,history);
   return exports.RenderSetLine({focusMode:false,...props,loadOptions,active,previous,pending:guide.workoutGuideState(active).target});
  };
- render.workspace=controller=>{
+ render.workspace=(controller,edits=[])=>{
   // Render the actual parent and its working rows with independent hook state.
   const owner=exports.WorkoutWorkspace({controller,go:()=>{}});
   const tree=owner.type(owner.props);
   const section=nodes(tree).find(n=>n.type==='WorkoutSections');
   const rows=section.props.items.flatMap((item,i)=>nodes(section.props.children(item,i)).filter(n=>n.type?.name==='SetLine'));
+  if(edits.length){
+   for(const [key,pain] of edits)rows[0].props.onDirty(key,true,pain);
+   cursor=0;
+   return render.workspace(controller);
+  }
   const rendered=rows.map(row=>{cursor=0;state.length=0;return nodes(row.type(row.props))});
-  return {calls,rendered};
+  return {calls,rendered,rows};
  };
  render.options=options;render.preferences=preferences;
  render.flush=()=>{for(const fn of pendingEffects.splice(0))fn()};return render;
@@ -814,5 +819,33 @@ for(const variant of ['pair','another round','manual','recorded','disabled','pai
   });
   const expected={pair:[105,58.5],'another round':[97.5,58.5],manual:[105,null],recorded:[105,null],disabled:[105,null]};
   assert.deepEqual(estimates,expected[variant]??[null,null]);
+ });
+}
+
+for(const [variant,edits,allow] of [
+ ['unrelated weight',[['slot:extra:0',false]],true],
+ ['own edit and other weight',[['slot:0',false],['slot:extra:1',false]],true],
+ ['next set',[['slot:1',false]],false],
+ ['other pain',[['slot:extra:0',true]],false],
+ ['two edits including pain',[['slot:extra:0',false],['slot:extra:1',true]],false]
+]){
+ test('RPE correction with concurrent drafts: '+variant,async()=>{
+  const items=['slot','slot:extra'].map(occurrenceId=>({...training.defaultPrescription('bench'),occurrenceId,name:'Bench',sets:2,targetRpe:8,
+   results:[{done:true,weight:100,amount:8,actualRpe:6},{done:false,weight:105,amount:8,weightSource:'automatic',actualRpe:null}]}));
+  const active={id:'active',status:'active',startedAt:'2026-12-01T10:00:00Z',planMode:'self',programId:null,before:0,version:2,items,plannedSets:4,completedSets:2};
+  const writes=[];
+  const controller={auth:'ready',access:{canBuild:false},offline:true,queuedSets:[],feed:{active,ownerId:'owner',history:[]},patch:async p=>{writes.push(p)}};
+  const {rows}=setLine().workspace(controller,edits);
+  const render=setLine(),draw=()=>nodes(render(rows[0].props));
+  draw().find(n=>n.props?.className==='set-edit').props.onClick();
+  draw().find(n=>n.props?.slider&&!n.props.target).props.entry.edit('9.5');
+  await draw().find(n=>n.props?.className?.includes('set-save')).props.onClick();
+  assert.deepEqual(writes.map(p=>[p.actualRpe,p.autoNextLoad]),[[9.5,allow]]);
+  const q=sync.prepareQueuedSet('owner',active,writes[0]);
+  const {rendered}=setLine().workspace({...controller,queuedSets:[q]},edits.filter(([key])=>key!=='slot:0'));
+  const load=rendered[1].find(n=>n.props?.assessment)?.props;
+  assert.equal(load.deviceOnly,true);
+  assert.equal(load.assessment.recommendation,allow?96.25:null);
+  assert.equal(items[0].results[1].weight,105);
  });
 }

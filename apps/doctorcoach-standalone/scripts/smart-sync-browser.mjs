@@ -1596,6 +1596,53 @@ try{
   assert.equal(await entry.evaluate(()=>window.__sync.syncIssue),false);
   assert.equal(await entry.locator('.dc-workout-sync [role=alert]').count(),0);
  };
+ // An unrelated weight draft must survive without freezing a corrected automatic load.
+ {
+  const prior=(await f.training.feed(client.userId)).active;
+  if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
+  program.items=[prescription,{...defaultPrescription('goblet'),occurrenceId:'extra',sets:3,reps:8,weight:12,targetRpe:8}];
+  for(const item of program.items)await f.training.savePlan(client.userId,item);
+  const workout=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(origin+'/?guide=1&lang='+language);
+  await page.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,workout.id);
+  const rows=page.locator('.set-line'),first=rows.first(),next=rows.nth(1);
+  const fields=row=>row.locator('.smart-set-fields input:not([type=range])');
+  await fields(first).first().fill('100');await fields(first).nth(3).fill('6');
+  await first.locator('.set-save').tap();
+  await first.locator('.set-edit:enabled').waitFor();
+  assert.equal(await fields(next).first().inputValue(),'105');
+  const before=writes;
+  await context.setOffline(true);await page.waitForFunction(()=>window.__sync.offline);
+  const toggle=page.locator('.session-exercise .exercise-disclosure-toggle').nth(1);
+  if(await toggle.getAttribute('aria-expanded')==='false')await toggle.tap();
+  const other=fields(rows.nth(3)).first();
+  await other.fill('21.125');await other.blur();
+  await page.waitForFunction(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return (await window.__drafts(ownerId,active.id)).some(d=>d.occurrenceId==='extra'&&d.fields.weight===21.125);
+  });
+  await first.locator('.set-edit').tap();
+  await fields(first).nth(3).fill('9.5');
+  await first.locator('.set-save').tap();
+  await page.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy);
+  assert.deepEqual(await next.locator('[data-local-estimate] bdi').allTextContents(),['96.25 kg']);
+  assert.equal(await fields(next).first().inputValue(),'105');
+  assert.equal(await other.inputValue(),'21.125');
+  assert.equal(writes,before);
+  await context.setOffline(false);
+  await page.waitForFunction(()=>!window.__sync.busy&&!window.__sync.queuedSets.length&&window.__sync.feed.active.items[1].results[0].weight===21.125);
+  await page.reload();await first.locator('.set-edit:enabled').waitFor();
+  const session=(await f.training.feed(client.userId)).active;
+  const [corrected,following]=session.items[0].results,manual=session.items[1].results[0];
+  assert.deepEqual([writes-before,session.completedSets,corrected.actualRpe,following.weight,following.weightSource,manual.weight,manual.weightSource,manual.done],
+   [2,1,9.5,96.25,'automatic',21.125,'manual',false]);
+  assert.equal(await fields(next).first().inputValue(),'96.25');
+  await context.close();
+  await f.training.removePlan(client.userId,program.items[1]);
+  console.log('PASS: offline RPE correction and independent manual draft survived reconnect and reload.',language);
+ }
  // Alternate two exercises offline. Either reconnect between rounds or
  // lose a receipt during the first round or while syncing all four sets.
  for(const scenario of ['midway','lost-first','lost-second','pain']){
