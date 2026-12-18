@@ -782,6 +782,22 @@ try{
   const beforeWrites=writes;
   await effortContext.setOffline(true);
   await effortPage.waitForFunction(()=>window.__sync.offline);
+  if(source==='automatic'){
+   // An effort typed on the wrong row and erased before save must not
+   // leave a phantom draft blocking the correction on reconnect.
+   const effort=nextRow.locator('.smart-set-fields input:not([type=range])').nth(3);
+   await effort.fill('9');
+   await effortPage.waitForFunction(async()=>{
+    const {ownerId,active}=window.__sync.feed;
+    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.reviewActual);
+   });
+   await effort.fill('');await effort.blur();
+   await effortPage.waitForFunction(async()=>{
+    const {ownerId,active}=window.__sync.feed;
+    return !(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
+   },null,{timeout:5000});
+   assert.equal(writes,beforeWrites);
+  }
   await firstRow.locator('.completed-set-summary .set-edit').click();
   assert.equal(await firstFields.nth(2).inputValue(),'8');
   await firstFields.nth(3).fill(String(actual));

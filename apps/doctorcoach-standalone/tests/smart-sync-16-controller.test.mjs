@@ -1287,3 +1287,47 @@ for(const replay of [false,true])test('workspace restriction during '+(replay?'r
  await render().refresh();
  assert.equal(s.state.writes,count);
 });
+
+for(const path of ['save','autosave','reconnect'])test('reverted next effort allows the preceding RPE correction on '+path,async t=>{
+ const s=await server(t),storage=device(),render=mount(s,storage);
+ await render().refresh();
+ const first={...action(0,100),actualRpe:6,autoNextLoad:true,step:0};
+ await render().patch(first);
+ const item=render().feed.active.items[0],base={...item.results[1],targetRpe:8};
+ assert.equal(base.weight,105);
+ if(path==='reconnect'){s.state.offline=true;await render().refresh();}
+ assert.ok(await render().rememberSetDraft(item,1,{...base,actualRpe:9},base,false,undefined,{reviewActual:true}));
+ assert.ok(await render().rememberSetDraft(item,1,{...base,actualRpe:null},base));
+ assert.equal(s.state.writes,1);
+ await render().patch({...first,actualRpe:9.5},path==='autosave'?()=>{}:undefined);
+ if(path==='reconnect'){
+  assert.equal(storage.records.size,1);
+  s.state.offline=false;
+  await render().refresh();
+ }
+ const current=(await s.f.training.feed(client.userId)).active;
+ const [corrected,next]=current.items[0].results;
+ assert.deepEqual([corrected.actualRpe,current.items[0].targetRpe,next.weight,next.weightSource,next.actualRpe,next.done],[9.5,8,96.25,'automatic',null,false]);
+ assert.equal(current.completedSets,1);
+ assert.equal(storage.records.size,0);
+ assert.equal(s.state.writes,2);
+});
+
+test('late cleanup of a reverted effort keeps a newer same-weight manual override',async t=>{
+ const s=await server(t),storage=device(),started=Promise.withResolvers(),release=Promise.withResolvers();
+ storage.acknowledgeWorkoutDraft=async()=>{started.resolve();return release.promise;};
+ const render=mount(s,storage);
+ await render().refresh();
+ const first={...action(0,100),actualRpe:6,autoNextLoad:true,step:0};
+ await render().patch(first);
+ const item=render().feed.active.items[0],base={...item.results[1],targetRpe:8};
+ await render().rememberSetDraft(item,1,{...base,actualRpe:9},base);
+ const reverting=render().rememberSetDraft(item,1,base,base);
+ await started.promise;
+ await render().rememberSetDraft(item,1,{...base,weightSource:'manual'},base);
+ release.resolve(true);
+ await reverting;
+ await render().patch({...first,actualRpe:9.5});
+ const [corrected,next]=(await s.f.training.feed(s.state.owner)).active.items[0].results;
+ assert.deepEqual([corrected.actualRpe,next.weight,next.done,s.state.writes],[9.5,105,false,2]);
+});

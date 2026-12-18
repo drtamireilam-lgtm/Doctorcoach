@@ -428,10 +428,9 @@ export function useTraining() {
     try {
       return await withDraftLock(ctx.sessionId,'shared',async()=>{
         await rememberWorkoutDraft(record);
-        // Re-entering the server value leaves nothing to autosave. Retire
-        // this exact revision so a restored row can collapse again.
-        const restored=cachedDrafts[record.key];
-        if(mode==='synced'&&(restored?.incompleteEffort||restored?.reviewWeight||restored?.reviewAmount||restored?.reviewActual||restored?.reviewTarget))return forgetDraft(record);
+        // Reverting a live or restored edit leaves nothing to autosave.
+        // Retire only that revision so it cannot block a later RPE correction.
+        if(mode==='synced')return forgetDraft(record);
         return true;
       },()=>{otherTabBusy();return false;});
     }catch{setNotice('העריכה נשארה במסך אך לא נשמרה במכשיר. שמרו לשרת לפני יציאה.');return false;}
