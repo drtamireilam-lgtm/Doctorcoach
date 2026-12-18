@@ -823,6 +823,9 @@ for(const variant of ['pair','another round','manual','recorded','disabled','pai
 }
 
 for(const [variant,edits,allow] of [
+ ['third set weight',[['slot:2',false]],true],
+ ['third set pain',[['slot:2',true]],false],
+ ['next set and third set',[['slot:1',false],['slot:2',false]],false],
  ['unrelated weight',[['slot:extra:0',false]],true],
  ['own edit and other weight',[['slot:0',false],['slot:extra:1',false]],true],
  ['next set',[['slot:1',false]],false],
@@ -830,9 +833,9 @@ for(const [variant,edits,allow] of [
  ['two edits including pain',[['slot:extra:0',false],['slot:extra:1',true]],false]
 ]){
  test('RPE correction with concurrent drafts: '+variant,async()=>{
-  const items=['slot','slot:extra'].map(occurrenceId=>({...training.defaultPrescription('bench'),occurrenceId,name:'Bench',sets:2,targetRpe:8,
-   results:[{done:true,weight:100,amount:8,actualRpe:6},{done:false,weight:105,amount:8,weightSource:'automatic',actualRpe:null}]}));
-  const active={id:'active',status:'active',startedAt:'2026-12-01T10:00:00Z',planMode:'self',programId:null,before:0,version:2,items,plannedSets:4,completedSets:2};
+  const items=['slot','slot:extra'].map(occurrenceId=>({...training.defaultPrescription('bench'),occurrenceId,name:'Bench',sets:3,targetRpe:8,
+   results:[{done:true,weight:100,amount:8,actualRpe:6},{done:false,weight:105,amount:8,weightSource:'automatic',actualRpe:null},{done:false,weight:20,amount:8,actualRpe:null}]}));
+  const active={id:'active',status:'active',startedAt:'2026-12-01T10:00:00Z',planMode:'self',programId:null,before:0,version:2,items,plannedSets:6,completedSets:2};
   const writes=[];
   const controller={auth:'ready',access:{canBuild:false},offline:true,queuedSets:[],feed:{active,ownerId:'owner',history:[]},patch:async p=>{writes.push(p)}};
   const {rows}=setLine().workspace(controller,edits);
@@ -847,5 +850,27 @@ for(const [variant,edits,allow] of [
   assert.equal(load.deviceOnly,true);
   assert.equal(load.assessment.recommendation,allow?96.25:null);
   assert.equal(items[0].results[1].weight,105);
+ });
+}
+
+for(const [variant,draftIndex,pain,allow] of [
+ ['later weight',3,false,true],['earlier correction',0,false,false],
+ ['next weight',2,false,false],['later pain',3,true,false]
+]){
+ test('automatic save of set two with '+variant,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const item={...training.defaultPrescription('bench'),occurrenceId:'a',name:'Bench',sets:4,targetRpe:8,
+   results:Array.from({length:4},(_,i)=>({weight:100,amount:8,done:i<2,actualRpe:i<2?6:null}))};
+  const active={id:'active',status:'active',startedAt:'2026-12-01T10:00:00Z',planMode:'self',before:0,version:3,items:[item],plannedSets:4,completedSets:2};
+  const writes=[];
+  const controller={auth:'ready',access:{canBuild:false},busy:false,offline:false,queuedSets:[],feed:{active,ownerId:'owner',history:[]},patch:async p=>{writes.push(p);return active;}};
+  const {rows}=setLine().workspace(controller,[['a:'+draftIndex,pain]]);
+  const render=setLine({effects:true});
+  const draw=()=>{const controls=nodes(render({...rows[1].props,onDirty:()=>{}}));render.flush();return controls;};
+  draw().find(n=>n.props?.className==='set-edit').props.onClick();
+  draw().find(n=>n.props?.slider&&!n.props.target).props.onChange(9);
+  draw();
+  t.mock.timers.tick(900);
+  assert.deepEqual(writes.map(p=>[p.setIndex,p.actualRpe,p.autoNextLoad]),[[1,9,allow]]);
  });
 }
