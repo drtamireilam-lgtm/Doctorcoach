@@ -1385,3 +1385,71 @@ test('late cleanup of a reverted effort keeps a newer same-weight manual overrid
  const [corrected,next]=(await s.f.training.feed(s.state.owner)).active.items[0].results;
  assert.deepEqual([corrected.actualRpe,next.weight,next.done,s.state.writes],[9.5,105,false,2]);
 });
+
+for(const variant of ['reconnect','lost response','live','autosave','explicit','memory','other exercise','conflict','zero','other owner','other session','manual next']){
+ test('a local pain report protects the next load across the workout: '+variant,async t=>{
+  const extra=variant==='other exercise'?{...training.defaultPrescription('goblet'),sets:2,reps:8,weight:12,targetRpe:8,occurrenceId:'extra'}:undefined;
+  const s=await server(t,8,extra),storage=device();
+  let edits=[];
+  storage.loadWorkoutDrafts=async()=>edits;
+  const view=mount(s,storage);
+  await view().refresh();
+  const first={...action(0,100),actualRpe:6,autoNextLoad:true,step:0};
+  if(variant==='explicit'||variant==='autosave')await view().patch({...first,actualRpe:8,autoNextLoad:false});
+  if(variant==='manual next')await view().patch({...action(1,96.375),actualRpe:null,done:false});
+  const session=view().feed.active,item=session.items.find(i=>i.occurrenceId===(extra?'extra':'slot'));
+  const index=extra?0:2,base={...item.results[index],targetRpe:8};
+  const ctx={ownerId:s.state.owner,sessionId:session.id,exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index};
+  if(variant==='other owner')ctx.ownerId='another';
+  if(variant==='other session')ctx.sessionId='previous';
+  const fields={...base,painDuring:variant==='zero'?0:4};
+  const reconnect=['reconnect','lost response','other exercise','manual next'].includes(variant);
+  const initial=s.state.writes;
+  if(reconnect){
+   s.state.offline=true;await view().refresh();
+   await view().patch(first);
+   assert.equal(storage.records.size,1);
+   s.state.offline=false;
+  }
+  if(variant==='memory')await view().rememberSetDraft(item,index,fields,base);
+  else edits=[drafts.makeWorkoutDraft(ctx,variant==='conflict'?{...base,weight:55}:base,fields)];
+  if(reconnect){
+   s.state.loseResponse=variant==='lost response';
+   const restored=mount(s,storage);
+   await restored().refresh();await restored().refresh();
+   assert.equal(restored().recoverSetDraft(item,index)?.revision,edits[0].revision);
+  }else if(variant==='explicit'){
+   const adjust={action:'nextLoad',exerciseId:'bench',occurrenceId:'slot',setIndex:0,step:0};
+   assert.equal(await view().patch(adjust),null);
+   assert.equal(view().exerciseReview(item),'pain');
+  }else await view().patch(first,variant==='autosave'?()=>{}:undefined);
+  const active=(await s.f.training.feed(client.userId)).active;
+  const [saved,next]=active.items.find(i=>i.occurrenceId==='slot').results;
+  const allowed=['zero','other owner','other session'].includes(variant);
+  assert.equal(next.weight,variant==='manual next'?96.375:allowed?105:20);
+  assert.equal(next.weightSource,variant==='manual next'?'manual':allowed?'automatic':undefined);
+  assert.equal(next.done,false);
+  assert.equal(saved.actualRpe,variant==='explicit'?8:6);
+  assert.equal(active.completedSets,1);
+  assert.equal(storage.records.size,0);
+  assert.equal(s.state.writes,initial+(variant==='explicit'?0:1));
+ });
+}
+
+test('a stale autosave cannot raise the next load over a pain report queued in another tab',async t=>{
+ const s=await server(t),storage=device(),editor=mount(s,storage),viewer=mount(s,storage);
+ await editor().refresh();
+ await editor().patch({...action(0,100),actualRpe:8});
+ await viewer().refresh();
+ s.state.offline=true;await editor().refresh();
+ await editor().patch({...action(2,20),done:false,actualRpe:null,painDuring:4});
+ assert.equal(storage.records.size,1);
+ s.state.offline=false;
+ await viewer().patch({...action(0,100),actualRpe:6,autoNextLoad:true,step:0},()=>{});
+ assert.equal(viewer().feed.active.items[0].results[1].weight,20);
+ await editor().refresh();
+ const [first,next,report]=editor().feed.active.items[0].results;
+ assert.deepEqual([first.actualRpe,next.weight,report.painDuring],[6,20,4]);
+ assert.equal(storage.records.size,0);
+ assert.equal(s.state.writes,3);
+});

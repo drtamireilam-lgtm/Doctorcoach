@@ -122,13 +122,23 @@ function finishStatus(attempt:FinishAttempt,saved:TrainingSession){
     (attempt.feedback?.note??'')!==(saved.finishFeedback?.note??''))return 'different';
  return saved.version===attempt.version+1?'confirmed':'updated';
 }
-type ExerciseReviewReason='draft'|'unavailable'|'queued';
+type ExerciseReviewReason='draft'|'unavailable'|'queued'|'pain';
 type DraftRevision=Pick<CachedSetDraft,'key'|'revision'>;
 function sessionDraftMode(ownerId:string,session:TrainingSession,record:CachedSetDraft){
  const item=session.items.find(i=>planItemKey(i)===record.occurrenceId&&i.exerciseId===record.exerciseId);
  if(!item||!Number.isInteger(record.setIndex)||!item.results[record.setIndex])return 'ignore';
  const ctx={ownerId,sessionId:session.id,exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:record.setIndex};
  return draftRecovery(record,ctx,{...item.results[record.setIndex],targetRpe:targetRpeForSet(item,record.setIndex)});
+}
+// The performed set may sync before another row's pain edit. Keep the
+// workout-wide hold through that gap, including drafts from another tab.
+function hasPendingPain(owner:string,session:TrainingSession,stored:CachedSetDraft[],local:Record<string,CachedSetDraft>){
+ const positive=(draft:CachedSetDraft)=>{
+  if((draft.fields?.painDuring??0)<=0)return false;
+  const mode=sessionDraftMode(owner,session,draft);
+  return mode==='restore'||mode==='conflict';
+ };
+ return stored.some(positive)||Object.values(local).some(positive);
 }
 export function useTraining() {
  const [split,setSplit]=useState<ProgramSplit|null>(null),[selectedPlanDay,setSelectedPlanDay]=useState('1');
@@ -188,7 +198,8 @@ export function useTraining() {
         loadWorkoutDrafts(ownerId,session.id,'if-supported'),
         checkQueue?queuedWorkoutSets(ownerId,'if-supported'):[]
       ]);
-      if(queue.some(q=>q.key===key)||pendingDrafts.current[key])return false;
+      if(queue.some(q=>q.key===key||(q.ownerId===ownerId&&q.sessionId===session.id&&(q.desired.painDuring??0)>0)))return false;
+      if(pendingDrafts.current[key]||hasPendingPain(ownerId,session,drafts,pendingDrafts.current))return false;
       const draft=drafts.find(d=>d.key===key);
       if(!draft)return true;
       // Retire a matching receipt before a new recommendation changes its base.
@@ -486,6 +497,7 @@ export function useTraining() {
         }
         if(changesSet&&affected){
           const owner=feed.ownerId,edits=await loadWorkoutDrafts(owner,session.id,'if-supported');
+          if(action.action==='nextLoad'&&hasPendingPain(owner,session,edits,pendingDrafts.current))return reviewChange('pain');
           const atRisk=edits.some(draft=>{
             if(draft.occurrenceId!==planItemKey(affected))return false;
             if(action.action==='removeSet'&&draft.setIndex!==affected.results.length-1)return false;

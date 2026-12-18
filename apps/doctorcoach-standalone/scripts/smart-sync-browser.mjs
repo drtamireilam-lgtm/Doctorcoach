@@ -1786,7 +1786,7 @@ try{
  if(pain)console.log('PASS: offline pain blocked cross-exercise recommendations and persisted through sync.',language);
  else console.log(reconnectMidway?'PASS: independent next loads after reconnect and manual overrides in history.':'PASS: alternating offline exercises recovered four sets and one history entry after a lost receipt.',scenario,language);
  }
- for(const scenario of ['decimal-target','independent','retry','third','resized','coached']){
+ for(const scenario of ['decimal-target','independent','retry','third','resized','pending-pain','coached']){
  const thirdQueued=scenario==='third';
  const coached=scenario==='coached',interrupt=scenario!=='independent';
  // Compare a new independent target with coach-prescribed per-set targets.
@@ -1810,6 +1810,39 @@ try{
  await entry.goto(origin+'/?lang='+language);
  const settled=()=>entry.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,workout.id,{timeout:10000});
  await settled();
+ if(scenario==='pending-pain'){
+  // The queued set replays before the pain edit in another row can autosave.
+  const before=writes,rows=entry.locator('.set-line'),third=rows.nth(2);
+  const fields=rows.first().locator('.smart-set-fields input:not([type=range])');
+  await newContext.setOffline(true);
+  await entry.waitForFunction(()=>window.__sync.offline);
+  await fields.first().fill('100');await fields.nth(2).fill('8');await fields.nth(3).fill('6');
+  await rows.first().locator('.set-save').tap();
+  await entry.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy);
+  const estimate=rows.nth(1).locator('[data-local-estimate] bdi');
+  assert.equal(await estimate.innerText(),'105 kg');
+  if(await third.locator('.dc-upcoming-set button').isVisible())await third.locator('.dc-upcoming-set button').tap();
+  await third.locator('.smart-set-options > summary').tap();
+  await third.locator('.smart-set-options [role=combobox]').first().tap();
+  await entry.getByRole('option',{name:'4',exact:true}).tap();
+  await entry.waitForFunction(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.painDuring===4);
+  });
+  await estimate.waitFor({state:'detached'});
+  assert.equal(writes,before);
+  await newContext.setOffline(false);await settled();
+  await entry.waitForFunction(()=>window.__sync.feed.active.items[0].results[2].painDuring===4&&!window.__sync.busy,null,{timeout:8000});
+  await entry.reload();await settled();
+  const saved=(await f.training.feed(client.userId)).active;
+  const [first,open,report]=saved.items[0].results;
+  assert.deepEqual([writes-before,saved.completedSets,first.actualRpe,open.weight,open.weightSource,open.done,report.painDuring,report.done],
+   [2,1,6,20,undefined,false,4,false]);
+  assert.equal(await rows.nth(1).locator('.smart-set-fields input:not([type=range])').first().inputValue(),'20');
+  await newContext.close();
+  console.log('PASS: an offline pain draft held the next load through replay, autosave and reload.',language);
+  continue;
+ }
  if(scenario==='decimal-target'){
   const before=writes;
   const target=entry.locator('.set-line').first().locator('.smart-set-fields input:not([type=range])').nth(2);
