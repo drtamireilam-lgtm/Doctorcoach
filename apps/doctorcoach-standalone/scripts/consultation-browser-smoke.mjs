@@ -105,5 +105,31 @@ try{for(const lang of ['he','en'])for(const width of [390,1440]){
  await page.getByRole('heading',{name:en?'Action required (0)':'דורשים טיפול (0)',exact:true}).waitFor();
  await page.reload();await page.getByRole('heading',{name:en?'Action required (0)':'דורשים טיפול (0)',exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
- await page.screenshot({path:evidence+'/'+lang+'-'+width+'.png',fullPage:true});assert.deepEqual(errors,[]);await page.close();console.log('PASS '+lang+' '+width+': approval failure, retry, verified Google receipt, single-event reschedule, cancellation, history, search, status, completion, no-show, reload, no overflow');
+ await page.screenshot({path:evidence+'/'+lang+'-'+width+'.png',fullPage:true});
+ // Losing permission during a retry must clear the already displayed card,
+ // even when the subsequent read cannot reach the server.
+ // A denied history read also invalidates the previously loaded active page.
+ const deniedHistory=async r=>r.fulfill({status:403,json:{error:'Access revoked'}});
+ await page.route('**/api/appointments?*view=history*',deniedHistory);
+ const activeReload=page.waitForResponse(r=>r.url().includes('manage=1&view=active'));
+ await page.getByRole('button',{name:en?'Consultation history':'היסטוריית ייעוצים',exact:true}).click();
+ await activeReload;
+ await page.unroute('**/api/appointments?*view=history*',deniedHistory);
+ const upcoming=page.locator('.appointment-card').filter({hasText:'Upcoming Synthetic'});
+ const retry=upcoming.getByRole('button',{name:en?'Retry Calendar sync':'סנכרן שוב ליומן',exact:true});
+ await retry.waitFor();
+ let writes=0,reads=0;
+ await page.route('**/api/appointments*',r=>{
+  const write=r.request().method()==='POST';
+  if(write)writes++;else reads++;
+  return r.fulfill({status:write?403:503,json:{error:write?'Access revoked':'Refresh unavailable'}});
+ });
+ await retry.click();
+ await upcoming.waitFor({state:'detached',timeout:4000});
+ await page.locator('.care-gate [role="alert"]').waitFor();
+ assert.equal(await page.locator('.appointment-card').count(),0);
+ assert.equal(writes,1);
+ assert.equal(reads,1);
+ console.log('PASS denied retry clears stale cards even if refresh fails',lang,width);
+ assert.deepEqual(errors,[]);await page.close();console.log('PASS '+lang+' '+width+': approval failure, retry, verified Google receipt, single-event reschedule, cancellation, history, search, status, completion, no-show, reload, no overflow');
  }}finally{await browser.close();server.close();for(const close of cleanups)close();}

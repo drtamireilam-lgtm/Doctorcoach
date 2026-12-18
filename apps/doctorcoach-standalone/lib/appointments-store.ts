@@ -21,6 +21,21 @@ export function appointmentsStore(db:D1Database,adminEmails?:string,options:{cli
  async function requireAdmin(user:StaffIdentity,clientId?:string){if(!await canManage(user,clientId))throw new TrainingError('ניהול תורים זמין לתיאום מורשה בלבד.',403);}
  const get=(id:string)=>db.prepare(`SELECT ${columns} FROM care_appointments WHERE id=?`).bind(id).first<Appointment>();
  async function currentService(id:string,existing=false){const catalog=servicesStore(db,adminEmails);const s=(await (existing?catalog.listForExistingAppointments():catalog.listPublic())).find(s=>s.id===id);if(!s)throw new TrainingError('השירות אינו זמין כעת.',404);return s;}
+ // Check the role even on empty pages and all captured clients in one snapshot.
+ function managementGuard(user:StaffIdentity,records:readonly Pick<Appointment,'clientId'>[]){
+  if(globalManager(user))return globalGuard(user);
+  return combineCareGuards(staffRoleGuard(user.email,'coordinator',{}),{
+   sql:`NOT EXISTS(SELECT 1 FROM json_each(?) captured WHERE NOT EXISTS(
+    SELECT 1 FROM care_connections c WHERE c.client_id=captured.value
+     AND c.staff_email=? AND c.active=1 AND c.scope='coordinator'))`,
+   args:[JSON.stringify([...new Set(records.map(a=>a.clientId))]),user.email.toLowerCase()],
+  });
+ }
+ const accessChanged=()=>new TrainingError('הרשאות התורים השתנו בזמן הטעינה. רעננו לפני צפייה.',403);
+ async function requireManagementAccess(user:StaffIdentity,records:readonly Pick<Appointment,'clientId'>[]){
+  const guard=managementGuard(user,records);
+  if(!await db.prepare(`SELECT 1 AS allowed WHERE ${guard.sql}`).bind(...guard.args).first())throw accessChanged();
+ }
  async function listPage(user:StaffIdentity,manage=false,filters:AppointmentFilters={}){
    if(manage)await requireAdmin(user);
    const coordinator=manage&&!globalManager(user);
@@ -49,14 +64,7 @@ export function appointmentsStore(db:D1Database,adminEmails?:string,options:{cli
         ELSE 3 END, created_at DESC, id DESC
       LIMIT ? OFFSET ?`).bind(user.userId,traineeAppointmentPageSize+1,offset).all<Appointment>();
    const services=await servicesStore(db,adminEmails).listForExistingAppointments();
-   if(coordinator){
-    // Check the role even for an empty list, and every captured client in one
-    // snapshot after catalog enrichment. Configured admin access is independent.
-    const guard=combineCareGuards(role,{sql:"NOT EXISTS(SELECT 1 FROM json_each(?) captured WHERE NOT EXISTS(SELECT 1 FROM care_connections c WHERE c.client_id=captured.value AND c.staff_email=? AND c.active=1 AND c.scope='coordinator'))",args:[JSON.stringify([...new Set(records.results.map(a=>a.clientId))]),user.email.toLowerCase()]});
-    const allowed=await db.prepare(`SELECT CASE WHEN ${guard.sql} THEN 1 ELSE 0 END AS allowed`).bind(...guard.args).first<{allowed:number}>();
-    if(!allowed?.allowed)throw new TrainingError('הרשאות התורים השתנו בזמן הטעינה. רעננו לפני צפייה.',403);
-   }
-   if(manage&&!coordinator)await requireAdmin(user);
+   if(manage)await requireManagementAccess(user,records.results);
    const nextOffset=manage?(records.results.length===100?offset+100:null):
     (records.results.length>traineeAppointmentPageSize?offset+traineeAppointmentPageSize:null);
    const rows=manage?records.results:records.results.slice(0,traineeAppointmentPageSize);
@@ -65,9 +73,17 @@ export function appointmentsStore(db:D1Database,adminEmails?:string,options:{cli
  }
  return {
   async calendarTarget(user:StaffIdentity,id:string,version?:number){validId(id);const row=await get(id);if(!row)throw new TrainingError('הבקשה לא נמצאה.',404);await requireAdmin(user,row.clientId);if(row.provider!=='tamir')throw new TrainingError('הבקשה אינה ייעוץ רפואי.',400);if(version!==undefined&&version!==row.version)throw new TrainingError('הבקשה עודכנה. רעננו לפני ניסיון נוסף.',409);const guard=manageGuard(user,row.clientId);if(!await db.prepare(`SELECT id FROM care_appointments WHERE id=? AND ${guard.sql}`).bind(id,...guard.args).first())throw new TrainingError('הרשאת התיאום השתנתה.',403);return project(row,user,true);},
-  async pendingCount(user:StaffIdentity){
-   await requireAdmin(user);const coordinator=!globalManager(user);const role=staffRoleGuard(user.email,'coordinator',{});const global=globalGuard(user);
-   const row=await db.prepare(`SELECT COUNT(*) n FROM care_appointments WHERE state='requested' ${coordinator?`AND ${role.sql} AND EXISTS(SELECT 1 FROM care_connections c WHERE c.client_id=care_appointments.client_id AND c.staff_email=? AND c.active=1 AND c.scope='coordinator')`:`AND ${global.sql}`}`).bind(...(coordinator?[...role.args,user.email.toLowerCase()]:global.args)).first<{n:number}>();return row?.n??0;
+  requireManagementAccess,
+  async pendingCount(user:StaffIdentity,records:readonly Pick<Appointment,'clientId'>[]=[]){
+   // The final count and permission to return the enriched page must agree.
+   const guard=managementGuard(user,records);
+   const coordinator=!globalManager(user);
+   const scope=coordinator?`AND EXISTS(SELECT 1 FROM care_connections c WHERE c.client_id=care_appointments.client_id
+    AND c.staff_email=? AND c.active=1 AND c.scope='coordinator')`:'';
+   const row=await db.prepare(`SELECT (SELECT COUNT(*) FROM care_appointments WHERE state='requested' ${scope}) AS n
+    WHERE ${guard.sql}`).bind(...(coordinator?[user.email.toLowerCase()]:[]),...guard.args).first<{n:number}>();
+   if(!row)throw accessChanged();
+   return row.n;
   },
   listPage,
   async list(user:StaffIdentity,manage=false,filters:AppointmentFilters={}){
