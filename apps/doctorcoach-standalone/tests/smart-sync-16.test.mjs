@@ -337,3 +337,30 @@ test('resuming a mixed pair requires the precise earlier result and revision, wi
   assert.equal('priorExercise' in writes[0]||'nextLoad' in writes[0],false);
  }
 });
+
+test('only the final pending load can resume from a complete mixed round of matching receipts',async()=>{
+ const active={...session,items:[item,{...item,occurrenceId:'extra'}]};
+ const first={...prepareQueuedSet('owner',active,action()),createdAt:1};
+ const second={...prepareQueuedSet('owner',active,action(0,{occurrenceId:'extra'})),createdAt:2};
+ const last=prepareQueuedSet('owner',active,action(1,{autoNextLoad:true,step:2.5}),[first,second]);
+ const partial=apply(apply(active,queuedSetPayload(first,active)),queuedSetPayload(second,active));
+ for(const variant of ['both','removed','wrong revision','duplicate','foreign key','wrong plan','bad data','changed effort','ack failed']){
+  const [a,b,c]=structuredClone([first,second,last]);
+  const prior=c.nextLoad.priorRound;
+  if(variant==='wrong revision')b.revision='replacement';
+  if(variant==='duplicate')prior[0]=prior[1];
+  if(variant==='foreign key')prior[0].key='another workout';
+  if(variant==='wrong plan')prior[0].fingerprint='another plan';
+  if(variant==='bad data')prior[0]=null;
+  if(variant==='changed effort')prior[0].desired.actualRpe=6;
+  const writes=[];
+  const replay=await reconcileWorkoutQueue('owner',partial,[],variant==='removed'?[c]:[a,b,c],async payload=>{
+   writes.push(payload);return apply(partial,payload);
+  },async q=>variant!=='ack failed'||q!==a);
+  assert.equal(replay.error,null,variant);
+  assert.equal(writes.length,1,variant);
+  assert.equal(writes[0].autoNextLoad,['both','removed'].includes(variant),variant);
+  assert.equal(writes[0].version,partial.version);
+  assert.equal('priorRound' in writes[0]||'nextLoad' in writes[0],false);
+ }
+});

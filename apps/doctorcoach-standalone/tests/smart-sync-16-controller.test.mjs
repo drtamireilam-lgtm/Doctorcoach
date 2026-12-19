@@ -1453,3 +1453,54 @@ test('a stale autosave cannot raise the next load over a pain report queued in a
  assert.equal(storage.records.size,0);
  assert.equal(s.state.writes,3);
 });
+
+for(const variant of ['lost second','blocked third','uninterrupted','manual','draft','prior pain','extra revision','missing evidence','altered evidence']){
+ test('replay of an alternating round before another bench set: '+variant,async t=>{
+  const extra={...training.defaultPrescription('goblet'),sets:3,reps:8,weight:12,targetRpe:8,occurrenceId:'extra'};
+  const s=await server(t,8,extra),storage=device(),render=mount(s,storage);
+  await render().refresh();
+  const first={...action(0,100),actualRpe:8,autoNextLoad:true,step:2.5};
+  const second={...first,exerciseId:'goblet',occurrenceId:'extra',actualRpe:9};
+  if(variant==='manual')await render().patch({...action(2,94.375),actualRpe:null,done:false});
+  const base=render().feed.active,initial=s.state.writes;
+  s.state.offline=true;await render().refresh();
+  await render().patch(first);
+  await render().patch({...second,painDuring:variant==='prior pain'?2:0});
+  await render().patch({...first,setIndex:1,actualRpe:6});
+  orderMixedEdits(storage);
+  const request=s.fetch,patches=[];
+  s.fetch=async(url,init)=>{
+   if(init.method==='PATCH'){
+    if(variant==='blocked third'&&patches.length===2)throw Error('connection interrupted');
+    patches.push(JSON.parse(init.body));
+    if(patches.length===2&&!['blocked third','uninterrupted'].includes(variant))s.state.loseResponse=true;
+   }
+   return request(url,init);
+  };
+  s.state.offline=false;
+  await mount(s,storage)().refresh();
+  assert.equal(s.state.writes-initial,variant==='uninterrupted'?3:2);
+  assert.equal(storage.records.size,variant==='blocked third'?1:variant==='uninterrupted'?0:2);
+  const tail=[...storage.records.values()].find(q=>q.setIndex===1);
+  if(variant==='missing evidence')delete tail.nextLoad.priorRound;
+  if(variant==='altered evidence')tail.nextLoad.priorRound[0].desired.weight=82;
+  if(variant==='draft'){
+   const context={ownerId:client.userId,sessionId:base.id,exerciseId:'bench',occurrenceId:'slot',setIndex:2};
+   const fields={...base.items.find(i=>i.exerciseId==='bench').results[2],targetRpe:8};
+   storage.loadWorkoutDrafts=async()=>[drafts.makeWorkoutDraft(context,fields,{...fields,weight:91.375,weightSource:'manual'})];
+  }
+  if(variant==='extra revision')await s.f.training.patch(client.userId,{id:base.id,version:base.version+2,...action(2,20),weightSource:undefined,actualRpe:null,done:false,targetRpe:9});
+  s.fetch=request;
+  const retry=mount(s,storage);await retry().refresh();
+  const reopened=mount(s,storage);await reopened().refresh();
+  const {items,completedSets}=reopened().feed.active;
+  const bench=items.find(i=>i.exerciseId==='bench'),next=bench.results[2];
+  assert.equal(s.state.writes-initial,3);assert.equal(completedSets,3);assert.equal(storage.records.size,0);
+  assert.equal(bench.results[1].actualRpe,6);
+  const resumed=['lost second','blocked third','uninterrupted'].includes(variant);
+  assert.equal(next.weight,resumed?105:variant==='manual'?94.375:20);
+  assert.equal(next.weightSource==='automatic',resumed);
+  assert.equal(next.done,false);assert.equal(next.actualRpe??null,null);
+  if(variant==='draft')assert.equal(reopened().recoverSetDraft(bench,2)?.fields.weight,91.375);
+ });
+}
