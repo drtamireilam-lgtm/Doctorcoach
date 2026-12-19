@@ -548,25 +548,25 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
    await row.locator('.completed-set-summary').waitFor();
    assert.equal(await button.getAttribute('data-pilot-pointer'),'touch');
    assert.equal(await button.getAttribute('data-pilot-click'),'yes');
-   console.log('PASS first set completed with one WebKit tap',lang,width);
   }else{
    await firstSave.click();
    await row.locator('.completed-set-summary').waitFor();
   }
+  // The optimistic summary can appear before the queued PATCH is even sent.
+  // Keep observing through the persisted result, including the precise next load.
+  await waitForTraining(page,data=>{
+   const results=data.active?.items?.[0]?.results;
+   return results?.[0]?.done===true&&results[0].actualRpe===6&&results[0].amount===workoutReps&&results[0].weight===60&&results[1].weightSource==='automatic'&&Math.abs(results[1].weight-expectedNext)<0.0001;
+  },'automatic next-set load');
   assert.deepEqual(firstWrites.filter(Boolean),[true],'exactly one first-set completion');
+  if(engine==='webkit')console.log('PASS first set completed with one WebKit tap',lang,width);
+  else console.log('PASS first set persisted with one completion request',lang,width);
  }catch(error){
   const active=(await json(page,'/api/training').catch(()=>null))?.active;
   console.error('PILOT first set diagnostic',{firstWrites,done:active?.items[0]?.results[0]?.done,
    gesture:await firstSave.evaluateAll(nodes=>nodes.map(el=>[el.dataset.pilotPointer,el.dataset.pilotClick,el.disabled]))});
   throw error;
  }finally{page.off('request',observeFirst);}
- // The UI may have applied the saved response while a read on another
- // Worker request still observes the prior version. Verify the exact persisted
- // values from a fresh GET; never accept a rounded, manual or stale load.
- await waitForTraining(page,data=>{
-  const results=data.active?.items?.[0]?.results;
-  return results?.[0]?.done===true&&results[0].actualRpe===6&&results[0].amount===workoutReps&&results[0].weight===60&&results[1].weightSource==='automatic'&&Math.abs(results[1].weight-expectedNext)<0.0001;
- },'automatic next-set load');
  session=(await json(page,'/api/training')).active;assert.equal(session.items[0].results[0].actualRpe,6);assert.equal(session.items[0].results[0].amount,workoutReps);assert.equal(session.items[0].results[0].weight,60);
  assert.equal(session.items[0].results[1].weightSource,'automatic');
  assert.ok(Math.abs(session.items[0].results[1].weight-expectedNext)<0.0001,'continuous recommendation must not be rounded to equipment increments: actual '+session.items[0].results[1].weight);
