@@ -47,13 +47,20 @@ async function previewInvite(user:StaffIdentity,payload:unknown){const p=inputRe
     ]);
     const profile:CareProfile|null=row?{userId:row.user_id,name:row.name,goal:row.goal,experience:row.experience,equipment:row.equipment,days:row.days,version:row.version,updatedAt:row.updated_at,...(access.medical?{medical:JSON.parse(row.medical_json)}:{})}:null;
     const team=(await Promise.all(connections.results.map(async c=>{const s=await staffFor(c.staff_email);return s?{id:c.id,name:s.name,role:(s.role==='clinician'&&c.medical_access?'clinician':s.role==='dietitian'&&c.nutrition_access?'dietitian':s.role==='coordinator'?'coordinator':'coach') as CareRole}:null;}))).filter((s):s is NonNullable<typeof s>=>!!s);
+    let canPlanNutrition=false;
     if(!access.self){
       const options={clientId,email:access.staff!.email,role:access.staff!.role};
       const guard=combineCareGuards(careConnectionGuard(options,config),healthConsentGuard(clientId),...(access.medical?[careConnectionGuard({...options,grant:'medical_access'},config)]:[]),...(access.nutrition?[careConnectionGuard({...options,grant:'nutrition_access'},config)]:[]));
-      const allowed=await db.prepare(`SELECT CASE WHEN ${guard.sql} THEN 1 ELSE 0 END allowed`).bind(...guard.args).first<{allowed:number}>();
+      // Match the wellness planning capability in the final permission read.
+      // An assignment alone does not establish a current professional credential.
+      const credential=access.nutrition?nutritionCredentialGuard(options.email):{sql:'0',args:[]};
+      const allowed=await db.prepare(`SELECT CASE WHEN ${guard.sql} THEN 1 ELSE 0 END allowed,
+        CASE WHEN ${credential.sql} THEN 1 ELSE 0 END canPlanNutrition`)
+        .bind(...guard.args,...credential.args).first<{allowed:number;canPlanNutrition:number}>();
       if(!allowed?.allowed)throw new TrainingError('הרשאות התיק השתנו בזמן הטעינה. רעננו לפני צפייה.',403);
+      canPlanNutrition=!!allowed.canPlanNutrition;
     }
-    const result:CareBundle={activeProgramId:activeProgram,profile,connections:team,notes:notes.results.map(n=>({...n,shared:!!n.shared})),programs:programs.results.map(({items_json,...p})=>({...p,items:JSON.parse(items_json)})),checkins:checkins.results,training,canViewMedical:access.medical,canViewNutrition:access.nutrition,viewerRole:access.staff?.role??null,canManagePrograms:access.program,canManageTeamAssignments:!access.self&&access.staff?.role==='clinician'&&isStaff(user,config.ownerProgramEmails),assignableCoaches:!access.self&&isStaff(user,config.ownerProgramEmails)?(await roster()).filter(s=>s.active&&s.role==='coach').map(({active,...s})=>s):[],week:currentWeek()};const safe=activity.sanitize(result);await activity.recheck();return safe;
+    const result:CareBundle={activeProgramId:activeProgram,profile,connections:team,notes:notes.results.map(n=>({...n,shared:!!n.shared})),programs:programs.results.map(({items_json,...p})=>({...p,items:JSON.parse(items_json)})),checkins:checkins.results,training,canViewMedical:access.medical,canViewNutrition:access.nutrition,canPlanNutrition,viewerRole:access.staff?.role??null,canManagePrograms:access.program,canManageTeamAssignments:!access.self&&access.staff?.role==='clinician'&&isStaff(user,config.ownerProgramEmails),assignableCoaches:!access.self&&isStaff(user,config.ownerProgramEmails)?(await roster()).filter(s=>s.active&&s.role==='coach').map(({active,...s})=>s):[],week:currentWeek()};const safe=activity.sanitize(result);await activity.recheck();return safe;
   }
   async function requireTeamRead(staff:CareStaff,clients:CareClient[]=[]){
     const guard=combineCareGuards(staffRoleGuard(staff.email,staff.role,config),{sql:"NOT EXISTS(SELECT 1 FROM json_each(?) captured WHERE NOT EXISTS(SELECT 1 FROM care_connections c WHERE c.client_id=captured.value AND c.staff_email=? AND c.active=1 AND c.scope='care'))",args:[JSON.stringify([...new Set(clients.map(c=>c.userId))]),staff.email]});

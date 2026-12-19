@@ -25,7 +25,7 @@ function StaffRefresh(){
  const [coach,setCoach]=React.useState(false);
  return <StaffAccessBoundary>
   <div data-private-sibling>Synthetic staff-only detail</div>
-  <StaffFileAccess access={{viewerRole:coach?'coach':'clinician',canViewMedical:medical,canViewNutrition:false}}>
+  <StaffFileAccess access={{viewerRole:coach?'coach':'clinician',canViewMedical:medical,canViewNutrition:false,canPlanNutrition:false}}>
    <input data-private-draft/>
    <button data-change-grant onClick={()=>setMedical(false)}>Remove medical access</button>
    <button data-change-role onClick={()=>setCoach(true)}>Change role</button>
@@ -35,6 +35,8 @@ function StaffRefresh(){
 createRoot(document.getElementById('root')!).render(<LanguageProvider><main style={{maxWidth:960,margin:'auto',padding:16}}>
  {new URLSearchParams(location.search).has('refresh')?<StaffRefresh/>:new URLSearchParams(location.search).has('staff')?<StaffAccessBoundary>
   <div data-private-sibling>Synthetic staff-only detail</div>
-  <WellnessWorkspace clientId="synthetic-patient" mode="nutrition" initialNutritionTab="followup"/>
+  <StaffFileAccess access={{viewerRole:'dietitian',canViewMedical:false,canViewNutrition:true,canPlanNutrition:true}}>
+   <WellnessWorkspace clientId="synthetic-patient" mode="nutrition" initialNutritionTab="followup"/>
+  </StaffFileAccess>
  </StaffAccessBoundary>:pre?<PreWorkoutReadiness ownerId="synthetic-A" onBlocked={()=>{}} disabled={false} onPending={()=>{}}/>:<WellnessWorkspace mode={new URLSearchParams(location.search).has("nutrition")?"nutrition":"recovery"} initialTab="readiness"/>}
 </main></LanguageProvider>);

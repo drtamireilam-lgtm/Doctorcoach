@@ -17,7 +17,7 @@ for(const engine of (process.env.DC_ENGINES??'chromium,webkit').split(',')){
    page.on('pageerror',e=>errors.push(e.message));
    page.setDefaultTimeout(5000);
    let ownerId='synthetic-A',status=503;
-   let staff=false,revoked=false,release;
+   let staff=false,revoked=false,qualified=true,release;
    const pendingSave=new Promise(resolve=>{release=resolve;});
    await page.route('**/*',async r=>{
     const url=new URL(r.request().url());
@@ -27,7 +27,7 @@ for(const engine of (process.env.DC_ENGINES??'chromium,webkit').split(',')){
     if(asset)return r.fulfill({contentType:url.pathname.endsWith('.js')?'application/javascript':'text/css',body:asset.text});
     if(url.pathname!=='/api/wellness')return r.abort();
     if(staff){
-     const file={viewerId:'synthetic-dietitian',self:false,canNutrition:true,canFollowup:true,canDocumentVisit:true,today:'2026-12-01',records:[]};
+     const file={viewerId:'synthetic-dietitian',self:false,canNutrition:true,canPlan:qualified,canFollowup:qualified,canDocumentVisit:qualified,today:'2026-12-01',records:[]};
      if(r.request().method()==='POST'){
       writes.push(r.request().postDataJSON());
       await pendingSave;
@@ -108,6 +108,23 @@ for(const engine of (process.env.DC_ENGINES??'chromium,webkit').split(',')){
    assert.equal(writes.length,4);
    assert.equal(writes[3].clientId,'synthetic-patient');
    assert.equal(writes[3].expectedViewerId,'synthetic-dietitian');
+   revoked=false;
+   for(const action of ['refresh','save']){
+    qualified=true;
+    await page.goto(origin+'/?staff=1&lang='+lang);
+    await visit.locator('textarea').first().fill('Synthetic credential test');
+    await visit.locator('textarea').nth(1).fill('Synthetic discussion');
+    // Simulate a 200 response with narrower access, including a write that
+    // succeeded before the credential was withdrawn during response assembly.
+    const count=writes.length;
+    qualified=false;
+    if(action==='refresh')await refresh.click();
+    else await visit.locator('button[type=submit]').click();
+    await denied.waitFor();
+    assert.equal(await sibling.count(),0);
+    assert.equal(await visit.count(),0);
+    assert.equal(writes.length,count+(action==='save'?1:0));
+   }
    for(const change of ['grant','role']){
     await page.goto(origin+'/?refresh='+change+'&lang='+lang);
     const draft=page.locator('[data-private-draft]');

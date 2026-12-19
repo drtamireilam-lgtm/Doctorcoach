@@ -332,6 +332,27 @@ try{
   await staffFollowup.locator('dd').getByText(visitSummary,{exact:true}).waitFor();
   assert.equal(await visitDraft.inputValue(),'');
   console.log('PASS',lang,'same access preserves unsaved fields, narrower access on HTTP 200 removes staff file and draft');
+  // The care assignment and nutrition grant remain valid when the credential lapses.
+  const credential=active=>r.db.prepare('UPDATE nutrition_credentials SET active=? WHERE email=?').bind(active,diet.email).run();
+  for(const source of ['file','wellness']){
+   await visitDraft.fill('SYNTHETIC credential change');
+   await credential(0);
+   const limited=await diet.json('/api/wellness?client='+actor.id);
+   assert.equal(limited.canNutrition,true);
+   assert.equal(limited.canPlan,false);
+   assert.equal(limited.canDocumentVisit,false);
+   assert.ok(!limited.records.some(x=>x.data.summary===visitSummary));
+   if(source==='file')await refreshFile(true);
+   else await page.locator('#staff-file-nutrition-followup .workspace-actions button.icon-only').click();
+   await page.locator('[data-staff-access-denied]').waitFor({timeout:5000});
+   assert.equal(await page.getByText(visitSummary,{exact:true}).count(),0);
+   assert.equal(await page.locator('#staff-file-tab-nutrition, #staff-file-personal-nutrition-plan').count(),0);
+   await credential(1);
+   await page.reload();
+   await staffFollowup.locator('dd').getByText(visitSummary,{exact:true}).waitFor();
+   assert.equal(await visitDraft.inputValue(),'');
+   console.log('PASS',lang,source,'credential withdrawn without changing the assignment, all private panels closed');
+  }
   // Revoke only the disposable local assignment while a second visit is being edited.
   const deniedSummary='SYNTHETIC denied visit '+lang;
   await staffFollowup.getByLabel(lang==='he'?'הערכה וסיכום המפגש':'Assessment and visit summary').fill(deniedSummary);
