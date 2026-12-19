@@ -119,10 +119,16 @@ async function previewInvite(user:StaffIdentity,payload:unknown){const p=inputRe
     async acceptInvite(user:StaffIdentity,payload:unknown){
       const p=inputRecord(payload);if(p.consent!==true)throw new TrainingError('יש לאשר שיתוף עם הצוות המוצג.');
       const invite=await previewInvite(user,p);await requireHealthConsent(db,user.userId);
+      // The API requires the displayed roster. Only server-resolved grants are written.
+      const expected=p.expectedStaff;
+      if(expected!==undefined&&(!Array.isArray(expected)||expected.length!==invite.staff.length||
+        invite.staff.some((s,i)=>expected[i]?.email!==s.email||expected[i]?.name!==s.name||expected[i]?.role!==s.role))){
+        throw new TrainingError('הרכב הצוות השתנה. בדקו שוב את ההזמנה.',403);
+      }
       const stored=await db.prepare('SELECT staff_json,consumed_by FROM care_invites WHERE hash=?').bind(invite.hash).first<{staff_json:string;consumed_by:string|null}>();
       const original=JSON.parse(stored!.staff_json) as CareStaff[],staff=invite.staff;
       const current=await Promise.all(original.map(s=>staffFor(s.email)));
-      if(current.some((s,i)=>!s||(original[i].role===s.role?s.role:'coach')!==staff[i]?.role))throw new TrainingError('הרכב הצוות השתנה. בקשו הזמנה חדשה.',403);
+      if(current.length!==staff.length||current.some((s,i)=>!s||s.email!==staff[i]?.email||s.name!==staff[i]?.name||(original[i].role===s.role?s.role:'coach')!==staff[i]?.role))throw new TrainingError('הרכב הצוות השתנה. בקשו הזמנה חדשה.',403);
       const guard=combineCareGuards(...(current as CareStaff[]).map(s=>staffRoleGuard(s.email,s.role,config)),healthConsentGuard(user.userId),{sql:'EXISTS(SELECT 1 FROM care_profiles WHERE user_id=?)',args:[user.userId]});
       const at=now(),gate=`EXISTS(SELECT 1 FROM care_invites WHERE hash=? AND staff_json=? AND consumed_by IS NULL AND expires_at>? AND (target_client_id IS NULL OR target_client_id=?)) AND ${guard.sql}`;
       const args=[invite.hash,stored!.staff_json,at,user.userId,...guard.args];

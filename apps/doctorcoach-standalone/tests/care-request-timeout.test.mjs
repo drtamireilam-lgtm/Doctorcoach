@@ -64,10 +64,10 @@ for(const path of ['/api/care','/api/care/team','/api/care/team?client=synthetic
   });
  });
 }
-for(const action of ['note','reviewCheckin','checkin'])for(const status of [401,403])test(action+' denial '+status+' closes the file without waiting on the error body',async()=>{
+for(const action of ['note','reviewCheckin','checkin','previewInvite','acceptInvite','revoke'])for(const status of [401,403])test(action+' denial '+status+' closes the file without waiting on the error body',async()=>{
  let parsed=false;
  const fetcher=async()=>({ok:false,status,json:async()=>{parsed=true;return {error:'synthetic detail'};}});
- await assert.rejects(careRequest(action==='checkin'?'/api/care':'/api/care/team',{action},'POST',{fetcher}),e=>e.status===status);
+ await assert.rejects(careRequest(action==='note'||action==='reviewCheckin'?'/api/care/team':'/api/care',{action},'POST',{fetcher}),e=>e.status===status);
  assert.equal(parsed,false);
 });
 for(const status of [401,403])test('intake save handles '+status+' before reading the error body',async()=>{
