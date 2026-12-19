@@ -53,8 +53,8 @@ for(const status of [401,403])for(const method of ['GET','POST']){
   assert.equal(reads,0);
  });
 }
-for(const path of ['/api/care/team','/api/care/team?client=synthetic'])for(const status of [401,403]){
- test(path+' clears the staff view on '+status+' even if the body never arrives',async()=>{
+for(const path of ['/api/care','/api/care/team','/api/care/team?client=synthetic'])for(const status of [401,403]){
+ test(path+' clears the private view on '+status+' even if the body never arrives',async()=>{
   const current={...emptyResource(path),data:{private:'synthetic'},loading:false};
   const fetcher=async()=>({ok:false,status,json:()=>new Promise(()=>{})});
   await assert.rejects(careRequest(path,undefined,'GET',{timeoutMs:20,fetcher}),e=>{
@@ -64,9 +64,9 @@ for(const path of ['/api/care/team','/api/care/team?client=synthetic'])for(const
   });
  });
 }
-for(const action of ['note','reviewCheckin'])for(const status of [401,403])test('staff '+action+' denial '+status+' closes the file without waiting on the error body',async()=>{
+for(const action of ['note','reviewCheckin','checkin'])for(const status of [401,403])test(action+' denial '+status+' closes the file without waiting on the error body',async()=>{
  let parsed=false;
  const fetcher=async()=>({ok:false,status,json:async()=>{parsed=true;return {error:'synthetic detail'};}});
- await assert.rejects(careRequest('/api/care/team',{action,expectedViewerId:'synthetic'},'POST',{fetcher}),e=>e.status===status);
+ await assert.rejects(careRequest(action==='checkin'?'/api/care':'/api/care/team',{action},'POST',{fetcher}),e=>e.status===status);
  assert.equal(parsed,false);
 });

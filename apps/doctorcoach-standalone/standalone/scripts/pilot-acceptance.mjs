@@ -911,7 +911,10 @@ async function rolesAndCalendar(r,page,owner,sessionId,lang,width){
  const teamNote={action:'note',expectedViewerId:view.viewerId,clientId:a.id,id:randomUUID(),kind:'training',content:'SYNTHETIC TEAM INTERNAL TRAINING NOTE',shared:false};
  await coach.json('/api/care/team',teamNote);
  const weeklyId=randomUUID();
- await a.json('/api/care',{action:'checkin',id:weeklyId,sessions:2,pain:0,functionScore:8,effort:6,content:'SYNTHETIC weekly report'});
+ const weeklyReport={action:'checkin',expectedOwnerId:a.id,id:weeklyId,sessions:2,pain:0,functionScore:8,effort:6,content:'SYNTHETIC weekly report'};
+ assert.equal((await b.request('/api/care',weeklyReport)).status,403);
+ assert.equal(await r.db.prepare('SELECT id FROM care_checkins WHERE id=?').bind(weeklyId).first(),null);
+ await a.json('/api/care',weeklyReport);
  const weeklyReply={action:'reviewCheckin',expectedViewerId:view.viewerId,clientId:a.id,id:weeklyId,response:'SYNTHETIC first coach reply'};
  await manage(r,owner,'a','coachB');assert.equal((await other.json('/api/care/draft?client='+a.id)).draft,null,'new coach cannot read previous coach private draft');
  assert.equal((await coach.request('/api/care/draft?client='+a.id)).status,403,'old logged-in coach is revoked immediately');

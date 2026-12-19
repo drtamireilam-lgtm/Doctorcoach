@@ -14,7 +14,8 @@ try{
   await r.db.prepare("INSERT INTO care_connections(id,client_id,staff_email,medical_access,nutrition_access,active,created_at,scope) VALUES(?,?,?,0,0,1,?,'care')").bind(randomUUID(),clientId,staff.email,new Date().toISOString()).run();
   assert.equal((await staff.json('/api/care/team?client='+clientId)).viewerRole,'coach');
  }
- const trainee=r.actor('a');
+ const trainee=r.actor('a'),other=r.actor('b');
+ await other.login();
  await trainee.login();
  const notes=content=>r.db.prepare('SELECT author_id FROM care_notes WHERE client_id=? AND content=?').bind(clientId,content).all();
  const engine=process.env.DC_PILOT_ENGINE??'chromium';
@@ -31,8 +32,8 @@ try{
    if(new URL(route.request().url()).origin!==origin){errors.push('External request');return route.abort();}
    await route.continue();
   });
-  const switchTo=async staff=>{
-   const name='__Host-dc_session',cookie=staff.cookies.split('; ').find(v=>v.startsWith(name+'='));
+  const switchTo=async actor=>{
+   const name='__Host-dc_session',cookie=actor.cookies.split('; ').find(v=>v.startsWith(name+'='));
    assert.ok(cookie);
    await context.addCookies([{name,value:cookie.slice(name.length+1),url:origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
   };
@@ -41,8 +42,54 @@ try{
    const [res]=await Promise.all([page.waitForResponse(res=>res.request().method()==='POST'&&new URL(res.url()).pathname==='/api/care/team'),page.locator(panel+' form button.primary').click()]);
    return res.status();
   };
-  const id=randomUUID(),panel='#staff-file-tab-checkins',reply=page.locator(panel+' textarea');
-  await trainee.json('/api/care',{action:'checkin',id,sessions:2,pain:0,functionScore:8,effort:6,content:'SYNTHETIC week '+lang});
+  const weekly=page.locator('.care-workspace form'),field=weekly.locator('textarea');
+  const denied=page.locator('[data-care-account-changed]');
+  const openWeekly=async()=>{
+   await page.locator('[data-file-section=checkins]').click();
+   assert.equal(await field.inputValue(),'');
+  };
+  const send=async()=>{
+   const [res]=await Promise.all([page.waitForResponse(res=>res.request().method()==='POST'&&new URL(res.url()).pathname==='/api/care'),weekly.locator('button.primary').click()]);
+   return res;
+  };
+  const rows=()=>r.db.prepare('SELECT client_id,content FROM care_checkins').all();
+  await switchTo(trainee);
+  await page.goto(origin+'/?lang='+lang+'#care');
+  await openWeekly();
+  const contentA='SYNTHETIC private check-in '+lang;
+  await field.fill(contentA);
+  await switchTo(other);
+  const stale=await send();
+  assert.deepEqual((await rows()).results,[],'A weekly report must never be filed under another trainee');
+  assert.equal(stale.status(),403);
+  await denied.waitFor();
+  assert.equal(await page.locator('.care-workspace').count(),0);
+  await page.reload();
+  await openWeekly();
+  await field.fill('SYNTHETIC other trainee');
+  const refresh=page.locator('.care-workspace .workspace-heading button.secondary');
+  await switchTo(trainee);
+  await refresh.click();
+  await denied.waitFor();
+  assert.equal(await field.count(),0);
+  await page.reload();
+  await openWeekly();
+  await field.fill(contentA);
+  await Promise.all([page.waitForResponse(res=>new URL(res.url()).pathname==='/api/care'),refresh.click()]);
+  assert.equal(await field.inputValue(),contentA);
+  const ok=await send();
+  assert.equal(ok.status(),200);
+  const payload=ok.request().postDataJSON();
+  assert.equal(payload.expectedOwnerId,clientId);
+  const {id,expectedOwnerId,...fields}=payload;
+  assert.equal((await other.request('/api/care',{...fields,id:randomUUID()})).status,403);
+  await trainee.json('/api/care',payload);
+  assert.deepEqual((await rows()).results,[{client_id:clientId,content:contentA}]);
+  await page.locator('.care-workspace article').getByText(contentA,{exact:true}).waitFor();
+  assert.deepEqual((await other.json('/api/care')).checkins,[]);
+  console.log('PASS',engine,lang,'trainee check-in protected on save and refresh, one report after retry');
+  await page.goto('about:blank');
+  const panel='#staff-file-tab-checkins',reply=page.locator(panel+' textarea');
   const review=()=>r.db.prepare('SELECT reviewer,response,reviewed_at FROM care_checkins WHERE id=?').bind(id).first();
   await switchTo(a);
   await page.goto(origin+'/?lang='+lang+'#team?client='+clientId+'&tab=checkins');
