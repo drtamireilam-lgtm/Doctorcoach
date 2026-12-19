@@ -18,9 +18,10 @@ export async function careRequest<T>(url:string,body?:unknown,method='POST',opti
   }catch{
    throw new CareRequestError('אין חיבור לשרת. הנתונים נשארו בטופס; נסו שוב.',0);
   }
-  // The status alone invalidates the displayed wellness file. A stalled error
+  // The status alone invalidates the displayed wellness or staff file. A stalled error
   // body must not turn a denial into a recoverable read timeout or hung save.
-  if((response.status===401||response.status===403)&&(url==='/api/wellness'||url.startsWith('/api/wellness?'))){
+  const path=url.split('?',1)[0];
+  if((response.status===401||response.status===403)&&(path==='/api/wellness'||(read&&path==='/api/care/team'))){
    throw new CareRequestError(response.status===401?'החיבור לחשבון פג. התחברו מחדש כדי להמשיך.':'אין הרשאה לגשת למידע הזה.',response.status);
   }
   const data=await response.json().catch(()=>null) as (T&{error?:string})|null;

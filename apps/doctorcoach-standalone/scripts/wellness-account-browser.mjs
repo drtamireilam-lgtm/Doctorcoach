@@ -108,6 +108,15 @@ for(const engine of (process.env.DC_ENGINES??'chromium,webkit').split(',')){
    assert.equal(writes.length,4);
    assert.equal(writes[3].clientId,'synthetic-patient');
    assert.equal(writes[3].expectedViewerId,'synthetic-dietitian');
+   for(const change of ['grant','role']){
+    await page.goto(origin+'/?refresh='+change+'&lang='+lang);
+    const draft=page.locator('[data-private-draft]');
+    await draft.fill('Synthetic clinical draft');
+    await page.locator('[data-change-'+change+']').click();
+    await denied.waitFor();
+    assert.equal(await draft.count(),0);
+    assert.equal(await sibling.count(),0);
+   }
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    assert.deepEqual(errors,[]);
    console.log('PASS',engine,lang,width);

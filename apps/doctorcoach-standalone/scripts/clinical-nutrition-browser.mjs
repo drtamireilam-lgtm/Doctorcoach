@@ -304,6 +304,34 @@ try{
   await staffFollowup.getByLabel(lang==='he'?'המלצות שתועדו במפגש':'Recommendations documented at the visit').fill('SYNTHETIC documented discussion');
   await staffFollowup.locator('form button[type=submit]').click();await staffFollowup.locator('dd').getByText(visitSummary,{exact:true}).waitFor();
   assert.ok((await actor.json('/api/wellness')).records.some(x=>x.kind==='nutritionVisit'&&x.data.summary===visitSummary));
+  // The dietitian keeps the care assignment. A successful file read can still remove a grant.
+  const setNutrition=grant=>r.db.prepare('UPDATE care_connections SET nutrition_access=? WHERE client_id=? AND staff_email=?').bind(grant,actor.id,diet.email).run();
+  const refreshFile=async expected=>{
+   const [file]=await Promise.all([
+    page.waitForResponse(res=>res.request().method()==='GET'&&new URL(res.url()).pathname==='/api/care/team'&&new URL(res.url()).searchParams.get('client')===actor.id),
+    page.locator('.workspace-heading > button.secondary').first().click(),
+   ]);
+   assert.equal(file.status(),200);
+   const bundle=await file.json();
+   assert.equal(bundle.viewerRole,'dietitian');
+   assert.equal(bundle.canViewNutrition,expected);
+  };
+  const visitDraft=staffFollowup.getByLabel(lang==='he'?'הערכה וסיכום המפגש':'Assessment and visit summary');
+  await visitDraft.fill('SYNTHETIC unsaved');
+  await refreshFile(true);
+  await setNutrition(0);
+  assert.equal((await diet.json('/api/wellness?client='+actor.id)).canNutrition,false);
+  assert.equal(await visitDraft.inputValue(),'SYNTHETIC unsaved');
+  await refreshFile(false);
+  await staffFollowup.waitFor({state:'detached',timeout:5000});
+  assert.equal(await page.getByText(visitSummary,{exact:true}).count(),0);
+  assert.equal(await page.locator('#staff-file-tab-nutrition, #staff-file-personal-nutrition-plan').count(),0);
+  await page.locator('[data-staff-access-denied]').waitFor();
+  await setNutrition(1);
+  await page.reload();
+  await staffFollowup.locator('dd').getByText(visitSummary,{exact:true}).waitFor();
+  assert.equal(await visitDraft.inputValue(),'');
+  console.log('PASS',lang,'same access preserves unsaved fields, narrower access on HTTP 200 removes staff file and draft');
   // Revoke only the disposable local assignment while a second visit is being edited.
   const deniedSummary='SYNTHETIC denied visit '+lang;
   await staffFollowup.getByLabel(lang==='he'?'הערכה וסיכום המפגש':'Assessment and visit summary').fill(deniedSummary);

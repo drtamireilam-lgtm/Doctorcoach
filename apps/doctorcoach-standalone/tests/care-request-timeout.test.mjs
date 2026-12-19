@@ -53,3 +53,14 @@ for(const status of [401,403])for(const method of ['GET','POST']){
   assert.equal(reads,0);
  });
 }
+for(const path of ['/api/care/team','/api/care/team?client=synthetic'])for(const status of [401,403]){
+ test(path+' clears the staff view on '+status+' even if the body never arrives',async()=>{
+  const current={...emptyResource(path),data:{private:'synthetic'},loading:false};
+  const fetcher=async()=>({ok:false,status,json:()=>new Promise(()=>{})});
+  await assert.rejects(careRequest(path,undefined,'GET',{timeoutMs:20,fetcher}),e=>{
+   assert.equal(e.status,status);
+   assert.equal(failedResource(current,path,e.message,e.status).data,null);
+   return true;
+  });
+ });
+}

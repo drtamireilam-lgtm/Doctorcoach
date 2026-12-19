@@ -1,6 +1,7 @@
 'use client';
 import {createContext,useCallback,useContext,useEffect,useState,type ReactNode} from 'react';
 import {careRequest,CareRequestError} from '../hooks/use-care';
+import type {CareBundle} from '../lib/care';
 import type {WellnessBundle} from '../lib/wellness';
 import {useLanguage} from './language-provider';
 
@@ -20,6 +21,19 @@ export function StaffAccessBoundary({children}:{children:ReactNode}){
   <button type="button" className="button secondary" onClick={()=>window.location.reload()}>{en?'Reload':'טעינה מחדש'}</button>
  </section>;
  return <StaffDenial.Provider value={block}>{children}</StaffDenial.Provider>;
+}
+
+// A successful refresh of an assigned file can narrow access without a 403.
+// Child panels keep their own responses and drafts, so invalidate the entire
+// staff view when the file's access changes. ClientWorkspace is keyed by patient.
+type FileAccess=Pick<CareBundle,'viewerRole'|'canViewMedical'|'canViewNutrition'>;
+export function StaffFileAccess({access,children}:{access:FileAccess;children:ReactNode}){
+ const block=useContext(StaffDenial);
+ const {viewerRole,canViewMedical,canViewNutrition}=access;
+ const [initial]=useState({viewerRole,canViewMedical,canViewNutrition});
+ const changed=initial.viewerRole!==viewerRole||initial.canViewMedical!==canViewMedical||initial.canViewNutrition!==canViewNutrition;
+ useEffect(()=>{if(changed)block?.();},[changed,block]);
+ return changed?null:children;
 }
 
 export function useWellnessSave(){
