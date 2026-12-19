@@ -910,11 +910,16 @@ async function rolesAndCalendar(r,page,owner,sessionId,lang,width){
  assert.equal(view.viewerId,coach.id);
  const teamNote={action:'note',expectedViewerId:view.viewerId,clientId:a.id,id:randomUUID(),kind:'training',content:'SYNTHETIC TEAM INTERNAL TRAINING NOTE',shared:false};
  await coach.json('/api/care/team',teamNote);
+ const weeklyId=randomUUID();
+ await a.json('/api/care',{action:'checkin',id:weeklyId,sessions:2,pain:0,functionScore:8,effort:6,content:'SYNTHETIC weekly report'});
+ const weeklyReply={action:'reviewCheckin',expectedViewerId:view.viewerId,clientId:a.id,id:weeklyId,response:'SYNTHETIC first coach reply'};
  await manage(r,owner,'a','coachB');assert.equal((await other.json('/api/care/draft?client='+a.id)).draft,null,'new coach cannot read previous coach private draft');
  assert.equal((await coach.request('/api/care/draft?client='+a.id)).status,403,'old logged-in coach is revoked immediately');
  const staleNote={...teamNote,id:randomUUID(),content:'SYNTHETIC UNCOMMITTED COACH NOTE'};
  assert.equal((await other.request('/api/care/team',staleNote)).status,403);
  assert.equal(await r.db.prepare('SELECT id FROM care_notes WHERE id=?').bind(staleNote.id).first(),null);
+ assert.equal((await other.request('/api/care/team',weeklyReply)).status,403);
+ assert.deepEqual(await r.db.prepare('SELECT reviewer,response,reviewed_at FROM care_checkins WHERE id=?').bind(weeklyId).first(),{reviewer:null,response:'',reviewed_at:null});
  const after=await other.json('/api/care/team?client='+a.id);assert.ok(!JSON.stringify(after).includes('SYNTHETIC PRIVATE CLINICAL'));assert.ok(!JSON.stringify(after).includes('SYNTHETIC OLD COACH PRIVATE DRAFT'));assert.ok(JSON.stringify(after).includes('SYNTHETIC TEAM INTERNAL TRAINING NOTE'),'internal training notes belong to the assigned care team');assert.ok(!JSON.stringify(await a.json('/api/care')).includes('SYNTHETIC TEAM INTERNAL TRAINING NOTE'));
  check(stage,{ownerProfessionalRole:'physician',separateOwnerGrant:true});
 

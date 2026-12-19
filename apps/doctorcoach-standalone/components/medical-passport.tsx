@@ -1,5 +1,5 @@
 'use client';
-import {useStaffNote} from './wellness-account';
+import {useStaffDraft} from './wellness-account';
 import {DocumentRetention} from './document-retention';
 import {MedicalLabCenter} from './medical-lab-center';
 import {useEffect,useState} from 'react';
@@ -17,7 +17,7 @@ import {printReport,type PrintSection} from '../lib/print-report';
 import {requestId} from '../lib/request-id';
 type PassportSection='patient'|'injuries'|'professional'|'documents'|'export'|'labs';
 export function MedicalPassportPanel({clientId,onEditProfile,documentsOpen=false,initialSection,initialRecordId}:{clientId?:string;onEditProfile?:()=>void;documentsOpen?:boolean;initialSection?:PassportSection;initialRecordId?:string}){
- const saveNote=useStaffNote();
+ const saveNote=useStaffDraft('note');
  const {language}=useLanguage(),r=useCareResource<MedicalPassport>('/api/passport'+(clientId?'?client='+encodeURIComponent(clientId):'')),a=useCareAction(),[allergies,setAllergies]=useState<string|null>(null),[note,setNote]=useState(''),[sections,setSections]=useState<string[]>([]),[selected,setSelected]=useState<PassportSection>(initialSection??(documentsOpen?'documents':'patient')),d=r.data;
  const en=language==='en',label=(he:string,english:string)=>en?english:he;
  // Focus only a record actually present in the authorized passport response.

@@ -39,13 +39,17 @@ export function StaffFileAccess({access,rosterViewerId,children}:{access:FileAcc
  return changed?null:<StaffFileContext.Provider value={initial}>{children}</StaffFileContext.Provider>;
 }
 
-export function useStaffNote(){
+type StaffDraft={
+ note:{clientId:string;id:string;kind:string;content:string;shared:boolean;mentionEmail?:string};
+ reviewCheckin:{clientId:string;id:string;response:string};
+};
+export function useStaffDraft<Action extends keyof StaffDraft>(action:Action){
  const file=useContext(StaffFileContext);
  const block=useContext(StaffDenial);
- return async (note:{clientId:string;id:string;kind:string;content:string;shared:boolean;mentionEmail?:string})=>{
+ return async (draft:StaffDraft[Action])=>{
   try{
    if(!file?.viewerId)throw new CareRequestError('יש לטעון מחדש.',403);
-   return await careRequest('/api/care/team',{...note,action:'note',expectedViewerId:file.viewerId});
+   return await careRequest('/api/care/team',{...draft,action,expectedViewerId:file.viewerId});
   }catch(e){
    if(e instanceof CareRequestError&&(e.status===401||e.status===403))block?.();
    throw e;

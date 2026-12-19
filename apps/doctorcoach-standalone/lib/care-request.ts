@@ -21,7 +21,7 @@ export async function careRequest<T>(url:string,body?:unknown,method='POST',opti
   // The status alone invalidates the displayed wellness or staff file. A stalled error
   // body must not turn a denial into a recoverable read timeout or hung save.
   const path=url.split('?',1)[0];
-  const staffFile=path==='/api/care/team'&&(read||(body&&typeof body==='object'&&'action' in body&&body.action==='note'));
+  const staffFile=path==='/api/care/team'&&(read||(body&&typeof body==='object'&&'action' in body&&(body.action==='note'||body.action==='reviewCheckin')));
   if((response.status===401||response.status===403)&&(path==='/api/wellness'||staffFile)){
    throw new CareRequestError(response.status===401?'החיבור לחשבון פג. התחברו מחדש כדי להמשיך.':'אין הרשאה לגשת למידע הזה.',response.status);
   }
