@@ -1,4 +1,5 @@
 import {checkLocalPackRecovery} from './local-dictation-recovery.mjs';
+import {checkQueueFallback} from './workout-queue-fallback.mjs';
 // Synthetic isolated React + real Chromium IndexedDB + SQLite training store.
 // Never accesses any real account or live application.
 import assert from 'node:assert/strict';
@@ -1587,6 +1588,7 @@ try{
   await tabs.close();
   console.log('PASS: home check-in retained competing scores on refresh and stale save, then advanced without carrying over the draft.',language);
  }
+ await checkQueueFallback({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
  // The page is already offline before reconnect. Observe the failed PATCH
  // before checking the post-replay state, even if the queue size is unchanged.
  const reconnectWithLostReceipt=async(entry,remaining)=>{

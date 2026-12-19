@@ -1552,3 +1552,40 @@ for(const variant of ['lost first','lost second','blocked second','blocked third
   if(variant==='draft')assert.equal(reopened().recoverSetDraft(a,2)?.fields.weight,91.375);
  });
 }
+
+for(const variant of ['completion','correction','unreadable','empty','other session','other account','manual next']){
+ test('direct set save after a failed queue transaction: '+variant,async t=>{
+  const s=await server(t),storage=device(),editor=mount(s,storage),stale=mount(s,storage);
+  await editor().refresh();
+  const edit={...action(0,100),actualRpe:8,autoNextLoad:true,step:2.5};
+  if(variant==='correction')await editor().patch(edit);
+  await stale().refresh();
+  const base=editor().feed.active,initial=s.state.writes;
+  const blocked=['completion','correction','unreadable'].includes(variant);
+  if(blocked||variant==='manual next'){
+   s.state.offline=true;await editor().refresh();
+   await editor().patch(variant==='manual next'?action(1,93.125):{...edit,actualRpe:9});
+   s.state.offline=false;
+  }else if(variant!=='empty'){
+   const session=variant==='other session'?{...base,id:'another'}:base;
+   await storage.queueWorkoutSet(domain.prepareQueuedSet(variant==='other account'?'other':client.userId,session,edit));
+  }
+  const revision=[...storage.records.values()][0]?.revision;
+  const read=storage.queuedWorkoutSets;
+  storage.queueWorkoutSet=async()=>{throw Error('transaction aborted');};
+  if(variant==='unreadable')storage.queuedWorkoutSets=async()=>{throw Error('read failed');};
+  const saved=await stale().patch({...edit,actualRpe:6});
+  assert.equal(s.state.writes-initial,blocked?0:1);
+  assert.equal(saved===null,blocked);
+  assert.equal([...storage.records.values()][0]?.revision,revision);
+  if(variant==='unreadable')assert.equal(stale().syncIssue,true);
+  else if(blocked)assert.equal(stale().queuedSets[0].revision,revision);
+  storage.queuedWorkoutSets=read;
+  await editor().refresh();await stale().refresh();
+  const [first,next]=stale().feed.active.items[0].results;
+  assert.equal(first.actualRpe,blocked?9:6);
+  assert.equal(next.weight,blocked?97.5:variant==='manual next'?93.125:105);
+  assert.equal(s.state.writes-initial,variant==='manual next'?2:1);
+  assert.equal(storage.records.size,variant.startsWith('other')?1:0);
+ });
+}

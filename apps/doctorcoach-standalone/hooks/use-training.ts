@@ -542,25 +542,26 @@ export function useTraining() {
         if(stored&&stored.revision!==cached?.revision&&sessionDraftMode(ctx.ownerId,session,stored)!=='synced')return draftChanged();
       }catch{ /* Keep ordinary server saves available when device storage is unavailable. */ }
     }
-    if(ctx&&onStarted){
-      // Autosave bypasses queueWorkoutSet's unique key. A second tab may
-      // have completed this row offline since the last bootstrap.
+    // Both autosave and the online fallback bypass the queue's unique key.
+    // A failed write transaction doesn't tell us whether another tab saved this set.
+    const canSaveDirectly=async(ownerId:string,key:string)=>{
       try{
-        const records=await queuedWorkoutSets(ctx.ownerId,'if-supported');
-        const key=cachedSetKey(ctx);
+        const records=await queuedWorkoutSets(ownerId,'if-supported');
         if(records.some(q=>q.key===key)){
           replaceQueue(records);
           setNotice('הסט כבר נשמר במכשיר בחלון אחר. סנכרנו לפני עריכה.');
-          return null;
+          return false;
         }
+        return true;
       }catch{
         // Mark this attempt failed so the debounce cannot retry indefinitely.
-        onStarted();
+        onStarted?.();
         setSyncIssue(true);
         setNotice('לא ניתן לקרוא את תור הסנכרון במכשיר. בדקו את החיבור או שטח האחסון.');
-        return null;
+        return false;
       }
-    }
+    };
+    if(ctx&&onStarted&&!await canSaveDirectly(ctx.ownerId,cachedSetKey(ctx)))return null;
     let queued:QueuedSet|undefined,queueReadable=true;
     if(explicitSet){
       const record=prepareQueuedSet(feed.ownerId,session,action,queueRef.current);
@@ -572,6 +573,7 @@ export function useTraining() {
         if(!queueRef.current.some(q=>q.key===record.key&&q.revision===record.revision)){setNotice('התור השתנה בחלון אחר. סנכרנו לפני עריכה.');return null;}
       }catch{
         if(offlineRef.current||queueRef.current.some(q=>q.sessionId===session.id)){setNotice('לא ניתן לשמור במכשיר. הסט נשאר במסך; אל תסגרו את האפליקציה.');return null;}
+        if(!await canSaveDirectly(record.ownerId,record.key))return null;
         setNotice('שמירה מקומית אינה זמינה. מנסים לשמור ישירות לשרת.');
       }
       if(queued&&(offlineRef.current||queueRef.current.some(q=>q.sessionId===session.id&&q.key!==queued!.key))){
