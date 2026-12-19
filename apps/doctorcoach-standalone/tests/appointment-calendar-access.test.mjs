@@ -151,3 +151,28 @@ test('appointment creation needs an exact owner even on first use and retry',asy
  assert.equal((await f.post('create',{...payload,expectedOwnerId:stranger.userId})).status,401);
  assert.equal(f.sql.prepare('SELECT count(*) n FROM care_appointments WHERE id=?').get(payload.id).n,1);
 });
+
+test('staff paging checks scope before counting more visits and sends only the visible page to Calendar',async t=>{
+ const f=await fixture(t);
+ // Give the first client 100 requests and the second one scheduled visit.
+ const insert=f.sql.prepare(`INSERT INTO care_appointments
+  (id,client_id,client_name,service_id,title,provider,duration,price_agorot,preference,state,created_at,updated_at)
+  VALUES(?,?,'Synthetic','medical-video','Consult','tamir',30,30000,'','requested','2026-01-01','2026-01-01')`);
+ for(let i=0;i<99;i++)insert.run(randomUUID(),client.userId);
+ f.sql.prepare("UPDATE care_appointments SET state='scheduled',starts_at='2090-01-01T10:00:00Z',ends_at='2090-01-01T10:30:00Z' WHERE client_id=?").run(stranger.userId);
+ const captured=[];
+ f.calendar.statuses=f.calendar.details=async ids=>{captured.push([...ids]);return {};};
+ const path='?manage=1&view=active';
+ const first=await (await f.list(path)).json();
+ assert.equal(first.nextOffset,100);
+ assert.equal(first.appointments.length,100);
+ const visible=first.appointments.map(a=>a.id);
+ assert.deepEqual(captured,[visible,visible]);
+ const last=await (await f.list(path+'&offset='+first.nextOffset)).json();
+ assert.deepEqual(last.appointments.map(a=>a.clientId),[stranger.userId]);
+ assert.equal(last.nextOffset,null);
+ f.sql.prepare('UPDATE care_connections SET active=0 WHERE client_id=? AND staff_email=?').run(stranger.userId,coordinator.email);
+ const scoped=await (await f.list(path)).json();
+ assert.equal(scoped.nextOffset,null);
+ assert.deepEqual(scoped.appointments.map(a=>a.id),visible);
+});

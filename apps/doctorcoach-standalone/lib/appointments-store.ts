@@ -54,7 +54,18 @@ export function appointmentsStore(db:D1Database,adminEmails?:string,options:{cli
     clauses.push(field==='dateFrom'?'starts_at>=?':'starts_at<?');args.push(field==='dateFrom'?start:israelAppointmentTime(next.toISOString().slice(0,10)+'T00:00'));
    }
    const offset=filters.offset??0;if(!Number.isSafeInteger(offset)||offset<0||offset>1000000)throw new TrainingError('עמוד אינו תקין.');
-   const records=manage?await db.prepare(`SELECT ${columns} FROM care_appointments ${clauses.length?'WHERE '+clauses.join(' AND '):''} ORDER BY ${filters.view==='active'?"CASE WHEN state='requested' THEN 0 WHEN state IN ('cancel_requested','followup') THEN 1 ELSE 2 END,":''}created_at DESC,id DESC LIMIT 100 OFFSET ?`).bind(...args,offset).all<Appointment>():
+   const pageSize=manage?100:traineeAppointmentPageSize;
+   // Sort across the entire queue before paging. Keep pending actions first,
+   // then ongoing and upcoming visits, then unresolved past visits.
+   const activeOrder=filters.view==='active'?`CASE
+      WHEN state='requested' THEN 0
+      WHEN state IN ('cancel_requested','followup') THEN 1
+      WHEN julianday(ends_at)<=julianday('now') THEN 3
+      ELSE 2 END,
+     CASE WHEN state='scheduled' THEN julianday(starts_at) END,`:'';
+   const records=manage?await db.prepare(`SELECT ${columns} FROM care_appointments
+     ${clauses.length?'WHERE '+clauses.join(' AND '):''}
+     ORDER BY ${activeOrder}created_at DESC,id DESC LIMIT ? OFFSET ?`).bind(...args,pageSize+1,offset).all<Appointment>():
     // Prioritize actions before truncating. The open-request cap excludes follow-ups and feedback.
     await db.prepare(`SELECT ${columns} FROM care_appointments WHERE client_id=?
       ORDER BY CASE
@@ -62,12 +73,11 @@ export function appointmentsStore(db:D1Database,adminEmails?:string,options:{cli
         WHEN state='followup' THEN 1
         WHEN feedback_requested_at IS NOT NULL AND feedback_responded_at IS NULL THEN 2
         ELSE 3 END, created_at DESC, id DESC
-      LIMIT ? OFFSET ?`).bind(user.userId,traineeAppointmentPageSize+1,offset).all<Appointment>();
+      LIMIT ? OFFSET ?`).bind(user.userId,pageSize+1,offset).all<Appointment>();
    const services=await servicesStore(db,adminEmails).listForExistingAppointments();
    if(manage)await requireManagementAccess(user,records.results);
-   const nextOffset=manage?(records.results.length===100?offset+100:null):
-    (records.results.length>traineeAppointmentPageSize?offset+traineeAppointmentPageSize:null);
-   const rows=manage?records.results:records.results.slice(0,traineeAppointmentPageSize);
+   const nextOffset=records.results.length>pageSize?offset+pageSize:null;
+   const rows=records.results.slice(0,pageSize);
    const appointments=rows.map(a=>{const s=services.find(s=>s.id===a.serviceId);return {...project(a,user,manage),bookingUrl:s?.bookingUrl??'',paymentInstructions:s?.paymentInstructions??'',paymentUrl:s?.priceConfirmed&&s.priceAgorot===a.priceAgorot&&a.state==='scheduled'&&a.paymentState==='unpaid'?s.paymentUrl:''};});
    return {appointments,nextOffset};
  }
