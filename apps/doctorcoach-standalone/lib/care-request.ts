@@ -24,7 +24,13 @@ export async function careRequest<T>(url:string,body?:unknown,method='POST',opti
   const action=body&&typeof body==='object'&&'action' in body?body.action:undefined;
   const staffFile=path==='/api/care/team'&&(read||action==='note'||action==='reviewCheckin');
   const personalFile=path==='/api/care'||path==='/api/passport';
-  if((response.status===401||response.status===403)&&(path==='/api/wellness'||staffFile||personalFile||(path==='/api/onboarding'&&action!=='review'))){
+  const painMap=path==='/api/anatomy-pain';
+  if(painMap&&response.status===404){
+   void response.body?.cancel().catch(()=>{});
+   throw new CareRequestError('מפת הכאב אינה זמינה.',404);
+  }
+  if((response.status===401||response.status===403)&&(painMap||path==='/api/wellness'||staffFile||personalFile||(path==='/api/onboarding'&&action!=='review'))){
+   if(painMap)void response.body?.cancel().catch(()=>{});
    throw new CareRequestError(response.status===401?'החיבור לחשבון פג. התחברו מחדש כדי להמשיך.':'אין הרשאה לגשת למידע הזה.',response.status);
   }
   const data=await response.json().catch(()=>null) as (T&{error?:string})|null;

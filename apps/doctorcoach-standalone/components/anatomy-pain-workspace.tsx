@@ -39,15 +39,19 @@ function PrivatePain({sceneToken,language,bundle,invalidate,context,onDirty,item
  useEffect(()=>{const refresh=()=>{if(!document.hidden)void catalog.reload();};window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',refresh);return()=>{window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh);};},[catalog.reload]);
  const [point,setPoint]=useState<PainPoint|null>(null),[placement,setPlacement]=useState<'surface'|'centre'>('surface'),[view,setView]=useState<'front'|'back'|'left'|'right'>('front');
  const [intensity,setIntensity]=useState('0'),[at,setAt]=useState(()=>context?.occurredAt?localTime(new Date(context.occurredAt)):localTime()),[timing,setTiming]=useState<AnatomyPainData['timing']>(context?.timing??'before'),[notes,setNotes]=useState(''),[exercise,setExercise]=useState(context?.exerciseId??''),[occurrence,setOccurrence]=useState(context?.occurrenceId??''),[setIndex,setSetIndex]=useState(''),[query,setQuery]=useState(''),[touched,setTouched]=useState(false);
- const [records,setRecords]=useState(bundle.records),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[locked,setLocked]=useState(false),[history,setHistory]=useState<AnatomyPainRecord|null>(null);
+ const [records,setRecords]=useState(bundle.records),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[access,setAccess]=useState<'open'|'locked'|'checking'>('open'),[history,setHistory]=useState<AnatomyPainRecord|null>(null);
  const generation=useRef(0),pending=useRef<{id:string;ownerId:string;data:unknown}|null>(null),lock=useRef(false),alive=useRef(true);
  useEffect(()=>{alive.current=true;generation.current++;return()=>{alive.current=false;generation.current++;};},[]);
  useEffect(()=>{setRecords(bundle.records);if(pending.current&&bundle.records.some(r=>r.id===pending.current?.id)){pending.current=null;setPoint(null);setNotes('');setTouched(false);setBusy(false);setMessage(he?'הדיווח אומת בהיסטוריה ונשמר.':'Report confirmed in history and saved.');}},[bundle.records]);
  useEffect(()=>{if(!context){const id=new URLSearchParams(window.location.hash.split('?')[1]??'').get('exercise');if(id&&exercises.some(e=>e.id===id))setExercise(id);}},[]);
- useEffect(()=>{if([401,403].includes(catalog.status)||catalog.data&&catalog.data.ownerId!==bundle.ownerId){setLocked(true);void invalidate();}},[catalog.status,catalog.data?.ownerId,bundle.ownerId,invalidate]);
  useEffect(()=>{onDirty(!!point||!!notes||touched||!!pending.current);},[point,notes,touched,busy,onDirty]);
  useEffect(()=>()=>onDirty(false),[onDirty]);
  const catalogReady=!catalog.loading&&!catalog.error&&catalog.status===200&&catalog.data?.ownerId===bundle.ownerId;
+ const catalogDenied=[401,403,404].includes(catalog.status)||!!catalog.data&&catalog.data.ownerId!==bundle.ownerId;
+ // A history refresh alone cannot clear a refusal. A repeated denial may
+ // carry exactly the same status, so gate rendering independently of effects.
+ useEffect(()=>{if(catalogDenied){setAccess('locked');void invalidate();}},[catalogDenied,invalidate]);
+ useEffect(()=>{if(access==='checking'&&catalogReady)setAccess('open');},[access,catalogReady]);
  const entries=catalogReady?catalog.data!.exercises:builtins;
  const safeContext=context?.sessionId?context:context?{...context,items:context.items?.filter(i=>entries.some(e=>e.id===i.exerciseId))}:undefined;
  const allOptions=painOptions(entries,safeContext,'');
@@ -68,12 +72,12 @@ function PrivatePain({sceneToken,language,bundle,invalidate,context,onDirty,item
    const date=new Date(at);if(!Number.isFinite(date.getTime()))throw new Error();
    pending.current??={id:crypto.randomUUID(),ownerId:bundle.ownerId,data:{...point,modelVersion:painModelVersion,...setIndex!==''?{setIndex:Number(setIndex)}:{},side:selected!.side,placement,view,intensity:Number(intensity),occurredAt:date.toISOString(),timing,notes,exerciseId:exercise,...context?.sessionId?{sessionId:context.sessionId,...exercise&&effectiveOccurrence?{occurrenceId:effectiveOccurrence}:{}}:{}}};
    const result=await careRequest<AnatomyPainBundle>('/api/anatomy-pain',pending.current);if(!alive.current||requestGeneration!==generation.current)return;
-   if(result.ownerId!==bundle.ownerId){setLocked(true);void invalidate();return;}
+   if(result.ownerId!==bundle.ownerId){setAccess('locked');void invalidate();return;}
    setRecords(result.records);pending.current=null;setPoint(null);setNotes('');setTouched(false);setMessage(he?'הדיווח נשמר בחשבון שלך.':'Report saved to your account.');
-  }catch(e){if(!alive.current||requestGeneration!==generation.current)return;if(e instanceof CareRequestError&&(e.status===401||e.status===403)){pending.current=null;setLocked(true);void invalidate();}else{if(e instanceof CareRequestError&&e.status>=400&&e.status<500){pending.current=null;setError(e.message);}else setError(he?'השמירה לא אושרה. הדיווח נשאר בזיכרון העמוד; אפשר לנסות שוב.':'Save was not confirmed. The draft remains in this page; retry.');}}
+  }catch(e){if(!alive.current||requestGeneration!==generation.current)return;if(e instanceof CareRequestError&&[401,403,404].includes(e.status)){pending.current=null;setAccess('locked');void invalidate();}else{if(e instanceof CareRequestError&&e.status>=400&&e.status<500){pending.current=null;setError(e.message);}else setError(he?'השמירה לא אושרה. הדיווח נשאר בזיכרון העמוד; אפשר לנסות שוב.':'Save was not confirmed. The draft remains in this page; retry.');}}
   finally{lock.current=false;if(alive.current&&requestGeneration===generation.current)setBusy(false);}
  }
- if(locked)return <div role="status"><p>{he?'הגישה השתנתה. יש לרענן את הרשימה לפני דיווח נוסף.':'Access changed. Refresh the list before reporting again.'}</p><button type="button" onClick={()=>{setLocked(false);void catalog.reload();void invalidate();}}>{he?'ניסיון נוסף':'Retry'}</button></div>;
+ if(catalogDenied||access==='locked'||access==='checking'&&!catalogReady)return <div role="status"><p>{he?'הגישה השתנתה. יש לרענן את הרשימה לפני דיווח נוסף.':'Access changed. Refresh the list before reporting again.'}</p><button type="button" disabled={catalog.loading} onClick={()=>{setAccess('checking');void catalog.reload();void invalidate();}}>{he?'ניסיון נוסף':'Retry'}</button></div>;
  return <>
   <div className="panel care-stack"><h3>{he?'דיווח חדש':'New report'}</h3>
    <AnatomyPainMap sceneToken={sceneToken} readOnly={frozen} language={language} point={history?.data??point} historyView={history?.data.view} onPick={(p,mode,pickedView)=>{if(frozen)return;setHistory(null);setPoint(p);setPlacement(mode);setView(pickedView);change();}}/>

@@ -3,6 +3,25 @@ import assert from 'node:assert/strict';
 import {careRequest,CareRequestError} from '../lib/care-request.ts';
 import {emptyResource,failedResource} from '../lib/care-resource-state.ts';
 const url='/api/dashboard';
+for(const status of [401,403,404])for(const [action,path,body] of [
+ ['history','/api/anatomy-pain'],['catalog','/api/anatomy-pain?catalog=1'],
+ ['save','/api/anatomy-pain',{id:'synthetic',ownerId:'owner-a'}]
+]){
+ test('pain '+action+' releases private data on '+status+' before reading the body',async()=>{
+  let requests=0,reads=0;
+  const fetcher=async()=>{
+   requests++;
+   return {ok:false,status,json:async()=>{reads++;await new Promise(r=>setTimeout(r,40));return {error:'synthetic'};}};
+  };
+  await assert.rejects(careRequest(path,body,'POST',{timeoutMs:10,fetcher}),e=>{
+   assert.ok(e instanceof CareRequestError);
+   assert.equal(e.status,status);
+   assert.equal(failedResource({...emptyResource(path),data:{ownerId:'owner-a'}},path,e.message,e.status).data,null);
+   return true;
+  });
+  assert.deepEqual([requests,reads],[1,0]);
+ });
+}
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json'}});
 test('successful private GET retains no-store and returns real data',async()=>{
  let request;

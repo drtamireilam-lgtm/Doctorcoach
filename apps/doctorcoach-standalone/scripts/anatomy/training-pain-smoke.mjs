@@ -35,6 +35,64 @@ try{browser=await chromium.launch({headless:true,args:['--enable-unsafe-swiftsha
   {const original=records[0];records.push({...original,id:'comparison-earlier',data:{...original.data,occurredAt:'2026-01-01T12:00:00Z',intensity:6}},{...original,id:'comparison-after',data:{...original.data,timing:'after',intensity:9}},{...original,id:'comparison-exercise',data:{...original.data,exerciseId:'custom-synthetic',intensity:8}},{...original,id:'comparison-old',data:{...original.data,modelVersion:'previous-model',intensity:2}},{...original,id:'comparison-right',data:{...original.data,side:'right',structureId:'detail-right-soleus',intensity:7}});await page.evaluate(()=>window.dispatchEvent(new Event('focus')));const comparison=page.getByRole('region',{name:he?'השוואת דיווחי כאב':'Compare pain reports',exact:true});await comparison.getByLabel(he?'סינון השוואה לפי תרגיל':'Comparison exercise filter').selectOption('lat-pulldown');await comparison.getByLabel(he?'סינון השוואה לפי הקשר לאימון':'Comparison workout timing filter').selectOption('before');assert.equal(await comparison.locator('tbody tr').count(),2);await comparison.getByText('-6',{exact:true}).waitFor();assert.ok(await comparison.locator('tbody tr').last().innerText().then(text=>text.includes('0/10')));await page.screenshot({path:join(evidence,'comparison-'+lang+'.png'),fullPage:true});}
   assert.ok(await page.evaluate(()=>!JSON.stringify({...localStorage,...sessionStorage}).includes('SYNTHETIC')&&!location.href.includes('NOTE')));assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:join(evidence,`pain-${lang}-${width}.png`),fullPage:true});
   if(width===430){ownerId='synthetic-other';records=[];await page.locator('#switch-account').click();await page.getByText(he?'אין דיווחים שמורים.':'No saved reports.',{exact:true}).waitFor();assert.equal(await page.getByText('SYNTHETIC PRIVATE NOTE',{exact:true}).count(),0);}if(width===390){denied=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.getByText(he?'יש להתחבר כדי לשמור ולצפות בדיווחים.':'Sign in to save and view reports.',{exact:true}).waitFor();assert.equal(await page.getByText('SYNTHETIC PRIVATE NOTE',{exact:true}).count(),0);denied=false;}
+  if(width===390){
+   await page.reload();
+   const note=page.locator('.anatomy-pain-fieldset textarea');
+   const history=page.getByRole('region',{name:he?'היסטוריית דיווחי כאב':'Pain report history',exact:true});
+   const retry=page.getByRole('button',{name:he?'ניסיון נוסף':'Retry',exact:true});
+   await history.waitFor();
+   await markCentre(map,he);
+   await note.fill('SYNTHETIC DRAFT');
+   // The server sends a denial status, but never finishes the response body.
+   await page.evaluate(()=>{
+    const fetch=window.fetch.bind(window);
+    window.deniedSaves=0;
+    window.fetch=(url,init)=>{
+     if(url==='/api/anatomy-pain'&&init?.method==='POST'){
+      window.deniedSaves++;
+      return Promise.resolve(new Response(new ReadableStream(),{status:403}));
+     }
+     return fetch(url,init);
+    };
+   });
+   await page.getByRole('button',{name:he?'שמירת דיווח כאב':'Save pain report',exact:true}).click();
+   await retry.waitFor({timeout:5000});
+   assert.equal(await history.count(),0);
+   assert.equal(await note.count(),0);
+   // A successful history request alone must not reopen a denied catalog.
+   await page.evaluate(()=>{
+    const fetch=window.fetch.bind(window);
+    window.catalogDenials=0;
+    window.fetch=(url,init)=>{
+     if(url==='/api/anatomy-pain?catalog=1'&&window.catalogDenials<2){
+      window.catalogDenials++;
+      return Promise.resolve(new Response(null,{status:403}));
+     }
+     return fetch(url,init);
+    };
+   });
+   for(const count of [1,2]){
+    await retry.click();
+    await page.waitForFunction(n=>window.catalogDenials===n,count,{timeout:5000});
+    await retry.waitFor({timeout:5000});
+    assert.equal(await history.count(),0);
+    assert.equal(await note.count(),0);
+   }
+   await retry.click();
+   await history.waitFor();
+   assert.equal(await note.inputValue(),'SYNTHETIC DRAFT');
+   assert.equal(await page.evaluate(()=>window.deniedSaves),1);
+   await page.evaluate(()=>{
+    const fetch=window.fetch.bind(window);
+    window.fetch=(url,init)=>url==='/api/anatomy-pain'&&init?.method==='GET'
+     ?Promise.resolve(new Response(new ReadableStream(),{status:401})):fetch(url,init);
+    window.dispatchEvent(new Event('focus'));
+   });
+   await page.getByText(he?'יש להתחבר כדי לשמור ולצפות בדיווחים.':'Sign in to save and view reports.',{exact:true}).waitFor({timeout:5000});
+   assert.equal(await note.count(),0);
+   assert.equal(await history.count(),0);
+   console.log('PASS pain denial, repeated catalog refusal and same-owner recovery',lang);
+  }
   {
    records=[];posts=[];failOnce=false;ownerId='synthetic-owner';
    await page.goto('http://127.0.0.1:37859/?lang='+lang+'&mode=inline');await page.locator('#workout-draft').fill('37.5');
