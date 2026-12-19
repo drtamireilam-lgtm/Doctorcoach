@@ -262,3 +262,27 @@ test('new-account confirmation belongs to the session that displayed the offer',
  assert.equal((await status(first)).registrationContext,undefined);
  assert.equal((await status(second)).linked,false);
 });
+
+test('registration recovery checks the original session even after the account exists',async t=>{
+ const f=await setup(t);
+ const original=await f.login('check@example.test');
+ f.advance(61000);
+ const other=await f.login('check@example.test');
+ const call=(session,path,body)=>f.api(path,body,sessionCookie+'='+session.sid);
+ const {registrationContext}=await (await call(original,'/auth/status',{})).json();
+ const check=session=>call(session,'/auth/status',{registrationContext});
+ const pending=await (await check(original)).json();
+ assert.equal(pending.registrationMatched,true);
+ assert.equal(pending.linked,false);
+ assert.equal((await check(other)).status,412);
+ assert.equal((await call(original,'/auth/register',{registrationContext,confirmed:true})).status,200);
+ const linked=await (await check(original)).json();
+ assert.equal(linked.linked,true);
+ assert.equal(linked.registrationMatched,true);
+ assert.equal(linked.registrationContext,undefined);
+ const replaced=await check(other);
+ assert.equal(replaced.status,412);
+ assert.equal(replaced.headers.get('set-cookie'),null);
+ assert.equal((await replaced.json()).email,undefined);
+ assert.equal((await (await call(other,'/auth/status',{})).json()).registrationMatched,undefined);
+});

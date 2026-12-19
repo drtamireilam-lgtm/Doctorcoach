@@ -34,7 +34,9 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  const labels=english?{
  title:signout?'Sign out':'Welcome to DoctorCoach',intro:'Choose an available sign-in option or a code sent to your email. Connect an existing account after sign-in.',
  email:'Email address',send:'Continue with Email',code:'Code from your email',verify:'Continue',logout:'Sign out',cancel:'Back to DoctorCoach',
- registrationUnknown:'Registration was not confirmed. Reload the page to check your sign-in status before trying again.',
+ registrationUnknown:'Registration was not confirmed. Check its status without submitting again.',
+ checkRegistration:'Check registration status',
+ registrationMismatch:'Your sign-in session changed. Sign in with the original account to check registration.',
  codeChanged:'The code request changed or expired. Check your sign-in status before entering a code again. This will not send another email.',
  registrationChanged:'Your sign-in session changed. No account was created by this request. Reload the page and check the email before confirming.',
  logoutInterrupted:'Sign-out was not confirmed. Your account may still be open. Check your connection and try signing out again.',
@@ -51,7 +53,9 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  }:{
  title:signout?'יציאה מהחשבון':'ברוכים הבאים ל־DoctorCoach',intro:'בחרו אפשרות כניסה זמינה או קוד שנשלח למייל. אחרי הכניסה אפשר לחבר את החשבון הקיים שלכם.',
  email:'כתובת אימייל',send:'המשך עם דוא"ל',code:'הקוד שקיבלתם במייל',verify:'המשך',logout:'יציאה מהחשבון',cancel:'חזרה ל־DoctorCoach',
- registrationUnknown:'לא התקבל אישור הרשמה. רעננו את הדף כדי לבדוק את מצב ההתחברות לפני ניסיון נוסף.',
+ registrationUnknown:'לא התקבל אישור הרשמה. אפשר לבדוק את המצב בלי לשלוח את הבקשה שוב.',
+ checkRegistration:'בדיקת מצב ההרשמה',
+ registrationMismatch:'ההתחברות השתנתה. כדי לבדוק את מצב ההרשמה יש להיכנס עם החשבון המקורי.',
  codeChanged:'בקשת הקוד השתנתה או פגה. בדקו את מצב הכניסה לפני הזנת קוד נוסף. הבדיקה לא תשלח מייל חדש.',
  registrationChanged:'ההתחברות השתנתה. הבקשה לא יצרה חשבון. רעננו את הדף ובדקו את כתובת המייל לפני האישור.',
  logoutInterrupted:'לא התקבל אישור יציאה. ייתכן שהחשבון עדיין מחובר. בדקו את החיבור ונסו לצאת שוב.',
@@ -221,6 +225,42 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   el('email-form').hidden=false;
   el('email-form').querySelector('[name=email]').focus();
  });
+ let pendingRegistration='';
+ function offerRegistrationCheck(){
+  const retry=el('retry-signin');
+  message.textContent=labels.registrationUnknown;
+  retry.textContent=labels.checkRegistration;
+  retry.hidden=false;
+  retry.scrollIntoView({block:'center'});
+ }
+ async function checkRegistration(){
+  el('retry-signin').hidden=true;
+  let session;
+  try{
+   session=await timedCall('/auth/status',{registrationContext:pendingRegistration},20000);
+   if(session?.registrationMatched!==true||session.authenticated!==true||typeof session.linked!=='boolean'||
+      (!session.linked&&session.canRegister&&(!session.email||session.registrationContext!==pendingRegistration))){
+    offerRegistrationCheck();return;
+   }
+  }catch(error){
+   if(error.status!==401&&error.status!==412){offerRegistrationCheck();return;}
+   pendingRegistration='';
+   if(error.status===401){
+    // No active session. Do not resume a challenge belonging to another tab.
+    el('email-form').querySelector('[name=email]').value='';
+    el('email-form').hidden=false;
+    el('social-signin').hidden=false;
+    el('intro').hidden=false;
+    email='';
+   }
+   message.textContent=error.status===401?labels.session:labels.registrationMismatch;
+   message.scrollIntoView({block:'nearest'});
+   return;
+  }
+  pendingRegistration='';
+  if(session.linked)await changedAccount(session,'linked');
+  else await account(session);
+ }
  el('new-form')?.addEventListener('submit',e=>{
   e.preventDefault();
   const consent=e.target.elements.namedItem('confirmed');
@@ -231,13 +271,23 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
     await changedAccount(receipt,'linked');
    }catch(error){
     consent.checked=false;
-    if(error.status===412||!error.status||error.status>=500){
+    if(error.status===401||error.status===412||!error.status||error.status>=500){
+     const offer=registrationContext;
      canRegister=false;
      registrationContext='';
      el('registration-email').textContent='';
      el('account').hidden=true;
-     message.textContent=error.status===412?labels.registrationChanged:labels.registrationUnknown;
-     message.scrollIntoView({block:'nearest'});
+     if(error.status===401||error.status===412){
+      message.textContent=error.status===401?labels.session:labels.registrationChanged;
+      if(error.status===401){
+       el('restart').textContent=labels.logout;
+       el('restart').hidden=false;
+      }
+      message.scrollIntoView({block:'nearest'});
+     }else{
+      pendingRegistration=offer;
+      offerRegistrationCheck();
+     }
     }else if(error.status===409){
      message.textContent=labels.accountNote;
      el('account-title').focus();
@@ -325,7 +375,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   }
  }
  if(el('retry-signin')){
-  el('retry-signin').addEventListener('click',()=>void work(restoreSignIn));
+  el('retry-signin').addEventListener('click',()=>void work(pendingRegistration?checkRegistration:restoreSignIn));
   void loadProviders();
   setInterval(tick,1000);
   void work(restoreSignIn);

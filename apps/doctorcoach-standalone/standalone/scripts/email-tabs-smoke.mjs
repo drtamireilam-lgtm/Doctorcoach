@@ -9,7 +9,16 @@ assert.ok(['chromium','webkit'].includes(engine));
 const runtime=await pilotRuntime(),errors=[];
 let transport,browser;
 try{
- transport=await localPilotTransport(runtime,error=>errors.push(error));
+ // Simulate a lost receipt after the Worker has actually committed registration.
+ let committed=0;
+ transport=await localPilotTransport({origin:runtime.origin,async fetch(req){
+  const res=await runtime.fetch(req);
+  if(new URL(req.url).pathname!=='/auth/register')return res;
+  assert.equal(res.status,200);
+  assert.equal((await res.json()).linked,true);
+  committed++;
+  return new Response('',{status:502});
+ }},error=>errors.push(error));
  const {origin}=transport;
  browser=await (engine==='webkit'?webkit:chromium).launch({
   executablePath:engine==='webkit'?process.env.DC_WEBKIT:process.env.DC_CHROMIUM
@@ -22,10 +31,15 @@ try{
    const url=new URL(route.request().url());
    if(url.origin!==origin){errors.push(url.origin);return route.abort();}
    if(['/auth/send','/auth/verify','/auth/register','/auth/logout'].includes(url.pathname))writes.push(url.pathname);
+   if(url.pathname==='/auth/register'&&writes.filter(p=>p==='/auth/register').length===1){
+    // First attempt fails before reaching the Worker.
+    return route.fulfill({status:503,body:''});
+   }
+   if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:'<main>Local destination</main>'});
    return route.continue();
   });
   const a=await context.newPage(),b=await context.newPage();
-  const url=origin+'/auth/signin?lang='+lang;
+  const url=origin+'/auth/signin?lang='+lang+'&return_to=%2F%23program';
   for(const page of [a,b]){
    page.on('pageerror',e=>errors.push(e.message));
    page.setDefaultTimeout(15000);
@@ -67,6 +81,28 @@ try{
   await b.locator('#registration-email').waitFor();
   assert.equal(await b.locator('#registration-email').innerText(),second);
   assert.deepEqual(writes,['/auth/send','/auth/send','/auth/verify','/auth/verify']);
+  const consent=b.locator('#new-form [name=confirmed]'),check=b.locator('#retry-signin');
+  const before=committed;
+  for(const attempt of [1,2]){
+   assert.equal(await consent.isChecked(),false);
+   await consent.check();
+   await b.locator('#new-form button').tap();
+   await check.waitFor();
+   assert.equal(await b.locator('#account').isVisible(),false);
+   assert.equal(await b.locator('#registration-email').textContent(),'');
+   assert.match(await check.innerText(),lang==='he'?/בדיקת מצב ההרשמה/:/Check registration status/);
+   assert.ok(await check.evaluate(el=>el.getBoundingClientRect().top>=-1&&el.getBoundingClientRect().bottom<=innerHeight+1));
+   assert.equal(committed,before+attempt-1);
+   await check.tap();
+   if(attempt===1){
+    await b.locator('#registration-email').waitFor();
+    assert.equal(await b.locator('#registration-email').innerText(),second);
+   }else await b.waitForURL(origin+'/?lang='+lang+'#program');
+  }
+  assert.deepEqual(writes.slice(4),['/auth/register','/auth/register']);
+  assert.equal(committed,before+1);
+  assert.equal((await runtime.db.prepare('SELECT COUNT(*) AS n FROM dc_identity_details WHERE email=?').bind(second).first()).n,1);
+  console.log('PASS registration recovery before and after commit, single identity, original route',engine,lang);
   await context.close();
   console.log('PASS stale form refused, pending request restored once',engine,lang,width);
  }

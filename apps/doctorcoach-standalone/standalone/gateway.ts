@@ -84,7 +84,20 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
      if(sid)await store.logout(sid);
      return reply(200,{authenticated:true,linked:!!r.user,...capabilities,...await registrationOffer(r.sid,!!r.user,r.email)},[setCookie(sessionCookie,r.sid,43200),setCookie(challengeCookie,'',0)]);
     }
-    if(url.pathname==='/auth/status'||url.pathname==='/auth/refresh'){const r=await store.current(sid);return reply(200,{authenticated:true,linked:!!r.user,email:r.email,...capabilities,...(url.pathname==='/auth/status'?await registrationOffer(sid,!!r.user,r.email):{})});}
+    if(url.pathname==='/auth/status'||url.pathname==='/auth/refresh'){
+     const status=url.pathname==='/auth/status';
+     // A registration receipt can be lost after the identity was linked.
+     // Match the original offer before returning any account details.
+     const recovery=status&&Object.hasOwn(payload,'registrationContext');
+     if(recovery){
+      if(!sid)throw new AuthFailure(401);
+      if(payload.registrationContext!==await registrationContext(sid))throw new AuthFailure(412);
+     }
+     const r=await store.current(sid);
+     return reply(200,{authenticated:true,linked:!!r.user,email:r.email,...capabilities,
+      ...(recovery?{registrationMatched:true}:{}),
+      ...(status?await registrationOffer(sid,!!r.user,r.email):{})});
+    }
     if(url.pathname==='/auth/register'){
      if(payload.confirmed!==true)throw new AuthFailure(400);
      if(!sid)throw new AuthFailure(401);

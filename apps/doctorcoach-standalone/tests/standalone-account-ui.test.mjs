@@ -438,7 +438,7 @@ test('email verification shows the verified address and a lost registration rece
  assert.deepEqual(f.calls.filter(([p])=>p==='/auth/register'),[['/auth/register',{confirmed:true,registrationContext:'verified-session'}]]);
  assert.equal(form.fields.confirmed.checked,false);
  assert.equal(f.nodes.get('account').hidden,true);
- assert.match(f.nodes.get('message').textContent,/not confirmed.*reload/i);
+ assert.match(f.nodes.get('message').textContent,/not confirmed.*without submitting again/i);
  assert.deepEqual(f.redirects,[]);
 });
 
@@ -474,3 +474,83 @@ for(const english of [false,true])for(const resume of [false,true]){
   assert.deepEqual(events,['session-changed']);
  });
 }
+
+for(const english of [false,true])for(const outcome of ['saved','pending','replaced','expired','unconfirmed']){
+ test('lost registration receipt rechecks without automatic enrollment '+outcome+' '+(english?'EN':'HE'),async()=>{
+  const events=[];
+  const offer={authenticated:true,linked:false,canRegister:true,email:'test@example.test',registrationContext:'original'};
+  const responses={'/auth/status':offer,'/auth/register':{status:502}};
+  const f=await ui({responses,isolatedStaging:true,english,globals:{BroadcastChannel:class{postMessage(v){events.push(v);}close(){}}}});
+  const node=id=>f.nodes.get(id),consent=node('new-form').fields.confirmed;
+  consent.checked=true;
+  await f.event('new-form','submit');
+  assert.equal(node('retry-signin').hidden,false);
+  assert.equal(node('account').hidden,true);
+  assert.equal(node('registration-email').textContent,'');
+  assert.equal(consent.checked,false);
+  assert.equal(f.calls.filter(([p])=>p==='/auth/status').length,1);
+  responses['/auth/status']={status:503};
+  await f.event('retry-signin');
+  assert.equal(node('retry-signin').hidden,false);
+  assert.deepEqual(events,[]);
+  responses['/auth/status']=outcome==='replaced'?{status:412}:outcome==='expired'?{status:401}:
+   outcome==='unconfirmed'?{authenticated:true,linked:true}:outcome==='pending'?{...offer,registrationMatched:true}:
+   {authenticated:true,linked:true,registrationMatched:true};
+  await Promise.all([f.event('retry-signin'),f.event('retry-signin')]);
+  assert.deepEqual(f.calls.filter(([p])=>p==='/auth/status').map(([,body])=>body),[{},...Array(2).fill({registrationContext:'original'})]);
+  assert.deepEqual(f.redirects,outcome==='saved'?['/#program']:[]);
+  assert.deepEqual(events,outcome==='saved'?['session-changed']:[]);
+  assert.equal(node('account').hidden,outcome!=='pending');
+  assert.equal(node('retry-signin').hidden,outcome!=='unconfirmed');
+  assert.equal(node('email-form').hidden,outcome!=='expired');
+  if(outcome==='pending'){
+   assert.equal(node('registration-email').textContent,offer.email);
+   assert.equal(consent.checked,false);
+   await f.event('new-form','submit');
+   consent.checked=true;
+   responses['/auth/register']={linked:true};
+   await f.event('new-form','submit');
+   assert.deepEqual(f.redirects,['/#program']);
+  }
+  assert.equal(f.calls.filter(([p])=>p==='/auth/register').length,outcome==='pending'?2:1);
+  assert.ok(!f.calls.some(([p])=>['/auth/logout','/auth/send','/auth/pending'].includes(p)));
+ });
+}
+
+test('expired enrollment clears the old address and cannot submit the stale offer again',async()=>{
+ const responses={'/auth/status':{authenticated:true,linked:false,canRegister:true,email:'expired@example.test',registrationContext:'expired'},'/auth/register':{status:401}};
+ const f=await ui({responses,isolatedStaging:true});
+ const consent=f.nodes.get('new-form').fields.confirmed;
+ consent.checked=true;
+ await f.event('new-form','submit');
+ assert.equal(consent.checked,false);
+ assert.equal(f.nodes.get('account').hidden,true);
+ assert.equal(f.nodes.get('registration-email').textContent,'');
+ assert.equal(f.nodes.get('restart').hidden,false);
+ consent.checked=true;
+ await f.event('new-form','submit');
+ assert.equal(f.calls.filter(([p])=>p==='/auth/register').length,1);
+ assert.ok(!f.calls.some(([p])=>p==='/auth/logout'));
+});
+
+test('a stalled registration status body can be rechecked without a duplicate save',async()=>{
+ const timers=new Map();
+ const globals={setTimeout(fn,ms){timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);}};
+ const responses={'/auth/status':{authenticated:true,linked:false,canRegister:true,email:'retry@example.test',registrationContext:'original'},'/auth/register':{linked:false}};
+ const f=await ui({responses,isolatedStaging:true,globals});
+ f.nodes.get('new-form').fields.confirmed.checked=true;
+ await f.event('new-form','submit');
+ responses['/auth/status']=({signal})=>({ok:true,json:()=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true}))});
+ await f.event('retry-signin');
+ assert.equal(timers.size,1);
+ const [[expire,ms]]=timers;
+ assert.ok(ms>0&&ms<=20000);
+ expire();await flush();
+ assert.equal(f.nodes.get('retry-signin').hidden,false);
+ assert.equal(f.nodes.get('retry-signin').disabled,false);
+ assert.deepEqual(f.redirects,[]);
+ responses['/auth/status']={authenticated:true,registrationMatched:true,linked:true};
+ await f.event('retry-signin');
+ assert.deepEqual(f.redirects,['/#program']);
+ assert.equal(f.calls.filter(([p])=>p==='/auth/register').length,1);
+});
