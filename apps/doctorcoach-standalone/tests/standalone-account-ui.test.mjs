@@ -41,14 +41,14 @@ test('returned proof is cleared from address bar, inspected and never linked bef
  f.nodes.get('link-form').fields.confirmed.checked=true;await f.event('link-form','submit');assert.ok(f.calls.some(([p,b])=>p==='/auth/link'&&b.proof==='signed-proof'&&b.confirmed));
 });
 test('wrong code and repeated immediate resend show feedback without duplicate send requests',async()=>{
- const f=await ui({responses:{'/auth/send':{sent:true},'/auth/verify':{status:401}}});await f.event('email-form','submit');assert.equal(f.nodes.get('resend').disabled,true);
+ const f=await ui({responses:{'/auth/send':{sent:true,challengeContext:'test-form'},'/auth/verify':{status:401}}});await f.event('email-form','submit');assert.equal(f.nodes.get('resend').disabled,true);
  await f.event('resend');assert.equal(f.calls.filter(([p])=>p==='/auth/send').length,1);
  await f.event('code-form','submit');assert.match(f.nodes.get('code-message').textContent,/הקוד שגוי/);assert.ok(!f.calls.some(([p])=>p==='/auth/register'));
  assert.equal(f.nodes.get('code-message').scrolled,true);
 });
 
 test('switch email restores entry and sends the replacement address',async()=>{
- const f=await ui({responses:{'/auth/send':{sent:true}}});
+ const f=await ui({responses:{'/auth/send':{sent:true,challengeContext:'test-form'}}});
  await f.event('email-form','submit');
  assert.equal(f.nodes.get('code-form').hidden,false);
  f.nodes.get('code-form').fields.code.value='123456';
@@ -82,7 +82,7 @@ test('isolated staging offers a separate test account without legacy links or pr
 });
 
 test('refresh restores code entry from the server challenge and does not send another email',async()=>{
- const f=await ui({responses:{'/auth/pending':{pending:true,email:'resume@example.test',resendAt:Date.now()+30000}}});
+ const f=await ui({responses:{'/auth/pending':{pending:true,challengeContext:'test-form',email:'resume@example.test',resendAt:Date.now()+30000}}});
  assert.equal(f.nodes.get('code-form').hidden,false);
  assert.equal(f.nodes.get('email-form').hidden,true);
  assert.equal(f.nodes.get('resend').disabled,true);
@@ -130,7 +130,7 @@ for(const mode of ['verified','unlinked','rejected','unconfirmed','registration'
   close(){}
  }};
  const verify=mode==='rejected'?{status:401}:{authenticated:mode!=='unconfirmed',linked:mode!=='unlinked'};
- const responses={'/auth/send':{sent:true},'/auth/verify':verify};
+ const responses={'/auth/send':{sent:true,challengeContext:'test-form'},'/auth/verify':verify};
  if(mode==='status')responses['/auth/status']={authenticated:true,linked:true};
  if(mode==='registration'||mode==='link'){
   responses['/auth/status']={authenticated:true,linked:false,canRegister:true,email:'new@example.test',registrationContext:'current-session',linkingReady:true};
@@ -159,7 +159,7 @@ for(const stalled of ['/auth/status','/auth/pending'])test('stalled '+stalled+' 
   setTimeout(fn,ms){timers.set(fn,ms);return fn;},
   clearTimeout(fn){timers.delete(fn);}
  };
- const responses={'/auth/providers':{google:true},'/auth/pending':{pending:true,email:'mobile@example.test',resendAt:Date.now()+60000}};
+ const responses={'/auth/providers':{google:true},'/auth/pending':{pending:true,challengeContext:'test-form',email:'mobile@example.test',resendAt:Date.now()+60000}};
  let signal;
  responses[stalled]=init=>{
   signal=init.signal;
@@ -181,7 +181,7 @@ for(const stalled of ['/auth/status','/auth/pending'])test('stalled '+stalled+' 
  assert.equal(f.calls.filter(([p])=>p===stalled).length,1);
  assert.deepEqual(f.redirects,[]);
  assert.equal(f.nodes.get('account').hidden,true);
- responses[stalled]=stalled==='/auth/status'?{status:401}:{pending:true,email:'mobile@example.test',resendAt:Date.now()+60000};
+ responses[stalled]=stalled==='/auth/status'?{status:401}:{pending:true,challengeContext:'test-form',email:'mobile@example.test',resendAt:Date.now()+60000};
  await Promise.all([f.event('retry-signin'),f.event('retry-signin')]);
  assert.equal(f.nodes.get('retry-signin').hidden,true);
  assert.equal(f.nodes.get('code-form').hidden,false);
@@ -209,8 +209,8 @@ for(const action of ['send','resend','verify'])test('interrupted '+action+' rele
   clearTimeout(fn){timers.delete(fn);},
   BroadcastChannel:class{postMessage(data){events.push(data);}close(){}}
  };
- const responses={'/auth/providers':{google:true},'/auth/send':{sent:true}};
- if(action==='resend')responses['/auth/pending']={pending:true,email:'new@example.test',resendAt:0};
+ const responses={'/auth/providers':{google:true},'/auth/send':{sent:true,challengeContext:'test-form'}};
+ if(action==='resend')responses['/auth/pending']={pending:true,challengeContext:'test-form',email:'new@example.test',resendAt:0};
  const f=await ui({responses,globals,isolatedStaging:true});
  const node=id=>f.nodes.get(id);
  if(action==='verify')await f.event('email-form','submit');
@@ -246,7 +246,7 @@ for(const action of ['send','resend','verify'])test('interrupted '+action+' rele
   assert.equal(node('retry-signin').hidden,false);
   assert.deepEqual(events,[]);
   responses['/auth/status']={authenticated:true,linked:true,email:'new@example.test'};
- }else responses['/auth/pending']={pending:true,email:'new@example.test',resendAt:Date.now()+55000};
+ }else responses['/auth/pending']={pending:true,challengeContext:'test-form',email:'new@example.test',resendAt:Date.now()+55000};
  await Promise.all([f.event('retry-signin'),f.event('retry-signin')]);
  assert.equal(node('retry-signin').hidden,true);
  assert.equal(timers.size,0);
@@ -263,7 +263,7 @@ for(const action of ['send','resend','verify'])test('interrupted '+action+' rele
 });
 
 test('missing send confirmation never resumes an unrelated challenge or silently retries',async()=>{
- for(const pending of [{pending:false},{pending:true,email:'other@example.test',resendAt:0}]){
+ for(const pending of [{pending:false},{pending:true,challengeContext:'test-form',email:'other@example.test',resendAt:0}]){
   const responses={'/auth/send':{sent:false}};
   const f=await ui({responses,isolatedStaging:true});
   await f.event('email-form','submit');
@@ -280,7 +280,7 @@ test('missing send confirmation never resumes an unrelated challenge or silently
 test('rechecking after a lost verification response cannot accept another tab’s account',async()=>{
  const events=[];
  const globals={BroadcastChannel:class{postMessage(data){events.push(data);}close(){}}};
- const responses={'/auth/send':{sent:true},'/auth/verify':()=>{throw Error('offline');}};
+ const responses={'/auth/send':{sent:true,challengeContext:'test-form'},'/auth/verify':()=>{throw Error('offline');}};
  const f=await ui({responses,globals,isolatedStaging:true});
  await f.event('email-form','submit');
  f.nodes.get('code-form').fields.code.value='123456';
@@ -300,7 +300,7 @@ for(const stage of ['discovery','google','apple'])test('stalled social sign-in k
   setTimeout(fn,ms){timers.set(fn,ms);return fn;},
   clearTimeout(fn){timers.delete(fn);}
  };
- const responses={'/auth/providers':{google:true,apple:true},'/auth/send':{sent:true}};
+ const responses={'/auth/providers':{google:true,apple:true},'/auth/send':{sent:true,challengeContext:'test-form'}};
  const discovery=stage==='discovery',path=discovery?'/auth/providers':'/auth/oauth/start';
  let signal;
  responses[path]=init=>{
@@ -308,7 +308,7 @@ for(const stage of ['discovery','google','apple'])test('stalled social sign-in k
   const wait=()=>new Promise((_,reject)=>signal?.addEventListener('abort',()=>reject(Error('aborted')),{once:true}));
   return stage==='google'?wait():{ok:true,json:wait};
  };
- if(stage==='apple')responses['/auth/pending']={pending:true,email:'new@example.test',resendAt:Date.now()+60000};
+ if(stage==='apple')responses['/auth/pending']={pending:true,challengeContext:'test-form',email:'new@example.test',resendAt:Date.now()+60000};
  const f=await ui({globals,responses,isolatedStaging:true});
  const node=id=>f.nodes.get(id);
  if(!discovery){
@@ -427,7 +427,7 @@ for(const english of [false,true])test('stale registration clears consent withou
 });
 
 test('email verification shows the verified address and a lost registration receipt requires rechecking',async()=>{
- const responses={'/auth/send':{sent:true},'/auth/verify':{authenticated:true,linked:false,canRegister:true,email:'verified@example.test',registrationContext:'verified-session'},'/auth/register':()=>{throw new Error('offline');}};
+ const responses={'/auth/send':{sent:true,challengeContext:'test-form'},'/auth/verify':{authenticated:true,linked:false,canRegister:true,email:'verified@example.test',registrationContext:'verified-session'},'/auth/register':()=>{throw new Error('offline');}};
  const f=await ui({responses,isolatedStaging:true,english:true});
  await f.event('email-form','submit');
  await f.event('code-form','submit');
@@ -441,3 +441,36 @@ test('email verification shows the verified address and a lost registration rece
  assert.match(f.nodes.get('message').textContent,/not confirmed.*reload/i);
  assert.deepEqual(f.redirects,[]);
 });
+
+for(const english of [false,true])for(const resume of [false,true]){
+ test('replaced mobile email challenge needs a manual check and fresh entry '+(english?'EN':'HE')+' resume='+resume,async()=>{
+  const email='new@example.test',events=[];
+  const responses={'/auth/send':{sent:true,challengeContext:'initial'},'/auth/verify':{status:412}};
+  if(resume)responses['/auth/pending']={pending:true,email,resendAt:0,challengeContext:'initial'};
+  const f=await ui({english,isolatedStaging:true,responses,globals:{BroadcastChannel:class{postMessage(v){events.push(v);}close(){}}}});
+  if(!resume)await f.event('email-form','submit');
+  const field=f.nodes.get('code-form').fields.code;
+  field.value='012345';
+  await f.event('code-form','submit');
+  assert.equal(f.nodes.get('retry-signin').hidden,false);
+  assert.equal(f.nodes.get('code-form').hidden,true);
+  assert.equal(field.value,'');
+  assert.match(f.nodes.get('message').textContent,english?/code request changed/i:/בקשת הקוד השתנתה/);
+  assert.deepEqual(f.calls.filter(([p])=>p==='/auth/verify'),[['/auth/verify',{code:'012345',challengeContext:'initial'}]]);
+  assert.equal(f.calls.filter(([p])=>p==='/auth/status').length,1);
+  responses['/auth/pending']={pending:true,email,resendAt:Date.now()+60000,challengeContext:'replacement'};
+  await f.event('retry-signin');
+  assert.equal(f.nodes.get('code-form').hidden,false);
+  assert.equal(field.value,'');
+  assert.equal(f.nodes.get('resend').disabled,true);
+  assert.equal(f.calls.filter(([p])=>p==='/auth/send').length,resume?0:1);
+  assert.deepEqual(events,[]);
+  assert.deepEqual(f.redirects,[]);
+  responses['/auth/verify']={authenticated:true,linked:true};
+  field.value='654321';
+  await f.event('code-form','submit');
+  assert.deepEqual(f.calls.at(-1),['/auth/verify',{code:'654321',challengeContext:'replacement'}]);
+  assert.deepEqual(f.redirects,['/#program']);
+  assert.deepEqual(events,['session-changed']);
+ });
+}

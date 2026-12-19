@@ -86,8 +86,34 @@ test('verified old mapping preserves program, first workout, RPE/RIR recommendat
  const video=randomUUID();f.sql.prepare("INSERT INTO media_assets(id,owner_id,kind,exercise_id,caption,mime,bytes,object_key,status,published,created_at) VALUES(?,?,'review','goblet','','video/mp4',10,'existing/private/object','ready',0,?)").run(video,user.userId,new Date().toISOString());assert.equal((await f.media.readable(user,video)).object_key,'existing/private/object');await assert.rejects(f.media.readable(strangerUser,video));
  assert.equal((await f.training.getPlan(user.userId))[0].effortScale,'rir');
 });
+for(const replacement of ['second@example.test','first@example.test']){
+ test('stale code form cannot consume another tab’s '+(replacement.startsWith('second')?'sign-in':'resend'),async t=>{
+  const f=await setup(t);
+  const first=await f.api('/auth/send',{email:'first@example.test'});
+  const original=await first.json();
+  f.advance(61000);
+  const second=await f.api('/auth/send',{email:replacement});
+  const cookie=second.headers.get('set-cookie').split(';')[0];
+  const current=await second.json();
+  // Both fake inboxes use the same test value. Only the current form may submit it.
+  for(const challengeContext of [original.challengeContext,undefined]){
+   const refused=await f.api('/auth/verify',{code:'123456',challengeContext},cookie);
+   assert.equal(refused.status,412);
+   assert.equal(refused.headers.get('set-cookie'),null);
+  }
+  assert.equal(f.sql.prepare('SELECT SUM(attempts) n FROM dc_auth_challenges').get().n,0);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_auth_sessions').get().n,0);
+  const restored=await (await f.api('/auth/pending',{},cookie)).json();
+  assert.equal(restored.challengeContext,current.challengeContext);
+  assert.notEqual(current.challengeContext,original.challengeContext);
+  assert.ok(!JSON.stringify(current).includes(cookie.split('=')[1]));
+  const accepted=await f.api('/auth/verify',{code:'123456',challengeContext:restored.challengeContext},cookie);
+  assert.equal(accepted.status,200);
+  assert.equal((await accepted.json()).email,replacement);
+ });
+}
 test('sign-in response uses HttpOnly Secure host cookies and does not return provider tokens',async t=>{
- const f=await setup(t),sent=await f.api('/auth/send',{email:'new@example.test'}),c=sent.headers.get('set-cookie').split(';')[0],r=await f.api('/auth/verify',{code:'123456'},c),text=await r.text();assert.equal(r.status,200);assert.match(r.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Strict/);assert.ok(!text.includes('access_token'));assert.ok(!text.includes('refresh_token'));
+ const f=await setup(t),sent=await f.api('/auth/send',{email:'new@example.test'}),c=sent.headers.get('set-cookie').split(';')[0],r=await f.api('/auth/verify',{code:'123456',challengeContext:(await sent.json()).challengeContext},c),text=await r.text();assert.equal(r.status,200);assert.match(r.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Strict/);assert.ok(!text.includes('access_token'));assert.ok(!text.includes('refresh_token'));
  for(const path of ['//evil.test','/\\evil.test','/auth/logout','/signin-with-chatgpt'])assert.equal(safeReturn(path),'/');assert.equal(safeReturn('/#plan'),'/#plan');
 });
 test('session vault refuses tampering and ciphertext transplanted to another session',async()=>{
@@ -188,11 +214,12 @@ test('refresh can resume only the current unconsumed OTP challenge without creat
  const f=await setup(t),sent=await f.api('/auth/send',{email:'resume@example.test'}),challenge=sent.headers.get('set-cookie').split(';')[0];
  const pending=await f.api('/auth/pending',{},challenge);
  assert.equal(pending.status,200);assert.match(pending.headers.get('cache-control'),/no-store/);
- assert.deepEqual(await pending.json(),{pending:true,email:'resume@example.test',resendAt:f.now()+60000});
+ const {challengeContext}=await sent.json();
+ assert.deepEqual(await pending.json(),{pending:true,challengeContext,email:'resume@example.test',resendAt:f.now()+60000});
  assert.deepEqual(await (await f.api('/auth/pending')).json(),{pending:false});
  assert.deepEqual(await (await f.api('/auth/pending',{},challengeCookie+'=forged')).json(),{pending:false});
  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_auth_sessions').get().n,0);
- await f.api('/auth/verify',{code:'123456'},challenge);
+ await f.api('/auth/verify',{code:'123456',challengeContext},challenge);
  assert.deepEqual(await (await f.api('/auth/pending',{},challenge)).json(),{pending:false});
 });
 test('expired or exhausted OTP challenges cannot restore the code screen',async t=>{

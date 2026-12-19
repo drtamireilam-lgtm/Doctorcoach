@@ -55,12 +55,14 @@ try{
  }
  await checkSignOut(await request('/api/training/bootstrap',undefined,statusOnly));
  assert.ok((await (await request('/api/progress/monthly',undefined,statusOnly)).json()).error);
- await json('/auth/send',{email:'first@example.test'});
+ const initialSend=await json('/auth/send',{email:'first@example.test'});
  const pending=await json('/auth/pending',{});
  assert.equal(pending.pending,true);assert.equal(pending.email,'first@example.test');
  assert.ok(pending.resendAt>Date.now());
- assert.equal((await request('/auth/verify',{code:'999999'})).status,401);
- const firstOffer=await json('/auth/verify',{code:'123456'});
+ assert.ok(initialSend.challengeContext);
+ assert.equal(pending.challengeContext,initialSend.challengeContext);
+ assert.equal((await request('/auth/verify',{code:'999999',challengeContext:pending.challengeContext})).status,401);
+ const firstOffer=await json('/auth/verify',{code:'123456',challengeContext:pending.challengeContext});
  assert.equal(firstOffer.linked,false);
  assert.equal(firstOffer.email,'first@example.test');
  assert.match(firstOffer.registrationContext,/^[a-f0-9]{64}$/);
@@ -277,7 +279,14 @@ try{
  await db.prepare("INSERT INTO private_documents(id,client_id,uploader_id,uploader_name,purpose,channel,category,filename,mime,bytes,object_key,status,created_at) VALUES(?,?,?,'Synthetic','medical','','other','report.pdf','application/pdf',?,?,'ready',?)").bind(document,owner,owner,pdf.length,docKey,at).run();
  await bucket.put(docKey,pdf,{httpMetadata:{contentType:'application/pdf'},customMetadata:{fixture:'private'}});
  download=await request('/api/documents/'+document);assert.equal(download.status,200);assert.deepEqual(new Uint8Array(await download.arrayBuffer()),pdf);
- cookies='';await json('/auth/send',{email:'second@example.test'});const secondOffer=await json('/auth/verify',{code:'123456'});
+ cookies='';const secondSend=await json('/auth/send',{email:'second@example.test'});
+ assert.equal((await request('/auth/verify',{code:'123456',challengeContext:initialSend.challengeContext})).status,412);
+ assert.equal((await json('/auth/pending',{})).challengeContext,secondSend.challengeContext);
+ const secondOffer=await json('/auth/verify',{code:'123456',challengeContext:secondSend.challengeContext});
+ async function verifyEmail(email){
+  const {challengeContext}=await json('/auth/send',{email});
+  await json('/auth/verify',{code:'123456',challengeContext});
+ }
  assert.equal((await request('/auth/register',{confirmed:true,registrationContext:firstOffer.registrationContext})).status,412);
  assert.equal((await json('/auth/status',{})).linked,false);
  await json('/auth/register',{confirmed:true,registrationContext:secondOffer.registrationContext});
@@ -308,7 +317,7 @@ try{
   for(const consent of ['terms','privacy','health','team','media'])await db.prepare('INSERT OR IGNORE INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,?,?,1,?)').bind('runtime-'+id+'-'+consent,id,consent,revision,at).run();
  }
  const linkedLogin=async(email,principal)=>{
-  cookies='';await json('/auth/send',{email});await json('/auth/verify',{code:'123456'});
+  cookies='';await verifyEmail(email);
   assert.equal((await request('/auth/register',{confirmed:true,registrationContext:(await json('/auth/status',{})).registrationContext})).status,409,'staff email cannot self-register');
   const time=Date.now(),proof=await signLink({iss:'sites:synthetic-old',aud:origin,sub:principal,target:await subjectFor(email),email,nonce:randomUUID()+randomUUID(),iat:time,exp:time+300000},legacyPrivate);
   await json('/auth/link/inspect',{proof});await json('/auth/link',{proof,confirmed:true});
@@ -535,14 +544,14 @@ try{
 
 
  // Exercise actual D1 rollback, not only the SQLite test adapter.
- cookies='';await json('/auth/send',{email:'rollback@example.test'});await json('/auth/verify',{code:'123456'});
+ cookies='';await verifyEmail('rollback@example.test');
  await db.exec("CREATE TRIGGER runtime_fail_registration BEFORE INSERT ON dc_identity_details WHEN NEW.legacy=0 BEGIN SELECT RAISE(ABORT,'synthetic registration failure'); END;");
  assert.notEqual((await request('/auth/register',{confirmed:true,registrationContext:(await json('/auth/status',{})).registrationContext})).status,200);
  assert.equal((await json('/auth/status',{})).linked,false);
  assert.equal((await db.prepare('SELECT COUNT(*) n FROM dc_identity_aliases WHERE subject=?').bind(await subjectFor('rollback@example.test')).first()).n,0);
  await db.exec('DROP TRIGGER runtime_fail_registration;');
  await json('/auth/register',{confirmed:true,registrationContext:(await json('/auth/status',{})).registrationContext});assert.equal((await json('/auth/status',{})).linked,true);
- cookies='';await json('/auth/send',{email:'link-rollback@example.test'});await json('/auth/verify',{code:'123456'});
+ cookies='';await verifyEmail('link-rollback@example.test');
  const linkTime=Date.now(),retryProof=await signLink({iss:'sites:synthetic-old',aud:origin,sub:'legacy-rollback',target:await subjectFor('link-rollback@example.test'),email:'link-rollback@example.test',nonce:randomUUID()+randomUUID(),iat:linkTime,exp:linkTime+300000},legacyPrivate);
  await db.exec("CREATE TRIGGER runtime_fail_link BEFORE INSERT ON dc_legacy_link_receipts BEGIN SELECT RAISE(ABORT,'synthetic link failure'); END;");
  assert.notEqual((await request('/auth/link',{proof:retryProof,confirmed:true})).status,200);

@@ -35,6 +35,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  title:signout?'Sign out':'Welcome to DoctorCoach',intro:'Choose an available sign-in option or a code sent to your email. Connect an existing account after sign-in.',
  email:'Email address',send:'Continue with Email',code:'Code from your email',verify:'Continue',logout:'Sign out',cancel:'Back to DoctorCoach',
  registrationUnknown:'Registration was not confirmed. Reload the page to check your sign-in status before trying again.',
+ codeChanged:'The code request changed or expired. Check your sign-in status before entering a code again. This will not send another email.',
  registrationChanged:'Your sign-in session changed. No account was created by this request. Reload the page and check the email before confirming.',
  logoutInterrupted:'Sign-out was not confirmed. Your account may still be open. Check your connection and try signing out again.',
  mismatch:'The current session does not match this email. Sign out to start again.',
@@ -51,6 +52,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  title:signout?'יציאה מהחשבון':'ברוכים הבאים ל־DoctorCoach',intro:'בחרו אפשרות כניסה זמינה או קוד שנשלח למייל. אחרי הכניסה אפשר לחבר את החשבון הקיים שלכם.',
  email:'כתובת אימייל',send:'המשך עם דוא"ל',code:'הקוד שקיבלתם במייל',verify:'המשך',logout:'יציאה מהחשבון',cancel:'חזרה ל־DoctorCoach',
  registrationUnknown:'לא התקבל אישור הרשמה. רעננו את הדף כדי לבדוק את מצב ההתחברות לפני ניסיון נוסף.',
+ codeChanged:'בקשת הקוד השתנתה או פגה. בדקו את מצב הכניסה לפני הזנת קוד נוסף. הבדיקה לא תשלח מייל חדש.',
  registrationChanged:'ההתחברות השתנתה. הבקשה לא יצרה חשבון. רעננו את הדף ובדקו את כתובת המייל לפני האישור.',
  logoutInterrupted:'לא התקבל אישור יציאה. ייתכן שהחשבון עדיין מחובר. בדקו את החיבור ונסו לצאת שוב.',
  mismatch:'החשבון המחובר אינו תואם לכתובת הזאת. כדי להתחיל מחדש יש לצאת מהחשבון.',
@@ -113,7 +115,9 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  el('new-form').elements.namedItem('confirmed').checked=false;
  linkingReady=r.linkingReady===true;el('email-form').hidden=true;el('code-form').hidden=true;el('intro').hidden=true;if(el('social-signin'))el('social-signin').hidden=true;el('account').hidden=false;if(el('not-ready'))el('not-ready').hidden=linkingReady;el('new-form').hidden=!canRegister;el('new-closed').hidden=canRegister;el('account-title').focus();
  if(incoming){if(incoming.length>8000)throw Object.assign(new Error(),{path:'/auth/link/inspect'});const info=await call('/auth/link/inspect',{proof:incoming});el('existing-email').textContent=info.existingEmail;el('destination-email').textContent=info.signInEmail;el('account').hidden=true;el('review').hidden=false;el('review-title').focus();}}
- function showCode(notice=labels.sent){
+ let challengeContext='';
+ function showCode(context,notice=labels.sent){
+  challengeContext=context;
   el('retry-signin').hidden=true;
   el('email-form').hidden=true;el('code-form').hidden=false;
   message.textContent='';
@@ -129,18 +133,22 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   finally{clearTimeout(timer);}
  }
  async function emailAction(path,body,confirmation){
+  let replaced=false;
   try{
    const receipt=await timedCall(path,body,30000);
-   if(receipt?.[confirmation]===true)return receipt;
+   if(receipt?.[confirmation]===true&&(path!=='/auth/send'||receipt.challengeContext))return receipt;
   }catch(error){
-   if(error.status)throw error;
+   replaced=path==='/auth/verify'&&error.status===412;
+   if(error.status&&!replaced)throw error;
   }
   // The server may already have set a challenge or session cookie. Never replay the action.
-  interruptedPath=path;
+  // A stale form did not change the session, so rechecking must not signal a login.
+  interruptedPath=replaced?'/auth/pending':path;
+  challengeContext='';
   el('code-form').querySelector('[name=code]').value='';
   el('code-form').hidden=true;
   el('email-form').hidden=true;
-  message.textContent=labels.interrupted;
+  message.textContent=replaced?labels.codeChanged:labels.interrupted;
   const retry=el('retry-signin');
   retry.textContent=labels.check;
   retry.hidden=false;
@@ -148,8 +156,9 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   return null;
  }
  async function send(){
-  if(!await emailAction('/auth/send',{email},'sent'))return;
-  resendAt=Date.now()+60000;showCode();
+  const receipt=await emailAction('/auth/send',{email},'sent');
+  if(!receipt)return;
+  resendAt=Date.now()+60000;showCode(receipt.challengeContext);
  }
  el('email-form')?.addEventListener('submit',e=>{
   e.preventDefault();
@@ -169,8 +178,10 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   e.preventDefault();
   void work(async()=>{
    const field=e.target.elements.namedItem('code');
-   const receipt=await emailAction('/auth/verify',{code:field.value},'authenticated');
+   if(!challengeContext)return;
+   const receipt=await emailAction('/auth/verify',{code:field.value,challengeContext},'authenticated');
    if(!receipt)return;
+   challengeContext='';
    field.value='';await changedAccount(receipt,'authenticated');
   });
  });
@@ -203,6 +214,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   });
  });
  el('switch-email')?.addEventListener('click',()=>{
+  challengeContext='';
   el('code-form').hidden=true;
   el('code-form').querySelector('[name=code]').value='';
   el('code-message').textContent='';
@@ -300,8 +312,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
    else await account(session);
    return;
   }
-  if(pending?.pending===true&&(!action||pending.email===requestedEmail)){
-   email=pending.email;resendAt=pending.resendAt;showCode(action?labels.pending:labels.sent);
+  if(pending?.pending===true&&pending.challengeContext&&(!action||pending.email===requestedEmail)){
+   email=pending.email;resendAt=pending.resendAt;showCode(pending.challengeContext,action?labels.pending:labels.sent);
   }else if(action){
    const field=el('email-form').querySelector('[name=email]');
    el('email-form').hidden=false;

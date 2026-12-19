@@ -75,7 +75,7 @@ try{
  await page.setViewportSize({width:320,height:568});
  for(const lang of ['he','en']){
   const requests=[];
-  await page.route('**/auth/send',route=>{requests.push('send');return route.fulfill({json:{sent:true}});});
+  await page.route('**/auth/send',route=>{requests.push('send');return route.fulfill({json:{sent:true,challengeContext:'test-form'}});});
   await page.route('**/auth/verify',route=>{requests.push(route.request().postDataJSON());return route.fulfill({status:401,json:{}});});
   await page.goto(origin+'/auth/signin?lang='+lang);
   await page.locator('[name=email]').fill('mobile@example.test');
@@ -112,7 +112,7 @@ try{
   assert.equal(await feedback.count(),0);
   assert.equal(await code.inputValue(),'');
   assert.equal(await page.locator('[name=email]').evaluate(el=>el===document.activeElement),true);
-  assert.deepEqual(requests,['send',{code:'01234567'}]);
+  assert.deepEqual(requests,['send',{code:'01234567',challengeContext:'test-form'}]);
   await page.unroute('**/auth/send');
   await page.unroute('**/auth/verify');
  }
@@ -135,7 +135,7 @@ try{
   assert.equal(await email.inputValue(),'timeout@example.test');
   assert.equal(starts.length,before+1);
   assert.equal(starts.at(-1).provider,provider);
-  await page.route('**/auth/send',route=>route.fulfill({json:{sent:true}}));
+  await page.route('**/auth/send',route=>route.fulfill({json:{sent:true,challengeContext:'test-form'}}));
   await submit.click();
   await page.locator('[name=code]').waitFor();
   await page.unroute('**/auth/send');

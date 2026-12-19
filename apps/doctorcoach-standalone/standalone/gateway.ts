@@ -20,6 +20,9 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
  // The session cookie is shared across tabs. Bind an enrollment offer to its
  // original session without exposing the cookie or its database lookup hash.
  const registrationContext=(session:string)=>digest('dc-register-v1:'+session);
+ // A newer send in a different tab replaces the shared challenge cookie.
+ // Match the form before touching attempts, the provider or an active session.
+ const challengeContext=(challenge:string)=>digest('dc-email-form-v1:'+challenge);
  const registrationOffer=async(session:string,linked:boolean,email:string)=>
   !linked&&capabilities.canRegister?{registrationContext:await registrationContext(session),email}:{};
  const reply=(status:number,value:unknown,cookies:string[]=[])=>{const h=new Headers({'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});cookies.forEach(c=>h.append('Set-Cookie',c));return new Response(JSON.stringify(value),{status,headers:h});};
@@ -58,7 +61,10 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
   if(url.pathname.startsWith('/auth/')){
    if(req.method!=='POST'||req.headers.get('origin')!==origin||req.headers.get('sec-fetch-site')==='cross-site')return reply(403,{error:'Same-origin POST required'});
    try{if(!/^application\/json(?:;|$)/i.test(req.headers.get('content-type')??''))throw new AuthFailure(400);const raw=await req.text();if(raw.length>12000)throw new AuthFailure(413);const payload=JSON.parse(raw) as Record<string,unknown>;if(!payload||typeof payload!=='object'||Array.isArray(payload))throw new AuthFailure(400);
-    if(url.pathname==='/auth/pending')return reply(200,await store.pending(cookie(req,challengeCookie)));
+    if(url.pathname==='/auth/pending'){
+     const challenge=cookie(req,challengeCookie),pending=await store.pending(challenge);
+     return reply(200,pending.pending?{...pending,challengeContext:await challengeContext(challenge)}:pending);
+    }
     if(url.pathname==='/auth/providers')return reply(200,provider.oauth?await provider.oauth.enabled():{google:false,apple:false});
     if(url.pathname==='/auth/oauth/start'){
      if(!isSocialProvider(payload.provider))throw new AuthFailure(400);
@@ -67,8 +73,17 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
      const state=await flow.start(payload.provider,safeReturn(typeof payload.returnTo==='string'?payload.returnTo:null),payload.english===true,sid);
      return reply(200,{url:provider.oauth.authorizationUrl(payload.provider,origin+'/auth/oauth/callback',state.challenge)},[oauthCookieValue(state.value)]);
     }
-    if(url.pathname==='/auth/send'){const r=await store.send(String(payload.email??''),req.headers.get('cf-connecting-ip')??'unknown');return reply(200,{sent:true},[setCookie(challengeCookie,r.challenge,600)]);}
-    if(url.pathname==='/auth/verify'){const r=await store.verify(cookie(req,challengeCookie),String(payload.code??''));if(sid)await store.logout(sid);return reply(200,{authenticated:true,linked:!!r.user,...capabilities,...await registrationOffer(r.sid,!!r.user,r.email)},[setCookie(sessionCookie,r.sid,43200),setCookie(challengeCookie,'',0)]);}
+    if(url.pathname==='/auth/send'){
+     const r=await store.send(String(payload.email??''),req.headers.get('cf-connecting-ip')??'unknown');
+     return reply(200,{sent:true,challengeContext:await challengeContext(r.challenge)},[setCookie(challengeCookie,r.challenge,600)]);
+    }
+    if(url.pathname==='/auth/verify'){
+     const challenge=cookie(req,challengeCookie);
+     if(!challenge||payload.challengeContext!==await challengeContext(challenge))throw new AuthFailure(412);
+     const r=await store.verify(challenge,String(payload.code??''));
+     if(sid)await store.logout(sid);
+     return reply(200,{authenticated:true,linked:!!r.user,...capabilities,...await registrationOffer(r.sid,!!r.user,r.email)},[setCookie(sessionCookie,r.sid,43200),setCookie(challengeCookie,'',0)]);
+    }
     if(url.pathname==='/auth/status'||url.pathname==='/auth/refresh'){const r=await store.current(sid);return reply(200,{authenticated:true,linked:!!r.user,email:r.email,...capabilities,...(url.pathname==='/auth/status'?await registrationOffer(sid,!!r.user,r.email):{})});}
     if(url.pathname==='/auth/register'){
      if(payload.confirmed!==true)throw new AuthFailure(400);
