@@ -773,6 +773,15 @@ try{
   const priorWrites=writes;
   await firstRow.locator('.completed-set-summary .set-edit').click();
   await firstFields.nth(3).fill('9');
+  // The saved 105 kg used RPE 6. With RPE 9 in progress it cannot be endorsed or applied.
+  const checkHeld=async()=>{
+   const status=nextRow.locator('[data-load-state="review"]');
+   await status.waitFor();
+   assert.match(await status.innerText(),he?/אינו המלצה עדכנית/:/not a current recommendation/);
+   assert.equal(await status.locator('button,bdi').count(),0);
+   assert.equal(await nextWeight.inputValue(),'105');
+  };
+  await checkHeld();
   await firstFields.nth(3).pressSequentially(',');
   await firstFields.nth(3).blur();
   assert.ok(await firstRow.locator('.set-save').isDisabled());
@@ -785,9 +794,12 @@ try{
   assert.deepEqual([writes-priorWrites,original.actualRpe,following.weight],[0,6,105],'unfinished correction was committed on reload');
   assert.ok(await firstRow.locator('.set-save').isDisabled());
   assert.equal(await firstFields.nth(3).getAttribute('aria-invalid'),'true');
+  await checkHeld();
   if(language==='he')await firstRow.locator('.set-entry-body > button.secondary').click();
   else await firstFields.nth(3).fill('6');
   await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
+  await nextRow.locator('[data-load-state="automatic"]').waitFor();
+  assert.equal(await nextWeight.inputValue(),'105');
   assert.equal(await firstFields.nth(3).inputValue(),'6');
   assert.equal(writes,priorWrites);
   console.log('PASS: unfinished RPE correction survived reload without changing the saved effort or next load.',language);

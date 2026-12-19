@@ -370,7 +370,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
   },[item.occurrenceId,item.exerciseId,index,dirty,localPain,onDirty]);
   const estimate=hasExternalResistance(item)?setEstimated1RM(draft,item.unit):null;
   // Include unsent edits as well as queued sets, even in collapsed exercises.
-  const loadContext={before:active?.before??null,after:active?.after??null,items:active?.items,hasDraftPain};
+  const loadContext={before:active?.before??null,after:active?.after??null,items:active?.items,hasDraftPain,hasEarlierDraft};
   // The equipment stays the same when the display changes, including in another tab.
   const incomingStep=toKg(incoming.step,incoming.stepUnit);
   // An earlier edit can affect the fatigue calculation. A draft beyond

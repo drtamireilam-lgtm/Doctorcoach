@@ -6,7 +6,7 @@ import {highReps,validWeight,supportedEffort,highRepRelative,highRepDecline} fro
 import {workoutSection} from './workout-sections.ts';
 export const loadSteps=[0.25,0.5,1,1.25,2.5,5];
 // A local hold is separate from the recorded scores and never changes the session.
-type LoadContext=Pick<TrainingSession,'before'|'after'>&Partial<Pick<TrainingSession,'items'>>&{hasDraftPain?:boolean};
+type LoadContext=Pick<TrainingSession,'before'|'after'>&Partial<Pick<TrainingSession,'items'>>&{hasDraftPain?:boolean;hasEarlierDraft?:boolean};
 function withPendingDraft(item:SessionExercise,index:number,session:LoadContext,draft:SetResult&{targetRpe:number|null}){
  const adjusted={...item,targetRpes:Array.from({length:item.results.length},(_,n)=>n===index?draft.targetRpe:targetRpeForSet(item,n)),results:item.results.map((r,n)=>n===index?draft:r)};
  const items=(session.items??[item]).map(i=>exerciseOccurrenceKey(i)===exerciseOccurrenceKey(item)?adjusted:i);
@@ -14,7 +14,7 @@ function withPendingDraft(item:SessionExercise,index:number,session:LoadContext,
 }
 /** Recalculate the unperformed set from its saved predecessor, never from its own target as actual effort. */
 export function automaticSetDraft(item:SessionExercise,index:number,session:LoadContext,draft:SetResult&{targetRpe:number|null},enabled=true,step=2.5){
- if(!enabled||draft.weightSource==='manual'||index<1||draft.done||draft.actualRpe!=null||(draft.painDuring??0)>0)return draft;
+ if(!enabled||session.hasEarlierDraft||draft.weightSource==='manual'||index<1||draft.done||draft.actualRpe!=null||(draft.painDuring??0)>0)return draft;
  const {adjusted,session:current}=withPendingDraft(item,index,session,draft);
  const weight=nextSetLoad(adjusted,index-1,current,step).weight;
  return weight!==null&&weight>0&&weight<=1000?{...draft,weight,weightSource:'automatic' as const}:draft;
@@ -27,7 +27,8 @@ export function pendingSetLoadStatus(item:SessionExercise,index:number,session:L
  if(draft.done||draft.actualRpe!=null)return {state:'recorded',recommendation:null};
  if(draft.weightSource==='manual')return {state:'manual',recommendation:null};
  if(draft.weightSource!=='automatic')return {state:'planned',recommendation:null};
- if(index<1||!item.results[index])return {state:'review',recommendation:null};
+ // The saved predecessor may be superseded. Keep the field but withhold its estimate.
+ if(session.hasEarlierDraft||index<1||!item.results[index])return {state:'review',recommendation:null};
  const {adjusted,session:current}=withPendingDraft(item,index,session,draft);
  const recommendation=nextSetLoad(adjusted,index-1,current,step).weight;
  // Older sessions can lack the equipment choice. Only in that case accept

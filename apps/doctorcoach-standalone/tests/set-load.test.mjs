@@ -3,6 +3,28 @@ import {setEstimated1RM,nextSetLoad,previewNextSetLoad,automaticSetDraft,pending
 const item=(rpe=8)=>({...defaultPrescription('goblet'),name:'בדיקה',sets:2,reps:5,weight:100,targetRpe:8,results:[{done:true,amount:5,weight:100,actualRpe:rpe},{done:false,amount:5,weight:100,actualRpe:null}]});
 const session={before:0,after:null};
 
+test('an earlier correction suspends automatic load confirmation until reconciled',()=>{
+ const exercise=item(6),held={...session,hasEarlierDraft:true};
+ const draft={...exercise.results[1],targetRpe:8,weight:105,weightSource:'automatic'};
+ assert.equal(pendingSetLoadStatus(exercise,1,session,draft).state,'automatic');
+ assert.deepEqual(pendingSetLoadStatus(exercise,1,held,draft),{state:'review',recommendation:null});
+ assert.equal(pendingSetLoadStatus(exercise,1,held,{...draft,weightSource:'manual'}).state,'manual');
+ assert.equal(pendingSetLoadStatus(exercise,1,held,{...draft,actualRpe:9}).state,'recorded');
+ assert.equal(pendingSetLoadStatus(exercise,1,held,{...draft,weightSource:undefined}).state,'planned');
+});
+
+test('editing the next target cannot increase weight from a superseded effort',()=>{
+ const exercise=item(8),held={...session,hasEarlierDraft:true};
+ const draft={...exercise.results[1],targetRpe:9,weight:100,weightSource:'automatic'};
+ assert.ok(automaticSetDraft(exercise,1,session,draft).weight>100);
+ assert.equal(automaticSetDraft(exercise,1,held,draft),draft);
+ exercise.results[0].actualRpe=9;
+ assert.equal(automaticSetDraft(exercise,1,session,draft).weight,100);
+ const manual={...draft,weight:98,weightSource:'manual'};
+ assert.equal(automaticSetDraft(exercise,1,held,manual),manual);
+ assert.equal(automaticSetDraft(exercise,1,session,manual),manual);
+});
+
 test('local pain in a different set suspends preview and auto-fill without changing recorded loads',()=>{
  const exercise=item(6),current={...session,items:[exercise],hasDraftPain:true};
  const before=structuredClone(exercise);
