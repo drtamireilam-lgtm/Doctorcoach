@@ -69,7 +69,7 @@ for(const engine of (process.env.DC_ENGINES??'chromium,webkit').split(',')){
    const visit={id:'synthetic-visit',clientId:'synthetic-C',clientName:'Private client',
     serviceId:'synthetic-service',title:'Private consultation',provider:'lior',state:'followup',
     endsAt:'2000-01-01T10:00:00Z',paymentState:'unpaid',priceAgorot:0,duration:30,version:1};
-   let denyRead=false;
+   let denyRead=false,viewerId='staff-A';
    await page.route('**/api/appointments*',r=>{
     if(r.request().method()==='POST'){
      writes.push(r.request().postDataJSON());
@@ -79,15 +79,31 @@ for(const engine of (process.env.DC_ENGINES??'chromium,webkit').split(',')){
     if(denyRead)return r.fulfill({status:503,json:{error:'Unavailable'}});
     const staff=new URL(r.request().url()).searchParams.has('manage');
     const card=staff?visit:{...visit,feedbackRequestedAt:'2000-01-02T10:00:00Z',feedbackMessage:'Private prompt'};
-    return r.fulfill({json:{ownerId,appointments:[card],canComplete:true,canConfigureCalendar:false}});
+    return r.fulfill({json:{ownerId:staff?undefined:ownerId,viewerId:staff?viewerId:undefined,appointments:[card],canComplete:true,canConfigureCalendar:false}});
    });
    const card=page.locator('.appointment-card'),feedback=card.locator('.appointment-feedback');
    await page.goto(origin+'/?lang='+lang);
+   await feedback.locator('summary').click();
+   await feedback.locator('textarea').fill('Private draft by staff A');
+   viewerId='staff-B';
+   await page.locator('.care-row .text-button').first().click();
+   await blocked.waitFor({timeout:2000});
+   assert.equal(await card.count(),0);
+   assert.equal(writes.length,1);
+   await blocked.getByRole('button').click();
+   await feedback.locator('summary').click();
+   assert.notEqual(await feedback.locator('textarea').inputValue(),'Private draft by staff A');
+   viewerId='staff-C';
+   await page.getByRole('button',{name:lang==='en'?'Consultation history':'היסטוריית ייעוצים',exact:true}).click();
+   await blocked.waitFor({timeout:2000});
+   assert.equal(await card.count(),0);
+   await blocked.getByRole('button').click();
    await feedback.locator('summary').click();
    await feedback.locator('button.primary').click();
    await card.waitFor({state:'detached',timeout:2000});
    await page.locator('.care-gate [role="alert"]').waitFor();
    assert.equal(writes.at(-1).action,'requestFeedback');
+   assert.equal(writes.at(-1).expectedViewerId,'staff-C');
    denyRead=false;
    await open();
    await feedback.locator('textarea').fill('Private response');
@@ -95,6 +111,7 @@ for(const engine of (process.env.DC_ENGINES??'chromium,webkit').split(',')){
    await blocked.waitFor({timeout:2000});
    assert.equal(await card.count(),0);
    assert.equal(await form.count(),0);
+   assert.equal(writes.at(-1).expectedViewerId,ownerId);
    assert.deepEqual(writes.map(w=>w.action),['create','requestFeedback','submitFeedback']);
 
    denyRead=false;

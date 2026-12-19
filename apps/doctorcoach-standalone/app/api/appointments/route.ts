@@ -21,7 +21,7 @@ export async function GET(request:Request){try{
  const target=store();
  const {appointments:records,nextOffset}=await target.listPage(user,manage,filters);
  const ids=records.map(a=>a.id),calendar=serverCalendar();const statuses=manage?await calendar.statuses(ids):{};const details=manage?await calendar.details(ids):{};
- return privateJson({ownerId:manage?undefined:user.userId,canConfigureCalendar:user.administration!=='secretary',pendingCount:manage?await target.pendingCount(user,records):undefined,
+ return privateJson({ownerId:manage?undefined:user.userId,viewerId:manage?user.userId:undefined,canConfigureCalendar:user.administration!=='secretary',pendingCount:manage?await target.pendingCount(user,records):undefined,
   canComplete:user.administration!=='secretary'&&clinicalEmails().split(',').some(e=>e.trim().toLowerCase()===user.email.toLowerCase()),
   nextOffset,
   appointments:records.map(a=>({...a,...(manage?{calendarStatus:statuses[a.id]??'none',calendarSync:details[a.id]??null}:{})}))});
@@ -29,9 +29,11 @@ export async function GET(request:Request){try{
 export async function POST(request:Request){try{
  const user=await getChatGPTUser();if(!user)throw new TrainingError('יש להתחבר כדי לשלוח בקשה לתור.',401);
  const p=inputRecord(await readPayload(request));
- // A different tab can switch accounts after the trainee starts a request.
- // Bind the draft to its original read. Only the authenticated user owns the write.
- if(p.action==='create'&&p.expectedOwnerId!==user.userId)throw new TrainingError('החשבון השתנה. יש לטעון מחדש את התורים.',401);
+ // A different tab may switch between two staff accounts authorized for the
+ // same visit. Check the original viewer before any write or Calendar call.
+ // Authorization still comes exclusively from the authenticated user.
+ const expected=p.action==='create'?p.expectedOwnerId:p.expectedViewerId;
+ if(expected!==user.userId)throw new TrainingError('החשבון השתנה. יש לטעון מחדש את התורים.',401);
  const target=store(),retry=p.action==='retryCalendar';
  let appointment;
  if(retry){

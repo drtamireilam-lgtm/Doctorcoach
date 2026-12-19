@@ -406,11 +406,16 @@ try{
  const makeConsultation=async()=>{cookies=firstCookies;return (await json('/api/appointments',{action:'create',expectedOwnerId:appointmentOwner,id:randomUUID(),serviceId:'medical-video',expectedPrice:30000,clientName:'SYNTHETIC CONSULTATION',preference:'SYNTHETIC PRIVATE PREFERENCE'})).appointment;};
  let consultation=await makeConsultation();assert.equal(consultation.state,'requested');
  cookies=coachACookies;assert.equal((await request('/api/appointments?manage=1&view=history')).status,403);
- cookies=doctorCookies;assert.equal((await json('/api/appointments?manage=1&view=active')).pendingCount,1);
+ cookies=doctorCookies;
+ const activeVisits=await json('/api/appointments?manage=1&view=active');
+ const visitViewer=activeVisits.viewerId;
+ assert.equal(activeVisits.pendingCount,1);
+ assert.equal(visitViewer,'legacy-doctor');
+ assert.equal((await request('/api/appointments',{expectedViewerId:'legacy-coach-b',action:'cancel',id:consultation.id,version:consultation.version})).status,401);
  const staffSearch=async q=>request('/api/appointments?manage=1&view=active&search=1',undefined,{'X-DC-Search':new URLSearchParams({q}).toString()});
  assert.deepEqual((await (await staffSearch('synthetic consultation')).json()).appointments.map(a=>a.id),[consultation.id]);
  assert.deepEqual((await (await staffSearch('חיפוש ללא התאמה')).json()).appointments,[]);
- const approve=async(a,days)=>{cookies=doctorCookies;return json('/api/appointments',{action:'schedule',id:a.id,version:a.version,startsAt:new Date(Date.now()+days*86400000).toISOString()});};
+ const approve=async(a,days)=>{cookies=doctorCookies;return json('/api/appointments',{expectedViewerId:visitViewer,action:'schedule',id:a.id,version:a.version,startsAt:new Date(Date.now()+days*86400000).toISOString()});};
  let approval=await approve(consultation,20);consultation=approval.appointment;assert.equal(approval.calendarSync.status,'disabled');assert.equal(consultation.state,'scheduled');
  consultation=(await approve(consultation,21)).appointment;
  // The trainee must be able to reach an older scheduled visit even after many closures.
@@ -431,13 +436,13 @@ try{
  assert.equal((await json('/api/appointments')).nextOffset,null);
  await db.prepare("DELETE FROM care_appointments WHERE client_id=? AND id LIKE 'page-test-%'").bind(owner).run();
  cookies=doctorCookies;
- consultation=(await json('/api/appointments',{action:'cancel',id:consultation.id,version:consultation.version})).appointment;
+ consultation=(await json('/api/appointments',{expectedViewerId:visitViewer,action:'cancel',id:consultation.id,version:consultation.version})).appointment;
  assert.equal(consultation.state,'cancelled');assert.equal((await json('/api/appointments?manage=1&view=history&status=cancelled&query=SYNTHETIC')).appointments.length,1);
  for(const action of ['complete','noShow']){
   let a=await makeConsultation();a=(await approve(a,22)).appointment;
   await db.prepare("UPDATE care_appointments SET starts_at='2000-01-01T10:00:00Z',ends_at='2000-01-01T10:30:00Z',staff_note='SYNTHETIC PRIVATE NOTE' WHERE id=?").bind(a.id).run();
   const before=await json('/api/appointments?manage=1&view=active');assert.equal(before.appointments.find(row=>row.id===a.id).state,'scheduled');
-  a=(await json('/api/appointments',{action,id:a.id,version:a.version})).appointment;assert.equal(a.state,action==='complete'?'completed':'no_show');
+  a=(await json('/api/appointments',{expectedViewerId:visitViewer,action,id:a.id,version:a.version})).appointment;assert.equal(a.state,action==='complete'?'completed':'no_show');
   assert.ok(!(await json('/api/appointments?manage=1&view=active')).appointments.some(row=>row.id===a.id));
   assert.ok((await json('/api/appointments?manage=1&view=history&from=2000-01-01&to=2000-01-01')).appointments.some(row=>row.id===a.id));
  }
@@ -609,19 +614,19 @@ try{
  const calendarConfig={clientId:'synthetic-client',ownerEmail:'doctor@example.test',adminEmails:'doctor@example.test',encryptionKey:calendarBindings.DOCTORCOACH_CALENDAR_ENCRYPTION_KEY,origin,calendarId:calendarBindings.DOCTORCOACH_CALENDAR_ID};
  const calendar=googleCalendarStore(calendarDb,calendarConfig,providerFetch);
  const calendarOwner={userId:'legacy-doctor',email:'doctor@example.test'};await calendar.credentials(calendarOwner,'SYNTHETIC-CLIENT-SECRET',0);const begin=await calendar.begin(calendarOwner);await calendar.finish(calendarOwner,begin.state,begin.state,'SYNTHETIC-CODE');
- let live=await makeConsultation();cookies=doctorCookies;await control('calendarFailure',{value:true});let outcome=await json('/api/appointments',{action:'schedule',id:live.id,version:live.version,startsAt:new Date(Date.now()+40*86400000).toISOString()});live=outcome.appointment;assert.equal(live.state,'scheduled');assert.equal(outcome.calendarSync.status,'error');
- assert.equal((await request('/api/appointments',{action:'retryCalendar',id:live.id,version:[live.version]})).status,400);const beforeRetry=(await providerState()).creates;await control('calendarFailure',{value:false});outcome=await json('/api/appointments',{action:'retryCalendar',id:live.id,version:live.version});assert.equal(outcome.calendarSync.status,'synced');assert.equal((await providerState()).creates-beforeRetry,1);await json('/api/appointments',{action:'retryCalendar',id:live.id,version:live.version});assert.equal((await providerState()).creates-beforeRetry,1);
+ let live=await makeConsultation();cookies=doctorCookies;await control('calendarFailure',{value:true});let outcome=await json('/api/appointments',{expectedViewerId:visitViewer,action:'schedule',id:live.id,version:live.version,startsAt:new Date(Date.now()+40*86400000).toISOString()});live=outcome.appointment;assert.equal(live.state,'scheduled');assert.equal(outcome.calendarSync.status,'error');
+ assert.equal((await request('/api/appointments',{expectedViewerId:visitViewer,action:'retryCalendar',id:live.id,version:[live.version]})).status,400);const beforeRetry=(await providerState()).creates;await control('calendarFailure',{value:false});outcome=await json('/api/appointments',{expectedViewerId:visitViewer,action:'retryCalendar',id:live.id,version:live.version});assert.equal(outcome.calendarSync.status,'synced');assert.equal((await providerState()).creates-beforeRetry,1);await json('/api/appointments',{expectedViewerId:visitViewer,action:'retryCalendar',id:live.id,version:live.version});assert.equal((await providerState()).creates-beforeRetry,1);
  const receipt=await calendarDb.prepare('SELECT event_id,last_synced_at,last_attempt_at FROM google_calendar_sync WHERE appointment_id=?').bind(live.id).first();assert.ok(receipt.event_id);assert.ok(receipt.last_synced_at);assert.ok(receipt.last_attempt_at);const event=new Map((await providerState()).events).get(receipt.event_id);assert.equal(event.summary,'DoctorCoach — ייעוץ רפואי');assert.equal(event.start.timeZone,'Asia/Jerusalem');assert.ok(!JSON.stringify(event).includes('SYNTHETIC PRIVATE'));
- outcome=await json('/api/appointments',{action:'schedule',id:live.id,version:live.version,startsAt:new Date(Date.now()+41*86400000).toISOString()});live=outcome.appointment;assert.equal(outcome.calendarSync.status,'synced');assert.equal(new Map((await providerState()).events).get(receipt.event_id).start.dateTime,live.startsAt);assert.equal((await providerState()).creates-beforeRetry,1);
- cookies=coachBCookies;assert.equal((await request('/api/appointments',{action:'retryCalendar',id:live.id,version:live.version})).status,403);cookies=firstCookies;assert.equal((await request('/api/appointments',{action:'retryCalendar',id:live.id,version:live.version})).status,403);
+ outcome=await json('/api/appointments',{expectedViewerId:visitViewer,action:'schedule',id:live.id,version:live.version,startsAt:new Date(Date.now()+41*86400000).toISOString()});live=outcome.appointment;assert.equal(outcome.calendarSync.status,'synced');assert.equal(new Map((await providerState()).events).get(receipt.event_id).start.dateTime,live.startsAt);assert.equal((await providerState()).creates-beforeRetry,1);
+ cookies=coachBCookies;assert.equal((await request('/api/appointments',{expectedViewerId:administrativeHistory.viewerId,action:'retryCalendar',id:live.id,version:live.version})).status,403);cookies=firstCookies;assert.equal((await request('/api/appointments',{expectedViewerId:appointmentOwner,action:'retryCalendar',id:live.id,version:live.version})).status,403);
  cookies=doctorCookies;
  await control('wrongCancellationReceipt',{id:receipt.event_id});
- outcome=await json('/api/appointments',{action:'cancel',id:live.id,version:live.version});
+ outcome=await json('/api/appointments',{expectedViewerId:visitViewer,action:'cancel',id:live.id,version:live.version});
  assert.equal(outcome.appointment.state,'cancelled');
  assert.equal(outcome.calendarSync.status,'error','a different event cannot confirm cancellation');
  const historyStatus=async()=>(await json('/api/appointments?manage=1&view=history&status=cancelled')).appointments.find(a=>a.id===live.id).calendarStatus;
  assert.equal(await historyStatus(),'error');
- const retry=await json('/api/appointments',{action:'retryCalendar',id:live.id,version:outcome.appointment.version});
+ const retry=await json('/api/appointments',{expectedViewerId:visitViewer,action:'retryCalendar',id:live.id,version:outcome.appointment.version});
  assert.equal(retry.appointment.state,'cancelled');
  assert.equal(retry.calendarSync.status,'synced');
  assert.equal(await historyStatus(),'synced');
@@ -634,7 +639,7 @@ try{
  const raced=await makeConsultation();
  cookies=doctorCookies;
  await control('calendarFailure',{value:true});
- const scheduledRace=await json('/api/appointments',{action:'schedule',id:raced.id,version:raced.version,startsAt:new Date(Date.now()+43*86400000).toISOString()});
+ const scheduledRace=await json('/api/appointments',{expectedViewerId:visitViewer,action:'schedule',id:raced.id,version:raced.version,startsAt:new Date(Date.now()+43*86400000).toISOString()});
  assert.equal(scheduledRace.calendarSync.status,'error');
  await control('calendarFailure',{value:false});
  const createsBeforeCancel=(await providerState()).creates;
@@ -642,7 +647,7 @@ try{
  const duringLookup=googleCalendarStore(calendarDb,calendarConfig,async(url,init)=>{
   const response=await providerFetch(url,init);
   if(!cancellation&&url.includes('/events/')&&(init.method??'GET')==='GET'){
-   cancellation=await json('/api/appointments',{action:'cancel',id:raced.id,version:scheduledRace.appointment.version});
+   cancellation=await json('/api/appointments',{expectedViewerId:visitViewer,action:'cancel',id:raced.id,version:scheduledRace.appointment.version});
   }
   return response;
  });
@@ -650,7 +655,7 @@ try{
  assert.equal(cancellation.appointment.state,'cancelled');
  assert.equal(cancellation.calendarSync.status,'pending');
  assert.equal((await providerState()).creates,createsBeforeCancel);
- const reconciled=await json('/api/appointments',{action:'retryCalendar',id:raced.id,version:cancellation.appointment.version});
+ const reconciled=await json('/api/appointments',{expectedViewerId:visitViewer,action:'retryCalendar',id:raced.id,version:cancellation.appointment.version});
  assert.equal(reconciled.calendarSync.status,'synced');
  assert.equal((await providerState()).creates,createsBeforeCancel);
  assert.equal((await providerState()).events.length,0);

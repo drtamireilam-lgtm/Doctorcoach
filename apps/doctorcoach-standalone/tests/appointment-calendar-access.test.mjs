@@ -39,7 +39,7 @@ async function fixture(t){
   revoke:()=>f.sql.prepare('UPDATE care_connections SET active=0 WHERE client_id=? AND staff_email=?').run(client.userId,coordinator.email),
   list:(query='?manage=1',headers)=>api.GET(new Request(url+query,{headers})),
   post:(action,extra={})=>api.POST(new Request(url,{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({action,id:row.id,version:row.version,...extra})})),
+   body:JSON.stringify({action,expectedViewerId:user.userId,id:row.id,version:row.version,...extra})})),
  };
 }
 
@@ -206,4 +206,29 @@ test('active staff search finds a sole authorized match beyond page one by name,
  f.sql.prepare('UPDATE care_connections SET active=0 WHERE client_id=? AND staff_email=?').run(stranger.userId,coordinator.email);
  assert.deepEqual((await search('בדיקה')).appointments,[]);
  assert.deepEqual((await search('','lior')).appointments,[]);
+});
+
+for(const action of ['schedule','cancel','retryCalendar'])test(action+' cannot carry an old staff tab into another authorized session',async t=>{
+ const f=await fixture(t);
+ const first=await (await f.list()).json();
+ const row=first.appointments.find(a=>a.id===f.row.id);
+ f.as(doctor);
+ const current=await (await f.list()).json();
+ assert.ok(current.appointments.some(a=>a.id===row.id&&a.version===row.version));
+ let syncs=0;
+ f.calendar.sync=async()=>{syncs++;return {status:'synced'};};
+ const payload={id:row.id,version:row.version,startsAt:'2090-10-20T09:00:00Z'};
+ for(const expectedViewerId of [coordinator.userId,undefined,'',[doctor.userId]]){
+  const reply=await f.post(action,{...payload,expectedViewerId,userId:doctor.userId});
+  assert.equal(reply.status,401);
+  assert.match(reply.headers.get('cache-control'),/no-store/);
+  assert.deepEqual(Object.keys(await reply.json()),['error']);
+ }
+ assert.equal(syncs,0);
+ assert.deepEqual((await f.appointments.list(client)).find(a=>a.id===row.id),f.row);
+ assert.equal(first.viewerId,coordinator.userId);
+ assert.equal(current.viewerId,doctor.userId);
+ assert.equal((await (await f.list('?manage=1&view=history')).json()).viewerId,doctor.userId);
+ assert.equal((await f.post(action,{...payload,expectedViewerId:current.viewerId})).status,200);
+ assert.equal(syncs,1);
 });
