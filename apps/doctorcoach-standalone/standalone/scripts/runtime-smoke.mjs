@@ -93,7 +93,11 @@ try{
  const initialIntake=await json('/api/onboarding');assert.equal(initialIntake.intake,null);assert.equal(initialIntake.firstWeek.ownerId,owner);
  assert.equal((await request('/api/training',{requestId:randomUUID(),before:0})).status,403);
  const consentChoices=Object.fromEntries(consents.map(c=>[c.id,c.required||c.id==='media']));
- const intakePayload={answers:{name:'Synthetic trainee',phone:'0500000000',care_path:'independent',current_injury:'no',red_flags:['none'],age:35,medical_history:['אין מחלות רקע משמעותיות'],training_frequency:'3–4',training_style:['Powerlifting'],specific_goals:['העלאת כוח']},version:0,complete:true,consents:consentChoices,consentRevision:revision,teamEmails:[],teamGrants:[]};
+ const intakePayload={expectedOwnerId:initialIntake.firstWeek.ownerId,answers:{name:'Synthetic trainee',phone:'0500000000',care_path:'independent',current_injury:'no',red_flags:['none'],age:35,medical_history:['אין מחלות רקע משמעותיות'],training_frequency:'3–4',training_style:['Powerlifting'],specific_goals:['העלאת כוח']},version:0,complete:true,consents:consentChoices,consentRevision:revision,teamEmails:[],teamGrants:[]};
+ for(const expectedOwnerId of [undefined,'synthetic-other']){
+  assert.equal((await request('/api/onboarding',{...intakePayload,expectedOwnerId})).status,403);
+ }
+ assert.deepEqual(await json('/api/onboarding'),initialIntake);
  assert.equal((await request('/api/onboarding',{...intakePayload,consents:{...consentChoices,health:false}})).status,400);
  assert.equal((await json('/api/onboarding')).intake,null);
  const completedIntake=await json('/api/onboarding',intakePayload);

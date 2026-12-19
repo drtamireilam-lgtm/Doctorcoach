@@ -70,3 +70,9 @@ for(const action of ['note','reviewCheckin','checkin'])for(const status of [401,
  await assert.rejects(careRequest(action==='checkin'?'/api/care':'/api/care/team',{action},'POST',{fetcher}),e=>e.status===status);
  assert.equal(parsed,false);
 });
+for(const status of [401,403])test('intake save handles '+status+' before reading the error body',async()=>{
+ let parsed=false;
+ const fetcher=async()=>({ok:false,status,json:async()=>{parsed=true;return {error:'synthetic detail'};}});
+ await assert.rejects(careRequest('/api/onboarding',{answers:{},expectedOwnerId:'synthetic'},'POST',{fetcher}),e=>e.status===status);
+ assert.equal(parsed,false);
+});
