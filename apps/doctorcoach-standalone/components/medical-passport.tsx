@@ -6,7 +6,7 @@ import {useEffect,useState} from 'react';
 import {medicalRecordAnchor} from '../lib/medical-timeline';
 import {ClipboardList,HeartPulse,FileText,Stethoscope,Printer} from 'lucide-react';
 import {Localize,useLanguage} from './language-provider';
-import {useCareResource,useCareAction,careRequest} from '../hooks/use-care';
+import {useCareResource,useCareAction,careRequest,CareRequestError} from '../hooks/use-care';
 import {CareGate,CareFeedback} from './care-ui';
 import {ConsultationActionsInbox} from './consultation-actions-inbox';
 import {MedicalDocuments} from './medical-documents';
@@ -16,9 +16,29 @@ import {translateText} from '../lib/localization';
 import {printReport,type PrintSection} from '../lib/print-report';
 import {requestId} from '../lib/request-id';
 type PassportSection='patient'|'injuries'|'professional'|'documents'|'export'|'labs';
-export function MedicalPassportPanel({clientId,onEditProfile,documentsOpen=false,initialSection,initialRecordId}:{clientId?:string;onEditProfile?:()=>void;documentsOpen?:boolean;initialSection?:PassportSection;initialRecordId?:string}){
+export function MedicalPassportPanel({clientId,expectedOwnerId,onDenied,onEditProfile,documentsOpen=false,initialSection,initialRecordId}:{clientId?:string;expectedOwnerId?:string;onDenied?:()=>void;onEditProfile?:()=>void;documentsOpen?:boolean;initialSection?:PassportSection;initialRecordId?:string}){
  const saveNote=useStaffDraft('note');
- const {language}=useLanguage(),r=useCareResource<MedicalPassport>('/api/passport'+(clientId?'?client='+encodeURIComponent(clientId):'')),a=useCareAction(),[allergies,setAllergies]=useState<string|null>(null),[note,setNote]=useState(''),[sections,setSections]=useState<string[]>([]),[selected,setSelected]=useState<PassportSection>(initialSection??(documentsOpen?'documents':'patient')),d=r.data;
+ const {language}=useLanguage(),r=useCareResource<MedicalPassport>('/api/passport'+(clientId?'?client='+encodeURIComponent(clientId):expectedOwnerId?'?expectedOwnerId='+encodeURIComponent(expectedOwnerId):'')),a=useCareAction(),[draft,setDraft]=useState<{value:string;version:number}|null>(null),[note,setNote]=useState(''),[sections,setSections]=useState<string[]>([]),[selected,setSelected]=useState<PassportSection>(initialSection??(documentsOpen?'documents':'patient'));
+ const denied=!!onDenied&&(!expectedOwnerId||r.status===401||r.status===403||
+  (!!r.data&&(!r.data.self||r.data.clientId!==expectedOwnerId)));
+ const d=denied?null:r.data;
+ useEffect(()=>{if(denied)onDenied?.();},[denied,onDenied]);
+ // Refresh must never silently rebase a draft onto another tab's update.
+ const stale=!!draft&&draft.version!==d?.version;
+ async function saveAllergies(){
+  if(!d?.self||stale||r.loading)return;
+  try{
+   await careRequest('/api/passport',{expectedOwnerId:d.clientId,version:draft?.version??d.version,details:{allergies:draft?.value??d.details?.allergies??''}});
+   setDraft(null);
+   await r.reload();
+  }catch(e){
+   if(e instanceof CareRequestError){
+    if(e.status===401||e.status===403)onDenied?.();
+    if(e.status===409)await r.reload();
+   }
+   throw e;
+  }
+ }
  const en=language==='en',label=(he:string,english:string)=>en?english:he;
  // Focus only a record actually present in the authorized passport response.
  useEffect(()=>{if(!d||!initialRecordId||selected!==initialSection)return;
@@ -48,7 +68,14 @@ export function MedicalPassportPanel({clientId,onEditProfile,documentsOpen=false
    <div className="medical-passport-nav" role="group" aria-label={label('אזורי התיק הרפואי','Medical record sections')}>
     {navigation.map(({id,Icon,title,detail,count})=><button type="button" key={id} data-passport-section={id} aria-pressed={selected===id} onClick={()=>setSelected(id)}><Icon size={22} aria-hidden="true"/><span><strong>{title}</strong><small>{detail}</small></span>{count!==undefined&&<b className="medical-passport-count">{count}</b>}</button>)}
    </div>
-   <div className="medical-passport-section" hidden={selected!=='patient'} data-passport-panel="patient"><h3>{navigation[0].title}</h3><p className="care-muted">{label('המידע הבא מבוסס על דיווח המטופל ואינו אבחנה מאומתת.','This information is patient-reported and is not a confirmed diagnosis.')}</p><dl className="medical-background-grid">{fields.map(([field,value])=><div key={field}><dt>{field}</dt><dd data-no-translate>{value||t('לא נמסר')}</dd></div>)}</dl><p className="care-muted">עודכן בשאלון: {d.answersUpdatedAt?.slice(0,10)??'—'}</p>{d.self&&onEditProfile&&<button className="button secondary" onClick={onEditProfile}>עדכון המידע בשאלון המרכזי</button>}{d.self&&<form onSubmit={async e=>{e.preventDefault();if(await a.run(()=>careRequest('/api/passport',{version:d.version,details:{allergies:allergies??d.details?.allergies??''}}),'פרטי האלרגיות נשמרו.')){setAllergies(null);void r.reload();}}}><label className="care-field">אלרגיות כפי שנמסרו על ידך<textarea maxLength={2000} value={allergies??d.details?.allergies??''} onChange={e=>setAllergies(e.target.value)}/></label><button className="button secondary" disabled={a.busy}>שמירת אלרגיות</button></form>}</div>
+   <div className="medical-passport-section" hidden={selected!=='patient'} data-passport-panel="patient"><h3>{navigation[0].title}</h3><p className="care-muted">{label('המידע הבא מבוסס על דיווח המטופל ואינו אבחנה מאומתת.','This information is patient-reported and is not a confirmed diagnosis.')}</p><dl className="medical-background-grid">{fields.map(([field,value])=><div key={field}><dt>{field}</dt><dd data-no-translate>{value||t('לא נמסר')}</dd></div>)}</dl><p className="care-muted">עודכן בשאלון: {d.answersUpdatedAt?.slice(0,10)??'—'}</p>{d.self&&onEditProfile&&<button className="button secondary" onClick={onEditProfile}>עדכון המידע בשאלון המרכזי</button>}{d.self&&<form onSubmit={async e=>{e.preventDefault();if(!stale&&!r.loading)await a.run(saveAllergies,'פרטי האלרגיות נשמרו.');}}>
+    <label className="care-field">אלרגיות כפי שנמסרו על ידך<textarea maxLength={2000} disabled={a.busy} readOnly={stale} value={draft?.value??d.details?.allergies??''} onChange={e=>setDraft({value:e.target.value,version:draft?.version??d.version})}/></label>
+    {stale&&<div role="alert">
+     <p>{label('פרטי האלרגיות עודכנו בחלון אחר. השוו את הטיוטה לרשומה שלמעלה לפני טעינת העדכון.','Allergies changed in another window. Compare your draft with the record above before loading the update.')}</p>
+     <button type="button" className="button secondary" onClick={()=>setDraft(null)}>{label('מחיקת הטיוטה וטעינת העדכון','Discard draft and load update')}</button>
+    </div>}
+    <button type="submit" className="button secondary" disabled={a.busy||r.loading||stale}>שמירת אלרגיות</button>
+   </form>}</div>
    <div className="medical-passport-section" hidden={selected!=='professional'} data-passport-panel="professional"><h3>{navigation[1].title}</h3>{selected==='professional'&&<ConsultationActionsInbox clientId={d.clientId} initialAppointmentId={initialSection==='professional'?initialRecordId:undefined}/>}{!d.notes.length&&!d.reviews.length&&<p>{label('טרם תועדו הנחיות רפואיות נוספות מחוץ לסיכומי הייעוץ.','No additional medical guidance outside the consultation summaries.')}</p>}{d.notes.map(n=><article className="medical-record-entry" key={n.id} id={medicalRecordAnchor('recommendation',n.id)} tabIndex={-1}><strong data-no-translate>{n.authorName} · {n.createdAt.slice(0,10)}</strong><p data-no-translate>{n.content}</p></article>)}{d.reviews.map(review=><article className="medical-record-entry" key={review.id} id={medicalRecordAnchor('review',review.id)} tabIndex={-1}><strong data-no-translate>{review.reviewer||label('בקשת בדיקה רפואית','Medical review request')} · {review.updatedAt.slice(0,10)}</strong><p data-no-translate>{review.response||label(review.state==='in_review'?'בבדיקה':'טרם תועד מענה רפואי',review.state==='in_review'?'In review':'No medical response recorded')}</p></article>)}{!d.self&&<form onSubmit={async e=>{e.preventDefault();if(await a.run(()=>saveNote({id:requestId(),clientId:d.clientId,kind:'medical',shared:true,content:note}),'ההנחיה הרפואית נשמרה.')){setNote('');void r.reload();}}}><label className="care-field">הערכה או המלצה רפואית לשיתוף עם המטופל<textarea required maxLength={4000} value={note} onChange={e=>setNote(e.target.value)}/></label><p className="care-muted">{label('השמירה תשתף את ההמלצה עם המטופל בתיק הרפואי.','Saving shares this recommendation with the patient in their medical record.')}</p><button className="button primary" disabled={a.busy}>שמירת הנחיה רפואית</button></form>}</div>
    <div className="medical-passport-section" hidden={selected!=='injuries'} data-passport-panel="injuries"><h3>{navigation[2].title}</h3>{!d.episodes.length?<p>לא תועדו פציעות בתיק.</p>:d.episodes.map(e=><article className="medical-record-entry" key={e.id} id={medicalRecordAnchor('injury',e.id)} tabIndex={-1}><strong data-no-translate>{e.data.label}</strong><p data-no-translate>{[e.data.region,e.data.side,e.data.status,e.updatedAt.slice(0,10)].filter(Boolean).join(' · ')}</p></article>)}</div>
    <div className="medical-passport-section" hidden={selected!=='documents'} data-passport-panel="documents"><h3>{navigation[3].title}</h3><MedicalDocuments key={d.clientId+':'+initialRecordId} initialRecordId={initialSection==='documents'?initialRecordId:undefined} clientId={d.clientId} documents={d.documents} reload={r.reload} canReview={!d.self}/>{d.self&&<DocumentRetention onChanged={()=>{void r.reload();}}/>}</div>

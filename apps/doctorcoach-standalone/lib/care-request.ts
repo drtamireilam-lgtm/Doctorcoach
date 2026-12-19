@@ -23,7 +23,7 @@ export async function careRequest<T>(url:string,body?:unknown,method='POST',opti
   const path=url.split('?',1)[0];
   const action=body&&typeof body==='object'&&'action' in body?body.action:undefined;
   const staffFile=path==='/api/care/team'&&(read||action==='note'||action==='reviewCheckin');
-  const personalFile=path==='/api/care';
+  const personalFile=path==='/api/care'||path==='/api/passport';
   if((response.status===401||response.status===403)&&(path==='/api/wellness'||staffFile||personalFile||(path==='/api/onboarding'&&action!=='review'))){
    throw new CareRequestError(response.status===401?'החיבור לחשבון פג. התחברו מחדש כדי להמשיך.':'אין הרשאה לגשת למידע הזה.',response.status);
   }

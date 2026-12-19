@@ -53,7 +53,7 @@ for(const status of [401,403])for(const method of ['GET','POST']){
   assert.equal(reads,0);
  });
 }
-for(const path of ['/api/care','/api/care/team','/api/care/team?client=synthetic'])for(const status of [401,403]){
+for(const path of ['/api/care','/api/care/team','/api/care/team?client=synthetic','/api/passport?expectedOwnerId=synthetic'])for(const status of [401,403]){
  test(path+' clears the private view on '+status+' even if the body never arrives',async()=>{
   const current={...emptyResource(path),data:{private:'synthetic'},loading:false};
   const fetcher=async()=>({ok:false,status,json:()=>new Promise(()=>{})});
