@@ -407,6 +407,9 @@ try{
  let consultation=await makeConsultation();assert.equal(consultation.state,'requested');
  cookies=coachACookies;assert.equal((await request('/api/appointments?manage=1&view=history')).status,403);
  cookies=doctorCookies;assert.equal((await json('/api/appointments?manage=1&view=active')).pendingCount,1);
+ const staffSearch=async q=>request('/api/appointments?manage=1&view=active&search=1',undefined,{'X-DC-Search':new URLSearchParams({q}).toString()});
+ assert.deepEqual((await (await staffSearch('synthetic consultation')).json()).appointments.map(a=>a.id),[consultation.id]);
+ assert.deepEqual((await (await staffSearch('חיפוש ללא התאמה')).json()).appointments,[]);
  const approve=async(a,days)=>{cookies=doctorCookies;return json('/api/appointments',{action:'schedule',id:a.id,version:a.version,startsAt:new Date(Date.now()+days*86400000).toISOString()});};
  let approval=await approve(consultation,20);consultation=approval.appointment;assert.equal(approval.calendarSync.status,'disabled');assert.equal(consultation.state,'scheduled');
  consultation=(await approve(consultation,21)).appointment;

@@ -34,10 +34,10 @@ async function fixture(t){
   '../../../lib/calendar-server':{serverCalendar:()=>calendar},
  };
  const api={};
- vm.runInNewContext(route,{exports:api,require:key=>{assert.ok(key in modules,key);return modules[key];},URL});
+ vm.runInNewContext(route,{exports:api,require:key=>{assert.ok(key in modules,key);return modules[key];},URL,URLSearchParams});
  return {...f,row,calendar,as:identity=>{user=identity;},
   revoke:()=>f.sql.prepare('UPDATE care_connections SET active=0 WHERE client_id=? AND staff_email=?').run(client.userId,coordinator.email),
-  list:(query='?manage=1')=>api.GET(new Request(url+query)),
+  list:(query='?manage=1',headers)=>api.GET(new Request(url+query,{headers})),
   post:(action,extra={})=>api.POST(new Request(url,{method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({action,id:row.id,version:row.version,...extra})})),
  };
@@ -175,4 +175,35 @@ test('staff paging checks scope before counting more visits and sends only the v
  const scoped=await (await f.list(path)).json();
  assert.equal(scoped.nextOffset,null);
  assert.deepEqual(scoped.appointments.map(a=>a.id),visible);
+});
+
+test('active staff search finds a sole authorized match beyond page one by name, service or provider',async t=>{
+ const f=await fixture(t);
+ const insert=f.sql.prepare(`INSERT INTO care_appointments
+  (id,client_id,client_name,service_id,title,provider,duration,price_agorot,preference,state,created_at,updated_at)
+  VALUES(?,?,'Synthetic','medical-video','Consult','tamir',30,30000,'','requested','2025-01-01','2025-01-01')`);
+ for(let i=0;i<99;i++)insert.run(randomUUID(),client.userId);
+ f.sql.prepare("UPDATE care_appointments SET client_name='בדיקה 100%', title='Test Nutrition',provider='lior',created_at='2024-01-01' WHERE client_id=?").run(stranger.userId);
+ const path='?manage=1&view=active';
+ const search=async(query,provider='all')=>{
+  const response=await f.list(path+'&provider='+provider+(query?'&search=1':''),{'X-DC-Search':new URLSearchParams({q:query}).toString()});
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('cache-control'),/no-store/);
+  return response.json();
+ };
+ const initial=await (await f.list(path)).json();
+ assert.equal(initial.nextOffset,100);
+ assert.ok(initial.appointments.every(a=>a.clientId===client.userId));
+ for(const [query,provider] of [['בדיקה'],['nUtRiTiOn'],['','lior'],['100% Test','lior']]){
+  const page=await search(query,provider);
+  assert.deepEqual(page.appointments.map(a=>a.clientId),[stranger.userId]);
+  assert.equal(page.nextOffset,null);
+ }
+ assert.equal((await search('בדיקה','tamir')).appointments.length,0);
+ assert.equal((await search('_')).appointments.length,0);
+ assert.equal((await f.list(path+'&search=1')).status,400);
+ assert.equal((await f.list(path+'&provider=unknown')).status,400);
+ f.sql.prepare('UPDATE care_connections SET active=0 WHERE client_id=? AND staff_email=?').run(stranger.userId,coordinator.email);
+ assert.deepEqual((await search('בדיקה')).appointments,[]);
+ assert.deepEqual((await search('','lior')).appointments,[]);
 });

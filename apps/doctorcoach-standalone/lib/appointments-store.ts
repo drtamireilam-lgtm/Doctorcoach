@@ -2,12 +2,12 @@ import {inputRecord,integerField,textField,validId} from './care.ts';
 import {isStaff,isAdmin} from './staff.ts';
 import type {StaffIdentity} from './staff.ts';
 import {TrainingError} from './training.ts';
-import {defaultServices,externalLink} from './services.ts';
+import {defaultServices,externalLink,providerNames} from './services.ts';
 import {servicesStore} from './services-store.ts';
 import {careConnectionGuard,combineCareGuards,staffRoleGuard} from './care-write-guard.ts';
 import type {Appointment} from './appointments.ts';
 import {canRecordAppointmentOutcome,israelAppointmentTime,traineeAppointmentPageSize} from './appointments.ts';
-export type AppointmentFilters={view?:string;query?:string;dateFrom?:string;dateTo?:string;status?:string;offset?:number};
+export type AppointmentFilters={view?:string;query?:string;provider?:string;dateFrom?:string;dateTo?:string;status?:string;offset?:number};
 const columns=`id,client_id AS clientId,client_name AS clientName,service_id AS serviceId,title,provider,duration,price_agorot AS priceAgorot,preference,state,starts_at AS startsAt,ends_at AS endsAt,meeting_url AS meetingUrl,staff_note AS staffNote,payment_state AS paymentState,payment_reference AS paymentReference,version,created_at AS createdAt,updated_at AS updatedAt,feedback_message AS feedbackMessage,feedback_requested_at AS feedbackRequestedAt,feedback_response AS feedbackResponse,feedback_responded_at AS feedbackRespondedAt`;
 const now=()=>new Date().toISOString();
 export function appointmentsStore(db:D1Database,adminEmails?:string,options:{clinicalEmails?:string;operationsEmails?:string;rootAdminEmails?:string}={}){
@@ -45,7 +45,15 @@ export function appointmentsStore(db:D1Database,adminEmails?:string,options:{cli
    if(manage&&!coordinator){const guard=globalGuard(user);clauses.push(guard.sql);args.push(...guard.args);}
    if(filters.view==='active')clauses.push("state NOT IN ('completed','cancelled','no_show')");
    if(filters.view==='history')clauses.push("state IN ('completed','cancelled','no_show')");
-   if(filters.query){clauses.push('instr(lower(client_name),lower(?))>0');args.push(textField(filters.query,'חיפוש',100));}
+   if(filters.query){
+    // Match the active workspace's combined client + service text. History searches names only.
+    const field=filters.view==='active'?"client_name || ' ' || title":'client_name';
+    clauses.push(`instr(lower(${field}),lower(?))>0`);args.push(textField(filters.query,'חיפוש',100));
+   }
+   if(filters.view==='active'&&filters.provider&&filters.provider!=='all'){
+    if(!Object.hasOwn(providerNames,filters.provider))throw new TrainingError('נותן השירות אינו תקין.');
+    clauses.push('provider=?');args.push(filters.provider);
+   }
    if(filters.status&&filters.status!=='all'){if(!['completed','cancelled','no_show'].includes(filters.status))throw new TrainingError('סטטוס היסטוריה אינו תקין.');clauses.push('state=?');args.push(filters.status);}
    for(const [field,value] of [['dateFrom',filters.dateFrom],['dateTo',filters.dateTo]] as const)if(value){
     if(!/^\d{4}-\d{2}-\d{2}$/.test(value))throw new TrainingError('תאריך אינו תקין.');

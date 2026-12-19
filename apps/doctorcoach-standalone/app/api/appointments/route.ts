@@ -13,7 +13,11 @@ export async function GET(request:Request){try{
  const user=await getChatGPTUser();if(!user)throw new TrainingError('יש להתחבר כדי לצפות בתורים.',401);
  const params=new URL(request.url).searchParams,manage=params.get('manage')==='1';
  const offset=Number(params.get('offset')??0);
- const filters=manage?{view:params.get('view')??undefined,query:params.get('query')??undefined,dateFrom:params.get('from')??undefined,dateTo:params.get('to')??undefined,status:params.get('status')??undefined,offset}:{offset};
+ // Keep names out of request URLs. Retain the query parameter for older history clients.
+ const searching=manage&&params.get('search')==='1';
+ const query=searching?new URLSearchParams(request.headers.get('X-DC-Search')??'').get('q'):params.get('query');
+ if(searching&&!query?.trim())throw new TrainingError('חיפוש לא תקין.');
+ const filters=manage?{view:params.get('view')??undefined,query:query??undefined,provider:params.get('provider')??undefined,dateFrom:params.get('from')??undefined,dateTo:params.get('to')??undefined,status:params.get('status')??undefined,offset}:{offset};
  const target=store();
  const {appointments:records,nextOffset}=await target.listPage(user,manage,filters);
  const ids=records.map(a=>a.id),calendar=serverCalendar();const statuses=manage?await calendar.statuses(ids):{};const details=manage?await calendar.details(ids):{};

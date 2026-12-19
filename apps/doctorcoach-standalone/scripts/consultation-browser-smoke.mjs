@@ -23,15 +23,66 @@ const server=createServer(async(req,res)=>{try{const u=new URL(req.url,'http://l
  if(u.pathname==='/api/appointments'){
   res.setHeader('Content-Type','application/json');
   if(req.method==='POST'){let body='';for await(const chunk of req)body+=chunk;const payload=JSON.parse(body);const a=payload.action==='retryCalendar'?await db.appointments.calendarTarget(doctor,payload.id,payload.version):await db.appointments.update(doctor,payload);const calendarSync=['schedule','cancel','retryCalendar'].includes(payload.action)?await calendar.sync(a.id,undefined,payload.action==='retryCalendar'):{status:'disabled'};return res.end(JSON.stringify({appointment:a,calendarSync}));}
-  const appointments=await db.appointments.list(doctor,true,{view:u.searchParams.get('view')??undefined,query:u.searchParams.get('query')??undefined,status:u.searchParams.get('status')??undefined,dateFrom:u.searchParams.get('from')??undefined,dateTo:u.searchParams.get('to')??undefined});
-  const statuses=await calendar.statuses(appointments.map(a=>a.id)),details=await calendar.details(appointments.map(a=>a.id));return res.end(JSON.stringify({appointments:appointments.map(a=>({...a,calendarStatus:statuses[a.id]??'none',calendarSync:details[a.id]})),canConfigureCalendar:false,canComplete:true,pendingCount:await db.appointments.pendingCount(doctor),nextOffset:null}));
+  const {appointments,nextOffset}=await db.appointments.listPage(doctor,true,{offset:Number(u.searchParams.get('offset')),provider:u.searchParams.get('provider')??undefined,view:u.searchParams.get('view')??undefined,query:new URLSearchParams(req.headers['x-dc-search']).get('q')??u.searchParams.get('query')??undefined,status:u.searchParams.get('status')??undefined,dateFrom:u.searchParams.get('from')??undefined,dateTo:u.searchParams.get('to')??undefined});
+  const statuses=await calendar.statuses(appointments.map(a=>a.id)),details=await calendar.details(appointments.map(a=>a.id));return res.end(JSON.stringify({appointments:appointments.map(a=>({...a,calendarStatus:statuses[a.id]??'none',calendarSync:details[a.id]})),canConfigureCalendar:false,canComplete:true,pendingCount:await db.appointments.pendingCount(doctor),nextOffset}));
  }
  if(u.pathname==='/fixture.js'||u.pathname==='/fixture.css'){res.setHeader('Content-Type',u.pathname.endsWith('.js')?'text/javascript':'text/css');return res.end(await readFile(evidence+u.pathname));}
  res.setHeader('Content-Type','text/html;charset=utf-8');res.end('<!doctype html><html lang="he" dir="rtl" class="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>');
  }catch(error){res.statusCode=error.status??500;res.end(JSON.stringify({error:error.message}));}});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin='http://127.0.0.1:'+server.address().port;
 const browser=await chromium.launch({headless:true,executablePath:process.env.CONSULTATION_CHROMIUM_PATH});
-try{for(const lang of ['he','en'])for(const width of [390,1440]){
+async function checkSearch(lang){
+ await reset();
+ const insert=db.sql.prepare(`INSERT INTO care_appointments
+  (id,client_id,client_name,service_id,title,provider,duration,price_agorot,preference,state,created_at,updated_at)
+  VALUES(?,'client',?,'medical-video',?,?,30,30000,'','requested',?,'2025-01-01')`);
+ for(let i=0;i<99;i++)insert.run(randomUUID(),'Synthetic '+i,'Consult','tamir','2025-01-01');
+ insert.run(randomUUID(),'בדיקה Synthetic','Nutrition Service','lior','2024-01-01');
+ const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+ page.setDefaultTimeout(20000);
+ const urls=[];
+ await page.route('**/*',r=>{
+  const u=new URL(r.request().url());
+  if(u.pathname==='/api/appointments')urls.push(u);
+  return u.origin===origin?r.continue():r.abort();
+ });
+ await page.goto(origin+'/?lang='+lang);
+ const search=page.locator('.appointment-list-tools input');
+ const next=page.getByRole('button',{name:lang==='en'?'Next page':'העמוד הבא',exact:true});
+ await next.waitFor();
+ const match=page.locator('.appointment-card').filter({hasText:'בדיקה Synthetic'});
+ assert.equal(await match.count(),0);
+ await search.fill('בדיקה');
+ await match.waitFor();
+ assert.equal(await search.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await next.count(),0);
+ await search.fill('');
+ await next.click();
+ await match.waitFor();
+ await search.fill('nutrition');
+ await page.getByRole('button',{name:lang==='en'?'Previous page':'העמוד הקודם',exact:true}).waitFor({state:'detached'});
+ await match.waitFor();
+ assert.equal(urls.at(-1).searchParams.get('offset'),'0');
+ assert.equal(await page.locator('.appointment-card').count(),1);
+ await search.fill('');
+ await next.waitFor();
+ await page.locator('.appointment-list-tools [role=combobox]').click();
+ await page.getByRole('option').filter({hasText:/ליאור|Lior/}).click();
+ await match.waitFor();
+ assert.equal(await page.locator('.appointment-card').count(),1);
+ db.sql.prepare("UPDATE care_appointments SET client_name='בדיקה Closed' WHERE state='completed'").run();
+ await page.getByRole('button',{name:lang==='en'?'Consultation history':'היסטוריית ייעוצים',exact:true}).click();
+ await page.getByLabel(lang==='en'?'Search by patient name':'חיפוש לפי שם מטופל',{exact:true}).fill('בדיקה');
+ await page.locator('summary').filter({hasText:'בדיקה Closed'}).waitFor();
+ assert.equal(urls.at(-1).searchParams.get('search'),'1');
+ assert.ok(urls.every(u=>!u.searchParams.has('query')&&!/בדיקה|nutrition/i.test(decodeURIComponent(u.href))));
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ await page.close();
+ console.log('PASS active staff search across pages',lang);
+}
+try{
+ for(const lang of ['he','en'])await checkSearch(lang);
+ for(const lang of ['he','en'])for(const width of [390,1440]){
  await reset();const page=await browser.newPage({viewport:{width,height:1000},isMobile:width===390,hasTouch:width===390,timezoneId:width===390?'Asia/Jerusalem':'America/New_York'});page.setDefaultTimeout(12000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());await page.goto(origin+'/?lang='+lang);
  const en=lang==='en';await page.getByRole('heading',{name:en?'Pending consultations (1)':'ממתינים לאישור (1)',exact:true}).waitFor();
