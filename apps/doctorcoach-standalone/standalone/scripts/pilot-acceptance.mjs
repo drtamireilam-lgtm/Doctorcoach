@@ -526,7 +526,40 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  await row.getByText(lang==='he'?'קל מהיעד':'Easier than target',{exact:false}).waitFor();
  assert.match(await row.locator('.workout-recommendation').innerText(),highRepScenario?/61[.,]5/:/62[.,]8571/);
  if(highRepScenario){assert.match(await row.locator('.workout-recommendation').innerText(),lang==='he'?/ללא אומדן e1RM/:/no e1RM estimate/);assert.match(await row.locator('.smart-set-metrics').innerText(),/e1RM:\s*—/);}
- await row.locator('.set-save').click();await row.locator('.completed-set-summary').waitFor();
+ const firstSave=row.locator('.set-save');
+ const firstWrites=[];
+ const observeFirst=req=>{
+  if(req.method()!=='PATCH'||new URL(req.url()).pathname!=='/api/training')return;
+  const body=req.postDataJSON();
+  if(body.action==='set'&&body.id===session.id&&body.setIndex===0)firstWrites.push(body.done);
+ };
+ page.on('request',observeFirst);
+ try{
+  if(engine==='webkit'){
+   // Keep the tap away from the sticky footer. Exercise one real touch
+   // gesture in the iPhone viewport, including the browser-generated click.
+   await firstSave.evaluate(el=>{
+    el.scrollIntoView({block:'center',behavior:'instant'});
+    el.addEventListener('pointerdown',e=>{el.dataset.pilotPointer=e.pointerType;},{once:true});
+    el.addEventListener('click',()=>{el.dataset.pilotClick='yes';},{once:true});
+   });
+   const button=await firstSave.elementHandle();
+   await firstSave.tap();
+   await row.locator('.completed-set-summary').waitFor();
+   assert.equal(await button.getAttribute('data-pilot-pointer'),'touch');
+   assert.equal(await button.getAttribute('data-pilot-click'),'yes');
+   console.log('PASS first set completed with one WebKit tap',lang,width);
+  }else{
+   await firstSave.click();
+   await row.locator('.completed-set-summary').waitFor();
+  }
+  assert.deepEqual(firstWrites.filter(Boolean),[true],'exactly one first-set completion');
+ }catch(error){
+  const active=(await json(page,'/api/training').catch(()=>null))?.active;
+  console.error('PILOT first set diagnostic',{firstWrites,done:active?.items[0]?.results[0]?.done,
+   gesture:await firstSave.evaluateAll(nodes=>nodes.map(el=>[el.dataset.pilotPointer,el.dataset.pilotClick,el.disabled]))});
+  throw error;
+ }finally{page.off('request',observeFirst);}
  // The UI may have applied the saved response while a read on another
  // Worker request still observes the prior version. Verify the exact persisted
  // values from a fresh GET; never accept a rounded, manual or stale load.
