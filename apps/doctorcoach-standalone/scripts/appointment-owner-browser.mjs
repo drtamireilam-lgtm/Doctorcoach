@@ -64,6 +64,53 @@ for(const engine of (process.env.DC_ENGINES??'chromium,webkit').split(',')){
    assert.equal(/[א-ת]/.test(await blocked.innerText()),lang==='he');
    assert.deepEqual(errors,[]);
    console.log('PASS',engine,lang,width,'same-account paging, account change on refresh and rejected stale submit');
+   // Serve synthetic cards, then deny a refresh or a feedback action. A
+   // stalled response body must not leave the old account visible.
+   const visit={id:'synthetic-visit',clientId:'synthetic-C',clientName:'Private client',
+    serviceId:'synthetic-service',title:'Private consultation',provider:'lior',state:'followup',
+    endsAt:'2000-01-01T10:00:00Z',paymentState:'unpaid',priceAgorot:0,duration:30,version:1};
+   let denyRead=false;
+   await page.route('**/api/appointments*',r=>{
+    if(r.request().method()==='POST'){
+     writes.push(r.request().postDataJSON());
+     denyRead=true;
+     return r.fulfill({status:403,json:{error:'Access changed'}});
+    }
+    if(denyRead)return r.fulfill({status:503,json:{error:'Unavailable'}});
+    const staff=new URL(r.request().url()).searchParams.has('manage');
+    const card=staff?visit:{...visit,feedbackRequestedAt:'2000-01-02T10:00:00Z',feedbackMessage:'Private prompt'};
+    return r.fulfill({json:{ownerId,appointments:[card],canComplete:true,canConfigureCalendar:false}});
+   });
+   const card=page.locator('.appointment-card'),feedback=card.locator('.appointment-feedback');
+   await page.goto(origin+'/?lang='+lang);
+   await feedback.locator('summary').click();
+   await feedback.locator('button.primary').click();
+   await card.waitFor({state:'detached',timeout:2000});
+   await page.locator('.care-gate [role="alert"]').waitFor();
+   assert.equal(writes.at(-1).action,'requestFeedback');
+   denyRead=false;
+   await open();
+   await feedback.locator('textarea').fill('Private response');
+   await feedback.locator('button.primary').click();
+   await blocked.waitFor({timeout:2000});
+   assert.equal(await card.count(),0);
+   assert.equal(await form.count(),0);
+   assert.deepEqual(writes.map(w=>w.action),['create','requestFeedback','submitFeedback']);
+
+   denyRead=false;
+   await page.goto(origin+'/?lang='+lang);
+   await card.waitFor();
+   await page.evaluate(()=>{
+    const realFetch=window.fetch;
+    window.fetch=(url,init)=>String(url).startsWith('/api/appointments?')
+     ?Promise.resolve(new Response(new ReadableStream({start(){}}),{status:403}))
+     :realFetch(url,init);
+   });
+   await page.locator('.care-row .text-button').first().click();
+   await card.waitFor({state:'detached',timeout:2000});
+   assert.equal(await page.getByText('Private client').count(),0);
+   assert.deepEqual(errors,[]);
+   console.log('PASS',engine,lang,width,'staff and trainee feedback denial, stalled refresh');
    await page.close();
   }
  }finally{await browser.close();}

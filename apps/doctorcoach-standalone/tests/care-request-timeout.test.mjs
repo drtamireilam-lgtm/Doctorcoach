@@ -95,3 +95,27 @@ for(const status of [401,403])test('intake save handles '+status+' before readin
  await assert.rejects(careRequest('/api/onboarding',{answers:{},expectedOwnerId:'synthetic'},'POST',{fetcher}),e=>e.status===status);
  assert.equal(parsed,false);
 });
+
+for(const status of [401,403])for(const [operation,path,body] of [
+ ['active','/api/appointments?manage=1&view=active&search=1'],
+ ['history','/api/appointments?manage=1&view=history'],
+ ['trainee','/api/appointments'],
+ ['feedback','/api/appointments',{action:'submitFeedback'}],
+ ['calendar','/api/appointments',{action:'retryCalendar'}],
+]){
+ test('appointment '+operation+' discards stale data on '+status+' with a stalled error body',async()=>{
+  let requests=0,reads=0,cancels=0;
+  const fetcher=async()=>{
+   requests++;
+   return {ok:false,status,body:{cancel:async()=>{cancels++;}},
+    json:async()=>{reads++;await new Promise(r=>setTimeout(r,50));return {error:'synthetic'};}};
+  };
+  const page={...emptyResource(path),data:{appointments:[{id:'synthetic'}]}};
+  await assert.rejects(careRequest(path,body,'POST',{timeoutMs:10,fetcher}),error=>{
+   assert.equal(error.status,status);
+   assert.equal(failedResource(page,path,error.message,error.status).data,null);
+   return true;
+  });
+  assert.deepEqual([requests,reads,cancels],[1,0,1]);
+ });
+}
