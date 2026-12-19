@@ -238,3 +238,31 @@ test('a separated decimal mark cannot turn half a reserve into five or inflate a
  }
  assert.equal(parseSetDictation('100 kg. 8 reps, 5 RIR',opts).values.actualRpe,5);
 });
+
+test('spoken reps in reserve stay separate from completed reps and drive the next load',()=>{
+ const item={exerciseId:'bench',sets:2,reps:8,unit:'reps',weight:80,name:'Bench',notes:'',targetRpe:8,workoutSection:'main',results:Array.from({length:2},()=>({done:false,amount:8,weight:80,actualRpe:null,painDuring:null}))};
+ for(const text of ['80 kg for 8 reps with three and a half reps in reserve','עשיתי 80 קילו ל־8 חזרות עם שלוש וחצי חזרות ברזרבה','8 reps with 80 kg, 3.5 repetitions in reserve','8 חזרות ב־80 קילו, 3,5 חזרות ברזרבה']){
+  const report=parseSetDictation(text,opts);
+  assert.deepEqual(report,{ok:true,values:{weight:80,amount:8,actualRpe:6.5}},text);
+  const draft={...item.results[0],...report.values,targetRpe:8};
+  assert.ok(previewNextSetLoad(item,0,{before:0,after:null},draft,0).weight>80);
+ }
+});
+
+test('explicit reserve labels work with singular, zero and half a rep',()=>{
+ for(const [phrase,rpe] of [['one rep in reserve',9],['1 חזרה ברזרבה',9],['zero reps in reserve',10],['אפס חזרות ברזרבה',10],['0.5 reps in reserve',9.5],['0,5 חזרות ברזרבה',9.5]]){
+  assert.deepEqual(parseSetDictation('80 kg 8 reps, '+phrase,opts),{ok:true,values:{weight:80,amount:8,actualRpe:rpe}},phrase);
+ }
+});
+
+test('reserve wording cannot supply the performed count, overwrite effort or conceal a correction',()=>{
+ for(const text of [
+  '80 kg 2 reps in reserve','80 קילו שתי חזרות ברזרבה','80 kg 2 reps in reserve RPE 8',
+  '80 kg 8 reps with 2 reps','80 kg 8 reps with -2 reps in reserve','80 kg 8 reps with 10 reps in reserve',
+  '80 kg 8 reps target 2 reps in reserve','80 kg 8 reps 2 reps in reserve RIR 2',
+  '80 kg 8 reps . 5 reps in reserve','80 kg 8 reps with ,5 reps in reserve',
+  '80 kg 8 reps 2 reps in reserve not 3','80 קילו 8 חזרות עם שתי חזרות ברזרבה ולא שלוש',
+  '80 קילו 8 חזרות עם יעד שתי חזרות ברזרבה','80 kg 8 reps with RPE 8',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+ assert.equal(parseSetDictation('0 kg 30 seconds 2 reps in reserve',{...opts,unit:'seconds'}).ok,false);
+});

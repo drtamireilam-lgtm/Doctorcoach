@@ -5,7 +5,7 @@ import type {Unit} from './training.ts';
 export type SetVoiceValues={weight:number;amount:number;actualRpe:number};
 export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'incomplete'|'ambiguous'|'decimal'|'invalid'|'unit'|'massUnit'|'basis'};
 type Field='weight'|'amount'|'effort';
-type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string};
+type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string;reservePhrase?:boolean};
 const limits={reps:100,seconds:3600,minutes:180};
 const units='reps?|repetitions?|חזרות|חזרה|seconds?|secs?|שניות|שנייה|שניה|minutes?|mins?|דקות|דקה';
 const effort=spokenRpe+'|'+spokenRir;
@@ -49,6 +49,12 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  const rpe=(n:string,label:string)=>{const v=number(n);return v===null?null:{field:'effort' as const,value:isRir.test(label)?10-v:v};};
  scan('('+effort+')(?:\\s*(?:actual|בפועל))?(?:\\s+(?:of|של)(?=\\s))?\\s*[:=]?\\s*('+num+')',m=>rpe(m[2],m[1]));
  scan('('+num+')\\s*('+effort+')',m=>rpe(m[1],m[2]));
+ // A full reserve phrase is longer than the overlapping repetition count.
+ // Keep its original span so punctuation and competing fields still get checked.
+ if(options.unit==='reps')scan('('+num+')\\s*(?:(?:reps?|repetitions?)\\s+in\\s+reserve|(?:חזרות|חזרה)\\s+ברזרבה)',m=>{
+  const result=rpe(m[1],'RIR');
+  return result&&{...result,reservePhrase:true};
+ });
  const used:Match[]=[],fields=new Map<Field,Match>();
  for(const m of matches.sort((a,b)=>a.start-b.start||b.end-a.end)){
   if(used.some(x=>m.start<x.end&&m.end>x.start))continue;
@@ -69,6 +75,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   const afterCountedLoad=previous==='weight'&&used[i-2]?.field==='amount'&&!!used[i-1].unit;
   const connector=(previous==='weight'&&m.field==='amount'&&/^(?:[,;]\s*|\s+)(?:for|ל)\s+$/i.test(gap))||
    (previous==='amount'&&m.field==='weight'&&m.unit&&/^(?:[,;]\s*|\s+)(?:with|at|עם|ב)\s+$/i.test(gap))||
+   ((previous==='amount'||afterCountedLoad)&&m.reservePhrase&&/^(?:[,;]\s*|\s+)with\s+$/i.test(gap))||
    ((previous==='amount'||afterCountedLoad)&&m.field==='effort'&&/^(?:[,;]\s*|\s+)(?:at(?:\s+an)?|ב)\s+$/i.test(gap));
   unmatched+=(connector?'':gap)+' ';
   cursor=m.end;

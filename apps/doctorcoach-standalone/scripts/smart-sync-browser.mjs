@@ -314,9 +314,10 @@ try{
  await reload.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,voiceSession.id);
  const voice=key=>reload.locator('[data-set-voice-'+key+']');
  const he=language==='he';
+ const reserveReport=he?'שמונה חזרות במאה עשרים וחמש נקודה שתיים חמש קילו עם שלוש וחצי חזרות ברזרבה':'eight reps at one hundred and twenty-five point two five kilos with three and a half reps in reserve';
  const reports=[
   [he?'8 חזרות ב־.5 קילו באר אי אר 2':'8 reps with .5 kg at RIR 2',0.5,8],
-  [he?'שמונה חזרות במאה עשרים וחמש נקודה שתיים חמש קילו באר אי אר שלוש וחצי':'eight reps at one hundred and twenty-five point two five kilos at RIR three and a half',125.25,6.5],
+  [reserveReport,125.25,6.5],
   [he?'80 וחצי קילו 8 חזרות אר פי אי שבע וחצי':'80 and a half kg 8 reps RPE seven and a half',80.5,7.5],
  ];
  for(const [index,[transcript,weight,actualRpe]] of reports.entries()){
@@ -462,6 +463,15 @@ try{
    const picker=settings.locator('.load-unit-picker select');
    const bare=he?'משקל 125 חזרות 8 אר אי אר 3.5':'weight 125 reps 8 RIR 3.5';
    assert.equal(await voice('transcript').inputValue(),transcript);
+   await voice('review').click();
+   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['125.25 kg','8','6.5']);
+   assert.equal(writes,3+index);
+   await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).click();
+   await voice('transcript').fill(transcript+' RPE 8');
+   await voice('review').click();
+   await voice('input').getByRole('alert').waitFor();
+   assert.equal(await voice('apply').count(),0);
+   assert.equal(writes,3+index);
    await voice('transcript').fill(bare);
    await voice('review').click();
    const weightLabel=voice('values').locator('strong').first();
@@ -474,11 +484,12 @@ try{
    assert.match(await voice('input').getByRole('alert').innerText(),he?/קילו.*פאונד/:/kg.*lb/);
    assert.equal(await voice('transcript').inputValue(),bare);
    assert.equal(writes,3+index);
-   await voice('transcript').fill(transcript);
+   await voice('transcript').fill(he?'שמונה חזרות במאה עשרים וחמש נקודה שתיים חמש קילו באר אי אר שלוש וחצי':'eight reps at one hundred and twenty-five point two five kilos at RIR three and a half');
    await voice('review').click();
    assert.equal(await weightLabel.innerText(),'276.129 lb');
    await picker.selectOption('kg');
    await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).click();
+   await voice('transcript').fill(transcript);
    console.log('PASS: changed display unit requires explicit mass on transcript edit.',language);
   }
   assert.equal(await voice('transcript').inputValue(),transcript);
