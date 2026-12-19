@@ -289,8 +289,8 @@ function useSetEffortInput(rpe:number|null|undefined,scale:EffortScale='rpe',cha
   };
 }
 
-type DraftKind='pain'|'estimate'|'weight';
-function SetLine({item,index,controller,active,pending,previous,onDirty,hasOtherDraft,hasEarlierDraft,nextDraft,hasDraftPain,focusMode,loadOptions}:{active:TrainingSession;pending:WorkoutGuideTarget|null;previous:SetResult|null;item:SessionExercise;focusMode:boolean;index:number;controller:TrainingController;hasOtherDraft:boolean;hasEarlierDraft:boolean;nextDraft?:DraftKind;hasDraftPain:boolean;onDirty:(key:string,dirty:boolean,pain:boolean,weightOnly?:boolean)=>void;loadOptions:SetLoadControls}) {
+type DraftKind='pain'|'estimate'|'independent';
+function SetLine({item,index,controller,active,pending,previous,onDirty,hasOtherDraft,hasEarlierDraft,nextDraft,hasDraftPain,focusMode,loadOptions}:{active:TrainingSession;pending:WorkoutGuideTarget|null;previous:SetResult|null;item:SessionExercise;focusMode:boolean;index:number;controller:TrainingController;hasOtherDraft:boolean;hasEarlierDraft:boolean;nextDraft?:DraftKind;hasDraftPain:boolean;onDirty:(key:string,dirty:boolean,pain:boolean,independent?:boolean)=>void;loadOptions:SetLoadControls}) {
   const {incoming,outgoing:{enabled:autoNextLoad,step,stepUnit},update}=loadOptions;
   const displayUnit=useLoadUnit();
   const [editingCompleted,setEditingCompleted]=useState(false);
@@ -363,16 +363,17 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
     if(review.reviewWeight&&weightInput.editing&&draft.weight!==null)editDraft(draft,targetInput.blocked,actualInput.blocked,{...review,reviewWeight:false});
     weightInput.blur();
   }
-  // The estimate is independent of the chosen weight. An existing manual
-  // label, however, would show the wrong choice while it is being replaced.
-  const weightOnly=dirty&&!effortBlocked&&saved.weightSource!=='manual'&&draft.amount===saved.amount
-    &&draft.targetRpe===savedTarget&&draft.actualRpe===saved.actualRpe&&draft.painDuring===saved.painDuring;
+  // Pain is checked separately across all rows. A zero report or a new
+  // override leaves the estimate valid unless a displayed manual label changes.
+  const independent=dirty&&!effortBlocked&&draft.amount===saved.amount&&draft.targetRpe===savedTarget
+    &&(draft.actualRpe??null)===(saved.actualRpe??null)
+    &&!(saved.weightSource==='manual'&&draftWeightChanged(saved,draft));
   const localPain=dirty&&(draft.painDuring??0)>0;
   useEffect(()=>{
     const key=planItemKey(item)+':'+index;
-    onDirty(key,dirty,localPain,weightOnly);
+    onDirty(key,dirty,localPain,independent);
     return()=>onDirty(key,false,false);
-  },[item.occurrenceId,item.exerciseId,index,dirty,localPain,weightOnly,onDirty]);
+  },[item.occurrenceId,item.exerciseId,index,dirty,localPain,independent,onDirty]);
   const estimate=hasExternalResistance(item)?setEstimated1RM(draft,item.unit):null;
   // Include unsent edits as well as queued sets, even in collapsed exercises.
   const loadContext={before:active?.before??null,after:active?.after??null,items:active?.items,hasDraftPain,hasEarlierDraft};
@@ -645,8 +646,8 @@ function OwnedWorkoutWorkspace({controller,go,blocked:medicalHold=false,guideAva
   const summaryId=useSyncExternalStore(summaryStore.subscribe,summaryStore.sessionId,summaryStore.sessionId);
   const dirty=dirtySets.size>0||painDirty||!!summaryId&&!controller.finishReview;
   useEffect(()=>{onDraftChange?.(dirty);return()=>onDraftChange?.(false)},[dirty,onDraftChange]);
-  const reportDirty=useCallback((key:string,dirty:boolean,pain=false,weightOnly=false)=>setDirtySets(old=>{
-    const kind=pain?'pain':weightOnly?'weight':'estimate';
+  const reportDirty=useCallback((key:string,dirty:boolean,pain=false,independent=false)=>setDirtySets(old=>{
+    const kind=pain?'pain':independent?'independent':'estimate';
     if(old.get(key)===(dirty?kind:undefined))return old;
     const next=new Map(old);
     if(dirty)next.set(key,kind);
