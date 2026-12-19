@@ -136,14 +136,22 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   try{return await call(path,body,controller.signal);}
   finally{clearTimeout(timer);}
  }
- async function emailAction(path,body,confirmation){
+ function confirmedChallenge(r){
+  return typeof r?.challengeContext==='string'&&r.challengeContext.length>0;
+ }
+ function confirmedSession(r){
+  return r?.authenticated===true&&typeof r.linked==='boolean';
+ }
+ async function emailAction(path,body){
   let replaced=false;
   try{
    const receipt=await timedCall(path,body,30000);
-   if(receipt?.[confirmation]===true&&(path!=='/auth/send'||receipt.challengeContext))return receipt;
+   if(path==='/auth/send'?receipt?.sent===true&&confirmedChallenge(receipt):confirmedSession(receipt))return receipt;
   }catch(error){
    replaced=path==='/auth/verify'&&error.status===412;
-   if(error.status&&!replaced)throw error;
+   // A gateway error can arrive after the code was sent or consumed.
+   // Preserve definitive client errors such as a wrong code or rate limit.
+   if(error.status&&error.status<500&&!replaced)throw error;
   }
   // The server may already have set a challenge or session cookie. Never replay the action.
   // A stale form did not change the session, so rechecking must not signal a login.
@@ -160,7 +168,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   return null;
  }
  async function send(){
-  const receipt=await emailAction('/auth/send',{email},'sent');
+  const receipt=await emailAction('/auth/send',{email});
   if(!receipt)return;
   resendAt=Date.now()+60000;showCode(receipt.challengeContext);
  }
@@ -183,7 +191,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   void work(async()=>{
    const field=e.target.elements.namedItem('code');
    if(!challengeContext)return;
-   const receipt=await emailAction('/auth/verify',{code:field.value,challengeContext},'authenticated');
+   const receipt=await emailAction('/auth/verify',{code:field.value,challengeContext});
    if(!receipt)return;
    challengeContext='';
    field.value='';await changedAccount(receipt,'authenticated');
@@ -332,12 +340,16 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   try{
    try{
     session=await call('/auth/status',{},controller.signal);
-    if(interruptedPath&&session?.authenticated!==true)throw new Error('Unconfirmed session');
+    if(interruptedPath&&(!confirmedSession(session)||!session.email))throw new Error('Unconfirmed session');
    }
    catch(error){
     if(error.status!==401)throw error;
     if(incoming)message.textContent=labels.session;
     pending=await call('/auth/pending',{},controller.signal);
+    if(interruptedPath&&pending?.pending!==false&&
+       (pending?.pending!==true||!confirmedChallenge(pending)||!pending.email||!Number.isFinite(pending.resendAt))){
+     throw new Error('Unconfirmed code status');
+    }
    }
   }catch(error){
    retry.hidden=false;

@@ -10,10 +10,16 @@ const runtime=await pilotRuntime(),errors=[];
 let transport,browser;
 try{
  // Simulate a lost receipt after the Worker has actually committed registration.
- let committed=0;
+ let committed=0,interrupted='';
  transport=await localPilotTransport({origin:runtime.origin,async fetch(req){
   const res=await runtime.fetch(req);
-  if(new URL(req.url).pathname!=='/auth/register')return res;
+  const path=new URL(req.url).pathname;
+  // A proxy may replace the reply even though the browser received cookies.
+  if(path===interrupted&&res.status===200){
+   interrupted='';
+   return new Response('',{status:path==='/auth/send'?504:502,headers:res.headers});
+  }
+  if(path!=='/auth/register')return res;
   assert.equal(res.status,200);
   assert.equal((await res.json()).linked,true);
   committed++;
@@ -25,7 +31,41 @@ try{
  });
  for(const lang of ['he','en']){
   const width=lang==='he'?320:390;
-  const context=await browser.newContext({ignoreHTTPSErrors:true,isMobile:true,hasTouch:true,viewport:{width,height:width===320?568:844},serviceWorkers:'block'});
+  const url=origin+'/auth/signin?lang='+lang+'&return_to=%2F%23program';
+  const mobile=()=>browser.newContext({ignoreHTTPSErrors:true,isMobile:true,hasTouch:true,viewport:{width,height:width===320?568:844},serviceWorkers:'block'});
+  const recovery=await mobile(),page=await recovery.newPage(),actions=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.setDefaultTimeout(10000);
+  await recovery.route('**/*',route=>{
+   const target=new URL(route.request().url());
+   if(target.origin!==origin){errors.push(target.origin);return route.abort();}
+   if(['/auth/send','/auth/verify','/auth/register'].includes(target.pathname))actions.push(target.pathname);
+   return route.continue();
+  });
+  await page.goto(url);
+  const email='recover-'+lang+'@example.test',retryAction=page.locator('#retry-signin');
+  await page.locator('#email-form button:enabled').waitFor();
+  await page.locator('[name=email]').fill(email);
+  for(const action of ['send','verify']){
+   const verify=action==='verify';
+   if(verify)await page.locator('[name=code]').fill(await runtime.provider.codeFor(email));
+   interrupted='/auth/'+action;
+   const response=page.waitForResponse(origin+interrupted);
+   await page.locator(verify?'#code-form button':'#email-form button').first().tap();
+   assert.equal((await response).status(),verify?502:504);
+   await retryAction.waitFor();
+   assert.equal(await page.locator('[name=code]').inputValue(),'');
+   assert.ok(await retryAction.evaluate(el=>el.getBoundingClientRect().top>=-1&&el.getBoundingClientRect().bottom<=innerHeight+1));
+   await retryAction.tap();
+   if(!verify)await page.locator('[name=code]').waitFor();
+  }
+  await page.locator('#account-title').waitFor();
+  assert.equal(await page.locator('#registration-email').textContent(),email);
+  assert.equal(await page.locator('#new-form [name=confirmed]').isChecked(),false);
+  assert.deepEqual(actions,['/auth/send','/auth/verify']);
+  await recovery.close();
+  console.log('PASS email gateway errors recovered with one send and one verification',engine,lang,width);
+  const context=await mobile();
   const writes=[];
   await context.route('**/*',route=>{
    const url=new URL(route.request().url());
@@ -39,7 +79,6 @@ try{
    return route.continue();
   });
   const a=await context.newPage(),b=await context.newPage();
-  const url=origin+'/auth/signin?lang='+lang+'&return_to=%2F%23program';
   for(const page of [a,b]){
    page.on('pageerror',e=>errors.push(e.message));
    page.setDefaultTimeout(15000);

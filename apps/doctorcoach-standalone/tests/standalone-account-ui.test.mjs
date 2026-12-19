@@ -554,3 +554,88 @@ test('a stalled registration status body can be rechecked without a duplicate sa
  assert.deepEqual(f.redirects,['/#program']);
  assert.equal(f.calls.filter(([p])=>p==='/auth/register').length,1);
 });
+
+for(const english of [false,true])for(const action of ['send','resend','verify']){
+ test('HTTP failure during '+action+' checks state on demand without replay '+(english?'EN':'HE'),async()=>{
+  const events=[];
+  const globals={BroadcastChannel:class{postMessage(data){events.push(data);}close(){}}};
+  const email='new@example.test',verify=action==='verify';
+  const responses={'/auth/send':{sent:true,challengeContext:'initial'}};
+  if(action==='resend')responses['/auth/pending']={pending:true,challengeContext:'initial',email,resendAt:0};
+  const f=await ui({responses,globals,english,isolatedStaging:true});
+  if(verify)await f.event('email-form','submit');
+  const field=f.nodes.get('code-form').fields.code;
+  field.value='123456';
+  responses[verify?'/auth/verify':'/auth/send']={status:verify?502:action==='send'?504:503};
+  if(action==='resend')await f.event('resend');
+  else await f.event(verify?'code-form':'email-form','submit');
+  const retry=f.nodes.get('retry-signin');
+  assert.equal(retry.hidden,false);
+  assert.match(f.nodes.get('message').textContent,english?/No confirmation received/:/לא התקבל אישור/);
+  assert.equal(field.value,'');
+  assert.equal(f.nodes.get('code-form').hidden,true);
+  assert.equal(f.nodes.get('email-form').hidden,true);
+  assert.deepEqual(events,[]);
+  assert.equal(f.calls.filter(([p])=>p==='/auth/status').length,1);
+  if(verify)responses['/auth/status']={authenticated:true,email,linked:true};
+  else responses['/auth/pending']={pending:true,email,challengeContext:'current',resendAt:Date.now()+55000};
+  await f.event('retry-signin');
+  assert.equal(retry.hidden,true);
+  assert.deepEqual(f.redirects,verify?['/#program']:[]);
+  assert.deepEqual(events,verify?['session-changed']:[]);
+  assert.equal(f.calls.filter(([p])=>p==='/auth/send').length,1);
+  assert.equal(f.calls.filter(([p])=>p==='/auth/verify').length,verify?1:0);
+  if(!verify){
+   assert.equal(f.nodes.get('code-form').hidden,false);
+   assert.equal(f.nodes.get('resend').disabled,true);
+  }
+ });
+}
+
+test('incomplete status after verification cannot signal success or invite another send',async()=>{
+ const events=[],email='new@example.test';
+ const responses={'/auth/send':{sent:true,challengeContext:'initial'},'/auth/verify':()=>{throw Error('offline');}};
+ const f=await ui({responses,isolatedStaging:true,globals:{BroadcastChannel:class{postMessage(data){events.push(data);}close(){}}}});
+ await f.event('email-form','submit');
+ f.nodes.get('code-form').fields.code.value='123456';
+ await f.event('code-form','submit');
+ for(const status of [{authenticated:true,email},{authenticated:true,email,linked:'false'},{status:401}]){
+  responses['/auth/status']=status;
+  responses['/auth/pending']={pending:true,email};
+  await f.event('retry-signin');
+  assert.deepEqual(events,[]);
+  assert.deepEqual(f.redirects,[]);
+  assert.equal(f.nodes.get('account').hidden,true);
+  assert.equal(f.nodes.get('email-form').hidden,true);
+  assert.equal(f.nodes.get('retry-signin').hidden,false);
+ }
+ responses['/auth/pending']={pending:false};
+ await f.event('retry-signin');
+ assert.equal(f.nodes.get('email-form').hidden,false);
+ assert.equal(f.calls.filter(([p])=>p==='/auth/send'||p==='/auth/verify').length,2);
+});
+
+test('rate limiting stays distinct from a missing email verification receipt',async()=>{
+ const responses={'/auth/send':{status:429},'/auth/verify':{status:429}};
+ const f=await ui({responses,isolatedStaging:true,english:true});
+ await f.event('email-form','submit');
+ assert.match(f.nodes.get('message').textContent,/Too many attempts/);
+ assert.equal(f.nodes.get('retry-signin').hidden,true);
+ responses['/auth/send']={sent:true,challengeContext:'initial'};
+ await f.event('email-form','submit');
+ await f.event('code-form','submit');
+ assert.match(f.nodes.get('code-message').textContent,/Too many attempts/);
+ assert.equal(f.nodes.get('retry-signin').hidden,true);
+ assert.equal(f.calls.filter(([p])=>p==='/auth/status').length,1);
+});
+
+test('partial verification receipt cannot redirect or signal a session change',async()=>{
+ const events=[];
+ const responses={'/auth/send':{sent:true,challengeContext:'initial'},'/auth/verify':{authenticated:true,linked:'false'}};
+ const f=await ui({responses,isolatedStaging:true,globals:{BroadcastChannel:class{postMessage(data){events.push(data);}close(){}}}});
+ await f.event('email-form','submit');
+ await f.event('code-form','submit');
+ assert.equal(f.nodes.get('retry-signin').hidden,false);
+ assert.deepEqual(f.redirects,[]);
+ assert.deepEqual(events,[]);
+});
