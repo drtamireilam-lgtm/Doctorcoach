@@ -1,7 +1,7 @@
 'use client';
 import {Localize} from "../components/language-provider";
 import {BookOpen,ArrowUpLeft} from 'lucide-react';
-import {FeedbackButton} from './community-workspace';
+import {FeedbackButton} from './community-entry';
 import {learningArticleHref} from '../lib/learning-navigation';
 import type {LearningTopic} from '../lib/learning-navigation';
 import {HowDoctorCoachWorks} from './how-doctorcoach-works';

@@ -21,7 +21,7 @@ import {trainingWriteGuard} from './training-write-guard.ts';
 import {nextSetLoad} from './set-load.ts';
 import {requireTrainingAllowed} from './safety-store.ts';
 import { exercises, templates } from './content.ts';
-import { completion, resolveSessionExercise,withOccurrenceIds, defaultPrescription, isRecord, isScore, parsePlanItem, TrainingError, updateSet, updateWarmupSet, parseRpe, targetRpeForSet } from './training.ts';
+import { completion, resolveSessionExercise,withOccurrenceIds, defaultPrescription, isRecord, isScore, parsePlanItem, TrainingError, WorkoutAccessChanged, updateSet, updateWarmupSet, parseRpe, targetRpeForSet } from './training.ts';
 import type { PlanItem, SessionExercise, TrainingFeed, TrainingSession } from './training.ts';
 
 type Row = { retrospective_json?:string|null; finish_feedback_json:string|null; readiness_json:string|null; followup_json:string|null; plan_mode:'legacy'|'self'|'coached'; program_id:string|null; id: string; status: TrainingSession['status']; items_json: string; started_at: string; finished_at: string | null; pain_before: number; pain_after: number | null; planned_sets: number; completed_sets: number; version: number };
@@ -34,6 +34,14 @@ export function trainingStore(db: D1Database,config:ProgramAuthorConfig={}) {
   async function getPlan(owner: string): Promise<PlanItem[]> {
     const prescribed=await allowedPlan(db,owner,config);if(prescribed!==null)return prescribed;
     return (await db.prepare(selectPlan).bind(owner).all<Omit<PlanItem,'weightUnspecified'>&{cardioJson:string|null;loadJson:string|null;warmupSetsJson:string|null;targetRpesJson:string|null;tempoJson:string|null;weightUnspecified:number;customExerciseJson:string|null;dayId:string}>()).results.map(({cardioJson,loadJson,warmupSetsJson,restSeconds,side,targetRpesJson,tempoJson,weightUnspecified,repsMax,customExerciseJson,dayId,...item})=>({...item,...(restSeconds==null?{}:{restSeconds}),...(cardioJson?{cardio:parseCardioPrescription(JSON.parse(cardioJson))}:{}),...(loadJson?{load:JSON.parse(loadJson)}:{}),...(warmupSetsJson?{warmupSets:JSON.parse(warmupSetsJson)}:{}),...(side?{side}:{}),...(dayId!=='1'?{dayId}:{}),...(customExerciseJson?{customExercise:JSON.parse(customExerciseJson)}:{}),...(repsMax==null?{}:{repsMax}),...(weightUnspecified?{weightUnspecified:true}:{}),...(targetRpesJson?{targetRpes:JSON.parse(targetRpesJson)}:{}),...(tempoJson?{tempo:JSON.parse(tempoJson)}:{})}));
+  }
+  async function requireWorkoutAccess(owner:string,session:TrainingSession){
+    const access=await trainingAccess(db,owner,config);
+    if(!access.canStart||
+       (access.mode==='coached'&&(session.planMode!=='coached'||session.programId!==access.programId))||
+       (access.mode==='self'&&session.planMode==='coached')){
+      throw new WorkoutAccessChanged();
+    }
   }
   async function getSession(owner: string, id: string): Promise<TrainingSession | null> {
     const row = await db.prepare('SELECT * FROM training_sessions WHERE id = ? AND owner_id = ?').bind(id, owner).first<Row>();
@@ -170,7 +178,7 @@ export function trainingStore(db: D1Database,config:ProgramAuthorConfig={}) {
       if (payload.action === 'cancel' && session.status === 'cancelled') return session;
       if(payload.action==='cardio'&&session.items.some(i=>i.cardioResult?.actionIds.includes(String(payload.actionId)))){const selected=resolveSessionExercise(session.items,payload);if(selected.cardioResult?.actionPayloads?.[String(payload.actionId)]!==cardioActionFingerprint(payload))throw new TrainingError('מזהה פעולה כבר בשימוש.',409);return session;}
       if (session.status !== 'active' || session.version !== payload.version) throw new TrainingError('האימון עודכן בחלון אחר. מוצגת הגרסה העדכנית; נסו שוב.', 409, session);
-      if(!['finish','cancel'].includes(String(payload.action))){const access=await trainingAccess(db,owner,config);if(!access.canStart||(access.mode==='coached'&&(session.planMode!=='coached'||session.programId!==access.programId))||(access.mode==='self'&&session.planMode==='coached'))throw new TrainingError('האימון אינו שייך למסלול או לתוכנית הפעילים. אפשר לסיים או לבטל אותו.',403);}
+      if(!['finish','cancel'].includes(String(payload.action)))await requireWorkoutAccess(owner,session);
       let swapTarget:SessionExercise|undefined;
       let items = session.items; let status: TrainingSession['status'] = session.status; let after = session.after; let finishedAt = session.finishedAt;
       if(['set','warmupSet','swap','nextLoad','effortScale'].includes(String(payload.action))&&resolveSessionExercise(items,payload).cardio)throw new TrainingError('פעולת כוח אינה זמינה לפעילות אירובית.');
@@ -189,7 +197,15 @@ export function trainingStore(db: D1Database,config:ProgramAuthorConfig={}) {
          if(target!==targetRpeForSet(item,index)){
           if(session.planMode==='coached')throw new TrainingError('יעד המאמץ נקבע על ידי המאמן.',403);
           if(item.results[index].done)throw new TrainingError('לא ניתן לשנות יעד של סט שכבר בוצע.',409);
-          items=items.map(i=>i!==item?i:!i.targetRpes&&i.targetRpe==null?{...i,targetRpe:target}:{...i,targetRpes:Array.from({length:i.sets},(_,j)=>j===index?target:targetRpeForSet(i,j))});
+          items=items.map(i=>{
+           if(i!==item)return i;
+           // A first target can guide the remaining sets, never rewrite a completed set.
+           if(!i.targetRpes&&i.targetRpe==null){
+            const targets=i.results.some(r=>r.done)?i.results.map(r=>r.done?null:target):undefined;
+            return {...i,targetRpe:target,...(targets?{targetRpes:targets}:{})};
+           }
+           return {...i,targetRpes:i.results.map((_,j)=>j===index?target:targetRpeForSet(i,j))};
+          });
          }
         }
         items = updateSet(items, payload);
@@ -231,7 +247,12 @@ export function trainingStore(db: D1Database,config:ProgramAuthorConfig={}) {
         .bind(JSON.stringify(items), status, after, finishedAt, completion(items), items.reduce((sum,item)=>sum+(item.cardio?0:item.sets),0), payload.action==='finish'?JSON.stringify(finishFeedback(payload.feedback)):session.finishFeedback?JSON.stringify(session.finishFeedback):null, session.id, owner, session.version,...(guard?.args??[])).first<Row>();
       if (!row){
         const current=await getSession(owner,session.id);
-        if(guard&&current?.status==='active'&&current.version===session.version)throw new TrainingError('ההרשאות, התוכנית או מצב המוכנות השתנו. השינוי לא נשמר; אפשר לסיים או לבטל את האימון.',403,current);
+        if(guard&&current?.status==='active'&&current.version===session.version){
+          // The SQL guard also checks consent, readiness and swap restrictions.
+          // Only signal a workout-wide access change when independently confirmed.
+          await requireWorkoutAccess(owner,current);
+          throw new TrainingError('ההרשאות, התוכנית או מצב המוכנות השתנו. השינוי לא נשמר; אפשר לסיים או לבטל את האימון.',403,current);
+        }
         throw new TrainingError('האימון עודכן במקביל. רעננו ונסו שוב.',409,current??undefined);
       }
       return toSession(row);

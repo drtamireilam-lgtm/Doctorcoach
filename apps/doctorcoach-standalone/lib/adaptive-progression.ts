@@ -1,12 +1,10 @@
-import {israelDay} from './workout-context.ts';
+import {workoutOrder} from './workout-order.ts';
 import {hasTotalLoad} from './load-units.ts';
 import {planItemKey,workoutDayId} from './workout-days.ts';
 import {workoutSection} from './workout-sections.ts';
-import type {PlanItem,TrainingFeed,TrainingSession} from './training.ts';
+import type {PlanItem,TrainingFeed} from './training.ts';
 export type ProgressionPolicy={strategy:'double'|'reps'|'load'|'rpe';requiredSessions:number;loadStep:number};
 export type ProgressionDraft={patch:Pick<Partial<PlanItem>,'weight'|'reps'|'targetRpe'>|null;reason:string;sourceIds:string[];strategy:ProgressionPolicy['strategy'];draftOnly:true};
-const performedDay=(session:TrainingSession)=>session.retrospective?.date??israelDay(session.finishedAt??session.startedAt);
-const performedTime=(session:TrainingSession)=>{const at=session.retrospective?session.retrospective.performedAt:session.finishedAt??session.startedAt;return at&&Number.isFinite(Date.parse(at))?Date.parse(at):null;};
 /** Coach-selected deterministic policy; no stored prescription or history is mutated. */
 export function adaptiveProgression(item:PlanItem,programId:string,feed:TrainingFeed,policy:ProgressionPolicy):ProgressionDraft {
  const sourceIds:string[]=[];
@@ -15,10 +13,9 @@ export function adaptiveProgression(item:PlanItem,programId:string,feed:Training
  if(feed.active)return result(null,'יש לסיים את האימון הפעיל לפני הצעת התקדמות.');
  if(item.exerciseId==='assisted-pull-up'||item.unit!=='reps'||item.weightUnspecified||!hasTotalLoad(item)||!Number.isFinite(item.weight)||item.weight<=0||workoutSection(item)!=='main')return result(null,'נדרשים חזרות ועומס חיצוני כולל מפורש בתרגיל אימון.');
  if(!Number.isInteger(item.reps)||item.reps<1||!Number.isInteger(item.repsMax??item.reps)||(item.repsMax??item.reps)<item.reps||!item.targetRpe||item.targetRpe<6||item.targetRpe>10)return result(null,'נדרש טווח חזרות ויעד מאמץ תקין.');
- const eligible=feed.history.filter(s=>s.status==='completed'&&s.programId===programId&&s.items.some(i=>workoutDayId(i)===workoutDayId(item))).slice().sort((a,b)=>{const day=performedDay(b).localeCompare(performedDay(a));if(day)return day;const left=performedTime(a),right=performedTime(b);return left!==null&&right!==null?right-left||a.id.localeCompare(b.id):left===null&&right===null?a.id.localeCompare(b.id):left===null?1:-1;});
- const history=eligible.slice(0,policy.requiredSessions);
- const boundary=history.at(-1);
- if(boundary){const boundaryDay=performedDay(boundary),sameDay=eligible.filter(s=>performedDay(s)===boundaryDay);if(sameDay.some(s=>performedTime(s)===null)&&sameDay.some(s=>!history.includes(s)))return result(null,'סדר הביצוע באותו יום אינו ידוע; נדרשת בדיקת מאמן לפני בחירת אימוני המקור.');}
+ const {entries,ambiguous}=workoutOrder(feed.history.filter(s=>s.status==='completed'&&s.programId===programId&&s.items.some(i=>workoutDayId(i)===workoutDayId(item))),policy.requiredSessions);
+ if(ambiguous)return result(null,'סדר הביצוע באותו יום אינו ידוע. יש לבדוק את שעות האימונים לפני בחירת אימוני המקור.');
+ const history=entries.slice(0,policy.requiredSessions).map(e=>e.session);
  if(history.length<policy.requiredSessions)return result(null,`נדרשים ${policy.requiredSessions} אימונים תואמים שהושלמו.`);
  let allTop=true,allEasy=true;
  for(const session of history){

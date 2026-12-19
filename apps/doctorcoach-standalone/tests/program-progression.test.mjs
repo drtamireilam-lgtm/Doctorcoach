@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {progressionProposal} from '../lib/program-progression.ts';
 import {substituteProgramExercise} from '../lib/program-substitution.ts';
 import {exercises} from '../lib/content.ts';
-import {defaultPrescription} from '../lib/training.ts';
+import {defaultPrescription,nextLoad} from '../lib/training.ts';
 import {platform,client,coach} from './platform-db.mjs';
 const item=()=>({...defaultPrescription('goblet'),dayId:'1',sets:2,reps:5,weight:100,targetRpe:8});
 const session=(patch={})=>({id:'s',programId:'p',status:'completed',startedAt:'2026-10-01T10:00:00Z',finishedAt:'2026-10-01T11:00:00Z',before:0,after:0,items:[{...item(),name:'test',results:[0,1].map(()=>({done:true,weight:100,amount:5,actualRpe:7}))}],...patch});
@@ -75,4 +75,75 @@ test('legacy proposal blocks ambiguous latest date-only exposure and labels perf
  const unknown=session({id:'a',finishedAt:'2026-12-01T11:00:00Z',retrospective:{date:'2026-10-01',performedAt:null}}),known=session({id:'b'});
  assert.equal(progressionProposal(item(),'p',feed([unknown,known])).weight,null);
  assert.equal(progressionProposal(item(),'p',feed([unknown])).finishedAt,'2026-10-01');
+});
+
+for(const [ranges,amounts,expected] of [
+ [[ [8,8],[10,10] ],[8,8],97.5],
+ [[ [10,10],[8,8] ],[10,8],102.5],
+ [[ [6,8],[8,10] ],[8,9],100],
+ [[ [6,8],[8,10] ],[8,10],102.5],
+ [[ [8,8],[12,12] ],[8,8],null],
+])test('next workout compares each set with '+JSON.stringify(ranges)+' after '+amounts,()=>{
+ const plan={...item(),reps:ranges[0][0],setReps:ranges.map(([min,max])=>({min,max}))};
+ const source={...plan,results:amounts.map(amount=>({done:true,weight:100,amount,actualRpe:7}))};
+ const s=session({items:[source]}),before=structuredClone(s);
+ assert.equal(nextLoad(source,s).weight,expected);
+ assert.equal(progressionProposal(plan,'p',feed([s])).weight,expected);
+ assert.deepEqual(s,before);
+});
+
+test('a range held short of its top preserves the exact manual load',()=>{
+ const s=session(),i=s.items[0];
+ i.repsMax=7;
+ i.results.forEach(r=>Object.assign(r,{weight:82.125,weightSource:'manual'}));
+ assert.equal(nextLoad(i,s).weight,82.125);
+});
+
+test('coach and progress agree on per-set targets after import, save and reload',async t=>{
+ const {detectImportColumns,extractImportRows,finalizeImport}=await import('../lib/program-import.ts');
+ const {programItemsForWrite}=await import('../lib/custom-exercise-types.ts');
+ const sheet={name:'SYNTHETIC',rows:[['Exercise','Sets','Reps','Weight','RPE','Notes'],['Leg Press','2','8,10','100','8,9','']].map(row=>row.map(value=>({value})))};
+ const d=detectImportColumns(sheet),items=finalizeImport(extractImportRows(sheet,d.header,d.mapping));
+ assert.equal(items[0].targetRpe,null);
+ assert.deepEqual(items[0].targetRpes,[8,9]);
+ const f=platform(t);await f.connect();
+ const id=randomUUID();
+ await f.care.assign(coach,client.userId,{id,title:'Synthetic',items:programItemsForWrite(items)});
+ let s=await f.training.start(client.userId,{requestId:randomUUID(),dayId:'1',before:0});
+ for(const setIndex of [0,1])s=await f.training.patch(client.userId,{action:'set',id:s.id,version:s.version,exerciseId:items[0].exerciseId,setIndex,done:true,amount:8,weight:100,actualRpe:7+setIndex});
+ await f.training.patch(client.userId,{action:'finish',id:s.id,version:s.version,after:0});
+ const saved=await f.training.feed(client.userId),past=saved.history[0];
+ assert.equal(progressionProposal(items[0],id,saved).weight,97.5);
+ assert.equal(nextLoad(past.items[0],past).weight,97.5);
+ assert.equal((await f.training.getPlan(client.userId))[0].weight,100);
+});
+
+test('rounding after a missed set cannot suggest an increase or a zero load',()=>{
+ for(const weight of [0.1,0.9]){
+  const i=session().items[0];
+  i.setReps=[{min:5,max:5},{min:8,max:8}];
+  i.results.forEach(r=>r.weight=weight);
+  const proposal=nextLoad(i,session());
+  assert.equal(proposal.weight,weight);
+  assert.match(proposal.text,/אותו עומס/);
+ }
+});
+
+test('a missing or unsupported individual effort target blocks both proposals',()=>{
+ for(const target of [null,5,11]){
+  const plan={...item(),targetRpes:[8,target]},s=session();
+  Object.assign(s.items[0],plan);
+  assert.equal(nextLoad(s.items[0],s).weight,null);
+  assert.equal(progressionProposal(plan,'p',feed([s])).weight,null);
+ }
+});
+
+test('equally timed workouts with opposite results cannot select a coach proposal by ID',()=>{
+ const a=session({id:'a'}),b=session({id:'b'});
+ b.items[0].results.forEach(r=>r.actualRpe=9);
+ for(const history of [[a,b],[b,a]]){
+  const proposal=progressionProposal(item(),'p',feed(history));
+  assert.equal(proposal.weight,null);
+  assert.equal(proposal.sourceId,null);
+ }
 });

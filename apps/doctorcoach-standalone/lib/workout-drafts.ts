@@ -1,17 +1,33 @@
 import {isRecord, type SetResult} from './training.ts';
 export type SetDraftFields=Pick<SetResult,'amount'|'weight'|'weightSource'> & {actualRpe:number|null;targetRpe:number|null;painDuring:number|null};
 export type SetDraftContext={ownerId:string;sessionId:string;exerciseId:string;occurrenceId:string;setIndex:number};
-export type CachedSetDraft=SetDraftContext & {key:string;revision:string;updatedAt:number;base:SetDraftFields & {done:boolean};fields:SetDraftFields};
+export type IncompleteEffort='target'|'actual'|'both';
+export type SetDraftReview={reviewWeight?:boolean;reviewAmount?:boolean;reviewActual?:boolean;reviewTarget?:boolean};
+export type CachedSetDraft=SetDraftContext & SetDraftReview & {incompleteEffort?:IncompleteEffort;key:string;revision:string;updatedAt:number;base:SetDraftFields & {done:boolean};fields:SetDraftFields};
 export const cachedSetKey=(context:SetDraftContext)=>JSON.stringify([context.ownerId,context.sessionId,context.occurrenceId,context.exerciseId,context.setIndex]);
 export function setDraftFields(value:Partial<SetResult>&{targetRpe?:number|null}):SetDraftFields {
  return {amount:value.amount??null,weight:value.weight??null,actualRpe:value.actualRpe??null,targetRpe:value.targetRpe??null,painDuring:value.painDuring??null,
   ...(value.weightSource?{weightSource:value.weightSource}:{})};
 }
+// Typing the suggested number can also change an automatic load to manual.
+export function draftWeightChanged(base:Pick<SetResult,'weight'|'weightSource'>,fields:Pick<SetResult,'weight'|'weightSource'>){
+ return fields.weight!==base.weight||fields.weightSource!==base.weightSource;
+}
 export const sameDraftFields=(a:Partial<SetResult>&{targetRpe?:number|null},b:Partial<SetResult>&{targetRpe?:number|null})=>JSON.stringify(setDraftFields(a))===JSON.stringify(setDraftFields(b));
-export function makeWorkoutDraft(context:SetDraftContext,base:SetResult&{targetRpe:number|null},fields:SetResult&{targetRpe:number|null},previous?:CachedSetDraft,conflicted=false):CachedSetDraft {
+export function makeWorkoutDraft(context:SetDraftContext,base:SetResult&{targetRpe:number|null},fields:SetResult&{targetRpe:number|null},previous?:CachedSetDraft,conflicted=false,incompleteEffort?:IncompleteEffort,review:SetDraftReview={}):CachedSetDraft {
  const keepBase=conflicted&&previous&&draftRecovery(previous,context,base)!=='ignore';
- return {...context,key:cachedSetKey(context),revision:crypto.randomUUID(),updatedAt:Date.now(),
-  base:keepBase?structuredClone(previous.base):{...setDraftFields(base),done:base.done},fields:setDraftFields(fields)};
+ // An unfinished decimal is not a measurement. Cache only which fields need
+ // re-entry and keep the server values in place of any intermediate digits.
+ const editable=setDraftFields(fields);
+ if(incompleteEffort==='actual'||incompleteEffort==='both')editable.actualRpe=base.actualRpe??null;
+ if(incompleteEffort==='target'||incompleteEffort==='both')editable.targetRpe=base.targetRpe;
+ return {...context,
+  ...(review.reviewWeight&&draftWeightChanged(base,editable)?{reviewWeight:true}:{}),
+  ...(review.reviewAmount&&fields.amount!==base.amount?{reviewAmount:true}:{}),
+  ...(review.reviewActual&&editable.actualRpe!==(base.actualRpe??null)?{reviewActual:true}:{}),
+  ...(review.reviewTarget&&!base.done&&editable.targetRpe!==base.targetRpe?{reviewTarget:true}:{}),
+  ...(incompleteEffort?{incompleteEffort}:{}),key:cachedSetKey(context),revision:crypto.randomUUID(),updatedAt:Date.now(),
+  base:keepBase?structuredClone(previous.base):{...setDraftFields(base),done:base.done},fields:editable};
 }
 function validFields(value:unknown) {
  if(!isRecord(value))return false;
@@ -26,6 +42,10 @@ export function draftRecovery(record:unknown,context:SetDraftContext,saved:Parti
  if(!isRecord(record)||record.key!==cachedSetKey(context)||!['ownerId','sessionId','exerciseId','occurrenceId','setIndex'].every(k=>record[k]===context[k as keyof SetDraftContext])||
   typeof record.revision!=='string'||!record.revision||!validFields(record.fields)||!validFields(record.base)||!isRecord(record.base)||typeof record.base.done!=='boolean')return 'ignore';
  const fields=record.fields as SetDraftFields,base=record.base as CachedSetDraft['base'];
- if(sameDraftFields(fields,saved))return 'synced';
+ for(const flag of ['reviewWeight','reviewAmount','reviewActual','reviewTarget']){
+  if(record[flag]!==undefined&&record[flag]!==true)return 'ignore';
+ }
+ if(record.incompleteEffort!==undefined&&!['target','actual','both'].some(v=>v===record.incompleteEffort))return 'ignore';
+ if(!record.incompleteEffort&&sameDraftFields(fields,saved))return 'synced';
  return base.done===saved.done&&sameDraftFields(base,saved)?'restore':'conflict';
 }

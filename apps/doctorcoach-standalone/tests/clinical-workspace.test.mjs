@@ -90,3 +90,12 @@ test('consent and active exact roles checked on read and write including immedia
  await assert.rejects(()=>f.store.change(diet,u,change(id,'schedule',{localTime:'2026-12-04T12:00'})),e=>e.status===409);assert.equal(f.sql.prepare('SELECT state FROM care_appointments WHERE id=?').get(id).state,'requested');
  assert.equal((await f.store.list(doctor,u)).viewer,'unavailable');
 });
+
+test('dietitian scheduling respects an overlapping legacy follow-up without disclosing the other client',async t=>{
+ const f=await fixture(t),id=f.appointment();
+ f.appointment({clientId:stranger.userId,state:'followup',start:'2026-12-04T10:00:00.000Z',end:'2026-12-04T10:45:00.000Z'});
+ const book=localTime=>f.store.change(diet,u,change(id,'schedule',{localTime}));
+ await assert.rejects(()=>book('2026-12-04T12:30'),e=>e.status===409&&!e.message.includes(stranger.userId));
+ const result=await book('2026-12-04T12:45');
+ assert.deepEqual(result.appointments.map(a=>[a.id,a.state]),[[id,'scheduled']]);
+});

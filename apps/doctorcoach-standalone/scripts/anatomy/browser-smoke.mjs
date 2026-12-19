@@ -15,6 +15,42 @@ async function openDetails(scope){
  if(await button.count()&&await button.isEnabled()&&await button.getAttribute('aria-expanded')==='false')await button.click();
  return scope;
 }
+async function checkShoulderDetails(page,language){
+ const he=language==='he';
+ const viewer=page.locator('[data-model-id="shoulder"]');
+ const overlay=viewer.locator('.anatomy-annotation-card[data-selected-structure="deltoid"]');
+ const details=viewer.locator('.anatomy-selection-details');
+ const title=details.locator(':scope > h3');
+ const picker=viewer.locator('[data-atlas-structure-select]');
+ const inView=el=>{
+  const box=el.getBoundingClientRect();
+  return box.top>=0&&box.bottom<=innerHeight&&el.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+ };
+ await overlay.waitFor();
+ for(const source of [overlay,viewer.locator('.anatomy-viewer-toolbar')]){
+  const opener=source.getByRole('button',{name:he?'מידע ותרגילים':'Explore & exercises',exact:true});
+  await opener.tap();
+  await title.waitFor();
+  assert.ok(await title.evaluate(inView),'Explore must reveal the selected muscle heading');
+  assert.ok(await title.evaluate(el=>document.activeElement===el));
+  assert.equal(await opener.getAttribute('aria-expanded'),'true');
+  await details.getByRole('button',{name:he?'חזרה למודל':'Back to model',exact:true}).tap();
+  await details.waitFor({state:'hidden'});
+  assert.equal(await picker.inputValue(),'deltoid');
+  assert.ok(await opener.evaluate(el=>document.activeElement===el));
+  assert.ok(await opener.evaluate(inView),'Return must reveal the original control');
+ }
+ await overlay.getByRole('button',{name:he?'מידע ותרגילים':'Explore & exercises',exact:true}).tap();
+ const openCard=details.getByRole('button',{name:he?'פתיחת כרטיס השריר':'Open muscle learning card',exact:true});
+ for(let attempt=0;attempt<2;attempt++){
+  await openCard.tap();
+  const heading=page.locator('#atlas-muscle-title');
+  await heading.waitFor();
+  assert.ok(await heading.evaluate(inView),'The already selected muscle must open in view each time');
+  assert.ok(await page.locator('.atlas-detail').evaluate(el=>document.activeElement===el));
+ }
+}
+
 async function dragCanvas(page,canvas){
  await canvas.scrollIntoViewIfNeeded();
  const path=await canvas.evaluate(element=>{const b=element.getBoundingClientRect();for(const ratio of [.15,.85,.3,.7]){const y=b.y+b.height*ratio;if(Array.from({length:11},(_,i)=>b.x+b.width*(.35+i*.04)).every(x=>document.elementFromPoint(x,y)===element))return {from:b.x+b.width*.35,to:b.x+b.width*.75,y};}return null;});
@@ -509,6 +545,17 @@ try{
 
 
  }
+ // Isolate saved camera and hidden structures from the previous viewer cases.
+ const deepLink=await context.newPage();
+ deepLink.on('pageerror',error=>errors.push(error.message));
+ deepLink.on('response',response=>{if(response.status()>=500)serverErrors.push({url:response.url(),status:response.status()});});
+ await deepLink.route('**/*',route=>new URL(route.request().url()).origin==='http://127.0.0.1:'+port?route.continue():route.abort());
+ for(const lang of ['he','en']){
+  await deepLink.goto('http://127.0.0.1:'+port+'/?lang='+lang+'#learn?region=shoulder&muscle=deltoid',{waitUntil:'domcontentloaded'});
+  await checkShoulderDetails(deepLink,lang);
+  checks.push(lang+' shoulder details, return focus and repeated learning card from a deep link');
+ }
+ await deepLink.close();
  assert.deepEqual(serverErrors,[]);console.log('Check passed:',checks.length+1);checks.push('migrated local app returns no HTTP 5xx responses');
  assert.deepEqual(errors,[]);console.log('Check passed:',checks.length+1);checks.push('no uncaught browser errors');
  console.log(JSON.stringify({passed:checks,browserErrors:errors,serverErrors},null,2));

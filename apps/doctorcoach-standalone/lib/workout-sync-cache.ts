@@ -7,7 +7,15 @@ function database(){
    if(typeof indexedDB==='undefined'){reject(new Error('Offline storage unavailable'));return;}
    const request=indexedDB.open('doctorcoach-workout-sync',1);let settled=false;
    request.onupgradeneeded=()=>{request.result.createObjectStore(table,{keyPath:'key'}).createIndex('owner','ownerId');};
-   request.onsuccess=()=>{if(settled){request.result.close();return;}settled=true;request.result.onversionchange=()=>{request.result.close();opening=undefined;};resolve(request.result);};
+   request.onsuccess=()=>{
+    const db=request.result;
+    if(settled){db.close();return;}
+    settled=true;
+    const invalidate=()=>{if(opening===p)opening=undefined;};
+    db.onclose=invalidate;
+    db.onversionchange=()=>{db.close();invalidate();};
+    resolve(db);
+   };
    request.onerror=request.onblocked=()=>{settled=true;reject(new Error('Offline storage unavailable'));};
   });
   opening=p;void p.catch(()=>{if(opening===p)opening=undefined;});
@@ -22,7 +30,10 @@ export async function queueWorkoutSet(q:QueuedSet){
  if(!validQueuedSet(q))throw new Error('Invalid queued set');
  return transaction<boolean>((store,done)=>{const r=store.get(q.key);r.onsuccess=()=>{if(r.result){done(false);return;}store.add(q);done(true);};});
 }
-export async function queuedWorkoutSets(owner:string){
+export async function queuedWorkoutSets(owner:string,mode:'required'|'if-supported'='required'){
+ // In online-only browsers no queue can be created. A failed read on a
+ // supported browser must still surface so that pending sets are protected.
+ if(mode==='if-supported'&&typeof indexedDB==='undefined')return [];
  return transaction<QueuedSet[]>((store,done)=>{const r=store.index('owner').getAll(IDBKeyRange.only(owner));r.onsuccess=()=>done(r.result.filter(validQueuedSet).filter(q=>q.ownerId===owner));},'readonly');
 }
 /** A delayed acknowledgement cannot delete another tab's newer entry. */

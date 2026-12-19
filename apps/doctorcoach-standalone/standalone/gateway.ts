@@ -3,8 +3,8 @@ import {userManagement} from './user-management.ts';
 import {returnWithLanguage} from '../lib/auth-language.ts';
 import {authStore,type AuthSettings} from './auth-store.ts';
 import {AuthFailure,type AuthProvider} from './provider.ts';
-import {authPage} from './page.ts';
-import {signLink,random} from './crypto.ts';
+import {authPage,oauthCompletion} from './page.ts';
+import {signLink,random,digest} from './crypto.ts';
 import {oauthFlow,oauthCookie,oauthCookieValue,isSocialProvider} from './oauth.ts';
 export const sessionCookie='__Host-dc_session',challengeCookie='__Host-dc_challenge';
 export function cookie(request:Request,name:string){const matches=(request.headers.get('cookie')??'').split(';').map(x=>x.trim()).filter(x=>x.startsWith(name+'='));return matches.length===1?matches[0].slice(name.length+1):'';}
@@ -17,7 +17,22 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
  const linkUrl=settings.legacyLinkUrl?new URL(settings.legacyLinkUrl):null;
  if(linkUrl&&(linkUrl.protocol!=='https:'||linkUrl.username||linkUrl.password||linkUrl.search||linkUrl.hash||linkUrl.origin===origin))throw new Error('Invalid legacy bridge URL');
  const capabilities={canRegister:settings.allowNewAccounts,linkingReady:!!(linkUrl&&settings.externalPrivateKey&&settings.legacyPublicKey)};
+ // The session cookie is shared across tabs. Bind an enrollment offer to its
+ // original session without exposing the cookie or its database lookup hash.
+ const registrationContext=(session:string)=>digest('dc-register-v1:'+session);
+ // A newer send in a different tab replaces the shared challenge cookie.
+ // Match the form before touching attempts, the provider or an active session.
+ const challengeContext=(challenge:string)=>digest('dc-email-form-v1:'+challenge);
+ const registrationOffer=async(session:string,linked:boolean,email:string)=>
+  !linked&&capabilities.canRegister?{registrationContext:await registrationContext(session),email}:{};
  const reply=(status:number,value:unknown,cookies:string[]=[])=>{const h=new Headers({'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});cookies.forEach(c=>h.append('Set-Cookie',c));return new Response(JSON.stringify(value),{status,headers:h});};
+ // The client must discard a stale workspace even if the body is interrupted.
+ // Ordinary action-specific denials (such as a coached target edit) stay local.
+ const workspaceDenied=(error:string)=>{
+  const response=reply(403,{error});
+  response.headers.set('X-DC-Workspace-Restricted','1');
+  return response;
+ };
  return {store,async handle(input:Request,next:(request:Request)=>Promise<Response>){const req=sanitize(input),url=new URL(req.url),sid=cookie(req,sessionCookie),at=settings.now??Date.now;
   if(url.origin!==origin)return reply(421,{error:'Wrong application origin'});
   if(url.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(req.method)&&req.headers.get('origin')!==origin)return reply(403,{error:'Same-origin mutation required'});
@@ -33,8 +48,12 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
     const codes=url.searchParams.getAll('code');if(codes.length!==1||!codes[0]||!provider.oauth)throw new AuthFailure(401);
     const tokens=await provider.oauth.exchange(codes[0],state.verifier),r=await store.acceptOAuth(tokens);
     if(state.previousSid)await store.logout(state.previousSid);
-    const destination=r.user?origin+target:origin+'/auth/signin?lang='+(english?'en':'he')+'&return_to='+encodeURIComponent(target);
-    const headers=new Headers({Location:destination,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});headers.append('Set-Cookie',setCookie(sessionCookie,r.sid,43200));headers.append('Set-Cookie',oauthCookieValue('',0));headers.append('Set-Cookie',setCookie(challengeCookie,'',0));return new Response(null,{status:303,headers});
+    const destination=r.user?target:'/auth/signin?lang='+(english?'en':'he')+'&return_to='+encodeURIComponent(target);
+    const response=oauthCompletion(origin,destination,english);
+    response.headers.append('Set-Cookie',setCookie(sessionCookie,r.sid,43200));
+    response.headers.append('Set-Cookie',oauthCookieValue('',0));
+    response.headers.append('Set-Cookie',setCookie(challengeCookie,'',0));
+    return response;
    }catch{
     const headers=new Headers({Location:origin+'/auth/signin?lang='+(english?'en':'he')+'&return_to='+encodeURIComponent(target)+'&oauth_error='+problem,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});headers.append('Set-Cookie',oauthCookieValue('',0));return new Response(null,{status:303,headers});
    }
@@ -42,7 +61,10 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
   if(url.pathname.startsWith('/auth/')){
    if(req.method!=='POST'||req.headers.get('origin')!==origin||req.headers.get('sec-fetch-site')==='cross-site')return reply(403,{error:'Same-origin POST required'});
    try{if(!/^application\/json(?:;|$)/i.test(req.headers.get('content-type')??''))throw new AuthFailure(400);const raw=await req.text();if(raw.length>12000)throw new AuthFailure(413);const payload=JSON.parse(raw) as Record<string,unknown>;if(!payload||typeof payload!=='object'||Array.isArray(payload))throw new AuthFailure(400);
-    if(url.pathname==='/auth/pending')return reply(200,await store.pending(cookie(req,challengeCookie)));
+    if(url.pathname==='/auth/pending'){
+     const challenge=cookie(req,challengeCookie),pending=await store.pending(challenge);
+     return reply(200,pending.pending?{...pending,challengeContext:await challengeContext(challenge)}:pending);
+    }
     if(url.pathname==='/auth/providers')return reply(200,provider.oauth?await provider.oauth.enabled():{google:false,apple:false});
     if(url.pathname==='/auth/oauth/start'){
      if(!isSocialProvider(payload.provider))throw new AuthFailure(400);
@@ -51,10 +73,38 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
      const state=await flow.start(payload.provider,safeReturn(typeof payload.returnTo==='string'?payload.returnTo:null),payload.english===true,sid);
      return reply(200,{url:provider.oauth.authorizationUrl(payload.provider,origin+'/auth/oauth/callback',state.challenge)},[oauthCookieValue(state.value)]);
     }
-    if(url.pathname==='/auth/send'){const r=await store.send(String(payload.email??''),req.headers.get('cf-connecting-ip')??'unknown');return reply(200,{sent:true},[setCookie(challengeCookie,r.challenge,600)]);}
-    if(url.pathname==='/auth/verify'){const r=await store.verify(cookie(req,challengeCookie),String(payload.code??''));if(sid)await store.logout(sid);return reply(200,{authenticated:true,linked:!!r.user,...capabilities},[setCookie(sessionCookie,r.sid,43200),setCookie(challengeCookie,'',0)]);}
-    if(url.pathname==='/auth/status'||url.pathname==='/auth/refresh'){const r=await store.current(sid);return reply(200,{authenticated:true,linked:!!r.user,email:r.email,...capabilities});}
-    if(url.pathname==='/auth/register'){if(payload.confirmed!==true)throw new AuthFailure(400);await store.register(sid);return reply(200,{linked:true});}
+    if(url.pathname==='/auth/send'){
+     const r=await store.send(String(payload.email??''),req.headers.get('cf-connecting-ip')??'unknown');
+     return reply(200,{sent:true,challengeContext:await challengeContext(r.challenge)},[setCookie(challengeCookie,r.challenge,600)]);
+    }
+    if(url.pathname==='/auth/verify'){
+     const challenge=cookie(req,challengeCookie);
+     if(!challenge||payload.challengeContext!==await challengeContext(challenge))throw new AuthFailure(412);
+     const r=await store.verify(challenge,String(payload.code??''));
+     if(sid)await store.logout(sid);
+     return reply(200,{authenticated:true,linked:!!r.user,...capabilities,...await registrationOffer(r.sid,!!r.user,r.email)},[setCookie(sessionCookie,r.sid,43200),setCookie(challengeCookie,'',0)]);
+    }
+    if(url.pathname==='/auth/status'||url.pathname==='/auth/refresh'){
+     const status=url.pathname==='/auth/status';
+     // A registration receipt can be lost after the identity was linked.
+     // Match the original offer before returning any account details.
+     const recovery=status&&Object.hasOwn(payload,'registrationContext');
+     if(recovery){
+      if(!sid)throw new AuthFailure(401);
+      if(payload.registrationContext!==await registrationContext(sid))throw new AuthFailure(412);
+     }
+     const r=await store.current(sid);
+     return reply(200,{authenticated:true,linked:!!r.user,email:r.email,...capabilities,
+      ...(recovery?{registrationMatched:true}:{}),
+      ...(status?await registrationOffer(sid,!!r.user,r.email):{})});
+    }
+    if(url.pathname==='/auth/register'){
+     if(payload.confirmed!==true)throw new AuthFailure(400);
+     if(!sid)throw new AuthFailure(401);
+     if(payload.registrationContext!==await registrationContext(sid))throw new AuthFailure(412);
+     await store.register(sid);
+     return reply(200,{linked:true});
+    }
     if(url.pathname==='/auth/link/start'){if(!settings.externalPrivateKey)throw new AuthFailure(503,'Account linking not configured');const r=await store.current(sid);if(r.user)throw new AuthFailure(409);if(at()-r.authenticatedAt>10*60000)throw new AuthFailure(401);const proof=await signLink({iss:origin,aud:settings.legacyIssuer,sub:r.subject,target:r.subject,email:r.email,nonce:random(),iat:at(),exp:at()+5*60000},settings.externalPrivateKey);return reply(200,{proof,...(capabilities.linkingReady?{handoffUrl:linkUrl!.href+'#request='+encodeURIComponent(proof)}:{})});}
     if(url.pathname==='/auth/link/inspect')return reply(200,await store.inspectLink(sid,String(payload.proof??'')));
     if(url.pathname==='/auth/link'){await store.link(sid,String(payload.proof??''),payload.confirmed===true);return reply(200,{linked:true});}
@@ -87,7 +137,7 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
      const grant=await management.permission(user);
      // Administrative delegation never implies clinical access, even if the
      // secretary also has a physician label or legacy email allowlist entry.
-     if(grant==='secretary'&&url.pathname!=='/api/appointments')return reply(403,{error:'Administrative account: use user management'});
+     if(grant==='secretary'&&url.pathname!=='/api/appointments')return workspaceDenied('Administrative account: use user management');
      const protectedAdmin=['/api/admin/','/api/google-calendar','/api/nutrition-credentials'];
      if(grant!=='owner'&&protectedAdmin.some(p=>url.pathname.startsWith(p)))return reply(403,{error:'Owner permission required'});
      if(req.method==='POST'&&['/api/care/team','/api/care'].includes(url.pathname)){
@@ -96,7 +146,12 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
       if(body?.action==='staff'||body?.action==='teamAssignment')return reply(403,{error:'Use confirmed user management'});
      }
     }
-   }catch(e){const status=(e as {status?:number}).status??503;return reply(status,{error:status===503?'Management service unavailable':(e as Error).message});}
+   }catch(e){
+    const status=(e as {status?:number}).status??503;
+    // Outside management actions a thrown 403 here comes from the active-account check.
+    if(status===403&&!managementPath)return workspaceDenied((e as Error).message);
+    return reply(status,{error:status===503?'Management service unavailable':(e as Error).message});
+   }
   }else if(url.pathname==='/api/user-management')return reply(503,{error:'User management is awaiting approved activation'});
   // This is the ONLY public Worker entrypoint. All request identity headers are
   // stripped above; the existing 51 APIs consume this server-verified principal.

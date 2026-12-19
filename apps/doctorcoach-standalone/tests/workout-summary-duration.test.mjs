@@ -22,3 +22,25 @@ test('retrospective summary uses reported duration, never the elapsed interval u
 test('retrospective summary retains unreported duration as unknown',()=>{assert.match(render(null),/Duration not reported/);});
 
 test('first retrospective workout has an explicit no-record state',()=>{assert.match(render(35),/data-record-count="0"/);assert.match(render(35),/A comparable earlier performance is needed/);});
+
+test('history distinguishes missing duration from a short workout in each language',()=>{
+ const session={startedAt:'2026-12-10T10:00:00Z',finishedAt:'2026-12-10T10:00:20Z'};
+ for(const [language,short,missing,unavailable] of [['en','Less than a minute','Duration not reported','Duration unavailable'],['he','פחות מדקה','משך לא דווח','משך לא זמין']]){
+  assert.equal(display.recordedWorkoutDuration(session,language),short);
+  assert.equal(display.recordedWorkoutDuration({...session,finishedAt:'invalid'},language),unavailable);
+  for(const durationMinutes of [null,undefined])
+   assert.equal(display.recordedWorkoutDuration({...session,retrospective:{durationMinutes}},language),missing);
+ }
+});
+test('duration labels handle singular and dual units and retain reported minutes',()=>{
+ const start='2026-12-10T10:00:00Z';
+ for(const [minutes,he,en] of [[1,'דקה אחת','1 min'],[2,'שתי דקות','2 min'],[60,'שעה','1 h'],[61,'שעה ודקה אחת','1 h 1 min'],[75,'שעה ו־15 דקות','1 h 15 min'],[120,'שעתיים','2 h'],[182,'3 שעות ושתי דקות','3 h 2 min']]){
+  const finish=new Date(Date.parse(start)+minutes*60000).toISOString();
+  assert.equal(training.durationLabel(start,finish),he);
+  assert.equal(training.durationLabel(start,finish,'en'),en);
+ }
+ const past=durationMinutes=>({retrospective:{durationMinutes}});
+ assert.equal(display.recordedWorkoutDuration(past(1),'he'),'דקה אחת');
+ assert.equal(display.recordedWorkoutDuration(past(75),'en'),'75 min');
+ assert.equal(display.recordedWorkoutDuration(past(75),'he'),'75 דקות');
+});

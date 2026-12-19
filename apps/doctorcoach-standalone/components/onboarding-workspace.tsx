@@ -1,10 +1,10 @@
 'use client';
 import {Localize,useLanguage} from "../components/language-provider";
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ArrowLeft,ArrowRight,ShieldCheck,HeartPulse,Check,BookOpen} from 'lucide-react';
 import {Checkbox} from './ui/checkbox';
 import {CareFeedback,CareSelect} from './care-ui';
-import {careRequest,useCareAction} from '../hooks/use-care';
+import {careRequest,CareRequestError,useCareAction} from '../hooks/use-care';
 import {activeFlags,asText,consents,CONSENT_REVISION,safetyFlags,urgency,isOnboardingCarePath} from '../lib/intake';
 import type {Answers,ConsentState,OnboardingData} from '../lib/intake';
 import {onboardingIssues,onboardingResume,onboardingFinishTarget,type IntakeIssue} from '../lib/onboarding-guidance';
@@ -28,7 +28,35 @@ export function OnboardingFlow({data,active,anonymous=false,onSaved,onClose,onTo
  function setStep(next:string){setErrors({});visited.current.add(next);updateStep(next);action.setError('');window.history.pushState(null,'','#onboarding?step='+next);window.scrollTo({top:0});}
  useEffect(()=>{if(!active)return;const sync=()=>{if(!window.location.hash.startsWith('#onboarding'))return;const requested=new URLSearchParams(window.location.hash.split('?')[1]??'').get('step');const target=requested&&visited.current.has(requested)&&(requested!=='injury'||answers.current_injury==='yes')&&(!anonymous||requested==='welcome')?requested:step;updateStep(target);if(requested!==target)window.history.replaceState(null,'','#onboarding?step='+target);};sync();window.addEventListener('popstate',sync);window.addEventListener('hashchange',sync);return()=>{window.removeEventListener('popstate',sync);window.removeEventListener('hashchange',sync);};},[active,anonymous,step,answers.current_injury]);
  useEffect(()=>{if(active)heading.current?.focus({preventScroll:true});},[active,step]);
- async function save(complete=false){const saved=await action.run(()=>careRequest<OnboardingData>('/api/onboarding',{answers,version,consents:choices,consentRevision:CONSENT_REVISION,teamEmails,teamGrants:data?.team.filter(s=>teamEmails.includes(s.email)).map(s=>({email:s.email,role:s.role})),complete,shareTeam}),'');if(saved){setVersion(saved.intake!.version);onSaved(saved);}return !!saved;}
+ // The parent remounts this form when the onboarding owner changes.
+ // A late response from an unmounted draft cannot replace the next account.
+ const mounted=useRef(false);
+ useLayoutEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
+ const [owner]=useState(data?.firstWeek?.ownerId);
+ const [denied,setDenied]=useState(false);
+ if(denied||(!anonymous&&(!owner||owner!==data?.firstWeek?.ownerId)))return <section className="panel care-stack" data-intake-account-changed>
+  <p role="alert">{t('לא ניתן לאמת את החשבון. טענו מחדש את השאלון ובדקו באיזה חשבון אתם מחוברים.','Reload the questionnaire and verify your account before continuing.')}</p>
+  <button type="button" className="button secondary" onClick={()=>window.location.reload()}>{t('טעינה מחדש','Reload')}</button>
+ </section>;
+ async function save(complete=false){
+  const saved=await action.run(async()=>{
+   try{
+    const result=await careRequest<OnboardingData>('/api/onboarding',{
+     expectedOwnerId:owner,answers,version,consents:choices,consentRevision:CONSENT_REVISION,teamEmails,
+     teamGrants:data?.team.filter(s=>teamEmails.includes(s.email)).map(s=>({email:s.email,role:s.role})),complete,shareTeam
+    });
+    if(!owner||result.firstWeek?.ownerId!==owner)throw new CareRequestError('יש לטעון מחדש.',403);
+    return result;
+   }catch(e){
+    if(e instanceof CareRequestError&&(e.status===401||e.status===403))setDenied(true);
+    throw e;
+   }
+  },'');
+  if(!mounted.current||!saved?.intake)return false;
+  setVersion(saved.intake.version);
+  onSaved(saved);
+  return true;
+ }
  function focusField(id:string){window.requestAnimationFrame(()=>{const field=document.querySelector<HTMLElement>('[data-intake-field="'+id+'"]');field?.querySelector<HTMLElement>('input,textarea,button')?.focus({preventScroll:true});field?.scrollIntoView({block:'center',behavior:'auto'});});}
  function reportIssues(issues:IntakeIssue[]){if(issues[0].step!==step)setStep(issues[0].step);setErrors(Object.fromEntries(issues.map(issue=>{const q=questionnaire.questions.find(q=>q.id===issue.id);return [issue.id,q?.type==='number'||q?.type==='scale'?t(`הזינו מספר שלם בין ${q.min??0} ל־${q.max??100}.`,`Enter a whole number between ${q.min??0} and ${q.max??100}.`):issue.id==='phone'?t('הזינו מספר טלפון תקין או השאירו את השדה ריק.','Enter a valid phone number or leave the field blank.'):issue.id.startsWith('consent_')?t('יש לאשר את הסכמת החובה הזאת כדי להמשיך.','Accept this required consent to continue.'):t('יש למלא או לתקן את השדה הזה.','Complete or correct this field.')];})));action.setError(t('יש שדות שדורשים השלמה או תיקון.','Some fields need to be completed or corrected.'));focusField(issues[0].id);}
  async function next(){action.setError('');setErrors({});if(step==='welcome'){setStep('consent');return;}const issues=onboardingIssues(step,answers,choices);if(issues.length){reportIssues(issues);return;}if(step==='consent'){setStep('safety');return;}if(step==='safety'){if(!isOnboardingCarePath(path)){setErrors({care_path:t('בחרו את המסלול שמתאים לכם.','Choose the path that fits you.')});focusField('care_path');return;}if(await save())setStep(answers.current_injury==='yes'?'injury':'background');return;}if(step==='injury'){if(await save())setStep('background');return;}if(step==='background'){if(await save())setStep('training');return;}if(step==='training'&&await save(true))setStep('finish');}

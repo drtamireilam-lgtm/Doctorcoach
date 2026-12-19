@@ -57,4 +57,340 @@ test('no IndexedDB fails explicitly; nothing claims local persistence',async()=>
  const cache=await import('../lib/workout-sync-cache.ts');
  await assert.rejects(cache.queueWorkoutSet(q()),/Offline storage unavailable/);
  await assert.rejects(cache.queuedWorkoutSets('owner'),/Offline storage unavailable/);
+ assert.deepEqual(await cache.queuedWorkoutSets('owner','if-supported'),[]);
+});
+
+test('late conflict retains both queued entries and stops before a second write',async()=>{
+ const entries=[{...q(),createdAt:1},{...q(1),createdAt:2}];
+ const changed=apply(session,action(0,{weight:56}));
+ let writes=0,acks=0;
+ const r=await reconcileWorkoutQueue('owner',session,[],entries,async()=>{writes++;return changed;},async()=>{acks++;return true;});
+ assert.equal(writes,1);assert.equal(acks,0);
+ assert.equal(r.session,changed);assert.deepEqual(r.conflicts,[entries[0]]);
+ assert.deepEqual(r.remaining,entries);
+ for(const invalid of [{...changed,id:'other'},{...changed,version:session.version},{...changed,status:'completed'}]){
+  const other=await reconcileWorkoutQueue('owner',session,[],entries,async()=>invalid,async()=>assert.fail('unexpected acknowledgement'));
+  assert.equal(other.session,session);assert.deepEqual(other.remaining,entries);assert.ok(other.error);
+ }
+});
+
+test('replay keeps legacy and malformed calculation preferences set-only',()=>{
+ const entry=q(0,{autoNextLoad:true,step:0});
+ const payload=queuedSetPayload(entry,session,true);
+ assert.equal(payload.autoNextLoad,true);
+ assert.equal(payload.step,0);
+ for(const nextLoad of [undefined,null,{version:1,step:NaN},{version:1,step:-1},{version:1,step:50},{version:0,step:2.5}]){
+  const legacy=queuedSetPayload({...entry,nextLoad},session,true);
+  assert.equal(legacy.autoNextLoad,false);assert.ok(!('step' in legacy));
+  assert.equal(legacy.weight,entry.desired.weight);
+ }
+});
+
+test('only the final contiguous confirmed set can request recalculation in a replay batch',async()=>{
+ const entry=(i,time)=>({...q(i,{autoNextLoad:true,step:1.25}),createdAt:time});
+ const first=entry(0,1),second=entry(1,2);
+ for(const variant of ['confirmed','reversed','ack failed','version jump','already applied','other occurrence','conflict']){
+  const entries=variant==='reversed'?[{...first,createdAt:3},second]:[first,second];
+  let server=session;
+  if(variant==='already applied')server=apply(server,action());
+  if(variant==='conflict')server=apply(server,action(0,{weight:42}));
+  if(variant==='other occurrence'){
+   server={...session,items:[item,{...item,occurrenceId:'extra'}]};
+   entries[0]={...prepareQueuedSet('owner',server,action(0,{occurrenceId:'extra'})),createdAt:1};
+  }
+  const flags=[];
+  await reconcileWorkoutQueue('owner',server,[],entries,async payload=>{
+   flags.push(payload.autoNextLoad);
+   if(payload.autoNextLoad)assert.equal(payload.step,1.25);
+   server=apply(server,payload);
+   if(variant==='version jump')server={...server,version:server.version+1};
+   return server;
+  },async e=>variant!=='ack failed'||e.setIndex!==0);
+  assert.deepEqual(flags,variant==='confirmed'?[false,true]:['already applied','conflict'].includes(variant)?[false]:[false,false],variant);
+ }
+});
+
+test('offline first target stays within its occurrence and respects individual targets and coached sessions',()=>{
+ const blank={...item,targetRpe:null},other={...blank,occurrenceId:'extra'};
+ const base={...session,items:[blank,other]};
+ const first=prepareQueuedSet('owner',base,action(0,{targetRpe:8}));
+ const projected=localWorkoutView(base,'owner',[first]);
+ assert.deepEqual(projected.items[0].targetRpes,[8,8,8]);
+ assert.equal(targetRpeForSet(projected.items[1],1),null);
+ const individual={...base,items:[{...blank,targetRpes:[null,7.5,null]}]};
+ assert.deepEqual(localWorkoutView(individual,'owner',[first]).items[0].targetRpes,[8,7.5,null]);
+ const coached={...base,planMode:'coached'};
+ assert.throws(()=>prepareQueuedSet('owner',coached,action(0,{targetRpe:8})));
+ assert.equal(localWorkoutView(coached,'owner',[first]),coached);
+ const changed={...base,items:[{...blank,targetRpes:[8,null,null]}]};
+ assert.equal(matchQueuedSet(first,'owner',changed),'conflict');
+});
+
+test('first-target recovery stays local to one adjacent pending pair and respects disabled autofill',async()=>{
+ const blank={...item,targetRpe:null},active={...session,items:[blank,{...blank,occurrenceId:'extra'}]};
+ const first=prepareQueuedSet('owner',active,action(0,{targetRpe:8}));
+ const choose=queue=>prepareQueuedSet('owner',active,action(1,{targetRpe:7.5,autoNextLoad:false}),queue);
+ for(const queue of [[{...first,ownerId:'another'}],[{...first,sessionId:'other'}],[first,first],
+  [prepareQueuedSet('owner',active,action(0,{occurrenceId:'extra',targetRpe:8}))],
+  [prepareQueuedSet('owner',active,action(0,{done:false,targetRpe:8}))]]){
+  assert.equal(choose(queue).predecessor,undefined);
+ }
+ const second=choose([first]);
+ assert.ok(second.predecessor);
+ const committed=apply(active,action(0,{targetRpe:8}));
+ committed.items[0].targetRpe=8;
+ const writes=[];
+ const result=await reconcileWorkoutQueue('owner',committed,[],[second],async p=>{
+  writes.push(p);
+  const updated=apply(committed,p);
+  updated.items[0].targetRpes=[8,p.targetRpe,8];
+  return updated;
+ },async()=>true);
+ assert.equal(result.remaining.length,0);
+ assert.equal(writes.length,1);
+ assert.equal(writes[0].autoNextLoad,false);
+ assert.equal(writes[0].targetRpe,7.5);
+ assert.equal('predecessor' in writes[0],false);
+});
+
+test('resuming a prescribed sequence requires the exact preceding sets and revision count',async()=>{
+ const active={...session,planMode:'coached',programId:'program',plannedSets:4,
+  items:[{...item,sets:4,targetRpe:8,targetRpes:[8,7.5,8,8],results:[...item.results,{...item.results[0]}]}]};
+ const queue=[];
+ for(const index of [0,1,2]){
+  const edit=action(index,{targetRpe:index===1?7.5:8,weight:100-index,autoNextLoad:true,step:1.25});
+  queue.push({...prepareQueuedSet('owner',active,edit,queue),createdAt:index});
+ }
+ for(const variant of ['lost first','lost second','both removed','extra revision','other result','damaged','legacy','manual','ack failed','other program']){
+  const [first,second,third]=structuredClone(queue);
+  let server=apply(active,action(0,first.desired));
+  if(variant!=='lost first')server=apply(server,action(1,second.desired));
+  if(variant==='extra revision')server.version++;
+  if(variant==='other result')server.items[0].results[0].weight=90;
+  if(variant==='damaged')third.predecessor={version:1,desired:second.desired,earlier:[null]};
+  if(variant==='legacy')delete third.predecessor;
+  if(variant==='manual')server.items[0].results[3]={...server.items[0].results[3],weightSource:'manual'};
+  if(variant==='other program')server.programId='different';
+  const entries=variant==='lost first'?[first,second,third]:['lost second','ack failed'].includes(variant)?[second,third]:[third];
+  const flags=[];
+  await reconcileWorkoutQueue('owner',server,[],entries,async payload=>{
+   assert.equal(payload.version,server.version);assert.equal('predecessor' in payload,false);
+   flags.push(payload.autoNextLoad);server=apply(server,payload);return server;
+  },async()=>variant!=='ack failed');
+  const expected=variant==='lost first'?[false,true]:variant==='other program'?[]:[['lost second','both removed'].includes(variant)];
+  assert.deepEqual(flags,expected,variant);
+ }
+});
+
+test('retry of a late first target verifies the blank on an already completed set',()=>{
+ const blank={...session,items:[{...item,targetRpe:null}]};
+ const active=apply(blank,action(0,{targetRpe:null}));
+ const first=prepareQueuedSet('owner',active,action(1,{targetRpe:8}));
+ const next=prepareQueuedSet('owner',active,action(2,{targetRpe:7.5}),[first]);
+ const server=apply(active,action(1,first.desired));
+ server.items[0].targetRpe=8;
+ server.items[0].targetRpes=[null,8,8];
+ assert.equal(matchQueuedSet(next,'owner',server),'pending');
+ for(const completedBefore of [undefined,null,{},[],[0,0],[1],[2],[-1],[3]]){
+  const damaged={...next,predecessor:{...next.predecessor,completedBefore}};
+  assert.equal(matchQueuedSet(damaged,'owner',server),'conflict');
+ }
+ for(const variant of ['changed target','reopened','extra revision']){
+  const changed=structuredClone(server);
+  if(variant==='changed target')changed.items[0].targetRpes[0]=8;
+  if(variant==='reopened')changed.items[0].results[0].done=false;
+  if(variant==='extra revision')changed.version++;
+  assert.equal(matchQueuedSet(next,'owner',changed),'conflict',variant);
+ }
+});
+
+test('retry infers a shared target only from the exact per-set expansion, including untouched sets',()=>{
+ const active={...session,plannedSets:5,items:[{...item,sets:5,targetRpe:null,results:Array.from({length:5},()=>({...item.results[0]}))}]};
+ const queue=[];
+ for(const [index,targetRpe] of [[1,8],[2,7.5],[3,9]]){
+  const edit=action(index,{targetRpe,autoNextLoad:false});
+  queue.push({...prepareQueuedSet('owner',active,edit,queue),createdAt:index});
+ }
+ const [first,second,third]=queue;
+ const one=apply(active,action(1,first.desired));
+ one.items[0].targetRpe=8;
+ const legacy=structuredClone(second);
+ delete legacy.predecessor.sharedTarget;
+ assert.equal(matchQueuedSet(legacy,'owner',one),'pending');
+ const both=apply(one,action(2,second.desired));
+ both.items[0].targetRpes=[8,8,7.5,8,8];
+ assert.equal(matchQueuedSet(third,'owner',both),'pending');
+ assert.deepEqual(localWorkoutView(both,'owner',[third]).items[0].targetRpes,[8,8,7.5,9,8]);
+ for(const index of [0,1,2,3,4]){
+  const other=structuredClone(both);
+  other.items[0].targetRpes[index]=6;
+  assert.equal(matchQueuedSet(third,'owner',other),'conflict');
+ }
+ const unproven=structuredClone(third);
+ delete unproven.predecessor.sharedTarget;
+ assert.equal(matchQueuedSet(unproven,'owner',both),'conflict');
+ const changed=structuredClone(both);
+ changed.items[0].results[1].weight=45;
+ assert.equal(matchQueuedSet(third,'owner',changed),'conflict');
+});
+
+test('interleaved retries require every intervening result in the same workout and never borrow a target',async()=>{
+ const blank={...item,targetRpe:null};
+ const start={...session,items:[blank,{...blank,occurrenceId:'extra'}]};
+ const queue=[];
+ for(const [occurrenceId,setIndex,targetRpe,weight] of [['slot',0,8,90],['extra',0,7,60],['slot',1,7.5,91],['extra',1,9,61]]){
+  const edit=action(setIndex,{occurrenceId,targetRpe,weight,autoNextLoad:true,step:2.5});
+  queue.push({...prepareQueuedSet('owner',start,edit,queue),createdAt:queue.length});
+ }
+ function commit(base,q){
+  const next=apply(base,action(q.setIndex,{...q.desired,occurrenceId:q.occurrenceId}));
+  const row=next.items.find(x=>x.occurrenceId===q.occurrenceId);
+  if(!q.setIndex)row.targetRpe=q.desired.targetRpe;
+  else row.targetRpes=[row.targetRpe,q.desired.targetRpe,row.targetRpe];
+  return next;
+ }
+ const [a,b,c,d]=queue,partial=commit(commit(start,a),b);
+ assert.equal(matchQueuedSet(c,'owner',partial),'pending');
+ const after=commit(partial,c);
+ assert.equal(matchQueuedSet(d,'owner',after),'pending');
+ for(const variant of ['other owner','changed prior','different exercise','other occurrence','revision jump','missing set','changed target']){
+  const changed=structuredClone(after),row=changed.items[0];
+  if(variant==='changed prior')row.results[0].weight=77;
+  if(variant==='different exercise')row.exerciseId='goblet';
+  if(variant==='other occurrence')row.occurrenceId='third';
+  if(variant==='revision jump')changed.version++;
+  if(variant==='missing set')row.results[1].done=false;
+  if(variant==='changed target')row.targetRpes[1]=7;
+  assert.equal(matchQueuedSet(d,variant==='other owner'?'someone':'owner',changed),'conflict',variant);
+ }
+ const [firstOther]=d.predecessor.otherSets;
+ for(const otherSets of [undefined,null,{},[firstOther,firstOther],[firstOther,null],[firstOther,{...firstOther,occurrenceId:'extra'}]]){
+  const corrupt={...d,predecessor:{...d.predecessor,otherSets}};
+  assert.equal(matchQueuedSet(corrupt,'owner',after),'conflict');
+ }
+ const onlyLast=await reconcileWorkoutQueue('owner',after,[],[d],async payload=>{
+  assert.equal(payload.autoNextLoad,false);
+  return commit(after,d);
+ },async()=>true);
+ assert.equal(onlyLast.error,null);assert.equal(onlyLast.remaining.length,0);
+ for(const variant of ['foreign owner','foreign session','duplicate']){
+  const bad=variant==='foreign owner'?{...b,ownerId:'another'}:variant==='foreign session'?{...b,sessionId:'other'}:b;
+  const queued=prepareQueuedSet('owner',start,action(1,{targetRpe:7.5}),variant==='duplicate'?[a,b,b]:[a,bad]);
+  assert.equal(queued.predecessor,undefined,variant);
+ }
+ const writes=[];
+ let current=partial;
+ const result=await reconcileWorkoutQueue('owner',current,[],[b,c,d],async payload=>{
+  writes.push(payload);current=commit(current,payload.occurrenceId==='slot'?c:d);return current;
+ },async()=>true);
+ assert.equal(result.remaining.length,0);
+ assert.deepEqual(writes.map(p=>[p.occurrenceId,p.targetRpe,p.autoNextLoad,'predecessor' in p]),[['slot',7.5,false,false],['extra',9,false,false]]);
+});
+
+test('fresh replay calculates separately for repeated exercise occurrences and stops on uncertainty',async()=>{
+ const active={...session,items:[item,{...item,occurrenceId:'extra'}]};
+ for(const variant of ['fresh','missing revision','other owner','later conflict','ack failed','version jump','gap','later pain','unfinished']){
+  const entries=['slot','extra'].map((occurrenceId,i)=>({
+   ...prepareQueuedSet('owner',active,action(0,{occurrenceId,autoNextLoad:true,step:i?1.25:2.5})),createdAt:i
+  }));
+  if(variant==='missing revision')delete entries[1].baseVersion;
+  if(variant==='other owner')entries[1].ownerId='another';
+  if(variant==='later conflict')entries[1].base.weight=79;
+  if(variant==='gap')entries.push({...prepareQueuedSet('owner',active,action(2)),createdAt:2});
+  if(variant==='later pain')entries[1].desired.painDuring=2;
+  if(variant==='unfinished')entries[1].desired.done=false;
+  const writes=[];
+  let server=active;
+  await reconcileWorkoutQueue('owner',active,[],entries,async payload=>{
+   assert.equal('baseVersion' in payload,false);
+   writes.push(payload);
+   server=apply(server,payload);
+   if(variant==='version jump')server.version++;
+   return server;
+  },async()=>variant!=='ack failed');
+  const expected=variant==='fresh'?[2.5,1.25]:['ack failed','version jump'].includes(variant)?[2.5]:[];
+  assert.deepEqual(writes.filter(p=>p.autoNextLoad).map(p=>p.step),expected,variant);
+ }
+});
+
+test('resuming a mixed pair requires the precise earlier result and revision, with no evidence in the PATCH',async()=>{
+ const active={...session,items:[item,{...item,occurrenceId:'extra'}]};
+ for(const variant of ['receipt','removed','wrong receipt','changed result','different occurrence','other owner','bad snapshot','missing version','gap','ack failed']){
+  const first={...prepareQueuedSet('owner',active,action()),createdAt:1};
+  const second=prepareQueuedSet('owner',active,action(variant==='gap'?2:0,{occurrenceId:'extra',autoNextLoad:true,step:1.25}),[first]);
+  const partial=apply(active,queuedSetPayload(first,active));
+  if(variant==='wrong receipt')first.revision='replacement';
+  if(variant==='changed result')partial.items[0].results[0].weight=77;
+  if(variant==='different occurrence')partial.items[0].occurrenceId='unrelated';
+  if(variant==='other owner')second.nextLoad.priorExercise.key='foreign';
+  if(variant==='bad snapshot')second.nextLoad.priorExercise.desired=null;
+  if(variant==='missing version')delete second.baseVersion;
+  const entries=['receipt','wrong receipt','ack failed'].includes(variant)?[first,second]:[second];
+  const writes=[];
+  const replay=await reconcileWorkoutQueue('owner',partial,[],entries,async payload=>{
+   writes.push(payload);return apply(partial,payload);
+  },async q=>variant!=='ack failed'||q===second);
+  assert.equal(replay.error,null,variant);
+  assert.equal(writes.length,1,variant);
+  assert.equal(writes[0].autoNextLoad,['receipt','removed'].includes(variant),variant);
+  assert.equal(writes[0].version,partial.version);
+  assert.equal('priorExercise' in writes[0]||'nextLoad' in writes[0],false);
+ }
+});
+
+test('the final pending load requires a complete mixed round of matching receipts',async()=>{
+ const active={...session,items:[item,{...item,occurrenceId:'extra'}]};
+ const first={...prepareQueuedSet('owner',active,action()),createdAt:1};
+ const second={...prepareQueuedSet('owner',active,action(0,{occurrenceId:'extra'})),createdAt:2};
+ const last=prepareQueuedSet('owner',active,action(1,{autoNextLoad:true,step:2.5}),[first,second]);
+ const partial=apply(apply(active,queuedSetPayload(first,active)),queuedSetPayload(second,active));
+ for(const variant of ['both','removed','wrong revision','duplicate','foreign key','wrong plan','bad data','changed effort','ack failed']){
+  const [a,b,c]=structuredClone([first,second,last]);
+  const prior=c.nextLoad.priorRound;
+  if(variant==='wrong revision')b.revision='replacement';
+  if(variant==='duplicate')prior[0]=prior[1];
+  if(variant==='foreign key')prior[0].key='another workout';
+  if(variant==='wrong plan')prior[0].fingerprint='another plan';
+  if(variant==='bad data')prior[0]=null;
+  if(variant==='changed effort')prior[0].desired.actualRpe=6;
+  const writes=[];
+  const replay=await reconcileWorkoutQueue('owner',partial,[],variant==='removed'?[c]:[a,b,c],async payload=>{
+   writes.push(payload);return apply(partial,payload);
+  },async q=>variant!=='ack failed'||q!==a);
+  assert.equal(replay.error,null,variant);
+  assert.equal(writes.length,1,variant);
+  assert.equal(writes[0].autoNextLoad,['both','removed'].includes(variant),variant);
+  assert.equal(writes[0].version,partial.version);
+  assert.equal('priorRound' in writes[0]||'nextLoad' in writes[0],false);
+ }
+});
+
+test('resumed mixed loads check later edits before adjusting and recheck each acknowledged write',async()=>{
+ const active={...session,items:[{...item,targetRpe:8},{...item,targetRpe:8,occurrenceId:'extra'}]};
+ const queue=[];
+ for(const [occurrenceId,setIndex] of [['slot',0],['extra',0],['slot',1],['extra',1]]){
+  const edit=action(setIndex,{occurrenceId,targetRpe:8,autoNextLoad:true,step:2.5});
+  queue.push({...prepareQueuedSet('owner',active,edit,queue),createdAt:queue.length});
+ }
+ const partial=apply(apply(active,queuedSetPayload(queue[0],active)),queuedSetPayload(queue[1],active));
+ for(const variant of ['ok','later conflict','later pain','wrong owner','unfinished','version jump','ack failed','late change']){
+  const [a,b]=structuredClone(queue.slice(2));
+  if(variant==='later conflict')b.base.weight=99;
+  if(variant==='later pain')b.desired.painDuring=2;
+  if(variant==='wrong owner')b.ownerId='another';
+  if(variant==='unfinished')b.desired.done=false;
+  const writes=[];
+  let current=structuredClone(partial);
+  const replay=await reconcileWorkoutQueue('owner',current,[],[a,b],async payload=>{
+   writes.push(payload.autoNextLoad);
+   current=apply(current,payload);
+   if(writes.length===1&&variant==='version jump')current.version++;
+   if(writes.length===1&&variant==='late change')current.items[1].results[0].actualRpe=9;
+   return current;
+  },async q=>variant!=='ack failed'||q!==a);
+  assert.equal(replay.error,null,variant);
+  const expected=variant==='ok'?[true,true]:['later conflict','wrong owner'].includes(variant)?[false]:
+   ['later pain','unfinished'].includes(variant)?[false,false]:[true,false];
+  assert.deepEqual(writes,expected,variant);
+ }
 });

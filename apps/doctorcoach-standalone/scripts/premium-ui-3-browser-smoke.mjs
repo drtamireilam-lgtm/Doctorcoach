@@ -1,3 +1,5 @@
+import {checkLocalDictationRecovery} from './local-dictation-recovery.mjs';
+import {verifyInlineBooking,verifyActionEdges} from './fixtures/home-booking-browser.mjs';
 import {workoutHistoryAnchor} from '../lib/workout-history-navigation.ts';
 import {workoutExerciseAnchor,workoutSetAnchor,workoutToolAnchor} from '../lib/workout-navigation.ts';
 import {verifyWorkoutRecovery} from './fixtures/workout-recovery-browser.mjs';
@@ -19,7 +21,7 @@ import react from '@vitejs/plugin-react';
 import {defaultServices} from '../lib/services.ts';
 import {defaultAppearance} from '../lib/appearance.ts';
 import {appearanceWithMode,colorsFor,contrast} from '../lib/advanced-theme.ts';
-import {chromium} from '@playwright/test';
+import {chromium,webkit} from '@playwright/test';
 const workout4=process.env.DC_WORKOUT4==='1';
 const voiceSetMode=process.env.DC_SET_VOICE_ONLY==='1';
 const offline=process.env.DC_OFFLINE==='1';
@@ -76,21 +78,23 @@ const responses={
  '/api/exercises':{items:[],assigned:[],canCreate:false},'/api/messages':{ownerId:'synthetic-ui3',threads:[{clientId:'synthetic-ui3',name:'Synthetic trainee',channel:'training',unread:2,latestAt:now,available:true}]},
  '/api/services':{services:defaultServices},'/api/notifications':{ownerId:'synthetic-ui3',enabled:false,items:[]},
  '/api/activity':{accountScope:'synthetic-ui3',connection:null,days:[{date:day,timezone:'Asia/Jerusalem',startAt:now,endAt:now,steps:8420,observedAt:now,partial:true,method:'healthkit_cumulative',provenance:['Synthetic fixture']}],goal:{dailyTarget:10000,weeklyTarget:8000,version:1},shares:[],summary:{today:8420,weeklyAverage:8420,observedDays:1}},
- '/api/wellness':{ownerId:'synthetic-ui3',records:[{id:'synthetic-readiness',kind:'readiness',slot:day,day,data:{sleep:7,energy:7,stress:3,note:''},version:1,authorName:'Synthetic trainee',updatedAt:now},{id:'synthetic-rehab',kind:'rehab',slot:day,day,data:{region:'כתף',side:'שמאל',motion:'הרמה קדמית',response:'ללא אימון',pain:4,rom:90,functionScore:6,note:'נתון בדיקה סינתטי'},version:1,authorName:'Synthetic trainee',updatedAt:now}],self:true,canNutrition:false,canPlan:false,canReturn:false,today:day,summary:null,nutritionShared:false},
- '/api/care':{profile:{userId:'synthetic',name:'חשבון בדיקה מקומי',goal:'בדיקת ממשק',experience:'מתחיל',equipment:'משקולות',days:3,version:1,updatedAt:now},connections:[{id:'synthetic-coach',name:'מאמן בדיקה',role:'coach'}],notes:[],programs:[],activeProgramId:null,checkins:[],training:feed,canViewMedical:false,canViewNutrition:false,viewerRole:null,week:day},
- '/api/appointments':{appointments:[{id:'synthetic-appointment',clientId:'synthetic',clientName:'חשבון בדיקה',serviceId:'medical-video',title:'פגישת בדיקה סינתטית',provider:'tamir',duration:30,priceAgorot:30000,preference:'מועד בדיקה',state:'scheduled',startsAt:new Date(Date.now()+86400000).toISOString(),endsAt:new Date(Date.now()+88200000).toISOString(),meetingUrl:'https://example.test/synthetic-consultation',staffNote:'',paymentState:'unpaid',paymentReference:'',version:1,createdAt:now,updatedAt:now,calendarStatus:'error'}],nextOffset:null,total:1},
+ '/api/wellness':{viewerId:'synthetic-ui3',ownerId:'synthetic-ui3',records:[{id:'synthetic-readiness',kind:'readiness',slot:day,day,data:{sleep:7,energy:7,stress:3,note:''},version:1,authorName:'Synthetic trainee',updatedAt:now},{id:'synthetic-rehab',kind:'rehab',slot:day,day,data:{region:'כתף',side:'שמאל',motion:'הרמה קדמית',response:'ללא אימון',pain:4,rom:90,functionScore:6,note:'נתון בדיקה סינתטי'},version:1,authorName:'Synthetic trainee',updatedAt:now}],self:true,canNutrition:false,canPlan:false,canReturn:false,today:day,summary:null,nutritionShared:false},
+ '/api/care':{profile:{userId:medicalTimelineMode?feed.ownerId:'synthetic',name:'חשבון בדיקה מקומי',goal:'בדיקת ממשק',experience:'מתחיל',equipment:'משקולות',days:3,version:1,updatedAt:now},connections:[{id:'synthetic-coach',name:'מאמן בדיקה',role:'coach'}],notes:[],programs:[],activeProgramId:null,checkins:[],training:feed,canViewMedical:false,canViewNutrition:false,canPlanNutrition:false,viewerRole:null,week:day},
+ '/api/appointments':{ownerId:'synthetic',appointments:[{id:'synthetic-appointment',clientId:'synthetic',clientName:'חשבון בדיקה',serviceId:'medical-video',title:'פגישת בדיקה סינתטית',provider:'tamir',duration:30,priceAgorot:30000,preference:'מועד בדיקה',state:'scheduled',startsAt:new Date(Date.now()+86400000).toISOString(),endsAt:new Date(Date.now()+88200000).toISOString(),meetingUrl:'https://example.test/synthetic-consultation',staffNote:'',paymentState:'unpaid',paymentReference:'',version:1,createdAt:now,updatedAt:now,calendarStatus:'error'}],nextOffset:null,total:1},
 };
 // Probe is injected only into this synthetic Vite fixture, never production files.
 const controllerProbe={name:'synthetic-workout-controller',enforce:'pre',transform(code,id){
  if(!offline||!id.replaceAll('\\','/').split('?')[0].endsWith('/hooks/use-training.ts'))return;
- const start=code.indexOf('  return {split,saveSplit,');if(start<0)throw new Error('Synthetic controller probe could not find the return object');
- const end=code.indexOf('};',start)+2;
+ // Other controller fields can precede split. Match the return that contains it.
+ const field=code.indexOf('split,saveSplit,');
+ const start=code.lastIndexOf('  return {',field),end=code.indexOf('};',start)+2;
+ if(field<0||start<0||end<=field)throw new Error('Synthetic controller probe could not find the return object');
  return code.slice(0,start)+code.slice(start,end).replace('return {','const syntheticController = {')+"\n if(typeof window!=='undefined')window.__workoutController=syntheticController;return syntheticController;"+code.slice(end);
 }};
-const server=await createServer({configFile:false,cacheDir:resolve('.sites-runtime/ui3-vite-cache'),define:{'process.env.NEXT_PUBLIC_DC_ANATOMY_TARGET':JSON.stringify('local-development')},resolve:{alias:{'@':resolve('.')}},root:fixture,publicDir:resolve('public'),plugins:[controllerProbe,react()],server:{host:'127.0.0.1',port:0,strictPort:false,fs:{allow:[resolve('.')]}}});
+const server=await createServer({configFile:false,cacheDir:resolve('.sites-runtime/ui3-vite-cache'),define:{'process.env.NEXT_PUBLIC_DC_ANATOMY_TARGET':JSON.stringify('local-development')},resolve:{alias:{'@':resolve('.')}},root:fixture,publicDir:resolve('public'),plugins:[controllerProbe,react()],server:{watch:null,host:'127.0.0.1',port:0,strictPort:false,fs:{allow:[resolve('.')]}}});
 let browser,trainingFixture,failSetWrites=false,failTrainingReads=false,patchGate=null,releasePatch=null,trainingReads=0,portraitAccountGate=null,doctorDashboardGate=null,doctorDashboardDenied=false;const cleanups=[],errors=[],checks=[],workoutChecks=[];
 try{
- await server.listen();const origin=new URL(server.resolvedUrls.local[0]).origin;browser=await chromium.launch({executablePath:process.env.DC_CHROMIUM||undefined,headless:true,args:['--no-sandbox']});
+ await server.listen();const origin=new URL(server.resolvedUrls.local[0]).origin;browser=process.env.DC_SELF_SETS_ONLY==='1'&&process.env.DC_EDITOR_ENGINE==='webkit'?await webkit.launch():await chromium.launch({executablePath:process.env.DC_CHROMIUM||undefined,headless:true,args:['--no-sandbox']});
  const context=await browser.newContext({viewport:{width:390,height:900},reducedMotion:'reduce'});
  await context.route('**/*',async route=>{
   const r=route.request(),u=new URL(r.url());
@@ -110,12 +114,15 @@ try{
    if(failTrainingReads&&r.method()==='GET')return route.fulfill({status:503,json:{error:'Synthetic complete disconnection'}});
    if(failSetWrites&&r.method()==='PATCH'&&r.postDataJSON()?.action==='set')return route.fulfill({status:503,json:{error:'Synthetic offline write failure'}});
    if(patchGate&&r.method()==='PATCH')await patchGate;
+   // Reproduce slow persistence of the corrected load. The local summary can
+   // already display 61.5 while the disposable store still holds 60.
+   if(workout4&&r.method()==='PATCH'&&r.postDataJSON().weight===61.5)await new Promise(resolve=>setTimeout(resolve,1250));
    try{const json=r.method()==='GET'?await trainingFixture.training.feed(client.userId):r.method()==='PATCH'?{session:await trainingFixture.training.patch(client.userId,r.postDataJSON())}:null;
     return route.fulfill({status:json?200:405,json:json??{error:'Unsupported synthetic training operation'}});
    }catch(e){return route.fulfill({status:e.status??400,json:{error:e.message}});}
   }
   if(trainingFixture&&u.pathname==='/api/messages'&&r.method()==='GET'&&!u.searchParams.has('client'))return route.fulfill({status:200,json:{ownerId:client.userId,threads:[]}});
-  if(trainingFixture&&u.pathname==='/api/wellness'&&r.method()==='GET')return route.fulfill({status:200,json:{...responses['/api/wellness'],ownerId:client.userId}});
+  if(trainingFixture&&u.pathname==='/api/wellness'&&r.method()==='GET')return route.fulfill({status:200,json:{...responses['/api/wellness'],viewerId:client.userId,ownerId:client.userId}});
   if(u.pathname==='/api/progress/monthly'){
    if(r.method()!=='GET')return route.fulfill({status:405,json:{error:'Unsupported synthetic monthly operation'}});
    try{
@@ -134,7 +141,7 @@ try{
    const a=consultationAppointment();
    if(r.method()==='POST'){const p=r.postDataJSON();assert.equal(p.action,'complete');assert.equal(p.id,timelineVisit);consultationStatus='completed';consultationVersion++;return route.fulfill({json:{appointment:consultationAppointment()}});}
    const manage=u.searchParams.get('manage')==='1',view=u.searchParams.get('view');
-   return route.fulfill({json:{appointments:manage&&(view==='history')!==(consultationStatus==='completed')?[]:[a],canComplete:consultationActor==='clinician',canConfigureCalendar:false,pendingCount:0,nextOffset:null}});
+   return route.fulfill({json:{ownerId:manage?undefined:a.clientId,appointments:manage&&(view==='history')!==(consultationStatus==='completed')?[]:[a],canComplete:consultationActor==='clinician',canConfigureCalendar:false,pendingCount:0,nextOffset:null}});
   }
   if(consultationSummaryMode&&u.pathname==='/api/consultation-workspace'){
    assert.equal(consultationActor,'clinician');
@@ -174,8 +181,8 @@ try{
    return route.fulfill({json:u.searchParams.has('visit')?{clientId:owner,visit:{id:timelineVisit,title:'Synthetic consultation',state:consultationSummaryMode?consultationStatus:'completed',startsAt:'2026-11-30T10:00:00Z',createdAt:'2026-11-29T10:00:00Z',staffNote:'Synthetic recorded team update',feedbackResponse:''}}:{clientId:owner,events:shared?[...timelineEvents,{id:'consultation-summary:'+timelineVisit,kind:'consultation_summary',recordId:timelineVisit,at:shared.createdAt,label:'Synthetic consultation',state:'shared',actor:'Synthetic clinician'}]:timelineEvents,limited:false}});
   }
   if(medicalTimelineMode&&u.pathname==='/api/care/team'){
-   const bundle={...responses['/api/care'],profile:{...responses['/api/care'].profile,userId:timelineClient,name:'Synthetic patient'},training:{...feed,ownerId:timelineClient,active:null},canViewMedical:timelineClinical,viewerRole:timelineClinical?'clinician':'coach',canManagePrograms:false};
-   return route.fulfill({json:u.searchParams.has('client')?bundle:{me:{email:'synthetic@example.invalid',name:'Synthetic clinician',role:timelineClinical?'clinician':'coach'},canManage:false,clients:[{userId:timelineClient,name:'Synthetic patient',goal:'Synthetic goal',pendingCheckins:0,pendingVideos:0}],staff:[]}});
+   const bundle={...responses['/api/care'],viewerId:'synthetic-ui3',profile:{...responses['/api/care'].profile,userId:timelineClient,name:'Synthetic patient'},training:{...feed,ownerId:timelineClient,active:null},canViewMedical:timelineClinical,viewerRole:timelineClinical?'clinician':'coach',canManagePrograms:false};
+   return route.fulfill({json:u.searchParams.has('client')?bundle:{viewerId:'synthetic-ui3',me:{email:'synthetic@example.invalid',name:'Synthetic clinician',role:timelineClinical?'clinician':'coach'},canManage:false,clients:[{userId:timelineClient,name:'Synthetic patient',goal:'Synthetic goal',pendingCheckins:0,pendingVideos:0}],staff:[]}});
   }
   if(medicalTimelineMode&&u.pathname==='/api/passport'){
    const owner=u.searchParams.get('client')??feed.ownerId;
@@ -206,7 +213,9 @@ try{
     responses['/api/notifications']={...old,items:old.items.filter(i=>i.id!==payload.id)};return route.fulfill({status:200,json:{ok:true}});
    }
    if(r.method()!=='GET')return route.fulfill({status:405,json:{error:'Synthetic screenshot fixture does not accept mutations'}});
-   const value=responses[u.pathname];return route.fulfill({status:value?200:401,json:value??{error:'No synthetic data for this resource'}});
+   const headers=trainingFixture&&['/api/program','/api/logs','/api/favorites'].includes(u.pathname)
+    ?{'X-DC-Training-Owner':encodeURIComponent(client.userId)}:undefined;
+   const value=responses[u.pathname];return route.fulfill({status:value?200:401,headers,json:value??{error:'No synthetic data for this resource'}});
   }
   return route.continue();
  });
@@ -241,6 +250,7 @@ try{
     Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:SyntheticLocalRecognition});
    });
    await editor().locator('[data-dictation-open=reason]').click();
+   if(width===390)await checkLocalDictationRecovery(page,'dictation',language);
    assert.equal(await save('draft').isDisabled(),true);await editor().locator('[data-dictation-start]').click();
    await page.waitForFunction(()=>document.querySelector('[data-dictation-transcript]')?.value==='Synthetic reason for visit');
    assert.equal(await field('reason').inputValue(),'');assert.equal(await editor().locator('[data-dictation-review]').isDisabled(),true);
@@ -424,6 +434,49 @@ try{
    }
   }
   assert.deepEqual(errors,[]);assert.deepEqual(duplicateKeyErrors,[]);await writeFile(join(evidence,'owner-results.json'),JSON.stringify({cases,errors},null,2));console.log(JSON.stringify({ownerOnly:cases,errors}));
+ }else if(process.env.DC_SELF_SETS_ONLY==='1'){
+  page.setDefaultTimeout(25000);
+  const local=platform({after:fn=>cleanups.push(fn)});await local.connect();
+  let writes=0;
+  await page.route(origin+'/api/program',async route=>{
+   if(route.request().method()!=='POST')return route.fallback();
+   writes++;
+   const saved=await local.training.savePlan(client.userId,route.request().postDataJSON());
+   responses['/api/program'].items=await local.training.getPlan(client.userId);
+   return route.fulfill({json:{item:saved}});
+  });
+  responses['/api/training']={...feed,active:null};
+  for(const language of ['he','en'])for(const width of configuredWidths??[320,390]){
+   const before=writes;
+   await local.training.savePlan(client.userId,{...item,weight:82.5,targetRpe:7,targetRpes:[6,8.5,9]});
+   responses['/api/program'].items=await local.training.getPlan(client.userId);
+   await page.setViewportSize({width,height:900});
+   await page.goto(origin+'/?lang='+language+'&setsWidth='+width+'#plan');
+   const edit=async()=>{
+    await page.locator('.program-rows .exercise-disclosure-toggle').first().click();
+    await page.locator('.program-rows .program-row-actions .icon-label').first().click();
+   };
+   await edit();
+   const form=page.locator('.plan-edit-form');
+   const count=form.locator('[data-program-decimal=sets]');
+   assert.equal(await count.inputValue(),'3');
+   await count.fill('21');await count.blur();
+   assert.equal(await count.getAttribute('aria-invalid'),'true');
+   assert.ok(await form.locator('button[type=submit]').isDisabled());
+   assert.equal(writes,before);
+   await count.clear();await count.pressSequentially('4');await count.blur();
+   await form.locator('button[type=submit]').click();
+   await form.waitFor({state:'hidden'});
+   assert.equal(writes,before+1);
+   const [saved]=await local.training.getPlan(client.userId);
+   assert.equal(saved.weight,82.5);
+   assert.deepEqual(saved.targetRpes,[6,8.5,9,7]);
+   await page.reload();await edit();
+   assert.equal(await count.inputValue(),'4');
+   assert.equal(await form.locator('[data-program-decimal="1"]').inputValue(),'8.5');
+   console.log('PASS self plan set count',language,width);
+  }
+  assert.deepEqual(errors,[]);
  }else if(process.env.DC_PROGRAM_NAV_ONLY==='1'){
   responses['/api/program']={...responses['/api/program'],split:{kind:'ab',days:[{id:'1',label:'A'},{id:'2',label:'B'}],version:1},items:[{...item,dayId:'1',occurrenceId:'program-a',workoutSection:'main'},{...defaultPrescription('goblet'),dayId:'2',occurrenceId:'program-b',workoutSection:'warmup'}]};
   responses['/api/training']={...feed,active:null};const cases=[];
@@ -435,6 +488,19 @@ try{
   }
   assert.deepEqual(errors,[]);assert.deepEqual(duplicateKeyErrors,[]);await writeFile(join(evidence,'self-program-results.json'),JSON.stringify({theme,cases,errors},null,2));console.log(JSON.stringify({theme,selfProgram:cases,errors}));
  }else if(process.env.DC_PROGRESS_TOPICS_ONLY==='1'){
+  const performedDay=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jerusalem'}).format(new Date(history[1].finishedAt));
+  const retrospective={source:'free',date:performedDay,recordedAt:history[0].finishedAt,durationMinutes:null,before:0,prescription:[],requestFingerprint:'synthetic'};
+  responses['/api/training']={...feed,history:history.map((session,i)=>{
+   if(i===1)return {...session,retrospective};
+   if(i===2)return {
+    ...session,before:6,after:2,startedAt:new Date(Date.parse(session.finishedAt)-75*60000).toISOString(),
+    items:session.items.map(item=>({...item,results:item.results.map((r,j)=>({...r,painDuring:[0,5,3][j]}))})),
+    finishFeedback:{effort:7,note:'כאב'}
+   };
+   if(i===3)return {...session,startedAt:session.finishedAt,after:null};
+   return session;
+  })};
+  responses['/api/logs']={logs:[{id:1,exerciseCount:1,before:0,after:0,createdAt:'2026-06-30 21:00:00'}]};
   const dates=['2026-11-01','2026-11-08','2026-11-22'];
   responses['/api/wellness']={...responses['/api/wellness'],canNutrition:true,records:dates.map((day,i)=>({id:'measure-'+i,kind:'daily',slot:day,day,data:{weight:[80,79.5,79.2][i],armRight:[31,32,33][i]},version:1,authorName:'Synthetic',updatedAt:day+'T08:00:00Z'}))};
   responses['/api/preferences/progress']={order:['consistency','performance','recovery','body','timeline'],version:0};
@@ -469,6 +535,39 @@ try{
    await page.locator('.dc-notification-center [data-notification-kind=record] .dc-notification-row').click();
    await page.waitForFunction(id=>document.getElementById(id)?.open&&document.activeElement===document.getElementById(id),workoutHistoryAnchor(history[0].id));
    await expectOnly('strength');await page.locator('.history-session').first().waitFor();
+   const expectedDates=await page.evaluate(([lang,finished])=>{
+    const calendar=new Intl.DateTimeFormat(lang==='en'?'en-GB':'he-IL',{day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Jerusalem'});
+    return [calendar.format(new Date(finished)),calendar.format(new Date('2026-07-01T12:00:00Z'))];
+   },[language,history[0].finishedAt]);
+   assert.equal(await page.locator('.history-session > summary strong').first().textContent(),expectedDates[0]);
+   assert.equal(await page.locator('.legacy-history tbody td').first().textContent(),expectedDates[1]);
+   const headings=page.locator('.history-session > summary');
+   assert.equal(await headings.count(),4);
+   const painLabels=await headings.locator('.history-pain').allTextContents();
+   assert.equal(painLabels[0],language==='en'?'Pain · Before 0 · After 1':'כאב · לפני 0 · אחרי 1');
+   assert.equal(painLabels[2],language==='en'?'Pain · Before 6 · After 2':'כאב · לפני 6 · אחרי 2');
+   assert.equal(painLabels[3],language==='en'?'Pain · Before 0 · After —':'כאב · לפני 0 · אחרי —');
+   assert.match(await headings.nth(1).textContent(),language==='en'?/Duration not reported/:/משך לא דווח/);
+   assert.match(await headings.nth(2).textContent(),language==='en'?/1 h 15 min/:/שעה ו־15 דקות/);
+   assert.match(await headings.nth(3).textContent(),language==='en'?/Less than a minute/:/פחות מדקה/);
+   const details=page.locator('.history-session .workout-context').first();
+   assert.match(await details.textContent(),language==='en'?/During sets: Not reported/:/במהלך הסטים: לא דווח/);
+   await headings.nth(2).click();
+   const expanded=page.locator('.history-session').nth(2).locator('.workout-context');
+   const contextText=await expanded.textContent();
+   assert.match(contextText,language==='en'?/Pain before: 6\/10 · During sets: 5\/10 \(highest reported\) · After: 2\/10/:/כאב לפני: 6\/10 · במהלך הסטים: 5\/10 \(הגבוה שדווח\) · בסיום: 2\/10/);
+   assert.equal(await expanded.locator('.session-notes').textContent(),language==='en'?'Finish note: כאב':'הערה בסיום: כאב');
+   if(language==='en')assert.doesNotMatch(contextText.replace('Finish note: כאב',''),/[א-ת]/);
+   await headings.nth(2).click();
+   const past=page.locator('.history-session').nth(1);
+   await past.locator(':scope > summary').click();
+   const note=await past.locator('.session-details > .inline-note').first().innerText();
+   assert.ok(note.includes(expectedDates[0]),note);
+   assert.match(note,language==='en'?/Logged on /:/מועד הזנה/);
+   await past.locator(':scope > summary').click();
+   await verifyActionEdges(page.locator('.history-session > summary').first());
+   await verifyActionEdges(page.locator('.dc-progress-exercise-card').first());
+   await verifyInlineBooking(page);
    // Existing arrangement editor stays accessible and shows all original sections when editing.
    await page.locator('.progress-layout-controls .care-actions button').first().click();assert.equal(await page.locator('[data-progress-card]:visible').count(),5);
    await page.locator('.progress-layout-controls .care-actions button').first().click();await expectOnly('strength');
@@ -613,6 +712,7 @@ try{
     await page.locator('.dc-home-primary-grid').screenshot({path:join(evidence,'home-primary-he-390.png'),style:'.topbar,.mobile-bottom-nav,.whatsapp-booking{visibility:hidden!important}'});
     await page.locator('.dc-home-learning-grid').screenshot({path:join(evidence,'home-learning-he-390.png'),style:'.topbar,.mobile-bottom-nav,.whatsapp-booking{visibility:hidden!important}'});
    }
+   await verifyInlineBooking(page);
    const profile=page.locator('.dc-home-profile');
    assert.equal(await profile.getAttribute('data-nav-target'),'care');
    assert.equal(await profile.getAttribute('aria-label'),en?'My file':'התיק שלי');
@@ -898,14 +998,15 @@ try{
    await guide.locator('.dc-workout-guide-more').click();await guide.locator('.dc-workout-guide-explainer').waitFor();await guide.locator('.dc-workout-guide-more').click();
    await guide.locator('[data-guide-action=target]').click();await page.waitForFunction(id=>document.activeElement?.id===id,workoutSetAnchor(previous.id,previous.items[0],0));
    assert.equal((await trainingFixture.training.feed(client.userId)).active.completedSets,0,'Guide navigation must not save or complete a set');
-   const firstLine=page.locator('.set-line').first();const inputs=firstLine.locator('.smart-set-fields input[type=number]');
-   await inputs.nth(0).fill('20');await inputs.nth(1).fill('10');await inputs.nth(3).fill('8');await page.waitForTimeout(1100);assert.equal(await guide.getAttribute('data-guide-phase'),'record','Autosaving values must not count as completing a set');
+   const firstLine=page.locator('.set-line').first();const inputs=firstLine.locator('.smart-set-fields input:not([type=range])');
+   await inputs.nth(0).fill('20');await inputs.nth(1).fill('10');await inputs.nth(3).fill('8');await inputs.nth(3).blur();await page.waitForTimeout(1100);assert.equal(await guide.getAttribute('data-guide-phase'),'record','Autosaving values must not count as completing a set');
    await firstLine.locator('.set-save').click();await firstLine.locator('[data-completed-summary]').waitFor();
    await page.waitForFunction(()=>document.querySelector('.dc-workout-guide')?.getAttribute('data-guide-phase')==='continue');
    await page.waitForFunction(anchor=>document.querySelector('.dc-workout-action-snapshot')?.getAttribute('data-workout-action-anchor')===anchor,workoutSetAnchor(previous.id,previous.items[0],1));
    assert.match(await guide.locator('.dc-workout-action-previous').innerText(),/20/);
    assert.equal(await page.locator('.session-exercise[data-workout-current=true]').count(),1);
 
+   await page.locator('[data-save-state="saved"]').waitFor();
    assert.equal((await trainingFixture.training.feed(client.userId)).active.completedSets,1);
    const timer=page.locator('#workout-rest-timer');const initialClock=await timer.locator('output').textContent();
    await guide.locator('[data-guide-action=rest]').click();await page.waitForFunction(()=>document.activeElement?.id==='workout-rest-timer');
@@ -930,6 +1031,7 @@ try{
    const follow=page.locator('.dc-home-followup');await follow.waitFor();assert.equal(await follow.getAttribute('data-home-followup'),previous.id);
    await follow.locator('.dc-home-followup-heading .button').click();const form=follow.locator('[data-workout-followup]');await form.waitFor();await follow.screenshot({path:join(evidence,`home-followup-${language}-${width}.png`),style:'.mobile-bottom-nav,.topbar,.toast{visibility:hidden!important}'});
    const select=form.locator('[data-slot=select-trigger]');await select.click();await page.getByRole('option',{name:'0',exact:true}).click();
+   await verifyActionEdges(form.locator('[data-followup-save]'));
    await form.locator('[data-followup-save]').click();await follow.waitFor({state:'detached'});
    const checked=(await trainingFixture.training.feed(client.userId)).history[0];assert.equal(checked.followup.pain,0);assert.deepEqual(checked.items,priorSets);
    await page.reload();await page.locator('.dc-premium-hero').waitFor();assert.equal(await page.locator('.dc-home-followup').count(),0,'A confirmed report is no longer due');
@@ -965,7 +1067,7 @@ try{
   await moved.getByRole('button',{name:language==='en'?'Move earlier':'הקדמת התרגיל',exact:true}).click();
   await page.waitForFunction(expected=>document.querySelectorAll('.session-exercise')[0]?.id===expected,benchAnchor);
   const recovery=offline?await verifyWorkoutRecovery({page,fixture:trainingFixture,owner:client.userId,started,language,width,evidence,setFailure:value=>{failSetWrites=value!==false;failTrainingReads=value==='all';},readCount:()=>trainingReads,pausePatch:value=>{if(value)patchGate=new Promise(resolve=>{releasePatch=resolve;});else{releasePatch?.();patchGate=null;releasePatch=null;}}}):null;
-  const first=page.locator('.set-line').first(),fields=()=>first.locator('.smart-set-fields input[type=number]');
+  const first=page.locator('.set-line').first(),fields=()=>first.locator('.smart-set-fields input:not([type=range])');
   assert.ok(await page.evaluate(()=>document.querySelector('.set-line').getBoundingClientRect().top<document.querySelector('.session-exercise .atlas-exercise-links').getBoundingClientRect().top),'Set entry must precede optional anatomy information');
   if(offline)await first.getByRole('button',{name:language==='en'?'Edit set':'עריכת סט',exact:true}).click();
   await fields().nth(0).fill('');assert.equal(await fields().nth(0).inputValue(),'');
@@ -1002,10 +1104,22 @@ try{
   await first.getByRole('button',{name:language==='en'?'Edit set':'עריכת סט',exact:true}).click();
   assert.equal(await first.locator('.set-entry-body').isVisible(),true,'Editing a completed set is explicit and preserves saved values');
   assert.equal(await fields().nth(0).inputValue(),'60');assert.equal(await fields().nth(3).inputValue(),'6');
-  await fields().nth(3).fill('8');await page.waitForFunction(()=>document.querySelectorAll('.set-line')[1]?.querySelector('.smart-set-fields input[type=number]')?.value==='60');const automaticNext=page.locator('.set-line').nth(1).locator('.smart-set-fields input[type=number]');assert.equal(await automaticNext.nth(1).inputValue(),'10');assert.equal(await automaticNext.nth(2).inputValue(),'8');assert.equal(await automaticNext.nth(3).inputValue(),'','Actual effort remains empty on the next set');
+  await fields().nth(3).fill('8');
+  await fields().nth(3).press('Enter');
+  await page.waitForFunction(()=>document.querySelectorAll('.set-line')[1]?.querySelector('.smart-set-fields input:not([type=range])')?.value==='60');const automaticNext=page.locator('.set-line').nth(1).locator('.smart-set-fields input:not([type=range])');assert.equal(await automaticNext.nth(1).inputValue(),'10');assert.equal(await automaticNext.nth(2).inputValue(),'8');assert.equal(await automaticNext.nth(3).inputValue(),'','Actual effort remains empty on the next set');
   await fields().nth(0).fill('61.5');await first.locator('.set-save').click();await first.locator('.set-save.saved').waitFor({state:'attached'});await first.locator('[data-completed-summary]').waitFor();
-  assert.equal((await trainingFixture.training.feed(client.userId)).active.items[0].results[0].weight,61.5);
-  if(workout4){const second=page.locator('.set-line').nth(1);await second.locator('.smart-set-fields input[type=number]').nth(0).fill('63.125');const fits=await second.locator('.smart-set-fields input[type=number]').nth(0).evaluate(input=>{const style=getComputedStyle(input),ctx=document.createElement('canvas').getContext('2d');ctx.font=style.font;const spinner=style.appearance==='textfield'?0:16;return ctx.measureText(input.value).width<=input.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)-spinner;});assert.equal(fits,true,'Decimal load must fit visibly in the input');await second.locator('.smart-set-fields input[type=number]').nth(3).fill('8');await second.locator('.set-save').click();await second.locator('.set-save.saved').waitFor({state:'attached'});await second.locator('[data-completed-summary]').waitFor();assert.equal((await trainingFixture.training.feed(client.userId)).active.items[0].results[1].weight,63.125);}
+  // A queued set also has .saved and a completed summary. Require a clear
+  // queue and an acknowledged workout before asserting the persisted values.
+  await page.locator('[data-save-state="saved"]').waitFor();
+  const edited=(await trainingFixture.training.feed(client.userId)).active;
+  assert.equal(edited.id,started.id);
+  const corrected=edited.items[0].results[0];
+  assert.deepEqual([corrected.done,corrected.weight,corrected.actualRpe],[true,61.5,8]);
+  if(workout4){const second=page.locator('.set-line').nth(1);await second.locator('.smart-set-fields input:not([type=range])').nth(0).fill('63.125');const fits=await second.locator('.smart-set-fields input:not([type=range])').nth(0).evaluate(input=>{const style=getComputedStyle(input),ctx=document.createElement('canvas').getContext('2d');ctx.font=style.font;const spinner=style.appearance==='textfield'?0:16;return ctx.measureText(input.value).width<=input.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)-spinner;});assert.equal(fits,true,'Decimal load must fit visibly in the input');await second.locator('.smart-set-fields input:not([type=range])').nth(3).fill('8');await second.locator('.set-save').click();await second.locator('.set-save.saved').waitFor({state:'attached'});await second.locator('[data-completed-summary]').waitFor();
+   await page.locator('[data-save-state="saved"]').waitFor();
+   const manual=(await trainingFixture.training.feed(client.userId)).active.items[0].results[1];
+   assert.deepEqual([manual.done,manual.weight,manual.weightSource,manual.actualRpe],[true,63.125,'manual',8]);
+  }
   await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:join(evidence,`workout-saved-set-${width}-${language}.png`),fullPage:true});
   await page.locator('.finish-card .button.primary').click();const dialog=page.getByRole('dialog');
   await dialog.locator('input').first().fill('0');await dialog.locator('button[type=submit]').click();await page.locator('.workout-saved').waitFor();

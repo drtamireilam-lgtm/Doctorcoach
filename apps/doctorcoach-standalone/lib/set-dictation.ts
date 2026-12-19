@@ -1,29 +1,43 @@
-import {spokenNumber,spokenNumberPattern as num} from './program-dictation.ts';
+import {hasDetachedDecimal,massUnit as mass,normalizeSpokenLoads,spokenRir,spokenRpe,spokenNumber,spokenIntegerWords,spokenNumberPattern as num} from './program-dictation.ts';
 import {toKg,type LoadUnit} from './load-units.ts';
 import type {Unit} from './training.ts';
 
 export type SetVoiceValues={weight:number;amount:number;actualRpe:number};
-export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'incomplete'|'ambiguous'|'invalid'|'unit'|'basis'};
+export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'incomplete'|'ambiguous'|'decimal'|'invalid'|'unit'|'massUnit'|'basis'};
 type Field='weight'|'amount'|'effort';
-type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string};
+type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string;reservePhrase?:boolean};
 const limits={reps:100,seconds:3600,minutes:180};
-const mass='kg|kgs|kilograms?|ק[״"׳\']?ג|קילו(?:גרם)?|lb|lbs|pounds?|פאונד|ליברות';
 const units='reps?|repetitions?|חזרות|חזרה|seconds?|secs?|שניות|שנייה|שניה|minutes?|mins?|דקות|דקה';
-const effort='rpe|rir|אר\\s*פי\\s*איי?|אר\\s*איי?\\s*אר';
+const effort=spokenRpe+'|'+spokenRir;
+const isRir=new RegExp('^(?:'+spokenRir+')$','iu');
 const basis='per side|each side|לכל צד|total|כולל';
-const before='(?<![\\p{L}\\p{N}])',after='(?![\\p{L}\\p{N}])';
+const before='(?<![\\p{L}\\p{N}.])',after='(?![\\p{L}\\p{N}])';
 const number=(s:string)=>{const n=spokenNumber(s);return n===null?null:Number(n);};
 const unitOf=(u:string):Unit=>/^(sec|שנ)/i.test(u)?'seconds':/^(min|דק)/i.test(u)?'minutes':'reps';
 const massOf=(u:string):LoadUnit=>/^(lb|pound|פאונד|ליבר)/i.test(u)?'lb':'kg';
+// Separate Hebrew prefixes like ל-8 and ב-80 for the field-order check.
+// Do not consume a separate minus sign, e.g. ב -80.
+const countPrefix=new RegExp('(^|[\\s,;])ל[-־]?(?='+num+'\\s*(?:'+units+')'+after+')','giu');
+const effortPrefix=new RegExp('(^|[\\s,;])ב[-־]?(?=(?:'+effort+'))','giu');
+// Separate before normalizing hundreds so במאה עשרים וחמש keeps its full value.
+const loadPrefix=new RegExp('(^|[\\s,;])ב[-־]?(?=\\.?\\d|(?:משקל|'+spokenIntegerWords+')'+after+')','giu');
 /** Interpret actual performed values only. No target, pain score or plan is modified. */
-export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:LoadUnit;perSide?:boolean}):SetVoiceResult{
+export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:LoadUnit;perSide?:boolean;requireMassUnit?:boolean}):SetVoiceResult{
  if(!text.trim()||text.length>600)return {ok:false,reason:'incomplete'};
+ // A dot between an acronym and a digit could be punctuation or a decimal.
+ // Ask for clarification instead of turning RIR.5 into five reserves.
+ if(/\bR\s*\.?\s*(?:P\s*\.?\s*E|I\s*\.?\s*R)\.\d/iu.test(text))return {ok:false,reason:'ambiguous'};
  // Mobile dictation often adds punctuation to acronyms and attaches the
  // Hebrew conjunction to numbers/labels. Normalize only these explicit forms.
  text=text.replace(/\bR\s*\.?\s*P\s*\.?\s*E\.?(?=\s|\d|:|$)/giu,'RPE').replace(/\bR\s*\.?\s*I\s*\.?\s*R\.?(?=\s|\d|:|$)/giu,'RIR');
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?('+num+')(?=\\s*(?:'+units+'|'+mass+'))','giu'),'$1$2');
- text=text.replace(/(^|[\s,;])ו[-־]?(?=RPE|RIR|אר\s*פי|אר\s*איי)/giu,'$1');
- if(/[-−]\s*\d/u.test(text))return {ok:false,reason:'invalid'};
+ text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?(?='+effort+')','giu'),'$1');
+ text=text.replace(countPrefix,'$1ל ').replace(effortPrefix,'$1ב ').replace(loadPrefix,'$1ב ');
+ if(/[-−]\s*\.?\d/u.test(text))return {ok:false,reason:'invalid'};
+ // "80 point two hundred" must not turn a second load into 80.2.
+ const normalized=normalizeSpokenLoads(text);
+ if(normalized===null)return {ok:false,reason:'ambiguous'};
+ text=normalized;
  const matches:Match[]=[];
  const scan=(pat:string,fn:(m:RegExpMatchArray)=>Omit<Match,'start'|'end'>|null)=>{for(const m of text.matchAll(new RegExp(before+pat+after,'giu'))){const result=fn(m);if(result&&m.index!==undefined)matches.push({...result,start:m.index,end:m.index+m[0].length});}};
  const weight=(v:string,u?:string,b?:string)=>{const n=number(v);return n===null?null:{field:'weight' as const,value:n,unit:u,basis:b};};
@@ -32,15 +46,41 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  const amount=(n:string,u:string)=>{const v=number(n);return v===null?null:{field:'amount' as const,value:v,unit:u};};
  scan('('+num+')\\s*('+units+')',m=>amount(m[1],m[2]));
  scan('('+units+')\\s*[:=]?\\s*('+num+')',m=>amount(m[2],m[1]));
- const rpe=(n:string,label:string)=>{const v=number(n);return v===null?null:{field:'effort' as const,value:/^(rir|אר\s*איי\s*אר)$/iu.test(label)?10-v:v};};
- scan('('+effort+')\\s*(?:actual|בפועל)?\\s*[:=]?\\s*('+num+')',m=>rpe(m[2],m[1]));
+ const rpe=(n:string,label:string)=>{const v=number(n);return v===null?null:{field:'effort' as const,value:isRir.test(label)?10-v:v};};
+ scan('('+effort+')(?:\\s*(?:actual|בפועל))?(?:\\s+(?:of|של)(?=\\s))?\\s*[:=]?\\s*('+num+')',m=>rpe(m[2],m[1]));
  scan('('+num+')\\s*('+effort+')',m=>rpe(m[1],m[2]));
+ // A full reserve phrase is longer than the overlapping repetition count.
+ // Keep its original span so punctuation and competing fields still get checked.
+ if(options.unit==='reps')scan('('+num+')\\s*(?:(?:reps?|repetitions?)\\s+in\\s+reserve|(?:חזרות|חזרה)\\s+ברזרבה)',m=>{
+  const result=rpe(m[1],'RIR');
+  return result&&{...result,reservePhrase:true};
+ });
  const used:Match[]=[],fields=new Map<Field,Match>();
  for(const m of matches.sort((a,b)=>a.start-b.start||b.end-a.end)){
   if(used.some(x=>m.start<x.end&&m.end>x.start))continue;
   if(fields.has(m.field))return {ok:false,reason:'ambiguous'};used.push(m);fields.set(m.field,m);
  }
- const rest=Array.from(text).join('').split('').map((c,i)=>used.some(m=>i>=m.start&&i<m.end)?' ':c).join('')
+ if(used.some(m=>hasDetachedDecimal(text,m.start)))return {ok:false,reason:'decimal'};
+ // Keep decimal commas (0,5) and compact field separators (80 kg,8 reps).
+ // Both commas are stripped as punctuation below. A detached ,5 or ،5
+ // would otherwise reach review as five.
+ for(const comma of text.matchAll(/(?<!\d)[,،](?=\d)/g)){
+  if(!used.some(field=>field.end===comma.index))return {ok:false,reason:'decimal'};
+ }
+ // Accept each connector only in its own gap between two recognized fields.
+ let unmatched='',cursor=0;
+ for(const [i,m] of used.entries()){
+  const gap=text.slice(cursor,m.start),previous=used[i-1]?.field;
+  // Only accept a reps-first load connector when the mass unit is spoken.
+  const afterCountedLoad=previous==='weight'&&used[i-2]?.field==='amount'&&!!used[i-1].unit;
+  const connector=(previous==='weight'&&m.field==='amount'&&/^(?:[,;]\s*|\s+)(?:for|ל)\s+$/i.test(gap))||
+   (previous==='amount'&&m.field==='weight'&&m.unit&&/^(?:[,;]\s*|\s+)(?:with|at|עם|ב)\s+$/i.test(gap))||
+   ((previous==='amount'||afterCountedLoad)&&m.reservePhrase&&/^(?:[,;]\s*|\s+)with\s+$/i.test(gap))||
+   ((previous==='amount'||afterCountedLoad)&&m.field==='effort'&&/^(?:[,;]\s*|\s+)(?:at(?:\s+an)?|ב)\s+$/i.test(gap));
+  unmatched+=(connector?'':gap)+' ';
+  cursor=m.end;
+ }
+ const rest=(unmatched+text.slice(cursor))
   .replace(/(?:^|\s)(?:i did|i completed|did|completed|performed|עשיתי|ביצעתי|בצעתי|ביצוע|בפועל|actual|and|עם|של)(?=\s|$|[,.:])/giu,' ')
   .replace(/[,.:;!?\s،]/g,'').trim();
  if(rest)return {ok:false,reason:'ambiguous'};
@@ -48,6 +88,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  if(!w||!a||!e)return {ok:false,reason:'incomplete'};
  const perSide=!!w.basis&&/^(per side|each side|לכל צד)$/iu.test(w.basis);
  if(w.basis&&perSide!==!!options.perSide)return {ok:false,reason:'basis'};
+ if(options.requireMassUnit&&!w.unit)return {ok:false,reason:'massUnit'};
  const weightKg=toKg(w.value,w.unit?massOf(w.unit):options.displayUnit);
  const sourceUnit=unitOf(a.unit??'');let n=a.value;
  if(sourceUnit!==options.unit){if(sourceUnit==='reps'||options.unit==='reps')return {ok:false,reason:'unit'};n=sourceUnit==='minutes'?n*60:n/60;}

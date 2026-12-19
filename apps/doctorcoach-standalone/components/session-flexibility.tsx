@@ -17,6 +17,22 @@ export function SessionPrescription({item}:{item:SessionExercise}) {
  </p><WorkoutPrescription item={p}/></details>;
 }
 
+export function ExerciseEditReview({item,controller,onClose}:{item:SessionExercise;controller:TrainingController;onClose?:()=>void}){
+ const en=useLanguage().language==='en';
+ const reason=controller.exerciseReview(item);
+ if(!reason)return null;
+ return <div className="care-stack" data-no-translate dir={en?'ltr':'rtl'}>
+  <p role="alert" className="care-error">{reason==='draft'
+    ?(en?'This set has an unsynced edit on this device. Review it before changing the exercise.':'יש במכשיר עריכת סט שטרם סונכרנה. בדקו אותה לפני שינוי התרגיל.')
+    :reason==='pain'?(en?'A pain report is pending on this device. The load was left unchanged.':'במכשיר יש דיווח כאב שטרם סונכרן. המשקל נשאר ללא שינוי.')
+    :reason==='queued'?(en?'Sync pending sets before changing this exercise.':'סנכרנו את הסטים הממתינים לפני שינוי התרגיל.')
+    :(en?'Device storage could not be checked. The exercise was left unchanged.':'לא ניתן לבדוק את האחסון במכשיר. התרגיל נשאר ללא שינוי.')}</p>
+  <button type="button" className="button secondary" data-review-exercise disabled={controller.busy} onClick={()=>{onClose?.();void controller.refresh();}}>
+   {reason==='draft'||reason==='pain'?(en?'Review edits':'בדיקת העריכות'):(en?'Check and sync':'בדיקה וסנכרון')}
+  </button>
+ </div>;
+}
+
 export function SessionFlexibility({item,controller,hasDraft}:{item:SessionExercise;controller:TrainingController;hasDraft:boolean}) {
  const en=useLanguage().language==='en',t=(he:string,english:string)=>en?english:he;
  const session=controller.feed.active;
@@ -33,6 +49,7 @@ export function SessionFlexibility({item,controller,hasDraft}:{item:SessionExerc
    <button type="button" className="button secondary" disabled={disabled||item.sets>=20} onClick={()=>patch('addSet')}>{t('הוספת סט לאימון','Add workout set')}</button>
    <button type="button" className="button secondary" disabled={disabled||!removableSessionSet(item)} onClick={()=>patch('removeSet')}>{t('הסרת הסט האחרון שטרם תועד','Remove last untouched set')}</button>
   </div>}
+  <ExerciseEditReview item={item} controller={controller}/>
   <SessionPrescription item={item}/>
   <small>{t('שינויים כאן נשמרים באימון הזה בלבד. התוכנית המקורית נשארת ללא שינוי.','Changes apply only to this workout. Your original program is preserved.')}</small>
  </div>;

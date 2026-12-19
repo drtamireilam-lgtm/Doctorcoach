@@ -1,5 +1,5 @@
 'use client';
-import {useState} from 'react';
+import {useRef,useState} from 'react';
 import {useLanguage} from './language-provider';
 import {useCareResource,useCareAction,careRequest} from '../hooks/use-care';
 import {CareGate,CareFeedback} from './care-ui';
@@ -10,18 +10,44 @@ import {ResponsiveContainer,LineChart,Line,XAxis,YAxis,Tooltip,CartesianGrid} fr
 export function MedicalLabCenter({clientId,onDocuments}:{clientId?:string;onDocuments?:()=>void}){
  const en=useLanguage().language==='en',t=(h:string,e:string)=>en?e:h,[offset,setOffset]=useState(0),[analyte,setAnalyte]=useState(''),[day,setDay]=useState(''),[kind,setKind]=useState('numeric'),[value,setValue]=useState(''),[unit,setUnit]=useState(''),[sourceNote,setSourceNote]=useState(''),[ack,setAck]=useState(false),[editing,setEditing]=useState<LabRecord|null>(null),[reviewNote,setReviewNote]=useState(''),[confirm,setConfirm]=useState(false),[seriesKey,setSeriesKey]=useState('');
  const q=new URLSearchParams({offset:String(offset)});if(clientId)q.set('client',clientId);const r=useCareResource<LabBundle>('/api/medical-labs?'+q),a=useCareAction(),b=r.data,series=labSeries(b?.items??[]),selected=series.find(x=>x.key===seriesKey)??series[0];
- async function send(payload:unknown){const next=await a.run(()=>careRequest<LabBundle>('/api/medical-labs'+(clientId?'?client='+encodeURIComponent(clientId):''),payload),t('העדכון נשמר.','Update saved.'));if(next){if(offset)setOffset(0);else r.setData(next);setAck(false);setEditing(null);setConfirm(false);setReviewNote('');setValue('');}else void r.reload();}
+ // Keep the request key in this form only. Identical results entered after
+ // an acknowledged save are separate observations.
+ const pending=useRef<{fields:string;id:string}|null>(null);
+ async function send(payload:Record<string,unknown>){
+  if(a.busy)return;
+  const next=await a.run(()=>careRequest<LabBundle>('/api/medical-labs'+(clientId?'?client='+encodeURIComponent(clientId):''),payload),t('העדכון נשמר.','Update saved.'));
+  if(!next){void r.reload();return;}
+  if(offset)setOffset(0);else r.setData(next);
+  if(payload.action==='create'){
+   pending.current=null;
+   setAck(false);
+   setValue('');
+  }else{
+   setEditing(null);
+   setConfirm(false);
+   setReviewNote('');
+  }
+ }
+ async function createResult(today:string){
+  if(!ack||a.busy)return;
+  const reportedDay=day||today;
+  if(!day)setDay(reportedDay);
+  const entry={analyte,day:reportedDay,kind,value:kind==='numeric'?Number(value):value,unit,sourceNote};
+  const fields=JSON.stringify([clientId,entry]);
+  if(pending.current?.fields!==fields)pending.current={fields,id:requestId()};
+  await send({action:'create',id:pending.current.id,...entry,confirmed:true});
+ }
  const status=(x:LabRecord)=>x.state==='pending'?t('דיווח עצמי — טרם עוין','Self-reported — not yet reviewed'):x.state==='reviewed'?t('עיון הרופא תועד','Clinician review recorded'):t('בוטל — לא נכלל בגרפים','Withdrawn — excluded from charts');
  return <section className="panel care-stack" data-medical-labs dir={en?'ltr':'rtl'}>
   <div className="care-row"><h2>{t('מרכז תוצאות בדיקות','Medical lab center')}</h2><button type="button" className="button secondary" disabled={r.loading||a.busy} onClick={()=>void r.reload()}>{t('רענון','Refresh')}</button></div>
   <p className="care-muted">{t('תוצאות מוקלדות כפי שנמסרו בדוח. אין פענוח אוטומטי, טווחי ייחוס, סימון חריגות או המלצות טיפול ממוחשבות. רופא רשאי לתעד התייחסות לאחר עיון.','Results are transcribed as supplied on the report. No automatic interpretation, reference ranges, abnormal flags or treatment recommendations. A clinician can document a review.')}</p>
   {onDocuments&&<button type="button" className="button secondary" onClick={onDocuments}>{t('מסמכים והעלאת דוח מקור','Documents and upload source report')}</button>}
   {!b||r.error?<CareGate {...r} section="care"/>:<>
-   {b.viewer==='patient'&&offset===0&&<form className="care-form" data-lab-entry-form onSubmit={async e=>{e.preventDefault();if(ack)await send({action:'create',id:requestId(),analyte,day:day||b.today,kind,value:kind==='numeric'?Number(value):value,unit,sourceNote,confirmed:true});}}>
-    <h3>{t('הזנת תוצאה מהדוח','Enter a reported result')}</h3><div className="care-columns"><label className="care-field">{t('שם הבדיקה כפי שמופיע בדוח','Test name as reported')}<input required maxLength={100} value={analyte} onChange={e=>setAnalyte(e.target.value)}/></label><label className="care-field">{t('תאריך הבדיקה','Test date')}<input type="date" min="1900-01-01" max={b.today} required value={day||b.today} onChange={e=>setDay(e.target.value)}/></label></div>
-    <label className="care-field">{t('סוג תוצאה','Result type')}<select value={kind} onChange={e=>{setKind(e.target.value);setValue('');}}><option value="numeric">{t('מספרית','Numeric')}</option><option value="text">{t('טקסטואלית','Text')}</option></select></label>
-    <div className="care-columns"><label className="care-field">{t('תוצאה','Result')}<input required type={kind==='numeric'?'number':'text'} step={kind==='numeric'?'any':undefined} maxLength={300} value={value} onChange={e=>setValue(e.target.value)}/></label><label className="care-field">{t('יחידה מהדוח','Reported unit')}<input required={kind==='numeric'} maxLength={50} value={unit} onChange={e=>setUnit(e.target.value)}/></label></div>
-    <label className="care-field">{t('מקור או הערה (רשות)','Source or note (optional)')}<textarea maxLength={500} value={sourceNote} onChange={e=>setSourceNote(e.target.value)}/></label><label className="care-check"><input type="checkbox" checked={ack} onChange={e=>setAck(e.target.checked)}/><span>{t('העתקתי את התוצאה, התאריך והיחידה מהדוח.','I transcribed the result, date and unit from the report.')}</span></label><button type="submit" className="button primary" disabled={!ack||a.busy||!value}>{t('שמירת תוצאה','Save result')}</button>
+   {b.viewer==='patient'&&offset===0&&<form className="care-form" data-lab-entry-form onSubmit={async e=>{e.preventDefault();await createResult(b.today);}}>
+    <h3>{t('הזנת תוצאה מהדוח','Enter a reported result')}</h3><div className="care-columns"><label className="care-field">{t('שם הבדיקה כפי שמופיע בדוח','Test name as reported')}<input disabled={a.busy} required maxLength={100} value={analyte} onChange={e=>setAnalyte(e.target.value)}/></label><label className="care-field">{t('תאריך הבדיקה','Test date')}<input disabled={a.busy} type="date" min="1900-01-01" max={b.today} required value={day||b.today} onChange={e=>setDay(e.target.value)}/></label></div>
+    <label className="care-field">{t('סוג תוצאה','Result type')}<select disabled={a.busy} value={kind} onChange={e=>{setKind(e.target.value);setValue('');}}><option value="numeric">{t('מספרית','Numeric')}</option><option value="text">{t('טקסטואלית','Text')}</option></select></label>
+    <div className="care-columns"><label className="care-field">{t('תוצאה','Result')}<input disabled={a.busy} required type={kind==='numeric'?'number':'text'} step={kind==='numeric'?'any':undefined} maxLength={300} value={value} onChange={e=>setValue(e.target.value)}/></label><label className="care-field">{t('יחידה מהדוח','Reported unit')}<input disabled={a.busy} required={kind==='numeric'} maxLength={50} value={unit} onChange={e=>setUnit(e.target.value)}/></label></div>
+    <label className="care-field">{t('מקור או הערה (רשות)','Source or note (optional)')}<textarea disabled={a.busy} maxLength={500} value={sourceNote} onChange={e=>setSourceNote(e.target.value)}/></label><label className="care-check"><input disabled={a.busy} type="checkbox" checked={ack} onChange={e=>setAck(e.target.checked)}/><span>{t('העתקתי את התוצאה, התאריך והיחידה מהדוח.','I transcribed the result, date and unit from the report.')}</span></label><button type="submit" className="button primary" disabled={!ack||a.busy||!value}>{t('שמירת תוצאה','Save result')}</button>
    </form>}
    {series.length>0&&<div className="care-stack"><h3>{t('השוואת תוצאות מדווחות','Comparison of reported results')}</h3><label className="care-field">{t('שם בדיקה ויחידה זהים','Same test name and unit')}<select value={selected?.key??''} onChange={e=>setSeriesKey(e.target.value)}>{series.map(g=><option key={g.key} value={g.key}>{g.label} · {g.unit}</option>)}</select></label><p className="care-muted">{t('הגרף כולל את הרשומות המספריות בתצוגה הנוכחית, גם לפני בדיקת הרופא. יחידות שונות אינן משולבות.','Chart uses numeric records in the current page, including unreviewed entries. Different units are never combined.')}</p><div style={{height:220,minWidth:0}} dir="ltr"><ResponsiveContainer width="100%" height="100%"><LineChart data={selected?.points??[]}><CartesianGrid strokeDasharray="3 3"/><XAxis dataKey="day"/><YAxis domain={['auto','auto']}/><Tooltip/><Line type="linear" dataKey="value" stroke="#0f766e" dot isAnimationActive={false}/></LineChart></ResponsiveContainer></div><details><summary>{t('טבלת תוצאות הגרף','Chart results table')}</summary>{selected?.points.map(p=><p key={p.id}>{p.day}: {p.value} {selected.unit} · {p.reviewed?t('עיון תועד','Reviewed'):t('טרם עוין','Unreviewed')}</p>)}</details></div>}
    <h3>{t('תוצאות ותיעוד עיון','Results and review history')}</h3>{!b.items.length&&<p>{t('אין תוצאות מתועדות.','No recorded results.')}</p>}

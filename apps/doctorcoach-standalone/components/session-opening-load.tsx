@@ -18,6 +18,7 @@ const reasons:Record<OpeningReason,[string,string]>={
  pain:['דווח כאב או חסר דיווח לפני/אחרי; אין המלצת עומס.','Pain reported or missing pre/post workout pain report; no load recommendation.'],
  ambiguous:['לא ניתן לקבוע את סדר האימונים באופן אמין.','Workout order cannot be determined reliably.'],
  unsupported:['אין נתונים מתאימים להצעת פתיחה.','Opening estimate is not supported for these data.'],
+ 'rep-range':['מספר החזרות בסט הראשון מחוץ לטווח החזרות בתוכנית. אפשר לבחור משקל ידנית.','The first set is outside the planned rep range. You can enter a weight manually.'],
  'plan-limit':['האומדן מחוץ למעטפת העומס של התוכנית; נדרשת החלטת המאמן.','Estimate outside the prescribed load envelope; coach review required.'],
 };
 export function SessionOpeningLoad({trend,scale,onApply,disabled=false}:{trend:OpeningLoadTrend;scale?:EffortScale;onApply:()=>void;disabled?:boolean}){

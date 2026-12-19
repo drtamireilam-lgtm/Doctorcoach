@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {platform} from './platform-db.mjs';
@@ -24,6 +25,31 @@ async function setup(t){
  return {...f,gateway,provider,post,callback,advance:n=>time+=n,disable:()=>enabled=false,exchanges:()=>exchanges};
 }
 
+async function completion(response,mode='channel'){
+ assert.equal(response.status,200);
+ assert.equal(response.headers.get('cache-control'),'no-store');
+ assert.equal(response.headers.get('referrer-policy'),'no-referrer');
+ const html=await response.text();
+ assert.doesNotMatch(html,/valid-code|server-only|oauth-user|__Host-dc_session/);
+ const [,nonce,script]=html.match(/<script nonce="([^"]+)">([\s\S]*?)<\/script>/);
+ const policy=response.headers.get('content-security-policy');
+ assert.ok(policy.includes("script-src 'nonce-"+nonce+"'")&&policy.includes("frame-ancestors 'none'"));
+ const events=[];
+ runInNewContext(script,{
+  BroadcastChannel:class{
+   constructor(key){if(mode!=='channel')throw Error('disabled');this.key=key;}
+   postMessage(signal){events.push([this.key,signal]);}
+   close(){}
+  },
+  localStorage:{setItem(key,value){if(mode==='blocked')throw Error('disabled');events.push([key,value]);},removeItem(key){events.push(['removed',key]);}},
+  location:{origin,replace(url){events.push(['destination',url]);}}
+ });
+ const last=events.pop();
+ assert.equal(last[0],'destination');
+ assert.deepEqual(events,mode==='blocked'?[]:[['dc-session-v1','session-changed'],...(mode==='storage'?[['removed','dc-session-v1']]:[])]);
+ return last[1];
+}
+
 test('OAuth starts only by same-origin POST and sends PKCE without exposing its verifier or tokens',async t=>{
  const f=await setup(t);
  assert.equal((await f.post('/auth/oauth/start',{provider:'google'},'',{origin:'https://evil.test'})).status,403);
@@ -38,13 +64,13 @@ test('OAuth starts only by same-origin POST and sends PKCE without exposing its 
 test('successful callback creates an opaque session and retains explicit account registration',async t=>{
  const f=await setup(t),start=await f.post('/auth/oauth/start',{provider:'apple',returnTo:'/#plan',english:true});
  assert.equal(start.status,200);const r=await f.callback(extractCookie(start,'__Host-dc_oauth'));
- assert.equal(r.status,303);assert.equal(r.headers.get('location'),origin+'/auth/signin?lang=en&return_to=%2F%23plan');
+ assert.equal(await completion(r,'storage'),origin+'/auth/signin?lang=en&return_to=%2F%23plan');
  const session=extractCookie(r,sessionCookie);assert.ok(session);assert.match(r.headers.getSetCookie().find(c=>c.startsWith(sessionCookie+'=')),/SameSite=Strict/);
  assert.ok(r.headers.getSetCookie().some(c=>c.startsWith('__Host-dc_oauth=')&&c.includes('Max-Age=0')));
  assert.ok(!JSON.stringify([...r.headers]).includes('server-only'));
  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_identity_aliases').get().n,0);
  const status=await(await f.post('/auth/status',{},session)).json();assert.equal(status.linked,false);
- assert.equal((await f.post('/auth/register',{confirmed:true},session)).status,200);
+ assert.equal((await f.post('/auth/register',{confirmed:true,registrationContext:status.registrationContext},session)).status,200);
  assert.equal((await(await f.post('/auth/status',{},session)).json()).linked,true);
 });
 
@@ -53,7 +79,7 @@ test('missing, corrupt, expired, canceled and replayed OAuth flows cannot create
  for(const cookie of ['', '__Host-dc_oauth=forged']){const r=await f.callback(cookie);assert.equal(r.status,303);assert.match(r.headers.get('location'),/oauth_error=/);}
  assert.equal(f.exchanges(),0);
  let start=await f.post('/auth/oauth/start',{provider:'google'}),flow=extractCookie(start,'__Host-dc_oauth');
- const canceled=await f.callback(flow,'error=access_denied&error_description=PRIVATE_PROVIDER_DETAIL');assert.match(canceled.headers.get('location'),/oauth_error=cancelled/);assert.ok(!canceled.headers.get('location').includes('PRIVATE'));
+ const canceled=await f.callback(flow,'error=access_denied&error_description=PRIVATE_PROVIDER_DETAIL');assert.match(canceled.headers.get('location'),/oauth_error=cancelled/);assert.ok(!canceled.headers.get('location').includes('PRIVATE'));assert.equal(await canceled.text(),'');
  f.advance(600001);assert.match((await f.callback(flow)).headers.get('location'),/oauth_error=/);assert.equal(f.exchanges(),0);
  start=await f.post('/auth/oauth/start',{provider:'google'});flow=extractCookie(start,'__Host-dc_oauth');
  assert.ok(extractCookie(await f.callback(flow),sessionCookie));
@@ -77,7 +103,7 @@ test('successful replacement preserves the mapped owner and revokes the old sess
  assert.equal((await f.gateway.store.current(old.sid)).user.userId,owner.userId);
  start=await f.post('/auth/oauth/start',{provider:'apple',returnTo:'/#plan'},sessionCookie+'='+old.sid);
  const response=await f.callback(extractCookie(start,'__Host-dc_oauth'));
- assert.equal(response.headers.get('location'),origin+'/#plan');
+ assert.equal(await completion(response),origin+'/#plan');
  const newCookie=extractCookie(response,sessionCookie);assert.ok(newCookie);assert.notEqual(newCookie,sessionCookie+'='+old.sid);
  assert.equal((await(await f.post('/auth/status',{},newCookie)).json()).linked,true);
  await assert.rejects(f.gateway.store.current(old.sid));
@@ -85,9 +111,9 @@ test('successful replacement preserves the mapped owner and revokes the old sess
 });
 
 test('a code from another browser cannot replace the session and unsafe return URLs are discarded',async t=>{
- const f=await setup(t),first=await f.post('/auth/oauth/start',{provider:'google',returnTo:'https://evil.test/'}),second=await f.post('/auth/oauth/start',{provider:'google'});
+ const f=await setup(t),first=await f.post('/auth/oauth/start',{provider:'google',returnTo:'https://evil.test/'}),second=await f.post('/auth/oauth/start',{provider:'google',returnTo:'https://evil.test/'});
  const rejected=await f.callback(extractCookie(first,'__Host-dc_oauth'));assert.match(rejected.headers.get('location'),/oauth_error=/);assert.equal(extractCookie(rejected,sessionCookie),undefined);
- const accepted=await f.callback(extractCookie(second,'__Host-dc_oauth'));assert.ok(extractCookie(accepted,sessionCookie));assert.ok(!accepted.headers.get('location').includes('evil.test'));
+ const accepted=await f.callback(extractCookie(second,'__Host-dc_oauth'));assert.ok(extractCookie(accepted,sessionCookie));assert.equal(await completion(accepted,'blocked'),origin+'/auth/signin?lang=he&return_to=%2F');
  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_auth_sessions').get().n,1);
 });
 

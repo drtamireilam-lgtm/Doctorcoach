@@ -46,3 +46,124 @@ test('unavailable device storage rejects explicitly and can be retried without c
  await assert.rejects(()=>cache.rememberWorkoutDraft(record()),/Device draft storage unavailable/);
  await assert.rejects(()=>cache.loadWorkoutDrafts(context.ownerId,context.sessionId),/Device draft storage unavailable/);
 });
+
+test('a forced draft connection close reopens on the next edit and stale close events leave the replacement usable',async t=>{
+ const connections=[],writes=[];
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'indexedDB');
+ t.after(()=>{if(previous)Object.defineProperty(globalThis,'indexedDB',previous);else delete globalThis.indexedDB;});
+ Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:{open(){
+  const db={
+   closed:false,close(){this.closed=true;},
+   transaction(){
+    if(this.closed)throw new Error('transaction on closed connection');
+    const tx={objectStore:()=>({
+     get(){const request={};queueMicrotask(()=>{request.onsuccess();tx.oncomplete();});return request;},
+     put:d=>writes.push(d.revision)
+    })};
+    return tx;
+   }
+  };
+  connections.push(db);
+  const request={result:db};
+  queueMicrotask(()=>request.onsuccess());
+  return request;
+ }}});
+ const cache=await import('../lib/workout-draft-cache.ts?closed');
+ await cache.rememberWorkoutDraft(record());
+ const first=connections[0];
+ first.close();first.onclose?.();
+ await cache.rememberWorkoutDraft({...record(),revision:'b'});
+ assert.equal(connections.length,2);
+ first.onclose?.();
+ await cache.rememberWorkoutDraft({...record(),revision:'c'});
+ assert.equal(connections.length,2);
+ connections[1].onversionchange();
+ assert.ok(connections[1].closed);
+ await cache.rememberWorkoutDraft({...record(),revision:'d'});
+ assert.equal(connections.length,3);
+ assert.deepEqual(writes,['revision-a','b','c','d']);
+});
+
+test('interrupted effort edits retain other fields without replaying intermediate digits',()=>{
+ const initial={...saved,actualRpe:6};
+ for(const [marker,expected] of [['actual',[6,7]],['target',[9,8]],['both',[6,8]]]){
+  const draft=api.makeWorkoutDraft(context,initial,{...initial,actualRpe:9,targetRpe:7,weight:97.125,weightSource:'manual'},undefined,false,marker);
+  assert.deepEqual([draft.fields.actualRpe,draft.fields.targetRpe],expected);
+  assert.equal(draft.fields.weight,97.125);
+  assert.equal(draft.fields.weightSource,'manual');
+  assert.equal(api.draftRecovery(draft,context,initial),'restore');
+  assert.equal(api.draftRecovery(draft,context,{...initial,actualRpe:8}),'conflict');
+  assert.equal(api.draftRecovery(draft,{...context,ownerId:'another'},initial),'ignore');
+  assert.equal(api.draftRecovery({...draft,incompleteEffort:'bad'},context,initial),'ignore');
+ }
+ const same=api.makeWorkoutDraft(context,initial,{...initial,actualRpe:9},undefined,false,'actual');
+ assert.equal(api.draftRecovery(same,context,initial),'restore');
+ assert.equal(api.draftRecovery(api.makeWorkoutDraft(context,initial,initial,same),context,initial),'synced');
+});
+
+test('interrupted completed weight and amount edits retain independent review flags',()=>{
+ const base={...saved,done:true},both={reviewWeight:true,reviewAmount:true};
+ const make=(fields,review)=>api.makeWorkoutDraft(context,base,{...base,...fields},undefined,false,undefined,review);
+ const draft=make({weight:2,amount:1},both);
+ assert.equal(draft.reviewAmount,true);
+ assert.equal(draft.reviewWeight,true);
+ assert.equal(api.draftRecovery(draft,context,base),'restore');
+ assert.equal(api.draftRecovery({...draft,reviewAmount:'yes'},context,base),'ignore');
+ assert.equal(api.draftRecovery(draft,context,{...base,amount:8}),'conflict');
+ assert.equal(make({amount:1},both).reviewWeight,undefined);
+ assert.equal(make({weight:2},both).reviewAmount,undefined);
+ assert.equal(api.draftRecovery(make({},both),context,base),'synced');
+});
+
+for(const done of [false,true])test('actual effort on '+(done?'completed':'open')+' sets distinguishes a paused prefix, an invalid decimal and an intentional blank',()=>{
+ const base={...saved,done,actualRpe:6};
+ const cache=(actualRpe,incomplete)=>api.makeWorkoutDraft(context,base,{...base,actualRpe},undefined,false,incomplete,{reviewActual:true});
+ for(const value of [null,9]){
+  const draft=cache(value);
+  assert.equal(draft.reviewActual,true);
+  assert.equal(draft.fields.actualRpe,value);
+  assert.equal(api.draftRecovery(draft,context,base),'restore');
+  assert.equal(api.draftRecovery({...draft,reviewActual:'bad'},context,base),'ignore');
+ }
+ const invalid=cache(9,'actual');
+ assert.equal(invalid.reviewActual,undefined);
+ assert.equal(invalid.fields.actualRpe,6);
+ assert.equal(api.draftRecovery(invalid,context,base),'restore');
+ assert.equal(api.draftRecovery(cache(6),context,base),'synced');
+});
+test('a pending target survives recovery only for changed and complete target values on unfinished sets',()=>{
+ const make=(base,targetRpe,incomplete)=>api.makeWorkoutDraft(context,base,{...base,targetRpe},undefined,false,incomplete,{reviewTarget:true});
+ const draft=make(saved,7);
+ assert.equal(draft.reviewTarget,true);
+ assert.equal(api.draftRecovery(draft,context,saved),'restore');
+ assert.equal(api.draftRecovery({...draft,reviewTarget:'yes'},context,saved),'ignore');
+ assert.equal(make(saved,null).reviewTarget,true);
+ assert.equal(make(saved,8).reviewTarget,undefined);
+ assert.equal(make({...saved,done:true},7).reviewTarget,undefined);
+ assert.equal(make(saved,7,'target').reviewTarget,undefined);
+ assert.equal(make(saved,7,'actual').reviewTarget,true);
+});
+
+test('unperformed weight review includes a manual choice matching the automatic value',()=>{
+ const base={...saved,weight:105,weightSource:'automatic'};
+ const make=(fields,typing)=>api.makeWorkoutDraft(context,base,{...base,...fields},undefined,false,undefined,{reviewWeight:typing});
+ for(const weight of [9,105,96.375]){
+  const fields={weight,weightSource:'manual'};
+  const draft=make(fields,true);
+  assert.equal(draft.reviewWeight,true);
+  assert.equal(api.draftRecovery(draft,context,base),'restore');
+  assert.equal(make(fields,false).reviewWeight,undefined);
+ }
+ assert.equal(make({},true).reviewWeight,undefined);
+});
+
+test('interrupted reps on a pending set need review until confirmation or revert',()=>{
+ const make=(amount,reviewAmount)=>api.makeWorkoutDraft(context,saved,{...saved,amount},undefined,false,undefined,{reviewAmount});
+ const pending=make(1,true);
+ assert.equal(pending.reviewAmount,true);
+ assert.equal(api.draftRecovery(pending,context,saved),'restore');
+ assert.equal(make(1,false).reviewAmount,undefined);
+ const reverted=make(saved.amount,true);
+ assert.equal(reverted.reviewAmount,undefined);
+ assert.equal(api.draftRecovery(reverted,context,saved),'synced');
+});

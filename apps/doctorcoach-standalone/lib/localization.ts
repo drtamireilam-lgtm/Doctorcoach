@@ -7,6 +7,8 @@ const normalize = (text: string) => text.trim().replace(/\s+/g, ' ');
 const dictionary = new Map(hebrew.map((text, index) => [normalize(text), english[index]]));
 // New privacy labels are kept explicit instead of partially translating consent text.
 for(const [he,en] of [
+ ["התכנון השתנה. השינוי לא נשמר. בדקו את היומן לפני ניסיון נוסף.", "The plan changed. Your change was not saved. Check the calendar before trying again."],
+ ["התכנון השתנה או שהתאריך תפוס. השינוי לא נשמר. בדקו את היומן לפני ניסיון נוסף.", "The plan changed or the date is taken. Your change was not saved. Check the calendar before trying again."],
  ["ציר זמן רפואי","Medical timeline"],
  ["ייעוצים, מסמכים, המלצות ומעקב לפי תאריך","Visits, documents, recommendations and follow-up by date"],
  ["חזרה לסקירת התיק","Back to file overview"],
@@ -34,6 +36,7 @@ for(const [he,en] of [
  ["אפשר להסיר רק את הסט האחרון שעדיין לא תועד.","Only the final untouched set can be removed."],
  ["מספר הסטים נקבע על ידי המאמן.","Your coach sets the number of sets."],
  ["בקשת תור:", "Request an appointment:"],
+ ["אפשר לסמן צורך במעקב רק לאחר סיום המועד שנקבע.","You can mark a visit for follow-up only after its scheduled end time."],
  // Medical record navigation
  ["חזרה למטופלים","Back to patients"],
  ["המלצות הרופא","Medical recommendations"],
@@ -114,7 +117,14 @@ for(const [he,en] of [
  ["הייעוץ נשמר וסונכרן ל־Google Calendar.", "The consultation was saved and synchronized with Google Calendar."],
  ["הייעוץ בוטל והביטול אומת ב־Google Calendar.", "The consultation was cancelled and cancellation was verified in Google Calendar."],
  ["הייעוץ נשמר. הסנכרון ל־Google Calendar עדיין ממתין.", "The consultation was saved. Google Calendar synchronization is still pending."],
- ["הייעוץ בוטל, אך ביטול האירוע ב־Google Calendar נכשל.", "The consultation was cancelled, but Google Calendar cancellation failed."],
+ ["הייעוץ בוטל באפליקציה. ביטול האירוע ב־Google Calendar עדיין ממתין לאימות.", "The consultation was cancelled in the app. Google Calendar cancellation is awaiting verification."],
+ ["הייעוץ בוטל באפליקציה. ביטול האירוע ב־Google Calendar לא אומת.", "The consultation was cancelled in the app. Google Calendar cancellation could not be verified."],
+ ["לא ניתן לאמת שהאירוע פרטי. בדקו את הגדרות הפרטיות שלו ב־Google Calendar ונסו שוב.", "Could not verify that this event is private. Check its privacy settings in Google Calendar and try again."],
+ ["שמירת האירוע והמועד טרם אומתה ב־Google. יש לנסות שוב.", "Could not verify the confirmed event and its time in Google Calendar. Try again."],
+ ["ביטול האירוע טרם אומת ב־Google.", "Google has not yet confirmed the event cancellation."],
+ ["לא ניתן לאמת את גרסת האירוע ב־Google Calendar. נסו לסנכרן שוב.", "Could not verify the Google Calendar event version. Try syncing again."],
+ ["האירוע השתנה ב־Google Calendar. בדקו אותו לפני סנכרון חוזר.", "The Google Calendar event changed. Check it before syncing again."],
+ ["האירוע ביומן אינו תואם לתור. נדרשת בדיקה ידנית.", "The calendar event does not match the appointment. Check it manually."],
  ["הסנכרון ל־Google Calendar לא הושלם. הייעוץ נשמר באפליקציה.", "Google Calendar synchronization did not complete. The consultation remains saved in the app."],
  ["סנכרן שוב ליומן", "Retry Calendar sync"],
  ["ניסיון סנכרון אחרון:", "Last sync attempt:"],
@@ -647,6 +657,8 @@ for(const [he,en] of [
  ["טעינת התוכנית מחדש", "Reload program"],
  ["התחברות מחדש", "Sign in again"],
  ["החיבור לחשבון פג. התחברו מחדש כדי להמשיך.", "Your sign-in expired. Sign in again to continue."],
+ ["הדיווח לא אושר. בדקו את הערך השמור בהיסטוריית האימון.", "Check-in not confirmed. Review the saved value in workout history."],
+ ["לא ניתן לאשר את התיקון. טענו מחדש את האימון ובדקו את הסט.", "Unable to confirm the correction. Reload the workout and check the set."],
  ["לא התקבלה תשובת נתונים מהשרת. טענו מחדש ונסו שוב.", "The server did not return data. Reload and retry."],
  ["תרגיל בתוכנית אינו זמין. פנו למאמן לעדכון התוכנית לפני פתיחת האימון.", "A program exercise is unavailable. Ask your coach to update the program before starting."],
  ["שורת סיום הטבלה", "Last table row"],
@@ -720,6 +732,10 @@ for(const [he,en] of [
  ['אני מאשר/ת התראות שירות כלליות לטלפון על עדכונים בחשבון. הפעלה דורשת גם אישור נפרד במכשיר. DoctorCoach שומרת כתובת רישום למכשיר המשויכת לחשבון, ופונה לשירות ההתראות של הדפדפן. ההתראה אינה מכילה תוכן רפואי או הודעות מהצוות; התוכן זמין לאחר כניסה לחשבון. ניתן לבטל כאן או בהגדרות המכשיר. אין בכך אישור לדוא״ל או לפרסום שיווקי.','I consent to generic device service notifications about account updates. Activation also requires separate device permission. DoctorCoach stores a device registration endpoint linked to my account and contacts the browser push service. The notification contains no medical content or team messages; details are available after sign-in. I can withdraw consent here or in device settings. This does not authorize email or marketing.'],
  ['יש לאשר עדכונים בתוך האפליקציה והתראות לטלפון באזור הפרטיות.','Approve both in-app updates and device notifications in Privacy first.'],
  ['מדיניות פרטיות','Privacy policy'],
+ ['הסט כבר נשמר במכשיר בחלון אחר. סנכרנו לפני עריכה.','Another tab saved this set on your device. Sync before editing.'],
+ ['לא ניתן לקרוא את תור הסנכרון במכשיר. בדקו את החיבור או שטח האחסון.','Cannot read the sync queue on this device. Check your connection or storage space.'],
+ ['בחלון אחר יש עריכה לסט הזה. השינוי כאן לא נשמר. רעננו ובדקו את הסט לפני המשך.','Another tab has edits for this set. Your change here was not saved. Reload and review the set before continuing.'],
+ ['חלון אחר מעדכן את האימון. השינוי לא נשמר. בדקו את האימון ונסו שוב.','Another tab is updating this workout. Your change was not saved. Review the workout and try again.'],
 ] as const)dictionary.set(normalize(he),en);
 for(const [he,en] of stretchTranslations)if(!dictionary.has(normalize(he)))dictionary.set(normalize(he),en);
 const phrases = [...dictionary.keys()].filter(text => text.length > 1).sort((a,b) => b.length-a.length);

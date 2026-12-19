@@ -1,0 +1,59 @@
+import type {SessionExercise,TrainingSession} from './training.ts';
+import {israelDay} from './workout-context.ts';
+
+function occurrence(session:TrainingSession,start=false){
+ const retro=session.retrospective;
+ // A date-only entry may be stored at local midnight. That is not its start time.
+ const raw=retro?retro.performedAt:(start?session.startedAt:session.finishedAt??session.startedAt);
+ const iso=raw?.replace(' ','T');
+ const at=iso&&/^\d{4}-\d{2}-\d{2}T[\d:.]+$/.test(iso)?iso+'Z':iso;
+ const stamp=at?Date.parse(at):NaN;
+ const day=retro?.date??(Number.isFinite(stamp)?israelDay(at!):'');
+ const ms=at&&at.includes('T')&&Number.isFinite(stamp)?stamp:null;
+ return {session,day,ms,at:ms===null?day:at!};
+}
+
+/** Newest first. IDs stabilize rendering only. Never let a display tie-break
+ * select part of a group whose order is unknown. */
+export function workoutOrder(history:TrainingSession[],count=1){
+ const entries=history.map(s=>occurrence(s)).sort(newestFirst);
+ return {entries,ambiguous:unknownOrder(entries,count)};
+}
+
+type Occurrence=ReturnType<typeof occurrence>;
+function newestFirst(a:Occurrence,b:Occurrence){
+ return b.day.localeCompare(a.day)||(b.ms??Number.MIN_SAFE_INTEGER)-(a.ms??Number.MIN_SAFE_INTEGER)||a.session.id.localeCompare(b.session.id);
+}
+function unknownOrder(entries:Occurrence[],count:number){
+ const boundary=entries[count-1],next=entries[count];
+ return entries.some(e=>!e.day)||!!(boundary&&next&&boundary.day===next.day&&
+  (boundary.ms===next.ms||entries.some(e=>e.day===boundary.day&&e.ms===null)));
+}
+
+/** Sort once per summary. A conflict with the current workout prevents a
+ * record claim. Ties among earlier workouts only prevent a last-set delta. */
+export function workoutHistoryBefore(current:TrainingSession,history:TrainingSession[]){
+ const start=occurrence(current,true);
+ const end=current.status==='completed'?occurrence(current):start;
+ const previous:Occurrence[]=[],uncertain:TrainingSession[]=[];
+ for(const s of history){
+  if(s.id===current.id||s.status!=='completed'||!s.finishedAt||s.programId!==current.programId||s.planMode!==current.planMode)continue;
+  const prior=occurrence(s);
+  if(!prior.day||!start.day)continue;
+  if(prior.day>=start.day&&prior.day<=end.day&&
+   (prior.ms===null||start.ms===null||prior.ms===end.ms)){
+   uncertain.push(s);
+  }else if(prior.day<start.day||(prior.day===start.day&&prior.ms!==null&&start.ms!==null&&prior.ms<=start.ms)){
+   previous.push(prior);
+  }
+ }
+ previous.sort(newestFirst);
+ return function matching(matches:(item:SessionExercise)=>boolean){
+  if(uncertain.some(s=>s.items.some(matches)))return {entries:[],orderUnknown:true};
+  const entries=previous.flatMap(entry=>{
+   const item=entry.session.items.find(matches);
+   return item?[{...entry,item}]:[];
+  });
+  return {entries,orderUnknown:unknownOrder(entries,1)};
+ };
+}

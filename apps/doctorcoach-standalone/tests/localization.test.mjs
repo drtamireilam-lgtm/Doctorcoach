@@ -111,3 +111,26 @@ test('bookable consultation scheduling guidance translates and preserves Hebrew'
   ['אפשר לבחור מועד ביומן החיצוני או לשלוח בקשה לצוות בטופס כאן.','Choose a time in the external calendar or send the team a request using this form.']
  ]){assert.equal(translateText(he,'en'),en);assert.equal(translateText(he,'he'),he);}
 });
+
+test('cancelled consultation retries report Calendar verification separately in English and Hebrew',async()=>{
+ const {calendarMutationMessage}=await import('../lib/appointments.ts');
+ for(const [status,expected] of [
+  ['synced','The consultation was cancelled and cancellation was verified in Google Calendar.'],
+  ['pending','The consultation was cancelled in the app. Google Calendar cancellation is awaiting verification.'],
+  ['error','The consultation was cancelled in the app. Google Calendar cancellation could not be verified.'],
+ ]){
+  const message=calendarMutationMessage({appointment:{provider:'tamir',state:'cancelled'},calendarSync:{status}},'retryCalendar');
+  assert.equal(translateText(message,'en'),expected);
+  assert.match(translateText(message,'he'),/הייעוץ בוטל/);
+ }
+});
+
+test('Calendar distinguishes a missing version from a concurrent edit in both languages',()=>{
+ for(const [he,en] of [
+  ['לא ניתן לאמת את גרסת האירוע ב־Google Calendar. נסו לסנכרן שוב.','Could not verify the Google Calendar event version. Try syncing again.'],
+  ['האירוע השתנה ב־Google Calendar. בדקו אותו לפני סנכרון חוזר.','The Google Calendar event changed. Check it before syncing again.'],
+ ]){
+  assert.equal(translateText(he,'en'),en);
+  assert.equal(translateText(he,'he'),he);
+ }
+});

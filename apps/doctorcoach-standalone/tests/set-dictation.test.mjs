@@ -32,3 +32,237 @@ test('Existing next-set calculation consumes actual report; pain and target rema
  assert.ok(previewNextSetLoad(item,0,{before:0,after:null},draft,0).weight>60);
  assert.equal(previewNextSetLoad(item,0,{before:0,after:null},{...draft,painDuring:4},0).weight,null);
 });
+
+test('all accepted RIR labels convert reserves once, including Hebrew speech spellings and conjunctions',()=>{
+ for(const label of ['RIR','R.I.R.','אר אי אר','אר איי אר','אראיאר','ואר אי אר','ו־אר איי אר']){
+  for(const [spoken,rpe] of [['0',10],['2',8],['2.5',7.5]]){
+   const text='80 קילו 8 חזרות '+label+' '+spoken;
+   assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:80,amount:8,actualRpe:rpe}},text);
+  }
+ }
+ assert.equal(parseSetDictation('80 קילו 8 חזרות 2 אר אי אר',opts).values.actualRpe,8);
+ assert.equal(parseSetDictation('80 קילו 8 חזרות אר פי אי 2',opts).values.actualRpe,2);
+ assert.equal(parseSetDictation('80 קילו 8 חזרות אר אי אר 10',opts).ok,false);
+});
+
+test('half steps and sub-kilogram values survive voice and keyboard review',()=>{
+ for(const text of ['.5 kg 8 reps RPE seven and a half','משקל 0.5 קילו 8 חזרות אר פי אי שבע וחצי','weight .5 kg 8 reps RIR two and a half']){
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:0.5,amount:8,actualRpe:7.5}},text);
+ }
+ assert.equal(parseSetDictation('שמונים וחצי קילו שמונה חזרות אר פי אי 7 וחצי',opts).values.weight,80.5);
+ for(const text of ['-.5 kg 8 reps RPE 7','..5 kg 8 reps RPE 7','80 kg 8.5 reps RPE 7','80 kg 8 reps RPE 7.5 and a half','80 kg 8 reps RPE 7 וחצי RIR 2','80 kg 8 reps RPE 7 and 8']){
+  assert.equal(parseSetDictation(text,opts).ok,false,text);
+ }
+});
+
+test('ambiguous decimal punctuation cannot silently become a whole load or effort',()=>{
+ for(const t of ['80 kg 8 reps RIR.5','80 kg 8 reps R.P.E.7',',5 kg 8 reps RPE 7','80 kg 8 reps RPE.5']){
+  assert.equal(parseSetDictation(t,opts).ok,false,t);
+ }
+ assert.equal(parseSetDictation('80 kg,8 reps,R.I.R. .5',opts).values.actualRpe,9.5);
+ assert.equal(parseSetDictation('80,5 kg,8 reps,RPE 7,5',opts).values.weight,80.5);
+});
+
+test('a leading comma after speech or a pause cannot inflate a load, count or effort',()=>{
+ for(const text of [
+  'I did ,5 kg 8 reps RPE 7','עשיתי ,5 קילו 8 חזרות אר פי אי 7',
+  '8 reps and ,5 lb RIR 2','80 kg ,5 reps RPE 7','80 קילו 8 חזרות ,5 אר אי אר',
+  '80 kg 8 reps,,5 RIR',',5 kg 8 reps RPE 7',
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:false,reason:'decimal'},text);
+ for(const text of ['I did 0,5 kg,8 reps,RIR 0,5','עשיתי 0.5 קילו,8 חזרות,אר אי אר 0.5']){
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:0.5,amount:8,actualRpe:9.5}},text);
+ }
+});
+
+test('a detached Arabic comma cannot inflate a live weight, count, duration or reserve',()=>{
+ for(const [text,unit='reps'] of [
+  ['עשיתי ،75 קילו 8 חזרות RPE 7'],['،75 kg 8 reps RPE 7'],
+  ['80 קילו ،5 חזרות RPE 7'],['80 kg 8 reps ،5 RIR'],
+  ['80 קילו 8 חזרות ،5 אר אי אר'],['80 kg 8 reps,،5 RIR'],
+  ['0 kg ،5 minutes RPE 7','seconds'],['0 קילו ،5 שניות RPE 7','seconds'],
+ ])assert.deepEqual(parseSetDictation(text,{...opts,unit}),{ok:false,reason:'decimal'},text);
+});
+
+test('corrected fractions and compact field separators retain actual effort for next-set preview',()=>{
+ for(const text of ['80 kg،8 reps،0.5 RIR','80 קילו،8 חזרות،0,5 אר אי אר']){
+  const report=parseSetDictation(text,opts);
+  assert.deepEqual(report,{ok:true,values:{weight:80,amount:8,actualRpe:9.5}},text);
+  const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:[{done:false,amount:8},{done:false,amount:8}]};
+  const preview=previewNextSetLoad(item,0,{before:0,after:null},report.values,0);
+  assert.ok(preview.weight>0&&preview.weight<80);
+  assert.equal(item.targetRpe,8);
+ }
+});
+
+test('spoken hundreds with explicit mass, half steps and natural connectors reach set review',()=>{
+ for(const [text,weight] of [
+  ['עשיתי מאה ועשרים קילו שמונה חזרות אר פי אי שבע וחצי',120],
+  ['מאה עשרים וחמש וחצי קילו שמונה חזרות אר אי אר שתיים וחצי',125.5],
+  ['מאתיים וחצי קילו 8 חזרות RPE 7.5',200.5],
+  ['שלוש מאות ועשר קילו 8 חזרות RPE 7.5',310],
+  ['I did one hundred kilos for eight reps at RPE seven and a half',100],
+  ['weight one hundred and twenty-five and a half kg for 8 reps at RIR 2.5',125.5],
+  ['two hundred twenty five pounds for eight repetitions at RPE 7.5',225*0.45359237],
+  ['90 kg for 8 reps at RPE 7.5',90],
+ ])assert.deepEqual(parseSetDictation(text,{...opts,displayUnit:'lb'}),{ok:true,values:{weight,amount:8,actualRpe:7.5}},text);
+});
+
+test('natural phrasing still rejects corrections, competing loads, targets and misplaced connectors',()=>{
+ for(const text of [
+  'one hundred kg and twenty kg for eight reps at RPE 7',
+  'weight 80,one hundred kg 8 reps RPE 7','משקל 80,מאה ועשרים קילו 8 חזרות RPE 7',
+  'one hundred and 20 kg 8 reps RPE 7','one hundred hundred kg 8 reps RPE 7',
+  'מאה ומאתיים קילו 8 חזרות RPE 7','מאה ולא עשרים קילו 8 חזרות RPE 7',
+  'one hundred kg for eight reps at target RPE 7','one hundred kg for eight reps at RPE 7 not 8',
+  'one hundred kg for eight reps at RPE 7 and pain 3','for 100 kg 8 reps RPE 7',
+  '100 kg at 8 reps for RPE 7','one hundred kilos per side for 8 reps at RPE 7',
+  'one hundred kg for eight minutes at RPE 7','one hundred kg for eight reps at RPE 7 at',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
+
+test('after a display unit change, only an explicit mass can resolve an in-progress report',()=>{
+ for(const [bare,kg,lb] of [
+  ['weight 125 reps 8 RIR 3.5','kg','lb'],
+  ['משקל 125 חזרות 8 אר אי אר 3.5','קילו','פאונד'],
+ ]){
+  for(const displayUnit of ['kg','lb']){
+   const settings={...opts,displayUnit,requireMassUnit:true};
+   assert.deepEqual(parseSetDictation(bare,settings),{ok:false,reason:'massUnit'});
+   for(const [label,weight] of [[kg,125],[lb,56.69904625]]){
+    assert.deepEqual(parseSetDictation(bare.replace('125','125 '+label),settings),
+     {ok:true,values:{weight,amount:8,actualRpe:6.5}});
+   }
+   assert.equal(parseSetDictation(bare,{...opts,displayUnit}).values.weight,displayUnit==='kg'?125:56.69904625);
+  }
+ }
+});
+
+test('spoken fractional loads keep individual digits and leading zeros before an explicit mass unit',()=>{
+ for(const [phrase,weight] of [
+  ['one hundred point five kg',100.5],['שלוש מאות נקודה חמש קילו',300.5],
+  ['one hundred and twenty-five point two five kilos',125.25],
+  ['מאה עשרים וחמש נקודה שתיים חמש קילו',125.25],
+  ['eighty point zero five kg',80.05],['שמונים נקודה אפס חמש קילו',80.05],
+  ['80 point one two five kg',80.125],['80 נקודה אחת שתיים חמש קילו',80.125],
+  ['two hundred point 25 pounds',200.25*0.45359237],
+  ['three hundred and five point 5 kg',305.5],
+  ['one hundred point twenty five kg',100.25],
+ ]){
+  assert.deepEqual(parseSetDictation(phrase+' 8 reps RIR 2.5',{...opts,displayUnit:'lb',requireMassUnit:true}),
+   {ok:true,values:{weight,amount:8,actualRpe:7.5}},phrase);
+ }
+});
+
+test('fractional loads never join separate fields, corrections or an ambiguous decimal',()=>{
+ for(const phrase of [
+  '80 point two hundred kg','80 point hundred kg','שמונים נקודה שלוש מאות קילו',
+  '80 point two חמש kg','80 נקודה שתיים five קילו','one hundred point מאה kg',
+  'weight 80 point two five','one hundred point two, five kg','80 point two and five kg',
+  'one hundred point two point five kg','80 point five and a half kg','80 point zero five kg and 70 kg',
+  'weight 80,one hundred point five kg','80 point two five kg target','מאה נקודה שתיים לא חמש קילו',
+  'שמונים נקודה שתיים, חמש קילו','80 point one two five six kg','80 point two five minutes',
+ ])assert.equal(parseSetDictation(phrase+' 8 reps RPE 7',opts).ok,false,phrase);
+});
+
+test('Hebrew count and effort prefixes reach review with actual RPE or RIR',()=>{
+ for(const text of [
+  'עשיתי 80 קילו ל-8 חזרות ב-RPE 7.5',
+  'עשיתי 80 קילו ל-8 חזרות ב-RPE של 7.5',
+  '80 קילו לשמונה חזרות באר אי אר של שתיים וחצי',
+  '80 ק״ג ל־8 חזרות ב־R.I.R. 2.5',
+  '80 קילו ל8 חזרות בRPE 7 וחצי',
+  'שמונים קילו לשמונה חזרות באר פי אי שבע וחצי',
+  '80 קילו, לשמונה חזרות, באר אי אר שתיים וחצי',
+  '80 קילו ל 8 חזרות ב RPE 7.5',
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:80,amount:8,actualRpe:7.5}},text);
+});
+
+test('English reports can name the actual effort with an article or of',()=>{
+ for(const text of [
+  'I did 80 kg for eight reps at an RPE of seven and a half',
+  '80 kg, 8 reps, at an RIR of 2.5',
+  '80 kg for 8 reps at RPE of 7.5',
+  '80 kg 8 reps RIR of two and a half',
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:80,amount:8,actualRpe:7.5}},text);
+});
+
+test('connectors cannot hide negative values, targets, extra fields or ambiguous punctuation',()=>{
+ for(const text of [
+  '80 קילו -8 חזרות ב-RPE 7','80 קילו ל--8 חזרות ב-RPE 7','80 קילו ל-8 חזרות ב-RPE -7',
+  '80 קילו ל-8 חזרות ביעד RPE 7','80 קילו ל-8 חזרות ב-RIR.5','80 קילו ל-8 חזרות ב-RPE 7 וכאב 3',
+  'לשמונה חזרות 80 קילו ב-RPE 7','80 קילו ב-RPE 7 ל-8 חזרות','80 קילו ל-8 חזרות ב-RPE 7 ב-RPE 8',
+  '80 kg for 8 reps at an RPE target of 7','80 kg for 8 reps at an RIR of ,5',
+  '80 kg for 8 reps at an RIR of -2','80 kg at an RPE of 7 for 8 reps','80 kg 8 reps at an RPE of 7 not 8',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
+
+test('repetitions before an explicit load and actual effort reach the same review in both languages',()=>{
+ for(const text of [
+  'עשיתי שמונה חזרות עם שמונים קילו ב-RPE 7.5',
+  'עשיתי 8 חזרות ב-80 קילו ב-RIR של 2.5',
+  '8 חזרות ב־80 ק״ג באר פי אי שבע וחצי',
+  '8 חזרות ב-80ק״ג ב-RPE 7.5',
+  '8 חזרות במשקל 80 קילו ב-RPE 7.5',
+  '8 חזרות בשמונים קילו, ב־RPE 7,5',
+  'I did 8 reps at 80 kg at RPE 7.5',
+  'I did eight repetitions with eighty kilos at an RIR of two and a half',
+  '8 reps, with 80 kg, RPE 7.5',
+ ])assert.deepEqual(parseSetDictation(text,{...opts,displayUnit:'lb',requireMassUnit:true}),
+  {ok:true,values:{weight:80,amount:8,actualRpe:7.5}},text);
+ assert.deepEqual(parseSetDictation('8 חזרות במאה עשרים וחמש נקודה שתיים חמש קילו באר אי אר שלוש וחצי',opts),
+  {ok:true,values:{weight:125.25,amount:8,actualRpe:6.5}});
+ assert.deepEqual(parseSetDictation('8 reps with 100 lb per side at RPE 6',{...opts,perSide:true}),
+  {ok:true,values:{weight:45.359237,amount:8,actualRpe:6}});
+});
+
+test('repetitions-first connectors cannot conceal an extra number, wrong unit, target or correction',()=>{
+ for(const text of [
+  '8 reps with 80 at RPE 7','8 reps with weight 80 at RPE 7','8 reps at -80 kg at RPE 7',
+  '8 reps at 80 kg at target RPE 7','8 reps at 80 kg at RPE 7 not 8','8 reps with 80 kg per side at RIR 2',
+  '8 reps with 80 kg at RPE 7 and pain 3','8 reps with 80 kg at 90 kg RPE 7','8 reps with ,5 kg at RPE 7',
+  '8 reps at RPE 7 with 80 kg','8 minutes with 80 kg at RPE 7','8 reps with 80 kg at RPE 7 RIR 2',
+  '8 חזרות ב--80 קילו ב-RPE 7','8 חזרות ב -80 קילו ב-RPE 7','8 חזרות ב-80 קילו ביעד RPE 7',
+  '8 חזרות ב-80 קילו ב-RPE 7 ולא 8','8 חזרות ב-80 קילו ב-RPE -7','8 חזרות ב-80 קילו ב-90 קילו RPE 7',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
+
+test('a separated decimal mark cannot turn half a reserve into five or inflate a load',()=>{
+ for(const text of [
+  '100 kg 8 reps . 5 RIR','100 קילו 8 חזרות . 5 אר אי אר',
+  '100 kg 8 reps , 5 RIR','100 קילו 8 חזרות ، 5 אר אי אר',
+  'I did . 75 kg 8 reps RPE 7','עשיתי , 75 קילו 8 חזרות RPE 7',
+  '. 5 kg 8 reps RPE 7','100 kg . 5 reps RPE 7','100 kg 8 reps ,\u00a05 RPE',
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:false,reason:'decimal'},text);
+ for(const text of ['100 kg, 8 reps. 0.5 RIR','100 קילו, 8 חזרות, 0,5 אר אי אר','100 kg 8 reps .5 RIR']){
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:9.5}},text);
+ }
+ assert.equal(parseSetDictation('100 kg. 8 reps, 5 RIR',opts).values.actualRpe,5);
+});
+
+test('spoken reps in reserve stay separate from completed reps and drive the next load',()=>{
+ const item={exerciseId:'bench',sets:2,reps:8,unit:'reps',weight:80,name:'Bench',notes:'',targetRpe:8,workoutSection:'main',results:Array.from({length:2},()=>({done:false,amount:8,weight:80,actualRpe:null,painDuring:null}))};
+ for(const text of ['80 kg for 8 reps with three and a half reps in reserve','עשיתי 80 קילו ל־8 חזרות עם שלוש וחצי חזרות ברזרבה','8 reps with 80 kg, 3.5 repetitions in reserve','8 חזרות ב־80 קילו, 3,5 חזרות ברזרבה']){
+  const report=parseSetDictation(text,opts);
+  assert.deepEqual(report,{ok:true,values:{weight:80,amount:8,actualRpe:6.5}},text);
+  const draft={...item.results[0],...report.values,targetRpe:8};
+  assert.ok(previewNextSetLoad(item,0,{before:0,after:null},draft,0).weight>80);
+ }
+});
+
+test('explicit reserve labels work with singular, zero and half a rep',()=>{
+ for(const [phrase,rpe] of [['one rep in reserve',9],['1 חזרה ברזרבה',9],['zero reps in reserve',10],['אפס חזרות ברזרבה',10],['0.5 reps in reserve',9.5],['0,5 חזרות ברזרבה',9.5]]){
+  assert.deepEqual(parseSetDictation('80 kg 8 reps, '+phrase,opts),{ok:true,values:{weight:80,amount:8,actualRpe:rpe}},phrase);
+ }
+});
+
+test('reserve wording cannot supply the performed count, overwrite effort or conceal a correction',()=>{
+ for(const text of [
+  '80 kg 2 reps in reserve','80 קילו שתי חזרות ברזרבה','80 kg 2 reps in reserve RPE 8',
+  '80 kg 8 reps with 2 reps','80 kg 8 reps with -2 reps in reserve','80 kg 8 reps with 10 reps in reserve',
+  '80 kg 8 reps target 2 reps in reserve','80 kg 8 reps 2 reps in reserve RIR 2',
+  '80 kg 8 reps . 5 reps in reserve','80 kg 8 reps with ,5 reps in reserve',
+  '80 kg 8 reps 2 reps in reserve not 3','80 קילו 8 חזרות עם שתי חזרות ברזרבה ולא שלוש',
+  '80 קילו 8 חזרות עם יעד שתי חזרות ברזרבה','80 kg 8 reps with RPE 8',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+ assert.equal(parseSetDictation('0 kg 30 seconds 2 reps in reserve',{...opts,unit:'seconds'}).ok,false);
+});

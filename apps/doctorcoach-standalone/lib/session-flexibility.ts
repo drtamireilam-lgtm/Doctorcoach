@@ -25,8 +25,10 @@ export function changeSessionSetCount(items:SessionExercise[],payload:Record<str
   if(add && item.sets>=20)throw new TrainingError('אפשר לכלול עד 20 סטים לתרגיל.');
   if(!add && !removableSessionSet(item))throw new TrainingError('אפשר להסיר רק את הסט האחרון שעדיין לא תועד.',409);
   const count=item.sets+(add?1:-1);
-  const targets=Array.from({length:count},(_,index)=>index<item.sets?targetRpeForSet(item,index):null);
-  return items.map(i=>i===item?{...item,sets:count,targetRpes:targets,
+  // The first independent target applies to the whole exercise only while
+  // there is no per-set array. Explicit blanks must keep their per-set meaning.
+  const targets=!item.targetRpes&&item.targetRpe==null?undefined:Array.from({length:count},(_,index)=>index<item.sets?targetRpeForSet(item,index):null);
+  return items.map(i=>i===item?{...item,sets:count,...(targets?{targetRpes:targets}:{}),
     ...(item.setReps?{setReps:add?[...item.setReps,{min:item.reps,max:item.repsMax??item.reps}]:item.setReps.slice(0,count)}:{}),
     results:add?[...item.results,{done:false,amount:item.reps,weight:item.weight,actualRpe:null}]:item.results.slice(0,count),
   }:i);

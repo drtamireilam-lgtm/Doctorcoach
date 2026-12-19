@@ -138,3 +138,30 @@ test('explicit null clears self-plan side while omission preserves existing pres
  const saved=await store.savePlan('a',wire);assert.equal('side' in saved,false);assert.equal('side' in (await store.getPlan('a'))[0],false);
  assert.equal('side' in (await store.start('a',{requestId:randomUUID(),before:0})).items[0],false);
 });
+
+test('partial workout export keeps targets but never reports a pending or undone set as performed',async()=>{
+ const {workoutExportRows}=await import('../lib/workout-export.ts');
+ const {store}=database();
+ await store.savePlan('a',{...defaultPrescription('goblet'),sets:3,reps:8,weight:80,targetRpe:8,warmupSets:[{amount:5,weight:20}]});
+ let session=await store.start('a',{requestId:randomUUID(),before:0});
+ const patch=async data=>{session=await store.patch('a',{id:session.id,version:session.version,...data});};
+ const report={action:'set',exerciseId:'goblet',amount:8,weight:80,done:true,actualRpe:6};
+ await patch({...report,setIndex:0,autoNextLoad:true,step:2.5});
+ await patch({...report,setIndex:2,actualRpe:9,painDuring:2});
+ await patch({...report,setIndex:2,actualRpe:9,done:false});
+ await patch({action:'finish',after:0});
+ const {history}=await store.feed('a');
+ const sets=history[0].items[0].results;
+ assert.equal(sets[1].weightSource,'automatic');
+ assert.ok(sets[1].weight>80);
+ assert.equal(sets[2].actualRpe,9);
+ const [headers,warmup,done,pending,undone]=workoutExportRows(history);
+ assert.deepEqual(done.slice(3,10),['כן',8,'חזרות',80,'RPE',8,6]);
+ assert.equal(done[26],80);
+ for(const row of [pending,undone,warmup]){
+  assert.equal(row.length,headers.length);
+  assert.equal(row[3],'לא');
+  assert.equal(row[8],row===warmup?'':8);
+  assert.deepEqual([4,6,9,10,11,14,26].map(i=>row[i]),Array(7).fill(''));
+ }
+});

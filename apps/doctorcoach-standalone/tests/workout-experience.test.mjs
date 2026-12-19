@@ -10,3 +10,15 @@ test('previous performance matches the actual occurrence, assignment and complet
  assert.equal(previousSetPerformance({...item,occurrenceId:'row-2'},0,active,[prior]),null);
  assert.equal(previousSetPerformance(item,1,active,[prior]),null);
 });
+
+test('previous set is withheld on tied or unknown times and ordered by instant across offsets',()=>{
+ const other={...prior,id:'other',items:[{...item,results:[{...item.results[0],weight:50}]}]};
+ for(const performedAt of [null,'2026-10-29T13:00:00+02:00']){
+  const retro={...other,retrospective:{date:'2026-10-29',performedAt}};
+  for(const rows of [[prior,retro],[retro,prior]])assert.equal(previousSetPerformance(item,0,active,rows),null);
+ }
+ const earlier={...other,finishedAt:'2026-10-29T12:00:00+02:00'};
+ assert.equal(previousSetPerformance(item,0,active,[earlier,prior]).weight,40);
+ const today={...other,retrospective:{date:'2026-10-30',performedAt:null},finishedAt:'2026-10-29T22:00:00Z'};
+ assert.equal(previousSetPerformance(item,0,active,[today,prior]),null);
+});

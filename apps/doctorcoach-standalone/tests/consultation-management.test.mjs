@@ -69,3 +69,37 @@ test('explicit clinician disablement blocks appointment management unless the ac
  await assert.rejects(()=>store.list(doctor,true),e=>e.status===403);
  assert.equal((await f.appointments.list(doctor,true)).length,1);
 });
+
+test('staff paging orders scheduled visits before slicing and retains action priority',async t=>{
+ const f=await fixture(t);
+ const insert=f.sql.prepare(`INSERT INTO care_appointments
+  (id,client_id,client_name,service_id,title,provider,duration,price_agorot,preference,state,starts_at,ends_at,created_at,updated_at)
+  VALUES(?,'client','Synthetic','medical-video','Consult','tamir',30,30000,'',?,?,?,?,?)`);
+ const start=Date.UTC(2090,0,1);
+ function add(state,index){
+  const id=randomUUID(),time=start+index*3600000,created=new Date(Date.UTC(2025,0,1)+index*60000).toISOString();
+  insert.run(id,state,new Date(time).toISOString(),new Date(time+1800000).toISOString(),created,created);
+  return id;
+ }
+ const cancel=add('cancel_requested',-2),follow=add('followup',-1);
+ const visits=Array.from({length:101},(_,index)=>add('scheduled',index));
+ const overdue=add('scheduled',(Date.UTC(2000,0,1)-start)/3600000);
+ const first=await f.appointments.listPage(doctor,true,{view:'active'});
+ assert.equal(first.nextOffset,100);
+ assert.deepEqual(first.appointments.slice(0,3).map(a=>a.id),[f.a.id,follow,cancel]);
+ assert.equal(first.appointments[3].id,visits[0],'earliest booking should be on page one');
+ const second=await f.appointments.listPage(doctor,true,{view:'active',offset:first.nextOffset});
+ assert.equal(second.nextOffset,null);
+ assert.deepEqual([...first.appointments.slice(3),...second.appointments].map(a=>a.id),[...visits,overdue]);
+});
+
+for(const view of ['active','history'])test('a full staff '+view+' page with no further results ends pagination',async t=>{
+ const f=platform(t);
+ const insert=f.sql.prepare(`INSERT INTO care_appointments
+  (id,client_id,client_name,service_id,title,provider,duration,price_agorot,preference,state,created_at,updated_at)
+  VALUES(?,'client','Synthetic','medical-video','Consult','tamir',30,30000,'',?,'2026-01-01','2026-01-01')`);
+ for(let i=0;i<100;i++)insert.run(randomUUID(),view==='active'?'requested':'completed');
+ const page=await f.appointments.listPage(doctor,true,{view});
+ assert.equal(page.appointments.length,100);
+ assert.equal(page.nextOffset,null);
+});

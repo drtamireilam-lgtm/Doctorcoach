@@ -76,7 +76,7 @@ export function clinicalWorkspaceStore(db:D1Database,config:Config={}){
    values=[start,start];
    where=`state IN ('requested','scheduled','followup') AND duration BETWEEN 1 AND 480
     AND EXISTS(SELECT 1 FROM consultation_services s WHERE s.id=care_appointments.service_id AND s.provider='lior' AND s.status<>'draft' AND s.price_confirmed=1 AND s.price_agorot=care_appointments.price_agorot AND s.duration_minutes=care_appointments.duration)
-    AND NOT EXISTS(SELECT 1 FROM care_appointments other WHERE other.id<>care_appointments.id AND other.provider='lior' AND other.state IN ('scheduled','cancel_requested') AND julianday(other.starts_at)<julianday(?, '+'||care_appointments.duration||' minutes') AND julianday(other.ends_at)>julianday(?))`;
+    AND NOT EXISTS(SELECT 1 FROM care_appointments other WHERE other.id<>care_appointments.id AND other.provider='lior' AND other.state IN ('scheduled','cancel_requested','followup') AND julianday(other.starts_at)<julianday(?, '+'||care_appointments.duration||' minutes') AND julianday(other.ends_at)>julianday(?))`;
    args=[start,start];
   }else if(p.action==='complete'||p.action==='noShow'){
    set='state=?';values=[p.action==='complete'?'completed':'no_show'];

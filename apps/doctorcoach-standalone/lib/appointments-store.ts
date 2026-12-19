@@ -2,12 +2,12 @@ import {inputRecord,integerField,textField,validId} from './care.ts';
 import {isStaff,isAdmin} from './staff.ts';
 import type {StaffIdentity} from './staff.ts';
 import {TrainingError} from './training.ts';
-import {defaultServices,externalLink} from './services.ts';
+import {defaultServices,externalLink,providerNames} from './services.ts';
 import {servicesStore} from './services-store.ts';
 import {careConnectionGuard,combineCareGuards,staffRoleGuard} from './care-write-guard.ts';
 import type {Appointment} from './appointments.ts';
-import {israelAppointmentTime} from './appointments.ts';
-export type AppointmentFilters={view?:string;query?:string;dateFrom?:string;dateTo?:string;status?:string;offset?:number};
+import {canRecordAppointmentOutcome,israelAppointmentTime,traineeAppointmentPageSize} from './appointments.ts';
+export type AppointmentFilters={view?:string;query?:string;provider?:string;dateFrom?:string;dateTo?:string;status?:string;offset?:number};
 const columns=`id,client_id AS clientId,client_name AS clientName,service_id AS serviceId,title,provider,duration,price_agorot AS priceAgorot,preference,state,starts_at AS startsAt,ends_at AS endsAt,meeting_url AS meetingUrl,staff_note AS staffNote,payment_state AS paymentState,payment_reference AS paymentReference,version,created_at AS createdAt,updated_at AS updatedAt,feedback_message AS feedbackMessage,feedback_requested_at AS feedbackRequestedAt,feedback_response AS feedbackResponse,feedback_responded_at AS feedbackRespondedAt`;
 const now=()=>new Date().toISOString();
 export function appointmentsStore(db:D1Database,adminEmails?:string,options:{clinicalEmails?:string;operationsEmails?:string;rootAdminEmails?:string}={}){
@@ -21,13 +21,22 @@ export function appointmentsStore(db:D1Database,adminEmails?:string,options:{cli
  async function requireAdmin(user:StaffIdentity,clientId?:string){if(!await canManage(user,clientId))throw new TrainingError('ניהול תורים זמין לתיאום מורשה בלבד.',403);}
  const get=(id:string)=>db.prepare(`SELECT ${columns} FROM care_appointments WHERE id=?`).bind(id).first<Appointment>();
  async function currentService(id:string,existing=false){const catalog=servicesStore(db,adminEmails);const s=(await (existing?catalog.listForExistingAppointments():catalog.listPublic())).find(s=>s.id===id);if(!s)throw new TrainingError('השירות אינו זמין כעת.',404);return s;}
- return {
-  async calendarTarget(user:StaffIdentity,id:string,version?:number){validId(id);const row=await get(id);if(!row)throw new TrainingError('הבקשה לא נמצאה.',404);await requireAdmin(user,row.clientId);if(row.provider!=='tamir')throw new TrainingError('הבקשה אינה ייעוץ רפואי.',400);if(version!==undefined&&version!==row.version)throw new TrainingError('הבקשה עודכנה. רעננו לפני ניסיון נוסף.',409);const guard=manageGuard(user,row.clientId);if(!await db.prepare(`SELECT id FROM care_appointments WHERE id=? AND ${guard.sql}`).bind(id,...guard.args).first())throw new TrainingError('הרשאת התיאום השתנתה.',403);return project(row,user,true);},
-  async pendingCount(user:StaffIdentity){
-   await requireAdmin(user);const coordinator=!globalManager(user);const role=staffRoleGuard(user.email,'coordinator',{});const global=globalGuard(user);
-   const row=await db.prepare(`SELECT COUNT(*) n FROM care_appointments WHERE state='requested' ${coordinator?`AND ${role.sql} AND EXISTS(SELECT 1 FROM care_connections c WHERE c.client_id=care_appointments.client_id AND c.staff_email=? AND c.active=1 AND c.scope='coordinator')`:`AND ${global.sql}`}`).bind(...(coordinator?[...role.args,user.email.toLowerCase()]:global.args)).first<{n:number}>();return row?.n??0;
-  },
-  async list(user:StaffIdentity,manage=false,filters:AppointmentFilters={}){
+ // Check the role even on empty pages and all captured clients in one snapshot.
+ function managementGuard(user:StaffIdentity,records:readonly Pick<Appointment,'clientId'>[]){
+  if(globalManager(user))return globalGuard(user);
+  return combineCareGuards(staffRoleGuard(user.email,'coordinator',{}),{
+   sql:`NOT EXISTS(SELECT 1 FROM json_each(?) captured WHERE NOT EXISTS(
+    SELECT 1 FROM care_connections c WHERE c.client_id=captured.value
+     AND c.staff_email=? AND c.active=1 AND c.scope='coordinator'))`,
+   args:[JSON.stringify([...new Set(records.map(a=>a.clientId))]),user.email.toLowerCase()],
+  });
+ }
+ const accessChanged=()=>new TrainingError('הרשאות התורים השתנו בזמן הטעינה. רעננו לפני צפייה.',403);
+ async function requireManagementAccess(user:StaffIdentity,records:readonly Pick<Appointment,'clientId'>[]){
+  const guard=managementGuard(user,records);
+  if(!await db.prepare(`SELECT 1 AS allowed WHERE ${guard.sql}`).bind(...guard.args).first())throw accessChanged();
+ }
+ async function listPage(user:StaffIdentity,manage=false,filters:AppointmentFilters={}){
    if(manage)await requireAdmin(user);
    const coordinator=manage&&!globalManager(user);
    const role=staffRoleGuard(user.email,'coordinator',{});
@@ -36,7 +45,15 @@ export function appointmentsStore(db:D1Database,adminEmails?:string,options:{cli
    if(manage&&!coordinator){const guard=globalGuard(user);clauses.push(guard.sql);args.push(...guard.args);}
    if(filters.view==='active')clauses.push("state NOT IN ('completed','cancelled','no_show')");
    if(filters.view==='history')clauses.push("state IN ('completed','cancelled','no_show')");
-   if(filters.query){clauses.push('instr(lower(client_name),lower(?))>0');args.push(textField(filters.query,'חיפוש',100));}
+   if(filters.query){
+    // Match the active workspace's combined client + service text. History searches names only.
+    const field=filters.view==='active'?"client_name || ' ' || title":'client_name';
+    clauses.push(`instr(lower(${field}),lower(?))>0`);args.push(textField(filters.query,'חיפוש',100));
+   }
+   if(filters.view==='active'&&filters.provider&&filters.provider!=='all'){
+    if(!Object.hasOwn(providerNames,filters.provider))throw new TrainingError('נותן השירות אינו תקין.');
+    clauses.push('provider=?');args.push(filters.provider);
+   }
    if(filters.status&&filters.status!=='all'){if(!['completed','cancelled','no_show'].includes(filters.status))throw new TrainingError('סטטוס היסטוריה אינו תקין.');clauses.push('state=?');args.push(filters.status);}
    for(const [field,value] of [['dateFrom',filters.dateFrom],['dateTo',filters.dateTo]] as const)if(value){
     if(!/^\d{4}-\d{2}-\d{2}$/.test(value))throw new TrainingError('תאריך אינו תקין.');
@@ -45,17 +62,50 @@ export function appointmentsStore(db:D1Database,adminEmails?:string,options:{cli
     clauses.push(field==='dateFrom'?'starts_at>=?':'starts_at<?');args.push(field==='dateFrom'?start:israelAppointmentTime(next.toISOString().slice(0,10)+'T00:00'));
    }
    const offset=filters.offset??0;if(!Number.isSafeInteger(offset)||offset<0||offset>1000000)throw new TrainingError('עמוד אינו תקין.');
-   const records=manage?await db.prepare(`SELECT ${columns} FROM care_appointments ${clauses.length?'WHERE '+clauses.join(' AND '):''} ORDER BY ${filters.view==='active'?"CASE WHEN state='requested' THEN 0 WHEN state IN ('cancel_requested','followup') THEN 1 ELSE 2 END,":''}created_at DESC,id DESC LIMIT 100 OFFSET ?`).bind(...args,offset).all<Appointment>():await db.prepare(`SELECT ${columns} FROM care_appointments WHERE client_id=? ORDER BY created_at DESC LIMIT 50`).bind(user.userId).all<Appointment>();
+   const pageSize=manage?100:traineeAppointmentPageSize;
+   // Sort across the entire queue before paging. Keep pending actions first,
+   // then ongoing and upcoming visits, then unresolved past visits.
+   const activeOrder=filters.view==='active'?`CASE
+      WHEN state='requested' THEN 0
+      WHEN state IN ('cancel_requested','followup') THEN 1
+      WHEN julianday(ends_at)<=julianday('now') THEN 3
+      ELSE 2 END,
+     CASE WHEN state='scheduled' THEN julianday(starts_at) END,`:'';
+   const records=manage?await db.prepare(`SELECT ${columns} FROM care_appointments
+     ${clauses.length?'WHERE '+clauses.join(' AND '):''}
+     ORDER BY ${activeOrder}created_at DESC,id DESC LIMIT ? OFFSET ?`).bind(...args,pageSize+1,offset).all<Appointment>():
+    // Prioritize actions before truncating. The open-request cap excludes follow-ups and feedback.
+    await db.prepare(`SELECT ${columns} FROM care_appointments WHERE client_id=?
+      ORDER BY CASE
+        WHEN state IN ('requested','scheduled','cancel_requested') THEN 0
+        WHEN state='followup' THEN 1
+        WHEN feedback_requested_at IS NOT NULL AND feedback_responded_at IS NULL THEN 2
+        ELSE 3 END, created_at DESC, id DESC
+      LIMIT ? OFFSET ?`).bind(user.userId,pageSize+1,offset).all<Appointment>();
    const services=await servicesStore(db,adminEmails).listForExistingAppointments();
-   if(coordinator){
-    // Check the role even for an empty list, and every captured client in one
-    // snapshot after catalog enrichment. Configured admin access is independent.
-    const guard=combineCareGuards(role,{sql:"NOT EXISTS(SELECT 1 FROM json_each(?) captured WHERE NOT EXISTS(SELECT 1 FROM care_connections c WHERE c.client_id=captured.value AND c.staff_email=? AND c.active=1 AND c.scope='coordinator'))",args:[JSON.stringify([...new Set(records.results.map(a=>a.clientId))]),user.email.toLowerCase()]});
-    const allowed=await db.prepare(`SELECT CASE WHEN ${guard.sql} THEN 1 ELSE 0 END AS allowed`).bind(...guard.args).first<{allowed:number}>();
-    if(!allowed?.allowed)throw new TrainingError('הרשאות התורים השתנו בזמן הטעינה. רעננו לפני צפייה.',403);
-   }
-   if(manage&&!coordinator)await requireAdmin(user);
-   return records.results.map(a=>{const s=services.find(s=>s.id===a.serviceId);return {...project(a,user,manage),bookingUrl:s?.bookingUrl??'',paymentInstructions:s?.paymentInstructions??'',paymentUrl:s?.priceConfirmed&&s.priceAgorot===a.priceAgorot&&a.state==='scheduled'&&a.paymentState==='unpaid'?s.paymentUrl:''};});
+   if(manage)await requireManagementAccess(user,records.results);
+   const nextOffset=records.results.length>pageSize?offset+pageSize:null;
+   const rows=records.results.slice(0,pageSize);
+   const appointments=rows.map(a=>{const s=services.find(s=>s.id===a.serviceId);return {...project(a,user,manage),bookingUrl:s?.bookingUrl??'',paymentInstructions:s?.paymentInstructions??'',paymentUrl:s?.priceConfirmed&&s.priceAgorot===a.priceAgorot&&a.state==='scheduled'&&a.paymentState==='unpaid'?s.paymentUrl:''};});
+   return {appointments,nextOffset};
+ }
+ return {
+  async calendarTarget(user:StaffIdentity,id:string,version?:number){validId(id);const row=await get(id);if(!row)throw new TrainingError('הבקשה לא נמצאה.',404);await requireAdmin(user,row.clientId);if(row.provider!=='tamir')throw new TrainingError('הבקשה אינה ייעוץ רפואי.',400);if(version!==undefined&&version!==row.version)throw new TrainingError('הבקשה עודכנה. רעננו לפני ניסיון נוסף.',409);const guard=manageGuard(user,row.clientId);if(!await db.prepare(`SELECT id FROM care_appointments WHERE id=? AND ${guard.sql}`).bind(id,...guard.args).first())throw new TrainingError('הרשאת התיאום השתנתה.',403);return project(row,user,true);},
+  requireManagementAccess,
+  async pendingCount(user:StaffIdentity,records:readonly Pick<Appointment,'clientId'>[]=[]){
+   // The final count and permission to return the enriched page must agree.
+   const guard=managementGuard(user,records);
+   const coordinator=!globalManager(user);
+   const scope=coordinator?`AND EXISTS(SELECT 1 FROM care_connections c WHERE c.client_id=care_appointments.client_id
+    AND c.staff_email=? AND c.active=1 AND c.scope='coordinator')`:'';
+   const row=await db.prepare(`SELECT (SELECT COUNT(*) FROM care_appointments WHERE state='requested' ${scope}) AS n
+    WHERE ${guard.sql}`).bind(...(coordinator?[user.email.toLowerCase()]:[]),...guard.args).first<{n:number}>();
+   if(!row)throw accessChanged();
+   return row.n;
+  },
+  listPage,
+  async list(user:StaffIdentity,manage=false,filters:AppointmentFilters={}){
+   return (await listPage(user,manage,filters)).appointments;
   },
   async create(user:StaffIdentity,payload:unknown){
    const p=inputRecord(payload),id=validId(p.id),serviceId=textField(p.serviceId,'שירות',64,3);
@@ -91,11 +141,11 @@ export function appointmentsStore(db:D1Database,adminEmails?:string,options:{cli
    else {await requireAdmin(user,record.clientId);
     if(['complete','noShow','followup','requestFeedback'].includes(String(p.action))&&!clinical(user))throw new TrainingError('פעולה זו זמינה לרופא או למנהל בלבד.',403);
     if(p.action==='requestFeedback'){if(!['completed','followup'].includes(record.state)||!record.endsAt||record.endsAt>now()||record.feedbackRequestedAt)throw new TrainingError('ניתן לשלוח בקשת משוב אחת בלבד לאחר סיום המפגש.');set="feedback_message=?,feedback_requested_at=?";values=[textField(p.content,'בקשת משוב',600,3),now()];condition=' AND feedback_requested_at IS NULL';}
-    else if(p.action==='schedule'){if(!['requested','scheduled','followup'].includes(record.state))throw new TrainingError('לא ניתן לאשר מועד במצב הנוכחי.');const service=await currentService(record.serviceId,true);if(!service.priceConfirmed||service.priceAgorot!==record.priceAgorot||service.durationMinutes!==record.duration||service.provider!==record.provider)throw new TrainingError('יש לאשר את המחיר ופרטי השירות. אם המחיר או פרטי המפגש השתנו, יש לבקש הזמנה חדשה.');const raw=textField(p.startsAt,'מועד',40,10);const start=new Date(raw);if(!/Z$|[+-]\d{2}:\d{2}$/.test(raw)||!Number.isFinite(start.getTime())||start.getTime()<=Date.now())throw new TrainingError('יש לבחור מועד עתידי תקין.');const end=new Date(start.getTime()+record.duration*60000).toISOString();set="state='scheduled',starts_at=?,ends_at=?,meeting_url=?,staff_note=?";values=[start.toISOString(),end,externalLink(p.meetingUrl??''),clinical(user)?textField(p.staffNote??'','הנחיות למפגש',1200):record.staffNote];condition=" AND NOT EXISTS(SELECT 1 FROM care_appointments other WHERE other.id!=? AND other.provider=? AND other.state IN ('scheduled','cancel_requested') AND other.starts_at<? AND other.ends_at>?)";additional=[id,record.provider,end,start.toISOString()];}
+    else if(p.action==='schedule'){if(!['requested','scheduled','followup'].includes(record.state))throw new TrainingError('לא ניתן לאשר מועד במצב הנוכחי.');const service=await currentService(record.serviceId,true);if(!service.priceConfirmed||service.priceAgorot!==record.priceAgorot||service.durationMinutes!==record.duration||service.provider!==record.provider)throw new TrainingError('יש לאשר את המחיר ופרטי השירות. אם המחיר או פרטי המפגש השתנו, יש לבקש הזמנה חדשה.');const raw=textField(p.startsAt,'מועד',40,10);const start=new Date(raw);if(!/Z$|[+-]\d{2}:\d{2}$/.test(raw)||!Number.isFinite(start.getTime())||start.getTime()<=Date.now())throw new TrainingError('יש לבחור מועד עתידי תקין.');const end=new Date(start.getTime()+record.duration*60000).toISOString();set="state='scheduled',starts_at=?,ends_at=?,meeting_url=?,staff_note=?";values=[start.toISOString(),end,externalLink(p.meetingUrl??''),clinical(user)?textField(p.staffNote??'','הנחיות למפגש',1200):record.staffNote];condition=" AND NOT EXISTS(SELECT 1 FROM care_appointments other WHERE other.id!=? AND other.provider=? AND other.state IN ('scheduled','cancel_requested','followup') AND julianday(other.starts_at)<julianday(?) AND julianday(other.ends_at)>julianday(?))";additional=[id,record.provider,end,start.toISOString()];}
     else if(p.action==='cancel'){if(!['requested','scheduled','cancel_requested'].includes(record.state))throw new TrainingError('לא ניתן לבטל במצב הנוכחי.');set="state='cancelled',staff_note=?,payment_state=CASE WHEN payment_state IN ('reported','confirmed') THEN 'refund_pending' ELSE payment_state END";values=[clinical(user)?textField(p.staffNote??'','הודעת ביטול',1200):record.staffNote];}
-    else if(p.action==='followup'){if(record.state!=='scheduled')throw new TrainingError('מעקב זמין לאחר קביעת מפגש.');set="state='followup',staff_note=?";values=[textField(p.staffNote??'','הנחיות מעקב',1200)];}
-    else if(p.action==='noShow'){if(record.state!=='scheduled'||!record.endsAt||record.endsAt>now())throw new TrainingError('אפשר לסמן אי הגעה רק לאחר המועד שאושר.');set="state='no_show'";}
-    else if(p.action==='complete'){if(record.state!=='scheduled'||!record.endsAt||record.endsAt>now())throw new TrainingError('אפשר לסמן סיום רק לאחר המועד שאושר.');set="state='completed'";}
+    else if(p.action==='followup'){if(!canRecordAppointmentOutcome(record))throw new TrainingError('אפשר לסמן צורך במעקב רק לאחר סיום המועד שנקבע.');set="state='followup',staff_note=?";values=[textField(p.staffNote??'','הנחיות מעקב',1200)];}
+    else if(p.action==='noShow'){if(!canRecordAppointmentOutcome(record))throw new TrainingError('אפשר לסמן אי הגעה רק לאחר המועד שאושר.');set="state='no_show'";}
+    else if(p.action==='complete'){if(!canRecordAppointmentOutcome(record))throw new TrainingError('אפשר לסמן סיום רק לאחר המועד שאושר.');set="state='completed'";}
     else if(p.action==='verifyPayment'){if(!['scheduled','completed','no_show'].includes(record.state)||!['reported','unpaid'].includes(record.paymentState)||p.verified!==true)throw new TrainingError('יש לאשר בדיקה של העסקה אצל ספק הסליקה.');set="payment_state='confirmed',payment_reference=?,payment_verified_by=?";values=[textField(p.reference,'אסמכתא שנבדקה',200,3),user.userId];}
     else if(p.action==='markRefunded'){if(record.paymentState!=='refund_pending'||p.verified!==true)throw new TrainingError('יש לאשר ביצוע החזר אצל ספק הסליקה.');set="payment_state='refunded',payment_reference=?,payment_verified_by=?";values=[textField(p.reference,'אסמכתת החזר',200,3),user.userId];}
     else throw new TrainingError('פעולה לא מוכרת.');

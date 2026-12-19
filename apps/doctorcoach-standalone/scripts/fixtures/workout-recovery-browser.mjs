@@ -2,18 +2,18 @@ import assert from 'node:assert/strict';
 import {join} from 'node:path';
 /** Real IndexedDB + actual Page/SetLine/controller, disposable SQLite server. */
 export async function verifyWorkoutRecovery({page,fixture,owner,started,language,width,evidence,setFailure,pausePatch,readCount}) {
- const first=()=>page.locator('.set-line').first(),inputs=()=>first().locator('.smart-set-fields input[type=number]');
+ const first=()=>page.locator('.set-line').first(),inputs=()=>first().locator('.smart-set-fields input:not([type=range])');
  const expand=async()=>{const toggle=page.locator('.session-exercise .exercise-disclosure-toggle').first();if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();};
  const cached=async()=>page.evaluate(async id=>(await window.__workoutDraftTest.loadWorkoutDrafts('client',id)),started.id);
  setFailure(true);
- await inputs().nth(0).fill('33.125');await inputs().nth(1).fill('9');await inputs().nth(3).fill('7');
+ await inputs().nth(0).fill('33.125');await inputs().nth(1).fill('9');await inputs().nth(3).fill('7');await inputs().nth(3).blur();
  await page.waitForFunction(async id=>(await window.__workoutDraftTest.loadWorkoutDrafts('client',id)).some(r=>r.fields.weight===33.125&&r.fields.amount===9&&r.fields.actualRpe===7),started.id);
  await page.waitForTimeout(1300);
  assert.equal((await fixture.training.feed(owner)).active.items[0].results[0].weight,20);
  setFailure('all');await page.reload();
  await page.waitForTimeout(300);assert.equal(await page.locator('.set-line').count(),0,'Unavailable server context cannot display cached workout fields');
  setFailure(true);await page.evaluate(()=>window.dispatchEvent(new Event('online')));await expand();
- await page.waitForFunction(()=>document.querySelector('.set-line .smart-set-fields input[type=number]')?.value==='33.125');
+ await page.waitForFunction(()=>document.querySelector('.set-line .smart-set-fields input:not([type=range])')?.value==='33.125');
  assert.equal(await inputs().nth(1).inputValue(),'9');assert.equal(await inputs().nth(3).inputValue(),'7');
  assert.equal((await fixture.training.feed(owner)).active.items[0].results[0].done,false);
  await page.waitForTimeout(1300);
@@ -25,7 +25,7 @@ export async function verifyWorkoutRecovery({page,fixture,owner,started,language
  setFailure(false);await page.waitForTimeout(1500);
  assert.equal((await fixture.training.feed(owner)).active.items[0].results[0].weight,25,'Conflicting recovered data must not auto-replay');
  assert.equal(await inputs().nth(0).inputValue(),'33.125');
- await inputs().nth(1).fill('8');await page.waitForTimeout(1300);
+ await inputs().nth(1).fill('8');await inputs().nth(1).blur();await page.waitForTimeout(1300);
  assert.equal((await fixture.training.feed(owner)).active.items[0].results[0].weight,25,'Editing a conflicted draft must not silently overwrite another saved field');
  assert.equal((await cached())[0].base.weight,20,'Local edits must not rebase a still-unresolved conflict');
  await page.screenshot({path:join(evidence,`recovery-conflict-${language}-${width}.png`),fullPage:true});
@@ -52,7 +52,7 @@ export async function verifyWorkoutRecovery({page,fixture,owner,started,language
  await page.waitForFunction(()=>window.__workoutController.feed.active.items[0].results[0].weight===45);
  await page.waitForTimeout(100);
  await page.evaluate(()=>window.__releaseDiscard());
- await page.waitForFunction(()=>document.querySelector('.set-line .smart-set-fields input[type=number]')?.value==='45',undefined,{timeout:3000});
+ await page.waitForFunction(()=>document.querySelector('.set-line .smart-set-fields input:not([type=range])')?.value==='45',undefined,{timeout:3000});
  assert.equal((await fixture.training.feed(owner)).active.items[0].results[0].weight,45,'Discard must restore latest server values, not its click-time snapshot');
  assert.equal((await cached()).length,0);
  // Verify the adapter's CAS transaction and exact owner/session index with real IndexedDB.
@@ -60,7 +60,10 @@ export async function verifyWorkoutRecovery({page,fixture,owner,started,language
   const c=window.__workoutDraftTest,context={ownerId:'cas-owner',sessionId:'cas-session',exerciseId:'bench',occurrenceId:'slot',setIndex:0};
   const base={done:false,amount:10,weight:20,actualRpe:null,targetRpe:8,painDuring:null};
   const a={...context,key:c.cachedSetKey(context),revision:'a',updatedAt:1,base,fields:c.setDraftFields({...base,weight:33.125})};
-  await c.rememberWorkoutDraft(a);await c.rememberWorkoutDraft({...a,revision:'b',fields:c.setDraftFields({...base,weight:40})});
+  await c.rememberWorkoutDraft(a);
+  await c.rememberWorkoutDraft({...a,revision:'b',fields:c.setDraftFields({...base,weight:40})},a.revision);
+  await c.rememberWorkoutDraft({...a,revision:'stale'},a.revision);
+  await c.rememberWorkoutDraft({...a,revision:'unseen'});
   await c.acknowledgeWorkoutDraft(a.key,'a');
   const own=await c.loadWorkoutDrafts('cas-owner','cas-session'),foreign=await c.loadWorkoutDrafts('foreign','cas-session');
   await c.clearWorkoutDrafts('cas-owner','cas-session');
@@ -69,7 +72,7 @@ export async function verifyWorkoutRecovery({page,fixture,owner,started,language
  assert.deepEqual(adapter,{revision:'b',weight:40,foreign:0});
  // An online event must not start an older GET snapshot during an acquired PATCH.
  const reads=readCount();pausePatch(true);await inputs().nth(0).fill('26');
- await first().locator('.set-save').click();await page.waitForFunction(()=>document.querySelector('.set-line .smart-set-fields input[type=number]')?.disabled);
+ await first().locator('.set-save').click();await page.waitForFunction(()=>document.querySelector('.set-line .smart-set-fields input:not([type=range])')?.disabled);
  await page.evaluate(()=>window.dispatchEvent(new Event('online')));await page.waitForTimeout(250);
  assert.equal(readCount(),reads,'Online refresh must not overlap an acquired session mutation');
  pausePatch(false);await first().locator('.set-save.saved').waitFor({state:'attached'});await first().locator('[data-completed-summary]').waitFor();

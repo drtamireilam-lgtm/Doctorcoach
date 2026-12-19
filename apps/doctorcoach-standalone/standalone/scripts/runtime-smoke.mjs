@@ -43,15 +43,31 @@ try{
  assert.equal((await (await request('/api/account',undefined,{'oai-authenticated-user-id':'doctor','oai-authenticated-user-email':'doctor@example.test'})).json()).signedIn,false);
  assert.equal((await request('/api/preferences/appearance')).status,401);
  assert.equal((await request('/api/progress/monthly')).status,401);
- assert.equal((await request('/api/training/bootstrap')).status,401);
- await json('/auth/send',{email:'first@example.test'});
+ const legacySignOut=await request('/api/training/bootstrap');
+ assert.equal(legacySignOut.status,401);
+ assert.ok((await legacySignOut.json()).error);
+ const statusOnly={'X-DC-Empty-401':'1'};
+ async function checkSignOut(response){
+  assert.equal(response.status,401);
+  assert.match(response.headers.get('cache-control'),/no-store/);
+  assert.equal((await response.arrayBuffer()).byteLength,0,'avoid buffering a 401 body in WebKit');
+  assert.equal(response.headers.get('content-length'),'0','empty denial must not be a compressed chunked stream');
+ }
+ await checkSignOut(await request('/api/training/bootstrap',undefined,statusOnly));
+ assert.ok((await (await request('/api/progress/monthly',undefined,statusOnly)).json()).error);
+ const initialSend=await json('/auth/send',{email:'first@example.test'});
  const pending=await json('/auth/pending',{});
  assert.equal(pending.pending,true);assert.equal(pending.email,'first@example.test');
  assert.ok(pending.resendAt>Date.now());
- assert.equal((await request('/auth/verify',{code:'999999'})).status,401);
- assert.equal((await json('/auth/verify',{code:'123456'})).linked,false);
+ assert.ok(initialSend.challengeContext);
+ assert.equal(pending.challengeContext,initialSend.challengeContext);
+ assert.equal((await request('/auth/verify',{code:'999999',challengeContext:pending.challengeContext})).status,401);
+ const firstOffer=await json('/auth/verify',{code:'123456',challengeContext:pending.challengeContext});
+ assert.equal(firstOffer.linked,false);
+ assert.equal(firstOffer.email,'first@example.test');
+ assert.match(firstOffer.registrationContext,/^[a-f0-9]{64}$/);
  assert.deepEqual(await json('/auth/pending',{}),{pending:false});
- await json('/auth/register',{confirmed:true});
+ await json('/auth/register',{confirmed:true,registrationContext:firstOffer.registrationContext});
  const firstCookies=cookies,account=await json('/api/account');
  const initialAppearance=await json('/api/preferences/appearance');
  assert.equal(initialAppearance.appearance,null);assert.equal(initialAppearance.version,0);assert.match(initialAppearance.ownerId,/^dc:/);
@@ -79,7 +95,11 @@ try{
  const initialIntake=await json('/api/onboarding');assert.equal(initialIntake.intake,null);assert.equal(initialIntake.firstWeek.ownerId,owner);
  assert.equal((await request('/api/training',{requestId:randomUUID(),before:0})).status,403);
  const consentChoices=Object.fromEntries(consents.map(c=>[c.id,c.required||c.id==='media']));
- const intakePayload={answers:{name:'Synthetic trainee',phone:'0500000000',care_path:'independent',current_injury:'no',red_flags:['none'],age:35,medical_history:['אין מחלות רקע משמעותיות'],training_frequency:'3–4',training_style:['Powerlifting'],specific_goals:['העלאת כוח']},version:0,complete:true,consents:consentChoices,consentRevision:revision,teamEmails:[],teamGrants:[]};
+ const intakePayload={expectedOwnerId:initialIntake.firstWeek.ownerId,answers:{name:'Synthetic trainee',phone:'0500000000',care_path:'independent',current_injury:'no',red_flags:['none'],age:35,medical_history:['אין מחלות רקע משמעותיות'],training_frequency:'3–4',training_style:['Powerlifting'],specific_goals:['העלאת כוח']},version:0,complete:true,consents:consentChoices,consentRevision:revision,teamEmails:[],teamGrants:[]};
+ for(const expectedOwnerId of [undefined,'synthetic-other']){
+  assert.equal((await request('/api/onboarding',{...intakePayload,expectedOwnerId})).status,403);
+ }
+ assert.deepEqual(await json('/api/onboarding'),initialIntake);
  assert.equal((await request('/api/onboarding',{...intakePayload,consents:{...consentChoices,health:false}})).status,400);
  assert.equal((await json('/api/onboarding')).intake,null);
  const completedIntake=await json('/api/onboarding',intakePayload);
@@ -101,9 +121,17 @@ try{
  const calendarHttp=await request(calendarUrl);assert.equal(calendarHttp.status,200);assert.match(calendarHttp.headers.get('cache-control'),/no-store/);
  const calendarLoaded=await calendarHttp.json();assert.equal(calendarLoaded.entries.length,1);assert.equal(calendarLoaded.entries[0].reminder,true);
  assert.equal(calendarLoaded.actual.length,0);assert.equal((await request('/api/training-calendar',calendarPayload)).status,409);
- await json('/api/training-calendar',{action:'delete',day:calendarDay,version:1,confirmed:true,expectedOwnerId:owner});
+ const removePlan={action:'delete',day:calendarDay,version:1,entryId:calendarLoaded.entries[0].id,confirmed:true,expectedOwnerId:owner};
+ await json('/api/training-calendar',removePlan);
+ await json('/api/training-calendar',{...calendarPayload,kind:'rest',dayId:null,reminder:false});
+ const replacementPlan=(await json(calendarUrl)).entries[0];
+ assert.notEqual(replacementPlan.id,removePlan.entryId);
+ assert.equal(replacementPlan.version,removePlan.version);
+ assert.equal((await request('/api/training-calendar',removePlan)).status,409,'old tab must not remove the replacement');
+ assert.deepEqual((await json(calendarUrl)).entries,[replacementPlan]);
+ await json('/api/training-calendar',{...removePlan,entryId:replacementPlan.id});
  assert.equal((await json(calendarUrl)).entries.length,0);
- console.log('PASS: built calendar HTTP owner binding, persistence, no-store, version conflict and deletion.');
+ console.log('PASS: built calendar HTTP owner binding, persistence, no-store, stale replacement conflict and confirmed deletion.');
 
  await json('/api/program',{occurrenceId:randomUUID(),exerciseId:'leg-press',sets:2,reps:10,weight:105*.45359237,load:{sourceValue:105,sourceUnit:'lb',basis:'total'},unit:'reps',notes:''});
  await json('/api/program',{occurrenceId:randomUUID(),exerciseId:'adduction',sets:2,reps:10,weight:135*.45359237,load:{sourceValue:135,sourceUnit:'lb',basis:'per-side'},unit:'reps',notes:''});
@@ -116,6 +144,39 @@ try{
  assert.deepEqual(bootstrap.program,await json('/api/program'));assert.deepEqual(bootstrap.feed,await json('/api/training'));
  assert.deepEqual(bootstrap.logs,(await json('/api/logs')).logs);assert.deepEqual(bootstrap.favorites,(await json('/api/favorites')).favorites);
  console.log('PERFORMANCE: four authenticated read responses match one owner-scoped uncached bootstrap',bootstrapHttp.headers.get('server-timing'));
+ for(const path of ['/api/program','/api/logs','/api/favorites']){
+  const read=await request(path,undefined,{'X-DC-Training-Owner':'other-synthetic'});
+  assert.equal(read.status,200);
+  assert.equal(read.headers.get('X-DC-Training-Owner'),encodeURIComponent(owner));
+  assert.match(read.headers.get('cache-control'),/private, no-store/);
+ }
+ console.log('PASS: all split training reads identify the authenticated owner and ignore client-supplied identity.');
+ const currentOwner={'X-DC-Training-Owner':encodeURIComponent(owner)};
+ assert.equal((await request('/api/program',loadProgram.items[2],currentOwner,'POST')).status,200);
+ // A stale tab still displays a different synthetic account. Use the valid
+ // current cookie and verify rejection before any mutation or session lookup.
+ const staleOwner={'X-DC-Training-Owner':'other-synthetic'};
+ for(const [url,method,payload] of [
+  ['/api/favorites','PUT',{exerciseId:'goblet',favorite:true}],
+  ['/api/program','POST',loadProgram.items[0]],
+  ['/api/program','DELETE',{exerciseId:'goblet',occurrenceId:firstOccurrence}],
+  ['/api/program','PATCH',{mode:'fixed',version:bootstrap.program.workoutPreference.version}],
+  ['/api/training','POST',{requestId:randomUUID(),before:0}],
+  ['/api/training','PATCH',{action:'cancel',id:'unrelated',version:1}],
+  ['/api/training/corrections','PATCH',{sessionId:'unrelated',version:1}],
+ ]){
+  const denied=await request(url,payload,staleOwner,method);
+  assert.equal(denied.status,401,method+' '+url+' must reject an account change');
+  assert.match(denied.headers.get('cache-control'),/no-store/);
+  assert.deepEqual(Object.keys(await denied.json()),['error']);
+  await checkSignOut(await request(url,payload,{...staleOwner,...statusOnly},method));
+ }
+ const checked=await json('/api/training/bootstrap');
+ assert.deepEqual(checked.favorites,bootstrap.favorites);
+ assert.deepEqual(checked.feed,bootstrap.feed);
+ assert.deepEqual(checked.program.items,bootstrap.program.items);
+ assert.deepEqual(checked.program.workoutPreference,bootstrap.program.workoutPreference);
+ console.log('PASS: stale training owner rejected before all seven writes and original account state unchanged.');
  // Smart Exercise 15: an isolated cancelled synthetic workout keeps the existing
  // completed-workout assertions unchanged. Test the built HTTP path and actual D1.
  let swapSession=(await json('/api/training',{requestId:randomUUID(),before:0})).session;
@@ -175,21 +236,35 @@ try{
  assert.equal((await json('/api/training/corrections?session='+session.id)).session.id,session.id);
  assert.equal((await request('/api/training/corrections',{...liveCorrection,weight:102},{},'PATCH')).status,409);
  // Real authenticated HTTP path for retrospective creation and owner-only correction.
- assert.equal((await request('/api/training/retrospective',undefined,{origin:'https://foreign.example.test'},'PATCH')).status,403);
+ assert.equal((await request('/api/training/retrospective',undefined,{...currentOwner,origin:'https://foreign.example.test'},'PATCH')).status,403);
  const retroPayload={requestId:randomUUID(),version:0,source:'free',date:'2026-10-20',time:'19:45',durationMinutes:null,before:null,after:null,note:'',exercises:[{id:randomUUID(),exerciseId:'goblet',name:'',sets:[{done:true,amount:8,weight:33.125,actualRpe:7}]}]};
- const retro=await json('/api/training/retrospective',retroPayload);
- const retroContext=await json('/api/training/retrospective?session='+retro.id);
+ for(const headers of [staleOwner,{}])for(const method of ['GET','PUT','POST','PATCH']){
+  const denied=await request('/api/training/retrospective',method==='GET'?undefined:retroPayload,headers,method);
+  assert.equal(denied.status,401);
+  assert.match(denied.headers.get('cache-control'),/private, no-store/);
+  assert.equal(denied.headers.has('X-DC-Training-Owner'),false);
+ }
+ assert.equal((await db.prepare('SELECT count(*) AS n FROM retrospective_workout_drafts WHERE owner_id=?').bind(owner).first()).n,0);
+ assert.equal((await db.prepare('SELECT count(*) AS n FROM training_sessions WHERE id=?').bind(retroPayload.requestId).first()).n,0);
+ const retroJson=async(url,body,method)=>{
+  const response=await request(url,body,currentOwner,method);
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('X-DC-Training-Owner'),encodeURIComponent(owner));
+  return response.json();
+ };
+ const retro=await retroJson('/api/training/retrospective',retroPayload);
+ const retroContext=await retroJson('/api/training/retrospective?session='+retro.id);
  const retroEdit={...retroContext.draft,date:'2026-10-21',time:'00:30',note:'Synthetic correction'};
  retroEdit.exercises[0].sets[0].weight=35.5;
- const retroResponse=await request('/api/training/retrospective',retroEdit,{},'PATCH');
+ const retroResponse=await request('/api/training/retrospective',retroEdit,currentOwner,'PATCH');
  assert.equal(retroResponse.status,200);assert.match(retroResponse.headers.get('cache-control'),/no-store/);
  const correctedRetro=await retroResponse.json();
  assert.equal(correctedRetro.id,retro.id);assert.equal(correctedRetro.startedAt,'2026-10-20T21:30:00.000Z');
  assert.equal(correctedRetro.retrospective.recordedAt,retro.retrospective.recordedAt);
  assert.equal(correctedRetro.items[0].results[0].weight,35.5);
- assert.equal((await json('/api/training/retrospective',retroEdit,'PATCH')).version,correctedRetro.version);
+ assert.equal((await retroJson('/api/training/retrospective',retroEdit,'PATCH')).version,correctedRetro.version);
  assert.equal((await db.prepare('SELECT count(*) AS n FROM retrospective_workout_revisions WHERE session_id=?').bind(retro.id).first()).n,1);
- assert.equal((await request('/api/training/retrospective',{...retroEdit,note:'stale'},{},'PATCH')).status,409);
+ assert.equal((await request('/api/training/retrospective',{...retroEdit,note:'stale'},currentOwner,'PATCH')).status,409);
  const monthResponse=await request('/api/progress/monthly?month=2026-10');
  assert.equal(monthResponse.status,200);assert.match(monthResponse.headers.get('cache-control'),/no-store/);
  const month=await monthResponse.json();assert.equal(month.ownerId,owner);assert.equal(month.current.workouts,1);
@@ -204,14 +279,27 @@ try{
  await db.prepare("INSERT INTO private_documents(id,client_id,uploader_id,uploader_name,purpose,channel,category,filename,mime,bytes,object_key,status,created_at) VALUES(?,?,?,'Synthetic','medical','','other','report.pdf','application/pdf',?,?,'ready',?)").bind(document,owner,owner,pdf.length,docKey,at).run();
  await bucket.put(docKey,pdf,{httpMetadata:{contentType:'application/pdf'},customMetadata:{fixture:'private'}});
  download=await request('/api/documents/'+document);assert.equal(download.status,200);assert.deepEqual(new Uint8Array(await download.arrayBuffer()),pdf);
- cookies='';await json('/auth/send',{email:'second@example.test'});await json('/auth/verify',{code:'123456'});await json('/auth/register',{confirmed:true});
+ cookies='';const secondSend=await json('/auth/send',{email:'second@example.test'});
+ assert.equal((await request('/auth/verify',{code:'123456',challengeContext:initialSend.challengeContext})).status,412);
+ assert.equal((await json('/auth/pending',{})).challengeContext,secondSend.challengeContext);
+ const secondOffer=await json('/auth/verify',{code:'123456',challengeContext:secondSend.challengeContext});
+ async function verifyEmail(email){
+  const {challengeContext}=await json('/auth/send',{email});
+  await json('/auth/verify',{code:'123456',challengeContext});
+ }
+ assert.equal((await request('/auth/register',{confirmed:true,registrationContext:firstOffer.registrationContext})).status,412);
+ assert.equal((await json('/auth/status',{})).linked,false);
+ await json('/auth/register',{confirmed:true,registrationContext:secondOffer.registrationContext});
  assert.equal((await json('/api/training')).stats.total,0);
- assert.notEqual((await json('/api/training')).ownerId,owner);
+ const secondFeedOwner=(await json('/api/training')).ownerId;
+ assert.notEqual(secondFeedOwner,owner);
+ const secondTrainingOwner={'X-DC-Training-Owner':encodeURIComponent(secondFeedOwner)};
+ assert.equal((await request('/api/training/retrospective',undefined,currentOwner)).status,401);
  assert.equal((await request('/api/training/corrections?session='+session.id)).status,404);
  assert.ok([403,404].includes((await request('/api/training/corrections',liveCorrection,{},'PATCH')).status));
- assert.equal((await request('/api/training/retrospective?session='+retro.id)).status,404);
+ assert.equal((await request('/api/training/retrospective?session='+retro.id,undefined,secondTrainingOwner)).status,404);
  assert.equal((await json('/api/progress/monthly?month=2026-10')).current.workouts,0);
- assert.ok([403,404].includes((await request('/api/training/retrospective',retroEdit,{},'PATCH')).status));
+ assert.ok([403,404].includes((await request('/api/training/retrospective',retroEdit,secondTrainingOwner,'PATCH')).status));
  const secondAppearance=await json('/api/preferences/appearance?userId=forged-other');
  assert.equal(secondAppearance.appearance,null);assert.equal(secondAppearance.version,0);assert.notEqual(secondAppearance.ownerId,initialAppearance.ownerId);
  assert.ok([403,404].includes((await request('/api/media/'+video)).status));
@@ -229,8 +317,8 @@ try{
   for(const consent of ['terms','privacy','health','team','media'])await db.prepare('INSERT OR IGNORE INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,?,?,1,?)').bind('runtime-'+id+'-'+consent,id,consent,revision,at).run();
  }
  const linkedLogin=async(email,principal)=>{
-  cookies='';await json('/auth/send',{email});await json('/auth/verify',{code:'123456'});
-  assert.equal((await request('/auth/register',{confirmed:true})).status,409,'staff email cannot self-register');
+  cookies='';await verifyEmail(email);
+  assert.equal((await request('/auth/register',{confirmed:true,registrationContext:(await json('/auth/status',{})).registrationContext})).status,409,'staff email cannot self-register');
   const time=Date.now(),proof=await signLink({iss:'sites:synthetic-old',aud:origin,sub:principal,target:await subjectFor(email),email,nonce:randomUUID()+randomUUID(),iat:time,exp:time+300000},legacyPrivate);
   await json('/auth/link/inspect',{proof});await json('/auth/link',{proof,confirmed:true});
   assert.equal((await request('/auth/link',{proof,confirmed:true})).status,409,'link proof cannot be replayed');
@@ -308,13 +396,41 @@ try{
  console.log('PASS: built HTTP legacy account linking, replay denial, reserved staff registration denial, trainee/coach/doctor/admin roles, independent coach rosters, cross-coach read/write/progress denial, medical redaction, private media permissions and immediate revocation.');
 
  // Consultation lifecycle through built HTTP; all records and Google traffic remain synthetic.
- const makeConsultation=async()=>{cookies=firstCookies;return (await json('/api/appointments',{action:'create',id:randomUUID(),serviceId:'medical-video',expectedPrice:30000,clientName:'SYNTHETIC CONSULTATION',preference:'SYNTHETIC PRIVATE PREFERENCE'})).appointment;};
+ cookies=firstCookies;
+ const appointmentOwner=(await json('/api/appointments')).ownerId;
+ assert.equal(appointmentOwner,owner);
+ cookies=secondCookies;
+ const staleDraft={action:'create',expectedOwnerId:appointmentOwner,id:randomUUID(),serviceId:'medical-video',expectedPrice:30000,clientName:'SYNTHETIC STALE',preference:'Private draft'};
+ assert.equal((await request('/api/appointments',staleDraft)).status,401);
+ assert.equal(await db.prepare('SELECT id FROM care_appointments WHERE id=?').bind(staleDraft.id).first(),null);
+ const makeConsultation=async()=>{cookies=firstCookies;return (await json('/api/appointments',{action:'create',expectedOwnerId:appointmentOwner,id:randomUUID(),serviceId:'medical-video',expectedPrice:30000,clientName:'SYNTHETIC CONSULTATION',preference:'SYNTHETIC PRIVATE PREFERENCE'})).appointment;};
  let consultation=await makeConsultation();assert.equal(consultation.state,'requested');
  cookies=coachACookies;assert.equal((await request('/api/appointments?manage=1&view=history')).status,403);
  cookies=doctorCookies;assert.equal((await json('/api/appointments?manage=1&view=active')).pendingCount,1);
+ const staffSearch=async q=>request('/api/appointments?manage=1&view=active&search=1',undefined,{'X-DC-Search':new URLSearchParams({q}).toString()});
+ assert.deepEqual((await (await staffSearch('synthetic consultation')).json()).appointments.map(a=>a.id),[consultation.id]);
+ assert.deepEqual((await (await staffSearch('חיפוש ללא התאמה')).json()).appointments,[]);
  const approve=async(a,days)=>{cookies=doctorCookies;return json('/api/appointments',{action:'schedule',id:a.id,version:a.version,startsAt:new Date(Date.now()+days*86400000).toISOString()});};
  let approval=await approve(consultation,20);consultation=approval.appointment;assert.equal(approval.calendarSync.status,'disabled');assert.equal(consultation.state,'scheduled');
  consultation=(await approve(consultation,21)).appointment;
+ // The trainee must be able to reach an older scheduled visit even after many closures.
+ await db.prepare(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<50)
+   INSERT INTO care_appointments(id,client_id,client_name,service_id,title,provider,duration,price_agorot,preference,state,created_at,updated_at)
+   SELECT 'page-test-' || n,?,'Synthetic','medical-video','Synthetic','tamir',30,30000,'','cancelled',?,? FROM seq`)
+   .bind(owner,consultation.startsAt,consultation.startsAt).run();
+ cookies=firstCookies;
+ const myVisits=await json('/api/appointments');
+ assert.equal(myVisits.appointments[0].id,consultation.id);
+ assert.equal(myVisits.appointments.length,50);assert.equal(myVisits.nextOffset,50);
+ const olderVisits=await json('/api/appointments?offset=50');
+ assert.equal(olderVisits.nextOffset,null);assert.equal(olderVisits.appointments.length,1);
+ assert.equal(new Set([...myVisits.appointments,...olderVisits.appointments].map(a=>a.id)).size,51);
+ assert.equal((await request('/api/appointments?offset=-1')).status,400);
+ cookies=secondCookies;
+ assert.deepEqual((await json('/api/appointments?offset=50')).appointments,[]);
+ assert.equal((await json('/api/appointments')).nextOffset,null);
+ await db.prepare("DELETE FROM care_appointments WHERE client_id=? AND id LIKE 'page-test-%'").bind(owner).run();
+ cookies=doctorCookies;
  consultation=(await json('/api/appointments',{action:'cancel',id:consultation.id,version:consultation.version})).appointment;
  assert.equal(consultation.state,'cancelled');assert.equal((await json('/api/appointments?manage=1&view=history&status=cancelled&query=SYNTHETIC')).appointments.length,1);
  for(const action of ['complete','noShow']){
@@ -325,7 +441,12 @@ try{
   assert.ok(!(await json('/api/appointments?manage=1&view=active')).appointments.some(row=>row.id===a.id));
   assert.ok((await json('/api/appointments?manage=1&view=history&from=2000-01-01&to=2000-01-01')).appointments.some(row=>row.id===a.id));
  }
- assert.equal((await db.prepare('SELECT COUNT(*) n FROM appointment_status_history').first()).n,9);
+ // Synthetic history inserts also generate append-only audit rows.
+ const transitions=await db.prepare(`SELECT COUNT(*) AS total,
+    SUM(CASE WHEN appointment_id LIKE 'page-test-%' THEN 1 ELSE 0 END) AS seeded
+    FROM appointment_status_history`).first();
+ assert.equal(transitions.seeded,50);
+ assert.equal(transitions.total-transitions.seeded,9);
  console.log('PASS: built HTTP consultations request, pending count, approval, disabled Calendar, reschedule, cancel, explicit completion/no-show, scoped history/date search, transition audit and coach denial.');
 
  // Smart Import 3: actual built API + local D1 only; these are synthetic rows, not the missing user workbook.
@@ -365,13 +486,27 @@ try{
  const recoveryAt=dayOffset=>new Date(Date.parse(calendarDay+'T12:00:00Z')+dayOffset*86400000).toISOString().slice(0,10);
  const recoveryIds=[];
  cookies=firstCookies;
+ const wellnessPage=await json('/api/wellness');
+ assert.equal(wellnessPage.viewerId,owner);
+ assert.equal(wellnessPage.ownerId,owner);
+ const staleReadiness={id:randomUUID(),kind:'readiness',day:calendarDay,version:0,data:{sleep:7,energy:6,stress:3}};
+ cookies=secondCookies;
+ for(const expectedViewerId of [wellnessPage.viewerId,undefined]){
+  const rejected=await request('/api/wellness',{...staleReadiness,expectedViewerId});
+  assert.equal(rejected.status,401);
+  assert.match(rejected.headers.get('cache-control'),/private, no-store/);
+  assert.deepEqual(Object.keys(await rejected.json()),['error']);
+ }
+ assert.equal((await db.prepare('SELECT count(*) n FROM wellness_records WHERE id=?').bind(staleReadiness.id).first()).n,0);
+ console.log('PASS: changed session and unbound readiness form rejected without a wellness record.');
+ cookies=firstCookies;
  for(const offset of [-13,-12,-11,-6,-5,0]){
   const id=randomUUID();recoveryIds.push(id);
-  const daily={id,kind:'readiness',day:recoveryAt(offset),version:0,data:{sleep:7,energy:6,stress:3,note:'SYNTHETIC PRIVATE RECOVERY NOTE',fatigue:offset<=-7?2:6,soreness:0,sleepQuality:8,recovery:5}};
+  const daily={id,expectedViewerId:wellnessPage.viewerId,kind:'readiness',day:recoveryAt(offset),version:0,data:{sleep:7,energy:6,stress:3,note:'SYNTHETIC PRIVATE RECOVERY NOTE',fatigue:offset<=-7?2:6,soreness:0,sleepQuality:8,recovery:5}};
   assert.ok((await json('/api/wellness',daily)).records.some(r=>r.id===id&&r.data.fatigue===daily.data.fatigue));
  }
  const recoveryToday=(await json('/api/wellness')).records.find(r=>r.id===recoveryIds.at(-1));assert.equal(recoveryToday.data.soreness,0);
- await json('/api/wellness',{id:recoveryToday.id,kind:'readiness',day:calendarDay,version:recoveryToday.version,data:{sleep:7,energy:7,stress:3,note:'SYNTHETIC PRIVATE RECOVERY NOTE'}});
+ await json('/api/wellness',{expectedViewerId:wellnessPage.viewerId,id:recoveryToday.id,kind:'readiness',day:calendarDay,version:recoveryToday.version,data:{sleep:7,energy:7,stress:3,note:'SYNTHETIC PRIVATE RECOVERY NOTE'}});
  assert.equal((await json('/api/wellness')).records.find(r=>r.id===recoveryToday.id).data.fatigue,6);
  cookies=doctorCookies;const recoveryDecision=(await json(decisionUrl)).clients.find(c=>c.clientId===owner).recovery;
  assert.equal(recoveryDecision.reportDays,6);assert.equal(recoveryDecision.fatigue.change,4);assert.ok(!JSON.stringify(recoveryDecision).includes('SYNTHETIC PRIVATE RECOVERY NOTE'));
@@ -412,14 +547,14 @@ try{
 
 
  // Exercise actual D1 rollback, not only the SQLite test adapter.
- cookies='';await json('/auth/send',{email:'rollback@example.test'});await json('/auth/verify',{code:'123456'});
+ cookies='';await verifyEmail('rollback@example.test');
  await db.exec("CREATE TRIGGER runtime_fail_registration BEFORE INSERT ON dc_identity_details WHEN NEW.legacy=0 BEGIN SELECT RAISE(ABORT,'synthetic registration failure'); END;");
- assert.notEqual((await request('/auth/register',{confirmed:true})).status,200);
+ assert.notEqual((await request('/auth/register',{confirmed:true,registrationContext:(await json('/auth/status',{})).registrationContext})).status,200);
  assert.equal((await json('/auth/status',{})).linked,false);
  assert.equal((await db.prepare('SELECT COUNT(*) n FROM dc_identity_aliases WHERE subject=?').bind(await subjectFor('rollback@example.test')).first()).n,0);
  await db.exec('DROP TRIGGER runtime_fail_registration;');
- await json('/auth/register',{confirmed:true});assert.equal((await json('/auth/status',{})).linked,true);
- cookies='';await json('/auth/send',{email:'link-rollback@example.test'});await json('/auth/verify',{code:'123456'});
+ await json('/auth/register',{confirmed:true,registrationContext:(await json('/auth/status',{})).registrationContext});assert.equal((await json('/auth/status',{})).linked,true);
+ cookies='';await verifyEmail('link-rollback@example.test');
  const linkTime=Date.now(),retryProof=await signLink({iss:'sites:synthetic-old',aud:origin,sub:'legacy-rollback',target:await subjectFor('link-rollback@example.test'),email:'link-rollback@example.test',nonce:randomUUID()+randomUUID(),iat:linkTime,exp:linkTime+300000},legacyPrivate);
  await db.exec("CREATE TRIGGER runtime_fail_link BEFORE INSERT ON dc_legacy_link_receipts BEGIN SELECT RAISE(ABORT,'synthetic link failure'); END;");
  assert.notEqual((await request('/auth/link',{proof:retryProof,confirmed:true})).status,200);
@@ -440,12 +575,19 @@ try{
  assert.equal((await request('/api/user-management',managementChange(owner,1,{coachId:'legacy-coach-b'}))).status,403);
  cookies=doctorCookies;await json('/api/user-management',managementChange(owner,1));
  cookies=coachBCookies;assert.equal((await request('/api/care/team?client='+encodeURIComponent(owner))).status,403);
+ const checkRestrictedSave=async()=>{
+  const rejected=await request('/api/training',{action:'set'},{},'PATCH');
+  assert.equal(rejected.status,403);
+  assert.equal(rejected.headers.get('X-DC-Workspace-Restricted'),'1');
+  assert.equal(rejected.headers.get('Cache-Control'),'no-store');
+ };
  cookies=doctorCookies;await json('/api/user-management',{action:'secretary',userId:'legacy-coach-b',version:1,secretary:true,confirmed:true,operationId:randomUUID()});
  cookies=coachBCookies;assert.equal((await json('/api/user-management')).permission,'secretary');const administrativeHistory=await json('/api/appointments?manage=1&view=history');assert.equal(administrativeHistory.canComplete,false);assert.ok(administrativeHistory.appointments.every(a=>!a.preference&&!a.staffNote&&!a.feedbackMessage&&!a.feedbackResponse));assert.equal((await request('/api/messages')).status,403);
+ await checkRestrictedSave();
  cookies=doctorCookies;await json('/api/user-management',{action:'secretary',userId:'legacy-coach-b',version:2,secretary:false,confirmed:true,operationId:randomUUID()});
  cookies=coachBCookies;assert.equal((await request('/api/user-management')).status,403);
  cookies=doctorCookies;await json('/api/user-management',managementChange(owner,2,{status:'inactive'}));
- cookies=firstCookies;assert.equal((await request('/api/training')).status,403);assert.equal((await request('/api/media/'+video)).status,403);
+ cookies=firstCookies;await checkRestrictedSave();assert.equal((await request('/api/training')).status,403);assert.equal((await request('/api/media/'+video)).status,403);
  cookies=doctorCookies;await json('/api/user-management',managementChange(owner,3));
  cookies=firstCookies;assert.equal((await request('/api/training')).status,200);
  // Built Worker HTTP guidance changes, independently of the component harness.
@@ -463,15 +605,56 @@ try{
  // Actual built HTTP routes + real local D1 + synthetic Google failure/retry/readback.
  const calendarBindings={DOCTORCOACH_CALENDAR_TEST_ENABLED:'true',DOCTORCOACH_CALENDAR_ID:'synthetic@group.calendar.google.com',DOCTORCOACH_CALENDAR_CLIENT_ID:'synthetic-client',DOCTORCOACH_CALENDAR_OWNER_EMAIL:'doctor@example.test',DOCTORCOACH_CALENDAR_ENCRYPTION_KEY:Buffer.alloc(32,19).toString('base64url')};
  await control('bindings',{bindings:{DC_USER_MANAGEMENT_ENABLED:'true',...calendarBindings}});
- const calendarDb=await mf.getD1Database('DB','runtime-app'),calendar=googleCalendarStore(calendarDb,{clientId:'synthetic-client',ownerEmail:'doctor@example.test',adminEmails:'doctor@example.test',encryptionKey:calendarBindings.DOCTORCOACH_CALENDAR_ENCRYPTION_KEY,origin,calendarId:calendarBindings.DOCTORCOACH_CALENDAR_ID},providerFetch);
+ const calendarDb=await mf.getD1Database('DB','runtime-app');
+ const calendarConfig={clientId:'synthetic-client',ownerEmail:'doctor@example.test',adminEmails:'doctor@example.test',encryptionKey:calendarBindings.DOCTORCOACH_CALENDAR_ENCRYPTION_KEY,origin,calendarId:calendarBindings.DOCTORCOACH_CALENDAR_ID};
+ const calendar=googleCalendarStore(calendarDb,calendarConfig,providerFetch);
  const calendarOwner={userId:'legacy-doctor',email:'doctor@example.test'};await calendar.credentials(calendarOwner,'SYNTHETIC-CLIENT-SECRET',0);const begin=await calendar.begin(calendarOwner);await calendar.finish(calendarOwner,begin.state,begin.state,'SYNTHETIC-CODE');
  let live=await makeConsultation();cookies=doctorCookies;await control('calendarFailure',{value:true});let outcome=await json('/api/appointments',{action:'schedule',id:live.id,version:live.version,startsAt:new Date(Date.now()+40*86400000).toISOString()});live=outcome.appointment;assert.equal(live.state,'scheduled');assert.equal(outcome.calendarSync.status,'error');
  assert.equal((await request('/api/appointments',{action:'retryCalendar',id:live.id,version:[live.version]})).status,400);const beforeRetry=(await providerState()).creates;await control('calendarFailure',{value:false});outcome=await json('/api/appointments',{action:'retryCalendar',id:live.id,version:live.version});assert.equal(outcome.calendarSync.status,'synced');assert.equal((await providerState()).creates-beforeRetry,1);await json('/api/appointments',{action:'retryCalendar',id:live.id,version:live.version});assert.equal((await providerState()).creates-beforeRetry,1);
  const receipt=await calendarDb.prepare('SELECT event_id,last_synced_at,last_attempt_at FROM google_calendar_sync WHERE appointment_id=?').bind(live.id).first();assert.ok(receipt.event_id);assert.ok(receipt.last_synced_at);assert.ok(receipt.last_attempt_at);const event=new Map((await providerState()).events).get(receipt.event_id);assert.equal(event.summary,'DoctorCoach — ייעוץ רפואי');assert.equal(event.start.timeZone,'Asia/Jerusalem');assert.ok(!JSON.stringify(event).includes('SYNTHETIC PRIVATE'));
  outcome=await json('/api/appointments',{action:'schedule',id:live.id,version:live.version,startsAt:new Date(Date.now()+41*86400000).toISOString()});live=outcome.appointment;assert.equal(outcome.calendarSync.status,'synced');assert.equal(new Map((await providerState()).events).get(receipt.event_id).start.dateTime,live.startsAt);assert.equal((await providerState()).creates-beforeRetry,1);
  cookies=coachBCookies;assert.equal((await request('/api/appointments',{action:'retryCalendar',id:live.id,version:live.version})).status,403);cookies=firstCookies;assert.equal((await request('/api/appointments',{action:'retryCalendar',id:live.id,version:live.version})).status,403);
- cookies=doctorCookies;outcome=await json('/api/appointments',{action:'cancel',id:live.id,version:live.version});assert.equal(outcome.calendarSync.status,'synced');assert.equal(new Map((await providerState()).events).has(receipt.event_id),false);
+ cookies=doctorCookies;
+ await control('wrongCancellationReceipt',{id:receipt.event_id});
+ outcome=await json('/api/appointments',{action:'cancel',id:live.id,version:live.version});
+ assert.equal(outcome.appointment.state,'cancelled');
+ assert.equal(outcome.calendarSync.status,'error','a different event cannot confirm cancellation');
+ const historyStatus=async()=>(await json('/api/appointments?manage=1&view=history&status=cancelled')).appointments.find(a=>a.id===live.id).calendarStatus;
+ assert.equal(await historyStatus(),'error');
+ const retry=await json('/api/appointments',{action:'retryCalendar',id:live.id,version:outcome.appointment.version});
+ assert.equal(retry.appointment.state,'cancelled');
+ assert.equal(retry.calendarSync.status,'synced');
+ assert.equal(await historyStatus(),'synced');
+ assert.equal((await providerState()).creates-beforeRetry,1);
+ assert.equal(new Map((await providerState()).events).has(receipt.event_id),false);
+ console.log('PASS: mismatched cancellation receipt stayed unverified in history until an explicit retry confirmed absence.');
  console.log('PASS: built Worker Calendar approval failure, explicit retry and readback receipt, repeated retry without duplicate, reschedule same event, cancellation, coach/client denial. Google and every identity are SYNTHETIC; no live event created.');
+ // Interleave a second authenticated HTTP action with the provider lookup.
+ // Both operations use the same local D1 queue and the synthetic provider.
+ const raced=await makeConsultation();
+ cookies=doctorCookies;
+ await control('calendarFailure',{value:true});
+ const scheduledRace=await json('/api/appointments',{action:'schedule',id:raced.id,version:raced.version,startsAt:new Date(Date.now()+43*86400000).toISOString()});
+ assert.equal(scheduledRace.calendarSync.status,'error');
+ await control('calendarFailure',{value:false});
+ const createsBeforeCancel=(await providerState()).creates;
+ let cancellation;
+ const duringLookup=googleCalendarStore(calendarDb,calendarConfig,async(url,init)=>{
+  const response=await providerFetch(url,init);
+  if(!cancellation&&url.includes('/events/')&&(init.method??'GET')==='GET'){
+   cancellation=await json('/api/appointments',{action:'cancel',id:raced.id,version:scheduledRace.appointment.version});
+  }
+  return response;
+ });
+ assert.equal((await duringLookup.sync(raced.id)).status,'pending');
+ assert.equal(cancellation.appointment.state,'cancelled');
+ assert.equal(cancellation.calendarSync.status,'pending');
+ assert.equal((await providerState()).creates,createsBeforeCancel);
+ const reconciled=await json('/api/appointments',{action:'retryCalendar',id:raced.id,version:cancellation.appointment.version});
+ assert.equal(reconciled.calendarSync.status,'synced');
+ assert.equal((await providerState()).creates,createsBeforeCancel);
+ assert.equal((await providerState()).events.length,0);
+ console.log('PASS: authenticated cancellation during synthetic Calendar lookup prevented event creation and the newest version synced.');
  cookies=firstCookies;assert.deepEqual((await json('/api/preferences/appearance')).appearance,{mode:'light',palette:'pink'});await json('/auth/refresh',{});const beforeLogout=cookies;await json('/auth/logout',{});cookies=beforeLogout;
  assert.equal((await request('/auth/status',{})).status,401);assert.equal((await json('/api/account')).signedIn,false);
  assert.deepEqual((await providerState()).blocked,[]);

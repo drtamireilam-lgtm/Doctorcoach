@@ -12,12 +12,17 @@ export function LanguageProvider({children}:{children:ReactNode}) {
   };
   useEffect(()=>{
     const query=new URLSearchParams(location.search).get('lang');
-    const saved=localStorage.getItem('doctorcoach-language');
-    apply(query==='en'||query==='he'?query:saved==='en'?'en':'he');
+    if(query==='en'||query==='he'){
+      apply(query);
+      return;
+    }
+    let saved:string|null=null;
+    try{saved=localStorage.getItem('doctorcoach-language');}catch{/* Storage may be disabled. */}
+    apply(saved==='en'?'en':'he');
   },[]);
   const setLanguage=(next:Language)=>{
-    localStorage.setItem('doctorcoach-language',next);
-    const url=new URL(location.href);url.searchParams.set('lang',next);history.replaceState(null,'',url);
+    try{localStorage.setItem('doctorcoach-language',next);}catch{/* The URL still carries the choice through sign-in. */}
+    const url=new URL(location.href);url.searchParams.set('lang',next);history.replaceState(history.state,'',url);
     apply(next);
   };
   useEffect(()=>{

@@ -1,4 +1,5 @@
 import {TrainingError,parseRpe,unitMax,type PlanItem} from './training.ts';
+import {normalizeSetDecimal} from './set-decimal.ts';
 import {effortValue,canonicalEffort} from './effort.ts';
 import {programDosePatch} from './import-source.ts';
 import {parseRestSeconds} from './rest-prescription.ts';
@@ -28,8 +29,9 @@ export function quickDosePatch(item:PlanItem,field:QuickDoseField,raw:string):Pa
  const text=raw.trim();
  if(field==='rest')return {restSeconds:parseRestSeconds(text)};
  if(field==='effort'){
-  if(text&&!/^\d+(?:\.\d+)?$/.test(text))throw new TrainingError('Enter a valid effort target.');
-  const target=parseRpe(canonicalEffort(text,item.effortScale));
+  const decimal=normalizeSetDecimal(text);
+  if(decimal===null)throw new TrainingError('Enter a valid effort target.');
+  const target=parseRpe(canonicalEffort(decimal,item.effortScale));
   return {targetRpe:target,...(item.targetRpes?{targetRpes:Array.from({length:item.sets},()=>target)}:{})};
  }
  if(!/^\d+$/.test(text))throw new TrainingError('Enter a whole number.');

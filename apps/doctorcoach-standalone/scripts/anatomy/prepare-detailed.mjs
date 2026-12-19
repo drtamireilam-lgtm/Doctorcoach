@@ -1,17 +1,18 @@
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
-import {createHash} from 'node:crypto';
+import {downloadDetailedSource} from './download-detailed.mjs';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 import {detailedAreas} from './detailed-labels.mjs';
-import {convertDetailedAtlas,sourceUrl,sourceSha} from './detailed-asset.mjs';
+import {convertDetailedAtlas} from './detailed-asset.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const cache=resolve(root,'.sites-runtime/detailed-source.glb');
 await mkdir(resolve(root,'.sites-runtime'),{recursive:true});
-let source;try{source=await readFile(cache);}catch{
- const response=await fetch(sourceUrl,{signal:AbortSignal.timeout(90000)});if(!response.ok)throw Error('Unable to obtain pinned detailed anatomy asset');
- const contentLength=Number(response.headers.get('content-length'));if(contentLength>16*1024*1024)throw Error('Detailed source exceeds budget');
- source=Buffer.from(await response.arrayBuffer());if(source.length>16*1024*1024)throw Error('Detailed source exceeds budget');
- if(createHash('sha256').update(source).digest('hex')!==sourceSha)throw Error('Detailed source checksum mismatch');
+let source;
+try{
+ source=await readFile(cache);
+}catch(error){
+ if(error.code!=='ENOENT')throw error;
+ source=await downloadDetailedSource();
  await writeFile(cache,source);
 }
 const catalogue=JSON.parse(await readFile(resolve(root,'lib/prepared/musculoskeletal-model.json'),'utf8')).structures;

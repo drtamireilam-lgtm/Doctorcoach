@@ -8,7 +8,17 @@ function database() {
   let settled=false;
   const request=indexedDB.open('doctorcoach-pending-workouts',1);
   request.onupgradeneeded=()=>{const store=request.result.createObjectStore(table,{keyPath:'key'});store.createIndex('ownerSession',['ownerId','sessionId']);};
-  request.onsuccess=()=>{if(settled){request.result.close();return;}settled=true;request.result.onversionchange=()=>{request.result.close();opening=null;};resolve(request.result);};
+  request.onsuccess=()=>{
+   const db=request.result;
+   if(settled){db.close();return;}
+   settled=true;
+   // A forced close leaves the resolved promise pointing to an unusable
+   // connection. A delayed event must not evict a newer connection.
+   const invalidate=()=>{if(opening===pending)opening=null;};
+   db.onclose=invalidate;
+   db.onversionchange=()=>{db.close();invalidate();};
+   resolve(db);
+  };
   request.onerror=()=>{settled=true;reject(request.error??new Error('Device draft storage unavailable'));};
   request.onblocked=()=>{settled=true;reject(new Error('Device draft storage is blocked'));};
   });
@@ -25,7 +35,20 @@ async function write(work:(store:IDBObjectStore)=>void) {
   work(tx.objectStore(table));
  });
 }
-export const rememberWorkoutDraft=(record:CachedSetDraft)=>write(store=>{store.put(record);});
+// Compare and replace in one transaction, including in browsers without Web Locks.
+// The previous draft can already be gone after a successful server acknowledgement.
+export async function rememberWorkoutDraft(record:CachedSetDraft,expectedRevision:string|null=null) {
+ let stored=false;
+ await write(store=>{
+  const request=store.get(record.key);
+  request.onsuccess=()=>{
+   if(request.result&&request.result.revision!==expectedRevision)return;
+   store.put(record);
+   stored=true;
+  };
+ });
+ return stored;
+}
 /** Acknowledgement cannot delete a newer edit written while its HTTP request was in flight. */
 export async function acknowledgeWorkoutDraft(key:string,revision:string) {
  let exact=false;
@@ -34,7 +57,8 @@ export async function acknowledgeWorkoutDraft(key:string,revision:string) {
  });
  return exact;
 }
-export async function loadWorkoutDrafts(ownerId:string,sessionId:string):Promise<CachedSetDraft[]> {
+export async function loadWorkoutDrafts(ownerId:string,sessionId:string,mode:'required'|'if-supported'='required'):Promise<CachedSetDraft[]> {
+ if(mode==='if-supported'&&typeof indexedDB==='undefined')return [];
  const db=await database();
  return new Promise((resolve,reject)=>{
   const request=db.transaction(table,'readonly').objectStore(table).index('ownerSession').getAll(IDBKeyRange.only([ownerId,sessionId]));

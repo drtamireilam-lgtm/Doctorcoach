@@ -2,10 +2,10 @@ import {parseImportSource,parseSetReps,type ImportSource} from './import-source.
 import {parseCardioPrescription,isCardioExerciseId,type CardioPrescription} from './cardio.ts';
 import type {CardioExecution} from './cardio-player.ts';
 import {parseLoadMetadata,fromKg,hasExternalResistance,type LoadMetadata} from './load-units.ts';
-import type {EffortScale} from './effort.ts';
+import {effortName,effortValue,effortTarget,type EffortScale} from './effort.ts';
 import type {CustomExercise} from './custom-exercise-types.ts';
 import {defaultWorkoutSection,workoutSection,type WorkoutSection} from './workout-sections.ts';
-import {highReps,comparableHighRep,highRepRelative,highRepDecline,supportedEffort} from './high-rep-load.ts';
+import {highReps,comparableHighRep,highRepRelative,highRepDecline,supportedEffort,validWeight} from './high-rep-load.ts';
 import {duringPain} from './workout-context.ts';
 export type Unit = 'reps' | 'seconds' | 'minutes';
 export type ExerciseTempo={eccentric:number;bottom:number;concentric:number;top:number};
@@ -34,6 +34,13 @@ export class TrainingError extends Error {
   session?: TrainingSession;
   constructor(message: string, status = 400, session?: TrainingSession) {
     super(message); this.status = status; this.session = session;
+  }
+}
+
+export class WorkoutAccessChanged extends TrainingError {
+  readonly code = 'workout_access_changed';
+  constructor() {
+    super('האימון אינו שייך למסלול או לתוכנית הפעילים. אפשר לסיים או לבטל אותו.', 403);
   }
 }
 
@@ -111,7 +118,21 @@ export function parsePlanItem(value: unknown, fallback?: PlanItem): PlanItem {
   return { exerciseId: value.exerciseId,...(restSeconds===undefined?{}:{restSeconds}),...(setReps?{setReps}:{}),...(importSource?{importSource}:{}),...(cardio?{cardio}:{}),...(load?{load}:{}),...(warmupSets===undefined?{}:{warmupSets}),...(side===undefined?{}:{side:side as PlanItem['side']}),...(occurrenceId===undefined?{}:{occurrenceId}),...(defaults.customExercise?{customExercise:defaults.customExercise}:{}),sets, reps, unit: unit as Unit, weight, notes: notes.trim(), targetRpe, effortScale,workoutSection:workoutSection as WorkoutSection,...(targetRpes?{targetRpes}:{}),...(tempo===undefined?{}:{tempo}),...(repsMax===undefined?{}:{repsMax:repsMax as number|null}),...(weightUnspecified===undefined?{}:{weightUnspecified:weightUnspecified as boolean}) };
 }
 
-export const repetitionLabel=(item:Pick<PlanItem,'reps'|'repsMax'>)=>item.repsMax!=null&&item.repsMax!==item.reps?`${item.reps}–${item.repsMax}`:String(item.reps);
+type RepetitionDose=Pick<PlanItem,'reps'|'repsMax'|'setReps'>;
+const rangeLabel=(min:number,max?:number|null)=>max!=null&&max!==min?`${min}–${max}`:String(min);
+function repetitionLabels(item:RepetitionDose){
+ const ranges=item.setReps;
+ if(!ranges?.length)return [rangeLabel(item.reps,item.repsMax)];
+ const labels=ranges.map(({min,max})=>rangeLabel(min,max));
+ return labels.every(label=>label===labels[0])?[labels[0]]:labels;
+}
+export const repetitionLabel=(item:RepetitionDose)=>repetitionLabels(item).join(' / ');
+export function setDoseLabel(item:RepetitionDose & Pick<PlanItem,'sets'>,showSets=false){
+ const labels=repetitionLabels(item);
+ if(labels.length===1)return `${item.sets}${showSets?' סטים':''} × ${labels[0]}`;
+ // Isolate the ordered list so RTL text cannot reverse the sets or range endpoints.
+ return `${item.sets} סטים · \u2066${labels.join(' / ')}\u2069`;
+}
 
 export function completion(items: SessionExercise[]) {
   return items.reduce((sum, item) => sum + (item.cardio?0:item.results.filter(set => set.done).length), 0);
@@ -133,15 +154,40 @@ export function updateSet(items: SessionExercise[], value: Record<string, unknow
   return items.map((item, i) => i !== index ? item : { ...item, results: item.results.map((set, j) => j !== value.setIndex ? set : { done: value.done as boolean, amount, weight, actualRpe,weightSource:set.weightSource==='manual'||value.weightSource==='manual'||weight!==set.weight&&value.weightSource!=='automatic'?'manual':value.weightSource==='automatic'?'automatic':set.weightSource,...(painDuring===undefined?{}:{painDuring:painDuring as number|null}) }) });
 }
 
-export function formatDate(value: string): string {
+const workoutCalendars = new Map<'he' | 'en', Intl.DateTimeFormat>();
+
+export function formatDate(value: string, language: 'he' | 'en' = 'he'): string {
   const date = new Date(value.includes('T') ? value : value.replace(' ', 'T') + 'Z');
-  return Number.isNaN(date.getTime()) ? 'תאריך לא זמין' : new Intl.DateTimeFormat('he-IL', { timeZone:'Asia/Jerusalem', day: 'numeric', month: 'short', year: 'numeric' }).format(date);
+  if (Number.isNaN(date.getTime())) return language === 'en' ? 'Date unavailable' : 'תאריך לא זמין';
+
+  let calendar = workoutCalendars.get(language);
+  if (!calendar) {
+    calendar = new Intl.DateTimeFormat(language === 'en' ? 'en-GB' : 'he-IL', {
+      timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'short', year: 'numeric',
+    });
+    workoutCalendars.set(language, calendar);
+  }
+  return calendar.format(date);
 }
-export function durationLabel(start: string, end: string): string {
-  const minutes = Math.max(0, Math.round((Date.parse(end) - Date.parse(start)) / 60000));
-  if (minutes < 1) return 'פחות מדקה';
-  if (minutes < 60) return `${minutes} דקות`;
-  return `${Math.floor(minutes / 60)} שעות${minutes % 60 ? ` ו־${minutes % 60} דקות` : ''}`;
+
+export function workoutMinutesLabel(minutes: number, language: 'he' | 'en'): string {
+  if (language === 'en') return `${minutes} min`;
+  if (minutes === 1) return 'דקה אחת';
+  if (minutes === 2) return 'שתי דקות';
+  return `${minutes} דקות`;
+}
+
+export function durationLabel(start: string, end: string, language: 'he' | 'en' = 'he'): string {
+  const minutes = Math.round((Date.parse(end) - Date.parse(start)) / 60000);
+  if (!Number.isFinite(minutes) || minutes < 0) return language === 'en' ? 'Duration unavailable' : 'משך לא זמין';
+  if (minutes === 0) return language === 'en' ? 'Less than a minute' : 'פחות מדקה';
+  if (minutes < 60) return workoutMinutesLabel(minutes, language);
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  const label = language === 'en' ? `${hours} h` : hours === 1 ? 'שעה' : hours === 2 ? 'שעתיים' : `${hours} שעות`;
+  if (!rest) return label;
+  const join = language === 'en' ? ' ' : rest <= 2 ? ' ו' : ' ו־';
+  return label + join + workoutMinutesLabel(rest, language);
 }
 
 export function parseRpe(value: unknown): number|null {
@@ -161,12 +207,15 @@ export function nextLoad(item:SessionExercise,session:TrainingSession):{weight:n
   const sets=item.results.filter(s=>s.done);
   if(session.before===null)return {weight:null,text:'לא דווח כאב לפני האימון; אין מספיק מידע להצעת עומס.'};
   if(session.before>0||(session.after??0)>0||(duringPain(session.items??[item])??0)>0||(session.followup?.pain??0)>0)return {weight:null,text:'דווח כאב. יש להתייעץ עם הצוות לפני שינוי עומס.'};
-  if(item.unit!=='reps'||item.results.some((_,i)=>targetRpeForSet(item,i)==null)||sets.length!==item.sets||sets.some(s=>!s.actualRpe||s.weight===null||s.amount===null||s.weight<=0))return {weight:null,text:'הצעה תוצג לאחר השלמת כל הסטים עם משקל ויעד מאמץ ודיווח מאמץ בפועל.'};
+  if(item.unit!=='reps'||item.results.length!==item.sets||!sets.length||sets.length!==item.sets||
+     sets.some((s,i)=>!supportedEffort(targetRpeForSet(item,i))||!supportedEffort(s.actualRpe)||!validWeight(s.weight)||s.amount===null))return {weight:null,text:'הצעה תוצג לאחר השלמת כל הסטים עם משקל ויעד מאמץ ודיווח מאמץ בפועל.'};
   if(new Set(sets.map(s=>s.weight)).size!==1)return {weight:null,text:'נרשמו משקלים שונים. בחרו עומס להמשך יחד עם המאמן.'};
   const weight=sets[0].weight;
   if(weight===null||sets.some(s=>s.amount===null))return {weight:null,text:"חסרים נתוני ביצוע לחישוב."};
+  // The exercise-level count may describe only the first imported set.
+  const ranges=sets.map((_,i)=>repRangeForSet(item,i));
   // High repetitions use observed effort at an identical rep count, never extrapolated e1RM.
-  if(item.reps>10||sets.some(s=>s.amount!>10)){
+  if(ranges.some(r=>r.max>10)||sets.some(s=>s.amount!>10)){
    if(!highReps(item.reps)||(item.repsMax!=null&&item.repsMax!==item.reps)||item.setReps?.some(r=>r.min!==item.reps||r.max!==item.reps)||!sets.every((s,i)=>comparableHighRep(s,item.reps)&&supportedEffort(targetRpeForSet(item,i))))return {weight:null,text:'בטווח 11–35 נדרשים סטים עם אותו מספר חזרות ויעדי מאמץ תקינים.'};
    const adjustments=sets.map((s,i)=>highRepRelative(item.reps,s.actualRpe!,targetRpeForSet(item,i)!)!);
    // Only unanimous easier sets justify an increase; a difficult set can veto it.
@@ -174,11 +223,36 @@ export function nextLoad(item:SessionExercise,session:TrainingSession):{weight:n
    const result=weight*(1+change);
    return {weight:result>0&&result<=1000?result:null,text:change>0?'הצעה שמרנית לפי מאמץ מדווח: עלייה של עד 2.5%.':change<0?'הצעה שמרנית לפי מאמץ מדווח: הפחתה של עד 2.5%.':'הצעה שמרנית לפי מאמץ מדווח: אותו עומס.'};
   }
-  const factor=sets.some((s,i)=>s.amount!==null&&s.amount<item.reps||s.actualRpe!>targetRpeForSet(item,i)!+0.5)?0.975:sets.every((s,i)=>s.actualRpe!<targetRpeForSet(item,i)!-0.5)?1.025:1;
-  return {weight:Math.round(weight*factor*4)/4,text:factor>1?'הצעה לדיון עם המאמן: עלייה של כ־2.5%':factor<1?'הצעה לדיון עם המאמן: הפחתה של כ־2.5%':'הצעה לדיון עם המאמן: אותו עומס'};
+  const reduce=sets.some((s,i)=>s.amount!<ranges[i].min||s.actualRpe!>targetRpeForSet(item,i)!+0.5);
+  const increase=sets.every((s,i)=>s.amount!>=ranges[i].max&&s.actualRpe!<targetRpeForSet(item,i)!-0.5);
+  const rounded=Math.round(weight*(reduce?0.975:increase?1.025:1)*4)/4;
+  // A quarter-kilo step cannot reverse a decision or round a hold away from the logged load.
+  const result=validWeight(rounded)&&(reduce?rounded<weight:increase&&rounded>weight)?rounded:weight;
+  return {weight:result,text:result>weight?'הצעה לדיון עם המאמן: עלייה של כ־2.5%':result<weight?'הצעה לדיון עם המאמן: הפחתה של כ־2.5%':'הצעה לדיון עם המאמן: אותו עומס'};
 }
 
+export function repRangeForSet(item:Pick<PlanItem,'setReps'|'reps'|'repsMax'>,index:number){
+  return item.setReps?.[index]??{min:item.reps,max:item.repsMax??item.reps};
+}
 export function targetRpeForSet(item:Pick<PlanItem,'targetRpe'|'targetRpes'>,index:number):number|null{return item.targetRpes&&index<item.targetRpes.length?item.targetRpes[index]:item.targetRpe??null;}
+
+type EffortDose=Pick<PlanItem,'sets'|'targetRpe'|'targetRpes'|'effortScale'>;
+/** A card has its own target heading. Inline summaries need an explicit target label. */
+export function setEffortLabel(item:EffortDose,format:'inline'|'card-he'|'value'='inline'):string|null{
+ const targets=Array.from({length:item.sets},(_,index)=>targetRpeForSet(item,index));
+ const first=targets[0];
+ const scale=effortName(item.effortScale);
+ if(targets.every(value=>value===first)){
+  if(first==null)return null;
+  return format==='value'?`${scale} ${effortValue(first,item.effortScale)}`:effortTarget({targetRpe:first,effortScale:item.effortScale});
+ }
+ const list=targets.map(value=>effortValue(value,item.effortScale)??'—').join(' / ');
+ return format==='inline'?`${scale} יעד \u2066${list}\u2069`:`${scale} ${list}`;
+}
+export function effortSuffix(item:EffortDose){
+ const label=setEffortLabel(item);
+ return label?` · ${label}`:'';
+}
 
 export function resizedSetTargets(item:PlanItem,sets:number):(number|null)[]|undefined{return item.targetRpes?Array.from({length:Math.max(0,Math.min(20,sets))},(_,i)=>targetRpeForSet(item,i)):undefined;}
 

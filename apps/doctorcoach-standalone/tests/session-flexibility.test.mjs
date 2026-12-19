@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {platform,client,coach} from './platform-db.mjs';
-import {defaultPrescription} from '../lib/training.ts';
+import {defaultPrescription,targetRpeForSet} from '../lib/training.ts';
+import {previewNextSetLoad} from '../lib/set-load.ts';
+import {changeSessionSetCount} from '../lib/session-flexibility.ts';
 
 async function setup(t,coached=false){
  const f=platform(t);await f.connect();
@@ -66,4 +68,42 @@ test('set bounds and completed values are protected while automatic next-load su
  const item={...s.items[0],sets:2,results:[s.items[0].results[0],{done:false,amount:10,weight:60,weightSource:'automatic'}]};
  assert.equal(removableSessionSet(item),true);
  assert.equal(removableSessionSet({...item,results:[item.results[0],{...item.results[1],weightSource:'manual'}]}),false);
+});
+
+for(const actions of [['addSet'],['removeSet'],['addSet','removeSet']]){
+ test('first shared target and load corrections after '+actions.join(' then '),async t=>{
+  const f=platform(t);await f.connect();
+  const select={exerciseId:'bench',occurrenceId:'resize'};
+  await f.training.savePlan(client.userId,{...defaultPrescription('bench'),...select,sets:3,reps:5,weight:100,targetRpe:null});
+  let s=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  const patch=async p=>{s=await f.training.patch(client.userId,{id:s.id,version:s.version,...select,...p});};
+  for(const action of actions)await patch({action});
+  s=(await f.training.feed(client.userId)).active;
+  const draft={...s.items[0].results[0],targetRpe:8,actualRpe:6};
+  const preview=previewNextSetLoad(s.items[0],0,s,draft,2.5);
+  assert.equal(preview.weight,105);
+  const report={action:'set',setIndex:0,...draft,done:true,autoNextLoad:true,step:2.5};
+  await patch(report);
+  const row=s.items[0];
+  assert.deepEqual(row.results.map((_,i)=>targetRpeForSet(row,i)),Array(row.sets).fill(8));
+  assert.equal(row.results[1].weight,preview.weight);
+  assert.equal(row.results[1].weightSource,'automatic');
+  await patch({...report,actualRpe:9});
+  assert.equal(s.items[0].results[1].weight,97.5);
+  await patch({action:'set',setIndex:1,done:false,amount:5,weight:96.375,weightSource:'manual'});
+  await patch(report);
+  const [first,second]=(await f.training.feed(client.userId)).active.items[0].results;
+  assert.deepEqual([first.actualRpe,second.weight,second.weightSource],[6,96.375,'manual']);
+  assert.equal(row.prescription.sets,3);
+  assert.equal(row.prescription.targetRpe??null,null);
+  assert.equal((await f.training.getPlan(client.userId))[0].sets,3);
+ });
+}
+
+test('resizing respects intentional per-set blanks and leaves extra sets unassigned on prescribed targets',async t=>{
+ const f=await setup(t),a=f.s.items[0],select={exerciseId:a.exerciseId,occurrenceId:a.occurrenceId,action:'addSet'};
+ for(const [targets,expected] of [[[null,null],[null,null,null]],[[8,null],[8,null,null]],[undefined,[8,8,null]]]){
+  const item={...a,targetRpes:targets,targetRpe:targets?null:8};
+  assert.deepEqual(changeSessionSetCount([item],select)[0].targetRpes,expected);
+ }
 });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdir,mkdtemp,readFile,realpath,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {createServer} from 'vite';
+import {fixtureSocket,listenFixture} from './training-fixture-server.mjs';
 import react from '@vitejs/plugin-react';
 import {chromium} from '@playwright/test';
 import {defaultPrescription} from '../lib/training.ts';
@@ -14,18 +15,18 @@ const css=[...(await readFile('app/layout.tsx','utf8')).matchAll(/import '\.\/(.
 const items=[{...defaultPrescription('bench'),occurrenceId:randomUUID(),dayId:'1'},{...defaultPrescription('goblet'),occurrenceId:randomUUID(),dayId:'1'}];
 await writeFile(join(fixture,'index.html'),'<html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="/main.tsx"></script></html>');
 await writeFile(join(fixture,'main.tsx'),`import React from 'react';import{createRoot}from'react-dom/client';import{LanguageProvider}from'../../components/language-provider';import{ProgramCyclePlanner}from'../../components/program-cycle-planner';import{ProgramBatchDose}from'../../components/program-batch-dose';${css}function App(){const [items,setItems]=React.useState(${JSON.stringify(items)}),[loaded,setLoaded]=React.useState(''),[dirty,setDirty]=React.useState(false);return <LanguageProvider><main style={{maxWidth:1100,margin:'auto',padding:12}}><ProgramCyclePlanner clientId="synthetic" editorItems={items} programs={[]} activeProgramId={null} onLoad={(next,title)=>{setItems(next);setLoaded(title)}} onDirtyChange={setDirty}/><ProgramBatchDose items={items} dayId="1" disabled={false} onApply={setItems}/><output data-loaded>{loaded}</output><output data-count>{items[0]?.sets}</output></main></LanguageProvider>}createRoot(document.getElementById('root')).render(<App/>);`);
-const server=await createServer({configFile:false,root:fixture,cacheDir:join(fixture,'cache'),plugins:[react()],resolve:{alias:{'@':resolve('.')}},server:{watch:null,host:'127.0.0.1',port:37893,strictPort:true,fs:{allow:[resolve('.'),await realpath('node_modules')]}}});
+const server=await createServer({configFile:false,root:fixture,cacheDir:join(fixture,'cache'),plugins:[react()],resolve:{alias:{'@':resolve('.')}},server:{watch:null,...fixtureSocket(37893),fs:{allow:[resolve('.'),await realpath('node_modules')]}}});
 let browser;const results=[],errors=[],unsafe=[];
 try{
- await server.listen();browser=await chromium.launch({executablePath:process.env.DC_CHROMIUM??'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
+ const origin=await listenFixture(server);browser=await chromium.launch({executablePath:process.env.DC_CHROMIUM??'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
  for(const language of ['he','en'])for(const width of [320,390,768,1440]){
   const context=await browser.newContext({viewport:{width,height:960},reducedMotion:'reduce'}),page=await context.newPage();const saved=new Map();let writes=0;
   page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());const t=(h,e)=>language==='he'?h:e;
-  await context.route('**/*',route=>{const req=route.request(),u=new URL(req.url());if(u.origin!=='http://127.0.0.1:37893'){unsafe.push(req.url());return route.abort();}if(u.pathname==='/api/program-cycles'){
+  await context.route('**/*',route=>{const req=route.request(),u=new URL(req.url());if(u.origin!==origin){unsafe.push(req.url());return route.abort();}if(u.pathname==='/api/program-cycles'){
    if(req.method()==='POST'){writes++;const p=req.postDataJSON();assert.equal(p.clientId,'synthetic');assert.equal(p.action,'save');const c=parseCycle(p),cycle={...c,version:c.version+1,updatedAt:'2026-12-02'};saved.set(c.id,cycle);return route.fulfill({json:{cycle}});}
    return route.fulfill({json:u.searchParams.has('cycle')?{cycle:saved.get(u.searchParams.get('cycle'))}:{cycles:[...saved.values()].map(cycleSummary)}});
   }if(u.pathname.startsWith('/api/')||req.method()!=='GET'){unsafe.push(req.url());return route.abort();}return route.continue();});
-  await page.goto('http://127.0.0.1:37893/?lang='+language);
+  await page.goto(origin+'/?lang='+language);
   const planner=page.locator('[data-program-cycles]');
   await planner.getByRole('button',{name:t('מחזור חדש','New cycle')}).click();
   await planner.getByRole('button',{name:t('שמירת תוכן העורך בבלוק','Capture editor in block')}).click();

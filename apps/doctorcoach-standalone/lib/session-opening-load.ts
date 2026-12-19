@@ -1,4 +1,4 @@
-import {exerciseOccurrenceKey,targetRpeForSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
+import {exerciseOccurrenceKey,targetRpeForSet,repRangeForSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
 import {hasExternalResistance} from './load-units.ts';
 import {workoutSection} from './workout-sections.ts';
 import {workoutDayId} from './workout-days.ts';
@@ -6,10 +6,10 @@ import {duringPain,israelDay} from './workout-context.ts';
 import {supportedEffort,validWeight,highRepRelative} from './high-rep-load.ts';
 
 export type OpeningEvidence={id:string;day:string;weight:number;reps:number;actualRpe:number;change:number};
-export type OpeningReason='increase'|'reduce'|'hold'|'insufficient'|'fatigue'|'decline'|'high-reps'|'no-history'|'incompatible'|'pain'|'ambiguous'|'unsupported'|'plan-limit';
+export type OpeningReason='increase'|'reduce'|'hold'|'insufficient'|'fatigue'|'decline'|'high-reps'|'no-history'|'incompatible'|'pain'|'ambiguous'|'unsupported'|'plan-limit'|'rep-range';
 export type OpeningLoadTrend={weight:number|null;baseline:number|null;percent:number|null;reason:OpeningReason;evidence:OpeningEvidence[];readinessReported:boolean};
 const equal=(a:unknown,b:unknown)=>JSON.stringify(a??null)===JSON.stringify(b??null);
-export const limits=(i:SessionExercise,n:number)=>i.setReps?.[n]??{min:i.reps,max:i.repsMax??i.reps};
+export const limits=repRangeForSet;
 export const supported=(i:SessionExercise)=>!i.cardio&&hasExternalResistance(i)&&!i.weightUnspecified&&validWeight(i.weight)&&i.unit==='reps'&&workoutSection(i)==='main'&&Number.isInteger(i.sets)&&i.sets>0&&i.sets===i.results.length&&i.results.every((_,n)=>{const r=limits(i,n);return Number.isInteger(r.min)&&Number.isInteger(r.max)&&r.min>=1&&r.max<=35&&r.min<=r.max&&(r.max<=10||r.min===r.max)&&supportedEffort(targetRpeForSet(i,n));});
 export const compatible=(a:SessionExercise,b:SessionExercise)=>supported(b)&&!a.swappedFrom&&!b.swappedFrom&&a.exerciseId===b.exerciseId&&exerciseOccurrenceKey(a)===exerciseOccurrenceKey(b)&&workoutDayId(a)===workoutDayId(b)&&(a.side??'both')===(b.side??'both')&&(a.load?.basis??'total')===(b.load?.basis??'total')&&(a.load?.sourceUnit??'kg')===(b.load?.sourceUnit??'kg')&&a.weight===b.weight&&a.sets===b.sets&&a.reps===b.reps&&(a.repsMax??a.reps)===(b.repsMax??b.reps)&&equal(a.setReps,b.setReps)&&equal(a.tempo,b.tempo)&&(a.restSeconds??null)===(b.restSeconds??null)&&equal(a.customExercise,b.customExercise)&&a.results.every((_,n)=>targetRpeForSet(a,n)===targetRpeForSet(b,n));
 /** Only directly recorded pain; a missing pre/post report is not zero. */
@@ -48,6 +48,11 @@ export function sessionOpeningLoad(item:SessionExercise,active:TrainingSession,h
  const result=(reason:OpeningReason,weight:number|null=null,baseline:number|null=null):OpeningLoadTrend=>({reason,weight,baseline,percent:weight!==null&&baseline!==null?Math.round((weight/baseline-1)*10000)/100:null,evidence,readinessReported});
  if(active.status!=='active'||!supported(item)||item.swappedFrom||item.results.some(r=>r.done||r.actualRpe!=null)||item.results[0]?.weightSource==='manual')return result('unsupported');
  if(active.before!==0||(active.after??0)>0||(duringPain(active.items)??0)>0)return result('pain');
+ // Autosave updates the pending count without changing the prescription
+ // used to match history. Never carry that estimate across rep ranges.
+ const {min,max}=limits(item,0);
+ const amount=item.results[0].amount;
+ if(amount===null||!Number.isInteger(amount)||amount<min||amount>max)return result('rep-range');
  const start=Date.parse(active.startedAt);
  if(!Number.isFinite(start))return result('ambiguous');
  const day=israelDay(active.startedAt),cutoff=new Date(Date.parse(day)-60*86400000).toISOString().slice(0,10);

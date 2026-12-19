@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { platform, client, coach } from "./platform-db.mjs";
 import { defaultPrescription } from "../lib/training.ts";
+import { prepareRetrospectiveDraft } from "../lib/retrospective-editor.ts";
 import { parseRetrospectiveWorkout } from "../lib/retrospective-workout.ts";
 import { retrospectiveWorkoutStore } from "../lib/retrospective-workout-store.ts";
 import { performancePoints } from "../lib/performance.ts";
@@ -26,6 +27,82 @@ const input = () => ({
   ],
 });
 const now = new Date("2026-11-13T10:00:00Z");
+test("past workout editor normalizes decimal keys without mutating the retry draft", () => {
+  const draft = input();
+  const sets = draft.exercises[0].sets;
+  sets.push(
+    { done: true, amount: 5, weight: "82,5", actualRpe: "8,5" },
+    { done: true, amount: 4, weight: "0", actualRpe: "" },
+    { done: false, amount: null, weight: "", actualRpe: null },
+  );
+  const { payload } = prepareRetrospectiveDraft(draft);
+  assert.deepEqual(payload.exercises[0].sets, [
+    sets[0],
+    { ...sets[1], weight: 82.5, actualRpe: 8.5 },
+    { ...sets[2], weight: 0, actualRpe: null },
+    { ...sets[3], weight: null, actualRpe: null },
+  ]);
+  assert.equal(sets[1].weight, "82,5");
+  assert.equal(sets[1].actualRpe, "8,5");
+  Object.assign(sets[1], { weight: "82.5", actualRpe: "8.5" });
+  assert.deepEqual(prepareRetrospectiveDraft(draft).payload, payload);
+});
+
+test("past workout editor blocks the whole write at the first invalid set", () => {
+  const draft = input();
+  const second = input().exercises[0];
+  draft.exercises.push(second);
+  const original = second.sets[0];
+  for (const [field, values] of [
+    ["amount", ["8,5", "8.0", "1e1", "-1", "0", "101", 1.5]],
+    ["weight", ["82,", "82,,5", "-1", "1000.1", "1e2"]],
+    ["actualRpe", ["8.", "8,25", "0", "10.5", "8,5.5"]],
+  ]) {
+    for (const value of values) {
+      second.sets[1] = { ...original, [field]: value };
+      assert.deepEqual(prepareRetrospectiveDraft(draft), { field, row: 1, index: 1 });
+    }
+  }
+});
+
+test("past workout counts follow the recorded exercise and occurrence unit", () => {
+  for (const [exerciseId, max] of [[null, 100], ["walk", 180], ["balance", 3600], ["cardio:walking", 86400]]) {
+    const draft = input();
+    const row = draft.exercises[0];
+    row.exerciseId = exerciseId;
+    const set = row.sets[0];
+    for (const [raw, expected] of [["", null], ["  ", null], ["01", 1], [String(max), max]]) {
+      set.amount = raw;
+      assert.equal(prepareRetrospectiveDraft(draft).payload.exercises[0].sets[0].amount, expected);
+      assert.equal(set.amount, raw);
+    }
+    set.amount = String(max + 1);
+    assert.equal(prepareRetrospectiveDraft(draft).field, "amount");
+  }
+  const draft = input();
+  draft.source = "program";
+  draft.exercises[0].sourceOccurrenceId = "second";
+  draft.exercises[0].sets[0].amount = "120";
+  const plan = [
+    { ...defaultPrescription("goblet"), occurrenceId: "first" },
+    { ...defaultPrescription("goblet"), occurrenceId: "second", unit: "seconds" },
+  ];
+  assert.equal(prepareRetrospectiveDraft(draft, plan).payload.exercises[0].sets[0].amount, 120);
+  draft.exercises[0].exerciseId = "assisted-pull-up";
+  assert.equal(prepareRetrospectiveDraft(draft, plan).field, "amount");
+});
+
+test("past session duration and pain retain fractions, zero and missing reports", () => {
+  const draft = { ...input(), durationMinutes: "4,5", before: "0,5", after: "0" };
+  assert.deepEqual(prepareRetrospectiveDraft(draft).payload, { ...draft, durationMinutes: 4.5, before: 0.5, after: 0 });
+  for (const [field, invalid] of [["durationMinutes", [0, "1440.1"]], ["before", [-1, "10.1"]], ["after", ["-1", 11]]]) {
+    for (const value of [...invalid, "4,", "0,,5", "1e1"]) {
+      assert.equal(prepareRetrospectiveDraft({ ...draft, [field]: value }).field, field);
+    }
+    assert.equal(prepareRetrospectiveDraft({ ...draft, [field]: "" }).payload[field], null);
+  }
+});
+
 test("parser preserves unknown values and validates real Israel dates, not UTC today", () => {
   const p = input();
   p.exercises[0].sets[0] = {
@@ -422,4 +499,86 @@ test("actual workout time is retained separately from creation and duplicate che
   assert.notEqual(next.id, saved.id);
   assert.equal((await store.submit(client.userId, p)).id, saved.id);
   await assert.rejects(() => store.submit(client.userId, {...p, time: "19:46"}), e => e.status === 409);
+});
+
+test("a date-only workout alongside a timed workout cannot establish a new PR after reload", async t => {
+  const { performanceSummary } = await import('../lib/performance.ts');
+  const f = platform(t, { now: now.toISOString() });
+  await f.connect();
+  const store = retrospectiveWorkoutStore(f.db);
+  const timed = { ...input(), time: "19:45" };
+  timed.exercises[0].sets[0].weight = 50;
+  await store.submit(client.userId, timed);
+  await store.submit(client.userId, { ...input(), acknowledgeDuplicate: true });
+  const feed = await f.training.feed(client.userId);
+  const points = performancePoints(feed.history, 'goblet');
+  assert.equal(points.length, 2);
+  assert.deepEqual(performanceSummary(points), { best: 68.3, last: null, isPr: false });
+});
+
+test("same-day assigned history cannot create record alerts from a midnight placeholder", async t => {
+  const { workoutFinishSummary } = await import('../lib/workout-finish.ts');
+  const { workoutRecordNotifications } = await import('../lib/workout-record-notifications.ts');
+  const f = platform(t, { now: now.toISOString() });
+  await f.connect();
+  await f.care.assign(coach, client.userId, {
+    id: randomUUID(), title: "Test", items: [{ ...defaultPrescription("goblet"), targetRpe: 8 }],
+  });
+  const store = retrospectiveWorkoutStore(f.db);
+  const ctx = await store.load(client.userId);
+  for (const time of [null, "19:45"]) {
+    const p = { ...input(), source: "program", programId: ctx.programId, programToken: ctx.programToken,
+      dayId: "1", ...(time ? { time } : {}), acknowledgeDuplicate: !!time };
+    p.exercises[0].sourceOccurrenceId = ctx.plan[0].occurrenceId;
+    if (time) p.exercises[0].sets[0].weight = 50;
+    await store.submit(client.userId, p);
+  }
+  const { history } = await f.training.feed(client.userId);
+  assert.equal(history.length, 2);
+  const { smartNotifications } = await import('../lib/smart-notifications.ts');
+  const nextDay = new Date("2026-10-21T12:00Z");
+  assert.deepEqual(workoutRecordNotifications(history, nextDay), []);
+  const alerts = await smartNotifications(f.db, client.userId, nextDay);
+  assert.equal(alerts.some(i => i.id.startsWith("record:")), false);
+  assert.ok(alerts.some(i => i.id.startsWith("followup:")));
+  for (const s of history) {
+    const summary = workoutFinishSummary(s, history);
+    assert.equal(summary.recordCount, 0);
+    assert.equal(summary.comparisons[0].orderUnknown, true);
+    assert.equal(summary.sets, 1);
+  }
+});
+
+test("two assigned days logged on one date without a known order require a one-time workout choice", async t => {
+  const { homeWorkoutPreview, todayWorkoutItems } = await import('../lib/home-workout.ts');
+  const { startWorkoutChoice } = await import('../lib/workout-choice.ts');
+  const f = platform(t, { now: now.toISOString() });
+  await f.connect();
+  const days = ["1", "2", "3"];
+  await f.care.assign(coach, client.userId, {
+    id: randomUUID(), title: "Test", items: days.map(dayId => ({ ...defaultPrescription("goblet"), dayId, targetRpe: 8 })),
+  });
+  const store = retrospectiveWorkoutStore(f.db);
+  const ctx = await store.load(client.userId);
+  for (const dayId of ["1", "2"]) {
+    const p = { ...input(), source: "program", programId: ctx.programId, programToken: ctx.programToken,
+      dayId, ...(dayId === "1" ? { time: "19:45" } : { acknowledgeDuplicate: true }) };
+    p.exercises[0].sourceOccurrenceId = ctx.plan.find(item => item.dayId === dayId).occurrenceId;
+    await store.submit(client.userId, p);
+  }
+  const { history } = await f.training.feed(client.userId);
+  assert.equal(history.length, 2);
+  const preview = homeWorkoutPreview(ctx.plan, history, "coached", "fixed", ctx.programId);
+  assert.equal(preview.day, undefined);
+  assert.equal(todayWorkoutItems(ctx.plan, history, "coached", "fixed", ctx.programId, null).kind, "choose");
+  const dayId = startWorkoutChoice("fixed", days, preview.day, "3");
+  const active = await f.training.start(client.userId, { requestId: randomUUID(), before: 0, dayId });
+  assert.deepEqual(active.items.map(i => i.dayId), ["3"]);
+  const logged = await f.training.patch(client.userId, {
+    id: active.id, version: active.version, action: "set", exerciseId: "goblet",
+    setIndex: 0, amount: 8, weight: 35, done: true, actualRpe: 8,
+  });
+  await f.training.patch(client.userId, { id: active.id, version: logged.version, action: "finish", after: 0 });
+  const updated = await f.training.feed(client.userId);
+  assert.equal(homeWorkoutPreview(ctx.plan, updated.history, "coached", "fixed", ctx.programId).day, "1");
 });

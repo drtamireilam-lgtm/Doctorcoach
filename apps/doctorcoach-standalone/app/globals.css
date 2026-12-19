@@ -402,3 +402,26 @@ html.light .onboarding-progress{background:#fff;color:#1b1b24;border-color:#d8d8
 .dc-consultation-workspace-grid h3 svg{vertical-align:middle}
 .dc-consultation-workspace-grid .medical-record-entry{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
 .dc-consultation-workspace-grid .consultation-summary-panel{min-width:0}
+
+/* Hide the previous account's page and body portals, including open dialogs.
+   Preserve layout and mounted inputs while the current account is checked. */
+html[data-session-check] body > :not(#dc-session-check),
+html[data-session-check] body > :not(#dc-session-check) * {
+  visibility: hidden !important;
+  pointer-events: none !important;
+  transition: none !important;
+}
+#dc-session-check {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 1rem;
+  padding: 1.5rem;
+  text-align: center;
+  background: var(--surface);
+  color: var(--ink);
+  pointer-events: auto;
+}
