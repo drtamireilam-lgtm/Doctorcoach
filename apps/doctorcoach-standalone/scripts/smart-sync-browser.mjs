@@ -1598,8 +1598,8 @@ try{
   assert.equal(await entry.evaluate(()=>window.__sync.syncIssue),false);
   assert.equal(await entry.locator('.dc-workout-sync [role=alert]').count(),0);
  };
- // One exercise recurs after another exercise's response is lost.
- {
+ // Lose the second response with one or both exercises still pending.
+ for(const total of [3,4]){
   const prior=(await f.training.feed(client.userId)).active;
   if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
   program.items=[prescription,{...defaultPrescription('goblet'),occurrenceId:'extra',sets:3,reps:8,weight:12,targetRpe:8}];
@@ -1614,7 +1614,7 @@ try{
   await context.setOffline(true);
   await page.waitForFunction(()=>window.__sync.offline);
   let count=0;
-  for(const [position,index,weight,effort] of [[0,0,100,8],[1,0,20,9],[0,1,100,6]]){
+  for(const [position,index,weight,effort] of [[0,0,100,8],[1,0,20,9],[0,1,100,6],[1,1,100,9]].slice(0,total)){
    const toggle=page.locator('.session-exercise .exercise-disclosure-toggle').nth(position);
    if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
    const row=page.locator('.set-line').nth(position*3+index),inputs=row.locator('.smart-set-fields input:not([type=range])');
@@ -1625,6 +1625,8 @@ try{
   }
   const next=page.locator('.set-line').nth(2);
   assert.equal(await next.locator('[data-local-estimate] bdi').innerText(),'105 kg');
+  const other=page.locator('.set-line').nth(5);
+  if(total===4)assert.equal(await other.locator('[data-local-estimate] bdi').innerText(),'97.5 kg');
   assert.equal(writes,before);
   await page.route('**/api/training',async route=>{
    if(route.request().method()!=='PATCH'||writes!==before+1)return route.continue();
@@ -1632,18 +1634,23 @@ try{
    assert.equal(response.status(),200);
    await route.abort('failed');
   });
-  await reconnectWithLostReceipt(page,2);
+  await reconnectWithLostReceipt(page,total-1);
   assert.equal(writes,before+2);
   await page.reload();await settled();
   await page.reload();await settled();
   const saved=(await f.training.feed(client.userId)).active;
   const [opening,second,following]=saved.items[0].results;
   assert.deepEqual([writes-before,saved.completedSets,opening.actualRpe,second.actualRpe,following.weight,following.weightSource,following.done,following.actualRpe],
-   [3,3,8,6,105,'automatic',false,null]);
+   [total,total,8,6,105,'automatic',false,null]);
   assert.equal(await next.locator('.smart-set-fields input').first().inputValue(),'105');
+  if(total===4){
+   const third=saved.items[1].results[2];
+   assert.deepEqual([third.weight,third.weightSource,third.done,third.actualRpe],[97.5,'automatic',false,null]);
+   assert.equal(await other.locator('.smart-set-fields input').first().inputValue(),'97.5');
+  }
   await context.close();
   await f.training.removePlan(client.userId,program.items[1]);
-  console.log('PASS: alternating offline sets retained the previewed third load after a lost response and two reloads.',language);
+  console.log('PASS: alternating offline sets retained previewed loads after a lost response and two reloads.',total,language);
  }
  // An unrelated weight draft must survive without freezing a corrected automatic load.
  for(const later of [false,true]){

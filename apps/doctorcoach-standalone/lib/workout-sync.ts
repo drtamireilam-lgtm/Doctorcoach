@@ -131,7 +131,7 @@ function confirmedPrefix(q:QueuedSet,session:TrainingSession,minCount:number){
  if(prefix.every((expected,i)=>validSnapshot(expected)&&expected.done&&(prior.sharedTarget===true||expected.targetRpe!==null)&&
     same(snapshot(item,q.setIndex-prefix.length+i),expected)))return {version:prior.version,prefix};
 }
-function confirmedRound(q:QueuedSet,session:TrainingSession,acknowledged:QueuedSet[]){
+function confirmedRound(q:QueuedSet,session:TrainingSession,acknowledged:QueuedSet[],later:QueuedSet[]){
  const intent=q.nextLoad,version=q.baseVersion;
  if(!intent||!version||!Number.isSafeInteger(version)||version<1||intent.version!==version||
     !q.desired.done||(q.desired.painDuring??0)>0||q.predecessor?.otherSets)return;
@@ -152,7 +152,12 @@ function confirmedRound(q:QueuedSet,session:TrainingSession,acknowledged:QueuedS
   if(receipt.baseVersion!==version||revisions.get(receipt.key)!==receipt.revision)return;
   revisions.delete(receipt.key);
  }
- if(mixedSequence(session,[...prior,q]))return version;
+ // Earlier writes in this retry must now match their saved snapshots.
+ // Check the remaining edits before adjusting any exercise. A later pain
+ // report or conflict blocks the calculation, even in a different exercise.
+ if(!later.every(edit=>pendingLoadSet(edit,q.ownerId,session,version)))return;
+ const last=mixedSequence(session,[...prior,q,...later]);
+ if(last?.get(q.occurrenceId)===q)return version;
 }
 function confirmedSharedTarget(q:QueuedSet,session:TrainingSession){
  const prior=q.predecessor,item=find(session,q);
@@ -241,10 +246,12 @@ export function localWorkoutView(session:TrainingSession|null,owner:string|undef
 }
 // When exercises alternate, a later set (including a pain report) can
 // invalidate an earlier suggestion. Check the entire batch before any write.
-// Only a fresh batch may adjust more than one exercise during replay.
+function pendingLoadSet(q:QueuedSet,owner:string,session:TrainingSession,version:number){
+ return q.baseVersion===version&&matchQueuedSet(q,owner,session)==='pending'&&
+  q.desired.done&&(q.desired.painDuring??0)===0;
+}
 function mixedLoadCandidates(owner:string,active:TrainingSession|null,ordered:QueuedSet[]){
- if(!active||ordered.some(q=>q.baseVersion!==active.version||matchQueuedSet(q,owner,active)!=='pending'||
-    !q.desired.done||(q.desired.painDuring??0)>0))return;
+ if(!active||!ordered.every(q=>pendingLoadSet(q,owner,active,active.version)))return;
  return mixedSequence(active,ordered);
 }
 function mixedSequence<T extends SetLocation>(active:TrainingSession,ordered:T[]){
@@ -287,8 +294,8 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
     const last=verified&&index===batch.length-1;
     const atTail=last&&consecutive;
     let resumedVersion:number|undefined;
-    if(last&&q.nextLoad&&q.nextLoad.version<active.version){
-     if(!confirmedWrites&&(q.nextLoad.priorExercise||q.nextLoad.priorRound))resumedVersion=confirmedRound(q,session,receipts);
+    if(verified&&q.nextLoad&&q.nextLoad.version<active.version){
+     if(q.nextLoad.priorExercise||q.nextLoad.priorRound)resumedVersion=confirmedRound(q,session,receipts,batch.slice(index+1));
      else if(atTail&&!q.predecessor?.otherSets)resumedVersion=confirmedPrefix(q,session,index)?.version;
     }
     const fresh=verified&&confirmedWrites===index;

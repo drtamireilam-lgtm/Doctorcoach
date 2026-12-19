@@ -338,7 +338,7 @@ test('resuming a mixed pair requires the precise earlier result and revision, wi
  }
 });
 
-test('only the final pending load can resume from a complete mixed round of matching receipts',async()=>{
+test('the final pending load requires a complete mixed round of matching receipts',async()=>{
  const active={...session,items:[item,{...item,occurrenceId:'extra'}]};
  const first={...prepareQueuedSet('owner',active,action()),createdAt:1};
  const second={...prepareQueuedSet('owner',active,action(0,{occurrenceId:'extra'})),createdAt:2};
@@ -362,5 +362,35 @@ test('only the final pending load can resume from a complete mixed round of matc
   assert.equal(writes[0].autoNextLoad,['both','removed'].includes(variant),variant);
   assert.equal(writes[0].version,partial.version);
   assert.equal('priorRound' in writes[0]||'nextLoad' in writes[0],false);
+ }
+});
+
+test('resumed mixed loads check later edits before adjusting and recheck each acknowledged write',async()=>{
+ const active={...session,items:[{...item,targetRpe:8},{...item,targetRpe:8,occurrenceId:'extra'}]};
+ const queue=[];
+ for(const [occurrenceId,setIndex] of [['slot',0],['extra',0],['slot',1],['extra',1]]){
+  const edit=action(setIndex,{occurrenceId,targetRpe:8,autoNextLoad:true,step:2.5});
+  queue.push({...prepareQueuedSet('owner',active,edit,queue),createdAt:queue.length});
+ }
+ const partial=apply(apply(active,queuedSetPayload(queue[0],active)),queuedSetPayload(queue[1],active));
+ for(const variant of ['ok','later conflict','later pain','wrong owner','unfinished','version jump','ack failed','late change']){
+  const [a,b]=structuredClone(queue.slice(2));
+  if(variant==='later conflict')b.base.weight=99;
+  if(variant==='later pain')b.desired.painDuring=2;
+  if(variant==='wrong owner')b.ownerId='another';
+  if(variant==='unfinished')b.desired.done=false;
+  const writes=[];
+  let current=structuredClone(partial);
+  const replay=await reconcileWorkoutQueue('owner',current,[],[a,b],async payload=>{
+   writes.push(payload.autoNextLoad);
+   current=apply(current,payload);
+   if(writes.length===1&&variant==='version jump')current.version++;
+   if(writes.length===1&&variant==='late change')current.items[1].results[0].actualRpe=9;
+   return current;
+  },async q=>variant!=='ack failed'||q!==a);
+  assert.equal(replay.error,null,variant);
+  const expected=variant==='ok'?[true,true]:['later conflict','wrong owner'].includes(variant)?[false]:
+   ['later pain','unfinished'].includes(variant)?[false,false]:[true,false];
+  assert.deepEqual(writes,expected,variant);
  }
 });

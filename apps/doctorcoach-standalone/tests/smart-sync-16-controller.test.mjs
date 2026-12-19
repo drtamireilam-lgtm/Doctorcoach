@@ -1504,3 +1504,51 @@ for(const variant of ['lost second','blocked third','uninterrupted','manual','dr
   if(variant==='draft')assert.equal(reopened().recoverSetDraft(bench,2)?.fields.weight,91.375);
  });
 }
+
+for(const variant of ['lost first','lost second','blocked second','blocked third','manual','draft','later pain','changed revision','new version','disabled']){
+ test('restarting two alternating exercises with several writes left: '+variant,async t=>{
+  const extra={...training.defaultPrescription('goblet'),sets:3,reps:8,weight:12,targetRpe:8,occurrenceId:'extra'};
+  const s=await server(t,8,extra),storage=device(),render=mount(s,storage);
+  await render().refresh();
+  const bench={...action(0,100),actualRpe:8,autoNextLoad:true,step:2.5};
+  const goblet={...bench,exerciseId:'goblet',occurrenceId:'extra'};
+  if(variant==='manual')await render().patch({...action(2,94.375),actualRpe:null,done:false});
+  const base=render().feed.active,initial=s.state.writes;
+  s.state.offline=true;await render().refresh();
+  await render().patch(bench);await render().patch(goblet);
+  await render().patch({...bench,setIndex:1,actualRpe:6,autoNextLoad:variant!=='disabled'});
+  await render().patch({...goblet,setIndex:1,actualRpe:9,painDuring:variant==='later pain'?2:0});
+  orderMixedEdits(storage);
+  const committed=['lost first','blocked second'].includes(variant)?1:2;
+  const blocked=variant.startsWith('blocked');
+  const interrupted=mount({...s,fetch:(url,init)=>{
+   if(init.method==='PATCH'){
+    if(blocked&&s.state.writes-initial===committed)throw Error('offline again');
+    if(!blocked&&s.state.writes-initial===committed-1)s.state.loseResponse=true;
+   }
+   return s.fetch(url,init);
+  }},storage);
+  s.state.offline=false;
+  await interrupted().refresh();
+  assert.equal(s.state.writes-initial,committed);
+  assert.equal(storage.records.size,4-committed+Number(!blocked));
+  if(variant==='changed revision')[...storage.records.values()][0].revision='replacement';
+  if(variant==='new version')await s.f.training.patch(client.userId,{id:base.id,version:base.version+committed,...action(2,20),weightSource:undefined,actualRpe:null,done:false,targetRpe:9});
+  if(variant==='draft'){
+   const context={ownerId:client.userId,sessionId:base.id,exerciseId:'bench',occurrenceId:'slot',setIndex:2};
+   const fields={...base.items.find(i=>i.exerciseId==='bench').results[2],targetRpe:8};
+   storage.loadWorkoutDrafts=async()=>[drafts.makeWorkoutDraft(context,fields,{...fields,weight:91.375,weightSource:'manual'})];
+  }
+  await mount(s,storage)().refresh();
+  const reopened=mount(s,storage);await reopened().refresh();
+  const {items,completedSets}=reopened().feed.active;
+  assert.equal(s.state.writes-initial,4);assert.equal(completedSets,4);assert.equal(storage.records.size,0);
+  const [a,b]=['bench','goblet'].map(id=>items.find(i=>i.exerciseId===id));
+  const safe=!['later pain','changed revision','new version'].includes(variant);
+  const adjustBench=safe&&!['manual','draft','disabled'].includes(variant);
+  assert.deepEqual([a.results[2].weight,b.results[2].weight],[adjustBench?105:variant==='manual'?94.375:20,safe?97.5:12]);
+  assert.deepEqual([a.results[2].weightSource==='automatic',b.results[2].weightSource==='automatic'],[adjustBench,safe]);
+  assert.deepEqual([a.results[1].actualRpe,b.results[1].actualRpe],[6,9]);
+  if(variant==='draft')assert.equal(reopened().recoverSetDraft(a,2)?.fields.weight,91.375);
+ });
+}
