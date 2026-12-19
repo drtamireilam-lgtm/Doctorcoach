@@ -1,22 +1,33 @@
 'use client';
-import {useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {useLanguage} from './language-provider';
-import {useCareResource,useCareAction,careRequest} from '../hooks/use-care';
+import {useCareResource,useCareAction,careRequest,CareRequestError} from '../hooks/use-care';
 import {CareGate,CareFeedback} from './care-ui';
 import {requestId} from '../lib/request-id';
 import {labSeries,type LabBundle,type LabRecord,type LabQueue} from '../lib/integrated-care';
 import {staffClientHref} from '../lib/staff-navigation';
 import {ResponsiveContainer,LineChart,Line,XAxis,YAxis,Tooltip,CartesianGrid} from 'recharts';
-export function MedicalLabCenter({clientId,onDocuments}:{clientId?:string;onDocuments?:()=>void}){
+export function MedicalLabCenter({clientId,viewerId,onDenied,onDocuments}:{clientId:string;viewerId:string;onDenied?:(()=>void)|null;onDocuments?:()=>void}){
  const en=useLanguage().language==='en',t=(h:string,e:string)=>en?e:h,[offset,setOffset]=useState(0),[analyte,setAnalyte]=useState(''),[day,setDay]=useState(''),[kind,setKind]=useState('numeric'),[value,setValue]=useState(''),[unit,setUnit]=useState(''),[sourceNote,setSourceNote]=useState(''),[ack,setAck]=useState(false),[editing,setEditing]=useState<LabRecord|null>(null),[reviewNote,setReviewNote]=useState(''),[confirm,setConfirm]=useState(false),[seriesKey,setSeriesKey]=useState('');
- const q=new URLSearchParams({offset:String(offset)});if(clientId)q.set('client',clientId);const r=useCareResource<LabBundle>('/api/medical-labs?'+q),a=useCareAction(),b=r.data,series=labSeries(b?.items??[]),selected=series.find(x=>x.key===seriesKey)??series[0];
+ const q=new URLSearchParams({offset:String(offset),client:clientId,expectedViewerId:viewerId});const r=useCareResource<LabBundle>('/api/medical-labs?'+q),a=useCareAction(),b=r.data,series=labSeries(b?.items??[]),selected=series.find(x=>x.key===seriesKey)??series[0];
+ useEffect(()=>{
+  if(r.status===401||r.status===403)onDenied?.();
+ },[r.status,onDenied]);
  // Keep the request key in this form only. Identical results entered after
  // an acknowledged save are separate observations.
  const pending=useRef<{fields:string;id:string}|null>(null);
  async function send(payload:Record<string,unknown>){
   if(a.busy)return;
-  const next=await a.run(()=>careRequest<LabBundle>('/api/medical-labs'+(clientId?'?client='+encodeURIComponent(clientId):''),payload),t('העדכון נשמר.','Update saved.'));
-  if(!next){void r.reload();return;}
+  const next=await a.run(async()=>{
+   try{
+    return await careRequest<LabBundle>('/api/medical-labs?client='+encodeURIComponent(clientId),{...payload,expectedViewerId:viewerId});
+   }catch(error){
+    if(error instanceof CareRequestError&&(error.status===401||error.status===403))onDenied?.();
+    else void r.reload();
+    throw error;
+   }
+  },t('העדכון נשמר.','Update saved.'));
+  if(!next)return;
   if(offset)setOffset(0);else r.setData(next);
   if(payload.action==='create'){
    pending.current=null;

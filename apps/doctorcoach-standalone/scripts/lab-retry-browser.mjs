@@ -79,6 +79,51 @@ try{
    await records.nth(1).waitFor();
    assert.equal((await a.json('/api/medical-labs')).items.length,2);
    assert.equal((await b.json('/api/medical-labs')).items.length,0);
+   const owner=r.actor('owner');
+   await owner.login();
+   const path='/api/medical-labs?client='+encodeURIComponent(a.id);
+   const review={action:'review',id:saved.items[0].id,version:1,note:'Synthetic review',confirmed:true};
+   for(const expectedViewerId of [undefined,a.id,[owner.id],'']){
+    assert.equal((await owner.request(path,{...review,expectedViewerId})).status,403);
+   }
+   assert.ok((await owner.json(path)).items.every(x=>x.state==='pending'));
+   assert.equal((await owner.request('/api/passport?client='+encodeURIComponent(a.id)+'&expectedViewerId='+encodeURIComponent(a.id))).status,403);
+   const patientBlocked=page.locator('[data-care-account-changed]');
+   const staffBlocked=page.locator('[data-staff-access-denied]');
+   const refreshLabs=async()=>{
+    const [response]=await Promise.all([
+     page.waitForResponse(res=>new URL(res.url()).pathname==='/api/medical-labs'&&res.request().method()==='GET'&&!res.url().includes('queue=')),
+     page.locator('[data-medical-labs] .care-row button').first().click(),
+    ]);
+    return response.status();
+   };
+   // Both accounts can read this patient. Neither tab may inherit the other role.
+   await switchTo(owner);
+   assert.equal(await refreshLabs(),403,'The patient tab must not become a clinician review panel');
+   await patientBlocked.waitFor({timeout:5000});
+   assert.equal(await page.locator('.medical-passport').count(),0);
+   await page.goto('about:blank');
+   await page.goto(origin+'/?lang='+lang+'#team?client='+encodeURIComponent(a.id)+'&tab=documents&focus=medical-labs');
+   await records.nth(1).waitFor();
+   await switchTo(a);
+   assert.equal(await refreshLabs(),403,'The clinician tab must not become a patient entry form');
+   await staffBlocked.waitFor({timeout:5000});
+   assert.equal(await page.locator('.medical-passport').count(),0);
+   await page.goto('about:blank');
+   await page.goto(origin+'/?lang='+lang+'#care?medical=labs');
+   await form.locator('input').first().fill('Synthetic unsaved');
+   await form.getByLabel(lang==='he'?'יחידה מהדוח':'Reported unit',{exact:true}).fill('synthetic-unit');
+   await value.fill('7');
+   await ack.check();
+   await switchTo(b);
+   assert.equal(await save(),403);
+   await patientBlocked.waitFor({timeout:5000});
+   assert.equal(await records.count(),0);
+   assert.equal((await a.json('/api/medical-labs')).items.length,2);
+   assert.equal((await b.json('/api/medical-labs')).items.length,0);
+   const after=await owner.json(path,{...review,expectedViewerId:owner.id});
+   assert.equal(after.items.filter(x=>x.state==='reviewed').length,1);
+   console.log('PASS',engine,lang,'lab role switches and denied save close the entire file');
    assert.deepEqual(errors,[]);
    console.log('PASS',engine,lang,'one row after lost acknowledgement, two after intentional second entry');
   }finally{await context?.close();await transport?.close();await r.close();}

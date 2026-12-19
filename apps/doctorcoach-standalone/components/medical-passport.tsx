@@ -1,5 +1,5 @@
 'use client';
-import {useStaffDraft} from './wellness-account';
+import {useStaffDraft,useStaffFileSession} from './wellness-account';
 import {DocumentRetention} from './document-retention';
 import {MedicalLabCenter} from './medical-lab-center';
 import {useEffect,useState} from 'react';
@@ -18,11 +18,14 @@ import {requestId} from '../lib/request-id';
 type PassportSection='patient'|'injuries'|'professional'|'documents'|'export'|'labs';
 export function MedicalPassportPanel({clientId,expectedOwnerId,onDenied,onEditProfile,documentsOpen=false,initialSection,initialRecordId}:{clientId?:string;expectedOwnerId?:string;onDenied?:()=>void;onEditProfile?:()=>void;documentsOpen?:boolean;initialSection?:PassportSection;initialRecordId?:string}){
  const saveNote=useStaffDraft('note');
- const {language}=useLanguage(),r=useCareResource<MedicalPassport>('/api/passport'+(clientId?'?client='+encodeURIComponent(clientId):expectedOwnerId?'?expectedOwnerId='+encodeURIComponent(expectedOwnerId):'')),a=useCareAction(),[draft,setDraft]=useState<{value:string;version:number}|null>(null),[note,setNote]=useState(''),[sections,setSections]=useState<string[]>([]),[selected,setSelected]=useState<PassportSection>(initialSection??(documentsOpen?'documents':'patient'));
- const denied=!!onDenied&&(!expectedOwnerId||r.status===401||r.status===403||
-  (!!r.data&&(!r.data.self||r.data.clientId!==expectedOwnerId)));
+ const staff=useStaffFileSession();
+ const viewerId=clientId?staff.viewerId:expectedOwnerId;
+ const closeFile=clientId?staff.onDenied:onDenied;
+ const {language}=useLanguage(),r=useCareResource<MedicalPassport>('/api/passport'+(clientId?'?client='+encodeURIComponent(clientId)+'&expectedViewerId='+encodeURIComponent(viewerId??''):expectedOwnerId?'?expectedOwnerId='+encodeURIComponent(expectedOwnerId):'')),a=useCareAction(),[draft,setDraft]=useState<{value:string;version:number}|null>(null),[note,setNote]=useState(''),[sections,setSections]=useState<string[]>([]),[selected,setSelected]=useState<PassportSection>(initialSection??(documentsOpen?'documents':'patient'));
+ const denied=!viewerId||r.status===401||r.status===403||
+  (!!r.data&&(r.data.self!==(clientId===undefined)||r.data.clientId!==(clientId??expectedOwnerId)));
  const d=denied?null:r.data;
- useEffect(()=>{if(denied)onDenied?.();},[denied,onDenied]);
+ useEffect(()=>{if(denied)closeFile?.();},[denied,closeFile]);
  // Refresh must never silently rebase a draft onto another tab's update.
  const stale=!!draft&&draft.version!==d?.version;
  async function saveAllergies(){
@@ -79,7 +82,7 @@ export function MedicalPassportPanel({clientId,expectedOwnerId,onDenied,onEditPr
    <div className="medical-passport-section" hidden={selected!=='professional'} data-passport-panel="professional"><h3>{navigation[1].title}</h3>{selected==='professional'&&<ConsultationActionsInbox clientId={d.clientId} initialAppointmentId={initialSection==='professional'?initialRecordId:undefined}/>}{!d.notes.length&&!d.reviews.length&&<p>{label('טרם תועדו הנחיות רפואיות נוספות מחוץ לסיכומי הייעוץ.','No additional medical guidance outside the consultation summaries.')}</p>}{d.notes.map(n=><article className="medical-record-entry" key={n.id} id={medicalRecordAnchor('recommendation',n.id)} tabIndex={-1}><strong data-no-translate>{n.authorName} · {n.createdAt.slice(0,10)}</strong><p data-no-translate>{n.content}</p></article>)}{d.reviews.map(review=><article className="medical-record-entry" key={review.id} id={medicalRecordAnchor('review',review.id)} tabIndex={-1}><strong data-no-translate>{review.reviewer||label('בקשת בדיקה רפואית','Medical review request')} · {review.updatedAt.slice(0,10)}</strong><p data-no-translate>{review.response||label(review.state==='in_review'?'בבדיקה':'טרם תועד מענה רפואי',review.state==='in_review'?'In review':'No medical response recorded')}</p></article>)}{!d.self&&<form onSubmit={async e=>{e.preventDefault();if(await a.run(()=>saveNote({id:requestId(),clientId:d.clientId,kind:'medical',shared:true,content:note}),'ההנחיה הרפואית נשמרה.')){setNote('');void r.reload();}}}><label className="care-field">הערכה או המלצה רפואית לשיתוף עם המטופל<textarea required maxLength={4000} value={note} onChange={e=>setNote(e.target.value)}/></label><p className="care-muted">{label('השמירה תשתף את ההמלצה עם המטופל בתיק הרפואי.','Saving shares this recommendation with the patient in their medical record.')}</p><button className="button primary" disabled={a.busy}>שמירת הנחיה רפואית</button></form>}</div>
    <div className="medical-passport-section" hidden={selected!=='injuries'} data-passport-panel="injuries"><h3>{navigation[2].title}</h3>{!d.episodes.length?<p>לא תועדו פציעות בתיק.</p>:d.episodes.map(e=><article className="medical-record-entry" key={e.id} id={medicalRecordAnchor('injury',e.id)} tabIndex={-1}><strong data-no-translate>{e.data.label}</strong><p data-no-translate>{[e.data.region,e.data.side,e.data.status,e.updatedAt.slice(0,10)].filter(Boolean).join(' · ')}</p></article>)}</div>
    <div className="medical-passport-section" hidden={selected!=='documents'} data-passport-panel="documents"><h3>{navigation[3].title}</h3><MedicalDocuments key={d.clientId+':'+initialRecordId} initialRecordId={initialSection==='documents'?initialRecordId:undefined} clientId={d.clientId} documents={d.documents} reload={r.reload} canReview={!d.self}/>{d.self&&<DocumentRetention onChanged={()=>{void r.reload();}}/>}</div>
-   <div className="medical-passport-section" hidden={selected!=='labs'} data-passport-panel="labs">{selected==='labs'&&<MedicalLabCenter key={d.clientId} clientId={d.clientId} onDocuments={()=>setSelected('documents')}/>}</div>
+   <div className="medical-passport-section" hidden={selected!=='labs'} data-passport-panel="labs">{selected==='labs'&&viewerId&&<MedicalLabCenter viewerId={viewerId} onDenied={closeFile} key={d.clientId} clientId={d.clientId} onDocuments={()=>setSelected('documents')}/>}</div>
    <div className="medical-passport-section" hidden={selected!=='export'} data-passport-panel="export"><h3>{navigation[4].title}</h3><p>בחרו במפורש מה לכלול. לא מתבצע שיתוף אוטומטי.</p>{[['patient','מידע שמסר המשתמש'],['injuries','פציעות שתועדו בידי המשתמש'],['professional','הנחיות רפואיות שתועדו בידי איש מקצוע'],['documents','רשימת מסמכים בלבד']].map(([key,text])=><label className="care-check" key={key}><input type="checkbox" checked={sections.includes(key)} onChange={e=>setSections(s=>e.target.checked?[...s,key]:s.filter(v=>v!==key))}/>{text}</label>)}<button className="button secondary" disabled={!sections.length} onClick={exportPdf}>הדפסה / שמירה כ־PDF</button></div>
    <p className="note">אבחנה שמסר המשתמש אינה אבחנה מאומתת. צוות האימון אינו מקבל גישה למסמכים הרפואיים.</p>
   </>}<CareFeedback {...a}/></section></Localize>;

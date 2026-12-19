@@ -85,7 +85,7 @@ try{
   const labRecord=page.locator('[data-lab-record]').filter({hasText:'SYNTHETIC lab '+lang});await labRecord.waitFor();
   const recorded=(await actor.json('/api/medical-labs')).items.find(x=>x.analyte==='SYNTHETIC lab '+lang);assert.equal(recorded.numericValue,0);
   assert.ok((await owner.json('/api/medical-labs?queue=1')).items.some(x=>x.clientId===actor.id));
-  await owner.json('/api/medical-labs?client='+actor.id,{action:'review',id:recorded.id,version:recorded.version,note:'SYNTHETIC review',confirmed:true});
+  await owner.json('/api/medical-labs?client='+actor.id,{expectedViewerId:owner.id,action:'review',id:recorded.id,version:recorded.version,note:'SYNTHETIC review',confirmed:true});
   await page.goto(r.origin+'/?lang='+lang+'#nutrition');await page.locator('[data-nutrition-pathway]').waitFor();
   await page.getByRole('tab',{name:lang==='he'?'יומן חכם':'Smart journal',exact:true}).click();
   const patientJournal=page.locator('[data-nutrition-journal]');await patientJournal.locator('[data-journal-entry="'+journalRecordId+'"]').waitFor();

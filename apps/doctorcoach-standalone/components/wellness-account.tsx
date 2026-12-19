@@ -39,6 +39,12 @@ export function StaffFileAccess({access,rosterViewerId,children}:{access:FileAcc
  return changed?null:<StaffFileContext.Provider value={initial}>{children}</StaffFileContext.Provider>;
 }
 
+export function useStaffFileSession(){
+ const file=useContext(StaffFileContext);
+ const onDenied=useContext(StaffDenial);
+ return {viewerId:file?.viewerId,onDenied};
+}
+
 type StaffDraft={
  note:{clientId:string;id:string;kind:string;content:string;shared:boolean;mentionEmail?:string};
  reviewCheckin:{clientId:string;id:string;response:string};
