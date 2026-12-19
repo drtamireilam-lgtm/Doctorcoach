@@ -125,7 +125,7 @@ for(const engine of (process.env.DC_ENGINES??'chromium,webkit').split(',')){
     assert.equal(await visit.count(),0);
     assert.equal(writes.length,count+(action==='save'?1:0));
    }
-   for(const change of ['grant','role']){
+   for(const change of ['grant','role','roster','both']){
     await page.goto(origin+'/?refresh='+change+'&lang='+lang);
     const draft=page.locator('[data-private-draft]');
     await draft.fill('Synthetic clinical draft');

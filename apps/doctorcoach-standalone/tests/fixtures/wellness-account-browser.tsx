@@ -23,10 +23,14 @@ const pre=new URLSearchParams(location.search).has('pre');
 function StaffRefresh(){
  const [medical,setMedical]=React.useState(true);
  const [coach,setCoach]=React.useState(false);
+ const [viewer,setViewer]=React.useState('synthetic-staff');
+ const [roster,setRoster]=React.useState('synthetic-staff');
  return <StaffAccessBoundary>
   <div data-private-sibling>Synthetic staff-only detail</div>
-  <StaffFileAccess access={{viewerRole:coach?'coach':'clinician',canViewMedical:medical,canViewNutrition:false,canPlanNutrition:false}}>
+  <StaffFileAccess rosterViewerId={roster} access={{viewerId:viewer,viewerRole:coach?'coach':'clinician',canViewMedical:medical,canViewNutrition:false,canPlanNutrition:false}}>
    <input data-private-draft/>
+   <button data-change-roster onClick={()=>setRoster('synthetic-second')}>Switch roster account</button>
+   <button data-change-both onClick={()=>{setViewer('synthetic-second');setRoster('synthetic-second');}}>Switch both accounts</button>
    <button data-change-grant onClick={()=>setMedical(false)}>Remove medical access</button>
    <button data-change-role onClick={()=>setCoach(true)}>Change role</button>
   </StaffFileAccess>
@@ -35,7 +39,7 @@ function StaffRefresh(){
 createRoot(document.getElementById('root')!).render(<LanguageProvider><main style={{maxWidth:960,margin:'auto',padding:16}}>
  {new URLSearchParams(location.search).has('refresh')?<StaffRefresh/>:new URLSearchParams(location.search).has('staff')?<StaffAccessBoundary>
   <div data-private-sibling>Synthetic staff-only detail</div>
-  <StaffFileAccess access={{viewerRole:'dietitian',canViewMedical:false,canViewNutrition:true,canPlanNutrition:true}}>
+  <StaffFileAccess rosterViewerId="synthetic-dietitian" access={{viewerId:'synthetic-dietitian',viewerRole:'dietitian',canViewMedical:false,canViewNutrition:true,canPlanNutrition:true}}>
    <WellnessWorkspace clientId="synthetic-patient" mode="nutrition" initialNutritionTab="followup"/>
   </StaffFileAccess>
  </StaffAccessBoundary>:pre?<PreWorkoutReadiness ownerId="synthetic-A" onBlocked={()=>{}} disabled={false} onPending={()=>{}}/>:<WellnessWorkspace mode={new URLSearchParams(location.search).has("nutrition")?"nutrition":"recovery"} initialTab="readiness"/>}

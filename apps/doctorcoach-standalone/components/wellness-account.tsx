@@ -26,16 +26,31 @@ export function StaffAccessBoundary({children}:{children:ReactNode}){
 // A successful refresh of an assigned file can narrow access without a 403.
 // Child panels keep their own responses and drafts, so invalidate the entire
 // staff view when the file's access changes. ClientWorkspace is keyed by patient.
-type FileAccess=Pick<CareBundle,'viewerRole'|'canViewMedical'|'canViewNutrition'|'canPlanNutrition'>;
-const StaffPlanningAccess=createContext<boolean|null>(null);
-export function StaffFileAccess({access,children}:{access:FileAccess;children:ReactNode}){
+type FileAccess=Pick<CareBundle,'viewerRole'|'canViewMedical'|'canViewNutrition'|'canPlanNutrition'>&{viewerId:string};
+const StaffFileContext=createContext<Pick<FileAccess,'viewerId'|'canPlanNutrition'>|null>(null);
+export function StaffFileAccess({access,rosterViewerId,children}:{access:FileAccess;rosterViewerId:string;children:ReactNode}){
  const block=useContext(StaffDenial);
- const {viewerRole,canViewMedical,canViewNutrition,canPlanNutrition}=access;
- const [initial]=useState({viewerRole,canViewMedical,canViewNutrition,canPlanNutrition});
- const changed=initial.viewerRole!==viewerRole||initial.canViewMedical!==canViewMedical||
+ const {viewerId,viewerRole,canViewMedical,canViewNutrition,canPlanNutrition}=access;
+ const [initial]=useState({viewerId,viewerRole,canViewMedical,canViewNutrition,canPlanNutrition});
+ const changed=!viewerId||initial.viewerId!==viewerId||rosterViewerId!==viewerId||
+  initial.viewerRole!==viewerRole||initial.canViewMedical!==canViewMedical||
   initial.canViewNutrition!==canViewNutrition||initial.canPlanNutrition!==canPlanNutrition;
  useEffect(()=>{if(changed)block?.();},[changed,block]);
- return changed?null:<StaffPlanningAccess.Provider value={canPlanNutrition}>{children}</StaffPlanningAccess.Provider>;
+ return changed?null:<StaffFileContext.Provider value={initial}>{children}</StaffFileContext.Provider>;
+}
+
+export function useStaffNote(){
+ const file=useContext(StaffFileContext);
+ const block=useContext(StaffDenial);
+ return async (note:{clientId:string;id:string;kind:string;content:string;shared:boolean;mentionEmail?:string})=>{
+  try{
+   if(!file?.viewerId)throw new CareRequestError('יש לטעון מחדש.',403);
+   return await careRequest('/api/care/team',{...note,action:'note',expectedViewerId:file.viewerId});
+  }catch(e){
+   if(e instanceof CareRequestError&&(e.status===401||e.status===403))block?.();
+   throw e;
+  }
+ };
 }
 
 export function useWellnessSave(){
@@ -52,12 +67,13 @@ export function WellnessAccount({bundle,status,trainingOwner,onBlocked,children}
  const en=useLanguage().language==='en';
  const blockStaff=useContext(StaffDenial);
  // The nested panel can refresh independently, leaving the rest of the file stale.
- const planning=useContext(StaffPlanningAccess);
+ const file=useContext(StaffFileContext);
+ const mismatched=(value:WellnessBundle)=>file&&(file.viewerId!==value.viewerId||file.canPlanNutrition!==value.canPlan);
  const [viewer,setViewer]=useState(bundle?.viewerId);
  const [denied,setDenied]=useState(false);
  // The first anonymous read still needs the public service information and sign-in gate.
  const changed=denied||((status===401||status===403)&&!!(viewer||trainingOwner||blockStaff))||!!(bundle&&(
-  (planning!==null&&planning!==bundle.canPlan)||
+  mismatched(bundle)||
   !bundle.viewerId||(viewer&&viewer!==bundle.viewerId)||
   (trainingOwner!==undefined&&(!bundle.self||bundle.viewerId!==trainingOwner))
  ));
@@ -78,7 +94,7 @@ export function WellnessAccount({bundle,status,trainingOwner,onBlocked,children}
    if(!viewer)throw new CareRequestError('יש לטעון מחדש.',401);
    const result=await careRequest<WellnessBundle>('/api/wellness',{...payload,expectedViewerId:viewer});
    if(result.viewerId!==viewer)throw new CareRequestError('יש לטעון מחדש.',401);
-   if(planning!==null&&planning!==result.canPlan)throw new CareRequestError('יש לטעון מחדש.',403);
+   if(mismatched(result))throw new CareRequestError('יש לטעון מחדש.',403);
    return result;
   }catch(e){
    if(e instanceof CareRequestError&&(e.status===401||e.status===403)){

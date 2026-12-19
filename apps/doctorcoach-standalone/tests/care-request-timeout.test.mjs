@@ -64,3 +64,9 @@ for(const path of ['/api/care/team','/api/care/team?client=synthetic'])for(const
   });
  });
 }
+for(const status of [401,403])test('staff note denial '+status+' closes the file without waiting on the error body',async()=>{
+ let parsed=false;
+ const fetcher=async()=>({ok:false,status,json:async()=>{parsed=true;return {error:'synthetic detail'};}});
+ await assert.rejects(careRequest('/api/care/team',{action:'note',expectedViewerId:'synthetic'},'POST',{fetcher}),e=>e.status===status);
+ assert.equal(parsed,false);
+});

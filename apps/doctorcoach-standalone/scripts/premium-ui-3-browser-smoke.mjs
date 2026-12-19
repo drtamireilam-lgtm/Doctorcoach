@@ -181,8 +181,8 @@ try{
    return route.fulfill({json:u.searchParams.has('visit')?{clientId:owner,visit:{id:timelineVisit,title:'Synthetic consultation',state:consultationSummaryMode?consultationStatus:'completed',startsAt:'2026-11-30T10:00:00Z',createdAt:'2026-11-29T10:00:00Z',staffNote:'Synthetic recorded team update',feedbackResponse:''}}:{clientId:owner,events:shared?[...timelineEvents,{id:'consultation-summary:'+timelineVisit,kind:'consultation_summary',recordId:timelineVisit,at:shared.createdAt,label:'Synthetic consultation',state:'shared',actor:'Synthetic clinician'}]:timelineEvents,limited:false}});
   }
   if(medicalTimelineMode&&u.pathname==='/api/care/team'){
-   const bundle={...responses['/api/care'],profile:{...responses['/api/care'].profile,userId:timelineClient,name:'Synthetic patient'},training:{...feed,ownerId:timelineClient,active:null},canViewMedical:timelineClinical,viewerRole:timelineClinical?'clinician':'coach',canManagePrograms:false};
-   return route.fulfill({json:u.searchParams.has('client')?bundle:{me:{email:'synthetic@example.invalid',name:'Synthetic clinician',role:timelineClinical?'clinician':'coach'},canManage:false,clients:[{userId:timelineClient,name:'Synthetic patient',goal:'Synthetic goal',pendingCheckins:0,pendingVideos:0}],staff:[]}});
+   const bundle={...responses['/api/care'],viewerId:'synthetic-ui3',profile:{...responses['/api/care'].profile,userId:timelineClient,name:'Synthetic patient'},training:{...feed,ownerId:timelineClient,active:null},canViewMedical:timelineClinical,viewerRole:timelineClinical?'clinician':'coach',canManagePrograms:false};
+   return route.fulfill({json:u.searchParams.has('client')?bundle:{viewerId:'synthetic-ui3',me:{email:'synthetic@example.invalid',name:'Synthetic clinician',role:timelineClinical?'clinician':'coach'},canManage:false,clients:[{userId:timelineClient,name:'Synthetic patient',goal:'Synthetic goal',pendingCheckins:0,pendingVideos:0}],staff:[]}});
   }
   if(medicalTimelineMode&&u.pathname==='/api/passport'){
    const owner=u.searchParams.get('client')??feed.ownerId;

@@ -907,9 +907,14 @@ async function rolesAndCalendar(r,page,owner,sessionId,lang,width){
  const ownerPayload={action:'save',clientId:a.id,requestId:randomUUID(),version:ownerDraft.version,title:'Synthetic owner coaching',revisionOf:null,items:[{...defaultPrescription('goblet'),sets:2,reps:10,weight:50.5,targetRpe:8}]};
  const savedOwnerDraft=await owner.json('/api/care/draft',ownerPayload);await owner.json('/api/care/team',{action:'assign',clientId:a.id,id:ownerPayload.requestId,title:ownerPayload.title,items:ownerPayload.items,draftVersion:savedOwnerDraft.version});assert.equal((await a.json('/api/program')).access.programTitle,ownerPayload.title);
  const privateDraft=await coach.json('/api/care/draft?client='+a.id);await coach.json('/api/care/draft',{...ownerPayload,title:'SYNTHETIC OLD COACH PRIVATE DRAFT',requestId:randomUUID(),version:privateDraft.version});
- await coach.json('/api/care/team',{action:'note',clientId:a.id,id:randomUUID(),kind:'training',content:'SYNTHETIC TEAM INTERNAL TRAINING NOTE',shared:false});
+ assert.equal(view.viewerId,coach.id);
+ const teamNote={action:'note',expectedViewerId:view.viewerId,clientId:a.id,id:randomUUID(),kind:'training',content:'SYNTHETIC TEAM INTERNAL TRAINING NOTE',shared:false};
+ await coach.json('/api/care/team',teamNote);
  await manage(r,owner,'a','coachB');assert.equal((await other.json('/api/care/draft?client='+a.id)).draft,null,'new coach cannot read previous coach private draft');
  assert.equal((await coach.request('/api/care/draft?client='+a.id)).status,403,'old logged-in coach is revoked immediately');
+ const staleNote={...teamNote,id:randomUUID(),content:'SYNTHETIC UNCOMMITTED COACH NOTE'};
+ assert.equal((await other.request('/api/care/team',staleNote)).status,403);
+ assert.equal(await r.db.prepare('SELECT id FROM care_notes WHERE id=?').bind(staleNote.id).first(),null);
  const after=await other.json('/api/care/team?client='+a.id);assert.ok(!JSON.stringify(after).includes('SYNTHETIC PRIVATE CLINICAL'));assert.ok(!JSON.stringify(after).includes('SYNTHETIC OLD COACH PRIVATE DRAFT'));assert.ok(JSON.stringify(after).includes('SYNTHETIC TEAM INTERNAL TRAINING NOTE'),'internal training notes belong to the assigned care team');assert.ok(!JSON.stringify(await a.json('/api/care')).includes('SYNTHETIC TEAM INTERNAL TRAINING NOTE'));
  check(stage,{ownerProfessionalRole:'physician',separateOwnerGrant:true});
 
