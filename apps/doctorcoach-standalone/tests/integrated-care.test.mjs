@@ -59,3 +59,37 @@ test('visit status does not treat reported payment or requested date as confirme
  const j=consultationJourney({state:'requested',startsAt:day,paymentState:'reported'});assert.equal(j.paid,false);assert.equal(j.scheduled,false);assert.equal(j.reported,true);assert.equal(j.preparation,false);
  assert.equal(patientMedicalTarget(patientMedicalHref('labs')).section,'labs');
 });
+test('a lost lab receipt can be retried only for the same patient and exact active result',async t=>{
+ const f=await setup(t);
+ const entry={action:'create',id:id(),analyte:'Synthetic',day,kind:'numeric',unit:'unit',value:0,sourceNote:'Report',confirmed:true};
+ const first=await f.s.changeLab(client,u,entry);
+ assert.deepEqual((await f.s.changeLab(client,u,entry)).items,first.items);
+ for(const change of [{value:1},{kind:'text',value:'0'},{unit:'other'},{day:'2026-12-03'},{analyte:'Other'},{sourceNote:''}]){
+  await assert.rejects(f.s.changeLab(client,u,{...entry,...change}),e=>e.status===409);
+ }
+ await assert.rejects(f.s.changeLab(client,u,{...entry,confirmed:false}));
+ await assert.rejects(f.s.changeLab(stranger,u,entry),e=>e.status===403);
+ for(const consent of ['terms','privacy','health','team']){
+  f.sql.prepare('INSERT INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,?,?,1,?)').run(id(),stranger.userId,consent,CONSENT_REVISION,day);
+ }
+ await assert.rejects(f.s.changeLab(stranger,stranger.userId,entry),e=>e.status===409);
+ assert.equal((await f.s.labs(stranger,stranger.userId)).items.length,0);
+ assert.equal((await f.s.labQueue(doctor)).items[0].pending,1);
+ await f.s.changeLab(doctor,u,{action:'review',id:entry.id,version:1,note:'Reviewed',confirmed:true});
+ const retry=await f.s.changeLab(client,u,entry);
+ assert.equal(retry.items[0].state,'reviewed');
+ assert.equal(retry.items[0].version,2);
+ assert.equal((await f.s.labQueue(doctor)).items.length,0);
+ await f.s.changeLab(client,u,{action:'withdraw',id:entry.id,version:2,confirmed:true});
+ await assert.rejects(f.s.changeLab(client,u,entry),e=>e.status===409);
+ assert.equal((await f.s.labs(client,u)).items[0].state,'withdrawn');
+});
+test('text result retries recheck consent and preserve the original result',async t=>{
+ const f=await setup(t);
+ const entry={action:'create',id:id(),analyte:'Synthetic',day,kind:'text',value:'Synthetic text',confirmed:true};
+ await f.s.changeLab(client,u,entry);
+ assert.equal((await f.s.changeLab(client,u,entry)).items.length,1);
+ await assert.rejects(f.s.changeLab(client,u,{...entry,value:'Other'}),e=>e.status===409);
+ f.sql.prepare("UPDATE user_consents SET accepted=0 WHERE user_id=? AND consent_id='health'").run(u);
+ await assert.rejects(f.s.changeLab(client,u,entry),e=>e.status===403);
+});
