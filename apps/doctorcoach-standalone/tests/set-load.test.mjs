@@ -3,6 +3,27 @@ import {setEstimated1RM,nextSetLoad,previewNextSetLoad,automaticSetDraft,pending
 const item=(rpe=8)=>({...defaultPrescription('goblet'),name:'בדיקה',sets:2,reps:5,weight:100,targetRpe:8,results:[{done:true,amount:5,weight:100,actualRpe:rpe},{done:false,amount:5,weight:100,actualRpe:null}]});
 const session={before:0,after:null};
 
+test('a next-set edit suspends the previous row estimate without losing its own e1RM',()=>{
+ const exercise=item(6),source=exercise.results[0],current={...session,hasNextDraft:true};
+ const before=structuredClone(exercise);
+ const held=previewNextSetLoad(exercise,0,current,source);
+ assert.deepEqual([held.weight,held.calculatedWeight,held.relativePercent],[null,null,null]);
+ assert.equal(held.estimate,setEstimated1RM(source,'reps'));
+ assert.match(previewNextSetLoad(exercise,0,{...current,hasDraftPain:true},source).text,/כאב/);
+ assert.equal(previewNextSetLoad(exercise,0,session,source).weight,105);
+ assert.deepEqual(exercise,before);
+});
+
+test('a correction affecting the three-set trend suspends the later preview until resolved',()=>{
+ const exercise=declining();
+ exercise.results[0].weight=95;
+ const preview=ctx=>previewNextSetLoad(exercise,2,ctx,exercise.results[2],0);
+ assert.ok(preview(session).weight>96);
+ assert.equal(preview({...session,hasEarlierDraft:true}).weight,null);
+ exercise.results[0].weight=100;
+ assert.equal(preview(session).weight,96);
+});
+
 test('an earlier correction suspends automatic load confirmation until reconciled',()=>{
  const exercise=item(6),held={...session,hasEarlierDraft:true};
  const draft={...exercise.results[1],targetRpe:8,weight:105,weightSource:'automatic'};

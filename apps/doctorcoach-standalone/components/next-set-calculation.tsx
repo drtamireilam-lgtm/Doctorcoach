@@ -18,6 +18,8 @@ export function NextSetCalculation({item,index,suggestion,loadLabel,preview=fals
  if(suggestion.calculatedWeight===null||suggestion.weight===null){
   if(!expanded)return null;
   const reasons:Record<string,string>={
+   'שמרו או בטלו את השינויים בסט הבא כדי לעדכן את האומדן.':'Save or discard changes to the next set to update the estimate.',
+   'שמרו או בטלו את השינויים בסט קודם כדי לעדכן את האומדן.':'Save or discard changes to the earlier set to update the estimate.',
    'משקל סיוע אינו עומס חיצוני; נדרשת התאמה מפורשת של המאמן.':'Assistance weight is not external resistance; ask your coach to adjust it.',
    'סמנו את הסט כבוצע כדי לחשב את המשקל לסט הבא.':'Record the completed set before calculating the next load.',
    'המשקל נמדד לכל צד; נדרש עומס כולל מפורש לחישובי כוח.':'Per-side load needs an explicit total load before a recommendation can be calculated.',

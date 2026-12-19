@@ -701,12 +701,20 @@ try{
  // A partial effort on an open set would block the previous set's load correction.
  {
   const priorWrites=writes,actual=nextRow.locator('.smart-set-fields input:not([type=range])').nth(3);
+  const summary=firstRow.locator('[data-completed-summary]');
+  const estimate=summary.locator('[data-load-detail="practical"]');
+  assert.match(await estimate.innerText(),/105 kg/);
   const unchanged=async()=>{
    const item=(await f.training.feed(client.userId)).active.items[0],r=item.results[1];
    assert.deepEqual([writes-priorWrites,item.targetRpe,r.actualRpe,r.weight,r.weightSource,r.done],[0,8,null,105,'automatic',false]);
   };
+  const held=async()=>{
+   await unchanged();
+   assert.equal(await estimate.count(),0,await summary.innerText());
+   assert.match(await summary.innerText(),he?/השינויים בסט הבא/:/changes to the next set/);
+  };
   await actual.fill('9');
-  await effortPage.waitForTimeout(1400);await unchanged();
+  await effortPage.waitForTimeout(1400);await held();
   assert.ok(await actual.evaluate(el=>el===document.activeElement));
   await effortPage.waitForFunction(async()=>{
    const {ownerId,active}=window.__sync.feed;
@@ -715,10 +723,12 @@ try{
   await effortPage.reload();await ready();
   await nextRow.locator('.unsaved-note').filter({hasText:he?'בדקו את המאמץ בפועל':'Check the actual effort'}).waitFor();
   await actual.focus();await actual.blur();await effortPage.waitForTimeout(1200);
-  assert.equal(await actual.inputValue(),'9');await unchanged();
+  assert.equal(await actual.inputValue(),'9');await held();
   await nextRow.locator('.set-entry-body > button.secondary').click();
   await nextRow.locator('[data-load-state="automatic"]').waitFor();
-  assert.equal(await actual.inputValue(),'');await unchanged();
+  assert.equal(await actual.inputValue(),'');
+  await estimate.filter({hasText:'105 kg'}).waitFor();
+  await unchanged();
   console.log('PASS: interrupted actual effort on an open set stayed local through reload and discard.',language);
  }
  // An interrupted manual choice must not lock a prefix over the automatic load.
