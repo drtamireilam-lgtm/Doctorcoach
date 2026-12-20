@@ -282,12 +282,14 @@ export function useTraining() {
           const pendingActive=active&&records.some(q=>q.sessionId===active.id);
           const unlocked=pendingActive&&(typeof navigator==='undefined'||!navigator.locks?.request);
           const replay=(entries:QueuedSet[])=>reconcileWorkoutQueue(owner,active,t.history,entries,
-            async payload=>{
+            async (payload,confirmed)=>{
               // Still acknowledge a matching receipt, even if access expired
               // after the write. Only pending mutations reach this callback.
-              if(workoutPaused(active,p.access))throw new ApiError(inactiveProgram,403);
-              if(payload.autoNextLoad&&active){
-                payload.autoNextLoad=await canAutofill(owner,active,payload.exerciseId,payload.occurrenceId,payload.setIndex,!!unlocked,payload.trendSource);
+              if(workoutPaused(confirmed,p.access))throw new ApiError(inactiveProgram,403);
+              // Earlier sets may still have local drafts until the batch ends.
+              // Compare them with the receipts already confirmed in this replay.
+              if(payload.autoNextLoad){
+                payload.autoNextLoad=await canAutofill(owner,confirmed,payload.exerciseId,payload.occurrenceId,payload.setIndex,!!unlocked,payload.trendSource);
                 if(sequence!==refreshSequence.current)throw new Error('Workout refresh superseded');
               }
               try{return (await request<{session:TrainingSession}>('/api/training','PATCH',payload,undefined,owner)).session;}

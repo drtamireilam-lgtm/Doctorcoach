@@ -1987,6 +1987,46 @@ try{
   await mobile.close();
   console.log('PASS: autosaved first-set correction withdrew the stale increase on set four.',language);
  }
+ // Earlier offline sets also have IndexedDB drafts until the full batch settles.
+ // Once their writes are confirmed, the last set should use the current trend.
+ {
+  const prior=(await f.training.feed(client.userId)).active;
+  if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
+  program.items=[{...prescription,sets:4}];
+  await f.training.savePlan(client.userId,program.items[0]);
+  const workout=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  const before=writes,device=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+  const entry=await device.newPage();
+  entry.on('pageerror',e=>errors.push(e.message));
+  await entry.goto(origin+'/?lang='+language);
+  const settled=()=>entry.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,workout.id,{timeout:10000});
+  await settled();
+  await device.setOffline(true);
+  await entry.waitForFunction(()=>window.__sync.offline);
+  const rows=entry.locator('.set-line');
+  for(const [index,effort] of [8,8,6].entries()){
+   const row=rows.nth(index),inputs=row.locator('.smart-set-fields input:not([type=range])');
+   await inputs.first().fill('100');
+   await inputs.nth(3).fill(String(effort));
+   await row.locator('.set-save').tap();
+   await entry.waitForFunction(count=>window.__sync.queuedSets.length===count&&!window.__sync.busy,index+1);
+  }
+  const drafts=()=>entry.evaluate(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return (await window.__drafts(ownerId,active.id)).map(d=>d.setIndex).sort();
+  });
+  assert.deepEqual(await drafts(),[0,1,2]);
+  assert.equal(writes,before);
+  assert.equal(await rows.nth(3).locator('[data-local-estimate] bdi').innerText(),'105 kg');
+  await device.setOffline(false);await settled();
+  await entry.reload();await settled();
+  const saved=(await f.training.feed(client.userId)).active,open=saved.items[0].results[3];
+  assert.deepEqual([writes-before,saved.completedSets,open.weight,open.weightSource,open.done],[3,3,105,'automatic',false]);
+  assert.deepEqual(await drafts(),[]);
+  assert.equal(await rows.nth(3).locator('.smart-set-fields input:not([type=range])').first().inputValue(),'105');
+  await device.close();
+  console.log('PASS: three offline sets synced once with the fourth load intact after reload.',language);
+ }
  // A stale tab editing reps must not autosave a load based on a superseded effort.
  {
   const prior=(await f.training.feed(client.userId)).active;

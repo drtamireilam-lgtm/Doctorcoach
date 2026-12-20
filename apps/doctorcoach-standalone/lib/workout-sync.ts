@@ -277,7 +277,7 @@ function mixedSequence<T extends SetLocation>(active:TrainingSession,ordered:T[]
  return last;
 }
 export type SyncResult={session:TrainingSession|null;remaining:QueuedSet[];acknowledged:QueuedSet[];conflicts:QueuedSet[];error:unknown};
-export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|null,history:readonly TrainingSession[],entries:readonly QueuedSet[],write:(payload:ReturnType<typeof queuedSetPayload>)=>Promise<TrainingSession>,ack:(q:QueuedSet)=>Promise<boolean>,canContinue:()=>boolean=()=>true):Promise<SyncResult>{
+export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|null,history:readonly TrainingSession[],entries:readonly QueuedSet[],write:(payload:ReturnType<typeof queuedSetPayload>,confirmed:TrainingSession)=>Promise<TrainingSession>,ack:(q:QueuedSet)=>Promise<boolean>,canContinue:()=>boolean=()=>true):Promise<SyncResult>{
  let session=active;const remaining:QueuedSet[]=[],acknowledged:QueuedSet[]=[],conflicts:QueuedSet[]=[];let error:unknown=null;
  const ordered=[...entries].sort(replayOrder);
  const established=new Map<string,number>();
@@ -308,7 +308,7 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
     const fresh=verified&&confirmedWrites===index;
     const allowCalculation=q.nextLoad?.trendSource!==undefined?fresh&&batch.length===1:
       resumedVersion!==undefined||(fresh&&(atTail||mixed?.get(q.occurrenceId)===q));
-    const next=await write(queuedSetPayload(q,session,allowCalculation,resumedVersion??active?.version));
+    const next=await write(queuedSetPayload(q,session,allowCalculation,resumedVersion??active?.version),session);
     if(next.id!==session.id||next.status!=='active'||!(next.version>session.version))throw new Error('Unexpected workout revision');
     const outcome=matchQueuedSet(q,owner,next);
     if(outcome!=='acknowledged'){

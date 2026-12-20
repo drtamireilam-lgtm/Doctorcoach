@@ -40,7 +40,7 @@ async function server(t,targetRpe=8,extra,sets=3){
 function mount(s,storage){
  const states=[],exports={};let cursor=0;
  const react={useState(v){const i=cursor++;if(!(i in states))states[i]=typeof v==='function'?v():v;return [states[i],next=>{states[i]=typeof next==='function'?next(states[i]):next;}];},useRef(v){const i=cursor++;return states[i]??(states[i]={current:v});},useCallback:fn=>fn,useEffect:()=>{}};
- const modules={'react':react,'../lib/workout-finish':summary,'../lib/workout-sync':domain,'../lib/workout-sync-cache':storage,'../lib/workout-drafts':drafts,'../lib/workout-draft-cache':{loadWorkoutDrafts:storage.loadWorkoutDrafts??(async()=>[]),clearWorkoutDrafts:async()=>{},rememberWorkoutDraft:async()=>true,acknowledgeWorkoutDraft:storage.acknowledgeWorkoutDraft??(async()=>true)},'../lib/training':training,'../lib/workout-days':days,'../lib/api-response':api};
+ const modules={'react':react,'../lib/workout-finish':summary,'../lib/workout-sync':domain,'../lib/workout-sync-cache':storage,'../lib/workout-drafts':drafts,'../lib/workout-draft-cache':{loadWorkoutDrafts:storage.loadWorkoutDrafts??(async()=>[]),clearWorkoutDrafts:async()=>{},rememberWorkoutDraft:storage.rememberWorkoutDraft??(async()=>true),acknowledgeWorkoutDraft:storage.acknowledgeWorkoutDraft??(async()=>true)},'../lib/training':training,'../lib/workout-days':days,'../lib/api-response':api};
  vm.runInNewContext(source,{exports,require:key=>modules[key]??{},fetch:s.fetch,AbortSignal,Response,JSON,Error,queueMicrotask,setTimeout,clearTimeout});
  return ()=>{cursor=0;return exports.useTraining();};
 }
@@ -1783,5 +1783,62 @@ for(const variant of ['reps','target','actual','partial','manual','replace manua
    assert.equal(view().recoverSetDraft(item,index)?.fields.amount,10);
    assert.equal(s.state.writes,initial+1);
   }
+ });
+}
+
+for(const variant of ['same tab','reopen','four sets','coached','first target','lost first','lost middle','lost last','manual','pending weight','new effort','pending pain','declining']){
+ test('replay checks draft receipts against the latest confirmed sets: '+variant,async t=>{
+  const count=['four sets','lost middle'].includes(variant)?4:3;
+  const lostIndex={'lost first':0,'lost middle':1,'lost last':count-1}[variant];
+  const target=variant==='coached'?[8,8,8,8]:variant==='first target'?null:8;
+  const s=await server(t,target,undefined,count+1),storage=device();
+  const edits=new Map();
+  storage.rememberWorkoutDraft=async record=>{edits.set(record.key,record);return true;};
+  storage.loadWorkoutDrafts=async()=>[...edits.values()];
+  storage.acknowledgeWorkoutDraft=async(key,revision)=>edits.get(key)?.revision===revision&&edits.delete(key);
+  const view=mount(s,storage);
+  await view().refresh();
+  if(variant==='manual')await view().patch({...action(count,93.125),actualRpe:null,done:false});
+  const session=view().feed.active,item=session.items[0],before=s.state.writes;
+  const cache=(index,fields)=>{
+   const ctx={ownerId:s.state.owner,sessionId:session.id,exerciseId:'bench',occurrenceId:'slot',setIndex:index};
+   const base={...item.results[index],targetRpe:training.targetRpeForSet(item,index)};
+   const record=drafts.makeWorkoutDraft(ctx,base,{...base,...fields});
+   edits.set(record.key,record);
+  };
+  s.state.offline=true;await view().refresh();
+  for(let i=0;i<count;i++){
+   const weight=variant==='declining'?[120,110,100][i]:100;
+   const change={...action(i,weight),actualRpe:i===count-1?6:8,autoNextLoad:true,step:0};
+   await view().rememberSetDraft(item,i,change,{...item.results[i],targetRpe:training.targetRpeForSet(item,i)});
+   await view().patch(change);
+  }
+  assert.equal(storage.records.size,count);
+  assert.equal(s.state.writes,before);
+  if(variant==='pending weight')cache(count,{weight:91.375,weightSource:'manual'});
+  if(variant==='pending pain')cache(count,{painDuring:3});
+  const request=s.fetch;
+  s.fetch=async(url,init)=>{
+   const index=init.method==='PATCH'?JSON.parse(init.body).setIndex:null;
+   if(index===lostIndex)s.state.loseResponse=true;
+   const response=await request(url,init);
+   if(variant==='new effort'&&index===0)cache(0,{...action(0,100),actualRpe:9});
+   return response;
+  };
+  s.state.offline=false;
+  const restored=variant==='same tab'?view:mount(s,storage);
+  await restored().refresh();
+  if(lostIndex!==undefined){
+   assert.equal(storage.records.size,count-lostIndex);
+   await mount(s,storage)().refresh();
+  }
+  const reloaded=mount(s,storage);
+  await reloaded().refresh();
+  const saved=reloaded().feed.active,open=saved.items[0].results[count];
+  assert.deepEqual([s.state.writes-before,saved.completedSets,storage.records.size,open.done],[count,count,0,false]);
+  const pending=['pending weight','new effort','pending pain'].includes(variant);
+  assert.equal(edits.size,pending?1:0);
+  assert.equal(open.weight,pending?20:variant==='manual'?93.125:variant==='declining'?100:105);
+  assert.equal(open.weightSource,pending?undefined:variant==='manual'?'manual':'automatic');
  });
 }
