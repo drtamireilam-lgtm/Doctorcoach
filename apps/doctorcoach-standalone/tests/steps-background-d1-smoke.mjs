@@ -10,6 +10,7 @@ import {authGateway,sessionCookie} from '../standalone/gateway.ts';
 import {stepsGrantStore} from '../standalone/steps-grants.ts';
 import {activityStore} from '../lib/activity-store.ts';
 import {CONSENT_REVISION} from '../lib/intake.ts';
+import {digest} from '../standalone/crypto.ts';
 
 // Manual integration smoke, intentionally not part of the fast SQLite test glob.
  // node --experimental-strip-types tests/steps-background-d1-smoke.mjs
@@ -78,14 +79,47 @@ try{
  assert.equal((await activity.feed(b.owner)).days[0].steps,200);
  // Route through the real gateway into actual local D1, with the opt-in
  // enabled only for this in-process synthetic isolated LAB fixture.
- const gateway=authGateway(db,provider,{...settings,isolatedStaging:true,stepsBackgroundApiEnabled:true});
+ const c=await fixture('healthkit'),e=await fixture('healthkit');
+ const keyPairs=new Map(),pins=[];
+ for(const account of [c,e,b]){
+  const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+  keyPairs.set(account.owner.userId,pair.privateKey);
+  pins.push({ownerId:account.owner.userId,platform:account.c.platform,publicKey:await crypto.subtle.exportKey('jwk',pair.publicKey),expiresAt:Date.now()+7200000});
+ }
+ const gateway=authGateway(db,provider,{...settings,isolatedStaging:true,stepsBackgroundApiEnabled:true,stepsNativePins:pins});
  const call=(op,body,headers)=>gateway.handle(new Request(settings.origin+'/api/native-steps/'+op,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)}),async()=>{throw Error('Steps request escaped the dedicated gateway');});
  const session=sid=>({origin:settings.origin,'sec-fetch-site':'same-origin',cookie:sessionCookie+'='+sid});
+ const nativeSession=sid=>({cookie:sessionCookie+'='+sid});
  const bearer=token=>({authorization:'Bearer '+token});
- const c=await fixture('healthkit');
- const issue=await call('grant',c.req,session(c.sid));
- assert.equal(issue.status,200);assert.equal(issue.headers.get('cache-control'),'no-store');assert.equal(issue.headers.get('access-control-allow-origin'),null);
- const grant=await issue.json();
+ async function claim(account){
+  const token='dcsteps_'+Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex');
+  const version=(await activity.feed(account.owner)).connection.version;
+  const body={...account.req,version,platform:account.c.platform,tokenHash:await digest(token),deadline:Date.now()+30000};
+  const bytes=new TextEncoder().encode(JSON.stringify(['doctorcoach/native-steps/issue/v1',settings.origin,await digest(account.sid),'steps-background-v1',body.platform,body.connectionId,body.generation,body.version,body.tokenHash,body.deadline]));
+  body.signature=Buffer.from(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},keyPairs.get(account.owner.userId),bytes)).toString('hex');
+  return {body,token};
+ }
+ const signed=await claim(c);
+ assert.equal((await call('grant',signed.body,session(c.sid))).status,403);
+ // Competing claims for the same connection version: exactly one may activate.
+ const competing=await claim(c);
+ const outcomes=await Promise.all([call('grant',signed.body,nativeSession(c.sid)),call('grant',competing.body,nativeSession(c.sid))]);
+ assert.deepEqual(outcomes.map(r=>r.status).sort(),[200,409]);
+ const winner=outcomes[0].status===200?signed:competing,loser=winner===signed?competing:signed,issue=outcomes.find(r=>r.status===200);
+ assert.equal(issue.headers.get('cache-control'),'no-store');assert.equal(issue.headers.get('access-control-allow-origin'),null);
+ const ack=await issue.json();assert.deepEqual(Object.keys(ack).sort(),['expiresAt','version']);assert.equal(ack.version,winner.body.version+1);
+ const grant={...ack,token:winner.token};
+ assert.equal((await call('snapshot',first,bearer(loser.token))).status,401);
+ assert.equal((await call('grant',winner.body,nativeSession(c.sid))).status,409);
+ // Force the second batch statement to fail: grant activation and source
+ // version consumption must roll back together without affecting the winner.
+ const failed=await claim(c);
+ await db.prepare(`CREATE TRIGGER synthetic_fail_issue BEFORE INSERT ON activity_background_grants WHEN NEW.connection_id='${c.c.id}' BEGIN SELECT RAISE(ABORT,'synthetic grant activation failure'); END`).run();
+ assert.equal((await call('grant',failed.body,nativeSession(c.sid))).status,503);
+ assert.equal((await activity.feed(c.owner)).connection.version,ack.version);
+ assert.equal((await db.prepare('SELECT token_hash FROM activity_background_grants WHERE owner_id=?').bind(c.owner.userId).first()).token_hash,winner.body.tokenHash);
+ await db.prepare('DROP TRIGGER synthetic_fail_issue').run();
+ assert.equal((await call('snapshot',first,bearer(failed.token))).status,401);
  assert.equal((await call('snapshot',first,bearer(c.grant.token))).status,401);
  assert.equal((await call('snapshot',{...first,ownerId:b.owner.userId},bearer(grant.token))).status,400);
  assert.equal((await call('snapshot',first,{...bearer(grant.token),cookie:sessionCookie+'='+b.sid})).status,400);
@@ -94,7 +128,11 @@ try{
  assert.equal((await call('snapshot',first,bearer(grant.token))).status,200);
  assert.deepEqual(await activity.feed(c.owner),beforeHttp);
  const androidNext={revision:2,timezone:'UTC',days:[day(300,'2026-10-24',true)]};
- assert.equal((await call('snapshot',androidNext,bearer(b.grant.token))).status,200);
+ const androidClaim=await claim(b);
+ assert.equal((await call('grant',androidClaim.body,nativeSession(b.sid))).status,200);
+ assert.equal((await call('snapshot',androidNext,bearer(b.grant.token))).status,401);
+ const androidGrant=androidClaim.token;
+ assert.equal((await call('snapshot',androidNext,bearer(androidGrant))).status,200);
  assert.equal((await activity.feed(b.owner)).days[0].steps,300);
  assert.equal((await call('revoke',{connectionId:c.c.id,generation:c.c.generation},session(b.sid))).status,409);
  assert.equal((await call('revoke',{connectionId:c.c.id,generation:c.c.generation},session(c.sid))).status,200);
@@ -102,15 +140,15 @@ try{
  assert.deepEqual(await activity.feed(c.owner),beforeHttp);
  // Status is a terminal warning for this grant, not a numerical observation.
  const bBefore=await activity.feed(b.owner);
- assert.equal((await call('status',{revision:1,status:'permission-required'},bearer(b.grant.token))).status,409);
+ assert.equal((await call('status',{revision:1,status:'permission-required'},bearer(androidGrant))).status,409);
  assert.deepEqual(await activity.feed(b.owner),bBefore);
- const bStatus=await call('status',{revision:2,status:'permission-required'},bearer(b.grant.token));
+ const bStatus=await call('status',{revision:2,status:'permission-required'},bearer(androidGrant));
  assert.equal(bStatus.status,200);assert.deepEqual(await bStatus.json(),{revoked:true});
  const bAfter=await activity.feed(b.owner);
  assert.deepEqual(bAfter.days,bBefore.days);assert.deepEqual(bAfter.summary,bBefore.summary);
  assert.deepEqual(bAfter.connection,{...bBefore.connection,status:'permission-required',version:bBefore.connection.version+1});
  assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_background_grants WHERE owner_id=?').bind(b.owner.userId).first()).n,0);
- assert.equal((await call('snapshot',androidNext,bearer(b.grant.token))).status,401);
+ assert.equal((await call('snapshot',androidNext,bearer(androidGrant))).status,401);
  const d=await fixture('healthkit'),dBefore=await activity.feed(d.owner);
  assert.equal((await call('status',{revision:0,status:'permission-required'},bearer(d.grant.token))).status,400);
  const dStatus=await call('status',{revision:0,status:'no-readable-data'},bearer(d.grant.token));
@@ -120,8 +158,8 @@ try{
  assert.deepEqual(dAfter.days,[]);assert.equal(dAfter.summary.today,null);
  assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_background_grants WHERE owner_id=?').bind(d.owner.userId).first()).n,0);
  // Release is intentionally idempotent and works even during provider outage.
- const e=await fixture('healthkit'),rotated=await call('grant',e.req,session(e.sid));
- assert.equal(rotated.status,200);const newest=await rotated.json(),eBefore=await activity.feed(e.owner);
+ const eSigned=await claim(e),rotated=await call('grant',eSigned.body,nativeSession(e.sid));
+ assert.equal(rotated.status,200);const newest={...await rotated.json(),token:eSigned.token},eBefore=await activity.feed(e.owner);
  const authenticate=provider.authenticate;provider.authenticate=async()=>{throw Error('synthetic outage');};
  for(const token of [e.grant.token,e.grant.token,'dcsteps_'+'0'.repeat(64)]){
   const r=await call('release',{},bearer(token));assert.equal(r.status,200);assert.deepEqual(await r.json(),{revoked:true});
@@ -129,9 +167,10 @@ try{
  assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_background_grants WHERE owner_id=?').bind(e.owner.userId).first()).n,1);
  const r=await call('release',{},bearer(newest.token));assert.equal(r.status,200);assert.deepEqual(await r.json(),{revoked:true});
  provider.authenticate=authenticate;
+ assert.equal((await call('grant',eSigned.body,nativeSession(e.sid))).status,409);
  assert.equal((await call('snapshot',first,bearer(newest.token))).status,401);
  assert.deepEqual(await activity.feed(e.owner),eBefore);
  console.log('PASS actual local D1 read status and release: stale revision denial, Android permission loss, HealthKit privacy, atomic grant removal, previous totals preserved, rotated-token isolation and provider-outage release.');
- console.log('PASS actual local D1 HTTP: gated gateway, issue/rotation, exact Bearer upload on both platforms, owner injection/cookie denial, idempotency, isolated revoke.');
+ console.log('PASS actual local D1 HTTP: gated gateway, browser denial, signed digest-only handoff, concurrent single-use issuance, atomic failed rotation rollback, replay denial after release, exact Bearer upload on both platforms, owner injection/cookie denial, idempotency, isolated revoke.');
  console.log('PASS actual local D1: both platform aggregates; idempotent retry; conflicting revision; cross-owner denial; zero and null; rollback; disconnect race; independent owner.');
 }finally{try{await mf?.dispose();}finally{rmSync(root,{recursive:true,force:true});}}

@@ -549,17 +549,34 @@ test('background upload provider outage does not consume a revision and retry su
 // The HTTP capability is opt-in in isolated LAB only. Synthetic account and
 // aggregate fixtures; these do not establish OS/native permission or delivery.
 const stepsPath='/api/native-steps/';
-async function stepsHttpFixture(t,settings={isolatedStaging:true,stepsBackgroundApiEnabled:true}){
+async function stepsHttpFixture(t,settings={isolatedStaging:true,stepsBackgroundApiEnabled:true},changePins=pins=>pins){
  const f=await syntheticStepsGrant(t);
+ const keys=new Map(),pins=[];
+ for(const a of [f.a,f.b])for(const platform of ['healthkit','health_connect']){
+  const key=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+  keys.set(a.user.userId+platform,key.privateKey);
+  pins.push({ownerId:a.user.userId,platform,publicKey:await crypto.subtle.exportKey('jwk',key.publicKey),expiresAt:f.now()+7200000});
+ }
  const db={...f.db,async batch(statements){return (await f.db.batch(statements)).map(result=>({meta:{changes:Number(result.changes)}}));}};
- const gateway=authGateway(db,f.provider,{...f.settings,...settings});
+ const gateway=authGateway(db,f.provider,{...f.settings,stepsNativePins:changePins(pins,f),...settings});
  let forwarded=0;
  const next=async()=>{forwarded++;return Response.json({forwarded:true});};
  const call=(path,{body,headers={},method='POST'}={})=>gateway.handle(new Request(origin+path,{method,headers:{'Content-Type':'application/json',...headers},...(method==='GET'||method==='HEAD'?{}:{body:typeof body==='string'||body instanceof ReadableStream?body:JSON.stringify(body??{}),...(body instanceof ReadableStream?{duplex:'half'}:{})})}),next);
  const sessionHeaders=(sid=f.a.sid)=>({origin,'sec-fetch-site':'same-origin',cookie:sessionCookie+'='+sid});
+ const issueHeaders=(sid=f.a.sid)=>({cookie:sessionCookie+'='+sid});
  const nativeHeaders=token=>({authorization:'Bearer '+token});
- const issue=async(account=f.a)=>{const r=await call(stepsPath+'grant',{body:account.request,headers:sessionHeaders(account.sid)});assert.equal(r.status,200);return r.json();};
- return {...f,call,issue,sessionHeaders,nativeHeaders,forwarded:()=>forwarded};
+ async function signed(account=f.a,overrides={},signer=account,signingSession=account.sid,signingOrigin=origin){
+  const {digest}=await import('../standalone/crypto.ts');
+  const token='dcsteps_'+Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex');
+  const current=f.sql.prepare('SELECT version,platform FROM activity_connections WHERE id=?').get(account.request.connectionId);
+  const body={...account.request,version:current.version,platform:current.platform,tokenHash:await digest(token),deadline:f.now()+30000,...overrides};
+  // Independent wire-format implementation (not the verifier's serializer).
+  const bytes=new TextEncoder().encode(JSON.stringify(['doctorcoach/native-steps/issue/v1',signingOrigin,await digest(signingSession),'steps-background-v1',body.platform,body.connectionId,body.generation,body.version,body.tokenHash,body.deadline]));
+  body.signature=Buffer.from(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},keys.get(signer.user.userId+body.platform),bytes)).toString('hex');
+  return {body,token};
+ }
+ const issue=async(account=f.a)=>{const {body,token}=await signed(account);const r=await call(stepsPath+'grant',{body,headers:issueHeaders(account.sid)});assert.equal(r.status,200);const ack=await r.json();assert.deepEqual(Object.keys(ack).sort(),['expiresAt','version']);assert.equal(ack.version,body.version+1);return {...ack,token};};
+ return {...f,call,issue,signed,issueHeaders,sessionHeaders,nativeHeaders,forwarded:()=>forwarded};
 }
 function privateStepsReply(response){
  assert.equal(response.headers.get('cache-control'),'no-store');
@@ -576,13 +593,76 @@ test('steps HTTP is disabled unless both isolated LAB and explicit opt-in are tr
   assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants').get().n,0);
  }
 });
-test('steps HTTP issues only from a same-origin verified cookie and exact explicitly consented source',async t=>{
- const f=await stepsHttpFixture(t),h=f.sessionHeaders();
- for(const [headers,body,status] of [[{},f.a.request,403],[{...h,origin:'https://evil.example.test'},f.a.request,403],[{...h,'sec-fetch-site':'same-site'},f.a.request,403],[{...h,cookie:''},f.a.request,401],[{...h,cookie:h.cookie+'; '+h.cookie},f.a.request,401],[{...h,authorization:'Bearer fake'},f.a.request,400],[h,{...f.a.request,consent:false},400],[h,f.b.request,409],[h,{...f.a.request,ownerId:f.a.user.userId},400]]){
-  const r=await f.call(stepsPath+'grant',{headers,body});assert.equal(r.status,status);privateStepsReply(r);
+test('steps HTTP rejects browser issuance even with a valid foreground cookie and signed request',async t=>{
+ const f=await stepsHttpFixture(t),{body}=await f.signed();
+ for(const headers of [f.sessionHeaders(),{...f.issueHeaders(),origin},{...f.issueHeaders(),referer:origin},{...f.issueHeaders(),'sec-fetch-mode':'cors'}]){
+  const r=await f.call(stepsPath+'grant',{headers,body});assert.equal(r.status,403);privateStepsReply(r);
  }
- const r=await f.call(stepsPath+'grant',{headers:h,body:f.a.request});assert.equal(r.status,200);privateStepsReply(r);
- const value=await r.json();assert.match(value.token,/^dcsteps_[0-9a-f]{64}$/);assert.deepEqual(Object.keys(value).sort(),['expiresAt','token']);assert.equal(f.forwarded(),0);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants').get().n,0);
+ assert.equal(f.forwarded(),0);
+});
+test('steps HTTP native issuance is unavailable without independently provisioned pins',async t=>{
+ const f=await stepsHttpFixture(t,{isolatedStaging:true,stepsBackgroundApiEnabled:true,stepsNativePins:[]});
+ const r=await f.call(stepsPath+'grant',{headers:f.issueHeaders(),body:(await f.signed()).body});
+ assert.equal(r.status,503);privateStepsReply(r);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants').get().n,0);
+});
+test('steps HTTP issues only a signed native digest with exact consent, cookie, session and source',async t=>{
+ const f=await stepsHttpFixture(t),h=f.issueHeaders(),{body,token}=await f.signed();
+ for(const [headers,payload,status] of [[{},body,401],[{...h,cookie:h.cookie+'; '+h.cookie},body,401],[{...h,authorization:'Bearer fake'},body,400],[h,{...body,consent:false},400],[h,{...body,ownerId:f.a.user.userId},400],[h,{...body,token},400],[h,{...body,signature:'0'.repeat(128)},401],[h,{...body,tokenHash:'1'.repeat(64)},401],[h,(await f.signed(f.a,{},f.b)).body,401],[h,(await f.signed(f.b)).body,401]]){
+  const r=await f.call(stepsPath+'grant',{headers,body:payload});assert.equal(r.status,status);privateStepsReply(r);
+ }
+ const r=await f.call(stepsPath+'grant',{headers:{...h,'cf-connecting-ip':'192.0.2.77'},body});assert.equal(r.status,200);privateStepsReply(r);
+ const value=await r.json();assert.deepEqual(Object.keys(value).sort(),['expiresAt','version']);assert.equal(value.version,body.version+1);
+ assert.equal(f.sql.prepare('SELECT token_hash FROM activity_background_grants').get().token_hash,body.tokenHash);
+ assert.ok(!JSON.stringify(value).includes(token));assert.equal(f.forwarded(),0);
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(token),body:snapshot(1)})).status,200);
+});
+test('native issuance rejects stale, future, wrong audience and wrong parent-session signatures',async t=>{
+ const f=await stepsHttpFixture(t),h=f.issueHeaders();
+ const other=f.b;
+ for(const candidate of [
+  await f.signed(f.a,{deadline:f.now()-1}),
+  await f.signed(f.a,{deadline:f.now()+60001}),
+  await f.signed(f.a,{},f.a,other.sid),
+  await f.signed(f.a,{},f.a,f.a.sid,'https://wrong.example.test'),
+  await f.signed(f.a,{version:f.a.request.version+1}),
+ ]){
+  const r=await f.call(stepsPath+'grant',{headers:h,body:candidate.body});assert.equal(r.status,candidate.body.version!==f.a.request.version?409:401);
+ }
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants').get().n,0);
+});
+test('native claim must match one unexpired public pin and cannot install its own key',async t=>{
+ const enabled={isolatedStaging:true,stepsBackgroundApiEnabled:true};
+ for(const changePins of [pins=>pins.slice(2),pins=>[...pins,pins[0]],pins=>pins.map((p,i)=>i===2?{...p,publicKey:pins[0].publicKey}:p),(pins,f)=>pins.map(p=>({...p,expiresAt:f.now()-1})),pins=>pins.map(p=>({...p,publicKey:{...p.publicKey,d:'private-key-not-permitted'}}))]){
+  const f=await stepsHttpFixture(t,enabled,changePins),{body}=await f.signed();
+  const r=await f.call(stepsPath+'grant',{headers:f.issueHeaders(),body});assert.equal(r.status,401);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants').get().n,0);
+ }
+ const f=await stepsHttpFixture(t),{body}=await f.signed();
+ assert.equal((await f.call(stepsPath+'grant',{headers:f.issueHeaders(),body:{...body,publicKey:{kty:'EC',crv:'P-256'}}})).status,400);
+ // Even a valid signature for the owner's other platform cannot claim the
+ // currently connected source; the source platform is checked by the SQL.
+ const wrongPlatform=await f.signed(f.a,{platform:'health_connect'});
+ assert.equal((await f.call(stepsPath+'grant',{headers:f.issueHeaders(),body:wrongPlatform.body})).status,409);
+});
+test('native grant expiration is capped by the pin enrollment expiry',async t=>{
+ const f=await stepsHttpFixture(t,{isolatedStaging:true,stepsBackgroundApiEnabled:true},(pins,f)=>pins.map(p=>({...p,expiresAt:f.now()+45000})));
+ const {body,token}=await f.signed(),r=await f.call(stepsPath+'grant',{headers:f.issueHeaders(),body});
+ assert.equal(r.status,200);assert.equal((await r.json()).expiresAt,f.now()+45000);
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(token),body:snapshot(1)})).status,200);
+});
+test('native signed proof is single use even after exact release and rotation',async t=>{
+ const f=await stepsHttpFixture(t),h=f.issueHeaders(),one=await f.signed(),post=body=>f.call(stepsPath+'grant',{headers:h,body});
+ // SQLite fixture is single-connection; sequential replay verifies the guard.
+ assert.equal((await post(one.body)).status,200);
+ assert.equal((await post(one.body)).status,409);
+ assert.equal((await f.call(stepsPath+'release',{headers:f.nativeHeaders(one.token),body:{}})).status,200);
+ assert.equal((await post(one.body)).status,409);
+ const two=await f.signed();assert.equal((await post(two.body)).status,200);
+ assert.equal((await post(one.body)).status,409);
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(one.token),body:snapshot(1)})).status,401);
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(two.token),body:snapshot(1)})).status,200);
 });
 test('steps HTTP upload accepts only exact POST endpoint and separate native Bearer, never cookie/origin/query credentials',async t=>{
  const f=await stepsHttpFixture(t),grant=await f.issue(),h=f.nativeHeaders(grant.token),body=snapshot(1);
@@ -622,10 +702,10 @@ test('steps HTTP retry, rotation, revoke and provider revocation preserve isolat
  f.revoked.add((await f.store.current(f.a.sid)).subject);
  assert.equal((await call(third.token,snapshot(2))).status,401);
  assert.equal((await call(other.token,snapshot(1))).status,200);
- assert.deepEqual(await f.activity.feed(f.a.user),prior);
+ assert.deepEqual(await f.activity.feed(f.a.user),{...prior,connection:{...prior.connection,version:prior.connection.version+2}});
 });
 test('steps HTTP bounds content bytes before JSON parsing and refuses unsupported encodings/malformed bodies',async t=>{
- const f=await stepsHttpFixture(t),h=f.sessionHeaders();
+ const f=await stepsHttpFixture(t),h=f.issueHeaders();
  for(const [body,extra,status] of [['{}',{'content-type':'text/plain'},415],['{}',{'content-encoding':'gzip'},415],['{',{},400],['"text"',{},400],['{}',{'content-length':'999999'},413],['"'+ 'א'.repeat(1500)+'"',{},413]]){
   const r=await f.call(stepsPath+'grant',{headers:{...h,...extra},body});assert.equal(r.status,status);privateStepsReply(r);
  }

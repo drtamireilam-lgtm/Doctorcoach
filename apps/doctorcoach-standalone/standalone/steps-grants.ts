@@ -1,4 +1,5 @@
 import {digest} from './crypto.ts';
+import {parseNativeClaim,verifyNativeClaim,type StepsNativePin} from './steps-native-proof.ts';
 import {AuthFailure} from './provider.ts';
 import {type authStore,type StepsSessionProof} from './auth-store.ts';
 import {healthConsentGuard} from '../lib/consent-server.ts';
@@ -16,10 +17,8 @@ const validId=(v:unknown):string=>{
  return v;
 };
 
-// Internal only. Future issuance MUST be same-origin, authenticated with the
-// standalone cookie and restricted to explicit native background consent.
-// A future upload endpoint must use authorize() per request and compose
-// writeGuard() with the snapshot revision predicate in the same DB transaction.
+// Internal grant store: the public transport only calls issueNative(), which
+// requires an enrolled-key signature and native-generated secret digest.
 export function stepsGrantStore(db:D1Database,auth:Auth){
  const proofs=new WeakMap<GrantProof,{row:GrantRow;session:StepsSessionProof}>();
  function writeGuard(p:GrantProof,ownerId:string,connectionId:string,generation:string){
@@ -45,6 +44,41 @@ export function stepsGrantStore(db:D1Database,auth:Auth){
    return p;
   }
  return {
+  // Synthetic/internal issuance above the transport boundary is not public.
+  // Native transport MUST use a signed digest from an explicitly pinned device.
+  async issueNative(sid:string,input:unknown,origin:string,pins:readonly StepsNativePin[],now:()=>number){
+   if(!pins.length)throw new AuthFailure(503);
+   const p=parseNativeClaim(input),session=await auth.bindStepsSession(sid),owner=session.ownerId;
+   const pinExpiry=await verifyNativeClaim(p,origin,session.sessionHash,owner,pins,now());
+   const s=auth.stepsSessionGuard(session,owner),consent=healthConsentGuard(owner);
+   // Consume the exact signed connection version in the same D1 transaction
+   // that activates the digest. A captured proof cannot be replayed after
+   // rotation, release, or reconsent, even inside its 60-second lifetime.
+   // No raw secret is accepted or returned by this operation.
+   const [consumed,issued]=await db.batch([
+    // Advance the signed version BEFORE activation; even a denied second
+    // statement cannot create a grant without consuming its replay guard.
+    db.prepare(`UPDATE activity_connections SET version=version+1
+      WHERE owner_id=? AND id=? AND generation=? AND platform=? AND version=? AND enabled=1 AND status='connected'
+      AND ?>${dbNow} AND NOT EXISTS(SELECT 1 FROM activity_background_grants WHERE token_hash=?)
+      AND (${s.sql}) AND (${consent.sql})`)
+      .bind(owner,p.connectionId,p.generation,p.platform,p.version,p.deadline,p.tokenHash,...s.args,...consent.args),
+    db.prepare(`INSERT INTO activity_background_grants
+      (owner_id,token_hash,session_hash,connection_id,generation,platform,consent_revision,created_at,expires_at)
+      SELECT c.owner_id,?,a.id_hash,c.id,c.generation,c.platform,?,${dbNow},MIN(${dbNow}+3600000,a.expires_at,?)
+      FROM activity_connections c JOIN dc_auth_sessions a ON a.id_hash=?
+      WHERE changes()=1 AND c.owner_id=? AND c.id=? AND c.generation=? AND c.platform=? AND c.version=? AND c.enabled=1 AND c.status='connected'
+      AND ?>${dbNow} AND (${s.sql}) AND (${consent.sql})
+      ON CONFLICT(owner_id) DO UPDATE SET token_hash=excluded.token_hash,session_hash=excluded.session_hash,
+      connection_id=excluded.connection_id,generation=excluded.generation,platform=excluded.platform,
+      consent_revision=excluded.consent_revision,created_at=excluded.created_at,expires_at=excluded.expires_at`)
+      .bind(p.tokenHash,consentRevision,pinExpiry,session.sessionHash,owner,p.connectionId,p.generation,p.platform,p.version+1,p.deadline,...s.args,...consent.args),
+   ]);
+   if(consumed.meta.changes!==1||issued.meta.changes!==1)throw new AuthFailure(409);
+   const row=await db.prepare('SELECT expires_at FROM activity_background_grants WHERE owner_id=? AND token_hash=?').bind(owner,p.tokenHash).first<{expires_at:number}>();
+   if(!row)throw new AuthFailure(409);
+   return {expiresAt:row.expires_at,version:p.version+1};
+  },
   async issue(sid:string,input:unknown){
    const p=record(input);
    if(p.consent!==true||p.consentRevision!==consentRevision||Object.keys(p).some(k=>!['consent','consentRevision','connectionId','generation','version'].includes(k)))throw new AuthFailure(400,'Explicit background steps consent required');

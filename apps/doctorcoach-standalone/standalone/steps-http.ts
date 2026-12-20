@@ -3,6 +3,7 @@ import {TrainingError} from '../lib/training.ts';
 import {record} from '../lib/activity.ts';
 import {stepsGrantStore} from './steps-grants.ts';
 import type {authStore} from './auth-store.ts';
+import type {StepsNativePin} from './steps-native-proof.ts';
 
 const root='/api/native-steps';
 const routes={grant:root+'/grant',revoke:root+'/revoke',snapshot:root+'/snapshot',status:root+'/status',release:root+'/release'};
@@ -79,7 +80,7 @@ async function limitIp(db:D1Database,op:keyof typeof routes,req:Request,now:()=>
  if(!row||row.count>max)throw new AuthFailure(429);
 }
 
-export function stepsHttp(db:D1Database,auth:ReturnType<typeof authStore>,settings:{origin:string;enabled:boolean;now:()=>number;rateSecret:string}){
+export function stepsHttp(db:D1Database,auth:ReturnType<typeof authStore>,settings:{origin:string;enabled:boolean;now:()=>number;rateSecret:string;nativePins?:readonly StepsNativePin[]}){
  const grants=stepsGrantStore(db,auth);
  return async(req:Request,sid:string)=>{
   const url=new URL(req.url);
@@ -103,15 +104,24 @@ export function stepsHttp(db:D1Database,auth:ReturnType<typeof authStore>,settin
     if(Object.keys(body).length!==0)throw new AuthFailure(400);
     return reply(200,await grants.release(matched[1]));
    }
-   // Scope issue/revoke to authenticated same-origin foreground requests, not
-   // a weak native UA/header assertion. Native handoff is not implemented here.
+   // Browser JS must never obtain or choose a usable background credential.
+   // Header checks are defense-in-depth only; the pinned key signature binds
+   // the native-generated secret digest to the exact owner/session/source.
+   if(op==='grant'){
+    if(req.headers.has('origin')||req.headers.has('referer')||Array.from(req.headers.keys()).some(k=>k.startsWith('sec-fetch-')))throw new AuthFailure(403);
+    if(req.headers.has('authorization'))throw new AuthFailure(400);
+    if(!sid)throw new AuthFailure(401);
+    if(!settings.nativePins?.length)throw new AuthFailure(503);
+    await limitIp(db,op,req,settings.now,settings.rateSecret);
+    return reply(200,await grants.issueNative(sid,await boundedJson(req,maxBytes.control),settings.origin,settings.nativePins,settings.now));
+   }
+   // Browser revocation remains same-origin and requires the verified cookie.
    if(req.headers.get('origin')!==settings.origin||
       (req.headers.has('sec-fetch-site')&&req.headers.get('sec-fetch-site')!=='same-origin'))throw new AuthFailure(403);
    if(req.headers.has('authorization'))throw new AuthFailure(400);
    if(!sid)throw new AuthFailure(401);
    await limitIp(db,op,req,settings.now,settings.rateSecret);
    const body=await boundedJson(req,maxBytes.control);
-   if(op==='grant')return reply(200,await grants.issue(sid,body));
    if(Object.keys(body).length!==2||Object.keys(body).some(k=>!['connectionId','generation'].includes(k))||
       typeof body.connectionId!=='string'||typeof body.generation!=='string')throw new AuthFailure(400);
    await grants.revoke(sid,body.connectionId,body.generation);
