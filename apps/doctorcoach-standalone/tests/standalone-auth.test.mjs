@@ -317,3 +317,113 @@ test('steps session SQL guard fails if a previously prepared write executes afte
  });
  assert.equal(await query.first(),null);
 });
+
+// All grants/health fixtures below are synthetic. This is an internal capability
+// only; no HTTP issuance or upload route is enabled by these tests.
+async function syntheticStepsGrant(t){
+ const f=await setup(t);
+ const {stepsGrantStore}=await import('../standalone/steps-grants.ts').catch(e=>{
+  if(e.code==='ERR_MODULE_NOT_FOUND'&&e.message.includes('steps-grants.ts'))return {};
+  throw e;
+ });
+ assert.equal(typeof stepsGrantStore,'function','Internal steps-only grant store must exist');
+ const {CONSENT_REVISION}=await import('../lib/intake.ts');
+ const {activityStore}=await import('../lib/activity-store.ts');
+ const login=async email=>{
+  const session=await f.login(email),user=await f.store.register(session.sid);
+  for(const id of ['terms','privacy','health','team'])f.sql.prepare('INSERT INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,?,?,1,?)').run(randomUUID(),user.userId,id,CONSENT_REVISION,'2026-01-01');
+  const connected=await activityStore(f.db).mutate(user,{action:'connect',accountScope:user.userId,consent:true,platform:'healthkit',timezone:'UTC'});
+  // Fixture represents an already verified foreground connection, not OS evidence.
+  f.sql.prepare("UPDATE activity_connections SET status='connected' WHERE id=?").run(connected.connection.id);
+  return {sid:session.sid,user,request:{connectionId:connected.connection.id,generation:connected.connection.generation,version:connected.connection.version,consent:true,consentRevision:'steps-background-v1'}};
+ };
+ const a=await login('grant-a@example.test'),b=await login('grant-b@example.test'),grants=stepsGrantStore(f.db,f.store);
+ return {...f,a,b,grants,activity:activityStore(f.db),consentRevision:CONSENT_REVISION};
+}
+test('steps grant issuance requires explicit versioned consent and exact canonical source ownership',async t=>{
+ const f=await syntheticStepsGrant(t);
+ for(const input of [{...f.a.request,consent:false},{...f.a.request,consentRevision:'unknown'},{...f.a.request,version:2},{...f.a.request,ownerId:f.b.user.userId},{...f.a.request,generation:'wrong'},f.b.request]){
+  await assert.rejects(f.grants.issue(f.a.sid,input));
+ }
+ f.sql.prepare("UPDATE activity_connections SET status='awaiting_native_permission' WHERE id=?").run(f.a.request.connectionId);
+ await assert.rejects(f.grants.issue(f.a.sid,f.a.request));
+ f.sql.prepare("UPDATE activity_connections SET status='connected' WHERE id=?").run(f.a.request.connectionId);
+ f.sql.prepare("UPDATE user_consents SET accepted=0 WHERE user_id=? AND consent_id='health'").run(f.a.user.userId);
+ await assert.rejects(f.grants.issue(f.a.sid,f.a.request));
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants').get().n,0);
+});
+test('steps grant values are opaque and hashed, strictly scoped, with distinct owner credentials',async t=>{
+ const f=await syntheticStepsGrant(t),one=await f.grants.issue(f.a.sid,f.a.request),two=await f.grants.issue(f.b.sid,f.b.request);
+ assert.match(one.token,/^dcsteps_[0-9a-f]{64}$/);assert.notEqual(one.token,two.token);
+ assert.deepEqual(Object.keys(one).sort(),['expiresAt','token']);assert.ok(one.expiresAt>f.now()&&one.expiresAt<=f.now()+3600000+1000);
+ const rows=f.sql.prepare('SELECT * FROM activity_background_grants').all();
+ assert.equal(rows.length,2);assert.equal(JSON.stringify(rows).includes(one.token),false);assert.equal(JSON.stringify(rows).includes(f.a.sid),false);
+ const proof=await f.grants.authorize(one.token);
+ assert.equal(proof.ownerId,f.a.user.userId);assert.equal(proof.connectionId,f.a.request.connectionId);assert.equal(proof.generation,f.a.request.generation);assert.equal(proof.platform,'healthkit');
+ assert.throws(()=>f.grants.writeGuard(proof,f.b.user.userId,f.b.request.connectionId,f.b.request.generation));
+ assert.throws(()=>f.grants.writeGuard({...proof},f.a.user.userId,f.a.request.connectionId,f.a.request.generation));
+ for(const invalid of [f.a.sid,rows[0].token_hash,rows[0].session_hash,'dcsteps_'+'0'.repeat(64)])await assert.rejects(f.grants.authorize(invalid));
+ assert.deepEqual(await (await f.api('/api/account',{},sessionCookie+'='+one.token,{authorization:'Bearer '+one.token})).json(),{user:null,email:null});
+});
+test('rotating and revoking a steps grant denies already prepared writes and cannot revoke another owner',async t=>{
+ const f=await syntheticStepsGrant(t),one=await f.grants.issue(f.a.sid,f.a.request),other=await f.grants.issue(f.b.sid,f.b.request);
+ const proof=await f.grants.authorize(one.token),guard=f.grants.writeGuard(proof,f.a.user.userId,f.a.request.connectionId,f.a.request.generation);
+ const attempt=()=>f.db.prepare('UPDATE activity_connections SET revision=revision+1 WHERE id=? AND '+guard.sql+' RETURNING revision').bind(f.a.request.connectionId,...guard.args).first();
+ assert.equal((await attempt()).revision,1);
+ await assert.rejects(f.grants.revoke(f.b.sid,f.a.request.connectionId,f.a.request.generation));
+ const rotated=await f.grants.issue(f.a.sid,f.a.request);
+ await assert.rejects(f.grants.authorize(one.token));assert.equal(await attempt(),null);
+ const current=await f.grants.authorize(rotated.token),currentGuard=f.grants.writeGuard(current,f.a.user.userId,f.a.request.connectionId,f.a.request.generation);
+ await f.grants.revoke(f.a.sid,f.a.request.connectionId,f.a.request.generation);
+ assert.equal(await f.db.prepare('SELECT 1 WHERE '+currentGuard.sql).bind(...currentGuard.args).first(),null);
+ await assert.rejects(f.grants.authorize(rotated.token));assert.equal((await f.grants.authorize(other.token)).ownerId,f.b.user.userId);
+});
+for(const race of ['disconnect','read-status','generation','consent','logout','expired-grant','deletion']){
+ test('steps grant atomic guard denies '+race+' and protects synthetic source revisions',async t=>{
+  const f=await syntheticStepsGrant(t),issue=await f.grants.issue(f.a.sid,f.a.request),p=await f.grants.authorize(issue.token);
+  const g=f.grants.writeGuard(p,f.a.user.userId,f.a.request.connectionId,f.a.request.generation);
+  const attempt=()=>f.db.prepare('UPDATE activity_connections SET revision=revision+1 WHERE id=? AND '+g.sql+' RETURNING revision').bind(f.a.request.connectionId,...g.args).first();
+  assert.equal((await attempt()).revision,1);
+  if(race==='disconnect')await f.activity.mutate(f.a.user,{action:'disconnect',accountScope:f.a.user.userId,connectionId:f.a.request.connectionId,generation:f.a.request.generation});
+  if(race==='read-status')await f.activity.mutate(f.a.user,{action:'read-status',accountScope:f.a.user.userId,connectionId:f.a.request.connectionId,generation:f.a.request.generation,version:1,status:'permission-required'});
+  if(race==='generation')f.sql.prepare("UPDATE activity_connections SET generation='changed' WHERE id=?").run(f.a.request.connectionId);
+  if(race==='consent'){
+   for(const [accepted,at] of [[0,'2026-01-02'],[1,'2026-01-03']])f.sql.prepare('INSERT INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,?,?,?,?)').run(randomUUID(),f.a.user.userId,'health',f.consentRevision,accepted,at);
+  }
+  if(race==='logout')await f.store.logout(f.a.sid);
+  if(race==='expired-grant')f.sql.prepare('UPDATE activity_background_grants SET expires_at=created_at WHERE owner_id=?').run(f.a.user.userId);
+  if(race==='deletion')f.sql.prepare("INSERT INTO account_deletions(user_id,request_id,state,reviewer_id,started_at) VALUES(?,'synthetic-request','deleting','synthetic-reviewer','2026-01-01')").run(f.a.user.userId);
+  assert.equal(await attempt(),null);await assert.rejects(f.grants.authorize(issue.token));
+  assert.equal(f.sql.prepare('SELECT revision FROM activity_connections WHERE id=?').get(f.a.request.connectionId).revision,1);
+ });
+}
+test('background grant live verification fails closed on provider revocation or outage, without touching foreground clock',async t=>{
+ const f=await syntheticStepsGrant(t),issue=await f.grants.issue(f.a.sid,f.a.request),session=(await f.store.bindStepsSession(f.a.sid)),before=f.sql.prepare('SELECT last_seen FROM dc_auth_sessions WHERE id_hash=?').get(session.sessionHash);
+ const authenticate=f.provider.authenticate;f.provider.authenticate=async()=>{throw new Error('synthetic offline');};
+ await assert.rejects(f.grants.authorize(issue.token));
+ f.provider.authenticate=authenticate;
+ assert.equal((await f.grants.authorize(issue.token)).ownerId,f.a.user.userId);
+ assert.deepEqual(f.sql.prepare('SELECT last_seen FROM dc_auth_sessions WHERE id_hash=?').get(session.sessionHash),before);
+ const subject=f.sql.prepare('SELECT subject FROM dc_auth_sessions WHERE id_hash=?').get(session.sessionHash).subject;f.revoked.add(subject);
+ await assert.rejects(f.grants.authorize(issue.token));
+});
+test('account deletion removes only its background grant including hash and consent metadata',async t=>{
+ const f=await syntheticStepsGrant(t);await f.grants.issue(f.a.sid,f.a.request);await f.grants.issue(f.b.sid,f.b.request);
+ const {accountDeletionStore}=await import('../lib/account-deletion.ts'),{requestAccount}=await import('../lib/account-requests.ts');
+ const doctor={userId:'doctor',email:'doctor@example.test'},id=randomUUID();
+ await requestAccount(f.db,f.a.user,{id,kind:'deletion',confirmed:true});
+ await accountDeletionStore(f.db,{async delete(){},async list(){return {objects:[],truncated:false};}},doctor.email,true,{async record(){}}).execute(doctor,{id,confirmed:true,confirmation:id,retentionReviewed:true,externalReviewed:true,retentionDecision:'no_hold'});
+ assert.deepEqual(f.sql.prepare('SELECT owner_id FROM activity_background_grants').all().map(r=>r.owner_id),[f.b.user.userId]);
+});
+test('steps grant issuance is atomic against source version change while a verified grant is being rotated',async t=>{
+ const f=await syntheticStepsGrant(t),first=await f.grants.issue(f.a.sid,f.a.request),bind=f.store.bindStepsSession;
+ f.store.bindStepsSession=async sid=>{
+  const p=await bind(sid);
+  f.sql.prepare('UPDATE activity_connections SET version=version+1 WHERE id=?').run(f.a.request.connectionId);
+  return p;
+ };
+ await assert.rejects(f.grants.issue(f.a.sid,f.a.request));
+ f.store.bindStepsSession=bind;
+ assert.equal((await f.grants.authorize(first.token)).ownerId,f.a.user.userId);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants').get().n,1);
+});
