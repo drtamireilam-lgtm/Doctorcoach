@@ -26,6 +26,7 @@ export function ExerciseEditReview({item,controller,onClose}:{item:SessionExerci
     ?(en?'This set has an unsynced edit on this device. Review it before changing the exercise.':'יש במכשיר עריכת סט שטרם סונכרנה. בדקו אותה לפני שינוי התרגיל.')
     :reason==='trend'?(en?'An earlier set has a pending edit. Review it before updating the next weight.':'יש עריכה ממתינה בסט קודם. בדקו אותה לפני עדכון המשקל לסט הבא.')
     :reason==='pain'?(en?'A pain report is pending on this device. The load was left unchanged.':'במכשיר יש דיווח כאב שטרם סונכרן. המשקל נשאר ללא שינוי.')
+    :reason==='loadStorage'?(en?'Could not check pending edits on this device. The weight was left unchanged.':'לא ניתן לבדוק עריכות ממתינות במכשיר. המשקל נשאר ללא שינוי.')
     :reason==='queued'?(en?'Sync pending sets before changing this exercise.':'סנכרנו את הסטים הממתינים לפני שינוי התרגיל.')
     :(en?'Device storage could not be checked. The exercise was left unchanged.':'לא ניתן לבדוק את האחסון במכשיר. התרגיל נשאר ללא שינוי.')}</p>
   <button type="button" className="button secondary" data-review-exercise disabled={controller.busy} onClick={()=>{onClose?.();void controller.refresh();}}>

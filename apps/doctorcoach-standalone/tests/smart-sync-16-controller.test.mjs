@@ -1713,3 +1713,39 @@ for(const variant of ['live','autosave','second','rounded','manual','recorded','
   assert.deepEqual(results[offset+2],item.results[offset+2]);
  });
 }
+
+for(const variant of ['source','queued source','pain','queued pain','other owner','synced','manual','completed','clean','saved manual','changed RPE','rounded','storage error','target']){
+ test('an open-set autosave rechecks the calculated weight: '+variant,async t=>{
+  const s=await server(t),storage=device();
+  let edits=[],unreadable=false;
+  storage.loadWorkoutDrafts=async()=>{if(unreadable)throw Error('drafts unavailable');return edits;};
+  const view=mount(s,storage);
+  await view().refresh();
+  const first={...action(0,100),actualRpe:8,autoNextLoad:true,step:0};
+  await view().patch(first);
+  if(variant==='saved manual')await view().patch({...action(1,93.125),done:false,actualRpe:null});
+  if(variant==='changed RPE')await view().patch({...first,actualRpe:10,autoNextLoad:false});
+  const session=view().feed.active,item=session.items[0],before=s.state.writes;
+  const pain=variant.includes('pain'),index=pain?2:0;
+  const base={...item.results[index],targetRpe:8};
+  const ctx={ownerId:variant==='other owner'?'different':client.userId,sessionId:session.id,exerciseId:'bench',occurrenceId:'slot',setIndex:index};
+  const fields=pain?{...base,painDuring:4}:{...base,actualRpe:variant==='synced'?8:10};
+  if(variant.startsWith('queued'))await storage.queueWorkoutSet(domain.prepareQueuedSet(client.userId,session,{...action(index,base.weight),...fields}));
+  else if(['source','pain','other owner','synced','manual','completed','target'].includes(variant))edits=[drafts.makeWorkoutDraft(ctx,base,fields)];
+  const target=variant==='target'?9:8,amount=target===9?8:7;
+  const proposed=variant==='manual'?97.125:variant==='rounded'?102.5:102.5641;
+  const next={...action(1,proposed),done:variant==='completed',actualRpe:variant==='completed'?7:null,
+   weightSource:variant==='manual'?'manual':'automatic',targetRpe:target,amount};
+  await view().rememberSetDraft(item,1,next,{...item.results[1],targetRpe:8});
+  unreadable=variant==='storage error';
+  await view().patch(next,()=>{});
+  const active=(await s.f.training.feed(client.userId)).active,open=active.items[0].results[1];
+  assert.deepEqual([s.state.writes-before,open.amount,open.done,training.targetRpeForSet(active.items[0],1)],[1,amount,next.done,target]);
+  const held=['source','queued source','pain','queued pain','changed RPE','storage error','target'].includes(variant);
+  assert.equal(open.weight,held?100:variant==='saved manual'?93.125:proposed);
+  assert.equal(open.weightSource,['manual','saved manual'].includes(variant)?'manual':'automatic');
+  if(['source','queued source','target'].includes(variant))assert.equal(view().exerciseReview(item),'trend');
+  if(pain)assert.equal(view().exerciseReview(item),'pain');
+  if(unreadable)assert.equal(view().exerciseReview(item),'loadStorage');
+ });
+}

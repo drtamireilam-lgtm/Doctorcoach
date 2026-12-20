@@ -18,7 +18,7 @@ import {combineCareGuards} from './care-write-guard.ts';
 import {trainingAccess,requireSelfAccess,allowedPlan,assignedPlan} from './training-access.ts';
 import {selectWorkoutDay} from './workout-days.ts';
 import {trainingWriteGuard} from './training-write-guard.ts';
-import {nextSetLoad} from './set-load.ts';
+import {nextSetLoad,pendingSetLoadStatus} from './set-load.ts';
 import {requireTrainingAllowed} from './safety-store.ts';
 import { exercises, templates } from './content.ts';
 import { completion, trendSourceForCorrection, resolveSessionExercise,withOccurrenceIds, defaultPrescription, isRecord, isScore, parsePlanItem, TrainingError, WorkoutAccessChanged, updateSet, updateWarmupSet, parseRpe, targetRpeForSet } from './training.ts';
@@ -209,6 +209,18 @@ export function trainingStore(db: D1Database,config:ProgramAuthorConfig={}) {
          }
         }
         items = updateSet(items, payload);
+        if(payload.done===false&&payload.weightSource==='automatic'&&payload.actualRpe==null&&Number(payload.setIndex)>0){
+         // A restored draft may have been calculated before a correction on another device.
+         const item=resolveSessionExercise(items,payload),index=Number(payload.setIndex);
+         const saved=resolveSessionExercise(session.items,payload).results[index],row=item.results[index];
+         if(!saved.done&&(row.weight!==saved.weight||row.weightSource!==saved.weightSource)){
+          const draft={...row,targetRpe:targetRpeForSet(item,index)};
+          if(saved.weightSource==='manual'||pendingSetLoadStatus(item,index,{...session,items},draft).state!=='automatic'){
+           items=items.map(i=>i!==item?i:{...i,results:i.results.map((r,j)=>j===index?
+            {...r,weight:saved.weight,weightSource:saved.weightSource}:r)});
+          }
+         }
+        }
         if(payload.autoNextLoad===true&&payload.done===true){
          const item=resolveSessionExercise(items,payload),edited=Number(payload.setIndex);
          const prior=resolveSessionExercise(session.items,payload);

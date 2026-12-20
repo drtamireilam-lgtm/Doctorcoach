@@ -48,7 +48,7 @@ export function setEstimated1RM(set:SetResult,unit:string):number|null{
  return Math.round(set.weight*factor(set.amount,set.actualRpe)*10)/10;
 }
 /** Read-only preview: never marks a set done or changes a stored load. */
-export function previewNextSetLoad(item:SessionExercise,index:number,session:LoadContext&{hasNextDraft?:boolean},draft:SetResult&{targetRpe?:number|null},step=2.5):ReturnType<typeof nextSetLoad>{
+export function previewNextSetLoad(item:SessionExercise,index:number,session:LoadContext&{hasNextDraft?:boolean;hasPendingSource?:boolean},draft:SetResult&{targetRpe?:number|null},step=2.5):ReturnType<typeof nextSetLoad>{
  const preview:SessionExercise={...item,results:item.results.map((result,n)=>n===index?{...draft,done:true}:result)};
  // Match the existing first-target behavior of independent sessions.
  if(!item.targetRpes&&item.targetRpe==null&&draft.targetRpe!=null)preview.targetRpe=draft.targetRpe;
@@ -56,7 +56,7 @@ export function previewNextSetLoad(item:SessionExercise,index:number,session:Loa
  const result=nextSetLoad(preview,index,{...session,items},step);
  // This preview knows only its own draft. The next prescription and the
  // three-set trend still come from saved rows. Preserve any existing hold.
- const trendPending=index>=2&&session.hasEarlierDraft;
+ const trendPending=session.hasPendingSource||index>=2&&session.hasEarlierDraft;
  if(result.calculatedWeight===null||(!session.hasNextDraft&&!trendPending))return result;
  const text=session.hasNextDraft?'שמרו או בטלו את השינויים בסט הבא כדי לעדכן את האומדן.':'שמרו או בטלו את השינויים בסט קודם כדי לעדכן את האומדן.';
  return {weight:null,calculatedWeight:null,relativePercent:null,estimate:result.estimate,text};

@@ -1987,6 +1987,42 @@ try{
   await mobile.close();
   console.log('PASS: autosaved first-set correction withdrew the stale increase on set four.',language);
  }
+ // A stale tab editing reps must not autosave a load based on a superseded effort.
+ {
+  const prior=(await f.training.feed(client.userId)).active;
+  if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
+  program.items=[{...prescription,weight:100}];
+  await f.training.savePlan(client.userId,program.items[0]);
+  const workout=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  await f.training.patch(client.userId,{id:workout.id,version:workout.version,action:'set',exerciseId:'bench',occurrenceId:'synthetic-slot',setIndex:0,weight:100,amount:8,actualRpe:8,done:true,autoNextLoad:true,step:0});
+  const before=writes,shared=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+  const live=await shared.newPage(),editor=await shared.newPage();
+  for(const tab of [live,editor]){
+   tab.on('pageerror',e=>errors.push(e.message));
+   await tab.goto(origin+'/?guide&lang='+language);
+   await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,workout.id);
+  }
+  await editor.evaluate(()=>window.dispatchEvent(new Event('offline')));
+  await editor.waitForFunction(()=>window.__sync.offline);
+  await editor.evaluate(async()=>{
+   const c=window.__sync,item=c.feed.active.items[0],base={...item.results[0],targetRpe:8};
+   await c.rememberSetDraft(item,0,{...base,actualRpe:10},base);
+  });
+  await live.bringToFront();
+  const inputs=live.locator('.set-line').nth(1).locator('.smart-set-fields input:not([type=range])');
+  await inputs.nth(1).fill('7');await inputs.nth(1).blur();
+  await live.waitForFunction(()=>window.__sync.feed.active.items[0].results[1].amount===7&&!window.__sync.busy);
+  const open=(await f.training.feed(client.userId)).active.items[0].results[1];
+  assert.deepEqual([writes-before,open.amount,open.weight,open.done],[1,7,100,false]);
+  assert.equal(await inputs.first().inputValue(),'100');
+  assert.equal(await live.locator('[data-load-detail=practical]:visible,[data-workout-reference]:visible').count(),0);
+  assert.deepEqual(await live.evaluate(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return (await window.__drafts(ownerId,active.id)).map(d=>[d.setIndex,d.fields.actualRpe]);
+  }),[[0,10]]);
+  await shared.close();
+  console.log('PASS: changed reps saved once, with the original load and the other tab’s effort intact.',language);
+ }
  // A second tab can hold a pain report that is absent from the live tab's
  // form. After saving a correction, neither load preview may offer 105 kg.
  {

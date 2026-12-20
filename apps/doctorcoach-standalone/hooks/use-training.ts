@@ -122,7 +122,7 @@ function finishStatus(attempt:FinishAttempt,saved:TrainingSession){
     (attempt.feedback?.note??'')!==(saved.finishFeedback?.note??''))return 'different';
  return saved.version===attempt.version+1?'confirmed':'updated';
 }
-type ExerciseReviewReason='trend'|'draft'|'unavailable'|'queued'|'pain';
+type ExerciseReviewReason='loadStorage'|'trend'|'draft'|'unavailable'|'queued'|'pain';
 type DraftRevision=Pick<CachedSetDraft,'key'|'revision'>;
 function sessionDraftMode(ownerId:string,session:TrainingSession,record:CachedSetDraft){
  const item=session.items.find(i=>planItemKey(i)===record.occurrenceId&&i.exerciseId===record.exerciseId);
@@ -144,17 +144,25 @@ function hasPendingPain(owner:string,session:TrainingSession,stored:CachedSetDra
 // is allowed. A correction can be waiting in another tab even when the
 // source and destination look clean here.
 function inLoadTrend(record:SetDraftContext,exerciseId:string,occurrenceId:string,index:number,edited=index){
- return index>=2&&record.exerciseId===exerciseId&&record.occurrenceId===occurrenceId&&
-  record.setIndex!==edited&&record.setIndex>=index-2&&record.setIndex<=index;
+ // With fewer than three performances only the source itself matters.
+ const first=index>=2?index-2:index;
+ return record.exerciseId===exerciseId&&record.occurrenceId===occurrenceId&&
+  record.setIndex!==edited&&record.setIndex>=first&&record.setIndex<=index;
 }
 function hasPendingTrend(owner:string,session:TrainingSession,exerciseId:string,occurrenceId:string,index:number,stored:CachedSetDraft[],local:Record<string,CachedSetDraft>,edited=index){
- if(index<2)return false;
+ if(index<2&&edited===index)return false;
  const pending=(draft:CachedSetDraft)=>{
   if(!inLoadTrend(draft,exerciseId,occurrenceId,index,edited))return false;
   const mode=sessionDraftMode(owner,session,draft);
   return mode==='restore'||mode==='conflict';
  };
  return stored.some(pending)||Object.values(local).some(pending);
+}
+function pendingLoadReview(owner:string,session:TrainingSession,exerciseId:string,occurrenceId:string,index:number,edited:number,
+ drafts:CachedSetDraft[],local:Record<string,CachedSetDraft>,pending:QueuedSet[]){
+ if(pending.some(q=>(q.desired.painDuring??0)>0)||hasPendingPain(owner,session,drafts,local))return 'pain';
+ if(pending.some(q=>inLoadTrend(q,exerciseId,occurrenceId,index,edited))||
+    hasPendingTrend(owner,session,exerciseId,occurrenceId,index,drafts,local,edited))return 'trend';
 }
 export function useTraining() {
  const [split,setSplit]=useState<ProgramSplit|null>(null),[selectedPlanDay,setSelectedPlanDay]=useState('1');
@@ -219,12 +227,10 @@ export function useTraining() {
       const pending=queue.filter(q=>q.ownerId===ownerId&&q.sessionId===session.id);
       // A pending pain report affects previews throughout the workout,
       // even when it also occupies the destination row.
-      const pain=pending.some(q=>(q.desired.painDuring??0)>0)||hasPendingPain(ownerId,session,drafts,pendingDrafts.current);
-      const trend=index>=2&&(pending.some(q=>inLoadTrend(q,exerciseId,occurrenceId,index,edited))||
-        hasPendingTrend(ownerId,session,exerciseId,occurrenceId,index,drafts,pendingDrafts.current,edited));
-      if(pain||trend){
+      const reason=pendingLoadReview(ownerId,session,exerciseId,occurrenceId,index,edited,drafts,pendingDrafts.current,pending);
+      if(reason){
         if(currentServer.current.ownerId===ownerId&&currentServer.current.session?.id===session.id){
-          setReview({sessionId:session.id,occurrenceId,reason:pain?'pain':'trend'});
+          setReview({sessionId:session.id,occurrenceId,reason});
         }
         return false;
       }
@@ -565,13 +571,16 @@ export function useTraining() {
     const item=action.action==='set'?session.items.find(i=>i.exerciseId===action.exerciseId&&i.occurrenceId===action.occurrenceId):null;
     const ctx=item?draftContext(item,Number(action.setIndex)):null;
     const cached=ctx?pendingDrafts.current[cachedSetKey(ctx)]:null;
+    let deviceDrafts:CachedSetDraft[]|undefined;
+    let pendingSets:QueuedSet[]=[];
     if(ctx){
       // A blur may still be writing this tab's revision. Check again before
       // either enqueueing a completion or sending an autosave to the server.
       try{
         if(cached&&await draftWrites.current.get(cached)===false)return draftChanged();
         const key=cachedSetKey(ctx);
-        const stored=(await loadWorkoutDrafts(ctx.ownerId,ctx.sessionId,'if-supported')).find(d=>d.key===key);
+        deviceDrafts=await loadWorkoutDrafts(ctx.ownerId,ctx.sessionId,'if-supported');
+        const stored=deviceDrafts.find(d=>d.key===key);
         if(stored&&stored.revision!==cached?.revision&&sessionDraftMode(ctx.ownerId,session,stored)!=='synced')return draftChanged();
       }catch{ /* Keep ordinary server saves available when device storage is unavailable. */ }
     }
@@ -580,6 +589,7 @@ export function useTraining() {
     const canSaveDirectly=async(ownerId:string,key:string)=>{
       try{
         const records=await queuedWorkoutSets(ownerId,'if-supported');
+        pendingSets=records.filter(q=>q.ownerId===ownerId&&q.sessionId===session.id);
         if(records.some(q=>q.key===key)){
           replaceQueue(records);
           setNotice('הסט כבר נשמר במכשיר בחלון אחר. סנכרנו לפני עריכה.');
@@ -618,6 +628,19 @@ export function useTraining() {
     onStarted?.();
     try{
       const payload:Record<string,unknown>={id:session.id,version:session.version,...action};
+      // Reps and target edits can recalculate this row before it is performed.
+      // Persist the edit, but keep the acknowledged weight if its inputs are in doubt.
+      const saved=ctx&&item?.results[ctx.setIndex];
+      if(ctx&&saved&&onStarted&&ctx.setIndex>0&&!saved.done&&action.done===false&&action.actualRpe==null&&
+         action.weightSource==='automatic'&&(action.weight!==saved.weight||saved.weightSource!=='automatic')){
+        const reason=deviceDrafts?pendingLoadReview(ctx.ownerId,session,ctx.exerciseId,ctx.occurrenceId,
+          ctx.setIndex-1,ctx.setIndex,deviceDrafts,pendingDrafts.current,pendingSets):'loadStorage';
+        if(reason){
+          setReview({sessionId:session.id,occurrenceId:ctx.occurrenceId,reason});
+          payload.weight=saved.weight;
+          payload.weightSource=saved.weightSource;
+        }
+      }
       if(ctx&&item&&action.done===true&&action.autoNextLoad===true&&item.results[ctx.setIndex+1]){
         const source=action.trendSource===undefined?undefined:trendSourceForCorrection(item,ctx.setIndex);
         payload.autoNextLoad=queueReadable&&source===action.trendSource&&
