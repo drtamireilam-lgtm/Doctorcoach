@@ -1,0 +1,58 @@
+name: Native steps build gate
+
+on:
+  push:
+    branches:
+      - lab/automatic-steps-background
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/native-steps-build.yml'
+  pull_request:
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/native-steps-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    name: iOS unsigned simulator compile
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify toolchain
+        run: xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate native project
+        working-directory: mobile/ios
+        run: xcodegen generate
+      - name: Compile without signing or production access
+        working-directory: mobile/ios
+        run: |
+          set -o pipefail
+          xcodebuild -project DoctorCoach.xcodeproj -scheme DoctorCoach \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build
+  android:
+    name: Android debug compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install SDK
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Compile debug wrapper
+        working-directory: mobile/android
+        run: gradle --no-daemon :app:assembleDebug
