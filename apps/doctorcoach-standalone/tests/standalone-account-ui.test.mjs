@@ -700,3 +700,45 @@ test('partial verification receipt cannot redirect or signal a session change',a
  assert.deepEqual(f.redirects,[]);
  assert.deepEqual(events,[]);
 });
+
+for(const english of [false,true])for(const interrupted of [false,true]){
+ test('registration session change offers a clean sign-in without affecting another tab '+(english?'EN':'HE')+' '+(interrupted?'after timeout':'on submit'),async()=>{
+  const responses={
+   '/auth/status':{authenticated:true,linked:false,canRegister:true,email:'first@example.test',registrationContext:'first-session'},
+   '/auth/register':{status:interrupted?502:412}
+  };
+  const events=[];
+  const f=await ui({english,isolatedStaging:true,responses,globals:{BroadcastChannel:class{postMessage(v){events.push(v);}close(){}}}});
+  const node=id=>f.nodes.get(id),consent=node('new-form').fields.confirmed;
+  consent.checked=true;
+  await f.event('new-form','submit');
+  if(interrupted){
+   assert.equal(node('return-signin')?.hidden,true);
+   responses['/auth/status']={status:412};
+   await f.event('retry-signin');
+  }
+  assert.equal(node('return-signin')?.hidden,false);
+  assert.equal(node('return-signin').scrolled,true);
+  assert.equal(node('account').hidden,true);
+  assert.equal(node('registration-email').textContent,'');
+  assert.equal(consent.checked,false);
+  const count=f.calls.length;
+  await f.event('return-signin');
+  assert.equal(node('return-signin').hidden,true);
+  assert.equal(node('retry-signin').hidden,true);
+  assert.equal(node('email-form').hidden,false);
+  assert.equal(node('email-form').fields.email.value,'');
+  assert.equal(node('social-signin').hidden,false);
+  assert.equal(node('code-form').hidden,true);
+  assert.equal(node('code-form').fields.code.value,'');
+  assert.equal(f.calls.length,count);
+  assert.deepEqual(f.redirects,[]);
+  assert.deepEqual(events,[]);
+  assert.ok(!f.calls.some(([path])=>['/auth/logout','/auth/send','/auth/pending'].includes(path)));
+  node('email-form').fields.email.value='first@example.test';
+  responses['/auth/send']={sent:true,challengeContext:'new-challenge'};
+  await f.event('email-form','submit');
+  assert.deepEqual(f.calls.at(-1),['/auth/send',{email:'first@example.test'}]);
+  assert.equal(node('code-form').hidden,false);
+ });
+}

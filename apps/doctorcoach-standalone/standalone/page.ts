@@ -38,7 +38,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  checkRegistration:'Check registration status',
  registrationMismatch:'Your sign-in session changed. Sign in with the original account to check registration.',
  codeChanged:'The code request changed or expired. Check your sign-in status before entering a code again. This will not send another email.',
- registrationChanged:'Your sign-in session changed. No account was created by this request. Reload the page and check the email before confirming.',
+ registrationChanged:'Your sign-in session changed. No account was created by this request. Sign in again with your original email.',
  logoutInterrupted:'Sign-out was not confirmed. Your account may still be open. Check your connection and try signing out again.',
  mismatch:'The current session does not match this email. Sign out to start again.',
  check:'Check sign-in status',interrupted:'No confirmation received. Check sign-in status before trying again. This will not send another code.',
@@ -57,7 +57,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  checkRegistration:'בדיקת מצב ההרשמה',
  registrationMismatch:'ההתחברות השתנתה. כדי לבדוק את מצב ההרשמה יש להיכנס עם החשבון המקורי.',
  codeChanged:'בקשת הקוד השתנתה או פגה. בדקו את מצב הכניסה לפני הזנת קוד נוסף. הבדיקה לא תשלח מייל חדש.',
- registrationChanged:'ההתחברות השתנתה. הבקשה לא יצרה חשבון. רעננו את הדף ובדקו את כתובת המייל לפני האישור.',
+ registrationChanged:'ההתחברות השתנתה. הבקשה לא יצרה חשבון. היכנסו שוב עם כתובת המייל המקורית.',
  logoutInterrupted:'לא התקבל אישור יציאה. ייתכן שהחשבון עדיין מחובר. בדקו את החיבור ונסו לצאת שוב.',
  mismatch:'החשבון המחובר אינו תואם לכתובת הזאת. כדי להתחיל מחדש יש לצאת מהחשבון.',
  check:'בדיקת מצב הכניסה',interrupted:'לא התקבל אישור. בדקו את מצב הכניסה לפני ניסיון נוסף. הבדיקה לא תשלח קוד חדש.',
@@ -81,6 +81,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  :root{color-scheme:light dark;--bg:#0c0c10;--panel:#19191f;--text:#f5f5f7;--muted:#c6c6cf;--line:#555560;--field:#101014;--link:#ff9aa5}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--text);font:17px system-ui;line-height:1.65}main{max-width:540px;margin:5vh auto;padding:28px;background:var(--panel);border:1px solid var(--line);border-radius:18px}h1{font-size:28px;line-height:1.3}h2{font-size:22px}label{display:block;margin:18px 0}input,button{font:inherit;width:100%;padding:14px;border-radius:10px;border:1px solid var(--line);background:var(--field);color:var(--text)}button{cursor:pointer;background:#c91e32;color:#fff;margin:10px 0;min-height:48px}button.secondary{background:var(--field);color:var(--text)}button:disabled{opacity:.55;cursor:default}button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #e5485b;outline-offset:3px}a{color:var(--link)}.checkbox{width:22px;height:22px;vertical-align:middle;margin-inline-end:8px}#message{min-height:1.6em}p,li{color:var(--muted)}li{margin-block:12px}details{margin-block:24px;border-top:1px solid var(--line);padding-top:18px}summary{cursor:pointer;min-height:44px}dt{font-weight:bold}dd{margin:0 0 14px}dd,#registration-email{overflow-wrap:anywhere}footer{margin-top:24px;display:flex;flex-wrap:wrap;gap:18px}.notice{padding:14px;border:1px solid var(--line);border-radius:10px}#resend-state{font-size:15px}@media(prefers-color-scheme:light){:root{--bg:#f4f4f7;--panel:#fff;--text:#17171d;--muted:#4d4d59;--line:#a8a8b2;--field:#fff;--link:#a91528}}@media(max-width:580px){main{margin:16px;padding:22px}}
  </style></head><body><main><img src="/branding/doctorcoach-drc-v1.webp" alt="DoctorCoach" width="80" height="80"><h1>${labels.title}</h1><p id="message" role="status" aria-live="polite" aria-atomic="true"></p>${signout?`<button id="logout">${labels.logout}</button>`:`
  <button id="retry-signin" hidden type="button" class="secondary" aria-describedby="message">${english?'Could not check sign-in. Try again':'בדיקת הכניסה נכשלה. נסו שוב'}</button>
+ <button id="return-signin" hidden type="button" class="secondary" aria-describedby="message">${english?'Back to sign-in':'חזרה לכניסה'}</button>
  <p id="intro">${labels.intro}</p><section id="social-signin" aria-label="${english?'Google and Apple sign-in':'כניסה באמצעות Google ו־Apple'}"><button type="button" id="oauth-google" class="secondary" disabled aria-describedby="oauth-google-state">${oauthLabels.google}</button><small id="oauth-google-state">${oauthLabels.checking}</small><button type="button" id="oauth-apple" class="secondary" disabled aria-describedby="oauth-apple-state">${oauthLabels.apple}</button><small id="oauth-apple-state">${oauthLabels.checking}</small><p id="oauth-status" role="status" aria-live="polite"></p><p>${oauthLabels.or}</p></section>
  <form id="email-form"><label>${labels.email}<input name="email" type="email" autocomplete="email" dir="ltr" required maxlength="254"></label><button>${labels.send}</button></form>
  <form id="code-form" hidden><p id="code-message" role="status" aria-live="polite" aria-atomic="true"></p><label>${labels.code}<input name="code" aria-describedby="code-message" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" dir="ltr" required></label><button>${labels.verify}</button><button type="button" id="resend" class="secondary">${labels.resend}</button><p id="resend-state" role="timer" aria-live="off"></p><button type="button" id="switch-email" class="secondary">${labels.switchEmail}</button></form>
@@ -237,6 +238,32 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   el('email-form').querySelector('[name=email]').focus();
  });
  let pendingRegistration='';
+ function showFreshSignIn(){
+  // Never reuse a previous tab's challenge, registration consent or linking proof.
+  email=challengeContext=incoming=registrationContext=pendingRegistration='';
+  canRegister=linkingReady=false;
+  el('return-signin').hidden=true;
+  el('retry-signin').hidden=true;
+  el('code-form').querySelector('[name=code]').value='';
+  el('code-form').hidden=true;
+  el('social-signin').hidden=false;
+  el('intro').hidden=false;
+  el('email-form').hidden=false;
+  const field=el('email-form').querySelector('[name=email]');
+  field.value='';
+  field.focus();
+ }
+ el('return-signin')?.addEventListener('click',()=>{
+  message.textContent='';
+  showFreshSignIn();
+ });
+ function registrationChanged(text){
+  // The replacement session may still be in use. Do not sign it out or read it.
+  message.textContent=text;
+  const back=el('return-signin');
+  back.hidden=false;
+  back.scrollIntoView({block:'center'});
+ }
  function offerRegistrationCheck(){
   const retry=el('retry-signin');
   message.textContent=labels.registrationUnknown;
@@ -256,16 +283,12 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   }catch(error){
    if(error.status!==401&&error.status!==412){offerRegistrationCheck();return;}
    pendingRegistration='';
-   if(error.status===401){
-    // No active session. Do not resume a challenge belonging to another tab.
-    el('email-form').querySelector('[name=email]').value='';
-    el('email-form').hidden=false;
-    el('social-signin').hidden=false;
-    el('intro').hidden=false;
-    email='';
+   if(error.status===412)registrationChanged(labels.registrationMismatch);
+   else{
+    showFreshSignIn();
+    message.textContent=labels.session;
+    message.scrollIntoView({block:'nearest'});
    }
-   message.textContent=error.status===401?labels.session:labels.registrationMismatch;
-   message.scrollIntoView({block:'nearest'});
    return;
   }
   pendingRegistration='';
@@ -288,12 +311,11 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
      registrationContext='';
      el('registration-email').textContent='';
      el('account').hidden=true;
-     if(error.status===401||error.status===412){
-      message.textContent=error.status===401?labels.session:labels.registrationChanged;
-      if(error.status===401){
-       el('restart').textContent=labels.logout;
-       el('restart').hidden=false;
-      }
+     if(error.status===412)registrationChanged(labels.registrationChanged);
+     else if(error.status===401){
+      message.textContent=labels.session;
+      el('restart').textContent=labels.logout;
+      el('restart').hidden=false;
       message.scrollIntoView({block:'nearest'});
      }else{
       pendingRegistration=offer;
