@@ -427,3 +427,121 @@ test('steps grant issuance is atomic against source version change while a verif
  assert.equal((await f.grants.authorize(first.token)).ownerId,f.a.user.userId);
  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants').get().n,1);
 });
+
+// Actual replacement snapshot writes, not an isolated SQL guard demonstration.
+// Synthetic aggregated step days only; no physical-device data.
+const syntheticDay=(steps=100,date='2026-10-24')=>({
+ date,timezone:'UTC',startAt:date+'T00:00:00.000Z',endAt:new Date(Date.parse(date+'T00:00:00.000Z')+86400000).toISOString(),steps,
+ observedAt:new Date(Date.parse(date+'T00:00:00.000Z')+86400000).toISOString(),partial:false,method:'healthkit_cumulative',provenance:['healthkit:platform-aggregate'],
+});
+const snapshot=(revision,days=[syntheticDay()])=>({revision,timezone:'UTC',days});
+async function snapshotFixture(t,race){
+ const f=await syntheticStepsGrant(t),issue=await f.grants.issue(f.a.sid,f.a.request);
+ const {stepsGrantStore}=await import('../standalone/steps-grants.ts');
+ // The repository's SQLite test adapter returns SQLite run results; map to
+ // D1's documented meta.changes shape only for the new batch consumer.
+ let beforeBatch=race;
+ const db={...f.db,async batch(statements){
+  if(beforeBatch){const act=beforeBatch;beforeBatch=null;await act(f);}
+  return (await f.db.batch(statements)).map(result=>({meta:{changes:Number(result.changes)}}));
+ }};
+ const store=stepsGrantStore(db,f.store);
+ assert.equal(typeof store.syncSnapshot,'function');
+ return {...f,issue,store,upload:p=>store.syncSnapshot(issue.token,p)};
+}
+test('background snapshot replaces aggregates, keeps zero distinct from missing and acknowledges retries without further mutations',async t=>{
+ const f=await snapshotFixture(t),other=await f.grants.issue(f.b.sid,f.b.request);
+ const first=snapshot(1,[syntheticDay(120),syntheticDay(null,'2026-10-25')]);
+ assert.deepEqual(await f.upload(first),{revision:1});
+ const rows=()=>f.sql.prepare('SELECT * FROM activity_step_days ORDER BY activity_date').all();
+ assert.equal(rows().length,2);assert.equal(JSON.parse(rows()[1].payload_json).steps,null);
+ const connection=()=>f.sql.prepare('SELECT * FROM activity_connections WHERE id=?').get(f.a.request.connectionId);
+ const before=connection(),saved=rows();
+ assert.deepEqual(await f.upload(first),{revision:1});assert.deepEqual(connection(),before);assert.deepEqual(rows(),saved);
+ await assert.rejects(f.upload(snapshot(1,[syntheticDay(121)])));
+ await assert.rejects(f.upload(snapshot(3)));
+ assert.deepEqual(await f.upload(snapshot(2,[syntheticDay(0)])),{revision:2});
+ assert.equal(JSON.parse(rows()[0].payload_json).steps,0);assert.equal(rows().length,2);
+ assert.equal((await f.activity.feed(f.b.user)).days.length,0);
+ assert.equal((await f.grants.authorize(other.token)).ownerId,f.b.user.userId);
+ await assert.rejects(f.upload(first));
+});
+test('background payload rejects owner/source injection, raw health fields, invalid windows and all-unreadable snapshots',async t=>{
+ const f=await snapshotFixture(t);
+ for(const p of [{...snapshot(1),ownerId:f.b.user.userId},{...snapshot(1),connectionId:f.b.request.connectionId},{...snapshot(1),generation:f.b.request.generation},{...snapshot(1),action:'goal'},snapshot(1,[{...syntheticDay(),heartRate:95}]),snapshot(1,[{...syntheticDay(),provenance:['synthetic-user-identifier']}]),snapshot(1,[{...syntheticDay(),method:'health_connect_aggregate'}]),snapshot(1,[{...syntheticDay(),endAt:'2026-10-25T01:00:00.000Z'}]),snapshot(1,[syntheticDay(null)]),snapshot(1,[])]){
+  await assert.rejects(f.upload(p));
+ }
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_step_days').get().n,0);
+ assert.equal(f.sql.prepare('SELECT revision FROM activity_connections WHERE id=?').get(f.a.request.connectionId).revision,0);
+});
+for(const race of ['disconnect','consent','logout','rotate','expiry','read-status','delete','foreground-conflict']){
+ test('background snapshot transaction rejects '+race+' after live authorization and before mutation',async t=>{
+  const f=await snapshotFixture(t,async f=>{
+   if(race==='disconnect')f.sql.prepare('UPDATE activity_connections SET enabled=0 WHERE id=?').run(f.a.request.connectionId);
+   if(race==='consent')f.sql.prepare("UPDATE user_consents SET accepted=0 WHERE user_id=? AND consent_id='health'").run(f.a.user.userId);
+   if(race==='logout')await f.store.logout(f.a.sid);
+   if(race==='rotate')await f.grants.issue(f.a.sid,f.a.request);
+   if(race==='expiry')f.sql.prepare('UPDATE activity_background_grants SET expires_at=created_at WHERE owner_id=?').run(f.a.user.userId);
+   if(race==='read-status')f.sql.prepare("UPDATE activity_connections SET status='permission-required' WHERE id=?").run(f.a.request.connectionId);
+   if(race==='delete')f.sql.prepare("INSERT INTO account_deletions(user_id,request_id,state,reviewer_id,started_at) VALUES(?,'synthetic-request','deleting','synthetic-reviewer','2026-01-01')").run(f.a.user.userId);
+   if(race==='foreground-conflict')await f.activity.mutate(f.a.user,{...snapshot(1,[syntheticDay(999)]),action:'sync',accountScope:f.a.user.userId,connectionId:f.a.request.connectionId,generation:f.a.request.generation});
+  });
+  await assert.rejects(f.upload(snapshot(1,[syntheticDay(100),syntheticDay(200,'2026-10-25')])));
+  const rows=f.sql.prepare('SELECT * FROM activity_step_days').all();
+  assert.equal(rows.length,race==='foreground-conflict'?1:0);
+  if(rows.length)assert.equal(JSON.parse(rows[0].payload_json).steps,999);
+  assert.equal(f.sql.prepare('SELECT revision FROM activity_connections WHERE id=?').get(f.a.request.connectionId).revision,race==='foreground-conflict'?1:0);
+ });
+}
+test('background snapshot rollback on day storage error leaves revision and every day unchanged',async t=>{
+ const f=await snapshotFixture(t);
+ f.sql.exec("CREATE TRIGGER synthetic_fail_day BEFORE INSERT ON activity_step_days WHEN NEW.activity_date='2026-10-25' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END");
+ const p=snapshot(1,[syntheticDay(),syntheticDay(200,'2026-10-25')]);
+ await assert.rejects(f.upload(p));
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_step_days').get().n,0);
+ assert.equal(f.sql.prepare('SELECT revision FROM activity_connections WHERE id=?').get(f.a.request.connectionId).revision,0);
+ f.sql.exec('DROP TRIGGER synthetic_fail_day');assert.deepEqual(await f.upload(p),{revision:1});
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_step_days').get().n,2);
+});
+test('revoked grant cannot even replay a previously accepted identical snapshot',async t=>{
+ const f=await snapshotFixture(t);
+ const p=snapshot(1);await f.upload(p);await f.grants.revoke(f.a.sid,f.a.request.connectionId,f.a.request.generation);
+ const before=f.sql.prepare('SELECT * FROM activity_step_days').all();
+ await assert.rejects(f.upload(p));assert.deepEqual(f.sql.prepare('SELECT * FROM activity_step_days').all(),before);
+});
+test('Android background snapshot uses only Health Connect aggregate provenance',async t=>{
+ const f=await syntheticStepsGrant(t),c=(await f.activity.mutate(f.a.user,{action:'connect',accountScope:f.a.user.userId,consent:true,platform:'health_connect',timezone:'UTC'})).connection;
+ f.sql.prepare("UPDATE activity_connections SET status='connected' WHERE id=?").run(c.id);
+ const request={...f.a.request,connectionId:c.id,generation:c.generation,version:c.version},issue=await f.grants.issue(f.a.sid,request);
+ const {stepsGrantStore}=await import('../standalone/steps-grants.ts');
+ const store=stepsGrantStore({...f.db,async batch(statements){return (await f.db.batch(statements)).map(result=>({meta:{changes:Number(result.changes)}}));}},f.store);
+ await assert.rejects(store.syncSnapshot(issue.token,snapshot(1)));
+ const day={...syntheticDay(555),method:'health_connect_aggregate',provenance:['health-connect:platform-aggregate']};
+ assert.deepEqual(await store.syncSnapshot(issue.token,snapshot(1,[day])),{revision:1});
+ assert.equal((await f.activity.feed(f.a.user)).days[0].steps,555);
+});
+test('identical replay denied when grant is revoked during mutation, cannot recreate a missing row',async t=>{
+ const f=await snapshotFixture(t);
+ const p=snapshot(1,[syntheticDay(100),syntheticDay(200,'2026-10-25')]);await f.upload(p);
+ // Simulate a missing row to prove a denied retry cannot write even though
+ // the current connection revision and payload already exactly match it.
+ f.sql.prepare("DELETE FROM activity_step_days WHERE activity_date='2026-10-25'").run();
+ const {stepsGrantStore}=await import('../standalone/steps-grants.ts');
+ const store=stepsGrantStore({...f.db,async batch(statements){
+  await f.grants.revoke(f.a.sid,f.a.request.connectionId,f.a.request.generation);
+  return (await f.db.batch(statements)).map(result=>({meta:{changes:Number(result.changes)}}));
+ }},f.store);
+ await assert.rejects(store.syncSnapshot(f.issue.token,p));
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_step_days').get().n,1);
+});
+test('background upload provider outage does not consume a revision and retry succeeds only after live validation',async t=>{
+ const f=await snapshotFixture(t),authenticate=f.provider.authenticate;
+ f.provider.authenticate=async()=>{throw new Error('synthetic unavailable');};
+ await assert.rejects(f.upload(snapshot(1)));
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_step_days').get().n,0);
+ f.provider.authenticate=authenticate;
+ assert.deepEqual(await f.upload(snapshot(1)),{revision:1});
+ const subject=f.sql.prepare('SELECT s.subject FROM dc_auth_sessions s JOIN activity_background_grants g ON g.session_hash=s.id_hash WHERE g.owner_id=?').get(f.a.user.userId).subject;f.revoked.add(subject);
+ await assert.rejects(f.upload(snapshot(2)));
+ assert.equal(f.sql.prepare('SELECT revision FROM activity_connections WHERE id=?').get(f.a.request.connectionId).revision,1);
+});

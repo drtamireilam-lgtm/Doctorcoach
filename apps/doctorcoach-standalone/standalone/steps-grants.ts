@@ -2,7 +2,7 @@ import {digest} from './crypto.ts';
 import {AuthFailure} from './provider.ts';
 import {type authStore,type StepsSessionProof} from './auth-store.ts';
 import {healthConsentGuard} from '../lib/consent-server.ts';
-import {record,integer,type ActivityPlatform} from '../lib/activity.ts';
+import {record,integer,timezone,parseDays,fail,type ActivityPlatform} from '../lib/activity.ts';
 
 const consentRevision='steps-background-v1';
 const dbNow="(CAST(strftime('%s','now') AS INTEGER)*1000+CAST(substr(strftime('%f','now'),4,3) AS INTEGER))";
@@ -32,6 +32,17 @@ export function stepsGrantStore(db:D1Database,auth:Auth){
     AND g.consent_revision=? AND g.expires_at>${dbNow} AND c.enabled=1 AND c.status='connected')`,
    args:[...s.args,...consent.args,ownerId,row.token_hash,session.sessionHash,connectionId,generation,row.platform,consentRevision]};
  }
+ async function authorize(token:string){
+   if(typeof token!=='string'||!/^dcsteps_[0-9a-f]{64}$/.test(token))throw new AuthFailure(401);
+   const row=await db.prepare(`SELECT * FROM activity_background_grants WHERE token_hash=? AND expires_at>${dbNow}`).bind(await digest(token)).first<GrantRow>();
+   if(!row)throw new AuthFailure(401);
+   const session=await auth.verifyStepsSession(row.session_hash,row.owner_id);
+   const p=Object.freeze({ownerId:row.owner_id,connectionId:row.connection_id,generation:row.generation,platform:row.platform});
+   proofs.set(p,{row,session});
+   const guard=writeGuard(p,p.ownerId,p.connectionId,p.generation);
+   if(!await db.prepare('SELECT 1 WHERE '+guard.sql).bind(...guard.args).first())throw new AuthFailure(401);
+   return p;
+  }
  return {
   async issue(sid:string,input:unknown){
    const p=record(input);
@@ -55,16 +66,47 @@ export function stepsGrantStore(db:D1Database,auth:Auth){
    if(!row)throw new AuthFailure(409,'Source, consent or session changed');
    return {token,expiresAt:row.expires_at};
   },
-  async authorize(token:string){
-   if(typeof token!=='string'||!/^dcsteps_[0-9a-f]{64}$/.test(token))throw new AuthFailure(401);
-   const row=await db.prepare(`SELECT * FROM activity_background_grants WHERE token_hash=? AND expires_at>${dbNow}`).bind(await digest(token)).first<GrantRow>();
-   if(!row)throw new AuthFailure(401);
-   const session=await auth.verifyStepsSession(row.session_hash,row.owner_id);
-   const p=Object.freeze({ownerId:row.owner_id,connectionId:row.connection_id,generation:row.generation,platform:row.platform});
-   proofs.set(p,{row,session});
-   const guard=writeGuard(p,p.ownerId,p.connectionId,p.generation);
-   if(!await db.prepare('SELECT 1 WHERE '+guard.sql).bind(...guard.args).first())throw new AuthFailure(401);
-   return p;
+  authorize,
+  // Internal only: strictly steps-only write, never returns a feed or owner.
+  // The caller cannot choose a target; it is derived from a freshly verified grant.
+  async syncSnapshot(token:string,input:unknown){
+   const proof=await authorize(token);
+   const p=record(input);
+   if(Object.keys(p).some(k=>!['revision','timezone','days'].includes(k)))fail('Unexpected background steps fields');
+   const revision=integer(p.revision,1,2147483647),zone=timezone(p.timezone);
+   const days=parseDays(p.days,proof.platform);
+   const provenance=proof.platform==='healthkit'?'healthkit:platform-aggregate':'health-connect:platform-aggregate';
+   if(days.some(d=>d.provenance.length!==1||d.provenance[0]!==provenance))fail('Unexpected background steps provenance');
+   // An all-unreadable query is not a successful observation. A future narrow
+   // status/revoke operation must handle permission/provider loss independently.
+   if(!days.some(d=>d.steps!==null))fail('No readable background steps',409);
+   const payload=JSON.stringify({timezone:zone,days}),serialized=JSON.stringify(days);
+   const {ownerId,connectionId,generation}=proof,g=writeGuard(proof,ownerId,connectionId,generation);
+   // One D1 batch transaction: the first statement checks live local authorization
+   // and exact next revision (or identical retry) at mutation time. changes() in
+   // the immediately following statement is SQLite's direct-row count for that
+   // UPDATE, so a failed grant/revision check cannot insert even on a replay.
+   // The update never changes source status; the grant remains connected. A
+   // subsequent write failure rolls back revision, timestamp and all daily rows.
+   const [updated]=await db.batch([
+    db.prepare(`UPDATE activity_connections SET
+      last_sync_at=CASE WHEN revision<? THEN ? ELSE last_sync_at END,
+      version=CASE WHEN revision<? THEN version+1 ELSE version END,
+      revision=?,payload_json=?,timezone=?
+      WHERE owner_id=? AND id=? AND generation=? AND enabled=1 AND status='connected'
+      AND (revision=? OR (revision=? AND payload_json=?)) AND (${g.sql})`)
+     .bind(revision,new Date().toISOString(),revision,revision,payload,zone,
+      ownerId,connectionId,generation,revision-1,revision,payload,...g.args),
+    db.prepare(`INSERT INTO activity_step_days(owner_id,connection_id,generation,activity_date,timezone,payload_json,revision)
+      SELECT ?,?,?,json_extract(value,'$.date'),json_extract(value,'$.timezone'),value,?
+      FROM json_each(?) WHERE changes()=1
+      ON CONFLICT(owner_id,connection_id,generation,activity_date,timezone) DO UPDATE
+        SET payload_json=excluded.payload_json,revision=excluded.revision
+        WHERE activity_step_days.revision<excluded.revision`)
+     .bind(ownerId,connectionId,generation,revision,serialized),
+   ]);
+   if(updated.meta.changes!==1)fail('Background authorization or revision changed',409);
+   return {revision};
   },
   writeGuard,
   async revoke(sid:string,connectionId:string,generation:string){
