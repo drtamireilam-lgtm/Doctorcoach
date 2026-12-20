@@ -23,6 +23,11 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
  // A newer send in a different tab replaces the shared challenge cookie.
  // Match the form before touching attempts, the provider or an active session.
  const challengeContext=(challenge:string)=>digest('dc-email-form-v1:'+challenge);
+ const requireCurrentChallenge=async(req:Request,context:unknown)=>{
+  const challenge=cookie(req,challengeCookie);
+  if(!challenge||context!==await challengeContext(challenge))throw new AuthFailure(412);
+  return challenge;
+ };
  const registrationOffer=async(session:string,linked:boolean,email:string)=>
   !linked&&capabilities.canRegister?{registrationContext:await registrationContext(session),email}:{};
  const reply=(status:number,value:unknown,cookies:string[]=[])=>{const h=new Headers({'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});cookies.forEach(c=>h.append('Set-Cookie',c));return new Response(JSON.stringify(value),{status,headers:h});};
@@ -74,12 +79,13 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
      return reply(200,{url:provider.oauth.authorizationUrl(payload.provider,origin+'/auth/oauth/callback',state.challenge)},[oauthCookieValue(state.value)]);
     }
     if(url.pathname==='/auth/send'){
+     // A fresh address starts a new request. A resend belongs to the displayed code form.
+     if(Object.hasOwn(payload,'challengeContext'))await requireCurrentChallenge(req,payload.challengeContext);
      const r=await store.send(String(payload.email??''),req.headers.get('cf-connecting-ip')??'unknown');
      return reply(200,{sent:true,challengeContext:await challengeContext(r.challenge)},[setCookie(challengeCookie,r.challenge,600)]);
     }
     if(url.pathname==='/auth/verify'){
-     const challenge=cookie(req,challengeCookie);
-     if(!challenge||payload.challengeContext!==await challengeContext(challenge))throw new AuthFailure(412);
+     const challenge=await requireCurrentChallenge(req,payload.challengeContext);
      const r=await store.verify(challenge,String(payload.code??''));
      if(sid)await store.logout(sid);
      return reply(200,{authenticated:true,linked:!!r.user,...capabilities,...await registrationOffer(r.sid,!!r.user,r.email)},[setCookie(sessionCookie,r.sid,43200),setCookie(challengeCookie,'',0)]);

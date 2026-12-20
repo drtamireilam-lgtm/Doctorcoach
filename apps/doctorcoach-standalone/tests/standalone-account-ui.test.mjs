@@ -482,6 +482,27 @@ test('email verification shows the verified address and a lost registration rece
  assert.deepEqual(f.redirects,[]);
 });
 
+for(const english of [false,true])test('stale mobile resend checks the active request without sending again '+(english?'EN':'HE'),async()=>{
+ const email='new@example.test';
+ const responses={'/auth/pending':{pending:true,email,resendAt:0,challengeContext:'initial'},'/auth/send':{status:412}};
+ const f=await ui({english,isolatedStaging:true,responses});
+ const form=f.nodes.get('code-form');
+ form.fields.code.value='012345';
+ await f.event('resend');
+ assert.deepEqual(f.calls.at(-1),['/auth/send',{email,challengeContext:'initial'}]);
+ assert.equal(form.hidden,true);
+ assert.equal(form.fields.code.value,'');
+ assert.equal(f.nodes.get('retry-signin').hidden,false);
+ assert.match(f.nodes.get('message').textContent,english?/code request changed/i:/בקשת הקוד השתנתה/);
+ responses['/auth/pending']={pending:true,email:'other@example.test',resendAt:Date.now()+60000,challengeContext:'replacement'};
+ await f.event('retry-signin');
+ assert.equal(form.hidden,true);
+ assert.equal(f.nodes.get('email-form').hidden,false);
+ assert.equal(f.nodes.get('email-form').fields.email.value,email);
+ assert.equal(f.calls.filter(([p])=>p==='/auth/send').length,1);
+ assert.deepEqual(f.redirects,[]);
+});
+
 for(const english of [false,true])for(const resume of [false,true]){
  test('replaced mobile email challenge needs a manual check and fresh entry '+(english?'EN':'HE')+' resume='+resume,async()=>{
   const email='new@example.test',events=[];

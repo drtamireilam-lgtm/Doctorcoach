@@ -280,6 +280,7 @@ try{
  await bucket.put(docKey,pdf,{httpMetadata:{contentType:'application/pdf'},customMetadata:{fixture:'private'}});
  download=await request('/api/documents/'+document);assert.equal(download.status,200);assert.deepEqual(new Uint8Array(await download.arrayBuffer()),pdf);
  cookies='';const secondSend=await json('/auth/send',{email:'second@example.test'});
+ assert.equal((await request('/auth/send',{email:'first@example.test',challengeContext:initialSend.challengeContext})).status,412);
  assert.equal((await request('/auth/verify',{code:'123456',challengeContext:initialSend.challengeContext})).status,412);
  assert.equal((await json('/auth/pending',{})).challengeContext,secondSend.challengeContext);
  const secondOffer=await json('/auth/verify',{code:'123456',challengeContext:secondSend.challengeContext});

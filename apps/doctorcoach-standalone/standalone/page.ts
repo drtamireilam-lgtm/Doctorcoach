@@ -151,7 +151,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
    const receipt=await timedCall(path,body,30000);
    if(path==='/auth/send'?receipt?.sent===true&&confirmedChallenge(receipt):confirmedSession(receipt))return receipt;
   }catch(error){
-   replaced=path==='/auth/verify'&&error.status===412;
+   replaced=error.status===412;
    // A gateway error can arrive after the code was sent or consumed.
    // Preserve definitive client errors such as a wrong code or rate limit.
    if(error.status&&error.status<500&&!replaced)throw error;
@@ -171,7 +171,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   return null;
  }
  async function send(){
-  const receipt=await emailAction('/auth/send',{email});
+  const receipt=await emailAction('/auth/send',challengeContext?{email,challengeContext}:{email});
   if(!receipt)return;
   resendAt=Date.now()+60000;showCode(receipt.challengeContext);
  }

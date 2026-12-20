@@ -112,6 +112,33 @@ for(const replacement of ['second@example.test','first@example.test']){
   assert.equal((await accepted.json()).email,replacement);
  });
 }
+for(const replacement of ['first@example.test','second@example.test',null]){
+ test('stale resend after '+(replacement??'cookie expiry')+' leaves delivery and the current code untouched',async t=>{
+  const f=await setup(t),email='first@example.test',deliveries=[];
+  const send=f.provider.send;
+  f.provider.send=async address=>{deliveries.push(address);await send(address);};
+  const original=await (await f.api('/auth/send',{email})).json();
+  f.advance(61000);
+  const second=replacement?await f.api('/auth/send',{email:replacement}):null;
+  const cookie=second?second.headers.get('set-cookie').split(';')[0]:'';
+  const current=await second?.json();
+  f.advance(61000);
+  const stale=await f.api('/auth/send',{email,challengeContext:original.challengeContext},cookie);
+  assert.equal(stale.status,412);
+  assert.equal(stale.headers.get('set-cookie'),null);
+  assert.deepEqual(deliveries,replacement?[email,replacement]:[email]);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_auth_challenges').get().n,deliveries.length);
+  if(second){
+   const pending=await (await f.api('/auth/pending',{},cookie)).json();
+   assert.equal(pending.challengeContext,current.challengeContext);
+   assert.equal(pending.email,replacement);
+   const resent=await f.api('/auth/send',{email:replacement,challengeContext:current.challengeContext},cookie);
+   assert.equal(resent.status,200);
+   assert.notEqual((await resent.json()).challengeContext,current.challengeContext);
+   assert.deepEqual(deliveries,[email,replacement,replacement]);
+  }
+ });
+}
 test('sign-in response uses HttpOnly Secure host cookies and does not return provider tokens',async t=>{
  const f=await setup(t),sent=await f.api('/auth/send',{email:'new@example.test'}),c=sent.headers.get('set-cookie').split(';')[0],r=await f.api('/auth/verify',{code:'123456',challengeContext:(await sent.json()).challengeContext},c),text=await r.text();assert.equal(r.status,200);assert.match(r.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Strict/);assert.ok(!text.includes('access_token'));assert.ok(!text.includes('refresh_token'));
  for(const path of ['//evil.test','/\\evil.test','/auth/logout','/signin-with-chatgpt'])assert.equal(safeReturn(path),'/');assert.equal(safeReturn('/#plan'),'/#plan');
