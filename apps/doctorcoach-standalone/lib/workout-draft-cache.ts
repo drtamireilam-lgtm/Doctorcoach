@@ -1,32 +1,9 @@
+import {workoutDatabase} from './workout-database.ts';
 import type {CachedSetDraft} from './workout-drafts.ts';
 const table='set-edits';
-let opening:Promise<IDBDatabase>|null=null;
-function database() {
- if(!opening){
-  const pending=new Promise<IDBDatabase>((resolve,reject)=>{
-  if(typeof indexedDB==='undefined'){reject(new Error('Device draft storage unavailable'));return;}
-  let settled=false;
-  const request=indexedDB.open('doctorcoach-pending-workouts',1);
-  request.onupgradeneeded=()=>{const store=request.result.createObjectStore(table,{keyPath:'key'});store.createIndex('ownerSession',['ownerId','sessionId']);};
-  request.onsuccess=()=>{
-   const db=request.result;
-   if(settled){db.close();return;}
-   settled=true;
-   // A forced close leaves the resolved promise pointing to an unusable
-   // connection. A delayed event must not evict a newer connection.
-   const invalidate=()=>{if(opening===pending)opening=null;};
-   db.onclose=invalidate;
-   db.onversionchange=()=>{db.close();invalidate();};
-   resolve(db);
-  };
-  request.onerror=()=>{settled=true;reject(request.error??new Error('Device draft storage unavailable'));};
-  request.onblocked=()=>{settled=true;reject(new Error('Device draft storage is blocked'));};
-  });
-  opening=pending;
-  void pending.catch(()=>{if(opening===pending)opening=null;});
- }
- return opening;
-}
+const database=workoutDatabase('doctorcoach-pending-workouts','Device draft storage unavailable',db=>{
+ db.createObjectStore(table,{keyPath:'key'}).createIndex('ownerSession',['ownerId','sessionId']);
+});
 async function write(work:(store:IDBObjectStore)=>void) {
  const db=await database();
  await new Promise<void>((resolve,reject)=>{

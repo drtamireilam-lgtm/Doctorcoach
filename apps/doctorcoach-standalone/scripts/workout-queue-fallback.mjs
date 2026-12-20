@@ -58,3 +58,71 @@ export async function checkQueueFallback({browser,origin,language,training,owner
   console.log('PASS: aborted IndexedDB transaction preserved the offline RPE correction exactly once.',language);
  }finally{await context.close();}
 }
+
+// A suspended storage process may emit neither success, error nor blocked.
+// Hold only the first open. Retry against the same real, populated IndexedDB.
+export async function checkWorkoutStorageRetry({browser,origin,language,training,owner,program,prescription,writeCount}){
+ for(const queue of [true,false]){
+  const prior=(await training.feed(owner)).active;
+  if(prior)await training.patch(owner,{id:prior.id,version:prior.version,action:'cancel'});
+  program.items=[prescription];
+  await training.savePlan(owner,prescription);
+  const workout=await training.start(owner,{requestId:randomUUID(),before:0});
+  const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+  const before=writeCount(),errors=[];
+  try{
+   const url=origin+'/?lang='+language;
+   const editor=await context.newPage();
+   editor.on('pageerror',e=>errors.push(e.message));
+   await editor.goto(url);
+   await editor.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,workout.id);
+   await context.setOffline(true);
+   await editor.waitForFunction(()=>window.__sync.offline);
+   await editor.evaluate(async queue=>{
+    const c=window.__sync,item=c.feed.active.items[0],base={...item.results[0],targetRpe:8};
+    const edit={...base,weight:91.375,weightSource:'manual'};
+    if(queue){
+     const completed={...edit,actualRpe:7};
+     await c.rememberSetDraft(item,0,completed,base);
+     await c.patch({...completed,action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:0,done:true});
+    }else await c.rememberSetDraft(item,0,edit,base,false,undefined,{reviewWeight:true});
+   },queue);
+   await editor.close();
+   await context.setOffline(false);
+   const tab=await context.newPage();
+   tab.on('pageerror',e=>errors.push(e.message));
+   await tab.addInitScript(name=>{
+    const open=IDBFactory.prototype.open;
+    IDBFactory.prototype.open=function(...args){
+     if(args[0]!==name)return open.apply(this,args);
+     IDBFactory.prototype.open=open;
+     window.stalledOpen=true;
+     return {};
+    };
+   },queue?'doctorcoach-workout-sync':'doctorcoach-pending-workouts');
+   await tab.goto(url);
+   await tab.waitForFunction(()=>window.stalledOpen);
+   await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,workout.id,{timeout:8500});
+   const retry=tab.locator('[data-storage-retry]');
+   assert.equal(await tab.evaluate(()=>{const c=window.__sync;return !!c.recoverSetDraft(c.feed.active.items[0],0);}),false);
+   assert.equal(await retry.innerText(),language==='he'?'בדיקה חוזרת במכשיר':'Retry device storage');
+   assert.equal(writeCount(),before);
+   await retry.tap();
+   await retry.waitFor({state:'detached',timeout:6000});
+   await tab.waitForFunction(()=>!window.__sync.busy);
+   const row=tab.locator('.set-line').first();
+   if(queue){
+    assert.equal(await tab.evaluate(async()=>{const {ownerId,active}=window.__sync.feed;return (await window.__drafts(ownerId,active.id)).length;}),0);
+    assert.match(await row.locator('[data-completed-summary]').innerText(),/91\.375 kg/);
+    assert.equal(await tab.evaluate(async owner=>(await window.__cache.queuedWorkoutSets(owner)).length,owner),0);
+   }else{
+    await tab.waitForFunction(()=>document.querySelector('.set-line .smart-set-fields input:not([type=range])')?.value==='91.375');
+    assert.equal(await tab.evaluate(async()=>{const {ownerId,active}=window.__sync.feed;return (await window.__drafts(ownerId,active.id))[0].fields.weight;}),91.375);
+   }
+   const saved=(await training.feed(owner)).active;
+   assert.deepEqual([writeCount()-before,saved.completedSets,saved.items[0].results[0].weight],queue?[1,1,91.375]:[0,0,20]);
+   assert.deepEqual(errors,[]);
+   console.log('PASS: startup recovered after a stalled device open.',queue?'queue':'drafts',language);
+  }finally{await context.close();}
+ }
+}

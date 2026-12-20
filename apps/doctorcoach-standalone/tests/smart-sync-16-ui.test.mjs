@@ -93,3 +93,17 @@ for(const language of ['he','en'])test('paused workout offers an access recheck 
   assert.deepEqual(r.calls,['refresh']);
  }
 });
+
+for(const language of ['he','en'])test('a stalled local read offers retry without claiming an empty queue '+language,async()=>{
+ const state={offline:false,queuedSets:[],storageRetry:true};
+ const r=render(language,state);
+ const retry=r.nodes.find(n=>n.props?.['data-storage-retry']);
+ assert.ok(retry);
+ assert.ok(r.text.includes(language==='he'?'בדיקה חוזרת במכשיר':'Retry device storage'));
+ assert.ok(!r.text.includes('0'));
+ await retry.props.onClick();
+ assert.deepEqual(r.calls,['refresh']);
+ assert.equal(render(language,{...state,auth:'required'}).tree,null);
+ assert.equal(render(language,{...state,storageRetry:false}).tree,null);
+ assert.equal(render(language,{...state,busy:true}).nodes.find(n=>n.props?.['data-storage-retry']).props.disabled,true);
+});

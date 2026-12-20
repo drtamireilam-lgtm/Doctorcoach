@@ -167,3 +167,48 @@ test('interrupted reps on a pending set need review until confirmation or revert
  assert.equal(reverted.reviewAmount,undefined);
  assert.equal(api.draftRecovery(reverted,context,saved),'synced');
 });
+
+for(const queue of [true,false])for(const failure of ['timeout','blocked','error']){
+ test((queue?'sync queue':'drafts')+' shares a bounded open and ignores late success after '+failure,async t=>{
+  const requests=[],writes=[];
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'indexedDB');
+  t.after(()=>{if(previous)Object.defineProperty(globalThis,'indexedDB',previous);else delete globalThis.indexedDB;});
+  Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:{open(){
+   const request={result:{
+    closed:false,close(){this.closed=true;},
+    transaction(){
+     assert.equal(this.closed,false);
+     const tx={objectStore:()=>({
+      get(){const r={};queueMicrotask(()=>{r.onsuccess();tx.oncomplete();});return r;},
+      put:d=>writes.push(d.revision),add:d=>writes.push(d.revision)
+     })};
+     return tx;
+    }
+   }};
+   requests.push(request);
+   return request;
+  }}});
+  const cache=queue?await import('../lib/workout-sync-cache.ts?'+failure):await import('../lib/workout-draft-cache.ts?'+failure);
+  const write=revision=>queue?cache.queueWorkoutSet({...context,key:api.cachedSetKey(context),revision,fingerprint:'test',createdAt:1,
+   base:record().base,desired:{...record().fields,painDuring:null,done:true}}):cache.rememberWorkoutDraft({...record(),revision});
+  t.mock.timers.enable({apis:['setTimeout']});
+  const first=write('a'),second=write('b');
+  assert.equal(requests.length,1);
+  if(failure==='timeout')t.mock.timers.tick(5000);
+  else requests[0]['on'+failure]();
+  const results=await Promise.race([Promise.allSettled([first,second]),new Promise(resolve=>setImmediate(()=>resolve(null)))]);
+  assert.ok(results,'both callers must settle after the open deadline');
+  assert.ok(results.every(r=>r.status==='rejected'));
+  if(failure==='timeout')assert.ok(results.every(r=>r.reason.name==='TimeoutError'));
+  const retry=write('c');
+  assert.equal(requests.length,2);
+  requests[1].onsuccess();
+  assert.ok(await retry);
+  requests[0].onsuccess();
+  assert.ok(requests[0].result.closed);
+  t.mock.timers.tick(10000);
+  assert.ok(await write('d'));
+  assert.equal(requests.length,2);
+  assert.deepEqual(writes,['c','d']);
+ });
+}
