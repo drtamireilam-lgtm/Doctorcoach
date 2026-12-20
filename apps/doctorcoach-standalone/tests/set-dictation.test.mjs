@@ -266,3 +266,36 @@ test('reserve wording cannot supply the performed count, overwrite effort or con
  ])assert.equal(parseSetDictation(text,opts).ok,false,text);
  assert.equal(parseSetDictation('0 kg 30 seconds 2 reps in reserve',{...opts,unit:'seconds'}).ok,false);
 });
+
+test('a spoken half rep in reserve converts to actual RPE once and lowers the next load',()=>{
+ const item={exerciseId:'bench',sets:2,reps:8,unit:'reps',weight:80,name:'Bench',notes:'',targetRpe:8,workoutSection:'main',results:Array.from({length:2},()=>({done:false,amount:8,weight:80,actualRpe:null,painDuring:null}))};
+ for(const text of [
+  '80 kg for 8 reps with half a rep in reserve','8 reps with 80 kg, half a repetition in reserve',
+  '80 קילו ל־8 חזרות עם חצי חזרה ברזרבה','שמונה חזרות בשמונים קילו עם חצי חזרה ברזרבה',
+  '80 kg 8 reps RIR half','80 קילו 8 חזרות אר אי אר חצי','80 kg 8 reps ½ RIR','80 קילו 8 חזרות ½ חזרה ברזרבה',
+ ]){
+  const report=parseSetDictation(text,opts);
+  assert.deepEqual(report,{ok:true,values:{weight:80,amount:8,actualRpe:9.5}},text);
+  const draft={...item.results[0],...report.values,targetRpe:8};
+  const next=previewNextSetLoad(item,0,{before:0,after:null},draft,0);
+  assert.ok(next.weight>0&&next.weight<80);
+  assert.equal(item.targetRpe,8);
+ }
+});
+
+test('compact half marks on mobile preserve the weight and actual effort',()=>{
+ for(const text of ['80½ kg 8 reps RPE 7½','80½ קילו 8 חזרות אר פי אי 7½','80½ kg 8 reps with 2½ reps in reserve']){
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:80.5,amount:8,actualRpe:7.5}},text);
+ }
+});
+
+test('a half cannot hide a conflicting field, target, negative sign or incomplete repetition',()=>{
+ for(const text of [
+  '80 kg half a rep in reserve','80 kg 8 reps half a rep','80 kg 8 reps with half a rep in reserve RPE 7',
+  '80 kg 8 reps target half a rep in reserve','80 kg 8 reps RIR -½','80 kg 8 reps RIR -half',
+  '80 kg 8 reps with 2 half a rep in reserve','80 קילו 8 חזרות עם חצי חזרה ברזרבה ולא אחת',
+  '80½½ kg 8 reps RPE 7','80.5½ kg 8 reps RPE 7','80 kg 8½ reps RPE 8','80 kg 8 reps RPE 10½',
+  '80 kg 8 reps RIR 2 ½','80 kg 8 reps RPE 7.5½','80 kg 8 reps RIR ½ RPE 9½',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+ assert.equal(parseSetDictation('0 kg 30 seconds with half a rep in reserve',{...opts,unit:'seconds'}).ok,false);
+});

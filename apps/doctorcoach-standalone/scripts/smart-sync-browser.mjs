@@ -423,7 +423,8 @@ try{
    assert.equal(writes,3);
    console.log('PASS: late final during stop, missing speech end, manual recovery and stale callback isolation.',language);
   }
-  await reload.evaluate(text=>{window.syntheticTranscript=text;},index?transcript:'');
+  const halfReport=he?'80 קילו ל־8 חזרות עם חצי חזרה ברזרבה':'80 kg for 8 reps with half a rep in reserve';
+  await reload.evaluate(text=>{window.syntheticTranscript=text;},index===1?halfReport:index?transcript:'');
   await voice('provider-consent').check();
   await voice('provider-start').click();
   if(!index){
@@ -457,6 +458,12 @@ try{
    await voice('transcript').fill(transcript);
   }
   if(index===1){
+   assert.equal(await voice('transcript').inputValue(),halfReport);
+   await voice('review').click();
+   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['80 kg','8','9.5']);
+   assert.equal(writes,3+index);
+   await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).click();
+   await voice('transcript').fill(transcript);
    // Editing a reviewed report must not relabel the same number in another unit.
    const settings=reload.locator('.workout-exercise-settings').first();
    if(!await settings.evaluate(d=>d.open))await settings.locator('summary').first().click();
@@ -497,6 +504,15 @@ try{
   await voice('values').waitFor();
   assert.deepEqual(await voice('values').locator('strong').allTextContents(),[weight+' kg','8',String(actualRpe)]);
   assert.equal(writes,3+index);
+  if(index===2){
+   await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).click();
+   await voice('keyboard').click();
+   await voice('transcript').fill(he?'80½ קילו 8 חזרות אר פי אי 7½':'80½ kg 8 reps RPE 7½');
+   await voice('review').click();
+   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['80.5 kg','8','7.5']);
+   assert.equal(writes,3+index);
+   console.log('PASS: spoken half reserve and compact keyboard halves reviewed before saving.',language);
+  }
   await voice('apply').click();
   await reload.waitForFunction(n=>window.__sync.feed.active?.completedSets===n&&!window.__sync.busy&&window.__sync.queuedSets.length===0,index+1);
   const item=(await f.training.feed(client.userId)).active.items[0];

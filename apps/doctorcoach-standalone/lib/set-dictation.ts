@@ -1,4 +1,4 @@
-import {hasDetachedDecimal,massUnit as mass,normalizeSpokenLoads,spokenRir,spokenRpe,spokenNumber,spokenIntegerWords,spokenNumberPattern as num} from './program-dictation.ts';
+import {hasDetachedDecimal,massUnit as mass,normalizeSpokenLoads,spokenRir,spokenRpe,spokenNumber,spokenIntegerWords,spokenNumberPattern} from './program-dictation.ts';
 import {toKg,type LoadUnit} from './load-units.ts';
 import type {Unit} from './training.ts';
 
@@ -12,7 +12,10 @@ const effort=spokenRpe+'|'+spokenRir;
 const isRir=new RegExp('^(?:'+spokenRir+')$','iu');
 const basis='per side|each side|לכל צד|total|כולל';
 const before='(?<![\\p{L}\\p{N}.])',after='(?![\\p{L}\\p{N}])';
-const number=(s:string)=>{const n=spokenNumber(s);return n===null?null:Number(n);};
+// Keep a compact half in the same match as its integer. Do not join
+// separated digits, or rewrite punctuation that the ambiguity checks need.
+const num='(?:\\d*½|'+spokenNumberPattern+')';
+const number=(s:string)=>{if(s.endsWith('½'))return Number(s.slice(0,-1))+0.5;const n=spokenNumber(s);return n===null?null:Number(n);};
 const unitOf=(u:string):Unit=>/^(sec|שנ)/i.test(u)?'seconds':/^(min|דק)/i.test(u)?'minutes':'reps';
 const massOf=(u:string):LoadUnit=>/^(lb|pound|פאונד|ליבר)/i.test(u)?'lb':'kg';
 // Separate Hebrew prefixes like ל-8 and ב-80 for the field-order check.
@@ -33,7 +36,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?('+num+')(?=\\s*(?:'+units+'|'+mass+'))','giu'),'$1$2');
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?(?='+effort+')','giu'),'$1');
  text=text.replace(countPrefix,'$1ל ').replace(effortPrefix,'$1ב ').replace(loadPrefix,'$1ב ');
- if(/[-−]\s*\.?\d/u.test(text))return {ok:false,reason:'invalid'};
+ if(/[-−]\s*\.?[\d½]/u.test(text))return {ok:false,reason:'invalid'};
  // "80 point two hundred" must not turn a second load into 80.2.
  const normalized=normalizeSpokenLoads(text);
  if(normalized===null)return {ok:false,reason:'ambiguous'};
@@ -51,10 +54,17 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  scan('('+num+')\\s*('+effort+')',m=>rpe(m[1],m[2]));
  // A full reserve phrase is longer than the overlapping repetition count.
  // Keep its original span so punctuation and competing fields still get checked.
- if(options.unit==='reps')scan('('+num+')\\s*(?:(?:reps?|repetitions?)\\s+in\\s+reserve|(?:חזרות|חזרה)\\s+ברזרבה)',m=>{
-  const result=rpe(m[1],'RIR');
-  return result&&{...result,reservePhrase:true};
- });
+ if(options.unit==='reps'){
+  const reserve=(value:string)=>{
+   const result=rpe(value,'RIR');
+   return result&&{...result,reservePhrase:true};
+  };
+  scan('('+num+')\\s*(?:(?:reps?|repetitions?)\\s+in\\s+reserve|(?:חזרות|חזרה)\\s+ברזרבה)',m=>reserve(m[1]));
+  // A standalone spoken half needs an explicit reserve label. Never
+  // infer it from an unfinished repetition or an unlabeled correction.
+  scan('(?:half\\s+a\\s+(?:rep|repetition)\\s+in\\s+reserve|חצי\\s+חזרה\\s+ברזרבה)',()=>reserve('0.5'));
+  scan('(?:'+spokenRir+')\\s*[:=]?\\s+(?:half|חצי)',()=>rpe('0.5','RIR'));
+ }
  const used:Match[]=[],fields=new Map<Field,Match>();
  for(const m of matches.sort((a,b)=>a.start-b.start||b.end-a.end)){
   if(used.some(x=>m.start<x.end&&m.end>x.start))continue;
