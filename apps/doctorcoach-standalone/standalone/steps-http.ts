@@ -5,7 +5,7 @@ import {stepsGrantStore} from './steps-grants.ts';
 import type {authStore} from './auth-store.ts';
 
 const root='/api/native-steps';
-const routes={grant:root+'/grant',revoke:root+'/revoke',snapshot:root+'/snapshot'};
+const routes={grant:root+'/grant',revoke:root+'/revoke',snapshot:root+'/snapshot',status:root+'/status',release:root+'/release'};
 const maxBytes={control:2048,snapshot:32768};
 
 // Reserve this namespace at the gateway even when the LAB flag is off.
@@ -68,7 +68,7 @@ async function ipBucket(secret:string,ip:string){
  return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode(ip.toLowerCase()))),b=>b.toString(16).padStart(2,'0')).join('');
 }
 // One atomic counter statement handles concurrent requests across Workers.
-async function limitIp(db:D1Database,op:'grant'|'revoke'|'snapshot',req:Request,now:()=>number,secret:string){
+async function limitIp(db:D1Database,op:keyof typeof routes,req:Request,now:()=>number,secret:string){
  const candidate=req.headers.get('cf-connecting-ip')??'',ip=/^[0-9a-f:.]{1,64}$/i.test(candidate)?candidate:'unknown';
  const at=now(),key='steps-'+op+'-ip:'+await ipBucket(secret,ip),max=op==='snapshot'?60:10;
  // Bounded opportunistic cleanup: no reason to retain expired steps rate
@@ -89,15 +89,19 @@ export function stepsHttp(db:D1Database,auth:ReturnType<typeof authStore>,settin
   if(req.method!=='POST')return rejected(405);
   if(url.search)return rejected(400);
   try{
-   if(op==='snapshot'){
+   if(op==='snapshot'||op==='status'||op==='release'){
     // This route has no ambient browser authentication. A valid capability is
     // the sole authority. In particular, never select an owner from a cookie.
-    if(req.headers.has('cookie')||req.headers.has('origin')||req.headers.has('sec-fetch-site'))throw new AuthFailure(400);
+    if(req.headers.has('cookie')||req.headers.has('origin')||req.headers.has('referer')||
+       Array.from(req.headers.keys()).some(k=>k.startsWith('sec-fetch-')))throw new AuthFailure(400);
     const matched=/^Bearer (dcsteps_[0-9a-f]{64})$/i.exec(req.headers.get('authorization')??'');
     if(!matched||!/^dcsteps_[0-9a-f]{64}$/.test(matched[1]))throw new AuthFailure(401);
     await limitIp(db,op,req,settings.now,settings.rateSecret);
-    const body=await boundedJson(req,maxBytes.snapshot);
-    return reply(200,await grants.syncSnapshot(matched[1],body));
+    const body=await boundedJson(req,op==='snapshot'?maxBytes.snapshot:maxBytes.control);
+    if(op==='snapshot')return reply(200,await grants.syncSnapshot(matched[1],body));
+    if(op==='status')return reply(200,await grants.reportStatus(matched[1],body));
+    if(Object.keys(body).length!==0)throw new AuthFailure(400);
+    return reply(200,await grants.release(matched[1]));
    }
    // Scope issue/revoke to authenticated same-origin foreground requests, not
    // a weak native UA/header assertion. Native handoff is not implemented here.

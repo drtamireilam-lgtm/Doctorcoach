@@ -10,6 +10,7 @@ type GrantRow={owner_id:string;token_hash:string;session_hash:string;connection_
 // Neither this proof nor its backing session proof is serialized to clients.
 type GrantProof=Readonly<{ownerId:string;connectionId:string;generation:string;platform:ActivityPlatform}>;
 type Auth=Pick<ReturnType<typeof authStore>,'bindStepsSession'|'verifyStepsSession'|'stepsSessionGuard'>;
+const validToken=(v:unknown):v is string=>typeof v==='string'&&/^dcsteps_[0-9a-f]{64}$/.test(v);
 const validId=(v:unknown):string=>{
  if(typeof v!=='string'||v.length<1||v.length>128)throw new AuthFailure(400,'Invalid source');
  return v;
@@ -33,7 +34,7 @@ export function stepsGrantStore(db:D1Database,auth:Auth){
    args:[...s.args,...consent.args,ownerId,row.token_hash,session.sessionHash,connectionId,generation,row.platform,consentRevision]};
  }
  async function authorize(token:string){
-   if(typeof token!=='string'||!/^dcsteps_[0-9a-f]{64}$/.test(token))throw new AuthFailure(401);
+   if(!validToken(token))throw new AuthFailure(401);
    const row=await db.prepare(`SELECT * FROM activity_background_grants WHERE token_hash=? AND expires_at>${dbNow}`).bind(await digest(token)).first<GrantRow>();
    if(!row)throw new AuthFailure(401);
    const session=await auth.verifyStepsSession(row.session_hash,row.owner_id);
@@ -77,8 +78,8 @@ export function stepsGrantStore(db:D1Database,auth:Auth){
    const days=parseDays(p.days,proof.platform);
    const provenance=proof.platform==='healthkit'?'healthkit:platform-aggregate':'health-connect:platform-aggregate';
    if(days.some(d=>d.provenance.length!==1||d.provenance[0]!==provenance))fail('Unexpected background steps provenance');
-   // An all-unreadable query is not a successful observation. A future narrow
-   // status/revoke operation must handle permission/provider loss independently.
+   // An all-unreadable query is not a successful observation. Use the narrow
+   // reportStatus operation instead; never create a replacement of fake zeroes.
    if(!days.some(d=>d.steps!==null))fail('No readable background steps',409);
    const payload=JSON.stringify({timezone:zone,days}),serialized=JSON.stringify(days);
    const {ownerId,connectionId,generation}=proof,g=writeGuard(proof,ownerId,connectionId,generation);
@@ -107,6 +108,35 @@ export function stepsGrantStore(db:D1Database,auth:Auth){
    ]);
    if(updated.meta.changes!==1)fail('Background authorization or revision changed',409);
    return {revision};
+  },
+  // A native read failure is not a new observation. Require the exact latest
+  // acknowledged revision and freshly authorized source; the migration's
+  // source-change trigger deletes the grant in the very same SQL statement.
+  async reportStatus(token:string,input:unknown){
+   const proof=await authorize(token),p=record(input);
+   if(Object.keys(p).length!==2||Object.keys(p).some(k=>!['revision','status'].includes(k)))fail('Unexpected background status fields');
+   const revision=integer(p.revision,0,2147483647),status=p.status;
+   const allowed=proof.platform==='health_connect'
+    ?['permission-required','provider-required','unavailable','error','no-readable-data']
+    :['unavailable','error','no-readable-data'];
+   // HealthKit deliberately cannot disclose read authorization/denial.
+   if(typeof status!=='string'||!allowed.includes(status))fail('Invalid background read status');
+   const {ownerId,connectionId,generation}=proof,g=writeGuard(proof,ownerId,connectionId,generation);
+   const updated=await db.prepare(`UPDATE activity_connections SET status=?,version=version+1
+    WHERE owner_id=? AND id=? AND generation=? AND enabled=1 AND status='connected'
+    AND revision=? AND (${g.sql}) RETURNING id`)
+    .bind(status,ownerId,connectionId,generation,revision,...g.args).first();
+   if(!updated)fail('Background authorization or revision changed',409);
+   return {revoked:true};
+  },
+  // Privacy-only capability surrender, including after provider failure or
+  // lost acknowledgement. Delete by exact opaque hash, never by supplied
+  // owner/source, and never reveal whether the grant existed or was rotated.
+  // This cannot change a source, observation, session or replacement grant.
+  async release(token:string){
+   if(!validToken(token))throw new AuthFailure(401);
+   await db.prepare('DELETE FROM activity_background_grants WHERE token_hash=?').bind(await digest(token)).run();
+   return {revoked:true};
   },
   writeGuard,
   async revoke(sid:string,connectionId:string,generation:string){

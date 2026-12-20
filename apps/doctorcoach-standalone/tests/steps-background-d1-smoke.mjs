@@ -100,6 +100,38 @@ try{
  assert.equal((await call('revoke',{connectionId:c.c.id,generation:c.c.generation},session(c.sid))).status,200);
  assert.equal((await call('snapshot',lower,bearer(grant.token))).status,401);
  assert.deepEqual(await activity.feed(c.owner),beforeHttp);
+ // Status is a terminal warning for this grant, not a numerical observation.
+ const bBefore=await activity.feed(b.owner);
+ assert.equal((await call('status',{revision:1,status:'permission-required'},bearer(b.grant.token))).status,409);
+ assert.deepEqual(await activity.feed(b.owner),bBefore);
+ const bStatus=await call('status',{revision:2,status:'permission-required'},bearer(b.grant.token));
+ assert.equal(bStatus.status,200);assert.deepEqual(await bStatus.json(),{revoked:true});
+ const bAfter=await activity.feed(b.owner);
+ assert.deepEqual(bAfter.days,bBefore.days);assert.deepEqual(bAfter.summary,bBefore.summary);
+ assert.deepEqual(bAfter.connection,{...bBefore.connection,status:'permission-required',version:bBefore.connection.version+1});
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_background_grants WHERE owner_id=?').bind(b.owner.userId).first()).n,0);
+ assert.equal((await call('snapshot',androidNext,bearer(b.grant.token))).status,401);
+ const d=await fixture('healthkit'),dBefore=await activity.feed(d.owner);
+ assert.equal((await call('status',{revision:0,status:'permission-required'},bearer(d.grant.token))).status,400);
+ const dStatus=await call('status',{revision:0,status:'no-readable-data'},bearer(d.grant.token));
+ assert.equal(dStatus.status,200);assert.deepEqual(await dStatus.json(),{revoked:true});
+ const dAfter=await activity.feed(d.owner);
+ assert.deepEqual(dAfter.connection,{...dBefore.connection,status:'no-readable-data',version:dBefore.connection.version+1});
+ assert.deepEqual(dAfter.days,[]);assert.equal(dAfter.summary.today,null);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_background_grants WHERE owner_id=?').bind(d.owner.userId).first()).n,0);
+ // Release is intentionally idempotent and works even during provider outage.
+ const e=await fixture('healthkit'),rotated=await call('grant',e.req,session(e.sid));
+ assert.equal(rotated.status,200);const newest=await rotated.json(),eBefore=await activity.feed(e.owner);
+ const authenticate=provider.authenticate;provider.authenticate=async()=>{throw Error('synthetic outage');};
+ for(const token of [e.grant.token,e.grant.token,'dcsteps_'+'0'.repeat(64)]){
+  const r=await call('release',{},bearer(token));assert.equal(r.status,200);assert.deepEqual(await r.json(),{revoked:true});
+ }
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_background_grants WHERE owner_id=?').bind(e.owner.userId).first()).n,1);
+ const r=await call('release',{},bearer(newest.token));assert.equal(r.status,200);assert.deepEqual(await r.json(),{revoked:true});
+ provider.authenticate=authenticate;
+ assert.equal((await call('snapshot',first,bearer(newest.token))).status,401);
+ assert.deepEqual(await activity.feed(e.owner),eBefore);
+ console.log('PASS actual local D1 read status and release: stale revision denial, Android permission loss, HealthKit privacy, atomic grant removal, previous totals preserved, rotated-token isolation and provider-outage release.');
  console.log('PASS actual local D1 HTTP: gated gateway, issue/rotation, exact Bearer upload on both platforms, owner injection/cookie denial, idempotency, isolated revoke.');
  console.log('PASS actual local D1: both platform aggregates; idempotent retry; conflicting revision; cross-owner denial; zero and null; rollback; disconnect race; independent owner.');
 }finally{try{await mf?.dispose();}finally{rmSync(root,{recursive:true,force:true});}}

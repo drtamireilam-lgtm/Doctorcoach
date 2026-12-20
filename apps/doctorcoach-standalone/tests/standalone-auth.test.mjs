@@ -667,3 +667,123 @@ test('steps HTTP concurrent invalid credentials share one bounded counter and ne
  const rows=f.sql.prepare("SELECT count FROM dc_auth_limits WHERE id LIKE 'steps-snapshot-ip:%'").all();
  assert.equal(rows.length,1);assert.equal(rows[0].count,61);
 });
+
+// A status report must not fabricate a daily observation or revive a grant.
+// The source status transition itself revokes the exact live grant atomically.
+test('background read-status preserves previous observations and atomically revokes only its grant',async t=>{
+ const f=await stepsHttpFixture(t),one=await f.issue(),two=await f.issue(f.b);
+ const h=f.nativeHeaders(one.token);
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:h,body:snapshot(1,[syntheticDay(0),syntheticDay(null,'2026-10-25')])})).status,200);
+ const before=await f.activity.feed(f.a.user);
+ const result=await f.call(stepsPath+'status',{headers:h,body:{revision:1,status:'no-readable-data'}});
+ assert.equal(result.status,200);privateStepsReply(result);assert.deepEqual(await result.json(),{revoked:true});
+ const after=await f.activity.feed(f.a.user);
+ assert.deepEqual(after.days,before.days);assert.deepEqual(after.summary,before.summary);
+ assert.deepEqual(after.connection,{...before.connection,status:'no-readable-data',version:before.connection.version+1});
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:h,body:snapshot(2)})).status,401);
+ assert.equal((await f.call(stepsPath+'status',{headers:h,body:{revision:1,status:'no-readable-data'}})).status,401);
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(two.token),body:snapshot(1)})).status,200);
+ // A foreground recovery does not resurrect the capability.
+ await f.activity.mutate(f.a.user,{...snapshot(2),action:'sync',accountScope:f.a.user.userId,connectionId:before.connection.id,generation:before.connection.generation});
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:h,body:snapshot(3)})).status,401);
+});
+test('background read-status is strict and never infers HealthKit read denial',async t=>{
+ const f=await stepsHttpFixture(t),one=await f.issue(),h=f.nativeHeaders(one.token);
+ for(const status of ['permission-required','provider-required','connected','disconnected','ok','no_readable_data','private diagnostic']){
+  const r=await f.call(stepsPath+'status',{headers:h,body:{revision:0,status}});assert.equal(r.status,400);privateStepsReply(r);
+ }
+ // Use a different connecting-IP bucket for additional invalid requests.
+ for(const body of [{revision:-1,status:'error'},{revision:'0',status:'error'},{revision:0,status:'error',ownerId:f.b.user.userId},{revision:0,status:'error',days:[]},{status:'error'}]){
+  const r=await f.call(stepsPath+'status',{headers:{...h,'cf-connecting-ip':'192.0.2.20'},body});assert.equal(r.status,400);
+ }
+ assert.equal((await f.activity.feed(f.a.user)).connection.status,'connected');
+ assert.equal((await f.call(stepsPath+'status',{headers:h,body:{revision:0,status:'unavailable'}})).status,200);
+ assert.equal((await f.activity.feed(f.a.user)).summary.today,null);
+});
+test('Android background read-status reports provider or permission loss without overwriting history',async t=>{
+ for(const status of ['permission-required','provider-required']){
+  const f=await stepsHttpFixture(t),c=(await f.activity.mutate(f.a.user,{action:'connect',accountScope:f.a.user.userId,consent:true,platform:'health_connect',timezone:'UTC'})).connection;
+  f.sql.prepare("UPDATE activity_connections SET status='connected' WHERE id=?").run(c.id);
+  const grant=await f.issue({...f.a,request:{...f.a.request,connectionId:c.id,generation:c.generation,version:c.version}});
+  const r=await f.call(stepsPath+'status',{headers:f.nativeHeaders(grant.token),body:{revision:0,status}});
+  assert.equal(r.status,200);assert.deepEqual(await r.json(),{revoked:true});
+  const feed=await f.activity.feed(f.a.user);assert.equal(feed.connection.status,status);assert.equal(feed.connection.revision,0);assert.equal(feed.connection.lastSyncAt,null);assert.deepEqual(feed.days,[]);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants WHERE owner_id=?').get(f.a.user.userId).n,0);
+ }
+});
+test('stale background status cannot overwrite a newer observation; exact-token release is available',async t=>{
+ const f=await stepsHttpFixture(t),one=await f.issue(),h=f.nativeHeaders(one.token);
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:h,body:snapshot(1)})).status,200);
+ const before=await f.activity.feed(f.a.user);
+ assert.equal((await f.call(stepsPath+'status',{headers:h,body:{revision:0,status:'error'}})).status,409);
+ assert.deepEqual(await f.activity.feed(f.a.user),before);
+ const r=await f.call(stepsPath+'release',{headers:h,body:{}});assert.equal(r.status,200);privateStepsReply(r);
+ assert.deepEqual(await r.json(),{revoked:true});assert.deepEqual(await f.activity.feed(f.a.user),before);
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:h,body:snapshot(2)})).status,401);
+});
+test('native release is exact-token idempotent and cannot revoke a rotated or other owner grant',async t=>{
+ const f=await stepsHttpFixture(t),one=await f.issue(),replacement=await f.issue(),other=await f.issue(f.b);
+ const h=f.nativeHeaders(one.token);
+ for(let i=0;i<2;i++)assert.equal((await f.call(stepsPath+'release',{headers:h,body:{}})).status,200);
+ assert.equal((await f.call(stepsPath+'release',{headers:f.nativeHeaders(replacement.token),body:{ownerId:f.b.user.userId}})).status,400);
+ // Revocation is privacy-only and succeeds even if the provider is offline:
+ // no identity/provider lookup, response oracle, or ordinary activity mutation.
+ const original=f.provider.authenticate;f.provider.authenticate=async()=>{throw Error('synthetic provider offline');};
+ const released=await f.call(stepsPath+'release',{headers:f.nativeHeaders(replacement.token),body:{}});assert.equal(released.status,200);
+ assert.deepEqual(await released.json(),{revoked:true});
+ const unknown=await f.call(stepsPath+'release',{headers:f.nativeHeaders('dcsteps_'+'0'.repeat(64)),body:{}});assert.equal(unknown.status,200);assert.deepEqual(await unknown.json(),{revoked:true});
+ f.provider.authenticate=original;
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(replacement.token),body:snapshot(1)})).status,401);
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(other.token),body:snapshot(1)})).status,200);
+});
+test('native status/release reject ambient/browser auth, malformed and alternate paths, and are disabled outside LAB',async t=>{
+ const disabled=await stepsHttpFixture(t,{isolatedStaging:true});
+ for(const op of ['status','release'])assert.equal((await disabled.call(stepsPath+op,{body:{}})).status,404);
+ const f=await stepsHttpFixture(t),one=await f.issue(),h=f.nativeHeaders(one.token);
+ for(const op of ['status','release']){
+  const body=op==='status'?{revision:0,status:'error'}:{};
+  for(const [path,headers,method,expected] of [
+    [stepsPath+op,{},'POST',401],[stepsPath+op,{...h,cookie:'x=1'},'POST',400],
+    [stepsPath+op,{...h,origin},'POST',400],[stepsPath+op,{...h,'sec-fetch-site':'same-origin'},'POST',400],
+    [stepsPath+op,{...h,'sec-fetch-mode':'cors'},'POST',400],[stepsPath+op,{...h,referer:origin},'POST',400],
+    [stepsPath+op+'?credential=x',h,'POST',400],[stepsPath+op+'/',h,'POST',404],[stepsPath+op,h,'GET',405],
+  ]){
+   const r=await f.call(path,{headers,method,body});assert.equal(r.status,expected);privateStepsReply(r);
+  }
+ }
+ assert.equal(f.forwarded(),0);assert.equal((await f.activity.feed(f.a.user)).connection.status,'connected');
+});
+test('background read-status rejects a rotation race at the guarded SQL mutation',async t=>{
+ const f=await syntheticStepsGrant(t),one=await f.grants.issue(f.a.sid,f.a.request);
+ const {stepsGrantStore}=await import('../standalone/steps-grants.ts');
+ const {digest}=await import('../standalone/crypto.ts'),replacement='dcsteps_'+'1'.repeat(64),hash=await digest(replacement);
+ let raced=false;
+ const db={...f.db,prepare(sql){if(!raced&&/^UPDATE activity_connections SET status=/.test(sql)){raced=true;f.sql.prepare('UPDATE activity_background_grants SET token_hash=? WHERE owner_id=?').run(hash,f.a.user.userId);}return f.db.prepare(sql);}};
+ const store=stepsGrantStore(db,f.store);
+ await assert.rejects(store.reportStatus(one.token,{revision:0,status:'error'}),e=>e.status===409);
+ assert.equal(raced,true);assert.equal((await f.activity.feed(f.a.user)).connection.status,'connected');
+ assert.equal((await f.grants.authorize(replacement)).ownerId,f.a.user.userId);
+});
+test('background read-status rechecks parent session and fails closed after provider revocation',async t=>{
+ const f=await stepsHttpFixture(t),grant=await f.issue(),h=f.nativeHeaders(grant.token);
+ const before=await f.activity.feed(f.a.user),subject=(await f.store.current(f.a.sid)).subject;
+ f.revoked.add(subject);
+ const r=await f.call(stepsPath+'status',{headers:h,body:{revision:0,status:'error'}});
+ assert.equal(r.status,401);privateStepsReply(r);
+ assert.deepEqual(await f.activity.feed(f.a.user),before);
+ // Surrender does not require the now-revoked session or provider verification.
+ assert.equal((await f.call(stepsPath+'release',{headers:h,body:{}})).status,200);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants WHERE owner_id=?').get(f.a.user.userId).n,0);
+});
+test('native status and release have bounded bodies and independent rate limits',async t=>{
+ const f=await stepsHttpFixture(t),h=f.nativeHeaders('dcsteps_'+'3'.repeat(64));
+ for(const op of ['status','release']){
+  const r=await f.call(stepsPath+op,{headers:{...h,'content-length':'2049'},body:{}});
+  assert.equal(r.status,413);privateStepsReply(r);
+  for(let i=0;i<9;i++){
+   const r=await f.call(stepsPath+op,{headers:h,body:op==='status'?{revision:0,status:'error'}:{}});assert.equal(r.status,op==='status'?401:200);
+  }
+  const throttled=await f.call(stepsPath+op,{headers:h,body:{}});assert.equal(throttled.status,429);assert.equal(throttled.headers.get('retry-after'),'60');
+ }
+ assert.deepEqual(f.sql.prepare("SELECT count FROM dc_auth_limits WHERE id LIKE 'steps-status-ip:%' OR id LIKE 'steps-release-ip:%' ORDER BY id").all().map(r=>r.count),[11,11]);
+});
