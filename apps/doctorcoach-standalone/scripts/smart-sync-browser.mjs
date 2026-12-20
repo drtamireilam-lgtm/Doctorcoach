@@ -26,6 +26,7 @@ import {WorkoutFollowupForm} from '../../components/workout-context';
 import {HomeWorkoutFollowup} from '../../components/home-workout-followup';
 const checkinId=new URLSearchParams(location.search).get('checkin');
 const correctId=new URLSearchParams(location.search).get('correct');
+const onDraftChange=dirty=>{window.__workoutDirty=dirty;};
 function App(){const c=useTraining();window.__sync=c;window.__cache=cache;window.__drafts=loadWorkoutDrafts;
  if(checkinId==='home'){
   return c.auth==='ready'&&c.feed.ownerId&&!c.feed.active?<HomeWorkoutFollowup key={'home-followup:'+c.feed.ownerId} controller={c} go={()=>false}/>:null;
@@ -38,7 +39,7 @@ function App(){const c=useTraining();window.__sync=c;window.__cache=cache;window
   const session=c.feed.history.find(s=>s.id===correctId);
   return session?<CompletedWorkoutCorrection session={session} controller={c}/>:null;
  }
- return <><WorkoutWorkspace guideAvailable={new URLSearchParams(location.search).has('guide')} controller={c} go={()=>{}}/><Localize><div data-sync-notice role="status">{c.notice}</div></Localize></>}
+ return <><WorkoutWorkspace onDraftChange={onDraftChange} guideAvailable={new URLSearchParams(location.search).has('guide')} controller={c} go={()=>{}}/><Localize><div data-sync-notice role="status">{c.notice}</div></Localize></>}
 createRoot(document.getElementById('root')).render(<LanguageProvider><App/></LanguageProvider>);`);
 const program={items:[prescription],split:null,access:{canStart:true,canBuild:true,mode:'self',programId:null},workoutPreference:{mode:'fixed',version:0}};
 let holdSignOut=false;

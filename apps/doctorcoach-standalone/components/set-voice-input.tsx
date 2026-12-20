@@ -8,8 +8,8 @@ import {parseSetDictation,type SetVoiceValues} from '../lib/set-dictation';
 import {fromKg,type LoadUnit} from '../lib/load-units';
 import {effortValue,type EffortScale} from '../lib/effort';
 import type {Unit} from '../lib/training';
-type Props={english:boolean;index:number;name:string;unit:Unit;displayUnit:LoadUnit;perSide:boolean;scale?:EffortScale;busy:boolean;onClose:()=>void;onApply:(values:SetVoiceValues)=>Promise<string|null>};
-export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,scale,busy,onClose,onApply}:Props){
+type Props={english:boolean;index:number;name:string;unit:Unit;displayUnit:LoadUnit;perSide:boolean;scale?:EffortScale;busy:boolean;onPendingChange:(pending:boolean)=>void;onClose:()=>void;onApply:(values:SetVoiceValues)=>Promise<string|null>};
+export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,scale,busy,onPendingChange,onClose,onApply}:Props){
  const t=(he:string,english:string)=>en?english:he;
  const [language,setLanguage]=useState<DictationLanguage>(en?'en-US':'he-IL'),[stage,setStage]=useState<'idle'|'checking'|'starting'|'recording'|'stopping'>('idle'),[text,setText]=useState(''),[partial,setPartial]=useState(''),[notice,setNotice]=useState(''),[error,setError]=useState(''),[review,setReview]=useState<SetVoiceValues|null>(null),[saving,setSaving]=useState(false);
  const {localStatus,setPack,resetPack,installPack}=useLocalLanguagePack(en,setNotice);
@@ -17,6 +17,14 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
  const timeout=useRef<ReturnType<typeof setTimeout>|null>(null),stopping=useRef(false);
  const root=useRef<HTMLElement|null>(null),entry=useRef<HTMLTextAreaElement|null>(null),recognizer=useRef<LocalRecognition|null>(null),token=useRef(0),pending=useRef(false),applying=useRef(false);
  const active=stage!=='idle',disabled=busy||saving;
+ // Only share whether leaving would interrupt a report. The transcript
+ // stays in this editor until the user confirms or discards it.
+ const unsaved=active||!!text.trim();
+ useEffect(()=>{
+  if(!unsaved)return;
+  onPendingChange(true);
+  return()=>onPendingChange(false);
+ },[unsaved,onPendingChange]);
  // Display preferences can change in a different tab while speech is pending.
  // Keep a reviewed mass in kg. Re-parsing an existing transcript after a
  // switch needs an explicit unit, even if the display later switches back.

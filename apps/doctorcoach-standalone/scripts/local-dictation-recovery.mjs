@@ -169,6 +169,47 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   await tab.waitForFunction(()=>window.__sync.feed.active?.completedSets===1&&!window.__sync.busy);
   const [item]=(await training.feed(owner)).active.items;
   assert.deepEqual([writeCount()-before,item.targetRpe,item.results[0].actualRpe,item.results[1].weight,item.results[1].weightSource],[1,8,6,105,'automatic']);
+  // The second report must not disappear into a partial workout summary.
+  const finish=tab.locator('#workout-finish-card .primary'),cancel=tab.locator('#workout-finish-card .danger-text');
+  const checkGuard=async expected=>{
+   await tab.waitForFunction(value=>window.__workoutDirty===value,expected,{timeout:3500});
+   const state=await tab.evaluate(()=>[window.__workoutDirty,!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))]);
+   assert.deepEqual([...state,await finish.isDisabled(),await cancel.isDisabled()],Array(4).fill(expected));
+  };
+  await checkGuard(false);
+  await voice('open').tap();
+  await checkGuard(false);
+  await voice('keyboard').tap();
+  await voice('transcript').fill(report);
+  await checkGuard(true);
+  await voice('transcript').fill('');
+  await checkGuard(false);
+  await tab.evaluate(()=>{
+   window.SpeechRecognition.prototype.start=function(){this.onstart();};
+   window.SpeechRecognition.prototype.stop=function(){this.onend();};
+  });
+  await voice('start').tap();
+  await tab.waitForFunction(()=>document.querySelector('[data-set-voice-start]').textContent.match(/Stop|עצירת/));
+  await checkGuard(true);
+  await voice('start').tap();
+  await checkGuard(false);
+  await voice('transcript').fill(report);
+  await voice('review').tap();
+  await checkGuard(true);
+  await tab.locator('.session-exercise .exercise-disclosure-toggle').first().tap();
+  await tab.locator('[data-resume-voice]').tap();
+  await voice('values').waitFor({timeout:3000});
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6']);
+  const close=voice('input').getByRole('button',{name:he?'סגירה':'Close',exact:true});
+  tab.once('dialog',d=>d.dismiss());
+  await close.tap();
+  await checkGuard(true);
+  tab.once('dialog',d=>d.accept());
+  await close.tap();
+  await checkGuard(false);
+  assert.equal(writeCount()-before,1);
+  assert.equal((await training.feed(owner)).active.completedSets,1);
+  console.log('PASS: navigation and finish guard cover recording, keyboard drafts, review and discard.',language);
   console.log('PASS: spoken RPE out of ten, manual correction and next load after confirmation.',language);
  }finally{await context.close();}
 }
