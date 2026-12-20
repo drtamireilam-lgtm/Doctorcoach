@@ -273,13 +273,13 @@ export function useTraining() {
       identityChecked=true;
       if(currentServer.current.ownerId&&currentServer.current.ownerId!==rawFeed.ownerId)clearAccount();
       let t=rawFeed;
-      let storageTimedOut=false;
+      let storageReadFailed=false;
       let verifiedAccess:WorkoutAccess=p.access;
       setConnection(false);setSyncIssue(false);
       if(t.ownerId){
         try{
           const owner=t.ownerId,active=t.active;
-          const records=await queuedWorkoutSets(owner);
+          const records=await queuedWorkoutSets(owner,'if-supported');
           if(sequence!==refreshSequence.current)return false;
           const pendingActive=active&&records.some(q=>q.sessionId===active.id);
           const unlocked=pendingActive&&(typeof navigator==='undefined'||!navigator.locks?.request);
@@ -331,28 +331,30 @@ export function useTraining() {
           }
         }catch(error){
           if(error instanceof WorkspaceRestricted)throw error;
-          storageTimedOut=error instanceof Error&&error.name==='TimeoutError';
+          if(sequence!==refreshSequence.current)return false;
+          storageReadFailed=true;
           replaceQueue(queueRef.current.filter(q=>q.ownerId===t.ownerId));setSyncIssue(true);
           setNotice('לא ניתן לקרוא את תור הסנכרון במכשיר. בדקו את החיבור או שטח האחסון.');
         }
       }else replaceQueue([]);
       const recovered:Record<string,CachedSetDraft>={};
       // A draft may belong to a queued completion. Read the queue first on retry.
-      if(!storageTimedOut&&t.ownerId&&t.active){
+      if(!storageReadFailed&&t.ownerId&&t.active){
         try {
-          for(const record of await loadWorkoutDrafts(t.ownerId,t.active.id)){
+          for(const record of await loadWorkoutDrafts(t.ownerId,t.active.id,'if-supported')){
             const mode=sessionDraftMode(t.ownerId,t.active,record);
             if(mode==='ignore')continue;
             if(mode==='synced'){await acknowledgeWorkoutDraft(record.key,record.revision);continue;}
             recovered[record.key]=record;
           }
-        }catch(error){
-          storageTimedOut=error instanceof Error&&error.name==='TimeoutError';
+        }catch{
+          if(sequence!==refreshSequence.current)return false;
+          storageReadFailed=true;
           setNotice('שחזור עריכות במכשיר אינו זמין. שמירה רגילה לשרת עדיין זמינה.');
         }
       }
       if(sequence!==refreshSequence.current)return false;
-      setStorageRetry(storageTimedOut);
+      setStorageRetry(storageReadFailed);
       pendingDrafts.current={...recovered};setCachedDrafts(recovered);setReview(null);setFinishDrafts([]);
       currentServer.current={ownerId:t.ownerId,session:t.active,access:verifiedAccess};
       // A verified, still-active workout can be edited and submitted again.

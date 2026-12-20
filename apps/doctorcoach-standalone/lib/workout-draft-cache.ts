@@ -1,4 +1,4 @@
-import {workoutDatabase} from './workout-database.ts';
+import {readWorkoutRecords,workoutDatabase} from './workout-database.ts';
 import type {CachedSetDraft} from './workout-drafts.ts';
 const table='set-edits';
 const database=workoutDatabase('doctorcoach-pending-workouts','Device draft storage unavailable',db=>{
@@ -36,11 +36,7 @@ export async function acknowledgeWorkoutDraft(key:string,revision:string) {
 }
 export async function loadWorkoutDrafts(ownerId:string,sessionId:string,mode:'required'|'if-supported'='required'):Promise<CachedSetDraft[]> {
  if(mode==='if-supported'&&typeof indexedDB==='undefined')return [];
- const db=await database();
- return new Promise((resolve,reject)=>{
-  const request=db.transaction(table,'readonly').objectStore(table).index('ownerSession').getAll(IDBKeyRange.only([ownerId,sessionId]));
-  request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
- });
+ return readWorkoutRecords<CachedSetDraft>(await database(),table,'ownerSession',[ownerId,sessionId]);
 }
 export const clearWorkoutDrafts=(ownerId:string,sessionId:string)=>write(store=>{
  const request=store.index('ownerSession').openCursor(IDBKeyRange.only([ownerId,sessionId]));

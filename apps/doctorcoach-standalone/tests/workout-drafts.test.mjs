@@ -212,3 +212,35 @@ for(const queue of [true,false])for(const failure of ['timeout','blocked','error
   assert.deepEqual(writes,['c','d']);
  });
 }
+
+for(const queue of [true,false])test((queue?'sync queue':'drafts')+' abandons a stalled read and waits for transaction completion on retry',async t=>{
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'indexedDB');
+ t.after(()=>{if(previous)Object.defineProperty(globalThis,'indexedDB',previous);else delete globalThis.indexedDB;});
+ const transactions=[];
+ const db={transaction(table,mode){
+  assert.equal(mode,'readonly');
+  const request={result:[]};
+  const tx={aborts:0,abort(){this.aborts++;},objectStore:()=>({index:()=>({getAll:()=>request})})};
+  transactions.push(tx);
+  return tx;
+ }};
+ Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:{open(){
+  const req={result:db};queueMicrotask(()=>req.onsuccess());return req;
+ }}});
+ const cache=queue?await import('../lib/workout-sync-cache.ts?read'):await import('../lib/workout-draft-cache.ts?read');
+ const read=()=>queue?cache.queuedWorkoutSets(context.ownerId):cache.loadWorkoutDrafts(context.ownerId,context.sessionId);
+ t.mock.timers.enable({apis:['setTimeout']});
+ const first=Promise.allSettled([read()]);
+ await new Promise(resolve=>setImmediate(resolve));
+ t.mock.timers.tick(5000);
+ const result=await Promise.race([first,new Promise(resolve=>setImmediate(()=>resolve(null)))]);
+ assert.equal(result?.[0]?.reason?.name,'TimeoutError');
+ assert.equal(transactions[0].aborts,1);
+ const retry=read();
+ await new Promise(resolve=>setImmediate(resolve));
+ transactions[0].onabort();
+ transactions[1].oncomplete();
+ assert.deepEqual(await retry,[]);
+ t.mock.timers.tick(5000);
+ assert.equal(transactions[1].aborts,0);
+});

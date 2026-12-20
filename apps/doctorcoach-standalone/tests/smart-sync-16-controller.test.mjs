@@ -1843,15 +1843,15 @@ for(const variant of ['same tab','reopen','four sets','coached','first target','
  });
 }
 
-for(const variant of ['retry','signed out'])test('queue timeout keeps a completion draft out of autosave until recheck: '+variant,async t=>{
+for(const failure of ['TimeoutError','AbortError','InvalidStateError'])for(const variant of ['retry','signed out'])test('queue '+failure+' keeps a completion draft out of autosave until recheck: '+variant,async t=>{
  const s=await server(t),storage=device(),session=(await s.f.training.feed(client.userId)).active;
  const item=session.items[0],change=action(0,91.375),queued=domain.prepareQueuedSet(client.userId,session,change);
  await storage.queueWorkoutSet(queued);
  const record=drafts.makeWorkoutDraft(queued,{...item.results[0],targetRpe:8},change);
- let timedOut=true,reads=0,retired=false;
+ let unreadable=true,reads=0,retired=false;
  const read=storage.queuedWorkoutSets;
  storage.queuedWorkoutSets=async owner=>{
-  if(timedOut)throw Object.assign(new Error('queue stalled'),{name:'TimeoutError'});
+  if(unreadable)throw Object.assign(new Error('queue unavailable'),{name:failure});
   return read(owner);
  };
  storage.loadWorkoutDrafts=async()=>{reads++;return retired?[]:[record];};
@@ -1865,7 +1865,7 @@ for(const variant of ['retry','signed out'])test('queue timeout keeps a completi
  assert.equal(render().busy,false);
  assert.equal(render().recoverSetDraft(item,0),undefined);
  assert.deepEqual([reads,s.state.writes,storage.records.size],[0,0,1]);
- timedOut=false;s.state.denied=variant==='signed out';
+ unreadable=false;s.state.denied=variant==='signed out';
  await render().refresh();
  assert.equal(render().storageRetry,false);
  if(s.state.denied){

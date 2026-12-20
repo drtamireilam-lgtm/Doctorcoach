@@ -1,6 +1,6 @@
-// Bound connection setup only. Once a transaction starts, its actual outcome
-// must decide whether to retry a write or acknowledge a queued set.
-const openTimeoutMs=4000;
+// Bound connection setup and readonly snapshots. Writes must always wait
+// for their actual transaction outcome before retry or acknowledgement.
+const storageTimeoutMs=4000;
 export function workoutDatabase(name:string,unavailable:string,upgrade:(db:IDBDatabase)=>void){
  let opening:Promise<IDBDatabase>|undefined;
  return function database(){
@@ -15,7 +15,7 @@ export function workoutDatabase(name:string,unavailable:string,upgrade:(db:IDBDa
     clearTimeout(timer);
     reject(error);
    };
-   const timer=setTimeout(()=>fail(new DOMException(unavailable,'TimeoutError')),openTimeoutMs);
+   const timer=setTimeout(()=>fail(new DOMException(unavailable,'TimeoutError')),storageTimeoutMs);
    // A delayed initial upgrade must still create the schema for a later retry.
    request.onupgradeneeded=()=>upgrade(request.result);
    request.onerror=()=>fail(request.error??new Error(unavailable));
@@ -35,4 +35,21 @@ export function workoutDatabase(name:string,unavailable:string,upgrade:(db:IDBDa
   void pending.catch(()=>{if(opening===pending)opening=undefined;});
   return pending;
  };
+}
+
+// A successful request can still be followed by a transaction abort.
+export function readWorkoutRecords<T>(db:IDBDatabase,table:string,index:string,key:IDBValidKey){
+ return new Promise<T[]>((resolve,reject)=>{
+  const tx=db.transaction(table,'readonly');
+  const request=tx.objectStore(table).index(index).getAll(key);
+  const timer=setTimeout(()=>{
+   reject(new DOMException('Workout storage read timed out','TimeoutError'));
+   try{tx.abort();}catch{ /* The transaction may have already finished. */ }
+  },storageTimeoutMs);
+  tx.oncomplete=()=>{clearTimeout(timer);resolve(request.result);};
+  tx.onabort=tx.onerror=()=>{
+   clearTimeout(timer);
+   reject(tx.error??new Error('Workout storage read failed'));
+  };
+ });
 }

@@ -59,10 +59,10 @@ export async function checkQueueFallback({browser,origin,language,training,owner
  }finally{await context.close();}
 }
 
-// A suspended storage process may emit neither success, error nor blocked.
-// Hold only the first open. Retry against the same real, populated IndexedDB.
+// Interrupt the first open or abort the first read after getAll succeeds.
+// Retry against the same real, populated IndexedDB.
 export async function checkWorkoutStorageRetry({browser,origin,language,training,owner,program,prescription,writeCount}){
- for(const queue of [true,false]){
+ for(const fault of ['abort','open'])for(const queue of [true,false]){
   const prior=(await training.feed(owner)).active;
   if(prior)await training.patch(owner,{id:prior.id,version:prior.version,action:'cancel'});
   program.items=[prescription];
@@ -91,17 +91,29 @@ export async function checkWorkoutStorageRetry({browser,origin,language,training
    await context.setOffline(false);
    const tab=await context.newPage();
    tab.on('pageerror',e=>errors.push(e.message));
-   await tab.addInitScript(name=>{
+   await tab.addInitScript(({name,fault})=>{
+    if(fault==='abort'){
+     const getAll=IDBIndex.prototype.getAll;
+     IDBIndex.prototype.getAll=function(...args){
+      const request=getAll.apply(this,args),tx=this.objectStore.transaction;
+      if(tx.db.name===name&&tx.mode==='readonly'){
+       IDBIndex.prototype.getAll=getAll;
+       request.addEventListener('success',()=>{tx.abort();window.storageFault=true;},{once:true});
+      }
+      return request;
+     };
+     return;
+    }
     const open=IDBFactory.prototype.open;
     IDBFactory.prototype.open=function(...args){
      if(args[0]!==name)return open.apply(this,args);
      IDBFactory.prototype.open=open;
-     window.stalledOpen=true;
+     window.storageFault=true;
      return {};
     };
-   },queue?'doctorcoach-workout-sync':'doctorcoach-pending-workouts');
+   },{fault,name:queue?'doctorcoach-workout-sync':'doctorcoach-pending-workouts'});
    await tab.goto(url);
-   await tab.waitForFunction(()=>window.stalledOpen);
+   await tab.waitForFunction(()=>window.storageFault);
    await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,workout.id,{timeout:8500});
    const retry=tab.locator('[data-storage-retry]');
    assert.equal(await tab.evaluate(()=>{const c=window.__sync;return !!c.recoverSetDraft(c.feed.active.items[0],0);}),false);
@@ -122,7 +134,7 @@ export async function checkWorkoutStorageRetry({browser,origin,language,training
    const saved=(await training.feed(owner)).active;
    assert.deepEqual([writeCount()-before,saved.completedSets,saved.items[0].results[0].weight],queue?[1,1,91.375]:[0,0,20]);
    assert.deepEqual(errors,[]);
-   console.log('PASS: startup recovered after a stalled device open.',queue?'queue':'drafts',language);
+   console.log('PASS: workout recovered after storage fault',fault,queue?'queue':'drafts',language);
   }finally{await context.close();}
  }
 }

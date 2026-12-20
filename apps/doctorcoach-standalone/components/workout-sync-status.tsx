@@ -10,10 +10,10 @@ export function WorkoutSyncStatus({controller}:{controller:TrainingController}){
  const entries=(controller.queuedSets??[]).filter(q=>q.ownerId===controller.feed.ownerId),offline=!!controller.offline;
  const paused=controller.workoutAccessPaused;
  if(controller.auth!=='ready')return null;
- if(!entries.length&&!offline&&!paused){
-  if(!controller.storageRetry)return null;
+ if(!entries.length&&!offline&&!paused&&!controller.storageRetry)return null;
+ if(controller.storageRetry&&!offline&&!paused){
   return <section className="panel dc-workout-sync" data-no-translate>
-   <p role="alert">{t('האחסון במכשיר לא הגיב. בדקו אם יש שינויים מקומיים לפני המשך האימון.','Device storage did not respond. Check for local edits before continuing your workout.')}</p>
+   <p role="alert">{t('לא ניתן לבדוק שינויים שנשמרו במכשיר. נסו שוב לפני המשך האימון.','Could not check changes saved on this device. Retry before continuing your workout.')}</p>
    <button type="button" className="button secondary" data-storage-retry disabled={controller.busy} onClick={()=>void controller.refresh()}>
     <RefreshCw size={16}/>{t('בדיקה חוזרת במכשיר','Retry device storage')}
    </button>
