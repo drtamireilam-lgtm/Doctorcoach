@@ -169,3 +169,72 @@ export async function checkWorkoutStorageRetry({browser,origin,language,training
   }finally{await context.close();}
  }
 }
+
+// A device-only completion and its editable fields live in separate databases.
+export async function checkQueueDiscard({browser,origin,language,training,owner,program,prescription,writeCount}){
+ const prior=(await training.feed(owner)).active;
+ if(prior)await training.patch(owner,{id:prior.id,version:prior.version,action:'cancel'});
+ program.items=[prescription];
+ await training.savePlan(owner,prescription);
+ const workout=await training.start(owner,{requestId:randomUUID(),before:0});
+ const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+ const before=writeCount(),errors=[];
+ try{
+  const tab=await context.newPage();
+  tab.on('pageerror',e=>errors.push(e.message));
+  await tab.goto(origin+'/?lang='+language);
+  await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,workout.id);
+  await context.setOffline(true);
+  await tab.waitForFunction(()=>window.__sync.offline);
+  const local=await tab.evaluate(async()=>{
+   const c=window.__sync,item=c.feed.active.items[0],base={...item.results[0],targetRpe:8};
+   const fields={...base,weight:57.125,weightSource:'manual',actualRpe:7};
+   if(!await c.rememberSetDraft(item,0,fields,base))throw Error('missing test draft');
+   const change={...fields,action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:0,done:true};
+   await c.patch(change);
+   return change;
+  });
+  await training.patch(owner,{...local,id:workout.id,version:workout.version,weight:56});
+  await context.setOffline(false);
+  const ready=()=>tab.waitForFunction(()=>window.__sync?.syncIssue&&!window.__sync.busy,{},{timeout:6000});
+  await ready();
+  const panel=tab.locator('.dc-workout-sync-entry');
+  const discard=async()=>{
+   tab.once('dialog',d=>d.accept());
+   await panel.getByRole('button').tap({timeout:5000});
+  };
+  const counts=()=>tab.evaluate(async owner=>{
+   const c=window.__sync;
+   return [(await window.__cache.queuedWorkoutSets(owner)).length,(await window.__drafts(owner,c.feed.active.id)).length,
+    c.queuedSets.length,!!c.recoverSetDraft(c.feed.active.items[0],0)];
+  },owner);
+  assert.deepEqual(await counts(),[1,1,1,false]);
+  await tab.evaluate(()=>{
+   const remove=IDBObjectStore.prototype.delete;
+   IDBObjectStore.prototype.delete=function(...args){
+    const req=remove.apply(this,args);
+    if(this.transaction.db.name==='doctorcoach-pending-workouts'){
+     IDBObjectStore.prototype.delete=remove;
+     this.transaction.abort();
+     window.abortedDiscard=true;
+    }
+    return req;
+   };
+  });
+  await discard();
+  await tab.waitForFunction(()=>window.abortedDiscard&&!window.__sync.busy,null,{timeout:5000});
+  assert.deepEqual(await counts(),[1,1,1,false]);
+  await tab.locator('[data-sync-notice]').filter({hasText:language==='he'?'לא ניתן למחוק כרגע':'could not be discarded'}).waitFor({timeout:4000});
+  await tab.reload();
+  await ready();
+  assert.match(await panel.locator('[data-sync-value=device]').innerText(),/57\.125 kg/);
+  assert.match(await panel.locator('[data-sync-value=server]').innerText(),/56 kg/);
+  await discard();
+  await tab.waitForFunction(()=>!window.__sync.busy&&!window.__sync.queuedSets.length);
+  assert.deepEqual(await counts(),[0,0,0,false]);
+  assert.equal(writeCount(),before);
+  assert.equal((await training.feed(owner)).active.items[0].results[0].weight,56);
+  assert.deepEqual(errors,[]);
+  console.log('PASS: interrupted discard retained the conflict for retry without changing the server.',language);
+ }finally{await context.close();}
+}

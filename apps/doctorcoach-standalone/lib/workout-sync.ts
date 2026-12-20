@@ -21,7 +21,8 @@ type OtherSet=SetLocation&{fingerprint:string;desired:Snapshot};
 type LoadReceipt=OtherSet&{key:string;revision:string};
 const maxLoadReceipts=19;
 type Predecessor={version:number;desired:Snapshot;earlier?:Snapshot[];sharedTarget?:true;completedBefore?:number[];otherSets?:OtherSet[]};
-export type QueuedSet=SetDraftContext&{key:string;revision:string;createdAt:number;fingerprint:string;baseVersion?:number;base:Snapshot;desired:Snapshot;predecessor?:Predecessor;nextLoad?:{version:number;step:number;trendSource?:number;priorExercise?:LoadReceipt;priorRound?:LoadReceipt[]}};
+// Local only. null means no associated draft, undefined denotes a legacy entry.
+export type QueuedSet=SetDraftContext&{key:string;revision:string;draftRevision?:string|null;createdAt:number;fingerprint:string;baseVersion?:number;base:Snapshot;desired:Snapshot;predecessor?:Predecessor;nextLoad?:{version:number;step:number;trendSource?:number;priorExercise?:LoadReceipt;priorRound?:LoadReceipt[]}};
 export type QueueMatch='pending'|'acknowledged'|'conflict';
 const snapshot=(item:SessionExercise,index:number):Snapshot=>({...setDraftFields({...item.results[index],targetRpe:targetRpeForSet(item,index)}),done:item.results[index].done});
 const same=(a:Snapshot,b:Snapshot)=>a.done===b.done&&sameDraftFields(a,b);

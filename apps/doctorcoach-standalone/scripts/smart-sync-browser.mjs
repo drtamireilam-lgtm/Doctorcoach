@@ -1,5 +1,5 @@
 import {checkLocalPackRecovery} from './local-dictation-recovery.mjs';
-import {checkQueueFallback,checkWorkoutStorageRetry} from './workout-queue-fallback.mjs';
+import {checkQueueFallback,checkWorkoutStorageRetry,checkQueueDiscard} from './workout-queue-fallback.mjs';
 // Synthetic isolated React + real Chromium IndexedDB + SQLite training store.
 // Never accesses any real account or live application.
 import assert from 'node:assert/strict';
@@ -1639,6 +1639,7 @@ try{
  }
  await checkQueueFallback({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
  await checkWorkoutStorageRetry({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
+ await checkQueueDiscard({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
  // The page is already offline before reconnect. Observe the failed PATCH
  // before checking the post-replay state, even if the queue size is unchanged.
  const reconnectWithLostReceipt=async(entry,remaining)=>{

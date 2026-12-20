@@ -637,6 +637,7 @@ export function useTraining() {
     let queued:QueuedSet|undefined,queueReadable=true;
     if(explicitSet){
       const record=prepareQueuedSet(feed.ownerId,session,action,queueRef.current);
+      record.draftRevision=cached?.revision??null;
       if(queueRef.current.some(q=>q.key===record.key)){setNotice('הסט כבר ממתין לסנכרון. לא נשלחה פעולה כפולה.');return null;}
       try{
         if(!await queueWorkoutSet(record)){try{replaceQueue(await queuedWorkoutSets(feed.ownerId));}catch{setSyncIssue(true);}setNotice('הסט כבר נשמר במכשיר בחלון אחר. סנכרנו לפני עריכה.');return null;}
@@ -737,18 +738,21 @@ export function useTraining() {
     if(lock.current||refreshInProgress.current||offlineRef.current||auth!=='ready'||q.ownerId!==currentServer.current.ownerId)return false;
     lock.current=true;setBusy(true);
     try{return await withWorkoutWriteLock(q.sessionId,async()=>{
-      if(!await acknowledgeQueuedSet(q)){setNotice('התור השתנה בחלון אחר. רעננו.');return false;}
-      // Keep the queued row hidden from draft recovery until its own
-      // IndexedDB copy has been retired. A newer revision remains editable.
-      try{
-        const cached=pendingDrafts.current[q.key];
-        if(cached&&!cached.incompleteEffort&&sameDraftFields(cached.fields,q.desired))await forgetDraft(cached);
-      }finally{
-        replaceQueue(queueRef.current.filter(x=>x.key!==q.key||x.revision!==q.revision));
-        if(!queueRef.current.length)setSyncIssue(false);
+      const changed=()=>{setNotice('העריכה שבמכשיר השתנתה בזמן הפעולה. רעננו ובדקו לפני מחיקה.');return false;};
+      // These stores cannot share a transaction. Keep the queue entry until
+      // the matching draft is gone so a failed discard cannot arm autosave.
+      const current=(await queuedWorkoutSets(q.ownerId)).find(entry=>entry.key===q.key);
+      if(!current||current.revision!==q.revision)return changed();
+      const cached=pendingDrafts.current[q.key];
+      if(cached&&!cached.incompleteEffort&&sameDraftFields(cached.fields,current.desired)&&
+         (current.draftRevision===undefined||current.draftRevision===cached.revision)){
+        if(!await forgetDraft(cached))return changed();
       }
+      if(!await acknowledgeQueuedSet(q))return changed();
+      replaceQueue(queueRef.current.filter(x=>x.key!==q.key||x.revision!==q.revision));
+      if(!queueRef.current.length)setSyncIssue(false);
       return true;
-    },()=>{otherTabBusy();return false;});}catch{setNotice('לא ניתן להסיר את העריכה מהמכשיר.');return false;}finally{lock.current=false;setBusy(false);}
+    },()=>{otherTabBusy();return false;});}catch{setNotice('לא ניתן למחוק כרגע את העריכה שבמכשיר. נסו שוב.');return false;}finally{lock.current=false;setBusy(false);}
   };
   const correctCompletedSet=async(payload:CompletedSetCorrection,onError?:(error:Error)=>void)=>mutate(async()=>{
     const saved=await write<TrainingSession>('/api/training/corrections','PATCH',payload);

@@ -1933,3 +1933,78 @@ for(const variant of ['manual next','signed out','lost reply'])test('interrupted
  assert.equal(storage.records.size,0);
  assert.equal(stale().storageRetry,false);
 });
+
+for(const fault of ['draft abort','queue abort','newer draft','newer queue','removed queue','unreadable queue']){
+ test('discarding a conflicting offline set protects concurrent edits after '+fault,async t=>{
+  const s=await server(t),storage=device(),session=(await s.f.training.feed(client.userId)).active;
+  const local=action(0,57.125),queued=domain.prepareQueuedSet(client.userId,session,local);
+  const draft=drafts.makeWorkoutDraft(queued,{...session.items[0].results[0],targetRpe:8},local);
+  let stored=draft,interrupt=true;
+  await storage.queueWorkoutSet(queued);
+  storage.loadWorkoutDrafts=async()=>stored?[stored]:[];
+  storage.acknowledgeWorkoutDraft=async(key,revision)=>{
+   if(interrupt&&fault==='draft abort')throw Error('interrupted draft removal');
+   if(stored&&(key!==stored.key||revision!==stored.revision))return false;
+   stored=null;
+   return true;
+  };
+  const remove=storage.acknowledgeQueuedSet;
+  storage.acknowledgeQueuedSet=async q=>{
+   if(interrupt&&fault==='queue abort')throw Error('interrupted queue removal');
+   return remove(q);
+  };
+  await s.f.training.patch(client.userId,{...action(0,56),id:session.id,version:session.version});
+  const render=mount(s,storage);
+  await render().refresh();
+  const c=render();
+  assert.ok(c.syncIssue);
+  const before=c.queuedSets[0];
+  if(fault==='newer draft')stored={...draft,revision:randomUUID(),fields:{...draft.fields,weight:62.125}};
+  if(fault==='removed queue')await remove(queued);
+  if(fault==='newer queue')storage.records.set(queued.key,{...queued,revision:randomUUID()});
+  if(fault==='unreadable queue')storage.queuedWorkoutSets=async()=>{throw Error('read aborted');};
+  const expected=storage.records.get(queued.key);
+  assert.equal(await c.discardQueuedSet(before),false);
+  assert.deepEqual(storage.records.get(queued.key),expected);
+  assert.equal(render().queuedSets[0]?.revision,before.revision);
+  assert.equal(render().recoverSetDraft(session.items[0],0),undefined);
+  assert.equal(render().syncIssue,true);
+  if(fault==='newer draft')assert.equal(stored.fields.weight,62.125);
+  else if(fault!=='queue abort')assert.equal(stored.revision,draft.revision);
+  if(fault.endsWith('abort')){
+   interrupt=false;
+   assert.ok(await render().discardQueuedSet(before));
+   assert.equal(storage.records.size,0);
+   assert.equal(stored,null);
+   assert.equal(render().queuedSets.length,0);
+   assert.equal(render().syncIssue,false);
+  }
+  assert.equal(s.state.writes,0);
+  assert.equal(render().feed.active.items[0].results[0].weight,56);
+ });
+}
+
+for(const original of [true,false])test('discard after reload preserves a separate draft with identical fields, original draft: '+original,async t=>{
+ const s=await server(t),storage=device(),editor=mount(s,storage);
+ let stored=null;
+ storage.loadWorkoutDrafts=async()=>stored?[stored]:[];
+ storage.rememberWorkoutDraft=async d=>{stored=d;return true;};
+ storage.acknowledgeWorkoutDraft=async()=>assert.fail('the matching fields belong to a newer edit');
+ await editor().refresh();
+ const session=editor().feed.active,item=session.items[0],base={...item.results[0],targetRpe:8};
+ const change=action(0,57.125);
+ s.state.offline=true;await editor().refresh();
+ if(original)assert.ok(await editor().rememberSetDraft(item,0,change,base));
+ assert.ok(await editor().patch(change));
+ const [queued]=editor().queuedSets;
+ stored=drafts.makeWorkoutDraft(queued,base,change);
+ await s.f.training.patch(client.userId,{...action(0,56),id:session.id,version:session.version});
+ s.state.offline=false;
+ const reload=mount(s,storage);
+ await reload().refresh();
+ assert.equal(reload().recoverSetDraft(item,0),undefined);
+ assert.ok(await reload().discardQueuedSet(reload().queuedSets[0]));
+ assert.equal(reload().recoverSetDraft(item,0).revision,stored.revision);
+ assert.equal(storage.records.size,0);
+ assert.equal(s.state.writes,0);
+});
