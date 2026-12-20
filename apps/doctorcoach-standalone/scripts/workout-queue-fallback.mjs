@@ -271,3 +271,49 @@ export async function checkSetReceipt({browser,origin,language,training,owner,pr
   assert.deepEqual([writeCount()-before,saved.items[0].targetRpe,saved.items[0].results[0].actualRpe,saved.items[0].results[1].weight],[1,8,6,105]);
  }finally{await tab.close();}
 }
+
+// A valid first set in a truncated response must not authorize the next write.
+export async function checkPartialReplay({browser,origin,language,training,owner,program,prescription,writeCount}){
+ const prior=(await training.feed(owner)).active;
+ if(prior)await training.patch(owner,{id:prior.id,version:prior.version,action:'cancel'});
+ program.items=[prescription];
+ await training.savePlan(owner,prescription);
+ const workout=await training.start(owner,{requestId:randomUUID(),before:0});
+ const tab=await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+ const errors=[];
+ tab.on('pageerror',error=>errors.push(error.message));
+ try{
+  await tab.goto(origin+'/?lang='+language);
+  await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,workout.id);
+  const before=writeCount();
+  await tab.context().setOffline(true);
+  await tab.waitForFunction(()=>window.__sync.offline);
+  for(const [index,weight] of [100,97.5].entries()){
+   await tab.evaluate(async({index,weight})=>{
+    const c=window.__sync,item=c.feed.active.items[0];
+    await c.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,weight,weightSource:'manual',amount:8,actualRpe:index?8:9,targetRpe:8,done:true});
+   },{index,weight});
+   await tab.waitForFunction(n=>window.__sync.queuedSets.length===n&&!window.__sync.busy,index+1);
+  }
+  assert.equal(writeCount(),before);
+  await tab.route('**/api/training',async route=>{
+   if(route.request().method()!=='PATCH')return route.continue();
+   const response=await route.fetch(),data=await response.json();
+   data.session.items[0].results.pop();
+   await route.fulfill({response,json:data});
+  });
+  await tab.context().setOffline(false);
+  await tab.waitForFunction(()=>!window.__sync.offline&&!window.__sync.busy);
+  assert.deepEqual([writeCount()-before,...await tab.evaluate(async()=>[
+   (await window.__cache.queuedWorkoutSets(window.__sync.feed.ownerId)).length,
+   window.__sync.feed.active.items[0].results.length,window.__sync.syncIssue])],[1,2,3,true]);
+  await tab.unroute('**/api/training');
+  await tab.reload();
+  await tab.waitForFunction(()=>window.__sync?.feed.active?.completedSets===2&&!window.__sync.queuedSets.length&&!window.__sync.busy);
+  const saved=(await training.feed(owner)).active;
+  assert.equal(writeCount()-before,2);
+  assert.deepEqual(saved.items[0].results.map(row=>[row.weight,row.actualRpe,row.weightSource,row.done]),
+   [[100,9,'manual',true],[97.5,8,'manual',true],[20,undefined,undefined,false]]);
+  assert.deepEqual(errors,[]);
+ }finally{await tab.close();}
+}

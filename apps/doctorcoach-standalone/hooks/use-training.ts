@@ -1,5 +1,5 @@
 'use client';
-import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
+import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,hasWorkoutRows,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
 import {queueWorkoutSet,queuedWorkoutSets,acknowledgeQueuedSet} from '../lib/workout-sync-cache';
 import {matchesCompletedSetCorrection,type CompletedSetCorrection} from '../lib/completed-workout-corrections';
 import {affectsNextLoadPreview,cachedSetKey,draftRecovery,sameDraftFields,makeWorkoutDraft,type IncompleteEffort,type SetDraftReview,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
@@ -73,6 +73,7 @@ function workoutPaused(session:TrainingSession|null,access?:WorkoutAccess|null){
     (access.mode==='self'&&session.planMode==='coached');
 }
 const inactiveProgram='האימון אינו שייך למסלול או לתוכנית הפעילים. אפשר לסיים או לבטל אותו.';
+const unconfirmedWorkout=()=>new ApiError('לא התקבל אישור לעדכון האימון. רעננו ובדקו לפני ניסיון נוסף.',502);
 const accountChanged=()=>new ApiError('לא ניתן לאמת את חשבון האימון. התחברו מחדש.',401);
 function verifiedTraining(data:TrainingBootstrap):TrainingBootstrap{
  const owner=data.feed?.ownerId;
@@ -272,6 +273,7 @@ export function useTraining() {
       if(sequence!==refreshSequence.current)return false;
       identityChecked=true;
       if(currentServer.current.ownerId&&currentServer.current.ownerId!==rawFeed.ownerId)clearAccount();
+      if(rawFeed.active&&(!hasWorkoutRows(rawFeed.active)||rawFeed.active.status!=='active'))throw unconfirmedWorkout();
       let t=rawFeed;
       let storageReadFailed=false;
       let verifiedAccess:WorkoutAccess=p.access;
@@ -458,7 +460,12 @@ export function useTraining() {
     try { return sessionId?await withWorkoutWriteLock<T|null>(sessionId,work,otherTabBusy):await work(); }
     catch (error) {
       if (error instanceof WorkspaceRestricted) { clearAccount(); setAuth('error'); }
-      else if (error instanceof ApiError) { if (error.status === 401) clearAccount(); else if (error.session) syncSession(error.session); }
+      else if (error instanceof ApiError) {
+        if(error.status===401)clearAccount();
+        else if(error.session&&(!sessionId||(error.session.id===sessionId&&hasWorkoutRows(error.session,feed.active)))){
+          syncSession(error.session);
+        }
+      }
       setNotice((error as Error).message);onError?.(error as Error); return null;
     } finally { lock.current = false; setBusy(false); }
   }
@@ -694,12 +701,10 @@ export function useTraining() {
       const receipt=result.session;
       if(expected||closing){
         const status=expected?'active':action.action==='cancel'?'cancelled':'completed';
-        if(receipt?.id!==session.id||receipt.status!==status||!Number.isSafeInteger(receipt.version)||
-           receipt.version<=session.version||!Array.isArray(receipt.items)||!receipt.items.length||
-           !receipt.items.every(row=>Array.isArray(row?.results))||
-           (expected&&(receipt.version!==session.version+1||receipt.items.length!==session.items.length||
+        if(!hasWorkoutRows(receipt,session)||receipt.status!==status||receipt.version<=session.version||
+           (expected&&(receipt.version!==session.version+1||
              matchQueuedSet(expected,feed.ownerId,receipt)!=='acknowledged'))){
-          throw new ApiError('לא התקבל אישור לעדכון האימון. רעננו ובדקו לפני ניסיון נוסף.',502);
+          throw unconfirmedWorkout();
         }
       }
       if(attempt){

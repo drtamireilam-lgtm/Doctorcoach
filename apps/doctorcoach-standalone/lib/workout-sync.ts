@@ -278,6 +278,16 @@ function mixedSequence<T extends SetLocation>(active:TrainingSession,ordered:T[]
  return last;
 }
 export type SyncResult={session:TrainingSession|null;remaining:QueuedSet[];acknowledged:QueuedSet[];conflicts:QueuedSet[];error:unknown};
+// A matching edited set alone cannot confirm a snapshot. Later writes and
+// the workspace both depend on the other rows. Cardio has no strength rows.
+export function hasWorkoutRows(session:TrainingSession,previous?:TrainingSession|null){
+ return typeof session?.id==='string'&&session.id.length>0&&Number.isSafeInteger(session.version)&&
+  Array.isArray(session.items)&&session.items.length>0&&
+  (!previous||session.id===previous.id&&session.items.length===previous.items.length)&&
+  session.items.every(item=>
+   Array.isArray(item?.results)&&(item.cardio?item.results.length===0:
+    item.sets>0&&item.results.length===item.sets&&item.results.every(row=>typeof row?.done==='boolean')));
+}
 export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|null,history:readonly TrainingSession[],entries:readonly QueuedSet[],write:(payload:ReturnType<typeof queuedSetPayload>,confirmed:TrainingSession)=>Promise<TrainingSession>,ack:(q:QueuedSet)=>Promise<boolean>,canContinue:()=>boolean=()=>true):Promise<SyncResult>{
  let session=active;const remaining:QueuedSet[]=[],acknowledged:QueuedSet[]=[],conflicts:QueuedSet[]=[];let error:unknown=null;
  const ordered=[...entries].sort(replayOrder);
@@ -310,7 +320,7 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
     const allowCalculation=q.nextLoad?.trendSource!==undefined?fresh&&batch.length===1:
       resumedVersion!==undefined||(fresh&&(atTail||mixed?.get(q.occurrenceId)===q));
     const next=await write(queuedSetPayload(q,session,allowCalculation,resumedVersion??active?.version),session);
-    if(next.id!==session.id||next.status!=='active'||!(next.version>session.version))throw new Error('Unexpected workout revision');
+    if(!hasWorkoutRows(next,session)||next.status!=='active'||next.version<=session.version)throw new Error('Unexpected workout revision');
     const outcome=matchQueuedSet(q,owner,next);
     if(outcome!=='acknowledged'){
      // The owner-scoped PATCH can return a newer snapshot on a version conflict.
