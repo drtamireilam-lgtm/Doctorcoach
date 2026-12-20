@@ -121,7 +121,25 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  linkingReady=r.linkingReady===true;el('email-form').hidden=true;el('code-form').hidden=true;el('intro').hidden=true;if(el('social-signin'))el('social-signin').hidden=true;el('account').hidden=false;if(el('not-ready'))el('not-ready').hidden=linkingReady;el('new-form').hidden=!canRegister;el('new-closed').hidden=canRegister;el('account-title').focus();
  if(incoming){if(incoming.length>8000)throw Object.assign(new Error(),{path:'/auth/link/inspect'});const info=await call('/auth/link/inspect',{proof:incoming});el('existing-email').textContent=info.existingEmail;el('destination-email').textContent=info.signInEmail;el('account').hidden=true;el('review').hidden=false;el('review-title').focus();}}
  let challengeContext='';
- function showCode(context,notice=labels.sent){
+ // Only remember an opaque view marker in this tab, never an address,
+ // code, cookie or the context used by verify and resend.
+ const resumeKey='dc-email-resume-v1';
+ const recovering=()=>new URLSearchParams(location.search).get('fresh')==='1';
+ function readResumeId(){
+  try{
+   const marker=sessionStorage.getItem(resumeKey);
+   if(marker&&/^[a-f0-9]{64}$/.test(marker))return marker;
+  }catch{/* Private browsing may disable storage. */}
+  return '';
+ }
+ function rememberRequest(marker){
+  try{
+   if(marker&&/^[a-f0-9]{64}$/.test(marker))sessionStorage.setItem(resumeKey,marker);
+   else sessionStorage.removeItem(resumeKey);
+  }catch{/* Code entry remains available in the current page. */}
+ }
+ function showCode(context,notice=labels.sent,marker){
+  if(recovering())rememberRequest(marker);
   challengeContext=context;
   el('retry-signin').hidden=true;
   el('email-form').hidden=true;el('code-form').hidden=false;
@@ -159,7 +177,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   }
   // The server may already have set a challenge or session cookie. Never replay the action.
   // A stale form did not change the session, so rechecking must not signal a login.
-  if(replaced)setRecovery(true);
+  if(replaced){rememberRequest();setRecovery(true);}
   interruptedPath=replaced?'/auth/pending':path;
   challengeContext='';
   el('code-form').querySelector('[name=code]').value='';
@@ -175,7 +193,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  async function send(){
   const receipt=await emailAction('/auth/send',challengeContext?{email,challengeContext}:{email});
   if(!receipt)return;
-  resendAt=Date.now()+60000;showCode(receipt.challengeContext);
+  resendAt=Date.now()+60000;showCode(receipt.challengeContext,labels.sent,receipt.resumeId);
  }
  el('email-form')?.addEventListener('submit',e=>{
   e.preventDefault();
@@ -231,6 +249,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   });
  });
  el('switch-email')?.addEventListener('click',()=>{
+  rememberRequest();
+  if(!incoming)setRecovery(true);
   challengeContext='';
   el('code-form').hidden=true;
   el('code-form').querySelector('[name=code]').value='';
@@ -258,6 +278,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  let pendingRegistration='';
  function showFreshSignIn(){
   // Never reuse a previous tab's challenge, registration consent or linking proof.
+  rememberRequest();
   email=challengeContext=incoming=registrationContext=pendingRegistration='';
   canRegister=linkingReady=false;
   el('return-signin').hidden=true;
@@ -278,6 +299,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  function offerFreshSignIn(text){
   // The replacement session may still be in use. Do not sign it out or read it.
   setRecovery(true);
+  rememberRequest();
   incoming=registrationContext=pendingRegistration='';
   canRegister=linkingReady=false;
   el('new-form').elements.namedItem('confirmed').checked=false;
@@ -356,7 +378,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  // Ordinary startup reads never signal a change.
  async function changedAccount(receipt,field){
   if(receipt?.[field]!==true)throw new Error('Account change not confirmed');
-  if(field==='authenticated')setRecovery(false);
+  if(field==='authenticated'){rememberRequest();setRecovery(false);}
   notifySessionChange('${sessionChangedSignal}');
   await account(receipt);
  }
@@ -375,6 +397,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
    message.scrollIntoView({block:'nearest'});
    return;
   }
+  rememberRequest();
   notifySessionChange('${signoutSignal}');
   incoming='';
   location.assign(switchEmail?destination+'&fresh=1':destination);
@@ -382,7 +405,28 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  el('account-signout')?.addEventListener('click',()=>void work(()=>logout({switchEmail:true})));
  el('logout')?.addEventListener('click',()=>void work(()=>logout({destination:target})));
  el('restart')?.addEventListener('click',()=>void work(logout));
+ async function resumeCode(){
+  const resumeId=readResumeId();
+  if(!resumeId){showFreshSignIn();return;}
+  const retry=el('retry-signin'),back=el('return-signin');
+  retry.hidden=back.hidden=el('email-form').hidden=true;
+  let pending;
+  try{
+   pending=await timedCall('/auth/pending',{resumeId},20000);
+   if(pending?.pending===false||pending?.resumeId!==resumeId){showFreshSignIn();return;}
+   if(pending.pending!==true||!confirmedChallenge(pending)||!hasEmail(pending)||!Number.isFinite(pending.resendAt))throw new Error();
+  }catch{
+   message.textContent=labels.failed;
+   retry.hidden=back.hidden=false;
+   retry.scrollIntoView({block:'center'});
+   return;
+  }
+  email=pending.email;
+  resendAt=pending.resendAt;
+  showCode(pending.challengeContext,labels.pending,resumeId);
+ }
  async function restoreSignIn(){
+  if(!interruptedPath&&recovering()){await resumeCode();return;}
   const retry=el('retry-signin');
   retry.hidden=true;
   const controller=new AbortController();
@@ -421,7 +465,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
    return;
   }
   if(pending?.pending===true&&(!action||pending.email===requestedEmail)){
-   email=pending.email;resendAt=pending.resendAt;showCode(pending.challengeContext,action?labels.pending:labels.sent);
+   email=pending.email;resendAt=pending.resendAt;showCode(pending.challengeContext,action?labels.pending:labels.sent,pending.resumeId);
   }else if(action){
    const field=el('email-form').querySelector('[name=email]');
    el('email-form').hidden=false;
@@ -436,10 +480,11 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   el('retry-signin').addEventListener('click',()=>void work(pendingRegistration?checkRegistration:restoreSignIn));
   void loadProviders();
   setInterval(tick,1000);
-  if(new URLSearchParams(location.search).get('fresh')==='1'){
+  if(recovering()){
    setRecovery(true);
-   showFreshSignIn();
-  }else void work(restoreSignIn);
+   incoming='';
+  }
+  void work(restoreSignIn);
  }
  </script></body></html>`;
  return new Response(html,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':`default-src 'none'; img-src 'self'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,'X-Content-Type-Options':'nosniff'}});

@@ -150,6 +150,38 @@ try{
   assert.equal(await other.locator('[name=email]').inputValue(),'');
   assert.equal(await other.evaluate(async()=> (await fetch('/auth/status',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).status),401);
   console.log('PASS stale email switch refused, current email switch confirmed',engine,lang,width);
+  // After switching accounts, returning from mail may reload the sign-in tab.
+  const nextEmail='next-'+lang+'@example.test';
+  const afterSwitch=[];
+  other.on('request',req=>{
+   const path=new URL(req.url()).pathname;
+   if(['/auth/send','/auth/status','/auth/verify'].includes(path))afterSwitch.push(path);
+  });
+  await other.locator('[name=email]').fill(nextEmail);
+  await other.locator('#email-form button').tap();
+  await other.locator('[name=code]').waitFor();
+  await other.locator('[name=code]').fill('123');
+  await other.reload();
+  for(const language of [lang,lang==='he'?'en':'he',lang]){
+   if(await other.locator('html').getAttribute('lang')!==language){
+    await Promise.all([other.waitForURL(u=>u.searchParams.get('lang')===language),other.locator('footer a[lang]').tap()]);
+   }
+   await other.locator('#email-form:not([hidden]) button:enabled,#code-form:not([hidden]) button:enabled').first().waitFor();
+   assert.ok(await other.locator('#code-form').isVisible(),'new code entry lost after switching accounts');
+   assert.equal(await other.locator('[name=code]').inputValue(),'');
+   assert.ok(await other.locator('#resend').isDisabled());
+   assert.equal(await other.locator('html').getAttribute('lang'),language);
+   assert.ok(!other.url().includes('example'));
+   assert.ok(await other.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  }
+  assert.deepEqual(afterSwitch,['/auth/send']);
+  await other.locator('[name=code]').fill(await runtime.provider.codeFor(nextEmail));
+  await other.locator('#code-form button').first().tap();
+  await other.locator('#account-title').waitFor();
+  assert.equal(await other.locator('#registration-email').textContent(),nextEmail);
+  assert.deepEqual(afterSwitch,['/auth/send','/auth/verify']);
+  assert.ok(!new URL(other.url()).searchParams.has('fresh'));
+  console.log('PASS switched email code survived reload and language changes with one send',engine,lang,width);
   console.log('PASS stale registration returned to blank sign-in without changing the second session',engine,lang,width);
   await recovery.close();
   console.log('PASS email gateway errors recovered with one send and one verification',engine,lang,width);

@@ -241,8 +241,8 @@ test('refresh can resume only the current unconsumed OTP challenge without creat
  const f=await setup(t),sent=await f.api('/auth/send',{email:'resume@example.test'}),challenge=sent.headers.get('set-cookie').split(';')[0];
  const pending=await f.api('/auth/pending',{},challenge);
  assert.equal(pending.status,200);assert.match(pending.headers.get('cache-control'),/no-store/);
- const {challengeContext}=await sent.json();
- assert.deepEqual(await pending.json(),{pending:true,challengeContext,email:'resume@example.test',resendAt:f.now()+60000});
+ const {challengeContext,resumeId}=await sent.json();
+ assert.deepEqual(await pending.json(),{pending:true,resumeId,challengeContext,email:'resume@example.test',resendAt:f.now()+60000});
  assert.deepEqual(await (await f.api('/auth/pending')).json(),{pending:false});
  assert.deepEqual(await (await f.api('/auth/pending',{},challengeCookie+'=forged')).json(),{pending:false});
  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_auth_sessions').get().n,0);
@@ -353,4 +353,29 @@ test('closed registration still scopes an email switch without enabling signup',
  assert.equal((await call('/auth/register',{registrationContext,confirmed:true})).status,403);
  assert.equal((await call('/auth/logout',{registrationContext})).status,200);
  assert.equal((await call('/auth/status',{})).status,401);
+});
+
+test('email switch recovery matches the exact pending request before returning an address',async t=>{
+ const f=await setup(t);
+ const send=async()=>{
+  const r=await f.api('/auth/send',{email:'again@example.test'});
+  return {cookie:r.headers.get('set-cookie').split(';')[0],...await r.json()};
+ };
+ const first=await send();
+ assert.match(first.resumeId,/^[a-f0-9]{64}$/);
+ assert.notEqual(first.resumeId,first.challengeContext);
+ const read=async(cookie,resumeId)=>(await f.api('/auth/pending',{resumeId},cookie)).json();
+ const pending=await read(first.cookie,first.resumeId);
+ assert.equal(pending.pending,true);
+ assert.equal(pending.resumeId,first.resumeId);
+ assert.equal(pending.challengeContext,first.challengeContext);
+ f.advance(61000);
+ const second=await send();
+ assert.notEqual(first.resumeId,second.resumeId);
+ for(const id of [first.resumeId,second.challengeContext,null,'']){
+  assert.deepEqual(await read(second.cookie,id),{pending:false});
+ }
+ assert.deepEqual(await read('',second.resumeId),{pending:false});
+ assert.equal((await read(second.cookie,second.resumeId)).pending,true);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_auth_sessions').get().n,0);
 });

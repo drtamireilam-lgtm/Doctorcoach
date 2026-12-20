@@ -23,6 +23,8 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
  // A newer send in a different tab replaces the shared challenge cookie.
  // Match the form before touching attempts, the provider or an active session.
  const challengeContext=(challenge:string)=>digest('dc-email-form-v1:'+challenge);
+ // This tab marker cannot be used as a verification or resend context.
+ const resumeId=(challenge:string)=>digest('dc-email-resume-v1:'+challenge);
  const requireCurrentChallenge=async(req:Request,context:unknown)=>{
   const challenge=cookie(req,challengeCookie);
   if(!challenge||context!==await challengeContext(challenge))throw new AuthFailure(412);
@@ -67,8 +69,12 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
    if(req.method!=='POST'||req.headers.get('origin')!==origin||req.headers.get('sec-fetch-site')==='cross-site')return reply(403,{error:'Same-origin POST required'});
    try{if(!/^application\/json(?:;|$)/i.test(req.headers.get('content-type')??''))throw new AuthFailure(400);const raw=await req.text();if(raw.length>12000)throw new AuthFailure(413);const payload=JSON.parse(raw) as Record<string,unknown>;if(!payload||typeof payload!=='object'||Array.isArray(payload))throw new AuthFailure(400);
     if(url.pathname==='/auth/pending'){
-     const challenge=cookie(req,challengeCookie),pending=await store.pending(challenge);
-     return reply(200,pending.pending?{...pending,challengeContext:await challengeContext(challenge)}:pending);
+     const challenge=cookie(req,challengeCookie);
+     if(!challenge)return reply(200,{pending:false});
+     const marker=await resumeId(challenge);
+     if(Object.hasOwn(payload,'resumeId')&&payload.resumeId!==marker)return reply(200,{pending:false});
+     const pending=await store.pending(challenge);
+     return reply(200,pending.pending?{...pending,resumeId:marker,challengeContext:await challengeContext(challenge)}:pending);
     }
     if(url.pathname==='/auth/providers')return reply(200,provider.oauth?await provider.oauth.enabled():{google:false,apple:false});
     if(url.pathname==='/auth/oauth/start'){
@@ -82,7 +88,7 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
      // A fresh address starts a new request. A resend belongs to the displayed code form.
      if(Object.hasOwn(payload,'challengeContext'))await requireCurrentChallenge(req,payload.challengeContext);
      const r=await store.send(String(payload.email??''),req.headers.get('cf-connecting-ip')??'unknown');
-     return reply(200,{sent:true,challengeContext:await challengeContext(r.challenge)},[setCookie(challengeCookie,r.challenge,600)]);
+     return reply(200,{sent:true,resumeId:await resumeId(r.challenge),challengeContext:await challengeContext(r.challenge)},[setCookie(challengeCookie,r.challenge,600)]);
     }
     if(url.pathname==='/auth/verify'){
      const challenge=await requireCurrentChallenge(req,payload.challengeContext);

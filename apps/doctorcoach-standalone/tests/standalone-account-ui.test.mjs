@@ -813,3 +813,55 @@ test('missing account panel context cannot trigger an unscoped logout',async()=>
  assert.equal(f.nodes.get('account').hidden,true);
  assert.ok(!f.calls.some(([path])=>path==='/auth/logout'));
 });
+
+for(const english of [false,true])for(const outcome of ['verify','replaced','expired','retry','switch','blocked']){
+ test('return from mail after switching accounts '+outcome+' '+(english?'EN':'HE'),async()=>{
+  const data=new Map(),resumeId='a'.repeat(64),email='again@example.test';
+  const sessionStorage={
+   setItem(k,v){if(outcome==='blocked')throw Error('disabled');data.set(k,v);},
+   getItem(k){if(outcome==='blocked')throw Error('disabled');return data.get(k)??null;},
+   removeItem(k){data.delete(k);}
+  };
+  const pending={pending:true,resumeId,challengeContext:'own-form',email,resendAt:Date.now()+45000};
+  const responses={
+   '/auth/status':{authenticated:true,linked:true,email:'other@example.test'},
+   '/auth/send':{sent:true,resumeId,challengeContext:'own-form'},
+   '/auth/pending':pending,
+   '/auth/verify':{authenticated:true,linked:true}
+  };
+  const open=()=>ui({english,isolatedStaging:true,search:'?fresh=1',responses,globals:{sessionStorage}});
+  const f=await open();
+  f.nodes.get('email-form').fields.email.value=email;
+  await f.event('email-form','submit');
+  assert.equal(f.nodes.get('code-form').hidden,false);
+  assert.deepEqual([...data.values()],outcome==='blocked'?[]:[resumeId]);
+  assert.equal(f.location.search,'?fresh=1');
+  if(outcome==='switch')await f.event('switch-email');
+  if(outcome==='expired')responses['/auth/pending']={pending:false};
+  if(outcome==='replaced')responses['/auth/pending']={...pending,resumeId:'b'.repeat(64),email:'other@example.test'};
+  if(outcome==='retry')responses['/auth/pending']={status:503};
+  const restored=await open(),node=id=>restored.nodes.get(id);
+  if(outcome==='retry'){
+   assert.equal(node('retry-signin').hidden,false);
+   responses['/auth/pending']=pending;
+   await restored.event('retry-signin');
+  }
+  const reads=['blocked','switch'].includes(outcome)?0:outcome==='retry'?2:1;
+  assert.deepEqual(restored.calls.filter(([p])=>p!=='/auth/providers'),Array(reads).fill(['/auth/pending',{resumeId}]));
+  assert.deepEqual(restored.redirects,[]);
+  if(outcome==='verify'||outcome==='retry'){
+   assert.equal(node('code-form').hidden,false);
+   assert.equal(node('code-form').fields.code.value,'');
+   assert.equal(node('resend').disabled,true);
+   node('code-form').fields.code.value='654321';
+   await restored.event('code-form','submit');
+   assert.deepEqual(restored.calls.at(-1),['/auth/verify',{code:'654321',challengeContext:'own-form'}]);
+   assert.deepEqual(restored.redirects,['/#program']);
+  }else{
+   assert.equal(node('email-form').hidden,false);
+   assert.equal(node('email-form').fields.email.value,'');
+   assert.equal(node('code-form').hidden,true);
+  }
+  assert.equal(data.size,0);
+ });
+}
