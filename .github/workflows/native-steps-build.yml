@@ -17,6 +17,17 @@ permissions:
   contents: read
 
 jobs:
+  contracts:
+    name: Native source and backend snapshot contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Execute native contract tests
+        run: node --experimental-strip-types --test --test-isolation=none mobile/tests/*.test.mjs
   ios:
     name: iOS unsigned simulator compile
     runs-on: macos-15
