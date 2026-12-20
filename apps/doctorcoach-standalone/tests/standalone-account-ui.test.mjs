@@ -11,7 +11,7 @@ async function ui({incoming='',responses={},isolatedStaging=false,globals={},sig
  for(const id of ['email-form','code-form','new-form','link-form']){const node=nodes.get(id);if(!node)continue;const fields={email:{value:'new@example.test',focus(){}},code:{value:'123456',focus(){}},confirmed:{checked:false}};node.fields=fields;node.elements={namedItem:name=>fields[name]};node.querySelector=selector=>selector.includes('code')?fields.code:selector.includes('email')?fields.email:{disabled:false};}
  const location={hash:incoming?'#legacy_proof='+encodeURIComponent(incoming):'',pathname:'/auth/signin',search:'',assign:url=>redirects.push(url)};
  const history={replaceState(){location.hash='';}};
- const context={AbortController,setTimeout,clearTimeout,...globals,URL,URLSearchParams,Date,Error,Object,encodeURIComponent,location,history,setInterval(){},document:{getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[...nodes.values()]},fetch:async(path,init)=>{calls.push([path,JSON.parse(init.body)]);const value=responses[path]??(path==='/auth/status'?{status:401}:{});if(typeof value==='function')return value(init);return {ok:!value.status||value.status<400,status:value.status||200,json:async()=>value};}};
+ const context={AbortController,setTimeout,clearTimeout,...globals,URL,URLSearchParams,Date,Error,Object,encodeURIComponent,location,history,setInterval(){},document:{getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[...nodes.values()]},fetch:async(path,init)=>{calls.push([path,JSON.parse(init.body)]);const value=responses[path]??(path==='/auth/status'?{status:401}:path==='/auth/pending'?{pending:false}:{});if(typeof value==='function')return value(init);return {ok:!value.status||value.status<400,status:value.status||200,json:async()=>value};}};
  new vm.Script(script(html)).runInNewContext(context);await flush();
  return {nodes,calls,redirects,location,async event(id,event='click'){nodes.get(id).listeners[event]({preventDefault(){},target:nodes.get(id)});await flush();}};
 }
@@ -25,17 +25,17 @@ test('HE/EN sign-in and old-runtime pages have valid scripts, explicit confirmat
  for(const english of [true,false]){const r=legacyLinkPage('https://staging.example.test',english);new vm.Script(script(await r.text()));assert.equal(r.headers.get('Referrer-Policy'),'no-referrer');}
 });
 test('unlinked user is guided to existing account and cannot silently register or use an unconfigured bridge',async()=>{
- const f=await ui({responses:{'/auth/status':{linked:false,canRegister:false,linkingReady:false}}});
+ const f=await ui({responses:{'/auth/status':{authenticated:true,linked:false,email:'new@example.test',canRegister:false,linkingReady:false}}});
  assert.equal(f.nodes.get('account').hidden,false);assert.equal(f.nodes.get('not-ready').hidden,false);assert.equal(f.nodes.get('start').disabled,true);assert.equal(f.nodes.get('new-form').hidden,true);
  assert.ok(!f.calls.some(([p])=>p==='/auth/register'));assert.equal(f.nodes.get('account-title').focused,true);
 });
 test('new account requires a separate unchecked confirmation before posting',async()=>{
- const f=await ui({responses:{'/auth/status':{linked:false,canRegister:true,email:'new@example.test',registrationContext:'current-session',linkingReady:false},'/auth/register':{linked:true}}});
+ const f=await ui({responses:{'/auth/status':{authenticated:true,linked:false,canRegister:true,email:'new@example.test',registrationContext:'current-session',linkingReady:false},'/auth/register':{linked:true}}});
  await f.event('new-form','submit');assert.ok(!f.calls.some(([p])=>p==='/auth/register'));
  f.nodes.get('new-form').fields.confirmed.checked=true;await f.event('new-form','submit');assert.ok(f.calls.some(([p,b])=>p==='/auth/register'&&b.confirmed));assert.deepEqual(f.redirects,['/#program']);
 });
 test('returned proof is cleared from address bar, inspected and never linked before user confirmation',async()=>{
- const f=await ui({incoming:'signed-proof',responses:{'/auth/status':{linked:false,canRegister:true,email:'new@example.test',registrationContext:'current-session',linkingReady:true},'/auth/link/inspect':{existingEmail:'old@example.test',signInEmail:'new@example.test'},'/auth/link':{linked:true}}});
+ const f=await ui({incoming:'signed-proof',responses:{'/auth/status':{authenticated:true,linked:false,canRegister:true,email:'new@example.test',registrationContext:'current-session',linkingReady:true},'/auth/link/inspect':{existingEmail:'old@example.test',signInEmail:'new@example.test'},'/auth/link':{linked:true}}});
  assert.equal(f.location.hash,'');assert.equal(f.nodes.get('review').hidden,false);assert.equal(f.nodes.get('existing-email').textContent,'old@example.test');assert.ok(!f.calls.some(([p])=>p==='/auth/link'));
  await f.event('link-form','submit');assert.ok(!f.calls.some(([p])=>p==='/auth/link'));
  f.nodes.get('link-form').fields.confirmed.checked=true;await f.event('link-form','submit');assert.ok(f.calls.some(([p,b])=>p==='/auth/link'&&b.proof==='signed-proof'&&b.confirmed));
@@ -73,7 +73,7 @@ test('isolated staging offers a separate test account without legacy links or pr
   assert.ok(!html.includes('id="start"'));assert.match(html,/<details open>/);
   new vm.Script(script(html));
  }
- const f=await ui({isolatedStaging:true,incoming:'old-proof',responses:{'/auth/status':{linked:false,canRegister:true,email:'new@example.test',registrationContext:'current-session',linkingReady:false},'/auth/register':{linked:true}}});
+ const f=await ui({isolatedStaging:true,incoming:'old-proof',responses:{'/auth/status':{authenticated:true,linked:false,canRegister:true,email:'new@example.test',registrationContext:'current-session',linkingReady:false},'/auth/register':{linked:true}}});
  assert.equal(f.nodes.get('account').hidden,false);assert.equal(f.nodes.get('new-form').hidden,false);
  assert.ok(!f.calls.some(([p])=>p.startsWith('/auth/link')));
  await f.event('new-form','submit');assert.ok(!f.calls.some(([p])=>p==='/auth/register'));
@@ -113,7 +113,7 @@ for(const mode of ['confirmed','rejected','unconfirmed','fallback','blocked'])te
   }
  };
  const response=mode==='rejected'?{status:503}:{signedOut:mode!=='unconfirmed'};
- const f=await ui({globals,responses:{'/auth/status':{linked:false},'/auth/logout':response}});
+ const f=await ui({globals,responses:{'/auth/status':{authenticated:true,linked:false,email:'new@example.test'},'/auth/logout':response}});
  assert.deepEqual(signals,[]);
  await f.event('account-signout');
  const event=['dc-session-v1','signed-out'];
@@ -131,7 +131,7 @@ for(const mode of ['verified','unlinked','rejected','unconfirmed','registration'
  }};
  const verify=mode==='rejected'?{status:401}:{authenticated:mode!=='unconfirmed',linked:mode!=='unlinked'};
  const responses={'/auth/send':{sent:true,challengeContext:'test-form'},'/auth/verify':verify};
- if(mode==='status')responses['/auth/status']={authenticated:true,linked:true};
+ if(mode==='status')responses['/auth/status']={authenticated:true,linked:true,email:'new@example.test'};
  if(mode==='registration'||mode==='link'){
   responses['/auth/status']={authenticated:true,linked:false,canRegister:true,email:'new@example.test',registrationContext:'current-session',linkingReady:true};
   responses['/auth/register']=responses['/auth/link']={linked:true};
@@ -153,6 +153,46 @@ for(const mode of ['verified','unlinked','rejected','unconfirmed','registration'
  assert.deepEqual(f.redirects,['verified','registration','link','status','blocked'].includes(mode)?['/#program']:[]);
 });
 
+for(const english of [false,true]){
+ const language=english?'EN':'HE';
+ const email='mobile@example.test';
+ function expectRecheck(f){
+  assert.deepEqual(f.redirects,[]);
+  for(const id of ['account','code-form'])assert.equal(f.nodes.get(id).hidden,true,id);
+  const retry=f.nodes.get('retry-signin');
+  assert.equal(retry.hidden,false);
+  assert.equal(retry.disabled,false);
+ }
+ test(language+' incomplete startup session waits for a confirmed status before navigating',async()=>{
+  for(const status of [{},{authenticated:true,email},{authenticated:false,linked:true,email},
+    {authenticated:true,linked:'false',email},{authenticated:true,linked:true,email:'  '}]){
+   const responses={'/auth/status':status};
+   const f=await ui({responses,isolatedStaging:true,english});
+   expectRecheck(f);
+   await f.event('retry-signin');
+   expectRecheck(f);
+   responses['/auth/status']={authenticated:true,linked:true,email};
+   await f.event('retry-signin');
+   assert.deepEqual(f.redirects,['/#program']);
+   assert.ok(f.calls.every(([p])=>['/auth/providers','/auth/status'].includes(p)));
+  }
+ });
+ test(language+' incomplete pending code waits for the address, challenge and resend deadline',async()=>{
+  const ready={pending:true,email,challengeContext:'test-form',resendAt:Date.now()+60000};
+  for(const pending of [{},{...ready,pending:'true'},{...ready,email:null},{...ready,email:' '},
+    {...ready,challengeContext:' '},{...ready,resendAt:undefined},{...ready,resendAt:'soon'}]){
+   const responses={'/auth/pending':pending};
+   const f=await ui({responses,isolatedStaging:true,english});
+   expectRecheck(f);
+   responses['/auth/pending']=ready;
+   await f.event('retry-signin');
+   assert.equal(f.nodes.get('retry-signin').hidden,true);
+   assert.equal(f.nodes.get('code-form').hidden,false);
+   assert.equal(f.nodes.get('resend').disabled,true);
+   assert.ok(f.calls.every(([p])=>['/auth/providers','/auth/status','/auth/pending'].includes(p)));
+  }
+ });
+}
 for(const stalled of ['/auth/status','/auth/pending'])test('stalled '+stalled+' unlocks sign-in and allows one manual recheck without sending email',async()=>{
  const timers=new Map();
  const globals={
@@ -196,7 +236,7 @@ test('retrying an unavailable session check returns an existing linked session t
  const f=await ui({responses,isolatedStaging:true});
  assert.equal(f.nodes.get('retry-signin').hidden,false);
  assert.deepEqual(f.redirects,[]);
- responses['/auth/status']={authenticated:true,linked:true};
+ responses['/auth/status']={authenticated:true,linked:true,email:'new@example.test'};
  await f.event('retry-signin');
  assert.deepEqual(f.redirects,['/#program']);
  assert.ok(!f.calls.some(([path])=>path==='/auth/pending'));
@@ -374,7 +414,7 @@ for(const signout of [true,false])for(const english of [false,true])test('interr
   BroadcastChannel:class{postMessage(signal){events.push(signal);}close(){}}
  };
  let signal;
- const responses={'/auth/status':{authenticated:true,linked:false},'/auth/logout':init=>{
+ const responses={'/auth/status':{authenticated:true,linked:false,email:'new@example.test'},'/auth/logout':init=>{
   signal=init.signal;
   const wait=()=>new Promise((_,reject)=>signal?.addEventListener('abort',()=>reject(new Error('aborted')),{once:true}));
   return english?{ok:true,json:wait}:wait();

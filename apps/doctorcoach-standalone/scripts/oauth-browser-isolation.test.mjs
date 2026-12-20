@@ -28,8 +28,9 @@ test('OAuth fixtures run concurrently while the former fixed port is occupied',a
   for(const result of results){
    assert.equal(result.code,0,result.stderr);
    const report=JSON.parse(result.stdout);
-   assert.equal(report.checks.length,7);
-   assert.ok(report.checks.some(check=>check.startsWith('HE/EN email code feedback')));
+   assert.equal(report.checks.length,8);
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN email codes retain leading zeros')));
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN startup retries')));
    assert.ok(report.checks.some(check=>check.startsWith('stalled Google and Apple')));
    assert.deepEqual(report.errors,[]);
   }

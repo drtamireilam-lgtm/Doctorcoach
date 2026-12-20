@@ -137,7 +137,10 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   finally{clearTimeout(timer);}
  }
  function confirmedChallenge(r){
-  return typeof r?.challengeContext==='string'&&r.challengeContext.length>0;
+  return typeof r?.challengeContext==='string'&&r.challengeContext.trim().length>0;
+ }
+ function hasEmail(r){
+  return typeof r?.email==='string'&&r.email.trim().length>0;
  }
  function confirmedSession(r){
   return r?.authenticated===true&&typeof r.linked==='boolean';
@@ -340,14 +343,14 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   try{
    try{
     session=await call('/auth/status',{},controller.signal);
-    if(interruptedPath&&(!confirmedSession(session)||!session.email))throw new Error('Unconfirmed session');
+    if(!confirmedSession(session)||!hasEmail(session))throw new Error('Unconfirmed session');
    }
    catch(error){
     if(error.status!==401)throw error;
     if(incoming)message.textContent=labels.session;
     pending=await call('/auth/pending',{},controller.signal);
-    if(interruptedPath&&pending?.pending!==false&&
-       (pending?.pending!==true||!confirmedChallenge(pending)||!pending.email||!Number.isFinite(pending.resendAt))){
+    if(pending?.pending!==false&&
+       (pending?.pending!==true||!confirmedChallenge(pending)||!hasEmail(pending)||!Number.isFinite(pending.resendAt))){
      throw new Error('Unconfirmed code status');
     }
    }
@@ -374,7 +377,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
    else await account(session);
    return;
   }
-  if(pending?.pending===true&&pending.challengeContext&&(!action||pending.email===requestedEmail)){
+  if(pending?.pending===true&&(!action||pending.email===requestedEmail)){
    email=pending.email;resendAt=pending.resendAt;showCode(pending.challengeContext,action?labels.pending:labels.sent);
   }else if(action){
    const field=el('email-form').querySelector('[name=email]');

@@ -117,6 +117,33 @@ try{
   await page.unroute('**/auth/verify');
  }
  checks.push('HE/EN email codes retain leading zeros, reject overlength input and require confirmation. Feedback stays in view at 320 × 568 and clears on email switch');
+ for(const lang of ['he','en']){
+  let statuses=0,pending=0;
+  const actions=[],email='mobile@example.test';
+  const record=request=>{
+   const path=new URL(request.url()).pathname;
+   if(request.method()==='POST'&&!['/auth/providers','/auth/status','/auth/pending'].includes(path))actions.push(path);
+  };
+  page.on('request',record);
+  await page.route('**/auth/status',route=>route.fulfill(++statuses===1?{json:{authenticated:true,email}}:{status:401,json:{}}));
+  await page.route('**/auth/pending',route=>route.fulfill({json:{pending:true,email,challengeContext:'test-form',
+   ...(++pending===1?{}:{resendAt:Date.now()+60000})}}));
+  await page.goto(origin+'/auth/signin?lang='+lang);
+  const retry=page.locator('#retry-signin:enabled');
+  for(let attempt=0;attempt<2;attempt++){
+   await retry.waitFor({timeout:5000});
+   assert.equal(await page.locator('#account').isHidden(),true);
+   assert.equal(await page.locator('#code-form').isHidden(),true);
+   await retry.click();
+  }
+  await page.locator('#code-form').waitFor({timeout:5000});
+  assert.equal(await page.locator('#resend').isDisabled(),true);
+  assert.deepEqual([statuses,pending,actions],[3,2,[]]);
+  page.off('request',record);
+  await page.unroute('**/auth/status');
+  await page.unroute('**/auth/pending');
+ }
+ checks.push('HE/EN startup retries incomplete session and pending code replies without sending a new code');
  // Leave the local response body incomplete until the browser aborts the request.
  stallStart=true;
  await page.clock.install();
