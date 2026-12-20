@@ -7,7 +7,6 @@ import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import java.time.ZoneId
-import java.time.LocalDate
 import java.time.Instant
 import java.time.format.DateTimeFormatterBuilder
 import org.json.JSONObject
@@ -25,15 +24,20 @@ class StepsReader(private val context: Context) {
     suspend fun authorized() = client.permissionController.getGrantedPermissions().containsAll(permissions)
     suspend fun readDays(): JSONArray {
         check(authorized())
-        val zone = ZoneId.systemDefault(); val today = LocalDate.now(zone); val now = Instant.now()
+        // One observation instant determines both date and query bounds, even across midnight.
+        val zone = ZoneId.systemDefault(); val now = Instant.now(); val today = now.atZone(zone).toLocalDate()
         val timestamp = DateTimeFormatterBuilder().appendInstant(3).toFormatter()
         val days = JSONArray()
         for (offset in -6L..0L) {
             val day = today.plusDays(offset); val start = day.atStartOfDay(zone).toInstant()
             val end = day.plusDays(1).atStartOfDay(zone).toInstant()
             // Unfiltered platform aggregate applies Health Connect's source priority/deduplication.
-            val aggregate = client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(start, minOf(end, now))))
-            val count = aggregate[StepsRecord.COUNT_TOTAL]
+            val queryEnd = minOf(end, now)
+            // At exact local midnight no interval has elapsed: there is no observation, not zero steps.
+            val count = if (start < queryEnd) {
+                val aggregate = client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(start, queryEnd)))
+                aggregate[StepsRecord.COUNT_TOTAL]
+            } else null
             days.put(JSONObject().put("date", day.toString()).put("timezone", zone.id)
                 .put("startAt", timestamp.format(start)).put("endAt", timestamp.format(end))
                 .put("steps", count ?: JSONObject.NULL).put("observedAt", timestamp.format(now)).put("partial", end > now)
