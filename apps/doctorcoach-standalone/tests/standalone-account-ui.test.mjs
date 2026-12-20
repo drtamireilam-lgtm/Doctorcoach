@@ -5,12 +5,12 @@ import {authPage} from '../standalone/page.ts';
 import {legacyLinkPage} from '../standalone/legacy-link-page.ts';
 const script=html=>html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
 const flush=async()=>{for(let n=0;n<4;n++)await new Promise(resolve=>setImmediate(resolve));};
-async function ui({incoming='',responses={},isolatedStaging=false,globals={},signout=false,english=false}={}){
+async function ui({incoming='',search='',responses={},isolatedStaging=false,globals={},signout=false,english=false}={}){
  const response=authPage({signout,returnTo:'/#program',english,isolatedStaging}),html=await response.text(),nodes=new Map(),calls=[],redirects=[];
  for(const m of html.matchAll(/id="([^"]+)"/g))nodes.set(m[1],{hidden: new RegExp('id="'+m[1]+'" hidden').test(html),disabled:false,value:'',textContent:'',listeners:{},addEventListener(event,fn){this.listeners[event]=fn;},focus(){this.focused=true;},scrollIntoView(){this.scrolled=true;}});
  for(const id of ['email-form','code-form','new-form','link-form']){const node=nodes.get(id);if(!node)continue;const fields={email:{value:'new@example.test',focus(){}},code:{value:'123456',focus(){}},confirmed:{checked:false}};node.fields=fields;node.elements={namedItem:name=>fields[name]};node.querySelector=selector=>selector.includes('code')?fields.code:selector.includes('email')?fields.email:{disabled:false};}
- const location={hash:incoming?'#legacy_proof='+encodeURIComponent(incoming):'',pathname:'/auth/signin',search:'',assign:url=>redirects.push(url)};
- const history={replaceState(){location.hash='';}};
+ const location={hash:incoming?'#legacy_proof='+encodeURIComponent(incoming):'',pathname:'/auth/signin',search,assign:url=>redirects.push(url)};
+ const history={replaceState(state,title,url){location.hash='';location.search=new URL(url,'https://test.local').search;}};
  const context={AbortController,setTimeout,clearTimeout,...globals,URL,URLSearchParams,Date,Error,Object,encodeURIComponent,location,history,setInterval(){},document:{getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[...nodes.values()]},fetch:async(path,init)=>{calls.push([path,JSON.parse(init.body)]);const value=responses[path]??(path==='/auth/status'?{status:401}:path==='/auth/pending'?{pending:false}:{});if(typeof value==='function')return value(init);return {ok:!value.status||value.status<400,status:value.status||200,json:async()=>value};}};
  new vm.Script(script(html)).runInNewContext(context);await flush();
  return {nodes,calls,redirects,location,async event(id,event='click'){nodes.get(id).listeners[event]({preventDefault(){},target:nodes.get(id)});await flush();}};
@@ -327,6 +327,7 @@ test('rechecking after a lost verification response cannot accept another tab’
  await f.event('code-form','submit');
  responses['/auth/status']={authenticated:true,linked:true,email:'other@example.test'};
  await f.event('retry-signin');
+ assert.equal(new URLSearchParams(f.location.search).get('fresh'),'1');
  assert.deepEqual(f.redirects,[]);
  assert.deepEqual(events,[]);
  assert.equal(f.nodes.get('account').hidden,true);
@@ -516,6 +517,7 @@ for(const english of [false,true])for(const resume of [false,true]){
   assert.equal(f.nodes.get('retry-signin').hidden,false);
   assert.equal(f.nodes.get('code-form').hidden,true);
   assert.equal(field.value,'');
+  assert.equal(new URLSearchParams(f.location.search).get('fresh'),'1');
   assert.match(f.nodes.get('message').textContent,english?/code request changed/i:/בקשת הקוד השתנתה/);
   assert.deepEqual(f.calls.filter(([p])=>p==='/auth/verify'),[['/auth/verify',{code:'012345',challengeContext:'initial'}]]);
   assert.equal(f.calls.filter(([p])=>p==='/auth/status').length,1);
@@ -717,6 +719,7 @@ for(const english of [false,true])for(const interrupted of [false,true]){
    responses['/auth/status']={status:412};
    await f.event('retry-signin');
   }
+  assert.equal(new URLSearchParams(f.location.search).get('fresh'),'1');
   assert.equal(node('return-signin')?.hidden,false);
   assert.equal(node('return-signin').scrolled,true);
   assert.equal(node('account').hidden,true);
@@ -740,5 +743,31 @@ for(const english of [false,true])for(const interrupted of [false,true]){
   await f.event('email-form','submit');
   assert.deepEqual(f.calls.at(-1),['/auth/send',{email:'first@example.test'}]);
   assert.equal(node('code-form').hidden,false);
+ });
+}
+for(const english of [false,true])for(const linked of [true,false]){
+ test('reloading sign-in recovery ignores the replacement session until fresh verification '+(english?'EN':'HE')+' linked='+linked,async()=>{
+  const search='?lang='+(english?'en':'he')+'&return_to=%2F%23program';
+  const responses={
+   '/auth/status':{authenticated:true,linked,canRegister:true,email:'other@example.test',registrationContext:'other-session'},
+   '/auth/send':{sent:true,challengeContext:'own-challenge'},
+   '/auth/verify':{authenticated:true,linked,canRegister:true,email:'own@example.test',registrationContext:'own-session'}
+  };
+  const f=await ui({english,isolatedStaging:true,search:search+'&fresh=1',responses});
+  const node=id=>f.nodes.get(id);
+  assert.deepEqual(f.calls.map(([path])=>path),['/auth/providers']);
+  assert.deepEqual(f.redirects,[]);
+  assert.equal(node('account').hidden,true);
+  assert.equal(node('registration-email').textContent,'');
+  assert.equal(node('email-form').hidden,false);
+  assert.equal(node('email-form').fields.email.value,'');
+  node('email-form').fields.email.value='own@example.test';
+  await f.event('email-form','submit');
+  assert.equal(f.location.search,search+'&fresh=1');
+  node('code-form').fields.code.value='654321';
+  await f.event('code-form','submit');
+  assert.equal(f.location.search,search);
+  assert.deepEqual(f.redirects,linked?['/#program']:[]);
+  assert.equal(node('registration-email').textContent,linked?'':'own@example.test');
  });
 }

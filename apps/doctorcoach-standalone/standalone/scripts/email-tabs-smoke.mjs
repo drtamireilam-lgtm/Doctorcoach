@@ -96,7 +96,27 @@ try{
   assert.ok(await page.locator('[name=email]').evaluate(e=>e===document.activeElement));
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.ok(!(await page.locator('body').innerText()).includes(replacement));
-  assert.equal(page.url(),url);
+  const reads=[];
+  page.on('request',req=>{
+   const path=new URL(req.url()).pathname;
+   if(['/auth/status','/auth/pending'].includes(path))reads.push(path);
+  });
+  await page.reload();
+  for(const language of [lang,lang==='he'?'en':'he',lang]){
+   if(await page.locator('html').getAttribute('lang')!==language){
+    await Promise.all([page.waitForURL(u=>u.searchParams.get('lang')===language),page.locator('footer a[lang]').tap()]);
+   }
+   await page.locator('#email-form:not([hidden]) button:enabled,#account:not([hidden])').first().waitFor();
+   assert.equal(await page.locator('#account').isVisible(),false,'reload and language changes must not restore the second session');
+   assert.equal(await page.locator('#registration-email').textContent(),'');
+   assert.equal(await page.locator('[name=email]').inputValue(),'');
+   assert.equal(await page.locator('html').getAttribute('lang'),language);
+   const current=new URL(page.url());
+   assert.equal(new URL(current.searchParams.get('return_to'),origin).hash,'#program');
+   assert.equal(current.searchParams.get('fresh'),'1');
+   assert.ok(!page.url().includes('example'));
+  }
+  assert.deepEqual(reads,[]);
   assert.deepEqual(actions,['/auth/send','/auth/verify','/auth/send','/auth/verify','/auth/register']);
   await other.reload();
   await other.locator('#account-title').waitFor();
@@ -178,6 +198,12 @@ try{
     assert.equal(await b.locator('#registration-email').innerText(),second);
    }else await b.waitForURL(origin+'/?lang='+lang+'#program');
   }
+  // The stale code tab must not follow the newly linked session into the app.
+  await a.bringToFront();
+  await a.reload();
+  await a.locator('#email-form button:enabled').waitFor();
+  assert.equal(new URL(a.url()).pathname,'/auth/signin');
+  assert.equal(await a.locator('[name=email]').inputValue(),'');
   assert.deepEqual(writes.slice(4),['/auth/register','/auth/register']);
   assert.equal(committed,before+1);
   assert.equal((await runtime.db.prepare('SELECT COUNT(*) AS n FROM dc_identity_details WHERE email=?').bind(second).first()).n,1);

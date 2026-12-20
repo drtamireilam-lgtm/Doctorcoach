@@ -87,7 +87,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  <form id="code-form" hidden><p id="code-message" role="status" aria-live="polite" aria-atomic="true"></p><label>${labels.code}<input name="code" aria-describedby="code-message" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" dir="ltr" required></label><button>${labels.verify}</button><button type="button" id="resend" class="secondary">${labels.resend}</button><p id="resend-state" role="timer" aria-live="off"></p><button type="button" id="switch-email" class="secondary">${labels.switchEmail}</button></form>
  <section id="account" hidden aria-labelledby="account-title"><h2 id="account-title" tabindex="-1">${labels.accountTitle}</h2><p>${labels.accountNote}</p>${isolatedStaging?'':`<h3>${labels.old}</h3><ol>${labels.steps.map(s=>`<li>${s}</li>`).join('')}</ol><button id="start">${labels.start}</button><p id="not-ready" class="notice" hidden>${labels.notReady} <a href="https://doctorcoach.dr-tamireilam.chatgpt.site/">${labels.oldApp}</a></p>`}<details${isolatedStaging?' open':''}><summary>${labels.new}</summary><p>${labels.newWarning}</p><p id="new-closed" hidden>${labels.newClosed}</p><form id="new-form" hidden><p id="registration-email" dir="ltr"></p><label><input type="checkbox" name="confirmed" required class="checkbox">${labels.newConfirm}</label><button>${labels.create}</button></form></details><button id="account-signout" class="secondary">${labels.switchEmail}</button></section>
  <section id="review" hidden aria-labelledby="review-title"><h2 id="review-title" tabindex="-1">${labels.review}</h2><dl><dt>${labels.existing}</dt><dd id="existing-email" dir="ltr"></dd><dt>${labels.destination}</dt><dd id="destination-email" dir="ltr"></dd></dl><form id="link-form"><label><input type="checkbox" name="confirmed" required class="checkbox">${labels.confirm}</label><button>${labels.link}</button></form></section><button id="restart" class="secondary" hidden>${labels.restart}</button>`}
- <footer><a href="${escape(returnTo)}">${labels.cancel}</a><a href="/auth/${signout?'signout':'signin'}?lang=${english?'he':'en'}&amp;return_to=${escape(encodeURIComponent(returnTo))}" lang="${english?'he':'en'}">${english?'עברית':'English'}</a></footer></main><script nonce="${nonce}">
+ <footer><a href="${escape(returnTo)}">${labels.cancel}</a><a href="/auth/${signout?'signout':'signin'}?lang=${english?'he':'en'}&amp;return_to=${escape(encodeURIComponent(returnTo))}" id="signin-language" lang="${english?'he':'en'}">${english?'עברית':'English'}</a></footer></main><script nonce="${nonce}">
  const target=${JSON.stringify(returnTo).replaceAll('<','\\u003c')},labels=${JSON.stringify(labels).replaceAll('<','\\u003c')},oauthLabels=${JSON.stringify(oauthLabels).replaceAll('<','\\u003c')};
  const el=id=>document.getElementById(id),message=el('message');let locked=false,canRegister=false,linkingReady=false,resendAt=0,email='',incoming='';
  const oauthProviders={google:false,apple:false};
@@ -159,6 +159,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   }
   // The server may already have set a challenge or session cookie. Never replay the action.
   // A stale form did not change the session, so rechecking must not signal a login.
+  if(replaced)setRecovery(true);
   interruptedPath=replaced?'/auth/pending':path;
   challengeContext='';
   el('code-form').querySelector('[name=code]').value='';
@@ -237,6 +238,23 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   el('email-form').hidden=false;
   el('email-form').querySelector('[name=email]').focus();
  });
+ // A different tab can own both cookies. Keep only a non-sensitive flag
+ // on this sign-in page and its language link, never on the app destination.
+ function setRecovery(active){
+  const search=new URLSearchParams(location.search);
+  const link=el('signin-language');
+  if(link?.href){
+   const next=new URL(link.href);
+   if(active)next.searchParams.set('fresh','1');
+   else next.searchParams.delete('fresh');
+   link.href=next.href;
+  }
+  if(active===(search.get('fresh')==='1'))return;
+  if(active)search.set('fresh','1');
+  else search.delete('fresh');
+  const query=search.toString();
+  history.replaceState(null,'',location.pathname+(query?'?'+query:''));
+ }
  let pendingRegistration='';
  function showFreshSignIn(){
   // Never reuse a previous tab's challenge, registration consent or linking proof.
@@ -259,6 +277,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  });
  function registrationChanged(text){
   // The replacement session may still be in use. Do not sign it out or read it.
+  setRecovery(true);
   message.textContent=text;
   const back=el('return-signin');
   back.hidden=false;
@@ -334,6 +353,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  // Ordinary startup reads never signal a change.
  async function changedAccount(receipt,field){
   if(receipt?.[field]!==true)throw new Error('Account change not confirmed');
+  if(field==='authenticated')setRecovery(false);
   notifySessionChange('${sessionChangedSignal}');
   await account(receipt);
  }
@@ -387,6 +407,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   if(session){
    if(action&&session.email!==requestedEmail){
     incoming='';
+    setRecovery(true);
     message.textContent=labels.mismatch;
     el('social-signin').hidden=true;
     const restart=el('restart');
@@ -415,7 +436,10 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   el('retry-signin').addEventListener('click',()=>void work(pendingRegistration?checkRegistration:restoreSignIn));
   void loadProviders();
   setInterval(tick,1000);
-  void work(restoreSignIn);
+  if(new URLSearchParams(location.search).get('fresh')==='1'){
+   setRecovery(true);
+   showFreshSignIn();
+  }else void work(restoreSignIn);
  }
  </script></body></html>`;
  return new Response(html,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':`default-src 'none'; img-src 'self'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,'X-Content-Type-Options':'nosniff'}});
