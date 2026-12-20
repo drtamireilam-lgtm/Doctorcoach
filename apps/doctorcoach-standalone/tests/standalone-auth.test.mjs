@@ -363,7 +363,7 @@ test('steps grant values are opaque and hashed, strictly scoped, with distinct o
  assert.throws(()=>f.grants.writeGuard(proof,f.b.user.userId,f.b.request.connectionId,f.b.request.generation));
  assert.throws(()=>f.grants.writeGuard({...proof},f.a.user.userId,f.a.request.connectionId,f.a.request.generation));
  for(const invalid of [f.a.sid,rows[0].token_hash,rows[0].session_hash,'dcsteps_'+'0'.repeat(64)])await assert.rejects(f.grants.authorize(invalid));
- assert.deepEqual(await (await f.api('/api/account',{},sessionCookie+'='+one.token,{authorization:'Bearer '+one.token})).json(),{user:null,email:null});
+ assert.equal((await f.api('/api/account',{},sessionCookie+'='+one.token,{authorization:'Bearer '+one.token})).status,401);
 });
 test('rotating and revoking a steps grant denies already prepared writes and cannot revoke another owner',async t=>{
  const f=await syntheticStepsGrant(t),one=await f.grants.issue(f.a.sid,f.a.request),other=await f.grants.issue(f.b.sid,f.b.request);
@@ -544,4 +544,126 @@ test('background upload provider outage does not consume a revision and retry su
  const subject=f.sql.prepare('SELECT s.subject FROM dc_auth_sessions s JOIN activity_background_grants g ON g.session_hash=s.id_hash WHERE g.owner_id=?').get(f.a.user.userId).subject;f.revoked.add(subject);
  await assert.rejects(f.upload(snapshot(2)));
  assert.equal(f.sql.prepare('SELECT revision FROM activity_connections WHERE id=?').get(f.a.request.connectionId).revision,1);
+});
+
+// The HTTP capability is opt-in in isolated LAB only. Synthetic account and
+// aggregate fixtures; these do not establish OS/native permission or delivery.
+const stepsPath='/api/native-steps/';
+async function stepsHttpFixture(t,settings={isolatedStaging:true,stepsBackgroundApiEnabled:true}){
+ const f=await syntheticStepsGrant(t);
+ const db={...f.db,async batch(statements){return (await f.db.batch(statements)).map(result=>({meta:{changes:Number(result.changes)}}));}};
+ const gateway=authGateway(db,f.provider,{...f.settings,...settings});
+ let forwarded=0;
+ const next=async()=>{forwarded++;return Response.json({forwarded:true});};
+ const call=(path,{body,headers={},method='POST'}={})=>gateway.handle(new Request(origin+path,{method,headers:{'Content-Type':'application/json',...headers},...(method==='GET'||method==='HEAD'?{}:{body:typeof body==='string'||body instanceof ReadableStream?body:JSON.stringify(body??{}),...(body instanceof ReadableStream?{duplex:'half'}:{})})}),next);
+ const sessionHeaders=(sid=f.a.sid)=>({origin,'sec-fetch-site':'same-origin',cookie:sessionCookie+'='+sid});
+ const nativeHeaders=token=>({authorization:'Bearer '+token});
+ const issue=async(account=f.a)=>{const r=await call(stepsPath+'grant',{body:account.request,headers:sessionHeaders(account.sid)});assert.equal(r.status,200);return r.json();};
+ return {...f,call,issue,sessionHeaders,nativeHeaders,forwarded:()=>forwarded};
+}
+function privateStepsReply(response){
+ assert.equal(response.headers.get('cache-control'),'no-store');
+ assert.equal(response.headers.get('x-content-type-options'),'nosniff');
+ assert.equal(response.headers.get('referrer-policy'),'no-referrer');
+ assert.equal(response.headers.get('access-control-allow-origin'),null);
+ assert.equal(response.headers.get('set-cookie'),null);
+}
+test('steps HTTP is disabled unless both isolated LAB and explicit opt-in are true',async t=>{
+ for(const settings of [{isolatedStaging:true},{stepsBackgroundApiEnabled:true},{isolatedStaging:false,stepsBackgroundApiEnabled:true}]){
+  const f=await stepsHttpFixture(t,settings);
+  for(const path of ['grant','revoke','snapshot','unknown','snapshot/']){const r=await f.call(stepsPath+path,{body:f.a.request,headers:f.sessionHeaders()});assert.equal(r.status,404);privateStepsReply(r);}
+  assert.equal(f.forwarded(),0);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants').get().n,0);
+ }
+});
+test('steps HTTP issues only from a same-origin verified cookie and exact explicitly consented source',async t=>{
+ const f=await stepsHttpFixture(t),h=f.sessionHeaders();
+ for(const [headers,body,status] of [[{},f.a.request,403],[{...h,origin:'https://evil.example.test'},f.a.request,403],[{...h,'sec-fetch-site':'same-site'},f.a.request,403],[{...h,cookie:''},f.a.request,401],[{...h,cookie:h.cookie+'; '+h.cookie},f.a.request,401],[{...h,authorization:'Bearer fake'},f.a.request,400],[h,{...f.a.request,consent:false},400],[h,f.b.request,409],[h,{...f.a.request,ownerId:f.a.user.userId},400]]){
+  const r=await f.call(stepsPath+'grant',{headers,body});assert.equal(r.status,status);privateStepsReply(r);
+ }
+ const r=await f.call(stepsPath+'grant',{headers:h,body:f.a.request});assert.equal(r.status,200);privateStepsReply(r);
+ const value=await r.json();assert.match(value.token,/^dcsteps_[0-9a-f]{64}$/);assert.deepEqual(Object.keys(value).sort(),['expiresAt','token']);assert.equal(f.forwarded(),0);
+});
+test('steps HTTP upload accepts only exact POST endpoint and separate native Bearer, never cookie/origin/query credentials',async t=>{
+ const f=await stepsHttpFixture(t),grant=await f.issue(),h=f.nativeHeaders(grant.token),body=snapshot(1);
+ for(const [path,method,headers,status] of [[stepsPath+'snapshot','GET',h,405],[stepsPath+'snapshot','OPTIONS',h,405],[stepsPath+'snapshot/','POST',h,404],['/api/native-steps%2fsnapshot','POST',h,404],[stepsPath+'snapshot?token=x','POST',h,400],[stepsPath+'snapshot','POST',{},401],[stepsPath+'snapshot','POST',{...h,cookie:'other=1'},400],[stepsPath+'snapshot','POST',{...h,origin},400],[stepsPath+'snapshot','POST',{...h,'sec-fetch-site':'same-origin'},400],[stepsPath+'snapshot','POST',{authorization:'Bearer '+f.a.sid},401],[stepsPath+'snapshot','POST',{authorization:'Bearer '+grant.token+', Bearer '+grant.token},401]]){
+  const r=await f.call(path,{method,headers,body});assert.equal(r.status,status);privateStepsReply(r);
+ }
+ assert.equal(f.forwarded(),0);assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_step_days').get().n,0);
+ const r=await f.call(stepsPath+'snapshot',{headers:h,body});assert.equal(r.status,200);privateStepsReply(r);assert.deepEqual(await r.json(),{revision:1});
+});
+test('steps HTTP keeps Bearer scope out of every ordinary route and denies cross-owner issue/revoke',async t=>{
+ const f=await stepsHttpFixture(t),one=await f.issue(),two=await f.issue(f.b);
+ for(const path of ['/api/activity','/api/account','/api/care','/auth/status','/mcp','/']){
+  const res=await f.call(path,{headers:{...f.sessionHeaders(f.b.sid),...f.nativeHeaders(one.token)}});assert.equal(res.status,401);privateStepsReply(res);
+ }
+ const revoke={connectionId:f.a.request.connectionId,generation:f.a.request.generation};
+ assert.equal((await f.call(stepsPath+'revoke',{headers:f.sessionHeaders(f.b.sid),body:revoke})).status,409);
+ assert.equal((await f.call(stepsPath+'revoke',{headers:f.nativeHeaders(one.token),body:revoke})).status,403);
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(one.token),body:{...snapshot(1),ownerId:f.b.user.userId}})).status,400);
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(two.token),body:snapshot(1)})).status,200);
+ assert.equal((await f.activity.feed(f.a.user)).days.length,0);
+ assert.equal((await f.activity.feed(f.b.user)).days.length,1);
+ assert.equal(f.forwarded(),0);
+});
+test('steps HTTP retry, rotation, revoke and provider revocation preserve isolated snapshots',async t=>{
+ const f=await stepsHttpFixture(t),one=await f.issue(),other=await f.issue(f.b),call=(token,body)=>f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(token),body});
+ assert.equal((await call(one.token,snapshot(1))).status,200);
+ const prior=await f.activity.feed(f.a.user);
+ assert.equal((await call(one.token,snapshot(1))).status,200);assert.deepEqual(await f.activity.feed(f.a.user),prior);
+ assert.equal((await call(one.token,snapshot(1,[syntheticDay(999)]))).status,409);
+ const connection=prior.connection;
+ const rotated=await f.issue({...f.a,request:{...f.a.request,version:connection.version}});
+ assert.equal((await call(one.token,snapshot(2))).status,401);
+ const revoked=await f.call(stepsPath+'revoke',{headers:f.sessionHeaders(),body:{connectionId:connection.id,generation:connection.generation}});
+ assert.equal(revoked.status,200);privateStepsReply(revoked);assert.deepEqual(await revoked.json(),{revoked:true});
+ assert.equal((await call(rotated.token,snapshot(2))).status,401);
+ const third=await f.issue({...f.a,request:{...f.a.request,version:connection.version}});
+ f.revoked.add((await f.store.current(f.a.sid)).subject);
+ assert.equal((await call(third.token,snapshot(2))).status,401);
+ assert.equal((await call(other.token,snapshot(1))).status,200);
+ assert.deepEqual(await f.activity.feed(f.a.user),prior);
+});
+test('steps HTTP bounds content bytes before JSON parsing and refuses unsupported encodings/malformed bodies',async t=>{
+ const f=await stepsHttpFixture(t),h=f.sessionHeaders();
+ for(const [body,extra,status] of [['{}',{'content-type':'text/plain'},415],['{}',{'content-encoding':'gzip'},415],['{',{},400],['"text"',{},400],['{}',{'content-length':'999999'},413],['"'+ 'א'.repeat(1500)+'"',{},413]]){
+  const r=await f.call(stepsPath+'grant',{headers:{...h,...extra},body});assert.equal(r.status,status);privateStepsReply(r);
+ }
+ const grant=await f.issue(),native=f.nativeHeaders(grant.token);
+ let cancelled=false;
+ const stream=new ReadableStream({pull(controller){controller.enqueue(new Uint8Array(16384));},cancel(){cancelled=true;}});
+ const r=await f.call(stepsPath+'snapshot',{headers:native,body:stream});assert.equal(r.status,413);privateStepsReply(r);assert.equal(cancelled,true);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_step_days').get().n,0);
+});
+test('steps HTTP rate limits per hashed connecting-IP bucket before provider access, and does not key by arbitrary tokens',async t=>{
+ const f=await stepsHttpFixture(t),grant=await f.issue(),h={...f.nativeHeaders(grant.token),'cf-connecting-ip':'192.0.2.41'};
+ let checks=0;const original=f.provider.authenticate;f.provider.authenticate=async token=>{checks++;return original(token);};
+ for(let i=0;i<60;i++){const res=await f.call(stepsPath+'snapshot',{headers:h,body:snapshot(1)});assert.equal(res.status,200);}
+ const r=await f.call(stepsPath+'snapshot',{headers:h,body:snapshot(1)});assert.equal(r.status,429);privateStepsReply(r);assert.equal(r.headers.get('retry-after'),'60');assert.equal(checks,60);
+ const independent=await f.call(stepsPath+'snapshot',{headers:{...h,'cf-connecting-ip':'192.0.2.42'},body:snapshot(1)});assert.equal(independent.status,200);
+ const {digest}=await import('../standalone/crypto.ts'),plain=await digest('192.0.2.41');
+ const limits=f.sql.prepare("SELECT id FROM dc_auth_limits WHERE id LIKE 'steps-%'").all();assert.ok(limits.length>0);assert.ok(limits.every(x=>!x.id.includes('192.0.2.')&&!x.id.includes(grant.token)&&!x.id.includes(plain)));
+ f.sql.prepare("INSERT INTO dc_auth_limits(id,window_start,count) VALUES('unrelated-old',0,1)").run();
+ f.advance(60001);assert.equal((await f.call(stepsPath+'snapshot',{headers:h,body:snapshot(1)})).status,200);
+ assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM dc_auth_limits WHERE id LIKE 'steps-%'").get().n,1);
+ assert.ok(f.sql.prepare("SELECT 1 FROM dc_auth_limits WHERE id='unrelated-old'").get());
+});
+test('steps HTTP errors fail closed and redact internal provider/database messages',async t=>{
+ const f=await stepsHttpFixture(t),grant=await f.issue(),original=f.provider.authenticate;
+ f.provider.authenticate=async()=>{throw new Error('private-synthetic-diagnostic '+grant.token+' '+f.a.user.userId);};
+ const r=await f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(grant.token),body:snapshot(1)});
+ assert.equal(r.status,503);privateStepsReply(r);const value=await r.text();assert.ok(!value.includes(grant.token)&&!value.includes(f.a.user.userId)&&!value.includes('private-synthetic-diagnostic'));
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_step_days').get().n,0);
+ f.provider.authenticate=original;
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(grant.token),body:snapshot(1)})).status,200);
+});
+test('steps HTTP concurrent invalid credentials share one bounded counter and never reach provider verification',async t=>{
+ const f=await stepsHttpFixture(t);
+ let checks=0;f.provider.authenticate=async()=>{checks++;throw Error('Unexpected provider access');};
+ const responses=await Promise.all(Array.from({length:65},(_,i)=>f.call(stepsPath+'snapshot',{headers:{...f.nativeHeaders('dcsteps_'+i.toString(16).padStart(64,'0')),'cf-connecting-ip':'192.0.2.65'},body:snapshot(1)})));
+ assert.equal(responses.filter(r=>r.status===401).length,60);
+ assert.equal(responses.filter(r=>r.status===429).length,5);
+ assert.equal(checks,0);
+ const rows=f.sql.prepare("SELECT count FROM dc_auth_limits WHERE id LIKE 'steps-snapshot-ip:%'").all();
+ assert.equal(rows.length,1);assert.equal(rows[0].count,61);
 });

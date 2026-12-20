@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {authStore} from '../standalone/auth-store.ts';
+import {authGateway,sessionCookie} from '../standalone/gateway.ts';
 import {stepsGrantStore} from '../standalone/steps-grants.ts';
 import {activityStore} from '../lib/activity-store.ts';
 import {CONSENT_REVISION} from '../lib/intake.ts';
@@ -36,7 +37,8 @@ try{
   const value={access_token:crypto.randomUUID(),refresh_token:crypto.randomUUID(),expires_at:Date.now()+300000};
   tokens.set(value.access_token,{claims:{issuer:this.issuer,subject:crypto.randomUUID(),authenticatedAt:Date.now(),expiresAt:value.expires_at},email});return value;
  },async authenticate(token){return tokens.get(token)??null;},async refresh(){throw Error('not needed');},async logout(token){tokens.delete(token);}};
- const auth=authStore(db,provider,{origin:'https://synthetic.example.test',legacyIssuer:'synthetic-old',encryptionKey:Buffer.alloc(32,7).toString('base64'),allowNewAccounts:true,reservedEmails:[]});
+ const settings={origin:'https://synthetic.example.test',legacyIssuer:'synthetic-old',encryptionKey:Buffer.alloc(32,7).toString('base64'),allowNewAccounts:true,reservedEmails:[]};
+ const auth=authStore(db,provider,settings);
  const activity=activityStore(db),grants=stepsGrantStore(db,auth);
  async function fixture(platform){
   const email=crypto.randomUUID()+'@example.test',challenge=await auth.send(email,email),s=await auth.verify(challenge.challenge,'123456'),owner=await auth.register(s.sid);
@@ -74,5 +76,30 @@ try{
  await assert.rejects(raced.syncSnapshot(a.grant.token,next));assert.equal((await db.prepare('SELECT revision FROM activity_connections WHERE id=?').bind(a.c.id).first()).revision,2);
  assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_step_days WHERE owner_id=?').bind(a.owner.userId).first()).n,2);
  assert.equal((await activity.feed(b.owner)).days[0].steps,200);
+ // Route through the real gateway into actual local D1, with the opt-in
+ // enabled only for this in-process synthetic isolated LAB fixture.
+ const gateway=authGateway(db,provider,{...settings,isolatedStaging:true,stepsBackgroundApiEnabled:true});
+ const call=(op,body,headers)=>gateway.handle(new Request(settings.origin+'/api/native-steps/'+op,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)}),async()=>{throw Error('Steps request escaped the dedicated gateway');});
+ const session=sid=>({origin:settings.origin,'sec-fetch-site':'same-origin',cookie:sessionCookie+'='+sid});
+ const bearer=token=>({authorization:'Bearer '+token});
+ const c=await fixture('healthkit');
+ const issue=await call('grant',c.req,session(c.sid));
+ assert.equal(issue.status,200);assert.equal(issue.headers.get('cache-control'),'no-store');assert.equal(issue.headers.get('access-control-allow-origin'),null);
+ const grant=await issue.json();
+ assert.equal((await call('snapshot',first,bearer(c.grant.token))).status,401);
+ assert.equal((await call('snapshot',{...first,ownerId:b.owner.userId},bearer(grant.token))).status,400);
+ assert.equal((await call('snapshot',first,{...bearer(grant.token),cookie:sessionCookie+'='+b.sid})).status,400);
+ assert.equal((await call('snapshot',first,bearer(grant.token))).status,200);
+ const beforeHttp=await activity.feed(c.owner);
+ assert.equal((await call('snapshot',first,bearer(grant.token))).status,200);
+ assert.deepEqual(await activity.feed(c.owner),beforeHttp);
+ const androidNext={revision:2,timezone:'UTC',days:[day(300,'2026-10-24',true)]};
+ assert.equal((await call('snapshot',androidNext,bearer(b.grant.token))).status,200);
+ assert.equal((await activity.feed(b.owner)).days[0].steps,300);
+ assert.equal((await call('revoke',{connectionId:c.c.id,generation:c.c.generation},session(b.sid))).status,409);
+ assert.equal((await call('revoke',{connectionId:c.c.id,generation:c.c.generation},session(c.sid))).status,200);
+ assert.equal((await call('snapshot',lower,bearer(grant.token))).status,401);
+ assert.deepEqual(await activity.feed(c.owner),beforeHttp);
+ console.log('PASS actual local D1 HTTP: gated gateway, issue/rotation, exact Bearer upload on both platforms, owner injection/cookie denial, idempotency, isolated revoke.');
  console.log('PASS actual local D1: both platform aggregates; idempotent retry; conflicting revision; cross-owner denial; zero and null; rollback; disconnect race; independent owner.');
 }finally{try{await mf?.dispose();}finally{rmSync(root,{recursive:true,force:true});}}
