@@ -216,3 +216,104 @@ test('legacy auth redirects and sign-in language switches retain language and sa
  const unsafe=await f.gateway.handle(new Request(origin+'/signin-with-chatgpt?lang=en&return_to=https%3A%2F%2Fevil.test'),next);
  assert.equal(new URL(unsafe.headers.get('location')).searchParams.get('return_to'),'/?lang=en');
 });
+
+// Synthetic accounts only. These tests exercise a server-internal prerequisite,
+// not an upload API or a background access token.
+test('steps session binding is canonical, server-only, and cannot authenticate ordinary APIs',async t=>{
+ const f=await setup(t),a=await f.login('steps-a@example.test'),owner=await f.store.register(a.sid),b=await f.login('steps-b@example.test'),other=await f.store.register(b.sid);
+ const proof=await f.store.bindStepsSession(a.sid);
+ assert.equal(proof.ownerId,owner.userId);
+ assert.match(proof.sessionHash,/^[0-9a-f]{64}$/);
+ assert.deepEqual(Object.keys(proof).sort(),['ownerId','sessionHash','sessionVersion','validUntil']);
+ assert.equal(JSON.stringify(proof).includes(a.sid),false);
+ assert.equal((await f.store.verifyStepsSession(proof.sessionHash,owner.userId)).ownerId,owner.userId);
+ await assert.rejects(f.store.verifyStepsSession(proof.sessionHash,other.userId));
+ await assert.rejects(f.store.verifyStepsSession(a.sid,owner.userId));
+ await assert.rejects(f.store.bindStepsSession(proof.sessionHash));
+ assert.deepEqual(await (await f.api('/api/account',{},sessionCookie+'='+proof.sessionHash)).json(),{user:null,email:null});
+ assert.throws(()=>f.store.stepsSessionGuard({...proof},owner.userId));
+ assert.throws(()=>f.store.stepsSessionGuard(proof,other.userId));
+});
+test('background verification refreshes the provider if needed but cannot extend foreground idle or absolute expiry',async t=>{
+ const f=await setup(t),a=await f.login('steps-idle@example.test'),owner=await f.store.register(a.sid),proof=await f.store.bindStepsSession(a.sid);
+ const initial=f.sql.prepare('SELECT last_seen,expires_at FROM dc_auth_sessions WHERE id_hash=?').get(proof.sessionHash);
+ f.advance(5*60000);
+ const current=await f.store.verifyStepsSession(proof.sessionHash,owner.userId);
+ assert.equal(f.refreshes(),1);assert.ok(current.sessionVersion>proof.sessionVersion);
+ assert.deepEqual(f.sql.prepare('SELECT last_seen,expires_at FROM dc_auth_sessions WHERE id_hash=?').get(proof.sessionHash),initial);
+ f.advance(55*60000);
+ await assert.rejects(f.store.verifyStepsSession(proof.sessionHash,owner.userId));
+});
+test('steps session refuses unmapped identity, provider revocation and provider unavailability',async t=>{
+ const f=await setup(t),a=await f.login('steps-revoked@example.test');
+ await assert.rejects(f.store.bindStepsSession(a.sid));
+ const owner=await f.store.register(a.sid),proof=await f.store.bindStepsSession(a.sid),subject=(await f.store.current(a.sid)).subject;
+ f.revoked.add(subject);
+ await assert.rejects(f.store.verifyStepsSession(proof.sessionHash,owner.userId));
+ f.revoked.delete(subject);
+ const authenticate=f.provider.authenticate;f.provider.authenticate=async()=>{throw new Error('synthetic unavailable');};
+ await assert.rejects(f.store.verifyStepsSession(proof.sessionHash,owner.userId));
+ f.provider.authenticate=authenticate;
+ assert.equal((await f.store.verifyStepsSession(proof.sessionHash,owner.userId)).ownerId,owner.userId);
+});
+for(const change of ['logout','version','absolute-expiry','idle-expiry','refresh-lock','alias','principal','deletion']){
+ test('steps session SQL write guard denies '+change+' race after live validation',async t=>{
+  const f=await setup(t),a=await f.login('steps-race@example.test'),owner=await f.store.register(a.sid),proof=await f.store.bindStepsSession(a.sid);
+  await f.sql.prepare("INSERT INTO activity_connections(id,owner_id,platform,generation,status,timezone,created_at) VALUES('synthetic-connection',?,'healthkit','synthetic-generation','connected','UTC','2026-01-01')").run(owner.userId);
+  const guard=f.store.stepsSessionGuard(proof,owner.userId);
+  const attempt=()=>f.db.prepare('UPDATE activity_connections SET revision=revision+1 WHERE owner_id=? AND '+guard.sql+' RETURNING revision').bind(owner.userId,...guard.args).first();
+  assert.equal((await attempt()).revision,1);
+  if(change==='logout')await f.store.logout(a.sid);
+  if(change==='version')f.sql.prepare('UPDATE dc_auth_sessions SET version=version+1 WHERE id_hash=?').run(proof.sessionHash);
+  if(change==='absolute-expiry')f.sql.prepare('UPDATE dc_auth_sessions SET expires_at=0 WHERE id_hash=?').run(proof.sessionHash);
+  if(change==='idle-expiry')f.sql.prepare('UPDATE dc_auth_sessions SET last_seen=0 WHERE id_hash=?').run(proof.sessionHash);
+  if(change==='refresh-lock')f.sql.prepare("UPDATE dc_auth_sessions SET refreshing='synthetic-lock' WHERE id_hash=?").run(proof.sessionHash);
+  if(change==='alias')f.sql.prepare('DELETE FROM dc_identity_aliases WHERE principal_id=?').run(owner.userId);
+  if(change==='principal')f.sql.prepare("UPDATE dc_identity_principals SET state='blocked' WHERE id=?").run(owner.userId);
+  if(change==='deletion')f.sql.prepare("INSERT INTO account_deletions(user_id,request_id,state,reviewer_id,started_at) VALUES(?,'synthetic-request','deleting','synthetic-reviewer','2026-01-01')").run(owner.userId);
+  assert.equal(await attempt(),null);
+  assert.equal(f.sql.prepare("SELECT revision FROM activity_connections WHERE id='synthetic-connection'").get().revision,1);
+ });
+}
+test('steps session guard is short-lived and management inactivity or secretary delegation denies it',async t=>{
+ const f=await setup(t);
+ f.sql.exec(await readFile(new URL('../standalone/migrations/0002_user_management.sql',import.meta.url),'utf8'));
+ const a=await f.login('steps-managed@example.test'),owner=await f.store.register(a.sid),store=authStore(f.db,f.provider,{...f.settings,userManagementEnabled:true});
+ const proof=await store.bindStepsSession(a.sid),guard=store.stepsSessionGuard(proof,owner.userId);
+ const allowed=()=>f.db.prepare('SELECT 1 AS ok WHERE '+guard.sql).bind(...guard.args).first();
+ assert.equal((await allowed()).ok,1);
+ f.sql.prepare("UPDATE dc_managed_users SET status='inactive' WHERE user_id=?").run(owner.userId);
+ assert.equal(await allowed(),null);
+ await assert.rejects(store.verifyStepsSession(proof.sessionHash,owner.userId));
+ f.sql.prepare("UPDATE dc_managed_users SET status='active',approval='approved',role='trainee' WHERE user_id=?").run(owner.userId);
+ f.sql.prepare("INSERT INTO dc_management_grants(user_id,permission,granted_by,granted_at) VALUES(?,'secretary','synthetic-owner',0)").run(owner.userId);
+ assert.equal(await allowed(),null);
+ await assert.rejects(store.verifyStepsSession(proof.sessionHash,owner.userId));
+ f.advance(31000);
+ assert.throws(()=>store.stepsSessionGuard(proof,owner.userId));
+});
+
+test('steps session verification cannot return a proof when refresh version changes during provider validation',async t=>{
+ const f=await setup(t),a=await f.login('steps-version-race@example.test'),owner=await f.store.register(a.sid),proof=await f.store.bindStepsSession(a.sid);
+ const authenticate=f.provider.authenticate;
+ f.provider.authenticate=async token=>{
+  const response=await authenticate(token);
+  f.sql.prepare('UPDATE dc_auth_sessions SET version=version+1 WHERE id_hash=?').run(proof.sessionHash);
+  return response;
+ };
+ await assert.rejects(f.store.verifyStepsSession(proof.sessionHash,owner.userId));
+});
+test('steps session SQL guard fails if a previously prepared write executes after proof expiry',async t=>{
+ const f=await setup(t),a=await f.login('steps-queued@example.test'),owner=await f.store.register(a.sid),proof=await f.store.bindStepsSession(a.sid);
+ const guard=f.store.stepsSessionGuard(proof,owner.userId),query=f.db.prepare('SELECT 1 ok WHERE '+guard.sql).bind(...guard.args);
+ assert.equal((await query.first()).ok,1);
+ // Move only the fixture DB clock; the previously constructed SQL must still fail.
+ const future=proof.validUntil+1;
+ f.sql.function('strftime',{varargs:true},(format,value)=>{
+  assert.equal(value,'now');
+  if(format==='%s')return String(Math.floor(future/1000));
+  if(format==='%f')return new Date(future).toISOString().slice(17,23);
+  throw new Error('Unexpected clock format');
+ });
+ assert.equal(await query.first(),null);
+});
