@@ -1,4 +1,4 @@
-import {checkLocalPackRecovery} from './local-dictation-recovery.mjs';
+import {checkLocalPackRecovery,checkSpokenEffort} from './local-dictation-recovery.mjs';
 import {checkQueueFallback,checkWorkoutStorageRetry,checkQueueDiscard} from './workout-queue-fallback.mjs';
 // Synthetic isolated React + real Chromium IndexedDB + SQLite training store.
 // Never accesses any real account or live application.
@@ -1639,6 +1639,7 @@ try{
  }
  await checkQueueFallback({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
  await checkWorkoutStorageRetry({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
+ await checkSpokenEffort({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
  await checkQueueDiscard({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
  // The page is already offline before reconnect. Observe the failed PATCH
  // before checking the post-replay state, even if the queue size is unchanged.

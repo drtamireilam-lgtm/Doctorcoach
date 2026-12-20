@@ -50,7 +50,11 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  scan('('+num+')\\s*('+units+')',m=>amount(m[1],m[2]));
  scan('('+units+')\\s*[:=]?\\s*('+num+')',m=>amount(m[2],m[1]));
  const rpe=(n:string,label:string)=>{const v=number(n);return v===null?null:{field:'effort' as const,value:isRir.test(label)?10-v:v};};
- scan('('+effort+')(?:\\s*(?:actual|בפועל))?(?:\\s+(?:of|של)(?=\\s))?\\s*[:=]?\\s*('+num+')',m=>rpe(m[2],m[1]));
+ // Keep the denominator inside a labeled RPE match. A reserve count,
+ // pain score or stray fraction must never become a ten-point effort.
+ const scale=String.raw`(?:\s*\/\s*10|\s+(?:out\s+of|מתוך)\s+(?:10|ten|עשר))`;
+ scan('('+effort+')(?:\\s*(?:actual|בפועל))?(?:\\s+(?:of|של)(?=\\s))?\\s*[:=]?\\s*('+num+')('+scale+')?',
+  m=>m[3]&&isRir.test(m[1])?null:rpe(m[2],m[1]));
  scan('('+num+')\\s*('+effort+')',m=>rpe(m[1],m[2]));
  // A full reserve phrase is longer than the overlapping repetition count.
  // Keep its original span so punctuation and competing fields still get checked.

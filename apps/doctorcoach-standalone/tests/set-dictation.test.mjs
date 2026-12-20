@@ -299,3 +299,25 @@ test('a half cannot hide a conflicting field, target, negative sign or incomplet
  ])assert.equal(parseSetDictation(text,opts).ok,false,text);
  assert.equal(parseSetDictation('0 kg 30 seconds with half a rep in reserve',{...opts,unit:'seconds'}).ok,false);
 });
+
+test('actual RPE may explicitly use a ten-point scale in speech or keyboard input',()=>{
+ for(const text of [
+  'I did 100 kilograms for 8 reps at an RPE of six and a half out of ten',
+  '100 kg 8 reps R.P.E. 6.5 out of 10.',
+  '8 reps with 100 kg at RPE 6½/10',
+  'עשיתי מאה קילו לשמונה חזרות באר פי אי שש וחצי מתוך עשר',
+  '100 קילו 8 חזרות ב-RPE של 6,5 מתוך 10',
+  '100 קילו 8 חזרות RPE 6.5 / 10',
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:6.5}},text);
+});
+
+test('ten-point effort notation cannot absorb pain, targets, other scales or competing values',()=>{
+ for(const text of [
+  '100 kg 8 reps RIR 2/10','100 kg 8 reps 6 out of ten','100 kg 8 reps RPE 6/8',
+  '100 kg 8 reps target RPE 6/10','100 kg 8 reps RPE 6/10 pain 3/10','100 kg 8 reps RPE 6/10 kg',
+  '100 kg 8 reps RPE 6/10.5','100 kg 8 reps RPE 6/100','100 kg 8 reps RPE 6/10 RPE 8',
+  '100 kg 8 reps RPE 6/10 and 7','100 kg 8 reps RPE 6.25/10','100 kg 8 reps RPE 0/10',
+  '100 קילו 8 חזרות כאב שש מתוך עשר','100 קילו 8 חזרות יעד RPE 6 מתוך 10',
+  '100 קילו 8 חזרות אר אי אר שתיים מתוך עשר','100 קילו 8 חזרות RPE שש מתוך עשר ולא שבע',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});

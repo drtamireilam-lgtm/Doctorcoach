@@ -122,3 +122,53 @@ export async function checkLocalPackRecovery(page,prefix,language){
   console.log('PASS: local pack selection, keyboard during install and stale completion',prefix,language);
  }finally{await page.evaluate(()=>window.restoreSpeech());}
 }
+
+// Simulate the final local transcript, then use the real keyboard editor and store.
+export async function checkSpokenEffort({browser,origin,language,training,owner,program,prescription,writeCount}){
+ const prior=(await training.feed(owner)).active;
+ if(prior)await training.patch(owner,{id:prior.id,version:prior.version,action:'cancel'});
+ program.items=[prescription];
+ await training.savePlan(owner,prescription);
+ const workout=await training.start(owner,{requestId:crypto.randomUUID(),before:0});
+ const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+ const he=language==='he',before=writeCount();
+ try{
+  const tab=await context.newPage();
+  await tab.addInitScript(transcript=>{
+   window.SpeechRecognition=class {
+    processLocally=false;
+    static async available(){return 'available';}
+    start(){
+     if(!this.processLocally)throw Error('Expected local recognition');
+     this.onstart();
+     this.onresult({resultIndex:0,results:[{isFinal:true,0:{transcript}}]});
+     this.onend();
+    }
+    abort(){}
+    stop(){}
+   };
+  },he?'מאה קילו לשמונה חזרות באר פי אי שש וחצי מתוך עשר':'100 kg for 8 reps at an RPE of six and a half out of ten');
+  await tab.goto(origin+'/?lang='+language);
+  await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,workout.id);
+  const voice=key=>tab.locator('[data-set-voice-'+key+']');
+  await voice('open').first().tap();
+  await voice('start').tap();
+  await voice('review').tap({timeout:5000});
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6.5']);
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  await voice('keyboard').tap();
+  const report=he?'100 קילו 8 חזרות RPE 6':'100 kg 8 reps RPE 6';
+  await voice('transcript').fill(report+'/8');
+  await voice('review').tap();
+  assert.equal(await voice('apply').count(),0);
+  await voice('transcript').fill(report+'/10');
+  await voice('review').tap();
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6']);
+  assert.equal(writeCount(),before);
+  await voice('apply').tap();
+  await tab.waitForFunction(()=>window.__sync.feed.active?.completedSets===1&&!window.__sync.busy);
+  const [item]=(await training.feed(owner)).active.items;
+  assert.deepEqual([writeCount()-before,item.targetRpe,item.results[0].actualRpe,item.results[1].weight,item.results[1].weightSource],[1,8,6,105,'automatic']);
+  console.log('PASS: spoken RPE out of ten, manual correction and next load after confirmation.',language);
+ }finally{await context.close();}
+}
