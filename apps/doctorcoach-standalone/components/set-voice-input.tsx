@@ -8,8 +8,8 @@ import {parseSetDictation,type SetVoiceValues} from '../lib/set-dictation';
 import {fromKg,type LoadUnit} from '../lib/load-units';
 import {effortValue,type EffortScale} from '../lib/effort';
 import type {Unit} from '../lib/training';
-type Props={english:boolean;index:number;name:string;unit:Unit;displayUnit:LoadUnit;perSide:boolean;scale?:EffortScale;busy:boolean;onPendingChange:(pending:boolean)=>void;onClose:()=>void;onApply:(values:SetVoiceValues)=>Promise<string|null>};
-export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,scale,busy,onPendingChange,onClose,onApply}:Props){
+type Props={english:boolean;index:number;name:string;unit:Unit;displayUnit:LoadUnit;perSide:boolean;scale?:EffortScale;busy:boolean;anchor:string;stale:boolean;onPendingChange:(anchor:string|null)=>void;onClose:()=>void;onApply:(values:SetVoiceValues)=>Promise<string|null>};
+export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,scale,busy,anchor,stale,onPendingChange,onClose,onApply}:Props){
  const t=(he:string,english:string)=>en?english:he;
  const [language,setLanguage]=useState<DictationLanguage>(en?'en-US':'he-IL'),[stage,setStage]=useState<'idle'|'checking'|'starting'|'recording'|'stopping'>('idle'),[text,setText]=useState(''),[partial,setPartial]=useState(''),[notice,setNotice]=useState(''),[error,setError]=useState(''),[review,setReview]=useState<SetVoiceValues|null>(null),[saving,setSaving]=useState(false);
  const {localStatus,setPack,resetPack,installPack}=useLocalLanguagePack(en,setNotice);
@@ -22,9 +22,9 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
  const unsaved=active||!!text.trim();
  useEffect(()=>{
   if(!unsaved)return;
-  onPendingChange(true);
-  return()=>onPendingChange(false);
- },[unsaved,onPendingChange]);
+  onPendingChange(anchor);
+  return()=>onPendingChange(null);
+ },[unsaved,anchor,onPendingChange]);
  // Display preferences can change in a different tab while speech is pending.
  // Keep a reviewed mass in kg. Re-parsing an existing transcript after a
  // switch needs an explicit unit, even if the display later switches back.
@@ -42,6 +42,16 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
   document.addEventListener('toggle',toggle,true);document.addEventListener('visibilitychange',visibility);window.addEventListener('pagehide',interrupt);
   return()=>{observer.disconnect();document.removeEventListener('toggle',toggle,true);document.removeEventListener('visibilitychange',visibility);window.removeEventListener('pagehide',interrupt);abort();};
  },[]);
+ // If another tab changed this set, keep finalized text available to
+ // copy. Never let a late callback append to it or apply it to a new row.
+ useEffect(()=>{
+  if(!stale)return;
+  abort();
+  setStage('idle');
+  setPartial('');
+  setProviderConsent(false);
+  if(!text.trim())onClose();
+ },[stale,text,onClose]);
  function runRecognition(r:LocalRecognition,id:number){
   recognizer.current=r;const seen=new Set<number>(),current=()=>token.current===id&&recognizer.current===r;let heard=false;
   const markStarted=()=>{if(!current()||stopping.current)return;clearRecognitionTimeout();setStage('recording');};
@@ -112,13 +122,16 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
  async function apply(){if(!review||active||disabled||applying.current)return;applying.current=true;setSaving(true);try{const failure=await onApply(review);if(failure)setError(failure);}finally{applying.current=false;setSaving(false);}}
  return <section ref={root} className="panel care-form set-voice-input" data-set-voice-input data-no-translate>
   <div className="care-row"><strong>{t('דיווח קולי','Voice report')} · {t('סט','Set')} {index+1} · <bdi>{name}</bdi></strong><button className="button secondary" type="button" disabled={disabled} onClick={close}><X size={16}/>{t('סגירה','Close')}</button></div>
-  {!review?<><p className="care-muted">{t('אמרו את המשקל, הכמות והמאמץ בפועל.','Say the weight, amount and actual effort.')} {example}</p><label className="care-field">{t('שפת ההכתבה','Dictation language')}<select value={language} disabled={active||disabled} onChange={e=>{setLanguage(e.target.value==='en-US'?'en-US':'he-IL');resetPack();setProviderConsent(false);setNotice('');}}><option value="he-IL">עברית</option><option value="en-US">English</option></select></label><button type="button" className="button secondary" data-set-voice-start disabled={disabled} onClick={active?stop:()=>void start()}>{active?<Square size={16}/>:<Mic size={16}/>} {stage==='recording'?t('עצירת הכתבה','Stop dictation'):active?t('ביטול','Cancel'):t('התחלת הכתבה מקומית','Start local dictation')}</button><p role="status" className="care-muted">{stage==='recording'?t('מקשיב עכשיו…','Listening…'):stage==='checking'?t('בודק תמיכה מקומית…','Checking local support…'):stage==='starting'?t('מתחיל הכתבה…','Starting dictation…'):stage==='stopping'?t('מסיים תמלול…','Finishing…'):notice}</p>
+  {stale?<div>
+   <p role="alert" className="care-error">{t('הסט השתנה. הדיווח לא נשמר. אפשר להעתיק את התמלול לפני הסגירה ולבדוק את הסט המעודכן.','This set changed. Your report was not saved. Copy the transcript before closing if needed, then check the updated set.')}</p>
+   <label className="care-field">{t('התמלול המקורי','Original transcript')}<textarea data-set-voice-stale dir="auto" rows={3} readOnly value={text}/></label>
+  </div>:!review?<><p className="care-muted">{t('אמרו את המשקל, הכמות והמאמץ בפועל.','Say the weight, amount and actual effort.')} {example}</p><label className="care-field">{t('שפת ההכתבה','Dictation language')}<select value={language} disabled={active||disabled} onChange={e=>{setLanguage(e.target.value==='en-US'?'en-US':'he-IL');resetPack();setProviderConsent(false);setNotice('');}}><option value="he-IL">עברית</option><option value="en-US">English</option></select></label><button type="button" className="button secondary" data-set-voice-start disabled={disabled} onClick={active?stop:()=>void start()}>{active?<Square size={16}/>:<Mic size={16}/>} {stage==='recording'?t('עצירת הכתבה','Stop dictation'):active?t('ביטול','Cancel'):t('התחלת הכתבה מקומית','Start local dictation')}</button><p role="status" className="care-muted">{stage==='recording'?t('מקשיב עכשיו…','Listening…'):stage==='checking'?t('בודק תמיכה מקומית…','Checking local support…'):stage==='starting'?t('מתחיל הכתבה…','Starting dictation…'):stage==='stopping'?t('מסיים תמלול…','Finishing…'):notice}</p>
     {localStatus==='downloadable'&&<button type="button" className="button secondary" data-set-voice-install disabled={active||disabled} onClick={()=>{setProviderConsent(false);void installPack();}}>{t('הורדת חבילת שפה מקומית','Download local language pack')}</button>}
   {!active&&providerAvailable&&<div className="panel care-form" data-set-voice-provider><strong>{t('הכתבת דפדפן / מכשיר','Browser / device dictation')}</strong><p className="care-muted">{t('מתאים גם לדפדפנים שאין בהם תמלול מקומי. ייתכן שהשמע יעובד אצל ספק הדפדפן או המכשיר. אמרו רק משקל, חזרות ומאמץ, בלי שמות, פרטי זיהוי או מידע רפואי.','Works with browsers lacking local speech. The device or browser provider may process audio remotely. Say only weight, reps and effort; no names, identifiers or medical information.')}</p><label className="care-check"><input type="checkbox" data-set-voice-provider-consent checked={providerConsent} disabled={disabled} onChange={e=>setProviderConsent(e.target.checked)}/>{t('אני מאשר שימוש במנגנון הדיבור של הדפדפן לדיווח זה','I agree to browser speech processing for this report')}</label><button type="button" className="button primary" data-set-voice-provider-start disabled={disabled||!providerConsent} onClick={startProvider}><Mic size={17}/>{t('התחלת הכתבת דפדפן','Start browser dictation')}</button></div>}
   <button type="button" className="button secondary" data-set-voice-keyboard disabled={active||disabled} onClick={()=>{entry.current?.focus();entry.current?.scrollIntoView({block:'nearest'});}}>{t('פתיחת מקלדת להכתבה 🎙','Open keyboard for dictation')}</button>
 <label className="care-field">{t('התמלול','Transcript')}<textarea ref={entry} data-set-voice-transcript dir="auto" rows={3} value={text} readOnly={active||disabled} onChange={e=>{setText(e.target.value);setError('');}}/></label>{text.length>600&&<p role="alert" className="care-error">{t('הדיווח ארוך מדי. קצרו אותו לסט אחד.','Report is too long. Limit it to one set.')}</p>}{partial&&<p className="care-muted">{t('תמלול זמני: ','Interim: ')}{partial}</p>}<p className="care-muted">{t('הכתבה מקומית אינה שולחת שמע לשירות חיצוני. באייפון, אפשר ללחוץ על מיקרופון המקלדת לאחר פתיחתה; יש להפעיל הכתבה בהגדרות המקלדת.','Local dictation does not send audio to an external service. On iPhone, open the keyboard and tap its microphone; enable Dictation in keyboard settings if needed.')}</p><button type="button" className="button primary" data-set-voice-review disabled={active||disabled||!text.trim()||text.length>600} onClick={parse}>{t('בדיקת הערכים','Review values')}</button></>:<>
   <p className="care-muted">{t('בדקו את שלושת הערכים שזוהו. יעד ה־RPE ודיווח הכאב לא ישתנו.','Check the three recognized values. Target effort and pain report will not be changed.')}</p><div className="care-grid two" data-set-voice-values><div><small>{t('משקל','Weight')}</small><strong dir="ltr">{Number(fromKg(review.weight,displayUnit).toFixed(4))} {displayUnit}</strong>{perSide&&<small>{t('לכל צד','Per side')}</small>}</div><div><small>{amountLabel}</small><strong>{review.amount}</strong></div><div><small>{scale==='rir'?'RIR':'RPE'} {t('בפועל','actual')}</small><strong>{effortValue(review.actualRpe,scale)}</strong></div></div><p className="care-muted" dir="auto">{text}</p><div className="care-actions"><button type="button" className="button secondary" disabled={disabled} onClick={()=>{setReview(null);setError('');}}>{t('תיקון התמלול','Edit transcript')}</button><button type="button" className="button primary" data-set-voice-apply disabled={disabled} onClick={()=>void apply()}><Check size={17}/>{t('אישור וסיום סט','Confirm and finish set')}</button></div></>}
-  {error&&<p role="alert" className="care-error">{error}</p>}
+  {!stale&&error&&<p role="alert" className="care-error">{error}</p>}
  </section>;
 }
 

@@ -209,6 +209,56 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   await checkGuard(false);
   assert.equal(writeCount()-before,1);
   assert.equal((await training.feed(owner)).active.completedSets,1);
+  // Another tab completes this row while the user is still reporting it.
+  await voice('open').tap();
+  await voice('transcript').fill(report);
+  await tab.evaluate(()=>{
+   window.aborts=0;
+   window.SpeechRecognition.prototype.start=function(){
+    this.onstart();
+    const result=this.onresult;
+    window.lateResult=()=>result({resultIndex:0,results:[{isFinal:true,0:{transcript:'late'}}]});
+   };
+   window.SpeechRecognition.prototype.abort=function(){window.aborts++;};
+  });
+  const other=await context.newPage();
+  await other.goto(origin+'/?lang='+language);
+  await other.waitForFunction(()=>window.__sync?.feed.active?.completedSets===1&&!window.__sync.busy);
+  await tab.bringToFront();
+  await voice('start').tap();
+  await tab.waitForFunction(()=>window.lateResult!==undefined);
+  assert.ok(await other.evaluate(async()=>{
+   const c=window.__sync,item=c.feed.active.items[0];
+   return !!await c.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:1,
+    weight:96.25,weightSource:'manual',amount:7,actualRpe:9,targetRpe:8,done:true,autoNextLoad:false});
+  }));
+  await tab.evaluate(()=>window.__sync.refresh());
+  await tab.waitForFunction(()=>window.__sync.feed.active.completedSets===2&&!window.__sync.busy);
+  await tab.evaluate(()=>window.lateResult());
+  assert.equal(await voice('input').count(),1,'keep the unsaved transcript on the original set');
+  assert.equal(await tab.evaluate(()=>window.aborts),1);
+  await checkGuard(true);
+  assert.equal(await voice('apply').count(),0);
+  assert.equal(await voice('start').count(),0);
+  assert.ok(await voice('open').isDisabled());
+  await tab.locator('.session-exercise .exercise-disclosure-toggle').first().tap();
+  await tab.locator('[data-resume-voice]').tap();
+  const original=tab.locator('.set-line').nth(1);
+  await original.locator('[data-set-voice-stale]').waitFor({timeout:3000});
+  assert.equal(await voice('stale').inputValue(),report);
+  assert.equal(await voice('stale').getAttribute('readonly')!==null,true);
+  tab.once('dialog',d=>d.dismiss());
+  await close.tap();
+  assert.equal(await voice('stale').inputValue(),report);
+  tab.once('dialog',d=>d.accept());
+  await close.tap();
+  await checkGuard(false);
+  await voice('open').tap();
+  assert.equal(await voice('transcript').inputValue(),'');
+  await close.tap();
+  const confirmed=(await training.feed(owner)).active.items[0].results;
+  assert.deepEqual([writeCount()-before,confirmed[1].weight,confirmed[1].amount,confirmed[1].actualRpe,confirmed[2].done],[2,96.25,7,9,false]);
+  console.log('PASS: a competing set completion stops speech and preserves only a read-only transcript on the original row.',language);
   console.log('PASS: navigation and finish guard cover recording, keyboard drafts, review and discard.',language);
   console.log('PASS: spoken RPE out of ten, manual correction and next load after confirmation.',language);
  }finally{await context.close();}
