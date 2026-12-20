@@ -15,7 +15,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {flushSync} from 'react-dom';
 import {followupDay} from '../lib/workout-context';
 import {finishFeedback,type FinishFeedback} from '../lib/workout-finish';
-import { defaultPrescription,workCompletion,targetRpeForSet,resolveSessionExercise,isScore } from '../lib/training';
+import { defaultPrescription,workCompletion,targetRpeForSet,resolveSessionExercise,isScore,trendSourceForCorrection } from '../lib/training';
 import type { LegacyLog, PlanItem, TrainingFeed, TrainingSession,SessionExercise,SetResult } from '../lib/training';
 const emptyFeed: TrainingFeed = { active: null, history: [], stats: { total: 0, week: 0, sets: 0 } };
 class ApiError extends Error {
@@ -143,14 +143,14 @@ function hasPendingPain(owner:string,session:TrainingSession,stored:CachedSetDra
 // nextSetLoad uses two earlier performances to decide whether an increase
 // is allowed. A correction can be waiting in another tab even when the
 // source and destination look clean here.
-function inLoadTrend(record:SetDraftContext,exerciseId:string,occurrenceId:string,index:number){
+function inLoadTrend(record:SetDraftContext,exerciseId:string,occurrenceId:string,index:number,edited=index){
  return index>=2&&record.exerciseId===exerciseId&&record.occurrenceId===occurrenceId&&
-  (record.setIndex===index-2||record.setIndex===index-1);
+  record.setIndex!==edited&&record.setIndex>=index-2&&record.setIndex<=index;
 }
-function hasPendingTrend(owner:string,session:TrainingSession,exerciseId:string,occurrenceId:string,index:number,stored:CachedSetDraft[],local:Record<string,CachedSetDraft>){
+function hasPendingTrend(owner:string,session:TrainingSession,exerciseId:string,occurrenceId:string,index:number,stored:CachedSetDraft[],local:Record<string,CachedSetDraft>,edited=index){
  if(index<2)return false;
  const pending=(draft:CachedSetDraft)=>{
-  if(!inLoadTrend(draft,exerciseId,occurrenceId,index))return false;
+  if(!inLoadTrend(draft,exerciseId,occurrenceId,index,edited))return false;
   const mode=sessionDraftMode(owner,session,draft);
   return mode==='restore'||mode==='conflict';
  };
@@ -206,7 +206,9 @@ export function useTraining() {
   }, []);
   // The next set can have an unsubmitted edit in another tab. Changing its
   // server weight would turn a recoverable draft into a conflict on reload.
-  const canAutofill=useCallback(async(ownerId:string,session:TrainingSession,exerciseId:string,occurrenceId:string,index:number,checkQueue=false)=>{
+  const canAutofill=useCallback(async(ownerId:string,session:TrainingSession,exerciseId:string,occurrenceId:string,edited:number,checkQueue=false,index=edited)=>{
+    // Check the open destination and every other input to its trend,
+    // excluding the correction currently being submitted.
     const key=cachedSetKey({ownerId,sessionId:session.id,exerciseId,occurrenceId,setIndex:index+1});
     try{
       // Unlocked replay can race a new queued set. Direct autosaves bypass the queue.
@@ -218,8 +220,8 @@ export function useTraining() {
       // A pending pain report affects previews throughout the workout,
       // even when it also occupies the destination row.
       const pain=pending.some(q=>(q.desired.painDuring??0)>0)||hasPendingPain(ownerId,session,drafts,pendingDrafts.current);
-      const trend=index>=2&&(pending.some(q=>inLoadTrend(q,exerciseId,occurrenceId,index))||
-        hasPendingTrend(ownerId,session,exerciseId,occurrenceId,index,drafts,pendingDrafts.current));
+      const trend=index>=2&&(pending.some(q=>inLoadTrend(q,exerciseId,occurrenceId,index,edited))||
+        hasPendingTrend(ownerId,session,exerciseId,occurrenceId,index,drafts,pendingDrafts.current,edited));
       if(pain||trend){
         if(currentServer.current.ownerId===ownerId&&currentServer.current.session?.id===session.id){
           setReview({sessionId:session.id,occurrenceId,reason:pain?'pain':'trend'});
@@ -263,7 +265,7 @@ export function useTraining() {
               // after the write. Only pending mutations reach this callback.
               if(workoutPaused(active,p.access))throw new ApiError(inactiveProgram,403);
               if(payload.autoNextLoad&&active){
-                payload.autoNextLoad=await canAutofill(owner,active,payload.exerciseId,payload.occurrenceId,payload.setIndex,!!unlocked);
+                payload.autoNextLoad=await canAutofill(owner,active,payload.exerciseId,payload.occurrenceId,payload.setIndex,!!unlocked,payload.trendSource);
                 if(sequence!==refreshSequence.current)throw new Error('Workout refresh superseded');
               }
               try{return (await request<{session:TrainingSession}>('/api/training','PATCH',payload,undefined,owner)).session;}
@@ -617,7 +619,9 @@ export function useTraining() {
     try{
       const payload:Record<string,unknown>={id:session.id,version:session.version,...action};
       if(ctx&&item&&action.done===true&&action.autoNextLoad===true&&item.results[ctx.setIndex+1]){
-        payload.autoNextLoad=queueReadable&&await canAutofill(ctx.ownerId,session,ctx.exerciseId,ctx.occurrenceId,ctx.setIndex,!queued);
+        const source=action.trendSource===undefined?undefined:trendSourceForCorrection(item,ctx.setIndex);
+        payload.autoNextLoad=queueReadable&&source===action.trendSource&&
+          await canAutofill(ctx.ownerId,session,ctx.exerciseId,ctx.occurrenceId,ctx.setIndex,!queued,source);
       }
       const result=await write<{session:TrainingSession}>('/api/training','PATCH',payload).catch(error=>{
         // A concurrent finish can also arrive as a version conflict.

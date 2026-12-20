@@ -21,7 +21,7 @@ import {trainingWriteGuard} from './training-write-guard.ts';
 import {nextSetLoad} from './set-load.ts';
 import {requireTrainingAllowed} from './safety-store.ts';
 import { exercises, templates } from './content.ts';
-import { completion, resolveSessionExercise,withOccurrenceIds, defaultPrescription, isRecord, isScore, parsePlanItem, TrainingError, WorkoutAccessChanged, updateSet, updateWarmupSet, parseRpe, targetRpeForSet } from './training.ts';
+import { completion, trendSourceForCorrection, resolveSessionExercise,withOccurrenceIds, defaultPrescription, isRecord, isScore, parsePlanItem, TrainingError, WorkoutAccessChanged, updateSet, updateWarmupSet, parseRpe, targetRpeForSet } from './training.ts';
 import type { PlanItem, SessionExercise, TrainingFeed, TrainingSession } from './training.ts';
 
 type Row = { retrospective_json?:string|null; finish_feedback_json:string|null; readiness_json:string|null; followup_json:string|null; plan_mode:'legacy'|'self'|'coached'; program_id:string|null; id: string; status: TrainingSession['status']; items_json: string; started_at: string; finished_at: string | null; pain_before: number; pain_after: number | null; planned_sets: number; completed_sets: number; version: number };
@@ -210,9 +210,17 @@ export function trainingStore(db: D1Database,config:ProgramAuthorConfig={}) {
         }
         items = updateSet(items, payload);
         if(payload.autoNextLoad===true&&payload.done===true){
-         const item=resolveSessionExercise(items,payload)!;const index=Number(payload.setIndex);
-         const suggestion=nextSetLoad(item,index,{...session,items},typeof payload.step==='number'?payload.step:2.5);
-         const weight=suggestion.weight;
+         const item=resolveSessionExercise(items,payload),edited=Number(payload.setIndex);
+         const prior=resolveSessionExercise(session.items,payload);
+         const source=trendSourceForCorrection(prior,edited);
+         const index=source!==undefined&&payload.trendSource===source?source:edited;
+         // A hold uses the last performed weight regardless of equipment step.
+         // An earlier edit must never trigger a new increase or re-round a load.
+         const step=index!==edited?0:typeof payload.step==='number'?payload.step:2.5;
+         const suggestion=nextSetLoad(item,index,{...session,items},step);
+         const previous=index!==edited&&suggestion.fatigueLimited?nextSetLoad(prior,index,session,step):null;
+         const newlyLimited=previous?.weight!=null&&!previous.fatigueLimited;
+         const weight=payload.trendSource===undefined||newlyLimited?suggestion.weight:null;
          if(weight!==null&&weight>0&&weight<=1000&&item.results[index+1]?.weightSource!=='manual'&&item.results[index+1]?.actualRpe==null&&(item.results[index+1]?.painDuring??0)===0)items=items.map(i=>i!==item?i:{...i,results:i.results.map((r,j)=>j===index+1?{...r,weight,weightSource:'automatic' as const,actualRpe:null}:r)});
         }
       }

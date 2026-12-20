@@ -82,7 +82,7 @@ import { Checkbox } from './ui/checkbox';
 import { Slider } from './ui/slider';
 import { Progress } from './ui/progress';
 import { exercises, templates } from '../lib/content';
-import { formatDate, unitLabels, unitMax, nextLoad, targetRpeForSet } from '../lib/training';
+import { formatDate, unitLabels, unitMax, nextLoad, targetRpeForSet, trendSourceForCorrection } from '../lib/training';
 import type { PlanItem, SessionExercise, SetResult, TrainingSession, Unit } from '../lib/training';
 import type { TrainingController } from '../hooks/use-training';
 
@@ -159,7 +159,7 @@ export function PlanWorkspace({controller,go}:WorkspaceProps) {
 }
 
 type LoadOptions={enabled:boolean;step:number;stepUnit:LoadUnit;stepSelected?:boolean};
-type SetLoadControls={incoming:LoadOptions;outgoing:LoadOptions;update:(patch:Partial<LoadOptions>)=>void};
+type SetLoadControls={trendSource?:number;incoming:LoadOptions;outgoing:LoadOptions;update:(patch:Partial<LoadOptions>)=>void};
 const defaultLoadOptions:LoadOptions={enabled:true,step:0,stepUnit:'kg'};
 const loadKey=(sessionId:string,item:SessionExercise,index:number)=>
   JSON.stringify([sessionId,planItemKey(item),item.exerciseId,index]);
@@ -224,7 +224,9 @@ function useSetLoadOptions(session:TrainingSession|null,ownerId?:string){
     const outgoing=choices.get(key)??defaultLoadOptions;
     const update=(patch:Partial<LoadOptions>)=>setChoices(old=>
       new Map(old).set(key,{...(old.get(key)??defaultLoadOptions),...patch}));
-    return {incoming,outgoing,update};
+    const source=trendSourceForCorrection(item,index);
+    const trendSource=source!==undefined&&choices.get(loadKey(session.id,item,source))?.enabled!==false?source:undefined;
+    return {incoming,outgoing,update,trendSource};
   };
   return {optionsForSet,temporary};
 }
@@ -382,6 +384,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
   // An earlier edit can affect the fatigue calculation. A draft beyond
   // the destination cannot affect this pair unless it reports pain.
   const estimateBlocked=hasDraftPain||hasEarlierDraft;
+  const trendSource=hasOtherDraft?undefined:loadOptions.trendSource;
   const adjustNext=autoNextLoad&&!estimateBlocked&&!nextDraft;
   const outgoingStep=toKg(step,stepUnit);
   const mixedUnits=step>0&&stepUnit!==displayUnit;
@@ -428,7 +431,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
   const snapshot=JSON.stringify([active?.id,planItemKey(item),index,saved,savedTarget]);
   useEffect(()=>{if(voiceOpen&&(!isNext||saved.done)){setVoiceOpen(false);voiceSnapshot.current='';}},[isNext,saved.done,voiceOpen]);
   const painControl=<CareSelect label={`כאב במהלך סט ${index+1} (רשות)`} value={draft.painDuring==null?'none':String(draft.painDuring)} onChange={value=>editDraft({...draft,painDuring:value==='none'?null:Number(value)})} disabled={entryBusy} options={[{value:'none',label:'לא דווח'},...Array.from({length:11},(_,n)=>({value:String(n),label:String(n)}))]}/>;
-  const persist=async(done:boolean,value=draft)=>{const result=await controller.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,...value,done,autoNextLoad:adjustNext,step:outgoingStep});if(result){setReview({});recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('')}return result;};
+  const persist=async(done:boolean,value=draft)=>{const result=await controller.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,...value,done,autoNextLoad:adjustNext,step:outgoingStep,trendSource});if(result){setReview({});recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('')}return result;};
   const applyVoice=async(values:SetVoiceValues):Promise<string|null>=>{
    if(voiceSaving.current||rowBusy||!active||!isNext||saved.done||voiceSnapshot.current!==snapshot||recoveryConflict.current)return english?'This set changed. Close the report and check the current set.':'הסט השתנה. סגרו את הדיווח ובדקו את הסט הנוכחי.';
    voiceSaving.current=true;const next={...draft,...values,weightSource:'manual' as const};editDraft(next);autosaveBlocked.current=true;setVoiceOpen(false);
@@ -488,7 +491,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
     });
   };
   useEffect(()=>()=>{releaseReceipt.current?.();},[]);
-  const autosaveAction=active&&!amountInvalid&&!effortBlocked&&!reviewPending?setAutosaveAction(item,index,draft,{enabled:adjustNext,step:outgoingStep}):null;
+  const autosaveAction=active&&!amountInvalid&&!effortBlocked&&!reviewPending?setAutosaveAction(item,index,draft,{enabled:adjustNext,step:outgoingStep,trendSource}):null;
   const autosaveSignature=active&&autosaveAction?JSON.stringify([active.id,autosaveAction]):'';
   // The press guard handles a debounce that hasn't fired yet. Once the draft
   // is in flight, accept one explicit completion for this exact row and values.

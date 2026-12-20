@@ -1661,3 +1661,55 @@ for(const variant of ['completion','correction','unreadable','empty','other sess
   assert.equal(storage.records.size,variant.startsWith('other')?1:0);
  });
 }
+
+for(const variant of ['live','autosave','second','rounded','manual','recorded','disabled','old client','wrong source','offline','lost response','new revision','offline draft','later draft','source draft','other correction','outside','pain','unrelated']){
+ test('an earlier correction cancels a stale increase on the open set: '+variant,async t=>{
+  const offset=variant==='outside'?1:0,s=await server(t,8,undefined,4+offset),storage=device();
+  let edits=[];
+  storage.loadWorkoutDrafts=async()=>edits;
+  const view=mount(s,storage);
+  await view().refresh();
+  const second=variant==='second',step=variant==='rounded'?2.5:0;
+  if(offset)await view().patch({...action(0,100),actualRpe:9});
+  await view().patch({...action(offset,100),actualRpe:second?6:9});
+  await view().patch({...action(offset+1,98),actualRpe:second?9:6});
+  await view().patch({...action(offset+2,96),actualRpe:6,autoNextLoad:true,step});
+  const initial=step?100:100.8;
+  assert.equal(view().feed.active.items[0].results[offset+3].weight,initial);
+  if(variant==='manual')await view().patch({...action(3,93.125),done:false,actualRpe:null});
+  if(variant==='recorded')await view().patch({...action(3,initial),done:false,actualRpe:7,weightSource:'automatic'});
+  const session=view().feed.active,item=session.items[0],before=s.state.writes;
+  const corrected=second?1:0;
+  const change={...action(corrected,second?98:100),actualRpe:variant==='unrelated'?9.5:6,autoNextLoad:variant!=='disabled',step};
+  if(variant!=='old client')change.trendSource=variant==='wrong source'?1:offset+2;
+  if(variant==='pain')change.painDuring=4;
+  const offline=['offline','lost response','new revision','offline draft'].includes(variant);
+  if(offline){s.state.offline=true;await view().refresh();}
+  if(variant==='autosave'){
+   const base={...item.results[0],targetRpe:8};
+   await view().rememberSetDraft(item,0,{...base,actualRpe:6},base);
+  }
+  const pending=['later draft','source draft','other correction','offline draft'].includes(variant);
+  if(pending){
+   const index=variant==='source draft'?2:variant==='other correction'?1:3;
+   const base={...item.results[index],targetRpe:8};
+   edits=[drafts.makeWorkoutDraft({ownerId:client.userId,sessionId:session.id,exerciseId:'bench',occurrenceId:'slot',setIndex:index},base,{...base,weight:92,weightSource:'manual'})];
+  }
+  await view().patch(change,variant==='autosave'?()=>{}:undefined);
+  if(offline){
+   assert.equal(storage.records.size,1);
+   if(variant==='new revision')await s.f.training.patch(client.userId,{id:session.id,version:session.version,...action(1,98),actualRpe:6.5});
+   s.state.offline=false;s.state.loseResponse=variant==='lost response';
+   const restored=mount(s,storage);
+   await restored().refresh();await restored().refresh();
+   assert.equal(storage.records.size,0);
+  }
+  const saved=(await s.f.training.feed(client.userId)).active,results=saved.items[0].results;
+  assert.equal(results[corrected].actualRpe,change.actualRpe);
+  assert.deepEqual([s.state.writes-before,saved.completedSets,results[offset+3].done],[1,offset+3,false]);
+  const hold=['live','autosave','second','rounded','offline','lost response'].includes(variant);
+  assert.equal(results[offset+3].weight,hold?96:variant==='manual'?93.125:initial);
+  assert.equal(results[offset+3].weightSource,variant==='manual'?'manual':'automatic');
+  assert.deepEqual(results[offset+2],item.results[offset+2]);
+ });
+}

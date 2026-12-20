@@ -154,6 +154,17 @@ export function updateSet(items: SessionExercise[], value: Record<string, unknow
   return items.map((item, i) => i !== index ? item : { ...item, results: item.results.map((set, j) => j !== value.setIndex ? set : { done: value.done as boolean, amount, weight, actualRpe,weightSource:set.weightSource==='manual'||value.weightSource==='manual'||weight!==set.weight&&value.weightSource!=='automatic'?'manual':value.weightSource==='automatic'?'automatic':set.weightSource,...(painDuring===undefined?{}:{painDuring:painDuring as number|null}) }) });
 }
 
+// A correction can change the three-set decline check for an already
+// suggested increase. Only the first open row can inherit a hold.
+export function trendSourceForCorrection(item:SessionExercise,edited:number):number|undefined{
+ const open=item.results.findIndex(r=>!r.done),source=open-1;
+ if(source<2||edited<source-2||edited>=source||!item.results[edited]?.done)return;
+ const next=item.results[open],last=item.results[source];
+ if(next.weightSource!=='automatic'||next.actualRpe!=null||next.weight==null||last.weight==null||
+    next.weight<=last.weight||item.results.slice(open+1).some(r=>r.done))return;
+ return source;
+}
+
 const workoutCalendars = new Map<'he' | 'en', Intl.DateTimeFormat>();
 
 export function formatDate(value: string, language: 'he' | 'en' = 'he'): string {

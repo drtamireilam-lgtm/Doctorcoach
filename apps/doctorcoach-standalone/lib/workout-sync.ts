@@ -1,4 +1,4 @@
-import {completion,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
+import {completion,trendSourceForCorrection,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
 import {cachedSetKey,setDraftFields,sameDraftFields,type SetDraftContext,type SetDraftFields} from './workout-drafts.ts';
 // Keep the queue check, HTTP write and acknowledgement together across tabs.
 // Do not wait and run a captured edit against a potentially finished workout.
@@ -21,7 +21,7 @@ type OtherSet=SetLocation&{fingerprint:string;desired:Snapshot};
 type LoadReceipt=OtherSet&{key:string;revision:string};
 const maxLoadReceipts=19;
 type Predecessor={version:number;desired:Snapshot;earlier?:Snapshot[];sharedTarget?:true;completedBefore?:number[];otherSets?:OtherSet[]};
-export type QueuedSet=SetDraftContext&{key:string;revision:string;createdAt:number;fingerprint:string;baseVersion?:number;base:Snapshot;desired:Snapshot;predecessor?:Predecessor;nextLoad?:{version:number;step:number;priorExercise?:LoadReceipt;priorRound?:LoadReceipt[]}};
+export type QueuedSet=SetDraftContext&{key:string;revision:string;createdAt:number;fingerprint:string;baseVersion?:number;base:Snapshot;desired:Snapshot;predecessor?:Predecessor;nextLoad?:{version:number;step:number;trendSource?:number;priorExercise?:LoadReceipt;priorRound?:LoadReceipt[]}};
 export type QueueMatch='pending'|'acknowledged'|'conflict';
 const snapshot=(item:SessionExercise,index:number):Snapshot=>({...setDraftFields({...item.results[index],targetRpe:targetRpeForSet(item,index)}),done:item.results[index].done});
 const same=(a:Snapshot,b:Snapshot)=>a.done===b.done&&sameDraftFields(a,b);
@@ -46,10 +46,12 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  if(target!==base.targetRpe&&(session.planMode==='coached'||base.done))throw new TrainingError('יעד המאמץ אינו ניתן לשינוי בסט זה.');
  const updated=updateSet([item],action)[0].results[ctx.setIndex];
  // Retain the requested calculation and equipment increment, never a computed load.
- const next=item.results[ctx.setIndex+1];
+ const source=trendSourceForCorrection(item,ctx.setIndex);
+ const trendSource=!queue.length&&source===action.trendSource?source:undefined;
+ const next=item.results[(trendSource??ctx.setIndex)+1];
  const nextLoad=action.autoNextLoad===true&&updated.done&&next&&!next.done&&next.weightSource!=='manual'&&next.actualRpe==null&&
   typeof action.step==='number'&&Number.isFinite(action.step)&&action.step>=0&&action.step<=5
-  ?{version:session.version,step:action.step}:undefined;
+  ?{version:session.version,step:action.step,...(trendSource!==undefined?{trendSource}:{})}:undefined;
  // Earlier records may already be gone from IndexedDB on retry.
  // Keep the evidence for target changes separate from load adjustments.
  const sharedTarget=session.planMode!=='coached'&&!item.targetRpes&&item.targetRpe==null;
@@ -201,12 +203,17 @@ export function matchQueuedSet(q:QueuedSet,owner:string,session:TrainingSession|
 // confirmed revision, even when earlier sets in this replay advanced it.
 export function queuedSetPayload(q:QueuedSet,session:TrainingSession,allowCalculation=false,baseVersion=session.version){
  const intent=q.nextLoad;
- const next=find(session,q)?.results[q.setIndex+1];
+ const item=find(session,q);
+ // Only a single correction against the original revision can change a
+ // non-adjacent row. Never redirect a queued edit to a different open set.
+ const source=intent?.trendSource;
+ const next=item?.results[(source??q.setIndex)+1];
  const recalculate=allowCalculation&&q.desired.done&&intent?.version===baseVersion&&
+  (source===undefined||!!item&&session.version===q.baseVersion&&source===trendSourceForCorrection(item,q.setIndex))&&
   Number.isFinite(intent.step)&&intent.step>=0&&intent.step<=5&&
   !!next&&!next.done&&next.weightSource!=='manual'&&next.actualRpe==null;
  return {id:session.id,version:session.version,action:'set',exerciseId:q.exerciseId,occurrenceId:q.occurrenceId,setIndex:q.setIndex,
-  ...setDraftFields(q.desired),done:q.desired.done,autoNextLoad:recalculate,...(recalculate?{step:intent.step}:{})};
+  ...setDraftFields(q.desired),done:q.desired.done,autoNextLoad:recalculate,...(recalculate?{step:intent.step}:{}),...(recalculate&&source!==undefined?{trendSource:source}:{})};
 }
 const replayOrder=(a:QueuedSet,b:QueuedSet)=>a.createdAt-b.createdAt||a.key.localeCompare(b.key);
 function consecutiveSets(batch:readonly QueuedSet[]){
@@ -299,7 +306,8 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
      else if(atTail&&!q.predecessor?.otherSets)resumedVersion=confirmedPrefix(q,session,index)?.version;
     }
     const fresh=verified&&confirmedWrites===index;
-    const allowCalculation=resumedVersion!==undefined||(fresh&&(atTail||mixed?.get(q.occurrenceId)===q));
+    const allowCalculation=q.nextLoad?.trendSource!==undefined?fresh&&batch.length===1:
+      resumedVersion!==undefined||(fresh&&(atTail||mixed?.get(q.occurrenceId)===q));
     const next=await write(queuedSetPayload(q,session,allowCalculation,resumedVersion??active?.version));
     if(next.id!==session.id||next.status!=='active'||!(next.version>session.version))throw new Error('Unexpected workout revision');
     const outcome=matchQueuedSet(q,owner,next);

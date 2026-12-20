@@ -1959,6 +1959,34 @@ try{
  if(pain)console.log('PASS: offline pain blocked cross-exercise recommendations and persisted through sync.',language);
  else console.log(reconnectMidway?'PASS: independent next loads after reconnect and manual overrides in history.':'PASS: alternating offline exercises recovered four sets and one history entry after a lost receipt.',scenario,language);
  }
+ // A correction to set one can veto the increase from set three to four.
+ {
+  const prior=(await f.training.feed(client.userId)).active;
+  if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
+  program.items=[{...prescription,sets:4,weight:96}];
+  await f.training.savePlan(client.userId,program.items[0]);
+  let seed=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  for(const [setIndex,weight] of [100,98,96].entries()){
+   seed=await f.training.patch(client.userId,{id:seed.id,version:seed.version,action:'set',exerciseId:'bench',occurrenceId:'synthetic-slot',setIndex,weight,amount:8,actualRpe:setIndex?6:9,done:true,weightSource:'manual',autoNextLoad:true,step:0});
+  }
+  assert.equal(seed.items[0].results[3].weight,100.8);
+  const before=writes,mobile=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+  const entry=await mobile.newPage();
+  entry.on('pageerror',e=>errors.push(e.message));
+  await entry.goto(origin+'/?guide&lang='+language);
+  await entry.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,seed.id);
+  const rows=entry.locator('.set-line'),first=rows.first();
+  await first.locator('.completed-set-summary .set-edit').tap();
+  const effort=first.locator('.smart-set-fields input:not([type=range])').nth(3);
+  await effort.fill('6');
+  await effort.blur();
+  await entry.waitForFunction(()=>window.__sync.feed.active.items[0].results[0].actualRpe===6&&!window.__sync.busy);
+  const saved=(await f.training.feed(client.userId)).active,open=saved.items[0].results[3];
+  assert.deepEqual([writes-before,saved.completedSets,open.done,open.weight,open.weightSource],[1,3,false,96,'automatic']);
+  assert.equal(await rows.nth(3).locator('.smart-set-fields input:not([type=range])').first().inputValue(),'96');
+  await mobile.close();
+  console.log('PASS: autosaved first-set correction withdrew the stale increase on set four.',language);
+ }
  // A second tab can hold a pain report that is absent from the live tab's
  // form. After saving a correction, neither load preview may offer 105 kg.
  {
