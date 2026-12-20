@@ -42,7 +42,7 @@ test('purge covers every owned table, removes dependent records and only exact o
  // The steps grant needs a real, non-null source ID/generation.
  f.sql.prepare("INSERT INTO activity_connections(id,owner_id,platform,generation,status,timezone,created_at) VALUES('synthetic-grant-source',?,'healthkit','synthetic-grant-generation','connected','UTC','2026-12-20')").run(client.userId);
  // Seed each direct scope not already populated; defaults are left to the schema.
- for(const [table,col] of deletionScopes){if(table==='activity_background_grants')continue;if(f.sql.prepare(`SELECT COUNT(*) n FROM ${table} WHERE ${col}=?`).get(client.userId).n)continue;
+ for(const [table,col] of deletionScopes){if(table==='activity_background_grants'||table==='activity_steps_enrollments')continue;if(f.sql.prepare(`SELECT COUNT(*) n FROM ${table} WHERE ${col}=?`).get(client.userId).n)continue;
   const info=f.sql.prepare(`PRAGMA table_info(${table})`).all();const columns=info.filter(c=>c.name===col||c.notnull&&c.dflt_value===null);
   const values=columns.map(c=>c.name===col?client.userId:table==='appearance_preferences'&&c.name==='mode'?'dark':table==='appearance_preferences'&&c.name==='palette'?'blue':table==='workspace_clients'&&c.name==='state'?'archived':table==='workspace_messages'&&c.name==='author_role'?'trainee':table==='activity_cardio_weekly_goals'&&c.name==='author_role'?'owner':/integer|real/i.test(c.type)?12:crypto.randomUUID());
   f.sql.prepare(`INSERT INTO ${table}(${columns.map(c=>c.name).join(',')}) VALUES(${columns.map(()=>'?').join(',')})`).run(...values);
@@ -50,7 +50,11 @@ test('purge covers every owned table, removes dependent records and only exact o
  // A background grant has a strict credential shape and source binding; seed it
  // after consent/source fixtures so their invalidation triggers do not delete it.
  const source=f.sql.prepare('SELECT id,generation FROM activity_connections WHERE owner_id=?').get(client.userId);
- f.sql.prepare("INSERT INTO activity_background_grants(owner_id,token_hash,session_hash,connection_id,generation,platform,consent_revision,created_at,expires_at) VALUES(?,?,?,?,?,'healthkit','steps-background-v1',12,13)").run(client.userId,'a'.repeat(64),'b'.repeat(64),source.id,source.generation);
+ // Insert the reviewed-key fixture before its linked grant: the enrollment
+ // trigger deliberately invalidates any prior grant. Synthetic values only.
+ f.sql.prepare("INSERT INTO activity_steps_enrollments(id,owner_id,session_hash,connection_id,generation,platform,public_x,public_y,created_at,expires_at) VALUES('synthetic-pin',?,?,?,?,'healthkit',?,?,12,13)").run(client.userId,'b'.repeat(64),source.id,source.generation,'c'.repeat(43),'d'.repeat(43));
+ f.sql.prepare("INSERT INTO activity_background_grants(owner_id,token_hash,session_hash,connection_id,generation,platform,consent_revision,created_at,expires_at,enrollment_id) VALUES(?,?,?,?,?,'healthkit','steps-background-v1',12,13,'synthetic-pin')").run(client.userId,'a'.repeat(64),'b'.repeat(64),source.id,source.generation);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments WHERE owner_id=?').get(client.userId).n,1);
  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants WHERE owner_id=?').get(client.userId).n,1);
  const other=f.sql.prepare('SELECT * FROM training_access WHERE user_id=?').get(stranger.userId);
  const result=await f.store.execute(doctor,f.payload);assert.equal(result.state,'deleted');
