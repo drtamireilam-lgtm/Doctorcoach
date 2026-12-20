@@ -875,3 +875,63 @@ for(const [variant,draftIndex,pain,allow] of [
   assert.deepEqual(writes.map(p=>[p.setIndex,p.actualRpe,p.autoNextLoad]),[[1,9,allow]]);
  });
 }
+
+for(const [scale,manual] of [['rpe',false],['rir',false],['rir',true]])test('unfinished next target keeps the '+(manual?'manual':'automatic')+' load in '+scale,async t=>{
+ const f=platform(t);await f.connect();
+ await f.training.savePlan(client.userId,{...training.defaultPrescription('bench'),sets:2,reps:8,weight:100,targetRpe:8,effortScale:scale});
+ let session=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ const patch=async fields=>session=await f.training.patch(client.userId,{id:session.id,version:session.version,action:'set',exerciseId:'bench',amount:8,...fields});
+ await patch({setIndex:0,weight:100,done:true,actualRpe:8,autoNextLoad:true,step:2.5});
+ if(manual)await patch({setIndex:1,weight:99,weightSource:'manual',done:false});
+ const initial=manual?99:100,writes=[],cached=[];
+ t.mock.timers.enable({apis:['setTimeout']});
+ const controller={auth:'ready',busy:false,feed:{active:session,history:[]},
+  rememberSetDraft:(_item,_index,draft)=>cached.push(draft.weight),
+  patch:action=>{writes.push(patch(action));return writes.at(-1);}};
+ const render=setLine({effects:true});
+ render.options(session)(session.items[0],0).update({step:2.5});
+ const draw=()=>{
+  const controls=nodes(render({item:session.items[0],index:1,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();
+  return controls;
+ };
+ const target=()=>draw().find(n=>n.props?.slider&&n.props.target).props.entry;
+ const weight=()=>draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.value;
+ for(const raw of scale==='rpe'?['9','9,','9,5']:['0','0.','0.5']){
+  target().edit(raw);
+  assert.equal(weight(),initial,raw);
+  assert.equal(cached.at(-1),initial);
+  assert.ok(!draw().some(n=>n.props?.assessment?.state==='automatic'));
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,0);
+ }
+ target().blur();
+ assert.equal(weight(),manual?99:102.5);
+ t.mock.timers.tick(900);
+ assert.equal(writes.length,1);
+ await writes[0];
+ const item=(await f.training.feed(client.userId)).active.items[0],next=item.results[1];
+ assert.deepEqual([training.targetRpeForSet(item,1),next.actualRpe,next.done,next.weight,next.weightSource],
+  [9.5,null,false,manual?99:102.5,manual?'manual':'automatic']);
+});
+
+test('returning to the saved effort target before autosave reverses the draft load',t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const item={...training.defaultPrescription('bench'),sets:2,occurrenceId:'a',targetRpe:8,name:'Bench',results:[
+  {done:true,weight:100,amount:8,actualRpe:8},{done:false,weight:100,amount:8,weightSource:'automatic'}]};
+ const active={id:'active',status:'active',version:1,items:[item],before:0};
+ const controller={auth:'ready',busy:false,feed:{active,history:[]},patch:()=>assert.fail('the saved values are unchanged')};
+ const render=setLine({effects:true});
+ render.options(active)(item,0).update({step:2.5});
+ const draw=()=>{
+  const controls=nodes(render({item,index:1,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();
+  return controls;
+ };
+ const target=()=>draw().find(n=>n.props?.slider&&n.props.target).props.entry;
+ const weight=()=>draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.value;
+ target().select(9);
+ assert.equal(weight(),102.5);
+ target().edit('8');
+ target().blur();
+ assert.equal(weight(),100);
+ t.mock.timers.tick(1500);
+});

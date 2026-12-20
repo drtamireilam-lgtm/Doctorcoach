@@ -715,6 +715,33 @@ try{
  await firstRow.locator('.set-save').click();
  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
  assert.equal(await nextWeight.inputValue(),'105');
+ // A target prefix must not replace the load in the editor or its recovery draft.
+ {
+  const priorWrites=writes,target=nextRow.locator('.smart-set-fields input:not([type=range])').nth(2);
+  const checkPending=async()=>{
+   assert.equal(await nextWeight.inputValue(),'105');
+   assert.equal(await nextRow.locator('[data-load-state]').getAttribute('data-load-state'),'editing');
+   assert.equal(writes,priorWrites);
+  };
+  await target.fill('7');
+  await checkPending();
+  await target.fill(he?'7,':'7.');
+  await effortPage.waitForFunction(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.incompleteEffort==='target');
+  });
+  await checkPending();
+  await effortPage.reload();await ready();
+  await nextRow.locator('.unsaved-note').filter({hasText:he?'יש להשלים את ערך המאמץ':'Complete the effort entry'}).waitFor({timeout:5000});
+  await checkPending();
+  assert.ok(await nextRow.locator('.set-save').isDisabled());
+  await nextRow.locator('.set-entry-body > button.secondary').click();
+  await nextRow.locator('[data-load-state="automatic"]').waitFor({timeout:5000});
+  assert.equal(await target.inputValue(),'8');
+  assert.equal(await nextWeight.inputValue(),'105');
+  assert.equal(writes,priorWrites);
+  console.log('PASS: incomplete target kept the prior automatic load through reload and discard.',language);
+ }
  // A partial effort on an open set would block the previous set's load correction.
  {
   const priorWrites=writes,actual=nextRow.locator('.smart-set-fields input:not([type=range])').nth(3);

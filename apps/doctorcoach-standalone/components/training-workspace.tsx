@@ -327,9 +327,16 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const draft=refresh?mergeSetDraft(base,fresh,edits):edits;
   if(refresh){setBase(fresh);setDraft(draft);}
   const targetInput=useSetEffortInput(draft.targetRpe,item.effortScale,
-    (targetRpe,typing)=>recalculateDraft({...draft,targetRpe},incoming.enabled,false,{...review,reviewTarget:typing}),
+    (targetRpe,typing)=>{
+      // Reverting a target before its autosave also undoes its provisional
+      // load. A manual weight or a recorded effort belongs to the trainee.
+      const undo=typing&&targetRpe===savedTarget&&draft.targetRpe!==savedTarget&&
+        draft.weightSource==='automatic'&&draft.actualRpe==null&&draft.amount===saved.amount;
+      const next=undo?{...draft,targetRpe,weight:saved.weight,weightSource:saved.weightSource}:{...draft,targetRpe};
+      recalculateDraft(next,incoming.enabled,false,{...review,reviewTarget:typing});
+    },
     ()=>editDraft(draft,true),
-    ()=>{if(review.reviewTarget)editDraft(draft,false,actualInput.blocked,{...review,reviewTarget:false});});
+    ()=>{if(review.reviewTarget)recalculateDraft(draft,incoming.enabled,false,{...review,reviewTarget:false});});
   const actualInput=useSetEffortInput(draft.actualRpe,item.effortScale,
     (actualRpe,typing)=>editDraft({...draft,actualRpe},targetInput.blocked,false,{...review,reviewActual:typing}),
     ()=>editDraft(draft,targetInput.blocked,true),
@@ -392,8 +399,10 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const mixedUnits=step>0&&stepUnit!==displayUnit;
   const selectedStep=mixedUnits?step+' '+stepUnit:String(step);
   const stepLabel=english?'Equipment increment':'מדרגת משקל זמינה';
+  // A typed 0 may be the start of 0.5 RIR. Keep the prior weight in both
+  // the field and the recovery draft until blur or a deliberate slider choice.
   const recalculateDraft=(next:typeof draft,enabled=incoming.enabled,targetBlocked:boolean=targetInput.blocked,checks=review):void=>
-    editDraft(automaticSetDraft(item,index,loadContext,next,enabled&&!checks.reviewAmount&&!syncBlocked,incomingStep),targetBlocked,actualInput.blocked,checks);
+    editDraft(automaticSetDraft(item,index,loadContext,next,enabled&&!targetBlocked&&!checks.reviewTarget&&!checks.reviewAmount&&!syncBlocked,incomingStep),targetBlocked,actualInput.blocked,checks);
   function changeAmount(amount:number|null,typing:boolean,raw=''){
     setAmountText(amount===null?raw:'');
     typingAmount.current=typing;
@@ -410,7 +419,9 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const deload=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&controller.auth==='ready'&&(draft.painDuring??0)===0?trainingDeloadSignal(item,active,controller.feed.history):null;
   const firstIncomplete=item.results.findIndex(r=>!r.done);
   const assessLoad=!!active&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps';
-  let pendingLoad=assessLoad&&isNext&&!review.reviewAmount&&!syncBlocked?pendingSetLoadStatus(item,index,loadContext,draft,incomingStep,incoming.stepSelected?'selected':'unknown'):null;
+  const showLoad=assessLoad&&isNext&&!review.reviewAmount&&!syncBlocked;
+  const editingTarget=showLoad&&draft.weightSource==='automatic'&&draft.actualRpe==null&&(targetInput.blocked||review.reviewTarget);
+  let pendingLoad=showLoad&&!editingTarget?pendingSetLoadStatus(item,index,loadContext,draft,incomingStep,incoming.stepSelected?'selected':'unknown'):null;
   // The projection includes device-only efforts, but leaves the next
   // weight untouched until the server confirms the performed sets.
   // Alternating exercises each have an open set, even when the guide
@@ -574,6 +585,9 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
    {voiceOpen&&<SetVoiceInput anchor={workoutSetAnchor(active.id,item,index)} stale={voiceStale} onPendingChange={onVoicePending} english={english} index={index} name={item.name} unit={item.unit} displayUnit={displayUnit} perSide={item.load?.basis==='per-side'} scale={item.effortScale} busy={rowBusy} onClose={closeVoice} onApply={applyVoice}/>}
    <div className="set-entry-body" id={entryId} ref={entryBody} hidden={compactSaved||compactUpcoming} onFocusCapture={()=>{focusWasInEntry.current=true;}} onBlurCapture={e=>{if(e.relatedTarget&&!e.currentTarget.contains(e.relatedTarget as Node))focusWasInEntry.current=false;}}>
    {isNext&&<strong className="next-set-badge">הסט הבא לביצוע</strong>}
+   {editingTarget&&<div className="dc-pending-load" data-no-translate data-load-state="editing" role="status">
+    {english?'Check the effort target before using this load.':'יש לבדוק את יעד המאמץ לפני שימוש במשקל הזה.'}
+   </div>}
    {pendingLoad&&<PendingSetLoad assessment={pendingLoad} deviceOnly={syncBlocked} disabled={entryBusy||hasOtherDraft||!!recovered} onRefresh={()=>{if(active)recalculateDraft(draft,true);}}/>}
    {deload&&<TrainingDeload signal={deload} scale={item.effortScale}/>}
    {opening&&<SessionOpeningLoad trend={opening} scale={item.effortScale} disabled={entryBusy||hasOtherDraft||!!recovered||controller.auth!=='ready'} onApply={()=>{if(!active||dirty||hasOtherDraft||recovered||entryBusy)return;const fresh=sessionOpeningLoad(item,active,controller.feed.history);if(fresh.weight!==null&&fresh.weight===opening.weight)editDraft({...draft,weight:fresh.weight,weightSource:'manual'});}}/>}
