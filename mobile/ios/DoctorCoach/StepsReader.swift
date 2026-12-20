@@ -22,14 +22,19 @@ final class StepsReader {
         for offset in (-6...0) {
             let start = calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: now))!
             let end = calendar.date(byAdding: .day, value: 1, to: start)!
-            let predicate = HKQuery.predicateForSamples(withStart: start, end: min(end, now), options: .strictStartDate)
-            let quantity: HKQuantity? = try await withCheckedThrowingContinuation { continuation in
-                let query = HKStatisticsQuery(quantityType: steps, quantitySamplePredicate: predicate, options: .cumulativeSum) { _, result, error in
-                    if let error { continuation.resume(throwing: error) }
-                    else { continuation.resume(returning: result?.sumQuantity()) }
+            let queryEnd = min(end, now)
+            // A zero-length interval at local midnight is not an observed zero.
+            let quantity: HKQuantity?
+            if start < queryEnd {
+                let predicate = HKQuery.predicateForSamples(withStart: start, end: queryEnd, options: .strictStartDate)
+                quantity = try await withCheckedThrowingContinuation { continuation in
+                    let query = HKStatisticsQuery(quantityType: steps, quantitySamplePredicate: predicate, options: .cumulativeSum) { _, result, error in
+                        if let error { continuation.resume(throwing: error) }
+                        else { continuation.resume(returning: result?.sumQuantity()) }
+                    }
+                    store.execute(query)
                 }
-                store.execute(query)
-            }
+            } else { quantity = nil }
             days.append(["date": dateFormatter.string(from: start), "timezone": zone.identifier,
                 "startAt": formatter.string(from: start), "endAt": formatter.string(from: end),
                 "steps": quantity.map { NSNumber(value: $0.doubleValue(for: .count())) as Any } ?? NSNull(),
