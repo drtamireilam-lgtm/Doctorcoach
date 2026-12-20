@@ -122,7 +122,7 @@ function finishStatus(attempt:FinishAttempt,saved:TrainingSession){
     (attempt.feedback?.note??'')!==(saved.finishFeedback?.note??''))return 'different';
  return saved.version===attempt.version+1?'confirmed':'updated';
 }
-type ExerciseReviewReason='draft'|'unavailable'|'queued'|'pain';
+type ExerciseReviewReason='trend'|'draft'|'unavailable'|'queued'|'pain';
 type DraftRevision=Pick<CachedSetDraft,'key'|'revision'>;
 function sessionDraftMode(ownerId:string,session:TrainingSession,record:CachedSetDraft){
  const item=session.items.find(i=>planItemKey(i)===record.occurrenceId&&i.exerciseId===record.exerciseId);
@@ -139,6 +139,22 @@ function hasPendingPain(owner:string,session:TrainingSession,stored:CachedSetDra
   return mode==='restore'||mode==='conflict';
  };
  return stored.some(positive)||Object.values(local).some(positive);
+}
+// nextSetLoad uses two earlier performances to decide whether an increase
+// is allowed. A correction can be waiting in another tab even when the
+// source and destination look clean here.
+function inLoadTrend(record:SetDraftContext,exerciseId:string,occurrenceId:string,index:number){
+ return index>=2&&record.exerciseId===exerciseId&&record.occurrenceId===occurrenceId&&
+  (record.setIndex===index-2||record.setIndex===index-1);
+}
+function hasPendingTrend(owner:string,session:TrainingSession,exerciseId:string,occurrenceId:string,index:number,stored:CachedSetDraft[],local:Record<string,CachedSetDraft>){
+ if(index<2)return false;
+ const pending=(draft:CachedSetDraft)=>{
+  if(!inLoadTrend(draft,exerciseId,occurrenceId,index))return false;
+  const mode=sessionDraftMode(owner,session,draft);
+  return mode==='restore'||mode==='conflict';
+ };
+ return stored.some(pending)||Object.values(local).some(pending);
 }
 export function useTraining() {
  const [split,setSplit]=useState<ProgramSplit|null>(null),[selectedPlanDay,setSelectedPlanDay]=useState('1');
@@ -198,8 +214,16 @@ export function useTraining() {
         loadWorkoutDrafts(ownerId,session.id,'if-supported'),
         checkQueue?queuedWorkoutSets(ownerId,'if-supported'):[]
       ]);
-      if(queue.some(q=>q.key===key||(q.ownerId===ownerId&&q.sessionId===session.id&&(q.desired.painDuring??0)>0)))return false;
+      const pending=queue.filter(q=>q.ownerId===ownerId&&q.sessionId===session.id);
+      if(pending.some(q=>q.key===key||(q.desired.painDuring??0)>0))return false;
       if(pendingDrafts.current[key]||hasPendingPain(ownerId,session,drafts,pendingDrafts.current))return false;
+      if(index>=2&&(pending.some(q=>inLoadTrend(q,exerciseId,occurrenceId,index))||
+         hasPendingTrend(ownerId,session,exerciseId,occurrenceId,index,drafts,pendingDrafts.current))){
+        if(currentServer.current.ownerId===ownerId&&currentServer.current.session?.id===session.id){
+          setReview({sessionId:session.id,occurrenceId,reason:'trend'});
+        }
+        return false;
+      }
       const draft=drafts.find(d=>d.key===key);
       if(!draft)return true;
       // Retire a matching receipt before a new recommendation changes its base.
@@ -497,7 +521,10 @@ export function useTraining() {
         }
         if(changesSet&&affected){
           const owner=feed.ownerId,edits=await loadWorkoutDrafts(owner,session.id,'if-supported');
-          if(action.action==='nextLoad'&&hasPendingPain(owner,session,edits,pendingDrafts.current))return reviewChange('pain');
+          if(action.action==='nextLoad'){
+            if(hasPendingPain(owner,session,edits,pendingDrafts.current))return reviewChange('pain');
+            if(hasPendingTrend(owner,session,affected.exerciseId,planItemKey(affected),Number(action.setIndex),edits,pendingDrafts.current))return reviewChange('trend');
+          }
           const atRisk=edits.some(draft=>{
             if(draft.occurrenceId!==planItemKey(affected))return false;
             if(action.action==='removeSet'&&draft.setIndex!==affected.results.length-1)return false;

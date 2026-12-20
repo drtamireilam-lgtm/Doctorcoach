@@ -15,8 +15,8 @@ import {readTrainingBootstrap} from '../lib/training-bootstrap.ts';
 import {platform,client,coach} from './platform-db.mjs';
 const source=ts.transpileModule(readFileSync(new URL('../hooks/use-training.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 function device(){const records=new Map();return {records,async queueWorkoutSet(q){if(records.has(q.key))return false;records.set(q.key,structuredClone(q));return true;},async queuedWorkoutSets(owner){return [...records.values()].filter(q=>q.ownerId===owner).map(q=>structuredClone(q));},async acknowledgeQueuedSet(q){const old=records.get(q.key);if(old&&old.revision!==q.revision)return false;records.delete(q.key);return true;}};}
-async function server(t,targetRpe=8,extra){
- const f=platform(t);await f.connect();const prescription={...training.defaultPrescription('bench'),sets:3,reps:8,weight:20,targetRpe,occurrenceId:'slot'};
+async function server(t,targetRpe=8,extra,sets=3){
+ const f=platform(t);await f.connect();const prescription={...training.defaultPrescription('bench'),sets,reps:8,weight:20,targetRpe,occurrenceId:'slot'};
  if(Array.isArray(targetRpe)){
   prescription.targetRpe=targetRpe[0];prescription.targetRpes=targetRpe;
   await f.care.assign(coach,client.userId,{id:randomUUID(),title:'Synthetic plan',items:[prescription]});
@@ -1433,6 +1433,64 @@ for(const variant of ['reconnect','lost response','live','autosave','explicit','
   assert.equal(active.completedSets,1);
   assert.equal(storage.records.size,0);
   assert.equal(s.state.writes,initial+(variant==='explicit'?0:1));
+ });
+}
+
+for(const variant of ['live','autosave','explicit','memory','reconnect','lost response','queued','manual','synced','outside trend','other owner']){
+ test('an unresolved RPE correction in the three-set trend protects the next load: '+variant,async t=>{
+  const offset=variant==='outside trend'?1:0;
+  const s=await server(t,8,undefined,4+offset),storage=device();
+  let edits=[];
+  storage.loadWorkoutDrafts=async()=>edits;
+  const view=mount(s,storage);
+  await view().refresh();
+  // At RPE 9 the first estimate is below the second. Correcting it to 6
+  // produces three declining estimates and vetoes the proposed increase.
+  await view().patch({...action(0,100),actualRpe:9});
+  if(offset)await view().patch({...action(1,100),actualRpe:9});
+  await view().patch({...action(1+offset,98),actualRpe:6});
+  const third={...action(2+offset,96),actualRpe:6,autoNextLoad:true,step:0};
+  if(['autosave','explicit','queued'].includes(variant))await view().patch({...third,autoNextLoad:false,actualRpe:variant==='explicit'?6:8});
+  if(variant==='manual')await view().patch({...action(3,93.125),done:false,actualRpe:null});
+  const session=view().feed.active,item=session.items[0],base={...item.results[0],targetRpe:8};
+  const ctx={ownerId:variant==='other owner'?'different':client.userId,sessionId:session.id,exerciseId:'bench',occurrenceId:'slot',setIndex:0};
+  const fields={...base,actualRpe:variant==='synced'?9:6};
+  const before=s.state.writes;
+  const reconnect=['reconnect','lost response'].includes(variant);
+  if(reconnect){
+   s.state.offline=true;await view().refresh();await view().patch(third);
+   assert.equal(storage.records.size,1);
+   s.state.offline=false;
+  }
+  if(variant==='queued'){
+   const q=domain.prepareQueuedSet(client.userId,session,{...action(0,100),actualRpe:6});
+   await storage.queueWorkoutSet(q);
+  }else if(variant==='memory')await view().rememberSetDraft(item,0,fields,base);
+  else edits=[drafts.makeWorkoutDraft(ctx,base,fields)];
+  if(reconnect){
+   s.state.loseResponse=variant==='lost response';
+   const restored=mount(s,storage);
+   await restored().refresh();await restored().refresh();
+   assert.equal(storage.records.size,0);
+  }else if(variant==='explicit'){
+   assert.equal(await view().patch({action:'nextLoad',exerciseId:'bench',occurrenceId:'slot',setIndex:2,step:0}),null);
+   assert.equal(view().exerciseReview(item),'trend');
+  }else await view().patch(third,['autosave','queued'].includes(variant)?()=>{}:undefined);
+  const active=(await s.f.training.feed(client.userId)).active;
+  const results=active.items[0].results,next=results[3+offset];
+  assert.deepEqual([results[0].actualRpe,results[2+offset].actualRpe,active.completedSets],[9,6,3+offset]);
+  const clear=['synced','outside trend','other owner'].includes(variant);
+  assert.equal(next.weight,variant==='manual'?93.125:clear?100.8:20);
+  assert.equal(next.weightSource,variant==='manual'?'manual':clear?'automatic':undefined);
+  assert.equal(s.state.writes,before+(variant==='explicit'?0:1));
+  if(!reconnect)assert.equal(view().exerciseReview(item),clear?undefined:'trend');
+  if(variant==='live'){
+   const editor=mount(s,storage);
+   await editor().refresh();
+   await editor().patch({...action(0,100),actualRpe:6});
+   await editor().patch({action:'nextLoad',exerciseId:'bench',occurrenceId:'slot',setIndex:2,step:0});
+   assert.equal(editor().feed.active.items[0].results[3].weight,96);
+  }
  });
 }
 
