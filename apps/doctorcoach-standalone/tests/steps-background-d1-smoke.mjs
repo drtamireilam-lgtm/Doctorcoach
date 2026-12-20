@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {authStore} from '../standalone/auth-store.ts';
 import {authGateway,sessionCookie} from '../standalone/gateway.ts';
 import {stepsGrantStore} from '../standalone/steps-grants.ts';
+import {stepsEnrollmentStore} from '../standalone/steps-enrollments.ts';
 import {activityStore} from '../lib/activity-store.ts';
 import {CONSENT_REVISION} from '../lib/intake.ts';
 import {digest} from '../standalone/crypto.ts';
@@ -40,7 +41,7 @@ try{
  },async authenticate(token){return tokens.get(token)??null;},async refresh(){throw Error('not needed');},async logout(token){tokens.delete(token);}};
  const settings={origin:'https://synthetic.example.test',legacyIssuer:'synthetic-old',encryptionKey:Buffer.alloc(32,7).toString('base64'),allowNewAccounts:true,reservedEmails:[]};
  const auth=authStore(db,provider,settings);
- const activity=activityStore(db),grants=stepsGrantStore(db,auth);
+ const activity=activityStore(db),grants=stepsGrantStore(db,auth,false);
  async function fixture(platform){
   const email=crypto.randomUUID()+'@example.test',challenge=await auth.send(email,email),s=await auth.verify(challenge.challenge,'123456'),owner=await auth.register(s.sid);
   for(const id of ['terms','privacy','health','team'])await db.prepare('INSERT INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,?,?,1,?)').bind(crypto.randomUUID(),owner.userId,id,CONSENT_REVISION,'2026-01-01').run();
@@ -73,20 +74,21 @@ try{
  const raced=stepsGrantStore({...db,prepare:db.prepare.bind(db),async batch(statements){
   if(race){race=false;await db.prepare('UPDATE activity_connections SET enabled=0 WHERE id=?').bind(a.c.id).run();}
   return db.batch(statements);
- }},auth);
+ }},auth,false);
  await assert.rejects(raced.syncSnapshot(a.grant.token,next));assert.equal((await db.prepare('SELECT revision FROM activity_connections WHERE id=?').bind(a.c.id).first()).revision,2);
  assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_step_days WHERE owner_id=?').bind(a.owner.userId).first()).n,2);
  assert.equal((await activity.feed(b.owner)).days[0].steps,200);
  // Route through the real gateway into actual local D1, with the opt-in
  // enabled only for this in-process synthetic isolated LAB fixture.
  const c=await fixture('healthkit'),e=await fixture('healthkit');
- const keyPairs=new Map(),pins=[];
- for(const account of [c,e,b]){
+ const keyPairs=new Map(),enrollment=stepsEnrollmentStore(db,auth);
+ async function enroll(account){
   const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
   keyPairs.set(account.owner.userId,pair.privateKey);
-  pins.push({ownerId:account.owner.userId,platform:account.c.platform,publicKey:await crypto.subtle.exportKey('jwk',pair.publicKey),expiresAt:Date.now()+7200000});
+  const session=await auth.bindStepsSession(account.sid),connection=(await activity.feed(account.owner)).connection;
+  return enrollment.provision(session,{...account.req,version:connection.version,platform:connection.platform,publicKey:await crypto.subtle.exportKey('jwk',pair.publicKey),expiresAt:Date.now()+1800000,reviewed:true});
  }
- const gateway=authGateway(db,provider,{...settings,isolatedStaging:true,stepsBackgroundApiEnabled:true,stepsNativePins:pins});
+ const gateway=authGateway(db,provider,{...settings,isolatedStaging:true,stepsBackgroundApiEnabled:true});
  const call=(op,body,headers)=>gateway.handle(new Request(settings.origin+'/api/native-steps/'+op,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)}),async()=>{throw Error('Steps request escaped the dedicated gateway');});
  const session=sid=>({origin:settings.origin,'sec-fetch-site':'same-origin',cookie:sessionCookie+'='+sid});
  const nativeSession=sid=>({cookie:sessionCookie+'='+sid});
@@ -99,6 +101,9 @@ try{
   body.signature=Buffer.from(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},keyPairs.get(account.owner.userId),bytes)).toString('hex');
   return {body,token};
  }
+ // An internal synthetic grant is never a runtime HTTP capability.
+ assert.equal((await call('snapshot',first,bearer(c.grant.token))).status,401);
+ for(const account of [c,e,b])await enroll(account);
  const signed=await claim(c);
  assert.equal((await call('grant',signed.body,session(c.sid))).status,403);
  // Competing claims for the same connection version: exactly one may activate.
@@ -149,9 +154,11 @@ try{
  assert.deepEqual(bAfter.connection,{...bBefore.connection,status:'permission-required',version:bBefore.connection.version+1});
  assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_background_grants WHERE owner_id=?').bind(b.owner.userId).first()).n,0);
  assert.equal((await call('snapshot',androidNext,bearer(androidGrant))).status,401);
- const d=await fixture('healthkit'),dBefore=await activity.feed(d.owner);
- assert.equal((await call('status',{revision:0,status:'permission-required'},bearer(d.grant.token))).status,400);
- const dStatus=await call('status',{revision:0,status:'no-readable-data'},bearer(d.grant.token));
+ const d=await fixture('healthkit');await enroll(d);const dClaim=await claim(d);
+ assert.equal((await call('grant',dClaim.body,nativeSession(d.sid))).status,200);
+ const dBefore=await activity.feed(d.owner);
+ assert.equal((await call('status',{revision:0,status:'permission-required'},bearer(dClaim.token))).status,400);
+ const dStatus=await call('status',{revision:0,status:'no-readable-data'},bearer(dClaim.token));
  assert.equal(dStatus.status,200);assert.deepEqual(await dStatus.json(),{revoked:true});
  const dAfter=await activity.feed(d.owner);
  assert.deepEqual(dAfter.connection,{...dBefore.connection,status:'no-readable-data',version:dBefore.connection.version+1});
@@ -170,6 +177,23 @@ try{
  assert.equal((await call('grant',eSigned.body,nativeSession(e.sid))).status,409);
  assert.equal((await call('snapshot',first,bearer(newest.token))).status,401);
  assert.deepEqual(await activity.feed(e.owner),eBefore);
+ // Pin revocation between live authorization and the D1 mutation must deny
+ // the queued update without changing the previous daily observations.
+ const rAccount=await fixture('healthkit'),rPin=await enroll(rAccount),rClaim=await claim(rAccount);
+ assert.equal((await call('grant',rClaim.body,nativeSession(rAccount.sid))).status,200);
+ const rBefore=await activity.feed(rAccount.owner),rSession=await auth.bindStepsSession(rAccount.sid);
+ const raceStore=stepsGrantStore({...db,prepare:db.prepare.bind(db),async batch(statements){
+  await enrollment.revoke(rSession,rPin.id);
+  return db.batch(statements);
+ }},auth);
+ await assert.rejects(raceStore.syncSnapshot(rClaim.token,first));
+ assert.deepEqual(await activity.feed(rAccount.owner),rBefore);
+ assert.equal((await call('snapshot',first,bearer(rClaim.token))).status,401);
+ const stalePinClaim=await claim(rAccount);
+ await enroll(rAccount);
+ assert.equal((await call('grant',stalePinClaim.body,nativeSession(rAccount.sid))).status,401);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_background_grants WHERE owner_id=?').bind(rAccount.owner.userId).first()).n,0);
+ console.log('PASS actual local D1 enrollment: runtime denies unregistered grant, reviewed key provisioning, atomic revocation during upload, rotation denies old proof, no observation mutation.');
  console.log('PASS actual local D1 read status and release: stale revision denial, Android permission loss, HealthKit privacy, atomic grant removal, previous totals preserved, rotated-token isolation and provider-outage release.');
  console.log('PASS actual local D1 HTTP: gated gateway, browser denial, signed digest-only handoff, concurrent single-use issuance, atomic failed rotation rollback, replay denial after release, exact Bearer upload on both platforms, owner injection/cookie denial, idempotency, isolated revoke.');
  console.log('PASS actual local D1: both platform aggregates; idempotent retry; conflicting revision; cross-owner denial; zero and null; rollback; disconnect race; independent owner.');

@@ -3,7 +3,6 @@ import {TrainingError} from '../lib/training.ts';
 import {record} from '../lib/activity.ts';
 import {stepsGrantStore} from './steps-grants.ts';
 import type {authStore} from './auth-store.ts';
-import type {StepsNativePin} from './steps-native-proof.ts';
 
 const root='/api/native-steps';
 const routes={grant:root+'/grant',revoke:root+'/revoke',snapshot:root+'/snapshot',status:root+'/status',release:root+'/release'};
@@ -80,8 +79,8 @@ async function limitIp(db:D1Database,op:keyof typeof routes,req:Request,now:()=>
  if(!row||row.count>max)throw new AuthFailure(429);
 }
 
-export function stepsHttp(db:D1Database,auth:ReturnType<typeof authStore>,settings:{origin:string;enabled:boolean;now:()=>number;rateSecret:string;nativePins?:readonly StepsNativePin[]}){
- const grants=stepsGrantStore(db,auth);
+export function stepsHttp(db:D1Database,auth:ReturnType<typeof authStore>,settings:{origin:string;enabled:boolean;now:()=>number;rateSecret:string}){
+ const grants=stepsGrantStore(db,auth,true);
  return async(req:Request,sid:string)=>{
   const url=new URL(req.url);
   if(!settings.enabled||url.protocol!=='https:')return rejected(404);
@@ -111,9 +110,8 @@ export function stepsHttp(db:D1Database,auth:ReturnType<typeof authStore>,settin
     if(req.headers.has('origin')||req.headers.has('referer')||Array.from(req.headers.keys()).some(k=>k.startsWith('sec-fetch-')))throw new AuthFailure(403);
     if(req.headers.has('authorization'))throw new AuthFailure(400);
     if(!sid)throw new AuthFailure(401);
-    if(!settings.nativePins?.length)throw new AuthFailure(503);
     await limitIp(db,op,req,settings.now,settings.rateSecret);
-    return reply(200,await grants.issueNative(sid,await boundedJson(req,maxBytes.control),settings.origin,settings.nativePins,settings.now));
+    return reply(200,await grants.issueNative(sid,await boundedJson(req,maxBytes.control),settings.origin,settings.now));
    }
    // Browser revocation remains same-origin and requires the verified cookie.
    if(req.headers.get('origin')!==settings.origin||

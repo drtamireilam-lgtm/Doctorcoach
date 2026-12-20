@@ -7,16 +7,15 @@ import {authPage} from './page.ts';
 import {signLink,random} from './crypto.ts';
 import {oauthFlow,oauthCookie,oauthCookieValue,isSocialProvider} from './oauth.ts';
 import {stepsHttp,isStepsPath,carriesStepsBearer,rejectStepsBearer} from './steps-http.ts';
-import type {StepsNativePin} from './steps-native-proof.ts';
 export const sessionCookie='__Host-dc_session',challengeCookie='__Host-dc_challenge';
 export function cookie(request:Request,name:string){const matches=(request.headers.get('cookie')??'').split(';').map(x=>x.trim()).filter(x=>x.startsWith(name+'='));return matches.length===1?matches[0].slice(name.length+1):'';}
 export function safeReturn(value:string|null){if(!value||!value.startsWith('/')||value.startsWith('//'))return '/';try{const u=new URL(value,'https://app.local');if(u.origin!=='https://app.local'||/^\/(auth(?:\/|$)|sign(?:in|out)-with-chatgpt|callback)/.test(u.pathname))return '/';return u.pathname+u.search+u.hash;}catch{return '/';}}
 export function sanitize(request:Request){const h=new Headers(request.headers);for(const key of Array.from(h.keys()))if(key.toLowerCase().startsWith('oai-authenticated-')||key.toLowerCase().startsWith('x-dc-identity-'))h.delete(key);return new Request(request,{headers:h});}
 function setCookie(name:string,value:string,maxAge:number){return `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;}
-export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSettings&{externalPrivateKey?:JsonWebKey;legacyLinkUrl?:string;isolatedStaging?:boolean;stepsBackgroundApiEnabled?:boolean;stepsNativePins?:readonly StepsNativePin[];userManagementEnabled?:boolean;managementConfig?:ProgramAuthorConfig}){
+export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSettings&{externalPrivateKey?:JsonWebKey;legacyLinkUrl?:string;isolatedStaging?:boolean;stepsBackgroundApiEnabled?:boolean;userManagementEnabled?:boolean;managementConfig?:ProgramAuthorConfig}){
  const store=authStore(db,provider,settings),origin=new URL(settings.origin).origin;
  const flow=oauthFlow(settings.encryptionKey,origin,settings.now??Date.now);
- const steps=stepsHttp(db,store,{origin,enabled:settings.isolatedStaging===true&&settings.stepsBackgroundApiEnabled===true,now:settings.now??Date.now,rateSecret:settings.encryptionKey,nativePins:settings.stepsNativePins});
+ const steps=stepsHttp(db,store,{origin,enabled:settings.isolatedStaging===true&&settings.stepsBackgroundApiEnabled===true,now:settings.now??Date.now,rateSecret:settings.encryptionKey});
  const linkUrl=settings.legacyLinkUrl?new URL(settings.legacyLinkUrl):null;
  if(linkUrl&&(linkUrl.protocol!=='https:'||linkUrl.username||linkUrl.password||linkUrl.search||linkUrl.hash||linkUrl.origin===origin))throw new Error('Invalid legacy bridge URL');
  const capabilities={canRegister:settings.allowNewAccounts,linkingReady:!!(linkUrl&&settings.externalPrivateKey&&settings.legacyPublicKey)};

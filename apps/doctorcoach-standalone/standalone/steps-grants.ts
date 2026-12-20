@@ -1,13 +1,14 @@
 import {digest} from './crypto.ts';
-import {parseNativeClaim,verifyNativeClaim,type StepsNativePin} from './steps-native-proof.ts';
+import {parseNativeClaim,verifyNativeClaim} from './steps-native-proof.ts';
 import {AuthFailure} from './provider.ts';
+import {stepsEnrollmentStore,stepsEnrollmentPredicate} from './steps-enrollments.ts';
 import {type authStore,type StepsSessionProof} from './auth-store.ts';
 import {healthConsentGuard} from '../lib/consent-server.ts';
 import {record,integer,timezone,parseDays,fail,type ActivityPlatform} from '../lib/activity.ts';
 
 const consentRevision='steps-background-v1';
 const dbNow="(CAST(strftime('%s','now') AS INTEGER)*1000+CAST(substr(strftime('%f','now'),4,3) AS INTEGER))";
-type GrantRow={owner_id:string;token_hash:string;session_hash:string;connection_id:string;generation:string;platform:ActivityPlatform;expires_at:number};
+type GrantRow={owner_id:string;token_hash:string;session_hash:string;connection_id:string;generation:string;platform:ActivityPlatform;expires_at:number;enrollment_id:string|null};
 // Neither this proof nor its backing session proof is serialized to clients.
 type GrantProof=Readonly<{ownerId:string;connectionId:string;generation:string;platform:ActivityPlatform}>;
 type Auth=Pick<ReturnType<typeof authStore>,'bindStepsSession'|'verifyStepsSession'|'stepsSessionGuard'>;
@@ -19,23 +20,27 @@ const validId=(v:unknown):string=>{
 
 // Internal grant store: the public transport only calls issueNative(), which
 // requires an enrolled-key signature and native-generated secret digest.
-export function stepsGrantStore(db:D1Database,auth:Auth){
+export function stepsGrantStore(db:D1Database,auth:Auth,requireEnrollment=true){
+ const enrollments=stepsEnrollmentStore(db,auth);
  const proofs=new WeakMap<GrantProof,{row:GrantRow;session:StepsSessionProof}>();
  function writeGuard(p:GrantProof,ownerId:string,connectionId:string,generation:string){
   const entry=proofs.get(p);
-  if(!entry||p.ownerId!==ownerId||p.connectionId!==connectionId||p.generation!==generation)throw new AuthFailure(401);
+  if(!entry||(requireEnrollment&&!entry.row.enrollment_id)||p.ownerId!==ownerId||p.connectionId!==connectionId||p.generation!==generation)throw new AuthFailure(401);
   const {row,session}=entry,s=auth.stepsSessionGuard(session,ownerId),consent=healthConsentGuard(ownerId);
   return {sql:`(${s.sql}) AND (${consent.sql}) AND EXISTS(
     SELECT 1 FROM activity_background_grants g JOIN activity_connections c
       ON c.id=g.connection_id AND c.owner_id=g.owner_id AND c.generation=g.generation AND c.platform=g.platform
     WHERE g.owner_id=? AND g.token_hash=? AND g.session_hash=? AND g.connection_id=? AND g.generation=? AND g.platform=?
-    AND g.consent_revision=? AND g.expires_at>${dbNow} AND c.enabled=1 AND c.status='connected')`,
-   args:[...s.args,...consent.args,ownerId,row.token_hash,session.sessionHash,connectionId,generation,row.platform,consentRevision]};
+    AND g.consent_revision=? AND g.enrollment_id IS ? AND (g.enrollment_id IS NULL OR EXISTS(
+      SELECT 1 FROM activity_steps_enrollments e WHERE e.id=g.enrollment_id AND e.owner_id=g.owner_id AND e.session_hash=g.session_hash
+      AND e.connection_id=g.connection_id AND e.generation=g.generation AND e.platform=g.platform AND e.expires_at>${dbNow}))
+    AND g.expires_at>${dbNow} AND c.enabled=1 AND c.status='connected')`,
+   args:[...s.args,...consent.args,ownerId,row.token_hash,session.sessionHash,connectionId,generation,row.platform,consentRevision,row.enrollment_id]};
  }
  async function authorize(token:string){
    if(!validToken(token))throw new AuthFailure(401);
    const row=await db.prepare(`SELECT * FROM activity_background_grants WHERE token_hash=? AND expires_at>${dbNow}`).bind(await digest(token)).first<GrantRow>();
-   if(!row)throw new AuthFailure(401);
+   if(!row||(requireEnrollment&&!row.enrollment_id))throw new AuthFailure(401);
    const session=await auth.verifyStepsSession(row.session_hash,row.owner_id);
    const p=Object.freeze({ownerId:row.owner_id,connectionId:row.connection_id,generation:row.generation,platform:row.platform});
    proofs.set(p,{row,session});
@@ -46,10 +51,11 @@ export function stepsGrantStore(db:D1Database,auth:Auth){
  return {
   // Synthetic/internal issuance above the transport boundary is not public.
   // Native transport MUST use a signed digest from an explicitly pinned device.
-  async issueNative(sid:string,input:unknown,origin:string,pins:readonly StepsNativePin[],now:()=>number){
-   if(!pins.length)throw new AuthFailure(503);
+  async issueNative(sid:string,input:unknown,origin:string,now:()=>number){
    const p=parseNativeClaim(input),session=await auth.bindStepsSession(sid),owner=session.ownerId;
-   const pinExpiry=await verifyNativeClaim(p,origin,session.sessionHash,owner,pins,now());
+   const pin=await enrollments.find(session,p.platform,p.connectionId,p.generation);
+   if(!pin)throw new AuthFailure(401);
+   const pinExpiry=await verifyNativeClaim(p,origin,session.sessionHash,owner,[pin],now()),e=stepsEnrollmentPredicate(pin);
    const s=auth.stepsSessionGuard(session,owner),consent=healthConsentGuard(owner);
    // Consume the exact signed connection version in the same D1 transaction
    // that activates the digest. A captured proof cannot be replayed after
@@ -61,25 +67,27 @@ export function stepsGrantStore(db:D1Database,auth:Auth){
     db.prepare(`UPDATE activity_connections SET version=version+1
       WHERE owner_id=? AND id=? AND generation=? AND platform=? AND version=? AND enabled=1 AND status='connected'
       AND ?>${dbNow} AND NOT EXISTS(SELECT 1 FROM activity_background_grants WHERE token_hash=?)
-      AND (${s.sql}) AND (${consent.sql})`)
-      .bind(owner,p.connectionId,p.generation,p.platform,p.version,p.deadline,p.tokenHash,...s.args,...consent.args),
+      AND (${s.sql}) AND (${consent.sql}) AND (${e.sql})`)
+      .bind(owner,p.connectionId,p.generation,p.platform,p.version,p.deadline,p.tokenHash,...s.args,...consent.args,...e.args),
     db.prepare(`INSERT INTO activity_background_grants
-      (owner_id,token_hash,session_hash,connection_id,generation,platform,consent_revision,created_at,expires_at)
-      SELECT c.owner_id,?,a.id_hash,c.id,c.generation,c.platform,?,${dbNow},MIN(${dbNow}+3600000,a.expires_at,?)
+      (owner_id,token_hash,session_hash,connection_id,generation,platform,consent_revision,created_at,expires_at,enrollment_id)
+      SELECT c.owner_id,?,a.id_hash,c.id,c.generation,c.platform,?,${dbNow},MIN(${dbNow}+3600000,a.expires_at,?),?
       FROM activity_connections c JOIN dc_auth_sessions a ON a.id_hash=?
       WHERE changes()=1 AND c.owner_id=? AND c.id=? AND c.generation=? AND c.platform=? AND c.version=? AND c.enabled=1 AND c.status='connected'
-      AND ?>${dbNow} AND (${s.sql}) AND (${consent.sql})
+      AND ?>${dbNow} AND (${s.sql}) AND (${consent.sql}) AND (${e.sql})
       ON CONFLICT(owner_id) DO UPDATE SET token_hash=excluded.token_hash,session_hash=excluded.session_hash,
       connection_id=excluded.connection_id,generation=excluded.generation,platform=excluded.platform,
-      consent_revision=excluded.consent_revision,created_at=excluded.created_at,expires_at=excluded.expires_at`)
-      .bind(p.tokenHash,consentRevision,pinExpiry,session.sessionHash,owner,p.connectionId,p.generation,p.platform,p.version+1,p.deadline,...s.args,...consent.args),
+      consent_revision=excluded.consent_revision,created_at=excluded.created_at,expires_at=excluded.expires_at,enrollment_id=excluded.enrollment_id`)
+      .bind(p.tokenHash,consentRevision,pinExpiry,pin.id,session.sessionHash,owner,p.connectionId,p.generation,p.platform,p.version+1,p.deadline,...s.args,...consent.args,...e.args),
    ]);
    if(consumed.meta.changes!==1||issued.meta.changes!==1)throw new AuthFailure(409);
    const row=await db.prepare('SELECT expires_at FROM activity_background_grants WHERE owner_id=? AND token_hash=?').bind(owner,p.tokenHash).first<{expires_at:number}>();
    if(!row)throw new AuthFailure(409);
    return {expiresAt:row.expires_at,version:p.version+1};
   },
+  // Legacy synthetic-only fixture helper. Runtime defaults to enrolled-only.
   async issue(sid:string,input:unknown){
+   if(requireEnrollment)throw new AuthFailure(401);
    const p=record(input);
    if(p.consent!==true||p.consentRevision!==consentRevision||Object.keys(p).some(k=>!['consent','consentRevision','connectionId','generation','version'].includes(k)))throw new AuthFailure(400,'Explicit background steps consent required');
    const id=validId(p.connectionId),generation=validId(p.generation),version=integer(p.version,1,2147483647);
@@ -96,7 +104,7 @@ export function stepsGrantStore(db:D1Database,auth:Auth){
     AND (${s.sql}) AND (${consent.sql})
     ON CONFLICT(owner_id) DO UPDATE SET token_hash=excluded.token_hash,session_hash=excluded.session_hash,
     connection_id=excluded.connection_id,generation=excluded.generation,platform=excluded.platform,
-    consent_revision=excluded.consent_revision,created_at=excluded.created_at,expires_at=excluded.expires_at
+    consent_revision=excluded.consent_revision,created_at=excluded.created_at,expires_at=excluded.expires_at,enrollment_id=NULL
     RETURNING expires_at`).bind(hash,consentRevision,session.sessionHash,owner,id,generation,version,...s.args,...consent.args).first<{expires_at:number}>();
    if(!row)throw new AuthFailure(409,'Source, consent or session changed');
    return {token,expiresAt:row.expires_at};
@@ -177,7 +185,7 @@ export function stepsGrantStore(db:D1Database,auth:Auth){
    const id=validId(connectionId),gen=validId(generation);
    const session=await auth.bindStepsSession(sid),owner=session.ownerId,s=auth.stepsSessionGuard(session,owner);
    // Does not require health consent: a user may withdraw it before revoking.
-   const removed=await db.prepare(`DELETE FROM activity_background_grants WHERE owner_id=? AND connection_id=? AND generation=? AND (${s.sql}) RETURNING owner_id`).bind(owner,id,gen,...s.args).first();
+   const removed=await db.prepare(`DELETE FROM ${requireEnrollment?'activity_steps_enrollments':'activity_background_grants'} WHERE owner_id=? AND connection_id=? AND generation=? AND (${s.sql}) RETURNING owner_id`).bind(owner,id,gen,...s.args).first();
    if(!removed)throw new AuthFailure(409,'Grant or session changed');
   },
  };

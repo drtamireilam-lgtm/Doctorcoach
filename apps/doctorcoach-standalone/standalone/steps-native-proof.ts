@@ -1,10 +1,10 @@
 import {AuthFailure} from './provider.ts';
 import {record,integer,type ActivityPlatform} from '../lib/activity.ts';
 
-// Explicitly provisioned LAB public-key pins, not browser-supplied keys or
-// self-attestation. No worker/runtime config or enrollment endpoint supplies
-// these yet. A trusted enrollment flow must bind each native key to its owner.
-// This is proof of possession of a pinned key, NOT Apple/Google attestation.
+// Explicitly provisioned LAB public-key pins from the internal registry (or
+// synthetic verifier tests), not browser-supplied keys or self-attestation.
+// A trusted operator enrollment workflow is still required. This verifies
+// possession of a pinned key, NOT Apple/Google attestation.
 export type StepsNativePin=Readonly<{ownerId:string;platform:ActivityPlatform;publicKey:JsonWebKey;expiresAt:number}>;
 type NativeClaim={connectionId:string;generation:string;version:number;platform:ActivityPlatform;tokenHash:string;deadline:number;signature:string};
 const revision='steps-background-v1';
