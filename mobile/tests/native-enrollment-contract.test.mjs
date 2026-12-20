@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const file=path=>readFileSync(new URL(path,import.meta.url),'utf8');
+const ios='../ios/DoctorCoach/';
+const android='../android/app/src/main/java/com/doctorcoach/mobile/';
+test('dormant iOS enrollment uses device-only Secure Enclave and user presence, no private export',()=>{
+ const src=file(ios+'StepsEnrollmentKey.swift');
+ assert.match(src,/kSecAttrTokenIDSecureEnclave/);
+ assert.match(src,/kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly/);
+ assert.match(src,/\[\.privateKeyUsage, \.userPresence\]/);
+ assert.match(src,/guard confirmed/);
+ assert.match(src,/SecKeyCopyExternalRepresentation\(pub,/);
+ assert.doesNotMatch(src,/SecKeyCopyExternalRepresentation\(key,/);
+ assert.doesNotMatch(src,/evaluateJavaScript|WKScriptMessageHandler|URLSession/);
+ assert.doesNotMatch(file(ios+'DoctorCoachApp.swift'),/StepsEnrollmentKey|prepareIssue|native-steps\/grant/);
+});
+test('dormant Android enrollment requires protected auth-bound hardware signing, no private export or web bridge',()=>{
+ const src=file(android+'StepsEnrollmentKey.java');
+ assert.match(src,/AndroidKeyStore/);
+ assert.match(src,/isInsideSecureHardware\(\)/);
+ assert.match(src,/setUserAuthenticationRequired\(true\)/);
+ assert.match(src,/setUnlockedDeviceRequired\(true\)/);
+ assert.match(src,/if \(!confirmed\)/);
+ assert.match(src,/key\.getEncoded\(\)!=null/);
+ assert.match(src,/KeyProperties\.PURPOSE_SIGN/);
+ assert.doesNotMatch(src,/JavascriptInterface|evaluateJavascript|HttpURLConnection/);
+ assert.doesNotMatch(file(android+'MainActivity.kt'),/StepsEnrollmentKey|prepareIssue|native-steps\/grant/);
+});
+test('native proof generation hashes fresh CSPRNG token and only emits the digest in signed body',()=>{
+ const swift=file(ios+'StepsEnrollmentKey.swift'),java=file(android+'StepsEnrollmentKey.java');
+ assert.match(swift,/SecRandomCopyBytes\(kSecRandomDefault, 32,/);
+ assert.match(java,/new SecureRandom\(\)\.nextBytes\(secret\)/);
+ assert.match(swift,/StepsClaimCodec\.sha256\(token\)/);
+ assert.match(java,/StepsClaimCodec\.sha256\(token\)/);
+ assert.match(swift,/"tokenHash": hash/);
+ assert.match(java,/\.put\("tokenHash",hash\)/);
+ assert.doesNotMatch(swift,/"token": token/);
+ assert.doesNotMatch(java,/\.put\("token",token\)/);
+});

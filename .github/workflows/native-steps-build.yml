@@ -34,6 +34,14 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Swift native codec interoperability (synthetic software key)
+        run: |
+          set -o pipefail
+          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/tests/StepsClaimInterop.swift -o "$RUNNER_TEMP/steps-claim-swift"
+          "$RUNNER_TEMP/steps-claim-swift" | node --experimental-strip-types mobile/tests/verify-native-proof.mjs
       - name: Verify toolchain
         run: xcodebuild -version
       - name: Install XcodeGen
@@ -58,6 +66,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: JVM native codec interoperability (synthetic software key)
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/steps-claim-java"
+          javac -d "$RUNNER_TEMP/steps-claim-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsClaimCodec.java mobile/tests/StepsClaimInterop.java
+          java -cp "$RUNNER_TEMP/steps-claim-java" com.doctorcoach.mobile.StepsClaimInterop | node --experimental-strip-types mobile/tests/verify-native-proof.mjs
       - uses: android-actions/setup-android@v3
         with:
           # The legacy `tools` SDK package is no longer published.
