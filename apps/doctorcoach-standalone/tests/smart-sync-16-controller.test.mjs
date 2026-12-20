@@ -1749,3 +1749,39 @@ for(const variant of ['source','queued source','pain','queued pain','other owner
   if(unreadable)assert.equal(view().exerciseReview(item),'loadStorage');
  });
 }
+
+for(const variant of ['reps','target','actual','partial','manual','replace manual','autosave','memory','explicit','queued','conflict','other owner','later set','synced']){
+ test('next-set edits only hold previews that depend on the pending fields: '+variant,async t=>{
+  const s=await server(t),storage=device();
+  let edits=[];
+  storage.loadWorkoutDrafts=async()=>edits;
+  const view=mount(s,storage);
+  await view().refresh();
+  const first={...action(0,100),actualRpe:8,autoNextLoad:true,step:0};
+  await view().patch(first);
+  if(variant==='replace manual')await view().patch({...action(1,93.125),actualRpe:null,done:false});
+  const session=view().feed.active,item=session.items[0],initial=s.state.writes;
+  const index=variant==='later set'?2:1,base={...item.results[index],targetRpe:8};
+  const ctx={ownerId:variant==='other owner'?'another':s.state.owner,sessionId:session.id,exerciseId:'bench',occurrenceId:'slot',setIndex:index};
+  const change=variant==='target'?{targetRpe:7}:variant==='actual'?{actualRpe:7}:
+   variant.includes('manual')?{weight:91.375,weightSource:'manual'}:
+   ['partial','synced'].includes(variant)?{}:{amount:10};
+  const fields={...base,...change};
+  if(variant==='memory')await view().rememberSetDraft(item,index,fields,base);
+  else if(variant==='queued')await storage.queueWorkoutSet(domain.prepareQueuedSet(s.state.owner,session,{...action(1,100),amount:10}));
+  else edits=[drafts.makeWorkoutDraft(ctx,variant==='conflict'?{...base,weight:55}:base,fields,undefined,false,variant==='partial'?'actual':undefined)];
+  if(variant==='explicit')assert.equal(await view().patch({action:'nextLoad',exerciseId:'bench',occurrenceId:'slot',setIndex:0,step:0}),null);
+  else await view().patch({...first,actualRpe:6},['autosave','queued'].includes(variant)?()=>{}:undefined);
+  const [saved,next]=(await s.f.training.feed(s.state.owner)).active.items[0].results;
+  const clear=['other owner','later set','synced'].includes(variant);
+  assert.deepEqual([s.state.writes-initial,saved.actualRpe],variant==='explicit'?[0,8]:[1,6]);
+  assert.deepEqual([next.weight,next.amount,next.done],[clear?105:base.weight,8,false]);
+  assert.equal(view().exerciseReview(item),clear||variant==='manual'?undefined:'destination');
+  if(variant==='reps'){
+   await view().refresh();
+   assert.equal(view().exerciseReview(item),undefined);
+   assert.equal(view().recoverSetDraft(item,index)?.fields.amount,10);
+   assert.equal(s.state.writes,initial+1);
+  }
+ });
+}

@@ -2023,9 +2023,9 @@ try{
   await shared.close();
   console.log('PASS: changed reps saved once, with the original load and the other tab’s effort intact.',language);
  }
- // A second tab can hold a pain report that is absent from the live tab's
- // form. After saving a correction, neither load preview may offer 105 kg.
- {
+ // A different tab can change the next prescription or report pain.
+ // After saving a correction, neither load preview may offer 105 kg.
+ for(const change of ['pain','reps','target']){
   const prior=(await f.training.feed(client.userId)).active;
   if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
   program.items=[{...prescription,weight:100}];
@@ -2041,10 +2041,11 @@ try{
   }
   await editor.evaluate(()=>window.dispatchEvent(new Event('offline')));
   await editor.waitForFunction(()=>window.__sync.offline);
-  await editor.evaluate(async()=>{
-   const c=window.__sync,item=c.feed.active.items[0],base={...item.results[2],targetRpe:8};
-   await c.rememberSetDraft(item,2,{...base,painDuring:4},base);
-  });
+  await editor.evaluate(async change=>{
+   const index=change==='pain'?2:1, c=window.__sync,item=c.feed.active.items[0],base={...item.results[index],targetRpe:8};
+   const edit=change==='pain'?{painDuring:4}:change==='reps'?{amount:10}:{targetRpe:7};
+   await c.rememberSetDraft(item,index,{...base,...edit},base);
+  },change);
   await live.bringToFront();
   const first=live.locator('.set-line').first();
   await first.locator('.completed-set-summary .set-edit').tap();
@@ -2053,10 +2054,16 @@ try{
   await live.waitForFunction(()=>window.__sync.feed.active.items[0].results[0].actualRpe===6&&!window.__sync.busy);
   const [saved,next]=(await f.training.feed(client.userId)).active.items[0].results;
   assert.deepEqual([writes-before,saved.actualRpe,next.weight,next.done],[1,6,100,false]);
-  await live.getByText(language==='he'?'במכשיר יש דיווח כאב':'A pain report is pending',{exact:false}).first().waitFor();
+  const message=change==='pain'?(language==='he'?'במכשיר יש דיווח כאב':'A pain report is pending')
+    :(language==='he'?'בסט הבא יש עריכה':'The next set has a pending edit');
   assert.equal(await live.locator('[data-load-detail=practical]:visible,[data-workout-reference]:visible').count(),0);
+  await live.getByText(message,{exact:false}).first().waitFor();
+  assert.deepEqual(await live.evaluate(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return (await window.__drafts(ownerId,active.id)).map(d=>[d.setIndex,d.fields.amount,d.fields.targetRpe,d.fields.painDuring??0]);
+  }),[change==='pain'?[2,8,8,4]:change==='reps'?[1,10,8,0]:[1,8,7,0]]);
   await shared.close();
-  console.log('PASS: cross-tab pain held both load previews after the RPE correction.',language);
+  console.log('PASS: cross-tab edit held both load previews after the RPE correction.',change,language);
  }
  for(const scenario of ['decimal-target','independent','retry','third','resized','pending-pain','coached']){
  const thirdQueued=scenario==='third';

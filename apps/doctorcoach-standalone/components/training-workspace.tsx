@@ -17,7 +17,7 @@ import {painContextForSession} from '../lib/anatomy-pain-context';
 import {ExerciseAnatomyLinks} from './exercise-anatomy-links';
 import {RestPrescription} from './rest-prescription';
 import {SessionFlexibility,SessionPrescription} from './session-flexibility';
-import {draftRecovery,draftWeightChanged,setDraftFields,type SetDraftReview} from '../lib/workout-drafts';
+import {affectsNextLoadPreview,draftRecovery,draftWeightChanged,setDraftFields,type SetDraftReview} from '../lib/workout-drafts';
 import {setAutosaveAction} from '../lib/set-autosave';
 import {RetrospectiveWorkout} from './retrospective-workout';
 import {recordedWorkoutDuration} from '../lib/retrospective-display';
@@ -294,7 +294,7 @@ function useSetEffortInput(rpe:number|null|undefined,scale:EffortScale='rpe',cha
 type DraftKind='pain'|'estimate'|'independent';
 function needsLoadReview(controller:TrainingController,item:SessionExercise){
   const reason=controller.exerciseReview?.(item);
-  return reason==='trend'||reason==='loadStorage';
+  return reason==='destination'||reason==='trend'||reason==='loadStorage';
 }
 function SetLine({item,index,controller,active,pending,previous,onDirty,hasOtherDraft,hasEarlierDraft,nextDraft,hasDraftPain,focusMode,loadOptions}:{active:TrainingSession;pending:WorkoutGuideTarget|null;previous:SetResult|null;item:SessionExercise;focusMode:boolean;index:number;controller:TrainingController;hasOtherDraft:boolean;hasEarlierDraft:boolean;nextDraft?:DraftKind;hasDraftPain:boolean;onDirty:(key:string,dirty:boolean,pain:boolean,independent?:boolean)=>void;loadOptions:SetLoadControls}) {
   const {incoming,outgoing:{enabled:autoNextLoad,step,stepUnit},update}=loadOptions;
@@ -369,11 +369,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
     if(review.reviewWeight&&weightInput.editing&&draft.weight!==null)editDraft(draft,targetInput.blocked,actualInput.blocked,{...review,reviewWeight:false});
     weightInput.blur();
   }
-  // Pain is checked separately across all rows. A zero report or a new
-  // override leaves the estimate valid unless a displayed manual label changes.
-  const independent=dirty&&!effortBlocked&&draft.amount===saved.amount&&draft.targetRpe===savedTarget
-    &&(draft.actualRpe??null)===(saved.actualRpe??null)
-    &&!(saved.weightSource==='manual'&&draftWeightChanged(saved,draft));
+  const independent=dirty&&!effortBlocked&&!affectsNextLoadPreview(fresh,draft);
   const localPain=dirty&&(draft.painDuring??0)>0;
   useEffect(()=>{
     const key=planItemKey(item)+':'+index;
@@ -406,7 +402,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
     if(typingAmount.current&&review.reviewAmount&&draft.amount!==null)changeAmount(draft.amount,false);
     typingAmount.current=false;
   }
-  const suggestion=previewNextSetLoad(item,index,{...loadContext,hasNextDraft:nextDraft==='estimate',hasPendingSource:needsLoadReview(controller,item)},draft,outgoingStep);
+  const suggestion=previewNextSetLoad(item,index,{...loadContext,hasNextDraft:nextDraft==='estimate'||controller.exerciseReview?.(item)==='destination',hasPendingSource:needsLoadReview(controller,item)},draft,outgoingStep);
   const isNext=pending?.kind==='set'&&planItemKey(pending.item)===planItemKey(item)&&pending.item.exerciseId===item.exerciseId&&pending.index===index;
   const opening=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&!dirty&&!saved.done&&draft.actualRpe==null&&draft.weightSource!=='manual'?sessionOpeningLoad(item,active,controller.feed.history):null;
   const deload=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&controller.auth==='ready'&&(draft.painDuring??0)===0?trainingDeloadSignal(item,active,controller.feed.history):null;

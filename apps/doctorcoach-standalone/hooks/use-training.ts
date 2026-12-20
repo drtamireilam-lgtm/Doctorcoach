@@ -2,7 +2,7 @@
 import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
 import {queueWorkoutSet,queuedWorkoutSets,acknowledgeQueuedSet} from '../lib/workout-sync-cache';
 import {matchesCompletedSetCorrection,type CompletedSetCorrection} from '../lib/completed-workout-corrections';
-import {cachedSetKey,draftRecovery,sameDraftFields,makeWorkoutDraft,type IncompleteEffort,type SetDraftReview,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
+import {affectsNextLoadPreview,cachedSetKey,draftRecovery,sameDraftFields,makeWorkoutDraft,type IncompleteEffort,type SetDraftReview,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
 import {rememberWorkoutDraft,loadWorkoutDrafts,acknowledgeWorkoutDraft} from '../lib/workout-draft-cache';
 import {planItemKey,workoutDayId} from '../lib/workout-days';
 import {splitDays,type ProgramSplit} from '../lib/program-split';
@@ -122,7 +122,7 @@ function finishStatus(attempt:FinishAttempt,saved:TrainingSession){
     (attempt.feedback?.note??'')!==(saved.finishFeedback?.note??''))return 'different';
  return saved.version===attempt.version+1?'confirmed':'updated';
 }
-type ExerciseReviewReason='loadStorage'|'trend'|'draft'|'unavailable'|'queued'|'pain';
+type ExerciseReviewReason='destination'|'loadStorage'|'trend'|'draft'|'unavailable'|'queued'|'pain';
 type DraftRevision=Pick<CachedSetDraft,'key'|'revision'>;
 function sessionDraftMode(ownerId:string,session:TrainingSession,record:CachedSetDraft){
  const item=session.items.find(i=>planItemKey(i)===record.occurrenceId&&i.exerciseId===record.exerciseId);
@@ -157,6 +157,20 @@ function hasPendingTrend(owner:string,session:TrainingSession,exerciseId:string,
   return mode==='restore'||mode==='conflict';
  };
  return stored.some(pending)||Object.values(local).some(pending);
+}
+function pendingDestination(owner:string,session:TrainingSession,exerciseId:string,occurrenceId:string,index:number,
+ drafts:CachedSetDraft[],local:Record<string,CachedSetDraft>){
+ const item=session.items.find(i=>i.exerciseId===exerciseId&&planItemKey(i)===occurrenceId);
+ if(!item?.results[index])return false;
+ const context={ownerId:owner,sessionId:session.id,exerciseId,occurrenceId,setIndex:index};
+ const key=cachedSetKey(context);
+ const saved={...item.results[index],targetRpe:targetRpeForSet(item,index)};
+ const affectsPreview=(draft:CachedSetDraft)=>{
+  if(draft.key!==key)return false;
+  const mode=draftRecovery(draft,context,saved);
+  return (mode==='restore'||mode==='conflict')&&(!!draft.incompleteEffort||affectsNextLoadPreview(saved,draft.fields));
+ };
+ return drafts.some(affectsPreview)||!!local[key]&&affectsPreview(local[key]);
 }
 function pendingLoadReview(owner:string,session:TrainingSession,exerciseId:string,occurrenceId:string,index:number,edited:number,
  drafts:CachedSetDraft[],local:Record<string,CachedSetDraft>,pending:QueuedSet[]){
@@ -227,14 +241,16 @@ export function useTraining() {
       const pending=queue.filter(q=>q.ownerId===ownerId&&q.sessionId===session.id);
       // A pending pain report affects previews throughout the workout,
       // even when it also occupies the destination row.
-      const reason=pendingLoadReview(ownerId,session,exerciseId,occurrenceId,index,edited,drafts,pendingDrafts.current,pending);
+      const queuedNext=pending.some(q=>q.key===key);
+      const reason=pendingLoadReview(ownerId,session,exerciseId,occurrenceId,index,edited,drafts,pendingDrafts.current,pending)??
+        (queuedNext||pendingDestination(ownerId,session,exerciseId,occurrenceId,index+1,drafts,pendingDrafts.current)?'destination':undefined);
       if(reason){
         if(currentServer.current.ownerId===ownerId&&currentServer.current.session?.id===session.id){
           setReview({sessionId:session.id,occurrenceId,reason});
         }
         return false;
       }
-      if(pending.some(q=>q.key===key)||pendingDrafts.current[key])return false;
+      if(pendingDrafts.current[key])return false;
       const draft=drafts.find(d=>d.key===key);
       if(!draft)return true;
       // Retire a matching receipt before a new recommendation changes its base.
@@ -535,6 +551,7 @@ export function useTraining() {
           if(action.action==='nextLoad'){
             if(hasPendingPain(owner,session,edits,pendingDrafts.current))return reviewChange('pain');
             if(hasPendingTrend(owner,session,affected.exerciseId,planItemKey(affected),Number(action.setIndex),edits,pendingDrafts.current))return reviewChange('trend');
+            if(pendingDestination(owner,session,affected.exerciseId,planItemKey(affected),Number(action.setIndex)+1,edits,pendingDrafts.current))return reviewChange('destination');
           }
           const atRisk=edits.some(draft=>{
             if(draft.occurrenceId!==planItemKey(affected))return false;
@@ -560,8 +577,8 @@ export function useTraining() {
           }
           setFinishDrafts([]);
         }
-        // An unrelated exercise edit does not resolve a pain report in another tab.
-        setReview(previous=>previous?.reason==='pain'&&previous.sessionId===session.id&&action.action!=='nextLoad'?previous:null);
+        // An unrelated exercise edit does not resolve pending fields in another tab.
+        setReview(previous=>(previous?.reason==='pain'||previous?.reason==='destination')&&previous.sessionId===session.id&&action.action!=='nextLoad'?previous:null);
       }catch{
         setFinishDrafts([]);setSyncIssue(true);
         setNotice('לא ניתן לקרוא את תור הסנכרון במכשיר. בדקו את החיבור או שטח האחסון.');

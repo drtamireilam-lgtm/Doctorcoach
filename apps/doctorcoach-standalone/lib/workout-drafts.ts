@@ -13,6 +13,15 @@ export function setDraftFields(value:Partial<SetResult>&{targetRpe?:number|null}
 export function draftWeightChanged(base:Pick<SetResult,'weight'|'weightSource'>,fields:Pick<SetResult,'weight'|'weightSource'>){
  return fields.weight!==base.weight||fields.weightSource!==base.weightSource;
 }
+// A first manual override protects the input but still permits comparison
+// with the estimate. Replacing an existing manual value invalidates its label.
+// Pain is handled separately across the entire workout.
+type LoadFields=Pick<SetResult,'amount'|'weight'|'weightSource'|'actualRpe'> & {targetRpe:number|null};
+export function affectsNextLoadPreview(saved:LoadFields,fields:LoadFields){
+ return fields.amount!==saved.amount||fields.targetRpe!==saved.targetRpe||
+  (fields.actualRpe??null)!==(saved.actualRpe??null)||
+  (saved.weightSource==='manual'&&draftWeightChanged(saved,fields));
+}
 export const sameDraftFields=(a:Partial<SetResult>&{targetRpe?:number|null},b:Partial<SetResult>&{targetRpe?:number|null})=>JSON.stringify(setDraftFields(a))===JSON.stringify(setDraftFields(b));
 export function makeWorkoutDraft(context:SetDraftContext,base:SetResult&{targetRpe:number|null},fields:SetResult&{targetRpe:number|null},previous?:CachedSetDraft,conflicted=false,incompleteEffort?:IncompleteEffort,review:SetDraftReview={}):CachedSetDraft {
  const keepBase=conflicted&&previous&&draftRecovery(previous,context,base)!=='ignore';
