@@ -7,7 +7,8 @@ export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'inc
 type Field='weight'|'amount'|'effort';
 type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string;reservePhrase?:boolean};
 const limits={reps:100,seconds:3600,minutes:180};
-const units='reps?|repetitions?|חזרות|חזרה|seconds?|secs?|שניות|שנייה|שניה|minutes?|mins?|דקות|דקה';
+const repetitions='reps?|repetitions?|חזרות|חזרה';
+const units=repetitions+'|seconds?|secs?|שניות|שנייה|שניה|minutes?|mins?|דקות|דקה';
 const effort=spokenRpe+'|'+spokenRir;
 const isRir=new RegExp('^(?:'+spokenRir+')$','iu');
 const basis='per side|each side|לכל צד|total|כולל';
@@ -18,6 +19,11 @@ const num='(?:\\d*½|'+spokenNumberPattern+')';
 const number=(s:string)=>{if(s.endsWith('½'))return Number(s.slice(0,-1))+0.5;const n=spokenNumber(s);return n===null?null:Number(n);};
 const unitOf=(u:string):Unit=>/^(sec|שנ)/i.test(u)?'seconds':/^(min|דק)/i.test(u)?'minutes':'reps';
 const massOf=(u:string):LoadUnit=>/^(lb|pound|פאונד|ליבר)/i.test(u)?'lb':'kg';
+// Expand "kg × 8" only between an explicit mass and a labeled effort.
+// A bare "3 × 8" could describe a plan. Leave it for the ambiguity check.
+const multiplier='(?:\\s*[x×]\\s*|\\s+(?:times|כפול)\\s+)';
+const beforeEffort='(?=\\s*(?:[,;@]\\s*|(?:at(?:\\s+an)?|ב)\\s+)?(?:'+effort+'))';
+const setProduct=new RegExp('('+mass+')'+multiplier+'('+num+')(?:\\s*(?:'+repetitions+'))?'+beforeEffort,'giu');
 // Separate Hebrew prefixes like ל-8 and ב-80 for the field-order check.
 // Do not consume a separate minus sign, e.g. ב -80.
 const countPrefix=new RegExp('(^|[\\s,;])ל[-־]?(?='+num+'\\s*(?:'+units+')'+after+')','giu');
@@ -37,6 +43,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?(?='+effort+')','giu'),'$1');
  text=text.replace(countPrefix,'$1ל ').replace(effortPrefix,'$1ב ').replace(loadPrefix,'$1ב ');
  if(/[-−]\s*\.?[\d½]/u.test(text))return {ok:false,reason:'invalid'};
+ if(options.unit==='reps')text=text.replace(setProduct,'$1 $2 reps ');
  // "80 point two hundred" must not turn a second load into 80.2.
  const normalized=normalizeSpokenLoads(text);
  if(normalized===null)return {ok:false,reason:'ambiguous'};
@@ -90,7 +97,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   const connector=(previous==='weight'&&m.field==='amount'&&/^(?:[,;]\s*|\s+)(?:for|ל)\s+$/i.test(gap))||
    (previous==='amount'&&m.field==='weight'&&m.unit&&/^(?:[,;]\s*|\s+)(?:with|at|עם|ב)\s+$/i.test(gap))||
    ((previous==='amount'||afterCountedLoad)&&m.reservePhrase&&/^(?:[,;]\s*|\s+)with\s+$/i.test(gap))||
-   ((previous==='amount'||afterCountedLoad)&&m.field==='effort'&&/^(?:[,;]\s*|\s+)(?:at(?:\s+an)?|ב)\s+$/i.test(gap));
+   ((previous==='amount'||afterCountedLoad)&&m.field==='effort'&&(/^\s*@\s*$/.test(gap)||/^(?:[,;]\s*|\s+)(?:at(?:\s+an)?|ב)\s+$/i.test(gap)));
   unmatched+=(connector?'':gap)+' ';
   cursor=m.end;
  }

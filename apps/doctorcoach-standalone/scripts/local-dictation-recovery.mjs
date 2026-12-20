@@ -147,7 +147,7 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
     abort(){}
     stop(){}
    };
-  },he?'מאה קילו לשמונה חזרות באר פי אי שש וחצי מתוך עשר':'100 kg for 8 reps at an RPE of six and a half out of ten');
+  },he?'מאה קילו כפול שמונה חזרות באר פי אי שש וחצי מתוך עשר':'100 kg times eight reps at an RPE of six and a half out of ten');
   await tab.goto(origin+'/?lang='+language);
   await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,workout.id);
   const voice=key=>tab.locator('[data-set-voice-'+key+']');
@@ -161,7 +161,12 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   await voice('transcript').fill(report+'/8');
   await voice('review').tap();
   assert.equal(await voice('apply').count(),0);
-  await voice('transcript').fill(report+'/10');
+  const compact=he?'100 ק״ג × 8':'100kgx8';
+  await voice('transcript').fill(compact+' @ 6');
+  await voice('review').tap();
+  assert.equal(await voice('apply').count(),0);
+  assert.equal(writeCount(),before);
+  await voice('transcript').fill(compact+' @ RPE 6/10');
   await voice('review').tap();
   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6']);
   assert.equal(writeCount(),before);

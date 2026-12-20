@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseSetDictation} from '../lib/set-dictation.ts';
-import {previewNextSetLoad} from '../lib/set-load.ts';
+import {automaticSetDraft,previewNextSetLoad} from '../lib/set-load.ts';
 const opts={unit:'reps',displayUnit:'kg'};
 test('Hebrew and English report actual weight, reps, effort',()=>{
  for(const text of ['עשיתי 80 קילו, 8 חזרות, RPE 7','I did 80 kg, 8 reps, RPE 7','עשיתי שמונים קילו שמונה חזרות אר פי אי שבע']){
@@ -320,4 +320,43 @@ test('ten-point effort notation cannot absorb pain, targets, other scales or com
   '100 קילו 8 חזרות כאב שש מתוך עשר','100 קילו 8 חזרות יעד RPE 6 מתוך 10',
   '100 קילו 8 חזרות אר אי אר שתיים מתוך עשר','100 קילו 8 חזרות RPE שש מתוך עשר ולא שבע',
  ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
+
+test('single-set shorthand supports spoken multipliers and compact keyboard reports',()=>{
+ for(const text of [
+  '100kgx8 @ RPE 6.5','100 ק״ג × 8 @ RPE 6,5','100 KG X 8 reps @RPE6½',
+  'I did one hundred kilos times eight reps at an RPE of six and a half out of ten',
+  'עשיתי מאה קילו כפול שמונה חזרות באר פי אי שש וחצי מתוך עשר',
+  'מאה קילו כפול שמונה ב־RPE שש וחצי','100 kg 8 reps @ RPE 6.5',
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:6.5}},text);
+});
+
+test('single-set shorthand keeps explicit units, decimal loads and reserves',()=>{
+ assert.deepEqual(parseSetDictation('100lbs×8@RIR2',{...opts,requireMassUnit:true}),{ok:true,values:{weight:45.359237,amount:8,actualRpe:8}});
+ assert.deepEqual(parseSetDictation('82,5 קילו כפול שש אר אי אר שתיים וחצי',{...opts,displayUnit:'lb'}),{ok:true,values:{weight:82.5,amount:6,actualRpe:7.5}});
+});
+
+test('single-set shorthand never infers multi-set plans, time, missing units or effort labels',()=>{
+ for(const text of [
+  '3x8 @ RPE 6','weight 100 x 8 RPE 6','8x100kg @ RPE 6','100kgx3x8 RPE 6',
+  '100kgx8 @ 6','100kgx8 @ RPE 6/8','100kgx8 @ target RPE 6','100kgx8 pain 6 RPE 7',
+  '100kgx8.5 RPE 6','100kgx-8 RPE 6','100kgx8 @ RIR 2 RPE 6','100kgx8 7 reps RPE 6',
+  '100 קילו כפול שמונה סטים RPE 6','100 קילו כפול שמונה יעד RPE 6','100 קילו כפול שמונה כאב 6',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+ assert.equal(parseSetDictation('100kgx8 @ RPE 6',{...opts,unit:'seconds'}).ok,false);
+});
+
+test('single-set shorthand corrections recalculate the next suggestion and preserve a manual choice',()=>{
+ const item={exerciseId:'bench',sets:2,reps:8,unit:'reps',weight:100,targetRpe:8,workoutSection:'main',results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null,painDuring:null}))};
+ const session={before:0,after:null};
+ const manual={...item.results[1],targetRpe:8,weight:102,weightSource:'manual'};
+ for(const [effort,expected] of [[6,105],[8,100]]){
+  const report=parseSetDictation('100kgx8 @ RPE '+effort,opts);
+  assert.equal(report.ok,true);
+  const draft={...item.results[0],...report.values,targetRpe:8};
+  assert.equal(previewNextSetLoad(item,0,session,draft,2.5).weight,expected);
+  item.results[0]={...draft,done:true};
+  assert.equal(automaticSetDraft(item,1,session,manual).weight,102);
+  assert.equal(item.targetRpe,8);
+ }
 });
