@@ -1959,6 +1959,41 @@ try{
  if(pain)console.log('PASS: offline pain blocked cross-exercise recommendations and persisted through sync.',language);
  else console.log(reconnectMidway?'PASS: independent next loads after reconnect and manual overrides in history.':'PASS: alternating offline exercises recovered four sets and one history entry after a lost receipt.',scenario,language);
  }
+ // A second tab can hold a pain report that is absent from the live tab's
+ // form. After saving a correction, neither load preview may offer 105 kg.
+ {
+  const prior=(await f.training.feed(client.userId)).active;
+  if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
+  program.items=[{...prescription,weight:100}];
+  await f.training.savePlan(client.userId,program.items[0]);
+  const workout=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  await f.training.patch(client.userId,{id:workout.id,version:workout.version,action:'set',exerciseId:'bench',occurrenceId:'synthetic-slot',setIndex:0,weight:100,amount:8,actualRpe:8,done:true,autoNextLoad:true,step:0});
+  const before=writes,shared=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+  const live=await shared.newPage(),editor=await shared.newPage();
+  for(const tab of [live,editor]){
+   tab.on('pageerror',e=>errors.push(e.message));
+   await tab.goto(origin+'/?guide&lang='+language);
+   await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,workout.id);
+  }
+  await editor.evaluate(()=>window.dispatchEvent(new Event('offline')));
+  await editor.waitForFunction(()=>window.__sync.offline);
+  await editor.evaluate(async()=>{
+   const c=window.__sync,item=c.feed.active.items[0],base={...item.results[2],targetRpe:8};
+   await c.rememberSetDraft(item,2,{...base,painDuring:4},base);
+  });
+  await live.bringToFront();
+  const first=live.locator('.set-line').first();
+  await first.locator('.completed-set-summary .set-edit').tap();
+  await first.locator('.smart-set-fields input:not([type=range])').nth(3).fill('6');
+  await first.locator('.set-save').tap();
+  await live.waitForFunction(()=>window.__sync.feed.active.items[0].results[0].actualRpe===6&&!window.__sync.busy);
+  const [saved,next]=(await f.training.feed(client.userId)).active.items[0].results;
+  assert.deepEqual([writes-before,saved.actualRpe,next.weight,next.done],[1,6,100,false]);
+  await live.getByText(language==='he'?'במכשיר יש דיווח כאב':'A pain report is pending',{exact:false}).first().waitFor();
+  assert.equal(await live.locator('[data-load-detail=practical]:visible,[data-workout-reference]:visible').count(),0);
+  await shared.close();
+  console.log('PASS: cross-tab pain held both load previews after the RPE correction.',language);
+ }
  for(const scenario of ['decimal-target','independent','retry','third','resized','pending-pain','coached']){
  const thirdQueued=scenario==='third';
  const coached=scenario==='coached',interrupt=scenario!=='independent';

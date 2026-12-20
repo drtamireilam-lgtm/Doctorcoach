@@ -215,15 +215,18 @@ export function useTraining() {
         checkQueue?queuedWorkoutSets(ownerId,'if-supported'):[]
       ]);
       const pending=queue.filter(q=>q.ownerId===ownerId&&q.sessionId===session.id);
-      if(pending.some(q=>q.key===key||(q.desired.painDuring??0)>0))return false;
-      if(pendingDrafts.current[key]||hasPendingPain(ownerId,session,drafts,pendingDrafts.current))return false;
-      if(index>=2&&(pending.some(q=>inLoadTrend(q,exerciseId,occurrenceId,index))||
-         hasPendingTrend(ownerId,session,exerciseId,occurrenceId,index,drafts,pendingDrafts.current))){
+      // A pending pain report affects previews throughout the workout,
+      // even when it also occupies the destination row.
+      const pain=pending.some(q=>(q.desired.painDuring??0)>0)||hasPendingPain(ownerId,session,drafts,pendingDrafts.current);
+      const trend=index>=2&&(pending.some(q=>inLoadTrend(q,exerciseId,occurrenceId,index))||
+        hasPendingTrend(ownerId,session,exerciseId,occurrenceId,index,drafts,pendingDrafts.current));
+      if(pain||trend){
         if(currentServer.current.ownerId===ownerId&&currentServer.current.session?.id===session.id){
-          setReview({sessionId:session.id,occurrenceId,reason:'trend'});
+          setReview({sessionId:session.id,occurrenceId,reason:pain?'pain':'trend'});
         }
         return false;
       }
+      if(pending.some(q=>q.key===key)||pendingDrafts.current[key])return false;
       const draft=drafts.find(d=>d.key===key);
       if(!draft)return true;
       // Retire a matching receipt before a new recommendation changes its base.
@@ -549,7 +552,8 @@ export function useTraining() {
           }
           setFinishDrafts([]);
         }
-        setReview(null);
+        // An unrelated exercise edit does not resolve a pain report in another tab.
+        setReview(previous=>previous?.reason==='pain'&&previous.sessionId===session.id&&action.action!=='nextLoad'?previous:null);
       }catch{
         setFinishDrafts([]);setSyncIssue(true);
         setNotice('לא ניתן לקרוא את תור הסנכרון במכשיר. בדקו את החיבור או שטח האחסון.');

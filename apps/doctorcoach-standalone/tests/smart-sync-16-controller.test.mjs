@@ -1386,9 +1386,9 @@ test('late cleanup of a reverted effort keeps a newer same-weight manual overrid
  assert.deepEqual([corrected.actualRpe,next.weight,next.done,s.state.writes],[9.5,105,false,2]);
 });
 
-for(const variant of ['reconnect','lost response','live','autosave','explicit','memory','other exercise','conflict','zero','other owner','other session','manual next']){
+for(const variant of ['reconnect','lost response','live','autosave','explicit','memory','other exercise','live other exercise','destination','conflict','zero','other owner','other session','manual next']){
  test('a local pain report protects the next load across the workout: '+variant,async t=>{
-  const extra=variant==='other exercise'?{...training.defaultPrescription('goblet'),sets:2,reps:8,weight:12,targetRpe:8,occurrenceId:'extra'}:undefined;
+  const extra=variant.endsWith('other exercise')?{...training.defaultPrescription('goblet'),sets:2,reps:8,weight:12,targetRpe:8,occurrenceId:'extra'}:undefined;
   const s=await server(t,8,extra),storage=device();
   let edits=[];
   storage.loadWorkoutDrafts=async()=>edits;
@@ -1398,7 +1398,7 @@ for(const variant of ['reconnect','lost response','live','autosave','explicit','
   if(variant==='explicit'||variant==='autosave')await view().patch({...first,actualRpe:8,autoNextLoad:false});
   if(variant==='manual next')await view().patch({...action(1,96.375),actualRpe:null,done:false});
   const session=view().feed.active,item=session.items.find(i=>i.occurrenceId===(extra?'extra':'slot'));
-  const index=extra?0:2,base={...item.results[index],targetRpe:8};
+  const index=extra?0:variant==='destination'?1:2,base={...item.results[index],targetRpe:8};
   const ctx={ownerId:s.state.owner,sessionId:session.id,exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index};
   if(variant==='other owner')ctx.ownerId='another';
   if(variant==='other session')ctx.sessionId='previous';
@@ -1426,13 +1426,26 @@ for(const variant of ['reconnect','lost response','live','autosave','explicit','
   const active=(await s.f.training.feed(client.userId)).active;
   const [saved,next]=active.items.find(i=>i.occurrenceId==='slot').results;
   const allowed=['zero','other owner','other session'].includes(variant);
+  if(!reconnect){
+   const source=active.items.find(i=>i.occurrenceId==='slot');
+   assert.equal(view().exerciseReview(source),allowed?undefined:'pain');
+   if(variant==='live other exercise'){
+    assert.ok(await view().patch({action:'addSet',exerciseId:'bench',occurrenceId:'slot'}));
+    assert.equal(view().exerciseReview(source),'pain');
+   }
+   if(variant==='live'){
+    edits=[];
+    await view().refresh();
+    assert.equal(view().exerciseReview(source),undefined);
+   }
+  }
   assert.equal(next.weight,variant==='manual next'?96.375:allowed?105:20);
   assert.equal(next.weightSource,variant==='manual next'?'manual':allowed?'automatic':undefined);
   assert.equal(next.done,false);
   assert.equal(saved.actualRpe,variant==='explicit'?8:6);
   assert.equal(active.completedSets,1);
   assert.equal(storage.records.size,0);
-  assert.equal(s.state.writes,initial+(variant==='explicit'?0:1));
+  assert.equal(s.state.writes,initial+(variant==='explicit'?0:variant==='live other exercise'?2:1));
  });
 }
 
@@ -1505,6 +1518,7 @@ test('a stale autosave cannot raise the next load over a pain report queued in a
  s.state.offline=false;
  await viewer().patch({...action(0,100),actualRpe:6,autoNextLoad:true,step:0},()=>{});
  assert.equal(viewer().feed.active.items[0].results[1].weight,20);
+ assert.equal(viewer().exerciseReview(viewer().feed.active.items[0]),'pain');
  await editor().refresh();
  const [first,next,report]=editor().feed.active.items[0].results;
  assert.deepEqual([first.actualRpe,next.weight,report.painDuring],[6,20,4]);
