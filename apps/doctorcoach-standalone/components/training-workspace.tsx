@@ -418,7 +418,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,hasOther
     // Keep the status in place across blur so the Save tap lands on the
     // same button. A changed draft cannot use the saved load estimate.
     const {ownerId,active:server}=controller.feed;
-    const stepKg=server&&ownerId&&!controller.syncIssue&&!estimateBlocked&&!dirty
+    const stepKg=server&&ownerId&&!controller.syncIssue&&!controller.storageRetry&&!estimateBlocked&&!dirty
       ?queuedLoadStep(ownerId,server,controller.queuedSets,source):null;
     pendingLoad=stepKg===null&&draft.weightSource==='automatic'&&draft.actualRpe==null
       ?{state:'review' as const,recommendation:null}

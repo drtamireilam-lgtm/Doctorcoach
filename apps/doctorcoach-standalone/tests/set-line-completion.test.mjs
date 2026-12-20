@@ -716,7 +716,7 @@ test('disconnect and unrelated pending writes never change a saved hold into a n
  assert.equal(apply().props.disabled,false);
 });
 
-for(const variant of ['correction','manual','pain','draft pain','stale','disabled','conflict','unrelated','recorded','invalid step','multiple edits']){
+for(const variant of ['correction','manual','pain','draft pain','stale','disabled','conflict','unrelated','recorded','invalid step','multiple edits','partial queue']){
  test('offline next load after queued RPE correction: '+variant,()=>{
   const item={...training.defaultPrescription('bench'),sets:2,occurrenceId:'a',targetRpe:8,name:'Bench',results:[
    {done:true,weight:100,amount:8,actualRpe:6},{done:false,weight:variant==='manual'?96.375:105,amount:8,weightSource:variant==='manual'?'manual':'automatic',actualRpe:variant==='recorded'?8:null}]};
@@ -728,6 +728,7 @@ for(const variant of ['correction','manual','pain','draft pain','stale','disable
   if(variant==='unrelated')q.occurrenceId='b';
   const projected=sync.localWorkoutView(active,'owner',[q]);
   const controller={auth:'ready',busy:false,offline:true,queuedSets:[q],feed:{ownerId:'owner',active,history:[]},patch:()=>assert.fail('readback cannot save a set')};
+  if(variant==='partial queue'){controller.offline=false;controller.storageRetry=true;}
   if(variant==='multiple edits')controller.queuedSets.push({...q,occurrenceId:'b'});
   const render=setLine(),draw=()=>nodes(render({active:projected,item:projected.items[0],index:1,controller,hasOtherDraft:false,hasDraftPain:variant==='draft pain',onDirty:()=>{}}));
   const controls=draw();

@@ -56,6 +56,37 @@ export async function checkQueueFallback({browser,origin,language,training,owner
   assert.deepEqual([writeCount()-before,saved.completedSets,saved.items[0].results[0].actualRpe,saved.items[0].results[1].weight],[1,1,9,97.5]);
   assert.deepEqual(errors,[]);
   console.log('PASS: aborted IndexedDB transaction preserved the offline RPE correction exactly once.',language);
+
+  // The insert commits, then reading the rest of the queue fails. Keep the
+  // calculation with the correction until the whole queue can be verified.
+  await stale.evaluate(()=>{
+   const getAll=IDBIndex.prototype.getAll;
+   IDBIndex.prototype.getAll=function(...args){
+    const request=getAll.apply(this,args),tx=this.objectStore.transaction;
+    if(tx.db.name==='doctorcoach-workout-sync'&&tx.mode==='readonly'){
+     IDBIndex.prototype.getAll=getAll;
+     tx.abort();
+     window.abortedQueueRead=true;
+    }
+    return request;
+   };
+  });
+  const correctedBefore=writeCount();
+  assert.ok(await submit(stale,6));
+  assert.equal(await stale.evaluate(()=>window.abortedQueueRead),true);
+  const snapshot=async()=>{
+   const [first,second]=(await training.feed(owner)).active.items[0].results;
+   return [first.actualRpe,second.weight,writeCount()-correctedBefore];
+  };
+  assert.deepEqual(await snapshot(),[9,97.5,0]);
+  const retry=stale.locator('[data-storage-retry]');
+  await retry.tap({timeout:5000});
+  await stale.waitForFunction(()=>!window.__sync.busy&&!window.__sync.storageRetry&&!window.__sync.queuedSets.length);
+  assert.deepEqual(await snapshot(),[6,105,1]);
+  assert.equal(await stale.evaluate(()=>window.__sync.feed.active.items[0].results[1].weight),105);
+  assert.equal(await stale.evaluate(async owner=>(await window.__cache.queuedWorkoutSets(owner)).length,owner),0);
+  assert.deepEqual(errors,[]);
+  console.log('PASS: interrupted queue read retained the RPE correction and next load until retry.',language);
  }finally{await context.close();}
 }
 

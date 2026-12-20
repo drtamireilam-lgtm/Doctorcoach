@@ -712,15 +712,26 @@ for(const variant of ['manual draft','autosave','memory only','storage error','o
  const fields={...base,weight:103.125,weightSource:'manual'};
  if(variant==='queued successor')await storage.queueWorkoutSet(domain.prepareQueuedSet(s.state.owner,session,action(1,103.125)));
  else if(variant==='memory only')assert.equal(await render().rememberSetDraft(item,1,fields,base),true);
- else if(variant==='unreadable queue')storage.queuedWorkoutSets=async()=>{throw Error('interrupted');};
+ else if(variant==='unreadable queue'){
+  const read=storage.queuedWorkoutSets;
+  storage.queuedWorkoutSets=async()=>{storage.queuedWorkoutSets=read;throw Error('interrupted');};
+ }
  else if(variant==='storage error')unreadable=true;
  else if(variant!=='no draft')stored=[drafts.makeWorkoutDraft(context,base,['already synced','replaced receipt'].includes(variant)?base:fields)];
  const correction={...first,actualRpe:9};
  await render().patch(correction,variant==='autosave'||variant==='queued successor'?()=>{}:undefined);
+ if(variant==='unreadable queue'){
+  const unchanged=(await s.f.training.feed(s.state.owner)).active.items[0].results;
+  assert.deepEqual([unchanged[0].actualRpe,unchanged[1].weight,s.state.writes],[6,105,1]);
+  assert.equal(render().storageRetry,true);
+  assert.equal(render().queuedSets[0].desired.actualRpe,9);
+  await render().refresh();
+  assert.equal(render().storageRetry,false);
+ }
  const current=(await s.f.training.feed(s.state.owner)).active;
  const [corrected,next]=current.items[0].results;
  assert.deepEqual([corrected.actualRpe,current.items[0].targetRpe,current.completedSets],[9,8,1]);
- assert.equal(next.weight,['manual draft','autosave','memory only','storage error','queued successor','replaced receipt','unreadable queue'].includes(variant)?105:97.5);
+ assert.equal(next.weight,['manual draft','autosave','memory only','storage error','queued successor','replaced receipt'].includes(variant)?105:97.5);
  assert.equal(next.actualRpe,null);assert.equal(next.done,false);
  assert.equal(s.state.writes,2);
  if(variant==='already synced')assert.equal(stored.length,0,'old synced draft must not reappear as a conflict');
@@ -1877,4 +1888,48 @@ for(const failure of ['TimeoutError','AbortError','InvalidStateError'])for(const
  assert.deepEqual([reads,s.state.writes,storage.records.size,retired],[1,1,0,true]);
  assert.equal(render().feed.active.completedSets,1);
  assert.equal(render().feed.active.items[0].results[0].weight,91.375);
+});
+
+for(const variant of ['manual next','signed out','lost reply'])test('interrupted queue read after recording an RPE correction: '+variant,async t=>{
+ const s=await server(t),storage=device(),editor=mount(s,storage);
+ await editor().refresh();
+ const first={...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5};
+ await editor().patch(first);
+ const stale=mount(s,storage);
+ await stale().refresh();
+ if(variant==='manual next'){
+  s.state.offline=true;await editor().refresh();
+  await editor().patch(action(1,93.125));
+  s.state.offline=false;
+ }
+ const read=storage.queuedWorkoutSets;
+ storage.queuedWorkoutSets=async()=>{throw Error('queue snapshot aborted');};
+ const pending=await stale().patch({...first,actualRpe:9});
+ assert.equal(pending.items[0].results[0].actualRpe,9);
+ assert.equal(s.state.writes,1);
+ assert.equal(stale().storageRetry,true);
+ const size=variant==='manual next'?2:1;
+ assert.equal(storage.records.size,size);
+ storage.queuedWorkoutSets=read;
+ s.state.denied=variant==='signed out';
+ s.state.loseResponse=variant==='lost reply';
+ await stale().refresh();
+ if(s.state.denied){
+  assert.equal(stale().auth,'required');
+  assert.equal(stale().feed.active,null);
+  assert.equal(s.state.writes,1);
+  assert.equal(storage.records.size,1);
+  return;
+ }
+ if(variant==='lost reply'){
+  assert.equal(storage.records.size,1);
+  await stale().refresh();
+ }
+ const [corrected,next]=stale().feed.active.items[0].results;
+ assert.equal(corrected.actualRpe,9);
+ assert.equal(next.weight,variant==='manual next'?93.125:97.5);
+ assert.equal(next.weightSource,variant==='manual next'?'manual':'automatic');
+ assert.equal(s.state.writes,size+1);
+ assert.equal(storage.records.size,0);
+ assert.equal(stale().storageRetry,false);
 });

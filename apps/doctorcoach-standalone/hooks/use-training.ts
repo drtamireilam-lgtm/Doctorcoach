@@ -641,14 +641,19 @@ export function useTraining() {
       try{
         if(!await queueWorkoutSet(record)){try{replaceQueue(await queuedWorkoutSets(feed.ownerId));}catch{setSyncIssue(true);}setNotice('הסט כבר נשמר במכשיר בחלון אחר. סנכרנו לפני עריכה.');return null;}
         queued=record;replaceQueue([...queueRef.current,record]);
-        try{replaceQueue(await queuedWorkoutSets(feed.ownerId));}catch{queueReadable=false;}
+        try{replaceQueue(await queuedWorkoutSets(feed.ownerId));}catch{
+          // The insert committed, but another tab may have queued a manual
+          // weight. Replay the correction and its load request together.
+          queueReadable=false;
+          setStorageRetry(true);
+        }
         if(!queueRef.current.some(q=>q.key===record.key&&q.revision===record.revision)){setNotice('התור השתנה בחלון אחר. סנכרנו לפני עריכה.');return null;}
       }catch{
         if(offlineRef.current||queueRef.current.some(q=>q.sessionId===session.id)){setNotice('לא ניתן לשמור במכשיר. הסט נשאר במסך; אל תסגרו את האפליקציה.');return null;}
         if(!await canSaveDirectly(record.ownerId,record.key))return null;
         setNotice('שמירה מקומית אינה זמינה. מנסים לשמור ישירות לשרת.');
       }
-      if(queued&&(offlineRef.current||queueRef.current.some(q=>q.sessionId===session.id&&q.key!==queued!.key))){
+      if(queued&&(!queueReadable||offlineRef.current||queueRef.current.some(q=>q.sessionId===session.id&&q.key!==queued!.key))){
         setNotice('הסט נשמר במכשיר וממתין לסנכרון.');return localWorkoutView(session,feed.ownerId,queueRef.current);
       }
     }
@@ -672,7 +677,7 @@ export function useTraining() {
       }
       if(ctx&&item&&action.done===true&&action.autoNextLoad===true&&item.results[ctx.setIndex+1]){
         const source=action.trendSource===undefined?undefined:trendSourceForCorrection(item,ctx.setIndex);
-        payload.autoNextLoad=queueReadable&&source===action.trendSource&&
+        payload.autoNextLoad=source===action.trendSource&&
           await canAutofill(ctx.ownerId,session,ctx.exerciseId,ctx.occurrenceId,ctx.setIndex,!queued,source);
       }
       const result=await write<{session:TrainingSession}>('/api/training','PATCH',payload).catch(error=>{
