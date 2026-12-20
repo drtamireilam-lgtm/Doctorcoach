@@ -238,3 +238,36 @@ export async function checkQueueDiscard({browser,origin,language,training,owner,
   console.log('PASS: interrupted discard retained the conflict for retry without changing the server.',language);
  }finally{await context.close();}
 }
+
+// A gateway returns HTTP 200 after commit but omits the saved set from its snapshot.
+export async function checkSetReceipt({browser,origin,language,training,owner,program,prescription,writeCount}){
+ const prior=(await training.feed(owner)).active;
+ if(prior)await training.patch(owner,{id:prior.id,version:prior.version,action:'cancel'});
+ program.items=[prescription];
+ await training.savePlan(owner,prescription);
+ const workout=await training.start(owner,{requestId:randomUUID(),before:0});
+ const tab=await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+ try{
+  await tab.goto(origin+'/?lang='+language);
+  await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,workout.id);
+  const before=writeCount();
+  await tab.route('**/api/training',async route=>{
+   if(route.request().method()!=='PATCH')return route.continue();
+   const response=await route.fetch();
+   assert.ok(response.ok());
+   await route.fulfill({response,json:{session:{...workout,version:workout.version+1}}});
+  });
+  const result=await tab.evaluate(async()=>{
+   const c=window.__sync,item=c.feed.active.items[0];
+   return !!await c.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:0,weight:100,weightSource:'manual',amount:8,actualRpe:6,targetRpe:8,done:true,autoNextLoad:true,step:2.5});
+  });
+  assert.equal(result,false);
+  await tab.waitForFunction(()=>window.__sync.syncIssue&&window.__sync.queuedSets.length===1&&!window.__sync.busy);
+  assert.equal(writeCount()-before,1);
+  await tab.unroute('**/api/training');
+  await tab.reload();
+  await tab.waitForFunction(()=>window.__sync?.feed.active?.completedSets===1&&!window.__sync.queuedSets.length&&!window.__sync.busy);
+  const saved=(await training.feed(owner)).active;
+  assert.deepEqual([writeCount()-before,saved.items[0].targetRpe,saved.items[0].results[0].actualRpe,saved.items[0].results[1].weight],[1,8,6,105]);
+ }finally{await tab.close();}
+}

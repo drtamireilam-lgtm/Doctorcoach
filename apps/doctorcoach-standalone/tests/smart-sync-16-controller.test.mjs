@@ -2008,3 +2008,41 @@ for(const original of [true,false])test('discard after reload preserves a separa
  assert.equal(storage.records.size,0);
  assert.equal(s.state.writes,0);
 });
+
+for(const variant of ['stale','wrong session','missing items','wrong RPE','autosave','direct fallback','cancel']){
+ test('workout receipt keeps unconfirmed edits: '+variant,async t=>{
+  const s=await server(t),storage=device(),request=s.fetch;
+  let stored=[],deleted=0,displayed=0;
+  storage.rememberWorkoutDraft=async draft=>{stored=[draft];return true;};
+  storage.loadWorkoutDrafts=async()=>stored;
+  storage.acknowledgeWorkoutDraft=async()=>{deleted++;stored=[];return true;};
+  if(variant==='direct fallback')storage.queueWorkoutSet=async()=>{throw Error('quota');};
+  const view=mount({fetch:async(url,init)=>{
+   const response=await request(url,init);
+   if(init.method!=='PATCH')return response;
+   const {session}=await response.json();
+   if(variant==='wrong session')session.id='other';
+   else if(variant==='stale')session.version--;
+   else if(variant==='missing items')delete session.items;
+   else if(variant==='cancel')session.status='active';
+   else session.items[0].results[0].actualRpe=9;
+   return Response.json({session});
+  }},storage);
+  await view().refresh();
+  const active=view().feed.active,item=active.items[0],change={...action(0,42),done:variant!=='autosave'};
+  assert.ok(await view().rememberSetDraft(item,0,change,{...item.results[0],targetRpe:8}));
+  const cancel=variant==='cancel',auto=variant==='autosave';
+  if(cancel)assert.equal(await view().patch({action:'cancel'}),null);
+  const result=await view().patch(cancel?{action:'cancel'}:change,auto?()=>{}:undefined,()=>{displayed++;},view().finishDrafts);
+  assert.deepEqual([deleted,displayed,stored.length],[0,0,1]);
+  assert.equal(result,null);
+  assert.deepEqual(view().feed.active,active);
+  assert.equal(s.state.writes,1);
+  if(!auto&&!cancel&&variant!=='direct fallback'){
+   assert.equal(view().syncIssue,true);
+   assert.equal(view().queuedSets.length,1);
+   await view().refresh();
+   assert.deepEqual([s.state.writes,view().queuedSets.length,view().feed.active.items[0].results[0].actualRpe],[1,0,7]);
+  }
+ });
+}

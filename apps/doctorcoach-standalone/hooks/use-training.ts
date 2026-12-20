@@ -681,6 +681,9 @@ export function useTraining() {
         payload.autoNextLoad=source===action.trendSource&&
           await canAutofill(ctx.ownerId,session,ctx.exerciseId,ctx.occurrenceId,ctx.setIndex,!queued,source);
       }
+      // A direct save must confirm the same fields as a queued replay. For
+      // autosave compare against the payload after the manual load guard.
+      const expected=action.action==='set'?queued??prepareQueuedSet(feed.ownerId,session,payload):null;
       const result=await write<{session:TrainingSession}>('/api/training','PATCH',payload).catch(error=>{
         // A concurrent finish can also arrive as a version conflict.
         if(attempt&&error instanceof ApiError&&error.status===409&&error.session?.status==='completed'){
@@ -688,8 +691,18 @@ export function useTraining() {
         }
         throw error;
       });
+      const receipt=result.session;
+      if(expected||closing){
+        const status=expected?'active':action.action==='cancel'?'cancelled':'completed';
+        if(receipt?.id!==session.id||receipt.status!==status||!Number.isSafeInteger(receipt.version)||
+           receipt.version<=session.version||!Array.isArray(receipt.items)||!receipt.items.length||
+           !receipt.items.every(row=>Array.isArray(row?.results))||
+           (expected&&(receipt.version!==session.version+1||receipt.items.length!==session.items.length||
+             matchQueuedSet(expected,feed.ownerId,receipt)!=='acknowledged'))){
+          throw new ApiError('לא התקבל אישור לעדכון האימון. רעננו ובדקו לפני ניסיון נוסף.',502);
+        }
+      }
       if(attempt){
-        if(result.session?.id!==attempt.id||result.session.status!=='completed')throw new ApiError('לא התקבל אישור לסיום האימון.',502);
         if(finishStatus(attempt,result.session)!=='confirmed'){
           setFinishAttempt(attempt);
           syncSession(result.session);
@@ -700,7 +713,7 @@ export function useTraining() {
       if(onStarted&&beforeDraftDisplay)await beforeDraftDisplay();
       syncSession(result.session);
       try {
-        if(queued&&matchQueuedSet(queued,feed.ownerId,result.session)==='acknowledged'&&await acknowledgeQueuedSet(queued))replaceQueue(queueRef.current.filter(q=>q.key!==queued!.key||q.revision!==queued!.revision));
+        if(queued&&await acknowledgeQueuedSet(queued))replaceQueue(queueRef.current.filter(q=>q.key!==queued!.key||q.revision!==queued!.revision));
         if(cached&&!cached.incompleteEffort&&sameDraftFields(cached.fields,action as Partial<SetResult>&{targetRpe?:number|null}))await forgetDraft(cached);
         // Without Web Locks a second tab may have created or replaced a draft.
         if(closing)for(const draft of checkedDrafts){
