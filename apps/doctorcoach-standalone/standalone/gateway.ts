@@ -29,7 +29,7 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
   return challenge;
  };
  const registrationOffer=async(session:string,linked:boolean,email:string)=>
-  !linked&&capabilities.canRegister?{registrationContext:await registrationContext(session),email}:{};
+  !linked?{registrationContext:await registrationContext(session),...(capabilities.canRegister?{email}:{})}:{};
  const reply=(status:number,value:unknown,cookies:string[]=[])=>{const h=new Headers({'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});cookies.forEach(c=>h.append('Set-Cookie',c));return new Response(JSON.stringify(value),{status,headers:h});};
  // The client must discard a stale workspace even if the body is interrupted.
  // Ordinary action-specific denials (such as a coached target edit) stay local.
@@ -114,7 +114,17 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
     if(url.pathname==='/auth/link/start'){if(!settings.externalPrivateKey)throw new AuthFailure(503,'Account linking not configured');const r=await store.current(sid);if(r.user)throw new AuthFailure(409);if(at()-r.authenticatedAt>10*60000)throw new AuthFailure(401);const proof=await signLink({iss:origin,aud:settings.legacyIssuer,sub:r.subject,target:r.subject,email:r.email,nonce:random(),iat:at(),exp:at()+5*60000},settings.externalPrivateKey);return reply(200,{proof,...(capabilities.linkingReady?{handoffUrl:linkUrl!.href+'#request='+encodeURIComponent(proof)}:{})});}
     if(url.pathname==='/auth/link/inspect')return reply(200,await store.inspectLink(sid,String(payload.proof??'')));
     if(url.pathname==='/auth/link'){await store.link(sid,String(payload.proof??''),payload.confirmed===true);return reply(200,{linked:true});}
-    if(url.pathname==='/auth/logout'){await store.logout(sid);return reply(200,{signedOut:true},[setCookie(sessionCookie,'',0),setCookie(challengeCookie,'',0),oauthCookieValue('',0)]);}
+    if(url.pathname==='/auth/logout'){
+     // The email switch belongs to a particular account panel. A delayed
+     // response must not erase newer cookies set in a different tab.
+     if(Object.hasOwn(payload,'registrationContext')){
+      if(!sid||payload.registrationContext!==await registrationContext(sid))throw new AuthFailure(412);
+      await store.logout(sid);
+      return reply(200,{signedOut:true});
+     }
+     await store.logout(sid);
+     return reply(200,{signedOut:true},[setCookie(sessionCookie,'',0),setCookie(challengeCookie,'',0),oauthCookieValue('',0)]);
+    }
     return reply(404,{error:'Not found'});
    }catch(e){const status=e instanceof AuthFailure?e.status:(e as {status?:number}).status??401;return reply(status>=400&&status<=599?status:401,{error:status===429?'Too many attempts. Try later.':status===409?'Existing account needs ownership verification.':status===503?'Sign-in configuration is incomplete.':'Sign-in failed. Check the code or sign in again.'});}
   }

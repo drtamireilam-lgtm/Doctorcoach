@@ -40,7 +40,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  codeChanged:'The code request changed or expired. Check your sign-in status before entering a code again. This will not send another email.',
  registrationChanged:'Your sign-in session changed. No account was created by this request. Sign in again with your original email.',
  logoutInterrupted:'Sign-out was not confirmed. Your account may still be open. Check your connection and try signing out again.',
- mismatch:'The current session does not match this email. Sign out to start again.',
+ mismatch:'The signed-in account changed. Go back to sign-in to use your email.',
  check:'Check sign-in status',interrupted:'No confirmation received. Check sign-in status before trying again. This will not send another code.',
  pending:'A code is pending. Enter the latest code from your email.',noCode:'No active code found for this email. You can request a new one.',
  sent:'A code was sent. Check your inbox and spam folder.',failed:'The action could not be completed. Please try again.',
@@ -59,7 +59,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  codeChanged:'בקשת הקוד השתנתה או פגה. בדקו את מצב הכניסה לפני הזנת קוד נוסף. הבדיקה לא תשלח מייל חדש.',
  registrationChanged:'ההתחברות השתנתה. הבקשה לא יצרה חשבון. היכנסו שוב עם כתובת המייל המקורית.',
  logoutInterrupted:'לא התקבל אישור יציאה. ייתכן שהחשבון עדיין מחובר. בדקו את החיבור ונסו לצאת שוב.',
- mismatch:'החשבון המחובר אינו תואם לכתובת הזאת. כדי להתחיל מחדש יש לצאת מהחשבון.',
+ mismatch:'החשבון המחובר השתנה. חזרו למסך הכניסה כדי להזין את כתובת המייל שלכם.',
  check:'בדיקת מצב הכניסה',interrupted:'לא התקבל אישור. בדקו את מצב הכניסה לפני ניסיון נוסף. הבדיקה לא תשלח קוד חדש.',
  pending:'יש קוד פעיל. הזינו את הקוד האחרון שקיבלתם במייל.',noCode:'לא נמצא קוד פעיל לכתובת הזאת. אפשר לבקש קוד חדש.',
  sent:'הקוד נשלח. בדקו את תיבת הדואר וגם את תיקיית הספאם.',failed:'הפעולה לא הושלמה. נסו שוב.',
@@ -275,9 +275,16 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   message.textContent='';
   showFreshSignIn();
  });
- function registrationChanged(text){
+ function offerFreshSignIn(text){
   // The replacement session may still be in use. Do not sign it out or read it.
   setRecovery(true);
+  incoming=registrationContext=pendingRegistration='';
+  canRegister=linkingReady=false;
+  el('new-form').elements.namedItem('confirmed').checked=false;
+  el('registration-email').textContent='';
+  el('account').hidden=true;
+  el('social-signin').hidden=true;
+  el('restart').hidden=true;
   message.textContent=text;
   const back=el('return-signin');
   back.hidden=false;
@@ -302,7 +309,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   }catch(error){
    if(error.status!==401&&error.status!==412){offerRegistrationCheck();return;}
    pendingRegistration='';
-   if(error.status===412)registrationChanged(labels.registrationMismatch);
+   if(error.status===412)offerFreshSignIn(labels.registrationMismatch);
    else{
     showFreshSignIn();
     message.textContent=labels.session;
@@ -330,13 +337,9 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
      registrationContext='';
      el('registration-email').textContent='';
      el('account').hidden=true;
-     if(error.status===412)registrationChanged(labels.registrationChanged);
-     else if(error.status===401){
-      message.textContent=labels.session;
-      el('restart').textContent=labels.logout;
-      el('restart').hidden=false;
-      message.scrollIntoView({block:'nearest'});
-     }else{
+     if(error.status===412)offerFreshSignIn(labels.registrationChanged);
+     else if(error.status===401)offerFreshSignIn(labels.session);
+     else{
       pendingRegistration=offer;
       offerRegistrationCheck();
      }
@@ -358,11 +361,15 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   await account(receipt);
  }
  ${sessionNotifier}
- async function logout(destination='/auth/signin?lang=${lang}&return_to='+encodeURIComponent(target)){
+ async function logout({destination='/auth/signin?lang=${lang}&return_to='+encodeURIComponent(target),switchEmail=false}={}){
   // A dropped reply cannot confirm sign-out. Only the user may retry.
   let receipt;
-  try{receipt=await timedCall('/auth/logout',{},20000);}
-  catch{/* A network or HTTP error leaves the session state unknown. */}
+  if(switchEmail&&!registrationContext){offerFreshSignIn(labels.mismatch);return;}
+  try{receipt=await timedCall('/auth/logout',switchEmail?{registrationContext}:{},20000);}
+  catch(error){
+   if(switchEmail&&error.status===412){offerFreshSignIn(labels.mismatch);return;}
+   // A network or HTTP error leaves the session state unknown.
+  }
   if(receipt?.signedOut!==true){
    message.textContent=labels.logoutInterrupted;
    message.scrollIntoView({block:'nearest'});
@@ -370,10 +377,10 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   }
   notifySessionChange('${signoutSignal}');
   incoming='';
-  location.assign(destination);
+  location.assign(switchEmail?destination+'&fresh=1':destination);
  }
- el('account-signout')?.addEventListener('click',()=>void work(logout));
- el('logout')?.addEventListener('click',()=>void work(()=>logout(target)));
+ el('account-signout')?.addEventListener('click',()=>void work(()=>logout({switchEmail:true})));
+ el('logout')?.addEventListener('click',()=>void work(()=>logout({destination:target})));
  el('restart')?.addEventListener('click',()=>void work(logout));
  async function restoreSignIn(){
   const retry=el('retry-signin');
@@ -406,14 +413,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   const requestedEmail=email.trim().toLowerCase();
   if(session){
    if(action&&session.email!==requestedEmail){
-    incoming='';
-    setRecovery(true);
-    message.textContent=labels.mismatch;
-    el('social-signin').hidden=true;
-    const restart=el('restart');
-    restart.textContent=labels.logout;
-    restart.hidden=false;
-    restart.scrollIntoView({block:'center'});
+    offerFreshSignIn(labels.mismatch);
     return;
    }
    if(action==='/auth/verify')await changedAccount(session,'authenticated');

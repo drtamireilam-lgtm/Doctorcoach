@@ -313,3 +313,44 @@ test('registration recovery checks the original session even after the account e
  assert.equal((await replaced.json()).email,undefined);
  assert.equal((await (await call(other,'/auth/status',{})).json()).registrationMatched,undefined);
 });
+
+test('switching email only revokes the session that rendered the account panel',async t=>{
+ const f=await setup(t);
+ const first=await f.login('switch@example.test');
+ f.advance(61000);
+ const other=await f.login('switch@example.test');
+ const call=(session,path,body)=>f.api(path,body,sessionCookie+'='+session.sid);
+ const {registrationContext}=await (await call(first,'/auth/status',{})).json();
+ for(const context of [registrationContext,'',null]){
+  const refused=await call(other,'/auth/logout',{registrationContext:context});
+  assert.equal(refused.status,412);
+  assert.equal(refused.headers.get('set-cookie'),null);
+ }
+ assert.equal(f.revoked.size,0);
+ assert.equal((await call(other,'/auth/status',{})).status,200);
+ const switched=await call(first,'/auth/logout',{registrationContext});
+ assert.deepEqual(await switched.json(),{signedOut:true});
+ // A delayed reply cannot clear cookies issued to another tab in the meantime.
+ assert.equal(switched.headers.get('set-cookie'),null);
+ assert.equal((await call(first,'/auth/status',{})).status,401);
+ assert.equal((await call(other,'/auth/status',{})).status,200);
+ assert.equal(f.revoked.size,1);
+ const explicit=await call(other,'/auth/logout',{});
+ assert.equal(explicit.status,200);
+ assert.match(explicit.headers.get('set-cookie'),/Max-Age=0/i);
+});
+
+test('closed registration still scopes an email switch without enabling signup',async t=>{
+ const f=await setup(t);
+ const session=await f.login('closed@example.test');
+ const gateway=authGateway(f.db,f.provider,{...f.settings,allowNewAccounts:false});
+ const call=(path,body)=>gateway.handle(new Request(origin+path,{
+  method:'POST',headers:{origin,'Content-Type':'application/json',cookie:sessionCookie+'='+session.sid},body:JSON.stringify(body)
+ }),async()=>Response.error());
+ const {registrationContext,canRegister}=await (await call('/auth/status',{})).json();
+ assert.equal(canRegister,false);
+ assert.ok(registrationContext);
+ assert.equal((await call('/auth/register',{registrationContext,confirmed:true})).status,403);
+ assert.equal((await call('/auth/logout',{registrationContext})).status,200);
+ assert.equal((await call('/auth/status',{})).status,401);
+});

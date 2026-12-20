@@ -69,6 +69,12 @@ try{
   assert.equal(await page.locator('#registration-email').textContent(),email);
   assert.equal(await page.locator('#new-form [name=confirmed]').isChecked(),false);
   assert.deepEqual(actions,['/auth/send','/auth/verify']);
+  const switchTab=await recovery.newPage();
+  switchTab.setDefaultTimeout(10000);
+  switchTab.on('pageerror',e=>errors.push(e.message));
+  await switchTab.goto(url);
+  await switchTab.locator('#account-signout:enabled').waitFor();
+  assert.equal(await switchTab.locator('#registration-email').textContent(),email);
   // A second tab takes over the browser session while the first is reviewing consent.
   await other.bringToFront();
   const replacement='replacement-'+lang+'@example.test';
@@ -78,6 +84,20 @@ try{
   await other.locator('[name=code]').fill(await runtime.provider.codeFor(replacement));
   await other.locator('#code-form button').first().tap();
   await other.locator('#account-title').waitFor();
+  // Switching email from an outdated offer must not sign the other account out.
+  await switchTab.bringToFront();
+  if(await switchTab.locator('#account details:not([open])').count())await switchTab.locator('#account summary').tap();
+  await switchTab.locator('#new-form [name=confirmed]').check();
+  const switching=switchTab.waitForResponse(origin+'/auth/logout');
+  await switchTab.locator('#account-signout').tap();
+  assert.equal((await switching).status(),412,'stale email switch signed out the replacement session');
+  await switchTab.locator('#return-signin').waitFor();
+  assert.equal(await switchTab.locator('#registration-email').textContent(),'');
+  assert.equal(await switchTab.locator('#new-form [name=confirmed]').isChecked(),false);
+  await switchTab.locator('#return-signin').tap();
+  assert.equal(await switchTab.locator('[name=email]').inputValue(),'');
+  assert.ok(!(await switchTab.locator('body').innerText()).includes(replacement));
+  await switchTab.close();
   await page.bringToFront();
   if(await page.locator('#account details:not([open])').count())await page.locator('#account summary').tap();
   await page.locator('#new-form [name=confirmed]').check();
@@ -122,6 +142,14 @@ try{
   await other.locator('#account-title').waitFor();
   assert.equal(await other.locator('#registration-email').textContent(),replacement);
   assert.equal((await runtime.db.prepare('SELECT COUNT(*) AS n FROM dc_identity_details WHERE email IN (?,?)').bind(email,replacement).first()).n,0);
+  await other.bringToFront();
+  const switched=other.waitForResponse(origin+'/auth/logout');
+  await other.locator('#account-signout').tap();
+  assert.equal((await switched).status(),200);
+  await other.locator('#email-form button:enabled').waitFor();
+  assert.equal(await other.locator('[name=email]').inputValue(),'');
+  assert.equal(await other.evaluate(async()=> (await fetch('/auth/status',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).status),401);
+  console.log('PASS stale email switch refused, current email switch confirmed',engine,lang,width);
   console.log('PASS stale registration returned to blank sign-in without changing the second session',engine,lang,width);
   await recovery.close();
   console.log('PASS email gateway errors recovered with one send and one verification',engine,lang,width);

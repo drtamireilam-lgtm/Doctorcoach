@@ -113,7 +113,7 @@ for(const mode of ['confirmed','rejected','unconfirmed','fallback','blocked'])te
   }
  };
  const response=mode==='rejected'?{status:503}:{signedOut:mode!=='unconfirmed'};
- const f=await ui({globals,responses:{'/auth/status':{authenticated:true,linked:false,email:'new@example.test'},'/auth/logout':response}});
+ const f=await ui({globals,responses:{'/auth/status':{authenticated:true,linked:false,email:'new@example.test',registrationContext:'current'},'/auth/logout':response}});
  assert.deepEqual(signals,[]);
  await f.event('account-signout');
  const event=['dc-session-v1','signed-out'];
@@ -331,7 +331,8 @@ test('rechecking after a lost verification response cannot accept another tab’
  assert.deepEqual(f.redirects,[]);
  assert.deepEqual(events,[]);
  assert.equal(f.nodes.get('account').hidden,true);
- assert.equal(f.nodes.get('restart').hidden,false);
+ assert.equal(f.nodes.get('return-signin').hidden,false);
+ assert.equal(f.nodes.get('restart').hidden,true);
  assert.ok(!f.calls.some(([p])=>p==='/auth/logout'));
 });
 
@@ -415,7 +416,7 @@ for(const signout of [true,false])for(const english of [false,true])test('interr
   BroadcastChannel:class{postMessage(signal){events.push(signal);}close(){}}
  };
  let signal;
- const responses={'/auth/status':{authenticated:true,linked:false,email:'new@example.test'},'/auth/logout':init=>{
+ const responses={'/auth/status':{authenticated:true,linked:false,email:'new@example.test',registrationContext:'current'},'/auth/logout':init=>{
   signal=init.signal;
   const wait=()=>new Promise((_,reject)=>signal?.addEventListener('abort',()=>reject(new Error('aborted')),{once:true}));
   return english?{ok:true,json:wait}:wait();
@@ -443,7 +444,7 @@ for(const signout of [true,false])for(const english of [false,true])test('interr
  assert.equal(requests(),2);
  assert.equal(timers.size,0);
  assert.deepEqual(events,['signed-out']);
- assert.deepEqual(f.redirects,[signout?'/#program':'/auth/signin?lang='+(english?'en':'he')+'&return_to=%2F%23program']);
+ assert.deepEqual(f.redirects,[signout?'/#program':'/auth/signin?lang='+(english?'en':'he')+'&return_to=%2F%23program&fresh=1']);
 });
 
 for(const english of [false,true])test('stale registration clears consent without changing accounts '+(english?'EN':'HE'),async()=>{
@@ -589,7 +590,8 @@ test('expired enrollment clears the old address and cannot submit the stale offe
  assert.equal(consent.checked,false);
  assert.equal(f.nodes.get('account').hidden,true);
  assert.equal(f.nodes.get('registration-email').textContent,'');
- assert.equal(f.nodes.get('restart').hidden,false);
+ assert.equal(f.nodes.get('return-signin').hidden,false);
+ assert.equal(f.nodes.get('restart').hidden,true);
  consent.checked=true;
  await f.event('new-form','submit');
  assert.equal(f.calls.filter(([p])=>p==='/auth/register').length,1);
@@ -771,3 +773,43 @@ for(const english of [false,true])for(const linked of [true,false]){
   assert.equal(node('registration-email').textContent,linked?'':'own@example.test');
  });
 }
+
+for(const english of [false,true])for(const interrupted of [false,true]){
+ test('switching email from an outdated account panel preserves the other session '+(english?'EN':'HE')+' interrupted='+interrupted,async()=>{
+  const events=[];
+  const responses={
+   '/auth/status':{authenticated:true,linked:false,canRegister:true,email:'first@example.test',registrationContext:'original'},
+   '/auth/logout':{status:interrupted?503:412}
+  };
+  const f=await ui({english,isolatedStaging:true,responses,globals:{BroadcastChannel:class{postMessage(v){events.push(v);}close(){}}}});
+  const node=id=>f.nodes.get(id),consent=node('new-form').fields.confirmed;
+  consent.checked=true;
+  await f.event('account-signout');
+  if(interrupted){
+   assert.equal(node('account').hidden,false);
+   responses['/auth/logout']={status:412};
+   await f.event('account-signout');
+  }
+  assert.deepEqual(f.calls.filter(([p])=>p==='/auth/logout'),Array(interrupted?2:1).fill(['/auth/logout',{registrationContext:'original'}]));
+  assert.equal(node('account').hidden,true);
+  assert.equal(node('registration-email').textContent,'');
+  assert.equal(consent.checked,false);
+  assert.equal(node('return-signin').hidden,false);
+  assert.equal(new URLSearchParams(f.location.search).get('fresh'),'1');
+  const count=f.calls.length;
+  await f.event('return-signin');
+  assert.equal(node('email-form').hidden,false);
+  assert.equal(node('email-form').fields.email.value,'');
+  assert.equal(f.calls.length,count);
+  assert.deepEqual(f.redirects,[]);
+  assert.deepEqual(events,[]);
+ });
+}
+
+test('missing account panel context cannot trigger an unscoped logout',async()=>{
+ const f=await ui({responses:{'/auth/status':{authenticated:true,linked:false,email:'pending@example.test'}}});
+ await f.event('account-signout');
+ assert.equal(f.nodes.get('return-signin').hidden,false);
+ assert.equal(f.nodes.get('account').hidden,true);
+ assert.ok(!f.calls.some(([path])=>path==='/auth/logout'));
+});
