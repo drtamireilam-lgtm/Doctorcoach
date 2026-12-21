@@ -19,7 +19,10 @@ import HealthKit
         let container = UIView()
         container.backgroundColor = .systemBackground
         let recovery = context.coordinator.makeRecoveryControl()
-        let stack = UIStackView(arrangedSubviews:[button,recovery,web])
+        var controls:[UIView]=[button]
+        if StepsActivationTransport.enabled { controls.append(context.coordinator.makeActivationControl()) }
+        controls.append(contentsOf:[recovery,web])
+        let stack = UIStackView(arrangedSubviews:controls)
         stack.axis = .vertical; stack.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -49,8 +52,11 @@ import HealthKit
     private var contextCancellation: StepsContextCancellation?
     private var enrollmentReviewUI: StepsEnrollmentReviewUI?
     private var grantRecoveryUI: StepsGrantRecoveryUI?
+    private var activationUI: StepsActivationUI?
     func makeRecoveryControl() -> UIView {
-        let ui=StepsGrantRecoveryUI(origin:origin.absoluteString)
+        let ui=StepsGrantRecoveryUI(origin:origin.absoluteString,beforeStart:{ [weak self] in
+            self?.activationUI?.cancel(forRecovery:true); self?.enrollmentReviewUI?.cancel()
+        })
         grantRecoveryUI=ui
         return ui.view
     }
@@ -64,15 +70,41 @@ import HealthKit
             return self.scope != nil && UIApplication.shared.applicationState == .active &&
                 StepsContextPolicy.trusted(self.origin.absoluteString,self.web?.url)
         },presenter:{ [weak self] in self?.web?.window?.rootViewController },
-        cancelContext:{ [weak self] in self?.contextCancellation?.cancel(); self?.contextCancellation=nil })
+        cancelContext:{ [weak self] in self?.contextCancellation?.cancel(); self?.contextCancellation=nil },
+        beforeStart:{ [weak self] in self?.activationUI?.busy != true && self?.grantRecoveryUI?.busy != true })
         enrollmentReviewUI=ui
         let button=UIButton(type:.system)
         button.setTitle(ui.buttonTitle,for:.normal)
         button.addTarget(ui,action:#selector(StepsEnrollmentReviewUI.start),for:.touchUpInside)
         return button
     }
+    func makeActivationControl() -> UIView {
+        let ui=StepsActivationUI(resolve:{ [weak self] in
+            guard let self else { throw StepsContextPolicy.Failure.invalid }
+            return try await self.resolveNativeStepsContext()
+        },current:{ [weak self] in
+            guard let self else { return false }
+            return self.scope != nil && UIApplication.shared.applicationState == .active &&
+                StepsContextPolicy.trusted(self.origin.absoluteString,self.web?.url)
+        },cancelContext:{ [weak self] in self?.contextCancellation?.cancel(); self?.contextCancellation=nil },
+        beforeStart:{ [weak self] in
+            guard let self,self.grantRecoveryUI?.busy != true else {return false}
+            self.enrollmentReviewUI?.cancel(); return true
+        },presenter:{ [weak self] in self?.web?.window?.rootViewController },
+        web:{ [weak self] in self?.web },activate:{ [weak self] approved,root,live in
+            guard let self,let activeWeb=self.web,let account=self.scope else { throw StepsContextPolicy.Failure.invalid }
+            let ticket=self.epoch
+            try await StepsActivationTransport().activate(web:activeWeb,reader:self.reader,reviewed:approved,
+                confirmed:true,root:root,currentEpoch:{
+                    live() && self.epoch == ticket && self.scope == account && self.web === activeWeb
+                })
+        })
+        activationUI=ui
+        return ui.view
+    }
     func invalidate() {
         epoch += 1; scope = nil
+        activationUI?.cancel()
         enrollmentReviewUI?.cancel()
         contextCancellation?.cancel()
         contextCancellation = nil

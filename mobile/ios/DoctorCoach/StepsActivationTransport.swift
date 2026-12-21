@@ -4,7 +4,7 @@ import WebKit
 
 // Separate native foreground activation transaction. No bridge entry, upload,
 // renewal or scheduler. The operator must independently enroll this device
-// first. A future explicit native activation UI must keep the root alive and
+// first. The gate-controlled native activation UI must keep the root alive and
 // cancel it on account/page/permission/lifecycle changes and manual stop.
 @MainActor final class StepsActivationTransport {
     static var enabled: Bool {

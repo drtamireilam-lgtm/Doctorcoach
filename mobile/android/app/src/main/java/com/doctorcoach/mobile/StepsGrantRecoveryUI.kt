@@ -15,8 +15,9 @@ import java.util.Locale
  * navigation in the isolated LAB review build. No WebView access or identity,
  * OS permission changes, health reading, activation, or automatic retry.
  */
-internal class StepsGrantRecoveryUI(private val host: ComponentActivity) {
+internal class StepsGrantRecoveryUI(private val host: ComponentActivity, private val beforeStart: () -> Unit) {
     private var operation: StepsContextCancellation? = null
+    val busy: Boolean get() = operation != null
     private fun he() = Locale.getDefault().language in setOf("he", "iw")
     private fun t(en: String, hebrew: String) = if (he()) hebrew else en
     private val button = Button(host).apply {
@@ -44,6 +45,7 @@ internal class StepsGrantRecoveryUI(private val host: ComponentActivity) {
     private fun start() {
         if (!BuildConfig.STEPS_ENROLLMENT_REVIEW_ENABLED || operation != null ||
             !host.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        beforeStart()
         val op = StepsContextCancellation()
         operation = op
         button.isEnabled = false

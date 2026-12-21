@@ -14,8 +14,8 @@ import kotlinx.coroutines.withContext
 /**
  * Native foreground activation transaction, not a bridge or scheduler.
  * Independent operator enrollment is required on the server before issue.
- * A separately confirmed future native UI must own the root cancellation
- * and invalidate on page/account/permission/lifecycle changes and stop.
+ * The separately confirmed native UI owns the root cancellation
+ * and invalidates on page/account/lifecycle changes and stop; real OS permission changes still need device validation.
  */
 internal class StepsActivationTransport(private val context: Context) {
     companion object {

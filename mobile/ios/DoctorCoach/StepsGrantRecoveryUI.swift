@@ -5,7 +5,9 @@ import UIKit
 // OS permission change, activation, credentials displayed or auto retry.
 @MainActor final class StepsGrantRecoveryUI: NSObject {
     private let origin: String
+    private let beforeStart: () -> Void
     private var operation: StepsContextCancellation?
+    var busy:Bool { operation != nil }
     private let button = UIButton(type:.system)
     private let status = UILabel()
     private var hebrew: Bool {
@@ -25,8 +27,8 @@ import UIKit
         stack.semanticContentAttribute=hebrew ? .forceRightToLeft : .forceLeftToRight
         return stack
     }()
-    init(origin:String) {
-        self.origin=origin
+    init(origin:String,beforeStart:@escaping () -> Void) {
+        self.origin=origin; self.beforeStart=beforeStart
         super.init()
         NotificationCenter.default.addObserver(self,selector:#selector(resignActive(_:)),
             name:UIApplication.willResignActiveNotification,object:nil)
@@ -48,6 +50,7 @@ import UIKit
     }
     @objc private func start() {
         guard StepsEnrollmentReviewUI.enabled,operation==nil,UIApplication.shared.applicationState == .active else { return }
+        beforeStart()
         let op=StepsContextCancellation()
         operation=op; button.isEnabled=false
         result(t("Checking local recovery record…","בודק רשומת שחזור מקומית…"))

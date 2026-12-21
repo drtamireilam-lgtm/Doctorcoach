@@ -8,6 +8,7 @@ import UIKit
     private let current: () -> Bool
     private let presenter: () -> UIViewController?
     private let cancelContext: () -> Void
+    private let beforeStart: () -> Bool
     private var operation: StepsContextCancellation?
     private var review: StepsEnrollmentReview?
     private weak var dialog: UIAlertController?
@@ -17,8 +18,8 @@ import UIKit
         Bundle.main.object(forInfoDictionaryKey:"DoctorCoachStepsEnrollmentReview") as? String == "YES"
     }
     init(origin:String, resolve:@escaping () async throws -> StepsContextPolicy.Context,
-         current:@escaping () -> Bool, presenter:@escaping () -> UIViewController?, cancelContext:@escaping () -> Void) {
-        self.origin=origin; self.resolve=resolve; self.current=current; self.presenter=presenter; self.cancelContext=cancelContext
+         current:@escaping () -> Bool, presenter:@escaping () -> UIViewController?, cancelContext:@escaping () -> Void,beforeStart:@escaping () -> Bool) {
+        self.origin=origin; self.resolve=resolve; self.current=current; self.presenter=presenter; self.cancelContext=cancelContext; self.beforeStart=beforeStart
         super.init()
         NotificationCenter.default.addObserver(self,selector:#selector(resignActive(_:)),name:UIApplication.willResignActiveNotification,object:nil)
     }
@@ -49,7 +50,7 @@ import UIKit
         return true
     }
     @objc func start() {
-        guard Self.enabled,current() else { return }
+        guard Self.enabled,current(),beforeStart() else { return }
         cancel()
         let op=StepsContextCancellation(); operation=op
         let started=ProcessInfo.processInfo.systemUptime

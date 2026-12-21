@@ -28,12 +28,14 @@ class MainActivity: ComponentActivity() {
     private var contextCancellation: StepsContextCancellation? = null
     private var enrollmentReviewUI: StepsEnrollmentReviewUI? = null
     private var grantRecoveryUI: StepsGrantRecoveryUI? = null
+    private var activationUI: StepsActivationUI? = null
     private var pendingPermission: (() -> Unit)? = null
     private val permissionLauncher = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) {
         val pending = pendingPermission; pendingPermission = null; pending?.invoke()
     }
     private fun invalidate() {
         epoch++; scope = null; pendingPermission = null
+        activationUI?.cancel()
         enrollmentReviewUI?.cancel()
         contextCancellation?.cancel()
         contextCancellation = null
@@ -65,17 +67,36 @@ class MainActivity: ComponentActivity() {
             val reviewUI = StepsEnrollmentReviewUI(this, { resolveNativeStepsContext() },
                 { scope != null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                     StepsContextPolicy.trusted(BuildConfig.APP_ORIGIN, web.url) },
-                { contextCancellation?.cancel(); contextCancellation = null })
+                { contextCancellation?.cancel(); contextCancellation = null },
+                { activationUI?.busy != true && grantRecoveryUI?.busy != true })
             enrollmentReviewUI = reviewUI
             val button = Button(this).apply {
                 text = reviewUI.buttonTitle()
                 setOnClickListener { reviewUI.start() } // native control only
             }
-            val recoveryUI = StepsGrantRecoveryUI(this)
+            val recoveryUI = StepsGrantRecoveryUI(this) {
+                activationUI?.cancel(forRecovery=true); enrollmentReviewUI?.cancel()
+            }
             grantRecoveryUI = recoveryUI
             val layout = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(button, LinearLayout.LayoutParams(-1, -2))
+                if (StepsActivationTransport.enabled) {
+                    val ui=StepsActivationUI(this@MainActivity, { resolveNativeStepsContext() },
+                        { scope != null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                            StepsContextPolicy.trusted(BuildConfig.APP_ORIGIN, web.url) },
+                        { contextCancellation?.cancel(); contextCancellation=null },
+                        { if (recoveryUI.busy) false else { reviewUI.cancel(); true } },
+                        { approved,root,live ->
+                            val account=scope ?: throw StepsContextPolicy.invalid()
+                            val ticket=epoch
+                            StepsActivationTransport(applicationContext).activate(web,lifecycle,reader,approved,true,root) {
+                                live() && epoch==ticket && scope==account
+                            }
+                        })
+                    activationUI=ui
+                    addView(ui.view, LinearLayout.LayoutParams(-1,-2))
+                }
                 addView(recoveryUI.view, LinearLayout.LayoutParams(-1, -2))
                 addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
             }
@@ -150,6 +171,6 @@ class MainActivity: ComponentActivity() {
             if (contextCancellation === cancellation) contextCancellation = null
         }
     }
-    override fun onPause() { enrollmentReviewUI?.cancel(); grantRecoveryUI?.cancel(); super.onPause() }
+    override fun onPause() { enrollmentReviewUI?.cancel(); activationUI?.cancel(); grantRecoveryUI?.cancel(); super.onPause() }
     override fun onDestroy() { grantRecoveryUI?.cancel(); invalidate(); web.destroy(); super.onDestroy() }
 }

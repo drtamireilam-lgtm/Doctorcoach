@@ -6,7 +6,7 @@ const ios='../ios/DoctorCoach/',android='../android/app/src/main/java/com/doctor
 
 test('explicit release-only recovery control is LAB-gated, native, independent of the web account',()=>{
  const a=read(android+'MainActivity.kt'),s=read(ios+'DoctorCoachApp.swift');
- assert.match(a,/if \(BuildConfig\.STEPS_ENROLLMENT_REVIEW_ENABLED\)[\s\S]*?val recoveryUI = StepsGrantRecoveryUI\(this\)[\s\S]*?addView\(recoveryUI.view/);
+ assert.match(a,/if \(BuildConfig\.STEPS_ENROLLMENT_REVIEW_ENABLED\)[\s\S]*?val recoveryUI = StepsGrantRecoveryUI\(this\) \{[\s\S]*?addView\(recoveryUI.view/);
  assert.match(s,/guard StepsEnrollmentReviewUI.enabled else \{ return web \}[\s\S]*?makeRecoveryControl\(\)/);
  assert.match(a,/override fun onPause\(\)[\s\S]*?grantRecoveryUI\?\.cancel\(\)/);
  assert.match(s,/static func dismantleUIView[\s\S]*?coordinator.cancelRecovery\(\)/);

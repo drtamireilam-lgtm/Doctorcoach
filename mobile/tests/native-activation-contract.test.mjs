@@ -16,8 +16,12 @@ test('activation is a separate opt-in native foreground path, never a page bridg
    assert.match(source,/currentEpoch\(\)/);
    assert.match(source,/StepsProtectedGrantStorage\.shared/);
  }
- for(const source of [read(android+'MainActivity.kt'),read(ios+'DoctorCoachApp.swift'),read(android+'StepsEnrollmentReviewUI.kt'),read(ios+'StepsEnrollmentReviewUI.swift')])
+ for(const source of [read(android+'StepsEnrollmentReviewUI.kt'),read(ios+'StepsEnrollmentReviewUI.swift')])
    assert.doesNotMatch(source,/StepsActivationTransport/);
+ for(const [source,bridgeEnd] of [[read(android+'MainActivity.kt'),'private suspend fun resolveNativeStepsContext'],[read(ios+'DoctorCoachApp.swift'),'private func resolveNativeStepsContext']]) {
+   const handler=source.slice(source.indexOf(source.includes('private fun receive(')?'private fun receive(':'func userContentController('),source.indexOf(bridgeEnd));
+   assert.doesNotMatch(handler,/StepsActivationTransport|activationUI.*start\(/);
+ }
  assert.match(a,/reader\.available\(\) \|\| !reader\.authorized\(\)/);
  assert.match(s,/reader\.hasReadableSteps\(\)/);
  const probe=read(ios+'StepsReader.swift').split('func hasReadableSteps()')[1].split('func readDays()')[0];

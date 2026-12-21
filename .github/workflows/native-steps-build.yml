@@ -66,6 +66,10 @@ jobs:
         run: |
           swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsEnrollmentReview.swift mobile/tests/StepsEnrollmentReviewTest.swift -o "$RUNNER_TEMP/steps-review-swift"
           "$RUNNER_TEMP/steps-review-swift"
+      - name: Swift synthetic explicit activation consent
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsContextCancellation.swift mobile/ios/DoctorCoach/StepsEnrollmentReview.swift mobile/ios/DoctorCoach/StepsActivationConsent.swift mobile/tests/StepsActivationConsentTest.swift -o "$RUNNER_TEMP/steps-consent-swift"
+          "$RUNNER_TEMP/steps-consent-swift"
       - name: Swift foreground cancellation policy (synthetic concurrent races)
         run: |
           swiftc mobile/ios/DoctorCoach/StepsContextCancellation.swift mobile/tests/StepsContextCancellationTest.swift -o "$RUNNER_TEMP/steps-cancel-swift"
@@ -134,6 +138,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/steps-review-java"
           javac -d "$RUNNER_TEMP/steps-review-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsClaimCodec.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextPolicy.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsEnrollmentReview.java mobile/tests/StepsEnrollmentReviewTest.java
           java -cp "$RUNNER_TEMP/steps-review-java" com.doctorcoach.mobile.StepsEnrollmentReviewTest
+      - name: JVM synthetic explicit activation consent
+        run: |
+          mkdir -p "$RUNNER_TEMP/steps-consent-java"
+          javac -d "$RUNNER_TEMP/steps-consent-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsClaimCodec.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextPolicy.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextCancellation.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsEnrollmentReview.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsActivationConsent.java mobile/tests/StepsActivationConsentTest.java
+          java -cp "$RUNNER_TEMP/steps-consent-java" com.doctorcoach.mobile.StepsActivationConsentTest
       - name: JVM foreground cancellation policy (synthetic thread races)
         run: |
           mkdir -p "$RUNNER_TEMP/steps-cancel-java"

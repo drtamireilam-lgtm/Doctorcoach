@@ -24,6 +24,7 @@ internal class StepsEnrollmentReviewUI(
     private val resolve: suspend () -> StepsContextPolicy.Context,
     private val current: () -> Boolean,
     private val cancelContext: () -> Unit,
+    private val beforeStart: () -> Boolean,
 ) {
     private var operation: StepsContextCancellation? = null
     private var review: StepsEnrollmentReview? = null
@@ -47,7 +48,7 @@ internal class StepsEnrollmentReviewUI(
             SystemClock.elapsedRealtime() - started in 0L..120000L
 
     fun start() {
-        if (!BuildConfig.STEPS_ENROLLMENT_REVIEW_ENABLED || !current()) return
+        if (!BuildConfig.STEPS_ENROLLMENT_REVIEW_ENABLED || !current() || !beforeStart()) return
         cancel()
         val op = StepsContextCancellation()
         operation = op
