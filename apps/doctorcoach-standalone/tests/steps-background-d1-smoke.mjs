@@ -436,4 +436,6 @@ try{
  console.log('PASS actual local D1 read status and release: stale revision denial, Android permission loss, HealthKit privacy, atomic grant removal, previous totals preserved, rotated-token isolation and provider-outage release.');
  console.log('PASS actual local D1 HTTP: gated gateway, browser denial, signed digest-only handoff, concurrent single-use issuance, atomic failed rotation rollback, replay denial after release, exact Bearer upload on both platforms, owner injection/cookie denial, idempotency, isolated revoke.');
  console.log('PASS actual local D1: both platform aggregates; idempotent retry; conflicting revision; cross-owner denial; zero and null; rollback; disconnect race; independent owner.');
+ const {stepsOperatorServiceSmoke}=await import('./steps-operator-service-d1.mjs');
+ await stepsOperatorServiceSmoke(db,async()=>{await mf.dispose();mf=undefined;},databaseId,join(persist,'v3','d1'));
 }finally{try{await mf?.dispose();}finally{rmSync(root,{recursive:true,force:true});}}

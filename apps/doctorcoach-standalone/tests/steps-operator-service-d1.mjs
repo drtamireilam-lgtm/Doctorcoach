@@ -1,0 +1,191 @@
+// Invoked by the existing disposable D1 integration smoke. All session data,
+// provider endpoints, credentials and observations are synthetic. No live
+// ingress, service bindings, staging account, or remote D1 is used.
+import assert from 'node:assert/strict';
+import {createRequire,stripTypeScriptTypes} from 'node:module';
+import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {authStore} from '../standalone/auth-store.ts';
+import {digest} from '../standalone/crypto.ts';
+import {activityStore} from '../lib/activity-store.ts';
+import {CONSENT_REVISION} from '../lib/intake.ts';
+import {STAGING_PROJECT} from '../standalone/staging-policy.ts';
+import {syntheticStepsOperator} from './steps-operator-fixture.mjs';
+
+const require=createRequire(import.meta.url),fromWrangler=createRequire(require.resolve('wrangler/package.json'));
+const {Miniflare}=fromWrangler('miniflare'),{build}=fromWrangler('esbuild');
+const origin='https://doctorcoach-isolated-staging.dr-tamireilam.workers.dev';
+const issuer=STAGING_PROJECT+'/auth/v1',encryptionKey=Buffer.alloc(32,12).toString('base64');
+const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url');
+const module=(path,contents)=>({type:'ESModule',path,contents});
+
+export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Persist){
+ const tokens={},claimsByToken=new Map();
+ const seedProvider={issuer,async authenticate(token){return claimsByToken.get(token)??null;}};
+ const auth=authStore(db,seedProvider,{legacyIssuer:'doctorcoach:isolated-staging',origin,encryptionKey,allowNewAccounts:true,reservedEmails:[]});
+ const activity=activityStore(db),encoder=await syntheticStepsOperator(origin);
+ async function account(platform,active=true){
+  const at=Math.floor(Date.now()/1000),subject=crypto.randomUUID(),email=subject+'@example.test',sessionId=crypto.randomUUID();
+  const payload={iss:issuer,aud:'authenticated',role:'authenticated',is_anonymous:false,sub:subject,session_id:sessionId,exp:at+600,iat:at,amr:[{method:'otp',timestamp:at}]};
+  const token=[encode({alg:'ES256'}),encode(payload),'syntheticSignature'].join('.');
+  claimsByToken.set(token,{claims:{issuer,subject,authenticatedAt:at*1000,expiresAt:(at+600)*1000},email});
+  tokens[token]={active,user:{id:subject,email,is_anonymous:false,email_confirmed_at:new Date(at*1000).toISOString()}};
+  const {sid}=await auth.acceptOAuth({access_token:token,refresh_token:'synthetic-unused-refresh',expires_at:(at+600)*1000});
+  const user=await auth.register(sid);
+  if(!platform)return {sid,user};
+  for(const id of ['terms','privacy','health','team'])await db.prepare('INSERT INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,?,?,1,?)').bind(crypto.randomUUID(),user.userId,id,CONSENT_REVISION,'2026-01-01').run();
+  const connection=(await activity.mutate(user,{action:'connect',accountScope:user.userId,consent:true,platform,timezone:'UTC'})).connection;
+  await db.prepare("UPDATE activity_connections SET status='connected' WHERE id=?").bind(connection.id).run();
+  const source=(await activity.feed(user)).connection,proof=await auth.bindStepsSession(sid);
+  const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']);
+  const input={connectionId:source.id,generation:source.generation,version:source.version,revision:source.revision,platform,publicKey:await crypto.subtle.exportKey('jwk',pair.publicKey),expiresAt:Date.now()+120000};
+  const {fingerprint}=await encoder.approve(proof,input);
+  return {sid,user,source,observation:{platform,handoff:encoder.handoff(proof,input),observedFingerprint:fingerprint,confirmedLive:true}};
+ }
+ const operator=await account(),a=await account('healthkit'),b=await account('health_connect'),revoked=await account('healthkit'),loggedOut=await account('health_connect'),providerDenied=await account('healthkit',false);
+ // Preserve the real D1 file across runtime restart; no shared JS ceremony.
+ await closeDatabase();
+ const bundle=await build({entryPoints:[fileURLToPath(new URL('../standalone/steps-operator-service.ts',import.meta.url))],bundle:true,format:'esm',platform:'browser',target:'es2022',write:false,external:['cloudflare:workers']});
+ const serviceModule=module('service.js',bundle.outputFiles[0].text);
+ const signerSource=module('signer-core.js',stripTypeScriptTypes(readFileSync(new URL('../standalone/steps-operator-signer.ts',import.meta.url),'utf8')));
+ const signerPair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+ const publicJwk=await crypto.subtle.exportKey('jwk',signerPair.publicKey),privateJwk=await crypto.subtle.exportKey('jwk',signerPair.privateKey);
+ const signer=module('signer.js',`
+ import {WorkerEntrypoint} from 'cloudflare:workers';
+ import {privateStepsOperatorSigner} from './signer-core.js';
+ let service;
+ export class IndependentSigner extends WorkerEntrypoint{
+  async signApproval(bytes){
+   if(!service)service=(async()=>privateStepsOperatorSigner({isolatedLab:true,enabled:true,origin:this.env.AUDIENCE,
+    publicKey:this.env.PUBLIC_KEY,privateKey:await crypto.subtle.importKey('jwk',this.env.SYNTHETIC_PRIVATE_KEY,{name:'ECDSA',namedCurve:'P-256'},false,['sign'])}))();
+   return (await service).signApproval(bytes);
+  }
+ }
+ export default {fetch(){return new Response('Not found',{status:404})}};
+ `);
+ // The broker's real supabaseProvider runs against this synthetic egress
+ // worker. Unknown hosts, paths and tokens fail closed, with no internet path.
+ const authModule=module('synthetic-auth.js',`
+ export default {fetch(request,env){
+  const url=new URL(request.url),token=(request.headers.get('Authorization')??'').replace(/^Bearer /,'');
+  const value=env.SYNTHETIC_TOKENS[token];
+  if(url.origin!==env.ISSUER||!value||request.headers.get('apikey')!=='sb_publishable_synthetic')return new Response('Denied',{status:401});
+  if(url.pathname==='/auth/v1/user'&&request.method==='GET')return Response.json(value.user);
+  if(url.pathname==='/rest/v1/rpc/doctorcoach_staging_session_active'&&request.method==='POST')return Response.json(value.active);
+  return new Response('Not found',{status:404});
+ }};
+ `);
+ // A separate synthetic frontend for each role; callers cross real private
+ // named RPC bindings. This request–cookie mapping is ONLY a test fixture.
+ const caller=module('caller.js',`
+ export default {async fetch(request,env){
+  try{
+   const p=await request.json(),path=new URL(request.url).pathname;
+   if(path==='/open')return Response.json(await env.ROLE.open(p.sid,p.platform,p.confirmed));
+   if(path==='/cancel')return Response.json(await env.ROLE.cancel(p.sid,p.code));
+   if(path==='/approve')return Response.json(await env.ROLE.approve(p.sid,p.code,p.observation));
+   return new Response('Not found',{status:404});
+  }catch{return Response.json({ok:false,status:404});}
+ }};
+ `);
+ const compatibilityDate='2026-05-01';
+ const bindings={DC_DEPLOYMENT_ENV:'isolated-staging',DC_STEPS_BACKGROUND_API_ENABLED:'true',DC_STEPS_OPERATOR_SERVICE_ENABLED:'true',
+  DC_AUTH_ORIGIN:origin,DC_SUPABASE_URL:STAGING_PROJECT,DC_SUPABASE_PUBLIC_KEY:'sb_publishable_synthetic',
+  DC_SESSION_KEY:encryptionKey,DC_LEGACY_ISSUER:'doctorcoach:isolated-staging',DC_LEGACY_BRIDGE_ENABLED:'false',
+  DOCTORCOACH_BILLING_MODE:'manual',DC_USER_MANAGEMENT_ENABLED:'false',
+  DC_STEPS_OPERATOR_OWNER_ID:operator.user.userId,DC_STEPS_OPERATOR_PUBLIC_JWK:JSON.stringify(publicJwk)};
+ const role=(name,entrypoint,target='synthetic-operator-service')=>({name,compatibilityDate,modules:[caller],serviceBindings:{ROLE:{name:target,entrypoint}}});
+ const options={d1Persist,workers:[
+  role('synthetic-participant','StepsParticipantReview'),
+  role('synthetic-operator','StepsIndependentOperator'),
+  role('synthetic-disabled','StepsParticipantReview','synthetic-disabled-service'),
+  role('synthetic-production','StepsParticipantReview','synthetic-production-service'),
+  role('synthetic-misconfigured','StepsParticipantReview','synthetic-misconfigured-service'),
+  {name:'synthetic-operator-service',compatibilityDate,modules:[serviceModule],bindings,d1Databases:{DB:databaseId},
+   durableObjects:{STEPS_REVIEW_BROKER:'StepsReviewBroker'},serviceBindings:{STEPS_OPERATOR_SIGNER:{name:'synthetic-private-signer',entrypoint:'IndependentSigner'}},outboundService:'synthetic-auth-egress'},
+  {name:'synthetic-disabled-service',compatibilityDate,modules:[serviceModule],bindings:{...bindings,DC_STEPS_OPERATOR_SERVICE_ENABLED:'false'}},
+  {name:'synthetic-production-service',compatibilityDate,modules:[serviceModule],bindings:{...bindings,DC_DEPLOYMENT_ENV:'production'}},
+  {name:'synthetic-misconfigured-service',compatibilityDate,modules:[serviceModule],bindings:{...bindings,DC_AUTH_ORIGIN:'https://not-the-isolated-staging.example.test'}},
+  {name:'synthetic-auth-egress',compatibilityDate,modules:[authModule],bindings:{SYNTHETIC_TOKENS:tokens,ISSUER:STAGING_PROJECT}},
+  {name:'synthetic-private-signer',compatibilityDate,modules:[signer,signerSource],bindings:{AUDIENCE:origin,PUBLIC_KEY:publicJwk,SYNTHETIC_PRIVATE_KEY:privateJwk}}
+ ]};
+ let mf=new Miniflare(options);
+ try{
+  async function call(role,path,payload){
+   const worker=await mf.getWorker('synthetic-'+role);
+   const response=await worker.fetch('https://synthetic.test'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+   assert.equal(response.status,200);
+   return response.json();
+  }
+  const open=(who,confirmed=true,role='participant')=>call(role,'/open',{sid:who.sid,platform:who.source?.platform??'healthkit',confirmed});
+  const cancel=(who,code)=>call('participant','/cancel',{sid:who.sid,code});
+  const approve=(who,invite,observation,role='operator')=>call(role,'/approve',{sid:who.sid,code:invite,observation});
+  const no=async(p,status)=>assert.deepEqual(await p,{ok:false,status});
+  const invited=async(who)=>{const result=await open(who);assert.equal(result.ok,true);assert.deepEqual(Object.keys(result.receipt).sort(),['code','expiresAt']);assert.match(result.receipt.code,/^dcstepreview_[a-f0-9]{64}$/);return result.receipt.code;};
+  const counts=async(who)=>{
+   const local=await mf.getD1Database('DB','synthetic-operator-service');
+   const owner=who.user.userId;
+   const row=await local.prepare('SELECT (SELECT COUNT(*) FROM activity_steps_enrollments WHERE owner_id=?) pins,(SELECT COUNT(*) FROM activity_background_grants WHERE owner_id=?) grants,(SELECT COUNT(*) FROM activity_step_days WHERE owner_id=?) days').bind(owner,owner,owner).first();
+   return row;
+  };
+  const noData={pins:0,grants:0,days:0};
+  for(const name of ['synthetic-operator-service','synthetic-private-signer']){
+   const w=await mf.getWorker(name);assert.equal((await w.fetch('https://synthetic.test/')).status,404);
+  }
+  await no(open(a,true,'disabled'),404);
+  await no(open(a,true,'production'),404);
+  await no(open(a,true,'misconfigured'),503);
+  await no(open(a,false),400);
+  await no(open(a,true,'operator'),404);
+  await no(open(operator),401);
+  await no(open(providerDenied),401);
+  const code=await invited(a);
+  await no(open(a),409);
+  await no(cancel(b,code),401);
+  await no(approve(b,code,a.observation),401);
+  await no(approve(operator,code,a.observation,'participant'),404);
+  await no(approve(operator,code,{...a.observation,ownerId:b.user.userId}),400);
+  assert.deepEqual(await cancel(a,code),{ok:true,receipt:{cancelled:true}});
+  await no(approve(operator,code,a.observation),401);
+  assert.deepEqual(await counts(a),noData);
+  const invalid=await invited(a);
+  await no(approve(operator,invalid,b.observation),401);
+  await no(approve(operator,invalid,a.observation),401);
+  assert.deepEqual(await counts(a),noData);
+  const revokedCode=await invited(revoked);
+  const reviewDb=await mf.getD1Database('DB','synthetic-operator-service');
+  await reviewDb.prepare("UPDATE user_consents SET accepted=0 WHERE user_id=? AND consent_id='health'").bind(revoked.user.userId).run();
+  await no(approve(operator,revokedCode,revoked.observation),409);
+  assert.deepEqual(await counts(revoked),noData);
+  const logoutCode=await invited(loggedOut);
+  await reviewDb.prepare('UPDATE dc_auth_sessions SET revoked_at=? WHERE id_hash=?').bind(Date.now(),await digest(loggedOut.sid)).run();
+  await no(approve(operator,logoutCode,loggedOut.observation),401);
+  await no(open(loggedOut),401);
+  assert.deepEqual(await counts(loggedOut),noData);
+  const active=await invited(a),other=await invited(b);
+  const results=await Promise.all([approve(operator,active,a.observation),approve(operator,active,a.observation)]);
+  assert.deepEqual(results.map(r=>r.ok).sort(),[false,true]);
+  const approved=results.find(r=>r.ok);
+  assert.deepEqual(Object.keys(approved.receipt).sort(),['approved','expiresAt','version']);
+  assert.equal(approved.receipt.approved,true);assert.equal(approved.receipt.version,a.source.version+1);
+  assert.deepEqual(await counts(a),{pins:1,grants:0,days:0});
+  assert.deepEqual(await counts(b),noData);
+  // Eviction/restart loses a pending invitation rather than reconstructing it
+  // from session, owner or handoff. The completed pin remains in actual D1.
+  await mf.dispose();mf=new Miniflare(options);
+  await no(approve(operator,other,b.observation),401);
+  assert.deepEqual(await counts(b),noData);
+  assert.deepEqual(await counts(a),{pins:1,grants:0,days:0});
+  const fresh=await invited(b),approvedB=await approve(operator,fresh,b.observation);
+  assert.equal(approvedB.ok,true);
+  assert.deepEqual(await counts(b),{pins:1,grants:0,days:0});
+  assert.deepEqual(await counts(a),{pins:1,grants:0,days:0});
+  // A previously authenticated operator cannot approve after logout.
+  const postLogout=await invited(a),restartedDb=await mf.getD1Database('DB','synthetic-operator-service');
+  await restartedDb.prepare('UPDATE dc_auth_sessions SET revoked_at=? WHERE id_hash=?').bind(Date.now(),await digest(operator.sid)).run();
+  await no(approve(operator,postLogout,a.observation),401);
+  assert.deepEqual(await cancel(a,postLogout),{ok:true,receipt:{cancelled:true}});
+  assert.deepEqual(await counts(a),{pins:1,grants:0,days:0});
+  console.log('PASS actual private role RPC + shared volatile Durable Object + isolated signer RPC + real local D1: gates, role/owner/provider isolation, cancel, replay, consent change, both session logout paths, one winner, restart fail-closed, both platform pins, zero grants/steps.');
+ }finally{await mf.dispose();}
+}
