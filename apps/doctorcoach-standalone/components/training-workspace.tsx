@@ -63,7 +63,7 @@ import {ProgramDecimalField} from './program-decimal-field';
 import {SetTargetEditor} from './set-target-editor';
 import {EffortInput,EffortScaleSelect} from './effort-input';
 import {canonicalEffort,effortName,effortValue,effortTarget,isRecordedRpe,type EffortScale} from '../lib/effort';
-import {setEstimated1RM,nextSetLoad,previewNextSetLoad,loadSteps,automaticSetDraft,mergeSetDraft,pendingSetLoadStatus} from '../lib/set-load';
+import {setEstimated1RM,hasReportedPain,nextSetLoad,previewNextSetLoad,loadSteps,automaticSetDraft,mergeSetDraft,pendingSetLoadStatus} from '../lib/set-load';
 
 import {WarmupSets} from './warmup-sets';
 import {WarmupSetEditor} from './warmup-set-editor';
@@ -368,10 +368,12 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const amountInvalid=parseSetAmount(String(draft.amount??''),amountMax)===null;
   const amountError=english?'Enter a whole number from 1 to '+amountMax+'.':'יש להזין מספר שלם בין 1 ל־'+amountMax+'.';
   const reviewPending=review.reviewWeight||review.reviewAmount||review.reviewActual||review.reviewTarget;
+  const loadContext={before:active?.before??null,after:active?.after??null,items:active?.items,hasDraftPain,hasEarlierDraft};
   // The server rejects a changed automatic preview when pain stops estimates.
   // Never let autosave replace the weight the trainee may have just used.
   const needsPainLoadConfirmation=(value:typeof draft)=>!saved.done&&value.actualRpe==null&&
-    (value.painDuring??0)>0&&value.weightSource==='automatic'&&value.weight!==null&&value.weight!==saved.weight;
+    value.weightSource==='automatic'&&value.weight!==null&&value.weight!==saved.weight&&
+    ((value.painDuring??0)>0||hasReportedPain(loadContext,item));
   const confirmPainLoad=needsPainLoadConfirmation(draft);
   const saveBlocked=effortBlocked||amountInvalid||confirmPainLoad;
   const needsLoadCheck=(next:typeof draft)=>!saved.done&&saved.actualRpe==null&&next.actualRpe==null&&
@@ -407,7 +409,6 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   },[item.occurrenceId,item.exerciseId,index,dirty,localPain,independent,onDirty]);
   const estimate=hasExternalResistance(item)?setEstimated1RM(draft,item.unit):null;
   // Include unsent edits as well as queued sets, even in collapsed exercises.
-  const loadContext={before:active?.before??null,after:active?.after??null,items:active?.items,hasDraftPain,hasEarlierDraft};
   // The equipment stays the same when the display changes, including in another tab.
   const incomingStep=toKg(incoming.step,incoming.stepUnit);
   // An earlier edit can affect the fatigue calculation. A draft beyond

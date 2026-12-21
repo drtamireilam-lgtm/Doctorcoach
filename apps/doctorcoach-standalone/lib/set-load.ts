@@ -7,6 +7,11 @@ import {workoutSection} from './workout-sections.ts';
 export const loadSteps=[0.25,0.5,1,1.25,2.5,5];
 // A local hold is separate from the recorded scores and never changes the session.
 type LoadContext=Pick<TrainingSession,'before'|'after'>&Partial<Pick<TrainingSession,'items'>>&{hasDraftPain?:boolean;hasEarlierDraft?:boolean};
+// The preview and its confirmation must see the same workout-wide pain reports,
+// including queued corrections projected into the current session.
+export function hasReportedPain(session:LoadContext,item:SessionExercise){
+ return !!session.hasDraftPain||(session.before??0)>0||(session.after??0)>0||(duringPain(session.items??[item])??0)>0;
+}
 function withPendingDraft(item:SessionExercise,index:number,session:LoadContext,draft:SetResult&{targetRpe:number|null}){
  const adjusted={...item,targetRpes:Array.from({length:item.results.length},(_,n)=>n===index?draft.targetRpe:targetRpeForSet(item,n)),results:item.results.map((r,n)=>n===index?draft:r)};
  const items=(session.items??[item]).map(i=>exerciseOccurrenceKey(i)===exerciseOccurrenceKey(item)?adjusted:i);
@@ -77,7 +82,7 @@ export function nextSetLoad(item:SessionExercise,index:number,session:LoadContex
  if(!source?.done)return none('סמנו את הסט כבוצע כדי לחשב את המשקל לסט הבא.');
  if(!next)return none('זה הסט האחרון בתרגיל.');
  if(next.done||item.results.slice(index+1).some(s=>s.done))return none('כבר נשמר ביצוע בסט מאוחר יותר.');
- if(session.hasDraftPain||session.before!==0||(session.after??0)>0||(source.painDuring??0)>0||(next.painDuring??0)>0||(duringPain(session.items??[item])??0)>0)return none('דווח כאב — התאמת העומס תיעשה עם הצוות.');
+ if(session.before!==0||(source.painDuring??0)>0||(next.painDuring??0)>0||hasReportedPain(session,item))return none('דווח כאב — התאמת העומס תיעשה עם הצוות.');
  if(next.actualRpe!=null)return none('כבר דווח מאמץ בפועל בסט הבא; המשקל שהוזן נשמר.');
  const high=item.unit==='reps'&&highReps(source.amount);
  if(!validWeight(source.weight)||source.amount===null||!effort(source.actualRpe)||(!high&&estimate===null))return none(item.effortScale==='rir'?'לחישוב נדרשים משקל חיצוני, 1–35 חזרות ו־RIR בין 0 ל־4.':'לחישוב נדרשים משקל חיצוני, 1–35 חזרות ו־RPE בין 6 ל־10.');

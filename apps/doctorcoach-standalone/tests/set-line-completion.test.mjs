@@ -1139,3 +1139,51 @@ for(const mode of ['confirm','planned','edit','manual','actual','zero','unchange
  assert.deepEqual([second.weight,observed,second.weightSource,second.painDuring,second.actualRpe],
   [expected,expected,['zero','actual','unchanged'].includes(mode)?'automatic':'manual',mode==='zero'?0:4,mode==='actual'?7:null]);
 });
+
+for(const mode of ['pending','queued','saved','other exercise','warmup','manual','actual','withdrawn','zero']){
+ test('cross-set pain while an automatic load is provisional: '+mode,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const item={...training.defaultPrescription('bench'),occurrenceId:'a',name:'Bench',sets:2,targetRpe:8,
+   results:[{weight:100,amount:8,done:true,actualRpe:6},{weight:105,amount:8,done:false,weightSource:'automatic',actualRpe:null}]};
+  const active={id:'active',status:'active',startedAt:'2026-12-01T10:00:00Z',planMode:'self',before:0,version:2,items:[item],plannedSets:2,completedSets:1};
+  const writes=[],controller={auth:'ready',busy:false,offline:false,queuedSets:[],feed:{active,ownerId:'owner',history:[]},
+   patch:async value=>{writes.push(value);return null;}};
+  const render=setLine({effects:true});
+  let hasDraftPain=false;
+  const draw=()=>{
+   const current=sync.localWorkoutView(active,'owner',controller.queuedSets);
+   const controls=nodes(render({active:current,item:current.items[0],index:1,controller,hasDraftPain,hasOtherDraft:hasDraftPain,onDirty:()=>{}}));
+   render.flush();return controls;
+  };
+  const submit=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+  const confirm=()=>draw().find(n=>n.props?.['data-confirm-performed-load'])?.props;
+  draw().find(n=>n.props?.labelEn==='Reps set 2 slider').props.onChange(10);
+  if(mode==='manual'){
+   const field=()=>draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props;
+   field().onChange({target:{value:'99'}});field().onBlur();
+  }
+  if(mode==='actual')draw().find(n=>n.props?.slider&&!n.props.target).props.onChange(7);
+  draw();
+  if(mode==='pending'||mode==='withdrawn')hasDraftPain=true;
+  else if(mode==='queued')controller.queuedSets=[sync.prepareQueuedSet('owner',active,
+    {action:'set',exerciseId:'bench',occurrenceId:'a',setIndex:0,...item.results[0],targetRpe:8,painDuring:4})];
+  else if(mode==='other exercise')active.items.push({...item,occurrenceId:'b',results:[{...item.results[0],painDuring:4},item.results[1]]});
+  else if(mode==='warmup')item.warmupResults=[{done:true,painDuring:4}];
+  else item.results[0].painDuring=mode==='zero'?0:4;
+  if(['manual','actual','zero'].includes(mode)){
+   assert.equal(confirm(),undefined);
+   assert.equal(submit().disabled,false);
+   await submit().onClick();
+   assert.deepEqual(writes.map(w=>w.weight),[mode==='manual'?99:100]);return;
+  }
+  assert.equal(submit().disabled,true);
+  t.mock.timers.tick(1000);
+  await submit().onClick();
+  assert.equal(writes.length,0);
+  if(mode==='withdrawn')hasDraftPain=false;
+  else confirm().onClick();
+  assert.equal(submit().disabled,false);
+  await submit().onClick();
+  assert.deepEqual(writes.map(w=>[w.weight,w.weightSource,w.painDuring??null]),[[100,mode==='withdrawn'?'automatic':'manual',null]]);
+ });
+}

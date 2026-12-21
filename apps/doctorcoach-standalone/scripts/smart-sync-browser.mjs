@@ -2222,6 +2222,51 @@ try{
   await device.close();
   console.log('PASS: three offline sets synced once with the fourth load intact after reload.',language);
  }
+ // A correction on the preceding set can invalidate an unsaved preview.
+ {
+  const prior=(await f.training.feed(client.userId)).active;
+  if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
+  program.items=[{...prescription,weight:100}];
+  await f.training.savePlan(client.userId,program.items[0]);
+  const workout=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  await f.training.patch(client.userId,{id:workout.id,version:workout.version,action:'set',exerciseId:'bench',occurrenceId:'synthetic-slot',setIndex:0,weight:100,amount:8,actualRpe:6,done:true,autoNextLoad:true,step:2.5});
+  const before=writes,device=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+  const entry=await device.newPage();
+  entry.on('pageerror',e=>errors.push(e.message));
+  await entry.goto(origin+'/?guide&lang='+language);
+  const settled=()=>entry.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,workout.id);
+  await settled();
+  const first=entry.locator('.set-line').first(),second=entry.locator('.set-line').nth(1);
+  const weight=second.locator('.smart-set-fields input:not([type=range])').first();
+  assert.equal(await weight.inputValue(),'105');
+  await second.locator('.repetition-entry input[type=range]').fill('10');
+  assert.equal(await weight.inputValue(),'100');
+  await device.setOffline(true);
+  await entry.waitForFunction(()=>window.__sync.offline);
+  await first.locator('.set-edit').tap();
+  await first.locator('.smart-set-options > summary').tap();
+  await first.locator('.smart-set-options [role=combobox]').first().tap();
+  await entry.getByRole('option',{name:'4',exact:true}).tap();
+  await first.locator('.set-save').tap();
+  await entry.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy);
+  assert.equal(writes,before);
+  await device.setOffline(false);
+  await entry.waitForFunction(()=>window.__sync.feed.active.items[0].results[0].painDuring===4);
+  await settled();
+  await entry.reload();await settled();
+  await entry.waitForTimeout(1400);
+  assert.deepEqual([writes-before,await weight.inputValue(),await second.locator('.set-save').isDisabled()],
+   [1,'100',true],'syncing the correction must not replace the weight in the other set');
+  await second.getByRole('button',{name:he?'ביצעתי עם 100 kg':'I used 100 kg',exact:true}).tap({timeout:5000});
+  await second.locator('.set-save').tap();
+  await entry.waitForFunction(()=>window.__sync.feed.active.completedSets===2&&!window.__sync.busy);
+  await entry.reload();await settled();
+  const [corrected,performed,next]=(await f.training.feed(client.userId)).active.items[0].results;
+  assert.deepEqual([writes-before,corrected.painDuring,performed.weight,performed.weightSource,performed.amount,
+   performed.painDuring??null,next.weightSource],[2,4,100,'manual',10,null,undefined]);
+  await device.close();
+  console.log('PASS: offline pain correction kept the other set pending until confirmation and wrote each set once.',language);
+ }
  // A stale tab editing reps must not autosave a load based on a superseded effort.
  {
   const prior=(await f.training.feed(client.userId)).active;
