@@ -1250,3 +1250,52 @@ for(const scenario of ['refresh','keep','manual','reported','unchanged','cleared
    [[keep?100:95,keep?'manual':'automatic',10,null,8]]);
  });
 }
+
+for(const restored of [false,true])for(const mode of ['manual','same number','local override','reported']){
+ test('saved manual weight after RPE correction with '+(restored?'restored':'live')+' rep preview: '+mode,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f=platform(t);await f.connect();
+  const owner=client.userId;
+  await f.training.savePlan(owner,{...training.defaultPrescription('bench'),sets:2,reps:8,weight:100,targetRpe:8});
+  let active=await f.training.start(owner,{requestId:randomUUID(),before:0});
+  const patch=async fields=>active=await f.training.patch(owner,{id:active.id,version:active.version,action:'set',exerciseId:'bench',amount:8,...fields});
+  const first={setIndex:0,weight:100,done:true,autoNextLoad:true,step:2.5};
+  await patch({...first,actualRpe:8});
+  const item=active.items[0],base={...item.results[1],targetRpe:8};
+  const ctx={ownerId:owner,sessionId:active.id,exerciseId:'bench',occurrenceId:training.exerciseOccurrenceKey(item),setIndex:1};
+  const writes=[];
+  const controller={auth:'ready',busy:false,feed:{active,ownerId:owner,history:[]},
+   patch:async value=>{writes.push(value);return patch(value);}};
+  const render=setLine({effects:true});
+  render.options(active)(item,0).update({step:2.5});
+  const draw=()=>{controller.feed.active=active;const controls=nodes(render({item:active.items[0],index:1,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+  const weight=()=>draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props;
+  const local=mode==='local override',reported=mode==='reported';
+  if(!restored){
+   draw().find(n=>n.props?.labelEn==='Reps set 2 slider').props.onChange(6);
+   assert.equal(weight().value,105);
+   if(local){weight().onChange({target:{value:'99'}});weight().onBlur();}
+   if(reported)draw().find(n=>n.props?.slider&&!n.props.target).props.entry.select(7);
+  }
+  // Another device deliberately chooses a weight, then corrects the first set.
+  const manual=mode==='same number'?105:96.375;
+  await patch({setIndex:1,done:false,weight:manual,weightSource:'manual'});
+  await patch({...first,actualRpe:10});
+  assert.equal(active.items[0].results[1].weight,manual);
+  if(restored){
+   const cached=drafts.makeWorkoutDraft(ctx,base,{...base,amount:6,weight:local?99:105,
+    weightSource:local?'manual':'automatic',actualRpe:reported?7:null});
+   controller.recoverSetDraft=()=>cached;
+  }
+  draw();await Promise.resolve();
+  const expected=local?99:reported?105:manual;
+  assert.equal(weight().value,expected);
+  const submit=draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+  assert.equal(submit.disabled,false);
+  await submit.onClick();
+  assert.equal(writes.length,1);
+  if(!reported)assert.equal(writes[0].weightSource,'manual');
+  const second=(await f.training.feed(owner)).active.items[0].results[1];
+  assert.deepEqual([second.weight,second.amount,second.actualRpe,second.done],[expected,6,reported?7:null,true]);
+ });
+}

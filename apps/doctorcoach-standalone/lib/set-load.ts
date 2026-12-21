@@ -140,8 +140,18 @@ export function openingSetLoad(item:SessionExercise,history:TrainingSession[],ac
  return none;
 }
 
+// A rep or target edit can leave a provisional estimate in memory or on disk.
+// Prefer a newer manual choice until the trainee edits the weight or reports effort.
+export function reconcileManualLoad<T extends SetResult>(saved:SetResult,draft:T):T{
+ if(!saved.done&&!draft.done&&saved.weightSource==='manual'&&draft.weightSource==='automatic'&&draft.actualRpe==null){
+  return {...draft,weight:saved.weight,weightSource:saved.weightSource};
+ }
+ return draft;
+}
+
 /** Merge server acknowledgement without losing locally edited fields. */
 export function mergeSetDraft(old:SetResult&{targetRpe:number|null},fresh:SetResult&{targetRpe:number|null},draft:SetResult&{targetRpe:number|null}){
+ draft=reconcileManualLoad(fresh,draft);
  const editedWeight=draft.weight!==old.weight||draft.weightSource!==old.weightSource;
  return {...fresh,amount:draft.amount!==old.amount?draft.amount:fresh.amount,weight:editedWeight?draft.weight:fresh.weight,weightSource:editedWeight?draft.weightSource:fresh.weightSource,actualRpe:draft.actualRpe!==old.actualRpe?draft.actualRpe:fresh.actualRpe,painDuring:draft.painDuring!==old.painDuring?draft.painDuring:fresh.painDuring,targetRpe:draft.targetRpe!==old.targetRpe?draft.targetRpe:fresh.targetRpe};
 }

@@ -63,7 +63,7 @@ import {ProgramDecimalField} from './program-decimal-field';
 import {SetTargetEditor} from './set-target-editor';
 import {EffortInput,EffortScaleSelect} from './effort-input';
 import {canonicalEffort,effortName,effortValue,effortTarget,isRecordedRpe,type EffortScale} from '../lib/effort';
-import {setEstimated1RM,hasReportedPain,nextSetLoad,previewNextSetLoad,loadSteps,automaticSetDraft,mergeSetDraft,pendingSetLoadStatus} from '../lib/set-load';
+import {setEstimated1RM,hasReportedPain,nextSetLoad,previewNextSetLoad,loadSteps,automaticSetDraft,mergeSetDraft,reconcileManualLoad,pendingSetLoadStatus} from '../lib/set-load';
 
 import {WarmupSets} from './warmup-sets';
 import {WarmupSetEditor} from './warmup-set-editor';
@@ -542,7 +542,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
         const incomplete=recovered.incompleteEffort;
         targetInput.restore(recovered.fields.targetRpe,incomplete==='target'||incomplete==='both');
         actualInput.restore(recovered.fields.actualRpe,incomplete==='actual'||incomplete==='both');
-        setDraft(d=>({...d,...setDraftFields(recovered.fields),weightSource:recovered.fields.weightSource,done:saved.done}));
+        setDraft(d=>reconcileManualLoad(saved,{...d,...setDraftFields(recovered.fields),weightSource:recovered.fields.weightSource,done:saved.done}));
       }
     });
     return()=>{cancelled=true;};
