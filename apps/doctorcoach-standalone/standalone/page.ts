@@ -114,6 +114,11 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  let registrationContext='';
  async function account(r){
   if(r.linked){incoming='';location.assign(target);return;}
+ try{
+  if(validMarker(r.accountViewId))sessionStorage.setItem(panelKey,r.accountViewId);
+  else sessionStorage.removeItem(panelKey);
+ }catch{/* Reload will require a fresh sign-in. */}
+ setRecovery(false,true);
  registrationContext=r.registrationContext||'';
  canRegister=r.canRegister===true&&!!registrationContext&&!!r.email;
  el('registration-email').textContent=canRegister?r.email:'';
@@ -123,7 +128,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  let challengeContext='',challengeMarker='';
  // Only remember an opaque view marker in this tab, never an address,
  // code, cookie or the context used by verify and resend.
- const resumeKey='dc-email-resume-v1';
+ const resumeKey='dc-email-resume-v1',panelKey='dc-account-view-v1';
  const validMarker=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
  const recovering=()=>new URLSearchParams(location.search).get('fresh')==='1';
  function readResumeId(){
@@ -268,24 +273,32 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  });
  // A different tab can own both cookies. Keep only a non-sensitive flag
  // on this sign-in page and its language link, never on the app destination.
- function setRecovery(active){
+ function setRecovery(active,panel=false){
   const search=new URLSearchParams(location.search);
   const link=el('signin-language');
+  function flags(params){
+   if(active)params.set('fresh','1');
+   else params.delete('fresh');
+   if(panel)params.set('panel','1');
+   else params.delete('panel');
+  }
   if(link?.href){
    const next=new URL(link.href);
-   if(active)next.searchParams.set('fresh','1');
-   else next.searchParams.delete('fresh');
+   flags(next.searchParams);
    link.href=next.href;
   }
-  if(active===(search.get('fresh')==='1')&&!search.has('oauth_error'))return;
+  if(!panel&&search.has('panel')){
+   try{sessionStorage.removeItem(panelKey);}catch{/* Storage is optional. */}
+  }
+  if(active===(search.get('fresh')==='1')&&panel===(search.get('panel')==='1')&&!search.has('oauth_error'))return;
   search.delete('oauth_error');
-  if(active)search.set('fresh','1');
-  else search.delete('fresh');
+  flags(search);
   const query=search.toString();
   history.replaceState(null,'',location.pathname+(query?'?'+query:''));
  }
  let pendingRegistration='';
  function showFreshSignIn(){
+  setRecovery(true);
   // Never reuse a previous tab's challenge, registration consent or linking proof.
   rememberRequest();
   email=challengeContext=incoming=registrationContext=pendingRegistration='';
@@ -442,8 +455,30 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   resendAt=pending.resendAt;
   showCode(pending.challengeContext,notice?notice+' '+labels.pending:labels.pending,resumeId);
  }
+ async function resumeAccount(){
+  // Never fall back to an unscoped session read for a restored account panel.
+  incoming='';
+  setRecovery(false,true);
+  el('email-form').hidden=el('social-signin').hidden=el('retry-signin').hidden=true;
+  let accountViewId;
+  try{accountViewId=sessionStorage.getItem(panelKey);}catch{/* Require fresh sign-in below. */}
+  if(!validMarker(accountViewId)){offerFreshSignIn(labels.mismatch);return;}
+  let session;
+  try{
+   session=await timedCall('/auth/status',{accountViewId},20000);
+   if(!confirmedSession(session)||!hasEmail(session)||session.accountViewId!==accountViewId)throw new Error();
+  }catch(error){
+   if(error.status===401||error.status===412){offerFreshSignIn(error.status===401?labels.session:labels.mismatch);return;}
+   el('retry-signin').hidden=false;
+   el('return-signin').hidden=false;
+   throw error;
+  }
+  el('return-signin').hidden=true;
+  await account(session);
+ }
  async function restoreSignIn(){
   if(!interruptedPath&&recovering()){await resumeCode();return;}
+  if(!interruptedPath&&new URLSearchParams(location.search).get('panel')==='1'){await resumeAccount();return;}
   const retry=el('retry-signin');
   retry.hidden=true;
   const controller=new AbortController();

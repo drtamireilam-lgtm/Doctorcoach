@@ -9,6 +9,7 @@ async function ui({incoming='',search='',responses={},isolatedStaging=false,glob
  const response=authPage({signout,returnTo:'/#program',english,isolatedStaging}),html=await response.text(),nodes=new Map(),calls=[],redirects=[];
  for(const m of html.matchAll(/id="([^"]+)"/g))nodes.set(m[1],{hidden: new RegExp('id="'+m[1]+'" hidden').test(html),disabled:false,value:'',textContent:'',listeners:{},addEventListener(event,fn){this.listeners[event]=fn;},focus(){this.focused=true;},scrollIntoView(){this.scrolled=true;}});
  for(const id of ['email-form','code-form','new-form','link-form']){const node=nodes.get(id);if(!node)continue;const fields={email:{value:'new@example.test',focus(){}},code:{value:'123456',focus(){}},confirmed:{checked:false}};node.fields=fields;node.elements={namedItem:name=>fields[name]};node.querySelector=selector=>selector.includes('code')?fields.code:selector.includes('email')?fields.email:{disabled:false};}
+ if(nodes.has('signin-language'))nodes.get('signin-language').href='https://test.local/auth/signin?lang='+(english?'he':'en');
  const location={hash:incoming?'#legacy_proof='+encodeURIComponent(incoming):'',pathname:'/auth/signin',search,assign:url=>redirects.push(url)};
  const history={replaceState(state,title,url){location.hash='';location.search=new URL(url,'https://test.local').search;}};
  const context={AbortController,setTimeout,clearTimeout,...globals,URL,URLSearchParams,Date,Error,Object,encodeURIComponent,location,history,setInterval(){},document:{getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[...nodes.values()]},fetch:async(path,init)=>{calls.push([path,JSON.parse(init.body)]);const value=responses[path]??(path==='/auth/status'?{status:401}:path==='/auth/pending'?{pending:false}:{});if(typeof value==='function')return value(init);return {ok:!value.status||value.status<400,status:value.status||200,json:async()=>value};}};
@@ -769,7 +770,7 @@ for(const english of [false,true])for(const linked of [true,false]){
   assert.equal(f.location.search,search+'&fresh=1');
   node('code-form').fields.code.value='654321';
   await f.event('code-form','submit');
-  assert.equal(f.location.search,search);
+  assert.equal(f.location.search,linked?search:search+'&panel=1');
   assert.deepEqual(f.redirects,linked?['/#program']:[]);
   assert.equal(node('registration-email').textContent,linked?'':'own@example.test');
  });
@@ -1055,5 +1056,53 @@ for(const english of [false,true])for(const scenario of ['other','same','retry',
   assert.deepEqual(f.calls.at(-1),['/auth/verify',{code:'654321',challengeContext:'own'}]);
   assert.deepEqual(events,['session-changed']);
   assert.deepEqual(f.redirects,['/#program']);
+ });
+}
+
+for(const english of [false,true])for(const scenario of ['same','changed','expired','linked','missing','blocked','partial','retry']){
+ test('account panel reload '+scenario+' '+(english?'EN':'HE'),async()=>{
+  const accountViewId='a'.repeat(64),data=new Map(),events=[];
+  const globals={sessionStorage:{
+   getItem:key=>data.get(key),setItem(key,value){if(scenario==='blocked')throw Error('disabled');data.set(key,value);},
+   removeItem:key=>data.delete(key)
+  },BroadcastChannel:class{postMessage(value){events.push(value);}close(){}}};
+  const offer={authenticated:true,linked:false,email:'panel@example.test',canRegister:true,registrationContext:'registration-only',accountViewId};
+  const responses={'/auth/status':offer};
+  const first=await ui({english,globals,responses,search:'?return_to=%2F%23program'});
+  assert.equal(first.nodes.get('registration-email').textContent,offer.email);
+  const search=first.location.search;
+  assert.equal(search,'?return_to=%2F%23program&panel=1');
+  assert.deepEqual([...data.values()],scenario==='blocked'?[]:[accountViewId]);
+  if(scenario==='missing')data.clear();
+  if(scenario==='changed')responses['/auth/status']={status:412};
+  if(scenario==='expired')responses['/auth/status']={status:401};
+  if(scenario==='linked')responses['/auth/status']={...offer,linked:true};
+  if(scenario==='partial')responses['/auth/status']={...offer,accountViewId:undefined};
+  if(scenario==='retry')responses['/auth/status']={status:503};
+  const next=await ui({english:!english,globals,responses,search});
+  const node=id=>next.nodes.get(id),check=['/auth/status',{accountViewId}];
+  assert.deepEqual(next.calls.filter(([p])=>p!=='/auth/providers'),['blocked','missing'].includes(scenario)?[]:[check]);
+  if(['partial','retry'].includes(scenario)){
+   assert.equal(node('retry-signin').hidden,false);
+   assert.equal(node('registration-email').textContent,'');
+   assert.equal(new URL(node('signin-language').href).searchParams.get('panel'),'1');
+   responses['/auth/status']=offer;
+   await next.event('retry-signin');
+   assert.deepEqual(next.calls.at(-1),check);
+  }
+  assert.deepEqual(events,[]);
+  assert.deepEqual(next.redirects,scenario==='linked'?['/#program']:[]);
+  if(['changed','expired','blocked','missing'].includes(scenario)){
+   assert.equal(node('account').hidden,true);
+   assert.equal(node('registration-email').textContent,'');
+   assert.equal(node('return-signin').hidden,false);
+   await next.event('return-signin');
+   assert.equal(node('email-form').fields.email.value,'');
+   assert.equal(next.location.search,'?return_to=%2F%23program&fresh=1');
+   assert.equal(data.size,0);
+  }else if(scenario!=='linked'){
+   assert.equal(node('new-form').fields.confirmed.checked,false);
+   assert.equal(node('registration-email').textContent,offer.email);
+  }
  });
 }

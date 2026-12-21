@@ -20,6 +20,9 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
  // The session cookie is shared across tabs. Bind an enrollment offer to its
  // original session without exposing the cookie or its database lookup hash.
  const registrationContext=(session:string)=>digest('dc-register-v1:'+session);
+ // The tab may retain a read-only marker across reloads. It cannot
+ // authorize registration or logout in place of the enrollment context.
+ const accountViewId=(session:string)=>digest('dc-account-view-v1:'+session);
  // A newer send in a different tab replaces the shared challenge cookie.
  // Match the form before touching attempts, the provider or an active session.
  const challengeContext=(challenge:string)=>digest('dc-email-form-v1:'+challenge);
@@ -31,7 +34,7 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
   return challenge;
  };
  const registrationOffer=async(session:string,linked:boolean,email:string)=>
-  !linked?{registrationContext:await registrationContext(session),...(capabilities.canRegister?{email}:{})}:{};
+  !linked?{registrationContext:await registrationContext(session),accountViewId:await accountViewId(session),...(capabilities.canRegister?{email}:{})}:{};
  const reply=(status:number,value:unknown,cookies:string[]=[])=>{const h=new Headers({'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});cookies.forEach(c=>h.append('Set-Cookie',c));return new Response(JSON.stringify(value),{status,headers:h});};
  // The client must discard a stale workspace even if the body is interrupted.
  // Ordinary action-specific denials (such as a coached target edit) stay local.
@@ -101,6 +104,11 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
      const status=url.pathname==='/auth/status';
      // A registration receipt can be lost after the identity was linked.
      // Match the original offer before returning any account details.
+     const viewing=status&&Object.hasOwn(payload,'accountViewId');
+     if(viewing){
+      if(!sid)throw new AuthFailure(401);
+      if(payload.accountViewId!==await accountViewId(sid))throw new AuthFailure(412);
+     }
      const recovery=status&&Object.hasOwn(payload,'registrationContext');
      if(recovery){
       if(!sid)throw new AuthFailure(401);
@@ -108,6 +116,7 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
      }
      const r=await store.current(sid);
      return reply(200,{authenticated:true,linked:!!r.user,email:r.email,...capabilities,
+      ...(viewing&&r.user?{accountViewId:payload.accountViewId}:{}),
       ...(recovery?{registrationMatched:true}:{}),
       ...(status?await registrationOffer(sid,!!r.user,r.email):{})});
     }

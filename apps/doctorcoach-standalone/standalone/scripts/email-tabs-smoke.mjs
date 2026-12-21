@@ -81,6 +81,21 @@ try{
   await switchTab.goto(url);
   await switchTab.locator('#account-signout:enabled').waitFor();
   assert.equal(await switchTab.locator('#registration-email').textContent(),email);
+  const review=await recovery.newPage();
+  review.setDefaultTimeout(10000);
+  review.on('pageerror',e=>errors.push(e.message));
+  await review.goto(url);
+  await review.locator('#account-title').waitFor();
+  if(await review.locator('#account details:not([open])').count())await review.locator('#account summary').tap();
+  const changeLanguage=async language=>{
+   await Promise.all([review.waitForURL(u=>u.searchParams.get('lang')===language),review.locator('#signin-language').tap()]);
+   await review.locator('#account:not([hidden]),#return-signin:visible,#email-form:not([hidden]) button:enabled').first().waitFor();
+   assert.equal(new URL(new URL(review.url()).searchParams.get('return_to'),origin).hash,'#program');
+  };
+  await review.locator('#new-form [name=confirmed]').check();
+  await changeLanguage(lang==='he'?'en':'he');
+  assert.equal(await review.locator('#registration-email').textContent(),email);
+  assert.ok(!await review.locator('#new-form [name=confirmed]').isChecked());
   // A second tab takes over the browser session while the first is reviewing consent.
   await other.bringToFront();
   const replacement='replacement-'+lang+'@example.test';
@@ -90,6 +105,18 @@ try{
   await other.locator('[name=code]').fill(await runtime.provider.codeFor(replacement));
   await other.locator('#code-form button').first().tap();
   await other.locator('#account-title').waitFor();
+  await review.bringToFront();
+  await changeLanguage(lang);
+  assert.equal(await review.locator('#registration-email').textContent(),'','language change adopted the other account');
+  assert.ok(await review.locator('#account').isHidden());
+  await review.locator('#return-signin').tap();
+  assert.equal(await review.locator('[name=email]').inputValue(),'');
+  await review.reload();
+  await review.locator('#email-form button:enabled').waitFor();
+  assert.ok(!(await review.locator('body').innerText()).includes(replacement));
+  assert.deepEqual(actions,['/auth/send','/auth/verify','/auth/send','/auth/verify']);
+  await review.close();
+  console.log('PASS registration language switch kept the original session or returned to blank sign-in',engine,lang,width);
   // Switching email from an outdated offer must not sign the other account out.
   await switchTab.bringToFront();
   if(await switchTab.locator('#account details:not([open])').count())await switchTab.locator('#account summary').tap();

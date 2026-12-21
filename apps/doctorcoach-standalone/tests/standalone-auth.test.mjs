@@ -382,3 +382,34 @@ test('email switch recovery matches the exact pending request before returning a
  assert.equal((await read(second.cookie,second.resumeId)).pending,true);
  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_auth_sessions').get().n,0);
 });
+
+test('account panel reload checks the viewing session before returning identity details',async t=>{
+ const f=await setup(t);
+ const original=await f.login('panel@example.test');
+ f.advance(61000);
+ const sameEmail=await f.login('panel@example.test'),other=await f.login('another@example.test');
+ const call=(session,path,body)=>f.api(path,body,sessionCookie+'='+session.sid);
+ const {accountViewId,registrationContext}=await (await call(original,'/auth/status',{})).json();
+ assert.match(accountViewId,/^[a-f0-9]{64}$/);
+ assert.notEqual(accountViewId,registrationContext);
+ const view=session=>call(session,'/auth/status',{accountViewId});
+ for(const session of [sameEmail,other]){
+  const response=await view(session);
+  assert.equal(response.status,412);
+  assert.equal(response.headers.get('set-cookie'),null);
+  assert.deepEqual(Object.keys(await response.json()),['error']);
+ }
+ for(const path of ['/auth/register','/auth/logout']){
+  assert.equal((await call(original,path,{registrationContext:accountViewId,confirmed:true})).status,412);
+ }
+ assert.equal(f.revoked.size,0);
+ const current=await (await view(original)).json();
+ assert.equal(current.registrationContext,registrationContext);
+ assert.equal(current.accountViewId,accountViewId);
+ assert.equal(current.linked,false);
+ assert.equal((await call(original,'/auth/register',{registrationContext,confirmed:true})).status,200);
+ const linked=await (await view(original)).json();
+ assert.equal(linked.linked,true);
+ assert.equal(linked.accountViewId,accountViewId);
+ assert.equal((await view(sameEmail)).status,412);
+});
