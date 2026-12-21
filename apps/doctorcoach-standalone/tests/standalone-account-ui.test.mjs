@@ -972,3 +972,42 @@ for(const english of [false,true])for(const scenario of ['other','same','retry',
   assert.deepEqual(f.redirects,['/#program']);
  });
 }
+
+for(const english of [false,true])for(const issue of ['cancelled','failed'])for(const state of ['linked','unlinked','unrelated','own']){
+ test('OAuth '+issue+' with '+state+' browser state '+(english?'EN':'HE'),async()=>{
+  const resumeId='a'.repeat(64),data=new Map(state==='own'?[['dc-email-resume-v1',resumeId]]:[]);
+  const sessionStorage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+  const responses={
+   '/auth/status':state==='unrelated'?{status:401}:{authenticated:true,linked:state==='linked',email:'other@example.test',canRegister:true,registrationContext:'other'},
+   '/auth/pending':{pending:true,challengeContext:'current',email:'code@example.test',resumeId,resendAt:Date.now()+55000},
+   '/auth/providers':{google:true,apple:true},
+   '/auth/send':{sent:true,resumeId,challengeContext:'new'}
+  };
+  const search='?lang='+(english?'en':'he')+'&return_to=%2F%23program&oauth_error='+issue;
+  const f=await ui({english,isolatedStaging:true,search,responses,globals:{sessionStorage}});
+  const node=id=>f.nodes.get(id),own=state==='own';
+  assert.deepEqual(f.redirects,[]);
+  assert.equal(node('account').hidden,true);
+  assert.equal(node('registration-email').textContent,'');
+  assert.deepEqual(f.calls.filter(([p])=>p!=='/auth/providers'),own?[['/auth/pending',{resumeId}]]:[]);
+  const params=new URLSearchParams(f.location.search);
+  assert.equal(params.get('fresh'),'1');
+  assert.equal(params.get('return_to'),'/#program');
+  assert.equal(params.has('oauth_error'),false);
+  assert.equal(node('oauth-google').disabled,false);
+  assert.equal(node('oauth-apple').disabled,false);
+  const expected=issue==='cancelled'?(english?/Sign-in was canceled/:/הכניסה בוטלה/):(english?/Social sign-in could not be completed/:/הכניסה דרך הספק לא הושלמה/);
+  assert.match(node(own?'code-message':'message').textContent,expected);
+  assert.equal(node('code-form').hidden,!own);
+  assert.equal(node('email-form').hidden,own);
+  if(own){
+   assert.equal(node('resend').disabled,true);
+   assert.equal(node('code-form').fields.code.value,'');
+  }else{
+   node('email-form').fields.email.value='fallback@example.test';
+   await f.event('email-form','submit');
+   assert.deepEqual(f.calls.at(-1),['/auth/send',{email:'fallback@example.test'}]);
+   assert.equal(node('code-form').hidden,false);
+  }
+ });
+}

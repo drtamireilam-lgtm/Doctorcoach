@@ -157,6 +157,41 @@ try{
   assert.deepEqual(actions.slice(5),['/auth/send']);
   assert.ok(!(await page.locator('body').innerText()).includes(replacement));
   console.log('PASS lost send receipt restored code entry with another account still signed in',engine,lang,width);
+  // The provider returns to a separate sign-in tab while another tab
+  // owns the session and a third tab is waiting for its email code.
+  await runtime.provider.enableSocial();
+  const social=await recovery.newPage();
+  social.setDefaultTimeout(10000);
+  social.on('pageerror',e=>errors.push(e.message));
+  const provider=lang==='he'?'google':'apple';
+  await social.goto(url+'&fresh=1');
+  const start=await social.evaluate(async body=>{
+   const res=await fetch('/auth/oauth/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+   return res.json();
+  },{provider,english:lang==='en',returnTo:'/#program'});
+  assert.equal(new URL(start.url).searchParams.get('provider'),provider);
+  const lookups=[];
+  social.on('request',req=>{
+   const path=new URL(req.url()).pathname;
+   if(['/auth/status','/auth/pending','/auth/logout'].includes(path))lookups.push(path);
+  });
+  await social.goto(origin+'/auth/oauth/callback?error=access_denied');
+  await social.locator('#email-form:not([hidden]) button:enabled,#account:not([hidden]),#code-form:not([hidden])').first().waitFor();
+  assert.ok(await social.locator('#account').isHidden(),'canceled sign-in exposed the active registration offer');
+  assert.match(await social.locator('#message').innerText(),lang==='he'?/הכניסה בוטלה/:/Sign-in was canceled/);
+  assert.ok(!(await social.locator('body').innerText()).includes(replacement));
+  assert.equal(await social.locator('[name=email]').inputValue(),'');
+  await social.reload();
+  await social.locator('#email-form button:enabled').waitFor();
+  await Promise.all([social.waitForURL(u=>u.searchParams.get('lang')!==lang),social.locator('footer a[lang]').tap()]);
+  await social.locator('#email-form button:enabled').waitFor();
+  assert.equal(new URL(new URL(social.url()).searchParams.get('return_to'),origin).hash,'#program');
+  assert.deepEqual(lookups,[]);
+  assert.deepEqual(actions.slice(5),['/auth/send']);
+  await social.close();
+  await page.reload();
+  await page.locator('[name=code]').waitFor();
+  console.log('PASS canceled synthetic OAuth stayed separate from session and pending email',provider,engine,lang,width);
   await other.bringToFront();
   await other.reload();
   await other.locator('#account-title').waitFor();

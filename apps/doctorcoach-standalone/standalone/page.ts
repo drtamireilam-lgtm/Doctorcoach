@@ -273,7 +273,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
    else next.searchParams.delete('fresh');
    link.href=next.href;
   }
-  if(active===(search.get('fresh')==='1'))return;
+  if(active===(search.get('fresh')==='1')&&!search.has('oauth_error'))return;
+  search.delete('oauth_error');
   if(active)search.set('fresh','1');
   else search.delete('fresh');
   const query=search.toString();
@@ -409,29 +410,33 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  el('account-signout')?.addEventListener('click',()=>void work(()=>logout({switchEmail:true})));
  el('logout')?.addEventListener('click',()=>void work(()=>logout({destination:target})));
  el('restart')?.addEventListener('click',()=>void work(logout));
- async function resumeCode(){
+ async function resumeCode(notice=''){
+  const fresh=()=>{
+   showFreshSignIn();
+   if(notice){message.textContent=notice;message.scrollIntoView({block:'nearest'});}
+  };
   const resumeId=readResumeId();
-  if(!resumeId){showFreshSignIn();return;}
+  if(!resumeId){fresh();return;}
   const retry=el('retry-signin'),back=el('return-signin');
   retry.hidden=back.hidden=el('email-form').hidden=true;
   let pending;
   try{
    pending=await timedCall('/auth/pending',{resumeId},20000);
-   if(pending?.pending===false){showFreshSignIn();return;}
+   if(pending?.pending===false){fresh();return;}
    // An incomplete read is retryable. Keep the tab marker until the
    // gateway confirms expiry or another request.
    if(pending?.pending!==true||!validMarker(pending.resumeId))throw new Error();
-   if(pending.resumeId!==resumeId){showFreshSignIn();return;}
+   if(pending.resumeId!==resumeId){fresh();return;}
    if(!confirmedChallenge(pending)||!hasEmail(pending)||!Number.isFinite(pending.resendAt))throw new Error();
   }catch{
-   message.textContent=labels.failed;
+   message.textContent=notice?notice+' '+labels.failed:labels.failed;
    retry.hidden=back.hidden=false;
    retry.scrollIntoView({block:'center'});
    return;
   }
   email=pending.email;
   resendAt=pending.resendAt;
-  showCode(pending.challengeContext,labels.pending,resumeId);
+  showCode(pending.challengeContext,notice?notice+' '+labels.pending:labels.pending,resumeId);
  }
  async function restoreSignIn(){
   if(!interruptedPath&&recovering()){await resumeCode();return;}
@@ -485,20 +490,21 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
    el('email-form').hidden=false;
    field.value=email;field.focus();
    message.textContent=labels.noCode;
-  }else{
-   const issue=new URLSearchParams(location.search).get('oauth_error');
-   if(issue)message.textContent=issue==='cancelled'?oauthLabels.cancelled:oauthLabels.failed;
   }
  }
  if(el('retry-signin')){
   el('retry-signin').addEventListener('click',()=>void work(pendingRegistration?checkRegistration:restoreSignIn));
   void loadProviders();
   setInterval(tick,1000);
-  if(recovering()){
+  // A canceled or failed provider flow did not sign this tab in.
+  // Resume only its own email request, never a shared session.
+  const issue=new URLSearchParams(location.search).get('oauth_error');
+  if(issue||recovering()){
    setRecovery(true);
    incoming='';
   }
-  void work(restoreSignIn);
+  if(issue)void work(()=>resumeCode(issue==='cancelled'?oauthLabels.cancelled:oauthLabels.failed));
+  else void work(restoreSignIn);
  }
  </script></body></html>`;
  return new Response(html,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':`default-src 'none'; img-src 'self'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,'X-Content-Type-Options':'nosniff'}});
