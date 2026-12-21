@@ -368,6 +368,12 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const amountInvalid=parseSetAmount(String(draft.amount??''),amountMax)===null;
   const amountError=english?'Enter a whole number from 1 to '+amountMax+'.':'יש להזין מספר שלם בין 1 ל־'+amountMax+'.';
   const reviewPending=review.reviewWeight||review.reviewAmount||review.reviewActual||review.reviewTarget;
+  // The server rejects a changed automatic preview when pain stops estimates.
+  // Never let autosave replace the weight the trainee may have just used.
+  const needsPainLoadConfirmation=(value:typeof draft)=>!saved.done&&value.actualRpe==null&&
+    (value.painDuring??0)>0&&value.weightSource==='automatic'&&value.weight!==null&&value.weight!==saved.weight;
+  const confirmPainLoad=needsPainLoadConfirmation(draft);
+  const saveBlocked=effortBlocked||amountInvalid||confirmPainLoad;
   const needsLoadCheck=(next:typeof draft)=>!saved.done&&saved.actualRpe==null&&next.actualRpe==null&&
     next.weightSource==='automatic'&&(draftWeightChanged(saved,next)||next.amount!==saved.amount||next.targetRpe!==savedTarget);
   function editDraft(next:typeof draft,targetBlocked:boolean=targetInput.blocked,actualBlocked:boolean=actualInput.blocked,checks=review){
@@ -416,7 +422,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   // Rep and target changes preserve a reported weight. When the report
   // is cleared, recheck the preview against the final inputs.
   function afterEffortClear(next:typeof draft){
-    if(!needsLoadCheck(next))return next;
+    if(!needsLoadCheck(next)||needsPainLoadConfirmation(next))return next;
     const original={...next,weight:saved.weight,weightSource:saved.weightSource};
     const changedInputs=next.amount!==saved.amount||next.targetRpe!==savedTarget;
     const ready=changedInputs&&incoming.enabled&&!targetInput.blocked&&!review.reviewTarget&&!review.reviewAmount;
@@ -553,18 +559,18 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     });
   };
   useEffect(()=>()=>{releaseReceipt.current?.();},[]);
-  const autosaveAction=active&&!amountInvalid&&!effortBlocked&&!reviewPending?setAutosaveAction(item,index,draft,{enabled:adjustNext,step:outgoingStep,trendSource}):null;
+  const autosaveAction=active&&!saveBlocked&&!reviewPending?setAutosaveAction(item,index,draft,{enabled:adjustNext,step:outgoingStep,trendSource}):null;
   const autosaveSignature=active&&autosaveAction?JSON.stringify([active.id,autosaveAction]):'';
   // The press guard handles a debounce that hasn't fired yet. Once the draft
   // is in flight, accept one explicit completion for this exact row and values.
   const [draftWrite,setDraftWrite]=useState<{key:string;requested:boolean;version:number|null}|null>(null);
   const draftKey=()=>JSON.stringify([controller.feed.ownerId,active?.id,planItemKey(item),item.exerciseId,index,
     draft.weight,draft.amount,draft.actualRpe,draft.targetRpe,draft.painDuring,draft.weightSource]);
-  const sameWrite=!effortBlocked&&!!draftWrite&&draftWrite.key===draftKey()&&!saved.done&&!pendingSync&&!discarding&&
+  const sameWrite=!saveBlocked&&!!draftWrite&&draftWrite.key===draftKey()&&!saved.done&&!pendingSync&&!discarding&&
     !voiceOpen&&!recoveryConflict.current&&controller.auth==='ready';
   const canRequest=sameWrite&&!draftWrite.requested&&draftWrite.version===null;
   const completeSet=()=>{
-    if(effortBlocked||amountInvalid)return;
+    if(saveBlocked)return;
     if(canRequest){
       setDraftWrite(current=>current===draftWrite?{...current,requested:true}:current);
       return;
@@ -664,9 +670,18 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     onPointerUp={releaseSave} onPointerCancel={releaseSave} onPointerLeave={releaseSave}
     onKeyDown={e=>{if(e.key===' ')pressSave();}}
     onKeyUp={releaseSave} onBlur={releaseSave}
-    onClick={completeSet} disabled={effortBlocked||amountInvalid||draft.weight===null||!!draftWrite?.requested||(entryBusy&&!canRequest)} aria-busy={rowBusy}>{rowBusy&&<LoaderCircle className="spin" size={16} aria-hidden="true"/>}{saved.done?(dirty?'שמירת שינוי':'סגירת העריכה'):'סיום סט'}</button>
+    onClick={completeSet} disabled={saveBlocked||draft.weight===null||!!draftWrite?.requested||(entryBusy&&!canRequest)} aria-busy={rowBusy}>{rowBusy&&<LoaderCircle className="spin" size={16} aria-hidden="true"/>}{saved.done?(dirty?'שמירת שינוי':'סגירת העריכה'):'סיום סט'}</button>
    {!effortBlocked&&workoutSection(item)==='main'&&<div className="smart-set-metrics" aria-live="polite"><span>e1RM: <strong dir="ltr">{estimate===null?'—':number(fromKg(estimate,displayUnit))+' '+displayUnit}</strong></span>{suggestion.calculatedWeight===null&&suggestion.text.includes('כאב')&&<span className="care-error">דווח כאב — פנו לצוות</span>}</div>}
-   {dirty&&<p className="unsaved-note" role="status">{amountInvalid?<span data-no-translate>{english?'Correct the amount before saving.':'יש לתקן את הכמות לפני השמירה.'}</span>:effortBlocked?<span data-no-translate>{english?'Complete the effort entry to save this set.':'יש להשלים את ערך המאמץ כדי לשמור את הסט.'}</span>:controller.offline||pendingWorkout?<span data-no-translate>{english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}</span>:autosaveFailure==='recovered-conflict'?'שוחזרה עריכה מהמכשיר, אך הביצוע בשרת השתנה. בדקו את הערכים ושמרו ידנית או בטלו את השחזור.':autosaveFailure?'השמירה האוטומטית לא אושרה. השינויים נשארו במסך; בדקו ושמרו ידנית.':rowBusy?'שומר שינויים…':review.reviewTarget?<span data-no-translate>{english?'Check the effort target before saving.':'בדקו את יעד המאמץ לפני השמירה.'}</span>:review.reviewActual?<span data-no-translate>{english?'Check the actual effort before saving.':'בדקו את המאמץ בפועל לפני השמירה.'}</span>:review.reviewAmount?<span data-no-translate>{english?'Check the recorded amount before saving.':'בדקו את הכמות שדווחה לפני השמירה.'}</span>:review.reviewWeight?<span data-no-translate>{english?'Check the weight before saving.':'בדקו את המשקל לפני השמירה.'}</span>:'השינויים נשמרים אוטומטית. עד לאישור השמירה אפשר לשמור ידנית.'}</p>}
+   {confirmPainLoad&&<div className="care-actions" data-no-translate>
+    <p className="unsaved-note" role="status">{english
+     ?'Pain reported. The set is pending. Confirm the weight you used or edit the weight field.'
+     :'דווח כאב. הסט ממתין לשמירה. אשרו את המשקל שביצעתם או תקנו אותו בשדה המשקל.'}</p>
+    <button type="button" className="button secondary" data-confirm-performed-load disabled={entryBusy}
+     onClick={()=>editDraft({...draft,weightSource:'manual'})}>
+     {english?'I used':'ביצעתי עם'} <bdi dir="ltr">{weightInput.value} {displayUnit}</bdi>
+    </button>
+   </div>}
+   {dirty&&!confirmPainLoad&&<p className="unsaved-note" role="status">{amountInvalid?<span data-no-translate>{english?'Correct the amount before saving.':'יש לתקן את הכמות לפני השמירה.'}</span>:effortBlocked?<span data-no-translate>{english?'Complete the effort entry to save this set.':'יש להשלים את ערך המאמץ כדי לשמור את הסט.'}</span>:controller.offline||pendingWorkout?<span data-no-translate>{english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}</span>:autosaveFailure==='recovered-conflict'?'שוחזרה עריכה מהמכשיר, אך הביצוע בשרת השתנה. בדקו את הערכים ושמרו ידנית או בטלו את השחזור.':autosaveFailure?'השמירה האוטומטית לא אושרה. השינויים נשארו במסך; בדקו ושמרו ידנית.':rowBusy?'שומר שינויים…':review.reviewTarget?<span data-no-translate>{english?'Check the effort target before saving.':'בדקו את יעד המאמץ לפני השמירה.'}</span>:review.reviewActual?<span data-no-translate>{english?'Check the actual effort before saving.':'בדקו את המאמץ בפועל לפני השמירה.'}</span>:review.reviewAmount?<span data-no-translate>{english?'Check the recorded amount before saving.':'בדקו את הכמות שדווחה לפני השמירה.'}</span>:review.reviewWeight?<span data-no-translate>{english?'Check the weight before saving.':'בדקו את המשקל לפני השמירה.'}</span>:'השינויים נשמרים אוטומטית. עד לאישור השמירה אפשר לשמור ידנית.'}</p>}
    {restoreEffort('target')}
    {restoreEffort('actual')}
    {dirty&&recovered&&<><p className="care-muted">שוחזרו ערכים שטרם אושרו בשרת מהמכשיר הזה.</p><button type="button" className="button secondary" disabled={rowBusy} onClick={async()=>{if(discarding)return;setDiscarding(true);try{if(await controller.discardSetDraft?.(item,index)){const fresh=controller.currentSetSnapshot?.(item,index);if(!fresh)return;recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('');setReview({});targetInput.restore(fresh.targetRpe,false);actualInput.restore(fresh.actualRpe,false);setDraft(fresh);}}finally{setDiscarding(false);}}}>ביטול השחזור וטעינת הערכים מהשרת</button></>}

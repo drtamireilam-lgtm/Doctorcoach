@@ -715,6 +715,43 @@ try{
  await firstRow.locator('.set-save').click();
  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
  assert.equal(await nextWeight.inputValue(),'105');
+ // Pain can interrupt a load preview before it reaches the server.
+ {
+  const priorWrites=writes,save=nextRow.locator('.set-save');
+  await nextRow.locator('.repetition-entry input[type=range]').fill('10');
+  assert.equal(await nextWeight.inputValue(),'100');
+  await effortContext.setOffline(true);
+  await effortPage.waitForFunction(()=>window.__sync.offline);
+  await nextRow.locator('.smart-set-options > summary').click();
+  await nextRow.locator('.smart-set-options [role=combobox]').first().click();
+  await effortPage.getByRole('option',{name:'4',exact:true}).click();
+  await effortPage.waitForFunction(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.fields.painDuring===4&&d.fields.weight===100);
+  },null,{timeout:5000});
+  await effortContext.setOffline(false);
+  await effortPage.reload();await ready();
+  await nextRow.locator('.set-entry-body > button.secondary').waitFor({timeout:5000});
+  await effortPage.waitForTimeout(1400);
+  assert.deepEqual([writes-priorWrites,await nextWeight.inputValue(),await save.isDisabled()],[0,'100',true],
+   'A pain draft needs weight review before autosave can replace the provisional load');
+  await effortContext.setOffline(true);
+  await effortPage.waitForFunction(()=>window.__sync.offline);
+  const confirm=nextRow.getByRole('button',{name:he?'ביצעתי עם 100 kg':'I used 100 kg',exact:true});
+  await confirm.click({timeout:5000});
+  assert.ok(await save.isEnabled());
+  await effortPage.waitForFunction(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.fields.weightSource==='manual'&&
+    d.fields.painDuring===4&&d.fields.weight===100&&d.fields.amount===10);
+  },null,{timeout:5000});
+  await nextRow.locator('.set-entry-body > button.secondary').click();
+  await effortContext.setOffline(false);await ready();
+  await nextRow.locator('[data-load-state="automatic"]').waitFor({timeout:5000});
+  assert.equal(writes,priorWrites);
+  assert.equal(await nextWeight.inputValue(),'105');
+  console.log('PASS: pain draft kept the provisional load through reload and offline manual confirmation.',language);
+ }
  // A reload mid-edit must allow an intentional blank without dropping the other fields.
  {
   const priorWrites=writes,fields=nextRow.locator('.smart-set-fields input:not([type=range])');

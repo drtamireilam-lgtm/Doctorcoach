@@ -1008,7 +1008,10 @@ async function queuedSecondSet(t,autoNextLoad=true){
   assert.deepEqual([writes,stored.version,second.done],[1,active.version+1,true]);
   return {observed,second,target:training.targetRpeForSet(stored.items[0],1)};
  };
- return {weight,reps,effort,changeReps,controller,saveOffline,cache};
+ const pain=value=>draw().find(n=>n.props?.label?.startsWith('כאב במהלך סט')).props.onChange(String(value));
+ const confirmLoad=()=>draw().find(n=>n.props?.['data-confirm-performed-load'])?.props;
+ const submit=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+ return {weight,reps,effort,changeReps,controller,saveOffline,cache,pain,confirmLoad,submit,queue};
 }
 
 for(const variant of ['reps','target','blur','manual','recorded','unchanged'])test('disconnect after slider edit, then replay once: '+variant,async t=>{
@@ -1107,4 +1110,32 @@ for(const scale of ['rpe','rir'])for(const reported of [null,7.5])test('recover 
  assert.equal(writes.length,1);
  const {targetRpe,actualRpe,weight,weightSource,amount,done}=writes[0];
  assert.deepEqual([targetRpe,actualRpe,weight,weightSource,amount,done],[8,reported,99,'manual',9,true]);
+});
+
+for(const mode of ['confirm','planned','edit','manual','actual','zero','unchanged','cleared effort'])test('pain during next-set preview, replay once: '+mode,async t=>{
+ const {weight,effort,changeReps,controller,saveOffline,pain,confirmLoad,submit,queue}=await queuedSecondSet(t,mode!=='planned');
+ if(mode!=='unchanged')changeReps(6);
+ const manual=()=>{weight().onChange({target:{value:'99'}});weight().onBlur();};
+ if(mode==='manual')manual();
+ if(mode==='actual'||mode==='cleared effort')effort(false).select(7);
+ controller.offline=true;
+ pain(mode==='zero'?0:4);
+ if(mode==='cleared effort')effort(false).select(null);
+ if(['confirm','planned','edit','cleared effort'].includes(mode)){
+  assert.equal(weight().value,105);
+  assert.equal(submit().disabled,true);
+  await submit().onClick();
+  assert.equal(queue.length,0);
+  controller.busy=true;
+  assert.equal(confirmLoad().disabled,true);
+  controller.busy=false;
+  if(mode==='edit')manual();
+  else confirmLoad().onClick();
+ }
+ assert.equal(confirmLoad(),undefined);
+ assert.equal(submit().disabled,false);
+ const {observed,second}=await saveOffline();
+ const expected=mode==='manual'||mode==='edit'?99:mode==='unchanged'?100:105;
+ assert.deepEqual([second.weight,observed,second.weightSource,second.painDuring,second.actualRpe],
+  [expected,expected,['zero','actual','unchanged'].includes(mode)?'automatic':'manual',mode==='zero'?0:4,mode==='actual'?7:null]);
 });
