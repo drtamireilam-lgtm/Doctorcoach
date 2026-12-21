@@ -974,16 +974,18 @@ for(const [variant,amount,expected] of [
  assert.equal(session.version,version+1);
 });
 
-for(const variant of ['reps','target','blur','manual','recorded','unchanged'])test('disconnect after slider edit, then replay once: '+variant,async t=>{
+async function queuedSecondSet(t,autoNextLoad=true){
  const f=platform(t);await f.connect();
  const owner=client.userId;
  await f.training.savePlan(owner,{...training.defaultPrescription('bench'),sets:3,reps:8,weight:90,targetRpe:8});
  const started=await f.training.start(owner,{requestId:randomUUID(),before:0});
  const active=await f.training.patch(owner,{id:started.id,version:started.version,action:'set',exerciseId:'bench',
-  setIndex:0,weight:100,amount:8,actualRpe:8,done:true,autoNextLoad:true,step:2.5});
- const item=active.items[0],render=setLine(),queue=[];
+  setIndex:0,weight:100,amount:8,actualRpe:8,done:true,autoNextLoad,step:2.5});
+ const item=active.items[0],render=setLine(),queue=[],cache=[];
  render.options(active)(item,0).update({step:2.5});
- const controller={auth:'ready',busy:false,feed:{active,ownerId:owner,history:[]},patch:async action=>{
+ const controller={auth:'ready',busy:false,feed:{active,ownerId:owner,history:[]},
+  rememberSetDraft:(_item,_index,fields,_base,_conflict,incomplete)=>cache.push([fields.weight,incomplete]),
+  patch:async action=>{
   queue.push(sync.prepareQueuedSet(owner,active,action));
   return sync.localWorkoutView(active,owner,queue);
  }};
@@ -991,7 +993,27 @@ for(const variant of ['reps','target','blur','manual','recorded','unchanged'])te
  const field=prefix=>draw().find(n=>n.props?.['aria-label']?.startsWith(prefix)).props;
  const weight=()=>field('משקל בסט'),reps=()=>field('חזרות בסט');
  const effort=target=>draw().find(n=>n.props?.slider&&!!n.props.target===target).props.entry;
- draw().find(n=>n.props?.labelEn==='Reps set 2 slider').props.onChange(6);
+ const changeReps=value=>draw().find(n=>n.props?.labelEn==='Reps set 2 slider').props.onChange(value);
+ const saveOffline=async()=>{
+  const observed=weight().value;
+  controller.offline=true;
+  await draw().find(n=>n.props?.className?.startsWith('set-save')).props.onClick();
+  assert.equal(queue.length,1);
+  let writes=0,session=active;
+  const replay=()=>sync.reconcileWorkoutQueue(owner,session,[],queue,async payload=>{
+   writes++;return session=await f.training.patch(owner,payload);
+  },async()=>true);
+  await replay();await replay();
+  const stored=(await f.training.feed(owner)).active,second=stored.items[0].results[1];
+  assert.deepEqual([writes,stored.version,second.done],[1,active.version+1,true]);
+  return {observed,second,target:training.targetRpeForSet(stored.items[0],1)};
+ };
+ return {weight,reps,effort,changeReps,controller,saveOffline,cache};
+}
+
+for(const variant of ['reps','target','blur','manual','recorded','unchanged'])test('disconnect after slider edit, then replay once: '+variant,async t=>{
+ const {weight,reps,effort,changeReps,controller,saveOffline}=await queuedSecondSet(t);
+ changeReps(6);
  assert.equal(weight().value,105);
  if(variant==='manual'){weight().onChange({target:{value:'99'}});weight().onBlur();}
  if(variant==='recorded')effort(false).select(7);
@@ -1002,16 +1024,54 @@ for(const variant of ['reps','target','blur','manual','recorded','unchanged'])te
   if(variant!=='blur')reps().onChange({target:{value:'12'}});
   reps().onBlur();
  }
- const observed=weight().value;
- await draw().find(n=>n.props?.className?.startsWith('set-save')).props.onClick();
- assert.equal(queue.length,1);
- let writes=0,session=active;
- const replay=()=>sync.reconcileWorkoutQueue(owner,session,[],queue,async payload=>{
-  writes++;return session=await f.training.patch(owner,payload);
- },async()=>true);
- await replay();await replay();
- const stored=(await f.training.feed(owner)).active,second=stored.items[0].results[1];
+ const {observed,second,target}=await saveOffline();
  const expected=variant==='manual'?99:variant==='recorded'||variant==='unchanged'?105:100;
- assert.deepEqual([writes,stored.version,second.done,second.amount,second.weight,observed,training.targetRpeForSet(stored.items[0],1)],
-  [1,active.version+1,true,variant==='target'||variant==='unchanged'?6:12,expected,expected,variant==='target'?7:8]);
+ assert.deepEqual([second.amount,second.weight,observed,target],
+  [variant==='target'||variant==='unchanged'?6:12,expected,expected,variant==='target'?7:8]);
+});
+
+for(const [mode,reps,expected] of [
+ ['revert',8,100],['slider',8,100],['target',6,100],['planned',8,90],
+ ['unsupported',12,100],['manual',8,99],['unchanged',6,105],['online',10,97.5],['original',10,97.5],
+])test('clearing actual effort after a rep or target change: '+mode,async t=>{
+ const {weight,effort,changeReps,controller,saveOffline}=await queuedSecondSet(t,mode!=='planned');
+ if(mode!=='original')changeReps(6);
+ const held=mode==='manual'?99:mode==='original'?100:105;
+ if(mode==='manual'){weight().onChange({target:{value:'99'}});weight().onBlur();}
+ assert.equal(weight().value,held);
+ effort(false).select(7);
+ controller.offline=mode!=='online'&&mode!=='original';
+ if(mode==='target')effort(true).select(6);
+ else if(reps!==6)changeReps(reps);
+ assert.equal(weight().value,held);
+ if(mode==='slider')effort(false).select(null);
+ else{effort(false).edit('');effort(false).blur();}
+ const {observed,second,target}=await saveOffline();
+ assert.deepEqual([observed,second.weight,second.amount,second.actualRpe,second.weightSource,target],
+  [expected,expected,reps,null,mode==='manual'?'manual':mode==='planned'?undefined:'automatic',mode==='target'?6:8]);
+});
+
+test('replacing actual effort by keyboard keeps the held load through a temporary blank',async t=>{
+ const {weight,effort,changeReps,saveOffline}=await queuedSecondSet(t);
+ changeReps(6);
+ effort(false).select(7);
+ changeReps(10);
+ effort(false).edit('');
+ assert.equal(weight().value,105);
+ effort(false).edit('9');
+ effort(false).blur();
+ const {observed,second}=await saveOffline();
+ assert.deepEqual([observed,second.weight,second.actualRpe],[105,105,9]);
+});
+
+test('completion before actual effort blur retires the interrupted device draft',async t=>{
+ const {effort,changeReps,saveOffline,cache}=await queuedSecondSet(t);
+ changeReps(6);
+ effort(false).select(7);
+ changeReps(8);
+ effort(false).edit('');
+ assert.deepEqual(cache.at(-1),[105,'actual']);
+ const {second}=await saveOffline();
+ assert.deepEqual([second.weight,second.actualRpe],[100,null]);
+ assert.deepEqual(cache.at(-1),[100,undefined]);
 });

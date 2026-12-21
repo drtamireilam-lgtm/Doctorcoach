@@ -715,6 +715,37 @@ try{
  await firstRow.locator('.set-save').click();
  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
  assert.equal(await nextWeight.inputValue(),'105');
+ // An actual effort holds the displayed load until the effort itself is undone.
+ {
+  const priorWrites=writes,reps=nextRow.locator('.repetition-entry input:not([type=range])');
+  const actual=nextRow.locator('.smart-set-fields input:not([type=range])').nth(3);
+  await nextRow.locator('.repetition-entry input[type=range]').fill('10');
+  assert.equal(await nextWeight.inputValue(),'100');
+  await effortContext.setOffline(true);
+  await effortPage.waitForFunction(()=>window.__sync.offline);
+  await actual.fill('7');await actual.blur();
+  await reps.fill('8');await reps.blur();
+  assert.equal(await nextWeight.inputValue(),'100');
+  await actual.fill('');
+  await effortPage.waitForFunction(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.incompleteEffort==='actual');
+  },null,{timeout:5000});
+  assert.equal(await nextWeight.inputValue(),'100');
+  await actual.blur();
+  assert.equal(await nextWeight.inputValue(),'105','undoing the last effort left an obsolete load');
+  await effortPage.waitForFunction(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return !window.__workoutDirty&&!(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
+  },null,{timeout:5000});
+  await effortContext.setOffline(false);await ready();
+  await effortPage.waitForFunction(()=>!window.__sync.offline);
+  await effortPage.waitForTimeout(1100);
+  assert.equal(writes,priorWrites);
+  await effortPage.reload();await ready();
+  assert.deepEqual([await reps.inputValue(),await nextWeight.inputValue(),await actual.inputValue()],['8','105','']);
+  console.log('PASS: clearing actual effort after reverting reps offline left no phantom weight edit.',language);
+ }
  // Returning to the original count cancels the slider's provisional load.
  {
   const priorWrites=writes,reps=nextRow.locator('.repetition-entry input:not([type=range])');

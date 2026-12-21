@@ -331,9 +331,9 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     ()=>editDraft(draft,true),
     ()=>{if(review.reviewTarget)recalculateDraft(draft,incoming.enabled,false,{...review,reviewTarget:false});});
   const actualInput=useSetEffortInput(draft.actualRpe,item.effortScale,
-    (actualRpe,typing)=>editDraft({...draft,actualRpe},targetInput.blocked,false,{...review,reviewActual:typing}),
+    (actualRpe,typing)=>editActual(actualRpe,typing),
     ()=>editDraft(draft,targetInput.blocked,true),
-    ()=>{if(review.reviewActual)editDraft(draft,targetInput.blocked,false,{...review,reviewActual:false});});
+    ()=>{if(review.reviewActual)editActual(draft.actualRpe??null,false);});
   const effortBlocked=targetInput.blocked||actualInput.blocked;
   const dirty=effortBlocked||changed(draft);
   const autosaveBlocked=useRef(false),autosaveAttempt=useRef(''),recoveryConflict=useRef(false);
@@ -352,15 +352,20 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const amountInvalid=parseSetAmount(String(draft.amount??''),amountMax)===null;
   const amountError=english?'Enter a whole number from 1 to '+amountMax+'.':'יש להזין מספר שלם בין 1 ל־'+amountMax+'.';
   const reviewPending=review.reviewWeight||review.reviewAmount||review.reviewActual||review.reviewTarget;
+  const needsLoadCheck=(next:typeof draft)=>!saved.done&&saved.actualRpe==null&&next.actualRpe==null&&
+    next.weightSource==='automatic'&&(draftWeightChanged(saved,next)||next.amount!==saved.amount||next.targetRpe!==savedTarget);
   function editDraft(next:typeof draft,targetBlocked:boolean=targetInput.blocked,actualBlocked:boolean=actualInput.blocked,checks=review){
     const pending={
       reviewTarget:!saved.done&&!targetBlocked&&checks.reviewTarget&&needsLoadInputReview(fresh,next,'targetRpe'),
       reviewWeight:checks.reviewWeight&&draftWeightChanged(saved,next),
       reviewAmount:checks.reviewAmount&&needsLoadInputReview(fresh,next,'amount'),
-      reviewActual:!actualBlocked&&checks.reviewActual&&(next.actualRpe??null)!==(saved.actualRpe??null)
+      reviewActual:!actualBlocked&&checks.reviewActual&&((next.actualRpe??null)!==(saved.actualRpe??null)||needsLoadCheck(next))
     };
     setReview(pending);
-    const incomplete=targetBlocked?(actualBlocked?'both':'target'):actualBlocked?'actual':undefined;
+    // A blank during replacement is unconfirmed until blur. On interruption
+    // require re-entry rather than autosaving a weight held by the old effort.
+    const incompleteActual=actualBlocked||(pending.reviewActual&&needsLoadCheck(next));
+    const incomplete=targetBlocked?(incompleteActual?'both':'target'):incompleteActual?'actual':undefined;
     const cached=controller.recoverSetDraft?.(item,index),ownerId=controller.feed.ownerId;
     const conflict=!!cached&&!!active&&!!ownerId&&(recoveryConflict.current||draftRecovery(cached,{ownerId,sessionId:active.id,exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:index},{...saved,targetRpe:savedTarget})==='conflict');
     recoveryConflict.current=conflict;autosaveBlocked.current=conflict;autosaveAttempt.current='';setDraft(next);setAutosaveFailure(conflict?'recovered-conflict':'');
@@ -392,6 +397,23 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const mixedUnits=step>0&&stepUnit!==displayUnit;
   const selectedStep=mixedUnits?step+' '+stepUnit:String(step);
   const stepLabel=english?'Equipment increment':'מדרגת משקל זמינה';
+  // Rep and target changes preserve a reported weight. When the report
+  // is cleared, recheck the preview against the final inputs.
+  function afterEffortClear(next:typeof draft){
+    if(!needsLoadCheck(next))return next;
+    const original={...next,weight:saved.weight,weightSource:saved.weightSource};
+    const changedInputs=next.amount!==saved.amount||next.targetRpe!==savedTarget;
+    const ready=changedInputs&&incoming.enabled&&!targetInput.blocked&&!review.reviewTarget&&!review.reviewAmount;
+    const candidate=automaticSetDraft(item,index,loadContext,original,ready,incomingStep);
+    // Offline we may retain a matching preview, but never apply a new one.
+    return syncBlocked&&draftWeightChanged(candidate,next)?original:candidate;
+  }
+  function editActual(actualRpe:number|null,typing:boolean){
+    const next={...draft,actualRpe};
+    const adjusted=typing?next:afterEffortClear(next);
+    editDraft(adjusted,targetInput.blocked,false,{...review,reviewActual:typing});
+    return adjusted;
+  }
   // A typed 0 may be the start of 0.5 RIR. Keep the prior weight in both
   // the field and the recovery draft until blur or a deliberate slider choice.
   const recalculateDraft=(next:typeof draft,enabled=incoming.enabled,targetBlocked:boolean=targetInput.blocked,checks=review):void=>{
@@ -532,6 +554,9 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
       return;
     }
     if(entryBusy||draftWrite?.requested)return;
+    // A touch completion can precede blur. Commit the same draft to the
+    // device and the queue so its interrupted revision can be retired.
+    if(review.reviewActual&&needsLoadCheck(draft))return persist(true,editActual(null,false));
     return saved.done&&!dirty?setEditingCompleted(false):persist(true);
   };
   useEffect(()=>{
