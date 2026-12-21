@@ -330,3 +330,19 @@ test('continuous display precision never pushes an RPE change past the five perc
  const {weight}=nextSetLoad(i,0,session,0);
  assert.ok(weight>20.125 && weight<=20.125*1.05);
 });
+
+test('an unsupported effort target or mismatched high reps retire only the provisional weight',()=>{
+ for(const reps of [5,15]){
+  const i=item(6);
+  i.results[0].amount=reps;
+  const saved=i.results[1]={...i.results[1],amount:reps,weight:92.5};
+  const proposed=automaticSetDraft(i,1,session,{...saved,targetRpe:8});
+  assert.equal(proposed.weightSource,'automatic');
+  assert.ok(proposed.weight>saved.weight);
+  const edit=reps===5?{targetRpe:5}:{amount:16};
+  const result=automaticSetDraft(i,1,session,{...proposed,...edit});
+  assert.deepEqual([result.amount,result.targetRpe,result.weight,result.weightSource],
+   [edit.amount??reps,edit.targetRpe??8,92.5,saved.weightSource]);
+  assert.equal(automaticSetDraft(i,1,session,{...result,amount:reps,targetRpe:8}).weight,proposed.weight);
+ }
+});

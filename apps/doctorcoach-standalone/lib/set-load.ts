@@ -16,8 +16,13 @@ function withPendingDraft(item:SessionExercise,index:number,session:LoadContext,
 export function automaticSetDraft(item:SessionExercise,index:number,session:LoadContext,draft:SetResult&{targetRpe:number|null},enabled=true,step=2.5){
  if(!enabled||session.hasEarlierDraft||draft.weightSource==='manual'||index<1||draft.done||draft.actualRpe!=null||(draft.painDuring??0)>0)return draft;
  const {adjusted,session:current}=withPendingDraft(item,index,session,draft);
- const weight=nextSetLoad(adjusted,index-1,current,step).weight;
- return weight!==null&&weight>0&&weight<=1000?{...draft,weight,weightSource:'automatic' as const}:draft;
+ const {weight,unsupportedInput}=nextSetLoad(adjusted,index-1,current,step);
+ if(weight!==null&&weight>0&&weight<=1000)return {...draft,weight,weightSource:'automatic' as const};
+ // An intermediate slider value may have supplied a provisional load.
+ // Without an estimate for the final inputs, keep the persisted load and its origin.
+ const saved=item.results[index];
+ return unsupportedInput&&saved&&draft.weightSource==='automatic'
+  ?{...draft,weight:saved.weight,weightSource:saved.weightSource}:draft;
 }
 export type PendingSetLoadAssessment={state:'planned'|'manual'|'automatic'|'review'|'recorded';recommendation:number|null};
 /** Read-only reconciliation. A stored automatic load may reflect an earlier rep/effort
@@ -61,7 +66,7 @@ export function previewNextSetLoad(item:SessionExercise,index:number,session:Loa
  const text=session.hasNextDraft?'שמרו או בטלו את השינויים בסט הבא כדי לעדכן את האומדן.':'שמרו או בטלו את השינויים בסט קודם כדי לעדכן את האומדן.';
  return {weight:null,calculatedWeight:null,relativePercent:null,estimate:result.estimate,text};
 }
-export function nextSetLoad(item:SessionExercise,index:number,session:LoadContext,step=2.5):{weight:number|null;calculatedWeight:number|null;relativePercent:number|null;text:string;estimate:number|null;fatigueLimited?:boolean;method?:'e1rm'|'high-rep-effort'}{
+export function nextSetLoad(item:SessionExercise,index:number,session:LoadContext,step=2.5):{weight:number|null;calculatedWeight:number|null;relativePercent:number|null;text:string;estimate:number|null;unsupportedInput?:boolean;fatigueLimited?:boolean;method?:'e1rm'|'high-rep-effort'}{
  const target=targetRpeForSet(item,index+1);
  const source=item.results[index],next=item.results[index+1];const estimate=source&&item.exerciseId!=='assisted-pull-up'&&hasTotalLoad(item)&&workoutSection(item)==='main'?setEstimated1RM(source,item.unit):null;
  const none=(text:string)=>({weight:null,calculatedWeight:null,relativePercent:null,text,estimate});
@@ -76,9 +81,10 @@ export function nextSetLoad(item:SessionExercise,index:number,session:LoadContex
  if(next.actualRpe!=null)return none('כבר דווח מאמץ בפועל בסט הבא; המשקל שהוזן נשמר.');
  const high=item.unit==='reps'&&highReps(source.amount);
  if(!validWeight(source.weight)||source.amount===null||!effort(source.actualRpe)||(!high&&estimate===null))return none(item.effortScale==='rir'?'לחישוב נדרשים משקל חיצוני, 1–35 חזרות ו־RIR בין 0 ל־4.':'לחישוב נדרשים משקל חיצוני, 1–35 חזרות ו־RPE בין 6 ל־10.');
- if(!effort(target))return none(item.effortScale==='rir'?'להתאמת משקל נדרש RIR יעד בין 0 ל־4.':'להתאמת משקל נדרש RPE יעד בין 6 ל־10.');
- if(high&&next.amount!==source.amount)return none('בטווח 11–35 נדרשת אותה כמות חזרות בשני הסטים; אין המרה בין טווחים.');
- if(!high&&(next.amount===null||!Number.isInteger(next.amount)||next.amount<1||next.amount>10))return none('בדקו את מספר החזרות בסט הבא.');
+ const unsupported=(text:string)=>({...none(text),unsupportedInput:true});
+ if(!effort(target))return unsupported(item.effortScale==='rir'?'להתאמת משקל נדרש RIR יעד בין 0 ל־4.':'להתאמת משקל נדרש RPE יעד בין 6 ל־10.');
+ if(high&&next.amount!==source.amount)return unsupported('בטווח 11–35 נדרשת אותה כמות חזרות בשני הסטים; אין המרה בין טווחים.');
+ if(!high&&(next.amount===null||!Number.isInteger(next.amount)||next.amount<1||next.amount>10))return unsupported('בדקו את מספר החזרות בסט הבא.');
  const weight=source.weight;
  const method=high?'high-rep-effort' as const:'e1rm' as const;
  const raw=high?weight*(1+highRepRelative(source.amount,source.actualRpe,target)!):weight*factor(source.amount,source.actualRpe)/factor(next.amount!,target);

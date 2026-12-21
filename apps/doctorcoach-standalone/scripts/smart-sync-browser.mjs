@@ -720,6 +720,11 @@ try{
   const priorWrites=writes,reps=nextRow.locator('.repetition-entry input:not([type=range])');
   await nextRow.locator('.repetition-entry input[type=range]').fill('10');
   assert.equal(await nextWeight.inputValue(),'100');
+  // A range change without an estimate must not keep the slider's load.
+  await reps.fill('12');
+  await reps.blur();
+  assert.equal(await nextWeight.inputValue(),'105');
+  assert.equal(await nextRow.locator('[data-load-state="review"]').count(),1);
   await reps.fill('8');
   await reps.blur();
   assert.equal(await nextWeight.inputValue(),'105');

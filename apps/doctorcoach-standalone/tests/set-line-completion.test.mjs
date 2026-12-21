@@ -936,7 +936,10 @@ test('returning to the saved effort target before autosave reverses the draft lo
  t.mock.timers.tick(1500);
 });
 
-for(const variant of ['automatic','manual','actual','changed target','changed amount','planned'])test('reverting reps or target before completion keeps the correct load: '+variant,async t=>{
+for(const [variant,amount,expected] of [
+ ['automatic',8,100],['manual',8,99],['actual',8,105],['changed target',8,102.5],['changed amount',9,100],['planned',8,90],
+ ['automatic',12,100],['slider',12,100],['planned',12,90],['manual',12,99],['actual',12,105]
+])test('editing reps or target before completion keeps the correct load: '+variant+' at '+amount+' reps',async t=>{
  const f=platform(t);await f.connect();
  await f.training.savePlan(client.userId,{...training.defaultPrescription('bench'),sets:3,reps:8,weight:90,targetRpe:8});
  let session=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
@@ -960,13 +963,13 @@ for(const variant of ['automatic','manual','actual','changed target','changed am
   slider().onChange(6);
   assert.equal(weight(),variant==='manual'?99:105);
   if(variant==='actual')effort(false).select(7);
-  reps().onChange({target:{value:'8'}});reps().onBlur();
+  if(variant==='slider')slider().onChange(amount);
+  else{reps().onChange({target:{value:String(amount)}});reps().onBlur();}
  }
  const observed=weight();
  await draw().find(n=>n.props?.className?.startsWith('set-save')).props.onClick();
  const item=(await f.training.feed(client.userId)).active.items[0],result=item.results[1];
- const expected={'manual':99,'actual':105,'changed target':102.5,'changed amount':100,'planned':90,'automatic':100}[variant];
  assert.deepEqual([result.amount,result.weight,result.actualRpe,training.targetRpeForSet(item,1),result.done,observed],
-  [variant==='changed amount'?9:8,expected,variant==='actual'?7:null,variant==='changed target'?9:8,true,expected]);
+  [amount,expected,variant==='actual'?7:null,variant==='changed target'?9:8,true,expected]);
  assert.equal(session.version,version+1);
 });
