@@ -297,12 +297,22 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   history.replaceState(null,'',location.pathname+(query?'?'+query:''));
  }
  let pendingRegistration='';
- function showFreshSignIn(){
+ function clearAccountPanel(){
   setRecovery(true);
-  // Never reuse a previous tab's challenge, registration consent or linking proof.
   rememberRequest();
-  email=challengeContext=incoming=registrationContext=pendingRegistration='';
+  incoming=registrationContext=pendingRegistration='';
   canRegister=linkingReady=false;
+  el('new-form').elements.namedItem('confirmed').checked=false;
+  el('link-form').elements.namedItem('confirmed').checked=false;
+  el('registration-email').textContent='';
+  el('existing-email').textContent='';
+  el('destination-email').textContent='';
+  el('account').hidden=el('review').hidden=el('restart').hidden=true;
+ }
+ function showFreshSignIn(){
+  // Never reuse a previous tab's challenge, registration consent or linking proof.
+  clearAccountPanel();
+  email=challengeContext=challengeMarker=interruptedPath='';
   el('return-signin').hidden=true;
   el('retry-signin').hidden=true;
   el('code-form').querySelector('[name=code]').value='';
@@ -320,15 +330,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  });
  function offerFreshSignIn(text){
   // The replacement session may still be in use. Do not sign it out or read it.
-  setRecovery(true);
-  rememberRequest();
-  incoming=registrationContext=pendingRegistration='';
-  canRegister=linkingReady=false;
-  el('new-form').elements.namedItem('confirmed').checked=false;
-  el('registration-email').textContent='';
-  el('account').hidden=true;
+  clearAccountPanel();
   el('social-signin').hidden=true;
-  el('restart').hidden=true;
   message.textContent=text;
   const back=el('return-signin');
   back.hidden=false;
@@ -426,7 +429,9 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  }
  el('account-signout')?.addEventListener('click',()=>void work(()=>logout({switchEmail:true})));
  el('logout')?.addEventListener('click',()=>void work(()=>logout({destination:target})));
- el('restart')?.addEventListener('click',()=>void work(logout));
+ // A rejected request may predate another tab's login. Restart locally
+ // unless this panel has its own session to revoke.
+ el('restart')?.addEventListener('click',()=>void work(()=>registrationContext?logout({switchEmail:true}):showFreshSignIn()));
  async function resumeCode(notice=''){
   const fresh=()=>{
    showFreshSignIn();

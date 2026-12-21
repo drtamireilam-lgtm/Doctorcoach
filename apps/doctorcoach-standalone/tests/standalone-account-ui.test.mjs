@@ -1140,3 +1140,58 @@ for(const english of [false,true])for(const action of ['verify','resend'])for(co
   assert.equal(new URLSearchParams(f.location.search).get('fresh'),'1');
  });
 }
+
+for(const english of [false,true]){
+ test('restart after a rejected email request leaves other tabs signed in '+(english?'EN':'HE'),async()=>{
+  const f=await ui({english,isolatedStaging:true,responses:{'/auth/send':{status:401},'/auth/logout':{signedOut:true}}});
+  await f.event('email-form','submit');
+  assert.equal(f.nodes.get('restart').hidden,false);
+  const count=f.calls.length;
+  await f.event('restart');
+  assert.deepEqual(f.calls.slice(count),[]);
+  assert.deepEqual(f.redirects,[]);
+  assert.equal(f.nodes.get('restart').hidden,true);
+  assert.equal(f.nodes.get('email-form').fields.email.value,'');
+  assert.equal(new URLSearchParams(f.location.search).get('fresh'),'1');
+ });
+ for(const state of ['replaced','missing','current','retry']){
+  test('restart after failed account connection '+state+' '+(english?'EN':'HE'),async()=>{
+   const responses={
+    '/auth/status':{authenticated:true,linked:false,canRegister:true,email:'new@example.test',
+     registrationContext:state==='missing'?undefined:'original',linkingReady:true},
+    '/auth/link/inspect':{existingEmail:'old@example.test',signInEmail:'new@example.test'},
+    '/auth/link':{status:409},
+    '/auth/logout':state==='current'?{signedOut:true}:{status:state==='retry'?503:412}
+   };
+   const f=await ui({english,incoming:'test-proof',responses});
+   const node=id=>f.nodes.get(id),consent=node('link-form').fields.confirmed;
+   consent.checked=true;
+   await f.event('link-form','submit');
+   assert.equal(node('restart').hidden,false);
+   await f.event('restart');
+   if(state==='retry'){
+    assert.equal(node('restart').hidden,false);
+    assert.deepEqual(f.redirects,[]);
+    responses['/auth/logout']={status:412};
+    await f.event('restart');
+   }
+   assert.deepEqual(f.calls.filter(([p])=>p==='/auth/logout'),
+    Array(state==='missing'?0:state==='retry'?2:1).fill(['/auth/logout',{registrationContext:'original'}]));
+   if(state==='current'){
+    assert.deepEqual(f.redirects,['/auth/signin?lang='+(english?'en':'he')+'&return_to=%2F%23program&fresh=1']);
+    return;
+   }
+   assert.deepEqual(f.redirects,[]);
+   assert.equal(node('review').hidden,true);
+   assert.equal(node('account').hidden,true);
+   for(const id of ['existing-email','destination-email','registration-email'])assert.equal(node(id).textContent,'');
+   assert.equal(consent.checked,false);
+   assert.equal(new URLSearchParams(f.location.search).get('fresh'),'1');
+   assert.equal(new URLSearchParams(f.location.search).has('panel'),false);
+   const count=f.calls.length;
+   consent.checked=true;
+   await f.event('link-form','submit');
+   assert.equal(f.calls.length,count);
+  });
+ }
+}

@@ -48,6 +48,16 @@ try{
    if(['/auth/send','/auth/verify','/auth/register'].includes(target.pathname))actions.push(target.pathname);
    return route.continue();
   });
+  // A rejected request in an old tab must not sign out a later login.
+  const rejected=await recovery.newPage();
+  rejected.setDefaultTimeout(10000);
+  rejected.on('pageerror',e=>errors.push(e.message));
+  await rejected.route('**/auth/send',route=>route.fulfill({status:401,body:'{}'}));
+  await rejected.goto(url);
+  await rejected.locator('#email-form button:enabled').waitFor();
+  await rejected.locator('[name=email]').fill('rejected@example.test');
+  await rejected.locator('#email-form button').tap();
+  await rejected.locator('#restart:visible').waitFor();
   const other=await recovery.newPage();
   other.setDefaultTimeout(10000);
   other.on('pageerror',e=>errors.push(e.message));
@@ -75,6 +85,19 @@ try{
   assert.equal(await page.locator('#registration-email').textContent(),email);
   assert.equal(await page.locator('#new-form [name=confirmed]').isChecked(),false);
   assert.deepEqual(actions,['/auth/send','/auth/verify']);
+  await rejected.bringToFront();
+  const restartRequests=[];
+  rejected.on('request',req=>{if(req.method()==='POST')restartRequests.push(new URL(req.url()).pathname);});
+  await rejected.locator('#restart').tap();
+  await rejected.locator('#restart').waitFor({state:'hidden'});
+  assert.deepEqual(restartRequests,[]);
+  assert.equal(await rejected.locator('[name=email]').inputValue(),'');
+  assert.equal(new URL(rejected.url()).searchParams.get('fresh'),'1');
+  await rejected.reload();
+  await rejected.locator('#email-form button:enabled').waitFor();
+  assert.ok(!(await rejected.locator('body').innerText()).includes(email));
+  await rejected.close();
+  console.log('PASS rejected email restart left the newer sign-in intact',engine,lang,width);
   const switchTab=await recovery.newPage();
   switchTab.setDefaultTimeout(10000);
   switchTab.on('pageerror',e=>errors.push(e.message));
