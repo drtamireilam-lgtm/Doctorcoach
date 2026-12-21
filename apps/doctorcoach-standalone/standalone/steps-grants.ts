@@ -49,6 +49,26 @@ export function stepsGrantStore(db:D1Database,auth:Auth,requireEnrollment=true){
    return p;
   }
  return {
+  // Read-only foreground context. A real opaque session cookie is validated
+  // against the live provider and local identity, without extending idle time.
+  // Accept only the platform, never an owner, session hash or source selector.
+  // This metadata is NOT an enrollment approval, consent receipt or capability.
+  async foregroundContext(sid:string,input:unknown){
+   const p=record(input);
+   if(Object.keys(p).length!==1||(p.platform!=='healthkit'&&p.platform!=='health_connect'))throw new AuthFailure(400);
+   const session=await auth.bindStepsSession(sid),owner=session.ownerId;
+   const guard=auth.stepsSessionGuard(session,owner),consent=healthConsentGuard(owner);
+   // Recheck the exact live session, consent and active source in this single
+   // query. Do not return auth proof, session hash, token, email or health data.
+   const c=await db.prepare(`SELECT id,generation,platform,version,revision FROM activity_connections
+      WHERE owner_id=? AND platform=? AND enabled=1 AND status='connected'
+      AND version BETWEEN 1 AND 2147483646 AND revision BETWEEN 0 AND 2147483646
+      AND (${guard.sql}) AND (${consent.sql})`)
+    .bind(owner,p.platform,...guard.args,...consent.args).first<{id:string;generation:string;platform:ActivityPlatform;version:number;revision:number}>();
+   if(!c)throw new AuthFailure(409);
+   return {ownerId:owner,platform:c.platform,connectionId:c.id,generation:c.generation,
+      version:c.version,revision:c.revision,consentRevision};
+  },
   // Synthetic/internal issuance above the transport boundary is not public.
   // Native transport MUST use a signed digest from an explicitly pinned device.
   async issueNative(sid:string,input:unknown,origin:string,now:()=>number){

@@ -1,11 +1,12 @@
 import {AuthFailure} from './provider.ts';
+import {IdentityError} from '../lib/identity-mapping.ts';
 import {TrainingError} from '../lib/training.ts';
 import {record} from '../lib/activity.ts';
 import {stepsGrantStore} from './steps-grants.ts';
 import type {authStore} from './auth-store.ts';
 
 const root='/api/native-steps';
-const routes={grant:root+'/grant',revoke:root+'/revoke',snapshot:root+'/snapshot',status:root+'/status',release:root+'/release'};
+const routes={context:root+'/context',grant:root+'/grant',revoke:root+'/revoke',snapshot:root+'/snapshot',status:root+'/status',release:root+'/release'};
 const maxBytes={control:2048,snapshot:32768};
 
 // Reserve this namespace at the gateway even when the LAB flag is off.
@@ -106,12 +107,16 @@ export function stepsHttp(db:D1Database,auth:ReturnType<typeof authStore>,settin
    // Browser JS must never obtain or choose a usable background credential.
    // Header checks are defense-in-depth only; the pinned key signature binds
    // the native-generated secret digest to the exact owner/session/source.
-   if(op==='grant'){
+   // Context is authenticated metadata only; header checks do not attest
+   // a device or authorize enrollment. No session proof/hash is returned.
+   if(op==='grant'||op==='context'){
     if(req.headers.has('origin')||req.headers.has('referer')||Array.from(req.headers.keys()).some(k=>k.startsWith('sec-fetch-')))throw new AuthFailure(403);
     if(req.headers.has('authorization'))throw new AuthFailure(400);
     if(!sid)throw new AuthFailure(401);
     await limitIp(db,op,req,settings.now,settings.rateSecret);
-    return reply(200,await grants.issueNative(sid,await boundedJson(req,maxBytes.control),settings.origin,settings.now));
+    const body=await boundedJson(req,maxBytes.control);
+    if(op==='context')return reply(200,await grants.foregroundContext(sid,body));
+    return reply(200,await grants.issueNative(sid,body,settings.origin,settings.now));
    }
    // Browser revocation remains same-origin and requires the verified cookie.
    if(req.headers.get('origin')!==settings.origin||
@@ -126,7 +131,10 @@ export function stepsHttp(db:D1Database,auth:ReturnType<typeof authStore>,settin
    return reply(200,{revoked:true});
   }catch(e){
    // Do not leak provider/SQL errors, credentials, owner IDs or health payloads.
-   const status=e instanceof AuthFailure||e instanceof TrainingError?e.status:503;
+   // Blocked/deleted/invalid mapped identity is terminal, not a
+   // retryable service outage. Keep unrelated provider/DB failures at 503.
+   const status=e instanceof IdentityError&&[401,403,404].includes(e.status)?401:
+    e instanceof AuthFailure||e instanceof TrainingError?e.status:503;
    return rejected(Object.hasOwn(messages,status)?status:503);
   }
  };

@@ -597,7 +597,7 @@ function privateStepsReply(response){
 test('steps HTTP is disabled unless both isolated LAB and explicit opt-in are true',async t=>{
  for(const settings of [{isolatedStaging:true},{stepsBackgroundApiEnabled:true},{isolatedStaging:false,stepsBackgroundApiEnabled:true}]){
   const f=await stepsHttpFixture(t,settings);
-  for(const path of ['grant','revoke','snapshot','unknown','snapshot/']){const r=await f.call(stepsPath+path,{body:f.a.request,headers:f.sessionHeaders()});assert.equal(r.status,404);privateStepsReply(r);}
+  for(const path of ['context','grant','revoke','snapshot','unknown','snapshot/']){const r=await f.call(stepsPath+path,{body:f.a.request,headers:f.sessionHeaders()});assert.equal(r.status,404);privateStepsReply(r);}
   assert.equal(f.forwarded(),0);
   assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants').get().n,0);
  }
@@ -989,4 +989,82 @@ test('real account purge removes only its enrollment and grant and private proof
  }
  assert.equal((await f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(one.token),body:snapshot(1)})).status,401);
  assert.equal((await f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(other.token),body:snapshot(1)})).status,200);
+});
+
+test('native steps context is a minimal live cookie-bound read, not enrollment or a credential',async t=>{
+ const f=await stepsHttpFixture(t,{isolatedStaging:true,stepsBackgroundApiEnabled:true},{seed:false});
+ const tables=['activity_connections','activity_steps_enrollments','activity_background_grants','activity_step_days'];
+ const before=tables.map(table=>f.sql.prepare('SELECT * FROM '+table).all());
+ const aClock=f.sql.prepare('SELECT last_seen FROM dc_auth_sessions WHERE id_hash=(SELECT id_hash FROM dc_auth_sessions WHERE email=?)').get(f.a.user.email);
+ for(const account of [f.a,f.b]){
+  const r=await f.call(stepsPath+'context',{headers:f.issueHeaders(account.sid),body:{platform:'healthkit'}});
+  assert.equal(r.status,200);privateStepsReply(r);
+  assert.deepEqual(await r.json(),{ownerId:account.user.userId,platform:'healthkit',connectionId:account.request.connectionId,generation:account.request.generation,version:account.request.version,revision:0,consentRevision:'steps-background-v1'});
+ }
+ assert.deepEqual(tables.map(table=>f.sql.prepare('SELECT * FROM '+table).all()),before);
+ assert.deepEqual(f.sql.prepare('SELECT last_seen FROM dc_auth_sessions WHERE email=?').get(f.a.user.email),aClock);
+ assert.equal(f.forwarded(),0);
+});
+
+test('native steps context rejects browser, bearer, ambiguous session and caller-selected identity',async t=>{
+ const f=await stepsHttpFixture(t),h=f.issueHeaders(),body={platform:'healthkit'};
+ for(const [headers,payload,status] of [
+  [f.sessionHeaders(),body,403],[{...h,referer:origin},body,403],[{...h,'sec-fetch-site':'same-origin'},body,403],
+  [{},body,401],[{...h,cookie:h.cookie+'; '+h.cookie},body,401],[{...h,authorization:'Bearer '+f.a.sid},body,400],[{...h,authorization:'Bearer dcsteps_'+'0'.repeat(64)},body,400],
+  [h,{...body,ownerId:f.b.user.userId},400],[h,{...body,sessionHash:'0'.repeat(64)},400],
+  [h,{...body,connectionId:f.b.request.connectionId},400],[h,{...body,reviewed:true},400],[h,{platform:'pedometer'},400],
+  [h,{platform:'health_connect'},409],[h,{},400]
+ ]){
+  const r=await f.call(stepsPath+'context',{headers,body:payload});assert.equal(r.status,status);privateStepsReply(r);
+  assert.deepEqual(Object.keys(await r.json()),['error']);
+ }
+ assert.equal(f.forwarded(),0);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants').get().n,0);
+});
+
+test('native steps context rechecks live permission, consent and exact parent session',async t=>{
+ const f=await stepsHttpFixture(t),body={platform:'healthkit'},h=f.issueHeaders();
+ const call=()=>f.call(stepsPath+'context',{headers:h,body});
+ f.sql.prepare("UPDATE activity_connections SET status='permission-required' WHERE id=?").run(f.a.request.connectionId);
+ assert.equal((await call()).status,409);
+ f.sql.prepare("UPDATE activity_connections SET status='connected' WHERE id=?").run(f.a.request.connectionId);
+ f.sql.prepare("UPDATE user_consents SET accepted=0 WHERE user_id=? AND consent_id='health'").run(f.a.user.userId);
+ assert.equal((await call()).status,409);
+ f.sql.prepare("UPDATE user_consents SET accepted=1 WHERE user_id=? AND consent_id='health'").run(f.a.user.userId);
+ assert.equal((await call()).status,200);
+ const other=await f.call(stepsPath+'context',{headers:f.issueHeaders(f.b.sid),body});
+ assert.equal(other.status,200);assert.equal((await other.json()).ownerId,f.b.user.userId);
+ await f.store.logout(f.a.sid);
+ assert.equal((await call()).status,401);
+ const unaffected=await f.call(stepsPath+'context',{headers:f.issueHeaders(f.b.sid),body});
+ assert.equal(unaffected.status,200);assert.equal((await unaffected.json()).ownerId,f.b.user.userId);
+});
+
+test('native steps context refuses expired session, provider outage and inactive account without disclosing metadata',async t=>{
+ const f=await stepsHttpFixture(t),body={platform:'healthkit'},h=f.issueHeaders();
+ const call=()=>f.call(stepsPath+'context',{headers:h,body});
+ const authenticate=f.provider.authenticate;
+ f.provider.authenticate=async()=>{throw new Error('synthetic provider outage');};
+ const outage=await call();assert.equal(outage.status,503);privateStepsReply(outage);
+ assert.deepEqual(Object.keys(await outage.json()),['error']);
+ f.provider.authenticate=authenticate;
+ assert.equal((await call()).status,200);
+ f.sql.prepare("UPDATE dc_identity_principals SET state='blocked' WHERE id=?").run(f.a.user.userId);
+ assert.equal((await call()).status,401);
+ f.sql.prepare("UPDATE dc_identity_principals SET state='active' WHERE id=?").run(f.a.user.userId);
+ f.sql.prepare('UPDATE dc_auth_sessions SET last_seen=? WHERE email=?').run(f.now()-3600001,f.a.user.email);
+ assert.equal((await call()).status,401);
+ assert.equal((await f.call(stepsPath+'context',{headers:f.issueHeaders(f.b.sid),body})).status,200);
+});
+
+test('native bearer HTTP treats a blocked identity as terminal and an actual provider outage as retryable',async t=>{
+ const f=await stepsHttpFixture(t),grant=await f.issue(),headers=f.nativeHeaders(grant.token);
+ const call=()=>f.call(stepsPath+'snapshot',{headers,body:snapshot(1)});
+ const original=f.provider.authenticate;
+ f.provider.authenticate=async()=>{throw new Error('synthetic offline');};
+ assert.equal((await call()).status,503);
+ f.provider.authenticate=original;
+ f.sql.prepare("UPDATE dc_identity_principals SET state='blocked' WHERE id=?").run(f.a.user.userId);
+ const blocked=await call();assert.equal(blocked.status,401);privateStepsReply(blocked);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_step_days').get().n,0);
 });

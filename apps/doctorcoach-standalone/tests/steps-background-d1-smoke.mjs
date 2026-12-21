@@ -103,6 +103,50 @@ try{
  }
  // An internal synthetic grant is never a runtime HTTP capability.
  assert.equal((await call('snapshot',first,bearer(c.grant.token))).status,401);
+ // Resolve only the active source and identity of a live foreground cookie.
+ // This step is available before enrollment and cannot create a grant.
+ const context=async(account,headers=nativeSession(account.sid))=>call('context',{platform:account.c.platform},headers);
+ for(const account of [c,e,b]){
+  const expected=(await activity.feed(account.owner)).connection;
+  const r=await context(account);
+  assert.equal(r.status,200);assert.equal(r.headers.get('cache-control'),'no-store');
+  assert.equal(r.headers.get('set-cookie'),null);
+  assert.deepEqual(await r.json(),{ownerId:account.owner.userId,platform:expected.platform,connectionId:expected.id,generation:expected.generation,version:expected.version,revision:expected.revision,consentRevision:'steps-background-v1'});
+ }
+ assert.equal((await context(c,session(c.sid))).status,403);
+ assert.equal((await call('context',{platform:c.c.platform,ownerId:e.owner.userId},nativeSession(c.sid))).status,400);
+ assert.equal((await call('context',{platform:'health_connect'},nativeSession(c.sid))).status,409);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').first()).n,0);
+ await db.prepare("UPDATE activity_connections SET status='permission-required' WHERE id=?").bind(c.c.id).run();
+ assert.equal((await context(c)).status,409);assert.equal((await context(e)).status,200);
+ await db.prepare("UPDATE activity_connections SET status='connected' WHERE id=?").bind(c.c.id).run();
+ // Use a separate gateway whose actual D1 select is delayed until after logout.
+ // The guarded SELECT must fail even if the live provider proof was already made.
+ let raceContext=true;
+ const delayedDb={...db,prepare(sql){
+  if(raceContext&&sql.includes('SELECT id,generation,platform,version,revision FROM activity_connections')){
+   raceContext=false;
+   return {bind(...args){return {async first(){
+    await auth.logout(e.sid);
+    return db.prepare(sql).bind(...args).first();
+   }};}};
+  }
+  return db.prepare(sql);
+ },batch:db.batch.bind(db)};
+ const delayedGateway=authGateway(delayedDb,provider,{...settings,isolatedStaging:true,stepsBackgroundApiEnabled:true});
+ const delayed=await delayedGateway.handle(new Request(settings.origin+'/api/native-steps/context',{method:'POST',headers:{'Content-Type':'application/json',...nativeSession(e.sid)},body:JSON.stringify({platform:e.c.platform})}),async()=>{throw Error('Context escaped gateway');});
+ assert.equal(delayed.status,409);assert.equal(raceContext,false);
+ assert.equal((await context(e)).status,401);
+ assert.equal((await context(c)).status,200);
+ // Restore e's test session via a fresh synthetic fixture with the same owner.
+ const subject=(await db.prepare('SELECT subject FROM dc_auth_sessions WHERE id_hash=?').bind(await digest(e.sid)).first()).subject;
+ const email=(await db.prepare('SELECT email FROM dc_auth_sessions WHERE id_hash=?').bind(await digest(e.sid)).first()).email;
+ // The provider fixture creates a new subject on verify, so create a fresh
+ // session using the existing synthetic subject via the same OAuth acceptance.
+ const replacement={access_token:crypto.randomUUID(),refresh_token:crypto.randomUUID(),expires_at:Date.now()+300000};
+ tokens.set(replacement.access_token,{claims:{issuer:provider.issuer,subject,authenticatedAt:Date.now(),expiresAt:replacement.expires_at},email});
+ const reauth=await auth.acceptOAuth(replacement);assert.equal(reauth.user.userId,e.owner.userId);e.sid=reauth.sid;
+ console.log('PASS actual local D1 native context: live cookie scope, browser denial, source loss, logout race, account isolation, no enrollment.');
  for(const account of [c,e,b])await enroll(account);
  const signed=await claim(c);
  assert.equal((await call('grant',signed.body,session(c.sid))).status,403);
