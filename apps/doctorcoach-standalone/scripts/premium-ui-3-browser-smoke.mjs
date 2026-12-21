@@ -94,7 +94,7 @@ const controllerProbe={name:'synthetic-workout-controller',enforce:'pre',transfo
 const server=await createServer({configFile:false,cacheDir:resolve('.sites-runtime/ui3-vite-cache'),define:{'process.env.NEXT_PUBLIC_DC_ANATOMY_TARGET':JSON.stringify('local-development')},resolve:{alias:{'@':resolve('.')}},root:fixture,publicDir:resolve('public'),plugins:[controllerProbe,react()],server:{watch:null,host:'127.0.0.1',port:0,strictPort:false,fs:{allow:[resolve('.')]}}});
 let browser,trainingFixture,failSetWrites=false,failTrainingReads=false,patchGate=null,releasePatch=null,trainingReads=0,portraitAccountGate=null,doctorDashboardGate=null,doctorDashboardDenied=false;const cleanups=[],errors=[],checks=[],workoutChecks=[];
 try{
- await server.listen();const origin=new URL(server.resolvedUrls.local[0]).origin;browser=process.env.DC_SELF_SETS_ONLY==='1'&&process.env.DC_EDITOR_ENGINE==='webkit'?await webkit.launch():await chromium.launch({executablePath:process.env.DC_CHROMIUM||undefined,headless:true,args:['--no-sandbox']});
+ await server.listen();const origin=new URL(server.resolvedUrls.local[0]).origin;browser=(voiceSetMode||process.env.DC_SELF_SETS_ONLY==='1')&&process.env.DC_EDITOR_ENGINE==='webkit'?await webkit.launch():await chromium.launch({executablePath:process.env.DC_CHROMIUM||undefined,headless:true,args:['--no-sandbox']});
  const context=await browser.newContext({viewport:{width:390,height:900},reducedMotion:'reduce'});
  await context.route('**/*',async route=>{
   const r=route.request(),u=new URL(r.url());
@@ -920,14 +920,31 @@ try{
    await trainingFixture.training.savePlan(client.userId,{...defaultPrescription('bench'),sets:3,reps:10,weight:20,targetRpe:8});
    const started=await trainingFixture.training.start(client.userId,{requestId:randomUUID(),before:0});
    responses['/api/program']={...responses['/api/program'],items:await trainingFixture.training.getPlan(client.userId)};
-   await page.setViewportSize({width,height:900});await page.goto(origin+'/?lang='+language+'&voice='+started.id+'#workout');await page.reload();
+   await page.setViewportSize({width,height:900});await page.goto(origin+'/?lang='+language+'&voice='+started.id+'#workout');
+   // Avoid interrupting WebKit's bootstrap requests with an immediate reload.
+   await page.locator('.session-exercise .exercise-disclosure-toggle').first().waitFor();
+   await page.reload();
    if(await page.locator('.session-exercise .exercise-disclosure-toggle').first().getAttribute('aria-expanded')==='false')await page.locator('.session-exercise .exercise-disclosure-toggle').first().click();
    const t=(he,en)=>language==='he'?he:en,first=page.locator('.set-line').first(),second=page.locator('.set-line').nth(1);
    const launch=page.locator('[data-set-voice-open]'),start=page.locator('[data-set-voice-start]'),entry=page.locator('[data-set-voice-transcript]'),review=page.locator('[data-set-voice-review]'),apply=page.locator('[data-set-voice-apply]');
-   const message=t('עשיתי שישים קילו, עשר חזרות, RPE שש','I did sixty kg, ten reps, RPE six');
+   const message=width===320
+    ?t('עשיתי שישים קילו לעשר חזרות במאמץ של שבע מתוך עשר','I did sixty kg for ten reps at an effort of seven out of ten')
+    :t('עשיתי שישים קילו, עשר חזרות, RPE שש','I did sixty kg, ten reps, RPE six');
    await page.evaluate(transcript=>{window.setVoiceCalls={start:0,stop:0};class LocalSpeech{processLocally=false;static async available(opts){return opts.processLocally?'available':'unavailable';}start(){if(!this.processLocally)throw Error('Remote recognition forbidden');window.setVoiceCalls.start++;this.onresult?.({resultIndex:0,results:[{isFinal:true,0:{transcript}},{isFinal:false,0:{transcript:'discarded interim'}}]});}stop(){window.setVoiceCalls.stop++;this.onend?.();}abort(){}}Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:LocalSpeech});},message);
    await launch.waitFor();assert.equal(await launch.count(),1);await launch.click();await start.click();await page.waitForFunction(text=>document.querySelector('[data-set-voice-transcript]')?.value===text,message);
    assert.equal(await review.isDisabled(),true);await start.click();await review.click();await page.locator('[data-set-voice-values]').waitFor();assert.deepEqual(await page.evaluate(()=>window.setVoiceCalls),{start:1,stop:1});
+   if(width===320){
+    const effort=page.locator('[data-set-voice-values] strong').last();
+    assert.equal(await effort.textContent(),'7');
+    await page.getByRole('button',{name:t('תיקון התמלול','Edit transcript'),exact:true}).click();
+    await entry.fill(t('60 קילו 10 חזרות כאב 6 מתוך 10','60 kg 10 reps pain 6/10'));
+    await review.click();
+    await page.locator('[data-set-voice-input] [role=alert]').waitFor();
+    assert.equal(await apply.count(),0);
+    await entry.fill(t('60 קילו 10 חזרות מאמץ 6 מתוך 10','60 kg 10 reps effort 6/10'));
+    await review.click();
+    assert.equal(await effort.textContent(),'6');
+   }
    await page.waitForTimeout(1150);let persisted=(await trainingFixture.training.feed(client.userId)).active;assert.equal(persisted.completedSets,0);assert.equal(persisted.items[0].results[0].weight,20);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await apply.click();await first.locator('[data-completed-summary]').waitFor();await page.waitForFunction(()=>document.querySelector('[data-save-state]')?.getAttribute('data-save-state')==='saved');await page.locator('.dc-workout-sync').waitFor({state:'hidden'});persisted=(await trainingFixture.training.feed(client.userId)).active;assert.equal(persisted.completedSets,1);assert.equal(persisted.items[0].results[0].weight,60);assert.equal(persisted.items[0].results[0].amount,10);assert.equal(persisted.items[0].results[0].actualRpe,6);assert.equal(persisted.items[0].targetRpe,8);assert.ok(persisted.items[0].results[1].weight>60);

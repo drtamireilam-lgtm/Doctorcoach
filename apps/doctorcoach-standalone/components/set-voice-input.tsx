@@ -115,7 +115,7 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
  const amountLabel=unit==='reps'?t('חזרות','Reps'):unit==='seconds'?t('שניות','Seconds'):t('דקות','Minutes');
  const example=unit!=='reps'?t('ציינו את יחידת הזמן במפורש.','Specify the time unit explicitly.'):
   scale==='rir'?t('לדוגמה, עשיתי 80 קילו, 8 חזרות עם שתי חזרות ברזרבה.','For example, I did 80 kg, 8 reps with two reps in reserve.'):
-  t('לדוגמה, עשיתי 80 קילו, 8 חזרות, RPE 7.','For example, I did 80 kg, 8 reps, RPE 7.');
+  t('לדוגמה, עשיתי 80 קילו, 8 חזרות, מאמץ 7 מתוך 10.','For example, I did 80 kg, 8 reps, effort 7 out of 10.');
  const parse=()=>{const parsed=parseSetDictation(text,{unit,displayUnit,perSide,requireMassUnit:implicitUnit.current!==displayUnit});if(parsed.ok){setReview(parsed.values);setError('');}else setError(({
   massUnit:t('יחידת התצוגה השתנתה. הוסיפו קילו או פאונד אחרי המשקל ובדקו שוב.','The display unit changed. Add kg or lb after the weight and review again.'),
   incomplete:t('יש לציין משקל, כמות ו־RPE או RIR.','Specify weight, amount and RPE or RIR.'),decimal:t('בדקו את הנקודה או הפסיק. לחצי כתבו 0.5. בין שדות הצמידו את הפסיק לשדה הקודם והוסיפו רווח אחריו.','Check the decimal mark. Write 0.5 for half. Between fields, place the comma directly after the previous field and follow it with a space.'),ambiguous:t('הדיווח אינו חד משמעי. השאירו ערך אחד לכל שדה.','Report is ambiguous. Use one value per field.'),invalid:t('אחד הערכים מחוץ לטווח התקין.','A value is outside the allowed range.'),unit:t('יחידת הכמות אינה מתאימה לתרגיל.','Amount unit does not match this exercise.'),basis:t('המשקל הכולל / לכל צד אינו תואם להגדרת התרגיל.','Total/per-side load does not match the exercise.')})[parsed.reason]);};

@@ -360,3 +360,22 @@ test('single-set shorthand corrections recalculate the next suggestion and prese
   assert.equal(item.targetRpe,8);
  }
 });
+
+test('spoken effort on an explicit ten-point scale reaches review as actual RPE',()=>{
+ for(const text of [
+  'I did one hundred kilos for eight reps at an effort of six and a half out of ten',
+  '100kg × 8 @ effort 6.5/10','8 reps with 100 kg, actual effort: 6½ out of 10',
+  'עשיתי מאה קילו לשמונה חזרות במאמץ של שש וחצי מתוך עשר',
+  '100 קילו 8 חזרות רמת מאמץ 6,5 מתוך 10','8 חזרות עם 100 קילו ומאמץ בפועל 6.5/10',
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:6.5}},text);
+});
+
+test('effort needs its own ten-point scale and cannot hide other ratings',()=>{
+ for(const text of [
+  '100 kg 8 reps effort 6','100 kg 8 reps effort 6/8','100 kg 8 reps effort 6/100',
+  '100 kg 8 reps target effort 6/10','100 kg 8 reps pain 6/10','100 kg 8 reps effort 6/10 pain 2/10',
+  '100 kg 8 reps RIR 2 effort 6/10','100 kg 8 reps effort 6/10 RPE 7','100 kg 8 reps effort 6.25/10',
+  '100 קילו 8 חזרות מאמץ 6','100 קילו 8 חזרות יעד מאמץ 6 מתוך עשר',
+  '100 קילו 8 חזרות כאב במאמץ 6 מתוך 10','100 קילו 8 חזרות מאמץ 6 מתוך 10 ולא 7',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});

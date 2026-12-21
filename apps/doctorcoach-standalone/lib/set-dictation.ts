@@ -9,7 +9,10 @@ type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?
 const limits={reps:100,seconds:3600,minutes:180};
 const repetitions='reps?|repetitions?|חזרות|חזרה';
 const units=repetitions+'|seconds?|secs?|שניות|שנייה|שניה|minutes?|mins?|דקות|דקה';
-const effort=spokenRpe+'|'+spokenRir;
+const acronym=spokenRpe+'|'+spokenRir;
+const plainEffort='effort|(?:רמת\\s+)?מאמץ';
+const effort=acronym+'|'+plainEffort;
+const needsScale=new RegExp('^(?:'+plainEffort+')$','iu');
 const isRir=new RegExp('^(?:'+spokenRir+')$','iu');
 const basis='per side|each side|לכל צד|total|כולל';
 const before='(?<![\\p{L}\\p{N}.])',after='(?![\\p{L}\\p{N}])';
@@ -61,8 +64,12 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  // pain score or stray fraction must never become a ten-point effort.
  const scale=String.raw`(?:\s*\/\s*10|\s+(?:out\s+of|מתוך)\s+(?:10|ten|עשר))`;
  scan('('+effort+')(?:\\s*(?:actual|בפועל))?(?:\\s+(?:of|של)(?=\\s))?\\s*[:=]?\\s*('+num+')('+scale+')?',
-  m=>m[3]&&isRir.test(m[1])?null:rpe(m[2],m[1]));
- scan('('+num+')\\s*('+effort+')',m=>rpe(m[1],m[2]));
+  m=>{
+   // Plain "effort" is only a rating when the speaker supplies the scale.
+   if(m[3]?isRir.test(m[1]):needsScale.test(m[1]))return null;
+   return rpe(m[2],m[1]);
+  });
+ scan('('+num+')\\s*('+acronym+')',m=>rpe(m[1],m[2]));
  // A full reserve phrase is longer than the overlapping repetition count.
  // Keep its original span so punctuation and competing fields still get checked.
  if(options.unit==='reps'){
