@@ -1202,7 +1202,7 @@ async function supervisedReview(t){
  const make=(db=f.db,options=settings)=>stepsOperatorReview(db,f.store,options);
  const prepare=(review,proof=participant,sid=login.sid,packet=handoff,seen=fingerprint)=>review.prepare(sid,proof,{platform:'healthkit',handoff:packet,observedFingerprint:seen,confirmedLive:true});
  const sign=async ticket=>operator.signBytes(ticket.signingBytes);
- return {...f,participant,operator,operatorSid:login.sid,settings,make,prepare,sign,handoff,fingerprint};
+ return {...f,participant,operator,operatorSid:login.sid,settings,make,prepare,sign,handoff,fingerprint,reviewInput:input};
 }
 test('supervised operator review requires independent live allowlisted operator and verified participant context',async t=>{
  const f=await supervisedReview(t),review=f.make();
@@ -1269,3 +1269,102 @@ test('supervised operator ticket can be cancelled or expire without registering 
  try{await assert.rejects(review.complete(f.operatorSid,expiring,signature));}finally{Date.now=original;}
  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,0);
 });
+
+// Controlled one-time rendezvous: no client-supplied participant proof or ID.
+// The configured signer is independent and only sees canonical internal bytes.
+const liveStepsDisplay=f=>({platform:'healthkit',handoff:f.handoff,observedFingerprint:f.fingerprint,confirmedLive:true});
+const rendezvous=f=>f.make(f.db,{...f.settings,signer:(bytes,signal)=>{assert.equal(signal.aborted,false);return f.operator.signBytes(bytes);}});
+test('steps rendezvous authenticates both sides and keeps signing bytes and participant IDs out of its receipt',async t=>{
+ const f=await supervisedReview(t),review=rendezvous(f),display=liveStepsDisplay(f);
+ const invite=await review.openRendezvous(f.a.sid,'healthkit');
+ assert.deepEqual(Object.keys(invite).sort(),['code','expiresAt']);
+ assert.match(invite.code,/^dcstepreview_[a-f0-9]{64}$/);
+ await assert.rejects(review.approveRendezvous(f.b.sid,invite.code,display));
+ await assert.rejects(review.cancelRendezvous(f.b.sid,invite.code));
+ await assert.rejects(f.store.current(invite.code));
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,0);
+ const receipt=await review.approveRendezvous(f.operatorSid,invite.code,display);
+ assert.deepEqual(Object.keys(receipt).sort(),['expiresAt','id','version']);
+ assert.equal(receipt.version,f.a.request.version+1);
+ assert.equal(f.sql.prepare('SELECT owner_id FROM activity_steps_enrollments').get().owner_id,f.a.user.userId);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants').get().n,0);
+ await assert.rejects(review.approveRendezvous(f.operatorSid,invite.code,display));
+});
+test('steps rendezvous requires separately configured signer, explicit LAB and eligible source; rejects forged and mismatched context',async t=>{
+ const f=await supervisedReview(t),display=liveStepsDisplay(f),review=rendezvous(f);
+ await assert.rejects(f.make().openRendezvous(f.a.sid,'healthkit'));
+ await assert.rejects(f.make(f.db,{...f.settings,isolatedLab:false,signer:bytes=>f.operator.signBytes(bytes)}).openRendezvous(f.a.sid,'healthkit'));
+ await assert.rejects(review.openRendezvous(f.operatorSid,'healthkit'));
+ await assert.rejects(review.openRendezvous(f.a.sid,'health_connect'));
+ const other=await review.openRendezvous(f.b.sid,'healthkit');
+ await assert.rejects(review.approveRendezvous(f.operatorSid,other.code,display));
+ const invite=await review.openRendezvous(f.a.sid,'healthkit');
+ await assert.rejects(rendezvous(f).approveRendezvous(f.operatorSid,invite.code,display));
+ await assert.rejects(review.approveRendezvous(f.operatorSid,'dcstepreview_'+'0'.repeat(64),display));
+ await assert.rejects(review.approveRendezvous(f.operatorSid,invite.code,{...display,ownerId:f.b.user.userId}));
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,0);
+});
+test('steps rendezvous cancels and invalidates stale source, revoked session and expired invitation',async t=>{
+ const f=await supervisedReview(t),review=rendezvous(f),display=liveStepsDisplay(f);
+ let invite=await review.openRendezvous(f.a.sid,'healthkit');
+ await assert.rejects(review.openRendezvous(f.a.sid,'healthkit'));
+ await review.cancelRendezvous(f.a.sid,invite.code);
+ await assert.rejects(review.approveRendezvous(f.operatorSid,invite.code,display));
+ invite=await review.openRendezvous(f.a.sid,'healthkit');
+ f.sql.prepare('UPDATE activity_connections SET revision=revision+1 WHERE id=?').run(f.a.request.connectionId);
+ const updatedPacket=f.operator.handoff(f.participant,{...f.reviewInput,revision:1});
+ await assert.rejects(review.approveRendezvous(f.operatorSid,invite.code,{...display,handoff:updatedPacket}));
+ invite=await review.openRendezvous(f.a.sid,'healthkit');
+ const original=Date.now;Date.now=()=>original()+91000;
+ try{await assert.rejects(review.approveRendezvous(f.operatorSid,invite.code,display));}finally{Date.now=original;}
+ invite=await review.openRendezvous(f.a.sid,'healthkit');
+ f.sql.prepare('UPDATE dc_auth_sessions SET revoked_at=? WHERE id_hash=?').run(Date.now(),f.participant.sessionHash);
+ await assert.rejects(review.approveRendezvous(f.operatorSid,invite.code,display));
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,0);
+});
+test('steps rendezvous consumes a concurrent claim exactly once',async t=>{
+ const f=await supervisedReview(t),display=liveStepsDisplay(f);let calls=0;
+ const review=f.make(f.db,{...f.settings,signer:async bytes=>{calls++;return f.operator.signBytes(bytes);}});
+ const invite=await review.openRendezvous(f.a.sid,'healthkit');
+ const results=await Promise.allSettled([review.approveRendezvous(f.operatorSid,invite.code,display),review.approveRendezvous(f.operatorSid,invite.code,display)]);
+ assert.equal(results.filter(r=>r.status==='fulfilled').length,1);assert.equal(calls,1);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,1);
+});
+test('steps rendezvous cancellation while signer waits cannot register a pin',async t=>{
+ const f=await supervisedReview(t),display=liveStepsDisplay(f);
+ let start,finish,signal;const started=new Promise(r=>start=r),waiting=new Promise(r=>finish=r);
+ const review=f.make(f.db,{...f.settings,signer:async(bytes,s)=>{signal=s;start();await waiting;return f.operator.signBytes(bytes);}});
+ const invite=await review.openRendezvous(f.a.sid,'healthkit');
+ const result=assert.rejects(review.approveRendezvous(f.operatorSid,invite.code,display));
+ await started;await review.cancelRendezvous(f.a.sid,invite.code);assert.equal(signal.aborted,true);
+ finish();await result;
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,0);
+ await assert.rejects(review.approveRendezvous(f.operatorSid,invite.code,display));
+});
+test('steps rendezvous rejects untrusted or failed signatures and burns the invite',async t=>{
+ const f=await supervisedReview(t),display=liveStepsDisplay(f);
+ for(const signer of [()=>Promise.reject(new Error('synthetic unavailable')),()=>Promise.resolve('0'.repeat(128))]){
+  const review=f.make(f.db,{...f.settings,signer}),invite=await review.openRendezvous(f.a.sid,'healthkit');
+  await assert.rejects(review.approveRendezvous(f.operatorSid,invite.code,display));
+  await assert.rejects(review.approveRendezvous(f.operatorSid,invite.code,display));
+ }
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,0);
+});
+for(const change of ['operator logout','participant logout','expiry']){
+ test('steps rendezvous fails closed after signer resumes following '+change,async t=>{
+  const f=await supervisedReview(t),display=liveStepsDisplay(f);
+  let start,finish;const started=new Promise(r=>start=r),waiting=new Promise(r=>finish=r);
+  const review=f.make(f.db,{...f.settings,signer:async bytes=>{start();await waiting;return f.operator.signBytes(bytes);}});
+  const invite=await review.openRendezvous(f.a.sid,'healthkit');
+  const result=assert.rejects(review.approveRendezvous(f.operatorSid,invite.code,display));
+  await started;
+  const original=Date.now;
+  if(change==='expiry')Date.now=()=>original()+91000;
+  else {
+   const proof=change==='operator logout'?await f.store.bindStepsSession(f.operatorSid):f.participant;
+   f.sql.prepare('UPDATE dc_auth_sessions SET revoked_at=? WHERE id_hash=?').run(Date.now(),proof.sessionHash);
+  }
+  try{finish();await result;}finally{Date.now=original;}
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,0);
+ });
+}

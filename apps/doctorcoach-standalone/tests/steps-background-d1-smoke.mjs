@@ -309,10 +309,21 @@ try{
  // is revoked. The fixture provider creates unique subjects.
  const opEmail='supervised-operator-2@example.test',opChallenge=await auth.send(opEmail,opEmail);
  const opLogin=await auth.verify(opChallenge.challenge,'123456'),opUser=await auth.register(opLogin.sid);
- const freshReview=stepsOperatorReview(db,auth,{...reviewSettings,operatorOwnerId:opUser.userId});
- const freshTicket=await freshReview.prepare(opLogin.sid,await auth.bindStepsSession(reviewedAccount.sid),liveDisplay);
- const approval=await operator.signBytes(freshTicket.signingBytes);
- const supervisedResults=await Promise.allSettled([freshReview.complete(opLogin.sid,freshTicket,approval),freshReview.complete(opLogin.sid,freshTicket,approval)]);
+ // New process-local participant rendezvous drives the same real D1
+ // atomic registration, with a trusted synthetic independent signer.
+ let signerCalls=0;
+ const freshReview=stepsOperatorReview(db,auth,{...reviewSettings,operatorOwnerId:opUser.userId,signer:async(bytes,signal)=>{
+  assert.equal(signal.aborted,false);signerCalls++;return operator.signBytes(bytes);
+ }});
+ const withdrawn=await freshReview.openRendezvous(reviewedAccount.sid,'healthkit');
+ await assert.rejects(freshReview.cancelRendezvous(b.sid,withdrawn.code));
+ await freshReview.cancelRendezvous(reviewedAccount.sid,withdrawn.code);
+ await assert.rejects(freshReview.approveRendezvous(opLogin.sid,withdrawn.code,liveDisplay));
+ const invite=await freshReview.openRendezvous(reviewedAccount.sid,'healthkit');
+ assert.deepEqual(Object.keys(invite).sort(),['code','expiresAt']);
+ await assert.rejects(freshReview.approveRendezvous(b.sid,invite.code,liveDisplay));
+ const supervisedResults=await Promise.allSettled([freshReview.approveRendezvous(opLogin.sid,invite.code,liveDisplay),freshReview.approveRendezvous(opLogin.sid,invite.code,liveDisplay)]);
+ assert.equal(signerCalls,1);
  assert.equal(supervisedResults.filter(x=>x.status==='fulfilled').length,1);
  assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments WHERE owner_id=?').bind(reviewedAccount.owner.userId).first()).n,1);
  assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_background_grants WHERE owner_id=?').bind(reviewedAccount.owner.userId).first()).n,0);
@@ -329,7 +340,7 @@ try{
  assert.equal((await call('release',{},syntheticReviewIP(bearer(supervisedClaim.token)))).status,200);
  assert.equal((await call('snapshot',first,syntheticReviewIP(bearer(supervisedClaim.token)))).status,401);
  assert.deepEqual(await activity.feed(b.owner),untouched);
- console.log('PASS actual local D1 supervised operator ceremony: separate authenticated account, forged proof denial, operator logout at atomic insert, single-use detached approval, no grant at pin registration, separate device-key activation and release, no unrelated owner mutation.');
+ console.log('PASS actual local D1 supervised operator ceremony: separate authenticated account, forged proof denial, operator logout at atomic insert, participant-issued rendezvous with wrong-account/cancel denial and one-use independent signer, no grant at pin registration, separate device-key activation and release, no unrelated owner mutation.');
  console.log('PASS actual local D1 enrollment: runtime denies unregistered grant, reviewed key provisioning, atomic revocation during upload, rotation denies old proof, no observation mutation.');
  console.log('PASS actual local D1 read status and release: stale revision denial, Android permission loss, HealthKit privacy, atomic grant removal, previous totals preserved, rotated-token isolation and provider-outage release.');
  console.log('PASS actual local D1 HTTP: gated gateway, browser denial, signed digest-only handoff, concurrent single-use issuance, atomic failed rotation rollback, replay denial after release, exact Bearer upload on both platforms, owner injection/cookie denial, idempotency, isolated revoke.');
