@@ -1011,3 +1011,49 @@ for(const english of [false,true])for(const issue of ['cancelled','failed'])for(
   }
  });
 }
+
+for(const english of [false,true])for(const scenario of ['other','same','retry','partial','mismatch','committed','expired','switched']){
+ test('interrupted verification checks its own pending code first '+scenario+' '+(english?'EN':'HE'),async()=>{
+  const events=[],email='new@example.test',resumeId='f'.repeat(64),other='other@example.test';
+  const globals={BroadcastChannel:class{postMessage(data){events.push(data);}close(){}}};
+  const responses={'/auth/send':{sent:true,resumeId,challengeContext:'own'},'/auth/verify':{status:502}};
+  const f=await ui({english,isolatedStaging:true,globals,responses});
+  const node=id=>f.nodes.get(id),field=node('code-form').fields.code;
+  await f.event('email-form','submit');
+  field.value='012345';
+  await f.event('code-form','submit');
+  assert.equal(field.value,'');
+  const start=f.calls.length;
+  const pending={pending:true,resumeId,email,challengeContext:'own',resendAt:Date.now()+50000};
+  const check=['/auth/pending',{resumeId,email}];
+  responses['/auth/status']=scenario==='expired'?{status:401}:
+   {authenticated:true,linked:true,email:['same','committed'].includes(scenario)?email:other};
+  if(['retry','partial','mismatch'].includes(scenario)){
+   responses['/auth/pending']=scenario==='retry'?{status:503}:scenario==='partial'?{pending:true}:{...pending,resumeId:'a'.repeat(64)};
+   await f.event('retry-signin');
+   assert.deepEqual(f.calls.slice(start),[check]);
+   assert.equal(node('retry-signin').hidden,false);
+   assert.equal(node('code-form').hidden,true);
+  }
+  const gone=['committed','expired','switched'].includes(scenario);
+  responses['/auth/pending']=gone?{pending:false}:pending;
+  const from=f.calls.length;
+  await f.event('retry-signin');
+  assert.deepEqual(f.calls.slice(from),gone?[check,['/auth/status',{}]]:[check]);
+  assert.deepEqual(f.redirects,scenario==='committed'?['/#program']:[]);
+  assert.deepEqual(events,scenario==='committed'?['session-changed']:[]);
+  assert.equal(node('account').hidden,true);
+  assert.equal(node('code-form').hidden,gone);
+  assert.equal(node('return-signin').hidden,scenario!=='switched');
+  if(scenario==='expired')assert.equal(node('email-form').hidden,false);
+  if(gone)return;
+  assert.equal(field.value,'');
+  assert.equal(node('resend').disabled,true);
+  responses['/auth/verify']={authenticated:true,linked:true};
+  field.value='654321';
+  await f.event('code-form','submit');
+  assert.deepEqual(f.calls.at(-1),['/auth/verify',{code:'654321',challengeContext:'own'}]);
+  assert.deepEqual(events,['session-changed']);
+  assert.deepEqual(f.redirects,['/#program']);
+ });
+}

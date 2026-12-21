@@ -120,7 +120,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  el('new-form').elements.namedItem('confirmed').checked=false;
  linkingReady=r.linkingReady===true;el('email-form').hidden=true;el('code-form').hidden=true;el('intro').hidden=true;if(el('social-signin'))el('social-signin').hidden=true;el('account').hidden=false;if(el('not-ready'))el('not-ready').hidden=linkingReady;el('new-form').hidden=!canRegister;el('new-closed').hidden=canRegister;el('account-title').focus();
  if(incoming){if(incoming.length>8000)throw Object.assign(new Error(),{path:'/auth/link/inspect'});const info=await call('/auth/link/inspect',{proof:incoming});el('existing-email').textContent=info.existingEmail;el('destination-email').textContent=info.signInEmail;el('account').hidden=true;el('review').hidden=false;el('review-title').focus();}}
- let challengeContext='';
+ let challengeContext='',challengeMarker='';
  // Only remember an opaque view marker in this tab, never an address,
  // code, cookie or the context used by verify and resend.
  const resumeKey='dc-email-resume-v1';
@@ -145,6 +145,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   if(!incoming&&validMarker(marker))setRecovery(true);
   if(recovering())rememberRequest(marker);
   challengeContext=context;
+  challengeMarker=validMarker(marker)?marker:'';
   el('retry-signin').hidden=true;
   el('email-form').hidden=true;el('code-form').hidden=false;
   message.textContent='';
@@ -164,6 +165,9 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  }
  function hasEmail(r){
   return typeof r?.email==='string'&&r.email.trim().length>0;
+ }
+ function confirmedPending(r){
+  return r?.pending===true&&confirmedChallenge(r)&&hasEmail(r)&&Number.isFinite(r.resendAt);
  }
  function confirmedSession(r){
   return r?.authenticated===true&&typeof r.linked==='boolean';
@@ -427,7 +431,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
    // gateway confirms expiry or another request.
    if(pending?.pending!==true||!validMarker(pending.resumeId))throw new Error();
    if(pending.resumeId!==resumeId){fresh();return;}
-   if(!confirmedChallenge(pending)||!hasEmail(pending)||!Number.isFinite(pending.resendAt))throw new Error();
+   if(!confirmedPending(pending))throw new Error();
   }catch{
    message.textContent=notice?notice+' '+labels.failed:labels.failed;
    retry.hidden=back.hidden=false;
@@ -450,9 +454,18 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   // Sending a code cannot create a session. A shared session cookie
   // may belong to another tab, even for the same address.
   const checkingSend=action==='/auth/send';
+  // A failed verify may never have reached the server. An unconsumed
+  // request belongs to this form even if another tab already signed in.
+  const checkingCode=action==='/auth/verify'&&!!challengeMarker;
   let session,pending;
   try{
-   if(!checkingSend){
+   if(checkingCode){
+    pending=await call('/auth/pending',{resumeId:challengeMarker,email:requestedEmail},controller.signal);
+    if(pending?.pending!==false&&(!confirmedPending(pending)||pending.resumeId!==challengeMarker||pending.email!==requestedEmail)){
+     throw new Error('Unconfirmed verification status');
+    }
+   }
+   if(!checkingSend&&!pending?.pending){
     try{
      session=await call('/auth/status',{},controller.signal);
      if(!confirmedSession(session)||!hasEmail(session))throw new Error('Unconfirmed session');
@@ -461,10 +474,9 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
      if(incoming)message.textContent=labels.session;
     }
    }
-   if(!session){
+   if(!session&&!checkingCode){
     pending=await call('/auth/pending',checkingSend?{email:requestedEmail}:{},controller.signal);
-    if(pending?.pending!==false&&
-       (pending?.pending!==true||!confirmedChallenge(pending)||!hasEmail(pending)||!Number.isFinite(pending.resendAt))){
+    if(pending?.pending!==false&&!confirmedPending(pending)){
      throw new Error('Unconfirmed code status');
     }
    }

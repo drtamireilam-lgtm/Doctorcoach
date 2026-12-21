@@ -10,10 +10,14 @@ const runtime=await pilotRuntime(),errors=[];
 let transport,browser;
 try{
  // Simulate a lost receipt after the Worker has actually committed registration.
- let committed=0,interrupted='';
+ let committed=0,interrupted='',unreached='';
  transport=await localPilotTransport({origin:runtime.origin,async fetch(req){
-  const res=await runtime.fetch(req);
   const path=new URL(req.url).pathname;
+  if(path===unreached){
+   unreached='';
+   return new Response('',{status:502});
+  }
+  const res=await runtime.fetch(req);
   // A proxy may replace the reply even though the browser received cookies.
   if(path===interrupted&&res.status===200){
    interrupted='';
@@ -192,6 +196,23 @@ try{
   await page.reload();
   await page.locator('[name=code]').waitFor();
   console.log('PASS canceled synthetic OAuth stayed separate from session and pending email',provider,engine,lang,width);
+  // The request can fail before reaching the Worker while another tab
+  // is signed in. Checking the code must not adopt that session.
+  const beforeCheck=reads.length;
+  await page.locator('[name=code]').fill(await runtime.provider.codeFor(lost));
+  unreached='/auth/verify';
+  const unavailable=page.waitForResponse(origin+unreached);
+  await page.locator('#code-form button').first().tap();
+  assert.equal((await unavailable).status(),502);
+  await retryAction.tap();
+  await page.locator('#code-form:not([hidden]) button:enabled,#return-signin:visible,#account:visible').first().waitFor();
+  assert.deepEqual(reads.slice(beforeCheck),['/auth/pending']);
+  assert.ok(await page.locator('[name=code]').isVisible());
+  assert.equal(await page.locator('[name=code]').inputValue(),'');
+  assert.ok(await page.locator('#resend').isDisabled());
+  assert.ok(!(await page.locator('body').innerText()).includes(replacement));
+  assert.deepEqual(actions.slice(5),['/auth/send','/auth/verify']);
+  console.log('PASS connection lost before verification restored only this tab’s code form',engine,lang,width);
   await other.bringToFront();
   await other.reload();
   await other.locator('#account-title').waitFor();
