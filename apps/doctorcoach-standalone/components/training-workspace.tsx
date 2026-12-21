@@ -334,6 +334,22 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     (actualRpe,typing)=>editActual(actualRpe,typing),
     ()=>editDraft(draft,targetInput.blocked,true),
     ()=>{if(review.reviewActual)editActual(draft.actualRpe??null,false);});
+  // Reload drops partial digits. Explicitly restore just that field, leaving
+  // any other interrupted input blocked and keeping manual draft edits.
+  function restoreEffort(field:'target'|'actual'){
+    const target=field==='target',input=target?targetInput:actualInput;
+    if(!input.blocked||input.value!=='')return null;
+    const value=(target?savedTarget:saved.actualRpe)??null;
+    const name=effortName(item.effortScale),shown=effortValue(value,item.effortScale);
+    const label=english?(target?`target ${name}`:`actual ${name}`):(target?`יעד ${name}`:`${name} בפועל`);
+    const action=shown===null
+      ?(english?`Leave ${label} blank`:`המשך בלי ${label}`)
+      :(english?`Restore ${label} ${shown}`:`שחזור ${label} ${shown}`);
+    return <div className="care-actions" data-no-translate>
+      <button type="button" className="button secondary" data-restore-effort={field}
+        disabled={entryBusy} onClick={()=>input.select(value)}>{action}</button>
+    </div>;
+  }
   const effortBlocked=targetInput.blocked||actualInput.blocked;
   const dirty=effortBlocked||changed(draft);
   const autosaveBlocked=useRef(false),autosaveAttempt=useRef(''),recoveryConflict=useRef(false);
@@ -651,6 +667,8 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     onClick={completeSet} disabled={effortBlocked||amountInvalid||draft.weight===null||!!draftWrite?.requested||(entryBusy&&!canRequest)} aria-busy={rowBusy}>{rowBusy&&<LoaderCircle className="spin" size={16} aria-hidden="true"/>}{saved.done?(dirty?'שמירת שינוי':'סגירת העריכה'):'סיום סט'}</button>
    {!effortBlocked&&workoutSection(item)==='main'&&<div className="smart-set-metrics" aria-live="polite"><span>e1RM: <strong dir="ltr">{estimate===null?'—':number(fromKg(estimate,displayUnit))+' '+displayUnit}</strong></span>{suggestion.calculatedWeight===null&&suggestion.text.includes('כאב')&&<span className="care-error">דווח כאב — פנו לצוות</span>}</div>}
    {dirty&&<p className="unsaved-note" role="status">{amountInvalid?<span data-no-translate>{english?'Correct the amount before saving.':'יש לתקן את הכמות לפני השמירה.'}</span>:effortBlocked?<span data-no-translate>{english?'Complete the effort entry to save this set.':'יש להשלים את ערך המאמץ כדי לשמור את הסט.'}</span>:controller.offline||pendingWorkout?<span data-no-translate>{english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}</span>:autosaveFailure==='recovered-conflict'?'שוחזרה עריכה מהמכשיר, אך הביצוע בשרת השתנה. בדקו את הערכים ושמרו ידנית או בטלו את השחזור.':autosaveFailure?'השמירה האוטומטית לא אושרה. השינויים נשארו במסך; בדקו ושמרו ידנית.':rowBusy?'שומר שינויים…':review.reviewTarget?<span data-no-translate>{english?'Check the effort target before saving.':'בדקו את יעד המאמץ לפני השמירה.'}</span>:review.reviewActual?<span data-no-translate>{english?'Check the actual effort before saving.':'בדקו את המאמץ בפועל לפני השמירה.'}</span>:review.reviewAmount?<span data-no-translate>{english?'Check the recorded amount before saving.':'בדקו את הכמות שדווחה לפני השמירה.'}</span>:review.reviewWeight?<span data-no-translate>{english?'Check the weight before saving.':'בדקו את המשקל לפני השמירה.'}</span>:'השינויים נשמרים אוטומטית. עד לאישור השמירה אפשר לשמור ידנית.'}</p>}
+   {restoreEffort('target')}
+   {restoreEffort('actual')}
    {dirty&&recovered&&<><p className="care-muted">שוחזרו ערכים שטרם אושרו בשרת מהמכשיר הזה.</p><button type="button" className="button secondary" disabled={rowBusy} onClick={async()=>{if(discarding)return;setDiscarding(true);try{if(await controller.discardSetDraft?.(item,index)){const fresh=controller.currentSetSnapshot?.(item,index);if(!fresh)return;recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('');setReview({});targetInput.restore(fresh.targetRpe,false);actualInput.restore(fresh.actualRpe,false);setDraft(fresh);}}finally{setDiscarding(false);}}}>ביטול השחזור וטעינת הערכים מהשרת</button></>}
    {!effortBlocked&&<NextSetCalculation item={item} index={index} suggestion={displaySuggestion} loadLabel={loadLabel} expanded={saved.done||draft.actualRpe!=null||painRelevant} preview={!saved.done||dirty} actualRpe={draft.actualRpe} targetRpe={draft.targetRpe} sourceWeight={draft.weight}/>}
    <details className="smart-set-options"><summary>אפשרויות סט · כאב וסרטון</summary><div className="care-grid">{!painRelevant&&painControl}</div><button type="button" className="text-button set-video-button" onClick={()=>setVideoOpen(true)}>סרטון לסט</button>

@@ -715,6 +715,44 @@ try{
  await firstRow.locator('.set-save').click();
  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
  assert.equal(await nextWeight.inputValue(),'105');
+ // A reload mid-edit must allow an intentional blank without dropping the other fields.
+ {
+  const priorWrites=writes,fields=nextRow.locator('.smart-set-fields input:not([type=range])');
+  const actual=fields.nth(3),save=nextRow.locator('.set-save');
+  await effortContext.setOffline(true);
+  await effortPage.waitForFunction(()=>window.__sync.offline);
+  await nextWeight.fill('99');await fields.nth(1).fill('9');
+  await actual.fill('7,');
+  await effortPage.waitForFunction(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.incompleteEffort==='actual'&&d.fields.weight===99);
+  },null,{timeout:5000});
+  await effortContext.setOffline(false);
+  await effortPage.reload();await ready();
+  await nextRow.locator('.unsaved-note').filter({hasText:he?'יש להשלים את ערך המאמץ':'Complete the effort entry'}).waitFor({timeout:5000});
+  const values=()=>fields.evaluateAll(inputs=>inputs.map(input=>input.value));
+  assert.deepEqual(await values(),['99','9','8','']);
+  await actual.focus();await actual.blur();
+  assert.ok(await save.isDisabled());
+  const skip=nextRow.getByRole('button',{name:he?'המשך בלי RPE בפועל':'Leave actual RPE blank',exact:true});
+  assert.equal(await skip.count(),1,'Cannot leave a recovered actual effort blank without discarding the set draft');
+  await effortContext.setOffline(true);
+  await effortPage.waitForFunction(()=>window.__sync.offline);
+  await skip.click();
+  assert.ok(await save.isEnabled());
+  assert.deepEqual(await values(),['99','9','8','']);
+  await effortPage.waitForFunction(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&!d.incompleteEffort&&
+    d.fields.actualRpe===null&&d.fields.weight===99&&d.fields.weightSource==='manual'&&d.fields.amount===9);
+  },null,{timeout:5000});
+  await nextRow.locator('.set-entry-body > button.secondary').click();
+  await effortContext.setOffline(false);await ready();
+  await nextRow.locator('[data-load-state="automatic"]').waitFor({timeout:5000});
+  assert.equal(writes,priorWrites);
+  assert.equal(await nextWeight.inputValue(),'105');
+  console.log('PASS: interrupted actual effort can stay blank while preserving manual load and reps offline.',language);
+ }
  // An actual effort holds the displayed load until the effort itself is undone.
  {
   const priorWrites=writes,reps=nextRow.locator('.repetition-entry input:not([type=range])');

@@ -1075,3 +1075,36 @@ test('completion before actual effort blur retires the interrupted device draft'
  assert.deepEqual([second.weight,second.actualRpe],[100,null]);
  assert.deepEqual(cache.at(-1),[100,undefined]);
 });
+
+for(const scale of ['rpe','rir'])for(const reported of [null,7.5])test('recover interrupted '+scale+' fields individually, prior actual '+reported,async()=>{
+ const base={done:false,weight:100,amount:8,targetRpe:8,actualRpe:reported};
+ const item={...training.defaultPrescription('bench'),effortScale:scale,name:'Bench',sets:1,occurrenceId:'a',targetRpe:8,results:[base]};
+ const ctx={ownerId:'owner',sessionId:'s',exerciseId:item.exerciseId,occurrenceId:'a',setIndex:0};
+ const recovered=drafts.makeWorkoutDraft(ctx,base,{...base,weight:99,weightSource:'manual',amount:9},undefined,false,'both');
+ const cached=[],writes=[],controller={auth:'ready',busy:false,offline:true,feed:{ownerId:'owner',active:{id:'s',items:[item],before:0},history:[]},
+  recoverSetDraft:()=>recovered,rememberSetDraft:(_item,_index,fields,_base,_conflict,incomplete)=>cached.push({fields,incomplete}),
+  patch:async value=>{writes.push(value);}};
+ const render=setLine({effects:true});
+ const draw=()=>{const controls=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+ const restore=field=>draw().find(n=>n.props?.['data-restore-effort']===field)?.props;
+ const submit=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+ draw();await Promise.resolve();
+ assert.equal(submit().disabled,true);
+ controller.busy=true;
+ assert.equal(restore('actual').disabled,true);
+ controller.busy=false;
+ const actual=restore('actual');
+ assert.match(actual.children,new RegExp(reported===null?'בלי '+scale:scale+' בפועל '+effort.effortValue(reported,scale),'i'));
+ actual.onClick();
+ assert.equal(cached.at(-1).incomplete,'target');
+ assert.equal(restore('actual'),undefined);
+ assert.equal(submit().disabled,true);
+ restore('target').onClick();
+ assert.equal(cached.at(-1).incomplete,undefined);
+ assert.equal(submit().disabled,false);
+ assert.equal(writes.length,0);
+ await submit().onClick();
+ assert.equal(writes.length,1);
+ const {targetRpe,actualRpe,weight,weightSource,amount,done}=writes[0];
+ assert.deepEqual([targetRpe,actualRpe,weight,weightSource,amount,done],[8,reported,99,'manual',9,true]);
+});
