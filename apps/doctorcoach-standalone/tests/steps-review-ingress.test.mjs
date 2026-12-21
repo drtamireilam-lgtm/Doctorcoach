@@ -74,3 +74,24 @@ test('private failure or malformed/extra receipt is redacted and never confirmed
  const {handle}=fixture({binding:{async open(){throw new Error(sid);}}});assert.equal((await handle(request())).status,503);
  const limited=fixture({limit:async()=>{throw new Error('unavailable');}});assert.equal((await limited.handle(request())).status,503);assert.equal(limited.calls.length,0);
 });
+
+test('review pages need their own opt-in, correct fixed role/origin and host cookie; no GET performs RPC',async()=>{
+ const page=origin+'/steps-review/participant/he';
+ const get=(url=page,headers={})=>new Request(url,{headers:{cookie:'__Host-dc_session='+sid,...headers}});
+ const off=fixture();assert.equal((await off.handle(get())).status,404);
+ const {handle,calls,limits}=fixture({uiEnabled:true});
+ for(const url of [page+'?code='+code,origin+'/steps-review/operator/he',origin+'/steps-review/participant/xx',origin+'/steps-review/participant/%68e','https://other.example/steps-review/participant/he'])
+  assert.equal((await handle(get(url))).status,404);
+ assert.equal((await handle(get(page,{cookie:''}))).status,401);
+ assert.equal((await handle(new Request(page,{method:'POST'}))).status,405);
+ const response=await handle(get());
+ assert.equal(response.status,200);assert.match(response.headers.get('content-type'),/^text\/html/);
+ assert.match(response.headers.get('cache-control'),/no-store/);
+ assert.match(response.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+ assert.match(response.headers.get('content-security-policy'),/form-action 'none'/);
+ const html=await response.text();
+ assert.match(html,/<html lang="he" dir="rtl">/);
+ assert.ok(!html.includes(sid)&&!html.includes(code));
+ assert.ok(!html.includes('id="handoff"'));
+ assert.deepEqual(calls,[]);assert.deepEqual(limits,[]);
+});

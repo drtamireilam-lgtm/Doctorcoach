@@ -1,13 +1,14 @@
 // Role-specific same-origin LAB request boundary. This module is deliberately
 // not attached to the app gateway. The private role service authenticates the
 // live host cookie, operator principal and current consent on every RPC.
+import {reviewPage} from './steps-review-page.ts';
 export const stepsReviewOrigin='https://doctorcoach-isolated-staging.dr-tamireilam.workers.dev';
 type Role='participant'|'operator';
 type Platform='healthkit'|'health_connect';
 type Observation={platform:Platform;handoff:string;observedFingerprint:string;confirmedLive:true};
 type Participant={open(sid:string,platform:Platform,confirmed:true):Promise<unknown>;cancel(sid:string,code:string):Promise<unknown>};
 type Operator={approve(sid:string,code:string,observation:Observation):Promise<unknown>};
-type Common={enabled:boolean;isolatedLab:boolean;origin:string;limit:(sid:string)=>Promise<void>};
+type Common={enabled:boolean;uiEnabled?:boolean;isolatedLab:boolean;origin:string;limit:(sid:string)=>Promise<void>};
 type Settings=Common&({role:'participant';binding:Participant}|{role:'operator';binding:Operator});
 class Denied extends Error{readonly status:number;constructor(status:number){super('Steps review denied');this.status=status;}}
 const deny=(status:number):never=>{throw new Denied(status);};
@@ -65,6 +66,15 @@ export function stepsReviewIngress(settings:Settings){
  return async(req:Request):Promise<Response>=>{
   const url=new URL(req.url),root='/api/steps-review/'+settings.role;
   if(!settings.enabled||!settings.isolatedLab||settings.origin!==stepsReviewOrigin||url.origin!==settings.origin)return reply(404);
+  const pageRoot='/steps-review/'+settings.role;
+  if(url.pathname===pageRoot+'/en'||url.pathname===pageRoot+'/he'){
+   if(!settings.uiEnabled||url.search||url.hash)return reply(404);
+   if(req.method!=='GET')return reply(405);
+   // GET serves a fixed screen only; cookie shape is not authentication.
+   // Live role/session/consent verification is mandatory on each POST.
+   try{hostCookie(req);}catch{return reply(401);}
+   return reviewPage(settings.role,url.pathname.endsWith('/he')?'he':'en');
+  }
   const path=url.pathname,op=path===root+'/open'&&settings.role==='participant'?'open':
    path===root+'/cancel'&&settings.role==='participant'?'cancel':
    path===root+'/approve'&&settings.role==='operator'?'approve':null;
@@ -126,9 +136,9 @@ export function stepsReviewRateLimit(db:D1Database,role:Role,secret:string,now=D
   await bump(prefix+'session:'+hash,at,role==='participant'?10:6);
  };
 }
-export type ReviewIngressEnv=Cloudflare.Env&{DC_STEPS_OPERATOR_SERVICE_ENABLED?:string;DC_STEPS_REVIEW_INGRESS_ENABLED?:string;STEPS_REVIEW_RATE_SECRET?:string;STEPS_REVIEW_RATE_DB?:D1Database};
+export type ReviewIngressEnv=Cloudflare.Env&{DC_STEPS_OPERATOR_SERVICE_ENABLED?:string;DC_STEPS_REVIEW_INGRESS_ENABLED?:string;DC_STEPS_REVIEW_UI_ENABLED?:string;STEPS_REVIEW_RATE_SECRET?:string;STEPS_REVIEW_RATE_DB?:D1Database};
 export function ingressSettings(env:ReviewIngressEnv,role:Role):Common{
- return {isolatedLab:env.DC_DEPLOYMENT_ENV==='isolated-staging',origin:env.DC_AUTH_ORIGIN??'',
+ return {uiEnabled:env.DC_STEPS_REVIEW_UI_ENABLED==='true',isolatedLab:env.DC_DEPLOYMENT_ENV==='isolated-staging',origin:env.DC_AUTH_ORIGIN??'',
   enabled:env.DC_STEPS_BACKGROUND_API_ENABLED==='true'&&env.DC_STEPS_OPERATOR_SERVICE_ENABLED==='true'&&env.DC_STEPS_REVIEW_INGRESS_ENABLED==='true'&&!!env.STEPS_REVIEW_RATE_DB,
   limit:stepsReviewRateLimit(env.STEPS_REVIEW_RATE_DB!,role,env.STEPS_REVIEW_RATE_SECRET??'')};
 }
