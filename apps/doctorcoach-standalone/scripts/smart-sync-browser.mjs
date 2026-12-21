@@ -742,6 +742,35 @@ try{
   assert.equal(await nextWeight.inputValue(),'105');
   console.log('PASS: reverting the rep slider by keyboard restored the saved load without a write.',language);
  }
+ // Losing the network between two edits must not freeze the first estimate.
+ {
+  const priorWrites=writes,reps=nextRow.locator('.repetition-entry input:not([type=range])');
+  await nextRow.locator('.repetition-entry input[type=range]').fill('10');
+  assert.equal(await nextWeight.inputValue(),'100');
+  await effortContext.setOffline(true);
+  await effortPage.waitForFunction(()=>window.__sync.offline);
+  await reps.fill('12');await reps.blur();
+  await effortPage.waitForFunction(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.fields.amount===12&&!d.reviewAmount);
+  });
+  const local=await effortPage.evaluate(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return (await window.__drafts(ownerId,active.id)).find(d=>d.setIndex===1).fields.weight;
+  });
+  assert.deepEqual([await nextWeight.inputValue(),local],['105',105]);
+  const notice=nextRow.locator('[data-local-estimate][data-load-state="review"]');
+  assert.match(await notice.innerText({timeout:3000}),language==='he'?/אין אומדן עדכני/:/No current estimate/);
+  await reps.fill('8');await reps.blur();
+  await effortPage.waitForFunction(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return !window.__workoutDirty&&!(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
+  });
+  await effortContext.setOffline(false);await ready();
+  await effortPage.waitForFunction(()=>!window.__sync.offline);
+  assert.equal(writes,priorWrites);
+  console.log('PASS: offline edit discarded the provisional load in the field and IndexedDB.',language);
+ }
  // A target prefix must not replace the load in the editor or its recovery draft.
  {
   const priorWrites=writes,target=nextRow.locator('.smart-set-fields input:not([type=range])').nth(2);

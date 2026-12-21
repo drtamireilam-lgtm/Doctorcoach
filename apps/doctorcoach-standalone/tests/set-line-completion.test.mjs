@@ -973,3 +973,45 @@ for(const [variant,amount,expected] of [
   [amount,expected,variant==='actual'?7:null,variant==='changed target'?9:8,true,expected]);
  assert.equal(session.version,version+1);
 });
+
+for(const variant of ['reps','target','blur','manual','recorded','unchanged'])test('disconnect after slider edit, then replay once: '+variant,async t=>{
+ const f=platform(t);await f.connect();
+ const owner=client.userId;
+ await f.training.savePlan(owner,{...training.defaultPrescription('bench'),sets:3,reps:8,weight:90,targetRpe:8});
+ const started=await f.training.start(owner,{requestId:randomUUID(),before:0});
+ const active=await f.training.patch(owner,{id:started.id,version:started.version,action:'set',exerciseId:'bench',
+  setIndex:0,weight:100,amount:8,actualRpe:8,done:true,autoNextLoad:true,step:2.5});
+ const item=active.items[0],render=setLine(),queue=[];
+ render.options(active)(item,0).update({step:2.5});
+ const controller={auth:'ready',busy:false,feed:{active,ownerId:owner,history:[]},patch:async action=>{
+  queue.push(sync.prepareQueuedSet(owner,active,action));
+  return sync.localWorkoutView(active,owner,queue);
+ }};
+ const draw=()=>nodes(render({item,index:1,controller,hasOtherDraft:false,onDirty:()=>{}}));
+ const field=prefix=>draw().find(n=>n.props?.['aria-label']?.startsWith(prefix)).props;
+ const weight=()=>field('משקל בסט'),reps=()=>field('חזרות בסט');
+ const effort=target=>draw().find(n=>n.props?.slider&&!!n.props.target===target).props.entry;
+ draw().find(n=>n.props?.labelEn==='Reps set 2 slider').props.onChange(6);
+ assert.equal(weight().value,105);
+ if(variant==='manual'){weight().onChange({target:{value:'99'}});weight().onBlur();}
+ if(variant==='recorded')effort(false).select(7);
+ if(variant==='blur')reps().onChange({target:{value:'12'}});
+ controller.offline=true;
+ if(variant==='target')effort(true).select(7);
+ else if(variant!=='unchanged'){
+  if(variant!=='blur')reps().onChange({target:{value:'12'}});
+  reps().onBlur();
+ }
+ const observed=weight().value;
+ await draw().find(n=>n.props?.className?.startsWith('set-save')).props.onClick();
+ assert.equal(queue.length,1);
+ let writes=0,session=active;
+ const replay=()=>sync.reconcileWorkoutQueue(owner,session,[],queue,async payload=>{
+  writes++;return session=await f.training.patch(owner,payload);
+ },async()=>true);
+ await replay();await replay();
+ const stored=(await f.training.feed(owner)).active,second=stored.items[0].results[1];
+ const expected=variant==='manual'?99:variant==='recorded'||variant==='unchanged'?105:100;
+ assert.deepEqual([writes,stored.version,second.done,second.amount,second.weight,observed,training.targetRpeForSet(stored.items[0],1)],
+  [1,active.version+1,true,variant==='target'||variant==='unchanged'?6:12,expected,expected,variant==='target'?7:8]);
+});

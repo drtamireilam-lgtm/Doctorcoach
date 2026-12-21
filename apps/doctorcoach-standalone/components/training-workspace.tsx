@@ -397,11 +397,15 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const recalculateDraft=(next:typeof draft,enabled=incoming.enabled,targetBlocked:boolean=targetInput.blocked,checks=review):void=>{
     // Undoing the last change to reps or target also undoes its provisional
     // load. Restore the exact saved value and source, including planned loads.
-    const reverted=!saved.done&&next.weightSource==='automatic'&&next.actualRpe==null&&
-      next.amount===saved.amount&&next.targetRpe===savedTarget&&
+    const reverted=next.amount===saved.amount&&next.targetRpe===savedTarget&&
       (draft.amount!==saved.amount||draft.targetRpe!==savedTarget);
+    // Keep the preview on disconnect until a rep or target edit invalidates it.
+    // The field can lose focus offline even when typing started online.
+    const editedOffline=syncBlocked&&(next.amount!==draft.amount||next.targetRpe!==draft.targetRpe||
+      (review.reviewAmount&&!checks.reviewAmount)||(review.reviewTarget&&!checks.reviewTarget));
+    const restore=(reverted||editedOffline)&&!saved.done&&next.weightSource==='automatic'&&next.actualRpe==null;
     const apply=enabled&&!targetBlocked&&!checks.reviewTarget&&!checks.reviewAmount&&!syncBlocked;
-    const adjusted=reverted?{...next,weight:saved.weight,weightSource:saved.weightSource}
+    const adjusted=restore?{...next,weight:saved.weight,weightSource:saved.weightSource}
       :automaticSetDraft(item,index,loadContext,next,apply,incomingStep);
     editDraft(adjusted,targetBlocked,actualInput.blocked,checks);
   };
@@ -429,6 +433,11 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   // Alternating exercises each have an open set, even when the guide
   // points to a different exercise. Keep the online controls guide-only.
   const source=assessLoad&&!pendingSync&&index>0&&index===firstIncomplete?queuedAt(index-1):undefined;
+  if(syncBlocked&&assessLoad&&!pendingSync&&index===firstIncomplete&&!effortBlocked&&!review.reviewAmount&&
+    !review.reviewTarget&&draft.weightSource==='automatic'&&draft.actualRpe==null&&
+    (draft.amount!==saved.amount||draft.targetRpe!==savedTarget)){
+    pendingLoad={state:'review',recommendation:null};
+  }
   if(source&&(source.base?.done||source.nextLoad)&&!effortBlocked){
     // Keep the status in place across blur so the Save tap lands on the
     // same button. A changed draft cannot use the saved load estimate.
