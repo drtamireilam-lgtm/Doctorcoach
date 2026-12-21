@@ -42,11 +42,16 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
   const {fingerprint}=await encoder.approve(proof,input);
   return {sid,user,source,observation:{platform,handoff:encoder.handoff(proof,input),observedFingerprint:fingerprint,confirmedLive:true}};
  }
- const operator=await account(),a=await account('healthkit'),b=await account('health_connect'),revoked=await account('healthkit'),loggedOut=await account('health_connect'),providerDenied=await account('healthkit',false);
+ const operator=await account(),a=await account('healthkit'),b=await account('health_connect'),revoked=await account('healthkit'),loggedOut=await account('health_connect'),providerDenied=await account('healthkit',false),browserA=await account('healthkit'),browserB=await account('health_connect');
  // Preserve the real D1 file across runtime restart; no shared JS ceremony.
  await closeDatabase();
  const bundle=await build({entryPoints:[fileURLToPath(new URL('../standalone/steps-operator-service.ts',import.meta.url))],bundle:true,format:'esm',platform:'browser',target:'es2022',write:false,external:['cloudflare:workers']});
  const serviceModule=module('service.js',bundle.outputFiles[0].text);
+ async function ingressModule(file){
+  const result=await build({entryPoints:[fileURLToPath(new URL('../standalone/'+file,import.meta.url))],bundle:true,format:'esm',platform:'browser',target:'es2022',write:false});
+  return module(file+'.js',result.outputFiles[0].text);
+ }
+ const participantIngress=await ingressModule('steps-participant-ingress.ts'),operatorIngress=await ingressModule('steps-independent-operator-ingress.ts');
  const signerSource=module('signer-core.js',stripTypeScriptTypes(readFileSync(new URL('../standalone/steps-operator-signer.ts',import.meta.url),'utf8')));
  const signerPair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
  const publicJwk=await crypto.subtle.exportKey('jwk',signerPair.publicKey),privateJwk=await crypto.subtle.exportKey('jwk',signerPair.privateKey);
@@ -95,7 +100,25 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
   DOCTORCOACH_BILLING_MODE:'manual',DC_USER_MANAGEMENT_ENABLED:'false',
   DC_STEPS_OPERATOR_OWNER_ID:operator.user.userId,DC_STEPS_OPERATOR_PUBLIC_JWK:JSON.stringify(publicJwk)};
  const role=(name,entrypoint,target='synthetic-operator-service')=>({name,compatibilityDate,modules:[caller],serviceBindings:{ROLE:{name:target,entrypoint}}});
+ const ingressBindings={DC_DEPLOYMENT_ENV:'isolated-staging',DC_AUTH_ORIGIN:origin,DC_STEPS_BACKGROUND_API_ENABLED:'true',
+  DC_STEPS_OPERATOR_SERVICE_ENABLED:'true',DC_STEPS_REVIEW_INGRESS_ENABLED:'true',STEPS_REVIEW_RATE_SECRET:Buffer.alloc(32,47).toString('base64')};
+ const ingress=(name,role,enabled=true)=>({name,compatibilityDate,modules:[role==='participant'?participantIngress:operatorIngress],
+  bindings:{...ingressBindings,DC_STEPS_REVIEW_INGRESS_ENABLED:String(enabled)},d1Databases:{STEPS_REVIEW_RATE_DB:databaseId},
+  serviceBindings:role==='participant'?{PARTICIPANT_REVIEW:{name:'synthetic-operator-service',entrypoint:'StepsParticipantReview'}}:
+   {OPERATOR_REVIEW:{name:'synthetic-operator-service',entrypoint:'StepsIndependentOperator'}}});
+ // Miniflare's host-side worker proxy rejects arbitrary Origin headers.
+ // This synthetic-only relay constructs the browser-shaped request INSIDE
+ // workerd and crosses a real service binding to the actual ingress Worker.
+ const browserRelay=module('browser-relay.js',`
+ export default {async fetch(r,env){
+  const p=await r.json();
+  return env.TARGET.fetch(new Request(p.url,{method:'POST',headers:p.headers,body:p.body}));
+ }};
+ `);
+ const relay=(name,target)=>({name:'synthetic-relay-'+name,compatibilityDate,modules:[browserRelay],serviceBindings:{TARGET:target}});
  const options={d1Persist,workers:[
+  relay('browser-participant','synthetic-browser-participant'),relay('browser-operator','synthetic-browser-operator'),relay('browser-disabled','synthetic-browser-disabled'),
+  ingress('synthetic-browser-participant','participant'),ingress('synthetic-browser-operator','operator'),ingress('synthetic-browser-disabled','participant',false),
   role('synthetic-participant','StepsParticipantReview'),
   role('synthetic-operator','StepsIndependentOperator'),
   role('synthetic-disabled','StepsParticipantReview','synthetic-disabled-service'),
@@ -180,10 +203,60 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
   assert.equal(approvedB.ok,true);
   assert.deepEqual(await counts(b),{pins:1,grants:0,days:0});
   assert.deepEqual(await counts(a),{pins:1,grants:0,days:0});
+  // Actual distinct browser-ingress Workers, not the direct RPC fixture.
+  // Workerd requests use artificial browser headers solely for synthetic tests.
+  async function browser(role,who,op,body,changed={},workerName='browser-'+role){
+   const w=await mf.getWorker('synthetic-relay-'+workerName);
+   return w.fetch('https://synthetic.test/relay',{method:'POST',body:JSON.stringify({url:origin+'/api/steps-review/'+role+'/'+op,
+    headers:{'content-type':'application/json',origin,'sec-fetch-site':'same-origin','sec-fetch-mode':'cors','sec-fetch-dest':'empty',
+     'x-dc-steps-review':'1','cookie':'__Host-dc_session='+who.sid,...changed},body:JSON.stringify(body)})});
+  }
+  const openBody={confirmed:true,platform:'healthkit'};
+  assert.equal((await browser('participant',browserA,'open',openBody,{},'browser-disabled')).status,404);
+  assert.equal((await browser('participant',browserA,'open',openBody,{origin:'https://evil.example.test'})).status,403);
+  assert.equal((await browser('participant',browserA,'open',openBody,{'sec-fetch-site':'cross-site'})).status,403);
+  assert.equal((await browser('participant',browserA,'open',openBody,{cookie:'__Host-dc_session='+browserA.sid+'; __Host-dc_session='+browserB.sid})).status,401);
+  assert.equal((await browser('participant',browserA,'open',{...openBody,sid:browserB.sid})).status,400);
+  assert.equal((await browser('operator',operator,'open',openBody)).status,404);
+  assert.deepEqual(await counts(browserA),noData);assert.deepEqual(await counts(browserB),noData);
+  const opened=await browser('participant',browserA,'open',openBody);
+  assert.equal(opened.status,200);assert.equal(opened.headers.get('cache-control'),'no-store');assert.equal(opened.headers.get('access-control-allow-origin'),null);
+  const invite=(await opened.json()).code;
+  assert.equal((await browser('participant',browserB,'cancel',{code:invite})).status,401);
+  const approval={code:invite,observation:browserA.observation};
+  assert.equal((await browser('operator',browserB,'approve',approval)).status,401);
+  const browserApproved=await browser('operator',operator,'approve',approval);
+  assert.equal(browserApproved.status,200);assert.deepEqual(Object.keys(await browserApproved.json()).sort(),['approved','expiresAt','version']);
+  assert.deepEqual(await counts(browserA),{pins:1,grants:0,days:0});assert.deepEqual(await counts(browserB),noData);
+  const androidOpen=await browser('participant',browserB,'open',{confirmed:true,platform:'health_connect'});assert.equal(androidOpen.status,200);
+  const androidCode=(await androidOpen.json()).code;
+  assert.equal((await browser('participant',browserB,'cancel',{code:androidCode})).status,200);
+  assert.equal((await browser('operator',operator,'approve',{code:androidCode,observation:browserB.observation})).status,401);
+  // browserA consumed two participant attempts (including rejected injected
+  // sid); concurrent malformed requests must share the same durable counter.
+  const burst=await Promise.all(Array.from({length:10},()=>browser('participant',browserA,'open',{confirmed:false,platform:'healthkit'})));
+  assert.deepEqual(burst.map(r=>r.status).sort(),[...Array(8).fill(400),429,429]);
+  assert.equal((await browser('participant',browserA,'cancel',{code:invite})).status,429);
+  const rateDb=await mf.getD1Database('STEPS_REVIEW_RATE_DB','synthetic-browser-participant');
+  const rateRows=(await rateDb.prepare("SELECT id,count FROM dc_auth_limits WHERE id>='review-' AND id<'review.'").all()).results;
+  assert.ok(rateRows.some(r=>/^review-participant-session:[a-f0-9]{64}$/.test(r.id)&&r.count===11));
+  assert.ok(rateRows.every(r=>!r.id.includes(browserA.sid)&&!r.id.includes(browserB.sid)&&!r.id.includes(operator.sid)&&!r.id.includes(invite)));
+  assert.deepEqual(await counts(browserA),{pins:1,grants:0,days:0});assert.deepEqual(await counts(browserB),noData);
+  // Force an exact synthetic global saturation (without flooding a provider).
+  // An independent role must not be throttled; expired windows reset.
+  await rateDb.prepare("UPDATE dc_auth_limits SET count=60 WHERE id='review-participant-global'").run();
+  assert.equal((await browser('participant',browserB,'open',{confirmed:false,platform:'health_connect'})).status,429);
+  assert.equal((await browser('operator',operator,'approve',{code:'invalid',observation:browserB.observation})).status,400);
+  await rateDb.prepare("UPDATE dc_auth_limits SET window_start=? WHERE id>='review-participant-' AND id<'review-participant.'").bind(Date.now()-61000).run();
+  assert.equal((await browser('participant',browserA,'open',{confirmed:false,platform:'healthkit'})).status,400);
+  const global=await rateDb.prepare("SELECT count FROM dc_auth_limits WHERE id='review-participant-global'").first();
+  assert.equal(global.count,1);
+  console.log('PASS actual separate same-origin role ingress Workers: CSRF, role/owner isolation, one-use approval/cancel, strict no-store receipts, real shared D1 concurrent session/global rate limit and expiry reset, no raw session or health data.');
   // A previously authenticated operator cannot approve after logout.
   const postLogout=await invited(a),restartedDb=await mf.getD1Database('DB','synthetic-operator-service');
   await restartedDb.prepare('UPDATE dc_auth_sessions SET revoked_at=? WHERE id_hash=?').bind(Date.now(),await digest(operator.sid)).run();
   await no(approve(operator,postLogout,a.observation),401);
+  assert.equal((await browser('operator',operator,'approve',{code:postLogout,observation:a.observation})).status,401);
   assert.deepEqual(await cancel(a,postLogout),{ok:true,receipt:{cancelled:true}});
   assert.deepEqual(await counts(a),{pins:1,grants:0,days:0});
   console.log('PASS actual private role RPC + shared volatile Durable Object + isolated signer RPC + real local D1: gates, role/owner/provider isolation, cancel, replay, consent change, both session logout paths, one winner, restart fail-closed, both platform pins, zero grants/steps.');
