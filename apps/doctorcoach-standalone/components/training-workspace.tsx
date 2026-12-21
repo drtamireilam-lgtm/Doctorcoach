@@ -17,7 +17,7 @@ import {painContextForSession} from '../lib/anatomy-pain-context';
 import {ExerciseAnatomyLinks} from './exercise-anatomy-links';
 import {RestPrescription} from './rest-prescription';
 import {SessionFlexibility,SessionPrescription} from './session-flexibility';
-import {affectsNextLoadPreview,draftRecovery,draftWeightChanged,needsLoadInputReview,setDraftFields,type SetDraftReview} from '../lib/workout-drafts';
+import {affectsNextLoadPreview,draftRecovery,draftWeightChanged,needsLoadInputReview,recoveredSetFields,type SetDraftReview} from '../lib/workout-drafts';
 import {setAutosaveAction} from '../lib/set-autosave';
 import {RetrospectiveWorkout} from './retrospective-workout';
 import {recordedWorkoutDuration} from '../lib/retrospective-display';
@@ -532,17 +532,18 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
       if(recoveryConflict.current){autosaveBlocked.current=true;setAutosaveFailure('recovered-conflict');}
       else if(mode==='restore'&&!controller.offline&&apply){autosaveBlocked.current=false;autosaveAttempt.current='';setAutosaveFailure('');}
       if(apply){
+        const fields=recoveredSetFields(recovered,fresh);
         typingAmount.current=false;setAmountText('');
         setReview({
-          reviewTarget:recovered.reviewTarget===true&&!saved.done&&needsLoadInputReview(fresh,recovered.fields,'targetRpe'),
-          reviewWeight:recovered.reviewWeight===true&&draftWeightChanged(saved,recovered.fields),
-          reviewAmount:recovered.reviewAmount===true&&needsLoadInputReview(fresh,recovered.fields,'amount'),
-          reviewActual:recovered.reviewActual===true&&recovered.fields.actualRpe!==(saved.actualRpe??null)
+          reviewTarget:recovered.reviewTarget===true&&!saved.done&&needsLoadInputReview(fresh,fields,'targetRpe'),
+          reviewWeight:recovered.reviewWeight===true&&draftWeightChanged(saved,fields),
+          reviewAmount:recovered.reviewAmount===true&&needsLoadInputReview(fresh,fields,'amount'),
+          reviewActual:recovered.reviewActual===true&&fields.actualRpe!==(saved.actualRpe??null)
         });
         const incomplete=recovered.incompleteEffort;
-        targetInput.restore(recovered.fields.targetRpe,incomplete==='target'||incomplete==='both');
-        actualInput.restore(recovered.fields.actualRpe,incomplete==='actual'||incomplete==='both');
-        setDraft(d=>reconcileManualLoad(saved,{...d,...setDraftFields(recovered.fields),weightSource:recovered.fields.weightSource,done:saved.done}));
+        targetInput.restore(fields.targetRpe,incomplete==='target'||incomplete==='both');
+        actualInput.restore(fields.actualRpe,incomplete==='actual'||incomplete==='both');
+        setDraft(d=>reconcileManualLoad(saved,{...d,...fields,weightSource:fields.weightSource,done:saved.done}));
       }
     });
     return()=>{cancelled=true;};

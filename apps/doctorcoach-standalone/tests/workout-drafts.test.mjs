@@ -258,3 +258,20 @@ test('restoring one load input does not confirm an automatic weight based on ano
   assert.equal(make(base)[flag],undefined);
  }
 });
+
+test('completion elsewhere resolves matching reps without replaying a superseded preview',()=>{
+ const base={...saved,weightSource:'automatic'};
+ const draft=api.makeWorkoutDraft(context,base,{...base,amount:8,weight:22.5});
+ const completed={...base,amount:8,weight:19,weightSource:'manual',actualRpe:9,painDuring:2,done:true};
+ assert.equal(api.draftRecovery(draft,context,completed),'synced');
+ assert.equal(api.draftRecovery(draft,context,{...completed,amount:7}),'conflict');
+ assert.equal(api.draftRecovery({...draft,incompleteEffort:'actual'},context,completed),'conflict');
+ assert.equal(api.draftRecovery(draft,{...context,ownerId:'another'},completed),'ignore');
+});
+
+test('a locally reported effort stays paired with its original weight even when only effort changed',()=>{
+ const base={...saved,weightSource:'automatic'};
+ const draft=api.makeWorkoutDraft(context,base,{...base,actualRpe:7});
+ const completed={...base,weight:19,weightSource:'manual',actualRpe:9,painDuring:2,done:true};
+ assert.deepEqual(api.recoveredSetFields(draft,completed),{...draft.fields,painDuring:2});
+});

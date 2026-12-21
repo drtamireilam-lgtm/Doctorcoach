@@ -1299,3 +1299,31 @@ for(const restored of [false,true])for(const mode of ['manual','same number','lo
   assert.deepEqual([second.weight,second.amount,second.actualRpe,second.done],[expected,6,reported?7:null,true]);
  });
 }
+
+for(const mode of ['preview','local weight','local effort','local pain']){
+ test('recovered rep edit after completion elsewhere: '+mode,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const base={weight:105,amount:8,weightSource:'automatic',actualRpe:null,done:false,targetRpe:8};
+  const saved={...base,weight:96.375,weightSource:'manual',targetRpe:9,actualRpe:9.5,painDuring:3,done:true};
+  const item={...training.defaultPrescription('bench'),occurrenceId:'a',sets:2,name:'Bench',targetRpe:9,
+   results:[{weight:100,amount:8,actualRpe:6,done:true},saved]};
+  const ctx={ownerId:'owner',sessionId:'s',exerciseId:'bench',occurrenceId:'a',setIndex:1};
+  const cached=drafts.makeWorkoutDraft(ctx,base,{...base,amount:10,
+   weight:mode==='local weight'?99:100,weightSource:mode==='local weight'?'manual':'automatic',
+   actualRpe:mode==='local effort'?7:null,painDuring:mode==='local pain'?0:null});
+  const writes=[],controller={auth:'ready',busy:false,feed:{ownerId:'owner',active:{id:'s',items:[item],before:0},history:[]},
+   recoverSetDraft:()=>cached,patch:async value=>{writes.push(value);return null;}};
+  const render=setLine({effects:true});
+  const draw=()=>{const controls=nodes(render({item,index:1,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+  draw();await Promise.resolve();
+  const controls=draw();
+  t.mock.timers.tick(1300);
+  assert.equal(writes.length,0);
+  const submit=controls.find(n=>n.props?.className?.startsWith('set-save')).props;
+  assert.equal(submit.disabled,false);
+  await submit.onClick();
+  assert.deepEqual(writes.map(w=>[w.done,w.amount,w.weight,w.weightSource,w.targetRpe,w.actualRpe,w.painDuring]),
+   [[true,10,mode==='local weight'?99:mode==='local effort'?100:96.375,mode==='local effort'?'automatic':'manual',
+    9,mode==='local effort'?7:9.5,mode==='local pain'?0:3]]);
+ });
+}

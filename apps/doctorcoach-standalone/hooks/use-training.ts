@@ -2,7 +2,7 @@
 import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,hasWorkoutRows,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
 import {queueWorkoutSet,queuedWorkoutSets,acknowledgeQueuedSet} from '../lib/workout-sync-cache';
 import {matchesCompletedSetCorrection,type CompletedSetCorrection} from '../lib/completed-workout-corrections';
-import {affectsNextLoadPreview,cachedSetKey,draftRecovery,sameDraftFields,makeWorkoutDraft,type IncompleteEffort,type SetDraftReview,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
+import {affectsNextLoadPreview,cachedSetKey,draftRecovery,sameDraftFields,recoveredSetFields,makeWorkoutDraft,type IncompleteEffort,type SetDraftReview,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
 import {rememberWorkoutDraft,loadWorkoutDrafts,acknowledgeWorkoutDraft} from '../lib/workout-draft-cache';
 import {planItemKey,workoutDayId} from '../lib/workout-days';
 import {splitDays,type ProgramSplit} from '../lib/program-split';
@@ -719,7 +719,12 @@ export function useTraining() {
       syncSession(result.session);
       try {
         if(queued&&await acknowledgeQueuedSet(queued))replaceQueue(queueRef.current.filter(q=>q.key!==queued!.key||q.revision!==queued!.revision));
-        if(cached&&!cached.incompleteEffort&&sameDraftFields(cached.fields,action as Partial<SetResult>&{targetRpe?:number|null}))await forgetDraft(cached);
+        if(cached&&!cached.incompleteEffort&&item&&ctx){
+          // Compare the submitted edit with the same completed row the form
+          // recovered against. forgetDraft still checks the exact revision.
+          const saved={...item.results[ctx.setIndex],targetRpe:targetRpeForSet(item,ctx.setIndex)};
+          if(sameDraftFields(recoveredSetFields(cached,saved),action as Partial<SetResult>&{targetRpe?:number|null}))await forgetDraft(cached);
+        }
         // Without Web Locks a second tab may have created or replaced a draft.
         if(closing)for(const draft of checkedDrafts){
           await acknowledgeWorkoutDraft(draft.key,draft.revision);

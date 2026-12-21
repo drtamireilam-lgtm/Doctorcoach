@@ -2223,7 +2223,7 @@ try{
   console.log('PASS: three offline sets synced once with the fourth load intact after reload.',language);
  }
  // A correction on the preceding set can invalidate an unsaved preview.
- for(const correction of ['effort','offline','pain','alternating','remote manual']){
+ for(const correction of ['effort','offline','pain','alternating','remote manual','remote completion']){
   const prior=(await f.training.feed(client.userId)).active;
   if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
   program.items=[{...prescription,weight:100}];
@@ -2254,7 +2254,8 @@ try{
   assert.equal(await weight.inputValue(),'100');
   await device.setOffline(true);
   await entry.waitForFunction(()=>window.__sync.offline);
-  if(correction==='remote manual'){
+  const completed=correction==='remote completion';
+  if(correction==='remote manual'||completed){
    // An independent device saves a manual weight and corrects the source
    // while this browser holds an unreported preview in IndexedDB.
    await entry.waitForFunction(async()=>{
@@ -2266,22 +2267,33 @@ try{
     const {id,version}=(await f.training.feed(client.userId)).active;
     return f.training.patch(client.userId,{id,version,action:'set',exerciseId,occurrenceId,amount:8,...fields});
    };
-   await patch({setIndex:1,weight:96.375,weightSource:'manual',done:false});
+   await patch({setIndex:1,weight:96.375,weightSource:'manual',done:completed,
+    ...(completed?{actualRpe:9.5,painDuring:3}:{})});
    await patch({setIndex:0,weight:100,actualRpe:10,done:true,autoNextLoad:true,step:2.5});
    await device.setOffline(false);
    await entry.goto(origin+'/?guide&lang='+language);
    await settled();
    await entry.waitForFunction(()=>document.querySelectorAll('.set-line .repetition-entry input[type=range]')[1]?.value==='10');
    assert.equal(await weight.inputValue(),'96.375');
+   if(completed)assert.equal(await second.locator('.smart-set-fields input:not([type=range])').nth(3).inputValue(),'9.5');
    assert.equal(writes,before);
    await second.locator('.set-save').tap();
-   await entry.waitForFunction(()=>window.__sync.feed.active.completedSets===2&&!window.__sync.busy);
+   await entry.waitForFunction(()=>window.__sync.feed.active.items[0].results[1].amount===10&&
+    window.__sync.feed.active.completedSets===2&&!window.__sync.busy);
+   if(completed)await entry.waitForFunction(async()=>{
+    const {ownerId,active}=window.__sync.feed;
+    return !window.__workoutDirty&&!(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
+   },null,{timeout:5000});
    await entry.reload();await settled();
    const [source,result]=(await f.training.feed(client.userId)).active.items[0].results;
    assert.deepEqual([writes-before,source.actualRpe,result.amount,result.weight,result.weightSource,result.done],
     [1,10,10,96.375,'manual',true]);
+   if(completed){
+    assert.deepEqual([result.actualRpe,result.painDuring],[9.5,3]);
+    assert.ok(await second.locator('.set-edit').isEnabled());
+   }
    await device.close();
-   console.log('PASS: restored rep edit kept the other device’s manual load after RPE correction.',language);
+   console.log('PASS: restored rep edit retained the other device’s saved data.',correction,language);
    continue;
   }
   await first.locator('.set-edit').tap();
