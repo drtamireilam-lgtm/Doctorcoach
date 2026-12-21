@@ -2,7 +2,7 @@ import Foundation
 import Security
 import LocalAuthentication
 
-// Unwired, native-only immutable release journal. Device-only Keychain item, no iCloud sync.
+// Native-only immutable release journal (foreground LAB recovery only). Device-only Keychain item, no iCloud sync.
 // After-first-unlock is intentional for future locked-screen reconciliation; access
 // before first unlock fails closed. This is NOT a Secure Enclave signing key.
 enum StepsProtectedGrantStorage {

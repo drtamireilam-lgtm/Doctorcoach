@@ -18,7 +18,8 @@ import HealthKit
         let button = context.coordinator.makeEnrollmentReviewButton()
         let container = UIView()
         container.backgroundColor = .systemBackground
-        let stack = UIStackView(arrangedSubviews:[button,web])
+        let recovery = context.coordinator.makeRecoveryControl()
+        let stack = UIStackView(arrangedSubviews:[button,recovery,web])
         stack.axis = .vertical; stack.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -32,6 +33,7 @@ import HealthKit
     }
     func updateUIView(_ uiView: UIView, context: Context) {}
     static func dismantleUIView(_ uiView: UIView, coordinator: Bridge) {
+        coordinator.cancelRecovery()
         coordinator.invalidate()
         coordinator.web?.configuration.userContentController.removeScriptMessageHandler(forName: "doctorcoach")
         coordinator.web?.navigationDelegate = nil
@@ -46,6 +48,13 @@ import HealthKit
     var scope: String?; var epoch = 0
     private var contextCancellation: StepsContextCancellation?
     private var enrollmentReviewUI: StepsEnrollmentReviewUI?
+    private var grantRecoveryUI: StepsGrantRecoveryUI?
+    func makeRecoveryControl() -> UIView {
+        let ui=StepsGrantRecoveryUI(origin:origin.absoluteString)
+        grantRecoveryUI=ui
+        return ui.view
+    }
+    func cancelRecovery() { grantRecoveryUI?.cancel() }
     func makeEnrollmentReviewButton() -> UIButton {
         let ui=StepsEnrollmentReviewUI(origin:origin.absoluteString,resolve:{ [weak self] in
             guard let self else { throw StepsContextPolicy.Failure.invalid }

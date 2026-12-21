@@ -57,6 +57,63 @@ public final class StepsGrantVaultPolicy {
         var fields=new String(m.bytes,StandardCharsets.UTF_8).split("\n");
         return StepsClaimCodec.sha256(fields[3]);
     }
+    static void recoveryLeasePolicy() throws Exception {
+        Memory m=new Memory(); var v=new StepsGrantVault(m);
+        var owner=scope(ORIGIN,"synthetic-owner",StepsClaimCodec.sha256(COOKIE),CONNECTION,GENERATION);
+        denied(()->v.beginRecovery(ORIGIN,false));
+        check(v.beginRecovery(ORIGIN,true)==null && m.bytes==null);
+        var active=start(v,1,NOW,true,false);
+        finish(v,active,false,issue(active,2,NOW+1000,NOW),NOW);
+        denied(()->v.beginRecovery(ORIGIN,false));
+        check(v.load(owner,NOW)!=null);
+        var recovery=v.beginRecovery(ORIGIN,true);
+        check(recovery!=null && v.load(owner,NOW)==null);
+        check(StepsClaimCodec.sha256(recovery.release.token).equals(active.tokenHash));
+        denied(()->v.beginRecovery(ORIGIN,true));
+        denied(()->v.prepareRelease(ORIGIN));
+        denied(()->v.confirmRelease(recovery.release,released(ORIGIN,recovery.release.token)));
+        denied(()->start(v,2,NOW,true,false));
+        v.abandonRecovery(recovery);
+        check(m.bytes!=null);
+        var retry=v.beginRecovery(ORIGIN,true);
+        check(retry!=recovery && retry.release==recovery.release);
+        v.abandonRecovery(recovery);
+        denied(()->v.finishRecovery(recovery,released(ORIGIN,recovery.release.token)));
+        denied(()->v.finishRecovery(retry,released(OTHER,retry.release.token)));
+        m.failClear=true;
+        denied(()->v.finishRecovery(retry,released(ORIGIN,retry.release.token)));
+        check(m.bytes!=null);
+        v.abandonRecovery(retry);
+        m.failClear=false;
+        var retry2=v.beginRecovery(ORIGIN,true);
+        check(retry2.release==recovery.release);
+        v.finishRecovery(retry2,released(ORIGIN,retry2.release.token));
+        check(m.bytes==null && v.beginRecovery(ORIGIN,true)==null);
+        var pending=start(v,2,NOW,true,false);
+        var stop=v.beginRecovery(ORIGIN,true);
+        denied(()->finish(v,pending,false,issue(pending,3,NOW+1000,NOW),NOW));
+        v.abandonRecovery(stop);
+        // Simulate new process only after previous process is gone.
+        var restart=new StepsGrantVault(m);
+        denied(()->restart.beginRecovery(OTHER,true));
+        var recovered=restart.beginRecovery(ORIGIN,true);
+        check(StepsClaimCodec.sha256(recovered.release.token).equals(pending.tokenHash));
+        restart.finishRecovery(recovered,released(ORIGIN,recovered.release.token));
+        m.failRead=true;
+        denied(()->restart.beginRecovery(ORIGIN,true));
+        m.failRead=false;
+        check(restart.beginRecovery(ORIGIN,true)==null);
+        // Multiple scenes cannot race a single release lease.
+        for(int i=0;i<20;i++) {
+            var mem=new Memory(); var shared=new StepsGrantVault(mem);
+            start(shared,2,NOW,true,false);
+            var winners=new AtomicInteger(); var go=new CountDownLatch(1);
+            Runnable contender=()->{try {go.await();shared.beginRecovery(ORIGIN,true);winners.incrementAndGet();}
+                catch(IllegalStateException expected){}catch(Exception e){throw new AssertionError(e);}};
+            Thread a=new Thread(contender),b=new Thread(contender);a.start();b.start();go.countDown();a.join();b.join();
+            check(winners.get()==1 && mem.bytes!=null);
+        }
+    }
     static void boundIssuePolicy() throws Exception {
         Memory memory=new Memory();
         var vault=new StepsGrantVault(memory);
@@ -323,6 +380,7 @@ public final class StepsGrantVaultPolicy {
             release(concurrent);
         }
         boundIssuePolicy();
+        recoveryLeasePolicy();
         System.out.println("Synthetic JVM release-journal policy: "+checks+" assertions passed");
     }
 }

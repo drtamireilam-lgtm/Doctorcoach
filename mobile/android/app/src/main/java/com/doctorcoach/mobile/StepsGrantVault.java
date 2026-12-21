@@ -22,6 +22,7 @@ final class StepsGrantVault {
     private final Storage storage;
     private Activation pending, active;
     private Release release;
+    private Recovery recovery;
     private long receivedAt, expiresAt, lastReadAt;
 
     StepsGrantVault(Storage storage) { this.storage=storage; }
@@ -277,7 +278,7 @@ final class StepsGrantVault {
     // lifecycle caller supplies the configured build origin; no WebView inputs.
     synchronized Release prepareRelease(String origin) throws Exception {
         StepsClaimCodec.requireOrigin(origin);
-        if(pending!=null||active!=null) throw invalid();
+        if(pending!=null||active!=null||recovery!=null) throw invalid();
         String originHash=StepsClaimCodec.sha256(origin);
         if(release!=null) {
             if(!release.originHash.equals(originHash)) throw invalid();
@@ -292,10 +293,41 @@ final class StepsGrantVault {
     // Only the exact canonical affirmative receipt from pinned HTTPS permits
     // deletion. Timeout/cancel/503 keeps the journal and blocks new issuance.
     synchronized void confirmRelease(Release ticket,StepsGrantControl.ReleaseReceipt receipt) throws Exception {
+        if(recovery!=null) throw invalid();
+        clearRelease(ticket,receipt);
+    }
+    private void clearRelease(Release ticket,StepsGrantControl.ReleaseReceipt receipt) throws Exception {
         if(ticket==null||release!=ticket||receipt==null||!receipt.matches(ticket.originHash,ticket.tokenHash)) throw invalid();
         // Retain the ticket on failure: the same acknowledged release can retry
         // key/file cleanup. No begin can interleave while the ticket is retained.
         storage.clear();
         release=null;
     }
+
+    // Foreground explicit recovery is exclusive across scenes sharing this
+    // vault. It atomically kills local authority and reserves the exact
+    // release ticket. No cookie or account identity is needed or accepted.
+    static final class Recovery {
+        final Release release;
+        private Recovery(Release release) { this.release=release; }
+        @Override public String toString() { return "Steps recovery (redacted)"; }
+    }
+    synchronized Recovery beginRecovery(String origin,boolean confirmed) throws Exception {
+        StepsClaimCodec.requireOrigin(origin);
+        if(!confirmed||recovery!=null) throw invalid();
+        invalidate();
+        Release exact=prepareRelease(origin);
+        // Null means only that this device has no readable local journal.
+        return exact==null?null:(recovery=new Recovery(exact));
+    }
+    synchronized void finishRecovery(Recovery attempt,StepsGrantControl.ReleaseReceipt receipt) throws Exception {
+        if(attempt==null||recovery!=attempt) throw invalid();
+        clearRelease(attempt.release,receipt);
+        recovery=null;
+    }
+    synchronized void abandonRecovery(Recovery attempt) {
+        if(attempt!=null&&recovery==attempt) recovery=null;
+        // Keep release ticket and durable journal even on network/UI failure.
+    }
+
 }

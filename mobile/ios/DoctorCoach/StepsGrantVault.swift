@@ -19,6 +19,7 @@ final class StepsGrantVault {
     private var pending: Activation?
     private var active: Activation?
     private var release: Release?
+    private var recovery: Recovery?
     private var receivedAt: Int64 = 0
     private var expiresAt: Int64 = 0
     private var lastReadAt: Int64 = 0
@@ -276,7 +277,7 @@ final class StepsGrantVault {
     func prepareRelease(origin: String) throws -> Release? {
         try StepsClaimCodec.requireOrigin(origin)
         lock.lock(); defer { lock.unlock() }
-        guard pending==nil,active==nil else { throw Failure.invalid }
+        guard pending==nil,active==nil,recovery==nil else { throw Failure.invalid }
         let originHash=StepsClaimCodec.sha256(origin)
         if let release {
             guard release.originHash==originHash else { throw Failure.invalid }
@@ -292,9 +293,45 @@ final class StepsGrantVault {
     // receipt; if cleanup fails, the same acknowledgement may retry cleanup.
     func confirmRelease(_ ticket: Release, receipt: StepsGrantControl.ReleaseReceipt) throws {
         lock.lock(); defer { lock.unlock() }
+        guard recovery==nil else { throw Failure.invalid }
+        try clearRelease(ticket,receipt:receipt)
+    }
+    private func clearRelease(_ ticket: Release, receipt: StepsGrantControl.ReleaseReceipt) throws {
         guard release === ticket, receipt.matches(originHash:ticket.originHash,tokenHash:ticket.tokenHash)
         else { throw Failure.invalid }
         try storage.clear()
         release=nil
     }
+
+    // Explicit native recovery is exclusive across scenes sharing this vault.
+    // Kill process-local authority and reserve the exact release-only ticket
+    // in the same lock. No cookie or current account identity is involved.
+    final class Recovery: CustomStringConvertible, CustomDebugStringConvertible {
+        let release: Release
+        fileprivate init(_ release: Release) { self.release=release }
+        var description: String { "Steps recovery (redacted)" }
+        var debugDescription: String { description }
+    }
+    func beginRecovery(origin: String, confirmed: Bool) throws -> Recovery? {
+        try StepsClaimCodec.requireOrigin(origin)
+        lock.lock(); defer { lock.unlock() }
+        guard confirmed,recovery==nil else { throw Failure.invalid }
+        invalidateLocked()
+        guard let exact=try prepareRelease(origin:origin) else { return nil }
+        let attempt=Recovery(exact)
+        recovery=attempt
+        return attempt
+    }
+    func finishRecovery(_ attempt: Recovery, receipt: StepsGrantControl.ReleaseReceipt) throws {
+        lock.lock(); defer { lock.unlock() }
+        guard recovery === attempt else { throw Failure.invalid }
+        try clearRelease(attempt.release,receipt:receipt)
+        recovery=nil
+    }
+    func abandonRecovery(_ attempt: Recovery) {
+        lock.lock(); defer { lock.unlock() }
+        if recovery === attempt { recovery=nil }
+        // Cancellation never clears the journal or confirms remote release.
+    }
+
 }

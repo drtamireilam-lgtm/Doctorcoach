@@ -130,9 +130,6 @@ import Foundation
             let record=["steps-release-journal-v2",StepsClaimCodec.sha256(origins[name]!),String(repeating:"d",count:64),secret].joined(separator:"\n")
             return StepsGrantVault(storage:Memory(Data(record.utf8)))
         }
-        func releaseTicket(_ name:String) throws -> StepsGrantVault.Release {
-            try releaseVault(name).prepareRelease(origin:origins[name]!)!
-        }
         let releasing=releaseVault("release_ok")
         let release=try releasing.prepareRelease(origin:origins["release_ok"]!)!
         let acknowledgement=try await http("release_ok").releaseGrant(release,cancellation:StepsContextCancellation())
@@ -142,23 +139,27 @@ import Foundation
         for name in ["release_bad_receipt","release_redirect","release_set_cookie","release_unauthorized"] {
             let recovering=releaseVault(name)
             let ticket=try recovering.prepareRelease(origin:origins[name]!)!
-            try await denied(name) { _ = try await http(name).releaseGrant(ticket,cancellation:StepsContextCancellation()) }
+            try await denied(name) { _ = try await http(name).recoverGrant(vault:recovering,confirmed:true,cancellation:StepsContextCancellation()) }
             try require(try recovering.prepareRelease(origin:origins[name]!) === ticket,"failed release retained journal")
         }
         do {
             _ = try releaseVault("release_invalid_token","invalid").prepareRelease(origin:origins["release_invalid_token"]!)
             throw Failure.assertion("invalid release journal accepted")
         } catch StepsGrantVault.Failure.invalid {}
-        try await denied("release_wrong_origin") { _ = try await http("release_wrong_origin").releaseGrant(releaseTicket("release_ok"),cancellation:StepsContextCancellation()) }
+        try await denied("release_wrong_origin") { _ = try await http("release_wrong_origin").recoverGrant(vault:releaseVault("release_ok"),confirmed:true,cancellation:StepsContextCancellation()) }
+        let stopBefore=StepsContextCancellation(); stopBefore.cancel()
+        try await denied("release_wrong_origin") { _ = try await http("release_wrong_origin").recoverGrant(vault:releaseVault("release_wrong_origin"),confirmed:true,cancellation:stopBefore) }
         // Capacity/temporary network failure is not acknowledgement. Recover
         // the same protected record and release exactly the same bearer.
         let retryVault=releaseVault("release_retry")
         let retryTicket=try retryVault.prepareRelease(origin:origins["release_retry"]!)!
         let retryHTTP=try http("release_retry")
-        try await denied("release_retry") { _ = try await retryHTTP.releaseGrant(retryTicket,cancellation:StepsContextCancellation()) }
+        try await denied("release_retry") { _ = try await retryHTTP.recoverGrant(vault:retryVault,confirmed:true,cancellation:StepsContextCancellation()) }
         try require(try retryVault.prepareRelease(origin:origins["release_retry"]!) === retryTicket,"503 keeps release journal")
-        let retryReceipt=try await retryHTTP.releaseGrant(retryTicket,cancellation:StepsContextCancellation())
-        try retryVault.confirmRelease(retryTicket,receipt:retryReceipt)
+        let retryResult=try await retryHTTP.recoverGrant(vault:retryVault,confirmed:true,cancellation:StepsContextCancellation())
+        try require(retryResult == .confirmed,"retry confirmed")
+        let emptyResult=try await retryHTTP.recoverGrant(vault:retryVault,confirmed:true,cancellation:StepsContextCancellation())
+        try require(emptyResult == .noLocalJournal,"empty local journal distinct from confirmation")
         try require(try retryVault.prepareRelease(origin:origins["release_retry"]!)==nil,"confirmed retry clears release journal")
         // Reuse the same client after a poisoned grant reply: release must
         // still contain only the scoped capability, not the original cookie.
@@ -169,8 +170,8 @@ import Foundation
         }
         let exact=try ambiguous.vault.prepareRelease(origin:origins["control_sequence"]!)!
         try require(StepsClaimCodec.sha256(exact.token)==ambiguous.digest,"exact issued digest release")
-        let exactAck=try await sequence.releaseGrant(exact,cancellation:StepsContextCancellation())
-        try ambiguous.vault.confirmRelease(exact,receipt:exactAck)
+        let exactResult=try await sequence.recoverGrant(vault:ambiguous.vault,confirmed:true,cancellation:StepsContextCancellation())
+        try require(exactResult == .confirmed,"ambiguous issue recovery confirmed")
         try require(try ambiguous.vault.prepareRelease(origin:origins["control_sequence"]!)==nil,"ambiguous issue released")
         print("Swift actual URLSession synthetic TLS grant/release cases passed")
         print("Swift actual URLSession synthetic TLS context cases passed")

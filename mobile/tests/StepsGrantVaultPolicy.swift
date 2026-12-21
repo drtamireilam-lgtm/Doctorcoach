@@ -286,6 +286,51 @@ import CryptoKit
         mem.failRead=true
         denied { _=try bound.authorizeDispatch(unreadableProof,origin:origin,cookie:cookie,current:initial,now:now) }
         mem.failRead=false; try release(bound)
+        // Native foreground stop/recovery is exclusive and retains the exact
+        // journal on cancellation, bad acknowledgements and cleanup failure.
+        let rm=Memory(), rv=StepsGrantVault(storage:rm)
+        denied { _=try rv.beginRecovery(origin:origin,confirmed:false) }
+        check(try rv.beginRecovery(origin:origin,confirmed:true)==nil)
+        let ra=try start(rv,1,now,true)
+        try finish(rv,ra,false,issue(ra,2,now+1000),now)
+        denied { _=try rv.beginRecovery(origin:origin,confirmed:false) }
+        check(try rv.load(expected:owner,now:now) != nil)
+        let recovery=try rv.beginRecovery(origin:origin,confirmed:true)!
+        check(try rv.load(expected:owner,now:now)==nil)
+        check(StepsClaimCodec.sha256(recovery.release.token)==ra.tokenHash)
+        denied { _=try rv.beginRecovery(origin:origin,confirmed:true) }
+        denied { _=try rv.prepareRelease(origin:origin) }
+        denied { try rv.confirmRelease(recovery.release,receipt:released(recovery.release)) }
+        denied { _=try start(rv,2,now,true) }
+        rv.abandonRecovery(recovery)
+        check(rm.bytes != nil)
+        let retry=try rv.beginRecovery(origin:origin,confirmed:true)!
+        check(retry !== recovery && retry.release === recovery.release)
+        rv.abandonRecovery(recovery)
+        denied { try rv.finishRecovery(recovery,receipt:released(recovery.release)) }
+        denied { try rv.finishRecovery(retry,receipt:released(retry.release,otherOrigin)) }
+        rm.failClear=true
+        denied { try rv.finishRecovery(retry,receipt:released(retry.release)) }
+        check(rm.bytes != nil)
+        rv.abandonRecovery(retry)
+        rm.failClear=false
+        let retry2=try rv.beginRecovery(origin:origin,confirmed:true)!
+        check(retry2.release === recovery.release)
+        try rv.finishRecovery(retry2,receipt:released(retry2.release))
+        check(try rm.bytes==nil && rv.beginRecovery(origin:origin,confirmed:true)==nil)
+        let rp=try start(rv,2,now,true)
+        let stop=try rv.beginRecovery(origin:origin,confirmed:true)!
+        denied { try finish(rv,rp,false,issue(rp,3,now+1000),now) }
+        rv.abandonRecovery(stop)
+        let rr=StepsGrantVault(storage:rm) // replacement process, not concurrent
+        denied { _=try rr.beginRecovery(origin:otherOrigin,confirmed:true) }
+        let recovered=try rr.beginRecovery(origin:origin,confirmed:true)!
+        check(StepsClaimCodec.sha256(recovered.release.token)==rp.tokenHash)
+        try rr.finishRecovery(recovered,receipt:released(recovered.release))
+        rm.failRead=true
+        denied { _=try rr.beginRecovery(origin:origin,confirmed:true) }
+        rm.failRead=false
+        check(try rr.beginRecovery(origin:origin,confirmed:true)==nil)
         print("Synthetic Swift release-journal policy: \(checks) assertions passed")
     }
 }

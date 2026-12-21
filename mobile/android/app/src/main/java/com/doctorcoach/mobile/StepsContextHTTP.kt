@@ -1,6 +1,8 @@
 package com.doctorcoach.mobile
 
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.Authenticator
 import okhttp3.Call
 import okhttp3.Callback
@@ -59,6 +61,24 @@ internal class StepsContextHTTP(private val origin: String) {
         val bearer = StepsGrantControl.releaseAuthorization(token)
         val data = post("/api/native-steps/release", null, bearer, "{}", cancellation)
         return StepsGrantControl.releasedReceipt(data, origin, token)
+    }
+
+    enum class RecoveryResult { NO_LOCAL_JOURNAL, CONFIRMED }
+    // Only an explicitly requested native recovery. No current identity or
+    // cookie, health read, grant issuance or automatic retry. Disk/keystore
+    // work is off the UI thread; the exclusive lease survives until finally.
+    suspend fun recoverGrant(vault: StepsGrantVault, confirmed: Boolean,
+                             cancellation: StepsContextCancellation): RecoveryResult = withContext(Dispatchers.IO) {
+        if (cancellation.isCancelled()) throw StepsContextPolicy.invalid()
+        val attempt = vault.beginRecovery(origin, confirmed) ?: return@withContext RecoveryResult.NO_LOCAL_JOURNAL
+        try {
+            val receipt = releaseGrant(attempt.release, cancellation)
+            if (cancellation.isCancelled()) throw StepsContextPolicy.invalid()
+            vault.finishRecovery(attempt, receipt)
+            RecoveryResult.CONFIRMED
+        } finally {
+            vault.abandonRecovery(attempt)
+        }
     }
 
     private suspend fun post(path: String, cookie: String?, bearer: String?, body: String,

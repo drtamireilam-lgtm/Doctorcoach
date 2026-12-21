@@ -55,6 +55,21 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
                                   body: Data("{}".utf8), cancellation: cancellation)
         return try StepsGrantControl.releasedReceipt(data, origin: origin, token: token)
     }
+    enum RecoveryResult: Equatable { case noLocalJournal, confirmed }
+    // Explicit native stop/reconciliation, no web session or account input.
+    // A missing local journal is distinct from a remotely confirmed release.
+    func recoverGrant(vault: StepsGrantVault, confirmed: Bool,
+                      cancellation: StepsContextCancellation) async throws -> RecoveryResult {
+        try await withTaskCancellationHandler {
+            guard !cancellation.isCancelled, !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+            guard let attempt=try vault.beginRecovery(origin:origin,confirmed:confirmed) else { return .noLocalJournal }
+            defer { vault.abandonRecovery(attempt) }
+            let receipt=try await releaseGrant(attempt.release,cancellation:cancellation)
+            guard !cancellation.isCancelled, !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+            try vault.finishRecovery(attempt,receipt:receipt)
+            return .confirmed
+        } onCancel: { cancellation.cancel() }
+    }
     private static func wallMillis() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
     private func post(path: String, cookie: String?, bearer: String?, body: Data,
                       cancellation: StepsContextCancellation) async throws -> Data {

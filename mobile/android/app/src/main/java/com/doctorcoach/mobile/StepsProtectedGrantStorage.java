@@ -20,7 +20,7 @@ import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.GCMParameterSpec;
 
 /**
- * Unwired, native-only immutable release journal. Ciphertext is in credential-encrypted
+ * Native-only immutable release journal (foreground LAB recovery only). Ciphertext is in credential-encrypted
  * no-backup storage, with a nonexportable hardware-backed AndroidKeyStore AES
  * key. No plaintext fallback. No per-operation auth/unlocked-screen constraint
  * on THIS release-journal key, because future reconciliation may occur locked.

@@ -27,6 +27,7 @@ class MainActivity: ComponentActivity() {
     private var epoch = 0
     private var contextCancellation: StepsContextCancellation? = null
     private var enrollmentReviewUI: StepsEnrollmentReviewUI? = null
+    private var grantRecoveryUI: StepsGrantRecoveryUI? = null
     private var pendingPermission: (() -> Unit)? = null
     private val permissionLauncher = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) {
         val pending = pendingPermission; pendingPermission = null; pending?.invoke()
@@ -70,9 +71,12 @@ class MainActivity: ComponentActivity() {
                 text = reviewUI.buttonTitle()
                 setOnClickListener { reviewUI.start() } // native control only
             }
+            val recoveryUI = StepsGrantRecoveryUI(this)
+            grantRecoveryUI = recoveryUI
             val layout = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(button, LinearLayout.LayoutParams(-1, -2))
+                addView(recoveryUI.view, LinearLayout.LayoutParams(-1, -2))
                 addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
             }
             setContentView(layout)
@@ -146,6 +150,6 @@ class MainActivity: ComponentActivity() {
             if (contextCancellation === cancellation) contextCancellation = null
         }
     }
-    override fun onPause() { enrollmentReviewUI?.cancel(); super.onPause() }
-    override fun onDestroy() { invalidate(); web.destroy(); super.onDestroy() }
+    override fun onPause() { enrollmentReviewUI?.cancel(); grantRecoveryUI?.cancel(); super.onPause() }
+    override fun onDestroy() { grantRecoveryUI?.cancel(); invalidate(); web.destroy(); super.onDestroy() }
 }
