@@ -1187,3 +1187,85 @@ for(const change of ['consent-reaccepted','permission-restored','revision-advanc
   assert.deepEqual(await f.activity.feed(f.b.user),other);
  });
 }
+
+// Supervised operator review is a server-internal ceremony, not an HTTP route.
+// All accounts, signing keys, handoffs and sessions in these tests are synthetic.
+async function supervisedReview(t){
+ const f=await syntheticStepsGrant(t),operator=await syntheticStepsOperator(origin);
+ const login=await f.login('independent-steps-operator@example.test'),operatorUser=await f.store.register(login.sid);
+ const participant=await f.store.bindStepsSession(f.a.sid);
+ const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+ const input={...f.a.request,platform:'healthkit',revision:0,publicKey:await crypto.subtle.exportKey('jwk',pair.publicKey)};
+ const handoff=operator.handoff(participant,input),fingerprint=(await operator.approve(participant,{...input,expiresAt:Date.now()+60000})).fingerprint;
+ const {stepsOperatorReview}=await import('../standalone/steps-operator-review.ts');
+ const settings={isolatedLab:true,enabled:true,operatorOwnerId:operatorUser.userId,trust:operator.trust};
+ const make=(db=f.db,options=settings)=>stepsOperatorReview(db,f.store,options);
+ const prepare=(review,proof=participant,sid=login.sid,packet=handoff,seen=fingerprint)=>review.prepare(sid,proof,{platform:'healthkit',handoff:packet,observedFingerprint:seen,confirmedLive:true});
+ const sign=async ticket=>operator.signBytes(ticket.signingBytes);
+ return {...f,participant,operator,operatorSid:login.sid,settings,make,prepare,sign,handoff,fingerprint};
+}
+test('supervised operator review requires independent live allowlisted operator and verified participant context',async t=>{
+ const f=await supervisedReview(t),review=f.make();
+ await assert.rejects(f.prepare(f.make(f.db,{...f.settings,enabled:false})));
+ await assert.rejects(f.prepare(f.make(f.db,{...f.settings,isolatedLab:false})));
+ await assert.rejects(f.prepare(review,f.participant,f.b.sid));
+ await assert.rejects(f.prepare(review,{...f.participant}));
+ await assert.rejects(f.prepare(review,await f.store.bindStepsSession(f.operatorSid)));
+ await assert.rejects(f.prepare(review,await f.store.bindStepsSession(f.b.sid)));
+ await assert.rejects(f.prepare(review,f.participant,f.operatorSid,f.handoff,'0'.repeat(64)));
+ await assert.rejects(review.prepare(f.operatorSid,f.participant,{platform:'healthkit',handoff:f.handoff,observedFingerprint:f.fingerprint,confirmedLive:false}));
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,0);
+ const ticket=await f.prepare(review),signature=await f.sign(ticket);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,0);
+ const receipt=await review.complete(f.operatorSid,ticket,signature);
+ assert.equal(receipt.version,f.a.request.version+1);
+ assert.equal(f.sql.prepare('SELECT owner_id FROM activity_steps_enrollments').get().owner_id,f.a.user.userId);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants').get().n,0);
+ await assert.rejects(review.complete(f.operatorSid,ticket,signature));
+});
+test('supervised operator ticket is instance bound, consumed once, signature checked and fails closed on account switch',async t=>{
+ const f=await supervisedReview(t),review=f.make();
+ const first=await f.prepare(review),signature=await f.sign(first);
+ await assert.rejects(review.complete(f.operatorSid,{...first},signature));
+ await assert.rejects(f.make().complete(f.operatorSid,first,signature));
+ await assert.rejects(review.complete(f.b.sid,first,signature));
+ await assert.rejects(review.complete(f.operatorSid,first,signature));
+ const second=await f.prepare(review);
+ await assert.rejects(review.complete(f.operatorSid,second,'0'.repeat(128)));
+ await assert.rejects(review.complete(f.operatorSid,second,await f.sign(second)));
+ const third=await f.prepare(review),thirdSignature=await f.sign(third);
+ const results=await Promise.allSettled([review.complete(f.operatorSid,third,thirdSignature),review.complete(f.operatorSid,third,thirdSignature)]);
+ assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,1);
+});
+for(const change of ['operator-revoked-before-completion','operator-revoked-at-write','participant-revision-at-write','participant-session-changed']){
+ test('supervised operator review rejects '+change,async t=>{
+  const f=await supervisedReview(t),operatorProof=await f.store.bindStepsSession(f.operatorSid);
+  let armed=false;
+  const revoke=()=>f.sql.prepare('UPDATE dc_auth_sessions SET revoked_at=? WHERE id_hash=?').run(Date.now(),operatorProof.sessionHash);
+  const db={...f.db,prepare(sql){
+   if(armed&&sql.includes('INSERT INTO activity_steps_enrollments')){
+    armed=false;
+    if(change==='operator-revoked-at-write')revoke();
+    if(change==='participant-revision-at-write')f.sql.prepare('UPDATE activity_connections SET revision=revision+1 WHERE id=?').run(f.a.request.connectionId);
+   }
+   return f.db.prepare(sql);
+  }};
+  const review=f.make(db),ticket=await f.prepare(review),signature=await f.sign(ticket);
+  if(change==='operator-revoked-before-completion')revoke();
+  if(change==='participant-session-changed')f.sql.prepare('UPDATE dc_auth_sessions SET version=version+1 WHERE id_hash=?').run(f.participant.sessionHash);
+  armed=true;
+  await assert.rejects(review.complete(f.operatorSid,ticket,signature));
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,0);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants').get().n,0);
+ });
+}
+test('supervised operator ticket can be cancelled or expire without registering a pin',async t=>{
+ const f=await supervisedReview(t),review=f.make();
+ const cancelled=await f.prepare(review);review.cancel(cancelled);
+ await assert.rejects(review.complete(f.operatorSid,cancelled,await f.sign(cancelled)));
+ const expiring=await f.prepare(review),signature=await f.sign(expiring);
+ const original=Date.now;Date.now=()=>original()+61000;
+ try{await assert.rejects(review.complete(f.operatorSid,expiring,signature));}finally{Date.now=original;}
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,0);
+});

@@ -270,6 +270,66 @@ try{
  await enroll(rAccount);
  assert.equal((await call('grant',stalePinClaim.body,nativeSession(rAccount.sid))).status,401);
  assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_background_grants WHERE owner_id=?').bind(rAccount.owner.userId).first()).n,0);
+ // Real D1 supervised internal ceremony: independently signed operator and
+ // participant proofs, with both sessions guarded at the atomic insert.
+ const {stepsOperatorReview}=await import('../standalone/steps-operator-review.ts');
+ const operatorEmail='supervised-operator@example.test',operatorChallenge=await auth.send(operatorEmail,operatorEmail);
+ const operatorLogin=await auth.verify(operatorChallenge.challenge,'123456'),operatorUser=await auth.register(operatorLogin.sid);
+ const independentOperatorProof=await auth.bindStepsSession(operatorLogin.sid);
+ const reviewSettings={isolatedLab:true,enabled:true,operatorOwnerId:operatorUser.userId,trust:operator.trust};
+ const reviewedAccount=await fixture('healthkit'),reviewParticipant=await auth.bindStepsSession(reviewedAccount.sid);
+ const reviewKey=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+ const reviewSource=(await activity.feed(reviewedAccount.owner)).connection;
+ const reviewInput={connectionId:reviewSource.id,generation:reviewSource.generation,platform:reviewSource.platform,
+  version:reviewSource.version,revision:reviewSource.revision,publicKey:await crypto.subtle.exportKey('jwk',reviewKey.publicKey),expiresAt:Date.now()+120000};
+ const liveDisplay={platform:reviewSource.platform,handoff:operator.handoff(reviewParticipant,reviewInput),
+  observedFingerprint:(await operator.approve(reviewParticipant,reviewInput)).fingerprint,confirmedLive:true};
+ const ceremony=stepsOperatorReview(db,auth,reviewSettings);
+ await assert.rejects(ceremony.prepare(reviewedAccount.sid,reviewParticipant,liveDisplay));
+ await assert.rejects(ceremony.prepare(operatorLogin.sid,{...reviewParticipant},liveDisplay));
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments WHERE owner_id=?').bind(reviewedAccount.owner.userId).first()).n,0);
+ const untouched=await activity.feed(b.owner);
+ let armed=false;
+ const racedReview=stepsOperatorReview({...db,prepare(sql){
+  const statement=db.prepare(sql);
+  if(!sql.includes('INSERT INTO activity_steps_enrollments'))return statement;
+  return {bind(...args){const bound=statement.bind(...args);return {async first(){
+   if(armed){armed=false;await db.prepare('UPDATE dc_auth_sessions SET revoked_at=? WHERE id_hash=?').bind(Date.now(),independentOperatorProof.sessionHash).run();}
+   return bound.first();
+  }};}};
+ }},auth,reviewSettings);
+ const goodTicket=await ceremony.prepare(operatorLogin.sid,reviewParticipant,liveDisplay);
+ const raceTicket=await racedReview.prepare(operatorLogin.sid,reviewParticipant,liveDisplay);
+ const raceSignature=await operator.signBytes(raceTicket.signingBytes);
+ armed=true;
+ await assert.rejects(racedReview.complete(operatorLogin.sid,raceTicket,raceSignature),err=>err.status===409);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments WHERE owner_id=?').bind(reviewedAccount.owner.userId).first()).n,0);
+ await assert.rejects(ceremony.complete(operatorLogin.sid,goodTicket,await operator.signBytes(goodTicket.signingBytes)));
+ // Independently configure a second synthetic operator after the first
+ // is revoked. The fixture provider creates unique subjects.
+ const opEmail='supervised-operator-2@example.test',opChallenge=await auth.send(opEmail,opEmail);
+ const opLogin=await auth.verify(opChallenge.challenge,'123456'),opUser=await auth.register(opLogin.sid);
+ const freshReview=stepsOperatorReview(db,auth,{...reviewSettings,operatorOwnerId:opUser.userId});
+ const freshTicket=await freshReview.prepare(opLogin.sid,await auth.bindStepsSession(reviewedAccount.sid),liveDisplay);
+ const approval=await operator.signBytes(freshTicket.signingBytes);
+ const supervisedResults=await Promise.allSettled([freshReview.complete(opLogin.sid,freshTicket,approval),freshReview.complete(opLogin.sid,freshTicket,approval)]);
+ assert.equal(supervisedResults.filter(x=>x.status==='fulfilled').length,1);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments WHERE owner_id=?').bind(reviewedAccount.owner.userId).first()).n,1);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_background_grants WHERE owner_id=?').bind(reviewedAccount.owner.userId).first()).n,0);
+ assert.deepEqual(await activity.feed(b.owner),untouched);
+ // Only a further valid device-key signature can activate the scoped grant.
+ // These are synthetic cryptographic/HTTP operations, never actual OS reads.
+ keyPairs.set(reviewedAccount.owner.userId,reviewKey.privateKey);
+ const supervisedClaim=await claim(reviewedAccount);
+ const syntheticReviewIP=headers=>({...headers,'cf-connecting-ip':'192.0.2.42'}); // separate synthetic rate bucket
+ assert.equal((await call('grant',supervisedClaim.body,syntheticReviewIP(nativeSession(b.sid)))).status,401);
+ assert.equal((await call('grant',supervisedClaim.body,syntheticReviewIP(nativeSession(reviewedAccount.sid)))).status,200);
+ const reviewFeed=await activity.feed(reviewedAccount.owner);
+ assert.deepEqual(reviewFeed.days,[]);
+ assert.equal((await call('release',{},syntheticReviewIP(bearer(supervisedClaim.token)))).status,200);
+ assert.equal((await call('snapshot',first,syntheticReviewIP(bearer(supervisedClaim.token)))).status,401);
+ assert.deepEqual(await activity.feed(b.owner),untouched);
+ console.log('PASS actual local D1 supervised operator ceremony: separate authenticated account, forged proof denial, operator logout at atomic insert, single-use detached approval, no grant at pin registration, separate device-key activation and release, no unrelated owner mutation.');
  console.log('PASS actual local D1 enrollment: runtime denies unregistered grant, reviewed key provisioning, atomic revocation during upload, rotation denies old proof, no observation mutation.');
  console.log('PASS actual local D1 read status and release: stale revision denial, Android permission loss, HealthKit privacy, atomic grant removal, previous totals preserved, rotated-token isolation and provider-outage release.');
  console.log('PASS actual local D1 HTTP: gated gateway, browser denial, signed digest-only handoff, concurrent single-use issuance, atomic failed rotation rollback, replay denial after release, exact Bearer upload on both platforms, owner injection/cookie denial, idempotency, isolated revoke.');

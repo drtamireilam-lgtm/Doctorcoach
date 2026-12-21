@@ -21,5 +21,5 @@ export async function syntheticStepsOperator(origin='https://staging.example.tes
    input.connectionId,input.generation,String(input.version),String(input.revision),fingerprint,session.ownerId].join('\n')).digest('hex');
   return ['DCSTEPS-PIN-1',x,y,binding].join('\n');
  }
- return {trust,approve,handoff,async reviewed(session,input){return {...input,handoff:handoff(session,input),approval:await approve(session,input)};}};
+ return {trust,approve,handoff,async signBytes(bytes){return Buffer.from(await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},pair.privateKey,bytes)).toString("hex");},async reviewed(session,input){return {...input,handoff:handoff(session,input),approval:await approve(session,input)};}};
 }
