@@ -471,7 +471,8 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const assessLoad=!!active&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps';
   const showLoad=assessLoad&&isNext&&!review.reviewAmount&&!syncBlocked;
   const editingTarget=showLoad&&draft.weightSource==='automatic'&&draft.actualRpe==null&&(targetInput.blocked||review.reviewTarget);
-  let pendingLoad=showLoad&&!editingTarget?pendingSetLoadStatus(item,index,loadContext,draft,incomingStep,incoming.stepSelected?'selected':'unknown'):null;
+  const assessPreview=()=>pendingSetLoadStatus(item,index,loadContext,draft,incomingStep,incoming.stepSelected?'selected':'unknown');
+  let pendingLoad=showLoad&&!editingTarget?assessPreview():null;
   // The projection includes device-only efforts, but leaves the next
   // weight untouched until the server confirms the performed sets.
   // Alternating exercises each have an open set, even when the guide
@@ -495,12 +496,15 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
       pendingLoad={state:'planned',recommendation:nextSetLoad(item,index-1,loadContext,stepKg).weight};
     }
   }
-  // The preceding effort may have changed while this preview was on the
-  // device. An incompatible automatic weight would be rejected on autosave.
-  // Offer the current estimate without replacing a possibly performed load.
-  const stalePreview=!syncBlocked&&!hasEarlierDraft&&!effortBlocked&&!reviewPending&&
-    pendingLoad?.state==='review'&&draft.weight!==saved.weight&&draft.weight!==null&&
-    saved.weightSource!=='manual'&&autosaveFailure!=='recovered-conflict';
+  // Offline status hides recommendations even for compatible previews.
+  // Check the projected effort separately so a disconnect cannot bypass
+  // review or force confirmation of an unchanged estimate.
+  const stalePreview=!hasEarlierDraft&&!effortBlocked&&!reviewPending&&autosaveFailure!=='recovered-conflict'&&
+    draft.weightSource==='automatic'&&draft.actualRpe==null&&draft.weight!==null&&
+    draft.weight!==saved.weight&&saved.weightSource!=='manual'&&
+    (syncBlocked
+      ?assessLoad&&!pendingSync&&index>0&&index===firstIncomplete&&assessPreview().state==='review'
+      :pendingLoad?.state==='review');
   const confirmLoad=confirmPainLoad||stalePreview;
   const saveBlocked=effortBlocked||amountInvalid||confirmLoad;
   const painRelevant=(active?.before??0)>0||(draft.painDuring??0)>0;

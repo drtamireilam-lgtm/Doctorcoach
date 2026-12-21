@@ -1188,8 +1188,10 @@ for(const mode of ['pending','queued','saved','other exercise','warmup','manual'
  });
 }
 
-for(const mode of ['refresh','keep','manual','reported','unchanged','cleared','conflict','rir']){
- test('recovered preview after an effort correction: '+mode,async t=>{
+for(const scenario of ['refresh','keep','manual','reported','unchanged','cleared','conflict','rir',
+ 'offline keep','offline refresh','offline unchanged','offline manual','offline reported','offline cleared','offline rir']){
+ const offline=scenario.startsWith('offline '),mode=scenario.replace('offline ','');
+ test('recovered preview after an effort correction: '+scenario,async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const base={weight:105,amount:8,weightSource:'automatic',actualRpe:null,done:false,targetRpe:8};
   const item={...training.defaultPrescription('bench'),occurrenceId:'a',sets:2,name:'Bench',targetRpe:8,effortScale:mode==='rir'?'rir':'rpe',
@@ -1205,6 +1207,10 @@ for(const mode of ['refresh','keep','manual','reported','unchanged','cleared','c
   const confirm=()=>draw().find(n=>n.props?.['data-confirm-performed-load'])?.props;
   const status=()=>draw().find(n=>n.props?.assessment).props;
   draw();await Promise.resolve();
+  if(offline){
+   draw();
+   controller.offline=true;
+  }
   if(['manual','reported','unchanged'].includes(mode)){
    assert.equal(confirm(),undefined);
    assert.equal(submit().disabled,false);
@@ -1223,7 +1229,12 @@ for(const mode of ['refresh','keep','manual','reported','unchanged','cleared','c
   await submit().onClick();
   assert.equal(writes.length,0);
   const keep=mode==='keep'||mode==='cleared';
-  assert.equal(status().assessment.recommendation,mode==='cleared'?null:95);
+  if(offline){
+   assert.ok(confirm());
+   assert.equal(status().assessment.recommendation,null);
+   if(!keep)controller.offline=false;
+  }
+  if(!controller.offline)assert.equal(status().assessment.recommendation,mode==='cleared'?null:95);
   if(keep)confirm().onClick();
   else{
    assert.equal(status().disabled,false);
