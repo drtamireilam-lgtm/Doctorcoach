@@ -23,13 +23,13 @@ test('native control codec and real TLS tests are included in both native build 
  assert.match(workflow,/StepsGrantControlTest\.swift/);
  assert.match(workflow,/StepsGrantControlTest\.java/);
  const fixture=read('./context_tls_fixture.py');
- assert.match(fixture,/grant_cookie_mismatch=0, grant_wrong_origin=0, grant_expired=0, grant_revision_changed=0, grant_cancel_before=0, release_invalid_token=0, release_wrong_origin=0, release_retry=2, control_sequence=2/);
+ assert.match(fixture,/grant_cookie_mismatch=0, grant_wrong_origin=0, grant_expired=0, grant_revision_changed=0, grant_cancel_before=0, release_invalid_token=0, release_wrong_origin=0, release_retry=2, release_cleanup_retry=2, control_sequence=2/);
  assert.match(fixture,/not self\.headers\.get_all\("Cookie"\) if expected_path == RELEASE/);
  assert.match(fixture,/\["Bearer " \+ TOKEN\] if expected_path == RELEASE/);
  assert.match(fixture,/hashlib\.sha256\(auth\[0\]\[7:\]\.encode\(\)\)\.hexdigest\(\)==expected_digest/);
  for(const file of ['./StepsContextHTTPTest.swift','../android/app/src/test/java/com/doctorcoach/mobile/StepsContextHTTPTest.kt']){
   const source=read(file);
-  for(const name of ['grant_ok','grant_bad_receipt','grant_redirect','grant_cookie_mismatch','grant_wrong_origin','grant_expired','grant_set_cookie','grant_conflict','release_ok','release_bad_receipt','release_redirect','release_set_cookie','release_invalid_token','release_wrong_origin','release_unauthorized','release_retry','control_sequence'])
+  for(const name of ['grant_ok','grant_bad_receipt','grant_redirect','grant_cookie_mismatch','grant_wrong_origin','grant_expired','grant_set_cookie','grant_conflict','release_ok','release_bad_receipt','release_redirect','release_set_cookie','release_invalid_token','release_wrong_origin','release_unauthorized','release_retry','release_cleanup_retry','control_sequence'])
    assert.ok(source.includes(name),name);
  }
 });

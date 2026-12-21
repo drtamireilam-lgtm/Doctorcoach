@@ -13,9 +13,14 @@ import java.io.File
 /** Exact OkHttp transport and ticket validation on host JVM; no OS/device claims. */
 class StepsContextHTTPTest {
     private class Memory(private var bytes: ByteArray?) : StepsGrantVault.Storage {
-        override fun read(): ByteArray? = bytes?.clone()
+        var failRead = false
+        var failClear = false
+        override fun read(): ByteArray? {
+            if (failRead) throw java.io.IOException("synthetic storage failure")
+            return bytes?.clone()
+        }
         override fun write(value: ByteArray) { bytes = value.clone() }
-        override fun clear() { bytes = null }
+        override fun clear() { if (failClear) throw java.io.IOException("synthetic storage failure"); bytes = null }
     }
     private val cookie = "11111111-1111-4111-8111-111111111111".repeat(2)
     private val other = "22222222-2222-4222-8222-222222222222".repeat(2)
@@ -125,10 +130,11 @@ class StepsContextHTTPTest {
         denied("grant_replay") { issue("grant_replay", replay) }
         assertTrue(replay.vault.prepareRelease(origins.getValue("grant_replay")) != null)
         val token = "dcsteps_" + "c".repeat(64)
-        fun releaseVault(name: String, secret: String = token): StepsGrantVault {
+        fun releaseMemory(name: String, secret: String = token): Memory {
             val record = listOf("steps-release-journal-v2", StepsClaimCodec.sha256(origins.getValue(name)), "d".repeat(64), secret).joinToString("\n")
-            return StepsGrantVault(Memory(record.toByteArray(Charsets.UTF_8)))
+            return Memory(record.toByteArray(Charsets.UTF_8))
         }
+        fun releaseVault(name: String, secret: String = token) = StepsGrantVault(releaseMemory(name, secret))
         val releasing = releaseVault("release_ok")
         val release = releasing.prepareRelease(origins.getValue("release_ok"))
         val acknowledgement = http("release_ok").releaseGrant(release, StepsContextCancellation())
@@ -145,7 +151,26 @@ class StepsContextHTTPTest {
             releaseVault("release_invalid_token", "invalid").prepareRelease(origins.getValue("release_invalid_token"))
             fail("invalid release journal accepted")
         } catch (_: IllegalStateException) {}
-        denied("release_wrong_origin") { http("release_wrong_origin").recoverGrant(releaseVault("release_ok"), true, StepsContextCancellation()) }
+        // The transport must redact raw vault/storage failures and never
+        // send requests when local recovery is not valid.
+        val wrongOriginMemory = releaseMemory("release_ok")
+        val wrongOriginVault = StepsGrantVault(wrongOriginMemory)
+        val wrongOriginRecord = wrongOriginMemory.read()!!
+        denied("release_wrong_origin") { http("release_wrong_origin").recoverGrant(wrongOriginVault, true, StepsContextCancellation()) }
+        assertTrue(wrongOriginRecord.contentEquals(wrongOriginMemory.read()!!))
+        val localHTTP = http("release_wrong_origin")
+        val localMemory = releaseMemory("release_wrong_origin")
+        val localVault = StepsGrantVault(localMemory)
+        val localRecord = localMemory.read()!!
+        denied("release_unconfirmed") { localHTTP.recoverGrant(localVault, false, StepsContextCancellation()) }
+        localMemory.failRead = true
+        denied("release_read_failure") { localHTTP.recoverGrant(localVault, true, StepsContextCancellation()) }
+        localMemory.failRead = false
+        val held = localVault.beginRecovery(origins.getValue("release_wrong_origin"), true)
+        denied("release_lease_held") { localHTTP.recoverGrant(localVault, true, StepsContextCancellation()) }
+        localVault.abandonRecovery(held)
+        assertTrue(localRecord.contentEquals(localMemory.read()!!))
+        denied("release_corrupt_journal") { http("release_invalid_token").recoverGrant(releaseVault("release_invalid_token", "invalid"), true, StepsContextCancellation()) }
         val stopBefore = StepsContextCancellation().apply { cancel() }
         denied("release_wrong_origin") { http("release_wrong_origin").recoverGrant(releaseVault("release_wrong_origin"), true, stopBefore) }
         val retryVault = releaseVault("release_retry")
@@ -156,6 +181,16 @@ class StepsContextHTTPTest {
         assertEquals(StepsContextHTTP.RecoveryResult.CONFIRMED, retryHTTP.recoverGrant(retryVault, true, StepsContextCancellation()))
         assertEquals(StepsContextHTTP.RecoveryResult.NO_LOCAL_JOURNAL, retryHTTP.recoverGrant(retryVault, true, StepsContextCancellation()))
         assertTrue(retryVault.prepareRelease(origins.getValue("release_retry")) == null)
+        val cleanupMemory = releaseMemory("release_cleanup_retry")
+        val cleanupVault = StepsGrantVault(cleanupMemory)
+        val cleanupRecord = cleanupMemory.read()!!
+        val cleanupHTTP = http("release_cleanup_retry")
+        cleanupMemory.failClear = true
+        denied("release_cleanup_failure") { cleanupHTTP.recoverGrant(cleanupVault, true, StepsContextCancellation()) }
+        assertTrue(cleanupRecord.contentEquals(cleanupMemory.read()!!))
+        cleanupMemory.failClear = false
+        assertEquals(StepsContextHTTP.RecoveryResult.CONFIRMED, cleanupHTTP.recoverGrant(cleanupVault, true, StepsContextCancellation()))
+        assertTrue(cleanupMemory.read() == null)
         val sequence = http("control_sequence")
         val ambiguous = prepare("control_sequence")
         denied("control_sequence") {

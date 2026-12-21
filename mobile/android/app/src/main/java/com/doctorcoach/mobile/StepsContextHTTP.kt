@@ -1,6 +1,7 @@
 package com.doctorcoach.mobile
 
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Authenticator
@@ -69,15 +70,23 @@ internal class StepsContextHTTP(private val origin: String) {
     // work is off the UI thread; the exclusive lease survives until finally.
     suspend fun recoverGrant(vault: StepsGrantVault, confirmed: Boolean,
                              cancellation: StepsContextCancellation): RecoveryResult = withContext(Dispatchers.IO) {
-        if (cancellation.isCancelled()) throw StepsContextPolicy.invalid()
-        val attempt = vault.beginRecovery(origin, confirmed) ?: return@withContext RecoveryResult.NO_LOCAL_JOURNAL
         try {
-            val receipt = releaseGrant(attempt.release, cancellation)
             if (cancellation.isCancelled()) throw StepsContextPolicy.invalid()
-            vault.finishRecovery(attempt, receipt)
-            RecoveryResult.CONFIRMED
-        } finally {
-            vault.abandonRecovery(attempt)
+            val attempt = vault.beginRecovery(origin, confirmed) ?: return@withContext RecoveryResult.NO_LOCAL_JOURNAL
+            try {
+                val receipt = releaseGrant(attempt.release, cancellation)
+                if (cancellation.isCancelled()) throw StepsContextPolicy.invalid()
+                vault.finishRecovery(attempt, receipt)
+                RecoveryResult.CONFIRMED
+            } finally {
+                vault.abandonRecovery(attempt)
+            }
+        } catch (cancelled: CancellationException) {
+            // Preserve structured coroutine cancellation.
+            throw cancelled
+        } catch (_: Exception) {
+            // Do not expose vault/storage-specific errors through transport.
+            throw StepsContextPolicy.invalid()
         }
     }
 

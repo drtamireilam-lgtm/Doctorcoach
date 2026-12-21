@@ -6,10 +6,12 @@ import Foundation
     static let cookie = String(repeating: "11111111-1111-4111-8111-111111111111", count: 2)
     final class Memory: StepsGrantVault.Storage {
         var bytes: Data?
+        var failRead = false, failClear = false
+        enum StorageFailure: Error { case synthetic }
         init(_ bytes: Data? = nil) { self.bytes=bytes }
-        func read() throws -> Data? { bytes }
+        func read() throws -> Data? { if failRead { throw StorageFailure.synthetic }; return bytes }
         func write(_ value: Data) throws { bytes=value }
-        func clear() throws { bytes=nil }
+        func clear() throws { if failClear { throw StorageFailure.synthetic }; bytes=nil }
     }
     static let other = String(repeating: "22222222-2222-4222-8222-222222222222", count: 2)
     enum Failure: Error { case assertion(String) }
@@ -126,9 +128,12 @@ import Foundation
         let token="dcsteps_"+String(repeating:"c",count:64)
         // Synthetic restart-only journals with known fixture credentials; the
         // actual transport accepts only a ticket bound to its configured origin.
-        func releaseVault(_ name: String, _ secret: String = "dcsteps_"+String(repeating:"c",count:64)) -> StepsGrantVault {
+        func releaseMemory(_ name: String, _ secret: String = "dcsteps_"+String(repeating:"c",count:64)) -> Memory {
             let record=["steps-release-journal-v2",StepsClaimCodec.sha256(origins[name]!),String(repeating:"d",count:64),secret].joined(separator:"\n")
-            return StepsGrantVault(storage:Memory(Data(record.utf8)))
+            return Memory(Data(record.utf8))
+        }
+        func releaseVault(_ name: String, _ secret: String = "dcsteps_"+String(repeating:"c",count:64)) -> StepsGrantVault {
+            StepsGrantVault(storage:releaseMemory(name,secret))
         }
         let releasing=releaseVault("release_ok")
         let release=try releasing.prepareRelease(origin:origins["release_ok"]!)!
@@ -146,7 +151,24 @@ import Foundation
             _ = try releaseVault("release_invalid_token","invalid").prepareRelease(origin:origins["release_invalid_token"]!)
             throw Failure.assertion("invalid release journal accepted")
         } catch StepsGrantVault.Failure.invalid {}
-        try await denied("release_wrong_origin") { _ = try await http("release_wrong_origin").recoverGrant(vault:releaseVault("release_ok"),confirmed:true,cancellation:StepsContextCancellation()) }
+        // Wrong origin must fail at the HTTP API with a redacted context
+        // failure (not a raw vault error) and keep the foreign journal intact.
+        let wrongOriginMemory=releaseMemory("release_ok"), wrongOriginVault=StepsGrantVault(storage:wrongOriginMemory)
+        let wrongOriginRecord=wrongOriginMemory.bytes
+        try await denied("release_wrong_origin") { _ = try await http("release_wrong_origin").recoverGrant(vault:wrongOriginVault,confirmed:true,cancellation:StepsContextCancellation()) }
+        try require(wrongOriginMemory.bytes == wrongOriginRecord,"foreign journal unchanged")
+        let localHTTP=try http("release_wrong_origin")
+        let localMemory=releaseMemory("release_wrong_origin"), localVault=StepsGrantVault(storage:localMemory)
+        let localRecord=localMemory.bytes
+        try await denied("release_unconfirmed") { _ = try await localHTTP.recoverGrant(vault:localVault,confirmed:false,cancellation:StepsContextCancellation()) }
+        localMemory.failRead=true
+        try await denied("release_read_failure") { _ = try await localHTTP.recoverGrant(vault:localVault,confirmed:true,cancellation:StepsContextCancellation()) }
+        localMemory.failRead=false
+        let held=try localVault.beginRecovery(origin:origins["release_wrong_origin"]!,confirmed:true)!
+        try await denied("release_lease_held") { _ = try await localHTTP.recoverGrant(vault:localVault,confirmed:true,cancellation:StepsContextCancellation()) }
+        localVault.abandonRecovery(held)
+        try require(localMemory.bytes==localRecord,"local failures retain journal")
+        try await denied("release_corrupt_journal") { _ = try await http("release_invalid_token").recoverGrant(vault:releaseVault("release_invalid_token","invalid"),confirmed:true,cancellation:StepsContextCancellation()) }
         let stopBefore=StepsContextCancellation(); stopBefore.cancel()
         try await denied("release_wrong_origin") { _ = try await http("release_wrong_origin").recoverGrant(vault:releaseVault("release_wrong_origin"),confirmed:true,cancellation:stopBefore) }
         // Capacity/temporary network failure is not acknowledgement. Recover
@@ -161,6 +183,16 @@ import Foundation
         let emptyResult=try await retryHTTP.recoverGrant(vault:retryVault,confirmed:true,cancellation:StepsContextCancellation())
         try require(emptyResult == .noLocalJournal,"empty local journal distinct from confirmation")
         try require(try retryVault.prepareRelease(origin:origins["release_retry"]!)==nil,"confirmed retry clears release journal")
+        // An affirmative server receipt is not success until protected
+        // storage cleanup completes. Retry uses the identical saved token.
+        let cleanupMemory=releaseMemory("release_cleanup_retry"), cleanupVault=StepsGrantVault(storage:cleanupMemory)
+        let cleanupRecord=cleanupMemory.bytes, cleanupHTTP=try http("release_cleanup_retry")
+        cleanupMemory.failClear=true
+        try await denied("release_cleanup_failure") { _ = try await cleanupHTTP.recoverGrant(vault:cleanupVault,confirmed:true,cancellation:StepsContextCancellation()) }
+        try require(cleanupMemory.bytes==cleanupRecord,"failed cleanup retains journal")
+        cleanupMemory.failClear=false
+        let cleanupResult=try await cleanupHTTP.recoverGrant(vault:cleanupVault,confirmed:true,cancellation:StepsContextCancellation())
+        try require(cleanupResult == .confirmed && cleanupMemory.bytes==nil,"retry cleanup confirmed")
         // Reuse the same client after a poisoned grant reply: release must
         // still contain only the scoped capability, not the original cookie.
         let sequence=try http("control_sequence"), ambiguous=try prepare("control_sequence")

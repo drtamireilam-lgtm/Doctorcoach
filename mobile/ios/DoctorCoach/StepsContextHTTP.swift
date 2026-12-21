@@ -61,13 +61,19 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
     func recoverGrant(vault: StepsGrantVault, confirmed: Bool,
                       cancellation: StepsContextCancellation) async throws -> RecoveryResult {
         try await withTaskCancellationHandler {
-            guard !cancellation.isCancelled, !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
-            guard let attempt=try vault.beginRecovery(origin:origin,confirmed:confirmed) else { return .noLocalJournal }
-            defer { vault.abandonRecovery(attempt) }
-            let receipt=try await releaseGrant(attempt.release,cancellation:cancellation)
-            guard !cancellation.isCancelled, !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
-            try vault.finishRecovery(attempt,receipt:receipt)
-            return .confirmed
+            do {
+                guard !cancellation.isCancelled, !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+                guard let attempt=try vault.beginRecovery(origin:origin,confirmed:confirmed) else { return .noLocalJournal }
+                defer { vault.abandonRecovery(attempt) }
+                let receipt=try await releaseGrant(attempt.release,cancellation:cancellation)
+                guard !cancellation.isCancelled, !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+                try vault.finishRecovery(attempt,receipt:receipt)
+                return .confirmed
+            } catch {
+                // Local vault validation/storage and remote failures all mean
+                // recovery is unconfirmed. Do not leak storage-specific errors.
+                throw StepsContextPolicy.Failure.invalid
+            }
         } onCancel: { cancellation.cancel() }
     }
     private static func wallMillis() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }

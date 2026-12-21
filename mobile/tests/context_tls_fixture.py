@@ -29,7 +29,7 @@ CONTROL_CASES = (
     "grant_wrong_origin", "grant_expired", "grant_set_cookie", "grant_conflict",
     "grant_replay", "grant_revision_changed", "grant_cancel_before",
     "release_ok", "release_bad_receipt", "release_redirect", "release_set_cookie",
-    "release_invalid_token", "release_wrong_origin", "release_unauthorized", "release_retry", "control_sequence",
+    "release_invalid_token", "release_wrong_origin", "release_unauthorized", "release_retry", "release_cleanup_retry", "control_sequence",
 )
 CASES = (
     "ok", "max_exact", "redirect_same", "redirect_cross", "unauthorized",
@@ -235,7 +235,7 @@ def run(directory, platform, command):
         result = subprocess.run(command, env=env, timeout=240)
         expected = {case: 1 for case in CASES}
         expected.update(set_cookie=2, cancel_early=0, hostname_mismatch=0, sink=0)
-        expected.update(grant_cookie_mismatch=0, grant_wrong_origin=0, grant_expired=0, grant_revision_changed=0, grant_cancel_before=0, release_invalid_token=0, release_wrong_origin=0, release_retry=2, control_sequence=2)
+        expected.update(grant_cookie_mismatch=0, grant_wrong_origin=0, grant_expired=0, grant_revision_changed=0, grant_cancel_before=0, release_invalid_token=0, release_wrong_origin=0, release_retry=2, release_cleanup_retry=2, control_sequence=2)
         with lock:
             for case, number in expected.items():
                 if counts[case] != number:
