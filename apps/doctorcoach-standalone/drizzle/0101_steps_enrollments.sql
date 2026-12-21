@@ -41,6 +41,9 @@ CREATE TRIGGER activity_steps_enrollment_source_change AFTER UPDATE OF owner_id,
 WHEN NEW.owner_id<>OLD.owner_id OR NEW.generation<>OLD.generation OR NEW.platform<>OLD.platform OR NEW.enabled<>1 OR NEW.status<>'connected'
 BEGIN
   DELETE FROM activity_steps_enrollments WHERE owner_id=OLD.owner_id AND connection_id=OLD.id;
+  -- Invalidate pending, not-yet-consumed operator approvals even if a direct
+  -- status change is later reversed. Ordinary API updates already bump version.
+  UPDATE activity_connections SET version=version+1 WHERE id=NEW.id AND version=OLD.version;
 END;
 CREATE TRIGGER activity_steps_enrollment_source_delete AFTER DELETE ON activity_connections
 BEGIN
@@ -50,14 +53,18 @@ CREATE TRIGGER activity_steps_enrollment_consent_insert AFTER INSERT ON user_con
 WHEN NEW.consent_id IN ('terms','privacy','health','team')
 BEGIN
   DELETE FROM activity_steps_enrollments WHERE owner_id=NEW.user_id;
+  -- Reconsent must not restore a pending approval signed before withdrawal.
+  UPDATE activity_connections SET version=version+1 WHERE owner_id=NEW.user_id AND enabled=1;
 END;
 CREATE TRIGGER activity_steps_enrollment_consent_update AFTER UPDATE ON user_consents
 WHEN OLD.consent_id IN ('terms','privacy','health','team') OR NEW.consent_id IN ('terms','privacy','health','team')
 BEGIN
   DELETE FROM activity_steps_enrollments WHERE owner_id IN (OLD.user_id,NEW.user_id);
+  UPDATE activity_connections SET version=version+1 WHERE owner_id IN (OLD.user_id,NEW.user_id) AND enabled=1;
 END;
 CREATE TRIGGER activity_steps_enrollment_consent_delete AFTER DELETE ON user_consents
 WHEN OLD.consent_id IN ('terms','privacy','health','team')
 BEGIN
   DELETE FROM activity_steps_enrollments WHERE owner_id=OLD.user_id;
+  UPDATE activity_connections SET version=version+1 WHERE owner_id=OLD.user_id AND enabled=1;
 END;

@@ -6,10 +6,18 @@ on:
       - lab/automatic-steps-background
     paths:
       - 'mobile/**'
+      - 'apps/doctorcoach-standalone/standalone/steps-*.ts'
+      - 'apps/doctorcoach-standalone/drizzle/010*_steps_*.sql'
+      - 'apps/doctorcoach-standalone/tests/steps-*.mjs'
+      - 'apps/doctorcoach-standalone/tests/standalone-auth.test.mjs'
       - '.github/workflows/native-steps-build.yml'
   pull_request:
     paths:
       - 'mobile/**'
+      - 'apps/doctorcoach-standalone/standalone/steps-*.ts'
+      - 'apps/doctorcoach-standalone/drizzle/010*_steps_*.sql'
+      - 'apps/doctorcoach-standalone/tests/steps-*.mjs'
+      - 'apps/doctorcoach-standalone/tests/standalone-auth.test.mjs'
       - '.github/workflows/native-steps-build.yml'
   workflow_dispatch:
 

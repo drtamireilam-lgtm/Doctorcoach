@@ -3,27 +3,13 @@ import type {authStore,StepsSessionProof} from './auth-store.ts';
 import type {StepsNativePin} from './steps-native-proof.ts';
 import type {ActivityPlatform} from '../lib/activity.ts';
 import {healthConsentGuard} from '../lib/consent-server.ts';
+import {canonicalStepsPublicKey,verifyStepsOperatorApproval,type StepsOperatorTrust,type StepsOperatorApproval} from './steps-operator-approval.ts';
 
 export const stepsDbNow="(CAST(strftime('%s','now') AS INTEGER)*1000+CAST(substr(strftime('%f','now'),4,3) AS INTEGER))";
 type Auth=Pick<ReturnType<typeof authStore>,'stepsSessionGuard'>;
 type Row={id:string;owner_id:string;session_hash:string;connection_id:string;generation:string;platform:ActivityPlatform;public_x:string;public_y:string;expires_at:number};
 export type EnrolledPin=StepsNativePin&Readonly<{id:string;sessionHash:string;connectionId:string;generation:string}>;
 const isId=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=128;
-
-async function canonicalPublicKey(key:JsonWebKey){
- if(!key||key.kty!=='EC'||key.crv!=='P-256'||key.d!==undefined||
-    (key.alg!==undefined&&key.alg!=='ES256')||
-    typeof key.x!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(key.x)||
-    typeof key.y!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(key.y))throw new AuthFailure(400);
- try{
-  // Validate the curve point and canonical coordinate encoding; alternate
-  // encodings cannot evade the database's cross-owner key uniqueness.
-  const imported=await crypto.subtle.importKey('jwk',{kty:'EC',crv:'P-256',x:key.x,y:key.y,ext:true},{name:'ECDSA',namedCurve:'P-256'},true,['verify']);
-  const canonical=await crypto.subtle.exportKey('jwk',imported);
-  if(canonical.x!==key.x||canonical.y!==key.y)throw new Error('noncanonical');
-  return {x:key.x,y:key.y};
- }catch{throw new AuthFailure(400);}
-}
 
 export function stepsEnrollmentPredicate(pin:EnrolledPin){
  return {sql:`EXISTS(SELECT 1 FROM activity_steps_enrollments e WHERE e.id=? AND e.owner_id=? AND e.session_hash=? AND e.connection_id=? AND e.generation=? AND e.platform=? AND e.public_x=? AND e.public_y=? AND e.expires_at=? AND e.expires_at>${stepsDbNow})`,
@@ -32,17 +18,24 @@ export function stepsEnrollmentPredicate(pin:EnrolledPin){
 
 // INTERNAL trust boundary: only a controlled LAB operator workflow may call
 // provision, after independent verification of the actual owner, device/key
-// fingerprint and explicit local consent. A boolean in a browser payload is
-// NOT such verification. No HTTP or generic bridge registration is provided.
-export function stepsEnrollmentStore(db:D1Database,auth:Auth){
+// fingerprint and explicit local consent. A signed approval from an independently
+// configured operator key is mandatory, not a caller-supplied boolean. No HTTP
+// or generic bridge registration is provided; runtime stores have no trust key.
+export function stepsEnrollmentStore(db:D1Database,auth:Auth,operatorTrust?:StepsOperatorTrust){
+ const trust=operatorTrust?Object.freeze({origin:operatorTrust.origin,publicKey:Object.freeze({...operatorTrust.publicKey})}):undefined;
  return {
-  async provision(session:StepsSessionProof,input:Readonly<{reviewed:boolean;consent:boolean;consentRevision:string;connectionId:string;generation:string;version:number;platform:ActivityPlatform;publicKey:JsonWebKey;expiresAt:number}>){
-   if(input.reviewed!==true||input.consent!==true||input.consentRevision!=='steps-background-v1'||
+  async provision(session:StepsSessionProof,request:Readonly<{approval:StepsOperatorApproval;consent:boolean;consentRevision:string;connectionId:string;generation:string;version:number;revision:number;platform:ActivityPlatform;publicKey:JsonWebKey;expiresAt:number}>){
+   // Snapshot caller fields before any asynchronous verification. No operator
+   // trust configured means provisioning is unavailable in the runtime store.
+   if(!trust||!request?.approval)throw new AuthFailure(401);
+   const input=Object.freeze({...request,publicKey:Object.freeze({...request.publicKey}),approval:Object.freeze({...request.approval})});
+   if(input.consent!==true||input.consentRevision!=='steps-background-v1'||
       !isId(input.connectionId)||!isId(input.generation)||
       !Number.isSafeInteger(input.version)||input.version<1||input.version>=2147483647||
+      !Number.isSafeInteger(input.revision)||input.revision<0||input.revision>=2147483647||
       !Number.isSafeInteger(input.expiresAt)||(input.platform!=='healthkit'&&input.platform!=='health_connect'))throw new AuthFailure(400);
-   const owner=session.ownerId,key=await canonicalPublicKey(input.publicKey),id=crypto.randomUUID();
-   const s=auth.stepsSessionGuard(session,owner),consent=healthConsentGuard(owner);
+   const owner=session.ownerId,s=auth.stepsSessionGuard(session,owner),consent=healthConsentGuard(owner);
+   const key=await canonicalStepsPublicKey(input.publicKey),deadline=await verifyStepsOperatorApproval(trust,session,input,key,input.approval,Date.now()),id=crypto.randomUUID();
    // Bounded cleanup of stale pins, including logged-out/expired parent sessions.
    // No activity data or unrelated token is touched.
    await db.prepare(`DELETE FROM activity_steps_enrollments WHERE id IN (
@@ -52,15 +45,16 @@ export function stepsEnrollmentStore(db:D1Database,auth:Auth){
      (id,owner_id,session_hash,connection_id,generation,platform,public_x,public_y,created_at,expires_at)
      SELECT ?,c.owner_id,a.id_hash,c.id,c.generation,c.platform,?,?,${stepsDbNow},MIN(?,a.expires_at)
      FROM activity_connections c JOIN dc_auth_sessions a ON a.id_hash=?
-     WHERE c.owner_id=? AND c.id=? AND c.generation=? AND c.platform=? AND c.version=? AND c.enabled=1 AND c.status='connected'
+     WHERE c.owner_id=? AND c.id=? AND c.generation=? AND c.platform=? AND c.version=? AND c.revision=? AND c.enabled=1 AND c.status='connected'
      AND ?>${stepsDbNow} AND ?<=${stepsDbNow}+3600000
+     AND ?>${stepsDbNow} AND ?<=${stepsDbNow}+120000
      AND NOT EXISTS(SELECT 1 FROM activity_steps_enrollments e WHERE e.public_x=? AND e.public_y=? AND e.owner_id<>c.owner_id)
      AND (${s.sql}) AND (${consent.sql})
      ON CONFLICT(owner_id) DO UPDATE SET id=excluded.id,session_hash=excluded.session_hash,connection_id=excluded.connection_id,
        generation=excluded.generation,platform=excluded.platform,public_x=excluded.public_x,public_y=excluded.public_y,
        created_at=excluded.created_at,expires_at=excluded.expires_at RETURNING id,expires_at`)
-    .bind(id,key.x,key.y,input.expiresAt,session.sessionHash,owner,input.connectionId,input.generation,input.platform,input.version,
-     input.expiresAt,input.expiresAt,key.x,key.y,...s.args,...consent.args).first<{id:string;expires_at:number}>();
+    .bind(id,key.x,key.y,input.expiresAt,session.sessionHash,owner,input.connectionId,input.generation,input.platform,input.version,input.revision,
+     input.expiresAt,input.expiresAt,deadline,deadline,key.x,key.y,...s.args,...consent.args).first<{id:string;expires_at:number}>();
    if(!row)throw new AuthFailure(409);
    return {id:row.id,expiresAt:row.expires_at,version:input.version+1};
   },

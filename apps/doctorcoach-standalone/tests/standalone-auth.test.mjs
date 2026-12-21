@@ -11,6 +11,7 @@ import {supabaseProvider} from '../standalone/provider.ts';
 import {defaultPrescription} from '../lib/training.ts';
 import {nextSetLoad,setEstimated1RM} from '../lib/set-load.ts';
 import {isStaff} from '../lib/staff.ts';
+import {syntheticStepsOperator} from './steps-operator-fixture.mjs';
 const schema=await readFile(new URL('../standalone/migrations/0001_identity.sql',import.meta.url),'utf8');
 const origin='https://staging.example.test',issuer='https://auth.example.test/auth/v1',legacyIssuer='sites:synthetic-old';
 async function setup(t){const f=platform(t);f.sql.exec(schema);let time=Date.now(),seq=0,refreshes=0;const tokens=new Map(),codes=new Map(),revoked=new Set();
@@ -558,12 +559,12 @@ async function stepsHttpFixture(t,settings={isolatedStaging:true,stepsBackground
   pins.push({ownerId:a.user.userId,platform,publicKey:await crypto.subtle.exportKey('jwk',key.publicKey),expiresAt:f.now()+7200000});
  }
  const {stepsEnrollmentStore}=await import('../standalone/steps-enrollments.ts');
- const enrollment=stepsEnrollmentStore(f.db,f.store);
+ const operator=await syntheticStepsOperator(origin),enrollment=stepsEnrollmentStore(f.db,f.store,operator.trust);
  const enroll=async(account=f.a)=>{
   const current=(await f.activity.feed(account.user)).connection;
   const pin=pins.find(p=>p.ownerId===account.user.userId&&p.platform===current.platform);
   const session=await f.store.bindStepsSession(account.sid);
-  return enrollment.provision(session,{...account.request,connectionId:current.id,generation:current.generation,version:current.version,platform:current.platform,publicKey:pin.publicKey,expiresAt:f.now()+(enrollmentOptions.duration??1800000),reviewed:true});
+  return enrollment.provision(session,await operator.reviewed(session,{...account.request,connectionId:current.id,generation:current.generation,version:current.version,revision:current.revision,platform:current.platform,publicKey:pin.publicKey,expiresAt:f.now()+(enrollmentOptions.duration??1800000)}));
  };
  if(enrollmentOptions.seed!==false)for(const account of [f.a,f.b])account.request.version=(await enroll(account)).version;
  const db={...f.db,async batch(statements){return (await f.db.batch(statements)).map(result=>({meta:{changes:Number(result.changes)}}));}};
@@ -879,11 +880,11 @@ test('native status and release have bounded bodies and independent rate limits'
 
 test('trusted LAB enrollment binds the reviewed key to live owner, session and exact source, rotates atomically',async t=>{
  const f=await syntheticStepsGrant(t),{stepsEnrollmentStore}=await import('../standalone/steps-enrollments.ts');
- const store=stepsEnrollmentStore(f.db,f.store),pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+ const operator=await syntheticStepsOperator(origin),store=stepsEnrollmentStore(f.db,f.store,operator.trust),pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
  const publicKey=await crypto.subtle.exportKey('jwk',pair.publicKey),session=await f.store.bindStepsSession(f.a.sid);
- const args={...f.a.request,platform:'healthkit',publicKey,expiresAt:f.now()+120000,reviewed:true};
+ const args=await operator.reviewed(session,{...f.a.request,platform:'healthkit',revision:0,publicKey,expiresAt:f.now()+120000});
  const before=await f.activity.feed(f.a.user);
- for(const payload of [{...args,reviewed:false},{...args,publicKey:{...publicKey,d:'private'}},{...args,expiresAt:f.now()-1},{...args,connectionId:f.b.request.connectionId},{...args,generation:f.b.request.generation}]){
+ for(const payload of [{...args,consent:false},{...args,publicKey:{...publicKey,d:'private'}},{...args,expiresAt:f.now()-1},{...args,connectionId:f.b.request.connectionId},{...args,generation:f.b.request.generation}]){
   await assert.rejects(store.provision(session,payload));
  }
  assert.deepEqual(await f.activity.feed(f.a.user),before);
@@ -892,11 +893,12 @@ test('trusted LAB enrollment binds the reviewed key to live owner, session and e
  assert.equal((await store.find(session,'healthkit',args.connectionId,args.generation)).id,pin.id);
  assert.equal(await store.find(await f.store.bindStepsSession(f.b.sid),'healthkit',args.connectionId,args.generation),null);
  const b=await f.store.bindStepsSession(f.b.sid);
- await assert.rejects(store.provision(b,{...args,...f.b.request}),e=>e.status===409);
+ await assert.rejects(store.provision(b,{...args,...f.b.request}),e=>e.status===401);
+ await assert.rejects(store.provision(b,await operator.reviewed(b,{...args,...f.b.request})),e=>e.status===409);
  assert.equal((await store.find(session,'healthkit',args.connectionId,args.generation)).id,pin.id);
  await assert.rejects(store.provision(session,args));
  assert.equal((await f.activity.feed(f.a.user)).connection.revision,before.connection.revision);
- const replacement=await store.provision(session,{...args,version:pin.version});
+ const replacement=await store.provision(session,await operator.reviewed(session,{...args,version:pin.version}));
  assert.notEqual(replacement.id,pin.id);
  await assert.rejects(store.revoke(session,pin.id),e=>e.status===409);
  await store.revoke(session,replacement.id);
@@ -905,9 +907,9 @@ test('trusted LAB enrollment binds the reviewed key to live owner, session and e
 test('LAB enrollment fails closed after permission, source or consent changes and cannot resurrect',async t=>{
  const {stepsEnrollmentStore}=await import('../standalone/steps-enrollments.ts');
  for(const change of ['status','generation','consent','delete']){
-  const f=await syntheticStepsGrant(t),store=stepsEnrollmentStore(f.db,f.store),session=await f.store.bindStepsSession(f.a.sid);
+  const f=await syntheticStepsGrant(t),operator=await syntheticStepsOperator(origin),store=stepsEnrollmentStore(f.db,f.store,operator.trust),session=await f.store.bindStepsSession(f.a.sid);
   const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
-  const args={...f.a.request,platform:'healthkit',publicKey:await crypto.subtle.exportKey('jwk',pair.publicKey),expiresAt:f.now()+120000,reviewed:true};
+  const args=await operator.reviewed(session,{...f.a.request,platform:'healthkit',revision:0,publicKey:await crypto.subtle.exportKey('jwk',pair.publicKey),expiresAt:f.now()+120000});
   const pin=await store.provision(session,args);
   if(change==='status'){f.sql.prepare("UPDATE activity_connections SET status='error' WHERE owner_id=?").run(f.a.user.userId);f.sql.prepare("UPDATE activity_connections SET status='connected' WHERE owner_id=?").run(f.a.user.userId);}
   if(change==='generation')f.sql.prepare("UPDATE activity_connections SET generation='new' WHERE owner_id=?").run(f.a.user.userId);
@@ -1068,3 +1070,77 @@ test('native bearer HTTP treats a blocked identity as terminal and an actual pro
  const blocked=await call();assert.equal(blocked.status,401);privateStepsReply(blocked);
  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_step_days').get().n,0);
 });
+
+test('operator approval is mandatory; unchecked reviewed boolean cannot provision or change source',async t=>{
+ const f=await syntheticStepsGrant(t),{stepsEnrollmentStore}=await import('../standalone/steps-enrollments.ts');
+ const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+ const session=await f.store.bindStepsSession(f.a.sid),before=await f.activity.feed(f.a.user);
+ const args={...f.a.request,platform:'healthkit',revision:before.connection.revision,publicKey:await crypto.subtle.exportKey('jwk',pair.publicKey),expiresAt:f.now()+120000,reviewed:true};
+ await assert.rejects(stepsEnrollmentStore(f.db,f.store).provision(session,args),e=>e.status===401);
+ assert.deepEqual(await f.activity.feed(f.a.user),before);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,0);
+});
+
+test('signed operator approval binds audience, key fingerprint, session, owner, source, revision and deadline',async t=>{
+ const f=await syntheticStepsGrant(t),{stepsEnrollmentStore}=await import('../standalone/steps-enrollments.ts');
+ const operator=await syntheticStepsOperator(origin),otherOperator=await syntheticStepsOperator(origin);
+ const store=stepsEnrollmentStore(f.db,f.store,operator.trust);
+ const session=await f.store.bindStepsSession(f.a.sid),other=await f.store.bindStepsSession(f.b.sid);
+ const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+ const publicKey=await crypto.subtle.exportKey('jwk',pair.publicKey);
+ const input={...f.a.request,platform:'healthkit',revision:0,publicKey,expiresAt:Date.now()+240000};
+ const args=await operator.reviewed(session,input),before=await f.activity.feed(f.a.user),bBefore=await f.activity.feed(f.b.user);
+ for(const altered of [
+  {...args,approval:undefined},{...args,approval:{...args.approval,signature:'0'.repeat(128)}},
+  {...args,approval:{...args.approval,signature:args.approval.signature+'\n'}},
+  {...args,approval:{...args.approval,deadline:args.approval.deadline+1}},
+  {...args,approval:{...args.approval,extra:true}},
+  {...args,approval:await otherOperator.approve(session,input)},
+  {...args,approval:await operator.approve(session,input,{fingerprint:'0'.repeat(64)})},
+  {...args,approval:await operator.approve(session,input,{deadline:Date.now()-1})},
+  {...args,approval:await operator.approve(session,input,{deadline:Date.now()+121000})},
+  {...args,platform:'health_connect'},{...args,version:args.version+1},{...args,revision:1},
+  {...args,connectionId:f.b.request.connectionId},{...args,generation:f.b.request.generation},
+  {...args,expiresAt:args.expiresAt+1},{...args,publicKey:otherOperator.trust.publicKey}
+ ])await assert.rejects(store.provision(session,altered),e=>e.status===401);
+ const wrongOrigin=stepsEnrollmentStore(f.db,f.store,{...operator.trust,origin:'https://different.example.test'});
+ await assert.rejects(wrongOrigin.provision(session,args),e=>e.status===401);
+ await assert.rejects(store.provision(other,args),e=>e.status===401);
+ const selfKey={...input,publicKey:operator.trust.publicKey};
+ await assert.rejects(store.provision(session,await operator.reviewed(session,selfKey)),e=>e.status===401);
+ assert.deepEqual(await f.activity.feed(f.a.user),before);assert.deepEqual(await f.activity.feed(f.b.user),bBefore);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,0);
+ // Actual one-use source version, not just a signature timestamp.
+ const attempts=await Promise.allSettled([store.provision(session,args),store.provision(session,args)]);
+ assert.equal(attempts.filter(r=>r.status==='fulfilled').length,1);
+ assert.equal(attempts.filter(r=>r.status==='rejected'&&r.reason.status===409).length,1);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,1);
+ assert.equal((await f.activity.feed(f.a.user)).connection.revision,0);
+ assert.deepEqual(await f.activity.feed(f.b.user),bBefore);
+});
+
+for(const change of ['consent-reaccepted','permission-restored','revision-advanced']){
+ test('signed operator approval cannot provision after '+change+' between signature and SQL',async t=>{
+  const f=await syntheticStepsGrant(t),{stepsEnrollmentStore}=await import('../standalone/steps-enrollments.ts');
+  const operator=await syntheticStepsOperator(origin),session=await f.store.bindStepsSession(f.a.sid);
+  const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+  const input=await operator.reviewed(session,{...f.a.request,platform:'healthkit',revision:0,publicKey:await crypto.subtle.exportKey('jwk',pair.publicKey),expiresAt:Date.now()+120000});
+  const other=await f.activity.feed(f.b.user);
+  let inject=true;
+  const raced={...f.db,prepare(sql){
+   if(inject&&sql.includes('INSERT INTO activity_steps_enrollments')){
+    inject=false;
+    if(change==='consent-reaccepted'){
+     for(const accepted of [0,1])f.sql.prepare("UPDATE user_consents SET accepted=? WHERE user_id=? AND consent_id='health'").run(accepted,f.a.user.userId);
+    }else if(change==='permission-restored'){
+     for(const status of ['permission-required','connected'])f.sql.prepare('UPDATE activity_connections SET status=? WHERE id=?').run(status,f.a.request.connectionId);
+    }else f.sql.prepare('UPDATE activity_connections SET revision=revision+1 WHERE id=?').run(f.a.request.connectionId);
+   }
+   return f.db.prepare(sql);
+  }};
+  await assert.rejects(stepsEnrollmentStore(raced,f.store,operator.trust).provision(session,input),e=>e.status===409);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,0);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_step_days').get().n,0);
+  assert.deepEqual(await f.activity.feed(f.b.user),other);
+ });
+}

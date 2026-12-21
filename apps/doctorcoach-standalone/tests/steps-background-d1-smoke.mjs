@@ -12,6 +12,7 @@ import {stepsEnrollmentStore} from '../standalone/steps-enrollments.ts';
 import {activityStore} from '../lib/activity-store.ts';
 import {CONSENT_REVISION} from '../lib/intake.ts';
 import {digest} from '../standalone/crypto.ts';
+import {syntheticStepsOperator} from './steps-operator-fixture.mjs';
 
 // Manual integration smoke, intentionally not part of the fast SQLite test glob.
  // node --experimental-strip-types tests/steps-background-d1-smoke.mjs
@@ -81,12 +82,12 @@ try{
  // Route through the real gateway into actual local D1, with the opt-in
  // enabled only for this in-process synthetic isolated LAB fixture.
  const c=await fixture('healthkit'),e=await fixture('healthkit');
- const keyPairs=new Map(),enrollment=stepsEnrollmentStore(db,auth);
+ const keyPairs=new Map(),operator=await syntheticStepsOperator(settings.origin),enrollment=stepsEnrollmentStore(db,auth,operator.trust);
  async function enroll(account){
   const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
   keyPairs.set(account.owner.userId,pair.privateKey);
   const session=await auth.bindStepsSession(account.sid),connection=(await activity.feed(account.owner)).connection;
-  return enrollment.provision(session,{...account.req,version:connection.version,platform:connection.platform,publicKey:await crypto.subtle.exportKey('jwk',pair.publicKey),expiresAt:Date.now()+1800000,reviewed:true});
+  return enrollment.provision(session,await operator.reviewed(session,{...account.req,version:connection.version,revision:connection.revision,platform:connection.platform,publicKey:await crypto.subtle.exportKey('jwk',pair.publicKey),expiresAt:Date.now()+1800000}));
  }
  const gateway=authGateway(db,provider,{...settings,isolatedStaging:true,stepsBackgroundApiEnabled:true});
  const call=(op,body,headers)=>gateway.handle(new Request(settings.origin+'/api/native-steps/'+op,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)}),async()=>{throw Error('Steps request escaped the dedicated gateway');});
@@ -147,6 +148,36 @@ try{
  tokens.set(replacement.access_token,{claims:{issuer:provider.issuer,subject,authenticatedAt:Date.now(),expiresAt:replacement.expires_at},email});
  const reauth=await auth.acceptOAuth(replacement);assert.equal(reauth.user.userId,e.owner.userId);e.sid=reauth.sid;
  console.log('PASS actual local D1 native context: live cookie scope, browser denial, source loss, logout race, account isolation, no enrollment.');
+ // The operator is an independent synthetic signer, never the device signer.
+ // Exercise actual D1 trigger/SQL semantics with a pending (not yet used)
+ // approval and a consent loss/reacceptance before its guarded INSERT.
+ const opAccount=await fixture('healthkit'),opSession=await auth.bindStepsSession(opAccount.sid);
+ const opKey=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+ const opPublic=await crypto.subtle.exportKey('jwk',opKey.publicKey);
+ const opIntent=async()=>{
+  const conn=(await activity.feed(opAccount.owner)).connection;
+  return {...opAccount.req,platform:conn.platform,version:conn.version,revision:conn.revision,publicKey:opPublic,expiresAt:Date.now()+120000};
+ };
+ const stale=await operator.reviewed(opSession,await opIntent());
+ await assert.rejects(stepsEnrollmentStore(db,auth).provision(opSession,stale),e=>e.status===401);
+ await assert.rejects(enrollment.provision(opSession,{...stale,approval:{...stale.approval,signature:'0'.repeat(128)}}),e=>e.status===401);
+ for(const accepted of [0,1])await db.prepare("UPDATE user_consents SET accepted=? WHERE user_id=? AND consent_id='health'").bind(accepted,opAccount.owner.userId).run();
+ const otherBefore=await activity.feed(c.owner);
+ await assert.rejects(enrollment.provision(opSession,stale),e=>e.status===409);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments WHERE owner_id=?').bind(opAccount.owner.userId).first()).n,0);
+ const lostPermission=await operator.reviewed(opSession,await opIntent());
+ for(const status of ['permission-required','connected'])await db.prepare('UPDATE activity_connections SET status=? WHERE id=?').bind(status,opAccount.c.id).run();
+ await assert.rejects(enrollment.provision(opSession,lostPermission),e=>e.status===409);
+ const fresh=await operator.reviewed(opSession,await opIntent());
+ const concurrent=await Promise.allSettled([enrollment.provision(opSession,fresh),enrollment.provision(opSession,fresh)]);
+ assert.equal(concurrent.filter(x=>x.status==='fulfilled').length,1);
+ assert.equal(concurrent.filter(x=>x.status==='rejected'&&x.reason.status===409).length,1);
+ const approved=concurrent.find(x=>x.status==='fulfilled').value;
+ assert.equal((await activity.feed(opAccount.owner)).connection.revision,0);
+ assert.deepEqual(await activity.feed(c.owner),otherBefore);
+ await enrollment.revoke(opSession,approved.id);
+ console.log('PASS actual local D1 independent signed operator approval: missing trust/signature denied, consent and permission restore invalidate pending receipt, concurrent replay denied, no cross-owner or revision mutation.');
+
  for(const account of [c,e,b])await enroll(account);
  const signed=await claim(c);
  assert.equal((await call('grant',signed.body,session(c.sid))).status,403);
