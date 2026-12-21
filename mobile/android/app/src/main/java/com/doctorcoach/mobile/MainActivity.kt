@@ -104,5 +104,12 @@ class MainActivity: ComponentActivity() {
             pendingPermission = perform; permissionLauncher.launch(reader.permissions)
         } else perform()
     }
+    // Reserved for a future explicit native enrollment/consent UI. Never call
+    // this from receive(), health reads, or background work.
+    private suspend fun resolveNativeStepsContext(): StepsContextPolicy.Context {
+        val account = scope ?: throw StepsContextPolicy.invalid()
+        val ticket = epoch
+        return StepsContextTransport().resolve(web, lifecycle) { epoch == ticket && scope == account }
+    }
     override fun onDestroy() { invalidate(); web.destroy(); super.onDestroy() }
 }

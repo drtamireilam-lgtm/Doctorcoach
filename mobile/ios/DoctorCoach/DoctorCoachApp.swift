@@ -59,6 +59,15 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             emit(result, ticket: ticket)
         }
     }
+    // Reserved for a future explicit native enrollment/consent UI. Never call
+    // this from userContentController, health reads, or background work.
+    @MainActor private func resolveNativeStepsContext() async throws -> StepsContextPolicy.Context {
+        guard let activeWeb = web, let account = scope else { throw StepsContextPolicy.Failure.invalid }
+        let ticket = epoch
+        return try await StepsContextTransport().resolve(web: activeWeb) {
+            self.epoch == ticket && self.scope == account && self.web === activeWeb
+        }
+    }
     @MainActor func emit(_ result: [String: Any], ticket: Int) {
         guard epoch == ticket, scope == result["accountScope"] as? String, trusted(web?.url),
               let bytes = try? JSONSerialization.data(withJSONObject: result), let json = String(data: bytes, encoding: .utf8) else { return }

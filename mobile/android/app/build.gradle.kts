@@ -13,4 +13,5 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.health.connect:connect-client:1.1.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0") // dedicated no-cookie, no-redirect native steps context client
 }

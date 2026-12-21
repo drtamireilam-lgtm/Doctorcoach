@@ -46,6 +46,10 @@ jobs:
         run: |
           swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsGrantVault.swift mobile/tests/StepsGrantVaultPolicy.swift -o "$RUNNER_TEMP/steps-vault-swift"
           "$RUNNER_TEMP/steps-vault-swift"
+      - name: Swift foreground context policy (synthetic cookies and metadata)
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/tests/StepsContextPolicyTest.swift -o "$RUNNER_TEMP/steps-context-swift"
+          "$RUNNER_TEMP/steps-context-swift"
       - name: Verify toolchain
         run: xcodebuild -version
       - name: Install XcodeGen
@@ -84,6 +88,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/steps-vault-java"
           javac -d "$RUNNER_TEMP/steps-vault-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsClaimCodec.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsGrantVault.java mobile/tests/StepsGrantVaultPolicy.java
           java -cp "$RUNNER_TEMP/steps-vault-java" com.doctorcoach.mobile.StepsGrantVaultPolicy
+      - name: JVM foreground context policy (synthetic cookies and metadata)
+        run: |
+          mkdir -p "$RUNNER_TEMP/steps-context-java"
+          javac -d "$RUNNER_TEMP/steps-context-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsClaimCodec.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextPolicy.java mobile/tests/StepsContextPolicyTest.java
+          java -cp "$RUNNER_TEMP/steps-context-java" com.doctorcoach.mobile.StepsContextPolicyTest
       - uses: android-actions/setup-android@v3
         with:
           # The legacy `tools` SDK package is no longer published.
