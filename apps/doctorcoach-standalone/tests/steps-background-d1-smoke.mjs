@@ -160,6 +160,8 @@ try{
  };
  const stale=await operator.reviewed(opSession,await opIntent());
  await assert.rejects(stepsEnrollmentStore(db,auth).provision(opSession,stale),e=>e.status===401);
+ await assert.rejects(enrollment.provision(opSession,{...stale,handoff:undefined}),e=>e.status===401);
+ await assert.rejects(enrollment.provision(opSession,{...stale,handoff:stale.handoff+'\n'}),e=>e.status===401);
  await assert.rejects(enrollment.provision(opSession,{...stale,approval:{...stale.approval,signature:'0'.repeat(128)}}),e=>e.status===401);
  for(const accepted of [0,1])await db.prepare("UPDATE user_consents SET accepted=? WHERE user_id=? AND consent_id='health'").bind(accepted,opAccount.owner.userId).run();
  const otherBefore=await activity.feed(c.owner);
@@ -176,7 +178,7 @@ try{
  assert.equal((await activity.feed(opAccount.owner)).connection.revision,0);
  assert.deepEqual(await activity.feed(c.owner),otherBefore);
  await enrollment.revoke(opSession,approved.id);
- console.log('PASS actual local D1 independent signed operator approval: missing trust/signature denied, consent and permission restore invalidate pending receipt, concurrent replay denied, no cross-owner or revision mutation.');
+ console.log('PASS actual local D1 independent signed operator approval: missing trust/signature/handoff denied, consent and permission restore invalidate pending receipt, concurrent replay denied, no cross-owner or revision mutation.');
 
  for(const account of [c,e,b])await enroll(account);
  const signed=await claim(c);

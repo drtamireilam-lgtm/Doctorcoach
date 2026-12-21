@@ -46,6 +46,18 @@ public final class StepsEnrollmentReviewTest {
         denied(()->StepsEnrollmentReview.fingerprint(x,"?"+y.substring(1)));
         denied(()->StepsEnrollmentReview.fingerprint(null,y));
         denied(()->StepsEnrollmentReview.fingerprint(x,"B".repeat(43))); // noncanonical last base64url digit
+        // P-256 generator coordinates: public synthetic cross-language vector.
+        String gx="axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY",gy="T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU";
+        String packet=StepsEnrollmentReview.handoff(ORIGIN,correct(),gx,gy);
+        check(packet.equals("DCSTEPS-PIN-1\n"+gx+"\n"+gy+"\nba1a622ea5ec1e0d09ccbe272724555325a14e799868c825f918b3a749c8e324"));
+        check(!packet.contains("synthetic-owner")&&!packet.contains(A)&&!packet.contains(B)&&!packet.contains(correct().sessionHash));
+        check(!packet.equals(StepsEnrollmentReview.handoff("https://other.example",correct(),gx,gy)));
+        for(var changed:new StepsContextPolicy.Context[]{
+            ctx("synthetic-other",A+B,A,B,6,4),ctx("synthetic-owner",B+A,A,B,6,4),ctx("synthetic-owner",A+B,B,B,6,4),
+            ctx("synthetic-owner",A+B,A,A,6,4),ctx("synthetic-owner",A+B,A,B,7,4),ctx("synthetic-owner",A+B,A,B,6,5)
+        }) check(!packet.equals(StepsEnrollmentReview.handoff(ORIGIN,changed,gx,gy)));
+        denied(()->StepsEnrollmentReview.handoff("http://isolated.example",correct(),gx,gy));
+        denied(()->StepsEnrollmentReview.handoff(ORIGIN,correct(),gx+"=",gy));
         System.out.println("Synthetic JVM native enrollment review: "+checks+" assertions passed");
     }
 }

@@ -47,3 +47,15 @@ test('native review requires positive confirmation and fresh exact context befor
  assert.match(w,/StepsEnrollmentReviewTest.swift/);
  assert.match(w,/StepsEnrollmentReviewTest.java/);
 });
+
+test('display-only handoff remains native and follows latest exact-context verification',()=>{
+ const a=read(android+'StepsEnrollmentReviewUI.kt'),s=read(ios+'StepsEnrollmentReviewUI.swift');
+ assert.match(a,/StepsEnrollmentReview\.matches\(accepted, latest\)[\s\S]*?StepsEnrollmentReview\.handoff\(BuildConfig.APP_ORIGIN, latest, publicPin.first, publicPin.second\)[\s\S]*?showResult/);
+ assert.match(s,/StepsEnrollmentReview\.matches\(accepted,latest\)[\s\S]*?StepsEnrollmentReview\.handoff\(origin:origin,context:latest,x:pin.x,y:pin.y\)[\s\S]*?showResult/);
+ for(const ui of [a,s]){
+  assert.match(ui,/Show only to an approved LAB operator/);
+  assert.doesNotMatch(ui,/UIPasteboard|ClipboardManager|ACTION_SEND|UIActivityViewController|Log\.|\bprint\(|NSLog|evaluateJavaScript|evaluateJavascript|SharedPreferences|UserDefaults/);
+ }
+ const store=read('../../apps/doctorcoach-standalone/standalone/steps-enrollments.ts');
+ assert.match(store,/verifyStepsHandoff\(trust.origin,session,input,input.handoff,input.approval.fingerprint\)[\s\S]*?verifyStepsOperatorApproval[\s\S]*?INSERT INTO activity_steps_enrollments/);
+});

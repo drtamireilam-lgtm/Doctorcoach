@@ -66,8 +66,8 @@ internal class StepsEnrollmentReviewUI(
                 dialog = AlertDialog.Builder(host)
                     .setTitle(t("Prepare background steps (LAB)", "הכנת צעדים ברקע (LAB)"))
                     .setMessage(t(
-                        "If later activated after independent review, DoctorCoach may read only daily step totals from Health Connect (phone and watch) and send them to your signed-in account, including best-effort background updates for a limited session. No health writes, heart rate or raw samples. You can disconnect or revoke access in system settings. This action only prepares a protected device key; it will not activate, send steps, or change permissions. A separate confirmation is required to activate.",
-                        "אם יופעל בהמשך לאחר בדיקה נפרדת, DoctorCoach יוכל לקרוא רק סיכומי צעדים יומיים מ-Health Connect (טלפון ושעון) ולסנכרן לחשבון המחובר, גם ברקע בהתאם למגבלות המערכת ולמשך סשן מוגבל. ללא כתיבה למאגר הבריאות, דופק או דגימות גולמיות. ניתן לנתק או לבטל הרשאה בהגדרות. פעולה זו מכינה מפתח מוגן במכשיר בלבד, ואינה מפעילה סנכרון, שולחת צעדים או משנה הרשאות. להפעלה יידרש אישור נוסף."
+                        "If later activated after independent review, DoctorCoach may read only daily step totals from Health Connect (phone and watch) and send them to your signed-in account, including best-effort background updates for a limited session. No health writes, heart rate or raw samples. You can disconnect or revoke access in system settings. This action only prepares a protected device key and displays its public handoff for an approved LAB operator; it will not activate, send steps, or change permissions. A separate confirmation is required to activate.",
+                        "אם יופעל בהמשך לאחר בדיקה נפרדת, DoctorCoach יוכל לקרוא רק סיכומי צעדים יומיים מ-Health Connect (טלפון ושעון) ולסנכרן לחשבון המחובר, גם ברקע בהתאם למגבלות המערכת ולמשך סשן מוגבל. ללא כתיבה למאגר הבריאות, דופק או דגימות גולמיות. ניתן לנתק או לבטל הרשאה בהגדרות. פעולה זו מכינה מפתח מוגן במכשיר ומציגה פרטי מסירה ציבוריים שלו לבודק LAB מאושר בלבד, ואינה מפעילה סנכרון, שולחת צעדים או משנה הרשאות. להפעלה יידרש אישור נוסף."
                     ))
                     .setNegativeButton(t("Cancel", "ביטול")) { _, _ -> if (operation === op) cancel() }
                     .setOnCancelListener { if (operation === op) cancel() }
@@ -91,7 +91,7 @@ internal class StepsEnrollmentReviewUI(
                 // rechecked AFTER the explicit native positive button.
                 val fresh = resolve()
                 val accepted = pending.accept(fresh, SystemClock.elapsedRealtime(), active(op, started), true)
-                val fingerprint = withContext(Dispatchers.IO) {
+                val publicPin = withContext(Dispatchers.IO) {
                     if (op.isCancelled || SystemClock.elapsedRealtime() - started !in 0L..120000L) throw StepsContextPolicy.invalid()
                     val key = StepsEnrollmentKey(BuildConfig.APP_ORIGIN, accepted.ownerId)
                     // Reuse only an existing protected pin; create() fails
@@ -101,7 +101,7 @@ internal class StepsEnrollmentReviewUI(
                         key.create(true)
                     }
                     if (op.isCancelled || SystemClock.elapsedRealtime() - started !in 0L..120000L) throw StepsContextPolicy.invalid()
-                    StepsEnrollmentReview.fingerprint(pin.getString("x"), pin.getString("y"))
+                    Pair(pin.getString("x"), pin.getString("y"))
                 }
                 if (!active(op, started)) { if (operation === op) cancel(); return@launch }
                 val latest = resolve()
@@ -110,11 +110,15 @@ internal class StepsEnrollmentReviewUI(
                     return@launch
                 }
                 if (!StepsEnrollmentReview.matches(accepted, latest)) { fail(op, started); return@launch }
-                // No grant, key coordinates, owner/session identifier or
-                // consent proof leaves the native activity. Fingerprint only.
+                // Display public coordinates and an opaque context binding only.
+                // No clipboard, browser bridge, grant, owner or session ID.
+                val fingerprint = StepsEnrollmentReview.fingerprint(publicPin.first, publicPin.second)
+                val packet = StepsEnrollmentReview.handoff(BuildConfig.APP_ORIGIN, latest, publicPin.first, publicPin.second)
                 showResult(op, t("Device key prepared", "מפתח המכשיר הוכן"),
-                    t("Public key fingerprint for independent LAB review (not activated):", "טביעת אצבע של המפתח הציבורי לבדיקה נפרדת ב-LAB (לא הופעל):") +
-                    "\n\n\u2066" + fingerprint + "\u2069")
+                    t("Show only to an approved LAB operator while this screen is open. Compare this fingerprint independently; the code is not activation or proof of consent.",
+                        "יש להציג רק לבודק LAB מאושר בזמן שהמסך פתוח. יש להשוות את טביעת האצבע באופן בלתי תלוי. הקוד אינו הפעלה או הוכחת הסכמה.") +
+                    "\n\n\u2066" + fingerprint + "\u2069\n\n" +
+                    t("Public key handoff", "מסירת מפתח ציבורי") + "\n\u2066" + packet + "\u2069")
             } catch (e: CancellationException) {
                 if (operation === op) cancel()
             } catch (_: Exception) { fail(op, started) }

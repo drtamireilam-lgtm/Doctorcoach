@@ -3,7 +3,7 @@ import type {authStore,StepsSessionProof} from './auth-store.ts';
 import type {StepsNativePin} from './steps-native-proof.ts';
 import type {ActivityPlatform} from '../lib/activity.ts';
 import {healthConsentGuard} from '../lib/consent-server.ts';
-import {canonicalStepsPublicKey,verifyStepsOperatorApproval,type StepsOperatorTrust,type StepsOperatorApproval} from './steps-operator-approval.ts';
+import {canonicalStepsPublicKey,verifyStepsHandoff,verifyStepsOperatorApproval,type StepsOperatorTrust,type StepsOperatorApproval} from './steps-operator-approval.ts';
 
 export const stepsDbNow="(CAST(strftime('%s','now') AS INTEGER)*1000+CAST(substr(strftime('%f','now'),4,3) AS INTEGER))";
 type Auth=Pick<ReturnType<typeof authStore>,'stepsSessionGuard'>;
@@ -24,7 +24,7 @@ export function stepsEnrollmentPredicate(pin:EnrolledPin){
 export function stepsEnrollmentStore(db:D1Database,auth:Auth,operatorTrust?:StepsOperatorTrust){
  const trust=operatorTrust?Object.freeze({origin:operatorTrust.origin,publicKey:Object.freeze({...operatorTrust.publicKey})}):undefined;
  return {
-  async provision(session:StepsSessionProof,request:Readonly<{approval:StepsOperatorApproval;consent:boolean;consentRevision:string;connectionId:string;generation:string;version:number;revision:number;platform:ActivityPlatform;publicKey:JsonWebKey;expiresAt:number}>){
+  async provision(session:StepsSessionProof,request:Readonly<{approval:StepsOperatorApproval;handoff:string;consent:boolean;consentRevision:string;connectionId:string;generation:string;version:number;revision:number;platform:ActivityPlatform;publicKey:JsonWebKey;expiresAt:number}>){
    // Snapshot caller fields before any asynchronous verification. No operator
    // trust configured means provisioning is unavailable in the runtime store.
    if(!trust||!request?.approval)throw new AuthFailure(401);
@@ -35,7 +35,10 @@ export function stepsEnrollmentStore(db:D1Database,auth:Auth,operatorTrust?:Step
       !Number.isSafeInteger(input.revision)||input.revision<0||input.revision>=2147483647||
       !Number.isSafeInteger(input.expiresAt)||(input.platform!=='healthkit'&&input.platform!=='health_connect'))throw new AuthFailure(400);
    const owner=session.ownerId,s=auth.stepsSessionGuard(session,owner),consent=healthConsentGuard(owner);
-   const key=await canonicalStepsPublicKey(input.publicKey),deadline=await verifyStepsOperatorApproval(trust,session,input,key,input.approval,Date.now()),id=crypto.randomUUID();
+   const key=await canonicalStepsPublicKey(input.publicKey);
+   const handed=await verifyStepsHandoff(trust.origin,session,input,input.handoff,input.approval.fingerprint);
+   if(handed.x!==key.x||handed.y!==key.y)throw new AuthFailure(401);
+   const deadline=await verifyStepsOperatorApproval(trust,session,input,key,input.approval,Date.now()),id=crypto.randomUUID();
    // Bounded cleanup of stale pins, including logged-out/expired parent sessions.
    // No activity data or unrelated token is touched.
    await db.prepare(`DELETE FROM activity_steps_enrollments WHERE id IN (

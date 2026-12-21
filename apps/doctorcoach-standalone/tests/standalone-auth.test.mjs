@@ -1091,7 +1091,7 @@ test('signed operator approval binds audience, key fingerprint, session, owner, 
  const input={...f.a.request,platform:'healthkit',revision:0,publicKey,expiresAt:Date.now()+240000};
  const args=await operator.reviewed(session,input),before=await f.activity.feed(f.a.user),bBefore=await f.activity.feed(f.b.user);
  for(const altered of [
-  {...args,approval:undefined},{...args,approval:{...args.approval,signature:'0'.repeat(128)}},
+  {...args,handoff:undefined},{...args,approval:undefined},{...args,approval:{...args.approval,signature:'0'.repeat(128)}},
   {...args,approval:{...args.approval,signature:args.approval.signature+'\n'}},
   {...args,approval:{...args.approval,deadline:args.approval.deadline+1}},
   {...args,approval:{...args.approval,extra:true}},
@@ -1117,6 +1117,49 @@ test('signed operator approval binds audience, key fingerprint, session, owner, 
  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,1);
  assert.equal((await f.activity.feed(f.a.user)).connection.revision,0);
  assert.deepEqual(await f.activity.feed(f.b.user),bBefore);
+});
+
+// Same fixed vectors exercised by the actual Java/Swift review entry points.
+// Only public coordinates + a context binding are displayed, never IDs.
+test('operator handoff validates exact display encoding, curve, fingerprint and independently resolved owner/source context',async()=>{
+ const {verifyStepsHandoff}=await import('../standalone/steps-operator-approval.ts');
+ const x='axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY',y='T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU';
+ const fingerprint='78e28dd7fb577a748c0765e2875228d220d00e25695c87c4ef2c53987b337459';
+ const session={ownerId:'synthetic-owner',sessionHash:'70030948bb899933eaf8ac47c88cbaff71b2b61addbb0854cccf67bf0473af53',sessionVersion:1,validUntil:0};
+ const origin='https://isolated.example',intent={connectionId:'11111111-1111-1111-1111-111111111111',generation:'22222222-2222-2222-2222-222222222222',version:6,revision:4,expiresAt:0};
+ const plain=['DCSTEPS-PIN-1',x,y].join('\n')+'\n';
+ const ios=plain+'83c62d9af3f17b7ea5ee20b2cf336fface4d81ac8ad335b291724137110e9fe6';
+ const android=plain+'ba1a622ea5ec1e0d09ccbe272724555325a14e799868c825f918b3a749c8e324';
+ const apple={...intent,platform:'healthkit'},google={...intent,platform:'health_connect'};
+ assert.deepEqual(await verifyStepsHandoff(origin,session,apple,ios,fingerprint),{x,y});
+ assert.deepEqual(await verifyStepsHandoff(origin,session,google,android,fingerprint),{x,y});
+ const deny=(o,s,i,p,f)=>assert.rejects(verifyStepsHandoff(o,s,i,p,f),e=>e.status===401);
+ for(const p of [undefined,'',ios+'\n',ios.replaceAll('\n','\r\n'),ios.replace(x,x+'='),ios.replace(x,'A'.repeat(43)),ios.replace('DCSTEPS-PIN-1','DCSTEPS-PIN-2'),ios.slice(0,-1)+'A',android]){
+  await deny(origin,session,apple,p,fingerprint);
+ }
+ await deny(origin,session,apple,ios,'0'.repeat(64));
+ await deny(origin,session,apple,ios,fingerprint+'\n');
+ await deny('https://other.example',session,apple,ios,fingerprint);
+ for(const s of [{...session,ownerId:'other'},{...session,sessionHash:'0'.repeat(64)}])await deny(origin,s,apple,ios,fingerprint);
+ for(const i of [{...apple,connectionId:intent.generation},{...apple,generation:intent.connectionId},{...apple,version:7},{...apple,revision:5},google])await deny(origin,session,i,ios,fingerprint);
+});
+test('a valid signed approval cannot substitute, omit, or replay a handoff from a different context',async t=>{
+ const f=await syntheticStepsGrant(t),{stepsEnrollmentStore}=await import('../standalone/steps-enrollments.ts');
+ const operator=await syntheticStepsOperator(origin),store=stepsEnrollmentStore(f.db,f.store,operator.trust),session=await f.store.bindStepsSession(f.a.sid),other=await f.store.bindStepsSession(f.b.sid);
+ const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+ const input={...f.a.request,platform:'healthkit',revision:0,publicKey:await crypto.subtle.exportKey('jwk',pair.publicKey),expiresAt:Date.now()+120000};
+ const valid=await operator.reviewed(session,input),before=await f.activity.feed(f.a.user),otherBefore=await f.activity.feed(f.b.user);
+ for(const packet of [undefined,valid.handoff+'\n',operator.handoff(other,input),
+  operator.handoff(session,{...input,revision:1}),operator.handoff(session,{...input,platform:'health_connect'}),
+  operator.handoff(session,{...input,publicKey:operator.trust.publicKey})])
+   await assert.rejects(store.provision(session,{...valid,handoff:packet}),e=>e.status===401);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,0);
+ assert.deepEqual(await f.activity.feed(f.a.user),before);
+ assert.deepEqual(await f.activity.feed(f.b.user),otherBefore);
+ await store.provision(session,valid);
+ await assert.rejects(store.provision(session,valid),e=>e.status===409);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,1);
+ assert.deepEqual(await f.activity.feed(f.b.user),otherBefore);
 });
 
 for(const change of ['consent-reaccepted','permission-restored','revision-advanced']){

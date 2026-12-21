@@ -33,4 +33,13 @@ final class StepsEnrollmentReview {
     private static boolean coordinate(String v) {
         return v!=null && v.matches("[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]");
     }
+    // Display only; no account identifiers or credential leave this policy.
+    static String handoff(String origin,StepsContextPolicy.Context context,String x,String y) throws Exception {
+        StepsClaimCodec.requireOrigin(origin);
+        if(context==null) throw StepsContextPolicy.invalid();
+        String pin=fingerprint(x,y);
+        String binding=StepsClaimCodec.sha256(String.join("\n","doctorcoach/steps/handoff/v1",origin,StepsClaimCodec.PLATFORM,
+            context.sessionHash,context.connectionId,context.generation,Integer.toString(context.version),Integer.toString(context.revision),pin,context.ownerId));
+        return String.join("\n","DCSTEPS-PIN-1",x,y,binding);
+    }
 }

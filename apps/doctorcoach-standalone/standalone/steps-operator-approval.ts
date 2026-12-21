@@ -31,6 +31,28 @@ export function stepsPinFingerprint(key:Coordinates){
  return digest('doctorcoach/steps/pin/v1\n'+key.x+'\n'+key.y);
 }
 
+// A display-only handoff is not a credential or attestation. The independently
+// authenticated operator must compare the fingerprint on the live native screen
+// and obtain the real server session/source separately. Never log the packet.
+const handoffPrefix='DCSTEPS-PIN-1';
+async function handoffBinding(origin:string,session:StepsSessionProof,intent:Intent,fingerprint:string){
+ return digest(['doctorcoach/steps/handoff/v1',origin,intent.platform,session.sessionHash,
+  intent.connectionId,intent.generation,String(intent.version),String(intent.revision),fingerprint,session.ownerId].join('\n'));
+}
+export async function verifyStepsHandoff(origin:string,session:StepsSessionProof,intent:Intent,packet:unknown,observedFingerprint:unknown):Promise<Coordinates>{
+ try{
+  if(new URL(origin).origin!==origin||!origin.startsWith('https://')||
+     typeof packet!=='string'||packet.length!==handoffPrefix.length+3+43+43+64||
+     !hex64(observedFingerprint))throw new Error('packet');
+  const [prefix,x,y,binding]=packet.split('\n');
+  if(prefix!==handoffPrefix||!coordinate(x)||!coordinate(y)||!hex64(binding))throw new Error('packet');
+  const key=await canonicalStepsPublicKey({kty:'EC',crv:'P-256',x,y});
+  if(await stepsPinFingerprint(key)!==observedFingerprint||
+     await handoffBinding(origin,session,intent,observedFingerprint)!==binding)throw new Error('binding');
+  return key;
+ }catch{throw new AuthFailure(401);}
+}
+
 export function operatorApprovalBytes(origin:string,session:StepsSessionProof,intent:Intent,approval:Pick<StepsOperatorApproval,'fingerprint'|'deadline'>){
  return new TextEncoder().encode(JSON.stringify(['doctorcoach/native-steps/operator-approval/v1',
   origin,session.ownerId,session.sessionHash,session.sessionVersion,'steps-background-v1',intent.platform,

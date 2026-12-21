@@ -66,8 +66,8 @@ import UIKit
                 let pending=try StepsEnrollmentReview(context:first,monotonic:started,live:true)
                 review=pending
                 let alert=UIAlertController(title:t("Prepare background steps (LAB)","הכנת צעדים ברקע (LAB)"),
-                    message:t("If later activated after independent review, DoctorCoach may read only daily step totals from Apple Health (iPhone and Apple Watch) and send them to your signed-in account, including best-effort background updates for a limited session. No health writes, heart rate or raw samples. You can disconnect or revoke access in system settings. This action only prepares a protected device key; it will not activate, send steps, or change permissions. A separate confirmation is required to activate.",
-                              "אם יופעל בהמשך לאחר בדיקה נפרדת, DoctorCoach יוכל לקרוא רק סיכומי צעדים יומיים מ-Apple Health (אייפון ושעון Apple) ולסנכרן לחשבון המחובר, גם ברקע בהתאם למגבלות המערכת ולמשך סשן מוגבל. ללא כתיבה למאגר הבריאות, דופק או דגימות גולמיות. ניתן לנתק או לבטל הרשאה בהגדרות. פעולה זו מכינה מפתח מוגן במכשיר בלבד, ואינה מפעילה סנכרון, שולחת צעדים או משנה הרשאות. להפעלה יידרש אישור נוסף."),
+                    message:t("If later activated after independent review, DoctorCoach may read only daily step totals from Apple Health (iPhone and Apple Watch) and send them to your signed-in account, including best-effort background updates for a limited session. No health writes, heart rate or raw samples. You can disconnect or revoke access in system settings. This action only prepares a protected device key and displays its public handoff for an approved LAB operator; it will not activate, send steps, or change permissions. A separate confirmation is required to activate.",
+                              "אם יופעל בהמשך לאחר בדיקה נפרדת, DoctorCoach יוכל לקרוא רק סיכומי צעדים יומיים מ-Apple Health (אייפון ושעון Apple) ולסנכרן לחשבון המחובר, גם ברקע בהתאם למגבלות המערכת ולמשך סשן מוגבל. ללא כתיבה למאגר הבריאות, דופק או דגימות גולמיות. ניתן לנתק או לבטל הרשאה בהגדרות. פעולה זו מכינה מפתח מוגן במכשיר ומציגה פרטי מסירה ציבוריים שלו לבודק LAB מאושר בלבד, ואינה מפעילה סנכרון, שולחת צעדים או משנה הרשאות. להפעלה יידרש אישור נוסף."),
                     preferredStyle:.alert)
                 alert.addAction(UIAlertAction(title:t("Cancel","ביטול"),style:.cancel) { [weak self] _ in
                     guard let self,self.operation === op else { return }; self.cancel()
@@ -90,17 +90,20 @@ import UIKit
                 let fresh=try await resolve()
                 let accepted=try pending.accept(fresh,monotonic:ProcessInfo.processInfo.systemUptime,
                                                 live:active(op,started),confirmed:true)
-                let pinFingerprint=try await prepareKey(op:op,owner:accepted.ownerId,started:started)
+                let pin=try await prepareKey(op:op,owner:accepted.ownerId,started:started)
                 guard active(op,started) else { if operation === op { cancel() }; return }
                 let latest=try await resolve()
                 guard active(op,started) else { if operation === op { cancel() }; return }
                 guard StepsEnrollmentReview.matches(accepted,latest) else { fail(op,started); return }
+                let pinFingerprint=try StepsEnrollmentReview.fingerprint(x:pin.x,y:pin.y)
+                let packet=try StepsEnrollmentReview.handoff(origin:origin,context:latest,x:pin.x,y:pin.y)
                 showResult(op,title:t("Device key prepared","מפתח המכשיר הוכן"),
-                    message:t("Public key fingerprint for independent LAB review (not activated):","טביעת אצבע של המפתח הציבורי לבדיקה נפרדת ב-LAB (לא הופעל):")+"\n\n\u{2066}"+pinFingerprint+"\u{2069}")
+                    message:t("Show only to an approved LAB operator while this screen is open. Compare this fingerprint independently; the code is not activation or proof of consent.","יש להציג רק לבודק LAB מאושר בזמן שהמסך פתוח. יש להשוות את טביעת האצבע באופן בלתי תלוי. הקוד אינו הפעלה או הוכחת הסכמה.") + "\n\n\u{2066}" + pinFingerprint + "\u{2069}" +
+                    "\n\n" + t("Public key handoff","מסירת מפתח ציבורי") + "\n\u{2066}" + packet + "\u{2069}")
             } catch { fail(op,started) }
         }
     }
-    private func prepareKey(op:StepsContextCancellation,owner:String,started:TimeInterval) async throws -> String {
+    private func prepareKey(op:StepsContextCancellation,owner:String,started:TimeInterval) async throws -> (x:String,y:String) {
         let pinOrigin=origin
         // Security framework operations run on a dedicated queue, not WebKit/UI.
         return try await withCheckedThrowingContinuation { continuation in
@@ -115,7 +118,7 @@ import UIKit
                         pin=try key.create(confirmed:true)
                     }
                     guard !op.isCancelled, (0.0...120.0).contains(ProcessInfo.processInfo.systemUptime-started),let x=pin["x"],let y=pin["y"] else { throw StepsContextPolicy.Failure.invalid }
-                    continuation.resume(returning:try StepsEnrollmentReview.fingerprint(x:x,y:y))
+                    continuation.resume(returning:(x:x,y:y))
                 } catch { continuation.resume(throwing:StepsContextPolicy.Failure.invalid) }
             }
         }

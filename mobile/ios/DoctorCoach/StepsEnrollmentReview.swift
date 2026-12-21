@@ -33,4 +33,13 @@ final class StepsEnrollmentReview {
         guard coordinate(x), coordinate(y) else { throw StepsContextPolicy.Failure.invalid }
         return StepsClaimCodec.sha256("doctorcoach/steps/pin/v1\n"+x+"\n"+y)
     }
+    // Display only. This binds the public coordinates to the separately
+    // verified context, without exporting that context or any credential.
+    static func handoff(origin: String, context: StepsContextPolicy.Context, x: String, y: String) throws -> String {
+        try StepsClaimCodec.requireOrigin(origin)
+        let pin = try fingerprint(x:x,y:y)
+        let binding = StepsClaimCodec.sha256(["doctorcoach/steps/handoff/v1",origin,StepsClaimCodec.platform,
+            context.sessionHash,context.connectionId,context.generation,String(context.version),String(context.revision),pin,context.ownerId].joined(separator:"\n"))
+        return ["DCSTEPS-PIN-1",x,y,binding].joined(separator:"\n")
+    }
 }

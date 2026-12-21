@@ -13,5 +13,13 @@ export async function syntheticStepsOperator(origin='https://staging.example.tes
   receipt.signature=Buffer.from(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},pair.privateKey,bytes)).toString('hex');
   return receipt;
  }
- return {trust,approve,async reviewed(session,input){return {...input,approval:await approve(session,input)};}};
+ // Independent encoder for synthetic native display packets. No production use.
+ function handoff(session,input){
+  const {x,y}=input.publicKey;
+  const fingerprint=createHash('sha256').update('doctorcoach/steps/pin/v1\n'+x+'\n'+y).digest('hex');
+  const binding=createHash('sha256').update(['doctorcoach/steps/handoff/v1',origin,input.platform,session.sessionHash,
+   input.connectionId,input.generation,String(input.version),String(input.revision),fingerprint,session.ownerId].join('\n')).digest('hex');
+  return ['DCSTEPS-PIN-1',x,y,binding].join('\n');
+ }
+ return {trust,approve,handoff,async reviewed(session,input){return {...input,handoff:handoff(session,input),approval:await approve(session,input)};}};
 }

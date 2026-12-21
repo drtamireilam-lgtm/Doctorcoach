@@ -46,6 +46,17 @@ import Foundation
         denied { _=try StepsEnrollmentReview.fingerprint(x:x+"=",y:y) }
         denied { _=try StepsEnrollmentReview.fingerprint(x:x,y:"?"+String(y.dropFirst())) }
         denied { _=try StepsEnrollmentReview.fingerprint(x:x,y:String(repeating:"B",count:43)) }
+        // Same public P-256 generator vector, platform-specific binding.
+        let gx="axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY",gy="T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU"
+        let packet=try StepsEnrollmentReview.handoff(origin:origin,context:initial,x:gx,y:gy)
+        check(packet=="DCSTEPS-PIN-1\n"+gx+"\n"+gy+"\n83c62d9af3f17b7ea5ee20b2cf336fface4d81ac8ad335b291724137110e9fe6")
+        check(!packet.contains("synthetic-owner") && !packet.contains(a) && !packet.contains(b) && !packet.contains(initial.sessionHash))
+        check(packet != (try StepsEnrollmentReview.handoff(origin:"https://other.example",context:initial,x:gx,y:gy)))
+        for changed in try [context(owner:"synthetic-other"),context(cookie:b+a),context(connection:b),context(generation:a),context(version:7),context(revision:5)] {
+            check(packet != (try StepsEnrollmentReview.handoff(origin:origin,context:changed,x:gx,y:gy)))
+        }
+        denied { _=try StepsEnrollmentReview.handoff(origin:"http://isolated.example",context:initial,x:gx,y:gy) }
+        denied { _=try StepsEnrollmentReview.handoff(origin:origin,context:initial,x:gx+"=",y:gy) }
         print("Synthetic Swift native enrollment review: \(checks) assertions passed")
     }
 }
