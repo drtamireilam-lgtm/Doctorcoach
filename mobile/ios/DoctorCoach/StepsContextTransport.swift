@@ -39,12 +39,7 @@ import UIKit
             !cancellation.isCancelled && !Task.isCancelled && UIApplication.shared.applicationState == .active &&
                 currentEpoch() && StepsContextPolicy.trusted(origin, web.url)
         }
-        func readCookie() async throws -> String {
-            let cookies = await web.configuration.websiteDataStore.httpCookieStore.allCookies()
-            let candidates = cookies.map { StepsContextPolicy.CookieCandidate(name:$0.name, domain:$0.domain,
-                path:$0.path, isSecure:$0.isSecure, isHTTPOnly:$0.isHTTPOnly, expiresDate:$0.expiresDate, value:$0.value) }
-            return try StepsContextPolicy.soleCookie(candidates, origin: origin, now: Date())
-        }
+        func readCookie() async throws -> String { try await currentCookie(web:web) }
         guard live() else { throw StepsContextPolicy.Failure.invalid }
         let captured = try await readCookie()
         let ticket = try StepsContextPolicy.Ticket(origin: origin, cookie: captured,
@@ -53,6 +48,14 @@ import UIKit
         guard live() else { throw StepsContextPolicy.Failure.invalid }
         let latest = try await readCookie()
         return try ticket.accept(cookie: latest, monotonic: ProcessInfo.processInfo.systemUptime, live: live(), data: data)
+    }
+    // Native-only; callers must verify the exact scope/cancellation before
+    // and after this asynchronous HttpOnly cookie read. Never expose to JS.
+    func currentCookie(web: WKWebView) async throws -> String {
+        let cookies = await web.configuration.websiteDataStore.httpCookieStore.allCookies()
+        let candidates = cookies.map { StepsContextPolicy.CookieCandidate(name:$0.name, domain:$0.domain,
+            path:$0.path, isSecure:$0.isSecure, isHTTPOnly:$0.isHTTPOnly, expiresDate:$0.expiresDate, value:$0.value) }
+        return try StepsContextPolicy.soleCookie(candidates, origin: origin, now: Date())
     }
     // WebKit signals cookie store changes, not which cookie changed. Fail
     // closed for any change while resolving. The final exact-cookie reread

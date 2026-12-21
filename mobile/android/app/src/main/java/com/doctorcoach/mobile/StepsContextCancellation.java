@@ -33,4 +33,41 @@ final class StepsContextCancellation {
     }
 
     synchronized boolean isCancelled() { return cancelled; }
+
+    /** One foreground activation spans several single-use HTTP requests.
+     * Only this sequence attaches to the lifecycle root. Each stage has its
+     * own socket cancellation; a late stage or issue is aborted immediately.
+     * The exact issue invalidator remains armed after successful activation. */
+    static final class Sequence {
+        private boolean stopped, bound;
+        private StepsContextCancellation stage;
+        private Runnable invalidateIssue;
+        Sequence(StepsContextCancellation root) { root.attach(this::cancel); }
+        synchronized StepsContextCancellation next() {
+            if (stopped || stage!=null) throw new IllegalStateException("Inactive steps sequence");
+            return stage=new StepsContextCancellation();
+        }
+        void finish(StepsContextCancellation exact) {
+            synchronized (this) { if (stage==exact) stage=null; }
+            exact.cancel();
+        }
+        boolean arm(Runnable exactIssueInvalidator) {
+            if (exactIssueInvalidator==null) throw new IllegalArgumentException("Missing issue invalidator");
+            synchronized (this) {
+                if (!stopped && !bound) { bound=true; invalidateIssue=exactIssueInvalidator; return true; }
+            }
+            exactIssueInvalidator.run();
+            return false;
+        }
+        void cancel() {
+            StepsContextCancellation child; Runnable invalidator;
+            synchronized(this) {
+                if(stopped) return;
+                stopped=true; child=stage; stage=null; invalidator=invalidateIssue; invalidateIssue=null;
+            }
+            try { if(child!=null) child.cancel(); }
+            finally { if(invalidator!=null) invalidator.run(); }
+        }
+        synchronized boolean isActive() { return !stopped; }
+    }
 }

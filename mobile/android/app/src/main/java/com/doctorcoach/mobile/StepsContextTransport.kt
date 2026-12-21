@@ -34,7 +34,7 @@ internal class StepsContextTransport {
         }
         fun live() = !cancellation.isCancelled() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
             currentEpoch() && StepsContextPolicy.trusted(origin, web.url)
-        fun cookie(): String = StepsContextPolicy.soleCookie(CookieManager.getInstance().getCookie(endpoint))
+        fun cookie(): String = currentCookie()
         if (!live()) throw StepsContextPolicy.invalid()
         lifecycle.addObserver(observer)
         try {
@@ -50,5 +50,9 @@ internal class StepsContextTransport {
             lifecycle.removeObserver(observer)
         }
     }
+
+    // Native-only. Exact page/lifecycle/scope checks remain the caller's
+    // obligation immediately before and after this read.
+    fun currentCookie(): String = StepsContextPolicy.soleCookie(CookieManager.getInstance().getCookie(endpoint))
 
 }

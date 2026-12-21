@@ -331,6 +331,32 @@ import CryptoKit
         denied { _=try rr.beginRecovery(origin:origin,confirmed:true) }
         rm.failRead=false
         check(try rr.beginRecovery(origin:origin,confirmed:true)==nil)
+        // Actual vault + staged lifecycle root, synthetic storage only.
+        let am=Memory(), av=StepsGrantVault(storage:am)
+        let root=StepsContextCancellation(), seq=StepsContextCancellation.Sequence(root:root)
+        let pending=try av.beginIssue(context:legacyContext(1,false),now:now,confirmed:true)
+        root.cancel()
+        check(!seq.arm { av.invalidateIssue(pending) })
+        denied { _=try av.prepareSigning(pending,current:legacyContext(1,false),now:now,confirmed:true) }
+        check(try av.load(expected:owner,now:now)==nil && av.prepareRelease(origin:origin) != nil && am.bytes != nil)
+        try release(av)
+        let activeRoot=StepsContextCancellation(), activeSeq=StepsContextCancellation.Sequence(root:activeRoot)
+        let active=try start(av,2,now,true)
+        check(activeSeq.arm { av.invalidateIssue(active.issue) })
+        try finish(av,active,false,issue(active,3,now+1000),now)
+        check(try av.load(expected:owner,now:now) != nil)
+        activeRoot.cancel()
+        check(try av.load(expected:owner,now:now)==nil && am.bytes != nil)
+        try release(av)
+        let oldRoot=StepsContextCancellation(), oldSeq=StepsContextCancellation.Sequence(root:oldRoot)
+        let oldActivation=try start(av,3,now,true)
+        check(oldSeq.arm { av.invalidateIssue(oldActivation.issue) })
+        try release(av)
+        let newGrant=try start(av,4,now,true)
+        try finish(av,newGrant,false,issue(newGrant,5,now+1000),now)
+        oldRoot.cancel()
+        check(try av.load(expected:owner,now:now) != nil)
+        try release(av)
         print("Synthetic Swift release-journal policy: \(checks) assertions passed")
     }
 }

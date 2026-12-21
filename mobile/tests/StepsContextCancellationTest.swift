@@ -56,6 +56,38 @@ private final class Counter: @unchecked Sendable {
             check(calls.value == 1)
             check(!gate.attach { calls.increment() } && calls.value == 2)
         }
-        print("Synthetic context cancellation: \(checks) assertions passed (250 concurrent races)")
+        let root=StepsContextCancellation(), a=Counter(), b=Counter(), issue=Counter()
+        let sequence=StepsContextCancellation.Sequence(root:root)
+        let s1=try! sequence.next()
+        check(s1.attach { a.increment() })
+        sequence.finish(s1); check(a.value==1 && sequence.isActive)
+        let s2=try! sequence.next()
+        check(s2.attach { b.increment() })
+        sequence.finish(s1); check(b.value==0)
+        check(sequence.arm { issue.increment() })
+        root.cancel(); root.cancel()
+        check(b.value==1 && issue.value==1 && !sequence.isActive)
+        check((try? sequence.next()) == nil)
+        check(!sequence.arm { issue.increment() } && issue.value==2)
+        let lateRoot=StepsContextCancellation(); lateRoot.cancel()
+        let late=StepsContextCancellation.Sequence(root:lateRoot)
+        check(!late.isActive)
+        check(!late.arm { issue.increment() } && issue.value==3)
+        let completeRoot=StepsContextCancellation()
+        let completed=StepsContextCancellation.Sequence(root:completeRoot)
+        check(completed.arm { issue.increment() })
+        let last=try! completed.next(); completed.finish(last)
+        completeRoot.cancel(); check(issue.value==4 && !completed.isActive)
+        for _ in 0..<100 {
+            let raceRoot=StepsContextCancellation(), aborts=Counter(), socket=Counter(), created=Counter()
+            let seq=StepsContextCancellation.Sequence(root:raceRoot)
+            DispatchQueue.concurrentPerform(iterations:3) { index in
+                if index==0 { _ = seq.arm { aborts.increment() } }
+                else if index==1 { if let child=try? seq.next() { created.increment(); _ = child.attach { socket.increment() } } }
+                else { raceRoot.cancel() }
+            }
+            check(!seq.isActive && aborts.value==1 && socket.value==created.value)
+        }
+        print("Synthetic context cancellation: \(checks) assertions passed (250 single-request + 100 staged concurrent races)")
     }
 }

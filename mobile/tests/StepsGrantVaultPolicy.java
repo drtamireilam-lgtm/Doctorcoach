@@ -242,7 +242,37 @@ public final class StepsGrantVaultPolicy {
         var c=context(ORIGIN,useOther?"other":"synthetic-owner",COOKIE,CONNECTION,GENERATION,ticket.version+1,3);
         vault.commitIssue(ticket.issue,c,receipt,now);
     }
+    static void activationRootPolicy() throws Exception {
+        var m=new Memory(); var v=new StepsGrantVault(m);
+        var owner=scope(ORIGIN,"synthetic-owner",StepsClaimCodec.sha256(COOKIE),CONNECTION,GENERATION);
+        var root=new StepsContextCancellation();
+        var seq=new StepsContextCancellation.Sequence(root);
+        var pending=v.beginIssue(context(1,3),NOW,true);
+        root.cancel();
+        check(!seq.arm(()->v.invalidateIssue(pending)));
+        denied(()->v.prepareSigning(pending,context(1,3),NOW,true));
+        check(v.load(owner,NOW)==null && v.prepareRelease(ORIGIN)!=null && m.bytes!=null);
+        release(v);
+        var completeRoot=new StepsContextCancellation();
+        var complete=new StepsContextCancellation.Sequence(completeRoot);
+        var active=start(v,2,NOW,true,false);
+        check(complete.arm(()->v.invalidateIssue(active.issue)));
+        finish(v,active,false,issue(active,3,NOW+1000,NOW),NOW);
+        check(v.load(owner,NOW)!=null);
+        completeRoot.cancel();
+        check(v.load(owner,NOW)==null && m.bytes!=null);
+        release(v);
+        // A stale lifecycle callback must not revoke a different activation.
+        var oldRoot=new StepsContextCancellation(); var oldSeq=new StepsContextCancellation.Sequence(oldRoot);
+        var old=start(v,3,NOW,true,false);check(oldSeq.arm(()->v.invalidateIssue(old.issue)));
+        release(v);
+        var newGrant=start(v,4,NOW,true,false);
+        finish(v,newGrant,false,issue(newGrant,5,NOW+1000,NOW),NOW);
+        oldRoot.cancel(); check(v.load(owner,NOW)!=null);
+        release(v);
+    }
     public static void main(String[] args) throws Exception {
+        activationRootPolicy();
         Memory m=new Memory();
         StepsGrantVault vault=new StepsGrantVault(m);
         StepsGrantVault.Scope owner=scope(ORIGIN,"synthetic-owner",SESSION,CONNECTION,GENERATION);

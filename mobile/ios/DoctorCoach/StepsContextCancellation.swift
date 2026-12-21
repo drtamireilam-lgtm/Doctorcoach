@@ -33,4 +33,51 @@ final class StepsContextCancellation: @unchecked Sendable {
     }
 
     var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
+
+    // Only this sequence attaches to the lifecycle root. Every request uses
+    // a separate one-shot child. Keep the exact issue invalidator armed even
+    // after receipt acceptance, until the lifecycle owner cancels the root.
+    final class Sequence: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stopped = false, bound = false
+        private var stage: StepsContextCancellation?
+        private var invalidateIssue: (@Sendable () -> Void)?
+        enum Failure: Error { case inactive }
+        init(root: StepsContextCancellation) { _ = root.attach { [self] in cancel() } }
+        func next() throws -> StepsContextCancellation {
+            lock.lock(); defer { lock.unlock() }
+            guard !stopped, stage == nil else { throw Failure.inactive }
+            let child = StepsContextCancellation()
+            stage = child
+            return child
+        }
+        func finish(_ exact: StepsContextCancellation) {
+            lock.lock()
+            if stage === exact { stage = nil }
+            lock.unlock()
+            exact.cancel()
+        }
+        func arm(_ exactIssueInvalidator: @escaping @Sendable () -> Void) -> Bool {
+            lock.lock()
+            if !stopped && !bound {
+                bound = true; invalidateIssue = exactIssueInvalidator
+                lock.unlock()
+                return true
+            }
+            lock.unlock()
+            exactIssueInvalidator()
+            return false
+        }
+        func cancel() {
+            lock.lock()
+            if stopped { lock.unlock(); return }
+            stopped = true
+            let child = stage, invalidator = invalidateIssue
+            stage = nil; invalidateIssue = nil
+            lock.unlock()
+            child?.cancel()
+            invalidator?()
+        }
+        var isActive: Bool { lock.lock(); defer { lock.unlock() }; return !stopped }
+    }
 }
