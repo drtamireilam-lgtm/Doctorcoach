@@ -1189,17 +1189,20 @@ for(const mode of ['pending','queued','saved','other exercise','warmup','manual'
 }
 
 for(const scenario of ['refresh','keep','manual','reported','unchanged','cleared','conflict','rir',
- 'offline keep','offline refresh','offline unchanged','offline manual','offline reported','offline cleared','offline rir']){
- const offline=scenario.startsWith('offline '),mode=scenario.replace('offline ','');
+ 'offline keep','offline refresh','offline unchanged','offline manual','offline reported','offline cleared','offline rir',
+ 'alternate keep','alternate refresh','alternate manual','alternate reported','alternate unchanged','alternate cleared','alternate rir']){
+ const offline=scenario.startsWith('offline '),alternate=scenario.startsWith('alternate '),mode=scenario.split(' ').at(-1);
  test('recovered preview after an effort correction: '+scenario,async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const base={weight:105,amount:8,weightSource:'automatic',actualRpe:null,done:false,targetRpe:8};
   const item={...training.defaultPrescription('bench'),occurrenceId:'a',sets:2,name:'Bench',targetRpe:8,effortScale:mode==='rir'?'rir':'rpe',
    results:[{weight:100,amount:8,actualRpe:mode==='unchanged'?6:mode==='cleared'?null:10,done:true},base]};
+  // Two occurrences of the same exercise. The guide points at the other one.
+  const items=alternate?[{...item,occurrenceId:'b',results:[{...base,weight:55},{...base,weight:55}]},item]:[item];
   const ctx={ownerId:'owner',sessionId:'s',exerciseId:item.exerciseId,occurrenceId:'a',setIndex:1};
   const recovered=drafts.makeWorkoutDraft(ctx,mode==='conflict'?{...base,weight:110}:base,
    {...base,amount:10,weight:mode==='manual'?99:100,weightSource:mode==='manual'?'manual':'automatic',actualRpe:mode==='reported'?7:null});
-  const writes=[],controller={auth:'ready',busy:false,feed:{ownerId:'owner',active:{id:'s',items:[item],before:0},history:[]},
+  const writes=[],controller={auth:'ready',busy:false,feed:{ownerId:'owner',active:{id:'s',items,before:0},history:[]},
    recoverSetDraft:()=>recovered,patch:async value=>{writes.push(value);return null;}};
   const render=setLine({effects:true});
   const draw=()=>{const controls=nodes(render({item,index:1,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
@@ -1212,6 +1215,7 @@ for(const scenario of ['refresh','keep','manual','reported','unchanged','cleared
    controller.offline=true;
   }
   if(['manual','reported','unchanged'].includes(mode)){
+   if(alternate)assert.equal(draw().some(n=>n.props?.assessment),false);
    assert.equal(confirm(),undefined);
    assert.equal(submit().disabled,false);
    await submit().onClick();

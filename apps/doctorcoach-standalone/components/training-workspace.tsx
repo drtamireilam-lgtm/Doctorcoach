@@ -476,7 +476,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   // The projection includes device-only efforts, but leaves the next
   // weight untouched until the server confirms the performed sets.
   // Alternating exercises each have an open set, even when the guide
-  // points to a different exercise. Keep the online controls guide-only.
+  // points to a different exercise.
   const source=assessLoad&&!pendingSync&&index>0&&index===firstIncomplete?queuedAt(index-1):undefined;
   if(syncBlocked&&assessLoad&&!pendingSync&&index===firstIncomplete&&!effortBlocked&&!review.reviewAmount&&
     !review.reviewTarget&&draft.weightSource==='automatic'&&draft.actualRpe==null&&
@@ -496,15 +496,16 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
       pendingLoad={state:'planned',recommendation:nextSetLoad(item,index-1,loadContext,stepKg).weight};
     }
   }
-  // Offline status hides recommendations even for compatible previews.
-  // Check the projected effort separately so a disconnect cannot bypass
-  // review or force confirmation of an unchanged estimate.
-  const stalePreview=!hasEarlierDraft&&!effortBlocked&&!reviewPending&&autosaveFailure!=='recovered-conflict'&&
+  // Check each exercise's first open set, including when the guide points
+  // elsewhere. Offline status can hide an otherwise compatible estimate.
+  const provisional=assessLoad&&!pendingSync&&index>0&&index===firstIncomplete&&
+    !hasEarlierDraft&&!effortBlocked&&!reviewPending&&autosaveFailure!=='recovered-conflict'&&
     draft.weightSource==='automatic'&&draft.actualRpe==null&&draft.weight!==null&&
-    draft.weight!==saved.weight&&saved.weightSource!=='manual'&&
-    (syncBlocked
-      ?assessLoad&&!pendingSync&&index>0&&index===firstIncomplete&&assessPreview().state==='review'
-      :pendingLoad?.state==='review');
+    draft.weight!==saved.weight&&saved.weightSource!=='manual';
+  const preview=provisional?(showLoad?pendingLoad:assessPreview()):null;
+  const stalePreview=preview?.state==='review';
+  // Outside the guide, expose the refresh action only for a stale draft.
+  if(stalePreview&&!syncBlocked)pendingLoad=preview;
   const confirmLoad=confirmPainLoad||stalePreview;
   const saveBlocked=effortBlocked||amountInvalid||confirmLoad;
   const painRelevant=(active?.before??0)>0||(draft.painDuring??0)>0;

@@ -2223,20 +2223,31 @@ try{
   console.log('PASS: three offline sets synced once with the fourth load intact after reload.',language);
  }
  // A correction on the preceding set can invalidate an unsaved preview.
- for(const correction of ['effort','offline','pain']){
+ for(const correction of ['effort','offline','pain','alternating']){
   const prior=(await f.training.feed(client.userId)).active;
   if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
   program.items=[{...prescription,weight:100}];
-  await f.training.savePlan(client.userId,program.items[0]);
+  // The guide stays on bench when the trainee alternates with a second lift.
+  const position=correction==='alternating'?1:0;
+  if(position)program.items.push({...defaultPrescription('goblet'),occurrenceId:'extra',sets:3,reps:8,weight:100,targetRpe:8});
+  for(const item of program.items)await f.training.savePlan(client.userId,item);
+  const {exerciseId,occurrenceId}=program.items[position];
   const workout=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
-  await f.training.patch(client.userId,{id:workout.id,version:workout.version,action:'set',exerciseId:'bench',occurrenceId:'synthetic-slot',setIndex:0,weight:100,amount:8,actualRpe:6,done:true,autoNextLoad:true,step:2.5});
+  await f.training.patch(client.userId,{id:workout.id,version:workout.version,action:'set',exerciseId,occurrenceId,setIndex:0,weight:100,amount:8,actualRpe:6,done:true,autoNextLoad:true,step:2.5});
   const before=writes,device=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
   const entry=await device.newPage();
   entry.on('pageerror',e=>errors.push(e.message));
   await entry.goto(origin+'/?guide&lang='+language);
   const settled=()=>entry.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,workout.id);
   await settled();
-  const first=entry.locator('.set-line').first(),second=entry.locator('.set-line').nth(1);
+  const exercise=entry.locator('.session-exercise').nth(position);
+  const expand=async()=>{
+   const toggle=exercise.locator('.exercise-disclosure-toggle');
+   if(position&&await toggle.getAttribute('aria-expanded')==='false')await toggle.tap();
+  };
+  await expand();
+  const first=exercise.locator('.set-line').first(),second=exercise.locator('.set-line').nth(1);
+  if(position)assert.equal(await second.locator('.next-set-badge').count(),0);
   const weight=second.locator('.smart-set-fields input:not([type=range])').first();
   assert.equal(await weight.inputValue(),'105');
   await second.locator('.repetition-entry input[type=range]').fill('10');
@@ -2257,12 +2268,13 @@ try{
   assert.equal(writes,before);
   assert.ok(await second.locator('.set-save').isDisabled(),'a queued correction must not allow stale completion');
   await device.setOffline(false);
-  await entry.waitForFunction(kind=>{
-   const row=window.__sync.feed.active.items[0].results[0];
+  await entry.waitForFunction(({kind,position})=>{
+   const row=window.__sync.feed.active.items[position].results[0];
    return kind!=='pain'?row.actualRpe===10:row.painDuring===4;
-  },correction);
+  },{kind:correction,position});
   await settled();
   await entry.reload();await settled();
+  await expand();
   await entry.waitForTimeout(1400);
   assert.deepEqual([writes-before,await weight.inputValue(),await second.locator('.set-save').isDisabled()],
    [1,'100',true],'syncing the correction must not replace the weight in the other set');
@@ -2295,12 +2307,16 @@ try{
   }
   await entry.waitForFunction(()=>window.__sync.feed.active.completedSets===2&&!window.__sync.busy);
   await entry.reload();await settled();
-  const [corrected,performed,next]=(await f.training.feed(client.userId)).active.items[0].results;
+  const [corrected,performed,next]=(await f.training.feed(client.userId)).active.items[position].results;
   if(correction!=='pain'){
    assert.deepEqual([writes-before,corrected.actualRpe,performed.weight,performed.weightSource,performed.amount,
     performed.actualRpe??null],correction==='offline'?[2,10,100,'manual',10,null]:[2,10,95,'automatic',10,null]);
   }else assert.deepEqual([writes-before,corrected.painDuring,performed.weight,performed.weightSource,performed.amount,
    performed.painDuring??null,next.weightSource],[2,4,100,'manual',10,null,undefined]);
+  if(position){
+   assert.deepEqual((await f.training.feed(client.userId)).active.items[0].results,workout.items[0].results);
+   await f.training.removePlan(client.userId,program.items[1]);
+  }
   await device.close();
   console.log('PASS: offline correction kept the other set pending until confirmation and wrote each set once.',correction,language);
  }
