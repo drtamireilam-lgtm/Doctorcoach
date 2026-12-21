@@ -206,11 +206,34 @@ try{
    await page.locator('#email-form button:enabled').waitFor();
   }
   const first='first-'+lang+'@example.test',second='second-'+lang+'@example.test';
-  for(const [page,address] of [[a,first],[b,second]]){
-   await page.locator('[name=email]').fill(address);
-   await page.locator('#email-form button').tap();
-   await page.locator('[name=code]').waitFor();
-  }
+  // The original tab can be evicted while the user is in the mail app.
+  const original=await context.newPage();
+  original.setDefaultTimeout(10000);
+  original.on('pageerror',e=>errors.push(e.message));
+  await original.goto(url);
+  await original.locator('#email-form button:enabled').waitFor();
+  await original.locator('[name=email]').fill(first);
+  await original.locator('#email-form button').tap();
+  await original.locator('[name=code]').waitFor();
+  await a.reload();
+  await a.locator('[name=code]').waitFor();
+  await b.locator('[name=email]').fill(second);
+  await b.locator('#email-form button').tap();
+  await b.locator('[name=code]').waitFor();
+  await original.bringToFront();
+  await original.reload();
+  await original.locator('#email-form:not([hidden]) button:enabled,#code-form:not([hidden]) button:enabled').first().waitFor();
+  assert.ok(await original.locator('#code-form').isHidden(),'reloaded tab adopted the second email challenge');
+  assert.equal(await original.locator('[name=email]').inputValue(),'');
+  assert.ok(!(await original.locator('body').innerText()).includes(second));
+  await Promise.all([
+   original.waitForURL(u=>u.searchParams.get('lang')===(lang==='he'?'en':'he')),
+   original.locator('footer a[lang]').tap()
+  ]);
+  await original.locator('#email-form button:enabled').waitFor();
+  assert.equal(await original.locator('#code-form').isVisible(),false);
+  assert.deepEqual(writes,['/auth/send','/auth/send']);
+  console.log('PASS original sign-in stayed separate on reload and language switch',engine,lang,width);
   // Simulate mobile autofill from the latest message into the older tab.
   const code=await runtime.provider.codeFor(second);
   const submit=async(page,status)=>{

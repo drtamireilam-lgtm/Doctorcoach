@@ -865,3 +865,55 @@ for(const english of [false,true])for(const outcome of ['verify','replaced','exp
   assert.equal(data.size,0);
  });
 }
+
+for(const english of [false,true])for(const outcome of ['same','changed','linked','unlinked','partial','blocked']){
+ test('ordinary code request remains tab-specific on reload '+outcome+' '+(english?'EN':'HE'),async()=>{
+  const data=new Map(),resumeId='c'.repeat(64),email='original@example.test';
+  const sessionStorage={
+   setItem(k,v){if(outcome==='blocked')throw Error('disabled');data.set(k,v);},
+   getItem(k){return data.get(k)??null;},removeItem(k){data.delete(k);}
+  };
+  const responses={'/auth/send':{sent:true,resumeId,challengeContext:'original-form'}};
+  const open=search=>ui({english,search,responses,globals:{sessionStorage},isolatedStaging:true});
+  const first=await open('?return_to=%2F%23program');
+  first.nodes.get('email-form').fields.email.value=email;
+  await first.event('email-form','submit');
+  assert.equal(first.nodes.get('code-form').hidden,false);
+  const pending={pending:true,resumeId,challengeContext:'original-form',email,resendAt:Date.now()+50000};
+  if(['linked','unlinked'].includes(outcome)){
+   responses['/auth/status']={authenticated:true,linked:outcome==='linked',email:'other@example.test'};
+  }
+  responses['/auth/pending']=init=>({ok:true,json:async()=>{
+   if(outcome==='partial')return {pending:true};
+   if(outcome==='same')return pending;
+   if(JSON.parse(init.body).resumeId===resumeId)return {pending:false};
+   return {...pending,resumeId:'d'.repeat(64),email:'other@example.test',challengeContext:'other-form'};
+  }});
+  const restored=await open(first.location.search);
+  assert.deepEqual(restored.redirects,[]);
+  assert.equal(restored.nodes.get('account').hidden,true);
+  assert.equal(first.location.search,'?return_to=%2F%23program&fresh=1');
+  assert.deepEqual(restored.calls.filter(([p])=>p!=='/auth/providers'),outcome==='blocked'?[]:[['/auth/pending',{resumeId}]]);
+  if(outcome==='partial'){
+   assert.equal(restored.nodes.get('retry-signin').hidden,false);
+   assert.deepEqual([...data.values()],[resumeId]);
+   responses['/auth/pending']=pending;
+   await restored.event('retry-signin');
+   assert.deepEqual(restored.calls.at(-1),['/auth/pending',{resumeId}]);
+  }
+  const own=['same','partial'].includes(outcome);
+  assert.equal(restored.nodes.get('code-form').hidden,!own);
+  assert.equal(restored.nodes.get('email-form').hidden,own);
+  assert.deepEqual([...data.values()],own?[resumeId]:[]);
+  if(own){
+   assert.equal(restored.nodes.get('resend').disabled,true);
+   responses['/auth/verify']={authenticated:true,linked:true};
+   restored.nodes.get('code-form').fields.code.value='012345';
+   await restored.event('code-form','submit');
+   assert.deepEqual(restored.calls.at(-1),['/auth/verify',{code:'012345',challengeContext:'original-form'}]);
+   assert.deepEqual(restored.redirects,['/#program']);
+   assert.equal(data.size,0);
+   assert.equal(restored.location.search,'?return_to=%2F%23program');
+  }
+ });
+}

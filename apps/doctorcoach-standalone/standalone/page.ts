@@ -124,21 +124,25 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  // Only remember an opaque view marker in this tab, never an address,
  // code, cookie or the context used by verify and resend.
  const resumeKey='dc-email-resume-v1';
+ const validMarker=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
  const recovering=()=>new URLSearchParams(location.search).get('fresh')==='1';
  function readResumeId(){
   try{
    const marker=sessionStorage.getItem(resumeKey);
-   if(marker&&/^[a-f0-9]{64}$/.test(marker))return marker;
+   if(validMarker(marker))return marker;
   }catch{/* Private browsing may disable storage. */}
   return '';
  }
  function rememberRequest(marker){
   try{
-   if(marker&&/^[a-f0-9]{64}$/.test(marker))sessionStorage.setItem(resumeKey,marker);
+   if(validMarker(marker))sessionStorage.setItem(resumeKey,marker);
    else sessionStorage.removeItem(resumeKey);
   }catch{/* Code entry remains available in the current page. */}
  }
  function showCode(context,notice=labels.sent,marker){
+  // A second tab can replace the shared cookies while this tab is in
+  // the mail app. Bind ordinary code forms to their own request too.
+  if(!incoming&&validMarker(marker))setRecovery(true);
   if(recovering())rememberRequest(marker);
   challengeContext=context;
   el('retry-signin').hidden=true;
@@ -413,8 +417,12 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   let pending;
   try{
    pending=await timedCall('/auth/pending',{resumeId},20000);
-   if(pending?.pending===false||pending?.resumeId!==resumeId){showFreshSignIn();return;}
-   if(pending.pending!==true||!confirmedChallenge(pending)||!hasEmail(pending)||!Number.isFinite(pending.resendAt))throw new Error();
+   if(pending?.pending===false){showFreshSignIn();return;}
+   // An incomplete read is retryable. Keep the tab marker until the
+   // gateway confirms expiry or another request.
+   if(pending?.pending!==true||!validMarker(pending.resumeId))throw new Error();
+   if(pending.resumeId!==resumeId){showFreshSignIn();return;}
+   if(!confirmedChallenge(pending)||!hasEmail(pending)||!Number.isFinite(pending.resendAt))throw new Error();
   }catch{
    message.textContent=labels.failed;
    retry.hidden=back.hidden=false;
