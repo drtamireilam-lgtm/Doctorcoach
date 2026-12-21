@@ -50,6 +50,10 @@ jobs:
         run: |
           swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/tests/StepsContextPolicyTest.swift -o "$RUNNER_TEMP/steps-context-swift"
           "$RUNNER_TEMP/steps-context-swift"
+      - name: Swift native enrollment review policy (synthetic)
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsEnrollmentReview.swift mobile/tests/StepsEnrollmentReviewTest.swift -o "$RUNNER_TEMP/steps-review-swift"
+          "$RUNNER_TEMP/steps-review-swift"
       - name: Swift foreground cancellation policy (synthetic concurrent races)
         run: |
           swiftc mobile/ios/DoctorCoach/StepsContextCancellation.swift mobile/tests/StepsContextCancellationTest.swift -o "$RUNNER_TEMP/steps-cancel-swift"
@@ -108,6 +112,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/steps-context-java"
           javac -d "$RUNNER_TEMP/steps-context-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsClaimCodec.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextPolicy.java mobile/tests/StepsContextPolicyTest.java
           java -cp "$RUNNER_TEMP/steps-context-java" com.doctorcoach.mobile.StepsContextPolicyTest
+      - name: JVM native enrollment review policy (synthetic)
+        run: |
+          mkdir -p "$RUNNER_TEMP/steps-review-java"
+          javac -d "$RUNNER_TEMP/steps-review-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsClaimCodec.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextPolicy.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsEnrollmentReview.java mobile/tests/StepsEnrollmentReviewTest.java
+          java -cp "$RUNNER_TEMP/steps-review-java" com.doctorcoach.mobile.StepsEnrollmentReviewTest
       - name: JVM foreground cancellation policy (synthetic thread races)
         run: |
           mkdir -p "$RUNNER_TEMP/steps-cancel-java"

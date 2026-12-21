@@ -5,6 +5,8 @@ android {
     defaultConfig { applicationId = "com.doctorcoach.mobile"; minSdk = 28; targetSdk = 35; versionCode = 1; versionName = "0.1" }
     buildFeatures { buildConfig = true }
     defaultConfig { buildConfigField("String", "APP_ORIGIN", "\"https://configure-before-build.invalid\"") }
+    // Enable only for a separately reviewed, isolated LAB build; not runtime/JS configurable.
+    defaultConfig { buildConfigField("boolean", "STEPS_ENROLLMENT_REVIEW_ENABLED", "false") }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }

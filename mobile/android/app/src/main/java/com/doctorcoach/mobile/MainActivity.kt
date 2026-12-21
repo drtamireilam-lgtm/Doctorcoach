@@ -5,6 +5,9 @@ import android.content.Intent
 import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.webkit.WebView
+import android.widget.Button
+import android.widget.LinearLayout
+import androidx.lifecycle.Lifecycle
 import android.webkit.WebViewClient
 import android.webkit.WebResourceRequest
 import android.webkit.SslErrorHandler
@@ -23,12 +26,14 @@ class MainActivity: ComponentActivity() {
     private var scope: String? = null
     private var epoch = 0
     private var contextCancellation: StepsContextCancellation? = null
+    private var enrollmentReviewUI: StepsEnrollmentReviewUI? = null
     private var pendingPermission: (() -> Unit)? = null
     private val permissionLauncher = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) {
         val pending = pendingPermission; pendingPermission = null; pending?.invoke()
     }
     private fun invalidate() {
         epoch++; scope = null; pendingPermission = null
+        enrollmentReviewUI?.cancel()
         contextCancellation?.cancel()
         contextCancellation = null
     }
@@ -54,7 +59,24 @@ class MainActivity: ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        reader = StepsReader(this); web = WebView(this); setContentView(web)
+        reader = StepsReader(this); web = WebView(this)
+        if (BuildConfig.STEPS_ENROLLMENT_REVIEW_ENABLED) {
+            val reviewUI = StepsEnrollmentReviewUI(this, { resolveNativeStepsContext() },
+                { scope != null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                    StepsContextPolicy.trusted(BuildConfig.APP_ORIGIN, web.url) },
+                { contextCancellation?.cancel(); contextCancellation = null })
+            enrollmentReviewUI = reviewUI
+            val button = Button(this).apply {
+                text = reviewUI.buttonTitle()
+                setOnClickListener { reviewUI.start() } // native control only
+            }
+            val layout = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(button, LinearLayout.LayoutParams(-1, -2))
+                addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+            }
+            setContentView(layout)
+        } else setContentView(web)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.allowFileAccess = false; web.settings.allowContentAccess = false
@@ -109,7 +131,7 @@ class MainActivity: ComponentActivity() {
             pendingPermission = perform; permissionLauncher.launch(reader.permissions)
         } else perform()
     }
-    // Reserved for a future explicit native enrollment/consent UI. Never call
+    // Used only by the separately gated, explicit native review UI. Never call
     // this from receive(), health reads, or background work.
     private suspend fun resolveNativeStepsContext(): StepsContextPolicy.Context {
         val account = scope ?: throw StepsContextPolicy.invalid()
@@ -124,5 +146,6 @@ class MainActivity: ComponentActivity() {
             if (contextCancellation === cancellation) contextCancellation = null
         }
     }
+    override fun onPause() { enrollmentReviewUI?.cancel(); super.onPause() }
     override fun onDestroy() { invalidate(); web.destroy(); super.onDestroy() }
 }

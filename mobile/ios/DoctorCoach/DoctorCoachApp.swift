@@ -1,36 +1,70 @@
 import SwiftUI
+import UIKit
 import WebKit
 import HealthKit
 
 @main struct DoctorCoachApp: App {
     var body: some Scene { WindowGroup { Wrapper().ignoresSafeArea() } }
 }
-struct Wrapper: UIViewRepresentable {
+@MainActor struct Wrapper: UIViewRepresentable {
     func makeCoordinator() -> Bridge { Bridge() }
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> UIView {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.add(context.coordinator, name: "doctorcoach")
         let web = WKWebView(frame: .zero, configuration: configuration)
         context.coordinator.web = web; web.navigationDelegate = context.coordinator
-        web.load(URLRequest(url: context.coordinator.origin)); return web
+        web.load(URLRequest(url: context.coordinator.origin))
+        guard StepsEnrollmentReviewUI.enabled else { return web }
+        let button = context.coordinator.makeEnrollmentReviewButton()
+        let container = UIView()
+        container.backgroundColor = .systemBackground
+        let stack = UIStackView(arrangedSubviews:[button,web])
+        stack.axis = .vertical; stack.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo:container.safeAreaLayoutGuide.topAnchor),
+            stack.bottomAnchor.constraint(equalTo:container.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo:container.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo:container.trailingAnchor),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant:44)
+        ])
+        return container
     }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-    static func dismantleUIView(_ uiView: WKWebView, coordinator: Bridge) {
+    func updateUIView(_ uiView: UIView, context: Context) {}
+    static func dismantleUIView(_ uiView: UIView, coordinator: Bridge) {
         coordinator.invalidate()
+        coordinator.web?.configuration.userContentController.removeScriptMessageHandler(forName: "doctorcoach")
+        coordinator.web?.navigationDelegate = nil
         coordinator.web = nil
-        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "doctorcoach")
-        uiView.navigationDelegate = nil
     }
 }
-final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+@MainActor final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     // Configure at build time. No production host is assumed.
     let origin = URL(string: Bundle.main.object(forInfoDictionaryKey: "DoctorCoachOrigin") as! String)!
     weak var web: WKWebView?
     let reader = StepsReader()
     var scope: String?; var epoch = 0
     private var contextCancellation: StepsContextCancellation?
+    private var enrollmentReviewUI: StepsEnrollmentReviewUI?
+    func makeEnrollmentReviewButton() -> UIButton {
+        let ui=StepsEnrollmentReviewUI(origin:origin.absoluteString,resolve:{ [weak self] in
+            guard let self else { throw StepsContextPolicy.Failure.invalid }
+            return try await self.resolveNativeStepsContext()
+        },current:{ [weak self] in
+            guard let self else { return false }
+            return self.scope != nil && UIApplication.shared.applicationState == .active &&
+                StepsContextPolicy.trusted(self.origin.absoluteString,self.web?.url)
+        },presenter:{ [weak self] in self?.web?.window?.rootViewController },
+        cancelContext:{ [weak self] in self?.contextCancellation?.cancel(); self?.contextCancellation=nil })
+        enrollmentReviewUI=ui
+        let button=UIButton(type:.system)
+        button.setTitle(ui.buttonTitle,for:.normal)
+        button.addTarget(ui,action:#selector(StepsEnrollmentReviewUI.start),for:.touchUpInside)
+        return button
+    }
     func invalidate() {
         epoch += 1; scope = nil
+        enrollmentReviewUI?.cancel()
         contextCancellation?.cancel()
         contextCancellation = nil
         reader.stop()
@@ -71,7 +105,7 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             emit(result, ticket: ticket)
         }
     }
-    // Reserved for a future explicit native enrollment/consent UI. Never call
+    // Used only by the separately gated, explicit native review UI. Never call
     // this from userContentController, health reads, or background work.
     @MainActor private func resolveNativeStepsContext() async throws -> StepsContextPolicy.Context {
         guard let activeWeb = web, let account = scope else { throw StepsContextPolicy.Failure.invalid }

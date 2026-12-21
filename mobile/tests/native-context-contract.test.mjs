@@ -53,8 +53,14 @@ test('context checks real native page epoch and detects inactive transitions; no
  assert.match(s,/let captured = try await readCookie\(\)[\s\S]*?fetch\(cookie: captured, cancellation: cancellation\)[\s\S]*?let latest = try await readCookie\(\)[\s\S]*?ticket\.accept\(cookie: latest/);
  const wrapperA=read(android+'MainActivity.kt'),wrapperS=read(ios+'DoctorCoachApp.swift');
  for(const wrapper of [wrapperA,wrapperS]){
-   // Only the private definition; no invocation from page or observer.
-   assert.equal(wrapper.match(/resolveNativeStepsContext\(/g)?.length,1);
+   // Only the private definition and the build-gated native review closure.
+   // No invocation from a page message, health read or observer.
+   assert.equal(wrapper.match(/resolveNativeStepsContext\(/g)?.length,2);
+   assert.match(wrapper,/StepsEnrollmentReviewUI/);
+   const bridge=wrapper.includes('private fun receive(')
+      ? wrapper.slice(wrapper.indexOf('private fun receive('),wrapper.indexOf('// Used only by the separately gated'))
+      : wrapper.slice(wrapper.indexOf('func userContentController('),wrapper.indexOf('// Used only by the separately gated'));
+   assert.doesNotMatch(bridge,/resolveNativeStepsContext|enrollmentReviewUI|StepsEnrollmentReviewUI/);
    assert.match(wrapper,/epoch == ticket && (?:self\.)?scope == account/);
    assert.doesNotMatch(wrapper,/\/api\/native-steps|StepsGrantVault|StepsEnrollmentKey/);
  }
@@ -82,7 +88,7 @@ test('native scope invalidation actively cancels context transport, including la
  assert.match(s,/store\.remove\(cookieObserver\)/);
 });
 
-test('real TLS host integration uses same pinned-origin HTTP implementations as the dormant native shells',()=>{
+test('real TLS host integration uses same pinned-origin HTTP implementations as the native shells',()=>{
  const aw=read(android+'StepsContextTransport.kt'),sw=read(ios+'StepsContextTransport.swift');
  const a=read(android+'StepsContextHTTP.kt'),s=read(ios+'StepsContextHTTP.swift');
  const fixture=read('./context_tls_fixture.py'),workflow=read('../../.github/workflows/native-steps-build.yml');

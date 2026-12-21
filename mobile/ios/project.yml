@@ -7,6 +7,8 @@ settings:
     SWIFT_VERSION: '5.0'
     PRODUCT_BUNDLE_IDENTIFIER: com.doctorcoach.mobile
     DOCTORCOACH_ORIGIN: https://configure-before-build.invalid
+    # Separate isolated LAB build opt-in, not runtime/JS configurable.
+    DOCTORCOACH_STEPS_ENROLLMENT_REVIEW: "NO"
 targets:
   DoctorCoach:
     type: application
@@ -16,6 +18,7 @@ targets:
       path: DoctorCoach/Info.plist
       properties:
         DoctorCoachOrigin: $(DOCTORCOACH_ORIGIN)
+        DoctorCoachStepsEnrollmentReview: "$(DOCTORCOACH_STEPS_ENROLLMENT_REVIEW)"
         NSHealthShareUsageDescription: Read your daily steps to show your activity progress with your consent.
         UILaunchScreen: {}
     entitlements:
