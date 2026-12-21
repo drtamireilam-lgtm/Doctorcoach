@@ -3,7 +3,9 @@ export type SetDraftFields=Pick<SetResult,'amount'|'weight'|'weightSource'> & {a
 export type SetDraftContext={ownerId:string;sessionId:string;exerciseId:string;occurrenceId:string;setIndex:number};
 export type IncompleteEffort='target'|'actual'|'both';
 export type SetDraftReview={reviewWeight?:boolean;reviewAmount?:boolean;reviewActual?:boolean;reviewTarget?:boolean};
-export type CachedSetDraft=SetDraftContext & SetDraftReview & {painEdited?:boolean;incompleteEffort?:IncompleteEffort;key:string;revision:string;updatedAt:number;base:SetDraftFields & {done:boolean};fields:SetDraftFields};
+const editKeys=['painEdited','actualEdited','targetEdited','amountEdited','weightEdited'] as const;
+type DraftEdits=Partial<Record<typeof editKeys[number],boolean>>;
+export type CachedSetDraft=SetDraftContext & SetDraftReview & DraftEdits & {incompleteEffort?:IncompleteEffort;key:string;revision:string;updatedAt:number;base:SetDraftFields & {done:boolean};fields:SetDraftFields};
 export const cachedSetKey=(context:SetDraftContext)=>JSON.stringify([context.ownerId,context.sessionId,context.occurrenceId,context.exerciseId,context.setIndex]);
 export function setDraftFields(value:Partial<SetResult>&{targetRpe?:number|null}):SetDraftFields {
  return {amount:value.amount??null,weight:value.weight??null,actualRpe:value.actualRpe??null,targetRpe:value.targetRpe??null,painDuring:value.painDuring??null,
@@ -12,6 +14,15 @@ export function setDraftFields(value:Partial<SetResult>&{targetRpe?:number|null}
 // Typing the suggested number can also change an automatic load to manual.
 export function draftWeightChanged(base:Pick<SetResult,'weight'|'weightSource'>,fields:Pick<SetResult,'weight'|'weightSource'>){
  return fields.weight!==base.weight||fields.weightSource!==base.weightSource;
+}
+function draftEdits(base:SetDraftFields,fields:SetDraftFields){
+ return {
+  painEdited:(fields.painDuring??null)!==(base.painDuring??null),
+  actualEdited:fields.actualRpe!==base.actualRpe,
+  targetEdited:fields.targetRpe!==base.targetRpe,
+  amountEdited:fields.amount!==base.amount,
+  weightEdited:draftWeightChanged(base,fields)
+ };
 }
 // A first manual override protects the input but still permits comparison
 // with the estimate. Replacing an existing manual value invalidates its label.
@@ -37,10 +48,10 @@ export function makeWorkoutDraft(context:SetDraftContext,base:SetResult&{targetR
  const editable=setDraftFields(fields);
  if(incompleteEffort==='actual'||incompleteEffort==='both')editable.actualRpe=base.actualRpe??null;
  if(incompleteEffort==='target'||incompleteEffort==='both')editable.targetRpe=base.targetRpe;
- // A conflict retains its original base. Compare pain with the value now
- // on the server so a subsequent rep edit cannot claim a copied pain score.
+ // Keep the original conflict baseline, but compare edits with the current
+ // row so a subsequent rep edit cannot claim values copied from the server.
  return {...context,
-  ...(keepBase?{painEdited:editable.painDuring!==(base.painDuring??null)}:{}),
+  ...(keepBase?draftEdits(setDraftFields(base),editable):{}),
   ...(review.reviewWeight&&draftWeightChanged(base,editable)?{reviewWeight:true}:{}),
   ...(review.reviewAmount&&needsLoadInputReview(base,editable,'amount')?{reviewAmount:true}:{}),
   ...(review.reviewActual&&editable.actualRpe!==(base.actualRpe??null)?{reviewActual:true}:{}),
@@ -56,21 +67,22 @@ function validFields(value:unknown) {
  }
  return value.weightSource===undefined||value.weightSource==='manual'||value.weightSource==='automatic';
 }
-// An unrelated edit must not erase a newer pain report or restore an old
-// one. For drafts without the conflict marker, compare with the original row.
-export function recoveredSetFields(record:Pick<CachedSetDraft,'base'|'fields'|'painEdited'>,saved:Partial<SetResult>&{targetRpe?:number|null}):SetDraftFields {
+// Older drafts have only their original baseline and possibly a pain marker.
+export function recoveredSetFields(record:Pick<CachedSetDraft,'base'|'fields'> & DraftEdits,saved:Partial<SetResult>&{targetRpe?:number|null}):SetDraftFields {
  const {base,fields}=record;
- const edited=record.painEdited??((fields.painDuring??null)!==(base.painDuring??null));
- const painDuring=(edited?fields:saved).painDuring??null;
- if(base.done||!saved.done)return {...setDraftFields(fields),painDuring};
- // Completion elsewhere locks the target and supersedes preview weights.
+ const edits=draftEdits(base,fields);
+ for(const key of editKeys)edits[key]=record[key]??edits[key];
  const merged=setDraftFields(saved);
- const reported=fields.actualRpe!=null&&fields.actualRpe!==base.actualRpe;
- if(reported||fields.amount!==base.amount)merged.amount=fields.amount;
- if(fields.actualRpe!==base.actualRpe)merged.actualRpe=fields.actualRpe;
- merged.painDuring=painDuring;
+ // Keep the load and rep count that accompanied a new local effort report.
+ const reported=edits.actualEdited&&fields.actualRpe!=null;
+ if(reported||edits.amountEdited)merged.amount=fields.amount;
+ if(edits.actualEdited)merged.actualRpe=fields.actualRpe;
+ if(edits.painEdited)merged.painDuring=fields.painDuring??null;
+ if(!saved.done&&edits.targetEdited)merged.targetRpe=fields.targetRpe;
+ // A preview cannot replace a recorded load or a manual choice.
  const preview=fields.weightSource==='automatic'&&fields.actualRpe==null;
- if(reported||(!preview&&draftWeightChanged(base,fields))){
+ const allowPreview=!saved.done&&merged.actualRpe==null&&saved.weightSource!=='manual';
+ if(reported||(edits.weightEdited&&(!preview||allowPreview))){
   merged.weight=fields.weight;
   merged.weightSource=fields.weightSource;
  }
@@ -85,10 +97,15 @@ export function draftRecovery(record:unknown,context:SetDraftContext,saved:Parti
   if(record[flag]!==undefined&&record[flag]!==true)return 'ignore';
  }
  if(record.incompleteEffort!==undefined&&!['target','actual','both'].some(v=>v===record.incompleteEffort))return 'ignore';
- const painEdited=record.painEdited;
- if(painEdited!==undefined&&typeof painEdited!=='boolean')return 'ignore';
+ const edits:DraftEdits={};
+ for(const key of editKeys){
+  const value=record[key];
+  if(value===undefined)continue;
+  if(typeof value!=='boolean')return 'ignore';
+  edits[key]=value;
+ }
  if(!record.incompleteEffort){
-  const desired=recoveredSetFields({base,fields,painEdited},saved);
+  const desired=recoveredSetFields({base,fields,...edits},saved);
   if(sameDraftFields(desired,saved))return 'synced';
  }
  return base.done===saved.done&&sameDraftFields(base,saved)?'restore':'conflict';

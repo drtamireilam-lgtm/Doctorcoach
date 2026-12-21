@@ -315,3 +315,37 @@ test('deliberately changing or clearing pain in a conflict remains a local edit'
   }
  }
 });
+
+test('rep drafts preserve newer effort, target and reported load, including an acknowledged count',()=>{
+ for(const done of [false,true]){
+  const base={...saved,done,weightSource:'automatic'};
+  const draft=api.makeWorkoutDraft(context,base,{...base,amount:8,weight:22.5});
+  const newer={...base,weight:19,actualRpe:9.5,targetRpe:7.5};
+  assert.deepEqual(api.recoveredSetFields(draft,newer),api.setDraftFields({...newer,amount:8}));
+  assert.equal(api.draftRecovery(draft,context,newer),'conflict');
+  assert.equal(api.draftRecovery(draft,context,{...newer,amount:8}),'synced');
+ }
+});
+
+test('reviewing a rep conflict does not claim effort and manual load copied from the server',()=>{
+ const draft=api.makeWorkoutDraft(context,saved,{...saved,amount:8});
+ const newer={...saved,weight:19,weightSource:'manual',actualRpe:9.5,targetRpe:7.5};
+ const edited=api.makeWorkoutDraft(context,newer,{...newer,amount:9},draft,true);
+ const latest={...newer,weight:18,actualRpe:8.5,targetRpe:7};
+ assert.deepEqual(api.recoveredSetFields(edited,latest),api.setDraftFields({...latest,amount:9}));
+ assert.equal(api.draftRecovery(edited,context,{...latest,amount:9}),'synced');
+ const cleared=api.makeWorkoutDraft(context,newer,{...newer,actualRpe:null,targetRpe:8},draft,true);
+ assert.deepEqual(api.recoveredSetFields(cleared,latest),api.setDraftFields({...latest,actualRpe:null,targetRpe:8}));
+ assert.equal(api.recoveredSetFields(cleared,{...latest,done:true}).targetRpe,7);
+});
+
+test('a mounted form and cached draft discard the same provisional weight on receipt of effort',async()=>{
+ const {mergeSetDraft}=await import('../lib/set-load.ts');
+ const base={...saved,weightSource:'automatic'};
+ const edit={...base,amount:8,weight:22.5};
+ const draft=api.makeWorkoutDraft(context,base,edit);
+ const fresh={...base,amount:8,actualRpe:9,targetRpe:7,weight:21};
+ assert.equal(mergeSetDraft(base,fresh,edit).weight,21);
+ assert.deepEqual(api.recoveredSetFields(draft,base),draft.fields);
+ assert.equal(api.recoveredSetFields(draft,{...fresh,actualRpe:null,weightSource:'manual'}).weight,21);
+});
