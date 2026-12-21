@@ -35,13 +35,16 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
     // Dormant control transport. Caller must separately confirm activation and
     // fresh native page/session scope before signing and sending. The response
     // is not authorization to store or use the grant until a final live check.
-    func issueGrant(cookie: String, context: StepsContextPolicy.Context, tokenHash: String,
-                    deadline: Int64, signature: String, cancellation: StepsContextCancellation) async throws -> StepsGrantControl.Receipt {
-        let body = try StepsGrantControl.claimBody(origin: origin, cookie: cookie, context: context,
-            tokenHash: tokenHash, deadline: deadline, signature: signature, now: Self.wallMillis())
-        let data = try await post(path: "/api/native-steps/grant", cookie: cookie, bearer: nil,
-                                  body: body, cancellation: cancellation)
-        return try StepsGrantControl.issuedReceipt(data, signedVersion: context.version, now: Self.wallMillis(), origin: origin, tokenHash: tokenHash)
+    func issueGrant(cookie: String, context: StepsContextPolicy.Context, vault: StepsGrantVault,
+                    signed: StepsGrantVault.SignedClaim, cancellation: StepsContextCancellation) async throws -> StepsGrantControl.Receipt {
+        do {
+            guard !cancellation.isCancelled, !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+            let dispatch=try vault.authorizeDispatch(signed,origin:origin,cookie:cookie,current:context,now:Self.wallMillis())
+            let data = try await post(path: "/api/native-steps/grant", cookie: cookie, bearer: nil,
+                                      body: dispatch.body, cancellation: cancellation)
+            guard !cancellation.isCancelled, !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+            return try StepsGrantControl.issuedReceipt(data, signedVersion: dispatch.version, now: Self.wallMillis(), origin: origin, tokenHash: dispatch.tokenHash)
+        } catch { vault.invalidateClaim(signed); throw error }
     }
     // A scoped capability can release itself, without an ambient session.
     // No response means revocation is unconfirmed, not success.

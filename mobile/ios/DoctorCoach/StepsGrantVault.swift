@@ -15,7 +15,7 @@ final class StepsGrantVault {
     private static let maxTime: Int64 = 9007199254740991
     private static let maxLifetime: Int64 = 3600000
     private let storage: Storage
-    private let lock = NSLock()
+    private let lock = NSRecursiveLock()
     private var pending: Activation?
     private var active: Activation?
     private var release: Release?
@@ -43,7 +43,7 @@ final class StepsGrantVault {
         var description: String { "Steps scope (redacted)" }
         var debugDescription: String { description }
     }
-    final class Activation: CustomStringConvertible, CustomDebugStringConvertible {
+    fileprivate final class Activation: CustomStringConvertible, CustomDebugStringConvertible {
         fileprivate let scope: Scope
         fileprivate let expectedVersion: Int
         let tokenHash: String // Only the digest enters the signed issue envelope.
@@ -54,6 +54,120 @@ final class StepsGrantVault {
         var description: String { "Steps activation (redacted)" }
         var debugDescription: String { description }
     }
+    // Exact foreground issue state. The sole secret was persisted by begin;
+    // neither the hardware signer nor the HTTP transport creates a second one.
+    final class Issue: CustomStringConvertible, CustomDebugStringConvertible {
+        fileprivate let activation: Activation
+        fileprivate let context: StepsContextPolicy.Context
+        fileprivate var signingStarted = false
+        fileprivate var signingFinished = false
+        fileprivate var dispatched = false
+        fileprivate var lastAt: Int64
+        fileprivate init(activation: Activation, context: StepsContextPolicy.Context, now: Int64) {
+            self.activation=activation; self.context=context; self.lastAt=now
+        }
+        var description: String { "Steps issue (redacted)" }
+        var debugDescription: String { description }
+    }
+    final class Signing: CustomStringConvertible, CustomDebugStringConvertible {
+        fileprivate let issue: Issue
+        let bytes: Data
+        fileprivate let deadline: Int64
+        fileprivate init(issue: Issue, bytes: Data, deadline: Int64) {
+            self.issue=issue; self.bytes=bytes; self.deadline=deadline
+        }
+        var description: String { "Steps signing (redacted)" }
+        var debugDescription: String { description }
+    }
+    final class SignedClaim: CustomStringConvertible, CustomDebugStringConvertible {
+        fileprivate let signing: Signing
+        fileprivate let signature: String
+        fileprivate init(signing: Signing, signature: String) { self.signing=signing; self.signature=signature }
+        var description: String { "Steps signed claim (redacted)" }
+        var debugDescription: String { description }
+    }
+    struct Dispatch: CustomStringConvertible, CustomDebugStringConvertible {
+        let body: Data
+        let tokenHash: String
+        let version: Int
+        var description: String { "Steps dispatch (redacted)" }
+        var debugDescription: String { description }
+    }
+    private static func scopeFor(_ c: StepsContextPolicy.Context) throws -> Scope {
+        try Scope.verified(origin:c.origin,owner:c.ownerId,sessionHash:c.sessionHash,connection:c.connectionId,generation:c.generation)
+    }
+    private static func sameContext(_ initial: StepsContextPolicy.Context, _ current: StepsContextPolicy.Context, versionDelta: Int) -> Bool {
+        initial.origin==current.origin && initial.ownerId==current.ownerId && initial.sessionHash==current.sessionHash &&
+        initial.connectionId==current.connectionId && initial.generation==current.generation &&
+        current.version==initial.version+versionDelta && current.revision==initial.revision
+    }
+    func beginIssue(context: StepsContextPolicy.Context, now: Int64, confirmed: Bool) throws -> Issue {
+        lock.lock(); defer { lock.unlock() }
+        return Issue(activation:try begin(scope:Self.scopeFor(context),signedVersion:context.version,now:now,confirmed:confirmed),
+                     context:context,now:now)
+    }
+    private func checkIssue(_ issue: Issue, now: Int64) throws {
+        guard pending === issue.activation, now>=issue.lastAt, now-issue.activation.startedAt<=60000,
+              let record=try readRecord(), record.matches(issue.activation) else { throw Failure.invalid }
+        issue.lastAt=now
+    }
+    func prepareSigning(_ issue: Issue, current: StepsContextPolicy.Context, now: Int64, confirmed: Bool) throws -> Signing {
+        lock.lock(); defer { lock.unlock() }
+        do {
+            try checkIssue(issue,now:now)
+            guard confirmed, !issue.signingStarted, Self.sameContext(issue.context,current,versionDelta:0) else { throw Failure.invalid }
+            let deadline=min(now+30000,issue.activation.startedAt+60000)
+            let bytes=try StepsClaimCodec.bytes(origin:current.origin,sessionHash:current.sessionHash,connection:current.connectionId,
+                generation:current.generation,version:current.version,tokenHash:issue.activation.tokenHash,deadline:deadline,now:now)
+            let signing=Signing(issue:issue,bytes:bytes,deadline:deadline)
+            issue.signingStarted=true
+            return signing
+        } catch { invalidatePending(issue); throw StepsContextPolicy.Failure.invalid }
+    }
+    // A user-presence prompt can outlive its original context. An invalidated
+    // or expired ticket is never converted into dispatch authority.
+    func finishSigning(_ signing: Signing, signature: String, now: Int64) throws -> SignedClaim {
+        lock.lock(); defer { lock.unlock() }
+        let issue=signing.issue
+        do {
+            try checkIssue(issue,now:now)
+            guard issue.signingStarted, !issue.signingFinished, now<signing.deadline,
+                  Self.matches(signature,#"\A[0-9a-f]{128}\z"#) else { throw Failure.invalid }
+            let signed=SignedClaim(signing:signing,signature:signature)
+            issue.signingFinished=true
+            return signed
+        } catch { invalidatePending(issue); throw StepsContextPolicy.Failure.invalid }
+    }
+    func authorizeDispatch(_ signed: SignedClaim, origin: String, cookie: String,
+                           current: StepsContextPolicy.Context, now: Int64) throws -> Dispatch {
+        lock.lock(); defer { lock.unlock() }
+        let issue=signed.signing.issue
+        do {
+            try checkIssue(issue,now:now)
+            guard issue.signingFinished, !issue.dispatched, Self.sameContext(issue.context,current,versionDelta:0),
+                  now<signed.signing.deadline else { throw Failure.invalid }
+            let body=try StepsGrantControl.claimBody(origin:origin,cookie:cookie,context:current,tokenHash:issue.activation.tokenHash,
+                deadline:signed.signing.deadline,signature:signed.signature,now:now)
+            issue.dispatched=true // No ambiguous issue replay; exact release instead.
+            return Dispatch(body:body,tokenHash:issue.activation.tokenHash,version:current.version)
+        } catch { invalidatePending(issue); throw StepsContextPolicy.Failure.invalid }
+    }
+    func commitIssue(_ issue: Issue, current: StepsContextPolicy.Context, receipt: StepsGrantControl.Receipt, now: Int64) throws {
+        lock.lock(); defer { lock.unlock() }
+        do {
+            try checkIssue(issue,now:now)
+            guard issue.dispatched, Self.sameContext(issue.context,current,versionDelta:1) else { throw Failure.invalid }
+            try commit(issue.activation,current:Self.scopeFor(current),receipt:receipt,now:now)
+        } catch { invalidatePending(issue); throw StepsContextPolicy.Failure.invalid }
+    }
+    private func invalidatePending(_ issue: Issue) {
+        if pending === issue.activation { invalidate(issue.activation) }
+    }
+    func invalidateClaim(_ signed: SignedClaim) {
+        lock.lock(); defer { lock.unlock() }
+        invalidatePending(signed.signing.issue)
+    }
+    func invalidateIssue(_ issue: Issue) { invalidate(issue.activation) }
     struct Grant: CustomStringConvertible, CustomDebugStringConvertible {
         let token: String // Native snapshot transport only.
         let expiresAt: Int64
@@ -102,7 +216,7 @@ final class StepsGrantVault {
         return Record(originHash:fields[1],scopeHash:fields[2],secret:fields[3])
     }
     // No overwrite, even on expiry or clock advance; release the prior record.
-    func begin(scope: Scope, signedVersion: Int, now: Int64, confirmed: Bool) throws -> Activation {
+    private func begin(scope: Scope, signedVersion: Int, now: Int64, confirmed: Bool) throws -> Activation {
         lock.lock(); defer { lock.unlock() }
         guard confirmed, (1...2147483646).contains(signedVersion), now >= 0, now <= Self.maxTime-60000,
               pending == nil, active == nil, release == nil, try readRecord() == nil else { throw Failure.invalid }
@@ -126,7 +240,7 @@ final class StepsGrantVault {
     }
     // Caller independently resolves fresh live consent, permission and scope.
     // The transport receipt is bound to the exact origin and capability digest.
-    func commit(_ ticket: Activation, current: Scope, receipt: StepsGrantControl.Receipt, now: Int64) throws {
+    private func commit(_ ticket: Activation, current: Scope, receipt: StepsGrantControl.Receipt, now: Int64) throws {
         lock.lock(); defer { lock.unlock() }
         guard pending === ticket else { throw Failure.invalid }
         pending=nil
@@ -152,7 +266,7 @@ final class StepsGrantVault {
         lock.lock(); defer { lock.unlock() }
         invalidateLocked()
     }
-    func invalidate(_ ticket: Activation) {
+    private func invalidate(_ ticket: Activation) {
         lock.lock(); defer { lock.unlock() }
         if pending === ticket || active === ticket { invalidateLocked() }
     }

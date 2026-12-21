@@ -4,6 +4,8 @@ All inputs are synthetic; no credentials, production URLs or health data.
 Only localhost sockets and a temporary CA valid for localhost are used.
 """
 import gzip
+import hashlib
+import re
 import http.server
 import json
 import os
@@ -20,11 +22,12 @@ COOKIE = UUID + UUID
 PATH = "/api/native-steps/context"
 GRANT = "/api/native-steps/grant"
 RELEASE = "/api/native-steps/release"
-HASH, SIGNATURE = "a"*64, "b"*128
+SIGNATURE = "b"*128
 TOKEN = "dcsteps_" + "c"*64
 CONTROL_CASES = (
     "grant_ok", "grant_bad_receipt", "grant_redirect", "grant_cookie_mismatch",
     "grant_wrong_origin", "grant_expired", "grant_set_cookie", "grant_conflict",
+    "grant_replay", "grant_revision_changed", "grant_cancel_before",
     "release_ok", "release_bad_receipt", "release_redirect", "release_set_cookie",
     "release_invalid_token", "release_wrong_origin", "release_unauthorized", "release_retry", "control_sequence",
 )
@@ -63,7 +66,7 @@ def prepare(directory):
 
 def run(directory, platform, command):
     assert platform in ("healthkit", "health_connect")
-    errors, counts, servers = [], {}, {}
+    errors, counts, servers, issue_digests = [], {}, {}, {}
     lock = threading.Lock()
     ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ssl_context.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -105,17 +108,29 @@ def run(directory, platform, command):
                 parsed = json.loads(raw)
                 if expected_path == GRANT:
                     deadline = parsed.get("deadline")
-                    body_valid = type(deadline) is int and int(time.time()*1000) < deadline <= int(time.time()*1000)+60000 and parsed == {
+                    digest = parsed.get("tokenHash")
+                    body_valid = isinstance(digest,str) and re.fullmatch("[0-9a-f]{64}",digest) is not None and type(deadline) is int and int(time.time()*1000) < deadline <= int(time.time()*1000)+60000 and parsed == {
                         "connectionId": UUID, "generation": UUID, "version": 1, "platform": platform,
-                        "tokenHash": HASH, "deadline": deadline, "signature": SIGNATURE, "consent": True,
+                        "tokenHash": digest, "deadline": deadline, "signature": SIGNATURE, "consent": True,
                         "consentRevision": "steps-background-v1"}
+                    if case == "control_sequence" and body_valid:
+                        with lock:
+                            issue_digests[case] = digest
                 elif expected_path == RELEASE:
                     body_valid = parsed == {}
                 else:
                     body_valid = parsed == {"platform": platform}
+                auth = self.headers.get_all("Authorization")
+                if expected_path == RELEASE and case == "control_sequence":
+                    with lock:
+                        expected_digest = issue_digests.get(case)
+                    auth_valid = bool(auth and len(auth)==1 and re.fullmatch(r"Bearer dcsteps_[0-9a-f]{64}",auth[0])
+                                      and hashlib.sha256(auth[0][7:].encode()).hexdigest()==expected_digest)
+                else:
+                    auth_valid = auth == ["Bearer " + TOKEN] if expected_path == RELEASE else not auth
                 valid = (
                     (not self.headers.get_all("Cookie") if expected_path == RELEASE else self.headers.get_all("Cookie") == ["__Host-dc_session=" + COOKIE])
-                    and (self.headers.get_all("Authorization") == ["Bearer " + TOKEN] if expected_path == RELEASE else not self.headers.get_all("Authorization"))
+                    and auth_valid
                     and not self.headers.get_all("Proxy-Authorization")
                     and not self.headers.get_all("Origin")
                     and not self.headers.get_all("Referer")
@@ -220,7 +235,7 @@ def run(directory, platform, command):
         result = subprocess.run(command, env=env, timeout=240)
         expected = {case: 1 for case in CASES}
         expected.update(set_cookie=2, cancel_early=0, hostname_mismatch=0, sink=0)
-        expected.update(grant_cookie_mismatch=0, grant_wrong_origin=0, grant_expired=0, release_invalid_token=0, release_wrong_origin=0, release_retry=2, control_sequence=2)
+        expected.update(grant_cookie_mismatch=0, grant_wrong_origin=0, grant_expired=0, grant_revision_changed=0, grant_cancel_before=0, release_invalid_token=0, release_wrong_origin=0, release_retry=2, control_sequence=2)
         with lock:
             for case, number in expected.items():
                 if counts[case] != number:

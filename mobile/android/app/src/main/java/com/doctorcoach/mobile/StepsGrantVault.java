@@ -39,7 +39,7 @@ final class StepsGrantVault {
         }
         @Override public String toString() { return "Steps scope (redacted)"; }
     }
-    static final class Activation {
+    private static final class Activation {
         private final Scope scope;
         private final int expectedVersion;
         final String tokenHash; // Only the digest enters the signed issue envelope.
@@ -49,6 +49,128 @@ final class StepsGrantVault {
         }
         @Override public String toString() { return "Steps activation (redacted)"; }
     }
+    // The foreground issuance workflow is bound to the exact server context,
+    // including both version and snapshot revision. Neither signing nor HTTPS
+    // generates a second capability. All mutable phase state is vault-confined.
+    static final class Issue {
+        private final Activation activation;
+        private final StepsContextPolicy.Context context;
+        private Signing signing;
+        private SignedClaim signed;
+        private boolean dispatched;
+        private long lastAt;
+        private Issue(Activation activation,StepsContextPolicy.Context context,long now) {
+            this.activation=activation; this.context=context; this.lastAt=now;
+        }
+        @Override public String toString() { return "Steps issue (redacted)"; }
+    }
+    static final class Signing {
+        private final Issue issue;
+        private final byte[] canonical;
+        private final long deadline;
+        private Signing(Issue issue,byte[] canonical,long deadline) {
+            this.issue=issue; this.canonical=canonical; this.deadline=deadline;
+        }
+        byte[] bytes() { return canonical.clone(); }
+        @Override public String toString() { return "Steps signing (redacted)"; }
+    }
+    static final class SignedClaim {
+        private final Signing signing;
+        private final String signature;
+        private SignedClaim(Signing signing,String signature) { this.signing=signing; this.signature=signature; }
+        @Override public String toString() { return "Steps signed claim (redacted)"; }
+    }
+    static final class Dispatch {
+        final String body, tokenHash;
+        final int version;
+        private Dispatch(String body,String tokenHash,int version) {
+            this.body=body; this.tokenHash=tokenHash; this.version=version;
+        }
+        @Override public String toString() { return "Steps dispatch (redacted)"; }
+    }
+    private static Scope scopeFor(StepsContextPolicy.Context c) throws Exception {
+        if(c==null) throw invalid();
+        return Scope.verified(c.origin,c.ownerId,c.sessionHash,c.connectionId,c.generation);
+    }
+    private static boolean sameContext(StepsContextPolicy.Context initial,StepsContextPolicy.Context current,int versionDelta) {
+        return current!=null&&initial.origin.equals(current.origin)&&initial.ownerId.equals(current.ownerId)&&
+            initial.sessionHash.equals(current.sessionHash)&&initial.connectionId.equals(current.connectionId)&&
+            initial.generation.equals(current.generation)&&current.version==(long)initial.version+versionDelta&&
+            current.revision==initial.revision;
+    }
+    synchronized Issue beginIssue(StepsContextPolicy.Context context,long now,boolean confirmed) throws Exception {
+        if(context==null) throw invalid();
+        return new Issue(begin(scopeFor(context),context.version,now,confirmed),context,now);
+    }
+    private void checkIssue(Issue issue,long now) throws Exception {
+        if(issue==null||pending!=issue.activation||now<issue.lastAt||now-issue.activation.startedAt>60000)
+            throw invalid();
+        Record record=readRecord();
+        if(record==null||!record.matches(issue.activation)) throw invalid();
+        issue.lastAt=now;
+    }
+    // Must be called with a fresh independently verified native context and explicit
+    // confirmation. Key adapter additionally verifies its exact origin/owner tag.
+    synchronized Signing prepareSigning(Issue issue,StepsContextPolicy.Context current,long now,boolean confirmed) throws Exception {
+        try {
+            checkIssue(issue,now);
+            if(!confirmed||issue.signing!=null||!sameContext(issue.context,current,0)) throw invalid();
+            long deadline=Math.min(now+30000,issue.activation.startedAt+60000);
+            byte[] bytes=StepsClaimCodec.bytes(current.origin,current.sessionHash,current.connectionId,current.generation,
+                current.version,issue.activation.tokenHash,deadline,now);
+            return issue.signing=new Signing(issue,bytes,deadline);
+        } catch(Exception e) {
+            invalidatePending(issue);
+            throw StepsContextPolicy.invalid();
+        }
+    }
+    // Hardware signing may block on user presence; never accept its late result
+    // after invalidation. Fresh session/source verification is still needed at dispatch.
+    synchronized SignedClaim finishSigning(Signing signing,String signature,long now) throws Exception {
+        Issue issue=signing==null?null:signing.issue;
+        try {
+            checkIssue(issue,now);
+            if(issue.signing!=signing||issue.signed!=null||now>=signing.deadline||
+                signature==null||!signature.matches("[0-9a-f]{128}")) throw invalid();
+            return issue.signed=new SignedClaim(signing,signature);
+        } catch(Exception e) {
+            invalidatePending(issue);
+            throw StepsContextPolicy.invalid();
+        }
+    }
+    synchronized Dispatch authorizeDispatch(SignedClaim signed,String origin,String cookie,
+            StepsContextPolicy.Context current,long now) throws Exception {
+        Issue issue=signed==null?null:signed.signing.issue;
+        try {
+            checkIssue(issue,now);
+            if(issue.signed!=signed||issue.dispatched||!sameContext(issue.context,current,0)||
+                now>=signed.signing.deadline) throw invalid();
+            String body=StepsGrantControl.claimBody(origin,cookie,current,issue.activation.tokenHash,
+                signed.signing.deadline,signed.signature,now);
+            issue.dispatched=true; // Never replay an ambiguous issue; exact release instead.
+            return new Dispatch(body,issue.activation.tokenHash,current.version);
+        } catch(Exception e) {
+            invalidatePending(issue);
+            throw StepsContextPolicy.invalid();
+        }
+    }
+    synchronized void commitIssue(Issue issue,StepsContextPolicy.Context current,StepsGrantControl.Receipt receipt,long now) throws Exception {
+        try {
+            checkIssue(issue,now);
+            if(!issue.dispatched||!sameContext(issue.context,current,1)) throw invalid();
+            commit(issue.activation,scopeFor(current),receipt,now);
+        } catch(Exception e) {
+            invalidatePending(issue);
+            throw StepsContextPolicy.invalid();
+        }
+    }
+    private void invalidatePending(Issue issue) {
+        if(issue!=null&&pending==issue.activation) invalidate(issue.activation);
+    }
+    synchronized void invalidateClaim(SignedClaim signed) {
+        if(signed!=null) invalidatePending(signed.signing.issue);
+    }
+    synchronized void invalidateIssue(Issue issue) { if(issue!=null) invalidate(issue.activation); }
     static final class Grant {
         final String token; // Native snapshot transport only.
         final long expiresAt;
@@ -98,7 +220,7 @@ final class StepsGrantVault {
     // Only a fresh independently confirmed native scope may start issuance.
     // Prior active/ambiguous records MUST be released first. The protected slot
     // is never overwritten, even after expiry or apparent clock advancement.
-    synchronized Activation begin(Scope scope,int signedVersion,long now,boolean confirmed) throws Exception {
+    private synchronized Activation begin(Scope scope,int signedVersion,long now,boolean confirmed) throws Exception {
         if(!confirmed||scope==null||signedVersion<1||signedVersion>2147483646||now<0||now>MAX_TIME-60000||
             pending!=null||active!=null||release!=null||readRecord()!=null) throw invalid();
         // Clean up a key orphan created before any durable record/network attempt.
@@ -123,7 +245,7 @@ final class StepsGrantVault {
 
     // Final independently resolved native scope, permission and consent are a
     // caller obligation. The HTTPS receipt is bound to this origin/digest.
-    synchronized void commit(Activation ticket,Scope current,StepsGrantControl.Receipt receipt,long now) throws Exception {
+    private synchronized void commit(Activation ticket,Scope current,StepsGrantControl.Receipt receipt,long now) throws Exception {
         if(ticket==null||pending!=ticket) throw invalid();
         pending=null; // Consume even on failure; journal survives for exact release.
         if(current==null||!current.digest.equals(ticket.scope.digest)||receipt==null||
@@ -147,7 +269,7 @@ final class StepsGrantVault {
     // Immediate local authority kill. No deletion and no assertion of remote
     // revocation. An old asynchronous callback must use the ticket-specific form.
     synchronized void invalidate() { pending=null; active=null; }
-    synchronized void invalidate(Activation ticket) {
+    private synchronized void invalidate(Activation ticket) {
         if(ticket!=null&&(pending==ticket||active==ticket)) invalidate();
     }
 

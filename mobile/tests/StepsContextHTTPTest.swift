@@ -6,7 +6,7 @@ import Foundation
     static let cookie = String(repeating: "11111111-1111-4111-8111-111111111111", count: 2)
     final class Memory: StepsGrantVault.Storage {
         var bytes: Data?
-        init(_ bytes: Data) { self.bytes=bytes }
+        init(_ bytes: Data? = nil) { self.bytes=bytes }
         func read() throws -> Data? { bytes }
         func write(_ value: Data) throws { bytes=value }
         func clear() throws { bytes=nil }
@@ -68,30 +68,61 @@ import Foundation
         active.cancel()
         try await denied("cancel_active") { _ = try await task.value }
         try require(ProcessInfo.processInfo.systemUptime - cancelledAt < 8, "cancel_active: did not interrupt pending TLS response")
-        // Synthetic control protocol: no valid hardware signature, real
-        // session, health data or remote endpoint. Fixture checks exact headers.
-        func grantContext(_ name: String) throws -> StepsContextPolicy.Context {
-            let started = ProcessInfo.processInfo.systemUptime
-            let ticket = try StepsContextPolicy.Ticket(origin: origins[name]!, cookie: cookie, monotonic: started, live: true)
-            let body = Data(#"{"ownerId":"synthetic-owner","platform":"healthkit","connectionId":"11111111-1111-4111-8111-111111111111","generation":"11111111-1111-4111-8111-111111111111","version":1,"revision":0,"consentRevision":"steps-background-v1"}"#.utf8)
-            return try ticket.accept(cookie: cookie, monotonic: started, live: true, data: body)
+        // Synthetic signature only. The actual protected-journal policy
+        // generates the capability used by transport and release.
+        func grantContext(_ name: String, version: Int=1, revision: Int=0) throws -> StepsContextPolicy.Context {
+            let started=ProcessInfo.processInfo.systemUptime
+            let ticket=try StepsContextPolicy.Ticket(origin:origins[name]!,cookie:cookie,monotonic:started,live:true)
+            let body=Data("""
+            {"ownerId":"synthetic-owner","platform":"healthkit","connectionId":"11111111-1111-4111-8111-111111111111","generation":"11111111-1111-4111-8111-111111111111","version":\(version),"revision":\(revision),"consentRevision":"steps-background-v1"}
+            """.utf8)
+            return try ticket.accept(cookie:cookie,monotonic:started,live:true,data:body)
         }
-        func issue(_ name:String, contextName:String?=nil, latest:String?=nil, expired:Bool=false) async throws -> StepsGrantControl.Receipt {
-            let now=Int64(Date().timeIntervalSince1970*1000)
-            return try await http(name).issueGrant(cookie: latest ?? cookie, context: grantContext(contextName ?? name),
-                tokenHash:String(repeating:"a",count:64), deadline:expired ? now-1 : now+30000,
-                signature:String(repeating:"b",count:128), cancellation: StepsContextCancellation())
+        struct Prepared {
+            let vault: StepsGrantVault
+            let issue: StepsGrantVault.Issue
+            let signed: StepsGrantVault.SignedClaim
+            let digest: String
         }
-        let grant=try await issue("grant_ok")
-        try require(grant.version == 2 && grant.expiresAt > Int64(Date().timeIntervalSince1970*1000)
-                    && grant.matches(originHash:StepsClaimCodec.sha256(origins["grant_ok"]!),tokenHash:String(repeating:"a",count:64)),"grant_ok")
-        try require(!grant.matches(originHash:StepsClaimCodec.sha256(origins["ok"]!),tokenHash:String(repeating:"a",count:64)),"grant wrong binding")
+        func prepare(_ name: String, expired: Bool=false) throws -> Prepared {
+            let now=Int64(Date().timeIntervalSince1970*1000)-(expired ? 31000 : 0)
+            let context=try grantContext(name), memory=Memory()
+            let vault=StepsGrantVault(storage:memory)
+            let issue=try vault.beginIssue(context:context,now:now,confirmed:true)
+            let signing=try vault.prepareSigning(issue,current:context,now:now,confirmed:true)
+            let token=String(data:memory.bytes!,encoding:.utf8)!.components(separatedBy:"\n").last!
+            let digest=StepsClaimCodec.sha256(token)
+            try require(String(data:signing.bytes,encoding:.utf8)!.contains(digest),"journal digest signed")
+            return Prepared(vault:vault,issue:issue,signed:try vault.finishSigning(signing,signature:String(repeating:"b",count:128),now:now),digest:digest)
+        }
+        func issue(_ name: String, prepared: Prepared?=nil, contextName: String?=nil, latest: String?=nil, revision: Int=0,
+                   cancellation: StepsContextCancellation=StepsContextCancellation()) async throws -> StepsGrantControl.Receipt {
+            let attempt: Prepared
+            if let prepared { attempt=prepared } else { attempt=try prepare(name) }
+            return try await http(name).issueGrant(cookie:latest ?? cookie,context:grantContext(contextName ?? name,revision:revision),
+                vault:attempt.vault,signed:attempt.signed,cancellation:cancellation)
+        }
+        let prepared=try prepare("grant_ok")
+        let grant=try await issue("grant_ok",prepared:prepared)
+        try require(grant.version==2 && grant.expiresAt>Int64(Date().timeIntervalSince1970*1000)
+                    && grant.matches(originHash:StepsClaimCodec.sha256(origins["grant_ok"]!),tokenHash:prepared.digest),"grant_ok")
+        try require(!grant.matches(originHash:StepsClaimCodec.sha256(origins["ok"]!),tokenHash:prepared.digest),"grant wrong binding")
+        try prepared.vault.commitIssue(prepared.issue,current:grantContext("grant_ok",version:2),receipt:grant,now:Int64(Date().timeIntervalSince1970*1000))
         for name in ["grant_bad_receipt","grant_redirect","grant_set_cookie","grant_conflict"] {
-            try await denied(name) { _ = try await issue(name) }
+            let attempt=try prepare(name)
+            try await denied(name) { _=try await issue(name,prepared:attempt) }
+            try require(try attempt.vault.prepareRelease(origin:origins[name]!) != nil,"failed issue retained journal")
         }
-        try await denied("grant_cookie_mismatch") { _ = try await issue("grant_cookie_mismatch", latest: other) }
-        try await denied("grant_wrong_origin") { _ = try await issue("grant_wrong_origin", contextName: "ok") }
-        try await denied("grant_expired") { _ = try await issue("grant_expired",expired:true) }
+        try await denied("grant_cookie_mismatch") { _=try await issue("grant_cookie_mismatch",latest:other) }
+        try await denied("grant_wrong_origin") { _=try await issue("grant_wrong_origin",prepared:prepare("ok"),contextName:"ok") }
+        try await denied("grant_expired") { _=try await issue("grant_expired",prepared:prepare("grant_expired",expired:true)) }
+        try await denied("grant_revision_changed") { _=try await issue("grant_revision_changed",revision:1) }
+        let cancelled=StepsContextCancellation(); cancelled.cancel()
+        try await denied("grant_cancel_before") { _=try await issue("grant_cancel_before",cancellation:cancelled) }
+        let replay=try prepare("grant_replay")
+        _=try await issue("grant_replay",prepared:replay)
+        try await denied("grant_replay") { _=try await issue("grant_replay",prepared:replay) }
+        try require(try replay.vault.prepareRelease(origin:origins["grant_replay"]!) != nil,"replay leaves release only")
         let token="dcsteps_"+String(repeating:"c",count:64)
         // Synthetic restart-only journals with known fixture credentials; the
         // actual transport accepts only a ticket bound to its configured origin.
@@ -131,13 +162,16 @@ import Foundation
         try require(try retryVault.prepareRelease(origin:origins["release_retry"]!)==nil,"confirmed retry clears release journal")
         // Reuse the same client after a poisoned grant reply: release must
         // still contain only the scoped capability, not the original cookie.
-        let sequence=try http("control_sequence")
+        let sequence=try http("control_sequence"), ambiguous=try prepare("control_sequence")
         try await denied("control_sequence") {
-            _ = try await sequence.issueGrant(cookie:cookie,context:grantContext("control_sequence"),
-                tokenHash:String(repeating:"a",count:64),deadline:Int64(Date().timeIntervalSince1970*1000)+30000,
-                signature:String(repeating:"b",count:128),cancellation:StepsContextCancellation())
+            _=try await sequence.issueGrant(cookie:cookie,context:grantContext("control_sequence"),vault:ambiguous.vault,
+                signed:ambiguous.signed,cancellation:StepsContextCancellation())
         }
-        try await sequence.releaseGrant(releaseTicket("control_sequence"),cancellation:StepsContextCancellation())
+        let exact=try ambiguous.vault.prepareRelease(origin:origins["control_sequence"]!)!
+        try require(StepsClaimCodec.sha256(exact.token)==ambiguous.digest,"exact issued digest release")
+        let exactAck=try await sequence.releaseGrant(exact,cancellation:StepsContextCancellation())
+        try ambiguous.vault.confirmRelease(exact,receipt:exactAck)
+        try require(try ambiguous.vault.prepareRelease(origin:origins["control_sequence"]!)==nil,"ambiguous issue released")
         print("Swift actual URLSession synthetic TLS grant/release cases passed")
         print("Swift actual URLSession synthetic TLS context cases passed")
     }

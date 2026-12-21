@@ -27,14 +27,16 @@ test('dormant Android enrollment requires protected auth-bound hardware signing,
  assert.doesNotMatch(src,/JavascriptInterface|evaluateJavascript|HttpURLConnection/);
  assert.doesNotMatch(file(android+'MainActivity.kt'),/StepsEnrollmentKey|prepareIssue|native-steps\/grant/);
 });
-test('native proof generation hashes fresh CSPRNG token and only emits the digest in signed body',()=>{
+test('one CSPRNG capability is persisted by the vault; the native hardware key signs only that digest',()=>{
  const swift=file(ios+'StepsEnrollmentKey.swift'),java=file(android+'StepsEnrollmentKey.java');
- assert.match(swift,/SecRandomCopyBytes\(kSecRandomDefault, 32,/);
- assert.match(java,/new SecureRandom\(\)\.nextBytes\(secret\)/);
- assert.match(swift,/StepsClaimCodec\.sha256\(token\)/);
- assert.match(java,/StepsClaimCodec\.sha256\(token\)/);
- assert.match(swift,/"tokenHash": hash/);
- assert.match(java,/\.put\("tokenHash",hash\)/);
- assert.doesNotMatch(swift,/"token": token/);
- assert.doesNotMatch(java,/\.put\("token",token\)/);
+ const sv=file(ios+'StepsGrantVault.swift'),jv=file(android+'StepsGrantVault.java');
+ assert.match(sv,/SecRandomCopyBytes\(kSecRandomDefault,32,/);
+ assert.match(jv,/new SecureRandom\(\)\.nextBytes\(entropy\)/);
+ for(const [key,vault] of [[swift,sv],[java,jv]]){
+  assert.match(vault,/StepsClaimCodec\.sha256\(secret\)/);
+  assert.match(vault,/prepareSigning/);
+  assert.match(key,/prepareSigning/);
+  assert.match(key,/finishSigning/);
+  assert.doesNotMatch(key,/dcsteps_|PendingClaim|new SecureRandom|SecRandomCopyBytes/);
+ }
 });

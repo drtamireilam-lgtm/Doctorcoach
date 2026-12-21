@@ -10,11 +10,9 @@ import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
 import java.security.PrivateKey;
-import java.security.SecureRandom;
 import java.security.Signature;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
-import java.util.Arrays;
 
 /**
  * Dormant native enrollment prerequisite. Never register as a WebView interface.
@@ -86,37 +84,29 @@ final class StepsEnrollmentKey {
         return Base64.encodeToString(fixed,Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING);
     }
 
-    /** Must only be used after an independent native user confirmation/session check.
-     * Token remains in native memory. No network, storage, or health read is enabled here.
+    /** Hardware signs only the exact pre-persisted vault capability. No raw
+     * secret, alternate nonce, generic signing surface, or network dispatch.
+     * Use on a dedicated native worker after a fresh context/consent check.
      */
-    PendingClaim prepareIssue(boolean confirmed, String sessionHash, String connection, String generation, int version, long now) throws Exception { synchronized(KEY_LOCK) {
-        if (!confirmed) throw new IllegalStateException("Explicit native confirmation required");
-        byte[] secret=new byte[32];
-        new SecureRandom().nextBytes(secret);
-        String token;
-        try { token="dcsteps_"+StepsClaimCodec.hex(secret); }
-        finally { Arrays.fill(secret,(byte)0); }
-        String hash=StepsClaimCodec.sha256(token);
-        long deadline=Math.addExact(now,30000);
-        byte[] bytes=StepsClaimCodec.bytes(origin,sessionHash,connection,generation,version,hash,deadline,now);
-        Signature signature=Signature.getInstance("SHA256withECDSA");
-        signature.initSign(signingKey());
-        signature.update(bytes);
-        String encoded=StepsClaimCodec.hex(StepsClaimCodec.p1363(signature.sign()));
-        JSONObject body=new JSONObject().put("connectionId",connection).put("generation",generation)
-                .put("version",version).put("platform",StepsClaimCodec.PLATFORM).put("tokenHash",hash)
-                .put("deadline",deadline).put("signature",encoded)
-                .put("consent",true).put("consentRevision",StepsClaimCodec.CONSENT);
-        return new PendingClaim(token,body);
+    StepsGrantVault.SignedClaim prepareIssue(StepsGrantVault vault,StepsGrantVault.Issue issue,
+            StepsContextPolicy.Context current,boolean confirmed) throws Exception { synchronized(KEY_LOCK) {
+        try {
+            if (!confirmed || current==null || !origin.equals(current.origin) ||
+                !alias.equals("doctorcoach.steps.enrollment.v1."+StepsClaimCodec.sha256(origin+"\n"+current.ownerId)))
+                throw StepsContextPolicy.invalid();
+            var signing=vault.prepareSigning(issue,current,System.currentTimeMillis(),confirmed);
+            Signature signature=Signature.getInstance("SHA256withECDSA");
+            signature.initSign(signingKey());
+            signature.update(signing.bytes());
+            String encoded=StepsClaimCodec.hex(StepsClaimCodec.p1363(signature.sign()));
+            return vault.finishSigning(signing,encoded,System.currentTimeMillis());
+        } catch(Exception e) {
+            vault.invalidateIssue(issue);
+            throw StepsContextPolicy.invalid();
+        }
     } }
 
     /** Local deletion is not server revocation: enrollment and outstanding grant must be revoked separately. */
     void delete() throws Exception { synchronized(KEY_LOCK) { store.deleteEntry(alias); } }
 
-    static final class PendingClaim {
-        final String token;
-        final JSONObject body;
-        private PendingClaim(String token,JSONObject body) { this.token=token;this.body=body; }
-        @Override public String toString() { return "Native steps claim (redacted)"; }
-    }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 // Synthetic pure policy test. No Keychain, session or actual health data.
 @main struct StepsGrantVaultPolicy {
@@ -20,7 +21,7 @@ import Foundation
         }
     }
     static func main() throws {
-        let origin="https://isolated.example", otherOrigin="https://other.example", session=String(repeating:"1",count:64)
+        let origin="https://isolated.example", otherOrigin="https://other.example", session="70030948bb899933eaf8ac47c88cbaff71b2b61addbb0854cccf67bf0473af53"
         let connection="11111111-1111-1111-1111-111111111111", generation="22222222-2222-2222-2222-222222222222"
         let now: Int64=1700000000000
         let m=Memory(), vault=StepsGrantVault(storage:m)
@@ -36,7 +37,12 @@ import Foundation
             try StepsGrantVault.Scope.verified(origin:o ?? origin,owner:owner,sessionHash:s ?? session,connection:c ?? connection,generation:g ?? generation)
         }
         let owner=try scope(), other=try scope(origin,"other")
-        func issue(_ ticket: StepsGrantVault.Activation,_ version:Int,_ expiry:Int64,_ at:Int64?=nil,
+        struct Started {
+            let issue: StepsGrantVault.Issue
+            let tokenHash: String
+            let version: Int
+        }
+        func issue(_ ticket: Started,_ version:Int,_ expiry:Int64,_ at:Int64?=nil,
                    _ o:String?=nil,_ hash:String?=nil) throws -> StepsGrantControl.Receipt {
             try StepsGrantControl.issuedReceipt(Data("{\"expiresAt\":\(expiry),\"version\":\(version)}".utf8),
                 signedVersion:version-1,now:at ?? now,origin:o ?? origin,tokenHash:hash ?? ticket.tokenHash)
@@ -51,23 +57,42 @@ import Foundation
             try v.confirmRelease(ticket,receipt:released(ticket))
             check(try v.prepareRelease(origin:origin)==nil)
         }
+        func legacyContext(_ version:Int,_ useOther:Bool) throws -> StepsContextPolicy.Context {
+            let cookie=connection+generation, name=useOther ? "other" : "synthetic-owner"
+            let t=try StepsContextPolicy.Ticket(origin:origin,cookie:cookie,monotonic:1,live:true)
+            let json=Data("""
+            {"ownerId":"\(name)","platform":"healthkit","connectionId":"\(connection)","generation":"\(generation)","version":\(version),"revision":3,"consentRevision":"steps-background-v1"}
+            """.utf8)
+            return try t.accept(cookie:cookie,monotonic:1,live:true,data:json)
+        }
+        func start(_ vault:StepsGrantVault,_ version:Int,_ time:Int64,_ confirmed:Bool,_ useOther:Bool=false) throws -> Started {
+            let c=try legacyContext(version,useOther)
+            let ticket=try vault.beginIssue(context:c,now:time,confirmed:confirmed)
+            let signing=try vault.prepareSigning(ticket,current:c,now:time,confirmed:confirmed)
+            let proof=try vault.finishSigning(signing,signature:String(repeating:"b",count:128),now:time)
+            let wire=try vault.authorizeDispatch(proof,origin:origin,cookie:connection+generation,current:c,now:time)
+            return Started(issue:ticket,tokenHash:wire.tokenHash,version:version)
+        }
+        func finish(_ vault:StepsGrantVault,_ ticket:Started,_ useOther:Bool,_ receipt:StepsGrantControl.Receipt,_ time:Int64) throws {
+            try vault.commitIssue(ticket.issue,current:legacyContext(ticket.version+1,useOther),receipt:receipt,now:time)
+        }
         check(try vault.load(expected:owner,now:now)==nil && vault.prepareRelease(origin:origin)==nil)
         denied { _=try scope("http://isolated.example") }
         denied { _=try scope(origin,"bad\rname") }
-        denied { _=try vault.begin(scope:owner,signedVersion:1,now:now,confirmed:false) }
-        denied { _=try vault.begin(scope:owner,signedVersion:2147483647,now:now,confirmed:true) }
-        let first=try vault.begin(scope:owner,signedVersion:1,now:now,confirmed:true)
+        denied { _=try start(vault,1,now,false) }
+        denied { _=try start(vault,2147483647,now,true) }
+        let first=try start(vault,1,now,true)
         check(try m.bytes != nil && m.bytes!.count<=256 && vault.load(expected:owner,now:now)==nil)
         check(!String(data:m.bytes!,encoding:.utf8)!.contains("synthetic-owner"))
-        check(!String(reflecting:first).contains(first.tokenHash))
+        check(!String(reflecting:first.issue).contains(first.tokenHash))
         denied { _=try vault.prepareRelease(origin:origin) }
-        denied { _=try vault.begin(scope:other,signedVersion:1,now:now,confirmed:true) }
+        denied { _=try start(vault,1,now,true,true) }
 
         // Synthetic process replacement, not two simultaneous singleton instances.
         let restart=StepsGrantVault(storage:m)
         check(try restart.load(expected:owner,now:now)==nil)
         denied { _=try restart.prepareRelease(origin:otherOrigin) }
-        denied { _=try restart.begin(scope:other,signedVersion:1,now:now+9000000,confirmed:true) }
+        denied { _=try start(restart,1,now+9000000,true,true) }
         let cancellation=try restart.prepareRelease(origin:origin)!
         check(StepsClaimCodec.sha256(cancellation.token)==first.tokenHash)
         check(try cancellation.tokenFor(origin:origin)==cancellation.token)
@@ -80,9 +105,9 @@ import Foundation
         check(m.bytes==nil)
 
         let next=StepsGrantVault(storage:m)
-        let second=try next.begin(scope:owner,signedVersion:1,now:now,confirmed:true)
+        let second=try start(next,1,now,true)
         check(second.tokenHash != first.tokenHash)
-        try next.commit(second,current:owner,receipt:issue(second,2,now+3600000),now:now)
+        try finish(next,second,false,issue(second,2,now+3600000),now)
         let grant=try next.load(expected:owner,now:now)!
         check(StepsClaimCodec.sha256(grant.token)==second.tokenHash)
         check(!String(reflecting:grant).contains(grant.token))
@@ -90,22 +115,22 @@ import Foundation
             scope(origin,"synthetic-owner",session,generation,generation),scope(origin,"synthetic-owner",session,connection,connection)]
         for wrong in wrongScopes { check(try next.load(expected:wrong,now:now-1)==nil) }
         check(try next.load(expected:owner,now:now) != nil)
-        denied { try next.commit(second,current:owner,receipt:issue(second,2,now+100),now:now) }
+        denied { try finish(next,second,false,issue(second,2,now+100),now) }
         check(try next.load(expected:owner,now:now+1) != nil)
-        next.invalidate(first)
+        next.invalidateIssue(first.issue)
         check(try next.load(expected:owner,now:now+1) != nil)
         check(try next.load(expected:owner,now:now)==nil && m.bytes != nil)
         check(try next.load(expected:owner,now:now+2)==nil)
         let oldRelease=try next.prepareRelease(origin:origin)!
         try next.confirmRelease(oldRelease,receipt:released(oldRelease))
-        let third=try next.begin(scope:owner,signedVersion:2,now:now,confirmed:true)
+        let third=try start(next,2,now,true)
         denied { try next.confirmRelease(oldRelease,receipt:released(oldRelease)) }
-        try next.commit(third,current:owner,receipt:issue(third,3,now+100),now:now)
+        try finish(next,third,false,issue(third,3,now+100),now)
         check(try next.load(expected:owner,now:now+100)==nil && m.bytes != nil)
         try release(next)
 
         for kind in 0..<6 {
-            let ticket=try next.begin(scope:owner,signedVersion:2,now:now,confirmed:true)
+            let ticket=try start(next,2,now,true)
             denied {
                 let receipt: StepsGrantControl.Receipt
                 switch kind {
@@ -115,38 +140,38 @@ import Foundation
                 case 3: receipt=try StepsGrantControl.receipt(Data("{\"expiresAt\":\(now+100),\"version\":3}".utf8),signedVersion:2,now:now)
                 default: receipt=try issue(ticket,3,now+100000)
                 }
-                try next.commit(ticket,current:kind==4 ? other : owner,receipt:receipt,now:kind==5 ? now+60001 : now)
+                try finish(next,ticket,kind==4,receipt,kind==5 ? now+60001 : now)
             }
             check(try next.load(expected:owner,now:now)==nil && m.bytes != nil)
-            denied { try next.commit(ticket,current:owner,receipt:issue(ticket,3,now+100),now:now) }
+            denied { try finish(next,ticket,false,issue(ticket,3,now+100),now) }
             try release(next)
         }
-        let late=try next.begin(scope:owner,signedVersion:2,now:now,confirmed:true)
-        next.invalidate(late)
-        denied { try next.commit(late,current:owner,receipt:issue(late,3,now+100),now:now) }
+        let late=try start(next,2,now,true)
+        next.invalidateIssue(late.issue)
+        denied { try finish(next,late,false,issue(late,3,now+100),now) }
         try release(next)
 
-        let committed=try next.begin(scope:owner,signedVersion:3,now:now,confirmed:true)
-        try next.commit(committed,current:owner,receipt:issue(committed,4,now+100),now:now)
+        let committed=try start(next,3,now,true)
+        try finish(next,committed,false,issue(committed,4,now+100),now)
         let afterDeath=StepsGrantVault(storage:m)
         check(try afterDeath.load(expected:owner,now:now)==nil)
         let durable=try afterDeath.prepareRelease(origin:origin)!
         check(StepsClaimCodec.sha256(durable.token)==committed.tokenHash)
         m.failClear=true
         denied { try afterDeath.confirmRelease(durable,receipt:released(durable)) }
-        denied { _=try afterDeath.begin(scope:owner,signedVersion:4,now:now,confirmed:true) }
+        denied { _=try start(afterDeath,4,now,true) }
         check(try afterDeath.prepareRelease(origin:origin) === durable && m.bytes != nil)
         m.failClear=false
         try afterDeath.confirmRelease(durable,receipt:released(durable))
         check(m.bytes==nil)
 
         m.failWrite=true
-        denied { _=try afterDeath.begin(scope:owner,signedVersion:4,now:now,confirmed:true) }
+        denied { _=try start(afterDeath,4,now,true) }
         check(try m.bytes != nil && afterDeath.load(expected:owner,now:now)==nil)
         m.failWrite=false
         try release(afterDeath)
-        let readFailure=try afterDeath.begin(scope:owner,signedVersion:4,now:now,confirmed:true)
-        try afterDeath.commit(readFailure,current:owner,receipt:issue(readFailure,5,now+100),now:now)
+        let readFailure=try start(afterDeath,4,now,true)
+        try finish(afterDeath,readFailure,false,issue(readFailure,5,now+100),now)
         m.failRead=true
         denied { _=try afterDeath.load(expected:owner,now:now) }
         m.failRead=false
@@ -154,8 +179,113 @@ import Foundation
         try release(afterDeath)
         m.bytes=Data("legacy or corrupted".utf8)
         denied { _=try afterDeath.prepareRelease(origin:origin) }
-        denied { _=try afterDeath.begin(scope:owner,signedVersion:4,now:now,confirmed:true) }
+        denied { _=try start(afterDeath,4,now,true) }
         check(m.bytes != nil)
+        // Exact journal-to-signature-to-wire lifecycle (synthetic context, software
+        // key only). The real signer and TLS transports compile in separate gates.
+        let cookie=connection+generation, otherCookie=generation+connection
+        let signature=String(repeating:"b",count:128)
+        func context(_ version:Int=10,_ revision:Int=3,_ o:String?=nil,_ name:String="synthetic-owner",
+                     _ sid:String?=nil,_ c:String?=nil,_ g:String?=nil) throws -> StepsContextPolicy.Context {
+            let actualCookie=sid ?? cookie
+            let t=try StepsContextPolicy.Ticket(origin:o ?? origin,cookie:actualCookie,monotonic:1,live:true)
+            let content=Data("""
+            {"ownerId":"\(name)","platform":"healthkit","connectionId":"\(c ?? connection)","generation":"\(g ?? generation)","version":\(version),"revision":\(revision),"consentRevision":"steps-background-v1"}
+            """.utf8)
+            return try t.accept(cookie:actualCookie,monotonic:1,live:true,data:content)
+        }
+        let initial=try context(), fresh=try context(), committedContext=try context(11)
+        let expected=try scope(origin,"synthetic-owner",StepsClaimCodec.sha256(cookie))
+        let changed=try [context(10,3,otherOrigin),context(10,3,nil,"other"),
+                         context(10,3,nil,"synthetic-owner",otherCookie),
+                         context(10,3,nil,"synthetic-owner",nil,generation,generation),
+                         context(10,3,nil,"synthetic-owner",nil,connection,connection),
+                         context(11),context(10,4)]
+        let mem=Memory(), bound=StepsGrantVault(storage:mem)
+        func journalDigest() -> String {
+            StepsClaimCodec.sha256(String(data:mem.bytes!,encoding:.utf8)!.components(separatedBy:"\n").last!)
+        }
+        func boundReceipt(_ digest:String) throws -> StepsGrantControl.Receipt {
+            try StepsGrantControl.issuedReceipt(Data("{\"expiresAt\":\(now+1000),\"version\":11}".utf8),
+                signedVersion:10,now:now,origin:origin,tokenHash:digest)
+        }
+        denied { _=try bound.beginIssue(context:initial,now:now,confirmed:false) }
+        check(mem.bytes==nil)
+        let exact=try bound.beginIssue(context:initial,now:now,confirmed:true), digest=journalDigest()
+        let signing=try bound.prepareSigning(exact,current:fresh,now:now+1,confirmed:true)
+        let canonical=try StepsClaimCodec.bytes(origin:origin,sessionHash:initial.sessionHash,connection:connection,
+            generation:generation,version:10,tokenHash:digest,deadline:now+30001,now:now+1)
+        check(signing.bytes==canonical)
+        var copy=signing.bytes; copy[0]=0
+        check(signing.bytes==canonical)
+        let key=P256.Signing.PrivateKey()
+        let proofSignature=try key.signature(for:signing.bytes)
+        check(key.publicKey.isValidSignature(proofSignature,for:canonical))
+        let sig=StepsClaimCodec.hex(proofSignature.rawRepresentation)
+        let signed=try bound.finishSigning(signing,signature:sig,now:now+2)
+        let wire=try bound.authorizeDispatch(signed,origin:origin,cookie:cookie,current:fresh,now:now+3)
+        let wireBody=String(data:wire.body,encoding:.utf8)!
+        check(wire.tokenHash==digest && wire.version==10 && wireBody.contains(digest) && wireBody.contains(sig))
+        check(!wireBody.contains(cookie) && !wireBody.contains("dcsteps_") && !wireBody.contains("synthetic-owner"))
+        check(!String(reflecting:signed).contains(sig) && !String(reflecting:wire).contains(digest))
+        let ack=try boundReceipt(digest)
+        try bound.commitIssue(exact,current:committedContext,receipt:ack,now:now+4)
+        check(try StepsClaimCodec.sha256(bound.load(expected:expected,now:now+5)!.token)==digest)
+        denied { try bound.commitIssue(exact,current:committedContext,receipt:ack,now:now+6) }
+        check(try bound.load(expected:expected,now:now+6) != nil)
+        bound.invalidate()
+        let exactRelease=try bound.prepareRelease(origin:origin)!
+        check(StepsClaimCodec.sha256(exactRelease.token)==digest)
+        try bound.confirmRelease(exactRelease,receipt:released(exactRelease))
+        for wrong in changed {
+            let attempt=try bound.beginIssue(context:initial,now:now,confirmed:true)
+            denied { _=try bound.prepareSigning(attempt,current:wrong,now:now,confirmed:true) }
+            check(try mem.bytes != nil && bound.load(expected:expected,now:now)==nil)
+            try release(bound)
+        }
+        for wrong in changed {
+            let attempt=try bound.beginIssue(context:initial,now:now,confirmed:true)
+            let proof=try bound.finishSigning(bound.prepareSigning(attempt,current:initial,now:now,confirmed:true),signature:signature,now:now)
+            denied { _=try bound.authorizeDispatch(proof,origin:origin,cookie:cookie,current:wrong,now:now) }
+            try release(bound)
+        }
+        for wrong in try [initial,context(12),context(11,4),context(11,3,nil,"other")] {
+            let attempt=try bound.beginIssue(context:initial,now:now,confirmed:true)
+            let proof=try bound.finishSigning(bound.prepareSigning(attempt,current:initial,now:now,confirmed:true),signature:signature,now:now)
+            let dispatch=try bound.authorizeDispatch(proof,origin:origin,cookie:cookie,current:initial,now:now)
+            let receipt=try boundReceipt(dispatch.tokenHash)
+            denied { try bound.commitIssue(attempt,current:wrong,receipt:receipt,now:now) }
+            check(try bound.load(expected:expected,now:now)==nil)
+            try release(bound)
+        }
+        let unissued=try bound.beginIssue(context:initial,now:now,confirmed:true)
+        let unissuedReceipt=try boundReceipt(journalDigest())
+        denied { try bound.commitIssue(unissued,current:committedContext,receipt:unissuedReceipt,now:now) }
+        try release(bound)
+        let stale=try bound.beginIssue(context:initial,now:now,confirmed:true)
+        let oldSigning=try bound.prepareSigning(stale,current:initial,now:now,confirmed:true)
+        bound.invalidateIssue(stale); try release(bound)
+        let replacement=try bound.beginIssue(context:initial,now:now,confirmed:true)
+        denied { _=try bound.finishSigning(oldSigning,signature:signature,now:now) }
+        let replacementProof=try bound.finishSigning(bound.prepareSigning(replacement,current:initial,now:now,confirmed:true),signature:signature,now:now)
+        let unexpectedVault=StepsGrantVault(storage:Memory())
+        denied { _=try unexpectedVault.authorizeDispatch(replacementProof,origin:origin,cookie:cookie,current:initial,now:now) }
+        _=try bound.authorizeDispatch(replacementProof,origin:origin,cookie:cookie,current:initial,now:now)
+        denied { _=try bound.authorizeDispatch(replacementProof,origin:origin,cookie:cookie,current:initial,now:now) }
+        try release(bound)
+        let expiring=try bound.beginIssue(context:initial,now:now,confirmed:true)
+        let expiredSigning=try bound.prepareSigning(expiring,current:initial,now:now,confirmed:true)
+        denied { _=try bound.finishSigning(expiredSigning,signature:signature,now:now+30000) }
+        try release(bound)
+        let rollback=try bound.beginIssue(context:initial,now:now,confirmed:true)
+        let rollbackSigning=try bound.prepareSigning(rollback,current:initial,now:now+10,confirmed:true)
+        denied { _=try bound.finishSigning(rollbackSigning,signature:signature,now:now+9) }
+        try release(bound)
+        let unreadable=try bound.beginIssue(context:initial,now:now,confirmed:true)
+        let unreadableProof=try bound.finishSigning(bound.prepareSigning(unreadable,current:initial,now:now,confirmed:true),signature:signature,now:now)
+        mem.failRead=true
+        denied { _=try bound.authorizeDispatch(unreadableProof,origin:origin,cookie:cookie,current:initial,now:now) }
+        mem.failRead=false; try release(bound)
         print("Synthetic Swift release-journal policy: \(checks) assertions passed")
     }
 }

@@ -39,11 +39,18 @@ internal class StepsContextHTTP(private val origin: String) {
 
     // Dormant native-only control transport. Still requires separate explicit
     // confirmation and fresh native session/source checks before and after use.
-    suspend fun issueGrant(cookie: String, context: StepsContextPolicy.Context, tokenHash: String,
-                           deadline: Long, signature: String, cancellation: StepsContextCancellation): StepsGrantControl.Receipt {
-        val body = StepsGrantControl.claimBody(origin, cookie, context, tokenHash, deadline, signature, System.currentTimeMillis())
-        val data = post("/api/native-steps/grant", cookie, null, body, cancellation)
-        return StepsGrantControl.issuedReceipt(data, context.version, System.currentTimeMillis(), origin, tokenHash)
+    suspend fun issueGrant(cookie: String, context: StepsContextPolicy.Context, vault: StepsGrantVault,
+                           signed: StepsGrantVault.SignedClaim, cancellation: StepsContextCancellation): StepsGrantControl.Receipt {
+        try {
+            if (cancellation.isCancelled()) throw StepsContextPolicy.invalid()
+            val dispatch = vault.authorizeDispatch(signed, origin, cookie, context, System.currentTimeMillis())
+            val data = post("/api/native-steps/grant", cookie, null, dispatch.body, cancellation)
+            if (cancellation.isCancelled()) throw StepsContextPolicy.invalid()
+            return StepsGrantControl.issuedReceipt(data, dispatch.version, System.currentTimeMillis(), origin, dispatch.tokenHash)
+        } catch (failure: Exception) {
+            vault.invalidateClaim(signed)
+            throw failure
+        }
     }
 
     // No cookie, only the exact scoped capability. An error is not proof of revocation.

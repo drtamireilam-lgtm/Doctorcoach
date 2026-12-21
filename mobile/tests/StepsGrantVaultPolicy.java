@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** Synthetic pure policy tests: no OS vault, session or health records. */
 public final class StepsGrantVaultPolicy {
     static final String ORIGIN="https://isolated.example", OTHER="https://other.example";
-    static final String SESSION="1".repeat(64), CONNECTION="11111111-1111-1111-1111-111111111111",
+    static final String SESSION="70030948bb899933eaf8ac47c88cbaff71b2b61addbb0854cccf67bf0473af53", CONNECTION="11111111-1111-1111-1111-111111111111",
         GENERATION="22222222-2222-2222-2222-222222222222";
     static final long NOW=1700000000000L;
     static int checks;
@@ -30,7 +30,7 @@ public final class StepsGrantVaultPolicy {
         return StepsGrantVault.Scope.verified(origin,owner,session,connection,generation);
     }
     static byte[] bytes(String value) { return value.getBytes(StandardCharsets.UTF_8); }
-    static StepsGrantControl.Receipt issue(StepsGrantVault.Activation ticket,int version,long expiry,long now) throws Exception {
+    static StepsGrantControl.Receipt issue(Started ticket,int version,long expiry,long now) throws Exception {
         return StepsGrantControl.issuedReceipt(bytes("{\"expiresAt\":"+expiry+",\"version\":"+version+"}"),version-1,now,ORIGIN,ticket.tokenHash);
     }
     static StepsGrantControl.ReleaseReceipt released(String origin,String token) throws Exception {
@@ -44,6 +44,147 @@ public final class StepsGrantVaultPolicy {
         check(vault.prepareRelease(ORIGIN)==null);
         return ticket.token;
     }
+    static final String COOKIE=CONNECTION+GENERATION, OTHER_COOKIE=GENERATION+CONNECTION;
+    static final String SIG="b".repeat(128);
+    static StepsContextPolicy.Context context(String origin,String owner,String cookie,String connection,String generation,int version,int revision) throws Exception {
+        var ticket=new StepsContextPolicy.Ticket(origin,cookie,1000,true);
+        return ticket.accept(cookie,1000,true,owner,StepsClaimCodec.PLATFORM,connection,generation,version,revision,StepsClaimCodec.CONSENT);
+    }
+    static StepsContextPolicy.Context context(int version,int revision) throws Exception {
+        return context(ORIGIN,"synthetic-owner",COOKIE,CONNECTION,GENERATION,version,revision);
+    }
+    static String journalDigest(Memory m) throws Exception {
+        var fields=new String(m.bytes,StandardCharsets.UTF_8).split("\n");
+        return StepsClaimCodec.sha256(fields[3]);
+    }
+    static void boundIssuePolicy() throws Exception {
+        Memory memory=new Memory();
+        var vault=new StepsGrantVault(memory);
+        var initial=context(10,3);
+        var fresh=context(10,3);
+        var committed=context(11,3);
+        var expected=scope(ORIGIN,"synthetic-owner",StepsClaimCodec.sha256(COOKIE),CONNECTION,GENERATION);
+        StepsContextPolicy.Context[] changed={
+            context(OTHER,"synthetic-owner",COOKIE,CONNECTION,GENERATION,10,3),
+            context(ORIGIN,"other",COOKIE,CONNECTION,GENERATION,10,3),
+            context(ORIGIN,"synthetic-owner",OTHER_COOKIE,CONNECTION,GENERATION,10,3),
+            context(ORIGIN,"synthetic-owner",COOKIE,GENERATION,GENERATION,10,3),
+            context(ORIGIN,"synthetic-owner",COOKIE,CONNECTION,CONNECTION,10,3),
+            context(11,3), context(10,4)
+        };
+        denied(()->vault.beginIssue(initial,NOW,false));
+        check(memory.bytes==null);
+        var issue=vault.beginIssue(initial,NOW,true);
+        String digest=journalDigest(memory);
+        var signing=vault.prepareSigning(issue,fresh,NOW+1,true);
+        byte[] canonical=StepsClaimCodec.bytes(ORIGIN,initial.sessionHash,CONNECTION,GENERATION,10,digest,NOW+30001,NOW+1);
+        check(java.util.Arrays.equals(canonical,signing.bytes()));
+        var copy=signing.bytes(); copy[0]=0;
+        check(java.util.Arrays.equals(canonical,signing.bytes()));
+        // Generate an actual synthetic software signature over the journal's
+        // exact bytes; this is not evidence of protected hardware signing.
+        var generator=java.security.KeyPairGenerator.getInstance("EC");
+        generator.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+        var key=generator.generateKeyPair();
+        var signer=java.security.Signature.getInstance("SHA256withECDSA");
+        signer.initSign(key.getPrivate()); signer.update(signing.bytes()); byte[] der=signer.sign();
+        signer.initVerify(key.getPublic()); signer.update(canonical); check(signer.verify(der));
+        String sig=StepsClaimCodec.hex(StepsClaimCodec.p1363(der));
+        var signed=vault.finishSigning(signing,sig,NOW+2);
+        var dispatch=vault.authorizeDispatch(signed,ORIGIN,COOKIE,fresh,NOW+3);
+        check(digest.equals(dispatch.tokenHash)&&dispatch.version==10&&dispatch.body.contains(digest)&&dispatch.body.contains(sig));
+        check(!dispatch.body.contains(COOKIE)&&!dispatch.body.contains("dcsteps_")&&!dispatch.body.contains("synthetic-owner"));
+        check(!signed.toString().contains(sig)&&!dispatch.toString().contains(digest));
+        var receipt=StepsGrantControl.issuedReceipt(bytes("{\"expiresAt\":"+(NOW+1000)+",\"version\":11}"),10,NOW,ORIGIN,digest);
+        vault.commitIssue(issue,committed,receipt,NOW+4);
+        check(StepsClaimCodec.sha256(vault.load(expected,NOW+5).token).equals(digest));
+        denied(()->vault.commitIssue(issue,committed,receipt,NOW+6)); // stale completion doesn't evict active grant
+        check(vault.load(expected,NOW+6)!=null);
+        check(StepsClaimCodec.sha256(release(vault)).equals(digest));
+        // Changed origin, owner, cookie session, connection, generation,
+        // source version and snapshot revision are all denied before signing.
+        for(var wrong:changed) {
+            var attempt=vault.beginIssue(initial,NOW,true);
+            denied(()->vault.prepareSigning(attempt,wrong,NOW,true));
+            check(memory.bytes!=null&&vault.load(expected,NOW)==null);
+            release(vault);
+        }
+        // The same seven mutations after signing are denied before HTTP.
+        for(var wrong:changed) {
+            var attempt=vault.beginIssue(initial,NOW,true);
+            var proof=vault.finishSigning(vault.prepareSigning(attempt,initial,NOW,true),SIG,NOW);
+            denied(()->vault.authorizeDispatch(proof,ORIGIN,COOKIE,wrong,NOW));
+            release(vault);
+        }
+        // A fresh receipt must reflect only the issuance version increment,
+        // with unchanged source snapshot revision and identity.
+        for(var wrong:new StepsContextPolicy.Context[]{initial,context(12,3),context(11,4),
+                context(ORIGIN,"other",COOKIE,CONNECTION,GENERATION,11,3)}) {
+            var attempt=vault.beginIssue(initial,NOW,true);
+            var proof=vault.finishSigning(vault.prepareSigning(attempt,initial,NOW,true),SIG,NOW);
+            var wire=vault.authorizeDispatch(proof,ORIGIN,COOKIE,initial,NOW);
+            var acknowledged=StepsGrantControl.issuedReceipt(bytes("{\"expiresAt\":"+(NOW+1000)+",\"version\":11}"),10,NOW,ORIGIN,wire.tokenHash);
+            denied(()->vault.commitIssue(attempt,wrong,acknowledged,NOW));
+            check(vault.load(expected,NOW)==null);
+            release(vault);
+        }
+        // Unknown result, wrong context, stale/duplicate signature, storage
+        // read failure, and rollback retain exact release-only authority.
+        var notDispatched=vault.beginIssue(initial,NOW,true);
+        String unissued=journalDigest(memory);
+        var forged=StepsGrantControl.issuedReceipt(bytes("{\"expiresAt\":"+(NOW+1000)+",\"version\":11}"),10,NOW,ORIGIN,unissued);
+        denied(()->vault.commitIssue(notDispatched,committed,forged,NOW));
+        release(vault);
+        var stale=vault.beginIssue(initial,NOW,true);
+        var late=vault.prepareSigning(stale,initial,NOW,true);
+        vault.invalidateIssue(stale); release(vault);
+        var replacement=vault.beginIssue(initial,NOW,true);
+        denied(()->vault.finishSigning(late,SIG,NOW));
+        var replacementProof=vault.finishSigning(vault.prepareSigning(replacement,initial,NOW,true),SIG,NOW);
+        var unexpectedVault=new StepsGrantVault(new Memory());
+        denied(()->unexpectedVault.authorizeDispatch(replacementProof,ORIGIN,COOKIE,initial,NOW));
+        vault.authorizeDispatch(replacementProof,ORIGIN,COOKIE,initial,NOW);
+        denied(()->vault.authorizeDispatch(replacementProof,ORIGIN,COOKIE,initial,NOW));
+        release(vault);
+        var expired=vault.beginIssue(initial,NOW,true);
+        var expiredSigning=vault.prepareSigning(expired,initial,NOW,true);
+        denied(()->vault.finishSigning(expiredSigning,SIG,NOW+30000));
+        release(vault);
+        var rollback=vault.beginIssue(initial,NOW,true);
+        var rollbackSigning=vault.prepareSigning(rollback,initial,NOW+10,true);
+        denied(()->vault.finishSigning(rollbackSigning,SIG,NOW+9));
+        release(vault);
+        var unreadable=vault.beginIssue(initial,NOW,true);
+        var unreadableProof=vault.finishSigning(vault.prepareSigning(unreadable,initial,NOW,true),SIG,NOW);
+        memory.failRead=true;
+        denied(()->vault.authorizeDispatch(unreadableProof,ORIGIN,COOKIE,initial,NOW));
+        memory.failRead=false; release(vault);
+        // Concurrent dispatch cannot mint a second request: exact one ticket.
+        for(int i=0;i<30;i++) {
+            var attempt=vault.beginIssue(initial,NOW,true);
+            var proof=vault.finishSigning(vault.prepareSigning(attempt,initial,NOW,true),SIG,NOW);
+            var count=new AtomicInteger(); var gate=new CountDownLatch(1);
+            Runnable dispatchRace=()->{try { gate.await(); vault.authorizeDispatch(proof,ORIGIN,COOKIE,initial,NOW); count.incrementAndGet(); }
+                catch(IllegalStateException denied){} catch(Exception e){throw new AssertionError(e);}};
+            var a=new Thread(dispatchRace); var b=new Thread(dispatchRace);
+            a.start();b.start();gate.countDown();a.join();b.join();
+            check(count.get()==1);
+            release(vault);
+        }
+    }
+    record Started(StepsGrantVault.Issue issue,String tokenHash,int version) {}
+    static Started start(StepsGrantVault vault,int version,long now,boolean confirmed,boolean useOther) throws Exception {
+        var c=context(ORIGIN,useOther?"other":"synthetic-owner",COOKIE,CONNECTION,GENERATION,version,3);
+        var ticket=vault.beginIssue(c,now,confirmed);
+        var signing=vault.prepareSigning(ticket,c,now,confirmed);
+        var proof=vault.finishSigning(signing,SIG,now);
+        var dispatch=vault.authorizeDispatch(proof,ORIGIN,COOKIE,c,now);
+        return new Started(ticket,dispatch.tokenHash,version);
+    }
+    static void finish(StepsGrantVault vault,Started ticket,boolean useOther,StepsGrantControl.Receipt receipt,long now) throws Exception {
+        var c=context(ORIGIN,useOther?"other":"synthetic-owner",COOKIE,CONNECTION,GENERATION,ticket.version+1,3);
+        vault.commitIssue(ticket.issue,c,receipt,now);
+    }
     public static void main(String[] args) throws Exception {
         Memory m=new Memory();
         StepsGrantVault vault=new StepsGrantVault(m);
@@ -52,20 +193,20 @@ public final class StepsGrantVaultPolicy {
         check(vault.load(owner,NOW)==null && vault.prepareRelease(ORIGIN)==null);
         denied(()->scope("http://isolated.example","synthetic-owner",SESSION,CONNECTION,GENERATION));
         denied(()->scope(ORIGIN,"bad\rname",SESSION,CONNECTION,GENERATION));
-        denied(()->vault.begin(owner,1,NOW,false));
-        denied(()->vault.begin(owner,2147483647,NOW,true));
-        var first=vault.begin(owner,1,NOW,true);
+        denied(()->start(vault,1,NOW,false,false));
+        denied(()->start(vault,2147483647,NOW,true,false));
+        var first=start(vault,1,NOW,true,false);
         check(m.bytes!=null && m.bytes.length<=256 && vault.load(owner,NOW)==null);
         check(!new String(m.bytes,StandardCharsets.UTF_8).contains("synthetic-owner"));
-        check(!first.toString().contains(first.tokenHash));
+        check(!first.issue.toString().contains(first.tokenHash));
         denied(()->vault.prepareRelease(ORIGIN));
-        denied(()->vault.begin(other,1,NOW,true));
+        denied(()->start(vault,1,NOW,true,true));
         // Process dies after persist, before or after dispatch. No receipt needed
         // to recover exact release-only authority; not a usable grant after restart.
         var restart=new StepsGrantVault(m);
         check(restart.load(owner,NOW)==null);
         denied(()->restart.prepareRelease(OTHER));
-        denied(()->restart.begin(other,1,NOW+9000000,true));
+        denied(()->start(restart,1,NOW+9000000,true,true));
         var cancellation=restart.prepareRelease(ORIGIN);
         check(cancellation!=null && StepsClaimCodec.sha256(cancellation.token).equals(first.tokenHash));
         check(cancellation.tokenFor(ORIGIN).equals(cancellation.token));
@@ -78,9 +219,9 @@ public final class StepsGrantVaultPolicy {
         check(m.bytes==null);
         // Subsequent process instance only, not two simultaneous vaults.
         var next=new StepsGrantVault(m);
-        var second=next.begin(owner,1,NOW,true);
+        var second=start(next,1,NOW,true,false);
         check(!second.tokenHash.equals(first.tokenHash));
-        next.commit(second,owner,issue(second,2,NOW+3600000,NOW),NOW);
+        finish(next,second,false,issue(second,2,NOW+3600000,NOW),NOW);
         check(StepsClaimCodec.sha256(next.load(owner,NOW).token).equals(second.tokenHash));
         check(!next.load(owner,NOW).toString().contains(next.load(owner,NOW).token));
         for(var wrong:new StepsGrantVault.Scope[]{
@@ -90,23 +231,23 @@ public final class StepsGrantVaultPolicy {
             scope(ORIGIN,"synthetic-owner",SESSION,CONNECTION,CONNECTION)
         }) check(next.load(wrong,NOW-1)==null);
         check(next.load(owner,NOW)!=null);
-        denied(()->next.commit(second,owner,issue(second,2,NOW+100,NOW),NOW));
+        denied(()->finish(next,second,false,issue(second,2,NOW+100,NOW),NOW));
         check(next.load(owner,NOW+1)!=null);
-        next.invalidate(first); // stale callback must not evict current authority
+        next.invalidateIssue(first.issue); // stale callback must not evict current authority
         check(next.load(owner,NOW+1)!=null);
         check(next.load(owner,NOW)==null && m.bytes!=null); // rollback even after receipt
         check(next.load(owner,NOW+2)==null);
         var oldRelease=next.prepareRelease(ORIGIN);
         next.confirmRelease(oldRelease,released(ORIGIN,oldRelease.token));
-        var third=next.begin(owner,2,NOW,true);
+        var third=start(next,2,NOW,true,false);
         denied(()->next.confirmRelease(oldRelease,released(ORIGIN,oldRelease.token)));
-        next.commit(third,owner,issue(third,3,NOW+100,NOW),NOW);
+        finish(next,third,false,issue(third,3,NOW+100,NOW),NOW);
         check(next.load(owner,NOW+100)==null && m.bytes!=null); // expiry is not revocation
         release(next);
 
         // Every invalid answer consumes the pending activation, but preserves the release journal.
         for(int kind=0;kind<6;kind++) {
-            var ticket=next.begin(owner,2,NOW,true);
+            var ticket=start(next,2,NOW,true,false);
             final int k=kind;
             denied(()->{
                 var receipt=switch(k) {
@@ -116,38 +257,38 @@ public final class StepsGrantVaultPolicy {
                     case 3 -> StepsGrantControl.receipt(bytes("{\"expiresAt\":"+(NOW+100)+",\"version\":3}"),2,NOW);
                     default -> issue(ticket,3,NOW+100000,NOW);
                 };
-                next.commit(ticket,k==4?other:owner,receipt,k==5?NOW+60001:NOW);
+                finish(next,ticket,k==4,receipt,k==5?NOW+60001:NOW);
             });
             check(next.load(owner,NOW)==null && m.bytes!=null);
-            denied(()->next.commit(ticket,owner,issue(ticket,3,NOW+100,NOW),NOW));
+            denied(()->finish(next,ticket,false,issue(ticket,3,NOW+100,NOW),NOW));
             release(next);
         }
-        var late=next.begin(owner,2,NOW,true);
-        next.invalidate(late);
-        denied(()->next.commit(late,owner,issue(late,3,NOW+100,NOW),NOW));
+        var late=start(next,2,NOW,true,false);
+        next.invalidateIssue(late.issue);
+        denied(()->finish(next,late,false,issue(late,3,NOW+100,NOW),NOW));
         release(next);
         // Committed grant becomes release-only after restart too.
-        var committed=next.begin(owner,3,NOW,true);
-        next.commit(committed,owner,issue(committed,4,NOW+100,NOW),NOW);
+        var committed=start(next,3,NOW,true,false);
+        finish(next,committed,false,issue(committed,4,NOW+100,NOW),NOW);
         var afterDeath=new StepsGrantVault(m);
         check(afterDeath.load(owner,NOW)==null);
         var durable=afterDeath.prepareRelease(ORIGIN);
         check(StepsClaimCodec.sha256(durable.token).equals(committed.tokenHash));
         m.failClear=true;
         denied(()->afterDeath.confirmRelease(durable,released(ORIGIN,durable.token)));
-        denied(()->afterDeath.begin(owner,4,NOW,true));
+        denied(()->start(afterDeath,4,NOW,true,false));
         check(afterDeath.prepareRelease(ORIGIN)==durable && m.bytes!=null);
         m.failClear=false;
         afterDeath.confirmRelease(durable,released(ORIGIN,durable.token));
         check(m.bytes==null);
 
         m.failWrite=true;
-        denied(()->afterDeath.begin(owner,4,NOW,true));
+        denied(()->start(afterDeath,4,NOW,true,false));
         check(m.bytes!=null && afterDeath.load(owner,NOW)==null);
         m.failWrite=false;
         release(afterDeath);
-        var readFailure=afterDeath.begin(owner,4,NOW,true);
-        afterDeath.commit(readFailure,owner,issue(readFailure,5,NOW+100,NOW),NOW);
+        var readFailure=start(afterDeath,4,NOW,true,false);
+        finish(afterDeath,readFailure,false,issue(readFailure,5,NOW+100,NOW),NOW);
         m.failRead=true;
         denied(()->afterDeath.load(owner,NOW));
         m.failRead=false;
@@ -155,7 +296,7 @@ public final class StepsGrantVaultPolicy {
         release(afterDeath);
         m.bytes=bytes("legacy or corrupted");
         denied(()->afterDeath.prepareRelease(ORIGIN));
-        denied(()->afterDeath.begin(owner,4,NOW,true));
+        denied(()->start(afterDeath,4,NOW,true,false));
         check(m.bytes!=null); // no false remote cancellation, no overwrite
 
         // Exactly one dispatch ticket for two concurrent starts, and invalidate
@@ -165,22 +306,23 @@ public final class StepsGrantVaultPolicy {
             StepsGrantVault concurrent=new StepsGrantVault(concurrentMemory);
             AtomicInteger winners=new AtomicInteger();
             CountDownLatch go=new CountDownLatch(1);
-            Runnable start=()->{try { go.await(); concurrent.begin(owner,4,NOW,true); winners.incrementAndGet(); }
+            Runnable start=()->{try { go.await(); start(concurrent,4,NOW,true,false); winners.incrementAndGet(); }
                 catch(IllegalStateException expected) {} catch(Exception e) { throw new AssertionError(e); }};
             Thread a=new Thread(start), b=new Thread(start); a.start();b.start();go.countDown();a.join();b.join();
             check(winners.get()==1);
             release(concurrent);
-            var ticket=concurrent.begin(owner,4,NOW,true);
+            var ticket=start(concurrent,4,NOW,true,false);
             var receipt=issue(ticket,5,NOW+100,NOW);
             CountDownLatch race=new CountDownLatch(1);
-            Thread commit=new Thread(()->{try { race.await(); concurrent.commit(ticket,owner,receipt,NOW); }
+            Thread commit=new Thread(()->{try { race.await(); finish(concurrent,ticket,false,receipt,NOW); }
                 catch(IllegalStateException expected) {} catch(Exception e) { throw new AssertionError(e); }});
-            Thread cancel=new Thread(()->{try { race.await(); concurrent.invalidate(ticket); }
+            Thread cancel=new Thread(()->{try { race.await(); concurrent.invalidateIssue(ticket.issue); }
                 catch(Exception e) { throw new AssertionError(e); }});
             commit.start();cancel.start();race.countDown();commit.join();cancel.join();
             check(concurrent.load(owner,NOW)==null && concurrentMemory.bytes!=null);
             release(concurrent);
         }
+        boundIssuePolicy();
         System.out.println("Synthetic JVM release-journal policy: "+checks+" assertions passed");
     }
 }

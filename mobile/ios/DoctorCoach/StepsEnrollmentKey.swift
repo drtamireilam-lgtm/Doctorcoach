@@ -7,7 +7,7 @@ import Security
 // Invoke on a dedicated native serial queue, never the WebKit/UI thread.
 final class StepsEnrollmentKey {
     private static let keyLock = NSLock()
-    enum Failure: Error { case keyUnavailable, alreadyExists, randomUnavailable }
+    enum Failure: Error { case keyUnavailable, alreadyExists }
     private let origin: String
     private let tag: Data
     private var query: [String: Any] {
@@ -76,36 +76,23 @@ final class StepsEnrollmentKey {
         }
         return ["kty": "EC", "crv": "P-256", "x": b64(raw.subdata(in: 1..<33)), "y": b64(raw.subdata(in: 33..<65))]
     }
-    struct PendingClaim: CustomStringConvertible, CustomDebugStringConvertible {
-        let token: String  // Native memory only. Do not log or deliver to JS.
-        let body: [String: Any]
-        var description: String { "Native steps claim (redacted)" }
-        var debugDescription: String { description }
-    }
-
-    // No generic signing method. User-presence-protected key signs only the
-    // fixed steps issuance protocol. The future native caller must independently
-    // validate its session, present the explicit consent, and keep token private.
-    func prepareIssue(confirmed: Bool, sessionHash: String, connection: String, generation: String,
-                      version: Int, now: Int64) throws -> PendingClaim {
+    // Hardware signs only the exact pre-persisted vault capability. No raw
+    // secret, alternate nonce, generic signing surface or network dispatch.
+    // Run on a dedicated native queue after fresh context/consent verification.
+    func prepareIssue(vault: StepsGrantVault, issue: StepsGrantVault.Issue,
+                      current: StepsContextPolicy.Context, confirmed: Bool) throws -> StepsGrantVault.SignedClaim {
         Self.keyLock.lock(); defer { Self.keyLock.unlock() }
-        guard confirmed, let key = try load(), now >= 0, now < 9007199254710991 else { throw Failure.keyUnavailable }
-        var random = Data(count: 32)
-        let status = random.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }
-        guard status == errSecSuccess else { throw Failure.randomUnavailable }
-        let token = "dcsteps_" + StepsClaimCodec.hex(random)
-        random.resetBytes(in: 0..<32)
-        let hash = StepsClaimCodec.sha256(token), deadline = now + 30000
-        let bytes = try StepsClaimCodec.bytes(origin: origin, sessionHash: sessionHash, connection: connection,
-                                              generation: generation, version: version, tokenHash: hash, deadline: deadline, now: now)
-        guard let der = SecKeyCreateSignature(key, .ecdsaSignatureMessageX962SHA256, bytes as CFData, nil) as Data?
-        else { throw Failure.keyUnavailable }
-        let signature = StepsClaimCodec.hex(try StepsClaimCodec.p1363(der))
-        return PendingClaim(token: token, body: [
-            "connectionId": connection, "generation": generation, "version": version, "platform": StepsClaimCodec.platform,
-            "tokenHash": hash, "deadline": deadline, "signature": signature,
-            "consent": true, "consentRevision": StepsClaimCodec.consent
-        ])
+        do {
+            guard confirmed, origin==current.origin,
+                  tag==Data(("doctorcoach.steps.enrollment.v1."+StepsClaimCodec.sha256(origin+"\n"+current.ownerId)).utf8)
+            else { throw Failure.keyUnavailable }
+            let signing=try vault.prepareSigning(issue,current:current,now:Int64(Date().timeIntervalSince1970*1000),confirmed:confirmed)
+            guard let key=try load(),
+                  let der=SecKeyCreateSignature(key,.ecdsaSignatureMessageX962SHA256,signing.bytes as CFData,nil) as Data?
+            else { throw Failure.keyUnavailable }
+            return try vault.finishSigning(signing,signature:StepsClaimCodec.hex(try StepsClaimCodec.p1363(der)),
+                                          now:Int64(Date().timeIntervalSince1970*1000))
+        } catch { vault.invalidateIssue(issue); throw StepsContextPolicy.Failure.invalid }
     }
     // Local deletion is not remote revocation. The server pin and outstanding
     // grant must be revoked separately before the lifecycle is considered safe.
