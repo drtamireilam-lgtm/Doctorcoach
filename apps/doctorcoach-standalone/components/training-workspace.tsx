@@ -375,7 +375,6 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     value.weightSource==='automatic'&&value.weight!==null&&value.weight!==saved.weight&&
     ((value.painDuring??0)>0||hasReportedPain(loadContext,item));
   const confirmPainLoad=needsPainLoadConfirmation(draft);
-  const saveBlocked=effortBlocked||amountInvalid||confirmPainLoad;
   const needsLoadCheck=(next:typeof draft)=>!saved.done&&saved.actualRpe==null&&next.actualRpe==null&&
     next.weightSource==='automatic'&&(draftWeightChanged(saved,next)||next.amount!==saved.amount||next.targetRpe!==savedTarget);
   function editDraft(next:typeof draft,targetBlocked:boolean=targetInput.blocked,actualBlocked:boolean=actualInput.blocked,checks=review){
@@ -496,6 +495,14 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
       pendingLoad={state:'planned',recommendation:nextSetLoad(item,index-1,loadContext,stepKg).weight};
     }
   }
+  // The preceding effort may have changed while this preview was on the
+  // device. An incompatible automatic weight would be rejected on autosave.
+  // Offer the current estimate without replacing a possibly performed load.
+  const stalePreview=!syncBlocked&&!hasEarlierDraft&&!effortBlocked&&!reviewPending&&
+    pendingLoad?.state==='review'&&draft.weight!==saved.weight&&draft.weight!==null&&
+    saved.weightSource!=='manual'&&autosaveFailure!=='recovered-conflict';
+  const confirmLoad=confirmPainLoad||stalePreview;
+  const saveBlocked=effortBlocked||amountInvalid||confirmLoad;
   const painRelevant=(active?.before??0)>0||(draft.painDuring??0)>0;
   const snapshot=JSON.stringify([active?.id,planItemKey(item),index,saved,savedTarget]);
   const voiceStale=!isNext||saved.done||voiceSnapshot!==snapshot;
@@ -647,7 +654,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
    {editingTarget&&<div className="dc-pending-load" data-no-translate data-load-state="editing" role="status">
     {english?'Check the effort target before using this load.':'יש לבדוק את יעד המאמץ לפני שימוש במשקל הזה.'}
    </div>}
-   {pendingLoad&&<PendingSetLoad assessment={pendingLoad} deviceOnly={syncBlocked} disabled={entryBusy||hasOtherDraft||!!recovered} onRefresh={()=>{if(active)recalculateDraft(draft,true);}}/>}
+   {pendingLoad&&<PendingSetLoad assessment={pendingLoad} deviceOnly={syncBlocked} disabled={entryBusy||hasOtherDraft||!!recovered&&!stalePreview} onRefresh={()=>{if(active&&!recoveryConflict.current)recalculateDraft(draft,true);}}/>}
    {deload&&<TrainingDeload signal={deload} scale={item.effortScale}/>}
    {opening&&<SessionOpeningLoad trend={opening} scale={item.effortScale} disabled={entryBusy||hasOtherDraft||!!recovered||controller.auth!=='ready'} onApply={()=>{if(!active||dirty||hasOtherDraft||recovered||entryBusy)return;const fresh=sessionOpeningLoad(item,active,controller.feed.history);if(fresh.weight!==null&&fresh.weight===opening.weight)editDraft({...draft,weight:fresh.weight,weightSource:'manual'});}}/>}
    {previous&&previous.amount!==null&&previous.weight!==null&&<p className="set-previous-performance">ביצוע קודם: <bdi dir="ltr">{item.unit==='reps'?`${number(fromKg(previous.weight??0,displayUnit))} ${displayUnit}${item.load?.basis==='per-side'?' לכל צד':''} × ${previous.amount}`:`${previous.amount} ${unitLabels[item.unit]}`}{previous.actualRpe!=null?` · ${effortName(item.effortScale)} ${effortValue(previous.actualRpe,item.effortScale)}`:""}</bdi></p>}
@@ -673,16 +680,18 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     onKeyUp={releaseSave} onBlur={releaseSave}
     onClick={completeSet} disabled={saveBlocked||draft.weight===null||!!draftWrite?.requested||(entryBusy&&!canRequest)} aria-busy={rowBusy}>{rowBusy&&<LoaderCircle className="spin" size={16} aria-hidden="true"/>}{saved.done?(dirty?'שמירת שינוי':'סגירת העריכה'):'סיום סט'}</button>
    {!effortBlocked&&workoutSection(item)==='main'&&<div className="smart-set-metrics" aria-live="polite"><span>e1RM: <strong dir="ltr">{estimate===null?'—':number(fromKg(estimate,displayUnit))+' '+displayUnit}</strong></span>{suggestion.calculatedWeight===null&&suggestion.text.includes('כאב')&&<span className="care-error">דווח כאב — פנו לצוות</span>}</div>}
-   {confirmPainLoad&&<div className="care-actions" data-no-translate>
-    <p className="unsaved-note" role="status">{english
-     ?'Pain reported. The set is pending. Confirm the weight you used or edit the weight field.'
+   {confirmLoad&&<div className="care-actions" data-no-translate>
+    <p className="unsaved-note" role="status">{!confirmPainLoad
+     ?(english?'The previous estimate no longer applies. Confirm or edit the weight you used.'
+       :'האומדן הקודם כבר לא מתאים. אשרו או תקנו את המשקל שביצעתם.')
+     :english?'Pain reported. The set is pending. Confirm the weight you used or edit the weight field.'
      :'דווח כאב. הסט ממתין לשמירה. אשרו את המשקל שביצעתם או תקנו אותו בשדה המשקל.'}</p>
     <button type="button" className="button secondary" data-confirm-performed-load disabled={entryBusy}
      onClick={()=>editDraft({...draft,weightSource:'manual'})}>
      {english?'I used':'ביצעתי עם'} <bdi dir="ltr">{weightInput.value} {displayUnit}</bdi>
     </button>
    </div>}
-   {dirty&&!confirmPainLoad&&<p className="unsaved-note" role="status">{amountInvalid?<span data-no-translate>{english?'Correct the amount before saving.':'יש לתקן את הכמות לפני השמירה.'}</span>:effortBlocked?<span data-no-translate>{english?'Complete the effort entry to save this set.':'יש להשלים את ערך המאמץ כדי לשמור את הסט.'}</span>:controller.offline||pendingWorkout?<span data-no-translate>{english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}</span>:autosaveFailure==='recovered-conflict'?'שוחזרה עריכה מהמכשיר, אך הביצוע בשרת השתנה. בדקו את הערכים ושמרו ידנית או בטלו את השחזור.':autosaveFailure?'השמירה האוטומטית לא אושרה. השינויים נשארו במסך; בדקו ושמרו ידנית.':rowBusy?'שומר שינויים…':review.reviewTarget?<span data-no-translate>{english?'Check the effort target before saving.':'בדקו את יעד המאמץ לפני השמירה.'}</span>:review.reviewActual?<span data-no-translate>{english?'Check the actual effort before saving.':'בדקו את המאמץ בפועל לפני השמירה.'}</span>:review.reviewAmount?<span data-no-translate>{english?'Check the recorded amount before saving.':'בדקו את הכמות שדווחה לפני השמירה.'}</span>:review.reviewWeight?<span data-no-translate>{english?'Check the weight before saving.':'בדקו את המשקל לפני השמירה.'}</span>:'השינויים נשמרים אוטומטית. עד לאישור השמירה אפשר לשמור ידנית.'}</p>}
+   {dirty&&!confirmLoad&&<p className="unsaved-note" role="status">{amountInvalid?<span data-no-translate>{english?'Correct the amount before saving.':'יש לתקן את הכמות לפני השמירה.'}</span>:effortBlocked?<span data-no-translate>{english?'Complete the effort entry to save this set.':'יש להשלים את ערך המאמץ כדי לשמור את הסט.'}</span>:controller.offline||pendingWorkout?<span data-no-translate>{english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}</span>:autosaveFailure==='recovered-conflict'?'שוחזרה עריכה מהמכשיר, אך הביצוע בשרת השתנה. בדקו את הערכים ושמרו ידנית או בטלו את השחזור.':autosaveFailure?'השמירה האוטומטית לא אושרה. השינויים נשארו במסך; בדקו ושמרו ידנית.':rowBusy?'שומר שינויים…':review.reviewTarget?<span data-no-translate>{english?'Check the effort target before saving.':'בדקו את יעד המאמץ לפני השמירה.'}</span>:review.reviewActual?<span data-no-translate>{english?'Check the actual effort before saving.':'בדקו את המאמץ בפועל לפני השמירה.'}</span>:review.reviewAmount?<span data-no-translate>{english?'Check the recorded amount before saving.':'בדקו את הכמות שדווחה לפני השמירה.'}</span>:review.reviewWeight?<span data-no-translate>{english?'Check the weight before saving.':'בדקו את המשקל לפני השמירה.'}</span>:'השינויים נשמרים אוטומטית. עד לאישור השמירה אפשר לשמור ידנית.'}</p>}
    {restoreEffort('target')}
    {restoreEffort('actual')}
    {dirty&&recovered&&<><p className="care-muted">שוחזרו ערכים שטרם אושרו בשרת מהמכשיר הזה.</p><button type="button" className="button secondary" disabled={rowBusy} onClick={async()=>{if(discarding)return;setDiscarding(true);try{if(await controller.discardSetDraft?.(item,index)){const fresh=controller.currentSetSnapshot?.(item,index);if(!fresh)return;recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('');setReview({});targetInput.restore(fresh.targetRpe,false);actualInput.restore(fresh.actualRpe,false);setDraft(fresh);}}finally{setDiscarding(false);}}}>ביטול השחזור וטעינת הערכים מהשרת</button></>}

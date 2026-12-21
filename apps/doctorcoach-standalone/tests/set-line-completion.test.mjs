@@ -1187,3 +1187,51 @@ for(const mode of ['pending','queued','saved','other exercise','warmup','manual'
   assert.deepEqual(writes.map(w=>[w.weight,w.weightSource,w.painDuring??null]),[[100,mode==='withdrawn'?'automatic':'manual',null]]);
  });
 }
+
+for(const mode of ['refresh','keep','manual','reported','unchanged','cleared','conflict','rir']){
+ test('recovered preview after an effort correction: '+mode,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const base={weight:105,amount:8,weightSource:'automatic',actualRpe:null,done:false,targetRpe:8};
+  const item={...training.defaultPrescription('bench'),occurrenceId:'a',sets:2,name:'Bench',targetRpe:8,effortScale:mode==='rir'?'rir':'rpe',
+   results:[{weight:100,amount:8,actualRpe:mode==='unchanged'?6:mode==='cleared'?null:10,done:true},base]};
+  const ctx={ownerId:'owner',sessionId:'s',exerciseId:item.exerciseId,occurrenceId:'a',setIndex:1};
+  const recovered=drafts.makeWorkoutDraft(ctx,mode==='conflict'?{...base,weight:110}:base,
+   {...base,amount:10,weight:mode==='manual'?99:100,weightSource:mode==='manual'?'manual':'automatic',actualRpe:mode==='reported'?7:null});
+  const writes=[],controller={auth:'ready',busy:false,feed:{ownerId:'owner',active:{id:'s',items:[item],before:0},history:[]},
+   recoverSetDraft:()=>recovered,patch:async value=>{writes.push(value);return null;}};
+  const render=setLine({effects:true});
+  const draw=()=>{const controls=nodes(render({item,index:1,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+  const submit=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+  const confirm=()=>draw().find(n=>n.props?.['data-confirm-performed-load'])?.props;
+  const status=()=>draw().find(n=>n.props?.assessment).props;
+  draw();await Promise.resolve();
+  if(['manual','reported','unchanged'].includes(mode)){
+   assert.equal(confirm(),undefined);
+   assert.equal(submit().disabled,false);
+   await submit().onClick();
+   assert.deepEqual(writes.map(w=>[w.weight,w.actualRpe]),[[mode==='manual'?99:100,mode==='reported'?7:null]]);
+   return;
+  }
+  if(mode==='conflict'){
+   assert.equal(status().disabled,true);
+   t.mock.timers.tick(1300);
+   assert.equal(writes.length,0);
+   return;
+  }
+  assert.equal(submit().disabled,true);
+  t.mock.timers.tick(1300);
+  await submit().onClick();
+  assert.equal(writes.length,0);
+  const keep=mode==='keep'||mode==='cleared';
+  assert.equal(status().assessment.recommendation,mode==='cleared'?null:95);
+  if(keep)confirm().onClick();
+  else{
+   assert.equal(status().disabled,false);
+   status().onRefresh();
+  }
+  assert.equal(submit().disabled,false);
+  await submit().onClick();
+  assert.deepEqual(writes.map(w=>[w.weight,w.weightSource,w.amount,w.actualRpe,w.targetRpe]),
+   [[keep?100:95,keep?'manual':'automatic',10,null,8]]);
+ });
+}
