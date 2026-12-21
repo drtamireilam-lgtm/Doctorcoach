@@ -20,8 +20,12 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
  // The session cookie is shared across tabs. Bind an enrollment offer to its
  // original session without exposing the cookie or its database lookup hash.
  const registrationContext=(session:string)=>digest('dc-register-v1:'+session);
+ const requireEnrollmentSession=async(sid:string,context:unknown)=>{
+  if(!sid)throw new AuthFailure(401);
+  if(context!==await registrationContext(sid))throw new AuthFailure(412);
+ };
  // The tab may retain a read-only marker across reloads. It cannot
- // authorize registration or logout in place of the enrollment context.
+ // authorize registration, linking or logout in place of the enrollment context.
  const accountViewId=(session:string)=>digest('dc-account-view-v1:'+session);
  // A newer send in a different tab replaces the shared challenge cookie.
  // Match the form before touching attempts, the provider or an active session.
@@ -110,10 +114,7 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
       if(payload.accountViewId!==await accountViewId(sid))throw new AuthFailure(412);
      }
      const recovery=status&&Object.hasOwn(payload,'registrationContext');
-     if(recovery){
-      if(!sid)throw new AuthFailure(401);
-      if(payload.registrationContext!==await registrationContext(sid))throw new AuthFailure(412);
-     }
+     if(recovery)await requireEnrollmentSession(sid,payload.registrationContext);
      const r=await store.current(sid);
      return reply(200,{authenticated:true,linked:!!r.user,email:r.email,...capabilities,
       ...(viewing&&r.user?{accountViewId:payload.accountViewId}:{}),
@@ -122,12 +123,19 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
     }
     if(url.pathname==='/auth/register'){
      if(payload.confirmed!==true)throw new AuthFailure(400);
-     if(!sid)throw new AuthFailure(401);
-     if(payload.registrationContext!==await registrationContext(sid))throw new AuthFailure(412);
+     await requireEnrollmentSession(sid,payload.registrationContext);
      await store.register(sid);
      return reply(200,{linked:true});
     }
-    if(url.pathname==='/auth/link/start'){if(!settings.externalPrivateKey)throw new AuthFailure(503,'Account linking not configured');const r=await store.current(sid);if(r.user)throw new AuthFailure(409);if(at()-r.authenticatedAt>10*60000)throw new AuthFailure(401);const proof=await signLink({iss:origin,aud:settings.legacyIssuer,sub:r.subject,target:r.subject,email:r.email,nonce:random(),iat:at(),exp:at()+5*60000},settings.externalPrivateKey);return reply(200,{proof,...(capabilities.linkingReady?{handoffUrl:linkUrl!.href+'#request='+encodeURIComponent(proof)}:{})});}
+    if(url.pathname==='/auth/link/start'){
+     if(!settings.externalPrivateKey)throw new AuthFailure(503,'Account linking not configured');
+     await requireEnrollmentSession(sid,payload.registrationContext);
+     const r=await store.current(sid);
+     if(r.user)throw new AuthFailure(409);
+     if(at()-r.authenticatedAt>10*60000)throw new AuthFailure(401);
+     const proof=await signLink({iss:origin,aud:settings.legacyIssuer,sub:r.subject,target:r.subject,email:r.email,nonce:random(),iat:at(),exp:at()+5*60000},settings.externalPrivateKey);
+     return reply(200,{proof,...(capabilities.linkingReady?{handoffUrl:linkUrl!.href+'#request='+encodeURIComponent(proof)}:{})});
+    }
     if(url.pathname==='/auth/link/inspect')return reply(200,await store.inspectLink(sid,String(payload.proof??'')));
     if(url.pathname==='/auth/link'){await store.link(sid,String(payload.proof??''),payload.confirmed===true);return reply(200,{linked:true});}
     if(url.pathname==='/auth/logout'){

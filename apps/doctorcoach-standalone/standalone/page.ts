@@ -397,7 +397,21 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
    }
   });
  });
- el('start')?.addEventListener('click',()=>void work(async()=>{const r=await call('/auth/link/start',{});if(!r.handoffUrl)throw Object.assign(new Error(),{status:503});const handoff=new URL(r.handoffUrl);handoff.searchParams.set('lang','${lang}');location.assign(handoff.href);}));
+ el('start')?.addEventListener('click',()=>void work(async()=>{
+  if(!registrationContext){offerFreshSignIn(labels.mismatch);return;}
+  let r;
+  try{r=await timedCall('/auth/link/start',{registrationContext},20000);}
+  catch(error){
+   if(error.status===401||error.status===412){
+    offerFreshSignIn(error.status===401?labels.session:labels.mismatch);
+    return;
+   }
+   throw error;
+  }
+  if(!r.handoffUrl)throw Object.assign(new Error(),{status:503});
+  const handoff=new URL(r.handoffUrl);
+  handoff.searchParams.set('lang','${lang}');location.assign(handoff.href);
+ }));
  el('link-form')?.addEventListener('submit',e=>{e.preventDefault();if(!e.target.elements.namedItem('confirmed').checked||!incoming)return;void work(async()=>{await changedAccount(await call('/auth/link',{proof:incoming,confirmed:true}),'linked');incoming='';});});
  // An accepted code replaces the session even when linking is still pending.
  // Ordinary startup reads never signal a change.

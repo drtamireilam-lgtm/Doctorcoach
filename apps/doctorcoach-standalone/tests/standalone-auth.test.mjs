@@ -25,6 +25,11 @@ async function setup(t){const f=platform(t);f.sql.exec(schema);let time=Date.now
  const api=async(path,body={},cookie='',extras={})=>gateway.handle(new Request(origin+path,{method:'POST',headers:{origin,'Content-Type':'application/json',cookie,...extras},body:JSON.stringify(body)}),async req=>Response.json({user:req.headers.get('oai-authenticated-user-id'),email:req.headers.get('oai-authenticated-user-email')}));
  return {...f,store,provider,gateway,settings,login,legacyProof,api,legacyPrivate,externalPublic,now:()=>time,advance:n=>{time+=n;},refreshes:()=>refreshes,revoked};
 }
+async function startLink(f,session){
+ const cookie=sessionCookie+'='+session.sid;
+ const {registrationContext}=await (await f.api('/auth/status',{},cookie)).json();
+ return f.api('/auth/link/start',{registrationContext},cookie);
+}
 test('fresh start registers distinct owner and personal accounts before reserving the owner; no legacy identity or data is imported',async t=>{
  const f=await setup(t);
  const ownerEmail='fresh-owner@example.test',personalEmail='fresh-personal@example.test';
@@ -74,7 +79,7 @@ test('signed bridge rejects forgery, expired proof, wrong issuer/audience and sw
  const f=await setup(t),r=await f.login('new@example.test');for(const changes of [{iss:'evil'},{aud:'https://evil.test'},{exp:f.now()-1},{iat:f.now()+60000}])await assert.rejects(f.store.link(r.sid,await f.legacyProof(r.sid,'client',client.email,changes),true));await assert.rejects(f.store.link(r.sid,(await f.legacyProof(r.sid))+'x',true));const user=await f.store.register(r.sid);await assert.rejects(f.store.link(r.sid,await f.legacyProof(r.sid),true));assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_legacy_link_receipts').get().n,0,'failed linking must not consume legacy proof');assert.equal((await f.store.current(r.sid)).user.userId,user.userId);
 });
 test('the legacy bridge requires old-runtime login plus a fresh signed external proof and explicit confirmation',async t=>{
- const f=await setup(t),r=await f.login('new@example.test');const current=await f.store.current(r.sid),start=await f.api('/auth/link/start',{},`${sessionCookie}=${r.sid}`),requestProof=(await start.json()).proof;let oldUser=null;const oldOrigin='https://old.example.test';const bridge=legacyLinkBridge({oldOrigin,standaloneOrigin:origin,legacyIssuer,externalPublicKey:f.externalPublic,legacyPrivateKey:f.legacyPrivate,getLegacyUser:async()=>oldUser,now:f.now});const request=()=>new Request(oldOrigin+'/link',{method:'POST',headers:{origin:oldOrigin},body:JSON.stringify({proof:requestProof,confirmed:true})});assert.equal((await bridge(request())).status,401);oldUser=client;const result=await bridge(request());assert.equal(result.status,200);assert.equal((await f.store.link(r.sid,(await result.json()).proof,true)).userId,client.userId);assert.notEqual(current.subject,client.userId);
+ const f=await setup(t),r=await f.login('new@example.test');const current=await f.store.current(r.sid),start=await startLink(f,r),requestProof=(await start.json()).proof;let oldUser=null;const oldOrigin='https://old.example.test';const bridge=legacyLinkBridge({oldOrigin,standaloneOrigin:origin,legacyIssuer,externalPublicKey:f.externalPublic,legacyPrivateKey:f.legacyPrivate,getLegacyUser:async()=>oldUser,now:f.now});const request=()=>new Request(oldOrigin+'/link',{method:'POST',headers:{origin:oldOrigin},body:JSON.stringify({proof:requestProof,confirmed:true})});assert.equal((await bridge(request())).status,401);oldUser=client;const result=await bridge(request());assert.equal(result.status,200);assert.equal((await f.store.link(r.sid,(await result.json()).proof,true)).userId,client.userId);assert.notEqual(current.subject,client.userId);
 });
 test('verified old mapping preserves program, first workout, RPE/RIR recommendations, history and private object ownership',async t=>{
  const f=await setup(t);await f.connect();await f.training.savePlan(client.userId,{...defaultPrescription('goblet'),sets:2,reps:5,weight:100,targetRpe:8,effortScale:'rir'});
@@ -181,14 +186,14 @@ test('account-link preview validates both owners without changing mappings or co
 test('guided handoff is disabled until bridge configuration exists; enabled handoff uses fragment only',async t=>{
  const f=await setup(t),r=await f.login('new@example.test'),cookie=`${sessionCookie}=${r.sid}`;
  const status=await (await f.api('/auth/status',{},cookie)).json();assert.equal(status.linkingReady,false);assert.equal(status.canRegister,true);
- assert.equal((await (await f.api('/auth/link/start',{},cookie)).json()).handoffUrl,undefined);
+ assert.equal((await (await f.api('/auth/link/start',{registrationContext:status.registrationContext},cookie)).json()).handoffUrl,undefined);
  const gateway=authGateway(f.db,f.provider,{...f.settings,legacyLinkUrl:'https://old.example.test/account/migrate'});
- const res=await gateway.handle(new Request(origin+'/auth/link/start',{method:'POST',headers:{origin,'Content-Type':'application/json',cookie},body:'{}'}),async()=>new Response());
+ const res=await gateway.handle(new Request(origin+'/auth/link/start',{method:'POST',headers:{origin,'Content-Type':'application/json',cookie},body:JSON.stringify({registrationContext:status.registrationContext})}),async()=>new Response());
  const body=await res.json(),url=new URL(body.handoffUrl);assert.equal(url.origin,'https://old.example.test');assert.equal(url.search,'');assert.equal(new URLSearchParams(url.hash.slice(1)).get('request'),body.proof);
  for(const legacyLinkUrl of ['http://old.example.test/link','https://evil@old.example.test/link','https://old.example.test/link?identity=foo',origin+'/link'])assert.throws(()=>authGateway(f.db,f.provider,{...f.settings,legacyLinkUrl}));
 });
 test('old-runtime inspection signs nothing until explicit confirmation and authenticates the old owner',async t=>{
- const f=await setup(t),r=await f.login('new@example.test'),proof=(await (await f.api('/auth/link/start',{},`${sessionCookie}=${r.sid}`)).json()).proof;
+ const f=await setup(t),r=await f.login('new@example.test'),proof=(await (await startLink(f,r)).json()).proof;
  let oldUser=null;const oldOrigin='https://old.example.test',bridge=legacyLinkBridge({oldOrigin,standaloneOrigin:origin,legacyIssuer,externalPublicKey:f.externalPublic,legacyPrivateKey:f.legacyPrivate,getLegacyUser:async()=>oldUser,now:f.now});
  const request=body=>new Request(oldOrigin+'/account/migrate',{method:'POST',headers:{origin:oldOrigin,'Content-Type':'application/json'},body:JSON.stringify(body)});
  assert.equal((await bridge(request({action:'inspect',proof}))).status,401);oldUser=client;
@@ -412,4 +417,27 @@ test('account panel reload checks the viewing session before returning identity 
  assert.equal(linked.linked,true);
  assert.equal(linked.accountViewId,accountViewId);
  assert.equal((await view(sameEmail)).status,412);
+});
+
+test('existing-account handoff requires the session that opened the account panel',async t=>{
+ const f=await setup(t);
+ const original=await f.login('first@example.test'),other=await f.login('other@example.test');
+ f.advance(61000);
+ const again=await f.login('first@example.test');
+ const call=(session,path,body)=>f.api(path,body,sessionCookie+'='+session.sid);
+ const {registrationContext,accountViewId}=await (await call(original,'/auth/status',{})).json();
+ for(const [session,payload] of [[other,{registrationContext}],[again,{registrationContext}],[original,{}],
+    [original,{registrationContext:null}],[original,{registrationContext:accountViewId}]]){
+  const res=await call(session,'/auth/link/start',payload);
+  assert.equal(res.status,412);
+  assert.equal(res.headers.get('set-cookie'),null);
+  const body=await res.json();
+  assert.equal(body.proof,undefined);
+  assert.equal(body.handoffUrl,undefined);
+ }
+ assert.equal((await f.api('/auth/link/start',{registrationContext})).status,401);
+ assert.equal((await call(other,'/auth/status',{})).status,200);
+ assert.equal((await call(original,'/auth/link/start',{registrationContext})).status,200);
+ assert.equal(f.revoked.size,0);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_legacy_link_receipts').get().n,0);
 });

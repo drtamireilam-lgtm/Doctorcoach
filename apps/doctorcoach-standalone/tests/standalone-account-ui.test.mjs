@@ -1195,3 +1195,38 @@ for(const english of [false,true]){
   });
  }
 }
+
+for(const english of [false,true])for(const state of ['current','replaced','expired','missing','unavailable']){
+ test('start existing-account connection with '+state+' account panel '+(english?'EN':'HE'),async()=>{
+  const context=state==='missing'?undefined:'original';
+  const responses={
+   '/auth/status':{authenticated:true,linked:false,canRegister:true,email:'first@example.test',registrationContext:context,linkingReady:true},
+   '/auth/link/start':state==='current'?{handoffUrl:'https://old.example.test/connect#request=synthetic'}:
+    {status:state==='expired'?401:state==='unavailable'?503:412}
+  };
+  const f=await ui({english,responses}),node=id=>f.nodes.get(id);
+  const consent=node('new-form').fields.confirmed;
+  consent.checked=true;
+  await f.event('start');
+  assert.deepEqual(f.calls.filter(([p])=>p==='/auth/link/start'),context?[['/auth/link/start',{registrationContext:context}]]:[]);
+  assert.equal(f.calls.filter(([p])=>p==='/auth/status').length,1);
+  assert.ok(!f.calls.some(([p])=>p==='/auth/logout'||p==='/auth/register'));
+  if(state==='current'){
+   assert.deepEqual(f.redirects,['https://old.example.test/connect?lang='+(english?'en':'he')+'#request=synthetic']);
+   return;
+  }
+  assert.deepEqual(f.redirects,[]);
+  if(state==='unavailable'){
+   assert.equal(node('account').hidden,false);
+   assert.equal(node('start').disabled,false);
+   return;
+  }
+  assert.equal(node('registration-email').textContent,'');
+  assert.equal(consent.checked,false);
+  assert.equal(node('account').hidden,true);
+  assert.equal(node('return-signin').hidden,false);
+  assert.equal(new URLSearchParams(f.location.search).get('fresh'),'1');
+  await f.event('return-signin');
+  assert.equal(node('email-form').fields.email.value,'');
+ });
+}
