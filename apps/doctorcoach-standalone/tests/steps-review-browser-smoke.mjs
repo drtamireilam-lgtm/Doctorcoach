@@ -4,6 +4,7 @@
 // to the pinned LAB origin in the local harness; no live network/LAB access.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {createHash,X509Certificate} from 'node:crypto';
 import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -30,11 +31,17 @@ const participant=stepsReviewIngress({...shared,role:'participant',binding:{
 const operator=stepsReviewIngress({...shared,role:'operator',binding:{
  async approve(sid,c,observation){assert.equal(sid,oSid);calls.push(['approve',sid,c,observation]);return failApprove?{ok:false,status:503}:{ok:true,receipt:{approved:true,expiresAt:Date.now()+60000,version:2}};}
 }});
-let server,browser,local;
+let server,untrustedServer,browser,local;
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function fixtureTLS(name){
+ const keyPath=join(dir,name+'-key.pem'),certPath=join(dir,name+'-cert.pem');
+ execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1','-keyout',keyPath,'-out',certPath],{stdio:'ignore'});
+ return {key:readFileSync(keyPath),cert:readFileSync(certPath)};
+}
+function spki(cert){return createHash('sha256').update(new X509Certificate(cert).publicKey.export({type:'spki',format:'der'})).digest('base64');}
 try{
- execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1','-keyout',join(dir,'key.pem'),'-out',join(dir,'cert.pem')],{stdio:'ignore'});
- server=createServer({key:readFileSync(join(dir,'key.pem')),cert:readFileSync(join(dir,'cert.pem'))},async(req,res)=>{
+ const tls=fixtureTLS('review');
+ server=createServer(tls,async(req,res)=>{
   try{
    // No general proxy or forwarding. Test SW has no fetch handler.
    if(req.url==='/sw-fixture.js'){res.writeHead(200,{'content-type':'text/javascript','cache-control':'no-store'});return res.end("self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));");}
@@ -53,15 +60,34 @@ try{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  local='https://127.0.0.1:'+server.address().port;
  const engine=process.env.DC_STEPS_REVIEW_ENGINE==='webkit'?'webkit':'chromium';
- browser=await (engine==='webkit'?webkit.launch({headless:true}):chromium.launch({headless:true,executablePath:process.env.CARDIO_CHROMIUM_PATH||process.env.DC_CHROMIUM||'/usr/bin/chromium',args:['--no-sandbox','--disable-background-networking','--no-proxy-server']}));
+ // Chromium's context-level ignoreHTTPSErrors does not cover the separate
+ // Service Worker script fetch. Allow only this disposable fixture's public
+ // key in Playwright's temporary browser profile, never all TLS errors.
+ browser=await (engine==='webkit'?webkit.launch({headless:true}):chromium.launch({headless:true,executablePath:process.env.CARDIO_CHROMIUM_PATH||process.env.DC_CHROMIUM||'/usr/bin/chromium',args:['--no-sandbox','--disable-background-networking','--no-proxy-server','--ignore-certificate-errors-spki-list='+spki(tls.cert)]}));
+ if(engine==='chromium'){
+  // A second local TLS server uses the same SAN but a different disposable
+  // key. It must still fail certificate verification; no global bypass.
+  const otherTLS=fixtureTLS('untrusted');assert.notEqual(spki(otherTLS.cert),spki(tls.cert));
+  let untrustedRequests=0;
+  untrustedServer=createServer(otherTLS,(_req,res)=>{untrustedRequests++;res.end('unexpected');});
+  await new Promise(resolve=>untrustedServer.listen(0,'127.0.0.1',resolve));
+  const probe=await browser.newContext({ignoreHTTPSErrors:false});
+  try{
+   const page=await probe.newPage();
+   await assert.rejects(page.goto('https://127.0.0.1:'+untrustedServer.address().port+'/'),/net::ERR_CERT_/);
+   assert.equal(untrustedRequests,0);
+   console.log('Synthetic TLS Chromium negative control: different ephemeral key rejected.');
+  }finally{await probe.close();}
+ }
  async function context(sid,width=390){
-  const ctx=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width,height:800}});
+  const ctx=await browser.newContext({ignoreHTTPSErrors:engine==='webkit',viewport:{width,height:800}});
   await ctx.route('**/*',route=>route.request().url().startsWith(local+'/')?route.continue():route.abort());
   if(sid)await ctx.addCookies([{name:'__Host-dc_session',value:sid,url:local+'/',httpOnly:true,secure:true,sameSite:'Strict'}]);
   return ctx;
  }
  async function load(page,path,dir){
   const response=await page.goto(local+path);assert.equal(response.status(),200);
+  assert.equal(await page.evaluate(()=>window.isSecureContext),true);
   await expect(page.locator('html')).toHaveAttribute('dir',dir);
   await expect(page.locator('#confirm')).toBeEnabled();
   await expect(page.locator('#submit')).toBeDisabled();
@@ -119,6 +145,6 @@ try{
  assert.deepEqual(errors,[]);
  console.log('Synthetic TLS '+engine+' review: participant RTL / EN, independent operator LTR, explicit confirmation, rejected/confirmed cancellation and approval, expiry, navigation race, secure cookie/real browser metadata, storage-free fields, SW fail-closed and missing-cookie denial passed ('+calls.length+' POSTs).');
 }finally{
- releaseOpen?.();await browser?.close();if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+ releaseOpen?.();await browser?.close();for(const fixture of [untrustedServer,server])if(fixture){fixture.closeAllConnections();await new Promise(resolve=>fixture.close(resolve));}
  rmSync(dir,{recursive:true,force:true});
 }
