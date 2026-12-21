@@ -1106,3 +1106,37 @@ for(const english of [false,true])for(const scenario of ['same','changed','expir
   }
  });
 }
+
+for(const english of [false,true])for(const action of ['verify','resend'])for(const state of ['linked','unlinked','other','retry']){
+ test('rejected '+action+' checks only the requested email with a '+state+' session '+(english?'EN':'HE'),async()=>{
+  const email='first@example.test',events=[];
+  const responses={'/auth/pending':{pending:true,email,resendAt:0,challengeContext:'initial',resumeId:'a'.repeat(64)},
+   '/auth/verify':{status:412},'/auth/send':{status:412}};
+  const f=await ui({english,isolatedStaging:true,responses,globals:{BroadcastChannel:class{postMessage(v){events.push(v);}close(){}}}});
+  const node=id=>f.nodes.get(id);
+  node('code-form').fields.code.value='123456';
+  if(action==='verify')await f.event('code-form','submit');
+  else await f.event('resend');
+  assert.equal(node('retry-signin').hidden,false);
+  // A different tab completed sign-in before the user checked the rejected request.
+  responses['/auth/status']={authenticated:true,linked:state!=='unlinked',canRegister:true,
+   email:state==='other'?'second@example.test':email,registrationContext:'other-session'};
+  responses['/auth/pending']=state==='retry'?{status:503}:{pending:false};
+  const start=f.calls.length;
+  await f.event('retry-signin');
+  if(state==='retry'){
+   assert.equal(node('retry-signin').hidden,false);
+   responses['/auth/pending']={pending:false};
+   await f.event('retry-signin');
+  }
+  assert.deepEqual(f.calls.slice(start),Array(state==='retry'?2:1).fill(['/auth/pending',{email}]));
+  assert.deepEqual(f.redirects,[]);
+  assert.deepEqual(events,[]);
+  assert.equal(node('account').hidden,true);
+  assert.equal(node('registration-email').textContent,'');
+  assert.equal(node('code-form').fields.code.value,'');
+  assert.equal(node('email-form').hidden,false);
+  assert.equal(node('email-form').fields.email.value,email);
+  assert.equal(new URLSearchParams(f.location.search).get('fresh'),'1');
+ });
+}

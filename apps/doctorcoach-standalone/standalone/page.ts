@@ -486,9 +486,9 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   const timer=setTimeout(()=>controller.abort(),20000);
   const action=interruptedPath;
   const requestedEmail=email.trim().toLowerCase();
-  // Sending a code cannot create a session. A shared session cookie
-  // may belong to another tab, even for the same address.
-  const checkingSend=action==='/auth/send';
+  // Neither sending a code nor a rejected stale challenge (412) can
+  // sign this tab in. Another session may even have the same email.
+  const pendingOnly=action==='/auth/send'||action==='/auth/pending';
   // A failed verify may never have reached the server. An unconsumed
   // request belongs to this form even if another tab already signed in.
   const checkingCode=action==='/auth/verify'&&!!challengeMarker;
@@ -500,7 +500,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
      throw new Error('Unconfirmed verification status');
     }
    }
-   if(!checkingSend&&!pending?.pending){
+   if(!pendingOnly&&!pending?.pending){
     try{
      session=await call('/auth/status',{},controller.signal);
      if(!confirmedSession(session)||!hasEmail(session))throw new Error('Unconfirmed session');
@@ -510,7 +510,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
     }
    }
    if(!session&&!checkingCode){
-    pending=await call('/auth/pending',checkingSend?{email:requestedEmail}:{},controller.signal);
+    pending=await call('/auth/pending',pendingOnly?{email:requestedEmail}:{},controller.signal);
     if(pending?.pending!==false&&!confirmedPending(pending)){
      throw new Error('Unconfirmed code status');
     }

@@ -757,7 +757,35 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  const feed=await json(page,'/api/training');assert.equal(feed.active,null);assert.equal(feed.history[0].id,session.id);assert.equal(feed.stats.total,openingTrendScenario?3:1);const progress=await json(page,'/api/progress');assert.equal(progress.current.completed,openingTrendScenario?3:1);assert.equal(progress.current.sets,openingTrendScenario?12:4);assert.equal(progress.current.volume,openingTrendScenario?10711.9:highRepScenario?3511.9:2341.3);
  await page.screenshot({path:resolve(evidence,`${lang}-${width}-workout-saved.png`),fullPage:true});
  const oldSession=await logout(page,r,lang);await localFreshLoginWindow(r,'a',(p,b)=>api(page,p,b));
- await login(page,r,'a',lang,'history');const freshCookies=(await page.context().cookies()).map(c=>c.name+'='+c.value).join('; ');assert.notEqual(freshCookies,oldSession);
+ // The throttle check left a real synthetic challenge. Keep its form open
+ // while the same address signs in from the workout tab with a newer code.
+ const oldCodeTab=await page.context().newPage();
+ oldCodeTab.setDefaultTimeout(12000);
+ oldCodeTab.on('pageerror',e=>report.browserErrors.push(e.message));
+ try{
+  await oldCodeTab.goto(r.origin+'/auth/signin?lang='+lang+'&return_to='+encodeURIComponent('/?lang='+lang+'#plan'));
+  await oldCodeTab.locator('#code-form button:enabled').first().waitFor();
+  await page.bringToFront();
+  await login(page,r,'a',lang,'history');
+  await oldCodeTab.bringToFront();
+  await oldCodeTab.locator('#code-form input').fill('012345');
+  const rejected=oldCodeTab.waitForResponse(r.origin+'/auth/verify');
+  await oldCodeTab.locator('#code-form button').first().click();
+  assert.equal((await rejected).status(),412);
+  const reads=[];
+  oldCodeTab.on('request',req=>{
+   const path=new URL(req.url()).pathname;
+   if(path.startsWith('/auth/')&&req.method()==='POST')reads.push([path,req.postDataJSON()]);
+  });
+  await oldCodeTab.locator('#retry-signin').click();
+  await oldCodeTab.locator('#email-form button:enabled').waitFor();
+  assert.deepEqual(reads,[['/auth/pending',{email:r.identities.a.email}]]);
+  assert.equal(await oldCodeTab.locator('#email-form input').inputValue(),r.identities.a.email);
+  assert.equal(await oldCodeTab.locator('#code-form input').inputValue(),'');
+  assert.equal(new URL(oldCodeTab.url()).pathname,'/auth/signin');
+  console.log('PASS rejected OTP stayed separate from same-email history login',lang,width);
+ }finally{await oldCodeTab.close();await page.bringToFront();}
+ const freshCookies=(await page.context().cookies()).map(c=>c.name+'='+c.value).join('; ');assert.notEqual(freshCookies,oldSession);
  const history=(await json(page,'/api/training')).history;assert.equal(history[0].id,session.id);assert.equal(history[0].items[0].results[0].weight,60);assert.equal(history[0].items[0].results[0].actualRpe,6);assert.equal((await json(page,'/api/program')).access.programTitle,title);
  // The history widget starts its activity and cardio reads after authentication.
  // A prior networkidle event can precede both. Wait for their rendered result before reload.
