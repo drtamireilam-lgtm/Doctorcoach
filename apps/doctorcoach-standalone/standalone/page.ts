@@ -181,7 +181,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   }
   // The server may already have set a challenge or session cookie. Never replay the action.
   // A stale form did not change the session, so rechecking must not signal a login.
-  if(replaced){rememberRequest();setRecovery(true);}
+  if(replaced||(!incoming&&path==='/auth/send')){rememberRequest();setRecovery(true);}
   interruptedPath=replaced?'/auth/pending':path;
   challengeContext='';
   el('code-form').querySelector('[name=code]').value='';
@@ -440,16 +440,24 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   const controller=new AbortController();
   // Bound both startup reads, including the response bodies. Never replay a sign-in action.
   const timer=setTimeout(()=>controller.abort(),20000);
+  const action=interruptedPath;
+  const requestedEmail=email.trim().toLowerCase();
+  // Sending a code cannot create a session. A shared session cookie
+  // may belong to another tab, even for the same address.
+  const checkingSend=action==='/auth/send';
   let session,pending;
   try{
-   try{
-    session=await call('/auth/status',{},controller.signal);
-    if(!confirmedSession(session)||!hasEmail(session))throw new Error('Unconfirmed session');
+   if(!checkingSend){
+    try{
+     session=await call('/auth/status',{},controller.signal);
+     if(!confirmedSession(session)||!hasEmail(session))throw new Error('Unconfirmed session');
+    }catch(error){
+     if(error.status!==401)throw error;
+     if(incoming)message.textContent=labels.session;
+    }
    }
-   catch(error){
-    if(error.status!==401)throw error;
-    if(incoming)message.textContent=labels.session;
-    pending=await call('/auth/pending',{},controller.signal);
+   if(!session){
+    pending=await call('/auth/pending',checkingSend?{email:requestedEmail}:{},controller.signal);
     if(pending?.pending!==false&&
        (pending?.pending!==true||!confirmedChallenge(pending)||!hasEmail(pending)||!Number.isFinite(pending.resendAt))){
      throw new Error('Unconfirmed code status');
@@ -460,9 +468,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
    retry.scrollIntoView({block:'center'});
    throw error;
   }finally{clearTimeout(timer);}
-  const action=interruptedPath;
   interruptedPath='';
-  const requestedEmail=email.trim().toLowerCase();
   if(session){
    if(action&&session.email!==requestedEmail){
     offerFreshSignIn(labels.mismatch);

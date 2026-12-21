@@ -290,7 +290,8 @@ for(const action of ['send','resend','verify'])test('interrupted '+action+' rele
  await Promise.all([f.event('retry-signin'),f.event('retry-signin')]);
  assert.equal(node('retry-signin').hidden,true);
  assert.equal(timers.size,0);
- assert.equal(f.calls.filter(([p])=>p==='/auth/status').length,action==='verify'?3:2);
+ assert.equal(f.calls.filter(([p])=>p==='/auth/status').length,action==='verify'?3:1);
+ if(action!=='verify')assert.deepEqual(f.calls.at(-1),['/auth/pending',{email:'new@example.test'}]);
  assert.equal(f.calls.filter(([p])=>p==='/auth/send').length,1);
  assert.equal(f.calls.filter(([p])=>p==='/auth/verify').length,action==='verify'?1:0);
  assert.deepEqual(events,action==='verify'?['session-changed']:[]);
@@ -915,5 +916,59 @@ for(const english of [false,true])for(const outcome of ['same','changed','linked
    assert.equal(data.size,0);
    assert.equal(restored.location.search,'?return_to=%2F%23program');
   }
+ });
+}
+
+for(const english of [false,true])for(const scenario of ['other','same','retry','missing','replaced','resend']){
+ test('lost send receipt with a live session '+scenario+' '+(english?'EN':'HE'),async()=>{
+  const email='again@example.test',other='other@example.test',resumeId='e'.repeat(64);
+  const resend=scenario==='resend',previous='a'.repeat(64);
+  const data=new Map(resend?[['dc-email-resume-v1',previous]]:[]);
+  const sessionStorage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+  const pending={pending:true,email,resumeId,challengeContext:'current',resendAt:Date.now()+55000};
+  const responses={
+   '/auth/status':{authenticated:true,linked:scenario!=='other',email:scenario==='same'?email:other},
+   '/auth/send':{status:504},
+   '/auth/pending':{...pending,resumeId:previous,challengeContext:'old',resendAt:0},
+   '/auth/verify':{authenticated:true,linked:true}
+  };
+  const f=await ui({english,isolatedStaging:true,search:'?fresh=1',responses,globals:{sessionStorage}});
+  const node=id=>f.nodes.get(id),field=node('code-form').fields.code;
+  const start=f.calls.length;
+  if(resend){
+   field.value='123';
+   await f.event('resend');
+  }else{
+   node('email-form').fields.email.value=email.toUpperCase();
+   await f.event('email-form','submit');
+  }
+  assert.equal(node('retry-signin').hidden,false);
+  assert.equal(field.value,'');
+  if(scenario==='retry'){
+   responses['/auth/pending']={status:503};
+   await f.event('retry-signin');
+   assert.equal(node('retry-signin').hidden,false);
+  }
+  responses['/auth/pending']=scenario==='missing'?{pending:false}:scenario==='replaced'?{...pending,email:other}:pending;
+  await f.event('retry-signin');
+  assert.deepEqual(f.redirects,[]);
+  assert.equal(node('account').hidden,true);
+  assert.equal(f.calls[start][0],'/auth/send');
+  assert.deepEqual(f.calls.slice(start+1),Array(scenario==='retry'?2:1).fill(['/auth/pending',{email}]));
+  if(['missing','replaced'].includes(scenario)){
+   assert.equal(node('email-form').hidden,false);
+   assert.equal(node('email-form').fields.email.value,email.toUpperCase());
+   assert.equal(node('code-form').hidden,true);
+   assert.equal(data.size,0);
+   return;
+  }
+  assert.deepEqual([...data.values()],[resumeId]);
+  assert.equal(node('code-form').hidden,false);
+  assert.equal(field.value,'');
+  assert.equal(node('resend').disabled,true);
+  field.value='654321';
+  await f.event('code-form','submit');
+  assert.deepEqual(f.calls.at(-1),['/auth/verify',{code:'654321',challengeContext:'current'}]);
+  assert.deepEqual(f.redirects,['/#program']);
  });
 }

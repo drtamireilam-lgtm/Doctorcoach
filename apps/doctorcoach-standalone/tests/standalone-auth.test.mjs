@@ -243,6 +243,9 @@ test('refresh can resume only the current unconsumed OTP challenge without creat
  assert.equal(pending.status,200);assert.match(pending.headers.get('cache-control'),/no-store/);
  const {challengeContext,resumeId}=await sent.json();
  assert.deepEqual(await pending.json(),{pending:true,resumeId,challengeContext,email:'resume@example.test',resendAt:f.now()+60000});
+ const scoped=async email=>(await f.api('/auth/pending',{email},challenge)).json();
+ for(const wrong of ['other@example.test',null,''])assert.deepEqual(await scoped(wrong),{pending:false});
+ assert.deepEqual(await scoped('resume@example.test'),{pending:true,resumeId,challengeContext,email:'resume@example.test',resendAt:f.now()+60000});
  assert.deepEqual(await (await f.api('/auth/pending')).json(),{pending:false});
  assert.deepEqual(await (await f.api('/auth/pending',{},challengeCookie+'=forged')).json(),{pending:false});
  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_auth_sessions').get().n,0);

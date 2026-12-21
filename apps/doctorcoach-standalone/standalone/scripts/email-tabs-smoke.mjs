@@ -36,6 +36,8 @@ try{
   const recovery=await mobile(),page=await recovery.newPage(),actions=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(10000);
+  // Each simulated phone has its own local send quota.
+  await recovery.setExtraHTTPHeaders({'cf-connecting-ip':lang==='he'?'192.0.2.1':'192.0.2.2'});
   await recovery.route('**/*',route=>{
    const target=new URL(route.request().url());
    if(target.origin!==origin){errors.push(target.origin);return route.abort();}
@@ -138,6 +140,24 @@ try{
   }
   assert.deepEqual(reads,[]);
   assert.deepEqual(actions,['/auth/send','/auth/verify','/auth/send','/auth/verify','/auth/register']);
+  // The replacement session is still active. Losing the send receipt
+  // must not redirect this tab or force the user to request a second code.
+  const lost='lost-'+lang+'@example.test';
+  await page.locator('[name=email]').fill(lost);
+  interrupted='/auth/send';
+  const lostReply=page.waitForResponse(origin+interrupted);
+  await page.locator('#email-form button').tap();
+  assert.equal((await lostReply).status(),504);
+  await retryAction.tap();
+  await page.locator('#code-form:not([hidden]) button:enabled,#return-signin:visible').first().waitFor();
+  assert.deepEqual(reads,['/auth/pending']);
+  assert.ok(await page.locator('[name=code]').isVisible());
+  assert.equal(await page.locator('[name=code]').inputValue(),'');
+  assert.ok(await page.locator('#resend').isDisabled());
+  assert.deepEqual(actions.slice(5),['/auth/send']);
+  assert.ok(!(await page.locator('body').innerText()).includes(replacement));
+  console.log('PASS lost send receipt restored code entry with another account still signed in',engine,lang,width);
+  await other.bringToFront();
   await other.reload();
   await other.locator('#account-title').waitFor();
   assert.equal(await other.locator('#registration-email').textContent(),replacement);

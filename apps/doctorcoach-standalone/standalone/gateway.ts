@@ -74,6 +74,7 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
      const marker=await resumeId(challenge);
      if(Object.hasOwn(payload,'resumeId')&&payload.resumeId!==marker)return reply(200,{pending:false});
      const pending=await store.pending(challenge);
+     if(pending.pending&&Object.hasOwn(payload,'email')&&payload.email!==pending.email)return reply(200,{pending:false});
      return reply(200,pending.pending?{...pending,resumeId:marker,challengeContext:await challengeContext(challenge)}:pending);
     }
     if(url.pathname==='/auth/providers')return reply(200,provider.oauth?await provider.oauth.enabled():{google:false,apple:false});
