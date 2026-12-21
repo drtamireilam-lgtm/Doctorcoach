@@ -2223,7 +2223,7 @@ try{
   console.log('PASS: three offline sets synced once with the fourth load intact after reload.',language);
  }
  // A correction on the preceding set can invalidate an unsaved preview.
- for(const correction of ['effort','offline','pain','alternating','remote manual','remote completion','matching completion']){
+ for(const correction of ['effort','offline','pain','alternating','remote manual','remote pain','remote completion','matching completion']){
   const prior=(await f.training.feed(client.userId)).active;
   if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
   program.items=[{...prescription,weight:100}];
@@ -2256,7 +2256,8 @@ try{
   await entry.waitForFunction(()=>window.__sync.offline);
   const matching=correction==='matching completion';
   const completed=matching||correction==='remote completion';
-  if(correction==='remote manual'||completed){
+  const remotePain=correction==='remote pain';
+  if(correction==='remote manual'||remotePain||completed){
    // An independent device saves a manual weight and corrects the source
    // while this browser holds an unreported preview in IndexedDB.
    await entry.waitForFunction(async()=>{
@@ -2269,7 +2270,7 @@ try{
     return f.training.patch(client.userId,{id,version,action:'set',exerciseId,occurrenceId,amount:8,...fields});
    };
    await patch({setIndex:1,amount:matching?10:8,weight:96.375,weightSource:'manual',done:completed,
-    ...(completed?{actualRpe:9.5,painDuring:3}:{})});
+    ...(completed?{actualRpe:9.5,painDuring:3}:remotePain?{painDuring:4}:{})});
    await patch({setIndex:0,weight:100,actualRpe:10,done:true,autoNextLoad:true,step:2.5});
    await device.setOffline(false);
    if(matching){
@@ -2290,6 +2291,7 @@ try{
    await settled();
    await entry.waitForFunction(()=>document.querySelectorAll('.set-line .repetition-entry input[type=range]')[1]?.value==='10');
    assert.equal(await weight.inputValue(),'96.375');
+   if(remotePain)assert.equal((await second.locator('.service-select:visible').first().innerText()).trim(),'4');
    if(completed)assert.equal(await second.locator('.smart-set-fields input:not([type=range])').nth(3).inputValue(),'9.5');
    assert.equal(writes,before);
    await second.locator('.set-save').tap();
@@ -2303,6 +2305,11 @@ try{
    const [source,result]=(await f.training.feed(client.userId)).active.items[0].results;
    assert.deepEqual([writes-before,source.actualRpe,result.amount,result.weight,result.weightSource,result.done],
     [1,10,10,96.375,'manual',true]);
+   if(remotePain){
+    assert.equal(result.painDuring,4,'Restoring a repetition edit must not erase pain reported on another device');
+    await second.locator('[data-completed-summary]').getByText('4/10',{exact:true}).waitFor();
+    assert.ok(await second.locator('.set-edit').isEnabled());
+   }
    if(completed){
     assert.deepEqual([result.actualRpe,result.painDuring],[9.5,3]);
     assert.ok(await second.locator('.set-edit').isEnabled());

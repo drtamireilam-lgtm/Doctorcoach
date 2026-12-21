@@ -275,3 +275,43 @@ test('a locally reported effort stays paired with its original weight even when 
  const completed={...base,weight:19,weightSource:'manual',actualRpe:9,painDuring:2,done:true};
  assert.deepEqual(api.recoveredSetFields(draft,completed),{...draft.fields,painDuring:2});
 });
+
+test('recovering a rep edit keeps the latest pain for open and completed sets',()=>{
+ for(const done of [false,true])for(const [oldPain,newPain] of [[null,4],[0,4],[3,5],[2,0],[4,null]]){
+  const base={...saved,done,painDuring:oldPain};
+  const draft=api.makeWorkoutDraft(context,base,{...base,amount:8});
+  const newer={...base,painDuring:newPain};
+  assert.equal(api.draftRecovery(draft,context,newer),'conflict');
+  assert.deepEqual(api.recoveredSetFields(draft,newer),{...draft.fields,painDuring:newPain});
+  assert.equal(api.draftRecovery(draft,context,{...newer,amount:8}),'synced');
+ }
+});
+
+test('another device can update pain again while the recovered count is edited',()=>{
+ const base={...saved,painDuring:null};
+ const draft=api.makeWorkoutDraft(context,base,{...base,amount:8});
+ const newer={...base,painDuring:4};
+ const edited=api.makeWorkoutDraft(context,newer,{...newer,amount:9},draft,true);
+ assert.deepEqual(edited.base,draft.base);
+ assert.equal(api.draftRecovery(edited,context,newer),'conflict');
+ for(const done of [false,true]){
+  const latest={...newer,done,painDuring:6};
+  assert.equal(api.recoveredSetFields(edited,latest).painDuring,6);
+  assert.equal(api.draftRecovery(edited,context,{...latest,amount:9}),'synced');
+ }
+});
+
+test('deliberately changing or clearing pain in a conflict remains a local edit',()=>{
+ const base={...saved,painDuring:null};
+ const draft=api.makeWorkoutDraft(context,base,{...base,amount:8});
+ const newer={...base,painDuring:4};
+ for(const painDuring of [0,null,5]){
+  const edited=api.makeWorkoutDraft(context,newer,{...newer,amount:8,painDuring},draft,true);
+  for(const done of [false,true]){
+   const remote={...newer,amount:8,done};
+   assert.equal(api.draftRecovery(edited,context,remote),'conflict');
+   assert.equal(api.recoveredSetFields(edited,remote).painDuring,painDuring);
+   assert.equal(api.draftRecovery(edited,context,{...remote,painDuring}),'synced');
+  }
+ }
+});
