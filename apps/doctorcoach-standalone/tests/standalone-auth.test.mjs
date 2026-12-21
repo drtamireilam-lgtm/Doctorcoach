@@ -1368,3 +1368,102 @@ for(const change of ['operator logout','participant logout','expiry']){
   assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments').get().n,0);
  });
 }
+
+test('native release before delayed issuance denies the cancelled digest without consuming source version or affecting other grants',async t=>{
+ const f=await stepsHttpFixture(t),existing=await f.issue(),other=await f.issue(f.b),pending=await f.signed();
+ const before=await f.activity.feed(f.a.user),otherBefore=await f.activity.feed(f.b.user);
+ const release=await f.call(stepsPath+'release',{headers:f.nativeHeaders(pending.token),body:{}});
+ assert.equal(release.status,200);assert.deepEqual(await release.json(),{revoked:true});
+ assert.equal((await f.call(stepsPath+'grant',{headers:f.issueHeaders(),body:pending.body})).status,409);
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(pending.token),body:snapshot(1)})).status,401);
+ assert.deepEqual(await f.activity.feed(f.a.user),before);assert.deepEqual(await f.activity.feed(f.b.user),otherBefore);
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(existing.token),body:snapshot(1)})).status,200);
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(other.token),body:snapshot(1)})).status,200);
+});
+
+test('native release after signature verification but before issuance transaction denies the guarded mutation',async t=>{
+ const f=await stepsHttpFixture(t),pending=await f.signed(),before=await f.activity.feed(f.a.user);
+ const {stepsGrantStore}=await import('../standalone/steps-grants.ts');
+ let injected=false;
+ const raced=stepsGrantStore({...f.db,async batch(statements){
+  const r=await f.call(stepsPath+'release',{headers:f.nativeHeaders(pending.token),body:{}});
+  assert.equal(r.status,200);injected=true;
+  return (await f.db.batch(statements)).map(result=>({meta:{changes:Number(result.changes)}}));
+ }},f.store);
+ await assert.rejects(raced.issueNative(f.a.sid,pending.body,origin,f.now),e=>e.status===409);
+ assert.equal(injected,true);
+ assert.deepEqual(await f.activity.feed(f.a.user),before);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants').get().n,0);
+});
+
+test('release cancellation is digest-only, expires after the enrollment lifetime, and cleans expired markers without touching live ones',async t=>{
+ const f=await stepsHttpFixture(t),claim=await f.signed(),release=()=>f.call(stepsPath+'release',{headers:f.nativeHeaders(claim.token),body:{}});
+ const start=Date.now();
+ assert.equal((await release()).status,200);
+ const row=f.sql.prepare('SELECT * FROM activity_steps_release_cancellations').get();
+ assert.deepEqual(Object.keys(row).sort(),['expires_at','token_hash']);
+ assert.equal(row.token_hash,claim.body.tokenHash);
+ assert.ok(row.expires_at>=start+3600000&&row.expires_at<=Date.now()+3600000);
+ const expired='a'.repeat(64);
+ f.sql.prepare('INSERT INTO activity_steps_release_cancellations VALUES(?,?)').run(expired,Date.now()-1);
+ assert.equal((await release()).status,200);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_release_cancellations').get().n,1);
+ assert.ok(f.sql.prepare('SELECT expires_at FROM activity_steps_release_cancellations WHERE token_hash=?').get(row.token_hash).expires_at>=row.expires_at);
+ assert.equal((await f.call(stepsPath+'grant',{headers:f.issueHeaders(),body:claim.body})).status,409);
+ const fresh=await f.signed();
+ f.sql.prepare('INSERT INTO activity_steps_release_cancellations VALUES(?,?)').run(expired,Date.now()-1);
+ assert.equal((await f.call(stepsPath+'grant',{headers:f.issueHeaders(),body:fresh.body})).status,200);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_release_cancellations WHERE token_hash=?').get(expired).n,0);
+});
+
+test('release cancellation storage is bounded; saturation never evicts live marker or falsely confirms release',async t=>{
+ const f=await stepsHttpFixture(t),active=await f.issue(),pending=await f.signed(),other=await f.issue(f.b);
+ const release=token=>f.call(stepsPath+'release',{headers:f.nativeHeaders(token),body:{}});
+ assert.equal((await release(pending.token)).status,200);
+ // Fill with unrelated synthetically generated digests, not real secrets.
+ const expires=Date.now()+3600000;
+ f.sql.prepare(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<8191)
+  INSERT INTO activity_steps_release_cancellations SELECT printf('%064x',n),? FROM seq`).run(expires);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_release_cancellations').get().n,8192);
+ assert.equal((await release(pending.token)).status,200,'retry of a persisted cancellation wins even at capacity');
+ const response=await release(active.token);
+ assert.equal(response.status,503);privateStepsReply(response);
+ assert.notDeepEqual(await response.json(),{revoked:true});
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_release_cancellations').get().n,8192);
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(active.token),body:snapshot(1)})).status,401,'exact active digest is still removed');
+ assert.equal((await f.call(stepsPath+'grant',{headers:f.issueHeaders(),body:pending.body})).status,409,'prior cancellation survives saturation');
+ assert.equal((await f.call(stepsPath+'snapshot',{headers:f.nativeHeaders(other.token),body:snapshot(1)})).status,200);
+ f.sql.prepare('UPDATE activity_steps_release_cancellations SET expires_at=? WHERE token_hash=?').run(Date.now()-1,'0'.repeat(63)+'1');
+ assert.equal((await release(active.token)).status,200,'expired capacity reclaimed on retry');
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_release_cancellations').get().n,8192);
+});
+
+test('release transaction failure rolls back cancellation and deletion; a retry succeeds without mutation of step observations',async t=>{
+ const f=await stepsHttpFixture(t),claim=await f.signed(),post=()=>f.call(stepsPath+'grant',{headers:f.issueHeaders(),body:claim.body}),release=()=>f.call(stepsPath+'release',{headers:f.nativeHeaders(claim.token),body:{}});
+ assert.equal((await post()).status,200);
+ const before=await f.activity.feed(f.a.user);
+ f.sql.exec("CREATE TRIGGER synthetic_release_failure BEFORE DELETE ON activity_background_grants BEGIN SELECT RAISE(ABORT,'synthetic delete failure'); END");
+ assert.equal((await release()).status,503);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_release_cancellations').get().n,0);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants').get().n,1);
+ f.sql.exec('DROP TRIGGER synthetic_release_failure');
+ assert.equal((await release()).status,200);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_steps_release_cancellations').get().n,1);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants').get().n,0);
+ assert.deepEqual(await f.activity.feed(f.a.user),before);
+ assert.equal((await post()).status,409);
+});
+
+test('release cancellation covers a future-dated signature that becomes admissible later within the same enrollment',async t=>{
+ const f=await stepsHttpFixture(t),claim=await f.signed(f.a,{deadline:f.now()+180000});
+ const submit=()=>f.call(stepsPath+'grant',{headers:f.issueHeaders(),body:claim.body});
+ // A not-yet-valid proof cannot be issued immediately. Simulate delayed
+ // delivery after its signed deadline enters the allowed 60s window.
+ assert.equal((await submit()).status,401);
+ assert.equal((await f.call(stepsPath+'release',{headers:f.nativeHeaders(claim.token),body:{}})).status,200);
+ const before=await f.activity.feed(f.a.user);
+ f.advance(150000);
+ assert.equal((await submit()).status,409);
+ assert.deepEqual(await f.activity.feed(f.a.user),before);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM activity_background_grants').get().n,0);
+});

@@ -340,6 +340,83 @@ try{
  assert.equal((await call('release',{},syntheticReviewIP(bearer(supervisedClaim.token)))).status,200);
  assert.equal((await call('snapshot',first,syntheticReviewIP(bearer(supervisedClaim.token)))).status,401);
  assert.deepEqual(await activity.feed(b.owner),untouched);
+ // Actual D1 race: exact digest cancellation before, during, and after
+ // issuance. Each request goes through the real HTTP gateway except the
+ // instrumented issue call, whose transaction is deliberately delayed.
+ const cancelAccount=await fixture('healthkit');await enroll(cancelAccount);
+ const cancelHeaders=headers=>({...headers,'cf-connecting-ip':'192.0.2.58'});
+ const cancel=token=>call('release',{},cancelHeaders(bearer(token)));
+ const submit=body=>call('grant',body,cancelHeaders(nativeSession(cancelAccount.sid)));
+ const upload=token=>call('snapshot',first,cancelHeaders(bearer(token)));
+ const cancelBefore=await activity.feed(cancelAccount.owner),unrelatedBefore=await activity.feed(reviewedAccount.owner);
+ const pending=await claim(cancelAccount);
+ const early=await cancel(pending.token);assert.equal(early.status,200);assert.deepEqual(await early.json(),{revoked:true});
+ assert.equal((await submit(pending.body)).status,409);
+ assert.equal((await upload(pending.token)).status,401);
+ assert.deepEqual(await activity.feed(cancelAccount.owner),cancelBefore);
+ const row=await db.prepare('SELECT * FROM activity_steps_release_cancellations WHERE token_hash=?').bind(pending.body.tokenHash).first();
+ assert.deepEqual(Object.keys(row).sort(),['expires_at','token_hash']);
+ assert.ok(row.expires_at>Date.now()+3500000&&row.expires_at<=Date.now()+3600000);
+ const delayedClaim=await claim(cancelAccount);
+ let injected=false;
+ const cancellationRace=stepsGrantStore({...db,prepare:db.prepare.bind(db),async batch(statements){
+  const response=await cancel(delayedClaim.token);assert.equal(response.status,200);injected=true;
+  return db.batch(statements);
+ }},auth);
+ await assert.rejects(cancellationRace.issueNative(cancelAccount.sid,delayedClaim.body,settings.origin,Date.now),e=>e.status===409);
+ assert.equal(injected,true);
+ assert.deepEqual(await activity.feed(cancelAccount.owner),cancelBefore);
+ const parallelClaim=await claim(cancelAccount);
+ const parallel=await Promise.all([submit(parallelClaim.body),cancel(parallelClaim.token)]);
+ assert.ok([200,409].includes(parallel[0].status));assert.equal(parallel[1].status,200);
+ assert.equal((await upload(parallelClaim.token)).status,401);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_background_grants WHERE owner_id=?').bind(cancelAccount.owner.userId).first()).n,0);
+ // Verify the reverse ordering explicitly; also force the final deletion to
+ // fail and require rollback of the cancellation receipt.
+ const reverse=await claim(cancelAccount);
+ assert.equal((await submit(reverse.body)).status,200);
+ await db.prepare(`CREATE TRIGGER synthetic_release_failure BEFORE DELETE ON activity_background_grants WHEN OLD.token_hash='${reverse.body.tokenHash}' BEGIN SELECT RAISE(ABORT,'synthetic release failure'); END`).run();
+ assert.equal((await cancel(reverse.token)).status,503);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_steps_release_cancellations WHERE token_hash=?').bind(reverse.body.tokenHash).first()).n,0);
+ await db.prepare('DROP TRIGGER synthetic_release_failure').run();
+ assert.equal((await cancel(reverse.token)).status,200);
+ assert.equal((await submit(reverse.body)).status,409);
+ assert.equal((await upload(reverse.token)).status,401);
+ assert.deepEqual((await activity.feed(cancelAccount.owner)).days,[]);
+ assert.deepEqual(await activity.feed(reviewedAccount.owner),unrelatedBefore);
+ // New issuance transactions must also respect concurrent parent invalidation.
+ for(const transition of ['logout','permission','consent']){
+  const account=await fixture('healthkit');await enroll(account);const signed=await claim(account);
+  const before=await activity.feed(account.owner);
+  const invalidated=stepsGrantStore({...db,prepare:db.prepare.bind(db),async batch(statements){
+   if(transition==='logout')await auth.logout(account.sid);
+   else if(transition==='permission')for(const status of ['permission-required','connected'])await db.prepare('UPDATE activity_connections SET status=? WHERE id=?').bind(status,account.c.id).run();
+   else for(const value of [0,1])await db.prepare("UPDATE user_consents SET accepted=? WHERE user_id=? AND consent_id='health'").bind(value,account.owner.userId).run();
+   return db.batch(statements);
+  }},auth);
+  await assert.rejects(invalidated.issueNative(account.sid,signed.body,settings.origin,Date.now));
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_background_grants WHERE owner_id=?').bind(account.owner.userId).first()).n,0);
+  assert.deepEqual((await activity.feed(account.owner)).days,before.days);
+ }
+ // Exercise the bound on the actual D1 SQL engine (no real bearer values).
+ const capped=await claim(cancelAccount);
+ assert.equal((await submit(capped.body)).status,200);
+ const count=(await db.prepare('SELECT COUNT(*) n FROM activity_steps_release_cancellations').first()).n;
+ const available=8192-count;assert.ok(available>0);
+ await db.prepare(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<?)
+  INSERT INTO activity_steps_release_cancellations SELECT printf('%064x',n),? FROM seq`)
+  .bind(available,Date.now()+3600000).run();
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_steps_release_cancellations').first()).n,8192);
+ const releaseCapped=token=>call('release',{}, {...bearer(token),'cf-connecting-ip':'192.0.2.59'});
+ assert.equal((await releaseCapped(pending.token)).status,200);
+ assert.equal((await releaseCapped(capped.token)).status,503);
+ assert.equal((await upload(capped.token)).status,401);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_steps_release_cancellations').first()).n,8192);
+ await db.prepare('UPDATE activity_steps_release_cancellations SET expires_at=? WHERE token_hash=?').bind(Date.now()-1,'0'.repeat(63)+'1').run();
+ assert.equal((await releaseCapped(capped.token)).status,200);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_steps_release_cancellations').first()).n,8192);
+ console.log('PASS actual local D1 cancellation capacity: safe retry at capacity, no false acknowledgement or live eviction, exact active grant deleted, expiry reclaimed.');
+ console.log('PASS actual local D1 digest cancellation: release-before-issue, release after signature before transaction, concurrent issue/release, issue-before-release, failed deletion rollback, exact token denial, independent owner isolation, logout/permission/consent changes at issuance.');
  console.log('PASS actual local D1 supervised operator ceremony: separate authenticated account, forged proof denial, operator logout at atomic insert, participant-issued rendezvous with wrong-account/cancel denial and one-use independent signer, no grant at pin registration, separate device-key activation and release, no unrelated owner mutation.');
  console.log('PASS actual local D1 enrollment: runtime denies unregistered grant, reviewed key provisioning, atomic revocation during upload, rotation denies old proof, no observation mutation.');
  console.log('PASS actual local D1 read status and release: stale revision denial, Android permission loss, HealthKit privacy, atomic grant removal, previous totals preserved, rotated-token isolation and provider-outage release.');

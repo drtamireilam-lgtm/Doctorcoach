@@ -8,6 +8,14 @@ import {record,integer,timezone,parseDays,fail,type ActivityPlatform} from '../l
 
 const consentRevision='steps-background-v1';
 const dbNow="(CAST(strftime('%s','now') AS INTEGER)*1000+CAST(substr(strftime('%f','now'),4,3) AS INTEGER))";
+// Keep acknowledgement valid for the entire maximum lifetime of any existing
+// enrollment (0101), not merely the 60-second issuance validation window:
+// a delayed claim with a future deadline can become valid later. Rotation
+// consumes the source version; native must never reuse a released secret.
+const releaseLifetime=3600000,releaseCapacity=8192;
+const expiredReleases=`DELETE FROM activity_steps_release_cancellations WHERE token_hash IN (
+ SELECT token_hash FROM activity_steps_release_cancellations WHERE expires_at<=${dbNow} ORDER BY expires_at LIMIT 128)`;
+const notReleased=`NOT EXISTS(SELECT 1 FROM activity_steps_release_cancellations WHERE token_hash=? AND expires_at>${dbNow})`;
 type GrantRow={owner_id:string;token_hash:string;session_hash:string;connection_id:string;generation:string;platform:ActivityPlatform;expires_at:number;enrollment_id:string|null};
 // Neither this proof nor its backing session proof is serialized to clients.
 type GrantProof=Readonly<{ownerId:string;connectionId:string;generation:string;platform:ActivityPlatform}>;
@@ -81,24 +89,25 @@ export function stepsGrantStore(db:D1Database,auth:Auth,requireEnrollment=true){
    // that activates the digest. A captured proof cannot be replayed after
    // rotation, release, or reconsent, even inside its 60-second lifetime.
    // No raw secret is accepted or returned by this operation.
-   const [consumed,issued]=await db.batch([
+   const [,consumed,issued]=await db.batch([
+    db.prepare(expiredReleases),
     // Advance the signed version BEFORE activation; even a denied second
     // statement cannot create a grant without consuming its replay guard.
     db.prepare(`UPDATE activity_connections SET version=version+1
       WHERE owner_id=? AND id=? AND generation=? AND platform=? AND version=? AND enabled=1 AND status='connected'
-      AND ?>${dbNow} AND NOT EXISTS(SELECT 1 FROM activity_background_grants WHERE token_hash=?)
+      AND ?>${dbNow} AND NOT EXISTS(SELECT 1 FROM activity_background_grants WHERE token_hash=?) AND (${notReleased})
       AND (${s.sql}) AND (${consent.sql}) AND (${e.sql})`)
-      .bind(owner,p.connectionId,p.generation,p.platform,p.version,p.deadline,p.tokenHash,...s.args,...consent.args,...e.args),
+      .bind(owner,p.connectionId,p.generation,p.platform,p.version,p.deadline,p.tokenHash,p.tokenHash,...s.args,...consent.args,...e.args),
     db.prepare(`INSERT INTO activity_background_grants
       (owner_id,token_hash,session_hash,connection_id,generation,platform,consent_revision,created_at,expires_at,enrollment_id)
       SELECT c.owner_id,?,a.id_hash,c.id,c.generation,c.platform,?,${dbNow},MIN(${dbNow}+3600000,a.expires_at,?),?
       FROM activity_connections c JOIN dc_auth_sessions a ON a.id_hash=?
       WHERE changes()=1 AND c.owner_id=? AND c.id=? AND c.generation=? AND c.platform=? AND c.version=? AND c.enabled=1 AND c.status='connected'
-      AND ?>${dbNow} AND (${s.sql}) AND (${consent.sql}) AND (${e.sql})
+      AND ?>${dbNow} AND (${notReleased}) AND (${s.sql}) AND (${consent.sql}) AND (${e.sql})
       ON CONFLICT(owner_id) DO UPDATE SET token_hash=excluded.token_hash,session_hash=excluded.session_hash,
       connection_id=excluded.connection_id,generation=excluded.generation,platform=excluded.platform,
       consent_revision=excluded.consent_revision,created_at=excluded.created_at,expires_at=excluded.expires_at,enrollment_id=excluded.enrollment_id`)
-      .bind(p.tokenHash,consentRevision,pinExpiry,pin.id,session.sessionHash,owner,p.connectionId,p.generation,p.platform,p.version+1,p.deadline,...s.args,...consent.args,...e.args),
+      .bind(p.tokenHash,consentRevision,pinExpiry,pin.id,session.sessionHash,owner,p.connectionId,p.generation,p.platform,p.version+1,p.deadline,p.tokenHash,...s.args,...consent.args,...e.args),
    ]);
    if(consumed.meta.changes!==1||issued.meta.changes!==1)throw new AuthFailure(409);
    const row=await db.prepare('SELECT expires_at FROM activity_background_grants WHERE owner_id=? AND token_hash=?').bind(owner,p.tokenHash).first<{expires_at:number}>();
@@ -192,12 +201,27 @@ export function stepsGrantStore(db:D1Database,auth:Auth,requireEnrollment=true){
    return {revoked:true};
   },
   // Privacy-only capability surrender, including after provider failure or
-  // lost acknowledgement. Delete by exact opaque hash, never by supplied
-  // owner/source, and never reveal whether the grant existed or was rotated.
-  // This cannot change a source, observation, session or replacement grant.
+  // lost acknowledgement. Cancel the exact digest and delete any activated
+  // grant in one transaction, serialized with issueNative's guarded mutation.
+  // No identity lookup, owner/source selection or response oracle about grants.
   async release(token:string){
    if(!validToken(token))throw new AuthFailure(401);
-   await db.prepare('DELETE FROM activity_background_grants WHERE token_hash=?').bind(await digest(token)).run();
+   const hash=await digest(token);
+   const [,cancelled]=await db.batch([
+    db.prepare(expiredReleases),
+    // Bound table growth even for bearer values that never existed. At capacity
+    // allow an existing cancellation's safe retry, never evict a live marker.
+    db.prepare(`INSERT INTO activity_steps_release_cancellations(token_hash,expires_at)
+      SELECT ?,${dbNow}+? WHERE EXISTS(SELECT 1 FROM activity_steps_release_cancellations WHERE token_hash=?)
+      OR (SELECT COUNT(*) FROM activity_steps_release_cancellations)<?
+      ON CONFLICT(token_hash) DO UPDATE SET expires_at=MAX(expires_at,excluded.expires_at)`)
+     .bind(hash,releaseLifetime,hash,releaseCapacity),
+    db.prepare('DELETE FROM activity_background_grants WHERE token_hash=?').bind(hash),
+   ]);
+   // Even when storage is saturated, delete this exact active grant. Do not
+   // affirm cancellation of possibly in-flight issuance without a durable
+   // marker; 503 is unconfirmed and may be retried. A DB failure rolls back both.
+   if(cancelled.meta.changes!==1)throw new AuthFailure(503);
    return {revoked:true};
   },
   writeGuard,
