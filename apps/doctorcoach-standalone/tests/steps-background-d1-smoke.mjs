@@ -13,6 +13,7 @@ import {activityStore} from '../lib/activity-store.ts';
 import {CONSENT_REVISION} from '../lib/intake.ts';
 import {digest} from '../standalone/crypto.ts';
 import {syntheticStepsOperator} from './steps-operator-fixture.mjs';
+import {createStepsOperatorSigner} from '../standalone/steps-operator-signer.ts';
 
 // Manual integration smoke, intentionally not part of the fast SQLite test glob.
  // node --experimental-strip-types tests/steps-background-d1-smoke.mjs
@@ -310,11 +311,24 @@ try{
  const opEmail='supervised-operator-2@example.test',opChallenge=await auth.send(opEmail,opEmail);
  const opLogin=await auth.verify(opChallenge.challenge,'123456'),opUser=await auth.register(opLogin.sid);
  // New process-local participant rendezvous drives the same real D1
- // atomic registration, with a trusted synthetic independent signer.
+ // atomic registration through the private signer adapter and real
+ // non-extractable synthetic P-256 key. This binding is in-process only;
+ // it is NOT a deployed service or independently operated trust key.
+ const privateSigner=await operator.privateSigner();
+ const signerSettings={isolatedLab:true,enabled:true,...operator.trust};
+ const brokenSigner=await createStepsOperatorSigner({...signerSettings,binding:{async signApproval(){return '0'.repeat(128);}}});
+ const deniedReview=stepsOperatorReview(db,auth,{...reviewSettings,operatorOwnerId:opUser.userId,signer:brokenSigner});
+ const priorGrantCount=(await db.prepare('SELECT COUNT(*) n FROM activity_background_grants WHERE owner_id=?').bind(reviewedAccount.owner.userId).first()).n;
+ const deniedInvite=await deniedReview.openRendezvous(reviewedAccount.sid,'healthkit');
+ await assert.rejects(deniedReview.approveRendezvous(opLogin.sid,deniedInvite.code,liveDisplay));
+ await assert.rejects(deniedReview.approveRendezvous(opLogin.sid,deniedInvite.code,liveDisplay));
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_steps_enrollments WHERE owner_id=?').bind(reviewedAccount.owner.userId).first()).n,0);
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_background_grants WHERE owner_id=?').bind(reviewedAccount.owner.userId).first()).n,priorGrantCount);
  let signerCalls=0;
- const freshReview=stepsOperatorReview(db,auth,{...reviewSettings,operatorOwnerId:opUser.userId,signer:async(bytes,signal)=>{
-  assert.equal(signal.aborted,false);signerCalls++;return operator.signBytes(bytes);
- }});
+ const sign=await createStepsOperatorSigner({...signerSettings,binding:{async signApproval(bytes){
+  signerCalls++;return privateSigner.signApproval(bytes);
+ }}});
+ const freshReview=stepsOperatorReview(db,auth,{...reviewSettings,operatorOwnerId:opUser.userId,signer:sign});
  const withdrawn=await freshReview.openRendezvous(reviewedAccount.sid,'healthkit');
  await assert.rejects(freshReview.cancelRendezvous(b.sid,withdrawn.code));
  await freshReview.cancelRendezvous(reviewedAccount.sid,withdrawn.code);
