@@ -725,6 +725,8 @@ try{
   await reps.blur();
   assert.equal(await nextWeight.inputValue(),'105');
   assert.equal(await nextRow.locator('[data-load-state="review"]').count(),1);
+  await nextRow.locator('.repetition-entry input[type=range]').fill('10');
+  assert.equal(await nextWeight.inputValue(),'100');
   await reps.fill('8');
   await reps.blur();
   assert.equal(await nextWeight.inputValue(),'105');
