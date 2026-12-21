@@ -72,6 +72,38 @@ class StepsContextHTTPTest {
             active.cancel()
             task.cancel()
         }
+        // Synthetic request signature/digest; fixture validates only transport.
+        fun grantContext(name: String): StepsContextPolicy.Context {
+            val started = monotonic()
+            val ticket = StepsContextPolicy.Ticket(origins.getValue(name), cookie, started, true)
+            val uuid = "11111111-1111-4111-8111-111111111111"
+            return ticket.accept(cookie, started, true, "synthetic-owner", "health_connect", uuid, uuid, 1, 0, "steps-background-v1")
+        }
+        suspend fun issue(name: String, contextName: String = name, latest: String = cookie, expired: Boolean = false): StepsGrantControl.Receipt {
+            val now = System.currentTimeMillis()
+            return http(name).issueGrant(latest, grantContext(contextName), "a".repeat(64),
+                if (expired) now-1 else now+30000, "b".repeat(128), StepsContextCancellation())
+        }
+        val grant = issue("grant_ok")
+        assertEquals(2, grant.version)
+        assertTrue(grant.expiresAt > System.currentTimeMillis())
+        for (name in listOf("grant_bad_receipt", "grant_redirect", "grant_set_cookie", "grant_conflict"))
+            denied(name) { issue(name) }
+        denied("grant_cookie_mismatch") { issue("grant_cookie_mismatch", latest = other) }
+        denied("grant_wrong_origin") { issue("grant_wrong_origin", contextName = "ok") }
+        denied("grant_expired") { issue("grant_expired", expired = true) }
+        val token = "dcsteps_" + "c".repeat(64)
+        http("release_ok").releaseGrant(token, StepsContextCancellation())
+        for (name in listOf("release_bad_receipt", "release_redirect", "release_set_cookie", "release_unauthorized"))
+            denied(name) { http(name).releaseGrant(token, StepsContextCancellation()) }
+        denied("release_invalid_token") { http("release_invalid_token").releaseGrant("invalid", StepsContextCancellation()) }
+        val sequence = http("control_sequence")
+        denied("control_sequence") {
+            sequence.issueGrant(cookie, grantContext("control_sequence"), "a".repeat(64),
+                System.currentTimeMillis()+30000, "b".repeat(128), StepsContextCancellation())
+        }
+        sequence.releaseGrant(token, StepsContextCancellation())
+        println("JVM actual OkHttp synthetic TLS grant/release cases passed")
         println("JVM actual OkHttp synthetic TLS context cases passed")
     }
 }

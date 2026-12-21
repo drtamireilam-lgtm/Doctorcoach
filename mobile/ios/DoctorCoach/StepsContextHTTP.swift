@@ -23,13 +23,39 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
 // Same network implementation used by the WebKit wrapper and the isolated
 // TLS regression executable. No alternative trust evaluator or test bypass.
 @MainActor final class StepsContextHTTP {
-    private let endpoint: URL
+    private let origin: String
     init(origin: String) throws {
         try StepsClaimCodec.requireOrigin(origin)
-        guard let url = URL(string: origin + StepsContextPolicy.path) else { throw StepsContextPolicy.Failure.invalid }
-        endpoint = url
+        self.origin = origin
     }
     func fetch(cookie: String, cancellation: StepsContextCancellation) async throws -> Data {
+        try await post(path: StepsContextPolicy.path, cookie: cookie, bearer: nil,
+                       body: Data(#"{"platform":"healthkit"}"#.utf8), cancellation: cancellation)
+    }
+    // Dormant control transport. Caller must separately confirm activation and
+    // fresh native page/session scope before signing and sending. The response
+    // is not authorization to store or use the grant until a final live check.
+    func issueGrant(cookie: String, context: StepsContextPolicy.Context, tokenHash: String,
+                    deadline: Int64, signature: String, cancellation: StepsContextCancellation) async throws -> StepsGrantControl.Receipt {
+        let body = try StepsGrantControl.claimBody(origin: origin, cookie: cookie, context: context,
+            tokenHash: tokenHash, deadline: deadline, signature: signature, now: Self.wallMillis())
+        let data = try await post(path: "/api/native-steps/grant", cookie: cookie, bearer: nil,
+                                  body: body, cancellation: cancellation)
+        return try StepsGrantControl.receipt(data, signedVersion: context.version, now: Self.wallMillis())
+    }
+    // A scoped capability can release itself, without an ambient session.
+    // No response means revocation is unconfirmed, not success.
+    func releaseGrant(token: String, cancellation: StepsContextCancellation) async throws {
+        let bearer = try StepsGrantControl.releaseAuthorization(token)
+        let data = try await post(path: "/api/native-steps/release", cookie: nil, bearer: bearer,
+                                  body: Data("{}".utf8), cancellation: cancellation)
+        try StepsGrantControl.acceptRelease(data)
+    }
+    private static func wallMillis() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+    private func post(path: String, cookie: String?, bearer: String?, body: Data,
+                      cancellation: StepsContextCancellation) async throws -> Data {
+        guard (cookie != nil) != (bearer != nil), body.count <= StepsContextPolicy.maxBytes,
+              let endpoint = URL(string: origin + path) else { throw StepsContextPolicy.Failure.invalid }
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
@@ -46,12 +72,13 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.httpShouldHandleCookies = false
-        request.setValue(StepsContextPolicy.cookie + "=" + cookie, forHTTPHeaderField: "Cookie")
+        if let cookie { request.setValue(StepsContextPolicy.cookie + "=" + cookie, forHTTPHeaderField: "Cookie") }
+        if let bearer { request.setValue(bearer, forHTTPHeaderField: "Authorization") }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
-        request.httpBody = Data(#"{"platform":"healthkit"}"#.utf8)
+        request.httpBody = body
         do {
             let (bytes, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.url == endpoint,

@@ -61,6 +61,44 @@ import Foundation
         active.cancel()
         try await denied("cancel_active") { _ = try await task.value }
         try require(ProcessInfo.processInfo.systemUptime - cancelledAt < 8, "cancel_active: did not interrupt pending TLS response")
+        // Synthetic control protocol: no valid hardware signature, real
+        // session, health data or remote endpoint. Fixture checks exact headers.
+        func grantContext(_ name: String) throws -> StepsContextPolicy.Context {
+            let started = ProcessInfo.processInfo.systemUptime
+            let ticket = try StepsContextPolicy.Ticket(origin: origins[name]!, cookie: cookie, monotonic: started, live: true)
+            let body = Data(#"{"ownerId":"synthetic-owner","platform":"healthkit","connectionId":"11111111-1111-4111-8111-111111111111","generation":"11111111-1111-4111-8111-111111111111","version":1,"revision":0,"consentRevision":"steps-background-v1"}"#.utf8)
+            return try ticket.accept(cookie: cookie, monotonic: started, live: true, data: body)
+        }
+        func issue(_ name:String, contextName:String?=nil, latest:String?=nil, expired:Bool=false) async throws -> StepsGrantControl.Receipt {
+            let now=Int64(Date().timeIntervalSince1970*1000)
+            return try await http(name).issueGrant(cookie: latest ?? cookie, context: grantContext(contextName ?? name),
+                tokenHash:String(repeating:"a",count:64), deadline:expired ? now-1 : now+30000,
+                signature:String(repeating:"b",count:128), cancellation: StepsContextCancellation())
+        }
+        let grant=try await issue("grant_ok")
+        try require(grant.version == 2 && grant.expiresAt > Int64(Date().timeIntervalSince1970*1000),"grant_ok")
+        for name in ["grant_bad_receipt","grant_redirect","grant_set_cookie","grant_conflict"] {
+            try await denied(name) { _ = try await issue(name) }
+        }
+        try await denied("grant_cookie_mismatch") { _ = try await issue("grant_cookie_mismatch", latest: other) }
+        try await denied("grant_wrong_origin") { _ = try await issue("grant_wrong_origin", contextName: "ok") }
+        try await denied("grant_expired") { _ = try await issue("grant_expired",expired:true) }
+        let token="dcsteps_"+String(repeating:"c",count:64)
+        try await http("release_ok").releaseGrant(token:token,cancellation:StepsContextCancellation())
+        for name in ["release_bad_receipt","release_redirect","release_set_cookie","release_unauthorized"] {
+            try await denied(name) { try await http(name).releaseGrant(token:token,cancellation:StepsContextCancellation()) }
+        }
+        try await denied("release_invalid_token") { try await http("release_invalid_token").releaseGrant(token:"invalid",cancellation:StepsContextCancellation()) }
+        // Reuse the same client after a poisoned grant reply: release must
+        // still contain only the scoped capability, not the original cookie.
+        let sequence=try http("control_sequence")
+        try await denied("control_sequence") {
+            _ = try await sequence.issueGrant(cookie:cookie,context:grantContext("control_sequence"),
+                tokenHash:String(repeating:"a",count:64),deadline:Int64(Date().timeIntervalSince1970*1000)+30000,
+                signature:String(repeating:"b",count:128),cancellation:StepsContextCancellation())
+        }
+        try await sequence.releaseGrant(token:token,cancellation:StepsContextCancellation())
+        print("Swift actual URLSession synthetic TLS grant/release cases passed")
         print("Swift actual URLSession synthetic TLS context cases passed")
     }
 }

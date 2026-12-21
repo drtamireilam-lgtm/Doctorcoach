@@ -18,11 +18,22 @@ import time
 UUID = "11111111-1111-4111-8111-111111111111"
 COOKIE = UUID + UUID
 PATH = "/api/native-steps/context"
+GRANT = "/api/native-steps/grant"
+RELEASE = "/api/native-steps/release"
+HASH, SIGNATURE = "a"*64, "b"*128
+TOKEN = "dcsteps_" + "c"*64
+CONTROL_CASES = (
+    "grant_ok", "grant_bad_receipt", "grant_redirect", "grant_cookie_mismatch",
+    "grant_wrong_origin", "grant_expired", "grant_set_cookie", "grant_conflict",
+    "release_ok", "release_bad_receipt", "release_redirect", "release_set_cookie",
+    "release_invalid_token", "release_unauthorized", "control_sequence",
+)
 CASES = (
     "ok", "max_exact", "redirect_same", "redirect_cross", "unauthorized",
     "conflict", "set_cookie", "wrong_type", "encoding", "oversize_length",
     "oversize_chunked", "malformed", "bad_utf8", "trailing", "nul_trailing",
     "wrong_platform", "stale_cookie", "cancel_early", "cancel_active", "hostname_mismatch",
+    *CONTROL_CASES,
 )
 
 def prepare(directory):
@@ -82,22 +93,37 @@ def run(directory, platform, command):
             with lock:
                 counts[case] += 1
                 number = counts[case]
-            if case == "sink" or self.path != PATH or self.command != "POST":
+            expected_path = (GRANT if number == 1 else RELEASE) if case == "control_sequence" else (
+                GRANT if case.startswith("grant_") else RELEASE if case.startswith("release_") else PATH)
+            if case == "sink" or self.path != expected_path or self.command != "POST":
                 with lock:
                     errors.append(case + ": redirect or unexpected method/path reached an HTTP handler")
                 self.send_error(400)
                 return
             try:
                 raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                parsed = json.loads(raw)
+                if expected_path == GRANT:
+                    deadline = parsed.get("deadline")
+                    body_valid = type(deadline) is int and int(time.time()*1000) < deadline <= int(time.time()*1000)+60000 and parsed == {
+                        "connectionId": UUID, "generation": UUID, "version": 1, "platform": platform,
+                        "tokenHash": HASH, "deadline": deadline, "signature": SIGNATURE, "consent": True,
+                        "consentRevision": "steps-background-v1"}
+                elif expected_path == RELEASE:
+                    body_valid = parsed == {}
+                else:
+                    body_valid = parsed == {"platform": platform}
                 valid = (
-                    self.headers.get_all("Cookie") == ["__Host-dc_session=" + COOKIE]
-                    and not self.headers.get_all("Authorization")
+                    (not self.headers.get_all("Cookie") if expected_path == RELEASE else self.headers.get_all("Cookie") == ["__Host-dc_session=" + COOKIE])
+                    and (self.headers.get_all("Authorization") == ["Bearer " + TOKEN] if expected_path == RELEASE else not self.headers.get_all("Authorization"))
                     and not self.headers.get_all("Proxy-Authorization")
+                    and not self.headers.get_all("Origin")
+                    and not self.headers.get_all("Referer")
                     and self.headers.get("Accept") == "application/json"
                     and self.headers.get("Accept-Encoding") == "identity"
                     and self.headers.get("Cache-Control") == "no-store"
                     and self.headers.get("Content-Type", "").split(";")[0] == "application/json"
-                    and json.loads(raw) == {"platform": platform}
+                    and body_valid
                 )
             except Exception:
                 valid = False
@@ -105,7 +131,27 @@ def run(directory, platform, command):
                 with lock:
                     errors.append(case + ": synthetic request did not match exact cookie/header/body contract")
             status, data, headers = 200, body, {"Content-Type": "application/json"}
-            if case == "max_exact":
+            if expected_path == GRANT:
+                data = json.dumps({"expiresAt": int(time.time()*1000)+300000, "version": 2}, separators=(",", ":")).encode()
+                if case == "grant_bad_receipt":
+                    data = data[:-1] + b',"version":2}'
+                elif case == "grant_redirect":
+                    status, headers["Location"] = 307, origin("sink") + GRANT
+                elif case in ("grant_set_cookie", "control_sequence"):
+                    headers["Set-Cookie"] = "synthetic_poison=never-send; Secure; Path=/"
+                elif case == "grant_conflict":
+                    status = 409
+            elif expected_path == RELEASE:
+                data = b'{"revoked":true}'
+                if case == "release_bad_receipt":
+                    data = b'{"revoked":false}'
+                elif case == "release_redirect":
+                    status, headers["Location"] = 307, origin("sink") + RELEASE
+                elif case == "release_set_cookie":
+                    headers["Set-Cookie"] = "synthetic_poison=never-send; Secure; Path=/"
+                elif case == "release_unauthorized":
+                    status, headers["WWW-Authenticate"] = 401, 'Basic realm="synthetic"'
+            elif case == "max_exact":
                 data = body.ljust(2048, b" ")
             elif case == "redirect_same":
                 status, headers["Location"] = 307, origin(case) + "/leak"
@@ -172,6 +218,7 @@ def run(directory, platform, command):
         result = subprocess.run(command, env=env, timeout=240)
         expected = {case: 1 for case in CASES}
         expected.update(set_cookie=2, cancel_early=0, hostname_mismatch=0, sink=0)
+        expected.update(grant_cookie_mismatch=0, grant_wrong_origin=0, grant_expired=0, release_invalid_token=0, control_sequence=2)
         with lock:
             for case, number in expected.items():
                 if counts[case] != number:

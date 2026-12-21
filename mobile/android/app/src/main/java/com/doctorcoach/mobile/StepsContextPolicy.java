@@ -38,22 +38,23 @@ public final class StepsContextPolicy {
         return result;
     }
     public static final class Context {
-        final String ownerId, connectionId, generation, sessionHash;
+        final String origin, ownerId, connectionId, generation, sessionHash;
         final int version, revision;
-        private Context(String owner,String connection,String generation,String hash,int version,int revision) {
+        private Context(String origin,String owner,String connection,String generation,String hash,int version,int revision) {
+            this.origin=origin;
             this.ownerId=owner; this.connectionId=connection; this.generation=generation;
             this.sessionHash=hash; this.version=version; this.revision=revision;
         }
         @Override public String toString() { return "Steps context (redacted)"; }
     }
     static final class Ticket {
-        private final String sessionHash;
+        private final String origin,sessionHash;
         private final long started;
         private boolean used;
         Ticket(String origin,String cookie,long monotonicMs,boolean live) throws Exception {
             StepsClaimCodec.requireOrigin(origin);
             if (!live || cookie==null || !cookie.matches(UUID+UUID) || monotonicMs<0) throw invalid();
-            sessionHash=StepsClaimCodec.sha256(cookie); started=monotonicMs;
+            this.origin=origin; sessionHash=StepsClaimCodec.sha256(cookie); started=monotonicMs;
         }
         /** Every attempt consumes this ticket. The caller must also check the
          * exact foreground page epoch, navigation and current native cookie. */
@@ -70,7 +71,7 @@ public final class StepsContextPolicy {
                 !StepsClaimCodec.PLATFORM.equals(platform) || !StepsClaimCodec.CONSENT.equals(consent) ||
                 connection==null || !connection.matches(UUID) || generation==null || !generation.matches(UUID) ||
                 version<1 || version>2147483646 || revision<0 || revision>2147483646) throw invalid();
-            return new Context(owner,connection,generation,sessionHash,(int)version,(int)revision);
+            return new Context(origin,owner,connection,generation,sessionHash,(int)version,(int)revision);
         }
     }
     private StepsContextPolicy() {}

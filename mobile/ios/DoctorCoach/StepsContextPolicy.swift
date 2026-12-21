@@ -43,6 +43,7 @@ enum StepsContextPolicy {
         return item.value
     }
     struct Context: CustomStringConvertible, CustomDebugStringConvertible {
+        let origin: String
         let ownerId: String
         let connectionId: String
         let generation: String
@@ -51,20 +52,21 @@ enum StepsContextPolicy {
         let revision: Int
         var description: String { "Steps context (redacted)" }
         var debugDescription: String { description }
-        fileprivate init(ownerId: String, connectionId: String, generation: String,
+        fileprivate init(origin: String, ownerId: String, connectionId: String, generation: String,
                          sessionHash: String, version: Int, revision: Int) {
-            self.ownerId=ownerId; self.connectionId=connectionId; self.generation=generation
+            self.origin=origin; self.ownerId=ownerId; self.connectionId=connectionId; self.generation=generation
             self.sessionHash=sessionHash; self.version=version; self.revision=revision
         }
     }
     final class Ticket {
+        private let origin: String
         private let sessionHash: String
         private let started: TimeInterval
         private var used = false
         init(origin: String, cookie: String, monotonic: TimeInterval, live: Bool) throws {
             try StepsClaimCodec.requireOrigin(origin)
             guard live, monotonic.isFinite, monotonic >= 0, matches(cookie, uuid + uuid) else { throw Failure.invalid }
-            sessionHash = StepsClaimCodec.sha256(cookie); started = monotonic
+            self.origin=origin; sessionHash = StepsClaimCodec.sha256(cookie); started = monotonic
         }
         // Main actor confined by the native transport. Always consume on attempt.
         func accept(cookie: String, monotonic: TimeInterval, live: Bool, data: Data) throws -> Context {
@@ -84,7 +86,7 @@ enum StepsContextPolicy {
                   let version = Self.integer(body["version"]), (1...2147483646).contains(version),
                   let revision = Self.integer(body["revision"]), (0...2147483646).contains(revision)
             else { throw Failure.invalid }
-            return Context(ownerId: owner, connectionId: connection, generation: generation,
+            return Context(origin: origin, ownerId: owner, connectionId: connection, generation: generation,
                            sessionHash: sessionHash, version: version, revision: revision)
         }
         private static func integer(_ input: Any?) -> Int? {

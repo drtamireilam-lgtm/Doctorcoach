@@ -58,6 +58,10 @@ jobs:
         run: |
           swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/tests/StepsContextPolicyTest.swift -o "$RUNNER_TEMP/steps-context-swift"
           "$RUNNER_TEMP/steps-context-swift"
+      - name: Swift synthetic grant control codec
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsGrantControl.swift mobile/tests/StepsGrantControlTest.swift -o "$RUNNER_TEMP/steps-control-swift"
+          "$RUNNER_TEMP/steps-control-swift"
       - name: Swift native enrollment review policy (synthetic)
         run: |
           swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsEnrollmentReview.swift mobile/tests/StepsEnrollmentReviewTest.swift -o "$RUNNER_TEMP/steps-review-swift"
@@ -75,7 +79,7 @@ jobs:
           # Ephemeral macOS runner only; default URLSession server-trust evaluation.
           trap 'sudo security delete-certificate -Z "$fingerprint" /Library/Keychains/System.keychain || true; rm -rf "$fixture"' EXIT
           sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$fixture/ca.pem"
-          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsContextCancellation.swift mobile/ios/DoctorCoach/StepsContextHTTP.swift mobile/tests/StepsContextHTTPTest.swift -o "$RUNNER_TEMP/steps-context-http-swift"
+          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsContextCancellation.swift mobile/ios/DoctorCoach/StepsGrantControl.swift mobile/ios/DoctorCoach/StepsContextHTTP.swift mobile/tests/StepsContextHTTPTest.swift -o "$RUNNER_TEMP/steps-context-http-swift"
           python3 mobile/tests/context_tls_fixture.py run "$fixture" healthkit -- "$RUNNER_TEMP/steps-context-http-swift"
       - name: Verify toolchain
         run: xcodebuild -version
@@ -120,6 +124,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/steps-context-java"
           javac -d "$RUNNER_TEMP/steps-context-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsClaimCodec.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextPolicy.java mobile/tests/StepsContextPolicyTest.java
           java -cp "$RUNNER_TEMP/steps-context-java" com.doctorcoach.mobile.StepsContextPolicyTest
+      - name: JVM synthetic grant control codec
+        run: |
+          mkdir -p "$RUNNER_TEMP/steps-control-java"
+          javac -d "$RUNNER_TEMP/steps-control-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsClaimCodec.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextPolicy.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsGrantControl.java mobile/tests/StepsGrantControlTest.java
+          java -cp "$RUNNER_TEMP/steps-control-java" com.doctorcoach.mobile.StepsGrantControlTest
       - name: JVM native enrollment review policy (synthetic)
         run: |
           mkdir -p "$RUNNER_TEMP/steps-review-java"

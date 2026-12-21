@@ -18,9 +18,8 @@ import org.json.JSONTokener
 
 /** Real foreground HTTP implementation shared with the isolated TLS tests.
  * No test-only trust override, credential persistence or web bridge. */
-internal class StepsContextHTTP(origin: String) {
+internal class StepsContextHTTP(private val origin: String) {
     init { StepsClaimCodec.requireOrigin(origin) }
-    private val endpoint = origin + StepsContextPolicy.PATH
 
     // Dedicated client, not WebView or an app-wide HTTP stack. No ambient
     // cookies, credentials, cache, redirect or retry; standard TLS verification.
@@ -36,17 +35,43 @@ internal class StepsContextHTTP(origin: String) {
         .build()
 
     suspend fun fetch(cookie: String, cancellation: StepsContextCancellation): ByteArray =
+        post(StepsContextPolicy.PATH, cookie, null, """{"platform":"health_connect"}""", cancellation)
+
+    // Dormant native-only control transport. Still requires separate explicit
+    // confirmation and fresh native session/source checks before and after use.
+    suspend fun issueGrant(cookie: String, context: StepsContextPolicy.Context, tokenHash: String,
+                           deadline: Long, signature: String, cancellation: StepsContextCancellation): StepsGrantControl.Receipt {
+        val body = StepsGrantControl.claimBody(origin, cookie, context, tokenHash, deadline, signature, System.currentTimeMillis())
+        val data = post("/api/native-steps/grant", cookie, null, body, cancellation)
+        return StepsGrantControl.receipt(data, context.version, System.currentTimeMillis())
+    }
+
+    // No cookie, only the exact scoped capability. An error is not proof of revocation.
+    suspend fun releaseGrant(token: String, cancellation: StepsContextCancellation) {
+        val bearer = StepsGrantControl.releaseAuthorization(token)
+        val data = post("/api/native-steps/release", null, bearer, "{}", cancellation)
+        StepsGrantControl.acceptRelease(data)
+    }
+
+    private suspend fun post(path: String, cookie: String?, bearer: String?, body: String,
+                             cancellation: StepsContextCancellation): ByteArray =
         suspendCancellableCoroutine { continuation ->
             // Cancellation of the caller must reach the active socket, not
             // wait for a blocking execute() call to exhaust its timeout.
             continuation.invokeOnCancellation { cancellation.cancel() }
+            val endpoint = origin + path
             val call = try {
+                if ((cookie == null) == (bearer == null) || body.toByteArray(Charsets.UTF_8).size > StepsContextPolicy.MAX_BYTES)
+                    throw StepsContextPolicy.invalid()
                 val request = Request.Builder().url(endpoint)
-                    .header("Cookie", StepsContextPolicy.COOKIE + "=" + cookie)
+                    .apply {
+                        if (cookie != null) header("Cookie", StepsContextPolicy.COOKIE + "=" + cookie)
+                        if (bearer != null) header("Authorization", bearer)
+                    }
                     .header("Accept", "application/json")
                     .header("Accept-Encoding", "identity")
                     .header("Cache-Control", "no-store")
-                    .post("""{"platform":"health_connect"}""".toRequestBody("application/json".toMediaType()))
+                    .post(body.toRequestBody("application/json".toMediaType()))
                     .build()
                 client.newCall(request)
             } catch (_: Exception) {
@@ -66,7 +91,7 @@ internal class StepsContextHTTP(origin: String) {
                 override fun onResponse(call: Call, response: Response) {
                     val result = try {
                         response.use {
-                            val bytes = parse(it)
+                            val bytes = parse(it, endpoint)
                             if (cancellation.isCancelled()) throw StepsContextPolicy.invalid()
                             Result.success(bytes)
                         }
@@ -78,7 +103,7 @@ internal class StepsContextHTTP(origin: String) {
             })
         }
 
-    private fun parse(response: Response): ByteArray {
+    private fun parse(response: Response, endpoint: String): ByteArray {
         if (response.code != 200 || response.request.url.toString() != endpoint ||
             response.headers("Set-Cookie").isNotEmpty() ||
             response.header("Content-Encoding")?.let { !it.equals("identity", true) } == true ||
