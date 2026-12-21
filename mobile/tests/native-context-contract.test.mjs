@@ -5,7 +5,8 @@ const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 const ios='../ios/DoctorCoach/';
 const android='../android/app/src/main/java/com/doctorcoach/mobile/';
 test('native foreground context uses dedicated isolated network clients and exact endpoint',()=>{
- const a=read(android+'StepsContextTransport.kt'),s=read(ios+'StepsContextTransport.swift');
+ const aw=read(android+'StepsContextTransport.kt'),sw=read(ios+'StepsContextTransport.swift');
+ const a=aw+read(android+'StepsContextHTTP.kt'),s=sw+read(ios+'StepsContextHTTP.swift');
  assert.match(a,/BuildConfig\.APP_ORIGIN/);
  assert.match(a,/CookieJar\.NO_COOKIES/);
  assert.match(a,/\.authenticator\(Authenticator\.NONE\)/);
@@ -38,17 +39,18 @@ test('native foreground context uses dedicated isolated network clients and exac
  }
 });
 test('context checks real native page epoch and detects inactive transitions; no bridge entrypoint is added',()=>{
- const a=read(android+'StepsContextTransport.kt'),s=read(ios+'StepsContextTransport.swift');
+ const aw=read(android+'StepsContextTransport.kt'),sw=read(ios+'StepsContextTransport.swift');
+ const a=aw+read(android+'StepsContextHTTP.kt'),s=sw+read(ios+'StepsContextHTTP.swift');
  assert.match(a,/Lifecycle\.Event\.ON_PAUSE/);
  assert.match(a,/Lifecycle\.State\.RESUMED/);
  assert.match(a,/cancellation\.cancel\(\)/);
  assert.match(a,/currentEpoch\(\)/);
- assert.match(a,/val captured = cookie\(\)[\s\S]*?fetch\(captured, cancellation\)[\s\S]*?val latest = cookie\(\)[\s\S]*?ticket\.accept\(latest/);
+ assert.match(a,/val captured = cookie\(\)[\s\S]*?fetch\(captured, cancellation\)[\s\S]*?val latest = cookie\(\)[\s\S]*?acceptContext\(body, ticket, latest/);
  assert.match(s,/UIApplication\.willResignActiveNotification/);
  assert.match(s,/UIApplication\.shared\.applicationState == \.active/);
  assert.match(s,/session\.invalidateAndCancel\(\)/);
  assert.match(s,/currentEpoch\(\)/);
- assert.match(s,/let captured = try await readCookie\(\)[\s\S]*?fetch\(endpoint: endpoint, cookie: captured, cancellation: cancellation\)[\s\S]*?let latest = try await readCookie\(\)[\s\S]*?ticket\.accept\(cookie: latest/);
+ assert.match(s,/let captured = try await readCookie\(\)[\s\S]*?fetch\(cookie: captured, cancellation: cancellation\)[\s\S]*?let latest = try await readCookie\(\)[\s\S]*?ticket\.accept\(cookie: latest/);
  const wrapperA=read(android+'MainActivity.kt'),wrapperS=read(ios+'DoctorCoachApp.swift');
  for(const wrapper of [wrapperA,wrapperS]){
    // Only the private definition; no invocation from page or observer.
@@ -58,7 +60,7 @@ test('context checks real native page epoch and detects inactive transitions; no
  }
 });
 test('native scope invalidation actively cancels context transport, including late attachment',()=>{
- const a=read(android+'StepsContextTransport.kt'),s=read(ios+'StepsContextTransport.swift');
+ const a=read(android+'StepsContextTransport.kt')+read(android+'StepsContextHTTP.kt'),s=read(ios+'StepsContextTransport.swift')+read(ios+'StepsContextHTTP.swift');
  const aw=read(android+'MainActivity.kt'),sw=read(ios+'DoctorCoachApp.swift');
  for(const code of [read(android+'StepsContextCancellation.java'), read(ios+'StepsContextCancellation.swift')]){
    assert.match(code,/class StepsContextCancellation/);
@@ -78,4 +80,26 @@ test('native scope invalidation actively cancels context transport, including la
  assert.match(s,/cookiesDidChange[\s\S]*?cancellation\.cancel\(\)/);
  assert.match(s,/store\.add\(cookieObserver\)/);
  assert.match(s,/store\.remove\(cookieObserver\)/);
+});
+
+test('real TLS host integration uses same pinned-origin HTTP implementations as the dormant native shells',()=>{
+ const aw=read(android+'StepsContextTransport.kt'),sw=read(ios+'StepsContextTransport.swift');
+ const a=read(android+'StepsContextHTTP.kt'),s=read(ios+'StepsContextHTTP.swift');
+ const fixture=read('./context_tls_fixture.py'),workflow=read('../../.github/workflows/native-steps-build.yml');
+ assert.match(aw,/StepsContextHTTP\(origin\)/);
+ assert.match(sw,/StepsContextHTTP\(origin: origin\)/);
+ assert.match(aw,/parseContextBody\(http\.fetch\(/);
+ assert.match(sw,/http\.fetch\(cookie: captured/);
+ for(const code of [a,s]){
+   assert.match(code,/StepsClaimCodec\.requireOrigin/);
+   assert.doesNotMatch(code,/sslSocketFactory|hostnameVerifier|SecTrustSetAnchorCertificates|URLCredential\(trust:|allowInsecure/);
+ }
+ assert.match(a,/tokener\.nextClean\(\)/);
+ assert.match(s,/!cancellation\.isCancelled, !Task\.isCancelled/);
+ assert.match(fixture,/subjectAltName=DNS:localhost/);
+ assert.match(fixture,/cancel_early=0, hostname_mismatch=0, sink=0/);
+ assert.match(fixture,/expected \{number\} HTTP requests/);
+ assert.match(workflow,/context_tls_fixture\.py run "\$fixture" healthkit/);
+ assert.match(workflow,/context_tls_fixture\.py run "\$fixture" health_connect/);
+ assert.match(workflow,/StepsContextHTTPTest/);
 });

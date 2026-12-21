@@ -72,7 +72,7 @@ enum StepsContextPolicy {
             used = true
             guard live, monotonic.isFinite, monotonic >= started, monotonic-started <= maxAge,
                   matches(cookie, uuid + uuid), StepsClaimCodec.sha256(cookie)==sessionHash,
-                  !data.isEmpty, data.count <= maxBytes,
+                  !data.isEmpty, data.count <= maxBytes, !data.contains(0), String(data: data, encoding: .utf8) != nil,
                   let body = (try? JSONSerialization.jsonObject(with: data)) as? [String:Any],
                   Set(body.keys)==Set(["ownerId","platform","connectionId","generation","version","revision","consentRevision"]),
                   let owner = body["ownerId"] as? String, !owner.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

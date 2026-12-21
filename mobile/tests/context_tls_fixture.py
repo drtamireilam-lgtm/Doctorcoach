@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Isolated real TLS server for the native context HTTP clients.
+All inputs are synthetic; no credentials, production URLs or health data.
+Only localhost sockets and a temporary CA valid for localhost are used.
+"""
+import gzip
+import http.server
+import json
+import os
+from pathlib import Path
+import secrets
+import ssl
+import subprocess
+import sys
+import threading
+import time
+
+UUID = "11111111-1111-4111-8111-111111111111"
+COOKIE = UUID + UUID
+PATH = "/api/native-steps/context"
+CASES = (
+    "ok", "max_exact", "redirect_same", "redirect_cross", "unauthorized",
+    "conflict", "set_cookie", "wrong_type", "encoding", "oversize_length",
+    "oversize_chunked", "malformed", "bad_utf8", "trailing", "nul_trailing",
+    "wrong_platform", "stale_cookie", "cancel_early", "cancel_active", "hostname_mismatch",
+)
+
+def prepare(directory):
+    directory.mkdir(parents=True, exist_ok=False)
+    # Unique CA, no long-lived trust anchor. The signing key never leaves this directory.
+    def openssl(*args):
+        subprocess.run(["openssl", *args], cwd=directory, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    (directory / "ca.cnf").write_text(
+        "[req]\ndistinguished_name=dn\nx509_extensions=ca\nprompt=no\n"
+        "[dn]\nCN=DoctorCoach synthetic TLS fixture " + secrets.token_hex(8) + "\n"
+        "[ca]\nbasicConstraints=critical,CA:TRUE,pathlen:0\n"
+        "keyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n")
+    (directory / "leaf.cnf").write_text(
+        "[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=localhost\n"
+        "[leaf]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n"
+        "extendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost\n"
+        "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n")
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-config", "ca.cnf", "-keyout", "ca.key", "-out", "ca.pem")
+    openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-config", "leaf.cnf",
+            "-keyout", "leaf.key", "-out", "leaf.csr")
+    openssl("x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
+            "-CAcreateserial", "-days", "1", "-extfile", "leaf.cnf",
+            "-extensions", "leaf", "-out", "leaf.pem")
+    (directory / "ca.key").unlink()  # Cannot sign other certificates afterward.
+
+def run(directory, platform, command):
+    assert platform in ("healthkit", "health_connect")
+    errors, counts, servers = [], {}, {}
+    lock = threading.Lock()
+    ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ssl_context.minimum_version = ssl.TLSVersion.TLSv1_2
+    ssl_context.load_cert_chain(directory / "leaf.pem", directory / "leaf.key")
+    body = json.dumps({
+        "ownerId": "synthetic-owner", "platform": platform, "connectionId": UUID,
+        "generation": UUID, "version": 1, "revision": 0,
+        "consentRevision": "steps-background-v1",
+    }, separators=(",", ":")).encode()
+
+    def origin(case):
+        # Certificate has only DNS:localhost; using IP must fail hostname validation.
+        host = "127.0.0.1" if case == "hostname_mismatch" else "localhost"
+        return f"https://{host}:{servers[case].server_port}"
+
+    class Server(http.server.ThreadingHTTPServer):
+        daemon_threads = True
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        def log_message(self, *_):
+            pass  # Never log requests, headers, bodies or credentials.
+        def do_GET(self):
+            self.do_POST()
+        def do_POST(self):
+            case = self.server.case
+            with lock:
+                counts[case] += 1
+                number = counts[case]
+            if case == "sink" or self.path != PATH or self.command != "POST":
+                with lock:
+                    errors.append(case + ": redirect or unexpected method/path reached an HTTP handler")
+                self.send_error(400)
+                return
+            try:
+                raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                valid = (
+                    self.headers.get_all("Cookie") == ["__Host-dc_session=" + COOKIE]
+                    and not self.headers.get_all("Authorization")
+                    and not self.headers.get_all("Proxy-Authorization")
+                    and self.headers.get("Accept") == "application/json"
+                    and self.headers.get("Accept-Encoding") == "identity"
+                    and self.headers.get("Cache-Control") == "no-store"
+                    and self.headers.get("Content-Type", "").split(";")[0] == "application/json"
+                    and json.loads(raw) == {"platform": platform}
+                )
+            except Exception:
+                valid = False
+            if not valid:
+                with lock:
+                    errors.append(case + ": synthetic request did not match exact cookie/header/body contract")
+            status, data, headers = 200, body, {"Content-Type": "application/json"}
+            if case == "max_exact":
+                data = body.ljust(2048, b" ")
+            elif case == "redirect_same":
+                status, headers["Location"] = 307, origin(case) + "/leak"
+            elif case == "redirect_cross":
+                status, headers["Location"] = 307, origin("sink") + PATH
+            elif case == "unauthorized":
+                status, headers["WWW-Authenticate"] = 401, 'Basic realm="synthetic"'
+            elif case == "conflict":
+                status = 409
+            elif case == "set_cookie" and number == 1:
+                headers["Set-Cookie"] = "synthetic_poison=never-send; Secure; Path=/"
+            elif case == "wrong_type":
+                headers["Content-Type"] = "text/html"
+            elif case == "encoding":
+                headers["Content-Encoding"] = "gzip"
+                data = gzip.compress(body)
+            elif case in ("oversize_length", "oversize_chunked"):
+                data = body.ljust(2049, b" ")
+            elif case == "malformed":
+                data = b'{"ownerId":'
+            elif case == "bad_utf8":
+                data = body.replace(b"synthetic-owner", b"synthetic-\xffowner")
+            elif case == "trailing":
+                data = body + b'"trailing"'
+            elif case == "nul_trailing":
+                data = body + b'\x00"trailing"'
+            elif case == "wrong_platform":
+                data = body.replace(platform.encode(), b"synthetic-other-platform")
+            elif case == "cancel_active":
+                (directory / "cancel-started").touch()
+                # The client must terminate the pending request BEFORE a response is sent.
+                time.sleep(12)
+            try:
+                self.send_response(status)
+                for key, value in headers.items():
+                    self.send_header(key, value)
+                if case == "oversize_chunked":
+                    self.send_header("Transfer-Encoding", "chunked")
+                else:
+                    self.send_header("Content-Length", str(len(data)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                if case == "oversize_chunked":
+                    for offset in range(0, len(data), 512):
+                        chunk = data[offset:offset + 512]
+                        self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
+                    self.wfile.write(b"0\r\n\r\n")
+                else:
+                    self.wfile.write(data)
+            except (OSError, ssl.SSLError):
+                # In particular, the client closes the socket after rejection/cancel.
+                pass
+
+    try:
+        for case in (*CASES, "sink"):
+            server = Server(("127.0.0.1", 0), Handler)
+            server.case = case
+            server.socket = ssl_context.wrap_socket(server.socket, server_side=True)
+            counts[case], servers[case] = 0, server
+            threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        manifest = directory / "origins.txt"
+        manifest.write_text("".join(case + "=" + origin(case) + "\n" for case in CASES))
+        env = {**os.environ, "DC_STEPS_TLS_ORIGINS": str(manifest), "DC_STEPS_TLS_CANCEL_MARKER": str(directory / "cancel-started")}
+        result = subprocess.run(command, env=env, timeout=240)
+        expected = {case: 1 for case in CASES}
+        expected.update(set_cookie=2, cancel_early=0, hostname_mismatch=0, sink=0)
+        with lock:
+            for case, number in expected.items():
+                if counts[case] != number:
+                    errors.append(f"{case}: expected {number} HTTP requests, got {counts[case]}")
+        if errors or result.returncode:
+            for error in errors:
+                print(error, file=sys.stderr)
+            raise SystemExit(result.returncode or 1)
+        print(f"Synthetic {platform} TLS fixture: {len(CASES)} scenarios; exact request counts and no redirect/auth/cookie leakage verified")
+    finally:
+        for server in servers.values():
+            server.shutdown()
+            server.server_close()
+
+if __name__ == "__main__":
+    mode, directory, *rest = sys.argv[1:]
+    directory = Path(directory).resolve()
+    if mode == "prepare" and not rest:
+        prepare(directory)
+    elif mode == "run" and len(rest) >= 3 and rest[1] == "--":
+        run(directory, rest[0], rest[2:])
+    else:
+        raise SystemExit("usage: context_tls_fixture.py prepare DIR | run DIR PLATFORM -- COMMAND...")

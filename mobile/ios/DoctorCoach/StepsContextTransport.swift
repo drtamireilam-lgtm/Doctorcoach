@@ -2,26 +2,6 @@ import Foundation
 import WebKit
 import UIKit
 
-// A default TLS trust evaluation, but no redirects or ambient authentication.
-private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
-                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust {
-            completionHandler(.performDefaultHandling,nil)
-        } else { completionHandler(.cancelAuthenticationChallenge,nil) }
-    }
-    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
-                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust {
-            completionHandler(.performDefaultHandling,nil)
-        } else { completionHandler(.cancelAuthenticationChallenge,nil) }
-    }
-}
-
 // Dormant native-only foreground transport; not callable from the page bridge.
 // Caller supplies an exact native scope/epoch predicate invalidated on page
 // navigation, logout/switch/disconnect. No automatic invocation or background role.
@@ -42,7 +22,7 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
     }
     private func resolveCurrent(web: WKWebView, cancellation: StepsContextCancellation,
                                 currentEpoch: () -> Bool) async throws -> StepsContextPolicy.Context {
-        guard let endpoint = URL(string: origin + StepsContextPolicy.path) else { throw StepsContextPolicy.Failure.invalid }
+        let http = try StepsContextHTTP(origin: origin)
         // If the app resigns active and returns during the request, the ticket
         // remains invalid. The notification callback runs on the main queue.
         let observer = NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification,
@@ -69,7 +49,7 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
         let captured = try await readCookie()
         let ticket = try StepsContextPolicy.Ticket(origin: origin, cookie: captured,
                                                    monotonic: ProcessInfo.processInfo.systemUptime, live: live())
-        let data = try await fetch(endpoint: endpoint, cookie: captured, cancellation: cancellation)
+        let data = try await http.fetch(cookie: captured, cancellation: cancellation)
         guard live() else { throw StepsContextPolicy.Failure.invalid }
         let latest = try await readCookie()
         return try ticket.accept(cookie: latest, monotonic: ProcessInfo.processInfo.systemUptime, live: live(), data: data)
@@ -82,45 +62,5 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
         init(_ cancellation: StepsContextCancellation) { self.cancellation = cancellation }
         func cookiesDidChange(in cookieStore: WKHTTPCookieStore) { cancellation.cancel() }
     }
-    private func fetch(endpoint: URL, cookie: String, cancellation: StepsContextCancellation) async throws -> Data {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = nil
-        config.httpShouldSetCookies = false
-        config.urlCache = nil
-        config.urlCredentialStorage = nil
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.timeoutIntervalForRequest = 10
-        config.timeoutIntervalForResource = 15
-        config.waitsForConnectivity = false
-        let session = URLSession(configuration: config, delegate: StepsContextSessionDelegate(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-        let attached = cancellation.attach { session.invalidateAndCancel() }
-        guard attached, !cancellation.isCancelled, !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.httpShouldHandleCookies = false
-        request.setValue(StepsContextPolicy.cookie + "=" + cookie, forHTTPHeaderField: "Cookie")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
-        request.httpBody = Data(#"{"platform":"healthkit"}"#.utf8)
-        do {
-            let (bytes, response) = try await session.bytes(for: request)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.url == endpoint,
-                  http.value(forHTTPHeaderField: "Set-Cookie") == nil,
-                  http.value(forHTTPHeaderField: "Content-Encoding").map({ $0.lowercased() == "identity" }) ?? true,
-                  http.mimeType?.lowercased() == "application/json",
-                  http.expectedContentLength <= Int64(StepsContextPolicy.maxBytes) else { throw StepsContextPolicy.Failure.invalid }
-            var data = Data()
-            for try await byte in bytes {
-                guard data.count < StepsContextPolicy.maxBytes else { throw StepsContextPolicy.Failure.invalid }
-                data.append(byte)
-            }
-            return data
-        } catch {
-            // Do not leak URLSession errors or response contents in logs/UI.
-            throw StepsContextPolicy.Failure.invalid
-        }
-    }
+
 }

@@ -14,4 +14,19 @@ dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.health.connect:connect-client:1.1.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0") // dedicated no-cookie, no-redirect native steps context client
+    testImplementation("junit:junit:4.13.2")
+    // Host JVM only: Android's SDK JSON classes are stubs in local unit tests.
+    testImplementation("org.json:json:20240303")
+}
+
+
+// Trust fixture CA only inside the disposable JVM test process. Never set a
+// custom trust manager on the real HTTP implementation or on an app build.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    val fixture = System.getenv("DC_STEPS_TEST_TRUSTSTORE")
+    if (fixture != null) {
+        systemProperty("javax.net.ssl.trustStore", fixture)
+        systemProperty("javax.net.ssl.trustStoreType", "PKCS12")
+        systemProperty("javax.net.ssl.trustStorePassword", "changeit")
+    }
 }

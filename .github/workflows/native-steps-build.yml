@@ -54,6 +54,17 @@ jobs:
         run: |
           swiftc mobile/ios/DoctorCoach/StepsContextCancellation.swift mobile/tests/StepsContextCancellationTest.swift -o "$RUNNER_TEMP/steps-cancel-swift"
           "$RUNNER_TEMP/steps-cancel-swift"
+      - name: Swift real loopback TLS context transport (synthetic)
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/steps-context-tls"
+          python3 mobile/tests/context_tls_fixture.py prepare "$fixture"
+          fingerprint=$(openssl x509 -in "$fixture/ca.pem" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :)
+          # Ephemeral macOS runner only; default URLSession server-trust evaluation.
+          trap 'sudo security delete-certificate -Z "$fingerprint" /Library/Keychains/System.keychain || true; rm -rf "$fixture"' EXIT
+          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$fixture/ca.pem"
+          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsContextCancellation.swift mobile/ios/DoctorCoach/StepsContextHTTP.swift mobile/tests/StepsContextHTTPTest.swift -o "$RUNNER_TEMP/steps-context-http-swift"
+          python3 mobile/tests/context_tls_fixture.py run "$fixture" healthkit -- "$RUNNER_TEMP/steps-context-http-swift"
       - name: Verify toolchain
         run: xcodebuild -version
       - name: Install XcodeGen
@@ -114,3 +125,12 @@ jobs:
       - name: Compile debug wrapper
         working-directory: mobile/android
         run: gradle --no-daemon :app:assembleDebug
+      - name: JVM real loopback TLS context transport (synthetic)
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/steps-context-tls"
+          python3 mobile/tests/context_tls_fixture.py prepare "$fixture"
+          trap 'rm -rf "$fixture"' EXIT
+          keytool -importcert -noprompt -alias steps-fixture -file "$fixture/ca.pem" -keystore "$fixture/test.p12" -storetype PKCS12 -storepass changeit
+          export DC_STEPS_TEST_TRUSTSTORE="$fixture/test.p12"
+          python3 mobile/tests/context_tls_fixture.py run "$fixture" health_connect -- gradle --no-daemon -p mobile/android :app:testDebugUnitTest --tests com.doctorcoach.mobile.StepsContextHTTPTest
