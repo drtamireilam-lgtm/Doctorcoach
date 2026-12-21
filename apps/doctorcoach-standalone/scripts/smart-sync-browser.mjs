@@ -2223,7 +2223,7 @@ try{
   console.log('PASS: three offline sets synced once with the fourth load intact after reload.',language);
  }
  // A correction on the preceding set can invalidate an unsaved preview.
- for(const correction of ['effort','offline','pain','alternating','remote manual','remote completion']){
+ for(const correction of ['effort','offline','pain','alternating','remote manual','remote completion','matching completion']){
   const prior=(await f.training.feed(client.userId)).active;
   if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
   program.items=[{...prescription,weight:100}];
@@ -2254,7 +2254,8 @@ try{
   assert.equal(await weight.inputValue(),'100');
   await device.setOffline(true);
   await entry.waitForFunction(()=>window.__sync.offline);
-  const completed=correction==='remote completion';
+  const matching=correction==='matching completion';
+  const completed=matching||correction==='remote completion';
   if(correction==='remote manual'||completed){
    // An independent device saves a manual weight and corrects the source
    // while this browser holds an unreported preview in IndexedDB.
@@ -2262,15 +2263,29 @@ try{
     const {ownerId,active}=window.__sync.feed;
     return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.fields.amount===10&&d.fields.weightSource==='automatic');
    });
-   await entry.goto('about:blank');
+   if(!matching)await entry.goto('about:blank');
    const patch=async fields=>{
     const {id,version}=(await f.training.feed(client.userId)).active;
     return f.training.patch(client.userId,{id,version,action:'set',exerciseId,occurrenceId,amount:8,...fields});
    };
-   await patch({setIndex:1,weight:96.375,weightSource:'manual',done:completed,
+   await patch({setIndex:1,amount:matching?10:8,weight:96.375,weightSource:'manual',done:completed,
     ...(completed?{actualRpe:9.5,painDuring:3}:{})});
    await patch({setIndex:0,weight:100,actualRpe:10,done:true,autoNextLoad:true,step:2.5});
    await device.setOffline(false);
+   if(matching){
+    // Leave the form mounted. The completed report already has the desired
+    // reps, so the superseded load preview must never trigger autosave.
+    await entry.waitForFunction(()=>!window.__sync.offline&&window.__sync.feed.active.completedSets===2);
+    await entry.waitForTimeout(1400);
+    const result=(await f.training.feed(client.userId)).active.items[0].results[1];
+    assert.deepEqual([writes-before,result.amount,result.weight,result.weightSource,result.actualRpe,result.painDuring],
+     [0,10,96.375,'manual',9.5,3]);
+    assert.equal(await weight.inputValue(),'96.375');
+    assert.ok(await second.locator('.set-edit').isEnabled());
+    await device.close();
+    console.log('PASS: reconnect with matching reps left the completed report untouched.',language);
+    continue;
+   }
    await entry.goto(origin+'/?guide&lang='+language);
    await settled();
    await entry.waitForFunction(()=>document.querySelectorAll('.set-line .repetition-entry input[type=range]')[1]?.value==='10');

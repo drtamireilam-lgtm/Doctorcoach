@@ -3,6 +3,7 @@ import {exerciseOccurrenceKey,targetRpeForSet,nextLoad} from './training.ts';
 import type {SessionExercise,SetResult,TrainingSession} from './training.ts';
 import {duringPain} from './workout-context.ts';
 import {highReps,validWeight,supportedEffort,highRepRelative,highRepDecline} from './high-rep-load.ts';
+import {recoveredSetFields,setDraftFields} from './workout-drafts.ts';
 import {workoutSection} from './workout-sections.ts';
 export const loadSteps=[0.25,0.5,1,1.25,2.5,5];
 // A local hold is separate from the recorded scores and never changes the session.
@@ -151,6 +152,12 @@ export function reconcileManualLoad<T extends SetResult>(saved:SetResult,draft:T
 
 /** Merge server acknowledgement without losing locally edited fields. */
 export function mergeSetDraft(old:SetResult&{targetRpe:number|null},fresh:SetResult&{targetRpe:number|null},draft:SetResult&{targetRpe:number|null}){
+ // A matching rep count can retire the cached draft before the open form
+ // sees the completion. Reconcile here too, before autosave can be armed.
+ if(!old.done&&fresh.done){
+  const record={base:{...setDraftFields(old),done:old.done},fields:setDraftFields(draft)};
+  return {...recoveredSetFields(record,fresh),done:fresh.done};
+ }
  draft=reconcileManualLoad(fresh,draft);
  const editedWeight=draft.weight!==old.weight||draft.weightSource!==old.weightSource;
  return {...fresh,amount:draft.amount!==old.amount?draft.amount:fresh.amount,weight:editedWeight?draft.weight:fresh.weight,weightSource:editedWeight?draft.weightSource:fresh.weightSource,actualRpe:draft.actualRpe!==old.actualRpe?draft.actualRpe:fresh.actualRpe,painDuring:draft.painDuring!==old.painDuring?draft.painDuring:fresh.painDuring,targetRpe:draft.targetRpe!==old.targetRpe?draft.targetRpe:fresh.targetRpe};

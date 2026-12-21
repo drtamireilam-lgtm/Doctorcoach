@@ -1327,3 +1327,30 @@ for(const mode of ['preview','local weight','local effort','local pain']){
     9,mode==='local effort'?7:9.5,mode==='local pain'?0:3]]);
  });
 }
+
+for(const [weight,weightSource] of [[96.375,'manual'],[100,'manual'],[97.5,'automatic']]){
+ test('mounted preview cannot autosave over matching completed reps on reconnect: '+weight+' '+weightSource,t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const base={done:false,amount:8,weight:105,weightSource:'automatic',actualRpe:null};
+  const item={...training.defaultPrescription('bench'),occurrenceId:'a',sets:2,name:'Bench',targetRpe:8,
+   results:[{weight:100,amount:8,actualRpe:6,done:true},base]};
+  const active={id:'s',items:[item],before:0};
+  const writes=[],controller={auth:'ready',busy:false,feed:{ownerId:'owner',active,history:[]},
+   patch:async value=>{writes.push(value);return null;}};
+  const render=setLine({effects:true});
+  render.options(active)(item,0).update({step:2.5});
+  const draw=()=>{const controls=nodes(render({item,index:1,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+  const shown=()=>draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.value;
+  draw().find(n=>n.props?.labelEn==='Reps set 2 slider').props.onChange(10);
+  controller.offline=true;
+  assert.equal(shown(),100);
+  // Matching reps retire the durable draft. No recovery effect will run.
+  item.results[1]={done:true,amount:10,weight,weightSource,actualRpe:9.5,painDuring:3};
+  controller.offline=false;
+  draw();
+  t.mock.timers.tick(1300);
+  assert.deepEqual(writes,[]);
+  assert.equal(shown(),weight);
+  assert.equal(draw().find(n=>n.props?.className==='set-edit').props.disabled,false);
+ });
+}
