@@ -26,9 +26,16 @@ enum StepsGrantControl {
         {"connectionId":"\(context.connectionId)","generation":"\(context.generation)","version":\(context.version),"platform":"\(StepsClaimCodec.platform)","tokenHash":"\(tokenHash)","deadline":\(deadline),"signature":"\(signature)","consent":true,"consentRevision":"\(StepsClaimCodec.consent)"}
         """.utf8)
     }
-    struct Receipt {
+    struct Receipt: CustomStringConvertible, CustomDebugStringConvertible {
         let expiresAt: Int64
         let version: Int
+        fileprivate let originHash: String?
+        fileprivate let tokenHash: String?
+        func matches(originHash: String, tokenHash: String) -> Bool {
+            self.originHash==originHash && self.tokenHash==tokenHash
+        }
+        var description: String { "Steps issue receipt (redacted)" }
+        var debugDescription: String { description }
     }
     // Fixed compact two-field server reply. Reject coercion, duplicate keys,
     // extra fields, token echoes and ambiguous or noncanonical JSON.
@@ -41,7 +48,29 @@ enum StepsGrantControl {
               let expiry = Int64(text[expiryRange]), let version = Int64(text[versionRange]),
               expiry > now, expiry <= maxTime, expiry-now <= maxLifetime, version == Int64(signedVersion)+1
         else { throw StepsContextPolicy.Failure.invalid }
-        return Receipt(expiresAt:expiry,version:Int(version))
+        return Receipt(expiresAt:expiry,version:Int(version),originHash:nil,tokenHash:nil)
+    }
+    // A parse-only result cannot activate the vault. Bind to the dispatched request.
+    static func issuedReceipt(_ data: Data, signedVersion: Int, now: Int64, origin: String, tokenHash: String) throws -> Receipt {
+        try StepsClaimCodec.requireOrigin(origin)
+        guard matches(tokenHash, #"\A[0-9a-f]{64}\z"#) else { throw StepsContextPolicy.Failure.invalid }
+        let parsed=try receipt(data,signedVersion:signedVersion,now:now)
+        return Receipt(expiresAt:parsed.expiresAt,version:parsed.version,originHash:StepsClaimCodec.sha256(origin),tokenHash:tokenHash)
+    }
+    struct ReleaseReceipt: CustomStringConvertible, CustomDebugStringConvertible {
+        fileprivate let originHash: String
+        fileprivate let tokenHash: String
+        func matches(originHash: String, tokenHash: String) -> Bool {
+            self.originHash==originHash && self.tokenHash==tokenHash
+        }
+        var description: String { "Steps release receipt (redacted)" }
+        var debugDescription: String { description }
+    }
+    static func releasedReceipt(_ data: Data, origin: String, token: String) throws -> ReleaseReceipt {
+        try StepsClaimCodec.requireOrigin(origin)
+        _ = try releaseAuthorization(token)
+        try acceptRelease(data)
+        return ReleaseReceipt(originHash:StepsClaimCodec.sha256(origin),tokenHash:StepsClaimCodec.sha256(token))
     }
     static func releaseAuthorization(_ token: String) throws -> String {
         guard matches(token, #"\Adcsteps_[0-9a-f]{64}\z"#) else { throw StepsContextPolicy.Failure.invalid }

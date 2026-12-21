@@ -4,6 +4,13 @@ import Foundation
 // device, health store or real session involved; the CA is installed only in CI.
 @main struct StepsContextHTTPTest {
     static let cookie = String(repeating: "11111111-1111-4111-8111-111111111111", count: 2)
+    final class Memory: StepsGrantVault.Storage {
+        var bytes: Data?
+        init(_ bytes: Data) { self.bytes=bytes }
+        func read() throws -> Data? { bytes }
+        func write(_ value: Data) throws { bytes=value }
+        func clear() throws { bytes=nil }
+    }
     static let other = String(repeating: "22222222-2222-4222-8222-222222222222", count: 2)
     enum Failure: Error { case assertion(String) }
     static func require(_ condition: Bool, _ scenario: String) throws {
@@ -76,7 +83,9 @@ import Foundation
                 signature:String(repeating:"b",count:128), cancellation: StepsContextCancellation())
         }
         let grant=try await issue("grant_ok")
-        try require(grant.version == 2 && grant.expiresAt > Int64(Date().timeIntervalSince1970*1000),"grant_ok")
+        try require(grant.version == 2 && grant.expiresAt > Int64(Date().timeIntervalSince1970*1000)
+                    && grant.matches(originHash:StepsClaimCodec.sha256(origins["grant_ok"]!),tokenHash:String(repeating:"a",count:64)),"grant_ok")
+        try require(!grant.matches(originHash:StepsClaimCodec.sha256(origins["ok"]!),tokenHash:String(repeating:"a",count:64)),"grant wrong binding")
         for name in ["grant_bad_receipt","grant_redirect","grant_set_cookie","grant_conflict"] {
             try await denied(name) { _ = try await issue(name) }
         }
@@ -84,11 +93,42 @@ import Foundation
         try await denied("grant_wrong_origin") { _ = try await issue("grant_wrong_origin", contextName: "ok") }
         try await denied("grant_expired") { _ = try await issue("grant_expired",expired:true) }
         let token="dcsteps_"+String(repeating:"c",count:64)
-        try await http("release_ok").releaseGrant(token:token,cancellation:StepsContextCancellation())
-        for name in ["release_bad_receipt","release_redirect","release_set_cookie","release_unauthorized"] {
-            try await denied(name) { try await http(name).releaseGrant(token:token,cancellation:StepsContextCancellation()) }
+        // Synthetic restart-only journals with known fixture credentials; the
+        // actual transport accepts only a ticket bound to its configured origin.
+        func releaseVault(_ name: String, _ secret: String = "dcsteps_"+String(repeating:"c",count:64)) -> StepsGrantVault {
+            let record=["steps-release-journal-v2",StepsClaimCodec.sha256(origins[name]!),String(repeating:"d",count:64),secret].joined(separator:"\n")
+            return StepsGrantVault(storage:Memory(Data(record.utf8)))
         }
-        try await denied("release_invalid_token") { try await http("release_invalid_token").releaseGrant(token:"invalid",cancellation:StepsContextCancellation()) }
+        func releaseTicket(_ name:String) throws -> StepsGrantVault.Release {
+            try releaseVault(name).prepareRelease(origin:origins[name]!)!
+        }
+        let releasing=releaseVault("release_ok")
+        let release=try releasing.prepareRelease(origin:origins["release_ok"]!)!
+        let acknowledgement=try await http("release_ok").releaseGrant(release,cancellation:StepsContextCancellation())
+        try require(acknowledgement.matches(originHash:StepsClaimCodec.sha256(origins["release_ok"]!),tokenHash:StepsClaimCodec.sha256(token)),"release receipt binding")
+        try releasing.confirmRelease(release,receipt:acknowledgement)
+        try require(try releasing.prepareRelease(origin:origins["release_ok"]!)==nil,"release journal cleared")
+        for name in ["release_bad_receipt","release_redirect","release_set_cookie","release_unauthorized"] {
+            let recovering=releaseVault(name)
+            let ticket=try recovering.prepareRelease(origin:origins[name]!)!
+            try await denied(name) { _ = try await http(name).releaseGrant(ticket,cancellation:StepsContextCancellation()) }
+            try require(try recovering.prepareRelease(origin:origins[name]!) === ticket,"failed release retained journal")
+        }
+        do {
+            _ = try releaseVault("release_invalid_token","invalid").prepareRelease(origin:origins["release_invalid_token"]!)
+            throw Failure.assertion("invalid release journal accepted")
+        } catch StepsGrantVault.Failure.invalid {}
+        try await denied("release_wrong_origin") { _ = try await http("release_wrong_origin").releaseGrant(releaseTicket("release_ok"),cancellation:StepsContextCancellation()) }
+        // Capacity/temporary network failure is not acknowledgement. Recover
+        // the same protected record and release exactly the same bearer.
+        let retryVault=releaseVault("release_retry")
+        let retryTicket=try retryVault.prepareRelease(origin:origins["release_retry"]!)!
+        let retryHTTP=try http("release_retry")
+        try await denied("release_retry") { _ = try await retryHTTP.releaseGrant(retryTicket,cancellation:StepsContextCancellation()) }
+        try require(try retryVault.prepareRelease(origin:origins["release_retry"]!) === retryTicket,"503 keeps release journal")
+        let retryReceipt=try await retryHTTP.releaseGrant(retryTicket,cancellation:StepsContextCancellation())
+        try retryVault.confirmRelease(retryTicket,receipt:retryReceipt)
+        try require(try retryVault.prepareRelease(origin:origins["release_retry"]!)==nil,"confirmed retry clears release journal")
         // Reuse the same client after a poisoned grant reply: release must
         // still contain only the scoped capability, not the original cookie.
         let sequence=try http("control_sequence")
@@ -97,7 +137,7 @@ import Foundation
                 tokenHash:String(repeating:"a",count:64),deadline:Int64(Date().timeIntervalSince1970*1000)+30000,
                 signature:String(repeating:"b",count:128),cancellation:StepsContextCancellation())
         }
-        try await sequence.releaseGrant(token:token,cancellation:StepsContextCancellation())
+        try await sequence.releaseGrant(releaseTicket("control_sequence"),cancellation:StepsContextCancellation())
         print("Swift actual URLSession synthetic TLS grant/release cases passed")
         print("Swift actual URLSession synthetic TLS context cases passed")
     }

@@ -30,7 +30,7 @@ test('native foreground context uses dedicated isolated network clients and exac
  assert.match(s,/websiteDataStore\.httpCookieStore\.allCookies\(\)/);
  assert.match(s,/isHTTPOnly:\$0\.isHTTPOnly/);
  for(const p of [a,s]){
-   assert.doesNotMatch(p,/evaluateJavaScript|evaluateJavascript|addJavascriptInterface|UserDefaults|SharedPreferences|StepsGrantVault|StepsEnrollmentKey|StepsReader/);
+   assert.doesNotMatch(p,/evaluateJavaScript|evaluateJavascript|addJavascriptInterface|UserDefaults|SharedPreferences|StepsGrantVault(?!\.Release)|StepsProtectedGrantStorage|StepsEnrollmentKey|StepsReader/);
  }
  for(const p of [read(android+'StepsContextPolicy.java'),read(ios+'StepsContextPolicy.swift')]){
    assert.match(p,/__Host-dc_session/);

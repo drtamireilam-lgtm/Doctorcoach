@@ -52,7 +52,7 @@ jobs:
           "$RUNNER_TEMP/steps-claim-swift" | node --experimental-strip-types mobile/tests/verify-native-proof.mjs
       - name: Swift synthetic grant lifecycle policy
         run: |
-          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsGrantVault.swift mobile/tests/StepsGrantVaultPolicy.swift -o "$RUNNER_TEMP/steps-vault-swift"
+          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsGrantControl.swift mobile/ios/DoctorCoach/StepsGrantVault.swift mobile/tests/StepsGrantVaultPolicy.swift -o "$RUNNER_TEMP/steps-vault-swift"
           "$RUNNER_TEMP/steps-vault-swift"
       - name: Swift foreground context policy (synthetic cookies and metadata)
         run: |
@@ -79,7 +79,7 @@ jobs:
           # Ephemeral macOS runner only; default URLSession server-trust evaluation.
           trap 'sudo security delete-certificate -Z "$fingerprint" /Library/Keychains/System.keychain || true; rm -rf "$fixture"' EXIT
           sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$fixture/ca.pem"
-          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsContextCancellation.swift mobile/ios/DoctorCoach/StepsGrantControl.swift mobile/ios/DoctorCoach/StepsContextHTTP.swift mobile/tests/StepsContextHTTPTest.swift -o "$RUNNER_TEMP/steps-context-http-swift"
+          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsContextCancellation.swift mobile/ios/DoctorCoach/StepsGrantControl.swift mobile/ios/DoctorCoach/StepsGrantVault.swift mobile/ios/DoctorCoach/StepsContextHTTP.swift mobile/tests/StepsContextHTTPTest.swift -o "$RUNNER_TEMP/steps-context-http-swift"
           python3 mobile/tests/context_tls_fixture.py run "$fixture" healthkit -- "$RUNNER_TEMP/steps-context-http-swift"
       - name: Verify toolchain
         run: xcodebuild -version
@@ -117,7 +117,7 @@ jobs:
       - name: JVM synthetic grant lifecycle policy
         run: |
           mkdir -p "$RUNNER_TEMP/steps-vault-java"
-          javac -d "$RUNNER_TEMP/steps-vault-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsClaimCodec.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsGrantVault.java mobile/tests/StepsGrantVaultPolicy.java
+          javac -d "$RUNNER_TEMP/steps-vault-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsClaimCodec.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextPolicy.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsGrantControl.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsGrantVault.java mobile/tests/StepsGrantVaultPolicy.java
           java -cp "$RUNNER_TEMP/steps-vault-java" com.doctorcoach.mobile.StepsGrantVaultPolicy
       - name: JVM foreground context policy (synthetic cookies and metadata)
         run: |

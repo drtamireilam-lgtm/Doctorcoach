@@ -12,6 +12,11 @@ import java.io.File
 
 /** Exact OkHttp transport and ticket validation on host JVM; no OS/device claims. */
 class StepsContextHTTPTest {
+    private class Memory(private var bytes: ByteArray?) : StepsGrantVault.Storage {
+        override fun read(): ByteArray? = bytes?.clone()
+        override fun write(value: ByteArray) { bytes = value.clone() }
+        override fun clear() { bytes = null }
+    }
     private val cookie = "11111111-1111-4111-8111-111111111111".repeat(2)
     private val other = "22222222-2222-4222-8222-222222222222".repeat(2)
 
@@ -87,22 +92,49 @@ class StepsContextHTTPTest {
         val grant = issue("grant_ok")
         assertEquals(2, grant.version)
         assertTrue(grant.expiresAt > System.currentTimeMillis())
+        assertTrue(grant.matches(StepsClaimCodec.sha256(origins.getValue("grant_ok")), "a".repeat(64)))
+        assertTrue(!grant.matches(StepsClaimCodec.sha256(origins.getValue("ok")), "a".repeat(64)))
         for (name in listOf("grant_bad_receipt", "grant_redirect", "grant_set_cookie", "grant_conflict"))
             denied(name) { issue(name) }
         denied("grant_cookie_mismatch") { issue("grant_cookie_mismatch", latest = other) }
         denied("grant_wrong_origin") { issue("grant_wrong_origin", contextName = "ok") }
         denied("grant_expired") { issue("grant_expired", expired = true) }
         val token = "dcsteps_" + "c".repeat(64)
-        http("release_ok").releaseGrant(token, StepsContextCancellation())
-        for (name in listOf("release_bad_receipt", "release_redirect", "release_set_cookie", "release_unauthorized"))
-            denied(name) { http(name).releaseGrant(token, StepsContextCancellation()) }
-        denied("release_invalid_token") { http("release_invalid_token").releaseGrant("invalid", StepsContextCancellation()) }
+        fun releaseVault(name: String, secret: String = token): StepsGrantVault {
+            val record = listOf("steps-release-journal-v2", StepsClaimCodec.sha256(origins.getValue(name)), "d".repeat(64), secret).joinToString("\n")
+            return StepsGrantVault(Memory(record.toByteArray(Charsets.UTF_8)))
+        }
+        fun releaseTicket(name: String): StepsGrantVault.Release = releaseVault(name).prepareRelease(origins.getValue(name))
+        val releasing = releaseVault("release_ok")
+        val release = releasing.prepareRelease(origins.getValue("release_ok"))
+        val acknowledgement = http("release_ok").releaseGrant(release, StepsContextCancellation())
+        assertTrue(acknowledgement.matches(StepsClaimCodec.sha256(origins.getValue("release_ok")), StepsClaimCodec.sha256(token)))
+        releasing.confirmRelease(release, acknowledgement)
+        assertTrue(releasing.prepareRelease(origins.getValue("release_ok")) == null)
+        for (name in listOf("release_bad_receipt", "release_redirect", "release_set_cookie", "release_unauthorized")) {
+            val recovering = releaseVault(name)
+            val ticket = recovering.prepareRelease(origins.getValue(name))
+            denied(name) { http(name).releaseGrant(ticket, StepsContextCancellation()) }
+            assertTrue(recovering.prepareRelease(origins.getValue(name)) === ticket)
+        }
+        try {
+            releaseVault("release_invalid_token", "invalid").prepareRelease(origins.getValue("release_invalid_token"))
+            fail("invalid release journal accepted")
+        } catch (_: IllegalStateException) {}
+        denied("release_wrong_origin") { http("release_wrong_origin").releaseGrant(releaseTicket("release_ok"), StepsContextCancellation()) }
+        val retryVault = releaseVault("release_retry")
+        val retryTicket = retryVault.prepareRelease(origins.getValue("release_retry"))
+        val retryHTTP = http("release_retry")
+        denied("release_retry") { retryHTTP.releaseGrant(retryTicket, StepsContextCancellation()) }
+        assertTrue(retryVault.prepareRelease(origins.getValue("release_retry")) === retryTicket)
+        retryVault.confirmRelease(retryTicket, retryHTTP.releaseGrant(retryTicket, StepsContextCancellation()))
+        assertTrue(retryVault.prepareRelease(origins.getValue("release_retry")) == null)
         val sequence = http("control_sequence")
         denied("control_sequence") {
             sequence.issueGrant(cookie, grantContext("control_sequence"), "a".repeat(64),
                 System.currentTimeMillis()+30000, "b".repeat(128), StepsContextCancellation())
         }
-        sequence.releaseGrant(token, StepsContextCancellation())
+        sequence.releaseGrant(releaseTicket("control_sequence"), StepsContextCancellation())
         println("JVM actual OkHttp synthetic TLS grant/release cases passed")
         println("JVM actual OkHttp synthetic TLS context cases passed")
     }

@@ -41,15 +41,16 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
             tokenHash: tokenHash, deadline: deadline, signature: signature, now: Self.wallMillis())
         let data = try await post(path: "/api/native-steps/grant", cookie: cookie, bearer: nil,
                                   body: body, cancellation: cancellation)
-        return try StepsGrantControl.receipt(data, signedVersion: context.version, now: Self.wallMillis())
+        return try StepsGrantControl.issuedReceipt(data, signedVersion: context.version, now: Self.wallMillis(), origin: origin, tokenHash: tokenHash)
     }
     // A scoped capability can release itself, without an ambient session.
     // No response means revocation is unconfirmed, not success.
-    func releaseGrant(token: String, cancellation: StepsContextCancellation) async throws {
+    @discardableResult func releaseGrant(_ release: StepsGrantVault.Release, cancellation: StepsContextCancellation) async throws -> StepsGrantControl.ReleaseReceipt {
+        let token = try release.tokenFor(origin: origin)
         let bearer = try StepsGrantControl.releaseAuthorization(token)
         let data = try await post(path: "/api/native-steps/release", cookie: nil, bearer: bearer,
                                   body: Data("{}".utf8), cancellation: cancellation)
-        try StepsGrantControl.acceptRelease(data)
+        return try StepsGrantControl.releasedReceipt(data, origin: origin, token: token)
     }
     private static func wallMillis() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
     private func post(path: String, cookie: String?, bearer: String?, body: Data,

@@ -26,7 +26,7 @@ CONTROL_CASES = (
     "grant_ok", "grant_bad_receipt", "grant_redirect", "grant_cookie_mismatch",
     "grant_wrong_origin", "grant_expired", "grant_set_cookie", "grant_conflict",
     "release_ok", "release_bad_receipt", "release_redirect", "release_set_cookie",
-    "release_invalid_token", "release_unauthorized", "control_sequence",
+    "release_invalid_token", "release_wrong_origin", "release_unauthorized", "release_retry", "control_sequence",
 )
 CASES = (
     "ok", "max_exact", "redirect_same", "redirect_cross", "unauthorized",
@@ -151,6 +151,8 @@ def run(directory, platform, command):
                     headers["Set-Cookie"] = "synthetic_poison=never-send; Secure; Path=/"
                 elif case == "release_unauthorized":
                     status, headers["WWW-Authenticate"] = 401, 'Basic realm="synthetic"'
+                elif case == "release_retry" and number == 1:
+                    status, data = 503, b'{"error":"unconfirmed"}'
             elif case == "max_exact":
                 data = body.ljust(2048, b" ")
             elif case == "redirect_same":
@@ -218,7 +220,7 @@ def run(directory, platform, command):
         result = subprocess.run(command, env=env, timeout=240)
         expected = {case: 1 for case in CASES}
         expected.update(set_cookie=2, cancel_early=0, hostname_mismatch=0, sink=0)
-        expected.update(grant_cookie_mismatch=0, grant_wrong_origin=0, grant_expired=0, release_invalid_token=0, control_sequence=2)
+        expected.update(grant_cookie_mismatch=0, grant_wrong_origin=0, grant_expired=0, release_invalid_token=0, release_wrong_origin=0, release_retry=2, control_sequence=2)
         with lock:
             for case, number in expected.items():
                 if counts[case] != number:

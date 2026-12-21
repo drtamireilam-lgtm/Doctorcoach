@@ -2,8 +2,8 @@ import Foundation
 import Security
 import LocalAuthentication
 
-// Unwired, native-only single slot. Device-only Keychain item, no iCloud sync.
-// After-first-unlock is intentional for future locked-screen delivery; access
+// Unwired, native-only immutable release journal. Device-only Keychain item, no iCloud sync.
+// After-first-unlock is intentional for future locked-screen reconciliation; access
 // before first unlock fails closed. This is NOT a Secure Enclave signing key.
 enum StepsProtectedGrantStorage {
     static let shared = StepsGrantVault(storage: KeychainSlot())
@@ -44,7 +44,7 @@ enum StepsProtectedGrantStorage {
             var item = query
             item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             item[kSecValueData as String] = bytes
-            // Activation must have cleared the old slot; never overwrite.
+            // Only an empty slot is admissible before issue; never overwrite.
             guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw StepsGrantVault.Failure.invalid }
         }
         func clear() throws {

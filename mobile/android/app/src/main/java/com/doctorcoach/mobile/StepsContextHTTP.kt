@@ -43,14 +43,15 @@ internal class StepsContextHTTP(private val origin: String) {
                            deadline: Long, signature: String, cancellation: StepsContextCancellation): StepsGrantControl.Receipt {
         val body = StepsGrantControl.claimBody(origin, cookie, context, tokenHash, deadline, signature, System.currentTimeMillis())
         val data = post("/api/native-steps/grant", cookie, null, body, cancellation)
-        return StepsGrantControl.receipt(data, context.version, System.currentTimeMillis())
+        return StepsGrantControl.issuedReceipt(data, context.version, System.currentTimeMillis(), origin, tokenHash)
     }
 
     // No cookie, only the exact scoped capability. An error is not proof of revocation.
-    suspend fun releaseGrant(token: String, cancellation: StepsContextCancellation) {
+    suspend fun releaseGrant(release: StepsGrantVault.Release, cancellation: StepsContextCancellation): StepsGrantControl.ReleaseReceipt {
+        val token = release.tokenFor(origin)
         val bearer = StepsGrantControl.releaseAuthorization(token)
         val data = post("/api/native-steps/release", null, bearer, "{}", cancellation)
-        StepsGrantControl.acceptRelease(data)
+        return StepsGrantControl.releasedReceipt(data, origin, token)
     }
 
     private suspend fun post(path: String, cookie: String?, bearer: String?, body: String,

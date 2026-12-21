@@ -40,3 +40,18 @@ test('storage does not expose credentials or activation entrypoints to either ex
   assert.doesNotMatch(source,/evaluateJavaScript|evaluateJavascript|JavascriptInterface|URLSession|HttpURLConnection/);
  }
 });
+
+test('pre-dispatch journal retains exact release authority across process death and waits for a bound receipt',()=>{
+ for(const source of [file(ios+'StepsGrantVault.swift'),file(android+'StepsGrantVault.java')]){
+  assert.match(source,/steps-release-journal-v2/);
+  assert.match(source,/prepareRelease/);
+  assert.match(source,/confirmRelease/);
+  assert.match(source,/invalidate/);
+  assert.match(source,/storage\.write\(/);
+  assert.match(source,/ReleaseReceipt/);
+  assert.match(source,/Steps release \(redacted\)/);
+ }
+ for(const source of [file(ios+'StepsContextHTTP.swift'),file(android+'StepsContextHTTP.kt')]){
+  assert.match(source,/StepsGrantControl\.ReleaseReceipt/);
+ }
+});

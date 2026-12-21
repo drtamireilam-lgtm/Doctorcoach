@@ -20,10 +20,10 @@ import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.GCMParameterSpec;
 
 /**
- * Unwired, native-only single slot. Ciphertext is in credential-encrypted
+ * Unwired, native-only immutable release journal. Ciphertext is in credential-encrypted
  * no-backup storage, with a nonexportable hardware-backed AndroidKeyStore AES
  * key. No plaintext fallback. No per-operation auth/unlocked-screen constraint
- * on THIS short-lived token key, because future background reads may be locked.
+ * on THIS release-journal key, because future reconciliation may occur locked.
  * The enrollment signing key remains separately user-authenticated.
  */
 final class StepsProtectedGrantStorage implements StepsGrantVault.Storage {
@@ -90,6 +90,7 @@ final class StepsProtectedGrantStorage implements StepsGrantVault.Storage {
         requireDevicePolicy();
         if (bytes.length<1 || bytes.length>MAX) throw unavailable();
         KeyStore store=keyStore();
+        // Never overwrite a pending/active/release-only journal.
         if (store.containsAlias(ALIAS) || file.getBaseFile().exists()) throw unavailable();
         KeyGenerator gen=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
         gen.init(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
