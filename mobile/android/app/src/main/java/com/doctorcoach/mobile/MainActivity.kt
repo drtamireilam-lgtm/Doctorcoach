@@ -22,11 +22,16 @@ class MainActivity: ComponentActivity() {
     private lateinit var reader: StepsReader
     private var scope: String? = null
     private var epoch = 0
+    private var contextCancellation: StepsContextCancellation? = null
     private var pendingPermission: (() -> Unit)? = null
     private val permissionLauncher = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) {
         val pending = pendingPermission; pendingPermission = null; pending?.invoke()
     }
-    private fun invalidate() { epoch++; scope = null; pendingPermission = null }
+    private fun invalidate() {
+        epoch++; scope = null; pendingPermission = null
+        contextCancellation?.cancel()
+        contextCancellation = null
+    }
     private fun trusted(url: Uri): Boolean {
         val pin = Uri.parse(BuildConfig.APP_ORIGIN)
         return url.scheme == "https" && url.host == pin.host && (if (url.port == -1) 443 else url.port) == (if (pin.port == -1) 443 else pin.port)
@@ -109,7 +114,15 @@ class MainActivity: ComponentActivity() {
     private suspend fun resolveNativeStepsContext(): StepsContextPolicy.Context {
         val account = scope ?: throw StepsContextPolicy.invalid()
         val ticket = epoch
-        return StepsContextTransport().resolve(web, lifecycle) { epoch == ticket && scope == account }
+        contextCancellation?.cancel()
+        val cancellation = StepsContextCancellation()
+        contextCancellation = cancellation
+        try {
+            return StepsContextTransport().resolve(web, lifecycle, cancellation) { epoch == ticket && scope == account }
+        } finally {
+            cancellation.cancel()
+            if (contextCancellation === cancellation) contextCancellation = null
+        }
     }
     override fun onDestroy() { invalidate(); web.destroy(); super.onDestroy() }
 }

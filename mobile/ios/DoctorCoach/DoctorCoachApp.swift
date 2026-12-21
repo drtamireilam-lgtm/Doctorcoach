@@ -15,6 +15,12 @@ struct Wrapper: UIViewRepresentable {
         web.load(URLRequest(url: context.coordinator.origin)); return web
     }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Bridge) {
+        coordinator.invalidate()
+        coordinator.web = nil
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "doctorcoach")
+        uiView.navigationDelegate = nil
+    }
 }
 final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     // Configure at build time. No production host is assumed.
@@ -22,7 +28,13 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     weak var web: WKWebView?
     let reader = StepsReader()
     var scope: String?; var epoch = 0
-    func invalidate() { epoch += 1; scope = nil; reader.stop() }
+    private var contextCancellation: StepsContextCancellation?
+    func invalidate() {
+        epoch += 1; scope = nil
+        contextCancellation?.cancel()
+        contextCancellation = nil
+        reader.stop()
+    }
     func trusted(_ url: URL?) -> Bool {
         guard let url else { return false }
         return url.scheme == "https" && url.host == origin.host && (url.port ?? 443) == (origin.port ?? 443)
@@ -64,7 +76,14 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     @MainActor private func resolveNativeStepsContext() async throws -> StepsContextPolicy.Context {
         guard let activeWeb = web, let account = scope else { throw StepsContextPolicy.Failure.invalid }
         let ticket = epoch
-        return try await StepsContextTransport().resolve(web: activeWeb) {
+        contextCancellation?.cancel()
+        let cancellation = StepsContextCancellation()
+        contextCancellation = cancellation
+        defer {
+            cancellation.cancel()
+            if contextCancellation === cancellation { contextCancellation = nil }
+        }
+        return try await StepsContextTransport().resolve(web: activeWeb, cancellation: cancellation) {
             self.epoch == ticket && self.scope == account && self.web === activeWeb
         }
     }

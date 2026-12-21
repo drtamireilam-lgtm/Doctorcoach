@@ -34,16 +34,29 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
         try StepsClaimCodec.requireOrigin(value)
         origin = value
     }
-    func resolve(web: WKWebView, currentEpoch: () -> Bool) async throws -> StepsContextPolicy.Context {
+    func resolve(web: WKWebView, cancellation: StepsContextCancellation,
+                 currentEpoch: () -> Bool) async throws -> StepsContextPolicy.Context {
+        try await withTaskCancellationHandler {
+            try await resolveCurrent(web: web, cancellation: cancellation, currentEpoch: currentEpoch)
+        } onCancel: { cancellation.cancel() }
+    }
+    private func resolveCurrent(web: WKWebView, cancellation: StepsContextCancellation,
+                                currentEpoch: () -> Bool) async throws -> StepsContextPolicy.Context {
         guard let endpoint = URL(string: origin + StepsContextPolicy.path) else { throw StepsContextPolicy.Failure.invalid }
         // If the app resigns active and returns during the request, the ticket
         // remains invalid. The notification callback runs on the main queue.
-        let interrupted = Interruption()
         let observer = NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification,
-                                                              object: nil, queue: .main) { _ in interrupted.mark() }
-        defer { NotificationCenter.default.removeObserver(observer) }
+                                                              object: nil, queue: .main) { _ in cancellation.cancel() }
+        let store = web.configuration.websiteDataStore.httpCookieStore
+        let cookieObserver = CookieObserver(cancellation)
+        store.add(cookieObserver)
+        defer {
+            store.remove(cookieObserver)
+            NotificationCenter.default.removeObserver(observer)
+            cancellation.cancel()
+        }
         func live() -> Bool {
-            !interrupted.value && !Task.isCancelled && UIApplication.shared.applicationState == .active &&
+            !cancellation.isCancelled && !Task.isCancelled && UIApplication.shared.applicationState == .active &&
                 currentEpoch() && StepsContextPolicy.trusted(origin, web.url)
         }
         func readCookie() async throws -> String {
@@ -56,28 +69,20 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
         let captured = try await readCookie()
         let ticket = try StepsContextPolicy.Ticket(origin: origin, cookie: captured,
                                                    monotonic: ProcessInfo.processInfo.systemUptime, live: live())
-        let data = try await fetch(endpoint: endpoint, cookie: captured, interrupted: interrupted)
+        let data = try await fetch(endpoint: endpoint, cookie: captured, cancellation: cancellation)
         guard live() else { throw StepsContextPolicy.Failure.invalid }
         let latest = try await readCookie()
         return try ticket.accept(cookie: latest, monotonic: ProcessInfo.processInfo.systemUptime, live: live(), data: data)
     }
-    private final class Interruption: @unchecked Sendable {
-        private let lock = NSLock()
-        private var flag = false
-        private var session: URLSession?
-        func attach(_ active: URLSession) {
-            lock.lock()
-            if flag { lock.unlock(); active.invalidateAndCancel(); return }
-            session = active; lock.unlock()
-        }
-        func detach() { lock.lock(); session = nil; lock.unlock() }
-        func mark() {
-            lock.lock(); flag = true; let active = session; session = nil; lock.unlock()
-            active?.invalidateAndCancel()
-        }
-        var value: Bool { lock.lock(); defer { lock.unlock() }; return flag }
+    // WebKit signals cookie store changes, not which cookie changed. Fail
+    // closed for any change while resolving. The final exact-cookie reread
+    // is still mandatory; observer delivery timing is not an atomic guarantee.
+    private final class CookieObserver: NSObject, WKHTTPCookieStoreObserver {
+        let cancellation: StepsContextCancellation
+        init(_ cancellation: StepsContextCancellation) { self.cancellation = cancellation }
+        func cookiesDidChange(in cookieStore: WKHTTPCookieStore) { cancellation.cancel() }
     }
-    private func fetch(endpoint: URL, cookie: String, interrupted: Interruption) async throws -> Data {
+    private func fetch(endpoint: URL, cookie: String, cancellation: StepsContextCancellation) async throws -> Data {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
@@ -88,9 +93,9 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
         config.timeoutIntervalForResource = 15
         config.waitsForConnectivity = false
         let session = URLSession(configuration: config, delegate: StepsContextSessionDelegate(), delegateQueue: nil)
-        interrupted.attach(session)
-        defer { interrupted.detach(); session.invalidateAndCancel() }
-        guard !interrupted.value, !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+        defer { session.invalidateAndCancel() }
+        let attached = cancellation.attach { session.invalidateAndCancel() }
+        guard attached, !cancellation.isCancelled, !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.httpShouldHandleCookies = false

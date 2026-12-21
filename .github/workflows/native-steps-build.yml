@@ -50,6 +50,10 @@ jobs:
         run: |
           swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/tests/StepsContextPolicyTest.swift -o "$RUNNER_TEMP/steps-context-swift"
           "$RUNNER_TEMP/steps-context-swift"
+      - name: Swift foreground cancellation policy (synthetic concurrent races)
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsContextCancellation.swift mobile/tests/StepsContextCancellationTest.swift -o "$RUNNER_TEMP/steps-cancel-swift"
+          "$RUNNER_TEMP/steps-cancel-swift"
       - name: Verify toolchain
         run: xcodebuild -version
       - name: Install XcodeGen
@@ -93,6 +97,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/steps-context-java"
           javac -d "$RUNNER_TEMP/steps-context-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsClaimCodec.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextPolicy.java mobile/tests/StepsContextPolicyTest.java
           java -cp "$RUNNER_TEMP/steps-context-java" com.doctorcoach.mobile.StepsContextPolicyTest
+      - name: JVM foreground cancellation policy (synthetic thread races)
+        run: |
+          mkdir -p "$RUNNER_TEMP/steps-cancel-java"
+          javac -d "$RUNNER_TEMP/steps-cancel-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextCancellation.java mobile/tests/StepsContextCancellationTest.java
+          java -cp "$RUNNER_TEMP/steps-cancel-java" com.doctorcoach.mobile.StepsContextCancellationTest
       - uses: android-actions/setup-android@v3
         with:
           # The legacy `tools` SDK package is no longer published.

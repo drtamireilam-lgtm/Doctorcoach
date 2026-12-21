@@ -6,10 +6,11 @@ import android.webkit.CookieManager
 import android.webkit.WebView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Authenticator
 import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
 import okhttp3.CookieJar
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -18,8 +19,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
+import java.io.IOException
 
 /**
  * Native-only foreground metadata transport. No web command, credential
@@ -48,19 +48,16 @@ internal class StepsContextTransport {
     // No cookie is returned or persisted; Android CookieManager does not
     // expose HttpOnly/host/path attributes. Require the server's __Host- name
     // and exact HTTPS endpoint; on devices validate actual WebView behavior.
-    suspend fun resolve(web: WebView, lifecycle: Lifecycle, currentEpoch: () -> Boolean): StepsContextPolicy.Context {
+    suspend fun resolve(web: WebView, lifecycle: Lifecycle, cancellation: StepsContextCancellation, currentEpoch: () -> Boolean): StepsContextPolicy.Context {
         check(Looper.myLooper() == Looper.getMainLooper())
         StepsClaimCodec.requireOrigin(origin)
-        val interrupted = AtomicBoolean(false)
-        val inFlight = AtomicReference<Call?>(null)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP ||
                 event == Lifecycle.Event.ON_DESTROY) {
-                interrupted.set(true)
-                inFlight.get()?.cancel()
+                cancellation.cancel()
             }
         }
-        fun live() = !interrupted.get() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+        fun live() = !cancellation.isCancelled() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
             currentEpoch() && StepsContextPolicy.trusted(origin, web.url)
         fun cookie(): String = StepsContextPolicy.soleCookie(CookieManager.getInstance().getCookie(endpoint))
         if (!live()) throw StepsContextPolicy.invalid()
@@ -69,7 +66,7 @@ internal class StepsContextTransport {
             if (!live()) throw StepsContextPolicy.invalid()
             val captured = cookie()
             val ticket = StepsContextPolicy.Ticket(origin, captured, SystemClock.elapsedRealtime(), live())
-            val body = withContext(Dispatchers.IO) { fetch(captured, interrupted, inFlight) }
+            val body = fetch(captured, cancellation)
             if (!live()) throw StepsContextPolicy.invalid()
             val latest = cookie()
             val keys = setOf("ownerId","platform","connectionId","generation","version","revision","consentRevision")
@@ -83,49 +80,70 @@ internal class StepsContextTransport {
             return ticket.accept(latest, SystemClock.elapsedRealtime(), live(), str("ownerId"), str("platform"),
                 str("connectionId"), str("generation"), integer("version"), integer("revision"), str("consentRevision"))
         } finally {
-            interrupted.set(true)
-            inFlight.getAndSet(null)?.cancel()
+            cancellation.cancel()
             lifecycle.removeObserver(observer)
         }
     }
 
-    private fun fetch(cookie: String, interrupted: AtomicBoolean, inFlight: AtomicReference<Call?>): JSONObject {
-        try {
-            val request = Request.Builder().url(endpoint)
-                .header("Cookie", StepsContextPolicy.COOKIE + "=" + cookie)
-                .header("Accept", "application/json")
-                .header("Accept-Encoding", "identity")
-                .header("Cache-Control", "no-store")
-                .post("""{"platform":"health_connect"}""".toRequestBody("application/json".toMediaType()))
-                .build()
-            val call = client.newCall(request)
-            inFlight.set(call)
-            if (interrupted.get()) call.cancel()
-            call.execute().use { response ->
-                if (response.code != 200 || response.request.url.toString() != endpoint ||
-                    response.headers("Set-Cookie").isNotEmpty() ||
-                    response.header("Content-Encoding")?.let { !it.equals("identity", true) } == true ||
-                    response.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase() != "application/json")
-                    throw StepsContextPolicy.invalid()
-                val body = response.body ?: throw StepsContextPolicy.invalid()
-                if (body.contentLength() > StepsContextPolicy.MAX_BYTES) throw StepsContextPolicy.invalid()
-                val bytes = ByteArrayOutputStream()
-                body.byteStream().use { stream ->
-                    val chunk = ByteArray(512)
-                    while (true) {
-                        val n = stream.read(chunk)
-                        if (n == -1) break
-                        if (bytes.size()+n > StepsContextPolicy.MAX_BYTES) throw StepsContextPolicy.invalid()
-                        bytes.write(chunk,0,n)
-                    }
-                }
-                // Server JSON is UTF-8; reject malformed bytes instead of replacement.
-                val text = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString()
-                return JSONObject(text)
+    private suspend fun fetch(cookie: String, cancellation: StepsContextCancellation): JSONObject =
+        suspendCancellableCoroutine { continuation ->
+            // Cancellation of the caller must reach the active socket, not
+            // wait for a blocking execute() call to exhaust its timeout.
+            continuation.invokeOnCancellation { cancellation.cancel() }
+            val call = try {
+                val request = Request.Builder().url(endpoint)
+                    .header("Cookie", StepsContextPolicy.COOKIE + "=" + cookie)
+                    .header("Accept", "application/json")
+                    .header("Accept-Encoding", "identity")
+                    .header("Cache-Control", "no-store")
+                    .post("""{"platform":"health_connect"}""".toRequestBody("application/json".toMediaType()))
+                    .build()
+                client.newCall(request)
+            } catch (_: Exception) {
+                continuation.resumeWith(Result.failure(StepsContextPolicy.invalid()))
+                return@suspendCancellableCoroutine
             }
-        } catch (_: Exception) {
-            // Do not propagate a URL/HTTP/JSON exception containing credentials or response details.
-            throw StepsContextPolicy.invalid()
+            if (!cancellation.attach { call.cancel() } || cancellation.isCancelled()) {
+                continuation.resumeWith(Result.failure(StepsContextPolicy.invalid()))
+                return@suspendCancellableCoroutine
+            }
+            // A cancel racing with enqueue has already cancelled this Call;
+            // neither that call nor its result can be used by a new scope.
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resumeWith(Result.failure(StepsContextPolicy.invalid()))
+                }
+                override fun onResponse(call: Call, response: Response) {
+                    val result = try {
+                        response.use { Result.success(parse(it)) }
+                    } catch (_: Exception) {
+                        Result.failure(StepsContextPolicy.invalid())
+                    }
+                    continuation.resumeWith(result)
+                }
+            })
         }
+
+    private fun parse(response: Response): JSONObject {
+        if (response.code != 200 || response.request.url.toString() != endpoint ||
+            response.headers("Set-Cookie").isNotEmpty() ||
+            response.header("Content-Encoding")?.let { !it.equals("identity", true) } == true ||
+            response.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase() != "application/json")
+            throw StepsContextPolicy.invalid()
+        val body = response.body ?: throw StepsContextPolicy.invalid()
+        if (body.contentLength() > StepsContextPolicy.MAX_BYTES) throw StepsContextPolicy.invalid()
+        val bytes = ByteArrayOutputStream()
+        body.byteStream().use { stream ->
+            val chunk = ByteArray(512)
+            while (true) {
+                val n = stream.read(chunk)
+                if (n == -1) break
+                if (bytes.size()+n > StepsContextPolicy.MAX_BYTES) throw StepsContextPolicy.invalid()
+                bytes.write(chunk,0,n)
+            }
+        }
+        // Server JSON is UTF-8; reject malformed bytes instead of replacement.
+        val text = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString()
+        return JSONObject(text)
     }
 }
