@@ -17,6 +17,13 @@ export function draftWeightChanged(base:Pick<SetResult,'weight'|'weightSource'>,
 // with the estimate. Replacing an existing manual value invalidates its label.
 // Pain is handled separately across the entire workout.
 type LoadFields=Pick<SetResult,'amount'|'weight'|'weightSource'|'actualRpe'> & {targetRpe:number|null};
+// The automatic weight depends on both fields. Returning just one of them
+// to its saved value still needs a blur before the new pair can be applied.
+export function needsLoadInputReview(base:LoadFields&{done:boolean},fields:LoadFields,key:'amount'|'targetRpe'){
+ if(fields[key]!==base[key])return true;
+ return !base.done&&fields.weightSource==='automatic'&&fields.actualRpe==null&&
+  (fields.amount!==base.amount||fields.targetRpe!==base.targetRpe);
+}
 export function affectsNextLoadPreview(saved:LoadFields,fields:LoadFields){
  return fields.amount!==saved.amount||fields.targetRpe!==saved.targetRpe||
   (fields.actualRpe??null)!==(saved.actualRpe??null)||
@@ -32,9 +39,9 @@ export function makeWorkoutDraft(context:SetDraftContext,base:SetResult&{targetR
  if(incompleteEffort==='target'||incompleteEffort==='both')editable.targetRpe=base.targetRpe;
  return {...context,
   ...(review.reviewWeight&&draftWeightChanged(base,editable)?{reviewWeight:true}:{}),
-  ...(review.reviewAmount&&fields.amount!==base.amount?{reviewAmount:true}:{}),
+  ...(review.reviewAmount&&needsLoadInputReview(base,editable,'amount')?{reviewAmount:true}:{}),
   ...(review.reviewActual&&editable.actualRpe!==(base.actualRpe??null)?{reviewActual:true}:{}),
-  ...(review.reviewTarget&&!base.done&&editable.targetRpe!==base.targetRpe?{reviewTarget:true}:{}),
+  ...(review.reviewTarget&&!base.done&&needsLoadInputReview(base,editable,'targetRpe')?{reviewTarget:true}:{}),
   ...(incompleteEffort?{incompleteEffort}:{}),key:cachedSetKey(context),revision:crypto.randomUUID(),updatedAt:Date.now(),
   base:keepBase?structuredClone(previous.base):{...setDraftFields(base),done:base.done},fields:editable};
 }

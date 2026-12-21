@@ -244,3 +244,17 @@ for(const queue of [true,false])test((queue?'sync queue':'drafts')+' abandons a 
  t.mock.timers.tick(5000);
  assert.equal(transactions[1].aborts,0);
 });
+
+test('restoring one load input does not confirm an automatic weight based on another input',()=>{
+ const base={...saved,weight:100,weightSource:'automatic'};
+ for(const [flag,edit] of [['reviewTarget',{amount:6}],['reviewAmount',{targetRpe:9}]]){
+  const fields={...base,...edit,weight:105};
+  const make=values=>api.makeWorkoutDraft(context,base,values,undefined,false,undefined,{[flag]:true});
+  const cached=make(fields);
+  assert.equal(cached[flag],true);
+  assert.equal(api.draftRecovery(cached,context,base),'restore');
+  assert.equal(make({...fields,weightSource:'manual'})[flag],undefined);
+  assert.equal(make({...fields,actualRpe:7})[flag],undefined);
+  assert.equal(make(base)[flag],undefined);
+ }
+});

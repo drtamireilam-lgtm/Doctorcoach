@@ -715,6 +715,26 @@ try{
  await firstRow.locator('.set-save').click();
  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
  assert.equal(await nextWeight.inputValue(),'105');
+ // Returning to the original count cancels the slider's provisional load.
+ {
+  const priorWrites=writes,reps=nextRow.locator('.repetition-entry input:not([type=range])');
+  await nextRow.locator('.repetition-entry input[type=range]').fill('10');
+  assert.equal(await nextWeight.inputValue(),'100');
+  await reps.fill('8');
+  await reps.blur();
+  assert.equal(await nextWeight.inputValue(),'105');
+  await nextRow.locator('[data-load-state="automatic"]').waitFor({timeout:4000});
+  await effortPage.waitForFunction(async()=>{
+   const {ownerId,active}=window.__sync.feed;
+   return !window.__workoutDirty&&!(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
+  },null,{timeout:5000});
+  await effortPage.waitForTimeout(1100);
+  assert.equal(writes,priorWrites);
+  await effortPage.reload();await ready();
+  assert.equal(await reps.inputValue(),'8');
+  assert.equal(await nextWeight.inputValue(),'105');
+  console.log('PASS: reverting the rep slider by keyboard restored the saved load without a write.',language);
+ }
  // A target prefix must not replace the load in the editor or its recovery draft.
  {
   const priorWrites=writes,target=nextRow.locator('.smart-set-fields input:not([type=range])').nth(2);

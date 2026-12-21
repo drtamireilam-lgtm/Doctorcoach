@@ -935,3 +935,38 @@ test('returning to the saved effort target before autosave reverses the draft lo
  assert.equal(weight(),100);
  t.mock.timers.tick(1500);
 });
+
+for(const variant of ['automatic','manual','actual','changed target','changed amount','planned'])test('reverting reps or target before completion keeps the correct load: '+variant,async t=>{
+ const f=platform(t);await f.connect();
+ await f.training.savePlan(client.userId,{...training.defaultPrescription('bench'),sets:3,reps:8,weight:90,targetRpe:8});
+ let session=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ const patch=async fields=>session=await f.training.patch(client.userId,{id:session.id,version:session.version,action:'set',exerciseId:'bench',amount:8,...fields});
+ await patch({setIndex:0,weight:100,done:true,actualRpe:8,autoNextLoad:variant!=='planned',step:2.5});
+ if(variant==='manual')await patch({setIndex:1,weight:99,weightSource:'manual',done:false});
+ const version=session.version,render=setLine();
+ render.options(session)(session.items[0],0).update({step:2.5});
+ const controller={auth:'ready',busy:false,feed:{active:session,history:[]},patch};
+ const draw=()=>nodes(render({item:session.items[0],index:1,controller,hasOtherDraft:false,onDirty:()=>{}}));
+ const reps=()=>draw().find(n=>n.props?.['aria-label']?.startsWith('חזרות בסט')).props;
+ const effort=target=>draw().find(n=>n.props?.slider&&!!n.props.target===target).props.entry;
+ const weight=()=>draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.value;
+ const slider=()=>draw().find(n=>n.props?.labelEn==='Reps set 2 slider').props;
+ if(variant==='changed amount'){
+  slider().onChange(9);
+  effort(true).select(10);
+  effort(true).edit('8');effort(true).blur();
+ }else{
+  if(variant==='changed target')effort(true).select(9);
+  slider().onChange(6);
+  assert.equal(weight(),variant==='manual'?99:105);
+  if(variant==='actual')effort(false).select(7);
+  reps().onChange({target:{value:'8'}});reps().onBlur();
+ }
+ const observed=weight();
+ await draw().find(n=>n.props?.className?.startsWith('set-save')).props.onClick();
+ const item=(await f.training.feed(client.userId)).active.items[0],result=item.results[1];
+ const expected={'manual':99,'actual':105,'changed target':102.5,'changed amount':100,'planned':90,'automatic':100}[variant];
+ assert.deepEqual([result.amount,result.weight,result.actualRpe,training.targetRpeForSet(item,1),result.done,observed],
+  [variant==='changed amount'?9:8,expected,variant==='actual'?7:null,variant==='changed target'?9:8,true,expected]);
+ assert.equal(session.version,version+1);
+});

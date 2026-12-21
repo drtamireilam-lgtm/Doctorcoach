@@ -17,7 +17,7 @@ import {painContextForSession} from '../lib/anatomy-pain-context';
 import {ExerciseAnatomyLinks} from './exercise-anatomy-links';
 import {RestPrescription} from './rest-prescription';
 import {SessionFlexibility,SessionPrescription} from './session-flexibility';
-import {affectsNextLoadPreview,draftRecovery,draftWeightChanged,setDraftFields,type SetDraftReview} from '../lib/workout-drafts';
+import {affectsNextLoadPreview,draftRecovery,draftWeightChanged,needsLoadInputReview,setDraftFields,type SetDraftReview} from '../lib/workout-drafts';
 import {setAutosaveAction} from '../lib/set-autosave';
 import {RetrospectiveWorkout} from './retrospective-workout';
 import {recordedWorkoutDuration} from '../lib/retrospective-display';
@@ -327,14 +327,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const draft=refresh?mergeSetDraft(base,fresh,edits):edits;
   if(refresh){setBase(fresh);setDraft(draft);}
   const targetInput=useSetEffortInput(draft.targetRpe,item.effortScale,
-    (targetRpe,typing)=>{
-      // Reverting a target before its autosave also undoes its provisional
-      // load. A manual weight or a recorded effort belongs to the trainee.
-      const undo=typing&&targetRpe===savedTarget&&draft.targetRpe!==savedTarget&&
-        draft.weightSource==='automatic'&&draft.actualRpe==null&&draft.amount===saved.amount;
-      const next=undo?{...draft,targetRpe,weight:saved.weight,weightSource:saved.weightSource}:{...draft,targetRpe};
-      recalculateDraft(next,incoming.enabled,false,{...review,reviewTarget:typing});
-    },
+    (targetRpe,typing)=>recalculateDraft({...draft,targetRpe},incoming.enabled,false,{...review,reviewTarget:typing}),
     ()=>editDraft(draft,true),
     ()=>{if(review.reviewTarget)recalculateDraft(draft,incoming.enabled,false,{...review,reviewTarget:false});});
   const actualInput=useSetEffortInput(draft.actualRpe,item.effortScale,
@@ -361,9 +354,9 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const reviewPending=review.reviewWeight||review.reviewAmount||review.reviewActual||review.reviewTarget;
   function editDraft(next:typeof draft,targetBlocked:boolean=targetInput.blocked,actualBlocked:boolean=actualInput.blocked,checks=review){
     const pending={
-      reviewTarget:!saved.done&&!targetBlocked&&checks.reviewTarget&&next.targetRpe!==savedTarget,
+      reviewTarget:!saved.done&&!targetBlocked&&checks.reviewTarget&&needsLoadInputReview(fresh,next,'targetRpe'),
       reviewWeight:checks.reviewWeight&&draftWeightChanged(saved,next),
-      reviewAmount:checks.reviewAmount&&next.amount!==saved.amount,
+      reviewAmount:checks.reviewAmount&&needsLoadInputReview(fresh,next,'amount'),
       reviewActual:!actualBlocked&&checks.reviewActual&&(next.actualRpe??null)!==(saved.actualRpe??null)
     };
     setReview(pending);
@@ -401,8 +394,17 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const stepLabel=english?'Equipment increment':'מדרגת משקל זמינה';
   // A typed 0 may be the start of 0.5 RIR. Keep the prior weight in both
   // the field and the recovery draft until blur or a deliberate slider choice.
-  const recalculateDraft=(next:typeof draft,enabled=incoming.enabled,targetBlocked:boolean=targetInput.blocked,checks=review):void=>
-    editDraft(automaticSetDraft(item,index,loadContext,next,enabled&&!targetBlocked&&!checks.reviewTarget&&!checks.reviewAmount&&!syncBlocked,incomingStep),targetBlocked,actualInput.blocked,checks);
+  const recalculateDraft=(next:typeof draft,enabled=incoming.enabled,targetBlocked:boolean=targetInput.blocked,checks=review):void=>{
+    // Undoing the last change to reps or target also undoes its provisional
+    // load. Restore the exact saved value and source, including planned loads.
+    const reverted=!saved.done&&next.weightSource==='automatic'&&next.actualRpe==null&&
+      next.amount===saved.amount&&next.targetRpe===savedTarget&&
+      (draft.amount!==saved.amount||draft.targetRpe!==savedTarget);
+    const apply=enabled&&!targetBlocked&&!checks.reviewTarget&&!checks.reviewAmount&&!syncBlocked;
+    const adjusted=reverted?{...next,weight:saved.weight,weightSource:saved.weightSource}
+      :automaticSetDraft(item,index,loadContext,next,apply,incomingStep);
+    editDraft(adjusted,targetBlocked,actualInput.blocked,checks);
+  };
   function changeAmount(amount:number|null,typing:boolean,raw=''){
     setAmountText(amount===null?raw:'');
     typingAmount.current=typing;
@@ -466,9 +468,9 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
       if(apply){
         typingAmount.current=false;setAmountText('');
         setReview({
-          reviewTarget:recovered.reviewTarget===true&&!saved.done&&recovered.fields.targetRpe!==savedTarget,
+          reviewTarget:recovered.reviewTarget===true&&!saved.done&&needsLoadInputReview(fresh,recovered.fields,'targetRpe'),
           reviewWeight:recovered.reviewWeight===true&&draftWeightChanged(saved,recovered.fields),
-          reviewAmount:recovered.reviewAmount===true&&recovered.fields.amount!==saved.amount,
+          reviewAmount:recovered.reviewAmount===true&&needsLoadInputReview(fresh,recovered.fields,'amount'),
           reviewActual:recovered.reviewActual===true&&recovered.fields.actualRpe!==(saved.actualRpe??null)
         });
         const incomplete=recovered.incompleteEffort;
