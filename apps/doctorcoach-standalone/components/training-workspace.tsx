@@ -498,10 +498,14 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   }
   // Check each exercise's first open set, including when the guide points
   // elsewhere. Offline status can hide an otherwise compatible estimate.
+  // A correction elsewhere can produce the same number for different reps.
+  // Check the restored inputs even when the two automatic weights match.
+  const conflictingInputs=autosaveFailure==='recovered-conflict'&&
+    (draft.amount!==saved.amount||draft.targetRpe!==savedTarget);
   const provisional=assessLoad&&!pendingSync&&index>0&&index===firstIncomplete&&
-    !hasEarlierDraft&&!effortBlocked&&!reviewPending&&autosaveFailure!=='recovered-conflict'&&
+    !hasEarlierDraft&&!effortBlocked&&!reviewPending&&
     draft.weightSource==='automatic'&&draft.actualRpe==null&&draft.weight!==null&&
-    draft.weight!==saved.weight&&saved.weightSource!=='manual';
+    (draft.weight!==saved.weight||conflictingInputs)&&saved.weightSource!=='manual';
   const preview=provisional?(showLoad?pendingLoad:assessPreview()):null;
   const stalePreview=preview?.state==='review';
   // Outside the guide, expose the refresh action only for a stale draft.
@@ -660,7 +664,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
    {editingTarget&&<div className="dc-pending-load" data-no-translate data-load-state="editing" role="status">
     {english?'Check the effort target before using this load.':'יש לבדוק את יעד המאמץ לפני שימוש במשקל הזה.'}
    </div>}
-   {pendingLoad&&<PendingSetLoad assessment={pendingLoad} deviceOnly={syncBlocked} disabled={entryBusy||hasOtherDraft||!!recovered&&!stalePreview} onRefresh={()=>{if(active&&!recoveryConflict.current)recalculateDraft(draft,true);}}/>}
+   {pendingLoad&&<PendingSetLoad assessment={pendingLoad} deviceOnly={syncBlocked} disabled={entryBusy||hasOtherDraft||!!recovered&&!stalePreview} onRefresh={()=>{if(active&&(stalePreview||!recoveryConflict.current))recalculateDraft(draft,true);}}/>}
    {deload&&<TrainingDeload signal={deload} scale={item.effortScale}/>}
    {opening&&<SessionOpeningLoad trend={opening} scale={item.effortScale} disabled={entryBusy||hasOtherDraft||!!recovered||controller.auth!=='ready'} onApply={()=>{if(!active||dirty||hasOtherDraft||recovered||entryBusy)return;const fresh=sessionOpeningLoad(item,active,controller.feed.history);if(fresh.weight!==null&&fresh.weight===opening.weight)editDraft({...draft,weight:fresh.weight,weightSource:'manual'});}}/>}
    {previous&&previous.amount!==null&&previous.weight!==null&&<p className="set-previous-performance">ביצוע קודם: <bdi dir="ltr">{item.unit==='reps'?`${number(fromKg(previous.weight??0,displayUnit))} ${displayUnit}${item.load?.basis==='per-side'?' לכל צד':''} × ${previous.amount}`:`${previous.amount} ${unitLabels[item.unit]}`}{previous.actualRpe!=null?` · ${effortName(item.effortScale)} ${effortValue(previous.actualRpe,item.effortScale)}`:""}</bdi></p>}

@@ -2223,7 +2223,7 @@ try{
   console.log('PASS: three offline sets synced once with the fourth load intact after reload.',language);
  }
  // A correction on the preceding set can invalidate an unsaved preview.
- for(const correction of ['effort','offline','pain','alternating','remote manual','remote pain','remote effort','remote completion','matching completion']){
+ for(const correction of ['effort','offline','pain','alternating','remote manual','remote pain','remote effort','remote refresh','remote confirm','remote equal','remote completion','matching completion']){
   const prior=(await f.training.feed(client.userId)).active;
   if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
   program.items=[{...prescription,weight:100}];
@@ -2258,8 +2258,10 @@ try{
   const completed=matching||correction==='remote completion';
   const remotePain=correction==='remote pain';
   const remoteEffort=correction==='remote effort';
-  if(correction==='remote manual'||remotePain||remoteEffort||completed){
-   // An independent device saves a manual weight and corrects the source
+  const sameWeight=correction==='remote equal';
+  const autoConflict=sameWeight||correction==='remote refresh'||correction==='remote confirm';
+  if(correction==='remote manual'||remotePain||remoteEffort||completed||autoConflict){
+   // An independent device corrects the source, optionally choosing a manual load,
    // while this browser holds an unreported preview in IndexedDB.
    await entry.waitForFunction(async()=>{
     const {ownerId,active}=window.__sync.feed;
@@ -2270,6 +2272,35 @@ try{
     const {id,version}=(await f.training.feed(client.userId)).active;
     return f.training.patch(client.userId,{id,version,action:'set',exerciseId,occurrenceId,amount:8,...fields});
    };
+   if(autoConflict){
+    const effort=sameWeight?8.5:9;
+    const changed=await patch({setIndex:0,weight:100,actualRpe:effort,done:true,autoNextLoad:true,step:2.5});
+    assert.equal(changed.items[0].results[1].weight,sameWeight?100:97.5);
+    await device.setOffline(false);
+    await entry.goto(origin+'/?guide&lang='+language);
+    await settled();
+    await entry.waitForFunction(()=>document.querySelectorAll('.set-line .repetition-entry input[type=range]')[1]?.value==='10');
+    assert.equal(await weight.inputValue(),'100');
+    const save=second.locator('.set-save'),refresh=second.locator('[data-load-state="review"] button');
+    const estimate=95;
+    assert.ok((await refresh.innerText({timeout:5000})).includes(estimate+' kg'));
+    assert.ok(await save.isDisabled(),'Restoring a conflicting automatic load must require review');
+    const manual=correction==='remote confirm';
+    if(manual)await second.locator('[data-confirm-performed-load]').tap({timeout:5000});
+    else await refresh.tap({timeout:5000});
+    await entry.waitForTimeout(1400);
+    assert.deepEqual([writes-before,await weight.inputValue(),await save.isEnabled()],[0,manual?'100':String(estimate),true]);
+    await save.tap();
+    await entry.waitForFunction(()=>window.__sync.feed.active.completedSets===2&&!window.__sync.busy,null,{timeout:5000});
+    await entry.reload();await settled();
+    const [source,result]=(await f.training.feed(client.userId)).active.items[0].results;
+    assert.deepEqual([writes-before,source.actualRpe,result.amount,result.weight,result.weightSource,result.done],
+     [1,effort,10,manual?100:estimate,manual?'manual':'automatic',true]);
+    assert.ok(await second.locator('.set-edit').isEnabled());
+    await device.close();
+    console.log('PASS: conflicting restored estimate required a choice and one explicit save.',correction,language);
+    continue;
+   }
    const updated=await patch({setIndex:1,amount:matching?10:8,weight:96.375,weightSource:'manual',done:completed,
     ...(completed?{actualRpe:9.5,painDuring:3}:remotePain?{painDuring:4}:remoteEffort?{actualRpe:9.5,targetRpe:7.5}:{})});
    if(remoteEffort)assert.deepEqual([updated.items[0].results[1].actualRpe,updated.items[0].targetRpes?.[1]],[9.5,7.5]);
