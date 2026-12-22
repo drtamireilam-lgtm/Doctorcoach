@@ -450,6 +450,42 @@ async function snapshotFixture(t,race){
  assert.equal(typeof store.syncSnapshot,'function');
  return {...f,issue,store,upload:p=>store.syncSnapshot(issue.token,p)};
 }
+// Each native read captures one zone for a seven-calendar-day window.
+// Synthetic historical DST fixtures, never actual step records.
+const jerusalemDay=(steps,date,startAt,endAt)=>({...syntheticDay(steps,date),timezone:'Asia/Jerusalem',startAt,endAt,observedAt:endAt});
+const j=jerusalemDay(42,'2026-10-25','2026-10-24T21:00:00.000Z','2026-10-25T22:00:00.000Z');
+for(const [caseName,invalid] of [
+ ['mismatched reporting timezone',{...snapshot(1,[j]),timezone:'UTC'}],
+ ['mixed day timezones',{...snapshot(1,[syntheticDay(100),j]),timezone:'Asia/Jerusalem'}],
+ ['eight distinct days',snapshot(1,Array.from({length:8},(_,i)=>syntheticDay(i+1,'2026-10-'+(20+i))))],
+ ['eight-day calendar span',snapshot(1,[syntheticDay(1,'2026-10-18'),syntheticDay(2,'2026-10-25')])],
+]){
+ test('background snapshot rejects '+caseName+' without changing either owner',async t=>{
+  const f=await snapshotFixture(t);
+  const baseline=await f.activity.feed(f.a.user),other=await f.activity.feed(f.b.user);
+  await assert.rejects(f.upload(invalid),e=>e.status===400);
+  assert.deepEqual(await f.activity.feed(f.a.user),baseline);
+  assert.deepEqual(await f.activity.feed(f.b.user),other);
+ });
+}
+test('background snapshot permits exact 23/25-hour DST days, zone travel and replay without double counting',async t=>{
+ const f=await snapshotFixture(t);
+ const spring=jerusalemDay(105,'2026-03-27','2026-03-26T22:00:00.000Z','2026-03-27T21:00:00.000Z');
+ const fall=jerusalemDay(200,'2026-10-25','2026-10-24T21:00:00.000Z','2026-10-25T22:00:00.000Z');
+ const utc=Array.from({length:7},(_,i)=>syntheticDay(i+1,'2026-10-'+(19+i)));
+ assert.deepEqual(await f.upload({...snapshot(1,[spring]),timezone:spring.timezone}),{revision:1});
+ assert.deepEqual(await f.upload(snapshot(2,utc)),{revision:2});
+ const moved={...snapshot(3,[fall]),timezone:fall.timezone};
+ assert.deepEqual(await f.upload(moved),{revision:3});
+ const feed=await f.activity.feed(f.a.user);
+ assert.equal(feed.connection.timezone,'Asia/Jerusalem');
+ assert.deepEqual(feed.days.filter(d=>d.date===fall.date).map(d=>d.steps),[200]);
+ assert.equal(feed.days.find(d=>d.date===spring.date).steps,105);
+ assert.equal(feed.days.find(d=>d.date===fall.date).boundaryChange,true);
+ assert.deepEqual(await f.upload(moved),{revision:3});
+ assert.deepEqual(await f.activity.feed(f.a.user),feed);
+ assert.deepEqual((await f.activity.feed(f.b.user)).days,[]);
+});
 test('background snapshot replaces aggregates, keeps zero distinct from missing and acknowledges retries without further mutations',async t=>{
  const f=await snapshotFixture(t),other=await f.grants.issue(f.b.sid,f.b.request);
  const first=snapshot(1,[syntheticDay(120),syntheticDay(null,'2026-10-25')]);

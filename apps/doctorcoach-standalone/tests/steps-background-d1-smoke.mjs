@@ -65,6 +65,34 @@ try{
  assert.deepEqual(await grants.syncSnapshot(b.grant.token,android),{revision:1});assert.equal((await activity.feed(b.owner)).days[0].steps,200);
  const lower={revision:2,timezone:'UTC',days:[day(0,'2026-10-24')]};
  assert.deepEqual(await grants.syncSnapshot(a.grant.token,lower),{revision:2});assert.equal((await activity.feed(a.owner)).days.find(d=>d.date==='2026-10-24').steps,0);
+ // A separate synthetic owner exercises the background calendar envelope
+ // against the real D1 transaction without disturbing later fixture revisions.
+ const traveler=await fixture('healthkit');
+ const fall={...day(777,'2026-10-25'),timezone:'Asia/Jerusalem',startAt:'2026-10-24T21:00:00.000Z',
+  endAt:'2026-10-25T22:00:00.000Z',observedAt:'2026-10-25T22:00:00.000Z'};
+ const spring={...day(123,'2026-03-27'),timezone:'Asia/Jerusalem',startAt:'2026-03-26T22:00:00.000Z',
+  endAt:'2026-03-27T21:00:00.000Z',observedAt:'2026-03-27T21:00:00.000Z'};
+ const emptyTraveler=await activity.feed(traveler.owner),travelerOtherBefore=await activity.feed(b.owner);
+ for(const invalid of [
+  {revision:1,timezone:'UTC',days:[fall]},
+  {revision:1,timezone:'Asia/Jerusalem',days:[day(1,'2026-10-24'),fall]},
+  {revision:1,timezone:'UTC',days:Array.from({length:8},(_,i)=>day(i,'2026-10-'+(20+i)))},
+  {revision:1,timezone:'UTC',days:[day(1,'2026-10-18'),day(2,'2026-10-25')]},
+ ]){
+  await assert.rejects(grants.syncSnapshot(traveler.grant.token,invalid),e=>e.status===400);
+  assert.deepEqual(await activity.feed(traveler.owner),emptyTraveler);
+ }
+ assert.deepEqual(await grants.syncSnapshot(traveler.grant.token,{revision:1,timezone:'Asia/Jerusalem',days:[spring]}),{revision:1});
+ assert.deepEqual(await grants.syncSnapshot(traveler.grant.token,{revision:2,timezone:'UTC',days:[day(444,'2026-10-25')]}),{revision:2});
+ const travel={revision:3,timezone:'Asia/Jerusalem',days:[fall]};
+ assert.deepEqual(await grants.syncSnapshot(traveler.grant.token,travel),{revision:3});
+ const moved=await activity.feed(traveler.owner);
+ assert.equal(moved.connection.timezone,'Asia/Jerusalem');
+ assert.deepEqual(moved.days.filter(d=>d.date===fall.date).map(d=>d.steps),[777]);
+ assert.deepEqual(await grants.syncSnapshot(traveler.grant.token,travel),{revision:3});
+ assert.deepEqual(await activity.feed(traveler.owner),moved);
+ assert.deepEqual(await activity.feed(b.owner),travelerOtherBefore);
+ console.log('Synthetic D1 reporting envelope: four invalid windows unchanged; 23/25-hour DST, zone change, exact replay and owner isolation passed.');
  // Inject a local D1 trigger to test actual transaction rollback on second statement.
  await db.prepare("CREATE TRIGGER synthetic_fail_day BEFORE INSERT ON activity_step_days WHEN NEW.activity_date='2026-10-26' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END").run();
  const next={revision:3,timezone:'UTC',days:[day(50,'2026-10-24'),day(80,'2026-10-26')]};

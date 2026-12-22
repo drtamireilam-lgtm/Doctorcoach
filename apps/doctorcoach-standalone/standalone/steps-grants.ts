@@ -147,6 +147,13 @@ export function stepsGrantStore(db:D1Database,auth:Auth,requireEnrollment=true){
    if(Object.keys(p).some(k=>!['revision','timezone','days'].includes(k)))fail('Unexpected background steps fields');
    const revision=integer(p.revision,1,2147483647),zone=timezone(p.timezone);
    const days=parseDays(p.days,proof.platform);
+   // Both native readers capture one timezone and at most seven calendar
+   // dates per observation. Do not let an upload change the feed's reporting
+   // zone independently of its actual day windows, or collect a longer span.
+   // Compare calendar labels in UTC, not elapsed local hours (DST is valid).
+   if(days.some(d=>d.timezone!==zone)||days.length>7||
+      Date.parse(days[days.length-1].date)-Date.parse(days[0].date)>6*86400000)
+    fail('Invalid background steps reporting window');
    const provenance=proof.platform==='healthkit'?'healthkit:platform-aggregate':'health-connect:platform-aggregate';
    if(days.some(d=>d.provenance.length!==1||d.provenance[0]!==provenance))fail('Unexpected background steps provenance');
    // An all-unreadable query is not a successful observation. Use the narrow
