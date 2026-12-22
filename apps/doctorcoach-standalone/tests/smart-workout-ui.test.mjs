@@ -163,3 +163,20 @@ test('pending load labels source and lets the athlete explicitly refresh only a 
   assert.equal(nodes(render({...options,assessment:{state:'review',recommendation:105},disabled:true}),n=>n.type==='button')[0].props.disabled,true);
  }
 });
+
+test('on-target pound loads have a neutral arrow and the same raw estimate in both languages',async()=>{
+ const {nextSetLoad}=await import('../lib/set-load.ts');
+ const {toKg}=await import('../lib/load-units.ts');
+ const item={exerciseId:'goblet',unit:'reps',targetRpe:8,results:[
+  {done:true,amount:5,weight:toKg(135,'lb'),actualRpe:8},{done:false,amount:5}
+ ]};
+ for(const language of ['he','en']){
+  const render=load('next-set-calculation.tsx',language,'lb').NextSetCalculation;
+  for(const step of [0,toKg(2.5,'lb')]){
+   const tree=render({item,index:0,suggestion:nextSetLoad(item,0,{before:0},step),expanded:true});
+   const detail=key=>text(nodes(tree,n=>n.props?.['data-load-detail']===key)[0]);
+   assert.match(detail('practical'),/135\s+lb\s+↔/);
+   assert.match(detail('raw'),/135\s+lb/);
+  }
+ }
+});

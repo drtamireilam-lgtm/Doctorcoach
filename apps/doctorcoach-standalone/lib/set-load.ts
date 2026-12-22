@@ -72,7 +72,7 @@ export function previewNextSetLoad(item:SessionExercise,index:number,session:Loa
  const text=session.hasNextDraft?'שמרו או בטלו את השינויים בסט הבא כדי לעדכן את האומדן.':'שמרו או בטלו את השינויים בסט קודם כדי לעדכן את האומדן.';
  return {weight:null,calculatedWeight:null,relativePercent:null,estimate:result.estimate,text};
 }
-export function nextSetLoad(item:SessionExercise,index:number,session:LoadContext,step=2.5):{weight:number|null;calculatedWeight:number|null;relativePercent:number|null;text:string;estimate:number|null;unsupportedInput?:boolean;fatigueLimited?:boolean;method?:'e1rm'|'high-rep-effort'}{
+export function nextSetLoad(item:SessionExercise,index:number,session:LoadContext,step=2.5):{weight:number|null;calculatedWeight:number|null;rawWeightKg?:number;relativePercent:number|null;text:string;estimate:number|null;unsupportedInput?:boolean;fatigueLimited?:boolean;method?:'e1rm'|'high-rep-effort'}{
  const target=targetRpeForSet(item,index+1);
  const source=item.results[index],next=item.results[index+1];const estimate=source&&item.exerciseId!=='assisted-pull-up'&&hasTotalLoad(item)&&workoutSection(item)==='main'?setEstimated1RM(source,item.unit):null;
  const none=(text:string)=>({weight:null,calculatedWeight:null,relativePercent:null,text,estimate});
@@ -93,7 +93,14 @@ export function nextSetLoad(item:SessionExercise,index:number,session:LoadContex
  if(!high&&(next.amount===null||!Number.isInteger(next.amount)||next.amount<1||next.amount>10))return unsupported('בדקו את מספר החזרות בסט הבא.');
  const weight=source.weight;
  const method=high?'high-rep-effort' as const:'e1rm' as const;
- const raw=high?weight*(1+highRepRelative(source.amount,source.actualRpe,target)!):weight*factor(source.amount,source.actualRpe)/factor(next.amount!,target);
+ // Equal factors must return the original load exactly. Multiplying then
+ // dividing by the same factor can otherwise trigger rounding or a trend hold.
+ let raw:number;
+ if(high)raw=weight*(1+highRepRelative(source.amount,source.actualRpe,target)!);
+ else{
+  const performed=factor(source.amount,source.actualRpe),planned=factor(next.amount!,target);
+  raw=performed===planned?weight:weight*performed/planned;
+ }
  const calculatedWeight=Math.round(raw*10)/10;
  const relativePercent=Math.round((raw/weight-1)*1000)/10;
  const text=relativePercent>0?`עלייה מחושבת של ${relativePercent}% מהסט הקודם.`:relativePercent<0?`ירידה מחושבת של ${Math.abs(relativePercent)}% מהסט הקודם.`:'המשקל המחושב נשאר כמו בסט הקודם.';
@@ -114,7 +121,7 @@ export function nextSetLoad(item:SessionExercise,index:number,session:LoadContex
  if(step===0){
   const precise=high?bounded:Math.round(bounded*10000)/10000;
   const result=bounded===weight?weight:Math.max(lower,Math.min(upper,precise));
-  return {weight:result>0&&result<=1000?result:null,calculatedWeight,relativePercent,text,estimate,fatigueLimited,method};
+  return {weight:result>0&&result<=1000?result:null,calculatedWeight,rawWeightKg:raw,relativePercent,text,estimate,fatigueLimited,method};
  }
  if(!loadSteps.some(n=>Math.abs(n-step)<1e-8||Math.abs(toKg(n,'lb')-step)<1e-8))return {weight:null,calculatedWeight,relativePercent,text,estimate,method};
  // The equipment step is already in kg. Rounding again to hundredths of a kg
@@ -123,7 +130,7 @@ export function nextSetLoad(item:SessionExercise,index:number,session:LoadContex
  const directional=bounded>weight?Math.max(weight,rounded):Math.min(weight,rounded);
  const result=Math.max(lower,Math.min(upper,directional));
  if(result<=0||result>1000)return {weight:null,calculatedWeight,relativePercent,estimate,text,method};
- return {weight:result,calculatedWeight,relativePercent,estimate,text,fatigueLimited,method};
+ return {weight:result,calculatedWeight,rawWeightKg:raw,relativePercent,estimate,text,fatigueLimited,method};
 }
 
 /** A read-only opening suggestion from the latest matching workout, never a plan edit. */

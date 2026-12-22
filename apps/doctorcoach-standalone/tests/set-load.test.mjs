@@ -346,3 +346,50 @@ test('an unsupported effort target or mismatched high reps retire only the provi
   assert.equal(automaticSetDraft(i,1,session,{...result,amount:reps,targetRpe:8}).weight,proposed.weight);
  }
 });
+
+test('matching effort factors keep the exact pound load without a false review',async()=>{
+ const {toKg}=await import('../lib/load-units.ts');
+ for(const [amount,actualRpe] of [[5,8],[6,9],[4,7]]){
+  for(const pounds of [67.5,117.5,127.5,135,137.5]){
+   const i=item(actualRpe),weight=toKg(pounds,'lb');
+   Object.assign(i.results[0],{amount,weight});
+   const draft={...i.results[1],targetRpe:8,weight,weightSource:'automatic'};
+   assert.equal(previewNextSetLoad(i,0,session,i.results[0],0).weight,weight);
+   assert.equal(automaticSetDraft(i,1,session,draft,true,0).weight,weight);
+   assert.deepEqual(pendingSetLoadStatus(i,1,session,draft,0,'selected'),{state:'automatic',recommendation:weight});
+  }
+ }
+});
+
+test('an unchanged third load is not an increase suppressed by the trend',()=>{
+ const i=declining();
+ i.results[2]={done:true,weight:55,amount:5,actualRpe:8};
+ for(const step of [0,2.5]){
+  const held=nextSetLoad(i,2,session,step);
+  assert.equal(held.weight,55);
+  assert.equal(held.fatigueLimited,false);
+  assert.equal(held.relativePercent,0);
+ }
+ i.results[2].actualRpe=6;
+ assert.equal(nextSetLoad(i,2,session,0).fatigueLimited,true);
+});
+
+test('correcting RPE to target persists the exact pound load and preserves a later manual choice',async t=>{
+ const {toKg}=await import('../lib/load-units.ts');
+ const f=platform(t);await f.connect();
+ const weight=toKg(135,'lb'),manual=toKg(132.5,'lb');
+ await f.training.savePlan(client.userId,{...defaultPrescription('goblet'),sets:2,reps:5,weight,targetRpe:8});
+ let s=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ async function save(setIndex,value,actualRpe){
+  s=await f.training.patch(client.userId,{id:s.id,version:s.version,action:'set',exerciseId:'goblet',setIndex,done:setIndex===0,amount:5,weight:value,weightSource:'manual',actualRpe,autoNextLoad:true,step:0});
+  return (await f.training.feed(client.userId)).active.items[0].results[1];
+ }
+ assert.ok((await save(0,weight,6)).weight>weight);
+ const corrected=await save(0,weight,8);
+ assert.equal(corrected.weight,weight);
+ assert.equal(corrected.weightSource,'automatic');
+ await save(1,manual,null);
+ const retained=await save(0,weight,9);
+ assert.equal(retained.weight,manual);
+ assert.equal(retained.weightSource,'manual');
+});
