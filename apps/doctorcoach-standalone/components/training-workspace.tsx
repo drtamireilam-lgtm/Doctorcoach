@@ -38,7 +38,7 @@ import {CardioWorkoutPlayer,CardioResultSummary} from './cardio-player';
 import {ActivityDashboard} from './activity-dashboard';
 import {workoutProgress} from '../lib/workout-progress';
 import {LoadUnitPicker,useLoadUnit} from './load-unit-picker';
-import {type LoadUnit,fromKg,toKg,hasTotalLoad,hasExternalResistance} from '../lib/load-units';
+import {type LoadUnit,hasAmbiguousLoadComma,loadCommaHint,fromKg,toKg,hasTotalLoad,hasExternalResistance} from '../lib/load-units';
 import {NextWorkoutSet,ExerciseJumpLinks} from './workout-navigation';
 import {workoutExerciseAnchor,workoutSetAnchor,workoutToolAnchor,revealWorkoutTarget} from '../lib/workout-navigation';
 import {type FinishDraft,UnsentSummary,FinishReview,FinishWorkoutDialog as ControlledFinishDialog,SavedWorkout} from './workout-finish';
@@ -244,11 +244,11 @@ function useSetWeightInput(kg:number|null,unit:LoadUnit,change:(kg:number|null)=
   const invalid=incomplete&&(current.blurred===true||!/^\d*[.,]$/.test(current.raw));
   return {
     value:current&&current.raw!==String(formatted)?current.raw:formatted,
-    invalid,
+    invalid,ambiguousComma:invalid&&hasAmbiguousLoadComma(current.raw,unit),
     editing:!!current&&!current.blurred,
     edit(raw:string){
       const text=normalizeSetDecimal(raw);
-      const parsed=text?toKg(Number(text),unit):null;
+      const parsed=text&&!hasAmbiguousLoadComma(raw,unit)?toKg(Number(text),unit):null;
       const next=parsed!==null&&parsed<=1000?parsed:null;
       setEntry({raw,kg:next,unit});
       change(next);
@@ -728,7 +728,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
      (fields[position+1]??entryBody.current?.querySelector<HTMLButtonElement>('.set-save'))?.focus();}}><label><span>{displayUnit}{item.load?.basis==='per-side'?' · לכל צד':''}</span><input aria-label={`משקל בסט ${index+1} של ${item.name}`} type="text" inputMode="decimal" enterKeyHint="next" dir="ltr" autoComplete="off"
      value={weightInput.value} disabled={entryBusy} aria-invalid={weightInput.invalid}
      onChange={e=>weightInput.edit(e.target.value)} onBlur={finishWeightEdit}/>
-    {weightInput.invalid&&<small role="alert">{english?'Enter a valid weight, e.g. 82.5 or 82,5.':'יש להזין משקל תקין, למשל 82.5 או 82,5.'}</small>}</label><div className="repetition-entry"><label><span>{unitLabels[item.unit]}</span><input aria-label={`${unitLabels[item.unit]} בסט ${index+1} של ${item.name}`} type="text" inputMode="numeric" enterKeyHint="next" dir="ltr" autoComplete="off"
+    {weightInput.invalid&&<small role="alert">{weightInput.ambiguousComma?loadCommaHint(english):english?'Enter a valid weight, e.g. 82.5 or 82,5.':'יש להזין משקל תקין, למשל 82.5 או 82,5.'}</small>}</label><div className="repetition-entry"><label><span>{unitLabels[item.unit]}</span><input aria-label={`${unitLabels[item.unit]} בסט ${index+1} של ${item.name}`} type="text" inputMode="numeric" enterKeyHint="next" dir="ltr" autoComplete="off"
      value={draft.amount??amountText} disabled={entryBusy} aria-invalid={amountInvalid}
      aria-describedby={amountInvalid&&entryId?entryId+'-amount-error':undefined}
      onChange={e=>changeAmount(parseSetAmount(e.target.value,amountMax),true,e.target.value)} onBlur={finishAmountEdit}/></label>

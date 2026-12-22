@@ -522,6 +522,17 @@ try{
   if(!index){
    assert.ok(await voice('transcript').isEditable());
    await voice('keyboard').click();
+   const grouped=he?'1,000 פאונד 8 חזרות RPE 6':'1,000 lb 8 reps RPE 6';
+   await voice('transcript').fill(grouped);
+   await voice('review').click();
+   assert.equal(await voice('apply').count(),0);
+   assert.match(await voice('input').getByRole('alert').innerText(),/1000/);
+   assert.equal(await voice('transcript').inputValue(),grouped);
+   await voice('transcript').fill(grouped.replace('1,000','1000'));
+   await voice('review').click();
+   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['453.5924 kg','8','6']);
+   assert.equal(writes,3);
+   await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).click();
    for(const unclear of [
     he?'עשיתי ,5 קילו 8 חזרות אר אי אר 2':'I did ,5 kg 8 reps RIR 2',
     he?'עשיתי ،75 קילו 8 חזרות אר אי אר 2':'I did ،75 kg 8 reps RIR 2',
@@ -1437,6 +1448,13 @@ try{
   window.draftDb.dispatchEvent(new Event('close'));
  });
  // A number input can silently drop a comma and turn 82,5 kg into 825 kg.
+ await nextWeight.fill('1,000');
+ await nextWeight.press('Enter');
+ assert.equal(await nextWeight.inputValue(),'1,000');
+ assert.equal(await nextWeight.getAttribute('aria-invalid'),'true');
+ assert.ok(await nextRow.locator('.set-save').isDisabled());
+ assert.match(await nextRow.locator('.smart-set-fields [role=alert]').first().innerText(),/1000/);
+ assert.equal(writes,beforeDraft);
  await nextWeight.fill('');
  await nextWeight.pressSequentially('82,5');
  await nextWeight.press('Enter');

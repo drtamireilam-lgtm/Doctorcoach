@@ -379,3 +379,14 @@ test('effort needs its own ten-point scale and cannot hide other ratings',()=>{
   '100 קילו 8 חזרות כאב במאמץ 6 מתוך 10','100 קילו 8 חזרות מאמץ 6 מתוך 10 ולא 7',
  ])assert.equal(parseSetDictation(text,opts).ok,false,text);
 });
+
+test('a comma that could group thousands must be clarified before reviewing a set',()=>{
+ for(const [text,displayUnit] of [
+  ['1,000lb × 8 @ RPE 6','kg'],['weight 1,250 pounds 8 reps RIR 2','kg'],
+  ['משקל 1,000 קילו 8 חזרות אר פי אי 6','lb'],['8 חזרות ב-2,200 פאונד ב-RPE 6','kg'],
+  ['load 1,250 8 reps RPE 6','lb'],
+ ])assert.deepEqual(parseSetDictation(text,{...opts,displayUnit}),{ok:false,reason:'loadComma'},text);
+ for(const [load,weight] of [['1000 lb',1000*0.45359237],['1.000 lb',0.45359237],['0,125 kg',0.125],['96,375 kg',96.375],['1,250 kg',1.25],['1,2500 lb',1.25*0.45359237]]){
+  assert.deepEqual(parseSetDictation(load+',8 reps, RPE 6,5',opts),{ok:true,values:{weight,amount:8,actualRpe:6.5}},load);
+ }
+});

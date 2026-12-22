@@ -273,3 +273,15 @@ test('legitimate hyphens, ranges, tempo and zero reserves remain importable',()=
  const [item]=finalizeImport([{...r,...matchExerciseForRow(r.name)}]);
  assert.deepEqual([item.weight,item.effortScale,item.targetRpe],[75,'rir',10]);
 });
+
+test('dictated load grouping cannot silently scale a plan by a thousand',()=>{
+ for(const [language,load] of [['en','1,000lb'],['he','משקל 1,000 קילו'],['en','weight 1,250 pounds per side'],['he','2,200 פאונד']]){
+  const row=parseProgramDictation('Leg press 3x8, '+load+', RPE 8',{language}).rows[0];
+  assert.deepEqual([row.weight,row.weightUnit,row.loadBasis,row.sets,row.reps,row.rpe],['','','','3','8','8'],load);
+  assert.match(row.issues.join(' '),language==='he'?/פסיק/:/comma/i);
+ }
+ for(const [load,value] of [['1000 lb','1000'],['1.250 lb','1.250'],['96,375 kg','96.375']]){
+  const row=parseProgramDictation('Leg press 3x8, '+load+', RPE 8',{language:'en'}).rows[0];
+  assert.deepEqual([row.weight,row.issues],[value,[]]);
+ }
+});

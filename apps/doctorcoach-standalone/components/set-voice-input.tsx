@@ -5,7 +5,7 @@ import {inspectLocalRecognition,recognitionConstructors,readRecognitionEvent,joi
 import {useLocalLanguagePack} from '../hooks/use-local-dictation';
 import {prepareWorkoutBrowserRecognition,recognitionFailure} from '../lib/training-voice-recognition';
 import {parseSetDictation,type SetVoiceValues} from '../lib/set-dictation';
-import {fromKg,type LoadUnit} from '../lib/load-units';
+import {fromKg,loadCommaHint,type LoadUnit} from '../lib/load-units';
 import {effortValue,type EffortScale} from '../lib/effort';
 import type {Unit} from '../lib/training';
 type Props={english:boolean;index:number;name:string;unit:Unit;displayUnit:LoadUnit;perSide:boolean;scale?:EffortScale;busy:boolean;anchor:string;stale:boolean;onPendingChange:(anchor:string|null)=>void;onClose:()=>void;onApply:(values:SetVoiceValues)=>Promise<string|null>};
@@ -117,6 +117,7 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
   scale==='rir'?t('לדוגמה, עשיתי 80 קילו, 8 חזרות עם שתי חזרות ברזרבה.','For example, I did 80 kg, 8 reps with two reps in reserve.'):
   t('לדוגמה, עשיתי 80 קילו, 8 חזרות, מאמץ 7 מתוך 10.','For example, I did 80 kg, 8 reps, effort 7 out of 10.');
  const parse=()=>{const parsed=parseSetDictation(text,{unit,displayUnit,perSide,requireMassUnit:implicitUnit.current!==displayUnit});if(parsed.ok){setReview(parsed.values);setError('');}else setError(({
+  loadComma:loadCommaHint(en),
   massUnit:t('יחידת התצוגה השתנתה. הוסיפו קילו או פאונד אחרי המשקל ובדקו שוב.','The display unit changed. Add kg or lb after the weight and review again.'),
   incomplete:t('יש לציין משקל, כמות ו־RPE או RIR.','Specify weight, amount and RPE or RIR.'),decimal:t('בדקו את הנקודה או הפסיק. לחצי כתבו 0.5. בין שדות הצמידו את הפסיק לשדה הקודם והוסיפו רווח אחריו.','Check the decimal mark. Write 0.5 for half. Between fields, place the comma directly after the previous field and follow it with a space.'),ambiguous:t('הדיווח אינו חד משמעי. השאירו ערך אחד לכל שדה.','Report is ambiguous. Use one value per field.'),invalid:t('אחד הערכים מחוץ לטווח התקין.','A value is outside the allowed range.'),unit:t('יחידת הכמות אינה מתאימה לתרגיל.','Amount unit does not match this exercise.'),basis:t('המשקל הכולל / לכל צד אינו תואם להגדרת התרגיל.','Total/per-side load does not match the exercise.')})[parsed.reason]);};
  async function apply(){if(!review||active||disabled||applying.current)return;applying.current=true;setSaving(true);try{const failure=await onApply(review);if(failure)setError(failure);}finally{applying.current=false;setSaving(false);}}

@@ -103,7 +103,7 @@ for(const unit of ['kg','lb'])test('manual decimal comma preserves '+unit+' thro
  const render=setLine({useLoadUnit:()=>unit}),draw=()=>nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));
  const field=()=>draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props;
  const submit=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
- for(const value of ['82,','82,5.1','82,,5','-1','1e2','82 kg','3000']){
+ for(const value of ['82,','82,5.1','82,,5','-1','1e2','82 kg','3000','1,000',...(unit==='lb'?['1,250','2,204']:[])]){
   field().onChange({target:{value}});
   assert.equal(submit().disabled,true,value);
   assert.equal(field().value,value);

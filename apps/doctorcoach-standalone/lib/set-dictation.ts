@@ -1,9 +1,9 @@
 import {hasDetachedDecimal,massUnit as mass,normalizeSpokenLoads,spokenRir,spokenRpe,spokenNumber,spokenIntegerWords,spokenNumberPattern} from './program-dictation.ts';
-import {toKg,type LoadUnit} from './load-units.ts';
+import {hasAmbiguousLoadComma,toKg,type LoadUnit} from './load-units.ts';
 import type {Unit} from './training.ts';
 
 export type SetVoiceValues={weight:number;amount:number;actualRpe:number};
-export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'incomplete'|'ambiguous'|'decimal'|'invalid'|'unit'|'massUnit'|'basis'};
+export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'incomplete'|'ambiguous'|'decimal'|'invalid'|'unit'|'massUnit'|'loadComma'|'basis'};
 type Field='weight'|'amount'|'effort';
 type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string;reservePhrase?:boolean};
 const limits={reps:100,seconds:3600,minutes:180};
@@ -117,7 +117,9 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  const perSide=!!w.basis&&/^(per side|each side|לכל צד)$/iu.test(w.basis);
  if(w.basis&&perSide!==!!options.perSide)return {ok:false,reason:'basis'};
  if(options.requireMassUnit&&!w.unit)return {ok:false,reason:'massUnit'};
- const weightKg=toKg(w.value,w.unit?massOf(w.unit):options.displayUnit);
+ const loadUnit=w.unit?massOf(w.unit):options.displayUnit;
+ if(hasAmbiguousLoadComma(text.slice(w.start,w.end),loadUnit))return {ok:false,reason:'loadComma'};
+ const weightKg=toKg(w.value,loadUnit);
  const sourceUnit=unitOf(a.unit??'');let n=a.value;
  if(sourceUnit!==options.unit){if(sourceUnit==='reps'||options.unit==='reps')return {ok:false,reason:'unit'};n=sourceUnit==='minutes'?n*60:n/60;}
  if(!Number.isFinite(weightKg)||weightKg<0||weightKg>1000||!Number.isInteger(n)||n<1||n>limits[options.unit]||!Number.isFinite(e.value)||e.value<1||e.value>10||!Number.isInteger(e.value*2))return {ok:false,reason:'invalid'};

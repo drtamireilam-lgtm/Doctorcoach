@@ -1,3 +1,4 @@
+import {hasAmbiguousLoadComma,loadCommaHint} from './load-units.ts';
 import type {ImportRow} from './program-import.ts';
 import type {WorkoutSection} from './workout-sections.ts';
 
@@ -197,7 +198,7 @@ function rowFromText(source:string,dayId:string,sourceDay:string,section:Workout
  // after resolving overlaps so repetition cannot restore a bad value.
  // Preserve a spaced separator ("Squat - 3x8") and internal ranges.
  const signedStarts=new Set<number>();
- let ambiguousComma=false;
+ let ambiguousComma=false,groupedLoad=false;
  for(const c of used){
   const beforeValue=raw.slice(0,c.start);
   const signed=/[-−]\s*$/u.test(beforeValue)&&(
@@ -205,6 +206,7 @@ function rowFromText(source:string,dayId:string,sourceDay:string,section:Workout
     !(c===used[0]&&/\s-\s+$/u.test(beforeValue)))
   );
   if(signed)signedStarts.add(c.start);
+  else if(c.field==='weight'&&hasAmbiguousLoadComma(raw.slice(c.start,c.end),weightUnit==='lb'?'lb':'kg'))groupedLoad=true;
   else if(hasDetachedDecimal(raw,c.start))ambiguousComma=true;
   else continue;
   const field=c.field==='duration'?'reps':c.field;
@@ -212,6 +214,7 @@ function rowFromText(source:string,dayId:string,sourceDay:string,section:Workout
   if(field==='reps'||c.combinedReps){values.reps='';unit='';}
  }
  if(signedStarts.size)issue('ערך שלילי לא תקין. בדקו את סימן המינוס בתמלול.','Invalid negative value. Check the minus sign in the transcript.');
+ if(groupedLoad)issues.push(loadCommaHint(language==='en'));
  if(ambiguousComma)issue('פסיק לא ברור. לשבר כתבו 0,75 ק״ג. בין שדות כתבו למשל 8 חזרות, 75 ק״ג.','Ambiguous comma. For a fraction write 0.75 kg. For separate fields write “8 reps, 75 kg”.');
  const first=used[0]?.start??raw.length;
  let name=tidy(raw.slice(0,first)).replace(/^(?:תרגיל(?: הבא)?|exercise|next exercise|לאחר מכן|then|next)\s*[:,-]?\s*/iu,'').trim();
