@@ -481,9 +481,11 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   // Alternating exercises each have an open set, even when the guide
   // points to a different exercise.
   const source=assessLoad&&!pendingSync&&index>0&&index===firstIncomplete?queuedAt(index-1):undefined;
-  if(syncBlocked&&assessLoad&&!pendingSync&&index===firstIncomplete&&!effortBlocked&&!review.reviewAmount&&
-    !review.reviewTarget&&draft.weightSource==='automatic'&&draft.actualRpe==null&&
-    (draft.amount!==saved.amount||draft.targetRpe!==savedTarget)){
+  const changedInputs=draft.amount!==saved.amount||draft.targetRpe!==savedTarget;
+  // Show the offline warning as soon as the inputs change. Waiting for blur
+  // moves Finish during the tap and leaves the completed set out of the queue.
+  if(syncBlocked&&assessLoad&&!pendingSync&&index===firstIncomplete&&!effortBlocked&&!amountInvalid&&
+    changedInputs&&draft.weightSource==='automatic'&&draft.actualRpe==null){
     pendingLoad={state:'review',recommendation:null};
   }
   if(source&&(source.base?.done||source.nextLoad)&&!effortBlocked){
@@ -503,7 +505,6 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   // elsewhere. Offline status can hide an otherwise compatible estimate.
   // A correction elsewhere can produce the same number for different reps.
   // Check the restored inputs even when the two automatic weights match.
-  const changedInputs=draft.amount!==saved.amount||draft.targetRpe!==savedTarget;
   const conflictingInputs=autosaveFailure==='recovered-conflict'&&changedInputs;
   // A restored keyboard value has no pending blur. Keep autosave paused,
   // but let the trainee check the estimate before completing the set.

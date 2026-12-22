@@ -2228,7 +2228,7 @@ try{
   console.log('PASS: three offline sets synced once with the fourth load intact after reload.',language);
  }
  // A correction on the preceding set can invalidate an unsaved preview.
- for(const correction of ['effort','offline','pain','alternating','remote manual','remote pain','remote effort','remote refresh','remote confirm','remote equal','typed reps','typed target','tap reps','tap manual','local reps','local target','local manual','remote completion','matching completion']){
+ for(const correction of ['effort','offline','pain','alternating','remote manual','remote pain','remote effort','remote refresh','remote confirm','remote equal','typed reps','typed target','tap reps','tap manual','tap offline reps','tap offline target','tap offline manual','local reps','local target','local manual','remote completion','matching completion']){
   const prior=(await f.training.feed(client.userId)).active;
   if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
   program.items=[{...prescription,weight:100}];
@@ -2239,7 +2239,8 @@ try{
   const {exerciseId,occurrenceId}=program.items[position];
   const workout=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
   await f.training.patch(client.userId,{id:workout.id,version:workout.version,action:'set',exerciseId,occurrenceId,setIndex:0,weight:100,amount:8,actualRpe:6,done:true,autoNextLoad:true,step:2.5});
-  const tapManual=correction==='tap manual';
+  const tapOffline=correction.startsWith('tap offline ');
+  const tapManual=correction==='tap manual'||correction==='tap offline manual';
   if(tapManual){
    const active=(await f.training.feed(client.userId)).active;
    await f.training.patch(client.userId,{id:active.id,version:active.version,action:'set',exerciseId,occurrenceId,setIndex:1,
@@ -2260,15 +2261,26 @@ try{
   const first=exercise.locator('.set-line').first(),second=exercise.locator('.set-line').nth(1);
   if(position)assert.equal(await second.locator('.next-set-badge').count(),0);
   const weight=second.locator('.smart-set-fields input:not([type=range])').first();
-  if(correction==='tap reps'||tapManual){
+  if(correction.startsWith('tap ')){
    // A blur between mousedown and click must not shift Finish out from under the finger.
    await entry.addStyleTag({path:'app/workout-experience.css'});
-   const reps=second.locator('.repetition-entry input:not([type=range])');
-   await reps.fill('10');
+   if(tapOffline){
+    await device.setOffline(true);
+    await entry.waitForFunction(()=>window.__sync.offline);
+   }
+   const target=correction==='tap offline target',amount=target?8:10,goal=target?6:8;
+   const field=second.locator('.smart-set-fields input:not([type=range])').nth(target?2:1);
+   await field.fill(String(target?goal:amount));
    await second.evaluate(row=>row.scrollIntoView({block:'start',behavior:'instant'}));
-   assert.ok(await reps.evaluate(el=>el===document.activeElement));
+   assert.ok(await field.evaluate(el=>el===document.activeElement));
    assert.equal(await weight.inputValue(),tapManual?'96.375':'105');
-   assert.equal(await second.locator('[data-load-state]').getAttribute('data-load-state'),tapManual?'manual':'editing');
+   const notice=second.locator('[data-load-state]');
+   if(!tapOffline)assert.equal(await notice.getAttribute('data-load-state'),tapManual?'manual':'editing');
+   else if(!tapManual){
+    assert.equal(await notice.count(),1,'Show the offline load warning before blur');
+    assert.equal(await notice.getAttribute('data-load-state'),'review');
+    assert.equal(await notice.locator('button,bdi').count(),0);
+   }
    assert.equal(writes,before);
    const finish=second.locator('.set-save');
    await finish.evaluate(button=>{
@@ -2278,13 +2290,27 @@ try{
    });
    await finish.tap({timeout:5000});
    assert.ok(await entry.evaluate(()=>Math.abs(window.finishShift)<1),'Finish moved during the tap');
+   // Offline the field retains the last confirmed weight. Reconnect must
+   // replay the performed set exactly once, without applying a new estimate.
+   const kg=tapManual?96.375:tapOffline?105:100;
+   if(tapOffline){
+    await entry.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy,null,{timeout:5000});
+    const queued=await entry.evaluate(async()=> (await window.__cache.queuedWorkoutSets('client'))
+     .map(q=>[q.setIndex,q.desired.amount,q.desired.weight,q.desired.targetRpe,q.desired.done]));
+    assert.deepEqual(queued,[[1,amount,kg,goal,true]]);
+    assert.equal(writes,before);
+    assert.equal((await f.training.feed(client.userId)).active.completedSets,1);
+    await device.setOffline(false);
+    await settled();
+   }
    await entry.waitForFunction(()=>window.__sync.feed.active.completedSets===2&&!window.__sync.busy,null,{timeout:5000});
    await entry.reload();await settled();
-   const result=(await f.training.feed(client.userId)).active.items[0].results[1];
-   assert.deepEqual([writes-before,result.amount,result.weight,result.weightSource,result.done],
-    [1,10,tapManual?96.375:100,tapManual?'manual':'automatic',true]);
+   const item=(await f.training.feed(client.userId)).active.items[0],result=item.results[1];
+   assert.deepEqual([writes-before,result.amount,result.weight,result.weightSource,result.done,item.targetRpes?.[1]??item.targetRpe],
+    [1,amount,kg,tapManual?'manual':'automatic',true,goal]);
+   if(tapOffline)assert.deepEqual(await entry.evaluate(()=>window.__cache.queuedWorkoutSets('client')),[]);
    await device.close();
-   console.log('PASS: one tap finished the set directly from the reps field.',correction,language);
+   console.log('PASS: one tap finished the set directly from the active input.',correction,language);
    continue;
   }
   assert.equal(await weight.inputValue(),'105');
