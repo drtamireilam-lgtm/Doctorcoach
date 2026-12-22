@@ -44,4 +44,64 @@ class StepsBoundedReadTest {
         catch (_: CancellationException) {}
         assertTrue(task.isCancelled)
     }
+
+    @Test fun backgroundEligibilityDoesNotInheritForegroundPermission() = runBlocking {
+        var live = true
+        var feature = false
+        var backgroundGranted = true
+        var featureCalls = 0
+        var permissionCalls = 0
+        suspend fun check() = StepsBackgroundReadGate.allowed(
+            current = { live },
+            feature = { featureCalls++; feature },
+            permission = { permissionCalls++; backgroundGranted })
+        // Unsupported provider/version: do not touch its permission API.
+        assertFalse(check())
+        assertEquals(1, featureCalls)
+        assertEquals(0, permissionCalls)
+        feature = true; backgroundGranted = false
+        assertFalse(check())
+        assertEquals(1, permissionCalls)
+        backgroundGranted = true
+        assertTrue(check())
+        // Fresh eligibility is required, never cached across windows.
+        backgroundGranted = false
+        assertFalse(check())
+        featureCalls = 0; permissionCalls = 0; live = false
+        assertFalse(check())
+        assertEquals(0, featureCalls)
+        assertEquals(0, permissionCalls)
+        live = true; backgroundGranted = true
+        assertFalse(StepsBackgroundReadGate.allowed(
+            current = { live },
+            feature = { true },
+            permission = { live = false; true }))
+        // Feature downgrade during a permission lookup must discard even a
+        // positive permission answer. No cached success survives the probe.
+        live = true; feature = true
+        assertFalse(StepsBackgroundReadGate.allowed(
+            current = { live },
+            feature = { feature },
+            permission = { feature = false; true }))
+        assertFalse(StepsBackgroundReadGate.allowed(
+            current = { true }, feature = { throw SecurityException("synthetic provider") },
+            permission = { error("must not query permission") }))
+        assertFalse(StepsBackgroundReadGate.allowed(
+            current = { true }, feature = { true },
+            permission = { throw SecurityException("synthetic permission") }))
+    }
+
+    @Test fun backgroundEligibilityPropagatesCancellation() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val work = async {
+            StepsBackgroundReadGate.allowed(
+                current = { true }, feature = { true },
+                permission = { entered.complete(Unit); awaitCancellation() })
+        }
+        entered.await()
+        work.cancel()
+        try { work.await(); fail("cancelled eligibility accepted") }
+        catch (_: CancellationException) {}
+        assertTrue(work.isCancelled)
+    }
 }

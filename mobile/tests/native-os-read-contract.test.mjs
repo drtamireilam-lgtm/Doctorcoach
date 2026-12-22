@@ -61,3 +61,36 @@ test('the bounded SDK adapters have independent host behavior gates on both CI p
  assert.match(workflow,/swiftc .*StepsBoundedQuery.swift .*StepsBoundedQueryTest.swift/);
  assert.match(workflow,/testDebugUnitTest --tests com.doctorcoach.mobile.StepsBoundedReadTest/);
 });
+
+test('background captured reads fail closed without OS eligibility and do not change foreground permission requests',()=>{
+ const kotlin=android.slice(android.indexOf('fun readCaptured'));
+ const swift=ios.slice(ios.indexOf('func readCaptured'));
+ const androidForeground=android.slice(0,android.indexOf('// Dormant native-only adapter'));
+ const iosForeground=ios.slice(0,ios.indexOf('// Best effort invalidation'));
+ assert.match(kotlin,/StepsBackgroundReadGate\.allowed/);
+ assert.match(kotlin,/HealthConnectFeatures\.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND/);
+ assert.match(kotlin,/HealthConnectFeatures\.FEATURE_STATUS_AVAILABLE/);
+ assert.match(kotlin,/HealthPermission\.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND/);
+ assert.match(kotlin,/if \(!eligible\(\)\) return abandon\(\)[\s\S]*?client\.aggregate/);
+ assert.match(kotlin,/client\.aggregate[\s\S]*?if \(!eligible\(\)\) return abandon\(\)[\s\S]*?counts\.add/);
+ assert.match(kotlin,/if \(!eligible\(\)\) return abandon\(\)[\s\S]*?pipeline\.completeRead/);
+ assert.match(kotlin,/if \(eligible\(\) && current\(\)\) CapturedResult\.Status\(value\) else abandon\(\)/);
+ assert.match(swift,/MainActor\.run \{ UIApplication\.shared\.isProtectedDataAvailable \}/);
+ assert.match(swift,/guard await eligible\(\) else \{ return abandon\(\) \}[\s\S]*?HKStatisticsQuery/);
+ assert.match(swift,/HKStatisticsQuery[\s\S]*?guard await eligible\(\) else \{ return abandon\(\) \}[\s\S]*?counts\.append/);
+ assert.match(swift,/guard await eligible\(\) else \{ return abandon\(\) \}[\s\S]*?pipeline\.completeRead/);
+ assert.match(swift,/await eligible\(\) \? \.status\(value\) : abandon\(\)/);
+ assert.doesNotMatch(androidForeground,/PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND|StepsBackgroundReadGate/);
+ assert.doesNotMatch(iosForeground,/isProtectedDataAvailable/);
+});
+
+test('Android eligibility probe is fresh, bounded, and exercised by independent host coroutine tests',()=>{
+ const gate=read('../android/app/src/main/java/com/doctorcoach/mobile/StepsBackgroundReadGate.kt');
+ const host=read('../android/app/src/test/java/com/doctorcoach/mobile/StepsBoundedReadTest.kt');
+ const workflow=read('../../.github/workflows/native-steps-build.yml');
+ assert.match(gate,/current\(\) &&\s*StepsBoundedRead\.call \{ feature\(\) \} &&\s*current\(\) &&\s*StepsBoundedRead\.call \{ permission\(\) \} &&\s*current\(\) &&\s*StepsBoundedRead\.call \{ feature\(\) \} &&\s*current\(\)/);
+ assert.match(gate,/catch \(cancelled: CancellationException\) \{\s*throw cancelled/);
+ assert.match(host,/backgroundEligibilityDoesNotInheritForegroundPermission/);
+ assert.match(host,/backgroundEligibilityPropagatesCancellation/);
+ assert.match(workflow,/testDebugUnitTest --tests com.doctorcoach.mobile.StepsBoundedReadTest/);
+});

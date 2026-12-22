@@ -1,5 +1,6 @@
 import Foundation
 import HealthKit
+import UIKit
 
 final class StepsReader {
     let store = HKHealthStore()
@@ -112,14 +113,24 @@ extension StepsReader {
         // A duplicate invocation must not close the reader already in progress.
         guard current(true) else { return .abandoned }
         func abandon() -> CapturedResult { pipeline.readFailed(ticket); return .abandoned }
-        func status(_ value: StepsSnapshotRetry.Status) -> CapturedResult {
-            current() ? .status(value) : abandon()
+        // Data protection can change during an SDK query. Defer when the
+        // device's protected data is unavailable instead of classifying it
+        // as a read denial. This is conservative; unlock/reconciliation is
+        // required, and no future OS wake is guaranteed.
+        func eligible() async -> Bool {
+            guard current() else { return false }
+            let accessible = await MainActor.run { UIApplication.shared.isProtectedDataAvailable }
+            return accessible && current()
         }
-        guard HKHealthStore.isHealthDataAvailable() else { return status(.unavailable) }
+        func status(_ value: StepsSnapshotRetry.Status) async -> CapturedResult {
+            await eligible() ? .status(value) : abandon()
+        }
+        guard await eligible() else { return abandon() }
+        guard HKHealthStore.isHealthDataAvailable() else { return await status(.unavailable) }
         var counts: [Int?] = []
         do {
             for window in ticket.windows {
-                guard current() else { return abandon() }
+                guard await eligible() else { return abandon() }
                 let end = ticket.queryEnd(window)
                 guard window.start < end else { counts.append(nil); continue }
                 let predicate = HKQuery.predicateForSamples(withStart:window.start,end:end,options:.strictStartDate)
@@ -140,11 +151,11 @@ extension StepsReader {
                 }
                 // The operation may have suspended during a scope or permission
                 // change. HealthKit hides read denial; never label it denied.
-                guard current() else { return abandon() }
+                guard await eligible() else { return abandon() }
                 counts.append(try StepsSnapshotRetry.integerCount(value))
             }
-            guard current() else { return abandon() }
-            guard counts.contains(where: { $0 != nil }) else { return status(.noReadableData) }
+            guard await eligible() else { return abandon() }
+            guard counts.contains(where: { $0 != nil }) else { return await status(.noReadableData) }
             try pipeline.completeRead(ticket,counts:counts,wall:wall(),mono:StepsContextHTTP.snapshotMono())
             return .staged
         } catch StepsBoundedQuery<Double?>.Failure.timedOut {
@@ -158,9 +169,9 @@ extension StepsReader {
             }
             if ns.domain==HKErrorDomain && [HKError.Code.errorHealthDataUnavailable.rawValue,
                                              HKError.Code.errorHealthDataRestricted.rawValue].contains(ns.code) {
-                return status(.unavailable)
+                return await status(.unavailable)
             }
-            return status(.error)
+            return await status(.error)
         }
     }
 }

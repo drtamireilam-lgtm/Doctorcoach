@@ -2,6 +2,7 @@ package com.doctorcoach.mobile
 
 import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.request.AggregateRequest
@@ -90,8 +91,23 @@ class StepsReader(private val context: Context) {
             pipeline.readFailed(ticket)
             return CapturedResult.Abandoned
         }
+        // This adapter is reserved for background reads. Foreground syncing
+        // continues through readDays even on devices without this feature.
+        // A missing/revoked background permission is not STEP read denial.
+        suspend fun eligible(): Boolean = try {
+            StepsBackgroundReadGate.allowed(
+                current = { current() },
+                feature = { available() &&
+                    client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) ==
+                        HealthConnectFeatures.FEATURE_STATUS_AVAILABLE },
+                permission = { HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND in
+                    client.permissionController.getGrantedPermissions() })
+        } catch (cancelled: CancellationException) {
+            abandon()
+            throw cancelled
+        }
         suspend fun status(value: StepsSnapshotRetry.Status): CapturedResult =
-            if (current()) CapturedResult.Status(value) else abandon()
+            if (eligible() && current()) CapturedResult.Status(value) else abandon()
         suspend fun permissionStatus(): StepsSnapshotRetry.Status? = when (availability()) {
             "provider-required" -> StepsSnapshotRetry.Status.PROVIDER_REQUIRED
             "unavailable" -> StepsSnapshotRetry.Status.UNAVAILABLE
@@ -100,24 +116,24 @@ class StepsReader(private val context: Context) {
         try {
             val counts = mutableListOf<Long?>()
             for (window in ticket.windows) {
-                if (!current()) return abandon()
+                if (!eligible()) return abandon()
                 permissionStatus()?.let { return status(it) }
-                if (!current()) return abandon()
+                if (!eligible()) return abandon()
                 val end = ticket.queryEnd(window)
                 if (window.start >= end) { counts.add(null); continue }
                 val aggregate = StepsBoundedRead.call {
                     client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL),
                         TimeRangeFilter.between(window.start, end)))
                 }
-                if (!current()) return abandon()
+                if (!eligible()) return abandon()
                 permissionStatus()?.let { return status(it) }
-                if (!current()) return abandon()
+                if (!eligible()) return abandon()
                 counts.add(StepsSnapshotRetry.validatedCount(aggregate[StepsRecord.COUNT_TOTAL]))
             }
             // Reject a partial stale snapshot after observed permission change.
-            if (!current()) return abandon()
+            if (!eligible()) return abandon()
             permissionStatus()?.let { return status(it) }
-            if (!current()) return abandon()
+            if (!eligible()) return abandon()
             if (counts.none { it != null }) return status(StepsSnapshotRetry.Status.NO_READABLE_DATA)
             pipeline.completeRead(ticket, counts, System.currentTimeMillis(), StepsContextHTTP.snapshotMono())
             return CapturedResult.Staged
@@ -129,7 +145,7 @@ class StepsReader(private val context: Context) {
         } catch (_: SecurityException) {
             // Only explicit current permission evidence may be labelled denial.
             // Background execution restriction is not necessarily read denial.
-            if (!current()) return abandon()
+            if (!eligible()) return abandon()
             return try {
                 status(permissionStatus() ?: StepsSnapshotRetry.Status.ERROR)
             } catch (cancelled: CancellationException) {
