@@ -5,28 +5,71 @@ import {invalidateNativeActivity,nativeActivityObservation,nativeActivityRequest
 import {useLanguage} from './language-provider';
 
 const subscribeNativeAvailability=()=>()=>{};
+class ActivityRequestError extends Error{
+ constructor(message:string,readonly status:number){super(message);}
+}
+function invalidateScope(scope:string){
+ // A disappearing native surface must not prevent clearing private UI state.
+ // The server independently checks accountScope and live authorization.
+ try{invalidateNativeActivity(scope);}catch{/* best-effort native cancellation */}
+}
 async function activityRequest(body?:unknown,clientId?:string,signal?:AbortSignal):Promise<ActivityFeed>{
  const response=await fetch('/api/activity'+(clientId?'?clientId='+encodeURIComponent(clientId):''),{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined,cache:'no-store',signal});
- const result=await response.json().catch(()=>null) as (ActivityFeed&{error?:string})|null;if(!response.ok||!result)throw new Error(result?.error??'Activity data is unavailable.');return result;
+ const result=await response.json().catch(()=>null) as (ActivityFeed&{error?:string})|null;if(!response.ok||!result)throw new ActivityRequestError(result?.error??'Activity data is unavailable.',response.status);return result;
 }
 const nativeLabels:Record<string,[string,string]>={unavailable:['פלטפורמת הבריאות אינה זמינה','Health platform unavailable'],'provider-required':['נדרשת התקנה או עדכון של Health Connect','Install or update Health Connect'],'permission-required':['נדרשת הרשאה בהגדרות הבריאות','Health permission required'],'no-readable-data':['לא התקבלו נתונים קריאים; בדקו הרשאות ומקורות','No readable data; check permissions and sources'],error:['הסנכרון לא הצליח','Sync failed'],connected:['מחובר','Connected'],no_readable_data:['לא התקבלו נתונים','No readable data'],disconnected:['מנותק','Disconnected'],awaiting_permission:['ממתין להרשאה','Awaiting permission'],awaiting_native_permission:['ממתין להרשאת המכשיר','Awaiting device permission'],not_connected:['לא מחובר','Not connected']};
 
-export function ActivityDashboard({clientId,expanded=false}:{clientId?:string;expanded?:boolean}){
+export function ActivityDashboard(props:{clientId?:string;expanded?:boolean}){
+ // A coach changing trainees must get a fresh component even when the viewer
+ // account and both trainee goal versions are identical.
+ return <ActivityDashboardView key={props.clientId===undefined?'self':'client:'+props.clientId} {...props}/>;
+}
+function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expanded?:boolean}){
  const {language}=useLanguage(),en=language==='en',t=(he:string,english:string)=>en?english:he;
- const [feed,setFeed]=useState<ActivityFeed|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[nativeState,setNativeState]=useState(''),[consent,setConsent]=useState(false);
+ const [feed,setFeed]=useState<ActivityFeed|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[nativeState,setNativeState]=useState(''),[consentScope,setConsentScope]=useState<string|null>(null);
  const nativeAvailable=useSyncExternalStore(subscribeNativeAvailability,()=>!!nativeActivityTransport(),()=>false);
  const current=useRef<ActivityFeed|null>(null),alive=useRef(true),lock=useRef(false),abort=useRef<AbortController|null>(null);
- const accept=useCallback((next:ActivityFeed)=>{if(!alive.current)return;if(current.current&&current.current.accountScope!==next.accountScope)invalidateNativeActivity(current.current.accountScope);current.current=next;setFeed(next);},[]);
- const reload=useCallback(async()=>{try{accept(await activityRequest(undefined,clientId));setError('');}catch(e){if(alive.current)setError((e as Error).message);}},[accept,clientId]);
+ const clearScope=useCallback(()=>{
+  const previous=current.current;current.current=null;setFeed(null);setConsentScope(null);setNativeState('');
+  if(previous&&!clientId)invalidateScope(previous.accountScope);
+ },[clientId]);
+ const accept=useCallback((next:ActivityFeed,controller:AbortController)=>{
+  if(!alive.current||controller.signal.aborted||abort.current!==controller)return false;
+  if(current.current&&current.current.accountScope!==next.accountScope)clearScope();
+  current.current=next;setFeed(next);return true;
+ },[clearScope]);
+ const failRequest=useCallback((e:unknown,controller:AbortController,nativeFailure=false)=>{
+  if(!alive.current||controller.signal.aborted)return;
+  if(e instanceof ActivityRequestError&&(e.status===401||e.status===403||e.status===409&&e.message==='Activity account changed'))clearScope();
+  else if(nativeFailure)setNativeState('error');
+  setError((e as Error).message);
+ },[clearScope]);
+ // Serialize refreshes alongside source/goal mutations and native reads. A
+ // delayed GET must not replace a newer private feed or reset a revision.
+ const begin=useCallback(()=>{
+  if(lock.current||!alive.current)return null;
+  lock.current=true;setBusy(true);setError('');const controller=new AbortController();abort.current=controller;return controller;
+ },[]);
+ const finish=useCallback((controller:AbortController)=>{
+  if(abort.current!==controller)return;abort.current=null;lock.current=false;if(alive.current)setBusy(false);
+ },[]);
+ const reload=useCallback(async()=>{
+  const controller=begin();if(!controller)return;
+  try{const next=await activityRequest(undefined,clientId,controller.signal);accept(next,controller);}
+  catch(e){failRequest(e,controller);}finally{finish(controller);}
+ },[accept,begin,clientId,failRequest,finish]);
  const mutate=async(body:Record<string,unknown>)=>{
-  if(lock.current||!current.current)return false;lock.current=true;setBusy(true);setError('');
-  try{accept(await activityRequest({...body,...(clientId&&body.action==='goal'?{clientId}:{}),accountScope:current.current.accountScope}));return true;}catch(e){if(alive.current)setError((e as Error).message);return false;}finally{lock.current=false;if(alive.current)setBusy(false);}
+  const saved=current.current;if(!saved)return false;const controller=begin();if(!controller)return false;
+  try{const next=await activityRequest({...body,...(clientId&&body.action==='goal'?{clientId}:{}),accountScope:saved.accountScope},undefined,controller.signal);
+   return accept(next,controller)&&next.accountScope===saved.accountScope;
+  }catch(e){failRequest(e,controller);return false;}finally{finish(controller);}
  };
- const synchronize=useCallback(async(connect=false)=>{
-  const saved=current.current;if(!saved||clientId||lock.current||!nativeActivityTransport()||!connect&&(!saved.connection||saved.connection.status==='disconnected'))return;
-  lock.current=true;setBusy(true);setError('');abort.current?.abort();const controller=new AbortController();abort.current=controller;
+ const synchronize=useCallback(async(connectScope?:string)=>{
+  const saved=current.current,connect=connectScope!==undefined;
+  if(!saved||clientId||!nativeActivityTransport()||connect&&connectScope!==saved.accountScope||!connect&&(!saved.connection||saved.connection.status==='disconnected'))return;
+  const controller=begin();if(!controller)return;
   try{
-   const fresh=await activityRequest(undefined,undefined,controller.signal);if(fresh.accountScope!==saved.accountScope){invalidateNativeActivity(saved.accountScope);accept(fresh);return;}
+   const fresh=await activityRequest(undefined,undefined,controller.signal);if(controller.signal.aborted)return;if(fresh.accountScope!==saved.accountScope){accept(fresh,controller);return;}
    await nativeActivityRequest({command:'bind',accountScope:fresh.accountScope},undefined,window,60000,controller.signal);
    const result=await nativeActivityRequest({command:connect?'connect':'sync',accountScope:fresh.accountScope,connection:fresh.connection?{id:fresh.connection.id,generation:fresh.connection.generation}:undefined,revision:(fresh.connection?.revision??0)+1},undefined,window,60000,controller.signal);
    if(!alive.current||controller.signal.aborted)return;
@@ -35,22 +78,33 @@ export function ActivityDashboard({clientId,expanded=false}:{clientId?:string;ex
    // A failed explicit attempt to connect a different platform must not
    // relabel the existing source's status or revoke its active grant.
    if(connect&&!observation&&fresh.connection?.platform!==result.platform)return;
-   if(connect&&observation){connected=await activityRequest({action:'connect',accountScope:fresh.accountScope,platform:observation.platform,timezone:observation.timezone,consent:true},undefined,controller.signal);accept(connected);}
+   if(connect&&observation){connected=await activityRequest({action:'connect',accountScope:fresh.accountScope,platform:observation.platform,timezone:observation.timezone,consent:true},undefined,controller.signal);if(!accept(connected,controller)||connected.accountScope!==fresh.accountScope)return;}
    if(!connected.connection||connected.connection.status==='disconnected')return;
    if(result.status!=='ok'){
-    accept(await activityRequest({action:'read-status',accountScope:connected.accountScope,connectionId:connected.connection.id,generation:connected.connection.generation,version:connected.connection.version,status:result.status},undefined,controller.signal));return;
+    accept(await activityRequest({action:'read-status',accountScope:connected.accountScope,connectionId:connected.connection.id,generation:connected.connection.generation,version:connected.connection.version,status:result.status},undefined,controller.signal),controller);return;
    }
-   if(observation){const updated=await activityRequest({action:'sync',accountScope:connected.accountScope,connectionId:connected.connection.id,generation:connected.connection.generation,revision:connected.connection.revision+1,timezone:observation.timezone,days:observation.days},undefined,controller.signal);accept(updated);}else accept(connected);
-  }catch(e){if(!controller.signal.aborted&&alive.current){setError((e as Error).message);setNativeState('error');}}
-  finally{lock.current=false;if(alive.current)setBusy(false);}
- },[accept,clientId]);
- useEffect(()=>{alive.current=true;const timer=setTimeout(()=>void reload(),0);return()=>{clearTimeout(timer);alive.current=false;abort.current?.abort();if(current.current)invalidateNativeActivity(current.current.accountScope);};},[reload]);
+   if(observation){const updated=await activityRequest({action:'sync',accountScope:connected.accountScope,connectionId:connected.connection.id,generation:connected.connection.generation,revision:connected.connection.revision+1,timezone:observation.timezone,days:observation.days},undefined,controller.signal);accept(updated,controller);}else accept(connected,controller);
+  }catch(e){failRequest(e,controller,true);}
+  finally{finish(controller);}
+ },[accept,begin,clientId,failRequest,finish]);
+ useEffect(()=>{alive.current=true;const timer=setTimeout(()=>void reload(),0);return()=>{clearTimeout(timer);alive.current=false;abort.current?.abort();abort.current=null;lock.current=false;if(current.current&&!clientId)invalidateScope(current.current.accountScope);};},[reload,clientId]);
  const scope=feed?.accountScope,connectionId=feed?.connection?.id;
  useEffect(()=>{if(scope&&connectionId&&!clientId){const timer=setTimeout(()=>void synchronize(),0);return()=>clearTimeout(timer);}},[scope,connectionId,clientId,synchronize]);
  // Re-read the OS aggregate after visible connectivity recovery. No health
  // payload is persisted in the browser, and the normal scope/revision gates
  // still apply. OS/network events are best effort; the timer is a fallback.
- useEffect(()=>{if(clientId)return;const open=()=>{if(document.visibilityState==='visible')void synchronize();};const timer=setInterval(open,300000);document.addEventListener('visibilitychange',open);window.addEventListener('online',open);return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',open);window.removeEventListener('online',open);};},[clientId,synchronize]);
+ useEffect(()=>{
+  const open=()=>{
+   if(document.visibilityState!=='visible')return;
+   const connection=current.current?.connection;
+   // Coach/PWA/disconnected views cannot read the OS, but still revalidate
+   // access on return and connectivity recovery instead of retaining stale data.
+   if(clientId||!nativeActivityTransport()||!connection||connection.status==='disconnected')void reload();
+   else void synchronize();
+  };
+  const timer=setInterval(open,300000);document.addEventListener('visibilitychange',open);window.addEventListener('online',open);
+  return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',open);window.removeEventListener('online',open);};
+ },[clientId,reload,synchronize]);
  const status=nativeState&&nativeState!=='ok'?nativeState:feed?.connection?.status??'not_connected',label=nativeLabels[status]?.[en?1:0]??status,steps=feed?.summary.today??null,target=feed?.goal?.dailyTarget??null;
  const display=(n:number|null)=>n===null?'—':new Intl.NumberFormat(en?'en-US':'he-IL').format(n);
  const days=feed?.days.slice().sort((a,b)=>b.date.localeCompare(a.date))??[];
@@ -63,13 +117,13 @@ export function ActivityDashboard({clientId,expanded=false}:{clientId?:string;ex
   <small>{t('סנכרון מוצלח אחרון','Last successful sync')}: {feed?.connection?.lastSyncAt?new Date(feed.connection.lastSyncAt).toLocaleString(en?'en-US':'he-IL'):'—'}</small>
   {['permission-required','provider-required','unavailable','error','no-readable-data','no_readable_data'].includes(status)&&<p className="care-muted">{t('סכומים שסונכרנו בעבר מוצגים עם זמן הסנכרון האחרון; הגישה הנוכחית אינה מאומתת.','Previously synced totals retain their last sync time; current read access is not confirmed.')}</p>}
   {feed?.connection&&<p className="care-muted">{feed.connection.platform==='healthkit'?'Apple Health':'Health Connect'} · {feed.connection.timezone}</p>}
-  {clientId&&feed&&<ActivityGoals key={feed.goal?.version??0} feed={feed} busy={busy} onSave={mutate}/>}
+  {clientId&&feed&&<ActivityGoals key={feed.accountScope+':'+(feed.goal?.version??0)} feed={feed} busy={busy} onSave={mutate}/>}
   {days.some(d=>d.boundaryChange)&&<p className="care-muted">{t('אזור הזמן השתנה. חלונות יום חופפים אינם מחוברים לסכום אחד.','Timezone changed. Overlapping day windows are not added together.')}</p>}
   {!clientId&&<details className="activity-settings"><summary>{t('חיבור, יעד ושיתוף','Connection, goals and sharing')}</summary>
    {!nativeAvailable&&<p>{t('סנכרון אוטומטי דורש את אפליקציית DoctorCoach למכשיר תומך. גרסת הדפדפן אינה יכולה לקרוא Apple Health או Health Connect.','Automatic sync requires the DoctorCoach mobile app on a supported device. The browser cannot read Apple Health or Health Connect.')}</p>}
-   <label className="activity-consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>{t('אני מאשר/ת קריאת סכומי צעדים יומיים בלבד. שיתוף למאמן דורש אישור נפרד.','I authorize reading daily step totals only. Coach sharing requires separate consent.')}</label>
-   <div className="care-actions"><button type="button" className="button primary" disabled={!nativeAvailable||!consent||busy||!feed} onClick={()=>void synchronize(true)}>{status==='provider-required'?t('התקנה או עדכון של Health Connect','Install or update Health Connect'):t('חיבור פלטפורמת הבריאות','Connect health platform')}</button><button type="button" className="button secondary" disabled={!nativeAvailable||busy||!feed?.connection||feed.connection.status==='disconnected'} onClick={()=>void synchronize()}>{t('סנכרון עכשיו','Sync now')}</button>{feed?.connection&&feed.connection.status!=='disconnected'&&<button type="button" className="text-button danger-text" disabled={busy} onClick={async()=>{const c=current.current?.connection;if(c&&await mutate({action:'disconnect',connectionId:c.id,generation:c.generation})){invalidateNativeActivity(current.current!.accountScope);setNativeState('');}}}>{t('ניתוק מקור הצעדים','Disconnect steps source')}</button>}</div>
-   {feed&&<><ActivityGoals key={feed.goal?.version??0} feed={feed} busy={busy} onSave={mutate}/><ActivitySharing key={JSON.stringify(feed.shares)} feed={feed} busy={busy} onSave={mutate}/></>}
+   <label className="activity-consent"><input type="checkbox" checked={!!feed&&consentScope===feed.accountScope} disabled={busy||!feed} onChange={e=>setConsentScope(e.target.checked?feed?.accountScope??null:null)}/>{t('אני מאשר/ת קריאת סכומי צעדים יומיים בלבד. שיתוף למאמן דורש אישור נפרד.','I authorize reading daily step totals only. Coach sharing requires separate consent.')}</label>
+   <div className="care-actions"><button type="button" className="button primary" disabled={!nativeAvailable||busy||!feed||consentScope!==feed.accountScope} onClick={()=>{if(consentScope)void synchronize(consentScope);}}>{status==='provider-required'?t('התקנה או עדכון של Health Connect','Install or update Health Connect'):t('חיבור פלטפורמת הבריאות','Connect health platform')}</button><button type="button" className="button secondary" disabled={!nativeAvailable||busy||!feed?.connection||feed.connection.status==='disconnected'} onClick={()=>void synchronize()}>{t('סנכרון עכשיו','Sync now')}</button>{feed?.connection&&feed.connection.status!=='disconnected'&&<button type="button" className="text-button danger-text" disabled={busy} onClick={async()=>{const c=current.current?.connection;if(c&&await mutate({action:'disconnect',connectionId:c.id,generation:c.generation})){if(current.current)invalidateScope(current.current.accountScope);setNativeState('');setConsentScope(null);}}}>{t('ניתוק מקור הצעדים','Disconnect steps source')}</button>}</div>
+   {feed&&<><ActivityGoals key={feed.accountScope+':'+(feed.goal?.version??0)} feed={feed} busy={busy} onSave={mutate}/><ActivitySharing key={feed.accountScope+':'+JSON.stringify(feed.shares)} feed={feed} busy={busy} onSave={mutate}/></>}
   </details>}
   {expanded&&<details open><summary>{t('מגמת 30 יום','30-day trend')}</summary>{!days.length?<p>{t('לא התקבלו נתונים','No data received')}</p>:<div className="table-scroll"><table className="weekly-table"><thead><tr><th>{t('תאריך','Date')}</th><th>{t('צעדים','Steps')}</th><th>{t('כיסוי','Coverage')}</th><th>{t('אזור זמן','Timezone')}</th></tr></thead><tbody>{days.map(d=><tr key={d.date+':'+d.timezone}><td>{d.date}</td><td>{display(d.steps)}</td><td>{d.partial?t('חלקי','Partial'):t('יום מלא','Full day')}</td><td>{d.timezone}</td></tr>)}</tbody></table></div>}</details>}
   {error&&<p className="care-error" role="alert">{en?error:'לא ניתן להשלים את הפעולה. בדקו את החיבור, ההרשאות והערכים, ורעננו לפני ניסיון נוסף.'}</p>}<button type="button" className="text-button" disabled={busy} onClick={()=>void reload()}>{t('רענון נתונים','Refresh data')}</button>
