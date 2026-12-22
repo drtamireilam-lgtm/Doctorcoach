@@ -197,6 +197,37 @@ try{
  ]),['error',null,0,0,2]);
  assert.equal(await reload.locator('[data-completed-summary],.dc-workout-sync-entry,.set-save').count(),0);
  console.log('PASS: restricted workspace stayed hidden after a successful bootstrap and denied replay. Both sets remain on device.');
+ // A second network change may finish before a queued PATCH reports failure.
+ const reconnectDuringReplay=()=>reload.evaluate(()=>{
+  window.dispatchEvent(new Event('offline'));
+  window.dispatchEvent(new Event('online'));
+  window.dispatchEvent(new Event('online'));
+ });
+ // Even if each failed request sees another reconnect, stop after one recheck.
+ const beforeReplay=reads;
+ let interruptions=0;
+ await reload.route('**/api/training',async route=>{
+  interruptions++;
+  await reconnectDuringReplay();
+  await route.abort('failed');
+ },{times:2});
+ await reload.evaluate(()=>window.__sync.refresh());
+ await reload.waitForFunction(()=>window.__sync.offline&&!window.__sync.busy,null,{timeout:8000});
+ assert.deepEqual([interruptions,reads-beforeReplay,writes],[2,2,0]);
+ assert.equal(await reload.evaluate(()=>window.__sync.queuedSets.length),2);
+ // Never resend directly. The returning connection can belong to a signed-out tab.
+ await reload.route('**/api/training',async route=>{
+  await reconnectDuringReplay();
+  await reload.route('**/api/training/bootstrap',r=>r.fulfill({status:401,json:{error:'signed out'}}),{times:1});
+  await route.abort('failed');
+ },{times:1});
+ await reload.evaluate(()=>window.__sync.refresh());
+ await reload.waitForFunction(()=>window.__sync.auth==='required'&&!window.__sync.busy,null,{timeout:8000});
+ assert.deepEqual(await reload.evaluate(async()=>[
+  window.__sync.feed.active,window.__sync.queuedSets.length,(await window.__cache.queuedWorkoutSets('client')).length
+ ]),[null,0,2]);
+ assert.equal(writes,0);
+ console.log('PASS: reconnect during replay rechecked sign-in before retrying either queued set.',language);
  // Start a second signed-in tab while the first replay is still in flight.
  // A competing replay must not submit or discard the first tab's queue.
  let resumeReplay;
@@ -204,7 +235,11 @@ try{
  const replayStarted=reload.waitForRequest(r=>r.url()===origin+'/api/training'&&r.method()==='PATCH');
  await reload.route('**/api/training',async route=>{
   await replayHeld;
-  await route.continue();
+  // The server received the first set but its reply never reached the tab.
+  const response=await route.fetch();
+  assert.equal(response.status(),200);
+  await reconnectDuringReplay();
+  await route.abort('failed');
  },{times:1});
  await reload.evaluate(()=>{window.replaying=window.__sync.refresh();});
  await replayStarted;
@@ -221,6 +256,11 @@ try{
   resumeReplay();
  }
  await reload.evaluate(()=>window.replaying);
+ // Require recovery by the original tab before the competing tab can help.
+ await reload.waitForFunction(()=>!window.__sync.busy&&!window.__sync.offline&&
+  window.__sync.queuedSets.length===0&&window.__sync.feed.active?.completedSets===2,null,{timeout:8000});
+ assert.equal(writes,2);
+ assert.equal(committedWrites,2);
  await competing.evaluate(()=>window.__sync.refresh());
  await competing.waitForFunction(()=>window.__sync.queuedSets.length===0&&window.__sync.feed.active.completedSets===2);
  await competing.close();

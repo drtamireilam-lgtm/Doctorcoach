@@ -205,7 +205,7 @@ export function useTraining() {
   const setConnection=useCallback((value:boolean)=>{offlineRef.current=value;setOffline(value);},[]);
   const replaceQueue=useCallback((value:QueuedSet[])=>{queueRef.current=value;setQueuedSets(value);},[]);
   const refreshInProgress=useRef(false);
-  const reconnectedDuring=useRef<number|null>(null);
+  const reconnectCount=useRef(0);
   const suspended=useRef(false);
   const [resumeStatus,setResumeStatus]=useState<'checking'|'retry'|null>(null);
   const [auth, setAuth] = useState<'loading'|'ready'|'required'|'error'>('loading');
@@ -272,14 +272,16 @@ export function useTraining() {
     refreshInProgress.current=true;
     const sequence=++refreshSequence.current;setRefreshing(true);
     let identityChecked=false;
-    try {
+    const reconnectedSince=(count:number)=>reconnectCount.current!==count&&sequence===refreshSequence.current&&
+      !suspended.current&&navigator.onLine&&document.visibilityState==='visible';
+    const load=async(allowReplayRecovery:boolean):Promise<boolean>=>{
       const deadline=offlineRef.current?3500:15000;
+      const beforeRead=reconnectCount.current;
       const read=()=>requestBootstrap(deadline,currentServer.current.ownerId);
       // The online event may arrive before the first GET rejects, when there
       // is no active workout yet to trigger offline recovery. Retry only the read.
       const {program:p,feed:rawFeed,logs,favorites:loadedFavorites}=await read().catch(error=>{
-        if(!(error instanceof ApiError)||error.status!==0||reconnectedDuring.current!==sequence||
-           sequence!==refreshSequence.current||suspended.current||!navigator.onLine||document.visibilityState!=='visible')throw error;
+        if(!(error instanceof ApiError)||error.status!==0||!reconnectedSince(beforeRead))throw error;
         return read();
       });
       if(sequence!==refreshSequence.current)return false;
@@ -297,6 +299,7 @@ export function useTraining() {
           if(sequence!==refreshSequence.current)return false;
           const pendingActive=active&&records.some(q=>q.sessionId===active.id);
           const unlocked=pendingActive&&(typeof navigator==='undefined'||!navigator.locks?.request);
+          let beforeWrite=reconnectCount.current;
           const replay=(entries:QueuedSet[])=>reconcileWorkoutQueue(owner,active,t.history,entries,
             async (payload,confirmed)=>{
               // Still acknowledge a matching receipt, even if access expired
@@ -308,6 +311,7 @@ export function useTraining() {
                 payload.autoNextLoad=await canAutofill(owner,confirmed,payload.exerciseId,payload.occurrenceId,payload.setIndex,!!unlocked,payload.trendSource);
                 if(sequence!==refreshSequence.current)throw new Error('Workout refresh superseded');
               }
+              beforeWrite=reconnectCount.current;
               try{return (await request<{session:TrainingSession}>('/api/training','PATCH',payload,undefined,owner)).session;}
               catch(error){
                 // A pre-reload write can commit after bootstrap. Let reconciliation
@@ -340,6 +344,9 @@ export function useTraining() {
             const remaining=unlocked?await queuedWorkoutSets(owner):result.remaining;
             if(sequence!==refreshSequence.current)return false;
             const disconnected=result.error instanceof ApiError&&result.error.status===0;
+            // A lost reply can hide a committed set. After releasing the write
+            // lock, recheck the account and receipts once before sending more.
+            if(disconnected&&allowReplayRecovery&&reconnectedSince(beforeWrite))return load(false);
             replaceQueue(remaining);setSyncIssue(result.conflicts.length>0||(!disconnected&&!!result.error));
             if(disconnected)setConnection(true);
           }
@@ -374,6 +381,9 @@ export function useTraining() {
       // A verified, still-active workout can be edited and submitted again.
       setFinishAttempt(old=>old&&(old.ownerId!==t.ownerId||t.active?.id===old.id)?null:old);
       const effectiveSplit=p.split??(p.items.some(i=>workoutDayId(i)!=='1')?{kind:'custom' as const,days:splitDays('custom',Math.max(...p.items.map(i=>Number(workoutDayId(i))))),version:0}:null);setSplit(effectiveSplit);setSelectedPlanDay(old=>effectiveSplit?.days.some(d=>d.id===old)?old:'1');setWorkoutPreference(p.workoutPreference);setPlan(p.items); setAccess(verifiedAccess); setFeed(t); setLegacy(logs); setFavorites(loadedFavorites); setAuth('ready'); return true;
+    };
+    try {
+      return await load(true);
     } catch (error) {
       if(sequence!==refreshSequence.current)return false;
       identityChecked=error instanceof ApiError&&(error.status===401||error.status===403);
@@ -434,7 +444,7 @@ export function useTraining() {
     // A persisted restore is a session boundary even if pagehide was missed.
     const restore=(event:PageTransitionEvent)=>{if(event.persisted){suspend();resume();}};
     const online=()=>{
-      if(refreshInProgress.current){reconnectedDuring.current=refreshSequence.current;return;}
+      if(refreshInProgress.current){++reconnectCount.current;return;}
       // The queue can be visible before the local save releases its lock.
       // Remember the reconnect so replay can start as soon as the save ends.
       if(lock.current&&offlineRef.current){setResumePending(true);return;}
