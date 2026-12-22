@@ -88,6 +88,29 @@ private final class Counter: @unchecked Sendable {
             }
             check(!seq.isActive && aborts.value==1 && socket.value==created.value)
         }
-        print("Synthetic context cancellation: \(checks) assertions passed (250 single-request + 100 staged concurrent races)")
+        let lease=StepsContextCancellation.ExecutionLease()
+        let exact=StepsContextCancellation(), replacement=StepsContextCancellation()
+        let exactCalls=Counter(), replacementCalls=Counter()
+        check(exact.attach { exactCalls.increment() })
+        check(replacement.attach { replacementCalls.increment() })
+        check(lease.bind(exact) && !lease.isCancelled)
+        check(!lease.bind(replacement) && replacementCalls.value==1 && exactCalls.value==0)
+        lease.cancel(); lease.cancel()
+        check(lease.isCancelled && exactCalls.value==1)
+        let nextLease=StepsContextCancellation.ExecutionLease(), nextAttempt=StepsContextCancellation()
+        check(nextLease.bind(nextAttempt))
+        check(!lease.bind(StepsContextCancellation()))
+        lease.cancel(); check(!nextAttempt.isCancelled)
+        nextLease.cancel(); check(nextAttempt.isCancelled)
+        for _ in 0..<100 {
+            let racingLease=StepsContextCancellation.ExecutionLease(), child=StepsContextCancellation(), socket=Counter()
+            DispatchQueue.concurrentPerform(iterations:3) { index in
+                if index==0 { _ = racingLease.bind(child) }
+                else if index==1 { _ = child.attach { socket.increment() } }
+                else { racingLease.cancel() }
+            }
+            check(racingLease.isCancelled && child.isCancelled && socket.value==1)
+        }
+        print("Synthetic context cancellation: \(checks) assertions passed (250 single-request + 100 staged + 100 execution-lease concurrent races)")
     }
 }

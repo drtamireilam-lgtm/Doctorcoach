@@ -34,6 +34,19 @@ final class StepsContextCancellation: @unchecked Sendable {
 
     var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
 
+    // Independent one-shot execution lease for a single background send,
+    // PROVIDED by the trusted native execution owner. The owner must cancel
+    // on OS expiration/stop and scope/consent loss. It grants no authority by
+    // itself: vault, current permission and exact attempt still govern it.
+    final class ExecutionLease: @unchecked Sendable {
+        private let gate = StepsContextCancellation()
+        func bind(_ exact: StepsContextCancellation) -> Bool {
+            gate.attach { exact.cancel() }
+        }
+        func cancel() { gate.cancel() }
+        var isCancelled: Bool { gate.isCancelled }
+    }
+
     // Only this sequence attaches to the lifecycle root. Every request uses
     // a separate one-shot child. Keep the exact issue invalidator armed even
     // after receipt acceptance, until the lifecycle owner cancels the root.

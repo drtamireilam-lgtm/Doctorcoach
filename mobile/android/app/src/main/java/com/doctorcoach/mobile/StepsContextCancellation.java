@@ -34,6 +34,16 @@ final class StepsContextCancellation {
 
     synchronized boolean isCancelled() { return cancelled; }
 
+    /** Independent one-shot execution lease for a single background send.
+     * Trusted native execution owner must cancel on OS stop/expiration and
+     * scope/consent loss. A lease is not grant or permission authority. */
+    static final class ExecutionLease {
+        private final StepsContextCancellation gate = new StepsContextCancellation();
+        boolean bind(StepsContextCancellation exact) { return gate.attach(exact::cancel); }
+        void cancel() { gate.cancel(); }
+        boolean isCancelled() { return gate.isCancelled(); }
+    }
+
     /** One foreground activation spans several single-use HTTP requests.
      * Only this sequence attaches to the lifecycle root. Each stage has its
      * own socket cancellation; a late stage or issue is aborted immediately.

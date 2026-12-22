@@ -135,3 +135,26 @@ test('dormant transport requires fresh execution eligibility for dispatch, ACK a
    assert.ok(read('../android/app/src/test/java/com/doctorcoach/mobile/StepsContextHTTPTest.kt').includes(name),name);
  }
 });
+
+test('dormant sends require a distinct one-shot native lifecycle lease and cancel the exact socket',()=>{
+ for (const [dir,ext,shell] of platforms) {
+   const http=read(dir+'StepsContextHTTP.'+(ext==='java'?'kt':'swift'));
+   const gate=read(dir+'StepsContextCancellation.'+ext);
+   assert.match(gate,/class ExecutionLease/);
+   assert.match(gate,/bind[\s\S]*?attach[\s\S]*?cancel/);
+   assert.match(http,/sendSnapshot[\s\S]*?execution: StepsContextCancellation\.ExecutionLease/);
+   assert.match(http,/sendStatus[\s\S]*?execution: StepsContextCancellation\.ExecutionLease/);
+   assert.equal((http.match(/execution\.bind\(attempt\.cancellation\)/g)||[]).length,2);
+   for (const send of ['sendSnapshot','sendStatus']) {
+      const body=http.slice(http.indexOf(' '+send+'('));
+      assert.ok(body.indexOf('vault.authorizeSnapshotDispatch(')<body.indexOf('execution.bind(attempt.cancellation)'),send);
+   }
+   assert.match(http,/requireDispatchEligibility[\s\S]*?execution\.(?:isCancelled\(\)|isCancelled)/);
+   assert.doesNotMatch(read(dir+shell),/ExecutionLease|sendSnapshot|sendStatus/);
+ }
+ for (const name of ['snapshot_lease_ended','snapshot_lease_probe_ended','snapshot_lease_wrong_scope','snapshot_lease_reused','snapshot_lease_cancel_active','status_lease_cancel_active']) {
+   assert.ok(read('./context_tls_fixture.py').includes(name),name);
+   assert.ok(read('./StepsContextHTTPTest.swift').includes(name),name);
+   assert.ok(read('../android/app/src/test/java/com/doctorcoach/mobile/StepsContextHTTPTest.kt').includes(name),name);
+ }
+});

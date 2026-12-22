@@ -95,6 +95,33 @@ public final class StepsContextCancellationTest {
             arm.start();next.start();stop.start();start.countDown();arm.join();next.join();stop.join();
             check(!seq.isActive() && aborts.get()==1 && socket.get()==created.get());
         }
-        System.out.println("Synthetic context cancellation: " + checks + " assertions passed (250 single-request + 100 staged thread races)");
+        // Execution owner is separate from the HTTP/socket gate. Closing an
+        // old lease cannot cancel a different attempt or reopen a closed one.
+        var lease=new StepsContextCancellation.ExecutionLease();
+        var exact=new StepsContextCancellation();var replacement=new StepsContextCancellation();
+        AtomicInteger exactCalls=new AtomicInteger(), replacementCalls=new AtomicInteger();
+        check(exact.attach(exactCalls::incrementAndGet));
+        check(replacement.attach(replacementCalls::incrementAndGet));
+        check(lease.bind(exact) && !lease.isCancelled());
+        check(!lease.bind(replacement) && replacementCalls.get()==1 && exactCalls.get()==0);
+        lease.cancel();lease.cancel();
+        check(lease.isCancelled() && exactCalls.get()==1);
+        var nextLease=new StepsContextCancellation.ExecutionLease();
+        var nextAttempt=new StepsContextCancellation();
+        check(nextLease.bind(nextAttempt));
+        check(!lease.bind(new StepsContextCancellation()));
+        lease.cancel();check(!nextAttempt.isCancelled());
+        nextLease.cancel();check(nextAttempt.isCancelled());
+        for(int i=0;i<100;i++){
+            var racingLease=new StepsContextCancellation.ExecutionLease();
+            var child=new StepsContextCancellation();AtomicInteger socket=new AtomicInteger();
+            CountDownLatch start=new CountDownLatch(1);
+            Thread bind=new Thread(()->{await(start);racingLease.bind(child);});
+            Thread attach=new Thread(()->{await(start);child.attach(socket::incrementAndGet);});
+            Thread stop=new Thread(()->{await(start);racingLease.cancel();});
+            bind.start();attach.start();stop.start();start.countDown();bind.join();attach.join();stop.join();
+            check(racingLease.isCancelled() && child.isCancelled() && socket.get()==1);
+        }
+        System.out.println("Synthetic context cancellation: " + checks + " assertions passed (250 single-request + 100 staged + 100 execution-lease thread races)");
     }
 }

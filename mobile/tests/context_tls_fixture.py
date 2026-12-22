@@ -39,10 +39,12 @@ SNAPSHOT_CASES = (
     "snapshot_retry_after", "snapshot_trailing", "snapshot_cancel_early", "snapshot_cancel_active",
     "snapshot_eligibility_denied", "snapshot_eligibility_stale", "snapshot_retry_eligibility_lost",
     "snapshot_retry_dispatch_lost", "snapshot_ack_eligibility_lost",
+    "snapshot_lease_ended", "snapshot_lease_probe_ended", "snapshot_lease_wrong_scope", "snapshot_lease_reused", "snapshot_lease_cancel_active",
 )
 STATUS_CASES = (
     "status_ok", "status_after_ack", "status_wrong_ack", "status_conflict", "status_retry_after",
     "status_redirect", "status_cookie", "status_cancel_early", "status_cancel_active", "status_eligibility_denied",
+    "status_lease_cancel_active",
 )
 CASES = (
     "ok", "max_exact", "redirect_same", "redirect_cross", "unauthorized",
@@ -214,12 +216,12 @@ def run(directory, platform, command):
                     status, headers["Location"] = 307, origin("sink") + STATUS
                 elif case == "status_cookie":
                     headers["Set-Cookie"] = "synthetic_poison=never-send; Secure; Path=/"
-                elif case == "status_cancel_active":
-                    (directory / "status-cancel-started").touch()
+                elif case in ("status_cancel_active", "status_lease_cancel_active"):
+                    (directory / ("status-lease-started" if case == "status_lease_cancel_active" else "status-cancel-started")).touch()
                     time.sleep(12)
             elif expected_path == SNAPSHOT:
                 data = b'{"revision":1}'
-                if case in ("snapshot_retry", "snapshot_retry_eligibility_lost", "snapshot_retry_dispatch_lost") and number == 2:
+                if case in ("snapshot_retry", "snapshot_retry_eligibility_lost", "snapshot_retry_dispatch_lost", "snapshot_lease_reused") and number == 2:
                     status, data = 503, b'{"error":"synthetic temporary failure"}'
                 elif case == "snapshot_wrong_ack":
                     data = b'{"revision":2}'
@@ -237,8 +239,8 @@ def run(directory, platform, command):
                     status, headers["Retry-After"] = 503, "0"
                 elif case == "snapshot_trailing":
                     data += b' '
-                elif case == "snapshot_cancel_active":
-                    (directory / "snapshot-cancel-started").touch()
+                elif case in ("snapshot_cancel_active", "snapshot_lease_cancel_active"):
+                    (directory / ("snapshot-lease-started" if case == "snapshot_lease_cancel_active" else "snapshot-cancel-started")).touch()
                     time.sleep(12)
             elif case == "max_exact":
                 data = body.ljust(2048, b" ")
@@ -303,12 +305,14 @@ def run(directory, platform, command):
             threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         manifest = directory / "origins.txt"
         manifest.write_text("".join(case + "=" + origin(case) + "\n" for case in CASES))
-        env = {**os.environ, "DC_STEPS_TLS_ORIGINS": str(manifest), "DC_STEPS_TLS_CANCEL_MARKER": str(directory / "cancel-started"), "DC_STEPS_TLS_SNAPSHOT_CANCEL_MARKER": str(directory / "snapshot-cancel-started"), "DC_STEPS_TLS_STATUS_CANCEL_MARKER": str(directory / "status-cancel-started")}
+        env = {**os.environ, "DC_STEPS_TLS_ORIGINS": str(manifest), "DC_STEPS_TLS_CANCEL_MARKER": str(directory / "cancel-started"), "DC_STEPS_TLS_SNAPSHOT_CANCEL_MARKER": str(directory / "snapshot-cancel-started"), "DC_STEPS_TLS_STATUS_CANCEL_MARKER": str(directory / "status-cancel-started"),
+               "DC_STEPS_TLS_SNAPSHOT_LEASE_MARKER": str(directory / "snapshot-lease-started"),
+               "DC_STEPS_TLS_STATUS_LEASE_MARKER": str(directory / "status-lease-started")}
         result = subprocess.run(command, env=env, timeout=240)
         expected = {case: 1 for case in CASES}
         expected.update(set_cookie=2, cancel_early=0, hostname_mismatch=0, sink=0)
         expected.update({case: 2 for case in SNAPSHOT_CASES})
-        expected.update(snapshot_retry=3, snapshot_cancel_early=1, snapshot_eligibility_denied=1, snapshot_eligibility_stale=1)
+        expected.update(snapshot_retry=3, snapshot_cancel_early=1, snapshot_eligibility_denied=1, snapshot_eligibility_stale=1, snapshot_lease_ended=1, snapshot_lease_probe_ended=1)
         expected.update({case: 2 for case in STATUS_CASES})
         expected.update(status_after_ack=3, status_cancel_early=1, status_eligibility_denied=1)
         expected.update(grant_cookie_mismatch=0, grant_wrong_origin=0, grant_expired=0, grant_revision_changed=0, grant_cancel_before=0, release_invalid_token=0, release_wrong_origin=0, release_retry=2, release_cleanup_retry=2, control_sequence=2)

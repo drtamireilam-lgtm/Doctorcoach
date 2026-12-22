@@ -206,8 +206,9 @@ class StepsContextHTTPTest {
                        val q: StepsSnapshotRetry, val network: StepsContextHTTP, val a: StepsSnapshotRetry.Attempt) {
             // Synthetic only: host TLS tests cannot observe real OS permissions.
             suspend fun send(attempt: StepsSnapshotRetry.Attempt = a,
+                             execution: StepsContextCancellation.ExecutionLease = StepsContextCancellation.ExecutionLease(),
                              eligibility: StepsDispatchEligibility = { current, counts -> counts && current() }) =
-                network.sendSnapshot(v, scope, q, attempt, eligibility)
+                network.sendSnapshot(v, scope, q, attempt, execution, eligibility)
         }
         fun wall() = System.currentTimeMillis()
         fun mono() = StepsContextHTTP.snapshotMono()
@@ -276,6 +277,61 @@ class StepsContextHTTPTest {
             assertTrue(name, state.v.prepareRelease(origins.getValue(name)) != null)
             assertTrue(name, state.v.snapshotRetry(state.scope, wall(), mono()) == null)
         }
+        // Simulated execution-owner stop independent of vault invalidation.
+        for (name in listOf("snapshot_lease_ended","snapshot_lease_probe_ended")) {
+            val state=snapshot(name)
+            val execution=StepsContextCancellation.ExecutionLease()
+            var probes=0
+            if (name=="snapshot_lease_ended") execution.cancel()
+            denied(name) {
+                state.send(execution=execution,eligibility={ current, counts ->
+                    assertTrue(name, counts && current())
+                    probes++
+                    delay(1)
+                    execution.cancel()
+                    true
+                })
+            }
+            assertEquals(name, if(name=="snapshot_lease_ended") 0 else 1, probes)
+            retired(state,name)
+        }
+        val wrongScope=snapshot("snapshot_lease_wrong_scope")
+        val scopedContext=grantContext("snapshot_lease_wrong_scope",version=2)
+        val other=StepsGrantVault.Scope.verified(scopedContext.origin,"synthetic-other-owner",
+            scopedContext.sessionHash,scopedContext.connectionId,scopedContext.generation)
+        val endedLease=StepsContextCancellation.ExecutionLease(); endedLease.cancel()
+        denied("snapshot_lease_wrong_scope") {
+            wrongScope.network.sendSnapshot(wrongScope.v,other,wrongScope.q,wrongScope.a,endedLease) { _,_ -> false }
+        }
+        assertTrue("wrong scope must not cancel exact attempt",!wrongScope.a.cancellation.isCancelled())
+        assertEquals(StepsContextHTTP.SnapshotResult.ACKNOWLEDGED,wrongScope.send())
+        val reused=snapshot("snapshot_lease_reused")
+        val usedLease=StepsContextCancellation.ExecutionLease()
+        assertEquals(StepsContextHTTP.SnapshotResult.RETRY_PENDING,reused.send(execution=usedLease))
+        delay(5100)
+        denied("snapshot_lease_reused") {
+            reused.send(requireNotNull(reused.q.beginAttempt(wall(),mono())),execution=usedLease)
+        }
+        retired(reused,"snapshot_lease_reused")
+        val leaseActive=snapshot("snapshot_lease_cancel_active")
+        val liveLease=StepsContextCancellation.ExecutionLease()
+        val leaseMarker=File(requireNotNull(System.getenv("DC_STEPS_TLS_SNAPSHOT_LEASE_MARKER")))
+        val leaseSending=async { denied("snapshot_lease_cancel_active") { leaseActive.send(execution=liveLease) } }
+        try {
+            val until=monotonic()+8000
+            while(!leaseMarker.exists()) {
+                assertTrue("lease snapshot never reached fixture",monotonic()<until)
+                delay(50)
+            }
+            val stop=monotonic()
+            liveLease.cancel()
+            leaseSending.await()
+            assertTrue("lease snapshot socket not cancelled",monotonic()-stop<8000)
+            retired(leaseActive,"snapshot_lease_cancel_active")
+        } finally {
+            liveLease.cancel()
+            leaseSending.cancel()
+        }
         val activeSnapshot = snapshot("snapshot_cancel_active")
         val snapshotMarker = File(requireNotNull(System.getenv("DC_STEPS_TLS_SNAPSHOT_CANCEL_MARKER")))
         val sending = async { denied("snapshot_cancel_active") { activeSnapshot.send() } }
@@ -304,13 +360,13 @@ class StepsContextHTTPTest {
                 val read=q.beginRead(java.time.ZoneId.of("America/North_Dakota/New_Salem"),wall(),mono())
                 q.completeRead(read,listOf(42L,0L,null,null,null,null,null),wall(),mono())
                 assertEquals(StepsContextHTTP.SnapshotResult.ACKNOWLEDGED,
-                    n.sendSnapshot(p.vault,scope,q,requireNotNull(q.beginAttempt(wall(),mono()))) { current, counts -> counts && current() })
+                    n.sendSnapshot(p.vault,scope,q,requireNotNull(q.beginAttempt(wall(),mono())), StepsContextCancellation.ExecutionLease()) { current, counts -> counts && current() })
             }
             val read=q.beginRead(java.time.ZoneId.of("UTC"),wall(),mono())
             return Snapshot(p.vault,scope,q,n,q.beginStatus(read,StepsSnapshotRetry.Status.PERMISSION_REQUIRED,wall(),mono()))
         }
-        suspend fun sendStatus(state: Snapshot, eligibility: StepsDispatchEligibility = { current, counts -> !counts && current() }) =
-            state.network.sendStatus(state.v,state.scope,state.q,state.a,eligibility)
+        suspend fun sendStatus(state: Snapshot, execution: StepsContextCancellation.ExecutionLease = StepsContextCancellation.ExecutionLease(), eligibility: StepsDispatchEligibility = { current, counts -> !counts && current() }) =
+            state.network.sendStatus(state.v,state.scope,state.q,state.a,execution,eligibility)
         fun statusRetired(state: Snapshot,name: String) {
             assertTrue(name,!state.q.usable(wall(),mono()))
             assertTrue(name,state.v.load(state.scope,wall())==null)
@@ -355,6 +411,25 @@ class StepsContextHTTPTest {
         } finally {
             activeStatus.v.invalidate()
             reporting.cancel()
+        }
+        val leaseStatus=statusState("status_lease_cancel_active")
+        val statusLease=StepsContextCancellation.ExecutionLease()
+        val statusLeaseMarker=File(requireNotNull(System.getenv("DC_STEPS_TLS_STATUS_LEASE_MARKER")))
+        val leaseReporting=async { denied("status_lease_cancel_active") { sendStatus(leaseStatus,execution=statusLease) } }
+        try {
+            val until=monotonic()+8000
+            while(!statusLeaseMarker.exists()) {
+                assertTrue("lease status never reached fixture",monotonic()<until)
+                delay(50)
+            }
+            val stop=monotonic()
+            statusLease.cancel()
+            leaseReporting.await()
+            assertTrue("lease status socket not cancelled",monotonic()-stop<8000)
+            statusRetired(leaseStatus,"status_lease_cancel_active")
+        } finally {
+            statusLease.cancel()
+            leaseReporting.cancel()
         }
         println("JVM actual OkHttp synthetic TLS terminal status cases passed")
         println("JVM actual OkHttp synthetic TLS snapshot cases passed")
