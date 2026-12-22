@@ -311,7 +311,8 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const queued=queuedAt(index);
   const pendingSync=!!queued;
   const serverConflict=queued&&controller.feed.ownerId&&matchQueuedSet(queued,controller.feed.ownerId,controller.feed.active)==='conflict';
-  const [discarding,setDiscarding]=useState(false),rowBusy=controller.busy||discarding||pendingSync;
+  // Hiding the account can dismiss the keyboard. Keep partial input under review until the trainee confirms it.
+  const [discarding,setDiscarding]=useState(false),rowBusy=controller.busy||controller.resumeStatus==='checking'||discarding||pendingSync;
   const [voiceSnapshot,setVoiceSnapshot]=useState(''),voiceSaving=useRef(false);
   const voiceOpen=!!voiceSnapshot,entryBusy=rowBusy||voiceOpen;
   const closeVoice=useCallback(()=>setVoiceSnapshot(''),[]);
