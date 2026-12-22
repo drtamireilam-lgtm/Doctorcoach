@@ -151,11 +151,11 @@ export function reconcileManualLoad<T extends SetResult>(saved:SetResult,draft:T
 }
 
 /** Merge server acknowledgement without losing locally edited fields. */
-export function mergeSetDraft(old:SetResult&{targetRpe:number|null},fresh:SetResult&{targetRpe:number|null},draft:SetResult&{targetRpe:number|null}){
+export function mergeSetDraft(old:SetResult&{targetRpe:number|null},fresh:SetResult&{targetRpe:number|null},draft:SetResult&{targetRpe:number|null},reviewActual=false){
  // A matching rep count can retire the cached draft before the open form
  // sees the report. Reconcile here too, before autosave can be armed.
- if(!old.done&&(fresh.done||fresh.actualRpe!=null)){
-  const record={base:{...setDraftFields(old),done:old.done},fields:setDraftFields(draft)};
+ if(reviewActual||(!old.done&&(fresh.done||fresh.actualRpe!=null))){
+  const record={base:{...setDraftFields(old),done:old.done},fields:setDraftFields(draft),reviewActual};
   return {...recoveredSetFields(record,fresh),done:fresh.done};
  }
  draft=reconcileManualLoad(fresh,draft);

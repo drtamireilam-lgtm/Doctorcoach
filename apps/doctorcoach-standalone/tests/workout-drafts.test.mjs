@@ -349,3 +349,31 @@ test('a mounted form and cached draft discard the same provisional weight on rec
  assert.deepEqual(api.recoveredSetFields(draft,base),draft.fields);
  assert.equal(api.recoveredSetFields(draft,{...fresh,actualRpe:null,weightSource:'manual'}).weight,21);
 });
+
+test('interrupted effort does not claim the suggested load or reps on another device',async()=>{
+ const {mergeSetDraft}=await import('../lib/set-load.ts');
+ const base={...saved,amount:8,weight:105,weightSource:'automatic'};
+ const edit={...base,actualRpe:9};
+ const draft=api.makeWorkoutDraft(context,base,edit,undefined,false,undefined,{reviewActual:true});
+ for(const done of [false,true])for(const actualRpe of [9,9.5]){
+  const fresh={...base,amount:7,weight:96.375,weightSource:'manual',actualRpe,painDuring:3,done};
+  const expected={...fresh,actualRpe:9};
+  assert.deepEqual(api.recoveredSetFields(draft,fresh),api.setDraftFields(expected));
+  assert.deepEqual(mergeSetDraft(base,fresh,edit,true),expected);
+  assert.equal(api.draftRecovery(draft,context,fresh),actualRpe===9?'synced':'conflict');
+ }
+});
+
+test('independent rep and manual edits survive effort review but an estimate yields to a recorded weight',()=>{
+ const base={...saved,weightSource:'automatic'};
+ for(const weightSource of ['manual','automatic']){
+  const edit={...base,weightSource,amount:8,weight:22.5,actualRpe:9};
+  const draft=api.makeWorkoutDraft(context,base,edit,undefined,false,undefined,{reviewActual:true});
+  assert.deepEqual(api.recoveredSetFields(draft,base),draft.fields);
+  for(const remote of [{weightSource:'manual'},{done:true},{actualRpe:9.5}]){
+   const fresh={...base,weight:19,...remote};
+   const expected=weightSource==='manual'?edit:{...fresh,actualRpe:9,amount:8};
+   assert.deepEqual(api.recoveredSetFields(draft,fresh),api.setDraftFields(expected));
+  }
+ }
+});

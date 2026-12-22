@@ -319,12 +319,13 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const fresh={...saved,targetRpe:savedTarget};
   const [base,setBase]=useState(fresh);
   const [edits,setDraft]=useState(fresh);
+  const [review,setReview]=useState<SetDraftReview & {inputsChecked?:boolean}>({});
   // Reconcile before committing effects. A slow paint after removing a queued
   // result must never arm autosave with that result's discarded fields.
   const changed=(value:typeof fresh)=>draftWeightChanged(saved,value)||value.amount!==saved.amount||
     (value.actualRpe??null)!==(saved.actualRpe??null)||(value.painDuring??null)!==(saved.painDuring??null)||value.targetRpe!==savedTarget;
   const refresh=base.done!==saved.done||changed(base);
-  const draft=refresh?mergeSetDraft(base,fresh,edits):edits;
+  const draft=refresh?mergeSetDraft(base,fresh,edits,review.reviewActual):edits;
   if(refresh){setBase(fresh);setDraft(draft);}
   const targetInput=useSetEffortInput(draft.targetRpe,item.effortScale,
     (targetRpe,typing)=>recalculateDraft({...draft,targetRpe},incoming.enabled,false,{...review,reviewTarget:typing}),
@@ -333,7 +334,8 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const actualInput=useSetEffortInput(draft.actualRpe,item.effortScale,
     (actualRpe,typing)=>editActual(actualRpe,typing),
     ()=>editDraft(draft,targetInput.blocked,true),
-    ()=>{if(review.reviewActual)editActual(draft.actualRpe??null,false);});
+    // Reconnect can disable the focused input. Its blur is not confirmation.
+    ()=>{if(!entryBusy&&review.reviewActual)editActual(draft.actualRpe??null,false);});
   // Reload drops partial digits. Explicitly restore just that field, leaving
   // any other interrupted input blocked and keeping manual draft edits.
   function restoreEffort(field:'target'|'actual'){
@@ -359,7 +361,6 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   // The first independent target can apply to every untouched set.
   // Even an open set with a saved actual effort locks its load against earlier corrections.
   // Keep the draft recoverable, including the need to review an interrupted edit.
-  const [review,setReview]=useState<SetDraftReview & {inputsChecked?:boolean}>({});
   const typingAmount=useRef(false);
   // Keep invalid text on screen, but cache a missing amount for re-entry.
   // Never recover a numeric prefix or let it change the next load.

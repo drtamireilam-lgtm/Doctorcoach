@@ -68,20 +68,22 @@ function validFields(value:unknown) {
  return value.weightSource===undefined||value.weightSource==='manual'||value.weightSource==='automatic';
 }
 // Older drafts have only their original baseline and possibly a pain marker.
-export function recoveredSetFields(record:Pick<CachedSetDraft,'base'|'fields'> & DraftEdits,saved:Partial<SetResult>&{targetRpe?:number|null}):SetDraftFields {
+export function recoveredSetFields(record:Pick<CachedSetDraft,'base'|'fields'|'reviewActual'> & DraftEdits,saved:Partial<SetResult>&{targetRpe?:number|null}):SetDraftFields {
  const {base,fields}=record;
  const edits=draftEdits(base,fields);
  for(const key of editKeys)edits[key]=record[key]??edits[key];
  const merged=setDraftFields(saved);
- // Keep the load and rep count that accompanied a new local effort report.
- const reported=edits.actualEdited&&fields.actualRpe!=null;
+ // Only confirmed effort binds the weight and reps to the report.
+ // Keep a pending digit for review without claiming the rest of the set.
+ const reported=edits.actualEdited&&fields.actualRpe!=null&&!record.reviewActual;
  if(reported||edits.amountEdited)merged.amount=fields.amount;
  if(edits.actualEdited)merged.actualRpe=fields.actualRpe;
  if(edits.painEdited)merged.painDuring=fields.painDuring??null;
  if(!saved.done&&edits.targetEdited)merged.targetRpe=fields.targetRpe;
  // A preview cannot replace a recorded load or a manual choice.
- const preview=fields.weightSource==='automatic'&&fields.actualRpe==null;
- const allowPreview=!saved.done&&merged.actualRpe==null&&saved.weightSource!=='manual';
+ const preview=fields.weightSource==='automatic'&&(fields.actualRpe==null||record.reviewActual);
+ const loadEffort=record.reviewActual?saved.actualRpe:merged.actualRpe;
+ const allowPreview=!saved.done&&loadEffort==null&&saved.weightSource!=='manual';
  if(reported||(edits.weightEdited&&(!preview||allowPreview))){
   merged.weight=fields.weight;
   merged.weightSource=fields.weightSource;
@@ -105,7 +107,7 @@ export function draftRecovery(record:unknown,context:SetDraftContext,saved:Parti
   edits[key]=value;
  }
  if(!record.incompleteEffort){
-  const desired=recoveredSetFields({base,fields,...edits},saved);
+  const desired=recoveredSetFields({base,fields,...edits,reviewActual:record.reviewActual===true},saved);
   if(sameDraftFields(desired,saved))return 'synced';
  }
  return base.done===saved.done&&sameDraftFields(base,saved)?'restore':'conflict';

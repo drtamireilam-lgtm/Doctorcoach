@@ -2228,7 +2228,7 @@ try{
   console.log('PASS: three offline sets synced once with the fourth load intact after reload.',language);
  }
  // A correction on the preceding set can invalidate an unsaved preview.
- for(const correction of ['effort','offline','pain','alternating','remote manual','remote pain','remote effort','remote refresh','remote confirm','remote equal','typed reps','typed target','tap reps','tap manual','tap offline reps','tap offline target','tap offline manual','local reps','local target','local manual','remote completion','matching completion']){
+ for(const correction of ['effort','offline','pain','alternating','remote manual','remote pain','remote effort','remote refresh','remote confirm','remote equal','typed reps','typed target','tap reps','tap manual','tap offline reps','tap offline target','tap offline manual','prefix reload','prefix mounted','prefix same reload','prefix same mounted','local reps','local target','local manual','remote completion','matching completion']){
   const prior=(await f.training.feed(client.userId)).active;
   if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
   program.items=[{...prescription,weight:100}];
@@ -2314,6 +2314,49 @@ try{
    continue;
   }
   assert.equal(await weight.inputValue(),'105');
+  if(correction.startsWith('prefix ')){
+   // Leave the actual effort focused offline. The 9 could still become 9.5.
+   const inputs=second.locator('.smart-set-fields input:not([type=range])'),actual=inputs.nth(3);
+   const mounted=correction.includes('mounted'),same=correction.includes('same');
+   await device.setOffline(true);
+   await entry.waitForFunction(()=>window.__sync.offline);
+   await actual.fill('9');
+   await entry.waitForFunction(async()=>{
+    const {ownerId,active}=window.__sync.feed;
+    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.reviewActual);
+   },null,{timeout:5000});
+   if(!mounted)await entry.goto('about:blank');
+   const current=(await f.training.feed(client.userId)).active;
+   await f.training.patch(client.userId,{id:current.id,version:current.version,action:'set',exerciseId,occurrenceId,
+    setIndex:1,amount:7,weight:96.375,weightSource:'manual',actualRpe:same?9:9.5,done:true,painDuring:3});
+   await device.setOffline(false);
+   if(!mounted)await entry.goto(origin+'/?guide&lang='+language);
+   await entry.waitForFunction(()=>window.__sync?.feed.active?.completedSets===2&&!window.__sync.busy,null,{timeout:6000});
+   await entry.waitForTimeout(1400);
+   assert.equal(writes,before);
+   assert.deepEqual(await inputs.evaluateAll(els=>els.map(el=>el.value)),['96.375','7','8','9']);
+   if(same){
+    assert.ok(await second.locator('.set-edit').isEnabled());
+    assert.ok(!await second.locator('.set-save').isVisible());
+   }else{
+    await actual.fill('8.5');await actual.blur();
+    await entry.waitForTimeout(1200);
+    assert.equal(writes,before);
+    await second.locator('.set-save').tap({timeout:5000});
+    await entry.waitForFunction(()=>window.__sync?.feed.active?.items[0].results[1].actualRpe===8.5&&!window.__sync.busy,null,{timeout:5000});
+   }
+   await entry.waitForFunction(async()=>{
+    const {ownerId,active}=window.__sync.feed;
+    return !window.__workoutDirty&&!(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
+   },null,{timeout:5000});
+   await entry.reload();await settled();
+   const result=(await f.training.feed(client.userId)).active.items[0].results[1];
+   assert.deepEqual([writes-before,result.amount,result.weight,result.weightSource,result.actualRpe,result.painDuring,result.done],
+    [same?0:1,7,96.375,'manual',same?9:8.5,3,true]);
+   await device.close();
+   console.log('PASS interrupted effort keeps the manual result',correction);
+   continue;
+  }
   if(correction.startsWith('local ')){
    // Leave before blur, with no change from another device.
    const target=correction==='local target',manual=correction==='local manual';
