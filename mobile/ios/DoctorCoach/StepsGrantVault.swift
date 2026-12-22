@@ -277,6 +277,15 @@ final class StepsGrantVault {
         }
         return retry
     }
+    // Reject a stale pipeline identity before evaluating the active grant.
+    // An obsolete read must not invalidate a replacement activation.
+    func checkSnapshotRead(expected: Scope, pipeline: StepsSnapshotRetry, ticket: StepsSnapshotRetry.Read,
+                           claim: Bool, wall: Int64, mono: Int64) throws -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard retry === pipeline, let active, expected.digest==active.scope.digest else { return false }
+        guard try snapshotRetry(expected:expected,wall:wall,mono:mono) === pipeline else { return false }
+        return claim ? pipeline.claimRead(ticket,wall:wall,mono:mono) : pipeline.readLive(ticket,wall:wall,mono:mono)
+    }
     final class SnapshotDispatch: CustomStringConvertible, CustomDebugStringConvertible {
         private var token: String?
         private let originHash: String

@@ -73,3 +73,74 @@ final class StepsReader {
         store.disableBackgroundDelivery(for: steps) { _, _ in }
     }
 }
+
+// Dormant native-only adapter. No prompt, observer, scheduler, storage or
+// transport. The future caller must establish current authenticated scope,
+// app consent, authorized execution context and independently check the
+// capability again before dispatch. Only this exact ticket is staged.
+extension StepsReader {
+    enum CapturedResult {
+        case staged
+        case status(StepsSnapshotRetry.Status)
+        // Cancellation, stale scope or a locked protected database: no
+        // terminal status report or false zero. Release/reconcile separately.
+        case abandoned
+    }
+
+    func readCaptured(vault: StepsGrantVault, scope: StepsGrantVault.Scope,
+                      pipeline: StepsSnapshotRetry, ticket: StepsSnapshotRetry.Read) async -> CapturedResult {
+        func wall() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+        func current(_ claim: Bool = false) -> Bool {
+            guard !Task.isCancelled else { return false }
+            return (try? vault.checkSnapshotRead(expected:scope,pipeline:pipeline,ticket:ticket,
+                                                 claim:claim,wall:wall(),mono:StepsContextHTTP.snapshotMono())) == true
+        }
+        // A duplicate invocation must not close the reader already in progress.
+        guard current(true) else { return .abandoned }
+        func abandon() -> CapturedResult { pipeline.readFailed(ticket); return .abandoned }
+        func status(_ value: StepsSnapshotRetry.Status) -> CapturedResult {
+            current() ? .status(value) : abandon()
+        }
+        guard HKHealthStore.isHealthDataAvailable() else { return status(.unavailable) }
+        var counts: [Int?] = []
+        do {
+            for window in ticket.windows {
+                guard current() else { return abandon() }
+                let end = ticket.queryEnd(window)
+                guard window.start < end else { counts.append(nil); continue }
+                let predicate = HKQuery.predicateForSamples(withStart:window.start,end:end,options:.strictStartDate)
+                let value: Double? = try await withCheckedThrowingContinuation { continuation in
+                    let query = HKStatisticsQuery(quantityType:steps,quantitySamplePredicate:predicate,options:.cumulativeSum) { _,result,error in
+                        if let error {
+                            let ns=error as NSError
+                            if ns.domain==HKErrorDomain && ns.code==HKError.Code.errorNoData.rawValue {
+                                continuation.resume(returning:nil)
+                            } else { continuation.resume(throwing:error) }
+                        } else {
+                            continuation.resume(returning:result?.sumQuantity()?.doubleValue(for:.count()))
+                        }
+                    }
+                    store.execute(query)
+                }
+                // The operation may have suspended during a scope or permission
+                // change. HealthKit hides read denial; never label it denied.
+                guard current() else { return abandon() }
+                counts.append(try StepsSnapshotRetry.integerCount(value))
+            }
+            guard current() else { return abandon() }
+            guard counts.contains(where: { $0 != nil }) else { return status(.noReadableData) }
+            try pipeline.completeRead(ticket,counts:counts,wall:wall(),mono:StepsContextHTTP.snapshotMono())
+            return .staged
+        } catch {
+            let ns=error as NSError
+            if Task.isCancelled || (ns.domain==HKErrorDomain && ns.code==HKError.Code.errorDatabaseInaccessible.rawValue) {
+                return abandon()
+            }
+            if ns.domain==HKErrorDomain && [HKError.Code.errorHealthDataUnavailable.rawValue,
+                                             HKError.Code.errorHealthDataRestricted.rawValue].contains(ns.code) {
+                return status(.unavailable)
+            }
+            return status(.error)
+        }
+    }
+}

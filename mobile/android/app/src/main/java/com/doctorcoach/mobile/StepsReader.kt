@@ -11,6 +11,9 @@ import java.time.Instant
 import java.time.format.DateTimeFormatterBuilder
 import org.json.JSONObject
 import org.json.JSONArray
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 class StepsReader(private val context: Context) {
     val permissions = setOf(HealthPermission.getReadPermission(StepsRecord::class))
@@ -46,5 +49,78 @@ class StepsReader(private val context: Context) {
                 .put("provenance", JSONArray().put("health-connect:platform-aggregate")))
         }
         return days
+    }
+
+    // Dormant native-only adapter: no prompt, scheduler, persistence or
+    // transport. A future caller must independently verify background
+    // execution eligibility/lifecycle, current account and consent.
+    internal sealed class CapturedResult {
+        object Staged : CapturedResult()
+        class Status(val value: StepsSnapshotRetry.Status) : CapturedResult()
+        object Abandoned : CapturedResult()
+    }
+
+    internal suspend fun readCaptured(vault: StepsGrantVault, scope: StepsGrantVault.Scope,
+                                      pipeline: StepsSnapshotRetry, ticket: StepsSnapshotRetry.Read): CapturedResult {
+        suspend fun current(claim: Boolean = false): Boolean {
+            return try {
+                currentCoroutineContext().ensureActive()
+                vault.checkSnapshotRead(scope, pipeline, ticket, claim,
+                    System.currentTimeMillis(), StepsContextHTTP.snapshotMono())
+            } catch (cancelled: CancellationException) {
+                if (!claim) pipeline.readFailed(ticket)
+                throw cancelled
+            } catch (_: Exception) { false }
+        }
+        // Do not close the existing reader if this is a duplicate invocation.
+        if (!current(true)) return CapturedResult.Abandoned
+        fun abandon(): CapturedResult {
+            pipeline.readFailed(ticket)
+            return CapturedResult.Abandoned
+        }
+        suspend fun status(value: StepsSnapshotRetry.Status): CapturedResult =
+            if (current()) CapturedResult.Status(value) else abandon()
+        suspend fun permissionStatus(): StepsSnapshotRetry.Status? = when (availability()) {
+            "provider-required" -> StepsSnapshotRetry.Status.PROVIDER_REQUIRED
+            "unavailable" -> StepsSnapshotRetry.Status.UNAVAILABLE
+            else -> if (authorized()) null else StepsSnapshotRetry.Status.PERMISSION_REQUIRED
+        }
+        try {
+            val counts = mutableListOf<Long?>()
+            for (window in ticket.windows) {
+                if (!current()) return abandon()
+                permissionStatus()?.let { return status(it) }
+                if (!current()) return abandon()
+                val end = ticket.queryEnd(window)
+                if (window.start >= end) { counts.add(null); continue }
+                val aggregate = client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL),
+                    TimeRangeFilter.between(window.start, end)))
+                if (!current()) return abandon()
+                permissionStatus()?.let { return status(it) }
+                if (!current()) return abandon()
+                counts.add(StepsSnapshotRetry.validatedCount(aggregate[StepsRecord.COUNT_TOTAL]))
+            }
+            // Reject a partial stale snapshot after observed permission change.
+            if (!current()) return abandon()
+            permissionStatus()?.let { return status(it) }
+            if (!current()) return abandon()
+            if (counts.none { it != null }) return status(StepsSnapshotRetry.Status.NO_READABLE_DATA)
+            pipeline.completeRead(ticket, counts, System.currentTimeMillis(), StepsContextHTTP.snapshotMono())
+            return CapturedResult.Staged
+        } catch (cancelled: CancellationException) {
+            abandon()
+            throw cancelled
+        } catch (_: SecurityException) {
+            // Only explicit current permission evidence may be labelled denial.
+            // Background execution restriction is not necessarily read denial.
+            if (!current()) return abandon()
+            return try {
+                status(permissionStatus() ?: StepsSnapshotRetry.Status.ERROR)
+            } catch (cancelled: CancellationException) {
+                abandon(); throw cancelled
+            } catch (_: Exception) { abandon() }
+        } catch (_: Exception) {
+            return status(StepsSnapshotRetry.Status.ERROR)
+        }
     }
 }

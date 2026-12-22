@@ -126,6 +126,11 @@ public final class StepsGrantVaultPolicy {
         check(q!=null && q==v.snapshotRetry(owner,NOW,1000));
         var read=q.beginRead(java.time.ZoneId.of("Asia/Jerusalem"),NOW,1000);
         check(read.revision==4);
+        check(!v.checkSnapshotRead(owner,q,read,false,NOW,1000));
+        check(v.checkSnapshotRead(owner,q,read,true,NOW,1000));
+        check(!v.checkSnapshotRead(owner,q,read,true,NOW,1000));
+        check(!v.checkSnapshotRead(other,q,read,false,NOW,1000));
+        check(v.checkSnapshotRead(owner,q,read,false,NOW,1000));
         var counts=new java.util.ArrayList<Long>(java.util.Collections.nCopies(read.windows.size(),null));
         counts.set(0,42L);
         var journal=m.bytes.clone(); q.completeRead(read,counts,NOW+1,1001);
@@ -159,6 +164,11 @@ public final class StepsGrantVaultPolicy {
         finish(v,next,false,issue(next,2,NOW+1000,NOW),NOW);
         var newQ=v.snapshotRetry(owner,NOW,1000);
         check(newQ!=q);
+        var newRead=newQ.beginRead(java.time.ZoneId.of("Asia/Jerusalem"),NOW,1000);
+        check(v.checkSnapshotRead(owner,newQ,newRead,true,NOW,1000));
+        check(!v.checkSnapshotRead(other,q,read,false,NOW,1000));
+        check(!v.checkSnapshotRead(owner,newQ,read,false,NOW,1000));
+        check(v.checkSnapshotRead(owner,newQ,newRead,false,NOW,1000));
         denied(()->v.authorizeSnapshotDispatch(owner,q,b,ORIGIN,NOW,1000));
         v.invalidate();
         check(!newQ.usable(NOW,1000) && v.snapshotRetry(owner,NOW,1000)==null);

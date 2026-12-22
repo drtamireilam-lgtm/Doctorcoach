@@ -369,6 +369,11 @@ import CryptoKit
             check(try sv.snapshotRetry(expected:owner,wall:now,mono:1000) === sq)
             let sr=try sq.beginRead(zone:TimeZone(identifier:"Asia/Jerusalem")!,wall:now,mono:1000)
             check(sr.revision==4)
+            check(try !sv.checkSnapshotRead(expected:owner,pipeline:sq,ticket:sr,claim:false,wall:now,mono:1000))
+            check(try sv.checkSnapshotRead(expected:owner,pipeline:sq,ticket:sr,claim:true,wall:now,mono:1000))
+            check(try !sv.checkSnapshotRead(expected:owner,pipeline:sq,ticket:sr,claim:true,wall:now,mono:1000))
+            check(try !sv.checkSnapshotRead(expected:other,pipeline:sq,ticket:sr,claim:false,wall:now,mono:1000))
+            check(try sv.checkSnapshotRead(expected:owner,pipeline:sq,ticket:sr,claim:false,wall:now,mono:1000))
             var sc=Array<Int?>(repeating:nil,count:sr.windows.count);sc[0]=42
             let journal=sm.bytes
             try sq.completeRead(sr,counts:sc,wall:now+1,mono:1001)
@@ -395,6 +400,11 @@ import CryptoKit
             try finish(sv,replacement,false,issue(replacement,2,now+1000),now)
             let replacementQ=try sv.snapshotRetry(expected:owner,wall:now,mono:1000)!
             check(replacementQ !== sq)
+            let replacementRead=try replacementQ.beginRead(zone:TimeZone(identifier:"Asia/Jerusalem")!,wall:now,mono:1000)
+            check(try sv.checkSnapshotRead(expected:owner,pipeline:replacementQ,ticket:replacementRead,claim:true,wall:now,mono:1000))
+            check(try !sv.checkSnapshotRead(expected:other,pipeline:sq,ticket:sr,claim:false,wall:now,mono:1000))
+            check(try !sv.checkSnapshotRead(expected:owner,pipeline:replacementQ,ticket:sr,claim:false,wall:now,mono:1000))
+            check(try sv.checkSnapshotRead(expected:owner,pipeline:replacementQ,ticket:replacementRead,claim:false,wall:now,mono:1000))
             denied { _=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:sq,attempt:sb,origin:origin,wall:now,mono:1000) }
             sv.invalidate()
             check(try !replacementQ.usable(wall:now,mono:1000) && sv.snapshotRetry(expected:owner,wall:now,mono:1000)==nil)

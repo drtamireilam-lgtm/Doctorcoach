@@ -19,6 +19,7 @@ final class StepsSnapshotRetry {
     private var flight: Attempt?
     private var statusAttempt: Attempt? // inert identity of exact terminal ticket
     private var dispatched = false
+    private var readerClaimed = false
 
     init(revision: Int, issuedAt: Int64, expiry: Int64) throws {
         guard (0..<2147483647).contains(revision), issuedAt >= 0,
@@ -36,6 +37,7 @@ final class StepsSnapshotRetry {
             self.revision=revision; self.zone=zone; self.wall=wall; self.mono=mono
             self.observedAt=Date(timeIntervalSince1970:Double(wall)/1000); self.windows=windows
         }
+        func queryEnd(_ window: StepsDayWindows.Window) -> Date { min(window.end, observedAt) }
         var description: String { "Steps read (redacted)" }
         var debugDescription: String { description }
     }
@@ -77,6 +79,24 @@ final class StepsSnapshotRetry {
             let ticket=Read(revision:revision+1,zone:zone,wall:wall,mono:mono,windows:windows)
             read=ticket; return ticket
         } catch { close(); throw Failure.invalid }
+    }
+    // One native reader per exact ticket. A callback cannot re-open a
+    // staged, retired or replacement read.
+    func claimRead(_ ticket: Read, wall: Int64, mono: Int64) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard read === ticket, !readerClaimed, pending == nil, flight == nil, live(wall,mono) else { return false }
+        readerClaimed=true; return true
+    }
+    func readLive(_ ticket: Read, wall: Int64, mono: Int64) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return read === ticket && readerClaimed && pending == nil && flight == nil && live(wall,mono)
+    }
+    // HealthKit returns a Double. Never silently truncate, round or turn
+    // missing/non-integer/NaN/overflow into a fabricated step total.
+    static func integerCount(_ value: Double?) throws -> Int? {
+        guard let value else { return nil }
+        guard value.isFinite, (0...1000000).contains(value), value.rounded(.towardZero)==value else { throw Failure.invalid }
+        return Int(value)
     }
     // Fixed typed counts in ticket window order. No client JSON, identity,
     // provenance or revision. An all-null result must take status/release path.
@@ -173,7 +193,7 @@ final class StepsSnapshotRetry {
     private func clearSlot() {
         if let count=pending?.count { pending?.resetBytes(in:0..<count) }
         let oldFlight=flight
-        pending=nil; read=nil; flight=nil; dispatched=false; tries=0; retryAt=0
+        pending=nil; read=nil; flight=nil; dispatched=false; readerClaimed=false; tries=0; retryAt=0
         oldFlight?.cancellation.cancel()
     }
     func close() {

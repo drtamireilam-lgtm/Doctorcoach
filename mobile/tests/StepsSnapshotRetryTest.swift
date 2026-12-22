@@ -46,6 +46,23 @@ import Dispatch
         denied { try q.completeRead(r,counts:counts(r),wall:now+5003,mono:6003) }
         q.readFailed(second);check(!q.usable(wall:now+5003,mono:6003))
         if CommandLine.arguments.contains("--emit") { print(text);return }
+        let captured=try queue(), ct=try captured.beginRead(zone:zone,wall:now,mono:1000)
+        check(!captured.readLive(ct,wall:now,mono:1000))
+        check(captured.claimRead(ct,wall:now,mono:1000) && !captured.claimRead(ct,wall:now,mono:1000))
+        check(captured.readLive(ct,wall:now,mono:1000))
+        for window in ct.windows { check(ct.queryEnd(window)==min(window.end,ct.observedAt)) }
+        check(ct.queryEnd(ct.windows[6])==ct.windows[6].start)
+        check(try StepsSnapshotRetry.integerCount(nil)==nil)
+        check(try StepsSnapshotRetry.integerCount(0)==0)
+        check(try StepsSnapshotRetry.integerCount(1000000)==1000000)
+        for bad in [-1.0,1000001.0,0.25,42.9,Double.nan,Double.infinity,-Double.infinity] {
+            denied { _=try StepsSnapshotRetry.integerCount(bad) }
+        }
+        try captured.completeRead(ct,counts:counts(ct),wall:now+1,mono:1001)
+        check(!captured.readLive(ct,wall:now+1,mono:1001) && !captured.claimRead(ct,wall:now+1,mono:1001))
+        captured.close()
+        let expiredReadQueue=try queue(), et=try expiredReadQueue.beginRead(zone:zone,wall:now,mono:1000)
+        check(expiredReadQueue.claimRead(et,wall:now,mono:1000) && !expiredReadQueue.readLive(et,wall:now+300000,mono:301000))
         let bad=try queue(), bt=try bad.beginRead(zone:zone,wall:now,mono:1000)
         denied { try bad.completeRead(bt,counts:Array(repeating:nil,count:bt.windows.count),wall:now,mono:1000) }
         check(!bad.usable(wall:now,mono:1000))

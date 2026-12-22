@@ -283,6 +283,16 @@ final class StepsGrantVault {
         return snapshotRetry;
     }
 
+    // Identity first: a suspended OS callback from an old activation cannot
+    // cause the existing scope-mismatch path to invalidate a replacement.
+    synchronized boolean checkSnapshotRead(Scope expected,StepsSnapshotRetry pipeline,StepsSnapshotRetry.Read ticket,
+            boolean claim,long wall,long mono) throws Exception {
+        if(pipeline==null || pipeline!=snapshotRetry || active==null || expected==null ||
+            !expected.digest.equals(active.scope.digest)) return false;
+        if(snapshotRetry(expected,wall,mono)!=pipeline) return false;
+        return claim ? pipeline.claimRead(ticket,wall,mono) : pipeline.readLive(ticket,wall,mono);
+    }
+
     static final class SnapshotDispatch {
         private String token;
         private final String originHash;

@@ -25,7 +25,7 @@ final class StepsSnapshotRetry {
     private byte[] pending;
     private Attempt flight;
     private Attempt statusAttempt; // exact terminal ticket, retained only as inert identity
-    private boolean dispatched;
+    private boolean dispatched, readerClaimed;
 
     StepsSnapshotRetry(int revision, long issuedAt, long expiry) {
         if (revision < 0 || revision >= Integer.MAX_VALUE || issuedAt < 0 ||
@@ -42,6 +42,9 @@ final class StepsSnapshotRetry {
         private Read(int revision, ZoneId zone, long wall, long mono, List<StepsDayWindow> windows) {
             this.revision=revision; this.zone=zone; this.wall=wall; this.mono=mono;
             this.observedAt=Instant.ofEpochMilli(wall); this.windows=java.util.Collections.unmodifiableList(new ArrayList<>(windows));
+        }
+        Instant queryEnd(StepsDayWindow window) {
+            return window.end.isBefore(observedAt) ? window.end : observedAt;
         }
         @Override public String toString() { return "Steps read (redacted)"; }
     }
@@ -86,6 +89,19 @@ final class StepsSnapshotRetry {
         }
         return read=new Read(revision+1,zone,wall,mono,windows);
     }
+    // One native reader per exact ticket. Stale callbacks must never
+    // trigger a new query or invalidate a replacement activation.
+    synchronized boolean claimRead(Read ticket,long wall,long mono) {
+        if(ticket==null || ticket!=read || readerClaimed || pending!=null || flight!=null || !live(wall,mono)) return false;
+        readerClaimed=true; return true;
+    }
+    synchronized boolean readLive(Read ticket,long wall,long mono) {
+        return ticket!=null && ticket==read && readerClaimed && pending==null && flight==null && live(wall,mono);
+    }
+    static Long validatedCount(Long count) {
+        if(count!=null && (count<0 || count>1000000)) throw invalid();
+        return count;
+    }
     // Counts correspond to the EXACT windows from the read ticket, in order;
     // null is missing, not 0. No caller JSON, provenance, identity or revision.
     synchronized void completeRead(Read ticket,List<Long> counts,long wall,long mono) {
@@ -97,8 +113,8 @@ final class StepsSnapshotRetry {
             boolean readable=false;
             for(int i=0;i<ticket.windows.size();i++) {
                 var w=ticket.windows.get(i);
-                Long count=counts.get(i);
-                if(count!=null && (count<0 || count>1000000 || !w.start.isBefore(ticket.observedAt))) throw invalid();
+                Long count=validatedCount(counts.get(i));
+                if(count!=null && !w.start.isBefore(ticket.observedAt)) throw invalid();
                 if(count!=null) readable=true;
                 if(i>0) json.append(',');
                 json.append("{\"date\":\"").append(w.start.atZone(ticket.zone).toLocalDate())
@@ -179,7 +195,7 @@ final class StepsSnapshotRetry {
     private void clearSlot() {
         if(pending!=null) Arrays.fill(pending,(byte)0);
         var oldFlight=flight;
-        pending=null; read=null; flight=null; dispatched=false; tries=0; retryAt=0;
+        pending=null; read=null; flight=null; dispatched=false; readerClaimed=false; tries=0; retryAt=0;
         if(oldFlight!=null) oldFlight.cancellation.cancel();
     }
     synchronized void close() { closed=true; clearSlot(); }

@@ -54,6 +54,23 @@ public final class StepsSnapshotRetryTest {
         denied(()->q.completeRead(r,counts(r),NOW+5003,6003));
         q.readFailed(second);check(!q.usable(NOW+5003,6003));
         if(args.length==1&&args[0].equals("--emit")){System.out.println(text);return;}
+        var captured=queue(); var ct=captured.beginRead(ZONE,NOW,1000);
+        check(!captured.readLive(ct,NOW,1000));
+        check(captured.claimRead(ct,NOW,1000) && !captured.claimRead(ct,NOW,1000));
+        check(captured.readLive(ct,NOW,1000));
+        for(var window:ct.windows) {
+            check(ct.queryEnd(window).equals(window.end.isBefore(ct.observedAt)?window.end:ct.observedAt));
+        }
+        check(ct.queryEnd(ct.windows.get(6)).equals(ct.windows.get(6).start));
+        check(StepsSnapshotRetry.validatedCount(null)==null);
+        check(StepsSnapshotRetry.validatedCount(0L)==0L && StepsSnapshotRetry.validatedCount(1000000L)==1000000L);
+        denied(()->StepsSnapshotRetry.validatedCount(-1L));
+        denied(()->StepsSnapshotRetry.validatedCount(1000001L));
+        captured.completeRead(ct,counts(ct),NOW+1,1001);
+        check(!captured.readLive(ct,NOW+1,1001) && !captured.claimRead(ct,NOW+1,1001));
+        captured.close();
+        var expiredReadQueue=queue();var et=expiredReadQueue.beginRead(ZONE,NOW,1000);
+        check(expiredReadQueue.claimRead(et,NOW,1000) && !expiredReadQueue.readLive(et,NOW+300000,301000));
         var bad=queue();var bt=bad.beginRead(ZONE,NOW,1000);
         denied(()->bad.completeRead(bt,Collections.nCopies(bt.windows.size(),null),NOW,1000));
         check(!bad.usable(NOW,1000));
