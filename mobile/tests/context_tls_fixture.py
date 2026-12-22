@@ -37,10 +37,12 @@ SNAPSHOT_CASES = (
     "snapshot_ok", "snapshot_retry", "snapshot_wrong_ack", "snapshot_redirect",
     "snapshot_cookie", "snapshot_unauthorized", "snapshot_conflict", "snapshot_rate",
     "snapshot_retry_after", "snapshot_trailing", "snapshot_cancel_early", "snapshot_cancel_active",
+    "snapshot_eligibility_denied", "snapshot_eligibility_stale", "snapshot_retry_eligibility_lost",
+    "snapshot_retry_dispatch_lost", "snapshot_ack_eligibility_lost",
 )
 STATUS_CASES = (
     "status_ok", "status_after_ack", "status_wrong_ack", "status_conflict", "status_retry_after",
-    "status_redirect", "status_cookie", "status_cancel_early", "status_cancel_active",
+    "status_redirect", "status_cookie", "status_cancel_early", "status_cancel_active", "status_eligibility_denied",
 )
 CASES = (
     "ok", "max_exact", "redirect_same", "redirect_cross", "unauthorized",
@@ -217,7 +219,7 @@ def run(directory, platform, command):
                     time.sleep(12)
             elif expected_path == SNAPSHOT:
                 data = b'{"revision":1}'
-                if case == "snapshot_retry" and number == 2:
+                if case in ("snapshot_retry", "snapshot_retry_eligibility_lost", "snapshot_retry_dispatch_lost") and number == 2:
                     status, data = 503, b'{"error":"synthetic temporary failure"}'
                 elif case == "snapshot_wrong_ack":
                     data = b'{"revision":2}'
@@ -306,9 +308,9 @@ def run(directory, platform, command):
         expected = {case: 1 for case in CASES}
         expected.update(set_cookie=2, cancel_early=0, hostname_mismatch=0, sink=0)
         expected.update({case: 2 for case in SNAPSHOT_CASES})
-        expected.update(snapshot_retry=3, snapshot_cancel_early=1)
+        expected.update(snapshot_retry=3, snapshot_cancel_early=1, snapshot_eligibility_denied=1, snapshot_eligibility_stale=1)
         expected.update({case: 2 for case in STATUS_CASES})
-        expected.update(status_after_ack=3, status_cancel_early=1)
+        expected.update(status_after_ack=3, status_cancel_early=1, status_eligibility_denied=1)
         expected.update(grant_cookie_mismatch=0, grant_wrong_origin=0, grant_expired=0, grant_revision_changed=0, grant_cancel_before=0, release_invalid_token=0, release_wrong_origin=0, release_retry=2, release_cleanup_retry=2, control_sequence=2)
         with lock:
             for case, number in expected.items():

@@ -204,7 +204,10 @@ class StepsContextHTTPTest {
         // Real vault-issued synthetic capability; no Health Connect access.
         class Snapshot(val v: StepsGrantVault, val scope: StepsGrantVault.Scope,
                        val q: StepsSnapshotRetry, val network: StepsContextHTTP, val a: StepsSnapshotRetry.Attempt) {
-            suspend fun send(attempt: StepsSnapshotRetry.Attempt = a) = network.sendSnapshot(v, scope, q, attempt)
+            // Synthetic only: host TLS tests cannot observe real OS permissions.
+            suspend fun send(attempt: StepsSnapshotRetry.Attempt = a,
+                             eligibility: StepsDispatchEligibility = { current, counts -> counts && current() }) =
+                network.sendSnapshot(v, scope, q, attempt, eligibility)
         }
         fun wall() = System.currentTimeMillis()
         fun mono() = StepsContextHTTP.snapshotMono()
@@ -229,6 +232,38 @@ class StepsContextHTTPTest {
         delay(5100)
         assertEquals(StepsContextHTTP.SnapshotResult.ACKNOWLEDGED,
             pending.send(requireNotNull(pending.q.beginAttempt(wall(), mono()))))
+        // Fixture counts prove no extra health payload was sent on denial or
+        // stale scope; post-response loss cannot silently advance revision.
+        fun retired(state: Snapshot, name: String) {
+            assertTrue(name, state.v.load(state.scope, wall()) == null)
+            assertTrue(name, state.v.prepareRelease(origins.getValue(name)) != null)
+            assertTrue(name, !state.q.usable(wall(), mono()))
+        }
+        for (name in listOf("snapshot_eligibility_denied", "snapshot_eligibility_stale",
+                            "snapshot_retry_eligibility_lost", "snapshot_ack_eligibility_lost")) {
+            val state = snapshot(name)
+            var probes = 0
+            denied(name) {
+                state.send(eligibility = { current, counts ->
+                    assertTrue(name, counts && current())
+                    probes++
+                    if (name == "snapshot_eligibility_stale") {
+                        delay(1)
+                        state.v.invalidate()
+                        true // stale positive, must not dispatch
+                    } else name != "snapshot_eligibility_denied" && probes == 1
+                })
+            }
+            assertEquals(name, if (name == "snapshot_eligibility_denied" || name == "snapshot_eligibility_stale") 1 else 2, probes)
+            retired(state, name)
+        }
+        val lost = snapshot("snapshot_retry_dispatch_lost")
+        assertEquals(StepsContextHTTP.SnapshotResult.RETRY_PENDING, lost.send())
+        delay(5100)
+        denied("snapshot_retry_dispatch_lost") {
+            lost.send(requireNotNull(lost.q.beginAttempt(wall(), mono())), eligibility = { _, _ -> false })
+        }
+        retired(lost, "snapshot_retry_dispatch_lost")
         for (name in listOf("snapshot_wrong_ack", "snapshot_redirect", "snapshot_cookie", "snapshot_unauthorized",
             "snapshot_conflict", "snapshot_rate", "snapshot_retry_after", "snapshot_trailing", "snapshot_cancel_early")) {
             val state = snapshot(name)
@@ -269,12 +304,13 @@ class StepsContextHTTPTest {
                 val read=q.beginRead(java.time.ZoneId.of("America/North_Dakota/New_Salem"),wall(),mono())
                 q.completeRead(read,listOf(42L,0L,null,null,null,null,null),wall(),mono())
                 assertEquals(StepsContextHTTP.SnapshotResult.ACKNOWLEDGED,
-                    n.sendSnapshot(p.vault,scope,q,requireNotNull(q.beginAttempt(wall(),mono()))))
+                    n.sendSnapshot(p.vault,scope,q,requireNotNull(q.beginAttempt(wall(),mono()))) { current, counts -> counts && current() })
             }
             val read=q.beginRead(java.time.ZoneId.of("UTC"),wall(),mono())
             return Snapshot(p.vault,scope,q,n,q.beginStatus(read,StepsSnapshotRetry.Status.PERMISSION_REQUIRED,wall(),mono()))
         }
-        suspend fun sendStatus(state: Snapshot) = state.network.sendStatus(state.v,state.scope,state.q,state.a)
+        suspend fun sendStatus(state: Snapshot, eligibility: StepsDispatchEligibility = { current, counts -> !counts && current() }) =
+            state.network.sendStatus(state.v,state.scope,state.q,state.a,eligibility)
         fun statusRetired(state: Snapshot,name: String) {
             assertTrue(name,!state.q.usable(wall(),mono()))
             assertTrue(name,state.v.load(state.scope,wall())==null)
@@ -294,6 +330,14 @@ class StepsContextHTTPTest {
             statusRetired(state,name)
             denied(name) { sendStatus(state) }
         }
+        val deniedStatus=statusState("status_eligibility_denied")
+        denied("status_eligibility_denied") {
+            sendStatus(deniedStatus) { current, counts ->
+                assertTrue(!counts && current())
+                false
+            }
+        }
+        statusRetired(deniedStatus,"status_eligibility_denied")
         val activeStatus=statusState("status_cancel_active")
         val statusMarker=File(requireNotNull(System.getenv("DC_STEPS_TLS_STATUS_CANCEL_MARKER")))
         val reporting=async { denied("status_cancel_active") { sendStatus(activeStatus) } }

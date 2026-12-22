@@ -4,6 +4,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import okhttp3.Authenticator
 import okhttp3.Call
 import okhttp3.Callback
@@ -20,6 +22,10 @@ import java.util.concurrent.TimeUnit
 import java.io.IOException
 import org.json.JSONObject
 import org.json.JSONTokener
+
+// No cached Boolean or default permission. Only a native caller can provide
+// a fresh probe; the exact-attempt current callback is safe around suspension.
+internal typealias StepsDispatchEligibility = suspend (current: suspend () -> Boolean, includesCounts: Boolean) -> Boolean
 
 /** Real foreground HTTP implementation shared with the isolated TLS tests.
  * No test-only trust override, credential persistence or web bridge. */
@@ -93,25 +99,44 @@ internal class StepsContextHTTP(private val origin: String) {
     }
 
     // Dormant, fixed-path snapshot transport. No caller JSON, cookie, origin
-    // override or scheduler. Caller must independently check live OS read
-    // permission and scope; this API is not wired to either native shell.
+    // override or scheduler. A native execution/permission probe is mandatory
+    // for each dispatch (including retries) and before accepting network
+    // results. The future scheduler must include its own live execution lease
+    // in that probe; neither shell invokes this API today.
     enum class SnapshotResult { ACKNOWLEDGED, RETRY_PENDING }
+    private suspend fun requireDispatchEligibility(
+        vault: StepsGrantVault, scope: StepsGrantVault.Scope, pipeline: StepsSnapshotRetry,
+        attempt: StepsSnapshotRetry.Attempt, eligibility: StepsDispatchEligibility
+    ) {
+        suspend fun current(): Boolean {
+            currentCoroutineContext().ensureActive()
+            return !attempt.cancellation.isCancelled() &&
+                vault.checkSnapshotDispatch(scope, pipeline, attempt, System.currentTimeMillis(), snapshotMono())
+        }
+        // The probe may suspend. Never accept its result for a different
+        // scope/attempt; never call a platform probe for an already stale one.
+        if (!current() || !eligibility({ current() }, !attempt.isStatus) || !current())
+            throw StepsContextPolicy.invalid()
+    }
     private class SnapshotTransient : Exception("Transient steps transport")
     companion object {
         internal fun snapshotMono(): Long = System.nanoTime() / 1_000_000
     }
     suspend fun sendSnapshot(vault: StepsGrantVault, scope: StepsGrantVault.Scope,
-                             pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt): SnapshotResult =
+                             pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt,
+                             eligibility: StepsDispatchEligibility): SnapshotResult =
         try { withContext(Dispatchers.IO) {
             try {
                 if (attempt.isStatus) throw StepsContextPolicy.invalid()
                 val dispatch = vault.authorizeSnapshotDispatch(scope, pipeline, attempt, origin,
                     System.currentTimeMillis(), snapshotMono())
+                requireDispatchEligibility(vault, scope, pipeline, attempt, eligibility)
                 val bearer = dispatch.authorizationFor(origin, System.currentTimeMillis(), snapshotMono())
                 val bytes = dispatch.body()
                 if (!vault.checkSnapshotDispatch(scope, pipeline, attempt, System.currentTimeMillis(), snapshotMono()))
                     throw StepsContextPolicy.invalid()
                 val ack = postBytes("/api/native-steps/snapshot", null, bearer, bytes, attempt.cancellation)
+                requireDispatchEligibility(vault, scope, pipeline, attempt, eligibility)
                 vault.acknowledgeSnapshot(scope, pipeline, attempt, ack, System.currentTimeMillis(), snapshotMono())
                 SnapshotResult.ACKNOWLEDGED
             } catch (_: SnapshotTransient) {
@@ -119,8 +144,12 @@ internal class StepsContextHTTP(private val origin: String) {
                 // Rate limits, security failures and ambiguity on exhaustion
                 // require release/reconciliation, not a new revision.
                 try {
+                    requireDispatchEligibility(vault, scope, pipeline, attempt, eligibility)
                     vault.retrySnapshot(scope, pipeline, attempt, System.currentTimeMillis(), snapshotMono())
                     SnapshotResult.RETRY_PENDING
+                } catch (cancelled: CancellationException) {
+                    vault.failSnapshotAttempt(scope, pipeline, attempt)
+                    throw cancelled
                 } catch (_: Exception) {
                     vault.failSnapshotAttempt(scope, pipeline, attempt)
                     throw StepsContextPolicy.invalid()
@@ -142,16 +171,19 @@ internal class StepsContextHTTP(private val origin: String) {
     // path. Exact ACK means server status+revocation, not journal cleanup.
     // Regardless of outcome the exact activation is locally release-only.
     suspend fun sendStatus(vault: StepsGrantVault, scope: StepsGrantVault.Scope,
-                           pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt) {
+                           pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt,
+                           eligibility: StepsDispatchEligibility) {
         if (!pipeline.ownsStatus(attempt)) throw StepsContextPolicy.invalid()
         try {
             withContext(Dispatchers.IO) {
                 val dispatch = vault.authorizeSnapshotDispatch(scope, pipeline, attempt, origin,
                     System.currentTimeMillis(), snapshotMono())
+                requireDispatchEligibility(vault, scope, pipeline, attempt, eligibility)
                 val bearer = dispatch.authorizationFor(origin, System.currentTimeMillis(), snapshotMono())
                 if (!vault.checkSnapshotDispatch(scope, pipeline, attempt, System.currentTimeMillis(), snapshotMono()))
                     throw StepsContextPolicy.invalid()
                 val ack = postBytes("/api/native-steps/status", null, bearer, dispatch.body(), attempt.cancellation)
+                requireDispatchEligibility(vault, scope, pipeline, attempt, eligibility)
                 vault.acknowledgeSnapshot(scope, pipeline, attempt, ack, System.currentTimeMillis(), snapshotMono())
             }
         } catch (cancelled: CancellationException) {

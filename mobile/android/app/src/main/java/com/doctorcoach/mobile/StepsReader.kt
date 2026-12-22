@@ -73,6 +73,23 @@ class StepsReader(private val context: Context) {
         object Abandoned : CapturedResult()
     }
 
+    // Native platform half of the dispatch gate. A scheduler must also
+    // fence its live execution lease and current app consent at every call.
+    // A status-only request can report STEP permission loss, but must still
+    // have the background feature and separate permission. No prompt.
+    internal suspend fun backgroundDispatchEligible(
+        current: suspend () -> Boolean, includesCounts: Boolean
+    ): Boolean = StepsBackgroundReadGate.allowed(
+        current = current,
+        feature = { available() &&
+            client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) ==
+                HealthConnectFeatures.FEATURE_STATUS_AVAILABLE },
+        permission = {
+            val granted = client.permissionController.getGrantedPermissions()
+            HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND in granted &&
+                (!includesCounts || granted.containsAll(permissions))
+        })
+
     internal suspend fun readCaptured(vault: StepsGrantVault, scope: StepsGrantVault.Scope,
                                       pipeline: StepsSnapshotRetry, ticket: StepsSnapshotRetry.Read): CapturedResult {
         suspend fun current(claim: Boolean = false): Boolean {

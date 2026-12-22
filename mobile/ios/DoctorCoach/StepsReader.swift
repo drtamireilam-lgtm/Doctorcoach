@@ -102,6 +102,18 @@ extension StepsReader {
         case abandoned
     }
 
+    // Native platform half of dispatch eligibility. A future scheduler must
+    // also check its own execution lease and consent. HealthKit deliberately
+    // hides read authorization; a fresh readable aggregate is evidence of
+    // readability, never proof of a permanent permission. No count is kept.
+    @MainActor func backgroundDispatchEligible(current: () -> Bool, includesCounts: Bool) async throws -> Bool {
+        guard current(), !Task.isCancelled, UIApplication.shared.isProtectedDataAvailable else { return false }
+        if includesCounts {
+            guard try await hasReadableSteps() else { return false }
+        }
+        return current() && !Task.isCancelled && UIApplication.shared.isProtectedDataAvailable
+    }
+
     func readCaptured(vault: StepsGrantVault, scope: StepsGrantVault.Scope,
                       pipeline: StepsSnapshotRetry, ticket: StepsSnapshotRetry.Read) async -> CapturedResult {
         func wall() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }

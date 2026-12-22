@@ -219,8 +219,10 @@ import Foundation
             let q: StepsSnapshotRetry
             let network: StepsContextHTTP
             let attempt: StepsSnapshotRetry.Attempt
-            @MainActor func send(_ a: StepsSnapshotRetry.Attempt?=nil) async throws -> StepsContextHTTP.SnapshotResult {
-                try await network.sendSnapshot(vault:vault,scope:scope,pipeline:q,attempt:a ?? attempt)
+            // Host TLS test only; no HealthKit or real device permission.
+            @MainActor func send(_ a: StepsSnapshotRetry.Attempt?=nil,
+                                 eligibility: StepsContextHTTP.DispatchEligibility = { current, counts in counts && current() }) async throws -> StepsContextHTTP.SnapshotResult {
+                try await network.sendSnapshot(vault:vault,scope:scope,pipeline:q,attempt:a ?? attempt,eligibility:eligibility)
             }
         }
         func wall() -> Int64 { Int64(Date().timeIntervalSince1970*1000) }
@@ -245,6 +247,39 @@ import Foundation
         try require(pending.q.beginAttempt(wall:wall(),mono:mono())==nil,"no immediate retry")
         try await Task.sleep(nanoseconds:5_100_000_000)
         try require(try await pending.send(pending.q.beginAttempt(wall:wall(),mono:mono())!) == .acknowledged,"exact retry ACK")
+        // Fixture request counts distinguish no dispatch from an ambiguous
+        // server write whose ACK was discarded after eligibility changed.
+        func retired(_ state: Snapshot, _ name: String) throws {
+            try require(try state.vault.load(expected:state.scope,now:wall())==nil,name)
+            try require(try state.vault.prepareRelease(origin:origins[name]!) != nil,name)
+            try require(!state.q.usable(wall:wall(),mono:mono()),name)
+        }
+        for name in ["snapshot_eligibility_denied","snapshot_eligibility_stale",
+                     "snapshot_retry_eligibility_lost","snapshot_ack_eligibility_lost"] {
+            let state=try await snapshot(name)
+            var probes=0
+            try await denied(name) {
+                _=try await state.send(eligibility:{ current, counts in
+                    try require(counts && current(),name)
+                    probes += 1
+                    if name=="snapshot_eligibility_stale" {
+                        await Task.yield()
+                        state.vault.invalidate()
+                        return true // stale positive, must not dispatch
+                    }
+                    return name != "snapshot_eligibility_denied" && probes==1
+                })
+            }
+            try require(probes == ((name=="snapshot_eligibility_denied" || name=="snapshot_eligibility_stale") ? 1 : 2),name)
+            try retired(state,name)
+        }
+        let lost=try await snapshot("snapshot_retry_dispatch_lost")
+        try require(try await lost.send() == .retryPending,"retry before eligibility loss")
+        try await Task.sleep(nanoseconds:5_100_000_000)
+        try await denied("snapshot_retry_dispatch_lost") {
+            _=try await lost.send(lost.q.beginAttempt(wall:wall(),mono:mono())!,eligibility:{ _,_ in false })
+        }
+        try retired(lost,"snapshot_retry_dispatch_lost")
         for name in ["snapshot_wrong_ack","snapshot_redirect","snapshot_cookie","snapshot_unauthorized","snapshot_conflict",
                      "snapshot_rate","snapshot_retry_after","snapshot_trailing","snapshot_cancel_early"] {
             let state=try await snapshot(name)
@@ -282,14 +317,14 @@ import Foundation
                 let read=try q.beginRead(zone:TimeZone(identifier:"America/North_Dakota/New_Salem")!,wall:wall(),mono:mono())
                 try q.completeRead(read,counts:[42,0,nil,nil,nil,nil,nil],wall:wall(),mono:mono())
                 let a=q.beginAttempt(wall:wall(),mono:mono())!
-                try require(try await network.sendSnapshot(vault:p.vault,scope:scope,pipeline:q,attempt:a) == .acknowledged,name)
+                try require(try await network.sendSnapshot(vault:p.vault,scope:scope,pipeline:q,attempt:a,eligibility:{ current, counts in counts && current() }) == .acknowledged,name)
             }
             let read=try q.beginRead(zone:TimeZone(identifier:"UTC")!,wall:wall(),mono:mono())
             let a=try q.beginStatus(read,status:.noReadableData,wall:wall(),mono:mono())
             return Snapshot(vault:p.vault,scope:scope,q:q,network:network,attempt:a)
         }
-        func sendStatus(_ state: Snapshot) async throws {
-            try await state.network.sendStatus(vault:state.vault,scope:state.scope,pipeline:state.q,attempt:state.attempt)
+        func sendStatus(_ state: Snapshot, eligibility: StepsContextHTTP.DispatchEligibility = { current, counts in !counts && current() }) async throws {
+            try await state.network.sendStatus(vault:state.vault,scope:state.scope,pipeline:state.q,attempt:state.attempt,eligibility:eligibility)
         }
         func statusRetired(_ state: Snapshot, _ name: String) throws {
             try require(!state.q.usable(wall:wall(),mono:mono()),name)
@@ -311,6 +346,14 @@ import Foundation
             try statusRetired(state,name)
             try await denied(name) { try await sendStatus(state) }
         }
+        let deniedStatus=try await statusState("status_eligibility_denied")
+        try await denied("status_eligibility_denied") {
+            try await sendStatus(deniedStatus,eligibility:{ current, counts in
+                try require(!counts && current(),"status-only probe")
+                return false
+            })
+        }
+        try statusRetired(deniedStatus,"status_eligibility_denied")
         let activeStatus=try await statusState("status_cancel_active")
         let statusMarker=env["DC_STEPS_TLS_STATUS_CANCEL_MARKER"]!
         let reporting=Task { try await sendStatus(activeStatus) }

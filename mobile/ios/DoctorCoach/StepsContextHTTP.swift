@@ -77,31 +77,50 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
         } onCancel: { cancellation.cancel() }
     }
     // Dormant, exact-path snapshot transport. No cookie, caller JSON, arbitrary
-    // target or scheduler. The native caller still must check OS permission
-    // and scope immediately before invoking this method.
+    // target or scheduler. A fresh native execution/permission probe is
+    // mandatory for every dispatch and network result (including retries).
+    // It must also fence the scheduler's live execution lease; no shell calls
+    // this transport today.
     enum SnapshotResult: Equatable { case acknowledged, retryPending }
+    typealias DispatchEligibility = @MainActor (_ current: () -> Bool, _ includesCounts: Bool) async throws -> Bool
+    private func requireDispatchEligibility(vault: StepsGrantVault, scope: StepsGrantVault.Scope,
+                                            pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt,
+                                            eligibility: DispatchEligibility) async throws {
+        func current() -> Bool {
+            guard !Task.isCancelled, !attempt.cancellation.isCancelled else { return false }
+            return (try? vault.checkSnapshotDispatch(expected:scope,pipeline:pipeline,attempt:attempt,
+                                                       wall:Self.wallMillis(),mono:Self.snapshotMono())) == true
+        }
+        // A suspending probe cannot authorize a different attempt/activation.
+        guard current(), try await eligibility(current,!attempt.isStatus), current()
+        else { throw StepsContextPolicy.Failure.invalid }
+    }
     private enum SnapshotTransient: Error { case retryable }
     // Pure process monotonic clock, shared with the non-actor HealthKit reader.
     // Only this helper is nonisolated; transport state and dispatch remain MainActor.
     nonisolated static func snapshotMono() -> Int64 { Int64(ProcessInfo.processInfo.systemUptime * 1000) }
     func sendSnapshot(vault: StepsGrantVault, scope: StepsGrantVault.Scope,
-                      pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt) async throws -> SnapshotResult {
+                      pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt,
+                      eligibility: DispatchEligibility) async throws -> SnapshotResult {
         try await withTaskCancellationHandler {
             do {
                 guard !attempt.isStatus, !Task.isCancelled, !attempt.cancellation.isCancelled else { throw StepsContextPolicy.Failure.invalid }
                 let dispatch=try vault.authorizeSnapshotDispatch(expected:scope,pipeline:pipeline,attempt:attempt,
                     origin:origin,wall:Self.wallMillis(),mono:Self.snapshotMono())
+                try await requireDispatchEligibility(vault:vault,scope:scope,pipeline:pipeline,attempt:attempt,eligibility:eligibility)
                 let bearer=try dispatch.authorizationFor(origin:origin,wall:Self.wallMillis(),mono:Self.snapshotMono())
                 guard try vault.checkSnapshotDispatch(expected:scope,pipeline:pipeline,attempt:attempt,wall:Self.wallMillis(),mono:Self.snapshotMono())
                 else { throw StepsContextPolicy.Failure.invalid }
                 let ack=try await post(path:"/api/native-steps/snapshot",cookie:nil,bearer:bearer,
                                        body:dispatch.body,cancellation:attempt.cancellation)
                 guard !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+                try await requireDispatchEligibility(vault:vault,scope:scope,pipeline:pipeline,attempt:attempt,eligibility:eligibility)
                 try vault.acknowledgeSnapshot(expected:scope,pipeline:pipeline,attempt:attempt,response:ack,wall:Self.wallMillis(),mono:Self.snapshotMono())
                 return .acknowledged
             } catch SnapshotTransient.retryable {
                 do {
                     guard !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+                    try await requireDispatchEligibility(vault:vault,scope:scope,pipeline:pipeline,attempt:attempt,eligibility:eligibility)
                     try vault.retrySnapshot(expected:scope,pipeline:pipeline,attempt:attempt,wall:Self.wallMillis(),mono:Self.snapshotMono())
                     return .retryPending
                 } catch {
@@ -117,7 +136,8 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
     // Terminal, one-use status report: no rebase, retry, page cookie or caller
     // JSON. Exact ACK confirms remote status and revocation, not journal cleanup.
     func sendStatus(vault: StepsGrantVault, scope: StepsGrantVault.Scope,
-                    pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt) async throws {
+                    pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt,
+                    eligibility: DispatchEligibility) async throws {
         guard pipeline.ownsStatus(attempt) else { throw StepsContextPolicy.Failure.invalid }
         defer { vault.failSnapshotAttempt(expected:scope,pipeline:pipeline,attempt:attempt) }
         try await withTaskCancellationHandler {
@@ -125,12 +145,14 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
                 guard !Task.isCancelled, !attempt.cancellation.isCancelled else { throw StepsContextPolicy.Failure.invalid }
                 let dispatch=try vault.authorizeSnapshotDispatch(expected:scope,pipeline:pipeline,attempt:attempt,
                     origin:origin,wall:Self.wallMillis(),mono:Self.snapshotMono())
+                try await requireDispatchEligibility(vault:vault,scope:scope,pipeline:pipeline,attempt:attempt,eligibility:eligibility)
                 let bearer=try dispatch.authorizationFor(origin:origin,wall:Self.wallMillis(),mono:Self.snapshotMono())
                 guard try vault.checkSnapshotDispatch(expected:scope,pipeline:pipeline,attempt:attempt,wall:Self.wallMillis(),mono:Self.snapshotMono())
                 else { throw StepsContextPolicy.Failure.invalid }
                 let ack=try await post(path:"/api/native-steps/status",cookie:nil,bearer:bearer,
                                        body:dispatch.body,cancellation:attempt.cancellation)
                 guard !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+                try await requireDispatchEligibility(vault:vault,scope:scope,pipeline:pipeline,attempt:attempt,eligibility:eligibility)
                 try vault.acknowledgeSnapshot(expected:scope,pipeline:pipeline,attempt:attempt,response:ack,wall:Self.wallMillis(),mono:Self.snapshotMono())
             } catch { throw StepsContextPolicy.Failure.invalid }
         } onCancel: { attempt.cancellation.cancel() }

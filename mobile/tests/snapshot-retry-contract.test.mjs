@@ -111,3 +111,27 @@ test('native transport rechecks exact protected grant at ACK/retry and retires c
    assert.doesNotMatch(http,/pipeline\.(acknowledge|retryableFailure|terminalFailure)\(/);
  }
 });
+
+test('dormant transport requires fresh execution eligibility for dispatch, ACK and retry',()=>{
+ for(const [dir,ext,shell] of platforms){
+   const http=read(dir+'StepsContextHTTP.'+(ext==='java'?'kt':'swift'));
+   const reader=read(dir+'StepsReader.'+(ext==='java'?'kt':'swift'));
+   assert.match(http,/sendSnapshot[\s\S]*?eligibility: (?:DispatchEligibility|StepsDispatchEligibility)/);
+   assert.match(http,/sendStatus[\s\S]*?eligibility: (?:DispatchEligibility|StepsDispatchEligibility)/);
+   assert.match(http,/requireDispatchEligibility[\s\S]*?eligibility\(.*current/);
+   assert.match(http,/requireDispatchEligibility[\s\S]*?post(?:Bytes)?\([\s\S]*?requireDispatchEligibility[\s\S]*?vault\.acknowledgeSnapshot/);
+   assert.match(http,/catch[\s\S]*?requireDispatchEligibility[\s\S]*?vault\.retrySnapshot/);
+   assert.match(reader,/backgroundDispatchEligible/);
+   assert.doesNotMatch(read(dir+shell),/sendSnapshot|sendStatus|backgroundDispatchEligible/);
+ }
+ const ios=read('../ios/DoctorCoach/StepsReader.swift');
+ const android=read('../android/app/src/main/java/com/doctorcoach/mobile/StepsReader.kt');
+ assert.match(ios,/backgroundDispatchEligible[\s\S]*?isProtectedDataAvailable[\s\S]*?hasReadableSteps\(/);
+ assert.match(android,/backgroundDispatchEligible[\s\S]*?StepsBackgroundReadGate\.allowed[\s\S]*?includesCounts[\s\S]*?containsAll\(permissions\)/);
+ const fixture=read('./context_tls_fixture.py');
+ for(const name of ['snapshot_eligibility_denied','snapshot_eligibility_stale','snapshot_retry_eligibility_lost','snapshot_ack_eligibility_lost','status_eligibility_denied']){
+   assert.ok(fixture.includes(name),name);
+   assert.ok(read('./StepsContextHTTPTest.swift').includes(name),name);
+   assert.ok(read('../android/app/src/test/java/com/doctorcoach/mobile/StepsContextHTTPTest.kt').includes(name),name);
+ }
+});
