@@ -18,6 +18,8 @@ import androidx.health.connect.client.PermissionController
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
 class MainActivity: ComponentActivity() {
@@ -29,12 +31,14 @@ class MainActivity: ComponentActivity() {
     private var enrollmentReviewUI: StepsEnrollmentReviewUI? = null
     private var grantRecoveryUI: StepsGrantRecoveryUI? = null
     private var activationUI: StepsActivationUI? = null
-    private var pendingPermission: (() -> Unit)? = null
+    private val permissionGate = StepsPermissionGate()
+    private var foregroundJob: Job? = null
     private val permissionLauncher = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) {
-        val pending = pendingPermission; pendingPermission = null; pending?.invoke()
+        permissionGate.finish()?.run()
     }
     private fun invalidate() {
-        epoch++; scope = null; pendingPermission = null
+        epoch++; scope = null; permissionGate.invalidate()
+        foregroundJob?.cancel()
         activationUI?.cancel()
         enrollmentReviewUI?.cancel()
         contextCancellation?.cancel()
@@ -62,6 +66,7 @@ class MainActivity: ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        permissionGate.restore(savedInstanceState?.getBoolean("steps.permission.outstanding") == true)
         reader = StepsReader(this); web = WebView(this)
         if (BuildConfig.STEPS_ENROLLMENT_REVIEW_ENABLED) {
             val reviewUI = StepsEnrollmentReviewUI(this, { resolveNativeStepsContext() },
@@ -121,6 +126,10 @@ class MainActivity: ComponentActivity() {
         }
         web.loadUrl(entryUrl(intent))
     }
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("steps.permission.outstanding", permissionGate.outstanding())
+        super.onSaveInstanceState(outState)
+    }
     private fun receive(body: JSONObject) {
         val command = body.optString("command"); val id = body.optString("requestId"); val account = body.optString("accountScope")
         if (id.length !in 1..128 || account.length !in 1..128 || command !in setOf("bind", "invalidate", "connect", "sync", "disconnect")) return
@@ -128,21 +137,31 @@ class MainActivity: ComponentActivity() {
         if (scope != account) return
         if (command == "invalidate" || command == "disconnect") { invalidate(); return }
         val ticket = epoch
+        fun emitStatus(status: String) {
+            if (epoch != ticket || scope != account || !trusted(Uri.parse(web.url ?: ""))) return
+            val result = JSONObject().put("requestId", id).put("accountScope", account)
+                .put("platform", "health_connect").put("status", status)
+            web.evaluateJavascript("window.dispatchEvent(new CustomEvent('doctorcoach:native-result',{detail:$result}))", null)
+        }
+        // Binding does not start a health read or inherit a previous prompt.
+        if (command == "bind") { emitStatus(runCatching { reader.availability() }.getOrDefault("error")); return }
+        if (permissionGate.outstanding() || foregroundJob?.isCompleted == false) { emitStatus("error"); return }
         val perform: () -> Unit = {
-            lifecycleScope.launch {
+            foregroundJob = lifecycleScope.launch {
                 if (epoch != ticket || scope != account) return@launch
                 val result = JSONObject().put("requestId", id).put("accountScope", account).put("platform", "health_connect")
                 try {
                     when {
                         !reader.available() -> result.put("status", reader.availability())
-                        command == "bind" -> result.put("status", "available")
                         !reader.authorized() -> result.put("status", "permission-required")
                         else -> {
                             val days = reader.readDays(); result.put("days", days)
                             result.put("status", if ((0 until days.length()).any { !days.getJSONObject(it).isNull("steps") }) "ok" else "no-readable-data")
                         }
                     }
-                } catch (_: Exception) { result.put("status", "error") }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: StepsReader.PermissionLost) { result.put("status", "permission-required") }
+                catch (_: Exception) { result.put("status", "error") }
                 if (epoch == ticket && scope == account && trusted(Uri.parse(web.url ?: "")))
                     web.evaluateJavascript("window.dispatchEvent(new CustomEvent('doctorcoach:native-result',{detail:$result}))", null)
             }
@@ -152,8 +171,11 @@ class MainActivity: ComponentActivity() {
             try { openProvider() } catch (_: ActivityNotFoundException) { /* Report provider-required below. */ }
             perform()
         } else if (command == "connect" && reader.available()) {
-            // The callback retains ticket; account invalidation suppresses delivery.
-            pendingPermission = perform; permissionLauncher.launch(reader.permissions)
+            // The gate stays busy until the original OS result, even after
+            // invalidation. A new account cannot replace its callback.
+            if (!permissionGate.begin(Runnable { perform() })) { emitStatus("error"); return }
+            try { permissionLauncher.launch(reader.permissions) }
+            catch (_: Exception) { permissionGate.finish(); emitStatus("error") }
         } else perform()
     }
     // Used only by the separately gated, explicit native review UI. Never call

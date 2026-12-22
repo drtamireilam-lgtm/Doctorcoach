@@ -50,6 +50,7 @@ import HealthKit
     let reader = StepsReader()
     var scope: String?; var epoch = 0
     private var contextCancellation: StepsContextCancellation?
+    private var foregroundTask: Task<Void, Never>?
     private var enrollmentReviewUI: StepsEnrollmentReviewUI?
     private var grantRecoveryUI: StepsGrantRecoveryUI?
     private var activationUI: StepsActivationUI?
@@ -104,6 +105,8 @@ import HealthKit
     }
     func invalidate() {
         epoch += 1; scope = nil
+        // Do not release the slot until the outstanding task actually returns.
+        foregroundTask?.cancel()
         activationUI?.cancel()
         enrollmentReviewUI?.cancel()
         contextCancellation?.cancel()
@@ -131,18 +134,33 @@ import HealthKit
         guard scope == account else { return }
         let ticket = epoch
         if command == "invalidate" || command == "disconnect" { invalidate(); return }
-        Task { @MainActor in
-            var result: [String: Any] = ["requestId": id, "accountScope": account, "platform": "healthkit"]
+        let base: [String: Any] = ["requestId": id, "accountScope": account, "platform": "healthkit"]
+        if command == "bind" {
+            var result = base
+            result["status"] = HKHealthStore.isHealthDataAvailable() ? "available" : "unavailable"
+            emit(result, ticket: ticket); return
+        }
+        // Do not start a second OS permission prompt while the first may
+        // still be displayed for an invalidated account.
+        guard foregroundTask == nil else {
+            var result = base; result["status"] = "error"; emit(result, ticket: ticket); return
+        }
+        foregroundTask = Task { @MainActor in
+            defer { foregroundTask = nil }
+            var result = base
             do {
+                try Task.checkCancellation()
                 guard HKHealthStore.isHealthDataAvailable() else { result["status"] = "unavailable"; emit(result, ticket: ticket); return }
                 if command == "connect" { try await reader.authorize() }
+                try Task.checkCancellation()
                 guard epoch == ticket, scope == account else { return }
-                if command == "bind" { result["status"] = "available" }
-                else {
-                    let days = try await reader.readDays(); result["days"] = days
-                    result["status"] = days.contains { $0["steps"] is NSNumber } ? "ok" : "no-readable-data"
-                }
-            } catch { result["status"] = "error" }
+                let days = try await reader.readDays()
+                try Task.checkCancellation()
+                result["days"] = days
+                result["status"] = days.contains { $0["steps"] is NSNumber } ? "ok" : "no-readable-data"
+            } catch is CancellationError { return }
+            catch { result["status"] = "error" }
+            guard !Task.isCancelled else { return }
             emit(result, ticket: ticket)
         }
     }

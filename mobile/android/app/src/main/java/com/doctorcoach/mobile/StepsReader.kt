@@ -24,9 +24,16 @@ class StepsReader(private val context: Context) {
     }
     fun available() = availability() == "available"
     private val client by lazy { HealthConnectClient.getOrCreate(context) }
-    suspend fun authorized() = client.permissionController.getGrantedPermissions().containsAll(permissions)
-    suspend fun readDays(): JSONArray {
-        check(authorized())
+    suspend fun authorized() = StepsBoundedRead.call {
+        client.permissionController.getGrantedPermissions().containsAll(permissions)
+    }
+    internal class PermissionLost : Exception()
+    private suspend fun requirePermission() {
+        currentCoroutineContext().ensureActive()
+        if (!authorized()) throw PermissionLost()
+    }
+    suspend fun readDays(): JSONArray = StepsBoundedRead.call(45_000L) {
+        requirePermission()
         // One observation instant determines both date and query bounds, even across midnight.
         val zone = ZoneId.systemDefault(); val now = Instant.now(); val today = now.atZone(zone).toLocalDate()
         val timestamp = DateTimeFormatterBuilder().appendInstant(3).toFormatter()
@@ -38,9 +45,13 @@ class StepsReader(private val context: Context) {
             // Unfiltered platform aggregate applies Health Connect's source priority/deduplication.
             val queryEnd = minOf(end, now)
             // At exact local midnight no interval has elapsed: there is no observation, not zero steps.
+            requirePermission()
             val count = if (start < queryEnd) {
-                val aggregate = client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(start, queryEnd)))
-                aggregate[StepsRecord.COUNT_TOTAL]
+                val aggregate = StepsBoundedRead.call {
+                    client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(start, queryEnd)))
+                }
+                requirePermission()
+                StepsSnapshotRetry.validatedCount(aggregate[StepsRecord.COUNT_TOTAL])
             } else null
             days.put(JSONObject().put("date", day.toString()).put("timezone", zone.id)
                 .put("startAt", timestamp.format(start)).put("endAt", timestamp.format(end))
@@ -48,7 +59,8 @@ class StepsReader(private val context: Context) {
                 .put("method", "health_connect_aggregate")
                 .put("provenance", JSONArray().put("health-connect:platform-aggregate")))
         }
-        return days
+        requirePermission()
+        days
     }
 
     // Dormant native-only adapter: no prompt, scheduler, persistence or

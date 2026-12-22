@@ -126,6 +126,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: JVM synthetic foreground permission fence
+        run: |
+          mkdir -p "$RUNNER_TEMP/steps-permission"
+          javac -d "$RUNNER_TEMP/steps-permission" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsPermissionGate.java mobile/tests/StepsPermissionGateTest.java
+          java -cp "$RUNNER_TEMP/steps-permission" com.doctorcoach.mobile.StepsPermissionGateTest
       - name: JVM synthetic civil day windows
         run: |
           mkdir -p "$RUNNER_TEMP/steps-day-java"

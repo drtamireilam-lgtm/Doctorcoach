@@ -19,13 +19,25 @@ final class StepsReader {
         let now=Date()
         guard let start=calendar.date(byAdding:.day,value:-6,to:calendar.startOfDay(for:now)),start<now else { return false }
         let predicate=HKQuery.predicateForSamples(withStart:start,end:now,options:.strictStartDate)
-        return try await withCheckedThrowingContinuation { continuation in
-            let query=HKStatisticsQuery(quantityType:steps,quantitySamplePredicate:predicate,options:.cumulativeSum) { _,result,error in
-                if let error { continuation.resume(throwing:error) }
-                else { continuation.resume(returning:result?.sumQuantity() != nil) }
+        return try await foregroundCount(predicate: predicate, milliseconds: 10_000) != nil
+    }
+    // A HealthKit no-data result is ambiguous (including read denial), never
+    // an observed zero. A timeout/locked database aborts the entire snapshot.
+    private func foregroundCount(predicate: NSPredicate, milliseconds: Int) async throws -> Int? {
+        try Task.checkCancellation()
+        let value: Double? = try await StepsBoundedQuery<Double?>.run(milliseconds: milliseconds) { completion in
+            let query = HKStatisticsQuery(quantityType:self.steps,quantitySamplePredicate:predicate,options:.cumulativeSum) { _,result,error in
+                if let error {
+                    let ns = error as NSError
+                    if ns.domain == HKErrorDomain && ns.code == HKError.Code.errorNoData.rawValue { completion(.success(nil)) }
+                    else { completion(.failure(error)) }
+                } else { completion(.success(result?.sumQuantity()?.doubleValue(for: .count()))) }
             }
-            store.execute(query)
+            self.store.execute(query)
+            return { self.store.stop(query) }
         }
+        try Task.checkCancellation()
+        return try StepsSnapshotRetry.integerCount(value)
     }
     func readDays() async throws -> [[String: Any]] {
         let zone = TimeZone.current
@@ -35,29 +47,31 @@ final class StepsReader {
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         let dateFormatter = DateFormatter(); dateFormatter.calendar = calendar; dateFormatter.timeZone = zone
         dateFormatter.locale = Locale(identifier: "en_US_POSIX"); dateFormatter.dateFormat = "yyyy-MM-dd"
+        let deadline = DispatchTime.now() + .milliseconds(45_000)
         var days: [[String: Any]] = []
         for window in try StepsDayWindows.recent(now: now, zone: zone) {
             let start = window.start
             let end = window.end
             let queryEnd = min(end, now)
             // A zero-length interval at local midnight is not an observed zero.
-            let quantity: HKQuantity?
+            try Task.checkCancellation()
+            let monotonicNow = DispatchTime.now()
+            guard monotonicNow < deadline else { throw StepsBoundedQuery<Double?>.Failure.timedOut }
+            let remaining = Int((deadline.uptimeNanoseconds - monotonicNow.uptimeNanoseconds) / 1_000_000)
+            guard remaining > 0 else { throw StepsBoundedQuery<Double?>.Failure.timedOut }
+            let quantity: Int?
             if start < queryEnd {
                 let predicate = HKQuery.predicateForSamples(withStart: start, end: queryEnd, options: .strictStartDate)
-                quantity = try await withCheckedThrowingContinuation { continuation in
-                    let query = HKStatisticsQuery(quantityType: steps, quantitySamplePredicate: predicate, options: .cumulativeSum) { _, result, error in
-                        if let error { continuation.resume(throwing: error) }
-                        else { continuation.resume(returning: result?.sumQuantity()) }
-                    }
-                    store.execute(query)
-                }
+                quantity = try await foregroundCount(predicate: predicate, milliseconds: min(10_000, remaining))
             } else { quantity = nil }
             days.append(["date": dateFormatter.string(from: start), "timezone": zone.identifier,
                 "startAt": formatter.string(from: start), "endAt": formatter.string(from: end),
-                "steps": quantity.map { NSNumber(value: $0.doubleValue(for: .count())) as Any } ?? NSNull(),
+                "steps": quantity.map { NSNumber(value: $0) as Any } ?? NSNull(),
                 "observedAt": formatter.string(from: now), "partial": end > now,
                 "method": "healthkit_cumulative", "provenance": ["healthkit:platform-aggregate"]])
         }
+        try Task.checkCancellation()
+        guard DispatchTime.now() < deadline else { throw StepsBoundedQuery<Double?>.Failure.timedOut }
         return days
     }
     // Best effort invalidation only: no account credential or health payload persisted.

@@ -25,7 +25,9 @@ test('activation is a separate opt-in native foreground path, never a page bridg
  assert.match(a,/reader\.available\(\) \|\| !reader\.authorized\(\)/);
  assert.match(s,/reader\.hasReadableSteps\(\)/);
  const probe=read(ios+'StepsReader.swift').split('func hasReadableSteps()')[1].split('func readDays()')[0];
- assert.match(probe,/sumQuantity\(\) != nil/);
+ assert.match(probe,/foregroundCount\(predicate: predicate, milliseconds: 10_000\) != nil/);
+ assert.match(probe,/sumQuantity\(\)\?\.doubleValue/);
+ assert.match(probe,/integerCount/);
  assert.doesNotMatch(probe,/requestAuthorization|enableBackgroundDelivery|UserDefaults|JSONSerialization/);
 });
 test('activation persists and arms exact journal before hardware signing, then resolves independent scope and cookie around issuance',()=>{
