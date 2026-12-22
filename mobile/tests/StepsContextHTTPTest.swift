@@ -23,7 +23,14 @@ import Foundation
         catch StepsContextPolicy.Failure.invalid { return }
         throw Failure.assertion(scenario + ": unexpectedly accepted")
     }
+    // A captured HealthKit reader is not isolated to the transport's actor.
+    // This synchronous call is also a compile-time regression for that boundary.
+    nonisolated static func capturedReadClock() -> Int64 { StepsContextHTTP.snapshotMono() }
     @MainActor static func main() async throws {
+        let lower = StepsContextHTTP.snapshotMono()
+        let fromReader = await Task.detached { capturedReadClock() }.value
+        let upper = StepsContextHTTP.snapshotMono()
+        try require(lower >= 0 && lower <= fromReader && fromReader <= upper, "captured reader monotonic clock")
         let env = ProcessInfo.processInfo.environment
         let manifest = try String(contentsOfFile: env["DC_STEPS_TLS_ORIGINS"]!, encoding: .utf8)
         let origins = Dictionary(uniqueKeysWithValues: manifest.split(separator: "\n").map { line -> (String,String) in

@@ -81,7 +81,9 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
     // and scope immediately before invoking this method.
     enum SnapshotResult: Equatable { case acknowledged, retryPending }
     private enum SnapshotTransient: Error { case retryable }
-    static func snapshotMono() -> Int64 { Int64(ProcessInfo.processInfo.systemUptime * 1000) }
+    // Pure process monotonic clock, shared with the non-actor HealthKit reader.
+    // Only this helper is nonisolated; transport state and dispatch remain MainActor.
+    nonisolated static func snapshotMono() -> Int64 { Int64(ProcessInfo.processInfo.systemUptime * 1000) }
     func sendSnapshot(vault: StepsGrantVault, scope: StepsGrantVault.Scope,
                       pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt) async throws -> SnapshotResult {
         try await withTaskCancellationHandler {

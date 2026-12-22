@@ -30,3 +30,11 @@ test('captured read is not wired into background or the WebViews; stale pipeline
   assert.doesNotMatch(read(dir+shell),/readCaptured|checkSnapshotRead/);
  }
 });
+test('captured iOS reader can use the shared monotonic clock without hopping to the transport actor',()=>{
+ const http=read('../ios/DoctorCoach/StepsContextHTTP.swift');
+ const tls=read('./StepsContextHTTPTest.swift');
+ assert.match(http,/@MainActor final class StepsContextHTTP/);
+ assert.match(http,/nonisolated static func snapshotMono\(\) -> Int64 \{ Int64\(ProcessInfo\.processInfo\.systemUptime \* 1000\) \}/);
+ assert.match(tls,/nonisolated static func capturedReadClock\(\) -> Int64 \{ StepsContextHTTP\.snapshotMono\(\) \}/);
+ assert.match(tls,/Task\.detached \{ capturedReadClock\(\) \}/);
+});
