@@ -1189,8 +1189,8 @@ for(const mode of ['pending','queued','saved','other exercise','warmup','manual'
 }
 
 for(const scenario of ['refresh','keep','manual','reported','unchanged','cleared','conflict','rir',
- 'offline keep','offline refresh','offline unchanged','offline manual','offline reported','offline cleared','offline rir',
- 'alternate keep','alternate refresh','alternate manual','alternate reported','alternate unchanged','alternate cleared','alternate rir']){
+ 'offline conflict','offline keep','offline refresh','offline unchanged','offline manual','offline reported','offline cleared','offline rir',
+ 'alternate conflict','alternate keep','alternate refresh','alternate manual','alternate reported','alternate unchanged','alternate cleared','alternate rir']){
  const offline=scenario.startsWith('offline '),alternate=scenario.startsWith('alternate '),mode=scenario.split(' ').at(-1);
  test('recovered preview after an effort correction: '+scenario,async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
@@ -1222,12 +1222,6 @@ for(const scenario of ['refresh','keep','manual','reported','unchanged','cleared
    assert.deepEqual(writes.map(w=>[w.weight,w.actualRpe]),[[mode==='manual'?99:100,mode==='reported'?7:null]]);
    return;
   }
-  if(mode==='conflict'){
-   assert.equal(status().disabled,true);
-   t.mock.timers.tick(1300);
-   assert.equal(writes.length,0);
-   return;
-  }
   assert.equal(submit().disabled,true);
   t.mock.timers.tick(1300);
   await submit().onClick();
@@ -1243,6 +1237,13 @@ for(const scenario of ['refresh','keep','manual','reported','unchanged','cleared
   else{
    assert.equal(status().disabled,false);
    status().onRefresh();
+  }
+  if(mode==='conflict'){
+   // Choosing a current estimate edits the local draft only. The conflict
+   // still requires an explicit save even after the debounce expires.
+   draw();
+   t.mock.timers.tick(1500);
+   assert.equal(writes.length,0);
   }
   assert.equal(submit().disabled,false);
   await submit().onClick();
