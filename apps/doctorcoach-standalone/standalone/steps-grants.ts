@@ -162,8 +162,12 @@ export function stepsGrantStore(db:D1Database,auth:Auth,requireEnrollment=true){
    const payload=JSON.stringify({timezone:zone,days}),serialized=JSON.stringify(days);
    const {ownerId,connectionId,generation}=proof,g=writeGuard(proof,ownerId,connectionId,generation);
    // One D1 batch transaction: the first statement checks live local authorization
-   // and exact next revision (or identical retry) at mutation time. changes() in
-   // the immediately following statement is SQLite's direct-row count for that
+   // and exact next revision (or identical retry) at mutation time. A queued
+   // read may not be relabelled with a newer revision to replace a more recent
+   // observation. Compare actual observation times across zones for the same
+   // local date, and prohibit a stale zone switch even with disjoint dates.
+   // The checks live in the write predicate, including foreground-write races.
+   // changes() in the immediately following statement is SQLite's direct-row count for that
    // UPDATE, so a failed grant/revision check cannot insert even on a replay.
    // The update never changes source status; the grant remains connected. A
    // subsequent write failure rolls back revision, timestamp and all daily rows.
@@ -173,9 +177,24 @@ export function stepsGrantStore(db:D1Database,auth:Auth,requireEnrollment=true){
       version=CASE WHEN revision<? THEN version+1 ELSE version END,
       revision=?,payload_json=?,timezone=?
       WHERE owner_id=? AND id=? AND generation=? AND enabled=1 AND status='connected'
-      AND (revision=? OR (revision=? AND payload_json=?)) AND (${g.sql})`)
+      AND ((revision=? AND NOT EXISTS(
+        SELECT 1 FROM json_each(?) incoming JOIN activity_step_days previous
+          ON previous.owner_id=activity_connections.owner_id
+          AND previous.connection_id=activity_connections.id
+          AND previous.generation=activity_connections.generation
+          AND previous.activity_date=json_extract(incoming.value,'$.date')
+        WHERE julianday(json_extract(previous.payload_json,'$.observedAt'))>
+              julianday(json_extract(incoming.value,'$.observedAt'))
+      ) AND (timezone=? OR NOT EXISTS(
+        SELECT 1 FROM activity_step_days previous
+        WHERE previous.owner_id=activity_connections.owner_id
+          AND previous.connection_id=activity_connections.id
+          AND previous.generation=activity_connections.generation
+          AND julianday(json_extract(previous.payload_json,'$.observedAt'))>
+            (SELECT MAX(julianday(json_extract(value,'$.observedAt'))) FROM json_each(?))
+      ))) OR (revision=? AND payload_json=?)) AND (${g.sql})`)
      .bind(revision,new Date().toISOString(),revision,revision,payload,zone,
-      ownerId,connectionId,generation,revision-1,revision,payload,...g.args),
+      ownerId,connectionId,generation,revision-1,serialized,zone,serialized,revision,payload,...g.args),
     db.prepare(`INSERT INTO activity_step_days(owner_id,connection_id,generation,activity_date,timezone,payload_json,revision)
       SELECT ?,?,?,json_extract(value,'$.date'),json_extract(value,'$.timezone'),value,?
       FROM json_each(?) WHERE changes()=1

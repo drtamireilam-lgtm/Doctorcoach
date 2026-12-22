@@ -69,7 +69,7 @@ try{
  // against the real D1 transaction without disturbing later fixture revisions.
  const traveler=await fixture('healthkit');
  const fall={...day(777,'2026-10-25'),timezone:'Asia/Jerusalem',startAt:'2026-10-24T21:00:00.000Z',
-  endAt:'2026-10-25T22:00:00.000Z',observedAt:'2026-10-25T22:00:00.000Z'};
+  endAt:'2026-10-25T22:00:00.000Z',observedAt:'2026-10-26T12:00:00.000Z'};
  const spring={...day(123,'2026-03-27'),timezone:'Asia/Jerusalem',startAt:'2026-03-26T22:00:00.000Z',
   endAt:'2026-03-27T21:00:00.000Z',observedAt:'2026-03-27T21:00:00.000Z'};
  const emptyTraveler=await activity.feed(traveler.owner),travelerOtherBefore=await activity.feed(b.owner);
@@ -93,6 +93,24 @@ try{
  assert.deepEqual(await activity.feed(traveler.owner),moved);
  assert.deepEqual(await activity.feed(b.owner),travelerOtherBefore);
  console.log('Synthetic D1 reporting envelope: four invalid windows unchanged; 23/25-hour DST, zone change, exact replay and owner isolation passed.');
+ // A later revision cannot disguise a stale observation or reset the
+ // reporting timezone. All reads and writes use this actual local D1.
+ for(const stale of [
+  {revision:4,timezone:'Asia/Jerusalem',days:[{...fall,steps:999,observedAt:'2026-10-26T11:59:59.999Z'}]},
+  {revision:4,timezone:'UTC',days:[day(999,'2026-10-25')]},
+  {revision:4,timezone:'UTC',days:[day(999,'2026-10-23')]},
+ ]){
+  await assert.rejects(grants.syncSnapshot(traveler.grant.token,stale),e=>e.status===409);
+  assert.deepEqual(await activity.feed(traveler.owner),moved);
+  assert.deepEqual(await activity.feed(b.owner),travelerOtherBefore);
+ }
+ const corrected={revision:4,timezone:'Asia/Jerusalem',days:[{...fall,steps:700,observedAt:'2026-10-26T12:00:00.001Z'}]};
+ assert.deepEqual(await grants.syncSnapshot(traveler.grant.token,corrected),{revision:4});
+ const travelerCorrected=await activity.feed(traveler.owner);
+ assert.deepEqual(travelerCorrected.days.filter(d=>d.date===fall.date).map(d=>d.steps),[700]);
+ assert.deepEqual(await grants.syncSnapshot(traveler.grant.token,corrected),{revision:4});
+ assert.deepEqual(await activity.feed(traveler.owner),travelerCorrected);
+ console.log('Synthetic D1 stale queue: same day, cross-zone, disjoint-zone denial, fresh downward correction and exact retry passed.');
  // Inject a local D1 trigger to test actual transaction rollback on second statement.
  await db.prepare("CREATE TRIGGER synthetic_fail_day BEFORE INSERT ON activity_step_days WHEN NEW.activity_date='2026-10-26' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END").run();
  const next={revision:3,timezone:'UTC',days:[day(50,'2026-10-24'),day(80,'2026-10-26')]};

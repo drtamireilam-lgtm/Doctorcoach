@@ -471,7 +471,7 @@ for(const [caseName,invalid] of [
 test('background snapshot permits exact 23/25-hour DST days, zone travel and replay without double counting',async t=>{
  const f=await snapshotFixture(t);
  const spring=jerusalemDay(105,'2026-03-27','2026-03-26T22:00:00.000Z','2026-03-27T21:00:00.000Z');
- const fall=jerusalemDay(200,'2026-10-25','2026-10-24T21:00:00.000Z','2026-10-25T22:00:00.000Z');
+ const fall={...jerusalemDay(200,'2026-10-25','2026-10-24T21:00:00.000Z','2026-10-25T22:00:00.000Z'),observedAt:'2026-10-26T12:00:00.000Z'};
  const utc=Array.from({length:7},(_,i)=>syntheticDay(i+1,'2026-10-'+(19+i)));
  assert.deepEqual(await f.upload({...snapshot(1,[spring]),timezone:spring.timezone}),{revision:1});
  assert.deepEqual(await f.upload(snapshot(2,utc)),{revision:2});
@@ -502,6 +502,54 @@ test('background snapshot replaces aggregates, keeps zero distinct from missing 
  assert.equal((await f.activity.feed(f.b.user)).days.length,0);
  assert.equal((await f.grants.authorize(other.token)).ownerId,f.b.user.userId);
  await assert.rejects(f.upload(first));
+});
+// A retry must carry the same revision; a stale queued observation cannot
+// become fresh merely by being assigned the next server revision.
+test('background rejects stale same-day queued snapshot atomically, but accepts a fresh downward correction',async t=>{
+ const f=await snapshotFixture(t),prior={...syntheticDay(300),observedAt:'2026-10-25T12:00:00.000Z'};
+ await f.upload(snapshot(1,[prior]));
+ // A newer observation from another owner must neither block the correction
+ // nor be overwritten by it.
+ const otherGrant=await f.grants.issue(f.b.sid,f.b.request);
+ await f.store.syncSnapshot(otherGrant.token,snapshot(1,[{...prior,steps:999,observedAt:'2026-10-26T12:00:00.000Z'}]));
+ const before=await f.activity.feed(f.a.user),other=await f.activity.feed(f.b.user);
+ await assert.rejects(f.upload(snapshot(2,[syntheticDay(900),syntheticDay(100,'2026-10-25')])),e=>e.status===409);
+ assert.deepEqual(await f.activity.feed(f.a.user),before);
+ assert.deepEqual(await f.activity.feed(f.b.user),other);
+ const corrected=snapshot(2,[{...prior,steps:250,observedAt:'2026-10-25T13:00:00.000Z'}]);
+ assert.deepEqual(await f.upload(corrected),{revision:2});
+ const after=await f.activity.feed(f.a.user);
+ assert.equal(after.days[0].steps,250);
+ assert.deepEqual(await f.upload(corrected),{revision:2});
+ assert.deepEqual(await f.activity.feed(f.a.user),after);
+ assert.deepEqual(await f.activity.feed(f.b.user),other);
+});
+test('background rejects an older snapshot in a different timezone, even with disjoint dates',async t=>{
+ const f=await snapshotFixture(t);
+ await f.upload(snapshot(1,[{...syntheticDay(300,'2026-10-25'),observedAt:'2026-10-27T12:00:00.000Z'}]));
+ const before=await f.activity.feed(f.a.user);
+ // The 25 October local DST window overlaps the existing date, but this
+ // observation predates it. Even disjoint old days cannot reset the zone.
+ for(const day of [j,jerusalemDay(33,'2026-10-24','2026-10-23T21:00:00.000Z','2026-10-24T21:00:00.000Z')]){
+  await assert.rejects(f.upload({...snapshot(2,[day]),timezone:day.timezone}),e=>e.status===409);
+  assert.deepEqual(await f.activity.feed(f.a.user),before);
+ }
+ const fresh={...j,observedAt:'2026-10-27T13:00:00.000Z'};
+ assert.deepEqual(await f.upload({...snapshot(2,[fresh]),timezone:fresh.timezone}),{revision:2});
+ const after=await f.activity.feed(f.a.user);
+ assert.equal(after.connection.timezone,fresh.timezone);
+ assert.deepEqual(after.days.filter(d=>d.date===j.date).map(d=>d.steps),[j.steps]);
+});
+test('background stale-check sees a newer foreground observation committed after authorization',async t=>{
+ const newer={...syntheticDay(500),observedAt:'2026-10-25T10:00:00.000Z'};
+ const f=await snapshotFixture(t,async f=>{
+  await f.activity.mutate(f.a.user,{...snapshot(1,[newer]),action:'sync',accountScope:f.a.user.userId,connectionId:f.a.request.connectionId,generation:f.a.request.generation});
+ });
+ // Revision 2 is valid at write time, but its observation is obsolete.
+ await assert.rejects(f.upload(snapshot(2)),e=>e.status===409);
+ const feed=await f.activity.feed(f.a.user);
+ assert.equal(feed.connection.revision,1);
+ assert.equal(feed.days[0].steps,500);
 });
 test('background payload rejects owner/source injection, raw health fields, invalid windows and all-unreadable snapshots',async t=>{
  const f=await snapshotFixture(t);
