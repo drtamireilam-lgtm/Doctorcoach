@@ -87,8 +87,41 @@ try{
   await signOut.waitForURL(u=>u.pathname==='/');
   await signInAs(later);
   assert.deepEqual(writesDuringLogout,['/auth/send','/auth/verify','/auth/send','/auth/verify']);
-  await shared.close();
   console.log('PASS delayed logout, manual retry, new login',engine,lang,width);
+
+  // A different tab finishes signing in by email while the provider page
+  // is still open. Only the local fixture issues and exchanges this grant.
+  await runtime.provider.enableSocial();
+  const providerTab=await shared.newPage(),pendingProvider=lang==='he'?'google':'apple';
+  await providerTab.goto(url+'&fresh=1');
+  const syntheticURL='https://auth.example.test/auth/v1/authorize';
+  await providerTab.route(syntheticURL+'**',route=>route.fulfill({contentType:'text/html',body:'Synthetic provider'}));
+  const pendingNavigation=providerTab.waitForURL(u=>u.href.startsWith(syntheticURL+'?'));
+  await providerTab.locator('#oauth-'+pendingProvider+':enabled').tap();
+  await pendingNavigation;
+  const authorization=new URL(providerTab.url());
+  assert.equal(authorization.searchParams.get('provider'),pendingProvider);
+  const grantCode=await runtime.provider.authorize(runtime.identities.a.email,authorization.searchParams.get('code_challenge'));
+  const currentEmail='verified-'+lang+'@example.test';
+  // This guard must also work without cross-tab locks.
+  if(lang==='en')await signIn.addInitScript(()=>Object.defineProperty(navigator,'locks',{value:undefined}));
+  await signIn.goto(url+'&fresh=1');
+  if(lang==='en')assert.equal(await signIn.evaluate(()=>typeof navigator.locks),'undefined');
+  await signInAs(currentEmail);
+  const currentAccount=()=>signIn.evaluate(async()=>{
+   const response=await fetch('/auth/status',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+   return (await response.json()).email;
+  });
+  assert.equal(await currentAccount(),currentEmail);
+  await providerTab.goto(origin+'/auth/oauth/callback?code='+encodeURIComponent(grantCode),{waitUntil:'commit'});
+  assert.equal(await currentAccount(),currentEmail,'late provider callback replaced the newer email session');
+  await providerTab.waitForURL(u=>u.pathname==='/auth/signin'&&u.searchParams.get('fresh')==='1');
+  assert.equal(await providerTab.locator('html').getAttribute('lang'),lang);
+  await providerTab.locator('#email-form button:enabled').waitFor();
+  assert.ok(!(await providerTab.locator('body').innerText()).includes(currentEmail));
+  assert.equal(await providerTab.locator('[name=email]').inputValue(),'');
+  console.log('PASS email session survived late synthetic callback',pendingProvider,engine,lang,width);
+  await shared.close();
   const recovery=await mobile(),page=await recovery.newPage(),actions=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(10000);

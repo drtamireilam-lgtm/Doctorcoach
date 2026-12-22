@@ -10,7 +10,7 @@ async function ui({incoming='',search='',responses={},isolatedStaging=false,glob
  for(const m of html.matchAll(/id="([^"]+)"/g))nodes.set(m[1],{hidden: new RegExp('id="'+m[1]+'" hidden').test(html),disabled:false,value:'',textContent:'',listeners:{},addEventListener(event,fn){this.listeners[event]=fn;},focus(){this.focused=true;},scrollIntoView(){this.scrolled=true;}});
  for(const id of ['email-form','code-form','new-form','link-form']){const node=nodes.get(id);if(!node)continue;const fields={email:{value:'new@example.test',focus(){}},code:{value:'123456',focus(){}},confirmed:{checked:false}};node.fields=fields;node.elements={namedItem:name=>fields[name]};node.querySelector=selector=>selector.includes('code')?fields.code:selector.includes('email')?fields.email:{disabled:false};}
  if(nodes.has('signin-language'))nodes.get('signin-language').href='https://test.local/auth/signin?lang='+(english?'he':'en');
- const location={hash:incoming?'#legacy_proof='+encodeURIComponent(incoming):'',pathname:'/auth/signin',search,assign:url=>redirects.push(url)};
+ const location={hash:incoming?'#legacy_proof='+encodeURIComponent(incoming):'',pathname:'/auth/signin',search,assign:url=>redirects.push(url),replace:url=>redirects.push(url)};
  const history={replaceState(state,title,url){location.hash='';location.search=new URL(url,'https://test.local').search;}};
  const context={AbortController,setTimeout,clearTimeout,...globals,URL,URLSearchParams,Date,Error,Object,encodeURIComponent,location,history,setInterval(){},document:{getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[...nodes.values()]},fetch:async(path,init)=>{calls.push([path,JSON.parse(init.body)]);const value=responses[path]??(path==='/auth/status'?{status:401}:path==='/auth/pending'?{pending:false}:{});if(typeof value==='function')return value(init);return {ok:!value.status||value.status<400,status:value.status||200,json:async()=>value};}};
  new vm.Script(script(html)).runInNewContext(context);await flush();
@@ -1300,4 +1300,18 @@ test('restricted Web Locks access keeps email sign-in usable and never retries a
  await login.event('code-form','submit');
  assert.deepEqual(login.calls.filter(([p])=>p==='/auth/send'||p==='/auth/verify').map(([p])=>p),['/auth/send','/auth/verify']);
  assert.deepEqual(login.redirects,['/#program']);
+});
+
+test('missing OAuth state restores English from this tab without looking up the new account',async()=>{
+ const data=new Map();
+ const sessionStorage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+ const globals={sessionStorage};
+ const responses={'/auth/providers':{google:true},'/auth/oauth/start':{url:'https://auth.example.test/auth/v1/authorize'}};
+ const original=await ui({english:true,globals,responses});
+ await original.event('oauth-google');
+ assert.deepEqual([...data.values()],['en']);
+ const stale=await ui({globals,responses,search:'?lang=he&oauth_error=missing'});
+ assert.deepEqual(stale.redirects,['/auth/signin?lang=en&oauth_error=failed']);
+ assert.deepEqual(stale.calls,[]);
+ assert.equal(data.size,0);
 });

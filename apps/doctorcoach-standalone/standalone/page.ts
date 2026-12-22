@@ -1,5 +1,6 @@
 import {sessionChannel,sessionChangedSignal,signoutSignal} from '../lib/session-signal.ts';
 const escape=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const oauthLanguageKey='dc-oauth-language-v1';
 const sessionNotifier=`function notifySessionChange(signal){
   const key='${sessionChannel}';
   try{
@@ -18,6 +19,7 @@ export function oauthCompletion(origin:string,destination:string,english:boolean
  <title>DoctorCoach</title>
  <script nonce="${nonce}">
  ${sessionNotifier}
+ try{sessionStorage.removeItem('${oauthLanguageKey}');}catch{/* Optional preference. */}
  notifySessionChange('${sessionChangedSignal}');
  location.replace(location.origin+${JSON.stringify(destination).replaceAll('<','\\u003c')});
  </script></head><body><a href="${escape(origin+destination)}">${english?'Continue':'המשך'}</a></body></html>`;
@@ -280,6 +282,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
     const r=await timedCall('/auth/oauth/start',{provider,returnTo:target,english:${english}},15000);
     const destination=new URL(r.url);
     if(destination.protocol!=='https:')throw new Error('Invalid sign-in destination');
+    try{sessionStorage.setItem('${oauthLanguageKey}','${lang}');}catch{/* Optional preference. */}
     location.assign(destination.href);
    }catch(error){
     status.textContent=error.status===429?labels.limited:error.status===503?labels.unavailable:oauthLabels.failed;
@@ -590,13 +593,25 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    message.textContent=labels.noCode;
   }
  }
- if(el('retry-signin')){
+ function initializeSignIn(){
+  const issue=new URLSearchParams(location.search).get('oauth_error');
+  // After email verification retires the provider cookie, the callback
+  // has no locale. Restore only this tab's language, never its old destination.
+  if(issue){
+   try{
+    const previous=sessionStorage.getItem('${oauthLanguageKey}');
+    sessionStorage.removeItem('${oauthLanguageKey}');
+    if(issue==='missing'&&previous==='en'&&'${lang}'!=='en'){
+     location.replace('/auth/signin?lang=en&oauth_error=failed');
+     return;
+    }
+   }catch{/* The default error page remains usable without storage. */}
+  }
   el('retry-signin').addEventListener('click',()=>void work(pendingRegistration?checkRegistration:restoreSignIn));
   void loadProviders();
   setInterval(tick,1000);
   // A canceled or failed provider flow did not sign this tab in.
   // Resume only its own email request, never a shared session.
-  const issue=new URLSearchParams(location.search).get('oauth_error');
   if(issue||recovering()){
    setRecovery(true);
    incoming='';
@@ -604,6 +619,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   if(issue)void work(()=>resumeCode(issue==='cancelled'?oauthLabels.cancelled:oauthLabels.failed));
   else void work(restoreSignIn);
  }
+ if(el('retry-signin'))initializeSignIn();
  </script></body></html>`;
  return new Response(html,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':`default-src 'none'; img-src 'self'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,'X-Content-Type-Options':'nosniff'}});
 }

@@ -63,9 +63,10 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
   }
   if(url.pathname==='/auth/oauth/callback'){
    if(req.method!=='GET')return reply(405,{error:'GET required'});
-   let target='/',english=false,problem='failed';
+   const pendingOAuth=cookie(req,oauthCookie);
+   let target='/',english=false,problem=pendingOAuth?'failed':'missing';
    try{
-    const state=await flow.read(cookie(req,oauthCookie));target=safeReturn(state.returnTo);english=state.english;
+    const state=await flow.read(pendingOAuth);target=safeReturn(state.returnTo);english=state.english;
     if(url.searchParams.has('error')){if(url.searchParams.get('error')==='access_denied')problem='cancelled';throw new AuthFailure(401);}
     const codes=url.searchParams.getAll('code');if(codes.length!==1||!codes[0]||!provider.oauth)throw new AuthFailure(401);
     const tokens=await provider.oauth.exchange(codes[0],state.verifier),r=await store.acceptOAuth(tokens);
@@ -77,7 +78,9 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
     response.headers.append('Set-Cookie',setCookie(challengeCookie,'',0));
     return response;
    }catch{
-    const headers=new Headers({Location:origin+'/auth/signin?lang='+(english?'en':'he')+'&return_to='+encodeURIComponent(target)+'&oauth_error='+problem,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});headers.append('Set-Cookie',oauthCookieValue('',0));return new Response(null,{status:303,headers});
+    const headers=new Headers({Location:origin+'/auth/signin?lang='+(english?'en':'he')+'&return_to='+encodeURIComponent(target)+'&oauth_error='+problem,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
+    if(pendingOAuth)headers.append('Set-Cookie',oauthCookieValue('',0));
+    return new Response(null,{status:303,headers});
    }
   }
   if(url.pathname.startsWith('/auth/')){
@@ -110,7 +113,11 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
      const challenge=await requireCurrentChallenge(req,payload.challengeContext);
      const r=await store.verify(challenge,String(payload.code??''));
      if(sid)await store.logout(sid);
-     return reply(200,{authenticated:true,linked:!!r.user,...capabilities,...await registrationOffer(r.sid,!!r.user,r.email)},[setCookie(sessionCookie,r.sid,43200),setCookie(challengeCookie,'',0)]);
+     const cookies=[setCookie(sessionCookie,r.sid,43200),setCookie(challengeCookie,'',0)];
+     // A provider tab opened before this login may still return with a valid
+     // grant. Retire its verifier only once the email login has succeeded.
+     if(cookie(req,oauthCookie))cookies.push(oauthCookieValue('',0));
+     return reply(200,{authenticated:true,linked:!!r.user,...capabilities,...await registrationOffer(r.sid,!!r.user,r.email)},cookies);
     }
     if(url.pathname==='/auth/status'||url.pathname==='/auth/refresh'){
      const status=url.pathname==='/auth/status';

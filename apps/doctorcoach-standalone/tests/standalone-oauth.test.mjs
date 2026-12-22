@@ -126,3 +126,33 @@ test('Supabase OAuth transport pins settings and exchanges PKCE server-side with
  const exchange=calls.at(-1);assert.equal(exchange.url,'https://auth.example.test/auth/v1/token?grant_type=pkce');assert.deepEqual(JSON.parse(exchange.options.body),{auth_code:'valid-code',code_verifier:'x'.repeat(72)});assert.equal(exchange.options.redirect,'manual');assert.ok(exchange.options.signal);
  await assert.rejects(provider.oauth.exchange('', 'short'));
 });
+
+for(const provider of ['google','apple'])test(provider+' flow is retired only after successful email verification',async t=>{
+ const f=await setup(t);
+ const flow=extractCookie(await f.post('/auth/oauth/start',{provider}),'__Host-dc_oauth');
+ assert.ok(flow);
+ const sent=await f.post('/auth/send',{email:'oauth-user@example.test'},flow);
+ assert.equal(extractCookie(sent,'__Host-dc_oauth'),undefined);
+ const {challengeContext}=await sent.json();
+ const cookies=flow+'; '+extractCookie(sent,'__Host-dc_challenge');
+ const rejected=await f.post('/auth/verify',{challengeContext,code:'bad'},cookies);
+ assert.equal(rejected.status,400);
+ assert.equal(extractCookie(rejected,'__Host-dc_oauth'),undefined);
+ const verified=await f.post('/auth/verify',{challengeContext,code:'123456'},cookies);
+ assert.equal(verified.status,200);
+ const session=extractCookie(verified,sessionCookie);
+ assert.ok(session);
+ const expired=verified.headers.getSetCookie().find(c=>c.startsWith('__Host-dc_oauth='));
+ assert.match(expired,/^__Host-dc_oauth=;.*Max-Age=0/);
+ const late=await f.callback(session);
+ assert.equal(late.status,303);
+ assert.equal(late.headers.has('set-cookie'),false);
+ assert.equal(f.exchanges(),0);
+ assert.equal((await f.post('/auth/status',{},session)).status,200);
+ // An explicit new provider login must still work after an email login.
+ const fresh=await f.post('/auth/oauth/start',{provider},session);
+ const replacement=await f.callback(extractCookie(fresh,'__Host-dc_oauth'));
+ assert.equal(replacement.status,200);
+ assert.equal(f.exchanges(),1);
+ assert.equal((await f.post('/auth/status',{},session)).status,401);
+});
