@@ -34,6 +34,7 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
  // A newer send in a different tab replaces the shared challenge cookie.
  // Match the form before touching attempts, the provider or an active session.
  const challengeContext=(challenge:string)=>digest('dc-email-form-v1:'+challenge);
+ const callbackContext=(pending:string,code:string)=>digest('dc-provider-return-v1:'+JSON.stringify([pending,code]));
  // This tab marker cannot be used as a verification or resend context.
  const resumeId=(challenge:string)=>digest('dc-email-resume-v1:'+challenge);
  const requireCurrentChallenge=async(req:Request,context:unknown)=>{
@@ -69,14 +70,9 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
     const state=await flow.read(pendingOAuth);target=safeReturn(state.returnTo);english=state.english;
     if(url.searchParams.has('error')){if(url.searchParams.get('error')==='access_denied')problem='cancelled';throw new AuthFailure(401);}
     const codes=url.searchParams.getAll('code');if(codes.length!==1||!codes[0]||!provider.oauth)throw new AuthFailure(401);
-    const tokens=await provider.oauth.exchange(codes[0],state.verifier),r=await store.acceptOAuth(tokens);
-    if(state.previousSid)await store.logout(state.previousSid);
-    const destination=r.user?target:'/auth/signin?lang='+(english?'en':'he')+'&return_to='+encodeURIComponent(target);
-    const response=oauthCompletion(origin,destination,english);
-    response.headers.append('Set-Cookie',setCookie(sessionCookie,r.sid,43200));
-    response.headers.append('Set-Cookie',oauthCookieValue('',0));
-    response.headers.append('Set-Cookie',setCookie(challengeCookie,'',0));
-    return response;
+    // Navigation responses can arrive after another tab has signed in.
+    // Recheck the flow under the browser's cookie lock before exchanging.
+    return oauthCompletion(await callbackContext(pendingOAuth,codes[0]),target,english);
    }catch{
     const headers=new Headers({Location:origin+'/auth/signin?lang='+(english?'en':'he')+'&return_to='+encodeURIComponent(target)+'&oauth_error='+problem,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
     if(pendingOAuth)headers.append('Set-Cookie',oauthCookieValue('',0));
@@ -96,6 +92,21 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
      return reply(200,pending.pending?{...pending,resumeId:marker,challengeContext:await challengeContext(challenge)}:pending);
     }
     if(url.pathname==='/auth/providers')return reply(200,provider.oauth?await provider.oauth.enabled():{google:false,apple:false});
+    if(url.pathname==='/auth/oauth/complete'){
+     const pending=cookie(req,oauthCookie),code=payload.code;
+     if(!pending||typeof code!=='string'||!code||!provider.oauth||
+        payload.context!==await callbackContext(pending,code))throw new AuthFailure(412);
+     const state=await flow.read(pending);
+     // Unlike the cross-site navigation, this same-origin POST includes
+     // the Strict session cookie. Do not replace a different session.
+     if(state.previousSid!==sid)throw new AuthFailure(412);
+     const tokens=await provider.oauth.exchange(code,state.verifier);
+     const r=await store.acceptOAuth(tokens);
+     if(sid)await store.logout(sid);
+     const target=safeReturn(state.returnTo);
+     const destination=r.user?target:'/auth/signin?lang='+(state.english?'en':'he')+'&return_to='+encodeURIComponent(target);
+     return reply(200,{destination},[setCookie(sessionCookie,r.sid,43200),oauthCookieValue('',0),setCookie(challengeCookie,'',0)]);
+    }
     if(url.pathname==='/auth/oauth/start'){
      if(!isSocialProvider(payload.provider))throw new AuthFailure(400);
      await store.limitOAuth(req.headers.get('cf-connecting-ip')??'unknown');

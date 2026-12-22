@@ -10,7 +10,7 @@ const runtime=await pilotRuntime(),errors=[];
 let transport,browser;
 try{
  // Simulate a lost receipt after the Worker has actually committed registration.
- let committed=0,interrupted='',unreached='',heldLogout;
+ let committed=0,interrupted='',unreached='',heldLogout,heldCallback;
  transport=await localPilotTransport({origin:runtime.origin,async fetch(req){
   const path=new URL(req.url).pathname;
   if(path===unreached){
@@ -18,6 +18,10 @@ try{
    return new Response('',{status:502});
   }
   const res=await runtime.fetch(req);
+  if(heldCallback?.path===path){
+   heldCallback.accepted.resolve(res.status);
+   await heldCallback.release.promise;
+  }
   if(path==='/auth/logout'&&heldLogout){
    heldLogout.accepted.resolve(res.status);
    await heldLogout.release.promise;
@@ -121,6 +125,66 @@ try{
   assert.ok(!(await providerTab.locator('body').innerText()).includes(currentEmail));
   assert.equal(await providerTab.locator('[name=email]').inputValue(),'');
   console.log('PASS email session survived late synthetic callback',pendingProvider,engine,lang,width);
+
+  // The callback request reaches the Worker before email verification,
+  // but its response headers reach the browser after the email login.
+  await providerTab.bringToFront();
+  await providerTab.locator('#oauth-'+pendingProvider+':enabled').tap();
+  await providerTab.waitForURL(u=>u.href.startsWith(syntheticURL+'?'));
+  const nextGrant=await runtime.provider.authorize(runtime.identities.a.email,new URL(providerTab.url()).searchParams.get('code_challenge'));
+  await signIn.goto(url+'&fresh=1');
+  const confirmedEmail='overlap-'+lang+'@example.test';
+  heldCallback={path:'/auth/oauth/callback',accepted:Promise.withResolvers(),release:Promise.withResolvers()};
+  const returning=providerTab.goto(origin+'/auth/oauth/callback?code='+encodeURIComponent(nextGrant),{waitUntil:'commit',timeout:30000});
+  let callbackTimer;
+  try{
+   const timeout=new Promise((_,reject)=>{callbackTimer=setTimeout(()=>reject(new Error('No callback response')),10000);});
+   assert.equal(await Promise.race([heldCallback.accepted.promise,timeout]),200);
+   await signIn.bringToFront();
+   await signInAs(confirmedEmail);
+   assert.equal(await currentAccount(),confirmedEmail);
+  }finally{
+   clearTimeout(callbackTimer);
+   heldCallback.release.resolve();heldCallback=undefined;
+   await returning;
+  }
+  assert.equal(await currentAccount(),confirmedEmail,'delayed callback response replaced the verified email session');
+  await providerTab.waitForURL(u=>u.pathname==='/auth/signin'&&u.searchParams.get('fresh')==='1');
+  await providerTab.locator('#email-form button:enabled').waitFor();
+  assert.equal(await providerTab.locator('html').getAttribute('lang'),lang);
+  assert.ok(!(await providerTab.locator('body').innerText()).includes(confirmedEmail));
+  assert.equal(await currentAccount(),confirmedEmail);
+  console.log('PASS delayed callback response preserved verified email',pendingProvider,engine,lang,width);
+
+  // A fresh explicit login remains possible. Hold its final response and
+  // check that another tab cannot write cookies while it is in flight.
+  await signOut.goto(url+'&fresh=1');
+  await signOut.locator('#email-form button:enabled').waitFor();
+  await signOut.locator('[name=email]').fill('blocked-'+lang+'@example.test');
+  await providerTab.goto(url+'&fresh=1');
+  await providerTab.bringToFront();
+  await providerTab.locator('#oauth-'+pendingProvider+':enabled').tap();
+  await providerTab.waitForURL(u=>u.href.startsWith(syntheticURL+'?'));
+  const freshGrant=await runtime.provider.authorize(runtime.identities.a.email,new URL(providerTab.url()).searchParams.get('code_challenge'));
+  heldCallback={path:'/auth/oauth/complete',accepted:Promise.withResolvers(),release:Promise.withResolvers()};
+  try{
+   await providerTab.evaluate(href=>location.assign(href),origin+'/auth/oauth/callback?code='+encodeURIComponent(freshGrant));
+   const timeout=new Promise((_,reject)=>{callbackTimer=setTimeout(()=>reject(new Error('No completion response')),10000);});
+   assert.equal(await Promise.race([heldCallback.accepted.promise,timeout]),200);
+   assert.equal(new URL(providerTab.url()).search,'','authorization code retained in history');
+   const count=writesDuringLogout.length;
+   await signOut.bringToFront();
+   await signOut.locator('#email-form button').tap();
+   await signOut.locator('#message').filter({hasText:lang==='he'?/בלשונית אחרת/:/another tab/}).waitFor();
+   assert.equal(writesDuringLogout.length,count);
+  }finally{
+   clearTimeout(callbackTimer);
+   heldCallback.release.resolve();heldCallback=undefined;
+  }
+  await providerTab.bringToFront();
+  await providerTab.waitForURL(u=>u.pathname==='/'&&u.hash==='#program');
+  assert.equal(await currentAccount(),runtime.identities.a.email);
+  console.log('PASS fresh provider login held cookie lock through final response',pendingProvider,engine,lang,width);
   await shared.close();
   const recovery=await mobile(),page=await recovery.newPage(),actions=[];
   page.on('pageerror',e=>errors.push(e.message));

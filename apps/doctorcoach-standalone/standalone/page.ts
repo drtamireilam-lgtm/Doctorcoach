@@ -11,21 +11,61 @@ const sessionNotifier=`function notifySessionChange(signal){
   }
  }`;
 
-// Run on our own origin after the browser has processed the session cookie.
-// Replace the callback history entry and never send the grant as a referrer.
-export function oauthCompletion(origin:string,destination:string,english:boolean){
- const nonce=crypto.randomUUID();
- const html=`<!doctype html><html lang="${english?'en':'he'}"><head><meta charset="utf-8">
- <title>DoctorCoach</title>
+const cookieLock=`async function withCookieLock(run,busy){
+ let entered=false;
+ try{
+  const locks=globalThis.navigator?.locks;
+  if(!locks?.request)return run();
+  return await locks.request('dc-auth-cookies-v1',{ifAvailable:true},lock=>{
+   entered=true;
+   return lock?run():busy();
+  });
+ }catch(error){
+  // Some privacy settings expose the API but deny access. Never replay a write.
+  if(!entered&&error.name==='SecurityError')return run();
+  throw error;
+ }
+}`;
+
+// The navigation never sets a session. Drop the grant from history before
+// issuing the same-origin request, with no external assets or referrers.
+export function oauthCompletion(context:string,target:string,english:boolean){
+ const nonce=crypto.randomUUID(),lang=english?'en':'he';
+ const failure='/auth/signin?lang='+lang+'&return_to='+encodeURIComponent(target)+'&oauth_error=failed';
+ const html=`<!doctype html><html lang="${lang}" dir="${english?'ltr':'rtl'}"><head><meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>DoctorCoach</title></head><body>
+ <p role="status">${english?'Completing sign-in…':'משלימים את הכניסה…'}</p>
+ <a href="${escape(failure)}">${english?'Back to sign-in':'חזרה לכניסה'}</a>
  <script nonce="${nonce}">
  ${sessionNotifier}
- try{sessionStorage.removeItem('${oauthLanguageKey}');}catch{/* Optional preference. */}
- notifySessionChange('${sessionChangedSignal}');
- location.replace(location.origin+${JSON.stringify(destination).replaceAll('<','\\u003c')});
- </script></head><body><a href="${escape(origin+destination)}">${english?'Continue':'המשך'}</a></body></html>`;
+ ${cookieLock}
+ (async()=>{
+  const context=${JSON.stringify(context)};
+  const code=new URLSearchParams(location.search).get('code');
+  history.replaceState(null,'',location.pathname);
+  await withCookieLock(async()=>{
+   const controller=new AbortController();
+   const timer=setTimeout(()=>controller.abort(),30000);
+   try{
+    const response=await fetch('/auth/oauth/complete',{
+     method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',
+     headers:{'Content-Type':'application/json'},body:JSON.stringify({context,code}),signal:controller.signal
+    });
+    if(!response.ok)throw Error();
+    const {destination}=await response.json();
+    if(typeof destination!=='string'||!destination.startsWith('/')||
+       new URL(destination,location.origin).origin!==location.origin)throw Error();
+    try{sessionStorage.removeItem('${oauthLanguageKey}');}catch{/* Optional preference. */}
+    notifySessionChange('${sessionChangedSignal}');
+    location.replace(location.origin+destination);
+   }finally{clearTimeout(timer);}
+  },()=>{throw Error();});
+ })().catch(()=>location.replace(location.origin+${JSON.stringify(failure)}));
+ </script></body></html>`;
  return new Response(html,{headers:{
   'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer',
-  'Content-Security-Policy':`default-src 'none'; script-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'`,
+  'Content-Security-Policy':`default-src 'none'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'`,
   'X-Content-Type-Options':'nosniff'
  }});
 }
@@ -120,24 +160,12 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }
  // A delayed Set-Cookie can undo a newer login even after the Worker
  // accepted the original logout. Never queue a user action for a later session.
+ ${cookieLock}
  function cookieWork(fn){
-  return work(async()=>{
-   let entered=false;
-   try{
-    const locks=globalThis.navigator?.locks;
-    if(!locks?.request)return fn();
-    return await locks.request('dc-auth-cookies-v1',{ifAvailable:true},lock=>{
-     entered=true;
-     if(lock)return fn();
-     feedback(labels.authBusy);
-     if(message.textContent)message.scrollIntoView({block:'nearest'});
-    });
-   }catch(error){
-    // Some privacy settings expose the API but deny access. Never replay a write.
-    if(!entered&&error.name==='SecurityError')return fn();
-    throw error;
-   }
-  });
+  return work(()=>withCookieLock(fn,()=>{
+   feedback(labels.authBusy);
+   if(message.textContent)message.scrollIntoView({block:'nearest'});
+  }));
  }
  let registrationContext='';
  async function account(r){
