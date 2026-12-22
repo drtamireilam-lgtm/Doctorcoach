@@ -1315,3 +1315,32 @@ test('missing OAuth state restores English from this tab without looking up the 
  assert.deepEqual(stale.calls,[]);
  assert.equal(data.size,0);
 });
+
+test('denied browser storage does not replay a cookie write or disable sign-in',async()=>{
+ const denied=Object.assign(new Error('disabled'),{name:'SecurityError'});
+ let opens=0;
+ const globals={indexedDB:{open(){opens++;throw denied;}},navigator:{locks:{async request(){throw denied;}}}};
+ const login=await ui({globals,responses:{'/auth/send':{sent:true,challengeContext:'test-form'},'/auth/verify':{authenticated:true,linked:true}}});
+ await login.event('email-form','submit');
+ await login.event('code-form','submit');
+ assert.equal(opens,2);
+ assert.deepEqual(login.calls.map(([p])=>p).filter(p=>p==='/auth/send'||p==='/auth/verify'),['/auth/send','/auth/verify']);
+ assert.deepEqual(login.redirects,['/#program']);
+});
+
+test('a late database open cannot start a login after the wait limit',async()=>{
+ const req={};
+ let timer,closed=false;
+ const globals={indexedDB:{open:()=>req},setTimeout(fn,ms){if(ms===2500)timer=fn;}};
+ const login=await ui({globals,english:true,responses:{'/auth/providers':{google:false,apple:false}}});
+ await login.event('email-form','submit');
+ timer();
+ await flush();
+ assert.match(login.nodes.get('message').textContent,/browser storage/);
+ assert.equal(login.nodes.get('email-form').hidden,false);
+ req.result={close(){closed=true;}};
+ req.onsuccess();
+ await flush();
+ assert.ok(closed);
+ assert.ok(!login.calls.some(([p])=>p==='/auth/send'));
+});

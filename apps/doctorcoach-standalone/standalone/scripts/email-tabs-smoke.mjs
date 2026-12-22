@@ -51,6 +51,8 @@ try{
   shared.setDefaultTimeout(10000);
   await shared.setExtraHTTPHeaders({'cf-connecting-ip':lang==='he'?'192.0.2.31':'192.0.2.32'});
   const signIn=await shared.newPage(),signOut=await shared.newPage();
+  const noLocks=()=>Object.defineProperty(navigator,'locks',{value:undefined});
+  if(lang==='en')await signOut.addInitScript(noLocks);
   const writesDuringLogout=[];
   shared.on('request',req=>{
    const path=new URL(req.url()).pathname;
@@ -107,8 +109,8 @@ try{
   assert.equal(authorization.searchParams.get('provider'),pendingProvider);
   const grantCode=await runtime.provider.authorize(runtime.identities.a.email,authorization.searchParams.get('code_challenge'));
   const currentEmail='verified-'+lang+'@example.test';
-  // This guard must also work without cross-tab locks.
-  if(lang==='en')await signIn.addInitScript(()=>Object.defineProperty(navigator,'locks',{value:undefined}));
+  // This guard must also work without Web Locks.
+  if(lang==='en')await signIn.addInitScript(noLocks);
   await signIn.goto(url+'&fresh=1');
   if(lang==='en')assert.equal(await signIn.evaluate(()=>typeof navigator.locks),'undefined');
   await signInAs(currentEmail);
@@ -158,9 +160,24 @@ try{
 
   // A fresh explicit login remains possible. Hold its final response and
   // check that another tab cannot write cookies while it is in flight.
+  // A tab can lack Web Locks even when another tab has them. Prepare
+  // a valid email verification before the provider response is held.
+  if(lang==='he')await signIn.addInitScript(()=>Object.defineProperty(navigator,'locks',{value:{
+   request:async()=>{throw new DOMException('Denied','SecurityError');}
+  }}));
+  await signIn.goto(url+'&fresh=1');
+  const competitor='competing-'+lang+'@example.test';
+  await signIn.locator('#email-form button:enabled').waitFor();
+  await signIn.locator('[name=email]').fill(competitor);
+  await signIn.locator('#email-form button').tap();
+  const otp=signIn.locator('[name=code]');
+  await otp.waitFor();
+  const digits=await runtime.provider.codeFor(competitor);
+  await otp.fill(digits);
   await signOut.goto(url+'&fresh=1');
   await signOut.locator('#email-form button:enabled').waitFor();
   await signOut.locator('[name=email]').fill('blocked-'+lang+'@example.test');
+  if(lang==='en')await providerTab.addInitScript(noLocks);
   await providerTab.goto(url+'&fresh=1');
   await providerTab.bringToFront();
   await providerTab.locator('#oauth-'+pendingProvider+':enabled').tap();
@@ -172,11 +189,18 @@ try{
    const timeout=new Promise((_,reject)=>{callbackTimer=setTimeout(()=>reject(new Error('No completion response')),10000);});
    assert.equal(await Promise.race([heldCallback.accepted.promise,timeout]),200);
    assert.equal(new URL(providerTab.url()).search,'','authorization code retained in history');
+   if(lang==='en')assert.equal(await providerTab.evaluate(()=>typeof navigator.locks),'undefined');
    const count=writesDuringLogout.length;
    await signOut.bringToFront();
    await signOut.locator('#email-form button').tap();
    await signOut.locator('#message').filter({hasText:lang==='he'?/בלשונית אחרת/:/another tab/}).waitFor();
    assert.equal(writesDuringLogout.length,count);
+   await signIn.bringToFront();
+   await signIn.locator('#code-form button:enabled').first().tap();
+   await signIn.locator('#code-form button:enabled').first().waitFor({state:'attached'});
+   assert.equal(writesDuringLogout.length,count,'email verification raced the pending provider session');
+   assert.match(await signIn.locator('#code-message').innerText(),lang==='he'?/בלשונית אחרת/:/another tab/);
+   assert.equal(await otp.inputValue(),digits);
   }finally{
    clearTimeout(callbackTimer);
    heldCallback.release.resolve();heldCallback=undefined;
@@ -184,7 +208,25 @@ try{
   await providerTab.bringToFront();
   await providerTab.waitForURL(u=>u.pathname==='/'&&u.hash==='#program');
   assert.equal(await currentAccount(),runtime.identities.a.email);
-  console.log('PASS fresh provider login held cookie lock through final response',pendingProvider,engine,lang,width);
+  console.log('PASS provider response excluded competing verification',lang==='he'?'denied Web Locks':'no Web Locks',pendingProvider,engine,lang,width);
+  // A crashed tab must not prevent a later login. Simulate an expired
+  // lease and check the successful provider navigation released its own.
+  await signOut.evaluate(()=>new Promise((resolve,reject)=>{
+   const open=indexedDB.open('dc-auth-cookies-v1');
+   open.onerror=()=>reject(open.error);
+   open.onsuccess=()=>{
+    const db=open.result,tx=db.transaction('writes','readwrite');
+    tx.objectStore('writes').add({owner:'crashed',until:Date.now()-1},'active');
+    tx.oncomplete=()=>{db.close();resolve();};
+    tx.onabort=()=>{db.close();reject(tx.error);};
+   };
+  }));
+  await signOut.bringToFront();
+  const beforeRetry=writesDuringLogout.length;
+  await signOut.locator('#email-form button:enabled').tap();
+  await signOut.locator('[name=code]').waitFor();
+  assert.deepEqual(writesDuringLogout.slice(beforeRetry),['/auth/send']);
+  console.log('PASS abandoned lease expired and manual retry sent once',engine,lang,width);
   await shared.close();
   const recovery=await mobile(),page=await recovery.newPage(),actions=[];
   page.on('pageerror',e=>errors.push(e.message));

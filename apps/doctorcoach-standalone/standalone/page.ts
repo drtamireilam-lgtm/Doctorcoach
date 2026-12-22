@@ -11,21 +11,84 @@ const sessionNotifier=`function notifySessionChange(signal){
   }
  }`;
 
-const cookieLock=`async function withCookieLock(run,busy){
- let entered=false;
- try{
-  const locks=globalThis.navigator?.locks;
-  if(!locks?.request)return run();
-  return await locks.request('dc-auth-cookies-v1',{ifAvailable:true},lock=>{
-   entered=true;
-   return lock?run():busy();
+// Web Locks access can differ across tabs. Use the same short-lived
+// IndexedDB lease in both paths. No account data or credentials are stored.
+const cookieLock=`function changeLease(db,owner){
+  return new Promise((resolve,reject)=>{
+   const tx=db.transaction('writes','readwrite');
+   const store=tx.objectStore('writes'),read=store.get('active');
+   let claimed;
+   read.onsuccess=()=>{
+    if(owner){
+     if(read.result?.owner===owner)store.delete('active');
+    }else{
+     const now=Date.now();
+     if(read.result?.until>now&&read.result.until<=now+90000)return;
+     // Older mobile engines can lack both randomUUID and Web Locks.
+     claimed=crypto.getRandomValues(new Uint32Array(4)).join('-');
+     store.put({owner:claimed,until:now+90000},'active');
+    }
+   };
+   // A stalled transaction must never start a delayed login.
+   const timer=setTimeout(()=>{
+    reject(Error());
+    try{tx.abort();}catch{/* Already committed. */}
+   },2500);
+   tx.oncomplete=()=>{clearTimeout(timer);resolve(claimed);};
+   tx.onabort=()=>{clearTimeout(timer);reject(tx.error);};
   });
- }catch(error){
-  // Some privacy settings expose the API but deny access. Never replay a write.
-  if(!entered&&error.name==='SecurityError')return run();
-  throw error;
  }
-}`;
+ function openLeaseDB(){
+  return new Promise((resolve,reject)=>{
+   if(!globalThis.indexedDB){resolve(null);return;}
+   const req=indexedDB.open('dc-auth-cookies-v1',1);
+   let expired=false;
+   const timer=setTimeout(()=>{expired=true;reject(Error());},2500);
+   req.onupgradeneeded=()=>req.result.createObjectStore('writes');
+   req.onerror=()=>{clearTimeout(timer);reject(req.error);};
+   req.onsuccess=()=>{
+    clearTimeout(timer);
+    if(expired)req.result.close();else resolve(req.result);
+   };
+  });
+ }
+ async function withLease(run,busy){
+  let db,owner;
+  try{
+   db=await openLeaseDB();
+   if(db)owner=await changeLease(db);
+  }catch(error){
+   db?.close();
+   // Private browsing may disable storage altogether.
+   return error?.name==='SecurityError'?run():busy('storage');
+  }
+  if(!db)return run();
+  if(!owner){db.close();return busy();}
+  // Release before navigating away, and on every error or early return.
+  let released=false;
+  const release=async()=>{
+   if(released)return;
+   released=true;
+   try{await changeLease(db,owner);}catch{/* An abandoned lease expires. */}
+   finally{db.close();}
+  };
+  try{return await run(release);}finally{await release();}
+ }
+ async function withCookieLock(run,busy){
+  let entered=false;
+  try{
+   const locks=globalThis.navigator?.locks;
+   if(!locks?.request)return withLease(run,busy);
+   return await locks.request('dc-auth-cookies-v1',{ifAvailable:true},lock=>{
+    entered=true;
+    return lock?withLease(run,busy):busy();
+   });
+  }catch(error){
+   // Some privacy settings expose the API but deny access. Never replay a write.
+   if(!entered&&error.name==='SecurityError')return withLease(run,busy);
+   throw error;
+  }
+ }`;
 
 // The navigation never sets a session. Drop the grant from history before
 // issuing the same-origin request, with no external assets or referrers.
@@ -44,7 +107,7 @@ export function oauthCompletion(context:string,target:string,english:boolean){
   const context=${JSON.stringify(context)};
   const code=new URLSearchParams(location.search).get('code');
   history.replaceState(null,'',location.pathname);
-  await withCookieLock(async()=>{
+  await withCookieLock(async release=>{
    const controller=new AbortController();
    const timer=setTimeout(()=>controller.abort(),30000);
    try{
@@ -58,6 +121,7 @@ export function oauthCompletion(context:string,target:string,english:boolean){
        new URL(destination,location.origin).origin!==location.origin)throw Error();
     try{sessionStorage.removeItem('${oauthLanguageKey}');}catch{/* Optional preference. */}
     notifySessionChange('${sessionChangedSignal}');
+    await release?.();
     location.replace(location.origin+destination);
    }finally{clearTimeout(timer);}
   },()=>{throw Error();});
@@ -81,6 +145,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  registrationMismatch:'Your sign-in session changed. Sign in with the original account to check registration.',
  codeChanged:'The code request changed or expired. Check your sign-in status before entering a code again. This will not send another email.',
  registrationChanged:'Your sign-in session changed. No account was created by this request. Sign in again with your original email.',
+ authStorage:'Could not check browser storage. Sign-in or sign-out did not start. Check available space and try again.',
  authBusy:'Sign-in or sign-out is in progress in another tab. Wait for it to finish, then try again.',
  logoutChanged:'Sign-in changed. No one was signed out by this request. Return to DoctorCoach and check the account before signing out again.',
  logoutInterrupted:'Sign-out was not confirmed. Your account may still be open. Check your connection and try signing out again.',
@@ -102,6 +167,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  registrationMismatch:'ההתחברות השתנתה. כדי לבדוק את מצב ההרשמה יש להיכנס עם החשבון המקורי.',
  codeChanged:'בקשת הקוד השתנתה או פגה. בדקו את מצב הכניסה לפני הזנת קוד נוסף. הבדיקה לא תשלח מייל חדש.',
  registrationChanged:'ההתחברות השתנתה. הבקשה לא יצרה חשבון. היכנסו שוב עם כתובת המייל המקורית.',
+ authStorage:'לא ניתן לבדוק את האחסון בדפדפן. הכניסה או היציאה לא התחילה. בדקו שיש מקום פנוי ונסו שוב.',
  authBusy:'מתבצעת כניסה או יציאה בלשונית אחרת. המתינו לסיום הפעולה ונסו שוב.',
  logoutChanged:'מצב הכניסה השתנה. לא בוצעה יציאה בבקשה זו. חזרו ל־DoctorCoach ובדקו את החשבון לפני יציאה נוספת.',
  logoutInterrupted:'לא התקבל אישור יציאה. ייתכן שהחשבון עדיין מחובר. בדקו את החיבור ונסו לצאת שוב.',
@@ -162,8 +228,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  // accepted the original logout. Never queue a user action for a later session.
  ${cookieLock}
  function cookieWork(fn){
-  return work(()=>withCookieLock(fn,()=>{
-   feedback(labels.authBusy);
+  return work(()=>withCookieLock(fn,reason=>{
+   feedback(reason==='storage'?labels.authStorage:labels.authBusy);
    if(message.textContent)message.scrollIntoView({block:'nearest'});
   }));
  }
@@ -280,13 +346,13 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  });
  el('code-form')?.addEventListener('submit',e=>{
   e.preventDefault();
-  void cookieWork(async()=>{
+  void cookieWork(async release=>{
    const field=e.target.elements.namedItem('code');
    if(!challengeContext)return;
    const receipt=await emailAction('/auth/verify',{code:field.value,challengeContext});
    if(!receipt)return;
    challengeContext='';
-   field.value='';await changedAccount(receipt,'authenticated');
+   field.value='';await release?.();await changedAccount(receipt,'authenticated');
   });
  });
  el('resend')?.addEventListener('click',()=>{if(Date.now()>=resendAt)void cookieWork(send);});
@@ -303,7 +369,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }
  for(const provider of ['google','apple'])el('oauth-'+provider)?.addEventListener('click',()=>{
   if(!oauthProviders[provider])return;
-  void cookieWork(async()=>{
+  void cookieWork(async release=>{
    const status=el('oauth-status');
    status.textContent='';
    try{
@@ -311,6 +377,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
     const destination=new URL(r.url);
     if(destination.protocol!=='https:')throw new Error('Invalid sign-in destination');
     try{sessionStorage.setItem('${oauthLanguageKey}','${lang}');}catch{/* Optional preference. */}
+    await release?.();
     location.assign(destination.href);
    }catch(error){
     status.textContent=error.status===429?labels.limited:error.status===503?labels.unavailable:oauthLabels.failed;
@@ -479,7 +546,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   await account(receipt);
  }
  ${sessionNotifier}
- async function logout({destination='/auth/signin?lang=${lang}&return_to='+encodeURIComponent(target),switchEmail=false}={}){
+ async function logout({release,destination='/auth/signin?lang=${lang}&return_to='+encodeURIComponent(target),switchEmail=false}={}){
   // A dropped reply cannot confirm sign-out. Only the user may retry.
   let receipt;
   if(switchEmail&&!registrationContext){offerFreshSignIn(labels.mismatch);return;}
@@ -502,13 +569,14 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   rememberRequest();
   notifySessionChange('${signoutSignal}');
   incoming='';
+  await release?.();
   location.assign(switchEmail?destination+'&fresh=1':destination);
  }
- el('account-signout')?.addEventListener('click',()=>void cookieWork(()=>logout({switchEmail:true})));
- el('logout')?.addEventListener('click',()=>void cookieWork(()=>logout({destination:target})));
+ el('account-signout')?.addEventListener('click',()=>void cookieWork(release=>logout({release,switchEmail:true})));
+ el('logout')?.addEventListener('click',()=>void cookieWork(release=>logout({release,destination:target})));
  // A rejected request may predate another tab's login. Restart locally
  // unless this panel has its own session to revoke.
- el('restart')?.addEventListener('click',()=>void (registrationContext?cookieWork(()=>logout({switchEmail:true})):work(showFreshSignIn)));
+ el('restart')?.addEventListener('click',()=>void (registrationContext?cookieWork(release=>logout({release,switchEmail:true})):work(showFreshSignIn)));
  async function resumeCode(notice=''){
   const fresh=()=>{
    showFreshSignIn();
