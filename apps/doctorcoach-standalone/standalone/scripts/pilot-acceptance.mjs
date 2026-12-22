@@ -182,6 +182,23 @@ async function viewAs(page,r,actor,lang){
  await settledGoto(page,r.origin+'/?lang='+lang+'#appointments');
 }
 
+async function staleSignout(page,r,a,b,lang){
+ const tab=await page.context().newPage();
+ try{
+  await setFixtureSession(tab,r,a);
+  await settledGoto(tab,r.origin+'/auth/signout?lang='+lang+'&return_to=%2F');
+  // Simulate another tab finishing sign-in before the old confirmation is clicked.
+  await setFixtureSession(tab,r,b);
+  const receipt=tab.waitForResponse(res=>new URL(res.url()).pathname==='/auth/logout');
+  await tab.locator('#logout').click();
+  assert.equal((await receipt).status(),412,'stale sign-out must leave the new account signed in');
+  await tab.locator('#logout').waitFor({state:'hidden',timeout:5000});
+  assert.match(await tab.locator('#message').innerText(),lang==='en'?/No one was signed out/:/לא בוצעה יציאה/);
+  assert.equal(new URL(tab.url()).pathname,'/auth/signout');
+  assert.equal((await json(tab,'/auth/status',{})).email,b.email);
+ }finally{await tab.close();}
+}
+
 async function resumedAccount(page,r,a,b,secretary,lang,width){
  stage=lang+'/'+width+' account change on mobile resume';
  const markerA='FIXTURE-REVIEW-A',markerB='FIXTURE-REVIEW-B',now=new Date().toISOString();
@@ -196,7 +213,9 @@ async function resumedAccount(page,r,a,b,secretary,lang,width){
   await r.db.prepare("INSERT INTO medical_reviews(id,client_id,flags_json,urgency,state,response,reviewer,created_at,updated_at) VALUES(?,?,'[]','routine','cleared',?,'Fixture',?,?)")
    .bind(randomUUID(),actor.id,response,now,now).run();
  }
- await settledGoto(page,'about:blank');await setFixtureSession(page,r,a);
+ await settledGoto(page,'about:blank');
+ await staleSignout(page,r,a,b,lang);
+ await setFixtureSession(page,r,a);
  await settledGoto(page,r.origin+'/?lang='+lang+'#messages');
  const oldReview=page.getByText(markerA,{exact:false}).first(),newReview=page.getByText(markerB,{exact:false}).first();
  const search=page.locator('.message-inbox-tools input[type=search]');

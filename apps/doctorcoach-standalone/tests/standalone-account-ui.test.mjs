@@ -5,8 +5,8 @@ import {authPage} from '../standalone/page.ts';
 import {legacyLinkPage} from '../standalone/legacy-link-page.ts';
 const script=html=>html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
 const flush=async()=>{for(let n=0;n<4;n++)await new Promise(resolve=>setImmediate(resolve));};
-async function ui({incoming='',search='',responses={},isolatedStaging=false,globals={},signout=false,english=false}={}){
- const response=authPage({signout,returnTo:'/#program',english,isolatedStaging}),html=await response.text(),nodes=new Map(),calls=[],redirects=[];
+async function ui({incoming='',search='',responses={},isolatedStaging=false,globals={},signout=false,logoutContext='',english=false}={}){
+ const response=authPage({signout,logoutContext,returnTo:'/#program',english,isolatedStaging}),html=await response.text(),nodes=new Map(),calls=[],redirects=[];
  for(const m of html.matchAll(/id="([^"]+)"/g))nodes.set(m[1],{hidden: new RegExp('id="'+m[1]+'" hidden').test(html),disabled:false,value:'',textContent:'',listeners:{},addEventListener(event,fn){this.listeners[event]=fn;},focus(){this.focused=true;},scrollIntoView(){this.scrolled=true;}});
  for(const id of ['email-form','code-form','new-form','link-form']){const node=nodes.get(id);if(!node)continue;const fields={email:{value:'new@example.test',focus(){}},code:{value:'123456',focus(){}},confirmed:{checked:false}};node.fields=fields;node.elements={namedItem:name=>fields[name]};node.querySelector=selector=>selector.includes('code')?fields.code:selector.includes('email')?fields.email:{disabled:false};}
  if(nodes.has('signin-language'))nodes.get('signin-language').href='https://test.local/auth/signin?lang='+(english?'he':'en');
@@ -1230,3 +1230,18 @@ for(const english of [false,true])for(const state of ['current','replaced','expi
   assert.equal(node('email-form').fields.email.value,'');
  });
 }
+
+for(const english of [false,true])test('stale sign-out retry keeps the original confirmation and never announces success '+(english?'EN':'HE'),async()=>{
+ const events=[],logoutContext='a'.repeat(64),responses={'/auth/logout':{status:503}};
+ const globals={BroadcastChannel:class{postMessage(v){events.push(v);}close(){}}};
+ const f=await ui({signout:true,english,logoutContext,responses,globals});
+ await f.event('logout');
+ assert.equal(f.nodes.get('logout').hidden,false);
+ responses['/auth/logout']={status:412};
+ await f.event('logout');
+ assert.deepEqual(f.calls.filter(([p])=>p==='/auth/logout'),Array(2).fill(['/auth/logout',{logoutContext}]));
+ assert.equal(f.nodes.get('logout').hidden,true);
+ assert.match(f.nodes.get('message').textContent,english?/No one was signed out/:/לא בוצעה יציאה/);
+ assert.deepEqual(f.redirects,[]);
+ assert.deepEqual(events,[]);
+});

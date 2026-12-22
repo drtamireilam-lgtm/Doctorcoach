@@ -28,7 +28,7 @@ export function oauthCompletion(origin:string,destination:string,english:boolean
  }});
 }
 
-export function authPage({signout,returnTo,english,isolatedStaging=false}:{signout:boolean;returnTo:string;english:boolean;isolatedStaging?:boolean}){
+export function authPage({signout,returnTo,english,isolatedStaging=false,logoutContext=''}:{signout:boolean;logoutContext?:string;returnTo:string;english:boolean;isolatedStaging?:boolean}){
  const nonce=crypto.randomUUID(),lang=english?'en':'he';
  const oauthLabels=english?{google:'Continue with Google',apple:'Continue with Apple',or:'Or sign in by email',checking:'Checking sign-in options…',pending:'Awaiting provider setup',unknown:'Availability unknown',discoveryFailed:'Could not check Google and Apple availability. Use an email code or reload to check again.',ready:'Choose an available sign-in option, or use an email code.',failed:'Social sign-in could not be completed. Try again or use an email code.',cancelled:'Sign-in was canceled. You can try again or use an email code.'}:{google:'המשך עם Google',apple:'המשך עם Apple',or:'או כניסה בקוד לדוא״ל',checking:'בודקים אפשרויות כניסה…',pending:'ממתין להגדרת הספק',unknown:'הזמינות אינה ידועה',discoveryFailed:'לא ניתן לבדוק את הזמינות של Google ו־Apple. אפשר להיכנס עם קוד במייל או לרענן לבדיקה חוזרת.',ready:'בחרו אפשרות כניסה זמינה, או היכנסו עם קוד לדוא״ל.',failed:'הכניסה דרך הספק לא הושלמה. נסו שוב או היכנסו עם קוד לדוא״ל.',cancelled:'הכניסה בוטלה. אפשר לנסות שוב או להיכנס עם קוד לדוא״ל.'};
  const labels=english?{
@@ -39,6 +39,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  registrationMismatch:'Your sign-in session changed. Sign in with the original account to check registration.',
  codeChanged:'The code request changed or expired. Check your sign-in status before entering a code again. This will not send another email.',
  registrationChanged:'Your sign-in session changed. No account was created by this request. Sign in again with your original email.',
+ logoutChanged:'Sign-in changed. No one was signed out by this request. Return to DoctorCoach and check the account before signing out again.',
  logoutInterrupted:'Sign-out was not confirmed. Your account may still be open. Check your connection and try signing out again.',
  mismatch:'The signed-in account changed. Go back to sign-in to use your email.',
  check:'Check sign-in status',interrupted:'No confirmation received. Check sign-in status before trying again. This will not send another code.',
@@ -58,6 +59,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  registrationMismatch:'ההתחברות השתנתה. כדי לבדוק את מצב ההרשמה יש להיכנס עם החשבון המקורי.',
  codeChanged:'בקשת הקוד השתנתה או פגה. בדקו את מצב הכניסה לפני הזנת קוד נוסף. הבדיקה לא תשלח מייל חדש.',
  registrationChanged:'ההתחברות השתנתה. הבקשה לא יצרה חשבון. היכנסו שוב עם כתובת המייל המקורית.',
+ logoutChanged:'מצב הכניסה השתנה. לא בוצעה יציאה בבקשה זו. חזרו ל־DoctorCoach ובדקו את החשבון לפני יציאה נוספת.',
  logoutInterrupted:'לא התקבל אישור יציאה. ייתכן שהחשבון עדיין מחובר. בדקו את החיבור ונסו לצאת שוב.',
  mismatch:'החשבון המחובר השתנה. חזרו למסך הכניסה כדי להזין את כתובת המייל שלכם.',
  check:'בדיקת מצב הכניסה',interrupted:'לא התקבל אישור. בדקו את מצב הכניסה לפני ניסיון נוסף. הבדיקה לא תשלח קוד חדש.',
@@ -89,6 +91,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  <section id="review" hidden aria-labelledby="review-title"><h2 id="review-title" tabindex="-1">${labels.review}</h2><dl><dt>${labels.existing}</dt><dd id="existing-email" dir="ltr"></dd><dt>${labels.destination}</dt><dd id="destination-email" dir="ltr"></dd></dl><form id="link-form"><label><input type="checkbox" name="confirmed" required class="checkbox">${labels.confirm}</label><button>${labels.link}</button></form></section><button id="restart" class="secondary" hidden>${labels.restart}</button>`}
  <footer><a href="${escape(returnTo)}">${labels.cancel}</a><a href="/auth/${signout?'signout':'signin'}?lang=${english?'he':'en'}&amp;return_to=${escape(encodeURIComponent(returnTo))}" id="signin-language" lang="${english?'he':'en'}">${english?'עברית':'English'}</a></footer></main><script nonce="${nonce}">
  const target=${JSON.stringify(returnTo).replaceAll('<','\\u003c')},labels=${JSON.stringify(labels).replaceAll('<','\\u003c')},oauthLabels=${JSON.stringify(oauthLabels).replaceAll('<','\\u003c')};
+ const logoutContext=${JSON.stringify(logoutContext).replaceAll('<','\\u003c')};
  const el=id=>document.getElementById(id),message=el('message');let locked=false,canRegister=false,linkingReady=false,resendAt=0,email='',incoming='';
  const oauthProviders={google:false,apple:false};
  const fragment=new URLSearchParams(location.hash.slice(1));incoming=${isolatedStaging?"''":"fragment.get('legacy_proof')||''"};if(location.hash)history.replaceState(null,'',location.pathname+location.search);
@@ -426,9 +429,15 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
   // A dropped reply cannot confirm sign-out. Only the user may retry.
   let receipt;
   if(switchEmail&&!registrationContext){offerFreshSignIn(labels.mismatch);return;}
-  try{receipt=await timedCall('/auth/logout',switchEmail?{registrationContext}:{},20000);}
+  try{receipt=await timedCall('/auth/logout',switchEmail?{registrationContext}:{logoutContext},20000);}
   catch(error){
-   if(switchEmail&&error.status===412){offerFreshSignIn(labels.mismatch);return;}
+   if(error.status===412){
+    if(switchEmail){offerFreshSignIn(labels.mismatch);return;}
+    el('logout').hidden=true;
+    message.textContent=labels.logoutChanged;
+    message.scrollIntoView({block:'nearest'});
+    return;
+   }
    // A network or HTTP error leaves the session state unknown.
   }
   if(receipt?.signedOut!==true){

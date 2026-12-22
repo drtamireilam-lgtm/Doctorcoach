@@ -20,6 +20,10 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
  // The session cookie is shared across tabs. Bind an enrollment offer to its
  // original session without exposing the cookie or its database lookup hash.
  const registrationContext=(session:string)=>digest('dc-register-v1:'+session);
+ // Bind the confirmation to all three cookies that sign-out would clear.
+ const logoutContext=(req:Request)=>digest('dc-logout-v1:'+JSON.stringify([
+  cookie(req,sessionCookie),cookie(req,challengeCookie),cookie(req,oauthCookie)
+ ]));
  const requireEnrollmentSession=async(sid:string,context:unknown)=>{
   if(!sid)throw new AuthFailure(401);
   if(context!==await registrationContext(sid))throw new AuthFailure(412);
@@ -52,7 +56,11 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
   if(url.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(req.method)&&req.headers.get('origin')!==origin)return reply(403,{error:'Same-origin mutation required'});
   if(url.pathname==='/mcp')return reply(503,{error:'Standalone MCP OAuth is not configured'});
   if(['/signin-with-chatgpt','/signout-with-chatgpt'].includes(url.pathname)){const target=url.pathname.startsWith('/signout')?'/auth/signout':'/auth/signin',lang=url.searchParams.get('lang'),validLang=lang==='en'||lang==='he',returnTo=safeReturn(url.searchParams.get('return_to'));return Response.redirect(origin+target+'?'+(validLang?'lang='+lang+'&':'')+'return_to='+encodeURIComponent(validLang?returnWithLanguage(returnTo,lang):returnTo),303);}
-  if(req.method==='GET'&&['/auth/signin','/auth/signout'].includes(url.pathname))return authPage({signout:url.pathname.endsWith('signout'),returnTo:['en','he'].includes(url.searchParams.get('lang')??'')?returnWithLanguage(safeReturn(url.searchParams.get('return_to')),url.searchParams.get('lang')==='en'?'en':'he'):safeReturn(url.searchParams.get('return_to')),english:url.searchParams.get('lang')==='en',isolatedStaging:settings.isolatedStaging});
+  if(req.method==='GET'&&['/auth/signin','/auth/signout'].includes(url.pathname)){
+   const signout=url.pathname==='/auth/signout';
+   return authPage({signout,logoutContext:signout?await logoutContext(req):undefined,
+    returnTo:['en','he'].includes(url.searchParams.get('lang')??'')?returnWithLanguage(safeReturn(url.searchParams.get('return_to')),url.searchParams.get('lang')==='en'?'en':'he'):safeReturn(url.searchParams.get('return_to')),english:url.searchParams.get('lang')==='en',isolatedStaging:settings.isolatedStaging});
+  }
   if(url.pathname==='/auth/oauth/callback'){
    if(req.method!=='GET')return reply(405,{error:'GET required'});
    let target='/',english=false,problem='failed';
@@ -139,6 +147,12 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
     if(url.pathname==='/auth/link/inspect')return reply(200,await store.inspectLink(sid,String(payload.proof??'')));
     if(url.pathname==='/auth/link'){await store.link(sid,String(payload.proof??''),payload.confirmed===true);return reply(200,{linked:true});}
     if(url.pathname==='/auth/logout'){
+     if(Object.hasOwn(payload,'logoutContext')){
+      if(Object.hasOwn(payload,'registrationContext'))throw new AuthFailure(412);
+      // The first reply may have cleared the cookies before the page lost it.
+      if(!sid&&!cookie(req,challengeCookie)&&!cookie(req,oauthCookie))return reply(200,{signedOut:true});
+      if(payload.logoutContext!==await logoutContext(req))throw new AuthFailure(412);
+     }
      // The email switch belongs to a particular account panel. A delayed
      // response must not erase newer cookies set in a different tab.
      if(Object.hasOwn(payload,'registrationContext')){

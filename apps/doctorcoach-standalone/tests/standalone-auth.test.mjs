@@ -441,3 +441,32 @@ test('existing-account handoff requires the session that opened the account pane
  assert.equal(f.revoked.size,0);
  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_legacy_link_receipts').get().n,0);
 });
+
+test('stale sign-out preserves a newer session, email code or social login, including on retry',async t=>{
+ const f=await setup(t);
+ const first=await f.login('first@example.test'),other=await f.login('other@example.test');
+ const original=sessionCookie+'='+first.sid,replacement=sessionCookie+'='+other.sid;
+ const page=await f.gateway.handle(new Request(origin+'/auth/signout',{headers:{cookie:original}}),async()=>Response.error());
+ const html=await page.text();
+ assert.ok(!html.includes(first.sid));
+ const logoutContext=html.match(/const logoutContext="([a-f0-9]{64})"/)?.[1];
+ assert.ok(logoutContext);
+ const reject=async cookie=>{
+  const res=await f.api('/auth/logout',{logoutContext},cookie);
+  assert.equal(res.status,412);
+  assert.equal(res.headers.has('set-cookie'),false);
+ };
+ await reject(replacement);
+ await reject(original+'; '+challengeCookie+'=synthetic-code');
+ await reject(original+'; __Host-dc_oauth=synthetic-flow');
+ assert.equal(f.revoked.size,0);
+ const accepted=await f.api('/auth/logout',{logoutContext},original);
+ assert.equal(accepted.status,200);
+ assert.equal(accepted.headers.getSetCookie().length,3);
+ await assert.rejects(f.store.current(first.sid));
+ const retry=await f.api('/auth/logout',{logoutContext});
+ assert.deepEqual(await retry.json(),{signedOut:true});
+ assert.equal(retry.headers.has('set-cookie'),false);
+ await reject(replacement);
+ assert.equal((await f.api('/auth/status',{},replacement)).status,200);
+});
