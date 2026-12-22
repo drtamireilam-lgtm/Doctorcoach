@@ -33,11 +33,12 @@ class MainActivity: ComponentActivity() {
     private var activationUI: StepsActivationUI? = null
     private val permissionGate = StepsPermissionGate()
     private var foregroundJob: Job? = null
+    private var foregroundRequestId: String? = null
     private val permissionLauncher = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) {
         permissionGate.finish()?.run()
     }
     private fun invalidate() {
-        epoch++; scope = null; permissionGate.invalidate()
+        epoch++; scope = null; foregroundRequestId = null; permissionGate.invalidate()
         foregroundJob?.cancel()
         activationUI?.cancel()
         enrollmentReviewUI?.cancel()
@@ -132,10 +133,20 @@ class MainActivity: ComponentActivity() {
     }
     private fun receive(body: JSONObject) {
         val command = body.optString("command"); val id = body.optString("requestId"); val account = body.optString("accountScope")
-        if (id.length !in 1..128 || account.length !in 1..128 || command !in setOf("bind", "invalidate", "connect", "sync", "disconnect")) return
+        if (id.length !in 1..128 || account.length !in 1..128 || command !in setOf("bind", "invalidate", "connect", "sync", "disconnect", "cancel")) return
         if (command == "bind") { invalidate(); scope = account }
         if (scope != account) return
         if (command == "invalidate" || command == "disconnect") { invalidate(); return }
+        // Cancel only an exact pending read of this binding. Keep the OS
+        // prompt and coroutine slots fenced until their original completion.
+        if (command == "cancel") {
+            if (foregroundRequestId == id) {
+                foregroundRequestId = null
+                permissionGate.invalidate()
+                foregroundJob?.cancel()
+            }
+            return
+        }
         val ticket = epoch
         fun emitStatus(status: String) {
             if (epoch != ticket || scope != account || !trusted(Uri.parse(web.url ?: ""))) return
@@ -146,24 +157,29 @@ class MainActivity: ComponentActivity() {
         // Binding does not start a health read or inherit a previous prompt.
         if (command == "bind") { emitStatus(runCatching { reader.availability() }.getOrDefault("error")); return }
         if (permissionGate.outstanding() || foregroundJob?.isCompleted == false) { emitStatus("error"); return }
+        foregroundRequestId = id
         val perform: () -> Unit = {
             foregroundJob = lifecycleScope.launch {
-                if (epoch != ticket || scope != account) return@launch
-                val result = JSONObject().put("requestId", id).put("accountScope", account).put("platform", "health_connect")
                 try {
-                    when {
-                        !reader.available() -> result.put("status", reader.availability())
-                        !reader.authorized() -> result.put("status", "permission-required")
-                        else -> {
-                            val days = reader.readDays(); result.put("days", days)
-                            result.put("status", if ((0 until days.length()).any { !days.getJSONObject(it).isNull("steps") }) "ok" else "no-readable-data")
+                    if (epoch != ticket || scope != account || foregroundRequestId != id) return@launch
+                    val result = JSONObject().put("requestId", id).put("accountScope", account).put("platform", "health_connect")
+                    try {
+                        when {
+                            !reader.available() -> result.put("status", reader.availability())
+                            !reader.authorized() -> result.put("status", "permission-required")
+                            else -> {
+                                val days = reader.readDays(); result.put("days", days)
+                                result.put("status", if ((0 until days.length()).any { !days.getJSONObject(it).isNull("steps") }) "ok" else "no-readable-data")
+                            }
                         }
-                    }
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: StepsReader.PermissionLost) { result.put("status", "permission-required") }
-                catch (_: Exception) { result.put("status", "error") }
-                if (epoch == ticket && scope == account && trusted(Uri.parse(web.url ?: "")))
-                    web.evaluateJavascript("window.dispatchEvent(new CustomEvent('doctorcoach:native-result',{detail:$result}))", null)
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: StepsReader.PermissionLost) { result.put("status", "permission-required") }
+                    catch (_: Exception) { result.put("status", "error") }
+                    if (epoch == ticket && scope == account && foregroundRequestId == id && trusted(Uri.parse(web.url ?: "")))
+                        web.evaluateJavascript("window.dispatchEvent(new CustomEvent('doctorcoach:native-result',{detail:$result}))", null)
+                } finally {
+                    if (epoch == ticket && foregroundRequestId == id) foregroundRequestId = null
+                }
             }
         }
         if (command == "connect" && reader.availability() == "provider-required") {
@@ -173,9 +189,9 @@ class MainActivity: ComponentActivity() {
         } else if (command == "connect" && reader.available()) {
             // The gate stays busy until the original OS result, even after
             // invalidation. A new account cannot replace its callback.
-            if (!permissionGate.begin(Runnable { perform() })) { emitStatus("error"); return }
+            if (!permissionGate.begin(Runnable { perform() })) { foregroundRequestId = null; emitStatus("error"); return }
             try { permissionLauncher.launch(reader.permissions) }
-            catch (_: Exception) { permissionGate.finish(); emitStatus("error") }
+            catch (_: Exception) { permissionGate.finish(); foregroundRequestId = null; emitStatus("error") }
         } else perform()
     }
     // Used only by the separately gated, explicit native review UI. Never call

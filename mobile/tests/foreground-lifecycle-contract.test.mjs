@@ -40,3 +40,24 @@ test('actual JVM permission gate tests run independently in CI',()=>{
  assert.match(workflow,/javac .*StepsPermissionGate.java .*StepsPermissionGateTest.java/);
  assert.match(workflow,/java .*com.doctorcoach.mobile.StepsPermissionGateTest/);
 });
+
+test('scoped foreground request cancellation retains the OS prompt/read fence and never starts another read',()=>{
+ const androidCancel=android.slice(android.indexOf('if (command == "cancel")'),android.indexOf('val ticket = epoch',android.indexOf('if (command == "cancel")')));
+ const iosCancel=ios.slice(ios.indexOf('if command == "cancel"'),ios.indexOf('let base:',ios.indexOf('if command == "cancel"')));
+ assert.match(android,/setOf\("bind", "invalidate", "connect", "sync", "disconnect", "cancel"\)/);
+ assert.match(ios,/\["bind", "invalidate", "connect", "sync", "disconnect", "cancel"\]\.contains/);
+ assert.ok(android.indexOf('if (scope != account) return')<android.indexOf('if (command == "cancel")'));
+ assert.ok(ios.indexOf('guard scope == account else { return }')<ios.indexOf('if command == "cancel"'));
+ assert.match(androidCancel,/foregroundRequestId == id/);
+ assert.match(androidCancel,/permissionGate\.invalidate\(\)/);
+ assert.match(androidCancel,/foregroundJob\?\.cancel\(\)/);
+ assert.doesNotMatch(androidCancel,/permissionGate\.finish|foregroundJob = null|perform\(/);
+ assert.match(iosCancel,/foregroundRequestId == id/);
+ assert.match(iosCancel,/foregroundTask\?\.cancel\(\)/);
+ assert.doesNotMatch(iosCancel,/foregroundTask = nil|readDays\(/);
+ assert.match(android,/foregroundRequestId = id/);
+ assert.match(android,/foregroundRequestId != id/);
+ assert.match(ios,/foregroundRequestId = id/);
+ assert.match(android,/epoch == ticket && scope == account && foregroundRequestId == id && trusted/);
+ assert.match(ios,/guard !Task.isCancelled, foregroundRequestId == id else/);
+});

@@ -16,7 +16,9 @@ const bundle=await build({stdin:{contents:`import React from 'react';
  import {createRoot} from 'react-dom/client';
  import {LanguageProvider} from './components/language-provider';
  import {ActivityDashboard} from './components/activity-dashboard';
- createRoot(document.getElementById('root')).render(<LanguageProvider><ActivityDashboard expanded/></LanguageProvider>);`,resolveDir:root,loader:'tsx'},
+ const fixtureRoot=createRoot(document.getElementById('root'));
+ fixtureRoot.render(<LanguageProvider><ActivityDashboard expanded/></LanguageProvider>);
+ window.addEventListener('synthetic-unmount',()=>fixtureRoot.unmount(),{once:true});`,resolveDir:root,loader:'tsx'},
  bundle:true,write:false,platform:'browser',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'}});
 const server=createServer((req,res)=>{
  if(req.url==='/fixture.js'){res.setHeader('Content-Type','text/javascript');res.end(bundle.outputFiles[0].text);}
@@ -234,6 +236,50 @@ try{
   await expect.poll(async()=> (await store.feed(user)).connection.revision).toBe(2);
   assert.equal(posts[1].version,changed.connection.version);assert.equal((await store.feed(user)).days[0].steps,999);
   await context.close();console.log('Synthetic foreground browser + D1 passed: delayed read version, fresh explicit retry');
+ }
+ // Actual React cleanup aborts an in-progress bridge request. Both
+ // synthetic wrapper surfaces must get only its exact cancellation tuple;
+ // a late reply cannot result in an activity POST or a new revision.
+ for(const platform of ['healthkit','health_connect']){
+  const user={userId:'synthetic-abort-'+platform,email:'abort-'+platform+'@example.test'},day=osDay(platform,2345);
+  await grantConsent(user);
+  const c=(await store.mutate(user,{action:'connect',accountScope:user.userId,consent:true,platform,timezone:day.timezone})).connection;
+  await store.mutate(user,{action:'sync',accountScope:user.userId,connectionId:c.id,generation:c.generation,revision:1,timezone:day.timezone,days:[day]});
+  const before=await store.feed(user),context=await browser.newContext(),page=await context.newPage(),posts=[],errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.addInitScript(({platform,day})=>{
+   window.syntheticCommands=[];
+   const send=raw=>{
+    const request=typeof raw==='string'?JSON.parse(raw):raw;
+    window.syntheticCommands.push(request);
+    const reply=()=>window.dispatchEvent(new CustomEvent('doctorcoach:native-result',{detail:{
+     requestId:request.requestId,accountScope:request.accountScope,platform,status:request.command==='bind'?'available':'ok',
+     ...(request.command==='sync'?{days:[{...day,steps:9876}]}:{})
+    }}));
+    if(request.command==='bind')queueMicrotask(reply);
+    if(request.command==='sync')window.syntheticLateReply=reply;
+   };
+   if(platform==='healthkit')window.webkit={messageHandlers:{doctorcoach:{postMessage:send}}};else window.doctorcoach={postMessage:send};
+  },{platform,day});
+  await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.fallback():route.abort());
+  await page.route(origin+'/api/activity',async route=>{
+   let result,code=200;
+   try{if(route.request().method()==='POST'){const body=route.request().postDataJSON();posts.push(body);result=await store.mutateForeground(user,body);}else result=await store.foregroundFeed(user);}
+   catch(e){code=e.status??500;result={error:e.message};}
+   await route.fulfill({status:code,contentType:'application/json',body:JSON.stringify(result)});
+  });
+  await page.goto(origin+'/?lang=en');
+  await page.waitForFunction(()=>window.syntheticCommands.some(x=>x.command==='sync'));
+  const read=await page.evaluate(()=>window.syntheticCommands.find(x=>x.command==='sync'));
+  await page.evaluate(()=>window.dispatchEvent(new Event('synthetic-unmount')));
+  await page.waitForFunction(()=>window.syntheticCommands.some(x=>x.command==='invalidate'));
+  const commands=await page.evaluate(()=>window.syntheticCommands);
+  assert.deepEqual(commands.filter(x=>x.command==='cancel'),[{command:'cancel',requestId:read.requestId,accountScope:user.userId}]);
+  assert.equal(commands.filter(x=>x.command==='sync').length,1);
+  await page.evaluate(()=>window.syntheticLateReply());
+  await expect(page.locator('.activity-card')).toHaveCount(0);
+  assert.deepEqual(posts,[]);assert.deepEqual(await store.feed(user),before);assert.deepEqual(errors,[]);
+  await context.close();console.log('Synthetic foreground exact abort + late reply + D1 passed: '+platform);
  }
  // Browser-only mode must keep its native control disabled and revalidate
  // private historical data even though no native sync can run.

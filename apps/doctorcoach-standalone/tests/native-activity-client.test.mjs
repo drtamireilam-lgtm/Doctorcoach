@@ -53,3 +53,34 @@ test('native read-status cannot be sent for a different connected platform; stat
  assert.equal(nativeActivityObservation(result,'health_connect'),null);
  assert.throws(()=>nativeActivityObservation({...result,platform:'healthkit'},'healthkit'));
 });
+
+test('timeout and abort ask native to cancel only the exact outstanding read',async()=>{
+ const f=surface(),controller=new AbortController();
+ const first=nativeActivityRequest({command:'connect',accountScope:'a'},f.transport,f.events,1000,controller.signal);
+ const request=f.messages[0];
+ controller.abort();await assert.rejects(first,/abort/i);
+ assert.deepEqual(f.messages[1],{command:'cancel',requestId:request.requestId,accountScope:'a'});
+ const next=nativeActivityRequest({command:'sync',accountScope:'a'},f.transport,f.events,1000);
+ const second=f.messages[2];assert.notEqual(second.requestId,request.requestId);
+ f.reply({...request,status:'ok'});f.reply({...second,status:'ok'});
+ assert.equal((await next).requestId,second.requestId);assert.equal(f.messages.length,3);
+ const timed=nativeActivityRequest({command:'sync',accountScope:'b'},f.transport,f.events,5);
+ const third=f.messages[3];await assert.rejects(timed,/timed out/i);
+ assert.deepEqual(f.messages[4],{command:'cancel',requestId:third.requestId,accountScope:'b'});
+});
+test('no cancellation is sent for pre-aborted, completed or non-read bridge requests',async()=>{
+ const f=surface(),pre=new AbortController();pre.abort();
+ await assert.rejects(nativeActivityRequest({command:'sync',accountScope:'a'},f.transport,f.events,1000,pre.signal),/abort/i);
+ assert.equal(f.messages.length,0);
+ const settled=new AbortController(),p=nativeActivityRequest({command:'sync',accountScope:'a'},f.transport,f.events,1000,settled.signal);
+ f.reply({...f.messages[0],status:'ok'});await p;settled.abort();assert.equal(f.messages.length,1);
+ await assert.rejects(nativeActivityRequest({command:'bind',accountScope:'a'},f.transport,f.events,5),/timed out/i);
+ assert.equal(f.messages.length,2);
+});
+test('cancellation transport errors cannot suppress the original abort or leak read metadata',async()=>{
+ const f=surface(),controller=new AbortController();
+ const transport={request(p){f.messages.push(p);if(p.command==='cancel')throw Error('synthetic bridge closed');}};
+ const p=nativeActivityRequest({command:'sync',accountScope:'a',connection:{id:'source',generation:'g'},revision:3},transport,f.events,1000,controller.signal);
+ controller.abort();await assert.rejects(p,/abort/i);
+ assert.deepEqual(Object.keys(f.messages[1]).sort(),['accountScope','command','requestId']);
+});

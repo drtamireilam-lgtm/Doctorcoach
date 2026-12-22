@@ -51,6 +51,7 @@ import HealthKit
     var scope: String?; var epoch = 0
     private var contextCancellation: StepsContextCancellation?
     private var foregroundTask: Task<Void, Never>?
+    private var foregroundRequestId: String?
     private var enrollmentReviewUI: StepsEnrollmentReviewUI?
     private var grantRecoveryUI: StepsGrantRecoveryUI?
     private var activationUI: StepsActivationUI?
@@ -104,7 +105,7 @@ import HealthKit
         return ui.view
     }
     func invalidate() {
-        epoch += 1; scope = nil
+        epoch += 1; scope = nil; foregroundRequestId = nil
         // Do not release the slot until the outstanding task actually returns.
         foregroundTask?.cancel()
         activationUI?.cancel()
@@ -129,11 +130,20 @@ import HealthKit
               let body = message.body as? [String: Any], let command = body["command"] as? String,
               let id = body["requestId"] as? String, !id.isEmpty, id.count <= 128,
               let account = body["accountScope"] as? String, !account.isEmpty, account.count <= 128,
-              ["bind", "invalidate", "connect", "sync", "disconnect"].contains(command) else { return }
+              ["bind", "invalidate", "connect", "sync", "disconnect", "cancel"].contains(command) else { return }
         if command == "bind" { invalidate(); scope = account }
         guard scope == account else { return }
         let ticket = epoch
         if command == "invalidate" || command == "disconnect" { invalidate(); return }
+        // Cancellation has no reply and never frees the outstanding prompt
+        // slot. A late cancel for another read must not stop its successor.
+        if command == "cancel" {
+            if foregroundRequestId == id {
+                foregroundRequestId = nil
+                foregroundTask?.cancel()
+            }
+            return
+        }
         let base: [String: Any] = ["requestId": id, "accountScope": account, "platform": "healthkit"]
         if command == "bind" {
             var result = base
@@ -145,22 +155,24 @@ import HealthKit
         guard foregroundTask == nil else {
             var result = base; result["status"] = "error"; emit(result, ticket: ticket); return
         }
+        foregroundRequestId = id
         foregroundTask = Task { @MainActor in
             defer { foregroundTask = nil }
+            defer { foregroundRequestId = nil }
             var result = base
             do {
                 try Task.checkCancellation()
                 guard HKHealthStore.isHealthDataAvailable() else { result["status"] = "unavailable"; emit(result, ticket: ticket); return }
                 if command == "connect" { try await reader.authorize() }
                 try Task.checkCancellation()
-                guard epoch == ticket, scope == account else { return }
+                guard epoch == ticket, scope == account, foregroundRequestId == id else { return }
                 let days = try await reader.readDays()
                 try Task.checkCancellation()
                 result["days"] = days
                 result["status"] = days.contains { $0["steps"] is NSNumber } ? "ok" : "no-readable-data"
             } catch is CancellationError { return }
             catch { result["status"] = "error" }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, foregroundRequestId == id else { return }
             emit(result, ticket: ticket)
         }
     }
