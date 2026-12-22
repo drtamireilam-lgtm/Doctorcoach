@@ -1392,3 +1392,31 @@ for(const [weight,weightSource] of [[96.375,'manual'],[100,'manual'],[97.5,'auto
   assert.equal(draw().find(n=>n.props?.className==='set-edit').props.disabled,false);
  });
 }
+
+for(const [field,prefix,confirmed] of [['weight','1','102.5'],['amount','1','10'],['targetRpe','6','6.5']]){
+ test('reconnect blur cannot commit a partial '+field+' or adjust another set',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const target=field==='targetRpe';
+  const item={...training.defaultPrescription('bench'),occurrenceId:'a',sets:2,name:'Bench',targetRpe:8,
+   results:[{done:!target,weight:100,amount:8,actualRpe:target?null:6},{done:false,weight:105,amount:8,actualRpe:null}]};
+  const active={id:'s',items:[item],before:0};
+  const writes=[],controller={auth:'ready',offline:true,busy:false,feed:{ownerId:'owner',active,history:[]},
+   patch:async p=>{writes.push(p);return active;}};
+  const render=setLine({effects:true});
+  const draw=()=>{const controls=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+  if(!target)draw().find(n=>n.props?.className==='set-edit').props.onClick();
+  const input=()=>target?draw().find(n=>n.props?.slider&&n.props.target).props.entry:
+   draw().find(n=>n.props?.['aria-label']?.startsWith(field==='weight'?'משקל בסט':'חזרות בסט')).props;
+  const type=value=>target?input().edit(value):input().onChange({target:{value}});
+  const blur=()=>target?input().blur():input().onBlur();
+  type(prefix);
+  controller.busy=true;
+  blur();
+  controller.busy=false;controller.offline=false;
+  draw();t.mock.timers.tick(1500);
+  assert.deepEqual(writes,[]);
+  type(confirmed);blur();
+  draw();t.mock.timers.tick(1500);
+  assert.deepEqual(writes.map(p=>[p[field],p.done]),[[Number(confirmed),!target]]);
+ });
+}

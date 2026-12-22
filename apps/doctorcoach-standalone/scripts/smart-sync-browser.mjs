@@ -2228,7 +2228,7 @@ try{
   console.log('PASS: three offline sets synced once with the fourth load intact after reload.',language);
  }
  // A correction on the preceding set can invalidate an unsaved preview.
- for(const correction of ['effort','offline','pain','alternating','remote manual','remote pain','remote effort','remote refresh','remote confirm','remote equal','typed reps','typed target','tap reps','tap manual','tap offline reps','tap offline target','tap offline manual','prefix reload','prefix mounted','prefix same reload','prefix same mounted','local reps','local target','local manual','remote completion','matching completion']){
+ for(const correction of ['effort','offline','pain','alternating','remote manual','remote pain','remote effort','remote refresh','remote confirm','remote equal','typed reps','typed target','tap reps','tap manual','tap offline reps','tap offline target','tap offline manual','reconnect weight','reconnect reps','reconnect target','prefix reload','prefix mounted','prefix same reload','prefix same mounted','local reps','local target','local manual','remote completion','matching completion']){
   const prior=(await f.training.feed(client.userId)).active;
   if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
   program.items=[{...prescription,weight:100}];
@@ -2314,6 +2314,42 @@ try{
    continue;
   }
   assert.equal(await weight.inputValue(),'105');
+  if(correction.startsWith('reconnect ')){
+   // The busy state disables the focused input as connectivity returns.
+   const manual=correction==='reconnect weight',target=correction==='reconnect target';
+   const flag=manual?'reviewWeight':target?'reviewTarget':'reviewAmount';
+   const field=second.locator('.smart-set-fields input:not([type=range])').nth(manual?0:target?2:1);
+   const prefix=target?'6':'1';
+   await device.setOffline(true);
+   await entry.waitForFunction(()=>window.__sync.offline);
+   await field.fill(prefix);
+   const pending=async key=>{
+    const {ownerId,active}=window.__sync.feed;
+    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d[key]);
+   };
+   await entry.waitForFunction(pending,flag,{timeout:5000});
+   assert.ok(await field.evaluate(el=>el===document.activeElement));
+   await device.setOffline(false);
+   await entry.waitForFunction(()=>!window.__sync.offline&&!window.__sync.busy,null,{timeout:5000});
+   await entry.waitForTimeout(1500);
+   assert.equal(writes,before,'reconnect must not save the first digit');
+   assert.equal(await field.inputValue(),prefix);
+   assert.ok(await entry.evaluate(pending,flag));
+   await field.fill(manual?'102.5':target?'6.5':'10');
+   await field.blur();
+   await entry.waitForFunction(()=>!window.__workoutDirty&&!window.__sync.busy,null,{timeout:6000});
+   await entry.reload();await settled();
+   const item=(await f.training.feed(client.userId)).active.items[0],result=item.results[1];
+   assert.deepEqual([writes-before,result.amount,result.weightSource,item.targetRpes?.[1]??item.targetRpe,result.done],
+    [1,manual||target?8:10,manual?'manual':'automatic',target?6.5:8,false]);
+   assert.equal(await weight.inputValue(),String(result.weight));
+   // With no equipment step selected, 100 × 42 / 41.5 rounds to 101.2048.
+   assert.equal(result.weight,manual?102.5:target?101.2048:100);
+   assert.ok(!await entry.evaluate(pending,flag));
+   await device.close();
+   console.log('PASS: reconnect kept the first digit local until the edit was finished.',correction,language,result.weight);
+   continue;
+  }
   if(correction.startsWith('prefix ')){
    // Leave the actual effort focused offline. The 9 could still become 9.5.
    const inputs=second.locator('.smart-set-fields input:not([type=range])'),actual=inputs.nth(3);

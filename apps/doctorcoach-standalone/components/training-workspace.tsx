@@ -327,14 +327,14 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const refresh=base.done!==saved.done||changed(base);
   const draft=refresh?mergeSetDraft(base,fresh,edits,review.reviewActual):edits;
   if(refresh){setBase(fresh);setDraft(draft);}
+  // Reconnect disables focused inputs. Only a blur while editable can confirm a numeric draft.
   const targetInput=useSetEffortInput(draft.targetRpe,item.effortScale,
     (targetRpe,typing)=>recalculateDraft({...draft,targetRpe},incoming.enabled,false,{...review,reviewTarget:typing}),
     ()=>editDraft(draft,true),
-    ()=>{if(review.reviewTarget)recalculateDraft(draft,incoming.enabled,false,{...review,reviewTarget:false});});
+    ()=>{if(!entryBusy&&review.reviewTarget)recalculateDraft(draft,incoming.enabled,false,{...review,reviewTarget:false});});
   const actualInput=useSetEffortInput(draft.actualRpe,item.effortScale,
     (actualRpe,typing)=>editActual(actualRpe,typing),
     ()=>editDraft(draft,targetInput.blocked,true),
-    // Reconnect can disable the focused input. Its blur is not confirmation.
     ()=>{if(!entryBusy&&review.reviewActual)editActual(draft.actualRpe??null,false);});
   // Reload drops partial digits. Explicitly restore just that field, leaving
   // any other interrupted input blocked and keeping manual draft edits.
@@ -397,7 +397,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   }
   const weightInput=useSetWeightInput(draft.weight,displayUnit,weight=>editDraft({...draft,weight,weightSource:'manual'},targetInput.blocked,actualInput.blocked,{...review,reviewWeight:true}));
   function finishWeightEdit(){
-    if(review.reviewWeight&&weightInput.editing&&draft.weight!==null)editDraft(draft,targetInput.blocked,actualInput.blocked,{...review,reviewWeight:false});
+    if(!entryBusy&&review.reviewWeight&&weightInput.editing&&draft.weight!==null)editDraft(draft,targetInput.blocked,actualInput.blocked,{...review,reviewWeight:false});
     weightInput.blur();
   }
   const independent=dirty&&!effortBlocked&&!affectsNextLoadPreview(fresh,draft);
@@ -461,7 +461,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     recalculateDraft({...draft,amount},incoming.enabled,targetInput.blocked,{...review,reviewAmount:typing});
   }
   function finishAmountEdit(){
-    if(typingAmount.current&&review.reviewAmount&&draft.amount!==null)changeAmount(draft.amount,false);
+    if(!entryBusy&&typingAmount.current&&review.reviewAmount&&draft.amount!==null)changeAmount(draft.amount,false);
     typingAmount.current=false;
   }
   const suggestion=previewNextSetLoad(item,index,{...loadContext,hasNextDraft:nextDraft==='estimate'||controller.exerciseReview?.(item)==='destination',hasPendingSource:needsLoadReview(controller,item)},draft,outgoingStep);
