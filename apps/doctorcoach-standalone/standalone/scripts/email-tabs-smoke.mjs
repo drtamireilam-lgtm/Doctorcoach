@@ -58,15 +58,15 @@ try{
    const path=new URL(req.url()).pathname;
    if(path==='/auth/send'||path==='/auth/verify')writesDuringLogout.push(path);
   });
-  const signInAs=async address=>{
-   await signIn.locator('#email-form button:enabled').waitFor();
-   await signIn.locator('[name=email]').fill(address);
-   await signIn.locator('#email-form button').tap();
-   await signIn.locator('[name=code]').waitFor();
-   await signIn.locator('[name=code]').fill(await runtime.provider.codeFor(address));
-   await signIn.locator('#code-form button').first().tap();
-   await signIn.locator('#account-title').waitFor();
-   assert.equal(await signIn.locator('#registration-email').textContent(),address);
+  const signInAs=async (address,tab=signIn)=>{
+   await tab.locator('#email-form button:enabled').waitFor();
+   await tab.locator('[name=email]').fill(address);
+   await tab.locator('#email-form button').tap();
+   await tab.locator('[name=code]').waitFor();
+   await tab.locator('[name=code]').fill(await runtime.provider.codeFor(address));
+   await tab.locator('#code-form button').first().tap();
+   await tab.locator('#account-title').waitFor();
+   assert.equal(await tab.locator('#registration-email').textContent(),address);
   };
   await signIn.goto(url);
   await signInAs('original-'+lang+'@example.test');
@@ -228,6 +228,59 @@ try{
   assert.deepEqual(writesDuringLogout.slice(beforeRetry),['/auth/send']);
   console.log('PASS abandoned lease expired and manual retry sent once',engine,lang,width);
   await shared.close();
+  if(engine==='chromium'){
+   // Use a real IndexedDB transaction with a one-byte Chromium quota.
+   // Apply it before the origin has cached available space.
+   const full=await mobile();
+   full.setDefaultTimeout(10000);
+   await full.setExtraHTTPHeaders({'cf-connecting-ip':lang==='he'?'192.0.2.41':'192.0.2.42'});
+   const login=await full.newPage(),exit=await full.newPage();
+   const cdp=await full.newCDPSession(exit);
+   await cdp.send('Storage.overrideQuotaForOrigin',{origin,quotaSize:1});
+   const actions=[];
+   full.on('request',req=>{
+    const path=new URL(req.url()).pathname;
+    if(['/auth/send','/auth/verify','/auth/logout'].includes(path))actions.push(path);
+   });
+   await login.goto(url);
+   await signInAs('quota-'+lang+'@example.test',login);
+   const status=()=>login.evaluate(async()=>(
+    await fetch('/auth/status',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+   ).status);
+   assert.equal(await status(),200);
+   await login.goto(url+'&fresh=1');
+   await login.locator('#email-form button:enabled').waitFor();
+   await login.locator('[name=email]').fill('competing-quota-'+lang+'@example.test');
+   await exit.goto(origin+'/auth/signout?lang='+lang);
+   await exit.evaluate(()=>{
+    const transaction=IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction=function(...args){
+     const tx=transaction.apply(this,args);
+     if(this.name==='dc-auth-cookies-v1')tx.addEventListener('abort',()=>{window.leaseError=tx.error?.name;});
+     return tx;
+    };
+   });
+   heldLogout={accepted:Promise.withResolvers(),release:Promise.withResolvers()};
+   let timer;
+   try{
+    await exit.locator('#logout:enabled').tap();
+    const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Quota prevented sign-out')),10000);});
+    assert.equal(await Promise.race([heldLogout.accepted.promise,timeout]),200);
+    assert.equal(await exit.evaluate(()=>window.leaseError),'QuotaExceededError');
+    await login.bringToFront();
+    await login.locator('#email-form button').tap();
+    await login.locator('#message').filter({hasText:lang==='he'?/בלשונית אחרת/:/another tab/}).waitFor();
+   }finally{
+    clearTimeout(timer);
+    heldLogout.release.resolve();
+    heldLogout=undefined;
+   }
+   await exit.waitForURL(u=>u.pathname==='/');
+   assert.equal(await status(),401);
+   assert.deepEqual(actions,['/auth/send','/auth/verify','/auth/logout']);
+   await full.close();
+   console.log('PASS quota-limited login and logout, overlapping send blocked',engine,lang,width);
+  }
   const recovery=await mobile(),page=await recovery.newPage(),actions=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(10000);

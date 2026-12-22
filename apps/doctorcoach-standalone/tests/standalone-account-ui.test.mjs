@@ -1344,3 +1344,44 @@ test('a late database open cannot start a login after the wait limit',async()=>{
  assert.ok(closed);
  assert.ok(!login.calls.some(([p])=>p==='/auth/send'));
 });
+
+for(const mode of ['held','absent','busy','occupied','unreadable','other error'])test('storage quota during logout, browser lock '+mode,async()=>{
+ let held=false,opens=0,writes=0;
+ const quota=Object.assign(new Error('full'),{name:'QuotaExceededError'});
+ const globals={crypto:globalThis.crypto,navigator:{},indexedDB:{open(){
+  opens++;
+  const read={result:mode==='occupied'?{until:Date.now()+60000}:undefined};
+  const store={get:()=>read,put(){writes++;}};
+  const tx={objectStore:()=>store,error:mode==='other error'?new Error('unavailable'):quota};
+  const req={result:{transaction:()=>tx,close(){}}};
+  queueMicrotask(()=>{
+   req.onsuccess();
+   queueMicrotask(()=>{
+    if(mode!=='unreadable')read.onsuccess();
+    tx.onabort();
+   });
+  });
+  return req;
+ }}};
+ if(mode!=='absent')globals.navigator.locks={async request(name,options,run){
+  assert.equal(name,'dc-auth-cookies-v1');
+  assert.equal(options.ifAvailable,true);
+  held=mode!=='busy';
+  try{return await run(held?{name}:null);}finally{held=false;}
+ }};
+ const logoutContext='b'.repeat(64);
+ const page=await ui({signout:true,english:true,logoutContext,globals,responses:{
+  '/auth/logout':()=>{assert.ok(held);return {ok:true,json:async()=>({signedOut:true})};}
+ }});
+ await page.event('logout');
+ assert.equal(opens,mode==='busy'?0:1);
+ assert.equal(writes,['busy','occupied','unreadable'].includes(mode)?0:1);
+ if(mode==='held'){
+  assert.deepEqual(page.calls,[['/auth/logout',{logoutContext}]]);
+  assert.deepEqual(page.redirects,['/#program']);
+ }else{
+  assert.deepEqual(page.calls,[]);
+  assert.deepEqual(page.redirects,[]);
+  assert.match(page.nodes.get('message').textContent,/browser storage|another tab/);
+ }
+});

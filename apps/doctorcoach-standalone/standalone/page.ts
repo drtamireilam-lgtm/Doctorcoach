@@ -13,7 +13,7 @@ const sessionNotifier=`function notifySessionChange(signal){
 
 // Web Locks access can differ across tabs. Use the same short-lived
 // IndexedDB lease in both paths. No account data or credentials are stored.
-const cookieLock=`function changeLease(db,owner){
+const cookieLock=`function changeLease(db,owner,webLocked=false){
   return new Promise((resolve,reject)=>{
    const tx=db.transaction('writes','readwrite');
    const store=tx.objectStore('writes'),read=store.get('active');
@@ -35,7 +35,13 @@ const cookieLock=`function changeLease(db,owner){
     try{tx.abort();}catch{/* Already committed. */}
    },2500);
    tx.oncomplete=()=>{clearTimeout(timer);resolve(claimed);};
-   tx.onabort=()=>{clearTimeout(timer);reject(tx.error);};
+   tx.onabort=()=>{
+    clearTimeout(timer);
+    // Only the attempted claim can fall back to an already held Web Lock.
+    // A failed read, an occupied lease or a timeout cannot grant access.
+    if(webLocked&&claimed&&tx.error?.name==='QuotaExceededError')resolve(null);
+    else reject(tx.error);
+   };
   });
  }
  function openLeaseDB(){
@@ -52,17 +58,18 @@ const cookieLock=`function changeLease(db,owner){
    };
   });
  }
- async function withLease(run,busy){
+ async function withLease(run,busy,webLocked=false){
   let db,owner;
   try{
    db=await openLeaseDB();
-   if(db)owner=await changeLease(db);
+   if(db)owner=await changeLease(db,undefined,webLocked);
   }catch(error){
    db?.close();
    // Private browsing may disable storage altogether.
    return error?.name==='SecurityError'?run():busy('storage');
   }
   if(!db)return run();
+  if(owner===null){db.close();return run();}
   if(!owner){db.close();return busy();}
   // Release before navigating away, and on every error or early return.
   let released=false;
@@ -81,7 +88,7 @@ const cookieLock=`function changeLease(db,owner){
    if(!locks?.request)return withLease(run,busy);
    return await locks.request('dc-auth-cookies-v1',{ifAvailable:true},lock=>{
     entered=true;
-    return lock?withLease(run,busy):busy();
+    return lock?withLease(run,busy,true):busy();
    });
   }catch(error){
    // Some privacy settings expose the API but deny access. Never replay a write.
