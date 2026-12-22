@@ -90,6 +90,36 @@ public final class StepsSnapshotRetryTest {
         var expired=new StepsSnapshotRetry(3,NOW,NOW+1000);stage(expired);check(expired.beginAttempt(NOW+1000,2000)==null);
         var cancelled=queue();stage(cancelled);var ticket=cancelled.beginAttempt(NOW+1,1001);cancelled.close();
         denied(()->cancelled.bodyFor(ticket,NOW+1,1001));check(!cancelled.usable(NOW+1,1001));
+        // Terminal status uses the exact current read and the LAST ACK, not next revision.
+        var statusQ=queue();stage(statusQ);var snap=statusQ.beginAttempt(NOW+1,1001);
+        statusQ.bodyFor(snap,NOW+1,1001);statusQ.acknowledge(snap,ascii("{\"revision\":4}"),NOW+1,1001);
+        var failedRead=statusQ.beginRead(ZONE,NOW+2,1002);
+        denied(()->statusQ.beginStatus(r,StepsSnapshotRetry.Status.ERROR,NOW+2,1002));
+        var status=statusQ.beginStatus(failedRead,StepsSnapshotRetry.Status.PERMISSION_REQUIRED,NOW+2,1002);
+        check(status.isStatus&&status.revision==4&&statusQ.ownsStatus(status));
+        check(statusQ.beginAttempt(NOW+2,1002)==null);
+        denied(()->statusQ.completeRead(failedRead,counts(failedRead),NOW+2,1002));
+        check(Arrays.equals(statusQ.bodyFor(status,NOW+2,1002),ascii("{\"revision\":4,\"status\":\"permission-required\"}")));
+        statusQ.acknowledge(status,ascii("{\"revoked\":true}"),NOW+2,1002);
+        check(!statusQ.usable(NOW+2,1002)&&status.cancellation.isCancelled());
+        denied(()->statusQ.acknowledge(status,ascii("{\"revoked\":true}"),NOW+2,1002));
+        var staged=queue();var stagedRead=stage(staged);
+        denied(()->staged.beginStatus(stagedRead,StepsSnapshotRetry.Status.ERROR,NOW+1,1001));
+        for(var state:StepsSnapshotRetry.Status.values()){
+            var terminal=new StepsSnapshotRetry(0,NOW,NOW+3600000);
+            var read=terminal.beginRead(ZONE,NOW,1000);var t=terminal.beginStatus(read,state,NOW,1000);
+            check(t.revision==0);terminal.bodyFor(t,NOW,1000);
+            denied(()->terminal.retryableFailure(t,NOW,1000));
+            check(!terminal.usable(NOW,1000)&&terminal.beginAttempt(NOW+5000,6000)==null);
+        }
+        var wrongStatus=queue();var sr=wrongStatus.beginRead(ZONE,NOW,1000);
+        var sa=wrongStatus.beginStatus(sr,StepsSnapshotRetry.Status.NO_READABLE_DATA,NOW,1000);
+        wrongStatus.bodyFor(sa,NOW,1000);
+        denied(()->wrongStatus.acknowledge(sa,ascii("{\"revoked\":false}"),NOW,1000));
+        check(!wrongStatus.usable(NOW,1000));
+        var staleStatus=queue();var ss=staleStatus.beginRead(ZONE,NOW,1000);
+        denied(()->staleStatus.beginStatus(ss,StepsSnapshotRetry.Status.ERROR,NOW+300000,301000));
+        check(!staleStatus.usable(NOW+300000,301000));
         // A transport cancellation is terminal, including a late ACK.
         var aborted=queue();stage(aborted);var ar=aborted.beginAttempt(NOW+1,1001);
         aborted.bodyFor(ar,NOW+1,1001);ar.cancellation.cancel();

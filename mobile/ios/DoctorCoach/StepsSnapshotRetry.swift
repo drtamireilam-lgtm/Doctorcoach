@@ -17,6 +17,7 @@ final class StepsSnapshotRetry {
     private var read: Read?
     private var pending: Data?
     private var flight: Attempt?
+    private var statusAttempt: Attempt? // inert identity of exact terminal ticket
     private var dispatched = false
 
     init(revision: Int, issuedAt: Int64, expiry: Int64) throws {
@@ -40,9 +41,10 @@ final class StepsSnapshotRetry {
     }
     final class Attempt: CustomStringConvertible, CustomDebugStringConvertible {
         let revision: Int
+        let isStatus: Bool
         // Exact one-shot socket gate. Attach only nonblocking session cancel.
         let cancellation = StepsContextCancellation()
-        fileprivate init(revision: Int) { self.revision=revision }
+        fileprivate init(revision: Int, isStatus: Bool) { self.revision=revision; self.isStatus=isStatus }
         var description: String { "Steps snapshot attempt (redacted)" }
         var debugDescription: String { description }
     }
@@ -113,7 +115,23 @@ final class StepsSnapshotRetry {
         guard live(wall,mono), pending != nil, flight == nil, mono>=retryAt, let read else { return nil }
         guard tries<3 else { close(); return nil }
         tries+=1; dispatched=false
-        let attempt=Attempt(revision:read.revision); flight=attempt; return attempt
+        let attempt=Attempt(revision:read.revision,isStatus:false); flight=attempt; return attempt
+    }
+    // HealthKit read privacy: an empty read does not determine authorization.
+    enum Status: String { case unavailable, error, noReadableData = "no-readable-data" }
+    // Only a current failed read with no staged data; last acknowledged revision.
+    // Status is terminal and never retried, even after a lost acknowledgement.
+    func beginStatus(_ ticket: Read, status: Status, wall: Int64, mono: Int64) throws -> Attempt {
+        lock.lock(); defer { lock.unlock() }
+        guard read === ticket, pending == nil, flight == nil, live(wall,mono) else { throw Failure.invalid }
+        pending=Data("{\"revision\":\(revision),\"status\":\"\(status.rawValue)\"}".utf8)
+        let attempt=Attempt(revision:revision,isStatus:true)
+        dispatched=false; statusAttempt=attempt; flight=attempt
+        return attempt
+    }
+    func ownsStatus(_ attempt: Attempt) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return statusAttempt === attempt
     }
     func bodyFor(_ attempt: Attempt, wall: Int64, mono: Int64) throws -> Data {
         lock.lock(); defer { lock.unlock() }
@@ -127,13 +145,16 @@ final class StepsSnapshotRetry {
     func acknowledge(_ attempt: Attempt, response: Data, wall: Int64, mono: Int64) throws {
         lock.lock(); defer { lock.unlock() }
         guard flight === attempt, dispatched, live(wall,mono) else { throw Failure.invalid }
-        guard response==Data("{\"revision\":\(attempt.revision)}".utf8) else { close(); throw Failure.invalid }
+        let expected=attempt.isStatus ? "{\"revoked\":true}" : "{\"revision\":\(attempt.revision)}"
+        guard response==Data(expected.utf8) else { close(); throw Failure.invalid }
+        if attempt.isStatus { close(); return }
         revision=attempt.revision; clearSlot()
         if revision==2147483647 { close() }
     }
     func retryableFailure(_ attempt: Attempt, wall: Int64, mono: Int64) throws {
         lock.lock(); defer { lock.unlock() }
         guard flight === attempt, dispatched, live(wall,mono), let read else { throw Failure.invalid }
+        if attempt.isStatus { close(); throw Failure.invalid }
         flight=nil; dispatched=false
         attempt.cancellation.cancel()
         guard tries<3 else { close(); return }

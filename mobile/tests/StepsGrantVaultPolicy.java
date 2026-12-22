@@ -169,6 +169,26 @@ public final class StepsGrantVaultPolicy {
         m.failRead=true;denied(()->v.snapshotRetry(owner,NOW,1000));m.failRead=false;
         check(!thirdQ.usable(NOW,1000));
         release(v);
+        var reporting=start(v,1,NOW,true,false);
+        finish(v,reporting,false,issue(reporting,2,NOW+1000,NOW),NOW);
+        var statusQ=v.snapshotRetry(owner,NOW,1000);
+        var statusRead=statusQ.beginRead(java.time.ZoneId.of("Asia/Jerusalem"),NOW,1000);
+        var status=statusQ.beginStatus(statusRead,StepsSnapshotRetry.Status.ERROR,NOW,1000);
+        var statusJournal=m.bytes.clone();
+        var report=v.authorizeSnapshotDispatch(owner,statusQ,status,ORIGIN,NOW,1000);
+        check(java.util.Arrays.equals(report.body(),bytes("{\"revision\":3,\"status\":\"error\"}")));
+        check(StepsClaimCodec.sha256(report.authorizationFor(ORIGIN,NOW,1000).substring(7)).equals(reporting.tokenHash));
+        statusQ.acknowledge(status,bytes("{\"revoked\":true}"),NOW,1000);
+        v.retireStatus(statusQ,status);
+        check(v.load(owner,NOW)==null&&java.util.Arrays.equals(m.bytes,statusJournal));
+        denied(()->start(v,1,NOW,true,false));
+        release(v);
+        var replacement=start(v,1,NOW,true,false);
+        finish(v,replacement,false,issue(replacement,2,NOW+1000,NOW),NOW);
+        var replacementQ=v.snapshotRetry(owner,NOW,1000);
+        v.retireStatus(statusQ,status);v.retireStatus(replacementQ,status);
+        check(v.snapshotRetry(owner,NOW,1000)==replacementQ);
+        release(v);
         var last=start(v,1,NOW,true,false);
         finish(v,last,false,issue(last,2,NOW+1000,NOW),NOW);
         v.invalidate(); // simulate old singleton gone: protected journal release only

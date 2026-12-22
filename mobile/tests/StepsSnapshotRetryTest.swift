@@ -94,6 +94,39 @@ import Dispatch
         cancelled.close()
         denied { _=try cancelled.bodyFor(ticket,wall:now+1,mono:1001) }
         check(!cancelled.usable(wall:now+1,mono:1001))
+        let statusQ=try queue();try stage(statusQ)
+        let snap=statusQ.beginAttempt(wall:now+1,mono:1001)!
+        _=try statusQ.bodyFor(snap,wall:now+1,mono:1001)
+        try statusQ.acknowledge(snap,response:ack,wall:now+1,mono:1001)
+        let failedRead=try statusQ.beginRead(zone:zone,wall:now+2,mono:1002)
+        denied { _=try statusQ.beginStatus(r,status:.error,wall:now+2,mono:1002) }
+        let status=try statusQ.beginStatus(failedRead,status:.noReadableData,wall:now+2,mono:1002)
+        check(status.isStatus && status.revision==4 && statusQ.ownsStatus(status))
+        check(statusQ.beginAttempt(wall:now+2,mono:1002)==nil)
+        denied { try statusQ.completeRead(failedRead,counts:counts(failedRead),wall:now+2,mono:1002) }
+        check(try statusQ.bodyFor(status,wall:now+2,mono:1002)==Data(#"{"revision":4,"status":"no-readable-data"}"#.utf8))
+        try statusQ.acknowledge(status,response:Data(#"{"revoked":true}"#.utf8),wall:now+2,mono:1002)
+        check(!statusQ.usable(wall:now+2,mono:1002) && status.cancellation.isCancelled)
+        denied { try statusQ.acknowledge(status,response:Data(#"{"revoked":true}"#.utf8),wall:now+2,mono:1002) }
+        let staged=try queue(), stagedRead=try staged.beginRead(zone:zone,wall:now,mono:1000)
+        try staged.completeRead(stagedRead,counts:counts(stagedRead),wall:now+1,mono:1001)
+        denied { _=try staged.beginStatus(stagedRead,status:.error,wall:now+1,mono:1001) }
+        for state in [StepsSnapshotRetry.Status.unavailable,.error,.noReadableData] {
+            let terminal=try StepsSnapshotRetry(revision:0,issuedAt:now,expiry:now+3600000)
+            let read=try terminal.beginRead(zone:zone,wall:now,mono:1000)
+            let t=try terminal.beginStatus(read,status:state,wall:now,mono:1000)
+            check(t.revision==0);_=try terminal.bodyFor(t,wall:now,mono:1000)
+            denied { try terminal.retryableFailure(t,wall:now,mono:1000) }
+            check(!terminal.usable(wall:now,mono:1000) && terminal.beginAttempt(wall:now+5000,mono:6000)==nil)
+        }
+        let wrongStatus=try queue(), sr=try wrongStatus.beginRead(zone:zone,wall:now,mono:1000)
+        let sa=try wrongStatus.beginStatus(sr,status:.noReadableData,wall:now,mono:1000)
+        _=try wrongStatus.bodyFor(sa,wall:now,mono:1000)
+        denied { try wrongStatus.acknowledge(sa,response:Data(#"{"revoked":false}"#.utf8),wall:now,mono:1000) }
+        check(!wrongStatus.usable(wall:now,mono:1000))
+        let staleStatus=try queue(), ss=try staleStatus.beginRead(zone:zone,wall:now,mono:1000)
+        denied { _=try staleStatus.beginStatus(ss,status:.error,wall:now+300000,mono:301000) }
+        check(!staleStatus.usable(wall:now+300000,mono:301000))
         final class Wins: @unchecked Sendable {
             let lock=NSLock();var value=0
             func add(){lock.lock();value+=1;lock.unlock()}

@@ -23,6 +23,7 @@ PATH = "/api/native-steps/context"
 GRANT = "/api/native-steps/grant"
 RELEASE = "/api/native-steps/release"
 SNAPSHOT = "/api/native-steps/snapshot"
+STATUS = "/api/native-steps/status"
 SIGNATURE = "b"*128
 TOKEN = "dcsteps_" + "c"*64
 CONTROL_CASES = (
@@ -37,12 +38,16 @@ SNAPSHOT_CASES = (
     "snapshot_cookie", "snapshot_unauthorized", "snapshot_conflict", "snapshot_rate",
     "snapshot_retry_after", "snapshot_trailing", "snapshot_cancel_early", "snapshot_cancel_active",
 )
+STATUS_CASES = (
+    "status_ok", "status_after_ack", "status_wrong_ack", "status_conflict", "status_retry_after",
+    "status_redirect", "status_cookie", "status_cancel_early", "status_cancel_active",
+)
 CASES = (
     "ok", "max_exact", "redirect_same", "redirect_cross", "unauthorized",
     "conflict", "set_cookie", "wrong_type", "encoding", "oversize_length",
     "oversize_chunked", "malformed", "bad_utf8", "trailing", "nul_trailing",
     "wrong_platform", "stale_cookie", "cancel_early", "cancel_active", "hostname_mismatch",
-    *CONTROL_CASES, *SNAPSHOT_CASES,
+    *CONTROL_CASES, *SNAPSHOT_CASES, *STATUS_CASES,
 )
 
 def prepare(directory):
@@ -102,9 +107,10 @@ def run(directory, platform, command):
             with lock:
                 counts[case] += 1
                 number = counts[case]
-            expected_path = (GRANT if number == 1 else SNAPSHOT) if case in SNAPSHOT_CASES else (
+            expected_path = (GRANT if number == 1 else SNAPSHOT if case == "status_after_ack" and number == 2 else STATUS) if case in STATUS_CASES else (
+                (GRANT if number == 1 else SNAPSHOT) if case in SNAPSHOT_CASES else (
                 (GRANT if number == 1 else RELEASE) if case == "control_sequence" else (
-                GRANT if case.startswith("grant_") else RELEASE if case.startswith("release_") else PATH))
+                GRANT if case.startswith("grant_") else RELEASE if case.startswith("release_") else PATH)))
             if case == "sink" or self.path != expected_path or self.command != "POST":
                 with lock:
                     errors.append(case + ": redirect or unexpected method/path reached an HTTP handler")
@@ -120,11 +126,14 @@ def run(directory, platform, command):
                         "connectionId": UUID, "generation": UUID, "version": 1, "platform": platform,
                         "tokenHash": digest, "deadline": deadline, "signature": SIGNATURE, "consent": True,
                         "consentRevision": "steps-background-v1"}
-                    if (case == "control_sequence" or case in SNAPSHOT_CASES) and body_valid:
+                    if (case == "control_sequence" or case in SNAPSHOT_CASES or case in STATUS_CASES) and body_valid:
                         with lock:
                             issue_digests[case] = digest
                 elif expected_path == RELEASE:
                     body_valid = parsed == {}
+                elif expected_path == STATUS:
+                    status_value = "permission-required" if platform == "health_connect" else "no-readable-data"
+                    body_valid = parsed == {"revision": 1 if case == "status_after_ack" else 0, "status": status_value} and type(parsed.get("revision")) is int
                 elif expected_path == SNAPSHOT:
                     method, provenance = ("healthkit_cumulative", "healthkit:platform-aggregate") if platform == "healthkit" else ("health_connect_aggregate", "health-connect:platform-aggregate")
                     days = parsed.get("days", [])
@@ -144,7 +153,7 @@ def run(directory, platform, command):
                 else:
                     body_valid = parsed == {"platform": platform}
                 auth = self.headers.get_all("Authorization")
-                if (expected_path == RELEASE and case == "control_sequence") or expected_path == SNAPSHOT:
+                if (expected_path == RELEASE and case == "control_sequence") or expected_path in (SNAPSHOT, STATUS):
                     with lock:
                         expected_digest = issue_digests.get(case)
                     auth_valid = bool(auth and len(auth)==1 and re.fullmatch(r"Bearer dcsteps_[0-9a-f]{64}",auth[0])
@@ -152,7 +161,7 @@ def run(directory, platform, command):
                 else:
                     auth_valid = auth == ["Bearer " + TOKEN] if expected_path == RELEASE else not auth
                 valid = (
-                    (not self.headers.get_all("Cookie") if expected_path in (RELEASE, SNAPSHOT) else self.headers.get_all("Cookie") == ["__Host-dc_session=" + COOKIE])
+                    (not self.headers.get_all("Cookie") if expected_path in (RELEASE, SNAPSHOT, STATUS) else self.headers.get_all("Cookie") == ["__Host-dc_session=" + COOKIE])
                     and auth_valid
                     and not self.headers.get_all("Proxy-Authorization")
                     and not self.headers.get_all("Origin")
@@ -191,6 +200,21 @@ def run(directory, platform, command):
                     status, headers["WWW-Authenticate"] = 401, 'Basic realm="synthetic"'
                 elif case == "release_retry" and number == 1:
                     status, data = 503, b'{"error":"unconfirmed"}'
+            elif expected_path == STATUS:
+                data = b'{"revoked":true}'
+                if case == "status_wrong_ack":
+                    data = b'{"revoked":false}'
+                elif case == "status_conflict":
+                    status = 409
+                elif case == "status_retry_after":
+                    status, headers["Retry-After"] = 503, "0"
+                elif case == "status_redirect":
+                    status, headers["Location"] = 307, origin("sink") + STATUS
+                elif case == "status_cookie":
+                    headers["Set-Cookie"] = "synthetic_poison=never-send; Secure; Path=/"
+                elif case == "status_cancel_active":
+                    (directory / "status-cancel-started").touch()
+                    time.sleep(12)
             elif expected_path == SNAPSHOT:
                 data = b'{"revision":1}'
                 if case == "snapshot_retry" and number == 2:
@@ -277,12 +301,14 @@ def run(directory, platform, command):
             threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         manifest = directory / "origins.txt"
         manifest.write_text("".join(case + "=" + origin(case) + "\n" for case in CASES))
-        env = {**os.environ, "DC_STEPS_TLS_ORIGINS": str(manifest), "DC_STEPS_TLS_CANCEL_MARKER": str(directory / "cancel-started"), "DC_STEPS_TLS_SNAPSHOT_CANCEL_MARKER": str(directory / "snapshot-cancel-started")}
+        env = {**os.environ, "DC_STEPS_TLS_ORIGINS": str(manifest), "DC_STEPS_TLS_CANCEL_MARKER": str(directory / "cancel-started"), "DC_STEPS_TLS_SNAPSHOT_CANCEL_MARKER": str(directory / "snapshot-cancel-started"), "DC_STEPS_TLS_STATUS_CANCEL_MARKER": str(directory / "status-cancel-started")}
         result = subprocess.run(command, env=env, timeout=240)
         expected = {case: 1 for case in CASES}
         expected.update(set_cookie=2, cancel_early=0, hostname_mismatch=0, sink=0)
         expected.update({case: 2 for case in SNAPSHOT_CASES})
         expected.update(snapshot_retry=3, snapshot_cancel_early=1)
+        expected.update({case: 2 for case in STATUS_CASES})
+        expected.update(status_after_ack=3, status_cancel_early=1)
         expected.update(grant_cookie_mismatch=0, grant_wrong_origin=0, grant_expired=0, grant_revision_changed=0, grant_cancel_before=0, release_invalid_token=0, release_wrong_origin=0, release_retry=2, release_cleanup_retry=2, control_sequence=2)
         with lock:
             for case, number in expected.items():

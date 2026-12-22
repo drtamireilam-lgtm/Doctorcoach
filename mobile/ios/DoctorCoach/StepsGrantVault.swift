@@ -313,6 +313,13 @@ final class StepsGrantVault {
               let grant=try load(expected:expected,now:wall) else { throw Failure.invalid }
         return SnapshotDispatch(token:grant.token,originHash:expected.originHash,body:try pipeline.bodyFor(attempt,wall:wall,mono:mono),pipeline:pipeline,attempt:attempt)
     }
+    // Terminal status leaves the exact journal for explicit release/reconciliation.
+    // A stale callback may not retire a different activation.
+    func retireStatus(_ pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt) {
+        lock.lock(); defer { lock.unlock() }
+        if retry === pipeline && pipeline.ownsStatus(attempt) { invalidateLocked() }
+    }
+
     // Local invalidation does not delete the journal or imply remote revoke.
     func invalidate() {
         lock.lock(); defer { lock.unlock() }

@@ -256,6 +256,59 @@ class StepsContextHTTPTest {
             activeSnapshot.v.invalidate()
             sending.cancel()
         }
+        suspend fun statusState(name: String): Snapshot {
+            val p=prepare(name); val n=http(name); val g=issue(name,p)
+            val c=grantContext(name,version=2)
+            p.vault.commitIssue(p.issue,c,g,wall())
+            val scope=StepsGrantVault.Scope.verified(c.origin,c.ownerId,c.sessionHash,c.connectionId,c.generation)
+            val q=requireNotNull(p.vault.snapshotRetry(scope,wall(),mono()))
+            if (name=="status_after_ack") {
+                val read=q.beginRead(java.time.ZoneId.of("America/North_Dakota/New_Salem"),wall(),mono())
+                q.completeRead(read,listOf(42L,0L,null,null,null,null,null),wall(),mono())
+                assertEquals(StepsContextHTTP.SnapshotResult.ACKNOWLEDGED,
+                    n.sendSnapshot(p.vault,scope,q,requireNotNull(q.beginAttempt(wall(),mono()))))
+            }
+            val read=q.beginRead(java.time.ZoneId.of("UTC"),wall(),mono())
+            return Snapshot(p.vault,scope,q,n,q.beginStatus(read,StepsSnapshotRetry.Status.PERMISSION_REQUIRED,wall(),mono()))
+        }
+        suspend fun sendStatus(state: Snapshot) = state.network.sendStatus(state.v,state.scope,state.q,state.a)
+        fun statusRetired(state: Snapshot,name: String) {
+            assertTrue(name,!state.q.usable(wall(),mono()))
+            assertTrue(name,state.v.snapshotRetry(state.scope,wall(),mono())==null)
+            assertTrue(name,state.v.prepareRelease(origins.getValue(name))!=null)
+        }
+        for (name in listOf("status_ok","status_after_ack")) {
+            val state=statusState(name)
+            sendStatus(state)
+            statusRetired(state,name)
+            denied(name) { sendStatus(state) }
+        }
+        for (name in listOf("status_wrong_ack","status_conflict","status_retry_after","status_redirect","status_cookie","status_cancel_early")) {
+            val state=statusState(name)
+            if (name=="status_cancel_early") state.v.invalidate()
+            denied(name) { sendStatus(state) }
+            statusRetired(state,name)
+            denied(name) { sendStatus(state) }
+        }
+        val activeStatus=statusState("status_cancel_active")
+        val statusMarker=File(requireNotNull(System.getenv("DC_STEPS_TLS_STATUS_CANCEL_MARKER")))
+        val reporting=async { denied("status_cancel_active") { sendStatus(activeStatus) } }
+        try {
+            val until=monotonic()+8000
+            while (!statusMarker.exists()) {
+                assertTrue("status never reached fixture",monotonic()<until)
+                delay(50)
+            }
+            val stop=monotonic()
+            activeStatus.v.invalidate()
+            reporting.await()
+            assertTrue("status socket not cancelled",monotonic()-stop<8000)
+            statusRetired(activeStatus,"status_cancel_active")
+        } finally {
+            activeStatus.v.invalidate()
+            reporting.cancel()
+        }
+        println("JVM actual OkHttp synthetic TLS terminal status cases passed")
         println("JVM actual OkHttp synthetic TLS snapshot cases passed")
         println("JVM actual OkHttp synthetic TLS grant/release cases passed")
         println("JVM actual OkHttp synthetic TLS context cases passed")

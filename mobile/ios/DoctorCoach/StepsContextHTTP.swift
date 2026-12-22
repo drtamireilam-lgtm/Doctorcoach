@@ -86,7 +86,7 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
                       pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt) async throws -> SnapshotResult {
         try await withTaskCancellationHandler {
             do {
-                guard !Task.isCancelled, !attempt.cancellation.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+                guard !attempt.isStatus, !Task.isCancelled, !attempt.cancellation.isCancelled else { throw StepsContextPolicy.Failure.invalid }
                 let dispatch=try vault.authorizeSnapshotDispatch(expected:scope,pipeline:pipeline,attempt:attempt,
                     origin:origin,wall:Self.wallMillis(),mono:Self.snapshotMono())
                 let bearer=try dispatch.authorizationFor(origin:origin,wall:Self.wallMillis(),mono:Self.snapshotMono())
@@ -111,6 +111,25 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
             }
         } onCancel: { attempt.cancellation.cancel() }
     }
+    // Terminal, one-use status report: no rebase, retry, page cookie or caller
+    // JSON. Exact ACK confirms remote status and revocation, not journal cleanup.
+    func sendStatus(vault: StepsGrantVault, scope: StepsGrantVault.Scope,
+                    pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt) async throws {
+        guard pipeline.ownsStatus(attempt) else { throw StepsContextPolicy.Failure.invalid }
+        defer { pipeline.terminalFailure(attempt); vault.retireStatus(pipeline,attempt:attempt) }
+        try await withTaskCancellationHandler {
+            do {
+                guard !Task.isCancelled, !attempt.cancellation.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+                let dispatch=try vault.authorizeSnapshotDispatch(expected:scope,pipeline:pipeline,attempt:attempt,
+                    origin:origin,wall:Self.wallMillis(),mono:Self.snapshotMono())
+                let bearer=try dispatch.authorizationFor(origin:origin,wall:Self.wallMillis(),mono:Self.snapshotMono())
+                let ack=try await post(path:"/api/native-steps/status",cookie:nil,bearer:bearer,
+                                       body:dispatch.body,cancellation:attempt.cancellation)
+                guard !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+                try pipeline.acknowledge(attempt,response:ack,wall:Self.wallMillis(),mono:Self.snapshotMono())
+            } catch { throw StepsContextPolicy.Failure.invalid }
+        } onCancel: { attempt.cancellation.cancel() }
+    }
     private static func transientNetwork(_ error: Error) -> Bool {
         guard let urlError=error as? URLError else { return false }
         return [.timedOut,.cannotFindHost,.cannotConnectToHost,.networkConnectionLost,
@@ -120,8 +139,9 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
     private func post(path: String, cookie: String?, bearer: String?, body: Data,
                       cancellation: StepsContextCancellation) async throws -> Data {
         let snapshot = path == "/api/native-steps/snapshot"
+        let status = path == "/api/native-steps/status"
         guard (cookie != nil) != (bearer != nil), body.count <= (snapshot ? 32768 : StepsContextPolicy.maxBytes),
-              !snapshot || (cookie == nil && bearer != nil),
+              !(snapshot || status) || (cookie == nil && bearer != nil),
               let endpoint = URL(string: origin + path) else { throw StepsContextPolicy.Failure.invalid }
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil

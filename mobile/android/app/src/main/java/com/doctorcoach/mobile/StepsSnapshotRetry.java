@@ -24,6 +24,7 @@ final class StepsSnapshotRetry {
     private Read read;
     private byte[] pending;
     private Attempt flight;
+    private Attempt statusAttempt; // exact terminal ticket, retained only as inert identity
     private boolean dispatched;
 
     StepsSnapshotRetry(int revision, long issuedAt, long expiry) {
@@ -46,10 +47,11 @@ final class StepsSnapshotRetry {
     }
     static final class Attempt {
         final int revision;
+        final boolean isStatus;
         // One-shot socket gate, owned by this exact attempt. Only transport
         // cancellation (nonblocking Call.cancel) may be attached.
         final StepsContextCancellation cancellation = new StepsContextCancellation();
-        private Attempt(int revision) { this.revision=revision; }
+        private Attempt(int revision, boolean isStatus) { this.revision=revision; this.isStatus=isStatus; }
         @Override public String toString() { return "Steps snapshot attempt (redacted)"; }
     }
 
@@ -116,8 +118,25 @@ final class StepsSnapshotRetry {
     synchronized Attempt beginAttempt(long wall,long mono) {
         if(!live(wall,mono) || pending==null || flight!=null || mono<retryAt) return null;
         if(tries>=MAX_ATTEMPTS) { close(); return null; }
-        tries++; dispatched=false; return flight=new Attempt(read.revision);
+        tries++; dispatched=false; return flight=new Attempt(read.revision,false);
     }
+    enum Status {
+        UNAVAILABLE("unavailable"), ERROR("error"), NO_READABLE_DATA("no-readable-data"),
+        PERMISSION_REQUIRED("permission-required"), PROVIDER_REQUIRED("provider-required");
+        private final String wire;
+        Status(String wire) { this.wire=wire; }
+    }
+    // Report only the exact observed failed read, before staging any data.
+    // Status carries the LAST acknowledged revision, not the read's next one.
+    // Once reserved, no data can be staged and no attempt can be retried.
+    synchronized Attempt beginStatus(Read ticket,Status status,long wall,long mono) {
+        if(ticket==null || ticket!=read || status==null || pending!=null || flight!=null ||
+            !live(wall,mono)) throw invalid();
+        pending=("{\"revision\":"+revision+",\"status\":\""+status.wire+"\"}").getBytes(StandardCharsets.UTF_8);
+        dispatched=false;
+        return statusAttempt=flight=new Attempt(revision,true);
+    }
+    synchronized boolean ownsStatus(Attempt attempt) { return attempt!=null && statusAttempt==attempt; }
     // Called once by the future fixed native transport, immediately before
     // actual dispatch. Caller must not retain or log the bytes after use.
     synchronized byte[] bodyFor(Attempt attempt,long wall,long mono) {
@@ -131,14 +150,17 @@ final class StepsSnapshotRetry {
     // as retryable. A successful HTTP reply must be the exact revision ACK.
     synchronized void acknowledge(Attempt attempt,byte[] response,long wall,long mono) {
         if(attempt==null || flight!=attempt || !dispatched || !live(wall,mono)) throw invalid();
-        if(!Arrays.equals(response,("{\"revision\":"+attempt.revision+"}").getBytes(StandardCharsets.UTF_8))) {
+        String expected=attempt.isStatus?"{\"revoked\":true}":"{\"revision\":"+attempt.revision+"}";
+        if(!Arrays.equals(response,expected.getBytes(StandardCharsets.UTF_8))) {
             close(); throw invalid();
         }
+        if(attempt.isStatus) { close(); return; }
         revision=attempt.revision; clearSlot();
         if(revision==Integer.MAX_VALUE) close();
     }
     synchronized void retryableFailure(Attempt attempt,long wall,long mono) {
         if(attempt==null || flight!=attempt || !dispatched || !live(wall,mono)) throw invalid();
+        if(attempt.isStatus) { close(); throw invalid(); }
         flight=null; dispatched=false;
         // Cancel the old socket even if retry remains possible. Never attach
         // an old request to the fresh attempt.

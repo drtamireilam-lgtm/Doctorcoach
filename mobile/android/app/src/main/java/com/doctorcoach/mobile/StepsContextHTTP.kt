@@ -104,6 +104,7 @@ internal class StepsContextHTTP(private val origin: String) {
                              pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt): SnapshotResult =
         try { withContext(Dispatchers.IO) {
             try {
+                if (attempt.isStatus) throw StepsContextPolicy.invalid()
                 val dispatch = vault.authorizeSnapshotDispatch(scope, pipeline, attempt, origin,
                     System.currentTimeMillis(), snapshotMono())
                 val bearer = dispatch.authorizationFor(origin, System.currentTimeMillis(), snapshotMono())
@@ -136,6 +137,30 @@ internal class StepsContextHTTP(private val origin: String) {
             throw cancelled
         }
 
+    // Status is a terminal operation: no rebase, retry, cookie, or alternate
+    // path. Exact ACK means server status+revocation, not journal cleanup.
+    // Regardless of outcome the exact activation is locally release-only.
+    suspend fun sendStatus(vault: StepsGrantVault, scope: StepsGrantVault.Scope,
+                           pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt) {
+        if (!pipeline.ownsStatus(attempt)) throw StepsContextPolicy.invalid()
+        try {
+            withContext(Dispatchers.IO) {
+                val dispatch = vault.authorizeSnapshotDispatch(scope, pipeline, attempt, origin,
+                    System.currentTimeMillis(), snapshotMono())
+                val bearer = dispatch.authorizationFor(origin, System.currentTimeMillis(), snapshotMono())
+                val ack = postBytes("/api/native-steps/status", null, bearer, dispatch.body(), attempt.cancellation)
+                pipeline.acknowledge(attempt, ack, System.currentTimeMillis(), snapshotMono())
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            throw StepsContextPolicy.invalid()
+        } finally {
+            pipeline.terminalFailure(attempt)
+            vault.retireStatus(pipeline, attempt)
+        }
+    }
+
     private fun transientNetwork(e: Exception): Boolean =
         e is java.net.SocketTimeoutException || e is java.net.ConnectException ||
         e is java.net.UnknownHostException || e is java.net.NoRouteToHostException ||
@@ -152,10 +177,11 @@ internal class StepsContextHTTP(private val origin: String) {
             // wait for a blocking execute() call to exhaust its timeout.
             continuation.invokeOnCancellation { cancellation.cancel() }
             val snapshot = path == "/api/native-steps/snapshot"
+            val status = path == "/api/native-steps/status"
             val endpoint = origin + path
             val call = try {
                 if ((cookie == null) == (bearer == null) || body.size > (if (snapshot) 32768 else StepsContextPolicy.MAX_BYTES) ||
-                    (snapshot && (cookie != null || bearer == null)))
+                    ((snapshot || status) && (cookie != null || bearer == null)))
                     throw StepsContextPolicy.invalid()
                 val request = Request.Builder().url(endpoint)
                     .apply {
@@ -165,7 +191,7 @@ internal class StepsContextHTTP(private val origin: String) {
                     .header("Accept", "application/json")
                     .header("Accept-Encoding", "identity")
                     .header("Cache-Control", "no-store")
-                    .post(if (snapshot) object : RequestBody() {
+                    .post(if (snapshot || status) object : RequestBody() {
                         override fun contentType() = "application/json".toMediaType()
                         override fun contentLength() = body.size.toLong()
                         // Disallow OkHttp follow-up/replay on its own, including

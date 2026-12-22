@@ -318,6 +318,12 @@ final class StepsGrantVault {
         return new SnapshotDispatch(grant.token,expected.originHash,pipeline.bodyFor(attempt,wall,mono),pipeline,attempt);
     }
 
+    // A status consumes local authority even if the server reply is uncertain.
+    // Never retire a replacement or clear the release-only protected journal.
+    synchronized void retireStatus(StepsSnapshotRetry pipeline,StepsSnapshotRetry.Attempt attempt) {
+        if(pipeline!=null && pipeline==snapshotRetry && pipeline.ownsStatus(attempt)) invalidate();
+    }
+
     // Immediate local authority kill. No deletion and no assertion of remote
     // revocation. An old asynchronous callback must use the ticket-specific form.
     synchronized void invalidate() {

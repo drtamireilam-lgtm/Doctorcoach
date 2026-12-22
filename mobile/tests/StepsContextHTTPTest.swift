@@ -261,6 +261,61 @@ import Foundation
         try await denied("snapshot_cancel_active") { _=try await sending.value }
         try require(ProcessInfo.processInfo.systemUptime-stop<8,"snapshot socket not cancelled")
         try require(!activeSnapshot.q.usable(wall:wall(),mono:mono()),"cancelled snapshot closed")
+        func statusState(_ name: String) async throws -> Snapshot {
+            let p=try prepare(name), network=try http(name)
+            let grant=try await issue(name,prepared:p)
+            let c=try grantContext(name,version:2)
+            try p.vault.commitIssue(p.issue,current:c,receipt:grant,now:wall())
+            let scope=try StepsGrantVault.Scope.verified(origin:c.origin,owner:c.ownerId,sessionHash:c.sessionHash,
+                                                        connection:c.connectionId,generation:c.generation)
+            let q=try p.vault.snapshotRetry(expected:scope,wall:wall(),mono:mono())!
+            if name=="status_after_ack" {
+                let read=try q.beginRead(zone:TimeZone(identifier:"America/North_Dakota/New_Salem")!,wall:wall(),mono:mono())
+                try q.completeRead(read,counts:[42,0,nil,nil,nil,nil,nil],wall:wall(),mono:mono())
+                let a=q.beginAttempt(wall:wall(),mono:mono())!
+                try require(try await network.sendSnapshot(vault:p.vault,scope:scope,pipeline:q,attempt:a) == .acknowledged,name)
+            }
+            let read=try q.beginRead(zone:TimeZone(identifier:"UTC")!,wall:wall(),mono:mono())
+            let a=try q.beginStatus(read,status:.noReadableData,wall:wall(),mono:mono())
+            return Snapshot(vault:p.vault,scope:scope,q:q,network:network,attempt:a)
+        }
+        func sendStatus(_ state: Snapshot) async throws {
+            try await state.network.sendStatus(vault:state.vault,scope:state.scope,pipeline:state.q,attempt:state.attempt)
+        }
+        func statusRetired(_ state: Snapshot, _ name: String) throws {
+            try require(!state.q.usable(wall:wall(),mono:mono()),name)
+            try require(try state.vault.snapshotRetry(expected:state.scope,wall:wall(),mono:mono())==nil,name)
+            // Status ACK is not the separate durable release receipt.
+            try require(try state.vault.prepareRelease(origin:origins[name]!) != nil,name)
+        }
+        for name in ["status_ok","status_after_ack"] {
+            let state=try await statusState(name)
+            try await sendStatus(state)
+            try statusRetired(state,name)
+            try await denied(name) { try await sendStatus(state) }
+        }
+        for name in ["status_wrong_ack","status_conflict","status_retry_after","status_redirect","status_cookie","status_cancel_early"] {
+            let state=try await statusState(name)
+            if name=="status_cancel_early" { state.vault.invalidate() }
+            try await denied(name) { try await sendStatus(state) }
+            try statusRetired(state,name)
+            try await denied(name) { try await sendStatus(state) }
+        }
+        let activeStatus=try await statusState("status_cancel_active")
+        let statusMarker=env["DC_STEPS_TLS_STATUS_CANCEL_MARKER"]!
+        let reporting=Task { try await sendStatus(activeStatus) }
+        defer { activeStatus.vault.invalidate(); reporting.cancel() }
+        let statusUntil=ProcessInfo.processInfo.systemUptime+8
+        while !FileManager.default.fileExists(atPath:statusMarker) {
+            try require(ProcessInfo.processInfo.systemUptime<statusUntil,"status never reached fixture")
+            try await Task.sleep(nanoseconds:50_000_000)
+        }
+        let statusStop=ProcessInfo.processInfo.systemUptime
+        activeStatus.vault.invalidate()
+        try await denied("status_cancel_active") { try await reporting.value }
+        try require(ProcessInfo.processInfo.systemUptime-statusStop<8,"status socket not cancelled")
+        try statusRetired(activeStatus,"status_cancel_active")
+        print("Swift actual URLSession synthetic TLS terminal status cases passed")
         print("Swift actual URLSession synthetic TLS snapshot cases passed")
         print("Swift actual URLSession synthetic TLS grant/release cases passed")
         print("Swift actual URLSession synthetic TLS context cases passed")

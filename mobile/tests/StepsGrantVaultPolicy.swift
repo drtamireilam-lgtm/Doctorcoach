@@ -407,6 +407,26 @@ import CryptoKit
             sm.failRead=false
             check(!thirdQ.usable(wall:now,mono:1000))
             try release(sv)
+            let reporting=try start(sv,1,now,true)
+            try finish(sv,reporting,false,issue(reporting,2,now+1000),now)
+            let statusQ=try sv.snapshotRetry(expected:owner,wall:now,mono:1000)!
+            let statusRead=try statusQ.beginRead(zone:TimeZone(identifier:"Asia/Jerusalem")!,wall:now,mono:1000)
+            let status=try statusQ.beginStatus(statusRead,status:.error,wall:now,mono:1000)
+            let statusJournal=sm.bytes
+            let report=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:statusQ,attempt:status,origin:origin,wall:now,mono:1000)
+            check(report.body==Data(#"{"revision":3,"status":"error"}"#.utf8))
+            check(try StepsClaimCodec.sha256(String(report.authorizationFor(origin:origin,wall:now,mono:1000).dropFirst(7)))==reporting.tokenHash)
+            try statusQ.acknowledge(status,response:Data(#"{"revoked":true}"#.utf8),wall:now,mono:1000)
+            sv.retireStatus(statusQ,attempt:status)
+            check(try sv.load(expected:owner,now:now)==nil && sm.bytes==statusJournal)
+            denied { _=try start(sv,1,now,true) }
+            try release(sv)
+            let replacementStatus=try start(sv,1,now,true)
+            try finish(sv,replacementStatus,false,issue(replacementStatus,2,now+1000),now)
+            let replacementStatusQ=try sv.snapshotRetry(expected:owner,wall:now,mono:1000)!
+            sv.retireStatus(statusQ,attempt:status); sv.retireStatus(replacementStatusQ,attempt:status)
+            check(try sv.snapshotRetry(expected:owner,wall:now,mono:1000) === replacementStatusQ)
+            try release(sv)
             let lastGrant=try start(sv,1,now,true)
             try finish(sv,lastGrant,false,issue(lastGrant,2,now+1000),now)
             sv.invalidate()
