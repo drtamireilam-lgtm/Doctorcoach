@@ -1,0 +1,109 @@
+import Foundation
+import Dispatch
+
+// Same exact-window and retry cases as Android; no OS store or network.
+@main struct StepsSnapshotRetryTest {
+    static func main() throws {
+        let now=Int64(ISO8601DateFormatter().date(from:"2025-09-07T04:00:00Z")!.timeIntervalSince1970*1000)
+        let zone=TimeZone(identifier:"America/Santiago")!
+        var checks=0
+        func check(_ value:Bool) { precondition(value,"snapshot retry assertion \(checks+1)"); checks+=1 }
+        func denied(_ action:() throws -> Void) { do { try action(); check(false) } catch { checks+=1 } }
+        func queue() throws -> StepsSnapshotRetry { try StepsSnapshotRetry(revision:3,issuedAt:now,expiry:now+3600000) }
+        func counts(_ ticket:StepsSnapshotRetry.Read) -> [Int?] {
+            var c=Array<Int?>(repeating:nil,count:ticket.windows.count); c[0]=123;c[1]=0;return c
+        }
+        func stage(_ q:StepsSnapshotRetry) throws {
+            let r=try q.beginRead(zone:zone,wall:now,mono:1000)
+            try q.completeRead(r,counts:counts(r),wall:now+1,mono:1001)
+        }
+        let ack=Data(#"{"revision":4}"#.utf8)
+        let q=try queue(), r=try q.beginRead(zone:zone,wall:now,mono:1000)
+        check(r.revision==4 && r.windows.count==7 && r.windows[6].start==r.observedAt)
+        denied { _=try q.beginRead(zone:zone,wall:now,mono:1000) }
+        var c=counts(r)
+        try q.completeRead(r,counts:c,wall:now+1,mono:1001);c[0]=999
+        let a=q.beginAttempt(wall:now+1,mono:1001)!
+        check(a.revision==4 && q.beginAttempt(wall:now+1,mono:1001)==nil)
+        denied { try q.acknowledge(a,response:ack,wall:now+1,mono:1001) }
+        let original=try q.bodyFor(a,wall:now+1,mono:1001)
+        let text=String(data:original,encoding:.utf8)!
+        check(text.contains(#""steps":123"#) && text.contains(#""steps":0"#) && text.contains(#""steps":null"#) && !text.contains("999"))
+        check(text.contains("2025-09-07T04:00:00.000Z") && text.contains("2025-09-08T03:00:00.000Z"))
+        denied { _=try q.bodyFor(a,wall:now+1,mono:1001) }
+        try q.retryableFailure(a,wall:now+2,mono:1002)
+        check(q.beginAttempt(wall:now+5001,mono:6001)==nil)
+        let b=q.beginAttempt(wall:now+5002,mono:6002)!
+        check(b !== a)
+        denied { try q.acknowledge(a,response:ack,wall:now+5002,mono:6002) }
+        q.terminalFailure(a)
+        check(try q.bodyFor(b,wall:now+5002,mono:6002)==original)
+        try q.acknowledge(b,response:ack,wall:now+5003,mono:6003)
+        let second=try q.beginRead(zone:TimeZone(identifier:"Asia/Jerusalem")!,wall:now+5003,mono:6003)
+        check(second.revision==5 && second.zone != r.zone)
+        denied { try q.completeRead(r,counts:counts(r),wall:now+5003,mono:6003) }
+        q.readFailed(second);check(!q.usable(wall:now+5003,mono:6003))
+        if CommandLine.arguments.contains("--emit") { print(text);return }
+        let bad=try queue(), bt=try bad.beginRead(zone:zone,wall:now,mono:1000)
+        denied { try bad.completeRead(bt,counts:Array(repeating:nil,count:bt.windows.count),wall:now,mono:1000) }
+        check(!bad.usable(wall:now,mono:1000))
+        let midnight=try queue(), mt=try midnight.beginRead(zone:zone,wall:now,mono:1000)
+        var midnightCounts=counts(mt);midnightCounts[6]=0
+        denied { try midnight.completeRead(mt,counts:midnightCounts,wall:now,mono:1000) }
+        check(!midnight.usable(wall:now,mono:1000))
+        for badCount in [-1,1000001] {
+            let invalid=try queue(), ir=try invalid.beginRead(zone:zone,wall:now,mono:1000)
+            var invalidCounts=counts(ir);invalidCounts[0]=badCount
+            denied { try invalid.completeRead(ir,counts:invalidCounts,wall:now,mono:1000) }
+            check(!invalid.usable(wall:now,mono:1000))
+        }
+        let short=try queue(), shortTicket=try short.beginRead(zone:zone,wall:now,mono:1000)
+        denied { try short.completeRead(shortTicket,counts:[],wall:now,mono:1000) }
+        check(!short.usable(wall:now,mono:1000))
+        let validZero=try queue(), zr=try validZero.beginRead(zone:zone,wall:now+1,mono:1001)
+        var zeros=Array<Int?>(repeating:nil,count:zr.windows.count);zeros[6]=0
+        try validZero.completeRead(zr,counts:zeros,wall:now+1,mono:1001)
+        let za=validZero.beginAttempt(wall:now+1,mono:1001)!
+        check(try String(data:validZero.bodyFor(za,wall:now+1,mono:1001),encoding:.utf8)!.contains(#""steps":0"#))
+        validZero.terminalFailure(za);check(!validZero.usable(wall:now+1,mono:1001))
+        let wrong=try queue();try stage(wrong)
+        let w=wrong.beginAttempt(wall:now+1,mono:1001)!
+        _=try wrong.bodyFor(w,wall:now+1,mono:1001)
+        denied { try wrong.acknowledge(w,response:Data(#"{"revision":5}"#.utf8),wall:now+1,mono:1001) }
+        check(!wrong.usable(wall:now+1,mono:1001))
+        let retry=try queue();try stage(retry)
+        var wall=now+1,mono:Int64=1001
+        for i in 0..<3 {
+            let attempt=retry.beginAttempt(wall:wall,mono:mono)!
+            check(try retry.bodyFor(attempt,wall:wall,mono:mono)==original)
+            try retry.retryableFailure(attempt,wall:wall,mono:mono)
+            wall+=i==0 ? 5000:15000;mono+=i==0 ? 5000:15000
+        }
+        check(!retry.usable(wall:wall,mono:mono) && retry.beginAttempt(wall:wall,mono:mono)==nil)
+        let old=try queue();try stage(old)
+        check(old.beginAttempt(wall:now+300000,mono:301000)==nil && !old.usable(wall:now+300000,mono:301000))
+        let clock=try queue();try stage(clock)
+        check(clock.beginAttempt(wall:now,mono:1001)==nil && !clock.usable(wall:now+2,mono:1002))
+        let monotonic=try queue();try stage(monotonic)
+        check(monotonic.beginAttempt(wall:now+1,mono:999)==nil && !monotonic.usable(wall:now+2,mono:1002))
+        let expired=try StepsSnapshotRetry(revision:3,issuedAt:now,expiry:now+1000);try stage(expired)
+        check(expired.beginAttempt(wall:now+1000,mono:2000)==nil)
+        let cancelled=try queue();try stage(cancelled);let ticket=cancelled.beginAttempt(wall:now+1,mono:1001)!
+        cancelled.close()
+        denied { _=try cancelled.bodyFor(ticket,wall:now+1,mono:1001) }
+        check(!cancelled.usable(wall:now+1,mono:1001))
+        final class Wins: @unchecked Sendable {
+            let lock=NSLock();var value=0
+            func add(){lock.lock();value+=1;lock.unlock()}
+        }
+        for _ in 0..<40 {
+            let race=try queue();try stage(race)
+            let wins=Wins()
+            DispatchQueue.concurrentPerform(iterations:2) { _ in
+                if race.beginAttempt(wall:now+1,mono:1001) != nil { wins.add() }
+            }
+            check(wins.value==1)
+        }
+        print("Synthetic Swift steps retry: \(checks) assertions passed")
+    }
+}

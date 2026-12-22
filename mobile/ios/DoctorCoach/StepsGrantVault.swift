@@ -20,6 +20,7 @@ final class StepsGrantVault {
     private var active: Activation?
     private var release: Release?
     private var recovery: Recovery?
+    private var retry: StepsSnapshotRetry?
     private var receivedAt: Int64 = 0
     private var expiresAt: Int64 = 0
     private var lastReadAt: Int64 = 0
@@ -158,7 +159,9 @@ final class StepsGrantVault {
         do {
             try checkIssue(issue,now:now)
             guard issue.dispatched, Self.sameContext(issue.context,current,versionDelta:1) else { throw Failure.invalid }
+            let pipeline=try StepsSnapshotRetry(revision:current.revision,issuedAt:now,expiry:receipt.expiresAt)
             try commit(issue.activation,current:Self.scopeFor(current),receipt:receipt,now:now)
+            retry=pipeline
         } catch { invalidatePending(issue); throw StepsContextPolicy.Failure.invalid }
     }
     private func invalidatePending(_ issue: Issue) {
@@ -262,6 +265,54 @@ final class StepsGrantVault {
             return Grant(token:stored.secret,expiresAt:expiresAt)
         } catch { invalidateLocked(); throw Failure.invalid }
     }
+    // Dormant native-only retrieval: recheck the protected grant and exact
+    // authenticated scope immediately before each read or dispatch.
+    func snapshotRetry(expected: Scope, wall: Int64, mono: Int64) throws -> StepsSnapshotRetry? {
+        lock.lock(); defer { lock.unlock() }
+        guard let active else { return nil }
+        guard expected.digest==active.scope.digest,
+              try load(expected:expected,now:wall) != nil,
+              let retry, retry.usable(wall:wall,mono:mono) else {
+            invalidateLocked(); return nil
+        }
+        return retry
+    }
+    final class SnapshotDispatch: CustomStringConvertible, CustomDebugStringConvertible {
+        private var token: String?
+        private let originHash: String
+        private let pipeline: StepsSnapshotRetry
+        private let attempt: StepsSnapshotRetry.Attempt
+        private let lock=NSLock()
+        let body: Data
+        fileprivate init(token:String,originHash:String,body:Data,
+                         pipeline:StepsSnapshotRetry,attempt:StepsSnapshotRetry.Attempt) {
+            self.token=token; self.originHash=originHash; self.body=body
+            self.pipeline=pipeline; self.attempt=attempt
+        }
+        func authorizationFor(origin:String,wall:Int64,mono:Int64) throws -> String {
+            lock.lock(); defer { lock.unlock() }
+            try StepsClaimCodec.requireOrigin(origin)
+            guard originHash==StepsClaimCodec.sha256(origin), let token else { throw Failure.invalid }
+            guard pipeline.dispatchLive(attempt,wall:wall,mono:mono) else { self.token=nil; throw Failure.invalid }
+            let header=try StepsGrantControl.releaseAuthorization(token) // same strict opaque bearer format
+            self.token=nil // one use only; caller must dispatch immediately
+            return header
+        }
+        var description: String { "Steps snapshot dispatch (redacted)" }
+        var debugDescription: String { description }
+    }
+    // Future fixed native HTTPS transport only. No caller body, page cookie,
+    // arbitrary host or revision rebase. Check authority before extracting bytes.
+    func authorizeSnapshotDispatch(expected: Scope, pipeline: StepsSnapshotRetry,
+                                   attempt: StepsSnapshotRetry.Attempt, origin: String,
+                                   wall: Int64, mono: Int64) throws -> SnapshotDispatch {
+        lock.lock(); defer { lock.unlock() }
+        try StepsClaimCodec.requireOrigin(origin)
+        guard expected.originHash==StepsClaimCodec.sha256(origin), retry === pipeline,
+              try snapshotRetry(expected:expected,wall:wall,mono:mono) === pipeline,
+              let grant=try load(expected:expected,now:wall) else { throw Failure.invalid }
+        return SnapshotDispatch(token:grant.token,originHash:expected.originHash,body:try pipeline.bodyFor(attempt,wall:wall,mono:mono),pipeline:pipeline,attempt:attempt)
+    }
     // Local invalidation does not delete the journal or imply remote revoke.
     func invalidate() {
         lock.lock(); defer { lock.unlock() }
@@ -271,7 +322,9 @@ final class StepsGrantVault {
         lock.lock(); defer { lock.unlock() }
         if pending === ticket || active === ticket { invalidateLocked() }
     }
-    private func invalidateLocked() { pending=nil; active=nil }
+    private func invalidateLocked() {
+        retry?.close(); retry=nil; pending=nil; active=nil
+    }
     // Only trusted native lifecycle uses the configured build origin. Restart
     // has no active/pending memory and can only obtain exact release authority.
     func prepareRelease(origin: String) throws -> Release? {

@@ -23,6 +23,7 @@ final class StepsGrantVault {
     private Activation pending, active;
     private Release release;
     private Recovery recovery;
+    private StepsSnapshotRetry snapshotRetry;
     private long receivedAt, expiresAt, lastReadAt;
 
     StepsGrantVault(Storage storage) { this.storage=storage; }
@@ -159,7 +160,10 @@ final class StepsGrantVault {
         try {
             checkIssue(issue,now);
             if(!issue.dispatched||!sameContext(issue.context,current,1)) throw invalid();
+            if(receipt==null) throw invalid();
+            var pipeline=new StepsSnapshotRetry(current.revision,now,receipt.expiresAt);
             commit(issue.activation,scopeFor(current),receipt,now);
+            snapshotRetry=pipeline;
         } catch(Exception e) {
             invalidatePending(issue);
             throw StepsContextPolicy.invalid();
@@ -267,9 +271,59 @@ final class StepsGrantVault {
         } catch(Exception e) { invalidate(); throw invalid(); }
     }
 
+    // Dormant native-only retrieval. Recheck the protected grant and exact
+    // authenticated scope before beginning a read or dispatching any attempt.
+    // A scope mismatch/closed pipeline requires exact release, never a rebase.
+    synchronized StepsSnapshotRetry snapshotRetry(Scope expected,long wall,long mono) throws Exception {
+        if(active==null) return null;
+        if(expected==null || !expected.digest.equals(active.scope.digest) ||
+            load(expected,wall)==null || snapshotRetry==null || !snapshotRetry.usable(wall,mono)) {
+            invalidate(); return null;
+        }
+        return snapshotRetry;
+    }
+
+    static final class SnapshotDispatch {
+        private String token;
+        private final String originHash;
+        private final byte[] body;
+        private final StepsSnapshotRetry pipeline;
+        private final StepsSnapshotRetry.Attempt attempt;
+        private SnapshotDispatch(String token,String originHash,byte[] body,
+                StepsSnapshotRetry pipeline,StepsSnapshotRetry.Attempt attempt) {
+            this.token=token; this.originHash=originHash; this.body=body;
+            this.pipeline=pipeline; this.attempt=attempt;
+        }
+        synchronized String authorizationFor(String origin,long wall,long mono) throws Exception {
+            StepsClaimCodec.requireOrigin(origin);
+            if(!originHash.equals(StepsClaimCodec.sha256(origin)) || token==null) throw invalid();
+            if(!pipeline.dispatchLive(attempt,wall,mono)) { token=null; throw invalid(); }
+            String header=StepsGrantControl.releaseAuthorization(token); // same strict opaque bearer format
+            token=null; // one use only; caller must dispatch immediately
+            return header;
+        }
+        byte[] body() { return body.clone(); }
+        @Override public String toString() { return "Steps snapshot dispatch (redacted)"; }
+    }
+    // Future fixed native HTTPS transport only. No arbitrary host, caller body,
+    // page cookie or rebasing. All authority checks occur before extracting bytes.
+    synchronized SnapshotDispatch authorizeSnapshotDispatch(Scope expected,StepsSnapshotRetry pipeline,
+            StepsSnapshotRetry.Attempt attempt,String origin,long wall,long mono) throws Exception {
+        StepsClaimCodec.requireOrigin(origin);
+        if(expected==null || !expected.originHash.equals(StepsClaimCodec.sha256(origin)) ||
+            pipeline==null || pipeline!=snapshotRetry) throw invalid();
+        if(snapshotRetry(expected,wall,mono)!=pipeline) throw invalid();
+        var grant=load(expected,wall);
+        if(grant==null) throw invalid();
+        return new SnapshotDispatch(grant.token,expected.originHash,pipeline.bodyFor(attempt,wall,mono),pipeline,attempt);
+    }
+
     // Immediate local authority kill. No deletion and no assertion of remote
     // revocation. An old asynchronous callback must use the ticket-specific form.
-    synchronized void invalidate() { pending=null; active=null; }
+    synchronized void invalidate() {
+        if(snapshotRetry!=null) snapshotRetry.close();
+        snapshotRetry=null; pending=null; active=null;
+    }
     private synchronized void invalidate(Activation ticket) {
         if(ticket!=null&&(pending==ticket||active==ticket)) invalidate();
     }

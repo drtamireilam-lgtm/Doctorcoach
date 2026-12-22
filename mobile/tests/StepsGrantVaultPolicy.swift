@@ -357,6 +357,62 @@ import CryptoKit
         oldRoot.cancel()
         check(try av.load(expected:owner,now:now) != nil)
         try release(av)
+        // Vault-owned retry belongs only to the exact active activation. No
+        // payload is added to the protected journal, and restart is release-only.
+        do {
+            let sm=Memory(), sv=StepsGrantVault(storage:sm)
+            check(try sv.snapshotRetry(expected:owner,wall:now,mono:1000)==nil)
+            let sg=try start(sv,1,now,true)
+            check(try sv.snapshotRetry(expected:owner,wall:now,mono:1000)==nil)
+            try finish(sv,sg,false,issue(sg,2,now+3600000),now)
+            let sq=try sv.snapshotRetry(expected:owner,wall:now,mono:1000)!
+            check(try sv.snapshotRetry(expected:owner,wall:now,mono:1000) === sq)
+            let sr=try sq.beginRead(zone:TimeZone(identifier:"Asia/Jerusalem")!,wall:now,mono:1000)
+            check(sr.revision==4)
+            var sc=Array<Int?>(repeating:nil,count:sr.windows.count);sc[0]=42
+            let journal=sm.bytes
+            try sq.completeRead(sr,counts:sc,wall:now+1,mono:1001)
+            let sa=sq.beginAttempt(wall:now+1,mono:1001)!
+            denied { _=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:sq,attempt:sa,origin:otherOrigin,wall:now+1,mono:1001) }
+            let wire=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:sq,attempt:sa,origin:origin,wall:now+1,mono:1001)
+            check(try StepsClaimCodec.sha256(String(wire.authorizationFor(origin:origin,wall:now+1,mono:1001).dropFirst(7)))==sg.tokenHash)
+            denied { _=try wire.authorizationFor(origin:otherOrigin,wall:now+1,mono:1001) }
+            denied { _=try wire.authorizationFor(origin:origin,wall:now+1,mono:1001) }
+            denied { _=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:sq,attempt:sa,origin:origin,wall:now+1,mono:1001) }
+            check(String(data:wire.body,encoding:.utf8)!.contains(#""revision":4"#))
+            check(!String(reflecting:wire).contains("dcsteps_") && sm.bytes==journal)
+            try sq.retryableFailure(sa,wall:now+1,mono:1001)
+            let sb=sq.beginAttempt(wall:now+5001,mono:6001)!
+            let repeated=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:sq,attempt:sb,origin:origin,wall:now+5001,mono:6001)
+            check(repeated.body==wire.body)
+            check(try sv.snapshotRetry(expected:other,wall:now+5001,mono:6001)==nil && !sq.usable(wall:now+5001,mono:6001))
+            denied { _=try repeated.authorizationFor(origin:origin,wall:now+5001,mono:6001) }
+            denied { try sq.acknowledge(sb,response:Data(#"{"revision":4}"#.utf8),wall:now+5001,mono:6001) }
+            check(try sv.snapshotRetry(expected:owner,wall:now+5001,mono:6001)==nil && sm.bytes==journal)
+            try release(sv)
+            let replacement=try start(sv,1,now,true)
+            try finish(sv,replacement,false,issue(replacement,2,now+1000),now)
+            let replacementQ=try sv.snapshotRetry(expected:owner,wall:now,mono:1000)!
+            check(replacementQ !== sq)
+            denied { _=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:sq,attempt:sb,origin:origin,wall:now,mono:1000) }
+            sv.invalidate()
+            check(try !replacementQ.usable(wall:now,mono:1000) && sv.snapshotRetry(expected:owner,wall:now,mono:1000)==nil)
+            try release(sv)
+            let thirdGrant=try start(sv,1,now,true)
+            try finish(sv,thirdGrant,false,issue(thirdGrant,2,now+1000),now)
+            let thirdQ=try sv.snapshotRetry(expected:owner,wall:now,mono:1000)!
+            sm.failRead=true
+            denied { _=try sv.snapshotRetry(expected:owner,wall:now,mono:1000) }
+            sm.failRead=false
+            check(!thirdQ.usable(wall:now,mono:1000))
+            try release(sv)
+            let lastGrant=try start(sv,1,now,true)
+            try finish(sv,lastGrant,false,issue(lastGrant,2,now+1000),now)
+            sv.invalidate()
+            let restartRetry=StepsGrantVault(storage:sm)
+            check(try restartRetry.snapshotRetry(expected:owner,wall:now,mono:1000)==nil && restartRetry.prepareRelease(origin:origin) != nil)
+            try release(restartRetry)
+        }
         print("Synthetic Swift release-journal policy: \(checks) assertions passed")
     }
 }

@@ -114,6 +114,65 @@ public final class StepsGrantVaultPolicy {
             check(winners.get()==1 && mem.bytes!=null);
         }
     }
+    static void snapshotLifecyclePolicy() throws Exception {
+        var m=new Memory(); var v=new StepsGrantVault(m);
+        var owner=scope(ORIGIN,"synthetic-owner",StepsClaimCodec.sha256(COOKIE),CONNECTION,GENERATION);
+        var other=scope(ORIGIN,"other",StepsClaimCodec.sha256(COOKIE),CONNECTION,GENERATION);
+        check(v.snapshotRetry(owner,NOW,1000)==null);
+        var active=start(v,1,NOW,true,false);
+        check(v.snapshotRetry(owner,NOW,1000)==null);
+        finish(v,active,false,issue(active,2,NOW+3600000,NOW),NOW);
+        var q=v.snapshotRetry(owner,NOW,1000);
+        check(q!=null && q==v.snapshotRetry(owner,NOW,1000));
+        var read=q.beginRead(java.time.ZoneId.of("Asia/Jerusalem"),NOW,1000);
+        check(read.revision==4);
+        var counts=new java.util.ArrayList<Long>(java.util.Collections.nCopies(read.windows.size(),null));
+        counts.set(0,42L);
+        var journal=m.bytes.clone(); q.completeRead(read,counts,NOW+1,1001);
+        var a=q.beginAttempt(NOW+1,1001);
+        denied(()->v.authorizeSnapshotDispatch(owner,q,a,OTHER,NOW+1,1001));
+        var wire=v.authorizeSnapshotDispatch(owner,q,a,ORIGIN,NOW+1,1001);
+        check(StepsClaimCodec.sha256(wire.authorizationFor(ORIGIN,NOW+1,1001).substring(7)).equals(active.tokenHash));
+        denied(()->wire.authorizationFor(OTHER,NOW+1,1001));
+        denied(()->wire.authorizationFor(ORIGIN,NOW+1,1001));
+        denied(()->v.authorizeSnapshotDispatch(owner,q,a,ORIGIN,NOW+1,1001));
+        check(new String(wire.body(),StandardCharsets.UTF_8).contains("\"revision\":4"));
+        check(!wire.toString().contains("dcsteps_") && java.util.Arrays.equals(m.bytes,journal));
+        var copy=wire.body();copy[0]=0;check(wire.body()[0]=='{');
+        q.retryableFailure(a,NOW+1,1001);
+        var b=q.beginAttempt(NOW+5001,6001);
+        check(b!=null);
+        var repeat=v.authorizeSnapshotDispatch(owner,q,b,ORIGIN,NOW+5001,6001);
+        check(java.util.Arrays.equals(wire.body(),repeat.body()));
+        // A confirmed different account closes the retained pipeline immediately.
+        check(v.snapshotRetry(other,NOW+5001,6001)==null && !q.usable(NOW+5001,6001));
+        denied(()->repeat.authorizationFor(ORIGIN,NOW+5001,6001));
+        denied(()->q.acknowledge(b,bytes("{\"revision\":4}"),NOW+5001,6001));
+        check(v.snapshotRetry(owner,NOW+5001,6001)==null && java.util.Arrays.equals(m.bytes,journal));
+        release(v);
+        // A replacement activation never accepts a previous attempt, even if
+        // time, source revision and account are identical.
+        var next=start(v,1,NOW,true,false);
+        finish(v,next,false,issue(next,2,NOW+1000,NOW),NOW);
+        var newQ=v.snapshotRetry(owner,NOW,1000);
+        check(newQ!=q);
+        denied(()->v.authorizeSnapshotDispatch(owner,q,b,ORIGIN,NOW,1000));
+        v.invalidate();
+        check(!newQ.usable(NOW,1000) && v.snapshotRetry(owner,NOW,1000)==null);
+        release(v);
+        var third=start(v,1,NOW,true,false);
+        finish(v,third,false,issue(third,2,NOW+1000,NOW),NOW);
+        var thirdQ=v.snapshotRetry(owner,NOW,1000);
+        m.failRead=true;denied(()->v.snapshotRetry(owner,NOW,1000));m.failRead=false;
+        check(!thirdQ.usable(NOW,1000));
+        release(v);
+        var last=start(v,1,NOW,true,false);
+        finish(v,last,false,issue(last,2,NOW+1000,NOW),NOW);
+        v.invalidate(); // simulate old singleton gone: protected journal release only
+        var restart=new StepsGrantVault(m);
+        check(restart.snapshotRetry(owner,NOW,1000)==null && restart.prepareRelease(ORIGIN)!=null);
+        release(restart);
+    }
     static void boundIssuePolicy() throws Exception {
         Memory memory=new Memory();
         var vault=new StepsGrantVault(memory);
@@ -409,6 +468,7 @@ public final class StepsGrantVaultPolicy {
             check(concurrent.load(owner,NOW)==null && concurrentMemory.bytes!=null);
             release(concurrent);
         }
+        snapshotLifecyclePolicy();
         boundIssuePolicy();
         recoveryLeasePolicy();
         System.out.println("Synthetic JVM release-journal policy: "+checks+" assertions passed");

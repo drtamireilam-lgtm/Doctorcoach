@@ -1,0 +1,21 @@
+// Native host executable synthetic bytes must pass the actual server parser.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {parseDays,requireNativeReportingWindow} from '../../apps/doctorcoach-standalone/lib/activity.ts';
+const platform=process.argv[2];
+assert.ok(['healthkit','health_connect'].includes(platform));
+const raw=JSON.parse(readFileSync(0,'utf8'));
+assert.deepEqual(Object.keys(raw).sort(),['days','revision','timezone']);
+assert.equal(raw.revision,4);
+assert.equal(raw.timezone,'America/Santiago');
+const days=parseDays(raw.days,platform);
+requireNativeReportingWindow(days,raw.timezone);
+assert.equal(days.length,7);
+assert.equal(days[0].steps,123);
+assert.equal(days[1].steps,0);
+assert.equal(days.at(-1).steps,null);
+assert.equal(days.at(-1).partial,true);
+assert.equal(Date.parse(days.at(-1).endAt)-Date.parse(days.at(-1).startAt),23*3600000);
+assert.equal(days.at(-1).startAt,days.at(-1).observedAt);
+assert.ok(days.every(d=>d.provenance.length===1&&d.provenance[0]===(platform==='healthkit'?'healthkit:platform-aggregate':'health-connect:platform-aggregate')));
+console.log('Actual '+platform+' native host synthetic snapshot accepted by backend parser');
