@@ -56,9 +56,9 @@ class StepsContextHTTPTest {
             val network = http(name)
             denied(name) { network.fetch(cookie, StepsContextCancellation()) }
         }
-        val reused = http("set_cookie")
-        denied("set_cookie") { reused.fetch(cookie, StepsContextCancellation()) }
-        receipt("set_cookie", reused)
+        val cookieHTTP = http("set_cookie")
+        denied("set_cookie") { cookieHTTP.fetch(cookie, StepsContextCancellation()) }
+        receipt("set_cookie", cookieHTTP)
         for (name in listOf("malformed", "bad_utf8", "trailing", "nul_trailing", "wrong_platform", "stale_cookie")) {
             denied(name) { receipt(name, http(name), if (name == "stale_cookie") other else cookie) }
         }
@@ -297,22 +297,22 @@ class StepsContextHTTPTest {
         }
         val wrongScope=snapshot("snapshot_lease_wrong_scope")
         val scopedContext=grantContext("snapshot_lease_wrong_scope",version=2)
-        val other=StepsGrantVault.Scope.verified(scopedContext.origin,"synthetic-other-owner",
+        val foreignScope=StepsGrantVault.Scope.verified(scopedContext.origin,"synthetic-other-owner",
             scopedContext.sessionHash,scopedContext.connectionId,scopedContext.generation)
         val endedLease=StepsContextCancellation.ExecutionLease(); endedLease.cancel()
         denied("snapshot_lease_wrong_scope") {
-            wrongScope.network.sendSnapshot(wrongScope.v,other,wrongScope.q,wrongScope.a,endedLease) { _,_ -> false }
+            wrongScope.network.sendSnapshot(wrongScope.v,foreignScope,wrongScope.q,wrongScope.a,endedLease) { _,_ -> false }
         }
         assertTrue("wrong scope must not cancel exact attempt",!wrongScope.a.cancellation.isCancelled())
         assertEquals(StepsContextHTTP.SnapshotResult.ACKNOWLEDGED,wrongScope.send())
-        val reused=snapshot("snapshot_lease_reused")
+        val retryLeaseSnapshot=snapshot("snapshot_lease_reused")
         val usedLease=StepsContextCancellation.ExecutionLease()
-        assertEquals(StepsContextHTTP.SnapshotResult.RETRY_PENDING,reused.send(execution=usedLease))
+        assertEquals(StepsContextHTTP.SnapshotResult.RETRY_PENDING,retryLeaseSnapshot.send(execution=usedLease))
         delay(5100)
         denied("snapshot_lease_reused") {
-            reused.send(requireNotNull(reused.q.beginAttempt(wall(),mono())),execution=usedLease)
+            retryLeaseSnapshot.send(requireNotNull(retryLeaseSnapshot.q.beginAttempt(wall(),mono())),execution=usedLease)
         }
-        retired(reused,"snapshot_lease_reused")
+        retired(retryLeaseSnapshot,"snapshot_lease_reused")
         val leaseActive=snapshot("snapshot_lease_cancel_active")
         val liveLease=StepsContextCancellation.ExecutionLease()
         val leaseMarker=File(requireNotNull(System.getenv("DC_STEPS_TLS_SNAPSHOT_LEASE_MARKER")))

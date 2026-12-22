@@ -52,9 +52,9 @@ import Foundation
             let network = try http(name)
             try await denied(name) { _ = try await network.fetch(cookie: cookie, cancellation: StepsContextCancellation()) }
         }
-        let reused = try http("set_cookie")
-        try await denied("set_cookie") { _ = try await reused.fetch(cookie: cookie, cancellation: StepsContextCancellation()) }
-        try await receipt("set_cookie", reused)
+        let cookieHTTP = try http("set_cookie")
+        try await denied("set_cookie") { _ = try await cookieHTTP.fetch(cookie: cookie, cancellation: StepsContextCancellation()) }
+        try await receipt("set_cookie", cookieHTTP)
         for name in ["malformed", "bad_utf8", "trailing", "nul_trailing", "wrong_platform", "stale_cookie"] {
             let network = try http(name)
             try await denied(name) { try await receipt(name, network, latest: name == "stale_cookie" ? other : cookie) }
@@ -312,22 +312,22 @@ import Foundation
         }
         let wrongScope=try await snapshot("snapshot_lease_wrong_scope")
         let scopedContext=try grantContext("snapshot_lease_wrong_scope",version:2)
-        let other=try StepsGrantVault.Scope.verified(origin:scopedContext.origin,owner:"synthetic-other-owner",
+        let foreignScope=try StepsGrantVault.Scope.verified(origin:scopedContext.origin,owner:"synthetic-other-owner",
             sessionHash:scopedContext.sessionHash,connection:scopedContext.connectionId,generation:scopedContext.generation)
         let endedLease=StepsContextCancellation.ExecutionLease(); endedLease.cancel()
         try await denied("snapshot_lease_wrong_scope") {
-            _=try await wrongScope.network.sendSnapshot(vault:wrongScope.vault,scope:other,pipeline:wrongScope.q,
+            _=try await wrongScope.network.sendSnapshot(vault:wrongScope.vault,scope:foreignScope,pipeline:wrongScope.q,
                 attempt:wrongScope.attempt,execution:endedLease,eligibility:{ _,_ in false })
         }
         try require(!wrongScope.attempt.cancellation.isCancelled,"wrong scope must not cancel exact attempt")
         try require(try await wrongScope.send() == .acknowledged,"valid scope still sends")
-        let reused=try await snapshot("snapshot_lease_reused"), usedLease=StepsContextCancellation.ExecutionLease()
-        try require(try await reused.send(execution:usedLease) == .retryPending,"lease retry first dispatch")
+        let retryLeaseSnapshot=try await snapshot("snapshot_lease_reused"), usedLease=StepsContextCancellation.ExecutionLease()
+        try require(try await retryLeaseSnapshot.send(execution:usedLease) == .retryPending,"lease retry first dispatch")
         try await Task.sleep(nanoseconds:5_100_000_000)
         try await denied("snapshot_lease_reused") {
-            _=try await reused.send(reused.q.beginAttempt(wall:wall(),mono:mono())!,execution:usedLease)
+            _=try await retryLeaseSnapshot.send(retryLeaseSnapshot.q.beginAttempt(wall:wall(),mono:mono())!,execution:usedLease)
         }
-        try retired(reused,"snapshot_lease_reused")
+        try retired(retryLeaseSnapshot,"snapshot_lease_reused")
         let leaseActive=try await snapshot("snapshot_lease_cancel_active"), liveLease=StepsContextCancellation.ExecutionLease()
         let leaseMarker=env["DC_STEPS_TLS_SNAPSHOT_LEASE_MARKER"]!
         let leaseSending=Task { try await leaseActive.send(execution:liveLease) }
