@@ -802,22 +802,31 @@ try{
  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
  assert.equal(await nextWeight.inputValue(),'105');
  // A phone can dismiss the keyboard while the private screen is covered.
- // Losing focus in the background must not confirm a numeric prefix.
+ // In split view the input can blur first and the document can stay visible.
+ for(const boundary of ['hidden','window'])
  for(const [field,index,marker] of [['weight',0,'reviewWeight'],['amount',1,'reviewAmount'],['targetRpe',2,'reviewTarget'],['actualRpe',3,'reviewActual']]){
   const before=writes;
   const input=nextRow.locator('.smart-set-fields input:not([type=range])').nth(index);
   await input.fill('9');
   await effortPage.waitForFunction(async flag=>(await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d[flag]),marker,{timeout:5000});
-  await input.evaluate(el=>{
-   Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
-   document.dispatchEvent(new Event('visibilitychange'));
-   el.blur();
-  });
-  assert.equal(await effortPage.evaluate(()=>window.__sync.resumeStatus),'checking');
+  if(boundary==='window'){
+   await input.evaluate(el=>{
+    el.blur();
+    window.dispatchEvent(new Event('blur'));
+   });
+  }else{
+   await input.evaluate(el=>{
+    Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
+    document.dispatchEvent(new Event('visibilitychange'));
+    el.blur();
+   });
+   assert.equal(await effortPage.evaluate(()=>window.__sync.resumeStatus),'checking');
+  }
   await effortPage.waitForTimeout(1250);
-  assert.equal(writes,before,'background blur confirmed '+field);
+  assert.equal(writes,before,boundary+' blur confirmed '+field);
   const resumed=effortPage.waitForResponse('**/api/training/bootstrap');
-  await effortPage.evaluate(()=>{
+  if(boundary==='window')await effortPage.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  else await effortPage.evaluate(()=>{
    delete document.visibilityState;
    document.dispatchEvent(new Event('visibilitychange'));
   });
@@ -825,13 +834,13 @@ try{
   await effortPage.waitForFunction(()=>window.__sync.resumeStatus===null);
   await ready();
   await effortPage.waitForTimeout(1200);
-  assert.equal(writes,before,'resume confirmed '+field);
+  assert.equal(writes,before,boundary+' resume confirmed '+field);
   assert.equal(await input.inputValue(),'9');
   assert.equal(await effortPage.evaluate(async flag=>(await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d[flag]),marker),true);
   await nextRow.locator('.set-entry-body > button.secondary').click({timeout:5000});
   await nextRow.locator('[data-load-state="automatic"]').waitFor({timeout:5000});
   assert.equal(await nextWeight.inputValue(),'105');
-  console.log('PASS: background blur preserved pending '+field,language);
+  console.log('PASS: '+boundary+' blur preserved pending '+field,language);
  }
  // Pain can interrupt a load preview before it reaches the server.
  {

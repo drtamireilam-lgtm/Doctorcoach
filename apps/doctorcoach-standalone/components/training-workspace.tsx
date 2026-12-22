@@ -74,7 +74,7 @@ import {WorkoutDemo} from './workout-demo';
 import {CareSelect} from './care-ui';
 import {workoutStartReady} from '../lib/workout-start-state';
 import {requestId as createRequestId} from '../lib/request-id';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { type FocusEvent, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Activity, ArrowLeft, Check, CircleCheck, Clock3, Dumbbell, HeartPulse, LoaderCircle, Mic, Pencil, Play, Plus, Printer, RotateCcw, Trash2, X } from 'lucide-react';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from './ui/dialog';
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogCancel } from './ui/alert-dialog';
@@ -259,7 +259,7 @@ function useSetWeightInput(kg:number|null,unit:LoadUnit,change:(kg:number|null)=
 
 // Empty effort is optional. Keep an unfinished edit separate so it can
 // neither clear a recorded effort nor save the last valid prefix as a set.
-function useSetEffortInput(rpe:number|null|undefined,scale:EffortScale='rpe',change:(rpe:number|null,typing:boolean)=>void,interrupt:()=>void,finish?:()=>void){
+function useSetEffortInput(rpe:number|null|undefined,scale:EffortScale='rpe',change:(rpe:number|null,typing:boolean)=>void,interrupt:()=>void,finish?:(event?:FocusEvent<HTMLInputElement>)=>void){
   const [entry,setEntry]=useState<{raw:string;scale:EffortScale;base:typeof rpe;blocked:boolean;blurred?:boolean}|null>(null);
   const current=entry?.scale===scale&&entry.base===rpe?entry:null;
   if(entry&&!current)setEntry(null);
@@ -279,9 +279,9 @@ function useSetEffortInput(rpe:number|null|undefined,scale:EffortScale='rpe',cha
       setEntry({raw:text?raw:'',scale,base:next,blocked:false});
       change(next,true);
     },
-    blur(){
+    blur(event?:FocusEvent<HTMLInputElement>){
       // Focusing a recovered draft without typing must not approve it.
-      if(current&&!blocked)finish?.();
+      if(current&&!blocked)finish?.(event);
       setEntry(blocked?{...current,blurred:true}:null);
     },
     restore(base:typeof rpe,unfinished:boolean){
@@ -328,15 +328,35 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const refresh=base.done!==saved.done||changed(base);
   const draft=refresh?mergeSetDraft(base,fresh,edits,review.reviewActual):edits;
   if(refresh){setBase(fresh);setDraft(draft);}
-  // Reconnect disables focused inputs. Only a blur while editable can confirm a numeric draft.
+  // The field can blur before the window, while hasFocus() is still true.
+  // Wait one task only when there is no in-page focus destination.
+  const pendingBlur=useRef<(()=>void)|null>(null);
+  useEffect(()=>()=>pendingBlur.current?.(),[draft,review,entryBusy,active?.id,active?.version,controller.offline]);
+  function confirmOnBlur(event:FocusEvent<HTMLInputElement>|undefined,confirm:()=>void){
+    if(entryBusy)return;
+    if(!event||event.relatedTarget)return confirm();
+    const input=event.currentTarget;
+    pendingBlur.current?.();
+    const cancel=()=>{
+      clearTimeout(timer);
+      window.removeEventListener('blur',cancel);
+      pendingBlur.current=null;
+    };
+    const timer=setTimeout(()=>{
+      cancel();
+      if(input.isConnected&&!input.disabled&&document.visibilityState==='visible'&&document.hasFocus())confirm();
+    },0);
+    pendingBlur.current=cancel;
+    window.addEventListener('blur',cancel);
+  }
   const targetInput=useSetEffortInput(draft.targetRpe,item.effortScale,
     (targetRpe,typing)=>recalculateDraft({...draft,targetRpe},incoming.enabled,false,{...review,reviewTarget:typing}),
     ()=>editDraft(draft,true),
-    ()=>{if(!entryBusy&&review.reviewTarget)recalculateDraft(draft,incoming.enabled,false,{...review,reviewTarget:false});});
+    event=>{if(review.reviewTarget)confirmOnBlur(event,()=>recalculateDraft(draft,incoming.enabled,false,{...review,reviewTarget:false}));});
   const actualInput=useSetEffortInput(draft.actualRpe,item.effortScale,
     (actualRpe,typing)=>editActual(actualRpe,typing),
     ()=>editDraft(draft,targetInput.blocked,true),
-    ()=>{if(!entryBusy&&review.reviewActual)editActual(draft.actualRpe??null,false);});
+    event=>{if(review.reviewActual)confirmOnBlur(event,()=>editActual(draft.actualRpe??null,false));});
   // Reload drops partial digits. Explicitly restore just that field, leaving
   // any other interrupted input blocked and keeping manual draft edits.
   function restoreEffort(field:'target'|'actual'){
@@ -380,6 +400,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const needsLoadCheck=(next:typeof draft)=>!saved.done&&saved.actualRpe==null&&next.actualRpe==null&&
     next.weightSource==='automatic'&&(draftWeightChanged(saved,next)||next.amount!==saved.amount||next.targetRpe!==savedTarget);
   function editDraft(next:typeof draft,targetBlocked:boolean=targetInput.blocked,actualBlocked:boolean=actualInput.blocked,checks=review){
+    pendingBlur.current?.();
     const pending={
       reviewTarget:!saved.done&&!targetBlocked&&checks.reviewTarget&&needsLoadInputReview(fresh,next,'targetRpe'),
       reviewWeight:checks.reviewWeight&&draftWeightChanged(saved,next),
@@ -397,8 +418,9 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     if(active)void controller.rememberSetDraft?.(item,index,next,{...saved,targetRpe:savedTarget},conflict,incomplete,pending);
   }
   const weightInput=useSetWeightInput(draft.weight,displayUnit,weight=>editDraft({...draft,weight,weightSource:'manual'},targetInput.blocked,actualInput.blocked,{...review,reviewWeight:true}));
-  function finishWeightEdit(){
-    if(!entryBusy&&review.reviewWeight&&weightInput.editing&&draft.weight!==null)editDraft(draft,targetInput.blocked,actualInput.blocked,{...review,reviewWeight:false});
+  function finishWeightEdit(event:FocusEvent<HTMLInputElement>){
+    if(review.reviewWeight&&weightInput.editing&&draft.weight!==null)
+      confirmOnBlur(event,()=>editDraft(draft,targetInput.blocked,actualInput.blocked,{...review,reviewWeight:false}));
     weightInput.blur();
   }
   const independent=dirty&&!effortBlocked&&!affectsNextLoadPreview(fresh,draft);
@@ -470,8 +492,9 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     // A prefix like 1 in 10 can raise the weight even if the final count has no estimate.
     recalculateDraft({...draft,amount},incoming.enabled,targetInput.blocked,{...review,reviewAmount:typing});
   }
-  function finishAmountEdit(){
-    if(!entryBusy&&typingAmount.current&&review.reviewAmount&&draft.amount!==null)changeAmount(draft.amount,false);
+  function finishAmountEdit(event:FocusEvent<HTMLInputElement>){
+    if(typingAmount.current&&review.reviewAmount&&draft.amount!==null)
+      confirmOnBlur(event,()=>changeAmount(draft.amount,false));
     typingAmount.current=false;
   }
   const suggestion=previewNextSetLoad(item,index,{...loadContext,hasNextDraft:nextDraft==='estimate'||controller.exerciseReview?.(item)==='destination',hasPendingSource:needsLoadReview(controller,item)},draft,outgoingStep);
