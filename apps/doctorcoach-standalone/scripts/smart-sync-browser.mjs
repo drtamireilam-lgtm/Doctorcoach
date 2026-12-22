@@ -76,6 +76,42 @@ try{
  await server.listen();const address=server.httpServer?.address();assert.ok(address&&typeof address==='object');const origin='http://127.0.0.1:'+address.port;browser=await chromium.launch({executablePath:process.env.DC_CHROMIUM||undefined,headless:true,args:['--no-sandbox']});
  const context=await browser.newContext({viewport:{width:390,height:844}}),page=await context.newPage();
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ // A connection can return while the first workout read is still failing.
+ // Only the interrupted GET may retry, once per refresh, even on duplicate events.
+ for(const outcome of ['interrupted','twice','no reconnect','suspended','success','denied','restricted']){
+  const tab=await context.newPage();
+  tab.on('pageerror',e=>errors.push(e.message));
+  let attempts=0;
+  const arrived=tab.waitForRequest('**/api/training/bootstrap'),release=Promise.withResolvers();
+  await tab.route('**/api/training/bootstrap',async route=>{
+   if(++attempts===1){
+    await release.promise;
+    if(outcome==='denied'||outcome==='restricted')return route.fulfill({status:outcome==='denied'?401:403,json:{error:'synthetic denial'}});
+    if(outcome!=='success')return route.abort('internetdisconnected');
+   }
+   if(outcome==='twice')return route.abort('internetdisconnected');
+   return route.continue();
+  });
+  await tab.goto(origin+'/?lang='+language,{waitUntil:'domcontentloaded'});
+  await arrived;
+  await tab.evaluate(outcome=>{
+   window.dispatchEvent(new Event('offline'));
+   if(outcome==='no reconnect')return;
+   window.dispatchEvent(new Event('online'));
+   window.dispatchEvent(new Event('online'));
+   if(outcome==='suspended')window.dispatchEvent(new Event('pagehide'));
+  },outcome);
+  release.resolve();
+  await tab.waitForFunction(()=>window.__sync&&window.__sync.auth!=='loading'&&!window.__sync.busy,null,{timeout:8000});
+  const ready=outcome==='success'||outcome==='interrupted';
+  const state=await tab.evaluate(()=>[window.__sync.auth,window.__sync.feed.active?.id??null,window.__sync.offline]);
+  assert.deepEqual(state,[ready?'ready':outcome==='denied'?'required':'error',ready?started.id:null,false],outcome);
+  assert.equal(attempts,outcome==='interrupted'||outcome==='twice'?2:1,outcome);
+  if(ready)await tab.locator('.set-save').first().waitFor();
+  assert.equal(writes,0);
+  await tab.close();
+  console.log('PASS: reconnect during initial workout read',language,outcome,attempts);
+ }
  await page.goto(origin+'/?lang='+language);await page.waitForFunction(()=>window.__sync?.auth==='ready'&&window.__sync.feed.active?.id);
  const patch=async(index,weight)=>page.evaluate(async({index,weight})=>{const c=window.__sync,item=c.feed.active.items[0];return !!await c.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,done:true,amount:8,weight,actualRpe:7,weightSource:'manual',targetRpe:8,autoNextLoad:false});},{index,weight});
  await context.setOffline(true);await page.waitForFunction(()=>window.__sync.offline);

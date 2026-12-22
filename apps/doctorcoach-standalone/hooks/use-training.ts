@@ -205,6 +205,7 @@ export function useTraining() {
   const setConnection=useCallback((value:boolean)=>{offlineRef.current=value;setOffline(value);},[]);
   const replaceQueue=useCallback((value:QueuedSet[])=>{queueRef.current=value;setQueuedSets(value);},[]);
   const refreshInProgress=useRef(false);
+  const reconnectedDuring=useRef<number|null>(null);
   const suspended=useRef(false);
   const [resumeStatus,setResumeStatus]=useState<'checking'|'retry'|null>(null);
   const [auth, setAuth] = useState<'loading'|'ready'|'required'|'error'>('loading');
@@ -273,7 +274,14 @@ export function useTraining() {
     let identityChecked=false;
     try {
       const deadline=offlineRef.current?3500:15000;
-      const {program:p,feed:rawFeed,logs,favorites:loadedFavorites}=await requestBootstrap(deadline,currentServer.current.ownerId);
+      const read=()=>requestBootstrap(deadline,currentServer.current.ownerId);
+      // The online event may arrive before the first GET rejects, when there
+      // is no active workout yet to trigger offline recovery. Retry only the read.
+      const {program:p,feed:rawFeed,logs,favorites:loadedFavorites}=await read().catch(error=>{
+        if(!(error instanceof ApiError)||error.status!==0||reconnectedDuring.current!==sequence||
+           sequence!==refreshSequence.current||suspended.current||!navigator.onLine||document.visibilityState!=='visible')throw error;
+        return read();
+      });
       if(sequence!==refreshSequence.current)return false;
       identityChecked=true;
       if(currentServer.current.ownerId&&currentServer.current.ownerId!==rawFeed.ownerId)clearAccount();
@@ -426,6 +434,7 @@ export function useTraining() {
     // A persisted restore is a session boundary even if pagehide was missed.
     const restore=(event:PageTransitionEvent)=>{if(event.persisted){suspend();resume();}};
     const online=()=>{
+      if(refreshInProgress.current){reconnectedDuring.current=refreshSequence.current;return;}
       // The queue can be visible before the local save releases its lock.
       // Remember the reconnect so replay can start as soon as the save ends.
       if(lock.current&&offlineRef.current){setResumePending(true);return;}
