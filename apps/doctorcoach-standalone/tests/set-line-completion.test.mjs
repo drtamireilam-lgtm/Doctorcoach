@@ -1420,3 +1420,32 @@ for(const [field,prefix,confirmed] of [['weight','1','102.5'],['amount','1','10'
   assert.deepEqual(writes.map(p=>[p[field],p.done]),[[Number(confirmed),!target]]);
  });
 }
+
+for(const field of ['weight','amount','actualRpe']){
+ test('a partial '+field+' correction cannot produce strength or next-load estimates',()=>{
+  const item={...training.defaultPrescription('bench'),occurrenceId:'a',sets:2,name:'Bench',targetRpe:8,
+   results:[{done:true,weight:100,amount:8,actualRpe:6},{done:false,weight:105,amount:8,actualRpe:null,weightSource:'automatic'}]};
+  const active={id:'s',items:[item],before:0};
+  const controller={auth:'ready',feed:{ownerId:'owner',active,history:[]}};
+  const render=setLine(),draw=()=>nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));
+  draw().find(n=>n.props?.className==='set-edit').props.onClick();
+  const actual=field==='actualRpe';
+  const input=()=>actual?draw().find(n=>n.props?.slider&&!n.props.target).props.entry:
+   draw().find(n=>n.props?.['aria-label']?.startsWith(field==='weight'?'משקל בסט':'חזרות בסט')).props;
+  const type=value=>actual?input().edit(value):input().onChange({target:{value}});
+  const metrics=()=>label(draw().find(n=>n.props?.className==='smart-set-metrics'));
+  type(actual?'9':'1');
+  assert.match(metrics(),/e1RM: —/);
+  assert.ok(!draw().some(n=>n.props?.suggestion?.weight!=null));
+  assert.ok(!draw().some(n=>n.type==='button'&&label(n).includes('החלת משקל')));
+  active.before=3;
+  assert.match(metrics(),/כאב/);
+  active.before=0;
+  type(actual?'9.5':field==='weight'?'102.5':'10');
+  if(actual)input().blur();else input().onBlur();
+  assert.match(metrics(),/kg/);
+  const load=draw().find(n=>n.props?.suggestion)?.props.suggestion.weight;
+  assert.equal(load,actual?96.25:field==='weight'?107.625:105);
+  assert.equal(item.results[1].weight,105);
+ });
+}

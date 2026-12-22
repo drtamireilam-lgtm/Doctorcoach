@@ -2228,7 +2228,7 @@ try{
   console.log('PASS: three offline sets synced once with the fourth load intact after reload.',language);
  }
  // A correction on the preceding set can invalidate an unsaved preview.
- for(const correction of ['effort','offline','pain','alternating','remote manual','remote pain','remote effort','remote refresh','remote confirm','remote equal','typed reps','typed target','tap reps','tap manual','tap offline reps','tap offline target','tap offline manual','reconnect weight','reconnect reps','reconnect target','prefix reload','prefix mounted','prefix same reload','prefix same mounted','local reps','local target','local manual','remote completion','matching completion']){
+ for(const correction of ['effort','offline','pain','alternating','remote manual','remote pain','remote effort','remote refresh','remote confirm','remote equal','typed reps','typed target','tap reps','tap manual','tap offline reps','tap offline target','tap offline manual','reconnect weight','reconnect reps','reconnect target','review weight','review reps','review actual','review manual','review open','prefix reload','prefix mounted','prefix same reload','prefix same mounted','local reps','local target','local manual','remote completion','matching completion']){
   const prior=(await f.training.feed(client.userId)).active;
   if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
   program.items=[{...prescription,weight:100}];
@@ -2241,7 +2241,7 @@ try{
   await f.training.patch(client.userId,{id:workout.id,version:workout.version,action:'set',exerciseId,occurrenceId,setIndex:0,weight:100,amount:8,actualRpe:6,done:true,autoNextLoad:true,step:2.5});
   const tapOffline=correction.startsWith('tap offline ');
   const tapManual=correction==='tap manual'||correction==='tap offline manual';
-  if(tapManual){
+  if(tapManual||correction==='review manual'){
    const active=(await f.training.feed(client.userId)).active;
    await f.training.patch(client.userId,{id:active.id,version:active.version,action:'set',exerciseId,occurrenceId,setIndex:1,
     weight:96.375,weightSource:'manual',amount:8,done:false});
@@ -2261,6 +2261,47 @@ try{
   const first=exercise.locator('.set-line').first(),second=exercise.locator('.set-line').nth(1);
   if(position)assert.equal(await second.locator('.next-set-badge').count(),0);
   const weight=second.locator('.smart-set-fields input:not([type=range])').first();
+  if(correction.startsWith('review ')){
+   const open=correction==='review open',manual=correction==='review manual';
+   const row=open?second:first;
+   if(!open)await first.locator('.set-edit').tap({timeout:5000});
+   const index=correction==='review weight'?0:correction==='review reps'?1:3;
+   const field=row.locator('.smart-set-fields input:not([type=range])').nth(index);
+   const prefix=index===3?'9':'1',value=index===3?'9.5':index===0?'102.5':'10';
+   const estimate=row.locator('[data-load-detail="practical"]:visible');
+   const strength=row.locator('.smart-set-metrics:visible strong');
+   const held=async()=>{
+    assert.equal(await strength.innerText({timeout:5000}),'—');
+    assert.equal(await estimate.count(),0);
+    assert.equal(await weight.inputValue(),manual?'96.375':'105');
+    assert.equal(writes,before);
+   };
+   await field.fill(prefix);
+   await entry.waitForFunction(async({setIndex,flag})=>{
+    const {ownerId,active}=window.__sync.feed;
+    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===setIndex&&d[flag]);
+   },{setIndex:open?1:0,flag:index===0?'reviewWeight':index===1?'reviewAmount':'reviewActual'},{timeout:5000});
+   if(open)await estimate.waitFor({timeout:5000});
+   else await held();
+   await entry.reload();await settled();
+   await entry.waitForTimeout(1300);
+   assert.equal(await field.inputValue(),prefix);
+   await held();
+   await field.fill(value);await field.blur();
+   await estimate.waitFor({timeout:5000});
+   await entry.waitForFunction(()=>!window.__workoutDirty&&!window.__sync.busy,null,{timeout:6000});
+   await entry.reload();await settled();
+   const item=(await f.training.feed(client.userId)).active.items[0];
+   const source=item.results[open?1:0],next=item.results[1];
+   assert.deepEqual([writes-before,source.amount,source.weight,source.actualRpe,source.done],
+    [1,index===1?10:8,open?105:index===0?102.5:100,index===3?9.5:6,!open]);
+   assert.deepEqual([next.weight,next.weightSource],
+    [manual?96.375:open||index===1?105:index===0?107.625:96.25,manual?'manual':'automatic']);
+   assert.equal(await weight.inputValue(),String(next.weight));
+   await device.close();
+   console.log('PASS: interrupted digits withheld estimates until confirmed.',correction,language);
+   continue;
+  }
   if(correction.startsWith('tap ')){
    // A blur between mousedown and click must not shift Finish out from under the finger.
    await entry.addStyleTag({path:'app/workout-experience.css'});

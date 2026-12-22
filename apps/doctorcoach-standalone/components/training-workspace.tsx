@@ -407,7 +407,13 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     onDirty(key,dirty,localPain,independent);
     return()=>onDirty(key,false,false);
   },[item.occurrenceId,item.exerciseId,index,dirty,localPain,independent,onDirty]);
-  const estimate=hasExternalResistance(item)?setEstimated1RM(draft,item.unit):null;
+  const recovered=controller.recoverSetDraft?.(item,index);
+  // Keep the live effort preview on an open set. Interrupted input and
+  // corrections to performed sets can still be just the first digit.
+  const liveEffort=!saved.done&&!recovered&&actualInput.editing&&review.reviewActual&&
+    !review.reviewWeight&&!review.reviewAmount&&!review.reviewTarget;
+  const estimateReady=!effortBlocked&&(!dirty||!reviewPending||liveEffort);
+  const estimate=estimateReady&&hasExternalResistance(item)?setEstimated1RM(draft,item.unit):null;
   // Include unsent edits as well as queued sets, even in collapsed exercises.
   // The equipment stays the same when the display changes, including in another tab.
   const incomingStep=toKg(incoming.step,incoming.stepUnit);
@@ -540,7 +546,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
    try{if(!await persist(true,next)){autosaveBlocked.current=true;setAutosaveFailure('voice-save');}}catch{autosaveBlocked.current=true;setAutosaveFailure('voice-save');}finally{voiceSaving.current=false;}
    return null;
   };
-  const recovered=controller.recoverSetDraft?.(item,index),recoveryRevision=useRef('');
+  const recoveryRevision=useRef('');
   useEffect(()=>{
     if(!recovered||!active||!controller.feed.ownerId)return;
     const mode=draftRecovery(recovered,{ownerId:controller.feed.ownerId,sessionId:active.id,exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:index},{...saved,targetRpe:savedTarget});
@@ -730,7 +736,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     </button>
    </div>}
    {dirty&&recovered&&<><p className="care-muted">שוחזרו ערכים שטרם אושרו בשרת מהמכשיר הזה.</p><button type="button" className="button secondary" disabled={rowBusy} onClick={async()=>{if(discarding)return;setDiscarding(true);try{if(await controller.discardSetDraft?.(item,index)){const fresh=controller.currentSetSnapshot?.(item,index);if(!fresh)return;recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('');setReview({});targetInput.restore(fresh.targetRpe,false);actualInput.restore(fresh.actualRpe,false);setDraft(fresh);}}finally{setDiscarding(false);}}}>ביטול השחזור וטעינת הערכים מהשרת</button></>}
-   {!effortBlocked&&<NextSetCalculation item={item} index={index} suggestion={displaySuggestion} loadLabel={loadLabel} expanded={saved.done||draft.actualRpe!=null||painRelevant} preview={!saved.done||dirty} actualRpe={draft.actualRpe} targetRpe={draft.targetRpe} sourceWeight={draft.weight}/>}
+   {estimateReady&&<NextSetCalculation item={item} index={index} suggestion={displaySuggestion} loadLabel={loadLabel} expanded={saved.done||draft.actualRpe!=null||painRelevant} preview={!saved.done||dirty} actualRpe={draft.actualRpe} targetRpe={draft.targetRpe} sourceWeight={draft.weight}/>}
    <details className="smart-set-options"><summary>אפשרויות סט · כאב וסרטון</summary><div className="care-grid">{!painRelevant&&painControl}</div><button type="button" className="text-button set-video-button" onClick={()=>setVideoOpen(true)}>סרטון לסט</button>
    {workoutSection(item)==='main'&&index+1<item.results.length&&<><label className="care-check"><Checkbox className="dc-checkbox" checked={autoNextLoad} onCheckedChange={v=>update({enabled:v===true})} disabled={entryBusy}/><span>עדכון אוטומטי של משקל הסט הבא</span></label><CareSelect
      label={mixedUnits?stepLabel:`${stepLabel} (${displayUnit})`}
@@ -740,7 +746,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
       {value:'0',label:'ללא עיגול לציוד'},
       ...(mixedUnits?[{value:selectedStep,label:selectedStep}]:[]),
       ...loadSteps.map(n=>({value:String(n),label:mixedUnits?n+' '+displayUnit:String(n)}))
-     ]}/>{!syncBlocked&&suggestion.weight!==null&&!item.results[index+1].done&&<button className="button secondary" disabled={rowBusy||!saved.done||dirty||hasOtherDraft||item.results[index+1].weight===suggestion.weight} onClick={()=>controller.patch({action:'nextLoad',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,step:outgoingStep})}>החלת משקל מותאם לציוד: {number(fromKg(suggestion.weight,displayUnit))} {displayUnit}</button>}{hasOtherDraft&&<span className="care-muted">שמרו תחילה את השינויים בסטים האחרים</span>}</>}
+     ]}/>{estimateReady&&!syncBlocked&&suggestion.weight!==null&&!item.results[index+1].done&&<button className="button secondary" disabled={rowBusy||!saved.done||dirty||hasOtherDraft||item.results[index+1].weight===suggestion.weight} onClick={()=>controller.patch({action:'nextLoad',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,step:outgoingStep})}>החלת משקל מותאם לציוד: {number(fromKg(suggestion.weight,displayUnit))} {displayUnit}</button>}{hasOtherDraft&&<span className="care-muted">שמרו תחילה את השינויים בסטים האחרים</span>}</>}
    {saved.done&&<button type="button" className="text-button danger-text" disabled={rowBusy||dirty} onClick={()=>persist(false)}>ביטול סימון בוצע</button>}
    <a className="text-button" href="#learn?article=doctorcoach">איך DoctorCoach עובד</a></details>
    </div>
