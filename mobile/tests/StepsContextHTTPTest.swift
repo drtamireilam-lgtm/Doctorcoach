@@ -205,6 +205,63 @@ import Foundation
         let exactResult=try await sequence.recoverGrant(vault:ambiguous.vault,confirmed:true,cancellation:StepsContextCancellation())
         try require(exactResult == .confirmed,"ambiguous issue recovery confirmed")
         try require(try ambiguous.vault.prepareRelease(origin:origins["control_sequence"]!)==nil,"ambiguous issue released")
+        // Real vault-issued synthetic capability; nothing from HealthKit.
+        struct Snapshot {
+            let vault: StepsGrantVault
+            let scope: StepsGrantVault.Scope
+            let q: StepsSnapshotRetry
+            let network: StepsContextHTTP
+            let attempt: StepsSnapshotRetry.Attempt
+            @MainActor func send(_ a: StepsSnapshotRetry.Attempt?=nil) async throws -> StepsContextHTTP.SnapshotResult {
+                try await network.sendSnapshot(vault:vault,scope:scope,pipeline:q,attempt:a ?? attempt)
+            }
+        }
+        func wall() -> Int64 { Int64(Date().timeIntervalSince1970*1000) }
+        func mono() -> Int64 { StepsContextHTTP.snapshotMono() }
+        func snapshot(_ name: String) async throws -> Snapshot {
+            let p=try prepare(name), network=try http(name)
+            let grant=try await issue(name,prepared:p)
+            let c=try grantContext(name,version:2)
+            try p.vault.commitIssue(p.issue,current:c,receipt:grant,now:wall())
+            let scope=try StepsGrantVault.Scope.verified(origin:c.origin,owner:c.ownerId,sessionHash:c.sessionHash,
+                                                        connection:c.connectionId,generation:c.generation)
+            let q=try p.vault.snapshotRetry(expected:scope,wall:wall(),mono:mono())!
+            let reading=try q.beginRead(zone:TimeZone(identifier:"America/North_Dakota/New_Salem")!,wall:wall(),mono:mono())
+            try q.completeRead(reading,counts:[42,0,nil,nil,nil,nil,nil],wall:wall(),mono:mono())
+            return Snapshot(vault:p.vault,scope:scope,q:q,network:network,attempt:q.beginAttempt(wall:wall(),mono:mono())!)
+        }
+        let good=try await snapshot("snapshot_ok")
+        try require(try await good.send() == .acknowledged,"snapshot ACK")
+        try require(try good.q.beginRead(zone:TimeZone(identifier:"UTC")!,wall:wall(),mono:mono()).revision==2,"snapshot revision")
+        let pending=try await snapshot("snapshot_retry")
+        try require(try await pending.send() == .retryPending,"snapshot 503 retry")
+        try require(pending.q.beginAttempt(wall:wall(),mono:mono())==nil,"no immediate retry")
+        try await Task.sleep(nanoseconds:5_100_000_000)
+        try require(try await pending.send(pending.q.beginAttempt(wall:wall(),mono:mono())!) == .acknowledged,"exact retry ACK")
+        for name in ["snapshot_wrong_ack","snapshot_redirect","snapshot_cookie","snapshot_unauthorized","snapshot_conflict",
+                     "snapshot_rate","snapshot_retry_after","snapshot_trailing","snapshot_cancel_early"] {
+            let state=try await snapshot(name)
+            if name=="snapshot_cancel_early" { state.vault.invalidate() }
+            try await denied(name) { _=try await state.send() }
+            try require(!state.q.usable(wall:wall(),mono:mono()),name)
+            try require(try state.vault.snapshotRetry(expected:state.scope,wall:wall(),mono:mono())==nil,name)
+            try require(try state.vault.prepareRelease(origin:origins[name]!) != nil,name)
+        }
+        let activeSnapshot=try await snapshot("snapshot_cancel_active")
+        let snapshotMarker=env["DC_STEPS_TLS_SNAPSHOT_CANCEL_MARKER"]!
+        let sending=Task { try await activeSnapshot.send() }
+        defer { activeSnapshot.vault.invalidate(); sending.cancel() }
+        let until=ProcessInfo.processInfo.systemUptime+8
+        while !FileManager.default.fileExists(atPath:snapshotMarker) {
+            try require(ProcessInfo.processInfo.systemUptime<until,"snapshot never reached fixture")
+            try await Task.sleep(nanoseconds:50_000_000)
+        }
+        let stop=ProcessInfo.processInfo.systemUptime
+        activeSnapshot.vault.invalidate()
+        try await denied("snapshot_cancel_active") { _=try await sending.value }
+        try require(ProcessInfo.processInfo.systemUptime-stop<8,"snapshot socket not cancelled")
+        try require(!activeSnapshot.q.usable(wall:wall(),mono:mono()),"cancelled snapshot closed")
+        print("Swift actual URLSession synthetic TLS snapshot cases passed")
         print("Swift actual URLSession synthetic TLS grant/release cases passed")
         print("Swift actual URLSession synthetic TLS context cases passed")
     }

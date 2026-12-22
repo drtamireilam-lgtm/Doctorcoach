@@ -12,6 +12,8 @@ import okhttp3.CookieJar
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
+import okio.BufferedSink
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
@@ -90,15 +92,70 @@ internal class StepsContextHTTP(private val origin: String) {
         }
     }
 
+    // Dormant, fixed-path snapshot transport. No caller JSON, cookie, origin
+    // override or scheduler. Caller must independently check live OS read
+    // permission and scope; this API is not wired to either native shell.
+    enum class SnapshotResult { ACKNOWLEDGED, RETRY_PENDING }
+    private class SnapshotTransient : Exception("Transient steps transport")
+    companion object {
+        internal fun snapshotMono(): Long = System.nanoTime() / 1_000_000
+    }
+    suspend fun sendSnapshot(vault: StepsGrantVault, scope: StepsGrantVault.Scope,
+                             pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt): SnapshotResult =
+        try { withContext(Dispatchers.IO) {
+            try {
+                val dispatch = vault.authorizeSnapshotDispatch(scope, pipeline, attempt, origin,
+                    System.currentTimeMillis(), snapshotMono())
+                val bearer = dispatch.authorizationFor(origin, System.currentTimeMillis(), snapshotMono())
+                val bytes = dispatch.body()
+                val ack = postBytes("/api/native-steps/snapshot", null, bearer, bytes, attempt.cancellation)
+                pipeline.acknowledge(attempt, ack, System.currentTimeMillis(), snapshotMono())
+                SnapshotResult.ACKNOWLEDGED
+            } catch (_: SnapshotTransient) {
+                // 503 without Retry-After and narrow connection failures only.
+                // Rate limits, security failures and ambiguity on exhaustion
+                // require release/reconciliation, not a new revision.
+                try {
+                    pipeline.retryableFailure(attempt, System.currentTimeMillis(), snapshotMono())
+                    if (!pipeline.usable(System.currentTimeMillis(), snapshotMono())) throw StepsContextPolicy.invalid()
+                    SnapshotResult.RETRY_PENDING
+                } catch (_: Exception) {
+                    pipeline.terminalFailure(attempt)
+                    throw StepsContextPolicy.invalid()
+                }
+            } catch (cancelled: CancellationException) {
+                pipeline.terminalFailure(attempt)
+                throw cancelled
+            } catch (_: Exception) {
+                pipeline.terminalFailure(attempt)
+                throw StepsContextPolicy.invalid()
+            }
+        } } catch (cancelled: CancellationException) {
+            // Cancellation may win before the IO dispatcher starts the block.
+            pipeline.terminalFailure(attempt)
+            throw cancelled
+        }
+
+    private fun transientNetwork(e: Exception): Boolean =
+        e is java.net.SocketTimeoutException || e is java.net.ConnectException ||
+        e is java.net.UnknownHostException || e is java.net.NoRouteToHostException ||
+        e is java.net.SocketException || e is java.io.EOFException
+
     private suspend fun post(path: String, cookie: String?, bearer: String?, body: String,
                              cancellation: StepsContextCancellation): ByteArray =
+        postBytes(path, cookie, bearer, body.toByteArray(Charsets.UTF_8), cancellation)
+
+    private suspend fun postBytes(path: String, cookie: String?, bearer: String?, body: ByteArray,
+                                  cancellation: StepsContextCancellation): ByteArray =
         suspendCancellableCoroutine { continuation ->
             // Cancellation of the caller must reach the active socket, not
             // wait for a blocking execute() call to exhaust its timeout.
             continuation.invokeOnCancellation { cancellation.cancel() }
+            val snapshot = path == "/api/native-steps/snapshot"
             val endpoint = origin + path
             val call = try {
-                if ((cookie == null) == (bearer == null) || body.toByteArray(Charsets.UTF_8).size > StepsContextPolicy.MAX_BYTES)
+                if ((cookie == null) == (bearer == null) || body.size > (if (snapshot) 32768 else StepsContextPolicy.MAX_BYTES) ||
+                    (snapshot && (cookie != null || bearer == null)))
                     throw StepsContextPolicy.invalid()
                 val request = Request.Builder().url(endpoint)
                     .apply {
@@ -108,7 +165,17 @@ internal class StepsContextHTTP(private val origin: String) {
                     .header("Accept", "application/json")
                     .header("Accept-Encoding", "identity")
                     .header("Cache-Control", "no-store")
-                    .post(body.toRequestBody("application/json".toMediaType()))
+                    .post(if (snapshot) object : RequestBody() {
+                        override fun contentType() = "application/json".toMediaType()
+                        override fun contentLength() = body.size.toLong()
+                        // Disallow OkHttp follow-up/replay on its own, including
+                        // 503 Retry-After: 0. The vault owns all retries.
+                        override fun isOneShot() = true
+                        override fun writeTo(sink: BufferedSink) {
+                            if (cancellation.isCancelled()) throw IOException("Cancelled")
+                            sink.write(body)
+                        }
+                    } else body.toRequestBody("application/json".toMediaType()))
                     .build()
                 client.newCall(request)
             } catch (_: Exception) {
@@ -123,29 +190,35 @@ internal class StepsContextHTTP(private val origin: String) {
             // neither that call nor its result can be used by a new scope.
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    continuation.resumeWith(Result.failure(StepsContextPolicy.invalid()))
+                    continuation.resumeWith(Result.failure(
+                        if (snapshot && !cancellation.isCancelled() && transientNetwork(e)) SnapshotTransient()
+                        else StepsContextPolicy.invalid()))
                 }
                 override fun onResponse(call: Call, response: Response) {
                     val result = try {
                         response.use {
-                            val bytes = parse(it, endpoint)
+                            val bytes = parse(it, endpoint, snapshot)
                             if (cancellation.isCancelled()) throw StepsContextPolicy.invalid()
                             Result.success(bytes)
                         }
-                    } catch (_: Exception) {
-                        Result.failure(StepsContextPolicy.invalid())
+                    } catch (e: Exception) {
+                        Result.failure(if (snapshot && !cancellation.isCancelled() &&
+                            (e is SnapshotTransient || transientNetwork(e))) SnapshotTransient()
+                            else StepsContextPolicy.invalid())
                     }
                     continuation.resumeWith(result)
                 }
             })
         }
 
-    private fun parse(response: Response, endpoint: String): ByteArray {
-        if (response.code != 200 || response.request.url.toString() != endpoint ||
+    private fun parse(response: Response, endpoint: String, snapshot: Boolean): ByteArray {
+        if (response.request.url.toString() != endpoint ||
             response.headers("Set-Cookie").isNotEmpty() ||
             response.header("Content-Encoding")?.let { !it.equals("identity", true) } == true ||
             response.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase() != "application/json")
             throw StepsContextPolicy.invalid()
+        val transient = snapshot && response.code == 503 && response.header("Retry-After") == null
+        if (response.code != 200 && !transient) throw StepsContextPolicy.invalid()
         val body = response.body ?: throw StepsContextPolicy.invalid()
         if (body.contentLength() > StepsContextPolicy.MAX_BYTES) throw StepsContextPolicy.invalid()
         val bytes = ByteArrayOutputStream()
@@ -158,6 +231,7 @@ internal class StepsContextHTTP(private val origin: String) {
                 bytes.write(chunk,0,n)
             }
         }
+        if (transient) throw SnapshotTransient()
         return bytes.toByteArray()
     }
 }

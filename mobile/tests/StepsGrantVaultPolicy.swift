@@ -386,6 +386,7 @@ import CryptoKit
             let repeated=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:sq,attempt:sb,origin:origin,wall:now+5001,mono:6001)
             check(repeated.body==wire.body)
             check(try sv.snapshotRetry(expected:other,wall:now+5001,mono:6001)==nil && !sq.usable(wall:now+5001,mono:6001))
+            check(sb.cancellation.isCancelled)
             denied { _=try repeated.authorizationFor(origin:origin,wall:now+5001,mono:6001) }
             denied { try sq.acknowledge(sb,response:Data(#"{"revision":4}"#.utf8),wall:now+5001,mono:6001) }
             check(try sv.snapshotRetry(expected:owner,wall:now+5001,mono:6001)==nil && sm.bytes==journal)

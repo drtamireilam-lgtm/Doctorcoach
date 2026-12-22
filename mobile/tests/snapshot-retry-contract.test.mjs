@@ -28,3 +28,41 @@ test('native CI executes host retry and validates actual emitted bytes with the 
  assert.match(workflow,/verify-native-snapshot\.mjs healthkit/);
  assert.match(workflow,/verify-native-snapshot\.mjs health_connect/);
 });
+
+test('vault-invalidated snapshot attempts cancel the exact in-flight or late transport',()=>{
+ for(const [dir,ext] of platforms) {
+   const retry=read(dir+'StepsSnapshotRetry.'+ext);
+   assert.match(retry,/StepsContextCancellation/);
+   assert.match(retry,/flight[\s\S]*?cancellation/);
+   assert.match(retry,/clearSlot[\s\S]*?\.cancel\(\)/);
+   assert.match(retry,/retryableFailure[\s\S]*?\.cancel\(\)/);
+ }
+});
+
+test('snapshot HTTPS is exact-path, capability-only and dormant; TLS tests verify retry identity',()=>{
+ const ios=read('../ios/DoctorCoach/StepsContextHTTP.swift');
+ const android=read('../android/app/src/main/java/com/doctorcoach/mobile/StepsContextHTTP.kt');
+ for(const source of [ios,android]) {
+   assert.match(source,/sendSnapshot/);
+   assert.match(source,/authorizeSnapshotDispatch/);
+   assert.match(source,/\/api\/native-steps\/snapshot/);
+   assert.match(source,/32768/);
+   assert.match(source,/attempt\.cancellation/);
+   assert.match(source,/retryableFailure/);
+   assert.match(source,/acknowledge/);
+   assert.match(source,/Retry-After/);
+ }
+ assert.match(android,/override fun isOneShot\(\) = true/);
+ assert.match(android,/postBytes\("\/api\/native-steps\/snapshot", null, bearer, bytes, attempt\.cancellation\)/);
+ assert.match(ios,/post\(path:"\/api\/native-steps\/snapshot",cookie:nil,bearer:bearer/);
+ const fixture=read('./context_tls_fixture.py');
+ assert.match(fixture,/raw == snapshot_bodies\[case\]/);
+ assert.match(fixture,/2048 < len\(raw\) <= 32768/);
+ for (const name of ['snapshot_ok','snapshot_retry','snapshot_wrong_ack','snapshot_redirect','snapshot_cookie',
+       'snapshot_unauthorized','snapshot_conflict','snapshot_rate','snapshot_retry_after','snapshot_trailing','snapshot_cancel_early','snapshot_cancel_active']) {
+   assert.ok(fixture.includes(name),name);
+   assert.ok(read('./StepsContextHTTPTest.swift').includes(name),name);
+   assert.ok(read('../android/app/src/test/java/com/doctorcoach/mobile/StepsContextHTTPTest.kt').includes(name),name);
+ }
+ for(const [dir,,shell] of platforms) assert.doesNotMatch(read(dir+shell),/sendSnapshot/);
+});

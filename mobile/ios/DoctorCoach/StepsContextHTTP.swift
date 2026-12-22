@@ -76,10 +76,52 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
             }
         } onCancel: { cancellation.cancel() }
     }
+    // Dormant, exact-path snapshot transport. No cookie, caller JSON, arbitrary
+    // target or scheduler. The native caller still must check OS permission
+    // and scope immediately before invoking this method.
+    enum SnapshotResult: Equatable { case acknowledged, retryPending }
+    private enum SnapshotTransient: Error { case retryable }
+    static func snapshotMono() -> Int64 { Int64(ProcessInfo.processInfo.systemUptime * 1000) }
+    func sendSnapshot(vault: StepsGrantVault, scope: StepsGrantVault.Scope,
+                      pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt) async throws -> SnapshotResult {
+        try await withTaskCancellationHandler {
+            do {
+                guard !Task.isCancelled, !attempt.cancellation.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+                let dispatch=try vault.authorizeSnapshotDispatch(expected:scope,pipeline:pipeline,attempt:attempt,
+                    origin:origin,wall:Self.wallMillis(),mono:Self.snapshotMono())
+                let bearer=try dispatch.authorizationFor(origin:origin,wall:Self.wallMillis(),mono:Self.snapshotMono())
+                let ack=try await post(path:"/api/native-steps/snapshot",cookie:nil,bearer:bearer,
+                                       body:dispatch.body,cancellation:attempt.cancellation)
+                guard !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+                try pipeline.acknowledge(attempt,response:ack,wall:Self.wallMillis(),mono:Self.snapshotMono())
+                return .acknowledged
+            } catch SnapshotTransient.retryable {
+                do {
+                    guard !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+                    try pipeline.retryableFailure(attempt,wall:Self.wallMillis(),mono:Self.snapshotMono())
+                    guard pipeline.usable(wall:Self.wallMillis(),mono:Self.snapshotMono()) else { throw StepsContextPolicy.Failure.invalid }
+                    return .retryPending
+                } catch {
+                    pipeline.terminalFailure(attempt)
+                    throw StepsContextPolicy.Failure.invalid
+                }
+            } catch {
+                pipeline.terminalFailure(attempt)
+                throw StepsContextPolicy.Failure.invalid
+            }
+        } onCancel: { attempt.cancellation.cancel() }
+    }
+    private static func transientNetwork(_ error: Error) -> Bool {
+        guard let urlError=error as? URLError else { return false }
+        return [.timedOut,.cannotFindHost,.cannotConnectToHost,.networkConnectionLost,
+                .dnsLookupFailed,.notConnectedToInternet].contains(urlError.code)
+    }
     private static func wallMillis() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
     private func post(path: String, cookie: String?, bearer: String?, body: Data,
                       cancellation: StepsContextCancellation) async throws -> Data {
-        guard (cookie != nil) != (bearer != nil), body.count <= StepsContextPolicy.maxBytes,
+        let snapshot = path == "/api/native-steps/snapshot"
+        guard (cookie != nil) != (bearer != nil), body.count <= (snapshot ? 32768 : StepsContextPolicy.maxBytes),
+              !snapshot || (cookie == nil && bearer != nil),
               let endpoint = URL(string: origin + path) else { throw StepsContextPolicy.Failure.invalid }
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
@@ -105,20 +147,26 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
         request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
         request.httpBody = body
         do {
+            guard !cancellation.isCancelled, !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
             let (bytes, response) = try await session.bytes(for: request)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.url == endpoint,
+            guard let http = response as? HTTPURLResponse, http.url == endpoint,
                   http.value(forHTTPHeaderField: "Set-Cookie") == nil,
                   http.value(forHTTPHeaderField: "Content-Encoding").map({ $0.lowercased() == "identity" }) ?? true,
                   http.mimeType?.lowercased() == "application/json",
                   http.expectedContentLength <= Int64(StepsContextPolicy.maxBytes) else { throw StepsContextPolicy.Failure.invalid }
+            let transient = snapshot && http.statusCode == 503 && http.value(forHTTPHeaderField:"Retry-After") == nil
+            guard http.statusCode == 200 || transient else { throw StepsContextPolicy.Failure.invalid }
             var data = Data()
             for try await byte in bytes {
                 guard data.count < StepsContextPolicy.maxBytes else { throw StepsContextPolicy.Failure.invalid }
                 data.append(byte)
             }
             guard !cancellation.isCancelled, !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+            if transient { throw SnapshotTransient.retryable }
             return data
         } catch {
+            if snapshot, !cancellation.isCancelled, !Task.isCancelled,
+               error is SnapshotTransient || Self.transientNetwork(error) { throw SnapshotTransient.retryable }
             // Do not leak URLSession errors or response contents in logs/UI.
             throw StepsContextPolicy.Failure.invalid
         }

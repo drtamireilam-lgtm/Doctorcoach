@@ -32,13 +32,15 @@ import Dispatch
         check(text.contains("2025-09-07T04:00:00.000Z") && text.contains("2025-09-08T03:00:00.000Z"))
         denied { _=try q.bodyFor(a,wall:now+1,mono:1001) }
         try q.retryableFailure(a,wall:now+2,mono:1002)
+        check(a.cancellation.isCancelled)
         check(q.beginAttempt(wall:now+5001,mono:6001)==nil)
         let b=q.beginAttempt(wall:now+5002,mono:6002)!
-        check(b !== a)
+        check(b !== a && !b.cancellation.isCancelled)
         denied { try q.acknowledge(a,response:ack,wall:now+5002,mono:6002) }
         q.terminalFailure(a)
         check(try q.bodyFor(b,wall:now+5002,mono:6002)==original)
         try q.acknowledge(b,response:ack,wall:now+5003,mono:6003)
+        check(b.cancellation.isCancelled)
         let second=try q.beginRead(zone:TimeZone(identifier:"Asia/Jerusalem")!,wall:now+5003,mono:6003)
         check(second.revision==5 && second.zone != r.zone)
         denied { try q.completeRead(r,counts:counts(r),wall:now+5003,mono:6003) }
@@ -95,6 +97,22 @@ import Dispatch
         final class Wins: @unchecked Sendable {
             let lock=NSLock();var value=0
             func add(){lock.lock();value+=1;lock.unlock()}
+        }
+        let aborted=try queue();try stage(aborted)
+        let ar=aborted.beginAttempt(wall:now+1,mono:1001)!
+        _=try aborted.bodyFor(ar,wall:now+1,mono:1001);ar.cancellation.cancel()
+        denied { try aborted.acknowledge(ar,response:ack,wall:now+1,mono:1001) }
+        check(!aborted.usable(wall:now+1,mono:1001))
+        for _ in 0..<100 {
+            let race=try queue();try stage(race)
+            let f=race.beginAttempt(wall:now+1,mono:1001)!
+            _=try race.bodyFor(f,wall:now+1,mono:1001)
+            let cancels=Wins()
+            DispatchQueue.concurrentPerform(iterations:2) { i in
+                if i==0 { _=f.cancellation.attach { cancels.add() } }
+                else { race.close() }
+            }
+            check(cancels.value==1 && f.cancellation.isCancelled && !race.usable(wall:now+1,mono:1001))
         }
         for _ in 0..<40 {
             let race=try queue();try stage(race)

@@ -24,7 +24,7 @@ test('native control codec and real TLS tests are included in both native build 
  assert.match(workflow,/StepsGrantControlTest\.java/);
  const fixture=read('./context_tls_fixture.py');
  assert.match(fixture,/grant_cookie_mismatch=0, grant_wrong_origin=0, grant_expired=0, grant_revision_changed=0, grant_cancel_before=0, release_invalid_token=0, release_wrong_origin=0, release_retry=2, release_cleanup_retry=2, control_sequence=2/);
- assert.match(fixture,/not self\.headers\.get_all\("Cookie"\) if expected_path == RELEASE/);
+ assert.match(fixture,/not self\.headers\.get_all\("Cookie"\) if expected_path in \(RELEASE, SNAPSHOT\)/);
  assert.match(fixture,/\["Bearer " \+ TOKEN\] if expected_path == RELEASE/);
  assert.match(fixture,/hashlib\.sha256\(auth\[0\]\[7:\]\.encode\(\)\)\.hexdigest\(\)==expected_digest/);
  for(const file of ['./StepsContextHTTPTest.swift','../android/app/src/test/java/com/doctorcoach/mobile/StepsContextHTTPTest.kt']){

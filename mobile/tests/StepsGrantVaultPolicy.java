@@ -144,8 +144,11 @@ public final class StepsGrantVaultPolicy {
         check(b!=null);
         var repeat=v.authorizeSnapshotDispatch(owner,q,b,ORIGIN,NOW+5001,6001);
         check(java.util.Arrays.equals(wire.body(),repeat.body()));
+        var cancelledSocket=new java.util.concurrent.atomic.AtomicInteger();
+        check(b.cancellation.attach(cancelledSocket::incrementAndGet));
         // A confirmed different account closes the retained pipeline immediately.
         check(v.snapshotRetry(other,NOW+5001,6001)==null && !q.usable(NOW+5001,6001));
+        check(b.cancellation.isCancelled() && cancelledSocket.get()==1);
         denied(()->repeat.authorizationFor(ORIGIN,NOW+5001,6001));
         denied(()->q.acknowledge(b,bytes("{\"revision\":4}"),NOW+5001,6001));
         check(v.snapshotRetry(owner,NOW+5001,6001)==null && java.util.Arrays.equals(m.bytes,journal));

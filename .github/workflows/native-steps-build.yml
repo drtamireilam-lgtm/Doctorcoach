@@ -52,7 +52,7 @@ jobs:
       - name: Swift synthetic bounded snapshot retry and backend interoperability
         run: |
           set -o pipefail
-          swiftc mobile/ios/DoctorCoach/StepsDayWindows.swift mobile/ios/DoctorCoach/StepsSnapshotRetry.swift mobile/tests/StepsSnapshotRetryTest.swift -o "$RUNNER_TEMP/steps-retry-swift"
+          swiftc mobile/ios/DoctorCoach/StepsDayWindows.swift mobile/ios/DoctorCoach/StepsSnapshotRetry.swift mobile/ios/DoctorCoach/StepsContextCancellation.swift mobile/tests/StepsSnapshotRetryTest.swift -o "$RUNNER_TEMP/steps-retry-swift"
           "$RUNNER_TEMP/steps-retry-swift"
           "$RUNNER_TEMP/steps-retry-swift" --emit | node --experimental-strip-types mobile/tests/verify-native-snapshot.mjs healthkit
       - name: Swift native codec interoperability (synthetic software key)
@@ -131,7 +131,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/steps-retry-java"
-          javac -d "$RUNNER_TEMP/steps-retry-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsDayWindow.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsSnapshotRetry.java mobile/tests/StepsSnapshotRetryTest.java
+          javac -d "$RUNNER_TEMP/steps-retry-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsDayWindow.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsSnapshotRetry.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextCancellation.java mobile/tests/StepsSnapshotRetryTest.java
           java -cp "$RUNNER_TEMP/steps-retry-java" com.doctorcoach.mobile.StepsSnapshotRetryTest
           java -cp "$RUNNER_TEMP/steps-retry-java" com.doctorcoach.mobile.StepsSnapshotRetryTest --emit | node --experimental-strip-types mobile/tests/verify-native-snapshot.mjs health_connect
       - name: JVM native codec interoperability (synthetic software key)

@@ -201,6 +201,62 @@ class StepsContextHTTPTest {
         assertEquals(ambiguous.digest, StepsClaimCodec.sha256(exact.token))
         assertEquals(StepsContextHTTP.RecoveryResult.CONFIRMED, sequence.recoverGrant(ambiguous.vault, true, StepsContextCancellation()))
         assertTrue(ambiguous.vault.prepareRelease(origins.getValue("control_sequence")) == null)
+        // Real vault-issued synthetic capability; no Health Connect access.
+        class Snapshot(val v: StepsGrantVault, val scope: StepsGrantVault.Scope,
+                       val q: StepsSnapshotRetry, val network: StepsContextHTTP, val a: StepsSnapshotRetry.Attempt) {
+            suspend fun send(attempt: StepsSnapshotRetry.Attempt = a) = network.sendSnapshot(v, scope, q, attempt)
+        }
+        fun wall() = System.currentTimeMillis()
+        fun mono() = StepsContextHTTP.snapshotMono()
+        suspend fun snapshot(name: String): Snapshot {
+            val p = prepare(name)
+            val n = http(name)
+            val g = issue(name, p)
+            val c = grantContext(name, version = 2)
+            p.vault.commitIssue(p.issue, c, g, wall())
+            val scope = StepsGrantVault.Scope.verified(c.origin, c.ownerId, c.sessionHash, c.connectionId, c.generation)
+            val q = requireNotNull(p.vault.snapshotRetry(scope, wall(), mono()))
+            val read = q.beginRead(java.time.ZoneId.of("America/North_Dakota/New_Salem"), wall(), mono())
+            q.completeRead(read, listOf(42L, 0L, null, null, null, null, null), wall(), mono())
+            return Snapshot(p.vault, scope, q, n, requireNotNull(q.beginAttempt(wall(), mono())))
+        }
+        val good = snapshot("snapshot_ok")
+        assertEquals(StepsContextHTTP.SnapshotResult.ACKNOWLEDGED, good.send())
+        assertEquals(2, good.q.beginRead(java.time.ZoneId.of("UTC"), wall(), mono()).revision)
+        val pending = snapshot("snapshot_retry")
+        assertEquals(StepsContextHTTP.SnapshotResult.RETRY_PENDING, pending.send())
+        assertTrue(pending.q.beginAttempt(wall(), mono()) == null)
+        delay(5100)
+        assertEquals(StepsContextHTTP.SnapshotResult.ACKNOWLEDGED,
+            pending.send(requireNotNull(pending.q.beginAttempt(wall(), mono()))))
+        for (name in listOf("snapshot_wrong_ack", "snapshot_redirect", "snapshot_cookie", "snapshot_unauthorized",
+            "snapshot_conflict", "snapshot_rate", "snapshot_retry_after", "snapshot_trailing", "snapshot_cancel_early")) {
+            val state = snapshot(name)
+            if (name == "snapshot_cancel_early") state.v.invalidate()
+            denied(name) { state.send() }
+            assertTrue(name, !state.q.usable(wall(), mono()))
+            assertTrue(name, state.v.snapshotRetry(state.scope, wall(), mono()) == null)
+            assertTrue(name, state.v.prepareRelease(origins.getValue(name)) != null)
+        }
+        val activeSnapshot = snapshot("snapshot_cancel_active")
+        val snapshotMarker = File(requireNotNull(System.getenv("DC_STEPS_TLS_SNAPSHOT_CANCEL_MARKER")))
+        val sending = async { denied("snapshot_cancel_active") { activeSnapshot.send() } }
+        try {
+            val until = monotonic() + 8000
+            while (!snapshotMarker.exists()) {
+                assertTrue("snapshot never reached fixture", monotonic() < until)
+                delay(50)
+            }
+            val stop = monotonic()
+            activeSnapshot.v.invalidate()
+            sending.await()
+            assertTrue("snapshot socket not cancelled", monotonic() - stop < 8000)
+            assertTrue(!activeSnapshot.q.usable(wall(), mono()))
+        } finally {
+            activeSnapshot.v.invalidate()
+            sending.cancel()
+        }
+        println("JVM actual OkHttp synthetic TLS snapshot cases passed")
         println("JVM actual OkHttp synthetic TLS grant/release cases passed")
         println("JVM actual OkHttp synthetic TLS context cases passed")
     }

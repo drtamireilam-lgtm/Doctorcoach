@@ -38,13 +38,17 @@ public final class StepsSnapshotRetryTest {
         check(text.contains("\"steps\":123")&&text.contains("\"steps\":0")&&text.contains("\"steps\":null")&&!text.contains("999"));
         check(text.contains("2025-09-07T04:00:00.000Z")&&text.contains("2025-09-08T03:00:00.000Z"));
         denied(()->q.bodyFor(a,NOW+1,1001));
+        var oldCancel=new AtomicInteger();
+        check(a.cancellation.attach(oldCancel::incrementAndGet));
         q.retryableFailure(a,NOW+2,1002);
+        check(a.cancellation.isCancelled() && oldCancel.get()==1);
         check(q.beginAttempt(NOW+5001,6001)==null);
-        var b=q.beginAttempt(NOW+5002,6002); check(b!=null&&b!=a);
+        var b=q.beginAttempt(NOW+5002,6002); check(b!=null&&b!=a&&!b.cancellation.isCancelled());
         denied(()->q.acknowledge(a,ascii("{\"revision\":4}"),NOW+5002,6002));
         q.terminalFailure(a); // stale callback cannot destroy new attempt
         check(Arrays.equals(original,q.bodyFor(b,NOW+5002,6002)));
         q.acknowledge(b,ascii("{\"revision\":4}"),NOW+5003,6003);
+        check(b.cancellation.isCancelled());
         var second=q.beginRead(ZoneId.of("Asia/Jerusalem"),NOW+5003,6003);
         check(second.revision==5&&!second.zone.equals(r.zone));
         denied(()->q.completeRead(r,counts(r),NOW+5003,6003));
@@ -86,6 +90,23 @@ public final class StepsSnapshotRetryTest {
         var expired=new StepsSnapshotRetry(3,NOW,NOW+1000);stage(expired);check(expired.beginAttempt(NOW+1000,2000)==null);
         var cancelled=queue();stage(cancelled);var ticket=cancelled.beginAttempt(NOW+1,1001);cancelled.close();
         denied(()->cancelled.bodyFor(ticket,NOW+1,1001));check(!cancelled.usable(NOW+1,1001));
+        // A transport cancellation is terminal, including a late ACK.
+        var aborted=queue();stage(aborted);var ar=aborted.beginAttempt(NOW+1,1001);
+        aborted.bodyFor(ar,NOW+1,1001);ar.cancellation.cancel();
+        denied(()->aborted.acknowledge(ar,ascii("{\"revision\":4}"),NOW+1,1001));
+        check(!aborted.usable(NOW+1,1001));
+        // A scope close racing a late socket attachment always cancels it.
+        for(int i=0;i<100;i++){
+            var race=queue();stage(race);var f=race.beginAttempt(NOW+1,1001);
+            race.bodyFor(f,NOW+1,1001);
+            var cancels=new AtomicInteger();var gate=new CountDownLatch(1);
+            Thread attach=new Thread(()->{try{gate.await();f.cancellation.attach(cancels::incrementAndGet);}
+                catch(InterruptedException e){throw new AssertionError(e);}});
+            Thread close=new Thread(()->{try{gate.await();race.close();}
+                catch(InterruptedException e){throw new AssertionError(e);}});
+            attach.start();close.start();gate.countDown();attach.join();close.join();
+            check(cancels.get()==1 && f.cancellation.isCancelled() && !race.usable(NOW+1,1001));
+        }
         // Multiple native scheduling callbacks cannot reserve two attempts.
         for(int i=0;i<40;i++){
             var race=queue();stage(race);var wins=new AtomicInteger();var go=new CountDownLatch(1);

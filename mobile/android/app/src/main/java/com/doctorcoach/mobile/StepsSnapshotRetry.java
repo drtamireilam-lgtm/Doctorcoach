@@ -46,6 +46,9 @@ final class StepsSnapshotRetry {
     }
     static final class Attempt {
         final int revision;
+        // One-shot socket gate, owned by this exact attempt. Only transport
+        // cancellation (nonblocking Call.cancel) may be attached.
+        final StepsContextCancellation cancellation = new StepsContextCancellation();
         private Attempt(int revision) { this.revision=revision; }
         @Override public String toString() { return "Steps snapshot attempt (redacted)"; }
     }
@@ -53,7 +56,7 @@ final class StepsSnapshotRetry {
     private static IllegalStateException invalid() { return new IllegalStateException("Invalid steps retry state"); }
     private boolean live(long wall, long mono) {
         if (closed) return false;
-        if (wall < lastWall || wall >= expiry || mono < 0 || mono < lastMono ||
+        if ((flight!=null && flight.cancellation.isCancelled()) || wall < lastWall || wall >= expiry || mono < 0 || mono < lastMono ||
             (read != null && (wall-read.wall >= MAX_AGE || mono-read.mono >= MAX_AGE))) {
             close(); return false;
         }
@@ -137,6 +140,9 @@ final class StepsSnapshotRetry {
     synchronized void retryableFailure(Attempt attempt,long wall,long mono) {
         if(attempt==null || flight!=attempt || !dispatched || !live(wall,mono)) throw invalid();
         flight=null; dispatched=false;
+        // Cancel the old socket even if retry remains possible. Never attach
+        // an old request to the fresh attempt.
+        attempt.cancellation.cancel();
         if(tries>=MAX_ATTEMPTS) { close(); return; }
         // Delay is monotonic; never replace bytes or renumber an ambiguous write.
         retryAt=mono+(tries==1?5000:15000);
@@ -150,8 +156,10 @@ final class StepsSnapshotRetry {
     }
     private void clearSlot() {
         if(pending!=null) Arrays.fill(pending,(byte)0);
+        var oldFlight=flight;
         pending=null; read=null; flight=null; dispatched=false; tries=0; retryAt=0;
+        if(oldFlight!=null) oldFlight.cancellation.cancel();
     }
-    synchronized void close() { clearSlot(); closed=true; }
+    synchronized void close() { closed=true; clearSlot(); }
     @Override public String toString() { return "Steps snapshot retry (redacted)"; }
 }

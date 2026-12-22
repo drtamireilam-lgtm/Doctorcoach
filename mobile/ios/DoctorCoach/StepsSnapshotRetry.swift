@@ -40,6 +40,8 @@ final class StepsSnapshotRetry {
     }
     final class Attempt: CustomStringConvertible, CustomDebugStringConvertible {
         let revision: Int
+        // Exact one-shot socket gate. Attach only nonblocking session cancel.
+        let cancellation = StepsContextCancellation()
         fileprivate init(revision: Int) { self.revision=revision }
         var description: String { "Steps snapshot attempt (redacted)" }
         var debugDescription: String { description }
@@ -47,7 +49,7 @@ final class StepsSnapshotRetry {
 
     private func live(_ wall: Int64, _ mono: Int64) -> Bool {
         if closed { return false }
-        if wall < lastWall || wall >= expiry || mono < 0 || mono < lastMono ||
+        if flight?.cancellation.isCancelled == true || wall < lastWall || wall >= expiry || mono < 0 || mono < lastMono ||
             (read.map { wall-$0.wall >= Self.maxAge || mono-$0.mono >= Self.maxAge } ?? false) {
             close(); return false
         }
@@ -133,6 +135,7 @@ final class StepsSnapshotRetry {
         lock.lock(); defer { lock.unlock() }
         guard flight === attempt, dispatched, live(wall,mono), let read else { throw Failure.invalid }
         flight=nil; dispatched=false
+        attempt.cancellation.cancel()
         guard tries<3 else { close(); return }
         let (next,overflow)=mono.addingReportingOverflow(tries==1 ? 5000:15000)
         guard !overflow,next-read.mono<Self.maxAge else { close(); return }
@@ -148,10 +151,12 @@ final class StepsSnapshotRetry {
     }
     private func clearSlot() {
         if let count=pending?.count { pending?.resetBytes(in:0..<count) }
+        let oldFlight=flight
         pending=nil; read=nil; flight=nil; dispatched=false; tries=0; retryAt=0
+        oldFlight?.cancellation.cancel()
     }
     func close() {
         lock.lock(); defer { lock.unlock() }
-        clearSlot(); closed=true
+        closed=true; clearSlot()
     }
 }
