@@ -83,7 +83,7 @@ class StepsReader(private val context: Context) {
         suspend fun permissionStatus(): StepsSnapshotRetry.Status? = when (availability()) {
             "provider-required" -> StepsSnapshotRetry.Status.PROVIDER_REQUIRED
             "unavailable" -> StepsSnapshotRetry.Status.UNAVAILABLE
-            else -> if (authorized()) null else StepsSnapshotRetry.Status.PERMISSION_REQUIRED
+            else -> if (StepsBoundedRead.call { authorized() }) null else StepsSnapshotRetry.Status.PERMISSION_REQUIRED
         }
         try {
             val counts = mutableListOf<Long?>()
@@ -93,8 +93,10 @@ class StepsReader(private val context: Context) {
                 if (!current()) return abandon()
                 val end = ticket.queryEnd(window)
                 if (window.start >= end) { counts.add(null); continue }
-                val aggregate = client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL),
-                    TimeRangeFilter.between(window.start, end)))
+                val aggregate = StepsBoundedRead.call {
+                    client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL),
+                        TimeRangeFilter.between(window.start, end)))
+                }
                 if (!current()) return abandon()
                 permissionStatus()?.let { return status(it) }
                 if (!current()) return abandon()
@@ -107,6 +109,8 @@ class StepsReader(private val context: Context) {
             if (counts.none { it != null }) return status(StepsSnapshotRetry.Status.NO_READABLE_DATA)
             pipeline.completeRead(ticket, counts, System.currentTimeMillis(), StepsContextHTTP.snapshotMono())
             return CapturedResult.Staged
+        } catch (_: StepsBoundedRead.TimedOut) {
+            return abandon()
         } catch (cancelled: CancellationException) {
             abandon()
             throw cancelled

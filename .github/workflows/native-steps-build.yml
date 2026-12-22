@@ -45,6 +45,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Swift synthetic bounded captured query callbacks
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsBoundedQuery.swift mobile/tests/StepsBoundedQueryTest.swift -o "$RUNNER_TEMP/steps-bounded-query"
+          "$RUNNER_TEMP/steps-bounded-query"
       - name: Swift synthetic civil day windows
         run: |
           swiftc mobile/ios/DoctorCoach/StepsDayWindows.swift mobile/tests/StepsDayWindowsTest.swift -o "$RUNNER_TEMP/steps-day-swift"
@@ -182,6 +186,9 @@ jobs:
       - name: Compile debug wrapper
         working-directory: mobile/android
         run: gradle --no-daemon :app:assembleDebug
+      - name: JVM synthetic bounded captured reads
+        working-directory: mobile/android
+        run: gradle --no-daemon :app:testDebugUnitTest --tests com.doctorcoach.mobile.StepsBoundedReadTest
       - name: JVM real loopback TLS context transport (synthetic)
         run: |
           set -euo pipefail

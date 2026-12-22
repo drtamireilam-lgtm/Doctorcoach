@@ -38,3 +38,26 @@ test('captured iOS reader can use the shared monotonic clock without hopping to 
  assert.match(tls,/nonisolated static func capturedReadClock\(\) -> Int64 \{ StepsContextHTTP\.snapshotMono\(\) \}/);
  assert.match(tls,/Task\.detached \{ capturedReadClock\(\) \}/);
 });
+test('captured OS reads abandon on bounded timeout instead of turning a late callback into a status or snapshot',()=>{
+ const swift=ios.slice(ios.indexOf('func readCaptured'));
+ const kotlin=android.slice(android.indexOf('fun readCaptured'));
+ assert.match(swift,/StepsBoundedQuery<Double\?>\.run/);
+ assert.match(swift,/store\.stop\(query\)/);
+ assert.match(swift,/StepsBoundedQuery<Double\?>\.Failure\.timedOut[\s\S]*?return abandon\(\)/);
+ assert.match(kotlin,/StepsBoundedRead\.call \{ authorized\(\) \}/);
+ assert.match(kotlin,/StepsBoundedRead\.call \{[\s\S]*?client\.aggregate/);
+ assert.match(kotlin,/catch \(_: StepsBoundedRead\.TimedOut\) \{[\s\S]*?return abandon\(\)/);
+});
+test('the bounded SDK adapters have independent host behavior gates on both CI platforms',()=>{
+ const swift=read('../ios/DoctorCoach/StepsBoundedQuery.swift');
+ const kotlin=read('../android/app/src/main/java/com/doctorcoach/mobile/StepsBoundedRead.kt');
+ const workflow=read('../../.github/workflows/native-steps-build.yml');
+ assert.match(swift,/withTaskCancellationHandler/);
+ assert.match(swift,/queue\.asyncAfter\(deadline: deadline\)/);
+ assert.match(swift,/guard !finished, let next = continuation/);
+ assert.match(swift,/if abort \{ stopAction\?\(\) \}/);
+ assert.match(kotlin,/withTimeoutOrNull\(milliseconds\) \{ Completed\(block\(\)\) \}/);
+ assert.match(kotlin,/ensureActive\(\)/);
+ assert.match(workflow,/swiftc .*StepsBoundedQuery.swift .*StepsBoundedQueryTest.swift/);
+ assert.match(workflow,/testDebugUnitTest --tests com.doctorcoach.mobile.StepsBoundedReadTest/);
+});

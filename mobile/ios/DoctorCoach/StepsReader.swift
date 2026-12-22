@@ -109,18 +109,20 @@ extension StepsReader {
                 let end = ticket.queryEnd(window)
                 guard window.start < end else { counts.append(nil); continue }
                 let predicate = HKQuery.predicateForSamples(withStart:window.start,end:end,options:.strictStartDate)
-                let value: Double? = try await withCheckedThrowingContinuation { continuation in
-                    let query = HKStatisticsQuery(quantityType:steps,quantitySamplePredicate:predicate,options:.cumulativeSum) { _,result,error in
+                let value: Double? = try await StepsBoundedQuery<Double?>.run { completion in
+                    guard current() else { completion(.failure(CancellationError())); return {} }
+                    let query = HKStatisticsQuery(quantityType:self.steps,quantitySamplePredicate:predicate,options:.cumulativeSum) { _,result,error in
                         if let error {
                             let ns=error as NSError
                             if ns.domain==HKErrorDomain && ns.code==HKError.Code.errorNoData.rawValue {
-                                continuation.resume(returning:nil)
-                            } else { continuation.resume(throwing:error) }
+                                completion(.success(nil))
+                            } else { completion(.failure(error)) }
                         } else {
-                            continuation.resume(returning:result?.sumQuantity()?.doubleValue(for:.count()))
+                            completion(.success(result?.sumQuantity()?.doubleValue(for:.count())))
                         }
                     }
-                    store.execute(query)
+                    self.store.execute(query)
+                    return { self.store.stop(query) }
                 }
                 // The operation may have suspended during a scope or permission
                 // change. HealthKit hides read denial; never label it denied.
@@ -131,6 +133,10 @@ extension StepsReader {
             guard counts.contains(where: { $0 != nil }) else { return status(.noReadableData) }
             try pipeline.completeRead(ticket,counts:counts,wall:wall(),mono:StepsContextHTTP.snapshotMono())
             return .staged
+        } catch StepsBoundedQuery<Double?>.Failure.timedOut {
+            return abandon()
+        } catch is CancellationError {
+            return abandon()
         } catch {
             let ns=error as NSError
             if Task.isCancelled || (ns.domain==HKErrorDomain && ns.code==HKError.Code.errorDatabaseInaccessible.rawValue) {
