@@ -1,7 +1,7 @@
 'use client';
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import type {ActivityFeed} from '../lib/activity';
-import {invalidateNativeActivity,nativeActivityRequest,nativeActivityTransport} from '../lib/native-activity-client';
+import {invalidateNativeActivity,nativeActivityObservation,nativeActivityRequest,nativeActivityTransport} from '../lib/native-activity-client';
 import {useLanguage} from './language-provider';
 
 const subscribeNativeAvailability=()=>()=>{};
@@ -29,21 +29,28 @@ export function ActivityDashboard({clientId,expanded=false}:{clientId?:string;ex
    const fresh=await activityRequest(undefined,undefined,controller.signal);if(fresh.accountScope!==saved.accountScope){invalidateNativeActivity(saved.accountScope);accept(fresh);return;}
    await nativeActivityRequest({command:'bind',accountScope:fresh.accountScope},undefined,window,60000,controller.signal);
    const result=await nativeActivityRequest({command:connect?'connect':'sync',accountScope:fresh.accountScope,connection:fresh.connection?{id:fresh.connection.id,generation:fresh.connection.generation}:undefined,revision:(fresh.connection?.revision??0)+1},undefined,window,60000,controller.signal);
-   if(!alive.current||controller.signal.aborted)return;setNativeState(result.status);
+   if(!alive.current||controller.signal.aborted)return;
+   const observation=nativeActivityObservation(result,connect?undefined:fresh.connection?.platform);setNativeState(result.status);
    let connected=fresh;
-   if(connect&&['ok','no-readable-data'].includes(result.status)){if(!result.platform)throw new Error('Health platform did not return its identity.');connected=await activityRequest({action:'connect',accountScope:fresh.accountScope,platform:result.platform,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,consent:true},undefined,controller.signal);accept(connected);}
+   // A failed explicit attempt to connect a different platform must not
+   // relabel the existing source's status or revoke its active grant.
+   if(connect&&!observation&&fresh.connection?.platform!==result.platform)return;
+   if(connect&&observation){connected=await activityRequest({action:'connect',accountScope:fresh.accountScope,platform:observation.platform,timezone:observation.timezone,consent:true},undefined,controller.signal);accept(connected);}
    if(!connected.connection||connected.connection.status==='disconnected')return;
    if(result.status!=='ok'){
     accept(await activityRequest({action:'read-status',accountScope:connected.accountScope,connectionId:connected.connection.id,generation:connected.connection.generation,version:connected.connection.version,status:result.status},undefined,controller.signal));return;
    }
-   if(result.days?.length){const updated=await activityRequest({action:'sync',accountScope:connected.accountScope,connectionId:connected.connection.id,generation:connected.connection.generation,revision:connected.connection.revision+1,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,days:result.days},undefined,controller.signal);accept(updated);}else accept(connected);
+   if(observation){const updated=await activityRequest({action:'sync',accountScope:connected.accountScope,connectionId:connected.connection.id,generation:connected.connection.generation,revision:connected.connection.revision+1,timezone:observation.timezone,days:observation.days},undefined,controller.signal);accept(updated);}else accept(connected);
   }catch(e){if(!controller.signal.aborted&&alive.current){setError((e as Error).message);setNativeState('error');}}
   finally{lock.current=false;if(alive.current)setBusy(false);}
  },[accept,clientId]);
  useEffect(()=>{alive.current=true;const timer=setTimeout(()=>void reload(),0);return()=>{clearTimeout(timer);alive.current=false;abort.current?.abort();if(current.current)invalidateNativeActivity(current.current.accountScope);};},[reload]);
  const scope=feed?.accountScope,connectionId=feed?.connection?.id;
  useEffect(()=>{if(scope&&connectionId&&!clientId){const timer=setTimeout(()=>void synchronize(),0);return()=>clearTimeout(timer);}},[scope,connectionId,clientId,synchronize]);
- useEffect(()=>{if(clientId)return;const open=()=>{if(document.visibilityState==='visible')void synchronize();};const timer=setInterval(open,300000);document.addEventListener('visibilitychange',open);return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',open);};},[clientId,synchronize]);
+ // Re-read the OS aggregate after visible connectivity recovery. No health
+ // payload is persisted in the browser, and the normal scope/revision gates
+ // still apply. OS/network events are best effort; the timer is a fallback.
+ useEffect(()=>{if(clientId)return;const open=()=>{if(document.visibilityState==='visible')void synchronize();};const timer=setInterval(open,300000);document.addEventListener('visibilitychange',open);window.addEventListener('online',open);return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',open);window.removeEventListener('online',open);};},[clientId,synchronize]);
  const status=nativeState&&nativeState!=='ok'?nativeState:feed?.connection?.status??'not_connected',label=nativeLabels[status]?.[en?1:0]??status,steps=feed?.summary.today??null,target=feed?.goal?.dailyTarget??null;
  const display=(n:number|null)=>n===null?'—':new Intl.NumberFormat(en?'en-US':'he-IL').format(n);
  const days=feed?.days.slice().sort((a,b)=>b.date.localeCompare(a.date))??[];

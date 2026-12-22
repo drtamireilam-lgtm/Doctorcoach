@@ -102,6 +102,10 @@ try{
   const base={action:'sync',accountScope:f.owner.userId,connectionId:f.c.id,generation:f.c.generation,timezone:'UTC'};
   assert.deepEqual(await grants.syncSnapshot(f.grant.token,{revision:1,timezone:'UTC',days:[latest]}),{revision:1});
   const before=await activity.feed(f.owner),other=await activity.feed(b.owner);
+  // A browser-zone change cannot stamp the captured UTC observation with
+  // another zone or alter the connection/other owner's data.
+  await assert.rejects(activity.mutate(f.owner,{...base,revision:2,timezone:'Asia/Jerusalem',days:[latest]}),e=>e.status===400);
+  assert.deepEqual(await activity.feed(f.owner),before);assert.deepEqual(await activity.feed(b.owner),other);
   const ny=(date)=>({...day(999,date,isAndroid),timezone:'America/New_York',startAt:date+'T04:00:00.000Z',
    endAt:new Date(Date.parse(date+'T04:00:00.000Z')+86400000).toISOString(),observedAt:'2026-10-26T11:59:59.999Z'});
   for(const stale of [

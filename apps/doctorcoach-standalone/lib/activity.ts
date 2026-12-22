@@ -38,3 +38,13 @@ function validDayWindow(date:string,zone:string,start:number,end:number){
  return firstDateBoundary(endDate,zone,end)&&[1,2].some(days=>endDate===new Date(midnight+days*86400000).toISOString().slice(0,10));
 }
 export function parseDays(value:unknown,platform:ActivityPlatform):ActivityDay[]{if(!Array.isArray(value)||value.length<1||value.length>35)return fail('Expected 1–35 activity days');const keys=new Set<string>();return value.map(raw=>{const p=record(raw),zone=timezone(p.timezone);if(Object.keys(p).some(k=>!['date','timezone','startAt','endAt','steps','observedAt','partial','method','provenance'].includes(k)))return fail('Unexpected activity fields');if(typeof p.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(p.date))return fail('Invalid activity date');const times=['startAt','endAt','observedAt'].map(k=>{if(typeof p[k]!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(p[k] as string))return fail('Invalid activity timestamp');const n=Date.parse(p[k] as string);if(!Number.isFinite(n))return fail('Invalid timestamp');return n;});const [start,end,observed]=times;if(!validDayWindow(p.date,zone,start,end))return fail('Invalid local day window');if(typeof p.partial!=='boolean'||observed<start||observed>Date.now()+300000||!p.partial&&observed<end||p.partial&&observed>=end)return fail('Invalid observation coverage');const method:ActivityDay['method']=platform==='healthkit'?'healthkit_cumulative':'health_connect_aggregate';if(p.method!==method||!Array.isArray(p.provenance)||p.provenance.length<1||p.provenance.length>20||p.provenance.some(v=>typeof v!=='string'||v.length<1||v.length>200))return fail('Invalid platform provenance');const key=p.date;if(keys.has(key))return fail('Duplicate local reporting date');keys.add(key);return {date:p.date,timezone:zone,startAt:p.startAt as string,endAt:p.endAt as string,steps:p.steps===null?null:integer(p.steps),observedAt:p.observedAt as string,partial:p.partial,method,provenance:p.provenance as string[]};}).sort((a,b)=>a.date.localeCompare(b.date));}
+
+// An explicitly reported native observation has one captured zone and at
+// most seven civil-date labels. The native window zone, not the browser's
+// current default, controls the reporting date. The parser has already
+// sorted and validated each day; elapsed hours are deliberately not used.
+export function requireNativeReportingWindow(days:ActivityDay[],zone:string){
+ if(!days.length||days.length>7||days.some(d=>d.timezone!==zone)||
+    Date.parse(days[days.length-1].date)-Date.parse(days[0].date)>6*86400000)
+  fail('Invalid native steps reporting window');
+}

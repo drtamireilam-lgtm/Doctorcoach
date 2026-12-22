@@ -105,3 +105,22 @@ test('foreground freshness check is atomic against a newer concurrent snapshot',
  await assert.rejects(raced.mutate(client,{...p,revision:3,days:[{...first,steps:150,observedAt:'2026-10-26T11:00:00.000Z'}]}),e=>e.status===409);
  assert.deepEqual(await s.feed(client),winner);
 });
+
+// Synthetic frontend envelopes must not stamp a newly evaluated browser
+// timezone onto already measured OS-local windows, even on a fresh revision.
+test('explicit foreground reporting timezone must match all uploaded windows, with no mutation on mismatch',async t=>{
+ const {s,c}=await connected(t);
+ const p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,timezone:'UTC',days:[day(100)]};
+ const before=await s.mutate(client,p),other=await s.feed(stranger);
+ const ny={...day(200),date:'2026-10-25',timezone:'America/New_York',startAt:'2026-10-25T04:00:00.000Z',endAt:'2026-10-26T04:00:00.000Z',observedAt:'2026-10-26T04:00:00.000Z'};
+ for(const mismatch of [
+  {...p,revision:2,timezone:'UTC',days:[ny]},
+  {...p,revision:2,timezone:ny.timezone,days:[day(100),ny]},
+  {...p,revision:2,days:Array.from({length:8},(_,i)=>{const d='2026-10-'+(18+i);return {...day(i),date:d,startAt:d+'T00:00:00.000Z',endAt:new Date(Date.parse(d+'T00:00:00.000Z')+86400000).toISOString(),observedAt:'2026-10-27T00:00:00.000Z'};})},
+ ]){
+  await assert.rejects(s.mutate(client,mismatch),e=>e.status===400);
+  assert.deepEqual(await s.feed(client),before);assert.deepEqual(await s.feed(stranger),other);
+ }
+ const accepted=await s.mutate(client,{...p,revision:2,timezone:ny.timezone,days:[ny]});
+ assert.equal(accepted.connection.timezone,ny.timezone);assert.equal(accepted.days[0].steps,200);
+});

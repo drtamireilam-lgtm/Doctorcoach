@@ -1,4 +1,4 @@
-import type {ActivityDay,ActivityPlatform} from './activity.ts';
+import {parseDays,requireNativeReportingWindow,type ActivityDay,type ActivityPlatform} from './activity.ts';
 
 export type NativeActivityCommand={command:'bind'|'invalidate'|'connect'|'sync'|'disconnect';accountScope:string;connection?:{id:string;generation:string};revision?:number};
 export type NativeActivityResult={requestId:string;accountScope:string;status:'available'|'unavailable'|'permission-required'|'provider-required'|'no-readable-data'|'ok'|'error';platform?:ActivityPlatform;days?:ActivityDay[];message?:string};
@@ -10,6 +10,27 @@ export function nativeActivityTransport():NativeActivityTransport|undefined{
  const surface=window as NativeWindow;
  if(surface.webkit?.messageHandlers?.doctorcoach)return {request:p=>surface.webkit!.messageHandlers!.doctorcoach!.postMessage(p)};
  if(surface.doctorcoach?.postMessage)return {request:p=>surface.doctorcoach!.postMessage(JSON.stringify(p))};
+}
+
+/** A read reply describes one native observation, never the WebView's live timezone.
+ * Validate before any source connect/rotation or sync mutation. A failed read
+ * carries no observation, and must refer to the connected physical platform.
+ */
+export function nativeActivityObservation(result:NativeActivityResult,expectedPlatform?:ActivityPlatform):{platform:ActivityPlatform;timezone:string;days:ActivityDay[]}|null{
+ const platform=result.platform;
+ if((platform!=='healthkit'&&platform!=='health_connect')||(expectedPlatform&&platform!==expectedPlatform))
+  throw new Error('Health platform did not match the requested source.');
+ if(result.status!=='ok'&&result.status!=='no-readable-data'){
+  if(!['unavailable','error',...(platform==='health_connect'?['permission-required','provider-required']:[])].includes(result.status))throw new Error('Unexpected health read status.');
+  return null;
+ }
+ const days=parseDays(result.days,platform),zone=days[0].timezone;
+ requireNativeReportingWindow(days,zone);
+ const provenance=platform==='healthkit'?'healthkit:platform-aggregate':'health-connect:platform-aggregate';
+ if(days.some(d=>d.provenance.length!==1||d.provenance[0]!==provenance)||
+    (result.status==='ok')!==days.some(d=>d.steps!==null))
+  throw new Error('Invalid native steps observation.');
+ return {platform,timezone:zone,days};
 }
 
 /** Requests carry no bearer credentials. Identity comes from the authenticated server connection. */

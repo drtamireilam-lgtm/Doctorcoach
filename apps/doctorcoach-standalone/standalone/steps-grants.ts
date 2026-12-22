@@ -5,7 +5,7 @@ import {stepsEnrollmentStore,stepsEnrollmentPredicate} from './steps-enrollments
 import {type authStore,type StepsSessionProof} from './auth-store.ts';
 import {healthConsentGuard} from '../lib/consent-server.ts';
 import {stepObservationFreshnessGuard} from '../lib/activity-store.ts';
-import {record,integer,timezone,parseDays,fail,type ActivityPlatform} from '../lib/activity.ts';
+import {record,integer,timezone,parseDays,requireNativeReportingWindow,fail,type ActivityPlatform} from '../lib/activity.ts';
 
 const consentRevision='steps-background-v1';
 const dbNow="(CAST(strftime('%s','now') AS INTEGER)*1000+CAST(substr(strftime('%f','now'),4,3) AS INTEGER))";
@@ -152,9 +152,7 @@ export function stepsGrantStore(db:D1Database,auth:Auth,requireEnrollment=true){
    // dates per observation. Do not let an upload change the feed's reporting
    // zone independently of its actual day windows, or collect a longer span.
    // Compare calendar labels in UTC, not elapsed local hours (DST is valid).
-   if(days.some(d=>d.timezone!==zone)||days.length>7||
-      Date.parse(days[days.length-1].date)-Date.parse(days[0].date)>6*86400000)
-    fail('Invalid background steps reporting window');
+   requireNativeReportingWindow(days,zone);
    const provenance=proof.platform==='healthkit'?'healthkit:platform-aggregate':'health-connect:platform-aggregate';
    if(days.some(d=>d.provenance.length!==1||d.provenance[0]!==provenance))fail('Unexpected background steps provenance');
    // An all-unreadable query is not a successful observation. Use the narrow

@@ -146,6 +146,9 @@ jobs:
       - name: Automatic steps supervised review browser smoke (synthetic TLS)
         if: github.head_ref == 'lab/automatic-steps-background' || github.ref_name == 'lab/automatic-steps-background'
         run: node --experimental-strip-types tests/steps-review-browser-smoke.mjs
+      - name: Automatic steps foreground browser and local D1 smoke (synthetic native replies)
+        if: github.head_ref == 'lab/automatic-steps-background' || github.ref_name == 'lab/automatic-steps-background'
+        run: node --experimental-strip-types tests/steps-foreground-browser-smoke.mjs
       - name: Cardio English and Hebrew mobile browser contracts
         if: env.CARDIO_CHECKS == 'true'
         run: node scripts/cardio-browser-smoke.mjs
