@@ -199,6 +199,52 @@ async function staleSignout(page,r,a,b,lang){
  }finally{await tab.close();}
 }
 
+async function hiddenWorkout(page,r,b,lang){
+ // A workout first loaded in the background has never been verified on screen.
+ for(const boundary of ['during read','hidden start']){
+  stage=lang+' hidden workout '+boundary;
+  const tab=await page.context().newPage();
+  const gate=Promise.withResolvers();
+  tab.on('pageerror',e=>report.browserErrors.push(e.message));
+  try{
+   await setFixtureSession(tab,r,b);
+   const hide=()=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});};
+   if(boundary==='hidden start')await tab.addInitScript(hide);
+   const started=tab.waitForRequest('**/api/training/bootstrap');
+   r.bootstrapGate=gate.promise;
+   await tab.goto(r.origin+'/?lang='+lang+'#workout',{waitUntil:'domcontentloaded'});
+   await started;
+   if(boundary==='during read'){
+    await tab.evaluate(hide);
+    await tab.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+   }
+   gate.resolve();delete r.bootstrapGate;
+   const exercise=tab.locator('.session-exercise .exercise-disclosure-toggle').first();
+   await exercise.waitFor({state:'attached',timeout:12000});
+   assert.ok(await tab.locator('#dc-session-check').isVisible(),'cover the first hidden workout');
+   assert.equal(await exercise.isVisible(),false);
+   await settleDocument(tab);
+   await tab.context().clearCookies();
+   const failed=tab.waitForEvent('requestfailed',{predicate:req=>new URL(req.url()).pathname==='/api/training/bootstrap'});
+   await tab.route('**/api/training/bootstrap',route=>route.abort(),{times:1});
+   await tab.evaluate(()=>{
+    delete document.visibilityState;
+    document.dispatchEvent(new Event('visibilitychange'));
+   });
+   await failed;
+   const retry=tab.locator('#dc-session-check button');
+   await retry.waitFor({timeout:8000});
+   assert.equal(await exercise.isVisible(),false,'a hidden start must not unlock an offline workout');
+   const denied=tab.waitForResponse('**/api/training/bootstrap');
+   await retry.click();
+   assert.equal((await denied).status(),401);
+   await exercise.waitFor({state:'detached'});
+   await settleDocument(tab);
+   console.log('PASS',stage);
+  }finally{gate.resolve();delete r.bootstrapGate;await tab.close();}
+ }
+}
+
 async function resumedAccount(page,r,a,b,secretary,lang,width){
  stage=lang+'/'+width+' account change on mobile resume';
  const markerA='FIXTURE-REVIEW-A',markerB='FIXTURE-REVIEW-B',now=new Date().toISOString();
@@ -214,6 +260,8 @@ async function resumedAccount(page,r,a,b,secretary,lang,width){
    .bind(randomUUID(),actor.id,response,now,now).run();
  }
  await settledGoto(page,'about:blank');
+ await hiddenWorkout(page,r,b,lang);
+ stage=lang+'/'+width+' account change on mobile resume';
  await staleSignout(page,r,a,b,lang);
  await setFixtureSession(page,r,a);
  await settledGoto(page,r.origin+'/?lang='+lang+'#messages');
@@ -402,7 +450,7 @@ async function resumedAccount(page,r,a,b,secretary,lang,width){
   assert.equal(new URL(page.url()).hash,'#messages');
   await settleDocument(accountTab);
  }finally{await accountTab.close();}
- check(stage,{syntheticOAuth:lang==='he'?'google':'apple',otherTabSignin:true,otherTabSignout:true,hiddenDuringVerification:true,focusOnlySwitch:true,offlineWorkoutPreserved:true,offlineAppointmentsHidden:true,retryAfterUnavailable:true,previousReviewCleared:true,inboxReset:true,sameAccountPreserved:true,simulatedPageRestore:true});
+ check(stage,{syntheticOAuth:lang==='he'?'google':'apple',otherTabSignin:true,otherTabSignout:true,hiddenDuringVerification:true,focusOnlySwitch:true,hiddenWorkoutNeedsVerification:true,offlineWorkoutPreserved:true,offlineAppointmentsHidden:true,retryAfterUnavailable:true,previousReviewCleared:true,inboxReset:true,sameAccountPreserved:true,simulatedPageRestore:true});
 }
 async function manage(r,owner,key,coachKey){
  const users=await owner.json('/api/user-management');const user=users.users.find(u=>u.user_id===r.identities[key].id);

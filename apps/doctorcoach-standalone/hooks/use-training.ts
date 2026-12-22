@@ -394,6 +394,9 @@ export function useTraining() {
       if(sequence!==refreshSequence.current)return false;
       setStorageRetry(storageReadFailed);
       pendingDrafts.current={...recovered};setCachedDrafts(recovered);setReview(null);setFinishDrafts([]);
+      // A first account can arrive after suspension, before there was an
+      // owner to cover. Do not mark this workout as open for offline use.
+      if(suspended.current&&t.ownerId)setResumeStatus('checking');
       currentServer.current={ownerId:t.ownerId,session:t.active,access:verifiedAccess};
       // A verified, still-active workout can be edited and submitted again.
       setFinishAttempt(old=>old&&(old.ownerId!==t.ownerId||t.active?.id===old.id)?null:old);
@@ -426,6 +429,9 @@ export function useTraining() {
   // remounting. A read started before suspension cannot validate the new session.
   const [resumePending,setResumePending]=useState(false);
   useEffect(()=>{
+    // A background tab can mount or reset its controller without receiving
+    // a visibilitychange event until the user returns.
+    if(document.visibilityState==='hidden')suspended.current=true;
     let foregroundRead:number|undefined;
     const cover=()=>{
       // Commit before a browser can freeze this document or paint a restored frame.
