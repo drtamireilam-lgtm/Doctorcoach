@@ -446,6 +446,9 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   // A typed 0 may be the start of 0.5 RIR. Keep the prior weight in both
   // the field and the recovery draft until blur or a deliberate slider choice.
   const recalculateDraft=(next:typeof draft,enabled=incoming.enabled,targetBlocked:boolean=targetInput.blocked,checks=review):void=>{
+    // An interrupted actual effort loses its digits on reload. Keep the
+    // performed load until the trainee finishes or explicitly clears it.
+    if(actualInput.blocked)return editDraft(next,targetBlocked,true,checks);
     // Undoing the last change to reps or target also undoes its provisional
     // load. Restore the exact saved value and source, including planned loads.
     const reverted=next.amount===saved.amount&&next.targetRpe===savedTarget&&
@@ -478,7 +481,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const assessLoad=!!active&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps';
   // Restoring the load notice on blur can move Finish between press and click.
   // Keep the status in place without recommending a load for a partial count.
-  const showLoad=assessLoad&&isNext&&!syncBlocked&&(!review.reviewAmount||(typingAmount.current&&!amountInvalid));
+  const showLoad=assessLoad&&isNext&&!actualInput.blocked&&!syncBlocked&&(!review.reviewAmount||(typingAmount.current&&!amountInvalid));
   const editingAutomatic=showLoad&&draft.weightSource==='automatic'&&draft.actualRpe==null&&
     (review.reviewAmount||targetInput.blocked||review.reviewTarget);
   const assessPreview=()=>pendingSetLoadStatus(item,index,loadContext,draft,incomingStep,incoming.stepSelected?'selected':'unknown');

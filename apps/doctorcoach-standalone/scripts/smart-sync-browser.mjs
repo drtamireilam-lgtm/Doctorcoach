@@ -790,6 +790,38 @@ try{
   assert.equal(await nextWeight.inputValue(),'105');
   console.log('PASS: interrupted actual effort can stay blank while preserving manual load and reps offline.',language);
  }
+ // A partial effort can be the only indication the trainee already lifted this load.
+ for(const provisional of [false,true]){
+  const priorWrites=writes,fields=nextRow.locator('.smart-set-fields input:not([type=range])');
+  const actual=fields.nth(3),reps=fields.nth(1),save=nextRow.locator('.set-save');
+  if(provisional)await nextRow.locator('.repetition-entry input[type=range]').fill('10');
+  const load=provisional?100:105;
+  assert.equal(await nextWeight.inputValue(),String(load));
+  await actual.focus();await actual.pressSequentially('7,');await actual.blur();
+  await effortPage.waitForFunction(async weight=>{
+   const {ownerId,active}=window.__sync.feed;
+   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.incompleteEffort==='actual'&&d.fields.weight===weight);
+  },load);
+  await effortPage.reload();await ready();
+  await nextRow.locator('[data-restore-effort="actual"]').waitFor();
+  await reps.fill(provisional?'8':'10');await reps.blur();
+  assert.ok(await save.isDisabled());
+  assert.equal(await nextWeight.inputValue(),String(load),'correcting reps during interrupted effort changed the performed weight');
+  assert.equal(await nextRow.locator('[data-load-state="review"] button').count(),0);
+  await effortPage.waitForFunction(async ([weight,amount])=>{
+   const {ownerId,active}=window.__sync.feed;
+   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.incompleteEffort==='actual'&&
+    d.fields.weight===weight&&d.fields.amount===amount&&!d.reviewAmount);
+  },[load,provisional?8:10]);
+  await effortPage.reload();await ready();
+  await nextRow.locator('[data-restore-effort="actual"]').waitFor();
+  assert.equal(await nextWeight.inputValue(),String(load));
+  await nextRow.locator('.set-entry-body > button.secondary').click();
+  await nextRow.locator('[data-load-state="automatic"]').waitFor();
+  assert.equal(await nextWeight.inputValue(),'105');
+  assert.equal(writes,priorWrites);
+  console.log('PASS: correcting reps during recovered effort held the performed load.',language,load);
+ }
  // An actual effort holds the displayed load until the effort itself is undone.
  {
   const priorWrites=writes,reps=nextRow.locator('.repetition-entry input:not([type=range])');
