@@ -5,6 +5,7 @@ import type {
 } from "./retrospective-workout.ts";
 import { defaultPrescription, unitMax, type PlanItem } from "./training.ts";
 import { workoutDayId } from "./workout-days.ts";
+import { hasAmbiguousLoadComma } from "./load-units.ts";
 import { normalizeSetDecimal, parseSetAmount } from "./set-decimal.ts";
 
 // Only the editor can contain unfinished numeric strings. The store and API
@@ -63,6 +64,9 @@ export function prepareRetrospectiveDraft(draft: EditableDraft, plan: PlanItem[]
       const amount = parseSetAmount(raw, max);
       if (raw && amount === null)
         return { field: "amount", row, index } as const;
+      // This editor always displays kg, even for a plan prescribed in pounds.
+      if (typeof set.weight === "string" && hasAmbiguousLoadComma(set.weight, "kg"))
+        return { field: "weight", row, index, ambiguousComma: true } as const;
       const weight = decimal(set.weight);
       const actualRpe = decimal(set.actualRpe);
       if (weight !== null && !(weight >= 0 && weight <= 1000))

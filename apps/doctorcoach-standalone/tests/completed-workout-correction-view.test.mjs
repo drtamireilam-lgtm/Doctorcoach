@@ -244,3 +244,20 @@ test('history rejects malformed repetition counts without converting input to an
  f.change('Repetitions','10');await f.submit();
  assert.deepEqual(f.calls.map(x=>x.amount),[10]);
 });
+
+for(const language of ['en','he'])test('historical corrections require an explicit load for ambiguous grouping in '+language,async()=>{
+ const en=language==='en';
+ for(const [unit,value,explicit] of [['kg','1,000','1000'],['lb','1,250','1.250'],['lb','2,204','2204']]){
+  const f=fixture(language);f.open();
+  if(unit==='lb')f.change(en?'Exercise occurrence':'מופע תרגיל','second');
+  const label=(en?'Weight':'משקל')+' ('+unit+')';
+  f.change(label,value);await f.submit();
+  assert.equal(f.calls.length,0);
+  assert.equal(f.by('aria-label',label).props.value,value);
+  assert.match(f.by('role','alert').props.children,en?/comma/:/פסיק/);
+  f.change(label,explicit);await f.submit();
+  assert.equal(f.calls.length,1);
+  assert.equal(f.calls[0].weight,units.toKg(Number(explicit),unit));
+  assert.equal(f.calls[0].actualRpe,unit==='lb'?8:null);
+ }
+});

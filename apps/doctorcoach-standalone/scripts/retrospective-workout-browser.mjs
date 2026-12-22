@@ -190,6 +190,8 @@ try {
           await pain.clear();
           await pain.pressSequentially("0,5");
           await rejected(weight, "82,,5", saveDraft, []);
+          await rejected(weight, "1,000", saveDraft, []);
+          assert.match(await page.getByRole("alert").innerText(), t(/פסיק/, /comma/));
           // Key events reproduce native number inputs silently dropping the comma.
           await weight.clear();
           await weight.pressSequentially("82,5");
@@ -254,6 +256,7 @@ try {
           });
           await rejected(effort, "8,", finish, ["PUT"]);
           await effort.fill("8.5");
+          await rejected(weight, "1,000", finish, ["PUT"]);
           await weight.fill("33.125");
           await finish.click();
           await page
@@ -314,6 +317,7 @@ try {
           await amount.fill("9");
           await rejected(effort, "7,25", correct, ["PUT", "POST"]);
           await effort.fill("7,5");
+          await rejected(weight, "1,000", correct, ["PUT", "POST"]);
           await weight.fill("35,5");
           await page.getByLabel(t('תאריך ביצוע האימון','Workout date')).fill('2026-10-21');
           const correctionGeometry=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));

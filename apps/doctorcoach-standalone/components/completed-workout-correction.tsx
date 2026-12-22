@@ -4,7 +4,7 @@ import {useRef,useState} from 'react';
 import type {TrainingController} from '../hooks/use-training';
 import {canCorrectCompletedSet,matchesCompletedSetCorrection,type CompletedSetCorrection} from '../lib/completed-workout-corrections';
 import {canonicalEffort,effortName,effortValue,isRecordedRpe} from '../lib/effort';
-import {fromKg,toKg} from '../lib/load-units';
+import {fromKg,hasAmbiguousLoadComma,loadCommaHint,toKg} from '../lib/load-units';
 import {unitMax,type TrainingSession,type SessionExercise} from '../lib/training';
 import {useLanguage} from './language-provider';
 
@@ -32,6 +32,7 @@ function displayedDraft(opened:Draft|null,session:TrainingSession):Draft|null {
 export function CompletedWorkoutCorrection({session,controller}:{session:TrainingSession;controller:Controller}) {
  const en=useLanguage().language==='en',t=(he:string,english:string)=>en?english:he;
  const [opened,setDraft]=useState<Draft|null>(null),[saving,setSaving]=useState(false),[conflict,setConflict]=useState(false),[error,setError]=useState(''),[receipt,setReceipt]=useState<CompletedSetCorrection|'reloaded'|null>(null);
+ const weightInput=useRef<HTMLInputElement>(null);
  const lock=useRef(false),blocked=useRef(false),identities=useRef(new Map<string,string>());
  const eligible=session.items.some(item=>item.results.some((_,index)=>correctable(session,item,index)));
  if(controller.auth!=='ready'||!controller.access?.canStart||!eligible)return null;
@@ -47,6 +48,7 @@ export function CompletedWorkoutCorrection({session,controller}:{session:Trainin
  // Compare raw inputs against the opened snapshot, including cleared fields.
  const original=draft&&draftFor(snapshot,draft.itemIndex,draft.setIndex);
  const dirty=!!(draft&&original&&(draft.amount!==original.amount||draft.weight!==original.weight||draft.effort!==original.effort));
+ const ambiguousWeight=!!draft&&hasAmbiguousLoadComma(draft.weight,unit);
  const selectionLocked=disabled||conflict||dirty;
  const select=(itemIndex:number,setIndex:number)=>{
   if(lock.current||blocked.current||selectionLocked)return;
@@ -57,6 +59,7 @@ export function CompletedWorkoutCorrection({session,controller}:{session:Trainin
  };
  const edit=(patch:Pick<Partial<Draft>,'amount'|'weight'|'effort'>)=>{
   if(lock.current||controller.busy||!draft)return;
+  if(patch.weight!==undefined&&ambiguousWeight&&!conflict)setError('');
   setDraft(old=>old?{...(old===opened?draft:old),...patch,editing:true}:old);
  };
  const open=()=>{
@@ -74,6 +77,11 @@ export function CompletedWorkoutCorrection({session,controller}:{session:Trainin
  };
  const save=async()=>{
   if(!draft||!item?.occurrenceId||lock.current||controller.busy||blocked.current||controller.auth!=='ready'||!controller.access?.canStart)return;
+  if(ambiguousWeight){
+   setError(loadCommaHint(en));
+   weightInput.current?.focus();
+   return;
+  }
   const amount=parseSetAmount(draft.amount,unitMax.reps),load=normalizeSetDecimal(draft.weight),effort=normalizeSetDecimal(draft.effort);
   // Keep the original kg when only the decimal separator changed in a lb display.
   const weight=!load?null:load===draft.originalWeight?item.results[draft.setIndex].weight:toKg(Number(load),unit);
@@ -117,7 +125,7 @@ export function CompletedWorkoutCorrection({session,controller}:{session:Trainin
    {dirty&&!conflict&&<p className="care-muted" data-no-translate>{t('שמרו או בטלו את התיקון לפני מעבר לסט או לתרגיל אחר.','Save or cancel this correction before switching sets or exercises.')}</p>}
    <div className="form-grid">
     <label className="care-field">{t('חזרות','Repetitions')}<input aria-label={t('חזרות','Repetitions')} type="text" dir="ltr" inputMode="numeric" autoComplete="off" aria-invalid={parseSetAmount(draft.amount,unitMax.reps)===null} required value={draft.amount} disabled={disabled} onChange={event=>edit({amount:event.target.value})}/></label>
-    <label className="care-field">{t(`משקל (${unit})`,`Weight (${unit})`)}{item.load?.basis==='per-side'&&t(' · לכל צד',' · per side')}<input aria-label={t(`משקל (${unit})`,`Weight (${unit})`)} type="text" dir="ltr" inputMode="decimal" autoComplete="off" required value={draft.weight} disabled={disabled} onChange={event=>edit({weight:event.target.value})}/></label>
+    <label className="care-field">{t(`משקל (${unit})`,`Weight (${unit})`)}{item.load?.basis==='per-side'&&t(' · לכל צד',' · per side')}<input ref={weightInput} aria-invalid={ambiguousWeight} aria-label={t(`משקל (${unit})`,`Weight (${unit})`)} type="text" dir="ltr" inputMode="decimal" autoComplete="off" required value={draft.weight} disabled={disabled} onChange={event=>edit({weight:event.target.value})}/></label>
     <label className="care-field">{effortName(item.effortScale)}<input aria-label={effortName(item.effortScale)} type="text" dir="ltr" inputMode="decimal" autoComplete="off" value={draft.effort} disabled={disabled} placeholder={t('לא ידוע','Unknown')} onChange={event=>edit({effort:event.target.value})}/></label>
    </div>
    <div className="care-actions"><button type="submit" className="button primary" disabled={disabled||conflict}>{saving?t('שומרים…','Saving…'):t('שמירת התיקון','Save correction')}</button><button type="button" className="button secondary" disabled={disabled} onClick={()=>{if(!lock.current){setDraft(null);if(!blocked.current)setError('');}}}>{t('ביטול','Cancel')}</button></div>

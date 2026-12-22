@@ -13,6 +13,7 @@ import {
   type EditableExercise,
   type EditableSet,
 } from "../lib/retrospective-editor";
+import { loadCommaHint } from "../lib/load-units";
 import { cardioActivities } from "../lib/cardio";
 import { exercises } from "../lib/content";
 import { workoutDayId, workoutDayLabel } from "../lib/workout-days";
@@ -249,7 +250,8 @@ function RetrospectiveWorkoutEditor({
       const { row, index, field } = prepared;
       const label = draft.exercises[row].name + " · " + t("סט", "Set") + " " + (index + 1);
       const { max } = retrospectiveFields(draft.exercises[row], context?.plan ?? []);
-      const hint = field === "amount"
+      const hint = "ambiguousComma" in prepared ? loadCommaHint(en)
+        : field === "amount"
         ? t(`הזינו מספר שלם בין 1 ל־${max} או השאירו ריק.`, `Enter a whole number from 1 to ${max} or leave the amount blank.`)
         : field === "weight"
           ? t("הזינו משקל בין 0 ל־1000 ק״ג או השאירו ריק.", "Enter 0–1000 kg or leave the weight blank.")

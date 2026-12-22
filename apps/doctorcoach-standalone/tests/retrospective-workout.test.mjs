@@ -582,3 +582,19 @@ test("two assigned days logged on one date without a known order require a one-t
   const updated = await f.training.feed(client.userId);
   assert.equal(homeWorkoutPreview(ctx.plan, updated.history, "coached", "fixed", ctx.programId).day, "1");
 });
+
+test("past workout grouping blocks the entire draft without changing its other sets", () => {
+  const draft = input();
+  const sets = draft.exercises[0].sets;
+  sets.push({ ...sets[0], weight: "1,000" });
+  const original = structuredClone(draft);
+  const blocked = prepareRetrospectiveDraft(draft);
+  assert.equal(blocked.payload, undefined);
+  assert.deepEqual([blocked.field, blocked.row, blocked.index], ["weight", 0, 1]);
+  assert.deepEqual(draft, original);
+  for (const [text, expected] of [["1000", 1000], ["1.000", 1], ["96,375", 96.375], ["", null]]) {
+    sets[1].weight = text;
+    const saved = prepareRetrospectiveDraft(draft).payload.exercises[0].sets;
+    assert.deepEqual(saved, [original.exercises[0].sets[0], { ...sets[1], weight: expected }]);
+  }
+});

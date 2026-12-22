@@ -45,7 +45,17 @@ try {
   const t=(he,en)=>language==='he'?he:en,open=()=>page.getByRole('button',{name:t('תיקון סט שתועד','Correct a recorded set'),exact:true}).click();
   await page.goto('http://127.0.0.1:37879/?lang='+language,{waitUntil:'domcontentloaded',timeout:90000});await open();
   await page.getByLabel(t('מופע תרגיל','Exercise occurrence'),{exact:true}).selectOption('second');
-  const weight=page.getByLabel(t('משקל (lb)','Weight (lb)'),{exact:true});await weight.fill('');await weight.pressSequentially('57,9');await page.getByLabel(t('חזרות','Repetitions'),{exact:true}).fill('9');const rir=page.getByLabel('RIR',{exact:true});await rir.fill('');await rir.pressSequentially('0,5');
+  const weight=page.getByLabel(t('משקל (lb)','Weight (lb)'),{exact:true});
+  const saveButton=page.locator('.completed-workout-correction button[type=submit]');
+  const initial=requests.length;
+  await weight.fill('1,250');
+  await saveButton.click();
+  assert.equal(requests.length,initial);
+  assert.match(await page.getByRole('alert').innerText(),language==='he'?/פסיק/:/comma/);
+  assert.ok(await weight.evaluate(input=>document.activeElement===input));
+  assert.equal(await weight.inputValue(),'1,250');
+  assert.equal((await f.training.feed(client.userId)).history[0].version,original.version);
+  await weight.fill('');await weight.pressSequentially('57,9');await page.getByLabel(t('חזרות','Repetitions'),{exact:true}).fill('9');const rir=page.getByLabel('RIR',{exact:true});await rir.fill('');await rir.pressSequentially('0,5');
   const save=()=>page.getByRole('button',{name:t('שמירת התיקון','Save correction'),exact:true});
   failNext=true;const start=requests.length;await save().click();await page.getByRole('alert').waitFor();assert.equal(await weight.inputValue(),'57,9');
   const occurrence=page.getByLabel(t('מופע תרגיל','Exercise occurrence'),{exact:true});
