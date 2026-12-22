@@ -13,7 +13,7 @@ const sessionNotifier=`function notifySessionChange(signal){
 
 // Web Locks access can differ across tabs. Use the same short-lived
 // IndexedDB lease in both paths. No account data or credentials are stored.
-const cookieLock=`function changeLease(db,owner,webLocked=false){
+const cookieLock=`function changeLease(db,owner){
   return new Promise((resolve,reject)=>{
    const tx=db.transaction('writes','readwrite');
    const store=tx.objectStore('writes'),read=store.get('active');
@@ -39,7 +39,7 @@ const cookieLock=`function changeLease(db,owner,webLocked=false){
     clearTimeout(timer);
     // Only the attempted claim can fall back to an already held Web Lock.
     // A failed read, an occupied lease or a timeout cannot grant access.
-    if(webLocked&&claimed&&tx.error?.name==='QuotaExceededError')resolve(null);
+    if(claimed&&tx.error?.name==='QuotaExceededError')resolve(null);
     else reject(tx.error);
    };
   });
@@ -62,14 +62,14 @@ const cookieLock=`function changeLease(db,owner,webLocked=false){
   let db,owner;
   try{
    db=await openLeaseDB();
-   if(db)owner=await changeLease(db,undefined,webLocked);
+   if(db)owner=await changeLease(db);
   }catch(error){
    db?.close();
    // Private browsing may disable storage altogether.
    return error?.name==='SecurityError'?run():busy('storage');
   }
   if(!db)return run();
-  if(owner===null){db.close();return run();}
+  if(owner===null){db.close();return webLocked?run():busy('quota');}
   if(!owner){db.close();return busy();}
   // Release before navigating away, and on every error or early return.
   let released=false;
@@ -154,6 +154,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  registrationChanged:'Your sign-in session changed. No account was created by this request. Sign in again with your original email.',
  authStorage:'Could not check browser storage. Sign-in or sign-out did not start. Check available space and try again.',
  authBusy:'Sign-in or sign-out is in progress in another tab. Wait for it to finish, then try again.',
+ logoutPending:'Sign-out was not completed. A sign-in request is pending. Free up browser storage and try signing out again.',
  logoutChanged:'Sign-in changed. No one was signed out by this request. Return to DoctorCoach and check the account before signing out again.',
  logoutInterrupted:'Sign-out was not confirmed. Your account may still be open. Check your connection and try signing out again.',
  mismatch:'The signed-in account changed. Go back to sign-in to use your email.',
@@ -176,6 +177,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  registrationChanged:'ההתחברות השתנתה. הבקשה לא יצרה חשבון. היכנסו שוב עם כתובת המייל המקורית.',
  authStorage:'לא ניתן לבדוק את האחסון בדפדפן. הכניסה או היציאה לא התחילה. בדקו שיש מקום פנוי ונסו שוב.',
  authBusy:'מתבצעת כניסה או יציאה בלשונית אחרת. המתינו לסיום הפעולה ונסו שוב.',
+ logoutPending:'היציאה לא הושלמה כי יש בקשת כניסה ממתינה. פנו מקום באחסון הדפדפן ונסו לצאת שוב.',
  logoutChanged:'מצב הכניסה השתנה. לא בוצעה יציאה בבקשה זו. חזרו ל־DoctorCoach ובדקו את החשבון לפני יציאה נוספת.',
  logoutInterrupted:'לא התקבל אישור יציאה. ייתכן שהחשבון עדיין מחובר. בדקו את החיבור ונסו לצאת שוב.',
  mismatch:'החשבון המחובר השתנה. חזרו למסך הכניסה כדי להזין את כתובת המייל שלכם.',
@@ -234,9 +236,10 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  // A delayed Set-Cookie can undo a newer login even after the Worker
  // accepted the original logout. Never queue a user action for a later session.
  ${cookieLock}
- function cookieWork(fn){
+ function cookieWork(fn,onQuota){
   return work(()=>withCookieLock(fn,reason=>{
-   feedback(reason==='storage'?labels.authStorage:labels.authBusy);
+   if(reason==='quota'&&onQuota)return onQuota();
+   feedback(reason?labels.authStorage:labels.authBusy);
    if(message.textContent)message.scrollIntoView({block:'nearest'});
   }));
  }
@@ -553,12 +556,17 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   await account(receipt);
  }
  ${sessionNotifier}
- async function logout({release,destination='/auth/signin?lang=${lang}&return_to='+encodeURIComponent(target),switchEmail=false}={}){
+ async function logout({release,revokeOnly=false,destination='/auth/signin?lang=${lang}&return_to='+encodeURIComponent(target),switchEmail=false}={}){
   // A dropped reply cannot confirm sign-out. Only the user may retry.
   let receipt;
   if(switchEmail&&!registrationContext){offerFreshSignIn(labels.mismatch);return;}
-  try{receipt=await timedCall('/auth/logout',switchEmail?{registrationContext}:{logoutContext},20000);}
+  try{receipt=await timedCall(revokeOnly?'/auth/revoke-session':'/auth/logout',switchEmail?{registrationContext}:{logoutContext},20000);}
   catch(error){
+   if(revokeOnly&&error.status===409){
+    message.textContent=labels.logoutPending;
+    message.scrollIntoView({block:'nearest'});
+    return;
+   }
    if(error.status===412){
     if(switchEmail){offerFreshSignIn(labels.mismatch);return;}
     el('logout').hidden=true;
@@ -577,10 +585,13 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   notifySessionChange('${signoutSignal}');
   incoming='';
   await release?.();
-  location.assign(switchEmail?destination+'&fresh=1':destination);
+  location.assign(switchEmail||revokeOnly?destination+'&fresh=1':destination);
  }
  el('account-signout')?.addEventListener('click',()=>void cookieWork(release=>logout({release,switchEmail:true})));
- el('logout')?.addEventListener('click',()=>void cookieWork(release=>logout({release,destination:target})));
+ el('logout')?.addEventListener('click',()=>void cookieWork(
+  release=>logout({release,destination:target}),
+  ()=>logout({revokeOnly:true})
+ ));
  // A rejected request may predate another tab's login. Restart locally
  // unless this panel has its own session to revoke.
  el('restart')?.addEventListener('click',()=>void (registrationContext?cookieWork(release=>logout({release,switchEmail:true})):work(showFreshSignIn)));

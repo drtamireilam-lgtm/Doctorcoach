@@ -470,3 +470,37 @@ test('stale sign-out preserves a newer session, email code or social login, incl
  await reject(replacement);
  assert.equal((await f.api('/auth/status',{},replacement)).status,200);
 });
+
+test('quota sign-out revokes only the confirmed session and never returns cookie writes',async t=>{
+ const f=await setup(t);
+ const original=sessionCookie+'='+(await f.login('first@example.test')).sid;
+ const other=sessionCookie+'='+(await f.login('other@example.test')).sid;
+ const path='/auth/revoke-session';
+ const confirmation=async cookie=>{
+  const page=await f.gateway.handle(new Request(origin+'/auth/signout',{headers:{cookie}}),async()=>Response.error());
+  const logoutContext=(await page.text()).match(/const logoutContext="([a-f0-9]{64})"/)?.[1];
+  assert.ok(logoutContext);
+  return {logoutContext};
+ };
+ const check=async (cookie,body,status,headers)=>{
+  const r=await f.api(path,body,cookie,headers);
+  assert.equal(r.headers.has('set-cookie'),false);
+  assert.equal(r.status,status);
+  return r.json();
+ };
+ const body=await confirmation(original);
+ await check(original,body,403,{origin:'https://other.example.test'});
+ await check(original,{},412);
+ await check(other,body,412);
+ await check('',body,412);
+ for(const pending of [challengeCookie+'=code','__Host-dc_oauth=flow']){
+  const cookie=original+'; '+pending;
+  await check(cookie,body,412);
+  await check(cookie,await confirmation(cookie),409);
+ }
+ assert.equal(f.revoked.size,0);
+ assert.deepEqual(await check(original,body,200),{signedOut:true});
+ assert.equal((await f.api('/auth/status',{},original)).status,401);
+ await check(other,body,412);
+ assert.equal((await f.api('/auth/status',{},other)).status,200);
+});

@@ -1345,7 +1345,7 @@ test('a late database open cannot start a login after the wait limit',async()=>{
  assert.ok(!login.calls.some(([p])=>p==='/auth/send'));
 });
 
-for(const mode of ['held','absent','busy','occupied','unreadable','other error'])test('storage quota during logout, browser lock '+mode,async()=>{
+for(const mode of ['held','absent','stale','pending','lost','busy','occupied','unreadable','other error'])test('storage quota during logout, browser lock '+mode,async()=>{
  let held=false,opens=0,writes=0;
  const quota=Object.assign(new Error('full'),{name:'QuotaExceededError'});
  const globals={crypto:globalThis.crypto,navigator:{},indexedDB:{open(){
@@ -1363,7 +1363,8 @@ for(const mode of ['held','absent','busy','occupied','unreadable','other error']
   });
   return req;
  }}};
- if(mode!=='absent')globals.navigator.locks={async request(name,options,run){
+ const noLock=['absent','stale','pending','lost'].includes(mode);
+ if(!noLock)globals.navigator.locks={async request(name,options,run){
   assert.equal(name,'dc-auth-cookies-v1');
   assert.equal(options.ifAvailable,true);
   held=mode!=='busy';
@@ -1371,6 +1372,7 @@ for(const mode of ['held','absent','busy','occupied','unreadable','other error']
  }};
  const logoutContext='b'.repeat(64);
  const page=await ui({signout:true,english:true,logoutContext,globals,responses:{
+  '/auth/revoke-session':mode==='stale'?{status:412}:mode==='pending'?{status:409}:mode==='lost'?{status:503}:{signedOut:true},
   '/auth/logout':()=>{assert.ok(held);return {ok:true,json:async()=>({signedOut:true})};}
  }});
  await page.event('logout');
@@ -1379,6 +1381,14 @@ for(const mode of ['held','absent','busy','occupied','unreadable','other error']
  if(mode==='held'){
   assert.deepEqual(page.calls,[['/auth/logout',{logoutContext}]]);
   assert.deepEqual(page.redirects,['/#program']);
+ }else if(noLock){
+  assert.deepEqual(page.calls,[['/auth/revoke-session',{logoutContext}]]);
+  if(mode==='absent'){
+   assert.deepEqual(page.redirects,['/auth/signin?lang=en&return_to=%2F%23program&fresh=1']);
+  }else{
+   assert.deepEqual(page.redirects,[]);
+   assert.match(page.nodes.get('message').textContent,mode==='stale'?/changed/:mode==='pending'?/pending/:/not confirmed/);
+  }
  }else{
   assert.deepEqual(page.calls,[]);
   assert.deepEqual(page.redirects,[]);

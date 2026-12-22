@@ -164,6 +164,15 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
     }
     if(url.pathname==='/auth/link/inspect')return reply(200,await store.inspectLink(sid,String(payload.proof??'')));
     if(url.pathname==='/auth/link'){await store.link(sid,String(payload.proof??''),payload.confirmed===true);return reply(200,{linked:true});}
+    if(url.pathname==='/auth/revoke-session'){
+     // Storage exhaustion can prevent taking the cross-tab cookie lock.
+     // Revoke only the displayed session. Never clear a later login's cookies.
+     if(!sid||payload.logoutContext!==await logoutContext(req))throw new AuthFailure(412);
+     // A pending login would survive server-only revocation.
+     if(cookie(req,challengeCookie)||cookie(req,oauthCookie))throw new AuthFailure(409);
+     await store.logout(sid);
+     return reply(200,{signedOut:true});
+    }
     if(url.pathname==='/auth/logout'){
      if(Object.hasOwn(payload,'logoutContext')){
       if(Object.hasOwn(payload,'registrationContext'))throw new AuthFailure(412);

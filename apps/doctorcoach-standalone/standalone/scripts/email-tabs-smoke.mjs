@@ -281,6 +281,66 @@ try{
    await full.close();
    console.log('PASS quota-limited login and logout, overlapping send blocked',engine,lang,width);
   }
+  // Hold server-only revocation until another tab signs in. The old
+  // response must neither clear its cookies nor display the new identity.
+  const limited=await mobile();
+  limited.setDefaultTimeout(10000);
+  await limited.setExtraHTTPHeaders({'cf-connecting-ip':lang==='he'?'192.0.2.51':'192.0.2.52'});
+  const account=await limited.newPage(),leave=await limited.newPage();
+  if(engine==='chromium'){
+   const cdp=await limited.newCDPSession(leave);
+   await cdp.send('Storage.overrideQuotaForOrigin',{origin,quotaSize:1});
+  }
+  await account.goto(url);
+  await signInAs('limited-'+lang+'@example.test',account);
+  await leave.addInitScript(noLocks);
+  await leave.goto(origin+'/auth/signout?lang='+lang);
+  assert.equal(await leave.evaluate(()=>typeof navigator.locks),'undefined');
+  if(engine==='webkit'){
+   // No CDP quota control in WebKit. Inject only the claim abort.
+   await leave.evaluate(()=>{
+    const put=IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put=function(...args){
+     if(this.transaction.db.name!=='dc-auth-cookies-v1')return put.apply(this,args);
+     Object.defineProperty(this.transaction,'error',{value:new DOMException('Full','QuotaExceededError')});
+     this.transaction.abort();
+    };
+   });
+  }
+  const exitWrites=[];
+  leave.on('request',req=>{
+   if(req.method()==='POST')exitWrites.push(new URL(req.url()).pathname);
+  });
+  const session=()=>account.evaluate(async()=>{
+   const r=await fetch('/auth/status',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+   return r.ok?(await r.json()).email:r.status;
+  });
+  const successor='successor-'+lang+'@example.test';
+  heldCallback={path:'/auth/revoke-session',accepted:Promise.withResolvers(),release:Promise.withResolvers()};
+  let revokeTimer;
+  try{
+   await leave.locator('#logout:enabled').tap();
+   const timeout=new Promise((_,reject)=>{revokeTimer=setTimeout(()=>reject(new Error('Server revocation missing')),10000);});
+   assert.equal(await Promise.race([heldCallback.accepted.promise,timeout]),200);
+   assert.equal(await session(),401);
+   await account.bringToFront();
+   await account.goto(url+'&fresh=1');
+   await signInAs(successor,account);
+   assert.equal(await session(),successor);
+  }finally{
+   clearTimeout(revokeTimer);
+   heldCallback.release.resolve();
+   heldCallback=undefined;
+  }
+  await leave.bringToFront();
+  await leave.waitForURL(u=>u.pathname==='/auth/signin'&&u.searchParams.get('fresh')==='1');
+  await leave.locator('#email-form button:enabled').waitFor();
+  assert.equal(await leave.locator('[name=email]').inputValue(),'');
+  assert.ok(!(await leave.locator('body').innerText()).includes(successor));
+  assert.deepEqual(exitWrites.filter(path=>path!=='/auth/providers'),['/auth/revoke-session']);
+  assert.equal(await session(),successor);
+  await limited.close();
+  console.log('PASS quota sign-out without Web Locks preserved newer login',engine,lang,width,engine==='webkit'?'injected abort':'quota override');
   const recovery=await mobile(),page=await recovery.newPage(),actions=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(10000);
