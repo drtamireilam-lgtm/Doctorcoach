@@ -534,7 +534,15 @@ export function useTraining() {
   const discardSetDraft=async(item:SessionExercise,index:number)=>{
     const ctx=draftContext(item,index),record=ctx?pendingDrafts.current[cachedSetKey(ctx)]:null;
     if(!record)return true;
-    try {const discarded=await forgetDraft(record);if(!discarded)setNotice('העריכה שבמכשיר השתנתה בזמן הפעולה. רעננו ובדקו לפני מחיקה.');return discarded;}catch{setNotice('לא ניתן למחוק כרגע את העריכה שבמכשיר. נסו שוב.');return false;}
+    try {
+      // Blur can start an IndexedDB write just before the discard click.
+      // An empty store cannot confirm deletion until that write settles.
+      const writing=draftWrites.current.get(record);
+      if(writing&&!(await writing))return false;
+      const discarded=pendingDrafts.current[record.key]?.revision===record.revision&&await forgetDraft(record);
+      if(!discarded)setNotice('העריכה שבמכשיר השתנתה בזמן הפעולה. רעננו ובדקו לפני מחיקה.');
+      return discarded;
+    }catch{setNotice('לא ניתן למחוק כרגע את העריכה שבמכשיר. נסו שוב.');return false;}
   };
   const patch = async (action: Record<string, unknown>, onStarted?: () => void, beforeDraftDisplay?: () => void|Promise<void>,discard?:readonly DraftRevision[]) => {
    const closing=action.action==='finish'||action.action==='cancel';

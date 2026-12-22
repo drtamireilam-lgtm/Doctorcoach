@@ -2093,3 +2093,36 @@ for(const variant of ['replay','replay conflict','invalid version','empty workou
   assert.deepEqual(saved.items[0].results.map(row=>row.weight),[100,direct?20:97.5,20]);
  });
 }
+
+for(const newer of [false,true])test('discard waits for the effort blur write and respects a newer revision: '+newer,async t=>{
+ const s=await server(t),storage=device(),started=Promise.withResolvers(),release=Promise.withResolvers();
+ let stored=null;
+ storage.loadWorkoutDrafts=async()=>stored?[stored]:[];
+ storage.rememberWorkoutDraft=async record=>{
+  if(record.fields.actualRpe===7.5){
+   started.resolve();
+   await release.promise;
+   if(stored)return false;
+  }
+  stored=record;
+  return true;
+ };
+ storage.acknowledgeWorkoutDraft=async(key,revision)=>{
+  if(stored&&stored.revision!==revision)return false;
+  stored=null;
+  return true;
+ };
+ const render=mount(s,storage);
+ await render().refresh();
+ const item=render().feed.active.items[0],base={...item.results[0],targetRpe:8};
+ const saving=render().rememberSetDraft(item,0,{...base,actualRpe:7.5},base);
+ await started.promise;
+ const dropping=render().discardSetDraft(item,0);
+ if(newer)await render().rememberSetDraft(item,0,{...base,weight:33,weightSource:'manual'},base);
+ release.resolve();
+ await saving;
+ assert.equal(await dropping,!newer);
+ await render().refresh();
+ assert.equal(render().recoverSetDraft(item,0)?.fields.weight,newer?33:undefined);
+ assert.equal(s.state.writes,0);
+});
