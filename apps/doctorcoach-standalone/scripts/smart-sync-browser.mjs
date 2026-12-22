@@ -15,7 +15,12 @@ import {defaultPrescription} from '../lib/training.ts';
 const language=process.env.DC_SYNC_LANGUAGE??'he';assert.ok(['he','en'].includes(language));
 const runtime=resolve('.sites-runtime');await mkdir(runtime,{recursive:true});
 const dir=await mkdtemp(join(runtime,'smart-sync-')),cleanup=[];
-const f=platform({after:fn=>cleanup.push(fn)});await f.connect();
+const freshFixture=async()=>{
+ const fixture=platform({after:fn=>cleanup.push(fn)});
+ await fixture.connect();
+ return fixture;
+};
+let f=await freshFixture();
 const prescription={...defaultPrescription('bench'),occurrenceId:'synthetic-slot',sets:3,reps:8,weight:20,targetRpe:8};
 await f.training.savePlan(client.userId,prescription);
 const started=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
@@ -967,11 +972,11 @@ try{
   },null,{timeout:5000});
   assert.equal(await nextWeight.inputValue(),'100');
   await actual.blur();
-  assert.equal(await nextWeight.inputValue(),'105','undoing the last effort left an obsolete load');
   await effortPage.waitForFunction(async()=>{
    const {ownerId,active}=window.__sync.feed;
    return !window.__workoutDirty&&!(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
   },null,{timeout:5000});
+  assert.equal(await nextWeight.inputValue(),'105','undoing the last effort left an obsolete load');
   await effortContext.setOffline(false);await ready();
   await effortPage.waitForFunction(()=>!window.__sync.offline);
   await effortPage.waitForTimeout(1100);
@@ -988,14 +993,16 @@ try{
   // A range change without an estimate must not keep the slider's load.
   await reps.fill('12');
   await reps.blur();
+  // Blur without a focus destination confirms on the next browser task.
+  await nextRow.locator('[data-load-state="review"]').waitFor({timeout:4000});
   assert.equal(await nextWeight.inputValue(),'105');
   assert.equal(await nextRow.locator('[data-load-state="review"]').count(),1);
   await nextRow.locator('.repetition-entry input[type=range]').fill('10');
   assert.equal(await nextWeight.inputValue(),'100');
   await reps.fill('8');
   await reps.blur();
-  assert.equal(await nextWeight.inputValue(),'105');
   await nextRow.locator('[data-load-state="automatic"]').waitFor({timeout:4000});
+  assert.equal(await nextWeight.inputValue(),'105');
   await effortPage.waitForFunction(async()=>{
    const {ownerId,active}=window.__sync.feed;
    return !window.__workoutDirty&&!(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
@@ -1952,8 +1959,11 @@ try{
  // Home must not switch an open draft to another due workout or drop the
  // final card before a competing score has been reviewed.
  {
-  const prior=(await f.training.feed(client.userId)).active;
-  if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
+  // Crossing midnight in Israel makes previous scenarios eligible too.
+  // Give the home card its own history, including for the HTTP handlers.
+  const previous=f;
+  f=await freshFixture();
+  await f.training.savePlan(client.userId,prescription);
   const due=async days=>{
    let past=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
    past=await f.training.patch(client.userId,{id:past.id,version:past.version,action:'set',
@@ -2008,6 +2018,7 @@ try{
    assert.equal(recorded.version,past.version+1);
   }
   await tabs.close();
+  f=previous;
   console.log('PASS: home check-in retained competing scores on refresh and stale save, then advanced without carrying over the draft.',language);
  }
  await checkQueueFallback({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
