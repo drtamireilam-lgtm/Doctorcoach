@@ -58,7 +58,7 @@ try{
   await page.addInitScript(({platform,status,days})=>{
    const send=raw=>{const request=typeof raw==='string'?JSON.parse(raw):raw;
     if(!['bind','connect','sync'].includes(request.command))return;
-    const detail={requestId:request.requestId,accountScope:request.accountScope,platform,status:request.command==='bind'?'available':status,...(request.command!=='bind'&&days?{days}:{})};
+    const detail={requestId:request.requestId,accountScope:request.accountScope,platform,status:request.command==='bind'?'available':status,...(request.command!=='bind'&&days?{days:request.command==='connect'&&status==='ok'?days.map(d=>({...d,steps:d.steps===null?null:999})):days}:{})};
     queueMicrotask(()=>window.dispatchEvent(new CustomEvent('doctorcoach:native-result',{detail})));
    };
    if(platform==='healthkit')window.webkit={messageHandlers:{doctorcoach:{postMessage:send}}};else window.doctorcoach={postMessage:send};
@@ -67,8 +67,8 @@ try{
   await page.route(origin+'/api/activity',async route=>{
    let result,code=200;try{if(route.request().method()==='POST'){const body=route.request().postDataJSON();posts.push(body);
     if(offlineRetry&&body.action==='sync'&&!failedSync){failedSync=true;code=503;result={error:'Synthetic connection interruption'};}
-    else result=await store.mutate(user,body);
-   }else result=await store.feed(user);}catch(e){code=e.status??500;result={error:e.message};}
+    else result=await store.mutateForeground(user,body);
+   }else result=await store.foregroundFeed(user);}catch(e){code=e.status??500;result={error:e.message};}
    await route.fulfill({status:code,contentType:'application/json',body:JSON.stringify(result)});
   });
   await page.goto(origin+'/?lang='+language);
@@ -144,7 +144,7 @@ try{
   await page.route(origin+'/api/activity',async route=>{
    let result,code=200;
    if(denied){code=denied;result={error:'Synthetic access ended'};}
-   else try{if(route.request().method()==='POST'){const body=route.request().postDataJSON();posts.push(body);result=await store.mutate(user,body);}else result=await store.feed(user);}
+   else try{if(route.request().method()==='POST'){const body=route.request().postDataJSON();posts.push(body);result=await store.mutateForeground(user,body);}else result=await store.foregroundFeed(user);}
    catch(e){code=e.status??500;result={error:e.message};}
    await route.fulfill({status:code,contentType:'application/json',body:JSON.stringify(result)});
   });
@@ -154,7 +154,7 @@ try{
   await expect(page.getByRole('cell',{name:'4,321',exact:true})).toBeVisible();
   await expect.poll(()=>posts.filter(p=>p.action==='sync').length).toBe(1);
   await expect(consent).toBeEnabled();
-  const before=await store.feed(first),beforePosts=posts.length;
+  const before=await store.feed(first),beforePosts=posts.length,beforeNative=native.filter(n=>n.command==='sync'||n.command==='connect').length;
   await consent.check();await goal.fill('9999');
   await page.getByLabel('Coach account email').fill('synthetic-draft@example.test');
   await expect(connect).toBeEnabled();
@@ -164,17 +164,25 @@ try{
    }else{
     if(transition==='permission-loss'){
      // Actual backend consent withdrawal, not a mocked HTTP denial. The
-     // next visible native refresh must be refused at persistence time.
+     // next visible refresh must stop before requesting any native read.
      await db.prepare("UPDATE user_consents SET accepted=0 WHERE user_id=? AND consent_id='health'").bind(first.userId).run();
      await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
     }else{denied=401;await page.getByRole('button',{name:'Refresh data'}).click();}
    }
+   if(transition==='permission-loss'){
+    await expect(page.getByText('Step collection paused. Update the app consents in My File. Previous data is retained.')).toBeVisible();
+    await expect(goal).toBeVisible();
+    await expect(page.getByRole('cell',{name:'4,321',exact:true})).toBeVisible();
+    await expect(consent).not.toBeChecked();await expect(connect).toBeDisabled();
+    assert.equal(native.filter(n=>n.command==='sync'||n.command==='connect').length,beforeNative);
+   }else{
    await page.getByRole('alert').waitFor();
    await expect(goal).toHaveCount(0);
    await expect(page.getByRole('cell',{name:'4,321',exact:true})).toHaveCount(0);
    await expect(page.getByLabel('Coach account email')).toHaveCount(0);
    await expect(consent).not.toBeChecked();
    await expect(connect).toBeDisabled();
+   }
   }
   user=second;denied=0;
   await page.getByRole('button',{name:'Refresh data'}).click();
@@ -183,12 +191,49 @@ try{
   await expect(page.getByLabel('Coach account email')).toHaveValue('');
   await expect(consent).not.toBeChecked();await expect(connect).toBeDisabled();
   await expect.poll(()=>native.some(n=>n.command==='invalidate'&&n.accountScope===first.userId)).toBe(true);
-  assert.equal(posts.length,beforePosts+(['stale-account-post','permission-loss'].includes(transition)?1:0));
-  if(transition==='permission-loss'){assert.equal(posts.at(-1).action,'sync');assert.equal(posts.at(-1).accountScope,first.userId);}
+  assert.equal(posts.length,beforePosts+(transition==='stale-account-post'?1:0));
   if(transition==='stale-account-post'){assert.equal(posts.at(-1).accountScope,first.userId);assert.equal(posts.at(-1).dailyTarget,9999);}
   assert.deepEqual(await store.feed(first),before);assert.equal((await store.feed(second)).goal.dailyTarget,5678);
   assert.deepEqual(errors,[]);await context.close();
   console.log('Synthetic account isolation browser + D1 passed: '+transition);
+ }
+ // Simulate a status change while the native reader is awaiting its result.
+ // The real public store must reject the captured old version; the UI must
+ // not rebase that measurement or overwrite the separately persisted state.
+ {
+  const user={userId:'synthetic-delayed-observation',email:'delayed@example.test'},day=osDay('healthkit',123);
+  await grantConsent(user);
+  const c=(await store.mutate(user,{action:'connect',accountScope:user.userId,consent:true,platform:'healthkit',timezone:day.timezone})).connection;
+  const saved=await store.mutate(user,{action:'sync',accountScope:user.userId,connectionId:c.id,generation:c.generation,revision:1,timezone:day.timezone,days:[day]});
+  const context=await browser.newContext(),page=await context.newPage(),posts=[];
+  let transitioned=false;
+  await page.exposeFunction('syntheticBeforeReadReply',async()=>{
+   if(transitioned)return;transitioned=true;
+   await store.mutateForeground(user,{action:'read-status',accountScope:user.userId,connectionId:c.id,generation:c.generation,version:saved.connection.version,status:'no-readable-data'});
+  });
+  await page.addInitScript(day=>{window.webkit={messageHandlers:{doctorcoach:{async postMessage(request){
+   if(!['bind','sync'].includes(request.command))return;
+   if(request.command==='sync')await window.syntheticBeforeReadReply();
+   window.dispatchEvent(new CustomEvent('doctorcoach:native-result',{detail:{requestId:request.requestId,accountScope:request.accountScope,platform:'healthkit',status:request.command==='bind'?'available':'ok',...(request.command==='sync'?{days:[{...day,steps:999}]}:{})}}));
+  }}}};},day);
+  await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.fallback():route.abort());
+  await page.route(origin+'/api/activity',async route=>{
+   let result,code=200;
+   try{if(route.request().method()==='POST'){const body=route.request().postDataJSON();posts.push(body);result=await store.mutateForeground(user,body);}else result=await store.foregroundFeed(user);}
+   catch(e){code=e.status??500;result={error:e.message};}
+   await route.fulfill({status:code,contentType:'application/json',body:JSON.stringify(result)});
+  });
+  await page.goto(origin+'/?lang=en');
+  await expect(page.getByRole('alert')).toContainText('Activity read version changed');
+  assert.equal(posts.length,1);assert.equal(posts[0].version,saved.connection.version);
+  const changed=await store.feed(user);assert.equal(changed.connection.status,'no-readable-data');
+  assert.equal(changed.connection.revision,1);assert.deepEqual(changed.days,saved.days);
+  await page.locator('.activity-settings summary').click();
+  await expect(page.getByRole('button',{name:'Sync now',exact:true})).toBeEnabled();
+  await page.getByRole('button',{name:'Sync now',exact:true}).click();
+  await expect.poll(async()=> (await store.feed(user)).connection.revision).toBe(2);
+  assert.equal(posts[1].version,changed.connection.version);assert.equal((await store.feed(user)).days[0].steps,999);
+  await context.close();console.log('Synthetic foreground browser + D1 passed: delayed read version, fresh explicit retry');
  }
  // Browser-only mode must keep its native control disabled and revalidate
  // private historical data even though no native sync can run.
@@ -202,7 +247,7 @@ try{
   await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.fallback():route.abort());
   await page.route(origin+'/api/activity',async route=>{
    if(route.request().method()==='POST')++posts;
-   await route.fulfill({status:denied?401:200,contentType:'application/json',body:JSON.stringify(denied?{error:'Synthetic expired browser session'}:await store.feed(user))});
+   await route.fulfill({status:denied?401:200,contentType:'application/json',body:JSON.stringify(denied?{error:'Synthetic expired browser session'}:await store.foregroundFeed(user))});
   });
   await page.goto(origin+'/?lang=en');await page.locator('.activity-settings summary').click();
   await expect(page.getByRole('cell',{name:'2,222',exact:true})).toBeVisible();

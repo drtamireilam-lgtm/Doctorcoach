@@ -165,6 +165,57 @@ try{
   assert.equal(updated.days[0].steps,0);assert.deepEqual(await activity.feed(b.owner),other);
  }
  console.log('Synthetic D1 foreground consent: both platforms, atomic connect/sync denial on withdrawal, all-null rejection, old grant revoked, fresh zero after reconsent and owner isolation passed.');
+ // Full migration set: the pre-OS-read source version must survive only
+ // until a new consent or read-status transition, even if reconsent has
+ // completed before the delayed HTTP snapshot arrives.
+ for(const platform of ['healthkit','health_connect']){
+  const f=await fixture(platform),other=await activity.feed(b.owner);
+  const sample=day(123,'2026-10-24',platform==='health_connect');
+  let before=await activity.foregroundFeed(f.owner);
+  const base={action:'sync',accountScope:f.owner.userId,connectionId:before.connection.id,generation:before.connection.generation,timezone:'UTC'};
+  assert.equal(before.collectionAllowed,true);
+  await assert.rejects(activity.mutateForeground(f.owner,{...base,revision:1,days:[sample]}),e=>e.status===400);
+  let req={...base,version:before.connection.version,revision:1,days:[sample]};
+  const first=await activity.mutateForeground(f.owner,req);
+  assert.deepEqual(await activity.mutateForeground(f.owner,req),first);
+  for(const transition of ['permission-loss','reconsent']){
+   before=await activity.foregroundFeed(f.owner);
+   req={...base,version:before.connection.version,revision:before.connection.revision+1,days:[{...sample,steps:999}]};
+   if(transition==='permission-loss')await activity.mutateForeground(f.owner,{...base,action:'read-status',version:before.connection.version,status:'no-readable-data'});
+   else {
+    // Real D1 triggers invalidate the version through both consent changes.
+    for(const accepted of [0,1]){
+     await db.prepare("UPDATE user_consents SET accepted=? WHERE user_id=? AND consent_id='health'").bind(accepted,f.owner.userId).run();
+     assert.equal((await activity.foregroundFeed(f.owner)).collectionAllowed,!!accepted);
+    }
+   }
+   const changed=await activity.foregroundFeed(f.owner);
+   await assert.rejects(activity.mutateForeground(f.owner,req),e=>e.status===409);
+   assert.deepEqual(await activity.foregroundFeed(f.owner),changed);
+   assert.equal((await activity.mutateForeground(f.owner,{...req,version:changed.connection.version,days:[{...sample,steps:0}]})).days[0].steps,0);
+  }
+  before=await activity.foregroundFeed(f.owner);
+  const source={id:before.connection.id,generation:before.connection.generation,version:before.connection.version};
+  const rotate={action:'connect',accountScope:f.owner.userId,expectedSource:source,consent:true,platform,timezone:'UTC'};
+  // Force a disconnect between the store's initial consent read and its
+  // atomic rotation. Neither UPDATE nor INSERT may restore the old source.
+  const raced=activityStore({prepare:db.prepare.bind(db),async batch(statements){
+   await activity.mutateForeground(f.owner,{action:'disconnect',accountScope:f.owner.userId,connectionId:source.id,generation:source.generation});
+   return db.batch(statements);
+  }});
+  await assert.rejects(raced.mutateForeground(f.owner,rotate),e=>e.status===409);
+  const disconnected=await activity.foregroundFeed(f.owner);
+  assert.equal(disconnected.connection.status,'disconnected');
+  await assert.rejects(activity.mutateForeground(f.owner,rotate),e=>e.status===409);
+  const replacement=await activity.mutateForeground(f.owner,{...rotate,expectedSource:{...source,version:disconnected.connection.version}});
+  assert.notEqual(replacement.connection.id,source.id);
+  // Active source rotation uses changes() from the atomic UPDATE in real D1.
+  const next=replacement.connection;
+  const rotated=await activity.mutateForeground(f.owner,{...rotate,expectedSource:{id:next.id,generation:next.generation,version:next.version}});
+  assert.notEqual(rotated.connection.id,next.id);
+  assert.deepEqual(await activity.feed(b.owner),other);
+ }
+ console.log('Synthetic D1 public pre-read version: both platforms, missing/stale denial after completed permission/consent transitions, no-op ACK, fresh zero, concurrent disconnect, CAS rotation, owner isolation passed.');
  // A later revision cannot disguise a stale observation or reset the
  // reporting timezone. All reads and writes use this actual local D1.
  for(const stale of [

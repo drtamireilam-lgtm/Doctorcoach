@@ -186,3 +186,42 @@ test('foreground delayed snapshot cannot restore access after a newer permission
   assert.equal(fresh.connection.status,'connected');assert.equal(fresh.days[0].steps,0);
  }
 });
+
+// The public activity endpoint must bind mutations to the pre-OS-read source
+// version, not the newer version first seen when a delayed POST arrives.
+test('public foreground stale pre-read version is rejected after completed consent or permission transitions',async t=>{
+ for(const transition of ['permission-loss','withdraw-and-reaccept']){
+  const {s,c,sql}=await connected(t);
+  const mutate=(u,p)=>s.mutateForeground(u,p);
+  const feed=await s.mutate(client,{action:'sync',accountScope:client.userId,connectionId:c.id,generation:c.generation,revision:1,days:[day(123)]});
+  const request={action:'sync',accountScope:client.userId,connectionId:c.id,generation:c.generation,version:feed.connection.version,revision:2,timezone:'UTC',days:[day(999)]};
+  if(transition==='permission-loss')await s.mutate(client,{action:'read-status',accountScope:client.userId,connectionId:c.id,generation:c.generation,version:feed.connection.version,status:'no-readable-data'});
+  else for(const accepted of [0,1])sql.prepare("UPDATE user_consents SET accepted=? WHERE user_id=? AND consent_id='health'").run(accepted,client.userId);
+  const before=await s.feed(client),other=await s.feed(stranger);
+  await assert.rejects(mutate(client,request),e=>e.status===409);
+  assert.deepEqual(await s.feed(client),before);assert.deepEqual(await s.feed(stranger),other);
+  const fresh=await mutate(client,{...request,version:before.connection.version,days:[day(0)]});
+  assert.equal(fresh.days[0].steps,0);assert.equal(fresh.connection.revision,2);
+ }
+});
+test('public foreground unversioned sync is denied; exact ACK retries do not advance or write',async t=>{
+ const {s,c}=await connected(t);
+ const mutate=(u,p)=>s.mutateForeground(u,p);
+ const p={action:'sync',accountScope:client.userId,connectionId:c.id,generation:c.generation,revision:1,timezone:'UTC',days:[day(123)]};
+ await assert.rejects(mutate(client,p),e=>e.status===400);
+ const request={...p,version:c.version},saved=await mutate(client,request);
+ const replay=await mutate(client,request);assert.deepEqual(replay,saved);
+ await s.mutate(client,{action:'read-status',accountScope:client.userId,connectionId:c.id,generation:c.generation,version:saved.connection.version,status:'no-readable-data'});
+ await assert.rejects(mutate(client,request),e=>e.status===409);
+});
+test('public foreground stale connect cannot rotate a concurrently disconnected source',async t=>{
+ const {s,c}=await connected(t);
+ const mutate=(u,p)=>s.mutateForeground(u,p);
+ const request={action:'connect',accountScope:client.userId,consent:true,platform:'health_connect',timezone:'UTC',expectedSource:{id:c.id,generation:c.generation,version:c.version}};
+ await s.mutate(client,{action:'disconnect',accountScope:client.userId,connectionId:c.id,generation:c.generation});
+ const before=await s.feed(client);
+ await assert.rejects(mutate(client,request),e=>e.status===409);
+ assert.deepEqual(await s.feed(client),before);
+ const after=await mutate(client,{...request,expectedSource:{id:c.id,generation:c.generation,version:before.connection.version}});
+ assert.equal(after.connection.platform,'health_connect');assert.notEqual(after.connection.id,c.id);
+});

@@ -17,7 +17,7 @@ async function activityRequest(body?:unknown,clientId?:string,signal?:AbortSigna
  const response=await fetch('/api/activity'+(clientId?'?clientId='+encodeURIComponent(clientId):''),{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined,cache:'no-store',signal});
  const result=await response.json().catch(()=>null) as (ActivityFeed&{error?:string})|null;if(!response.ok||!result)throw new ActivityRequestError(result?.error??'Activity data is unavailable.',response.status);return result;
 }
-const nativeLabels:Record<string,[string,string]>={unavailable:['פלטפורמת הבריאות אינה זמינה','Health platform unavailable'],'provider-required':['נדרשת התקנה או עדכון של Health Connect','Install or update Health Connect'],'permission-required':['נדרשת הרשאה בהגדרות הבריאות','Health permission required'],'no-readable-data':['לא התקבלו נתונים קריאים; בדקו הרשאות ומקורות','No readable data; check permissions and sources'],error:['הסנכרון לא הצליח','Sync failed'],connected:['מחובר','Connected'],no_readable_data:['לא התקבלו נתונים','No readable data'],disconnected:['מנותק','Disconnected'],awaiting_permission:['ממתין להרשאה','Awaiting permission'],awaiting_native_permission:['ממתין להרשאת המכשיר','Awaiting device permission'],not_connected:['לא מחובר','Not connected']};
+const nativeLabels:Record<string,[string,string]>={'collection-paused':['קריאת צעדים מושהית','Step collection paused'],unavailable:['פלטפורמת הבריאות אינה זמינה','Health platform unavailable'],'provider-required':['נדרשת התקנה או עדכון של Health Connect','Install or update Health Connect'],'permission-required':['נדרשת הרשאה בהגדרות הבריאות','Health permission required'],'no-readable-data':['לא התקבלו נתונים קריאים; בדקו הרשאות ומקורות','No readable data; check permissions and sources'],error:['הסנכרון לא הצליח','Sync failed'],connected:['מחובר','Connected'],no_readable_data:['לא התקבלו נתונים','No readable data'],disconnected:['מנותק','Disconnected'],awaiting_permission:['ממתין להרשאה','Awaiting permission'],awaiting_native_permission:['ממתין להרשאת המכשיר','Awaiting device permission'],not_connected:['לא מחובר','Not connected']};
 
 export function ActivityDashboard(props:{clientId?:string;expanded?:boolean}){
  // A coach changing trainees must get a fresh component even when the viewer
@@ -36,8 +36,12 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
  const accept=useCallback((next:ActivityFeed,controller:AbortController)=>{
   if(!alive.current||controller.signal.aborted||abort.current!==controller)return false;
   if(current.current&&current.current.accountScope!==next.accountScope)clearScope();
+  if(!clientId&&next.collectionAllowed!==true){
+   setConsentScope(null);setNativeState('');
+   if(current.current?.collectionAllowed===true)invalidateScope(current.current.accountScope);
+  }
   current.current=next;setFeed(next);return true;
- },[clearScope]);
+ },[clearScope,clientId]);
  const failRequest=useCallback((e:unknown,controller:AbortController,nativeFailure=false)=>{
   if(!alive.current||controller.signal.aborted)return;
   if(e instanceof ActivityRequestError&&(e.status===401||e.status===403||e.status===409&&e.message==='Activity account changed'))clearScope();
@@ -69,21 +73,34 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
   if(!saved||clientId||!nativeActivityTransport()||connect&&connectScope!==saved.accountScope||!connect&&(!saved.connection||saved.connection.status==='disconnected'))return;
   const controller=begin();if(!controller)return;
   try{
-   const fresh=await activityRequest(undefined,undefined,controller.signal);if(controller.signal.aborted)return;if(fresh.accountScope!==saved.accountScope){accept(fresh,controller);return;}
+   const fresh=await activityRequest(undefined,undefined,controller.signal);
+   if(!accept(fresh,controller)||fresh.accountScope!==saved.accountScope||fresh.collectionAllowed!==true)return;
+   if(!connect&&(!fresh.connection||fresh.connection.status==='disconnected'))return;
    await nativeActivityRequest({command:'bind',accountScope:fresh.accountScope},undefined,window,60000,controller.signal);
-   const result=await nativeActivityRequest({command:connect?'connect':'sync',accountScope:fresh.accountScope,connection:fresh.connection?{id:fresh.connection.id,generation:fresh.connection.generation}:undefined,revision:(fresh.connection?.revision??0)+1},undefined,window,60000,controller.signal);
+   const read=(source:ActivityFeed,command:'connect'|'sync')=>nativeActivityRequest({command,accountScope:source.accountScope,connection:source.connection?{id:source.connection.id,generation:source.connection.generation}:undefined,revision:(source.connection?.revision??0)+1},undefined,window,60000,controller.signal);
+   let result=await read(fresh,connect?'connect':'sync');
    if(!alive.current||controller.signal.aborted)return;
-   const observation=nativeActivityObservation(result,connect?undefined:fresh.connection?.platform);setNativeState(result.status);
+   let observation=nativeActivityObservation(result,connect?undefined:fresh.connection?.platform);setNativeState(result.status);
    let connected=fresh;
    // A failed explicit attempt to connect a different platform must not
    // relabel the existing source's status or revoke its active grant.
    if(connect&&!observation&&fresh.connection?.platform!==result.platform)return;
-   if(connect&&observation){connected=await activityRequest({action:'connect',accountScope:fresh.accountScope,platform:observation.platform,timezone:observation.timezone,consent:true},undefined,controller.signal);if(!accept(connected,controller)||connected.accountScope!==fresh.accountScope)return;}
-   if(!connected.connection||connected.connection.status==='disconnected')return;
-   if(result.status!=='ok'){
-    accept(await activityRequest({action:'read-status',accountScope:connected.accountScope,connectionId:connected.connection.id,generation:connected.connection.generation,version:connected.connection.version,status:result.status},undefined,controller.signal),controller);return;
+   if(connect&&observation){
+    const expectedSource=fresh.connection?{id:fresh.connection.id,generation:fresh.connection.generation,version:fresh.connection.version}:null;
+    connected=await activityRequest({action:'connect',accountScope:fresh.accountScope,expectedSource,platform:observation.platform,timezone:observation.timezone,consent:true},undefined,controller.signal);
+    if(!accept(connected,controller)||connected.accountScope!==fresh.accountScope||connected.collectionAllowed!==true||!connected.connection||connected.connection.status==='disconnected')return;
+    // The permission/zone probe preceded source rotation. Discard its count
+    // and capture a new observation only after receiving the new version.
+    result=await read(connected,'sync');
+    if(!alive.current||controller.signal.aborted)return;
+    observation=nativeActivityObservation(result,connected.connection.platform);setNativeState(result.status);
    }
-   if(observation){const updated=await activityRequest({action:'sync',accountScope:connected.accountScope,connectionId:connected.connection.id,generation:connected.connection.generation,revision:connected.connection.revision+1,timezone:observation.timezone,days:observation.days},undefined,controller.signal);accept(updated,controller);}else accept(connected,controller);
+   if(!connected.connection||connected.connection.status==='disconnected')return;
+   const source={accountScope:connected.accountScope,connectionId:connected.connection.id,generation:connected.connection.generation,version:connected.connection.version};
+   if(result.status!=='ok'){
+    accept(await activityRequest({action:'read-status',...source,status:result.status},undefined,controller.signal),controller);return;
+   }
+   if(observation){const updated=await activityRequest({action:'sync',...source,revision:connected.connection.revision+1,timezone:observation.timezone,days:observation.days},undefined,controller.signal);accept(updated,controller);}else accept(connected,controller);
   }catch(e){failRequest(e,controller,true);}
   finally{finish(controller);}
  },[accept,begin,clientId,failRequest,finish]);
@@ -105,7 +122,7 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
   const timer=setInterval(open,300000);document.addEventListener('visibilitychange',open);window.addEventListener('online',open);
   return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',open);window.removeEventListener('online',open);};
  },[clientId,reload,synchronize]);
- const status=nativeState&&nativeState!=='ok'?nativeState:feed?.connection?.status??'not_connected',label=nativeLabels[status]?.[en?1:0]??status,steps=feed?.summary.today??null,target=feed?.goal?.dailyTarget??null;
+ const status=!clientId&&feed&&feed.collectionAllowed!==true?'collection-paused':nativeState&&nativeState!=='ok'?nativeState:feed?.connection?.status??'not_connected',label=nativeLabels[status]?.[en?1:0]??status,steps=feed?.summary.today??null,target=feed?.goal?.dailyTarget??null;
  const display=(n:number|null)=>n===null?'—':new Intl.NumberFormat(en?'en-US':'he-IL').format(n);
  const days=feed?.days.slice().sort((a,b)=>b.date.localeCompare(a.date))??[];
  return <section className="panel activity-card" data-no-translate dir={en?'ltr':'rtl'} aria-label={t('צעדים ופעילות יומית','Steps and daily activity')}>
@@ -116,13 +133,14 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
   <p className="care-muted">{t('הממוצע משתמש רק בימים עם נתונים ועשוי לכלול את היום החלקי. נתונים חסרים אינם אפס.','The average uses observed days only and may include today’s partial data. Missing data is not zero.')}</p>
   <small>{t('סנכרון מוצלח אחרון','Last successful sync')}: {feed?.connection?.lastSyncAt?new Date(feed.connection.lastSyncAt).toLocaleString(en?'en-US':'he-IL'):'—'}</small>
   {['permission-required','provider-required','unavailable','error','no-readable-data','no_readable_data'].includes(status)&&<p className="care-muted">{t('סכומים שסונכרנו בעבר מוצגים עם זמן הסנכרון האחרון; הגישה הנוכחית אינה מאומתת.','Previously synced totals retain their last sync time; current read access is not confirmed.')}</p>}
+  {!clientId&&feed&&feed.collectionAllowed!==true&&<p className="care-muted" role="status">{t('קריאת צעדים מושהית. יש לעדכן את הסכמות האפליקציה בתיק שלי. נתונים קודמים נשמרים.','Step collection paused. Update the app consents in My File. Previous data is retained.')}</p>}
   {feed?.connection&&<p className="care-muted">{feed.connection.platform==='healthkit'?'Apple Health':'Health Connect'} · {feed.connection.timezone}</p>}
   {clientId&&feed&&<ActivityGoals key={feed.accountScope+':'+(feed.goal?.version??0)} feed={feed} busy={busy} onSave={mutate}/>}
   {days.some(d=>d.boundaryChange)&&<p className="care-muted">{t('אזור הזמן השתנה. חלונות יום חופפים אינם מחוברים לסכום אחד.','Timezone changed. Overlapping day windows are not added together.')}</p>}
   {!clientId&&<details className="activity-settings"><summary>{t('חיבור, יעד ושיתוף','Connection, goals and sharing')}</summary>
    {!nativeAvailable&&<p>{t('סנכרון אוטומטי דורש את אפליקציית DoctorCoach למכשיר תומך. גרסת הדפדפן אינה יכולה לקרוא Apple Health או Health Connect.','Automatic sync requires the DoctorCoach mobile app on a supported device. The browser cannot read Apple Health or Health Connect.')}</p>}
-   <label className="activity-consent"><input type="checkbox" checked={!!feed&&consentScope===feed.accountScope} disabled={busy||!feed} onChange={e=>setConsentScope(e.target.checked?feed?.accountScope??null:null)}/>{t('אני מאשר/ת קריאת סכומי צעדים יומיים בלבד. שיתוף למאמן דורש אישור נפרד.','I authorize reading daily step totals only. Coach sharing requires separate consent.')}</label>
-   <div className="care-actions"><button type="button" className="button primary" disabled={!nativeAvailable||busy||!feed||consentScope!==feed.accountScope} onClick={()=>{if(consentScope)void synchronize(consentScope);}}>{status==='provider-required'?t('התקנה או עדכון של Health Connect','Install or update Health Connect'):t('חיבור פלטפורמת הבריאות','Connect health platform')}</button><button type="button" className="button secondary" disabled={!nativeAvailable||busy||!feed?.connection||feed.connection.status==='disconnected'} onClick={()=>void synchronize()}>{t('סנכרון עכשיו','Sync now')}</button>{feed?.connection&&feed.connection.status!=='disconnected'&&<button type="button" className="text-button danger-text" disabled={busy} onClick={async()=>{const c=current.current?.connection;if(c&&await mutate({action:'disconnect',connectionId:c.id,generation:c.generation})){if(current.current)invalidateScope(current.current.accountScope);setNativeState('');setConsentScope(null);}}}>{t('ניתוק מקור הצעדים','Disconnect steps source')}</button>}</div>
+   <label className="activity-consent"><input type="checkbox" checked={!!feed&&consentScope===feed.accountScope} disabled={busy||feed?.collectionAllowed!==true} onChange={e=>setConsentScope(e.target.checked?feed?.accountScope??null:null)}/>{t('אני מאשר/ת קריאת סכומי צעדים יומיים בלבד. שיתוף למאמן דורש אישור נפרד.','I authorize reading daily step totals only. Coach sharing requires separate consent.')}</label>
+   <div className="care-actions"><button type="button" className="button primary" disabled={!nativeAvailable||busy||feed?.collectionAllowed!==true||consentScope!==feed.accountScope} onClick={()=>{if(consentScope)void synchronize(consentScope);}}>{status==='provider-required'?t('התקנה או עדכון של Health Connect','Install or update Health Connect'):t('חיבור פלטפורמת הבריאות','Connect health platform')}</button><button type="button" className="button secondary" disabled={!nativeAvailable||busy||feed?.collectionAllowed!==true||!feed.connection||feed.connection.status==='disconnected'} onClick={()=>void synchronize()}>{t('סנכרון עכשיו','Sync now')}</button>{feed?.connection&&feed.connection.status!=='disconnected'&&<button type="button" className="text-button danger-text" disabled={busy} onClick={async()=>{const c=current.current?.connection;if(c&&await mutate({action:'disconnect',connectionId:c.id,generation:c.generation})){if(current.current)invalidateScope(current.current.accountScope);setNativeState('');setConsentScope(null);}}}>{t('ניתוק מקור הצעדים','Disconnect steps source')}</button>}</div>
    {feed&&<><ActivityGoals key={feed.accountScope+':'+(feed.goal?.version??0)} feed={feed} busy={busy} onSave={mutate}/><ActivitySharing key={feed.accountScope+':'+JSON.stringify(feed.shares)} feed={feed} busy={busy} onSave={mutate}/></>}
   </details>}
   {expanded&&<details open><summary>{t('מגמת 30 יום','30-day trend')}</summary>{!days.length?<p>{t('לא התקבלו נתונים','No data received')}</p>:<div className="table-scroll"><table className="weekly-table"><thead><tr><th>{t('תאריך','Date')}</th><th>{t('צעדים','Steps')}</th><th>{t('כיסוי','Coverage')}</th><th>{t('אזור זמן','Timezone')}</th></tr></thead><tbody>{days.map(d=><tr key={d.date+':'+d.timezone}><td>{d.date}</td><td>{display(d.steps)}</td><td>{d.partial?t('חלקי','Partial'):t('יום מלא','Full day')}</td><td>{d.timezone}</td></tr>)}</tbody></table></div>}</details>}
