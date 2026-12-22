@@ -386,10 +386,22 @@ import CryptoKit
             denied { _=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:sq,attempt:sa,origin:origin,wall:now+1,mono:1001) }
             check(String(data:wire.body,encoding:.utf8)!.contains(#""revision":4"#))
             check(!String(reflecting:wire).contains("dcsteps_") && sm.bytes==journal)
-            try sq.retryableFailure(sa,wall:now+1,mono:1001)
+            check(try sv.checkSnapshotDispatch(expected:owner,pipeline:sq,attempt:sa,wall:now+1,mono:1001))
+            check(try !sv.checkSnapshotDispatch(expected:other,pipeline:sq,attempt:sa,wall:now+1,mono:1001))
+            denied { try sv.acknowledgeSnapshot(expected:other,pipeline:sq,attempt:sa,response:Data(#"{"revision":4}"#.utf8),wall:now+1,mono:1001) }
+            sv.failSnapshotAttempt(expected:other,pipeline:sq,attempt:sa)
+            check(try sv.checkSnapshotDispatch(expected:owner,pipeline:sq,attempt:sa,wall:now+1,mono:1001))
+            try sv.retrySnapshot(expected:owner,pipeline:sq,attempt:sa,wall:now+1,mono:1001)
             let sb=sq.beginAttempt(wall:now+5001,mono:6001)!
             let repeated=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:sq,attempt:sb,origin:origin,wall:now+5001,mono:6001)
             check(repeated.body==wire.body)
+            sm.failRead=true
+            check(try !sv.checkSnapshotDispatch(expected:owner,pipeline:sq,attempt:sa,wall:now+5001,mono:6001))
+            denied { try sv.acknowledgeSnapshot(expected:owner,pipeline:sq,attempt:sa,response:Data(#"{"revision":4}"#.utf8),wall:now+5001,mono:6001) }
+            denied { try sv.retrySnapshot(expected:owner,pipeline:sq,attempt:sa,wall:now+5001,mono:6001) }
+            sv.failSnapshotAttempt(expected:owner,pipeline:sq,attempt:sa)
+            sm.failRead=false
+            check(try sv.checkSnapshotDispatch(expected:owner,pipeline:sq,attempt:sb,wall:now+5001,mono:6001))
             check(try sv.snapshotRetry(expected:other,wall:now+5001,mono:6001)==nil && !sq.usable(wall:now+5001,mono:6001))
             check(sb.cancellation.isCancelled)
             denied { _=try repeated.authorizationFor(origin:origin,wall:now+5001,mono:6001) }
@@ -406,16 +418,28 @@ import CryptoKit
             check(try !sv.checkSnapshotRead(expected:owner,pipeline:replacementQ,ticket:sr,claim:false,wall:now,mono:1000))
             check(try sv.checkSnapshotRead(expected:owner,pipeline:replacementQ,ticket:replacementRead,claim:false,wall:now,mono:1000))
             denied { _=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:sq,attempt:sb,origin:origin,wall:now,mono:1000) }
-            sv.invalidate()
+            sv.failSnapshotAttempt(expected:owner,pipeline:sq,attempt:sb)
+            check(try sv.checkSnapshotRead(expected:owner,pipeline:replacementQ,ticket:replacementRead,claim:false,wall:now,mono:1000))
+            try replacementQ.completeRead(replacementRead,counts:sc,wall:now,mono:1000)
+            let replacementAttempt=replacementQ.beginAttempt(wall:now,mono:1000)!
+            _=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:replacementQ,attempt:replacementAttempt,origin:origin,wall:now,mono:1000)
+            let replacementJournal=sm.bytes
+            sm.failRead=true
+            denied { try sv.acknowledgeSnapshot(expected:owner,pipeline:replacementQ,attempt:replacementAttempt,response:Data(#"{"revision":4}"#.utf8),wall:now,mono:1000) }
+            sm.failRead=false
+            check(try replacementQ.isClosed() && sv.load(expected:owner,now:now)==nil)
+            check(try sv.prepareRelease(origin:origin) != nil && sm.bytes==replacementJournal)
             check(try !replacementQ.usable(wall:now,mono:1000) && sv.snapshotRetry(expected:owner,wall:now,mono:1000)==nil)
             try release(sv)
             let thirdGrant=try start(sv,1,now,true)
             try finish(sv,thirdGrant,false,issue(thirdGrant,2,now+1000),now)
             let thirdQ=try sv.snapshotRetry(expected:owner,wall:now,mono:1000)!
-            sm.failRead=true
-            denied { _=try sv.snapshotRetry(expected:owner,wall:now,mono:1000) }
-            sm.failRead=false
-            check(!thirdQ.usable(wall:now,mono:1000))
+            let thirdRead=try thirdQ.beginRead(zone:TimeZone(identifier:"Asia/Jerusalem")!,wall:now,mono:1000)
+            try thirdQ.completeRead(thirdRead,counts:sc,wall:now,mono:1000)
+            let thirdAttempt=thirdQ.beginAttempt(wall:now,mono:1000)!
+            sv.failSnapshotAttempt(expected:owner,pipeline:thirdQ,attempt:thirdAttempt)
+            check(thirdQ.isClosed() && thirdAttempt.cancellation.isCancelled)
+            check(try sv.load(expected:owner,now:now)==nil && sv.prepareRelease(origin:origin) != nil)
             try release(sv)
             let reporting=try start(sv,1,now,true)
             try finish(sv,reporting,false,issue(reporting,2,now+1000),now)
@@ -426,8 +450,8 @@ import CryptoKit
             let report=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:statusQ,attempt:status,origin:origin,wall:now,mono:1000)
             check(report.body==Data(#"{"revision":3,"status":"error"}"#.utf8))
             check(try StepsClaimCodec.sha256(String(report.authorizationFor(origin:origin,wall:now,mono:1000).dropFirst(7)))==reporting.tokenHash)
-            try statusQ.acknowledge(status,response:Data(#"{"revoked":true}"#.utf8),wall:now,mono:1000)
-            sv.retireStatus(statusQ,attempt:status)
+            try sv.acknowledgeSnapshot(expected:owner,pipeline:statusQ,attempt:status,response:Data(#"{"revoked":true}"#.utf8),wall:now,mono:1000)
+            check(try sv.prepareRelease(origin:origin) != nil)
             check(try sv.load(expected:owner,now:now)==nil && sm.bytes==statusJournal)
             denied { _=try start(sv,1,now,true) }
             try release(sv)

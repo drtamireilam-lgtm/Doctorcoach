@@ -251,8 +251,10 @@ import Foundation
             if name=="snapshot_cancel_early" { state.vault.invalidate() }
             try await denied(name) { _=try await state.send() }
             try require(!state.q.usable(wall:wall(),mono:mono()),name)
-            try require(try state.vault.snapshotRetry(expected:state.scope,wall:wall(),mono:mono())==nil,name)
+            // Check immediately: snapshotRetry used to mask missed retirement.
+            try require(try state.vault.load(expected:state.scope,now:wall())==nil,name)
             try require(try state.vault.prepareRelease(origin:origins[name]!) != nil,name)
+            try require(try state.vault.snapshotRetry(expected:state.scope,wall:wall(),mono:mono())==nil,name)
         }
         let activeSnapshot=try await snapshot("snapshot_cancel_active")
         let snapshotMarker=env["DC_STEPS_TLS_SNAPSHOT_CANCEL_MARKER"]!
@@ -291,9 +293,10 @@ import Foundation
         }
         func statusRetired(_ state: Snapshot, _ name: String) throws {
             try require(!state.q.usable(wall:wall(),mono:mono()),name)
-            try require(try state.vault.snapshotRetry(expected:state.scope,wall:wall(),mono:mono())==nil,name)
+            try require(try state.vault.load(expected:state.scope,now:wall())==nil,name)
             // Status ACK is not the separate durable release receipt.
             try require(try state.vault.prepareRelease(origin:origins[name]!) != nil,name)
+            try require(try state.vault.snapshotRetry(expected:state.scope,wall:wall(),mono:mono())==nil,name)
         }
         for name in ["status_ok","status_after_ack"] {
             let state=try await statusState(name)

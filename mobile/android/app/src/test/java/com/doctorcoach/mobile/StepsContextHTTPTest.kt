@@ -235,8 +235,11 @@ class StepsContextHTTPTest {
             if (name == "snapshot_cancel_early") state.v.invalidate()
             denied(name) { state.send() }
             assertTrue(name, !state.q.usable(wall(), mono()))
-            assertTrue(name, state.v.snapshotRetry(state.scope, wall(), mono()) == null)
+            // A failed transport must already have retired local authority.
+            // Do not call snapshotRetry first: it used to mask this bug.
+            assertTrue(name, state.v.load(state.scope, wall()) == null)
             assertTrue(name, state.v.prepareRelease(origins.getValue(name)) != null)
+            assertTrue(name, state.v.snapshotRetry(state.scope, wall(), mono()) == null)
         }
         val activeSnapshot = snapshot("snapshot_cancel_active")
         val snapshotMarker = File(requireNotNull(System.getenv("DC_STEPS_TLS_SNAPSHOT_CANCEL_MARKER")))
@@ -274,8 +277,9 @@ class StepsContextHTTPTest {
         suspend fun sendStatus(state: Snapshot) = state.network.sendStatus(state.v,state.scope,state.q,state.a)
         fun statusRetired(state: Snapshot,name: String) {
             assertTrue(name,!state.q.usable(wall(),mono()))
-            assertTrue(name,state.v.snapshotRetry(state.scope,wall(),mono())==null)
+            assertTrue(name,state.v.load(state.scope,wall())==null)
             assertTrue(name,state.v.prepareRelease(origins.getValue(name))!=null)
+            assertTrue(name,state.v.snapshotRetry(state.scope,wall(),mono())==null)
         }
         for (name in listOf("status_ok","status_after_ack")) {
             val state=statusState(name)

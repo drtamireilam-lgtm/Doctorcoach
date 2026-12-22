@@ -198,6 +198,7 @@ final class StepsSnapshotRetry {
         pending=null; read=null; flight=null; dispatched=false; readerClaimed=false; tries=0; retryAt=0;
         if(oldFlight!=null) oldFlight.cancellation.cancel();
     }
+    synchronized boolean isClosed() { return closed; }
     synchronized void close() { closed=true; clearSlot(); }
     @Override public String toString() { return "Steps snapshot retry (redacted)"; }
 }

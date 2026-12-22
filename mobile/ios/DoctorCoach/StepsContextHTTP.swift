@@ -92,23 +92,24 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
                 let dispatch=try vault.authorizeSnapshotDispatch(expected:scope,pipeline:pipeline,attempt:attempt,
                     origin:origin,wall:Self.wallMillis(),mono:Self.snapshotMono())
                 let bearer=try dispatch.authorizationFor(origin:origin,wall:Self.wallMillis(),mono:Self.snapshotMono())
+                guard try vault.checkSnapshotDispatch(expected:scope,pipeline:pipeline,attempt:attempt,wall:Self.wallMillis(),mono:Self.snapshotMono())
+                else { throw StepsContextPolicy.Failure.invalid }
                 let ack=try await post(path:"/api/native-steps/snapshot",cookie:nil,bearer:bearer,
                                        body:dispatch.body,cancellation:attempt.cancellation)
                 guard !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
-                try pipeline.acknowledge(attempt,response:ack,wall:Self.wallMillis(),mono:Self.snapshotMono())
+                try vault.acknowledgeSnapshot(expected:scope,pipeline:pipeline,attempt:attempt,response:ack,wall:Self.wallMillis(),mono:Self.snapshotMono())
                 return .acknowledged
             } catch SnapshotTransient.retryable {
                 do {
                     guard !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
-                    try pipeline.retryableFailure(attempt,wall:Self.wallMillis(),mono:Self.snapshotMono())
-                    guard pipeline.usable(wall:Self.wallMillis(),mono:Self.snapshotMono()) else { throw StepsContextPolicy.Failure.invalid }
+                    try vault.retrySnapshot(expected:scope,pipeline:pipeline,attempt:attempt,wall:Self.wallMillis(),mono:Self.snapshotMono())
                     return .retryPending
                 } catch {
-                    pipeline.terminalFailure(attempt)
+                    vault.failSnapshotAttempt(expected:scope,pipeline:pipeline,attempt:attempt)
                     throw StepsContextPolicy.Failure.invalid
                 }
             } catch {
-                pipeline.terminalFailure(attempt)
+                vault.failSnapshotAttempt(expected:scope,pipeline:pipeline,attempt:attempt)
                 throw StepsContextPolicy.Failure.invalid
             }
         } onCancel: { attempt.cancellation.cancel() }
@@ -118,17 +119,19 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
     func sendStatus(vault: StepsGrantVault, scope: StepsGrantVault.Scope,
                     pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt) async throws {
         guard pipeline.ownsStatus(attempt) else { throw StepsContextPolicy.Failure.invalid }
-        defer { pipeline.terminalFailure(attempt); vault.retireStatus(pipeline,attempt:attempt) }
+        defer { vault.failSnapshotAttempt(expected:scope,pipeline:pipeline,attempt:attempt) }
         try await withTaskCancellationHandler {
             do {
                 guard !Task.isCancelled, !attempt.cancellation.isCancelled else { throw StepsContextPolicy.Failure.invalid }
                 let dispatch=try vault.authorizeSnapshotDispatch(expected:scope,pipeline:pipeline,attempt:attempt,
                     origin:origin,wall:Self.wallMillis(),mono:Self.snapshotMono())
                 let bearer=try dispatch.authorizationFor(origin:origin,wall:Self.wallMillis(),mono:Self.snapshotMono())
+                guard try vault.checkSnapshotDispatch(expected:scope,pipeline:pipeline,attempt:attempt,wall:Self.wallMillis(),mono:Self.snapshotMono())
+                else { throw StepsContextPolicy.Failure.invalid }
                 let ack=try await post(path:"/api/native-steps/status",cookie:nil,bearer:bearer,
                                        body:dispatch.body,cancellation:attempt.cancellation)
                 guard !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
-                try pipeline.acknowledge(attempt,response:ack,wall:Self.wallMillis(),mono:Self.snapshotMono())
+                try vault.acknowledgeSnapshot(expected:scope,pipeline:pipeline,attempt:attempt,response:ack,wall:Self.wallMillis(),mono:Self.snapshotMono())
             } catch { throw StepsContextPolicy.Failure.invalid }
         } onCancel: { attempt.cancellation.cancel() }
     }

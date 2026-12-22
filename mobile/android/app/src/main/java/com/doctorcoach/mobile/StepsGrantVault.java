@@ -321,11 +321,50 @@ final class StepsGrantVault {
             StepsSnapshotRetry.Attempt attempt,String origin,long wall,long mono) throws Exception {
         StepsClaimCodec.requireOrigin(origin);
         if(expected==null || !expected.originHash.equals(StepsClaimCodec.sha256(origin)) ||
-            pipeline==null || pipeline!=snapshotRetry) throw invalid();
+            pipeline==null || pipeline!=snapshotRetry || active==null ||
+            !expected.digest.equals(active.scope.digest)) throw invalid();
         if(snapshotRetry(expected,wall,mono)!=pipeline) throw invalid();
         var grant=load(expected,wall);
         if(grant==null) throw invalid();
         return new SnapshotDispatch(grant.token,expected.originHash,pipeline.bodyFor(attempt,wall,mono),pipeline,attempt);
+    }
+
+    // Before accepting an ACK or retry, check the exact still-dispatched
+    // attempt FIRST. A stale socket callback must not touch the current
+    // grant, its protected storage or clock. Revalidate the journal after
+    // the network suspension, not only before handing out credentials.
+    synchronized boolean checkSnapshotDispatch(Scope expected,StepsSnapshotRetry pipeline,
+            StepsSnapshotRetry.Attempt attempt,long wall,long mono) throws Exception {
+        if(pipeline==null || pipeline!=snapshotRetry || active==null || expected==null ||
+            !expected.digest.equals(active.scope.digest)) return false;
+        if(!pipeline.dispatchLive(attempt,wall,mono)) {
+            if(pipeline.isClosed()) invalidate();
+            return false;
+        }
+        return snapshotRetry(expected,wall,mono)==pipeline;
+    }
+    synchronized void acknowledgeSnapshot(Scope expected,StepsSnapshotRetry pipeline,
+            StepsSnapshotRetry.Attempt attempt,byte[] response,long wall,long mono) throws Exception {
+        if(!checkSnapshotDispatch(expected,pipeline,attempt,wall,mono)) throw invalid();
+        try { pipeline.acknowledge(attempt,response,wall,mono); }
+        finally { if(pipeline.isClosed()) invalidate(); }
+    }
+    synchronized void retrySnapshot(Scope expected,StepsSnapshotRetry pipeline,
+            StepsSnapshotRetry.Attempt attempt,long wall,long mono) throws Exception {
+        if(!checkSnapshotDispatch(expected,pipeline,attempt,wall,mono)) throw invalid();
+        try {
+            pipeline.retryableFailure(attempt,wall,mono);
+            if(pipeline.isClosed()) throw invalid();
+        } finally { if(pipeline.isClosed()) invalidate(); }
+    }
+    // A fatal/cancelled attempt is release-only immediately, even before
+    // another read or snapshotRetry lookup. Preserve the protected journal.
+    synchronized void failSnapshotAttempt(Scope expected,StepsSnapshotRetry pipeline,
+            StepsSnapshotRetry.Attempt attempt) {
+        if(pipeline==null || pipeline!=snapshotRetry || active==null || expected==null ||
+            !expected.digest.equals(active.scope.digest)) return;
+        pipeline.terminalFailure(attempt);
+        if(pipeline.isClosed()) invalidate();
     }
 
     // A status consumes local authority even if the server reply is uncertain.

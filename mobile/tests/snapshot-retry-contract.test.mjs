@@ -48,7 +48,7 @@ test('snapshot HTTPS is exact-path, capability-only and dormant; TLS tests verif
    assert.match(source,/\/api\/native-steps\/snapshot/);
    assert.match(source,/32768/);
    assert.match(source,/attempt\.cancellation/);
-   assert.match(source,/retryableFailure/);
+   assert.match(source,/retrySnapshot/);
    assert.match(source,/acknowledge/);
    assert.match(source,/Retry-After/);
  }
@@ -93,4 +93,21 @@ test('native status HTTPS regression covers revision zero, after ACK and termina
  assert.match(fixture,/expected_path in \(SNAPSHOT, STATUS\)/);
  assert.match(fixture,/status_after_ack=3, status_cancel_early=1/);
  assert.match(read('../android/app/src/main/java/com/doctorcoach/mobile/StepsContextHTTP.kt'),/\.post\(if \(snapshot \|\| status\)/);
+});
+
+test('native transport rechecks exact protected grant at ACK/retry and retires closed attempts without polling',()=>{
+ for (const [dir,ext] of platforms) {
+   const vault=read(dir+'StepsGrantVault.'+ext);
+   const retry=read(dir+'StepsSnapshotRetry.'+ext);
+   const http=read(dir+'StepsContextHTTP.'+(ext==='java'?'kt':'swift'));
+   assert.match(vault,/checkSnapshotDispatch/);
+   assert.match(vault,/acknowledgeSnapshot/);
+   assert.match(vault,/retrySnapshot/);
+   assert.match(vault,/failSnapshotAttempt/);
+   assert.match(retry,/isClosed\(/);
+   assert.match(http,/vault\.acknowledgeSnapshot/);
+   assert.match(http,/vault\.retrySnapshot/);
+   assert.match(http,/vault\.failSnapshotAttempt/);
+   assert.doesNotMatch(http,/pipeline\.(acknowledge|retryableFailure|terminalFailure)\(/);
+ }
 });

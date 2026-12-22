@@ -144,11 +144,24 @@ public final class StepsGrantVaultPolicy {
         check(new String(wire.body(),StandardCharsets.UTF_8).contains("\"revision\":4"));
         check(!wire.toString().contains("dcsteps_") && java.util.Arrays.equals(m.bytes,journal));
         var copy=wire.body();copy[0]=0;check(wire.body()[0]=='{');
-        q.retryableFailure(a,NOW+1,1001);
+        check(v.checkSnapshotDispatch(owner,q,a,NOW+1,1001));
+        check(!v.checkSnapshotDispatch(other,q,a,NOW+1,1001));
+        denied(()->v.acknowledgeSnapshot(other,q,a,bytes("{\"revision\":4}"),NOW+1,1001));
+        v.failSnapshotAttempt(other,q,a);
+        check(v.checkSnapshotDispatch(owner,q,a,NOW+1,1001));
+        v.retrySnapshot(owner,q,a,NOW+1,1001);
         var b=q.beginAttempt(NOW+5001,6001);
         check(b!=null);
         var repeat=v.authorizeSnapshotDispatch(owner,q,b,ORIGIN,NOW+5001,6001);
         check(java.util.Arrays.equals(wire.body(),repeat.body()));
+        // A stale retry completion cannot touch current grant, clock or storage.
+        m.failRead=true;
+        check(!v.checkSnapshotDispatch(owner,q,a,NOW+5001,6001));
+        denied(()->v.acknowledgeSnapshot(owner,q,a,bytes("{\"revision\":4}"),NOW+5001,6001));
+        denied(()->v.retrySnapshot(owner,q,a,NOW+5001,6001));
+        v.failSnapshotAttempt(owner,q,a);
+        m.failRead=false;
+        check(v.checkSnapshotDispatch(owner,q,b,NOW+5001,6001));
         var cancelledSocket=new java.util.concurrent.atomic.AtomicInteger();
         check(b.cancellation.attach(cancelledSocket::incrementAndGet));
         // A confirmed different account closes the retained pipeline immediately.
@@ -170,14 +183,30 @@ public final class StepsGrantVaultPolicy {
         check(!v.checkSnapshotRead(owner,newQ,read,false,NOW,1000));
         check(v.checkSnapshotRead(owner,newQ,newRead,false,NOW,1000));
         denied(()->v.authorizeSnapshotDispatch(owner,q,b,ORIGIN,NOW,1000));
-        v.invalidate();
+        v.failSnapshotAttempt(owner,q,b);
+        check(v.checkSnapshotRead(owner,newQ,newRead,false,NOW,1000));
+        newQ.completeRead(newRead,counts,NOW,1000);
+        var newAttempt=newQ.beginAttempt(NOW,1000);
+        v.authorizeSnapshotDispatch(owner,newQ,newAttempt,ORIGIN,NOW,1000);
+        var newJournal=m.bytes.clone();
+        // Protected journal becomes unreadable after extraction; even an
+        // exact server ACK cannot advance this local revision.
+        m.failRead=true;
+        denied(()->v.acknowledgeSnapshot(owner,newQ,newAttempt,bytes("{\"revision\":4}"),NOW,1000));
+        m.failRead=false;
+        check(newQ.isClosed() && v.load(owner,NOW)==null);
+        check(v.prepareRelease(ORIGIN)!=null && java.util.Arrays.equals(m.bytes,newJournal));
         check(!newQ.usable(NOW,1000) && v.snapshotRetry(owner,NOW,1000)==null);
         release(v);
         var third=start(v,1,NOW,true,false);
         finish(v,third,false,issue(third,2,NOW+1000,NOW),NOW);
         var thirdQ=v.snapshotRetry(owner,NOW,1000);
-        m.failRead=true;denied(()->v.snapshotRetry(owner,NOW,1000));m.failRead=false;
-        check(!thirdQ.usable(NOW,1000));
+        var thirdRead=thirdQ.beginRead(java.time.ZoneId.of("Asia/Jerusalem"),NOW,1000);
+        thirdQ.completeRead(thirdRead,counts,NOW,1000);
+        var thirdAttempt=thirdQ.beginAttempt(NOW,1000);
+        v.failSnapshotAttempt(owner,thirdQ,thirdAttempt);
+        check(thirdQ.isClosed() && thirdAttempt.cancellation.isCancelled());
+        check(v.load(owner,NOW)==null && v.prepareRelease(ORIGIN)!=null);
         release(v);
         var reporting=start(v,1,NOW,true,false);
         finish(v,reporting,false,issue(reporting,2,NOW+1000,NOW),NOW);
@@ -188,8 +217,8 @@ public final class StepsGrantVaultPolicy {
         var report=v.authorizeSnapshotDispatch(owner,statusQ,status,ORIGIN,NOW,1000);
         check(java.util.Arrays.equals(report.body(),bytes("{\"revision\":3,\"status\":\"error\"}")));
         check(StepsClaimCodec.sha256(report.authorizationFor(ORIGIN,NOW,1000).substring(7)).equals(reporting.tokenHash));
-        statusQ.acknowledge(status,bytes("{\"revoked\":true}"),NOW,1000);
-        v.retireStatus(statusQ,status);
+        v.acknowledgeSnapshot(owner,statusQ,status,bytes("{\"revoked\":true}"),NOW,1000);
+        check(v.prepareRelease(ORIGIN)!=null);
         check(v.load(owner,NOW)==null&&java.util.Arrays.equals(m.bytes,statusJournal));
         denied(()->start(v,1,NOW,true,false));
         release(v);

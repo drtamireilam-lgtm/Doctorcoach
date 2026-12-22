@@ -109,31 +109,32 @@ internal class StepsContextHTTP(private val origin: String) {
                     System.currentTimeMillis(), snapshotMono())
                 val bearer = dispatch.authorizationFor(origin, System.currentTimeMillis(), snapshotMono())
                 val bytes = dispatch.body()
+                if (!vault.checkSnapshotDispatch(scope, pipeline, attempt, System.currentTimeMillis(), snapshotMono()))
+                    throw StepsContextPolicy.invalid()
                 val ack = postBytes("/api/native-steps/snapshot", null, bearer, bytes, attempt.cancellation)
-                pipeline.acknowledge(attempt, ack, System.currentTimeMillis(), snapshotMono())
+                vault.acknowledgeSnapshot(scope, pipeline, attempt, ack, System.currentTimeMillis(), snapshotMono())
                 SnapshotResult.ACKNOWLEDGED
             } catch (_: SnapshotTransient) {
                 // 503 without Retry-After and narrow connection failures only.
                 // Rate limits, security failures and ambiguity on exhaustion
                 // require release/reconciliation, not a new revision.
                 try {
-                    pipeline.retryableFailure(attempt, System.currentTimeMillis(), snapshotMono())
-                    if (!pipeline.usable(System.currentTimeMillis(), snapshotMono())) throw StepsContextPolicy.invalid()
+                    vault.retrySnapshot(scope, pipeline, attempt, System.currentTimeMillis(), snapshotMono())
                     SnapshotResult.RETRY_PENDING
                 } catch (_: Exception) {
-                    pipeline.terminalFailure(attempt)
+                    vault.failSnapshotAttempt(scope, pipeline, attempt)
                     throw StepsContextPolicy.invalid()
                 }
             } catch (cancelled: CancellationException) {
-                pipeline.terminalFailure(attempt)
+                vault.failSnapshotAttempt(scope, pipeline, attempt)
                 throw cancelled
             } catch (_: Exception) {
-                pipeline.terminalFailure(attempt)
+                vault.failSnapshotAttempt(scope, pipeline, attempt)
                 throw StepsContextPolicy.invalid()
             }
         } } catch (cancelled: CancellationException) {
             // Cancellation may win before the IO dispatcher starts the block.
-            pipeline.terminalFailure(attempt)
+            vault.failSnapshotAttempt(scope, pipeline, attempt)
             throw cancelled
         }
 
@@ -148,16 +149,17 @@ internal class StepsContextHTTP(private val origin: String) {
                 val dispatch = vault.authorizeSnapshotDispatch(scope, pipeline, attempt, origin,
                     System.currentTimeMillis(), snapshotMono())
                 val bearer = dispatch.authorizationFor(origin, System.currentTimeMillis(), snapshotMono())
+                if (!vault.checkSnapshotDispatch(scope, pipeline, attempt, System.currentTimeMillis(), snapshotMono()))
+                    throw StepsContextPolicy.invalid()
                 val ack = postBytes("/api/native-steps/status", null, bearer, dispatch.body(), attempt.cancellation)
-                pipeline.acknowledge(attempt, ack, System.currentTimeMillis(), snapshotMono())
+                vault.acknowledgeSnapshot(scope, pipeline, attempt, ack, System.currentTimeMillis(), snapshotMono())
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             throw StepsContextPolicy.invalid()
         } finally {
-            pipeline.terminalFailure(attempt)
-            vault.retireStatus(pipeline, attempt)
+            vault.failSnapshotAttempt(scope, pipeline, attempt)
         }
     }
 

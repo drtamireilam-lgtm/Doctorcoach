@@ -318,10 +318,49 @@ final class StepsGrantVault {
         lock.lock(); defer { lock.unlock() }
         try StepsClaimCodec.requireOrigin(origin)
         guard expected.originHash==StepsClaimCodec.sha256(origin), retry === pipeline,
+              let active, expected.digest==active.scope.digest,
               try snapshotRetry(expected:expected,wall:wall,mono:mono) === pipeline,
               let grant=try load(expected:expected,now:wall) else { throw Failure.invalid }
         return SnapshotDispatch(token:grant.token,originHash:expected.originHash,body:try pipeline.bodyFor(attempt,wall:wall,mono:mono),pipeline:pipeline,attempt:attempt)
     }
+    // Recheck the exact dispatched attempt and protected journal after each
+    // network suspension. Obsolete attempts cannot touch a new activation.
+    func checkSnapshotDispatch(expected: Scope, pipeline: StepsSnapshotRetry,
+                               attempt: StepsSnapshotRetry.Attempt, wall: Int64, mono: Int64) throws -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard retry === pipeline, let active, expected.digest==active.scope.digest else { return false }
+        guard pipeline.dispatchLive(attempt,wall:wall,mono:mono) else {
+            if pipeline.isClosed() { invalidateLocked() }
+            return false
+        }
+        return try snapshotRetry(expected:expected,wall:wall,mono:mono) === pipeline
+    }
+    func acknowledgeSnapshot(expected: Scope, pipeline: StepsSnapshotRetry,
+                             attempt: StepsSnapshotRetry.Attempt, response: Data, wall: Int64, mono: Int64) throws {
+        lock.lock(); defer { lock.unlock() }
+        guard try checkSnapshotDispatch(expected:expected,pipeline:pipeline,attempt:attempt,wall:wall,mono:mono)
+        else { throw Failure.invalid }
+        defer { if pipeline.isClosed() { invalidateLocked() } }
+        try pipeline.acknowledge(attempt,response:response,wall:wall,mono:mono)
+    }
+    func retrySnapshot(expected: Scope, pipeline: StepsSnapshotRetry,
+                       attempt: StepsSnapshotRetry.Attempt, wall: Int64, mono: Int64) throws {
+        lock.lock(); defer { lock.unlock() }
+        guard try checkSnapshotDispatch(expected:expected,pipeline:pipeline,attempt:attempt,wall:wall,mono:mono)
+        else { throw Failure.invalid }
+        defer { if pipeline.isClosed() { invalidateLocked() } }
+        try pipeline.retryableFailure(attempt,wall:wall,mono:mono)
+        guard !pipeline.isClosed() else { throw Failure.invalid }
+    }
+    // Fatal/cancelled attempts immediately become release-only, without
+    // waiting for a later snapshotRetry lookup or deleting the journal.
+    func failSnapshotAttempt(expected: Scope, pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt) {
+        lock.lock(); defer { lock.unlock() }
+        guard retry === pipeline, let active, expected.digest==active.scope.digest else { return }
+        pipeline.terminalFailure(attempt)
+        if pipeline.isClosed() { invalidateLocked() }
+    }
+
     // Terminal status leaves the exact journal for explicit release/reconciliation.
     // A stale callback may not retire a different activation.
     func retireStatus(_ pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt) {

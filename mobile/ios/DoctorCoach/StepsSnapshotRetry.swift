@@ -196,6 +196,10 @@ final class StepsSnapshotRetry {
         pending=nil; read=nil; flight=nil; dispatched=false; readerClaimed=false; tries=0; retryAt=0
         oldFlight?.cancellation.cancel()
     }
+    func isClosed() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return closed
+    }
     func close() {
         lock.lock(); defer { lock.unlock() }
         closed=true; clearSlot()
