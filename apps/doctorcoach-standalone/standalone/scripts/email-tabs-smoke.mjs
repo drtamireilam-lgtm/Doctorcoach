@@ -10,7 +10,7 @@ const runtime=await pilotRuntime(),errors=[];
 let transport,browser;
 try{
  // Simulate a lost receipt after the Worker has actually committed registration.
- let committed=0,interrupted='',unreached='';
+ let committed=0,interrupted='',unreached='',heldLogout;
  transport=await localPilotTransport({origin:runtime.origin,async fetch(req){
   const path=new URL(req.url).pathname;
   if(path===unreached){
@@ -18,6 +18,10 @@ try{
    return new Response('',{status:502});
   }
   const res=await runtime.fetch(req);
+  if(path==='/auth/logout'&&heldLogout){
+   heldLogout.accepted.resolve(res.status);
+   await heldLogout.release.promise;
+  }
   // A proxy may replace the reply even though the browser received cookies.
   if(path===interrupted&&res.status===200){
    interrupted='';
@@ -37,6 +41,54 @@ try{
   const width=lang==='he'?320:390;
   const url=origin+'/auth/signin?lang='+lang+'&return_to=%2F%23program';
   const mobile=()=>browser.newContext({ignoreHTTPSErrors:true,isMobile:true,hasTouch:true,viewport:{width,height:width===320?568:844},serviceWorkers:'block'});
+  // The old logout is already committed, but its Set-Cookie headers have
+  // not reached the browser. A new login must not race those headers.
+  const shared=await mobile();
+  shared.setDefaultTimeout(10000);
+  await shared.setExtraHTTPHeaders({'cf-connecting-ip':lang==='he'?'192.0.2.31':'192.0.2.32'});
+  const signIn=await shared.newPage(),signOut=await shared.newPage();
+  const writesDuringLogout=[];
+  shared.on('request',req=>{
+   const path=new URL(req.url()).pathname;
+   if(path==='/auth/send'||path==='/auth/verify')writesDuringLogout.push(path);
+  });
+  const signInAs=async address=>{
+   await signIn.locator('#email-form button:enabled').waitFor();
+   await signIn.locator('[name=email]').fill(address);
+   await signIn.locator('#email-form button').tap();
+   await signIn.locator('[name=code]').waitFor();
+   await signIn.locator('[name=code]').fill(await runtime.provider.codeFor(address));
+   await signIn.locator('#code-form button').first().tap();
+   await signIn.locator('#account-title').waitFor();
+   assert.equal(await signIn.locator('#registration-email').textContent(),address);
+  };
+  await signIn.goto(url);
+  await signInAs('original-'+lang+'@example.test');
+  await signIn.goto(url+'&fresh=1');
+  const later='later-'+lang+'@example.test';
+  await signIn.locator('#email-form button:enabled').waitFor();
+  await signIn.locator('[name=email]').fill(later);
+  await signOut.goto(origin+'/auth/signout?lang='+lang);
+  heldLogout={accepted:Promise.withResolvers(),release:Promise.withResolvers()};
+  try{
+   await signOut.locator('#logout').tap();
+   let timer;
+   try{
+    const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Worker did not accept logout')),10000);});
+    assert.equal(await Promise.race([heldLogout.accepted.promise,timeout]),200);
+   }finally{clearTimeout(timer);}
+   await signIn.bringToFront();
+   await signIn.locator('#email-form button').tap();
+   await signIn.locator('#email-form button:enabled').waitFor({state:'attached'});
+   assert.deepEqual(writesDuringLogout,['/auth/send','/auth/verify']);
+   assert.match(await signIn.locator('#message').innerText(),lang==='he'?/בלשונית אחרת/:/another tab/);
+   assert.equal(await signIn.locator('[name=email]').inputValue(),later);
+  }finally{heldLogout.release.resolve();heldLogout=undefined;}
+  await signOut.waitForURL(u=>u.pathname==='/');
+  await signInAs(later);
+  assert.deepEqual(writesDuringLogout,['/auth/send','/auth/verify','/auth/send','/auth/verify']);
+  await shared.close();
+  console.log('PASS delayed logout, manual retry, new login',engine,lang,width);
   const recovery=await mobile(),page=await recovery.newPage(),actions=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(10000);

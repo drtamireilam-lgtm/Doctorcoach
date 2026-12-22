@@ -39,6 +39,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  registrationMismatch:'Your sign-in session changed. Sign in with the original account to check registration.',
  codeChanged:'The code request changed or expired. Check your sign-in status before entering a code again. This will not send another email.',
  registrationChanged:'Your sign-in session changed. No account was created by this request. Sign in again with your original email.',
+ authBusy:'Sign-in or sign-out is in progress in another tab. Wait for it to finish, then try again.',
  logoutChanged:'Sign-in changed. No one was signed out by this request. Return to DoctorCoach and check the account before signing out again.',
  logoutInterrupted:'Sign-out was not confirmed. Your account may still be open. Check your connection and try signing out again.',
  mismatch:'The signed-in account changed. Go back to sign-in to use your email.',
@@ -59,6 +60,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  registrationMismatch:'ההתחברות השתנתה. כדי לבדוק את מצב ההרשמה יש להיכנס עם החשבון המקורי.',
  codeChanged:'בקשת הקוד השתנתה או פגה. בדקו את מצב הכניסה לפני הזנת קוד נוסף. הבדיקה לא תשלח מייל חדש.',
  registrationChanged:'ההתחברות השתנתה. הבקשה לא יצרה חשבון. היכנסו שוב עם כתובת המייל המקורית.',
+ authBusy:'מתבצעת כניסה או יציאה בלשונית אחרת. המתינו לסיום הפעולה ונסו שוב.',
  logoutChanged:'מצב הכניסה השתנה. לא בוצעה יציאה בבקשה זו. חזרו ל־DoctorCoach ובדקו את החשבון לפני יציאה נוספת.',
  logoutInterrupted:'לא התקבל אישור יציאה. ייתכן שהחשבון עדיין מחובר. בדקו את החיבור ונסו לצאת שוב.',
  mismatch:'החשבון המחובר השתנה. חזרו למסך הכניסה כדי להזין את כתובת המייל שלכם.',
@@ -114,6 +116,27 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    if(e.path?.includes('/auth/link')||(e.status===401&&e.path!=='/auth/verify')){if(el('restart'))el('restart').hidden=false;}
   }finally{locked=false;controls();}
  }
+ // A delayed Set-Cookie can undo a newer login even after the Worker
+ // accepted the original logout. Never queue a user action for a later session.
+ function cookieWork(fn){
+  return work(async()=>{
+   let entered=false;
+   try{
+    const locks=globalThis.navigator?.locks;
+    if(!locks?.request)return fn();
+    return await locks.request('dc-auth-cookies-v1',{ifAvailable:true},lock=>{
+     entered=true;
+     if(lock)return fn();
+     feedback(labels.authBusy);
+     if(message.textContent)message.scrollIntoView({block:'nearest'});
+    });
+   }catch(error){
+    // Some privacy settings expose the API but deny access. Never replay a write.
+    if(!entered&&error.name==='SecurityError')return fn();
+    throw error;
+   }
+  });
+ }
  let registrationContext='';
  async function account(r){
   if(r.linked){incoming='';location.assign(target);return;}
@@ -127,7 +150,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  el('registration-email').textContent=canRegister?r.email:'';
  el('new-form').elements.namedItem('confirmed').checked=false;
  linkingReady=r.linkingReady===true;el('email-form').hidden=true;el('code-form').hidden=true;el('intro').hidden=true;if(el('social-signin'))el('social-signin').hidden=true;el('account').hidden=false;if(el('not-ready'))el('not-ready').hidden=linkingReady;el('new-form').hidden=!canRegister;el('new-closed').hidden=canRegister;el('account-title').focus();
- if(incoming){if(incoming.length>8000)throw Object.assign(new Error(),{path:'/auth/link/inspect'});const info=await call('/auth/link/inspect',{proof:incoming});el('existing-email').textContent=info.existingEmail;el('destination-email').textContent=info.signInEmail;el('account').hidden=true;el('review').hidden=false;el('review-title').focus();}}
+ if(incoming){if(incoming.length>8000)throw Object.assign(new Error(),{path:'/auth/link/inspect'});const info=await timedCall('/auth/link/inspect',{proof:incoming},20000);el('existing-email').textContent=info.existingEmail;el('destination-email').textContent=info.signInEmail;el('account').hidden=true;el('review').hidden=false;el('review-title').focus();}}
  let challengeContext='',challengeMarker='';
  // Only remember an opaque view marker in this tab, never an address,
  // code, cookie or the context used by verify and resend.
@@ -213,7 +236,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }
  el('email-form')?.addEventListener('submit',e=>{
   e.preventDefault();
-  void work(async()=>{email=e.target.elements.namedItem('email').value;await send();});
+  void cookieWork(async()=>{email=e.target.elements.namedItem('email').value;await send();});
  });
  // Validate the full insertion. A native maxlength can silently turn a longer
  // paste into a valid prefix before this handler sees it.
@@ -227,7 +250,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  });
  el('code-form')?.addEventListener('submit',e=>{
   e.preventDefault();
-  void work(async()=>{
+  void cookieWork(async()=>{
    const field=e.target.elements.namedItem('code');
    if(!challengeContext)return;
    const receipt=await emailAction('/auth/verify',{code:field.value,challengeContext});
@@ -236,7 +259,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    field.value='';await changedAccount(receipt,'authenticated');
   });
  });
- el('resend')?.addEventListener('click',()=>{if(Date.now()>=resendAt)void work(send);});
+ el('resend')?.addEventListener('click',()=>{if(Date.now()>=resendAt)void cookieWork(send);});
  async function loadProviders(){
   let available;
   try{available=await timedCall('/auth/providers',{},15000);}
@@ -250,7 +273,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }
  for(const provider of ['google','apple'])el('oauth-'+provider)?.addEventListener('click',()=>{
   if(!oauthProviders[provider])return;
-  void work(async()=>{
+  void cookieWork(async()=>{
    const status=el('oauth-status');
    status.textContent='';
    try{
@@ -450,11 +473,11 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   incoming='';
   location.assign(switchEmail?destination+'&fresh=1':destination);
  }
- el('account-signout')?.addEventListener('click',()=>void work(()=>logout({switchEmail:true})));
- el('logout')?.addEventListener('click',()=>void work(()=>logout({destination:target})));
+ el('account-signout')?.addEventListener('click',()=>void cookieWork(()=>logout({switchEmail:true})));
+ el('logout')?.addEventListener('click',()=>void cookieWork(()=>logout({destination:target})));
  // A rejected request may predate another tab's login. Restart locally
  // unless this panel has its own session to revoke.
- el('restart')?.addEventListener('click',()=>void work(()=>registrationContext?logout({switchEmail:true}):showFreshSignIn()));
+ el('restart')?.addEventListener('click',()=>void (registrationContext?cookieWork(()=>logout({switchEmail:true})):work(showFreshSignIn)));
  async function resumeCode(notice=''){
   const fresh=()=>{
    showFreshSignIn();

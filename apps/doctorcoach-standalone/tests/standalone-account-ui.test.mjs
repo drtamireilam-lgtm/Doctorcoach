@@ -1245,3 +1245,59 @@ for(const english of [false,true])test('stale sign-out retry keeps the original 
  assert.deepEqual(f.redirects,[]);
  assert.deepEqual(events,[]);
 });
+
+for(const english of [false,true])test('cookie writes in other tabs block overlapping actions without queuing a retry '+(english?'EN':'HE'),async()=>{
+ let available=true;
+ const names=[];
+ const globals={navigator:{locks:{request(name,options,run){
+  names.push(name);
+  assert.equal(options.ifAvailable,true);
+  return run(available?{name}:null);
+ }}}};
+ const responses={'/auth/send':{sent:true,challengeContext:'test-form'},'/auth/verify':{authenticated:true,linked:true},
+  '/auth/providers':{google:true},'/auth/logout':{signedOut:true}};
+ const login=await ui({english,globals,responses});
+ const exit=await ui({english,globals,responses,signout:true,logoutContext:'a'.repeat(64)});
+ const warning=english?/another tab/:/בלשונית אחרת/;
+ available=false;
+ await exit.event('logout');
+ assert.match(exit.nodes.get('message').textContent,warning);
+ assert.equal(exit.nodes.get('logout').disabled,false);
+ assert.deepEqual(exit.redirects,[]);
+ assert.deepEqual(exit.calls,[]);
+ await login.event('oauth-google');
+ assert.match(login.nodes.get('message').textContent,warning);
+ await login.event('email-form','submit');
+ assert.match(login.nodes.get('message').textContent,warning);
+ assert.equal(login.nodes.get('email-form').hidden,false);
+ assert.ok(!login.calls.some(([p])=>p==='/auth/send'||p==='/auth/oauth/start'));
+ available=true;
+ await login.event('email-form','submit');
+ login.nodes.get('code-form').fields.code.value='123456';
+ available=false;
+ await login.event('code-form','submit');
+ assert.match(login.nodes.get('code-message').textContent,warning);
+ assert.equal(login.nodes.get('code-form').fields.code.value,'123456');
+ assert.deepEqual(login.redirects,[]);
+ available=true;
+ await flush();
+ assert.ok(!login.calls.some(([p])=>p==='/auth/verify'));
+ await login.event('code-form','submit');
+ assert.deepEqual(login.redirects,['/#program']);
+ assert.equal(login.calls.filter(([p])=>p==='/auth/verify').length,1);
+ assert.equal(names.length,6);
+ assert.equal(new Set(names).size,1);
+});
+
+test('restricted Web Locks access keeps email sign-in usable and never retries a started action',async()=>{
+ const denied=Object.assign(new Error('storage disabled'),{name:'SecurityError'});
+ const globals={navigator:{locks:{async request(){throw denied;}}}};
+ const responses={'/auth/send':{sent:true,challengeContext:'test-form'},'/auth/verify':{authenticated:true,linked:true}};
+ const login=await ui({globals,responses});
+ await login.event('email-form','submit');
+ assert.equal(login.nodes.get('code-form').hidden,false);
+ globals.navigator.locks.request=async(_,options,run)=>{await run({});throw denied;};
+ await login.event('code-form','submit');
+ assert.deepEqual(login.calls.filter(([p])=>p==='/auth/send'||p==='/auth/verify').map(([p])=>p),['/auth/send','/auth/verify']);
+ assert.deepEqual(login.redirects,['/#program']);
+});
