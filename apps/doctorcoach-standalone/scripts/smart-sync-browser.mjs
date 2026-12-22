@@ -2223,7 +2223,7 @@ try{
   console.log('PASS: three offline sets synced once with the fourth load intact after reload.',language);
  }
  // A correction on the preceding set can invalidate an unsaved preview.
- for(const correction of ['effort','offline','pain','alternating','remote manual','remote pain','remote effort','remote refresh','remote confirm','remote equal','remote completion','matching completion']){
+ for(const correction of ['effort','offline','pain','alternating','remote manual','remote pain','remote effort','remote refresh','remote confirm','remote equal','typed reps','typed target','remote completion','matching completion']){
   const prior=(await f.training.feed(client.userId)).active;
   if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
   program.items=[{...prescription,weight:100}];
@@ -2250,8 +2250,13 @@ try{
   if(position)assert.equal(await second.locator('.next-set-badge').count(),0);
   const weight=second.locator('.smart-set-fields input:not([type=range])').first();
   assert.equal(await weight.inputValue(),'105');
-  await second.locator('.repetition-entry input[type=range]').fill('10');
-  assert.equal(await weight.inputValue(),'100');
+  const typedReps=correction==='typed reps',typedTarget=correction==='typed target';
+  if(typedReps)await second.locator('.repetition-entry input:not([type=range])').fill('10');
+  else{
+   await second.locator('.repetition-entry input[type=range]').fill('10');
+   if(typedTarget)await second.locator('.smart-set-fields input:not([type=range])').nth(2).fill('7');
+  }
+  assert.equal(await weight.inputValue(),typedReps?'105':'100');
   await device.setOffline(true);
   await entry.waitForFunction(()=>window.__sync.offline);
   const matching=correction==='matching completion';
@@ -2259,14 +2264,14 @@ try{
   const remotePain=correction==='remote pain';
   const remoteEffort=correction==='remote effort';
   const sameWeight=correction==='remote equal';
-  const autoConflict=sameWeight||correction==='remote refresh'||correction==='remote confirm';
+  const autoConflict=typedReps||typedTarget||sameWeight||correction==='remote refresh'||correction==='remote confirm';
   if(correction==='remote manual'||remotePain||remoteEffort||completed||autoConflict){
    // An independent device corrects the source, optionally choosing a manual load,
    // while this browser holds an unreported preview in IndexedDB.
-   await entry.waitForFunction(async()=>{
+   await entry.waitForFunction(async flag=>{
     const {ownerId,active}=window.__sync.feed;
-    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.fields.amount===10&&d.fields.weightSource==='automatic');
-   });
+    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.fields.amount===10&&d.fields.weightSource==='automatic'&&(!flag||d[flag]));
+   },typedReps?'reviewAmount':typedTarget?'reviewTarget':null);
    if(!matching)await entry.goto('about:blank');
    const patch=async fields=>{
     const {id,version}=(await f.training.feed(client.userId)).active;
@@ -2280,9 +2285,14 @@ try{
     await entry.goto(origin+'/?guide&lang='+language);
     await settled();
     await entry.waitForFunction(()=>document.querySelectorAll('.set-line .repetition-entry input[type=range]')[1]?.value==='10');
-    assert.equal(await weight.inputValue(),'100');
+    assert.equal(await weight.inputValue(),typedReps?'97.5':'100');
     const save=second.locator('.set-save'),refresh=second.locator('[data-load-state="review"] button');
     const estimate=95;
+    if(typedReps||typedTarget){
+     await entry.waitForTimeout(1400);
+     assert.equal(writes,before);
+     assert.ok(await save.isDisabled(),'A keyboard edit interrupted by reconnect must not bypass load review');
+    }
     assert.ok((await refresh.innerText({timeout:5000})).includes(estimate+' kg'));
     assert.ok(await save.isDisabled(),'Restoring a conflicting automatic load must require review');
     const manual=correction==='remote confirm';
@@ -2296,6 +2306,7 @@ try{
     const [source,result]=(await f.training.feed(client.userId)).active.items[0].results;
     assert.deepEqual([writes-before,source.actualRpe,result.amount,result.weight,result.weightSource,result.done],
      [1,effort,10,manual?100:estimate,manual?'manual':'automatic',true]);
+    if(typedTarget)assert.equal((await f.training.feed(client.userId)).active.items[0].targetRpes?.[1],7);
     assert.ok(await second.locator('.set-edit').isEnabled());
     await device.close();
     console.log('PASS: conflicting restored estimate required a choice and one explicit save.',correction,language);

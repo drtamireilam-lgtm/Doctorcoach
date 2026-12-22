@@ -1188,7 +1188,7 @@ for(const mode of ['pending','queued','saved','other exercise','warmup','manual'
  });
 }
 
-for(const scenario of ['refresh','keep','manual','reported','unchanged','cleared','conflict','rir',
+for(const scenario of ['refresh','keep','manual','reported','unchanged','cleared','conflict','keyboard-reps','keyboard-target','rir',
  'offline conflict','offline keep','offline refresh','offline unchanged','offline manual','offline reported','offline cleared','offline rir',
  'alternate conflict','alternate keep','alternate refresh','alternate manual','alternate reported','alternate unchanged','alternate cleared','alternate rir']){
  const offline=scenario.startsWith('offline '),alternate=scenario.startsWith('alternate '),mode=scenario.split(' ').at(-1);
@@ -1200,8 +1200,12 @@ for(const scenario of ['refresh','keep','manual','reported','unchanged','cleared
   // Two occurrences of the same exercise. The guide points at the other one.
   const items=alternate?[{...item,occurrenceId:'b',results:[{...base,weight:55},{...base,weight:55}]},item]:[item];
   const ctx={ownerId:'owner',sessionId:'s',exerciseId:item.exerciseId,occurrenceId:'a',setIndex:1};
-  const recovered=drafts.makeWorkoutDraft(ctx,mode==='conflict'?{...base,weight:110}:base,
-   {...base,amount:10,weight:mode==='manual'?99:100,weightSource:mode==='manual'?'manual':'automatic',actualRpe:mode==='reported'?7:null});
+  const typedReps=mode==='keyboard-reps',typedTarget=mode==='keyboard-target';
+  const conflict=mode==='conflict'||typedReps||typedTarget;
+  const recovered=drafts.makeWorkoutDraft(ctx,conflict?{...base,weight:110}:base,
+   {...base,amount:10,weight:mode==='manual'?99:typedReps?110:100,weightSource:mode==='manual'?'manual':'automatic',
+    targetRpe:typedTarget?7:8,actualRpe:mode==='reported'?7:null},undefined,false,undefined,
+   {reviewAmount:typedReps,reviewTarget:typedTarget});
   const writes=[],controller={auth:'ready',busy:false,feed:{ownerId:'owner',active:{id:'s',items,before:0},history:[]},
    recoverSetDraft:()=>recovered,patch:async value=>{writes.push(value);return null;}};
   const render=setLine({effects:true});
@@ -1238,7 +1242,7 @@ for(const scenario of ['refresh','keep','manual','reported','unchanged','cleared
    assert.equal(status().disabled,false);
    status().onRefresh();
   }
-  if(mode==='conflict'){
+  if(conflict){
    // Choosing a current estimate edits the local draft only. The conflict
    // still requires an explicit save even after the debounce expires.
    draw();
@@ -1248,7 +1252,7 @@ for(const scenario of ['refresh','keep','manual','reported','unchanged','cleared
   assert.equal(submit().disabled,false);
   await submit().onClick();
   assert.deepEqual(writes.map(w=>[w.weight,w.weightSource,w.amount,w.actualRpe,w.targetRpe]),
-   [[keep?100:95,keep?'manual':'automatic',10,null,8]]);
+   [[keep?100:95,keep?'manual':'automatic',10,null,typedTarget?7:8]]);
  });
 }
 

@@ -265,7 +265,7 @@ function useSetEffortInput(rpe:number|null|undefined,scale:EffortScale='rpe',cha
   if(entry&&!current)setEntry(null);
   const blocked=!!current?.blocked;
   return {
-    blocked,
+    blocked,editing:current!==null,
     value:current?.raw??String(effortValue(rpe,scale)??''),
     invalid:blocked&&(current.blurred===true||!/^\d*[.,]$/.test(current.raw)),
     edit(raw:string){
@@ -502,14 +502,23 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   // Check the restored inputs even when the two automatic weights match.
   const conflictingInputs=autosaveFailure==='recovered-conflict'&&
     (draft.amount!==saved.amount||draft.targetRpe!==savedTarget);
+  // A restored keyboard value has no pending blur. Keep autosave paused,
+  // but let the trainee check the estimate before completing the set.
+  const interruptedInputs=conflictingInputs&&(review.reviewAmount||review.reviewTarget)&&
+    !typingAmount.current&&!targetInput.editing&&!amountInvalid&&!review.reviewWeight&&!review.reviewActual;
   const provisional=assessLoad&&!pendingSync&&index>0&&index===firstIncomplete&&
-    !hasEarlierDraft&&!effortBlocked&&!reviewPending&&
+    !hasEarlierDraft&&!effortBlocked&&(!reviewPending||interruptedInputs)&&
     draft.weightSource==='automatic'&&draft.actualRpe==null&&draft.weight!==null&&
     (draft.weight!==saved.weight||conflictingInputs)&&saved.weightSource!=='manual';
-  const preview=provisional?(showLoad?pendingLoad:assessPreview()):null;
+  const preview=provisional?(showLoad&&pendingLoad?pendingLoad:assessPreview()):null;
   const stalePreview=preview?.state==='review';
   // Outside the guide, expose the refresh action only for a stale draft.
   if(stalePreview&&!syncBlocked)pendingLoad=preview;
+  function refreshPendingLoad(){
+    if(!active||(!stalePreview&&recoveryConflict.current))return;
+    const checks=interruptedInputs?{...review,reviewAmount:false,reviewTarget:false}:review;
+    recalculateDraft(draft,true,targetInput.blocked,checks);
+  }
   const confirmLoad=confirmPainLoad||stalePreview;
   const saveBlocked=effortBlocked||amountInvalid||confirmLoad;
   const painRelevant=(active?.before??0)>0||(draft.painDuring??0)>0;
@@ -661,10 +670,10 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
    {voiceOpen&&<SetVoiceInput anchor={workoutSetAnchor(active.id,item,index)} stale={voiceStale} onPendingChange={onVoicePending} english={english} index={index} name={item.name} unit={item.unit} displayUnit={displayUnit} perSide={item.load?.basis==='per-side'} scale={item.effortScale} busy={rowBusy} onClose={closeVoice} onApply={applyVoice}/>}
    <div className="set-entry-body" id={entryId} ref={entryBody} hidden={compactSaved||compactUpcoming} onFocusCapture={()=>{focusWasInEntry.current=true;}} onBlurCapture={e=>{if(e.relatedTarget&&!e.currentTarget.contains(e.relatedTarget as Node))focusWasInEntry.current=false;}}>
    {isNext&&<strong className="next-set-badge">הסט הבא לביצוע</strong>}
-   {editingTarget&&<div className="dc-pending-load" data-no-translate data-load-state="editing" role="status">
+   {editingTarget&&!stalePreview&&<div className="dc-pending-load" data-no-translate data-load-state="editing" role="status">
     {english?'Check the effort target before using this load.':'יש לבדוק את יעד המאמץ לפני שימוש במשקל הזה.'}
    </div>}
-   {pendingLoad&&<PendingSetLoad assessment={pendingLoad} deviceOnly={syncBlocked} disabled={entryBusy||hasOtherDraft||!!recovered&&!stalePreview} onRefresh={()=>{if(active&&(stalePreview||!recoveryConflict.current))recalculateDraft(draft,true);}}/>}
+   {pendingLoad&&<PendingSetLoad assessment={pendingLoad} deviceOnly={syncBlocked} disabled={entryBusy||hasOtherDraft||!!recovered&&!stalePreview} onRefresh={refreshPendingLoad}/>}
    {deload&&<TrainingDeload signal={deload} scale={item.effortScale}/>}
    {opening&&<SessionOpeningLoad trend={opening} scale={item.effortScale} disabled={entryBusy||hasOtherDraft||!!recovered||controller.auth!=='ready'} onApply={()=>{if(!active||dirty||hasOtherDraft||recovered||entryBusy)return;const fresh=sessionOpeningLoad(item,active,controller.feed.history);if(fresh.weight!==null&&fresh.weight===opening.weight)editDraft({...draft,weight:fresh.weight,weightSource:'manual'});}}/>}
    {previous&&previous.amount!==null&&previous.weight!==null&&<p className="set-previous-performance">ביצוע קודם: <bdi dir="ltr">{item.unit==='reps'?`${number(fromKg(previous.weight??0,displayUnit))} ${displayUnit}${item.load?.basis==='per-side'?' לכל צד':''} × ${previous.amount}`:`${previous.amount} ${unitLabels[item.unit]}`}{previous.actualRpe!=null?` · ${effortName(item.effortScale)} ${effortValue(previous.actualRpe,item.effortScale)}`:""}</bdi></p>}
