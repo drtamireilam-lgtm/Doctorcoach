@@ -281,8 +281,8 @@ try{
    await full.close();
    console.log('PASS quota-limited login and logout, overlapping send blocked',engine,lang,width);
   }
-  // Simulate a rollback with a newer local database. A real VersionError
-  // must not strand an authenticated user or silently bypass a failed read.
+  // A rollback can leave a higher IndexedDB version with the same
+  // lease store. Verify coordination before and after the other tab releases.
   const newer=await mobile();
   newer.setDefaultTimeout(10000);
   await newer.setExtraHTTPHeaders({'cf-connecting-ip':lang==='he'?'192.0.2.61':'192.0.2.62'});
@@ -295,10 +295,40 @@ try{
   const rollbackSuccessor='rollback-successor-'+lang+'@example.test';
   await device.bringToFront();
   await device.goto(url+'&fresh=1');
+  const setBusy=busy=>staleExit.evaluate(flag=>new Promise((resolve,reject)=>{
+   const open=indexedDB.open('dc-auth-cookies-v1',2);
+   open.onerror=()=>reject(open.error);
+   open.onsuccess=()=>{
+    const db=open.result,tx=db.transaction('writes','readwrite');
+    const writes=tx.objectStore('writes');
+    if(flag)writes.add({owner:'other',until:Date.now()+60000},'active');
+    else writes.delete('active');
+    tx.oncomplete=()=>{db.close();resolve();};
+    tx.onabort=()=>{db.close();reject(tx.error);};
+   };
+  }),busy);
+  await setBusy(true);
+  const authWrites=[];
+  device.on('request',req=>{
+   const path=new URL(req.url()).pathname;
+   if(['/auth/send','/auth/verify'].includes(path))authWrites.push(path);
+  });
+  await device.locator('#email-form button:enabled').waitFor();
+  await device.locator('[name=email]').fill(rollbackSuccessor);
+  await device.locator('#email-form button').tap();
+  await device.locator('#message').filter({hasText:/./}).waitFor();
+  assert.deepEqual(authWrites,[]);
+  const notice=await device.locator('#message').innerText();
+  await setBusy(false);
   await signInAs(rollbackSuccessor,device);
+  assert.match(notice,lang==='he'?/בלשונית אחרת/:/another tab/);
+  assert.deepEqual(authWrites,['/auth/send','/auth/verify']);
+  console.log('PASS compatible higher database version, busy then one login',engine,lang,width);
+  // A database without the expected store must still fail closed.
   await device.goto(origin+'/auth/signout?lang='+lang);
   await device.evaluate(()=>new Promise((resolve,reject)=>{
-   const upgrade=indexedDB.open('dc-auth-cookies-v1',2);
+   const upgrade=indexedDB.open('dc-auth-cookies-v1',3);
+   upgrade.onupgradeneeded=()=>{upgrade.transaction.objectStore('writes').name='other';};
    upgrade.onsuccess=()=>{upgrade.result.close();resolve();};
    upgrade.onerror=()=>reject(upgrade.error);
   }));
@@ -333,7 +363,7 @@ try{
   assert.equal(await sessionStatus(),401);
   assert.deepEqual(exits,['/auth/revoke-session']);
   await newer.close();
-  console.log('PASS storage version mismatch, explicit server sign-out',engine,lang,width);
+  console.log('PASS storage schema mismatch, explicit server sign-out',engine,lang,width);
   // Hold server-only revocation until another tab signs in. The old
   // response must neither clear its cookies nor display the new identity.
   const limited=await mobile();
@@ -370,7 +400,7 @@ try{
   });
   const successor='successor-'+lang+'@example.test';
   heldCallback={path:'/auth/revoke-session',accepted:Promise.withResolvers(),release:Promise.withResolvers()};
-  let revokeTimer;
+  let revokeTimer,freshPage;
   try{
    await leave.locator('#logout:enabled').tap();
    const timeout=new Promise((_,reject)=>{revokeTimer=setTimeout(()=>reject(new Error('Server revocation missing')),10000);});
@@ -380,13 +410,16 @@ try{
    await account.goto(url+'&fresh=1');
    await signInAs(successor,account);
    assert.equal(await session(),successor);
+   // Observe the redirect before the held response is released. The tab
+   // may already be navigating by the time it returns to the foreground.
+   freshPage=leave.waitForURL(u=>u.pathname==='/auth/signin'&&u.searchParams.get('fresh')==='1',{waitUntil:'commit'});
   }finally{
    clearTimeout(revokeTimer);
    heldCallback.release.resolve();
    heldCallback=undefined;
   }
   await leave.bringToFront();
-  await leave.waitForURL(u=>u.pathname==='/auth/signin'&&u.searchParams.get('fresh')==='1');
+  await freshPage;
   await leave.locator('#email-form button:enabled').waitFor();
   assert.equal(await leave.locator('[name=email]').inputValue(),'');
   assert.ok(!(await leave.locator('body').innerText()).includes(successor));

@@ -1350,7 +1350,7 @@ for(const mode of ['held','absent','stale','pending','lost','busy','occupied','u
  const quota=Object.assign(new Error('full'),{name:'QuotaExceededError'});
  const globals={crypto:globalThis.crypto,navigator:{},indexedDB:{open(){
   opens++;
-  const read={result:mode==='occupied'?{until:Date.now()+60000}:undefined};
+  const read={result:mode==='occupied'?{owner:'other',until:Date.now()+60000}:undefined};
   const store={get:()=>read,put(){writes++;}};
   const tx={objectStore:()=>store,error:mode==='other error'?new Error('unavailable'):quota};
   const req={result:{transaction:()=>tx,close(){}}};
@@ -1428,4 +1428,34 @@ for(const outcome of ['confirmed','changed','pending','lost','busy'])test('manua
   assert.equal(page.nodes.get('logout').hidden,outcome==='changed');
   assert.match(page.nodes.get('message').textContent,outcome==='changed'?/changed/:outcome==='pending'?/pending/:/not confirmed/);
  }
+});
+
+for(const mode of ['compatible','busy','long lease','key path','auto increment','unknown lease','read denied'])test('email sign-in with newer browser database, '+mode,async()=>{
+ const changes=[];
+ const busy=mode==='busy'||mode==='long lease';
+ let active=mode==='unknown lease'?{expires:1}:undefined;
+ if(busy)active={owner:'another',until:Date.now()+(mode==='busy'?60000:120000)};
+ const globals={crypto:globalThis.crypto,indexedDB:{open(name,version){
+  assert.equal(name,'dc-auth-cookies-v1');
+  const req={result:{version:2,close(){},transaction(){
+   if(mode==='read denied')throw new DOMException('Denied','SecurityError');
+   const read={result:active};
+   const store={keyPath:mode==='key path'?'id':null,autoIncrement:mode==='auto increment',
+    get:()=>read,put(value){active=value;changes.push('claim');},delete(){active=undefined;changes.push('release');}};
+   const tx={objectStore:()=>store};
+   queueMicrotask(()=>{read.onsuccess?.();tx.oncomplete?.();});
+   return tx;
+  }}};
+  queueMicrotask(()=>{
+   if(version===1){req.error=new DOMException('Older version','VersionError');req.onerror();}
+   else req.onsuccess();
+  });
+  return req;
+ }}};
+ const page=await ui({english:true,globals,responses:{'/auth/send':{sent:true,challengeContext:'test'}}});
+ await page.event('email-form','submit');
+ const allowed=mode==='compatible';
+ assert.equal(page.calls.filter(([p])=>p==='/auth/send').length,allowed?1:0);
+ assert.deepEqual(changes,allowed?['claim','release']:[]);
+ if(!allowed)assert.match(page.nodes.get('message').textContent,busy?/another tab/:/browser storage/);
 });

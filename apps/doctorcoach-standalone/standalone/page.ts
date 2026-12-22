@@ -16,14 +16,21 @@ const sessionNotifier=`function notifySessionChange(signal){
 const cookieLock=`function changeLease(db,owner){
   return new Promise((resolve,reject)=>{
    const tx=db.transaction('writes','readwrite');
-   const store=tx.objectStore('writes'),read=store.get('active');
+   const store=tx.objectStore('writes');
+   if(store.keyPath!=null||store.autoIncrement)throw Error('Incompatible lease store');
+   const read=store.get('active');
    let claimed;
    read.onsuccess=()=>{
+    const lease=read.result;
+    if(lease!==undefined&&(typeof lease?.owner!=='string'||!Number.isFinite(lease.until))){
+     reject(Error('Unknown lease format'));
+     return;
+    }
     if(owner){
-     if(read.result?.owner===owner)store.delete('active');
+     if(lease?.owner===owner)store.delete('active');
     }else{
      const now=Date.now();
-     if(read.result?.until>now&&read.result.until<=now+90000)return;
+     if(lease?.until>now&&(db.version>1||lease.until<=now+90000))return;
      // Older mobile engines can lack both randomUUID and Web Locks.
      claimed=crypto.getRandomValues(new Uint32Array(4)).join('-');
      store.put({owner:claimed,until:now+90000},'active');
@@ -47,7 +54,9 @@ const cookieLock=`function changeLease(db,owner){
  function openLeaseDB(){
   return new Promise((resolve,reject)=>{
    if(!globalThis.indexedDB){resolve(null);return;}
-   const req=indexedDB.open('dc-auth-cookies-v1',1);
+   // The database name identifies the lease protocol. A compatible
+   // schema upgrade must not lock older tabs out after a rollback.
+   const req=indexedDB.open('dc-auth-cookies-v1');
    let expired=false;
    const timer=setTimeout(()=>{expired=true;reject(Error());},2500);
    req.onupgradeneeded=()=>req.result.createObjectStore('writes');
@@ -66,7 +75,7 @@ const cookieLock=`function changeLease(db,owner){
   }catch(error){
    db?.close();
    // Private browsing may disable storage altogether.
-   return error?.name==='SecurityError'?run():busy('storage');
+   return !db&&error?.name==='SecurityError'?run():busy('storage');
   }
   if(!db)return run();
   if(owner===null){db.close();return webLocked?run():busy('quota');}
