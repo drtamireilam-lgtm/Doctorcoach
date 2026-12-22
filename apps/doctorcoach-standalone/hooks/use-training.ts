@@ -26,7 +26,7 @@ class WorkspaceRestricted extends ApiError {
   constructor(){super('אין הרשאה לבקשה זו.',403);}
 }
 const connectionLost=()=>new ApiError('אין חיבור לשרת. השינוי לא אושר; בדקו את החיבור ונסו שוב.', 0);
-async function trainingResponse<T>(url: string, method = 'GET', body?: unknown, timeoutMs=15000,expectedOwner?:string) {
+async function trainingResponse<T>(url: string, method = 'GET', body?: unknown, timeoutMs=15000,expectedOwner?:string,readSignal?:AbortSignal) {
   let response: Response;
   // The client uses its own localized 401 message. WebKit can buffer the
   // entire error body before exposing the status to Fetch.
@@ -35,7 +35,10 @@ async function trainingResponse<T>(url: string, method = 'GET', body?: unknown, 
     headers['Content-Type']='application/json';
     if(expectedOwner)headers['X-DC-Training-Owner']=encodeURIComponent(expectedOwner);
   }
-  try { response = await fetch(url, { method, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs), headers, body: body ? JSON.stringify(body) : undefined }); }
+  try {
+    const signal=readSignal??AbortSignal.timeout(timeoutMs);
+    response = await fetch(url, { method, cache: 'no-store', signal, headers, body: body ? JSON.stringify(body) : undefined });
+  }
   catch { throw connectionLost(); }
   const signedOut=response.status===401?apiResponseFailure(response,false):null;
   if(signedOut||(response.status===403&&response.headers.get('X-DC-Workspace-Restricted')==='1')){
@@ -83,15 +86,21 @@ function verifiedTraining(data:TrainingBootstrap):TrainingBootstrap{
 }
 /** Use one private request normally. Only a missing read route permits
  * the split reads, and each must identify the same authenticated owner. */
-async function requestBootstrap(deadline:number,previousOwner?:string):Promise<TrainingBootstrap>{
- try{return verifiedTraining(await request<TrainingBootstrap>('/api/training/bootstrap','GET',undefined,deadline));}
+async function requestBootstrap(deadline:number,previousOwner?:string,controller?:AbortController):Promise<TrainingBootstrap>{
+ // Keep the deadline active for pending sibling GETs and denial bodies even
+ // when a fallback request has already ended the account check.
+ const timeout=AbortSignal.timeout(deadline);
+ if(controller)timeout.addEventListener('abort',()=>controller.abort(),{once:true});
+ const signal=controller?.signal??timeout;
+ const get=<T>(url:string)=>trainingResponse<T>(url,'GET',undefined,deadline,undefined,signal);
+ try{return verifiedTraining((await get<TrainingBootstrap>('/api/training/bootstrap')).value);}
  catch(error){
   if(!(error instanceof ApiError)||![404,405].includes(error.status))throw error;
  }
  let marker:string|undefined;
  let failure:unknown;
  async function part<T>(url:string,ownerOf?:(value:T)=>string|undefined){
-  const response=await trainingResponse<T>(url,'GET',undefined,deadline).catch(error=>{
+  const response=await get<T>(url).catch(error=>{
    // A fast disconnect must not hide another read's denial or account change.
    if(error instanceof ApiError&&[401,403].includes(error.status))throw accountChanged();
    failure??=error;
@@ -205,6 +214,7 @@ export function useTraining() {
   const setConnection=useCallback((value:boolean)=>{offlineRef.current=value;setOffline(value);},[]);
   const replaceQueue=useCallback((value:QueuedSet[])=>{queueRef.current=value;setQueuedSets(value);},[]);
   const refreshInProgress=useRef(false);
+  const bootstrapRead=useRef<AbortController|null>(null);
   const reconnectCount=useRef(0);
   const suspended=useRef(false);
   const [resumeStatus,setResumeStatus]=useState<'checking'|'retry'|null>(null);
@@ -277,7 +287,14 @@ export function useTraining() {
     const load=async(allowReplayRecovery:boolean):Promise<boolean>=>{
       const deadline=offlineRef.current?3500:15000;
       const beforeRead=reconnectCount.current;
-      const read=()=>requestBootstrap(deadline,currentServer.current.ownerId);
+      const read=async()=>{
+        // Keep one cancellation boundary and timeout for the whole read,
+        // including the four compatibility GETs on older servers.
+        const controller=typeof AbortController!=='undefined'?new AbortController():null;
+        bootstrapRead.current=controller;
+        try{return await requestBootstrap(deadline,currentServer.current.ownerId,controller??undefined);}
+        finally{bootstrapRead.current=null;}
+      };
       // The online event may arrive before the first GET rejects, when there
       // is no active workout yet to trigger offline recovery. Retry only the read.
       const {program:p,feed:rawFeed,logs,favorites:loadedFavorites}=await read().catch(error=>{
@@ -426,8 +443,10 @@ export function useTraining() {
         return;
       }
       if(wasSuspended){
-        // Discard the stale read. Keep its lock until finally so replay stays serial.
+        // Invalidate before aborting so cancellation cannot enable offline access.
+        // Only interrupt bootstrap GETs. In-flight writes must settle in order.
         ++refreshSequence.current;
+        bootstrapRead.current?.abort();
         setResumePending(true);
       }
     };

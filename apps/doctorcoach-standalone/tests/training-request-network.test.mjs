@@ -31,6 +31,28 @@ test('initial training data uses one uncached authenticated GET rather than four
  assert.deepEqual(await request.bootstrap(15000),value);
  assert.deepEqual(calls,[{url:'/api/training/bootstrap',method:'GET',cache:'no-store'}]);
 });
+for(const reason of ['resume','timeout'])test('cancel all four fallback reads without cancelling a save on '+reason,async()=>{
+ const deadline=new AbortController();
+ const controller=new AbortController(),started=Promise.withResolvers(),saved=Promise.withResolvers(),pending=[];
+ let write;
+ const r=fixture(async(url,init)=>{
+  if(init.method==='PATCH'){write=init.signal;return saved.promise;}
+  if(url==='/api/training/bootstrap')return Response.json({}, {status:405});
+  pending.push(init.signal);
+  if(pending.length===4)started.resolve();
+  return new Promise((_,reject)=>init.signal.addEventListener('abort',()=>reject(init.signal.reason),{once:true}));
+ },ms=>ms===3500?deadline.signal:AbortSignal.timeout(ms));
+ const result=r.bootstrap(3500,'first',controller);
+ await started.promise;
+ const save=r('/api/training','PATCH',{action:'set'});
+ if(reason==='timeout')deadline.abort();else controller.abort();
+ assert.ok(pending.every(signal=>signal.aborted));
+ assert.equal(write.aborted,false);
+ saved.resolve(Response.json({ok:true}));
+ await assert.rejects(result,e=>e.status===0);
+ assert.equal((await save).ok,true);
+});
+
 test('compatibility retries only a missing read route, never denial, timeout or backend failure',async()=>{
  const legacy={'/api/program':{items:[]},'/api/training':{ownerId:'synthetic'},'/api/logs':{logs:[]},'/api/favorites':{favorites:['bench']}},calls=[];
  const request=fixture(async(url)=>{calls.push(url);return url==='/api/training/bootstrap'?Response.json({error:'missing'},{status:404}):Response.json(legacy[url],{headers:{'X-DC-Training-Owner':'synthetic'}});});

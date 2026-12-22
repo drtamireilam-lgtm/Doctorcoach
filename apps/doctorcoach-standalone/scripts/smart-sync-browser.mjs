@@ -316,9 +316,9 @@ try{
  assert.equal(reads,beforeResume+3);
  assert.equal(writes,3);
  assert.equal(await reload.locator('.set-line').count(),0);
- // Hold a valid read across suspension, then expire the synthetic session.
+ // Hold a valid read across suspension, with and without session expiry.
  // The pre-suspension read must not repopulate the signed-out workout.
- for(const boundary of ['pagehide','pageshow','focus','refocus']){
+ for(const boundary of ['same account','visibility','pagehide','pageshow','focus','refocus']){
   const initialReads=reads;
   denied=false;
   assert.equal(await reload.evaluate(()=>window.__sync.refresh()),true);
@@ -336,28 +336,38 @@ try{
    else window.__oldRead=window.__sync.refresh();
   },boundary);
   assert.equal(await intercepted,200);
-  denied=true;
-  await reload.evaluate(boundary=>{
+  denied=boundary!=='same account';
+  // A stale request can stay stuck on the previous mobile connection.
+  // Require a new session check while that response is still withheld.
+  const revalidated=reload.waitForResponse(r=>new URL(r.url()).pathname==='/api/training/bootstrap'&&r.status()===(denied?401:200),{timeout:5000});
+  const covered=await reload.evaluate(boundary=>{
+   if(boundary==='visibility'||boundary==='same account'){
+    for(const value of ['hidden','visible']){
+     Object.defineProperty(document,'visibilityState',{configurable:true,value});
+     document.dispatchEvent(new Event('visibilitychange'));
+    }
+    delete document.visibilityState;
+    return window.__sync.resumeStatus;
+   }
    if(boundary==='focus'||boundary==='refocus'){
     if(boundary==='refocus')window.dispatchEvent(new Event('blur'));
     window.dispatchEvent(new Event('focus'));
-    return;
+    return window.__sync.resumeStatus;
    }
    if(boundary==='pagehide')window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
    window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+   return window.__sync.resumeStatus;
   },boundary);
-  assert.equal(await reload.evaluate(()=>window.__sync.resumeStatus),'checking');
-  // The old request can release its lock before React runs the pending
-  // foreground effect. Wait for the new authorization result, not the idle gap.
-  const revalidated=reload.waitForResponse(r=>new URL(r.url()).pathname==='/api/training/bootstrap'&&r.status()===401);
-  release();
+  try{await revalidated;}finally{release();}
+  assert.equal(covered,'checking');
   if(boundary!=='refocus')assert.equal(await reload.evaluate(()=>window.__oldRead),false,'stale response accepted after '+boundary);
-  await revalidated;
-  await reload.waitForFunction(()=>window.__sync.auth==='required'&&!window.__sync.busy,null,{timeout:5000});
+  await reload.waitForFunction(auth=>window.__sync.auth===auth&&!window.__sync.busy,denied?'required':'ready',{timeout:5000});
   assert.equal(reads,initialReads+3);
+  console.log('PASS: revalidated before the stale workout read finished',boundary,language);
   assert.equal(await reload.evaluate(()=>window.__sync.resumeStatus),null);
   assert.equal(writes,3);
-  assert.equal(await reload.evaluate(()=>window.__sync.feed.active),null);
+  assert.equal(await reload.evaluate(()=>window.__sync.feed.active?.id??null),denied?null:started.id);
+  assert.equal(await reload.evaluate(()=>window.__sync.offline),false);
  }
  // Start a separate workout on the same disposable store. No audio or provider.
  const old=(await f.training.feed(client.userId)).active;
