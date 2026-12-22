@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {chromium,webkit,expect} from '@playwright/test';
 import {activityStore} from '../lib/activity-store.ts';
+import {CONSENT_REVISION} from '../lib/intake.ts';
 
 const require=createRequire(import.meta.url),workerRequire=createRequire(require.resolve('wrangler/package.json'));
 const {build}=workerRequire('esbuild'),{Miniflare}=workerRequire('miniflare');
@@ -29,6 +30,8 @@ try{
  const origin='http://127.0.0.1:'+server.address().port,db=await mf.getD1Database('DB');
  // Only the synthetic activity schema is opened, never a remote database.
  for(const statement of (await readFile(new URL('../drizzle/0056_activity.sql',import.meta.url),'utf8')).split(';').map(s=>s.trim()).filter(Boolean))await db.prepare(statement).run();
+ await db.prepare('CREATE TABLE user_consents(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,consent_id TEXT NOT NULL,revision TEXT NOT NULL,accepted INTEGER NOT NULL,created_at TEXT NOT NULL)').run();
+ const grantConsent=async user=>{for(const id of ['terms','privacy','health','team'])await db.prepare('INSERT INTO user_consents VALUES(?,?,?,?,1,?)').bind(user.userId+'-'+id,user.userId,id,CONSENT_REVISION,'2026-01-01').run();};
  const store=activityStore(db),executablePath=process.env.CARDIO_CHROMIUM_PATH;
  const browserType=process.env.STEPS_FOREGROUND_BROWSER==='webkit'?webkit:chromium;
  browser=await browserType.launch({headless:true,...(executablePath?{executablePath}:{})});
@@ -44,6 +47,7 @@ try{
  for(const scenario of scenarios){
   const user={userId:'synthetic-'+scenario.id,email:scenario.id+'@example.test'},posts=[],errors=[],external=[];
   const {platform,language,status,days,existing,offlineRetry}=scenario;let failedSync=false;
+  await grantConsent(user);
   if(existing){
    const c=(await store.mutate(user,{action:'connect',accountScope:user.userId,consent:true,platform:'healthkit',timezone:'Asia/Jerusalem'})).connection;
    await store.mutate(user,{action:'sync',accountScope:user.userId,connectionId:c.id,generation:c.generation,revision:1,timezone:'Asia/Jerusalem',days:[osDay('healthkit',123)]});
@@ -121,7 +125,7 @@ try{
  for(const transition of ['account-switch','session-expiry','permission-loss','stale-account-post']){
   const first={userId:'synthetic-first-'+transition,email:'first-'+transition+'@example.test'};
   const second={userId:'synthetic-second-'+transition,email:'second-'+transition+'@example.test'};
-  for(const [u,target] of [[first,1234],[second,5678]])await store.mutate(u,{action:'goal',accountScope:u.userId,dailyTarget:target,weeklyTarget:null,version:0});
+  for(const [u,target] of [[first,1234],[second,5678]]){await grantConsent(u);await store.mutate(u,{action:'goal',accountScope:u.userId,dailyTarget:target,weeklyTarget:null,version:0});}
   const historical=osDay('healthkit',4321);
   const c=(await store.mutate(first,{action:'connect',accountScope:first.userId,consent:true,platform:'healthkit',timezone:historical.timezone})).connection;
   await store.mutate(first,{action:'sync',accountScope:first.userId,connectionId:c.id,generation:c.generation,revision:1,timezone:historical.timezone,days:[historical]});
@@ -158,9 +162,12 @@ try{
    if(transition==='stale-account-post'){
     user=second;await page.getByRole('button',{name:'Save goal',exact:true}).click();
    }else{
-    denied=transition==='session-expiry'?401:403;
-    if(transition==='permission-loss')await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-    else await page.getByRole('button',{name:'Refresh data'}).click();
+    if(transition==='permission-loss'){
+     // Actual backend consent withdrawal, not a mocked HTTP denial. The
+     // next visible native refresh must be refused at persistence time.
+     await db.prepare("UPDATE user_consents SET accepted=0 WHERE user_id=? AND consent_id='health'").bind(first.userId).run();
+     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    }else{denied=401;await page.getByRole('button',{name:'Refresh data'}).click();}
    }
    await page.getByRole('alert').waitFor();
    await expect(goal).toHaveCount(0);
@@ -176,7 +183,8 @@ try{
   await expect(page.getByLabel('Coach account email')).toHaveValue('');
   await expect(consent).not.toBeChecked();await expect(connect).toBeDisabled();
   await expect.poll(()=>native.some(n=>n.command==='invalidate'&&n.accountScope===first.userId)).toBe(true);
-  assert.equal(posts.length,beforePosts+(transition==='stale-account-post'?1:0));
+  assert.equal(posts.length,beforePosts+(['stale-account-post','permission-loss'].includes(transition)?1:0));
+  if(transition==='permission-loss'){assert.equal(posts.at(-1).action,'sync');assert.equal(posts.at(-1).accountScope,first.userId);}
   if(transition==='stale-account-post'){assert.equal(posts.at(-1).accountScope,first.userId);assert.equal(posts.at(-1).dailyTarget,9999);}
   assert.deepEqual(await store.feed(first),before);assert.equal((await store.feed(second)).goal.dailyTarget,5678);
   assert.deepEqual(errors,[]);await context.close();
@@ -186,6 +194,7 @@ try{
  // private historical data even though no native sync can run.
  {
   const user={userId:'synthetic-pwa',email:'pwa@example.test'},day=osDay('health_connect',2222);
+  await grantConsent(user);
   const c=(await store.mutate(user,{action:'connect',accountScope:user.userId,consent:true,platform:'health_connect',timezone:day.timezone})).connection;
   await store.mutate(user,{action:'sync',accountScope:user.userId,connectionId:c.id,generation:c.generation,revision:1,timezone:day.timezone,days:[day]});
   const before=await store.feed(user),context=await browser.newContext(),page=await context.newPage();

@@ -1,4 +1,4 @@
-import {healthConsentGuard} from './consent-server.ts';
+import {healthConsentGuard,requireHealthConsent} from './consent-server.ts';
 import {fail,record,integer,timezone,parseDays,requireNativeReportingWindow,localDate,type ActivityFeed,type ActivityDay,type ActivityPlatform} from './activity.ts';
 type User={userId:string;email:string};
 type Row={id:string;platform:ActivityPlatform;status:string;timezone:string;last_sync_at:string|null;version:number;generation:string;revision:number;enabled:number;payload_json:string;daily_target:number|null;weekly_target:number|null;coach_email:string;steps:number;cardio:number;heart_rate:number;effective_at:string};
@@ -27,9 +27,50 @@ export function activityStore(db:D1Database){
  const relationship=(owner:string,email:string,viewerId?:string)=>{const consent=healthConsentGuard(owner);return {sql:`(EXISTS(SELECT 1 FROM care_connections c JOIN care_staff s ON s.email=c.staff_email WHERE c.client_id=? AND c.staff_email=? AND c.active=1 AND c.scope='care' AND s.active=1 AND s.role='coach') OR EXISTS(SELECT 1 FROM workspace_clients m JOIN coach_workspaces w ON w.id=m.workspace_id WHERE m.client_id=? AND m.state='active' AND w.owner_email=? ${viewerId?'AND w.owner_id=?':''} AND w.state='active' AND w.license_until>strftime('%Y-%m-%dT%H:%M:%fZ','now'))) AND ${consent.sql}`,args:[owner,email.toLowerCase(),owner,email.toLowerCase(),...(viewerId?[viewerId]:[]),...consent.args]};};
  async function allowed(user:User,owner:string){if(user.userId===owner)return;const g=relationship(owner,user.email,user.userId);const row=await db.prepare(`SELECT 1 FROM activity_shares WHERE owner_id=? AND coach_email=? AND steps=1 AND ${g.sql}`).bind(owner,user.email.toLowerCase(),...g.args).first();if(!row)fail('Activity access denied',403);}
  async function feed(user:User,owner=user.userId):Promise<ActivityFeed>{await allowed(user,owner);const c=await db.prepare('SELECT * FROM activity_connections WHERE owner_id=? ORDER BY enabled DESC,created_at DESC,id DESC LIMIT 1').bind(owner).first<Row>();const rows=c?.enabled?await db.prepare('SELECT payload_json FROM activity_step_days WHERE owner_id=? AND connection_id=? AND generation=? ORDER BY activity_date DESC,revision DESC').bind(owner,c.id,c.generation).all<Row>():{results:[]};const dates=new Set<string>();const days=rows.results.map(r=>JSON.parse(r.payload_json) as ActivityDay).filter(d=>{if(dates.has(d.date))return false;dates.add(d.date);return true;}).slice(0,35).map((d,i,all)=>({...d,...(all.some((other,j)=>Math.abs(i-j)===1&&other.timezone!==d.timezone)?{boundaryChange:true}:{})}));const goalRows=await db.prepare('SELECT * FROM activity_step_goals WHERE owner_id=? ORDER BY version').bind(owner).all<Row>();const g=goalRows.results.at(-1);const shares=user.userId===owner?(await db.prepare('SELECT * FROM activity_shares WHERE owner_id=?').bind(owner).all<Row>()).results:[];await allowed(user,owner);const today=localDate(Date.now(),c?.timezone??'UTC'),cutoff=new Date(Date.parse(today+'T00:00:00Z')-6*86400000).toISOString().slice(0,10);const observed:ActivityDay[]=[];for(const d of days.filter(d=>d.date>=cutoff&&d.date<=today&&d.steps!==null)){if(!observed.some(other=>d.startAt<other.endAt&&d.endAt>other.startAt))observed.push(d);}return {accountScope:user.userId,connection:c?{id:c.id,platform:c.platform,status:c.status,timezone:c.timezone,lastSyncAt:c.last_sync_at,version:c.version,generation:c.generation,revision:c.revision}:null,days,goal:g?{dailyTarget:g.daily_target,weeklyTarget:g.weekly_target,version:g.version}:null,goals:goalRows.results.map(g=>({dailyTarget:g.daily_target,weeklyTarget:g.weekly_target,effectiveAt:g.effective_at,version:g.version})),shares:shares.map(s=>({coachEmail:s.coach_email,steps:!!s.steps,cardio:!!s.cardio,heartRate:!!s.heart_rate,version:s.version})),summary:{today:days.find(d=>d.date===today)?.steps??null,weeklyAverage:observed.length?observed.reduce((n,d)=>n+d.steps!,0)/observed.length:null,observedDays:observed.length}};}
- async function mutate(user:User,input:unknown){const p=record(input);if(p.accountScope!==user.userId)fail('Activity account changed',409);const owner=p.action==='goal'&&typeof p.clientId==='string'?p.clientId:user.userId;const now=new Date().toISOString();if(p.action==='connect'){if(p.consent!==true)fail('Explicit activity source consent required');if(p.platform!=='healthkit'&&p.platform!=='health_connect')fail('Invalid platform');const zone=timezone(p.timezone),id=crypto.randomUUID(),generation=crypto.randomUUID();await db.batch([db.prepare("UPDATE activity_connections SET enabled=0,status='disconnected',revoked_at=?,version=version+1 WHERE owner_id=? AND enabled=1").bind(now,owner),db.prepare("INSERT INTO activity_connections(id,owner_id,platform,generation,status,timezone,created_at) VALUES(?,?,?,?,'awaiting_native_permission',?,?)").bind(id,owner,p.platform,generation,zone,now)]);}
+ async function mutate(user:User,input:unknown){const p=record(input);if(p.accountScope!==user.userId)fail('Activity account changed',409);const owner=p.action==='goal'&&typeof p.clientId==='string'?p.clientId:user.userId;const now=new Date().toISOString();if(p.action==='connect'){
+  if(p.consent!==true)fail('Explicit activity source consent required');
+  if(p.platform!=='healthkit'&&p.platform!=='health_connect')fail('Invalid platform');
+  const zone=timezone(p.timezone),id=crypto.randomUUID(),generation=crypto.randomUUID(),consent=healthConsentGuard(owner);
+  await requireHealthConsent(db,owner);
+  // Recheck current app consent inside BOTH statements of the atomic source
+  // rotation. A withdrawn consent must not even disconnect the prior source.
+  await db.batch([
+   db.prepare(`UPDATE activity_connections SET enabled=0,status='disconnected',revoked_at=?,version=version+1 WHERE owner_id=? AND enabled=1 AND (${consent.sql})`).bind(now,owner,...consent.args),
+   db.prepare(`INSERT INTO activity_connections(id,owner_id,platform,generation,status,timezone,created_at) SELECT ?,?,?,?,'awaiting_native_permission',?,? WHERE ${consent.sql}`).bind(id,owner,p.platform,generation,zone,now,...consent.args)
+  ]);
+  if(!await db.prepare('SELECT 1 FROM activity_connections WHERE owner_id=? AND id=? AND generation=? AND enabled=1').bind(owner,id,generation).first()){
+   await requireHealthConsent(db,owner);fail('Connection or consent changed',409);
+  }
+ }
  else if(p.action==='disconnect'){const row=await db.prepare("UPDATE activity_connections SET enabled=0,status='disconnected',revoked_at=?,version=version+1 WHERE owner_id=? AND id=? AND generation=? RETURNING id").bind(now,owner,p.connectionId,p.generation).first();if(!row)fail('Connection changed',409);}
- else if(p.action==='sync'){const c=await db.prepare('SELECT * FROM activity_connections WHERE owner_id=? AND id=? AND generation=? AND enabled=1').bind(owner,p.connectionId,p.generation).first<Row>();if(!c)fail('Connection revoked or changed',409);const revision=integer(p.revision,1,2147483647),days=parseDays(p.days,c.platform as ActivityPlatform),currentTimezone=p.timezone===undefined?c.timezone:timezone(p.timezone);if(p.timezone!==undefined)requireNativeReportingWindow(days,currentTimezone);const payload=JSON.stringify({timezone:currentTimezone,days});if(revision<c.revision||revision===c.revision&&c.payload_json!==payload)fail('Activity revision conflict',409);const gate='EXISTS(SELECT 1 FROM activity_connections WHERE owner_id=? AND id=? AND generation=? AND enabled=1 AND revision=? AND payload_json=?)',args=[owner,c.id,c.generation,revision,payload],fresh=stepObservationFreshnessGuard(JSON.stringify(days),currentTimezone);await db.batch([db.prepare(`UPDATE activity_connections SET revision=?,payload_json=?,last_sync_at=?,status=?,timezone=?,version=version+1 WHERE owner_id=? AND id=? AND generation=? AND enabled=1 AND revision<? AND (${fresh.sql})`).bind(revision,payload,now,days.some(d=>d.steps!==null)?'connected':'no_readable_data',currentTimezone,owner,c.id,c.generation,revision,...fresh.args),...days.map(d=>db.prepare(`INSERT INTO activity_step_days(owner_id,connection_id,generation,activity_date,timezone,payload_json,revision) SELECT ?,?,?,?,?,?,? WHERE ${gate} ON CONFLICT(owner_id,connection_id,generation,activity_date,timezone) DO UPDATE SET payload_json=excluded.payload_json,revision=excluded.revision`).bind(owner,c.id,c.generation,d.date,d.timezone,JSON.stringify(d),revision,...args))]);const accepted=await db.prepare(`SELECT 1 WHERE ${gate}`).bind(...args).first();if(!accepted)fail('Activity revision or consent changed',409);}
+ else if(p.action==='sync'){
+  await requireHealthConsent(db,owner);
+  const consent=healthConsentGuard(owner);
+  const c=await db.prepare('SELECT * FROM activity_connections WHERE owner_id=? AND id=? AND generation=? AND enabled=1').bind(owner,p.connectionId,p.generation).first<Row>();
+  if(!c)fail('Connection revoked or changed',409);
+  const revision=integer(p.revision,1,2147483647),days=parseDays(p.days,c.platform as ActivityPlatform),currentTimezone=p.timezone===undefined?c.timezone:timezone(p.timezone);
+  if(p.timezone!==undefined)requireNativeReportingWindow(days,currentTimezone);
+  // Unreadable does not mean measured zero or successful collection. The
+  // separate version-checked read-status action preserves previous totals.
+  if(!days.some(d=>d.steps!==null))fail('No readable activity steps',409);
+  const payload=JSON.stringify({timezone:currentTimezone,days});
+  if(revision<c.revision||revision===c.revision&&c.payload_json!==payload)fail('Activity revision conflict',409);
+  const gate=`EXISTS(SELECT 1 FROM activity_connections WHERE owner_id=? AND id=? AND generation=? AND enabled=1 AND revision=? AND payload_json=?) AND (${consent.sql})`,
+   args=[owner,c.id,c.generation,revision,payload,...consent.args],fresh=stepObservationFreshnessGuard(JSON.stringify(days),currentTimezone);
+  // Recheck the version observed by the server as well as current app consent
+  // and freshness. A consent/source transition during the request cannot be
+  // overwritten by a higher revision. Exact acknowledged retries still work.
+  await db.batch([
+   db.prepare(`UPDATE activity_connections SET revision=?,payload_json=?,last_sync_at=?,status='connected',timezone=?,version=version+1
+      WHERE owner_id=? AND id=? AND generation=? AND enabled=1 AND version=? AND revision<? AND (${fresh.sql}) AND (${consent.sql})`)
+    .bind(revision,payload,now,currentTimezone,owner,c.id,c.generation,c.version,revision,...fresh.args,...consent.args),
+   ...days.map(d=>db.prepare(`INSERT INTO activity_step_days(owner_id,connection_id,generation,activity_date,timezone,payload_json,revision) SELECT ?,?,?,?,?,?,? WHERE ${gate}
+     ON CONFLICT(owner_id,connection_id,generation,activity_date,timezone) DO UPDATE SET payload_json=excluded.payload_json,revision=excluded.revision`)
+    .bind(owner,c.id,c.generation,d.date,d.timezone,JSON.stringify(d),revision,...args))
+  ]);
+  const accepted=await db.prepare(`SELECT 1 WHERE ${gate}`).bind(...args).first();
+  if(!accepted){await requireHealthConsent(db,owner);fail('Activity revision or consent changed',409);}
+ }
  else if(p.action==='read-status'){
   if(!['permission-required','provider-required','unavailable','error','no-readable-data'].includes(p.status as string))fail('Invalid activity read status');
   const version=integer(p.version,1,2147483647);

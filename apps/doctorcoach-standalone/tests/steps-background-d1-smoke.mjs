@@ -134,6 +134,37 @@ try{
   assert.deepEqual(await activity.feed(b.owner),other);
  }
  console.log('Synthetic D1 shared freshness: both platforms, background-to-foreground and reverse stale denial, concurrent winning update, exact replay and owner isolation passed.');
+ // Foreground collection must fail closed on current app consent even
+ // at the actual D1 write boundary, not just an initial application check.
+ for(const platform of ['healthkit','health_connect']){
+  const f=await fixture(platform),other=await activity.feed(b.owner),sample=day(123,'2026-10-24',platform==='health_connect');
+  const p={action:'sync',accountScope:f.owner.userId,connectionId:f.c.id,generation:f.c.generation,revision:1,timezone:'UTC',days:[sample]};
+  const prior=await activity.mutate(f.owner,p);
+  await assert.rejects(activity.mutate(f.owner,{...p,revision:2,days:[{...sample,steps:null}]}),e=>e.status===409);
+  assert.deepEqual(await activity.feed(f.owner),prior);
+  for(const operation of ['connect','sync']){
+   const before=await activity.feed(f.owner);
+   const raced=activityStore({prepare:db.prepare.bind(db),async batch(statements){
+    await db.prepare("UPDATE user_consents SET accepted=0 WHERE user_id=? AND consent_id='health'").bind(f.owner.userId).run();
+    return db.batch(statements);
+   }});
+   const request=operation==='connect'?{action:'connect',accountScope:f.owner.userId,consent:true,platform:platform==='healthkit'?'health_connect':'healthkit',timezone:'UTC'}:
+    {...p,revision:2,days:[{...sample,steps:999}]};
+   await assert.rejects(raced.mutate(f.owner,request),e=>e.status===403);
+   const after=await activity.feed(f.owner);
+   assert.equal(after.connection.id,before.connection.id);assert.equal(after.connection.status,before.connection.status);
+   assert.equal(after.connection.revision,before.connection.revision);assert.equal(after.connection.lastSyncAt,before.connection.lastSyncAt);
+   assert.deepEqual(after.days,before.days);
+   assert.equal((await db.prepare('SELECT COUNT(*) n FROM activity_connections WHERE owner_id=?').bind(f.owner.userId).first()).n,1);
+   await assert.rejects(activity.mutate(f.owner,p),e=>e.status===403);
+   await db.prepare("UPDATE user_consents SET accepted=1 WHERE user_id=? AND consent_id='health'").bind(f.owner.userId).run();
+   await assert.rejects(grants.syncSnapshot(f.grant.token,{revision:2,timezone:'UTC',days:[sample]}),e=>e.status===401);
+  }
+  // After new explicit app consent, a fresh valid zero is a successful read.
+  const updated=await activity.mutate(f.owner,{...p,revision:2,days:[{...sample,steps:0}]});
+  assert.equal(updated.days[0].steps,0);assert.deepEqual(await activity.feed(b.owner),other);
+ }
+ console.log('Synthetic D1 foreground consent: both platforms, atomic connect/sync denial on withdrawal, all-null rejection, old grant revoked, fresh zero after reconsent and owner isolation passed.');
  // A later revision cannot disguise a stale observation or reset the
  // reporting timezone. All reads and writes use this actual local D1.
  for(const stale of [

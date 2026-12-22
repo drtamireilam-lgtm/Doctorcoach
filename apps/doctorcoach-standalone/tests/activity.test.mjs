@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {platform,client,coach,stranger} from './platform-db.mjs';
 import {activityStore} from '../lib/activity-store.ts';
+import {CONSENT_REVISION} from '../lib/intake.ts';
 const day=(steps=10)=>({date:'2026-10-24',timezone:'UTC',startAt:'2026-10-24T00:00:00.000Z',endAt:'2026-10-25T00:00:00.000Z',steps,observedAt:'2026-10-25T00:00:00.000Z',partial:false,method:'healthkit_cumulative',provenance:['apple-health']});
-async function connected(t){const f=platform(t);const s=activityStore(f.db);const feed=await s.mutate(client,{accountScope:client.userId,action:'connect',platform:'healthkit',timezone:'UTC',consent:true});return {...f,s,c:feed.connection};}
-test('explicit consent, missing and observed zero, lower replacement and revision retries',async t=>{const {s,c}=await connected(t);let p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,days:[day(100)]};assert.equal((await s.mutate(client,p)).days[0].steps,100);await s.mutate(client,p);await assert.rejects(()=>s.mutate(client,{accountScope:client.userId,...p,days:[day(101)]}),/revision/i);await assert.rejects(()=>s.mutate(client,{accountScope:client.userId,...p,revision:0}),/revision/i);assert.equal((await s.mutate(client,{accountScope:client.userId,...p,revision:2,days:[day(0)]})).days[0].steps,0);assert.equal((await s.mutate(client,{accountScope:client.userId,...p,revision:3,days:[day(null)]})).days[0].steps,null);});
+async function connected(t){const f=platform(t);for(const user of [client,stranger])for(const id of ['terms','privacy','health','team'])f.sql.prepare('INSERT INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,?,?,1,?)').run(user.userId===client.userId?'fixture-'+id:user.userId+'-'+id,user.userId,id,CONSENT_REVISION,'2026-01-01');const s=activityStore(f.db);const feed=await s.mutate(client,{accountScope:client.userId,action:'connect',platform:'healthkit',timezone:'UTC',consent:true});return {...f,s,c:feed.connection};}
+test('explicit consent, missing and observed zero, lower replacement and revision retries',async t=>{const {s,c}=await connected(t);let p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,days:[day(100)]};assert.equal((await s.mutate(client,p)).days[0].steps,100);await s.mutate(client,p);await assert.rejects(()=>s.mutate(client,{accountScope:client.userId,...p,days:[day(101)]}),/revision/i);await assert.rejects(()=>s.mutate(client,{accountScope:client.userId,...p,revision:0}),/revision/i);assert.equal((await s.mutate(client,{accountScope:client.userId,...p,revision:2,days:[day(0)]})).days[0].steps,0);const missing={...day(null),date:'2026-10-23',startAt:'2026-10-23T00:00:00.000Z',endAt:'2026-10-24T00:00:00.000Z'};const mixed=await s.mutate(client,{...p,revision:3,days:[day(0),missing]});assert.equal(mixed.days.find(d=>d.date===missing.date).steps,null);assert.equal(mixed.days.find(d=>d.date==='2026-10-24').steps,0);});
 test('owner isolation, revocation and source replacement reject queued data',async t=>{const {s,c}=await connected(t);const p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,days:[day()]};await assert.rejects(()=>s.mutate(stranger,{...p,accountScope:stranger.userId}));await s.mutate(client,{accountScope:client.userId,action:'disconnect',connectionId:c.id,generation:c.generation});await assert.rejects(()=>s.mutate(client,p));await s.mutate(client,{accountScope:client.userId,action:'connect',platform:'health_connect',timezone:'UTC',consent:true});await assert.rejects(()=>s.mutate(client,p));assert.equal((await s.feed(client)).days.length,0);});
 test('coach needs current specific scope and relationship, grants versioned',async t=>{const {s,connect,sql}=await connected(t);await connect();await assert.rejects(()=>s.feed(coach,'client'));await s.mutate(client,{accountScope:client.userId,action:'share',coachEmail:coach.email,steps:true,cardio:false,heartRate:false,version:0});assert.ok(await s.feed(coach,'client'));await assert.rejects(()=>s.mutate(client,{accountScope:client.userId,action:'share',coachEmail:coach.email,steps:true,cardio:true,heartRate:false,version:0}));sql.prepare('UPDATE care_connections SET active=0 WHERE staff_email=?').run(coach.email);await assert.rejects(()=>s.feed(coach,'client'));});
 test('consent, goals, platform provenance and exact DST boundaries validated',async t=>{const {s,c}=await connected(t);await assert.rejects(()=>s.mutate(client,{accountScope:client.userId,action:'connect',platform:'healthkit',timezone:'UTC',consent:false}));await s.mutate(client,{accountScope:client.userId,action:'goal',dailyTarget:7000,weeklyTarget:null,version:0});await assert.rejects(()=>s.mutate(client,{accountScope:client.userId,action:'goal',dailyTarget:8000,weeklyTarget:null,version:0}));const p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,days:[{...day(),date:'2026-03-08',timezone:'America/New_York',startAt:'2026-03-08T05:00:00.000Z',endAt:'2026-03-09T04:00:00.000Z',observedAt:'2026-03-09T04:00:00.000Z'}]};await s.mutate(client,p);await assert.rejects(()=>s.mutate(client,{accountScope:client.userId,...p,revision:2,days:[{...p.days[0],endAt:'2026-03-09T05:00:00.000Z'}]}));await assert.rejects(()=>s.mutate(client,{accountScope:client.userId,...p,revision:2,days:[{...p.days[0],method:'health_connect_aggregate'}]}));});
@@ -123,4 +124,65 @@ test('explicit foreground reporting timezone must match all uploaded windows, wi
  }
  const accepted=await s.mutate(client,{...p,revision:2,timezone:ny.timezone,days:[ny]});
  assert.equal(accepted.connection.timezone,ny.timezone);assert.equal(accepted.days[0].steps,200);
+});
+
+// Synthetic only: foreground and native background must honor the same
+// current app consent for collecting/persisting observations. A read failure
+// is status-only and must not look like a successful snapshot.
+test('foreground sync refuses an all-unreadable snapshot without changing history or the last successful sync',async t=>{
+ const {s,c}=await connected(t);
+ const p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,timezone:'UTC',days:[day(null)]};
+ const empty=await s.feed(client);
+ await assert.rejects(s.mutate(client,p),e=>e.status===409);assert.deepEqual(await s.feed(client),empty);
+ const saved=await s.mutate(client,{...p,days:[day(123)]});
+ await assert.rejects(s.mutate(client,{...p,revision:2}),e=>e.status===409);assert.deepEqual(await s.feed(client),saved);
+ const {timezone,...legacy}=p;await assert.rejects(s.mutate(client,{...legacy,revision:2}),e=>e.status===409);
+ assert.deepEqual(await s.feed(client),saved);
+});
+test('foreground connect and sync deny withdrawn app consent; owner can still disconnect and retain history',async t=>{
+ const {s,c,sql,connect}=await connected(t);await connect();
+ const p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,days:[day(123)]};
+ await s.mutate(client,p);
+ sql.prepare("UPDATE user_consents SET accepted=0 WHERE user_id=? AND consent_id='health'").run(client.userId);
+ const before=await s.feed(client),other=await s.feed(stranger);
+ await assert.rejects(s.mutate(client,{...p,revision:2,days:[day(999)]}),e=>e.status===403);
+ await assert.rejects(s.mutate(client,p),e=>e.status===403);
+ await assert.rejects(s.mutate(client,{action:'connect',accountScope:client.userId,consent:true,platform:'health_connect',timezone:'UTC'}),e=>e.status===403);
+ assert.deepEqual(await s.feed(client),before);assert.deepEqual(await s.feed(stranger),other);
+ const disconnected=await s.mutate(client,{action:'disconnect',accountScope:client.userId,connectionId:c.id,generation:c.generation});
+ assert.equal(disconnected.connection.status,'disconnected');assert.equal(sql.prepare('SELECT COUNT(*) n FROM activity_step_days WHERE owner_id=?').get(client.userId).n,1);
+});
+test('foreground collection rechecks app consent at the actual connection and snapshot write boundary',async t=>{
+ for(const operation of ['connect','sync']){
+  const {s,c,sql,db,connect}=await connected(t);await connect();
+  const before=await s.mutate(client,{accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,days:[day(123)]});
+  const raced=activityStore({...db,async batch(statements){
+   sql.prepare("UPDATE user_consents SET accepted=0 WHERE user_id=? AND consent_id='health'").run(client.userId);
+   return db.batch(statements);
+  }});
+  const request=operation==='connect'?{action:'connect',accountScope:client.userId,consent:true,platform:'health_connect',timezone:'UTC'}:
+   {action:'sync',accountScope:client.userId,connectionId:c.id,generation:c.generation,revision:2,days:[day(456)]};
+  await assert.rejects(raced.mutate(client,request),e=>e.status===403);
+  const final=await s.feed(client);assert.equal(final.connection.id,c.id);assert.equal(final.connection.status,before.connection.status);
+  assert.equal(final.connection.revision,before.connection.revision);assert.equal(final.connection.lastSyncAt,before.connection.lastSyncAt);
+  assert.deepEqual(final.days,before.days);assert.equal(sql.prepare('SELECT COUNT(*) n FROM activity_connections WHERE owner_id=?').get(client.userId).n,1);
+ }
+});
+test('foreground delayed snapshot cannot restore access after a newer permission or consent transition during the write',async t=>{
+ for(const transition of ['permission-loss','withdraw-and-reaccept']){
+  const {s,c,db,sql}=await connected(t);
+  const p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,days:[day(123)]};
+  const before=await s.mutate(client,p);
+  const raced=activityStore({...db,async batch(statements){
+   if(transition==='permission-loss')await s.mutate(client,{action:'read-status',accountScope:client.userId,connectionId:c.id,generation:c.generation,version:before.connection.version,status:'no-readable-data'});
+   else for(const accepted of [0,1])sql.prepare("UPDATE user_consents SET accepted=? WHERE user_id=? AND consent_id='health'").run(accepted,client.userId);
+   return db.batch(statements);
+  }});
+  await assert.rejects(raced.mutate(client,{...p,revision:2,days:[day(999)]}),e=>e.status===409);
+  const after=await s.feed(client);assert.equal(after.connection.status,transition==='permission-loss'?'no-readable-data':'connected');
+  assert.equal(after.connection.revision,before.connection.revision);assert.equal(after.connection.lastSyncAt,before.connection.lastSyncAt);
+  assert.deepEqual(after.days,before.days);assert.ok(after.connection.version>before.connection.version);
+  const fresh=await s.mutate(client,{...p,revision:2,days:[day(0)]});
+  assert.equal(fresh.connection.status,'connected');assert.equal(fresh.days[0].steps,0);
+ }
 });

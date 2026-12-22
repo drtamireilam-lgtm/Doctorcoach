@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {readFile} from 'node:fs/promises';
+import {CONSENT_REVISION} from '../lib/intake.ts';
 const require=createRequire(import.meta.url),workerRequire=createRequire(require.resolve('wrangler/package.json'));
 const {Miniflare}=workerRequire('miniflare'),{build}=workerRequire('esbuild');
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -21,6 +22,9 @@ test('activity sync runs in a real local Worker with disposable D1 and owner iso
  // This smoke needs only the new activity schema; no remote or real-user database is opened.
  const migration=await readFile(new URL('../drizzle/0056_activity.sql',import.meta.url),'utf8');
  for(const statement of migration.split(';').map(s=>s.trim()).filter(Boolean))await db.prepare(statement).run();
+ // Minimum actual consent table and synthetic account consent; no remote data.
+ await db.prepare('CREATE TABLE user_consents(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,consent_id TEXT NOT NULL,revision TEXT NOT NULL,accepted INTEGER NOT NULL,created_at TEXT NOT NULL)').run();
+ for(const owner of ['synthetic-owner','synthetic-other'])for(const id of ['terms','privacy','health','team'])await db.prepare('INSERT INTO user_consents VALUES(?,?,?,?,1,?)').bind(owner+'-'+id,owner,id,CONSENT_REVISION,'2026-01-01').run();
  const post=(payload,other=false)=>mf.dispatchFetch('https://fixture.local/'+(other?'?other=1':''),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
  let response=await post({action:'connect',accountScope:'synthetic-owner',consent:true,platform:'healthkit',timezone:'UTC'});assert.equal(response.status,200);const feed=await response.json();
  const end=new Date();end.setUTCHours(0,0,0,0);const start=new Date(end.valueOf()-86400000),observedAt=new Date().toISOString();
@@ -39,6 +43,15 @@ test('activity sync runs in a real local Worker with disposable D1 and owner iso
  const saved=await response.json();assert.equal(saved.days.find(d=>d.date===gap.date).steps,120);
  response=await post({...gapSync,revision:3,days:[{...gap,startAt:'2025-09-07T05:00:00.000Z'}]});assert.equal(response.status,400);
  response=await mf.dispatchFetch('https://fixture.local/');assert.deepEqual(await response.json(),saved);
+ // No readable samples or withdrawn app consent may mutate actual D1.
+ response=await post({...gapSync,revision:3,days:[{...gapSync.days[0],steps:null}]});assert.equal(response.status,409);
+ response=await mf.dispatchFetch('https://fixture.local/');assert.deepEqual(await response.json(),saved);
+ await db.prepare("UPDATE user_consents SET accepted=0 WHERE user_id='synthetic-owner' AND consent_id='health'").run();
+ response=await post({...gapSync,revision:3});assert.equal(response.status,403);
+ response=await post({action:'connect',accountScope:'synthetic-owner',consent:true,platform:'health_connect',timezone:'UTC'});assert.equal(response.status,403);
+ response=await mf.dispatchFetch('https://fixture.local/');assert.deepEqual(await response.json(),saved);
  response=await post({action:'disconnect',accountScope:'synthetic-owner',connectionId:feed.connection.id,generation:feed.connection.generation});assert.equal(response.status,200);
+ response=await post({...sync,revision:3});assert.equal(response.status,403);
+ await db.prepare("UPDATE user_consents SET accepted=1 WHERE user_id='synthetic-owner' AND consent_id='health'").run();
  response=await post({...sync,revision:3});assert.equal(response.status,409);
 });
