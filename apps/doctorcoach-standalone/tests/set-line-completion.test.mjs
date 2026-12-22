@@ -1188,6 +1188,39 @@ for(const mode of ['pending','queued','saved','other exercise','warmup','manual'
  });
 }
 
+for(const mode of ['reps','target','manual','prefix'])test('interrupted local automatic set needs a load check: '+mode,async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const base={weight:105,amount:8,weightSource:'automatic',actualRpe:null,done:false,targetRpe:8};
+ const item={...training.defaultPrescription('bench'),occurrenceId:'a',sets:2,name:'Bench',targetRpe:8,
+  results:[{weight:100,amount:8,actualRpe:6,done:true},base]};
+ const target=mode==='target',manual=mode==='manual',prefix=mode==='prefix';
+ if(prefix)base.weight=97.5;
+ const ctx={ownerId:'owner',sessionId:'s',exerciseId:item.exerciseId,occurrenceId:'a',setIndex:1};
+ const recovered=drafts.makeWorkoutDraft(ctx,base,{...base,amount:target?8:prefix?1:10,targetRpe:target?6:8},
+  undefined,false,undefined,{reviewAmount:!target,reviewTarget:target});
+ const writes=[],controller={auth:'ready',busy:false,feed:{ownerId:'owner',active:{id:'s',items:[item],before:0},history:[]},
+  recoverSetDraft:()=>recovered,patch:async value=>{writes.push(value);return null;}};
+ const render=setLine({effects:true});
+ const draw=()=>{const controls=nodes(render({item,index:1,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+ const submit=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+ draw();await Promise.resolve();
+ assert.equal(submit().disabled,true);
+ await submit().onClick();
+ assert.ok(!draw().some(n=>n.props?.assessment?.recommendation));
+ draw().find(n=>n.props?.['data-check-load-inputs']).props.onClick();
+ assert.equal(submit().disabled,true);
+ t.mock.timers.tick(1500);
+ assert.equal(writes.length,0);
+ const status=draw().find(n=>n.props?.assessment).props;
+ assert.equal(status.assessment.recommendation,prefix?105:100);
+ if(manual)draw().find(n=>n.props?.['data-confirm-performed-load']).props.onClick();
+ else status.onRefresh();
+ assert.equal(submit().disabled,false);
+ await submit().onClick();
+ assert.deepEqual(writes.map(w=>[w.weight,w.weightSource,w.amount,w.targetRpe,w.done]),
+  [[manual||prefix?105:100,manual?'manual':'automatic',target?8:prefix?1:10,target?6:8,true]]);
+});
+
 for(const scenario of ['refresh','keep','manual','reported','unchanged','cleared','conflict','keyboard-reps','keyboard-target','rir',
  'offline conflict','offline keep','offline refresh','offline unchanged','offline manual','offline reported','offline cleared','offline rir',
  'alternate conflict','alternate keep','alternate refresh','alternate manual','alternate reported','alternate unchanged','alternate cleared','alternate rir']){

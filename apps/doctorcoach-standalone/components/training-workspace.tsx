@@ -359,7 +359,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   // The first independent target can apply to every untouched set.
   // Even an open set with a saved actual effort locks its load against earlier corrections.
   // Keep the draft recoverable, including the need to review an interrupted edit.
-  const [review,setReview]=useState<SetDraftReview>({});
+  const [review,setReview]=useState<SetDraftReview & {inputsChecked?:boolean}>({});
   const typingAmount=useRef(false);
   // Keep invalid text on screen, but cache a missing amount for re-entry.
   // Never recover a numeric prefix or let it change the next load.
@@ -500,18 +500,21 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   // elsewhere. Offline status can hide an otherwise compatible estimate.
   // A correction elsewhere can produce the same number for different reps.
   // Check the restored inputs even when the two automatic weights match.
-  const conflictingInputs=autosaveFailure==='recovered-conflict'&&
-    (draft.amount!==saved.amount||draft.targetRpe!==savedTarget);
+  const changedInputs=draft.amount!==saved.amount||draft.targetRpe!==savedTarget;
+  const conflictingInputs=autosaveFailure==='recovered-conflict'&&changedInputs;
   // A restored keyboard value has no pending blur. Keep autosave paused,
   // but let the trainee check the estimate before completing the set.
-  const interruptedInputs=conflictingInputs&&(review.reviewAmount||review.reviewTarget)&&
+  const interruptedInputs=changedInputs&&(review.reviewAmount||review.reviewTarget)&&
     !typingAmount.current&&!targetInput.editing&&!amountInvalid&&!review.reviewWeight&&!review.reviewActual;
   const provisional=assessLoad&&!pendingSync&&index>0&&index===firstIncomplete&&
     !hasEarlierDraft&&!effortBlocked&&(!reviewPending||interruptedInputs)&&
     draft.weightSource==='automatic'&&draft.actualRpe==null&&draft.weight!==null&&
-    (draft.weight!==saved.weight||conflictingInputs)&&saved.weightSource!=='manual';
+    (draft.weight!==saved.weight||conflictingInputs||interruptedInputs)&&saved.weightSource!=='manual';
   const preview=provisional?(showLoad&&pendingLoad?pendingLoad:assessPreview()):null;
-  const stalePreview=preview?.state==='review';
+  // A local draft may contain only the first digit. Confirm its inputs
+  // before showing a new estimate. Leave the persisted review flags intact.
+  const checkInputs=preview?.state==='review'&&interruptedInputs&&!conflictingInputs&&!review.inputsChecked;
+  const stalePreview=preview?.state==='review'&&!checkInputs;
   // Outside the guide, expose the refresh action only for a stale draft.
   if(stalePreview&&!syncBlocked)pendingLoad=preview;
   function refreshPendingLoad(){
@@ -520,7 +523,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     recalculateDraft(draft,true,targetInput.blocked,checks);
   }
   const confirmLoad=confirmPainLoad||stalePreview;
-  const saveBlocked=effortBlocked||amountInvalid||confirmLoad;
+  const saveBlocked=effortBlocked||amountInvalid||confirmLoad||!!checkInputs;
   const painRelevant=(active?.before??0)>0||(draft.painDuring??0)>0;
   const snapshot=JSON.stringify([active?.id,planItemKey(item),index,saved,savedTarget]);
   const voiceStale=!isNext||saved.done||voiceSnapshot!==snapshot;
@@ -713,6 +716,12 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
    {dirty&&!confirmLoad&&<p className="unsaved-note" role="status">{amountInvalid?<span data-no-translate>{english?'Correct the amount before saving.':'יש לתקן את הכמות לפני השמירה.'}</span>:effortBlocked?<span data-no-translate>{english?'Complete the effort entry to save this set.':'יש להשלים את ערך המאמץ כדי לשמור את הסט.'}</span>:controller.offline||pendingWorkout?<span data-no-translate>{english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}</span>:autosaveFailure==='recovered-conflict'?'שוחזרה עריכה מהמכשיר, אך הביצוע בשרת השתנה. בדקו את הערכים ושמרו ידנית או בטלו את השחזור.':autosaveFailure?'השמירה האוטומטית לא אושרה. השינויים נשארו במסך; בדקו ושמרו ידנית.':rowBusy?'שומר שינויים…':review.reviewTarget?<span data-no-translate>{english?'Check the effort target before saving.':'בדקו את יעד המאמץ לפני השמירה.'}</span>:review.reviewActual?<span data-no-translate>{english?'Check the actual effort before saving.':'בדקו את המאמץ בפועל לפני השמירה.'}</span>:review.reviewAmount?<span data-no-translate>{english?'Check the recorded amount before saving.':'בדקו את הכמות שדווחה לפני השמירה.'}</span>:review.reviewWeight?<span data-no-translate>{english?'Check the weight before saving.':'בדקו את המשקל לפני השמירה.'}</span>:'השינויים נשמרים אוטומטית. עד לאישור השמירה אפשר לשמור ידנית.'}</p>}
    {restoreEffort('target')}
    {restoreEffort('actual')}
+   {checkInputs&&<div className="care-actions" data-no-translate>
+    <button type="button" className="button secondary" data-check-load-inputs disabled={entryBusy}
+     onClick={()=>setReview({...review,inputsChecked:true})}>
+     {english?'Check load for':'בדיקת משקל עבור'} {draft.amount} {english?'reps':'חזרות'} · {english?'target':'יעד'} <bdi dir="ltr">{effortName(item.effortScale)} {effortValue(draft.targetRpe,item.effortScale)??'—'}</bdi>
+    </button>
+   </div>}
    {dirty&&recovered&&<><p className="care-muted">שוחזרו ערכים שטרם אושרו בשרת מהמכשיר הזה.</p><button type="button" className="button secondary" disabled={rowBusy} onClick={async()=>{if(discarding)return;setDiscarding(true);try{if(await controller.discardSetDraft?.(item,index)){const fresh=controller.currentSetSnapshot?.(item,index);if(!fresh)return;recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('');setReview({});targetInput.restore(fresh.targetRpe,false);actualInput.restore(fresh.actualRpe,false);setDraft(fresh);}}finally{setDiscarding(false);}}}>ביטול השחזור וטעינת הערכים מהשרת</button></>}
    {!effortBlocked&&<NextSetCalculation item={item} index={index} suggestion={displaySuggestion} loadLabel={loadLabel} expanded={saved.done||draft.actualRpe!=null||painRelevant} preview={!saved.done||dirty} actualRpe={draft.actualRpe} targetRpe={draft.targetRpe} sourceWeight={draft.weight}/>}
    <details className="smart-set-options"><summary>אפשרויות סט · כאב וסרטון</summary><div className="care-grid">{!painRelevant&&painControl}</div><button type="button" className="text-button set-video-button" onClick={()=>setVideoOpen(true)}>סרטון לסט</button>

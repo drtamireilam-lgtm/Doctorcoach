@@ -2223,7 +2223,7 @@ try{
   console.log('PASS: three offline sets synced once with the fourth load intact after reload.',language);
  }
  // A correction on the preceding set can invalidate an unsaved preview.
- for(const correction of ['effort','offline','pain','alternating','remote manual','remote pain','remote effort','remote refresh','remote confirm','remote equal','typed reps','typed target','remote completion','matching completion']){
+ for(const correction of ['effort','offline','pain','alternating','remote manual','remote pain','remote effort','remote refresh','remote confirm','remote equal','typed reps','typed target','local reps','local target','local manual','remote completion','matching completion']){
   const prior=(await f.training.feed(client.userId)).active;
   if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
   program.items=[{...prescription,weight:100}];
@@ -2250,6 +2250,41 @@ try{
   if(position)assert.equal(await second.locator('.next-set-badge').count(),0);
   const weight=second.locator('.smart-set-fields input:not([type=range])').first();
   assert.equal(await weight.inputValue(),'105');
+  if(correction.startsWith('local ')){
+   // Leave before blur, with no change from another device.
+   const target=correction==='local target',manual=correction==='local manual';
+   const field=second.locator('.smart-set-fields input:not([type=range])').nth(target?2:1);
+   await field.fill(target?'6':'10');
+   await entry.waitForFunction(async flag=>{
+    const {ownerId,active}=window.__sync.feed;
+    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d[flag]);
+   },target?'reviewTarget':'reviewAmount');
+   await entry.reload();await settled();
+   await entry.waitForFunction(({index,value})=>document.querySelectorAll('.set-line')[1]
+    ?.querySelectorAll('.smart-set-fields input:not([type=range])')[index]?.value===value,
+    {index:target?2:1,value:target?'6':'10'});
+   await field.focus();await field.blur();
+   await entry.waitForTimeout(1400);
+   const save=second.locator('.set-save');
+   assert.deepEqual([writes-before,await weight.inputValue(),await save.isDisabled()],[0,'105',true]);
+   assert.equal(await second.locator('[data-load-state="review"] button').count(),0);
+   await second.locator('[data-check-load-inputs]').tap({timeout:5000});
+   assert.ok(await save.isDisabled());
+   assert.match(await second.locator('[data-load-state="review"] button').innerText({timeout:5000}),/100 kg/);
+   assert.equal(writes,before);
+   if(manual)await second.locator('[data-confirm-performed-load]').tap({timeout:5000});
+   else await second.locator('[data-load-state="review"] button').tap({timeout:5000});
+   await save.tap({timeout:5000});
+   await entry.waitForFunction(()=>window.__sync.feed.active.completedSets===2&&!window.__sync.busy,null,{timeout:5000});
+   await entry.reload();await settled();
+   const item=(await f.training.feed(client.userId)).active.items[0],result=item.results[1];
+   assert.deepEqual([writes-before,result.amount,result.weight,result.weightSource,result.done,item.targetRpes?.[1]??item.targetRpe],
+    [1,target?8:10,manual?105:100,manual?'manual':'automatic',true,target?6:8]);
+   assert.ok(await second.locator('.set-edit').isEnabled());
+   await device.close();
+   console.log('PASS: interrupted keyboard input required load review without another device.',correction,language);
+   continue;
+  }
   const typedReps=correction==='typed reps',typedTarget=correction==='typed target';
   if(typedReps)await second.locator('.repetition-entry input:not([type=range])').fill('10');
   else{
