@@ -65,3 +65,43 @@ test('unreadable/provider/error statuses retain historical values until a succes
  feed=await s.mutate(client,{accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:2,days:[day(0)]});
  assert.equal(feed.connection.status,'connected');assert.equal(feed.days[0].steps,0);
 });
+
+// Synthetic delayed foreground reads must obey the same observed-time
+// ordering as direct native background uploads. A new revision isn't a new read.
+test('foreground sync rejects stale same-date and zone-changing snapshots without mutation',async t=>{
+ const {s,c}=await connected(t);
+ const p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,timezone:'UTC'};
+ const latest={...day(300),observedAt:'2026-10-26T12:00:00.000Z'};
+ await s.mutate(client,{...p,days:[latest]});
+ const otherConnection=(await s.mutate(stranger,{accountScope:stranger.userId,action:'connect',platform:'healthkit',timezone:'UTC',consent:true})).connection;
+ const other=await s.mutate(stranger,{...p,accountScope:stranger.userId,connectionId:otherConnection.id,generation:otherConnection.generation,days:[{...latest,observedAt:'2026-10-28T12:00:00.000Z'}]});
+ const before=await s.feed(client);
+ const ny=(date)=>({...day(999),date,timezone:'America/New_York',startAt:date+'T04:00:00.000Z',endAt:new Date(Date.parse(date+'T04:00:00.000Z')+86400000).toISOString(),observedAt:'2026-10-26T11:59:59.999Z'});
+ for(const stale of [
+  {...p,revision:2,days:[{...latest,steps:999,observedAt:'2026-10-26T11:59:59.999Z'}]},
+  {...p,revision:2,timezone:'America/New_York',days:[ny('2026-10-24')]},
+  {...p,revision:2,timezone:'America/New_York',days:[ny('2026-10-23')]},
+ ]){
+  await assert.rejects(s.mutate(client,stale),e=>e.status===409);
+  assert.deepEqual(await s.feed(client),before);assert.deepEqual(await s.feed(stranger),other);
+ }
+ const correction={...p,revision:2,days:[{...latest,steps:250,observedAt:'2026-10-26T12:00:00.001Z'}]};
+ const updated=await s.mutate(client,correction);assert.equal(updated.days[0].steps,250);
+ assert.deepEqual(await s.mutate(client,correction),updated);
+ assert.equal((await s.mutate(client,{...p,revision:3,timezone:'America/New_York',days:[{...ny('2026-10-24'),steps:245,observedAt:'2026-10-26T12:00:01.000Z'}]})).connection.timezone,'America/New_York');
+ assert.deepEqual(await s.feed(stranger),other);
+});
+test('foreground freshness check is atomic against a newer concurrent snapshot',async t=>{
+ const {s,c,db}=await connected(t);
+ const p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,timezone:'UTC'};
+ const first={...day(100),observedAt:'2026-10-26T10:00:00.000Z'};
+ await s.mutate(client,{...p,revision:1,days:[first]});
+ let winner;const raced=activityStore({...db,async batch(statements){
+  // Winning write occurs after the delayed request read its connection,
+  // but before that request's guarded transaction. The delayed revision is higher.
+  winner=await s.mutate(client,{...p,revision:2,days:[{...first,steps:200,observedAt:'2026-10-26T12:00:00.000Z'}]});
+  return db.batch(statements);
+ }});
+ await assert.rejects(raced.mutate(client,{...p,revision:3,days:[{...first,steps:150,observedAt:'2026-10-26T11:00:00.000Z'}]}),e=>e.status===409);
+ assert.deepEqual(await s.feed(client),winner);
+});

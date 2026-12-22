@@ -31,7 +31,10 @@ test('activity sync runs in a real local Worker with disposable D1 and owner iso
  // Workerd's own ICU date rules, not just the host Node parser.
  const civil=(date,timezone,startAt,endAt)=>({...sync.days[0],date,timezone,startAt,endAt,observedAt:endAt,steps:120});
  const gap=civil('2025-09-07','America/Santiago','2025-09-07T04:00:00.000Z','2025-09-08T03:00:00.000Z');
- const gapSync={...sync,revision:2,timezone:gap.timezone,days:[gap]};
+ const staleGap={...sync,revision:2,timezone:gap.timezone,days:[gap]};
+ response=await post(staleGap);assert.equal(response.status,409);
+ // A newly read historical day in a different timezone is not itself stale.
+ const gapSync={...staleGap,days:[{...gap,observedAt:new Date(Date.parse(observedAt)+1).toISOString()}]};
  response=await post(gapSync);assert.equal(response.status,200,await response.clone().text());
  const saved=await response.json();assert.equal(saved.days.find(d=>d.date===gap.date).steps,120);
  response=await post({...gapSync,revision:3,days:[{...gap,startAt:'2025-09-07T05:00:00.000Z'}]});assert.equal(response.status,400);

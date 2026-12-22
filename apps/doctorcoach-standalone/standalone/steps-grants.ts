@@ -4,6 +4,7 @@ import {AuthFailure} from './provider.ts';
 import {stepsEnrollmentStore,stepsEnrollmentPredicate} from './steps-enrollments.ts';
 import {type authStore,type StepsSessionProof} from './auth-store.ts';
 import {healthConsentGuard} from '../lib/consent-server.ts';
+import {stepObservationFreshnessGuard} from '../lib/activity-store.ts';
 import {record,integer,timezone,parseDays,fail,type ActivityPlatform} from '../lib/activity.ts';
 
 const consentRevision='steps-background-v1';
@@ -159,7 +160,7 @@ export function stepsGrantStore(db:D1Database,auth:Auth,requireEnrollment=true){
    // An all-unreadable query is not a successful observation. Use the narrow
    // reportStatus operation instead; never create a replacement of fake zeroes.
    if(!days.some(d=>d.steps!==null))fail('No readable background steps',409);
-   const payload=JSON.stringify({timezone:zone,days}),serialized=JSON.stringify(days);
+   const payload=JSON.stringify({timezone:zone,days}),serialized=JSON.stringify(days),fresh=stepObservationFreshnessGuard(serialized,zone);
    const {ownerId,connectionId,generation}=proof,g=writeGuard(proof,ownerId,connectionId,generation);
    // One D1 batch transaction: the first statement checks live local authorization
    // and exact next revision (or identical retry) at mutation time. A queued
@@ -177,24 +178,9 @@ export function stepsGrantStore(db:D1Database,auth:Auth,requireEnrollment=true){
       version=CASE WHEN revision<? THEN version+1 ELSE version END,
       revision=?,payload_json=?,timezone=?
       WHERE owner_id=? AND id=? AND generation=? AND enabled=1 AND status='connected'
-      AND ((revision=? AND NOT EXISTS(
-        SELECT 1 FROM json_each(?) incoming JOIN activity_step_days previous
-          ON previous.owner_id=activity_connections.owner_id
-          AND previous.connection_id=activity_connections.id
-          AND previous.generation=activity_connections.generation
-          AND previous.activity_date=json_extract(incoming.value,'$.date')
-        WHERE julianday(json_extract(previous.payload_json,'$.observedAt'))>
-              julianday(json_extract(incoming.value,'$.observedAt'))
-      ) AND (timezone=? OR NOT EXISTS(
-        SELECT 1 FROM activity_step_days previous
-        WHERE previous.owner_id=activity_connections.owner_id
-          AND previous.connection_id=activity_connections.id
-          AND previous.generation=activity_connections.generation
-          AND julianday(json_extract(previous.payload_json,'$.observedAt'))>
-            (SELECT MAX(julianday(json_extract(value,'$.observedAt'))) FROM json_each(?))
-      ))) OR (revision=? AND payload_json=?)) AND (${g.sql})`)
+      AND ((revision=? AND (${fresh.sql})) OR (revision=? AND payload_json=?)) AND (${g.sql})`)
      .bind(revision,new Date().toISOString(),revision,revision,payload,zone,
-      ownerId,connectionId,generation,revision-1,serialized,zone,serialized,revision,payload,...g.args),
+      ownerId,connectionId,generation,revision-1,...fresh.args,revision,payload,...g.args),
     db.prepare(`INSERT INTO activity_step_days(owner_id,connection_id,generation,activity_date,timezone,payload_json,revision)
       SELECT ?,?,?,json_extract(value,'$.date'),json_extract(value,'$.timezone'),value,?
       FROM json_each(?) WHERE changes()=1

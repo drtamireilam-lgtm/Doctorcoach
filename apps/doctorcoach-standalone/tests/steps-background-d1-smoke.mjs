@@ -93,6 +93,43 @@ try{
  assert.deepEqual(await activity.feed(traveler.owner),moved);
  assert.deepEqual(await activity.feed(b.owner),travelerOtherBefore);
  console.log('Synthetic D1 reporting envelope: four invalid windows unchanged; 23/25-hour DST, zone change, exact replay and owner isolation passed.');
+ // Foreground app-open and background delivery share the same actual
+ // D1 freshness predicate. Exercise both directions + a race after a
+ // foreground connection read and before its atomic write.
+ for(const platform of ['healthkit','health_connect']){
+  const f=await fixture(platform),isAndroid=platform==='health_connect';
+  const latest={...day(500,'2026-10-24',isAndroid),observedAt:'2026-10-26T12:00:00.000Z'};
+  const base={action:'sync',accountScope:f.owner.userId,connectionId:f.c.id,generation:f.c.generation,timezone:'UTC'};
+  assert.deepEqual(await grants.syncSnapshot(f.grant.token,{revision:1,timezone:'UTC',days:[latest]}),{revision:1});
+  const before=await activity.feed(f.owner),other=await activity.feed(b.owner);
+  const ny=(date)=>({...day(999,date,isAndroid),timezone:'America/New_York',startAt:date+'T04:00:00.000Z',
+   endAt:new Date(Date.parse(date+'T04:00:00.000Z')+86400000).toISOString(),observedAt:'2026-10-26T11:59:59.999Z'});
+  for(const stale of [
+   {...base,revision:2,days:[{...latest,steps:999,observedAt:'2026-10-26T11:59:59.999Z'}]},
+   {...base,revision:2,timezone:'America/New_York',days:[ny('2026-10-24')]},
+   {...base,revision:2,timezone:'America/New_York',days:[ny('2026-10-23')]},
+  ]){
+   await assert.rejects(activity.mutate(f.owner,stale),e=>e.status===409);
+   assert.deepEqual(await activity.feed(f.owner),before);
+  }
+  let winner;
+  const raced=activityStore({prepare:db.prepare.bind(db),async batch(statements){
+   assert.deepEqual(await grants.syncSnapshot(f.grant.token,{revision:2,timezone:'UTC',
+    days:[{...latest,steps:450,observedAt:'2026-10-26T13:00:00.000Z'}]}),{revision:2});
+   winner=await activity.feed(f.owner);
+   return db.batch(statements);
+  }});
+  await assert.rejects(raced.mutate(f.owner,{...base,revision:3,days:[{...latest,steps:800,observedAt:'2026-10-26T12:30:00.000Z'}]}),e=>e.status===409);
+  assert.deepEqual(await activity.feed(f.owner),winner);
+  const fresh={...base,revision:3,days:[{...latest,steps:400,observedAt:'2026-10-26T13:00:00.001Z'}]};
+  const updated=await activity.mutate(f.owner,fresh);
+  assert.equal(updated.days[0].steps,400);
+  assert.deepEqual(await activity.mutate(f.owner,fresh),updated);
+  await assert.rejects(grants.syncSnapshot(f.grant.token,{revision:4,timezone:'UTC',days:[latest]}),e=>e.status===409);
+  assert.deepEqual(await activity.feed(f.owner),updated);
+  assert.deepEqual(await activity.feed(b.owner),other);
+ }
+ console.log('Synthetic D1 shared freshness: both platforms, background-to-foreground and reverse stale denial, concurrent winning update, exact replay and owner isolation passed.');
  // A later revision cannot disguise a stale observation or reset the
  // reporting timezone. All reads and writes use this actual local D1.
  for(const stale of [
