@@ -2126,3 +2126,57 @@ for(const newer of [false,true])test('discard waits for the effort blur write an
  assert.equal(render().recoverSetDraft(item,0)?.fields.weight,newer?33:undefined);
  assert.equal(s.state.writes,0);
 });
+
+for(const retry of ['edit','discard','save','foreign edit','foreign discard','foreign save']){
+ test('recovered manual load after temporary draft lock contention: '+retry,async t=>{
+  const s=await server(t),storage=device();
+  let stored;
+  storage.loadWorkoutDrafts=async()=>stored?[structuredClone(stored)]:[];
+  storage.rememberWorkoutDraft=async(record,expected)=>{
+   if(stored&&stored.revision!==expected)return false;
+   stored=structuredClone(record);
+   return true;
+  };
+  storage.acknowledgeWorkoutDraft=async(key,revision)=>{
+   if(stored&&stored.revision!==revision)return false;
+   stored=undefined;
+   return true;
+  };
+  const view=mount(s,storage);
+  await view().refresh();
+  await view().patch({...action(0,100),actualRpe:6,autoNextLoad:true,step:0});
+  const session=view().feed.active,item=session.items[0],base={...item.results[1],targetRpe:8};
+  assert.equal(base.weight,105);
+  const edit=weight=>view().rememberSetDraft(item,1,{...base,weight,weightSource:'manual'},base);
+  assert.ok(await edit(97));
+  await view().refresh();
+  assert.equal(view().recoverSetDraft(item,1).fields.weight,97);
+  s.state.offline=true;
+  await view().refresh();
+  await navigator.locks.request('dc-workout-drafts:'+session.id,async()=>{
+   assert.equal(await edit(9),false);
+   assert.equal(await edit(98),false);
+   if(retry==='discard')assert.equal(await view().discardSetDraft(item,1),false);
+   if(retry==='save'){
+    assert.equal(await view().patch(action(1,98)),null);
+    assert.equal(storage.records.size,0);
+   }
+   assert.equal(stored.fields.weight,97);
+  });
+  const foreign=retry.startsWith('foreign');
+  if(foreign)stored={...stored,revision:randomUUID(),fields:{...stored.fields,weight:88}};
+  if(retry.endsWith('edit'))assert.equal(await edit(98.5),!foreign);
+  if(retry.endsWith('discard'))assert.equal(await view().discardSetDraft(item,1),!foreign);
+  if(retry.endsWith('save')){
+   await view().patch(action(1,98));
+   assert.equal(storage.records.size,foreign?0:1);
+  }
+  s.state.offline=false;
+  await view().refresh();
+  const recovered=view().recoverSetDraft(item,1);
+  assert.equal(recovered?.fields.weight,foreign?88:retry==='edit'?98.5:undefined);
+  assert.equal(s.state.writes,retry==='save'?2:1);
+  assert.equal(view().feed.active.items[0].results[1].weight,retry==='save'?98:105);
+  assert.equal(storage.records.size,0);
+ });
+}

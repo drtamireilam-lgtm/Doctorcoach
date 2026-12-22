@@ -190,6 +190,10 @@ export function useTraining() {
   const currentServer=useRef<{ownerId?:string;session:TrainingSession|null;access?:WorkoutAccess}>({session:null});
   const [cachedDrafts,setCachedDrafts]=useState<Record<string,CachedSetDraft>>({});
   const draftWrites=useRef(new WeakMap<CachedSetDraft,Promise<boolean|null>>());
+  // The latest input still protects the workout while a different tab holds
+  // the lock. Only an acquired write can advance the revision in IndexedDB.
+  const blockedBase=useRef(new WeakMap<CachedSetDraft,string>());
+  const deviceRevision=(draft:CachedSetDraft)=>blockedBase.current.get(draft)??draft.revision;
   const pendingDrafts=useRef<Record<string,CachedSetDraft>>({});
   const [queuedSets,setQueuedSets]=useState<QueuedSet[]>([]),queueRef=useRef<QueuedSet[]>([]);
   const [offline,setOffline]=useState(false),offlineRef=useRef(false);
@@ -421,7 +425,12 @@ export function useTraining() {
     const visibility=()=>{if(document.visibilityState==='visible'){cover();resume();}else suspend();};
     // A persisted restore is a session boundary even if pagehide was missed.
     const restore=(event:PageTransitionEvent)=>{if(event.persisted){suspend();resume();}};
-    const online=()=>{void refresh();};
+    const online=()=>{
+      // The queue can be visible before the local save releases its lock.
+      // Remember the reconnect so replay can start as soon as the save ends.
+      if(lock.current&&offlineRef.current){setResumePending(true);return;}
+      void refresh();
+    };
     const lost=()=>{if(currentServer.current.ownerId&&currentServer.current.session)setConnection(true);};
     window.addEventListener('online',online);
     window.addEventListener('offline',lost);
@@ -502,6 +511,19 @@ export function useTraining() {
     return selected&&result?{...result,targetRpe:targetRpeForSet(selected,index)}:null;
   };
   const recoverSetDraft=(item:SessionExercise,index:number)=>{const ctx=draftContext(item,index);return ctx&&!queueRef.current.some(q=>q.key===cachedSetKey(ctx))?cachedDrafts[cachedSetKey(ctx)]:undefined;};
+  const writeDraft=(record:CachedSetDraft,previous:CachedSetDraft|undefined,synced:boolean)=>{
+    const saving=withDraftLock<boolean|null>(record.sessionId,'shared',async()=>{
+      if(!await rememberWorkoutDraft(record,previous&&deviceRevision(previous))){draftChanged();return false;}
+      blockedBase.current.delete(record);
+      // Retire only the revision that reverted to the saved fields.
+      return synced?forgetDraft(record):true;
+    },()=>{
+      if(previous)blockedBase.current.set(record,deviceRevision(previous));
+      return otherTabBusy();
+    });
+    draftWrites.current.set(record,saving);
+    return saving;
+  };
   const rememberSetDraft=async(item:SessionExercise,index:number,fields:SetResult&{targetRpe:number|null},base:SetResult&{targetRpe:number|null},conflicted=false,incompleteEffort?:IncompleteEffort,review?:SetDraftReview)=>{
     const ctx=draftContext(item,index);if(!ctx||ctx.ownerId!==currentServer.current.ownerId||ctx.sessionId!==currentServer.current.session?.id||auth!=='ready'||queueRef.current.some(q=>q.key===cachedSetKey(ctx)))return false;
     const previous=pendingDrafts.current[cachedSetKey(ctx)];
@@ -510,20 +532,11 @@ export function useTraining() {
     if(mode==='ignore')return false;
     pendingDrafts.current[record.key]=record;
     try {
-      // A busy lock is transient (null). Only a revision conflict (false) blocks a later retry.
-      const saving=withDraftLock<boolean|null>(ctx.sessionId,'shared',async()=>{
-        if(!await rememberWorkoutDraft(record,previous?.revision)){draftChanged();return false;}
-        // Reverting a live or restored edit leaves nothing to autosave.
-        // Retire only that revision so it cannot block a later RPE correction.
-        if(mode==='synced')return forgetDraft(record);
-        return true;
-      },otherTabBusy);
-      draftWrites.current.set(record,saving);
-      return await saving??false;
+      return await writeDraft(record,previous,mode==='synced')??false;
     }catch{setNotice('העריכה נשארה במסך אך לא נשמרה במכשיר. שמרו לשרת לפני יציאה.');return false;}
   };
   const forgetDraft=async(record:CachedSetDraft)=>{
-    const exact=await acknowledgeWorkoutDraft(record.key,record.revision);
+    const exact=await acknowledgeWorkoutDraft(record.key,deviceRevision(record));
     if(exact&&pendingDrafts.current[record.key]?.revision===record.revision){
       delete pendingDrafts.current[record.key];
       setCachedDrafts(old=>{if(!old[record.key])return old;const next={...old};delete next[record.key];return next;});
@@ -537,9 +550,11 @@ export function useTraining() {
     try {
       // Blur can start an IndexedDB write just before the discard click.
       // An empty store cannot confirm deletion until that write settles.
-      const writing=draftWrites.current.get(record);
-      if(writing&&!(await writing))return false;
-      const discarded=pendingDrafts.current[record.key]?.revision===record.revision&&await forgetDraft(record);
+      const result=await draftWrites.current.get(record);
+      if(result===false)return false;
+      const remove=async()=>pendingDrafts.current[record.key]?.revision===record.revision&&await forgetDraft(record);
+      const discarded=result===null?await withDraftLock<boolean|null>(record.sessionId,'shared',remove,otherTabBusy):await remove();
+      if(discarded===null)return false;
       if(!discarded)setNotice('העריכה שבמכשיר השתנתה בזמן הפעולה. רעננו ובדקו לפני מחיקה.');
       return discarded;
     }catch{setNotice('לא ניתן למחוק כרגע את העריכה שבמכשיר. נסו שוב.');return false;}
@@ -621,7 +636,17 @@ export function useTraining() {
       // A blur may still be writing this tab's revision. Check again before
       // either enqueueing a completion or sending an autosave to the server.
       try{
-        if(cached&&await draftWrites.current.get(cached)===false)return draftChanged();
+        if(cached){
+          const result=await draftWrites.current.get(cached);
+          if(result===false)return draftChanged();
+          // A retry must replace our older draft before enqueueing. Otherwise
+          // reconnect could restore the old weight over the new completion.
+          if(result===null&&blockedBase.current.has(cached)){
+            if(pendingDrafts.current[cached.key]!==cached)return draftChanged();
+            try{if(!await writeDraft(cached,cached,false))return null;}
+            catch{setNotice('לא ניתן לשמור במכשיר. הסט נשאר במסך; אל תסגרו את האפליקציה.');return null;}
+          }
+        }
         const key=cachedSetKey(ctx);
         deviceDrafts=await loadWorkoutDrafts(ctx.ownerId,ctx.sessionId,'if-supported');
         const stored=deviceDrafts.find(d=>d.key===key);

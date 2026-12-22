@@ -1338,10 +1338,29 @@ try{
  await effortPage.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy);
  await nextWeight.fill('100');
  await nextRow.locator('.smart-set-fields input:not([type=range])').nth(3).fill('6');
+ // Reconnect after the queue insert but before the workout lock is released.
+ await effortPage.evaluate(()=>{
+  const request=navigator.locks.request.bind(navigator.locks);
+  const hold=new Promise(resolve=>{window.releaseInsert=resolve;});
+  window.addEventListener('online',()=>{window.backOnline=true;},{once:true});
+  navigator.locks.request=(name,options,work)=>{
+   if(!name.startsWith('dc-workout:'))return request(name,options,work);
+   navigator.locks.request=request;
+   return request(name,options,async lock=>{
+    const result=await work(lock);
+    window.inserted=true;
+    await hold;
+    return result;
+   });
+  };
+ });
  await nextRow.locator('.set-save').click();
- await effortPage.waitForFunction(()=>window.__sync.queuedSets.length===2&&!window.__sync.busy);
+ await effortPage.waitForFunction(()=>window.inserted&&window.__sync.busy&&window.__sync.queuedSets.length===2);
  assert.equal(writes,beforePair);
- await effortContext.setOffline(false);await ready();
+ await effortContext.setOffline(false);
+ await effortPage.waitForFunction(()=>window.backOnline);
+ await effortPage.evaluate(()=>window.releaseInsert());
+ await effortPage.waitForFunction(()=>!window.__sync.offline&&!window.__sync.busy&&!window.__sync.queuedSets.length,null,{timeout:8000});
  await effortPage.reload();await ready();
  const synced=(await f.training.feed(client.userId)).active;
  const [corrected,performed,upcoming]=synced.items[0].results;
