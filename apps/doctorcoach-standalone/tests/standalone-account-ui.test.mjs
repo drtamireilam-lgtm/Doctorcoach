@@ -1395,3 +1395,37 @@ for(const mode of ['held','absent','stale','pending','lost','busy','occupied','u
   assert.match(page.nodes.get('message').textContent,/browser storage|another tab/);
  }
 });
+
+for(const outcome of ['confirmed','changed','pending','lost','busy'])test('manual sign-out after storage open fails, '+outcome,async()=>{
+ const logoutContext='c'.repeat(64);
+ let busy=false;
+ const globals={indexedDB:{open(){throw new DOMException('Unavailable','InvalidStateError');}},
+  navigator:{locks:{request:(name,options,run)=>run(busy?null:{name})}}};
+ const page=await ui({signout:true,english:true,logoutContext,globals,responses:{
+  '/auth/revoke-session':outcome==='changed'?{status:412}:outcome==='pending'?{status:409}:outcome==='lost'?{status:503}:{signedOut:true}
+ }});
+ const manual=page.nodes.get('server-logout');
+ assert.equal(manual?.hidden,true);
+ await page.event('logout');
+ assert.deepEqual(page.calls,[]);
+ assert.equal(manual.hidden,false);
+ assert.match(page.nodes.get('message').textContent,/may still be signed in/);
+ if(outcome==='busy'){
+  busy=true;
+  await page.event('logout');
+  assert.equal(manual.hidden,true);
+  assert.match(page.nodes.get('message').textContent,/another tab/);
+  assert.deepEqual(page.calls,[]);
+  return;
+ }
+ await page.event('server-logout');
+ assert.deepEqual(page.calls,[['/auth/revoke-session',{logoutContext}]]);
+ if(outcome==='confirmed'){
+  assert.deepEqual(page.redirects,['/auth/signin?lang=en&return_to=%2F%23program&fresh=1']);
+ }else{
+  assert.deepEqual(page.redirects,[]);
+  assert.equal(manual.hidden,outcome!=='lost');
+  assert.equal(page.nodes.get('logout').hidden,outcome==='changed');
+  assert.match(page.nodes.get('message').textContent,outcome==='changed'?/changed/:outcome==='pending'?/pending/:/not confirmed/);
+ }
+});

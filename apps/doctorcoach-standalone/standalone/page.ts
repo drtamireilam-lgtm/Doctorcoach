@@ -153,6 +153,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  codeChanged:'The code request changed or expired. Check your sign-in status before entering a code again. This will not send another email.',
  registrationChanged:'Your sign-in session changed. No account was created by this request. Sign in again with your original email.',
  authStorage:'Could not check browser storage. Sign-in or sign-out did not start. Check available space and try again.',
+ logoutStorage:'Could not check browser storage. You may still be signed in. Try again or sign out on the server.',
  authBusy:'Sign-in or sign-out is in progress in another tab. Wait for it to finish, then try again.',
  logoutPending:'Sign-out was not completed. A sign-in request is pending. Free up browser storage and try signing out again.',
  logoutChanged:'Sign-in changed. No one was signed out by this request. Return to DoctorCoach and check the account before signing out again.',
@@ -176,6 +177,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  codeChanged:'בקשת הקוד השתנתה או פגה. בדקו את מצב הכניסה לפני הזנת קוד נוסף. הבדיקה לא תשלח מייל חדש.',
  registrationChanged:'ההתחברות השתנתה. הבקשה לא יצרה חשבון. היכנסו שוב עם כתובת המייל המקורית.',
  authStorage:'לא ניתן לבדוק את האחסון בדפדפן. הכניסה או היציאה לא התחילה. בדקו שיש מקום פנוי ונסו שוב.',
+ logoutStorage:'לא ניתן לבדוק את האחסון בדפדפן. ייתכן שהחשבון עדיין מחובר. אפשר לנסות שוב או לצאת דרך השרת.',
  authBusy:'מתבצעת כניסה או יציאה בלשונית אחרת. המתינו לסיום הפעולה ונסו שוב.',
  logoutPending:'היציאה לא הושלמה כי יש בקשת כניסה ממתינה. פנו מקום באחסון הדפדפן ונסו לצאת שוב.',
  logoutChanged:'מצב הכניסה השתנה. לא בוצעה יציאה בבקשה זו. חזרו ל־DoctorCoach ובדקו את החשבון לפני יציאה נוספת.',
@@ -200,7 +202,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  new:'חשבון בדיקה נפרד',create:'יצירת חשבון הבדיקה שלי',newConfirm:'אני רוצה ליצור חשבון בדיקה נפרד ואשתמש בפרטי אימון ובריאות פיקטיביים.',newWarning:'אפשר להשתמש באותה כתובת מייל. ייווצר פרופיל בדיקה נפרד, בלי לחבר נתונים קיימים.'});
  const html=`<!doctype html><html lang="${lang}" dir="${english?'ltr':'rtl'}"><head><meta name="viewport" content="width=device-width, initial-scale=1"><meta charset="utf-8"><title>${labels.title}</title><style nonce="${nonce}">
  :root{color-scheme:light dark;--bg:#0c0c10;--panel:#19191f;--text:#f5f5f7;--muted:#c6c6cf;--line:#555560;--field:#101014;--link:#ff9aa5}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--text);font:17px system-ui;line-height:1.65}main{max-width:540px;margin:5vh auto;padding:28px;background:var(--panel);border:1px solid var(--line);border-radius:18px}h1{font-size:28px;line-height:1.3}h2{font-size:22px}label{display:block;margin:18px 0}input,button{font:inherit;width:100%;padding:14px;border-radius:10px;border:1px solid var(--line);background:var(--field);color:var(--text)}button{cursor:pointer;background:#c91e32;color:#fff;margin:10px 0;min-height:48px}button.secondary{background:var(--field);color:var(--text)}button:disabled{opacity:.55;cursor:default}button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #e5485b;outline-offset:3px}a{color:var(--link)}.checkbox{width:22px;height:22px;vertical-align:middle;margin-inline-end:8px}#message{min-height:1.6em}p,li{color:var(--muted)}li{margin-block:12px}details{margin-block:24px;border-top:1px solid var(--line);padding-top:18px}summary{cursor:pointer;min-height:44px}dt{font-weight:bold}dd{margin:0 0 14px}dd,#registration-email{overflow-wrap:anywhere}footer{margin-top:24px;display:flex;flex-wrap:wrap;gap:18px}.notice{padding:14px;border:1px solid var(--line);border-radius:10px}#resend-state{font-size:15px}@media(prefers-color-scheme:light){:root{--bg:#f4f4f7;--panel:#fff;--text:#17171d;--muted:#4d4d59;--line:#a8a8b2;--field:#fff;--link:#a91528}}@media(max-width:580px){main{margin:16px;padding:22px}}
- </style></head><body><main><img src="/branding/doctorcoach-drc-v1.webp" alt="DoctorCoach" width="80" height="80"><h1>${labels.title}</h1><p id="message" role="status" aria-live="polite" aria-atomic="true"></p>${signout?`<button id="logout">${labels.logout}</button>`:`
+ </style></head><body><main><img src="/branding/doctorcoach-drc-v1.webp" alt="DoctorCoach" width="80" height="80"><h1>${labels.title}</h1><p id="message" role="status" aria-live="polite" aria-atomic="true"></p>${signout?`<button id="logout">${labels.logout}</button>
+ <button id="server-logout" hidden type="button" class="secondary" aria-describedby="message">${english?'Sign out on the server':'יציאה דרך השרת'}</button>`:`
  <button id="retry-signin" hidden type="button" class="secondary" aria-describedby="message">${english?'Could not check sign-in. Try again':'בדיקת הכניסה נכשלה. נסו שוב'}</button>
  <button id="return-signin" hidden type="button" class="secondary" aria-describedby="message">${english?'Back to sign-in':'חזרה לכניסה'}</button>
  <p id="intro">${labels.intro}</p><section id="social-signin" aria-label="${english?'Google and Apple sign-in':'כניסה באמצעות Google ו־Apple'}"><button type="button" id="oauth-google" class="secondary" disabled aria-describedby="oauth-google-state">${oauthLabels.google}</button><small id="oauth-google-state">${oauthLabels.checking}</small><button type="button" id="oauth-apple" class="secondary" disabled aria-describedby="oauth-apple-state">${oauthLabels.apple}</button><small id="oauth-apple-state">${oauthLabels.checking}</small><p id="oauth-status" role="status" aria-live="polite"></p><p>${oauthLabels.or}</p></section>
@@ -236,12 +239,19 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  // A delayed Set-Cookie can undo a newer login even after the Worker
  // accepted the original logout. Never queue a user action for a later session.
  ${cookieLock}
+ const serverLogout=el('server-logout');
  function cookieWork(fn,onQuota){
-  return work(()=>withCookieLock(fn,reason=>{
-   if(reason==='quota'&&onQuota)return onQuota();
-   feedback(reason?labels.authStorage:labels.authBusy);
-   if(message.textContent)message.scrollIntoView({block:'nearest'});
-  }));
+  return work(()=>{
+   if(serverLogout)serverLogout.hidden=true;
+   return withCookieLock(fn,reason=>{
+    if(reason==='quota'&&onQuota)return onQuota();
+    if(reason==='storage'&&serverLogout){
+     serverLogout.hidden=false;
+     feedback(labels.logoutStorage);
+    }else feedback(reason?labels.authStorage:labels.authBusy);
+    if(message.textContent)message.scrollIntoView({block:'nearest'});
+   });
+  });
  }
  let registrationContext='';
  async function account(r){
@@ -563,12 +573,14 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   try{receipt=await timedCall(revokeOnly?'/auth/revoke-session':'/auth/logout',switchEmail?{registrationContext}:{logoutContext},20000);}
   catch(error){
    if(revokeOnly&&error.status===409){
+    serverLogout.hidden=true;
     message.textContent=labels.logoutPending;
     message.scrollIntoView({block:'nearest'});
     return;
    }
    if(error.status===412){
     if(switchEmail){offerFreshSignIn(labels.mismatch);return;}
+    serverLogout.hidden=true;
     el('logout').hidden=true;
     message.textContent=labels.logoutChanged;
     message.scrollIntoView({block:'nearest'});
@@ -588,6 +600,10 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   location.assign(switchEmail||revokeOnly?destination+'&fresh=1':destination);
  }
  el('account-signout')?.addEventListener('click',()=>void cookieWork(release=>logout({release,switchEmail:true})));
+ // A failed lease lookup never authorizes cookie writes or an automatic retry.
+ serverLogout?.addEventListener('click',()=>{
+  if(!serverLogout.hidden)void work(()=>logout({revokeOnly:true}));
+ });
  el('logout')?.addEventListener('click',()=>void cookieWork(
   release=>logout({release,destination:target}),
   ()=>logout({revokeOnly:true})

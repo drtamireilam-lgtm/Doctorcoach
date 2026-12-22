@@ -281,6 +281,59 @@ try{
    await full.close();
    console.log('PASS quota-limited login and logout, overlapping send blocked',engine,lang,width);
   }
+  // Simulate a rollback with a newer local database. A real VersionError
+  // must not strand an authenticated user or silently bypass a failed read.
+  const newer=await mobile();
+  newer.setDefaultTimeout(10000);
+  await newer.setExtraHTTPHeaders({'cf-connecting-ip':lang==='he'?'192.0.2.61':'192.0.2.62'});
+  const device=await newer.newPage();
+  device.on('pageerror',e=>errors.push(e.message));
+  await device.goto(url);
+  await signInAs('rollback-'+lang+'@example.test',device);
+  const staleExit=await newer.newPage();
+  await staleExit.goto(origin+'/auth/signout?lang='+lang);
+  const rollbackSuccessor='rollback-successor-'+lang+'@example.test';
+  await device.bringToFront();
+  await device.goto(url+'&fresh=1');
+  await signInAs(rollbackSuccessor,device);
+  await device.goto(origin+'/auth/signout?lang='+lang);
+  await device.evaluate(()=>new Promise((resolve,reject)=>{
+   const upgrade=indexedDB.open('dc-auth-cookies-v1',2);
+   upgrade.onsuccess=()=>{upgrade.result.close();resolve();};
+   upgrade.onerror=()=>reject(upgrade.error);
+  }));
+  const exits=[];
+  device.on('request',req=>{
+   const path=new URL(req.url()).pathname;
+   if(['/auth/logout','/auth/revoke-session'].includes(path))exits.push(path);
+  });
+  const sessionStatus=()=>device.evaluate(async()=>(await fetch('/auth/status',{
+   method:'POST',headers:{'Content-Type':'application/json'},body:'{}'
+  })).status);
+  await staleExit.bringToFront();
+  await staleExit.locator('#logout:enabled').tap();
+  const refused=staleExit.waitForResponse(r=>new URL(r.url()).pathname==='/auth/revoke-session');
+  await staleExit.locator('#server-logout').tap();
+  assert.equal((await refused).status(),412);
+  await staleExit.locator('#server-logout').waitFor({state:'hidden'});
+  assert.equal(await staleExit.locator('#logout').isVisible(),false);
+  assert.equal(await staleExit.evaluate(async()=>(await (await fetch('/auth/status',{
+   method:'POST',headers:{'Content-Type':'application/json'},body:'{}'
+  })).json()).email),rollbackSuccessor);
+  await device.bringToFront();
+  await device.locator('#logout:enabled').tap();
+  await device.locator('#message').filter({hasText:lang==='he'?/אחסון/:/browser storage/}).waitFor();
+  assert.equal(await sessionStatus(),200);
+  assert.deepEqual(exits,[]);
+  const manual=device.locator('#server-logout');
+  assert.ok(await manual.isVisible(),'session still active and no way to revoke it');
+  assert.ok(await device.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await manual.tap();
+  await device.waitForURL(u=>u.pathname==='/auth/signin'&&u.searchParams.get('fresh')==='1');
+  assert.equal(await sessionStatus(),401);
+  assert.deepEqual(exits,['/auth/revoke-session']);
+  await newer.close();
+  console.log('PASS storage version mismatch, explicit server sign-out',engine,lang,width);
   // Hold server-only revocation until another tab signs in. The old
   // response must neither clear its cookies nor display the new identity.
   const limited=await mobile();
