@@ -29,8 +29,9 @@ class StepsReader(private val context: Context) {
         val timestamp = DateTimeFormatterBuilder().appendInstant(3).toFormatter()
         val days = JSONArray()
         for (offset in -6L..0L) {
-            val day = today.plusDays(offset); val start = day.atStartOfDay(zone).toInstant()
-            val end = day.plusDays(1).atStartOfDay(zone).toInstant()
+            val day = today.plusDays(offset)
+            val window = StepsDayWindow.forDate(day, zone) ?: continue
+            val start = window.start; val end = window.end
             // Unfiltered platform aggregate applies Health Connect's source priority/deduplication.
             val queryEnd = minOf(end, now)
             // At exact local midnight no interval has elapsed: there is no observation, not zero steps.

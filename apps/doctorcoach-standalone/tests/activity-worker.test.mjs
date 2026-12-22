@@ -28,6 +28,14 @@ test('activity sync runs in a real local Worker with disposable D1 and owner iso
  response=await post(sync);assert.equal(response.status,200);assert.equal((await response.json()).days[0].steps,0);
  response=await post({...sync,accountScope:'synthetic-other'},true);assert.equal(response.status,409);
  response=await post(sync);assert.equal(response.status,200);assert.equal((await response.json()).days.length,1);
+ // Workerd's own ICU date rules, not just the host Node parser.
+ const civil=(date,timezone,startAt,endAt)=>({...sync.days[0],date,timezone,startAt,endAt,observedAt:endAt,steps:120});
+ const gap=civil('2025-09-07','America/Santiago','2025-09-07T04:00:00.000Z','2025-09-08T03:00:00.000Z');
+ const gapSync={...sync,revision:2,timezone:gap.timezone,days:[gap]};
+ response=await post(gapSync);assert.equal(response.status,200,await response.clone().text());
+ const saved=await response.json();assert.equal(saved.days.find(d=>d.date===gap.date).steps,120);
+ response=await post({...gapSync,revision:3,days:[{...gap,startAt:'2025-09-07T05:00:00.000Z'}]});assert.equal(response.status,400);
+ response=await mf.dispatchFetch('https://fixture.local/');assert.deepEqual(await response.json(),saved);
  response=await post({action:'disconnect',accountScope:'synthetic-owner',connectionId:feed.connection.id,generation:feed.connection.generation});assert.equal(response.status,200);
- response=await post({...sync,revision:2});assert.equal(response.status,409);
+ response=await post({...sync,revision:3});assert.equal(response.status,409);
 });

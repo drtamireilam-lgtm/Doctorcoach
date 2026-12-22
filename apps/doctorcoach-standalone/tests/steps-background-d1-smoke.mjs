@@ -111,6 +111,33 @@ try{
  assert.deepEqual(await grants.syncSnapshot(traveler.grant.token,corrected),{revision:4});
  assert.deepEqual(await activity.feed(traveler.owner),travelerCorrected);
  console.log('Synthetic D1 stale queue: same day, cross-zone, disjoint-zone denial, fresh downward correction and exact retry passed.');
+ // Both native calendar formats must pass the same actual snapshot store.
+ // Use historical synthetic dates so results don't depend on runner clock.
+ for(const platform of ['healthkit','health_connect']){
+  const f=await fixture(platform),otherBefore=await activity.feed(b.owner);
+  const civil=(date,zone,startAt,endAt)=>({...day(123,date,platform==='health_connect'),timezone:zone,startAt,endAt,observedAt:endAt});
+  const apia='Pacific/Apia',prior=civil('2011-12-29',apia,'2011-12-29T10:00:00.000Z','2011-12-30T10:00:00.000Z'),
+   next=civil('2011-12-31',apia,'2011-12-30T10:00:00.000Z','2011-12-31T10:00:00.000Z');
+  assert.deepEqual(await grants.syncSnapshot(f.grant.token,{revision:1,timezone:apia,days:[prior,next]}),{revision:1});
+  assert.deepEqual((await activity.feed(f.owner)).days.map(d=>d.date),['2011-12-31','2011-12-29']);
+  const zone='America/Santiago',before=civil('2025-09-06',zone,'2025-09-06T04:00:00.000Z','2025-09-07T04:00:00.000Z'),
+   gap=civil('2025-09-07',zone,'2025-09-07T04:00:00.000Z','2025-09-08T03:00:00.000Z'),
+   after=civil('2025-09-08',zone,'2025-09-08T03:00:00.000Z','2025-09-09T03:00:00.000Z');
+  const snapshot={revision:2,timezone:zone,days:[before,gap,after]};
+  assert.deepEqual(await grants.syncSnapshot(f.grant.token,snapshot),{revision:2});
+  const saved=await activity.feed(f.owner);
+  assert.deepEqual(await grants.syncSnapshot(f.grant.token,snapshot),{revision:2});
+  assert.deepEqual(await activity.feed(f.owner),saved);
+  const fold=civil('2025-11-02','America/Havana','2025-11-02T04:00:00.000Z','2025-11-03T05:00:00.000Z');
+  for(const invalid of [{...gap,startAt:'2025-09-07T05:00:00.000Z'},{...fold,startAt:'2025-11-02T05:00:00.000Z'}]){
+   await assert.rejects(grants.syncSnapshot(f.grant.token,{revision:3,timezone:invalid.timezone,days:[invalid]}),e=>e.status===400);
+   assert.deepEqual(await activity.feed(f.owner),saved);
+  }
+  assert.deepEqual(await grants.syncSnapshot(f.grant.token,{revision:3,timezone:fold.timezone,days:[fold]}),{revision:3});
+  assert.deepEqual(await activity.feed(b.owner),otherBefore);
+ }
+ console.log('Synthetic D1 civil windows: both platforms, midnight DST gap/fold and skipped civil date, malformed boundaries unchanged, exact retry and owner isolation passed.');
+
  // Inject a local D1 trigger to test actual transaction rollback on second statement.
  await db.prepare("CREATE TRIGGER synthetic_fail_day BEFORE INSERT ON activity_step_days WHEN NEW.activity_date='2026-10-26' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END").run();
  const next={revision:3,timezone:'UTC',days:[day(50,'2026-10-24'),day(80,'2026-10-26')]};

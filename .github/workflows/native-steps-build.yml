@@ -45,6 +45,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Swift synthetic civil day windows
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsDayWindows.swift mobile/tests/StepsDayWindowsTest.swift -o "$RUNNER_TEMP/steps-day-swift"
+          "$RUNNER_TEMP/steps-day-swift"
       - name: Swift native codec interoperability (synthetic software key)
         run: |
           set -o pipefail
@@ -112,6 +116,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: JVM synthetic civil day windows
+        run: |
+          mkdir -p "$RUNNER_TEMP/steps-day-java"
+          javac -d "$RUNNER_TEMP/steps-day-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsDayWindow.java mobile/tests/StepsDayWindowTest.java
+          java -cp "$RUNNER_TEMP/steps-day-java" com.doctorcoach.mobile.StepsDayWindowTest
       - name: JVM native codec interoperability (synthetic software key)
         run: |
           set -o pipefail

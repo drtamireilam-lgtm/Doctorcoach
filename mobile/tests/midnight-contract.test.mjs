@@ -18,3 +18,10 @@ test('iOS leaves an empty midnight observation missing rather than querying Heal
   assert.match(ios, /let queryEnd = min\(end, now\)[\s\S]*?if start < queryEnd \{[\s\S]*?withStart: start, end: queryEnd[\s\S]*?\} else \{ quantity = nil \}/);
   assert.match(ios, /"steps": quantity\.map[\s\S]*?\?\? NSNull\(\)/);
 });
+
+test('both native readers delegate actual query windows to calendar policies', () => {
+  assert.match(android,/StepsDayWindow\.forDate\(day, zone\) \?: continue/);
+  assert.match(android,/val start = window\.start; val end = window\.end/);
+  assert.match(ios,/for window in try StepsDayWindows\.recent\(now: now, zone: zone\)/);
+  assert.match(ios,/let start = window\.start\s+let end = window\.end/);
+});

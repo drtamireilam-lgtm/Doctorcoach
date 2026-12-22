@@ -36,9 +36,9 @@ final class StepsReader {
         let dateFormatter = DateFormatter(); dateFormatter.calendar = calendar; dateFormatter.timeZone = zone
         dateFormatter.locale = Locale(identifier: "en_US_POSIX"); dateFormatter.dateFormat = "yyyy-MM-dd"
         var days: [[String: Any]] = []
-        for offset in (-6...0) {
-            let start = calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: now))!
-            let end = calendar.date(byAdding: .day, value: 1, to: start)!
+        for window in try StepsDayWindows.recent(now: now, zone: zone) {
+            let start = window.start
+            let end = window.end
             let queryEnd = min(end, now)
             // A zero-length interval at local midnight is not an observed zero.
             let quantity: HKQuantity?
