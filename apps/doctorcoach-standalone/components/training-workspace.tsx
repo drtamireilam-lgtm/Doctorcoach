@@ -469,10 +469,13 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const deload=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&controller.auth==='ready'&&(draft.painDuring??0)===0?trainingDeloadSignal(item,active,controller.feed.history):null;
   const firstIncomplete=item.results.findIndex(r=>!r.done);
   const assessLoad=!!active&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps';
-  const showLoad=assessLoad&&isNext&&!review.reviewAmount&&!syncBlocked;
-  const editingTarget=showLoad&&draft.weightSource==='automatic'&&draft.actualRpe==null&&(targetInput.blocked||review.reviewTarget);
+  // Restoring the load notice on blur can move Finish between press and click.
+  // Keep the status in place without recommending a load for a partial count.
+  const showLoad=assessLoad&&isNext&&!syncBlocked&&(!review.reviewAmount||(typingAmount.current&&!amountInvalid));
+  const editingAutomatic=showLoad&&draft.weightSource==='automatic'&&draft.actualRpe==null&&
+    (review.reviewAmount||targetInput.blocked||review.reviewTarget);
   const assessPreview=()=>pendingSetLoadStatus(item,index,loadContext,draft,incomingStep,incoming.stepSelected?'selected':'unknown');
-  let pendingLoad=showLoad&&!editingTarget?assessPreview():null;
+  let pendingLoad=showLoad&&!editingAutomatic?assessPreview():null;
   // The projection includes device-only efforts, but leaves the next
   // weight untouched until the server confirms the performed sets.
   // Alternating exercises each have an open set, even when the guide
@@ -673,8 +676,10 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
    {voiceOpen&&<SetVoiceInput anchor={workoutSetAnchor(active.id,item,index)} stale={voiceStale} onPendingChange={onVoicePending} english={english} index={index} name={item.name} unit={item.unit} displayUnit={displayUnit} perSide={item.load?.basis==='per-side'} scale={item.effortScale} busy={rowBusy} onClose={closeVoice} onApply={applyVoice}/>}
    <div className="set-entry-body" id={entryId} ref={entryBody} hidden={compactSaved||compactUpcoming} onFocusCapture={()=>{focusWasInEntry.current=true;}} onBlurCapture={e=>{if(e.relatedTarget&&!e.currentTarget.contains(e.relatedTarget as Node))focusWasInEntry.current=false;}}>
    {isNext&&<strong className="next-set-badge">הסט הבא לביצוע</strong>}
-   {editingTarget&&!stalePreview&&<div className="dc-pending-load" data-no-translate data-load-state="editing" role="status">
-    {english?'Check the effort target before using this load.':'יש לבדוק את יעד המאמץ לפני שימוש במשקל הזה.'}
+   {editingAutomatic&&!stalePreview&&<div className="dc-pending-load" data-no-translate data-load-state="editing" role="status">
+    {review.reviewAmount
+     ?(english?'Check the rep count before using this load.':'יש לבדוק את מספר החזרות לפני שימוש במשקל הזה.')
+     :(english?'Check the effort target before using this load.':'יש לבדוק את יעד המאמץ לפני שימוש במשקל הזה.')}
    </div>}
    {pendingLoad&&<PendingSetLoad assessment={pendingLoad} deviceOnly={syncBlocked} disabled={entryBusy||hasOtherDraft||!!recovered&&!stalePreview} onRefresh={refreshPendingLoad}/>}
    {deload&&<TrainingDeload signal={deload} scale={item.effortScale}/>}

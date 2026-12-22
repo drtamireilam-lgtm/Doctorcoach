@@ -280,6 +280,10 @@
 
 /* Smart Training 5.2: compact load provenance and explicit review, both directions. */
 .dc-pending-load{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0;padding:8px 10px;border-radius:10px;background:var(--dc-surface-elevated,transparent);color:var(--dc-text-secondary,var(--muted));font-size:.8rem;line-height:1.5;overflow-wrap:anywhere}
+/* Keep two lines for the editing and automatic messages when one wraps on mobile. */
+@media(max-width:480px){
+ .dc-pending-load:is([data-load-state="editing"],[data-load-state="automatic"]){min-height:calc(2lh + 16px);justify-content:center}
+}
 .dc-pending-load[data-load-state="review"]{border:1px solid var(--dc-border,var(--line));color:var(--dc-text,var(--foreground))}
 .dc-pending-load .button{min-height:44px;max-width:100%;white-space:normal;text-align:start;flex-wrap:wrap;gap:4px 8px;font-size:.82rem}
 .dc-pending-load .button bdi{white-space:nowrap;font-variant-numeric:tabular-nums}
