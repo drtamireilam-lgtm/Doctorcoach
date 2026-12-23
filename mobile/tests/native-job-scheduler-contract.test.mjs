@@ -98,3 +98,14 @@ test('iOS foreground return requests an owned single wake after the exact permis
  const vault=read('../ios/DoctorCoach/StepsGrantVault.swift');
  assert.match(vault,/if p\.hasStagedSnapshot\(\) \{[\s\S]*?p\.beginAttempt\(wall:wall,mono:mono\)[\s\S]*?return \.wait[\s\S]*?return \.read\(/);
 });
+
+test('iOS foreground recovery evaluates the UI predicate only on the main actor',()=>{
+ const ui=read('../ios/DoctorCoach/StepsBackgroundConsentUI.swift');
+ const resume=ui.slice(ui.indexOf('func becameActive('),ui.indexOf('private func remaining('));
+ // Xcode rejected the unisolated nested function accessing operation/current/remaining/UIApplication.
+ // This source check complements (not replaces) the actual iOS compile gate.
+ assert.match(resume,/resumeProbe=Task \{\s*@MainActor \[weak self,weak exact\] in/);
+ assert.match(resume,/let live:\s*@MainActor \(\) -> Bool = \{[\s\S]*?self\.operation === exact && !Task\.isCancelled && self\.current\(\) && self\.remaining\(exact\)>0 &&\s*UIApplication\.shared\.isProtectedDataAvailable/);
+ assert.match(resume,/if live\(\),await registration\.identity\.current\(\),live\(\),\s*try await registration\.reader\.hasReadableSteps\(\),live\(\),\s*await registration\.identity\.current\(\),live\(\)/);
+ assert.match(resume,/guard self\.operation === exact,!Task\.isCancelled,\s*UIApplication\.shared\.applicationState == \.active else \{return\}\s*guard readable,live\(\) else \{self\.cancel\(\);return\}/);
+});

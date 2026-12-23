@@ -60,9 +60,11 @@ import WebKit
         // Timers are not guaranteed to run during suspension. Recheck the
         // exact local owner on resumption before showing it as active.
         guard current(),remaining(exact)>0 else {cancel();return}
-        resumeProbe=Task {[weak self,weak exact] in
+        resumeProbe=Task { @MainActor [weak self,weak exact] in
             guard let self,let exact else {return}
-            func live()->Bool {
+            // The predicate accesses UI-owned state after each suspension.
+            // A nested nonisolated function cannot read that state in Swift.
+            let live: @MainActor () -> Bool = {
                 self.operation === exact && !Task.isCancelled && self.current() && self.remaining(exact)>0 &&
                     UIApplication.shared.isProtectedDataAvailable
             }
