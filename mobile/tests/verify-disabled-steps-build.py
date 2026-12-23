@@ -23,6 +23,14 @@ ANDROID_FLAGS = (
 )
 STEPS = "android.permission.health.READ_STEPS"
 BACKGROUND = "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"
+ANDROID_PACKAGE = "com.doctorcoach.mobile"
+PERMISSION_LAB_PACKAGE = ANDROID_PACKAGE + ".stepspermissionlab"
+SENSOR_PERMISSIONS = {
+    "android.permission.ACTIVITY_RECOGNITION",
+    "com.google.android.gms.permission.ACTIVITY_RECOGNITION",
+    "android.permission.BODY_SENSORS",
+    "android.permission.BODY_SENSORS_BACKGROUND",
+}
 
 
 def require(condition, reason):
@@ -45,10 +53,15 @@ def verify_ios(info, entitlements):
     } for k in entitlements), "Unexpected HealthKit entitlement")
 
 
-def verify_android(permissions, build_config, permission_only):
+def verify_android(permissions, build_config, permission_only, application_id):
+    expected_package = PERMISSION_LAB_PACKAGE if permission_only else ANDROID_PACKAGE
+    require(application_id.strip() == expected_package, "Unexpected APK application ID")
+    ids = re.findall(r'\bString\s+APPLICATION_ID\s*=\s*"([^"\n]+)"\s*;', build_config)
+    require(ids == [expected_package], "Unexpected generated BuildConfig application ID")
     expected = {STEPS, BACKGROUND} if permission_only else {STEPS}
-    health = {line.strip() for line in permissions.splitlines()
-              if line.strip().startswith("android.permission.health.")}
+    granted = {line.strip() for line in permissions.splitlines()}
+    require(not granted & SENSOR_PERMISSIONS, "Unexpected sensor permission")
+    health = {permission for permission in granted if permission.startswith("android.permission.health.")}
     require(health == expected, "Unexpected or missing Android health permission")
     for key in ANDROID_FLAGS:
         values = re.findall(r"\bboolean\s+" + key + r"\s*=\s*(true|false)\s*;", build_config)
@@ -89,30 +102,52 @@ class SyntheticArtifactTests(unittest.TestCase):
     def config(permission_only):
         values = ["false", "false", "false", str(permission_only).lower()]
         return '\n'.join(f"public static final boolean {k} = {v};" for k, v in zip(ANDROID_FLAGS, values)) + \
-            f'\npublic static final String APP_ORIGIN = "{PLACEHOLDER}";'
+            f'\npublic static final String APP_ORIGIN = "{PLACEHOLDER}";' + \
+            f'\npublic static final String APPLICATION_ID = "{PERMISSION_LAB_PACKAGE if permission_only else ANDROID_PACKAGE}";'
 
     def test_android_exact_permission_sets_and_flags(self):
         for lab in (False, True):
             perms = "\n".join(["android.permission.INTERNET", STEPS] + ([BACKGROUND] if lab else []))
             config = self.config(lab)
-            verify_android(perms, config, lab)
+            package = PERMISSION_LAB_PACKAGE if lab else ANDROID_PACKAGE
+            verify_android(perms, config, lab, package)
             for extra in ("android.permission.health.READ_HEART_RATE", "android.permission.health.WRITE_STEPS",
-                          "android.permission.health.READ_HEALTH_DATA_HISTORY"):
+                          "android.permission.health.READ_HEALTH_DATA_HISTORY", *sorted(SENSOR_PERMISSIONS)):
                 with self.subTest(lab=lab, extra=extra), self.assertRaises(ValueError):
-                    verify_android(perms + "\n" + extra, config, lab)
+                    verify_android(perms + "\n" + extra, config, lab, package)
             with self.assertRaises(ValueError):
-                verify_android(perms.replace(STEPS, ""), config, lab)
+                verify_android(perms.replace(STEPS, ""), config, lab, package)
             with self.assertRaises(ValueError):
-                verify_android(perms, self.config(not lab), lab)
+                verify_android(perms, self.config(not lab), lab, package)
             for key in ANDROID_FLAGS[:3]:
                 with self.subTest(lab=lab, key=key), self.assertRaises(ValueError):
-                    verify_android(perms, config.replace(key + " = false", key + " = true"), lab)
+                    verify_android(perms, config.replace(key + " = false", key + " = true"), lab, package)
             with self.assertRaises(ValueError):
-                verify_android(perms, config.replace(PLACEHOLDER, "https://unexpected.example.invalid"), lab)
+                verify_android(perms, config.replace(PLACEHOLDER, "https://unexpected.example.invalid"), lab, package)
         with self.assertRaises(ValueError):
-            verify_android(STEPS + "\n" + BACKGROUND, self.config(False), False)
+            verify_android(STEPS + "\n" + BACKGROUND, self.config(False), False, ANDROID_PACKAGE)
         with self.assertRaises(ValueError):
-            verify_android(STEPS, self.config(True), True)
+            verify_android(STEPS, self.config(True), True, PERMISSION_LAB_PACKAGE)
+
+    def test_android_permission_lab_has_separate_package_and_release_stays_default(self):
+        # Synthetic APK metadata and generated config from all three build variants.
+        for lab in (False, True):
+            perms = STEPS + ("\n" + BACKGROUND if lab else "")
+            expected = PERMISSION_LAB_PACKAGE if lab else ANDROID_PACKAGE
+            other = ANDROID_PACKAGE if lab else PERMISSION_LAB_PACKAGE
+            config = self.config(lab)
+            verify_android(perms, config, lab, expected)
+            # A permission-only APK with the normal package is not isolated,
+            # and ordinary/release cannot inherit the test package.
+            with self.assertRaises(ValueError):
+                verify_android(perms, config, lab, other)
+            with self.assertRaises(ValueError):
+                verify_android(perms, config.replace(f'APPLICATION_ID = "{expected}"',
+                                                     f'APPLICATION_ID = "{other}"'), lab, expected)
+            with self.assertRaises(ValueError):
+                verify_android(perms, config, lab, "")
+            with self.assertRaises(ValueError):
+                verify_android(perms, config.replace("APPLICATION_ID", "MISSING"), lab, expected)
 
 
 def main():
@@ -125,6 +160,7 @@ def main():
     android = modes.add_parser("android")
     android.add_argument("permissions", type=Path)
     android.add_argument("build_config", type=Path)
+    android.add_argument("--application-id", type=Path, required=True)
     android.add_argument("--permission-only", action="store_true")
     args = parser.parse_args()
     if args.mode == "test":
@@ -134,7 +170,8 @@ def main():
     if args.mode == "ios":
         verify_ios(plistlib.loads(args.info.read_bytes()), plistlib.loads(args.entitlements.read_bytes()))
     else:
-        verify_android(args.permissions.read_text(), args.build_config.read_text(), args.permission_only)
+        verify_android(args.permissions.read_text(), args.build_config.read_text(), args.permission_only,
+                       args.application_id.read_text())
     print("Disabled steps build artifact checks passed")
     return 0
 

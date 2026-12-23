@@ -15,6 +15,9 @@ android {
     // the additional permission. No server or activation flag is changed.
     defaultConfig { buildConfigField("boolean", "STEPS_BACKGROUND_PERMISSION_TEST_ENABLED", "false") }
     if (providers.gradleProperty("dcStepsBackgroundPermissionLab").orNull == "true") {
+        // Separate package-scoped Health Connect permission, app data, cookies
+        // and Keystore from ordinary installs. Never replace their APK.
+        buildTypes.getByName("debug").applicationIdSuffix = ".stepspermissionlab"
         sourceSets.getByName("debug").manifest.srcFile("src/backgroundPermissionLab/AndroidManifest.xml")
         buildTypes.getByName("debug").buildConfigField("boolean", "STEPS_BACKGROUND_PERMISSION_TEST_ENABLED", "true")
     }

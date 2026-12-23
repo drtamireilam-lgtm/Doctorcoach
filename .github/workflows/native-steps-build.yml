@@ -212,18 +212,33 @@ jobs:
         run: |
           set -euo pipefail
           apkanalyzer manifest permissions app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/steps-default-apk-permissions.txt"
+          apkanalyzer manifest application-id app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/steps-default-apk-id.txt"
           python3 ../tests/verify-disabled-steps-build.py android \
             "$RUNNER_TEMP/steps-default-apk-permissions.txt" \
-            app/build/generated/source/buildConfig/debug/com/doctorcoach/mobile/BuildConfig.java
+            app/build/generated/source/buildConfig/debug/com/doctorcoach/mobile/BuildConfig.java \
+            --application-id "$RUNNER_TEMP/steps-default-apk-id.txt"
       - name: Compile permission-only LAB Android APK
         working-directory: mobile/android
         run: |
           set -euo pipefail
           gradle --no-daemon -PdcStepsBackgroundPermissionLab=true :app:assembleDebug
           apkanalyzer manifest permissions app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/steps-lab-apk-permissions.txt"
+          apkanalyzer manifest application-id app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/steps-lab-apk-id.txt"
           python3 ../tests/verify-disabled-steps-build.py android \
             "$RUNNER_TEMP/steps-lab-apk-permissions.txt" \
-            app/build/generated/source/buildConfig/debug/com/doctorcoach/mobile/BuildConfig.java --permission-only
+            app/build/generated/source/buildConfig/debug/com/doctorcoach/mobile/BuildConfig.java \
+            --application-id "$RUNNER_TEMP/steps-lab-apk-id.txt" --permission-only
+      - name: Release artifact remains isolated even with permission-only LAB property
+        working-directory: mobile/android
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -PdcStepsBackgroundPermissionLab=true :app:assembleRelease
+          apkanalyzer manifest permissions app/build/outputs/apk/release/app-release-unsigned.apk > "$RUNNER_TEMP/steps-release-apk-permissions.txt"
+          apkanalyzer manifest application-id app/build/outputs/apk/release/app-release-unsigned.apk > "$RUNNER_TEMP/steps-release-apk-id.txt"
+          python3 ../tests/verify-disabled-steps-build.py android \
+            "$RUNNER_TEMP/steps-release-apk-permissions.txt" \
+            app/build/generated/source/buildConfig/release/com/doctorcoach/mobile/BuildConfig.java \
+            --application-id "$RUNNER_TEMP/steps-release-apk-id.txt"
       - name: JVM synthetic bounded captured reads
         working-directory: mobile/android
         run: gradle --no-daemon :app:testDebugUnitTest --tests com.doctorcoach.mobile.StepsBoundedReadTest --tests com.doctorcoach.mobile.StepsBackgroundPermissionProbeTest

@@ -39,3 +39,15 @@ test('permission-only native UI uses exact confirmation, current binding and fre
  assert.match(reader,/backgroundPermissionStatus[\s\S]*?StepsBackgroundPermissionProbe\.check/);
  assert.match(reader,/FEATURE_READ_HEALTH_DATA_IN_BACKGROUND/);
 });
+test('permission-only LAB APK has its own Android package and cannot leak the opt-in to a release artifact',()=>{
+ const build=read('../android/app/build.gradle.kts');
+ const overlay=read('../android/app/src/backgroundPermissionLab/AndroidManifest.xml');
+ const ci=read('../../.github/workflows/native-steps-build.yml');
+ // Package-scoped app data, WebView cookies, Keystore and OS permissions must not be shared.
+ assert.match(build,/getByName\("debug"\)\.applicationIdSuffix\s*=\s*"\.stepspermissionlab"/);
+ assert.match(overlay,/android:label="DoctorCoach \(LAB permissions\)"/);
+ assert.match(ci,/apkanalyzer manifest application-id[^\n]*app-debug\.apk/);
+ assert.match(ci,/gradle --no-daemon -PdcStepsBackgroundPermissionLab=true :app:assembleRelease/);
+ assert.match(ci,/apkanalyzer manifest application-id[^\n]*app-release-unsigned\.apk/);
+ assert.match(ci,/source\/buildConfig\/release\/com\/doctorcoach\/mobile\/BuildConfig\.java/);
+});
