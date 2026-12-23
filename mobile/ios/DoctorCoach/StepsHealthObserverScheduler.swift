@@ -14,6 +14,7 @@ import UIKit
         let vault:StepsGrantVault
         let owner:StepsGrantVault.ExecutionOwner
         let reader:StepsReader
+        let identity:StepsExecutionIdentity
         let externalConsent:@Sendable () -> Bool
         let onOutcome:(StepsExecutionRunner.Outcome) -> Void
         let stopped=StepsContextCancellation()
@@ -23,9 +24,9 @@ import UIKit
         fileprivate var disabling=false
         fileprivate var wake:Wake?
         fileprivate var expiry:Task<Void,Never>?
-        fileprivate init(delivery:StepsObserverRegistrationFence.Ticket,vault:StepsGrantVault,owner:StepsGrantVault.ExecutionOwner,reader:StepsReader,
+        fileprivate init(delivery:StepsObserverRegistrationFence.Ticket,vault:StepsGrantVault,owner:StepsGrantVault.ExecutionOwner,reader:StepsReader,identity:StepsExecutionIdentity,
                          consent:@escaping @Sendable () -> Bool,onOutcome:@escaping (StepsExecutionRunner.Outcome)->Void) {
-            self.delivery=delivery; self.vault=vault; self.owner=owner; self.reader=reader; externalConsent=consent; self.onOutcome=onOutcome
+            self.delivery=delivery; self.vault=vault; self.owner=owner; self.reader=reader; self.identity=identity; externalConsent=consent; self.onOutcome=onOutcome
         }
         func live()->Bool {
             !stopped.isCancelled && externalConsent() && vault.executionOwnerCurrent(owner) && !stopped.isCancelled
@@ -72,12 +73,12 @@ import UIKit
     // A fresh reader/store is dedicated to this registration. The caller
     // retains the returned exact handle and cancels on consent/account loss.
     func start(vault:StepsGrantVault,owner:StepsGrantVault.ExecutionOwner,
-               consentCurrent:@escaping @Sendable () -> Bool,
+               identity:StepsExecutionIdentity,consentCurrent:@escaping @Sendable () -> Bool,
                onOutcome:@escaping (StepsExecutionRunner.Outcome)->Void)->Registration? {
         guard StepsActivationTransport.backgroundEnabled, registration == nil,
               HKHealthStore.isHealthDataAvailable(), consentCurrent(),
-              vault.executionOwnerCurrent(owner),let delivery=fence.reserveRegistration() else {return nil}
-        let active=Registration(delivery:delivery,vault:vault,owner:owner,reader:StepsReader(),consent:consentCurrent,onOutcome:onOutcome)
+              identity.belongsTo(vault:vault,owner:owner),vault.executionOwnerCurrent(owner),let delivery=fence.reserveRegistration() else {return nil}
+        let active=Registration(delivery:delivery,vault:vault,owner:owner,reader:StepsReader(),identity:identity,consent:consentCurrent,onOutcome:onOutcome)
         registration=active
         // The vault publishes retirement on any exact authority loss, even
         // with no observer notification in flight. Never invoke HealthKit
@@ -188,7 +189,7 @@ import UIKit
         }
         wake.task=Task { [weak self,weak exact,weak wake] in
             guard let self,let exact,let wake else {return}
-            let result=await StepsExecutionRunner().run(vault:exact.vault,owner:exact.owner,reader:exact.reader,
+            let result=await StepsExecutionRunner().run(vault:exact.vault,owner:exact.owner,reader:exact.reader,identity:exact.identity,
                                                        osStop:wake.root,consentCurrent:{ exact.live() })
             guard self.registration === exact, exact.wake === wake else {return}
             self.finishWake(exact,wake)

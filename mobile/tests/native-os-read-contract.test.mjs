@@ -66,7 +66,7 @@ test('background captured reads fail closed without OS eligibility and do not ch
  const kotlin=android.slice(android.indexOf('fun readCaptured'));
  const swift=ios.slice(ios.indexOf('func readCaptured'));
  const androidForeground=android.slice(0,android.indexOf('// Dormant native-only adapter'));
- const iosForeground=ios.slice(0,ios.indexOf('// Best effort invalidation'));
+ const iosForeground=ios.slice(0,ios.indexOf('// Dormant native-only adapter'));
  assert.match(kotlin,/StepsBackgroundReadGate\.allowed/);
  assert.match(kotlin,/HealthConnectFeatures\.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND/);
  assert.match(kotlin,/HealthConnectFeatures\.FEATURE_STATUS_AVAILABLE/);

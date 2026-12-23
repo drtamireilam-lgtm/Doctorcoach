@@ -126,6 +126,7 @@ class StepsReader(private val context: Context) {
     internal suspend fun readCaptured(vault: StepsGrantVault, owner: StepsGrantVault.ExecutionOwner,
                                       execution: StepsContextCancellation.ExecutionLease,
                                       consentCurrent: () -> Boolean,
+                                      identityCurrent: suspend () -> Boolean,
                                       ticket: StepsSnapshotRetry.Read): CapturedResult {
         val scope = owner.scope
         val pipeline = owner.pipeline
@@ -165,7 +166,7 @@ class StepsReader(private val context: Context) {
         // A missing/revoked background permission is not STEP read denial.
         suspend fun eligible(): Boolean = try {
             StepsBackgroundReadGate.allowed(
-                current = { current() },
+                current = { current() && identityCurrent() && current() },
                 feature = { available() &&
                     client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) ==
                         HealthConnectFeatures.FEATURE_STATUS_AVAILABLE },

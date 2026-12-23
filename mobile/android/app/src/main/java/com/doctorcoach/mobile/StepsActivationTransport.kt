@@ -25,6 +25,8 @@ internal class StepsActivationTransport(private val context: Context) {
         val backgroundEnabled: Boolean get() = enabled && BuildConfig.STEPS_BACKGROUND_ACTIVATION_ENABLED
     }
 
+    data class BackgroundHandoff(val owner:StepsGrantVault.ExecutionOwner,val identity:StepsExecutionIdentity)
+
     suspend fun activate(web: WebView, lifecycle: Lifecycle, reader: StepsReader,
                          reviewed: StepsContextPolicy.Context, confirmed: Boolean,
                          root: StepsContextCancellation, currentEpoch: () -> Boolean) {
@@ -39,14 +41,14 @@ internal class StepsActivationTransport(private val context: Context) {
     suspend fun activateBackground(web: WebView, lifecycle: Lifecycle, reader: StepsReader,
                                    reviewed: StepsContextPolicy.Context, review: StepsGrantVault.BackgroundReview,
                                    confirmed: Boolean, root: StepsContextCancellation,
-                                   currentEpoch: () -> Boolean): StepsGrantVault.ExecutionOwner =
+                                   currentEpoch: () -> Boolean): BackgroundHandoff =
         transaction(web,lifecycle,reader,reviewed,confirmed,root,review,currentEpoch)
             ?: throw StepsContextPolicy.invalid()
 
     private suspend fun transaction(web: WebView, lifecycle: Lifecycle, reader: StepsReader,
                          reviewed: StepsContextPolicy.Context, confirmed: Boolean,
                          root: StepsContextCancellation, review: StepsGrantVault.BackgroundReview?,
-                         currentEpoch: () -> Boolean): StepsGrantVault.ExecutionOwner? {
+                         currentEpoch: () -> Boolean): BackgroundHandoff? {
         check(Looper.myLooper() == Looper.getMainLooper())
         val origin=BuildConfig.APP_ORIGIN
         if (!enabled || !confirmed || origin != reviewed.origin ||
@@ -130,7 +132,7 @@ internal class StepsActivationTransport(private val context: Context) {
             val committedCookie=resolver.currentCookie()
             requireLive()
             if (StepsClaimCodec.sha256(committedCookie)!=finalContext.sessionHash) throw StepsContextPolicy.invalid()
-            val owner=if (review == null) null else {
+            val handoff=if (review == null) null else {
                 requireReadable()
                 val ownerContext=resolve()
                 val ownerCookie=resolver.currentCookie()
@@ -148,10 +150,13 @@ internal class StepsActivationTransport(private val context: Context) {
                 requireLive()
                 if (StepsClaimCodec.sha256(handoffCookie)!=ownerContext.sessionHash ||
                     !vault.executionOwnerCurrent(claimed)) throw StepsContextPolicy.invalid()
-                claimed
+                val identity=StepsExecutionIdentity(vault,claimed)
+                if(!identity.current()) throw StepsContextPolicy.invalid()
+                requireLive()
+                BackgroundHandoff(claimed,identity)
             }
             accepted=true
-            return owner
+            return handoff
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

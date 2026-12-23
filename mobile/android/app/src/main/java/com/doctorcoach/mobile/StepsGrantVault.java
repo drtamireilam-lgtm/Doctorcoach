@@ -340,10 +340,12 @@ final class StepsGrantVault {
         final Scope scope;
         final StepsSnapshotRetry pipeline;
         private final StepsContextCancellation consent;
+        private final String origin,sessionHash;
         final StepsContextCancellation retirement=new StepsContextCancellation();
         private ExecutionOwner(Issue issue,StepsSnapshotRetry pipeline) {
             this.activation=issue.activation; this.scope=activation.scope; this.pipeline=pipeline;
             this.consent=issue.backgroundConsent;
+            this.origin=issue.context.origin; this.sessionHash=issue.context.sessionHash;
         }
         @Override public String toString() { return "Steps execution owner (redacted)"; }
     }
@@ -360,6 +362,16 @@ final class StepsGrantVault {
     synchronized boolean executionOwnerCurrent(ExecutionOwner owner) {
         return owner!=null && executionOwner==owner && active==owner.activation &&
             snapshotRetry==owner.pipeline && !owner.consent.isCancelled();
+    }
+    // Exact native cookie-store observation. A match is only current local
+    // evidence, never fresh server authorization. Missing, changed, ambiguous
+    // or unobservable state retires the exact owner; a stale result is inert.
+    synchronized boolean observeExecutionSession(ExecutionOwner owner,String origin,String sessionHash) {
+        if(!executionOwnerCurrent(owner)) return false;
+        if(!owner.origin.equals(origin)||!owner.sessionHash.equals(sessionHash)) {
+            invalidate(); return false;
+        }
+        return true;
     }
     // Called by the trusted activation/consent owner, not an old per-task
     // callback. Permanently retire this activation, preserving the journal.

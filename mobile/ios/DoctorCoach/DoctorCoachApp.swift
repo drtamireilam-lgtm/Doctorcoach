@@ -129,7 +129,6 @@ import HealthKit
         enrollmentReviewUI?.cancel()
         contextCancellation?.cancel()
         contextCancellation = nil
-        reader.stop()
     }
     func trusted(_ url: URL?) -> Bool {
         guard let url else { return false }

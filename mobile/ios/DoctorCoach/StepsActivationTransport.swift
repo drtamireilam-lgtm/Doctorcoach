@@ -15,6 +15,10 @@ import WebKit
         enabled &&
         Bundle.main.object(forInfoDictionaryKey:"DoctorCoachStepsBackgroundActivation") as? String == "YES"
     }
+    struct BackgroundHandoff {
+        let owner:StepsGrantVault.ExecutionOwner
+        let identity:StepsExecutionIdentity
+    }
     private let keyQueue = DispatchQueue(label:"doctorcoach.steps.activate.key",qos:.userInitiated)
 
     func activate(web: WKWebView, reader: StepsReader, reviewed: StepsContextPolicy.Context,
@@ -30,17 +34,17 @@ import WebKit
     // and independently establishes OS execution lifetime. No scheduler here.
     func activateBackground(web: WKWebView, reader: StepsReader, reviewed: StepsContextPolicy.Context,
                             review: StepsGrantVault.BackgroundReview, confirmed: Bool, root: StepsContextCancellation,
-                            currentEpoch: () -> Bool) async throws -> StepsGrantVault.ExecutionOwner {
-        guard let owner=try await transaction(web:web,reader:reader,reviewed:reviewed,confirmed:confirmed,
+                            currentEpoch: () -> Bool) async throws -> BackgroundHandoff {
+        guard let handoff=try await transaction(web:web,reader:reader,reviewed:reviewed,confirmed:confirmed,
                                              root:root,review:review,currentEpoch:currentEpoch) else {
             throw StepsContextPolicy.Failure.invalid
         }
-        return owner
+        return handoff
     }
 
     private func transaction(web: WKWebView, reader: StepsReader, reviewed: StepsContextPolicy.Context,
                              confirmed: Bool, root: StepsContextCancellation, review: StepsGrantVault.BackgroundReview?,
-                             currentEpoch: () -> Bool) async throws -> StepsGrantVault.ExecutionOwner? {
+                             currentEpoch: () -> Bool) async throws -> BackgroundHandoff? {
         guard Self.enabled, confirmed,
               let origin=Bundle.main.object(forInfoDictionaryKey:"DoctorCoachOrigin") as? String,
               origin==reviewed.origin, review == nil || (Self.backgroundEnabled && review?.isCancelled == false) else { throw StepsContextPolicy.Failure.invalid }
@@ -56,7 +60,7 @@ import WebKit
         let lifecycle=NotificationCenter.default.addObserver(forName:UIApplication.willResignActiveNotification,
                 object:nil,queue:.main) { _ in root.cancel() }
         var accepted=false
-        var owner:StepsGrantVault.ExecutionOwner?=nil
+        var handoff:BackgroundHandoff?=nil
         defer {
             store.remove(cookieObserver)
             NotificationCenter.default.removeObserver(lifecycle)
@@ -140,12 +144,17 @@ import WebKit
                     guard StepsClaimCodec.sha256(handoffCookie)==ownerContext.sessionHash, vault.executionOwnerCurrent(claimed) else {
                         throw StepsContextPolicy.Failure.invalid
                     }
-                    owner=claimed
+                    // Observe the exact store before the issuance observer is
+                    // removed, and re-read it once more for native handoff.
+                    let identity=try StepsExecutionIdentity(vault:vault,owner:claimed,store:store,origin:origin)
+                    guard await identity.current() else {throw StepsContextPolicy.Failure.invalid}
+                    try requireLive()
+                    handoff=BackgroundHandoff(owner:claimed,identity:identity)
                 }
                 accepted=true
             } onCancel: { root.cancel() }
         } catch { throw StepsContextPolicy.Failure.invalid }
-        return owner
+        return handoff
     }
 
     private static func matches(_ first:StepsContextPolicy.Context,_ fresh:StepsContextPolicy.Context,delta:Int) -> Bool {

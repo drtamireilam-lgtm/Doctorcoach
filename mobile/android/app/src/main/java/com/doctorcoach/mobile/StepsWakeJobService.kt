@@ -27,7 +27,7 @@ internal object StepsJobScheduler {
     internal const val NONCE="steps_wake_nonce"
     internal class Payload(
         val vault:StepsGrantVault, val owner:StepsGrantVault.ExecutionOwner,
-        val consentCurrent:()->Boolean, val onOutcome:(StepsExecutionRunner.Outcome)->Unit
+        val identity:StepsExecutionIdentity, val consentCurrent:()->Boolean, val onOutcome:(StepsExecutionRunner.Outcome)->Unit
     ) {
         // Main-looper-owned. A late retirement notification cannot stop a
         // successor because the registry requires the exact ticket.
@@ -42,12 +42,12 @@ internal object StepsJobScheduler {
     // The caller chooses a bounded delay for a future OS wake, not a promise
     // of execution time. No implicit periodic registration or retry.
     fun schedule(context:Context, vault:StepsGrantVault, owner:StepsGrantVault.ExecutionOwner,
-                 delayMs:Long, consentCurrent:()->Boolean,
+                 delayMs:Long, identity:StepsExecutionIdentity, consentCurrent:()->Boolean,
                  onOutcome:(StepsExecutionRunner.Outcome)->Unit):StepsWakeRegistry.Ticket<Payload>? {
         check(Looper.myLooper()==Looper.getMainLooper())
         if(!StepsActivationTransport.backgroundEnabled || delayMs !in 1_000L..300_000L ||
-            !consentCurrent() || !vault.executionOwnerCurrent(owner)) return null
-        val ticket=registry.reserve(Payload(vault,owner,consentCurrent,onOutcome)) ?: return null
+            !consentCurrent() || !identity.belongsTo(vault,owner) || !vault.executionOwnerCurrent(owner)) return null
+        val ticket=registry.reserve(Payload(vault,owner,identity,consentCurrent,onOutcome)) ?: return null
         val app=context.applicationContext
         val payload=ticket.payload
         payload.retirementWatch=owner.retirement.observe {
@@ -118,7 +118,7 @@ class StepsWakeJobService:JobService() {
                     payload.vault.executionOwnerCurrent(payload.owner)
                 if(live()) {
                     outcome=StepsExecutionRunner().run(payload.vault,payload.owner,
-                        StepsReader(applicationContext),claim.root,::live)
+                        StepsReader(applicationContext),payload.identity,claim.root,::live)
                 } else payload.vault.stopExecutionOwner(payload.owner)
             } catch (e:CancellationException) {
                 payload.vault.stopExecutionOwner(payload.owner); throw e

@@ -584,6 +584,55 @@ public final class StepsGrantVaultPolicy {
         check(!v.executionOwnerCurrent(statusOwner) && statusOwner.retirement.isCancelled() && statusTask.lease.isCancelled() && v.prepareRelease(ORIGIN)!=null);
         release(v);
     }
+    static void executionSessionPolicy() throws Exception {
+        var m=new Memory(); var v=new StepsGrantVault(m);
+        var c=context(1,3);
+        String exact=c.sessionHash, changed=StepsClaimCodec.sha256(OTHER_COOKIE);
+        StepsGrantVault.ExecutionOwner prior=null;
+        for(int i=0;i<5;i++) {
+            var grant=startBackground(v,1,NOW,false,v.reviewBackground(c,1000));
+            finish(v,grant,false,issue(grant,2,NOW+60000,NOW),NOW);
+            var owner=v.claimExecutionOwner(grant.issue,NOW,1000);
+            check(owner!=null && v.executionOwnerCurrent(owner));
+            byte[] journal=m.bytes.clone();
+            // Even an unavailable journal is not consulted by local identity
+            // observations. It will still be validated on every actual read.
+            m.failRead=true;
+            check(v.observeExecutionSession(owner,ORIGIN,exact));
+            if(prior!=null) {
+                check(!v.observeExecutionSession(prior,OTHER,null));
+                check(v.executionOwnerCurrent(owner)&&!owner.retirement.isCancelled());
+            }
+            check(!new StepsGrantVault(new Memory()).observeExecutionSession(owner,ORIGIN,exact));
+            check(v.executionOwnerCurrent(owner));
+            m.failRead=false;
+            var task=v.beginExecutionTask(owner,new StepsContextCancellation(),NOW,1000);
+            check(task!=null && v.executionTaskCurrent(task));
+            String seenOrigin=i==2?OTHER:ORIGIN;
+            String seenHash=i==0?null:i==1?changed:i==2?exact:i==3?"": "not-a-digest";
+            m.failRead=true;
+            check(!v.observeExecutionSession(owner,seenOrigin,seenHash));
+            check(!v.executionOwnerCurrent(owner)&&owner.retirement.isCancelled()&&task.lease.isCancelled()&&owner.pipeline.isClosed());
+            check(!v.observeExecutionSession(owner,ORIGIN,exact)); // restoration cannot revive
+            check(java.util.Arrays.equals(m.bytes,journal));
+            m.failRead=false;
+            check(v.prepareRelease(ORIGIN)!=null);
+            release(v); prior=owner;
+        }
+        // A delayed match and a live mismatch can race: only mismatch may
+        // retire, and even if match wins first it cannot revive the owner.
+        for(int i=0;i<50;i++) {
+            var grant=startBackground(v,1,NOW,false,v.reviewBackground(c,1000));
+            finish(v,grant,false,issue(grant,2,NOW+60000,NOW),NOW);
+            var owner=v.claimExecutionOwner(grant.issue,NOW,1000);
+            var go=new CountDownLatch(1);
+            Thread same=new Thread(()->{try{go.await();v.observeExecutionSession(owner,ORIGIN,exact);}catch(InterruptedException e){throw new AssertionError(e);}});
+            Thread lost=new Thread(()->{try{go.await();v.observeExecutionSession(owner,ORIGIN,null);}catch(InterruptedException e){throw new AssertionError(e);}});
+            same.start();lost.start();go.countDown();same.join();lost.join();
+            check(!v.executionOwnerCurrent(owner)&&owner.retirement.isCancelled()&&!v.observeExecutionSession(owner,ORIGIN,exact));
+            release(v);
+        }
+    }
     static void boundIssuePolicy() throws Exception {
         Memory memory=new Memory();
         var vault=new StepsGrantVault(memory);
@@ -891,6 +940,7 @@ public final class StepsGrantVaultPolicy {
         capturedReadCompletionPolicy();
         executionOwnerPolicy();
         executionTaskPolicy();
+        executionSessionPolicy();
         boundIssuePolicy();
         recoveryLeasePolicy();
         System.out.println("Synthetic JVM release-journal policy: "+checks+" assertions passed");

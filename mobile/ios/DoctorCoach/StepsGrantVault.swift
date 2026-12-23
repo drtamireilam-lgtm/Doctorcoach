@@ -329,9 +329,12 @@ final class StepsGrantVault {
         let scope: Scope
         let pipeline: StepsSnapshotRetry
         fileprivate let consent: StepsContextCancellation
+        fileprivate let origin: String
+        fileprivate let sessionHash: String
         let retirement=StepsContextCancellation() // passive exact owner retirement notification
-        fileprivate init(activation: Activation,pipeline: StepsSnapshotRetry,consent: StepsContextCancellation) {
-            self.activation=activation; self.scope=activation.scope; self.pipeline=pipeline; self.consent=consent
+        fileprivate init(issue: Issue,pipeline: StepsSnapshotRetry,consent: StepsContextCancellation) {
+            activation=issue.activation; scope=issue.activation.scope; self.pipeline=pipeline; self.consent=consent
+            origin=issue.context.origin; sessionHash=issue.context.sessionHash
         }
         var description: String { "Steps execution owner (redacted)" }
         var debugDescription: String { description }
@@ -343,7 +346,7 @@ final class StepsGrantVault {
               let consent=issue.backgroundConsent,!consent.isCancelled,
               let pipeline=try snapshotRetry(expected:issue.activation.scope,wall:wall,mono:mono) else { return nil }
         guard !consent.isCancelled else { invalidate(issue.activation); return nil }
-        let owner=ExecutionOwner(activation:issue.activation,pipeline:pipeline,consent:consent)
+        let owner=ExecutionOwner(issue:issue,pipeline:pipeline,consent:consent)
         executionOwner=owner
         return owner
     }
@@ -351,6 +354,18 @@ final class StepsGrantVault {
     func executionOwnerCurrent(_ owner: ExecutionOwner) -> Bool {
         lock.lock(); defer { lock.unlock() }
         return executionOwner === owner && active === owner.activation && retry === owner.pipeline && !owner.consent.isCancelled
+    }
+    // Exact native cookie-store observation, NOT a web-supplied account
+    // identifier. Missing, changed or ambiguous identity retires only the
+    // current owner; no storage mutation or clock advance for a stale result.
+    // A match is only current local evidence, never fresh server authorization.
+    func observeExecutionSession(_ owner: ExecutionOwner,origin: String,sessionHash: String?) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard executionOwnerCurrent(owner) else {return false}
+        guard owner.origin==origin,owner.sessionHash==sessionHash else {
+            invalidateLocked(); return false
+        }
+        return true
     }
     // Only the trusted activation/consent owner stops an entire activation;
     // stale per-task callbacks must not use this to retire a successor.

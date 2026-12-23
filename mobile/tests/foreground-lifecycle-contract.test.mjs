@@ -21,7 +21,7 @@ test('foreground invalidation cancels native queries and never reuses an old per
  assert.match(android,/catch \(cancelled: CancellationException\) \{ throw cancelled \}/);
 });
 test('foreground reads are bounded, distinguish missing from zero and recheck observed Android permission',()=>{
- const iosForeground=swiftReader.slice(0,swiftReader.indexOf('// Best effort invalidation'));
+ const iosForeground=swiftReader.slice(0,swiftReader.indexOf('// Dormant native-only adapter'));
  const androidForeground=kotlinReader.slice(0,kotlinReader.indexOf('// Dormant native-only adapter'));
  assert.match(iosForeground,/StepsBoundedQuery<Double\?>\.run/);
  assert.match(iosForeground,/HKError\.Code\.errorNoData/);

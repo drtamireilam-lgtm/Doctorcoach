@@ -780,6 +780,51 @@ import CryptoKit
             check(try !tv.executionOwnerCurrent(statusOwner) && statusOwner.retirement.isCancelled && statusTask.lease.isCancelled && tv.prepareRelease(origin:origin) != nil)
             try release(tv)
         }
+        // Exact native local-session evidence; no journal read, clock, raw
+        // cookie or health sample. A stale callback cannot retire a successor.
+        do {
+            let mem=Memory(), v=StepsGrantVault(storage:mem), c=try legacyContext(1,false)
+            let exact=c.sessionHash,changed=StepsClaimCodec.sha256(generation+connection)
+            var prior:StepsGrantVault.ExecutionOwner?=nil
+            let observations:[(String,String?)]=[(origin,nil),(origin,changed),(otherOrigin,exact),(origin,""),(origin,"not-a-digest")]
+            for (seenOrigin,seenHash) in observations {
+                let g=try startBackground(v,1,now,false,v.reviewBackground(c,mono:1000))
+                try finish(v,g,false,issue(g,2,now+60000),now)
+                let active=try v.claimExecutionOwner(g.issue,wall:now,mono:1000)!
+                check(v.executionOwnerCurrent(active))
+                let journal=mem.bytes
+                mem.failRead=true
+                check(v.observeExecutionSession(active,origin:origin,sessionHash:exact))
+                if let prior {
+                    check(!v.observeExecutionSession(prior,origin:otherOrigin,sessionHash:nil))
+                    check(v.executionOwnerCurrent(active) && !active.retirement.isCancelled)
+                }
+                check(!StepsGrantVault(storage:Memory()).observeExecutionSession(active,origin:origin,sessionHash:exact))
+                check(v.executionOwnerCurrent(active))
+                mem.failRead=false
+                let task=try v.beginExecutionTask(active,root:StepsContextCancellation(),wall:now,mono:1000)!
+                check(v.executionTaskCurrent(task))
+                mem.failRead=true
+                check(!v.observeExecutionSession(active,origin:seenOrigin,sessionHash:seenHash))
+                check(!v.executionOwnerCurrent(active) && active.retirement.isCancelled && task.lease.isCancelled && active.pipeline.isClosed())
+                check(!v.observeExecutionSession(active,origin:origin,sessionHash:exact))
+                check(mem.bytes==journal)
+                mem.failRead=false
+                check(try v.prepareRelease(origin:origin) != nil)
+                try release(v); prior=active
+            }
+            for _ in 0..<50 {
+                let g=try startBackground(v,1,now,false,v.reviewBackground(c,mono:1000))
+                try finish(v,g,false,issue(g,2,now+60000),now)
+                let active=try v.claimExecutionOwner(g.issue,wall:now,mono:1000)!
+                DispatchQueue.concurrentPerform(iterations:2) {index in
+                    _=v.observeExecutionSession(active,origin:origin,sessionHash:index==0 ? exact : nil)
+                }
+                check(!v.executionOwnerCurrent(active) && active.retirement.isCancelled &&
+                    !v.observeExecutionSession(active,origin:origin,sessionHash:exact))
+                try release(v)
+            }
+        }
         print("Synthetic Swift release-journal policy: \(checks) assertions passed")
     }
 }

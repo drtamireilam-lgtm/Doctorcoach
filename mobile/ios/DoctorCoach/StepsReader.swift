@@ -5,7 +5,6 @@ import UIKit
 final class StepsReader {
     let store = HKHealthStore()
     let steps = HKQuantityType.quantityType(forIdentifier: .stepCount)!
-    var observer: HKObserverQuery?
     func authorize() async throws {
         guard HKHealthStore.isHealthDataAvailable() else { throw NSError(domain: "unavailable", code: 1) }
         // Successful prompt completion does NOT prove read permission.
@@ -75,18 +74,7 @@ final class StepsReader {
         guard DispatchTime.now() < deadline else { throw StepsBoundedQuery<Double?>.Failure.timedOut }
         return days
     }
-    // Best effort invalidation only: no account credential or health payload persisted.
-    func observe(onChange: @escaping () -> Void) {
-        observer = HKObserverQuery(sampleType: steps, predicate: nil) { _, completion, error in
-            if error == nil { onChange() }; completion()
-        }
-        store.execute(observer!)
-        store.enableBackgroundDelivery(for: steps, frequency: .hourly) { _, _ in }
-    }
-    func stop() {
-        if let observer { store.stop(observer) }; observer = nil
-        store.disableBackgroundDelivery(for: steps) { _, _ in }
-    }
+
 }
 
 // Dormant native-only adapter. No prompt, observer, scheduler, storage or
@@ -124,6 +112,7 @@ extension StepsReader {
     func readCaptured(vault: StepsGrantVault, owner: StepsGrantVault.ExecutionOwner,
                       execution: StepsContextCancellation.ExecutionLease,
                       consentCurrent: @escaping @Sendable () -> Bool,
+                      identityCurrent: @escaping @MainActor () async -> Bool,
                       ticket: StepsSnapshotRetry.Read) async -> CapturedResult {
         let scope = owner.scope, pipeline = owner.pipeline
         // Trusted native owner publishes independent thread-safe consent
@@ -152,9 +141,10 @@ extension StepsReader {
         // as a read denial. This is conservative; unlock/reconciliation is
         // required, and no future OS wake is guaranteed.
         func eligible() async -> Bool {
-            guard current() else { return false }
+            guard current(),await identityCurrent(),current() else { return false }
             let accessible = await MainActor.run { UIApplication.shared.isProtectedDataAvailable }
-            return accessible && current()
+            guard accessible,current(),await identityCurrent() else {return false}
+            return current()
         }
         func status(_ value: StepsSnapshotRetry.Status) async -> CapturedResult {
             guard await eligible(), !Task.isCancelled else { return abandon() }
