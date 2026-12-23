@@ -88,6 +88,10 @@ jobs:
         run: |
           swiftc mobile/ios/DoctorCoach/StepsContextCancellation.swift mobile/tests/StepsContextCancellationTest.swift -o "$RUNNER_TEMP/steps-cancel-swift"
           "$RUNNER_TEMP/steps-cancel-swift"
+      - name: Swift synthetic HealthKit observer completion races
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsObserverCompletion.swift mobile/tests/StepsObserverCompletionTest.swift -o "$RUNNER_TEMP/steps-observer-completion"
+          "$RUNNER_TEMP/steps-observer-completion"
       - name: Swift real loopback TLS context transport (synthetic)
         run: |
           set -euo pipefail
@@ -179,6 +183,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/steps-cancel-java"
           javac -d "$RUNNER_TEMP/steps-cancel-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextCancellation.java mobile/tests/StepsContextCancellationTest.java
           java -cp "$RUNNER_TEMP/steps-cancel-java" com.doctorcoach.mobile.StepsContextCancellationTest
+      - name: JVM synthetic exact OS job reservation and stop races
+        run: |
+          mkdir -p "$RUNNER_TEMP/steps-wake-java"
+          javac -d "$RUNNER_TEMP/steps-wake-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextCancellation.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsWakeRegistry.java mobile/tests/StepsWakeRegistryTest.java
+          java -cp "$RUNNER_TEMP/steps-wake-java" com.doctorcoach.mobile.StepsWakeRegistryTest
       - uses: android-actions/setup-android@v3
         with:
           # The legacy `tools` SDK package is no longer published.

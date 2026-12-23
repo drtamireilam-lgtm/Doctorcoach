@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync, existsSync} from 'node:fs';
+const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
+const android='../android/app/src/main/java/com/doctorcoach/mobile/';
+test('Android one-shot OS job uses only an opaque wake nonce, not a persisted grant or page identity',()=>{
+ assert.ok(existsSync(new URL(android+'StepsWakeJobService.kt',import.meta.url)));
+ const job=read(android+'StepsWakeJobService.kt');
+ const manifest=read('../android/app/src/main/AndroidManifest.xml');
+ assert.match(manifest,/<service[^>]+\.StepsWakeJobService[^>]+android:permission="android.permission.BIND_JOB_SERVICE"/);
+ assert.match(job,/StepsActivationTransport.backgroundEnabled/);
+ assert.match(job,/\.setPersisted\(false\)/);
+ assert.match(job,/putString\(NONCE,\s*ticket\.nonce\)/);
+ assert.match(job,/override fun onStartJob/);
+ assert.match(job,/registry\.claim\(/);
+ assert.match(job,/StepsExecutionRunner\(\)\.run\(/);
+ assert.match(job,/override fun onStopJob[\s\S]*?registry\.stopClaim\(/);
+ assert.match(job,/registry\.finish\([\s\S]*?jobFinished\(/);
+ assert.doesNotMatch(job,/CookieManager|WebView|SharedPreferences|setPeriodic|requestPermissions|setPersisted\(true\)/);
+ assert.doesNotMatch(read(android+'MainActivity.kt'),/StepsWakeJobService|StepsJobScheduler/);
+});
+test('HealthKit observer completion is exact and iOS expiration cancels the real Task and the wake root',()=>{
+ const ios='../ios/DoctorCoach/';
+ assert.ok(existsSync(new URL(ios+'StepsHealthObserverScheduler.swift',import.meta.url)));
+ const scheduler=read(ios+'StepsHealthObserverScheduler.swift');
+ assert.match(scheduler,/StepsActivationTransport.backgroundEnabled/);
+ assert.match(scheduler,/HKObserverQuery\(/);
+ assert.match(scheduler,/enableBackgroundDelivery\(for:[\s\S]*?frequency:\s*\.hourly/);
+ assert.match(scheduler,/disableBackgroundDelivery\(/);
+ assert.match(scheduler,/StepsObserverCompletion/);
+ assert.match(scheduler,/beginBackgroundTask\(/);
+ assert.match(scheduler,/endBackgroundTask\(/);
+ assert.match(scheduler,/StepsExecutionRunner\(\)\.run\(/);
+ assert.match(scheduler,/wake\.root\.cancel\(\)[\s\S]*?wake\.task\?\.cancel\(\)/);
+ assert.doesNotMatch(scheduler,/WKWebView|requestAuthorization|UserDefaults|evaluateJavaScript/);
+ assert.doesNotMatch(read(ios+'DoctorCoachApp.swift'),/StepsHealthObserverScheduler/);
+});
