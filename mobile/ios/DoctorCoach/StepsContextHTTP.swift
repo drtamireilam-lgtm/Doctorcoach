@@ -104,13 +104,19 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
                       pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt,
                       execution: StepsContextCancellation.ExecutionLease,
                       eligibility: DispatchEligibility) async throws -> SnapshotResult {
-        try await withTaskCancellationHandler {
+        // Acquire the one-use dispatch before installing any cancellation
+        // handler. A duplicate or wrong-scope caller cannot cancel its owner.
+        guard !attempt.isStatus, !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+        let dispatch: StepsGrantVault.SnapshotDispatch
+        do {
+            dispatch=try vault.authorizeSnapshotDispatch(expected:scope,pipeline:pipeline,attempt:attempt,
+                origin:origin,wall:Self.wallMillis(),mono:Self.snapshotMono())
+        } catch { throw StepsContextPolicy.Failure.invalid }
+        return try await withTaskCancellationHandler {
             var bound = false
             defer { if bound { execution.cancel() } }
             do {
-                guard !attempt.isStatus, !Task.isCancelled, !attempt.cancellation.isCancelled else { throw StepsContextPolicy.Failure.invalid }
-                let dispatch=try vault.authorizeSnapshotDispatch(expected:scope,pipeline:pipeline,attempt:attempt,
-                    origin:origin,wall:Self.wallMillis(),mono:Self.snapshotMono())
+                guard !Task.isCancelled, !attempt.cancellation.isCancelled else { throw StepsContextPolicy.Failure.invalid }
                 // Validate exact vault/attempt ownership before binding any
                 // external lifecycle cancellation to it.
                 guard execution.bind(attempt.cancellation) else { throw StepsContextPolicy.Failure.invalid }
@@ -147,15 +153,19 @@ private final class StepsContextSessionDelegate: NSObject, URLSessionTaskDelegat
                     pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt,
                     execution: StepsContextCancellation.ExecutionLease,
                     eligibility: DispatchEligibility) async throws {
-        guard pipeline.ownsStatus(attempt) else { throw StepsContextPolicy.Failure.invalid }
+        guard pipeline.ownsStatus(attempt), !Task.isCancelled else { throw StepsContextPolicy.Failure.invalid }
+        let dispatch: StepsGrantVault.SnapshotDispatch
+        do {
+            dispatch=try vault.authorizeSnapshotDispatch(expected:scope,pipeline:pipeline,attempt:attempt,
+                origin:origin,wall:Self.wallMillis(),mono:Self.snapshotMono())
+        } catch { throw StepsContextPolicy.Failure.invalid }
+        // Only the caller that acquired this dispatch may retire it.
         defer { vault.failSnapshotAttempt(expected:scope,pipeline:pipeline,attempt:attempt) }
         try await withTaskCancellationHandler {
             var bound = false
             defer { if bound { execution.cancel() } }
             do {
                 guard !Task.isCancelled, !attempt.cancellation.isCancelled else { throw StepsContextPolicy.Failure.invalid }
-                let dispatch=try vault.authorizeSnapshotDispatch(expected:scope,pipeline:pipeline,attempt:attempt,
-                    origin:origin,wall:Self.wallMillis(),mono:Self.snapshotMono())
                 // Validate exact vault/attempt ownership before binding any
                 // external lifecycle cancellation to it.
                 guard execution.bind(attempt.cancellation) else { throw StepsContextPolicy.Failure.invalid }

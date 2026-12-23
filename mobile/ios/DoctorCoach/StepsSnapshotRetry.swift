@@ -159,6 +159,11 @@ final class StepsSnapshotRetry {
         lock.lock(); defer { lock.unlock() }
         return statusAttempt === attempt
     }
+    // Identity and phase only, before any protected grant or clock access.
+    func canAuthorizeDispatch(_ attempt: Attempt) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return !closed && flight === attempt && !dispatched && pending != nil
+    }
     func bodyFor(_ attempt: Attempt, wall: Int64, mono: Int64) throws -> Data {
         lock.lock(); defer { lock.unlock() }
         guard flight === attempt, !dispatched, live(wall,mono), let pending else { throw Failure.invalid }

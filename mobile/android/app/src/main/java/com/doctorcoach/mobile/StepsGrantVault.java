@@ -349,7 +349,7 @@ final class StepsGrantVault {
         StepsClaimCodec.requireOrigin(origin);
         if(expected==null || !expected.originHash.equals(StepsClaimCodec.sha256(origin)) ||
             pipeline==null || pipeline!=snapshotRetry || active==null ||
-            !expected.digest.equals(active.scope.digest)) throw invalid();
+            !expected.digest.equals(active.scope.digest) || !pipeline.canAuthorizeDispatch(attempt)) throw invalid();
         if(snapshotRetry(expected,wall,mono)!=pipeline) throw invalid();
         var grant=load(expected,wall);
         if(grant==null) throw invalid();

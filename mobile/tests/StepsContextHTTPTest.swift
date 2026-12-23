@@ -241,7 +241,27 @@ import Foundation
             return Snapshot(vault:p.vault,scope:scope,q:q,network:network,attempt:q.beginAttempt(wall:wall(),mono:mono())!)
         }
         let good=try await snapshot("snapshot_ok")
-        try require(try await good.send() == .acknowledged,"snapshot ACK")
+        // While the first sender owns the reservation, a nested duplicate,
+        // even a cancelled one, cannot observe eligibility or retire its socket.
+        var duplicateSnapshotProbes=0
+        let snapshotOwnerLease=StepsContextCancellation.ExecutionLease()
+        try require(try await good.send(execution:snapshotOwnerLease,eligibility:{ current, counts in
+            try require(counts && current(),"snapshot owner live")
+            duplicateSnapshotProbes += 1
+            if duplicateSnapshotProbes==1 {
+                try await denied("duplicate snapshot") {
+                    _=try await good.send(execution:snapshotOwnerLease,eligibility:{ _,_ in
+                        throw Failure.assertion("duplicate probed")
+                    })
+                }
+                let cancelledDuplicate=Task { try await good.send() }
+                cancelledDuplicate.cancel()
+                try await denied("cancelled duplicate snapshot") { _=try await cancelledDuplicate.value }
+                try require(!snapshotOwnerLease.isCancelled && current(),"duplicate preserved owner")
+            }
+            return current()
+        }) == .acknowledged,"snapshot ACK")
+        try require(duplicateSnapshotProbes==2,"original dispatch and ACK probes")
         try require(try good.q.beginRead(zone:TimeZone(identifier:"UTC")!,wall:wall(),mono:mono()).revision==2,"snapshot revision")
         let pending=try await snapshot("snapshot_retry")
         try require(try await pending.send() == .retryPending,"snapshot 503 retry")
@@ -387,7 +407,19 @@ import Foundation
         }
         for name in ["status_ok","status_after_ack"] {
             let state=try await statusState(name)
-            try await sendStatus(state)
+            let ownerLease=StepsContextCancellation.ExecutionLease()
+            var ownerProbes=0
+            try await sendStatus(state,execution:ownerLease,eligibility:{ current, counts in
+                try require(!counts && current(),name)
+                ownerProbes += 1
+                if ownerProbes==1 {
+                    try await denied("duplicate status") { try await sendStatus(state,execution:ownerLease) }
+                    try await denied("wrong snapshot kind") { _=try await state.send(execution:ownerLease) }
+                    try require(!ownerLease.isCancelled && current(),"status duplicate preserved owner")
+                }
+                return current()
+            })
+            try require(ownerProbes==2,name)
             try statusRetired(state,name)
             try await denied(name) { try await sendStatus(state) }
         }

@@ -225,7 +225,21 @@ class StepsContextHTTPTest {
             return Snapshot(p.vault, scope, q, n, requireNotNull(q.beginAttempt(wall(), mono())))
         }
         val good = snapshot("snapshot_ok")
-        assertEquals(StepsContextHTTP.SnapshotResult.ACKNOWLEDGED, good.send())
+        // Nested duplicate while the original sender owns the reservation.
+        var duplicateSnapshotProbes=0
+        val snapshotOwnerLease=StepsContextCancellation.ExecutionLease()
+        assertEquals(StepsContextHTTP.SnapshotResult.ACKNOWLEDGED, good.send(execution=snapshotOwnerLease) { current, counts ->
+            assertTrue(counts && current())
+            duplicateSnapshotProbes++
+            if (duplicateSnapshotProbes==1) {
+                denied("duplicate snapshot") {
+                    good.send(execution=snapshotOwnerLease) { _,_ -> error("duplicate probed") }
+                }
+                assertTrue(!snapshotOwnerLease.isCancelled() && current())
+            }
+            current()
+        })
+        assertEquals(2, duplicateSnapshotProbes)
         assertEquals(2, good.q.beginRead(java.time.ZoneId.of("UTC"), wall(), mono()).revision)
         val pending = snapshot("snapshot_retry")
         assertEquals(StepsContextHTTP.SnapshotResult.RETRY_PENDING, pending.send())
@@ -376,7 +390,19 @@ class StepsContextHTTPTest {
         }
         for (name in listOf("status_ok","status_after_ack")) {
             val state=statusState(name)
-            sendStatus(state)
+            val ownerLease=StepsContextCancellation.ExecutionLease()
+            var ownerProbes=0
+            sendStatus(state,execution=ownerLease) { current, counts ->
+                assertTrue(!counts && current())
+                ownerProbes++
+                if (ownerProbes==1) {
+                    denied("duplicate status") { sendStatus(state,execution=ownerLease) }
+                    denied("wrong snapshot kind") { state.send(execution=ownerLease) }
+                    assertTrue(!ownerLease.isCancelled() && current())
+                }
+                current()
+            }
+            assertEquals(2,ownerProbes)
             statusRetired(state,name)
             denied(name) { sendStatus(state) }
         }

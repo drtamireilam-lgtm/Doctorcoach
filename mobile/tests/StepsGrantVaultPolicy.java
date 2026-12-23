@@ -149,7 +149,11 @@ public final class StepsGrantVaultPolicy {
         check(StepsClaimCodec.sha256(wire.authorizationFor(ORIGIN,NOW+1,1001).substring(7)).equals(active.tokenHash));
         denied(()->wire.authorizationFor(OTHER,NOW+1,1001));
         denied(()->wire.authorizationFor(ORIGIN,NOW+1,1001));
-        denied(()->v.authorizeSnapshotDispatch(owner,q,a,ORIGIN,NOW+1,1001));
+        // Duplicate dispatch must not consult the protected journal or clock.
+        m.failRead=true;
+        denied(()->v.authorizeSnapshotDispatch(owner,q,a,ORIGIN,NOW+999999,999999));
+        m.failRead=false;
+        check(v.checkSnapshotDispatch(owner,q,a,NOW+1,1001));
         check(new String(wire.body(),StandardCharsets.UTF_8).contains("\"revision\":4"));
         check(!wire.toString().contains("dcsteps_") && java.util.Arrays.equals(m.bytes,journal));
         var copy=wire.body();copy[0]=0;check(wire.body()[0]=='{');
@@ -165,6 +169,7 @@ public final class StepsGrantVaultPolicy {
         check(java.util.Arrays.equals(wire.body(),repeat.body()));
         // A stale retry completion cannot touch current grant, clock or storage.
         m.failRead=true;
+        denied(()->v.authorizeSnapshotDispatch(owner,q,a,ORIGIN,NOW+999999,999999));
         check(!v.checkSnapshotDispatch(owner,q,a,NOW+5001,6001));
         denied(()->v.acknowledgeSnapshot(owner,q,a,bytes("{\"revision\":4}"),NOW+5001,6001));
         denied(()->v.retrySnapshot(owner,q,a,NOW+5001,6001));

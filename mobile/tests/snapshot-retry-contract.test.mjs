@@ -158,3 +158,31 @@ test('dormant sends require a distinct one-shot native lifecycle lease and cance
    assert.ok(read('../android/app/src/test/java/com/doctorcoach/mobile/StepsContextHTTPTest.kt').includes(name),name);
  }
 });
+
+test('stale dispatch reservation cannot touch the protected grant or cancel the actual sender',()=>{
+ for(const [dir,ext] of platforms) {
+   const vault=read(dir+'StepsGrantVault.'+ext);
+   const reservation=vault.slice(vault.indexOf(' authorizeSnapshotDispatch('),vault.indexOf(' checkSnapshotDispatch('));
+   assert.ok(reservation.indexOf('pipeline.canAuthorizeDispatch(')>=0);
+   assert.ok(reservation.indexOf('pipeline.canAuthorizeDispatch(')<reservation.indexOf('snapshotRetry('));
+   const http=read(dir+'StepsContextHTTP.'+(ext==='java'?'kt':'swift'));
+   for(const method of ['sendSnapshot','sendStatus']) {
+     const body=http.slice(http.indexOf(' '+method+'('),http.indexOf(method==='sendSnapshot'?' '+ 'sendStatus(':' transientNetwork('));
+     // A rejected transport must never install a cancellation handler or
+     // retire a reservation that belongs to a different sender.
+     if(ext==='swift') {
+       assert.ok(body.indexOf('vault.authorizeSnapshotDispatch(')<body.indexOf('withTaskCancellationHandler'));
+       assert.ok(body.indexOf('vault.authorizeSnapshotDispatch(')<body.indexOf('vault.failSnapshotAttempt('));
+     } else {
+       assert.ok(body.indexOf('vault.authorizeSnapshotDispatch(')<body.indexOf('owned = true'));
+       assert.equal((body.match(/vault\.failSnapshotAttempt\(/g)||[]).length,(body.match(/if \(owned\) vault\.failSnapshotAttempt\(/g)||[]).length);
+     }
+   }
+ }
+ for(const path of ['./StepsContextHTTPTest.swift','../android/app/src/test/java/com/doctorcoach/mobile/StepsContextHTTPTest.kt']){
+   const testSource=read(path);
+   assert.match(testSource,/duplicate snapshot/);
+   assert.match(testSource,/duplicate status/);
+   assert.match(testSource,/wrong snapshot kind/);
+ }
+});

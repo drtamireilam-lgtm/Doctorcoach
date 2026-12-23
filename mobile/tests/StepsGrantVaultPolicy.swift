@@ -390,7 +390,10 @@ import CryptoKit
             check(try StepsClaimCodec.sha256(String(wire.authorizationFor(origin:origin,wall:now+1,mono:1001).dropFirst(7)))==sg.tokenHash)
             denied { _=try wire.authorizationFor(origin:otherOrigin,wall:now+1,mono:1001) }
             denied { _=try wire.authorizationFor(origin:origin,wall:now+1,mono:1001) }
-            denied { _=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:sq,attempt:sa,origin:origin,wall:now+1,mono:1001) }
+            sm.failRead=true
+            denied { _=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:sq,attempt:sa,origin:origin,wall:now+999999,mono:999999) }
+            sm.failRead=false
+            check(try sv.checkSnapshotDispatch(expected:owner,pipeline:sq,attempt:sa,wall:now+1,mono:1001))
             check(String(data:wire.body,encoding:.utf8)!.contains(#""revision":4"#))
             check(!String(reflecting:wire).contains("dcsteps_") && sm.bytes==journal)
             check(try sv.checkSnapshotDispatch(expected:owner,pipeline:sq,attempt:sa,wall:now+1,mono:1001))
@@ -403,6 +406,7 @@ import CryptoKit
             let repeated=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:sq,attempt:sb,origin:origin,wall:now+5001,mono:6001)
             check(repeated.body==wire.body)
             sm.failRead=true
+            denied { _=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:sq,attempt:sa,origin:origin,wall:now+999999,mono:999999) }
             check(try !sv.checkSnapshotDispatch(expected:owner,pipeline:sq,attempt:sa,wall:now+5001,mono:6001))
             denied { try sv.acknowledgeSnapshot(expected:owner,pipeline:sq,attempt:sa,response:Data(#"{"revision":4}"#.utf8),wall:now+5001,mono:6001) }
             denied { try sv.retrySnapshot(expected:owner,pipeline:sq,attempt:sa,wall:now+5001,mono:6001) }

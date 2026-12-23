@@ -349,7 +349,7 @@ final class StepsGrantVault {
         lock.lock(); defer { lock.unlock() }
         try StepsClaimCodec.requireOrigin(origin)
         guard expected.originHash==StepsClaimCodec.sha256(origin), retry === pipeline,
-              let active, expected.digest==active.scope.digest,
+              let active, expected.digest==active.scope.digest, pipeline.canAuthorizeDispatch(attempt),
               try snapshotRetry(expected:expected,wall:wall,mono:mono) === pipeline,
               let grant=try load(expected:expected,now:wall) else { throw Failure.invalid }
         return SnapshotDispatch(token:grant.token,originHash:expected.originHash,body:try pipeline.bodyFor(attempt,wall:wall,mono:mono),pipeline:pipeline,attempt:attempt)

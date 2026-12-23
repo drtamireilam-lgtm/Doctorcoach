@@ -127,12 +127,15 @@ internal class StepsContextHTTP(private val origin: String) {
                              pipeline: StepsSnapshotRetry, attempt: StepsSnapshotRetry.Attempt,
                              execution: StepsContextCancellation.ExecutionLease,
                              eligibility: StepsDispatchEligibility): SnapshotResult {
+        var owned = false
         var bound = false
         return try { withContext(Dispatchers.IO) {
             try {
+                currentCoroutineContext().ensureActive()
                 if (attempt.isStatus) throw StepsContextPolicy.invalid()
                 val dispatch = vault.authorizeSnapshotDispatch(scope, pipeline, attempt, origin,
                     System.currentTimeMillis(), snapshotMono())
+                owned = true // Only the successful reservation owns cleanup/cancellation.
                 // Verify exact grant/attempt before binding external lifecycle cancellation.
                 if (!execution.bind(attempt.cancellation)) throw StepsContextPolicy.invalid()
                 bound = true
@@ -154,22 +157,23 @@ internal class StepsContextHTTP(private val origin: String) {
                     vault.retrySnapshot(scope, pipeline, attempt, System.currentTimeMillis(), snapshotMono())
                     SnapshotResult.RETRY_PENDING
                 } catch (cancelled: CancellationException) {
-                    vault.failSnapshotAttempt(scope, pipeline, attempt)
+                    if (owned) vault.failSnapshotAttempt(scope, pipeline, attempt)
                     throw cancelled
                 } catch (_: Exception) {
-                    vault.failSnapshotAttempt(scope, pipeline, attempt)
+                    if (owned) vault.failSnapshotAttempt(scope, pipeline, attempt)
                     throw StepsContextPolicy.invalid()
                 }
             } catch (cancelled: CancellationException) {
-                vault.failSnapshotAttempt(scope, pipeline, attempt)
+                if (owned) vault.failSnapshotAttempt(scope, pipeline, attempt)
                 throw cancelled
             } catch (_: Exception) {
-                vault.failSnapshotAttempt(scope, pipeline, attempt)
+                if (owned) vault.failSnapshotAttempt(scope, pipeline, attempt)
                 throw StepsContextPolicy.invalid()
             }
         } } catch (cancelled: CancellationException) {
-            // Cancellation may win before the IO dispatcher starts the block.
-            vault.failSnapshotAttempt(scope, pipeline, attempt)
+            // A cancelled duplicate (or a caller that never acquired the
+            // dispatch) must not retire the actual sender.
+            if (owned) vault.failSnapshotAttempt(scope, pipeline, attempt)
             throw cancelled
         } finally { if (bound) execution.cancel() }
     }
@@ -182,11 +186,14 @@ internal class StepsContextHTTP(private val origin: String) {
                            execution: StepsContextCancellation.ExecutionLease,
                            eligibility: StepsDispatchEligibility) {
         if (!pipeline.ownsStatus(attempt)) throw StepsContextPolicy.invalid()
+        var owned = false
         var bound = false
         try {
             withContext(Dispatchers.IO) {
+                currentCoroutineContext().ensureActive()
                 val dispatch = vault.authorizeSnapshotDispatch(scope, pipeline, attempt, origin,
                     System.currentTimeMillis(), snapshotMono())
+                owned = true // Only the successful reservation owns cleanup/cancellation.
                 // Verify exact grant/attempt before binding external lifecycle cancellation.
                 if (!execution.bind(attempt.cancellation)) throw StepsContextPolicy.invalid()
                 bound = true
@@ -204,7 +211,7 @@ internal class StepsContextHTTP(private val origin: String) {
             throw StepsContextPolicy.invalid()
         } finally {
             if (bound) execution.cancel()
-            vault.failSnapshotAttempt(scope, pipeline, attempt)
+            if (owned) vault.failSnapshotAttempt(scope, pipeline, attempt)
         }
     }
 

@@ -161,6 +161,11 @@ final class StepsSnapshotRetry {
     synchronized boolean ownsStatus(Attempt attempt) { return attempt!=null && statusAttempt==attempt; }
     // Called once by the future fixed native transport, immediately before
     // actual dispatch. Caller must not retain or log the bytes after use.
+    // Identity and phase only: rejected duplicate/stale callers may not
+    // advance the live clock or read the protected grant of a current sender.
+    synchronized boolean canAuthorizeDispatch(Attempt attempt) {
+        return !closed && attempt!=null && flight==attempt && !dispatched && pending!=null;
+    }
     synchronized byte[] bodyFor(Attempt attempt,long wall,long mono) {
         if(attempt==null || flight!=attempt || dispatched || !live(wall,mono)) throw invalid();
         dispatched=true; return pending.clone();
