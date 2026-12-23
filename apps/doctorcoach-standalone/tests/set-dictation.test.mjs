@@ -390,3 +390,26 @@ test('a comma that could group thousands must be clarified before reviewing a se
   assert.deepEqual(parseSetDictation(load+',8 reps, RPE 6,5',opts),{ok:true,values:{weight,amount:8,actualRpe:6.5}},load);
  }
 });
+
+test('mobile spacing after an undotted effort label cannot turn a decimal into a whole rating',()=>{
+ for(const text of [
+  '100kgx8 @ RIR. 5','100 kg 8 reps R I R.\u00a05.',
+  '100 קילו 8 חזרות ב־RIR. 5','100 kg 8 reps RPE. 5',
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:false,reason:'decimal'},text);
+ for(const [label,actualRpe] of [['RIR 5',5],['R.I.R. 5',5],['R.P.E. 7',7],['RIR. 0.5',9.5],['RIR .5',9.5],['RIR 0,5',9.5]]){
+  assert.deepEqual(parseSetDictation('100 kg 8 reps '+label,opts),{ok:true,values:{weight:100,amount:8,actualRpe}},label);
+ }
+});
+
+test('clarified half reserve restores the next load without overwriting a manual selection',()=>{
+ const item={exerciseId:'bench',sets:2,reps:8,unit:'reps',weight:100,targetRpe:8,workoutSection:'main',results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null,painDuring:null}))};
+ const session={before:0,after:null};
+ const report=parseSetDictation('100kgx8 @ RIR 0.5',opts);
+ assert.equal(report.ok,true);
+ const draft={...item.results[0],...report.values,targetRpe:8};
+ assert.equal(previewNextSetLoad(item,0,session,draft,0).weight,96.25);
+ item.results[0]={...draft,done:true};
+ const manual={...item.results[1],targetRpe:8,weight:97,weightSource:'manual'};
+ assert.equal(automaticSetDraft(item,1,session,manual).weight,97);
+ assert.equal(item.targetRpe,8);
+});

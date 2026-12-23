@@ -39,6 +39,9 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  // A dot between an acronym and a digit could be punctuation or a decimal.
  // Ask for clarification instead of turning RIR.5 into five reserves.
  if(/\bR\s*\.?\s*(?:P\s*\.?\s*E|I\s*\.?\s*R)\.\d/iu.test(text))return {ok:false,reason:'ambiguous'};
+ // A keyboard may insert a space in "RIR.5". Check before stripping
+ // punctuation, preserving dotted initials and explicit decimals like 0.5.
+ if(/\bR\s*(?:P\s*E|I\s*R)\.\s+\d+(?!\d|[.,]\d|½)/iu.test(text))return {ok:false,reason:'decimal'};
  // Mobile dictation often adds punctuation to acronyms and attaches the
  // Hebrew conjunction to numbers/labels. Normalize only these explicit forms.
  text=text.replace(/\bR\s*\.?\s*P\s*\.?\s*E\.?(?=\s|\d|:|$)/giu,'RPE').replace(/\bR\s*\.?\s*I\s*\.?\s*R\.?(?=\s|\d|:|$)/giu,'RIR');
