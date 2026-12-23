@@ -139,6 +139,16 @@ import UIKit
         receive(exact,completion:StepsObserverCompletion({}),failed:false)
     }
 
+    // An actual foreground return, after the UI's account/readability
+    // probe, can resume a pending snapshot without waiting for another
+    // HealthKit delivery. No timers or additional consent/OS registration.
+    // The runner enforces exact staged bytes, backoff and receipt expiry.
+    func requestForegroundRefresh(_ exact:Registration) {
+        guard UIApplication.shared.applicationState == .active,
+              registration === exact, !exact.enabling, !exact.stopped.isCancelled else {return}
+        receive(exact,completion:StepsObserverCompletion({}),failed:false)
+    }
+
     func cancel(_ exact:Registration) {
         guard registration === exact, !exact.stopped.isCancelled else {return}
         exact.stopped.cancel()

@@ -71,7 +71,7 @@ test('exact execution owner retirement notifies the OS scheduler even when no wa
 
 test('the exact confirmed HealthKit registration requests one initial wake without inventing an OS notification',()=>{
  const source=read('../ios/DoctorCoach/StepsHealthObserverScheduler.swift');
- const enabled=source.slice(source.indexOf('private func enabled('),source.indexOf('func cancel(_ exact:'));
+ const enabled=source.slice(source.indexOf('private func enabled('),source.indexOf('func requestForegroundRefresh('));
  assert.match(enabled,/guard registration === exact, exact\.enabling else \{return\}/);
  assert.match(enabled,/exact\.enabling=false/);
  assert.match(enabled,/if exact\.stopped\.isCancelled \{disable\(exact\); return\}/);
@@ -80,5 +80,21 @@ test('the exact confirmed HealthKit registration requests one initial wake witho
  const receive=source.slice(source.indexOf('private func receive('));
  assert.match(receive,/!exact\.enabling[\s\S]*?guard !failed, exact\.live\(\)[\s\S]*?guard exact\.wake == nil/);
  assert.match(receive,/beginBackgroundTask[\s\S]*?StepsExecutionRunner\(\)\.run\(/);
- assert.equal((source.match(/receive\(exact,completion:StepsObserverCompletion\(\{\}\),failed:false\)/g)||[]).length,1);
+ assert.equal((enabled.match(/receive\(exact,completion:StepsObserverCompletion\(\{\}\),failed:false\)/g)||[]).length,1);
+});
+
+test('iOS foreground return requests an owned single wake after the exact permission/account recheck, including staged retries',()=>{
+ const source=read('../ios/DoctorCoach/StepsHealthObserverScheduler.swift');
+ const ui=read('../ios/DoctorCoach/StepsBackgroundConsentUI.swift');
+ const resume=ui.slice(ui.indexOf('func becameActive('),ui.indexOf('private func remaining('));
+ assert.match(resume,/guard self\.operation === exact,!Task\.isCancelled,\s*UIApplication\.shared\.applicationState == \.active else \{return\}/);
+ assert.match(resume,/guard readable,live\(\) else \{self\.cancel\(\);return\}/);
+ assert.match(resume,/StepsHealthObserverScheduler\.shared\.requestForegroundRefresh\(registration\)/);
+ const refresh=source.slice(source.indexOf('func requestForegroundRefresh('),source.indexOf('func cancel(_ exact:'));
+ assert.match(refresh,/guard UIApplication\.shared\.applicationState == \.active,\s*registration === exact, !exact\.enabling, !exact\.stopped\.isCancelled else \{return\}/);
+ assert.match(refresh,/receive\(exact,completion:StepsObserverCompletion\(\{\}\),failed:false\)/);
+ const receive=source.slice(source.indexOf('private func receive('));
+ assert.match(receive,/guard !failed, exact\.live\(\)[\s\S]*?guard exact\.wake == nil[\s\S]*?StepsExecutionRunner\(\)\.run\(/);
+ const vault=read('../ios/DoctorCoach/StepsGrantVault.swift');
+ assert.match(vault,/if p\.hasStagedSnapshot\(\) \{[\s\S]*?p\.beginAttempt\(wall:wall,mono:mono\)[\s\S]*?return \.wait[\s\S]*?return \.read\(/);
 });

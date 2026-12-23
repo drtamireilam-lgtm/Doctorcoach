@@ -79,7 +79,11 @@ import WebKit
             // has no authority to retire the current registration.
             guard self.operation === exact,!Task.isCancelled,
                   UIApplication.shared.applicationState == .active else {return}
-            if !readable || !live() {self.cancel()}
+            guard readable,live() else {self.cancel();return}
+            // Reopening after a connection failure is an opportunity to
+            // resume the exact staged retry, or refresh a new aggregate.
+            // The scheduler still owns the sole wake and dispatch fences.
+            StepsHealthObserverScheduler.shared.requestForegroundRefresh(registration)
         }
     }
     private func remaining(_ exact:Operation)->Int64 {
@@ -187,7 +191,7 @@ import WebKit
                         guard let self,let exact,self.operation === exact else {return}
                         switch outcome {
                         case .acknowledged: self.message(self.t("Last background snapshot acknowledged.","סנכרון הרקע האחרון אושר."))
-                        case .retryPending,.deferred: self.message(self.t("Waiting for another system wake; delivery is not guaranteed.","ממתין להפעלה נוספת ממערכת ההפעלה; הסנכרון אינו מובטח."))
+                        case .retryPending,.deferred: self.message(self.t("Waiting for another system wake or reopening the app; delivery is not guaranteed.","ממתין להפעלה נוספת ממערכת ההפעלה או לפתיחה מחדש של האפליקציה; הסנכרון אינו מובטח."))
                         case .statusRevoked,.releaseRequired: self.cancel()
                         }
                     }) else {throw StepsContextPolicy.Failure.invalid}
