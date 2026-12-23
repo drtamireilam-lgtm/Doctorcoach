@@ -3,8 +3,9 @@ export function workoutNavigation(){
  let current='',dirty=false;
  return {
   setDirty(value:boolean){dirty=value;},
-  accept(target:string,confirmLeave:()=>boolean){
-   if(dirty&&target!==current&&!confirmLeave())return false;
+  // A library card can be open in memory while the URL still says #library.
+  accept(target:string,confirmLeave:()=>boolean,closingExercise=false){
+   if(dirty&&(closingExercise||target!==current)&&!confirmLeave())return false;
    current=target;return true;
   },
   current(){return current;},

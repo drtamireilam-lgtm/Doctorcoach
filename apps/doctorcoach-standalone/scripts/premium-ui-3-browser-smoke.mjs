@@ -760,6 +760,77 @@ try{
    await page.locator('.dc-directory-back').click();await page.locator('[data-category=team]').waitFor();
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await page.screenshot({path:join(evidence,`tools-${language}-${width}.png`),fullPage:true});
+   if(width===390){
+    // Exercise the real LAB note field with a read-only synthetic pain history.
+    const painApi='**/api/anatomy-pain*',prompts=[],writes=[];
+    let discard=false;
+    const respond=async dialog=>{prompts.push(dialog.message());if(discard)await dialog.accept();else await dialog.dismiss();};
+    const fixture=route=>{
+     const request=route.request();
+     if(request.method()!=='GET'){writes.push(request.method());return route.fulfill({status:405});}
+     return route.fulfill({json:{ownerId:feed.ownerId,records:[],exercises:[{id:'barbell-curl',he:'כפיפת מרפקים',en:'Barbell curl',source:'builtin'}]}});
+    };
+    await page.route(painApi,fixture);
+    page.on('dialog',respond);
+    try{
+     const library=page.locator('.dc-task-nav [data-nav-target="library"]');
+     const detail=page.locator('main .detail-grid'),report=detail.locator('.workout-pain-report');
+     const note=report.locator('.anatomy-pain-fieldset textarea');
+     const draft=en?'SYNTHETIC DRAFT':'טיוטת בדיקה';
+     const openReport=async()=>{
+      await report.locator('button[aria-expanded]').first().click({timeout:15000});
+      await page.evaluate(()=>{
+       window.noteDirty=false;
+       const dirty=e=>{if(e.detail.dirty){window.noteDirty=true;window.removeEventListener('dc-pain-draft',dirty);}};
+       window.addEventListener('dc-pain-draft',dirty);
+      });
+      await note.fill(draft,{timeout:15000});
+      await page.waitForFunction(()=>window.noteDirty,null,{timeout:5000});
+     };
+     await library.click();
+     await page.locator('.exercise-card .card-bottom .text-button').first().click();
+     await openReport();
+     await page.evaluate(()=>{
+      window.addEventListener('popstate',()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{window.exerciseBackDone=true;})),{once:true});
+      history.back();
+     });
+     await page.waitForFunction(()=>window.exerciseBackDone,null,{timeout:5000});
+     assert.equal(prompts.length,1);
+     assert.match(prompts[0],en?/unsaved workout changes/:/שינויים שטרם נשמרו/);
+     assert.equal(await note.inputValue({timeout:5000}),draft);
+     discard=true;
+     await page.locator('main .back-link').click();
+     await detail.waitFor({state:'detached',timeout:5000});
+     assert.equal(prompts.length,2);
+
+     const link='#library?exercise=barbell-curl';
+     for(const exit of [library,page.locator('main .back-link')]){
+      await page.evaluate(hash=>{location.hash=hash;},link);
+      await openReport();
+      const depth=await page.evaluate(()=>history.length);
+      discard=false;
+      prompts.length=0;
+      await exit.click();
+      assert.equal(prompts.length,1);
+      assert.equal(new URL(page.url()).hash,link);
+      assert.equal(await note.inputValue({timeout:5000}),draft);
+      discard=true;
+      await exit.click();
+      await detail.waitFor({state:'detached',timeout:5000});
+      assert.equal(prompts.length,2);
+      assert.equal(new URL(page.url()).hash,'#library');
+      assert.equal(await page.evaluate(()=>history.length),depth);
+     }
+     await page.reload();
+     await page.locator('.library-toolbar').waitFor();
+     assert.equal(await detail.count(),0);
+     assert.deepEqual(writes,[]);
+     console.log('PASS exercise pain note survived canceled Back and both library exits confirmed once',language,theme);
+    }finally{
+     page.off('dialog',respond);
+     await page.unroute(painApi,fixture);
+    }
+   }
    // Use disposable fixture history for the personal progress overview and chart selection.
    const originalTraining=responses['/api/training'];
    responses['/api/training']={...feed,history:history.map(s=>({...s,items:[...s.items,{...s.items[0],exerciseId:'deadlift',name:'דדליפט',results:[{done:true,amount:5,weight:100,actualRpe:8}],sets:1}],plannedSets:4,completedSets:4})),stats:{...feed.stats,sets:16}};
