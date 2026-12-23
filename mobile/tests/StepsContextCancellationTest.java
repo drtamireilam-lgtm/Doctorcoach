@@ -122,6 +122,31 @@ public final class StepsContextCancellationTest {
             bind.start();attach.start();stop.start();start.countDown();bind.join();attach.join();stop.join();
             check(racingLease.isCancelled() && child.isCancelled() && socket.get()==1);
         }
+        // Removable passive observers never consume the primary attach slot.
+        var observed=new StepsContextCancellation();
+        var notices=new AtomicInteger(); var primary=new AtomicInteger();
+        var removed=observed.observe(()->{throw new AssertionError("removed observer");});
+        observed.removeObserver(removed);
+        check(observed.observe(notices::incrementAndGet)!=null);
+        check(observed.observe(notices::incrementAndGet)!=null);
+        check(observed.attach(primary::incrementAndGet));
+        observed.cancel(); observed.cancel();
+        check(notices.get()==2 && primary.get()==1);
+        check(observed.observe(notices::incrementAndGet)==null && notices.get()==2);
+        for(int i=0;i<100;i++){
+            var signal=new StepsContextCancellation();var n=new AtomicInteger();
+            var go=new CountDownLatch(1);
+            var subscribed=new java.util.concurrent.atomic.AtomicReference<StepsContextCancellation.Observation>();
+            Thread watch=new Thread(()->{await(go);subscribed.set(signal.observe(n::incrementAndGet));});
+            Thread stop=new Thread(()->{await(go);signal.cancel();});
+            watch.start();stop.start();go.countDown();watch.join();stop.join();
+            check(signal.isCancelled() && n.get()==(subscribed.get()==null?0:1));
+        }
+        // Observer exceptions cannot suppress another notification.
+        var broken=new StepsContextCancellation();var notified=new AtomicInteger();
+        broken.observe(()->{throw new IllegalStateException("synthetic");});
+        broken.observe(notified::incrementAndGet);
+        broken.cancel();check(notified.get()==1);
         System.out.println("Synthetic context cancellation: " + checks + " assertions passed (250 single-request + 100 staged + 100 execution-lease thread races)");
     }
 }

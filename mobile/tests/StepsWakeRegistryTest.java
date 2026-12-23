@@ -43,6 +43,28 @@ final class StepsWakeRegistryTest {
         var abandoned=registry.reserve("synthetic-D");
         check(restored.claim(abandoned.nonce,()->{})==null); // restart cannot restore
         check(registry.stop(abandoned));
+        // An exact retirement callback can already be queued on the main
+        // looper when a ticket finishes. It must never cancel the successor.
+        var retirement=new StepsContextCancellation();
+        var queued=new AtomicReference<Runnable>();
+        var reserved=registry.reserve("synthetic-retirement");
+        var watch=retirement.observe(()->queued.set(()->registry.stop(reserved)));
+        check(watch!=null);
+        retirement.cancel();
+        check(queued.get()!=null);
+        var done=registry.claim(reserved.nonce,()->{});
+        check(registry.finish(done));
+        retirement.removeObserver(watch);
+        var afterRetirement=registry.reserve("synthetic-successor");
+        queued.get().run();
+        var afterClaim=registry.claim(afterRetirement.nonce,()->{});
+        check(afterClaim!=null && registry.current(afterClaim) && registry.finish(afterClaim));
+        // Retirement when no OS wake has begun must clear the reservation.
+        var pendingRetirement=new StepsContextCancellation();
+        var waiting=registry.reserve("synthetic-idle");
+        check(pendingRetirement.observe(()->registry.stop(waiting))!=null);
+        pendingRetirement.cancel();
+        check(registry.claim(waiting.nonce,()->{})==null);
         // Competing OS starts, then competing stop/finish. Exact outcome
         // winner must detach the slot; loser cannot cancel a successor.
         for(int i=0;i<100;i++) {

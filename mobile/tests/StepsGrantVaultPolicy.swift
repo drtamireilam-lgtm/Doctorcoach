@@ -602,6 +602,8 @@ import CryptoKit
             try finish(ev,first,false,issue(first,2,now+60000),now)
             let execution=try ev.claimExecutionOwner(first.issue,wall:now,mono:1000)!
             check(ev.executionOwnerCurrent(execution))
+            let retired=StepsContextCancellation()
+            check(execution.retirement.observe {retired.cancel()} != nil)
             let journal=em.bytes
             em.failRead=true
             check(try ev.claimExecutionOwner(first.issue,wall:now+999999,mono:999999)==nil)
@@ -618,6 +620,7 @@ import CryptoKit
             check(attempt.cancellation.attach { gate.cancel() })
             firstReview.cancel()
             check(gate.isCancelled && attempt.cancellation.isCancelled && q.isClosed())
+            check(retired.isCancelled && execution.retirement.isCancelled)
             check(!ev.executionOwnerCurrent(execution))
             check(try ev.claimExecutionOwner(first.issue,wall:now,mono:1000)==nil && ev.load(expected:execution.scope,now:now)==nil)
             check(try em.bytes==journal && ev.prepareRelease(origin:origin) != nil)
@@ -634,12 +637,15 @@ import CryptoKit
             try finish(ev,handoff,false,issue(handoff,2,now+60000),now)
             let handed=try ev.claimExecutionOwner(handoff.issue,wall:now,mono:1000)!
             check(ev.executionOwnerCurrent(handed))
+            let idleRetired=StepsContextCancellation()
+            check(handed.retirement.observe {idleRetired.cancel()} != nil)
             let duplicate=StepsContextCancellation.Sequence(root:handoffRoot)
             check(!duplicate.isActive && handoffSequence.isActive && !handoffRoot.isCancelled)
             check(ev.executionOwnerCurrent(handed))
             let handoffJournal=em.bytes
             handoffRoot.cancel()
             check(!ev.executionOwnerCurrent(handed) && handed.pipeline.isClosed())
+            check(handed.retirement.isCancelled && idleRetired.isCancelled)
             check(try ev.claimExecutionOwner(handoff.issue,wall:now,mono:1000)==nil)
             check(try em.bytes==handoffJournal && ev.prepareRelease(origin:origin) != nil)
             handoffReview.cancel()
@@ -664,9 +670,9 @@ import CryptoKit
             let successor=try ev.claimExecutionOwner(second.issue,wall:now,mono:1000)!
             check(ev.executionOwnerCurrent(successor) && !ev.executionOwnerCurrent(execution))
             ev.stopExecutionOwner(execution); firstReview.cancel()
-            check(try ev.executionOwnerCurrent(successor) && ev.load(expected:successor.scope,now:now) != nil)
+            check(try ev.executionOwnerCurrent(successor) && ev.load(expected:successor.scope,now:now) != nil && !successor.retirement.isCancelled)
             ev.invalidateIssue(second.issue)
-            check(!ev.executionOwnerCurrent(successor) && successor.pipeline.isClosed())
+            check(!ev.executionOwnerCurrent(successor) && successor.pipeline.isClosed() && successor.retirement.isCancelled)
             check(try ev.claimExecutionOwner(second.issue,wall:now,mono:1000)==nil && ev.prepareRelease(origin:origin) != nil)
             try release(ev)
             let expires=try startBackground(ev,3,now,false,ev.reviewBackground(legacyContext(3,false),mono:1000))
@@ -758,7 +764,7 @@ import CryptoKit
             try finish(tv,expiryGrant,false,issue(expiryGrant,2,now+100),now)
             let expiring=try tv.claimExecutionOwner(expiryGrant.issue,wall:now,mono:1000)!
             check(try tv.beginExecutionTask(expiring,root:StepsContextCancellation(),wall:now+100,mono:1100)==nil)
-            check(try !tv.executionOwnerCurrent(expiring) && tv.prepareRelease(origin:origin) != nil)
+            check(try !tv.executionOwnerCurrent(expiring) && expiring.retirement.isCancelled && tv.prepareRelease(origin:origin) != nil)
             try release(tv)
             let statusReview=try tv.reviewBackground(c,mono:1000)
             let statusGrant=try startBackground(tv,1,now,false,statusReview)
@@ -771,7 +777,7 @@ import CryptoKit
             check(statusTask.lease.bind(terminal.cancellation))
             _=try tv.authorizeSnapshotDispatch(expected:statusOwner.scope,pipeline:statusOwner.pipeline,attempt:terminal,origin:origin,wall:now,mono:1000)
             try tv.acknowledgeSnapshot(expected:statusOwner.scope,pipeline:statusOwner.pipeline,attempt:terminal,response:Data(#"{"revoked":true}"#.utf8),wall:now,mono:1000)
-            check(try !tv.executionOwnerCurrent(statusOwner) && statusTask.lease.isCancelled && tv.prepareRelease(origin:origin) != nil)
+            check(try !tv.executionOwnerCurrent(statusOwner) && statusOwner.retirement.isCancelled && statusTask.lease.isCancelled && tv.prepareRelease(origin:origin) != nil)
             try release(tv)
         }
         print("Synthetic Swift release-journal policy: \(checks) assertions passed")

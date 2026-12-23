@@ -340,6 +340,7 @@ final class StepsGrantVault {
         final Scope scope;
         final StepsSnapshotRetry pipeline;
         private final StepsContextCancellation consent;
+        final StepsContextCancellation retirement=new StepsContextCancellation();
         private ExecutionOwner(Issue issue,StepsSnapshotRetry pipeline) {
             this.activation=issue.activation; this.scope=activation.scope; this.pipeline=pipeline;
             this.consent=issue.backgroundConsent;
@@ -564,9 +565,11 @@ final class StepsGrantVault {
     // revocation. An old asynchronous callback must use the ticket-specific form.
     synchronized void invalidate() {
         var task=executionTask; executionTask=null;
+        var retired=executionOwner;
         if(snapshotRetry!=null) snapshotRetry.close();
         snapshotRetry=null; executionOwner=null; pending=null; active=null;
         if(task!=null) task.lease.cancel();
+        if(retired!=null) retired.retirement.cancel(); // observers enqueue only
     }
     private synchronized void invalidate(Activation ticket) {
         if(ticket!=null&&(pending==ticket||active==ticket)) invalidate();

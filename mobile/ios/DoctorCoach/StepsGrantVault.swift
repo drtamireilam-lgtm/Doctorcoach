@@ -329,6 +329,7 @@ final class StepsGrantVault {
         let scope: Scope
         let pipeline: StepsSnapshotRetry
         fileprivate let consent: StepsContextCancellation
+        let retirement=StepsContextCancellation() // passive exact owner retirement notification
         fileprivate init(activation: Activation,pipeline: StepsSnapshotRetry,consent: StepsContextCancellation) {
             self.activation=activation; self.scope=activation.scope; self.pipeline=pipeline; self.consent=consent
         }
@@ -563,8 +564,10 @@ final class StepsGrantVault {
     }
     private func invalidateLocked() {
         let task=executionTask; executionTask=nil
+        let retired=executionOwner
         retry?.close(); retry=nil; executionOwner=nil; pending=nil; active=nil
         task?.lease.cancel()
+        retired?.retirement.cancel() // observers enqueue; no OS work under vault lock
     }
     // Only trusted native lifecycle uses the configured build origin. Restart
     // has no active/pending memory and can only obtain exact release authority.

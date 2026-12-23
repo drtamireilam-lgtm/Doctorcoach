@@ -373,6 +373,8 @@ public final class StepsGrantVaultPolicy {
         finish(v,first,false,issue(first,2,NOW+60000,NOW),NOW);
         var execution=v.claimExecutionOwner(first.issue,NOW,1000);
         check(execution!=null && v.executionOwnerCurrent(execution));
+        var retirements=new AtomicInteger();
+        check(execution.retirement.observe(retirements::incrementAndGet)!=null);
         var journal=m.bytes.clone();
         m.failRead=true;
         check(v.claimExecutionOwner(first.issue,NOW+999999,999999)==null);
@@ -390,10 +392,11 @@ public final class StepsGrantVaultPolicy {
         check(attempt.cancellation.attach(cancelled::incrementAndGet));
         firstReview.cancel(); // consent cancellation owns the original activation
         check(cancelled.get()==1 && attempt.cancellation.isCancelled());
+        check(execution.retirement.isCancelled() && retirements.get()==1);
         check(!v.executionOwnerCurrent(execution) && q.isClosed());
         check(v.claimExecutionOwner(first.issue,NOW,1000)==null && v.load(execution.scope,NOW)==null);
         check(java.util.Arrays.equals(m.bytes,journal) && v.prepareRelease(ORIGIN)!=null);
-        v.stopExecutionOwner(execution); check(cancelled.get()==1);
+        v.stopExecutionOwner(execution); check(cancelled.get()==1 && retirements.get()==1);
         var restarted=new StepsGrantVault(m);
         check(restarted.claimExecutionOwner(first.issue,NOW,1000)==null && !restarted.executionOwnerCurrent(execution));
         release(v);
@@ -408,12 +411,15 @@ public final class StepsGrantVaultPolicy {
         finish(v,handoff,false,issue(handoff,2,NOW+60000,NOW),NOW);
         var handed=v.claimExecutionOwner(handoff.issue,NOW,1000);
         check(handed!=null && v.executionOwnerCurrent(handed));
+        var idleRetirements=new AtomicInteger();
+        check(handed.retirement.observe(idleRetirements::incrementAndGet)!=null);
         var duplicate=new StepsContextCancellation.Sequence(handoffRoot);
         check(!duplicate.isActive() && handoffSequence.isActive() && !handoffRoot.isCancelled());
         check(v.executionOwnerCurrent(handed));
         var handoffJournal=m.bytes.clone();
         handoffRoot.cancel();
         check(!v.executionOwnerCurrent(handed) && handed.pipeline.isClosed());
+        check(handed.retirement.isCancelled() && idleRetirements.get()==1);
         check(v.claimExecutionOwner(handoff.issue,NOW,1000)==null);
         check(java.util.Arrays.equals(m.bytes,handoffJournal) && v.prepareRelease(ORIGIN)!=null);
         handoffReview.cancel();
@@ -451,9 +457,9 @@ public final class StepsGrantVaultPolicy {
         var successor=winner.get();
         check(v.executionOwnerCurrent(successor) && !v.executionOwnerCurrent(execution));
         v.stopExecutionOwner(execution); firstReview.cancel();
-        check(v.executionOwnerCurrent(successor) && v.load(successor.scope,NOW)!=null);
+        check(v.executionOwnerCurrent(successor) && v.load(successor.scope,NOW)!=null && !successor.retirement.isCancelled());
         v.invalidateIssue(second.issue); // foreground account/consent root invalidates exact owner
-        check(!v.executionOwnerCurrent(successor) && successor.pipeline.isClosed());
+        check(!v.executionOwnerCurrent(successor) && successor.pipeline.isClosed() && successor.retirement.isCancelled());
         check(v.claimExecutionOwner(second.issue,NOW,1000)==null && v.prepareRelease(ORIGIN)!=null);
         release(v);
         var expires=startBackground(v,3,NOW,false,v.reviewBackground(context(3,3),1000));
@@ -562,7 +568,7 @@ public final class StepsGrantVaultPolicy {
         finish(v,expiryGrant,false,issue(expiryGrant,2,NOW+100,NOW),NOW);
         var expiring=v.claimExecutionOwner(expiryGrant.issue,NOW,1000);
         check(v.beginExecutionTask(expiring,new StepsContextCancellation(),NOW+100,1100)==null);
-        check(!v.executionOwnerCurrent(expiring) && v.prepareRelease(ORIGIN)!=null);
+        check(!v.executionOwnerCurrent(expiring) && expiring.retirement.isCancelled() && v.prepareRelease(ORIGIN)!=null);
         release(v);
         var statusReview=v.reviewBackground(c,1000);
         var statusGrant=startBackground(v,1,NOW,false,statusReview);
@@ -575,7 +581,7 @@ public final class StepsGrantVaultPolicy {
         check(statusTask.lease.bind(terminal.cancellation));
         v.authorizeSnapshotDispatch(statusOwner.scope,statusOwner.pipeline,terminal,ORIGIN,NOW,1000);
         v.acknowledgeSnapshot(statusOwner.scope,statusOwner.pipeline,terminal,bytes("{\"revoked\":true}"),NOW,1000);
-        check(!v.executionOwnerCurrent(statusOwner) && statusTask.lease.isCancelled() && v.prepareRelease(ORIGIN)!=null);
+        check(!v.executionOwnerCurrent(statusOwner) && statusOwner.retirement.isCancelled() && statusTask.lease.isCancelled() && v.prepareRelease(ORIGIN)!=null);
         release(v);
     }
     static void boundIssuePolicy() throws Exception {

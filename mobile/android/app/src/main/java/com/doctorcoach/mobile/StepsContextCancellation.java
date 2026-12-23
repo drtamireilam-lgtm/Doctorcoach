@@ -1,5 +1,8 @@
 package com.doctorcoach.mobile;
 
+import java.util.IdentityHashMap;
+import java.util.ArrayList;
+
 /** One-shot, in-memory cancellation for a single foreground context operation.
  * The wrapper, lifecycle observer and network coroutine share the same gate.
  * Register before dispatch. If cancellation won the race, cancel a late call
@@ -7,6 +10,19 @@ package com.doctorcoach.mobile;
 final class StepsContextCancellation {
     private boolean cancelled, attached;
     private Runnable action;
+
+    // Passive removable observer, independent of the exclusive attach slot.
+    // A concurrently claimed callback may still run after removal; callers
+    // must fence exact identity and only enqueue work, never block on locks.
+    static final class Observation { private Observation() {} }
+    private final IdentityHashMap<Observation,Runnable> observers=new IdentityHashMap<>();
+    synchronized Observation observe(Runnable next) {
+        if(next==null) throw new IllegalArgumentException("Missing observer");
+        if(cancelled) return null;
+        var exact=new Observation(); observers.put(exact,next);
+        return exact;
+    }
+    synchronized void removeObserver(Observation exact) { observers.remove(exact); }
 
     boolean attach(Runnable next) {
         if (next == null) throw new IllegalArgumentException("Missing cancellation");
@@ -23,13 +39,20 @@ final class StepsContextCancellation {
 
     void cancel() {
         Runnable active;
+        ArrayList<Runnable> notifications;
         synchronized (this) {
             if (cancelled) return;
             cancelled = true;
             active = action;
             action = null;
+            notifications=new ArrayList<>(observers.values()); observers.clear();
         }
-        if (active != null) active.run();
+        try { if (active != null) active.run(); }
+        finally {
+            for(var notify:notifications) {
+                try { notify.run(); } catch(RuntimeException ignored) { /* must not suppress other notifications */ }
+            }
+        }
     }
 
     synchronized boolean isCancelled() { return cancelled; }

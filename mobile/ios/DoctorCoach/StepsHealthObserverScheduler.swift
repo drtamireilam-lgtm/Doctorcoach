@@ -18,7 +18,8 @@ import UIKit
         let onOutcome:(StepsExecutionRunner.Outcome) -> Void
         let stopped=StepsContextCancellation()
         fileprivate var query:HKObserverQuery?
-        fileprivate var enabling=true
+        fileprivate var retirementWatch:StepsContextCancellation.Observation?
+        fileprivate var enabling=false
         fileprivate var disabling=false
         fileprivate var wake:Wake?
         fileprivate var expiry:Task<Void,Never>?
@@ -78,6 +79,18 @@ import UIKit
               vault.executionOwnerCurrent(owner),let delivery=fence.reserveRegistration() else {return nil}
         let active=Registration(delivery:delivery,vault:vault,owner:owner,reader:StepsReader(),consent:consentCurrent,onOutcome:onOutcome)
         registration=active
+        // The vault publishes retirement on any exact authority loss, even
+        // with no observer notification in flight. Never invoke HealthKit
+        // under its lock; the queued callback is fenced by object identity.
+        active.retirementWatch=owner.retirement.observe({ [weak self,weak active] in
+            Task { @MainActor in
+                guard let self,let active,self.registration === active,!active.stopped.isCancelled else {return}
+                self.cancel(active)
+                active.onOutcome(.releaseRequired)
+            }
+        })
+        guard active.retirementWatch != nil,active.live() else {cancel(active); return nil}
+        active.enabling=true
         let query=HKObserverQuery(sampleType:active.reader.steps,predicate:nil) { [weak self,weak active] _,completion,error in
             let done=StepsObserverCompletion(completion)
             let failed=error != nil
@@ -120,6 +133,8 @@ import UIKit
     func cancel(_ exact:Registration) {
         guard registration === exact, !exact.stopped.isCancelled else {return}
         exact.stopped.cancel()
+        if let watch=exact.retirementWatch {exact.owner.retirement.removeObserver(watch)}
+        exact.retirementWatch=nil
         exact.expiry?.cancel(); exact.expiry=nil
         if let wake=exact.wake {stopWake(exact,wake)}
         if let query=exact.query {exact.reader.store.stop(query); exact.query=nil}

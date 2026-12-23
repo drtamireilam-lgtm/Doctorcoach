@@ -9,6 +9,23 @@ final class StepsContextCancellation: @unchecked Sendable {
     private var attached = false
     private var action: (@Sendable () -> Void)?
 
+    // Passive, removable notification. It does not consume the single
+    // authoritative attach slot. Cancellation may already have claimed the
+    // callback when removal races it: receivers must fence exact identity.
+    // Callbacks must only enqueue work (never block on a vault/OS lock).
+    final class Observation: @unchecked Sendable { fileprivate let id=UUID() }
+    private var observers:[UUID: @Sendable () -> Void]=[:]
+    func observe(_ next:@escaping @Sendable () -> Void)->Observation? {
+        lock.lock(); defer {lock.unlock()}
+        guard !cancelled else {return nil}
+        let exact=Observation(); observers[exact.id]=next
+        return exact
+    }
+    func removeObserver(_ exact:Observation) {
+        lock.lock(); defer {lock.unlock()}
+        observers.removeValue(forKey:exact.id)
+    }
+
     func attach(_ next: @escaping @Sendable () -> Void) -> Bool {
         lock.lock()
         if !cancelled && !attached {
@@ -28,8 +45,10 @@ final class StepsContextCancellation: @unchecked Sendable {
         cancelled = true
         let active = action
         action = nil
+        let notifications=Array(observers.values); observers.removeAll()
         lock.unlock()
         active?()
+        for notify in notifications {notify()}
     }
 
     var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }

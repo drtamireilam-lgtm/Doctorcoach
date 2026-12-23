@@ -7,6 +7,7 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.os.Looper
+import android.os.Handler
 import android.os.PersistableBundle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -27,7 +28,15 @@ internal object StepsJobScheduler {
     internal class Payload(
         val vault:StepsGrantVault, val owner:StepsGrantVault.ExecutionOwner,
         val consentCurrent:()->Boolean, val onOutcome:(StepsExecutionRunner.Outcome)->Unit
-    )
+    ) {
+        // Main-looper-owned. A late retirement notification cannot stop a
+        // successor because the registry requires the exact ticket.
+        var retirementWatch:StepsContextCancellation.Observation?=null
+        fun detachRetirement() {
+            retirementWatch?.let { owner.retirement.removeObserver(it) }
+            retirementWatch=null
+        }
+    }
     internal val registry=StepsWakeRegistry<Payload>()
 
     // The caller chooses a bounded delay for a future OS wake, not a promise
@@ -39,6 +48,18 @@ internal object StepsJobScheduler {
         if(!StepsActivationTransport.backgroundEnabled || delayMs !in 1_000L..300_000L ||
             !consentCurrent() || !vault.executionOwnerCurrent(owner)) return null
         val ticket=registry.reserve(Payload(vault,owner,consentCurrent,onOutcome)) ?: return null
+        val app=context.applicationContext
+        val payload=ticket.payload
+        payload.retirementWatch=owner.retirement.observe {
+            // Called under the vault lock: only enqueue an exact callback.
+            Handler(Looper.getMainLooper()).post {
+                if (cancelExact(app,ticket)) runCatching {payload.onOutcome(StepsExecutionRunner.Outcome.RELEASE_REQUIRED)}
+            }
+        }
+        if(payload.retirementWatch==null || !consentCurrent() || !vault.executionOwnerCurrent(owner)) {
+            cancelExact(app,ticket)
+            return null
+        }
         val scheduled=try {
             val extras=PersistableBundle().apply { putString(NONCE,ticket.nonce) }
             val job=JobInfo.Builder(JOB_ID,ComponentName(context,StepsWakeJobService::class.java))
@@ -46,7 +67,7 @@ internal object StepsJobScheduler {
             context.getSystemService(JobScheduler::class.java)?.schedule(job)==JobScheduler.RESULT_SUCCESS
         } catch (_:Exception) { false }
         if(!scheduled) {
-            if(registry.stop(ticket)) vault.stopExecutionOwner(owner)
+            cancelExact(app,ticket)
             return null // caller must reconcile/release unarmed authority
         }
         return ticket
@@ -54,9 +75,15 @@ internal object StepsJobScheduler {
 
     fun cancel(context:Context,ticket:StepsWakeRegistry.Ticket<Payload>) {
         check(Looper.myLooper()==Looper.getMainLooper())
-        if(!registry.stop(ticket)) return // stale caller cannot cancel newer OS job
+        cancelExact(context,ticket)
+    }
+    private fun cancelExact(context:Context,ticket:StepsWakeRegistry.Ticket<Payload>):Boolean {
+        if(!registry.stop(ticket)) return false // stale caller cannot cancel newer OS job
+        ticket.payload.detachRetirement()
         ticket.payload.vault.stopExecutionOwner(ticket.payload.owner)
-        context.getSystemService(JobScheduler::class.java)?.cancel(JOB_ID)
+        // Local authority is already gone even if OS cancellation fails.
+        runCatching {context.getSystemService(JobScheduler::class.java)?.cancel(JOB_ID)}
+        return true
     }
 }
 
@@ -101,6 +128,7 @@ class StepsWakeJobService:JobService() {
                 // OS stop or explicit cancellation detached the exact claim;
                 // do not call jobFinished for it or report a stale outcome.
                 if(registry.finish(claim)) {
+                    payload.detachRetirement()
                     running=null
                     jobFinished(params,false)
                     runCatching { payload.onOutcome(outcome) }
@@ -119,7 +147,9 @@ class StepsWakeJobService:JobService() {
         running=null
         if(registry.stopClaim(exact.claim)) {
             val payload=exact.claim.ticket.payload
+            payload.detachRetirement()
             payload.vault.stopExecutionOwner(payload.owner)
+            runCatching {payload.onOutcome(StepsExecutionRunner.Outcome.RELEASE_REQUIRED)}
         }
         exact.job.cancel()
         // No scheduler-owned retry with expired/stopped local authority.
@@ -131,7 +161,9 @@ class StepsWakeJobService:JobService() {
             running=null
             if(registry.stopClaim(exact.claim)) {
                 val payload=exact.claim.ticket.payload
+                payload.detachRetirement()
                 payload.vault.stopExecutionOwner(payload.owner)
+                runCatching {payload.onOutcome(StepsExecutionRunner.Outcome.RELEASE_REQUIRED)}
             }
         }
         jobs.cancel()

@@ -111,6 +111,23 @@ private final class Counter: @unchecked Sendable {
             }
             check(racingLease.isCancelled && child.isCancelled && socket.value==1)
         }
+        let observed=StepsContextCancellation(), notices=Counter(), primary=Counter()
+        let removed=observed.observe {preconditionFailure("removed observer")}!
+        observed.removeObserver(removed)
+        check(observed.observe {notices.increment()} != nil)
+        check(observed.observe {notices.increment()} != nil)
+        check(observed.attach {primary.increment()})
+        observed.cancel();observed.cancel()
+        check(notices.value==2 && primary.value==1)
+        check(observed.observe {notices.increment()} == nil && notices.value==2)
+        for _ in 0..<100 {
+            let signal=StepsContextCancellation(), n=Counter(), subscribed=Counter()
+            DispatchQueue.concurrentPerform(iterations:2) { index in
+                if index==0 { if signal.observe({n.increment()}) != nil {subscribed.increment()} }
+                else {signal.cancel()}
+            }
+            check(signal.isCancelled && n.value==subscribed.value)
+        }
         print("Synthetic context cancellation: \(checks) assertions passed (250 single-request + 100 staged + 100 execution-lease concurrent races)")
     }
 }

@@ -50,3 +50,21 @@ test('iOS orphaned HealthKit delivery is reconciled before arming and a failed d
  assert.doesNotMatch(fence,/import HealthKit|UserDefaults|Keychain/);
  assert.doesNotMatch(shell,/StepsHealthObserverScheduler[^\n]*\.start\(/);
 });
+
+test('exact execution owner retirement notifies the OS scheduler even when no wake is active',()=>{
+ const ios='../ios/DoctorCoach/', a=android;
+ const swiftVault=read(ios+'StepsGrantVault.swift'), javaVault=read(a+'StepsGrantVault.java');
+ const swift=read(ios+'StepsHealthObserverScheduler.swift'), kotlin=read(a+'StepsWakeJobService.kt');
+ assert.match(swiftVault,/let retirement\s*=\s*StepsContextCancellation\(\)/);
+ assert.match(javaVault,/retirement\s*=\s*new StepsContextCancellation\(\)/);
+ assert.match(swiftVault,/func invalidateLocked\([\s\S]*?retired\?\.retirement\.cancel\(\)/);
+ assert.match(javaVault,/void invalidate\(\)[\s\S]*?retired\.retirement\.cancel\(\)/);
+ assert.match(swift,/owner\.retirement\.observe\(/);
+ assert.match(swift,/owner\.retirement\.removeObserver\(/);
+ assert.match(kotlin,/owner\.retirement\.observe\s*\{/);
+ assert.match(kotlin,/owner\.retirement\.removeObserver\(/);
+ assert.match(kotlin,/registry\.stop\(ticket\)/);
+ assert.match(kotlin,/registry\.stopClaim\(exact\.claim\)[\s\S]*?RELEASE_REQUIRED/);
+ assert.doesNotMatch(swift,/\.retirement\.attach\(/);
+ assert.doesNotMatch(kotlin,/\.retirement\.attach\(/);
+});
