@@ -138,7 +138,8 @@ function AccountWorkspace({controller}:{controller:ReturnType<typeof useTraining
   const workoutDirty=useRef(false),painDrafts=useRef(new Set<object>());
  const onWorkoutDraftChange=useCallback((dirty:boolean)=>{workoutDirty.current=dirty;navigation.current.setDirty(dirty||painDrafts.current.size>0);},[]);
  useEffect(()=>{const changed=(event:Event)=>{const {token,dirty}=(event as CustomEvent<{token:object;dirty:boolean}>).detail;if(dirty)painDrafts.current.add(token);else painDrafts.current.delete(token);navigation.current.setDirty(workoutDirty.current||painDrafts.current.size>0);};window.addEventListener('dc-pain-draft',changed);return()=>window.removeEventListener('dc-pain-draft',changed);},[]);
-  const confirmLeave=()=>window.confirm(language==='en'?'There are unsaved workout changes or pain reports. Leaving discards these drafts. Leave anyway?':'יש שינויים שטרם נשמרו באימון או בדיווח הכאב. יציאה תמחק את הטיוטות האלה. לצאת בכל זאת?');
+  // The history listener mounts before the language preference is applied.
+  const confirmLeave=()=>window.confirm(document.documentElement.lang==='en'?'There are unsaved workout changes or pain reports. Leaving discards these drafts. Leave anyway?':'יש שינויים שטרם נשמרו באימון או בדיווח הכאב. יציאה תמחק את הטיוטות האלה. לצאת בכל זאת?');
   const [recovery,setRecovery]=useState(()=>recoveryTarget(''));
   const [section,setSection]=useState<Section>('home');const [onboardingOpened,setOnboardingOpened]=useState(false);useEffect(()=>{if(section==='onboarding')setOnboardingOpened(true);},[section]); const [resolvingHome,setResolvingHome]=useState(true); const [focusSearch,setFocusSearch]=useState(false); const [selected,setSelected]=useState<string|null>(null); const [menu,setMenu]=useState(false); const [injury,setInjury]=useState(guides[0].name);
   useEffect(()=>{
@@ -171,7 +172,11 @@ function AccountWorkspace({controller}:{controller:ReturnType<typeof useTraining
   // An already-open workout remains usable after connection loss: warm only its module while online.
   useEffect(()=>{if(auth==='ready'&&controller.feed.active&&!controller.offline)void import('../components/training-workspace').catch(()=>{});},[auth,controller.feed.active?.id,controller.offline]);
   useEffect(() => {
-    const syncSection = () => {
+    const syncSection = (event?:Event) => {
+      // Back can fire popstate followed by hashchange. After a canceled
+      // traversal the restored hash lacks the in-memory exercise selection.
+      // Reapplying it would unmount the detail view and its unsaved report.
+      if(event&&window.location.hash===navigation.current.current())return;
       if(!navigation.current.accept(window.location.hash,confirmLeave)){
         window.history.replaceState(null,'',window.location.pathname+window.location.search+navigation.current.current());
         return;

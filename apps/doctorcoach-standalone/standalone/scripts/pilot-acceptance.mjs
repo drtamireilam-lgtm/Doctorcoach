@@ -468,6 +468,45 @@ async function manage(r,owner,key,coachKey){
  return owner.json('/api/user-management',{action:'update',userId:user.user_id,version:user.version,role:'trainee',approval:'approved',status:'active',coachId:coachKey?r.identities[coachKey].id:null,guidanceMode:coachKey?'coached':'awaiting_assignment',confirmed:true,operationId:randomUUID()});
 }
 
+async function cancelExerciseBack(page,lang,width){
+ const nav=page.locator('.dc-task-nav');
+ await nav.locator('[data-nav-target="library"]').click();
+ await page.locator('.exercise-card .card-bottom .text-button').first().click();
+ const details=page.locator('main .detail-grid');
+ await details.waitFor();
+ assert.equal(new URL(page.url()).hash,'#library');
+ // The LAB pain map is optional in standalone builds. Publish its dirty
+ // event and verify the actual detail subtree survives browser traversal.
+ const panel=await details.elementHandle();
+ const token=await page.evaluateHandle(()=>({}));
+ const dirty=value=>page.evaluate(({token,value})=>{
+  window.dispatchEvent(new CustomEvent('dc-pain-draft',{detail:{token,dirty:value}}));
+ },{token,value});
+ const prompts=[];
+ const dismiss=async dialog=>{prompts.push(dialog.message());await dialog.dismiss();};
+ page.on('dialog',dismiss);
+ try{
+  await dirty(true);
+  await page.evaluate(()=>{
+   window.addEventListener('popstate',()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{window.backSettled=true;})),{once:true});
+   history.back();
+  });
+  await page.waitForFunction(()=>window.backSettled);
+  assert.equal(prompts.length,1);
+  assert.match(prompts[0],lang==='en'?/unsaved workout changes/:/שינויים שטרם נשמרו/);
+  assert.equal(new URL(page.url()).hash,'#library');
+  assert.ok(await panel.evaluate(el=>el.isConnected),'cancel must keep the original exercise and its draft mounted');
+ }finally{
+  page.off('dialog',dismiss);
+  await dirty(false);
+  await token.dispose();
+  await panel.dispose();
+ }
+ await nav.locator('[data-nav-target="plan"]').click();
+ await page.locator('.plan-workspace').waitFor();
+ check('canceled browser back keeps exercise details and uses active language',{lang,width,syntheticPainDraftEvent:true});
+}
+
 async function workoutJourney(r,page,lang,width,owner,draftGate){
  stage=`${lang}/${width} workout`;const a=r.identities.a.id,coach=r.actor('coach');
  await manage(r,owner,'a','coach');await manage(r,owner,'b','coachB');
@@ -486,6 +525,7 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  coach.cookies=(await page.context().cookies()).map(c=>c.name+'='+c.value).join('; ');
  await logout(page,r,lang);await login(page,r,'a',lang,'plan');
  const plan=await json(page,'/api/program');assert.equal(plan.access.programTitle,title);assert.equal(plan.items[0].weight,60);
+ if(width<=760&&!workoutOnly)await cancelExerciseBack(page,lang,width);
  await page.locator('.plan-workspace').waitFor();await page.waitForFunction(()=>/60/.test(document.querySelector('.plan-workspace')?.innerText??''));assert.match(await page.locator('.plan-workspace').innerText(),/60/);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  if(deloadScenario){
   for(const offset of [28,21,14,7]){
