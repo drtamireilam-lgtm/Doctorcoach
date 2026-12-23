@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 // Reuse both real editors and their normal review flows. No microphone or network.
-export async function checkLocalDictationRecovery(page,prefix,language){
+export async function checkLocalDictationRecovery(page,prefix,language,setBootstrapGate){
  await checkLocalPackRecovery(page,prefix,language);
  const control=key=>page.locator('[data-'+prefix+'-'+key+']');
  const entry=control('transcript'),button=control('start'),keyboard=control('keyboard');
@@ -82,10 +82,7 @@ export async function checkLocalDictationRecovery(page,prefix,language){
  // The clinical fixture runs the entire app. Hold the real session check
  // across a late callback. The isolated program editor models its cover.
  const clinical=prefix==='dictation',gate=Promise.withResolvers();
- if(clinical)await page.route('**/api/training/bootstrap',async route=>{
-  await gate.promise;
-  await route.fallback();
- },{times:1});
+ if(clinical)setBootstrapGate(gate.promise);
  try{
   await page.evaluate(clinical=>{
    if(clinical)window.dispatchEvent(new Event('focus'));
@@ -95,7 +92,8 @@ export async function checkLocalDictationRecovery(page,prefix,language){
   await page.evaluate(()=>window.lateEvents());
  }finally{
   gate.resolve();
-  if(!clinical)await page.evaluate(()=>document.documentElement.removeAttribute('data-session-check'));
+  if(clinical)setBootstrapGate(null);
+  else await page.evaluate(()=>document.documentElement.removeAttribute('data-session-check'));
  }
  await page.waitForFunction(()=>!document.documentElement.hasAttribute('data-session-check'),null,{timeout:5000});
  await recover(3000);

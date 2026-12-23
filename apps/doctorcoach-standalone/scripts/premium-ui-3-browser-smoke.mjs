@@ -92,7 +92,7 @@ const controllerProbe={name:'synthetic-workout-controller',enforce:'pre',transfo
  return code.slice(0,start)+code.slice(start,end).replace('return {','const syntheticController = {')+"\n if(typeof window!=='undefined')window.__workoutController=syntheticController;return syntheticController;"+code.slice(end);
 }};
 const server=await createServer({configFile:false,cacheDir:resolve('.sites-runtime/ui3-vite-cache'),define:{'process.env.NEXT_PUBLIC_DC_ANATOMY_TARGET':JSON.stringify('local-development')},resolve:{alias:{'@':resolve('.')}},root:fixture,publicDir:resolve('public'),plugins:[controllerProbe,react()],server:{watch:null,host:'127.0.0.1',port:0,strictPort:false,fs:{allow:[resolve('.')]}}});
-let browser,trainingFixture,failSetWrites=false,failTrainingReads=false,patchGate=null,releasePatch=null,trainingReads=0,portraitAccountGate=null,doctorDashboardGate=null,doctorDashboardDenied=false;const cleanups=[],errors=[],checks=[],workoutChecks=[];
+let browser,trainingFixture,bootstrapGate=null,failSetWrites=false,failTrainingReads=false,patchGate=null,releasePatch=null,trainingReads=0,portraitAccountGate=null,doctorDashboardGate=null,doctorDashboardDenied=false;const cleanups=[],errors=[],checks=[],workoutChecks=[];
 try{
  await server.listen();const origin=new URL(server.resolvedUrls.local[0]).origin;browser=(voiceSetMode||process.env.DC_SELF_SETS_ONLY==='1')&&process.env.DC_EDITOR_ENGINE==='webkit'?await webkit.launch():await chromium.launch({executablePath:process.env.DC_CHROMIUM||undefined,headless:true,args:['--no-sandbox']});
  const context=await browser.newContext({viewport:{width:390,height:900},reducedMotion:'reduce'});
@@ -106,6 +106,7 @@ try{
   // The synthetic shell must serve the current bootstrap contract, not a false 401.
   // Stateful workout fixtures deliberately exercise the supported legacy fallback.
   if(u.pathname==='/api/training/bootstrap'&&r.method()==='GET'){
+   if(bootstrapGate)await bootstrapGate;
    if(trainingFixture)return route.fulfill({status:404,json:{error:'Synthetic legacy training route'}});
    return route.fulfill({json:{program:responses['/api/program'],feed:responses['/api/training'],logs:responses['/api/logs'].logs,favorites:responses['/api/favorites'].favorites}});
   }
@@ -250,7 +251,7 @@ try{
     Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:SyntheticLocalRecognition});
    });
    await editor().locator('[data-dictation-open=reason]').click();
-   if(width===390)await checkLocalDictationRecovery(page,'dictation',language);
+   if(width===390)await checkLocalDictationRecovery(page,'dictation',language,gate=>{bootstrapGate=gate;});
    assert.equal(await save('draft').isDisabled(),true);await editor().locator('[data-dictation-start]').click();
    await page.waitForFunction(()=>document.querySelector('[data-dictation-transcript]')?.value==='Synthetic reason for visit');
    assert.equal(await field('reason').inputValue(),'');assert.equal(await editor().locator('[data-dictation-review]').isDisabled(),true);
