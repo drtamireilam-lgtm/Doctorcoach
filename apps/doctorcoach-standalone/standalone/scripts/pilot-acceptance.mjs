@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
 import {mkdir,writeFile,readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
-import {chromium,webkit,devices} from '@playwright/test';
+import {chromium,webkit,devices,expect} from '@playwright/test';
 import {pilotRuntime} from './fixtures/pilot-runtime.mjs';
 import {localPilotTransport} from './fixtures/pilot-browser-transport.mjs';
 import {importFile} from './fixtures/pilot-import-files.mjs';
@@ -116,6 +116,16 @@ async function languageWithoutStorage(context,r,lang,width){
  const entry=await context.newPage();
  const errors=[];
  entry.on('pageerror',error=>errors.push(error.message));
+ // A previous networkidle event can predate the server component reads
+ // started by same-document history changes. Track them through body delivery.
+ const routeReads=new Set();
+ if(engine==='webkit'){
+  entry.on('request',request=>{
+   if(new URL(request.url()).searchParams.has('_rsc'))routeReads.add(request);
+  });
+  entry.on('requestfinished',request=>routeReads.delete(request));
+  entry.on('requestfailed',request=>routeReads.delete(request));
+ }
  try{
   await entry.addInitScript(mode=>{
    if(mode==='blocked')Object.defineProperty(window,'localStorage',{get(){throw new DOMException('Storage blocked','SecurityError');}});
@@ -151,6 +161,11 @@ async function languageWithoutStorage(context,r,lang,width){
    assert.equal(current.searchParams.get('lang'),opposite);
    assert.equal(await entry.evaluate(()=>history.length),depth);
   }
+  // Keep the rapid Back/Forward sequence intact. Only the full document
+  // reload should wait for the translated plan and pending route responses.
+  await planLink.waitFor({timeout:12000});
+  assert.equal(new URL(await planLink.getAttribute('href'),r.origin).searchParams.get('lang'),opposite);
+  if(engine==='webkit')await expect.poll(()=>routeReads.size,{timeout:10000}).toBe(0);
   await settledReload(entry);
   await planLink.waitFor({timeout:12000});
   await direction(opposite).waitFor({timeout:5000});
