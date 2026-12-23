@@ -21,7 +21,8 @@ export async function checkLocalDictationRecovery(page,prefix,language){
    processLocally=false;
    static async available(options){
     if(!options.processLocally)throw Error('Expected local check');
-    if(++calls.checks===1)return new Promise(resolve=>{window.releaseCheck=()=>resolve('available');});
+    calls.checks++;
+    if(calls.checks===1||calls.checks===4)return new Promise(resolve=>{window.releaseCheck=()=>resolve('available');});
     return 'available';
    }
    start(){
@@ -32,7 +33,7 @@ export async function checkLocalDictationRecovery(page,prefix,language){
      result({resultIndex:0,results:[{isFinal:true,0:{transcript:'stale'}}]});
      end();
     };
-    if(++calls.starts===2)start?.();
+    if(++calls.starts>=2)start?.();
    }
    stop(){
     this.onresult({resultIndex:0,results:[{isFinal:true,0:{transcript:'123'}},{isFinal:false,0:{transcript:'interim'}}]});
@@ -60,12 +61,48 @@ export async function checkLocalDictationRecovery(page,prefix,language){
  await recover(8500);
  assert.equal(await entry.inputValue(),draft+' 123');
  await entry.fill(draft+' 456');
- await page.evaluate(()=>{
-  window.lateEvents();
-  Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:window.savedLocalEngine});
- });
+ await page.evaluate(()=>window.lateEvents());
  assert.equal(await entry.inputValue(),draft+' 456');
  assert.deepEqual(await page.evaluate(()=>window.localCalls),{starts:2,aborts:2,checks:3});
+
+ // A fast account check can add and remove the cover in the same task.
+ // A pending language check must never start listening after that boundary.
+ await button.click();
+ await page.waitForFunction(()=>window.localCalls.checks===4);
+ await page.evaluate(()=>{
+  document.documentElement.setAttribute('data-session-check','');
+  document.documentElement.removeAttribute('data-session-check');
+ });
+ await recover(2000);
+ await page.evaluate(()=>window.releaseCheck());
+ assert.deepEqual(await page.evaluate(()=>window.localCalls),{starts:2,aborts:2,checks:4});
+
+ await button.click();
+ await page.waitForFunction(()=>window.localCalls.starts===3);
+ // The clinical fixture runs the entire app. Hold the real session check
+ // across a late callback. The isolated program editor models its cover.
+ const clinical=prefix==='dictation',gate=Promise.withResolvers();
+ if(clinical)await page.route('**/api/training/bootstrap',async route=>{
+  await gate.promise;
+  await route.fallback();
+ },{times:1});
+ try{
+  await page.evaluate(clinical=>{
+   if(clinical)window.dispatchEvent(new Event('focus'));
+   else document.documentElement.setAttribute('data-session-check','');
+  },clinical);
+  await page.waitForFunction(()=>document.documentElement.hasAttribute('data-session-check')&&window.localCalls.aborts===3,null,{timeout:3000});
+  await page.evaluate(()=>window.lateEvents());
+ }finally{
+  gate.resolve();
+  if(!clinical)await page.evaluate(()=>document.documentElement.removeAttribute('data-session-check'));
+ }
+ await page.waitForFunction(()=>!document.documentElement.hasAttribute('data-session-check'),null,{timeout:5000});
+ await recover(3000);
+ assert.equal(await entry.inputValue(),draft+' 456');
+ assert.deepEqual(await page.evaluate(()=>window.localCalls),{starts:3,aborts:3,checks:5});
+ await page.evaluate(()=>{Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:window.savedLocalEngine});});
+ console.log('PASS: session check cancels pending and active local dictation',prefix,language);
  await entry.fill('');
  console.log('PASS: local-only dictation recovered from missing support, start and end signals',prefix,language);
 }

@@ -40,7 +40,8 @@ export function useLocalDictation(en:boolean,initialTranscript=''){
  const [transcript,setTranscript]=useState(initialTranscript),[partial,setPartial]=useState('');
  const [notice,setNotice]=useState('');
  const {localStatus,setPack,resetPack,installPack}=useLocalLanguagePack(en,setNotice);
- const hidden=()=>document.visibilityState==='hidden'||root.current?.closest('details:not([open]),[hidden]');
+ const hidden=()=>document.visibilityState==='hidden'||document.documentElement.hasAttribute('data-session-check')||
+  root.current?.closest('details:not([open]),[hidden]');
 
  function release(attempt:Attempt,cancel:boolean){
   if(current.current!==attempt)return;
@@ -63,9 +64,14 @@ export function useLocalDictation(en:boolean,initialTranscript=''){
  useEffect(()=>{
   entry.current?.focus();
   const check=()=>{if(hidden())interrupt();};
-  const observer=new MutationObserver(check);
+  // Focus can cover the workspace without a visibility event. Even if
+  // verification already finished, discard the previous listening attempt.
+  const observer=new MutationObserver(changes=>{
+   if(changes.some(change=>change.attributeName==='data-session-check'))interrupt();
+   else check();
+  });
   for(let parent=root.current?.parentElement;parent;parent=parent.parentElement)
-   observer.observe(parent,{attributes:true,attributeFilter:['hidden','open']});
+   observer.observe(parent,{attributes:true,attributeFilter:['hidden','open','data-session-check']});
   document.addEventListener('visibilitychange',check);
   window.addEventListener('pagehide',interrupt);
   return()=>{
@@ -106,6 +112,7 @@ export function useLocalDictation(en:boolean,initialTranscript=''){
    r.onstart=started;
    r.onresult=event=>{
     if(current.current!==attempt)return;
+    if(hidden()){interrupt();return;}
     started();
     const result=readRecognitionEvent(event,seen);
     setPartial(result.partialText);
