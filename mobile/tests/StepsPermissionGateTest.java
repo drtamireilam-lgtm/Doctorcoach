@@ -27,6 +27,22 @@ final class StepsPermissionGateTest {
         restored.invalidate();
         check(restored.finish() == null && current[0] == 1);
         check(!restored.outstanding());
+        // Both the native background permission-only control and the web
+        // foreground READ_STEPS flow share this same ActivityResult slot.
+        int[] background = {0}, foreground = {0};
+        StepsPermissionGate shared = new StepsPermissionGate();
+        check(shared.begin(() -> background[0]++));
+        check(!shared.begin(() -> foreground[0]++));
+        shared.invalidate(); // account switch / navigation while OS UI visible
+        check(!shared.begin(() -> foreground[0]++));
+        check(shared.finish() == null && background[0] == 0);
+        check(shared.begin(() -> foreground[0]++));
+        check(!shared.begin(() -> background[0]++));
+        shared.finish().run();
+        check(background[0] == 0 && foreground[0] == 1);
+        check(shared.begin(() -> background[0]++));
+        shared.finish().run();
+        check(background[0] == 1 && foreground[0] == 1);
         System.out.println("Synthetic permission fence: duplicate, invalidation, account replacement, completion and Activity recreation passed");
     }
 }

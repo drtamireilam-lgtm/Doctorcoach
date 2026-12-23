@@ -73,6 +73,18 @@ class StepsReader(private val context: Context) {
         object Abandoned : CapturedResult()
     }
 
+    // Permission-only LAB UI. This observes OS metadata, never reads health
+    // records. A missing feature leaves the existing foreground flow intact.
+    internal suspend fun backgroundPermissionStatus(current: () -> Boolean): StepsBackgroundPermissionProbe.Status =
+        StepsBackgroundPermissionProbe.check(
+            current = current,
+            availability = { availability() },
+            feature = { client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) ==
+                HealthConnectFeatures.FEATURE_STATUS_AVAILABLE },
+            permissions = { client.permissionController.getGrantedPermissions() },
+            steps = permissions,
+            background = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND)
+
     // No prompt: the separate background activation must already have both
     // OS permissions and a supporting provider. Foreground remains unchanged.
     internal suspend fun backgroundActivationReadable(current: () -> Boolean): Boolean =

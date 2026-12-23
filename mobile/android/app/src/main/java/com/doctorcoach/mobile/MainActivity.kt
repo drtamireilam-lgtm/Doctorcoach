@@ -15,6 +15,7 @@ import android.net.http.SslError
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.health.connect.client.PermissionController
+import androidx.health.connect.client.permission.HealthPermission
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.launch
@@ -31,6 +32,7 @@ class MainActivity: ComponentActivity() {
     private var enrollmentReviewUI: StepsEnrollmentReviewUI? = null
     private var grantRecoveryUI: StepsGrantRecoveryUI? = null
     private var activationUI: StepsActivationUI? = null
+    private var backgroundPermissionUI: StepsBackgroundPermissionUI? = null
     private val permissionGate = StepsPermissionGate()
     private var foregroundJob: Job? = null
     private var foregroundRequestId: String? = null
@@ -41,6 +43,7 @@ class MainActivity: ComponentActivity() {
         epoch++; scope = null; foregroundRequestId = null; permissionGate.invalidate()
         foregroundJob?.cancel()
         activationUI?.cancel()
+        backgroundPermissionUI?.cancel()
         enrollmentReviewUI?.cancel()
         contextCancellation?.cancel()
         contextCancellation = null
@@ -69,12 +72,13 @@ class MainActivity: ComponentActivity() {
         super.onCreate(savedInstanceState)
         permissionGate.restore(savedInstanceState?.getBoolean("steps.permission.outstanding") == true)
         reader = StepsReader(this); web = WebView(this)
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         if (BuildConfig.STEPS_ENROLLMENT_REVIEW_ENABLED) {
             val reviewUI = StepsEnrollmentReviewUI(this, { resolveNativeStepsContext() },
                 { scope != null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                     StepsContextPolicy.trusted(BuildConfig.APP_ORIGIN, web.url) },
                 { contextCancellation?.cancel(); contextCancellation = null },
-                { activationUI?.busy != true && grantRecoveryUI?.busy != true })
+                { activationUI?.busy != true && grantRecoveryUI?.busy != true && backgroundPermissionUI?.busy != true })
             enrollmentReviewUI = reviewUI
             val button = Button(this).apply {
                 text = reviewUI.buttonTitle()
@@ -82,30 +86,64 @@ class MainActivity: ComponentActivity() {
             }
             val recoveryUI = StepsGrantRecoveryUI(this) {
                 activationUI?.cancel(forRecovery=true); enrollmentReviewUI?.cancel()
+                backgroundPermissionUI?.cancel()
             }
             grantRecoveryUI = recoveryUI
-            val layout = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(button, LinearLayout.LayoutParams(-1, -2))
-                if (StepsActivationTransport.enabled) {
-                    val ui=StepsActivationUI(this@MainActivity, { resolveNativeStepsContext() },
-                        { scope != null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                            StepsContextPolicy.trusted(BuildConfig.APP_ORIGIN, web.url) },
-                        { contextCancellation?.cancel(); contextCancellation=null },
-                        { if (recoveryUI.busy) false else { reviewUI.cancel(); true } },
-                        { approved,root,live ->
-                            val account=scope ?: throw StepsContextPolicy.invalid()
-                            val ticket=epoch
-                            StepsActivationTransport(applicationContext).activate(web,lifecycle,reader,approved,true,root) {
-                                live() && epoch==ticket && scope==account
-                            }
-                        })
-                    activationUI=ui
-                    addView(ui.view, LinearLayout.LayoutParams(-1,-2))
-                }
-                addView(recoveryUI.view, LinearLayout.LayoutParams(-1, -2))
-                addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+            layout.addView(button, LinearLayout.LayoutParams(-1, -2))
+            if (StepsActivationTransport.enabled) {
+                val ui=StepsActivationUI(this, { resolveNativeStepsContext() },
+                    { scope != null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                        StepsContextPolicy.trusted(BuildConfig.APP_ORIGIN, web.url) },
+                    { contextCancellation?.cancel(); contextCancellation=null },
+                    { if (recoveryUI.busy || backgroundPermissionUI?.busy == true) false else { reviewUI.cancel(); true } },
+                    { approved,root,live ->
+                        val account=scope ?: throw StepsContextPolicy.invalid()
+                        val ticket=epoch
+                        StepsActivationTransport(applicationContext).activate(web,lifecycle,reader,approved,true,root) {
+                            live() && epoch==ticket && scope==account
+                        }
+                    })
+                activationUI=ui
+                layout.addView(ui.view, LinearLayout.LayoutParams(-1,-2))
             }
+            layout.addView(recoveryUI.view, LinearLayout.LayoutParams(-1, -2))
+        }
+        if (BuildConfig.STEPS_BACKGROUND_PERMISSION_TEST_ENABLED) {
+            val ui = StepsBackgroundPermissionUI(this, reader,
+                binding = {
+                    scope?.let { account ->
+                        val ticket = epoch
+                        val bound: () -> Boolean = {
+                            epoch == ticket && scope == account && StepsContextPolicy.trusted(BuildConfig.APP_ORIGIN, web.url)
+                        }
+                        bound
+                    }
+                },
+                canStart = {
+                    !permissionGate.outstanding() && foregroundJob?.isCompleted != false &&
+                        activationUI?.busy != true && grantRecoveryUI?.busy != true &&
+                        enrollmentReviewUI?.busy != true
+                },
+                launchPermission = { complete ->
+                    // The app has a single permission controller/slot.
+                    // Additional access cannot be invoked from a page message.
+                    if (!BuildConfig.STEPS_BACKGROUND_PERMISSION_TEST_ENABLED ||
+                        !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+                        foregroundJob?.isCompleted == false ||
+                        !permissionGate.begin(Runnable { complete() })) false
+                    else try {
+                        permissionLauncher.launch(setOf(HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND))
+                        true
+                    } catch (_: Exception) {
+                        permissionGate.finish()
+                        false
+                    }
+                })
+            backgroundPermissionUI = ui
+            layout.addView(ui.view, LinearLayout.LayoutParams(-1, -2))
+        }
+        if (layout.childCount > 0) {
+            layout.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
             setContentView(layout)
         } else setContentView(web)
         web.settings.javaScriptEnabled = true
@@ -209,6 +247,6 @@ class MainActivity: ComponentActivity() {
             if (contextCancellation === cancellation) contextCancellation = null
         }
     }
-    override fun onPause() { enrollmentReviewUI?.cancel(); activationUI?.cancel(); grantRecoveryUI?.cancel(); super.onPause() }
+    override fun onPause() { enrollmentReviewUI?.cancel(); activationUI?.cancel(); grantRecoveryUI?.cancel(); backgroundPermissionUI?.onPause(); super.onPause() }
     override fun onDestroy() { grantRecoveryUI?.cancel(); invalidate(); web.destroy(); super.onDestroy() }
 }

@@ -30,6 +30,7 @@ internal class StepsEnrollmentReviewUI(
     private var review: StepsEnrollmentReview? = null
     private var dialog: AlertDialog? = null
     private var expiry: Job? = null
+    val busy: Boolean get() = operation != null
     private fun he() = Locale.getDefault().language in setOf("he", "iw")
     private fun t(en: String, hebrew: String) = if (he()) hebrew else en
     fun buttonTitle() = t("LAB • Prepare step sync", "LAB • הכנת סנכרון צעדים")
