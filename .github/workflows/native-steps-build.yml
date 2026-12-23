@@ -1,19 +1,15 @@
 name: Native steps build gate
 
 on:
-  push:
-    branches:
-      - lab/automatic-steps-background
-    paths:
-      - 'mobile/**'
-      - 'apps/doctorcoach-standalone/standalone/steps-*.ts'
-      - 'apps/doctorcoach-standalone/drizzle/010*_steps_*.sql'
-      - 'apps/doctorcoach-standalone/tests/steps-*.mjs'
-      - 'apps/doctorcoach-standalone/tests/standalone-auth.test.mjs'
-      - '.github/workflows/native-steps-build.yml'
+  # The dedicated LAB branch already has an open PR. Do not also run on its
+  # pushes: that launches two full native builds for the same source update.
+  # workflow_dispatch remains available for explicit standalone validation.
   pull_request:
     paths:
       - 'mobile/**'
+      - 'apps/doctorcoach-standalone/lib/activity.ts'
+      - 'apps/doctorcoach-standalone/components/activity-dashboard.tsx'
+      - 'apps/doctorcoach-standalone/standalone/crypto.ts'
       - 'apps/doctorcoach-standalone/standalone/steps-*.ts'
       - 'apps/doctorcoach-standalone/drizzle/010*_steps_*.sql'
       - 'apps/doctorcoach-standalone/tests/steps-*.mjs'
