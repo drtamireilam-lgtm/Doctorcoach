@@ -389,6 +389,21 @@ export function useTraining() {
       // A draft may belong to a queued completion. Read the queue first on retry.
       if(!storageReadFailed&&t.ownerId&&t.active){
         try {
+          // A correction can still be waiting for its predecessor or a Web
+          // Lock, so a readonly transaction alone can see the previous digit.
+          // Wait only for this workout's puts, never the later cleanup.
+          const puts=Object.values(pendingDrafts.current)
+            .filter(d=>d.ownerId===t.ownerId&&d.sessionId===t.active?.id)
+            .map(d=>draftPuts.current.get(d)).filter(Boolean);
+          if(puts.length){
+            let timer:ReturnType<typeof setTimeout>|undefined;
+            try{
+              await Promise.race([Promise.all(puts),new Promise<never>((_,reject)=>{
+                timer=setTimeout(()=>reject(new Error('Draft snapshot timed out')),4000);
+              })]);
+            }finally{clearTimeout(timer);}
+            if(sequence!==refreshSequence.current)return false;
+          }
           for(const record of await loadWorkoutDrafts(t.ownerId,t.active.id,'if-supported')){
             storedKeys.add(record.key);
             const storedMode=sessionDraftMode(t.ownerId,t.active,record);
@@ -420,7 +435,10 @@ export function useTraining() {
       const pending={...recovered};
       if(t.ownerId&&t.active)for(const local of Object.values(pendingDrafts.current)){
         const base=blockedBase.current.get(local);
-        if(base===undefined||storedKeys.has(local.key)||queueRef.current.some(q=>q.key===local.key))continue;
+        // A timed-out snapshot does not cancel a write. Keep its identity
+        // for the next retry even if the transaction aborts after refresh.
+        if(base===undefined&&!(storageReadFailed&&draftPuts.current.has(local)))continue;
+        if(storedKeys.has(local.key)||queueRef.current.some(q=>q.key===local.key))continue;
         if(!storageReadFailed&&base!==null)continue;
         const mode=sessionDraftMode(t.ownerId,t.active,local);
         if(mode!=='restore'&&mode!=='conflict')continue;
@@ -597,8 +615,13 @@ export function useTraining() {
     // Only order the puts. Cleanup checks its own revision and can finish
     // after a newer manual choice has already been stored.
     const prior=previous&&draftPuts.current.get(previous);
-    let release!:()=>void;
-    draftPuts.current.set(record,new Promise<void>(resolve=>{release=resolve;}));
+    let resolvePut!:()=>void;
+    const put=new Promise<void>(resolve=>{resolvePut=resolve;});
+    draftPuts.current.set(record,put);
+    const release=()=>{
+      if(draftPuts.current.get(record)===put)draftPuts.current.delete(record);
+      resolvePut();
+    };
     const saving=withDraftLock<boolean|null>(record.sessionId,'shared',async()=>{
       let stored:boolean;
       try{

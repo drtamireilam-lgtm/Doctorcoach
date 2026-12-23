@@ -2330,6 +2330,62 @@ test('missing device draft storage still permits repeated input and an online sa
  assert.equal(view().feed.active.items[0].results[0].weight,98);
 });
 
+for(const variant of ['first edit','correction','abort','other tab','timeout then abort']){
+ test('reconnect during a pending device edit: '+variant,{timeout:12000},async t=>{
+  const s=await server(t),storage=device(),started=Promise.withResolvers(),release=Promise.withResolvers();
+  const queueRead=Promise.withResolvers(),queue=storage.queuedWorkoutSets;
+  const abort=variant.endsWith('abort'),foreign=variant==='other tab';
+  let stored,reads=0;
+  storage.loadWorkoutDrafts=async()=>{
+   reads++;
+   return stored?[structuredClone(stored)]:[];
+  };
+  storage.rememberWorkoutDraft=async(record,expected)=>{
+   if(record.fields.actualRpe===7.5){
+    started.resolve();
+    await release.promise;
+    if(abort)throw new DOMException('Interrupted correction','AbortError');
+   }
+   if(stored&&stored.revision!==expected)return false;
+   stored=structuredClone(record);
+   return true;
+  };
+  const view=mount(s,storage);
+  await view().refresh();
+  const item=view().feed.active.items[0],base={...item.results[0],targetRpe:8};
+  s.state.offline=true;
+  await view().refresh();
+  const edit=actualRpe=>view().rememberSetDraft(item,0,{...base,actualRpe},base,false,undefined,{reviewActual:true});
+  if(variant!=='first edit')assert.ok(await edit(7));
+  const saving=edit(7.5);
+  await started.promise;
+  storage.queuedWorkoutSets=async owner=>{queueRead.resolve();return queue(owner);};
+  s.state.offline=false;
+  const before=reads,refreshing=view().refresh();
+  await queueRead.promise;
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(reads,before);
+  if(foreign)stored={...stored,revision:randomUUID(),fields:{...stored.fields,actualRpe:9}};
+  if(variant==='timeout then abort'){
+   assert.ok(await refreshing);
+   assert.equal(view().storageRetry,true);
+   assert.equal(view().busy,false);
+   assert.equal(view().recoverSetDraft(item,0),undefined);
+  }
+  release.resolve();
+  assert.equal(await saving,!abort&&!foreign);
+  assert.ok(await refreshing);
+  if(variant==='timeout then abort')assert.ok(await view().refresh());
+  const recovered=view().recoverSetDraft(item,0);
+  assert.equal(view().storageRetry,false);
+  assert.equal(recovered.fields.actualRpe,foreign?9:7.5);
+  assert.equal(view().isDraftUnstored(recovered),abort);
+  assert.equal(stored.fields.actualRpe,abort?7:foreign?9:7.5);
+  assert.equal(s.state.writes,0);
+  assert.equal(storage.records.size,0);
+ });
+}
+
 for(const variant of ['save','discard','partial','other tab','new mount','revert']){
  test('reconnect after an aborted actual effort correction: '+variant,{timeout:5000},async t=>{
   const s=await server(t),storage=device();
