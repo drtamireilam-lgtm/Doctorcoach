@@ -43,10 +43,14 @@ export async function calendarRequest(url:string,init:RequestInit={},fetcher:typ
  }catch{throw new TrainingError('החיבור ל־Google לא הושלם. התור נשמר באפליקציה; יש לנסות סנכרון מחדש.',503);}
 }
 
+// One appointment owns one standalone event. Check the same identity fields
+// before writing and when confirming the result, including cancelled instances.
+const calendarIdentityFields='id,status,extendedProperties,recurrence,recurringEventId,originalStartTime';
 // A cancelled event can lose its private metadata. Its ID is still required,
 // and any surviving appointment marker must agree with the queued operation.
 function calendarIdentityMatches(event:Json,eventId:string,appointmentId:string,deleting:boolean){
- if(event?.id!==eventId)return false;
+ if(event?.id!==eventId||event.recurringEventId!=null||event.originalStartTime!=null)return false;
+ if(event.recurrence!=null&&(!Array.isArray(event.recurrence)||event.recurrence.length!==0))return false;
  const marker=(event.extendedProperties as {private?:Json}|undefined)?.private?.doctorcoachAppointment;
  return marker===appointmentId||(deleting&&event.status==='cancelled'&&marker===undefined);
 }
@@ -106,7 +110,7 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
      if(!guard)throw new TrainingError('חיבור היומן השתנה במהלך הסנכרון.',409);
      if(!guard.current_task)throw new TrainingError('פרטי התור השתנו במהלך הסנכרון.',409);
     };
-    const google=async(url:string,init:RequestInit={})=>{await checkMutation(init);let r=await request(url,{...init,headers:{...headers,...init.headers}});if(r.status===401&&!refreshed){refreshed=true;t=await refreshAccess();headers.Authorization='Bearer '+t.access_token;await checkMutation(init);r=await request(url,{...init,headers:{...headers,...init.headers,Authorization:headers.Authorization}});}return r;};const eventId=task.event_id??await calendarEventId(id);const root='https://www.googleapis.com/calendar/v3/calendars/'+encodeURIComponent(config.calendarId??'primary')+'/events';const url=root+'/'+eventId;const found=await google(url+'?fields=id,status,etag,extendedProperties,start,end');
+    const google=async(url:string,init:RequestInit={})=>{await checkMutation(init);let r=await request(url,{...init,headers:{...headers,...init.headers}});if(r.status===401&&!refreshed){refreshed=true;t=await refreshAccess();headers.Authorization='Bearer '+t.access_token;await checkMutation(init);r=await request(url,{...init,headers:{...headers,...init.headers,Authorization:headers.Authorization}});}return r;};const eventId=task.event_id??await calendarEventId(id);const root='https://www.googleapis.com/calendar/v3/calendars/'+encodeURIComponent(config.calendarId??'primary')+'/events';const url=root+'/'+eventId;const found=await google(url+'?fields='+calendarIdentityFields+',etag,start,end');
     if(found.ok&&!calendarIdentityMatches(found.json,eventId,id,operation==='delete'))throw new TrainingError('האירוע ביומן אינו תואם לתור. נדרשת בדיקה ידנית.',409);
     if(!found.ok&&![404,410].includes(found.status))throw calendarProviderError(found.status);
     const stillAuthorized=await db.prepare("SELECT id FROM google_calendar_connection WHERE id='tamir' AND enabled=1 AND revision=? AND lease_id=? AND lease_until>?").bind(l.row.revision,l.id,clock()).first();if(!stillAuthorized)throw new TrainingError('חיבור היומן השתנה במהלך הסנכרון. נדרש ניסיון חוזר.',409);
@@ -125,7 +129,7 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
     if(result?.status===412)throw new TrainingError('האירוע השתנה ב־Google Calendar. בדקו אותו לפני סנכרון חוזר.',409);
     if(result&&!result.ok)throw calendarProviderError(result.status);
     if(task.operation==='upsert'&&result?.json.id!==eventId)throw new TrainingError('Google לא החזיר אישור אירוע תואם. יש לנסות שוב.',502);
-    const fields=operation==='delete'?'id,status,extendedProperties':'id,status,visibility,extendedProperties,start,end';
+    const fields=operation==='delete'?calendarIdentityFields:calendarIdentityFields+',visibility,start,end';
     const receipt=await google(url+'?fields='+fields);
     if(task.operation==='delete'){if(![404,410].includes(receipt.status)&&!(receipt.ok&&receipt.json?.status==='cancelled'&&calendarIdentityMatches(receipt.json,eventId,id,true)))throw new TrainingError('ביטול האירוע טרם אומת ב־Google.',502);}
     else{const expected=calendarPayload(a!,eventId),actual=receipt.json;
