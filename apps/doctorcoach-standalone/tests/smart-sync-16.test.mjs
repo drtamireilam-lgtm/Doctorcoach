@@ -404,3 +404,49 @@ test('reports made in one millisecond keep numeric entry order across set indice
  assert.deepEqual(localWorkoutView(base,'owner',[second,first]).items[0].targetRpes.slice(9),[8,9,8]);
  assert.ok(second.createdAt>first.createdAt);
 });
+
+test('a duplicated occurrence cannot project one offline set twice or acknowledge it from history',async()=>{
+ const entry=q(0,{weight:97.5,actualRpe:9});
+ const duplicate={...session,items:[item,structuredClone(item)]};
+ assert.equal(localWorkoutView(duplicate,'owner',[entry]),duplicate);
+ assert.throws(()=>prepareQueuedSet('owner',duplicate,action()));
+ const saved=apply(session,action(0,{weight:97.5,actualRpe:9}));
+ for(const other of [item,{...item,exerciseId:'goblet'},{...item,results:[]}]){
+  const closed={...saved,status:'completed',items:[saved.items[0],other]};
+  const result=await reconcileWorkoutQueue('owner',null,[closed],[entry],
+   async()=>assert.fail('no history write'),async()=>assert.fail('ambiguous receipt'));
+  assert.deepEqual(result.conflicts,[entry]);
+  assert.deepEqual(result.remaining,[entry]);
+ }
+ const distinct={...saved,status:'completed',items:[{...item,occurrenceId:'extra'},saved.items[0]]};
+ assert.equal(matchQueuedSet(entry,'owner',distinct),'acknowledged');
+});
+
+test('same-length replay receipt with a duplicated exercise stops before the next write',async()=>{
+ const active={...session,items:[item,{...item,occurrenceId:'second'},{...item,occurrenceId:'third'}]};
+ const first=prepareQueuedSet('owner',active,action(0,{weight:97.5,actualRpe:9}));
+ const second=prepareQueuedSet('owner',active,action(1,{weight:94.25}),[first]);
+ const batch=[first,second],writes=[],acks=[];
+ let server=active;
+ const write=async payload=>{
+  writes.push(payload.setIndex);
+  server=apply(server,payload);
+  return server;
+ };
+ const ack=async entry=>{acks.push(entry.key);return true;};
+ const interrupted=await reconcileWorkoutQueue('owner',active,[],batch,async payload=>{
+  const saved=await write(payload);
+  return {...saved,items:[saved.items[0],saved.items[1],structuredClone(saved.items[1])]};
+ },ack);
+ assert.deepEqual(writes,[0]);
+ assert.deepEqual(acks,[]);
+ assert.equal(interrupted.session,active);
+ assert.ok(interrupted.error);
+ assert.deepEqual(interrupted.remaining,batch);
+ const retry=await reconcileWorkoutQueue('owner',server,[],interrupted.remaining,write,ack);
+ assert.deepEqual(writes,[0,1]);
+ assert.deepEqual(acks,batch.map(e=>e.key));
+ assert.deepEqual(retry.remaining,[]);
+ const rows=retry.session.items[0].results;
+ assert.deepEqual([rows[0].actualRpe,rows[0].weight,rows[1].weight,rows[1].weightSource],[9,97.5,94.25,'manual']);
+});

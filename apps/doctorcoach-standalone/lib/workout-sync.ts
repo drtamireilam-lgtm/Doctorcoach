@@ -27,7 +27,17 @@ export type QueueMatch='pending'|'acknowledged'|'conflict';
 const snapshot=(item:SessionExercise,index:number):Snapshot=>({...setDraftFields({...item.results[index],targetRpe:targetRpeForSet(item,index)}),done:item.results[index].done});
 const same=(a:Snapshot,b:Snapshot)=>a.done===b.done&&sameDraftFields(a,b);
 const identity=(session:TrainingSession,item:SessionExercise)=>JSON.stringify([session.planMode??null,session.programId??null,item.unit,item.effortScale??null,item.sets,item.side??null,item.load?.basis??null,item.customExercise?.id??null]);
-function find(session:TrainingSession,context:SetLocation){return session.items.find(i=>exerciseOccurrenceKey(i)===context.occurrenceId&&i.exerciseId===context.exerciseId&&!i.cardio&&i.results[context.setIndex]);}
+function find(session:TrainingSession,context:SetLocation){
+ // A repeated movement is valid, but its occurrence must identify exactly
+ // one row, even when a history response bypasses the active workout check.
+ let match:SessionExercise|undefined;
+ for(const item of session.items){
+  if(exerciseOccurrenceKey(item)!==context.occurrenceId)continue;
+  if(match)return;
+  match=item;
+ }
+ return match&&match.exerciseId===context.exerciseId&&!match.cardio&&match.results[context.setIndex]?match:undefined;
+}
 function otherSet(q:QueuedSet):OtherSet{
  return {occurrenceId:q.occurrenceId,exerciseId:q.exerciseId,setIndex:q.setIndex,fingerprint:q.fingerprint,
   desired:{...setDraftFields(q.desired),done:q.desired.done}};
@@ -293,12 +303,18 @@ export type SyncResult={session:TrainingSession|null;remaining:QueuedSet[];ackno
 // A matching edited set alone cannot confirm a snapshot. Later writes and
 // the workspace both depend on the other rows. Cardio has no strength rows.
 export function hasWorkoutRows(session:TrainingSession,previous?:TrainingSession|null){
+ const occurrences=new Set<string>();
  return typeof session?.id==='string'&&session.id.length>0&&Number.isSafeInteger(session.version)&&
   Array.isArray(session.items)&&session.items.length>0&&
   (!previous||session.id===previous.id&&session.items.length===previous.items.length)&&
-  session.items.every(item=>
-   Array.isArray(item?.results)&&(item.cardio?item.results.length===0:
-    item.sets>0&&item.results.length===item.sets&&item.results.every(row=>typeof row?.done==='boolean')));
+  session.items.every(item=>{
+   if(!Array.isArray(item?.results))return false;
+   const key=exerciseOccurrenceKey(item);
+   if(!key||occurrences.has(key))return false;
+   occurrences.add(key);
+   return item.cardio?item.results.length===0:
+    item.sets>0&&item.results.length===item.sets&&item.results.every(row=>typeof row?.done==='boolean');
+  });
 }
 export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|null,history:readonly TrainingSession[],entries:readonly QueuedSet[],write:(payload:ReturnType<typeof queuedSetPayload>,confirmed:TrainingSession,entry:QueuedSet)=>Promise<TrainingSession>,ack:(q:QueuedSet)=>Promise<boolean>,canContinue:()=>boolean=()=>true):Promise<SyncResult>{
  let session=active;const remaining:QueuedSet[]=[],acknowledged:QueuedSet[]=[],conflicts:QueuedSet[]=[];let error:unknown=null;

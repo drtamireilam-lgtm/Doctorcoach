@@ -2177,9 +2177,9 @@ for(const variant of ['stale','wrong session','missing items','wrong RPE','autos
  });
 }
 
-for(const variant of ['replay','replay conflict','invalid version','empty workout','missing exercise','missing result','direct','direct conflict','bootstrap']){
+for(const variant of ['replay','replay conflict','invalid version','empty workout','missing exercise','duplicate occurrence','missing result','direct','direct conflict','bootstrap']){
  test('partial workout cannot acknowledge a set or advance the queue: '+variant,async t=>{
-  const extra=variant==='missing exercise'?{...training.defaultPrescription('goblet'),occurrenceId:'extra'}:undefined;
+  const extra=['missing exercise','duplicate occurrence'].includes(variant)?{...training.defaultPrescription('goblet'),occurrenceId:'extra'}:undefined;
   const s=await server(t,8,extra),storage=device(),send=s.fetch;
   const direct=variant.startsWith('direct');
   let intercept=false;
@@ -2197,6 +2197,10 @@ for(const variant of ['replay','replay conflict','invalid version','empty workou
    if(variant==='invalid version')session.version=String(session.version);
    else if(variant==='empty workout')session.items=[];
    else if(variant==='missing exercise')session.items=session.items.filter(i=>i.occurrenceId==='slot');
+   else if(variant==='duplicate occurrence'){
+    const saved=session.items.find(i=>i.occurrenceId==='slot');
+    session.items=[saved,structuredClone(saved)];
+   }
    else if(variant==='missing result')session.items[0].results[2]=null;
    else session.items[0].results.pop();
    return Response.json({session},{status:variant.endsWith('conflict')?409:200});
