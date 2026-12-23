@@ -180,6 +180,15 @@ for(const queue of [true,false])for(const failure of ['timeout','blocked','error
      assert.equal(this.closed,false);
      const tx={objectStore:()=>({
       get(){const r={};queueMicrotask(()=>{r.onsuccess();tx.oncomplete();});return r;},
+      index(name){
+       assert.equal(name,'owner');
+       return {getAll(ownerId){
+        assert.equal(ownerId,context.ownerId);
+        const r={result:[]};
+        queueMicrotask(()=>{r.onsuccess();tx.oncomplete();});
+        return r;
+       }};
+      },
       put:d=>writes.push(d.revision),add:d=>writes.push(d.revision)
      })};
      return tx;
