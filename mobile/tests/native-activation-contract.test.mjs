@@ -46,3 +46,22 @@ test('activation persists and arms exact journal before hardware signing, then r
  assert.match(a,/if \(!accepted\) root\.cancel\(\)/);
  assert.match(s,/if !accepted \{ root\.cancel\(\) \}/);
 });
+
+test('grant-test issuance cannot become a native background execution owner',()=>{
+ for(const [dir,ext,shell,transport] of [[ios,'swift','DoctorCoachApp.swift','StepsActivationTransport.swift'],
+    [android,'java','MainActivity.kt','StepsActivationTransport.kt']]){
+  const vault=read(dir+'StepsGrantVault.'+ext);
+  assert.match(vault,/class BackgroundReview/);
+  const start=vault.slice(vault.indexOf(' beginBackgroundIssue('),vault.indexOf(' checkIssue('));
+  assert.match(start,/review\.vault/);
+  assert.match(start,/review\.used=true/);
+  assert.match(start,/sameContext\(review\.reviewed/);
+  assert.match(start,/review\.consent\.attach/);
+  assert.match(start,/invalidate\(.*activation\)/);
+  const claim=vault.slice(vault.indexOf(' claimExecutionOwner('),vault.indexOf(' executionOwnerCurrent('));
+  assert.ok(claim.includes('issue.backgroundConsent') && claim.indexOf('issue.backgroundConsent')<claim.indexOf('snapshotRetry('));
+  for(const path of [shell,transport,ext==='swift'?'StepsActivationUI.swift':'StepsActivationUI.kt']){
+   assert.doesNotMatch(read(dir+path),/reviewBackground\(|beginBackgroundIssue\(|claimExecutionOwner\(/);
+  }
+ }
+});

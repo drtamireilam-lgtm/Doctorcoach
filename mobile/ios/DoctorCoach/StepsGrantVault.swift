@@ -62,6 +62,7 @@ final class StepsGrantVault {
     final class Issue: CustomStringConvertible, CustomDebugStringConvertible {
         fileprivate let activation: Activation
         fileprivate let context: StepsContextPolicy.Context
+        fileprivate var backgroundConsent: StepsContextCancellation? // nil for grant-only test
         fileprivate var signingStarted = false
         fileprivate var signingFinished = false
         fileprivate var dispatched = false
@@ -109,8 +110,43 @@ final class StepsGrantVault {
         return Issue(activation:try begin(scope:Self.scopeFor(context),signedVersion:context.version,now:now,confirmed:confirmed),
                      context:context,now:now)
     }
+    // Separate native review for real background delivery. Grant-test consent
+    // cannot be promoted. The future trusted UI owns the new explicit purpose,
+    // fresh session resolution and cancellation. No shell calls this yet.
+    final class BackgroundReview: CustomStringConvertible, CustomDebugStringConvertible {
+        fileprivate weak var vault: StepsGrantVault?
+        fileprivate let reviewed: StepsContextPolicy.Context
+        fileprivate let startedMono: Int64
+        fileprivate let consent=StepsContextCancellation()
+        fileprivate var used=false
+        fileprivate init(vault: StepsGrantVault,reviewed: StepsContextPolicy.Context,mono: Int64) {
+            self.vault=vault; self.reviewed=reviewed; self.startedMono=mono
+        }
+        func cancel() { consent.cancel() }
+        var description: String { "Steps background review (redacted)" }
+        var debugDescription: String { description }
+    }
+    func reviewBackground(_ reviewed: StepsContextPolicy.Context,mono: Int64) throws -> BackgroundReview {
+        guard mono>=0 else { throw Failure.invalid }
+        return BackgroundReview(vault:self,reviewed:reviewed,mono:mono)
+    }
+    func beginBackgroundIssue(_ review: BackgroundReview,current: StepsContextPolicy.Context,
+                              wall: Int64,mono: Int64,live: Bool,confirmed: Bool) throws -> Issue {
+        lock.lock(); defer { lock.unlock() }
+        guard review.vault === self,!review.used else { throw Failure.invalid }
+        review.used=true // Denial, mismatch or failure consumes the review.
+        guard live,confirmed,!review.consent.isCancelled,mono>=review.startedMono,
+              mono-review.startedMono<=90000,Self.sameContext(review.reviewed,current,versionDelta:0)
+        else { throw Failure.invalid }
+        let issue=try beginIssue(context:current,now:wall,confirmed:true)
+        issue.backgroundConsent=review.consent
+        let activation=issue.activation
+        guard review.consent.attach({ [weak self] in self?.invalidate(activation) }), !review.consent.isCancelled
+        else { invalidate(activation); throw Failure.invalid }
+        return issue
+    }
     private func checkIssue(_ issue: Issue, now: Int64) throws {
-        guard pending === issue.activation, now>=issue.lastAt, now-issue.activation.startedAt<=60000,
+        guard pending === issue.activation, issue.backgroundConsent?.isCancelled != true, now>=issue.lastAt, now-issue.activation.startedAt<=60000,
               let record=try readRecord(), record.matches(issue.activation) else { throw Failure.invalid }
         issue.lastAt=now
     }
@@ -285,8 +321,9 @@ final class StepsGrantVault {
         fileprivate let activation: Activation
         let scope: Scope
         let pipeline: StepsSnapshotRetry
-        fileprivate init(activation: Activation,pipeline: StepsSnapshotRetry) {
-            self.activation=activation; self.scope=activation.scope; self.pipeline=pipeline
+        fileprivate let consent: StepsContextCancellation
+        fileprivate init(activation: Activation,pipeline: StepsSnapshotRetry,consent: StepsContextCancellation) {
+            self.activation=activation; self.scope=activation.scope; self.pipeline=pipeline; self.consent=consent
         }
         var description: String { "Steps execution owner (redacted)" }
         var debugDescription: String { description }
@@ -295,15 +332,17 @@ final class StepsGrantVault {
         lock.lock(); defer { lock.unlock() }
         // Reject duplicate/late/foreign owners before storage or clocks.
         guard active === issue.activation, executionOwner == nil,
+              let consent=issue.backgroundConsent,!consent.isCancelled,
               let pipeline=try snapshotRetry(expected:issue.activation.scope,wall:wall,mono:mono) else { return nil }
-        let owner=ExecutionOwner(activation:issue.activation,pipeline:pipeline)
+        guard !consent.isCancelled else { invalidate(issue.activation); return nil }
+        let owner=ExecutionOwner(activation:issue.activation,pipeline:pipeline,consent:consent)
         executionOwner=owner
         return owner
     }
     // Identity only; the actual read/dispatch checks journal and lifetime.
     func executionOwnerCurrent(_ owner: ExecutionOwner) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        return executionOwner === owner && active === owner.activation && retry === owner.pipeline
+        return executionOwner === owner && active === owner.activation && retry === owner.pipeline && !owner.consent.isCancelled
     }
     // Only the trusted activation/consent owner stops an entire activation;
     // stale per-task callbacks must not use this to retire a successor.

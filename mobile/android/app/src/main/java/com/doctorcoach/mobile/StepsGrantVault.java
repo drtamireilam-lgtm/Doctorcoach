@@ -59,6 +59,7 @@ final class StepsGrantVault {
     static final class Issue {
         private final Activation activation;
         private final StepsContextPolicy.Context context;
+        private StepsContextCancellation backgroundConsent; // null for grant-only test
         private Signing signing;
         private SignedClaim signed;
         private boolean dispatched;
@@ -106,8 +107,43 @@ final class StepsGrantVault {
         if(context==null) throw invalid();
         return new Issue(begin(scopeFor(context),context.version,now,confirmed),context,now);
     }
+    // Separate process-local review for actual background delivery. The
+    // foreground grant-test consent cannot be converted into this review.
+    // A trusted native UI must display the new purpose, resolve fresh context,
+    // and own cancellation; no shell or scheduler calls these APIs yet.
+    static final class BackgroundReview {
+        private final StepsGrantVault vault;
+        private final StepsContextPolicy.Context reviewed;
+        private final long startedMono;
+        private final StepsContextCancellation consent=new StepsContextCancellation();
+        private boolean used;
+        private BackgroundReview(StepsGrantVault vault,StepsContextPolicy.Context reviewed,long mono) {
+            this.vault=vault; this.reviewed=reviewed; this.startedMono=mono;
+        }
+        void cancel() { consent.cancel(); }
+        @Override public String toString() { return "Steps background review (redacted)"; }
+    }
+    synchronized BackgroundReview reviewBackground(StepsContextPolicy.Context reviewed,long mono) {
+        if(reviewed==null || mono<0) throw invalid();
+        return new BackgroundReview(this,reviewed,mono);
+    }
+    synchronized Issue beginBackgroundIssue(BackgroundReview review,StepsContextPolicy.Context fresh,
+            long wall,long mono,boolean live,boolean confirmed) throws Exception {
+        if(review==null || review.vault!=this || review.used) throw invalid();
+        review.used=true; // Denial, mismatch or failure consumes the review.
+        if(!live || !confirmed || review.consent.isCancelled() || mono<review.startedMono ||
+           mono-review.startedMono>90000 || !sameContext(review.reviewed,fresh,0)) throw invalid();
+        var issue=beginIssue(fresh,wall,true);
+        issue.backgroundConsent=review.consent;
+        // Cancel before attachment or after commit: retire only this activation.
+        if(!review.consent.attach(()->invalidate(issue.activation)) || review.consent.isCancelled()) {
+            invalidate(issue.activation); throw invalid();
+        }
+        return issue;
+    }
     private void checkIssue(Issue issue,long now) throws Exception {
-        if(issue==null||pending!=issue.activation||now<issue.lastAt||now-issue.activation.startedAt>60000)
+        if(issue==null||pending!=issue.activation||
+            (issue.backgroundConsent!=null && issue.backgroundConsent.isCancelled())||now<issue.lastAt||now-issue.activation.startedAt>60000)
             throw invalid();
         Record record=readRecord();
         if(record==null||!record.matches(issue.activation)) throw invalid();
@@ -292,22 +328,26 @@ final class StepsGrantVault {
         private final Activation activation;
         final Scope scope;
         final StepsSnapshotRetry pipeline;
-        private ExecutionOwner(Activation activation,StepsSnapshotRetry pipeline) {
-            this.activation=activation; this.scope=activation.scope; this.pipeline=pipeline;
+        private final StepsContextCancellation consent;
+        private ExecutionOwner(Issue issue,StepsSnapshotRetry pipeline) {
+            this.activation=issue.activation; this.scope=activation.scope; this.pipeline=pipeline;
+            this.consent=issue.backgroundConsent;
         }
         @Override public String toString() { return "Steps execution owner (redacted)"; }
     }
     synchronized ExecutionOwner claimExecutionOwner(Issue issue,long wall,long mono) throws Exception {
         // Reject duplicate/late/foreign owners before storage or clocks.
-        if(issue==null || active!=issue.activation || executionOwner!=null) return null;
+        if(issue==null || active!=issue.activation || executionOwner!=null ||
+           issue.backgroundConsent==null || issue.backgroundConsent.isCancelled()) return null;
         var pipeline=snapshotRetry(issue.activation.scope,wall,mono);
         if(pipeline==null) return null;
-        return executionOwner=new ExecutionOwner(issue.activation,pipeline);
+        if(issue.backgroundConsent.isCancelled()) { invalidate(issue.activation); return null; }
+        return executionOwner=new ExecutionOwner(issue,pipeline);
     }
     // Identity only; actual read/dispatch still checks journal and lifetime.
     synchronized boolean executionOwnerCurrent(ExecutionOwner owner) {
         return owner!=null && executionOwner==owner && active==owner.activation &&
-            snapshotRetry==owner.pipeline;
+            snapshotRetry==owner.pipeline && !owner.consent.isCancelled();
     }
     // Called by the trusted activation/consent owner, not an old per-task
     // callback. Permanently retire this activation, preserving the journal.

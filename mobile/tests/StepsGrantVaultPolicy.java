@@ -322,7 +322,48 @@ public final class StepsGrantVaultPolicy {
     }
     static void executionOwnerPolicy() throws Exception {
         var m=new Memory(); var v=new StepsGrantVault(m);
-        var first=start(v,1,NOW,true,false);
+        var c=context(1,3);
+        denied(()->v.reviewBackground(c,-1));
+        // Consent cannot migrate across vaults or account/session/revision.
+        var foreign=v.reviewBackground(c,1000);
+        var otherVault=new StepsGrantVault(new Memory());
+        denied(()->otherVault.beginBackgroundIssue(foreign,c,NOW,1000,true,true));
+        foreign.cancel();
+        denied(()->v.beginBackgroundIssue(foreign,c,NOW,1000,true,true));
+        for(var fresh:new StepsContextPolicy.Context[]{context(2,3),context(1,4),
+                context(ORIGIN,"other",COOKIE,CONNECTION,GENERATION,1,3),
+                context(ORIGIN,"synthetic-owner",OTHER_COOKIE,CONNECTION,GENERATION,1,3)}) {
+            var review=v.reviewBackground(c,1000);
+            denied(()->v.beginBackgroundIssue(review,fresh,NOW,1000,true,true));
+            denied(()->v.beginBackgroundIssue(review,c,NOW,1000,true,true));
+        }
+        for(long mono:new long[]{999,91001}) {
+            var review=v.reviewBackground(c,1000);
+            denied(()->v.beginBackgroundIssue(review,c,NOW,mono,true,true));
+        }
+        for(boolean live:new boolean[]{false,true}) {
+            var review=v.reviewBackground(c,1000);
+            denied(()->v.beginBackgroundIssue(review,c,NOW,1000,live,!live));
+            denied(()->v.beginBackgroundIssue(review,c,NOW,1000,true,true));
+        }
+        check(m.bytes==null);
+        var cancelledPending=v.reviewBackground(c,1000);
+        var pending=v.beginBackgroundIssue(cancelledPending,c,NOW,91000,true,true);
+        var pendingJournal=m.bytes.clone();
+        cancelledPending.cancel();
+        denied(()->v.prepareSigning(pending,c,NOW,true));
+        check(v.claimExecutionOwner(pending,NOW,1000)==null);
+        check(java.util.Arrays.equals(m.bytes,pendingJournal));
+        release(v);
+        var grantTest=start(v,1,NOW,true,false);
+        finish(v,grantTest,false,issue(grantTest,2,NOW+60000,NOW),NOW);
+        m.failRead=true;
+        check(v.claimExecutionOwner(grantTest.issue,NOW+999999,999999)==null); // grant test is not background consent
+        m.failRead=false;
+        check(v.load(scope(ORIGIN,"synthetic-owner",StepsClaimCodec.sha256(COOKIE),CONNECTION,GENERATION),NOW)!=null);
+        release(v);
+        var firstReview=v.reviewBackground(context(1,3),1000);
+        var first=startBackground(v,1,NOW,false,firstReview);
         check(v.claimExecutionOwner(first.issue,NOW,1000)==null); // issue is pending
         finish(v,first,false,issue(first,2,NOW+60000,NOW),NOW);
         var execution=v.claimExecutionOwner(first.issue,NOW,1000);
@@ -342,7 +383,7 @@ public final class StepsGrantVaultPolicy {
         v.authorizeSnapshotDispatch(execution.scope,q,attempt,ORIGIN,NOW,1000);
         var cancelled=new AtomicInteger();
         check(attempt.cancellation.attach(cancelled::incrementAndGet));
-        v.stopExecutionOwner(execution);
+        firstReview.cancel(); // consent cancellation owns the original activation
         check(cancelled.get()==1 && attempt.cancellation.isCancelled());
         check(!v.executionOwnerCurrent(execution) && q.isClosed());
         check(v.claimExecutionOwner(first.issue,NOW,1000)==null && v.load(execution.scope,NOW)==null);
@@ -351,7 +392,8 @@ public final class StepsGrantVaultPolicy {
         var restarted=new StepsGrantVault(m);
         check(restarted.claimExecutionOwner(first.issue,NOW,1000)==null && !restarted.executionOwnerCurrent(execution));
         release(v);
-        var second=start(v,2,NOW,true,true); // distinct verified owner
+        var secondReview=v.reviewBackground(context(ORIGIN,"other",COOKIE,CONNECTION,GENERATION,2,3),1000);
+        var second=startBackground(v,2,NOW,true,secondReview); // distinct verified owner
         finish(v,second,true,issue(second,3,NOW+60000,NOW),NOW);
         m.failRead=true;
         check(v.claimExecutionOwner(first.issue,NOW+999999,999999)==null);
@@ -371,14 +413,16 @@ public final class StepsGrantVaultPolicy {
         check(error.get()==null && winners.get()==1);
         var successor=winner.get();
         check(v.executionOwnerCurrent(successor) && !v.executionOwnerCurrent(execution));
-        v.stopExecutionOwner(execution);
+        v.stopExecutionOwner(execution); firstReview.cancel();
         check(v.executionOwnerCurrent(successor) && v.load(successor.scope,NOW)!=null);
         v.invalidateIssue(second.issue); // foreground account/consent root invalidates exact owner
         check(!v.executionOwnerCurrent(successor) && successor.pipeline.isClosed());
         check(v.claimExecutionOwner(second.issue,NOW,1000)==null && v.prepareRelease(ORIGIN)!=null);
         release(v);
-        var expires=start(v,3,NOW,true,false);
+        var expires=startBackground(v,3,NOW,false,v.reviewBackground(context(3,3),1000));
         finish(v,expires,false,issue(expires,4,NOW+100,NOW),NOW);
+        secondReview.cancel(); // first cancellation of an older review after replacement
+        check(v.load(scope(ORIGIN,"synthetic-owner",StepsClaimCodec.sha256(COOKIE),CONNECTION,GENERATION),NOW)!=null);
         check(v.claimExecutionOwner(expires.issue,NOW+100,1001)==null);
         check(v.prepareRelease(ORIGIN)!=null);
         release(v);
@@ -503,6 +547,14 @@ public final class StepsGrantVaultPolicy {
         var c=context(ORIGIN,useOther?"other":"synthetic-owner",COOKIE,CONNECTION,GENERATION,version,3);
         var ticket=vault.beginIssue(c,now,confirmed);
         var signing=vault.prepareSigning(ticket,c,now,confirmed);
+        var proof=vault.finishSigning(signing,SIG,now);
+        var dispatch=vault.authorizeDispatch(proof,ORIGIN,COOKIE,c,now);
+        return new Started(ticket,dispatch.tokenHash,version);
+    }
+    static Started startBackground(StepsGrantVault vault,int version,long now,boolean useOther,StepsGrantVault.BackgroundReview review) throws Exception {
+        var c=context(ORIGIN,useOther?"other":"synthetic-owner",COOKIE,CONNECTION,GENERATION,version,3);
+        var ticket=vault.beginBackgroundIssue(review,c,now,1000,true,true);
+        var signing=vault.prepareSigning(ticket,c,now,true);
         var proof=vault.finishSigning(signing,SIG,now);
         var dispatch=vault.authorizeDispatch(proof,ORIGIN,COOKIE,c,now);
         return new Started(ticket,dispatch.tokenHash,version);

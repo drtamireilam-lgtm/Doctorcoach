@@ -73,6 +73,15 @@ import CryptoKit
             let wire=try vault.authorizeDispatch(proof,origin:origin,cookie:connection+generation,current:c,now:time)
             return Started(issue:ticket,tokenHash:wire.tokenHash,version:version)
         }
+        func startBackground(_ vault:StepsGrantVault,_ version:Int,_ time:Int64,_ useOther:Bool,
+                             _ review:StepsGrantVault.BackgroundReview) throws -> Started {
+            let c=try legacyContext(version,useOther)
+            let ticket=try vault.beginBackgroundIssue(review,current:c,wall:time,mono:1000,live:true,confirmed:true)
+            let signing=try vault.prepareSigning(ticket,current:c,now:time,confirmed:true)
+            let proof=try vault.finishSigning(signing,signature:String(repeating:"b",count:128),now:time)
+            let wire=try vault.authorizeDispatch(proof,origin:origin,cookie:connection+generation,current:c,now:time)
+            return Started(issue:ticket,tokenHash:wire.tokenHash,version:version)
+        }
         func finish(_ vault:StepsGrantVault,_ ticket:Started,_ useOther:Bool,_ receipt:StepsGrantControl.Receipt,_ time:Int64) throws {
             try vault.commitIssue(ticket.issue,current:legacyContext(ticket.version+1,useOther),receipt:receipt,now:time)
         }
@@ -545,7 +554,44 @@ import CryptoKit
         // cancel its exact sender, without touching a replacement account.
         do {
             let em=Memory(), ev=StepsGrantVault(storage:em)
-            let first=try start(ev,1,now,true)
+            let c=try legacyContext(1,false)
+            denied { _=try ev.reviewBackground(c,mono:-1) }
+            let foreign=try ev.reviewBackground(c,mono:1000)
+            let otherVault=StepsGrantVault(storage:Memory())
+            denied { _=try otherVault.beginBackgroundIssue(foreign,current:c,wall:now,mono:1000,live:true,confirmed:true) }
+            foreign.cancel()
+            denied { _=try ev.beginBackgroundIssue(foreign,current:c,wall:now,mono:1000,live:true,confirmed:true) }
+            for fresh in try [legacyContext(2,false),legacyContext(1,true)] {
+                let review=try ev.reviewBackground(c,mono:1000)
+                denied { _=try ev.beginBackgroundIssue(review,current:fresh,wall:now,mono:1000,live:true,confirmed:true) }
+                denied { _=try ev.beginBackgroundIssue(review,current:c,wall:now,mono:1000,live:true,confirmed:true) }
+            }
+            for mono in [Int64(999),91001] {
+                let review=try ev.reviewBackground(c,mono:1000)
+                denied { _=try ev.beginBackgroundIssue(review,current:c,wall:now,mono:mono,live:true,confirmed:true) }
+            }
+            for live in [false,true] {
+                let review=try ev.reviewBackground(c,mono:1000)
+                denied { _=try ev.beginBackgroundIssue(review,current:c,wall:now,mono:1000,live:live,confirmed:!live) }
+                denied { _=try ev.beginBackgroundIssue(review,current:c,wall:now,mono:1000,live:true,confirmed:true) }
+            }
+            check(em.bytes==nil)
+            let cancelledPending=try ev.reviewBackground(c,mono:1000)
+            let pending=try ev.beginBackgroundIssue(cancelledPending,current:c,wall:now,mono:91000,live:true,confirmed:true)
+            let pendingJournal=em.bytes
+            cancelledPending.cancel()
+            denied { _=try ev.prepareSigning(pending,current:c,now:now,confirmed:true) }
+            check(try ev.claimExecutionOwner(pending,wall:now,mono:1000)==nil && em.bytes==pendingJournal)
+            try release(ev)
+            let grantTest=try start(ev,1,now,true)
+            try finish(ev,grantTest,false,issue(grantTest,2,now+60000),now)
+            em.failRead=true
+            check(try ev.claimExecutionOwner(grantTest.issue,wall:now+999999,mono:999999)==nil)
+            em.failRead=false
+            check(try ev.load(expected:owner,now:now) != nil)
+            try release(ev)
+            let firstReview=try ev.reviewBackground(c,mono:1000)
+            let first=try startBackground(ev,1,now,false,firstReview)
             check(try ev.claimExecutionOwner(first.issue,wall:now,mono:1000)==nil)
             try finish(ev,first,false,issue(first,2,now+60000),now)
             let execution=try ev.claimExecutionOwner(first.issue,wall:now,mono:1000)!
@@ -564,7 +610,7 @@ import CryptoKit
             _=try ev.authorizeSnapshotDispatch(expected:execution.scope,pipeline:q,attempt:attempt,origin:origin,wall:now,mono:1000)
             let gate=StepsContextCancellation()
             check(attempt.cancellation.attach { gate.cancel() })
-            ev.stopExecutionOwner(execution)
+            firstReview.cancel()
             check(gate.isCancelled && attempt.cancellation.isCancelled && q.isClosed())
             check(!ev.executionOwnerCurrent(execution))
             check(try ev.claimExecutionOwner(first.issue,wall:now,mono:1000)==nil && ev.load(expected:execution.scope,now:now)==nil)
@@ -573,7 +619,8 @@ import CryptoKit
             let restarted=StepsGrantVault(storage:em)
             check(try restarted.claimExecutionOwner(first.issue,wall:now,mono:1000)==nil && !restarted.executionOwnerCurrent(execution))
             try release(ev)
-            let second=try start(ev,2,now,true,true)
+            let secondReview=try ev.reviewBackground(legacyContext(2,true),mono:1000)
+            let second=try startBackground(ev,2,now,true,secondReview)
             try finish(ev,second,true,issue(second,3,now+60000),now)
             em.failRead=true
             check(try ev.claimExecutionOwner(first.issue,wall:now+999999,mono:999999)==nil)
@@ -581,14 +628,16 @@ import CryptoKit
             em.failRead=false
             let successor=try ev.claimExecutionOwner(second.issue,wall:now,mono:1000)!
             check(ev.executionOwnerCurrent(successor) && !ev.executionOwnerCurrent(execution))
-            ev.stopExecutionOwner(execution)
+            ev.stopExecutionOwner(execution); firstReview.cancel()
             check(try ev.executionOwnerCurrent(successor) && ev.load(expected:successor.scope,now:now) != nil)
             ev.invalidateIssue(second.issue)
             check(!ev.executionOwnerCurrent(successor) && successor.pipeline.isClosed())
             check(try ev.claimExecutionOwner(second.issue,wall:now,mono:1000)==nil && ev.prepareRelease(origin:origin) != nil)
             try release(ev)
-            let expires=try start(ev,3,now,true)
+            let expires=try startBackground(ev,3,now,false,ev.reviewBackground(legacyContext(3,false),mono:1000))
             try finish(ev,expires,false,issue(expires,4,now+100),now)
+            secondReview.cancel()
+            check(try ev.load(expected:owner,now:now) != nil)
             check(try ev.claimExecutionOwner(expires.issue,wall:now+100,mono:1001)==nil)
             check(try ev.prepareRelease(origin:origin) != nil)
             try release(ev)
