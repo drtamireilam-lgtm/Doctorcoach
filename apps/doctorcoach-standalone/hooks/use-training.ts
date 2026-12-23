@@ -565,15 +565,16 @@ export function useTraining() {
   const recoverSetDraft=(item:SessionExercise,index:number)=>{const ctx=draftContext(item,index);return ctx&&!queueRef.current.some(q=>q.key===cachedSetKey(ctx))?cachedDrafts[cachedSetKey(ctx)]:undefined;};
   const writeDraft=(record:CachedSetDraft,previous:CachedSetDraft|undefined,synced:boolean)=>{
     const baseRevision=()=>previous?deviceRevision(previous):null;
+    // Keep this row's transactions in input order. If a write aborts, every
+    // pending correction must compare against the last committed revision.
+    // Capture before replacing the promise for an explicit retry.
+    const prior=previous&&draftWrites.current.get(previous);
     const saving=withDraftLock<boolean|null>(record.sessionId,'shared',async()=>{
-      const expected=baseRevision();
       let stored:boolean;
       try{
-        stored=await rememberWorkoutDraft(record,expected);
-        // An earlier keystroke may have aborted while this write was waiting
-        // in IndexedDB. Retry only against that keystroke's known base.
-        const base=baseRevision();
-        if(!stored&&base!==expected)stored=await rememberWorkoutDraft(record,base);
+        // Cleanup can reject after a successful put. Still check the revision.
+        if(prior)await prior.catch(()=>{});
+        stored=await rememberWorkoutDraft(record,baseRevision());
       }catch{
         blockedBase.current.set(record,baseRevision());
         setNotice('העריכה נשארה במסך אך לא נשמרה במכשיר. שמרו לשרת לפני יציאה.');

@@ -2118,9 +2118,10 @@ for(const newer of [false,true])test('discard waits for the effort blur write an
  const saving=render().rememberSetDraft(item,0,{...base,actualRpe:7.5},base);
  await started.promise;
  const dropping=render().discardSetDraft(item,0);
- if(newer)await render().rememberSetDraft(item,0,{...base,weight:33,weightSource:'manual'},base);
+ const replacement=newer?render().rememberSetDraft(item,0,{...base,weight:33,weightSource:'manual'},base):null;
  release.resolve();
  await saving;
+ if(replacement)assert.ok(await replacement);
  assert.equal(await dropping,!newer);
  await render().refresh();
  assert.equal(render().recoverSetDraft(item,0)?.fields.weight,newer?33:undefined);
@@ -2272,36 +2273,50 @@ for(const variant of ['discard','replace','during load check','read error']){
  });
 }
 
-test('a later keystroke already queued when the previous transaction aborts retains the last stored revision',{timeout:5000},async t=>{
- const s=await server(t),storage=device(),started=Promise.withResolvers(),waiting=Promise.withResolvers(),release=Promise.withResolvers();
- let stored;
- storage.loadWorkoutDrafts=async()=>stored?[stored]:[];
- storage.rememberWorkoutDraft=async(record,expected)=>{
-  if(record.fields.weight===98){
-   started.resolve();
-   await waiting.promise;
-   throw new DOMException('Device write interrupted','AbortError');
-  }
-  if(record.fields.weight===98.5){waiting.resolve();await release.promise;}
-  if(stored&&stored.revision!==expected)return false;
-  stored=record;
-  return true;
- };
- const view=mount(s,storage);
- await view().refresh();
- const item=view().feed.active.items[0],base={...item.results[0],targetRpe:8};
- const edit=weight=>view().rememberSetDraft(item,0,{...base,weight,weightSource:'manual'},base);
- assert.ok(await edit(97));
- const aborted=edit(98);
- await started.promise;
- const next=edit(98.5);
- assert.equal(await aborted,false);
- release.resolve();
- assert.equal(await next,true);
- await view().refresh();
- assert.equal(view().recoverSetDraft(item,0).fields.weight,98.5);
- assert.equal(s.state.writes,0);
-});
+for(const variant of ['single correction','rapid input','two aborts','other tab']){
+ test('manual corrections queued before an interrupted draft write settles: '+variant,{timeout:5000},async t=>{
+  const s=await server(t),storage=device(),started=Promise.withResolvers(),release=Promise.withResolvers();
+  let stored;
+  storage.loadWorkoutDrafts=async()=>stored?[stored]:[];
+  // IndexedDB executes read/write transactions on the same store in order.
+  let tail=Promise.resolve();
+  storage.rememberWorkoutDraft=(record,expected)=>{
+   const next=tail.then(async()=>{
+    if(record.fields.weight===98){
+     started.resolve();
+     await release.promise;
+     throw new DOMException('Device write interrupted','AbortError');
+    }
+    if(stored&&stored.revision!==expected)return false;
+    if(variant==='two aborts'&&record.fields.weight===98.5)throw new DOMException('Interrupted again','AbortError');
+    stored=record;
+    return true;
+   });
+   tail=next.catch(()=>{});
+   return next;
+  };
+  const view=mount(s,storage);
+  await view().refresh();
+  const item=view().feed.active.items[0],base={...item.results[0],targetRpe:8};
+  const edit=weight=>view().rememberSetDraft(item,0,{...base,weight,weightSource:'manual'},base);
+  assert.ok(await edit(97));
+  const aborted=edit(98);
+  await started.promise;
+  const next=edit(98.5);
+  const last=variant==='single correction'?null:edit(98.55);
+  const foreign=variant==='other tab';
+  if(foreign)stored={...stored,revision:randomUUID(),fields:{...stored.fields,weight:88}};
+  release.resolve();
+  assert.equal(await aborted,false);
+  assert.equal(await next,!foreign&&variant!=='two aborts');
+  if(last)assert.equal(await last,!foreign);
+  await view().refresh();
+  const recovered=view().recoverSetDraft(item,0).fields;
+  assert.equal(recovered.weight,foreign?88:last?98.55:98.5);
+  assert.equal(recovered.weightSource,'manual');
+  assert.equal(s.state.writes,0);
+ });
+}
 
 test('missing device draft storage still permits repeated input and an online save',async t=>{
  const s=await server(t),storage=device();
