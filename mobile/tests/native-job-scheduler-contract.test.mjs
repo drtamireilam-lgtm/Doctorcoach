@@ -68,3 +68,17 @@ test('exact execution owner retirement notifies the OS scheduler even when no wa
  assert.doesNotMatch(swift,/\.retirement\.attach\(/);
  assert.doesNotMatch(kotlin,/\.retirement\.attach\(/);
 });
+
+test('the exact confirmed HealthKit registration requests one initial wake without inventing an OS notification',()=>{
+ const source=read('../ios/DoctorCoach/StepsHealthObserverScheduler.swift');
+ const enabled=source.slice(source.indexOf('private func enabled('),source.indexOf('func cancel(_ exact:'));
+ assert.match(enabled,/guard registration === exact, exact\.enabling else \{return\}/);
+ assert.match(enabled,/exact\.enabling=false/);
+ assert.match(enabled,/if exact\.stopped\.isCancelled \{disable\(exact\); return\}/);
+ assert.match(enabled,/if !success \|\| !exact\.live\(\) \{[\s\S]*?cancel\(exact\)[\s\S]*?exact\.onOutcome\(\.releaseRequired\)[\s\S]*?return[\s\S]*?\}/);
+ assert.match(enabled,/receive\(exact,completion:StepsObserverCompletion\(\{\}\),failed:false\)/);
+ const receive=source.slice(source.indexOf('private func receive('));
+ assert.match(receive,/!exact\.enabling[\s\S]*?guard !failed, exact\.live\(\)[\s\S]*?guard exact\.wake == nil/);
+ assert.match(receive,/beginBackgroundTask[\s\S]*?StepsExecutionRunner\(\)\.run\(/);
+ assert.equal((source.match(/receive\(exact,completion:StepsObserverCompletion\(\{\}\),failed:false\)/g)||[]).length,1);
+});

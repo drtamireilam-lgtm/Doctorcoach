@@ -128,7 +128,15 @@ import UIKit
         if !success || !exact.live() {
             cancel(exact)
             exact.onOutcome(.releaseRequired)
+            return
         }
+        // The initial observer notification can arrive while enable is still
+        // pending and must be completed without reading. Do not depend on a
+        // second OS notification before this short-lived grant expires.
+        // Request one local initial wake only after exact enable confirmation;
+        // there is no HealthKit callback to complete for this local request.
+        // It shares the real wake slot, lifecycle and all read/dispatch guards.
+        receive(exact,completion:StepsObserverCompletion({}),failed:false)
     }
 
     func cancel(_ exact:Registration) {
