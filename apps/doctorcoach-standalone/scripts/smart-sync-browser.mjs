@@ -976,7 +976,16 @@ try{
     d.fields.actualRpe===null&&d.fields.weight===99&&d.fields.weightSource==='manual'&&d.fields.amount===9);
   },null,{timeout:5000});
   await nextRow.locator('.set-entry-body > button.secondary').click();
-  await effortContext.setOffline(false);await ready();
+  await effortContext.setOffline(false);
+  // A click can return before the device deletion and online event settle.
+  // Verify that both the controller and IndexedDB dropped the old manual
+  // entry before typing a new partial effort on the same row.
+  await effortPage.waitForFunction(async()=>{
+   const c=window.__sync,{active,ownerId}=c.feed;
+   if(c.offline||c.busy||!active||c.queuedSets.length||c.recoverSetDraft(active.items[0],1))return false;
+   return !(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
+  },null,{timeout:8000});
+  await ready();
   await nextRow.locator('[data-load-state="automatic"]').waitFor({timeout:5000});
   assert.equal(writes,priorWrites);
   assert.equal(await nextWeight.inputValue(),'105');
@@ -995,6 +1004,13 @@ try{
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.incompleteEffort==='actual'&&d.fields.weight===weight);
   },load);
   await effortPage.reload();await ready();
+  const restoredEffort=await effortPage.evaluate(async()=>{
+   const c=window.__sync,{active,ownerId}=c.feed;
+   const disk=(await window.__drafts(ownerId,active.id)).find(d=>d.setIndex===1);
+   const recovered=c.recoverSetDraft(active.items[0],1);
+   return [disk?.incompleteEffort,disk?.fields.weight,recovered?.incompleteEffort,recovered?.fields.weight];
+  });
+  assert.deepEqual(restoredEffort,['actual',load,'actual',load]);
   await nextRow.locator('[data-restore-effort="actual"]').waitFor();
   await reps.fill(provisional?'8':'10');await reps.blur();
   assert.ok(await save.isDisabled());
