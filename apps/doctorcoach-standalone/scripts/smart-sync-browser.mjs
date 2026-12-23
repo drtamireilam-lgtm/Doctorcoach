@@ -2477,11 +2477,16 @@ try{
     // An empty RIR slider already has a native value of zero. Focus alone
     // must not log maximum effort, but selecting the minimum must work.
     const actualSlider=row.locator('.effort-entry input[type=range]').last();
+    await row.locator('.effort-entry .dc-set-range-label label').last().tap();
     await actualSlider.focus();
-    assert.equal(await inputs.nth(3).inputValue(),'');
+    assert.equal(await inputs.nth(3).inputValue(),'','the label only focuses the slider');
     assert.equal(await actualSlider.inputValue(),'0');
     if(index)await actualSlider.press('Home');
-    else await actualSlider.tap({position:{x:5,y:22}});
+    else{
+     // The isolated sync fixture uses the browser's native range height.
+     const y=await actualSlider.evaluate(el=>el.clientHeight/2);
+     await actualSlider.tap({position:{x:5,y}});
+    }
     assert.equal(await inputs.nth(3).inputValue(),'0','explicit RIR zero must reach the actual effort field');
     assert.equal(await actualSlider.getAttribute('aria-valuetext'),'0');
     await actualSlider.press('ArrowRight');
