@@ -1378,7 +1378,7 @@ for(const path of ['save','autosave','reconnect'])test('reverted next effort all
  assert.equal(s.state.writes,2);
 });
 
-test('late cleanup of a reverted effort keeps a newer same-weight manual override',async t=>{
+test('late cleanup of a reverted effort keeps a newer same-weight manual override',{timeout:5000},async t=>{
  const s=await server(t),storage=device(),started=Promise.withResolvers(),release=Promise.withResolvers();
  storage.acknowledgeWorkoutDraft=async()=>{started.resolve();return release.promise;};
  const render=mount(s,storage);
@@ -1389,7 +1389,7 @@ test('late cleanup of a reverted effort keeps a newer same-weight manual overrid
  await render().rememberSetDraft(item,1,{...base,actualRpe:9},base);
  const reverting=render().rememberSetDraft(item,1,base,base);
  await started.promise;
- await render().rememberSetDraft(item,1,{...base,weightSource:'manual'},base);
+ assert.ok(await render().rememberSetDraft(item,1,{...base,weightSource:'manual'},base));
  release.resolve(true);
  await reverting;
  await render().patch({...first,actualRpe:9.5});

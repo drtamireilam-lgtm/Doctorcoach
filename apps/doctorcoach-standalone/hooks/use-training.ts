@@ -199,6 +199,7 @@ export function useTraining() {
   const currentServer=useRef<{ownerId?:string;session:TrainingSession|null;access?:WorkoutAccess}>({session:null});
   const [cachedDrafts,setCachedDrafts]=useState<Record<string,CachedSetDraft>>({});
   const draftWrites=useRef(new WeakMap<CachedSetDraft,Promise<boolean|null>>());
+  const draftPuts=useRef(new WeakMap<CachedSetDraft,Promise<void>>());
   // An aborted transaction or denied lock leaves the last device revision
   // unchanged. A null base means there was no persisted draft to replace.
   const blockedBase=useRef(new WeakMap<CachedSetDraft,string|null>());
@@ -567,13 +568,15 @@ export function useTraining() {
     const baseRevision=()=>previous?deviceRevision(previous):null;
     // Keep this row's transactions in input order. If a write aborts, every
     // pending correction must compare against the last committed revision.
-    // Capture before replacing the promise for an explicit retry.
-    const prior=previous&&draftWrites.current.get(previous);
+    // Only order the puts. Cleanup checks its own revision and can finish
+    // after a newer manual choice has already been stored.
+    const prior=previous&&draftPuts.current.get(previous);
+    let release!:()=>void;
+    draftPuts.current.set(record,new Promise<void>(resolve=>{release=resolve;}));
     const saving=withDraftLock<boolean|null>(record.sessionId,'shared',async()=>{
       let stored:boolean;
       try{
-        // Cleanup can reject after a successful put. Still check the revision.
-        if(prior)await prior.catch(()=>{});
+        if(prior)await prior;
         stored=await rememberWorkoutDraft(record,baseRevision());
       }catch{
         blockedBase.current.set(record,baseRevision());
@@ -582,12 +585,15 @@ export function useTraining() {
       }
       if(!stored){draftChanged();return false;}
       blockedBase.current.delete(record);
+      release();
       // Retire only the revision that reverted to the saved fields.
       return synced?forgetDraft(record):true;
     },()=>{
       blockedBase.current.set(record,baseRevision());
       return otherTabBusy();
     });
+    // A denied lock or an aborted put must also unblock the next edit.
+    void saving.then(release,release);
     draftWrites.current.set(record,saving);
     return saving;
   };
