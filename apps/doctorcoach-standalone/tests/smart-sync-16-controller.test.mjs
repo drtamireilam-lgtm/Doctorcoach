@@ -2733,3 +2733,53 @@ for(const name of ['removeSet','swap','nextLoad']){
   assert.equal(s.state.writes,initial+1);
  });
 }
+
+for(const variant of ['discard','replace','manual next','read error']){
+ test('live RPE correction checks the queue after the load review: '+variant,async t=>{
+  const s=await server(t),storage=device();
+  const first={...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5};
+  const initial=mount(s,storage);
+  await initial().refresh();
+  const base=await initial().patch(first);
+  assert.equal(base.items[0].results[1].weight,105);
+  const manual=domain.prepareQueuedSet(client.userId,base,action(1,93.125));
+  const alternative=domain.prepareQueuedSet(client.userId,base,{...first,actualRpe:8});
+  const read=storage.queuedWorkoutSets;
+  let changed=false,unreadable=false;
+  storage.queuedWorkoutSets=async owner=>{
+   if(unreadable)throw Error('interrupted after load review');
+   return read(owner);
+  };
+  storage.loadWorkoutDrafts=async()=>{
+   const correction=storage.records.get(alternative.key);
+   if(!changed&&correction){
+    changed=true;
+    if(variant==='manual next')await storage.queueWorkoutSet(manual);
+    else if(variant==='read error')unreadable=true;
+    else{
+     await storage.acknowledgeQueuedSet(correction);
+     if(variant==='replace')await storage.queueWorkoutSet(alternative);
+    }
+   }
+   return [];
+  };
+  const editor=mount(s,storage);
+  await editor().refresh();
+  const result=await editor().patch({...first,actualRpe:9});
+  assert.ok(changed);
+  assert.equal(s.state.writes,1,'never submit the captured correction over a changed queue');
+  if(variant==='discard'||variant==='replace')assert.equal(result,null);
+  if(variant==='read error')assert.equal(editor().storageRetry,true);
+  unreadable=false;
+  assert.deepEqual(Array.from(editor().queuedSets,q=>q.revision),Array.from(storage.records.values(),q=>q.revision));
+  await editor().refresh();
+  const [saved,next]=editor().feed.active.items[0].results;
+  const [effort,weight,writes]={
+   discard:[6,105,1],replace:[8,100,2],'manual next':[9,93.125,3],'read error':[9,97.5,2],
+  }[variant];
+  assert.deepEqual([saved.actualRpe,next.weight,s.state.writes],[effort,weight,writes]);
+  assert.equal(next.weightSource,variant==='manual next'?'manual':'automatic');
+  assert.equal(storage.records.size,0);
+  assert.equal(editor().queuedSets.length,0);
+ });
+}

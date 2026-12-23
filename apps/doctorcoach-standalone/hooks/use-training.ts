@@ -818,7 +818,7 @@ export function useTraining() {
       }
     };
     if(ctx&&onStarted&&!await canSaveDirectly(ctx.ownerId,cachedSetKey(ctx)))return null;
-    let queued:QueuedSet|undefined,queueReadable=true;
+    let queued:QueuedSet|undefined;
     if(explicitSet){
       const record=prepareQueuedSet(feed.ownerId,session,action,queueRef.current);
       record.draftRevision=cached?.revision??null;
@@ -831,20 +831,10 @@ export function useTraining() {
           return null;
         }
         queued=record;replaceQueue([...queueRef.current,record]);
-        try{replaceQueue(await queuedWorkoutSets(feed.ownerId));}catch{
-          // The insert committed, but another tab may have queued a manual
-          // weight. Replay the correction and its load request together.
-          queueReadable=false;
-          setStorageRetry(true);
-        }
-        if(!queueRef.current.some(q=>q.key===record.key&&q.revision===record.revision)){setNotice('התור השתנה בחלון אחר. סנכרנו לפני עריכה.');return null;}
       }catch{
         if(offlineRef.current||queueRef.current.some(q=>q.sessionId===session.id)){setNotice('לא ניתן לשמור במכשיר. הסט נשאר במסך; אל תסגרו את האפליקציה.');return null;}
         if(!await canSaveDirectly(record.ownerId,record.key))return null;
         setNotice('שמירה מקומית אינה זמינה. מנסים לשמור ישירות לשרת.');
-      }
-      if(queued&&(!queueReadable||offlineRef.current||queueRef.current.some(q=>q.sessionId===session.id&&q.key!==queued!.key))){
-        setNotice('הסט נשמר במכשיר וממתין לסנכרון.');return localWorkoutView(session,feed.ownerId,queueRef.current);
       }
     }
     const attempt:FinishAttempt|null=action.action==='finish'&&isScore(action.after)
@@ -865,10 +855,28 @@ export function useTraining() {
           payload.weightSource=saved.weightSource;
         }
       }
+      const mustReplay=()=>offlineRef.current||queueRef.current.some(q=>q.sessionId===session.id&&q.key!==queued?.key);
       if(ctx&&item&&action.done===true&&action.autoNextLoad===true&&item.results[ctx.setIndex+1]){
         const source=action.trendSource===undefined?undefined:trendSourceForCorrection(item,ctx.setIndex);
-        payload.autoNextLoad=source===action.trendSource&&
+        payload.autoNextLoad=(!queued||!mustReplay())&&source===action.trendSource&&
           await canAutofill(ctx.ownerId,session,ctx.exerciseId,ctx.occurrenceId,ctx.setIndex,!queued,source);
+      }
+      // A tab without Web Locks can discard or replace this correction, or
+      // queue a manual next set while canAutofill checks device drafts. Take
+      // the queue snapshot after that await, immediately before sending.
+      if(queued){
+        const record=queued;
+        let queueReadable=true;
+        try{replaceQueue(await queuedWorkoutSets(feed.ownerId));}catch{
+          queueReadable=false;
+          setStorageRetry(true);
+        }
+        if(!queueRef.current.some(q=>q.key===record.key&&q.revision===record.revision)){
+          setNotice('התור השתנה בחלון אחר. סנכרנו לפני עריכה.');return null;
+        }
+        if(!queueReadable||mustReplay()){
+          setNotice('הסט נשמר במכשיר וממתין לסנכרון.');return localWorkoutView(session,feed.ownerId,queueRef.current);
+        }
       }
       // A direct save must confirm the same fields as a queued replay. For
       // autosave compare against the payload after the manual load guard.
