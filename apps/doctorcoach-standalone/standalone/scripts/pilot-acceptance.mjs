@@ -127,20 +127,21 @@ async function languageWithoutStorage(context,r,lang,width){
     };
    }
   },lang==='en'?'blocked':'full');
-  await entry.goto(r.origin+'/?lang='+lang+'&entry=pilot#home');
+  await entry.goto(r.origin+'/?lang='+lang+'&entry=pilot#plan');
+  const planLink=entry.locator('main.view-plan a[href^="/signin-with-chatgpt"]:visible').first();
+  await planLink.waitFor({timeout:12000});
   const toggle=entry.locator('.header-language-toggle');
-  await toggle.waitFor({timeout:12000});
   const direction=code=>entry.locator('html[lang="'+code+'"][dir="'+(code==='he'?'rtl':'ltr')+'"]');
   await direction(lang).waitFor({timeout:5000});
   const opposite=lang==='he'?'en':'he';
-  await entry.evaluate(()=>{location.hash='plan';});
-  await entry.locator('main.view-plan').waitFor();
+  // The mobile header exposes the language switch on Home.
+  await entry.evaluate(()=>{location.hash='home';});
   await toggle.click();
   await direction(opposite).waitFor({timeout:5000});
   // Back reaches an entry made before the toggle. Reload must still use
   // the chosen language even if the storage write failed.
   const depth=await entry.evaluate(()=>history.length);
-  for(const [action,section] of [['back','home'],['forward','plan'],['back','home']]){
+  for(const [action,section] of [['back','plan'],['forward','home'],['back','plan']]){
    await entry.evaluate(action=>history[action](),action);
    await entry.locator('main.view-'+section).waitFor({timeout:5000});
    await direction(opposite).waitFor({timeout:5000});
@@ -151,10 +152,10 @@ async function languageWithoutStorage(context,r,lang,width){
    assert.equal(await entry.evaluate(()=>history.length),depth);
   }
   await settledReload(entry);
-  await toggle.waitFor({timeout:12000});
+  await planLink.waitFor({timeout:12000});
   await direction(opposite).waitFor({timeout:5000});
   const target=new URL(entry.url());
-  assert.equal(target.hash,'#home');
+  assert.equal(target.hash,'#plan');
   assert.equal(target.searchParams.get('lang'),opposite);
   // Open the canonical plan URL in a fresh document with only the language hint.
   target.searchParams.delete('entry');
