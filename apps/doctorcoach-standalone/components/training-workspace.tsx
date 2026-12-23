@@ -340,6 +340,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     const cancel=()=>{
       clearTimeout(timer);
       window.removeEventListener('blur',cancel);
+      window.removeEventListener('beforeunload',cancel);
       pendingBlur.current=null;
     };
     const timer=setTimeout(()=>{
@@ -348,6 +349,9 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     },0);
     pendingBlur.current=cancel;
     window.addEventListener('blur',cancel);
+    // Reload can dismiss the keyboard while the document still has focus.
+    // Even a canceled exit must leave an unfinished correction under review.
+    window.addEventListener('beforeunload',cancel);
   }
   const targetInput=useSetEffortInput(draft.targetRpe,item.effortScale,
     (targetRpe,typing)=>recalculateDraft({...draft,targetRpe},incoming.enabled,false,{...review,reviewTarget:typing}),

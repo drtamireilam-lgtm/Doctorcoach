@@ -1316,9 +1316,23 @@ try{
   const priorWrites=writes,input=firstFields.nth(index);
   await firstRow.locator('.completed-set-summary .set-edit').click();
   await input.fill('1');
-  await effortPage.waitForFunction(async([key,flag])=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===0&&d.fields[key]===1&&d[flag]),[field,marker]);
+  const pendingCorrection=async([key,flag])=>
+   (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===0&&d.fields[key]===1&&d[flag]);
+  await effortPage.waitForFunction(pendingCorrection,[field,marker]);
+  // Explicitly exercise keyboard dismissal just before a canceled reload,
+  // while the window retains focus. Let the blur task run before inspecting storage.
+  await input.evaluate(async el=>{
+   el.blur();
+   window.dispatchEvent(new Event('beforeunload',{cancelable:true}));
+   await new Promise(resolve=>setTimeout(resolve,0));
+  });
+  const held=firstRow.locator('.unsaved-note').filter({hasText:message});
+  await held.waitFor({timeout:5000});
+  assert.equal(await effortPage.evaluate(pendingCorrection,[field,marker]),true,field+' lost review before reload');
+  await input.focus(); // Keep the real reload coverage with the keyboard field focused.
   await effortPage.reload();await ready();
-  await firstRow.locator('.unsaved-note').filter({hasText:message}).waitFor();
+  assert.equal(await effortPage.evaluate(pendingCorrection,[field,marker]),true,field+' lost review on reload');
+  await held.waitFor();
   await input.focus();await input.blur(); // Looking at the recovered draft is not confirmation.
   await effortPage.waitForTimeout(1250);
   assert.equal(await input.inputValue(),'1');
