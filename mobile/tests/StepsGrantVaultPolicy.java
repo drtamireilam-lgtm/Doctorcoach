@@ -348,9 +348,14 @@ public final class StepsGrantVaultPolicy {
         }
         check(m.bytes==null);
         var cancelledPending=v.reviewBackground(c,1000);
-        var pending=v.beginBackgroundIssue(cancelledPending,c,NOW,91000,true,true);
+        var reviewRoot=new StepsContextCancellation();
+        var reviewSequence=new StepsContextCancellation.Sequence(reviewRoot);
+        var pending=v.beginBackgroundIssue(cancelledPending,c,NOW,91000,true,true,reviewRoot::cancel);
+        check(reviewSequence.arm(()->v.invalidateIssue(pending)));
         var pendingJournal=m.bytes.clone();
+        check(!cancelledPending.isCancelled());
         cancelledPending.cancel();
+        check(cancelledPending.isCancelled() && reviewRoot.isCancelled() && !reviewSequence.isActive());
         denied(()->v.prepareSigning(pending,c,NOW,true));
         check(v.claimExecutionOwner(pending,NOW,1000)==null);
         check(java.util.Arrays.equals(m.bytes,pendingJournal));
@@ -391,6 +396,38 @@ public final class StepsGrantVaultPolicy {
         v.stopExecutionOwner(execution); check(cancelled.get()==1);
         var restarted=new StepsGrantVault(m);
         check(restarted.claimExecutionOwner(first.issue,NOW,1000)==null && !restarted.executionOwnerCurrent(execution));
+        release(v);
+        // The transport root holds the exact issue invalidator across a
+        // successful handoff. Losing a worker result cannot orphan an owner;
+        // a second sequence reusing the root is not its cancellation owner.
+        var handoffRoot=new StepsContextCancellation();
+        var handoffSequence=new StepsContextCancellation.Sequence(handoffRoot);
+        var handoffReview=v.reviewBackground(c,1000);
+        var handoff=startBackground(v,1,NOW,false,handoffReview);
+        check(handoffSequence.arm(()->v.invalidateIssue(handoff.issue)));
+        finish(v,handoff,false,issue(handoff,2,NOW+60000,NOW),NOW);
+        var handed=v.claimExecutionOwner(handoff.issue,NOW,1000);
+        check(handed!=null && v.executionOwnerCurrent(handed));
+        var duplicate=new StepsContextCancellation.Sequence(handoffRoot);
+        check(!duplicate.isActive() && handoffSequence.isActive() && !handoffRoot.isCancelled());
+        check(v.executionOwnerCurrent(handed));
+        var handoffJournal=m.bytes.clone();
+        handoffRoot.cancel();
+        check(!v.executionOwnerCurrent(handed) && handed.pipeline.isClosed());
+        check(v.claimExecutionOwner(handoff.issue,NOW,1000)==null);
+        check(java.util.Arrays.equals(m.bytes,handoffJournal) && v.prepareRelease(ORIGIN)!=null);
+        handoffReview.cancel();
+        release(v);
+        // Cancellation before the IO worker can attach its just-created issue.
+        var lateRoot=new StepsContextCancellation();
+        var lateSequence=new StepsContextCancellation.Sequence(lateRoot);
+        var lateReview=v.reviewBackground(c,1000);
+        var late=v.beginBackgroundIssue(lateReview,c,NOW,1000,true,true);
+        lateRoot.cancel();
+        check(!lateSequence.arm(()->v.invalidateIssue(late)));
+        denied(()->v.prepareSigning(late,c,NOW,true));
+        check(v.claimExecutionOwner(late,NOW,1000)==null && v.prepareRelease(ORIGIN)!=null);
+        lateReview.cancel();
         release(v);
         var secondReview=v.reviewBackground(context(ORIGIN,"other",COOKIE,CONNECTION,GENERATION,2,3),1000);
         var second=startBackground(v,2,NOW,true,secondReview); // distinct verified owner

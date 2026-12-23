@@ -121,6 +121,7 @@ final class StepsGrantVault {
             this.vault=vault; this.reviewed=reviewed; this.startedMono=mono;
         }
         void cancel() { consent.cancel(); }
+        boolean isCancelled() { return consent.isCancelled(); }
         @Override public String toString() { return "Steps background review (redacted)"; }
     }
     synchronized BackgroundReview reviewBackground(StepsContextPolicy.Context reviewed,long mono) {
@@ -129,6 +130,11 @@ final class StepsGrantVault {
     }
     synchronized Issue beginBackgroundIssue(BackgroundReview review,StepsContextPolicy.Context fresh,
             long wall,long mono,boolean live,boolean confirmed) throws Exception {
+        return beginBackgroundIssue(review,fresh,wall,mono,live,confirmed,()->{});
+    }
+    synchronized Issue beginBackgroundIssue(BackgroundReview review,StepsContextPolicy.Context fresh,
+            long wall,long mono,boolean live,boolean confirmed,Runnable onConsentCancelled) throws Exception {
+        if(onConsentCancelled==null) throw invalid();
         if(review==null || review.vault!=this || review.used) throw invalid();
         review.used=true; // Denial, mismatch or failure consumes the review.
         if(!live || !confirmed || review.consent.isCancelled() || mono<review.startedMono ||
@@ -136,7 +142,11 @@ final class StepsGrantVault {
         var issue=beginIssue(fresh,wall,true);
         issue.backgroundConsent=review.consent;
         // Cancel before attachment or after commit: retire only this activation.
-        if(!review.consent.attach(()->invalidate(issue.activation)) || review.consent.isCancelled()) {
+        if(!review.consent.attach(()->{
+            // Stop the exact network stage before waiting for vault storage.
+            try { onConsentCancelled.run(); }
+            finally { invalidate(issue.activation); }
+        }) || review.consent.isCancelled()) {
             invalidate(issue.activation); throw invalid();
         }
         return issue;

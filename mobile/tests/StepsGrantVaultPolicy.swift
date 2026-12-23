@@ -577,9 +577,15 @@ import CryptoKit
             }
             check(em.bytes==nil)
             let cancelledPending=try ev.reviewBackground(c,mono:1000)
-            let pending=try ev.beginBackgroundIssue(cancelledPending,current:c,wall:now,mono:91000,live:true,confirmed:true)
+            let reviewRoot=StepsContextCancellation()
+            let reviewSequence=StepsContextCancellation.Sequence(root:reviewRoot)
+            let pending=try ev.beginBackgroundIssue(cancelledPending,current:c,wall:now,mono:91000,live:true,confirmed:true,
+                                                    onConsentCancelled:{ [weak reviewRoot] in reviewRoot?.cancel() })
+            check(reviewSequence.arm { ev.invalidateIssue(pending) })
             let pendingJournal=em.bytes
+            check(!cancelledPending.isCancelled)
             cancelledPending.cancel()
+            check(cancelledPending.isCancelled && reviewRoot.isCancelled && !reviewSequence.isActive)
             denied { _=try ev.prepareSigning(pending,current:c,now:now,confirmed:true) }
             check(try ev.claimExecutionOwner(pending,wall:now,mono:1000)==nil && em.bytes==pendingJournal)
             try release(ev)
@@ -618,6 +624,35 @@ import CryptoKit
             ev.stopExecutionOwner(execution)
             let restarted=StepsGrantVault(storage:em)
             check(try restarted.claimExecutionOwner(first.issue,wall:now,mono:1000)==nil && !restarted.executionOwnerCurrent(execution))
+            try release(ev)
+            // Same root/sequence/vault composition as the dormant transport.
+            let handoffRoot=StepsContextCancellation()
+            let handoffSequence=StepsContextCancellation.Sequence(root:handoffRoot)
+            let handoffReview=try ev.reviewBackground(c,mono:1000)
+            let handoff=try startBackground(ev,1,now,false,handoffReview)
+            check(handoffSequence.arm { ev.invalidateIssue(handoff.issue) })
+            try finish(ev,handoff,false,issue(handoff,2,now+60000),now)
+            let handed=try ev.claimExecutionOwner(handoff.issue,wall:now,mono:1000)!
+            check(ev.executionOwnerCurrent(handed))
+            let duplicate=StepsContextCancellation.Sequence(root:handoffRoot)
+            check(!duplicate.isActive && handoffSequence.isActive && !handoffRoot.isCancelled)
+            check(ev.executionOwnerCurrent(handed))
+            let handoffJournal=em.bytes
+            handoffRoot.cancel()
+            check(!ev.executionOwnerCurrent(handed) && handed.pipeline.isClosed())
+            check(try ev.claimExecutionOwner(handoff.issue,wall:now,mono:1000)==nil)
+            check(try em.bytes==handoffJournal && ev.prepareRelease(origin:origin) != nil)
+            handoffReview.cancel()
+            try release(ev)
+            let lateRoot=StepsContextCancellation()
+            let lateSequence=StepsContextCancellation.Sequence(root:lateRoot)
+            let lateReview=try ev.reviewBackground(c,mono:1000)
+            let late=try ev.beginBackgroundIssue(lateReview,current:c,wall:now,mono:1000,live:true,confirmed:true)
+            lateRoot.cancel()
+            check(!lateSequence.arm { ev.invalidateIssue(late) })
+            denied { _=try ev.prepareSigning(late,current:c,now:now,confirmed:true) }
+            check(try ev.claimExecutionOwner(late,wall:now,mono:1000)==nil && ev.prepareRelease(origin:origin) != nil)
+            lateReview.cancel()
             try release(ev)
             let secondReview=try ev.reviewBackground(legacyContext(2,true),mono:1000)
             let second=try startBackground(ev,2,now,true,secondReview)

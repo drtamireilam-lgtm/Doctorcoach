@@ -60,8 +60,38 @@ test('grant-test issuance cannot become a native background execution owner',()=
   assert.match(start,/invalidate\(.*activation\)/);
   const claim=vault.slice(vault.indexOf(' claimExecutionOwner('),vault.indexOf(' executionOwnerCurrent('));
   assert.ok(claim.includes('issue.backgroundConsent') && claim.indexOf('issue.backgroundConsent')<claim.indexOf('snapshotRetry('));
-  for(const path of [shell,transport,ext==='swift'?'StepsActivationUI.swift':'StepsActivationUI.kt']){
+  for(const path of [shell,ext==='swift'?'StepsActivationUI.swift':'StepsActivationUI.kt']){
    assert.doesNotMatch(read(dir+path),/reviewBackground\(|beginBackgroundIssue\(|claimExecutionOwner\(/);
   }
+ }
+});
+
+test('distinct native background transaction is independently disabled and hands off only the exact committed owner',()=>{
+ const a=read(android+'StepsActivationTransport.kt'),s=read(ios+'StepsActivationTransport.swift');
+ assert.match(read('../android/app/build.gradle.kts'),/"STEPS_BACKGROUND_ACTIVATION_ENABLED", "false"/);
+ assert.match(read('../ios/project.yml'),/DOCTORCOACH_STEPS_BACKGROUND_ACTIVATION: "NO"/);
+ assert.match(a,/enabled && BuildConfig\.STEPS_BACKGROUND_ACTIVATION_ENABLED/);
+ assert.match(s,/enabled &&[\s\S]*?DoctorCoachStepsBackgroundActivation/);
+ for(const source of [a,s]){
+   assert.match(source,/activateBackground[\s\S]*?BackgroundReview/);
+   assert.match(source,/backgroundEnabled/);
+   assert.match(source,/beginBackgroundIssue\([\s\S]*?root(?:\?|)\.cancel\(\)/);
+   assert.match(source,/ownerContext=([\s\S]*?)resolve\(\)[\s\S]*?matches\(final(?:Context)?,ownerContext,[\s\S]*?claimExecutionOwner/);
+   assert.match(source,/sequence\.isActive[^\n]*?throw/);
+   assert.match(source,/commitIssue\([\s\S]*?committedCookie=[\s\S]*?sha256\(committedCookie\)[\s\S]*?claimExecutionOwner\([\s\S]*?requireLive\(\)[\s\S]*?executionOwnerCurrent[\s\S]*?accepted=true/);
+   assert.doesNotMatch(source,/readCaptured\(|sendSnapshot\(|sendStatus\(|enableBackgroundDelivery|WorkManager/);
+ }
+ const reader=read(android+'StepsReader.kt');
+ const background=reader.slice(reader.indexOf('fun backgroundActivationReadable'),reader.indexOf('// Native platform half'));
+ assert.match(background,/StepsBackgroundReadGate.allowed/);
+ assert.match(background,/FEATURE_READ_HEALTH_DATA_IN_BACKGROUND/);
+ assert.match(background,/PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND in granted/);
+ assert.match(background,/granted.containsAll\(permissions\)/);
+ assert.match(a,/review != null && !reader.backgroundActivationReadable/);
+ assert.match(s,/review != nil && !UIApplication.shared.isProtectedDataAvailable/);
+ assert.match(read('../ios/project.yml'),/DoctorCoachStepsBackgroundActivation: "\$\(DOCTORCOACH_STEPS_BACKGROUND_ACTIVATION\)"/);
+ // Existing native grant-test UI must not acquire a background owner.
+ for(const p of [android+'MainActivity.kt',android+'StepsActivationUI.kt',ios+'DoctorCoachApp.swift',ios+'StepsActivationUI.swift']){
+   assert.doesNotMatch(read(p),/activateBackground\(|reviewBackground\(|claimExecutionOwner\(/);
  }
 });

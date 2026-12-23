@@ -2,6 +2,7 @@ package com.doctorcoach.mobile
 
 import android.content.Context
 import android.os.Looper
+import android.os.SystemClock
 import android.webkit.WebView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -21,18 +22,42 @@ internal class StepsActivationTransport(private val context: Context) {
     companion object {
         val enabled: Boolean get() =
             BuildConfig.STEPS_ENROLLMENT_REVIEW_ENABLED && BuildConfig.STEPS_ACTIVATION_ENABLED
+        val backgroundEnabled: Boolean get() = enabled && BuildConfig.STEPS_BACKGROUND_ACTIVATION_ENABLED
     }
 
     suspend fun activate(web: WebView, lifecycle: Lifecycle, reader: StepsReader,
                          reviewed: StepsContextPolicy.Context, confirmed: Boolean,
                          root: StepsContextCancellation, currentEpoch: () -> Boolean) {
+        transaction(web,lifecycle,reader,reviewed,confirmed,root,null,currentEpoch)
+    }
+
+    // Dormant handoff for a future trusted native consent UI. A grant-test
+    // confirmation cannot enter this path. The review is created BEFORE its
+    // distinct dialog, with elapsedRealtime; the caller owns review + root,
+    // must cancel both on refusal/account/consent loss, and must separately
+    // establish real OS execution lifetime. No scheduler is started here.
+    suspend fun activateBackground(web: WebView, lifecycle: Lifecycle, reader: StepsReader,
+                                   reviewed: StepsContextPolicy.Context, review: StepsGrantVault.BackgroundReview,
+                                   confirmed: Boolean, root: StepsContextCancellation,
+                                   currentEpoch: () -> Boolean): StepsGrantVault.ExecutionOwner =
+        transaction(web,lifecycle,reader,reviewed,confirmed,root,review,currentEpoch)
+            ?: throw StepsContextPolicy.invalid()
+
+    private suspend fun transaction(web: WebView, lifecycle: Lifecycle, reader: StepsReader,
+                         reviewed: StepsContextPolicy.Context, confirmed: Boolean,
+                         root: StepsContextCancellation, review: StepsGrantVault.BackgroundReview?,
+                         currentEpoch: () -> Boolean): StepsGrantVault.ExecutionOwner? {
         check(Looper.myLooper() == Looper.getMainLooper())
         val origin=BuildConfig.APP_ORIGIN
-        if (!enabled || !confirmed || origin != reviewed.origin) throw StepsContextPolicy.invalid()
+        if (!enabled || !confirmed || origin != reviewed.origin ||
+            (review != null && (!backgroundEnabled || review.isCancelled()))) throw StepsContextPolicy.invalid()
         val resolver=StepsContextTransport()
         val http=StepsContextHTTP(origin)
         val vault=StepsProtectedGrantStorage.shared(context)
         val sequence=StepsContextCancellation.Sequence(root)
+        // A reused/retired root did not grant this transaction ownership.
+        // Do not enter the finally block that would cancel the real claimant.
+        if (!sequence.isActive()) throw StepsContextPolicy.invalid()
         val observer=LifecycleEventObserver { _,event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP ||
                 event == Lifecycle.Event.ON_DESTROY) root.cancel()
@@ -40,6 +65,7 @@ internal class StepsActivationTransport(private val context: Context) {
         val coroutine=currentCoroutineContext()
         fun live() = sequence.isActive() && !root.isCancelled() && coroutine.isActive &&
             lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+            (review == null || !review.isCancelled()) &&
             currentEpoch() && StepsContextPolicy.trusted(origin,web.url)
         fun requireLive() { if (!live()) throw StepsContextPolicy.invalid() }
         suspend fun resolve(): StepsContextPolicy.Context {
@@ -52,6 +78,7 @@ internal class StepsActivationTransport(private val context: Context) {
             requireLive()
             // No prompt, no other health permission, and no data substitute.
             if (!reader.available() || !reader.authorized()) throw StepsContextPolicy.invalid()
+            if (review != null && !reader.backgroundActivationReadable { live() }) throw StepsContextPolicy.invalid()
             requireLive()
         }
         var accepted=false
@@ -65,7 +92,9 @@ internal class StepsActivationTransport(private val context: Context) {
             // cancelled coroutine losing the worker result cannot orphan it.
             val issue=withContext(Dispatchers.IO) {
                 if (root.isCancelled()) throw StepsContextPolicy.invalid()
-                val created=vault.beginIssue(first,System.currentTimeMillis(),confirmed)
+                val created=if (review == null) vault.beginIssue(first,System.currentTimeMillis(),confirmed)
+                else vault.beginBackgroundIssue(review,first,System.currentTimeMillis(),SystemClock.elapsedRealtime(),
+                    !root.isCancelled() && coroutine.isActive,confirmed) { root.cancel() }
                 if (!sequence.arm { vault.invalidateIssue(created) }) throw StepsContextPolicy.invalid()
                 created
             }
@@ -101,7 +130,28 @@ internal class StepsActivationTransport(private val context: Context) {
             val committedCookie=resolver.currentCookie()
             requireLive()
             if (StepsClaimCodec.sha256(committedCookie)!=finalContext.sessionHash) throw StepsContextPolicy.invalid()
+            val owner=if (review == null) null else {
+                requireReadable()
+                val ownerContext=resolve()
+                val ownerCookie=resolver.currentCookie()
+                requireLive()
+                if (!matches(finalContext,ownerContext,0) ||
+                    StepsClaimCodec.sha256(ownerCookie)!=ownerContext.sessionHash) throw StepsContextPolicy.invalid()
+                val claimed=withContext(Dispatchers.IO) {
+                    if (root.isCancelled() || review.isCancelled()) throw StepsContextPolicy.invalid()
+                    vault.claimExecutionOwner(issue,System.currentTimeMillis(),StepsContextHTTP.snapshotMono())
+                        ?: throw StepsContextPolicy.invalid()
+                }
+                // Losing the coroutine result cannot orphan authority: the
+                // exact issue invalidator has been armed since creation.
+                val handoffCookie=resolver.currentCookie()
+                requireLive()
+                if (StepsClaimCodec.sha256(handoffCookie)!=ownerContext.sessionHash ||
+                    !vault.executionOwnerCurrent(claimed)) throw StepsContextPolicy.invalid()
+                claimed
+            }
             accepted=true
+            return owner
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

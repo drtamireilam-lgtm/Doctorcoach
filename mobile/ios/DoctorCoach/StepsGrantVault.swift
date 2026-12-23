@@ -123,6 +123,7 @@ final class StepsGrantVault {
             self.vault=vault; self.reviewed=reviewed; self.startedMono=mono
         }
         func cancel() { consent.cancel() }
+        var isCancelled: Bool { consent.isCancelled }
         var description: String { "Steps background review (redacted)" }
         var debugDescription: String { description }
     }
@@ -131,7 +132,8 @@ final class StepsGrantVault {
         return BackgroundReview(vault:self,reviewed:reviewed,mono:mono)
     }
     func beginBackgroundIssue(_ review: BackgroundReview,current: StepsContextPolicy.Context,
-                              wall: Int64,mono: Int64,live: Bool,confirmed: Bool) throws -> Issue {
+                              wall: Int64,mono: Int64,live: Bool,confirmed: Bool,
+                              onConsentCancelled: (@Sendable () -> Void)? = nil) throws -> Issue {
         lock.lock(); defer { lock.unlock() }
         guard review.vault === self,!review.used else { throw Failure.invalid }
         review.used=true // Denial, mismatch or failure consumes the review.
@@ -141,7 +143,11 @@ final class StepsGrantVault {
         let issue=try beginIssue(context:current,now:wall,confirmed:true)
         issue.backgroundConsent=review.consent
         let activation=issue.activation
-        guard review.consent.attach({ [weak self] in self?.invalidate(activation) }), !review.consent.isCancelled
+        guard review.consent.attach({ [weak self] in
+            // Cancel the exact network stage before waiting for vault storage.
+            defer { self?.invalidate(activation) }
+            onConsentCancelled?()
+        }), !review.consent.isCancelled
         else { invalidate(activation); throw Failure.invalid }
         return issue
     }

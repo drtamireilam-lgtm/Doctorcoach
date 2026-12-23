@@ -73,6 +73,20 @@ class StepsReader(private val context: Context) {
         object Abandoned : CapturedResult()
     }
 
+    // No prompt: the separate background activation must already have both
+    // OS permissions and a supporting provider. Foreground remains unchanged.
+    internal suspend fun backgroundActivationReadable(current: () -> Boolean): Boolean =
+        StepsBackgroundReadGate.allowed(
+            current = { current() },
+            feature = { available() &&
+                client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) ==
+                    HealthConnectFeatures.FEATURE_STATUS_AVAILABLE },
+            permission = {
+                val granted = client.permissionController.getGrantedPermissions()
+                HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND in granted &&
+                    granted.containsAll(permissions)
+            })
+
     // Native platform half of the dispatch gate. A scheduler must also
     // fence its live execution lease and current app consent at every call.
     // A status-only request can report STEP permission loss, but must still

@@ -8,6 +8,8 @@ android {
     // Enable only for a separately reviewed, isolated LAB build; not runtime/JS configurable.
     defaultConfig { buildConfigField("boolean", "STEPS_ENROLLMENT_REVIEW_ENABLED", "false") }
     defaultConfig { buildConfigField("boolean", "STEPS_ACTIVATION_ENABLED", "false") }
+    // Separate future background execution opt-in; grant testing cannot enable it.
+    defaultConfig { buildConfigField("boolean", "STEPS_BACKGROUND_ACTIVATION_ENABLED", "false") }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }
