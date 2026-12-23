@@ -100,12 +100,17 @@ try {
           await planWeight.clear();
           await planWeight.pressSequentially('32,5');
           assert.equal(parsePlanItem(await plan()).warmupSets[0].weight,32.5);
-          for(const bad of ['32,','32,,5','1000.5','']){
+          for(const bad of ['1,000','32,','32,,5','1000.5','']){
             await planWeight.fill(bad);await planWeight.blur();
+            if(bad==='1,000')assert.equal((await plan()).warmupSets[0].weight,null);
             assert.ok(!(await planWeight.evaluate(node=>node.checkValidity())));
             const invalid=await plan();
             assert.throws(()=>parsePlanItem(invalid));
             await weight.fill(bad);await weight.blur();
+            if(bad==='1,000')for(const field of [planWeight,weight]){
+              assert.equal(await field.inputValue(),bad);
+              assert.match(await field.evaluate(node=>node.validationMessage),lang==='en'?/ambiguous/:/הפסיק/);
+            }
             assert.equal(await weight.getAttribute('aria-invalid'),'true');
             assert.ok(await save.isDisabled());
           }

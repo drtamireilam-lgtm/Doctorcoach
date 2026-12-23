@@ -52,3 +52,8 @@ test('set count changes retain independent targets and apply the default only to
   assert.deepEqual(plan.targetRpes,[6,null,8.5]);
   for(const raw of ['','0','21','1.5','2,0','1e2','-1','1 2'])assert.equal(programDecimalPatch(plan,'sets',raw),null);
 });
+
+test('program-decimal requires explicit digits when both kg interpretations fit',()=>{
+  for(const [text,expected] of [['1,000',null],[' 1,000 ',null],['1000',1000],['1.000',1],['96,375',96.375],['0,125',0.125]])
+    assert.equal(programDecimalPatch(item,'weight',text)?.weight??null,expected,text);
+});

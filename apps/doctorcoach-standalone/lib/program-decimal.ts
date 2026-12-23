@@ -1,3 +1,4 @@
+import {hasAmbiguousLoadComma} from './load-units.ts';
 import {canonicalEffort,isRecordedRpe} from './effort.ts';
 import {normalizeSetDecimal} from './set-decimal.ts';
 import {resizedSetTargets,targetRpeForSet,type PlanItem} from './training.ts';
@@ -12,6 +13,7 @@ export function programDecimalPatch(item:PlanItem,field:'sets'|'weight'|'target'
   const text=normalizeSetDecimal(raw);
   if(text===null)return null;
   if(field==='weight'){
+    if(hasAmbiguousLoadComma(raw,'kg'))return null;
     const weight=Number(text);
     return weight<=1000?{weight,weightUnspecified:text===''}:null;
   }

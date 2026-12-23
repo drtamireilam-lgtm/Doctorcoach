@@ -11,3 +11,8 @@ test('missing, malformed and out-of-range warmup loads cannot become saved numbe
   for(const text of ['','  ','32,','32.','32,,5','3,2.5','-1','1e2','1000,1','Infinity','5 kg'])
     assert.equal(warmupWeight(text),null,text);
 });
+
+test('warmup-weight requires explicit digits when both kg interpretations fit',()=>{
+  for(const [text,expected] of [['1,000',null],[' 1,000 ',null],['1000',1000],['1.000',1],['96,375',96.375],['0,125',0.125]])
+    assert.equal(warmupWeight(text),expected,text);
+});

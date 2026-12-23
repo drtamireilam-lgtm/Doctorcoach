@@ -1,4 +1,5 @@
 'use client';
+import {hasAmbiguousLoadComma,loadCommaHint} from '../lib/load-units';
 import {useLayoutEffect,useRef,useState,type Dispatch,type SetStateAction} from 'react';
 import {effortName,effortValue} from '../lib/effort';
 import {programDecimalPatch} from '../lib/program-decimal';
@@ -64,7 +65,9 @@ export function ProgramDecimalField({item,field,required,setPending,onChange}:Pr
         if(event.key==='Enter'){event.preventDefault();commit();}
         if(event.key==='Escape'){event.preventDefault();setRaw(null);setInvalid(false);}
       }}/>
-    {invalid&&<small role="alert">{sets
+    {invalid&&<small role="alert">{weight&&hasAmbiguousLoadComma(raw??'','kg')
+      ?loadCommaHint(english)
+      :sets
       ?(english?'Enter a whole number from 1 to 20.':'הזינו מספר שלם בין 1 ל־20.')
       :weight
       ?(english?'Enter 0–1000 kg or leave blank.':'הזינו 0 עד 1000 ק״ג או השאירו ריק.')

@@ -135,6 +135,15 @@ for(const language of ['he','en'])for(const width of (process.env.DC_EDITOR_WIDT
   assert.equal(after.targetRpe,8.5);
   assert.deepEqual(after.targetRpes,Array(after.sets).fill(8.5));
   const baseline=draftWrites;
+  await load.fill('1,000');
+  await load.blur();
+  await page.waitForTimeout(1700);
+  assert.deepEqual([draftWrites-baseline,(await stored()).weight,await load.inputValue()],[0,82.5,'1,000']);
+  assert.equal(await load.getAttribute('aria-invalid'),'true');
+  assert.match(await load.locator('..').getByRole('alert').innerText(),language==='en'?/ambiguous/:/הפסיק/);
+  assert.ok(await saveDraft.isDisabled()&&await preview.isDisabled());
+  await load.press('Escape');
+  assert.equal(await load.inputValue(),'82.5');
   await load.fill('94,');
   await load.blur();
   await target.fill('7,25');
