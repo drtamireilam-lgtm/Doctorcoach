@@ -33,7 +33,7 @@ internal class StepsActivationTransport(private val context: Context) {
         transaction(web,lifecycle,reader,reviewed,confirmed,root,null,currentEpoch)
     }
 
-    // Dormant handoff for a future trusted native consent UI. A grant-test
+    // Gated handoff for the distinct trusted native consent UI. A grant-test
     // confirmation cannot enter this path. The review is created BEFORE its
     // distinct dialog, with elapsedRealtime; the caller owns review + root,
     // must cancel both on refusal/account/consent loss, and must separately

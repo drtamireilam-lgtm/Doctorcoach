@@ -54,14 +54,14 @@ test('context checks real native page epoch and detects inactive transitions; no
  assert.match(s,/let captured = try await readCookie\(\)[\s\S]*?fetch\(cookie: captured, cancellation: cancellation\)[\s\S]*?let latest = try await readCookie\(\)[\s\S]*?ticket\.accept\(cookie: latest/);
  const wrapperA=read(android+'MainActivity.kt'),wrapperS=read(ios+'DoctorCoachApp.swift');
  for(const wrapper of [wrapperA,wrapperS]){
-   // Only the private definition and the two build-gated native review/activation closures.
+   // Only the private definition and the three build-gated native review/activation/background consent closures.
    // No invocation from a page message, health read or observer.
-   assert.equal(wrapper.match(/resolveNativeStepsContext\(/g)?.length,3);
+   assert.equal(wrapper.match(/resolveNativeStepsContext\(/g)?.length,4);
    assert.match(wrapper,/StepsEnrollmentReviewUI/);
    const bridge=wrapper.includes('private fun receive(')
       ? wrapper.slice(wrapper.indexOf('private fun receive('),wrapper.indexOf('// Used only by the separately gated'))
       : wrapper.slice(wrapper.indexOf('func userContentController('),wrapper.indexOf('// Used only by the separately gated'));
-   assert.doesNotMatch(bridge,/resolveNativeStepsContext|enrollmentReviewUI|StepsEnrollmentReviewUI|StepsActivationUI|StepsActivationTransport|activationUI.*start\(/);
+   assert.doesNotMatch(bridge,/resolveNativeStepsContext|enrollmentReviewUI|StepsEnrollmentReviewUI|StepsActivationUI|StepsBackgroundConsentUI|StepsActivationTransport|activationUI.*start\(/);
    assert.match(wrapper,/epoch == ticket && (?:self\.)?scope == account/);
    assert.doesNotMatch(wrapper,/\/api\/native-steps|StepsGrantVault|StepsEnrollmentKey/);
  }

@@ -32,6 +32,7 @@ class MainActivity: ComponentActivity() {
     private var enrollmentReviewUI: StepsEnrollmentReviewUI? = null
     private var grantRecoveryUI: StepsGrantRecoveryUI? = null
     private var activationUI: StepsActivationUI? = null
+    private var backgroundConsentUI: StepsBackgroundConsentUI? = null
     private var backgroundPermissionUI: StepsBackgroundPermissionUI? = null
     private val permissionGate = StepsPermissionGate()
     private var foregroundJob: Job? = null
@@ -43,6 +44,7 @@ class MainActivity: ComponentActivity() {
         epoch++; scope = null; foregroundRequestId = null; permissionGate.invalidate()
         foregroundJob?.cancel()
         activationUI?.cancel()
+        backgroundConsentUI?.cancel()
         backgroundPermissionUI?.cancel()
         enrollmentReviewUI?.cancel()
         contextCancellation?.cancel()
@@ -78,14 +80,14 @@ class MainActivity: ComponentActivity() {
                 { scope != null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                     StepsContextPolicy.trusted(BuildConfig.APP_ORIGIN, web.url) },
                 { contextCancellation?.cancel(); contextCancellation = null },
-                { activationUI?.busy != true && grantRecoveryUI?.busy != true && backgroundPermissionUI?.busy != true })
+                { activationUI?.busy != true && grantRecoveryUI?.busy != true && backgroundPermissionUI?.busy != true && backgroundConsentUI?.busy != true })
             enrollmentReviewUI = reviewUI
             val button = Button(this).apply {
                 text = reviewUI.buttonTitle()
                 setOnClickListener { reviewUI.start() } // native control only
             }
             val recoveryUI = StepsGrantRecoveryUI(this) {
-                activationUI?.cancel(forRecovery=true); enrollmentReviewUI?.cancel()
+                activationUI?.cancel(forRecovery=true); enrollmentReviewUI?.cancel(); backgroundConsentUI?.cancel()
                 backgroundPermissionUI?.cancel()
             }
             grantRecoveryUI = recoveryUI
@@ -95,7 +97,7 @@ class MainActivity: ComponentActivity() {
                     { scope != null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                         StepsContextPolicy.trusted(BuildConfig.APP_ORIGIN, web.url) },
                     { contextCancellation?.cancel(); contextCancellation=null },
-                    { if (recoveryUI.busy || backgroundPermissionUI?.busy == true) false else { reviewUI.cancel(); true } },
+                    { if (recoveryUI.busy || backgroundPermissionUI?.busy == true || backgroundConsentUI?.busy == true) false else { reviewUI.cancel(); true } },
                     { approved,root,live ->
                         val account=scope ?: throw StepsContextPolicy.invalid()
                         val ticket=epoch
@@ -105,6 +107,18 @@ class MainActivity: ComponentActivity() {
                     })
                 activationUI=ui
                 layout.addView(ui.view, LinearLayout.LayoutParams(-1,-2))
+            }
+            if (StepsActivationTransport.backgroundEnabled) {
+                val ui=StepsBackgroundConsentUI(this,web,reader,{resolveNativeStepsContext()},
+                    {scope != null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                        StepsContextPolicy.trusted(BuildConfig.APP_ORIGIN,web.url)},
+                    {
+                        if (activationUI?.busy == true || recoveryUI.busy || backgroundPermissionUI?.busy == true ||
+                            permissionGate.outstanding() || foregroundJob?.isCompleted == false) false
+                        else {reviewUI.cancel(); true}
+                    },{contextCancellation?.cancel(); contextCancellation=null})
+                backgroundConsentUI=ui
+                layout.addView(ui.view,LinearLayout.LayoutParams(-1,-2))
             }
             layout.addView(recoveryUI.view, LinearLayout.LayoutParams(-1, -2))
         }
@@ -122,7 +136,7 @@ class MainActivity: ComponentActivity() {
                 canStart = {
                     !permissionGate.outstanding() && foregroundJob?.isCompleted != false &&
                         activationUI?.busy != true && grantRecoveryUI?.busy != true &&
-                        enrollmentReviewUI?.busy != true
+                        enrollmentReviewUI?.busy != true && backgroundConsentUI?.busy != true
                 },
                 launchPermission = { complete ->
                     // The app has a single permission controller/slot.
@@ -247,6 +261,7 @@ class MainActivity: ComponentActivity() {
             if (contextCancellation === cancellation) contextCancellation = null
         }
     }
-    override fun onPause() { enrollmentReviewUI?.cancel(); activationUI?.cancel(); grantRecoveryUI?.cancel(); backgroundPermissionUI?.onPause(); super.onPause() }
+    override fun onResume() { super.onResume(); backgroundConsentUI?.onResume() }
+    override fun onPause() { enrollmentReviewUI?.cancel(); activationUI?.cancel(); grantRecoveryUI?.cancel(); backgroundPermissionUI?.onPause(); backgroundConsentUI?.onPause(); super.onPause() }
     override fun onDestroy() { grantRecoveryUI?.cancel(); invalidate(); web.destroy(); super.onDestroy() }
 }

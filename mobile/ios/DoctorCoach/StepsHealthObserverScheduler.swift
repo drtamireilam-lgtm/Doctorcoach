@@ -2,8 +2,8 @@ import Foundation
 import HealthKit
 import UIKit
 
-// Deliberately dormant until the trusted native consent/lifecycle owner calls
-// start. HealthKit delivery is best effort. This process-local owner cannot
+// Invoked only by the separately opted-in native background consent owner.
+// HealthKit delivery is best effort. This process-local owner cannot
 // recover a grant after termination; no automatic restart or periodic retry.
 @MainActor final class StepsHealthObserverScheduler {
     static let shared=StepsHealthObserverScheduler()
@@ -43,7 +43,7 @@ import UIKit
     private let fence=StepsObserverRegistrationFence()
     private var cleanupReader:StepsReader?
     private init(){}
-    // Before requesting a new background grant, the future consent UI
+    // Before requesting a new background grant, the native consent UI
     // must wait for this independent OS cleanup confirmation. It does not
     // release the server journal, restore authority, or request access.
     var cleanupReady:Bool { fence.ready }

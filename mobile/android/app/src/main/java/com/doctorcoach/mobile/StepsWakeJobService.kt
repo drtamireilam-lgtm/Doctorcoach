@@ -18,7 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
-/** One shot, best-effort Android OS scheduling. No shell invokes this yet.
+/** One shot, best-effort Android OS scheduling. Only the separately gated native control invokes this.
  * Only the trusted native background-consent owner can retain/cancel its
  * ticket. No credentials, account IDs or counts in the OS job parameters.
  * A cold process or force-stopped application does not recover authority. */

@@ -38,6 +38,7 @@ import HealthKit
         let recovery = context.coordinator.makeRecoveryControl()
         var controls:[UIView]=[button]
         if StepsActivationTransport.enabled { controls.append(context.coordinator.makeActivationControl()) }
+        if StepsActivationTransport.backgroundEnabled { controls.append(context.coordinator.makeBackgroundConsentControl()) }
         controls.append(contentsOf:[recovery,web])
         let stack = UIStackView(arrangedSubviews:controls)
         stack.axis = .vertical; stack.translatesAutoresizingMaskIntoConstraints = false
@@ -72,9 +73,10 @@ import HealthKit
     private var enrollmentReviewUI: StepsEnrollmentReviewUI?
     private var grantRecoveryUI: StepsGrantRecoveryUI?
     private var activationUI: StepsActivationUI?
+    private var backgroundConsentUI: StepsBackgroundConsentUI?
     func makeRecoveryControl() -> UIView {
         let ui=StepsGrantRecoveryUI(origin:origin.absoluteString,beforeStart:{ [weak self] in
-            self?.activationUI?.cancel(forRecovery:true); self?.enrollmentReviewUI?.cancel()
+            self?.activationUI?.cancel(forRecovery:true); self?.enrollmentReviewUI?.cancel(); self?.backgroundConsentUI?.cancel()
         })
         grantRecoveryUI=ui
         return ui.view
@@ -90,7 +92,7 @@ import HealthKit
                 StepsContextPolicy.trusted(self.origin.absoluteString,self.web?.url)
         },presenter:{ [weak self] in self?.web?.window?.rootViewController },
         cancelContext:{ [weak self] in self?.contextCancellation?.cancel(); self?.contextCancellation=nil },
-        beforeStart:{ [weak self] in self?.activationUI?.busy != true && self?.grantRecoveryUI?.busy != true })
+        beforeStart:{ [weak self] in self?.activationUI?.busy != true && self?.grantRecoveryUI?.busy != true && self?.backgroundConsentUI?.busy != true })
         enrollmentReviewUI=ui
         let button=UIButton(type:.system)
         button.setTitle(ui.buttonTitle,for:.normal)
@@ -107,7 +109,7 @@ import HealthKit
                 StepsContextPolicy.trusted(self.origin.absoluteString,self.web?.url)
         },cancelContext:{ [weak self] in self?.contextCancellation?.cancel(); self?.contextCancellation=nil },
         beforeStart:{ [weak self] in
-            guard let self,self.grantRecoveryUI?.busy != true else {return false}
+            guard let self,self.grantRecoveryUI?.busy != true,self.backgroundConsentUI?.busy != true else {return false}
             self.enrollmentReviewUI?.cancel(); return true
         },presenter:{ [weak self] in self?.web?.window?.rootViewController },
         web:{ [weak self] in self?.web },activate:{ [weak self] approved,root,live in
@@ -121,11 +123,29 @@ import HealthKit
         activationUI=ui
         return ui.view
     }
+    func makeBackgroundConsentControl() -> UIView {
+        let ui=StepsBackgroundConsentUI(resolve:{ [weak self] in
+            guard let self else {throw StepsContextPolicy.Failure.invalid}
+            return try await self.resolveNativeStepsContext()
+        },current:{ [weak self] in
+            guard let self else {return false}
+            return self.scope != nil && UIApplication.shared.applicationState == .active &&
+                StepsContextPolicy.trusted(self.origin.absoluteString,self.web?.url)
+        },beforeStart:{ [weak self] in
+            guard let self,self.activationUI?.busy != true,self.grantRecoveryUI?.busy != true,
+                  self.foregroundTask == nil else {return false}
+            self.enrollmentReviewUI?.cancel(); return true
+        },cancelContext:{ [weak self] in self?.contextCancellation?.cancel(); self?.contextCancellation=nil },
+        web:{ [weak self] in self?.web },reader:reader)
+        backgroundConsentUI=ui
+        return ui.view
+    }
     func invalidate() {
         epoch += 1; scope = nil; foregroundRequestId = nil
         // Do not release the slot until the outstanding task actually returns.
         foregroundTask?.cancel()
         activationUI?.cancel()
+        backgroundConsentUI?.cancel()
         enrollmentReviewUI?.cancel()
         contextCancellation?.cancel()
         contextCancellation = nil

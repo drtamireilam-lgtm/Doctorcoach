@@ -28,7 +28,7 @@ import WebKit
                                   root:root,review:nil,currentEpoch:currentEpoch)
     }
 
-    // Dormant handoff for a future trusted native consent UI: the distinct
+    // Gated handoff for the distinct trusted native consent UI: the distinct
     // review is created BEFORE its dialog using systemUptime milliseconds.
     // Caller owns the review and root, cancels both on refusal/scope loss,
     // and independently establishes OS execution lifetime. No scheduler here.
