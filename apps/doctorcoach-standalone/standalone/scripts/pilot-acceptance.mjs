@@ -1177,6 +1177,7 @@ try{
   }catch(e){report.failures.push({stage,message:String(e),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();console.error('PILOT FAILED',stage,String(e));if(page)console.error('PILOT alerts',await page.getByRole('alert').allTextContents());if(page)await page.screenshot({path:resolve(evidence,'failure-'+lang+'.png'),fullPage:true}).catch(()=>{});throw e;}
   finally{closing=true;draftGate?.second.resolve();draftGate?.third.resolve();await page?.close();await context?.unrouteAll({behavior:'wait'});await context?.close();await transport?.close();await runtime.close();}
  }
- assert.equal(report.checks.length,((workoutOnly?1:7)+(mobileTouch&&!deloadScenario?1:0))*matrix.length,'every selected journey must complete');assert.deepEqual(report.transportErrors,[]);assert.deepEqual(report.browserErrors,[]);assert.deepEqual(report.externalRequests,[]);check('all browser requests local; no browser JavaScript errors');await saveReport();
+ const mobileBackChecks=workoutOnly?0:matrix.filter(({width})=>width<=760).length;
+ assert.equal(report.checks.length,((workoutOnly?1:7)+(mobileTouch&&!deloadScenario?1:0))*matrix.length+mobileBackChecks,'every selected journey must complete');assert.deepEqual(report.transportErrors,[]);assert.deepEqual(report.browserErrors,[]);assert.deepEqual(report.externalRequests,[]);check('all browser requests local; no browser JavaScript errors');await saveReport();
 }catch(error){if(!report.failures.length)report.failures.push({stage,message:String(error),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();throw error;}
 finally{await browser?.close();}
