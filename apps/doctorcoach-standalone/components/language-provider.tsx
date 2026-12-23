@@ -1,10 +1,17 @@
 'use client';
-import { Children, cloneElement, createContext, isValidElement, useContext, useEffect, useState, type ReactNode } from 'react';
+import { Children, cloneElement, createContext, isValidElement, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { translateBookingHref, translateText, type Language } from '../lib/localization';
 const LanguageContext = createContext<{language: Language; setLanguage:(language: Language)=>void}>({language:'he',setLanguage:()=>{}});
 export const useLanguage = () => useContext(LanguageContext);
+function syncLanguageUrl(next:Language){
+  const url=new URL(location.href);
+  if(url.searchParams.get('lang')===next)return;
+  url.searchParams.set('lang',next);
+  history.replaceState(history.state,'',url);
+}
 export function LanguageProvider({children}:{children:ReactNode}) {
   const [language, updateLanguage] = useState<Language>('he');
+  const choice=useRef<Language|null>(null);
   const apply = (next:Language) => {
     document.documentElement.lang=next;
     document.documentElement.dir=next==='en'?'ltr':'rtl';
@@ -20,9 +27,17 @@ export function LanguageProvider({children}:{children:ReactNode}) {
     try{saved=localStorage.getItem('doctorcoach-language');}catch{/* Storage may be disabled. */}
     apply(saved==='en'?'en':'he');
   },[]);
+  // Same-document Back/Forward can restore a URL from before the toggle.
+  // An explicit choice takes precedence until the document is left.
+  useEffect(()=>{
+    const restore=()=>{if(choice.current)syncLanguageUrl(choice.current);};
+    window.addEventListener('popstate',restore);
+    return ()=>window.removeEventListener('popstate',restore);
+  },[]);
   const setLanguage=(next:Language)=>{
     try{localStorage.setItem('doctorcoach-language',next);}catch{/* The URL still carries the choice through sign-in. */}
-    const url=new URL(location.href);url.searchParams.set('lang',next);history.replaceState(history.state,'',url);
+    choice.current=next;
+    syncLanguageUrl(next);
     apply(next);
   };
   useEffect(()=>{
