@@ -389,10 +389,19 @@ export function useTraining() {
       if(!storageReadFailed&&t.ownerId&&t.active){
         try {
           for(const record of await loadWorkoutDrafts(t.ownerId,t.active.id,'if-supported')){
-            const mode=sessionDraftMode(t.ownerId,t.active,record);
+            const storedMode=sessionDraftMode(t.ownerId,t.active,record);
+            if(storedMode==='ignore')continue;
+            // A reconnect can read the previous digit after a failed put. Keep
+            // the live edit only over its exact predecessor, never another
+            // tab's revision or a queued completion. Preserve object identity
+            // so retry and discard still know which revision is on disk.
+            const local=pendingDrafts.current[record.key];
+            const keep=local&&blockedBase.current.get(local)===record.revision&&
+              !queueRef.current.some(q=>q.key===record.key);
+            const mode=keep?sessionDraftMode(t.ownerId,t.active,local):storedMode;
             if(mode==='ignore')continue;
             if(mode==='synced'){await acknowledgeWorkoutDraft(record.key,record.revision);continue;}
-            recovered[record.key]=record;
+            recovered[record.key]=keep?local:record;
           }
         }catch{
           if(sequence!==refreshSequence.current)return false;
@@ -563,6 +572,7 @@ export function useTraining() {
     const selected=current.session.items.find(i=>planItemKey(i)===ctx.occurrenceId&&i.exerciseId===ctx.exerciseId),result=selected?.results[index];
     return selected&&result?{...result,targetRpe:targetRpeForSet(selected,index)}:null;
   };
+  const isDraftUnstored=(record:CachedSetDraft)=>blockedBase.current.has(pendingDrafts.current[record.key]);
   const recoverSetDraft=(item:SessionExercise,index:number)=>{const ctx=draftContext(item,index);return ctx&&!queueRef.current.some(q=>q.key===cachedSetKey(ctx))?cachedDrafts[cachedSetKey(ctx)]:undefined;};
   const writeDraft=(record:CachedSetDraft,previous:CachedSetDraft|undefined,synced:boolean)=>{
     const baseRevision=()=>previous?deviceRevision(previous):null;
@@ -917,6 +927,6 @@ export function useTraining() {
     return saved;
   });
  const saveSplit=async(value:ProgramSplit)=>{let failure:Error|undefined;const saved=await mutate(async()=>{const result=await write<{split:ProgramSplit}>('/api/program','POST',{...value,action:'split'});setSplit(result.split);setSelectedPlanDay('1');setNotice('חלוקת האימונים נשמרה. כעת בחרו תרגילים לכל אימון.');return true;},error=>{failure=error;});if(failure)throw failure;return saved;};
-  return {workoutAccessPaused:workoutPaused(feed.active,access),finishReview,dismissFinishReview,checkingFinish,exerciseReview,finishDrafts,resumeStatus,offline,queuedSets:queuedSets.filter(q=>q.ownerId===feed.ownerId),syncIssue,storageRetry,discardQueuedSet,split,saveSplit,selectedPlanDay,setSelectedPlanDay,workoutPreference,saveWorkoutPreference,access,plan,legacy,favorites,feed,auth,notice,startError,busy:busy||refreshing,notify,refresh,savePlan,add,remove,useTemplate,toggleFavorite,start,patch,followup,correctCompletedSet,recoverSetDraft,rememberSetDraft,discardSetDraft,currentSetSnapshot};
+  return {workoutAccessPaused:workoutPaused(feed.active,access),finishReview,dismissFinishReview,checkingFinish,exerciseReview,finishDrafts,resumeStatus,offline,queuedSets:queuedSets.filter(q=>q.ownerId===feed.ownerId),syncIssue,storageRetry,discardQueuedSet,split,saveSplit,selectedPlanDay,setSelectedPlanDay,workoutPreference,saveWorkoutPreference,access,plan,legacy,favorites,feed,auth,notice,startError,busy:busy||refreshing,notify,refresh,savePlan,add,remove,useTemplate,toggleFavorite,start,patch,followup,correctCompletedSet,recoverSetDraft,isDraftUnstored,rememberSetDraft,discardSetDraft,currentSetSnapshot};
 }
 export type TrainingController = ReturnType<typeof useTraining>;

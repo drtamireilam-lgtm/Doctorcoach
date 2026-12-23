@@ -2329,3 +2329,65 @@ test('missing device draft storage still permits repeated input and an online sa
  assert.equal(s.state.writes,1);
  assert.equal(view().feed.active.items[0].results[0].weight,98);
 });
+
+for(const variant of ['save','discard','partial','other tab','new mount','revert']){
+ test('reconnect after an aborted actual effort correction: '+variant,{timeout:5000},async t=>{
+  const s=await server(t),storage=device();
+  let stored,abort=false;
+  storage.loadWorkoutDrafts=async()=>stored?[structuredClone(stored)]:[];
+  storage.rememberWorkoutDraft=async(record,expected)=>{
+   if(abort)throw new DOMException('Interrupted correction','AbortError');
+   if(stored&&stored.revision!==expected)return false;
+   stored=structuredClone(record);
+   return true;
+  };
+  storage.acknowledgeWorkoutDraft=async(key,revision)=>{
+   if(stored&&stored.revision!==revision)return false;
+   stored=undefined;
+   return true;
+  };
+  let view=mount(s,storage);
+  await view().refresh();
+  await view().patch({...action(0,100),actualRpe:6,autoNextLoad:true,step:0});
+  const item=view().feed.active.items[0],base={...item.results[1],targetRpe:8};
+  assert.equal(base.weight,105);
+  s.state.offline=true;
+  await view().refresh();
+  const edit=(actualRpe,partial)=>view().rememberSetDraft(item,1,{...base,actualRpe},base,false,partial,{reviewActual:true});
+  assert.ok(await edit(7));
+  abort=true;
+  assert.equal(await edit(variant==='revert'?null:7.5,variant==='partial'?'actual':undefined),false);
+  assert.equal(stored.fields.actualRpe,7);
+  abort=false;
+  if(variant==='other tab')stored={...stored,revision:randomUUID(),fields:{...stored.fields,actualRpe:9}};
+  if(variant==='new mount')view=mount(s,storage);
+  s.state.offline=false;
+  assert.ok(await view().refresh());
+  const recovered=view().recoverSetDraft(item,1);
+  assert.equal(s.state.writes,1);
+  if(variant==='revert'){
+   assert.equal(recovered,undefined);
+   assert.equal(stored,undefined);
+   return;
+  }
+  if(variant==='other tab'||variant==='new mount'){
+   assert.equal(recovered.fields.actualRpe,variant==='other tab'?9:7);
+   assert.equal(view().isDraftUnstored(recovered),false);
+   return;
+  }
+  assert.equal(view().isDraftUnstored(recovered),true);
+  assert.equal(stored.fields.actualRpe,7);
+  assert.equal(recovered.fields.actualRpe,variant==='partial'?null:7.5);
+  assert.equal(recovered.incompleteEffort,variant==='partial'?'actual':undefined);
+  if(variant==='save'){
+   assert.ok(await view().patch({...action(1,105),weightSource:base.weightSource,actualRpe:7.5}));
+   assert.equal(view().feed.active.items[0].results[1].actualRpe,7.5);
+   assert.equal(s.state.writes,2);
+  }else{
+   assert.ok(await view().discardSetDraft(item,1));
+   assert.equal(s.state.writes,1);
+  }
+  assert.equal(stored,undefined);
+  assert.equal(storage.records.size,0);
+ });
+}

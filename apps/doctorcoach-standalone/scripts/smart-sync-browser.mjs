@@ -872,6 +872,43 @@ try{
  await firstRow.locator('.set-save').click();
  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
  assert.equal(await nextWeight.inputValue(),'105');
+ // A reconnect must not replace the decimal still on screen with its stored prefix.
+ {
+  const before=writes,input=nextRow.locator('.smart-set-fields input:not([type=range])').nth(3);
+  await input.fill('7');
+  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id))
+   .some(d=>d.setIndex===1&&d.reviewActual&&d.fields.actualRpe===7));
+  await effortPage.evaluate(()=>{
+   const put=IDBObjectStore.prototype.put;
+   IDBObjectStore.prototype.put=function(...args){
+    const req=put.apply(this,args);
+    if(this.name==='set-edits'&&args[0]?.fields?.actualRpe===7.5){
+     IDBObjectStore.prototype.put=put;
+     this.transaction.abort();
+    }
+    return req;
+   };
+  });
+  await input.fill('7.5');
+  await effortPage.waitForFunction(()=>window.__sync.notice.includes('לא נשמרה במכשיר'),null,{timeout:5000});
+  await input.evaluate(el=>{el.blur();window.dispatchEvent(new Event('blur'));});
+  const refreshed=effortPage.waitForResponse('**/api/training/bootstrap');
+  await effortPage.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await refreshed;
+  await ready();
+  await nextRow.locator('[data-unstored-draft]').waitFor({timeout:5000});
+  await effortPage.waitForTimeout(1200);
+  assert.equal(await input.inputValue(),'7.5');
+  assert.equal(await nextWeight.inputValue(),'105');
+  assert.equal(await effortPage.evaluate(async()=> (await window.__drafts('client',window.__sync.feed.active.id))
+   .find(d=>d.setIndex===1)?.fields.actualRpe),7);
+  assert.equal(writes,before);
+  await nextRow.locator('.set-entry-body > button.secondary').click({timeout:5000});
+  await nextRow.locator('[data-load-state="automatic"]').waitFor({timeout:5000});
+  await effortPage.waitForFunction(async()=>!(await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1));
+  assert.equal(writes,before);
+  console.log('PASS: reconnect kept unsaved 7.5 RPE under review over the stored 7.',language);
+ }
  // A phone can dismiss the keyboard while the private screen is covered.
  // In split view the input can blur first and the document can stay visible.
  for(const boundary of ['hidden','window'])
