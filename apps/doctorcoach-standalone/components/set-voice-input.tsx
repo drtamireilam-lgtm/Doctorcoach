@@ -1,5 +1,5 @@
 'use client';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Mic,Square,Check,X} from 'lucide-react';
 import {inspectLocalRecognition,recognitionConstructors,readRecognitionEvent,joinDictation,type DictationLanguage,type LocalRecognition,type RecognitionHost} from '../lib/consultation-dictation';
 import {useLocalLanguagePack} from '../hooks/use-local-dictation';
@@ -8,8 +8,8 @@ import {parseSetDictation,type SetVoiceValues} from '../lib/set-dictation';
 import {fromKg,loadCommaHint,type LoadUnit} from '../lib/load-units';
 import {effortValue,type EffortScale} from '../lib/effort';
 import type {Unit} from '../lib/training';
-type Props={english:boolean;index:number;name:string;unit:Unit;displayUnit:LoadUnit;perSide:boolean;scale?:EffortScale;busy:boolean;anchor:string;stale:boolean;onPendingChange:(anchor:string|null)=>void;onClose:()=>void;onApply:(values:SetVoiceValues)=>Promise<string|null>};
-export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,scale,busy,anchor,stale,onPendingChange,onClose,onApply}:Props){
+type Props={english:boolean;index:number;name:string;unit:Unit;displayUnit:LoadUnit;perSide:boolean;scale?:EffortScale;busy:boolean;checkingSession:boolean;anchor:string;stale:boolean;onPendingChange:(anchor:string|null)=>void;onClose:()=>void;onApply:(values:SetVoiceValues)=>Promise<string|null>};
+export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,scale,busy,checkingSession,anchor,stale,onPendingChange,onClose,onApply}:Props){
  const t=(he:string,english:string)=>en?english:he;
  const [language,setLanguage]=useState<DictationLanguage>(en?'en-US':'he-IL'),[stage,setStage]=useState<'idle'|'checking'|'starting'|'recording'|'stopping'>('idle'),[text,setText]=useState(''),[partial,setPartial]=useState(''),[notice,setNotice]=useState(''),[error,setError]=useState(''),[review,setReview]=useState<SetVoiceValues|null>(null),[saving,setSaving]=useState(false);
  const {localStatus,setPack,resetPack,installPack}=useLocalLanguagePack(en,setNotice);
@@ -35,8 +35,20 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
  },[active,text,displayUnit]);
  function clearRecognitionTimeout(){stopping.current=false;if(timeout.current!==null){clearTimeout(timeout.current);timeout.current=null;}}
  function abort(){clearRecognitionTimeout();token.current++;pending.current=false;const r=recognizer.current;recognizer.current=null;if(r){r.onresult=null;r.onend=null;r.onerror=null;r.onstart=null;try{r.abort();}catch{}}}
+ function interrupt(){
+  if(!pending.current&&!recognizer.current)return;
+  abort();setStage('idle');setPartial('');
+  setNotice(t('ההכתבה נעצרה כשהמסך הוסתר.','Dictation stopped when the screen was hidden.'));
+ }
+ // A focus-only account check covers the workout without hiding the tab.
+ // Cancel pending startup too, and require fresh consent before a retry.
+ useLayoutEffect(()=>{
+  if(!checkingSession)return;
+  interrupt();
+  setProviderConsent(false);
+ },[checkingSession]);
  useEffect(()=>{
-  entry.current?.focus();setProviderAvailable(recognitionConstructors(window as unknown as RecognitionHost).length>0);const interrupt=()=>{if(pending.current||recognizer.current){abort();setStage('idle');setPartial('');setNotice(t('ההכתבה נעצרה כשהמסך הוסתר.','Dictation stopped when the screen was hidden.'));}};
+  entry.current?.focus();setProviderAvailable(recognitionConstructors(window as unknown as RecognitionHost).length>0);
   const toggle=()=>{if(root.current?.closest('details:not([open]),[hidden]'))interrupt();};const visibility=()=>{if(document.visibilityState==='hidden')interrupt();};
   const observer=new MutationObserver(toggle);for(let node=root.current?.parentElement;node;node=node.parentElement)observer.observe(node,{attributes:true,attributeFilter:['hidden','open']});
   document.addEventListener('toggle',toggle,true);document.addEventListener('visibilitychange',visibility);window.addEventListener('pagehide',interrupt);
@@ -126,7 +138,7 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
   {stale?<div>
    <p role="alert" className="care-error">{t('הסט השתנה. הדיווח לא נשמר. אפשר להעתיק את התמלול לפני הסגירה ולבדוק את הסט המעודכן.','This set changed. Your report was not saved. Copy the transcript before closing if needed, then check the updated set.')}</p>
    <label className="care-field">{t('התמלול המקורי','Original transcript')}<textarea data-set-voice-stale dir="auto" rows={3} readOnly value={text}/></label>
-  </div>:!review?<><p className="care-muted">{t('אמרו את המשקל, הכמות והמאמץ בפועל.','Say the weight, amount and actual effort.')} {example}</p><label className="care-field">{t('שפת ההכתבה','Dictation language')}<select value={language} disabled={active||disabled} onChange={e=>{setLanguage(e.target.value==='en-US'?'en-US':'he-IL');resetPack();setProviderConsent(false);setNotice('');}}><option value="he-IL">עברית</option><option value="en-US">English</option></select></label><button type="button" className="button secondary" data-set-voice-start disabled={disabled} onClick={active?stop:()=>void start()}>{active?<Square size={16}/>:<Mic size={16}/>} {stage==='recording'?t('עצירת הכתבה','Stop dictation'):active?t('ביטול','Cancel'):t('התחלת הכתבה מקומית','Start local dictation')}</button><p role="status" className="care-muted">{stage==='recording'?t('מקשיב עכשיו…','Listening…'):stage==='checking'?t('בודק תמיכה מקומית…','Checking local support…'):stage==='starting'?t('מתחיל הכתבה…','Starting dictation…'):stage==='stopping'?t('מסיים תמלול…','Finishing…'):notice}</p>
+  </div>:!review?<><p className="care-muted">{t('אמרו את המשקל, הכמות והמאמץ בפועל.','Say the weight, amount and actual effort.')} {example}</p><label className="care-field">{t('שפת ההכתבה','Dictation language')}<select value={language} disabled={active||disabled} onChange={e=>{setLanguage(e.target.value==='en-US'?'en-US':'he-IL');resetPack();setProviderConsent(false);setNotice('');}}><option value="he-IL">עברית</option><option value="en-US">English</option></select></label><button type="button" className="button secondary" data-set-voice-start disabled={!active&&disabled} onClick={active?stop:()=>void start()}>{active?<Square size={16}/>:<Mic size={16}/>} {stage==='recording'?t('עצירת הכתבה','Stop dictation'):active?t('ביטול','Cancel'):t('התחלת הכתבה מקומית','Start local dictation')}</button><p role="status" className="care-muted">{stage==='recording'?t('מקשיב עכשיו…','Listening…'):stage==='checking'?t('בודק תמיכה מקומית…','Checking local support…'):stage==='starting'?t('מתחיל הכתבה…','Starting dictation…'):stage==='stopping'?t('מסיים תמלול…','Finishing…'):notice}</p>
     {localStatus==='downloadable'&&<button type="button" className="button secondary" data-set-voice-install disabled={active||disabled} onClick={()=>{setProviderConsent(false);void installPack();}}>{t('הורדת חבילת שפה מקומית','Download local language pack')}</button>}
   {!active&&providerAvailable&&<div className="panel care-form" data-set-voice-provider><strong>{t('הכתבת דפדפן / מכשיר','Browser / device dictation')}</strong><p className="care-muted">{t('מתאים גם לדפדפנים שאין בהם תמלול מקומי. ייתכן שהשמע יעובד אצל ספק הדפדפן או המכשיר. אמרו רק משקל, חזרות ומאמץ, בלי שמות, פרטי זיהוי או מידע רפואי.','Works with browsers lacking local speech. The device or browser provider may process audio remotely. Say only weight, reps and effort; no names, identifiers or medical information.')}</p><label className="care-check"><input type="checkbox" data-set-voice-provider-consent checked={providerConsent} disabled={disabled} onChange={e=>setProviderConsent(e.target.checked)}/>{t('אני מאשר שימוש במנגנון הדיבור של הדפדפן לדיווח זה','I agree to browser speech processing for this report')}</label><button type="button" className="button primary" data-set-voice-provider-start disabled={disabled||!providerConsent} onClick={startProvider}><Mic size={17}/>{t('התחלת הכתבת דפדפן','Start browser dictation')}</button></div>}
   <button type="button" className="button secondary" data-set-voice-keyboard disabled={active||disabled} onClick={()=>{entry.current?.focus();entry.current?.scrollIntoView({block:'nearest'});}}>{t('פתיחת מקלדת להכתבה 🎙','Open keyboard for dictation')}</button>

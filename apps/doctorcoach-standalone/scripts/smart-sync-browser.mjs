@@ -532,7 +532,11 @@ try{
     window.SpeechRecognition=class {
      processLocally=false;
      static async available(){return 'available';}
-     start(){this.onstart();}
+     start(){
+      this.onstart();
+      const result=this.onresult;
+      window.lateResult=()=>result({resultIndex:0,results:[{isFinal:true,0:{transcript:'stale'}}]});
+     }
      stop(){
       const result=this.onresult,end=this.onend;
       result({resultIndex:0,results:[{isFinal:true,0:{transcript:text}},{isFinal:false,0:{transcript:'interim'}}]});
@@ -545,11 +549,34 @@ try{
      abort(){window.abortCount++;}
     };
    },he?'8 חזרות':'8 reps');
+   // A slow reconnect must never disable Stop. A session check, on the
+   // other hand, covers the workout and must interrupt speech immediately.
+   const duringRefresh=async(event,check)=>{
+    const gate=Promise.withResolvers();
+    const read=reload.waitForRequest('**/api/training/bootstrap',{timeout:5000});
+    await reload.route('**/api/training/bootstrap',async route=>{
+     await gate.promise;
+     await route.continue();
+    },{times:1});
+    try{
+     await reload.evaluate(type=>{window.dispatchEvent(new Event(type));},event);
+     await read;
+     await reload.waitForFunction(()=>window.__sync.busy,null,{timeout:3000});
+     await check();
+     assert.equal(writes,3);
+    }finally{gate.resolve();}
+    await reload.waitForFunction(()=>!window.__sync.busy&&!window.__sync.resumeStatus,null,{timeout:5000});
+   };
    await voice('start').click();
-   await voice('start').click();
-   assert.equal(await status.innerText(),he?'מסיים תמלול…':'Finishing…');
-   assert.ok(await voice('review').isDisabled());
-   await reload.evaluate(()=>window.finishSpeech());
+   await duringRefresh('online',async()=>{
+    assert.ok(await voice('start').isEnabled());
+    await voice('start').click({timeout:2000});
+    assert.equal(await status.innerText(),he?'מסיים תמלול…':'Finishing…');
+    await reload.evaluate(()=>window.finishSpeech());
+    await reload.waitForFunction(()=>document.querySelector('[data-set-voice-start]')?.disabled,null,{timeout:2000});
+    assert.ok(await voice('review').isDisabled());
+    assert.equal(await voice('transcript').isEditable(),false);
+   });
    await voice('keyboard').click();
    assert.equal(await voice('transcript').inputValue(),he?'8 חזרות':'8 reps');
    assert.equal(await reload.evaluate(()=>window.abortCount),0);
@@ -565,8 +592,22 @@ try{
    assert.equal(await voice('transcript').inputValue(),he?'8 חזרות':'8 reps');
    await voice('keyboard').click();
    await voice('transcript').fill(transcript);
-   await reload.evaluate(()=>{window.lateSpeech();window.SpeechRecognition=window.savedSpeech;});
+   await reload.evaluate(()=>window.lateSpeech());
+   await voice('provider-consent').check();
+   await voice('provider-start').click();
+   await reload.evaluate(()=>window.lateSpeech());
+   await duringRefresh('focus',async()=>{
+    assert.equal(await reload.evaluate(()=>window.__sync.resumeStatus),'checking');
+    assert.equal(await reload.evaluate(()=>window.abortCount),2);
+    assert.ok(await voice('provider-start').isDisabled());
+    await reload.evaluate(()=>window.lateResult());
+   });
    assert.equal(await voice('transcript').inputValue(),transcript);
+   assert.ok(await voice('transcript').isEditable());
+   assert.ok(await voice('provider-start').isDisabled());
+   assert.ok(await voice('review').isEnabled());
+   console.log('PASS: speech stop during reconnect and automatic interruption during session check.',language);
+   await reload.evaluate(()=>{window.SpeechRecognition=window.savedSpeech;});
    assert.equal(writes,3);
    console.log('PASS: late final during stop, missing speech end, manual recovery and stale callback isolation.',language);
   }
