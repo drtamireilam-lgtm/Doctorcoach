@@ -2180,3 +2180,30 @@ for(const retry of ['edit','discard','save','foreign edit','foreign discard','fo
   assert.equal(storage.records.size,0);
  });
 }
+
+for(const manual of [false,true])test('offline clock rollback preserves the first effort target and '+(manual?'manual weight':'automatic next load'),async t=>{
+ const s=await server(t,null),storage=device(),render=mount(s,storage);
+ await render().refresh();
+ if(manual)await render().patch({...action(2,94.375),targetRpe:null,actualRpe:null,done:false});
+ s.state.offline=true;
+ await render().refresh();
+ const report=(index,targetRpe)=>({...action(index,100),targetRpe,actualRpe:6,autoNextLoad:true,step:2.5});
+ const future=Date.now()+60000;
+ const clock=t.mock.method(Date,'now',()=>future);
+ try{await render().patch(report(0,8));}finally{clock.mock.restore();}
+ const view=await render().patch(report(1,9));
+ assert.deepEqual(Array.from(view.items[0].targetRpes),[8,9,8]);
+ assert.equal(storage.records.size,2);
+ s.state.offline=false;
+ const reconnect=mount(s,storage);
+ await reconnect().refresh();
+ assert.equal(storage.records.size,0);
+ const saved=reconnect().feed.active.items[0];
+ assert.deepEqual(Array.from(saved.targetRpes),[8,9,8]);
+ assert.equal(saved.results[1].actualRpe,6);
+ const next=saved.results[2];
+ if(manual)assert.deepEqual([next.weight,next.weightSource],[94.375,'manual']);
+ else {assert.equal(next.weightSource,'automatic');assert.ok(next.weight>100);}
+ await reconnect().refresh();
+ assert.equal(s.state.writes,manual?3:2);
+});

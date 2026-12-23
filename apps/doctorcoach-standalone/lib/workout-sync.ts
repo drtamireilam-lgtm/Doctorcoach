@@ -38,6 +38,18 @@ function otherSet(q:QueuedSet):OtherSet{
 function workoutBatch(owner:string,session:TrainingSession,entries:readonly QueuedSet[]){
  return entries.filter(q=>q.sessionId===session.id||q.ownerId!==owner||!validQueuedSet(q));
 }
+// createdAt determines both replay order and the first shared effort target.
+// A clock correction or two equal timestamps must not reverse an existing
+// sequence. Only this account's pending sets in this workout affect the order.
+export function queuedSetTime(ownerId:string,sessionId:string,entries:readonly QueuedSet[],now:number){
+ let time=now;
+ for(const entry of entries){
+  if(entry.ownerId===ownerId&&entry.sessionId===sessionId&&entry.createdAt>=time&&validQueuedSet(entry)){
+   time=entry.createdAt+1;
+  }
+ }
+ return time;
+}
 export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:Record<string,unknown>,entries:readonly QueuedSet[]=[]):QueuedSet{
  const queue=workoutBatch(ownerId,session,entries);
  if(!ownerId||session.status!=='active'||action.action!=='set'||typeof action.exerciseId!=='string'||typeof action.occurrenceId!=='string'||!Number.isInteger(action.setIndex)||Number(action.setIndex)<0)throw new TrainingError('לא ניתן לשמור את הסט במכשיר.');
@@ -72,7 +84,7 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
    if(mixed)predecessor.otherSets=queue.filter(q=>q.occurrenceId!==ctx.occurrenceId).map(otherSet);
   }
  }
- const record:QueuedSet={...ctx,key:cachedSetKey(ctx),revision:crypto.randomUUID(),createdAt:Date.now(),fingerprint:identity(session,item),baseVersion:session.version,base,...(predecessor?{predecessor}:{}),...(nextLoad?{nextLoad}:{}),desired:{...setDraftFields({...updated,targetRpe:target}),done:updated.done}};
+ const record:QueuedSet={...ctx,key:cachedSetKey(ctx),revision:crypto.randomUUID(),createdAt:queuedSetTime(ownerId,session.id,queue,Date.now()),fingerprint:identity(session,item),baseVersion:session.version,base,...(predecessor?{predecessor}:{}),...(nextLoad?{nextLoad}:{}),desired:{...setDraftFields({...updated,targetRpe:target}),done:updated.done}};
  // The earlier edits can disappear from IndexedDB one by one. Keep only
  // flat snapshots of the edits. Recalculate the load on the server.
  if(record.nextLoad&&queue.length&&queue.length<=maxLoadReceipts&&!predecessor?.otherSets){

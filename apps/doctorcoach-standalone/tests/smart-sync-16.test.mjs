@@ -394,3 +394,13 @@ test('resumed mixed loads check later edits before adjusting and recheck each ac
   assert.deepEqual(writes,expected,variant);
  }
 });
+
+test('reports made in one millisecond keep numeric entry order across set indices 9 and 10',t=>{
+ t.mock.method(Date,'now',()=>10000);
+ const row={...item,sets:12,targetRpe:null,results:Array.from({length:12},(_,i)=>({...item.results[0],done:i<9}))};
+ const base={...session,items:[row]};
+ const first=prepareQueuedSet('owner',base,action(9,{targetRpe:8}));
+ const second=prepareQueuedSet('owner',base,action(10,{targetRpe:9}),[first]);
+ assert.deepEqual(localWorkoutView(base,'owner',[second,first]).items[0].targetRpes.slice(9),[8,9,8]);
+ assert.ok(second.createdAt>first.createdAt);
+});

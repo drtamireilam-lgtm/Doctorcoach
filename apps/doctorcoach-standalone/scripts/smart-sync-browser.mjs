@@ -285,6 +285,19 @@ try{
  await reload.evaluate(async()=>window.__sync.refresh());await reload.waitForFunction(()=>window.__sync.queuedSets.length===0&&window.__sync.feed.active.completedSets===3);assert.equal(writes,3);assert.equal(committedWrites,3);assert.equal((await f.training.feed(client.userId)).active.version,started.version+3);
  // CAS prevents a late ack from deleting a different revision, real IndexedDB.
  const cas=await reload.evaluate(async()=>{const cache=window.__cache,context={ownerId:'cas',sessionId:'demo',exerciseId:'bench',occurrenceId:'slot',setIndex:0};const base={done:false,amount:8,weight:20,actualRpe:null,targetRpe:8,painDuring:null},entry={...context,key:JSON.stringify(['cas','demo','slot','bench',0]),revision:'a',fingerprint:'sample',createdAt:1,base,desired:{...base,done:true}};const first=await cache.queueWorkoutSet(entry),duplicate=await cache.queueWorkoutSet({...entry,revision:'b'}),wrongAck=await cache.acknowledgeQueuedSet({...entry,revision:'b'}),remaining=(await cache.queuedWorkoutSets('cas')).length;await cache.acknowledgeQueuedSet(entry);return {first,duplicate,wrongAck,remaining};});assert.deepEqual(cas,{first:true,duplicate:false,wrongAck:false,remaining:1});
+ const replayTimes=await reload.evaluate(async()=>{
+  const cache=window.__cache,ownerId='order-fixture',sessionId='demo',occurrenceId='slot',exerciseId='bench';
+  const base={done:false,amount:8,weight:20,actualRpe:null,targetRpe:8,painDuring:null};
+  const entry=(setIndex,createdAt)=>({ownerId,sessionId,occurrenceId,exerciseId,setIndex,key:JSON.stringify([ownerId,sessionId,occurrenceId,exerciseId,setIndex]),revision:String(setIndex),fingerprint:'sample',createdAt,base,desired:{...base,done:true}});
+  // Both prepared before either write, like tabs with stale in-memory queues.
+  const a=entry(0,2000),b=entry(1,1000);
+  await cache.queueWorkoutSet(a);
+  await cache.queueWorkoutSet(b);
+  const records=await cache.queuedWorkoutSets(ownerId);
+  for(const record of records)await cache.acknowledgeQueuedSet(record);
+  return records.sort((x,y)=>x.setIndex-y.setIndex).map(q=>q.createdAt);
+ });
+ assert.deepEqual(replayTimes,[2000,2001]);
  // Simulate mobile lifecycle events without a window focus event.
  reload.on('pageerror',e=>errors.push(e.message));
  const beforeResume=reads;

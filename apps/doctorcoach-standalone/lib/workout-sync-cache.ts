@@ -1,5 +1,5 @@
 import {readWorkoutRecords,workoutDatabase} from './workout-database.ts';
-import {validQueuedSet,type QueuedSet} from './workout-sync.ts';
+import {queuedSetTime,validQueuedSet,type QueuedSet} from './workout-sync.ts';
 const table='pending-sets';
 const database=workoutDatabase('doctorcoach-workout-sync','Offline storage unavailable',db=>{
  db.createObjectStore(table,{keyPath:'key'}).createIndex('owner','ownerId');
@@ -10,7 +10,18 @@ async function transaction<T>(action:(store:IDBObjectStore,done:(result:T)=>void
 /** No overwrite across tabs: one immutable queued action per exercise occurrence and set. */
 export async function queueWorkoutSet(q:QueuedSet){
  if(!validQueuedSet(q))throw new Error('Invalid queued set');
- return transaction<boolean>((store,done)=>{const r=store.get(q.key);r.onsuccess=()=>{if(r.result){done(false);return;}store.add(q);done(true);};});
+ // A different tab may have appended a set since this tab prepared its
+ // record. Read and append in one transaction, including without Web Locks.
+ return transaction<boolean>((store,done)=>{
+  const request=store.index('owner').getAll(q.ownerId);
+  request.onsuccess=()=>{
+   const entries:QueuedSet[]=request.result;
+   if(entries.some(entry=>entry.key===q.key)){done(false);return;}
+   const createdAt=queuedSetTime(q.ownerId,q.sessionId,entries,q.createdAt);
+   store.add({...q,createdAt});
+   done(true);
+  };
+ });
 }
 export async function queuedWorkoutSets(owner:string,mode:'required'|'if-supported'='required'){
  // In online-only browsers no queue can be created. A failed read on a
