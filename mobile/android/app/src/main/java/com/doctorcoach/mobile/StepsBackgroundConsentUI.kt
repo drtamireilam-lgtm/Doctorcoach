@@ -8,10 +8,13 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -35,6 +38,7 @@ internal class StepsBackgroundConsentUI(
     }
     private var operation:Operation?=null
     private var expiry:Job?=null
+    private var resumeProbe:Job?=null
     private var dialog:AlertDialog?=null
     val busy:Boolean get()=operation!=null
     private fun he()=Locale.getDefault().language in setOf("he","iw")
@@ -61,6 +65,7 @@ internal class StepsBackgroundConsentUI(
         exact.root.cancel(); exact.review?.cancel()
         if(exact.handoff == null) cancelContext()
         exact.ticket?.let {StepsJobScheduler.cancel(host,it)}
+        resumeProbe?.cancel(); resumeProbe=null
         expiry?.cancel(); expiry=null
         val old=dialog; dialog=null; old?.dismiss()
         button.text=t("LAB • Background steps","LAB • צעדים ברקע")
@@ -68,20 +73,30 @@ internal class StepsBackgroundConsentUI(
                   "סנכרון הצעדים ברקע נעצר במכשיר. ביטול הרשאת השרת טרם אושר. יש לבצע עצירה ואימות ביטול."))
     }
     fun onPause(){
+        resumeProbe?.cancel(); resumeProbe=null
         // Pending confirmation must not outlive the foreground account.
         if(operation?.handoff == null) cancel()
     }
     fun onResume(){
+        resumeProbe?.cancel(); resumeProbe=null
         val exact=operation ?: return
         val handoff=exact.handoff ?: return
-        if(remaining(exact)<=0) {cancel();return}
-        host.lifecycleScope.launch {
-            try {
-                if(!handoff.identity.current() || !reader.backgroundActivationReadable {
-                        operation === exact && !exact.root.isCancelled()
-                    }) {if(operation === exact) cancel()}
+        // Invoked only from the lifecycle's actual ON_RESUME event, not
+        // Activity.onResume before Lifecycle.State.RESUMED is published.
+        if(!current() || remaining(exact)<=0) {cancel();return}
+        resumeProbe=host.lifecycleScope.launch {
+            val coroutine=currentCoroutineContext()
+            fun live()=coroutine.isActive && operation === exact && current() && remaining(exact)>0
+            val readable=try {
+                live() && handoff.identity.current() && live() &&
+                    reader.backgroundActivationReadable {live()} && live() &&
+                    handoff.identity.current() && live()
             } catch(e:CancellationException){throw e}
-            catch(_:Exception){if(operation === exact) cancel()}
+            catch(_:Exception){false}
+            // A late result from a previous foreground visit cannot stop a
+            // valid registration that has since returned to background.
+            if(coroutine.isActive && operation === exact &&
+                host.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && (!readable || !live())) cancel()
         }
     }
     // The scheduler may never deliver a requested job. Keep a separate
@@ -164,7 +179,8 @@ internal class StepsBackgroundConsentUI(
                 vault.executionOwnerRemainingMillis(handoff.owner,System.currentTimeMillis(),StepsContextHTTP.snapshotMono())>0}) {outcome->
             if(operation === exact){
                 exact.ticket=null
-                when(outcome){
+                if(remaining(exact)<=0) cancel()
+                else when(outcome){
                     StepsExecutionRunner.Outcome.ACKNOWLEDGED -> {
                         message(t("Last background snapshot acknowledged.","סנכרון הרקע האחרון אושר."))
                         if(!schedule(exact,300_000)) cancel()

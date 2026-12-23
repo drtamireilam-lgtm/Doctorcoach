@@ -8,6 +8,7 @@ import android.webkit.WebView
 import android.widget.Button
 import android.widget.LinearLayout
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import android.webkit.WebViewClient
 import android.webkit.WebResourceRequest
 import android.webkit.SslErrorHandler
@@ -118,6 +119,9 @@ class MainActivity: ComponentActivity() {
                         else {reviewUI.cancel(); true}
                     },{contextCancellation?.cancel(); contextCancellation=null})
                 backgroundConsentUI=ui
+                lifecycle.addObserver(LifecycleEventObserver { _,event ->
+                    if(event == Lifecycle.Event.ON_RESUME) ui.onResume()
+                })
                 layout.addView(ui.view,LinearLayout.LayoutParams(-1,-2))
             }
             layout.addView(recoveryUI.view, LinearLayout.LayoutParams(-1, -2))
@@ -261,7 +265,6 @@ class MainActivity: ComponentActivity() {
             if (contextCancellation === cancellation) contextCancellation = null
         }
     }
-    override fun onResume() { super.onResume(); backgroundConsentUI?.onResume() }
     override fun onPause() { enrollmentReviewUI?.cancel(); activationUI?.cancel(); grantRecoveryUI?.cancel(); backgroundPermissionUI?.onPause(); backgroundConsentUI?.onPause(); super.onPause() }
     override fun onDestroy() { grantRecoveryUI?.cancel(); invalidate(); web.destroy(); super.onDestroy() }
 }

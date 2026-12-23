@@ -21,6 +21,7 @@ import WebKit
     private let reader:StepsReader
     private var operation:Operation?
     private var expiry:Task<Void,Never>?
+    private var resumeProbe:Task<Void,Never>?
     private weak var dialog:UIAlertController?
     var busy:Bool {operation != nil}
     private var he:Bool {Locale.preferredLanguages.first.map {$0.hasPrefix("he") || $0.hasPrefix("iw")} ?? false}
@@ -46,15 +47,40 @@ import WebKit
     }
     deinit {NotificationCenter.default.removeObserver(self)}
     @objc private func resign(_ note:Notification) {
+        // A resume-only probe must not retire committed authority because the
+        // user backgrounded again while it awaited an SDK/cookie callback.
+        resumeProbe?.cancel(); resumeProbe=nil
         // Consent/issuance must stay foreground. A committed registration may
         // survive ordinary backgrounding, but not scope loss or teardown.
         if operation?.registration == nil {cancel()}
     }
     @objc private func becameActive(_ note:Notification) {
-        guard let exact=operation,exact.registration != nil else {return}
+        resumeProbe?.cancel(); resumeProbe=nil
+        guard let exact=operation,let registration=exact.registration else {return}
         // Timers are not guaranteed to run during suspension. Recheck the
         // exact local owner on resumption before showing it as active.
-        if !current() || remaining(exact)<=0 {cancel()}
+        guard current(),remaining(exact)>0 else {cancel();return}
+        resumeProbe=Task {[weak self,weak exact] in
+            guard let self,let exact else {return}
+            func live()->Bool {
+                self.operation === exact && !Task.isCancelled && self.current() && self.remaining(exact)>0 &&
+                    UIApplication.shared.isProtectedDataAvailable
+            }
+            // The user may have changed Health permissions while away.
+            // HealthKit hides read denial: no readable aggregate is uncertain,
+            // not a zero or a denial verdict. Never persist the probe result.
+            var readable=false
+            do {
+                if live(),await registration.identity.current(),live(),
+                   try await registration.reader.hasReadableSteps(),live(),
+                   await registration.identity.current(),live() {readable=true}
+            } catch {}
+            // A cancelled probe, old owner, or another background transition
+            // has no authority to retire the current registration.
+            guard self.operation === exact,!Task.isCancelled,
+                  UIApplication.shared.applicationState == .active else {return}
+            if !readable || !live() {self.cancel()}
+        }
     }
     private func remaining(_ exact:Operation)->Int64 {
         guard let registration=exact.registration,!exact.root.isCancelled else {return 0}
@@ -93,6 +119,7 @@ import WebKit
         if exact.registration == nil {cancelContext()}
         if let registration=exact.registration {StepsHealthObserverScheduler.shared.cancel(registration)}
         detachCookieWatch(exact)
+        resumeProbe?.cancel(); resumeProbe=nil
         expiry?.cancel(); expiry=nil
         let old=dialog; dialog=nil; old?.dismiss(animated:false)
         button.setTitle(t("LAB • Background steps","LAB • צעדים ברקע"),for:.normal)

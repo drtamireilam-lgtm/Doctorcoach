@@ -47,3 +47,23 @@ test('committed consent owns a finite idle deadline and rechecks it on foregroun
  const scheduler=read(ios+'StepsHealthObserverScheduler.swift');
  assert.match(scheduler,/if !exact\.live\(\) \{[\s\S]*?onOutcome\(\.releaseRequired\)[\s\S]*?return\s*\}/);
 });
+
+test('foreground return rechecks exact account and step readability, and stale resume probes cannot retire a newer or backgrounded operation',()=>{
+ const s=read(ios+'StepsBackgroundConsentUI.swift'),a=read(android+'StepsBackgroundConsentUI.kt');
+ const shell=read(android+'MainActivity.kt');
+ const sResume=s.slice(s.indexOf('func becameActive'),s.indexOf('private func remaining'));
+ const aResume=a.slice(a.indexOf('fun onResume()'),a.indexOf('// The scheduler may never'));
+ assert.match(sResume,/registration\.identity\.current\(\)[\s\S]*?registration\.reader\.hasReadableSteps\(\)[\s\S]*?registration\.identity\.current\(\)/);
+ assert.match(sResume,/isProtectedDataAvailable/);
+ assert.match(sResume,/self\.operation === exact[\s\S]*?!Task\.isCancelled/);
+ assert.match(s,/func resign[\s\S]*?resumeProbe\?\.cancel\(\)/);
+ assert.match(s,/func cancel\(\)[\s\S]*?resumeProbe\?\.cancel\(\)/);
+ assert.match(sResume,/remaining\(exact\)/);
+ assert.match(aResume,/handoff\.identity\.current\(\)[\s\S]*?backgroundActivationReadable[\s\S]*?handoff\.identity\.current\(\)/);
+ assert.match(aResume,/coroutine\.isActive[\s\S]*?operation === exact/);
+ assert.match(a,/fun onPause\(\)[\s\S]*?resumeProbe\?\.cancel\(\)/);
+ assert.match(a,/fun cancel\(\)[\s\S]*?resumeProbe\?\.cancel\(\)/);
+ assert.match(shell,/Lifecycle\.Event\.ON_RESUME[\s\S]*?ui\.onResume\(\)/);
+ assert.doesNotMatch(shell,/override fun onResume\(\)/);
+ assert.match(a,/if\(operation === exact\)\{\s*exact\.ticket=null\s*if\(remaining\(exact\)<=0\) cancel\(\)\s*else when\(outcome\)/);
+});
