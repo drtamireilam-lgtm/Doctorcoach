@@ -92,6 +92,10 @@ jobs:
         run: |
           swiftc mobile/ios/DoctorCoach/StepsObserverCompletion.swift mobile/tests/StepsObserverCompletionTest.swift -o "$RUNNER_TEMP/steps-observer-completion"
           "$RUNNER_TEMP/steps-observer-completion"
+      - name: Swift synthetic HealthKit cold-start and disable confirmation fence
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsObserverRegistrationFence.swift mobile/tests/StepsObserverRegistrationFenceTest.swift -o "$RUNNER_TEMP/steps-observer-registration"
+          "$RUNNER_TEMP/steps-observer-registration"
       - name: Swift real loopback TLS context transport (synthetic)
         run: |
           set -euo pipefail

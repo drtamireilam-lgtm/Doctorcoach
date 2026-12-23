@@ -33,5 +33,20 @@ test('HealthKit observer completion is exact and iOS expiration cancels the real
  assert.match(scheduler,/StepsExecutionRunner\(\)\.run\(/);
  assert.match(scheduler,/wake\.root\.cancel\(\)[\s\S]*?wake\.task\?\.cancel\(\)/);
  assert.doesNotMatch(scheduler,/WKWebView|requestAuthorization|UserDefaults|evaluateJavaScript/);
- assert.doesNotMatch(read(ios+'DoctorCoachApp.swift'),/StepsHealthObserverScheduler/);
+ assert.doesNotMatch(read(ios+'DoctorCoachApp.swift'),/StepsHealthObserverScheduler[^\n]*\.start\(/);
+});
+
+test('iOS orphaned HealthKit delivery is reconciled before arming and a failed disable cannot authorize a replacement',()=>{
+ const ios='../ios/DoctorCoach/';
+ const scheduler=read(ios+'StepsHealthObserverScheduler.swift');
+ const shell=read(ios+'DoctorCoachApp.swift');
+ const fence=read(ios+'StepsObserverRegistrationFence.swift');
+ assert.match(shell,/didFinishLaunchingWithOptions[\s\S]*?StepsHealthObserverScheduler\.shared\.reconcileColdLaunch\(\)/);
+ assert.match(scheduler,/func reconcileColdLaunch\([\s\S]*?StepsActivationTransport\.backgroundEnabled[\s\S]*?fence\.beginStartupCleanup\(\)[\s\S]*?disableBackgroundDelivery\([\s\S]*?fence\.finishStartupCleanup/);
+ assert.match(scheduler,/func start\([\s\S]*?fence\.reserveRegistration\(\)[\s\S]*?HKObserverQuery\(/);
+ assert.match(scheduler,/func disable\([\s\S]*?fence\.beginDisable\([\s\S]*?disableBackgroundDelivery\([\s\S]*?fence\.finishDisable/);
+ assert.match(fence,/case needsCleanup/);
+ assert.match(fence,/success \? \.ready : \.needsCleanup/);
+ assert.doesNotMatch(fence,/import HealthKit|UserDefaults|Keychain/);
+ assert.doesNotMatch(shell,/StepsHealthObserverScheduler[^\n]*\.start\(/);
 });

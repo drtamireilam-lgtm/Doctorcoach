@@ -4,7 +4,24 @@ import WebKit
 import HealthKit
 
 @main struct DoctorCoachApp: App {
-    var body: some Scene { WindowGroup { Wrapper().ignoresSafeArea() } }
+    @UIApplicationDelegateAdaptor(StepsStartupDelegate.self) private var stepsStartup
+    @Environment(\.scenePhase) private var scenePhase
+    var body: some Scene {
+        WindowGroup {
+            Wrapper().ignoresSafeArea().onChange(of:scenePhase) { phase in
+                if phase == .active { StepsHealthObserverScheduler.shared.reconcileColdLaunch() }
+            }
+        }
+    }
+}
+// Process startup, including a potential cold HealthKit wake: reconcile only
+// an old OS subscription on opted-in LAB builds. Never recover a grant or
+// register an observer from app launch.
+@MainActor final class StepsStartupDelegate:NSObject,UIApplicationDelegate {
+    func application(_ application:UIApplication,didFinishLaunchingWithOptions launchOptions:[UIApplication.LaunchOptionsKey:Any]?=nil)->Bool {
+        StepsHealthObserverScheduler.shared.reconcileColdLaunch()
+        return true
+    }
 }
 @MainActor struct Wrapper: UIViewRepresentable {
     func makeCoordinator() -> Bridge { Bridge() }

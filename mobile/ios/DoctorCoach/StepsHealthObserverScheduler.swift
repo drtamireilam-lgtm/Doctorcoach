@@ -10,6 +10,7 @@ import UIKit
     // Mutable registration/Task state is main actor confined. Only live()
     // reads immutable thread-safe authority/consent from the runner.
     final class Registration: @unchecked Sendable {
+        let delivery:StepsObserverRegistrationFence.Ticket
         let vault:StepsGrantVault
         let owner:StepsGrantVault.ExecutionOwner
         let reader:StepsReader
@@ -21,9 +22,9 @@ import UIKit
         fileprivate var disabling=false
         fileprivate var wake:Wake?
         fileprivate var expiry:Task<Void,Never>?
-        fileprivate init(vault:StepsGrantVault,owner:StepsGrantVault.ExecutionOwner,reader:StepsReader,
+        fileprivate init(delivery:StepsObserverRegistrationFence.Ticket,vault:StepsGrantVault,owner:StepsGrantVault.ExecutionOwner,reader:StepsReader,
                          consent:@escaping @Sendable () -> Bool,onOutcome:@escaping (StepsExecutionRunner.Outcome)->Void) {
-            self.vault=vault; self.owner=owner; self.reader=reader; externalConsent=consent; self.onOutcome=onOutcome
+            self.delivery=delivery; self.vault=vault; self.owner=owner; self.reader=reader; externalConsent=consent; self.onOutcome=onOutcome
         }
         func live()->Bool {
             !stopped.isCancelled && externalConsent() && vault.executionOwnerCurrent(owner) && !stopped.isCancelled
@@ -37,7 +38,35 @@ import UIKit
         init(_ completion:StepsObserverCompletion){ self.completion=completion }
     }
     private var registration:Registration?
+    private let fence=StepsObserverRegistrationFence()
+    private var cleanupReader:StepsReader?
     private init(){}
+    // Before requesting a new background grant, the future consent UI
+    // must wait for this independent OS cleanup confirmation. It does not
+    // release the server journal, restore authority, or request access.
+    var cleanupReady:Bool { fence.ready }
+
+    // A previously enabled HealthKit registration can survive process death.
+    // On an explicitly opted-in LAB build, disable only step notifications
+    // before accepting a new registration. No observer query or data read
+    // here. Ordinary builds never invoke the SDK and remain foreground-only.
+    // Repeated launch/active notifications are inert during an outstanding
+    // request. If the OS fails or never responds, stay closed; don't overlap
+    // a new enable with an uncertain or outstanding disable.
+    func reconcileColdLaunch() {
+        guard StepsActivationTransport.backgroundEnabled, registration == nil,
+              HKHealthStore.isHealthDataAvailable(),
+              let exact=fence.beginStartupCleanup() else {return}
+        let reader=StepsReader()
+        cleanupReader=reader
+        reader.store.disableBackgroundDelivery(for:reader.steps) { [weak self] ok,error in
+            let success=ok && error == nil
+            Task { @MainActor in
+                guard let self,self.fence.finishStartupCleanup(exact,success:success) else {return}
+                self.cleanupReader=nil
+            }
+        }
+    }
 
     // A fresh reader/store is dedicated to this registration. The caller
     // retains the returned exact handle and cancels on consent/account loss.
@@ -46,8 +75,8 @@ import UIKit
                onOutcome:@escaping (StepsExecutionRunner.Outcome)->Void)->Registration? {
         guard StepsActivationTransport.backgroundEnabled, registration == nil,
               HKHealthStore.isHealthDataAvailable(), consentCurrent(),
-              vault.executionOwnerCurrent(owner) else {return nil}
-        let active=Registration(vault:vault,owner:owner,reader:StepsReader(),consent:consentCurrent,onOutcome:onOutcome)
+              vault.executionOwnerCurrent(owner),let delivery=fence.reserveRegistration() else {return nil}
+        let active=Registration(delivery:delivery,vault:vault,owner:owner,reader:StepsReader(),consent:consentCurrent,onOutcome:onOutcome)
         registration=active
         let query=HKObserverQuery(sampleType:active.reader.steps,predicate:nil) { [weak self,weak active] _,completion,error in
             let done=StepsObserverCompletion(completion)
@@ -101,13 +130,16 @@ import UIKit
     }
 
     private func disable(_ exact:Registration) {
-        guard registration === exact, !exact.disabling else {return}
+        guard registration === exact, !exact.disabling, fence.beginDisable(exact.delivery) else {return}
         exact.disabling=true
-        exact.reader.store.disableBackgroundDelivery(for:exact.reader.steps) { [weak self,weak exact] _,_ in
+        exact.reader.store.disableBackgroundDelivery(for:exact.reader.steps) { [weak self,weak exact] ok,error in
+            let success=ok && error == nil
             Task { @MainActor in
-                guard let self,let exact,self.registration === exact else {return}
-                // Failure does not restore authority. No query remains; no
-                // claim of confirmed OS deregistration or server release.
+                guard let self,let exact,self.registration === exact,
+                      self.fence.finishDisable(exact.delivery,success:success) else {return}
+                // No query or local authority remains. Failure quarantines
+                // the slot until a later independent cleanup succeeds; no
+                // claim of OS deregistration or server release.
                 self.registration=nil
             }
         }
