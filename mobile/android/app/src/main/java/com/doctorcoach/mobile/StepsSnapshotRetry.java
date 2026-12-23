@@ -91,6 +91,12 @@ final class StepsSnapshotRetry {
     }
     // One native reader per exact ticket. Stale callbacks must never
     // trigger a new query or invalidate a replacement activation.
+    // Identity/phase only: a late callback must not change the clock or
+    // consult protected storage of the current slot.
+    synchronized boolean canCheckRead(Read ticket,boolean claim) {
+        return !closed && ticket!=null && ticket==read && pending==null && flight==null &&
+            (claim ? !readerClaimed : readerClaimed);
+    }
     synchronized boolean claimRead(Read ticket,long wall,long mono) {
         if(ticket==null || ticket!=read || readerClaimed || pending!=null || flight!=null || !live(wall,mono)) return false;
         readerClaimed=true; return true;

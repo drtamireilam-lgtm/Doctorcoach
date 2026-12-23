@@ -3,6 +3,7 @@ package com.doctorcoach.mobile;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Arrays;
+import java.util.List;
 
 /**
  * Single protected, immutable release journal. Persist a new capability BEFORE
@@ -288,9 +289,26 @@ final class StepsGrantVault {
     synchronized boolean checkSnapshotRead(Scope expected,StepsSnapshotRetry pipeline,StepsSnapshotRetry.Read ticket,
             boolean claim,long wall,long mono) throws Exception {
         if(pipeline==null || pipeline!=snapshotRetry || active==null || expected==null ||
-            !expected.digest.equals(active.scope.digest)) return false;
+            !expected.digest.equals(active.scope.digest) || !pipeline.canCheckRead(ticket,claim)) return false;
         if(snapshotRetry(expected,wall,mono)!=pipeline) return false;
         return claim ? pipeline.claimRead(ticket,wall,mono) : pipeline.readLive(ticket,wall,mono);
+    }
+
+    // Stage the exact claimed query under the vault's authority after the
+    // last OS suspension. No stale query can touch a current protected grant.
+    synchronized void completeSnapshotRead(Scope expected,StepsSnapshotRetry pipeline,StepsSnapshotRetry.Read ticket,
+            List<Long> counts,long wall,long mono) throws Exception {
+        if(!checkSnapshotRead(expected,pipeline,ticket,false,wall,mono)) throw invalid();
+        try { pipeline.completeRead(ticket,counts,wall,mono); }
+        finally { if(pipeline.isClosed()) invalidate(); }
+    }
+    // Query cancellation, timeout or lost OS eligibility is release-only now,
+    // without requiring a later lookup. The protected journal is untouched.
+    synchronized void failSnapshotRead(Scope expected,StepsSnapshotRetry pipeline,StepsSnapshotRetry.Read ticket) {
+        if(pipeline==null || pipeline!=snapshotRetry || active==null || expected==null ||
+            !expected.digest.equals(active.scope.digest) || !pipeline.canCheckRead(ticket,false)) return;
+        pipeline.readFailed(ticket);
+        if(pipeline.isClosed()) invalidate();
     }
 
     static final class SnapshotDispatch {

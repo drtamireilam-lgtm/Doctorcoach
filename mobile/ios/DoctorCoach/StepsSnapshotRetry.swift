@@ -82,6 +82,12 @@ final class StepsSnapshotRetry {
     }
     // One native reader per exact ticket. A callback cannot re-open a
     // staged, retired or replacement read.
+    // Identity/phase only; do not advance the clock for a stale callback.
+    func canCheckRead(_ ticket: Read, claim: Bool) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return !closed && read === ticket && pending == nil && flight == nil &&
+            (claim ? !readerClaimed : readerClaimed)
+    }
     func claimRead(_ ticket: Read, wall: Int64, mono: Int64) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard read === ticket, !readerClaimed, pending == nil, flight == nil, live(wall,mono) else { return false }

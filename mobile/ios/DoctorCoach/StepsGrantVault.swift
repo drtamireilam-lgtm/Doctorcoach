@@ -282,10 +282,31 @@ final class StepsGrantVault {
     func checkSnapshotRead(expected: Scope, pipeline: StepsSnapshotRetry, ticket: StepsSnapshotRetry.Read,
                            claim: Bool, wall: Int64, mono: Int64) throws -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard retry === pipeline, let active, expected.digest==active.scope.digest else { return false }
+        guard retry === pipeline, let active, expected.digest==active.scope.digest,
+              pipeline.canCheckRead(ticket,claim:claim) else { return false }
         guard try snapshotRetry(expected:expected,wall:wall,mono:mono) === pipeline else { return false }
         return claim ? pipeline.claimRead(ticket,wall:wall,mono:mono) : pipeline.readLive(ticket,wall:wall,mono:mono)
     }
+    // Stage the exact claimed read under the vault's authority after the
+    // last OS suspension; a stale callback never touches protected storage.
+    func completeSnapshotRead(expected: Scope, pipeline: StepsSnapshotRetry, ticket: StepsSnapshotRetry.Read,
+                              counts: [Int?], wall: Int64, mono: Int64) throws {
+        lock.lock(); defer { lock.unlock() }
+        guard try checkSnapshotRead(expected:expected,pipeline:pipeline,ticket:ticket,claim:false,wall:wall,mono:mono)
+        else { throw Failure.invalid }
+        defer { if pipeline.isClosed() { invalidateLocked() } }
+        try pipeline.completeRead(ticket,counts:counts,wall:wall,mono:mono)
+    }
+    // Cancelled, timed-out or ineligible reads immediately become
+    // release-only. Keep the immutable journal for explicit reconciliation.
+    func failSnapshotRead(expected: Scope, pipeline: StepsSnapshotRetry, ticket: StepsSnapshotRetry.Read) {
+        lock.lock(); defer { lock.unlock() }
+        guard retry === pipeline, let active, expected.digest==active.scope.digest,
+              pipeline.canCheckRead(ticket,claim:false) else { return }
+        pipeline.readFailed(ticket)
+        if pipeline.isClosed() { invalidateLocked() }
+    }
+
     final class SnapshotDispatch: CustomStringConvertible, CustomDebugStringConvertible {
         private var token: String?
         private let originHash: String

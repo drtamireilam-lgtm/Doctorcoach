@@ -10,7 +10,7 @@ test('dormant native reader claims a vault-bound ticket and reads only captured 
    assert.match(body,/checkSnapshotRead/);
    assert.match(body,/ticket\.windows/);
    assert.match(body,/ticket\.queryEnd/);
-   assert.match(body,/completeRead/);
+   assert.match(body,/vault\.completeSnapshotRead/);
    assert.match(body,/noReadableData|NO_READABLE_DATA/);
    assert.doesNotMatch(body,/Instant\.now\(|TimeZone\.current|ZoneId\.systemDefault|requestAuthorization|enableBackgroundDelivery|sendSnapshot|sendStatus|observe\(/);
  }
@@ -73,12 +73,12 @@ test('background captured reads fail closed without OS eligibility and do not ch
  assert.match(kotlin,/HealthPermission\.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND/);
  assert.match(kotlin,/if \(!eligible\(\)\) return abandon\(\)[\s\S]*?client\.aggregate/);
  assert.match(kotlin,/client\.aggregate[\s\S]*?if \(!eligible\(\)\) return abandon\(\)[\s\S]*?counts\.add/);
- assert.match(kotlin,/if \(!eligible\(\)\) return abandon\(\)[\s\S]*?pipeline\.completeRead/);
+ assert.match(kotlin,/if \(!eligible\(\)\) return abandon\(\)[\s\S]*?vault\.completeSnapshotRead/);
  assert.match(kotlin,/if \(eligible\(\) && current\(\)\) CapturedResult\.Status\(value\) else abandon\(\)/);
  assert.match(swift,/MainActor\.run \{ UIApplication\.shared\.isProtectedDataAvailable \}/);
  assert.match(swift,/guard await eligible\(\) else \{ return abandon\(\) \}[\s\S]*?HKStatisticsQuery/);
  assert.match(swift,/HKStatisticsQuery[\s\S]*?guard await eligible\(\) else \{ return abandon\(\) \}[\s\S]*?counts\.append/);
- assert.match(swift,/guard await eligible\(\) else \{ return abandon\(\) \}[\s\S]*?pipeline\.completeRead/);
+ assert.match(swift,/guard await eligible\(\) else \{ return abandon\(\) \}[\s\S]*?vault\.completeSnapshotRead/);
  assert.match(swift,/await eligible\(\) \? \.status\(value\) : abandon\(\)/);
  assert.doesNotMatch(androidForeground,/PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND|StepsBackgroundReadGate/);
  assert.doesNotMatch(iosForeground,/isProtectedDataAvailable/);
@@ -93,4 +93,21 @@ test('Android eligibility probe is fresh, bounded, and exercised by independent 
  assert.match(host,/backgroundEligibilityDoesNotInheritForegroundPermission/);
  assert.match(host,/backgroundEligibilityPropagatesCancellation/);
  assert.match(workflow,/testDebugUnitTest --tests com.doctorcoach.mobile.StepsBoundedReadTest/);
+});
+
+test('native reader completion and abandonment are vault-owned and stale tickets are fenced before storage/clock checks',()=>{
+ for(const [dir,ext,src] of [['../ios/DoctorCoach/','swift',ios],['../android/app/src/main/java/com/doctorcoach/mobile/','java',android]]){
+  const vault=read(dir+'StepsGrantVault.'+ext);
+  const pipeline=read(dir+'StepsSnapshotRetry.'+ext);
+  const method=vault.slice(vault.indexOf('checkSnapshotRead'),vault.indexOf('completeSnapshotRead'));
+  assert.match(method,/pipeline\.canCheckRead[\s\S]*?snapshotRetry\(/);
+  assert.match(pipeline,/canCheckRead[\s\S]*?pending\s*==\s*null|canCheckRead[\s\S]*?pending\s*==\s*nil/);
+  assert.match(src,/vault\.completeSnapshotRead/);
+  assert.match(src,/vault\.failSnapshotRead/);
+  assert.doesNotMatch(src,/pipeline\.(completeRead|readFailed)\(/);
+  const finish=vault.slice(vault.indexOf('completeSnapshotRead'),vault.indexOf('failSnapshotRead'));
+  assert.match(finish,/checkSnapshotRead[\s\S]*?pipeline\.completeRead/);
+  const fail=vault.slice(vault.indexOf('failSnapshotRead'),vault.indexOf('class SnapshotDispatch'));
+  assert.match(fail,/pipeline\.canCheckRead[\s\S]*?pipeline\.readFailed[\s\S]*?pipeline\.isClosed[\s\S]*?invalidate/);
+ }
 });

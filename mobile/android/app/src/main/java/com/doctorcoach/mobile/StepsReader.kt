@@ -98,14 +98,14 @@ class StepsReader(private val context: Context) {
                 vault.checkSnapshotRead(scope, pipeline, ticket, claim,
                     System.currentTimeMillis(), StepsContextHTTP.snapshotMono())
             } catch (cancelled: CancellationException) {
-                if (!claim) pipeline.readFailed(ticket)
+                if (!claim) vault.failSnapshotRead(scope, pipeline, ticket)
                 throw cancelled
             } catch (_: Exception) { false }
         }
         // Do not close the existing reader if this is a duplicate invocation.
         if (!current(true)) return CapturedResult.Abandoned
         fun abandon(): CapturedResult {
-            pipeline.readFailed(ticket)
+            vault.failSnapshotRead(scope, pipeline, ticket)
             return CapturedResult.Abandoned
         }
         // This adapter is reserved for background reads. Foreground syncing
@@ -152,7 +152,7 @@ class StepsReader(private val context: Context) {
             permissionStatus()?.let { return status(it) }
             if (!eligible()) return abandon()
             if (counts.none { it != null }) return status(StepsSnapshotRetry.Status.NO_READABLE_DATA)
-            pipeline.completeRead(ticket, counts, System.currentTimeMillis(), StepsContextHTTP.snapshotMono())
+            vault.completeSnapshotRead(scope, pipeline, ticket, counts, System.currentTimeMillis(), StepsContextHTTP.snapshotMono())
             return CapturedResult.Staged
         } catch (_: StepsBoundedRead.TimedOut) {
             return abandon()

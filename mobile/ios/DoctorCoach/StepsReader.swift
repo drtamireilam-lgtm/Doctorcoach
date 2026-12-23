@@ -124,7 +124,7 @@ extension StepsReader {
         }
         // A duplicate invocation must not close the reader already in progress.
         guard current(true) else { return .abandoned }
-        func abandon() -> CapturedResult { pipeline.readFailed(ticket); return .abandoned }
+        func abandon() -> CapturedResult { vault.failSnapshotRead(expected:scope,pipeline:pipeline,ticket:ticket); return .abandoned }
         // Data protection can change during an SDK query. Defer when the
         // device's protected data is unavailable instead of classifying it
         // as a read denial. This is conservative; unlock/reconciliation is
@@ -168,7 +168,7 @@ extension StepsReader {
             }
             guard await eligible() else { return abandon() }
             guard counts.contains(where: { $0 != nil }) else { return await status(.noReadableData) }
-            try pipeline.completeRead(ticket,counts:counts,wall:wall(),mono:StepsContextHTTP.snapshotMono())
+            try vault.completeSnapshotRead(expected:scope,pipeline:pipeline,ticket:ticket,counts:counts,wall:wall(),mono:StepsContextHTTP.snapshotMono())
             return .staged
         } catch StepsBoundedQuery<Double?>.Failure.timedOut {
             return abandon()

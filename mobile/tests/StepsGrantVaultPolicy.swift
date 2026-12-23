@@ -376,7 +376,14 @@ import CryptoKit
             check(try sv.checkSnapshotRead(expected:owner,pipeline:sq,ticket:sr,claim:false,wall:now,mono:1000))
             var sc=Array<Int?>(repeating:nil,count:sr.windows.count);sc[0]=42
             let journal=sm.bytes
-            try sq.completeRead(sr,counts:sc,wall:now+1,mono:1001)
+            try sv.completeSnapshotRead(expected:owner,pipeline:sq,ticket:sr,counts:sc,wall:now+1,mono:1001)
+            sm.failRead=true
+            check(try !sv.checkSnapshotRead(expected:owner,pipeline:sq,ticket:sr,claim:false,wall:now,mono:1000))
+            check(try !sv.checkSnapshotRead(expected:owner,pipeline:sq,ticket:sr,claim:true,wall:now,mono:1000))
+            sv.failSnapshotRead(expected:owner,pipeline:sq,ticket:sr)
+            denied { try sv.completeSnapshotRead(expected:owner,pipeline:sq,ticket:sr,counts:sc,wall:now+1,mono:1001) }
+            sm.failRead=false
+            check(try sv.load(expected:owner,now:now+1) != nil)
             let sa=sq.beginAttempt(wall:now+1,mono:1001)!
             denied { _=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:sq,attempt:sa,origin:otherOrigin,wall:now+1,mono:1001) }
             let wire=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:sq,attempt:sa,origin:origin,wall:now+1,mono:1001)
@@ -467,6 +474,49 @@ import CryptoKit
             let restartRetry=StepsGrantVault(storage:sm)
             check(try restartRetry.snapshotRetry(expected:owner,wall:now,mono:1000)==nil && restartRetry.prepareRelease(origin:origin) != nil)
             try release(restartRetry)
+        }
+        // Captured OS read completion and failure are now vault-owned.
+        do {
+            let rm=Memory(), rv=StepsGrantVault(storage:rm), zone=TimeZone(identifier:"Asia/Jerusalem")!
+            let grant=try start(rv,1,now,true)
+            try finish(rv,grant,false,issue(grant,2,now+60000),now)
+            let q=try rv.snapshotRetry(expected:owner,wall:now,mono:1000)!
+            let old=try q.beginRead(zone:zone,wall:now,mono:1000)
+            var counts=Array<Int?>(repeating:nil,count:old.windows.count); counts[0]=42; counts[1]=0
+            denied { try rv.completeSnapshotRead(expected:owner,pipeline:q,ticket:old,counts:counts,wall:now,mono:1000) }
+            check(try rv.checkSnapshotRead(expected:owner,pipeline:q,ticket:old,claim:true,wall:now,mono:1000))
+            try rv.completeSnapshotRead(expected:owner,pipeline:q,ticket:old,counts:counts,wall:now,mono:1000)
+            let sent=q.beginAttempt(wall:now,mono:1000)!
+            _=try rv.authorizeSnapshotDispatch(expected:owner,pipeline:q,attempt:sent,origin:origin,wall:now,mono:1000)
+            try rv.acknowledgeSnapshot(expected:owner,pipeline:q,attempt:sent,response:Data(#"{"revision":4}"#.utf8),wall:now,mono:1000)
+            let next=try q.beginRead(zone:zone,wall:now+1,mono:1001)
+            check(try rv.checkSnapshotRead(expected:owner,pipeline:q,ticket:next,claim:true,wall:now+1,mono:1001))
+            let journal=rm.bytes; rm.failRead=true
+            check(try !rv.checkSnapshotRead(expected:owner,pipeline:q,ticket:old,claim:false,wall:now,mono:1000))
+            check(try !rv.checkSnapshotRead(expected:owner,pipeline:q,ticket:next,claim:true,wall:now+999999,mono:999999))
+            denied { try rv.completeSnapshotRead(expected:owner,pipeline:q,ticket:old,counts:counts,wall:now,mono:1000) }
+            rv.failSnapshotRead(expected:owner,pipeline:q,ticket:old)
+            rv.failSnapshotRead(expected:other,pipeline:q,ticket:next)
+            rm.failRead=false
+            check(try rv.checkSnapshotRead(expected:owner,pipeline:q,ticket:next,claim:false,wall:now+1,mono:1001))
+            rv.failSnapshotRead(expected:owner,pipeline:q,ticket:next)
+            check(try q.isClosed() && rv.load(expected:owner,now:now+1)==nil)
+            check(try rv.prepareRelease(origin:origin) != nil && rm.bytes==journal)
+            try release(rv)
+            for storageFailure in [true,false] {
+                let g=try start(rv,1,now,true)
+                try finish(rv,g,false,issue(g,2,now+60000),now)
+                let fresh=try rv.snapshotRetry(expected:owner,wall:now,mono:1000)!
+                let ticket=try fresh.beginRead(zone:zone,wall:now,mono:1000)
+                check(try rv.checkSnapshotRead(expected:owner,pipeline:fresh,ticket:ticket,claim:true,wall:now,mono:1000))
+                let saved=rm.bytes; rm.failRead=storageFailure
+                denied { try rv.completeSnapshotRead(expected:owner,pipeline:fresh,ticket:ticket,counts:storageFailure ? counts : [],wall:now,mono:1000) }
+                rm.failRead=false
+                check(fresh.isClosed() && fresh.beginAttempt(wall:now,mono:1000)==nil)
+                check(try rv.load(expected:owner,now:now)==nil && rv.prepareRelease(origin:origin) != nil)
+                check(rm.bytes==saved)
+                try release(rv)
+            }
         }
         print("Synthetic Swift release-journal policy: \(checks) assertions passed")
     }

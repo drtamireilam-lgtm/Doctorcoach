@@ -133,7 +133,16 @@ public final class StepsGrantVaultPolicy {
         check(v.checkSnapshotRead(owner,q,read,false,NOW,1000));
         var counts=new java.util.ArrayList<Long>(java.util.Collections.nCopies(read.windows.size(),null));
         counts.set(0,42L);
-        var journal=m.bytes.clone(); q.completeRead(read,counts,NOW+1,1001);
+        var journal=m.bytes.clone(); v.completeSnapshotRead(owner,q,read,counts,NOW+1,1001);
+        // A late reader callback after staging must not even inspect storage
+        // or advance/roll back the clock of the valid pending snapshot.
+        m.failRead=true;
+        check(!v.checkSnapshotRead(owner,q,read,false,NOW,1000));
+        check(!v.checkSnapshotRead(owner,q,read,true,NOW,1000));
+        v.failSnapshotRead(owner,q,read);
+        denied(()->v.completeSnapshotRead(owner,q,read,counts,NOW+1,1001));
+        m.failRead=false;
+        check(v.load(owner,NOW+1)!=null);
         var a=q.beginAttempt(NOW+1,1001);
         denied(()->v.authorizeSnapshotDispatch(owner,q,a,OTHER,NOW+1,1001));
         var wire=v.authorizeSnapshotDispatch(owner,q,a,ORIGIN,NOW+1,1001);
@@ -234,6 +243,57 @@ public final class StepsGrantVaultPolicy {
         var restart=new StepsGrantVault(m);
         check(restart.snapshotRetry(owner,NOW,1000)==null && restart.prepareRelease(ORIGIN)!=null);
         release(restart);
+    }
+    static void capturedReadCompletionPolicy() throws Exception {
+        var m=new Memory(); var v=new StepsGrantVault(m);
+        var owner=scope(ORIGIN,"synthetic-owner",StepsClaimCodec.sha256(COOKIE),CONNECTION,GENERATION);
+        var other=scope(ORIGIN,"other",StepsClaimCodec.sha256(COOKIE),CONNECTION,GENERATION);
+        var zone=java.time.ZoneId.of("Asia/Jerusalem");
+        var grant=start(v,1,NOW,true,false);
+        finish(v,grant,false,issue(grant,2,NOW+60000,NOW),NOW);
+        var q=v.snapshotRetry(owner,NOW,1000);
+        var old=q.beginRead(zone,NOW,1000);
+        var counts=new java.util.ArrayList<Long>(java.util.Collections.nCopies(old.windows.size(),null));
+        counts.set(0,42L); counts.set(1,0L);
+        denied(()->v.completeSnapshotRead(owner,q,old,counts,NOW,1000)); // not claimed
+        check(v.checkSnapshotRead(owner,q,old,true,NOW,1000));
+        v.completeSnapshotRead(owner,q,old,counts,NOW,1000);
+        var sent=q.beginAttempt(NOW,1000);
+        v.authorizeSnapshotDispatch(owner,q,sent,ORIGIN,NOW,1000);
+        v.acknowledgeSnapshot(owner,q,sent,bytes("{\"revision\":4}"),NOW,1000);
+        var next=q.beginRead(zone,NOW+1,1001);
+        check(v.checkSnapshotRead(owner,q,next,true,NOW+1,1001));
+        var journal=m.bytes.clone();
+        m.failRead=true;
+        // Earlier ticket of the SAME activation; duplicate claim or old
+        // completion cannot cause storage/clock failure of the successor.
+        check(!v.checkSnapshotRead(owner,q,old,false,NOW,1000));
+        check(!v.checkSnapshotRead(owner,q,next,true,NOW+999999,999999));
+        denied(()->v.completeSnapshotRead(owner,q,old,counts,NOW,1000));
+        v.failSnapshotRead(owner,q,old); v.failSnapshotRead(other,q,next);
+        m.failRead=false;
+        check(v.checkSnapshotRead(owner,q,next,false,NOW+1,1001));
+        v.failSnapshotRead(owner,q,next);
+        check(q.isClosed() && v.load(owner,NOW+1)==null);
+        check(v.prepareRelease(ORIGIN)!=null && java.util.Arrays.equals(m.bytes,journal));
+        release(v);
+        // Current claimed read with unavailable storage or invalid counts
+        // is immediately release-only (no polling and no pending health body).
+        for(boolean storageFailure:new boolean[]{true,false}) {
+            var g=start(v,1,NOW,true,false);
+            finish(v,g,false,issue(g,2,NOW+60000,NOW),NOW);
+            var fresh=v.snapshotRetry(owner,NOW,1000);
+            var ticket=fresh.beginRead(zone,NOW,1000);
+            check(v.checkSnapshotRead(owner,fresh,ticket,true,NOW,1000));
+            var freshJournal=m.bytes.clone(); m.failRead=storageFailure;
+            var bad=storageFailure?counts:java.util.Collections.<Long>emptyList();
+            denied(()->v.completeSnapshotRead(owner,fresh,ticket,bad,NOW,1000));
+            m.failRead=false;
+            check(fresh.isClosed() && fresh.beginAttempt(NOW,1000)==null);
+            check(v.load(owner,NOW)==null && v.prepareRelease(ORIGIN)!=null);
+            check(java.util.Arrays.equals(m.bytes,freshJournal));
+            release(v);
+        }
     }
     static void boundIssuePolicy() throws Exception {
         Memory memory=new Memory();
@@ -531,6 +591,7 @@ public final class StepsGrantVaultPolicy {
             release(concurrent);
         }
         snapshotLifecyclePolicy();
+        capturedReadCompletionPolicy();
         boundIssuePolicy();
         recoveryLeasePolicy();
         System.out.println("Synthetic JVM release-journal policy: "+checks+" assertions passed");
