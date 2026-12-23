@@ -22,6 +22,7 @@ final class StepsGrantVault {
     private var recovery: Recovery?
     private var retry: StepsSnapshotRetry?
     private var executionOwner: ExecutionOwner?
+    private var executionTask: ExecutionTask?
     private var receivedAt: Int64 = 0
     private var expiresAt: Int64 = 0
     private var lastReadAt: Int64 = 0
@@ -357,6 +358,78 @@ final class StepsGrantVault {
         if executionOwnerCurrent(owner) { invalidateLocked() }
     }
 
+    // One OS wake owns a single read/send or the pending retry. The
+    // scheduler supplies a unique root and cancels it AND its Task on stop.
+    final class ExecutionTask {
+        fileprivate let owner: ExecutionOwner
+        fileprivate let root: StepsContextCancellation
+        let lease=StepsContextCancellation.ExecutionLease()
+        fileprivate var workTaken=false, readIssued=false, sendTaken=false
+        fileprivate init(_ owner: ExecutionOwner,_ root: StepsContextCancellation) {
+            self.owner=owner; self.root=root
+        }
+    }
+    enum ExecutionWork {
+        case read(StepsSnapshotRetry.Read), send(StepsSnapshotRetry.Attempt), wait
+    }
+    func beginExecutionTask(_ owner: ExecutionOwner,root: StepsContextCancellation,wall: Int64,mono: Int64) throws -> ExecutionTask? {
+        lock.lock(); defer { lock.unlock() }
+        guard executionOwnerCurrent(owner), executionTask == nil else { return nil }
+        let sequence=StepsContextCancellation.Sequence(root:root)
+        guard sequence.isActive,
+              try snapshotRetry(expected:owner.scope,wall:wall,mono:mono) === owner.pipeline,
+              owner.pipeline.taskQuiescent() else { return nil }
+        let task=ExecutionTask(owner,root)
+        executionTask=task
+        guard sequence.arm({ [weak self,weak task] in if let task { self?.stopExecutionTask(task) } }),
+              executionTaskCurrent(task) else { stopExecutionTask(task); return nil }
+        return task
+    }
+    func executionTaskCurrent(_ task: ExecutionTask) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return executionTask === task && !task.root.isCancelled && !task.lease.isCancelled && executionOwnerCurrent(task.owner)
+    }
+    func takeExecutionWork(_ task: ExecutionTask,zone: TimeZone,wall: Int64,mono: Int64) throws -> ExecutionWork {
+        lock.lock(); defer { lock.unlock() }
+        guard executionTaskCurrent(task), !task.workTaken else { throw Failure.invalid }
+        task.workTaken=true
+        let p=task.owner.pipeline
+        do {
+            guard try snapshotRetry(expected:task.owner.scope,wall:wall,mono:mono) === p else { throw Failure.invalid }
+            if p.hasStagedSnapshot() {
+                task.sendTaken=true
+                if let attempt=p.beginAttempt(wall:wall,mono:mono) { return .send(attempt) }
+                return .wait // retain exact bytes during backoff
+            }
+            task.readIssued=true
+            return .read(try p.beginRead(zone:zone,wall:wall,mono:mono))
+        } catch { stopExecutionTask(task); throw Failure.invalid }
+    }
+    func takeExecutionSend(_ task: ExecutionTask,wall: Int64,mono: Int64) throws -> StepsSnapshotRetry.Attempt {
+        lock.lock(); defer { lock.unlock() }
+        guard executionTaskCurrent(task), task.readIssued, !task.sendTaken else { throw Failure.invalid }
+        task.sendTaken=true
+        let p=task.owner.pipeline
+        do {
+            guard try snapshotRetry(expected:task.owner.scope,wall:wall,mono:mono) === p,
+                  p.hasStagedSnapshot(), let attempt=p.beginAttempt(wall:wall,mono:mono) else { throw Failure.invalid }
+            return attempt
+        } catch { stopExecutionTask(task); throw Failure.invalid }
+    }
+    func finishExecutionTask(_ task: ExecutionTask) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard executionTask === task else { return false }
+        // A successful send closes its lease; ACK or staged retry is safe.
+        guard !task.root.isCancelled, executionOwnerCurrent(task.owner),task.owner.pipeline.taskQuiescent()
+        else { invalidateLocked(); return false }
+        executionTask=nil; task.lease.cancel()
+        return true
+    }
+    func stopExecutionTask(_ task: ExecutionTask) {
+        lock.lock(); defer { lock.unlock() }
+        if executionTask === task { invalidateLocked() }
+    }
+
     // Reject a stale pipeline identity before evaluating the active grant.
     // An obsolete read must not invalidate a replacement activation.
     func checkSnapshotRead(expected: Scope, pipeline: StepsSnapshotRetry, ticket: StepsSnapshotRetry.Read,
@@ -489,7 +562,9 @@ final class StepsGrantVault {
         if pending === ticket || active === ticket { invalidateLocked() }
     }
     private func invalidateLocked() {
+        let task=executionTask; executionTask=nil
         retry?.close(); retry=nil; executionOwner=nil; pending=nil; active=nil
+        task?.lease.cancel()
     }
     // Only trusted native lifecycle uses the configured build origin. Restart
     // has no active/pending memory and can only obtain exact release authority.

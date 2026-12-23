@@ -26,6 +26,7 @@ final class StepsGrantVault {
     private Recovery recovery;
     private StepsSnapshotRetry snapshotRetry;
     private ExecutionOwner executionOwner;
+    private ExecutionTask executionTask;
     private long receivedAt, expiresAt, lastReadAt;
 
     StepsGrantVault(Storage storage) { this.storage=storage; }
@@ -365,6 +366,84 @@ final class StepsGrantVault {
         if(executionOwnerCurrent(owner)) invalidate();
     }
 
+    // One actual OS wake owns a single read/send (or a pending retry).
+    // A scheduler must give each wake a fresh root and cancel it AND its
+    // coroutine on OS stop/expiration. The root is never shared with issuance.
+    static final class ExecutionTask {
+        private final ExecutionOwner owner;
+        private final StepsContextCancellation root;
+        final StepsContextCancellation.ExecutionLease lease=new StepsContextCancellation.ExecutionLease();
+        private boolean workTaken, readIssued, sendTaken;
+        private ExecutionTask(ExecutionOwner owner,StepsContextCancellation root) {
+            this.owner=owner; this.root=root;
+        }
+        @Override public String toString() { return "Steps execution task (redacted)"; }
+    }
+    static final class ExecutionWork {
+        final StepsSnapshotRetry.Read read;
+        final StepsSnapshotRetry.Attempt attempt;
+        private ExecutionWork(StepsSnapshotRetry.Read read,StepsSnapshotRetry.Attempt attempt) {
+            this.read=read; this.attempt=attempt;
+        }
+    }
+    synchronized ExecutionTask beginExecutionTask(ExecutionOwner owner,StepsContextCancellation root,long wall,long mono) throws Exception {
+        // Reject duplicate/stale callbacks before any clock or storage access.
+        if(!executionOwnerCurrent(owner) || executionTask!=null || root==null) return null;
+        var sequence=new StepsContextCancellation.Sequence(root);
+        if(!sequence.isActive()) return null; // already cancelled or reused root
+        if(snapshotRetry(owner.scope,wall,mono)!=owner.pipeline || !owner.pipeline.taskQuiescent()) return null;
+        var task=new ExecutionTask(owner,root);
+        executionTask=task;
+        if(!sequence.arm(()->stopExecutionTask(task)) || !executionTaskCurrent(task)) {
+            stopExecutionTask(task); return null;
+        }
+        return task;
+    }
+    synchronized boolean executionTaskCurrent(ExecutionTask task) {
+        return task!=null && executionTask==task && !task.root.isCancelled() &&
+            !task.lease.isCancelled() && executionOwnerCurrent(task.owner);
+    }
+    synchronized ExecutionWork takeExecutionWork(ExecutionTask task,java.time.ZoneId zone,long wall,long mono) throws Exception {
+        if(!executionTaskCurrent(task) || task.workTaken) throw invalid();
+        task.workTaken=true;
+        var p=task.owner.pipeline;
+        try {
+            if(snapshotRetry(task.owner.scope,wall,mono)!=p) throw invalid();
+            // Do not replace staged bytes or increment revision while waiting.
+            if(p.hasStagedSnapshot()) {
+                task.sendTaken=true;
+                return new ExecutionWork(null,p.beginAttempt(wall,mono)); // null = backoff
+            }
+            task.readIssued=true;
+            return new ExecutionWork(p.beginRead(zone,wall,mono),null);
+        } catch(Exception e) { stopExecutionTask(task); throw e; }
+    }
+    synchronized StepsSnapshotRetry.Attempt takeExecutionSend(ExecutionTask task,long wall,long mono) throws Exception {
+        if(!executionTaskCurrent(task) || !task.readIssued || task.sendTaken) throw invalid();
+        task.sendTaken=true;
+        var p=task.owner.pipeline;
+        try {
+            if(snapshotRetry(task.owner.scope,wall,mono)!=p || !p.hasStagedSnapshot()) throw invalid();
+            var attempt=p.beginAttempt(wall,mono);
+            if(attempt==null) throw invalid();
+            return attempt;
+        } catch(Exception e) { stopExecutionTask(task); throw e; }
+    }
+    synchronized boolean finishExecutionTask(ExecutionTask task) {
+        if(task==null || executionTask!=task) return false;
+        // Normal ACK/retry can have closed the one-use send lease. An
+        // incomplete read/send or OS stop is not normal completion.
+        if(task.root.isCancelled() || !executionOwnerCurrent(task.owner) || !task.owner.pipeline.taskQuiescent()) {
+            invalidate(); return false;
+        }
+        executionTask=null;
+        task.lease.cancel();
+        return true;
+    }
+    synchronized void stopExecutionTask(ExecutionTask task) {
+        if(task!=null && executionTask==task) invalidate();
+    }
+
     // Identity first: a suspended OS callback from an old activation cannot
     // cause the existing scope-mismatch path to invalidate a replacement.
     synchronized boolean checkSnapshotRead(Scope expected,StepsSnapshotRetry pipeline,StepsSnapshotRetry.Read ticket,
@@ -484,8 +563,10 @@ final class StepsGrantVault {
     // Immediate local authority kill. No deletion and no assertion of remote
     // revocation. An old asynchronous callback must use the ticket-specific form.
     synchronized void invalidate() {
+        var task=executionTask; executionTask=null;
         if(snapshotRetry!=null) snapshotRetry.close();
         snapshotRetry=null; executionOwner=null; pending=null; active=null;
+        if(task!=null) task.lease.cancel();
     }
     private synchronized void invalidate(Activation ticket) {
         if(ticket!=null&&(pending==ticket||active==ticket)) invalidate();

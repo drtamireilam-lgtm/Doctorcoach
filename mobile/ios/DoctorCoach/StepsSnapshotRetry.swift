@@ -63,6 +63,15 @@ final class StepsSnapshotRetry {
         lock.lock(); defer { lock.unlock() }
         return live(wall,mono)
     }
+    // A wake resumes only an idle pipeline or the exact staged retry.
+    func taskQuiescent() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return !closed && flight == nil && (read == nil || pending != nil)
+    }
+    func hasStagedSnapshot() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return !closed && pending != nil && flight == nil
+    }
     func beginRead(zone: TimeZone, wall: Int64, mono: Int64) throws -> Read {
         lock.lock(); defer { lock.unlock() }
         guard live(wall,mono), read == nil, revision < 2147483647 else { throw Failure.invalid }

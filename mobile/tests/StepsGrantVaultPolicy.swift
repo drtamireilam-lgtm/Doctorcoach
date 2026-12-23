@@ -677,6 +677,103 @@ import CryptoKit
             check(try ev.prepareRelease(origin:origin) != nil)
             try release(ev)
         }
+        // Exact one-wake composition: preserve retry bytes, not the read
+        // ticket or send lease, and reject late OS callbacks.
+        do {
+            let tm=Memory(), tv=StepsGrantVault(storage:tm)
+            let c=try legacyContext(1,false), zone=TimeZone(identifier:"Asia/Jerusalem")!
+            let review=try tv.reviewBackground(c,mono:1000)
+            let grant=try startBackground(tv,1,now,false,review)
+            try finish(tv,grant,false,issue(grant,2,now+60000),now)
+            let execution=try tv.claimExecutionOwner(grant.issue,wall:now,mono:1000)!
+            let deadRoot=StepsContextCancellation(); deadRoot.cancel()
+            tm.failRead=true
+            check(try tv.beginExecutionTask(execution,root:deadRoot,wall:now+999999,mono:999999)==nil)
+            tm.failRead=false
+            check(tv.executionOwnerCurrent(execution))
+            let root=StepsContextCancellation()
+            let task=try tv.beginExecutionTask(execution,root:root,wall:now,mono:1000)!
+            check(tv.executionTaskCurrent(task))
+            tm.failRead=true
+            check(try tv.beginExecutionTask(execution,root:StepsContextCancellation(),wall:now+999999,mono:999999)==nil)
+            tm.failRead=false
+            guard case .read(let read)=try tv.takeExecutionWork(task,zone:zone,wall:now,mono:1000) else { fatalError("expected read") }
+            denied { _=try tv.takeExecutionWork(task,zone:zone,wall:now+999999,mono:999999) }
+            check(try tv.checkSnapshotRead(expected:execution.scope,pipeline:execution.pipeline,ticket:read,claim:true,wall:now,mono:1000))
+            var counts=[Int?](repeating:nil,count:read.windows.count); counts[0]=7
+            try tv.completeSnapshotRead(expected:execution.scope,pipeline:execution.pipeline,ticket:read,counts:counts,wall:now,mono:1000)
+            let attempt=try tv.takeExecutionSend(task,wall:now,mono:1000)
+            let dispatch=try tv.authorizeSnapshotDispatch(expected:execution.scope,pipeline:execution.pipeline,attempt:attempt,origin:origin,wall:now,mono:1000)
+            check(task.lease.bind(attempt.cancellation))
+            denied { _=try tv.takeExecutionSend(task,wall:now+999999,mono:999999) }
+            try tv.retrySnapshot(expected:execution.scope,pipeline:execution.pipeline,attempt:attempt,wall:now,mono:1000)
+            task.lease.cancel()
+            check(tv.finishExecutionTask(task) && tv.executionOwnerCurrent(execution))
+            check(try tv.beginExecutionTask(execution,root:root,wall:now+999999,mono:999999)==nil)
+            let earlyRoot=StepsContextCancellation()
+            let early=try tv.beginExecutionTask(execution,root:earlyRoot,wall:now+1,mono:1001)!
+            guard case .wait=try tv.takeExecutionWork(early,zone:zone,wall:now+1,mono:1001) else { fatalError("expected retry delay") }
+            check(tv.finishExecutionTask(early))
+            let nextRoot=StepsContextCancellation()
+            let next=try tv.beginExecutionTask(execution,root:nextRoot,wall:now+5000,mono:6000)!
+            root.cancel(); earlyRoot.cancel(); tv.stopExecutionTask(task)
+            check(tv.executionTaskCurrent(next))
+            guard case .send(let retry)=try tv.takeExecutionWork(next,zone:zone,wall:now+5000,mono:6000) else { fatalError("expected retry") }
+            check(retry.revision==attempt.revision)
+            let retryDispatch=try tv.authorizeSnapshotDispatch(expected:execution.scope,pipeline:execution.pipeline,attempt:retry,origin:origin,wall:now+5000,mono:6000)
+            check(dispatch.body==retryDispatch.body && next.lease.bind(retry.cancellation))
+            try tv.acknowledgeSnapshot(expected:execution.scope,pipeline:execution.pipeline,attempt:retry,response:Data(#"{"revision":4}"#.utf8),wall:now+5000,mono:6000)
+            next.lease.cancel()
+            check(tv.finishExecutionTask(next) && tv.executionOwnerCurrent(execution))
+            let doneRoot=StepsContextCancellation()
+            let done=try tv.beginExecutionTask(execution,root:doneRoot,wall:now+5001,mono:6001)!
+            guard case .read(let fresh)=try tv.takeExecutionWork(done,zone:zone,wall:now+5001,mono:6001) else { fatalError("expected new read") }
+            check(fresh.revision==5)
+            let journal=tm.bytes
+            check(!tv.finishExecutionTask(done) && !tv.executionOwnerCurrent(execution))
+            check(done.lease.isCancelled && tm.bytes==journal)
+            check(try tv.prepareRelease(origin:origin) != nil)
+            try release(tv)
+
+            let secondReview=try tv.reviewBackground(c,mono:1000)
+            let second=try startBackground(tv,1,now,false,secondReview)
+            try finish(tv,second,false,issue(second,2,now+60000),now)
+            let successor=try tv.claimExecutionOwner(second.issue,wall:now,mono:1000)!
+            let liveRoot=StepsContextCancellation()
+            let active=try tv.beginExecutionTask(successor,root:liveRoot,wall:now,mono:1000)!
+            doneRoot.cancel(); nextRoot.cancel()
+            check(tv.executionTaskCurrent(active))
+            guard case .read(let secondRead)=try tv.takeExecutionWork(active,zone:zone,wall:now,mono:1000) else { fatalError("expected read") }
+            check(try tv.checkSnapshotRead(expected:successor.scope,pipeline:successor.pipeline,ticket:secondRead,claim:true,wall:now,mono:1000))
+            try tv.completeSnapshotRead(expected:successor.scope,pipeline:successor.pipeline,ticket:secondRead,counts:counts,wall:now,mono:1000)
+            let sending=try tv.takeExecutionSend(active,wall:now,mono:1000)
+            _=try tv.authorizeSnapshotDispatch(expected:successor.scope,pipeline:successor.pipeline,attempt:sending,origin:origin,wall:now,mono:1000)
+            check(active.lease.bind(sending.cancellation))
+            liveRoot.cancel()
+            check(sending.cancellation.isCancelled && active.lease.isCancelled && !tv.executionOwnerCurrent(successor))
+            check(try !tv.finishExecutionTask(active) && tv.prepareRelease(origin:origin) != nil)
+            try release(tv)
+            let expiryReview=try tv.reviewBackground(c,mono:1000)
+            let expiryGrant=try startBackground(tv,1,now,false,expiryReview)
+            try finish(tv,expiryGrant,false,issue(expiryGrant,2,now+100),now)
+            let expiring=try tv.claimExecutionOwner(expiryGrant.issue,wall:now,mono:1000)!
+            check(try tv.beginExecutionTask(expiring,root:StepsContextCancellation(),wall:now+100,mono:1100)==nil)
+            check(try !tv.executionOwnerCurrent(expiring) && tv.prepareRelease(origin:origin) != nil)
+            try release(tv)
+            let statusReview=try tv.reviewBackground(c,mono:1000)
+            let statusGrant=try startBackground(tv,1,now,false,statusReview)
+            try finish(tv,statusGrant,false,issue(statusGrant,2,now+60000),now)
+            let statusOwner=try tv.claimExecutionOwner(statusGrant.issue,wall:now,mono:1000)!
+            let statusTask=try tv.beginExecutionTask(statusOwner,root:StepsContextCancellation(),wall:now,mono:1000)!
+            guard case .read(let statusRead)=try tv.takeExecutionWork(statusTask,zone:zone,wall:now,mono:1000) else { fatalError("expected status read") }
+            check(try tv.checkSnapshotRead(expected:statusOwner.scope,pipeline:statusOwner.pipeline,ticket:statusRead,claim:true,wall:now,mono:1000))
+            let terminal=try tv.prepareSnapshotStatus(expected:statusOwner.scope,pipeline:statusOwner.pipeline,ticket:statusRead,status:.noReadableData,wall:now,mono:1000)
+            check(statusTask.lease.bind(terminal.cancellation))
+            _=try tv.authorizeSnapshotDispatch(expected:statusOwner.scope,pipeline:statusOwner.pipeline,attempt:terminal,origin:origin,wall:now,mono:1000)
+            try tv.acknowledgeSnapshot(expected:statusOwner.scope,pipeline:statusOwner.pipeline,attempt:terminal,response:Data(#"{"revoked":true}"#.utf8),wall:now,mono:1000)
+            check(try !tv.executionOwnerCurrent(statusOwner) && statusTask.lease.isCancelled && tv.prepareRelease(origin:origin) != nil)
+            try release(tv)
+        }
         print("Synthetic Swift release-journal policy: \(checks) assertions passed")
     }
 }

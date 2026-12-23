@@ -68,6 +68,10 @@ final class StepsSnapshotRetry {
         lastWall=wall; lastMono=mono; return true;
     }
     synchronized boolean usable(long wall, long mono) { return live(wall,mono); }
+    // A wake can resume only an idle pipeline or the exact staged retry.
+    // A read or dispatched attempt still in flight is never handed to another wake.
+    synchronized boolean taskQuiescent() { return !closed && flight==null && (read==null || pending!=null); }
+    synchronized boolean hasStagedSnapshot() { return !closed && pending!=null && flight==null; }
     synchronized Read beginRead(ZoneId zone,long wall,long mono) {
         if (!live(wall,mono) || read!=null || revision==Integer.MAX_VALUE) throw invalid();
         // Capture query window/time and next revision together BEFORE reading OS data.
