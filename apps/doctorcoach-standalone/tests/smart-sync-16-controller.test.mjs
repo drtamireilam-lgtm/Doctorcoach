@@ -2127,12 +2127,14 @@ for(const newer of [false,true])test('discard waits for the effort blur write an
  assert.equal(s.state.writes,0);
 });
 
+for(const failure of ['temporary draft lock contention','aborted draft transaction'])
 for(const retry of ['edit','discard','save','foreign edit','foreign discard','foreign save']){
- test('recovered manual load after temporary draft lock contention: '+retry,async t=>{
+ test('recovered manual load after '+failure+': '+retry,async t=>{
   const s=await server(t),storage=device();
-  let stored;
+  let stored,abort=false;
   storage.loadWorkoutDrafts=async()=>stored?[structuredClone(stored)]:[];
   storage.rememberWorkoutDraft=async(record,expected)=>{
+   if(abort)throw new DOMException('Device write interrupted','AbortError');
    if(stored&&stored.revision!==expected)return false;
    stored=structuredClone(record);
    return true;
@@ -2153,16 +2155,21 @@ for(const retry of ['edit','discard','save','foreign edit','foreign discard','fo
   assert.equal(view().recoverSetDraft(item,1).fields.weight,97);
   s.state.offline=true;
   await view().refresh();
-  await navigator.locks.request('dc-workout-drafts:'+session.id,async()=>{
+  const interrupted=async()=>{
    assert.equal(await edit(9),false);
    assert.equal(await edit(98),false);
-   if(retry==='discard')assert.equal(await view().discardSetDraft(item,1),false);
+   if(!abort&&retry==='discard')assert.equal(await view().discardSetDraft(item,1),false);
    if(retry==='save'){
     assert.equal(await view().patch(action(1,98)),null);
     assert.equal(storage.records.size,0);
    }
    assert.equal(stored.fields.weight,97);
-  });
+  };
+  if(failure==='aborted draft transaction'){
+   abort=true;
+   await interrupted();
+   abort=false;
+  }else await navigator.locks.request('dc-workout-drafts:'+session.id,interrupted);
   const foreign=retry.startsWith('foreign');
   if(foreign)stored={...stored,revision:randomUUID(),fields:{...stored.fields,weight:88}};
   if(retry.endsWith('edit'))assert.equal(await edit(98.5),!foreign);
@@ -2264,3 +2271,46 @@ for(const variant of ['discard','replace','during load check','read error']){
   assert.equal(saved.items[0].results[2].weight,20);
  });
 }
+
+test('a later keystroke already queued when the previous transaction aborts retains the last stored revision',{timeout:5000},async t=>{
+ const s=await server(t),storage=device(),started=Promise.withResolvers(),waiting=Promise.withResolvers(),release=Promise.withResolvers();
+ let stored;
+ storage.loadWorkoutDrafts=async()=>stored?[stored]:[];
+ storage.rememberWorkoutDraft=async(record,expected)=>{
+  if(record.fields.weight===98){
+   started.resolve();
+   await waiting.promise;
+   throw new DOMException('Device write interrupted','AbortError');
+  }
+  if(record.fields.weight===98.5){waiting.resolve();await release.promise;}
+  if(stored&&stored.revision!==expected)return false;
+  stored=record;
+  return true;
+ };
+ const view=mount(s,storage);
+ await view().refresh();
+ const item=view().feed.active.items[0],base={...item.results[0],targetRpe:8};
+ const edit=weight=>view().rememberSetDraft(item,0,{...base,weight,weightSource:'manual'},base);
+ assert.ok(await edit(97));
+ const aborted=edit(98);
+ await started.promise;
+ const next=edit(98.5);
+ assert.equal(await aborted,false);
+ release.resolve();
+ assert.equal(await next,true);
+ await view().refresh();
+ assert.equal(view().recoverSetDraft(item,0).fields.weight,98.5);
+ assert.equal(s.state.writes,0);
+});
+
+test('missing device draft storage still permits repeated input and an online save',async t=>{
+ const s=await server(t),storage=device();
+ storage.rememberWorkoutDraft=async()=>{throw Error('Storage unavailable');};
+ const view=mount(s,storage);
+ await view().refresh();
+ const item=view().feed.active.items[0],base={...item.results[0],targetRpe:8};
+ for(const weight of [9,98])assert.equal(await view().rememberSetDraft(item,0,{...base,weight,weightSource:'manual'},base),false);
+ assert.ok(await view().patch(action(0,98)));
+ assert.equal(s.state.writes,1);
+ assert.equal(view().feed.active.items[0].results[0].weight,98);
+});

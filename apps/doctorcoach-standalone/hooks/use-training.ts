@@ -199,10 +199,10 @@ export function useTraining() {
   const currentServer=useRef<{ownerId?:string;session:TrainingSession|null;access?:WorkoutAccess}>({session:null});
   const [cachedDrafts,setCachedDrafts]=useState<Record<string,CachedSetDraft>>({});
   const draftWrites=useRef(new WeakMap<CachedSetDraft,Promise<boolean|null>>());
-  // The latest input still protects the workout while a different tab holds
-  // the lock. Only an acquired write can advance the revision in IndexedDB.
-  const blockedBase=useRef(new WeakMap<CachedSetDraft,string>());
-  const deviceRevision=(draft:CachedSetDraft)=>blockedBase.current.get(draft)??draft.revision;
+  // An aborted transaction or denied lock leaves the last device revision
+  // unchanged. A null base means there was no persisted draft to replace.
+  const blockedBase=useRef(new WeakMap<CachedSetDraft,string|null>());
+  const deviceRevision=(draft:CachedSetDraft)=>blockedBase.current.has(draft)?(blockedBase.current.get(draft)??null):draft.revision;
   const pendingDrafts=useRef<Record<string,CachedSetDraft>>({});
   const [queuedSets,setQueuedSets]=useState<QueuedSet[]>([]),queueRef=useRef<QueuedSet[]>([]);
   const [offline,setOffline]=useState(false),offlineRef=useRef(false);
@@ -564,13 +564,27 @@ export function useTraining() {
   };
   const recoverSetDraft=(item:SessionExercise,index:number)=>{const ctx=draftContext(item,index);return ctx&&!queueRef.current.some(q=>q.key===cachedSetKey(ctx))?cachedDrafts[cachedSetKey(ctx)]:undefined;};
   const writeDraft=(record:CachedSetDraft,previous:CachedSetDraft|undefined,synced:boolean)=>{
+    const baseRevision=()=>previous?deviceRevision(previous):null;
     const saving=withDraftLock<boolean|null>(record.sessionId,'shared',async()=>{
-      if(!await rememberWorkoutDraft(record,previous&&deviceRevision(previous))){draftChanged();return false;}
+      const expected=baseRevision();
+      let stored:boolean;
+      try{
+        stored=await rememberWorkoutDraft(record,expected);
+        // An earlier keystroke may have aborted while this write was waiting
+        // in IndexedDB. Retry only against that keystroke's known base.
+        const base=baseRevision();
+        if(!stored&&base!==expected)stored=await rememberWorkoutDraft(record,base);
+      }catch{
+        blockedBase.current.set(record,baseRevision());
+        setNotice('העריכה נשארה במסך אך לא נשמרה במכשיר. שמרו לשרת לפני יציאה.');
+        return null;
+      }
+      if(!stored){draftChanged();return false;}
       blockedBase.current.delete(record);
       // Retire only the revision that reverted to the saved fields.
       return synced?forgetDraft(record):true;
     },()=>{
-      if(previous)blockedBase.current.set(record,deviceRevision(previous));
+      blockedBase.current.set(record,baseRevision());
       return otherTabBusy();
     });
     draftWrites.current.set(record,saving);
@@ -588,7 +602,7 @@ export function useTraining() {
     }catch{setNotice('העריכה נשארה במסך אך לא נשמרה במכשיר. שמרו לשרת לפני יציאה.');return false;}
   };
   const forgetDraft=async(record:CachedSetDraft)=>{
-    const exact=await acknowledgeWorkoutDraft(record.key,deviceRevision(record));
+    const exact=await acknowledgeWorkoutDraft(record.key,deviceRevision(record)??record.revision);
     if(exact&&pendingDrafts.current[record.key]?.revision===record.revision){
       delete pendingDrafts.current[record.key];
       setCachedDrafts(old=>{if(!old[record.key])return old;const next={...old};delete next[record.key];return next;});
@@ -693,7 +707,7 @@ export function useTraining() {
           if(result===false)return draftChanged();
           // A retry must replace our older draft before enqueueing. Otherwise
           // reconnect could restore the old weight over the new completion.
-          if(result===null&&blockedBase.current.has(cached)){
+          if(result===null&&blockedBase.current.get(cached)!=null){
             if(pendingDrafts.current[cached.key]!==cached)return draftChanged();
             try{if(!await writeDraft(cached,cached,false))return null;}
             catch{setNotice('לא ניתן לשמור במכשיר. הסט נשאר במסך; אל תסגרו את האפליקציה.');return null;}

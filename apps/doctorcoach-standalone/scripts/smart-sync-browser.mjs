@@ -283,6 +283,34 @@ try{
  await reload.evaluate(async()=>{const c=window.__sync,item=c.feed.active.items[0];await c.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:2,done:true,amount:8,weight:33,actualRpe:8,weightSource:'manual',targetRpe:8,autoNextLoad:false});});
  await reload.waitForFunction(()=>window.__sync.queuedSets.length===1);assert.equal(writes,3);
  await reload.evaluate(async()=>window.__sync.refresh());await reload.waitForFunction(()=>window.__sync.queuedSets.length===0&&window.__sync.feed.active.completedSets===3);assert.equal(writes,3);assert.equal(committedWrites,3);assert.equal((await f.training.feed(client.userId)).active.version,started.version+3);
+ // Interrupt the real transaction after put, then correct the manual load
+ // without refreshing. Only the matching device revision may be discarded.
+ const draftRetry=await reload.evaluate(async()=>{
+  const c=window.__sync,{ownerId,active}=c.feed,item=active.items[0];
+  const base={...item.results[2],targetRpe:8};
+  const edit=weight=>c.rememberSetDraft(item,2,{...base,weight,weightSource:'manual'},base);
+  const local=async()=> (await window.__drafts(ownerId,active.id)).find(d=>d.setIndex===2&&d.occurrenceId===item.occurrenceId)?.fields.weight??null;
+  const first=await edit(97);
+  const put=IDBObjectStore.prototype.put;
+  let interrupted=false,failed;
+  try{
+   IDBObjectStore.prototype.put=function(...args){
+    const request=put.apply(this,args);
+    if(this.name==='set-edits'&&args[0]?.fields?.weight===98){
+     interrupted=true;
+     this.transaction.abort();
+    }
+    return request;
+   };
+   failed=await edit(98);
+  }finally{IDBObjectStore.prototype.put=put;}
+  const original=await local(),corrected=await edit(98.5),latest=await local();
+  const discarded=await c.discardSetDraft(item,2);
+  return {first,interrupted,failed,original,corrected,latest,discarded,remaining:await local()};
+ });
+ assert.deepEqual(draftRetry,{first:true,interrupted:true,failed:false,original:97,corrected:true,latest:98.5,discarded:true,remaining:null});
+ assert.equal(writes,3);
+ console.log('PASS: a manual weight correction survived an aborted IndexedDB draft transaction.');
  // CAS prevents a late ack from deleting a different revision, real IndexedDB.
  const cas=await reload.evaluate(async()=>{const cache=window.__cache,context={ownerId:'cas',sessionId:'demo',exerciseId:'bench',occurrenceId:'slot',setIndex:0};const base={done:false,amount:8,weight:20,actualRpe:null,targetRpe:8,painDuring:null},entry={...context,key:JSON.stringify(['cas','demo','slot','bench',0]),revision:'a',fingerprint:'sample',createdAt:1,base,desired:{...base,done:true}};const first=await cache.queueWorkoutSet(entry),duplicate=await cache.queueWorkoutSet({...entry,revision:'b'}),wrongAck=await cache.acknowledgeQueuedSet({...entry,revision:'b'}),remaining=(await cache.queuedWorkoutSets('cas')).length;await cache.acknowledgeQueuedSet(entry);return {first,duplicate,wrongAck,remaining};});assert.deepEqual(cas,{first:true,duplicate:false,wrongAck:false,remaining:1});
  const replayTimes=await reload.evaluate(async()=>{
