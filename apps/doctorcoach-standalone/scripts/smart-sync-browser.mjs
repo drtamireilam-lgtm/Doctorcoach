@@ -2487,6 +2487,7 @@ try{
      const y=await actualSlider.evaluate(el=>el.clientHeight/2);
      await actualSlider.tap({position:{x:5,y}});
     }
+    await row.locator('.effort-entry input[type=range][aria-valuetext="0"]').last().waitFor({timeout:3000});
     assert.equal(await inputs.nth(3).inputValue(),'0','explicit RIR zero must reach the actual effort field');
     assert.equal(await actualSlider.getAttribute('aria-valuetext'),'0');
     await actualSlider.press('ArrowRight');
