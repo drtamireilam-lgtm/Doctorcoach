@@ -25,6 +25,7 @@ final class StepsGrantVault {
     private Release release;
     private Recovery recovery;
     private StepsSnapshotRetry snapshotRetry;
+    private ExecutionOwner executionOwner;
     private long receivedAt, expiresAt, lastReadAt;
 
     StepsGrantVault(Storage storage) { this.storage=storage; }
@@ -284,6 +285,36 @@ final class StepsGrantVault {
         return snapshotRetry;
     }
 
+    // One trusted native execution owner per accepted issue, never derived
+    // from a page scope, a stored journal or a later account lookup. This is
+    // a process-local identity fence, not an OS execution/permission grant.
+    static final class ExecutionOwner {
+        private final Activation activation;
+        final Scope scope;
+        final StepsSnapshotRetry pipeline;
+        private ExecutionOwner(Activation activation,StepsSnapshotRetry pipeline) {
+            this.activation=activation; this.scope=activation.scope; this.pipeline=pipeline;
+        }
+        @Override public String toString() { return "Steps execution owner (redacted)"; }
+    }
+    synchronized ExecutionOwner claimExecutionOwner(Issue issue,long wall,long mono) throws Exception {
+        // Reject duplicate/late/foreign owners before storage or clocks.
+        if(issue==null || active!=issue.activation || executionOwner!=null) return null;
+        var pipeline=snapshotRetry(issue.activation.scope,wall,mono);
+        if(pipeline==null) return null;
+        return executionOwner=new ExecutionOwner(issue.activation,pipeline);
+    }
+    // Identity only; actual read/dispatch still checks journal and lifetime.
+    synchronized boolean executionOwnerCurrent(ExecutionOwner owner) {
+        return owner!=null && executionOwner==owner && active==owner.activation &&
+            snapshotRetry==owner.pipeline;
+    }
+    // Called by the trusted activation/consent owner, not an old per-task
+    // callback. Permanently retire this activation, preserving the journal.
+    synchronized void stopExecutionOwner(ExecutionOwner owner) {
+        if(executionOwnerCurrent(owner)) invalidate();
+    }
+
     // Identity first: a suspended OS callback from an old activation cannot
     // cause the existing scope-mismatch path to invalidate a replacement.
     synchronized boolean checkSnapshotRead(Scope expected,StepsSnapshotRetry pipeline,StepsSnapshotRetry.Read ticket,
@@ -404,7 +435,7 @@ final class StepsGrantVault {
     // revocation. An old asynchronous callback must use the ticket-specific form.
     synchronized void invalidate() {
         if(snapshotRetry!=null) snapshotRetry.close();
-        snapshotRetry=null; pending=null; active=null;
+        snapshotRetry=null; executionOwner=null; pending=null; active=null;
     }
     private synchronized void invalidate(Activation ticket) {
         if(ticket!=null&&(pending==ticket||active==ticket)) invalidate();

@@ -541,6 +541,58 @@ import CryptoKit
             check(rm.bytes==exactJournal)
             try release(rv)
         }
+        // A lifecycle owner is minted only for the committed issue and can
+        // cancel its exact sender, without touching a replacement account.
+        do {
+            let em=Memory(), ev=StepsGrantVault(storage:em)
+            let first=try start(ev,1,now,true)
+            check(try ev.claimExecutionOwner(first.issue,wall:now,mono:1000)==nil)
+            try finish(ev,first,false,issue(first,2,now+60000),now)
+            let execution=try ev.claimExecutionOwner(first.issue,wall:now,mono:1000)!
+            check(ev.executionOwnerCurrent(execution))
+            let journal=em.bytes
+            em.failRead=true
+            check(try ev.claimExecutionOwner(first.issue,wall:now+999999,mono:999999)==nil)
+            check(ev.executionOwnerCurrent(execution))
+            em.failRead=false
+            let q=execution.pipeline
+            let ticket=try q.beginRead(zone:TimeZone(identifier:"Asia/Jerusalem")!,wall:now,mono:1000)
+            check(try ev.checkSnapshotRead(expected:execution.scope,pipeline:q,ticket:ticket,claim:true,wall:now,mono:1000))
+            var counts=Array<Int?>(repeating:nil,count:ticket.windows.count); counts[0]=7
+            try ev.completeSnapshotRead(expected:execution.scope,pipeline:q,ticket:ticket,counts:counts,wall:now,mono:1000)
+            let attempt=q.beginAttempt(wall:now,mono:1000)!
+            _=try ev.authorizeSnapshotDispatch(expected:execution.scope,pipeline:q,attempt:attempt,origin:origin,wall:now,mono:1000)
+            let gate=StepsContextCancellation()
+            check(attempt.cancellation.attach { gate.cancel() })
+            ev.stopExecutionOwner(execution)
+            check(gate.isCancelled && attempt.cancellation.isCancelled && q.isClosed())
+            check(!ev.executionOwnerCurrent(execution))
+            check(try ev.claimExecutionOwner(first.issue,wall:now,mono:1000)==nil && ev.load(expected:execution.scope,now:now)==nil)
+            check(try em.bytes==journal && ev.prepareRelease(origin:origin) != nil)
+            ev.stopExecutionOwner(execution)
+            let restarted=StepsGrantVault(storage:em)
+            check(try restarted.claimExecutionOwner(first.issue,wall:now,mono:1000)==nil && !restarted.executionOwnerCurrent(execution))
+            try release(ev)
+            let second=try start(ev,2,now,true,true)
+            try finish(ev,second,true,issue(second,3,now+60000),now)
+            em.failRead=true
+            check(try ev.claimExecutionOwner(first.issue,wall:now+999999,mono:999999)==nil)
+            ev.stopExecutionOwner(execution)
+            em.failRead=false
+            let successor=try ev.claimExecutionOwner(second.issue,wall:now,mono:1000)!
+            check(ev.executionOwnerCurrent(successor) && !ev.executionOwnerCurrent(execution))
+            ev.stopExecutionOwner(execution)
+            check(try ev.executionOwnerCurrent(successor) && ev.load(expected:successor.scope,now:now) != nil)
+            ev.invalidateIssue(second.issue)
+            check(!ev.executionOwnerCurrent(successor) && successor.pipeline.isClosed())
+            check(try ev.claimExecutionOwner(second.issue,wall:now,mono:1000)==nil && ev.prepareRelease(origin:origin) != nil)
+            try release(ev)
+            let expires=try start(ev,3,now,true)
+            try finish(ev,expires,false,issue(expires,4,now+100),now)
+            check(try ev.claimExecutionOwner(expires.issue,wall:now+100,mono:1001)==nil)
+            check(try ev.prepareRelease(origin:origin) != nil)
+            try release(ev)
+        }
         print("Synthetic Swift release-journal policy: \(checks) assertions passed")
     }
 }

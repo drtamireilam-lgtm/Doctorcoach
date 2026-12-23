@@ -127,3 +127,28 @@ test('terminal read status is claimed, reserved through the vault and never a na
  assert.match(android,/class Status\(val attempt: StepsSnapshotRetry\.Attempt\)/);
  assert.match(ios,/case status\(StepsSnapshotRetry\.Attempt\)/);
 });
+
+test('captured readers and dispatch probes require exact activation owner and live native task/consent',()=>{
+ for(const [dir,ext,src] of [['../ios/DoctorCoach/','swift',ios],['../android/app/src/main/java/com/doctorcoach/mobile/','java',android]]){
+  const vault=read(dir+'StepsGrantVault.'+ext);
+  assert.match(vault,/class ExecutionOwner/);
+  const claim=vault.slice(vault.indexOf(' claimExecutionOwner('),vault.indexOf(' executionOwnerCurrent('));
+  assert.match(claim,/issue\.activation/);
+  assert.ok(claim.indexOf('issue.activation')<claim.indexOf('snapshotRetry('));
+  const stop=vault.slice(vault.indexOf(' stopExecutionOwner('),vault.indexOf('// Identity first:')>=0?vault.indexOf('// Identity first:'):vault.indexOf('// Reject a stale pipeline'));
+  assert.match(stop,/executionOwnerCurrent/);
+  assert.match(stop,/invalidate/);
+  for(const method of ['backgroundDispatchEligible','readCaptured']){
+   const part=src.slice(src.indexOf(' '+method+'('));
+   assert.match(part,/owner:\s*StepsGrantVault\.ExecutionOwner/);
+   assert.match(part,/execution:\s*StepsContextCancellation\.ExecutionLease/);
+   assert.match(part,/consentCurrent/);
+   assert.match(part,/vault\.executionOwnerCurrent/);
+   assert.match(part,/execution\.isCancelled/);
+  }
+  const captured=src.slice(src.indexOf(' readCaptured('));
+  assert.match(captured,/owner\.scope/);
+  assert.match(captured,/owner\.pipeline/);
+  assert.match(captured,/ownerLive\(\)[\s\S]*?vault\.checkSnapshotRead[\s\S]*?ownerLive\(\)/);
+ }
+});

@@ -78,25 +78,51 @@ class StepsReader(private val context: Context) {
     // A status-only request can report STEP permission loss, but must still
     // have the background feature and separate permission. No prompt.
     internal suspend fun backgroundDispatchEligible(
+        vault: StepsGrantVault, owner: StepsGrantVault.ExecutionOwner,
+        execution: StepsContextCancellation.ExecutionLease,
+        consentCurrent: () -> Boolean,
         current: suspend () -> Boolean, includesCounts: Boolean
-    ): Boolean = StepsBackgroundReadGate.allowed(
-        current = current,
-        feature = { available() &&
-            client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) ==
-                HealthConnectFeatures.FEATURE_STATUS_AVAILABLE },
-        permission = {
-            val granted = client.permissionController.getGrantedPermissions()
-            HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND in granted &&
-                (!includesCounts || granted.containsAll(permissions))
-        })
+    ): Boolean {
+        fun ownerLive(): Boolean = !execution.isCancelled() && vault.executionOwnerCurrent(owner) &&
+            consentCurrent() && !execution.isCancelled() && vault.executionOwnerCurrent(owner)
+        return StepsBackgroundReadGate.allowed(
+            current = { ownerLive() && current() && ownerLive() },
+            feature = { available() &&
+                client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) ==
+                    HealthConnectFeatures.FEATURE_STATUS_AVAILABLE },
+            permission = {
+                val granted = client.permissionController.getGrantedPermissions()
+                HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND in granted &&
+                    (!includesCounts || granted.containsAll(permissions))
+            })
+    }
 
-    internal suspend fun readCaptured(vault: StepsGrantVault, scope: StepsGrantVault.Scope,
-                                      pipeline: StepsSnapshotRetry, ticket: StepsSnapshotRetry.Read): CapturedResult {
+    internal suspend fun readCaptured(vault: StepsGrantVault, owner: StepsGrantVault.ExecutionOwner,
+                                      execution: StepsContextCancellation.ExecutionLease,
+                                      consentCurrent: () -> Boolean,
+                                      ticket: StepsSnapshotRetry.Read): CapturedResult {
+        val scope = owner.scope
+        val pipeline = owner.pipeline
+        // The independent native owner must publish thread-safe current
+        // consent/account state; task stop must cancel the lease and coroutine.
+        // Never read a WebView/account identifier or infer consent here.
+        fun ownerLive(): Boolean = !execution.isCancelled() && vault.executionOwnerCurrent(owner) &&
+            runCatching { consentCurrent() }.getOrDefault(false) &&
+            !execution.isCancelled() && vault.executionOwnerCurrent(owner)
         suspend fun current(claim: Boolean = false): Boolean {
             return try {
                 currentCoroutineContext().ensureActive()
-                vault.checkSnapshotRead(scope, pipeline, ticket, claim,
+                if (!ownerLive()) return false
+                val acquired = vault.checkSnapshotRead(scope, pipeline, ticket, claim,
                     System.currentTimeMillis(), StepsContextHTTP.snapshotMono())
+                if (!acquired) return false
+                if (!ownerLive()) {
+                    // Only after winning the exact claim may this invocation
+                    // abandon it. A losing duplicate cannot affect the reader.
+                    vault.failSnapshotRead(scope, pipeline, ticket)
+                    return false
+                }
+                true
             } catch (cancelled: CancellationException) {
                 if (!claim) vault.failSnapshotRead(scope, pipeline, ticket)
                 throw cancelled
@@ -148,6 +174,7 @@ class StepsReader(private val context: Context) {
                 val end = ticket.queryEnd(window)
                 if (window.start >= end) { counts.add(null); continue }
                 val aggregate = StepsBoundedRead.call {
+                    if (!current()) throw CancellationException("Inactive captured read")
                     client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL),
                         TimeRangeFilter.between(window.start, end)))
                 }

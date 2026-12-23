@@ -106,21 +106,43 @@ extension StepsReader {
     // also check its own execution lease and consent. HealthKit deliberately
     // hides read authorization; a fresh readable aggregate is evidence of
     // readability, never proof of a permanent permission. No count is kept.
-    @MainActor func backgroundDispatchEligible(current: () -> Bool, includesCounts: Bool) async throws -> Bool {
-        guard current(), !Task.isCancelled, UIApplication.shared.isProtectedDataAvailable else { return false }
+    @MainActor func backgroundDispatchEligible(vault: StepsGrantVault, owner: StepsGrantVault.ExecutionOwner,
+                                               execution: StepsContextCancellation.ExecutionLease,
+                                               consentCurrent: @escaping @Sendable () -> Bool,
+                                               current: () -> Bool, includesCounts: Bool) async throws -> Bool {
+        func ownerLive() -> Bool {
+            !execution.isCancelled && vault.executionOwnerCurrent(owner) && consentCurrent() &&
+                !execution.isCancelled && vault.executionOwnerCurrent(owner)
+        }
+        guard ownerLive(), current(), ownerLive(), !Task.isCancelled, UIApplication.shared.isProtectedDataAvailable else { return false }
         if includesCounts {
             guard try await hasReadableSteps() else { return false }
         }
-        return current() && !Task.isCancelled && UIApplication.shared.isProtectedDataAvailable
+        return ownerLive() && current() && ownerLive() && !Task.isCancelled && UIApplication.shared.isProtectedDataAvailable
     }
 
-    func readCaptured(vault: StepsGrantVault, scope: StepsGrantVault.Scope,
-                      pipeline: StepsSnapshotRetry, ticket: StepsSnapshotRetry.Read) async -> CapturedResult {
+    func readCaptured(vault: StepsGrantVault, owner: StepsGrantVault.ExecutionOwner,
+                      execution: StepsContextCancellation.ExecutionLease,
+                      consentCurrent: @escaping @Sendable () -> Bool,
+                      ticket: StepsSnapshotRetry.Read) async -> CapturedResult {
+        let scope = owner.scope, pipeline = owner.pipeline
+        // Trusted native owner publishes independent thread-safe consent
+        // state, never page scope. OS stop cancels lease AND actual Task.
+        func ownerLive() -> Bool {
+            !execution.isCancelled && vault.executionOwnerCurrent(owner) && consentCurrent() &&
+                !execution.isCancelled && vault.executionOwnerCurrent(owner)
+        }
         func wall() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
         func current(_ claim: Bool = false) -> Bool {
-            guard !Task.isCancelled else { return false }
-            return (try? vault.checkSnapshotRead(expected:scope,pipeline:pipeline,ticket:ticket,
-                                                 claim:claim,wall:wall(),mono:StepsContextHTTP.snapshotMono())) == true
+            guard !Task.isCancelled, ownerLive() else { return false }
+            guard (try? vault.checkSnapshotRead(expected:scope,pipeline:pipeline,ticket:ticket,
+                                                 claim:claim,wall:wall(),mono:StepsContextHTTP.snapshotMono())) == true else { return false }
+            guard !Task.isCancelled, ownerLive() else {
+                // Exact claim succeeded; a losing duplicate cannot abandon it.
+                vault.failSnapshotRead(expected:scope,pipeline:pipeline,ticket:ticket)
+                return false
+            }
+            return true
         }
         // A duplicate invocation must not close the reader already in progress.
         guard current(true) else { return .abandoned }

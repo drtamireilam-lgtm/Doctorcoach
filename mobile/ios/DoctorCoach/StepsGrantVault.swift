@@ -21,6 +21,7 @@ final class StepsGrantVault {
     private var release: Release?
     private var recovery: Recovery?
     private var retry: StepsSnapshotRetry?
+    private var executionOwner: ExecutionOwner?
     private var receivedAt: Int64 = 0
     private var expiresAt: Int64 = 0
     private var lastReadAt: Int64 = 0
@@ -277,6 +278,40 @@ final class StepsGrantVault {
         }
         return retry
     }
+    // Exactly one native execution owner for a committed issue. A page
+    // scope, a stored release journal or a new account lookup cannot create
+    // one. This identity fence is not OS execution or consent authority.
+    final class ExecutionOwner: CustomStringConvertible, CustomDebugStringConvertible {
+        fileprivate let activation: Activation
+        let scope: Scope
+        let pipeline: StepsSnapshotRetry
+        fileprivate init(activation: Activation,pipeline: StepsSnapshotRetry) {
+            self.activation=activation; self.scope=activation.scope; self.pipeline=pipeline
+        }
+        var description: String { "Steps execution owner (redacted)" }
+        var debugDescription: String { description }
+    }
+    func claimExecutionOwner(_ issue: Issue,wall: Int64,mono: Int64) throws -> ExecutionOwner? {
+        lock.lock(); defer { lock.unlock() }
+        // Reject duplicate/late/foreign owners before storage or clocks.
+        guard active === issue.activation, executionOwner == nil,
+              let pipeline=try snapshotRetry(expected:issue.activation.scope,wall:wall,mono:mono) else { return nil }
+        let owner=ExecutionOwner(activation:issue.activation,pipeline:pipeline)
+        executionOwner=owner
+        return owner
+    }
+    // Identity only; the actual read/dispatch checks journal and lifetime.
+    func executionOwnerCurrent(_ owner: ExecutionOwner) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return executionOwner === owner && active === owner.activation && retry === owner.pipeline
+    }
+    // Only the trusted activation/consent owner stops an entire activation;
+    // stale per-task callbacks must not use this to retire a successor.
+    func stopExecutionOwner(_ owner: ExecutionOwner) {
+        lock.lock(); defer { lock.unlock() }
+        if executionOwnerCurrent(owner) { invalidateLocked() }
+    }
+
     // Reject a stale pipeline identity before evaluating the active grant.
     // An obsolete read must not invalidate a replacement activation.
     func checkSnapshotRead(expected: Scope, pipeline: StepsSnapshotRetry, ticket: StepsSnapshotRetry.Read,
@@ -409,7 +444,7 @@ final class StepsGrantVault {
         if pending === ticket || active === ticket { invalidateLocked() }
     }
     private func invalidateLocked() {
-        retry?.close(); retry=nil; pending=nil; active=nil
+        retry?.close(); retry=nil; executionOwner=nil; pending=nil; active=nil
     }
     // Only trusted native lifecycle uses the configured build origin. Restart
     // has no active/pending memory and can only obtain exact release authority.

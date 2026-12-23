@@ -320,6 +320,69 @@ public final class StepsGrantVaultPolicy {
         check(java.util.Arrays.equals(m.bytes,exactJournal));
         release(v);
     }
+    static void executionOwnerPolicy() throws Exception {
+        var m=new Memory(); var v=new StepsGrantVault(m);
+        var first=start(v,1,NOW,true,false);
+        check(v.claimExecutionOwner(first.issue,NOW,1000)==null); // issue is pending
+        finish(v,first,false,issue(first,2,NOW+60000,NOW),NOW);
+        var execution=v.claimExecutionOwner(first.issue,NOW,1000);
+        check(execution!=null && v.executionOwnerCurrent(execution));
+        var journal=m.bytes.clone();
+        m.failRead=true;
+        check(v.claimExecutionOwner(first.issue,NOW+999999,999999)==null);
+        check(v.executionOwnerCurrent(execution)); // identity only, no storage/clock
+        m.failRead=false;
+        var q=execution.pipeline;
+        var ticket=q.beginRead(java.time.ZoneId.of("Asia/Jerusalem"),NOW,1000);
+        check(v.checkSnapshotRead(execution.scope,q,ticket,true,NOW,1000));
+        var counts=new java.util.ArrayList<Long>(java.util.Collections.nCopies(ticket.windows.size(),null));
+        counts.set(0,7L);
+        v.completeSnapshotRead(execution.scope,q,ticket,counts,NOW,1000);
+        var attempt=q.beginAttempt(NOW,1000);
+        v.authorizeSnapshotDispatch(execution.scope,q,attempt,ORIGIN,NOW,1000);
+        var cancelled=new AtomicInteger();
+        check(attempt.cancellation.attach(cancelled::incrementAndGet));
+        v.stopExecutionOwner(execution);
+        check(cancelled.get()==1 && attempt.cancellation.isCancelled());
+        check(!v.executionOwnerCurrent(execution) && q.isClosed());
+        check(v.claimExecutionOwner(first.issue,NOW,1000)==null && v.load(execution.scope,NOW)==null);
+        check(java.util.Arrays.equals(m.bytes,journal) && v.prepareRelease(ORIGIN)!=null);
+        v.stopExecutionOwner(execution); check(cancelled.get()==1);
+        var restarted=new StepsGrantVault(m);
+        check(restarted.claimExecutionOwner(first.issue,NOW,1000)==null && !restarted.executionOwnerCurrent(execution));
+        release(v);
+        var second=start(v,2,NOW,true,true); // distinct verified owner
+        finish(v,second,true,issue(second,3,NOW+60000,NOW),NOW);
+        m.failRead=true;
+        check(v.claimExecutionOwner(first.issue,NOW+999999,999999)==null);
+        v.stopExecutionOwner(execution);
+        m.failRead=false;
+        // Competing owners for this exact issue: exactly one wins.
+        var winners=new AtomicInteger();
+        var winner=new java.util.concurrent.atomic.AtomicReference<StepsGrantVault.ExecutionOwner>();
+        var error=new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        var go=new CountDownLatch(1);
+        Runnable claim=()->{try {
+            go.await(); var o=v.claimExecutionOwner(second.issue,NOW,1000);
+            if(o!=null) { winner.set(o); winners.incrementAndGet(); }
+        } catch(Throwable e) { error.set(e); }};
+        Thread a=new Thread(claim), b=new Thread(claim);
+        a.start();b.start();go.countDown();a.join();b.join();
+        check(error.get()==null && winners.get()==1);
+        var successor=winner.get();
+        check(v.executionOwnerCurrent(successor) && !v.executionOwnerCurrent(execution));
+        v.stopExecutionOwner(execution);
+        check(v.executionOwnerCurrent(successor) && v.load(successor.scope,NOW)!=null);
+        v.invalidateIssue(second.issue); // foreground account/consent root invalidates exact owner
+        check(!v.executionOwnerCurrent(successor) && successor.pipeline.isClosed());
+        check(v.claimExecutionOwner(second.issue,NOW,1000)==null && v.prepareRelease(ORIGIN)!=null);
+        release(v);
+        var expires=start(v,3,NOW,true,false);
+        finish(v,expires,false,issue(expires,4,NOW+100,NOW),NOW);
+        check(v.claimExecutionOwner(expires.issue,NOW+100,1001)==null);
+        check(v.prepareRelease(ORIGIN)!=null);
+        release(v);
+    }
     static void boundIssuePolicy() throws Exception {
         Memory memory=new Memory();
         var vault=new StepsGrantVault(memory);
@@ -617,6 +680,7 @@ public final class StepsGrantVaultPolicy {
         }
         snapshotLifecyclePolicy();
         capturedReadCompletionPolicy();
+        executionOwnerPolicy();
         boundIssuePolicy();
         recoveryLeasePolicy();
         System.out.println("Synthetic JVM release-journal policy: "+checks+" assertions passed");
