@@ -272,11 +272,16 @@ export function useTraining() {
       const draft=drafts.find(d=>d.key===key);
       if(!draft)return true;
       // Retire a matching receipt before a new recommendation changes its base.
-      return sessionDraftMode(ownerId,session,draft)==='synced'&&await acknowledgeWorkoutDraft(key,draft.revision);
+      if(sessionDraftMode(ownerId,session,draft)!=='synced')return false;
+      if(await acknowledgeWorkoutDraft(key,draft.revision))return true;
+      // The stored revision changed during cleanup.
     }catch{
-      // Save the performed set even if we cannot verify the next set.
-      return false;
+      // The performed set can still be saved without updating the next load.
     }
+    // Replay reads the device again after the batch. Live saves need an
+    // explicit retry before showing estimates over a possible manual edit.
+    if(!refreshInProgress.current)setStorageRetry(true);
+    return false;
   },[]);
   const refresh = useCallback(async () => {
     if(lock.current||refreshInProgress.current)return false;
@@ -753,7 +758,7 @@ export function useTraining() {
         // An unrelated exercise edit does not resolve pending fields in another tab.
         setReview(previous=>(previous?.reason==='pain'||previous?.reason==='destination')&&previous.sessionId===session.id&&action.action!=='nextLoad'?previous:null);
       }catch{
-        setFinishDrafts([]);setSyncIssue(true);
+        setFinishDrafts([]);setSyncIssue(true);setStorageRetry(true);
         setNotice('לא ניתן לקרוא את תור הסנכרון במכשיר. בדקו את החיבור או שטח האחסון.');
         return reviewChange('unavailable');
       }
@@ -782,7 +787,10 @@ export function useTraining() {
         deviceDrafts=await loadWorkoutDrafts(ctx.ownerId,ctx.sessionId,'if-supported');
         const stored=deviceDrafts.find(d=>d.key===key);
         if(stored&&stored.revision!==cached?.revision&&sessionDraftMode(ctx.ownerId,session,stored)!=='synced')return draftChanged();
-      }catch{ /* Keep ordinary server saves available when device storage is unavailable. */ }
+      }catch{
+        // Keep ordinary server saves available, but flag unverified drafts.
+        setStorageRetry(true);
+      }
     }
     // Both autosave and the online fallback bypass the queue's unique key.
     // A failed write transaction doesn't tell us whether another tab saved this set.
@@ -799,7 +807,7 @@ export function useTraining() {
       }catch{
         // Mark this attempt failed so the debounce cannot retry indefinitely.
         onStarted?.();
-        setSyncIssue(true);
+        setSyncIssue(true);setStorageRetry(true);
         setNotice('לא ניתן לקרוא את תור הסנכרון במכשיר. בדקו את החיבור או שטח האחסון.');
         return false;
       }
@@ -811,7 +819,12 @@ export function useTraining() {
       record.draftRevision=cached?.revision??null;
       if(queueRef.current.some(q=>q.key===record.key)){setNotice('הסט כבר ממתין לסנכרון. לא נשלחה פעולה כפולה.');return null;}
       try{
-        if(!await queueWorkoutSet(record)){try{replaceQueue(await queuedWorkoutSets(feed.ownerId));}catch{setSyncIssue(true);}setNotice('הסט כבר נשמר במכשיר בחלון אחר. סנכרנו לפני עריכה.');return null;}
+        if(!await queueWorkoutSet(record)){
+          try{replaceQueue(await queuedWorkoutSets(feed.ownerId));}
+          catch{setSyncIssue(true);setStorageRetry(true);}
+          setNotice('הסט כבר נשמר במכשיר בחלון אחר. סנכרנו לפני עריכה.');
+          return null;
+        }
         queued=record;replaceQueue([...queueRef.current,record]);
         try{replaceQueue(await queuedWorkoutSets(feed.ownerId));}catch{
           // The insert committed, but another tab may have queued a manual

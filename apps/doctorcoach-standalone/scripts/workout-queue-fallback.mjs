@@ -87,6 +87,40 @@ export async function checkQueueFallback({browser,origin,language,training,owner
   assert.equal(await stale.evaluate(async owner=>(await window.__cache.queuedWorkoutSets(owner)).length,owner),0);
   assert.deepEqual(errors,[]);
   console.log('PASS: interrupted queue read retained the RPE correction and next load until retry.',language);
+
+  // A second tab changes the next weight after the first tab has loaded.
+  // Interrupt only the destination check during a live correction.
+  const manual=await openTab();
+  assert.ok(await manual.evaluate(async()=>{
+   const c=window.__sync,item=c.feed.active.items[0],next={...item.results[1],targetRpe:8};
+   return c.rememberSetDraft(item,1,{...next,weight:91.375,weightSource:'manual'},next,false,undefined,{reviewWeight:true});
+  }));
+  await stale.evaluate(()=>{
+   let reads=0;
+   const getAll=IDBIndex.prototype.getAll;
+   IDBIndex.prototype.getAll=function(...args){
+    const request=getAll.apply(this,args),tx=this.objectStore.transaction;
+    if(tx.db.name==='doctorcoach-pending-workouts'&&tx.mode==='readonly'&&++reads===2){
+     IDBIndex.prototype.getAll=getAll;
+     request.addEventListener('success',()=>{tx.abort();window.abortedLoadCheck=true;},{once:true});
+    }
+    return request;
+   };
+  });
+  assert.ok(await submit(stale,9));
+  await stale.waitForFunction(()=>window.abortedLoadCheck&&!window.__sync.busy,undefined,{timeout:5000});
+  assert.deepEqual(await snapshot(),[9,105,2]);
+  const nextRow=stale.locator('.set-line').nth(1);
+  assert.equal(await stale.locator('[data-save-state]').getAttribute('data-save-state'),'pending');
+  assert.equal(await nextRow.locator('[data-load-state="review"]').count(),1);
+  assert.equal(await nextRow.locator('[data-load-detail="practical"]').count(),0);
+  await retry.tap({timeout:5000});
+  await retry.waitFor({state:'detached',timeout:6000});
+  await nextRow.locator('[data-load-state="manual"]').waitFor({timeout:5000});
+  assert.equal(await nextRow.locator('.smart-set-fields input:not([type=range])').first().inputValue(),'91.375');
+  assert.deepEqual(await snapshot(),[9,105,2]);
+  assert.deepEqual(errors,[]);
+  console.log('PASS: interrupted live load check recovered manual weight without another write.',language);
  }finally{await context.close();}
 }
 

@@ -161,8 +161,10 @@ test('an unreadable queue pauses background saving until the queue is readable',
  storage.queuedWorkoutSets=async()=>{throw Error('interrupted');};
  assert.equal(await view().patch(edit,()=>{}),null);
  assert.equal(s.state.writes,0);
+ assert.equal(view().storageRetry,true);
  storage.queuedWorkoutSets=read;
  await view().refresh();
+ assert.equal(view().storageRetry,false);
  assert.ok(await view().patch(edit,()=>{}));
  assert.equal(s.state.writes,1);
 });
@@ -734,6 +736,7 @@ for(const variant of ['manual draft','autosave','memory only','storage error','o
  assert.equal(next.weight,['manual draft','autosave','memory only','storage error','queued successor','replaced receipt'].includes(variant)?105:97.5);
  assert.equal(next.actualRpe,null);assert.equal(next.done,false);
  assert.equal(s.state.writes,2);
+ assert.equal(render().storageRetry,variant==='storage error'||variant==='replaced receipt');
  if(variant==='already synced')assert.equal(stored.length,0,'old synced draft must not reappear as a conflict');
  if(variant==='queued successor'){
   await render().refresh();
@@ -749,6 +752,33 @@ for(const variant of ['manual draft','autosave','memory only','storage error','o
   assert.equal(drafts.draftRecovery(recovered,context,{...next,targetRpe:8}),'restore');
   assert.equal(recovered.fields.weight,103.125);
  }
+});
+
+for(const variant of ['manual','no draft','autosave','direct fallback','preflight'])test('live set save recovers after interrupted device read: '+variant,async t=>{
+ const s=await server(t),storage=device();
+ let reads=0,interrupt=false,stored=[];
+ storage.loadWorkoutDrafts=async()=>{
+  if(interrupt&&++reads===(variant==='preflight'?1:2))throw new DOMException('interrupted','AbortError');
+  return structuredClone(stored);
+ };
+ const view=mount(s,storage);
+ await view().refresh();
+ const first={...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5};
+ await view().patch(first);
+ const session=view().feed.active,item=session.items[0],base={...item.results[1],targetRpe:8};
+ const ctx={ownerId:s.state.owner,sessionId:session.id,exerciseId:'bench',occurrenceId:'slot',setIndex:1};
+ if(variant!=='no draft')stored=[drafts.makeWorkoutDraft(ctx,base,{...base,weight:91.375,weightSource:'manual'})];
+ interrupt=true;
+ if(variant==='direct fallback')storage.queueWorkoutSet=async()=>{throw Error('quota');};
+ assert.ok(await view().patch({...first,actualRpe:9},variant==='autosave'?()=>{}:undefined));
+ assert.equal(view().storageRetry,true);
+ const [corrected,next]=(await s.f.training.feed(s.state.owner)).active.items[0].results;
+ assert.deepEqual([corrected.actualRpe,next.weight,s.state.writes,storage.records.size],[9,105,2,0]);
+ interrupt=false;
+ await view().refresh();
+ assert.equal(view().storageRetry,false);
+ assert.equal(view().recoverSetDraft(item,1)?.fields.weight,variant==='no draft'?undefined:91.375);
+ assert.equal(s.state.writes,2);
 });
 
 for(const variant of ['online','projection','lost second','all offline','out of order','manual next'])test('late first target keeps a completed set untargeted: '+variant,async t=>{
