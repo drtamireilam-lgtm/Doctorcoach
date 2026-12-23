@@ -281,6 +281,69 @@ try{
   assert.deepEqual(posts,[]);assert.deepEqual(await store.feed(user),before);assert.deepEqual(errors,[]);
   await context.close();console.log('Synthetic foreground exact abort + late reply + D1 passed: '+platform);
  }
+
+ // Real browser parsing and local D1 recovery for contradictory day windows.
+ // The first read is deliberately shifted; the second models a runtime
+ // whose server tzdb rejects a browser-valid window (synthetic HTTP 400).
+ // Only the third fresh read is committed; no relabelling or replay.
+ for(const [platform,language] of [['healthkit','en'],['health_connect','he']]){
+  const user={userId:'synthetic-window-'+platform,email:'window-'+platform+'@example.test'};
+  const savedDay=osDay(platform,123),valid=osDay(platform,3456);
+  const shifted={...valid, startAt:'2026-10-24T22:00:00.000Z',endAt:'2026-10-25T23:00:00.000Z',steps:9999};
+  await grantConsent(user);
+  const c=(await store.mutate(user,{action:'connect',accountScope:user.userId,consent:true,platform,timezone:savedDay.timezone})).connection;
+  await store.mutate(user,{action:'sync',accountScope:user.userId,connectionId:c.id,generation:c.generation,revision:1,timezone:savedDay.timezone,days:[savedDay]});
+  const before=await store.feed(user),context=await browser.newContext(),page=await context.newPage(),posts=[],errors=[];
+  let rejectServer=true;page.on('pageerror',e=>errors.push(e.message));
+  await page.addInitScript(({platform,shifted,valid})=>{
+   window.syntheticRead=shifted;
+   const send=raw=>{
+    const request=typeof raw==='string'?JSON.parse(raw):raw;
+    if(!['bind','sync'].includes(request.command))return;
+    const reply={requestId:request.requestId,accountScope:request.accountScope,platform,status:request.command==='bind'?'available':'ok',
+      ...(request.command==='sync'?{days:[window.syntheticRead]}:{})};
+    queueMicrotask(()=>window.dispatchEvent(new CustomEvent('doctorcoach:native-result',{detail:reply})));
+   };
+   window.syntheticAlign=()=>{window.syntheticRead=valid;};
+   if(platform==='healthkit')window.webkit={messageHandlers:{doctorcoach:{postMessage:send}}};else window.doctorcoach={postMessage:send};
+  },{platform,shifted,valid});
+  await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.fallback():route.abort());
+  await page.route(origin+'/api/activity',async route=>{
+   let result,code=200;
+   try{if(route.request().method()==='POST'){
+    const body=route.request().postDataJSON();posts.push(body);
+    if(rejectServer){code=400;result={error:'Invalid local day window'};}
+    else result=await store.mutateForeground(user,body);
+   }else result=await store.foregroundFeed(user);}catch(e){code=e.status??500;result={error:e.message};}
+   await route.fulfill({status:code,contentType:'application/json',body:JSON.stringify(result)});
+  });
+  await page.goto(origin+'/?lang='+language);
+  await page.waitForFunction(lang=>document.documentElement.lang===lang,language);
+  await page.locator('.activity-settings summary').click();
+  const sync=page.getByRole('button',{name:language==='en'?'Sync now':'סנכרון עכשיו',exact:true});
+  const errorText=language==='en'?'The device and app may use different timezone rules. No new steps were saved. Update the system and try syncing again.':'ייתכן שכללי אזור הזמן במכשיר ובאפליקציה שונים. צעדים חדשים לא נשמרו. עדכנו את המערכת ונסו לסנכרן שוב.';
+  const statusText=language==='en'?'Day boundaries could not be verified':'לא ניתן לאמת את גבולות היום';
+  await expect(page.getByRole('alert')).toHaveText(errorText);
+  const previousSync=await page.locator('.activity-card small').textContent();
+  await expect(page.locator('.activity-card .care-pill')).toHaveText(statusText);
+  await expect(sync).toBeEnabled();
+  assert.deepEqual(posts,[]);assert.deepEqual(await store.feed(user),before);
+  await expect(page.getByRole('cell',{name:'123',exact:true})).toBeVisible();
+  await expect(page.getByRole('cell',{name:'9,999',exact:true})).toHaveCount(0);
+  await page.evaluate(()=>window.syntheticAlign());
+  await sync.click();
+  await expect(page.getByRole('alert')).toHaveText(errorText);await expect(sync).toBeEnabled();
+  assert.equal(posts.length,1);assert.deepEqual(await store.feed(user),before);
+  assert.equal(await page.locator('.activity-card small').textContent(),previousSync);
+  rejectServer=false;
+  await sync.click();
+  await expect.poll(async()=> (await store.feed(user)).connection.revision).toBe(2);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByRole('cell',{name:'3,456',exact:true})).toBeVisible();
+  assert.equal(posts.length,2);assert.deepEqual(posts[1],posts[0]);assert.deepEqual(errors,[]);
+  assert.equal((await store.feed(user)).days[0].steps,3456);
+  await context.close();console.log('Synthetic foreground timezone rejection + fresh recovery browser + D1 passed: '+platform);
+ }
  // Browser-only mode must keep its native control disabled and revalidate
  // private historical data even though no native sync can run.
  {

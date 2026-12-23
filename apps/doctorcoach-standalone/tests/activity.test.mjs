@@ -225,3 +225,30 @@ test('public foreground stale connect cannot rotate a concurrently disconnected 
  const after=await mutate(client,{...request,expectedSource:{id:c.id,generation:c.generation,version:before.connection.version}});
  assert.equal(after.connection.platform,'health_connect');assert.notEqual(after.connection.id,c.id);
 });
+
+// Alternate rule versions are not compatible observations. A rejected
+// snapshot must leave every authorized value and revision unchanged; a new
+// native read using matching boundaries can then use the same next revision.
+test('Havana rule-version mismatch is atomic, then a fresh aligned window succeeds',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-22T12:00:00Z')});
+ const {s,c}=await connected(t);
+ const mutate=p=>s.mutateForeground(client,p);
+ const source={action:'sync',accountScope:client.userId,connectionId:c.id,generation:c.generation,version:c.version,revision:1,timezone:'UTC'};
+ const stored=await mutate({...source,days:[{...day(123),date:'2026-12-14',startAt:'2026-12-14T00:00:00.000Z',endAt:'2026-12-15T00:00:00.000Z',observedAt:'2026-12-15T06:00:00.000Z',provenance:['healthkit:platform-aggregate']}]});
+ const zone='America/Havana',date='2026-12-15';
+ const windows=[4,5].map(hour=>({...day(3456),date,timezone:zone,
+  startAt:`2026-12-15T0${hour}:00:00.000Z`,endAt:`2026-12-16T0${hour}:00:00.000Z`,
+  observedAt:'2026-12-16T06:00:00.000Z',provenance:['healthkit:platform-aggregate']}));
+ // The current runtime chooses the local date on each side of midnight.
+ // Derive fixture orientation independently of the production parser.
+ const format=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'});
+ const aligned=windows.find(w=>format.format(Date.parse(w.startAt))===date&&format.format(Date.parse(w.startAt)-1)!==date);
+ assert.ok(aligned);const divergent=windows.find(w=>w!==aligned);
+ const next={...source,version:stored.connection.version,revision:2,timezone:zone};
+ await assert.rejects(()=>mutate({...next,days:[divergent]}),e=>e.status===400&&e.message==='Invalid local day window');
+ assert.deepEqual(await s.foregroundFeed(client),stored);
+ const recovered=await mutate({...next,days:[aligned]});
+ assert.equal(recovered.connection.revision,2);assert.equal(recovered.connection.timezone,zone);
+ assert.equal(recovered.days.find(d=>d.date===date).steps,3456);
+ assert.equal(recovered.days.find(d=>d.date==='2026-12-14').steps,123);
+});

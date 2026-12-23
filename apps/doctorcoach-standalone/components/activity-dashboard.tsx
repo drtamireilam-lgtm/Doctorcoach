@@ -1,6 +1,6 @@
 'use client';
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react';
-import type {ActivityFeed} from '../lib/activity';
+import {INVALID_LOCAL_DAY_WINDOW,type ActivityFeed} from '../lib/activity';
 import {invalidateNativeActivity,nativeActivityObservation,nativeActivityRequest,nativeActivityTransport} from '../lib/native-activity-client';
 import {useLanguage} from './language-provider';
 
@@ -17,7 +17,7 @@ async function activityRequest(body?:unknown,clientId?:string,signal?:AbortSigna
  const response=await fetch('/api/activity'+(clientId?'?clientId='+encodeURIComponent(clientId):''),{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined,cache:'no-store',signal});
  const result=await response.json().catch(()=>null) as (ActivityFeed&{error?:string})|null;if(!response.ok||!result)throw new ActivityRequestError(result?.error??'Activity data is unavailable.',response.status);return result;
 }
-const nativeLabels:Record<string,[string,string]>={'collection-paused':['קריאת צעדים מושהית','Step collection paused'],unavailable:['פלטפורמת הבריאות אינה זמינה','Health platform unavailable'],'provider-required':['נדרשת התקנה או עדכון של Health Connect','Install or update Health Connect'],'permission-required':['נדרשת הרשאה בהגדרות הבריאות','Health permission required'],'no-readable-data':['לא התקבלו נתונים קריאים; בדקו הרשאות ומקורות','No readable data; check permissions and sources'],error:['הסנכרון לא הצליח','Sync failed'],connected:['מחובר','Connected'],no_readable_data:['לא התקבלו נתונים','No readable data'],disconnected:['מנותק','Disconnected'],awaiting_permission:['ממתין להרשאה','Awaiting permission'],awaiting_native_permission:['ממתין להרשאת המכשיר','Awaiting device permission'],not_connected:['לא מחובר','Not connected']};
+const nativeLabels:Record<string,[string,string]>={'collection-paused':['קריאת צעדים מושהית','Step collection paused'],unavailable:['פלטפורמת הבריאות אינה זמינה','Health platform unavailable'],'provider-required':['נדרשת התקנה או עדכון של Health Connect','Install or update Health Connect'],'permission-required':['נדרשת הרשאה בהגדרות הבריאות','Health permission required'],'no-readable-data':['לא התקבלו נתונים קריאים; בדקו הרשאות ומקורות','No readable data; check permissions and sources'],'day-window-mismatch':['לא ניתן לאמת את גבולות היום','Day boundaries could not be verified'],error:['הסנכרון לא הצליח','Sync failed'],connected:['מחובר','Connected'],no_readable_data:['לא התקבלו נתונים','No readable data'],disconnected:['מנותק','Disconnected'],awaiting_permission:['ממתין להרשאה','Awaiting permission'],awaiting_native_permission:['ממתין להרשאת המכשיר','Awaiting device permission'],not_connected:['לא מחובר','Not connected']};
 
 export function ActivityDashboard(props:{clientId?:string;expanded?:boolean}){
  // A coach changing trainees must get a fresh component even when the viewer
@@ -45,7 +45,7 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
  const failRequest=useCallback((e:unknown,controller:AbortController,nativeFailure=false)=>{
   if(!alive.current||controller.signal.aborted)return;
   if(e instanceof ActivityRequestError&&(e.status===401||e.status===403||e.status===409&&e.message==='Activity account changed'))clearScope();
-  else if(nativeFailure)setNativeState('error');
+  else if(nativeFailure)setNativeState(e instanceof Error&&e.message===INVALID_LOCAL_DAY_WINDOW?'day-window-mismatch':'error');
   setError((e as Error).message);
  },[clearScope]);
  // Serialize refreshes alongside source/goal mutations and native reads. A
@@ -132,7 +132,7 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
   <p>{t('ממוצע בשבעת הימים האחרונים','Average over the last seven days')}: {display(feed?.summary.weeklyAverage??null)} · {feed?.summary.observedDays??0} {t('ימים עם נתונים','days with data')}{feed?.goal?.weeklyTarget!=null?` · ${t('יעד ממוצע','Average target')}: ${display(feed.goal.weeklyTarget)}`:''}</p>
   <p className="care-muted">{t('הממוצע משתמש רק בימים עם נתונים ועשוי לכלול את היום החלקי. נתונים חסרים אינם אפס.','The average uses observed days only and may include today’s partial data. Missing data is not zero.')}</p>
   <small>{t('סנכרון מוצלח אחרון','Last successful sync')}: {feed?.connection?.lastSyncAt?new Date(feed.connection.lastSyncAt).toLocaleString(en?'en-US':'he-IL'):'—'}</small>
-  {['permission-required','provider-required','unavailable','error','no-readable-data','no_readable_data'].includes(status)&&<p className="care-muted">{t('סכומים שסונכרנו בעבר מוצגים עם זמן הסנכרון האחרון; הגישה הנוכחית אינה מאומתת.','Previously synced totals retain their last sync time; current read access is not confirmed.')}</p>}
+  {['permission-required','provider-required','unavailable','error','day-window-mismatch','no-readable-data','no_readable_data'].includes(status)&&<p className="care-muted">{t('סכומים שסונכרנו בעבר מוצגים עם זמן הסנכרון האחרון; הגישה הנוכחית אינה מאומתת.','Previously synced totals retain their last sync time; current read access is not confirmed.')}</p>}
   {!clientId&&feed&&feed.collectionAllowed!==true&&<p className="care-muted" role="status">{t('קריאת צעדים מושהית. יש לעדכן את הסכמות האפליקציה בתיק שלי. נתונים קודמים נשמרים.','Step collection paused. Update the app consents in My File. Previous data is retained.')}</p>}
   {feed?.connection&&<p className="care-muted">{feed.connection.platform==='healthkit'?'Apple Health':'Health Connect'} · {feed.connection.timezone}</p>}
   {clientId&&feed&&<ActivityGoals key={feed.accountScope+':'+(feed.goal?.version??0)} feed={feed} busy={busy} onSave={mutate}/>}
@@ -144,7 +144,7 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
    {feed&&<><ActivityGoals key={feed.accountScope+':'+(feed.goal?.version??0)} feed={feed} busy={busy} onSave={mutate}/><ActivitySharing key={feed.accountScope+':'+JSON.stringify(feed.shares)} feed={feed} busy={busy} onSave={mutate}/></>}
   </details>}
   {expanded&&<details open><summary>{t('מגמת 30 יום','30-day trend')}</summary>{!days.length?<p>{t('לא התקבלו נתונים','No data received')}</p>:<div className="table-scroll"><table className="weekly-table"><thead><tr><th>{t('תאריך','Date')}</th><th>{t('צעדים','Steps')}</th><th>{t('כיסוי','Coverage')}</th><th>{t('אזור זמן','Timezone')}</th></tr></thead><tbody>{days.map(d=><tr key={d.date+':'+d.timezone}><td>{d.date}</td><td>{display(d.steps)}</td><td>{d.partial?t('חלקי','Partial'):t('יום מלא','Full day')}</td><td>{d.timezone}</td></tr>)}</tbody></table></div>}</details>}
-  {error&&<p className="care-error" role="alert">{en?error:'לא ניתן להשלים את הפעולה. בדקו את החיבור, ההרשאות והערכים, ורעננו לפני ניסיון נוסף.'}</p>}<button type="button" className="text-button" disabled={busy} onClick={()=>void reload()}>{t('רענון נתונים','Refresh data')}</button>
+  {error&&<p className="care-error" role="alert">{status==='day-window-mismatch'&&error===INVALID_LOCAL_DAY_WINDOW?t('ייתכן שכללי אזור הזמן במכשיר ובאפליקציה שונים. צעדים חדשים לא נשמרו. עדכנו את המערכת ונסו לסנכרן שוב.','The device and app may use different timezone rules. No new steps were saved. Update the system and try syncing again.'):en?error:'לא ניתן להשלים את הפעולה. בדקו את החיבור, ההרשאות והערכים, ורעננו לפני ניסיון נוסף.'}</p>}<button type="button" className="text-button" disabled={busy} onClick={()=>void reload()}>{t('רענון נתונים','Refresh data')}</button>
  </section>;
 }
 

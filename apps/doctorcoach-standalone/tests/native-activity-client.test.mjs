@@ -84,3 +84,20 @@ test('cancellation transport errors cannot suppress the original abort or leak r
  controller.abort();await assert.rejects(p,/abort/i);
  assert.deepEqual(Object.keys(f.messages[1]).sort(),['accountScope','command','requestId']);
 });
+
+// Synthetic reproduction of the Java/ICU Havana rules-version divergence.
+// Either offset may be correct on a future runtime; never silently shift
+// counts into a different civil day, or depend on one installed tzdb version.
+test('Havana and Cuba alternate rule versions never both validate a native day',()=>{
+ for(const platform of ['healthkit','health_connect'])for(const timezone of ['America/Havana','Cuba']){
+  const candidates=[4,5].map(hour=>({...osDay(platform,321),date:'2026-12-15',timezone,
+   startAt:`2026-12-15T0${hour}:00:00.000Z`,endAt:`2026-12-16T0${hour}:00:00.000Z`,
+   observedAt:'2026-12-16T06:00:00.000Z'}));
+  const results=candidates.map(day=>{try{return nativeActivityObservation(nativeResult(platform,[day]),platform);}
+   catch(error){assert.equal(error.message,'Invalid local day window');return null;}});
+  assert.equal(results.filter(Boolean).length,1);
+  const accepted=results.find(Boolean);
+  assert.equal(accepted.timezone,timezone);assert.equal(accepted.days[0].steps,321);
+  assert.deepEqual(accepted.days[0],candidates[results.indexOf(accepted)]);
+ }
+});
