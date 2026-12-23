@@ -687,8 +687,16 @@ export function useTraining() {
           setNotice('יש סטים הממתינים לסנכרון. סנכרנו לפני שינוי או סיום האימון.');
           return reviewChange('queued');
         }
+        // A failed or still-pending write can leave the only copy in this
+        // tab. Include live edits alongside the device snapshot, without
+        // reviving a previously restored draft deleted by another tab.
+        const owner=feed.ownerId;
+        const stored=closing||changesSet?await loadWorkoutDrafts(owner,session.id,'if-supported'):[];
+        const revisions=new Map(stored.map(d=>[d.key,d.revision]));
+        const live=Object.values(pendingDrafts.current).filter(d=>draftWrites.current.has(d)&&
+          revisions.get(d.key)!==d.revision);
+        const edits=[...stored,...live];
         if(changesSet&&affected){
-          const owner=feed.ownerId,edits=await loadWorkoutDrafts(owner,session.id,'if-supported');
           if(action.action==='nextLoad'){
             if(hasPendingPain(owner,session,edits,pendingDrafts.current))return reviewChange('pain');
             if(hasPendingTrend(owner,session,affected.exerciseId,planItemKey(affected),Number(action.setIndex),edits,pendingDrafts.current))return reviewChange('trend');
@@ -705,10 +713,11 @@ export function useTraining() {
         }
         if(closing){
           const pending:DraftRevision[]=[];
-          for(const draft of await loadWorkoutDrafts(feed.ownerId,session.id,'if-supported')){
-            const mode=sessionDraftMode(feed.ownerId,session,draft);
+          for(const draft of edits){
+            const mode=sessionDraftMode(owner,session,draft);
             if(mode==='ignore')continue;
-            checkedDrafts.push(draft);
+            // Only acknowledge revisions actually observed in storage.
+            if(revisions.get(draft.key)===draft.revision)checkedDrafts.push(draft);
             if(mode!=='synced')pending.push({key:draft.key,revision:draft.revision});
           }
           // A confirmation applies only to the exact revisions shown earlier.

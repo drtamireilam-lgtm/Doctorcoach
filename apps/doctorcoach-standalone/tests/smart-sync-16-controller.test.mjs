@@ -2470,3 +2470,76 @@ for(const variant of ['manual','effort','partial','discard','other tab','new mou
   assert.equal(storage.records.size,0);
  });
 }
+
+for(const terminal of ['finish','cancel'])for(const variant of ['first edit','older on disk','discarded','stored']){
+ test(terminal+' checks the live revision after a failed device write: '+variant,async t=>{
+  const s=await server(t),storage=device(),acks=[];
+  let stored,latest;
+  storage.loadWorkoutDrafts=async()=>stored?[structuredClone(stored)]:[];
+  storage.rememberWorkoutDraft=async record=>{
+   latest=record;
+   if(variant!=='stored'&&record.fields.actualRpe!==7)throw new DOMException('Write interrupted','AbortError');
+   stored=record;
+   return true;
+  };
+  storage.acknowledgeWorkoutDraft=async(key,revision)=>{
+   acks.push(revision);
+   if(stored&&stored.revision!==revision)return false;
+   stored=undefined;
+   return true;
+  };
+  const view=mount(s,storage);
+  await view().refresh();
+  await view().patch(action(0,100));
+  const item=view().feed.active.items[0],base={...item.results[1],targetRpe:8};
+  const edit=actualRpe=>view().rememberSetDraft(item,1,{...base,actualRpe},base,false,undefined,{reviewActual:true});
+  const request=terminal==='finish'?{action:'finish',after:0}:{action:'cancel'};
+  if(variant==='older on disk'){
+   assert.ok(await edit(7));
+   assert.equal(await view().patch(request),null);
+   assert.equal(view().finishDrafts.length,1);
+  }
+  const prior=view().finishDrafts;
+  assert.equal(await edit(7.5),variant==='stored');
+  const deviceRevision=stored?.revision;
+  if(variant==='discarded'){
+   assert.ok(await view().discardSetDraft(item,1));
+  }else{
+   assert.equal(await view().patch(request,undefined,undefined,prior),null);
+   assert.equal(s.state.writes,1);
+   assert.equal(acks.length,0);
+   assert.equal(view().finishDrafts.length,variant==='older on disk'?2:1);
+   assert.ok(view().finishDrafts.some(d=>d.revision===latest.revision));
+   const approved=view().finishDrafts;
+   assert.equal(await edit(8.5),variant==='stored');
+   assert.equal(await view().patch(request,undefined,undefined,approved),null);
+   assert.ok(view().finishDrafts.some(d=>d.revision===latest.revision));
+   assert.equal(s.state.writes,1);
+   assert.equal(acks.length,0);
+  }
+  const result=await view().patch(request,undefined,undefined,view().finishDrafts);
+  assert.equal(result.status,terminal==='finish'?'completed':'cancelled');
+  assert.equal(s.state.writes,2);
+  assert.equal(stored,undefined);
+  if(variant!=='discarded')assert.deepEqual(acks,variant==='stored'?[latest.revision]:deviceRevision?[deviceRevision]:[]);
+ });
+}
+
+for(const name of ['removeSet','swap','nextLoad']){
+ test(name+' leaves a manual load intact after an aborted first write',async t=>{
+  const s=await server(t),storage=device();
+  storage.rememberWorkoutDraft=async()=>{throw new DOMException('Write interrupted','AbortError');};
+  const view=mount(s,storage);
+  await view().refresh();
+  if(name==='nextLoad')await view().patch(action(1,100));
+  const initial=s.state.writes,item=view().feed.active.items[0],base={...item.results[2],targetRpe:8};
+  assert.equal(await view().rememberSetDraft(item,2,{...base,weight:87.625,weightSource:'manual'},base),false);
+  const change={action:name,exerciseId:'bench',occurrenceId:'slot',...changes[name]};
+  assert.equal(await view().patch(change),null);
+  assert.equal(s.state.writes,initial);
+  assert.equal(view().exerciseReview(item),'draft');
+  assert.ok(await view().discardSetDraft(item,2));
+  assert.ok(await view().patch(change));
+  assert.equal(s.state.writes,initial+1);
+ });
+}

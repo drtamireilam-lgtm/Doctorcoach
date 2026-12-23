@@ -907,6 +907,22 @@ try{
   assert.equal(await effortPage.evaluate(async()=> (await window.__drafts('client',window.__sync.feed.active.id))
    .find(d=>d.setIndex===1)?.fields.actualRpe),prefix?7:undefined);
   assert.equal(writes,before);
+  if(!prefix){
+   // The only copy of this effort is in the open form.
+   await effortPage.locator('.finish-card .danger-text').click();
+   const prompt=effortPage.getByRole('alertdialog');
+   await prompt.locator('.button.danger').click();
+   await prompt.getByRole('alert').filter({hasText:language==='he'?'עריכת סט':'set edit'}).waitFor({timeout:5000});
+   assert.equal(writes,before);
+   const recheck=effortPage.waitForResponse('**/api/training/bootstrap');
+   await prompt.locator('[data-review-set-edits]').click();
+   await recheck;
+   await ready();
+   await nextRow.locator('[data-unstored-draft]').waitFor({timeout:5000});
+   assert.equal(await input.inputValue(),'7.5');
+   assert.equal(writes,before);
+   console.log('PASS: cancellation protected the only copy of the unsaved effort.',language);
+  }
   await nextRow.locator('.set-entry-body > button.secondary').click({timeout:5000});
   await nextRow.locator('[data-load-state="automatic"]').waitFor({timeout:5000});
   await effortPage.waitForFunction(async()=>!(await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1));
