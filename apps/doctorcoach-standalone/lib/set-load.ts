@@ -7,7 +7,7 @@ import {recoveredSetFields,setDraftFields} from './workout-drafts.ts';
 import {workoutSection} from './workout-sections.ts';
 export const loadSteps=[0.25,0.5,1,1.25,2.5,5];
 // A local hold is separate from the recorded scores and never changes the session.
-type LoadContext=Pick<TrainingSession,'before'|'after'>&Partial<Pick<TrainingSession,'items'>>&{hasDraftPain?:boolean;hasEarlierDraft?:boolean};
+type LoadContext=Pick<TrainingSession,'before'|'after'>&Partial<Pick<TrainingSession,'items'>>&{hasDraftPain?:boolean;hasEarlierDraft?:boolean;storageRetry?:boolean};
 // The preview and its confirmation must see the same workout-wide pain reports,
 // including queued corrections projected into the current session.
 export function hasReportedPain(session:LoadContext,item:SessionExercise){
@@ -85,6 +85,9 @@ export function nextSetLoad(item:SessionExercise,index:number,session:LoadContex
  if(next.done||item.results.slice(index+1).some(s=>s.done))return none('כבר נשמר ביצוע בסט מאוחר יותר.');
  if(session.before!==0||(source.painDuring??0)>0||(next.painDuring??0)>0||hasReportedPain(session,item))return none('דווח כאב — התאמת העומס תיעשה עם הצוות.');
  if(next.actualRpe!=null)return none('כבר דווח מאמץ בפועל בסט הבא; המשקל שהוזן נשמר.');
+ // A failed device read can hide a corrected effort or a manual next load.
+ // Keep recorded values and e1RM visible until a successful retry.
+ if(session.storageRetry)return none('יש לבדוק את השינויים במכשיר לפני חישוב המשקל הבא.');
  const high=item.unit==='reps'&&highReps(source.amount);
  if(!validWeight(source.weight)||source.amount===null||!effort(source.actualRpe)||(!high&&estimate===null))return none(item.effortScale==='rir'?'לחישוב נדרשים משקל חיצוני, 1–35 חזרות ו־RIR בין 0 ל־4.':'לחישוב נדרשים משקל חיצוני, 1–35 חזרות ו־RPE בין 6 ל־10.');
  const unsupported=(text:string)=>({...none(text),unsupportedInput:true});

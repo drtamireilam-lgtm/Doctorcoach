@@ -390,7 +390,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const amountInvalid=parseSetAmount(String(draft.amount??''),amountMax)===null;
   const amountError=english?'Enter a whole number from 1 to '+amountMax+'.':'יש להזין מספר שלם בין 1 ל־'+amountMax+'.';
   const reviewPending=review.reviewWeight||review.reviewAmount||review.reviewActual||review.reviewTarget;
-  const loadContext={before:active?.before??null,after:active?.after??null,items:active?.items,hasDraftPain,hasEarlierDraft};
+  const loadContext={before:active?.before??null,after:active?.after??null,items:active?.items,hasDraftPain,hasEarlierDraft,storageRetry:controller.storageRetry};
   // The server rejects a changed automatic preview when pain stops estimates.
   // Never let autosave replace the weight the trainee may have just used.
   const needsPainLoadConfirmation=(value:typeof draft)=>!saved.done&&value.actualRpe==null&&
@@ -499,8 +499,8 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   }
   const suggestion=previewNextSetLoad(item,index,{...loadContext,hasNextDraft:nextDraft==='estimate'||controller.exerciseReview?.(item)==='destination',hasPendingSource:needsLoadReview(controller,item)},draft,outgoingStep);
   const isNext=pending?.kind==='set'&&planItemKey(pending.item)===planItemKey(item)&&pending.item.exerciseId===item.exerciseId&&pending.index===index;
-  const opening=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&!dirty&&!saved.done&&draft.actualRpe==null&&draft.weightSource!=='manual'?sessionOpeningLoad(item,active,controller.feed.history):null;
-  const deload=!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&controller.auth==='ready'&&(draft.painDuring??0)===0?trainingDeloadSignal(item,active,controller.feed.history):null;
+  const opening=!controller.storageRetry&&!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&!dirty&&!saved.done&&draft.actualRpe==null&&draft.weightSource!=='manual'?sessionOpeningLoad(item,active,controller.feed.history):null;
+  const deload=!controller.storageRetry&&!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&controller.auth==='ready'&&(draft.painDuring??0)===0?trainingDeloadSignal(item,active,controller.feed.history):null;
   const firstIncomplete=item.results.findIndex(r=>!r.done);
   const assessLoad=!!active&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps';
   // Restoring the load notice on blur can move Finish between press and click.
@@ -864,14 +864,15 @@ function OwnedWorkoutWorkspace({controller,go,blocked:medicalHold=false,guideAva
   const hasDraftPain=pendingPainReview||[...dirtySets.values()].includes('pain');
   const hasEarlierDraft=(item:SessionExercise,index:number)=>needsLoadReview(controller,item)||dirtySets.size>0&&
     item.results.some((_,n)=>n<index&&dirtySets.has(planItemKey(item)+':'+n));
-  const guideReady=guideAvailable&&controller.auth==='ready'&&!syncBlocked&&!!controller.feed.ownerId;
+  const guideReady=guideAvailable&&!controller.storageRetry&&controller.auth==='ready'&&!syncBlocked&&!!controller.feed.ownerId;
   const currentTarget=workoutGuideState(session).target;
   const incoming=guideReady&&currentTarget?.kind==='set'&&currentTarget.index>0
     ?optionsForSet(currentTarget.item,currentTarget.index).incoming:undefined;
   const selectedStepKg=incoming?.stepSelected?toKg(incoming.step,incoming.stepUnit):undefined;
-  return <Localize>{<div className="workout-workspace"><div className="workspace-heading"><div><span className="eyebrow">האימון הפעיל · {formatDate(session.startedAt,language)}{session.planMode==='coached'&&session.items[0]&&` · ${workoutDayLabel(workoutDayId(session.items[0]))}`}</span><h1>עוד סט, עוד צעד</h1>{!paused&&<p>אפשר להמשיך מהמקום שבו עצרתם. חיווי השמירה מציג אם העריכות האחרונות אושרו בחשבון.</p>}</div><span data-save-state={controller.busy?'saving':syncBlocked||dirty?'pending':'saved'} className={`save-state ${controller.busy?'saving':''}`} role="status">
+  return <Localize>{<div className="workout-workspace"><div className="workspace-heading"><div><span className="eyebrow">האימון הפעיל · {formatDate(session.startedAt,language)}{session.planMode==='coached'&&session.items[0]&&` · ${workoutDayLabel(workoutDayId(session.items[0]))}`}</span><h1>עוד סט, עוד צעד</h1>{!paused&&<p>אפשר להמשיך מהמקום שבו עצרתם. חיווי השמירה מציג אם העריכות האחרונות אושרו בחשבון.</p>}</div><span data-save-state={controller.busy?'saving':controller.storageRetry||syncBlocked||dirty?'pending':'saved'} className={`save-state ${controller.busy?'saving':''}`} role="status">
       {controller.busy?<><LoaderCircle size={16} className="spin"/>שומרים…</>
        :controller.checkingFinish?<><Clock3 size={16}/><span data-no-translate>{english?'Summary not confirmed':'שמירת הסיכום לא אושרה'}</span></>
+       :controller.storageRetry?<><Clock3 size={16}/><span data-no-translate>{english?'Device changes not verified':'השינויים במכשיר טרם נבדקו'}</span></>
        :syncBlocked?<><Clock3 size={16}/><span data-no-translate>{english?'Device only — not synced':'במכשיר בלבד — טרם סונכרן'}</span></>
        :hasSetEdits||painDirty?<><Clock3 size={16}/>יש עריכות שטרם אושרו</>
        :summaryId?<><Clock3 size={16}/><span data-no-translate>{english?'Workout summary not sent':'סיכום האימון טרם נשלח'}</span></>

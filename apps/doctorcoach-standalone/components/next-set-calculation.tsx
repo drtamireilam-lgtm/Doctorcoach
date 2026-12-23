@@ -18,6 +18,7 @@ export function NextSetCalculation({item,index,suggestion,loadLabel,preview=fals
  if(suggestion.calculatedWeight===null||suggestion.weight===null){
   if(!expanded)return null;
   const reasons:Record<string,string>={
+   'יש לבדוק את השינויים במכשיר לפני חישוב המשקל הבא.':'Check changes on this device before calculating the next load.',
    'שמרו או בטלו את השינויים בסט הבא כדי לעדכן את האומדן.':'Save or discard changes to the next set to update the estimate.',
    'שמרו או בטלו את השינויים בסט קודם כדי לעדכן את האומדן.':'Save or discard changes to the earlier set to update the estimate.',
    'משקל סיוע אינו עומס חיצוני; נדרשת התאמה מפורשת של המאמן.':'Assistance weight is not external resistance; ask your coach to adjust it.',

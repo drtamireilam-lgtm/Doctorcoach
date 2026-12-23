@@ -93,7 +93,10 @@ export async function checkQueueFallback({browser,origin,language,training,owner
 // Interrupt the first open or abort the first read after getAll succeeds.
 // Retry against the same real, populated IndexedDB.
 export async function checkWorkoutStorageRetry({browser,origin,language,training,owner,program,prescription,writeCount}){
- for(const [fault,queue,paused] of [['abort',true],['abort',false],['open',true],['open',false],['abort',true,true]]){
+ for(const [fault,queue,paused,estimate] of [
+  ['abort',true],['abort',false],['open',true],['open',false],['abort',true,true],
+  ['abort',true,false,true],['abort',false,false,true]
+ ]){
   const prior=(await training.feed(owner)).active;
   if(prior)await training.patch(owner,{id:prior.id,version:prior.version,action:'cancel'});
   program.items=[prescription];
@@ -102,22 +105,39 @@ export async function checkWorkoutStorageRetry({browser,origin,language,training
   const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
   const before=writeCount(),errors=[];
   try{
-   const url=origin+'/?lang='+language;
+   if(estimate){
+    await training.patch(owner,{id:workout.id,version:workout.version,action:'set',
+     exerciseId:prescription.exerciseId,occurrenceId:prescription.occurrenceId,setIndex:0,
+     weight:100,weightSource:'manual',amount:8,targetRpe:8,actualRpe:6,done:true,autoNextLoad:true,step:0});
+    assert.equal((await training.feed(owner)).active.items[0].results[1].weight,105);
+   }
+   const url=origin+'/?lang='+language+(estimate?'&guide=1':'');
    const editor=await context.newPage();
    editor.on('pageerror',e=>errors.push(e.message));
    await editor.goto(url);
    await editor.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,workout.id);
    await context.setOffline(true);
    await editor.waitForFunction(()=>window.__sync.offline);
-   await editor.evaluate(async queue=>{
+   await editor.evaluate(async({queue,estimate})=>{
     const c=window.__sync,item=c.feed.active.items[0],base={...item.results[0],targetRpe:8};
+    if(estimate){
+     if(queue){
+      const correction={...base,actualRpe:9};
+      await c.rememberSetDraft(item,0,correction,base);
+      await c.patch({...correction,action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:0,done:true,autoNextLoad:true,step:0});
+     }else{
+      const next={...item.results[1],targetRpe:8};
+      await c.rememberSetDraft(item,1,{...next,weight:91.375,weightSource:'manual'},next,false,undefined,{reviewWeight:true});
+     }
+     return;
+    }
     const edit={...base,weight:91.375,weightSource:'manual'};
     if(queue){
      const completed={...edit,actualRpe:7};
      await c.rememberSetDraft(item,0,completed,base);
      await c.patch({...completed,action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:0,done:true});
     }else await c.rememberSetDraft(item,0,edit,base,false,undefined,{reviewWeight:true});
-   },queue);
+   },{queue,estimate});
    await editor.close();
    await context.setOffline(false);
    const tab=await context.newPage();
@@ -170,6 +190,17 @@ export async function checkWorkoutStorageRetry({browser,origin,language,training
     console.log('PASS: discard after interrupted draft read and paused access left no autosave on return.',language);
     continue;
    }
+   const indicator=tab.locator('[data-save-state]');
+   assert.equal(await indicator.getAttribute('data-save-state'),'pending');
+   assert.match(await indicator.innerText(),language==='he'?/טרם נבדקו/:/not verified/);
+   const next=tab.locator('.set-line').nth(1);
+   const weight=next.locator('.smart-set-fields input:not([type=range])').first();
+   if(estimate){
+    assert.equal(await weight.inputValue(),'105');
+    assert.equal(await weight.isEnabled(),true);
+    assert.equal(await next.locator('[data-load-state="review"]').count(),1);
+    assert.equal(await tab.locator('[data-load-detail="practical"],[data-workout-reference]').count(),0);
+   }
    const retry=tab.locator('[data-storage-retry]');
    assert.equal(await tab.evaluate(()=>{const c=window.__sync;return !!c.recoverSetDraft(c.feed.active.items[0],0);}),false);
    assert.equal(await retry.innerText(),language==='he'?'בדיקה חוזרת במכשיר':'Retry device storage');
@@ -177,6 +208,16 @@ export async function checkWorkoutStorageRetry({browser,origin,language,training
    await retry.tap();
    await retry.waitFor({state:'detached',timeout:6000});
    await tab.waitForFunction(()=>!window.__sync.busy);
+   if(estimate){
+    await tab.waitForFunction(value=>document.querySelectorAll('.set-line')[1]?.querySelector('.smart-set-fields input:not([type=range])')?.value===value,queue?'97.5':'91.375',{timeout:5000});
+    await next.locator(queue?'[data-load-state="automatic"]':'[data-load-state="manual"]').waitFor({timeout:5000});
+    assert.equal(await indicator.getAttribute('data-save-state'),queue?'saved':'pending');
+    const [first,second]=(await training.feed(owner)).active.items[0].results;
+    assert.deepEqual([writeCount()-before,first.actualRpe,second.weight],queue?[1,9,97.5]:[0,6,105]);
+    assert.deepEqual(errors,[]);
+    console.log('PASS: unverified load held until device retry',queue?'effort correction':'manual choice',language);
+    continue;
+   }
    const row=tab.locator('.set-line').first();
    if(queue){
     assert.equal(await tab.evaluate(async()=>{const {ownerId,active}=window.__sync.feed;return (await window.__drafts(ownerId,active.id)).length;}),0);

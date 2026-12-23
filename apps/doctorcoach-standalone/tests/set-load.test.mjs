@@ -24,6 +24,31 @@ test('a correction affecting the three-set trend suspends the later preview unti
  assert.equal(preview(session).weight,96);
 });
 
+test('unreadable workout storage suspends estimates until the device changes are verified',()=>{
+ const exercise=item(6),source=exercise.results[0],held={...session,storageRetry:true};
+ const before=structuredClone(exercise);
+ const preview=previewNextSetLoad(exercise,0,held,source,0);
+ assert.deepEqual([preview.weight,preview.calculatedWeight,preview.relativePercent],[null,null,null]);
+ assert.equal(preview.estimate,setEstimated1RM(source,'reps'));
+ assert.match(preview.text,/במכשיר/);
+ assert.match(nextSetLoad(exercise,0,{...held,hasDraftPain:true}).text,/כאב/);
+ assert.equal(previewNextSetLoad(exercise,0,{...held,storageRetry:false},source,0).weight,105);
+ assert.deepEqual(exercise,before);
+});
+
+test('a failed storage check keeps the last load editable without confirming or recalculating it',()=>{
+ const exercise=item(6),held={...session,storageRetry:true};
+ const saved={...exercise.results[1],targetRpe:8,weight:105,weightSource:'automatic'};
+ const edited={...saved,targetRpe:6};
+ const manual={...edited,weight:91.375,weightSource:'manual'};
+ assert.deepEqual(pendingSetLoadStatus(exercise,1,held,saved),{state:'review',recommendation:null});
+ assert.equal(automaticSetDraft(exercise,1,held,edited),edited);
+ assert.equal(automaticSetDraft(exercise,1,held,manual),manual);
+ assert.equal(pendingSetLoadStatus(exercise,1,held,manual).state,'manual');
+ assert.equal(pendingSetLoadStatus(exercise,1,session,saved).state,'automatic');
+ assert.equal(automaticSetDraft(exercise,1,session,edited).weight,100);
+});
+
 test('an earlier correction suspends automatic load confirmation until reconciled',()=>{
  const exercise=item(6),held={...session,hasEarlierDraft:true};
  const draft={...exercise.results[1],targetRpe:8,weight:105,weightSource:'automatic'};
