@@ -2391,3 +2391,82 @@ for(const variant of ['save','discard','partial','other tab','new mount','revert
   assert.equal(storage.records.size,0);
  });
 }
+
+for(const variant of ['manual','effort','partial','discard','other tab','new mount','account switch','read failure','prior read failure','deleted prior']){
+ test('reconnect protects a first unsaved set edit: '+variant,{timeout:5000},async t=>{
+  const s=await server(t),storage=device();
+  let stored,failed,readError=false;
+  storage.loadWorkoutDrafts=async()=>{
+   if(readError)throw new DOMException('Device read interrupted','AbortError');
+   return stored?[structuredClone(stored)]:[];
+  };
+  storage.rememberWorkoutDraft=async record=>{
+   if(record.fields.actualRpe===7){stored=structuredClone(record);return true;}
+   failed=structuredClone(record);
+   throw new DOMException('Device write interrupted','AbortError');
+  };
+  let view=mount(s,storage);
+  await view().refresh();
+  const first={...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5};
+  await view().patch(first);
+  const item=view().feed.active.items[0],base={...item.results[1],targetRpe:8};
+  assert.equal(base.weight,105);
+  s.state.offline=true;
+  await view().refresh();
+  if(variant==='prior read failure'||variant==='deleted prior'){
+   assert.ok(await view().rememberSetDraft(item,1,{...base,actualRpe:7},base));
+  }
+  const manual=variant==='manual'||variant==='discard';
+  const fields=manual?{...base,weight:103.125,weightSource:'manual'}:{...base,actualRpe:7.5};
+  assert.equal(await view().rememberSetDraft(item,1,fields,base,false,variant==='partial'?'actual':undefined,
+   manual?{reviewWeight:true}:{reviewActual:true}),false);
+  if(variant==='other tab')stored={...failed,revision:randomUUID(),fields:{...failed.fields,actualRpe:9}};
+  if(variant==='deleted prior')stored=undefined;
+  if(variant==='new mount')view=mount(s,storage);
+  s.state.offline=false;
+  if(variant==='account switch'){
+   s.state.owner='second-synthetic';
+   assert.ok(await view().refresh());
+   assert.equal(view().feed.active,null);
+   s.state.owner=client.userId;
+  }
+  if(variant.endsWith('read failure')){
+   readError=true;
+   assert.ok(await view().refresh());
+   assert.equal(view().storageRetry,true);
+   assert.equal(view().recoverSetDraft(item,1),undefined);
+   readError=false;
+  }
+  assert.ok(await view().refresh());
+  const recovered=view().recoverSetDraft(item,1);
+  assert.equal(s.state.writes,1);
+  if(['new mount','account switch','deleted prior'].includes(variant)){
+   assert.equal(recovered,undefined);
+   return;
+  }
+  if(variant==='other tab'){
+   assert.equal(recovered.fields.actualRpe,9);
+   assert.equal(view().isDraftUnstored(recovered),false);
+   return;
+  }
+  assert.equal(view().isDraftUnstored(recovered),true);
+  assert.equal(recovered.revision,failed.revision);
+  if(manual){
+   assert.equal(recovered.fields.weight,103.125);
+   assert.equal(recovered.reviewWeight,true);
+   if(variant==='discard')assert.ok(await view().discardSetDraft(item,1));
+   await view().patch({...first,actualRpe:9});
+   const results=(await s.f.training.feed(client.userId)).active.items[0].results;
+   assert.equal(results[0].actualRpe,9);
+   assert.equal(results[1].weight,variant==='discard'?97.5:105);
+   assert.equal(s.state.writes,2);
+  }else if(variant==='partial'){
+   assert.equal(recovered.incompleteEffort,'actual');
+   assert.equal(recovered.fields.actualRpe,null);
+  }else{
+   assert.equal(recovered.fields.actualRpe,7.5);
+   assert.equal(recovered.reviewActual,true);
+  }
+  assert.equal(storage.records.size,0);
+ });
+}

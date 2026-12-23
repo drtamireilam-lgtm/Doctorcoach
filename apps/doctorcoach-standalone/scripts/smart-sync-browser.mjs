@@ -872,12 +872,16 @@ try{
  await firstRow.locator('.set-save').click();
  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
  assert.equal(await nextWeight.inputValue(),'105');
- // A reconnect must not replace the decimal still on screen with its stored prefix.
- {
+ // Exercise both the first write and a correction over a stored prefix.
+ for(const prefix of [false,true]){
   const before=writes,input=nextRow.locator('.smart-set-fields input:not([type=range])').nth(3);
-  await input.fill('7');
-  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id))
-   .some(d=>d.setIndex===1&&d.reviewActual&&d.fields.actualRpe===7));
+  await effortPage.evaluate(()=>window.__sync.notify(''));
+  await effortPage.waitForFunction(()=>!window.__sync.notice);
+  if(prefix){
+   await input.fill('7');
+   await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id))
+    .some(d=>d.setIndex===1&&d.reviewActual&&d.fields.actualRpe===7));
+  }
   await effortPage.evaluate(()=>{
    const put=IDBObjectStore.prototype.put;
    IDBObjectStore.prototype.put=function(...args){
@@ -901,13 +905,13 @@ try{
   assert.equal(await input.inputValue(),'7.5');
   assert.equal(await nextWeight.inputValue(),'105');
   assert.equal(await effortPage.evaluate(async()=> (await window.__drafts('client',window.__sync.feed.active.id))
-   .find(d=>d.setIndex===1)?.fields.actualRpe),7);
+   .find(d=>d.setIndex===1)?.fields.actualRpe),prefix?7:undefined);
   assert.equal(writes,before);
   await nextRow.locator('.set-entry-body > button.secondary').click({timeout:5000});
   await nextRow.locator('[data-load-state="automatic"]').waitFor({timeout:5000});
   await effortPage.waitForFunction(async()=>!(await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1));
   assert.equal(writes,before);
-  console.log('PASS: reconnect kept unsaved 7.5 RPE under review over the stored 7.',language);
+  console.log('PASS: reconnect kept unsaved 7.5 RPE under review',prefix?'over stored 7':'without prior draft',language);
  }
  // A phone can dismiss the keyboard while the private screen is covered.
  // In split view the input can blur first and the document can stay visible.

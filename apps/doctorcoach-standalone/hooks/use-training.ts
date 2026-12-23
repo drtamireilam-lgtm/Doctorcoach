@@ -385,10 +385,12 @@ export function useTraining() {
         }
       }else replaceQueue([]);
       const recovered:Record<string,CachedSetDraft>={};
+      const storedKeys=new Set<string>();
       // A draft may belong to a queued completion. Read the queue first on retry.
       if(!storageReadFailed&&t.ownerId&&t.active){
         try {
           for(const record of await loadWorkoutDrafts(t.ownerId,t.active.id,'if-supported')){
+            storedKeys.add(record.key);
             const storedMode=sessionDraftMode(t.ownerId,t.active,record);
             if(storedMode==='ignore')continue;
             // A reconnect can read the previous digit after a failed put. Keep
@@ -411,7 +413,21 @@ export function useTraining() {
       }
       if(sequence!==refreshSequence.current)return false;
       setStorageRetry(storageReadFailed);
-      pendingDrafts.current={...recovered};setCachedDrafts(recovered);setReview(null);setFinishDrafts([]);
+      // An aborted first put has no device row to visit above. A successful
+      // empty read matches only a known empty base. A missing prior revision
+      // may have been discarded in another tab. On read failure, keep the
+      // reference for retry without presenting unverified data as recovered.
+      const pending={...recovered};
+      if(t.ownerId&&t.active)for(const local of Object.values(pendingDrafts.current)){
+        const base=blockedBase.current.get(local);
+        if(base===undefined||storedKeys.has(local.key)||queueRef.current.some(q=>q.key===local.key))continue;
+        if(!storageReadFailed&&base!==null)continue;
+        const mode=sessionDraftMode(t.ownerId,t.active,local);
+        if(mode!=='restore'&&mode!=='conflict')continue;
+        pending[local.key]=local;
+        if(!storageReadFailed)recovered[local.key]=local;
+      }
+      pendingDrafts.current=pending;setCachedDrafts(recovered);setReview(null);setFinishDrafts([]);
       // A first account can arrive after suspension, before there was an
       // owner to cover. Do not mark this workout as open for offline use.
       if(suspended.current&&t.ownerId)setResumeStatus('checking');
