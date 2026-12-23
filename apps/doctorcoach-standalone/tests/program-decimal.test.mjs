@@ -57,3 +57,19 @@ test('program-decimal requires explicit digits when both kg interpretations fit'
   for(const [text,expected] of [['1,000',null],[' 1,000 ',null],['1000',1000],['1.000',1],['96,375',96.375],['0,125',0.125]])
     assert.equal(programDecimalPatch(item,'weight',text)?.weight??null,expected,text);
 });
+
+test('plan counts use whole units and keep the last committed range during edits',()=>{
+  for(const [unit,max] of [['reps',100],['seconds',3600],['minutes',180]]){
+    const dose={...item,unit};
+    for(const text of ['8,5','8.5','1e1','0','',String(max+1)])
+      assert.equal(programDecimalPatch(dose,'reps',text),null,text);
+    assert.deepEqual(programDecimalPatch(dose,'reps',String(max)),{reps:max});
+  }
+  const range={...item,reps:8,repsMax:12};
+  assert.equal(programDecimalPatch(range,'reps','13'),null);
+  assert.deepEqual(programDecimalPatch(range,'reps','12'),{reps:12});
+  assert.equal(programDecimalPatch({...item,unit:'seconds'},'repsMax','30'),null);
+  for(const text of ['7','9,5','101','1e1'])assert.equal(programDecimalPatch(range,'repsMax',text),null,text);
+  assert.deepEqual(programDecimalPatch(range,'repsMax',''),{repsMax:null});
+  assert.deepEqual(programDecimalPatch(range,'repsMax','8'),{repsMax:8});
+});

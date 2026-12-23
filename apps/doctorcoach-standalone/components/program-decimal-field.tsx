@@ -2,14 +2,14 @@
 import {hasAmbiguousLoadComma,loadCommaHint} from '../lib/load-units';
 import {useLayoutEffect,useRef,useState,type Dispatch,type SetStateAction} from 'react';
 import {effortName,effortValue} from '../lib/effort';
-import {programDecimalPatch} from '../lib/program-decimal';
+import {programCountBounds,programDecimalPatch,type ProgramField} from '../lib/program-decimal';
 import {removeProgramDraft,setProgramDraftDirty} from '../lib/program-draft-navigation';
-import {targetRpeForSet,type PlanItem} from '../lib/training';
+import {targetRpeForSet,unitLabels,type PlanItem} from '../lib/training';
 import {useLanguage} from './language-provider';
 
 export type ProgramDecimalProps={
   item:PlanItem;
-  field:'sets'|'weight'|'target'|number; // A number is the zero-based set index.
+  field:ProgramField; // A number is the zero-based set index.
   required?:boolean;
   setPending:Dispatch<SetStateAction<Set<object>>>;
   onChange:(patch:Partial<PlanItem>)=>void;
@@ -34,14 +34,17 @@ export function ProgramDecimalField({item,field,required,setPending,onChange}:Pr
     };
   },[dirty,setPending]);
 
-  const sets=field==='sets';
+  const bounds=programCountBounds(item,field);
   const weight=field==='weight';
   const setNumber=typeof field==='number'?field+1:null;
   const effort=effortName(item.effortScale);
   const target=typeof field==='number'?targetRpeForSet(item,field):item.targetRpe;
   const displayed=effortValue(target,item.effortScale);
-  const current=sets?item.sets:weight?(item.weightUnspecified?'':item.weight):displayed;
-  const label=sets?(english?'Sets':'סטים'):weight?(english?'Opening weight (kg)':'משקל פתיחה (ק״ג)')
+  const current=field==='sets'||field==='reps'||field==='repsMax'?item[field]:weight?(item.weightUnspecified?'':item.weight):displayed;
+  const label=field==='sets'?(english?'Sets':'סטים')
+    :field==='reps'?(english?{reps:'Reps',seconds:'Seconds',minutes:'Minutes'}[item.unit]+' per set':unitLabels[item.unit]+' לכל סט')
+    :field==='repsMax'?(english?'Upper rep limit (optional)':'גבול עליון לחזרות (אופציונלי)')
+    :weight?(english?'Opening weight (kg)':'משקל פתיחה (ק״ג)')
     :setNumber?(english?`${effort} target for set ${setNumber}`:`${effort} יעד לסט ${setNumber}`)
     :effort+(english?' target':' יעד');
   const range=item.effortScale==='rir'?'0–9':'1–10';
@@ -56,8 +59,8 @@ export function ProgramDecimalField({item,field,required,setPending,onChange}:Pr
   return <>
   <label className="care-field" data-no-translate>
     <span>{label}</span>
-    <input type="text" inputMode={sets?"numeric":"decimal"} dir="ltr" autoComplete="off" data-program-decimal={field}
-      placeholder={sets?'1–20':weight?(english?'Weight unspecified':'לא הוגדר משקל'):range}
+    <input type="text" inputMode={bounds?"numeric":"decimal"} dir="ltr" autoComplete="off" data-program-decimal={field}
+      placeholder={bounds?`${bounds.min}–${bounds.max}`:weight?(english?'Weight unspecified':'לא הוגדר משקל'):range}
       value={raw??current??''} required={required} aria-invalid={invalid}
       onChange={event=>{setRaw(event.target.value);setInvalid(false);}}
       onBlur={commit} onKeyDown={event=>{
@@ -67,8 +70,8 @@ export function ProgramDecimalField({item,field,required,setPending,onChange}:Pr
       }}/>
     {invalid&&<small role="alert">{weight&&hasAmbiguousLoadComma(raw??'','kg')
       ?loadCommaHint(english)
-      :sets
-      ?(english?'Enter a whole number from 1 to 20.':'הזינו מספר שלם בין 1 ל־20.')
+      :bounds
+      ?(english?`Enter a whole number from ${bounds.min} to ${bounds.max}.`:`הזינו מספר שלם בין ${bounds.min} ל־${bounds.max}.`)
       :weight
       ?(english?'Enter 0–1000 kg or leave blank.':'הזינו 0 עד 1000 ק״ג או השאירו ריק.')
       :(english?'Enter a target in half steps within ':'הזינו יעד בקפיצות של חצי בטווח ')+range}</small>}

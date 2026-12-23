@@ -448,7 +448,7 @@ try{
   responses['/api/training']={...feed,active:null};
   for(const language of ['he','en'])for(const width of configuredWidths??[320,390]){
    const before=writes;
-   await local.training.savePlan(client.userId,{...item,weight:82.5,targetRpe:7,targetRpes:[6,8.5,9]});
+   await local.training.savePlan(client.userId,{...item,weight:82.5,repsMax:null,targetRpe:7,targetRpes:[6,8.5,9]});
    responses['/api/program'].items=await local.training.getPlan(client.userId);
    await page.setViewportSize({width,height:900});
    await page.goto(origin+'/?lang='+language+'&setsWidth='+width+'#plan');
@@ -459,6 +459,19 @@ try{
    await edit();
    const form=page.locator('.plan-edit-form');
    const count=form.locator('[data-program-decimal=sets]');
+   const amount=form.locator('[data-program-decimal=reps]');
+   await amount.clear();
+   await amount.pressSequentially('8,5');
+   await amount.blur();
+   assert.deepEqual([await amount.inputValue(),await form.locator('button[type=submit]').isDisabled()],['8,5',true]);
+   assert.equal(writes,before);
+   await amount.fill('8');await amount.press('Enter');
+   const upper=form.locator('[data-program-decimal=repsMax]');
+   await upper.pressSequentially('9,5');await upper.blur();
+   assert.equal(await upper.inputValue(),'9,5');
+   assert.equal(await upper.getAttribute('aria-invalid'),'true');
+   assert.ok(await form.locator('button[type=submit]').isDisabled());
+   await upper.fill('12');await upper.blur();
    assert.equal(await count.inputValue(),'3');
    await count.fill('21');await count.blur();
    assert.equal(await count.getAttribute('aria-invalid'),'true');
@@ -469,10 +482,12 @@ try{
    await form.waitFor({state:'hidden'});
    assert.equal(writes,before+1);
    const [saved]=await local.training.getPlan(client.userId);
+   assert.deepEqual([saved.reps,saved.repsMax],[8,12]);
    assert.equal(saved.weight,82.5);
    assert.deepEqual(saved.targetRpes,[6,8.5,9,7]);
    await page.reload();await edit();
    assert.equal(await count.inputValue(),'4');
+   assert.deepEqual([await amount.inputValue(),await upper.inputValue()],['8','12']);
    assert.equal(await form.locator('[data-program-decimal="1"]').inputValue(),'8.5');
    console.log('PASS self plan set count',language,width);
   }
