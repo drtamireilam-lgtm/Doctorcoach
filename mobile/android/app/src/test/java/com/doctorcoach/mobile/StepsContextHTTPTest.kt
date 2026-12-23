@@ -363,7 +363,8 @@ class StepsContextHTTPTest {
                     n.sendSnapshot(p.vault,scope,q,requireNotNull(q.beginAttempt(wall(),mono())), StepsContextCancellation.ExecutionLease()) { current, counts -> counts && current() })
             }
             val read=q.beginRead(java.time.ZoneId.of("UTC"),wall(),mono())
-            return Snapshot(p.vault,scope,q,n,q.beginStatus(read,StepsSnapshotRetry.Status.PERMISSION_REQUIRED,wall(),mono()))
+            assertTrue(p.vault.checkSnapshotRead(scope,q,read,true,wall(),mono()))
+            return Snapshot(p.vault,scope,q,n,p.vault.prepareSnapshotStatus(scope,q,read,StepsSnapshotRetry.Status.PERMISSION_REQUIRED,wall(),mono()))
         }
         suspend fun sendStatus(state: Snapshot, execution: StepsContextCancellation.ExecutionLease = StepsContextCancellation.ExecutionLease(), eligibility: StepsDispatchEligibility = { current, counts -> !counts && current() }) =
             state.network.sendStatus(state.v,state.scope,state.q,state.a,execution,eligibility)

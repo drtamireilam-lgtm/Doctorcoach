@@ -297,6 +297,16 @@ final class StepsGrantVault {
         defer { if pipeline.isClosed() { invalidateLocked() } }
         try pipeline.completeRead(ticket,counts:counts,wall:wall,mono:mono)
     }
+    // Reserve terminal status under the exact live claimed read. A later
+    // scheduler receives only the typed attempt, never an unfenced status.
+    func prepareSnapshotStatus(expected: Scope, pipeline: StepsSnapshotRetry, ticket: StepsSnapshotRetry.Read,
+                               status: StepsSnapshotRetry.Status, wall: Int64, mono: Int64) throws -> StepsSnapshotRetry.Attempt {
+        lock.lock(); defer { lock.unlock() }
+        guard try checkSnapshotRead(expected:expected,pipeline:pipeline,ticket:ticket,claim:false,wall:wall,mono:mono)
+        else { throw Failure.invalid }
+        defer { if pipeline.isClosed() { invalidateLocked() } }
+        return try pipeline.beginStatus(ticket,status:status,wall:wall,mono:mono)
+    }
     // Cancelled, timed-out or ineligible reads immediately become
     // release-only. Keep the immutable journal for explicit reconciliation.
     func failSnapshotRead(expected: Scope, pipeline: StepsSnapshotRetry, ticket: StepsSnapshotRetry.Read) {

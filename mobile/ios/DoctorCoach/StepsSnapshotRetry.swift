@@ -149,7 +149,7 @@ final class StepsSnapshotRetry {
     // Status is terminal and never retried, even after a lost acknowledgement.
     func beginStatus(_ ticket: Read, status: Status, wall: Int64, mono: Int64) throws -> Attempt {
         lock.lock(); defer { lock.unlock() }
-        guard read === ticket, pending == nil, flight == nil, live(wall,mono) else { throw Failure.invalid }
+        guard read === ticket, readerClaimed, pending == nil, flight == nil, live(wall,mono) else { throw Failure.invalid }
         pending=Data("{\"revision\":\(revision),\"status\":\"\(status.rawValue)\"}".utf8)
         let attempt=Attempt(revision:revision,isStatus:true)
         dispatched=false; statusAttempt=attempt; flight=attempt

@@ -302,6 +302,15 @@ final class StepsGrantVault {
         try { pipeline.completeRead(ticket,counts,wall,mono); }
         finally { if(pipeline.isClosed()) invalidate(); }
     }
+    // Reserve terminal status while the exact claimed read is still live.
+    // Do not hand a naked status value to a later scheduler after the SDK
+    // suspension. The returned attempt still requires dispatch eligibility.
+    synchronized StepsSnapshotRetry.Attempt prepareSnapshotStatus(Scope expected,StepsSnapshotRetry pipeline,
+            StepsSnapshotRetry.Read ticket,StepsSnapshotRetry.Status status,long wall,long mono) throws Exception {
+        if(!checkSnapshotRead(expected,pipeline,ticket,false,wall,mono)) throw invalid();
+        try { return pipeline.beginStatus(ticket,status,wall,mono); }
+        finally { if(pipeline.isClosed()) invalidate(); }
+    }
     // Query cancellation, timeout or lost OS eligibility is release-only now,
     // without requiring a later lookup. The protected journal is untouched.
     synchronized void failSnapshotRead(Scope expected,StepsSnapshotRetry pipeline,StepsSnapshotRetry.Read ticket) {

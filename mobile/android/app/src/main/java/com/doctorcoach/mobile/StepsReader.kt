@@ -69,7 +69,7 @@ class StepsReader(private val context: Context) {
     // execution eligibility/lifecycle, current account and consent.
     internal sealed class CapturedResult {
         object Staged : CapturedResult()
-        class Status(val value: StepsSnapshotRetry.Status) : CapturedResult()
+        class Status(val attempt: StepsSnapshotRetry.Attempt) : CapturedResult()
         object Abandoned : CapturedResult()
     }
 
@@ -123,8 +123,17 @@ class StepsReader(private val context: Context) {
             abandon()
             throw cancelled
         }
-        suspend fun status(value: StepsSnapshotRetry.Status): CapturedResult =
-            if (eligible() && current()) CapturedResult.Status(value) else abandon()
+        suspend fun status(value: StepsSnapshotRetry.Status): CapturedResult {
+            if (!eligible() || !current()) return abandon()
+            return try {
+                currentCoroutineContext().ensureActive()
+                CapturedResult.Status(vault.prepareSnapshotStatus(scope, pipeline, ticket, value,
+                    System.currentTimeMillis(), StepsContextHTTP.snapshotMono()))
+            } catch (cancelled: CancellationException) {
+                abandon()
+                throw cancelled
+            } catch (_: Exception) { abandon() }
+        }
         suspend fun permissionStatus(): StepsSnapshotRetry.Status? = when (availability()) {
             "provider-required" -> StepsSnapshotRetry.Status.PROVIDER_REQUIRED
             "unavailable" -> StepsSnapshotRetry.Status.UNAVAILABLE

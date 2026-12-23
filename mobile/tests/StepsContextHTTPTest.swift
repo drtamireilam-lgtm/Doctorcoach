@@ -371,7 +371,8 @@ import Foundation
                 try require(try await network.sendSnapshot(vault:p.vault,scope:scope,pipeline:q,attempt:a,execution:.init(),eligibility:{ current, counts in counts && current() }) == .acknowledged,name)
             }
             let read=try q.beginRead(zone:TimeZone(identifier:"UTC")!,wall:wall(),mono:mono())
-            let a=try q.beginStatus(read,status:.noReadableData,wall:wall(),mono:mono())
+            try require(try p.vault.checkSnapshotRead(expected:scope,pipeline:q,ticket:read,claim:true,wall:wall(),mono:mono()),name)
+            let a=try p.vault.prepareSnapshotStatus(expected:scope,pipeline:q,ticket:read,status:.noReadableData,wall:wall(),mono:mono())
             return Snapshot(vault:p.vault,scope:scope,q:q,network:network,attempt:a)
         }
         func sendStatus(_ state: Snapshot, execution: StepsContextCancellation.ExecutionLease = .init(), eligibility: StepsContextHTTP.DispatchEligibility = { current, counts in !counts && current() }) async throws {

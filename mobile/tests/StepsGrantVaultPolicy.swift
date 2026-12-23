@@ -452,7 +452,13 @@ import CryptoKit
             try finish(sv,reporting,false,issue(reporting,2,now+1000),now)
             let statusQ=try sv.snapshotRetry(expected:owner,wall:now,mono:1000)!
             let statusRead=try statusQ.beginRead(zone:TimeZone(identifier:"Asia/Jerusalem")!,wall:now,mono:1000)
-            let status=try statusQ.beginStatus(statusRead,status:.error,wall:now,mono:1000)
+            denied { _=try sv.prepareSnapshotStatus(expected:owner,pipeline:statusQ,ticket:statusRead,status:.error,wall:now,mono:1000) }
+            check(try sv.checkSnapshotRead(expected:owner,pipeline:statusQ,ticket:statusRead,claim:true,wall:now,mono:1000))
+            let status=try sv.prepareSnapshotStatus(expected:owner,pipeline:statusQ,ticket:statusRead,status:.error,wall:now,mono:1000)
+            sm.failRead=true
+            denied { _=try sv.prepareSnapshotStatus(expected:owner,pipeline:statusQ,ticket:statusRead,status:.error,wall:now+999999,mono:999999) }
+            sm.failRead=false
+            check(try sv.load(expected:owner,now:now) != nil)
             let statusJournal=sm.bytes
             let report=try sv.authorizeSnapshotDispatch(expected:owner,pipeline:statusQ,attempt:status,origin:origin,wall:now,mono:1000)
             check(report.body==Data(#"{"revision":3,"status":"error"}"#.utf8))
@@ -495,6 +501,8 @@ import CryptoKit
             check(try !rv.checkSnapshotRead(expected:owner,pipeline:q,ticket:old,claim:false,wall:now,mono:1000))
             check(try !rv.checkSnapshotRead(expected:owner,pipeline:q,ticket:next,claim:true,wall:now+999999,mono:999999))
             denied { try rv.completeSnapshotRead(expected:owner,pipeline:q,ticket:old,counts:counts,wall:now,mono:1000) }
+            denied { _=try rv.prepareSnapshotStatus(expected:owner,pipeline:q,ticket:old,status:.error,wall:now,mono:1000) }
+            denied { _=try rv.prepareSnapshotStatus(expected:other,pipeline:q,ticket:next,status:.error,wall:now+999999,mono:999999) }
             rv.failSnapshotRead(expected:owner,pipeline:q,ticket:old)
             rv.failSnapshotRead(expected:other,pipeline:q,ticket:next)
             rm.failRead=false
@@ -517,6 +525,17 @@ import CryptoKit
                 check(rm.bytes==saved)
                 try release(rv)
             }
+            let sg=try start(rv,1,now,true)
+            try finish(rv,sg,false,issue(sg,2,now+60000),now)
+            let sq=try rv.snapshotRetry(expected:owner,wall:now,mono:1000)!
+            let st=try sq.beginRead(zone:zone,wall:now,mono:1000)
+            check(try rv.checkSnapshotRead(expected:owner,pipeline:sq,ticket:st,claim:true,wall:now,mono:1000))
+            let exactJournal=rm.bytes; rm.failRead=true
+            denied { _=try rv.prepareSnapshotStatus(expected:owner,pipeline:sq,ticket:st,status:.error,wall:now,mono:1000) }
+            rm.failRead=false
+            check(try sq.isClosed() && rv.load(expected:owner,now:now)==nil && rv.prepareRelease(origin:origin) != nil)
+            check(rm.bytes==exactJournal)
+            try release(rv)
         }
         print("Synthetic Swift release-journal policy: \(checks) assertions passed")
     }

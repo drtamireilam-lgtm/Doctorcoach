@@ -112,6 +112,8 @@ public final class StepsSnapshotRetryTest {
         statusQ.bodyFor(snap,NOW+1,1001);statusQ.acknowledge(snap,ascii("{\"revision\":4}"),NOW+1,1001);
         var failedRead=statusQ.beginRead(ZONE,NOW+2,1002);
         denied(()->statusQ.beginStatus(r,StepsSnapshotRetry.Status.ERROR,NOW+2,1002));
+        denied(()->statusQ.beginStatus(failedRead,StepsSnapshotRetry.Status.ERROR,NOW+2,1002)); // unclaimed cannot reserve terminal status
+        check(statusQ.claimRead(failedRead,NOW+2,1002));
         var status=statusQ.beginStatus(failedRead,StepsSnapshotRetry.Status.PERMISSION_REQUIRED,NOW+2,1002);
         check(status.isStatus&&status.revision==4&&statusQ.ownsStatus(status));
         check(statusQ.beginAttempt(NOW+2,1002)==null);
@@ -124,17 +126,19 @@ public final class StepsSnapshotRetryTest {
         denied(()->staged.beginStatus(stagedRead,StepsSnapshotRetry.Status.ERROR,NOW+1,1001));
         for(var state:StepsSnapshotRetry.Status.values()){
             var terminal=new StepsSnapshotRetry(0,NOW,NOW+3600000);
-            var read=terminal.beginRead(ZONE,NOW,1000);var t=terminal.beginStatus(read,state,NOW,1000);
+            var read=terminal.beginRead(ZONE,NOW,1000);check(terminal.claimRead(read,NOW,1000));var t=terminal.beginStatus(read,state,NOW,1000);
             check(t.revision==0);terminal.bodyFor(t,NOW,1000);
             denied(()->terminal.retryableFailure(t,NOW,1000));
             check(!terminal.usable(NOW,1000)&&terminal.beginAttempt(NOW+5000,6000)==null);
         }
         var wrongStatus=queue();var sr=wrongStatus.beginRead(ZONE,NOW,1000);
+        check(wrongStatus.claimRead(sr,NOW,1000));
         var sa=wrongStatus.beginStatus(sr,StepsSnapshotRetry.Status.NO_READABLE_DATA,NOW,1000);
         wrongStatus.bodyFor(sa,NOW,1000);
         denied(()->wrongStatus.acknowledge(sa,ascii("{\"revoked\":false}"),NOW,1000));
         check(!wrongStatus.usable(NOW,1000));
         var staleStatus=queue();var ss=staleStatus.beginRead(ZONE,NOW,1000);
+        check(staleStatus.claimRead(ss,NOW,1000));
         denied(()->staleStatus.beginStatus(ss,StepsSnapshotRetry.Status.ERROR,NOW+300000,301000));
         check(!staleStatus.usable(NOW+300000,301000));
         // A transport cancellation is terminal, including a late ACK.

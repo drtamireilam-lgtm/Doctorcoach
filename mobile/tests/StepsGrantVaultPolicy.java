@@ -221,7 +221,13 @@ public final class StepsGrantVaultPolicy {
         finish(v,reporting,false,issue(reporting,2,NOW+1000,NOW),NOW);
         var statusQ=v.snapshotRetry(owner,NOW,1000);
         var statusRead=statusQ.beginRead(java.time.ZoneId.of("Asia/Jerusalem"),NOW,1000);
-        var status=statusQ.beginStatus(statusRead,StepsSnapshotRetry.Status.ERROR,NOW,1000);
+        denied(()->v.prepareSnapshotStatus(owner,statusQ,statusRead,StepsSnapshotRetry.Status.ERROR,NOW,1000));
+        check(v.checkSnapshotRead(owner,statusQ,statusRead,true,NOW,1000));
+        var status=v.prepareSnapshotStatus(owner,statusQ,statusRead,StepsSnapshotRetry.Status.ERROR,NOW,1000);
+        m.failRead=true;
+        denied(()->v.prepareSnapshotStatus(owner,statusQ,statusRead,StepsSnapshotRetry.Status.ERROR,NOW+999999,999999));
+        m.failRead=false;
+        check(v.load(owner,NOW)!=null);
         var statusJournal=m.bytes.clone();
         var report=v.authorizeSnapshotDispatch(owner,statusQ,status,ORIGIN,NOW,1000);
         check(java.util.Arrays.equals(report.body(),bytes("{\"revision\":3,\"status\":\"error\"}")));
@@ -270,6 +276,8 @@ public final class StepsGrantVaultPolicy {
         check(!v.checkSnapshotRead(owner,q,old,false,NOW,1000));
         check(!v.checkSnapshotRead(owner,q,next,true,NOW+999999,999999));
         denied(()->v.completeSnapshotRead(owner,q,old,counts,NOW,1000));
+        denied(()->v.prepareSnapshotStatus(owner,q,old,StepsSnapshotRetry.Status.ERROR,NOW,1000));
+        denied(()->v.prepareSnapshotStatus(other,q,next,StepsSnapshotRetry.Status.ERROR,NOW+999999,999999));
         v.failSnapshotRead(owner,q,old); v.failSnapshotRead(other,q,next);
         m.failRead=false;
         check(v.checkSnapshotRead(owner,q,next,false,NOW+1,1001));
@@ -294,6 +302,18 @@ public final class StepsGrantVaultPolicy {
             check(java.util.Arrays.equals(m.bytes,freshJournal));
             release(v);
         }
+        var sg=start(v,1,NOW,true,false);
+        finish(v,sg,false,issue(sg,2,NOW+60000,NOW),NOW);
+        var sq=v.snapshotRetry(owner,NOW,1000);
+        var st=sq.beginRead(zone,NOW,1000);
+        check(v.checkSnapshotRead(owner,sq,st,true,NOW,1000));
+        var exactJournal=m.bytes.clone();
+        m.failRead=true;
+        denied(()->v.prepareSnapshotStatus(owner,sq,st,StepsSnapshotRetry.Status.ERROR,NOW,1000));
+        m.failRead=false;
+        check(sq.isClosed() && v.load(owner,NOW)==null && v.prepareRelease(ORIGIN)!=null);
+        check(java.util.Arrays.equals(m.bytes,exactJournal));
+        release(v);
     }
     static void boundIssuePolicy() throws Exception {
         Memory memory=new Memory();

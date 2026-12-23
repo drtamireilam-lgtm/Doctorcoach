@@ -96,7 +96,7 @@ final class StepsReader {
 extension StepsReader {
     enum CapturedResult {
         case staged
-        case status(StepsSnapshotRetry.Status)
+        case status(StepsSnapshotRetry.Attempt)
         // Cancellation, stale scope or a locked protected database: no
         // terminal status report or false zero. Release/reconcile separately.
         case abandoned
@@ -135,7 +135,11 @@ extension StepsReader {
             return accessible && current()
         }
         func status(_ value: StepsSnapshotRetry.Status) async -> CapturedResult {
-            await eligible() ? .status(value) : abandon()
+            guard await eligible(), !Task.isCancelled else { return abandon() }
+            do {
+                return .status(try vault.prepareSnapshotStatus(expected:scope,pipeline:pipeline,ticket:ticket,
+                    status:value,wall:wall(),mono:StepsContextHTTP.snapshotMono()))
+            } catch { return abandon() }
         }
         guard await eligible() else { return abandon() }
         guard HKHealthStore.isHealthDataAvailable() else { return await status(.unavailable) }

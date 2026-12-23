@@ -152,7 +152,7 @@ final class StepsSnapshotRetry {
     // Status carries the LAST acknowledged revision, not the read's next one.
     // Once reserved, no data can be staged and no attempt can be retried.
     synchronized Attempt beginStatus(Read ticket,Status status,long wall,long mono) {
-        if(ticket==null || ticket!=read || status==null || pending!=null || flight!=null ||
+        if(ticket==null || ticket!=read || !readerClaimed || status==null || pending!=null || flight!=null ||
             !live(wall,mono)) throw invalid();
         pending=("{\"revision\":"+revision+",\"status\":\""+status.wire+"\"}").getBytes(StandardCharsets.UTF_8);
         dispatched=false;
