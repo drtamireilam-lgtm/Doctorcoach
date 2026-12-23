@@ -2474,6 +2474,20 @@ try{
     console.log('PASS: offline display units, manual draft and storage recovery.',language);
    }
    if(scenario==='lost-first'&&item.exerciseId==='goblet'){
+    // An empty RIR slider already has a native value of zero. Focus alone
+    // must not log maximum effort, but selecting the minimum must work.
+    const actualSlider=row.locator('.effort-entry input[type=range]').last();
+    await actualSlider.focus();
+    assert.equal(await inputs.nth(3).inputValue(),'');
+    assert.equal(await actualSlider.inputValue(),'0');
+    if(index)await actualSlider.press('Home');
+    else await actualSlider.tap({position:{x:5,y:22}});
+    assert.equal(await inputs.nth(3).inputValue(),'0','explicit RIR zero must reach the actual effort field');
+    assert.equal(await actualSlider.getAttribute('aria-valuetext'),'0');
+    await actualSlider.press('ArrowRight');
+    assert.equal(await inputs.nth(3).inputValue(),'0.5');
+    assert.equal(writes,before+(index?2:0));
+    console.log('PASS: blank actual RIR accepts zero via',index?'Home':'tap',language);
     // Losing the comma in 0,5 RIR would silently persist an RPE of 5.
     await inputs.nth(2).fill('');
     await entry.keyboard.insertText(index?'1,5':'3');
