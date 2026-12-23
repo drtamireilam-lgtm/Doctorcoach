@@ -68,14 +68,25 @@ async function touchQuickValues(page,row,fields,ranges,lang,width){
  const cdp=await page.context().newCDPSession(page);
  async function drag(range,to){
   await range.evaluate(el=>el.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"}));
-  const box=await range.boundingBox();assert.ok(box&&box.height>=44,'range must have a 44 CSS px touch target');
+  // Wait for a stable layout after the weight field gains focus. Measure
+  // and hit-test the thumb in the same frame before dispatching real touches.
+  await range.scrollIntoViewIfNeeded();
+  const {box,dir,start,end,y,hit,cover}=await range.evaluate((el,to)=>{
+   const {x,y,width,height}=el.getBoundingClientRect();
+   const min=Number(el.min),max=Number(el.max),inset=9;
+   const point=value=>x+inset+(width-2*inset)*(value-min)/(max-min);
+   const start=point(Number(el.value)),center=y+height/2;
+   const target=document.elementFromPoint(start,center);
+   return {box:{x,y,width,height},dir:getComputedStyle(el).direction,start,end:point(to),y:center,
+    hit:target===el,cover:target?.tagName??'outside viewport'};
+  },to);
+  assert.ok(box.height>=44,'range must have a 44 CSS px touch target');
   assert.ok(box.x>=-1&&box.x+box.width<=width+1,'range must fit the viewport');assert.ok(box.width>=width*.55,'touch slider should use full card width');
-  const limits=await range.evaluate(el=>({min:Number(el.min),max:Number(el.max),value:Number(el.value),dir:getComputedStyle(el).direction}));assert.equal(limits.dir,'ltr');
-  const inset=9, x=v=>box.x+inset+(box.width-2*inset)*(v-limits.min)/(limits.max-limits.min),y=box.y+box.height/2;
-  assert.equal(await range.evaluate((el,point)=>document.elementFromPoint(point.x,point.y)===el,{x:x(limits.value),y}),true,'range must not be obscured by sticky navigation');
+  assert.equal(dir,'ltr');
+  assert.equal(hit,true,'range must not be obscured by sticky navigation '+JSON.stringify({box,start,y,cover}));
   const send=(type,points)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:points});
-  await send('touchStart',[{x:x(limits.value),y}]);
-  for(let i=1;i<=12;i++)await send('touchMove',[{x:x(limits.value)+(x(to)-x(limits.value))*i/12,y}]);
+  await send('touchStart',[{x:start,y}]);
+  for(let i=1;i<=12;i++)await send('touchMove',[{x:start+(end-start)*i/12,y}]);
   await send('touchEnd',[]);
  }
  try{
