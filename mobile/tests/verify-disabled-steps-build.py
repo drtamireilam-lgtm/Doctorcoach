@@ -1,0 +1,143 @@
+"""Verify generated *unsigned* CI artifacts, not just intended source flags.
+
+No app is launched and no health data, account, credentials or network are used.
+This gate is for the ordinary and permission-only test builds, not signed LAB activation.
+"""
+import argparse
+import plistlib
+import re
+import unittest
+from pathlib import Path
+
+PLACEHOLDER = "https://configure-before-build.invalid"
+IOS_FLAGS = (
+    "DoctorCoachStepsEnrollmentReview",
+    "DoctorCoachStepsActivation",
+    "DoctorCoachStepsBackgroundActivation",
+)
+ANDROID_FLAGS = (
+    "STEPS_ENROLLMENT_REVIEW_ENABLED",
+    "STEPS_ACTIVATION_ENABLED",
+    "STEPS_BACKGROUND_ACTIVATION_ENABLED",
+    "STEPS_BACKGROUND_PERMISSION_TEST_ENABLED",
+)
+STEPS = "android.permission.health.READ_STEPS"
+BACKGROUND = "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def verify_ios(info, entitlements):
+    for key in IOS_FLAGS:
+        require(info.get(key) == "NO", f"{key} must be exactly the disabled string NO")
+    require(info.get("DoctorCoachOrigin") == PLACEHOLDER, "Unexpected CI application origin")
+    require(isinstance(info.get("NSHealthShareUsageDescription"), str)
+            and info["NSHealthShareUsageDescription"].strip(), "Read permission explanation absent")
+    require("NSHealthUpdateUsageDescription" not in info, "Unexpected HealthKit write usage description")
+    require(entitlements.get("com.apple.developer.healthkit") is True, "HealthKit entitlement absent")
+    require(entitlements.get("com.apple.developer.healthkit.background-delivery") is True,
+            "HealthKit background-delivery entitlement absent")
+    require(not any(k.startswith("com.apple.developer.healthkit") and k not in {
+        "com.apple.developer.healthkit", "com.apple.developer.healthkit.background-delivery"
+    } for k in entitlements), "Unexpected HealthKit entitlement")
+
+
+def verify_android(permissions, build_config, permission_only):
+    expected = {STEPS, BACKGROUND} if permission_only else {STEPS}
+    health = {line.strip() for line in permissions.splitlines()
+              if line.strip().startswith("android.permission.health.")}
+    require(health == expected, "Unexpected or missing Android health permission")
+    for key in ANDROID_FLAGS:
+        values = re.findall(r"\bboolean\s+" + key + r"\s*=\s*(true|false)\s*;", build_config)
+        expected_value = "true" if permission_only and key == ANDROID_FLAGS[-1] else "false"
+        require(values == [expected_value], f"{key} must be exactly {expected_value}")
+    values = re.findall(r'\bString\s+APP_ORIGIN\s*=\s*"([^"\n]+)"\s*;', build_config)
+    require(values == [PLACEHOLDER], "Unexpected CI application origin")
+
+
+class SyntheticArtifactTests(unittest.TestCase):
+    def setUp(self):
+        self.plist = dict.fromkeys(IOS_FLAGS, "NO")
+        self.plist.update(DoctorCoachOrigin=PLACEHOLDER, NSHealthShareUsageDescription="Synthetic")
+        self.entitlements = {"com.apple.developer.healthkit": True,
+                             "com.apple.developer.healthkit.background-delivery": True}
+
+    def test_ios_generated_flags(self):
+        # Use real plist serialization (including binary output from Xcode).
+        verify_ios(plistlib.loads(plistlib.dumps(self.plist, fmt=plistlib.FMT_BINARY)), self.entitlements)
+        for key in IOS_FLAGS:
+            for bad in ("YES", False, "$(UNEXPANDED)", None):
+                with self.subTest(key=key, value=bad), self.assertRaises(ValueError):
+                    verify_ios({**self.plist, key: bad}, self.entitlements)
+            missing = {k: v for k, v in self.plist.items() if k != key}
+            with self.assertRaises(ValueError):
+                verify_ios(missing, self.entitlements)
+
+    def test_ios_privacy_and_origin(self):
+        for changes in ({"NSHealthUpdateUsageDescription": "Synthetic write"},
+                        {"NSHealthShareUsageDescription": ""},
+                        {"DoctorCoachOrigin": "https://unexpected.example.invalid"}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                verify_ios({**self.plist, **changes}, self.entitlements)
+        with self.assertRaises(ValueError):
+            verify_ios(self.plist, {**self.entitlements, "com.apple.developer.healthkit.access": ["health-records"]})
+
+    @staticmethod
+    def config(permission_only):
+        values = ["false", "false", "false", str(permission_only).lower()]
+        return '\n'.join(f"public static final boolean {k} = {v};" for k, v in zip(ANDROID_FLAGS, values)) + \
+            f'\npublic static final String APP_ORIGIN = "{PLACEHOLDER}";'
+
+    def test_android_exact_permission_sets_and_flags(self):
+        for lab in (False, True):
+            perms = "\n".join(["android.permission.INTERNET", STEPS] + ([BACKGROUND] if lab else []))
+            config = self.config(lab)
+            verify_android(perms, config, lab)
+            for extra in ("android.permission.health.READ_HEART_RATE", "android.permission.health.WRITE_STEPS",
+                          "android.permission.health.READ_HEALTH_DATA_HISTORY"):
+                with self.subTest(lab=lab, extra=extra), self.assertRaises(ValueError):
+                    verify_android(perms + "\n" + extra, config, lab)
+            with self.assertRaises(ValueError):
+                verify_android(perms.replace(STEPS, ""), config, lab)
+            with self.assertRaises(ValueError):
+                verify_android(perms, self.config(not lab), lab)
+            for key in ANDROID_FLAGS[:3]:
+                with self.subTest(lab=lab, key=key), self.assertRaises(ValueError):
+                    verify_android(perms, config.replace(key + " = false", key + " = true"), lab)
+            with self.assertRaises(ValueError):
+                verify_android(perms, config.replace(PLACEHOLDER, "https://unexpected.example.invalid"), lab)
+        with self.assertRaises(ValueError):
+            verify_android(STEPS + "\n" + BACKGROUND, self.config(False), False)
+        with self.assertRaises(ValueError):
+            verify_android(STEPS, self.config(True), True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_subparsers(dest="mode", required=True)
+    modes.add_parser("test")
+    ios = modes.add_parser("ios")
+    ios.add_argument("info", type=Path)
+    ios.add_argument("entitlements", type=Path)
+    android = modes.add_parser("android")
+    android.add_argument("permissions", type=Path)
+    android.add_argument("build_config", type=Path)
+    android.add_argument("--permission-only", action="store_true")
+    args = parser.parse_args()
+    if args.mode == "test":
+        result = unittest.TextTestRunner(verbosity=2).run(
+            unittest.defaultTestLoader.loadTestsFromTestCase(SyntheticArtifactTests))
+        return 0 if result.wasSuccessful() else 1
+    if args.mode == "ios":
+        verify_ios(plistlib.loads(args.info.read_bytes()), plistlib.loads(args.entitlements.read_bytes()))
+    else:
+        verify_android(args.permissions.read_text(), args.build_config.read_text(), args.permission_only)
+    print("Disabled steps build artifact checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
