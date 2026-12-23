@@ -23,11 +23,12 @@ export async function queueWorkoutSet(q:QueuedSet){
   };
  });
 }
-export async function queuedWorkoutSets(owner:string,mode:'required'|'if-supported'='required'){
+export async function queuedWorkoutSets(owner:string,mode:'required'|'if-supported'='required',key?:string){
  // In online-only browsers no queue can be created. A failed read on a
  // supported browser must still surface so that pending sets are protected.
  if(mode==='if-supported'&&typeof indexedDB==='undefined')return [];
- const records=await readWorkoutRecords<QueuedSet>(await database(),table,'owner',owner);
+ // Recheck a single primary key during unlocked replay without reading the whole queue per set.
+ const records=await readWorkoutRecords<QueuedSet>(await database(),table,key===undefined?'owner':null,key??owner);
  return records.filter(validQueuedSet).filter(q=>q.ownerId===owner);
 }
 /** A delayed acknowledgement cannot delete another tab's newer entry. */

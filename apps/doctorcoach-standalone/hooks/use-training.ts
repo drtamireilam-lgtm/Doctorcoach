@@ -317,8 +317,9 @@ export function useTraining() {
           const pendingActive=active&&records.some(q=>q.sessionId===active.id);
           const unlocked=pendingActive&&(typeof navigator==='undefined'||!navigator.locks?.request);
           let beforeWrite=reconnectCount.current;
+          const changedQueue=new Error('Workout queue changed during replay');
           const replay=(entries:QueuedSet[])=>reconcileWorkoutQueue(owner,active,t.history,entries,
-            async (payload,confirmed)=>{
+            async (payload,confirmed,entry)=>{
               // Still acknowledge a matching receipt, even if access expired
               // after the write. Only pending mutations reach this callback.
               if(workoutPaused(confirmed,p.access))throw new ApiError(inactiveProgram,403);
@@ -326,8 +327,15 @@ export function useTraining() {
               // Compare them with the receipts already confirmed in this replay.
               if(payload.autoNextLoad){
                 payload.autoNextLoad=await canAutofill(owner,confirmed,payload.exerciseId,payload.occurrenceId,payload.setIndex,!!unlocked,payload.trendSource);
-                if(sequence!==refreshSequence.current)throw new Error('Workout refresh superseded');
               }
+              // Without Web Locks a different tab can discard or replace a later
+              // entry during an earlier PATCH or the draft checks above. Stop this
+              // batch and let the fresh queue below supply any replacement.
+              if(unlocked){
+                const current=await queuedWorkoutSets(owner,'required',entry.key);
+                if(!current.some(q=>q.key===entry.key&&q.revision===entry.revision))throw changedQueue;
+              }
+              if(sequence!==refreshSequence.current)throw new Error('Workout refresh superseded');
               beforeWrite=reconnectCount.current;
               try{return (await request<{session:TrainingSession}>('/api/training','PATCH',payload,undefined,owner)).session;}
               catch(error){
@@ -364,7 +372,7 @@ export function useTraining() {
             // A lost reply can hide a committed set. After releasing the write
             // lock, recheck the account and receipts once before sending more.
             if(disconnected&&allowReplayRecovery&&reconnectedSince(beforeWrite))return load(false);
-            replaceQueue(remaining);setSyncIssue(result.conflicts.length>0||(!disconnected&&!!result.error));
+            replaceQueue(remaining);setSyncIssue(result.conflicts.length>0||(!disconnected&&!!result.error&&result.error!==changedQueue));
             if(disconnected)setConnection(true);
           }
         }catch(error){

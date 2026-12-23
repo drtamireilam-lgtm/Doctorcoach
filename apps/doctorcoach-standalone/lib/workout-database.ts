@@ -38,10 +38,11 @@ export function workoutDatabase(name:string,unavailable:string,upgrade:(db:IDBDa
 }
 
 // A successful request can still be followed by a transaction abort.
-export function readWorkoutRecords<T>(db:IDBDatabase,table:string,index:string,key:IDBValidKey){
+export function readWorkoutRecords<T>(db:IDBDatabase,table:string,index:string|null,key:IDBValidKey){
  return new Promise<T[]>((resolve,reject)=>{
   const tx=db.transaction(table,'readonly');
-  const request=tx.objectStore(table).index(index).getAll(key);
+  const store=tx.objectStore(table);
+  const request=(index===null?store:store.index(index)).getAll(key);
   const timer=setTimeout(()=>{
    reject(new DOMException('Workout storage read timed out','TimeoutError'));
    try{tx.abort();}catch{ /* The transaction may have already finished. */ }

@@ -294,10 +294,18 @@ try{
   await cache.queueWorkoutSet(a);
   await cache.queueWorkoutSet(b);
   const records=await cache.queuedWorkoutSets(ownerId);
-  for(const record of records)await cache.acknowledgeQueuedSet(record);
-  return records.sort((x,y)=>x.setIndex-y.setIndex).map(q=>q.createdAt);
+  const revision=async(owner)=> (await cache.queuedWorkoutSets(owner,'required',b.key)).map(q=>q.revision);
+  const before=await revision(ownerId),other=await revision('other-owner');
+  await cache.acknowledgeQueuedSet(b);
+  const discarded=await revision(ownerId);
+  const replacement={...b,revision:'updated'};
+  await cache.queueWorkoutSet(replacement);
+  const replaced=await revision(ownerId);
+  await cache.acknowledgeQueuedSet(replacement);
+  await cache.acknowledgeQueuedSet(a);
+  return {times:records.sort((x,y)=>x.setIndex-y.setIndex).map(q=>q.createdAt),before,other,discarded,replaced};
  });
- assert.deepEqual(replayTimes,[2000,2001]);
+ assert.deepEqual(replayTimes,{times:[2000,2001],before:['1'],other:[],discarded:[],replaced:['updated']});
  // Simulate mobile lifecycle events without a window focus event.
  reload.on('pageerror',e=>errors.push(e.message));
  const beforeResume=reads;

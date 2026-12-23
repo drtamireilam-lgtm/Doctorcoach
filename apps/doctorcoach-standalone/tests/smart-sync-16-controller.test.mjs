@@ -2207,3 +2207,60 @@ for(const manual of [false,true])test('offline clock rollback preserves the firs
  await reconnect().refresh();
  assert.equal(s.state.writes,manual?3:2);
 });
+
+for(const variant of ['discard','replace','during load check','read error']){
+ test('unlocked replay checks the pending revision before the second PATCH: '+variant,async t=>{
+  const s=await server(t),storage=device(),render=mount(s,storage);
+  await render().refresh();
+  const base=render().feed.active;
+  s.state.offline=true;
+  await render().refresh();
+  assert.ok(await render().patch(action(0,100)));
+  assert.ok(await render().patch({...action(1,95),actualRpe:6,autoNextLoad:variant==='during load check',step:2.5}));
+  const second=[...storage.records.values()].find(q=>q.setIndex===1);
+  const replacement=domain.prepareQueuedSet(client.userId,base,action(1,91.125));
+  const send=s.fetch,read=storage.queuedWorkoutSets;
+  const sent=[];
+  let changed=false;
+  async function change(){
+   changed=true;
+   if(variant==='read error')return;
+   assert.ok(await storage.acknowledgeQueuedSet(second));
+   if(variant==='replace')assert.ok(await storage.queueWorkoutSet(replacement));
+  }
+  storage.queuedWorkoutSets=async(owner,mode,key)=>{
+   if(variant==='read error'&&changed&&key===second.key)throw Error('interrupted device read');
+   return (await read(owner)).filter(q=>key===undefined||key===q.key);
+  };
+  storage.loadWorkoutDrafts=async()=>{
+   if(variant==='during load check'&&sent.length===1&&!changed)await change();
+   return [];
+  };
+  s.fetch=async(url,init)=>{
+   if(init.method==='PATCH'){
+    const payload=JSON.parse(init.body);
+    sent.push([payload.setIndex,payload.weight]);
+    if(sent.length===1&&variant!=='during load check')await change();
+   }
+   return send(url,init);
+  };
+  s.state.offline=false;
+  const retry=mount(s,storage);
+  await retry().refresh();
+  assert.ok(changed);
+  assert.deepEqual(sent,[[0,100]]);
+  assert.equal(retry().feed.active.completedSets,1);
+  assert.equal(retry().syncIssue,variant==='read error');
+  const pending=variant==='replace'?replacement:variant==='read error'?second:null;
+  assert.deepEqual(Array.from(retry().queuedSets,q=>q.revision),pending?[pending.revision]:[]);
+  storage.queuedWorkoutSets=read;
+  await retry().refresh();
+  await retry().refresh();
+  assert.deepEqual(sent,pending?[[0,100],[1,pending.desired.weight]]:[[0,100]]);
+  assert.equal(storage.records.size,0);
+  const saved=(await s.f.training.feed(client.userId)).active;
+  assert.equal(saved.completedSets,pending?2:1);
+  assert.equal(saved.items[0].results[1].weight,pending?.desired.weight??20);
+  assert.equal(saved.items[0].results[2].weight,20);
+ });
+}
