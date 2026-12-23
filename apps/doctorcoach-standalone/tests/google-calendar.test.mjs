@@ -274,3 +274,34 @@ for(const action of ['schedule','cancel']){
   assert.equal(event.extendedProperties.private.doctorcoachAppointment,'other');
  });
 }
+
+test('Calendar requires explicit, valid instants at both ends before acknowledging the same event',async t=>{
+ const p=platform(t),g=provider();
+ let field='start',dateTime;
+ const f=async(url,init={})=>{
+  const response=await g.f(url,init);
+  if(!url.includes('/events/')||!response.ok||(init.method??'GET')!=='GET')return response;
+  const event=await response.json();
+  event[field].dateTime=dateTime;
+  return Response.json(event);
+ };
+ const {s}=await linked(p,{...g,f}),a=await scheduled(p);
+ const moved=await p.appointments.update(doctor,{id:a.id,version:a.version,action:'schedule',startsAt:'2099-03-01T00:00:00Z'});
+ const receipt=()=>p.sql.prepare('SELECT synced_version,last_synced_at FROM google_calendar_sync WHERE appointment_id=?').get(a.id);
+ const before=receipt();
+ for([field,dateTime] of [
+  ['start','2099-02-29T00:00:00Z'],['start','2099-03-01'],['start','2099-03-01T00:00:00'],
+  ['end',moved.endsAt.replace('2099-03-01','2099-02-29')],['end',moved.endsAt.slice(0,-1)],
+ ]){
+  assert.equal((await s.sync(a.id)).status,'error',dateTime);
+  assert.equal((await s.details([a.id]))[a.id].errorCode,'unverified');
+  assert.deepEqual(receipt(),before);
+  assert.ok((await s.pendingIds()).includes(a.id));
+ }
+ field='start';
+ dateTime='2099-03-01T02:00:00+02:00';
+ assert.equal((await s.sync(a.id)).status,'synced');
+ assert.equal(receipt().synced_version,moved.version);
+ assert.equal(g.events.size,1);
+ assert.equal(g.calls.filter(c=>c.url.includes('/events')&&c.method==='POST').length,1);
+});

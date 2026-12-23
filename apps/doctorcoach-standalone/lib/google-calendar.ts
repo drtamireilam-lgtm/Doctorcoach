@@ -1,3 +1,4 @@
+import {appointmentInstant} from './appointments.ts';
 import {TrainingError} from './training.ts';
 import type {StaffIdentity} from './staff.ts';
 import {isAdmin} from './staff.ts';
@@ -58,7 +59,12 @@ function calendarVersionHeaders(event:Json){
  }
  return {'If-Match':tag};
 }
-function calendarTimeMatches(actual:unknown,expected:{dateTime:string;timeZone:string}){const value=actual as {dateTime?:string;timeZone?:string}|null;return !!value&&typeof value.dateTime==='string'&&Number.isFinite(Date.parse(value.dateTime))&&Date.parse(value.dateTime)===Date.parse(expected.dateTime)&&value.timeZone===expected.timeZone;}
+function calendarTimeMatches(actual:unknown,expected:{dateTime:string;timeZone:string}){
+ const value=actual as {dateTime?:string;timeZone?:string}|null;
+ if(typeof value?.dateTime!=='string'||value.timeZone!==expected.timeZone)return false;
+ const instant=appointmentInstant(value.dateTime);
+ return Number.isFinite(instant)&&instant===appointmentInstant(expected.dateTime);
+}
 function calendarProviderError(status:number){return new TrainingError(status===401?'הרשאת Google פגה. יש לחבר מחדש את היומן.':status===403?'Google דחה את הרשאת הכתיבה ליומן.':status===404?'יומן היעד לא נמצא או אינו נגיש.':status===429?'Google הגביל את קצב הבקשות. המתינו ונסו שוב.':'Google לא השלים את הסנכרון. נסו שוב.',status===401?401:status===403?403:status===404?404:status===429?429:503);}
 function calendarErrorCode(error:unknown){const status=error instanceof TrainingError?error.status:0;return status===401?'reauthorize':status===403?'forbidden':status===404?'calendar_not_found':status===429?'rate_limited':status===409?'conflict':status===502?'unverified':status===503?'provider_unavailable':'local_failure';}
 export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:typeof fetch=fetch){

@@ -134,3 +134,17 @@ test('a legacy follow-up with a future booking still reserves the provider until
   await assert.rejects(()=>book(new Date(Date.parse(a.endsAt)-60000).toISOString()),e=>e.status===409);
   assert.equal((await book(a.endsAt)).state,'scheduled');
 });
+
+test('scheduling rejects date rollover before it changes the slot or queues a Calendar update',async t=>{
+ const p=platform(t),a=await p.appointments.create(client,request());
+ const schedule=startsAt=>p.appointments.update(doctor,{action:'schedule',id:a.id,version:a.version,startsAt});
+ const queue=()=>p.sql.prepare('SELECT desired_version,operation FROM google_calendar_sync WHERE appointment_id=?').get(a.id);
+ const before=queue();
+ for(const date of ['2099-02-29T00:00:00Z','2099-04-31T12:15:00+03:00','2099-02-28T24:00:00Z','2099-03-01T10:00:00','2099-03-01Z']){
+  await assert.rejects(()=>schedule(date),/מועד עתידי תקין/,date);
+  assert.deepEqual(queue(),before);
+ }
+ const saved=await schedule('2096-02-29T00:30:00+02:00');
+ assert.equal(saved.startsAt,'2096-02-28T22:30:00.000Z');
+ assert.equal(saved.version,a.version+1);
+});

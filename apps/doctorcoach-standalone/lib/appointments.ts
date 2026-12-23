@@ -7,6 +7,16 @@ export function canRecordAppointmentOutcome(a:Pick<Appointment,'state'|'endsAt'>
  return a.state==='scheduled'&&!!a.endsAt&&Date.parse(a.endsAt)<=now;
 }
 export function appointmentDate(value:string,language='he'):string{return new Intl.DateTimeFormat(language==='en'?'en-GB':'he-IL',{timeZone:'Asia/Jerusalem',dateStyle:'medium',timeStyle:'short'}).format(new Date(value));}
+// An API appointment or Calendar receipt must identify one instant.
+// Validate the civil day before applying the offset. Date.parse alone rolls
+// February 30 into March and treats an unzoned time as server-local.
+export function appointmentInstant(value:string):number{
+ const match=/^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i.exec(value);
+ if(!match)return NaN;
+ const day=new Date(match[1]+'T00:00:00Z');
+ if(!Number.isFinite(day.getTime())||day.toISOString().slice(0,10)!==match[1])return NaN;
+ return Date.parse(value);
+}
 // Resolve a wall-clock time in Israel without relying on the browser's time zone.
 // Reject skipped/repeated clock-change times so that no appointment is shifted silently.
 export function israelAppointmentTime(value:string):string{
