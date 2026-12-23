@@ -413,3 +413,40 @@ test('clarified half reserve restores the next load without overwriting a manual
  assert.equal(automaticSetDraft(item,1,session,manual).weight,97);
  assert.equal(item.targetRpe,8);
 });
+
+test('a half after an explicit mass unit belongs to the load in Hebrew and English',()=>{
+ for(const [text,weight] of [
+  ['עשיתי מאה קילו וחצי לשמונה חזרות באר פי אי שש',100.5],
+  ['משקל 100 ק״ג וחצי, 8 חזרות, RIR 4',100.5],
+  ['I did one hundred kilos and a half for eight reps at an RPE of six',100.5],
+  ['8 reps with 100 pounds and a half at RIR 4',100.5*0.45359237],
+  ['weight 100 kg and a half total, 8 reps, RPE 6',100.5],
+ ]){
+  assert.deepEqual(parseSetDictation(text,{...opts,requireMassUnit:true}),{ok:true,values:{weight,amount:8,actualRpe:6}},text);
+ }
+ assert.deepEqual(parseSetDictation('80 קילו וחצי לכל צד 8 חזרות RPE 6',opts),{ok:false,reason:'basis'});
+});
+
+test('a half after the unit cannot combine fractions or replace missing fields',()=>{
+ for(const text of [
+  '100.5 kg and a half 8 reps RPE 6','100½ kg and a half 8 reps RPE 6',
+  'מאה וחצי קילו וחצי 8 חזרות RPE 6','100 קילו וחצי חזרה ברזרבה 8 חזרות RPE 6',
+  '100 kg and a half rep in reserve 8 reps RPE 6','100 kg and a half 90 kg 8 reps RPE 6',
+  'weight 100 and a half 8 reps RPE 6','1000 kg and a half 8 reps RPE 6',
+  '100 kg and a half 8 reps target RPE 6','100 kg and a half 8 reps RPE 6 RIR 1',
+ ])assert.equal(parseSetDictation(text,{...opts,requireMassUnit:true}).ok,false,text);
+});
+
+test('correcting a fractional set report updates the estimate but preserves the manual load',()=>{
+ const item={exerciseId:'bench',sets:2,reps:8,unit:'reps',weight:100,targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+ const session={before:0,after:null};
+ const manual={...item.results[1],targetRpe:8,weight:97,weightSource:'manual'};
+ for(const [effort,expected] of [[6,105],[9,100]]){
+  const report=parseSetDictation('100 קילו וחצי 8 חזרות RPE '+effort,opts);
+  assert.equal(report.ok,true);
+  item.results[0]={...report.values,done:true};
+  assert.equal(previewNextSetLoad(item,0,session,item.results[0],2.5).weight,expected);
+  assert.deepEqual(automaticSetDraft(item,1,session,manual),manual);
+  assert.equal(item.targetRpe,8);
+ }
+});

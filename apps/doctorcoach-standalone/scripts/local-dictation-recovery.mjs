@@ -192,6 +192,15 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6.5']);
   await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
   await voice('keyboard').tap();
+  await voice('transcript').fill(he?'מאה קילו וחצי לשמונה חזרות באר פי אי שש':'one hundred kilos and a half for eight reps at RPE six');
+  await voice('review').tap();
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100.5 kg','8','6']);
+  assert.equal(writeCount(),before);
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  await voice('keyboard').tap();
+  await voice('transcript').fill(he?'100.5 קילו וחצי 8 חזרות RPE 6':'100.5 kg and a half 8 reps RPE 6');
+  await voice('review').tap();
+  assert.equal(await voice('apply').count(),0);
   const report=he?'100 קילו 8 חזרות RPE 6':'100 kg 8 reps RPE 6';
   await voice('transcript').fill(report+'/8');
   await voice('review').tap();

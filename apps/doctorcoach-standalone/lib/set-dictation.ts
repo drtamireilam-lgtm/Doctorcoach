@@ -56,9 +56,15 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  text=normalized;
  const matches:Match[]=[];
  const scan=(pat:string,fn:(m:RegExpMatchArray)=>Omit<Match,'start'|'end'>|null)=>{for(const m of text.matchAll(new RegExp(before+pat+after,'giu'))){const result=fn(m);if(result&&m.index!==undefined)matches.push({...result,start:m.index,end:m.index+m[0].length});}};
- const weight=(v:string,u?:string,b?:string)=>{const n=number(v);return n===null?null:{field:'weight' as const,value:n,unit:u,basis:b};};
- scan('(?:weight|load|משקל)\\s*[:=]?\\s*('+num+')(?:\\s*('+mass+'))?(?:\\s+('+basis+'))?',m=>weight(m[1],m[2],m[3]));
- scan('('+num+')\\s*('+mass+')(?:\\s+('+basis+'))?',m=>weight(m[1],m[2],m[3]));
+ // "מאה קילו וחצי" places the half after the unit. Reuse spokenNumber's
+ // whole-number guard and keep the original span for ambiguity checks.
+ const massWithHalf='('+mass+')(\\s+(?:וחצי|and\\s+a\\s+half))?';
+ const weight=([,v,unit,half,basis]:RegExpMatchArray)=>{
+  const n=number(v+(half??''));
+  return n===null?null:{field:'weight' as const,value:n,unit,basis};
+ };
+ scan('(?:weight|load|משקל)\\s*[:=]?\\s*('+num+')(?:\\s*'+massWithHalf+')?(?:\\s+('+basis+'))?',weight);
+ scan('('+num+')\\s*'+massWithHalf+'(?:\\s+('+basis+'))?',weight);
  const amount=(n:string,u:string)=>{const v=number(n);return v===null?null:{field:'amount' as const,value:v,unit:u};};
  scan('('+num+')\\s*('+units+')',m=>amount(m[1],m[2]));
  scan('('+units+')\\s*[:=]?\\s*('+num+')',m=>amount(m[2],m[1]));
