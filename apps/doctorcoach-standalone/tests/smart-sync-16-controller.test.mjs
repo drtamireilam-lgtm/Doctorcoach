@@ -1408,6 +1408,46 @@ for(const path of ['save','autosave','reconnect'])test('reverted next effort all
  assert.equal(s.state.writes,2);
 });
 
+for(const variant of ['manual','same weight','pain','unchanged'])test('refresh verifies the revision retired after a synced draft read: '+variant,async t=>{
+ const s=await server(t),storage=device();
+ let stored,replacement,attempts=0;
+ storage.loadWorkoutDrafts=async()=>stored?[structuredClone(stored)]:[];
+ storage.acknowledgeWorkoutDraft=async(key,revision)=>{
+  attempts++;
+  if(replacement)stored=replacement;
+  if(stored.key!==key||stored.revision!==revision)return false;
+  stored=undefined;
+  return true;
+ };
+ const view=mount(s,storage);
+ await view().refresh();
+ const first={...action(0,100),actualRpe:6,autoNextLoad:true,step:0};
+ await view().patch(first);
+ const session=view().feed.active,item=session.items[0],base={...item.results[1],targetRpe:8};
+ assert.equal(base.weight,105);
+ const ctx={ownerId:s.state.owner,sessionId:session.id,exerciseId:'bench',occurrenceId:'slot',setIndex:1};
+ stored=drafts.makeWorkoutDraft(ctx,base,base);
+ if(variant!=='unchanged'){
+  const fields=variant==='pain'?{...base,painDuring:4}:{...base,weight:variant==='manual'?91.375:105,weightSource:'manual'};
+  replacement=drafts.makeWorkoutDraft(ctx,base,fields);
+ }
+ await view().refresh();
+ assert.equal(attempts,1);
+ assert.equal(view().storageRetry,!!replacement);
+ assert.equal(view().recoverSetDraft(item,1),undefined);
+ assert.equal(stored,replacement);
+ if(replacement){
+  await view().refresh();
+  const recovered=view().recoverSetDraft(item,1);
+  assert.equal(view().storageRetry,false);
+  assert.equal(recovered.revision,replacement.revision);
+  assert.deepEqual(recovered.fields,replacement.fields);
+  assert.equal(attempts,1);
+ }
+ assert.equal(s.state.writes,1);
+ assert.equal(storage.records.size,0);
+});
+
 test('late cleanup of a reverted effort keeps a newer same-weight manual override',{timeout:5000},async t=>{
  const s=await server(t),storage=device(),started=Promise.withResolvers(),release=Promise.withResolvers();
  storage.acknowledgeWorkoutDraft=async()=>{started.resolve();return release.promise;};

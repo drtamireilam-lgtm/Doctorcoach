@@ -422,7 +422,12 @@ export function useTraining() {
               !queueRef.current.some(q=>q.key===record.key);
             const mode=keep?sessionDraftMode(t.ownerId,t.active,local):storedMode;
             if(mode==='ignore')continue;
-            if(mode==='synced'){await acknowledgeWorkoutDraft(record.key,record.revision);continue;}
+            if(mode==='synced'){
+              // Another tab can replace the snapshot before cleanup. Its new
+              // fields must be checked before we resume load guidance.
+              if(!await acknowledgeWorkoutDraft(record.key,record.revision))storageReadFailed=true;
+              continue;
+            }
             recovered[record.key]=keep?local:record;
           }
         }catch{

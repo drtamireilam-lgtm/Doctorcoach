@@ -129,7 +129,7 @@ export async function checkQueueFallback({browser,origin,language,training,owner
 export async function checkWorkoutStorageRetry({browser,origin,language,training,owner,program,prescription,writeCount}){
  for(const [fault,queue,paused,estimate] of [
   ['abort',true],['abort',false],['open',true],['open',false],['abort',true,true],
-  ['abort',true,false,true],['abort',false,false,true]
+  ['abort',true,false,true],['abort',false,false,true],['replace',false,false,true]
  ]){
   const prior=(await training.feed(owner)).active;
   if(prior)await training.patch(owner,{id:prior.id,version:prior.version,action:'cancel'});
@@ -172,18 +172,43 @@ export async function checkWorkoutStorageRetry({browser,origin,language,training
      await c.patch({...completed,action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:0,done:true});
     }else await c.rememberSetDraft(item,0,edit,base,false,undefined,{reviewWeight:true});
    },{queue,estimate});
+   // Leave a matching receipt, then queue a new manual edit between the
+   // reader's snapshot and the compare-and-delete transaction.
+   const replacement=fault==='replace'?await editor.evaluate(async()=>{
+    const {ownerId,active}=window.__sync.feed;
+    const [manual]=await window.__drafts(ownerId,active.id);
+    await new Promise((resolve,reject)=>{
+     const open=indexedDB.open('doctorcoach-pending-workouts');
+     open.onerror=()=>reject(open.error);
+     open.onsuccess=()=>{
+      const db=open.result,tx=db.transaction('set-edits','readwrite');
+      tx.oncomplete=()=>{db.close();resolve();};
+      tx.onabort=()=>reject(tx.error);
+      const receipt={...manual,revision:crypto.randomUUID(),fields:manual.base};
+      delete receipt.reviewWeight;
+      tx.objectStore('set-edits').put(receipt);
+     };
+    });
+    return {...manual,revision:crypto.randomUUID(),updatedAt:Date.now()};
+   }):null;
    await editor.close();
    await context.setOffline(false);
    const tab=await context.newPage();
    tab.on('pageerror',e=>errors.push(e.message));
-   await tab.addInitScript(({name,fault})=>{
-    if(fault==='abort'){
+   await tab.addInitScript(({name,fault,replacement})=>{
+    if(fault==='abort'||fault==='replace'){
      const getAll=IDBIndex.prototype.getAll;
      IDBIndex.prototype.getAll=function(...args){
       const request=getAll.apply(this,args),tx=this.objectStore.transaction;
       if(tx.db.name===name&&tx.mode==='readonly'){
        IDBIndex.prototype.getAll=getAll;
-       request.addEventListener('success',()=>{tx.abort();window.storageFault=true;},{once:true});
+       request.addEventListener('success',()=>{
+        if(replacement){
+         const write=tx.db.transaction('set-edits','readwrite');
+         write.objectStore('set-edits').put(replacement);
+         write.oncomplete=()=>{window.storageFault=true;};
+        }else{tx.abort();window.storageFault=true;}
+       },{once:true});
       }
       return request;
      };
@@ -196,7 +221,7 @@ export async function checkWorkoutStorageRetry({browser,origin,language,training
      window.storageFault=true;
      return {};
     };
-   },{fault,name:queue&&!paused?'doctorcoach-workout-sync':'doctorcoach-pending-workouts'});
+   },{fault,replacement,name:queue&&!paused?'doctorcoach-workout-sync':'doctorcoach-pending-workouts'});
    if(paused)await tab.route('**/api/training/bootstrap',async route=>route.fulfill({json:{
     program:{...program,access:{...program.access,canStart:false,canBuild:false}},
     feed:await training.feed(owner),logs:[],favorites:[]
@@ -249,7 +274,7 @@ export async function checkWorkoutStorageRetry({browser,origin,language,training
     const [first,second]=(await training.feed(owner)).active.items[0].results;
     assert.deepEqual([writeCount()-before,first.actualRpe,second.weight],queue?[1,9,97.5]:[0,6,105]);
     assert.deepEqual(errors,[]);
-    console.log('PASS: unverified load held until device retry',queue?'effort correction':'manual choice',language);
+    console.log('PASS: unverified load held until device retry',fault,queue?'effort correction':'manual choice',language);
     continue;
    }
    const row=tab.locator('.set-line').first();
