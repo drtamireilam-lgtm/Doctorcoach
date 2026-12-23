@@ -331,10 +331,13 @@ final class StepsGrantVault {
         fileprivate let consent: StepsContextCancellation
         fileprivate let origin: String
         fileprivate let sessionHash: String
+        fileprivate let claimMono: Int64
+        fileprivate let claimBudgetMillis: Int64
         let retirement=StepsContextCancellation() // passive exact owner retirement notification
-        fileprivate init(issue: Issue,pipeline: StepsSnapshotRetry,consent: StepsContextCancellation) {
+        fileprivate init(issue: Issue,pipeline: StepsSnapshotRetry,consent: StepsContextCancellation,mono: Int64,budget: Int64) {
             activation=issue.activation; scope=issue.activation.scope; self.pipeline=pipeline; self.consent=consent
             origin=issue.context.origin; sessionHash=issue.context.sessionHash
+            claimMono=mono; claimBudgetMillis=budget
         }
         var description: String { "Steps execution owner (redacted)" }
         var debugDescription: String { description }
@@ -346,7 +349,7 @@ final class StepsGrantVault {
               let consent=issue.backgroundConsent,!consent.isCancelled,
               let pipeline=try snapshotRetry(expected:issue.activation.scope,wall:wall,mono:mono) else { return nil }
         guard !consent.isCancelled else { invalidate(issue.activation); return nil }
-        let owner=ExecutionOwner(issue:issue,pipeline:pipeline,consent:consent)
+        let owner=ExecutionOwner(issue:issue,pipeline:pipeline,consent:consent,mono:mono,budget:expiresAt-wall)
         executionOwner=owner
         return owner
     }
@@ -354,6 +357,18 @@ final class StepsGrantVault {
     func executionOwnerCurrent(_ owner: ExecutionOwner) -> Bool {
         lock.lock(); defer { lock.unlock() }
         return executionOwner === owner && active === owner.activation && retry === owner.pipeline && !owner.consent.isCancelled
+    }
+    // Idle UI/OS owner deadline. No journal read or clock advancement, no
+    // revival or authority to send. Retire only the exact owner if observed
+    // expired or a clock regressed; an old callback cannot touch a successor.
+    func executionOwnerRemainingMillis(_ owner: ExecutionOwner,wall: Int64,mono: Int64) -> Int64 {
+        lock.lock(); defer { lock.unlock() }
+        guard executionOwnerCurrent(owner) else {return 0}
+        guard wall>=lastReadAt,wall<expiresAt,mono>=owner.claimMono,
+              mono-owner.claimMono<owner.claimBudgetMillis else {
+            invalidateLocked(); return 0
+        }
+        return min(expiresAt-wall,owner.claimBudgetMillis-(mono-owner.claimMono))
     }
     // Exact native cookie-store observation, NOT a web-supplied account
     // identifier. Missing, changed or ambiguous identity retires only the

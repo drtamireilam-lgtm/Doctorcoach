@@ -683,6 +683,58 @@ import CryptoKit
             check(try ev.prepareRelease(origin:origin) != nil)
             try release(ev)
         }
+        // Synthetic idle committed owners: expiry can be observed without an
+        // OS wake or a sample, and the exact release journal is preserved.
+        do {
+            let memory=Memory(),v=StepsGrantVault(storage:memory)
+            var stale:StepsGrantVault.ExecutionOwner? = nil
+            for mode in 0..<4 {
+                let review=try v.reviewBackground(legacyContext(1,false),mono:1000)
+                let grant=try startBackground(v,1,now,false,review)
+                try finish(v,grant,false,issue(grant,2,now+60000),now)
+                let exact=try v.claimExecutionOwner(grant.issue,wall:now+100,mono:1100)!
+                let journal=memory.bytes
+                memory.failRead=true
+                check(v.executionOwnerRemainingMillis(exact,wall:now+100,mono:1100)==59900)
+                check(v.executionOwnerRemainingMillis(exact,wall:now+200,mono:1100)==59800)
+                check(v.executionOwnerRemainingMillis(exact,wall:now+100,mono:1200)==59800)
+                if let stale {
+                    check(v.executionOwnerRemainingMillis(stale,wall:Int64.max,mono:Int64.max)==0)
+                    check(v.executionOwnerCurrent(exact))
+                }
+                let retired=StepsContextCancellation()
+                check(exact.retirement.observe {retired.cancel()} != nil)
+                let wall=mode==0 ? now+60000 : mode==2 ? now+99 : now+100
+                let mono:Int64=mode==1 ? 61000 : mode==3 ? 1099 : 1100
+                check(v.executionOwnerRemainingMillis(exact,wall:wall,mono:mono)==0)
+                check(!v.executionOwnerCurrent(exact) && exact.pipeline.isClosed() && retired.isCancelled)
+                check(v.executionOwnerRemainingMillis(exact,wall:now+100,mono:1100)==0)
+                check(journal==memory.bytes)
+                memory.failRead=false
+                check(try v.prepareRelease(origin:origin) != nil)
+                try release(v); stale=exact
+            }
+            // Expiry during a synthetic in-flight attempt cancels the exact
+            // transport callback; remote ACK/release remain separate.
+            let review=try v.reviewBackground(legacyContext(1,false),mono:1000)
+            let grant=try startBackground(v,1,now,false,review)
+            try finish(v,grant,false,issue(grant,2,now+60000),now)
+            let exact=try v.claimExecutionOwner(grant.issue,wall:now,mono:1000)!
+            let q=exact.pipeline
+            let read=try q.beginRead(zone:TimeZone(identifier:"Asia/Jerusalem")!,wall:now,mono:1000)
+            check(try v.checkSnapshotRead(expected:exact.scope,pipeline:q,ticket:read,claim:true,wall:now,mono:1000))
+            var counts=Array<Int?>(repeating:nil,count:read.windows.count); counts[0]=7
+            try v.completeSnapshotRead(expected:exact.scope,pipeline:q,ticket:read,counts:counts,wall:now,mono:1000)
+            let attempt=q.beginAttempt(wall:now,mono:1000)!
+            _=try v.authorizeSnapshotDispatch(expected:exact.scope,pipeline:q,attempt:attempt,origin:origin,wall:now,mono:1000)
+            let gate=StepsContextCancellation()
+            check(attempt.cancellation.attach {gate.cancel()})
+            let journal=memory.bytes
+            check(v.executionOwnerRemainingMillis(exact,wall:now,mono:61000)==0)
+            check(gate.isCancelled && attempt.cancellation.isCancelled && q.isClosed())
+            check(try journal==memory.bytes && v.prepareRelease(origin:origin) != nil)
+            try release(v)
+        }
         // Exact one-wake composition: preserve retry bytes, not the read
         // ticket or send lease, and reject late OS callbacks.
         do {

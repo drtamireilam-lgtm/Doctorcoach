@@ -193,7 +193,11 @@ import UIKit
                                                        osStop:wake.root,consentCurrent:{ exact.live() })
             guard self.registration === exact, exact.wake === wake else {return}
             self.finishWake(exact,wake)
-            if !exact.live() {self.cancel(exact)}
+            if !exact.live() {
+                self.cancel(exact)
+                exact.onOutcome(.releaseRequired)
+                return
+            }
             exact.onOutcome(result)
         }
     }

@@ -320,6 +320,63 @@ public final class StepsGrantVaultPolicy {
         check(java.util.Arrays.equals(m.bytes,exactJournal));
         release(v);
     }
+    // Synthetic, idle committed owners: no OS wake or sample is needed to
+    // observe expiration. The exact release journal remains untouched.
+    static void idleExpiryPolicy() throws Exception {
+        var memory=new Memory(); var v=new StepsGrantVault(memory);
+        StepsGrantVault.ExecutionOwner stale=null;
+        for(int mode=0;mode<4;mode++) {
+            var review=v.reviewBackground(context(1,3),1000);
+            var grant=startBackground(v,1,NOW,false,review);
+            finish(v,grant,false,issue(grant,2,NOW+60000,NOW),NOW);
+            var owner=v.claimExecutionOwner(grant.issue,NOW+100,1100);
+            check(owner!=null);
+            var journal=memory.bytes.clone();
+            memory.failRead=true;
+            check(v.executionOwnerRemainingMillis(owner,NOW+100,1100)==59900);
+            check(v.executionOwnerRemainingMillis(owner,NOW+200,1100)==59800);
+            check(v.executionOwnerRemainingMillis(owner,NOW+100,1200)==59800);
+            if(stale!=null) {
+                check(v.executionOwnerRemainingMillis(stale,Long.MAX_VALUE,Long.MAX_VALUE)==0);
+                check(v.executionOwnerCurrent(owner));
+            }
+            var retired=new AtomicInteger();
+            check(owner.retirement.observe(retired::incrementAndGet)!=null);
+            // Server expiry, elapsed budget (even if wall did not advance),
+            // backwards wall or backwards monotonic clocks.
+            long wall=mode==0?NOW+60000:mode==2?NOW+99:NOW+100;
+            long mono=mode==1?61000:mode==3?1099:1100;
+            check(v.executionOwnerRemainingMillis(owner,wall,mono)==0);
+            check(!v.executionOwnerCurrent(owner) && owner.pipeline.isClosed() && retired.get()==1);
+            check(v.executionOwnerRemainingMillis(owner,NOW+100,1100)==0 && retired.get()==1);
+            check(java.util.Arrays.equals(journal,memory.bytes));
+            memory.failRead=false;
+            check(v.prepareRelease(ORIGIN)!=null);
+            release(v); stale=owner;
+        }
+        // Expiry during an in-flight attempt cancels the exact transport
+        // callback, not just the UI. The underlying remote request may already
+        // have been sent; the journal must remain available for reconciliation.
+        var review=v.reviewBackground(context(1,3),1000);
+        var grant=startBackground(v,1,NOW,false,review);
+        finish(v,grant,false,issue(grant,2,NOW+60000,NOW),NOW);
+        var exact=v.claimExecutionOwner(grant.issue,NOW,1000);
+        var q=exact.pipeline;
+        var read=q.beginRead(java.time.ZoneId.of("Asia/Jerusalem"),NOW,1000);
+        check(v.checkSnapshotRead(exact.scope,q,read,true,NOW,1000));
+        var counts=new java.util.ArrayList<Long>(java.util.Collections.nCopies(read.windows.size(),null));
+        counts.set(0,7L);
+        v.completeSnapshotRead(exact.scope,q,read,counts,NOW,1000);
+        var attempt=q.beginAttempt(NOW,1000);
+        v.authorizeSnapshotDispatch(exact.scope,q,attempt,ORIGIN,NOW,1000);
+        var cancelled=new AtomicInteger();
+        check(attempt.cancellation.attach(cancelled::incrementAndGet));
+        var journal=memory.bytes.clone();
+        check(v.executionOwnerRemainingMillis(exact,NOW,61000)==0);
+        check(cancelled.get()==1 && attempt.cancellation.isCancelled() && q.isClosed());
+        check(java.util.Arrays.equals(journal,memory.bytes) && v.prepareRelease(ORIGIN)!=null);
+        release(v);
+    }
     static void executionOwnerPolicy() throws Exception {
         var m=new Memory(); var v=new StepsGrantVault(m);
         var c=context(1,3);
@@ -939,6 +996,7 @@ public final class StepsGrantVaultPolicy {
         snapshotLifecyclePolicy();
         capturedReadCompletionPolicy();
         executionOwnerPolicy();
+        idleExpiryPolicy();
         executionTaskPolicy();
         executionSessionPolicy();
         boundIssuePolicy();

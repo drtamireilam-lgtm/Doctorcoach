@@ -42,12 +42,37 @@ import WebKit
         self.resolve=resolve; self.current=current; self.beforeStart=beforeStart; self.cancelContext=cancelContext; self.web=web; self.reader=reader
         super.init()
         NotificationCenter.default.addObserver(self,selector:#selector(resign(_:)),name:UIApplication.willResignActiveNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(becameActive(_:)),name:UIApplication.didBecomeActiveNotification,object:nil)
     }
     deinit {NotificationCenter.default.removeObserver(self)}
     @objc private func resign(_ note:Notification) {
         // Consent/issuance must stay foreground. A committed registration may
         // survive ordinary backgrounding, but not scope loss or teardown.
         if operation?.registration == nil {cancel()}
+    }
+    @objc private func becameActive(_ note:Notification) {
+        guard let exact=operation,exact.registration != nil else {return}
+        // Timers are not guaranteed to run during suspension. Recheck the
+        // exact local owner on resumption before showing it as active.
+        if !current() || remaining(exact)<=0 {cancel()}
+    }
+    private func remaining(_ exact:Operation)->Int64 {
+        guard let registration=exact.registration,!exact.root.isCancelled else {return 0}
+        let elapsed=ProcessInfo.processInfo.systemUptime-exact.started
+        guard (0.0..<3600.0).contains(elapsed) else {return 0}
+        return min(Int64((3600.0-elapsed)*1000),registration.vault.executionOwnerRemainingMillis(
+            registration.owner,wall:Int64(Date().timeIntervalSince1970*1000),mono:StepsContextHTTP.snapshotMono()))
+    }
+    private func armCommittedExpiry(_ exact:Operation)->Bool {
+        expiry?.cancel(); expiry=nil
+        let millis=remaining(exact)
+        guard millis>0 else {return false}
+        expiry=Task {[weak self,weak exact] in
+            do {try await Task.sleep(nanoseconds:UInt64(millis)*1_000_000)} catch {return}
+            guard let self,let exact,self.operation === exact else {return}
+            self.cancel()
+        }
+        return true
     }
     private func message(_ text:String) {
         status.text=text; status.isHidden=false
@@ -125,8 +150,12 @@ import WebKit
                 // No UI state or WebView enters the off-main consent check.
                 let root=exact.root
                 let started=exact.started
-                guard let registration=StepsHealthObserverScheduler.shared.start(vault:StepsProtectedGrantStorage.shared,
-                    owner:handoff.owner,identity:handoff.identity,consentCurrent:{!root.isCancelled && (0.0...3600.0).contains(ProcessInfo.processInfo.systemUptime-started)},
+                let vault=StepsProtectedGrantStorage.shared,owner=handoff.owner
+                guard let registration=StepsHealthObserverScheduler.shared.start(vault:vault,
+                    owner:owner,identity:handoff.identity,consentCurrent:{
+                        !root.isCancelled && (0.0..<3600.0).contains(ProcessInfo.processInfo.systemUptime-started) &&
+                        vault.executionOwnerRemainingMillis(owner,wall:Int64(Date().timeIntervalSince1970*1000),mono:StepsContextHTTP.snapshotMono())>0
+                    },
                     onOutcome:{[weak self,weak exact] outcome in
                         guard let self,let exact,self.operation === exact else {return}
                         switch outcome {
@@ -138,7 +167,7 @@ import WebKit
                 exact.registration=registration
                 // The handoff identity already observes this exact cookie store.
                 detachCookieWatch(exact)
-                expiry?.cancel(); expiry=nil
+                guard armCommittedExpiry(exact) else {throw StepsContextPolicy.Failure.invalid}
                 message(t("Background registration requested. No sync is confirmed yet.","התבקשה הפעלה ברקע. טרם אושר סנכרון."))
             } catch {if operation === exact {cancel()}}
         }

@@ -28,7 +28,22 @@ test('only the confirmed owned handoff can schedule; pending review never surviv
  assert.match(a,/fun onPause\(\)[\s\S]*?handoff == null/);
  assert.match(a,/StepsJobScheduler\.cancel\(/);
  assert.match(a,/RETRY_PENDING[\s\S]*?30_000/);
- assert.match(a,/elapsedRealtime\(\)-started in 0L\.\.3_600_000L/);
+ assert.match(a,/elapsedRealtime\(\)-started in 0L until 3_600_000L/);
  assert.match(s,/3600\.0/);
  assert.match(a,/onResume\([\s\S]*?identity\.current\([\s\S]*?backgroundActivationReadable/);
+});
+test('committed consent owns a finite idle deadline and rechecks it on foreground resume',()=>{
+ const s=read(ios+'StepsBackgroundConsentUI.swift'),a=read(android+'StepsBackgroundConsentUI.kt');
+ for (const ui of [s,a]) {
+  assert.match(ui,/executionOwnerRemainingMillis\(/);
+  assert.match(ui,/armCommittedExpiry\(/);
+  assert.match(ui,/armCommittedExpiry[\s\S]*?operation === exact[\s\S]*?cancel\(\)/);
+ }
+ assert.match(s,/consentCurrent:\{[\s\S]*?executionOwnerRemainingMillis\(/);
+ assert.match(a,/StepsJobScheduler\.schedule\([\s\S]*?executionOwnerRemainingMillis\(/);
+ assert.match(s,/didBecomeActiveNotification/);
+ assert.match(s,/func becameActive[\s\S]*?remaining\(exact\)/);
+ assert.match(a,/fun onResume\(\)[\s\S]*?remaining\(exact\)/);
+ const scheduler=read(ios+'StepsHealthObserverScheduler.swift');
+ assert.match(scheduler,/if !exact\.live\(\) \{[\s\S]*?onOutcome\(\.releaseRequired\)[\s\S]*?return\s*\}/);
 });

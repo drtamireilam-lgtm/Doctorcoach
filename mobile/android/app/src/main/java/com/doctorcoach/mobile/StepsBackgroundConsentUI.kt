@@ -74,6 +74,7 @@ internal class StepsBackgroundConsentUI(
     fun onResume(){
         val exact=operation ?: return
         val handoff=exact.handoff ?: return
+        if(remaining(exact)<=0) {cancel();return}
         host.lifecycleScope.launch {
             try {
                 if(!handoff.identity.current() || !reader.backgroundActivationReadable {
@@ -82,6 +83,25 @@ internal class StepsBackgroundConsentUI(
             } catch(e:CancellationException){throw e}
             catch(_:Exception){if(operation === exact) cancel()}
         }
+    }
+    // The scheduler may never deliver a requested job. Keep a separate
+    // best-effort expiry task and check elapsed time again after deep sleep.
+    private fun remaining(exact:Operation):Long {
+        val handoff=exact.handoff ?: return 0
+        val elapsed=SystemClock.elapsedRealtime()-exact.started
+        if(exact.root.isCancelled() || elapsed !in 0L until 3_600_000L) return 0
+        return minOf(3_600_000L-elapsed,StepsProtectedGrantStorage.shared(host).executionOwnerRemainingMillis(
+            handoff.owner,System.currentTimeMillis(),StepsContextHTTP.snapshotMono()))
+    }
+    private fun armCommittedExpiry(exact:Operation):Boolean {
+        expiry?.cancel(); expiry=null
+        val millis=remaining(exact)
+        if(millis<=0) return false
+        expiry=host.lifecycleScope.launch {
+            delay(millis)
+            if(operation === exact) cancel()
+        }
+        return true
     }
     private fun start(){
         if(!StepsActivationTransport.backgroundEnabled || busy || !current() || !beforeStart()) return
@@ -126,7 +146,7 @@ internal class StepsBackgroundConsentUI(
                     context,review,true,exact.root){live(exact)}
                 if(!live(exact)) throw StepsContextPolicy.invalid()
                 exact.handoff=handoff
-                expiry?.cancel(); expiry=null
+                if(!armCommittedExpiry(exact)) throw StepsContextPolicy.invalid()
                 if(!schedule(exact,1_000)) throw StepsContextPolicy.invalid()
                 message(t("Background job requested. No sync is confirmed yet.","התבקשה הפעלה ברקע. טרם אושר סנכרון."))
             } catch(e:CancellationException){if(operation === exact) cancel();throw e}
@@ -135,13 +155,13 @@ internal class StepsBackgroundConsentUI(
     }
     private fun schedule(exact:Operation,delayMs:Long):Boolean {
         val handoff=exact.handoff ?: return false
-        if(operation !== exact || exact.root.isCancelled() || exact.ticket!=null ||
-            SystemClock.elapsedRealtime()-exact.started !in 0L..3_600_000L) return false
+        if(operation !== exact || exact.root.isCancelled() || exact.ticket!=null || remaining(exact)<=0) return false
         val vault=StepsProtectedGrantStorage.shared(host)
         val root=exact.root
         val started=exact.started
         exact.ticket=StepsJobScheduler.schedule(host.applicationContext,vault,handoff.owner,delayMs,handoff.identity,
-            {!root.isCancelled() && SystemClock.elapsedRealtime()-started in 0L..3_600_000L}) {outcome->
+            {!root.isCancelled() && SystemClock.elapsedRealtime()-started in 0L until 3_600_000L &&
+                vault.executionOwnerRemainingMillis(handoff.owner,System.currentTimeMillis(),StepsContextHTTP.snapshotMono())>0}) {outcome->
             if(operation === exact){
                 exact.ticket=null
                 when(outcome){

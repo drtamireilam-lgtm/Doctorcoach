@@ -341,11 +341,13 @@ final class StepsGrantVault {
         final StepsSnapshotRetry pipeline;
         private final StepsContextCancellation consent;
         private final String origin,sessionHash;
+        private final long claimMono,claimBudgetMillis;
         final StepsContextCancellation retirement=new StepsContextCancellation();
-        private ExecutionOwner(Issue issue,StepsSnapshotRetry pipeline) {
+        private ExecutionOwner(Issue issue,StepsSnapshotRetry pipeline,long mono,long budget) {
             this.activation=issue.activation; this.scope=activation.scope; this.pipeline=pipeline;
             this.consent=issue.backgroundConsent;
             this.origin=issue.context.origin; this.sessionHash=issue.context.sessionHash;
+            this.claimMono=mono; this.claimBudgetMillis=budget;
         }
         @Override public String toString() { return "Steps execution owner (redacted)"; }
     }
@@ -356,12 +358,21 @@ final class StepsGrantVault {
         var pipeline=snapshotRetry(issue.activation.scope,wall,mono);
         if(pipeline==null) return null;
         if(issue.backgroundConsent.isCancelled()) { invalidate(issue.activation); return null; }
-        return executionOwner=new ExecutionOwner(issue,pipeline);
+        return executionOwner=new ExecutionOwner(issue,pipeline,mono,expiresAt-wall);
     }
     // Identity only; actual read/dispatch still checks journal and lifetime.
     synchronized boolean executionOwnerCurrent(ExecutionOwner owner) {
         return owner!=null && executionOwner==owner && active==owner.activation &&
             snapshotRetry==owner.pipeline && !owner.consent.isCancelled();
+    }
+    // Idle UI/OS owner deadline. No journal read or clock advancement, no
+    // revival or authority to send. Retire only the exact owner if observed
+    // expired or a clock regressed; an old callback cannot touch a successor.
+    synchronized long executionOwnerRemainingMillis(ExecutionOwner owner,long wall,long mono) {
+        if(!executionOwnerCurrent(owner)) return 0;
+        if(wall<lastReadAt || wall>=expiresAt || mono<owner.claimMono ||
+            mono-owner.claimMono>=owner.claimBudgetMillis) { invalidate(); return 0; }
+        return Math.min(expiresAt-wall,owner.claimBudgetMillis-(mono-owner.claimMono));
     }
     // Exact native cookie-store observation. A match is only current local
     // evidence, never fresh server authorization. Missing, changed, ambiguous
