@@ -93,7 +93,7 @@ export async function checkQueueFallback({browser,origin,language,training,owner
 // Interrupt the first open or abort the first read after getAll succeeds.
 // Retry against the same real, populated IndexedDB.
 export async function checkWorkoutStorageRetry({browser,origin,language,training,owner,program,prescription,writeCount}){
- for(const fault of ['abort','open'])for(const queue of [true,false]){
+ for(const [fault,queue,paused] of [['abort',true],['abort',false],['open',true],['open',false],['abort',true,true]]){
   const prior=(await training.feed(owner)).active;
   if(prior)await training.patch(owner,{id:prior.id,version:prior.version,action:'cancel'});
   program.items=[prescription];
@@ -142,10 +142,34 @@ export async function checkWorkoutStorageRetry({browser,origin,language,training
      window.storageFault=true;
      return {};
     };
-   },{fault,name:queue?'doctorcoach-workout-sync':'doctorcoach-pending-workouts'});
+   },{fault,name:queue&&!paused?'doctorcoach-workout-sync':'doctorcoach-pending-workouts'});
+   if(paused)await tab.route('**/api/training/bootstrap',async route=>route.fulfill({json:{
+    program:{...program,access:{...program.access,canStart:false,canBuild:false}},
+    feed:await training.feed(owner),logs:[],favorites:[]
+   }}),{times:1});
    await tab.goto(url);
    await tab.waitForFunction(()=>window.storageFault);
    await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,workout.id,{timeout:8500});
+   if(paused){
+    assert.ok(await tab.evaluate(()=>window.__sync.workoutAccessPaused&&window.__sync.storageRetry));
+    const counts=()=>tab.evaluate(async owner=>{
+     const c=window.__sync;
+     return [(await window.__cache.queuedWorkoutSets(owner)).length,(await window.__drafts(owner,c.feed.active.id)).length];
+    },owner);
+    assert.deepEqual(await counts(),[1,1]);
+    tab.once('dialog',d=>d.accept());
+    await tab.locator('.dc-workout-sync-entry button').tap({timeout:5000});
+    await tab.waitForFunction(()=>!window.__sync.busy&&!window.__sync.queuedSets.length);
+    assert.deepEqual(await counts(),[0,0]);
+    await tab.locator('[data-access-paused] button').tap();
+    await tab.waitForFunction(()=>!window.__sync.workoutAccessPaused&&!window.__sync.busy);
+    assert.equal(await tab.evaluate(()=>{const c=window.__sync;return !!c.recoverSetDraft(c.feed.active.items[0],0);}),false);
+    assert.equal(writeCount(),before);
+    assert.equal((await training.feed(owner)).active.completedSets,0);
+    assert.deepEqual(errors,[]);
+    console.log('PASS: discard after interrupted draft read and paused access left no autosave on return.',language);
+    continue;
+   }
    const retry=tab.locator('[data-storage-retry]');
    assert.equal(await tab.evaluate(()=>{const c=window.__sync;return !!c.recoverSetDraft(c.feed.active.items[0],0);}),false);
    assert.equal(await retry.innerText(),language==='he'?'בדיקה חוזרת במכשיר':'Retry device storage');

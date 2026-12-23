@@ -931,9 +931,16 @@ export function useTraining() {
       const current=(await queuedWorkoutSets(q.ownerId)).find(entry=>entry.key===q.key);
       if(!current||current.revision!==q.revision)return changed();
       const cached=pendingDrafts.current[q.key];
-      if(cached&&!cached.incompleteEffort&&sameDraftFields(cached.fields,current.desired)&&
-         (current.draftRevision===undefined||current.draftRevision===cached.revision)){
-        if(!await forgetDraft(cached))return changed();
+      // Paused access still permits local discard after a failed draft read.
+      // An empty cache does not prove that the linked device draft is gone.
+      // Only a matching revision can identify it outside the loaded view.
+      const draft=cached??(current.draftRevision
+        ?(await loadWorkoutDrafts(current.ownerId,current.sessionId)).find(d=>d.key===current.key)
+        :undefined);
+      if(draft&&!draft.incompleteEffort&&sameDraftFields(draft.fields,current.desired)&&
+         (current.draftRevision===undefined||current.draftRevision===draft.revision)){
+        const removed=cached?await forgetDraft(cached):await acknowledgeWorkoutDraft(draft.key,draft.revision);
+        if(!removed)return changed();
       }
       if(!await acknowledgeQueuedSet(q))return changed();
       replaceQueue(queueRef.current.filter(x=>x.key!==q.key||x.revision!==q.revision));

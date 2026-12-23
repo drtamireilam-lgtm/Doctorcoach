@@ -1984,6 +1984,66 @@ for(const fault of ['draft abort','queue abort','newer draft','newer queue','rem
  });
 }
 
+for(const fault of ['interrupted read','still unreadable','delete aborted','other revision','changed during delete','missing']){
+ test('discard a queued set after access paused and draft recovery failed: '+fault,async t=>{
+  const s=await server(t),storage=device();
+  useStoredAccess(s);
+  let stored,unreadable=false,interrupt=true;
+  storage.rememberWorkoutDraft=async d=>{stored=structuredClone(d);return true;};
+  storage.loadWorkoutDrafts=async(owner,id)=>{
+   assert.equal(owner,client.userId);
+   if(unreadable)throw new DOMException('Draft read interrupted','AbortError');
+   return stored&&stored.sessionId===id?[structuredClone(stored)]:[];
+  };
+  storage.acknowledgeWorkoutDraft=async(key,revision)=>{
+   if(interrupt&&fault==='delete aborted')throw Error('Draft removal interrupted');
+   if(interrupt&&fault==='changed during delete')stored={...stored,revision:randomUUID()};
+   if(stored&&(key!==stored.key||revision!==stored.revision))return false;
+   stored=null;
+   return true;
+  };
+  const editor=mount(s,storage);
+  await editor().refresh();
+  const item=editor().feed.active.items[0],change=action(0,57.125);
+  s.state.offline=true;
+  await editor().refresh();
+  assert.ok(await editor().rememberSetDraft(item,0,change,{...item.results[0],targetRpe:8}));
+  assert.ok(await editor().patch(change));
+  s.state.offline=false;
+  s.state.alternateAccess={mode:'coached',programId:randomUUID(),canStart:true};
+  unreadable=true;
+  const view=mount(s,storage);
+  await view().refresh();
+  assert.ok(view().workoutAccessPaused&&view().storageRetry);
+  const [queued]=view().queuedSets;
+  assert.equal(queued.draftRevision,stored.revision);
+  unreadable=fault==='still unreadable';
+  if(fault==='other revision')stored={...stored,revision:randomUUID()};
+  if(fault==='missing')stored=null;
+  if(['still unreadable','delete aborted','changed during delete'].includes(fault)){
+   assert.equal(await view().discardQueuedSet(queued),false);
+   assert.equal(storage.records.get(queued.key).revision,queued.revision);
+   assert.ok(stored);
+   interrupt=false;
+   unreadable=false;
+  }
+  assert.ok(await view().discardQueuedSet(queued));
+  assert.equal(storage.records.size,0);
+  delete s.state.alternateAccess;
+  await view().refresh();
+  assert.equal(view().workoutAccessPaused,false);
+  const restored=view().recoverSetDraft(item,0);
+  if(fault==='other revision'||fault==='changed during delete'){
+   assert.notEqual(stored.revision,queued.draftRevision);
+   assert.equal(restored.revision,stored.revision);
+  }else{
+   assert.equal(stored,null);
+   assert.equal(restored,undefined);
+  }
+  assert.equal(s.state.writes,0);
+ });
+}
+
 for(const original of [true,false])test('discard after reload preserves a separate draft with identical fields, original draft: '+original,async t=>{
  const s=await server(t),storage=device(),editor=mount(s,storage);
  let stored=null;
