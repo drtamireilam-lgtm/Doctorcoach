@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 const dir='../android/app/src/main/java/com/doctorcoach/mobile/';
-test('only an explicitly opted-in debug permission test declares Health Connect background read',()=>{
+test('only the two explicitly opted-in LAB debug profiles declare Health Connect background read',()=>{
  const build=read('../android/app/build.gradle.kts');
  const normal=read('../android/app/src/main/AndroidManifest.xml');
  const lab=read('../android/app/src/backgroundPermissionLab/AndroidManifest.xml');
@@ -25,7 +25,7 @@ test('permission-only native UI uses exact confirmation, current binding and fre
  assert.match(ui,/setPositiveButton[\s\S]*?probe\(exact, true\)/);
  assert.match(ui,/reader\.backgroundPermissionStatus[\s\S]*?current\(exact\)/);
  assert.match(ui,/BACKGROUND_REQUIRED[\s\S]*?if \(confirmed\)[\s\S]*?launchPermission\s*\{/);
- assert.match(ui,/No background sync is enabled/);
+ assert.match(ui,/This check does not enable background sync/);
  assert.match(ui,/operation === exact/);
  assert.match(ui,/fun onPause\(\)[\s\S]*?awaiting/);
  assert.doesNotMatch(ui,/activateBackground|reviewBackground|claimExecutionOwner|StepsJobScheduler|readDays|readCaptured|sendSnapshot|CookieManager|evaluateJavaScript/);

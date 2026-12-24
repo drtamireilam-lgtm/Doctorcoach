@@ -29,7 +29,8 @@ internal class StepsEnrollmentReviewUI(
     companion object {
         val enabled: Boolean get() =
             BuildConfig.STEPS_ENROLLMENT_REVIEW_ENABLED &&
-            StepsContextPolicy.dedicatedLabOrigin(BuildConfig.APP_ORIGIN)
+            StepsContextPolicy.dedicatedLabOrigin(BuildConfig.APP_ORIGIN) &&
+            StepsContextPolicy.dedicatedLabInstallation(BuildConfig.APPLICATION_ID, BuildConfig.DEBUG)
     }
     private var operation: StepsContextCancellation? = null
     private var review: StepsEnrollmentReview? = null

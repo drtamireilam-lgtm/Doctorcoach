@@ -248,6 +248,25 @@ jobs:
             "$RUNNER_TEMP/steps-lab-apk-permissions.txt" \
             app/build/generated/source/buildConfig/debug/com/doctorcoach/mobile/BuildConfig.java \
             --application-id "$RUNNER_TEMP/steps-lab-apk-id.txt" --permission-only
+      - name: Compile separate Steps LAB APK (all activation gates OFF)
+        working-directory: mobile/android
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -PdcStepsLab=true :app:assembleDebug
+          apkanalyzer manifest permissions app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/steps-full-lab-apk-permissions.txt"
+          apkanalyzer manifest application-id app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/steps-full-lab-apk-id.txt"
+          python3 ../tests/verify-disabled-steps-build.py android \
+            "$RUNNER_TEMP/steps-full-lab-apk-permissions.txt" \
+            app/build/generated/source/buildConfig/debug/com/doctorcoach/mobile/BuildConfig.java \
+            --application-id "$RUNNER_TEMP/steps-full-lab-apk-id.txt" --steps-lab
+      - name: Conflicting Android LAB properties are rejected before build
+        working-directory: mobile/android
+        run: |
+          set -euo pipefail
+          if gradle --no-daemon -PdcStepsLab=true -PdcStepsBackgroundPermissionLab=true :app:assembleDebug > "$RUNNER_TEMP/steps-conflicting-profile.log" 2>&1; then
+            echo "Conflicting Android LAB properties were accepted"; exit 1
+          fi
+          grep -F "Select only one isolated Steps LAB debug variant" "$RUNNER_TEMP/steps-conflicting-profile.log"
       - name: Release artifact remains isolated even with permission-only LAB property
         working-directory: mobile/android
         run: |
@@ -259,6 +278,17 @@ jobs:
             "$RUNNER_TEMP/steps-release-apk-permissions.txt" \
             app/build/generated/source/buildConfig/release/com/doctorcoach/mobile/BuildConfig.java \
             --application-id "$RUNNER_TEMP/steps-release-apk-id.txt"
+      - name: Release artifact remains isolated even with full Steps LAB property
+        working-directory: mobile/android
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -PdcStepsLab=true :app:assembleRelease
+          apkanalyzer manifest permissions app/build/outputs/apk/release/app-release-unsigned.apk > "$RUNNER_TEMP/steps-full-lab-release-permissions.txt"
+          apkanalyzer manifest application-id app/build/outputs/apk/release/app-release-unsigned.apk > "$RUNNER_TEMP/steps-full-lab-release-id.txt"
+          python3 ../tests/verify-disabled-steps-build.py android \
+            "$RUNNER_TEMP/steps-full-lab-release-permissions.txt" \
+            app/build/generated/source/buildConfig/release/com/doctorcoach/mobile/BuildConfig.java \
+            --application-id "$RUNNER_TEMP/steps-full-lab-release-id.txt"
       - name: JVM synthetic bounded captured reads
         working-directory: mobile/android
         run: gradle --no-daemon :app:testDebugUnitTest --tests com.doctorcoach.mobile.StepsBoundedReadTest --tests com.doctorcoach.mobile.StepsBackgroundPermissionProbeTest

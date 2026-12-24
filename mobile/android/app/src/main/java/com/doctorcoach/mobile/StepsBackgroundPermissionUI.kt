@@ -26,7 +26,8 @@ internal class StepsBackgroundPermissionUI(
     companion object {
         val enabled: Boolean get() =
             BuildConfig.STEPS_BACKGROUND_PERMISSION_TEST_ENABLED &&
-            StepsContextPolicy.dedicatedLabOrigin(BuildConfig.APP_ORIGIN)
+            StepsContextPolicy.dedicatedLabOrigin(BuildConfig.APP_ORIGIN) &&
+            StepsContextPolicy.dedicatedPermissionInstallation(BuildConfig.APPLICATION_ID, BuildConfig.DEBUG)
     }
     private class Operation(val bindingCurrent: () -> Boolean) {
         var awaiting = false
@@ -116,8 +117,8 @@ internal class StepsBackgroundPermissionUI(
                                 if (operation === exact) {
                                     if (!exact.bindingCurrent()) cancel()
                                     else finish(exact, t(
-                                        "Permission dialog closed. Tap to check current access again. No background sync is enabled.",
-                                        "חלון ההרשאות נסגר. יש ללחוץ לבדיקה חוזרת. סנכרון ברקע אינו מופעל."))
+                                        "Permission dialog closed. Tap to check current access again. This check does not enable background sync.",
+                                        "חלון ההרשאות נסגר. יש ללחוץ לבדיקה חוזרת. בדיקה זו אינה מפעילה סנכרון ברקע."))
                                 }
                             }
                             if (!launched) finish(exact, t(
@@ -126,17 +127,17 @@ internal class StepsBackgroundPermissionUI(
                         } else confirm(exact)
                     }
                     StepsBackgroundPermissionProbe.Status.READY -> finish(exact, t(
-                        "Health Connect currently reports step and background read access. This OS permission is not account consent. No background sync is enabled.",
-                        "Health Connect מדווח כעת על הרשאות קריאת צעדים וברקע. הרשאות מערכת אלו אינן הסכמה לחשבון. סנכרון ברקע אינו מופעל."))
+                        "Health Connect currently reports step and background read access. This OS permission is not account consent. This check does not enable background sync.",
+                        "Health Connect מדווח כעת על הרשאות קריאת צעדים וברקע. הרשאות מערכת אלו אינן הסכמה לחשבון. בדיקה זו אינה מפעילה סנכרון ברקע."))
                     StepsBackgroundPermissionProbe.Status.STEPS_REQUIRED -> finish(exact, t(
                         "First connect steps in the activity page. No background permission was requested.",
                         "תחילה יש לחבר צעדים בעמוד הפעילות. לא התבקשה הרשאת רקע."))
                     StepsBackgroundPermissionProbe.Status.PROVIDER_REQUIRED -> finish(exact, t(
-                        "Health Connect needs installation or an update. Use the activity page to connect; foreground/manual options remain available.",
-                        "נדרשת התקנה או עדכון של Health Connect. יש להשתמש בעמוד הפעילות לחיבור; האפשרויות הידניות או בקדמת המסך נשארות זמינות."))
+                        "Health Connect needs installation or an update. Use the activity page to connect; saved history and goals remain available; no new totals are available until the provider works.",
+                        "נדרשת התקנה או עדכון של Health Connect. יש להשתמש בעמוד הפעילות לחיבור; היסטוריה ויעדים שמורים נשארים זמינים; סכומים חדשים יתקבלו רק לאחר שהספק יפעל."))
                     StepsBackgroundPermissionProbe.Status.UNSUPPORTED, StepsBackgroundPermissionProbe.Status.UNAVAILABLE -> finish(exact, t(
-                        "Background reads are unavailable on this device/provider. Use the existing foreground or manual steps options.",
-                        "קריאה ברקע אינה זמינה במכשיר או בספק זה. יש להשתמש באפשרויות הצעדים בקדמת המסך או בהזנה ידנית."))
+                        "Background reads are unavailable on this device/provider. If step reads are supported, sync in the foreground; otherwise keep using saved history and goals.",
+                        "קריאה ברקע אינה זמינה במכשיר או בספק זה. אם קריאת צעדים נתמכת, ניתן לסנכרן כשהאפליקציה פתוחה; אחרת ניתן להשתמש בהיסטוריה וביעדים השמורים."))
                     StepsBackgroundPermissionProbe.Status.ERROR -> finish(exact, t(
                         "Could not verify OS access. No permission was requested; try again.",
                         "לא ניתן לאמת גישה במערכת ההפעלה. לא התבקשה הרשאה; יש לנסות שוב."))
@@ -156,8 +157,8 @@ internal class StepsBackgroundPermissionUI(
         dialog = AlertDialog.Builder(host)
             .setTitle(t("Allow background step reads?", "לאפשר קריאת צעדים ברקע?"))
             .setMessage(t(
-                "This requests additional device-level Health Connect read access for steps outside the app. It does not authorize a DoctorCoach account, read step totals, upload data, or enable scheduling. You can change access in Health Connect settings. No background sync is enabled.",
-                "פעולה זו מבקשת הרשאת קריאה נוספת במערכת Health Connect לצעדים מחוץ לאפליקציה. היא אינה מאשרת חשבון DoctorCoach, אינה קוראת סכומי צעדים, אינה מעלה נתונים ואינה מפעילה תזמון. ניתן לשנות גישה בהגדרות Health Connect. סנכרון ברקע אינו מופעל."))
+                "This requests additional device-level Health Connect read access for steps outside the app. It does not authorize a DoctorCoach account, read step totals, upload data, or enable scheduling. You can change access in Health Connect settings. This check does not enable background sync.",
+                "פעולה זו מבקשת הרשאת קריאה נוספת במערכת Health Connect לצעדים מחוץ לאפליקציה. היא אינה מאשרת חשבון DoctorCoach, אינה קוראת סכומי צעדים, אינה מעלה נתונים ואינה מפעילה תזמון. ניתן לשנות גישה בהגדרות Health Connect. בדיקה זו אינה מפעילה סנכרון ברקע."))
             .setNegativeButton(t("Cancel", "ביטול")) { _, _ -> if (operation === exact) cancel() }
             .setOnCancelListener { if (operation === exact) cancel() }
             .setPositiveButton(t("Continue to system permission", "המשך להרשאת מערכת")) { _, _ ->

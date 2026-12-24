@@ -1,7 +1,7 @@
 """Verify generated *unsigned* CI artifacts, not just intended source flags.
 
 No app is launched and no health data, account, credentials or network are used.
-This gate is for the ordinary and permission-only test builds, not signed LAB activation.
+This gate is for ordinary and isolated LAB test builds, not signed LAB activation.
 """
 import argparse
 import plistlib
@@ -29,6 +29,7 @@ IOS_DISPLAY_NAME = "DoctorCoach"
 IOS_LAB_DISPLAY_NAME = "DoctorCoach (Steps LAB)"
 ANDROID_PACKAGE = "com.doctorcoach.mobile"
 PERMISSION_LAB_PACKAGE = ANDROID_PACKAGE + ".stepspermissionlab"
+ANDROID_LAB_PACKAGE = ANDROID_PACKAGE + ".stepslab"
 SENSOR_PERMISSIONS = {
     "android.permission.ACTIVITY_RECOGNITION",
     "com.google.android.gms.permission.ACTIVITY_RECOGNITION",
@@ -66,19 +67,21 @@ def verify_ios(info, entitlements, steps_lab=False):
     } for k in entitlements), "Unexpected HealthKit entitlement")
 
 
-def verify_android(permissions, build_config, permission_only, application_id):
-    expected_package = PERMISSION_LAB_PACKAGE if permission_only else ANDROID_PACKAGE
+def verify_android(permissions, build_config, permission_only, application_id, steps_lab=False):
+    require(not (permission_only and steps_lab), "Conflicting Android LAB profiles")
+    expected_package = ANDROID_LAB_PACKAGE if steps_lab else PERMISSION_LAB_PACKAGE if permission_only else ANDROID_PACKAGE
+    isolated = permission_only or steps_lab
     require(application_id.strip() == expected_package, "Unexpected APK application ID")
     ids = re.findall(r'\bString\s+APPLICATION_ID\s*=\s*"([^"\n]+)"\s*;', build_config)
     require(ids == [expected_package], "Unexpected generated BuildConfig application ID")
-    expected = {STEPS, BACKGROUND} if permission_only else {STEPS}
+    expected = {STEPS, BACKGROUND} if isolated else {STEPS}
     granted = {line.strip() for line in permissions.splitlines()}
     require(not granted & SENSOR_PERMISSIONS, "Unexpected sensor permission")
     health = {permission for permission in granted if permission.startswith("android.permission.health.")}
     require(health == expected, "Unexpected or missing Android health permission")
     for key in ANDROID_FLAGS:
         values = re.findall(r"\bboolean\s+" + key + r"\s*=\s*(true|false)\s*;", build_config)
-        expected_value = "true" if permission_only and key == ANDROID_FLAGS[-1] else "false"
+        expected_value = "true" if isolated and key == ANDROID_FLAGS[-1] else "false"
         require(values == [expected_value], f"{key} must be exactly {expected_value}")
     values = re.findall(r'\bString\s+APP_ORIGIN\s*=\s*"([^"\n]+)"\s*;', build_config)
     require(values == [PLACEHOLDER], "Unexpected CI application origin")
@@ -183,6 +186,39 @@ class SyntheticArtifactTests(unittest.TestCase):
                 verify_android(perms, config.replace("APPLICATION_ID", "MISSING"), lab, expected)
 
 
+    def test_full_steps_lab_is_distinct_and_all_activation_gates_remain_off(self):
+        perms = STEPS + "\n" + BACKGROUND
+        package = "com.doctorcoach.mobile.stepslab"
+        config = self.config(True).replace(PERMISSION_LAB_PACKAGE, package)
+        verify_android(perms, config, False, package, steps_lab=True)
+        for wrong in (ANDROID_PACKAGE, PERMISSION_LAB_PACKAGE, package + ".debug", package.upper(), ""):
+            with self.subTest(package=wrong), self.assertRaises(ValueError):
+                verify_android(perms, config, False, wrong, steps_lab=True)
+            with self.subTest(config=wrong), self.assertRaises(ValueError):
+                verify_android(perms, config.replace(package, wrong), False, package, steps_lab=True)
+        with self.assertRaises(ValueError):
+            verify_android(perms, config, True, package, steps_lab=True)
+        with self.assertRaises(ValueError):
+            verify_android(STEPS, config, False, package, steps_lab=True)
+        with self.assertRaises(ValueError):
+            verify_android(perms, config, False, package)
+        with self.assertRaises(ValueError):
+            verify_android(perms, config, True, package)
+        for flag in ANDROID_FLAGS[:3]:
+            with self.subTest(flag=flag), self.assertRaises(ValueError):
+                verify_android(perms, config.replace(flag + " = false", flag + " = true"), False, package, steps_lab=True)
+        with self.assertRaises(ValueError):
+            verify_android(perms, config.replace(ANDROID_FLAGS[-1] + " = true", ANDROID_FLAGS[-1] + " = false"),
+                           False, package, steps_lab=True)
+        for extra in ("android.permission.health.READ_HEART_RATE", "android.permission.health.WRITE_STEPS",
+                      "android.permission.health.READ_HEALTH_DATA_HISTORY", *sorted(SENSOR_PERMISSIONS)):
+            with self.subTest(permission=extra), self.assertRaises(ValueError):
+                verify_android(perms + "\n" + extra, config, False, package, steps_lab=True)
+        with self.assertRaises(ValueError):
+            verify_android(perms, config.replace(PLACEHOLDER, "https://unexpected.example.invalid"),
+                           False, package, steps_lab=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
@@ -195,7 +231,9 @@ def main():
     android.add_argument("permissions", type=Path)
     android.add_argument("build_config", type=Path)
     android.add_argument("--application-id", type=Path, required=True)
-    android.add_argument("--permission-only", action="store_true")
+    profiles = android.add_mutually_exclusive_group()
+    profiles.add_argument("--permission-only", action="store_true")
+    profiles.add_argument("--steps-lab", action="store_true")
     args = parser.parse_args()
     if args.mode == "test":
         result = unittest.TextTestRunner(verbosity=2).run(
@@ -205,7 +243,7 @@ def main():
         verify_ios(plistlib.loads(args.info.read_bytes()), plistlib.loads(args.entitlements.read_bytes()), args.steps_lab)
     else:
         verify_android(args.permissions.read_text(), args.build_config.read_text(), args.permission_only,
-                       args.application_id.read_text())
+                       args.application_id.read_text(), steps_lab=args.steps_lab)
     print("Disabled steps build artifact checks passed")
     return 0
 

@@ -18,6 +18,18 @@ public final class StepsContextPolicy {
         return "https://doctorcoach-steps-lab.dr-tamireilam.workers.dev".equals(origin);
     }
 
+    // Installation fence, not device attestation or account authorization:
+    // no replacement of the ordinary app or reuse of permission-only LAB data.
+    static boolean dedicatedLabInstallation(String applicationId, boolean debug) {
+        return debug && "com.doctorcoach.mobile.stepslab".equals(applicationId);
+    }
+    // Both isolated debug installations can independently request the OS
+    // permission, but the permission-only package cannot enroll/activate.
+    static boolean dedicatedPermissionInstallation(String applicationId, boolean debug) {
+        return dedicatedLabInstallation(applicationId, debug) ||
+            (debug && "com.doctorcoach.mobile.stepspermissionlab".equals(applicationId));
+    }
+
     static boolean trusted(String origin, String current) {
         try {
             StepsClaimCodec.requireOrigin(origin);

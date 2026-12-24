@@ -45,3 +45,32 @@ test('iOS experimental controls require a separate installed bundle and dedicate
  assert.match(ci,/-configuration Release -destination 'generic\/platform=iOS Simulator'/);
  assert.match(ci,/Release-iphonesimulator\/DoctorCoach\.app\/Info\.plist"/);
 });
+
+test('Android enrollment and activation controls require a distinct debug-only Steps LAB installation',()=>{
+ const policy=read(android+'StepsContextPolicy.java');
+ assert.match(policy,/dedicatedLabInstallation\(String applicationId, boolean debug\)[\s\S]*?return debug && "com\.doctorcoach\.mobile\.stepslab"\.equals\(applicationId\);/);
+ assert.match(policy,/dedicatedPermissionInstallation\(String applicationId, boolean debug\)[\s\S]*?dedicatedLabInstallation\(applicationId, debug\)[\s\S]*?"com\.doctorcoach\.mobile\.stepspermissionlab"\.equals\(applicationId\)/);
+ assert.match(read(android+'StepsEnrollmentReviewUI.kt'),/dedicatedLabOrigin\(BuildConfig\.APP_ORIGIN\) &&\s*StepsContextPolicy\.dedicatedLabInstallation\(BuildConfig\.APPLICATION_ID, BuildConfig\.DEBUG\)/);
+ assert.match(read(android+'StepsBackgroundPermissionUI.kt'),/dedicatedLabOrigin\(BuildConfig\.APP_ORIGIN\) &&\s*StepsContextPolicy\.dedicatedPermissionInstallation\(BuildConfig\.APPLICATION_ID, BuildConfig\.DEBUG\)/);
+ assert.match(read(android+'StepsActivationTransport.kt'),/StepsEnrollmentReviewUI\.enabled && BuildConfig\.STEPS_ACTIVATION_ENABLED/);
+ assert.match(read(android+'StepsActivationTransport.kt'),/backgroundEnabled: Boolean get\(\) = enabled && BuildConfig\.STEPS_BACKGROUND_ACTIVATION_ENABLED/);
+ assert.match(read(android+'StepsExecutionRunner.kt'),/StepsActivationTransport\.backgroundEnabled/);
+});
+
+test('Android Steps LAB is mutually exclusive with permission-only LAB, never alters ordinary release, and has artifact gates',()=>{
+ const build=read('../android/app/build.gradle.kts');
+ assert.match(build,/require\(!\(stepsPermissionLab && stepsLab\)\)/);
+ assert.match(build,/providers\.gradleProperty\("dcStepsLab"\)\.orNull == "true"/);
+ assert.match(build,/if \(stepsLab\) \{[\s\S]*?getByName\("debug"\)\.applicationIdSuffix\s*=\s*"\.stepslab"[\s\S]*?manifest\.srcFile\("src\/stepsLab\/AndroidManifest\.xml"\)[\s\S]*?getByName\("debug"\)\.buildConfigField\("boolean", "STEPS_BACKGROUND_PERMISSION_TEST_ENABLED", "true"\)/);
+ for(const key of ['STEPS_ENROLLMENT_REVIEW_ENABLED','STEPS_ACTIVATION_ENABLED','STEPS_BACKGROUND_ACTIVATION_ENABLED']){
+  assert.match(build,new RegExp('buildConfigField\\("boolean", "'+key+'", "false"\\)'));
+  assert.doesNotMatch(build,new RegExp('buildConfigField\\("boolean", "'+key+'", "true"\\)'));
+ }
+ const manifest=read('../android/app/src/stepsLab/AndroidManifest.xml');
+ assert.match(manifest,/android:label="DoctorCoach \(Steps LAB\)"/);
+ assert.deepEqual([...manifest.matchAll(/<uses-permission android:name="([^"]+)"/g)].map(m=>m[1]),['android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND']);
+ const ci=read('../../.github/workflows/native-steps-build.yml');
+ assert.match(ci,/-PdcStepsLab=true :app:assembleDebug[\s\S]*?--steps-lab/);
+ assert.match(ci,/-PdcStepsLab=true :app:assembleRelease[\s\S]*?app-release-unsigned\.apk/);
+ assert.match(ci,/-PdcStepsLab=true -PdcStepsBackgroundPermissionLab=true/);
+});

@@ -14,11 +14,23 @@ android {
     // background delivery. Release and ordinary debug manifests never declare
     // the additional permission. No server or activation flag is changed.
     defaultConfig { buildConfigField("boolean", "STEPS_BACKGROUND_PERMISSION_TEST_ENABLED", "false") }
-    if (providers.gradleProperty("dcStepsBackgroundPermissionLab").orNull == "true") {
+    val stepsPermissionLab = providers.gradleProperty("dcStepsBackgroundPermissionLab").orNull == "true"
+    val stepsLab = providers.gradleProperty("dcStepsLab").orNull == "true"
+    require(!(stepsPermissionLab && stepsLab)) { "Select only one isolated Steps LAB debug variant" }
+    if (stepsPermissionLab) {
         // Separate package-scoped Health Connect permission, app data, cookies
         // and Keystore from ordinary installs. Never replace their APK.
         buildTypes.getByName("debug").applicationIdSuffix = ".stepspermissionlab"
         sourceSets.getByName("debug").manifest.srcFile("src/backgroundPermissionLab/AndroidManifest.xml")
+        buildTypes.getByName("debug").buildConfigField("boolean", "STEPS_BACKGROUND_PERMISSION_TEST_ENABLED", "true")
+    }
+    if (stepsLab) {
+        // Separate, future full Steps LAB installation. Even with this property,
+        // enrollment/grant/background activation remain OFF; the only opt-in
+        // is the native OS permission check, still gated by the reviewed origin.
+        // Do not copy the permission-only package's data/permission grants.
+        buildTypes.getByName("debug").applicationIdSuffix = ".stepslab"
+        sourceSets.getByName("debug").manifest.srcFile("src/stepsLab/AndroidManifest.xml")
         buildTypes.getByName("debug").buildConfigField("boolean", "STEPS_BACKGROUND_PERMISSION_TEST_ENABLED", "true")
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

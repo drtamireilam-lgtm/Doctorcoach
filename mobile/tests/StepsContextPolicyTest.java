@@ -30,6 +30,21 @@ public final class StepsContextPolicyTest {
             lab.replace("https","http"),lab.replace("doctorcoach","DOCTORCOACH"),
             lab.replace("https://","https://someone@")," "+lab,lab+" "})
             check(!StepsContextPolicy.dedicatedLabOrigin(bad));
+        String labPackage="com.doctorcoach.mobile.stepslab", permissionPackage="com.doctorcoach.mobile.stepspermissionlab";
+        check(StepsContextPolicy.dedicatedLabInstallation(labPackage,true));
+        check(StepsContextPolicy.dedicatedPermissionInstallation(labPackage,true));
+        check(StepsContextPolicy.dedicatedPermissionInstallation(permissionPackage,true));
+        check(!StepsContextPolicy.dedicatedLabInstallation(permissionPackage,true));
+        for(String bad:new String[]{null,"","com.doctorcoach.mobile",labPackage+".debug",labPackage+".evil",
+            labPackage.toUpperCase(java.util.Locale.ROOT)," "+labPackage,labPackage+" ",
+            permissionPackage+".debug",permissionPackage+".evil"}) {
+            check(!StepsContextPolicy.dedicatedLabInstallation(bad,true));
+            check(!StepsContextPolicy.dedicatedPermissionInstallation(bad,true));
+        }
+        for(String candidate:new String[]{labPackage,permissionPackage,"com.doctorcoach.mobile",null}) {
+            check(!StepsContextPolicy.dedicatedLabInstallation(candidate,false));
+            check(!StepsContextPolicy.dedicatedPermissionInstallation(candidate,false));
+        }
         check(StepsContextPolicy.trusted(ORIGIN,ORIGIN+"/activity"));
         check(StepsContextPolicy.trusted(ORIGIN,ORIGIN+":443/activity"));
         check(StepsContextPolicy.trusted(ORIGIN+":8443",ORIGIN+":8443/activity"));

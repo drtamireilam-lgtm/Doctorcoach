@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Only selected by the separate full Steps LAB debug build. Declaring
+         this read permission neither grants it nor activates background sync. -->
+    <application android:label="DoctorCoach (Steps LAB)" tools:replace="android:label"/>
+    <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"/>
+</manifest>
