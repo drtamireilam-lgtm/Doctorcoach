@@ -54,6 +54,43 @@ def resource_ids(dump):
     return ids
 
 
+def compiled_backup_paths(dump):
+    """Resolve exact named resource entries, not source filenames.
+
+    AAPT2 release optimization may shorten res/ paths. The compiled resource
+    table is authoritative for both the file path and all configurations.
+    """
+    paths = {}
+    lines = dump.splitlines()
+    for index, line in enumerate(lines):
+        found = re.match(r"(\s*)resource\s+0x[0-9a-fA-F]+\s+"
+                         r"(?:[\w.]+:)?xml/(\w+)(?:\s|$)", line)
+        if not found or found[2] not in (LEGACY, MODERN):
+            continue
+        name = found[2]
+        indent = len(found[1])
+        values = []
+        for child in lines[index + 1:]:
+            if not child.strip():
+                continue
+            if len(child) - len(child.lstrip()) <= indent:
+                break
+            values.append(child.strip())
+        require(name not in paths and len(values) == 1,
+                "Missing or alternate compiled backup configuration: " + name)
+        # Only an unconditional, unqualified, direct binary XML file.
+        value = re.fullmatch(r"\(\)\s+\(file\)\s+(res/[A-Za-z0-9_./-]+\.xml)"
+                             r"(?:\s+type=XML)?", values[0])
+        require(value is not None, "Backup resource is not a single default XML file: " + name)
+        path = value[1]
+        require(all(part not in ("", ".", "..") for part in path.split("/")),
+                "Invalid compiled backup XML path")
+        paths[name] = path
+    require(set(paths) == {LEGACY, MODERN} and len(set(paths.values())) == 2,
+            "Missing or ambiguous compiled backup XML paths")
+    return paths
+
+
 def verify_manifest(manifest, resources=None):
     root = ET.fromstring(manifest)
     apps = root.findall("application")
@@ -103,16 +140,25 @@ def tool_output(*args):
 
 
 def verify_apk(apk, aapt2, apkanalyzer):
-    # Fail if any qualifier-specific XML could replace the intended policy.
+    dump = tool_output(aapt2, "dump", "resources", str(apk))
+    ids = resource_ids(dump)
+    paths = compiled_backup_paths(dump)
+    # Verify the actual archive members referenced by the compiled resource
+    # table. Do not accept an unreferenced well-formed XML as policy evidence.
     with zipfile.ZipFile(apk) as z:
-        for name in (LEGACY, MODERN):
-            matches = [p for p in z.namelist() if re.fullmatch(r"res/xml[^/]*/" + name + r"\.xml", p)]
-            require(matches == ["res/xml/" + name + ".xml"], "Missing or alternate packaged backup rule")
-    ids = resource_ids(tool_output(aapt2, "dump", "resources", str(apk)))
+        members = z.namelist()
+        for name, path in paths.items():
+            require(members.count(path) == 1, "Missing or duplicate compiled backup XML: " + name)
+            # Also reject a leftover qualified source-named backup file,
+            # even when the table uses shortened paths.
+            alternatives = [p for p in members if p != path and
+                            re.fullmatch(r"res/xml[^/]*/" + name + r"\.xml", p)]
+            require(not alternatives, "Unexpected alternate packaged backup rule: " + name)
     verify_manifest(tool_output(apkanalyzer, "manifest", "print", str(apk)), ids)
-    legacy = tool_output(apkanalyzer, "resources", "xml", "--file", "/res/xml/" + LEGACY + ".xml", str(apk))
-    modern = tool_output(apkanalyzer, "resources", "xml", "--file", "/res/xml/" + MODERN + ".xml", str(apk))
+    legacy = tool_output(apkanalyzer, "resources", "xml", "--file", "/" + paths[LEGACY], str(apk))
+    modern = tool_output(apkanalyzer, "resources", "xml", "--file", "/" + paths[MODERN], str(apk))
     verify_rules(legacy, modern)
+    print("Verified compiled backup XML paths: " + ", ".join(paths.values()))
 
 
 class RuleTests(unittest.TestCase):
@@ -176,8 +222,10 @@ class RuleTests(unittest.TestCase):
             with zipfile.ZipFile(apk, "w") as z:
                 for name in (LEGACY, MODERN):
                     z.writestr("res/xml/" + name + ".xml", b"synthetic binary XML placeholder")
-            dump = ("resource 0x7f010001 xml/" + LEGACY + "\n"
-                    "resource 0x7f010002 xml/" + MODERN + "\n")
+            dump = ("    resource 0x7f010001 xml/" + LEGACY + "\n"
+                    "      () (file) res/xml/" + LEGACY + ".xml type=XML\n"
+                    "    resource 0x7f010002 xml/" + MODERN + "\n"
+                    "      () (file) res/xml/" + MODERN + ".xml type=XML\n")
             with patch.object(subprocess, "run") as run:
                 def response(stdout):
                     return subprocess.CompletedProcess([], 0, stdout)
@@ -201,8 +249,64 @@ class RuleTests(unittest.TestCase):
             with zipfile.ZipFile(apk, "a") as z:
                 z.writestr("res/xml-v31/" + MODERN + ".xml", b"synthetic override")
             with patch.object(subprocess, "run") as run, self.assertRaises(ValueError):
+                run.side_effect = [response(dump)]
                 verify_apk(apk, "synthetic-aapt2", "synthetic-apkanalyzer")
-            run.assert_not_called()
+            run.assert_called_once()
+
+    def test_optimized_release_resolves_actual_bound_xml_paths(self):
+        # Synthetic format from AAPT2's resource-table dump; release resource
+        # optimization shortens archive paths without changing resource IDs.
+        with tempfile.TemporaryDirectory() as directory:
+            apk = Path(directory) / "synthetic-release.apk"
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("res/A1.xml", b"synthetic legacy")
+                z.writestr("res/z9.xml", b"synthetic modern")
+            dump = ("    resource 0x7f010001 xml/" + LEGACY + "\n"
+                    "      () (file) res/A1.xml type=XML\n"
+                    "    resource 0x7f010002 xml/" + MODERN + "\n"
+                    "      () (file) res/z9.xml type=XML\n"
+                    "    resource 0x7f010003 xml/other\n"
+                    "      (v31) (file) res/other.xml type=XML\n")
+            with patch.object(subprocess, "run") as run:
+                def response(stdout):
+                    return subprocess.CompletedProcess([], 0, stdout)
+                run.side_effect = [response(dump), response(self.manifest),
+                                   response(self.legacy), response(self.modern)]
+                verify_apk(apk, "synthetic-aapt2", "synthetic-apkanalyzer")
+                self.assertEqual([call.args[0][-2] for call in run.call_args_list[-2:]],
+                                 ["/res/A1.xml", "/res/z9.xml"])
+
+                run.side_effect = [response(dump), response(self.manifest),
+                                   response(self.legacy), response("<data-extraction-rules/>")]
+                with self.assertRaisesRegex(ValueError, "device-transfer"):
+                    verify_apk(apk, "synthetic-aapt2", "synthetic-apkanalyzer")
+
+                # A second configuration is unsafe even with the same path.
+                # Reject aliases, missing default, missing entries, traversal
+                # and an archive member duplicated under the resolved name.
+                for invalid in (
+                    dump.replace("      () (file) res/z9.xml type=XML\n",
+                                 "      () (file) res/z9.xml type=XML\n"
+                                 "      (v31) (file) res/z9.xml type=XML\n"),
+                    dump.replace("() (file) res/z9.xml", "(v31) (file) res/z9.xml"),
+                    dump.replace("(file) res/z9.xml type=XML", "@xml/other"),
+                    dump.replace("res/z9.xml", "res/missing.xml"),
+                    dump.replace("res/z9.xml", "res/A1.xml"),
+                    dump.replace("res/z9.xml", "res/../z9.xml"),
+                ):
+                    with self.subTest(dump=invalid), self.assertRaises(ValueError):
+                        run.side_effect = [response(invalid), response(self.manifest),
+                                           response(self.legacy), response(self.modern)]
+                        verify_apk(apk, "synthetic-aapt2", "synthetic-apkanalyzer")
+            with zipfile.ZipFile(apk, "a") as z:
+                import warnings
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", UserWarning)
+                    z.writestr("res/z9.xml", b"duplicate")
+            with patch.object(subprocess, "run") as run, self.assertRaises(ValueError):
+                run.side_effect = [response(dump), response(self.manifest),
+                                   response(self.legacy), response(self.modern)]
+                verify_apk(apk, "synthetic-aapt2", "synthetic-apkanalyzer")
 
 
 def main():
