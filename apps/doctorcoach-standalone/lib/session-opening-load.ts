@@ -3,7 +3,7 @@ import {hasExternalResistance} from './load-units.ts';
 import {workoutSection} from './workout-sections.ts';
 import {workoutDayId} from './workout-days.ts';
 import {duringPain,israelDay} from './workout-context.ts';
-import {supportedEffort,validWeight,highRepRelative} from './high-rep-load.ts';
+import {supportedEffort,validWeight,highRepRelative,highRepDecline} from './high-rep-load.ts';
 
 export type OpeningEvidence={id:string;day:string;weight:number;reps:number;actualRpe:number;change:number};
 export type OpeningReason='increase'|'reduce'|'hold'|'insufficient'|'fatigue'|'decline'|'high-reps'|'no-history'|'incompatible'|'pain'|'ambiguous'|'unsupported'|'plan-limit'|'rep-range';
@@ -37,7 +37,11 @@ function analyze(i:SessionExercise):{first:SetResult;change:number}|null{
    changes.push(r.amount!<min||r.actualRpe>target+.5?-.025:r.amount!>=max&&r.actualRpe<target-.5 ? .025 : 0);
   }
  }
- return {first:i.results[0],change:changes.some(n=>n<0)?Math.min(...changes):changes.every(n=>n>0)?Math.min(...changes):0};
+ // Match the progress and coach views. A decline in the last three
+ // comparable high-rep sets can veto an increase, never a reduction.
+ const change=Math.min(...changes);
+ const hold=change>0&&highRepDecline(i.results.slice(-3),limits(i,i.sets-1).max);
+ return {first:i.results[0],change:hold?0:change};
 }
 /** Read-only opening reference from up to three recent, consecutive compatible workouts.
  * Product guardrails, not a physiological fatigue diagnosis or clinical clearance.

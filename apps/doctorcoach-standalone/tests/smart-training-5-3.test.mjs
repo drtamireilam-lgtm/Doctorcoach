@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {setAutosaveAction} from '../lib/set-autosave.ts';
 import {sessionOpeningLoad} from '../lib/session-opening-load.ts';
 import {workoutActionState} from '../lib/workout-action-state.ts';
-import {defaultPrescription} from '../lib/training.ts';
+import {progressionProposal} from '../lib/program-progression.ts';
+import {defaultPrescription,nextLoad} from '../lib/training.ts';
 import {platform,client} from './platform-db.mjs';
 import {randomUUID} from 'node:crypto';
 const plan=(reps=5)=>({...defaultPrescription('goblet'),occurrenceId:'slot',name:'test',sets:2,reps,weight:100,targetRpe:8,results:[{done:false,amount:reps,weight:100,actualRpe:null},{done:false,amount:reps,weight:100,actualRpe:null}]});
@@ -117,4 +118,68 @@ test('fractional loads round toward the prior load and never exceed the per-work
  assert.equal(evaluate(i,rows).weight,.001);
  const d=plan();const r=evaluate(d,[prior(d,'2026-11-20',[97.1234,97.1234]),prior(d,'2026-11-25',[97.1234,97.1234])]);
  assert.ok(r.weight>=97.1234&&r.weight<=97.1234*1.025);
+});
+
+test('three declining high-rep sets block a higher opening load in the editor and guide',()=>{
+ const coached={planMode:'coached',programId:'p'};
+ const i={...plan(15),sets:3,weight:40,results:Array.from({length:3},()=>({done:false,amount:15,weight:40,actualRpe:null}))};
+ const active=current(i,coached);
+ const older=prior(i,'2026-11-20',[40,40,40],[6,6,6],coached);
+ const latest=prior(i,'2026-11-25',[40,40,40],[6,6.5,7],coached);
+ const history=[latest,older];
+ const check=expected=>{
+  assert.equal(nextLoad(latest.items[0],latest).weight,expected);
+  assert.equal(progressionProposal(i,'p',{active:null,history}).weight,expected);
+  assert.equal(sessionOpeningLoad(i,active,history).weight,expected);
+  assert.equal(workoutActionState(active,history).reference.weight,expected);
+ };
+ check(40);
+ latest.items[0].results[2].actualRpe=6;
+ check(40.75);
+ latest.items[0].results[2].actualRpe=9;
+ check(39.5);
+ latest.items[0].results[2].actualRpe=7;
+ i.results[0].weight=39.375;i.results[0].weightSource='manual';
+ assert.equal(sessionOpeningLoad(i,active,history).weight,null);
+ assert.equal(workoutActionState(active,history).reference,null);
+ assert.equal(i.results[0].weight,39.375);
+});
+
+test('only the final three comparable high-rep sets veto an otherwise supported opening increase',()=>{
+ const base=plan(15);
+ const i={...base,sets:4,results:Array.from({length:4},()=>({...base.results[0]}))};
+ const older=prior(i,'2026-11-20',[100,100,100,100],[6,6,6,6]);
+ const latest=prior(i,'2026-11-25',[100,100,99,98],[6,6,6,6]);
+ assert.equal(evaluate(i,[older,latest]).weight,100);
+ latest.items[0].results[3].weight=99;
+ assert.equal(evaluate(i,[older,latest]).weight,102.5);
+ older.items[0].results[2].actualRpe=6.5;
+ older.items[0].results[3].actualRpe=7;
+ assert.equal(evaluate(i,[older,latest]).weight,100);
+});
+
+test('corrected effort on a finished high-rep sequence carries through history to the next workout',async t=>{
+ const f=platform(t);await f.connect();
+ const owner=client.userId;
+ await f.training.savePlan(owner,{...defaultPrescription('goblet'),sets:3,reps:15,weight:40,targetRpe:8});
+ const start=()=>f.training.start(owner,{requestId:randomUUID(),before:0});
+ for(const correct of [false,true]){
+  let s=await start();
+  const report=(setIndex,actualRpe)=>f.training.patch(owner,{id:s.id,version:s.version,action:'set',exerciseId:'goblet',setIndex,done:true,amount:15,weight:40,actualRpe});
+  s=await report(0,6);s=await report(1,6.5);s=await report(2,6);
+  if(correct)s=await report(2,7);
+  await f.training.patch(owner,{id:s.id,version:s.version,action:'finish',after:0});
+  await new Promise(resolve=>setTimeout(resolve,5));
+ }
+ const s=await start();
+ const {active,history}=await f.training.feed(owner);
+ assert.equal(history.length,2);
+ assert.deepEqual(history[0].items[0].results.map(r=>r.actualRpe),[6,6.5,7]);
+ assert.equal(sessionOpeningLoad(active.items[0],active,history).weight,40);
+ assert.equal(workoutActionState(active,history).reference.weight,40);
+ await f.training.patch(owner,{id:s.id,version:s.version,action:'set',exerciseId:'goblet',setIndex:0,done:false,amount:15,weight:39.375,weightSource:'manual'});
+ const saved=await f.training.feed(owner);
+ assert.equal(workoutActionState(saved.active,saved.history).reference,null);
+ assert.equal(saved.active.items[0].results[0].weight,39.375);
+ assert.equal((await f.training.getPlan(owner))[0].weight,40);
 });
