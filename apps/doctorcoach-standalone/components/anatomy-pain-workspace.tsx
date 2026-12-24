@@ -40,17 +40,28 @@ function PrivatePain({sceneToken,language,bundle,invalidate,context,onDirty,item
  const [point,setPoint]=useState<PainPoint|null>(null),[placement,setPlacement]=useState<'surface'|'centre'>('surface'),[view,setView]=useState<'front'|'back'|'left'|'right'>('front');
  const [intensity,setIntensity]=useState('0'),[at,setAt]=useState(()=>context?.occurredAt?localTime(new Date(context.occurredAt)):localTime()),[timing,setTiming]=useState<AnatomyPainData['timing']>(context?.timing??'before'),[notes,setNotes]=useState(''),[exercise,setExercise]=useState(context?.exerciseId??''),[occurrence,setOccurrence]=useState(context?.occurrenceId??''),[setIndex,setSetIndex]=useState(''),[query,setQuery]=useState(''),[touched,setTouched]=useState(false);
  const [records,setRecords]=useState(bundle.records),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[access,setAccess]=useState<'open'|'locked'|'checking'>('open'),[history,setHistory]=useState<AnatomyPainRecord|null>(null);
+ const savedInHistory=useRef<string|null>(null);
  const generation=useRef(0),pending=useRef<{id:string;ownerId:string;data:unknown}|null>(null),lock=useRef(false),alive=useRef(true);
  useEffect(()=>{alive.current=true;generation.current++;return()=>{alive.current=false;generation.current++;};},[]);
  useEffect(()=>{
+  const confirmed=pending.current&&bundle.records.some(r=>r.id===pending.current?.id);
+  // A focus read can snapshot history before a save and finish after it.
+  // Read once more if the saved row disappeared. The latest 100 can change,
+  // so accept the next authorized list even if it no longer includes that ID.
+  const savedId=savedInHistory.current;
+  savedInHistory.current=null;
+  if(!confirmed&&savedId&&!bundle.records.some(r=>r.id===savedId)){
+   void invalidate();
+   return;
+  }
   setRecords(bundle.records);
-  if(!pending.current||!bundle.records.some(r=>r.id===pending.current?.id))return;
+  if(!confirmed)return;
   // A focus refresh can confirm the write while its POST is still in flight.
   // Retire that request before allowing a new draft or save.
   generation.current++;lock.current=false;pending.current=null;
   setPoint(null);setNotes('');setTouched(false);setBusy(false);setError('');
   setMessage(he?'הדיווח אומת בהיסטוריה ונשמר.':'Report confirmed in history and saved.');
- },[bundle.records]);
+ },[bundle.records,invalidate]);
  useEffect(()=>{if(!context){const id=new URLSearchParams(window.location.hash.split('?')[1]??'').get('exercise');if(id&&exercises.some(e=>e.id===id))setExercise(id);}},[]);
  useEffect(()=>{onDirty(!!point||!!notes||touched||!!pending.current);},[point,notes,touched,busy,onDirty]);
  useEffect(()=>()=>onDirty(false),[onDirty]);
@@ -79,9 +90,11 @@ function PrivatePain({sceneToken,language,bundle,invalidate,context,onDirty,item
   try{
    const date=new Date(at);if(!Number.isFinite(date.getTime()))throw new Error();
    pending.current??={id:crypto.randomUUID(),ownerId:bundle.ownerId,data:{...point,modelVersion:painModelVersion,...setIndex!==''?{setIndex:Number(setIndex)}:{},side:selected!.side,placement,view,intensity:Number(intensity),occurredAt:date.toISOString(),timing,notes,exerciseId:exercise,...context?.sessionId?{sessionId:context.sessionId,...exercise&&effectiveOccurrence?{occurrenceId:effectiveOccurrence}:{}}:{}}};
+   const savedId=pending.current.id;
    const result=await careRequest<AnatomyPainBundle>('/api/anatomy-pain',pending.current);if(!alive.current)return;
    if(result.ownerId!==bundle.ownerId){setAccess('locked');void invalidate();return;}
    if(requestGeneration!==generation.current)return;
+   savedInHistory.current=result.records.some(r=>r.id===savedId)?savedId:null;
    setRecords(result.records);pending.current=null;setPoint(null);setNotes('');setTouched(false);setMessage(he?'הדיווח נשמר בחשבון שלך.':'Report saved to your account.');
   }catch(e){
    if(!alive.current)return;

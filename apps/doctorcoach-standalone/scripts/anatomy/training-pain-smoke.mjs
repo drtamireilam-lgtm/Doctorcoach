@@ -104,6 +104,43 @@ try{browser=await chromium.launch({headless:true,args:['--enable-unsafe-swiftsha
    assert.equal(posts.length,startCount+2);
    assert.notEqual(posts.at(-2).id,posts.at(-1).id);
    console.log('PASS pain history confirmation before delayed POST',lang);
+   // Reverse the response order. A pre-save history snapshot arrives after the POST.
+   {
+    let releaseRead,allowWrite,reads=0;
+    const heldRead=new Promise(resolve=>{releaseRead=resolve;});
+    const snapshotTaken=new Promise(resolve=>{allowWrite=resolve;});
+    const race=async route=>{
+     if(route.request().method()==='POST'){
+      await awaitSignal(snapshotTaken,'focus did not read history');
+      return route.fallback();
+     }
+     if(++reads!==1)return route.fallback();
+     const snapshot=records.slice();
+     allowWrite();
+     await awaitSignal(heldRead,'save did not resolve during focus');
+     return route.fulfill({json:{ownerId,records:snapshot}});
+    };
+    await markCentre(map,he);
+    await note.fill('SYNTHETIC SAVED DURING REFRESH');
+    await page.route('**/api/anatomy-pain',race);
+    const writing=page.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith('/api/anatomy-pain'));
+    await saveReport.click();
+    await writing;
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    // The form stays hidden until access is revalidated by the read.
+    const saved=page.locator('article').getByText('SYNTHETIC SAVED DURING REFRESH',{exact:true});
+    await saved.waitFor({state:'attached',timeout:5000});
+    assert.equal(await saved.isVisible(),false);
+    const row=records.at(-1);
+    records.push({...row,id:'synthetic-parallel',data:{...row.data,notes:'SYNTHETIC OTHER TAB'}});
+    releaseRead();
+    await history.getByText('SYNTHETIC OTHER TAB',{exact:true}).waitFor({timeout:10000});
+    assert.equal(await saved.count(),1);
+    assert.equal(posts.length,startCount+3,'refresh must never replay the write');
+    assert.equal(reads,2,'only one follow-up read');
+    await page.unroute('**/api/anatomy-pain',race);
+    console.log('PASS late pre-save pain history refresh',lang);
+   }
    await markCentre(map,he);
    await note.fill('SYNTHETIC DRAFT');
    // The server sends a denial status, but never finishes the response body.
