@@ -23,7 +23,7 @@ test('Time values and explicit units are matched without confusing repetitions',
 test('Decimal minutes in a set report must resolve to whole seconds',()=>{
  const seconds={...opts,unit:'seconds'};
  for(const [text,amount] of [
-  ['0 kg 2.05 minutes RPE 6',123],['0 קילו 4,15 דקות RPE 6',249],
+  ['0 kg 2.05 minutes RPE 6',123],['0 kg minute 2.05 RPE 6',123],['0 קילו 4,15 דקות RPE 6',249],
   ['0 kg four point one minutes RPE 6',246],['0 קילו ארבע נקודה אחת דקות RPE 6',246],
   ['0 kg 60 minutes RPE 6',3600]
  ])assert.deepEqual(parseSetDictation(text,seconds),{ok:true,values:{weight:0,amount,actualRpe:6}},text);
@@ -549,5 +549,41 @@ test('corrected half-step effort recalculates the preview while preserving the m
   assert.equal(automaticSetDraft(item,1,session,{...item.results[1],targetRpe:8},true,0).weight,expected);
   assert.deepEqual(automaticSetDraft(item,1,session,manual,true,0),manual);
   assert.equal(item.targetRpe,8);
+ }
+});
+
+test('a bare singular minute followed by a count cannot turn a short hold into 30 minutes',()=>{
+ for(const phrase of ['דקה 30','דקה שלושים','minute 30','minute thirty','min 30','דקה:30']){
+  for(const unit of ['seconds','minutes'])assert.equal(parseSetDictation('0 kg '+phrase+' RPE 7',{...opts,unit}).ok,false,phrase);
+ }
+ for(const phrase of ['30 minutes','דקות 30','minutes: 30','30 דקות']){
+  assert.equal(parseSetDictation('0 kg '+phrase+' RPE 7',{...opts,unit:'seconds'}).values.amount,1800,phrase);
+ }
+});
+
+test('one timed set can use explicit minutes and seconds or spoken half minutes',()=>{
+ for(const [phrase,amount] of [
+  ['דקה וחצי',90],['דקה ו חצי',90],['דקה ו־חצי',90],['דקה אחת וחצי',90],['דקה ושלושים שניות',90],['דקה ו־30 שניות',90],
+  ['a minute and a half',90],['one minute thirty seconds',90],['1 min 30 sec',90],
+  ['half a minute',30],['חצי דקה',30],['שתי דקות וחצי',150],['two minutes and a half',150],
+  ['2 דקות ו־15 שניות',135],['two minutes and fifteen seconds',135],['59 min 59 sec',3599]
+ ]){
+  const text='0 kg '+phrase+' RPE 7.5';
+  assert.deepEqual(parseSetDictation(text,{...opts,unit:'seconds'}),{ok:true,values:{weight:0,amount,actualRpe:7.5}},text);
+  for(const unit of ['minutes','reps'])assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+ }
+ assert.deepEqual(parseSetDictation('עשיתי 12.5 קילו דקה וחצי במאמץ 7 מתוך 10',{...opts,unit:'seconds'}),
+  {ok:true,values:{weight:12.5,amount:90,actualRpe:7}});
+ assert.deepEqual(parseSetDictation('I did 12.5 kg for a minute and thirty seconds at RIR 2',{...opts,unit:'seconds'}),
+  {ok:true,values:{weight:12.5,amount:90,actualRpe:8}});
+});
+
+test('time phrases cannot swallow extra reports, corrections, fractions or invalid seconds',()=>{
+ const seconds={...opts,unit:'seconds'};
+ for(const phrase of ['1 minute 60 seconds','1 minute 99 seconds','60 minutes 1 second','1 minute 30.5 seconds',
+  '1.5 minutes 30 seconds','1.5 minutes and a half','דקה וחצי וחצי','1 minute -30 seconds','1 minute ,5 seconds',
+  '1 minute 30','1 minute 30 reps','1 minute 30 seconds 10 seconds','דקה וחצי 8 חזרות','1 minute or 30 seconds',
+  'דקה וחצי כאב 3','1 minute 30 seconds target','1 minute 30 seconds RIR 2','half a minute 90 kg']){
+  assert.equal(parseSetDictation('0 kg '+phrase+' RPE 7',seconds).ok,false,phrase);
  }
 });

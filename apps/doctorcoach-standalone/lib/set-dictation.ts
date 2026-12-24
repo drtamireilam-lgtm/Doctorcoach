@@ -9,7 +9,9 @@ type Field='weight'|'amount'|'effort';
 type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string;reservePhrase?:boolean};
 const limits={reps:100,seconds:3600,minutes:180};
 const repetitions='reps?|repetitions?|חזרות|חזרה';
-const units=repetitions+'|seconds?|secs?|שניות|שנייה|שניה|minutes?|mins?|דקות|דקה';
+const seconds='seconds?|secs?|שניות|שנייה|שניה';
+const minutes='minutes?|mins?|דקות|דקה';
+const units=repetitions+'|'+seconds+'|'+minutes;
 const acronym=spokenRpe+'|'+spokenRir;
 const plainEffort='effort|(?:רמת\\s+)?מאמץ';
 const effort=acronym+'|'+plainEffort;
@@ -73,7 +75,28 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  scan('('+num+')\\s*'+massWithHalf+'(?:\\s+('+basis+'))?',weight);
  const amount=(n:string,u:string)=>{const v=number(n);return v===null?null:{field:'amount' as const,value:v,unit:u};};
  scan('('+num+')\\s*('+units+')',m=>amount(m[1],m[2]));
- scan('('+units+')\\s*[:=]?\\s*('+num+')',m=>amount(m[2],m[1]));
+ scan('('+units+')\\s*[:=]?\\s*('+num+')',m=>{
+  const result=amount(m[2],m[1]);
+  // "דקה 30" can mean a minute and thirty seconds. Require an
+  // explicit unit instead of interpreting it as thirty minutes.
+  if(/^(?:minute|min|דקה)$/iu.test(m[1])&&result&&Number.isInteger(result.value)&&result.value>1)return null;
+  return result;
+ });
+ if(options.unit!=='reps'){
+  // Keep the entire phrase in one span so competing fields and stray
+  // decimal marks still go through the ordinary ambiguity checks.
+  const minutePart='(?:('+num+')\\s*(?:'+minutes+')|a\\s+minute|דקה(?:\\s+אחת)?)';
+  scan(minutePart+'\\s+(?:(?:and|ו)\\s+)?('+num+')\\s*(?:'+seconds+')',m=>{
+   const min=m[1]?number(m[1]):1,sec=number(m[2]);
+   if(min===null||sec===null||!Number.isInteger(min)||!Number.isInteger(sec)||sec>=60)return null;
+   return amount(String(min*60+sec),'seconds');
+  });
+  scan(minutePart+'\\s+(?:and\\s+a\\s+half|ו(?:[-־]|\\s+)?חצי)',m=>{
+   const min=m[1]?number(m[1]):1;
+   return min!==null&&Number.isInteger(min)?amount(String(min*60+30),'seconds'):null;
+  });
+  scan('(?:half\\s+a\\s+minute|חצי\\s+דקה)',()=>amount('30','seconds'));
+ }
  const singleRep='a\\s+single\\s+(?:rep|repetition)';
  scan(singleRep,()=>amount('1','rep'));
  const rpe=(n:string,label:string)=>{const v=number(n);return v===null?null:{field:'effort' as const,value:isRir.test(label)?10-v:v};};
