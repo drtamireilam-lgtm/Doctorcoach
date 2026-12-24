@@ -714,17 +714,23 @@ export function useTraining() {
       // Another tab can write after this tab opened the workout. Re-read
       // while holding the same workout lock used by offline set saves.
       try{
-        const records=await queuedWorkoutSets(feed.ownerId,'if-supported');
-        replaceQueue(records);
-        if(records.some(q=>q.sessionId===session.id)){
+        const owner=feed.ownerId;
+        const hasQueuedSets=(records:QueuedSet[])=>{
+          replaceQueue(records);
+          if(!records.some(q=>q.sessionId===session.id))return false;
           setNotice('יש סטים הממתינים לסנכרון. סנכרנו לפני שינוי או סיום האימון.');
-          return reviewChange('queued');
-        }
+          return true;
+        };
+        if(hasQueuedSets(await queuedWorkoutSets(owner,'if-supported')))return reviewChange('queued');
         // A failed or still-pending write can leave the only copy in this
         // tab. Include live edits alongside the device snapshot, without
         // reviving a previously restored draft deleted by another tab.
-        const owner=feed.ownerId;
-        const stored=closing||changesSet?await loadWorkoutDrafts(owner,session.id,'if-supported'):[];
+        const checkDrafts=closing||changesSet;
+        const stored=checkDrafts?await loadWorkoutDrafts(owner,session.id,'if-supported'):[];
+        // Without Web Locks a second tab can queue a completed set while
+        // drafts load. Keep the workout open for replay before changing it.
+        if(checkDrafts&&(typeof navigator==='undefined'||!navigator.locks?.request)&&
+           hasQueuedSets(await queuedWorkoutSets(owner,'if-supported')))return reviewChange('queued');
         const revisions=new Map(stored.map(d=>[d.key,d.revision]));
         const live=Object.values(pendingDrafts.current).filter(d=>draftWrites.current.has(d)&&
           revisions.get(d.key)!==d.revision);

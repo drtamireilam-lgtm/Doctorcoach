@@ -2783,3 +2783,54 @@ for(const variant of ['discard','replace','manual next','read error']){
   assert.equal(editor().queuedSets.length,0);
  });
 }
+
+for(const variant of ['finish','cancel','nextLoad','removeSet','swap','read error']){
+ test('a manual set queued during draft review blocks '+variant,async t=>{
+  const s=await server(t,8,undefined,2),storage=device(),read=storage.queuedWorkoutSets;
+  let incoming,unreadable=false;
+  storage.queuedWorkoutSets=async owner=>{
+   if(unreadable)throw Error('queue unavailable after draft read');
+   return read(owner);
+  };
+  storage.loadWorkoutDrafts=async()=>{
+   if(incoming){
+    const entry=incoming;
+    incoming=undefined;
+    await storage.queueWorkoutSet(entry);
+    unreadable=variant==='read error';
+   }
+   return [];
+  };
+  const editor=mount(s,storage);
+  await editor().refresh();
+  const base=await editor().patch({...action(0,100),actualRpe:6});
+  const manual=domain.prepareQueuedSet(client.userId,base,action(1,93.125));
+  incoming=manual;
+  const finish={action:'finish',after:0};
+  const change=variant==='cancel'?{action:'cancel'}:variant in changes?
+   {action:variant,exerciseId:'bench',occurrenceId:'slot',...changes[variant],setIndex:0}:finish;
+  const result=await editor().patch(change);
+  assert.equal(incoming,undefined);
+  assert.equal(s.state.writes,1,'no PATCH over a newly queued set');
+  assert.equal(result,null);
+  assert.equal(editor().feed.active.id,base.id);
+  assert.equal(storage.records.get(manual.key).revision,manual.revision);
+  if(unreadable)assert.equal(editor().storageRetry,true);
+  else assert.deepEqual(Array.from(editor().queuedSets,q=>q.revision),[manual.revision]);
+  unreadable=false;
+  await editor().refresh();
+  assert.equal(s.state.writes,2);
+  assert.equal(storage.records.size,0);
+  assert.equal(editor().queuedSets.length,0);
+  const next=editor().feed.active.items[0].results[1];
+  assert.deepEqual([next.done,next.weight,next.weightSource],[true,93.125,'manual']);
+  if(change===finish){
+   assert.equal((await editor().patch(finish)).status,'completed');
+   const reopen=mount(s,storage);
+   await reopen().refresh();
+   assert.equal(s.state.writes,3);
+   assert.equal(reopen().feed.history.length,1);
+   assert.equal(reopen().feed.history[0].items[0].results[1].weight,93.125);
+  }
+ });
+}
