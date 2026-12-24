@@ -24,7 +24,22 @@ function BeforeFixture({controller}){
  };
  return <StartButton controller={{...controller,busy,start}} go={()=>{}}/>;
 }
-function App(){const [draft,setDraft]=React.useState(null);const {language}=useLanguage();const [auth,setAuth]=React.useState('ready');const scopedController={...controller,auth};const [owner,setOwner]=React.useState('synthetic-owner');const mode=new URLSearchParams(location.search).get('mode');return mode==='completedmap'?<CompletedFixture/>:mode==='workoutmap'?<WorkoutMapFixture/>:mode==='multi'?<><div id="multi-first"><WorkoutPainReport controller={scopedController as any} context={{timing:'during',sessionId:sid,exerciseId:'custom-synthetic',occurrenceId:'custom-a',items}}/></div><div id="multi-second"><WorkoutPainReport controller={scopedController as any} context={{timing:'during',sessionId:sid,exerciseId:'custom-synthetic',occurrenceId:'custom-b',items}}/></div></>:mode==='before'?<BeforeFixture controller={scopedController}/>:mode==='finish'?<FinishWorkoutDialog draft={draft} onDraft={setDraft} controller={scopedController as any} session={session as any} onClose={()=>{}} onSaved={()=>{}}/>:mode==='inline'?<><button id="auth-toggle" onClick={()=>setAuth(a=>a==='ready'?'error':'ready')}>Toggle synthetic network error</button><label>Workout draft<input id="workout-draft"/></label><WorkoutPainReport controller={scopedController as any} context={mode==='before'?{timing:'before',exerciseId:'custom-synthetic',items}:{timing:'during',sessionId:sid,exerciseId:'custom-synthetic',occurrenceId:'custom-b',items}}/></>:mode==='overlay'?<Overlay language={language}/>:mode==='program'?<ExerciseProgramAction exerciseId="lat-pulldown" controller={{selectedPlanDay:'1',split:{days:[{id:'1',label:'A'},{id:'2',label:'B'}]},access:{canBuild:true},savePlan:async payload=>{const r=await fetch('/api/test-program',{method:'POST',body:JSON.stringify(payload)});return r.json();}} as any}/>:<><button id="switch-account" onClick={()=>setOwner('synthetic-other')}>Switch account test</button><AnatomyPainWorkspace key={owner} expectedOwner={owner} auth="ready"/></>}createRoot(document.getElementById('root')).render(<React.StrictMode><LanguageProvider><App/></LanguageProvider></React.StrictMode>);`);
+function FinishFixture({controller}){
+ const [draft,setDraft]=React.useState(null);
+ const [phase,setPhase]=React.useState('ready');
+ const patch=async action=>{
+  setPhase('saving');
+  window.finishCalls=(window.finishCalls??0)+1;
+  await new Promise(resolve=>{window.pendingFinish={action,release:resolve};});
+  setPhase('checking');
+  return null;
+ };
+ const refresh=async()=>{setPhase('ready');return true;};
+ return <FinishWorkoutDialog draft={draft} onDraft={setDraft} session={session as any}
+  controller={{...controller,patch,refresh,busy:phase==='saving',checkingFinish:phase==='checking'}}
+  onClose={()=>{}} onSaved={()=>{}}/>;
+}
+function App(){const {language}=useLanguage();const [auth,setAuth]=React.useState('ready');const scopedController={...controller,auth};const [owner,setOwner]=React.useState('synthetic-owner');const mode=new URLSearchParams(location.search).get('mode');return mode==='completedmap'?<CompletedFixture/>:mode==='workoutmap'?<WorkoutMapFixture/>:mode==='multi'?<><div id="multi-first"><WorkoutPainReport controller={scopedController as any} context={{timing:'during',sessionId:sid,exerciseId:'custom-synthetic',occurrenceId:'custom-a',items}}/></div><div id="multi-second"><WorkoutPainReport controller={scopedController as any} context={{timing:'during',sessionId:sid,exerciseId:'custom-synthetic',occurrenceId:'custom-b',items}}/></div></>:mode==='before'?<BeforeFixture controller={scopedController}/>:mode==='finish'?<FinishFixture controller={scopedController}/>:mode==='inline'?<><button id="auth-toggle" onClick={()=>setAuth(a=>a==='ready'?'error':'ready')}>Toggle synthetic network error</button><label>Workout draft<input id="workout-draft"/></label><WorkoutPainReport controller={scopedController as any} context={mode==='before'?{timing:'before',exerciseId:'custom-synthetic',items}:{timing:'during',sessionId:sid,exerciseId:'custom-synthetic',occurrenceId:'custom-b',items}}/></>:mode==='overlay'?<Overlay language={language}/>:mode==='program'?<ExerciseProgramAction exerciseId="lat-pulldown" controller={{selectedPlanDay:'1',split:{days:[{id:'1',label:'A'},{id:'2',label:'B'}]},access:{canBuild:true},savePlan:async payload=>{const r=await fetch('/api/test-program',{method:'POST',body:JSON.stringify(payload)});return r.json();}} as any}/>:<><button id="switch-account" onClick={()=>setOwner('synthetic-other')}>Switch account test</button><AnatomyPainWorkspace key={owner} expectedOwner={owner} auth="ready"/></>}createRoot(document.getElementById('root')).render(<React.StrictMode><LanguageProvider><App/></LanguageProvider></React.StrictMode>);`);
 const server=await createServer({configFile:false,define:{'process.env.NEXT_PUBLIC_DC_ANATOMY_TARGET':JSON.stringify('isolated-staging')},root:fixture,publicDir:resolve('public'),plugins:[react()],resolve:{alias:{'@':root,react:resolve('node_modules/react'),'react-dom':resolve('node_modules/react-dom')}},server:{host:'127.0.0.1',port:37859,strictPort:true,fs:{allow:[root,fixture]}}});await server.listen();let browser,currentPage;const checks=[],errors=[];
 try{browser=await chromium.launch({headless:true,args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
  const layoutPage=await browser.newPage({viewport:{width:320,height:900},isMobile:true,hasTouch:true});layoutPage.on('pageerror',e=>errors.push(e.message));await layoutPage.goto('http://127.0.0.1:37859/?lang=en&mode=workoutmap');await layoutPage.getByRole('button',{name:'Program muscle map',exact:true}).click();await layoutPage.getByRole('button',{name:'Pectoralis major',exact:true}).click();await layoutPage.getByRole('button',{name:'Muscle card and related exercises',exact:true}).click();const layoutDialog=layoutPage.getByRole('dialog');await layoutDialog.waitFor();const layoutBounds=await layoutDialog.evaluate(el=>{const b=el.getBoundingClientRect(),s=getComputedStyle(el);return {left:b.left,right:b.right,viewport:innerWidth,translate:s.translate,transform:s.transform};});assert.ok(layoutBounds.left>=0&&layoutBounds.right<=layoutBounds.viewport+1,'Production Tailwind dialog bounds: '+JSON.stringify(layoutBounds));await layoutDialog.getByRole('button',{name:'Back to map',exact:true}).click();await layoutDialog.waitFor({state:'hidden'});await layoutPage.setViewportSize({width:390,height:900});const probeMap=layoutPage.locator('.workout-muscle-map'),probeCanvas=probeMap.locator('canvas');await probeCanvas.waitFor();await layoutPage.waitForFunction(()=>!document.querySelector('.workout-muscle-map .anatomy-viewer-toolbar button')?.disabled);await probeMap.getByRole('button',{name:'Zoom in',exact:true}).click();const beforeProbe=await sceneImage(probeCanvas);await probeMap.getByRole('button',{name:'Muscle card and related exercises',exact:true}).click();await layoutDialog.waitFor();await layoutDialog.getByRole('button',{name:'Back to map',exact:true}).click();await layoutDialog.waitFor({state:'hidden'});const afterProbe=await sceneImage(probeCanvas);if(!beforeProbe.equals(afterProbe)){await writeFile(join(evidence,'camera-preflight-before.png'),beforeProbe);await writeFile(join(evidence,'camera-preflight-after.png'),afterProbe);}assert.ok(beforeProbe.equals(afterProbe),'preflight camera return image differs; inspect preflight artifacts');console.log('Production Tailwind bounds and camera return passed');await layoutPage.close();
@@ -139,6 +154,29 @@ try{browser=await chromium.launch({headless:true,args:['--enable-unsafe-swiftsha
    await beforeScore.press('End');
    await page.getByRole('button',{name:he?'סימון כאב לפני האימון — רשות':'Mark pain before workout — optional',exact:true}).click();await page.getByLabel(he?'תרגיל קשור — רשות':'Related exercise — optional',{exact:false}).selectOption('custom-synthetic');await markCentre(page.locator('.anatomy-pain-map'),he);await page.getByRole('button',{name:he?'שמירת דיווח כאב':'Save pain report',exact:true}).click();await page.getByText(he?'הדיווח נשמר בחשבון שלך.':'Report saved to your account.',{exact:true}).waitFor();assert.equal(posts.at(-1).data.timing,'before');assert.equal(posts.at(-1).data.sessionId,undefined);assert.equal(await beforeScore.getAttribute('aria-valuenow'),scoreValue);
    await page.goto('http://127.0.0.1:37859/?lang='+lang+'&mode=finish');const finishNote=page.locator('form textarea');await finishNote.fill('SYNTHETIC FINISH DRAFT');
+   // A delayed finish can close the dialog without another discard prompt.
+   // Keep the map locked through a lost reply until the active workout is verified.
+   const finishForm=page.locator('form').filter({has:page.locator('textarea')});
+   await finishForm.locator('input[required]').fill('3');
+   await finishForm.locator('button[type="submit"]').click();
+   await page.waitForFunction(()=>window.pendingFinish&&document.querySelector('form textarea')?.disabled);
+   const report=page.locator('.workout-pain-report');
+   const verifyLocked=async()=>{
+    assert.equal(await report.evaluate(el=>el.inert),true);
+    assert.equal(await report.locator('button').first().isDisabled(),true);
+    await finishForm.dispatchEvent('submit',{cancelable:true,bubbles:true});
+    assert.equal(await page.evaluate(()=>window.finishCalls),1);
+   };
+   await verifyLocked();
+   assert.equal(await page.evaluate(()=>window.pendingFinish.action.after),3);
+   await page.evaluate(()=>window.pendingFinish.release());
+   const checkHistory=page.locator('[data-check-finish]');
+   await checkHistory.waitFor();
+   await verifyLocked();
+   await checkHistory.click();
+   await checkHistory.waitFor({state:'hidden'});
+   assert.equal(await report.evaluate(el=>el.inert),false);
+   assert.equal(await finishForm.locator('input[required]').inputValue(),'3');
    await page.getByRole('button',{name:he?'סימון כאב אחרי האימון — רשות':'Mark pain after workout — optional',exact:true}).click();
    await page.getByLabel(he?'תרגיל קשור — רשות':'Related exercise — optional',{exact:false}).selectOption('custom-synthetic');
    assert.equal(await page.getByLabel(he?'הופעת התרגיל באימון':'Exercise occurrence in workout',{exact:false}).inputValue(),'','repeated exercise requires an explicit occurrence');

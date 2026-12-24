@@ -88,7 +88,8 @@ const FinishContext=memo(function FinishContext({session,controller,onDirty}:{
 }){
  return <>
   <WorkoutFinishSummary session={session} history={controller.feed.history}/>
-  <WorkoutPainReport controller={controller} context={painContextForSession(session,undefined,'after')} onDirty={onDirty}/>
+  <WorkoutPainReport controller={controller} context={painContextForSession(session,undefined,'after')} onDirty={onDirty}
+   disabled={controller.busy||controller.checkingFinish}/>
  </>;
 });
 export function FinishWorkoutDialog({controller,session,blocked=false,open=true,onClose,onSaved,draft,onDraft}:{draft:FinishDraft|null;onDraft:(draft:FinishDraft|null)=>void;controller:TrainingController;session:TrainingSession;blocked?:boolean;open?:boolean;onClose:()=>void;onSaved:(session:TrainingSession)=>void}){
@@ -118,7 +119,7 @@ export function FinishWorkoutDialog({controller,session,blocked=false,open=true,
    ?(english?'Check device storage and try again. Your summary is still here.':'בדקו את האחסון במכשיר ונסו שוב. הסיכום נשאר כאן.')
    :null;
  return <Localize><Dialog open={open} onOpenChange={open=>{if(!open&&!controller.busy&&discardPain())onClose();}}><DialogContent className="dc-dialog" dir="rtl" style={{maxHeight:'calc(100dvh - 32px)',overflowY:'auto'}} showCloseButton={false} onEscapeKeyDown={e=>{if(controller.busy)e.preventDefault();}} onInteractOutside={e=>{if(controller.busy)e.preventDefault();}}><button type="button" className="install-close" disabled={controller.busy} aria-label="סגירה" onClick={()=>{if(!controller.busy&&discardPain())onClose();}}>×</button><DialogTitle>מסכמים את האימון</DialogTitle><DialogDescription>בדקו מה בוצע והוסיפו דיווח סיום. נתוני הסטים כבר שמורים ואין צורך להזין אותם שוב. דיווח הסיום נשאר כטיוטה בסגירה ופתיחה של החלון כל עוד נשארים במסך האימון. הטיוטה טרם נשמרה בשרת ותימחק ברענון או ביציאה מהמסך.</DialogDescription><FinishContext session={session} controller={controller} onDirty={setPainPending}/><form className="care-form" onSubmit={async e=>{e.preventDefault();
-  if(controller.checkingFinish||pending||(review&&!blocked)||!discardPain())return;
+  if(controller.busy||controller.checkingFinish||pending||(review&&!blocked)||!discardPain())return;
   if(review&&!window.confirm(english?'Discard the local set edits and finish with the values already saved?':'למחוק את עריכות הסט המקומיות ולסיים עם הערכים שכבר נשמרו?'))return;
   setError('');
   const saved=await controller.patch({action:'finish',after:Number(after),feedback:{effort:effort===''?null:Number(effort),note}},undefined,undefined,review?drafts:undefined);
