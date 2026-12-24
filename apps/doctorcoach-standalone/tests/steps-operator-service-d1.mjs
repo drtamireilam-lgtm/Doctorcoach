@@ -234,6 +234,20 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
   const mainDb=await mf.getD1Database('DB','synthetic-operator-service');
   assert.equal((await mainDb.prepare("SELECT COUNT(*) AS n FROM dc_auth_limits WHERE id>='review-' AND id<'review.'").first()).n,0);
   assert.equal((await mainDb.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name='dc_steps_review_limits'").first()).n,0);
+  // A non-app extra table or schema object must also fail closed. Test
+  // actual D1 metadata and an actual ingress request, not only SQLite mocks.
+  const isolatedRateDb=await mf.getD1Database('STEPS_REVIEW_RATE_DB','synthetic-browser-participant');
+  for(const [create,drop] of [
+   ['CREATE TABLE synthetic_unrelated_records(value INTEGER)','DROP TABLE synthetic_unrelated_records'],
+   ['CREATE VIEW synthetic_unrelated_view AS SELECT id FROM dc_steps_review_limits','DROP VIEW synthetic_unrelated_view'],
+   ['CREATE INDEX synthetic_unexpected_index ON dc_steps_review_limits(window_start)','DROP INDEX synthetic_unexpected_index'],
+  ]){
+   await isolatedRateDb.prepare(create).run();
+   assert.equal((await browser('participant',browserA,'open',openBody)).status,503,create);
+   assert.equal((await isolatedRateDb.prepare('SELECT COUNT(*) AS n FROM dc_steps_review_limits').first()).n,0);
+   assert.deepEqual(await counts(browserA),noData);
+   await isolatedRateDb.prepare(drop).run();
+  }
   assert.equal((await browser('participant',browserA,'open',openBody,{origin:'https://evil.example.test'})).status,403);
   assert.equal((await browser('participant',browserA,'open',openBody,{'sec-fetch-site':'cross-site'})).status,403);
   assert.equal((await browser('participant',browserA,'open',openBody,{cookie:'__Host-dc_session='+browserA.sid+'; __Host-dc_session='+browserB.sid})).status,401);
@@ -272,7 +286,7 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
   assert.equal((await browser('participant',browserA,'open',{confirmed:false,platform:'healthkit'})).status,400);
   const global=await rateDb.prepare("SELECT count FROM dc_steps_review_limits WHERE id='review-participant-global'").first();
   assert.equal(global.count,1);
-  console.log('PASS actual separate same-origin role ingress Workers: CSRF, role/owner isolation, one-use approval/cancel, strict no-store receipts, real separate rate-only D1, misbound app DB denial, concurrent session/global limits and expiry reset, no raw session or health data.');
+  console.log('PASS actual separate same-origin role ingress Workers: CSRF, role/owner isolation, one-use approval/cancel, strict no-store receipts, real separate rate-only D1, misbound app DB and unexpected user schema objects denied, concurrent session/global limits and expiry reset, no raw session or health data.');
   // A previously authenticated operator cannot approve after logout.
   const postLogout=await invited(a),restartedDb=await mf.getD1Database('DB','synthetic-operator-service');
   await restartedDb.prepare('UPDATE dc_auth_sessions SET revoked_at=? WHERE id_hash=?').bind(Date.now(),await digest(operator.sid)).run();

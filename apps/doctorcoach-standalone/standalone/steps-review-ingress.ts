@@ -118,9 +118,10 @@ export function stepsReviewIngress(settings:Settings){
 // limit across all isolates. Separate role counters; no IP, health data, raw
 // session or enrollment code persisted. The separate rate-only schema lives
 // in steps-review-rate/0001_rate_only.sql, NOT the application migrations.
-// If accidentally bound to an ordinary application DB the table is absent,
-// so the first query fails closed before role RPC or any auth counter update.
-// Deployment must still independently confirm the binding and schema ownership.
+// Only the expected rate schema and the local D1 metadata table are allowed.
+// A missing table, unknown user object or ordinary app binding fails closed
+// before counter writes or role RPC. Deployment must independently confirm
+// the actual binding, schema/constraints and database ownership.
 export function stepsReviewRateLimit(db:D1Database,role:Role,secret:string,now=Date.now){
  const bytes=new TextEncoder();
  let key:Promise<CryptoKey>|undefined;
@@ -133,11 +134,22 @@ export function stepsReviewRateLimit(db:D1Database,role:Role,secret:string,now=D
   if(!db||typeof secret!=='string'||!/^[A-Za-z0-9+/]{43}=$/.test(secret))return deny(503);
   const raw=Uint8Array.from(atob(secret),c=>c.charCodeAt(0));
   if(raw.byteLength!==32)return deny(503);
-  // Fail closed even if someone accidentally applied the rate-only schema
-  // to the known app/identity database. This is a local schema fence, not
-  // a proof of remote database/binding identity or absence of other data.
-  const appTable=await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('dc_auth_limits','dc_identity_principals','activity_connections','activity_step_days') LIMIT 1").first<{name:string}>();
-  if(appTable)return deny(503);
+  // Recheck before each request, including after schema drift. An allowlist
+  // (not a list of known app tables) prevents writes when the rate schema
+  // is mistakenly installed alongside an unfamiliar tenant table, view,
+  // index or trigger. _cf_METADATA is the exact internal table observed in
+  // the disposable D1 runtime; never allow arbitrary _cf_* or sqlite_* names.
+  // This is a schema-object fence, not schema/constraint attestation, defense
+  // against a concurrent privileged DDL writer or proof of remote DB identity.
+  const schema=await db.prepare(`SELECT CASE WHEN
+    EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='dc_steps_review_limits' AND tbl_name='dc_steps_review_limits')
+    AND EXISTS (SELECT 1 FROM sqlite_master WHERE type='index' AND name='sqlite_autoindex_dc_steps_review_limits_1' AND tbl_name='dc_steps_review_limits' AND sql IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM sqlite_master WHERE NOT (
+      (type='table' AND name='dc_steps_review_limits' AND tbl_name='dc_steps_review_limits')
+      OR (type='table' AND name='_cf_METADATA' AND tbl_name='_cf_METADATA')
+      OR (type='index' AND name='sqlite_autoindex_dc_steps_review_limits_1' AND tbl_name='dc_steps_review_limits' AND sql IS NULL)
+    )) THEN 1 ELSE 0 END AS ready`).first<{ready:number}>();
+  if(schema?.ready!==1)return deny(503);
   key??=crypto.subtle.importKey('raw',raw,{name:'HMAC',hash:'SHA-256'},false,['sign']);
   const at=now(),prefix='review-'+role+'-';
   await bump(prefix+'global',at,role==='participant'?60:30);

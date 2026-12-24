@@ -44,6 +44,38 @@ test('misapplying the rate schema to the app DB also denies before either counte
  }finally{sqlite.close();}
 });
 
+test('unknown user schema objects deny review before rate writes or RPC, including late schema drift',async()=>{
+ for(const ddl of [
+  'CREATE TABLE other_tenant_records (synthetic INTEGER)',
+  'CREATE VIEW unexpected_view AS SELECT id FROM dc_steps_review_limits',
+  'CREATE INDEX unexpected_index ON dc_steps_review_limits(window_start)',
+  "CREATE TRIGGER unexpected_trigger AFTER INSERT ON dc_steps_review_limits BEGIN UPDATE dc_steps_review_limits SET count=2 WHERE id=NEW.id; END",
+ ]){
+  const {db,sqlite}=fixture(rateSchema);
+  try{
+   const calls=[],handle=handler(db,calls);
+   assert.equal((await handle(post())).status,200);
+   const prior=sqlite.prepare('SELECT * FROM dc_steps_review_limits ORDER BY id').all();
+   sqlite.exec(ddl);
+   assert.equal((await handle(post())).status,503,ddl);
+   assert.deepEqual(calls,['rpc'],ddl);
+   assert.deepEqual(sqlite.prepare('SELECT * FROM dc_steps_review_limits ORDER BY id').all(),prior,ddl);
+  }finally{sqlite.close();}
+ }
+});
+
+test('uninitialized and incomplete rate schema deny before RPC',async()=>{
+ for(const schema of ['', 'CREATE VIEW dc_steps_review_limits AS SELECT 1 AS count',
+  'CREATE TABLE dc_steps_review_limits(id TEXT,window_start INTEGER,count INTEGER)']){
+  const {db,sqlite}=fixture(schema);
+  try{
+   const calls=[];
+   assert.equal((await handler(db,calls)(post())).status,503,schema);
+   assert.deepEqual(calls,[]);
+  }finally{sqlite.close();}
+ }
+});
+
 test('dedicated rate-only schema permits review, enforces independent role limits and resets expired windows',async()=>{
  const {db,sqlite}=fixture(rateSchema);
  try{

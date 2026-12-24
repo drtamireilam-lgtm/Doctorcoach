@@ -10,9 +10,16 @@ any other application resource to these ingress Workers.
 
 `0001_rate_only.sql` is the complete initial schema for a new, empty,
 explicitly verified rate-only D1. It belongs outside both the app's Drizzle
-migrations and its standalone identity migrations. The role ingress checks
-for known app tables before writing, and an uninitialized schema denies
-requests. This does not establish database identity or ownership: an
+migrations and its standalone identity migrations. Apply it directly to the
+fresh rate-only D1 (not through a shared migration runner that creates other
+user tables). The ingress checks its schema-object allowlist on each request:
+the rate table, its SQLite-generated primary-key index, and the exact
+`_cf_METADATA` internal table observed in disposable D1. Missing rate objects
+or additional tables, views, triggers or indexes are denied before counter
+writes and role RPC. If a remote D1 runtime exposes other provider metadata,
+keep the ingress disabled until independently verified. This does not attest
+the constraints, protect against a concurrent privileged DDL writer, or
+establish database identity or ownership: an
 independent operator must verify the actual binding and destination database
 ID before applying this schema to the fresh rate-only database. Verify the
 app database ID is different, that ordinary identity/medical/steps tables
@@ -27,8 +34,9 @@ pruned on incoming review requests; the dormant LAB code has no periodic
 retention guarantee when the ingress is idle.
 
 The local synthetic D1/RPC smoke uses two disposable D1 databases and
-explicitly tests an accidental app DB binding, then a separate working
-rate-only D1 with concurrent per-role limits and expiry. The fast SQLite
-regression also tests the case where the rate schema is incorrectly applied to
-an app DB. None is evidence of deployed routing or physical-device acceptance.
+explicitly tests an accidental app DB binding and an unexpected table, view
+or index in the rate DB, then a separate working rate-only D1 with concurrent
+per-role limits and expiry. The fast SQLite regression also tests a stray
+trigger and the case where the rate schema is incorrectly applied to an app DB.
+None is evidence of deployed routing or physical-device acceptance.
 All activation gates remain OFF.
