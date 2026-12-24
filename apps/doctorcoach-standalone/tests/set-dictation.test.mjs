@@ -450,3 +450,45 @@ test('correcting a fractional set report updates the estimate but preserves the 
   assert.equal(item.targetRpe,8);
  }
 });
+
+test('spoken singles distinguish one completed rep from one rep in reserve',()=>{
+ for(const text of [
+  'עשיתי מאה קילו לחזרה אחת עם חזרה אחת ברזרבה',
+  '100 ק״ג ל־חזרה 1 עם חזרה אחת ברזרבה',
+  'חזרה אחת במאה קילו עם חזרה אחת ברזרבה',
+  '100 kg for a single rep with one rep left in reserve',
+  'a single repetition with 100 kg, one rep in reserve',
+  '100 kg for a single rep with a single rep in reserve',
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:1,actualRpe:9}},text);
+});
+
+test('one and a half in reserve is effort only, never a partial performed count',()=>{
+ for(const text of [
+  'מאה קילו לשמונה חזרות עם חזרה וחצי ברזרבה',
+  '8 חזרות ב־100 קילו, חזרה אחת וחצי ברזרבה',
+  '100 kg for 8 reps with one and a half reps left in reserve',
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:8.5}},text);
+ for(const text of [
+  '100 קילו לחזרה אחת וחצי RPE 8','100 קילו חזרה אחת ברזרבה RPE 9',
+  '100 קילו 8 חזרות חזרה אחת ברזרבה RIR 1','100 קילו 8 חזרות יעד חזרה אחת ברזרבה',
+  '100 קילו 8 חזרות חזרה אחת וחצי ברזרבה ולא שתיים','100 קילו 8 חזרות חזרה אחת',
+  '100 kg for a single rep in reserve RPE 8','100 kg for a single rep and a half RPE 8','100 kg one rep left in reserve RPE 9',
+  '100 kg for a single rep with one rep left','100 kg 8 reps with one rep left in reserve RPE 9',
+  '100 kg for a single rep at target RPE 8','100 kg 8 reps with one rep left in reserve not two',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
+
+test('correcting a single changes the next estimate without changing the target or manual load',()=>{
+ const session={before:0,after:null};
+ const item={exerciseId:'bench',sets:2,reps:1,unit:'reps',weight:100,targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:1,weight:100,actualRpe:null}))};
+ const manual={...item.results[1],targetRpe:8,weight:98.5,weightSource:'manual'};
+ for(const [phrase,expected] of [['ארבע חזרות ברזרבה',105],['חזרה אחת ברזרבה',96.9697]]){
+  const report=parseSetDictation('מאה קילו לחזרה אחת עם '+phrase,opts);
+  assert.equal(report.ok,true);
+  item.results[0]={done:true,...report.values};
+  assert.equal(previewNextSetLoad(item,0,session,item.results[0],0).weight,expected);
+  assert.equal(automaticSetDraft(item,1,session,{...item.results[1],targetRpe:8},true,0).weight,expected);
+  assert.deepEqual(automaticSetDraft(item,1,session,manual,true,0),manual);
+  assert.equal(item.targetRpe,8);
+ }
+});

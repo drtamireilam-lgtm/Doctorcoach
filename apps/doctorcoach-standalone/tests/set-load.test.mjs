@@ -418,3 +418,37 @@ test('correcting RPE to target persists the exact pound load and preserves a lat
  assert.equal(retained.weight,manual);
  assert.equal(retained.weightSource,'manual');
 });
+
+test('reviewed single and reserve corrections persist once with the chosen second load',async t=>{
+ const {parseSetDictation}=await import('../lib/set-dictation.ts');
+ const f=platform(t);await f.connect();
+ const owner=client.userId;
+ await f.training.savePlan(owner,{...defaultPrescription('goblet'),sets:2,reps:1,weight:100,targetRpe:8});
+ let workout=await f.training.start(owner,{requestId:randomUUID(),before:0});
+ async function save(setIndex,fields){
+  workout=await f.training.patch(owner,{id:workout.id,version:workout.version,action:'set',exerciseId:'goblet',
+   setIndex,weightSource:'manual',autoNextLoad:true,step:0,...fields});
+  return (await f.training.feed(owner)).active.items[0].results[1];
+ }
+ const corrected=async text=>{
+  const report=parseSetDictation(text,{unit:'reps',displayUnit:'kg'});
+  assert.equal(report.ok,true);
+  return save(0,{...report.values,done:true});
+ };
+ const first='מאה קילו לחזרה אחת עם ארבע חזרות ברזרבה';
+ const second='100 kg for a single rep with one rep left in reserve';
+ assert.equal((await corrected(first)).weight,105);
+ assert.equal((await corrected(second)).weight,96.9697);
+ const manual={amount:1,weight:98.5,actualRpe:null,done:false};
+ await save(1,manual);
+ assert.equal((await corrected(first)).weight,98.5);
+ assert.equal((await corrected(second)).weightSource,'manual');
+ await save(1,{...manual,done:true,actualRpe:8});
+ await f.training.patch(owner,{id:workout.id,version:workout.version,action:'finish',after:0});
+ const feed=await f.training.feed(owner);
+ assert.equal(feed.active,null);
+ assert.equal(feed.history.length,1);
+ const item=feed.history[0].items[0];
+ assert.equal(item.targetRpe,8);
+ assert.deepEqual(item.results.map(r=>[r.amount,r.weight,r.actualRpe]),[[1,100,9],[1,98.5,8]]);
+});

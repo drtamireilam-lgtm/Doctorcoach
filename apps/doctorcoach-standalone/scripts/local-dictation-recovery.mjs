@@ -192,6 +192,17 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6.5']);
   await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
   await voice('keyboard').tap();
+  const single=he?'מאה קילו לחזרה אחת עם חזרה אחת ברזרבה':'100 kg for a single rep with one rep left in reserve';
+  await voice('transcript').fill(single+' RPE 6');
+  await voice('review').tap();
+  assert.equal(await voice('apply').count(),0);
+  await voice('transcript').fill(single);
+  await voice('review').tap();
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','1','9']);
+  assert.equal(writeCount(),before);
+  console.log('PASS single rep and reserve review',language);
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  await voice('keyboard').tap();
   await voice('transcript').fill(he?'מאה קילו וחצי לשמונה חזרות באר פי אי שש':'one hundred kilos and a half for eight reps at RPE six');
   await voice('review').tap();
   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100.5 kg','8','6']);

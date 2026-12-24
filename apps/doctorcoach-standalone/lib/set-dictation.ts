@@ -30,6 +30,7 @@ const setProduct=new RegExp('('+mass+')'+multiplier+'('+num+')(?:\\s*(?:'+repeti
 // Separate Hebrew prefixes like ל-8 and ב-80 for the field-order check.
 // Do not consume a separate minus sign, e.g. ב -80.
 const countPrefix=new RegExp('(^|[\\s,;])ל[-־]?(?='+num+'\\s*(?:'+units+')'+after+')','giu');
+const singlePrefix=/(^|[\s,;])ל[-־]?(?=חזרה\s+(?:אחת|1)(?![\p{L}\p{N}]))/gu;
 const effortPrefix=new RegExp('(^|[\\s,;])ב[-־]?(?=(?:'+effort+'))','giu');
 // Separate before normalizing hundreds so במאה עשרים וחמש keeps its full value.
 const loadPrefix=new RegExp('(^|[\\s,;])ב[-־]?(?=\\.?\\d|(?:משקל|'+spokenIntegerWords+')'+after+')','giu');
@@ -47,7 +48,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  text=text.replace(/\bR\s*\.?\s*P\s*\.?\s*E\.?(?=\s|\d|:|$)/giu,'RPE').replace(/\bR\s*\.?\s*I\s*\.?\s*R\.?(?=\s|\d|:|$)/giu,'RIR');
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?('+num+')(?=\\s*(?:'+units+'|'+mass+'))','giu'),'$1$2');
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?(?='+effort+')','giu'),'$1');
- text=text.replace(countPrefix,'$1ל ').replace(effortPrefix,'$1ב ').replace(loadPrefix,'$1ב ');
+ text=text.replace(countPrefix,'$1ל ').replace(singlePrefix,'$1ל ').replace(effortPrefix,'$1ב ').replace(loadPrefix,'$1ב ');
  if(/[-−]\s*\.?[\d½]/u.test(text))return {ok:false,reason:'invalid'};
  if(options.unit==='reps')text=text.replace(setProduct,'$1 $2 reps ');
  // "80 point two hundred" must not turn a second load into 80.2.
@@ -68,6 +69,8 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  const amount=(n:string,u:string)=>{const v=number(n);return v===null?null:{field:'amount' as const,value:v,unit:u};};
  scan('('+num+')\\s*('+units+')',m=>amount(m[1],m[2]));
  scan('('+units+')\\s*[:=]?\\s*('+num+')',m=>amount(m[2],m[1]));
+ const singleRep='a\\s+single\\s+(?:rep|repetition)';
+ scan(singleRep,()=>amount('1','rep'));
  const rpe=(n:string,label:string)=>{const v=number(n);return v===null?null:{field:'effort' as const,value:isRir.test(label)?10-v:v};};
  // Keep the denominator inside a labeled RPE match. A reserve count,
  // pain score or stray fraction must never become a ten-point effort.
@@ -86,10 +89,15 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
    const result=rpe(value,'RIR');
    return result&&{...result,reservePhrase:true};
   };
-  scan('('+num+')\\s*(?:(?:reps?|repetitions?)\\s+in\\s+reserve|(?:חזרות|חזרה)\\s+ברזרבה)',m=>reserve(m[1]));
+  const inReserve='\\s+(?:left\\s+)?in\\s+reserve';
+  scan('('+num+')\\s*(?:(?:reps?|repetitions?)'+inReserve+'|(?:חזרות|חזרה)\\s+ברזרבה)',m=>reserve(m[1]));
+  // In Hebrew the numeral one follows the noun. Match the complete
+  // reserve phrase before the shorter "חזרה אחת" can count as performed.
+  scan('(?:חזרה\\s+(?:אחת|1)\\s+ברזרבה|'+singleRep+inReserve+')',()=>reserve('1'));
+  scan('חזרה\\s+(?:אחת\\s+)?וחצי\\s+ברזרבה',()=>reserve('1.5'));
   // A standalone spoken half needs an explicit reserve label. Never
   // infer it from an unfinished repetition or an unlabeled correction.
-  scan('(?:half\\s+a\\s+(?:rep|repetition)\\s+in\\s+reserve|חצי\\s+חזרה\\s+ברזרבה)',()=>reserve('0.5'));
+  scan('(?:half\\s+a\\s+(?:rep|repetition)'+inReserve+'|חצי\\s+חזרה\\s+ברזרבה)',()=>reserve('0.5'));
   scan('(?:'+spokenRir+')\\s*[:=]?\\s+(?:half|חצי)',()=>rpe('0.5','RIR'));
  }
  const used:Match[]=[],fields=new Map<Field,Match>();
