@@ -448,7 +448,10 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   // the destination cannot affect this pair unless it reports pain.
   const estimateBlocked=hasDraftPain||hasEarlierDraft;
   const trendSource=hasOtherDraft?undefined:loadOptions.trendSource;
-  const adjustNext=autoNextLoad&&!estimateBlocked&&!nextDraft;
+  // Match the static constraints of nextSetLoad. Pain and missing inputs can
+  // change during entry, so keep equipment preferences available in those cases.
+  const supportsLoad=workoutSection(item)==='main'&&item.unit==='reps'&&hasExternalResistance(item);
+  const adjustNext=supportsLoad&&autoNextLoad&&!estimateBlocked&&!nextDraft;
   const outgoingStep=toKg(step,stepUnit);
   const mixedUnits=step>0&&stepUnit!==displayUnit;
   const selectedStep=mixedUnits?step+' '+stepUnit:String(step);
@@ -506,7 +509,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const opening=!controller.storageRetry&&!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&!dirty&&!saved.done&&draft.actualRpe==null&&draft.weightSource!=='manual'?sessionOpeningLoad(item,active,controller.feed.history):null;
   const deload=!controller.storageRetry&&!hasDraftPain&&!controller.offline&&!controller.queuedSets?.length&&isNext&&index===0&&active&&controller.auth==='ready'&&(draft.painDuring??0)===0?trainingDeloadSignal(item,active,controller.feed.history):null;
   const firstIncomplete=item.results.findIndex(r=>!r.done);
-  const assessLoad=!!active&&!saved.done&&workoutSection(item)==='main'&&item.unit==='reps';
+  const assessLoad=!!active&&!saved.done&&supportsLoad;
   // Restoring the load notice on blur can move Finish between press and click.
   // Keep the status in place without recommending a load for a partial count.
   const showLoad=assessLoad&&isNext&&!actualInput.blocked&&!syncBlocked&&(!review.reviewAmount||(typingAmount.current&&!amountInvalid));
@@ -566,6 +569,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   }
   const confirmLoad=confirmPainLoad||stalePreview;
   const saveBlocked=effortBlocked||amountInvalid||confirmLoad||!!checkInputs;
+  const painWarning=suggestion.calculatedWeight===null&&suggestion.text.includes('כאב');
   const painRelevant=(active?.before??0)>0||(draft.painDuring??0)>0;
   const snapshot=JSON.stringify([active?.id,planItemKey(item),index,saved,savedTarget]);
   const voiceStale=!isNext||saved.done||voiceSnapshot!==snapshot;
@@ -745,7 +749,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     onKeyDown={e=>{if(e.key===' ')pressSave();}}
     onKeyUp={releaseSave} onBlur={releaseSave}
     onClick={completeSet} disabled={saveBlocked||draft.weight===null||!!draftWrite?.requested||(entryBusy&&!canRequest)} aria-busy={rowBusy}>{rowBusy&&<LoaderCircle className="spin" size={16} aria-hidden="true"/>}{saved.done?(dirty?'שמירת שינוי':'סגירת העריכה'):'סיום סט'}</button>
-   {!effortBlocked&&workoutSection(item)==='main'&&<div className="smart-set-metrics" aria-live="polite"><span>e1RM: <strong dir="ltr">{estimate===null?'—':number(fromKg(estimate,displayUnit))+' '+displayUnit}</strong></span>{suggestion.calculatedWeight===null&&suggestion.text.includes('כאב')&&<span className="care-error">דווח כאב — פנו לצוות</span>}</div>}
+   {!effortBlocked&&(supportsLoad||painWarning)&&<div className="smart-set-metrics" aria-live="polite">{supportsLoad&&<span>e1RM: <strong dir="ltr">{estimate===null?'—':number(fromKg(estimate,displayUnit))+' '+displayUnit}</strong></span>}{painWarning&&<span className="care-error">דווח כאב — פנו לצוות</span>}</div>}
    {confirmLoad&&<div className="care-actions" data-no-translate>
     <p className="unsaved-note" role="status">{!confirmPainLoad
      ?(english?'The previous estimate no longer applies. Confirm or edit the weight you used.'
@@ -771,7 +775,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
      :<p className="care-muted">שוחזרו ערכים שטרם אושרו בשרת מהמכשיר הזה.</p>}<button type="button" className="button secondary" disabled={rowBusy} onClick={async()=>{if(discarding)return;setDiscarding(true);try{if(await controller.discardSetDraft?.(item,index)){const fresh=controller.currentSetSnapshot?.(item,index);if(!fresh)return;recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('');setReview({});targetInput.restore(fresh.targetRpe,false);actualInput.restore(fresh.actualRpe,false);setDraft(fresh);}}finally{setDiscarding(false);}}}>ביטול השחזור וטעינת הערכים מהשרת</button></>}
    {estimateReady&&<NextSetCalculation item={item} index={index} suggestion={displaySuggestion} loadLabel={loadLabel} expanded={saved.done||draft.actualRpe!=null||painRelevant} preview={!saved.done||dirty} actualRpe={draft.actualRpe} targetRpe={draft.targetRpe} sourceWeight={draft.weight}/>}
    <details className="smart-set-options"><summary>אפשרויות סט · כאב וסרטון</summary><div className="care-grid">{!painRelevant&&painControl}</div><button type="button" className="text-button set-video-button" onClick={()=>setVideoOpen(true)}>סרטון לסט</button>
-   {workoutSection(item)==='main'&&index+1<item.results.length&&<><label className="care-check"><Checkbox className="dc-checkbox" checked={autoNextLoad} onCheckedChange={v=>update({enabled:v===true})} disabled={entryBusy}/><span>עדכון אוטומטי של משקל הסט הבא</span></label><CareSelect
+   {supportsLoad&&index+1<item.results.length&&<><label className="care-check"><Checkbox className="dc-checkbox" checked={autoNextLoad} onCheckedChange={v=>update({enabled:v===true})} disabled={entryBusy}/><span>עדכון אוטומטי של משקל הסט הבא</span></label><CareSelect
      label={mixedUnits?stepLabel:`${stepLabel} (${displayUnit})`}
      value={selectedStep} disabled={entryBusy}
      onChange={v=>{if(v!==selectedStep)update({step:Number(v),stepUnit:displayUnit,stepSelected:true});}}

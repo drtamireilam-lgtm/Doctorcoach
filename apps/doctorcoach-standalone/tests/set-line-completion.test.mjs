@@ -1449,3 +1449,29 @@ for(const field of ['weight','amount','actualRpe']){
   assert.equal(item.results[1].weight,105);
  });
 }
+
+test('only repetition sets with external total load offer or request automatic adjustment',async()=>{
+ for(const [patch,eligible] of [
+  [{unit:'seconds',reps:30},false],[{unit:'minutes',reps:2},false],
+  [{load:{basis:'per-side',sourceUnit:'kg',sourceValue:10}},false],
+  [{exerciseId:'assisted-pull-up'},false],[{},true]
+ ]){
+  const item={...training.defaultPrescription('goblet'),name:'Synthetic set',sets:2,reps:8,weight:10,targetRpe:8,...patch};
+  item.results=[{done:false,weight:10,amount:item.reps,actualRpe:6},{done:false,weight:12.5,weightSource:'manual',amount:item.reps,actualRpe:null}];
+  const writes=[],controller={auth:'ready',busy:false,feed:{active:{id:'load-controls',items:[item],before:0},history:[]},patch:async action=>{writes.push(action);return true;}};
+  const tree=setLine()({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}});
+  const controls=nodes(tree);
+  assert.equal(controls.some(n=>n.props?.label?.startsWith('מדרגת משקל')),eligible);
+  assert.equal(label(tree).includes('עדכון אוטומטי של משקל הסט הבא'),eligible);
+  assert.equal(label(tree).includes('e1RM'),eligible);
+  assert.ok(controls.some(n=>n.props?.['aria-label']?.startsWith('משקל בסט')));
+  const save=controls.find(n=>n.props?.className?.startsWith('set-save'));
+  assert.equal(save.props.disabled,false);
+  await save.props.onClick();
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].autoNextLoad,eligible);
+  assert.equal(writes[0].amount,item.reps);
+  assert.equal(writes[0].targetRpe,8);
+  assert.equal(writes[0].actualRpe,6);
+ }
+});

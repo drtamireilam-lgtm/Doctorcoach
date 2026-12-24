@@ -88,7 +88,8 @@ export function nextSetLoad(item:SessionExercise,index:number,session:LoadContex
  // A failed device read can hide a corrected effort or a manual next load.
  // Keep recorded values and e1RM visible until a successful retry.
  if(session.storageRetry)return none('יש לבדוק את השינויים במכשיר לפני חישוב המשקל הבא.');
- const high=item.unit==='reps'&&highReps(source.amount);
+ if(item.unit!=='reps')return none('אין המלצת משקל לסט לפי זמן. אפשר להזין משקל ידנית.');
+ const high=highReps(source.amount);
  if(!validWeight(source.weight)||source.amount===null||!effort(source.actualRpe)||(!high&&estimate===null))return none(item.effortScale==='rir'?'לחישוב נדרשים משקל חיצוני, 1–35 חזרות ו־RIR בין 0 ל־4.':'לחישוב נדרשים משקל חיצוני, 1–35 חזרות ו־RPE בין 6 ל־10.');
  const unsupported=(text:string)=>({...none(text),unsupportedInput:true});
  if(!effort(target))return unsupported(item.effortScale==='rir'?'להתאמת משקל נדרש RIR יעד בין 0 ל־4.':'להתאמת משקל נדרש RPE יעד בין 6 ל־10.');

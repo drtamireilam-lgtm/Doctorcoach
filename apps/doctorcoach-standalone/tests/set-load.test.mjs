@@ -452,3 +452,18 @@ test('reviewed single and reserve corrections persist once with the chosen secon
  assert.equal(item.targetRpe,8);
  assert.deepEqual(item.results.map(r=>[r.amount,r.weight,r.actualRpe]),[[1,100,9],[1,98.5,8]]);
 });
+
+for(const unit of ['seconds','minutes'])test('a timed '+unit+' report never asks for reps or changes the manual next load',()=>{
+ const timed={...item(6),unit,reps:unit==='seconds'?30:2};
+ timed.results=timed.results.map((r,n)=>({...r,amount:timed.reps,weight:n?12.5:10,weightSource:'manual'}));
+ const before=structuredClone(timed);
+ for(const actualRpe of [6,9]){
+  const preview=previewNextSetLoad(timed,0,session,{...timed.results[0],actualRpe,targetRpe:8},0);
+  assert.equal(preview.text,'אין המלצת משקל לסט לפי זמן. אפשר להזין משקל ידנית.');
+  assert.equal(preview.weight,null);
+  assert.equal(preview.estimate,null);
+ }
+ assert.equal(nextSetLoad(timed,0,session).text,'אין המלצת משקל לסט לפי זמן. אפשר להזין משקל ידנית.');
+ assert.match(nextSetLoad(timed,0,{...session,before:3}).text,/כאב/);
+ assert.deepEqual(timed,before);
+});
