@@ -183,10 +183,19 @@ function pendingDestination(owner:string,session:TrainingSession,exerciseId:stri
  return drafts.some(affectsPreview)||!!local[key]&&affectsPreview(local[key]);
 }
 function pendingLoadReview(owner:string,session:TrainingSession,exerciseId:string,occurrenceId:string,index:number,edited:number,
- drafts:CachedSetDraft[],local:Record<string,CachedSetDraft>,pending:QueuedSet[]){
- if(pending.some(q=>(q.desired.painDuring??0)>0)||hasPendingPain(owner,session,drafts,local))return 'pain';
- if(pending.some(q=>inLoadTrend(q,exerciseId,occurrenceId,index,edited))||
-    hasPendingTrend(owner,session,exerciseId,occurrenceId,index,drafts,local,edited))return 'trend';
+ drafts:CachedSetDraft[],local:Record<string,CachedSetDraft>,queuedReason?:ExerciseReviewReason){
+ if(queuedReason==='pain'||hasPendingPain(owner,session,drafts,local))return 'pain';
+ if(hasPendingTrend(owner,session,exerciseId,occurrenceId,index,drafts,local,edited))return 'trend';
+ return queuedReason;
+}
+// Use the same final queue snapshot for the source revision and for
+// anything that can invalidate its next-set calculation.
+function queuedLoadReview(ctx:SetDraftContext,records:QueuedSet[],index=ctx.setIndex){
+ const pending=records.filter(q=>q.ownerId===ctx.ownerId&&q.sessionId===ctx.sessionId);
+ if(pending.some(q=>(q.desired.painDuring??0)>0))return 'pain';
+ if(pending.some(q=>inLoadTrend(q,ctx.exerciseId,ctx.occurrenceId,index,ctx.setIndex)))return 'trend';
+ const next=cachedSetKey({...ctx,setIndex:index+1});
+ if(pending.some(q=>q.key===next))return 'destination';
 }
 export function useTraining() {
  const [split,setSplit]=useState<ProgramSplit|null>(null),[selectedPlanDay,setSelectedPlanDay]=useState('1');
@@ -246,22 +255,14 @@ export function useTraining() {
   }, []);
   // The next set can have an unsubmitted edit in another tab. Changing its
   // server weight would turn a recoverable draft into a conflict on reload.
-  const canAutofill=useCallback(async(ownerId:string,session:TrainingSession,exerciseId:string,occurrenceId:string,edited:number,checkQueue=false,index=edited)=>{
+  const canAutofill=useCallback(async(ownerId:string,session:TrainingSession,exerciseId:string,occurrenceId:string,edited:number,index=edited)=>{
     // Check the open destination and every other input to its trend,
     // excluding the correction currently being submitted.
     const key=cachedSetKey({ownerId,sessionId:session.id,exerciseId,occurrenceId,setIndex:index+1});
     try{
-      // Unlocked replay can race a new queued set. Direct autosaves bypass the queue.
-      const [drafts,queue]=await Promise.all([
-        loadWorkoutDrafts(ownerId,session.id,'if-supported'),
-        checkQueue?queuedWorkoutSets(ownerId,'if-supported'):[]
-      ]);
-      const pending=queue.filter(q=>q.ownerId===ownerId&&q.sessionId===session.id);
-      // A pending pain report affects previews throughout the workout,
-      // even when it also occupies the destination row.
-      const queuedNext=pending.some(q=>q.key===key);
-      const reason=pendingLoadReview(ownerId,session,exerciseId,occurrenceId,index,edited,drafts,pendingDrafts.current,pending)??
-        (queuedNext||pendingDestination(ownerId,session,exerciseId,occurrenceId,index+1,drafts,pendingDrafts.current)?'destination':undefined);
+      const drafts=await loadWorkoutDrafts(ownerId,session.id,'if-supported');
+      const reason=pendingLoadReview(ownerId,session,exerciseId,occurrenceId,index,edited,drafts,pendingDrafts.current)??
+        (pendingDestination(ownerId,session,exerciseId,occurrenceId,index+1,drafts,pendingDrafts.current)?'destination':undefined);
       if(reason){
         if(currentServer.current.ownerId===ownerId&&currentServer.current.session?.id===session.id){
           setReview({sessionId:session.id,occurrenceId,reason});
@@ -332,14 +333,15 @@ export function useTraining() {
               // Earlier sets may still have local drafts until the batch ends.
               // Compare them with the receipts already confirmed in this replay.
               if(payload.autoNextLoad){
-                payload.autoNextLoad=await canAutofill(owner,confirmed,payload.exerciseId,payload.occurrenceId,payload.setIndex,!!unlocked,payload.trendSource);
+                payload.autoNextLoad=await canAutofill(owner,confirmed,payload.exerciseId,payload.occurrenceId,payload.setIndex,payload.trendSource);
               }
               // Without Web Locks a different tab can discard or replace a later
               // entry during an earlier PATCH or the draft checks above. Stop this
               // batch and let the fresh queue below supply any replacement.
               if(unlocked){
-                const current=await queuedWorkoutSets(owner,'required',entry.key);
+                const current=await queuedWorkoutSets(owner,'required',payload.autoNextLoad?undefined:entry.key);
                 if(!current.some(q=>q.key===entry.key&&q.revision===entry.revision))throw changedQueue;
+                if(payload.autoNextLoad&&queuedLoadReview(entry,current,payload.trendSource))payload.autoNextLoad=false;
               }
               if(sequence!==refreshSequence.current)throw new Error('Workout refresh superseded');
               beforeWrite=reconnectCount.current;
@@ -808,7 +810,7 @@ export function useTraining() {
     const canSaveDirectly=async(ownerId:string,key:string)=>{
       try{
         const records=await queuedWorkoutSets(ownerId,'if-supported');
-        pendingSets=records.filter(q=>q.ownerId===ownerId&&q.sessionId===session.id);
+        pendingSets=records;
         if(records.some(q=>q.key===key)){
           replaceQueue(records);
           setNotice('הסט כבר נשמר במכשיר בחלון אחר. סנכרנו לפני עריכה.');
@@ -823,7 +825,6 @@ export function useTraining() {
         return false;
       }
     };
-    if(ctx&&onStarted&&!await canSaveDirectly(ctx.ownerId,cachedSetKey(ctx)))return null;
     let queued:QueuedSet|undefined;
     if(explicitSet){
       const record=prepareQueuedSet(feed.ownerId,session,action,queueRef.current);
@@ -839,33 +840,45 @@ export function useTraining() {
         queued=record;replaceQueue([...queueRef.current,record]);
       }catch{
         if(offlineRef.current||queueRef.current.some(q=>q.sessionId===session.id)){setNotice('לא ניתן לשמור במכשיר. הסט נשאר במסך; אל תסגרו את האפליקציה.');return null;}
-        if(!await canSaveDirectly(record.ownerId,record.key))return null;
-        setNotice('שמירה מקומית אינה זמינה. מנסים לשמור ישירות לשרת.');
+        if(!ctx)return null;
       }
     }
     const attempt:FinishAttempt|null=action.action==='finish'&&isScore(action.after)
       ?{ownerId:feed.ownerId,id:session.id,version:session.version,after:action.after,feedback:finishFeedback(action.feedback)}:null;
-    onStarted?.();
     try{
       const payload:Record<string,unknown>={id:session.id,version:session.version,...action};
+      const mustReplay=()=>offlineRef.current||queueRef.current.some(q=>q.sessionId===session.id&&q.key!==queued?.key);
+      if(ctx&&item&&action.done===true&&action.autoNextLoad===true&&item.results[ctx.setIndex+1]){
+        const source=action.trendSource===undefined?undefined:trendSourceForCorrection(item,ctx.setIndex);
+        payload.autoNextLoad=(!queued||!mustReplay())&&source===action.trendSource&&
+          await canAutofill(ctx.ownerId,session,ctx.exerciseId,ctx.occurrenceId,ctx.setIndex,source);
+      }
+      // Autosave and the online fallback have no queue entry of their own.
+      // Check for a competing write after all asynchronous draft work.
+      if(ctx&&!queued){
+        if(!await canSaveDirectly(ctx.ownerId,cachedSetKey(ctx)))return null;
+        if(explicitSet)setNotice('שמירה מקומית אינה זמינה. מנסים לשמור ישירות לשרת.');
+        if(payload.autoNextLoad===true){
+          const reason=queuedLoadReview(ctx,pendingSets,typeof payload.trendSource==='number'?payload.trendSource:undefined);
+          if(reason){
+            setReview({sessionId:session.id,occurrenceId:ctx.occurrenceId,reason});
+            payload.autoNextLoad=false;
+          }
+        }
+      }
+      onStarted?.();
       // Reps and target edits can recalculate this row before it is performed.
       // Persist the edit, but keep the acknowledged weight if its inputs are in doubt.
       const saved=ctx&&item?.results[ctx.setIndex];
       if(ctx&&saved&&onStarted&&ctx.setIndex>0&&!saved.done&&action.done===false&&action.actualRpe==null&&
          action.weightSource==='automatic'&&(action.weight!==saved.weight||saved.weightSource!=='automatic')){
         const reason=deviceDrafts?pendingLoadReview(ctx.ownerId,session,ctx.exerciseId,ctx.occurrenceId,
-          ctx.setIndex-1,ctx.setIndex,deviceDrafts,pendingDrafts.current,pendingSets):'loadStorage';
+          ctx.setIndex-1,ctx.setIndex,deviceDrafts,pendingDrafts.current,queuedLoadReview(ctx,pendingSets,ctx.setIndex-1)):'loadStorage';
         if(reason){
           setReview({sessionId:session.id,occurrenceId:ctx.occurrenceId,reason});
           payload.weight=saved.weight;
           payload.weightSource=saved.weightSource;
         }
-      }
-      const mustReplay=()=>offlineRef.current||queueRef.current.some(q=>q.sessionId===session.id&&q.key!==queued?.key);
-      if(ctx&&item&&action.done===true&&action.autoNextLoad===true&&item.results[ctx.setIndex+1]){
-        const source=action.trendSource===undefined?undefined:trendSourceForCorrection(item,ctx.setIndex);
-        payload.autoNextLoad=(!queued||!mustReplay())&&source===action.trendSource&&
-          await canAutofill(ctx.ownerId,session,ctx.exerciseId,ctx.occurrenceId,ctx.setIndex,!queued,source);
       }
       // A tab without Web Locks can discard or replace this correction, or
       // queue a manual next set while canAutofill checks device drafts. Take

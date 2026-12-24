@@ -2834,3 +2834,65 @@ for(const variant of ['finish','cancel','nextLoad','removeSet','swap','read erro
   }
  });
 }
+
+for(const path of ['replay','autosave','direct fallback']){
+ for(const variant of ['manual next','pain','same set','other workout']){
+  if(path==='replay'&&variant==='same set')continue;
+  test(path+' rechecks the queue after reviewing an RPE correction: '+variant,async t=>{
+   const s=await server(t),storage=device(),initial=mount(s,storage);
+   await initial().refresh();
+   const first={...action(0,100),actualRpe:8,autoNextLoad:true,step:2.5};
+   const base=await initial().patch(first);
+   assert.equal(base.items[0].results[1].weight,100);
+   const correction={...first,actualRpe:6};
+   const other=variant==='other workout';
+   const incoming=domain.prepareQueuedSet(client.userId,other?{...base,id:'other'}:base,
+    variant==='same set'?{...first,actualRpe:9}:variant==='pain'?{...action(2,70),painDuring:3}:action(1,93.125));
+   const enqueue=storage.queueWorkoutSet;
+   let reads=0,armed=false,inserted=false;
+   storage.loadWorkoutDrafts=async()=>{
+    if(armed&&++reads===(path==='replay'?1:2)){
+     // The other tab commits while the draft read is still outstanding.
+     await Promise.resolve();
+     inserted=await enqueue(incoming);
+    }
+    return [];
+   };
+   const editor=mount(s,storage);
+   if(path==='replay'){
+    await enqueue(domain.prepareQueuedSet(client.userId,base,correction));
+    armed=true;
+    await editor().refresh();
+   }else{
+    await editor().refresh();
+    if(path==='direct fallback')storage.queueWorkoutSet=async()=>{throw Error('quota');};
+    armed=true;
+    let started=false;
+    const result=await editor().patch(correction,path==='autosave'?()=>{started=true;}:undefined);
+    if(variant==='same set'){
+     assert.equal(result,null);
+     assert.equal(started,false);
+    }
+   }
+   assert.equal(inserted,true);
+   const rows=async()=>(await s.f.training.feed(client.userId)).active.items[0].results;
+   const [saved,next]=await rows();
+   const same=variant==='same set';
+   assert.equal(s.state.writes,same?1:2);
+   assert.equal(saved.actualRpe,same?8:6);
+   if(!other&&!same&&path!=='replay')assert.equal(editor().exerciseReview(base.items[0]),variant==='pain'?'pain':'destination');
+   assert.equal(next.weight,other?105:100,'never raise the next load over a pending change');
+   assert.equal(storage.records.get(incoming.key).revision,incoming.revision);
+   if(other)return;
+   await editor().refresh();
+   const [confirmed,second,third]=await rows();
+   assert.equal(confirmed.actualRpe,same?9:6);
+   if(variant==='manual next')assert.deepEqual([second.weight,second.weightSource,second.done],[93.125,'manual',true]);
+   if(variant==='pain')assert.equal(third.painDuring,3);
+   if(same)assert.equal(second.weight,97.5);
+   assert.equal(s.state.writes,same?2:3);
+   assert.equal(storage.records.size,0);
+   assert.equal(editor().queuedSets.length,0);
+  });
+ }
+}
