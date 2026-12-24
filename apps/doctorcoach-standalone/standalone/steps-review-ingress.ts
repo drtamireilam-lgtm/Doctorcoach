@@ -121,7 +121,12 @@ export function stepsReviewIngress(settings:Settings){
 // Only the expected rate schema and the local D1 metadata table are allowed.
 // A missing table, unknown user object or ordinary app binding fails closed
 // before counter writes or role RPC. Deployment must independently confirm
-// the actual binding, schema/constraints and database ownership.
+// the actual binding and database ownership.
+// SHA-256 of sqlite_master.sql after applying 0001_rate_only.sql verbatim
+// (SQLite strips IF NOT EXISTS and the terminal semicolon). Tested against
+// both in-memory SQLite and disposable D1. A migration/DDL change needs an
+// explicitly reviewed new fingerprint, not a fallback to object names.
+const rateDefinitionHash='a2b551c4b9900919d18291253a7b38d9a7aa3f5520bf5bad0b21082e71e1e025';
 export function stepsReviewRateLimit(db:D1Database,role:Role,secret:string,now=Date.now){
  const bytes=new TextEncoder();
  let key:Promise<CryptoKey>|undefined;
@@ -139,8 +144,9 @@ export function stepsReviewRateLimit(db:D1Database,role:Role,secret:string,now=D
   // is mistakenly installed alongside an unfamiliar tenant table, view,
   // index or trigger. _cf_METADATA is the exact internal table observed in
   // the disposable D1 runtime; never allow arbitrary _cf_* or sqlite_* names.
-  // This is a schema-object fence, not schema/constraint attestation, defense
-  // against a concurrent privileged DDL writer or proof of remote DB identity.
+  // Also verify the exact stored table definition, including its CHECKs and
+  // column set, before any write. This is not defense against a concurrent
+  // privileged DDL writer or proof of remote DB identity/ownership.
   const schema=await db.prepare(`SELECT CASE WHEN
     EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='dc_steps_review_limits' AND tbl_name='dc_steps_review_limits')
     AND EXISTS (SELECT 1 FROM sqlite_master WHERE type='index' AND name='sqlite_autoindex_dc_steps_review_limits_1' AND tbl_name='dc_steps_review_limits' AND sql IS NULL)
@@ -148,8 +154,11 @@ export function stepsReviewRateLimit(db:D1Database,role:Role,secret:string,now=D
       (type='table' AND name='dc_steps_review_limits' AND tbl_name='dc_steps_review_limits')
       OR (type='table' AND name='_cf_METADATA' AND tbl_name='_cf_METADATA')
       OR (type='index' AND name='sqlite_autoindex_dc_steps_review_limits_1' AND tbl_name='dc_steps_review_limits' AND sql IS NULL)
-    )) THEN 1 ELSE 0 END AS ready`).first<{ready:number}>();
-  if(schema?.ready!==1)return deny(503);
+    )) THEN 1 ELSE 0 END AS ready,
+    (SELECT sql FROM sqlite_master WHERE type='table' AND name='dc_steps_review_limits' AND tbl_name='dc_steps_review_limits') AS definition`).first<{ready:number;definition:string|null}>();
+  if(schema?.ready!==1||typeof schema.definition!=='string')return deny(503);
+  const definitionHash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes.encode(schema.definition))),v=>v.toString(16).padStart(2,'0')).join('');
+  if(definitionHash!==rateDefinitionHash)return deny(503);
   key??=crypto.subtle.importKey('raw',raw,{name:'HMAC',hash:'SHA-256'},false,['sign']);
   const at=now(),prefix='review-'+role+'-';
   await bump(prefix+'global',at,role==='participant'?60:30);

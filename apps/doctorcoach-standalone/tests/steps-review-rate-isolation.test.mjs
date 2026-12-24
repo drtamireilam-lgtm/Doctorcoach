@@ -76,6 +76,36 @@ test('uninitialized and incomplete rate schema deny before RPC',async()=>{
  }
 });
 
+test('known object names with a different table definition deny review before counters or RPC',async()=>{
+ const variants=[
+  'CREATE TABLE dc_steps_review_limits(id TEXT PRIMARY KEY NOT NULL,window_start INTEGER NOT NULL,count INTEGER NOT NULL)',
+  rateSchema.replace('CHECK (count BETWEEN 1 AND 61)','CHECK (count BETWEEN 1 AND 6000)'),
+  rateSchema.replace('count INTEGER NOT NULL CHECK (count BETWEEN 1 AND 61),','count INTEGER NOT NULL CHECK (count BETWEEN 1 AND 61),synthetic_extra TEXT,'),
+ ];
+ for(const schema of variants){
+  const {db,sqlite}=fixture(schema);
+  try{
+   const calls=[],handle=handler(db,calls);
+   assert.equal((await handle(post())).status,503,schema);
+   assert.deepEqual(calls,[]);
+   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM dc_steps_review_limits').get().n,0);
+  }finally{sqlite.close();}
+ }
+});
+
+test('late column drift denies without writing counters or reaching RPC',async()=>{
+ const {db,sqlite}=fixture(rateSchema);
+ try{
+  const calls=[],handle=handler(db,calls);
+  assert.equal((await handle(post())).status,200);
+  sqlite.exec('ALTER TABLE dc_steps_review_limits ADD COLUMN synthetic_extra TEXT');
+  const prior=sqlite.prepare('SELECT * FROM dc_steps_review_limits ORDER BY id').all();
+  assert.equal((await handle(post())).status,503);
+  assert.deepEqual(calls,['rpc']);
+  assert.deepEqual(sqlite.prepare('SELECT * FROM dc_steps_review_limits ORDER BY id').all(),prior);
+ }finally{sqlite.close();}
+});
+
 test('dedicated rate-only schema permits review, enforces independent role limits and resets expired windows',async()=>{
  const {db,sqlite}=fixture(rateSchema);
  try{

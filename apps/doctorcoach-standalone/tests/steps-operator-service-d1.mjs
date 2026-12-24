@@ -248,6 +248,16 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
    assert.deepEqual(await counts(browserA),noData);
    await isolatedRateDb.prepare(drop).run();
   }
+  // The expected table and autoindex alone are insufficient if its DDL
+  // has drifted. A fresh malformed rate table with the same object names
+  // must fail before any counter or private role RPC.
+  await isolatedRateDb.prepare('DROP TABLE dc_steps_review_limits').run();
+  await isolatedRateDb.prepare('CREATE TABLE dc_steps_review_limits(id TEXT PRIMARY KEY NOT NULL,window_start INTEGER NOT NULL,count INTEGER NOT NULL)').run();
+  assert.equal((await browser('participant',browserA,'open',openBody)).status,503);
+  assert.equal((await isolatedRateDb.prepare('SELECT COUNT(*) AS n FROM dc_steps_review_limits').first()).n,0);
+  assert.deepEqual(await counts(browserA),noData);
+  await isolatedRateDb.prepare('DROP TABLE dc_steps_review_limits').run();
+  await isolatedRateDb.prepare(readFileSync(new URL('../standalone/steps-review-rate/0001_rate_only.sql',import.meta.url),'utf8')).run();
   assert.equal((await browser('participant',browserA,'open',openBody,{origin:'https://evil.example.test'})).status,403);
   assert.equal((await browser('participant',browserA,'open',openBody,{'sec-fetch-site':'cross-site'})).status,403);
   assert.equal((await browser('participant',browserA,'open',openBody,{cookie:'__Host-dc_session='+browserA.sid+'; __Host-dc_session='+browserB.sid})).status,401);
@@ -286,7 +296,7 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
   assert.equal((await browser('participant',browserA,'open',{confirmed:false,platform:'healthkit'})).status,400);
   const global=await rateDb.prepare("SELECT count FROM dc_steps_review_limits WHERE id='review-participant-global'").first();
   assert.equal(global.count,1);
-  console.log('PASS actual separate same-origin role ingress Workers: CSRF, role/owner isolation, one-use approval/cancel, strict no-store receipts, real separate rate-only D1, misbound app DB and unexpected user schema objects denied, concurrent session/global limits and expiry reset, no raw session or health data.');
+  console.log('PASS actual separate same-origin role ingress Workers: CSRF, role/owner isolation, one-use approval/cancel, strict no-store receipts, real separate rate-only D1, misbound app DB, unexpected schema objects and mismatched table definition denied, concurrent session/global limits and expiry reset, no raw session or health data.');
   // A previously authenticated operator cannot approve after logout.
   const postLogout=await invited(a),restartedDb=await mf.getD1Database('DB','synthetic-operator-service');
   await restartedDb.prepare('UPDATE dc_auth_sessions SET revoked_at=? WHERE id_hash=?').bind(Date.now(),await digest(operator.sid)).run();

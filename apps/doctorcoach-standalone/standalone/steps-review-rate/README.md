@@ -16,11 +16,14 @@ user tables). The ingress checks its schema-object allowlist on each request:
 the rate table, its SQLite-generated primary-key index, and the exact
 `_cf_METADATA` internal table observed in disposable D1. Missing rate objects
 or additional tables, views, triggers or indexes are denied before counter
-writes and role RPC. If a remote D1 runtime exposes other provider metadata,
-keep the ingress disabled until independently verified. This does not attest
-the constraints, protect against a concurrent privileged DDL writer, or
-establish database identity or ownership: an
-independent operator must verify the actual binding and destination database
+writes and role RPC. The exact SQLite-stored rate table definition (column set,
+primary key and CHECK constraints) must also match the SHA-256 fingerprint
+tested against the checked-in migration in SQLite and disposable D1. Apply the
+file verbatim; an alternate or reformatted stored definition is not accepted.
+If a remote runtime exposes other provider metadata or normalizes DDL
+differently, keep the ingress disabled until independently verified. This
+does not protect against a concurrent privileged DDL writer or establish
+database identity or ownership: an independent operator must verify the actual binding and destination database
 ID before applying this schema to the fresh rate-only database. Verify the
 app database ID is different, that ordinary identity/medical/steps tables
 are absent from the rate-only database, and that the rate table is absent
@@ -35,8 +38,10 @@ retention guarantee when the ingress is idle.
 
 The local synthetic D1/RPC smoke uses two disposable D1 databases and
 explicitly tests an accidental app DB binding and an unexpected table, view
-or index in the rate DB, then a separate working rate-only D1 with concurrent
-per-role limits and expiry. The fast SQLite regression also tests a stray
-trigger and the case where the rate schema is incorrectly applied to an app DB.
+or index in the rate DB, and a same-named table with missing constraints,
+then a separate working rate-only D1 with concurrent per-role limits and
+expiry. The fast SQLite regression also tests a stray trigger, altered
+constraints or columns, late column drift, and the case where the rate
+schema is incorrectly applied to an app DB.
 None is evidence of deployed routing or physical-device acceptance.
 All activation gates remain OFF.
