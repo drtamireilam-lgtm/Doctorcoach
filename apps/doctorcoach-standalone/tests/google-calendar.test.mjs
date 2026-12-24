@@ -306,9 +306,25 @@ test('Calendar requires explicit, valid instants at both ends before acknowledgi
  assert.equal(g.calls.filter(c=>c.url.includes('/events')&&c.method==='POST').length,1);
 });
 
+// Simulate a partial response. The app only needs to know whether anyone
+// is on the guest list, without requesting addresses or contact details.
+function selectedEvent(event,fields){
+ const selected={};
+ for(const key of fields){
+  if(key==='attendees(responseStatus)'){
+   selected.attendees=Array.isArray(event.attendees)
+    ?event.attendees.map(({responseStatus})=>({responseStatus})):event.attendees;
+  }else{
+   assert.ok(!key.startsWith('attendees')||key==='attendeesOmitted',key);
+   selected[key]=event[key];
+  }
+ }
+ return Response.json(selected);
+}
+
 for(const action of ['schedule','cancel']){
- for(const phase of ['lookup','readback']){
-  test('Calendar '+action+' rejects a recurring event at '+phase+' and retries only a single visit',async t=>{
+ for(const phase of ['lookup','readback'])for(const kind of ['a recurring event','an event with guests or incomplete attendance']){
+  test('Calendar '+action+' rejects '+kind+' at '+phase+' and retries only a single visit',async t=>{
    const p=platform(t),g=provider(),a=await scheduled(p),id=await calendarEventId(a.id);
    let afterWrite;
    const f=async(url,init={})=>{
@@ -323,7 +339,7 @@ for(const action of ['schedule','cancel']){
     }
     const event=await response.json();
     const fields=new URL(url).searchParams.get('fields').split(',');
-    return Response.json(Object.fromEntries(fields.map(key=>[key,event[key]])));
+    return selectedEvent(event,fields);
    };
    const {s}=await linked(p,{...g,f});
    assert.equal((await s.sync(a.id)).status,'synced');
@@ -333,12 +349,17 @@ for(const action of ['schedule','cancel']){
    const edit=await p.appointments.update(doctor,{id:a.id,version:a.version,action,
     ...(action==='schedule'?{startsAt:new Date(Date.now()+10*86400000).toISOString()}:{})});
    const writes=()=>g.calls.filter(c=>c.url.includes('/events')&&c.method!=='GET').length;
-   for(const marker of [{recurrence:['RRULE:FREQ=WEEKLY;COUNT=4']},{recurringEventId:'test-series'},{originalStartTime:original.start}]){
+   const changes=kind==='a recurring event'
+    ?[{recurrence:['RRULE:FREQ=WEEKLY;COUNT=4']},{recurringEventId:'test-series'},{originalStartTime:original.start}]
+    :[{attendees:[{email:'guest@example.test',responseStatus:'accepted'}]},{attendeesOmitted:true},{attendees:[],attendeesOmitted:true},{attendeesOmitted:'false'},{attendees:null},{attendees:{}}];
+   for(const marker of changes){
     g.events.set(id,phase==='lookup'?{...original,...marker}:original);
     afterWrite=phase==='readback'?marker:undefined;
     const count=writes();
     assert.equal((await s.sync(a.id)).status,'error');
-    assert.equal((await s.details([a.id]))[a.id].errorCode,phase==='lookup'?'conflict':'unverified');
+    const details=(await s.details([a.id]))[a.id];
+    assert.equal(details.errorCode,phase==='lookup'?'conflict':'unverified');
+    if(marker.attendees!==undefined||marker.attendeesOmitted!==undefined)assert.match(details.error,/אורחים/);
     assert.equal(writes(),count+(phase==='lookup'?0:1));
     const remote=g.events.get(id);
     assert.equal((await s.sync(a.id)).status,'error');
@@ -348,7 +369,7 @@ for(const action of ['schedule','cancel']){
     assert.ok((await s.pendingIds()).includes(a.id));
    }
    afterWrite=undefined;
-   g.events.set(id,{...original,recurrence:[]});
+   g.events.set(id,{...original,recurrence:[],attendees:[],attendeesOmitted:false});
    assert.equal((await s.sync(a.id)).status,'synced');
    assert.equal(receipt().synced_version,edit.version);
    assert.equal(g.events.size,action==='schedule'?1:0);
@@ -357,3 +378,26 @@ for(const action of ['schedule','cancel']){
   });
  }
 }
+
+test('Calendar creation with an unexpected guest stays pending without a second insert',async t=>{
+ const p=platform(t),g=provider(),a=await scheduled(p),id=await calendarEventId(a.id);
+ const f=async(url,init={})=>{
+  const response=await g.f(url,init);
+  if(!url.includes('/events')||!response.ok)return response;
+  if(init.method==='POST')g.events.get(id).attendees=[{email:'guest@example.test',responseStatus:'needsAction'}];
+  if(!init.method||init.method==='GET')return selectedEvent(await response.json(),new URL(url).searchParams.get('fields').split(','));
+  return response;
+ };
+ const {s}=await linked(p,{...g,f});
+ assert.equal((await s.sync(a.id)).status,'error');
+ assert.equal((await s.details([a.id]))[a.id].errorCode,'unverified');
+ assert.ok((await s.pendingIds()).includes(a.id));
+ assert.equal((await s.sync(a.id)).status,'error');
+ assert.doesNotMatch(JSON.stringify(await s.details([a.id])),/guest@example/);
+ const writes=()=>g.calls.filter(c=>c.url.includes('/events')&&c.method!=='GET').map(c=>c.method);
+ assert.deepEqual(writes(),['POST']);
+ delete g.events.get(id).attendees;
+ assert.equal((await s.sync(a.id)).status,'synced');
+ assert.deepEqual(writes(),['POST','PUT']);
+ assert.equal(g.events.size,1);
+});
