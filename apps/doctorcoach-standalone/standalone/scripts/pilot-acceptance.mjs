@@ -217,11 +217,24 @@ async function changedSignInField(page,lang,name){
  }finally{page.off('request',observe);}
 }
 async function login(page,r,key,lang,section,beforeEmail){
+ // The history journey starts with a different tab's pending challenge.
+ // Enter another address before that read resolves, keeping the Worker response.
+ if(section==='history')await page.route('**/auth/pending',async route=>{
+  try{
+   await page.locator('#email-form input').fill('begin@example.test');
+  }finally{await route.fallback();}
+ },{times:1});
  await settledGoto(page,r.origin+'/auth/signin?lang='+lang+'&return_to='+encodeURIComponent('/?lang='+lang+'#'+section));
  // The explicit local resend check can leave a pending code challenge. Wait
  // for sign-in initialization, then use the existing switch-email UI.
  await page.waitForFunction(()=>{const button=document.querySelector('#email-form button');return button&&!button.disabled;});
- if(await page.locator('#code-form').isVisible())await page.locator('#switch-email').click();
+ if(section==='history'){
+  assert.ok(await page.locator('#email-form').isVisible());
+  assert.equal(await page.locator('#email-form input').inputValue(),'begin@example.test');
+  assert.ok(await page.locator('#code-form').isHidden());
+  assert.match(await page.locator('#message').innerText(),lang==='he'?/כתובת אחרת/:/another email/);
+  console.log('PASS late pending code preserves entered address',lang);
+ }else if(await page.locator('#code-form').isVisible())await page.locator('#switch-email').click();
  if(beforeEmail)await beforeEmail();
  if(section==='history')await changedSignInField(page,lang,'email');
  await page.locator('#email-form input').fill(r.identities[key].email);await page.locator('#email-form button').click();await page.locator('#code-form:visible').waitFor();

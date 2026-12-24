@@ -163,6 +163,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  registrationChanged:'Your sign-in session changed. No account was created by this request. Sign in again with your original email.',
  authStorage:'Could not check browser storage. Sign-in or sign-out did not start. Check available space and try again.',
  logoutStorage:'Could not check browser storage. You may still be signed in. Try again or sign out on the server.',
+ otherPending:'The previous code is for another email address. Check the address here and request a code.',
  emailEdited:'The email address changed. Check it and submit again to send a code.',
  codeEdited:'The code changed. Check it and submit again to sign in.',
  authBusy:'Sign-in or sign-out is in progress in another tab. Wait for it to finish, then try again.',
@@ -189,6 +190,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  registrationChanged:'ההתחברות השתנתה. הבקשה לא יצרה חשבון. היכנסו שוב עם כתובת המייל המקורית.',
  authStorage:'לא ניתן לבדוק את האחסון בדפדפן. הכניסה או היציאה לא התחילה. בדקו שיש מקום פנוי ונסו שוב.',
  logoutStorage:'לא ניתן לבדוק את האחסון בדפדפן. ייתכן שהחשבון עדיין מחובר. אפשר לנסות שוב או לצאת דרך השרת.',
+ otherPending:'הקוד הקודם נשלח לכתובת אחרת. בדקו את הכתובת כאן ובקשו קוד.',
  emailEdited:'כתובת המייל השתנתה. בדקו אותה ולחצו שוב לשליחת קוד.',
  codeEdited:'הקוד השתנה. בדקו אותו ולחצו שוב לכניסה.',
  authBusy:'מתבצעת כניסה או יציאה בלשונית אחרת. המתינו לסיום הפעולה ונסו שוב.',
@@ -753,6 +755,18 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    return;
   }
   if(pending?.pending===true&&(!action||pending.email===requestedEmail)){
+   // During startup and manual rechecks the address remains editable.
+   // A shared cookie can describe another tab's request. Do not bind its
+   // verification or resend actions to a form the user has started filling.
+   const field=el('email-form').querySelector('[name=email]');
+   const entered=field.value.trim().toLowerCase();
+   if(!action&&entered&&entered!==pending.email){
+    rememberRequest();
+    if(!incoming)setRecovery(true);
+    feedback(labels.otherPending);
+    message.scrollIntoView({block:'nearest'});
+    return;
+   }
    email=pending.email;restoreResend(pending);showCode(pending.challengeContext,action?labels.pending:labels.sent,pending.resumeId);
   }else if(action){
    const field=el('email-form').querySelector('[name=email]');
