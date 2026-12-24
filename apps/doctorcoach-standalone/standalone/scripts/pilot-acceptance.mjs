@@ -945,8 +945,16 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  oldCodeTab.setDefaultTimeout(12000);
  oldCodeTab.on('pageerror',e=>report.browserErrors.push(e.message));
  try{
+  await oldCodeTab.addInitScript(offset=>{
+   const now=Date.now;
+   Date.now=()=>now()+offset;
+  },lang==='en'?3600000:-3600000);
   await oldCodeTab.goto(r.origin+'/auth/signin?lang='+lang+'&return_to='+encodeURIComponent('/?lang='+lang+'#plan'));
   await oldCodeTab.locator('#code-form button:enabled').first().waitFor();
+  const countdown=await oldCodeTab.locator('#resend-state').innerText();
+  const seconds=countdown.endsWith('שנייה אחת')?1:Number(countdown.match(/\d+/)?.[0]);
+  assert.ok(seconds>=1&&seconds<=60,countdown);
+  assert.ok(await oldCodeTab.locator('#resend').isDisabled());
   await page.bringToFront();
   await login(page,r,'a',lang,'history');
   await oldCodeTab.bringToFront();

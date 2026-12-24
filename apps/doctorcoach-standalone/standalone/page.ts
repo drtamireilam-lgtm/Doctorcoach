@@ -178,7 +178,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  old:'Connect my existing DoctorCoach account',accountTitle:'Keep your program and history',accountNote:'Used DoctorCoach before? Connect your existing account. An email match alone does not prove ownership.',
  steps:['Sign in to your existing account in the old app.','Review which accounts you are connecting.','Confirm and continue with your program and history.'],
  start:'Open my existing account',notReady:'Account transfer is not available yet. Your existing account has not been changed. You can continue using the old app.',oldApp:'Open the existing DoctorCoach app',
- review:'Review before connecting',existing:'Existing account',destination:'New email sign-in',confirm:'I recognize both accounts and want this email sign-in to access my existing DoctorCoach account.',link:'Confirm account connection',proofError:'This request is invalid, expired or belongs to another sign-in. Restart from your existing account.',restart:'Start again',switchEmail:'Use another email',resend:'Send a new code',resendWait:'You can request a new code in',seconds:'seconds',
+ review:'Review before connecting',existing:'Existing account',destination:'New email sign-in',confirm:'I recognize both accounts and want this email sign-in to access my existing DoctorCoach account.',link:'Confirm account connection',proofError:'This request is invalid, expired or belongs to another sign-in. Restart from your existing account.',restart:'Start again',switchEmail:'Use another email',resend:'Send a new code',resendWait:'You can request a new code in',second:'1 second',seconds:'seconds',
  }:{
  title:signout?'יציאה מהחשבון':'ברוכים הבאים ל־DoctorCoach',intro:'בחרו אפשרות כניסה זמינה או קוד שנשלח למייל. אחרי הכניסה אפשר לחבר את החשבון הקיים שלכם.',
  email:'כתובת אימייל',send:'המשך עם דוא"ל',code:'הקוד שקיבלתם במייל',verify:'המשך',logout:'יציאה מהחשבון',cancel:'חזרה ל־DoctorCoach',
@@ -204,7 +204,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  old:'חיבור חשבון DoctorCoach הקיים שלי',accountTitle:'שומרים על התוכנית וההיסטוריה שלכם',accountNote:'כבר השתמשתם ב־DoctorCoach? בחרו בחשבון הקיים. התאמת כתובת מייל בלבד אינה מספיקה להוכחת בעלות.',
  steps:['נכנסים לחשבון הקיים באפליקציה הישנה.','בודקים אילו חשבונות עומדים לחבר.','מאשרים וממשיכים עם התוכנית וההיסטוריה.'],
  start:'פתיחת החשבון הקיים שלי',notReady:'העברת החשבון עדיין אינה זמינה. החשבון הקיים לא שונה ואפשר להמשיך להשתמש באפליקציה הישנה.',oldApp:'פתיחת אפליקציית DoctorCoach הקיימת',
- review:'בדיקה לפני חיבור החשבונות',existing:'החשבון הקיים',destination:'כתובת המייל לכניסה החדשה',confirm:'אני מזהה את שני החשבונות ומאשר/ת כניסה במייל הזה לחשבון DoctorCoach הקיים שלי.',link:'אישור חיבור החשבון',proofError:'בקשת החיבור אינה תקינה, פג תוקפה או שהיא שייכת לכניסה אחרת. התחילו מחדש דרך החשבון הקיים.',restart:'התחלה מחדש',switchEmail:'כניסה עם מייל אחר',resend:'שליחת קוד חדש',resendWait:'אפשר לבקש קוד נוסף בעוד',seconds:'שניות',
+ review:'בדיקה לפני חיבור החשבונות',existing:'החשבון הקיים',destination:'כתובת המייל לכניסה החדשה',confirm:'אני מזהה את שני החשבונות ומאשר/ת כניסה במייל הזה לחשבון DoctorCoach הקיים שלי.',link:'אישור חיבור החשבון',proofError:'בקשת החיבור אינה תקינה, פג תוקפה או שהיא שייכת לכניסה אחרת. התחילו מחדש דרך החשבון הקיים.',restart:'התחלה מחדש',switchEmail:'כניסה עם מייל אחר',resend:'שליחת קוד חדש',resendWait:'אפשר לבקש קוד נוסף בעוד',second:'שנייה אחת',seconds:'שניות',
  };
  if(isolatedStaging)Object.assign(labels,english?{
  intro:'Isolated test environment. Choose an available sign-in option and use fictional training and health details only.',
@@ -231,8 +231,19 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  const oauthProviders={google:false,apple:false};
  const fragment=new URLSearchParams(location.hash.slice(1));incoming=${isolatedStaging?"''":"fragment.get('legacy_proof')||''"};if(location.hash)history.replaceState(null,'',location.pathname+location.search);
  async function call(path,body,signal){const r=await fetch(path,{signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});if(!r.ok){const e=new Error('request failed');e.status=r.status;e.path=path;throw e;}return r.json();}
- function controls(){document.querySelectorAll('button').forEach(b=>b.disabled=locked);if(el('resend'))el('resend').disabled=locked||Date.now()<resendAt;if(el('start'))el('start').disabled=locked||!linkingReady;for(const provider of ['google','apple'])if(el('oauth-'+provider))el('oauth-'+provider).disabled=locked||!oauthProviders[provider];}
- function tick(){if(el('resend-state'))el('resend-state').textContent=Date.now()<resendAt?labels.resendWait+' '+Math.ceil((resendAt-Date.now())/1000)+' '+labels.seconds:'';controls();}
+ // Measure the server's remaining delay on this page's monotonic clock.
+ // Older gateways only return the absolute deadline.
+ const resendClock=()=>globalThis.performance?.now()??Date.now();
+ function restoreResend(pending){
+  const delay=Number.isFinite(pending.resendAfterMs)?pending.resendAfterMs:pending.resendAt-Date.now();
+  resendAt=resendClock()+Math.max(0,Math.min(60000,delay));
+ }
+ function controls(){document.querySelectorAll('button').forEach(b=>b.disabled=locked);if(el('resend'))el('resend').disabled=locked||resendClock()<resendAt;if(el('start'))el('start').disabled=locked||!linkingReady;for(const provider of ['google','apple'])if(el('oauth-'+provider))el('oauth-'+provider).disabled=locked||!oauthProviders[provider];}
+ function tick(){
+  const seconds=Math.ceil((resendAt-resendClock())/1000);
+  if(el('resend-state'))el('resend-state').textContent=seconds>0?labels.resendWait+' '+(seconds===1?labels.second:seconds+' '+labels.seconds):'';
+  controls();
+ }
  function feedback(text){
   const form=el('code-form');
   if(!form||form.hidden){message.textContent=text;return;}
@@ -361,7 +372,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  async function send(){
   const receipt=await emailAction('/auth/send',challengeContext?{email,challengeContext}:{email});
   if(!receipt)return;
-  resendAt=Date.now()+60000;showCode(receipt.challengeContext,labels.sent,receipt.resumeId);
+  resendAt=resendClock()+60000;showCode(receipt.challengeContext,labels.sent,receipt.resumeId);
  }
  // The browser validates the field at submit. Mobile autofill or a quick
  // edit can replace it while the cross-tab cookie lock is being acquired.
@@ -402,7 +413,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   el('code-form').querySelector('[name=code]').value='';
   await release?.();await changedAccount(receipt,'authenticated');
  }));
- el('resend')?.addEventListener('click',()=>{if(Date.now()>=resendAt)void cookieWork(send);});
+ el('resend')?.addEventListener('click',()=>{if(resendClock()>=resendAt)void cookieWork(send);});
  async function loadProviders(){
   let available;
   try{available=await timedCall('/auth/providers',{},15000);}
@@ -663,7 +674,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    return;
   }
   email=pending.email;
-  resendAt=pending.resendAt;
+  restoreResend(pending);
   showCode(pending.challengeContext,notice?notice+' '+labels.pending:labels.pending,resumeId);
  }
  async function resumeAccount(){
@@ -742,7 +753,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    return;
   }
   if(pending?.pending===true&&(!action||pending.email===requestedEmail)){
-   email=pending.email;resendAt=pending.resendAt;showCode(pending.challengeContext,action?labels.pending:labels.sent,pending.resumeId);
+   email=pending.email;restoreResend(pending);showCode(pending.challengeContext,action?labels.pending:labels.sent,pending.resumeId);
   }else if(action){
    const field=el('email-form').querySelector('[name=email]');
    el('email-form').hidden=false;

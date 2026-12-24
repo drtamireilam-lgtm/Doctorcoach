@@ -12,7 +12,7 @@ async function ui({incoming='',search='',responses={},isolatedStaging=false,glob
  if(nodes.has('signin-language'))nodes.get('signin-language').href='https://test.local/auth/signin?lang='+(english?'he':'en');
  const location={hash:incoming?'#legacy_proof='+encodeURIComponent(incoming):'',pathname:'/auth/signin',search,assign:url=>redirects.push(url),replace:url=>redirects.push(url)};
  const history={replaceState(state,title,url){location.hash='';location.search=new URL(url,'https://test.local').search;}};
- const context={AbortController,setTimeout,clearTimeout,...globals,URL,URLSearchParams,Date,Error,Object,encodeURIComponent,location,history,setInterval(){},document:{getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[...nodes.values()]},fetch:async(path,init)=>{calls.push([path,JSON.parse(init.body)]);const value=responses[path]??(path==='/auth/status'?{status:401}:path==='/auth/pending'?{pending:false}:{});if(typeof value==='function')return value(init);return {ok:!value.status||value.status<400,status:value.status||200,json:async()=>value};}};
+ const context={AbortController,setTimeout,clearTimeout,URL,URLSearchParams,Date,Error,Object,encodeURIComponent,location,history,setInterval(){},...globals,document:{getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[...nodes.values()]},fetch:async(path,init)=>{calls.push([path,JSON.parse(init.body)]);const value=responses[path]??(path==='/auth/status'?{status:401}:path==='/auth/pending'?{pending:false}:{});if(typeof value==='function')return value(init);return {ok:!value.status||value.status<400,status:value.status||200,json:async()=>value};}};
  new vm.Script(script(html)).runInNewContext(context);await flush();
  return {nodes,calls,redirects,location,async event(id,event='click'){nodes.get(id).listeners[event]({preventDefault(){},target:nodes.get(id)});await flush();}};
 }
@@ -1497,5 +1497,46 @@ for(const english of [false,true])for(const field of ['email','code']){
   assert.equal(actions()[0][1][field],replacement);
   assert.equal(input.readOnly,false);
   assert.deepEqual(login.redirects,[]);
+ });
+}
+
+for(const english of [false,true])for(const fresh of [false,true]){
+ test('mobile resend uses server delay despite clock skew '+(english?'EN':'HE')+(fresh?' tab recovery':' refresh'),async()=>{
+  const email='clock@example.test',resumeId='f'.repeat(64),serverTime=Date.now();
+  let elapsed=0,wall=serverTime+(english?3600000:-3600000),tick;
+  const globals={
+   Date:{now:()=>wall},performance:{now:()=>elapsed},setInterval(fn){tick=fn;},
+   sessionStorage:{getItem:key=>key==='dc-email-resume-v1'?resumeId:null,setItem(){},removeItem(){}}
+  };
+  const responses={
+   '/auth/pending':{pending:true,email,resumeId,challengeContext:'before',resendAt:serverTime+12500,resendAfterMs:12500},
+   '/auth/send':{sent:true,resumeId,challengeContext:'after'}
+  };
+  const f=await ui({english,globals,responses,search:fresh?'?fresh=1':''});
+  const timer=()=>f.nodes.get('resend-state').textContent,button=f.nodes.get('resend');
+  const sends=()=>f.calls.filter(([p])=>p==='/auth/send');
+  assert.equal(f.nodes.get('code-form').hidden,false);
+  assert.match(timer(),english?/ 13 seconds$/:/ 13 שניות$/);
+  assert.equal(button.disabled,true);
+  elapsed=12499;wall+=7200000;tick();
+  assert.match(timer(),english?/ 1 second$/:/ שנייה אחת$/);
+  await f.event('resend');
+  assert.deepEqual(sends(),[]);
+  elapsed++;wall-=14400000;tick();
+  assert.equal(timer(),'');assert.equal(button.disabled,false);
+  await f.event('resend');
+  assert.deepEqual(sends(),[['/auth/send',{email,challengeContext:'before'}]]);
+  wall+=86400000;tick();
+  assert.equal(button.disabled,true);assert.match(timer(),/ 60 /);
+  elapsed+=60000;tick();
+  assert.equal(button.disabled,false);assert.equal(sends().length,1);
+  // A refresh after the cooldown must not start a second wait on a slow phone.
+  wall=serverTime-3600000;
+  responses['/auth/pending'].resendAfterMs=0;
+  const ready=await ui({english,globals,responses,search:fresh?'?fresh=1':''});
+  assert.equal(ready.nodes.get('code-form').hidden,false);
+  assert.equal(ready.nodes.get('resend').disabled,false);
+  assert.equal(ready.nodes.get('resend-state').textContent,'');
+  assert.ok(!ready.calls.some(([p])=>p==='/auth/send'));
  });
 }
