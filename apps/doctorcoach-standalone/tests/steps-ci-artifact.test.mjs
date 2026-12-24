@@ -20,6 +20,7 @@ test('steps branch preserves local rehearsal and uploads only enumerated evidenc
  const collect=step('Collect automatic steps offline evidence (no deployment candidate)');
  assert.match(collect,/^        if: env\.STEPS_ONLY == 'true'$/m);
  assert.match(collect,/sha256sum drizzle\/010\*_steps_\*\.sql/);
+ assert.match(collect,/sha256sum drizzle\/010\*_steps_\*\.sql standalone\/steps-review-rate\/0001_rate_only\.sql/);
  assert.match(collect,/cardio-migration-preflight\.mjs rehearse/);
  assert.match(collect,/No deployable archive included/);
  assert.doesNotMatch(collect,/\btar\s|wrangler\s+deploy|\bcp\s+dist/);

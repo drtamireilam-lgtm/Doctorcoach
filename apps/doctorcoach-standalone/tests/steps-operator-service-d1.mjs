@@ -104,8 +104,10 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
  const role=(name,entrypoint,target='synthetic-operator-service')=>({name,compatibilityDate,modules:[caller],serviceBindings:{ROLE:{name:target,entrypoint}}});
  const ingressBindings={DC_DEPLOYMENT_ENV:'isolated-staging',DC_STEPS_LAB_ONLY:'true',DC_AUTH_ORIGIN:origin,DC_STEPS_BACKGROUND_API_ENABLED:'true',
   DC_STEPS_OPERATOR_SERVICE_ENABLED:'true',DC_STEPS_REVIEW_INGRESS_ENABLED:'true',STEPS_REVIEW_RATE_SECRET:Buffer.alloc(32,47).toString('base64')};
- const ingress=(name,role,enabled=true)=>({name,compatibilityDate,modules:[role==='participant'?participantIngress:operatorIngress],
-  bindings:{...ingressBindings,DC_STEPS_REVIEW_INGRESS_ENABLED:String(enabled)},d1Databases:{STEPS_REVIEW_RATE_DB:databaseId},
+ const rateDatabaseId='33333333-3333-4333-8333-333333333333'; // disposable rate-only DB, not the app/identity DB
+ assert.notEqual(rateDatabaseId,databaseId);
+ const ingress=(name,role,enabled=true,rateBinding=rateDatabaseId)=>({name,compatibilityDate,modules:[role==='participant'?participantIngress:operatorIngress],
+  bindings:{...ingressBindings,DC_STEPS_REVIEW_INGRESS_ENABLED:String(enabled)},d1Databases:{STEPS_REVIEW_RATE_DB:rateBinding},
   serviceBindings:role==='participant'?{PARTICIPANT_REVIEW:{name:'synthetic-operator-service',entrypoint:'StepsParticipantReview'}}:
    {OPERATOR_REVIEW:{name:'synthetic-operator-service',entrypoint:'StepsIndependentOperator'}}});
  // Miniflare's host-side worker proxy rejects arbitrary Origin headers.
@@ -119,8 +121,9 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
  `);
  const relay=(name,target)=>({name:'synthetic-relay-'+name,compatibilityDate,modules:[browserRelay],serviceBindings:{TARGET:target}});
  const options={d1Persist,workers:[
-  relay('browser-participant','synthetic-browser-participant'),relay('browser-operator','synthetic-browser-operator'),relay('browser-disabled','synthetic-browser-disabled'),
+  relay('browser-participant','synthetic-browser-participant'),relay('browser-operator','synthetic-browser-operator'),relay('browser-disabled','synthetic-browser-disabled'),relay('browser-misbound','synthetic-browser-misbound'),
   ingress('synthetic-browser-participant','participant'),ingress('synthetic-browser-operator','operator'),ingress('synthetic-browser-disabled','participant',false),
+  ingress('synthetic-browser-misbound','participant',true,databaseId),
   role('synthetic-participant','StepsParticipantReview'),
   role('synthetic-operator','StepsIndependentOperator'),
   role('synthetic-disabled','StepsParticipantReview','synthetic-disabled-service'),
@@ -138,6 +141,13 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
  ]};
  let mf=new Miniflare(options);
  try{
+  // Independently initialize exactly the dedicated rate-only schema. The
+  // original app D1 receives neither this table nor any role rate counters.
+  const rateDbInitial=await mf.getD1Database('STEPS_REVIEW_RATE_DB','synthetic-browser-participant');
+  await rateDbInitial.prepare(readFileSync(new URL('../standalone/steps-review-rate/0001_rate_only.sql',import.meta.url),'utf8')).run();
+  assert.equal((await rateDbInitial.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('dc_auth_limits','dc_identity_principals','activity_step_days')").first()).n,0);
+  const appDbInitial=await mf.getD1Database('DB','synthetic-operator-service');
+  assert.equal((await appDbInitial.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name='dc_steps_review_limits'").first()).n,0);
   async function call(role,path,payload){
    const worker=await mf.getWorker('synthetic-'+role);
    const response=await worker.fetch('https://synthetic.test'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
@@ -218,6 +228,12 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
   }
   const openBody={confirmed:true,platform:'healthkit'};
   assert.equal((await browser('participant',browserA,'open',openBody,{},'browser-disabled')).status,404);
+  // Even with correct flags, binding the role ingress to the application DB
+  // instead of the separately initialized rate DB must deny before role RPC.
+  assert.equal((await browser('participant',browserA,'open',openBody,{},'browser-misbound')).status,503);
+  const mainDb=await mf.getD1Database('DB','synthetic-operator-service');
+  assert.equal((await mainDb.prepare("SELECT COUNT(*) AS n FROM dc_auth_limits WHERE id>='review-' AND id<'review.'").first()).n,0);
+  assert.equal((await mainDb.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name='dc_steps_review_limits'").first()).n,0);
   assert.equal((await browser('participant',browserA,'open',openBody,{origin:'https://evil.example.test'})).status,403);
   assert.equal((await browser('participant',browserA,'open',openBody,{'sec-fetch-site':'cross-site'})).status,403);
   assert.equal((await browser('participant',browserA,'open',openBody,{cookie:'__Host-dc_session='+browserA.sid+'; __Host-dc_session='+browserB.sid})).status,401);
@@ -243,20 +259,20 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
   assert.deepEqual(burst.map(r=>r.status).sort(),[...Array(8).fill(400),429,429]);
   assert.equal((await browser('participant',browserA,'cancel',{code:invite})).status,429);
   const rateDb=await mf.getD1Database('STEPS_REVIEW_RATE_DB','synthetic-browser-participant');
-  const rateRows=(await rateDb.prepare("SELECT id,count FROM dc_auth_limits WHERE id>='review-' AND id<'review.'").all()).results;
+  const rateRows=(await rateDb.prepare("SELECT id,count FROM dc_steps_review_limits WHERE id>='review-' AND id<'review.'").all()).results;
   assert.ok(rateRows.some(r=>/^review-participant-session:[a-f0-9]{64}$/.test(r.id)&&r.count===11));
   assert.ok(rateRows.every(r=>!r.id.includes(browserA.sid)&&!r.id.includes(browserB.sid)&&!r.id.includes(operator.sid)&&!r.id.includes(invite)));
   assert.deepEqual(await counts(browserA),{pins:1,grants:0,days:0});assert.deepEqual(await counts(browserB),noData);
   // Force an exact synthetic global saturation (without flooding a provider).
   // An independent role must not be throttled; expired windows reset.
-  await rateDb.prepare("UPDATE dc_auth_limits SET count=60 WHERE id='review-participant-global'").run();
+  await rateDb.prepare("UPDATE dc_steps_review_limits SET count=60 WHERE id='review-participant-global'").run();
   assert.equal((await browser('participant',browserB,'open',{confirmed:false,platform:'health_connect'})).status,429);
   assert.equal((await browser('operator',operator,'approve',{code:'invalid',observation:browserB.observation})).status,400);
-  await rateDb.prepare("UPDATE dc_auth_limits SET window_start=? WHERE id>='review-participant-' AND id<'review-participant.'").bind(Date.now()-61000).run();
+  await rateDb.prepare("UPDATE dc_steps_review_limits SET window_start=? WHERE id>='review-participant-' AND id<'review-participant.'").bind(Date.now()-61000).run();
   assert.equal((await browser('participant',browserA,'open',{confirmed:false,platform:'healthkit'})).status,400);
-  const global=await rateDb.prepare("SELECT count FROM dc_auth_limits WHERE id='review-participant-global'").first();
+  const global=await rateDb.prepare("SELECT count FROM dc_steps_review_limits WHERE id='review-participant-global'").first();
   assert.equal(global.count,1);
-  console.log('PASS actual separate same-origin role ingress Workers: CSRF, role/owner isolation, one-use approval/cancel, strict no-store receipts, real shared D1 concurrent session/global rate limit and expiry reset, no raw session or health data.');
+  console.log('PASS actual separate same-origin role ingress Workers: CSRF, role/owner isolation, one-use approval/cancel, strict no-store receipts, real separate rate-only D1, misbound app DB denial, concurrent session/global limits and expiry reset, no raw session or health data.');
   // A previously authenticated operator cannot approve after logout.
   const postLogout=await invited(a),restartedDb=await mf.getD1Database('DB','synthetic-operator-service');
   await restartedDb.prepare('UPDATE dc_auth_sessions SET revoked_at=? WHERE id_hash=?').bind(Date.now(),await digest(operator.sid)).run();

@@ -116,12 +116,16 @@ export function stepsReviewIngress(settings:Settings){
 // Global per-role guard caps work and new bucket creation even with many fake
 // cookies. One atomic D1 statement per bucket admits at most its fixed-window
 // limit across all isolates. Separate role counters; no IP, health data, raw
-// session or enrollment code persisted. Database failure denies the request.
+// session or enrollment code persisted. The separate rate-only schema lives
+// in steps-review-rate/0001_rate_only.sql, NOT the application migrations.
+// If accidentally bound to an ordinary application DB the table is absent,
+// so the first query fails closed before role RPC or any auth counter update.
+// Deployment must still independently confirm the binding and schema ownership.
 export function stepsReviewRateLimit(db:D1Database,role:Role,secret:string,now=Date.now){
  const bytes=new TextEncoder();
  let key:Promise<CryptoKey>|undefined;
  async function bump(id:string,at:number,max:number){
-  const row=await db.prepare('INSERT INTO dc_auth_limits(id,window_start,count) VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET count=CASE WHEN window_start<=? THEN 1 ELSE MIN(count+1,?) END,window_start=CASE WHEN window_start<=? THEN ? ELSE window_start END RETURNING count')
+  const row=await db.prepare('INSERT INTO dc_steps_review_limits(id,window_start,count) VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET count=CASE WHEN window_start<=? THEN 1 ELSE MIN(count+1,?) END,window_start=CASE WHEN window_start<=? THEN ? ELSE window_start END RETURNING count')
    .bind(id,at,at-60000,max+1,at-60000,at).first<{count:number}>();
   if(!row||row.count>max)return deny(429);
  }
@@ -129,10 +133,15 @@ export function stepsReviewRateLimit(db:D1Database,role:Role,secret:string,now=D
   if(!db||typeof secret!=='string'||!/^[A-Za-z0-9+/]{43}=$/.test(secret))return deny(503);
   const raw=Uint8Array.from(atob(secret),c=>c.charCodeAt(0));
   if(raw.byteLength!==32)return deny(503);
+  // Fail closed even if someone accidentally applied the rate-only schema
+  // to the known app/identity database. This is a local schema fence, not
+  // a proof of remote database/binding identity or absence of other data.
+  const appTable=await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('dc_auth_limits','dc_identity_principals','activity_connections','activity_step_days') LIMIT 1").first<{name:string}>();
+  if(appTable)return deny(503);
   key??=crypto.subtle.importKey('raw',raw,{name:'HMAC',hash:'SHA-256'},false,['sign']);
   const at=now(),prefix='review-'+role+'-';
   await bump(prefix+'global',at,role==='participant'?60:30);
-  await db.prepare("DELETE FROM dc_auth_limits WHERE id IN (SELECT id FROM dc_auth_limits WHERE id>='review-' AND id<'review.' AND window_start<=? LIMIT 128)").bind(at-60000).run();
+  await db.prepare("DELETE FROM dc_steps_review_limits WHERE id IN (SELECT id FROM dc_steps_review_limits WHERE id>='review-' AND id<'review.' AND window_start<=? LIMIT 128)").bind(at-60000).run();
   const hash=Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',await key,bytes.encode('doctorcoach/review-session/v1/'+role+'/'+sid))),v=>v.toString(16).padStart(2,'0')).join('');
   await bump(prefix+'session:'+hash,at,role==='participant'?10:6);
  };

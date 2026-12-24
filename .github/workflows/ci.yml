@@ -255,7 +255,7 @@ jobs:
         run: |
           mkdir -p .sites-runtime/steps-ci-evidence
           git rev-parse HEAD > .sites-runtime/steps-ci-evidence/tested-commit.txt
-          sha256sum drizzle/010*_steps_*.sql > .sites-runtime/steps-ci-evidence/steps-migration-source-sha256.txt
+          sha256sum drizzle/010*_steps_*.sql standalone/steps-review-rate/0001_rate_only.sql > .sites-runtime/steps-ci-evidence/steps-migration-source-sha256.txt
           node standalone/scripts/cardio-migration-preflight.mjs rehearse > .sites-runtime/steps-ci-evidence/cardio-local-rehearsal.json
           printf '%s\n' 'Synthetic/offline CI only. Shared LAB build target is for local regression, not a steps deployment. Dedicated steps LAB resources, backup/restore, signed devices and remote migration remain unverified. No deployable archive included.' > .sites-runtime/steps-ci-evidence/README.txt
           (cd .sites-runtime/steps-ci-evidence && sha256sum tested-commit.txt steps-migration-source-sha256.txt cardio-local-rehearsal.json README.txt > SHA256SUMS && sha256sum --check SHA256SUMS)
