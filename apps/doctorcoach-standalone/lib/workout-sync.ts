@@ -60,6 +60,13 @@ export function queuedSetTime(ownerId:string,sessionId:string,entries:readonly Q
  }
  return time;
 }
+// A deliberately blank per-set target is still a known prescription.
+// Check it both when recording the prefix and when verifying it on retry.
+// Do not infer a blank from missing targets on a legacy workout.
+function knownPrefixTarget(item:SessionExercise,index:number,set:Snapshot,sharedTarget=false){
+ return sharedTarget||set.targetRpe!==null||
+  (Array.isArray(item.targetRpes)&&item.targetRpes.length===item.sets&&item.targetRpes[index]===null);
+}
 export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:Record<string,unknown>,entries:readonly QueuedSet[]=[]):QueuedSet{
  const queue=workoutBatch(ownerId,session,entries);
  if(!ownerId||session.status!=='active'||action.action!=='set'||typeof action.exerciseId!=='string'||typeof action.occurrenceId!=='string'||!Number.isInteger(action.setIndex)||Number(action.setIndex)<0)throw new TrainingError('לא ניתן לשמור את הסט במכשיר.');
@@ -85,7 +92,7 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
   const needsProof=!mixed||(sharedTarget&&target!==prefix[0]?.desired?.targetRpe);
   if(prefix.length&&needsProof&&new Set(queue.map(q=>q.key)).size===queue.length&&
      queue.every(prior=>matchQueuedSet(prior,ownerId,session)==='pending'&&prior.desired.done)&&
-     prefix.every((prior,i)=>prior.exerciseId===ctx.exerciseId&&prior.setIndex===ctx.setIndex-prefix.length+i&&(sharedTarget||prior.desired.targetRpe!==null))){
+     prefix.every((prior,i)=>prior.exerciseId===ctx.exerciseId&&prior.setIndex===ctx.setIndex-prefix.length+i&&knownPrefixTarget(item,prior.setIndex,prior.desired,sharedTarget))){
    const result=(q:QueuedSet)=>({...setDraftFields(q.desired),done:true});
    const earlier=prefix.map(result);
    const desired=earlier.pop()!;
@@ -153,8 +160,10 @@ function confirmedPrefix(q:QueuedSet,session:TrainingSession,minCount:number){
  const item=find(session,q);
  if(!item)return;
  const prefix=[...earlier,prior.desired];
- if(prefix.every((expected,i)=>validSnapshot(expected)&&expected.done&&(prior.sharedTarget===true||expected.targetRpe!==null)&&
-    same(snapshot(item,q.setIndex-prefix.length+i),expected)))return {version:prior.version,prefix};
+ const start=q.setIndex-prefix.length;
+ if(prefix.every((expected,i)=>validSnapshot(expected)&&expected.done&&
+    knownPrefixTarget(item,start+i,expected,prior.sharedTarget===true)&&
+    same(snapshot(item,start+i),expected)))return {version:prior.version,prefix};
 }
 function confirmedRound(q:QueuedSet,session:TrainingSession,acknowledged:QueuedSet[],later:QueuedSet[]){
  const intent=q.nextLoad,version=q.baseVersion;

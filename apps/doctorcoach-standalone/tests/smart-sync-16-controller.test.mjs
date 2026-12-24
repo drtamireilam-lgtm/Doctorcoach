@@ -927,8 +927,9 @@ for(const variant of ['lost receipt','second request blocked','same target','man
  assert.equal(item.results[2].actualRpe??null,null);
 });
 
-for(const mode of ['coached','self'])for(const blocked of [false,true])test('resume '+mode+' targets after '+(blocked?'second request blocked':'first receipt lost'),async t=>{
- const s=await server(t,mode==='coached'?[8,7.5,8]:8),storage=device(),render=mount(s,storage);
+for(const [mode,targets] of [['coached',[8,7.5,8]],['self',8],['coached',[null,8,8]]])
+for(const blocked of [false,true])test('resume '+mode+(targets[0]===null?' with a blank first target':'')+' targets after '+(blocked?'second request blocked':'first receipt lost'),async t=>{
+ const s=await server(t,targets),storage=device(),render=mount(s,storage);
  const read=async()=> (await s.f.training.feed(client.userId)).active;
  const start=await read();
  assert.equal(start.planMode,mode);
@@ -948,7 +949,7 @@ for(const mode of ['coached','self'])for(const blocked of [false,true])test('res
  const retry=mount(s,storage);await retry().refresh();await retry().refresh();
  const current=await read(),item=current.items[0];
  assert.equal(current.completedSets,2);assert.equal(storage.records.size,0);assert.equal(s.state.writes,2);
- assert.deepEqual([0,1,2].map(i=>training.targetRpeForSet(item,i)),mode==='coached'?[8,7.5,8]:[8,8,8]);
+ assert.deepEqual([0,1,2].map(i=>training.targetRpeForSet(item,i)),Array.isArray(targets)?targets:[8,8,8]);
  assert.deepEqual(item.results.map(r=>[r.weight,r.weightSource,r.actualRpe??null]),[[100,'manual',6],[96.375,'manual',6],[100,'automatic',null]]);
 });
 

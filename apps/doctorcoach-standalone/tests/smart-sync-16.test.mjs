@@ -450,3 +450,39 @@ test('same-length replay receipt with a duplicated exercise stops before the nex
  const rows=retry.session.items[0].results;
  assert.deepEqual([rows[0].actualRpe,rows[0].weight,rows[1].weight,rows[1].weightSource],[9,97.5,94.25,'manual']);
 });
+
+for(const blank of [0,1])test('replay after a prescribed blank target at index '+blank+' verifies the whole prefix',async()=>{
+ const targets=[8,8,8,8];
+ targets[blank]=null;
+ const start={...session,planMode:'coached',programId:'program',plannedSets:4,items:[{
+  ...item,sets:4,targetRpe:8,targetRpes:targets,results:[...item.results,{...item.results[0]}]
+ }]};
+ const queue=[];
+ for(const index of [0,1,2]){
+  const edit=action(index,{targetRpe:targets[index],weight:100,actualRpe:index===2?6:8,autoNextLoad:true,step:2.5});
+  queue.push(prepareQueuedSet('owner',start,edit,queue));
+ }
+ for(const variant of ['fresh','lost reply','removed','changed effort','filled blank','missing array','short array','other revision','manual']){
+  let server=structuredClone(start);
+  if(variant!=='fresh')for(const q of queue.slice(0,2))server=apply(server,queuedSetPayload(q,server));
+  const row=server.items[0];
+  if(variant==='changed effort')row.results[blank].actualRpe=9;
+  if(variant==='filled blank')row.targetRpes[blank]=7;
+  if(variant==='missing array')delete row.targetRpes;
+  if(variant==='short array')row.targetRpes.pop();
+  if(variant==='other revision')server.version++;
+  if(variant==='manual')row.results[3]={...row.results[3],weightSource:'manual',weight:94.25};
+  const entries=variant==='fresh'?queue:variant==='lost reply'?queue.slice(1):queue.slice(2);
+  const writes=[];
+  const result=await reconcileWorkoutQueue('owner',server,[],entries,async payload=>{
+   writes.push([payload.setIndex,payload.autoNextLoad]);
+   assert.equal('predecessor' in payload,false);
+   server=apply(server,payload);
+   return server;
+  },async()=>true);
+  assert.equal(result.error,null,variant);
+  assert.equal(result.remaining.length,0,variant);
+  const expected=variant==='fresh'?[[0,false],[1,false],[2,true]]:[[2,['lost reply','removed'].includes(variant)]];
+  assert.deepEqual(writes,expected,variant);
+ }
+});
