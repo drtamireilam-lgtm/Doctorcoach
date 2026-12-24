@@ -127,6 +127,9 @@ export function stepsReviewIngress(settings:Settings){
 // both in-memory SQLite and disposable D1. A migration/DDL change needs an
 // explicitly reviewed new fingerprint, not a fallback to object names.
 const rateDefinitionHash='a2b551c4b9900919d18291253a7b38d9a7aa3f5520bf5bad0b21082e71e1e025';
+// Exact stored provider definition observed on the dedicated remote rate D1
+// via Cloudflare REST, not a blanket exemption for provider-prefixed tables.
+const remoteRateMetadataDefinition="CREATE TABLE _cf_KV (\n        key TEXT PRIMARY KEY,\n        value BLOB\n      ) WITHOUT ROWID";
 export function stepsReviewRateLimit(db:D1Database,role:Role,secret:string,now=Date.now){
  const bytes=new TextEncoder();
  let key:Promise<CryptoKey>|undefined;
@@ -143,7 +146,8 @@ export function stepsReviewRateLimit(db:D1Database,role:Role,secret:string,now=D
   // (not a list of known app tables) prevents writes when the rate schema
   // is mistakenly installed alongside an unfamiliar tenant table, view,
   // index or trigger. _cf_METADATA is the exact internal table observed in
-  // the disposable D1 runtime; never allow arbitrary _cf_* or sqlite_* names.
+  // the disposable D1 runtime. The remote REST schema exposed _cf_KV
+  // with this exact stored definition. Never allow arbitrary _cf_* or sqlite_* names.
   // Also verify the exact stored table definition, including its CHECKs and
   // column set, before any write. This is not defense against a concurrent
   // privileged DDL writer or proof of remote DB identity/ownership.
@@ -153,9 +157,10 @@ export function stepsReviewRateLimit(db:D1Database,role:Role,secret:string,now=D
     AND NOT EXISTS (SELECT 1 FROM sqlite_master WHERE NOT (
       (type='table' AND name='dc_steps_review_limits' AND tbl_name='dc_steps_review_limits')
       OR (type='table' AND name='_cf_METADATA' AND tbl_name='_cf_METADATA')
+      OR (type='table' AND name='_cf_KV' AND tbl_name='_cf_KV' AND sql=?)
       OR (type='index' AND name='sqlite_autoindex_dc_steps_review_limits_1' AND tbl_name='dc_steps_review_limits' AND sql IS NULL)
     )) THEN 1 ELSE 0 END AS ready,
-    (SELECT sql FROM sqlite_master WHERE type='table' AND name='dc_steps_review_limits' AND tbl_name='dc_steps_review_limits') AS definition`).first<{ready:number;definition:string|null}>();
+    (SELECT sql FROM sqlite_master WHERE type='table' AND name='dc_steps_review_limits' AND tbl_name='dc_steps_review_limits') AS definition`).bind(remoteRateMetadataDefinition).first<{ready:number;definition:string|null}>();
   if(schema?.ready!==1||typeof schema.definition!=='string')return deny(503);
   const definitionHash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes.encode(schema.definition))),v=>v.toString(16).padStart(2,'0')).join('');
   if(definitionHash!==rateDefinitionHash)return deny(503);

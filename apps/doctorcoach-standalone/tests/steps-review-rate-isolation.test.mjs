@@ -140,3 +140,33 @@ test('rate-only schema rejects raw sensitive identifiers and out-of-range counte
   assert.throws(()=>put.run('review-participant-global',-1,1));
  }finally{sqlite.close();}
 });
+
+// Exact provider-owned DDL observed using the Cloudflare REST schema API on
+// the newly created dedicated steps rate D1, not a fabricated app table.
+const observedRemoteMetadata="CREATE TABLE _cf_KV (\n        key TEXT PRIMARY KEY,\n        value BLOB\n      ) WITHOUT ROWID";
+test('exact observed remote provider metadata does not block the canonical rate-only schema',async()=>{
+ const {db,sqlite}=fixture(observedRemoteMetadata+';'+rateSchema);
+ try{
+  const calls=[];
+  assert.equal((await handler(db,calls)(post())).status,200);
+  assert.deepEqual(calls,['rpc']);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM _cf_KV').get().n,0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM dc_steps_review_limits').get().n,2);
+ }finally{sqlite.close();}
+});
+test('lookalike remote metadata definitions or additional provider-prefixed tables deny review',async()=>{
+ for(const ddl of [
+  'CREATE TABLE _cf_KV (synthetic TEXT)',
+  observedRemoteMetadata.replace('value BLOB','value TEXT'),
+  observedRemoteMetadata.replace('value BLOB','value BLOB, synthetic TEXT'),
+  observedRemoteMetadata+'; CREATE TABLE _cf_unexpected (synthetic INTEGER)',
+ ]){
+  const {db,sqlite}=fixture(ddl+';'+rateSchema);
+  try{
+   const calls=[];
+   assert.equal((await handler(db,calls)(post())).status,503,ddl);
+   assert.deepEqual(calls,[]);
+   assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM dc_steps_review_limits').get().n,0);
+  }finally{sqlite.close();}
+ }
+});
