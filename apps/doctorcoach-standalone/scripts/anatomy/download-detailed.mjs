@@ -5,13 +5,31 @@ import {sourceUrl,sourceSha} from './detailed-asset.mjs';
 const maxBytes=16*1024*1024;
 const transientCodes=new Set(['ECONNRESET','ETIMEDOUT','EAI_AGAIN','UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET']);
 
+const transientStatuses=new Set([502,503,504]);
+function retryAfterMs(value){
+ if(!value)return 0;
+ if(/^\d+$/.test(value))return Number(value)*1000;
+ const until=Date.parse(value);
+ return Number.isFinite(until)?Math.max(0,until-Date.now()):0;
+}
+
 export async function downloadDetailedSource(fetchSource=fetch){
  // All requests, body reads and backoff share the original build deadline.
- const signal=AbortSignal.timeout(90000);
+ const budgetMs=90000;
+ const deadline=Date.now()+budgetMs;
+ const signal=AbortSignal.timeout(budgetMs);
  for(let attempt=1;;attempt++){
+  let retryStatus,requestedDelay=0;
   try{
    const response=await fetchSource(sourceUrl,{signal});
-   if(!response.ok)throw Error('Unable to obtain pinned detailed anatomy asset (HTTP '+response.status+')');
+   if(!response.ok){
+    void response.body?.cancel().catch(()=>{});
+    if(transientStatuses.has(response.status)){
+     requestedDelay=retryAfterMs(response.headers.get('retry-after'));
+     retryStatus='HTTP '+response.status;
+    }
+    throw Error('Unable to obtain pinned detailed anatomy asset (HTTP '+response.status+')');
+   }
    if(Number(response.headers.get('content-length'))>maxBytes)throw Error('Detailed source exceeds budget');
    const source=Buffer.from(await response.arrayBuffer());
    if(source.length>maxBytes)throw Error('Detailed source exceeds budget');
@@ -19,9 +37,10 @@ export async function downloadDetailedSource(fetchSource=fetch){
    return source;
   }catch(error){
    const code=error?.cause?.code??error?.code;
-   if(signal.aborted||attempt>=3||!transientCodes.has(code))throw error;
-   console.warn('Detailed anatomy download interrupted ('+code+'), retrying '+(attempt+1)+'/3');
-   await delay(500*attempt,undefined,{signal});
+   const waitMs=Math.max(500*attempt,requestedDelay);
+   if(signal.aborted||attempt>=3||(!retryStatus&&!transientCodes.has(code))||Date.now()+waitMs>=deadline)throw error;
+   console.warn('Detailed anatomy download interrupted ('+(retryStatus??code)+'), retrying '+(attempt+1)+'/3');
+   await delay(waitMs,undefined,{signal});
   }
  }
 }
