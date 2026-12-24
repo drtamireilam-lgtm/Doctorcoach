@@ -2,6 +2,7 @@
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {ACTIVITY_SOURCE_READ_CONFLICT,INVALID_LOCAL_DAY_WINDOW,type ActivityFeed} from '../lib/activity';
 import {invalidateNativeActivity,nativeActivityObservation,nativeActivityRequest,nativeActivityTransport} from '../lib/native-activity-client';
+import {createActivityRecoveryQueue} from '../lib/activity-recovery-queue';
 import {useLanguage} from './language-provider';
 
 const subscribeNativeAvailability=()=>()=>{};
@@ -29,7 +30,9 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
  const [feed,setFeed]=useState<ActivityFeed|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[nativeState,setNativeState]=useState(''),[consentScope,setConsentScope]=useState<string|null>(null);
  const nativeAvailable=useSyncExternalStore(subscribeNativeAvailability,()=>!!nativeActivityTransport(),()=>false);
  const current=useRef<ActivityFeed|null>(null),alive=useRef(true),lock=useRef(false),abort=useRef<AbortController|null>(null);
+ const recovery=useRef<ReturnType<typeof createActivityRecoveryQueue>|null>(null);
  const clearScope=useCallback(()=>{
+  recovery.current?.cancel();
   const previous=current.current;current.current=null;setFeed(null);setConsentScope(null);setNativeState('');
   if(previous&&!clientId)invalidateScope(previous.accountScope);
  },[clientId]);
@@ -64,7 +67,8 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
   lock.current=true;setBusy(true);setError('');const controller=new AbortController();abort.current=controller;return controller;
  },[]);
  const finish=useCallback((controller:AbortController)=>{
-  if(abort.current!==controller)return;abort.current=null;lock.current=false;if(alive.current)setBusy(false);
+  if(abort.current!==controller)return;abort.current=null;lock.current=false;
+  if(alive.current){setBusy(false);recovery.current?.settled();}
  },[]);
  const reload=useCallback(async()=>{
   if(clientId&&(document.visibilityState!=='visible'||navigator.onLine===false)){suspendSharedView();return;}
@@ -125,16 +129,23 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
  // payload is persisted in the browser, and the normal scope/revision gates
  // still apply. OS/network events are best effort; the timer is a fallback.
  useEffect(()=>{
-  const open=()=>{
-   if(document.visibilityState!=='visible'||clientId&&navigator.onLine===false){suspendSharedView();return;}
+  const visibleOnline=()=>document.visibilityState==='visible'&&navigator.onLine!==false;
+  const queue=createActivityRecoveryQueue(()=>alive.current&&!lock.current&&visibleOnline(),()=>{
    const connection=current.current?.connection;
    // Coach/PWA/disconnected views cannot read the OS, but still revalidate
    // access on return and connectivity recovery instead of retaining stale data.
    if(clientId||!nativeActivityTransport()||!connection||connection.status==='disconnected')void reload();
    else void synchronize();
+  });
+  recovery.current=queue;
+  const open=()=>{
+   if(!visibleOnline()){suspendSharedView();return;}
+   // Online/visible recovery while a request owns the lock is not lost.
+   // The exact request's settlement drains at most one pending refresh.
+   queue.request();
   };
   const timer=setInterval(open,300000);document.addEventListener('visibilitychange',open);window.addEventListener('online',open);window.addEventListener('offline',suspendSharedView);
-  return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',open);window.removeEventListener('online',open);window.removeEventListener('offline',suspendSharedView);};
+  return()=>{queue.cancel();if(recovery.current===queue)recovery.current=null;clearInterval(timer);document.removeEventListener('visibilitychange',open);window.removeEventListener('online',open);window.removeEventListener('offline',suspendSharedView);};
  },[clientId,reload,synchronize,suspendSharedView]);
  const status=!clientId&&feed&&feed.collectionAllowed!==true?'collection-paused':nativeState&&nativeState!=='ok'?nativeState:feed?.connection?.status??'not_connected',label=clientId&&!feed?t('גישה לצעדים משותפים אינה מאומתת כרגע','Shared step access is not currently verified'):nativeLabels[status]?.[en?1:0]??status,steps=feed?.summary.today??null,target=feed?.goal?.dailyTarget??null;
  const display=(n:number|null)=>n===null?'—':new Intl.NumberFormat(en?'en-US':'he-IL').format(n);

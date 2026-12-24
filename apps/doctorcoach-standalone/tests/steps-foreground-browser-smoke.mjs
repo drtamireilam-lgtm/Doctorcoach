@@ -121,6 +121,67 @@ try{
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();
   console.log('Synthetic foreground browser + D1 passed: '+scenario.id);
  }
+ // Recovery can arrive *before* an interrupted sync settles. Hold the first
+ // POST open while sending several visibility/online events. The app must
+ // subsequently read again, not replay the captured payload or increment a
+ // revision twice. Withdrawal of collection consent must stop the fresh read.
+ for(const platform of ['healthkit','health_connect'])for(const revoked of [false,true]){
+  const label=platform+'-'+(revoked?'revoked':'retry');
+  const user={userId:'synthetic-inflight-online-'+label,email:label+'@example.test'};
+  const day=osDay(platform,123);await grantConsent(user);
+  const c=(await store.mutate(user,{action:'connect',accountScope:user.userId,consent:true,platform,timezone:day.timezone})).connection;
+  const before=await store.mutate(user,{action:'sync',accountScope:user.userId,connectionId:c.id,generation:c.generation,revision:1,timezone:day.timezone,days:[day]});
+  const context=await browser.newContext(),page=await context.newPage(),posts=[],errors=[];
+  page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(12000);
+  let arrived,release;const firstPost=new Promise(resolve=>{arrived=resolve;}),hold=new Promise(resolve=>{release=resolve;});
+  await page.addInitScript(({platform,day})=>{
+   window.syntheticReads=0;
+   const send=raw=>{const request=typeof raw==='string'?JSON.parse(raw):raw;
+    if(!['bind','sync'].includes(request.command))return;
+    const reads=request.command==='sync'?++window.syntheticReads:0;
+    const detail={requestId:request.requestId,accountScope:request.accountScope,platform,status:reads?'ok':'available',...(reads?{days:[{...day,steps:reads===1?80:93,observedAt:'2026-10-26T00:0'+Math.min(reads,9)+':00.000Z'}]}:{})};
+    queueMicrotask(()=>window.dispatchEvent(new CustomEvent('doctorcoach:native-result',{detail})));
+   };
+   if(platform==='healthkit')window.webkit={messageHandlers:{doctorcoach:{postMessage:send}}};else window.doctorcoach={postMessage:send};
+  },{platform,day});
+  await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.fallback():route.abort());
+  await page.route(origin+'/api/activity',async route=>{
+   let result,code=200;
+   try{
+    if(route.request().method()==='POST'){
+     const body=route.request().postDataJSON();posts.push(body);
+     if(posts.length===1){arrived();await hold;code=503;result={error:'Synthetic in-flight connection interruption'};}
+     else result=await store.mutateForeground(user,body);
+    }else result=await store.foregroundFeed(user);
+   }catch(e){code=e.status??500;result={error:e.message};}
+   await route.fulfill({status:code,contentType:'application/json',body:JSON.stringify(result)});
+  });
+  try{
+   await page.goto(origin+'/?lang=en');
+   await expect.poll(()=>posts.length,{timeout:12000}).toBe(1);await firstPost;
+   await page.evaluate(()=>{for(let i=0;i<4;i++){window.dispatchEvent(new Event('online'));document.dispatchEvent(new Event('visibilitychange'));}});
+   assert.equal(await page.evaluate(()=>window.syntheticReads),1);
+   if(revoked)await db.prepare("UPDATE user_consents SET accepted=0 WHERE user_id=? AND consent_id='health'").bind(user.userId).run();
+   release();
+   if(revoked){
+    await expect(page.getByText('Step collection paused. Update the app consents in My File. Previous data is retained.')).toBeVisible({timeout:12000});
+    assert.equal(await page.evaluate(()=>window.syntheticReads),1);assert.equal(posts.length,1);
+    assert.deepEqual(await store.feed(user),before);
+   }else{
+    await expect.poll(async()=> (await store.feed(user)).connection.revision,{timeout:12000}).toBe(before.connection.revision+1);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await page.locator('.activity-settings summary').click();
+    await expect(page.getByRole('button',{name:'Sync now',exact:true})).toBeEnabled();
+    const after=await store.feed(user);
+    assert.equal(await page.evaluate(()=>window.syntheticReads),2);assert.equal(posts.length,2);
+    assert.equal(posts[0].days[0].steps,80);assert.equal(posts[1].days[0].steps,93);
+    assert.equal(posts[0].revision,posts[1].revision);
+    assert.equal(after.days.length,1);assert.equal(after.days[0].steps,93);
+   }
+   assert.deepEqual(errors,[]);
+   console.log('Synthetic in-flight recovery browser + D1 passed: '+label);
+  }finally{release();await context.close();}
+ }
  // The same mounted page can observe a different authenticated account or
  // an expired session. Consent, draft preferences and prior private data
  // must not carry over, even when both goals have the same version.
