@@ -486,3 +486,35 @@ for(const blank of [0,1])test('replay after a prescribed blank target at index '
   assert.deepEqual(writes,expected,variant);
  }
 });
+
+test('alternating exercises: a later first target can be cleared on retry only with an intact prefix',async()=>{
+ const blank={...item,targetRpe:null};
+ const start={...session,items:[blank,{...blank,occurrenceId:'extra'}]};
+ const queue=[];
+ for(const [occurrenceId,index,targetRpe,weight] of [['slot',0,null,100],['extra',0,7,60],['slot',1,8,100],['slot',2,null,96.375]]){
+  queue.push(prepareQueuedSet('owner',start,action(index,{occurrenceId,targetRpe,weight}),queue));
+ }
+ assert.deepEqual(localWorkoutView(start,'owner',queue).items[0].targetRpes,[null,8,null]);
+ const [a,b,c,d]=queue;
+ let partial=start;
+ for(const edit of [a,b,c])partial=apply(partial,queuedSetPayload(edit,partial));
+ // The server expands the first nonblank target to unfinished sets only.
+ partial.items[0].targetRpe=8;partial.items[0].targetRpes=[null,8,8];
+ partial.items[1].targetRpe=7;
+ assert.equal(matchQueuedSet(d,'owner',partial),'pending');
+ assert.deepEqual(localWorkoutView(partial,'owner',[d]).items[0].targetRpes,[null,8,null]);
+ assert.equal(matchQueuedSet({...d,predecessor:undefined},'owner',partial),'conflict');
+ assert.equal(matchQueuedSet(d,'owner',{...partial,version:partial.version+1}),'conflict');
+ const changed=structuredClone(partial);
+ changed.items[1].results[0].actualRpe=9;
+ assert.equal(matchQueuedSet(d,'owner',changed),'conflict');
+ const writes=[];
+ const replay=await reconcileWorkoutQueue('owner',partial,[],[c,d],async payload=>{
+  writes.push([payload.setIndex,payload.targetRpe,payload.weight]);
+  const next=apply(partial,payload);
+  next.items[0].targetRpes=[null,8,payload.targetRpe];
+  return next;
+ },async()=>true);
+ assert.deepEqual(writes,[[2,null,96.375]]);
+ assert.equal(replay.error,null);assert.equal(replay.remaining.length,0);
+});

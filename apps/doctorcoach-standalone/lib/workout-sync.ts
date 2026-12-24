@@ -67,6 +67,10 @@ function knownPrefixTarget(item:SessionExercise,index:number,set:Snapshot,shared
  return sharedTarget||set.targetRpe!==null||
   (Array.isArray(item.targetRpes)&&item.targetRpes.length===item.sets&&item.targetRpes[index]===null);
 }
+// A blank set leaves the shared target unset until the first nonblank edit.
+function firstQueuedTarget(rows:readonly QueuedSet[]){
+ return rows.find(q=>q.desired?.targetRpe!=null)?.desired.targetRpe??null;
+}
 export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:Record<string,unknown>,entries:readonly QueuedSet[]=[]):QueuedSet{
  const queue=workoutBatch(ownerId,session,entries);
  if(!ownerId||session.status!=='active'||action.action!=='set'||typeof action.exerciseId!=='string'||typeof action.occurrenceId!=='string'||!Number.isInteger(action.setIndex)||Number(action.setIndex)<0)throw new TrainingError('לא ניתן לשמור את הסט במכשיר.');
@@ -89,7 +93,7 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  if((nextLoad||sharedTarget)&&ctx.setIndex>0&&queue.length){
   const prefix=queue.filter(q=>q.occurrenceId===ctx.occurrenceId).sort(replayOrder);
   const mixed=prefix.length!==queue.length;
-  const needsProof=!mixed||(sharedTarget&&target!==prefix[0]?.desired?.targetRpe);
+  const needsProof=!mixed||(sharedTarget&&target!==firstQueuedTarget(prefix));
   if(prefix.length&&needsProof&&new Set(queue.map(q=>q.key)).size===queue.length&&
      queue.every(prior=>matchQueuedSet(prior,ownerId,session)==='pending'&&prior.desired.done)&&
      prefix.every((prior,i)=>prior.exerciseId===ctx.exerciseId&&prior.setIndex===ctx.setIndex-prefix.length+i&&knownPrefixTarget(item,prior.setIndex,prior.desired,sharedTarget))){
@@ -273,7 +277,7 @@ export function localWorkoutView(session:TrainingSession|null,owner:string|undef
  const items=session.items.map(item=>{
   const selected=pending.filter(q=>q.exerciseId===item.exerciseId&&q.occurrenceId===exerciseOccurrenceKey(item));if(!selected.length)return item;
   const initial=session.planMode!=='coached'&&!item.targetRpes&&item.targetRpe==null
-   ?selected.find(q=>q.desired.targetRpe!==null)?.desired.targetRpe:undefined;
+   ?firstQueuedTarget(selected):undefined;
   const targets=Array.from({length:item.sets},(_,i)=>{
    const queued=selected.find(q=>q.setIndex===i);
    if(queued)return queued.desired.targetRpe;

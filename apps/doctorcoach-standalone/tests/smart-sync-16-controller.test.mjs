@@ -2982,3 +2982,49 @@ test('a workout start requires a complete receipt for the reported pain score',a
  assert.equal((await render().start(requestId,3,'1')).id,requestId);
  assert.equal(render().feed.active.before,3);
 });
+
+for(const interruption of ['lost response','blocked last request']){
+ test('clearing a late shared target after alternating offline exercises: '+interruption,async t=>{
+  const extra={...training.defaultPrescription('goblet'),sets:1,reps:8,weight:12,targetRpe:7,occurrenceId:'extra'};
+  const s=await server(t,null,extra),storage=device(),render=mount(s,storage);
+  await render().refresh();
+  const id=render().feed.active.id;
+  s.state.offline=true;await render().refresh();
+  const edits=[
+   {...action(0,100),targetRpe:null},
+   {...action(0,60),exerciseId:'goblet',occurrenceId:'extra',targetRpe:7},
+   action(1,100),
+   {...action(2,96.375),targetRpe:null,actualRpe:9.5}
+  ];
+  for(const edit of edits)await render().patch(edit);
+  assert.equal(storage.records.size,4);assert.equal(s.state.writes,0);
+  orderMixedEdits(storage);
+  s.state.offline=false;
+  const lost=interruption==='lost response';
+  const interrupted=mount({...s,fetch:(url,init)=>{
+   if(init.method==='PATCH'){
+    const {setIndex}=JSON.parse(init.body);
+    if(lost&&setIndex===1)s.state.loseResponse=true;
+    if(!lost&&setIndex===2)throw Error('offline again');
+   }
+   return s.fetch(url,init);
+  }},storage);
+  await interrupted().refresh();
+  const partial=(await s.f.training.feed(client.userId)).active;
+  assert.deepEqual(partial.items.find(i=>i.exerciseId==='bench').targetRpes,[null,8,8]);
+  assert.equal(s.state.writes,3);assert.equal(storage.records.size,lost?2:1);
+  const retry=mount(s,storage);
+  await retry().refresh();await retry().refresh();
+  assert.equal(storage.records.size,0);assert.equal(s.state.writes,4);
+  assert.equal((await retry().patch({action:'finish',after:0})).status,'completed');
+  const reopened=mount(s,storage);await reopened().refresh();
+  const {active,history}=reopened().feed;
+  assert.equal(active,null);assert.equal(history.length,1);assert.equal(history[0].id,id);
+  assert.equal(history[0].completedSets,4);assert.equal(s.state.writes,5);
+  const bench=history[0].items.find(i=>i.exerciseId==='bench');
+  assert.deepEqual(Array.from(bench.targetRpes),[null,8,null]);
+  assert.deepEqual(Array.from(bench.results,r=>[r.weight,r.weightSource,r.actualRpe]),
+   [[100,'manual',7],[100,'manual',7],[96.375,'manual',9.5]]);
+  assert.equal(history[0].items.find(i=>i.exerciseId==='goblet').targetRpe,7);
+ });
+}
