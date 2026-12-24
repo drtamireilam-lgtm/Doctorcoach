@@ -32,6 +32,10 @@ jobs:
           node-version: '24'
       - name: Test disabled-build artifact verifier (synthetic fixtures)
         run: python3 mobile/tests/verify-disabled-steps-build.py test
+      - name: Test and verify Android backup exclusion policy
+        run: |
+          python3 mobile/tests/verify-android-steps-backup.py test
+          python3 mobile/tests/verify-android-steps-backup.py source mobile/android/app/src/main
       - name: Execute native contract tests
         run: node --experimental-strip-types --test --test-isolation=none mobile/tests/*.test.mjs
   ios:
@@ -237,6 +241,8 @@ jobs:
             "$RUNNER_TEMP/steps-default-apk-permissions.txt" \
             app/build/generated/source/buildConfig/debug/com/doctorcoach/mobile/BuildConfig.java \
             --application-id "$RUNNER_TEMP/steps-default-apk-id.txt"
+          python3 ../tests/verify-android-steps-backup.py apk app/build/outputs/apk/debug/app-debug.apk \
+            --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2"
       - name: Compile permission-only LAB Android APK
         working-directory: mobile/android
         run: |
@@ -248,6 +254,8 @@ jobs:
             "$RUNNER_TEMP/steps-lab-apk-permissions.txt" \
             app/build/generated/source/buildConfig/debug/com/doctorcoach/mobile/BuildConfig.java \
             --application-id "$RUNNER_TEMP/steps-lab-apk-id.txt" --permission-only
+          python3 ../tests/verify-android-steps-backup.py apk app/build/outputs/apk/debug/app-debug.apk \
+            --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2"
       - name: Compile separate Steps LAB APK (all activation gates OFF)
         working-directory: mobile/android
         run: |
@@ -259,6 +267,8 @@ jobs:
             "$RUNNER_TEMP/steps-full-lab-apk-permissions.txt" \
             app/build/generated/source/buildConfig/debug/com/doctorcoach/mobile/BuildConfig.java \
             --application-id "$RUNNER_TEMP/steps-full-lab-apk-id.txt" --steps-lab
+          python3 ../tests/verify-android-steps-backup.py apk app/build/outputs/apk/debug/app-debug.apk \
+            --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2"
       - name: Conflicting Android LAB properties are rejected before build
         working-directory: mobile/android
         run: |
@@ -278,6 +288,8 @@ jobs:
             "$RUNNER_TEMP/steps-release-apk-permissions.txt" \
             app/build/generated/source/buildConfig/release/com/doctorcoach/mobile/BuildConfig.java \
             --application-id "$RUNNER_TEMP/steps-release-apk-id.txt"
+          python3 ../tests/verify-android-steps-backup.py apk app/build/outputs/apk/release/app-release-unsigned.apk \
+            --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2"
       - name: Release artifact remains isolated even with full Steps LAB property
         working-directory: mobile/android
         run: |
@@ -289,6 +301,8 @@ jobs:
             "$RUNNER_TEMP/steps-full-lab-release-permissions.txt" \
             app/build/generated/source/buildConfig/release/com/doctorcoach/mobile/BuildConfig.java \
             --application-id "$RUNNER_TEMP/steps-full-lab-release-id.txt"
+          python3 ../tests/verify-android-steps-backup.py apk app/build/outputs/apk/release/app-release-unsigned.apk \
+            --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2"
       - name: JVM synthetic bounded captured reads
         working-directory: mobile/android
         run: gradle --no-daemon :app:testDebugUnitTest --tests com.doctorcoach.mobile.StepsBoundedReadTest --tests com.doctorcoach.mobile.StepsBackgroundPermissionProbeTest

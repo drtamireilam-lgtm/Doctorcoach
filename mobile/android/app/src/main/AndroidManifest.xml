@@ -2,7 +2,11 @@
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.health.READ_STEPS"/>
  <queries><package android:name="com.google.android.apps.healthdata"/></queries>
- <application android:label="DoctorCoach" android:usesCleartextTraffic="false" android:allowBackup="false" android:supportsRtl="true">
+ <!-- Some OEMs permit Android 12+ device-to-device transfer despite
+      allowBackup=false. Exclude all app-owned backup domains explicitly. -->
+ <application android:label="DoctorCoach" android:usesCleartextTraffic="false"
+    android:allowBackup="false" android:fullBackupContent="@xml/steps_no_backup_legacy"
+    android:dataExtractionRules="@xml/steps_no_backup_rules" android:supportsRtl="true">
   <service android:name=".StepsWakeJobService" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
   <activity android:name=".MainActivity" android:exported="true">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
