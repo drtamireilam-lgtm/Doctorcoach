@@ -518,3 +518,34 @@ test('alternating exercises: a later first target can be cleared on retry only w
  assert.deepEqual(writes,[[2,null,96.375]]);
  assert.equal(replay.error,null);assert.equal(replay.remaining.length,0);
 });
+
+test('introducing the first RPE target after a mixed offline round preserves the load request on retry',async()=>{
+ const start={...session,items:[{...item,targetRpe:null},{...item,occurrenceId:'extra',targetRpe:7}]};
+ const queue=[];
+ for(const edit of [action(0,{targetRpe:null}),action(0,{occurrenceId:'extra',targetRpe:7}),
+  action(1,{weight:100,targetRpe:8,actualRpe:6,autoNextLoad:true,step:2.5})]){
+  queue.push(prepareQueuedSet('owner',start,edit,queue));
+ }
+ assert.deepEqual(localWorkoutView(start,'owner',queue).items[0].targetRpes,[null,8,8]);
+ for(const variant of ['fresh','lost receipt','blocked request','changed prior','revision jump','manual','pain']){
+  let server=structuredClone(start);
+  if(variant!=='fresh')for(const q of queue.slice(0,2))server=apply(server,queuedSetPayload(q,server));
+  if(variant==='changed prior')server.items[0].results[0].actualRpe=9;
+  if(variant==='revision jump')server.version++;
+  if(variant==='manual')server.items[0].results[2]={...server.items[0].results[2],weight:94.375,weightSource:'manual'};
+  if(variant==='pain')server.items[1].results[0].painDuring=2;
+  const entries=variant==='fresh'?queue:variant==='lost receipt'?queue.slice(1):queue.slice(2);
+  const requests=[];
+  const replay=await reconcileWorkoutQueue('owner',server,[],entries,async payload=>{
+   server=apply(server,payload);
+   if(payload.setIndex===1){
+    requests.push([payload.autoNextLoad,payload.step]);
+    server.items[0].targetRpe=8;server.items[0].targetRpes=[null,8,8];
+   }
+   return server;
+  },async()=>true);
+  assert.equal(replay.error,null);assert.equal(replay.remaining.length,0);
+  const adjust=['fresh','lost receipt','blocked request'].includes(variant);
+  assert.deepEqual(requests,[[adjust,adjust?2.5:undefined]],variant);
+ }
+});

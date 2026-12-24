@@ -3028,3 +3028,40 @@ for(const interruption of ['lost response','blocked last request']){
   assert.equal(history[0].items.find(i=>i.exerciseId==='goblet').targetRpe,7);
  });
 }
+
+for(const [scenario,actualRpe,expected] of [
+ ['uninterrupted',6,105],['lost response',6,105],['blocked request',9,97.5],['manual',6,94.375]
+]){
+ test('first bench target entered after another offline exercise: '+scenario,async t=>{
+  const extra={...training.defaultPrescription('goblet'),sets:1,reps:8,weight:12,targetRpe:7,occurrenceId:'extra'};
+  const s=await server(t,null,extra),storage=device(),render=mount(s,storage);
+  await render().refresh();
+  if(scenario==='manual')await render().patch({...action(2,94.375),targetRpe:null,actualRpe:null,done:false});
+  const initial=s.state.writes;
+  s.state.offline=true;await render().refresh();
+  await render().patch({...action(0,100),targetRpe:null,actualRpe:8});
+  await render().patch({...action(0,20),exerciseId:'goblet',occurrenceId:'extra',targetRpe:7});
+  await render().patch({...action(1,100),actualRpe,autoNextLoad:true,step:2.5});
+  assert.equal(storage.records.size,3);orderMixedEdits(storage);
+  s.state.offline=false;
+  const reconnect=mount({...s,fetch:(url,init)=>{
+   if(init.method==='PATCH'){
+    const edit=JSON.parse(init.body);
+    if(scenario==='blocked request'&&edit.setIndex===1)throw Error('offline again');
+    if(edit.exerciseId==='goblet'&&['lost response','manual'].includes(scenario))s.state.loseResponse=true;
+   }
+   return s.fetch(url,init);
+  }},storage);
+  await reconnect().refresh();
+  assert.equal(storage.records.size,scenario==='uninterrupted'?0:scenario==='blocked request'?1:2);
+  await mount(s,storage)().refresh();
+  const reopened=mount(s,storage);await reopened().refresh();
+  const {items,completedSets}=reopened().feed.active;
+  assert.equal(storage.records.size,0);assert.equal(s.state.writes-initial,3);assert.equal(completedSets,3);
+  const bench=items.find(i=>i.exerciseId==='bench'),next=bench.results[2];
+  assert.deepEqual(Array.from(bench.targetRpes),[null,8,8]);
+  assert.equal(bench.results[1].actualRpe,actualRpe);
+  assert.equal(next.weight,expected);assert.equal(next.weightSource,scenario==='manual'?'manual':'automatic');
+  assert.equal(next.done,false);assert.equal(next.actualRpe??null,null);
+ });
+}

@@ -93,7 +93,10 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  if((nextLoad||sharedTarget)&&ctx.setIndex>0&&queue.length){
   const prefix=queue.filter(q=>q.occurrenceId===ctx.occurrenceId).sort(replayOrder);
   const mixed=prefix.length!==queue.length;
-  const needsProof=!mixed||(sharedTarget&&target!==firstQueuedTarget(prefix));
+  // A new target cannot conflict with a default that was never set.
+  // Keep the mixed round receipts for load recovery in that case.
+  const inherited=sharedTarget?firstQueuedTarget(prefix):null;
+  const needsProof=!mixed||(inherited!==null&&target!==inherited);
   if(prefix.length&&needsProof&&new Set(queue.map(q=>q.key)).size===queue.length&&
      queue.every(prior=>matchQueuedSet(prior,ownerId,session)==='pending'&&prior.desired.done)&&
      prefix.every((prior,i)=>prior.exerciseId===ctx.exerciseId&&prior.setIndex===ctx.setIndex-prefix.length+i&&knownPrefixTarget(item,prior.setIndex,prior.desired,sharedTarget))){
