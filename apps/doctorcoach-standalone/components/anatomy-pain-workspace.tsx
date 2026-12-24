@@ -42,7 +42,15 @@ function PrivatePain({sceneToken,language,bundle,invalidate,context,onDirty,item
  const [records,setRecords]=useState(bundle.records),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[access,setAccess]=useState<'open'|'locked'|'checking'>('open'),[history,setHistory]=useState<AnatomyPainRecord|null>(null);
  const generation=useRef(0),pending=useRef<{id:string;ownerId:string;data:unknown}|null>(null),lock=useRef(false),alive=useRef(true);
  useEffect(()=>{alive.current=true;generation.current++;return()=>{alive.current=false;generation.current++;};},[]);
- useEffect(()=>{setRecords(bundle.records);if(pending.current&&bundle.records.some(r=>r.id===pending.current?.id)){pending.current=null;setPoint(null);setNotes('');setTouched(false);setBusy(false);setMessage(he?'הדיווח אומת בהיסטוריה ונשמר.':'Report confirmed in history and saved.');}},[bundle.records]);
+ useEffect(()=>{
+  setRecords(bundle.records);
+  if(!pending.current||!bundle.records.some(r=>r.id===pending.current?.id))return;
+  // A focus refresh can confirm the write while its POST is still in flight.
+  // Retire that request before allowing a new draft or save.
+  generation.current++;lock.current=false;pending.current=null;
+  setPoint(null);setNotes('');setTouched(false);setBusy(false);setError('');
+  setMessage(he?'הדיווח אומת בהיסטוריה ונשמר.':'Report confirmed in history and saved.');
+ },[bundle.records]);
  useEffect(()=>{if(!context){const id=new URLSearchParams(window.location.hash.split('?')[1]??'').get('exercise');if(id&&exercises.some(e=>e.id===id))setExercise(id);}},[]);
  useEffect(()=>{onDirty(!!point||!!notes||touched||!!pending.current);},[point,notes,touched,busy,onDirty]);
  useEffect(()=>()=>onDirty(false),[onDirty]);
@@ -71,11 +79,23 @@ function PrivatePain({sceneToken,language,bundle,invalidate,context,onDirty,item
   try{
    const date=new Date(at);if(!Number.isFinite(date.getTime()))throw new Error();
    pending.current??={id:crypto.randomUUID(),ownerId:bundle.ownerId,data:{...point,modelVersion:painModelVersion,...setIndex!==''?{setIndex:Number(setIndex)}:{},side:selected!.side,placement,view,intensity:Number(intensity),occurredAt:date.toISOString(),timing,notes,exerciseId:exercise,...context?.sessionId?{sessionId:context.sessionId,...exercise&&effectiveOccurrence?{occurrenceId:effectiveOccurrence}:{}}:{}}};
-   const result=await careRequest<AnatomyPainBundle>('/api/anatomy-pain',pending.current);if(!alive.current||requestGeneration!==generation.current)return;
+   const result=await careRequest<AnatomyPainBundle>('/api/anatomy-pain',pending.current);if(!alive.current)return;
    if(result.ownerId!==bundle.ownerId){setAccess('locked');void invalidate();return;}
+   if(requestGeneration!==generation.current)return;
    setRecords(result.records);pending.current=null;setPoint(null);setNotes('');setTouched(false);setMessage(he?'הדיווח נשמר בחשבון שלך.':'Report saved to your account.');
-  }catch(e){if(!alive.current||requestGeneration!==generation.current)return;if(e instanceof CareRequestError&&[401,403,404].includes(e.status)){pending.current=null;setAccess('locked');void invalidate();}else{if(e instanceof CareRequestError&&e.status>=400&&e.status<500){pending.current=null;setError(e.message);}else setError(he?'השמירה לא אושרה. הדיווח נשאר בזיכרון העמוד; אפשר לנסות שוב.':'Save was not confirmed. The draft remains in this page; retry.');}}
-  finally{lock.current=false;if(alive.current&&requestGeneration===generation.current)setBusy(false);}
+  }catch(e){
+   if(!alive.current)return;
+   // Access denials still apply even if history already confirmed the report.
+   if(e instanceof CareRequestError&&[401,403,404].includes(e.status)){
+    if(requestGeneration===generation.current)pending.current=null;
+    setAccess('locked');void invalidate();return;
+   }
+   if(requestGeneration!==generation.current)return;
+   if(e instanceof CareRequestError&&e.status>=400&&e.status<500){pending.current=null;setError(e.message);}
+   else setError(he?'השמירה לא אושרה. הדיווח נשאר בזיכרון העמוד; אפשר לנסות שוב.':'Save was not confirmed. The draft remains in this page; retry.');
+  }finally{
+   if(alive.current&&requestGeneration===generation.current){lock.current=false;setBusy(false);}
+  }
  }
  if(catalogDenied||access==='locked'||access==='checking'&&!catalogReady)return <div role="status"><p>{he?'הגישה השתנתה. יש לרענן את הרשימה לפני דיווח נוסף.':'Access changed. Refresh the list before reporting again.'}</p><button type="button" disabled={catalog.loading} onClick={()=>{setAccess('checking');void catalog.reload();void invalidate();}}>{he?'ניסיון נוסף':'Retry'}</button></div>;
  return <>

@@ -67,6 +67,43 @@ try{browser=await chromium.launch({headless:true,args:['--enable-unsafe-swiftsha
    const history=page.getByRole('region',{name:he?'היסטוריית דיווחי כאב':'Pain report history',exact:true});
    const retry=page.getByRole('button',{name:he?'ניסיון נוסף':'Retry',exact:true});
    await history.waitFor();
+   // History can confirm a write on focus before its POST response reaches the form.
+   await page.evaluate(()=>{
+    const fetch=window.fetch.bind(window);
+    window.heldReports=[];
+    window.fetch=async(url,init)=>{
+     const response=await fetch(url,init);
+     if(url!=='/api/anatomy-pain'||init?.method!=='POST')return response;
+     const body=await response.text();
+     if(window.heldReports.length===1)window.fetch=fetch;
+     return new Promise(resolve=>window.heldReports.push(()=>resolve(new Response(body,{status:response.status}))));
+    };
+   });
+   const saveReport=page.getByRole('button',{name:he?'שמירת דיווח כאב':'Save pain report',exact:true});
+   const startCount=posts.length;
+   await markCentre(map,he);
+   await note.fill('SYNTHETIC FIRST');
+   await saveReport.click();
+   await page.waitForFunction(()=>window.heldReports.length===1,null,{timeout:5000});
+   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+   await page.getByText(he?'הדיווח אומת בהיסטוריה ונשמר.':'Report confirmed in history and saved.',{exact:true}).waitFor();
+   await markCentre(map,he);
+   await note.fill('SYNTHETIC SECOND');
+   await saveReport.click();
+   await page.waitForFunction(()=>window.heldReports.length===2,null,{timeout:5000});
+   await page.evaluate(async()=>{
+    window.heldReports[0]();
+    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+   });
+   assert.equal(await note.inputValue(),'SYNTHETIC SECOND');
+   assert.ok(await note.isDisabled(),'the late response must not unlock a newer save');
+   await page.evaluate(()=>window.heldReports[1]());
+   await history.getByText('SYNTHETIC SECOND',{exact:true}).waitFor();
+   assert.equal(await history.getByText('SYNTHETIC FIRST',{exact:true}).count(),1);
+   assert.equal(await note.inputValue(),'');
+   assert.equal(posts.length,startCount+2);
+   assert.notEqual(posts.at(-2).id,posts.at(-1).id);
+   console.log('PASS pain history confirmation before delayed POST',lang);
    await markCentre(map,he);
    await note.fill('SYNTHETIC DRAFT');
    // The server sends a denial status, but never finishes the response body.
