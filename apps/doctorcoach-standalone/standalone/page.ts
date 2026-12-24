@@ -163,6 +163,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  registrationChanged:'Your sign-in session changed. No account was created by this request. Sign in again with your original email.',
  authStorage:'Could not check browser storage. Sign-in or sign-out did not start. Check available space and try again.',
  logoutStorage:'Could not check browser storage. You may still be signed in. Try again or sign out on the server.',
+ emailEdited:'The email address changed. Check it and submit again to send a code.',
+ codeEdited:'The code changed. Check it and submit again to sign in.',
  authBusy:'Sign-in or sign-out is in progress in another tab. Wait for it to finish, then try again.',
  logoutPending:'Sign-out was not completed. A sign-in request is pending. Free up browser storage and try signing out again.',
  logoutChanged:'Sign-in changed. No one was signed out by this request. Return to DoctorCoach and check the account before signing out again.',
@@ -187,6 +189,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  registrationChanged:'ההתחברות השתנתה. הבקשה לא יצרה חשבון. היכנסו שוב עם כתובת המייל המקורית.',
  authStorage:'לא ניתן לבדוק את האחסון בדפדפן. הכניסה או היציאה לא התחילה. בדקו שיש מקום פנוי ונסו שוב.',
  logoutStorage:'לא ניתן לבדוק את האחסון בדפדפן. ייתכן שהחשבון עדיין מחובר. אפשר לנסות שוב או לצאת דרך השרת.',
+ emailEdited:'כתובת המייל השתנתה. בדקו אותה ולחצו שוב לשליחת קוד.',
+ codeEdited:'הקוד השתנה. בדקו אותו ולחצו שוב לכניסה.',
  authBusy:'מתבצעת כניסה או יציאה בלשונית אחרת. המתינו לסיום הפעולה ונסו שוב.',
  logoutPending:'היציאה לא הושלמה כי יש בקשת כניסה ממתינה. פנו מקום באחסון הדפדפן ונסו לצאת שוב.',
  logoutChanged:'מצב הכניסה השתנה. לא בוצעה יציאה בבקשה זו. חזרו ל־DoctorCoach ובדקו את החשבון לפני יציאה נוספת.',
@@ -359,10 +363,27 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   if(!receipt)return;
   resendAt=Date.now()+60000;showCode(receipt.challengeContext,labels.sent,receipt.resumeId);
  }
- el('email-form')?.addEventListener('submit',e=>{
-  e.preventDefault();
-  void cookieWork(async()=>{email=e.target.elements.namedItem('email').value;await send();});
- });
+ // The browser validates the field at submit. Mobile autofill or a quick
+ // edit can replace it while the cross-tab cookie lock is being acquired.
+ function submitField(event,name,action){
+  event.preventDefault();
+  const field=event.target.elements.namedItem(name),submitted=field.value;
+  void cookieWork(async release=>{
+   if(field.value!==submitted){
+    field.focus();
+    feedback(name==='email'?labels.emailEdited:labels.codeEdited);
+    if(name==='email')message.scrollIntoView({block:'nearest'});
+    return;
+   }
+   field.readOnly=true;
+   try{await action(submitted,release);}
+   finally{field.readOnly=false;}
+  });
+ }
+ el('email-form')?.addEventListener('submit',e=>submitField(e,'email',async value=>{
+  email=value;
+  await send();
+ }));
  // Validate the full insertion. A native maxlength can silently turn a longer
  // paste into a valid prefix before this handler sees it.
  el('code-form')?.addEventListener('input',e=>{
@@ -373,17 +394,14 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   const digits=compact.replaceAll('-','');
   if(/^[0-9]{6,8}$/.test(digits)&&digits!==field.value)field.value=digits;
  });
- el('code-form')?.addEventListener('submit',e=>{
-  e.preventDefault();
-  void cookieWork(async release=>{
-   const field=e.target.elements.namedItem('code');
-   if(!challengeContext)return;
-   const receipt=await emailAction('/auth/verify',{code:field.value,challengeContext});
-   if(!receipt)return;
-   challengeContext='';
-   field.value='';await release?.();await changedAccount(receipt,'authenticated');
-  });
- });
+ el('code-form')?.addEventListener('submit',e=>submitField(e,'code',async(code,release)=>{
+  if(!challengeContext)return;
+  const receipt=await emailAction('/auth/verify',{code,challengeContext});
+  if(!receipt)return;
+  challengeContext='';
+  el('code-form').querySelector('[name=code]').value='';
+  await release?.();await changedAccount(receipt,'authenticated');
+ }));
  el('resend')?.addEventListener('click',()=>{if(Date.now()>=resendAt)void cookieWork(send);});
  async function loadProviders(){
   let available;

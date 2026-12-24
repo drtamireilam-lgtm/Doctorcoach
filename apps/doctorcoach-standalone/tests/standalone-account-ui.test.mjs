@@ -1459,3 +1459,43 @@ for(const mode of ['compatible','busy','long lease','key path','auto increment',
  assert.deepEqual(changes,allowed?['claim','release']:[]);
  if(!allowed)assert.match(page.nodes.get('message').textContent,busy?/another tab/:/browser storage/);
 });
+
+for(const english of [false,true])for(const field of ['email','code']){
+ test('mobile sign-in waits for a new submit after '+field+' changes during lock acquisition '+(english?'EN':'HE'),async()=>{
+  let hold=false,resume;
+  const globals={navigator:{locks:{request(name,options,run){
+   if(!hold)return run({});
+   return new Promise(resolve=>{resume=()=>resolve(run({}));});
+  }}}};
+  const responses={'/auth/send':{sent:true,challengeContext:'test-form'},'/auth/verify':{status:401}};
+  const login=await ui({english,globals,responses});
+  if(field==='code')await login.event('email-form','submit');
+  const id=field+'-form',form=login.nodes.get(id),input=form.fields[field];
+  const path=field==='email'?'/auth/send':'/auth/verify';
+  const actions=()=>login.calls.filter(([url])=>url===path);
+  input.value=field==='email'?'first@example.test':'012345';
+  hold=true;
+  await login.event(id,'submit');
+  const replacement=field==='email'?'updated@example.test':'098765';
+  input.value=replacement;
+  resume();await flush();
+  assert.equal(actions().length,0);
+  assert.equal(form.hidden,false);
+  assert.equal(input.value,replacement);
+  const notice=login.nodes.get(field==='email'?'message':'code-message');
+  assert.match(notice.textContent,english?/changed/:/השתנ/);
+  assert.equal(notice.scrolled,true);
+  hold=false;
+  let finish;
+  const receipt=responses[path];
+  responses[path]=()=>new Promise(resolve=>{finish=()=>resolve({ok:!receipt.status,status:receipt.status||200,json:async()=>receipt});});
+  await login.event(id,'submit');
+  assert.equal(input.readOnly,true);
+  await login.event(id,'submit');
+  finish();await flush();
+  assert.equal(actions().length,1);
+  assert.equal(actions()[0][1][field],replacement);
+  assert.equal(input.readOnly,false);
+  assert.deepEqual(login.redirects,[]);
+ });
+}

@@ -187,6 +187,35 @@ async function languageWithoutStorage(context,r,lang,width){
   console.log('PASS',stage,opposite);
  }finally{await entry.close();}
 }
+// Simulate mobile autofill between a valid form submit and cookie-lock
+// acquisition, without manufacturing a second submit or logging the value.
+async function changedSignInField(page,lang,name){
+ const input=page.locator('#'+name+'-form input');
+ const submit=page.locator('#'+name+'-form button:enabled').first();
+ await submit.waitFor();
+ const attempts=[];
+ const observe=request=>{
+  const path=new URL(request.url()).pathname;
+  if(path==='/auth/send'||path==='/auth/verify')attempts.push(path);
+ };
+ page.on('request',observe);
+ try{
+  await input.fill(name==='email'?'initial@example.test':'012345');
+  const replacement=name==='email'?'edited@example.test':'000987';
+  await input.evaluate((field,value)=>{
+   field.form.requestSubmit();
+   field.value=value;
+   field.dispatchEvent(new Event('input',{bubbles:true}));
+  },replacement);
+  const notice=page.locator(name==='email'?'#message':'#code-message');
+  await notice.filter({hasText:lang==='he'?/השתנ/:/changed/}).waitFor({timeout:5000});
+  await submit.waitFor();
+  assert.deepEqual(attempts,[]);
+  assert.equal(await input.inputValue(),replacement);
+  assert.ok(await input.isEditable());
+  console.log('PASS changed sign-in field requires resubmission',name,lang);
+ }finally{page.off('request',observe);}
+}
 async function login(page,r,key,lang,section,beforeEmail){
  await settledGoto(page,r.origin+'/auth/signin?lang='+lang+'&return_to='+encodeURIComponent('/?lang='+lang+'#'+section));
  // The explicit local resend check can leave a pending code challenge. Wait
@@ -194,8 +223,10 @@ async function login(page,r,key,lang,section,beforeEmail){
  await page.waitForFunction(()=>{const button=document.querySelector('#email-form button');return button&&!button.disabled;});
  if(await page.locator('#code-form').isVisible())await page.locator('#switch-email').click();
  if(beforeEmail)await beforeEmail();
+ if(section==='history')await changedSignInField(page,lang,'email');
  await page.locator('#email-form input').fill(r.identities[key].email);await page.locator('#email-form button').click();await page.locator('#code-form:visible').waitFor();
  const challengePresent=(await page.context().cookies(r.origin)).some(c=>c.name==='__Host-dc_challenge'&&c.secure&&c.httpOnly);assert.ok(challengePresent,'browser must retain the real secure challenge cookie');
+ if(section==='history')await changedSignInField(page,lang,'code');
  const code=await r.provider.codeFor(r.identities[key].email);await page.locator('#code-form input').fill(code);assert.equal(await page.locator('#code-form input').inputValue(),code,'browser must retain entered synthetic OTP');await page.locator('#code-form button').first().click();
  await page.waitForURL(url=>url.pathname==='/'&&url.hash==='#'+section);assert.equal(new URL(page.url()).searchParams.get('lang'),lang);
  await page.locator('.topbar').waitFor();await page.locator(`html[lang="${lang}"][dir="${lang==='he'?'rtl':'ltr'}"]`).waitFor();assert.equal(await page.locator('html').getAttribute('dir'),lang==='he'?'rtl':'ltr');assert.equal((await json(page,'/api/account')).signedIn,true);
