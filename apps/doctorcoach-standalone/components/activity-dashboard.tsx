@@ -1,6 +1,6 @@
 'use client';
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react';
-import {INVALID_LOCAL_DAY_WINDOW,type ActivityFeed} from '../lib/activity';
+import {ACTIVITY_SOURCE_READ_CONFLICT,INVALID_LOCAL_DAY_WINDOW,type ActivityFeed} from '../lib/activity';
 import {invalidateNativeActivity,nativeActivityObservation,nativeActivityRequest,nativeActivityTransport} from '../lib/native-activity-client';
 import {useLanguage} from './language-provider';
 
@@ -53,7 +53,7 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
  },[clearScope,clientId,suspendSharedView]);
  const failRequest=useCallback((e:unknown,controller:AbortController,nativeFailure=false)=>{
   if(!alive.current||controller.signal.aborted)return;
-  if(e instanceof ActivityRequestError&&(e.status===401||e.status===403||e.status===409&&e.message==='Activity account changed'))clearScope();
+  if(e instanceof ActivityRequestError&&(e.status===401||e.status===403||e.status===409&&(e.message==='Activity account changed'||e.message===ACTIVITY_SOURCE_READ_CONFLICT)))clearScope();
   else if(nativeFailure)setNativeState(e instanceof Error&&e.message===INVALID_LOCAL_DAY_WINDOW?'day-window-mismatch':'error');
   setError((e as Error).message);
  },[clearScope]);
@@ -158,7 +158,7 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
    {feed&&<><ActivityGoals key={feed.accountScope+':'+(feed.goal?.version??0)} feed={feed} busy={busy} onSave={mutate}/><ActivitySharing key={feed.accountScope+':'+JSON.stringify(feed.shares)} feed={feed} busy={busy} onSave={mutate}/></>}
   </details>}
   {expanded&&<details open><summary>{t('מגמת 30 יום','30-day trend')}</summary>{!days.length?<p>{t('לא התקבלו נתונים','No data received')}</p>:<div className="table-scroll"><table className="weekly-table"><thead><tr><th>{t('תאריך','Date')}</th><th>{t('צעדים','Steps')}</th><th>{t('כיסוי','Coverage')}</th><th>{t('אזור זמן','Timezone')}</th></tr></thead><tbody>{days.map(d=><tr key={d.date+':'+d.timezone}><td>{d.date}</td><td>{display(d.steps)}</td><td>{d.partial?t('חלקי','Partial'):t('יום מלא','Full day')}</td><td>{d.timezone}</td></tr>)}</tbody></table></div>}</details>}
-  {error&&<p className="care-error" role="alert">{status==='day-window-mismatch'&&error===INVALID_LOCAL_DAY_WINDOW?t('ייתכן שכללי אזור הזמן במכשיר ובאפליקציה שונים. צעדים חדשים לא נשמרו. עדכנו את המערכת ונסו לסנכרן שוב.','The device and app may use different timezone rules. No new steps were saved. Update the system and try syncing again.'):en?error:'לא ניתן להשלים את הפעולה. בדקו את החיבור, ההרשאות והערכים, ורעננו לפני ניסיון נוסף.'}</p>}<button type="button" className="text-button" disabled={busy} onClick={()=>void reload()}>{t('רענון נתונים','Refresh data')}</button>
+  {error&&<p className="care-error" role="alert">{error===ACTIVITY_SOURCE_READ_CONFLICT?t('מקור הצעדים השתנה בזמן הטעינה. יש לרענן את הנתונים לפני המשך הפעולה.','The steps source changed while loading. Refresh the data before continuing.'):status==='day-window-mismatch'&&error===INVALID_LOCAL_DAY_WINDOW?t('ייתכן שכללי אזור הזמן במכשיר ובאפליקציה שונים. צעדים חדשים לא נשמרו. עדכנו את המערכת ונסו לסנכרן שוב.','The device and app may use different timezone rules. No new steps were saved. Update the system and try syncing again.'):en?error:'לא ניתן להשלים את הפעולה. בדקו את החיבור, ההרשאות והערכים, ורעננו לפני ניסיון נוסף.'}</p>}<button type="button" className="text-button" disabled={busy} onClick={()=>void reload()}>{t('רענון נתונים','Refresh data')}</button>
  </section>;
 }
 

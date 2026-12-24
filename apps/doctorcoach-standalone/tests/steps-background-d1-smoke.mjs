@@ -216,6 +216,36 @@ try{
   assert.deepEqual(await activity.feed(b.owner),other);
  }
  console.log('Synthetic D1 public pre-read version: both platforms, missing/stale denial after completed permission/consent transitions, no-op ACK, fresh zero, concurrent disconnect, CAS rotation, owner isolation passed.');
+ // Deliberately interleave a second request after the real D1 day rows
+ // have been fetched. The original read must not reveal a retired source,
+ // nor combine an old source version with new/old day rows as current.
+ for(const platform of ['healthkit','health_connect']){
+  const f=await fixture(platform),other=await activity.feed(b.owner);
+  const sample=day(123,'2026-10-24',platform==='health_connect');
+  const base={action:'sync',accountScope:f.owner.userId,connectionId:f.c.id,generation:f.c.generation,timezone:'UTC'};
+  let current=await activity.foregroundFeed(f.owner);
+  current=await activity.mutateForeground(f.owner,{...base,version:current.connection.version,revision:1,days:[sample]});
+  for(const transition of ['revision','disconnect']){
+   const before=current;
+   let fired=false;
+   const raced=activityStore({prepare(query){
+    const st=db.prepare(query);
+    if(query.startsWith('SELECT payload_json FROM activity_step_days'))return {bind(...args){const bound=st.bind(...args);return {async all(){
+     const rows=await bound.all();assert.equal(fired,false);fired=true;
+     if(transition==='revision')await activity.mutateForeground(f.owner,{...base,version:before.connection.version,revision:2,days:[{...sample,steps:321}]});
+     else await activity.mutateForeground(f.owner,{action:'disconnect',accountScope:f.owner.userId,connectionId:f.c.id,generation:f.c.generation});
+     return rows;
+    }};}};
+    return st;
+   }});
+   await assert.rejects(raced.foregroundFeed(f.owner),e=>e.status===409&&e.message==='Activity source changed during read');
+   assert.equal(fired,true);current=await activity.foregroundFeed(f.owner);
+   if(transition==='revision'){assert.equal(current.connection.revision,2);assert.equal(current.days[0].steps,321);}
+   else {assert.equal(current.connection.status,'disconnected');assert.deepEqual(current.days,[]);}
+   assert.deepEqual(await activity.feed(b.owner),other);
+  }
+ }
+ console.log('Synthetic D1 feed read fence: concurrent replacement revision and disconnect on both platforms, fresh read recovery and other owner isolation passed.');
  // A later revision cannot disguise a stale observation or reset the
  // reporting timezone. All reads and writes use this actual local D1.
  for(const stale of [

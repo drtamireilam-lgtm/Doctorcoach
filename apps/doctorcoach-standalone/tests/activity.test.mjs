@@ -252,3 +252,58 @@ test('Havana rule-version mismatch is atomic, then a fresh aligned window succee
  assert.equal(recovered.days.find(d=>d.date===date).steps,3456);
  assert.equal(recovered.days.find(d=>d.date==='2026-12-14').steps,123);
 });
+
+// Synthetic database race: the feed may have read the old connection and day
+// rows before an independent request changes which source is authorized.
+test('feed does not return a retired source to its owner or shared coach after disconnect during assembly',async t=>{
+ for(const viewer of [client,coach]){
+  const {s,c,db,connect}=await connected(t);await connect();
+  await s.mutate(client,{accountScope:client.userId,action:'share',coachEmail:coach.email,steps:true,cardio:false,heartRate:false,version:0});
+  const saved=await s.mutate(client,{accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,days:[day(123)]});
+  assert.equal(saved.days[0].steps,123);
+  let fired=false;const raced=activityStore({...db,prepare(query){
+   const st=db.prepare(query);
+   if(query.startsWith('SELECT * FROM activity_step_goals'))return {bind(...args){const b=st.bind(...args);return {...b,async all(){
+    const rows=await b.all();if(!fired){fired=true;await s.mutate(client,{accountScope:client.userId,action:'disconnect',connectionId:c.id,generation:c.generation});}
+    return rows;
+   }};}};
+   return st;
+  }});
+  await assert.rejects(raced.foregroundFeed(viewer,client.userId),e=>e.status===409&&e.message==='Activity source changed during read');
+  assert.equal(fired,true);
+  const fresh=await s.foregroundFeed(viewer,client.userId);
+  assert.equal(fresh.connection.status,'disconnected');assert.deepEqual(fresh.days,[]);
+ }
+});
+test('feed rejects mismatched connection revision and day rows after a concurrent sync',async t=>{
+ const {s,c,db}=await connected(t);
+ const p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,days:[day(123)]};
+ await s.mutate(client,p);
+ let fired=false;const raced=activityStore({...db,prepare(query){
+  const st=db.prepare(query);
+  if(query.startsWith('SELECT payload_json FROM activity_step_days'))return {bind(...args){const b=st.bind(...args);return {...b,async all(){
+   const rows=await b.all();if(!fired){fired=true;await s.mutate(client,{...p,revision:2,days:[day(321)]});}return rows;
+  }};}};
+  return st;
+ }});
+ await assert.rejects(raced.foregroundFeed(client),e=>e.status===409&&e.message==='Activity source changed during read');
+ assert.equal(fired,true);
+ const fresh=await s.foregroundFeed(client);assert.equal(fresh.connection.revision,2);assert.equal(fresh.days[0].steps,321);
+});
+test('feed rejects newly created source during an initially empty read, and access denial has priority',async t=>{
+ const {s,c,db,connect,sql}=await connected(t);await connect();
+ const raceAfterGoals=(action)=>activityStore({...db,prepare(query){
+  const st=db.prepare(query);
+  if(query.startsWith('SELECT * FROM activity_step_goals'))return {bind(...args){const b=st.bind(...args);return {...b,async all(){const rows=await b.all();await action();return rows;}};}};
+  return st;
+ }});
+ const freshConnect={accountScope:stranger.userId,action:'connect',platform:'healthkit',timezone:'UTC',consent:true};
+ await assert.rejects(raceAfterGoals(()=>s.mutate(stranger,freshConnect)).foregroundFeed(stranger),e=>e.status===409&&e.message==='Activity source changed during read');
+ assert.ok((await s.foregroundFeed(stranger)).connection);
+ await s.mutate(client,{accountScope:client.userId,action:'share',coachEmail:coach.email,steps:true,cardio:false,heartRate:false,version:0});
+ const raced=raceAfterGoals(async()=>{
+  await s.mutate(client,{accountScope:client.userId,action:'disconnect',connectionId:c.id,generation:c.generation});
+  sql.prepare('UPDATE activity_shares SET steps=0 WHERE owner_id=? AND coach_email=?').run(client.userId,coach.email);
+ });
+ await assert.rejects(raced.foregroundFeed(coach,client.userId),e=>e.status===403);
+});

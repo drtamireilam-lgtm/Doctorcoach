@@ -352,20 +352,45 @@ try{
   const c=(await store.mutate(user,{action:'connect',accountScope:user.userId,consent:true,platform:'health_connect',timezone:day.timezone})).connection;
   await store.mutate(user,{action:'sync',accountScope:user.userId,connectionId:c.id,generation:c.generation,revision:1,timezone:day.timezone,days:[day]});
   const before=await store.feed(user),context=await browser.newContext(),page=await context.newPage();
-  let denied=false,posts=0;
+  let denied=false,posts=0,race=false;
   await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.fallback():route.abort());
   await page.route(origin+'/api/activity',async route=>{
    if(route.request().method()==='POST')++posts;
-   await route.fulfill({status:denied?401:200,contentType:'application/json',body:JSON.stringify(denied?{error:'Synthetic expired browser session'}:await store.foregroundFeed(user))});
+   let code=200,result;
+   try{
+    if(denied){code=401;result={error:'Synthetic expired browser session'};}
+    else if(race){
+     race=false;
+     const raced=activityStore({prepare(query){
+      const st=db.prepare(query);
+      if(query.startsWith('SELECT payload_json FROM activity_step_days'))return {bind(...args){const bound=st.bind(...args);return {async all(){
+       const rows=await bound.all();
+       await store.mutateForeground(user,{action:'sync',accountScope:user.userId,connectionId:c.id,generation:c.generation,version:before.connection.version,revision:2,timezone:day.timezone,days:[{...day,steps:3333}]});
+       return rows;
+      }};}};
+      return st;
+     }});
+     result=await raced.foregroundFeed(user);
+    }else result=await store.foregroundFeed(user);
+   }catch(e){code=e.status??500;result={error:e.message};}
+   await route.fulfill({status:code,contentType:'application/json',body:JSON.stringify(result)});
   });
   await page.goto(origin+'/?lang=en');await page.locator('.activity-settings summary').click();
   await expect(page.getByRole('cell',{name:'2,222',exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Connect health platform',exact:true})).toBeDisabled();
   await expect(page.getByText('Automatic sync requires the DoctorCoach mobile app on a supported device. The browser cannot read Apple Health or Health Connect.')).toBeVisible();
+  // Source changes during the actual D1 read: stale owner data and consent
+  // must disappear on the exact conflict, then recover from a fresh GET.
+  race=true;await page.getByRole('button',{name:'Refresh data'}).click();
+  await expect(page.getByRole('alert')).toHaveText('The steps source changed while loading. Refresh the data before continuing.');
+  await expect(page.getByRole('cell',{name:'2,222',exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'Refresh data'}).click();await expect(page.getByRole('cell',{name:'3,333',exact:true})).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  const after=await store.feed(user);assert.equal(after.connection.revision,2);
   denied=true;await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-  await page.getByRole('alert').waitFor();await expect(page.getByRole('cell',{name:'2,222',exact:true})).toHaveCount(0);
-  assert.equal(posts,0);assert.deepEqual(await store.feed(user),before);await context.close();
-  console.log('Synthetic PWA access revalidation browser + D1 passed');
+  await page.getByRole('alert').waitFor();await expect(page.getByRole('cell',{name:'3,333',exact:true})).toHaveCount(0);
+  assert.equal(posts,0);assert.deepEqual(await store.feed(user),after);await context.close();
+  console.log('Synthetic PWA exact-source conflict and session access revalidation browser + D1 passed');
  }
  // A coach cannot use stale shared totals as an offline cache. This isolated
  // synthetic API fixture intentionally delays a response and then models 503,

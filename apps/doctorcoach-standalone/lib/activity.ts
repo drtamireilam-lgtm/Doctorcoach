@@ -1,5 +1,6 @@
 import {TrainingError} from './training.ts';
 export const INVALID_LOCAL_DAY_WINDOW='Invalid local day window';
+export const ACTIVITY_SOURCE_READ_CONFLICT='Activity source changed during read';
 export type ActivityPlatform='healthkit'|'health_connect';
 export type ActivityDay={date:string;timezone:string;startAt:string;endAt:string;steps:number|null;observedAt:string;partial:boolean;method:'healthkit_cumulative'|'health_connect_aggregate';provenance:string[];boundaryChange?:boolean};
 export type ActivityShare={coachEmail:string;steps:boolean;cardio:boolean;heartRate:boolean;version:number};
