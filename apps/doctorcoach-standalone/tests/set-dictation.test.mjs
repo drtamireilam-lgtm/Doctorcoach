@@ -20,6 +20,16 @@ test('Time values and explicit units are matched without confusing repetitions',
  assert.equal(parseSetDictation('0 kg 2 minutes RPE 6',opts).reason,'unit');
  assert.equal(parseSetDictation('0 kg 90 seconds RPE 6',{unit:'minutes',displayUnit:'kg'}).reason,'invalid');
 });
+test('Decimal minutes in a set report must resolve to whole seconds',()=>{
+ const seconds={...opts,unit:'seconds'};
+ for(const [text,amount] of [
+  ['0 kg 2.05 minutes RPE 6',123],['0 קילו 4,15 דקות RPE 6',249],
+  ['0 kg four point one minutes RPE 6',246],['0 קילו ארבע נקודה אחת דקות RPE 6',246],
+  ['0 kg 60 minutes RPE 6',3600]
+ ])assert.deepEqual(parseSetDictation(text,seconds),{ok:true,values:{weight:0,amount,actualRpe:6}},text);
+ for(const text of ['0 kg 4.01 minutes RPE 6','0 קילו 2.06 דקות RPE 6','0 kg 60.05 minutes RPE 6','0 kg 2.05 seconds RPE 6'])
+  assert.deepEqual(parseSetDictation(text,seconds),{ok:false,reason:'invalid'},text);
+});
 test('Per-side and total load ambiguity is blocked',()=>{
  assert.equal(parseSetDictation('20 kg per side 8 reps RPE 7',opts).reason,'basis');
  assert.equal(parseSetDictation('20 kg total 8 reps RPE 7',{...opts,perSide:true}).reason,'basis');

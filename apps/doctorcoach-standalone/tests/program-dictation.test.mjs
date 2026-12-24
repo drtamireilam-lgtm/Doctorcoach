@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseProgramDictation,spokenNumber,PROGRAM_DICTATION_LIMIT} from '../lib/program-dictation.ts';
+import {parseRestSeconds} from '../lib/rest-prescription.ts';
 import {finalizeImport,matchExerciseForRow} from '../lib/program-import.ts';
 test('Hebrew conversational example resolves actual values and leaves unspecified weight blank',()=>{
  const p=parseProgramDictation('יום ראשון, אימון חזה ויד אחורית. לחיצת חזה במוט, ארבעה סטים, שמונה חזרות, RPE 8, מנוחה שתי דקות. לאחר מכן לחיצת חזה בשיפוע, שלושה סטים, עשר חזרות, RPE 7.');
@@ -284,4 +285,25 @@ test('dictated load grouping cannot silently scale a plan by a thousand',()=>{
   const row=parseProgramDictation('Leg press 3x8, '+load+', RPE 8',{language:'en'}).rows[0];
   assert.deepEqual([row.weight,row.issues],[value,[]]);
  }
+});
+test('Decimal minutes in dictated rest survive review and import as whole seconds',()=>{
+ for(const [text,seconds] of [
+  ['סקוואט 3x8 RPE 7 מנוחה 2.05 דקות',123],
+  ['Squat 3x8 RPE 7 rest 4.1 minutes',246],
+  ['Squat 3x8 RPE 7 4.15 minutes rest',249]
+ ]){
+  const [row]=parseProgramDictation(text).rows;
+  assert.equal(row.rest,String(seconds),text);
+  const [item]=finalizeImport([{...row,...matchExerciseForRow(row.name)}]);
+  assert.equal(item.restSeconds,seconds);
+  assert.equal(item.targetRpe,7);
+ }
+ const [fraction]=parseProgramDictation('Squat 3x8 RPE 7 rest 4.01 minutes').rows;
+ assert.throws(()=>finalizeImport([{...fraction,...matchExerciseForRow(fraction.name)}]),/Rest/);
+});
+test('Decimal minutes in manual rest preserve the whole-second and 30-minute limits',()=>{
+ assert.equal(parseRestSeconds('4.1 minutes'),246);
+ assert.equal(parseRestSeconds('4.15 דקות'),249);
+ assert.equal(parseRestSeconds('30 min'),1800);
+ for(const raw of ['4.01 min','2.06 דקות','30.05 min','4.1 seconds'])assert.throws(()=>parseRestSeconds(raw),/Rest/,raw);
 });

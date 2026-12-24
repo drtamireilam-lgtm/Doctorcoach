@@ -1,3 +1,4 @@
+import {minutesToSeconds} from './rest-prescription.ts';
 import {hasDetachedDecimal,massUnit as mass,normalizeSpokenLoads,spokenRir,spokenRpe,spokenNumber,spokenIntegerWords,spokenNumberPattern} from './program-dictation.ts';
 import {hasAmbiguousLoadComma,toKg,type LoadUnit} from './load-units.ts';
 import type {Unit} from './training.ts';
@@ -142,7 +143,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  if(hasAmbiguousLoadComma(text.slice(w.start,w.end),loadUnit))return {ok:false,reason:'loadComma'};
  const weightKg=toKg(w.value,loadUnit);
  const sourceUnit=unitOf(a.unit??'');let n=a.value;
- if(sourceUnit!==options.unit){if(sourceUnit==='reps'||options.unit==='reps')return {ok:false,reason:'unit'};n=sourceUnit==='minutes'?n*60:n/60;}
+ if(sourceUnit!==options.unit){if(sourceUnit==='reps'||options.unit==='reps')return {ok:false,reason:'unit'};n=sourceUnit==='minutes'?minutesToSeconds(n):n/60;}
  if(!Number.isFinite(weightKg)||weightKg<0||weightKg>1000||!Number.isInteger(n)||n<1||n>limits[options.unit]||!Number.isFinite(e.value)||e.value<1||e.value>10||!Number.isInteger(e.value*2))return {ok:false,reason:'invalid'};
  return {ok:true,values:{weight:weightKg,amount:n,actualRpe:e.value}};
 }

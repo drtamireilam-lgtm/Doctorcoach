@@ -1,3 +1,4 @@
+import {minutesToSeconds} from './rest-prescription.ts';
 import {hasAmbiguousLoadComma,loadCommaHint} from './load-units.ts';
 import type {ImportRow} from './program-import.ts';
 import type {WorkoutSection} from './workout-sections.ts';
@@ -117,7 +118,7 @@ function captures(text:string):Capture[]{
   const sets=spokenNumber(m[1]),reps=spokenRange(m[2]);
   return sets!==null&&reps!==null?{field:'sets',value:sets,combinedReps:reps,unit:m[3]?'reps':m[4]?timeUnit(m[4]):undefined}:null;
  });
- const restValue=(raw:string,u:string)=>{const n=spokenNumber(raw);return n===null?null:String(Number(n)*(timeUnit(u)==='minutes'?60:1));};
+ const restValue=(raw:string,u:string)=>{const n=spokenNumber(raw);return n===null?null:String(timeUnit(u)==='minutes'?minutesToSeconds(Number(n)):Number(n));};
  scan('(?:rest|מנוחה)\\s*[:=]?\\s*('+num+')\\s*('+durationUnit+')',m=>{const value=restValue(m[1],m[2]);return value===null?null:{field:'rest',value,unit:timeUnit(m[2])};});
  scan('(?:rest|מנוחה)\\s*[:=]?\\s*(\\d{1,2}:\\d{2})',m=>({field:'rest',value:m[1]}));
  // In "30 seconds rest 2 minutes", the rest instruction owns the second
