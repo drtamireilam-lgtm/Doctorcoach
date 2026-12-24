@@ -36,6 +36,11 @@ import Foundation
         for bad in deniedOrigins {
             check(!StepsContextPolicy.dedicatedLabOrigin(bad))
         }
+        check(StepsContextPolicy.dedicatedLabInstallation("com.doctorcoach.mobile.stepslab"))
+        let deniedBundles: [String?] = [nil, "", "com.doctorcoach.mobile",
+            "com.doctorcoach.mobile.stepspermissionlab", "com.doctorcoach.mobile.stepslab.debug",
+            "COM.DOCTORCOACH.MOBILE.STEPSLAB", "com.doctorcoach.mobile.stepslab ", "com.doctorcoach.mobile.stepslab.evil"]
+        for bad in deniedBundles { check(!StepsContextPolicy.dedicatedLabInstallation(bad)) }
         check(StepsContextPolicy.trusted(origin, URL(string:origin+"/activity")))
         check(StepsContextPolicy.trusted(origin, URL(string:origin+":443/activity")))
         check(StepsContextPolicy.trusted(origin+":8443", URL(string:origin+":8443/activity")))

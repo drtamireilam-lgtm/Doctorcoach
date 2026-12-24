@@ -124,6 +124,26 @@ jobs:
           python3 mobile/tests/verify-disabled-steps-build.py ios \
             "$RUNNER_TEMP/steps-ios-derived/Build/Products/Debug-iphonesimulator/DoctorCoach.app/Info.plist" \
             mobile/ios/DoctorCoach/DoctorCoach.entitlements
+      - name: Compile and inspect isolated StepsLAB iOS bundle (all activation gates OFF)
+        working-directory: mobile/ios
+        run: |
+          set -euo pipefail
+          xcodebuild -project DoctorCoach.xcodeproj -scheme DoctorCoach \
+            -configuration StepsLAB -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/steps-ios-derived" CODE_SIGNING_ALLOWED=NO build
+          python3 ../tests/verify-disabled-steps-build.py ios \
+            "$RUNNER_TEMP/steps-ios-derived/Build/Products/StepsLAB-iphonesimulator/DoctorCoach.app/Info.plist" \
+            DoctorCoach/DoctorCoach.entitlements --steps-lab
+      - name: Verify ordinary release iOS bundle stays separate and disabled
+        working-directory: mobile/ios
+        run: |
+          set -euo pipefail
+          xcodebuild -project DoctorCoach.xcodeproj -scheme DoctorCoach \
+            -configuration Release -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/steps-ios-derived" CODE_SIGNING_ALLOWED=NO build
+          python3 ../tests/verify-disabled-steps-build.py ios \
+            "$RUNNER_TEMP/steps-ios-derived/Build/Products/Release-iphonesimulator/DoctorCoach.app/Info.plist" \
+            DoctorCoach/DoctorCoach.entitlements
   android:
     name: Android debug compile
     runs-on: ubuntu-latest

@@ -1,11 +1,14 @@
 name: DoctorCoach
+configs:
+  Debug: debug
+  Release: release
+  StepsLAB: debug
 options:
   deploymentTarget:
     iOS: '16.0'
 settings:
   base:
     SWIFT_VERSION: '5.0'
-    PRODUCT_BUNDLE_IDENTIFIER: com.doctorcoach.mobile
     DOCTORCOACH_ORIGIN: https://configure-before-build.invalid
     # Separate isolated LAB build opt-in, not runtime/JS configurable.
     DOCTORCOACH_STEPS_ENROLLMENT_REVIEW: "NO"
@@ -16,9 +19,21 @@ targets:
     type: application
     platform: iOS
     sources: [DoctorCoach]
+    # An independently signed LAB installation must never replace the ordinary
+    # app or inherit its default Keychain/WebKit storage or HealthKit grants.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.doctorcoach.mobile
+        DOCTORCOACH_DISPLAY_NAME: DoctorCoach
+      configs:
+        StepsLAB:
+          PRODUCT_BUNDLE_IDENTIFIER: com.doctorcoach.mobile.stepslab
+          DOCTORCOACH_DISPLAY_NAME: DoctorCoach (Steps LAB)
     info:
       path: DoctorCoach/Info.plist
       properties:
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleDisplayName: $(DOCTORCOACH_DISPLAY_NAME)
         DoctorCoachOrigin: $(DOCTORCOACH_ORIGIN)
         DoctorCoachStepsEnrollmentReview: "$(DOCTORCOACH_STEPS_ENROLLMENT_REVIEW)"
         DoctorCoachStepsActivation: "$(DOCTORCOACH_STEPS_ACTIVATION)"

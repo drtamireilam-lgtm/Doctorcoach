@@ -30,3 +30,18 @@ test('native LAB-only controls and execution pin the exact independent server or
   assert.doesNotMatch(read(dir+'StepsReader.'+ext),/dedicatedLabOrigin/);
  }
 });
+
+test('iOS experimental controls require a separate installed bundle and dedicated unsigned LAB build',()=>{
+ const project=read('../ios/project.yml');
+ assert.match(project,/^configs:\n  Debug: debug\n  Release: release\n  StepsLAB: debug/m);
+ assert.match(project,/^      configs:\n        StepsLAB:\n          PRODUCT_BUNDLE_IDENTIFIER: com\.doctorcoach\.mobile\.stepslab\n          DOCTORCOACH_DISPLAY_NAME: DoctorCoach \(Steps LAB\)/m);
+ assert.match(project,/CFBundleIdentifier: \$\(PRODUCT_BUNDLE_IDENTIFIER\)/);
+ assert.match(project,/CFBundleDisplayName: \$\(DOCTORCOACH_DISPLAY_NAME\)/);
+ assert.match(read(ios+'StepsContextPolicy.swift'),/static func dedicatedLabInstallation\(_ bundleIdentifier: String\?\) -> Bool \{\s*bundleIdentifier == "com\.doctorcoach\.mobile\.stepslab"/);
+ assert.match(read(ios+'StepsEnrollmentReviewUI.swift'),/dedicatedLabOrigin\([^\n]+\) &&\s*StepsContextPolicy\.dedicatedLabInstallation\(Bundle\.main\.bundleIdentifier\)/);
+ const ci=read('../../.github/workflows/native-steps-build.yml');
+ assert.match(ci,/-configuration StepsLAB -destination 'generic\/platform=iOS Simulator'/);
+ assert.match(ci,/StepsLAB-iphonesimulator\/DoctorCoach\.app\/Info\.plist"[\s\S]*?--steps-lab/);
+ assert.match(ci,/-configuration Release -destination 'generic\/platform=iOS Simulator'/);
+ assert.match(ci,/Release-iphonesimulator\/DoctorCoach\.app\/Info\.plist"/);
+});

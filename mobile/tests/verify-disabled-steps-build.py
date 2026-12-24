@@ -23,6 +23,10 @@ ANDROID_FLAGS = (
 )
 STEPS = "android.permission.health.READ_STEPS"
 BACKGROUND = "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"
+IOS_BUNDLE = "com.doctorcoach.mobile"
+IOS_LAB_BUNDLE = IOS_BUNDLE + ".stepslab"
+IOS_DISPLAY_NAME = "DoctorCoach"
+IOS_LAB_DISPLAY_NAME = "DoctorCoach (Steps LAB)"
 ANDROID_PACKAGE = "com.doctorcoach.mobile"
 PERMISSION_LAB_PACKAGE = ANDROID_PACKAGE + ".stepspermissionlab"
 SENSOR_PERMISSIONS = {
@@ -38,7 +42,16 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def verify_ios(info, entitlements):
+def verify_ios(info, entitlements, steps_lab=False):
+    expected_bundle = IOS_LAB_BUNDLE if steps_lab else IOS_BUNDLE
+    expected_name = IOS_LAB_DISPLAY_NAME if steps_lab else IOS_DISPLAY_NAME
+    require(info.get("CFBundleIdentifier") == expected_bundle, "Unexpected iOS bundle ID")
+    require(info.get("CFBundleDisplayName") == expected_name, "Unexpected iOS display name")
+    # Disallow explicit shared containers or custom keychain access groups in
+    # the generated entitlement source. Signed device entitlements still need
+    # separate verification against independent provisioning.
+    require("keychain-access-groups" not in entitlements, "Custom keychain access group")
+    require("com.apple.security.application-groups" not in entitlements, "Shared application group")
     for key in IOS_FLAGS:
         require(info.get(key) == "NO", f"{key} must be exactly the disabled string NO")
     require(info.get("DoctorCoachOrigin") == PLACEHOLDER, "Unexpected CI application origin")
@@ -74,7 +87,8 @@ def verify_android(permissions, build_config, permission_only, application_id):
 class SyntheticArtifactTests(unittest.TestCase):
     def setUp(self):
         self.plist = dict.fromkeys(IOS_FLAGS, "NO")
-        self.plist.update(DoctorCoachOrigin=PLACEHOLDER, NSHealthShareUsageDescription="Synthetic")
+        self.plist.update(DoctorCoachOrigin=PLACEHOLDER, NSHealthShareUsageDescription="Synthetic",
+                          CFBundleIdentifier=IOS_BUNDLE, CFBundleDisplayName=IOS_DISPLAY_NAME)
         self.entitlements = {"com.apple.developer.healthkit": True,
                              "com.apple.developer.healthkit.background-delivery": True}
 
@@ -97,6 +111,25 @@ class SyntheticArtifactTests(unittest.TestCase):
                 verify_ios({**self.plist, **changes}, self.entitlements)
         with self.assertRaises(ValueError):
             verify_ios(self.plist, {**self.entitlements, "com.apple.developer.healthkit.access": ["health-records"]})
+
+    def test_ios_lab_has_distinct_bundle_and_label_without_shared_storage(self):
+        for lab in (False, True):
+            expected_bundle = IOS_LAB_BUNDLE if lab else IOS_BUNDLE
+            expected_name = IOS_LAB_DISPLAY_NAME if lab else IOS_DISPLAY_NAME
+            info = {**self.plist, "CFBundleIdentifier": expected_bundle, "CFBundleDisplayName": expected_name}
+            verify_ios(info, self.entitlements, lab)
+            for key, invalid in (("CFBundleIdentifier", (None, "", IOS_BUNDLE if lab else IOS_LAB_BUNDLE,
+                                                           expected_bundle + ".debug")),
+                                 ("CFBundleDisplayName", (None, "", IOS_DISPLAY_NAME if lab else IOS_LAB_DISPLAY_NAME))):
+                for value in invalid:
+                    with self.subTest(lab=lab, key=key, value=value), self.assertRaises(ValueError):
+                        verify_ios({**info, key: value}, self.entitlements, lab)
+            for key in IOS_FLAGS:
+                with self.subTest(lab=lab, key=key), self.assertRaises(ValueError):
+                    verify_ios({**info, key: "YES"}, self.entitlements, lab)
+            for shared in ("keychain-access-groups", "com.apple.security.application-groups"):
+                with self.subTest(lab=lab, shared=shared), self.assertRaises(ValueError):
+                    verify_ios(info, {**self.entitlements, shared: ["synthetic.shared"]}, lab)
 
     @staticmethod
     def config(permission_only):
@@ -157,6 +190,7 @@ def main():
     ios = modes.add_parser("ios")
     ios.add_argument("info", type=Path)
     ios.add_argument("entitlements", type=Path)
+    ios.add_argument("--steps-lab", action="store_true")
     android = modes.add_parser("android")
     android.add_argument("permissions", type=Path)
     android.add_argument("build_config", type=Path)
@@ -168,7 +202,7 @@ def main():
             unittest.defaultTestLoader.loadTestsFromTestCase(SyntheticArtifactTests))
         return 0 if result.wasSuccessful() else 1
     if args.mode == "ios":
-        verify_ios(plistlib.loads(args.info.read_bytes()), plistlib.loads(args.entitlements.read_bytes()))
+        verify_ios(plistlib.loads(args.info.read_bytes()), plistlib.loads(args.entitlements.read_bytes()), args.steps_lab)
     else:
         verify_android(args.permissions.read_text(), args.build_config.read_text(), args.permission_only,
                        args.application_id.read_text())

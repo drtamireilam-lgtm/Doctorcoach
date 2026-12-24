@@ -17,6 +17,12 @@ enum StepsContextPolicy {
     static func dedicatedLabOrigin(_ origin: String?) -> Bool {
         origin == "https://doctorcoach-steps-lab.dr-tamireilam.workers.dev"
     }
+    // Additional installation fence: no app upgrade, shared default storage,
+    // or inherited app-level HealthKit permission from the ordinary bundle.
+    // This is not hardware attestation, account isolation or server authority.
+    static func dedicatedLabInstallation(_ bundleIdentifier: String?) -> Bool {
+        bundleIdentifier == "com.doctorcoach.mobile.stepslab"
+    }
     static func trusted(_ origin: String, _ page: URL?) -> Bool {
         guard (try? StepsClaimCodec.requireOrigin(origin)) != nil,
               let pin = URL(string: origin), let page,
