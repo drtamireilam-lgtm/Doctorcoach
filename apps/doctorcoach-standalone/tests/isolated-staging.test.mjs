@@ -42,6 +42,7 @@ test('automatic steps requires a distinct explicit LAB target and pinned non-sha
   {DC_AUTH_ORIGIN:config.DC_AUTH_ORIGIN},{DC_AUTH_ORIGIN:STEPS_LAB_ORIGIN+'/'},
   {DC_AUTH_ORIGIN:STEPS_LAB_ORIGIN+':8443'},
   {DC_SUPABASE_URL:STAGING_PROJECT,DC_STEPS_LAB_IDENTITY_ORIGIN:STAGING_PROJECT},
+  {DC_SUPABASE_URL:'https://nlnyvrbejaqzdbekwlgi.supabase.co',DC_STEPS_LAB_IDENTITY_ORIGIN:'https://nlnyvrbejaqzdbekwlgi.supabase.co'},
   {DC_STEPS_LAB_IDENTITY_ORIGIN:undefined},{DC_SUPABASE_URL:STAGING_PROJECT},
   {DC_SUPABASE_URL:project+'/auth',DC_STEPS_LAB_IDENTITY_ORIGIN:project+'/auth'},
   {DC_SUPABASE_URL:'https://fake.example',DC_STEPS_LAB_IDENTITY_ORIGIN:'https://fake.example'},

@@ -1,5 +1,8 @@
 // Dedicated synthetic staging only. Never enable this policy on the pilot.
 export const STAGING_PROJECT='https://jbfkzkzcznfacsjdawmf.supabase.co';
+// Existing pilot identity, recorded in standalone/supabase/STAGING-CHECKPOINT.md.
+// Explicit defense in depth; a new configured identity still requires independent ownership review.
+const PILOT_PROJECT='https://nlnyvrbejaqzdbekwlgi.supabase.co';
 // Proposed dedicated steps-only LAB; the hostname is a pinned target, not
 // evidence that a Worker/account/database has been provisioned. The shared LAB
 // must never acquire native background routes merely by flipping one flag.
@@ -9,7 +12,7 @@ export function isStepsLabTarget(env:Cloudflare.Env){
 }
 function stepsIdentityOrigin(env:Cloudflare.Env):string{
  const project=env.DC_STEPS_LAB_IDENTITY_ORIGIN;
- if(!project||!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(project)||project===STAGING_PROJECT||env.DC_SUPABASE_URL!==project)throw new Error('Dedicated steps identity project required');
+ if(!project||!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(project)||(project===STAGING_PROJECT||project===PILOT_PROJECT)||env.DC_SUPABASE_URL!==project)throw new Error('Dedicated steps identity project required');
  return project;
 }
 const authPaths=new Set(['/auth/v1/otp','/auth/v1/verify','/auth/v1/user','/auth/v1/token','/auth/v1/settings','/auth/v1/logout','/rest/v1/rpc/doctorcoach_staging_session_active']);

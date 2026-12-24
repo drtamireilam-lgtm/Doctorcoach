@@ -54,6 +54,7 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
   return module(file+'.js',result.outputFiles[0].text);
  }
  const participantIngress=await ingressModule('steps-participant-ingress.ts'),operatorIngress=await ingressModule('steps-independent-operator-ingress.ts');
+ const labRouter=await ingressModule('steps-lab-router.ts');
  const signerSource=module('signer-core.js',stripTypeScriptTypes(readFileSync(new URL('../standalone/steps-operator-signer.ts',import.meta.url),'utf8')));
  const signerPair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
  const publicJwk=await crypto.subtle.exportKey('jwk',signerPair.publicKey),privateJwk=await crypto.subtle.exportKey('jwk',signerPair.privateKey);
@@ -103,7 +104,7 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
   DC_STEPS_OPERATOR_OWNER_ID:operator.user.userId,DC_STEPS_OPERATOR_PUBLIC_JWK:JSON.stringify(publicJwk)};
  const role=(name,entrypoint,target='synthetic-operator-service')=>({name,compatibilityDate,modules:[caller],serviceBindings:{ROLE:{name:target,entrypoint}}});
  const ingressBindings={DC_DEPLOYMENT_ENV:'isolated-staging',DC_STEPS_LAB_ONLY:'true',DC_AUTH_ORIGIN:origin,DC_STEPS_BACKGROUND_API_ENABLED:'true',
-  DC_STEPS_OPERATOR_SERVICE_ENABLED:'true',DC_STEPS_REVIEW_INGRESS_ENABLED:'true',STEPS_REVIEW_RATE_SECRET:Buffer.alloc(32,47).toString('base64')};
+  DC_STEPS_OPERATOR_SERVICE_ENABLED:'true',DC_STEPS_REVIEW_INGRESS_ENABLED:'true',DC_STEPS_REVIEW_UI_ENABLED:'true',STEPS_REVIEW_RATE_SECRET:Buffer.alloc(32,47).toString('base64')};
  const rateDatabaseId='33333333-3333-4333-8333-333333333333'; // disposable rate-only DB, not the app/identity DB
  assert.notEqual(rateDatabaseId,databaseId);
  const ingress=(name,role,enabled=true,rateBinding=rateDatabaseId)=>({name,compatibilityDate,modules:[role==='participant'?participantIngress:operatorIngress],
@@ -116,11 +117,24 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
  const browserRelay=module('browser-relay.js',`
  export default {async fetch(r,env){
   const p=await r.json();
-  return env.TARGET.fetch(new Request(p.url,{method:'POST',headers:p.headers,body:p.body}));
+  return env.TARGET.fetch(new Request(p.url,{method:p.method??'POST',headers:p.headers,...(p.body===undefined?{}:{body:p.body})}));
  }};
  `);
  const relay=(name,target)=>({name:'synthetic-relay-'+name,compatibilityDate,modules:[browserRelay],serviceBindings:{TARGET:target}});
+ // The front door has only these three HTTP service bindings. The
+ // synthetic application fallback intentionally has no role RPC binding.
+ const routerBindings={DC_DEPLOYMENT_ENV:'isolated-staging',DC_STEPS_LAB_ONLY:'true',DC_AUTH_ORIGIN:origin,
+  DC_STEPS_LAB_ROUTER_ENABLED:'true',DC_STEPS_BACKGROUND_API_ENABLED:'true',DC_STEPS_OPERATOR_SERVICE_ENABLED:'true',
+  DC_STEPS_REVIEW_INGRESS_ENABLED:'true',DC_STEPS_REVIEW_UI_ENABLED:'true'};
+ const router=(name,enabled)=>({name,compatibilityDate,modules:[labRouter],bindings:{...routerBindings,DC_STEPS_LAB_ROUTER_ENABLED:String(enabled)},
+  serviceBindings:{STEPS_LAB_APP:'synthetic-app-fallback',STEPS_PARTICIPANT_INGRESS:'synthetic-browser-participant',
+   STEPS_OPERATOR_INGRESS:'synthetic-browser-operator'}});
  const options={d1Persist,workers:[
+  relay('browser-router','synthetic-lab-router'),relay('router-disabled','synthetic-lab-router-disabled'),
+  router('synthetic-lab-router',true),router('synthetic-lab-router-disabled',false),
+  {name:'synthetic-app-fallback',compatibilityDate,modules:[module('app-fallback.js',`
+   export default {fetch(){return new Response('synthetic app fallback',{status:418})}};
+  `)]},
   relay('browser-participant','synthetic-browser-participant'),relay('browser-operator','synthetic-browser-operator'),relay('browser-disabled','synthetic-browser-disabled'),relay('browser-misbound','synthetic-browser-misbound'),
   ingress('synthetic-browser-participant','participant'),ingress('synthetic-browser-operator','operator'),ingress('synthetic-browser-disabled','participant',false),
   ingress('synthetic-browser-misbound','participant',true,databaseId),
@@ -220,13 +234,35 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
   assert.deepEqual(await counts(a),{pins:1,grants:0,days:0});
   // Actual distinct browser-ingress Workers, not the direct RPC fixture.
   // Workerd requests use artificial browser headers solely for synthetic tests.
-  async function browser(role,who,op,body,changed={},workerName='browser-'+role){
+  async function browser(role,who,op,body,changed={},workerName='browser-router'){
    const w=await mf.getWorker('synthetic-relay-'+workerName);
    return w.fetch('https://synthetic.test/relay',{method:'POST',body:JSON.stringify({url:origin+'/api/steps-review/'+role+'/'+op,
     headers:{'content-type':'application/json',origin,'sec-fetch-site':'same-origin','sec-fetch-mode':'cors','sec-fetch-dest':'empty',
      'x-dc-steps-review':'1','cookie':'__Host-dc_session='+who.sid,...changed},body:JSON.stringify(body)})});
   }
-  const openBody={confirmed:true,platform:'healthkit'};
+  // Same-origin front door's real workerd service dispatch, without
+ // reading/writing the rate DB on reject or GET. The application must
+ // never receive reserved review paths.
+ const routerRelay=await mf.getWorker('synthetic-relay-browser-router');
+ const rout=(url,method='GET',headers={})=>routerRelay.fetch('https://synthetic.test/relay',{method:'POST',
+  body:JSON.stringify({url,method,headers})});
+ const cookie={cookie:'__Host-dc_session='+browserA.sid};
+ const appAnswer=await rout(origin+'/api/activity');
+ assert.equal(appAnswer.status,418);assert.equal(await appAnswer.text(),'synthetic app fallback');
+ for(const path of ['/api/steps-review/participant/bad','/api/%73teps-review/participant/open','/api/steps-review/operator/open',
+  '/steps-review/operator/xx','/steps-review/participant/en?code=synthetic']){
+  const r=await rout(origin+path,'GET',cookie);assert.equal(r.status,404,path);assert.equal(r.headers.get('cache-control'),'no-store');
+ }
+ assert.equal((await rout('https://wrong.example.test/api/activity')).status,404);
+ const pPage=await rout(origin+'/steps-review/participant/he','GET',cookie);
+ assert.equal(pPage.status,200);assert.match(await pPage.text(),/<html lang="he" dir="rtl">/);
+ const oPage=await rout(origin+'/steps-review/operator/en','GET',{cookie:'__Host-dc_session='+operator.sid});
+ assert.equal(oPage.status,200);assert.match(await oPage.text(),/<html lang="en" dir="ltr">/);
+ const routedRateDb=await mf.getD1Database('STEPS_REVIEW_RATE_DB','synthetic-browser-participant');
+ assert.equal((await routedRateDb.prepare('SELECT COUNT(*) n FROM dc_steps_review_limits').first()).n,0);
+ const openBody={confirmed:true,platform:'healthkit'};
+ assert.equal((await browser('participant',browserA,'open',openBody,{},'router-disabled')).status,404);
+ console.log('PASS actual same-origin LAB front-door service bindings: exact paths, app fallback, no reserved fallback, disabled/wrong origin denial, Hebrew/English pages and no GET rate writes.');
   assert.equal((await browser('participant',browserA,'open',openBody,{},'browser-disabled')).status,404);
   // Even with correct flags, binding the role ingress to the application DB
   // instead of the separately initialized rate DB must deny before role RPC.
