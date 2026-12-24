@@ -8,6 +8,7 @@ import * as domain from '../lib/workout-sync.ts';
 import * as summary from '../lib/workout-finish.ts';
 import * as training from '../lib/training.ts';
 import * as drafts from '../lib/workout-drafts.ts';
+import * as split from '../lib/program-split.ts';
 import * as days from '../lib/workout-days.ts';
 import {apiError} from '../lib/api-helpers.ts';
 import * as api from '../lib/api-response.ts';
@@ -15,14 +16,14 @@ import {readTrainingBootstrap} from '../lib/training-bootstrap.ts';
 import {platform,client,coach} from './platform-db.mjs';
 const source=ts.transpileModule(readFileSync(new URL('../hooks/use-training.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 function device(){const records=new Map();return {records,async queueWorkoutSet(q){if(records.has(q.key))return false;records.set(q.key,structuredClone(q));return true;},async queuedWorkoutSets(owner){return [...records.values()].filter(q=>q.ownerId===owner).map(q=>structuredClone(q));},async acknowledgeQueuedSet(q){const old=records.get(q.key);if(old&&old.revision!==q.revision)return false;records.delete(q.key);return true;}};}
-async function server(t,targetRpe=8,extra,sets=3){
+async function server(t,targetRpe=8,extra,sets=3,dayId){
  const f=platform(t);await f.connect();const prescription={...training.defaultPrescription('bench'),sets,reps:8,weight:20,targetRpe,occurrenceId:'slot'};
  if(Array.isArray(targetRpe)){
   prescription.targetRpe=targetRpe[0];prescription.targetRpes=targetRpe;
   await f.care.assign(coach,client.userId,{id:randomUUID(),title:'Synthetic plan',items:[prescription]});
  }else await f.training.savePlan(client.userId,prescription);
  if(extra)await f.training.savePlan(client.userId,extra);
- await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ await f.training.start(client.userId,{requestId:randomUUID(),before:0,dayId});
  const state={offline:false,denied:false,loseResponse:false,writes:0,owner:client.userId};
  const fetch=async(url,init)=>{
   if(state.offline)throw Error('network unavailable');if(state.denied)return Response.json({error:'signed out'},{status:401});
@@ -40,7 +41,7 @@ async function server(t,targetRpe=8,extra,sets=3){
 function mount(s,storage){
  const states=[],exports={};let cursor=0;
  const react={useState(v){const i=cursor++;if(!(i in states))states[i]=typeof v==='function'?v():v;return [states[i],next=>{states[i]=typeof next==='function'?next(states[i]):next;}];},useRef(v){const i=cursor++;return states[i]??(states[i]={current:v});},useCallback:fn=>fn,useEffect:()=>{}};
- const modules={'react':react,'../lib/workout-finish':summary,'../lib/workout-sync':domain,'../lib/workout-sync-cache':storage,'../lib/workout-drafts':drafts,'../lib/workout-draft-cache':{loadWorkoutDrafts:storage.loadWorkoutDrafts??(async()=>[]),clearWorkoutDrafts:async()=>{},rememberWorkoutDraft:storage.rememberWorkoutDraft??(async()=>true),acknowledgeWorkoutDraft:storage.acknowledgeWorkoutDraft??(async()=>true)},'../lib/training':training,'../lib/workout-days':days,'../lib/api-response':api};
+ const modules={'react':react,'../lib/workout-finish':summary,'../lib/workout-sync':domain,'../lib/workout-sync-cache':storage,'../lib/workout-drafts':drafts,'../lib/workout-draft-cache':{loadWorkoutDrafts:storage.loadWorkoutDrafts??(async()=>[]),clearWorkoutDrafts:async()=>{},rememberWorkoutDraft:storage.rememberWorkoutDraft??(async()=>true),acknowledgeWorkoutDraft:storage.acknowledgeWorkoutDraft??(async()=>true)},'../lib/training':training,'../lib/workout-days':days,'../lib/program-split':split,'../lib/api-response':api};
  vm.runInNewContext(source,{exports,require:key=>modules[key]??{},fetch:s.fetch,AbortSignal,Response,JSON,Error,queueMicrotask,setTimeout,clearTimeout});
  return ()=>{cursor=0;return exports.useTraining();};
 }
@@ -2922,4 +2923,61 @@ test('a concurrent workout start leaves the unconfirmed pain score in the start 
  assert.equal(render().feed.active.id,other.id);
  assert.equal(render().feed.active.before,0);
  assert.equal(posts,1);
+});
+
+for(const scenario of ['lost response','another device']){
+ test('workout start cannot silently switch days after '+scenario,async t=>{
+  const second={...training.defaultPrescription('goblet'),dayId:'2',occurrenceId:'second'};
+  const s=await server(t,8,second,3,'1'),owner=client.userId,fetch=s.fetch;
+  const initial=(await s.f.training.feed(owner)).active;
+  await s.f.training.patch(owner,{id:initial.id,version:initial.version,action:'cancel'});
+  const requestId=randomUUID();
+  let lose=scenario==='lost response';
+  s.fetch=async(url,init)=>{
+   if(url!=='/api/training'||init.method!=='POST')return fetch(url,init);
+   const session=await s.f.training.start(owner,JSON.parse(init.body));
+   if(lose){lose=false;throw new TypeError('reply lost after commit');}
+   return Response.json({session});
+  };
+  const render=mount(s,device());
+  await render().refresh();
+  assert.equal(render().auth,'ready');
+  if(lose)assert.equal(await render().start(requestId,0,'1'),null);
+  else await s.f.training.start(owner,{requestId:randomUUID(),before:0,dayId:'1'});
+  const original=(await s.f.training.feed(owner)).active;
+  assert.equal(original.items[0].exerciseId,'bench');
+  // The dialog keeps its request ID while the trainee changes the day.
+  const result=await render().start(requestId,0,'2');
+  assert.equal(result,null);
+  assert.match(render().startError,/יום אימון אחר/);
+  assert.equal(render().feed.active,null);
+  assert.equal(render().busy,false);
+  assert.equal((await render().start(requestId,0,'1')).id,original.id);
+  assert.equal(render().startError,'');
+  assert.equal(render().feed.active.id,original.id);
+  assert.deepEqual((await s.f.training.feed(owner)).active,original);
+ });
+}
+
+test('a workout start requires a complete receipt for the reported pain score',async t=>{
+ const s=await server(t),owner=client.userId,fetch=s.fetch;
+ const initial=(await s.f.training.feed(owner)).active;
+ await s.f.training.patch(owner,{id:initial.id,version:initial.version,action:'cancel'});
+ const requestId=randomUUID();
+ let override;
+ s.fetch=async(url,init)=>{
+  if(url!=='/api/training'||init.method!=='POST')return fetch(url,init);
+  const session=await s.f.training.start(owner,JSON.parse(init.body));
+  return Response.json({session:{...session,...override}});
+ };
+ const render=mount(s,device());
+ await render().refresh();
+ for(override of [{items:[]},{before:0},{status:'unknown'}]){
+  assert.equal(await render().start(requestId,3,'1'),null);
+  assert.match(render().startError,/לא התקבל אישור/);
+  assert.equal(render().feed.active,null);
+ }
+ override={};
+ assert.equal((await render().start(requestId,3,'1')).id,requestId);
+ assert.equal(render().feed.active.before,3);
 });

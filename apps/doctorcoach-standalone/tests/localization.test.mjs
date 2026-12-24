@@ -140,3 +140,9 @@ test('a different pre-workout pain report is explicitly marked unsaved in both l
  assert.equal(translateText(message,'he'),message);
  assert.equal(translateText(message,'en'),'The saved pre-workout pain score is different. Your new report was not saved. Refresh and check the workout before continuing.');
 });
+
+test('a different workout day on retry is explained in both languages',()=>{
+ const message='כבר נפתח יום אימון אחר. היום שבחרתם לא נפתח. רעננו ובדקו את האימון הקיים.';
+ assert.equal(translateText(message,'he'),message);
+ assert.equal(translateText(message,'en'),'A different workout day was already started. Your selected day did not start. Refresh and check the existing workout.');
+});

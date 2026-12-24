@@ -653,6 +653,7 @@ for(const [he,en] of [
  ['האימון הבא בסדר הקבוע:','Next workout in the fixed sequence:'],
  ['לחצו על שם תרגיל לפתיחת הפרטים; לחיצה נוספת תסגור אותם.','Tap an exercise name to open its details; tap again to close them.'],
 
+ ["כבר נפתח יום אימון אחר. היום שבחרתם לא נפתח. רעננו ובדקו את האימון הקיים.", "A different workout day was already started. Your selected day did not start. Refresh and check the existing workout."],
  ["רמת הכאב לפני האימון שונה מזו שנשמרה. הדיווח החדש לא נשמר. רעננו ובדקו את האימון לפני שתמשיכו.", "The saved pre-workout pain score is different. Your new report was not saved. Refresh and check the workout before continuing."],
  ["התוכנית אינה זמינה כרגע. טענו אותה מחדש לפני התחלת האימון.", "Your program is unavailable. Reload it before starting a workout."],
  ["טעינת התוכנית מחדש", "Reload program"],

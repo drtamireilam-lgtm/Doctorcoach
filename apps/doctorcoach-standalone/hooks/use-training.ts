@@ -610,7 +610,20 @@ export function useTraining() {
     setFavorites(saved.favorites); setNotice(favorite ? 'התרגיל נשמר במועדפים.' : 'התרגיל הוסר מהמועדפים.');
     return true;
   });
-  const start = async (requestId: string, before: number, dayId?:string) => {setStartError('');return mutate(async () => { const result = await write<{session:TrainingSession}>('/api/training','POST',{requestId,before,dayId}); syncSession(result.session); return result.session; },error=>setStartError(error.message));};
+  const start = async (requestId: string, before: number, dayId?:string) => {
+    setStartError('');
+    return mutate(async () => {
+      const {session}=await write<{session:TrainingSession}>('/api/training','POST',{requestId,before,dayId});
+      // A retry or another device can return an existing session. Only
+      // dismiss the dialog if that snapshot confirms the current selection.
+      if(!hasWorkoutRows(session)||session.before!==before||!['active','completed','cancelled'].includes(session.status))throw unconfirmedWorkout();
+      if(dayId!==undefined&&session.items.some(item=>workoutDayId(item)!==dayId)){
+        throw new ApiError('כבר נפתח יום אימון אחר. היום שבחרתם לא נפתח. רעננו ובדקו את האימון הקיים.',409);
+      }
+      syncSession(session);
+      return session;
+    },error=>setStartError(error.message));
+  };
   const draftContext=(item:SessionExercise,index:number):SetDraftContext|null=>feed.ownerId&&feed.active?{ownerId:feed.ownerId,sessionId:feed.active.id,exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:index}:null;
   const currentSetSnapshot=(item:SessionExercise,index:number)=>{
     const ctx=draftContext(item,index),current=currentServer.current;
