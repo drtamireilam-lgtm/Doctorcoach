@@ -492,3 +492,52 @@ test('correcting a single changes the next estimate without changing the target 
   assert.equal(item.targetRpe,8);
  }
 });
+
+test('split Hebrew and hyphenated English halves reach actual effort review',()=>{
+ for(const text of [
+  '100 קילו לשמונה חזרות באר פי אי שש ו־חצי',
+  '100 קילו 8 חזרות מאמץ 6 ו-חצי מתוך עשר',
+  '100 קילו 8 חזרות עם שלוש ו חצי חזרות ברזרבה',
+  '100 kg for 8 reps at an RPE of six-and-a-half out of ten',
+  '100 kg 8 reps with three-and-a-half reps in reserve',
+  '100 kg 8 reps RIR 3 and one half',
+  '100 kg 8 reps RPE six and half',
+  '100kgx8 @RPE6-and-a-half',
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:6.5}},text);
+ assert.equal(parseSetDictation('100 kg 8 reps and half a rep in reserve',opts).values.actualRpe,9.5);
+});
+
+test('half connectors on a spoken weight keep the complete load and unit',()=>{
+ for(const [text,weight] of [
+  ['מאה עשרים וחמש ו־חצי קילו שמונה חזרות RPE 6',125.5],
+  ['one hundred and twenty-five-and-a-half kilos for eight reps at RPE 6',125.5],
+  ['125 and one half pounds 8 reps RPE 6',125.5*0.45359237],
+ ])assert.deepEqual(parseSetDictation(text,{...opts,requireMassUnit:true}),{ok:true,values:{weight,amount:8,actualRpe:6}},text);
+});
+
+test('half connectors cannot turn incomplete reps or competing ratings into a report',()=>{
+ for(const text of [
+  '100 kg eight-and-a-half reps RPE 6','100 קילו שמונה ו־חצי חזרות RPE 6',
+  '100 kg 8 reps RPE 6.5 and half','100 קילו 8 חזרות RPE 6,5 ו חצי',
+  '100 kg 8 reps target RPE six-and-a-half','100 קילו 8 חזרות יעד RPE שש ו־חצי',
+  '100 kg 8 reps RPE six-and-a-half RIR 2','100 קילו 8 חזרות RPE שש ו חצי ולא שבע',
+  '100 kg 8 reps RIR -3-and-a-half','100 kg 8 reps RPE 6-7 and half',
+  '100 kg 8 reps RIR 2 and half a rep in reserve','100 kg 8 reps RIR. 5-and-a-half',
+  '100 kg 8 reps RPE six-and-a-half and a half','100 kg 8 reps RIR one half',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
+
+test('corrected half-step effort recalculates the preview while preserving the manual next set',()=>{
+ const session={before:0,after:null};
+ const item={exerciseId:'bench',sets:2,reps:8,unit:'reps',weight:100,targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+ const manual={...item.results[1],targetRpe:8,weight:99.125,weightSource:'manual'};
+ for(const [text,expected] of [['100 kg 8 reps RPE six-and-a-half',103.75],['100 קילו 8 חזרות RPE תשע ו־חצי',96.25]]){
+  const report=parseSetDictation(text,opts);
+  assert.equal(report.ok,true,text);
+  item.results[0]={done:true,...report.values};
+  assert.equal(previewNextSetLoad(item,0,session,item.results[0],0).weight,expected);
+  assert.equal(automaticSetDraft(item,1,session,{...item.results[1],targetRpe:8},true,0).weight,expected);
+  assert.deepEqual(automaticSetDraft(item,1,session,manual,true,0),manual);
+  assert.equal(item.targetRpe,8);
+ }
+});

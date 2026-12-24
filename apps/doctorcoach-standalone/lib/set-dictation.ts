@@ -16,6 +16,9 @@ const needsScale=new RegExp('^(?:'+plainEffort+')$','iu');
 const isRir=new RegExp('^(?:'+spokenRir+')$','iu');
 const basis='per side|each side|לכל צד|total|כולל';
 const before='(?<![\\p{L}\\p{N}.])',after='(?![\\p{L}\\p{N}])';
+// Transcripts may separate the Hebrew conjunction or hyphenate an English
+// half. Require a number so "8 reps and half a rep in reserve" stays intact.
+const halfVariant=new RegExp('('+before+spokenIntegerWords+'|(?<![\\d.])\\d+)(?:(\\s+ו(?:[-־]|\\s+)חצי)|-and-(?:a|one)-half|\\s+and\\s+(?:one\\s+)?half)'+after,'giu');
 // Keep a compact half in the same match as its integer. Do not join
 // separated digits, or rewrite punctuation that the ambiguity checks need.
 const num='(?:\\d*½|'+spokenNumberPattern+')';
@@ -50,6 +53,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?(?='+effort+')','giu'),'$1');
  text=text.replace(countPrefix,'$1ל ').replace(singlePrefix,'$1ל ').replace(effortPrefix,'$1ב ').replace(loadPrefix,'$1ב ');
  if(/[-−]\s*\.?[\d½]/u.test(text))return {ok:false,reason:'invalid'};
+ text=text.replace(halfVariant,(_match,whole,hebrew)=>whole+(hebrew?' וחצי':' and a half'));
  if(options.unit==='reps')text=text.replace(setProduct,'$1 $2 reps ');
  // "80 point two hundred" must not turn a second load into 80.2.
  const normalized=normalizeSpokenLoads(text);
