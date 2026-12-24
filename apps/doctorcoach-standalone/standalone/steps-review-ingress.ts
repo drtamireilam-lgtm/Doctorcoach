@@ -2,7 +2,8 @@
 // not attached to the app gateway. The private role service authenticates the
 // live host cookie, operator principal and current consent on every RPC.
 import {reviewPage} from './steps-review-page.ts';
-export const stepsReviewOrigin='https://doctorcoach-isolated-staging.dr-tamireilam.workers.dev';
+import {isStepsLabTarget,STEPS_LAB_ORIGIN} from './staging-policy.ts';
+export const stepsReviewOrigin=STEPS_LAB_ORIGIN;
 type Role='participant'|'operator';
 type Platform='healthkit'|'health_connect';
 type Observation={platform:Platform;handoff:string;observedFingerprint:string;confirmedLive:true};
@@ -138,7 +139,7 @@ export function stepsReviewRateLimit(db:D1Database,role:Role,secret:string,now=D
 }
 export type ReviewIngressEnv=Cloudflare.Env&{DC_STEPS_OPERATOR_SERVICE_ENABLED?:string;DC_STEPS_REVIEW_INGRESS_ENABLED?:string;DC_STEPS_REVIEW_UI_ENABLED?:string;STEPS_REVIEW_RATE_SECRET?:string;STEPS_REVIEW_RATE_DB?:D1Database};
 export function ingressSettings(env:ReviewIngressEnv,role:Role):Common{
- return {uiEnabled:env.DC_STEPS_REVIEW_UI_ENABLED==='true',isolatedLab:env.DC_DEPLOYMENT_ENV==='isolated-staging',origin:env.DC_AUTH_ORIGIN??'',
+ return {uiEnabled:env.DC_STEPS_REVIEW_UI_ENABLED==='true',isolatedLab:isStepsLabTarget(env),origin:env.DC_AUTH_ORIGIN??'',
   enabled:env.DC_STEPS_BACKGROUND_API_ENABLED==='true'&&env.DC_STEPS_OPERATOR_SERVICE_ENABLED==='true'&&env.DC_STEPS_REVIEW_INGRESS_ENABLED==='true'&&!!env.STEPS_REVIEW_RATE_DB,
   limit:stepsReviewRateLimit(env.STEPS_REVIEW_RATE_DB!,role,env.STEPS_REVIEW_RATE_SECRET??'')};
 }

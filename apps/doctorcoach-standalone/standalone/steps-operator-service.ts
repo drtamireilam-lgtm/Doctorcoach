@@ -5,7 +5,7 @@
 import {DurableObject,WorkerEntrypoint} from 'cloudflare:workers';
 import {authStore} from './auth-store.ts';
 import {AuthFailure,supabaseProvider} from './provider.ts';
-import {stagingAuthFetch,validateStaging} from './staging-policy.ts';
+import {stepsLabAuthFetch,isStepsLabTarget,validateStaging} from './staging-policy.ts';
 import {stepsOperatorReview} from './steps-operator-review.ts';
 import {createStepsOperatorSigner,type StepsOperatorSignerBinding} from './steps-operator-signer.ts';
 import type {ActivityPlatform} from '../lib/activity.ts';
@@ -35,7 +35,7 @@ async function boundary<T>(run:()=>Promise<T>):Promise<Result<T>>{
 const noHttp=()=>new Response('Not found',{status:404,headers:{'Cache-Control':'no-store'}});
 
 function configured(env:Env){
- if(env.DC_DEPLOYMENT_ENV!=='isolated-staging'||env.DC_STEPS_BACKGROUND_API_ENABLED!=='true'||
+ if(!isStepsLabTarget(env)||env.DC_STEPS_BACKGROUND_API_ENABLED!=='true'||
     env.DC_STEPS_OPERATOR_SERVICE_ENABLED!=='true')throw new AuthFailure(404);
  validateStaging(env);
  const {DB,DC_AUTH_ORIGIN:origin,DC_SUPABASE_URL:project,DC_SUPABASE_PUBLIC_KEY:providerKey,
@@ -83,7 +83,7 @@ export class StepsReviewBroker extends DurableObject<Env>{
   if(this.ctx.id.toString()!==config.namespace.idFromName(objectName).toString())throw new AuthFailure(404);
   if(!this.#ceremony){
    this.#ceremony=(async()=>{
-    const auth=authStore(config.db,supabaseProvider(config.project,config.providerKey,stagingAuthFetch()),{
+    const auth=authStore(config.db,supabaseProvider(config.project,config.providerKey,stepsLabAuthFetch(this.env)),{
      legacyIssuer:config.legacyIssuer,origin:config.origin,encryptionKey:config.encryptionKey,
      allowNewAccounts:false,reservedEmails:[],userManagementEnabled:config.userManagementEnabled});
     const trust={origin:config.origin,publicKey:config.publicKey};

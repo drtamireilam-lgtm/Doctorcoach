@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {stepsReviewIngress} from '../standalone/steps-review-ingress.ts';
-const origin='https://doctorcoach-isolated-staging.dr-tamireilam.workers.dev';
+import {stepsReviewIngress,ingressSettings} from '../standalone/steps-review-ingress.ts';
+const origin='https://doctorcoach-steps-lab.dr-tamireilam.workers.dev';
 const sid='12345678-1234-1234-1234-123456789abc'.repeat(2),code='dcstepreview_'+'a'.repeat(64);
 const config={enabled:true,isolatedLab:true,origin};
 const open={platform:'healthkit',confirmed:true};
@@ -94,4 +94,26 @@ test('review pages need their own opt-in, correct fixed role/origin and host coo
  assert.ok(!html.includes(sid)&&!html.includes(code));
  assert.ok(!html.includes('id="handoff"'));
  assert.deepEqual(calls,[]);assert.deepEqual(limits,[]);
+});
+
+test('shared isolated staging and unmarked dedicated host cannot reach either review role even with every flag on',async()=>{
+ const db={prepare(){throw Error('no database call');}};
+ const env={DC_DEPLOYMENT_ENV:'isolated-staging',DC_AUTH_ORIGIN:origin,DC_STEPS_LAB_ONLY:'true',
+  DC_STEPS_BACKGROUND_API_ENABLED:'true',DC_STEPS_OPERATOR_SERVICE_ENABLED:'true',DC_STEPS_REVIEW_INGRESS_ENABLED:'true',
+  DC_STEPS_REVIEW_UI_ENABLED:'true',STEPS_REVIEW_RATE_DB:db};
+ assert.equal(ingressSettings(env,'participant').isolatedLab,true);
+ for(const patch of [{DC_STEPS_LAB_ONLY:undefined},{DC_DEPLOYMENT_ENV:'production'},{DC_AUTH_ORIGIN:'https://doctorcoach-isolated-staging.dr-tamireilam.workers.dev'}]){
+  for(const role of ['participant','operator']){
+   const settings=ingressSettings({...env,...patch},role);
+   assert.equal(settings.isolatedLab,false);
+   const binding={open(){throw Error('not permitted');},approve(){throw Error('not permitted');}};
+   const handle=stepsReviewIngress({...settings,role,binding});
+   const path='/api/steps-review/'+role+'/'+(role==='participant'?'open':'approve');
+   assert.equal((await handle(request(path))).status,404);
+   if(patch.DC_AUTH_ORIGIN){
+    const oldHostRequest=new Request(patch.DC_AUTH_ORIGIN+path,{method:'POST',headers:{'content-type':'application/json',origin:patch.DC_AUTH_ORIGIN},body:JSON.stringify(open)});
+    assert.equal((await handle(oldHostRequest)).status,404);
+   }
+  }
+ }
 });

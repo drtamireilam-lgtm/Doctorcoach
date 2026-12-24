@@ -2,6 +2,8 @@ declare namespace Cloudflare {
   interface Env {
     DC_DEPLOYMENT_ENV?: string;
     DC_STEPS_BACKGROUND_API_ENABLED?: string;
+    DC_STEPS_LAB_ONLY?: string;
+    DC_STEPS_LAB_IDENTITY_ORIGIN?: string;
     DC_AUTH_ORIGIN?: string;
     DC_SUPABASE_URL?: string;
     DC_SUPABASE_PUBLIC_KEY?: string;

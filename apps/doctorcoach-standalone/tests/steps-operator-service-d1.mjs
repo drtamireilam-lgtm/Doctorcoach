@@ -9,20 +9,22 @@ import {authStore} from '../standalone/auth-store.ts';
 import {digest} from '../standalone/crypto.ts';
 import {activityStore} from '../lib/activity-store.ts';
 import {CONSENT_REVISION} from '../lib/intake.ts';
-import {STAGING_PROJECT} from '../standalone/staging-policy.ts';
 import {syntheticStepsOperator} from './steps-operator-fixture.mjs';
+
+// Distinct synthetic provider origin. Miniflare egress never reaches the network.
+const STEPS_PROJECT='https://syntheticstepslababc.supabase.co';
 
 const require=createRequire(import.meta.url),fromWrangler=createRequire(require.resolve('wrangler/package.json'));
 const {Miniflare}=fromWrangler('miniflare'),{build}=fromWrangler('esbuild');
-const origin='https://doctorcoach-isolated-staging.dr-tamireilam.workers.dev';
-const issuer=STAGING_PROJECT+'/auth/v1',encryptionKey=Buffer.alloc(32,12).toString('base64');
+const origin='https://doctorcoach-steps-lab.dr-tamireilam.workers.dev';
+const issuer=STEPS_PROJECT+'/auth/v1',encryptionKey=Buffer.alloc(32,12).toString('base64');
 const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url');
 const module=(path,contents)=>({type:'ESModule',path,contents});
 
 export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Persist){
  const tokens={},claimsByToken=new Map();
  const seedProvider={issuer,async authenticate(token){return claimsByToken.get(token)??null;}};
- const auth=authStore(db,seedProvider,{legacyIssuer:'doctorcoach:isolated-staging',origin,encryptionKey,allowNewAccounts:true,reservedEmails:[]});
+ const auth=authStore(db,seedProvider,{legacyIssuer:'doctorcoach:steps-lab',origin,encryptionKey,allowNewAccounts:true,reservedEmails:[]});
  const activity=activityStore(db),encoder=await syntheticStepsOperator(origin);
  async function account(platform,active=true){
   const at=Math.floor(Date.now()/1000),subject=crypto.randomUUID(),email=subject+'@example.test',sessionId=crypto.randomUUID();
@@ -94,13 +96,13 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
  }};
  `);
  const compatibilityDate='2026-05-01';
- const bindings={DC_DEPLOYMENT_ENV:'isolated-staging',DC_STEPS_BACKGROUND_API_ENABLED:'true',DC_STEPS_OPERATOR_SERVICE_ENABLED:'true',
-  DC_AUTH_ORIGIN:origin,DC_SUPABASE_URL:STAGING_PROJECT,DC_SUPABASE_PUBLIC_KEY:'sb_publishable_synthetic',
-  DC_SESSION_KEY:encryptionKey,DC_LEGACY_ISSUER:'doctorcoach:isolated-staging',DC_LEGACY_BRIDGE_ENABLED:'false',
+ const bindings={DC_DEPLOYMENT_ENV:'isolated-staging',DC_STEPS_LAB_ONLY:'true',DC_STEPS_BACKGROUND_API_ENABLED:'true',DC_STEPS_OPERATOR_SERVICE_ENABLED:'true',
+  DC_AUTH_ORIGIN:origin,DC_SUPABASE_URL:STEPS_PROJECT,DC_STEPS_LAB_IDENTITY_ORIGIN:STEPS_PROJECT,DC_NEW_ACCOUNTS_ENABLED:'false',DC_SUPABASE_PUBLIC_KEY:'sb_publishable_synthetic',
+  DC_SESSION_KEY:encryptionKey,DC_LEGACY_ISSUER:'doctorcoach:steps-lab',DC_LEGACY_BRIDGE_ENABLED:'false',
   DOCTORCOACH_BILLING_MODE:'manual',DC_USER_MANAGEMENT_ENABLED:'false',
   DC_STEPS_OPERATOR_OWNER_ID:operator.user.userId,DC_STEPS_OPERATOR_PUBLIC_JWK:JSON.stringify(publicJwk)};
  const role=(name,entrypoint,target='synthetic-operator-service')=>({name,compatibilityDate,modules:[caller],serviceBindings:{ROLE:{name:target,entrypoint}}});
- const ingressBindings={DC_DEPLOYMENT_ENV:'isolated-staging',DC_AUTH_ORIGIN:origin,DC_STEPS_BACKGROUND_API_ENABLED:'true',
+ const ingressBindings={DC_DEPLOYMENT_ENV:'isolated-staging',DC_STEPS_LAB_ONLY:'true',DC_AUTH_ORIGIN:origin,DC_STEPS_BACKGROUND_API_ENABLED:'true',
   DC_STEPS_OPERATOR_SERVICE_ENABLED:'true',DC_STEPS_REVIEW_INGRESS_ENABLED:'true',STEPS_REVIEW_RATE_SECRET:Buffer.alloc(32,47).toString('base64')};
  const ingress=(name,role,enabled=true)=>({name,compatibilityDate,modules:[role==='participant'?participantIngress:operatorIngress],
   bindings:{...ingressBindings,DC_STEPS_REVIEW_INGRESS_ENABLED:String(enabled)},d1Databases:{STEPS_REVIEW_RATE_DB:databaseId},
@@ -124,12 +126,14 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
   role('synthetic-disabled','StepsParticipantReview','synthetic-disabled-service'),
   role('synthetic-production','StepsParticipantReview','synthetic-production-service'),
   role('synthetic-misconfigured','StepsParticipantReview','synthetic-misconfigured-service'),
+  role('synthetic-shared-lab','StepsParticipantReview','synthetic-shared-lab-service'),
   {name:'synthetic-operator-service',compatibilityDate,modules:[serviceModule],bindings,d1Databases:{DB:databaseId},
    durableObjects:{STEPS_REVIEW_BROKER:'StepsReviewBroker'},serviceBindings:{STEPS_OPERATOR_SIGNER:{name:'synthetic-private-signer',entrypoint:'IndependentSigner'}},outboundService:'synthetic-auth-egress'},
   {name:'synthetic-disabled-service',compatibilityDate,modules:[serviceModule],bindings:{...bindings,DC_STEPS_OPERATOR_SERVICE_ENABLED:'false'}},
   {name:'synthetic-production-service',compatibilityDate,modules:[serviceModule],bindings:{...bindings,DC_DEPLOYMENT_ENV:'production'}},
   {name:'synthetic-misconfigured-service',compatibilityDate,modules:[serviceModule],bindings:{...bindings,DC_AUTH_ORIGIN:'https://not-the-isolated-staging.example.test'}},
-  {name:'synthetic-auth-egress',compatibilityDate,modules:[authModule],bindings:{SYNTHETIC_TOKENS:tokens,ISSUER:STAGING_PROJECT}},
+  {name:'synthetic-shared-lab-service',compatibilityDate,modules:[serviceModule],bindings:{...bindings,DC_STEPS_LAB_ONLY:'false',DC_AUTH_ORIGIN:'https://doctorcoach-isolated-staging.dr-tamireilam.workers.dev'}},
+  {name:'synthetic-auth-egress',compatibilityDate,modules:[authModule],bindings:{SYNTHETIC_TOKENS:tokens,ISSUER:STEPS_PROJECT}},
   {name:'synthetic-private-signer',compatibilityDate,modules:[signer,signerSource],bindings:{AUDIENCE:origin,PUBLIC_KEY:publicJwk,SYNTHETIC_PRIVATE_KEY:privateJwk}}
  ]};
  let mf=new Miniflare(options);
@@ -157,7 +161,8 @@ export async function stepsOperatorServiceSmoke(db,closeDatabase,databaseId,d1Pe
   }
   await no(open(a,true,'disabled'),404);
   await no(open(a,true,'production'),404);
-  await no(open(a,true,'misconfigured'),503);
+  await no(open(a,true,'misconfigured'),404);
+  await no(open(a,true,'shared-lab'),404);
   await no(open(a,false),400);
   await no(open(a,true,'operator'),404);
   await no(open(operator),401);
