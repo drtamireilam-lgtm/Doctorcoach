@@ -1581,3 +1581,41 @@ for(const english of [false,true])for(const retry of [false,true]){
   }
  });
 }
+
+for(const english of [false,true])for(const retry of [false,true]){
+ test('late session respects the email being entered during '+(retry?'retry':'startup')+' '+(english?'EN':'HE'),async()=>{
+  for(const linked of [true,false])for(const entry of ['different@example.test','part','SAME@example.test','']){
+   const email='same@example.test',storage=new Map();
+   const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}};
+   let finish;
+   const status=()=>new Promise(resolve=>{finish=()=>resolve({ok:true,json:async()=>({
+    authenticated:true,linked,email,canRegister:!linked,registrationContext:'shared',accountViewId:'a'.repeat(64)
+   })});});
+   const responses={'/auth/status':retry?{status:503}:status,'/auth/send':{sent:true,challengeContext:'own'}};
+   const f=await ui({english,globals,responses,isolatedStaging:true});
+   const node=id=>f.nodes.get(id),field=node('email-form').fields.email;
+   if(retry){
+    responses['/auth/status']=status;
+    await f.event('retry-signin');
+   }
+   field.value=entry;
+   finish();await flush();
+   const other=!!entry&&entry.toLowerCase()!==email;
+   assert.deepEqual(f.redirects,linked&&!other?['/#program']:[],entry);
+   assert.equal(node('account').hidden,linked||other,entry);
+   assert.ok(f.calls.every(([p])=>['/auth/providers','/auth/status'].includes(p)));
+   if(!other)continue;
+   assert.equal(node('registration-email').textContent,'');
+   assert.equal(node('email-form').hidden,false);
+   assert.equal(field.value,entry);
+   assert.equal(storage.size,0);
+   assert.match(node('message').textContent,english?/another email/:/כתובת אחרת/);
+   assert.ok(!node('message').textContent.includes(email));
+   assert.equal(new URL(node('signin-language').href).searchParams.get('fresh'),'1');
+   field.value='different@example.test';
+   await f.event('email-form','submit');
+   assert.deepEqual(f.calls.filter(([p])=>p==='/auth/send'),[['/auth/send',{email:field.value}]]);
+   assert.equal(node('code-form').hidden,false);
+  }
+ });
+}
