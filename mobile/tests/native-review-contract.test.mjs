@@ -9,7 +9,7 @@ test('native enrollment review is opt-in, native control only, exact foreground 
  const a=read(android+'MainActivity.kt'),s=read(ios+'DoctorCoachApp.swift');
  assert.match(read('../android/app/build.gradle.kts'),/buildConfigField\("boolean", "STEPS_ENROLLMENT_REVIEW_ENABLED", "false"\)/);
  assert.match(read('../ios/project.yml'),/DOCTORCOACH_STEPS_ENROLLMENT_REVIEW: "NO"/);
- assert.match(a,/if \(BuildConfig\.STEPS_ENROLLMENT_REVIEW_ENABLED\)[\s\S]*?setOnClickListener \{ reviewUI\.start\(\) \}/);
+ assert.match(a,/if \(StepsEnrollmentReviewUI\.enabled\)[\s\S]*?setOnClickListener \{ reviewUI\.start\(\) \}/);
  assert.match(s,/guard StepsEnrollmentReviewUI\.enabled else \{ return web \}/);
  assert.match(s,/button\.addTarget\(ui,action:#selector\(StepsEnrollmentReviewUI\.start\)/);
  assert.match(a,/scope != null && lifecycle.currentState.isAtLeast\(Lifecycle.State.RESUMED\)/);

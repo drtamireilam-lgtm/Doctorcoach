@@ -43,7 +43,7 @@ internal class StepsGrantRecoveryUI(private val host: ComponentActivity, private
         "ביטול ההרשאה לשרת טרם אושר. יש לנסות שוב כשהמכשיר פתוח ומחובר. פעולה זו אינה מבטלת הרשאת בריאות במערכת ההפעלה."
     ))
     private fun start() {
-        if (!BuildConfig.STEPS_ENROLLMENT_REVIEW_ENABLED || operation != null ||
+        if (!StepsEnrollmentReviewUI.enabled || operation != null ||
             !host.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         beforeStart()
         val op = StepsContextCancellation()

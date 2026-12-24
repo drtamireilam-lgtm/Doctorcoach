@@ -76,7 +76,7 @@ class MainActivity: ComponentActivity() {
         permissionGate.restore(savedInstanceState?.getBoolean("steps.permission.outstanding") == true)
         reader = StepsReader(this); web = WebView(this)
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        if (BuildConfig.STEPS_ENROLLMENT_REVIEW_ENABLED) {
+        if (StepsEnrollmentReviewUI.enabled) {
             val reviewUI = StepsEnrollmentReviewUI(this, { resolveNativeStepsContext() },
                 { scope != null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                     StepsContextPolicy.trusted(BuildConfig.APP_ORIGIN, web.url) },
@@ -126,7 +126,7 @@ class MainActivity: ComponentActivity() {
             }
             layout.addView(recoveryUI.view, LinearLayout.LayoutParams(-1, -2))
         }
-        if (BuildConfig.STEPS_BACKGROUND_PERMISSION_TEST_ENABLED) {
+        if (StepsBackgroundPermissionUI.enabled) {
             val ui = StepsBackgroundPermissionUI(this, reader,
                 binding = {
                     scope?.let { account ->
@@ -145,7 +145,7 @@ class MainActivity: ComponentActivity() {
                 launchPermission = { complete ->
                     // The app has a single permission controller/slot.
                     // Additional access cannot be invoked from a page message.
-                    if (!BuildConfig.STEPS_BACKGROUND_PERMISSION_TEST_ENABLED ||
+                    if (!StepsBackgroundPermissionUI.enabled ||
                         !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
                         foregroundJob?.isCompleted == false ||
                         !permissionGate.begin(Runnable { complete() })) false

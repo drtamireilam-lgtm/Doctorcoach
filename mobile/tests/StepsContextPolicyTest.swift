@@ -24,6 +24,18 @@ import Foundation
         .init(name:StepsContextPolicy.cookie,domain:domain,path:path,isSecure:secure,isHTTPOnly:httpOnly,expiresDate:expiry,value:value)
     }
     static func main() throws {
+        let lab="https://doctorcoach-steps-lab.dr-tamireilam.workers.dev"
+        check(StepsContextPolicy.dedicatedLabOrigin(lab))
+        let deniedOrigins: [String?] = [nil,"","https://configure-before-build.invalid",
+            "https://doctorcoach-isolated-staging.dr-tamireilam.workers.dev",
+            "https://doctorcoach-standalone-staging.dr-tamireilam.workers.dev",
+            "https://pilot.drtamireilam.com",lab+"/",lab+":443",lab+":8443",
+            lab+"?q=1",lab+"#fragment",lab+".evil.test",lab+".",
+            lab.replacingOccurrences(of:"https",with:"http"),lab.replacingOccurrences(of:"doctorcoach",with:"DOCTORCOACH"),
+            lab.replacingOccurrences(of:"https://",with:"https://someone@")," "+lab,lab+" "]
+        for bad in deniedOrigins {
+            check(!StepsContextPolicy.dedicatedLabOrigin(bad))
+        }
         check(StepsContextPolicy.trusted(origin, URL(string:origin+"/activity")))
         check(StepsContextPolicy.trusted(origin, URL(string:origin+":443/activity")))
         check(StepsContextPolicy.trusted(origin+":8443", URL(string:origin+":8443/activity")))

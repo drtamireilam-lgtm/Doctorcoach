@@ -6,7 +6,7 @@ const ios='../ios/DoctorCoach/',android='../android/app/src/main/java/com/doctor
 
 test('explicit release-only recovery control is LAB-gated, native, independent of the web account',()=>{
  const a=read(android+'MainActivity.kt'),s=read(ios+'DoctorCoachApp.swift');
- assert.match(a,/if \(BuildConfig\.STEPS_ENROLLMENT_REVIEW_ENABLED\)[\s\S]*?val recoveryUI = StepsGrantRecoveryUI\(this\) \{[\s\S]*?addView\(recoveryUI.view/);
+ assert.match(a,/if \(StepsEnrollmentReviewUI\.enabled\)[\s\S]*?val recoveryUI = StepsGrantRecoveryUI\(this\) \{[\s\S]*?addView\(recoveryUI.view/);
  assert.match(s,/guard StepsEnrollmentReviewUI.enabled else \{ return web \}[\s\S]*?makeRecoveryControl\(\)/);
  assert.match(a,/override fun onPause\(\)[\s\S]*?grantRecoveryUI\?\.cancel\(\)/);
  assert.match(s,/static func dismantleUIView[\s\S]*?coordinator.cancelRecovery\(\)/);
@@ -14,7 +14,7 @@ test('explicit release-only recovery control is LAB-gated, native, independent o
  assert.match(uiA,/setOnClickListener \{ start\(\) \}/);
  assert.match(uiS,/addTarget\(self,action:#selector\(start\)/);
  assert.match(uiS,/UIApplication.willResignActiveNotification/);
- assert.match(uiA,/BuildConfig.STEPS_ENROLLMENT_REVIEW_ENABLED/);
+ assert.match(uiA,/StepsEnrollmentReviewUI\.enabled/);
  assert.match(uiS,/StepsEnrollmentReviewUI.enabled/);
  for(const ui of [uiA,uiS]){
    assert.match(ui,/recoverGrant\(/);

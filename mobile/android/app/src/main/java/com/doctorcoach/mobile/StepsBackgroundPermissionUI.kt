@@ -23,6 +23,11 @@ internal class StepsBackgroundPermissionUI(
     private val canStart: () -> Boolean,
     private val launchPermission: (() -> Unit) -> Boolean
 ) {
+    companion object {
+        val enabled: Boolean get() =
+            BuildConfig.STEPS_BACKGROUND_PERMISSION_TEST_ENABLED &&
+            StepsContextPolicy.dedicatedLabOrigin(BuildConfig.APP_ORIGIN)
+    }
     private class Operation(val bindingCurrent: () -> Boolean) {
         var awaiting = false
     }
@@ -78,7 +83,7 @@ internal class StepsBackgroundPermissionUI(
     }
 
     private fun start() {
-        if (!BuildConfig.STEPS_BACKGROUND_PERMISSION_TEST_ENABLED || busy || !resumed()) return
+        if (!enabled || busy || !resumed()) return
         if (!canStart()) {
             message(t("Finish the other steps operation and try again.", "יש להשלים את פעולת הצעדים האחרת ולנסות שוב."))
             return

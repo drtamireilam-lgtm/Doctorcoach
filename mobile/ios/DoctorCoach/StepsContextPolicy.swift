@@ -12,6 +12,11 @@ enum StepsContextPolicy {
     private static func matches(_ text: String, _ expression: String) -> Bool {
         text.range(of: "\\A" + expression + "\\z", options: .regularExpression) != nil
     }
+    // Exact proposed independent steps-LAB origin. This build/config fence
+    // is not proof of provisioning or trust. Do not normalize aliases/ports.
+    static func dedicatedLabOrigin(_ origin: String?) -> Bool {
+        origin == "https://doctorcoach-steps-lab.dr-tamireilam.workers.dev"
+    }
     static func trusted(_ origin: String, _ page: URL?) -> Bool {
         guard (try? StepsClaimCodec.requireOrigin(origin)) != nil,
               let pin = URL(string: origin), let page,

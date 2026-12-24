@@ -21,7 +21,7 @@ import kotlinx.coroutines.withContext
 internal class StepsActivationTransport(private val context: Context) {
     companion object {
         val enabled: Boolean get() =
-            BuildConfig.STEPS_ENROLLMENT_REVIEW_ENABLED && BuildConfig.STEPS_ACTIVATION_ENABLED
+            StepsEnrollmentReviewUI.enabled && BuildConfig.STEPS_ACTIVATION_ENABLED
         val backgroundEnabled: Boolean get() = enabled && BuildConfig.STEPS_BACKGROUND_ACTIVATION_ENABLED
     }
 

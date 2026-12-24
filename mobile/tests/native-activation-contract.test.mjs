@@ -7,7 +7,7 @@ test('activation is a separate opt-in native foreground path, never a page bridg
  const a=read(android+'StepsActivationTransport.kt'),s=read(ios+'StepsActivationTransport.swift');
  assert.match(read('../android/app/build.gradle.kts'),/"STEPS_ACTIVATION_ENABLED", "false"/);
  assert.match(read('../ios/project.yml'),/DOCTORCOACH_STEPS_ACTIVATION: "NO"/);
- assert.match(a,/STEPS_ENROLLMENT_REVIEW_ENABLED && BuildConfig\.STEPS_ACTIVATION_ENABLED/);
+ assert.match(a,/StepsEnrollmentReviewUI\.enabled && BuildConfig\.STEPS_ACTIVATION_ENABLED/);
  assert.match(s,/StepsEnrollmentReviewUI\.enabled &&/);
  assert.match(a,/!enabled \|\| !confirmed/);
  assert.match(s,/guard Self\.enabled, confirmed/);

@@ -11,6 +11,13 @@ public final class StepsContextPolicy {
     private static final String UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
     static IllegalStateException invalid() { return new IllegalStateException("Invalid native steps context"); }
 
+    // Exact proposed independent steps-LAB origin. This is a build/config
+    // safety fence, not evidence that the target is provisioned or trusted.
+    // Do not normalize: aliases, explicit ports, paths and placeholders deny.
+    static boolean dedicatedLabOrigin(String origin) {
+        return "https://doctorcoach-steps-lab.dr-tamireilam.workers.dev".equals(origin);
+    }
+
     static boolean trusted(String origin, String current) {
         try {
             StepsClaimCodec.requireOrigin(origin);

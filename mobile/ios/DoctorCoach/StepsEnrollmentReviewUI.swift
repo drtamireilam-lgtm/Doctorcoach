@@ -15,7 +15,8 @@ import UIKit
     private var expiry: Task<Void,Never>?
     private let keyQueue = DispatchQueue(label:"doctorcoach.steps.review.local-key",qos:.userInitiated)
     static var enabled: Bool {
-        Bundle.main.object(forInfoDictionaryKey:"DoctorCoachStepsEnrollmentReview") as? String == "YES"
+        Bundle.main.object(forInfoDictionaryKey:"DoctorCoachStepsEnrollmentReview") as? String == "YES" &&
+        StepsContextPolicy.dedicatedLabOrigin(Bundle.main.object(forInfoDictionaryKey:"DoctorCoachOrigin") as? String)
     }
     init(origin:String, resolve:@escaping () async throws -> StepsContextPolicy.Context,
          current:@escaping () -> Bool, presenter:@escaping () -> UIViewController?, cancelContext:@escaping () -> Void,beforeStart:@escaping () -> Bool) {

@@ -29,7 +29,7 @@ test('permission-only native UI uses exact confirmation, current binding and fre
  assert.match(ui,/operation === exact/);
  assert.match(ui,/fun onPause\(\)[\s\S]*?awaiting/);
  assert.doesNotMatch(ui,/activateBackground|reviewBackground|claimExecutionOwner|StepsJobScheduler|readDays|readCaptured|sendSnapshot|CookieManager|evaluateJavaScript/);
- assert.match(shell,/if \(BuildConfig.STEPS_BACKGROUND_PERMISSION_TEST_ENABLED\)[\s\S]*?StepsBackgroundPermissionUI\(/);
+ assert.match(shell,/if \(StepsBackgroundPermissionUI\.enabled\)[\s\S]*?StepsBackgroundPermissionUI\(/);
  assert.match(shell,/permissionGate\.begin\(Runnable \{ complete\(\) \}\)/);
  assert.match(shell,/permissionLauncher\.launch\(setOf\(HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND\)\)/);
  assert.match(shell,/fun invalidate\(\)[\s\S]*?backgroundPermissionUI\?\.cancel\(\)/);

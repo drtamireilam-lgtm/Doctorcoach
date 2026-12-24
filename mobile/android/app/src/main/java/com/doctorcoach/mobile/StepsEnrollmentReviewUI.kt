@@ -26,6 +26,11 @@ internal class StepsEnrollmentReviewUI(
     private val cancelContext: () -> Unit,
     private val beforeStart: () -> Boolean,
 ) {
+    companion object {
+        val enabled: Boolean get() =
+            BuildConfig.STEPS_ENROLLMENT_REVIEW_ENABLED &&
+            StepsContextPolicy.dedicatedLabOrigin(BuildConfig.APP_ORIGIN)
+    }
     private var operation: StepsContextCancellation? = null
     private var review: StepsEnrollmentReview? = null
     private var dialog: AlertDialog? = null
@@ -49,7 +54,7 @@ internal class StepsEnrollmentReviewUI(
             SystemClock.elapsedRealtime() - started in 0L..120000L
 
     fun start() {
-        if (!BuildConfig.STEPS_ENROLLMENT_REVIEW_ENABLED || !current() || !beforeStart()) return
+        if (!enabled || !current() || !beforeStart()) return
         cancel()
         val op = StepsContextCancellation()
         operation = op

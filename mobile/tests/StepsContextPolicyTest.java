@@ -20,6 +20,16 @@ public final class StepsContextPolicyTest {
         return accept(t,sid,now,live,"synthetic-owner","health_connect",A,B,2,0,"steps-background-v1");
     }
     public static void main(String[] args) throws Exception {
+        String lab="https://doctorcoach-steps-lab.dr-tamireilam.workers.dev";
+        check(StepsContextPolicy.dedicatedLabOrigin(lab));
+        for(String bad:new String[]{null,"","https://configure-before-build.invalid",
+            "https://doctorcoach-isolated-staging.dr-tamireilam.workers.dev",
+            "https://doctorcoach-standalone-staging.dr-tamireilam.workers.dev",
+            "https://pilot.drtamireilam.com",lab+"/",lab+":443",lab+":8443",
+            lab+"?q=1",lab+"#fragment",lab+".evil.test",lab+".",
+            lab.replace("https","http"),lab.replace("doctorcoach","DOCTORCOACH"),
+            lab.replace("https://","https://someone@")," "+lab,lab+" "})
+            check(!StepsContextPolicy.dedicatedLabOrigin(bad));
         check(StepsContextPolicy.trusted(ORIGIN,ORIGIN+"/activity"));
         check(StepsContextPolicy.trusted(ORIGIN,ORIGIN+":443/activity"));
         check(StepsContextPolicy.trusted(ORIGIN+":8443",ORIGIN+":8443/activity"));
