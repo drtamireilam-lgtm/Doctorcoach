@@ -307,3 +307,40 @@ test('Decimal minutes in manual rest preserve the whole-second and 30-minute lim
  assert.equal(parseRestSeconds('30 min'),1800);
  for(const raw of ['4.01 min','2.06 דקות','30.05 min','4.1 seconds'])assert.throws(()=>parseRestSeconds(raw),/Rest/,raw);
 });
+
+test('a malformed rest clock cannot supply a load or an effort target during import',()=>{
+ for(const [text,language] of [
+  ['Squat 3x8 rest 0:01:30 kg RPE 8','en'],
+  ['סקוואט 3x8 מנוחה 0:01:30 קילו RPE 8','he'],
+  ['Squat 3x8 rest 0:01:30kg RPE 8','en'],
+  ['Squat 3x8 rest 1:30:05 RPE','en'],
+  ['סקוואט 3x8 מנוחה 1:30:05 RIR','he']
+ ]){
+  const [row]=parseProgramDictation(text,{language}).rows;
+  assert.deepEqual([row.rest,row.weight,row.rpe,row.rir],['','',text.endsWith('8')?'8':'',''],text);
+  assert.match(row.issues.join(' '),language==='he'?/מנוחה/:/rest/i);
+  assert.throws(()=>finalizeImport([{...row,...matchExerciseForRow(row.name)}]),undefined,text);
+ }
+});
+
+test('reject the entire bad clock while retaining timed work and the explicit RPE',()=>{
+ for(const clock of ['1:5','1:90','30:01','0:01:05','1::05','1:30.5','2:30:04.5']){
+  const [row]=parseProgramDictation('Balance 3 sets 30 seconds rest '+clock+' RPE 7',{language:'en'}).rows;
+  assert.deepEqual([row.sets,row.reps,row.unit,row.rest,row.rpe],['3','30','seconds','','7'],clock);
+  assert.match(row.issues.join(' '),/rest/i);
+ }
+});
+
+test('valid clock rests preserve adjacent explicit weight and target through import',()=>{
+ for(const [source,seconds] of [
+  ['Squat 3x8 rest 1:30 75 kg RPE 7',90],
+  ['סקוואט 3x8 מנוחה: 1 : 05 75 קילו RPE 7',65],
+  ['Squat 3x8 rest 30:00, 75 kg RPE 7',1800],
+  ['Squat 3x8 rest 0:00 75 kg RPE 7',0]
+ ]){
+  const [row]=parseProgramDictation(source).rows;
+  assert.deepEqual(row.issues,[],source);
+  const [item]=finalizeImport([{...row,...matchExerciseForRow(row.name)}]);
+  assert.deepEqual([item.restSeconds,item.weight,item.targetRpe],[seconds,75,7],source);
+ }
+});

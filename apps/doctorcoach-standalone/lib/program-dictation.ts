@@ -1,4 +1,4 @@
-import {minutesToSeconds} from './rest-prescription.ts';
+import {minutesToSeconds,parseRestSeconds} from './rest-prescription.ts';
 import {hasAmbiguousLoadComma,loadCommaHint} from './load-units.ts';
 import type {ImportRow} from './program-import.ts';
 import type {WorkoutSection} from './workout-sections.ts';
@@ -120,7 +120,19 @@ function captures(text:string):Capture[]{
  });
  const restValue=(raw:string,u:string)=>{const n=spokenNumber(raw);return n===null?null:String(timeUnit(u)==='minutes'?minutesToSeconds(Number(n)):Number(n));};
  scan('(?:rest|מנוחה)\\s*[:=]?\\s*('+num+')\\s*('+durationUnit+')',m=>{const value=restValue(m[1],m[2]);return value===null?null:{field:'rest',value,unit:timeUnit(m[2])};});
- scan('(?:rest|מנוחה)\\s*[:=]?\\s*(\\d{1,2}:\\d{2})',m=>({field:'rest',value:m[1]}));
+ // Reserve the whole clock, including malformed extra components. Otherwise
+ // the last number in "rest 0:01:30 kg" can become a prescribed load.
+ const clockPattern=/(?<![\p{L}\p{N}.])(?:rest|מנוחה)\s*[:=]?\s*(\d+(?:\s*:+\s*\d+)+(?:[.,]\d+)?)/giu;
+ for(const match of text.matchAll(clockPattern)){
+  const start=match.index!,end=start+match[0].length;
+  const clock=match[1].replace(/\s/g,'');
+  try{
+   parseRestSeconds(clock);
+   found.push({start,end,field:'rest',value:clock});
+  }catch{
+   found.push({start,end,field:'rest',value:'',unit:'invalid-clock'});
+  }
+ }
  // In "30 seconds rest 2 minutes", the rest instruction owns the second
  // duration. Keep suffix forms such as "8 reps 30 seconds rest" too.
  const restStarts=new Set(found.filter(c=>c.field==='rest').map(c=>c.start));
@@ -172,6 +184,11 @@ function rowFromText(source:string,dayId:string,sourceDay:string,section:Workout
   if(used.some(a=>c.start<a.end&&c.end>a.start))continue;
   used.push(c);
   if(c.field==='sets'&&c.combinedReps){assign('sets',c.value);dose(c.combinedReps,c.unit??'');continue;}
+  if(c.field==='rest'&&c.unit==='invalid-clock'){
+   values.rest='';
+   issue('זמן מנוחה לא תקין. הזינו דקות ושניות, למשל 1:30.','Invalid rest time. Enter minutes and seconds, e.g. 1:30.');
+   continue;
+  }
   if(c.field==='rest'&&c.unit==='unspecified'){issue('זמן מנוחה ללא יחידה: יש לבחור שניות או דקות.','Rest has no explicit unit; choose seconds or minutes.');continue;}
   if(c.field==='reps'){dose(c.value,'reps');continue;}
   if(c.field==='duration'&&c.unit){
