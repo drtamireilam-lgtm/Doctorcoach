@@ -105,12 +105,32 @@ export function trainingStore(db: D1Database,config:ProgramAuthorConfig={}) {
     },
     async feed(owner: string): Promise<TrainingFeed> {
       const cutoff = new Date(Date.now() - 7 * 86400000).toISOString();
-      const [active, history, stats] = await Promise.all([
-        db.prepare("SELECT * FROM training_sessions WHERE owner_id = ? AND status = 'active'").bind(owner).first<Row>(),
-        db.prepare("SELECT * FROM training_sessions WHERE owner_id = ? AND status = 'completed' ORDER BY started_at DESC, id DESC LIMIT 50").bind(owner).all<Row>(),
-        db.prepare("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN finished_at >= ? THEN 1 ELSE 0 END), 0) AS week, COALESCE(SUM((SELECT COUNT(*) FROM json_each(training_sessions.items_json) item,json_each(item.value,'$.results') result WHERE COALESCE(json_extract(item.value,'$.workoutSection'),'main')='main' AND json_extract(result.value,'$.done')=1)), 0) AS sets FROM training_sessions WHERE owner_id = ? AND status = 'completed'").bind(cutoff, owner).first<{total: number; week: number; sets: number}>(),
-      ]);
-      return { ownerId:owner, active: active ? toSession(active) : null, history: history.results.map(toSession), stats: stats ?? { total: 0, week: 0, sets: 0 } };
+      // A finish on another device can land between independent reads. Use
+      // one snapshot, limiting only history and counting all completed workouts.
+      const {results}=await db.prepare(`
+        WITH recent AS (
+          SELECT id FROM training_sessions WHERE owner_id = ? AND status = 'completed'
+          ORDER BY started_at DESC, id DESC LIMIT 50
+        ), totals AS (
+          SELECT COUNT(*) AS total,
+            COUNT(CASE WHEN finished_at >= ? THEN 1 END) AS week,
+            COALESCE(SUM((SELECT COUNT(*) FROM json_each(training_sessions.items_json) item,
+              json_each(item.value,'$.results') result
+              WHERE COALESCE(json_extract(item.value,'$.workoutSection'),'main')='main'
+                AND json_extract(result.value,'$.done')=1)), 0) AS sets
+          FROM training_sessions WHERE owner_id = ? AND status = 'completed'
+        )
+        SELECT s.*, totals.* FROM totals LEFT JOIN training_sessions s ON s.id IN (
+          SELECT id FROM recent UNION ALL
+          SELECT id FROM training_sessions WHERE owner_id = ? AND status = 'active'
+        )
+        ORDER BY s.started_at DESC, s.id DESC
+      `).bind(owner,cutoff,owner,owner).all<Row & TrainingFeed['stats']>();
+      // The aggregate still returns one row when there are no sessions.
+      const {total,week,sets}=results[0];
+      const active=results.find(row=>row.status==='active');
+      const history=results.filter(row=>row.status==='completed').map(toSession);
+      return {ownerId:owner,active:active?toSession(active):null,history,stats:{total,week,sets}};
     },
     async start(owner: string, payload: unknown): Promise<TrainingSession> {
     await requireTrainingAllowed(db,owner);

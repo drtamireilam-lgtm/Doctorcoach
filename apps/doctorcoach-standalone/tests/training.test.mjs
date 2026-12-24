@@ -10,7 +10,7 @@ import {CONSENT_REVISION} from '../lib/intake.ts';
 const oldMigration=await readFile(new URL('../drizzle/0000_friendly_jocasta.sql',import.meta.url),'utf8');
 const newMigration=await readFile(new URL('../drizzle/0001_many_abomination.sql',import.meta.url),'utf8');
 const laterMigrations=await Promise.all((await readdir(new URL('../drizzle/',import.meta.url))).filter(n=>/^\d{4}.*\.sql$/.test(n)&&!n.startsWith('0000_')&&!n.startsWith('0001_')).sort().map(n=>readFile(new URL('../drizzle/'+n,import.meta.url),'utf8')));
-function database(seedOld=false){
+function database(seedOld=false,afterRead){
   const sql=new DatabaseSync(':memory:');sql.exec(oldMigration);
   if(seedOld){sql.prepare('INSERT INTO program_items(owner_id,exercise_id,sets,reps) VALUES (?,?,?,?)').run('old-user','goblet',3,8);sql.prepare('INSERT INTO workout_logs(owner_id,exercise_count,pain_before,pain_after) VALUES (?,?,?,?)').run('old-user',1,2,1)}
   sql.exec(newMigration);for(const migration of laterMigrations)sql.exec(migration);
@@ -22,8 +22,8 @@ function database(seedOld=false){
       return {
         bind(...values) {
           return {
-            async first() { return sql.prepare(query).get(...values) ?? null; },
-            async all() { return { results: sql.prepare(query).all(...values) }; },
+            async first() { const row=sql.prepare(query).get(...values); afterRead?.(); return row ?? null; },
+            async all() { const results=sql.prepare(query).all(...values); afterRead?.(); return {results}; },
             async run() { return sql.prepare(query).run(...values); },
           };
         },
@@ -164,4 +164,47 @@ test('partial workout export keeps targets but never reports a pending or undone
   assert.equal(row[8],row===warmup?'':8);
   assert.deepEqual([4,6,9,10,11,14,26].map(i=>row[i]),Array(7).fill(''));
  }
+});
+
+test('a concurrent finish cannot appear in both the active workout and history on reconnect',async t=>{
+  let finish;
+  const {store,sql}=database(false,()=>finish?.());
+  t.after(()=>sql.close());
+  await store.savePlan('a',{...defaultPrescription('goblet'),targetRpe:8});
+  const session=await store.start('a',{requestId:randomUUID(),before:0});
+  const saved=await store.patch('a',{id:session.id,version:session.version,action:'set',
+    exerciseId:'goblet',setIndex:0,done:true,amount:8,weight:97.5,actualRpe:6,weightSource:'manual'});
+  // A second device commits immediately after the first read has materialized.
+  finish=()=>{
+    finish=undefined;
+    sql.prepare("UPDATE training_sessions SET status='completed',finished_at=?,pain_after=0,version=version+1 WHERE id=?")
+      .run(new Date().toISOString(),saved.id);
+  };
+  const during=await store.feed('a');
+  assert.equal(during.active?.id,saved.id);
+  assert.deepEqual(during.history.map(s=>s.id),[]);
+  assert.deepEqual({...during.stats},{total:0,week:0,sets:0});
+  const after=await store.feed('a');
+  assert.equal(after.active,null);
+  assert.deepEqual(after.history.map(s=>s.id),[saved.id]);
+  assert.deepEqual({...after.stats},{total:1,week:1,sets:1});
+  assert.deepEqual(after.history[0].items,saved.items);
+});
+
+test('feed limits only history, even with tied dates, another owner and an older active workout',async t=>{
+  const {store,sql}=database();
+  t.after(()=>sql.close());
+  const insert=sql.prepare(`INSERT INTO training_sessions
+    (id,owner_id,status,items_json,started_at,finished_at,pain_before,planned_sets)
+    VALUES(?,?,?,'[]',?,?,0,0)`);
+  const now=new Date().toISOString();
+  insert.run('open','a','active','2025-01-01',null);
+  insert.run('other','b','completed',now,now);
+  insert.run('cancel','a','cancelled',now,now);
+  const ids=Array.from({length:51},(_,i)=>'workout-'+(100+i));
+  for(const id of ids)insert.run(id,'a','completed',now,id===ids[0]?'2025-01-01':now);
+  const feed=await store.feed('a');
+  assert.equal(feed.active?.id,'open');
+  assert.deepEqual(feed.history.map(s=>s.id),ids.slice(1).reverse());
+  assert.deepEqual({...feed.stats},{total:51,week:50,sets:0});
 });
