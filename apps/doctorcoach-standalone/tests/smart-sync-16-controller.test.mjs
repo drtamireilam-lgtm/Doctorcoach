@@ -2896,3 +2896,30 @@ for(const path of ['replay','autosave','direct fallback']){
   });
  }
 }
+
+test('a concurrent workout start leaves the unconfirmed pain score in the start dialog',async t=>{
+ const s=await server(t),owner=client.userId,fetch=s.fetch;
+ const initial=(await s.f.training.feed(owner)).active;
+ await s.f.training.patch(owner,{id:initial.id,version:initial.version,action:'cancel'});
+ let posts=0;
+ s.fetch=async(url,init)=>{
+  if(url!=='/api/training'||init.method!=='POST')return fetch(url,init);
+  posts++;
+  try{return Response.json({session:await s.f.training.start(owner,JSON.parse(init.body))});}
+  catch(error){return apiError(error);}
+ };
+ const render=mount(s,device());
+ await render().refresh();
+ assert.equal(render().feed.active,null);
+ const other=await s.f.training.start(owner,{requestId:randomUUID(),before:0});
+ // Only a successful result dismisses the dialog. Do not adopt a conflict
+ // snapshot or silently retry with the other device's score.
+ assert.equal(await render().start(randomUUID(),4,'1'),null);
+ assert.match(render().startError,/כאב.*לא נשמר/);
+ assert.equal(render().feed.active,null);
+ assert.equal(render().busy,false);
+ await render().refresh();
+ assert.equal(render().feed.active.id,other.id);
+ assert.equal(render().feed.active.before,0);
+ assert.equal(posts,1);
+});

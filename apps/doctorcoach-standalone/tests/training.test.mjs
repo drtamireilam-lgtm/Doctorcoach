@@ -208,3 +208,43 @@ test('feed limits only history, even with tied dates, another owner and an older
   assert.deepEqual(feed.history.map(s=>s.id),ids.slice(1).reverse());
   assert.deepEqual({...feed.stats},{total:51,week:50,sets:0});
 });
+
+test('retrying a start cannot silently drop a changed pre-workout pain report',async t=>{
+  const {store,sql}=database();
+  t.after(()=>sql.close());
+  await store.savePlan('a',{...defaultPrescription('goblet'),targetRpe:8,weight:100});
+  const requestId=randomUUID();
+  const original=await store.start('a',{requestId,before:0});
+  for(const id of [requestId,randomUUID()]){
+    await assert.rejects(()=>store.start('a',{requestId:id,before:4}),
+      e=>e.status===409&&!e.session&&/כאב/.test(e.message)&&/לא נשמר/.test(e.message));
+    assert.deepEqual((await store.feed('a')).active,original);
+  }
+  assert.deepEqual(await store.start('a',{requestId,before:0}),original);
+});
+
+test('simultaneous starts with different pain scores confirm only the stored score',async t=>{
+  const {store,sql}=database();
+  t.after(()=>sql.close());
+  await store.savePlan('a',defaultPrescription('goblet'));
+  for(const sharedId of [false,true]){
+    const id=randomUUID(),scores=sharedId?[0,5]:[5,0];
+    const results=await Promise.allSettled(scores.map((before,i)=>
+      store.start('a',{requestId:sharedId||i===0?id:randomUUID(),before})));
+    const {active,history}=await store.feed('a');
+    assert.equal(history.length,0);
+    assert.ok(scores.includes(active.before));
+    assert.equal(active.version,1);
+    for(const [i,result] of results.entries()){
+      if(scores[i]===active.before){
+        assert.equal(result.status,'fulfilled');
+        assert.equal(result.value.id,active.id);
+      }else{
+        assert.equal(result.status,'rejected');
+        assert.equal(result.reason.status,409);
+        assert.equal(result.reason.session,undefined);
+      }
+    }
+    await store.patch('a',{id:active.id,version:active.version,action:'cancel'});
+  }
+});

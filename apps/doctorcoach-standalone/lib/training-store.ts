@@ -135,10 +135,16 @@ export function trainingStore(db: D1Database,config:ProgramAuthorConfig={}) {
     async start(owner: string, payload: unknown): Promise<TrainingSession> {
     await requireTrainingAllowed(db,owner);
       if (!isRecord(payload) || typeof payload.requestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(payload.requestId) || !isScore(payload.before)) throw new TrainingError('פרטי תחילת האימון אינם תקינים.');
+      // A retry or another device can win the insert with a different score.
+      // Returning its session as success would dismiss the new pain report.
+      const confirmStart = (session: TrainingSession) => {
+        if (session.before !== payload.before) throw new TrainingError('רמת הכאב לפני האימון שונה מזו שנשמרה. הדיווח החדש לא נשמר. רעננו ובדקו את האימון לפני שתמשיכו.', 409);
+        return session;
+      };
       const existing = await getSession(owner, payload.requestId);
-      if (existing) return existing;
+      if (existing) return confirmStart(existing);
       const active = await db.prepare("SELECT * FROM training_sessions WHERE owner_id = ? AND status = 'active'").bind(owner).first<Row>();
-      if (active) return toSession(active);
+      if (active) return confirmStart(toSession(active));
       await requireHealthConsent(db,owner);
       const access=await trainingAccess(db,owner,config);if(!access.canStart)throw new TrainingError('יש לקבל תוכנית מהמאמן או להפעיל מנוי עצמאי לפני התחלת אימון.',403);
       // Load the exact authorized assignment, never re-resolve a possibly changed pointer.
@@ -170,9 +176,9 @@ export function trainingStore(db: D1Database,config:ProgramAuthorConfig={}) {
         ON CONFLICT DO NOTHING`)
         .bind(payload.requestId, owner, 'active', JSON.stringify(items), new Date().toISOString(), payload.before, planned,access.mode,access.programId,new Date().toISOString(),owner,todayIsrael(),...modeArgs,owner,owner,...consent.args).run();
       const result = await getSession(owner, payload.requestId);
-      if (result) return result;
+      if (result) return confirmStart(result);
       const race = await db.prepare("SELECT * FROM training_sessions WHERE owner_id = ? AND status = 'active'").bind(owner).first<Row>();
-      if (race) return toSession(race);
+      if (race) return confirmStart(toSession(race));
       await requireHealthConsent(db,owner);
       throw new TrainingError('התוכנית, ההרשאות או מצב המוכנות השתנו. רעננו לפני פתיחת האימון.', 409);
     },

@@ -134,3 +134,9 @@ test('Calendar distinguishes a missing version from a concurrent edit in both la
   assert.equal(translateText(he,'he'),he);
  }
 });
+
+test('a different pre-workout pain report is explicitly marked unsaved in both languages',()=>{
+ const message='רמת הכאב לפני האימון שונה מזו שנשמרה. הדיווח החדש לא נשמר. רעננו ובדקו את האימון לפני שתמשיכו.';
+ assert.equal(translateText(message,'he'),message);
+ assert.equal(translateText(message,'en'),'The saved pre-workout pain score is different. Your new report was not saved. Refresh and check the workout before continuing.');
+});
