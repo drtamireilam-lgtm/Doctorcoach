@@ -219,11 +219,19 @@ async function changedSignInField(page,lang,name){
 async function login(page,r,key,lang,section,beforeEmail){
  // The history journey starts with a different tab's pending challenge.
  // Enter another address before that read resolves, keeping the Worker response.
- if(section==='history')await page.route('**/auth/pending',async route=>{
-  try{
-   await page.locator('#email-form input').fill('begin@example.test');
-  }finally{await route.fallback();}
- },{times:1});
+ if(section==='history')await page.addInitScript(()=>{
+  if(location.pathname!=='/auth/signin'||!new URLSearchParams(location.search).get('return_to')?.endsWith('#history'))return;
+  const original=window.fetch;
+  window.fetch=async(...args)=>{
+   if(args[0]!=='/auth/pending')return original(...args);
+   window.fetch=original;
+   const pending=original(...args);
+   const input=document.querySelector('#email-form input');
+   input.value='begin@example.test';
+   input.dispatchEvent(new Event('input',{bubbles:true}));
+   return pending;
+  };
+ });
  await settledGoto(page,r.origin+'/auth/signin?lang='+lang+'&return_to='+encodeURIComponent('/?lang='+lang+'#'+section));
  // The explicit local resend check can leave a pending code challenge. Wait
  // for sign-in initialization, then use the existing switch-email UI.
@@ -232,7 +240,7 @@ async function login(page,r,key,lang,section,beforeEmail){
   assert.ok(await page.locator('#email-form').isVisible());
   assert.equal(await page.locator('#email-form input').inputValue(),'begin@example.test');
   assert.ok(await page.locator('#code-form').isHidden());
-  assert.match(await page.locator('#message').innerText(),lang==='he'?/כתובת אחרת/:/another email/);
+  await page.locator('#message').filter({hasText:lang==='he'?/כתובת אחרת/:/another email/}).waitFor({timeout:5000});
   console.log('PASS late pending code preserves entered address',lang);
  }else if(await page.locator('#code-form').isVisible())await page.locator('#switch-email').click();
  if(beforeEmail)await beforeEmail();
