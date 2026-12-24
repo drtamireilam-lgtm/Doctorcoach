@@ -72,6 +72,20 @@ try{
   let html=await page.evaluate(()=>window.__printed);
   assert.match(html,/22,222/);assert.doesNotMatch(html,/11,111/);
   assert.match(html,new RegExp('dir="'+(lang==='he'?'rtl':'ltr')+'"'));
+  // Offline and hidden coach report must not keep cached activity printable.
+  // Model the browser lifecycle deterministically, then require a fresh read.
+  await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:false});window.dispatchEvent(new Event('offline'));});
+  await summary.waitFor({state:'detached'});assert.equal(await print.isDisabled(),true);
+  const afterOffline=activityCalls;
+  await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:true});window.dispatchEvent(new Event('online'));});
+  await page.waitForFunction(()=>document.querySelector('.weekly-activity-summary dl')?.textContent.includes('22,222'));
+  assert.ok(activityCalls>afterOffline);await print.click();assert.match(await page.evaluate(()=>window.__printed),/22,222/);
+  await page.evaluate(()=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});document.dispatchEvent(new Event('visibilitychange'));});
+  await summary.waitFor({state:'detached'});assert.equal(await print.isDisabled(),true);
+  const afterHidden=activityCalls;
+  await page.evaluate(()=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'});document.dispatchEvent(new Event('visibilitychange'));});
+  await page.waitForFunction(()=>document.querySelector('.weekly-activity-summary dl')?.textContent.includes('22,222'));
+  assert.ok(activityCalls>afterHidden);
   // Revocation after B has been loaded: explicit refresh must invalidate the
   // cached activity section and ask the server again, not only reload progress.
   revoked=true;const previous=activityCalls;

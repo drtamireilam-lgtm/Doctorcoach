@@ -17,7 +17,7 @@ const bundle=await build({stdin:{contents:`import React from 'react';
  import {LanguageProvider} from './components/language-provider';
  import {ActivityDashboard} from './components/activity-dashboard';
  const fixtureRoot=createRoot(document.getElementById('root'));
- fixtureRoot.render(<LanguageProvider><ActivityDashboard expanded/></LanguageProvider>);
+ fixtureRoot.render(<LanguageProvider><ActivityDashboard clientId={new URLSearchParams(location.search).get('clientId')??undefined} expanded/></LanguageProvider>);
  window.addEventListener('synthetic-unmount',()=>fixtureRoot.unmount(),{once:true});`,resolveDir:root,loader:'tsx'},
  bundle:true,write:false,platform:'browser',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'}});
 const server=createServer((req,res)=>{
@@ -366,5 +366,59 @@ try{
   await page.getByRole('alert').waitFor();await expect(page.getByRole('cell',{name:'2,222',exact:true})).toHaveCount(0);
   assert.equal(posts,0);assert.deepEqual(await store.feed(user),before);await context.close();
   console.log('Synthetic PWA access revalidation browser + D1 passed');
+ }
+ // A coach cannot use stale shared totals as an offline cache. This isolated
+ // synthetic API fixture intentionally delays a response and then models 503,
+ // offline, hidden and revoked access; no native bridge or actual trainee.
+ for(const language of ['he','en']){
+  const context=await browser.newContext(),page=await context.newPage(),errors=[],external=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.addInitScript(()=>{
+   window.syntheticOnline=true;window.syntheticVisible=true;
+   Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>window.syntheticOnline});
+   Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>window.syntheticVisible?'visible':'hidden'});
+   window.setSyntheticOnline=value=>{window.syntheticOnline=value;window.dispatchEvent(new Event(value?'online':'offline'));};
+   window.setSyntheticVisible=value=>{window.syntheticVisible=value;document.dispatchEvent(new Event('visibilitychange'));};
+  });
+  const day=osDay('healthkit',4321),fixture={accountScope:'synthetic-coach',connection:null,days:[day],goal:{dailyTarget:9999,weeklyTarget:null,version:1},goals:[],shares:[],summary:{today:4321,weeklyAverage:4321,observedDays:1}};
+  let code=200,gate=null,gets=0,posts=0;
+  await page.route('**/*',route=>{if(new URL(route.request().url()).origin!==origin){external.push(route.request().url());return route.abort();}return route.fallback();});
+  await page.route(url=>url.origin===origin&&url.pathname==='/api/activity',async route=>{
+   const request=route.request();
+   if(request.method()==='POST'){posts++;assert.equal(request.postDataJSON().clientId,'synthetic-trainee');}
+   else{gets++;assert.equal(new URL(request.url()).searchParams.get('clientId'),'synthetic-trainee');}
+   const reply=code;if(gate)await gate;
+   // The browser may have aborted this exact request while the server was
+   // pending. A late successful response must not rehydrate private state.
+   try{await route.fulfill({status:reply,contentType:'application/json',body:JSON.stringify(reply===200?fixture:{error:'Synthetic authorization unavailable'})});}
+   catch(e){if(!/closed|cancel|abort/i.test(String(e)))throw e;}
+  });
+  await page.goto(origin+'/?lang='+language+'&clientId=synthetic-trainee');
+  const cell=page.getByRole('cell',{name:'4,321',exact:true});
+  const refresh=page.getByRole('button',{name:language==='en'?'Refresh data':'רענון נתונים',exact:true});
+  const shareStatus=page.getByText(language==='en'?'Shared step access is not currently verified':'גישה לצעדים משותפים אינה מאומתת כרגע',{exact:true});
+  await expect(cell).toBeVisible();await expect(refresh).toBeEnabled();
+  const assertHidden=async()=>{await expect(cell).toHaveCount(0);await expect(shareStatus).toBeVisible();await expect(page.locator('.activity-step-total strong')).toHaveText('—');await expect(page.locator('.activity-goals')).toHaveCount(0);};
+  let release;code=503;gate=new Promise(resolve=>{release=resolve;});
+  const pending=page.waitForRequest(r=>r.url().includes('/api/activity?clientId='));
+  await refresh.click();await pending;await assertHidden();
+  gate=null;release();await expect(page.getByRole('alert')).toBeVisible();await assertHidden();await expect(refresh).toBeEnabled();
+  code=200;await page.evaluate(()=>window.setSyntheticOnline(true));await expect(cell).toBeVisible();
+  // A pending successful GET belongs to the retired view after going offline.
+  gate=new Promise(resolve=>{release=resolve;});
+  const late=page.waitForRequest(r=>r.url().includes('/api/activity?clientId='));
+  await refresh.click();await late;await page.evaluate(()=>window.setSyntheticOnline(false));await assertHidden();
+  gate=null;release();await expect(refresh).toBeEnabled();await assertHidden();
+  code=403;await page.evaluate(()=>window.setSyntheticOnline(true));
+  await expect(page.getByRole('alert')).toBeVisible();await assertHidden();
+  code=200;await refresh.click();await expect(cell).toBeVisible();
+  await page.evaluate(()=>window.setSyntheticVisible(false));await assertHidden();
+  const prior=gets;await page.evaluate(()=>window.setSyntheticVisible(true));await expect(cell).toBeVisible();assert.ok(gets>prior);
+  // A goal write racing with permission revocation must also discard totals.
+  code=409;
+  const save=page.getByRole('button',{name:language==='en'?'Save goal':'שמירת יעד',exact:true});
+  await save.click();await expect(page.getByRole('alert')).toBeVisible();await assertHidden();assert.equal(posts,1);
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();
+  console.log('Synthetic shared steps browser privacy lifecycle passed: '+language);
  }
 }finally{await browser?.close();await mf.dispose();if(server.listening)await new Promise(resolve=>server.close(resolve));}

@@ -33,15 +33,24 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
   const previous=current.current;current.current=null;setFeed(null);setConsentScope(null);setNativeState('');
   if(previous&&!clientId)invalidateScope(previous.accountScope);
  },[clientId]);
+ // Shared data must not be retained as an offline cache. A hidden tab or
+ // connectivity loss retires pending shared reads (or goal acknowledgements).
+ // The server may already have applied a mutation; the next read is canonical.
+ const suspendSharedView=useCallback(()=>{
+  if(!clientId)return;
+  abort.current?.abort();abort.current=null;lock.current=false;
+  clearScope();setBusy(false);setError('');
+ },[clientId,clearScope]);
  const accept=useCallback((next:ActivityFeed,controller:AbortController)=>{
   if(!alive.current||controller.signal.aborted||abort.current!==controller)return false;
+  if(clientId&&(document.visibilityState!=='visible'||navigator.onLine===false)){suspendSharedView();return false;}
   if(current.current&&current.current.accountScope!==next.accountScope)clearScope();
   if(!clientId&&next.collectionAllowed!==true){
    setConsentScope(null);setNativeState('');
    if(current.current?.collectionAllowed===true)invalidateScope(current.current.accountScope);
   }
   current.current=next;setFeed(next);return true;
- },[clearScope,clientId]);
+ },[clearScope,clientId,suspendSharedView]);
  const failRequest=useCallback((e:unknown,controller:AbortController,nativeFailure=false)=>{
   if(!alive.current||controller.signal.aborted)return;
   if(e instanceof ActivityRequestError&&(e.status===401||e.status===403||e.status===409&&e.message==='Activity account changed'))clearScope();
@@ -58,12 +67,17 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
   if(abort.current!==controller)return;abort.current=null;lock.current=false;if(alive.current)setBusy(false);
  },[]);
  const reload=useCallback(async()=>{
+  if(clientId&&(document.visibilityState!=='visible'||navigator.onLine===false)){suspendSharedView();return;}
   const controller=begin();if(!controller)return;
+  // A new authorization check supersedes the previous shared snapshot.
+  if(clientId)clearScope();
   try{const next=await activityRequest(undefined,clientId,controller.signal);accept(next,controller);}
   catch(e){failRequest(e,controller);}finally{finish(controller);}
- },[accept,begin,clientId,failRequest,finish]);
+ },[accept,begin,clearScope,clientId,failRequest,finish,suspendSharedView]);
  const mutate=async(body:Record<string,unknown>)=>{
+  if(clientId&&(document.visibilityState!=='visible'||navigator.onLine===false)){suspendSharedView();return false;}
   const saved=current.current;if(!saved)return false;const controller=begin();if(!controller)return false;
+  if(clientId)clearScope();
   try{const next=await activityRequest({...body,...(clientId&&body.action==='goal'?{clientId}:{}),accountScope:saved.accountScope},undefined,controller.signal);
    return accept(next,controller)&&next.accountScope===saved.accountScope;
   }catch(e){failRequest(e,controller);return false;}finally{finish(controller);}
@@ -112,24 +126,24 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
  // still apply. OS/network events are best effort; the timer is a fallback.
  useEffect(()=>{
   const open=()=>{
-   if(document.visibilityState!=='visible')return;
+   if(document.visibilityState!=='visible'||clientId&&navigator.onLine===false){suspendSharedView();return;}
    const connection=current.current?.connection;
    // Coach/PWA/disconnected views cannot read the OS, but still revalidate
    // access on return and connectivity recovery instead of retaining stale data.
    if(clientId||!nativeActivityTransport()||!connection||connection.status==='disconnected')void reload();
    else void synchronize();
   };
-  const timer=setInterval(open,300000);document.addEventListener('visibilitychange',open);window.addEventListener('online',open);
-  return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',open);window.removeEventListener('online',open);};
- },[clientId,reload,synchronize]);
- const status=!clientId&&feed&&feed.collectionAllowed!==true?'collection-paused':nativeState&&nativeState!=='ok'?nativeState:feed?.connection?.status??'not_connected',label=nativeLabels[status]?.[en?1:0]??status,steps=feed?.summary.today??null,target=feed?.goal?.dailyTarget??null;
+  const timer=setInterval(open,300000);document.addEventListener('visibilitychange',open);window.addEventListener('online',open);window.addEventListener('offline',suspendSharedView);
+  return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',open);window.removeEventListener('online',open);window.removeEventListener('offline',suspendSharedView);};
+ },[clientId,reload,synchronize,suspendSharedView]);
+ const status=!clientId&&feed&&feed.collectionAllowed!==true?'collection-paused':nativeState&&nativeState!=='ok'?nativeState:feed?.connection?.status??'not_connected',label=clientId&&!feed?t('גישה לצעדים משותפים אינה מאומתת כרגע','Shared step access is not currently verified'):nativeLabels[status]?.[en?1:0]??status,steps=feed?.summary.today??null,target=feed?.goal?.dailyTarget??null;
  const display=(n:number|null)=>n===null?'—':new Intl.NumberFormat(en?'en-US':'he-IL').format(n);
  const days=feed?.days.slice().sort((a,b)=>b.date.localeCompare(a.date))??[];
  return <section className="panel activity-card" data-no-translate dir={en?'ltr':'rtl'} aria-label={t('צעדים ופעילות יומית','Steps and daily activity')}>
   <div className="section-heading compact"><h2>{t('הצעדים שלך','Your steps')}</h2><span className="care-pill" role="status">{label}</span></div>
-  <div className="activity-step-total"><strong>{display(steps)}</strong><span>{target!==null?` / ${display(target)}`:t(' ללא יעד שנקבע',' No goal set')}</span></div>
+  <div className="activity-step-total"><strong>{display(steps)}</strong><span>{target!==null?` / ${display(target)}`:feed?t(' ללא יעד שנקבע',' No goal set'):''}</span></div>
   {steps!==null&&target!==null&&<><progress max={target} value={Math.min(steps,target)} aria-label={t('התקדמות ליעד הצעדים','Step goal progress')}/><p>{Math.round(steps/target*100)}% {t('מהיעד האישי','of your personal goal')}</p></>}
-  <p>{t('ממוצע בשבעת הימים האחרונים','Average over the last seven days')}: {display(feed?.summary.weeklyAverage??null)} · {feed?.summary.observedDays??0} {t('ימים עם נתונים','days with data')}{feed?.goal?.weeklyTarget!=null?` · ${t('יעד ממוצע','Average target')}: ${display(feed.goal.weeklyTarget)}`:''}</p>
+  <p>{t('ממוצע בשבעת הימים האחרונים','Average over the last seven days')}: {display(feed?.summary.weeklyAverage??null)} · {display(feed?.summary.observedDays??null)} {t('ימים עם נתונים','days with data')}{feed?.goal?.weeklyTarget!=null?` · ${t('יעד ממוצע','Average target')}: ${display(feed.goal.weeklyTarget)}`:''}</p>
   <p className="care-muted">{t('הממוצע משתמש רק בימים עם נתונים ועשוי לכלול את היום החלקי. נתונים חסרים אינם אפס.','The average uses observed days only and may include today’s partial data. Missing data is not zero.')}</p>
   <small>{t('סנכרון מוצלח אחרון','Last successful sync')}: {feed?.connection?.lastSyncAt?new Date(feed.connection.lastSyncAt).toLocaleString(en?'en-US':'he-IL'):'—'}</small>
   {['permission-required','provider-required','unavailable','error','day-window-mismatch','no-readable-data','no_readable_data'].includes(status)&&<p className="care-muted">{t('סכומים שסונכרנו בעבר מוצגים עם זמן הסנכרון האחרון; הגישה הנוכחית אינה מאומתת.','Previously synced totals retain their last sync time; current read access is not confirmed.')}</p>}
