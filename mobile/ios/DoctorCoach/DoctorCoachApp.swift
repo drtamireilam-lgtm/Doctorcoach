@@ -26,7 +26,7 @@ import HealthKit
 @MainActor struct Wrapper: UIViewRepresentable {
     func makeCoordinator() -> Bridge { Bridge() }
     func makeUIView(context: Context) -> UIView {
-        let configuration = WKWebViewConfiguration()
+        let configuration = StepsWebDataStore.configuration(bundleIdentifier: Bundle.main.bundleIdentifier)
         configuration.userContentController.add(context.coordinator, name: "doctorcoach")
         let web = WKWebView(frame: .zero, configuration: configuration)
         context.coordinator.web = web; web.navigationDelegate = context.coordinator

@@ -74,3 +74,21 @@ test('Android Steps LAB is mutually exclusive with permission-only LAB, never al
  assert.match(ci,/-PdcStepsLab=true :app:assembleRelease[\s\S]*?app-release-unsigned\.apk/);
  assert.match(ci,/-PdcStepsLab=true -PdcStepsBackgroundPermissionLab=true/);
 });
+
+test('isolated iOS Steps LAB constructs a fresh memory-only WebKit store before loading any page',()=>{
+ const app=read(ios+'DoctorCoachApp.swift');
+ assert.match(app,/let configuration = StepsWebDataStore\.configuration\(bundleIdentifier: Bundle\.main\.bundleIdentifier\)/);
+ assert.ok(app.indexOf('StepsWebDataStore.configuration(')<app.indexOf('WKWebView(frame:'));
+ const store=read(ios+'StepsWebDataStore.swift');
+ assert.match(store,/static func configuration\(bundleIdentifier: String\?\) -> WKWebViewConfiguration/);
+ assert.match(store,/if StepsContextPolicy\.dedicatedLabInstallation\(bundleIdentifier\) \{\s*configuration\.websiteDataStore = WKWebsiteDataStore\.nonPersistent\(\)\s*\}/);
+ assert.doesNotMatch(store,/static let|static var|\.default\(\)/);
+ for(const file of ['StepsContextTransport.swift','StepsActivationTransport.swift','StepsActivationUI.swift','StepsBackgroundConsentUI.swift']){
+  const consumer=read(ios+file);
+  assert.match(consumer,/\.configuration\.websiteDataStore\.httpCookieStore/);
+  assert.doesNotMatch(consumer,/WKWebsiteDataStore\.default\(/);
+ }
+ const workflow=read('../../.github/workflows/native-steps-build.yml');
+ assert.match(workflow,/swiftc[^\n]*StepsWebDataStore.swift[^\n]*StepsWebDataStoreTest.swift/);
+ assert.match(workflow,/"\$RUNNER_TEMP\/steps-web-data-store"/);
+});

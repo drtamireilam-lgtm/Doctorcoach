@@ -70,6 +70,10 @@ jobs:
         run: |
           swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsGrantControl.swift mobile/ios/DoctorCoach/StepsGrantVault.swift mobile/ios/DoctorCoach/StepsSnapshotRetry.swift mobile/ios/DoctorCoach/StepsDayWindows.swift mobile/ios/DoctorCoach/StepsContextCancellation.swift mobile/tests/StepsGrantVaultPolicy.swift -o "$RUNNER_TEMP/steps-vault-swift"
           "$RUNNER_TEMP/steps-vault-swift"
+      - name: Actual WebKit volatile LAB configuration and synthetic cookie isolation
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsWebDataStore.swift mobile/tests/StepsWebDataStoreTest.swift -o "$RUNNER_TEMP/steps-web-data-store"
+          "$RUNNER_TEMP/steps-web-data-store"
       - name: Swift foreground context policy (synthetic cookies and metadata)
         run: |
           swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/tests/StepsContextPolicyTest.swift -o "$RUNNER_TEMP/steps-context-swift"
