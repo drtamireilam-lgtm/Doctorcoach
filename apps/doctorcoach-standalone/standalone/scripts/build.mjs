@@ -1,12 +1,14 @@
 // Standalone build only. Never invokes Sites authentication or publishes a Worker.
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {resolveStandaloneBuildTarget} from '../build-target.mjs';
+const target=resolveStandaloneBuildTarget();
 const root=fileURLToPath(new URL('../../',import.meta.url));
 process.chdir(root);
 await import('../../scripts/prepare-pdf-assets.mjs');
 await import('../../scripts/anatomy/prepare-detailed.mjs');
 const {prepareMotionLab,cleanMotionLab}=await import('./prepare-motion-lab.mjs');
-await prepareMotionLab(process.env.DC_ISOLATED_STAGING_BUILD==='true');
+await prepareMotionLab(target==='isolated-staging');
 let result;
 try{result=spawnSync(process.execPath,[fileURLToPath(new URL('../../node_modules/vinext/dist/cli.js',import.meta.url)),'build'],{
  cwd:root,stdio:'inherit',timeout:180000,

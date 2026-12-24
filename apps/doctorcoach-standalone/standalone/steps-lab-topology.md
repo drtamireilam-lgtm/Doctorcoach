@@ -10,7 +10,8 @@ The existing app gateway is not modified to hold a role RPC capability.
 The following is the intended **binding graph**, not an attested or active
 deployment. The destination script names below are proposed dedicated names,
 to be independently verified before registration. No checked-in deploy
-configuration enables this topology.
+configuration enables this topology. The dedicated offline build below is not
+a deployment candidate and intentionally uses no provisioned resources.
 
 | Worker | Exact permitted bindings |
 | --- | --- |
@@ -65,3 +66,34 @@ operator authorization and rate isolation. Local application fallback
 is a synthetic 418 marker, not the full Vinext application. Existing
 browser and native CI remain separate. No remote service, actual
 credentials, health data, or device acceptance.
+
+
+## Dedicated offline full-app build (no deployment)
+
+The Steps PR CI selects `DC_STEPS_LAB_OFFLINE_BUILD=true` instead of
+`DC_ISOLATED_STAGING_BUILD=true`. Both switches together are rejected.
+`standalone/wrangler.steps-offline.json` uses an offline-only script name,
+the all-zero placeholder D1 ID, an offline-only bucket name (not a
+provisioned bucket), no identity URL/key or session key, no public/preview
+route, closed enrollment and all background/review/router flags off.
+Do not turn this placeholder config into a deploy command. Existing shared
+LAB/default build selection is unchanged; the offline target does not
+package the experimental Judge motion application or enable its build.
+The standalone CI artifact upload still contains evidence only, not
+the built application or a deployable archive.
+
+After the offline build, `verify-steps-offline-build.mjs` checks the
+generated config and actual static files; `tests/steps-built-router-smoke.mjs`
+mounts the built standalone bundle and its client assets behind the
+actual front-door Worker using only disposable local workerd service
+bindings. The synthetic app bindings use no remote provider; egress is
+denied and checked, and the router is enabled only in the disposable
+test instance. It checks real asset bytes, bilingual auth pages, same-origin
+redirect, denial of forged account headers, and disabled native/review
+routes. The local runtime uses the existing regression compatibility
+date (2026-05-15), not the intended remote date (2026-10-14), because the
+pinned local workerd binary predates the latter. The new full-bundle CI
+step must pass on the exact candidate; the local config and gateway
+fixture are not evidence of a complete Vinext build or live deployment.
+Remote binding, assets, identity, signer, operator, route ownership and
+actual signed device checks remain separate requirements.
