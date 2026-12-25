@@ -130,7 +130,7 @@ for(const scenario of ['cancel before create','reschedule before update','cancel
  });
 }
 
-for(const fault of ['missing id','different id','foreign marker','different lookup id','foreign lookup marker']){
+for(const fault of ['missing id','different id','foreign marker','different lookup id','foreign lookup marker','foreign provider only']){
  test('Calendar cancellation rejects '+fault+' and retries only the intended event',async t=>{
   const p=platform(t),g=provider(),{s}=await linked(p,g),a=await scheduled(p);
   assert.equal((await s.sync(a.id)).status,'synced');
@@ -146,6 +146,7 @@ for(const fault of ['missing id','different id','foreign marker','different look
    if(fault==='different lookup id'&&reads===1)return Response.json({...g.events.get(id),id:'unrelated'});
    if(fault==='foreign lookup marker'||(fault==='foreign marker'&&reads===2))
     return Response.json({status:'cancelled',id,extendedProperties:{private:{doctorcoachAppointment:'other'}}});
+   if(reads===2&&fault==='foreign provider only')return Response.json({status:'cancelled',id,extendedProperties:{private:{doctorcoachProvider:'other-provider'}}});
    if(reads===2&&fault==='missing id')return Response.json({status:'cancelled'});
    if(reads===2&&fault==='different id')return Response.json({id:'other',status:'cancelled'});
    return response;
@@ -324,7 +325,7 @@ function selectedEvent(event,fields){
 }
 
 for(const action of ['schedule','cancel']){
- for(const phase of ['lookup','readback'])for(const kind of ['a recurring event','an event with guests or incomplete attendance']){
+ for(const phase of ['lookup','readback'])for(const kind of ['a recurring event','an event with guests or incomplete attendance','a mismatched provider']){
   test('Calendar '+action+' rejects '+kind+' at '+phase+' and retries only a single visit',async t=>{
    const p=platform(t),g=provider(),a=await scheduled(p),id=await calendarEventId(a.id);
    let afterWrite;
@@ -350,7 +351,13 @@ for(const action of ['schedule','cancel']){
    const edit=await p.appointments.update(doctor,{id:a.id,version:a.version,action,
     ...(action==='schedule'?{startsAt:new Date(Date.now()+10*86400000).toISOString()}:{})});
    const writes=()=>g.calls.filter(c=>c.url.includes('/events')&&c.method!=='GET').length;
-   const changes=kind==='a recurring event'
+   // Even with the correct appointment ID, an event attributed to another
+   // provider must not be changed or accepted as a successful sync.
+   const providers=['other-provider',null];
+   if(phase==='lookup'||action==='schedule')providers.push(undefined);
+   const changes=kind==='a mismatched provider'
+    ?providers.map(doctorcoachProvider=>({extendedProperties:{private:{doctorcoachAppointment:a.id,doctorcoachProvider}}}))
+    :kind==='a recurring event'
     ?[{recurrence:['RRULE:FREQ=WEEKLY;COUNT=4']},{recurringEventId:'test-series'},{originalStartTime:original.start}]
     :[{attendees:[{email:'guest@example.test',responseStatus:'accepted'}]},{attendeesOmitted:true},{attendees:[],attendeesOmitted:true},{attendeesOmitted:'false'},{attendees:null},{attendees:{}}];
    for(const marker of changes){
@@ -360,6 +367,7 @@ for(const action of ['schedule','cancel']){
     assert.equal((await s.sync(a.id)).status,'error');
     const details=(await s.details([a.id]))[a.id];
     assert.equal(details.errorCode,phase==='lookup'?'conflict':'unverified');
+    if(kind==='a mismatched provider')assert.doesNotMatch(JSON.stringify(details),/other-provider/);
     if(marker.attendees!==undefined||marker.attendeesOmitted!==undefined)assert.match(details.error,/אורחים/);
     assert.equal(writes(),count+(phase==='lookup'?0:1));
     const remote=g.events.get(id);

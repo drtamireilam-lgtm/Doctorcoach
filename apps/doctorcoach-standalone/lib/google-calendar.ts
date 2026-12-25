@@ -54,13 +54,15 @@ function requireNoGuests(event:Json,status:409|502){
   throw new TrainingError('לא ניתן לאמת שהאירוע ביומן ללא אורחים. בדקו את רשימת האורחים ב־Google Calendar לפני ניסיון חוזר.',status);
  }
 }
-// A cancelled event can lose its private metadata. Its ID is still required,
-// and any surviving appointment marker must agree with the queued operation.
+// Active events must match both private markers sent by calendarPayload.
+// A cancelled event may lose either marker. Any surviving value must match.
 function calendarIdentityMatches(event:Json,eventId:string,appointmentId:string,deleting:boolean){
  if(event?.id!==eventId||event.recurringEventId!=null||event.originalStartTime!=null)return false;
  if(event.recurrence!=null&&(!Array.isArray(event.recurrence)||event.recurrence.length!==0))return false;
- const marker=(event.extendedProperties as {private?:Json}|undefined)?.private?.doctorcoachAppointment;
- return marker===appointmentId||(deleting&&event.status==='cancelled'&&marker===undefined);
+ const markers=(event.extendedProperties as {private?:Json}|undefined)?.private;
+ const cancelled=deleting&&event.status==='cancelled';
+ const matches=(value:unknown,expected:string)=>value===expected||(cancelled&&value===undefined);
+ return matches(markers?.doctorcoachAppointment,appointmentId)&&matches(markers?.doctorcoachProvider,'tamir');
 }
 // Bind the write to the exact event version whose ownership was checked.
 // A missing tag, wildcard, weak tag or list cannot establish that condition.
