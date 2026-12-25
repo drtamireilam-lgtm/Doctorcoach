@@ -65,3 +65,373 @@ test('LAB OAuth can connect while all legacy appointments remain disabled; only 
  assert.equal((await scoped.sync(synthetic.id)).status,'synced');assert.equal(g.events.size,1);assert.equal(g.events.has(await calendarEventId(old.id)),false);assert.equal(g.events.has(await calendarEventId(synthetic.id)),true);
  assert.deepEqual(await scoped.pendingIds(),[]);assert.equal(p.sql.prepare('SELECT last_attempt_at FROM google_calendar_sync WHERE appointment_id=?').get(old.id).last_attempt_at,null);
 });
+
+for(const scenario of ['cancel before create','reschedule before update','cancel during token refresh','cancel after create','cancel during failed create']){
+ test('calendar ignores superseded work: '+scenario,async t=>{
+  const p=platform(t),g=provider(),mutations=[];
+  let change=null,refreshPending=false;
+  async function changeOnce(){
+   const edit=change;
+   change=null;
+   await edit();
+  }
+  const f=async(url,init={})=>{
+   const event=new URL(url).pathname.includes('/events');
+   const method=init.method??'GET';
+   if(event&&method!=='GET')mutations.push(method);
+   if(change&&scenario==='cancel during token refresh'){
+    if(event&&method==='POST'&&!refreshPending){
+     refreshPending=true;
+     return Response.json({},{status:401});
+    }
+    if(refreshPending&&url.endsWith('/token'))await changeOnce();
+   }
+   if(change&&event&&scenario==='cancel during failed create'&&method==='POST'){
+    await changeOnce();
+    return Response.json({},{status:503});
+   }
+   const response=await g.f(url,init);
+   if(change&&event&&(
+    (method==='GET'&&scenario.includes('before'))||
+    (method==='POST'&&scenario==='cancel after create')
+   ))await changeOnce();
+   return response;
+  };
+  const {s}=await linked(p,{...g,f});
+  let a=await scheduled(p);
+  const eventId=await calendarEventId(a.id);
+  const move=async days=>{
+   a=await p.appointments.update(doctor,{action:'schedule',id:a.id,version:a.version,startsAt:new Date(Date.now()+days*86400000).toISOString()});
+  };
+  const reschedule=scenario==='reschedule before update';
+  if(reschedule){
+   assert.equal((await s.sync(a.id)).status,'synced');
+   await move(9);
+   mutations.length=0;
+  }
+  const receipt=()=>p.sql.prepare('SELECT synced_version,last_synced_at,event_id FROM google_calendar_sync WHERE appointment_id=?').get(a.id);
+  const previous=receipt();
+  change=reschedule?()=>move(11):async()=>{a=await p.appointments.update(doctor,{action:'cancel',id:a.id,version:a.version});};
+  assert.equal((await s.sync(a.id)).status,'pending');
+  assert.equal(change,null);
+  assert.deepEqual(mutations,scenario.includes('before')?[]:['POST']);
+  assert.deepEqual(receipt(),previous);
+  assert.equal((await s.statuses([a.id]))[a.id],'pending');
+  assert.ok((await s.pendingIds()).includes(a.id));
+  assert.equal(p.sql.prepare('SELECT lease_id FROM google_calendar_connection').get().lease_id,null);
+  assert.equal((await s.status(doctor)).error,'');
+  mutations.length=0;
+  assert.equal((await s.sync(a.id)).status,'synced');
+  assert.deepEqual(mutations,reschedule?['PUT']:scenario==='cancel after create'?['DELETE']:[]);
+  assert.equal(receipt().synced_version,a.version);
+  assert.equal(g.events.size,reschedule?1:0);
+  if(reschedule)assert.equal(g.events.get(eventId).start.dateTime,a.startsAt);
+  assert.equal((await s.sync(a.id)).status,'unchanged');
+ });
+}
+
+for(const fault of ['missing id','different id','foreign marker','different lookup id','foreign lookup marker']){
+ test('Calendar cancellation rejects '+fault+' and retries only the intended event',async t=>{
+  const p=platform(t),g=provider(),{s}=await linked(p,g),a=await scheduled(p);
+  assert.equal((await s.sync(a.id)).status,'synced');
+  const id=await calendarEventId(a.id);
+  const receipt=()=>p.sql.prepare('SELECT synced_version,last_synced_at,event_id FROM google_calendar_sync WHERE appointment_id=?').get(a.id);
+  const previous=receipt();
+  const cancelled=await p.appointments.update(doctor,{action:'cancel',id:a.id,version:a.version});
+  let reads=0;
+  const inject=async(url,init)=>{
+   const response=await g.f(url,init);
+   if(!url.includes('/events/')||(init.method??'GET')!=='GET')return response;
+   reads++;
+   if(fault==='different lookup id'&&reads===1)return Response.json({...g.events.get(id),id:'unrelated'});
+   if(fault==='foreign lookup marker'||(fault==='foreign marker'&&reads===2))
+    return Response.json({status:'cancelled',id,extendedProperties:{private:{doctorcoachAppointment:'other'}}});
+   if(reads===2&&fault==='missing id')return Response.json({status:'cancelled'});
+   if(reads===2&&fault==='different id')return Response.json({id:'other',status:'cancelled'});
+   return response;
+  };
+  const broken=googleCalendarStore(p.db,config,inject);
+  assert.equal((await broken.sync(a.id)).status,'error');
+  assert.equal((await s.statuses([a.id]))[a.id],'error');
+  assert.deepEqual(receipt(),previous);
+  assert.ok((await s.pendingIds()).includes(a.id));
+  const deletes=()=>g.calls.filter(c=>c.method==='DELETE').length;
+  assert.equal(deletes(),fault.includes('lookup')?0:1);
+  assert.equal((await s.sync(a.id,undefined,true)).status,'synced');
+  assert.equal(receipt().synced_version,cancelled.version);
+  assert.equal(deletes(),1);
+  assert.equal(g.events.size,0);
+ });
+}
+test('Calendar cancellation feedback keeps the local cancellation distinct from provider confirmation on retry',async()=>{
+ const {calendarMutationFeedback}=await import('../lib/appointments.ts');
+ const feedback=(action,status,state='cancelled')=>calendarMutationFeedback({appointment:{provider:'tamir',state},calendarSync:{status}},action);
+ for(const action of ['cancel','retryCalendar']){
+  assert.match(feedback(action,'synced'),/בוטל והביטול אומת/);
+  assert.match(feedback(action,'pending'),/בוטל.*ממתין/);
+  for(const status of ['error','disabled'])assert.match(feedback(action,status).error,/בוטל.*לא אומת/);
+ }
+ assert.match(feedback('retryCalendar','synced','cancel_requested'),/נשמר וסונכרן/);
+});
+
+for(const [field,value] of [['visibility','public'],['visibility','default'],['visibility',undefined],['status','tentative'],['status',undefined],
+ ['transparency','transparent'],['transparency',null],['endTimeUnspecified',true],['endTimeUnspecified','false']]){
+ test('Calendar refuses an unverified event with '+field+'='+value+' and repairs it without duplication',async t=>{
+  const p=platform(t),g=provider();
+  let fault=true;
+  const f=async(url,init)=>{
+   const response=await g.f(url,init);
+   if(!url.includes('/events'))return response;
+   if(fault&&init.method==='POST'){
+    const event=g.events.get(JSON.parse(init.body).id);
+    event[field]=value;
+   }
+   if((init.method??'GET')!=='GET'||!response.ok)return response;
+   const event=await response.json();
+   const fields=new URL(url).searchParams.get('fields').split(',');
+   return Response.json(Object.fromEntries(fields.map(key=>[key,event[key]])));
+  };
+  const {s}=await linked(p,{...g,f}),a=await scheduled(p),id=await calendarEventId(a.id);
+  const receipt=()=>p.sql.prepare('SELECT synced_version,last_synced_at,last_error_code FROM google_calendar_sync WHERE appointment_id=?').get(a.id);
+  const previous=receipt();
+  assert.equal((await s.sync(a.id)).status,'error');
+  assert.equal((await s.statuses([a.id]))[a.id],'error');
+  assert.deepEqual({...receipt()},{...previous,last_error_code:'unverified'});
+  assert.ok((await s.pendingIds()).includes(a.id));
+  assert.equal(p.sql.prepare('SELECT state FROM care_appointments WHERE id=?').get(a.id).state,'scheduled');
+  fault=false;
+  assert.equal((await s.sync(a.id,undefined,true)).status,'synced');
+  assert.equal(receipt().synced_version,a.version);
+  assert.equal(g.events.size,1);
+  assert.equal(g.events.get(id).visibility,'private');
+  assert.equal(g.events.get(id).status,'confirmed');
+  assert.deepEqual(g.calls.filter(c=>c.url.includes('/events')&&c.method!=='GET').map(c=>c.method),['POST','PUT']);
+ });
+}
+
+for(const action of ['schedule','cancel']){
+ test('Calendar '+action+' waits for a single strong event version before writing',async t=>{
+  const p=platform(t),g=provider(),writes=[];
+  const f=async(url,init={})=>{
+   if(url.includes('/events')&&init.method){
+    writes.push([init.method,init.headers['If-Match']]);
+   }
+   return g.f(url,init);
+  };
+  const {s}=await linked(p,{...g,f}),a=await scheduled(p),id=await calendarEventId(a.id);
+  assert.equal((await s.sync(a.id)).status,'synced');
+  assert.deepEqual(writes.splice(0),[['POST',undefined]]);
+  const edited=await p.appointments.update(doctor,{id:a.id,version:a.version,action,
+   ...(action==='schedule'?{startsAt:new Date(Date.now()+10*86400000).toISOString()}:{})});
+  const receipt=()=>p.sql.prepare('SELECT synced_version,last_synced_at,event_id FROM google_calendar_sync WHERE appointment_id=?').get(a.id);
+  const previous=receipt();
+  for(const tag of [undefined,null,12,'','*','W/"old"','"old", "new"','"broken','"bad\nvalue"']){
+   g.events.get(id).etag=tag;
+   const result=await s.sync(a.id);
+   assert.deepEqual(writes,[],String(tag));
+   assert.equal(result.status,'error');
+   const details=(await s.details([a.id]))[a.id];
+   assert.equal(details.errorCode,'unverified');
+   assert.match(details.error,/גרסת האירוע/);
+   assert.equal((await s.statuses([a.id]))[a.id],'error');
+   assert.ok((await s.pendingIds()).includes(a.id));
+   assert.deepEqual(receipt(),previous);
+   assert.equal(g.events.get(id).start.dateTime,a.startsAt);
+   assert.equal(p.sql.prepare('SELECT state FROM care_appointments WHERE id=?').get(a.id).state,edited.state);
+  }
+  g.events.get(id).etag='"fresh"';
+  assert.equal((await s.sync(a.id)).status,'synced');
+  assert.deepEqual(writes,[[action==='cancel'?'DELETE':'PUT','"fresh"']]);
+  assert.equal(receipt().synced_version,edited.version);
+  assert.equal(g.events.size,action==='cancel'?0:1);
+  if(action==='schedule')assert.equal(g.events.get(id).start.dateTime,edited.startsAt);
+  assert.equal((await s.sync(a.id)).status,'unchanged');
+ });
+ test('Calendar '+action+' keeps a concurrent provider edit when the version changes during sync',async t=>{
+  const p=platform(t),g=provider(),{s}=await linked(p,g),a=await scheduled(p);
+  assert.equal((await s.sync(a.id)).status,'synced');
+  const id=await calendarEventId(a.id),event=g.events.get(id);
+  await p.appointments.update(doctor,{id:a.id,version:a.version,action,
+   ...(action==='schedule'?{startsAt:new Date(Date.now()+10*86400000).toISOString()}:{})});
+  const attempts=[];
+  const concurrent=googleCalendarStore(p.db,config,async(url,init)=>{
+   if(url.includes('/events/')&&init.method){
+    attempts.push(init.headers['If-Match']);
+    event.etag='"changed"';
+    event.extendedProperties.private.doctorcoachAppointment='other';
+    if(init.headers['If-Match']==='"test"')return Response.json({message:'SYNTHETIC-SECRET'},{status:412});
+   }
+   return g.f(url,init);
+  });
+  assert.equal((await concurrent.sync(a.id)).status,'error');
+  const details=(await s.details([a.id]))[a.id];
+  assert.equal(details.errorCode,'conflict');
+  assert.match(details.error,/האירוע השתנה/);
+  assert.doesNotMatch(details.error,/SYNTHETIC-SECRET/);
+  assert.ok((await s.pendingIds()).includes(a.id));
+  assert.equal((await concurrent.sync(a.id)).status,'error');
+  assert.deepEqual(attempts,['"test"']);
+  assert.equal(g.events.get(id),event);
+  assert.equal(event.extendedProperties.private.doctorcoachAppointment,'other');
+ });
+}
+
+test('Calendar requires explicit, valid instants at both ends before acknowledging the same event',async t=>{
+ const p=platform(t),g=provider();
+ let field='start',dateTime;
+ const f=async(url,init={})=>{
+  const response=await g.f(url,init);
+  if(!url.includes('/events/')||!response.ok||(init.method??'GET')!=='GET')return response;
+  const event=await response.json();
+  event[field].dateTime=dateTime;
+  return Response.json(event);
+ };
+ const {s}=await linked(p,{...g,f}),a=await scheduled(p);
+ const moved=await p.appointments.update(doctor,{id:a.id,version:a.version,action:'schedule',startsAt:'2099-03-01T00:00:00Z'});
+ const receipt=()=>p.sql.prepare('SELECT synced_version,last_synced_at FROM google_calendar_sync WHERE appointment_id=?').get(a.id);
+ const before=receipt();
+ for([field,dateTime] of [
+  ['start','2099-02-29T00:00:00Z'],['start','2099-03-01'],['start','2099-03-01T00:00:00'],
+  ['end',moved.endsAt.replace('2099-03-01','2099-02-29')],['end',moved.endsAt.slice(0,-1)],
+ ]){
+  assert.equal((await s.sync(a.id)).status,'error',dateTime);
+  assert.equal((await s.details([a.id]))[a.id].errorCode,'unverified');
+  assert.deepEqual(receipt(),before);
+  assert.ok((await s.pendingIds()).includes(a.id));
+ }
+ field='start';
+ dateTime='2099-03-01T02:00:00+02:00';
+ assert.equal((await s.sync(a.id)).status,'synced');
+ assert.equal(receipt().synced_version,moved.version);
+ assert.equal(g.events.size,1);
+ assert.equal(g.calls.filter(c=>c.url.includes('/events')&&c.method==='POST').length,1);
+});
+
+// Simulate a partial response. The app only needs to know whether anyone
+// is on the guest list, without requesting addresses or contact details.
+function selectedEvent(event,fields){
+ const selected={};
+ for(const key of fields){
+  if(key==='attendees(responseStatus)'){
+   selected.attendees=Array.isArray(event.attendees)
+    ?event.attendees.map(({responseStatus})=>({responseStatus})):event.attendees;
+  }else{
+   assert.ok(!key.startsWith('attendees')||key==='attendeesOmitted',key);
+   selected[key]=event[key];
+  }
+ }
+ return Response.json(selected);
+}
+
+for(const action of ['schedule','cancel']){
+ for(const phase of ['lookup','readback'])for(const kind of ['a recurring event','an event with guests or incomplete attendance']){
+  test('Calendar '+action+' rejects '+kind+' at '+phase+' and retries only a single visit',async t=>{
+   const p=platform(t),g=provider(),a=await scheduled(p),id=await calendarEventId(a.id);
+   let afterWrite;
+   const f=async(url,init={})=>{
+    const response=await g.f(url,init);
+    if(!url.includes('/events/')||!response.ok)return response;
+    if(init.method==='PUT'||init.method==='DELETE'){
+     if(afterWrite){
+      const event=g.events.get(id)??{id,status:'cancelled'};
+      g.events.set(id,{...event,...afterWrite});
+     }
+     return response;
+    }
+    const event=await response.json();
+    const fields=new URL(url).searchParams.get('fields').split(',');
+    return selectedEvent(event,fields);
+   };
+   const {s}=await linked(p,{...g,f});
+   assert.equal((await s.sync(a.id)).status,'synced');
+   const original=g.events.get(id);
+   const receipt=()=>p.sql.prepare('SELECT synced_version,last_synced_at,event_id FROM google_calendar_sync WHERE appointment_id=?').get(a.id);
+   const before=receipt();
+   const edit=await p.appointments.update(doctor,{id:a.id,version:a.version,action,
+    ...(action==='schedule'?{startsAt:new Date(Date.now()+10*86400000).toISOString()}:{})});
+   const writes=()=>g.calls.filter(c=>c.url.includes('/events')&&c.method!=='GET').length;
+   const changes=kind==='a recurring event'
+    ?[{recurrence:['RRULE:FREQ=WEEKLY;COUNT=4']},{recurringEventId:'test-series'},{originalStartTime:original.start}]
+    :[{attendees:[{email:'guest@example.test',responseStatus:'accepted'}]},{attendeesOmitted:true},{attendees:[],attendeesOmitted:true},{attendeesOmitted:'false'},{attendees:null},{attendees:{}}];
+   for(const marker of changes){
+    g.events.set(id,phase==='lookup'?{...original,...marker}:original);
+    afterWrite=phase==='readback'?marker:undefined;
+    const count=writes();
+    assert.equal((await s.sync(a.id)).status,'error');
+    const details=(await s.details([a.id]))[a.id];
+    assert.equal(details.errorCode,phase==='lookup'?'conflict':'unverified');
+    if(marker.attendees!==undefined||marker.attendeesOmitted!==undefined)assert.match(details.error,/אורחים/);
+    assert.equal(writes(),count+(phase==='lookup'?0:1));
+    const remote=g.events.get(id);
+    assert.equal((await s.sync(a.id)).status,'error');
+    assert.equal(writes(),count+(phase==='lookup'?0:1));
+    assert.equal(g.events.get(id),remote);
+    assert.deepEqual(receipt(),before);
+    assert.ok((await s.pendingIds()).includes(a.id));
+   }
+   afterWrite=undefined;
+   g.events.set(id,{...original,recurrence:[],attendees:[],attendeesOmitted:false});
+   assert.equal((await s.sync(a.id)).status,'synced');
+   assert.equal(receipt().synced_version,edit.version);
+   assert.equal(g.events.size,action==='schedule'?1:0);
+   if(action==='schedule')assert.equal(g.events.get(id).start.dateTime,edit.startsAt);
+   assert.equal((await s.sync(a.id)).status,'unchanged');
+  });
+ }
+}
+
+test('Calendar creation with an unexpected guest stays pending without a second insert',async t=>{
+ const p=platform(t),g=provider(),a=await scheduled(p),id=await calendarEventId(a.id);
+ const f=async(url,init={})=>{
+  const response=await g.f(url,init);
+  if(!url.includes('/events')||!response.ok)return response;
+  if(init.method==='POST')g.events.get(id).attendees=[{email:'guest@example.test',responseStatus:'needsAction'}];
+  if(!init.method||init.method==='GET')return selectedEvent(await response.json(),new URL(url).searchParams.get('fields').split(','));
+  return response;
+ };
+ const {s}=await linked(p,{...g,f});
+ assert.equal((await s.sync(a.id)).status,'error');
+ assert.equal((await s.details([a.id]))[a.id].errorCode,'unverified');
+ assert.ok((await s.pendingIds()).includes(a.id));
+ assert.equal((await s.sync(a.id)).status,'error');
+ assert.doesNotMatch(JSON.stringify(await s.details([a.id])),/guest@example/);
+ const writes=()=>g.calls.filter(c=>c.url.includes('/events')&&c.method!=='GET').map(c=>c.method);
+ assert.deepEqual(writes(),['POST']);
+ delete g.events.get(id).attendees;
+ assert.equal((await s.sync(a.id)).status,'synced');
+ assert.deepEqual(writes(),['POST','PUT']);
+ assert.equal(g.events.size,1);
+});
+
+test('Calendar rescheduling requires the entire time slot to be busy and accepts omitted defaults',async t=>{
+ const p=platform(t),g=provider(),a=await scheduled(p),id=await calendarEventId(a.id);
+ let change={endTimeUnspecified:false};
+ const f=async(url,init={})=>{
+  const response=await g.f(url,init);
+  if(!response.ok||!url.includes('/events'))return response;
+  if(init.method==='POST'||init.method==='PUT'){
+   Object.assign(g.events.get(id),change);
+   return response;
+  }
+  return selectedEvent(await response.json(),new URL(url).searchParams.get('fields').split(','));
+ };
+ const {s}=await linked(p,{...g,f});
+ assert.equal((await s.sync(a.id)).status,'synced');
+ const receipt=()=>p.sql.prepare('SELECT synced_version,last_synced_at,event_id FROM google_calendar_sync WHERE appointment_id=?').get(a.id);
+ const before=receipt();
+ const moved=await p.appointments.update(doctor,{id:a.id,version:a.version,action:'schedule',startsAt:new Date(Date.now()+10*86400000).toISOString()});
+ for(change of [{transparency:'transparent'},{endTimeUnspecified:true}]){
+  assert.equal((await s.sync(a.id)).status,'error');
+  assert.equal(g.events.get(id).end.dateTime,moved.endsAt);
+  assert.equal((await s.details([a.id]))[a.id].errorCode,'unverified');
+  assert.deepEqual(receipt(),before);
+  assert.ok((await s.pendingIds()).includes(a.id));
+ }
+ change={transparency:undefined,endTimeUnspecified:undefined};
+ assert.equal((await s.sync(a.id)).status,'synced');
+ assert.equal(receipt().synced_version,moved.version);
+ assert.equal(receipt().event_id,id);
+ assert.equal(g.events.size,1);
+ assert.equal((await s.sync(a.id)).status,'unchanged');
+ assert.equal(g.calls.filter(c=>c.method==='POST'&&c.url.includes('/events?')).length,1);
+});

@@ -1,3 +1,4 @@
+import {appointmentInstant} from './appointments.ts';
 import {TrainingError} from './training.ts';
 import type {StaffIdentity} from './staff.ts';
 import {isAdmin} from './staff.ts';
@@ -42,7 +43,40 @@ export async function calendarRequest(url:string,init:RequestInit={},fetcher:typ
  }catch{throw new TrainingError('החיבור ל־Google לא הושלם. התור נשמר באפליקציה; יש לנסות סנכרון מחדש.',503);}
 }
 
-function calendarTimeMatches(actual:unknown,expected:{dateTime:string;timeZone:string}){const value=actual as {dateTime?:string;timeZone?:string}|null;return !!value&&typeof value.dateTime==='string'&&Number.isFinite(Date.parse(value.dateTime))&&Date.parse(value.dateTime)===Date.parse(expected.dateTime)&&value.timeZone===expected.timeZone;}
+// One appointment owns one standalone event. Check the same identity fields
+// before writing and when confirming the result, including cancelled instances.
+const calendarIdentityFields='id,status,extendedProperties,recurrence,recurringEventId,originalStartTime,attendeesOmitted,attendees(responseStatus)';
+// A private event can still have guests. Request only the response status
+// of each attendee and never overwrite a guest list or accept a partial one.
+function requireNoGuests(event:Json,status:409|502){
+ if((event?.attendeesOmitted!==undefined&&event.attendeesOmitted!==false)||
+    (event?.attendees!==undefined&&(!Array.isArray(event.attendees)||event.attendees.length>0))){
+  throw new TrainingError('לא ניתן לאמת שהאירוע ביומן ללא אורחים. בדקו את רשימת האורחים ב־Google Calendar לפני ניסיון חוזר.',status);
+ }
+}
+// A cancelled event can lose its private metadata. Its ID is still required,
+// and any surviving appointment marker must agree with the queued operation.
+function calendarIdentityMatches(event:Json,eventId:string,appointmentId:string,deleting:boolean){
+ if(event?.id!==eventId||event.recurringEventId!=null||event.originalStartTime!=null)return false;
+ if(event.recurrence!=null&&(!Array.isArray(event.recurrence)||event.recurrence.length!==0))return false;
+ const marker=(event.extendedProperties as {private?:Json}|undefined)?.private?.doctorcoachAppointment;
+ return marker===appointmentId||(deleting&&event.status==='cancelled'&&marker===undefined);
+}
+// Bind the write to the exact event version whose ownership was checked.
+// A missing tag, wildcard, weak tag or list cannot establish that condition.
+function calendarVersionHeaders(event:Json){
+ const tag=event.etag;
+ if(typeof tag!=='string'||!/^"[\x21\x23-\x7e\x80-\xff]+"$/.test(tag)){
+  throw new TrainingError('לא ניתן לאמת את גרסת האירוע ב־Google Calendar. נסו לסנכרן שוב.',502);
+ }
+ return {'If-Match':tag};
+}
+function calendarTimeMatches(actual:unknown,expected:{dateTime:string;timeZone:string}){
+ const value=actual as {dateTime?:string;timeZone?:string}|null;
+ if(typeof value?.dateTime!=='string'||value.timeZone!==expected.timeZone)return false;
+ const instant=appointmentInstant(value.dateTime);
+ return Number.isFinite(instant)&&instant===appointmentInstant(expected.dateTime);
+}
 function calendarProviderError(status:number){return new TrainingError(status===401?'הרשאת Google פגה. יש לחבר מחדש את היומן.':status===403?'Google דחה את הרשאת הכתיבה ליומן.':status===404?'יומן היעד לא נמצא או אינו נגיש.':status===429?'Google הגביל את קצב הבקשות. המתינו ונסו שוב.':'Google לא השלים את הסנכרון. נסו שוב.',status===401?401:status===403?403:status===404?404:status===429?429:503);}
 function calendarErrorCode(error:unknown){const status=error instanceof TrainingError?error.status:0;return status===401?'reauthorize':status===403?'forbidden':status===404?'calendar_not_found':status===429?'rate_limited':status===409?'conflict':status===502?'unverified':status===503?'provider_unavailable':'local_failure';}
 export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:typeof fetch=fetch){
@@ -65,24 +99,80 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
   async details(ids:string[]){if(!ids.length)return {};const rows=await db.prepare('SELECT appointment_id,event_id,last_attempt_at,last_synced_at,last_error_code,last_error,time_zone FROM google_calendar_sync WHERE appointment_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids.slice(0,100))).all();return Object.fromEntries(rows.results.map(r=>[r.appointment_id,{eventId:r.event_id,lastAttempt:r.last_attempt_at,lastSynced:r.last_synced_at,errorCode:r.last_error_code,error:r.last_error,timeZone:r.time_zone}]));},
   async statuses(ids:string[]){if(!ids.length)return {};const c=await get();const rows=await db.prepare('SELECT appointment_id,desired_version,synced_version,event_id,operation,last_synced_at,last_error FROM google_calendar_sync WHERE appointment_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids.slice(0,100))).all<{appointment_id:string;desired_version:number;synced_version:number;event_id:string|null;operation:string;last_synced_at:string|null;last_error:string}>();return Object.fromEntries(rows.results.map(r=>[r.appointment_id,!allowed(r.appointment_id)||!calendarReady(config)||!c?.enabled||!c.refresh_cipher?'disabled':r.last_error?'error':r.desired_version<=r.synced_version&&r.last_synced_at&&(r.operation==='delete'||r.event_id)?'synced':'pending']));},
   async pendingIds(){return (await db.prepare("SELECT appointment_id FROM google_calendar_sync WHERE "+pendingCondition+pendingScope+" ORDER BY COALESCE(last_attempt_at,''),updated_at,appointment_id LIMIT 3").bind(...pendingArgs).all<{appointment_id:string}>()).results.map(r=>r.appointment_id);},
-  async sync(id:string,authorize?:()=>Promise<void>,verify=false){if(!allowed(id)||!config.clientId||!config.ownerEmail||!config.encryptionKey)return {status:'disabled'};configured(config);const l=await lock();if(!l){const c=await get();return {status:c?.enabled&&c.refresh_cipher?'pending':'disabled'};}let task:Sync|null=null;try{await authorize?.();task=await db.prepare("SELECT * FROM google_calendar_sync WHERE appointment_id=? AND (desired_version>synced_version OR last_error<>'' OR last_synced_at IS NULL OR (operation='upsert' AND event_id IS NULL) OR ?=1)").bind(id,verify?1:0).first<Sync>();if(!task)return {status:'unchanged'};const a=await db.prepare('SELECT id,provider,client_name AS clientName,service_id AS serviceId,state,starts_at AS startsAt,ends_at AS endsAt,meeting_url AS meetingUrl FROM care_appointments WHERE id=?').bind(id).first<CalendarAppointment>();if(task.operation==='upsert'&&(!a||a.provider!=='tamir'))throw new TrainingError('פרטי התור השתנו. נדרש רענון.',409);await db.prepare('UPDATE google_calendar_sync SET last_attempt_at=?,last_error_code=? WHERE appointment_id=?').bind(clock(),'',id).run();
-    const secret=await openCalendar(l.row.client_secret_cipher,config.encryptionKey!,purpose('client-secret'));const refresh=await openCalendar(l.row.refresh_cipher!,config.encryptionKey!,purpose('refresh'));const refreshAccess=()=>token({client_id:config.clientId!,client_secret:secret,grant_type:'refresh_token',refresh_token:refresh});let t=await refreshAccess(),refreshed=false;const headers={Authorization:'Bearer '+t.access_token,'Content-Type':'application/json'};const checkMutation=async(init:RequestInit)=>{if(!['POST','PUT','DELETE'].includes(init.method??''))return;await authorize?.();if(!await db.prepare("SELECT id FROM google_calendar_connection WHERE id='tamir' AND enabled=1 AND revision=? AND lease_id=? AND lease_until>?").bind(l.row.revision,l.id,clock()).first())throw new TrainingError('חיבור היומן השתנה במהלך הסנכרון.',409);};const google=async(url:string,init:RequestInit={})=>{await checkMutation(init);let r=await request(url,{...init,headers:{...headers,...init.headers}});if(r.status===401&&!refreshed){refreshed=true;t=await refreshAccess();headers.Authorization='Bearer '+t.access_token;await checkMutation(init);r=await request(url,{...init,headers:{...headers,...init.headers,Authorization:headers.Authorization}});}return r;};const eventId=task.event_id??await calendarEventId(id);const root='https://www.googleapis.com/calendar/v3/calendars/'+encodeURIComponent(config.calendarId??'primary')+'/events';const url=root+'/'+eventId;const found=await google(url+'?fields=id,status,etag,extendedProperties,start,end');
-    if(found.ok&&!(task.operation==='delete'&&found.json.status==='cancelled'&&found.json.id===eventId)&&(found.json.extendedProperties as {private?:Json}|undefined)?.private?.doctorcoachAppointment!==id)throw new TrainingError('האירוע ביומן אינו תואם לתור. נדרשת בדיקה ידנית.',409);
+  async sync(id:string,authorize?:()=>Promise<void>,verify=false){if(!allowed(id)||!config.clientId||!config.ownerEmail||!config.encryptionKey)return {status:'disabled'};configured(config);const l=await lock();if(!l){const c=await get();return {status:c?.enabled&&c.refresh_cipher?'pending':'disabled'};}let task:Sync|null=null;try{await authorize?.();task=await db.prepare("SELECT * FROM google_calendar_sync WHERE appointment_id=? AND (desired_version>synced_version OR last_error<>'' OR last_synced_at IS NULL OR (operation='upsert' AND event_id IS NULL) OR ?=1)").bind(id,verify?1:0).first<Sync>();if(!task)return {status:'unchanged'};const a=await db.prepare('SELECT id,provider,client_name AS clientName,service_id AS serviceId,state,starts_at AS startsAt,ends_at AS endsAt,meeting_url AS meetingUrl FROM care_appointments WHERE id=?').bind(id).first<CalendarAppointment>();if(task.operation==='upsert'&&(!a||a.provider!=='tamir'))throw new TrainingError('פרטי התור השתנו. נדרש רענון.',409);
+    const {desired_version:version,operation}=task;
+    const attempted=await db.prepare("UPDATE google_calendar_sync SET last_attempt_at=?,last_error_code='' WHERE appointment_id=? AND desired_version=? AND operation=? RETURNING appointment_id")
+     .bind(clock(),id,version,operation).first();
+    if(!attempted)return {status:'pending'};
+    const secret=await openCalendar(l.row.client_secret_cipher,config.encryptionKey!,purpose('client-secret'));const refresh=await openCalendar(l.row.refresh_cipher!,config.encryptionKey!,purpose('refresh'));const refreshAccess=()=>token({client_id:config.clientId!,client_secret:secret,grant_type:'refresh_token',refresh_token:refresh});let t=await refreshAccess(),refreshed=false;const headers={Authorization:'Bearer '+t.access_token,'Content-Type':'application/json'};
+    // A reschedule or cancellation can arrive during an event lookup or token
+    // refresh. Check the outbox and the lease together before each write.
+    const checkMutation=async(init:RequestInit)=>{
+     if(!['POST','PUT','DELETE'].includes(init.method??''))return;
+     await authorize?.();
+     const guard=await db.prepare(`SELECT EXISTS(
+       SELECT 1 FROM google_calendar_sync WHERE appointment_id=? AND desired_version=? AND operation=?
+      ) AS current_task FROM google_calendar_connection
+      WHERE id='tamir' AND enabled=1 AND revision=? AND lease_id=? AND lease_until>?`)
+      .bind(id,version,operation,l.row.revision,l.id,clock()).first<{current_task:number}>();
+     if(!guard)throw new TrainingError('חיבור היומן השתנה במהלך הסנכרון.',409);
+     if(!guard.current_task)throw new TrainingError('פרטי התור השתנו במהלך הסנכרון.',409);
+    };
+    const google=async(url:string,init:RequestInit={})=>{await checkMutation(init);let r=await request(url,{...init,headers:{...headers,...init.headers}});if(r.status===401&&!refreshed){refreshed=true;t=await refreshAccess();headers.Authorization='Bearer '+t.access_token;await checkMutation(init);r=await request(url,{...init,headers:{...headers,...init.headers,Authorization:headers.Authorization}});}return r;};const eventId=task.event_id??await calendarEventId(id);const root='https://www.googleapis.com/calendar/v3/calendars/'+encodeURIComponent(config.calendarId??'primary')+'/events';const url=root+'/'+eventId;const found=await google(url+'?fields='+calendarIdentityFields+',etag,start,end');
+    if(found.ok)requireNoGuests(found.json,409);
+    if(found.ok&&!calendarIdentityMatches(found.json,eventId,id,operation==='delete'))throw new TrainingError('האירוע ביומן אינו תואם לתור. נדרשת בדיקה ידנית.',409);
     if(!found.ok&&![404,410].includes(found.status))throw calendarProviderError(found.status);
     const stillAuthorized=await db.prepare("SELECT id FROM google_calendar_connection WHERE id='tamir' AND enabled=1 AND revision=? AND lease_id=? AND lease_until>?").bind(l.row.revision,l.id,clock()).first();if(!stillAuthorized)throw new TrainingError('חיבור היומן השתנה במהלך הסנכרון. נדרש ניסיון חוזר.',409);
     await authorize?.();let result:{ok:boolean;status:number;json:Json}|null=null;
-    if(task.operation==='delete'){if(found.ok&&found.json.status!=='cancelled'){result=await google(url+'?sendUpdates=none',{method:'DELETE',headers:{...headers,...(typeof found.json.etag==='string'?{'If-Match':found.json.etag}:{})}});if([404,410].includes(result.status))result={...result,ok:true};}}
-    else{const body=JSON.stringify(calendarPayload(a!,eventId));result=await google(found.ok?url+'?sendUpdates=none':root+'?sendUpdates=none',{method:found.ok?'PUT':'POST',headers:{...headers,...(found.ok&&typeof found.json.etag==='string'?{'If-Match':found.json.etag}:{})},body});}
+    if(operation==='delete'){
+     if(found.ok&&found.json.status!=='cancelled'){
+      result=await google(url+'?sendUpdates=none',{method:'DELETE',headers:calendarVersionHeaders(found.json)});
+      if([404,410].includes(result.status))result={...result,ok:true};
+     }
+    }else{
+     const body=JSON.stringify(calendarPayload(a!,eventId));
+     result=found.ok
+      ?await google(url+'?sendUpdates=none',{method:'PUT',headers:calendarVersionHeaders(found.json),body})
+      :await google(root+'?sendUpdates=none',{method:'POST',body});
+    }
+    if(result?.status===412)throw new TrainingError('האירוע השתנה ב־Google Calendar. בדקו אותו לפני סנכרון חוזר.',409);
     if(result&&!result.ok)throw calendarProviderError(result.status);
     if(task.operation==='upsert'&&result?.json.id!==eventId)throw new TrainingError('Google לא החזיר אישור אירוע תואם. יש לנסות שוב.',502);
-    const receipt=await google(url+'?fields=id,status,extendedProperties,start,end');
-    if(task.operation==='delete'){if(![404,410].includes(receipt.status)&&!(receipt.ok&&receipt.json.status==='cancelled'))throw new TrainingError('ביטול האירוע טרם אומת ב־Google.',502);}
-    else{const expected=calendarPayload(a!,eventId),actual=receipt.json;const marker=(actual.extendedProperties as {private?:Json}|undefined)?.private;
-     if(!receipt.ok||actual.id!==eventId||actual.status==='cancelled'||marker?.doctorcoachAppointment!==id||!calendarTimeMatches(actual.start,expected.start)||!calendarTimeMatches(actual.end,expected.end))throw new TrainingError('שמירת האירוע והמועד טרם אומתה ב־Google. יש לנסות שוב.',502);
+    const fields=operation==='delete'?calendarIdentityFields:calendarIdentityFields+',visibility,transparency,endTimeUnspecified,start,end';
+    const receipt=await google(url+'?fields='+fields);
+    if(receipt.ok)requireNoGuests(receipt.json,502);
+    if(task.operation==='delete'){if(![404,410].includes(receipt.status)&&!(receipt.ok&&receipt.json?.status==='cancelled'&&calendarIdentityMatches(receipt.json,eventId,id,true)))throw new TrainingError('ביטול האירוע טרם אומת ב־Google.',502);}
+    else{const expected=calendarPayload(a!,eventId),actual=receipt.json;
+     if(!receipt.ok||!calendarIdentityMatches(actual,eventId,id,false))throw new TrainingError('שמירת האירוע והמועד טרם אומתה ב־Google. יש לנסות שוב.',502);
+     if(actual.visibility!==expected.visibility)throw new TrainingError('לא ניתן לאמת שהאירוע פרטי. בדקו את הגדרות הפרטיות שלו ב־Google Calendar ונסו שוב.',502);
+     // Google can return a compatibility end time even for an open-ended
+     // event. Omitted flags default to busy and a specified end.
+     const busy=actual.transparency===undefined||actual.transparency===expected.transparency;
+     const fixedEnd=actual.endTimeUnspecified===undefined||actual.endTimeUnspecified===false;
+     if(!busy||!fixedEnd||actual.status!==expected.status||
+        !calendarTimeMatches(actual.start,expected.start)||!calendarTimeMatches(actual.end,expected.end))throw new TrainingError('שמירת האירוע והמועד טרם אומתה ב־Google. יש לנסות שוב.',502);
     }
-    // A later appointment change must stay queued even if this older write succeeds.
-    await db.prepare("UPDATE google_calendar_sync SET synced_version=MAX(synced_version,?),event_id=?,last_synced_at=?,last_error_code='',last_error=CASE WHEN desired_version=? THEN ? ELSE last_error END WHERE appointment_id=?").bind(task.desired_version,eventId,clock(),task.desired_version,'',id).run();await db.prepare("UPDATE google_calendar_connection SET last_error='' WHERE id='tamir' AND lease_id=?").bind(l.id).run();const current=await db.prepare('SELECT desired_version,synced_version FROM google_calendar_sync WHERE appointment_id=?').bind(id).first<{desired_version:number;synced_version:number}>();return {status:current&&current.desired_version>current.synced_version?'pending':'synced'};
-   }catch(error){const message=error instanceof TrainingError?error.message:'הסנכרון לא הושלם. נסו שוב.';if(task)await db.prepare('UPDATE google_calendar_sync SET last_error=?,last_error_code=? WHERE appointment_id=? AND desired_version=?').bind(message,calendarErrorCode(error),id,task.desired_version).run();await db.prepare("UPDATE google_calendar_connection SET last_error=? WHERE id='tamir' AND lease_id=?").bind(message,l.id).run();return {status:'error'};
+    // A request already in transit can still finish. Never stamp its receipt
+    // or failure onto a newer operation. The next sync uses the stable event ID.
+    await db.prepare(`UPDATE google_calendar_sync SET synced_version=MAX(synced_version,?),event_id=?,
+      last_synced_at=?,last_error_code='',last_error=''
+      WHERE appointment_id=? AND desired_version=? AND operation=?`)
+     .bind(version,eventId,clock(),id,version,operation).run();
+    const current=await db.prepare('SELECT appointment_id FROM google_calendar_sync WHERE appointment_id=? AND desired_version=? AND operation=? AND synced_version>=?')
+     .bind(id,version,operation,version).first();
+    if(!current)return {status:'pending'};
+    await db.prepare("UPDATE google_calendar_connection SET last_error='' WHERE id='tamir' AND lease_id=?").bind(l.id).run();
+    return {status:'synced'};
+   }catch(error){
+    const message=error instanceof TrainingError?error.message:'הסנכרון לא הושלם. נסו שוב.';
+    if(task){
+     const failed=await db.prepare(`UPDATE google_calendar_sync SET last_error=?,last_error_code=?
+       WHERE appointment_id=? AND desired_version=? AND operation=? RETURNING appointment_id`)
+      .bind(message,calendarErrorCode(error),id,task.desired_version,task.operation).first();
+     if(!failed)return {status:'pending'};
+    }
+    await db.prepare("UPDATE google_calendar_connection SET last_error=? WHERE id='tamir' AND lease_id=?").bind(message,l.id).run();
+    return {status:'error'};
    }finally{await db.prepare("UPDATE google_calendar_connection SET lease_id=NULL,lease_until=NULL WHERE id='tamir' AND lease_id=?").bind(l.id).run();}
   },
  };

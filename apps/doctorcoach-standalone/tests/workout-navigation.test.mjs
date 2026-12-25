@@ -14,6 +14,22 @@ test('same workout location never discards draft or prompts',()=>{
  assert.equal(nav.accept('#workout',()=>assert.fail('same screen')),true);
  assert.equal(nav.accept('#plan',()=>false),false);
 });
+for(const route of ['#library','#library?exercise=barbell-curl']){
+ test('closing exercise details confirms once and preserves the exact route on cancel: '+route,()=>{
+  const nav=workoutNavigation();
+  nav.accept(route,()=>true);
+  nav.setDirty(true);
+  let prompts=0;
+  assert.equal(nav.accept('#library',()=>{prompts++;return false;},true),false);
+  assert.equal(prompts,1);
+  assert.equal(nav.current(),route);
+  assert.equal(nav.accept('#library',()=>{prompts++;return true;},true),true);
+  assert.equal(prompts,2);
+  assert.equal(nav.current(),'#library');
+  nav.setDirty(false);
+  assert.equal(nav.accept('#library',()=>assert.fail('clean exercise'),true),true);
+ });
+}
 test('explicit discard permits departure, then workout unmount clears the guard',()=>{
  const nav=workoutNavigation();nav.accept('#workout',()=>true);nav.setDirty(true);
  assert.equal(nav.accept('#history',()=>true),true);assert.equal(nav.current(),'#history');nav.setDirty(false);

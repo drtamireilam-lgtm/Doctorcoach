@@ -13,6 +13,10 @@ actions still obey server-side configuration and ownership checks.
    sees the existing-account journey and optional new-account disclosure.
 3. Once the old bridge has actually been installed and enabled, “Open my existing
    account” requests a signed subject proof and opens the fixed old app route.
+   POST /auth/link/start requires the registrationContext from the original account
+   panel in its JSON body. A missing or mismatched context with a session returns
+   412 before signing. An absent session returns 401 when linking is configured.
+   Reload older sign-in pages to obtain the current form.
    The proof is in the URL fragment, never query parameters or localStorage.
 4. The old page removes the fragment from history immediately, asks its trusted
    same-origin server to verify the request, and displays the authenticated old

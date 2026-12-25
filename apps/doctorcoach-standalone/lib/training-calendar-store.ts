@@ -63,11 +63,13 @@ export function trainingCalendarStore(db:D1Database,config:CareConfig={}){
   const day=calendarDate(p.day);if(day<today||day>shiftCalendarDay(today,365))throw new TrainingError('אפשר לתכנן מהיום ועד שנה קדימה.');
   const existing=await db.prepare('SELECT * FROM training_calendar_entries WHERE owner_id=? AND day=?').bind(owner,day).first<Row>();
   const version=integerField(p.version,'גרסה',0,1000000);
-  if(version!==(existing?.version??0))throw new TrainingError('היומן השתנה. רעננו.',409);
+  // A removed entry can be replaced on the same day with version 1 again.
+  // Match the displayed entry here and in the write in case it changes mid-request.
+  if(p.entryId!==existing?.id||version!==(existing?.version??0))throw new TrainingError('התכנון השתנה. השינוי לא נשמר. בדקו את היומן לפני ניסיון נוסף.',409);
   if(existing&&(await actual(owner,day,day)).some(a=>matchesCalendar(decode(existing),a)))throw new TrainingError('לא ניתן לשנות תכנון של אימון שתועד.',409);
   const notCompleted:Guard={sql:`NOT EXISTS(SELECT 1 FROM training_sessions s WHERE training_calendar_entries.kind='workout' AND s.owner_id=? AND s.status='completed' AND s.plan_mode=training_calendar_entries.plan_mode AND s.program_id IS training_calendar_entries.program_id AND COALESCE(s.finished_at,s.started_at)>=? AND COALESCE(s.finished_at,s.started_at)<? AND COALESCE(json_extract(s.retrospective_json,'$.source'),'program')<>'free' AND json_array_length(s.items_json)>0 AND NOT EXISTS(SELECT 1 FROM json_each(s.items_json) i WHERE COALESCE(json_extract(i.value,'$.dayId'),'1')<>training_calendar_entries.day_id))`,args:[owner,israelDateStart(day),israelDateStart(shiftCalendarDay(day,1))]};
   const editGate=combineCareGuards(gate,notCompleted);
-  if(action==='delete'){if(!existing||p.confirmed!==true)throw new TrainingError('נדרש אישור להסרה.');const r=await db.prepare(`DELETE FROM training_calendar_entries WHERE owner_id=? AND day=? AND version=? AND ${editGate.sql} RETURNING id`).bind(owner,day,version,...editGate.args).first();if(!r)throw new TrainingError('היומן השתנה. רעננו.',409);return {ok:true};}
+  if(action==='delete'){if(!existing||p.confirmed!==true)throw new TrainingError('נדרש אישור להסרה.');const r=await db.prepare(`DELETE FROM training_calendar_entries WHERE owner_id=? AND day=? AND id=? AND version=? AND ${editGate.sql} RETURNING id`).bind(owner,day,existing.id,version,...editGate.args).first();if(!r)throw new TrainingError('התכנון השתנה. השינוי לא נשמר. בדקו את היומן לפני ניסיון נוסף.',409);return {ok:true};}
   const {a,days}=await plan(owner);
   if(action==='schedule'&&(p.planMode!==a.mode||p.programId!==a.programId))throw new TrainingError('התוכנית השתנתה. רעננו.',409);
   const programGuard=trainingWriteGuard(owner,{planMode:a.mode,programId:a.programId},config);
@@ -82,8 +84,8 @@ export function trainingCalendarStore(db:D1Database,config:CareConfig={}){
   const slot:Guard=a.mode==='self'&&kind==='workout'?{sql:'EXISTS(SELECT 1 FROM program_items WHERE owner_id=? AND day_id=?)',args:[owner,String(dayId)]}:{sql:'1=1',args:[]};
   const createGate=combineCareGuards(writeGate,slot);
   const changeGate=combineCareGuards(editGate,programGuard,slot);
-  const row=existing?await db.prepare(`UPDATE training_calendar_entries SET day=?,kind=?,day_id=?,plan_mode=?,program_id=?,reminder=?,version=version+1,updated_at=? WHERE owner_id=? AND day=? AND version=? AND ${changeGate.sql} AND NOT EXISTS(SELECT 1 FROM training_calendar_entries other WHERE other.owner_id=? AND other.day=? AND other.id<>training_calendar_entries.id) RETURNING id`).bind(target,kind,dayId as string|null,a.mode,a.programId,reminder,at,owner,day,version,...changeGate.args,owner,target).first():await db.prepare(`INSERT INTO training_calendar_entries(id,owner_id,day,kind,day_id,plan_mode,program_id,reminder,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE ${createGate.sql} ON CONFLICT(owner_id,day) DO NOTHING RETURNING id`).bind(crypto.randomUUID(),owner,day,kind,dayId as string|null,a.mode,a.programId,reminder,at,at,...createGate.args).first();
-  if(!row)throw new TrainingError('היומן השתנה או שהמועד כבר תפוס. רעננו.',409);return {ok:true};
+  const row=existing?await db.prepare(`UPDATE training_calendar_entries SET day=?,kind=?,day_id=?,plan_mode=?,program_id=?,reminder=?,version=version+1,updated_at=? WHERE owner_id=? AND day=? AND id=? AND version=? AND ${changeGate.sql} AND NOT EXISTS(SELECT 1 FROM training_calendar_entries other WHERE other.owner_id=? AND other.day=? AND other.id<>training_calendar_entries.id) RETURNING id`).bind(target,kind,dayId as string|null,a.mode,a.programId,reminder,at,owner,day,existing.id,version,...changeGate.args,owner,target).first():await db.prepare(`INSERT INTO training_calendar_entries(id,owner_id,day,kind,day_id,plan_mode,program_id,reminder,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE ${createGate.sql} ON CONFLICT(owner_id,day) DO NOTHING RETURNING id`).bind(crypto.randomUUID(),owner,day,kind,dayId as string|null,a.mode,a.programId,reminder,at,at,...createGate.args).first();
+  if(!row)throw new TrainingError('התכנון השתנה או שהתאריך תפוס. השינוי לא נשמר. בדקו את היומן לפני ניסיון נוסף.',409);return {ok:true};
  }
  async function reminder(owner:string):Promise<NotificationItem|null>{
   const today=calendarToday(),gate=ownerGuard(owner);if(!await allowed(gate))return null;

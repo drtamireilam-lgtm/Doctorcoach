@@ -11,10 +11,20 @@ export type PainModificationRow={report:AnatomyPainRecord;affected:PainAffectedE
 /** Informational matching only. No safety ranking, prescription or plan mutation. */
 export function buildPainModificationReview({ownerId,bundle,items,catalog,restrictions}:{ownerId:string;bundle:AnatomyPainBundle;items:readonly Pick<PlanItem,'exerciseId'|'occurrenceId'|'approvedSubstitutions'|'side'>[];catalog:readonly Exercise[];restrictions:PainRestrictions}):PainModificationRow[]{
  if(bundle.ownerId!==ownerId)throw new Error('Pain report owner mismatch');
+ // History can supply one fallback item per report. Keep each distinct
+ // exercise occurrence once, while retaining every report and unkeyed plan row.
+ const seen=new Set<string>();
+ const occurrences=items.filter(item=>{
+  if(!item.occurrenceId)return true;
+  const key=JSON.stringify([item.exerciseId,item.occurrenceId]);
+  if(seen.has(key))return false;
+  seen.add(key);
+  return true;
+ });
  const byId=new Map(catalog.map(e=>[e.id,e]));
  const blocked=(e:Exercise)=>restrictions.hold||restrictions.blockedExerciseIds?.includes(e.id)||restrictions.blockedFamilies?.includes(exerciseFamily(e))||exerciseAnatomyLinks(e.id).some(l=>restrictions.blockedMuscleSlugs?.includes(l.slug));
  return bundle.records.map(report=>{const structure=report.data.modelVersion===painModelVersion?painStructures.find(s=>s.id===report.data.structureId&&s.side===report.data.side):undefined;
- const affected=items.flatMap(item=>{const links=exerciseAnatomyLinks(item.exerciseId),link=structure?links.find(l=>exerciseStructureMatches(structure as AtlasStructure,l)):undefined;
+ const affected=occurrences.flatMap(item=>{const links=exerciseAnatomyLinks(item.exerciseId),link=structure?links.find(l=>exerciseStructureMatches(structure as AtlasStructure,l)):undefined;
  const reportedExercise=report.data.exerciseId===item.exerciseId&&(!report.data.occurrenceId||report.data.occurrenceId===item.occurrenceId);
  const uncertain=!structure||structure.layer!=='muscle'||!links.length;
  if(!link&&!reportedExercise&&!uncertain)return [];

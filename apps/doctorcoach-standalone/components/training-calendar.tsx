@@ -1,6 +1,7 @@
 'use client';
 import {useState} from 'react';
 import {CalendarRange,ChevronLeft,ChevronRight} from 'lucide-react';
+import {translateText} from '../lib/localization';
 import {useLanguage} from './language-provider';
 import {careRequest,useCareAction,useCareResource} from '../hooks/use-care';
 import {calendarToday,calendarViewRange,shiftCalendarDay,calendarStatus,type CalendarData,type CalendarEntry} from '../lib/training-calendar';
@@ -11,7 +12,7 @@ export function TrainingCalendar(props:Props){
  return <section className="panel no-print" data-no-translate><button type="button" className="button secondary" aria-expanded={open} onClick={()=>setOpen(v=>!v)}><CalendarRange size={19}/>{en?'Training calendar':'יומן אימונים חכם'} {open?'−':'+'}</button>{open&&<CalendarBody key={(props.clientId??'self')+':'+(props.workspaceId??'')} {...props}/>}</section>;
 }
 function CalendarBody({clientId,workspaceId}:Props){
- const en=useLanguage().language==='en',t=(h:string,e:string)=>en?e:h,locale=en?'en-GB':'he-IL';
+ const {language}=useLanguage(),en=language==='en',t=(h:string,e:string)=>en?e:h,locale=en?'en-GB':'he-IL';
  const [selected,setSelected]=useState(calendarToday),[view,setView]=useState<'day'|'week'|'month'>('week');
  const {start,end}=calendarViewRange(selected,view);
  const resource=useCareResource<CalendarData>(base+'?from='+start+'&to='+end+(clientId?'&client='+encodeURIComponent(clientId):'')+(workspaceId?'&workspace='+encodeURIComponent(workspaceId):''));
@@ -25,7 +26,7 @@ function CalendarBody({clientId,workspaceId}:Props){
  const entry=data?.entries.find(e=>e.day===selected);
  const actual=data?.actual.filter(a=>a.day===selected)??[];
  const editable=!!data&&!clientId&&selected>=data.today&&selected<=shiftCalendarDay(data.today,365)&&(!entry||calendarStatus(entry,data.actual,data.today)!=='completed');
- async function save(payload:unknown){if(!data||clientId)return false;const result=await action.run(()=>careRequest(base,{...(payload as object),expectedOwnerId:data.ownerId}),t('היומן עודכן.','Calendar updated.'));await resource.reload();return !!result;}
+ async function save(payload:unknown){if(!data||clientId)return false;const result=await action.run(()=>careRequest(base,{...(payload as object),expectedOwnerId:data.ownerId,entryId:entry?.id}),t('היומן עודכן.','Calendar updated.'));await resource.reload();return !!result;}
  return <div className="care-stack" style={{marginTop:12}} dir={en?'ltr':'rtl'}>
   <div className="section-heading compact"><div><span className="eyebrow">Smart Calendar 10.0</span><h3>{t('תכנון מול ביצוע','Planned vs recorded')}</h3><p>{t('לחצו על יום להצגת הפרטים. האימון בפועל נמשך מההיסטוריה, ללא דיווח כפול.','Select a day for details. Recorded workouts come from your history.')}</p></div></div>
   <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>{(['day','week','month'] as const).map(v=><button type="button" key={v} className={'button '+(view===v?'primary':'secondary')} aria-pressed={view===v} disabled={action.busy} onClick={()=>setView(v)}>{v==='day'?t('יום','Day'):v==='week'?t('שבוע','Week'):t('חודש','Month')}</button>)}<button type="button" className="button secondary" disabled={action.busy} onClick={()=>setSelected(calendarToday())}>{t('היום','Today')}</button></div>
@@ -41,10 +42,10 @@ function CalendarBody({clientId,workspaceId}:Props){
     {entry&& !clientId&&(entry.planMode!==data.mode||entry.programId!==data.programId)&&<p className="care-muted">{t('התכנון שייך לתוכנית קודמת.','This entry belongs to a previous program.')}</p>}
     <p>{t('ביצוע בפועל:','Recorded:')} {actual.length?actual.map(a=>dayLabel(a.dayId)).join(' · '):t('אין אימונים מתועדים','No recorded workouts')}</p>
     {data.appointments.filter(a=>a.day===selected).map(a=><p key={a.id}>◆ {t('מפגש מתוכנן','Scheduled appointment')} · {new Date(a.at).toLocaleTimeString(locale,{timeZone:'Asia/Jerusalem',hour:'2-digit',minute:'2-digit'})}</p>)}
-    {editable&&<CalendarEditor key={selected+':'+(entry?.version??0)+':'+(data.programId??'self')} day={selected} entry={entry} data={data} busy={action.busy||resource.loading} onSave={save}/>}
+    {editable&&<CalendarEditor key={data.ownerId+':'+selected+':'+(entry?.id??'new')+':'+(entry?.version??0)+':'+(data.programId??'self')} day={selected} entry={entry} data={data} busy={action.busy||resource.loading} onSave={save}/>}
     {clientId&&<p className="care-muted">{t('תצוגת מאמן: אימונים מתוכניות ששויכו על ידך בלבד.','Coach view: workouts from programs assigned by you only.')}</p>}
    </div>
-   {action.message&&<p role="status">{action.message}</p>}{action.error&&<p role="alert">{action.error}</p>}
+   {action.message&&<p role="status">{action.message}</p>}{action.error&&<p role="alert">{translateText(action.error,language)}</p>}
   </>}
  </div>;
 }

@@ -1,3 +1,5 @@
+import {programDosePatch} from '../lib/import-source.ts';
+import {programDecimalPatch} from '../lib/program-decimal.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -68,7 +70,7 @@ test('complete bounded program JSON includes unknown snapshots and source metada
 
 test('coach dose overrides never reactivate original per-set repetitions',async t=>{
  const f=platform(t);await f.connect();const original=finalizeImport(parse([header,['SYNTHETIC timed override',3,'8,6,4',33,8,'']]))[0];
- const {programDosePatch}=await import('../lib/import-source.ts');const edit=(item,patch)=>({...item,...(programDosePatch?programDosePatch(item,patch):patch)});
+ const edit=(item,patch)=>({...item,...programDosePatch(item,patch)});
  const changed=edit(original,{unit:'seconds'});await f.care.assign(coach,client.userId,{id:randomUUID(),title:'Overridden quantity',items:programItemsForWrite([changed])});
  const session=await f.training.start(client.userId,{requestId:randomUUID(),dayId:'1',before:0});assert.deepEqual(session.items[0].results.map(s=>s.amount),[8,8,8]);
  const back=edit(edit(original,{reps:12}),{reps:8});assert.equal(back.setReps,undefined);assert.deepEqual(back.importSource.repsBySet,[{min:8,max:8},{min:6,max:6},{min:4,max:4}]);
@@ -77,4 +79,33 @@ test('coach dose overrides never reactivate original per-set repetitions',async 
 test('equipment columns reinforce exact names without duplication and conflicting implements require review',()=>{
  const rows=parse([[...header,'Equipment'],['Dumbbell Bench Press',2,8,33,8,'','Dumbbell'],['Dumbbell Bench Press',2,8,42.5,8,'','Barbell']]);const items=finalizeImport(rows);
  assert.equal(items[0].exerciseId,'bench');assert.equal(items[1].importSource.matchingStatus,'NEEDS_REVIEW');assert.equal(items[1].customExercise.name,'Dumbbell Bench Press');assert.equal(items[1].importSource.raw.equipment,'Barbell');
+});
+
+test('resizing an imported draft retains working reps through assignment and next-set calculation',async t=>{
+ const f=platform(t);await f.connect();
+ const [item]=finalizeImport(parse([header,['SYNTHETIC lift',2,'8,10',100,'8,8','']]));
+ const resized={...item,...programDosePatch(item,programDecimalPatch(item,'sets','3'))};
+ const drafts=coachDraftStore(f.db,f.care);
+ await drafts.save(coach,client.userId,{action:'save',version:0,requestId:randomUUID(),title:'Synthetic resize',items:programItemsForWrite([resized])});
+ const saved=(await drafts.get(coach,client.userId)).draft;
+ await f.care.assign(coach,client.userId,{id:randomUUID(),title:saved.title,items:programItemsForWrite(saved.items)});
+ const session=await f.training.start(client.userId,{requestId:randomUUID(),dayId:'1',before:0});
+ assert.deepEqual(session.items[0].results.map(r=>r.amount),[8,10,8]);
+ assert.deepEqual(session.items[0].targetRpes,[8,8,8]);
+ const logged=await f.training.patch(client.userId,{id:session.id,version:session.version,action:'set',
+   exerciseId:item.exerciseId,setIndex:0,done:true,weight:100,amount:8,actualRpe:8,autoNextLoad:true,step:2.5});
+ assert.equal(logged.items[0].results[1].weight,97.5);
+ assert.equal(logged.items[0].results[2].weight,100);
+});
+
+test('set count edits keep only active ranges and never restore removed source doses',()=>{
+ const [item]=finalizeImport(parse([header,['SYNTHETIC ranges',3,'6-8,8-10,12',75,8,'']]));
+ const resize=(row,n)=>({...row,...programDosePatch(row,programDecimalPatch(row,'sets',String(n)))});
+ const trimmed=resize(item,2),grown=resize(trimmed,3);
+ assert.deepEqual(trimmed.setReps,[{min:6,max:8},{min:8,max:10}]);
+ assert.deepEqual(grown.setReps,[...trimmed.setReps,{min:6,max:8}]);
+ assert.deepEqual(grown.importSource.repsBySet[2],{min:12,max:12});
+ const uniform={...item,...programDosePatch(item,{reps:5})};
+ assert.equal(resize(uniform,4).setReps,undefined);
+ assert.equal(programDosePatch(item,{sets:2,reps:5}).setReps,undefined);
 });

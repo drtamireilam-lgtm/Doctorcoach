@@ -11,9 +11,9 @@ import {currentWeek} from '../lib/care.ts';
 let r,browser;
 try{
  r=await pilotRuntime({syntheticDietitian:true});const actor=r.actor('a');await actor.login();
- await actor.json('/api/wellness',{id:randomUUID(),kind:'assessment',day:todayIsrael(),version:0,data:{goal:'SYNTHETIC nutrition context',medications:'SYNTHETIC medications',labContext:'SYNTHETIC lab context',shareTeam:false}});
- await actor.json('/api/wellness',{id:randomUUID(),kind:'weekly',day:currentWeek(),version:0,data:{success:'SYNTHETIC weekly report',appetite:'reduced',tolerance:'some-issues',access:'difficult'}});
- const journalRecordId=randomUUID();await actor.json('/api/wellness',{id:journalRecordId,kind:'daily',day:todayIsrael(),version:0,data:{mealDescription:'SYNTHETIC journal-only entry',toleranceNotes:'SYNTHETIC tolerance note'}});
+ await actor.json('/api/wellness',{expectedViewerId:actor.id,id:randomUUID(),kind:'assessment',day:todayIsrael(),version:0,data:{goal:'SYNTHETIC nutrition context',medications:'SYNTHETIC medications',labContext:'SYNTHETIC lab context',shareTeam:false}});
+ await actor.json('/api/wellness',{expectedViewerId:actor.id,id:randomUUID(),kind:'weekly',day:currentWeek(),version:0,data:{success:'SYNTHETIC weekly report',appetite:'reduced',tolerance:'some-issues',access:'difficult'}});
+ const journalRecordId=randomUUID();await actor.json('/api/wellness',{expectedViewerId:actor.id,id:journalRecordId,kind:'daily',day:todayIsrael(),version:0,data:{mealDescription:'SYNTHETIC journal-only entry',toleranceNotes:'SYNTHETIC tolerance note'}});
  // This is a disposable synthetic fixture, not a real credential or staff grant.
  const diet=r.actor('coachB'),at=new Date().toISOString();
  await r.db.prepare("UPDATE care_staff SET role='dietitian' WHERE email=?").bind(diet.email).run();
@@ -85,7 +85,7 @@ try{
   const labRecord=page.locator('[data-lab-record]').filter({hasText:'SYNTHETIC lab '+lang});await labRecord.waitFor();
   const recorded=(await actor.json('/api/medical-labs')).items.find(x=>x.analyte==='SYNTHETIC lab '+lang);assert.equal(recorded.numericValue,0);
   assert.ok((await owner.json('/api/medical-labs?queue=1')).items.some(x=>x.clientId===actor.id));
-  await owner.json('/api/medical-labs?client='+actor.id,{action:'review',id:recorded.id,version:recorded.version,note:'SYNTHETIC review',confirmed:true});
+  await owner.json('/api/medical-labs?client='+actor.id,{expectedViewerId:owner.id,action:'review',id:recorded.id,version:recorded.version,note:'SYNTHETIC review',confirmed:true});
   await page.goto(r.origin+'/?lang='+lang+'#nutrition');await page.locator('[data-nutrition-pathway]').waitFor();
   await page.getByRole('tab',{name:lang==='he'?'יומן חכם':'Smart journal',exact:true}).click();
   const patientJournal=page.locator('[data-nutrition-journal]');await patientJournal.locator('[data-journal-entry="'+journalRecordId+'"]').waitFor();
@@ -211,7 +211,7 @@ try{
   const verifiedJournal=await actor.json('/api/nutrition-journal');assert.ok(verifiedJournal.reviews.some(x=>x.note===journalNote));assert.equal(verifiedJournal.entries[0].reviewed,true);
   const version=verifiedJournal.entries[0].version;
   // Make a new source revision for the next language without changing the original fixture text.
-  await actor.json('/api/wellness',{id:journalRecordId,kind:'daily',day:todayIsrael(),version,data:{mealDescription:'SYNTHETIC journal-only entry',toleranceNotes:'SYNTHETIC tolerance note',appetiteDaily:lang==='he'?'usual':'variable'}});
+  await actor.json('/api/wellness',{expectedViewerId:actor.id,id:journalRecordId,kind:'daily',day:todayIsrael(),version,data:{mealDescription:'SYNTHETIC journal-only entry',toleranceNotes:'SYNTHETIC tolerance note',appetiteDaily:lang==='he'?'usual':'variable'}});
   assert.equal((await diet.json(journalUrl)).entries[0].reviewed,false);
   const personal=page.locator('#staff-file-personal-nutrition-plan [data-personal-nutrition-plan]');
   const planTitle='SYNTHETIC personalized plan '+lang;
@@ -304,6 +304,75 @@ try{
   await staffFollowup.getByLabel(lang==='he'?'המלצות שתועדו במפגש':'Recommendations documented at the visit').fill('SYNTHETIC documented discussion');
   await staffFollowup.locator('form button[type=submit]').click();await staffFollowup.locator('dd').getByText(visitSummary,{exact:true}).waitFor();
   assert.ok((await actor.json('/api/wellness')).records.some(x=>x.kind==='nutritionVisit'&&x.data.summary===visitSummary));
+  // The dietitian keeps the care assignment. A successful file read can still remove a grant.
+  const setNutrition=grant=>r.db.prepare('UPDATE care_connections SET nutrition_access=? WHERE client_id=? AND staff_email=?').bind(grant,actor.id,diet.email).run();
+  const refreshFile=async expected=>{
+   const [file]=await Promise.all([
+    page.waitForResponse(res=>res.request().method()==='GET'&&new URL(res.url()).pathname==='/api/care/team'&&new URL(res.url()).searchParams.get('client')===actor.id),
+    page.locator('.workspace-heading > button.secondary').first().click(),
+   ]);
+   assert.equal(file.status(),200);
+   const bundle=await file.json();
+   assert.equal(bundle.viewerRole,'dietitian');
+   assert.equal(bundle.canViewNutrition,expected);
+  };
+  const visitDraft=staffFollowup.getByLabel(lang==='he'?'הערכה וסיכום המפגש':'Assessment and visit summary');
+  await visitDraft.fill('SYNTHETIC unsaved');
+  await refreshFile(true);
+  await setNutrition(0);
+  assert.equal((await diet.json('/api/wellness?client='+actor.id)).canNutrition,false);
+  assert.equal(await visitDraft.inputValue(),'SYNTHETIC unsaved');
+  await refreshFile(false);
+  await staffFollowup.waitFor({state:'detached',timeout:5000});
+  assert.equal(await page.getByText(visitSummary,{exact:true}).count(),0);
+  assert.equal(await page.locator('#staff-file-tab-nutrition, #staff-file-personal-nutrition-plan').count(),0);
+  await page.locator('[data-staff-access-denied]').waitFor();
+  await setNutrition(1);
+  await page.reload();
+  await staffFollowup.locator('dd').getByText(visitSummary,{exact:true}).waitFor();
+  assert.equal(await visitDraft.inputValue(),'');
+  console.log('PASS',lang,'same access preserves unsaved fields, narrower access on HTTP 200 removes staff file and draft');
+  // The care assignment and nutrition grant remain valid when the credential lapses.
+  const credential=active=>r.db.prepare('UPDATE nutrition_credentials SET active=? WHERE email=?').bind(active,diet.email).run();
+  for(const source of ['file','wellness']){
+   await visitDraft.fill('SYNTHETIC credential change');
+   await credential(0);
+   const limited=await diet.json('/api/wellness?client='+actor.id);
+   assert.equal(limited.canNutrition,true);
+   assert.equal(limited.canPlan,false);
+   assert.equal(limited.canDocumentVisit,false);
+   assert.ok(!limited.records.some(x=>x.data.summary===visitSummary));
+   if(source==='file')await refreshFile(true);
+   else await page.locator('#staff-file-nutrition-followup .workspace-actions button.icon-only').click();
+   await page.locator('[data-staff-access-denied]').waitFor({timeout:5000});
+   assert.equal(await page.getByText(visitSummary,{exact:true}).count(),0);
+   assert.equal(await page.locator('#staff-file-tab-nutrition, #staff-file-personal-nutrition-plan').count(),0);
+   await credential(1);
+   await page.reload();
+   await staffFollowup.locator('dd').getByText(visitSummary,{exact:true}).waitFor();
+   assert.equal(await visitDraft.inputValue(),'');
+   console.log('PASS',lang,source,'credential withdrawn without changing the assignment, all private panels closed');
+  }
+  // Revoke only the disposable local assignment while a second visit is being edited.
+  const deniedSummary='SYNTHETIC denied visit '+lang;
+  await staffFollowup.getByLabel(lang==='he'?'הערכה וסיכום המפגש':'Assessment and visit summary').fill(deniedSummary);
+  await staffFollowup.getByLabel(lang==='he'?'המלצות שתועדו במפגש':'Recommendations documented at the visit').fill('SYNTHETIC denied discussion');
+  const setLink=active=>r.db.prepare('UPDATE care_connections SET active=? WHERE client_id=? AND staff_email=?').bind(active,actor.id,diet.email).run();
+  await setLink(0);
+  const [denial]=await Promise.all([
+   page.waitForResponse(res=>res.request().method()==='POST'&&new URL(res.url()).pathname==='/api/wellness'),
+   staffFollowup.locator('form button[type=submit]').click(),
+  ]);
+  assert.equal(denial.status(),403);
+  assert.ok(!(await actor.json('/api/wellness')).records.some(x=>x.data.summary===deniedSummary));
+  await page.locator('[data-staff-access-denied], [data-nutrition-followup] form [role=alert]').first().waitFor({timeout:5000});
+  assert.equal(await staffFollowup.count(),0,'Previously read nutrition results must not remain after the server denies access');
+  assert.equal(await page.locator('#staff-file-tab-nutrition, #staff-file-personal-nutrition-plan').count(),0);
+  const denied=page.locator('[data-staff-access-denied]');
+  await denied.waitFor();
+  assert.equal(/[א-ת]/.test(await denied.innerText()),lang==='he');
+  console.log('PASS',lang,'assignment revoked during visit entry, no insert and whole staff file removed');
+  await setLink(1);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await context.close();console.log('PASS',lang,'public nutrition navigation, assigned synthetic user pathway, assessment, weekly and diary tabs; dietitian worklist and scoped patient file; joint goal and task consent, progress, withdrawal and clinical board filters/deep links; in-app clinical notifications; manual lab and nutrition visit follow-up; condition pathways and consent; private education drafts and review; shared workspace, scoped scheduling and clinical follow-up link; private nutrition communication and structured feedback; smart journal, photo channel and version-bound review; private personal plan draft, food selections, explicit approval and patient revision');
  }

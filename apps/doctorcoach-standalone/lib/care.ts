@@ -9,7 +9,7 @@ export type CareConnection = {id:string;name:string;role:CareRole};
 export type CareNote = {id:string;authorName:string;kind:'medical'|'training'|'nutrition';content:string;shared:boolean;mentionEmail?:string;createdAt:string};
 export type CareProgram = {id:string;title:string;authorName:string;items:PlanItem[];createdAt:string;appliedAt:string|null};
 export type CareCheckin = {id:string;week:string;sessions:number;pain:number;functionScore:number;effort:number;content:string;response:string;reviewer:string|null;reviewedAt:string|null;createdAt:string};
-export type CareBundle = {profile:CareProfile|null;connections:CareConnection[];notes:CareNote[];programs:CareProgram[];activeProgramId:string|null;checkins:CareCheckin[];training:TrainingFeed;canViewMedical:boolean;canViewNutrition:boolean;viewerRole:CareRole|null;canManagePrograms?:boolean;canManageTeamAssignments?:boolean;assignableCoaches?:CareStaff[];week:string};
+export type CareBundle = {profile:CareProfile|null;connections:CareConnection[];notes:CareNote[];programs:CareProgram[];activeProgramId:string|null;checkins:CareCheckin[];training:TrainingFeed;canViewMedical:boolean;canViewNutrition:boolean;canPlanNutrition:boolean;viewerRole:CareRole|null;canManagePrograms?:boolean;canManageTeamAssignments?:boolean;assignableCoaches?:CareStaff[];week:string};
 export type CareClient = {userId:string;name:string;goal:string;updatedAt:string;pendingCheckins:number;pendingVideos:number};
 export const roleNames:Record<CareRole,string>={clinician:'רופא',coach:'מאמן',dietitian:'דיאטן קליני',coordinator:'תיאום תורים'};
 export function textField(value:unknown,label:string,max=1000,min=0):string {

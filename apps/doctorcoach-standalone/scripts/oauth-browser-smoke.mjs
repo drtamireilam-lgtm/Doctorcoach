@@ -5,7 +5,7 @@ import {chromium} from '@playwright/test';
 import {authPage} from '../standalone/page.ts';
 import assert from 'node:assert/strict';
 const evidence=resolve(process.env.DC_OAUTH_EVIDENCE??'../../../../outputs/oauth-local');await mkdir(evidence,{recursive:true});
-let available={google:false,apple:false},starts=[];
+let available={google:false,apple:false},starts=[],stallStart=false;
 const server=createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://127.0.0.1');
@@ -19,6 +19,10 @@ const server=createServer(async(req,res)=>{
   if(url.pathname==='/auth/pending'){res.end('{"pending":false}');return;}
   if(url.pathname==='/auth/oauth/start'){
    let raw='';for await(const part of req)raw+=part;starts.push(JSON.parse(raw));
+   if(stallStart){
+    res.write('{"url":"');
+    return;
+   }
    // Simulate a provider outage: the real UI must unlock and preserve email OTP.
    res.statusCode=503;res.end('{"error":"Provider unavailable"}');return;
   }
@@ -67,6 +71,103 @@ try{
  await page.goto(origin+'/auth/signin?lang=en&oauth_error=cancelled');
  await page.getByRole('status').filter({hasText:'Sign-in was canceled.'}).waitFor();
  checks.push('canceled callback provides localized feedback without provider error details');
+ // Exercise the real form with local replies only, including the smallest supported screen.
+ await page.setViewportSize({width:320,height:568});
+ for(const lang of ['he','en']){
+  const requests=[];
+  await page.route('**/auth/send',route=>{requests.push('send');return route.fulfill({json:{sent:true,challengeContext:'test-form'}});});
+  await page.route('**/auth/verify',route=>{requests.push(route.request().postDataJSON());return route.fulfill({status:401,json:{}});});
+  await page.goto(origin+'/auth/signin?lang='+lang);
+  await page.locator('[name=email]').fill('mobile@example.test');
+  await page.locator('#email-form button').click();
+  const code=page.locator('[name=code]');
+  const feedback=page.getByRole('status').filter({hasText:lang==='he'?/הקוד נשלח|הקוד שגוי/:/A code was sent|The code is incorrect/});
+  const inView=async locator=>locator.evaluate(el=>{
+   const rect=el.getBoundingClientRect();
+   return rect.top>=-1&&rect.bottom<=innerHeight+1;
+  });
+  await code.waitFor();
+  assert.ok(await inView(feedback)&&await inView(code),lang+' sent notice and code field in view');
+  // Single insertions exercise native maxlength before the input event.
+  const insertCode=async value=>{
+   await code.fill('');
+   await page.keyboard.insertText(value);
+  };
+  await insertCode('012345678');
+  assert.equal(await code.evaluate(el=>el.validity.valid),false,lang+' must not submit an eight-digit prefix');
+  for(const invalid of ['012X3456','01234','12345678 extra']){
+   await insertCode(invalid);
+   assert.equal(await code.evaluate(el=>el.validity.valid),false);
+  }
+  for(const [formatted,expected] of [[' 012-345 ','012345'],['0123456','0123456'],['\u200f0123\u202f4567\u200e','01234567']]){
+   await insertCode(formatted);
+   assert.equal(await code.inputValue(),expected);
+   assert.equal(await code.evaluate(el=>el.validity.valid),true);
+  }
+  assert.deepEqual(requests,['send']);
+  await page.locator('#code-form button').first().click();
+  await feedback.filter({hasText:lang==='he'?'הקוד שגוי':'incorrect'}).waitFor();
+  assert.ok(await inView(feedback)&&await inView(code),lang+' rejection and code field in view');
+  await page.locator('#switch-email').click();
+  assert.equal(await feedback.count(),0);
+  assert.equal(await code.inputValue(),'');
+  assert.equal(await page.locator('[name=email]').evaluate(el=>el===document.activeElement),true);
+  assert.deepEqual(requests,['send',{code:'01234567',challengeContext:'test-form'}]);
+  await page.unroute('**/auth/send');
+  await page.unroute('**/auth/verify');
+ }
+ checks.push('HE/EN email codes retain leading zeros, reject overlength input and require confirmation. Feedback stays in view at 320 × 568 and clears on email switch');
+ for(const lang of ['he','en']){
+  let statuses=0,pending=0;
+  const actions=[],email='mobile@example.test';
+  const record=request=>{
+   const path=new URL(request.url()).pathname;
+   if(request.method()==='POST'&&!['/auth/providers','/auth/status','/auth/pending'].includes(path))actions.push(path);
+  };
+  page.on('request',record);
+  await page.route('**/auth/status',route=>route.fulfill(++statuses===1?{json:{authenticated:true,email}}:{status:401,json:{}}));
+  await page.route('**/auth/pending',route=>route.fulfill({json:{pending:true,email,challengeContext:'test-form',
+   ...(++pending===1?{}:{resendAt:Date.now()+60000})}}));
+  await page.goto(origin+'/auth/signin?lang='+lang);
+  const retry=page.locator('#retry-signin:enabled');
+  for(let attempt=0;attempt<2;attempt++){
+   await retry.waitFor({timeout:5000});
+   assert.equal(await page.locator('#account').isHidden(),true);
+   assert.equal(await page.locator('#code-form').isHidden(),true);
+   await retry.click();
+  }
+  await page.locator('#code-form').waitFor({timeout:5000});
+  assert.equal(await page.locator('#resend').isDisabled(),true);
+  assert.deepEqual([statuses,pending,actions],[3,2,[]]);
+  page.off('request',record);
+  await page.unroute('**/auth/status');
+  await page.unroute('**/auth/pending');
+ }
+ checks.push('HE/EN startup retries incomplete session and pending code replies without sending a new code');
+ // Leave the local response body incomplete until the browser aborts the request.
+ stallStart=true;
+ await page.clock.install();
+ for(const [lang,provider] of [['he','google'],['en','apple']]){
+  await page.goto(origin+'/auth/signin?lang='+lang);
+  const email=page.locator('[name=email]'),submit=page.locator('#email-form button');
+  await email.fill('timeout@example.test');
+  const before=starts.length;
+  const response=page.waitForResponse(r=>r.url()===origin+'/auth/oauth/start');
+  await page.locator('#oauth-'+provider).click();
+  await response;
+  assert.equal(await submit.isEnabled(),false);
+  await page.clock.fastForward(20000);
+  await page.locator('#oauth-status').filter({hasText:lang==='he'?'קוד':'email code'}).waitFor({timeout:3000});
+  assert.equal(await submit.isEnabled(),true);
+  assert.equal(await email.inputValue(),'timeout@example.test');
+  assert.equal(starts.length,before+1);
+  assert.equal(starts.at(-1).provider,provider);
+  await page.route('**/auth/send',route=>route.fulfill({json:{sent:true,challengeContext:'test-form'}}));
+  await submit.click();
+  await page.locator('[name=code]').waitFor();
+  await page.unroute('**/auth/send');
+ }
+ checks.push('stalled Google and Apple responses release email entry without repeating sign-in');
  assert.deepEqual(errors,[]);checks.push('no browser JavaScript errors');
  const report={scope:'Real authPage UI with isolated HTTP provider fixture, not a real Google/Apple login',origin,node:process.version,browser:browser.version(),checks,errors};
  await writeFile(resolve(evidence,'checks.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));

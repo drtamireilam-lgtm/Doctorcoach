@@ -41,3 +41,29 @@ test('unperformed heavier sets and absent measurements are never bests',()=>{
  const missing=workoutFinishSummary(current(item(100,{results:[done(null,null,null)]})),[session('old',item(90))]);
  assert.equal(missing.comparedExercises,0);assert.equal(missing.recordCount,0);
 });
+
+test('unknown order among prior workouts hides the last delta but preserves an established best',()=>{
+ const a=session('a',item(80)),b=session('b',item(100));
+ for(const history of [[a,b],[b,a]]){
+  const summary=workoutFinishSummary(current(item(105)),history);
+  assert.equal(summary.comparisons[0].prior,null);
+  assert.equal(summary.comparisons[0].previousAt,null);
+  assert.equal(summary.recordCount,2);
+  assert.equal(summary.comparisons[0].records[0].previousBest,100);
+ }
+});
+
+test('same-day conflicts only block records for the affected exercise, including on a date-only current entry',()=>{
+ const old=session('old',item(80));
+ const other=current(item(85));other.id='other';
+ const s=current(item(105));
+ for(const performedAt of [null,'2026-11-30T11:00:00+02:00']){
+  const entry={...s,retrospective:{date:'2026-11-30',performedAt}};
+  const summary=workoutFinishSummary(entry,[other,old]);
+  assert.equal(summary.recordCount,0);
+  assert.equal(summary.comparisons[0].prior,null);
+  assert.equal(summary.volumeKg,525);
+  const unrelated={...other,items:[item(85,{occurrenceId:'different'})]};
+  assert.equal(workoutFinishSummary(entry,[unrelated,old]).recordCount,2);
+ }
+});

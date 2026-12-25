@@ -1,7 +1,89 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';
-import {setEstimated1RM,nextSetLoad,previewNextSetLoad,automaticSetDraft,openingSetLoad} from '../lib/set-load.ts';import {platform,client} from './platform-db.mjs';import {defaultPrescription} from '../lib/training.ts';
+import {setEstimated1RM,nextSetLoad,previewNextSetLoad,automaticSetDraft,pendingSetLoadStatus,openingSetLoad} from '../lib/set-load.ts';import {platform,client} from './platform-db.mjs';import {defaultPrescription} from '../lib/training.ts';
 const item=(rpe=8)=>({...defaultPrescription('goblet'),name:'בדיקה',sets:2,reps:5,weight:100,targetRpe:8,results:[{done:true,amount:5,weight:100,actualRpe:rpe},{done:false,amount:5,weight:100,actualRpe:null}]});
 const session={before:0,after:null};
+
+test('a next-set edit suspends the previous row estimate without losing its own e1RM',()=>{
+ const exercise=item(6),source=exercise.results[0],current={...session,hasNextDraft:true};
+ const before=structuredClone(exercise);
+ const held=previewNextSetLoad(exercise,0,current,source);
+ assert.deepEqual([held.weight,held.calculatedWeight,held.relativePercent],[null,null,null]);
+ assert.equal(held.estimate,setEstimated1RM(source,'reps'));
+ assert.match(previewNextSetLoad(exercise,0,{...current,hasDraftPain:true},source).text,/כאב/);
+ assert.equal(previewNextSetLoad(exercise,0,session,source).weight,105);
+ assert.deepEqual(exercise,before);
+});
+
+test('a correction affecting the three-set trend suspends the later preview until resolved',()=>{
+ const exercise=declining();
+ exercise.results[0].weight=95;
+ const preview=ctx=>previewNextSetLoad(exercise,2,ctx,exercise.results[2],0);
+ assert.ok(preview(session).weight>96);
+ assert.equal(preview({...session,hasEarlierDraft:true}).weight,null);
+ exercise.results[0].weight=100;
+ assert.equal(preview(session).weight,96);
+});
+
+test('unreadable workout storage suspends estimates until the device changes are verified',()=>{
+ const exercise=item(6),source=exercise.results[0],held={...session,storageRetry:true};
+ const before=structuredClone(exercise);
+ const preview=previewNextSetLoad(exercise,0,held,source,0);
+ assert.deepEqual([preview.weight,preview.calculatedWeight,preview.relativePercent],[null,null,null]);
+ assert.equal(preview.estimate,setEstimated1RM(source,'reps'));
+ assert.match(preview.text,/במכשיר/);
+ assert.match(nextSetLoad(exercise,0,{...held,hasDraftPain:true}).text,/כאב/);
+ assert.equal(previewNextSetLoad(exercise,0,{...held,storageRetry:false},source,0).weight,105);
+ assert.deepEqual(exercise,before);
+});
+
+test('a failed storage check keeps the last load editable without confirming or recalculating it',()=>{
+ const exercise=item(6),held={...session,storageRetry:true};
+ const saved={...exercise.results[1],targetRpe:8,weight:105,weightSource:'automatic'};
+ const edited={...saved,targetRpe:6};
+ const manual={...edited,weight:91.375,weightSource:'manual'};
+ assert.deepEqual(pendingSetLoadStatus(exercise,1,held,saved),{state:'review',recommendation:null});
+ assert.equal(automaticSetDraft(exercise,1,held,edited),edited);
+ assert.equal(automaticSetDraft(exercise,1,held,manual),manual);
+ assert.equal(pendingSetLoadStatus(exercise,1,held,manual).state,'manual');
+ assert.equal(pendingSetLoadStatus(exercise,1,session,saved).state,'automatic');
+ assert.equal(automaticSetDraft(exercise,1,session,edited).weight,100);
+});
+
+test('an earlier correction suspends automatic load confirmation until reconciled',()=>{
+ const exercise=item(6),held={...session,hasEarlierDraft:true};
+ const draft={...exercise.results[1],targetRpe:8,weight:105,weightSource:'automatic'};
+ assert.equal(pendingSetLoadStatus(exercise,1,session,draft).state,'automatic');
+ assert.deepEqual(pendingSetLoadStatus(exercise,1,held,draft),{state:'review',recommendation:null});
+ assert.equal(pendingSetLoadStatus(exercise,1,held,{...draft,weightSource:'manual'}).state,'manual');
+ assert.equal(pendingSetLoadStatus(exercise,1,held,{...draft,actualRpe:9}).state,'recorded');
+ assert.equal(pendingSetLoadStatus(exercise,1,held,{...draft,weightSource:undefined}).state,'planned');
+});
+
+test('editing the next target cannot increase weight from a superseded effort',()=>{
+ const exercise=item(8),held={...session,hasEarlierDraft:true};
+ const draft={...exercise.results[1],targetRpe:9,weight:100,weightSource:'automatic'};
+ assert.ok(automaticSetDraft(exercise,1,session,draft).weight>100);
+ assert.equal(automaticSetDraft(exercise,1,held,draft),draft);
+ exercise.results[0].actualRpe=9;
+ assert.equal(automaticSetDraft(exercise,1,session,draft).weight,100);
+ const manual={...draft,weight:98,weightSource:'manual'};
+ assert.equal(automaticSetDraft(exercise,1,held,manual),manual);
+ assert.equal(automaticSetDraft(exercise,1,session,manual),manual);
+});
+
+test('local pain in a different set suspends preview and auto-fill without changing recorded loads',()=>{
+ const exercise=item(6),current={...session,items:[exercise],hasDraftPain:true};
+ const before=structuredClone(exercise);
+ const draft={...exercise.results[1],targetRpe:8,weight:105,weightSource:'automatic'};
+ const preview=previewNextSetLoad(exercise,0,current,exercise.results[0]);
+ assert.equal(preview.weight,null);
+ assert.match(preview.text,/כאב/);
+ assert.equal(automaticSetDraft(exercise,1,current,{...draft,amount:7}).weight,105);
+ assert.deepEqual(pendingSetLoadStatus(exercise,1,current,draft),{state:'review',recommendation:null});
+ assert.deepEqual(pendingSetLoadStatus(exercise,1,current,{...draft,weight:96.375,weightSource:'manual'}),{state:'manual',recommendation:null});
+ assert.equal(previewNextSetLoad(exercise,0,{...current,hasDraftPain:false},exercise.results[0]).weight,105);
+ assert.deepEqual(exercise,before);
+});
 
 const declining=()=>({...item(6),sets:4,results:[100,98,96].map(weight=>({done:true,amount:5,weight,actualRpe:6})).concat([{done:false,amount:5,weight:96,actualRpe:null}])});
 test('three declining working-set estimates prevent an increase without inventing a fatigue reduction',()=>{
@@ -127,7 +209,8 @@ test('automatic persisted load respects the existing safety cap and equipment st
 test('opening recommendation uses the matching occurrence and compatible prescription only',async()=>{
  const {openingSetLoad}=await import('../lib/set-load.ts');
  const a=item(7);a.occurrenceId='a';a.results[1]={...a.results[0]};const b={...a,occurrenceId:'b',results:a.results.map(s=>({...s,weight:50}))};
- const h={...session,status:'completed',items:[a,b]};
+ const h={...session,status:'completed',after:0,items:[a,b]};
+ assert.equal(openingSetLoad(a,[{...h,after:null}]).weight,null);
  assert.equal(openingSetLoad(a,[h]).weight,102.5);assert.equal(openingSetLoad(b,[h]).weight,51.25);
  assert.equal(openingSetLoad({...a,reps:8},[h]).weight,null);
  assert.equal(openingSetLoad(a,[{...h,before:2}]).weight,null);
@@ -155,7 +238,9 @@ test('duplicate imported occurrences update only their own immediate next set',a
 
 test('opening recommendation supports per-set coach effort targets',async()=>{
  const {openingSetLoad}=await import('../lib/set-load.ts');const i=item(7);i.targetRpe=null;i.targetRpes=[8,8];i.results[1]={...i.results[0]};
- assert.equal(openingSetLoad(i,[{...session,status:'completed',items:[i]}]).weight,102.5);
+ const completed={...session,status:'completed',items:[i]};
+ assert.equal(openingSetLoad(i,[completed]).weight,null);
+ assert.equal(openingSetLoad(i,[{...completed,after:0}]).weight,102.5);
 });
 
 test('server synchronization keeps unsaved manual edits but accepts explicit saved load changes',async()=>{
@@ -169,7 +254,8 @@ test('server synchronization keeps unsaved manual edits but accepts explicit sav
 
 test('opening recommendation respects current whole-session pain and program isolation',async()=>{
  const {openingSetLoad}=await import('../lib/set-load.ts');const i=item(7);i.results[1]={...i.results[0]};
- const h={...session,status:'completed',items:[i],planMode:'coached',programId:'a'};
+ const h={...session,status:'completed',after:0,items:[i],planMode:'coached',programId:'a'};
+ assert.equal(openingSetLoad(i,[h],{...h,status:'active',after:null}).weight,102.5);
  assert.equal(openingSetLoad(i,[h],{...h,before:0,items:[i,{...i,results:[{painDuring:1}]}]}).weight,null);
  assert.equal(openingSetLoad(i,[h],{...h,programId:'b'}).weight,null);
 });
@@ -225,4 +311,172 @@ test('opening recommendation never interprets assisted machine weight as externa
 test('assisted machine results do not expose an external-load strength estimate',()=>{
  const i={...item(6),exerciseId:'assisted-pull-up'};
  assert.equal(nextSetLoad(i,0,session).estimate,null);
+});
+
+test('a step too large for the RPE adjustment holds the exact decimal load in both directions',()=>{
+ for(const [effort,weight] of [[7,20.124],[9,24.876]]){
+  const i=item(effort);
+  i.results[0].weight=weight;
+  const suggestion=nextSetLoad(i,0,session,5);
+  assert.equal(Math.sign(suggestion.relativePercent),Math.sign(8-effort));
+  assert.equal(suggestion.weight,weight);
+ }
+});
+
+test('pound steps stay on the selected grid and within the change limit after conversion',async()=>{
+ const {toKg,fromKg}=await import('../lib/load-units.ts');
+ for(const [effort,expected] of [[6,105],[10,95],[7,102.5],[9,97.5]]){
+  const i=item(effort);
+  i.results[0].weight=toKg(100,'lb');
+  const result=nextSetLoad(i,0,session,toKg(2.5,'lb'));
+  assert.ok(Math.abs(fromKg(result.weight,'lb')-expected)<1e-8,JSON.stringify(result));
+ }
+});
+
+test('an RPE correction with no available equipment step preserves the logged decimal and manual next set on reload',async t=>{
+ const f=platform(t);await f.connect();
+ await f.training.savePlan(client.userId,{...defaultPrescription('goblet'),sets:2,reps:5,weight:20,targetRpe:8});
+ let s=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ async function save(setIndex,weight,actualRpe){
+  s=await f.training.patch(client.userId,{id:s.id,version:s.version,action:'set',exerciseId:'goblet',setIndex,done:setIndex===0,amount:5,weight,weightSource:'manual',actualRpe,autoNextLoad:true,step:5});
+  return (await f.training.feed(client.userId)).active.items[0].results;
+ }
+ const first=await save(0,20.124,7);
+ assert.equal(first[1].weight,20.124);
+ assert.equal(first[1].weightSource,'automatic');
+ const corrected=await save(0,20.124,9);
+ assert.equal(corrected[1].weight,20);
+ await save(1,19.875,null);
+ const manual=await save(0,20.124,6);
+ assert.equal(manual[0].actualRpe,6);
+ assert.equal(manual[1].weight,19.875);
+ assert.equal(manual[1].weightSource,'manual');
+});
+
+test('continuous display precision never pushes an RPE change past the five percent cap',()=>{
+ const i=item(6);
+ i.results[0].weight=20.125;
+ const {weight}=nextSetLoad(i,0,session,0);
+ assert.ok(weight>20.125 && weight<=20.125*1.05);
+});
+
+test('an unsupported effort target or mismatched high reps retire only the provisional weight',()=>{
+ for(const reps of [5,15]){
+  const i=item(6);
+  i.results[0].amount=reps;
+  const saved=i.results[1]={...i.results[1],amount:reps,weight:92.5};
+  const proposed=automaticSetDraft(i,1,session,{...saved,targetRpe:8});
+  assert.equal(proposed.weightSource,'automatic');
+  assert.ok(proposed.weight>saved.weight);
+  const edit=reps===5?{targetRpe:5}:{amount:16};
+  const result=automaticSetDraft(i,1,session,{...proposed,...edit});
+  assert.deepEqual([result.amount,result.targetRpe,result.weight,result.weightSource],
+   [edit.amount??reps,edit.targetRpe??8,92.5,saved.weightSource]);
+  assert.equal(automaticSetDraft(i,1,session,{...result,amount:reps,targetRpe:8}).weight,proposed.weight);
+ }
+});
+
+test('matching effort factors keep the exact pound load without a false review',async()=>{
+ const {toKg}=await import('../lib/load-units.ts');
+ for(const [amount,actualRpe] of [[5,8],[6,9],[4,7]]){
+  for(const pounds of [67.5,117.5,127.5,135,137.5]){
+   const i=item(actualRpe),weight=toKg(pounds,'lb');
+   Object.assign(i.results[0],{amount,weight});
+   const draft={...i.results[1],targetRpe:8,weight,weightSource:'automatic'};
+   assert.equal(previewNextSetLoad(i,0,session,i.results[0],0).weight,weight);
+   assert.equal(automaticSetDraft(i,1,session,draft,true,0).weight,weight);
+   assert.deepEqual(pendingSetLoadStatus(i,1,session,draft,0,'selected'),{state:'automatic',recommendation:weight});
+  }
+ }
+});
+
+test('an unchanged third load is not an increase suppressed by the trend',()=>{
+ const i=declining();
+ i.results[2]={done:true,weight:55,amount:5,actualRpe:8};
+ for(const step of [0,2.5]){
+  const held=nextSetLoad(i,2,session,step);
+  assert.equal(held.weight,55);
+  assert.equal(held.fatigueLimited,false);
+  assert.equal(held.relativePercent,0);
+ }
+ i.results[2].actualRpe=6;
+ assert.equal(nextSetLoad(i,2,session,0).fatigueLimited,true);
+});
+
+test('correcting RPE to target persists the exact pound load and preserves a later manual choice',async t=>{
+ const {toKg}=await import('../lib/load-units.ts');
+ const f=platform(t);await f.connect();
+ const weight=toKg(135,'lb'),manual=toKg(132.5,'lb');
+ await f.training.savePlan(client.userId,{...defaultPrescription('goblet'),sets:2,reps:5,weight,targetRpe:8});
+ let s=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ async function save(setIndex,value,actualRpe){
+  s=await f.training.patch(client.userId,{id:s.id,version:s.version,action:'set',exerciseId:'goblet',setIndex,done:setIndex===0,amount:5,weight:value,weightSource:'manual',actualRpe,autoNextLoad:true,step:0});
+  return (await f.training.feed(client.userId)).active.items[0].results[1];
+ }
+ assert.ok((await save(0,weight,6)).weight>weight);
+ const corrected=await save(0,weight,8);
+ assert.equal(corrected.weight,weight);
+ assert.equal(corrected.weightSource,'automatic');
+ await save(1,manual,null);
+ const retained=await save(0,weight,9);
+ assert.equal(retained.weight,manual);
+ assert.equal(retained.weightSource,'manual');
+});
+
+test('reviewed single and reserve corrections persist once with the chosen second load',async t=>{
+ const {parseSetDictation}=await import('../lib/set-dictation.ts');
+ const f=platform(t);await f.connect();
+ const owner=client.userId;
+ await f.training.savePlan(owner,{...defaultPrescription('goblet'),sets:2,reps:1,weight:100,targetRpe:8});
+ let workout=await f.training.start(owner,{requestId:randomUUID(),before:0});
+ async function save(setIndex,fields){
+  workout=await f.training.patch(owner,{id:workout.id,version:workout.version,action:'set',exerciseId:'goblet',
+   setIndex,weightSource:'manual',autoNextLoad:true,step:0,...fields});
+  return (await f.training.feed(owner)).active.items[0].results[1];
+ }
+ const corrected=async text=>{
+  const report=parseSetDictation(text,{unit:'reps',displayUnit:'kg'});
+  assert.equal(report.ok,true);
+  return save(0,{...report.values,done:true});
+ };
+ const first='מאה קילו לחזרה אחת עם ארבע חזרות ברזרבה';
+ const second='100 kg for a single rep with one rep left in reserve';
+ assert.equal((await corrected(first)).weight,105);
+ const hebrew='מאה קילו לחזרה אחת ונשארה לי חזרה ברזרבה';
+ const english='100 kg for a single rep and I had four reps in reserve';
+ assert.equal((await corrected(hebrew)).weight,96.9697);
+ assert.equal((await corrected(english)).weight,105);
+ const joined='מאה קילו לחזרה אחת וחזרה וחצי ברזרבה';
+ assert.equal((await corrected(joined)).weight,98.4848);
+ assert.equal((await corrected(second)).weight,96.9697);
+ const manual={amount:1,weight:98.5,actualRpe:null,done:false};
+ await save(1,manual);
+ assert.equal((await corrected(first)).weight,98.5);
+ assert.equal((await corrected(joined)).weight,98.5);
+ assert.equal((await corrected(second)).weightSource,'manual');
+ assert.equal((await corrected(english)).weight,98.5);
+ assert.equal((await corrected(hebrew)).weightSource,'manual');
+ await save(1,{...manual,done:true,actualRpe:8});
+ await f.training.patch(owner,{id:workout.id,version:workout.version,action:'finish',after:0});
+ const feed=await f.training.feed(owner);
+ assert.equal(feed.active,null);
+ assert.equal(feed.history.length,1);
+ const item=feed.history[0].items[0];
+ assert.equal(item.targetRpe,8);
+ assert.deepEqual(item.results.map(r=>[r.amount,r.weight,r.actualRpe]),[[1,100,9],[1,98.5,8]]);
+});
+
+for(const unit of ['seconds','minutes'])test('a timed '+unit+' report never asks for reps or changes the manual next load',()=>{
+ const timed={...item(6),unit,reps:unit==='seconds'?30:2};
+ timed.results=timed.results.map((r,n)=>({...r,amount:timed.reps,weight:n?12.5:10,weightSource:'manual'}));
+ const before=structuredClone(timed);
+ for(const actualRpe of [6,9]){
+  const preview=previewNextSetLoad(timed,0,session,{...timed.results[0],actualRpe,targetRpe:8},0);
+  assert.equal(preview.text,'אין המלצת משקל לסט לפי זמן. אפשר להזין משקל ידנית.');
+  assert.equal(preview.weight,null);
+  assert.equal(preview.estimate,null);
+ }
+ assert.equal(nextSetLoad(timed,0,session).text,'אין המלצת משקל לסט לפי זמן. אפשר להזין משקל ידנית.');
+ assert.match(nextSetLoad(timed,0,{...session,before:3}).text,/כאב/);
+ assert.deepEqual(timed,before);
 });

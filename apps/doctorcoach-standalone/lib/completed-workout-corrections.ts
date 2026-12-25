@@ -4,6 +4,13 @@ export type CompletedSetCorrection={sessionId:string;version:number;requestId:st
 export function canCorrectCompletedSet(session:TrainingSession,item:SessionExercise,index:number):boolean {
  return session.status==='completed'&&!session.retrospective&&workoutSection(item)==='main'&&!item.cardio&&item.unit==='reps'&&Number.isInteger(index)&&index>=0&&item.results?.[index]?.done===true;
 }
+// The same exercise can occur twice. Compare stored kg and actual RPE before display rounding.
+export function matchesCompletedSetCorrection(session:TrainingSession,correction:CompletedSetCorrection):boolean {
+ const matches=session.items?.filter(item=>item.occurrenceId===correction.occurrenceId&&item.exerciseId===correction.exerciseId);
+ const set=matches?.length===1?matches[0].results?.[correction.setIndex]:undefined;
+ return session.id===correction.sessionId&&session.status==='completed'&&!session.retrospective&&
+  set?.done===true&&set.amount===correction.amount&&set.weight===correction.weight&&set.actualRpe===correction.actualRpe;
+}
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const keys=['sessionId','version','requestId','exerciseId','occurrenceId','setIndex','amount','weight','actualRpe'];
 export function parseCompletedSetCorrection(value:unknown):CompletedSetCorrection {

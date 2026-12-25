@@ -3,8 +3,7 @@ import {Localize} from "../components/language-provider";
 import {feedbackCategories,feedbackSections,feedbackRegions,feedbackSection,feedbackRegion,feedbackLabel} from '../lib/feedback-topics';
 import {FeedbackSummary} from './feedback-summary';
 import {useState} from 'react';
-import {MessageSquarePlus,Send,Star,X} from 'lucide-react';
-import {Dialog,DialogContent,DialogTitle,DialogDescription,DialogClose} from './ui/dialog';
+import {Send,Star} from 'lucide-react';
 import {Checkbox} from './ui/checkbox';
 import {CareFeedback,CareGate,CareSelect,careDate} from './care-ui';
 import {useCareAction,useCareResource,careRequest} from '../hooks/use-care';
@@ -12,7 +11,6 @@ import {requestId} from '../lib/request-id';
 import type {FeedbackItem,Story} from '../lib/community-store';
 import type {TrainingFeed} from '../lib/training';
 const stateNames:Record<string,string>={new:'התקבל',reviewing:'בבדיקה',resolved:'טופל'};
-export function FeedbackButton({context,displayContext,section,bodyRegion}:{context:string;displayContext?:string;section?:string;bodyRegion?:string}){const [open,setOpen]=useState(false);return <Localize>{<><button className="button secondary contextual-feedback" onClick={()=>setOpen(true)}><MessageSquarePlus size={17}/>משהו לא ברור? הצעה לשיפור</button><Dialog open={open} onOpenChange={setOpen}><DialogContent className="dc-dialog feedback-dialog" dir="rtl" showCloseButton={false}><DialogClose className="install-close" aria-label="סגירה"><X size={18}/></DialogClose><DialogTitle>המשוב שלך עוזר לנו לשפר</DialogTitle><DialogDescription>{displayContext??context}</DialogDescription>{open&&<FeedbackWorkspace context={context} initialSection={section} initialRegion={bodyRegion} compact/>}</DialogContent></Dialog></>}</Localize>;}
 function FeedbackReview({item,onSaved}:{item:FeedbackItem;onSaved:()=>void}){const [state,setState]=useState(item.state),[response,setResponse]=useState(item.response),action=useCareAction();return <Localize>{<form onSubmit={async e=>{e.preventDefault();if(await action.run(()=>careRequest('/api/feedback',{action:'review',id:item.id,version:item.version,state,response})))onSaved();}}><CareSelect label="מצב הפנייה" value={state} onChange={setState} options={Object.entries(stateNames).map(([value,label])=>({value,label}))}/><label className="care-field">מענה למתאמן<textarea value={response} maxLength={3000} onChange={e=>setResponse(e.target.value)}/></label><button className="button primary" disabled={action.busy}>שמירת מענה</button><CareFeedback {...action}/></form>}</Localize>;}
 export function FeedbackWorkspace({context='כללי',initialSection,initialRegion,manage=false,compact=false}:{context?:string;initialSection?:string;initialRegion?:string;manage?:boolean;compact?:boolean}){
  const [section,setSection]=useState(initialSection??feedbackSection(context)),[bodyRegion,setBodyRegion]=useState(initialRegion??feedbackRegion(context));

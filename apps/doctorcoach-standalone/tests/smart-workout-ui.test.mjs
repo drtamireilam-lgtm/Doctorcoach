@@ -7,9 +7,9 @@ import * as jsx from 'react/jsx-runtime';
 import * as sections from '../lib/workout-sections.ts';
 import * as recommendation from '../lib/training-recommendation.ts';
 import * as effort from '../lib/effort.ts';
-import {targetRpeForSet,repetitionLabel} from '../lib/training.ts';
+import {targetRpeForSet,repetitionLabel,setEffortLabel} from '../lib/training.ts';
 function load(name,language='he',loadUnit='kg'){
- const exports={};const modules={'../lib/training-recommendation':recommendation,'react/jsx-runtime':jsx,'./load-unit-picker':{useLoadUnit:()=>loadUnit},'../lib/load-units':{fromKg:(weight,unit)=>unit==='lb'?weight/0.45359237:weight},'./language-provider':{useLanguage:()=>({language}),Localize:'Localize'},'../lib/workout-sections':sections,'../lib/effort':effort,'../lib/training':{targetRpeForSet,repetitionLabel}};
+ const exports={};const modules={'../lib/training-recommendation':recommendation,'react/jsx-runtime':jsx,'./load-unit-picker':{useLoadUnit:()=>loadUnit},'../lib/load-units':{fromKg:(weight,unit)=>unit==='lb'?weight/0.45359237:weight},'./language-provider':{useLanguage:()=>({language}),Localize:'Localize'},'../lib/workout-sections':sections,'../lib/effort':effort,'../lib/training':{targetRpeForSet,repetitionLabel,setEffortLabel}};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL('../components/'+name,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,require:k=>modules[k]??{}});return exports;
 }
 function nodes(n,p){return !n||typeof n!=='object'?[]:[...(p(n)?[n]:[]),...[n.props?.children].flat(Infinity).flatMap(c=>nodes(c,p))];}
@@ -161,5 +161,22 @@ test('pending load labels source and lets the athlete explicitly refresh only a 
   assert.match(text(button),/97[.,]2973/);
   button.props.onClick();assert.equal(actions,1);
   assert.equal(nodes(render({...options,assessment:{state:'review',recommendation:105},disabled:true}),n=>n.type==='button')[0].props.disabled,true);
+ }
+});
+
+test('on-target pound loads have a neutral arrow and the same raw estimate in both languages',async()=>{
+ const {nextSetLoad}=await import('../lib/set-load.ts');
+ const {toKg}=await import('../lib/load-units.ts');
+ const item={exerciseId:'goblet',unit:'reps',targetRpe:8,results:[
+  {done:true,amount:5,weight:toKg(135,'lb'),actualRpe:8},{done:false,amount:5}
+ ]};
+ for(const language of ['he','en']){
+  const render=load('next-set-calculation.tsx',language,'lb').NextSetCalculation;
+  for(const step of [0,toKg(2.5,'lb')]){
+   const tree=render({item,index:0,suggestion:nextSetLoad(item,0,{before:0},step),expanded:true});
+   const detail=key=>text(nodes(tree,n=>n.props?.['data-load-detail']===key)[0]);
+   assert.match(detail('practical'),/135\s+lb\s+↔/);
+   assert.match(detail('raw'),/135\s+lb/);
+  }
  }
 });

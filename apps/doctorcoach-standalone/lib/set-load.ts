@@ -1,40 +1,55 @@
+import {openingHistory} from './session-opening-load.ts';
 import {hasTotalLoad,toKg} from './load-units.ts';
-import {exerciseOccurrenceKey,targetRpeForSet,nextLoad} from './training.ts';
+import {exerciseOccurrenceKey,sameWorkoutSlot,sameEffortAndRest,targetRpeForSet,nextLoad} from './training.ts';
 import type {SessionExercise,SetResult,TrainingSession} from './training.ts';
 import {duringPain} from './workout-context.ts';
 import {highReps,validWeight,supportedEffort,highRepRelative,highRepDecline} from './high-rep-load.ts';
+import {recoveredSetFields,setDraftFields} from './workout-drafts.ts';
 import {workoutSection} from './workout-sections.ts';
 export const loadSteps=[0.25,0.5,1,1.25,2.5,5];
-function withPendingDraft(item:SessionExercise,index:number,session:Pick<TrainingSession,'before'|'after'>&Partial<Pick<TrainingSession,'items'>>,draft:SetResult&{targetRpe:number|null}){
+// A local hold is separate from the recorded scores and never changes the session.
+type LoadContext=Pick<TrainingSession,'before'|'after'>&Partial<Pick<TrainingSession,'items'>>&{hasDraftPain?:boolean;hasEarlierDraft?:boolean;storageRetry?:boolean};
+// The preview and its confirmation must see the same workout-wide pain reports,
+// including queued corrections projected into the current session.
+export function hasReportedPain(session:LoadContext,item:SessionExercise){
+ return !!session.hasDraftPain||(session.before??0)>0||(session.after??0)>0||(duringPain(session.items??[item])??0)>0;
+}
+function withPendingDraft(item:SessionExercise,index:number,session:LoadContext,draft:SetResult&{targetRpe:number|null}){
  const adjusted={...item,targetRpes:Array.from({length:item.results.length},(_,n)=>n===index?draft.targetRpe:targetRpeForSet(item,n)),results:item.results.map((r,n)=>n===index?draft:r)};
  const items=(session.items??[item]).map(i=>exerciseOccurrenceKey(i)===exerciseOccurrenceKey(item)?adjusted:i);
  return {adjusted,session:{...session,items}};
 }
 /** Recalculate the unperformed set from its saved predecessor, never from its own target as actual effort. */
-export function automaticSetDraft(item:SessionExercise,index:number,session:Pick<TrainingSession,'before'|'after'>&Partial<Pick<TrainingSession,'items'>>,draft:SetResult&{targetRpe:number|null},enabled=true,step=2.5){
- if(!enabled||draft.weightSource==='manual'||index<1||draft.done||draft.actualRpe!=null||(draft.painDuring??0)>0)return draft;
+export function automaticSetDraft(item:SessionExercise,index:number,session:LoadContext,draft:SetResult&{targetRpe:number|null},enabled=true,step=2.5){
+ if(!enabled||session.hasEarlierDraft||draft.weightSource==='manual'||index<1||draft.done||draft.actualRpe!=null||(draft.painDuring??0)>0)return draft;
  const {adjusted,session:current}=withPendingDraft(item,index,session,draft);
- const weight=nextSetLoad(adjusted,index-1,current,step).weight;
- return weight!==null&&weight>0&&weight<=1000?{...draft,weight,weightSource:'automatic' as const}:draft;
+ const {weight,unsupportedInput}=nextSetLoad(adjusted,index-1,current,step);
+ if(weight!==null&&weight>0&&weight<=1000)return {...draft,weight,weightSource:'automatic' as const};
+ // An intermediate slider value may have supplied a provisional load.
+ // Without an estimate for the final inputs, keep the persisted load and its origin.
+ const saved=item.results[index];
+ return unsupportedInput&&saved&&draft.weightSource==='automatic'
+  ?{...draft,weight:saved.weight,weightSource:saved.weightSource}:draft;
 }
 export type PendingSetLoadAssessment={state:'planned'|'manual'|'automatic'|'review'|'recorded';recommendation:number|null};
 /** Read-only reconciliation. A stored automatic load may reflect an earlier rep/effort
  * target or a different equipment increment. Never silently reinterpret it as the
  * current recommendation. Preserve numeric entries and distinguish their provenance. */
-export function pendingSetLoadStatus(item:SessionExercise,index:number,session:Pick<TrainingSession,'before'|'after'>&Partial<Pick<TrainingSession,'items'>>,draft:SetResult&{targetRpe:number|null},step=0):PendingSetLoadAssessment{
+export function pendingSetLoadStatus(item:SessionExercise,index:number,session:LoadContext,draft:SetResult&{targetRpe:number|null},step=0,equipment:'unknown'|'selected'='unknown'):PendingSetLoadAssessment{
  if(draft.done||draft.actualRpe!=null)return {state:'recorded',recommendation:null};
  if(draft.weightSource==='manual')return {state:'manual',recommendation:null};
  if(draft.weightSource!=='automatic')return {state:'planned',recommendation:null};
- if(index<1||!item.results[index])return {state:'review',recommendation:null};
+ // The saved predecessor may be superseded. Keep the field but withhold its estimate.
+ if(session.hasEarlierDraft||index<1||!item.results[index])return {state:'review',recommendation:null};
  const {adjusted,session:current}=withPendingDraft(item,index,session,draft);
  const recommendation=nextSetLoad(adjusted,index-1,current,step).weight;
- // The saved source does not persist its equipment setting. Check all supported
- // settings (including lb) before flagging a stored load as incompatible.
- const accepted=[0,...loadSteps,...loadSteps.map(n=>toKg(n,'lb'))];
- const compatible=validWeight(draft.weight)&&recommendation!==null&&accepted.some(n=>{
-  const value=nextSetLoad(adjusted,index-1,current,n).weight;
-  return value!==null&&Math.abs(value-draft.weight!)<1e-6;
- });
+ // Older sessions can lack the equipment choice. Only in that case accept
+ // a load calculated for another supported increment (including pounds).
+ const matches=(value:number|null)=>value!==null&&Math.abs(value-draft.weight!)<1e-6;
+ const compatible=validWeight(draft.weight)&&recommendation!==null&&(
+  matches(recommendation)||equipment==='unknown'&&[0,...loadSteps,...loadSteps.map(n=>toKg(n,'lb'))]
+   .some(n=>n!==step&&matches(nextSetLoad(adjusted,index-1,current,n).weight))
+ );
  return {state:compatible?'automatic':'review',recommendation};
 }
 const effort=supportedEffort;
@@ -45,14 +60,20 @@ export function setEstimated1RM(set:SetResult,unit:string):number|null{
  return Math.round(set.weight*factor(set.amount,set.actualRpe)*10)/10;
 }
 /** Read-only preview: never marks a set done or changes a stored load. */
-export function previewNextSetLoad(item:SessionExercise,index:number,session:Pick<TrainingSession,'before'|'after'>&Partial<Pick<TrainingSession,'items'>>,draft:SetResult&{targetRpe?:number|null},step=2.5){
+export function previewNextSetLoad(item:SessionExercise,index:number,session:LoadContext&{hasNextDraft?:boolean;hasPendingSource?:boolean},draft:SetResult&{targetRpe?:number|null},step=2.5):ReturnType<typeof nextSetLoad>{
  const preview:SessionExercise={...item,results:item.results.map((result,n)=>n===index?{...draft,done:true}:result)};
  // Match the existing first-target behavior of independent sessions.
  if(!item.targetRpes&&item.targetRpe==null&&draft.targetRpe!=null)preview.targetRpe=draft.targetRpe;
  const items=(session.items??[item]).map(existing=>exerciseOccurrenceKey(existing)===exerciseOccurrenceKey(item)?preview:existing);
- return nextSetLoad(preview,index,{...session,items},step);
+ const result=nextSetLoad(preview,index,{...session,items},step);
+ // This preview knows only its own draft. The next prescription and the
+ // three-set trend still come from saved rows. Preserve any existing hold.
+ const trendPending=session.hasPendingSource||index>=2&&session.hasEarlierDraft;
+ if(result.calculatedWeight===null||(!session.hasNextDraft&&!trendPending))return result;
+ const text=session.hasNextDraft?'שמרו או בטלו את השינויים בסט הבא כדי לעדכן את האומדן.':'שמרו או בטלו את השינויים בסט קודם כדי לעדכן את האומדן.';
+ return {weight:null,calculatedWeight:null,relativePercent:null,estimate:result.estimate,text};
 }
-export function nextSetLoad(item:SessionExercise,index:number,session:Pick<TrainingSession,'before'|'after'>&Partial<Pick<TrainingSession,'items'>>,step=2.5):{weight:number|null;calculatedWeight:number|null;relativePercent:number|null;text:string;estimate:number|null;fatigueLimited?:boolean;method?:'e1rm'|'high-rep-effort'}{
+export function nextSetLoad(item:SessionExercise,index:number,session:LoadContext,step=2.5):{weight:number|null;calculatedWeight:number|null;rawWeightKg?:number;relativePercent:number|null;text:string;estimate:number|null;unsupportedInput?:boolean;fatigueLimited?:boolean;method?:'e1rm'|'high-rep-effort'}{
  const target=targetRpeForSet(item,index+1);
  const source=item.results[index],next=item.results[index+1];const estimate=source&&item.exerciseId!=='assisted-pull-up'&&hasTotalLoad(item)&&workoutSection(item)==='main'?setEstimated1RM(source,item.unit):null;
  const none=(text:string)=>({weight:null,calculatedWeight:null,relativePercent:null,text,estimate});
@@ -63,16 +84,28 @@ export function nextSetLoad(item:SessionExercise,index:number,session:Pick<Train
  if(!source?.done)return none('סמנו את הסט כבוצע כדי לחשב את המשקל לסט הבא.');
  if(!next)return none('זה הסט האחרון בתרגיל.');
  if(next.done||item.results.slice(index+1).some(s=>s.done))return none('כבר נשמר ביצוע בסט מאוחר יותר.');
- if(session.before!==0||(session.after??0)>0||(source.painDuring??0)>0||(next.painDuring??0)>0||(duringPain(session.items??[item])??0)>0)return none('דווח כאב — התאמת העומס תיעשה עם הצוות.');
+ if(session.before!==0||(source.painDuring??0)>0||(next.painDuring??0)>0||hasReportedPain(session,item))return none('דווח כאב — התאמת העומס תיעשה עם הצוות.');
  if(next.actualRpe!=null)return none('כבר דווח מאמץ בפועל בסט הבא; המשקל שהוזן נשמר.');
- const high=item.unit==='reps'&&highReps(source.amount);
+ // A failed device read can hide a corrected effort or a manual next load.
+ // Keep recorded values and e1RM visible until a successful retry.
+ if(session.storageRetry)return none('יש לבדוק את השינויים במכשיר לפני חישוב המשקל הבא.');
+ if(item.unit!=='reps')return none('אין המלצת משקל לסט לפי זמן. אפשר להזין משקל ידנית.');
+ const high=highReps(source.amount);
  if(!validWeight(source.weight)||source.amount===null||!effort(source.actualRpe)||(!high&&estimate===null))return none(item.effortScale==='rir'?'לחישוב נדרשים משקל חיצוני, 1–35 חזרות ו־RIR בין 0 ל־4.':'לחישוב נדרשים משקל חיצוני, 1–35 חזרות ו־RPE בין 6 ל־10.');
- if(!effort(target))return none(item.effortScale==='rir'?'להתאמת משקל נדרש RIR יעד בין 0 ל־4.':'להתאמת משקל נדרש RPE יעד בין 6 ל־10.');
- if(high&&next.amount!==source.amount)return none('בטווח 11–35 נדרשת אותה כמות חזרות בשני הסטים; אין המרה בין טווחים.');
- if(!high&&(next.amount===null||!Number.isInteger(next.amount)||next.amount<1||next.amount>10))return none('בדקו את מספר החזרות בסט הבא.');
+ const unsupported=(text:string)=>({...none(text),unsupportedInput:true});
+ if(!effort(target))return unsupported(item.effortScale==='rir'?'להתאמת משקל נדרש RIR יעד בין 0 ל־4.':'להתאמת משקל נדרש RPE יעד בין 6 ל־10.');
+ if(high&&next.amount!==source.amount)return unsupported('בטווח 11–35 נדרשת אותה כמות חזרות בשני הסטים; אין המרה בין טווחים.');
+ if(!high&&(next.amount===null||!Number.isInteger(next.amount)||next.amount<1||next.amount>10))return unsupported('בדקו את מספר החזרות בסט הבא.');
  const weight=source.weight;
  const method=high?'high-rep-effort' as const:'e1rm' as const;
- const raw=high?weight*(1+highRepRelative(source.amount,source.actualRpe,target)!):weight*factor(source.amount,source.actualRpe)/factor(next.amount!,target);
+ // Equal factors must return the original load exactly. Multiplying then
+ // dividing by the same factor can otherwise trigger rounding or a trend hold.
+ let raw:number;
+ if(high)raw=weight*(1+highRepRelative(source.amount,source.actualRpe,target)!);
+ else{
+  const performed=factor(source.amount,source.actualRpe),planned=factor(next.amount!,target);
+  raw=performed===planned?weight:weight*performed/planned;
+ }
  const calculatedWeight=Math.round(raw*10)/10;
  const relativePercent=Math.round((raw/weight-1)*1000)/10;
  const text=relativePercent>0?`עלייה מחושבת של ${relativePercent}% מהסט הקודם.`:relativePercent<0?`ירידה מחושבת של ${Math.abs(relativePercent)}% מהסט הקודם.`:'המשקל המחושב נשאר כמו בסט הקודם.';
@@ -86,40 +119,58 @@ export function nextSetLoad(item:SessionExercise,index:number,session:Pick<Train
  const fatigueLimited=declining&&raw>weight;
  const guarded=fatigueLimited?weight:raw;
  const cap=high ? .025 : .05;
+ const lower=weight*(1-cap),upper=weight*(1+cap);
+ const bounded=Math.max(lower,Math.min(upper,guarded));
  // Explicit continuous mode keeps decimal loads; existing equipment modes and
  // the conservative 5% per-set guard remain unchanged.
  if(step===0){
-  const bounded=Math.max(weight*(1-cap),Math.min(weight*(1+cap),guarded));
-  const result=fatigueLimited||bounded===weight?weight:high?bounded:Math.round(bounded*10000)/10000;
-  return {weight:result>0&&result<=1000?result:null,calculatedWeight,relativePercent,text,estimate,fatigueLimited,method};
+  const precise=high?bounded:Math.round(bounded*10000)/10000;
+  const result=bounded===weight?weight:Math.max(lower,Math.min(upper,precise));
+  return {weight:result>0&&result<=1000?result:null,calculatedWeight,rawWeightKg:raw,relativePercent,text,estimate,fatigueLimited,method};
  }
  if(!loadSteps.some(n=>Math.abs(n-step)<1e-8||Math.abs(toKg(n,'lb')-step)<1e-8))return {weight:null,calculatedWeight,relativePercent,text,estimate,method};
- // Product guardrail, not a clinical threshold: at most 5% per set, rounded toward the current load.
- const bounded=Math.max(weight*(1-cap),Math.min(weight*(1+cap),guarded));
+ // The equipment step is already in kg. Rounding again to hundredths of a kg
+ // can move a pound increment off-grid or reverse a held decimal load.
  const rounded=bounded>weight?Math.floor((bounded+1e-8)/step)*step:bounded<weight?Math.ceil((bounded-1e-8)/step)*step:weight;
  const directional=bounded>weight?Math.max(weight,rounded):Math.min(weight,rounded);
- const result=fatigueLimited||bounded===weight?weight:high?Math.max(weight*(1-cap),Math.min(weight*(1+cap),directional)):Math.round(directional*100)/100;
+ const result=Math.max(lower,Math.min(upper,directional));
  if(result<=0||result>1000)return {weight:null,calculatedWeight,relativePercent,estimate,text,method};
- return {weight:result,calculatedWeight,relativePercent,estimate,text,fatigueLimited,method};
+ return {weight:result,calculatedWeight,rawWeightKg:raw,relativePercent,estimate,text,fatigueLimited,method};
 }
 
 /** A read-only opening suggestion from the latest matching workout, never a plan edit. */
 export function openingSetLoad(item:SessionExercise,history:TrainingSession[],active?:TrainingSession):{weight:number|null;text:string}{
  const none={weight:null,text:''};
- if(item.exerciseId==='assisted-pull-up')return none;
- if(active&&(active.before===null||active.before>0||(active.after??0)>0||(duringPain(active.items)??0)>0))return none;
- for(const session of history){
-  if(session.status!=='completed'||active&&(session.planMode!==active.planMode||session.programId!==active.programId))continue;
-  const previous=session.items.find(i=>exerciseOccurrenceKey(i)===exerciseOccurrenceKey(item)&&i.exerciseId===item.exerciseId);
-  if(!previous)continue;
-  if(previous.reps!==item.reps||previous.repsMax!==item.repsMax||previous.sets!==item.sets||previous.unit!==item.unit||previous.effortScale!==item.effortScale||previous.load?.basis!==item.load?.basis||JSON.stringify(previous.tempo??null)!==JSON.stringify(item.tempo??null)||previous.restSeconds!==item.restSeconds||JSON.stringify(previous.setReps??null)!==JSON.stringify(item.setReps??null)||JSON.stringify(previous.targetRpes??previous.targetRpe)!==JSON.stringify(item.targetRpes??item.targetRpe))return none;
-  return nextLoad(previous,session);
+ if(item.cardio||item.swappedFrom||workoutSection(item)!=='main'||item.exerciseId==='assisted-pull-up')return none;
+ if(active&&(item.results[0]?.weightSource==='manual'||active.before!==0||(active.after??0)>0||(duringPain(active.items)??0)>0))return none;
+ const session=openingHistory(item,history,active,1)?.[0]?.s;
+ if(!session)return none;
+ const matches=session.items.filter(i=>exerciseOccurrenceKey(i)===exerciseOccurrenceKey(item));
+ if(matches.length!==1)return none;
+ const previous=matches[0];
+ if(previous.cardio||previous.swappedFrom||!sameWorkoutSlot(previous,item)||(previous.load?.sourceUnit??'kg')!==(item.load?.sourceUnit??'kg'))return none;
+ if(previous.reps!==item.reps||previous.repsMax!==item.repsMax||JSON.stringify(previous.tempo??null)!==JSON.stringify(item.tempo??null)||!sameEffortAndRest(previous,item)||JSON.stringify(previous.setReps??null)!==JSON.stringify(item.setReps??null))return none;
+ return nextLoad(previous,session);
+}
+
+// A rep or target edit can leave a provisional estimate in memory or on disk.
+// Prefer a newer manual choice until the trainee edits the weight or reports effort.
+export function reconcileManualLoad<T extends SetResult>(saved:SetResult,draft:T):T{
+ if(!saved.done&&!draft.done&&saved.weightSource==='manual'&&draft.weightSource==='automatic'&&draft.actualRpe==null){
+  return {...draft,weight:saved.weight,weightSource:saved.weightSource};
  }
- return none;
+ return draft;
 }
 
 /** Merge server acknowledgement without losing locally edited fields. */
-export function mergeSetDraft(old:SetResult&{targetRpe:number|null},fresh:SetResult&{targetRpe:number|null},draft:SetResult&{targetRpe:number|null}){
+export function mergeSetDraft(old:SetResult&{targetRpe:number|null},fresh:SetResult&{targetRpe:number|null},draft:SetResult&{targetRpe:number|null},reviewActual=false){
+ // A matching rep count can retire the cached draft before the open form
+ // sees the report. Reconcile here too, before autosave can be armed.
+ if(reviewActual||(!old.done&&(fresh.done||fresh.actualRpe!=null))){
+  const record={base:{...setDraftFields(old),done:old.done},fields:setDraftFields(draft),reviewActual};
+  return {...recoveredSetFields(record,fresh),done:fresh.done};
+ }
+ draft=reconcileManualLoad(fresh,draft);
  const editedWeight=draft.weight!==old.weight||draft.weightSource!==old.weightSource;
  return {...fresh,amount:draft.amount!==old.amount?draft.amount:fresh.amount,weight:editedWeight?draft.weight:fresh.weight,weightSource:editedWeight?draft.weightSource:fresh.weightSource,actualRpe:draft.actualRpe!==old.actualRpe?draft.actualRpe:fresh.actualRpe,painDuring:draft.painDuring!==old.painDuring?draft.painDuring:fresh.painDuring,targetRpe:draft.targetRpe!==old.targetRpe?draft.targetRpe:fresh.targetRpe};
 }

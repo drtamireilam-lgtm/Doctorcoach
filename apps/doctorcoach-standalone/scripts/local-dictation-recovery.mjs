@@ -1,0 +1,325 @@
+import assert from 'node:assert/strict';
+
+// Reuse both real editors and their normal review flows. No microphone or network.
+export async function checkLocalDictationRecovery(page,prefix,language,setBootstrapGate){
+ await checkLocalPackRecovery(page,prefix,language);
+ const control=key=>page.locator('[data-'+prefix+'-'+key+']');
+ const entry=control('transcript'),button=control('start'),keyboard=control('keyboard');
+ const draft=language==='he'?'טקסט לדוגמה':'Sample draft';
+ const recover=async timeout=>{
+  await page.waitForFunction(selector=>document.querySelector(selector)?.readOnly===false,
+   '[data-'+prefix+'-transcript]',{timeout});
+  assert.ok(await keyboard.isEnabled());
+  assert.ok(await control('review').isEnabled());
+  await keyboard.click();
+  assert.ok(await entry.evaluate(el=>document.activeElement===el));
+ };
+ await page.evaluate(()=>{
+  window.savedLocalEngine=window.SpeechRecognition;
+  const calls=window.localCalls={starts:0,aborts:0,checks:0};
+  class StalledSpeech{
+   processLocally=false;
+   static async available(options){
+    if(!options.processLocally)throw Error('Expected local check');
+    calls.checks++;
+    if(calls.checks===1||calls.checks===4)return new Promise(resolve=>{window.releaseCheck=()=>resolve('available');});
+    return 'available';
+   }
+   start(){
+    if(!this.processLocally)throw Error('Expected local speech');
+    const start=this.onstart,result=this.onresult,end=this.onend;
+    window.lateEvents=()=>{
+     start?.();
+     result({resultIndex:0,results:[{isFinal:true,0:{transcript:'stale'}}]});
+     end();
+    };
+    if(++calls.starts>=2)start?.();
+   }
+   stop(){
+    this.onresult({resultIndex:0,results:[{isFinal:true,0:{transcript:'123'}},{isFinal:false,0:{transcript:'interim'}}]});
+    // No end signal.
+   }
+   abort(){calls.aborts++;}
+  }
+  Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:StalledSpeech});
+ });
+ await entry.fill(draft);
+ await button.click();
+ assert.ok(await keyboard.isDisabled());
+ await recover(8500);
+ assert.equal(await entry.inputValue(),draft);
+ await button.click();
+ await page.waitForFunction(()=>window.localCalls.starts===1);
+ await page.evaluate(()=>window.releaseCheck());
+ assert.doesNotMatch(await button.innerText(),/Stop dictation|עצירת הכתבה/);
+ await recover(16500);
+ assert.equal(await entry.inputValue(),draft);
+ await button.click();
+ await page.waitForFunction(()=>window.localCalls.starts===2);
+ await button.click();
+ assert.ok(await control('review').isDisabled());
+ await recover(8500);
+ assert.equal(await entry.inputValue(),draft+' 123');
+ await entry.fill(draft+' 456');
+ await page.evaluate(()=>window.lateEvents());
+ assert.equal(await entry.inputValue(),draft+' 456');
+ assert.deepEqual(await page.evaluate(()=>window.localCalls),{starts:2,aborts:2,checks:3});
+
+ // A fast account check can add and remove the cover in the same task.
+ // A pending language check must never start listening after that boundary.
+ await button.click();
+ await page.waitForFunction(()=>window.localCalls.checks===4);
+ await page.evaluate(()=>{
+  document.documentElement.setAttribute('data-session-check','');
+  document.documentElement.removeAttribute('data-session-check');
+ });
+ await recover(2000);
+ await page.evaluate(()=>window.releaseCheck());
+ assert.deepEqual(await page.evaluate(()=>window.localCalls),{starts:2,aborts:2,checks:4});
+
+ await button.click();
+ await page.waitForFunction(()=>window.localCalls.starts===3);
+ // The clinical fixture runs the entire app. Hold the real session check
+ // across a late callback. The isolated program editor models its cover.
+ const clinical=prefix==='dictation',gate=Promise.withResolvers();
+ if(clinical)setBootstrapGate(gate.promise);
+ try{
+  await page.evaluate(clinical=>{
+   if(clinical)window.dispatchEvent(new Event('focus'));
+   else document.documentElement.setAttribute('data-session-check','');
+  },clinical);
+  await page.waitForFunction(()=>document.documentElement.hasAttribute('data-session-check')&&window.localCalls.aborts===3,null,{timeout:3000});
+  await page.evaluate(()=>window.lateEvents());
+ }finally{
+  gate.resolve();
+  if(clinical)setBootstrapGate(null);
+  else await page.evaluate(()=>document.documentElement.removeAttribute('data-session-check'));
+ }
+ await page.waitForFunction(()=>!document.documentElement.hasAttribute('data-session-check'),null,{timeout:5000});
+ await recover(3000);
+ assert.equal(await entry.inputValue(),draft+' 456');
+ assert.deepEqual(await page.evaluate(()=>window.localCalls),{starts:3,aborts:3,checks:5});
+ await page.evaluate(()=>{Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:window.savedLocalEngine});});
+ console.log('PASS: session check cancels pending and active local dictation',prefix,language);
+ await entry.fill('');
+ console.log('PASS: local-only dictation recovered from missing support, start and end signals',prefix,language);
+}
+
+// A second implementation may be the only one offering this language.
+// Hold the download while the user continues editing. No microphone or provider.
+export async function checkLocalPackRecovery(page,prefix,language){
+ const control=key=>page.locator('[data-'+prefix+'-'+key+']');
+ const entry=control('transcript'),keyboard=control('keyboard');
+ const draft=language==='he'?'80 קילו 8 חזרות RPE 7':'80 kg 8 reps RPE 7';
+ await page.evaluate(()=>{
+  const keys=['SpeechRecognition','webkitSpeechRecognition'];
+  const original=keys.map(key=>Object.getOwnPropertyDescriptor(window,key));
+  window.restoreSpeech=()=>keys.forEach((key,i)=>{
+   if(original[i])Object.defineProperty(window,key,original[i]);else delete window[key];
+  });
+  const calls=window.packCalls=[];
+  class Standard {
+   processLocally=false;
+   static async available(){return 'unavailable';}
+   static install(options){
+    calls.push([this.name,options]);
+    return new Promise(resolve=>{window.finishPack=()=>resolve(true);});
+   }
+   start(){calls.push('mic');}
+  }
+  class Prefixed extends Standard {static async available(){return 'downloadable';}}
+  for(const [i,value] of [Standard,Prefixed].entries())
+   Object.defineProperty(window,keys[i],{value,configurable:true,writable:true});
+ });
+ try{
+  await entry.fill(draft);
+  await control('start').click();
+  await control('install').waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.packCalls),[]);
+  await control('install').click();
+  const calls=await page.evaluate(()=>window.packCalls);
+  const editable=await entry.isEditable();
+  assert.deepEqual({calls,editable},{calls:[['Prefixed',{langs:[language==='he'?'he-IL':'en-US'],processLocally:true}]],editable:true});
+  assert.equal(await entry.inputValue(),draft);
+  await keyboard.click();
+  await entry.fill(draft+'.');
+  assert.ok(await control('review').isEnabled());
+  const select=page.locator('[data-'+prefix+'-start]').locator('xpath=ancestor::section[1]').locator('select').first();
+  const original=await select.inputValue();
+  await select.selectOption(original==='en-US'?'he-IL':'en-US');
+  await page.evaluate(async()=>{window.finishPack();await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));});
+  assert.equal(await entry.inputValue(),draft+'.');
+  assert.equal(await control('install').count(),0);
+  assert.equal(await page.getByText(/Language pack installed|חבילת השפה הותקנה/).count(),0);
+  assert.deepEqual(await page.evaluate(()=>window.packCalls),calls);
+  await select.selectOption(original);
+  await entry.fill('');
+  console.log('PASS: local pack selection, keyboard during install and stale completion',prefix,language);
+ }finally{await page.evaluate(()=>window.restoreSpeech());}
+}
+
+// Simulate the final local transcript, then use the real keyboard editor and store.
+export async function checkSpokenEffort({browser,origin,language,training,owner,program,prescription,writeCount}){
+ const prior=(await training.feed(owner)).active;
+ if(prior)await training.patch(owner,{id:prior.id,version:prior.version,action:'cancel'});
+ program.items=[prescription];
+ await training.savePlan(owner,prescription);
+ const workout=await training.start(owner,{requestId:crypto.randomUUID(),before:0});
+ const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+ const he=language==='he',before=writeCount();
+ try{
+  const tab=await context.newPage();
+  await tab.addInitScript(transcript=>{
+   window.SpeechRecognition=class {
+    processLocally=false;
+    static async available(){return 'available';}
+    start(){
+     if(!this.processLocally)throw Error('Expected local recognition');
+     this.onstart();
+     this.onresult({resultIndex:0,results:[{isFinal:true,0:{transcript}}]});
+     this.onend();
+    }
+    abort(){}
+    stop(){}
+   };
+  },he?'מאה קילו כפול שמונה חזרות באר פי אי שש וחצי מתוך עשר':'100 kg times eight reps at an RPE of six and a half out of ten');
+  await tab.goto(origin+'/?lang='+language);
+  await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,workout.id);
+  const voice=key=>tab.locator('[data-set-voice-'+key+']');
+  await voice('open').first().tap();
+  await voice('start').tap();
+  await voice('review').tap({timeout:5000});
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6.5']);
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  await voice('keyboard').tap();
+  const single=he?'מאה קילו לחזרה אחת עם חזרה אחת ברזרבה':'100 kg for a single rep with one rep left in reserve';
+  await voice('transcript').fill(single+' RPE 6');
+  await voice('review').tap();
+  assert.equal(await voice('apply').count(),0);
+  await voice('transcript').fill(single);
+  await voice('review').tap();
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','1','9']);
+  assert.equal(writeCount(),before);
+  console.log('PASS single rep and reserve review',language);
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  await voice('keyboard').tap();
+  await voice('transcript').fill(he?'מאה קילו וחצי לשמונה חזרות באר פי אי שש':'one hundred kilos and a half for eight reps at RPE six');
+  await voice('review').tap();
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100.5 kg','8','6']);
+  assert.equal(writeCount(),before);
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  await voice('keyboard').tap();
+  await voice('transcript').fill(he?'100.5 קילו וחצי 8 חזרות RPE 6':'100.5 kg and a half 8 reps RPE 6');
+  await voice('review').tap();
+  assert.equal(await voice('apply').count(),0);
+  const report=he?'100 קילו 8 חזרות RPE 6':'100 kg 8 reps RPE 6';
+  await voice('transcript').fill(report+'/8');
+  await voice('review').tap();
+  assert.equal(await voice('apply').count(),0);
+  const compact=he?'100 ק״ג × 8':'100kgx8';
+  await voice('transcript').fill(compact+' @ 6');
+  await voice('review').tap();
+  assert.equal(await voice('apply').count(),0);
+  assert.equal(writeCount(),before);
+  await voice('transcript').fill(compact+' @ RPE 6/10');
+  await voice('review').tap();
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6']);
+  assert.equal(writeCount(),before);
+  await voice('apply').tap();
+  await tab.waitForFunction(()=>window.__sync.feed.active?.completedSets===1&&!window.__sync.busy);
+  const [item]=(await training.feed(owner)).active.items;
+  assert.deepEqual([writeCount()-before,item.targetRpe,item.results[0].actualRpe,item.results[1].weight,item.results[1].weightSource],[1,8,6,105,'automatic']);
+  // The second report must not disappear into a partial workout summary.
+  const finish=tab.locator('#workout-finish-card .primary'),cancel=tab.locator('#workout-finish-card .danger-text');
+  const checkGuard=async expected=>{
+   await tab.waitForFunction(value=>window.__workoutDirty===value,expected,{timeout:3500});
+   const state=await tab.evaluate(()=>[window.__workoutDirty,!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))]);
+   assert.deepEqual([...state,await finish.isDisabled(),await cancel.isDisabled()],Array(4).fill(expected));
+  };
+  await checkGuard(false);
+  await voice('open').tap();
+  await checkGuard(false);
+  await voice('keyboard').tap();
+  await voice('transcript').fill(report);
+  await checkGuard(true);
+  await voice('transcript').fill('');
+  await checkGuard(false);
+  await tab.evaluate(()=>{
+   window.SpeechRecognition.prototype.start=function(){this.onstart();};
+   window.SpeechRecognition.prototype.stop=function(){this.onend();};
+  });
+  await voice('start').tap();
+  await tab.waitForFunction(()=>document.querySelector('[data-set-voice-start]').textContent.match(/Stop|עצירת/));
+  await checkGuard(true);
+  await voice('start').tap();
+  await checkGuard(false);
+  await voice('transcript').fill(report);
+  await voice('review').tap();
+  await checkGuard(true);
+  await tab.locator('.session-exercise .exercise-disclosure-toggle').first().tap();
+  await tab.locator('[data-resume-voice]').tap();
+  await voice('values').waitFor({timeout:3000});
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6']);
+  const close=voice('input').getByRole('button',{name:he?'סגירה':'Close',exact:true});
+  tab.once('dialog',d=>d.dismiss());
+  await close.tap();
+  await checkGuard(true);
+  tab.once('dialog',d=>d.accept());
+  await close.tap();
+  await checkGuard(false);
+  assert.equal(writeCount()-before,1);
+  assert.equal((await training.feed(owner)).active.completedSets,1);
+  // Another tab completes this row while the user is still reporting it.
+  await voice('open').tap();
+  await voice('transcript').fill(report);
+  await tab.evaluate(()=>{
+   window.aborts=0;
+   window.SpeechRecognition.prototype.start=function(){
+    this.onstart();
+    const result=this.onresult;
+    window.lateResult=()=>result({resultIndex:0,results:[{isFinal:true,0:{transcript:'late'}}]});
+   };
+   window.SpeechRecognition.prototype.abort=function(){window.aborts++;};
+  });
+  const other=await context.newPage();
+  await other.goto(origin+'/?lang='+language);
+  await other.waitForFunction(()=>window.__sync?.feed.active?.completedSets===1&&!window.__sync.busy);
+  await tab.bringToFront();
+  await voice('start').tap();
+  await tab.waitForFunction(()=>window.lateResult!==undefined);
+  assert.ok(await other.evaluate(async()=>{
+   const c=window.__sync,item=c.feed.active.items[0];
+   return !!await c.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:1,
+    weight:96.25,weightSource:'manual',amount:7,actualRpe:9,targetRpe:8,done:true,autoNextLoad:false});
+  }));
+  await tab.evaluate(()=>window.__sync.refresh());
+  await tab.waitForFunction(()=>window.__sync.feed.active.completedSets===2&&!window.__sync.busy);
+  await tab.evaluate(()=>window.lateResult());
+  assert.equal(await voice('input').count(),1,'keep the unsaved transcript on the original set');
+  assert.equal(await tab.evaluate(()=>window.aborts),1);
+  await checkGuard(true);
+  assert.equal(await voice('apply').count(),0);
+  assert.equal(await voice('start').count(),0);
+  assert.ok(await voice('open').isDisabled());
+  await tab.locator('.session-exercise .exercise-disclosure-toggle').first().tap();
+  await tab.locator('[data-resume-voice]').tap();
+  const original=tab.locator('.set-line').nth(1);
+  await original.locator('[data-set-voice-stale]').waitFor({timeout:3000});
+  assert.equal(await voice('stale').inputValue(),report);
+  assert.equal(await voice('stale').getAttribute('readonly')!==null,true);
+  tab.once('dialog',d=>d.dismiss());
+  await close.tap();
+  assert.equal(await voice('stale').inputValue(),report);
+  tab.once('dialog',d=>d.accept());
+  await close.tap();
+  await checkGuard(false);
+  await voice('open').tap();
+  assert.equal(await voice('transcript').inputValue(),'');
+  await close.tap();
+  const confirmed=(await training.feed(owner)).active.items[0].results;
+  assert.deepEqual([writeCount()-before,confirmed[1].weight,confirmed[1].amount,confirmed[1].actualRpe,confirmed[2].done],[2,96.25,7,9,false]);
+  console.log('PASS: a competing set completion stops speech and preserves only a read-only transcript on the original row.',language);
+  console.log('PASS: navigation and finish guard cover recording, keyboard drafts, review and discard.',language);
+  console.log('PASS: spoken RPE out of ten, manual correction and next load after confirmation.',language);
+ }finally{await context.close();}
+}

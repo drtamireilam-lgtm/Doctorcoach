@@ -1,22 +1,9 @@
+import {readWorkoutRecords,workoutDatabase} from './workout-database.ts';
 import type {CachedSetDraft} from './workout-drafts.ts';
 const table='set-edits';
-let opening:Promise<IDBDatabase>|null=null;
-function database() {
- if(!opening){
-  const pending=new Promise<IDBDatabase>((resolve,reject)=>{
-  if(typeof indexedDB==='undefined'){reject(new Error('Device draft storage unavailable'));return;}
-  let settled=false;
-  const request=indexedDB.open('doctorcoach-pending-workouts',1);
-  request.onupgradeneeded=()=>{const store=request.result.createObjectStore(table,{keyPath:'key'});store.createIndex('ownerSession',['ownerId','sessionId']);};
-  request.onsuccess=()=>{if(settled){request.result.close();return;}settled=true;request.result.onversionchange=()=>{request.result.close();opening=null;};resolve(request.result);};
-  request.onerror=()=>{settled=true;reject(request.error??new Error('Device draft storage unavailable'));};
-  request.onblocked=()=>{settled=true;reject(new Error('Device draft storage is blocked'));};
-  });
-  opening=pending;
-  void pending.catch(()=>{if(opening===pending)opening=null;});
- }
- return opening;
-}
+const database=workoutDatabase('doctorcoach-pending-workouts','Device draft storage unavailable',db=>{
+ db.createObjectStore(table,{keyPath:'key'}).createIndex('ownerSession',['ownerId','sessionId']);
+});
 async function write(work:(store:IDBObjectStore)=>void) {
  const db=await database();
  await new Promise<void>((resolve,reject)=>{
@@ -25,7 +12,20 @@ async function write(work:(store:IDBObjectStore)=>void) {
   work(tx.objectStore(table));
  });
 }
-export const rememberWorkoutDraft=(record:CachedSetDraft)=>write(store=>{store.put(record);});
+// Compare and replace in one transaction, including in browsers without Web Locks.
+// The previous draft can already be gone after a successful server acknowledgement.
+export async function rememberWorkoutDraft(record:CachedSetDraft,expectedRevision:string|null=null) {
+ let stored=false;
+ await write(store=>{
+  const request=store.get(record.key);
+  request.onsuccess=()=>{
+   if(request.result&&request.result.revision!==expectedRevision)return;
+   store.put(record);
+   stored=true;
+  };
+ });
+ return stored;
+}
 /** Acknowledgement cannot delete a newer edit written while its HTTP request was in flight. */
 export async function acknowledgeWorkoutDraft(key:string,revision:string) {
  let exact=false;
@@ -34,12 +34,9 @@ export async function acknowledgeWorkoutDraft(key:string,revision:string) {
  });
  return exact;
 }
-export async function loadWorkoutDrafts(ownerId:string,sessionId:string):Promise<CachedSetDraft[]> {
- const db=await database();
- return new Promise((resolve,reject)=>{
-  const request=db.transaction(table,'readonly').objectStore(table).index('ownerSession').getAll(IDBKeyRange.only([ownerId,sessionId]));
-  request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
- });
+export async function loadWorkoutDrafts(ownerId:string,sessionId:string,mode:'required'|'if-supported'='required'):Promise<CachedSetDraft[]> {
+ if(mode==='if-supported'&&typeof indexedDB==='undefined')return [];
+ return readWorkoutRecords<CachedSetDraft>(await database(),table,'ownerSession',[ownerId,sessionId]);
 }
 export const clearWorkoutDrafts=(ownerId:string,sessionId:string)=>write(store=>{
  const request=store.index('ownerSession').openCursor(IDBKeyRange.only([ownerId,sessionId]));

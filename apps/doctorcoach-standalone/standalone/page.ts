@@ -1,27 +1,214 @@
+import {sessionChannel,sessionChangedSignal,signoutSignal} from '../lib/session-signal.ts';
 const escape=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-export function authPage({signout,returnTo,english,isolatedStaging=false}:{signout:boolean;returnTo:string;english:boolean;isolatedStaging?:boolean}){
+const oauthLanguageKey='dc-oauth-language-v1';
+const sessionNotifier=`function notifySessionChange(signal){
+  const key='${sessionChannel}';
+  try{
+   const channel=new BroadcastChannel(key);
+   try{channel.postMessage(signal);}finally{channel.close();}
+  }catch{
+   try{localStorage.setItem(key,signal);localStorage.removeItem(key);}catch{/* Resume checks remain available. */}
+  }
+ }`;
+
+// Web Locks access can differ across tabs. Use the same short-lived
+// IndexedDB lease in both paths. No account data or credentials are stored.
+const cookieLock=`function changeLease(db,owner){
+  return new Promise((resolve,reject)=>{
+   const tx=db.transaction('writes','readwrite');
+   const store=tx.objectStore('writes');
+   if(store.keyPath!=null||store.autoIncrement)throw Error('Incompatible lease store');
+   const read=store.get('active');
+   let claimed;
+   read.onsuccess=()=>{
+    const lease=read.result;
+    if(lease!==undefined&&(typeof lease?.owner!=='string'||!Number.isFinite(lease.until))){
+     reject(Error('Unknown lease format'));
+     return;
+    }
+    if(owner){
+     if(lease?.owner===owner)store.delete('active');
+    }else{
+     const now=Date.now();
+     if(lease?.until>now&&(db.version>1||lease.until<=now+90000))return;
+     // Older mobile engines can lack both randomUUID and Web Locks.
+     claimed=crypto.getRandomValues(new Uint32Array(4)).join('-');
+     store.put({owner:claimed,until:now+90000},'active');
+    }
+   };
+   // A stalled transaction must never start a delayed login.
+   const timer=setTimeout(()=>{
+    reject(Error());
+    try{tx.abort();}catch{/* Already committed. */}
+   },2500);
+   tx.oncomplete=()=>{clearTimeout(timer);resolve(claimed);};
+   tx.onabort=()=>{
+    clearTimeout(timer);
+    // Only the attempted claim can fall back to an already held Web Lock.
+    // A failed read, an occupied lease or a timeout cannot grant access.
+    if(claimed&&tx.error?.name==='QuotaExceededError')resolve(null);
+    else reject(tx.error);
+   };
+  });
+ }
+ function openLeaseDB(){
+  return new Promise((resolve,reject)=>{
+   if(!globalThis.indexedDB){resolve(null);return;}
+   // The database name identifies the lease protocol. A compatible
+   // schema upgrade must not lock older tabs out after a rollback.
+   const req=indexedDB.open('dc-auth-cookies-v1');
+   let expired=false;
+   const timer=setTimeout(()=>{expired=true;reject(Error());},2500);
+   req.onupgradeneeded=()=>req.result.createObjectStore('writes');
+   req.onerror=()=>{clearTimeout(timer);reject(req.error);};
+   req.onsuccess=()=>{
+    clearTimeout(timer);
+    if(expired)req.result.close();else resolve(req.result);
+   };
+  });
+ }
+ async function withLease(run,busy,webLocked=false){
+  let db,owner;
+  try{
+   db=await openLeaseDB();
+   if(db)owner=await changeLease(db);
+  }catch(error){
+   db?.close();
+   // Private browsing may disable storage altogether.
+   return !db&&error?.name==='SecurityError'?run():busy('storage');
+  }
+  if(!db)return run();
+  if(owner===null){db.close();return webLocked?run():busy('quota');}
+  if(!owner){db.close();return busy();}
+  // Release before navigating away, and on every error or early return.
+  let released=false;
+  const release=async()=>{
+   if(released)return;
+   released=true;
+   try{await changeLease(db,owner);}catch{/* An abandoned lease expires. */}
+   finally{db.close();}
+  };
+  try{return await run(release);}finally{await release();}
+ }
+ async function withCookieLock(run,busy){
+  let entered=false;
+  try{
+   const locks=globalThis.navigator?.locks;
+   if(!locks?.request)return withLease(run,busy);
+   return await locks.request('dc-auth-cookies-v1',{ifAvailable:true},lock=>{
+    entered=true;
+    return lock?withLease(run,busy,true):busy();
+   });
+  }catch(error){
+   // Some privacy settings expose the API but deny access. Never replay a write.
+   if(!entered&&error.name==='SecurityError')return withLease(run,busy);
+   throw error;
+  }
+ }`;
+
+// The navigation never sets a session. Drop the grant from history before
+// issuing the same-origin request, with no external assets or referrers.
+export function oauthCompletion(context:string,target:string,english:boolean){
  const nonce=crypto.randomUUID(),lang=english?'en':'he';
- const oauthLabels=english?{google:'Continue with Google',apple:'Continue with Apple',or:'Or sign in by email',checking:'Checking sign-in options…',pending:'Awaiting provider setup',ready:'Choose an available sign-in option, or use an email code.',failed:'Social sign-in could not be completed. Try again or use an email code.',cancelled:'Sign-in was canceled. You can try again or use an email code.'}:{google:'המשך עם Google',apple:'המשך עם Apple',or:'או כניסה בקוד לדוא״ל',checking:'בודקים אפשרויות כניסה…',pending:'ממתין להגדרת הספק',ready:'בחרו אפשרות כניסה זמינה, או היכנסו עם קוד לדוא״ל.',failed:'הכניסה דרך הספק לא הושלמה. נסו שוב או היכנסו עם קוד לדוא״ל.',cancelled:'הכניסה בוטלה. אפשר לנסות שוב או להיכנס עם קוד לדוא״ל.'};
+ const failure='/auth/signin?lang='+lang+'&return_to='+encodeURIComponent(target)+'&oauth_error=failed';
+ const html=`<!doctype html><html lang="${lang}" dir="${english?'ltr':'rtl'}"><head><meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>DoctorCoach</title></head><body>
+ <p role="status">${english?'Completing sign-in…':'משלימים את הכניסה…'}</p>
+ <a href="${escape(failure)}">${english?'Back to sign-in':'חזרה לכניסה'}</a>
+ <script nonce="${nonce}">
+ ${sessionNotifier}
+ ${cookieLock}
+ (async()=>{
+  const context=${JSON.stringify(context)};
+  const code=new URLSearchParams(location.search).get('code');
+  history.replaceState(null,'',location.pathname);
+  await withCookieLock(async release=>{
+   const controller=new AbortController();
+   const timer=setTimeout(()=>controller.abort(),30000);
+   try{
+    const response=await fetch('/auth/oauth/complete',{
+     method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',
+     headers:{'Content-Type':'application/json'},body:JSON.stringify({context,code}),signal:controller.signal
+    });
+    if(!response.ok)throw Error();
+    const {destination}=await response.json();
+    if(typeof destination!=='string'||!destination.startsWith('/')||
+       new URL(destination,location.origin).origin!==location.origin)throw Error();
+    try{sessionStorage.removeItem('${oauthLanguageKey}');}catch{/* Optional preference. */}
+    notifySessionChange('${sessionChangedSignal}');
+    await release?.();
+    location.replace(location.origin+destination);
+   }finally{clearTimeout(timer);}
+  },()=>{throw Error();});
+ })().catch(()=>location.replace(location.origin+${JSON.stringify(failure)}));
+ </script></body></html>`;
+ return new Response(html,{headers:{
+  'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer',
+  'Content-Security-Policy':`default-src 'none'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'`,
+  'X-Content-Type-Options':'nosniff'
+ }});
+}
+
+export function authPage({signout,returnTo,english,isolatedStaging=false,logoutContext=''}:{signout:boolean;logoutContext?:string;returnTo:string;english:boolean;isolatedStaging?:boolean}){
+ const nonce=crypto.randomUUID(),lang=english?'en':'he';
+ const oauthLabels=english?{google:'Continue with Google',apple:'Continue with Apple',or:'Or sign in by email',checking:'Checking sign-in options…',pending:'Awaiting provider setup',unknown:'Availability unknown',discoveryFailed:'Could not check Google and Apple availability. Use an email code or reload to check again.',ready:'Choose an available sign-in option, or use an email code.',failed:'Social sign-in could not be completed. Try again or use an email code.',cancelled:'Sign-in was canceled. You can try again or use an email code.'}:{google:'המשך עם Google',apple:'המשך עם Apple',or:'או כניסה בקוד לדוא״ל',checking:'בודקים אפשרויות כניסה…',pending:'ממתין להגדרת הספק',unknown:'הזמינות אינה ידועה',discoveryFailed:'לא ניתן לבדוק את הזמינות של Google ו־Apple. אפשר להיכנס עם קוד במייל או לרענן לבדיקה חוזרת.',ready:'בחרו אפשרות כניסה זמינה, או היכנסו עם קוד לדוא״ל.',failed:'הכניסה דרך הספק לא הושלמה. נסו שוב או היכנסו עם קוד לדוא״ל.',cancelled:'הכניסה בוטלה. אפשר לנסות שוב או להיכנס עם קוד לדוא״ל.'};
  const labels=english?{
  title:signout?'Sign out':'Welcome to DoctorCoach',intro:'Choose an available sign-in option or a code sent to your email. Connect an existing account after sign-in.',
  email:'Email address',send:'Continue with Email',code:'Code from your email',verify:'Continue',logout:'Sign out',cancel:'Back to DoctorCoach',
+ registrationUnknown:'Registration was not confirmed. Check its status without submitting again.',
+ checkRegistration:'Check registration status',
+ registrationMismatch:'Your sign-in session changed. Sign in with the original account to check registration.',
+ codeChanged:'The code request changed or expired. Check your sign-in status before entering a code again. This will not send another email.',
+ registrationChanged:'Your sign-in session changed. No account was created by this request. Sign in again with your original email.',
+ authStorage:'Could not check browser storage. Sign-in or sign-out did not start. Check available space and try again.',
+ logoutStorage:'Could not check browser storage. You may still be signed in. Try again or sign out on the server.',
+ otherSession:'This browser is signed in with another email address. Check your address here and request a code.',
+ otherPending:'The previous code is for another email address. Check the address here and request a code.',
+ emailEdited:'The email address changed. Check it and submit again to send a code.',
+ codeEdited:'The code changed. Check it and submit again to sign in.',
+ authBusy:'Sign-in or sign-out is in progress in another tab. Wait for it to finish, then try again.',
+ logoutPending:'Sign-out was not completed. A sign-in request is pending. Free up browser storage and try signing out again.',
+ logoutChanged:'Sign-in changed. No one was signed out by this request. Return to DoctorCoach and check the account before signing out again.',
+ logoutInterrupted:'Sign-out was not confirmed. Your account may still be open. Check your connection and try signing out again.',
+ mismatch:'The signed-in account changed. Go back to sign-in to use your email.',
+ check:'Check sign-in status',interrupted:'No confirmation received. Check sign-in status before trying again. This will not send another code.',
+ pending:'A code is pending. Enter the latest code from your email.',noCode:'No active code found for this email. You can request a new one.',
  sent:'A code was sent. Check your inbox and spam folder.',failed:'The action could not be completed. Please try again.',
  invalid:'The code is incorrect, expired or already used. Try again or request a new code.',limited:'Too many attempts. Wait before requesting another code.',unavailable:'The sign-in service is temporarily unavailable. Please try again shortly.',session:'Your session expired. Sign in again to continue.',
  new:'I am using DoctorCoach for the first time',create:'Create my new account',newConfirm:'I have never had a DoctorCoach account and want a separate new account.',newWarning:'A new account will not include an existing program or history. If you have used DoctorCoach before, connect your existing account.',newClosed:'New registration is not available yet.',
  old:'Connect my existing DoctorCoach account',accountTitle:'Keep your program and history',accountNote:'Used DoctorCoach before? Connect your existing account. An email match alone does not prove ownership.',
  steps:['Sign in to your existing account in the old app.','Review which accounts you are connecting.','Confirm and continue with your program and history.'],
  start:'Open my existing account',notReady:'Account transfer is not available yet. Your existing account has not been changed. You can continue using the old app.',oldApp:'Open the existing DoctorCoach app',
- review:'Review before connecting',existing:'Existing account',destination:'New email sign-in',confirm:'I recognize both accounts and want this email sign-in to access my existing DoctorCoach account.',link:'Confirm account connection',proofError:'This request is invalid, expired or belongs to another sign-in. Restart from your existing account.',restart:'Start again',switchEmail:'Use another email',resend:'Send a new code',resendWait:'You can request a new code in',seconds:'seconds',
+ review:'Review before connecting',existing:'Existing account',destination:'New email sign-in',confirm:'I recognize both accounts and want this email sign-in to access my existing DoctorCoach account.',link:'Confirm account connection',proofError:'This request is invalid, expired or belongs to another sign-in. Restart from your existing account.',restart:'Start again',switchEmail:'Use another email',resend:'Send a new code',resendWait:'You can request a new code in',second:'1 second',seconds:'seconds',
  }:{
  title:signout?'יציאה מהחשבון':'ברוכים הבאים ל־DoctorCoach',intro:'בחרו אפשרות כניסה זמינה או קוד שנשלח למייל. אחרי הכניסה אפשר לחבר את החשבון הקיים שלכם.',
  email:'כתובת אימייל',send:'המשך עם דוא"ל',code:'הקוד שקיבלתם במייל',verify:'המשך',logout:'יציאה מהחשבון',cancel:'חזרה ל־DoctorCoach',
+ registrationUnknown:'לא התקבל אישור הרשמה. אפשר לבדוק את המצב בלי לשלוח את הבקשה שוב.',
+ checkRegistration:'בדיקת מצב ההרשמה',
+ registrationMismatch:'ההתחברות השתנתה. כדי לבדוק את מצב ההרשמה יש להיכנס עם החשבון המקורי.',
+ codeChanged:'בקשת הקוד השתנתה או פגה. בדקו את מצב הכניסה לפני הזנת קוד נוסף. הבדיקה לא תשלח מייל חדש.',
+ registrationChanged:'ההתחברות השתנתה. הבקשה לא יצרה חשבון. היכנסו שוב עם כתובת המייל המקורית.',
+ authStorage:'לא ניתן לבדוק את האחסון בדפדפן. הכניסה או היציאה לא התחילה. בדקו שיש מקום פנוי ונסו שוב.',
+ logoutStorage:'לא ניתן לבדוק את האחסון בדפדפן. ייתכן שהחשבון עדיין מחובר. אפשר לנסות שוב או לצאת דרך השרת.',
+ otherSession:'החשבון המחובר משויך לכתובת אחרת. בדקו את הכתובת כאן ובקשו קוד.',
+ otherPending:'הקוד הקודם נשלח לכתובת אחרת. בדקו את הכתובת כאן ובקשו קוד.',
+ emailEdited:'כתובת המייל השתנתה. בדקו אותה ולחצו שוב לשליחת קוד.',
+ codeEdited:'הקוד השתנה. בדקו אותו ולחצו שוב לכניסה.',
+ authBusy:'מתבצעת כניסה או יציאה בלשונית אחרת. המתינו לסיום הפעולה ונסו שוב.',
+ logoutPending:'היציאה לא הושלמה כי יש בקשת כניסה ממתינה. פנו מקום באחסון הדפדפן ונסו לצאת שוב.',
+ logoutChanged:'מצב הכניסה השתנה. לא בוצעה יציאה בבקשה זו. חזרו ל־DoctorCoach ובדקו את החשבון לפני יציאה נוספת.',
+ logoutInterrupted:'לא התקבל אישור יציאה. ייתכן שהחשבון עדיין מחובר. בדקו את החיבור ונסו לצאת שוב.',
+ mismatch:'החשבון המחובר השתנה. חזרו למסך הכניסה כדי להזין את כתובת המייל שלכם.',
+ check:'בדיקת מצב הכניסה',interrupted:'לא התקבל אישור. בדקו את מצב הכניסה לפני ניסיון נוסף. הבדיקה לא תשלח קוד חדש.',
+ pending:'יש קוד פעיל. הזינו את הקוד האחרון שקיבלתם במייל.',noCode:'לא נמצא קוד פעיל לכתובת הזאת. אפשר לבקש קוד חדש.',
  sent:'הקוד נשלח. בדקו את תיבת הדואר וגם את תיקיית הספאם.',failed:'הפעולה לא הושלמה. נסו שוב.',
  invalid:'הקוד שגוי, פג תוקף או כבר נוצל. נסו שוב או בקשו קוד חדש.',limited:'בוצעו יותר מדי ניסיונות. המתינו לפני בקשת קוד נוסף.',unavailable:'שירות הכניסה אינו זמין כרגע. נסו שוב בעוד זמן קצר.',session:'תוקף הכניסה הסתיים. היכנסו שוב כדי להמשיך.',
  new:'זו הפעם הראשונה שלי ב־DoctorCoach',create:'יצירת החשבון החדש שלי',newConfirm:'אין לי חשבון DoctorCoach קודם ואני רוצה ליצור חשבון חדש ונפרד.',newWarning:'חשבון חדש לא יכלול תוכנית או היסטוריה מהחשבון הקיים. אם השתמשתם בעבר ב־DoctorCoach, בחרו בחיבור החשבון הקיים.',newClosed:'הרשמה חדשה עדיין אינה זמינה.',
  old:'חיבור חשבון DoctorCoach הקיים שלי',accountTitle:'שומרים על התוכנית וההיסטוריה שלכם',accountNote:'כבר השתמשתם ב־DoctorCoach? בחרו בחשבון הקיים. התאמת כתובת מייל בלבד אינה מספיקה להוכחת בעלות.',
  steps:['נכנסים לחשבון הקיים באפליקציה הישנה.','בודקים אילו חשבונות עומדים לחבר.','מאשרים וממשיכים עם התוכנית וההיסטוריה.'],
  start:'פתיחת החשבון הקיים שלי',notReady:'העברת החשבון עדיין אינה זמינה. החשבון הקיים לא שונה ואפשר להמשיך להשתמש באפליקציה הישנה.',oldApp:'פתיחת אפליקציית DoctorCoach הקיימת',
- review:'בדיקה לפני חיבור החשבונות',existing:'החשבון הקיים',destination:'כתובת המייל לכניסה החדשה',confirm:'אני מזהה את שני החשבונות ומאשר/ת כניסה במייל הזה לחשבון DoctorCoach הקיים שלי.',link:'אישור חיבור החשבון',proofError:'בקשת החיבור אינה תקינה, פג תוקפה או שהיא שייכת לכניסה אחרת. התחילו מחדש דרך החשבון הקיים.',restart:'התחלה מחדש',switchEmail:'כניסה עם מייל אחר',resend:'שליחת קוד חדש',resendWait:'אפשר לבקש קוד נוסף בעוד',seconds:'שניות',
+ review:'בדיקה לפני חיבור החשבונות',existing:'החשבון הקיים',destination:'כתובת המייל לכניסה החדשה',confirm:'אני מזהה את שני החשבונות ומאשר/ת כניסה במייל הזה לחשבון DoctorCoach הקיים שלי.',link:'אישור חיבור החשבון',proofError:'בקשת החיבור אינה תקינה, פג תוקפה או שהיא שייכת לכניסה אחרת. התחילו מחדש דרך החשבון הקיים.',restart:'התחלה מחדש',switchEmail:'כניסה עם מייל אחר',resend:'שליחת קוד חדש',resendWait:'אפשר לבקש קוד נוסף בעוד',second:'שנייה אחת',seconds:'שניות',
  };
  if(isolatedStaging)Object.assign(labels,english?{
  intro:'Isolated test environment. Choose an available sign-in option and use fictional training and health details only.',
@@ -31,37 +218,593 @@ export function authPage({signout,returnTo,english,isolatedStaging=false}:{signo
  accountTitle:'פתיחת חשבון בדיקה',accountNote:'זהו חשבון נפרד מהאפליקציה הקיימת. תוכניות והיסטוריה אינן מועברות.',
  new:'חשבון בדיקה נפרד',create:'יצירת חשבון הבדיקה שלי',newConfirm:'אני רוצה ליצור חשבון בדיקה נפרד ואשתמש בפרטי אימון ובריאות פיקטיביים.',newWarning:'אפשר להשתמש באותה כתובת מייל. ייווצר פרופיל בדיקה נפרד, בלי לחבר נתונים קיימים.'});
  const html=`<!doctype html><html lang="${lang}" dir="${english?'ltr':'rtl'}"><head><meta name="viewport" content="width=device-width, initial-scale=1"><meta charset="utf-8"><title>${labels.title}</title><style nonce="${nonce}">
- :root{color-scheme:light dark;--bg:#0c0c10;--panel:#19191f;--text:#f5f5f7;--muted:#c6c6cf;--line:#555560;--field:#101014;--link:#ff9aa5}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--text);font:17px system-ui;line-height:1.65}main{max-width:540px;margin:5vh auto;padding:28px;background:var(--panel);border:1px solid var(--line);border-radius:18px}h1{font-size:28px;line-height:1.3}h2{font-size:22px}label{display:block;margin:18px 0}input,button{font:inherit;width:100%;padding:14px;border-radius:10px;border:1px solid var(--line);background:var(--field);color:var(--text)}button{cursor:pointer;background:#c91e32;color:#fff;margin:10px 0;min-height:48px}button.secondary{background:var(--field);color:var(--text)}button:disabled{opacity:.55;cursor:default}button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #e5485b;outline-offset:3px}a{color:var(--link)}.checkbox{width:22px;height:22px;vertical-align:middle;margin-inline-end:8px}#message{min-height:1.6em}p,li{color:var(--muted)}li{margin-block:12px}details{margin-block:24px;border-top:1px solid var(--line);padding-top:18px}summary{cursor:pointer;min-height:44px}dt{font-weight:bold}dd{margin:0 0 14px;overflow-wrap:anywhere}footer{margin-top:24px;display:flex;flex-wrap:wrap;gap:18px}.notice{padding:14px;border:1px solid var(--line);border-radius:10px}#resend-state{font-size:15px}@media(prefers-color-scheme:light){:root{--bg:#f4f4f7;--panel:#fff;--text:#17171d;--muted:#4d4d59;--line:#a8a8b2;--field:#fff;--link:#a91528}}@media(max-width:580px){main{margin:16px;padding:22px}}
- </style></head><body><main><img src="/branding/doctorcoach-drc-v1.webp" alt="DoctorCoach" width="80" height="80"><h1>${labels.title}</h1><p id="message" role="status" aria-live="polite" aria-atomic="true"></p>${signout?`<button id="logout">${labels.logout}</button>`:`
- <p id="intro">${labels.intro}</p><section id="social-signin" aria-label="${english?'Google and Apple sign-in':'כניסה באמצעות Google ו־Apple'}"><button type="button" id="oauth-google" class="secondary" disabled aria-describedby="oauth-google-state">${oauthLabels.google}</button><small id="oauth-google-state">${oauthLabels.checking}</small><button type="button" id="oauth-apple" class="secondary" disabled aria-describedby="oauth-apple-state">${oauthLabels.apple}</button><small id="oauth-apple-state">${oauthLabels.checking}</small><p id="oauth-status" role="status" aria-live="polite"></p><p>${oauthLabels.or}</p></section><form id="email-form"><label>${labels.email}<input name="email" type="email" autocomplete="email" dir="ltr" required maxlength="254"></label><button>${labels.send}</button></form>
- <form id="code-form" hidden><label>${labels.code}<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" maxlength="8" dir="ltr" required></label><button>${labels.verify}</button><button type="button" id="resend" class="secondary">${labels.resend}</button><p id="resend-state" role="timer" aria-live="off"></p><button type="button" id="switch-email" class="secondary">${labels.switchEmail}</button></form>
- <section id="account" hidden aria-labelledby="account-title"><h2 id="account-title" tabindex="-1">${labels.accountTitle}</h2><p>${labels.accountNote}</p>${isolatedStaging?'':`<h3>${labels.old}</h3><ol>${labels.steps.map(s=>`<li>${s}</li>`).join('')}</ol><button id="start">${labels.start}</button><p id="not-ready" class="notice" hidden>${labels.notReady} <a href="https://doctorcoach.dr-tamireilam.chatgpt.site/">${labels.oldApp}</a></p>`}<details${isolatedStaging?' open':''}><summary>${labels.new}</summary><p>${labels.newWarning}</p><p id="new-closed" hidden>${labels.newClosed}</p><form id="new-form" hidden><label><input type="checkbox" name="confirmed" required class="checkbox">${labels.newConfirm}</label><button>${labels.create}</button></form></details><button id="account-signout" class="secondary">${labels.switchEmail}</button></section>
+ :root{color-scheme:light dark;--bg:#0c0c10;--panel:#19191f;--text:#f5f5f7;--muted:#c6c6cf;--line:#555560;--field:#101014;--link:#ff9aa5}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--text);font:17px system-ui;line-height:1.65}main{max-width:540px;margin:5vh auto;padding:28px;background:var(--panel);border:1px solid var(--line);border-radius:18px}h1{font-size:28px;line-height:1.3}h2{font-size:22px}label{display:block;margin:18px 0}input,button{font:inherit;width:100%;padding:14px;border-radius:10px;border:1px solid var(--line);background:var(--field);color:var(--text)}button{cursor:pointer;background:#c91e32;color:#fff;margin:10px 0;min-height:48px}button.secondary{background:var(--field);color:var(--text)}button:disabled{opacity:.55;cursor:default}button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #e5485b;outline-offset:3px}a{color:var(--link)}.checkbox{width:22px;height:22px;vertical-align:middle;margin-inline-end:8px}#message{min-height:1.6em}p,li{color:var(--muted)}li{margin-block:12px}details{margin-block:24px;border-top:1px solid var(--line);padding-top:18px}summary{cursor:pointer;min-height:44px}dt{font-weight:bold}dd{margin:0 0 14px}dd,#registration-email{overflow-wrap:anywhere}footer{margin-top:24px;display:flex;flex-wrap:wrap;gap:18px}.notice{padding:14px;border:1px solid var(--line);border-radius:10px}#resend-state{font-size:15px}@media(prefers-color-scheme:light){:root{--bg:#f4f4f7;--panel:#fff;--text:#17171d;--muted:#4d4d59;--line:#a8a8b2;--field:#fff;--link:#a91528}}@media(max-width:580px){main{margin:16px;padding:22px}}
+ </style></head><body><main><img src="/branding/doctorcoach-drc-v1.webp" alt="DoctorCoach" width="80" height="80"><h1>${labels.title}</h1><p id="message" role="status" aria-live="polite" aria-atomic="true"></p>${signout?`<button id="logout">${labels.logout}</button>
+ <button id="server-logout" hidden type="button" class="secondary" aria-describedby="message">${english?'Sign out on the server':'יציאה דרך השרת'}</button>`:`
+ <button id="retry-signin" hidden type="button" class="secondary" aria-describedby="message">${english?'Could not check sign-in. Try again':'בדיקת הכניסה נכשלה. נסו שוב'}</button>
+ <button id="return-signin" hidden type="button" class="secondary" aria-describedby="message">${english?'Back to sign-in':'חזרה לכניסה'}</button>
+ <p id="intro">${labels.intro}</p><section id="social-signin" aria-label="${english?'Google and Apple sign-in':'כניסה באמצעות Google ו־Apple'}"><button type="button" id="oauth-google" class="secondary" disabled aria-describedby="oauth-google-state">${oauthLabels.google}</button><small id="oauth-google-state">${oauthLabels.checking}</small><button type="button" id="oauth-apple" class="secondary" disabled aria-describedby="oauth-apple-state">${oauthLabels.apple}</button><small id="oauth-apple-state">${oauthLabels.checking}</small><p id="oauth-status" role="status" aria-live="polite"></p><p>${oauthLabels.or}</p></section>
+ <form id="email-form"><label>${labels.email}<input name="email" type="email" autocomplete="email" dir="ltr" required maxlength="254"></label><button>${labels.send}</button></form>
+ <form id="code-form" hidden><p id="code-message" role="status" aria-live="polite" aria-atomic="true"></p><label>${labels.code}<input name="code" aria-describedby="code-message" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" dir="ltr" required></label><button>${labels.verify}</button><button type="button" id="resend" class="secondary">${labels.resend}</button><p id="resend-state" role="timer" aria-live="off"></p><button type="button" id="switch-email" class="secondary">${labels.switchEmail}</button></form>
+ <section id="account" hidden aria-labelledby="account-title"><h2 id="account-title" tabindex="-1">${labels.accountTitle}</h2><p>${labels.accountNote}</p>${isolatedStaging?'':`<h3>${labels.old}</h3><ol>${labels.steps.map(s=>`<li>${s}</li>`).join('')}</ol><button id="start">${labels.start}</button><p id="not-ready" class="notice" hidden>${labels.notReady} <a href="https://doctorcoach.dr-tamireilam.chatgpt.site/">${labels.oldApp}</a></p>`}<details${isolatedStaging?' open':''}><summary>${labels.new}</summary><p>${labels.newWarning}</p><p id="new-closed" hidden>${labels.newClosed}</p><form id="new-form" hidden><p id="registration-email" dir="ltr"></p><label><input type="checkbox" name="confirmed" required class="checkbox">${labels.newConfirm}</label><button>${labels.create}</button></form></details><button id="account-signout" class="secondary">${labels.switchEmail}</button></section>
  <section id="review" hidden aria-labelledby="review-title"><h2 id="review-title" tabindex="-1">${labels.review}</h2><dl><dt>${labels.existing}</dt><dd id="existing-email" dir="ltr"></dd><dt>${labels.destination}</dt><dd id="destination-email" dir="ltr"></dd></dl><form id="link-form"><label><input type="checkbox" name="confirmed" required class="checkbox">${labels.confirm}</label><button>${labels.link}</button></form></section><button id="restart" class="secondary" hidden>${labels.restart}</button>`}
- <footer><a href="${escape(returnTo)}">${labels.cancel}</a><a href="/auth/${signout?'signout':'signin'}?lang=${english?'he':'en'}&amp;return_to=${escape(encodeURIComponent(returnTo))}" lang="${english?'he':'en'}">${english?'עברית':'English'}</a></footer></main><script nonce="${nonce}">
+ <footer><a href="${escape(returnTo)}">${labels.cancel}</a><a href="/auth/${signout?'signout':'signin'}?lang=${english?'he':'en'}&amp;return_to=${escape(encodeURIComponent(returnTo))}" id="signin-language" lang="${english?'he':'en'}">${english?'עברית':'English'}</a></footer></main><script nonce="${nonce}">
  const target=${JSON.stringify(returnTo).replaceAll('<','\\u003c')},labels=${JSON.stringify(labels).replaceAll('<','\\u003c')},oauthLabels=${JSON.stringify(oauthLabels).replaceAll('<','\\u003c')};
+ const logoutContext=${JSON.stringify(logoutContext).replaceAll('<','\\u003c')};
  const el=id=>document.getElementById(id),message=el('message');let locked=false,canRegister=false,linkingReady=false,resendAt=0,email='',incoming='';
  const oauthProviders={google:false,apple:false};
  const fragment=new URLSearchParams(location.hash.slice(1));incoming=${isolatedStaging?"''":"fragment.get('legacy_proof')||''"};if(location.hash)history.replaceState(null,'',location.pathname+location.search);
- async function call(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});if(!r.ok){const e=new Error('request failed');e.status=r.status;e.path=path;throw e;}return r.json();}
- function controls(){document.querySelectorAll('button').forEach(b=>b.disabled=locked);if(el('resend'))el('resend').disabled=locked||Date.now()<resendAt;if(el('start'))el('start').disabled=locked||!linkingReady;for(const provider of ['google','apple'])if(el('oauth-'+provider))el('oauth-'+provider).disabled=locked||!oauthProviders[provider];}
- function tick(){if(el('resend-state'))el('resend-state').textContent=Date.now()<resendAt?labels.resendWait+' '+Math.ceil((resendAt-Date.now())/1000)+' '+labels.seconds:'';controls();}
- async function work(fn){if(locked)return;locked=true;controls();message.textContent='';try{await fn();}catch(e){message.textContent=e.status===429?labels.limited:e.status===503?labels.unavailable:e.path?.includes('/auth/link')?labels.proofError:e.path==='/auth/verify'?labels.invalid:e.status===401?labels.session:labels.failed;if(e.path?.includes('/auth/link')||(e.status===401&&e.path!=='/auth/verify')){if(el('restart'))el('restart').hidden=false;}}finally{locked=false;controls();}}
- async function account(r){if(r.linked){incoming='';location.assign(target);return;}canRegister=r.canRegister===true;linkingReady=r.linkingReady===true;el('email-form').hidden=true;el('code-form').hidden=true;el('intro').hidden=true;if(el('social-signin'))el('social-signin').hidden=true;el('account').hidden=false;if(el('not-ready'))el('not-ready').hidden=linkingReady;el('new-form').hidden=!canRegister;el('new-closed').hidden=canRegister;el('account-title').focus();
- if(incoming){if(incoming.length>8000)throw Object.assign(new Error(),{path:'/auth/link/inspect'});const info=await call('/auth/link/inspect',{proof:incoming});el('existing-email').textContent=info.existingEmail;el('destination-email').textContent=info.signInEmail;el('account').hidden=true;el('review').hidden=false;el('review-title').focus();}}
- function showCode(){el('email-form').hidden=true;el('code-form').hidden=false;el('code-form').querySelector('[name=code]').value='';el('code-form').querySelector('[name=code]').focus();message.textContent=labels.sent;tick();}
- async function send(){await call('/auth/send',{email});resendAt=Date.now()+60000;showCode();}
- el('email-form')?.addEventListener('submit',e=>{e.preventDefault();email=e.target.elements.namedItem('email').value;void work(send);});
- el('code-form')?.addEventListener('submit',e=>{e.preventDefault();void work(async()=>{const field=e.target.elements.namedItem('code'),r=await call('/auth/verify',{code:field.value});field.value='';await account(r);});});
- el('resend')?.addEventListener('click',()=>{if(Date.now()>=resendAt)void work(send);});
- async function loadProviders(){try{const available=await call('/auth/providers',{});for(const provider of ['google','apple']){oauthProviders[provider]=available[provider]===true;el('oauth-'+provider+'-state').textContent=oauthProviders[provider]?'':oauthLabels.pending;}el('oauth-status').textContent=oauthLabels.ready;}catch{for(const provider of ['google','apple'])el('oauth-'+provider+'-state').textContent=oauthLabels.pending;}controls();}
- for(const provider of ['google','apple'])el('oauth-'+provider)?.addEventListener('click',()=>{if(!oauthProviders[provider])return;void work(async()=>{const r=await call('/auth/oauth/start',{provider,returnTo:target,english:${english}});location.assign(r.url);});});
- el('switch-email')?.addEventListener('click',()=>{el('code-form').hidden=true;el('email-form').hidden=false;el('email-form').querySelector('[name=email]').focus();});
- el('new-form')?.addEventListener('submit',e=>{e.preventDefault();if(!e.target.elements.namedItem('confirmed').checked)return;void work(async()=>{try{await account(await call('/auth/register',{confirmed:true}));}catch(error){if(error.status===409){message.textContent=labels.accountNote;el('account-title').focus();}else throw error;}});});
- el('start')?.addEventListener('click',()=>void work(async()=>{const r=await call('/auth/link/start',{});if(!r.handoffUrl)throw Object.assign(new Error(),{status:503});const handoff=new URL(r.handoffUrl);handoff.searchParams.set('lang','${lang}');location.assign(handoff.href);}));
- el('link-form')?.addEventListener('submit',e=>{e.preventDefault();if(!e.target.elements.namedItem('confirmed').checked||!incoming)return;void work(async()=>{await account(await call('/auth/link',{proof:incoming,confirmed:true}));incoming='';});});
- async function logout(){await call('/auth/logout',{});incoming='';location.assign('/auth/signin?lang=${lang}&return_to='+encodeURIComponent(target));}
- el('account-signout')?.addEventListener('click',()=>void work(logout));el('logout')?.addEventListener('click',()=>void work(async()=>{await call('/auth/logout',{});location.assign(target);}));el('restart')?.addEventListener('click',()=>void work(logout));
- ${signout?'':"void loadProviders();setInterval(tick,1000);void work(async()=>{try{await account(await call('/auth/status',{}));}catch(e){if(e.status!==401)throw e;if(incoming)message.textContent=labels.session;const pending=await call('/auth/pending',{});if(pending.pending===true){email=pending.email;resendAt=pending.resendAt;showCode();}else{const issue=new URLSearchParams(location.search).get('oauth_error');if(issue)message.textContent=issue==='cancelled'?oauthLabels.cancelled:oauthLabels.failed;}}});"}
+ async function call(path,body,signal){const r=await fetch(path,{signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});if(!r.ok){const e=new Error('request failed');e.status=r.status;e.path=path;throw e;}return r.json();}
+ // Measure the server's remaining delay on this page's monotonic clock.
+ // Older gateways only return the absolute deadline.
+ const resendClock=()=>globalThis.performance?.now()??Date.now();
+ function restoreResend(pending){
+  const delay=Number.isFinite(pending.resendAfterMs)?pending.resendAfterMs:pending.resendAt-Date.now();
+  resendAt=resendClock()+Math.max(0,Math.min(60000,delay));
+ }
+ function controls(){document.querySelectorAll('button').forEach(b=>b.disabled=locked);if(el('resend'))el('resend').disabled=locked||resendClock()<resendAt;if(el('start'))el('start').disabled=locked||!linkingReady;for(const provider of ['google','apple'])if(el('oauth-'+provider))el('oauth-'+provider).disabled=locked||!oauthProviders[provider];}
+ function tick(){
+  const seconds=Math.ceil((resendAt-resendClock())/1000);
+  if(el('resend-state'))el('resend-state').textContent=seconds>0?labels.resendWait+' '+(seconds===1?labels.second:seconds+' '+labels.seconds):'';
+  controls();
+ }
+ function feedback(text){
+  const form=el('code-form');
+  if(!form||form.hidden){message.textContent=text;return;}
+  const notice=el('code-message');
+  notice.textContent=text;
+  notice.scrollIntoView({block:'nearest'});
+ }
+ async function work(fn){
+  if(locked)return;
+  locked=true;controls();message.textContent='';
+  if(el('code-message'))el('code-message').textContent='';
+  try{await fn();}catch(e){
+   feedback(e.status===429?labels.limited:e.status===503?labels.unavailable:e.path?.includes('/auth/link')?labels.proofError:e.path==='/auth/verify'?labels.invalid:e.status===401?labels.session:labels.failed);
+   if(e.path?.includes('/auth/link')||(e.status===401&&e.path!=='/auth/verify')){if(el('restart'))el('restart').hidden=false;}
+  }finally{locked=false;controls();}
+ }
+ // A delayed Set-Cookie can undo a newer login even after the Worker
+ // accepted the original logout. Never queue a user action for a later session.
+ ${cookieLock}
+ const serverLogout=el('server-logout');
+ function cookieWork(fn,onQuota){
+  return work(()=>{
+   if(serverLogout)serverLogout.hidden=true;
+   return withCookieLock(fn,reason=>{
+    if(reason==='quota'&&onQuota)return onQuota();
+    if(reason==='storage'&&serverLogout){
+     serverLogout.hidden=false;
+     feedback(labels.logoutStorage);
+    }else feedback(reason?labels.authStorage:labels.authBusy);
+    if(message.textContent)message.scrollIntoView({block:'nearest'});
+   });
+  });
+ }
+ let registrationContext='';
+ async function account(r){
+  if(r.linked){incoming='';location.assign(target);return;}
+ try{
+  if(validMarker(r.accountViewId))sessionStorage.setItem(panelKey,r.accountViewId);
+  else sessionStorage.removeItem(panelKey);
+ }catch{/* Reload will require a fresh sign-in. */}
+ setRecovery(false,true);
+ registrationContext=r.registrationContext||'';
+ canRegister=r.canRegister===true&&!!registrationContext&&!!r.email;
+ el('registration-email').textContent=canRegister?r.email:'';
+ el('new-form').elements.namedItem('confirmed').checked=false;
+ linkingReady=r.linkingReady===true;el('email-form').hidden=true;el('code-form').hidden=true;el('intro').hidden=true;if(el('social-signin'))el('social-signin').hidden=true;el('account').hidden=false;if(el('not-ready'))el('not-ready').hidden=linkingReady;el('new-form').hidden=!canRegister;el('new-closed').hidden=canRegister;el('account-title').focus();
+ if(incoming){if(incoming.length>8000)throw Object.assign(new Error(),{path:'/auth/link/inspect'});const info=await timedCall('/auth/link/inspect',{proof:incoming},20000);el('existing-email').textContent=info.existingEmail;el('destination-email').textContent=info.signInEmail;el('account').hidden=true;el('review').hidden=false;el('review-title').focus();}}
+ let challengeContext='',challengeMarker='';
+ // Only remember an opaque view marker in this tab, never an address,
+ // code, cookie or the context used by verify and resend.
+ const resumeKey='dc-email-resume-v1',panelKey='dc-account-view-v1';
+ const validMarker=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+ const recovering=()=>new URLSearchParams(location.search).get('fresh')==='1';
+ function readResumeId(){
+  try{
+   const marker=sessionStorage.getItem(resumeKey);
+   if(validMarker(marker))return marker;
+  }catch{/* Private browsing may disable storage. */}
+  return '';
+ }
+ function rememberRequest(marker){
+  try{
+   if(validMarker(marker))sessionStorage.setItem(resumeKey,marker);
+   else sessionStorage.removeItem(resumeKey);
+  }catch{/* Code entry remains available in the current page. */}
+ }
+ function showCode(context,notice=labels.sent,marker){
+  // A second tab can replace the shared cookies while this tab is in
+  // the mail app. Bind ordinary code forms to their own request too.
+  if(!incoming&&validMarker(marker))setRecovery(true);
+  if(recovering())rememberRequest(marker);
+  challengeContext=context;
+  challengeMarker=validMarker(marker)?marker:'';
+  el('retry-signin').hidden=true;
+  el('email-form').hidden=true;el('code-form').hidden=false;
+  message.textContent='';
+  const field=el('code-form').querySelector('[name=code]');
+  field.value='';field.focus();
+  feedback(notice);tick();
+ }
+ let interruptedPath='';
+ async function timedCall(path,body,timeout){
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),timeout);
+  try{return await call(path,body,controller.signal);}
+  finally{clearTimeout(timer);}
+ }
+ function confirmedChallenge(r){
+  return typeof r?.challengeContext==='string'&&r.challengeContext.trim().length>0;
+ }
+ function hasEmail(r){
+  return typeof r?.email==='string'&&r.email.trim().length>0;
+ }
+ function confirmedPending(r){
+  return r?.pending===true&&confirmedChallenge(r)&&hasEmail(r)&&Number.isFinite(r.resendAt);
+ }
+ function confirmedSession(r){
+  return r?.authenticated===true&&typeof r.linked==='boolean';
+ }
+ async function emailAction(path,body){
+  let replaced=false;
+  try{
+   const receipt=await timedCall(path,body,30000);
+   if(path==='/auth/send'?receipt?.sent===true&&confirmedChallenge(receipt):confirmedSession(receipt))return receipt;
+  }catch(error){
+   replaced=error.status===412;
+   // A gateway error can arrive after the code was sent or consumed.
+   // Preserve definitive client errors such as a wrong code or rate limit.
+   if(error.status&&error.status<500&&!replaced)throw error;
+  }
+  // The server may already have set a challenge or session cookie. Never replay the action.
+  // A stale form did not change the session, so rechecking must not signal a login.
+  if(replaced||(!incoming&&path==='/auth/send')){rememberRequest();setRecovery(true);}
+  interruptedPath=replaced?'/auth/pending':path;
+  challengeContext='';
+  el('code-form').querySelector('[name=code]').value='';
+  el('code-form').hidden=true;
+  el('email-form').hidden=true;
+  message.textContent=replaced?labels.codeChanged:labels.interrupted;
+  const retry=el('retry-signin');
+  retry.textContent=labels.check;
+  retry.hidden=false;
+  retry.scrollIntoView({block:'center'});
+  return null;
+ }
+ async function send(){
+  const receipt=await emailAction('/auth/send',challengeContext?{email,challengeContext}:{email});
+  if(!receipt)return;
+  resendAt=resendClock()+60000;showCode(receipt.challengeContext,labels.sent,receipt.resumeId);
+ }
+ // The browser validates the field at submit. Mobile autofill or a quick
+ // edit can replace it while the cross-tab cookie lock is being acquired.
+ function submitField(event,name,action){
+  event.preventDefault();
+  const field=event.target.elements.namedItem(name),submitted=field.value;
+  void cookieWork(async release=>{
+   if(field.value!==submitted){
+    field.focus();
+    feedback(name==='email'?labels.emailEdited:labels.codeEdited);
+    if(name==='email')message.scrollIntoView({block:'nearest'});
+    return;
+   }
+   field.readOnly=true;
+   try{await action(submitted,release);}
+   finally{field.readOnly=false;}
+  });
+ }
+ el('email-form')?.addEventListener('submit',e=>submitField(e,'email',async value=>{
+  email=value;
+  await send();
+ }));
+ // Validate the full insertion. A native maxlength can silently turn a longer
+ // paste into a valid prefix before this handler sees it.
+ el('code-form')?.addEventListener('input',e=>{
+  const field=e.target;
+  if(field.name!=='code'||e.isComposing)return;
+  const compact=field.value.replace(/[\\s\\u200e\\u200f]/g,'');
+  if(!/^[0-9]+(?:-[0-9]+)*$/.test(compact))return;
+  const digits=compact.replaceAll('-','');
+  if(/^[0-9]{6,8}$/.test(digits)&&digits!==field.value)field.value=digits;
+ });
+ el('code-form')?.addEventListener('submit',e=>submitField(e,'code',async(code,release)=>{
+  if(!challengeContext)return;
+  const receipt=await emailAction('/auth/verify',{code,challengeContext});
+  if(!receipt)return;
+  challengeContext='';
+  el('code-form').querySelector('[name=code]').value='';
+  await release?.();await changedAccount(receipt,'authenticated');
+ }));
+ el('resend')?.addEventListener('click',()=>{if(resendClock()>=resendAt)void cookieWork(send);});
+ async function loadProviders(){
+  let available;
+  try{available=await timedCall('/auth/providers',{},15000);}
+  catch{/* Email remains usable even if provider discovery stalls. */}
+  for(const provider of ['google','apple']){
+   oauthProviders[provider]=available?.[provider]===true;
+   el('oauth-'+provider+'-state').textContent=oauthProviders[provider]?'':available?oauthLabels.pending:oauthLabels.unknown;
+  }
+  el('oauth-status').textContent=available?oauthLabels.ready:oauthLabels.discoveryFailed;
+  controls();
+ }
+ for(const provider of ['google','apple'])el('oauth-'+provider)?.addEventListener('click',()=>{
+  if(!oauthProviders[provider])return;
+  void cookieWork(async release=>{
+   const status=el('oauth-status');
+   status.textContent='';
+   try{
+    const r=await timedCall('/auth/oauth/start',{provider,returnTo:target,english:${english}},15000);
+    const destination=new URL(r.url);
+    if(destination.protocol!=='https:')throw new Error('Invalid sign-in destination');
+    try{sessionStorage.setItem('${oauthLanguageKey}','${lang}');}catch{/* Optional preference. */}
+    await release?.();
+    location.assign(destination.href);
+   }catch(error){
+    status.textContent=error.status===429?labels.limited:error.status===503?labels.unavailable:oauthLabels.failed;
+    status.scrollIntoView({block:'nearest'});
+   }
+  });
+ });
+ el('switch-email')?.addEventListener('click',()=>{
+  rememberRequest();
+  if(!incoming)setRecovery(true);
+  challengeContext='';
+  el('code-form').hidden=true;
+  el('code-form').querySelector('[name=code]').value='';
+  el('code-message').textContent='';
+  el('email-form').hidden=false;
+  el('email-form').querySelector('[name=email]').focus();
+ });
+ // A different tab can own both cookies. Keep only a non-sensitive flag
+ // on this sign-in page and its language link, never on the app destination.
+ function setRecovery(active,panel=false){
+  const search=new URLSearchParams(location.search);
+  const link=el('signin-language');
+  function flags(params){
+   if(active)params.set('fresh','1');
+   else params.delete('fresh');
+   if(panel)params.set('panel','1');
+   else params.delete('panel');
+  }
+  if(link?.href){
+   const next=new URL(link.href);
+   flags(next.searchParams);
+   link.href=next.href;
+  }
+  if(!panel&&search.has('panel')){
+   try{sessionStorage.removeItem(panelKey);}catch{/* Storage is optional. */}
+  }
+  if(active===(search.get('fresh')==='1')&&panel===(search.get('panel')==='1')&&!search.has('oauth_error'))return;
+  search.delete('oauth_error');
+  flags(search);
+  const query=search.toString();
+  history.replaceState(null,'',location.pathname+(query?'?'+query:''));
+ }
+ let pendingRegistration='';
+ function clearAccountPanel(){
+  setRecovery(true);
+  rememberRequest();
+  incoming=registrationContext=pendingRegistration='';
+  canRegister=linkingReady=false;
+  el('new-form').elements.namedItem('confirmed').checked=false;
+  el('link-form').elements.namedItem('confirmed').checked=false;
+  el('registration-email').textContent='';
+  el('existing-email').textContent='';
+  el('destination-email').textContent='';
+  el('account').hidden=el('review').hidden=el('restart').hidden=true;
+ }
+ function showFreshSignIn(){
+  // Never reuse a previous tab's challenge, registration consent or linking proof.
+  clearAccountPanel();
+  email=challengeContext=challengeMarker=interruptedPath='';
+  el('return-signin').hidden=true;
+  el('retry-signin').hidden=true;
+  el('code-form').querySelector('[name=code]').value='';
+  el('code-form').hidden=true;
+  el('social-signin').hidden=false;
+  el('intro').hidden=false;
+  el('email-form').hidden=false;
+  const field=el('email-form').querySelector('[name=email]');
+  field.value='';
+  field.focus();
+ }
+ el('return-signin')?.addEventListener('click',()=>{
+  message.textContent='';
+  showFreshSignIn();
+ });
+ function offerFreshSignIn(text){
+  // The replacement session may still be in use. Do not sign it out or read it.
+  clearAccountPanel();
+  el('social-signin').hidden=true;
+  message.textContent=text;
+  const back=el('return-signin');
+  back.hidden=false;
+  back.scrollIntoView({block:'center'});
+ }
+ function offerRegistrationCheck(){
+  const retry=el('retry-signin');
+  message.textContent=labels.registrationUnknown;
+  retry.textContent=labels.checkRegistration;
+  retry.hidden=false;
+  retry.scrollIntoView({block:'center'});
+ }
+ async function checkRegistration(){
+  el('retry-signin').hidden=true;
+  let session;
+  try{
+   session=await timedCall('/auth/status',{registrationContext:pendingRegistration},20000);
+   if(session?.registrationMatched!==true||session.authenticated!==true||typeof session.linked!=='boolean'||
+      (!session.linked&&session.canRegister&&(!session.email||session.registrationContext!==pendingRegistration))){
+    offerRegistrationCheck();return;
+   }
+  }catch(error){
+   if(error.status!==401&&error.status!==412){offerRegistrationCheck();return;}
+   pendingRegistration='';
+   if(error.status===412)offerFreshSignIn(labels.registrationMismatch);
+   else{
+    showFreshSignIn();
+    message.textContent=labels.session;
+    message.scrollIntoView({block:'nearest'});
+   }
+   return;
+  }
+  pendingRegistration='';
+  if(session.linked)await changedAccount(session,'linked');
+  else await account(session);
+ }
+ el('new-form')?.addEventListener('submit',e=>{
+  e.preventDefault();
+  const consent=e.target.elements.namedItem('confirmed');
+  if(!canRegister||!consent.checked)return;
+  void work(async()=>{
+   try{
+    const receipt=await timedCall('/auth/register',{confirmed:true,registrationContext},20000);
+    await changedAccount(receipt,'linked');
+   }catch(error){
+    consent.checked=false;
+    if(error.status===401||error.status===412||!error.status||error.status>=500){
+     const offer=registrationContext;
+     canRegister=false;
+     registrationContext='';
+     el('registration-email').textContent='';
+     el('account').hidden=true;
+     if(error.status===412)offerFreshSignIn(labels.registrationChanged);
+     else if(error.status===401)offerFreshSignIn(labels.session);
+     else{
+      pendingRegistration=offer;
+      offerRegistrationCheck();
+     }
+    }else if(error.status===409){
+     message.textContent=labels.accountNote;
+     el('account-title').focus();
+    }else throw error;
+   }
+  });
+ });
+ el('start')?.addEventListener('click',()=>void work(async()=>{
+  if(!registrationContext){offerFreshSignIn(labels.mismatch);return;}
+  let r;
+  try{r=await timedCall('/auth/link/start',{registrationContext},20000);}
+  catch(error){
+   if(error.status===401||error.status===412){
+    offerFreshSignIn(error.status===401?labels.session:labels.mismatch);
+    return;
+   }
+   throw error;
+  }
+  if(!r.handoffUrl)throw Object.assign(new Error(),{status:503});
+  const handoff=new URL(r.handoffUrl);
+  handoff.searchParams.set('lang','${lang}');location.assign(handoff.href);
+ }));
+ el('link-form')?.addEventListener('submit',e=>{e.preventDefault();if(!e.target.elements.namedItem('confirmed').checked||!incoming)return;void work(async()=>{await changedAccount(await call('/auth/link',{proof:incoming,confirmed:true}),'linked');incoming='';});});
+ // An accepted code replaces the session even when linking is still pending.
+ // Ordinary startup reads never signal a change.
+ async function changedAccount(receipt,field){
+  if(receipt?.[field]!==true)throw new Error('Account change not confirmed');
+  if(field==='authenticated'){rememberRequest();setRecovery(false);}
+  notifySessionChange('${sessionChangedSignal}');
+  await account(receipt);
+ }
+ ${sessionNotifier}
+ async function logout({release,revokeOnly=false,destination='/auth/signin?lang=${lang}&return_to='+encodeURIComponent(target),switchEmail=false}={}){
+  // A dropped reply cannot confirm sign-out. Only the user may retry.
+  let receipt;
+  if(switchEmail&&!registrationContext){offerFreshSignIn(labels.mismatch);return;}
+  try{receipt=await timedCall(revokeOnly?'/auth/revoke-session':'/auth/logout',switchEmail?{registrationContext}:{logoutContext},20000);}
+  catch(error){
+   if(revokeOnly&&error.status===409){
+    serverLogout.hidden=true;
+    message.textContent=labels.logoutPending;
+    message.scrollIntoView({block:'nearest'});
+    return;
+   }
+   if(error.status===412){
+    if(switchEmail){offerFreshSignIn(labels.mismatch);return;}
+    serverLogout.hidden=true;
+    el('logout').hidden=true;
+    message.textContent=labels.logoutChanged;
+    message.scrollIntoView({block:'nearest'});
+    return;
+   }
+   // A network or HTTP error leaves the session state unknown.
+  }
+  if(receipt?.signedOut!==true){
+   message.textContent=labels.logoutInterrupted;
+   message.scrollIntoView({block:'nearest'});
+   return;
+  }
+  rememberRequest();
+  notifySessionChange('${signoutSignal}');
+  incoming='';
+  await release?.();
+  location.assign(switchEmail||revokeOnly?destination+'&fresh=1':destination);
+ }
+ el('account-signout')?.addEventListener('click',()=>void cookieWork(release=>logout({release,switchEmail:true})));
+ // A failed lease lookup never authorizes cookie writes or an automatic retry.
+ serverLogout?.addEventListener('click',()=>{
+  if(!serverLogout.hidden)void work(()=>logout({revokeOnly:true}));
+ });
+ el('logout')?.addEventListener('click',()=>void cookieWork(
+  release=>logout({release,destination:target}),
+  ()=>logout({revokeOnly:true})
+ ));
+ // A rejected request may predate another tab's login. Restart locally
+ // unless this panel has its own session to revoke.
+ el('restart')?.addEventListener('click',()=>void (registrationContext?cookieWork(release=>logout({release,switchEmail:true})):work(showFreshSignIn)));
+ async function resumeCode(notice=''){
+  const fresh=()=>{
+   showFreshSignIn();
+   if(notice){message.textContent=notice;message.scrollIntoView({block:'nearest'});}
+  };
+  const resumeId=readResumeId();
+  if(!resumeId){fresh();return;}
+  const retry=el('retry-signin'),back=el('return-signin');
+  retry.hidden=back.hidden=el('email-form').hidden=true;
+  let pending;
+  try{
+   pending=await timedCall('/auth/pending',{resumeId},20000);
+   if(pending?.pending===false){fresh();return;}
+   // An incomplete read is retryable. Keep the tab marker until the
+   // gateway confirms expiry or another request.
+   if(pending?.pending!==true||!validMarker(pending.resumeId))throw new Error();
+   if(pending.resumeId!==resumeId){fresh();return;}
+   if(!confirmedPending(pending))throw new Error();
+  }catch{
+   message.textContent=notice?notice+' '+labels.failed:labels.failed;
+   retry.hidden=back.hidden=false;
+   retry.scrollIntoView({block:'center'});
+   return;
+  }
+  email=pending.email;
+  restoreResend(pending);
+  showCode(pending.challengeContext,notice?notice+' '+labels.pending:labels.pending,resumeId);
+ }
+ async function resumeAccount(){
+  // Never fall back to an unscoped session read for a restored account panel.
+  incoming='';
+  setRecovery(false,true);
+  el('email-form').hidden=el('social-signin').hidden=el('retry-signin').hidden=true;
+  let accountViewId;
+  try{accountViewId=sessionStorage.getItem(panelKey);}catch{/* Require fresh sign-in below. */}
+  if(!validMarker(accountViewId)){offerFreshSignIn(labels.mismatch);return;}
+  let session;
+  try{
+   session=await timedCall('/auth/status',{accountViewId},20000);
+   if(!confirmedSession(session)||!hasEmail(session)||session.accountViewId!==accountViewId)throw new Error();
+  }catch(error){
+   if(error.status===401||error.status===412){offerFreshSignIn(error.status===401?labels.session:labels.mismatch);return;}
+   el('retry-signin').hidden=false;
+   el('return-signin').hidden=false;
+   throw error;
+  }
+  el('return-signin').hidden=true;
+  await account(session);
+ }
+ async function restoreSignIn(){
+  if(!interruptedPath&&recovering()){await resumeCode();return;}
+  if(!interruptedPath&&new URLSearchParams(location.search).get('panel')==='1'){await resumeAccount();return;}
+  const retry=el('retry-signin');
+  retry.hidden=true;
+  const controller=new AbortController();
+  // Bound both startup reads, including the response bodies. Never replay a sign-in action.
+  const timer=setTimeout(()=>controller.abort(),20000);
+  const action=interruptedPath;
+  const requestedEmail=email.trim().toLowerCase();
+  // Neither sending a code nor a rejected stale challenge (412) can
+  // sign this tab in. Another session may even have the same email.
+  const pendingOnly=action==='/auth/send'||action==='/auth/pending';
+  // A failed verify may never have reached the server. An unconsumed
+  // request belongs to this form even if another tab already signed in.
+  const checkingCode=action==='/auth/verify'&&!!challengeMarker;
+  let session,pending;
+  try{
+   if(checkingCode){
+    pending=await call('/auth/pending',{resumeId:challengeMarker,email:requestedEmail},controller.signal);
+    if(pending?.pending!==false&&(!confirmedPending(pending)||pending.resumeId!==challengeMarker||pending.email!==requestedEmail)){
+     throw new Error('Unconfirmed verification status');
+    }
+   }
+   if(!pendingOnly&&!pending?.pending){
+    try{
+     session=await call('/auth/status',{},controller.signal);
+     if(!confirmedSession(session)||!hasEmail(session))throw new Error('Unconfirmed session');
+    }catch(error){
+     if(error.status!==401)throw error;
+     if(incoming)message.textContent=labels.session;
+    }
+   }
+   if(!session&&!checkingCode){
+    pending=await call('/auth/pending',pendingOnly?{email:requestedEmail}:{},controller.signal);
+    if(pending?.pending!==false&&!confirmedPending(pending)){
+     throw new Error('Unconfirmed code status');
+    }
+   }
+  }catch(error){
+   retry.hidden=false;
+   retry.scrollIntoView({block:'center'});
+   throw error;
+  }finally{clearTimeout(timer);}
+  interruptedPath='';
+  // Autofill or typing may have started while reading the shared session
+  // or challenge. Keep this tab on the entered address in either case.
+  const restoredEmail=session?.email??(pending?.pending?pending.email:'');
+  if(!action&&restoredEmail){
+   const entered=el('email-form').querySelector('[name=email]').value.trim().toLowerCase();
+   if(entered&&entered!==restoredEmail.trim().toLowerCase()){
+    rememberRequest();
+    if(!incoming)setRecovery(true);
+    feedback(session?labels.otherSession:labels.otherPending);
+    message.scrollIntoView({block:'nearest'});
+    return;
+   }
+  }
+  if(session){
+   if(action&&session.email!==requestedEmail){
+    offerFreshSignIn(labels.mismatch);
+    return;
+   }
+   if(action==='/auth/verify')await changedAccount(session,'authenticated');
+   else await account(session);
+   return;
+  }
+  if(pending?.pending===true&&(!action||pending.email===requestedEmail)){
+   email=pending.email;restoreResend(pending);showCode(pending.challengeContext,action?labels.pending:labels.sent,pending.resumeId);
+  }else if(action){
+   const field=el('email-form').querySelector('[name=email]');
+   el('email-form').hidden=false;
+   field.value=email;field.focus();
+   message.textContent=labels.noCode;
+  }
+ }
+ function initializeSignIn(){
+  const issue=new URLSearchParams(location.search).get('oauth_error');
+  // After email verification retires the provider cookie, the callback
+  // has no locale. Restore only this tab's language, never its old destination.
+  if(issue){
+   try{
+    const previous=sessionStorage.getItem('${oauthLanguageKey}');
+    sessionStorage.removeItem('${oauthLanguageKey}');
+    if(issue==='missing'&&previous==='en'&&'${lang}'!=='en'){
+     location.replace('/auth/signin?lang=en&oauth_error=failed');
+     return;
+    }
+   }catch{/* The default error page remains usable without storage. */}
+  }
+  el('retry-signin').addEventListener('click',()=>void work(pendingRegistration?checkRegistration:restoreSignIn));
+  void loadProviders();
+  setInterval(tick,1000);
+  // A canceled or failed provider flow did not sign this tab in.
+  // Resume only its own email request, never a shared session.
+  if(issue||recovering()){
+   setRecovery(true);
+   incoming='';
+  }
+  if(issue)void work(()=>resumeCode(issue==='cancelled'?oauthLabels.cancelled:oauthLabels.failed));
+  else void work(restoreSignIn);
+ }
+ if(el('retry-signin'))initializeSignIn();
  </script></body></html>`;
  return new Response(html,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':`default-src 'none'; img-src 'self'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,'X-Content-Type-Options':'nosniff'}});
 }

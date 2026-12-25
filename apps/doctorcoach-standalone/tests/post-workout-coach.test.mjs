@@ -57,3 +57,17 @@ test('effort feedback compares only saved working repetitions with actual and pe
  const f=postWorkoutFeedback(workout({items:[rpe,rir,timed,warmup,noTarget,missing],plannedSets:9,completedSets:7}),[],now);
  assert.deepEqual(f.effortComparison,{above:1,matched:1,below:1,total:3});
 });
+test('home retains only the recent workout and day being edited across new reports',()=>{
+ const first=workout({id:'first',finishedAt:'2026-11-28T14:00:00Z'});
+ const second=workout({id:'second',finishedAt:'2026-11-29T14:00:00Z'});
+ const editing={id:first.id,day:'2026-11-29'};
+ const updated={...first,followup:{day:editing.day,pain:0}};
+ assert.deepEqual(recentWorkoutFollowup([second,first],now,editing),{session:first,day:editing.day,count:2});
+ assert.deepEqual(recentWorkoutFollowup([second,updated],now,editing),{session:updated,day:editing.day,count:2});
+ assert.equal(recentWorkoutFollowup([second,updated],now).session.id,second.id);
+ assert.equal(recentWorkoutFollowup([updated],now,{...editing,day:'2026-11-30'}),null);
+ assert.equal(recentWorkoutFollowup([updated],now,{...editing,id:'other'}),null);
+ assert.equal(recentWorkoutFollowup([{...updated,status:'cancelled'}],now,editing),null);
+ assert.equal(recentWorkoutFollowup([updated],'2026-12-06T12:00:00Z',editing),null);
+ assert.equal(recentWorkoutFollowup([first],'2026-11-28T18:00:00Z',editing),null);
+});

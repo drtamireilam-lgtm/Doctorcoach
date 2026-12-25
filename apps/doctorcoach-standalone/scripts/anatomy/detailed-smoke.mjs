@@ -14,13 +14,17 @@ const evidence=resolve(process.env.ANATOMY_EVIDENCE_DIR??'/tmp/dc-anatomy-eviden
 const source=root.replaceAll('\\','/');
 await writeFile(join(fixture,'index.html'),'<html><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="/main.tsx"></script></html>');
 await writeFile(join(fixture,'main.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {AnatomyModelViewer} from '/@fs/${source}/components/anatomy-model-viewer.tsx';import {anatomyModels} from '/@fs/${source}/lib/anatomy-models.ts';const language=new URLSearchParams(location.search).get('lang')||'en';createRoot(document.getElementById('root')).render(<AnatomyModelViewer model={anatomyModels.find(m=>m.id==='detailed')} language={language} autoOpen onExercise={id=>document.body.dataset.exercise=id} onMuscle={id=>document.body.dataset.muscle=id}/>);`);
-const server=await createServer({configFile:false,root:fixture,publicDir:resolve('public'),plugins:[react()],resolve:{alias:{react:resolve('node_modules/react'),'react-dom':resolve('node_modules/react-dom')}},server:{host:'127.0.0.1',port:37858,strictPort:true,fs:{allow:[root,fixture]}}});
+const server=await createServer({configFile:false,root:fixture,publicDir:resolve('public'),plugins:[react()],resolve:{alias:{react:resolve('node_modules/react'),'react-dom':resolve('node_modules/react-dom')}},server:{host:'127.0.0.1',port:37858,strictPort:false,fs:{allow:[root,fixture]}}});
 await server.listen();let browser;const errors=[],checks=[];
 try{
+ // The preferred port can already be in use on a shared runner.
+ const address=server.httpServer.address();
+ assert.ok(address&&typeof address==='object'&&address.address==='127.0.0.1');
+ const origin='http://127.0.0.1:'+address.port;
  browser=await chromium.launch({executablePath:process.env.ANATOMY_CHROMIUM||undefined,headless:true,args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
  for(const lang of ['en','he'])for(const width of [320,390,430,768]){
   const page=await browser.newPage({viewport:{width,height:900},isMobile:width<768,hasTouch:width<768});page.setDefaultTimeout(60000);page.on('pageerror',e=>errors.push(e.message));
-  await page.goto('http://127.0.0.1:37858/?lang='+lang);const viewer=page.locator('[data-model-id="detailed"]');
+  await page.goto(origin+'/?lang='+lang);const viewer=page.locator('[data-model-id="detailed"]');
   const ready=viewer.getByRole('button',{name:lang==='he'?'מבט קדמי':'Front view',exact:true});await ready.waitFor();await page.waitForFunction(()=>!document.querySelector('[aria-label="Camera"] button,[aria-label="מצלמה"] button')?.disabled,{},{timeout:90000});
   assert.equal(await viewer.getByRole('button',{name:lang==='he'?'שרירים':'Muscles',exact:true}).count(),1);
   const picker=viewer.getByRole('combobox',{name:lang==='he'?'בחירת מבנה':'Select structure',exact:true});assert.equal(await picker.locator('option').count(),635);

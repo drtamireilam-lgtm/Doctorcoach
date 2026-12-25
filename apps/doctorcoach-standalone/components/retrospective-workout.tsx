@@ -1,12 +1,19 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
 import type { TrainingController } from "../hooks/use-training";
-import { defaultPrescription, type PlanItem } from "../lib/training";
+import type { PlanItem } from "../lib/training";
 import type {
   RetrospectiveDraft,
-  RetrospectiveExercise,
   RetrospectiveSet,
 } from "../lib/retrospective-workout";
+import {
+  prepareRetrospectiveDraft,
+  retrospectiveFields,
+  type EditableDraft,
+  type EditableExercise,
+  type EditableSet,
+} from "../lib/retrospective-editor";
+import { loadCommaHint } from "../lib/load-units";
 import { cardioActivities } from "../lib/cardio";
 import { exercises } from "../lib/content";
 import { workoutDayId, workoutDayLabel } from "../lib/workout-days";
@@ -45,14 +52,24 @@ const empty = (): RetrospectiveDraft => ({
   note: "",
   exercises: [],
 });
-async function api<T>(method: string, body?: unknown, sessionId?: string): Promise<T> {
+class AccountChanged extends Error {}
+
+async function api<T>(ownerId: string, method: string, body?: unknown, sessionId?: string): Promise<T> {
   const response = await fetch("/api/training/retrospective" + (sessionId ? `?session=${encodeURIComponent(sessionId)}` : ""), {
     method,
     cache: "no-store",
-    headers: body ? { "Content-Type": "application/json" } : undefined,
+    headers: {
+      "X-DC-Training-Owner": encodeURIComponent(ownerId),
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(20000),
   });
+  if (
+    response.status === 401 ||
+    response.redirected ||
+    (response.ok && response.headers.get("X-DC-Training-Owner") !== encodeURIComponent(ownerId))
+  ) throw new AccountChanged();
   const data = (await response.json()) as T & { error?: string; code?: string };
   if (!response.ok)
     throw Object.assign(
@@ -61,19 +78,24 @@ async function api<T>(method: string, body?: unknown, sessionId?: string): Promi
     );
   return data;
 }
+type EditorProps = {
+  controller: Pick<TrainingController, "auth" | "refresh">;
+  ownerId: string;
+  sessionId?: string;
+};
+
 function RetrospectiveWorkoutEditor({
   controller,
+  ownerId,
   sessionId,
-}: {
-  controller: Pick<TrainingController, "auth" | "refresh">;
-  sessionId?: string;
-}) {
+  onAccountChanged,
+}: EditorProps & { onAccountChanged: () => void }) {
   const en = useLanguage().language === "en",
     t = (he: string, eng: string) => (en ? eng : he),
     id = useId();
   const [open, setOpen] = useState(false),
     [context, setContext] = useState<Context | null>(null),
-    [draft, setDraft] = useState<RetrospectiveDraft | null>(null),
+    [draft, setDraft] = useState<EditableDraft | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
@@ -102,7 +124,7 @@ function RetrospectiveWorkoutEditor({
     setBusy(true);
     setError("");
     try {
-      const data = await api<Context>("GET", undefined, sessionId);
+      const data = await api<Context>(ownerId, "GET", undefined, sessionId);
       setContext(data);
       if (preserve) {
         setMessage(
@@ -124,6 +146,7 @@ function RetrospectiveWorkoutEditor({
       );
       dirty.current = false;
     } catch (e) {
+      if (e instanceof AccountChanged) return onAccountChanged();
       setError(
         en
           ? "Your changes were not saved. Review the current program or reload the saved draft, then try again."
@@ -134,7 +157,7 @@ function RetrospectiveWorkoutEditor({
       lock.current = false;
     }
   }
-  function change(patch: Partial<RetrospectiveDraft>) {
+  function change(patch: Partial<EditableDraft>) {
     setDraft((old) =>
       old
         ? {
@@ -149,7 +172,7 @@ function RetrospectiveWorkoutEditor({
     setSaved(false);
     setMessage("");
   }
-  function rowChange(index: number, patch: Partial<RetrospectiveExercise>) {
+  function rowChange(index: number, patch: Partial<EditableExercise>) {
     if (draft)
       change({
         exercises: draft.exercises.map((e, n) =>
@@ -160,7 +183,7 @@ function RetrospectiveWorkoutEditor({
   function setChange(
     row: number,
     index: number,
-    patch: Partial<RetrospectiveSet>,
+    patch: Partial<EditableSet>,
   ) {
     if (draft)
       rowChange(row, {
@@ -211,16 +234,43 @@ function RetrospectiveWorkoutEditor({
   }
   async function save(complete: boolean) {
     if (!draft || lock.current) return;
+    const prepared = prepareRetrospectiveDraft(draft, context?.plan);
+    if (prepared.field === "durationMinutes" || prepared.field === "before" || prepared.field === "after") {
+      const field = prepared.field;
+      const input = document.getElementById(`${id}-${field}`);
+      const details = input?.closest("details");
+      if (details) details.open = true;
+      setError(field === "durationMinutes"
+        ? t("הזינו משך של 1–1440 דקות או השאירו ריק.", "Enter 1–1440 minutes or leave the duration blank.")
+        : t("הזינו כאב בין 0 ל־10 או השאירו ריק.", "Enter pain from 0 to 10 or leave it blank."));
+      input?.focus();
+      return;
+    }
+    if (prepared.field) {
+      const { row, index, field } = prepared;
+      const label = draft.exercises[row].name + " · " + t("סט", "Set") + " " + (index + 1);
+      const { max } = retrospectiveFields(draft.exercises[row], context?.plan ?? []);
+      const hint = "ambiguousComma" in prepared ? loadCommaHint(en)
+        : field === "amount"
+        ? t(`הזינו מספר שלם בין 1 ל־${max} או השאירו ריק.`, `Enter a whole number from 1 to ${max} or leave the amount blank.`)
+        : field === "weight"
+          ? t("הזינו משקל בין 0 ל־1000 ק״ג או השאירו ריק.", "Enter 0–1000 kg or leave the weight blank.")
+          : t("הזינו RPE בין 1 ל־10 בקפיצות של חצי או השאירו ריק.", "Enter RPE from 1 to 10 in half steps or leave it blank.");
+      setError(label + " · " + hint);
+      document.getElementById(`${id}-${row}-${index}-${field}`)?.focus();
+      return;
+    }
+    const { payload } = prepared;
     lock.current = true;
     setBusy(true);
     setError("");
     setMessage("");
     try {
       if (complete) {
-        const result = await api<{version:number}>(sessionId ? "PATCH" : "POST", draft);
+        const result = await api<{ version: number }>(ownerId, sessionId ? "PATCH" : "POST", payload);
         dirty.current = false;
         setSaved(false);
-        setDraft(sessionId ? {...draft, version: result.version} : empty());
+        setDraft(sessionId ? {...payload, version: result.version} : empty());
         const refreshed = await controller.refresh();
         setMessage(
           sessionId ? t("התיקון נשמר. הגרסה הקודמת נשמרה ביומן השינויים.", "Correction saved. The previous version is retained in the audit history.") : refreshed
@@ -234,8 +284,8 @@ function RetrospectiveWorkoutEditor({
               ),
         );
       } else {
-        const result = await api<{ version: number }>("PUT", draft);
-        setDraft({ ...draft, version: result.version });
+        const result = await api<{ version: number }>(ownerId, "PUT", payload);
+        setDraft({ ...payload, version: result.version });
         dirty.current = false;
         setSaved(true);
         setMessage(
@@ -246,6 +296,7 @@ function RetrospectiveWorkoutEditor({
         );
       }
     } catch (e) {
+      if (e instanceof AccountChanged) return onAccountChanged();
       const code = (e as Error & { code?: string }).code;
       const timeErrors: Record<string, string> = {
         invalid_workout_time: "Choose a valid workout time.",
@@ -417,18 +468,13 @@ function RetrospectiveWorkoutEditor({
                         "Duration in minutes — if known",
                       )}
                       <input
-                        type="number"
-                        min={1}
-                        max={1440}
+                        id={`${id}-durationMinutes`}
+                        type="text"
+                        inputMode="decimal"
+                        dir="ltr"
+                        autoComplete="off"
                         value={draft.durationMinutes ?? ""}
-                        onChange={(e) =>
-                          change({
-                            durationMinutes:
-                              e.target.value === ""
-                                ? null
-                                : Number(e.target.value),
-                          })
-                        }
+                        onChange={(e) => change({ durationMinutes: e.target.value })}
                       />
                     </label>
                   </div>
@@ -514,18 +560,7 @@ function RetrospectiveWorkoutEditor({
                   )}
                   <div className="care-stack">
                     {draft.exercises.map((row, r) => {
-                      const original = context.plan.find(
-                          (i) =>
-                            (i.occurrenceId ??
-                              `${workoutDayId(i)}:${i.exerciseId}`) ===
-                            row.sourceOccurrenceId,
-                        ),
-                        unit =
-                          original?.exerciseId === row.exerciseId
-                            ? original.unit
-                            : row.exerciseId
-                              ? defaultPrescription(row.exerciseId).unit
-                              : "reps";
+                      const { original, unit } = retrospectiveFields(row, context.plan);
                       return (
                         <section
                           className="care-form retrospective-exercise"
@@ -643,28 +678,14 @@ function RetrospectiveWorkoutEditor({
                                       : t("חזרות", "Reps")}
                                   <input
                                     aria-label={`${t("כמות בסט", "Amount in set")} ${n + 1} · ${row.name}`}
-                                    type="number"
+                                    id={`${id}-${r}-${n}-amount`}
+                                    type="text"
                                     inputMode="numeric"
-                                    min={1}
-                                    max={
-                                      row.exerciseId?.startsWith("cardio:")
-                                        ? 86400
-                                        : unit === "seconds"
-                                          ? 3600
-                                          : unit === "minutes"
-                                            ? 180
-                                            : 100
-                                    }
+                                    dir="ltr"
+                                    autoComplete="off"
                                     value={s.amount ?? ""}
                                     placeholder="—"
-                                    onChange={(e) =>
-                                      setChange(r, n, {
-                                        amount:
-                                          e.target.value === ""
-                                            ? null
-                                            : Number(e.target.value),
-                                      })
-                                    }
+                                    onChange={(e) => setChange(r, n, { amount: e.target.value })}
                                   />
                                 </label>
                                 {!row.exerciseId?.startsWith("cardio:") && (
@@ -678,20 +699,14 @@ function RetrospectiveWorkoutEditor({
                                       : t("משקל ק״ג", "Weight kg")}
                                     <input
                                       aria-label={`${t("משקל בסט", "Weight in set")} ${n + 1} · ${row.name}`}
-                                      type="number"
+                                      id={`${id}-${r}-${n}-weight`}
+                                      type="text"
                                       inputMode="decimal"
-                                      min={0}
-                                      max={1000}
-                                      step="any"
+                                      dir="ltr"
                                       value={s.weight ?? ""}
                                       placeholder="—"
                                       onChange={(e) =>
-                                        setChange(r, n, {
-                                          weight:
-                                            e.target.value === ""
-                                              ? null
-                                              : Number(e.target.value),
-                                        })
+                                        setChange(r, n, { weight: e.target.value })
                                       }
                                     />
                                   </label>
@@ -700,20 +715,14 @@ function RetrospectiveWorkoutEditor({
                                   RPE
                                   <input
                                     aria-label={`RPE ${n + 1} · ${row.name}`}
-                                    type="number"
+                                    id={`${id}-${r}-${n}-actualRpe`}
+                                    type="text"
                                     inputMode="decimal"
-                                    min={1}
-                                    max={10}
-                                    step={0.5}
+                                    dir="ltr"
                                     value={s.actualRpe ?? ""}
                                     placeholder="—"
                                     onChange={(e) =>
-                                      setChange(r, n, {
-                                        actualRpe:
-                                          e.target.value === ""
-                                            ? null
-                                            : Number(e.target.value),
-                                      })
+                                      setChange(r, n, { actualRpe: e.target.value })
                                     }
                                   />
                                 </label>
@@ -810,18 +819,13 @@ function RetrospectiveWorkoutEditor({
                             ? t("כאב לפני (0–10)", "Pain before (0–10)")
                             : t("כאב אחרי (0–10)", "Pain after (0–10)")}
                           <input
-                            type="number"
-                            min={0}
-                            max={10}
+                            id={`${id}-${key}`}
+                            type="text"
+                            inputMode="decimal"
+                            dir="ltr"
+                            autoComplete="off"
                             value={draft[key] ?? ""}
-                            onChange={(e) =>
-                              change({
-                                [key]:
-                                  e.target.value === ""
-                                    ? null
-                                    : Number(e.target.value),
-                              })
-                            }
+                            onChange={(e) => change({ [key]: e.target.value })}
                           />
                         </label>
                       ))}
@@ -893,14 +897,35 @@ function RetrospectiveWorkoutEditor({
   );
 }
 
+// Unmount the entire form on identity loss, including unsaved edits and unload listeners.
+function AccountEditor(props: EditorProps) {
+  const [blocked, setBlocked] = useState(false);
+  const en = useLanguage().language === "en";
+  if (!blocked)
+    return <RetrospectiveWorkoutEditor {...props} onAccountChanged={() => setBlocked(true)} />;
+  return (
+    <section className="panel care-stack" data-retro-account-changed>
+      <p role="alert">
+        {en
+          ? "Your account changed or your session expired. Reload and verify your account before continuing."
+          : "החשבון השתנה או שהחיבור פג. טענו מחדש ובדקו באיזה חשבון אתם לפני המשך התיעוד."}
+      </p>
+      <button className="button secondary" type="button" onClick={() => window.location.reload()}>
+        {en ? "Reload" : "טעינה מחדש"}
+      </button>
+    </section>
+  );
+}
+
 export function RetrospectiveWorkout({
   controller,
   sessionId,
 }: {
-  controller: Pick<TrainingController, "auth" | "refresh">;
+  controller: Pick<TrainingController, "auth" | "refresh" | "feed">;
   sessionId?: string;
 }) {
-  return controller.auth === "ready" ? (
-    <RetrospectiveWorkoutEditor controller={controller} sessionId={sessionId} />
+  const ownerId = controller.feed?.ownerId;
+  return controller.auth === "ready" && ownerId ? (
+    <AccountEditor key={JSON.stringify([ownerId, sessionId])} ownerId={ownerId} controller={controller} sessionId={sessionId} />
   ) : null;
 }

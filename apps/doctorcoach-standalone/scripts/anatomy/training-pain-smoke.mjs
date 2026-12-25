@@ -13,15 +13,43 @@ if(!testWidths.length)throw new Error('DC_ANATOMY_WIDTH must be 320, 390, 430 or
 const root=process.cwd(),fixture=await mkdtemp(join(tmpdir(),'dc-training-pain-')),evidence='/tmp/dc-anatomy-evidence/training-pain';await mkdir(evidence,{recursive:true});
 const dialogUtilities=await postcss([tailwind()]).process('@import "tailwindcss" source(none);\n@source "../components/ui/dialog.tsx";',{from:resolve('app/workout-learning-utilities.css')});await writeFile(join(fixture,'dialog-utilities.css'),dialogUtilities.css);
 await writeFile(join(fixture,'index.html'),'<html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;padding:8px;background:#10202b;color:#eaf4fa;font-family:Arial}*{box-sizing:border-box}button,input,select,textarea{min-height:44px;max-width:100%}button{cursor:pointer}label{display:grid;gap:8px}fieldset{min-width:0}p{overflow-wrap:anywhere}</style><div id="root"></div><script type="module" src="/main.tsx"></script></html>');
-await writeFile(join(fixture,'main.tsx'),`import React from 'react';import './dialog-utilities.css';import '/@fs/${root}/app/care.css';import {createRoot} from 'react-dom/client';import {AnatomyPainWorkspace} from '/@fs/${root}/components/anatomy-pain-workspace.tsx';import {WorkoutPainReport} from '/@fs/${root}/components/workout-pain-report.tsx';import {StartButton} from '/@fs/${root}/components/training-workspace.tsx';import {FinishWorkoutDialog} from '/@fs/${root}/components/workout-finish.tsx';import {CompletedMuscleMap} from '/@fs/${root}/components/completed-muscle-map.tsx';import {WorkoutMuscleMap} from '/@fs/${root}/components/workout-muscle-map.tsx';import {AnatomyModelViewer} from '/@fs/${root}/components/anatomy-model-viewer.tsx';import {ExerciseProgramAction} from '/@fs/${root}/components/exercise-program-action.tsx';import {anatomyModels} from '/@fs/${root}/lib/anatomy-models.ts';import {LanguageProvider,useLanguage} from '/@fs/${root}/components/language-provider.tsx';const sid='11111111-1111-4111-8111-111111111111',items=[{exerciseId:'custom-synthetic',occurrenceId:'custom-a',name:'תרגיל אישי סינתטי',customExercise:{name:'תרגיל אישי סינתטי',en:'Synthetic personal exercise'},results:[{done:false,amount:null,weight:null},{done:false,amount:null,weight:null}],workingSets:2,unit:'reps',sets:2},{exerciseId:'custom-synthetic',occurrenceId:'custom-b',name:'תרגיל אישי סינתטי',customExercise:{name:'תרגיל אישי סינתטי',en:'Synthetic personal exercise'},results:[{done:false,amount:null,weight:null},{done:false,amount:null,weight:null}],workingSets:2,unit:'reps',sets:2}];const session={id:sid,items,status:'active',startedAt:new Date().toISOString(),plannedSets:2};const controller={plan:items,access:{mode:'self',canStart:true},workoutPreference:{mode:'fixed'},refresh:async()=>true,auth:'ready',feed:{ownerId:'synthetic-owner',history:[]},busy:false,patch:async()=>null};function Overlay({language}){const [exercise,setExercise]=React.useState('lat-pulldown'),[model,setModel]=React.useState('detailed');return <><button id="overlay-bench" onClick={()=>setExercise('barbell-bench')}>Synthetic bench exercise</button><button id="overlay-shoulder" onClick={()=>setModel('shoulder')}>Synthetic partial shoulder</button><AnatomyModelViewer key={model} language={language} model={anatomyModels.find(m=>m.id===model)} exerciseId={exercise} autoOpen onExercise={()=>{}} onMuscle={()=>{}}/></>}const mapItem=(exerciseId,sets,extra={})=>({exerciseId,sets,reps:8,unit:'reps',weight:40,notes:'',dayId:'1',...extra});const mapPlan=[mapItem('barbell-bench',3,{occurrenceId:'bench-a'}),mapItem('barbell-bench',2,{occurrenceId:'bench-b'}),mapItem('barbell-row',4,{dayId:'2'}),mapItem('barbell-bench',8,{workoutSection:'warmup'}),mapItem('stretch-doorway-chest',4),mapItem('custom-map',2,{customExercise:{name:'תרגיל לא ממופה לבדיקה',en:'Unmapped fixture exercise'}}),mapItem('barbell-bench',21,{occurrenceId:'invalid-dose'})];const mapDays=[{id:'1',label:'A'},{id:'2',label:'B'},{id:'3',label:'C'}];function WorkoutMapFixture(){const [owner,setOwner]=React.useState('first'),[plan,setPlan]=React.useState(mapPlan);return <><label>Unrelated fixture focus<input id="map-unrelated-focus"/></label><button id="map-owner" onClick={()=>{setOwner('second');setPlan([mapItem('lateral-raise',4)]);}}>Synthetic account switch</button><button id="map-edit" onClick={()=>setPlan(old=>old.filter(item=>item.occurrenceId!=='bench-b'))}>Synthetic plan edit</button><WorkoutMuscleMap key={owner} items={plan} days={mapDays} initialDay="1"/></>}const doneItem=(exerciseId,done,sets=3)=>({...mapItem(exerciseId,sets),name:exerciseId,prescription:mapItem(exerciseId,sets),results:Array.from({length:sets},(_,i)=>({done:i<done,amount:8,weight:40}))});const doneSession=(id,date,items)=>({id,status:'completed',version:1,items,startedAt:date+'T10:00:00Z',finishedAt:date+'T11:00:00Z',before:0,after:0,plannedSets:items.reduce((n,i)=>n+i.sets,0),completedSets:items.reduce((n,i)=>n+i.results.filter(r=>r.done).length,0)});const doneHistory=[doneSession('history-a','2026-11-17',[doneItem('barbell-bench',2)]),doneSession('history-b','2026-11-16',[doneItem('barbell-bench',1),doneItem('front-squat',0)])];function CompletedFixture(){const [history,setHistory]=React.useState(doneHistory),[owner,setOwner]=React.useState('history-owner');return <><button id="history-missing" onClick={()=>setHistory(h=>h.map(s=>({...s,version:s.version+1,items:s.items.map(i=>({...i,prescription:undefined}))})))}>Synthetic missing baseline</button><button id="history-owner" onClick={()=>{setOwner('different-owner');setHistory([]);}}>Synthetic history owner change</button><CompletedMuscleMap key={owner} history={history}/></>}function App(){const {language}=useLanguage();const [auth,setAuth]=React.useState('ready');const scopedController={...controller,auth};const [owner,setOwner]=React.useState('synthetic-owner');const mode=new URLSearchParams(location.search).get('mode');return mode==='completedmap'?<CompletedFixture/>:mode==='workoutmap'?<WorkoutMapFixture/>:mode==='multi'?<><div id="multi-first"><WorkoutPainReport controller={scopedController as any} context={{timing:'during',sessionId:sid,exerciseId:'custom-synthetic',occurrenceId:'custom-a',items}}/></div><div id="multi-second"><WorkoutPainReport controller={scopedController as any} context={{timing:'during',sessionId:sid,exerciseId:'custom-synthetic',occurrenceId:'custom-b',items}}/></div></>:mode==='before'?<StartButton controller={scopedController as any} go={()=>{}}/>:mode==='finish'?<FinishWorkoutDialog controller={scopedController as any} session={session as any} onClose={()=>{}} onSaved={()=>{}}/>:mode==='inline'?<><button id="auth-toggle" onClick={()=>setAuth(a=>a==='ready'?'error':'ready')}>Toggle synthetic network error</button><label>Workout draft<input id="workout-draft"/></label><WorkoutPainReport controller={scopedController as any} context={mode==='before'?{timing:'before',exerciseId:'custom-synthetic',items}:{timing:'during',sessionId:sid,exerciseId:'custom-synthetic',occurrenceId:'custom-b',items}}/></>:mode==='overlay'?<Overlay language={language}/>:mode==='program'?<ExerciseProgramAction exerciseId="lat-pulldown" controller={{selectedPlanDay:'1',split:{days:[{id:'1',label:'A'},{id:'2',label:'B'}]},access:{canBuild:true},savePlan:async payload=>{const r=await fetch('/api/test-program',{method:'POST',body:JSON.stringify(payload)});return r.json();}} as any}/>:<><button id="switch-account" onClick={()=>setOwner('synthetic-other')}>Switch account test</button><AnatomyPainWorkspace key={owner} expectedOwner={owner} auth="ready"/></>}createRoot(document.getElementById('root')).render(<React.StrictMode><LanguageProvider><App/></LanguageProvider></React.StrictMode>);`);
+await writeFile(join(fixture,'main.tsx'),`import React from 'react';import './dialog-utilities.css';import '/@fs/${root}/app/care.css';import {createRoot} from 'react-dom/client';import {AnatomyPainWorkspace} from '/@fs/${root}/components/anatomy-pain-workspace.tsx';import {WorkoutPainReport} from '/@fs/${root}/components/workout-pain-report.tsx';import {StartButton} from '/@fs/${root}/components/training-workspace.tsx';import {FinishWorkoutDialog} from '/@fs/${root}/components/workout-finish.tsx';import {CompletedMuscleMap} from '/@fs/${root}/components/completed-muscle-map.tsx';import {WorkoutMuscleMap} from '/@fs/${root}/components/workout-muscle-map.tsx';import {AnatomyModelViewer} from '/@fs/${root}/components/anatomy-model-viewer.tsx';import {ExerciseProgramAction} from '/@fs/${root}/components/exercise-program-action.tsx';import {anatomyModels} from '/@fs/${root}/lib/anatomy-models.ts';import {LanguageProvider,useLanguage} from '/@fs/${root}/components/language-provider.tsx';const sid='11111111-1111-4111-8111-111111111111',items=[{exerciseId:'custom-synthetic',occurrenceId:'custom-a',name:'תרגיל אישי סינתטי',customExercise:{name:'תרגיל אישי סינתטי',en:'Synthetic personal exercise'},results:[{done:false,amount:null,weight:null},{done:false,amount:null,weight:null}],workingSets:2,unit:'reps',sets:2},{exerciseId:'custom-synthetic',occurrenceId:'custom-b',name:'תרגיל אישי סינתטי',customExercise:{name:'תרגיל אישי סינתטי',en:'Synthetic personal exercise'},results:[{done:false,amount:null,weight:null},{done:false,amount:null,weight:null}],workingSets:2,unit:'reps',sets:2}];const session={id:sid,items,status:'active',startedAt:new Date().toISOString(),plannedSets:2};const controller={plan:items,access:{mode:'self',canStart:true},workoutPreference:{mode:'fixed'},refresh:async()=>true,auth:'ready',feed:{ownerId:'synthetic-owner',history:[]},busy:false,patch:async()=>null};function Overlay({language}){const [exercise,setExercise]=React.useState('lat-pulldown'),[model,setModel]=React.useState('detailed');return <><button id="overlay-bench" onClick={()=>setExercise('barbell-bench')}>Synthetic bench exercise</button><button id="overlay-shoulder" onClick={()=>setModel('shoulder')}>Synthetic partial shoulder</button><AnatomyModelViewer key={model} language={language} model={anatomyModels.find(m=>m.id===model)} exerciseId={exercise} autoOpen onExercise={()=>{}} onMuscle={()=>{}}/></>}const mapItem=(exerciseId,sets,extra={})=>({exerciseId,sets,reps:8,unit:'reps',weight:40,notes:'',dayId:'1',...extra});const mapPlan=[mapItem('barbell-bench',3,{occurrenceId:'bench-a'}),mapItem('barbell-bench',2,{occurrenceId:'bench-b'}),mapItem('barbell-row',4,{dayId:'2'}),mapItem('barbell-bench',8,{workoutSection:'warmup'}),mapItem('stretch-doorway-chest',4),mapItem('custom-map',2,{customExercise:{name:'תרגיל לא ממופה לבדיקה',en:'Unmapped fixture exercise'}}),mapItem('barbell-bench',21,{occurrenceId:'invalid-dose'})];const mapDays=[{id:'1',label:'A'},{id:'2',label:'B'},{id:'3',label:'C'}];function WorkoutMapFixture(){const [owner,setOwner]=React.useState('first'),[plan,setPlan]=React.useState(mapPlan);return <><label>Unrelated fixture focus<input id="map-unrelated-focus"/></label><button id="map-owner" onClick={()=>{setOwner('second');setPlan([mapItem('lateral-raise',4)]);}}>Synthetic account switch</button><button id="map-edit" onClick={()=>setPlan(old=>old.filter(item=>item.occurrenceId!=='bench-b'))}>Synthetic plan edit</button><WorkoutMuscleMap key={owner} items={plan} days={mapDays} initialDay="1"/></>}const doneItem=(exerciseId,done,sets=3)=>({...mapItem(exerciseId,sets),name:exerciseId,prescription:mapItem(exerciseId,sets),results:Array.from({length:sets},(_,i)=>({done:i<done,amount:8,weight:40}))});const doneSession=(id,date,items)=>({id,status:'completed',version:1,items,startedAt:date+'T10:00:00Z',finishedAt:date+'T11:00:00Z',before:0,after:0,plannedSets:items.reduce((n,i)=>n+i.sets,0),completedSets:items.reduce((n,i)=>n+i.results.filter(r=>r.done).length,0)});const doneHistory=[doneSession('history-a','2026-11-17',[doneItem('barbell-bench',2)]),doneSession('history-b','2026-11-16',[doneItem('barbell-bench',1),doneItem('front-squat',0)])];function CompletedFixture(){const [history,setHistory]=React.useState(doneHistory),[owner,setOwner]=React.useState('history-owner');return <><button id="history-missing" onClick={()=>setHistory(h=>h.map(s=>({...s,version:s.version+1,items:s.items.map(i=>({...i,prescription:undefined}))})))}>Synthetic missing baseline</button><button id="history-owner" onClick={()=>{setOwner('different-owner');setHistory([]);}}>Synthetic history owner change</button><CompletedMuscleMap key={owner} history={history}/></>}
+function BeforeFixture({controller}){
+ const [busy,setBusy]=React.useState(false);
+ const start=async(_id,before)=>{
+  setBusy(true);
+  await new Promise(resolve=>{window.pendingStart={before,release:resolve};});
+  setBusy(false);
+  return null;
+ };
+ return <StartButton controller={{...controller,busy,start}} go={()=>{}}/>;
+}
+function FinishFixture({controller}){
+ const [draft,setDraft]=React.useState(null);
+ const [phase,setPhase]=React.useState('ready');
+ const patch=async action=>{
+  setPhase('saving');
+  window.finishCalls=(window.finishCalls??0)+1;
+  await new Promise(resolve=>{window.pendingFinish={action,release:resolve};});
+  setPhase('checking');
+  return null;
+ };
+ const refresh=async()=>{setPhase('ready');return true;};
+ return <FinishWorkoutDialog draft={draft} onDraft={setDraft} session={session as any}
+  controller={{...controller,patch,refresh,busy:phase==='saving',checkingFinish:phase==='checking'}}
+  onClose={()=>{}} onSaved={()=>{}}/>;
+}
+function App(){const {language}=useLanguage();const [auth,setAuth]=React.useState('ready');const scopedController={...controller,auth};const [owner,setOwner]=React.useState('synthetic-owner');const mode=new URLSearchParams(location.search).get('mode');return mode==='completedmap'?<CompletedFixture/>:mode==='workoutmap'?<WorkoutMapFixture/>:mode==='multi'?<><div id="multi-first"><WorkoutPainReport controller={scopedController as any} context={{timing:'during',sessionId:sid,exerciseId:'custom-synthetic',occurrenceId:'custom-a',items}}/></div><div id="multi-second"><WorkoutPainReport controller={scopedController as any} context={{timing:'during',sessionId:sid,exerciseId:'custom-synthetic',occurrenceId:'custom-b',items}}/></div></>:mode==='before'?<BeforeFixture controller={scopedController}/>:mode==='finish'?<FinishFixture controller={scopedController}/>:mode==='inline'?<><button id="auth-toggle" onClick={()=>setAuth(a=>a==='ready'?'error':'ready')}>Toggle synthetic network error</button><label>Workout draft<input id="workout-draft"/></label><WorkoutPainReport controller={scopedController as any} context={mode==='before'?{timing:'before',exerciseId:'custom-synthetic',items}:{timing:'during',sessionId:sid,exerciseId:'custom-synthetic',occurrenceId:'custom-b',items}}/></>:mode==='overlay'?<Overlay language={language}/>:mode==='program'?<ExerciseProgramAction exerciseId="lat-pulldown" controller={{selectedPlanDay:'1',split:{days:[{id:'1',label:'A'},{id:'2',label:'B'}]},access:{canBuild:true},savePlan:async payload=>{const r=await fetch('/api/test-program',{method:'POST',body:JSON.stringify(payload)});return r.json();}} as any}/>:<><button id="switch-account" onClick={()=>setOwner('synthetic-other')}>Switch account test</button><AnatomyPainWorkspace key={owner} expectedOwner={owner} auth="ready"/></>}createRoot(document.getElementById('root')).render(<React.StrictMode><LanguageProvider><App/></LanguageProvider></React.StrictMode>);`);
 const server=await createServer({configFile:false,define:{'process.env.NEXT_PUBLIC_DC_ANATOMY_TARGET':JSON.stringify('isolated-staging')},root:fixture,publicDir:resolve('public'),plugins:[react()],resolve:{alias:{'@':root,react:resolve('node_modules/react'),'react-dom':resolve('node_modules/react-dom')}},server:{host:'127.0.0.1',port:37859,strictPort:true,fs:{allow:[root,fixture]}}});await server.listen();let browser,currentPage;const checks=[],errors=[];
 try{browser=await chromium.launch({headless:true,args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
  const layoutPage=await browser.newPage({viewport:{width:320,height:900},isMobile:true,hasTouch:true});layoutPage.on('pageerror',e=>errors.push(e.message));await layoutPage.goto('http://127.0.0.1:37859/?lang=en&mode=workoutmap');await layoutPage.getByRole('button',{name:'Program muscle map',exact:true}).click();await layoutPage.getByRole('button',{name:'Pectoralis major',exact:true}).click();await layoutPage.getByRole('button',{name:'Muscle card and related exercises',exact:true}).click();const layoutDialog=layoutPage.getByRole('dialog');await layoutDialog.waitFor();const layoutBounds=await layoutDialog.evaluate(el=>{const b=el.getBoundingClientRect(),s=getComputedStyle(el);return {left:b.left,right:b.right,viewport:innerWidth,translate:s.translate,transform:s.transform};});assert.ok(layoutBounds.left>=0&&layoutBounds.right<=layoutBounds.viewport+1,'Production Tailwind dialog bounds: '+JSON.stringify(layoutBounds));await layoutDialog.getByRole('button',{name:'Back to map',exact:true}).click();await layoutDialog.waitFor({state:'hidden'});await layoutPage.setViewportSize({width:390,height:900});const probeMap=layoutPage.locator('.workout-muscle-map'),probeCanvas=probeMap.locator('canvas');await probeCanvas.waitFor();await layoutPage.waitForFunction(()=>!document.querySelector('.workout-muscle-map .anatomy-viewer-toolbar button')?.disabled);await probeMap.getByRole('button',{name:'Zoom in',exact:true}).click();const beforeProbe=await sceneImage(probeCanvas);await probeMap.getByRole('button',{name:'Muscle card and related exercises',exact:true}).click();await layoutDialog.waitFor();await layoutDialog.getByRole('button',{name:'Back to map',exact:true}).click();await layoutDialog.waitFor({state:'hidden'});const afterProbe=await sceneImage(probeCanvas);if(!beforeProbe.equals(afterProbe)){await writeFile(join(evidence,'camera-preflight-before.png'),beforeProbe);await writeFile(join(evidence,'camera-preflight-after.png'),afterProbe);}assert.ok(beforeProbe.equals(afterProbe),'preflight camera return image differs; inspect preflight artifacts');console.log('Production Tailwind bounds and camera return passed');await layoutPage.close();
 
  for(const lang of ['he','en'])for(const width of testWidths){
-  console.log('Starting training/pain/learning case',lang,width);const he=lang==='he',page=await browser.newPage({viewport:{width,height:900},isMobile:width<768,hasTouch:width<768});currentPage=page;page.setDefaultTimeout(90000);page.on('pageerror',e=>errors.push(e.message));let records=[],posts=[],failOnce=true,denied=false,ownerId='synthetic-owner';
+  console.log('Starting training/pain/learning case',lang,width);const he=lang==='he',page=await browser.newPage({viewport:{width,height:900},isMobile:width<768,hasTouch:width<768});currentPage=page;page.setDefaultTimeout(90000);
+  page.on('console',message=>{if(message.type()==='error'&&message.text().includes('Encountered two children with the same key'))errors.push(message.text());});
+  page.on('pageerror',e=>errors.push(e.message));let records=[],posts=[],failOnce=true,denied=false,ownerId='synthetic-owner';
   await page.route('**/api/media?kind=demo',route=>route.fulfill({json:{videos:[{id:'published-learning-demo',exerciseId:'barbell-bench',exerciseName:'Bench demonstration',kind:'demo',createdAt:'2026-01-01T12:00:00Z',caption:'Synthetic published demonstration',canDelete:true,published:true,feedback:[],sessionId:null,setIndex:null}],canManageDemo:true}}));await page.route('**/api/media/published-learning-demo',route=>route.fulfill({status:404,json:{error:'Synthetic unavailable media'}}));
-  await page.route('**/api/wellness',route=>route.fulfill({json:{today:'2026-01-02',records:[]}}));
+  await page.route('**/api/wellness',route=>route.fulfill({json:{viewerId:ownerId,ownerId,self:true,today:'2026-01-02',records:[]}}));
   await page.route('**/api/anatomy-pain*',async route=>{if(denied)return route.fulfill({status:401,json:{error:'Sign in'}});if(new URL(route.request().url()).searchParams.has('catalog'))return route.fulfill({json:{ownerId,exercises:[{id:'custom-synthetic',he:'תרגיל אישי סינתטי',en:'Synthetic personal exercise',source:'personal'}]}});if(route.request().method()==='POST'){const p=route.request().postDataJSON();posts.push(p);if(failOnce){failOnce=false;return route.fulfill({status:503,json:{error:'Synthetic unavailable'}});}if(!records.some(r=>r.id===p.id))records.push({id:p.id,data:p.data,createdAt:new Date().toISOString()});}return route.fulfill({json:{ownerId,records}});});
   await page.goto('http://127.0.0.1:37859/?lang='+lang+'#learn?pain=1&exercise=lat-pulldown');const map=page.locator('.anatomy-pain-map');await map.getByRole('button',{name:he?'סימון מרכז המבנה — מיקום משוער':'Mark structure centre — approximate location',exact:true}).waitFor();await page.waitForFunction(()=>!document.querySelector('.anatomy-pain-map button')?.disabled);
   if(width===390){const canvas=map.locator('canvas');await map.getByRole('button',{name:he?'הגדלה':'Zoom in',exact:true}).click();await map.getByRole('button',{name:he?'הזזת המפה →':'Pan map →',exact:true}).click();const b=await canvas.boundingBox();let hit=false;for(const y of [.35,.45,.55]){for(const x of [.45,.5,.55,.6]){await canvas.click({position:{x:b.width*x,y:b.height*y}});if(await canvas.getAttribute('data-pain-marker')==='visible'){hit=true;break;}}if(hit)break;}assert.ok(hit,'raycast places a surface marker after pan/zoom');await canvas.click({position:{x:24,y:24}});assert.equal(await canvas.getAttribute('data-pain-marker'),'visible','outside-model click does not invent or erase a location');}
@@ -33,6 +61,138 @@ try{browser=await chromium.launch({headless:true,args:['--enable-unsafe-swiftsha
   {const original=records[0];records.push({...original,id:'comparison-earlier',data:{...original.data,occurredAt:'2026-01-01T12:00:00Z',intensity:6}},{...original,id:'comparison-after',data:{...original.data,timing:'after',intensity:9}},{...original,id:'comparison-exercise',data:{...original.data,exerciseId:'custom-synthetic',intensity:8}},{...original,id:'comparison-old',data:{...original.data,modelVersion:'previous-model',intensity:2}},{...original,id:'comparison-right',data:{...original.data,side:'right',structureId:'detail-right-soleus',intensity:7}});await page.evaluate(()=>window.dispatchEvent(new Event('focus')));const comparison=page.getByRole('region',{name:he?'השוואת דיווחי כאב':'Compare pain reports',exact:true});await comparison.getByLabel(he?'סינון השוואה לפי תרגיל':'Comparison exercise filter').selectOption('lat-pulldown');await comparison.getByLabel(he?'סינון השוואה לפי הקשר לאימון':'Comparison workout timing filter').selectOption('before');assert.equal(await comparison.locator('tbody tr').count(),2);await comparison.getByText('-6',{exact:true}).waitFor();assert.ok(await comparison.locator('tbody tr').last().innerText().then(text=>text.includes('0/10')));await page.screenshot({path:join(evidence,'comparison-'+lang+'.png'),fullPage:true});}
   assert.ok(await page.evaluate(()=>!JSON.stringify({...localStorage,...sessionStorage}).includes('SYNTHETIC')&&!location.href.includes('NOTE')));assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:join(evidence,`pain-${lang}-${width}.png`),fullPage:true});
   if(width===430){ownerId='synthetic-other';records=[];await page.locator('#switch-account').click();await page.getByText(he?'אין דיווחים שמורים.':'No saved reports.',{exact:true}).waitFor();assert.equal(await page.getByText('SYNTHETIC PRIVATE NOTE',{exact:true}).count(),0);}if(width===390){denied=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.getByText(he?'יש להתחבר כדי לשמור ולצפות בדיווחים.':'Sign in to save and view reports.',{exact:true}).waitFor();assert.equal(await page.getByText('SYNTHETIC PRIVATE NOTE',{exact:true}).count(),0);denied=false;}
+  if(width===390){
+   await page.reload();
+   const note=page.locator('.anatomy-pain-fieldset textarea');
+   const history=page.getByRole('region',{name:he?'היסטוריית דיווחי כאב':'Pain report history',exact:true});
+   const retry=page.getByRole('button',{name:he?'ניסיון נוסף':'Retry',exact:true});
+   await history.waitFor();
+   // History can confirm a write on focus before its POST response reaches the form.
+   await page.evaluate(()=>{
+    const fetch=window.fetch.bind(window);
+    window.heldReports=[];
+    window.fetch=async(url,init)=>{
+     const response=await fetch(url,init);
+     if(url!=='/api/anatomy-pain'||init?.method!=='POST')return response;
+     const body=await response.text();
+     if(window.heldReports.length===1)window.fetch=fetch;
+     return new Promise(resolve=>window.heldReports.push(()=>resolve(new Response(body,{status:response.status}))));
+    };
+   });
+   const saveReport=page.getByRole('button',{name:he?'שמירת דיווח כאב':'Save pain report',exact:true});
+   const startCount=posts.length;
+   await markCentre(map,he);
+   await note.fill('SYNTHETIC FIRST');
+   await saveReport.click();
+   await page.waitForFunction(()=>window.heldReports.length===1,null,{timeout:5000});
+   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+   await page.getByText(he?'הדיווח אומת בהיסטוריה ונשמר.':'Report confirmed in history and saved.',{exact:true}).waitFor();
+   await markCentre(map,he);
+   await note.fill('SYNTHETIC SECOND');
+   await saveReport.click();
+   await page.waitForFunction(()=>window.heldReports.length===2,null,{timeout:5000});
+   await page.evaluate(async()=>{
+    window.heldReports[0]();
+    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+   });
+   assert.equal(await note.inputValue(),'SYNTHETIC SECOND');
+   assert.ok(await note.isDisabled(),'the late response must not unlock a newer save');
+   await page.evaluate(()=>window.heldReports[1]());
+   await history.getByText('SYNTHETIC SECOND',{exact:true}).waitFor();
+   assert.equal(await history.getByText('SYNTHETIC FIRST',{exact:true}).count(),1);
+   assert.equal(await note.inputValue(),'');
+   assert.equal(posts.length,startCount+2);
+   assert.notEqual(posts.at(-2).id,posts.at(-1).id);
+   console.log('PASS pain history confirmation before delayed POST',lang);
+   // Reverse the response order. A pre-save history snapshot arrives after the POST.
+   {
+    let releaseRead,allowWrite,reads=0;
+    const heldRead=new Promise(resolve=>{releaseRead=resolve;});
+    const snapshotTaken=new Promise(resolve=>{allowWrite=resolve;});
+    const race=async route=>{
+     if(route.request().method()==='POST'){
+      await awaitSignal(snapshotTaken,'focus did not read history');
+      return route.fallback();
+     }
+     if(++reads!==1)return route.fallback();
+     const snapshot=records.slice();
+     allowWrite();
+     await awaitSignal(heldRead,'save did not resolve during focus');
+     return route.fulfill({json:{ownerId,records:snapshot}});
+    };
+    await markCentre(map,he);
+    await note.fill('SYNTHETIC SAVED DURING REFRESH');
+    await page.route('**/api/anatomy-pain',race);
+    const writing=page.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith('/api/anatomy-pain'));
+    await saveReport.click();
+    await writing;
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    // The form stays hidden until access is revalidated by the read.
+    const saved=page.locator('article').getByText('SYNTHETIC SAVED DURING REFRESH',{exact:true});
+    await saved.waitFor({state:'attached',timeout:5000});
+    assert.equal(await saved.isVisible(),false);
+    const row=records.at(-1);
+    records.push({...row,id:'synthetic-parallel',data:{...row.data,notes:'SYNTHETIC OTHER TAB'}});
+    releaseRead();
+    await history.getByText('SYNTHETIC OTHER TAB',{exact:true}).waitFor({timeout:10000});
+    assert.equal(await saved.count(),1);
+    assert.equal(posts.length,startCount+3,'refresh must never replay the write');
+    assert.equal(reads,2,'only one follow-up read');
+    await page.unroute('**/api/anatomy-pain',race);
+    console.log('PASS late pre-save pain history refresh',lang);
+   }
+   await markCentre(map,he);
+   await note.fill('SYNTHETIC DRAFT');
+   // The server sends a denial status, but never finishes the response body.
+   await page.evaluate(()=>{
+    const fetch=window.fetch.bind(window);
+    window.deniedSaves=0;
+    window.fetch=(url,init)=>{
+     if(url==='/api/anatomy-pain'&&init?.method==='POST'){
+      window.deniedSaves++;
+      return Promise.resolve(new Response(new ReadableStream(),{status:403}));
+     }
+     return fetch(url,init);
+    };
+   });
+   await page.getByRole('button',{name:he?'שמירת דיווח כאב':'Save pain report',exact:true}).click();
+   await retry.waitFor({timeout:5000});
+   assert.equal(await history.count(),0);
+   assert.equal(await note.count(),0);
+   // A successful history request alone must not reopen a denied catalog.
+   await page.evaluate(()=>{
+    const fetch=window.fetch.bind(window);
+    window.catalogDenials=0;
+    window.fetch=(url,init)=>{
+     if(url==='/api/anatomy-pain?catalog=1'&&window.catalogDenials<2){
+      window.catalogDenials++;
+      return Promise.resolve(new Response(null,{status:403}));
+     }
+     return fetch(url,init);
+    };
+   });
+   for(const count of [1,2]){
+    await retry.click();
+    await page.waitForFunction(n=>window.catalogDenials===n,count,{timeout:5000});
+    await retry.waitFor({timeout:5000});
+    assert.equal(await history.count(),0);
+    assert.equal(await note.count(),0);
+   }
+   await retry.click();
+   await history.waitFor();
+   assert.equal(await note.inputValue(),'SYNTHETIC DRAFT');
+   assert.equal(await page.evaluate(()=>window.deniedSaves),1);
+   await page.evaluate(()=>{
+    const fetch=window.fetch.bind(window);
+    window.fetch=(url,init)=>url==='/api/anatomy-pain'&&init?.method==='GET'
+     ?Promise.resolve(new Response(new ReadableStream(),{status:401})):fetch(url,init);
+    window.dispatchEvent(new Event('focus'));
+   });
+   await page.getByText(he?'יש להתחבר כדי לשמור ולצפות בדיווחים.':'Sign in to save and view reports.',{exact:true}).waitFor({timeout:5000});
+   assert.equal(await note.count(),0);
+   assert.equal(await history.count(),0);
+   console.log('PASS pain denial, repeated catalog refusal and same-owner recovery',lang);
+  }
   {
    records=[];posts=[];failOnce=false;ownerId='synthetic-owner';
    await page.goto('http://127.0.0.1:37859/?lang='+lang+'&mode=inline');await page.locator('#workout-draft').fill('37.5');
@@ -44,8 +204,53 @@ try{browser=await chromium.launch({headless:true,args:['--enable-unsafe-swiftsha
    await page.getByRole('button',{name:he?'שמירת דיווח כאב':'Save pain report',exact:true}).click();await page.getByText(he?'הדיווח נשמר בחשבון שלך.':'Report saved to your account.',{exact:true}).waitFor();assert.equal(posts.at(-1).data.setIndex,1);await page.getByText(he?'משויך לאימון · סט עבודה בזמן הדיווח 2':'Linked to a workout · Working set at report time 2',{exact:true}).waitFor();
    assert.equal(posts.at(-1).data.sessionId,'11111111-1111-4111-8111-111111111111');assert.equal(posts.at(-1).data.occurrenceId,'custom-b');assert.equal(posts.at(-1).data.timing,'during');
    await page.getByRole('button',{name:he?'סגירת מפת הכאב וחזרה לאימון':'Close pain map and return to workout',exact:true}).click();assert.equal(await page.locator('#workout-draft').inputValue(),'37.5');assert.ok(!page.url().includes('custom-synthetic'));
-   await page.goto('http://127.0.0.1:37859/?lang='+lang+'&mode=before');await page.getByRole('button',{name:he?'התחלת אימון':'Start workout',exact:true}).click();const beforeScore=page.getByRole('slider');await beforeScore.press('End');const scoreValue=await beforeScore.getAttribute('aria-valuenow');await page.getByRole('button',{name:he?'סימון כאב לפני האימון — רשות':'Mark pain before workout — optional',exact:true}).click();await page.getByLabel(he?'תרגיל קשור — רשות':'Related exercise — optional',{exact:false}).selectOption('custom-synthetic');await markCentre(page.locator('.anatomy-pain-map'),he);await page.getByRole('button',{name:he?'שמירת דיווח כאב':'Save pain report',exact:true}).click();await page.getByText(he?'הדיווח נשמר בחשבון שלך.':'Report saved to your account.',{exact:true}).waitFor();assert.equal(posts.at(-1).data.timing,'before');assert.equal(posts.at(-1).data.sessionId,undefined);assert.equal(await beforeScore.getAttribute('aria-valuenow'),scoreValue);
+   await page.goto('http://127.0.0.1:37859/?lang='+lang+'&mode=before');await page.getByRole('button',{name:he?'התחלת אימון':'Start workout',exact:true}).click();const beforeScore=page.getByRole('slider');await beforeScore.press('End');const scoreValue=await beforeScore.getAttribute('aria-valuenow');
+   // Delay the reply. A late touch must not change the displayed score
+   // or begin an unsent report that the start dialog would discard.
+   const scoreRoot=page.locator('.score-input [data-slot="slider"]');
+   const painSection=page.locator('.workout-pain-report');
+   // This fixture only builds Tailwind utilities for the dialog.
+   await page.addStyleTag({content:'.score-input [data-slot="slider"]{display:flex;width:100%;height:44px;touch-action:none}'});
+   assert.equal(scoreValue,'10');
+   await page.getByRole('dialog').locator('button.primary.wide').click();
+   await page.waitForFunction(()=>window.pendingStart&&document.querySelector('button.primary.wide:disabled'));
+   assert.equal(await scoreRoot.evaluate(el=>el.hasAttribute('data-disabled')),true);
+   assert.equal(await page.evaluate(()=>window.pendingStart.before),Number(scoreValue));
+   assert.equal(await painSection.evaluate(el=>el.inert),true);
+   if(width<768)await scoreRoot.tap({force:true});
+   else await scoreRoot.click({force:true});
+   assert.equal(await beforeScore.getAttribute('aria-valuenow'),scoreValue);
+   await page.evaluate(()=>window.pendingStart.release());
+   await page.locator('.score-input [data-slot="slider"]:not([data-disabled])').waitFor();
+   assert.equal(await painSection.evaluate(el=>el.inert),false);
+   await beforeScore.press('Home');
+   assert.equal(await beforeScore.getAttribute('aria-valuenow'),'0');
+   await beforeScore.press('End');
+   await page.getByRole('button',{name:he?'סימון כאב לפני האימון — רשות':'Mark pain before workout — optional',exact:true}).click();await page.getByLabel(he?'תרגיל קשור — רשות':'Related exercise — optional',{exact:false}).selectOption('custom-synthetic');await markCentre(page.locator('.anatomy-pain-map'),he);await page.getByRole('button',{name:he?'שמירת דיווח כאב':'Save pain report',exact:true}).click();await page.getByText(he?'הדיווח נשמר בחשבון שלך.':'Report saved to your account.',{exact:true}).waitFor();assert.equal(posts.at(-1).data.timing,'before');assert.equal(posts.at(-1).data.sessionId,undefined);assert.equal(await beforeScore.getAttribute('aria-valuenow'),scoreValue);
    await page.goto('http://127.0.0.1:37859/?lang='+lang+'&mode=finish');const finishNote=page.locator('form textarea');await finishNote.fill('SYNTHETIC FINISH DRAFT');
+   // A delayed finish can close the dialog without another discard prompt.
+   // Keep the map locked through a lost reply until the active workout is verified.
+   const finishForm=page.locator('form').filter({has:page.locator('textarea')});
+   await finishForm.locator('input[required]').fill('3');
+   await finishForm.locator('button[type="submit"]').click();
+   await page.waitForFunction(()=>window.pendingFinish&&document.querySelector('form textarea')?.disabled);
+   const report=page.locator('.workout-pain-report');
+   const verifyLocked=async()=>{
+    assert.equal(await report.evaluate(el=>el.inert),true);
+    assert.equal(await report.locator('button').first().isDisabled(),true);
+    await finishForm.dispatchEvent('submit',{cancelable:true,bubbles:true});
+    assert.equal(await page.evaluate(()=>window.finishCalls),1);
+   };
+   await verifyLocked();
+   assert.equal(await page.evaluate(()=>window.pendingFinish.action.after),3);
+   await page.evaluate(()=>window.pendingFinish.release());
+   const checkHistory=page.locator('[data-check-finish]');
+   await checkHistory.waitFor();
+   await verifyLocked();
+   await checkHistory.click();
+   await checkHistory.waitFor({state:'hidden'});
+   assert.equal(await report.evaluate(el=>el.inert),false);
+   assert.equal(await finishForm.locator('input[required]').inputValue(),'3');
    await page.getByRole('button',{name:he?'סימון כאב אחרי האימון — רשות':'Mark pain after workout — optional',exact:true}).click();
    await page.getByLabel(he?'תרגיל קשור — רשות':'Related exercise — optional',{exact:false}).selectOption('custom-synthetic');
    assert.equal(await page.getByLabel(he?'הופעת התרגיל באימון':'Exercise occurrence in workout',{exact:false}).inputValue(),'','repeated exercise requires an explicit occurrence');

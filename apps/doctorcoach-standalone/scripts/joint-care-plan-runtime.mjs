@@ -50,11 +50,11 @@ try{
   for(const a of [owner,diet])assert.ok(!(await a.json(s)).items.some(x=>x.id===id));
  }
  const observationId=randomUUID(),visitId=randomUUID(),day=todayIsrael();
- await patient.json('/api/wellness',{id:observationId,kind:'nutritionObservation',day,version:0,data:{testName:'SYNTHETIC observed test',unit:'mg/dL',value:10.25}});
+ await patient.json('/api/wellness',{expectedViewerId:patient.id,id:observationId,kind:'nutritionObservation',day,version:0,data:{testName:'SYNTHETIC observed test',unit:'mg/dL',value:10.25}});
  const nutritionFile='/api/wellness?client='+patient.id;
  assert.ok((await diet.json(nutritionFile)).records.some(x=>x.id===observationId));
  assert.ok(!(await owner.json(nutritionFile)).records.some(x=>x.id===observationId));
- await diet.json('/api/wellness',{id:visitId,clientId:patient.id,kind:'nutritionVisit',day,version:0,data:{summary:'SYNTHETIC visit',recommendations:'SYNTHETIC documented discussion'}});
+ await diet.json('/api/wellness',{expectedViewerId:diet.id,id:visitId,clientId:patient.id,kind:'nutritionVisit',day,version:0,data:{summary:'SYNTHETIC visit',recommendations:'SYNTHETIC documented discussion'}});
  assert.ok((await patient.json('/api/wellness')).records.some(x=>x.id===visitId));
  assert.ok(!(await owner.json(nutritionFile)).records.some(x=>x.id===visitId));
   const path='/api/condition-pathways',pathStaff=path+'?client='+patient.id,pathId=randomUUID(),checkinId=randomUUID();

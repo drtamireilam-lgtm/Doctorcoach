@@ -1,7 +1,7 @@
 import type {PlanItem} from './training.ts';
 import type {CustomExercise} from './custom-exercise-types.ts';
 import {normalizeImportExerciseName} from './exercise-matching.ts';
-import {TrainingError,isRecord,parseRpe} from './training.ts';
+import {TrainingError,isRecord,parseRpe,repRangeForSet} from './training.ts';
 export type ImportMatchingState='MATCHED'|'NEEDS_REVIEW'|'CUSTOM_EXERCISE';
 export type ImportSource={originalName:string;normalizedName:string;matchingStatus:ImportMatchingState;matchedLibraryId:string|null;workoutSection:string;order:number;sheet:string;row:number;fileName?:string;fileSha256?:string;sourceRow:string[];raw:{rest?:string;sets:string;reps:string;weight:string;rpe:string;notes:string;equipment:string};warnings:string[];repsBySet?:{min:number;max:number}[];rpeRange?:[number,number]};
 export const programScopedId=(id:string)=>/^import-[a-f0-9]{16}$/.test(id);
@@ -50,7 +50,12 @@ export function importRpe(value:string,sets:number):{targetRpe:number|null;targe
 
 /** Immutable source data never becomes an active dose again after an editor override. */
 export function programDosePatch(item:PlanItem,patch:Partial<PlanItem>):Partial<PlanItem>{
- return item.setReps&&(['sets','reps','repsMax','unit'] as const).some(key=>patch[key]!==undefined&&patch[key]!==item[key])?{...patch,setReps:undefined}:patch;
+ if(!item.setReps)return patch;
+ if((['reps','repsMax','unit'] as const).some(key=>patch[key]!==undefined&&patch[key]!==item[key]))return {...patch,setReps:undefined};
+ const {sets}=patch;
+ if(sets===undefined||sets===item.sets||!Number.isInteger(sets)||sets<1||sets>20)return patch;
+ // Keep active ranges only. New sets inherit the current exercise default.
+ return {...patch,setReps:Array.from({length:sets},(_,i)=>repRangeForSet(item,i))};
 }
 export function parseSetReps(raw:unknown,sets:number,unit:unknown):{min:number;max:number}[]|undefined{
  if(raw==null)return undefined;if(unit!=='reps'||!Array.isArray(raw)||raw.length!==sets||raw.length>20)throw new TrainingError('חזרות לכל סט אינן תואמות למינון.');

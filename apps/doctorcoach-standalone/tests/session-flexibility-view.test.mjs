@@ -26,4 +26,12 @@ for(const language of ['he','en'])test(`session controls dispatch exact occurren
  controller.feed.active.planMode='coached';assert.equal(render().filter(n=>n.type==='button').length,2);
  const prescribed=exports.SessionPrescription({item});assert.equal(nodes(prescribed).find(n=>n.type==='summary').props.children,language==='en'?'Original prescription':'המרשם המקורי');
  assert.equal(nodes(prescribed).find(n=>n.type===originalDose)?.props.item,item.prescription,'Original dose must use the complete shared range/unit/load/effort formatter');
+ let reviews=0;
+ const hold=nodes(exports.ExerciseEditReview({item,controller:{...controller,exerciseReview:()=> 'pain',refresh:()=>reviews++}}));
+ assert.match(hold.find(n=>n.props?.role==='alert').props.children,language==='en'?/pain report.*load was left unchanged/:/דיווח כאב.*המשקל נשאר ללא שינוי/);
+ const review=hold.find(n=>n.type==='button');
+ assert.equal(review.props.children,language==='en'?'Review edits':'בדיקת העריכות');
+ review.props.onClick();
+ assert.equal(reviews,1);
+ assert.equal(calls.length,2);
 });

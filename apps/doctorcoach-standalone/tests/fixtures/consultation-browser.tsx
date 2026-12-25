@@ -16,4 +16,5 @@ import '../../app/apple-premium.css';
 const appearance=themePresets.find(p=>p.appearance.mode==='light')!.appearance;
 document.documentElement.dataset.customTheme='true';document.documentElement.dataset.palette=appearance.palette;
 for(const [key,value] of Object.entries(themeTokens(appearance)))document.documentElement.style.setProperty(key,value);
-createRoot(document.getElementById('root')!).render(<LanguageProvider><main style={{maxWidth:960,margin:'auto',padding:16}}><AppointmentsWorkspace manage/></main></LanguageProvider>);
+const trainee=new URLSearchParams(location.search).has('trainee');
+createRoot(document.getElementById('root')!).render(<LanguageProvider><main style={{maxWidth:960,margin:'auto',padding:16}}><AppointmentsWorkspace manage={!trainee} initialServiceId={trainee?'medical-video':''}/></main></LanguageProvider>);

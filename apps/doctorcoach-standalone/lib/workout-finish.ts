@@ -1,8 +1,8 @@
+import {workoutHistoryBefore} from './workout-order.ts';
 import {performedCardioSeconds,reportedCardioMinutes} from './cardio.ts';
 import {hasTotalLoad,hasExternalResistance} from './load-units.ts';
-import {TrainingError,type TrainingSession,type SessionExercise} from './training.ts';
+import {TrainingError,sameWorkoutSlot,type TrainingSession,type SessionExercise} from './training.ts';
 import {setEstimated1RM} from './set-load.ts';
-import {workoutDayId} from './workout-days.ts';
 import {workoutSection} from './workout-sections.ts';
 export type FinishFeedback={effort:number|null;note:string};
 export function finishFeedback(value:unknown):FinishFeedback|null{
@@ -28,22 +28,22 @@ function metrics(item:SessionExercise){
  return {weight:maxOrNull(weights),reps,estimate:maxOrNull(estimates)};
 }
 function sameWorkoutExercise(current:SessionExercise,prior:SessionExercise){
- return !prior.cardio&&prior.exerciseId===current.exerciseId&&(prior.occurrenceId??`${prior.dayId??'1'}:${prior.exerciseId}`)===(current.occurrenceId??`${current.dayId??'1'}:${current.exerciseId}`)&&prior.unit===current.unit&&workoutDayId(prior)===workoutDayId(current)&&prior.side===current.side&&(prior.load?.basis??'total')===(current.load?.basis??'total')&&workoutSection(prior)==='main'&&prior.results.some(r=>r.done);
+ return !prior.cardio&&sameWorkoutSlot(current,prior)&&prior.results.some(r=>r.done);
 }
 export function workoutFinishSummary(session:TrainingSession,history:TrainingSession[]){
  const completed=session.items.filter(i=>!i.cardio&&i.results.some(s=>s.done));
- const start=Date.parse(session.startedAt);
- const previous=[...history].filter(s=>s.id!==session.id&&s.status==='completed'&&s.planMode===session.planMode&&s.programId===session.programId&&s.finishedAt&&Date.parse(s.finishedAt)<=start).sort((a,b)=>Date.parse(b.finishedAt!)-Date.parse(a.finishedAt!));
+ const matching=workoutHistoryBefore(session,history);
  const comparisons=completed.filter(item=>workoutSection(item)==='main').map(item=>{
-  const matches=previous.flatMap(s=>{const match=s.items.find(i=>sameWorkoutExercise(item,i));return match?[{session:s,metrics:metrics(match)}]:[]});
-  const current=metrics(item),prior=matches[0]?.metrics??null;
+  const {entries,orderUnknown}=matching(i=>sameWorkoutExercise(item,i));
+  const matches=entries.map(e=>metrics(e.item));
+  const current=metrics(item),prior=orderUnknown?null:matches[0]??null;
   const records:WorkoutRecord[]=[];
   for(const metric of ['weight','estimate'] as const){
    if(item.unit!=='reps'||!hasExternalResistance(item))continue;
-   const value=current[metric],previousBest=maxOrNull(matches.flatMap(m=>validAmount(m.metrics[metric])?[m.metrics[metric]]:[]));
+   const value=current[metric],previousBest=maxOrNull(matches.flatMap(m=>validAmount(m[metric])?[m[metric]]:[]));
    if(value!==null&&previousBest!==null&&workoutMetricDifference(value,previousBest)>0)records.push({metric,current:value,previousBest,difference:workoutMetricDifference(value,previousBest)});
   }
-  return {name:item.name,current,prior,previousAt:matches[0]?.session.finishedAt??null,records,assisted:item.exerciseId==='assisted-pull-up'};
+  return {name:item.name,current,prior,orderUnknown,previousAt:prior?entries[0].at:null,records,assisted:item.exerciseId==='assisted-pull-up'};
  });
  const recordCount=comparisons.reduce((sum,row)=>sum+row.records.length,0);
  const comparedExercises=comparisons.filter(row=>row.prior&&(['weight','reps','estimate'] as const).some(key=>row.current[key]!==null&&row.prior![key]!==null)).length;

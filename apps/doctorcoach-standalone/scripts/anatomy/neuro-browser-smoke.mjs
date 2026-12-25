@@ -23,9 +23,28 @@ try{
   await page.locator('[data-neural-graph="cervical"]').waitFor();
   for(const region of ['cervical','brachial','thoracic','lumbar','sacral']){await page.locator('[data-neural-region="'+region+'"]').click();await page.locator('[data-neural-graph="'+region+'"]').waitFor();}
   await page.locator('[data-neural-region="brachial"]').click();await page.locator('[data-neural-graph="brachial"]').waitFor();
+  if(!en){
+   await page.evaluate(()=>{location.hash='#learn?neural=1&plexus=brachial&nerve=radial&muscle=triceps-brachii&side=right';});
+   await page.locator('[data-neural-nerve="radial"][aria-pressed="true"]').waitFor();
+  }
   const atlasNerve=page.locator('[data-neural-nerve="axillary"]');await atlasNerve.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   const atlasTap=await atlasNerve.evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2,scroll:scrollY,hash:location.hash};});await page.touchscreen.tap(atlasTap.x,atlasTap.y);const atlasPopup=page.locator('[data-neural-context-card]');await atlasPopup.waitFor();const atlasAfter=await atlasNerve.evaluate(e=>({scroll:scrollY,y:e.getBoundingClientRect().top+e.getBoundingClientRect().height/2}));assert.ok(Math.abs(atlasAfter.scroll-atlasTap.scroll)<16&&Math.abs(atlasAfter.y-atlasTap.y)<16,'2D nerve selection must retain the tapped element: '+JSON.stringify({atlasTap,atlasAfter}));assert.equal(await page.evaluate(()=>location.hash),atlasTap.hash);
   await atlasPopup.locator('[data-neuro-context-tab="injury"]').click();assert.match(await atlasPopup.innerText(),en?/abduction/:/הרחקת/);await atlasPopup.getByRole('button',{name:en?'Close nerve card':'סגור כרטיס עצב',exact:true}).click();
+  const destination=page.locator(en?'[data-neural-muscle="deltoid"]':'[data-neural-atlas] a[href*="modelNerve="]');
+  const targetHash=await destination.getAttribute('href');
+  await destination.click();await atlasNerve.waitFor({state:'detached'});
+  assert.equal(new URL(page.url()).hash,targetHash);
+  await page.goBack();await atlasNerve.waitFor();
+  assert.equal(await atlasNerve.getAttribute('aria-pressed'),'true','Back must restore the last tapped nerve');
+  assert.equal(await atlasPopup.count(),0);
+  const restored=new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+  assert.equal(restored.get('nerve'),'axillary');
+  if(!en){assert.equal(restored.get('side'),'right');assert.equal(restored.get('muscle'),'triceps-brachii');}
+  await page.goForward();await atlasNerve.waitFor({state:'detached'});
+  assert.equal(new URL(page.url()).hash,targetHash);
+  await page.goBack();await atlasNerve.waitFor();
+  assert.equal(await atlasNerve.getAttribute('aria-pressed'),'true');
+  checks.push(language+' preserves the selected nerve across Back and Forward to '+(en?'the muscle':'the 3D model'));
   await page.locator('[data-neuro-tab="sensory"]').click();const sensory=page.locator('[data-neuro-sensory]');await sensory.waitFor();await sensory.locator('[data-sensory-root="L5"]').click();assert.equal(await sensory.locator('[data-sensory-root="L5"]').getAttribute('aria-pressed'),'true');await sensory.screenshot({path:join(evidence,'sensory-'+language+'.png')});
   await sensory.getByRole('button',{name:en?'Peripheral nerves':'עצבים היקפיים',exact:true}).click();await sensory.locator('select').selectOption('ulnar');assert.ok(await sensory.locator('a[href*="nerve=ulnar"]').count());
   await page.locator('[data-neuro-tab="exam"]').click();const exam=page.locator('[data-neuro-exam]');await exam.waitFor();await exam.locator('[data-myotome="L4"]').click();assert.ok(await exam.locator('a[href*="nerve=deep-fibular"]').count());await exam.screenshot({path:join(evidence,'exam-'+language+'.png')});

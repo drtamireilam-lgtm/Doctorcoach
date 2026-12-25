@@ -65,6 +65,15 @@ export function integratedCareStore(db:D1Database,config:Config={}){
   if(p.action==='create'&&viewer==='patient'){
    if(p.confirmed!==true)throw new TrainingError('נדרש אישור שהפרטים הועתקו ממקור הבדיקה.');const v=parseLabRecord(p,todayIsrael());
    row=await db.prepare(`INSERT INTO medical_lab_records(id,client_id,analyte,day,numeric_value,text_value,unit,source_note,created_at,state) SELECT ?,?,?,?,?,?,?,?,?,'pending' WHERE (${g.sql}) ON CONFLICT DO NOTHING RETURNING id`).bind(id,c,v.analyte,v.day,v.numericValue,v.textValue,v.unit,v.sourceNote,at,...g.args).first();
+   // The original insert may have committed before the phone lost its response.
+   // Match all immutable fields, including nullable numeric/text alternatives.
+   if(!row){
+    row=await db.prepare(`SELECT id FROM medical_lab_records
+      WHERE id=? AND client_id=? AND state IN ('pending','reviewed')
+      AND analyte=? AND day=? AND numeric_value IS ? AND text_value IS ?
+      AND unit=? AND source_note=? AND (${g.sql})`)
+     .bind(id,c,v.analyte,v.day,v.numericValue,v.textValue,v.unit,v.sourceNote,...g.args).first();
+   }
   }else if(p.action==='review'&&viewer==='physician'){
    const v=integerField(p.version,'גרסה',1,1000000),note=textField(p.note,'התייחסות מקצועית',4000,0);if(p.confirmed!==true)throw new TrainingError('נדרש אישור שעיינת בתוצאה ובמקור.');
    row=await db.prepare(`UPDATE medical_lab_records SET state='reviewed',reviewer_id=?,review_note=?,reviewed_at=?,version=version+1 WHERE id=? AND client_id=? AND version=? AND state='pending' AND (${g.sql}) RETURNING id`).bind(u.userId,note,at,id,c,v,...g.args).first();

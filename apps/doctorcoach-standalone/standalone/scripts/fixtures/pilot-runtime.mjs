@@ -42,7 +42,7 @@ export async function pilotRuntime({syntheticDietitian=false}={}){
   console.error('PILOT setup: local schema ready; seeding synthetic identities');
   const providerService=await mf.getWorker('pilot-providers'),providerFetch=providerService.fetch.bind(providerService);
   const providerControl=async(action,body={})=>(await providerFetch('https://pilot-fixture-control/',{method:'POST',body:JSON.stringify({action,...body})})).json();
-  const provider={codeFor:email=>providerControl('code',{email})};
+  const provider={enableSocial:()=>providerControl('enableSocial'),authorize:(email,value)=>providerControl('authorize',{email,value}),codeFor:email=>providerControl('code',{email})};
   const identities={owner:{id:'synthetic-owner',email:'owner@example.test',role:'physician'},coach:{id:'synthetic-coach',email:'coach@example.test',role:'coach'},coachB:{id:'synthetic-coach-b',email:'coach-b@example.test',role:'coach'},a:{id:'synthetic-trainee-a',email:'trainee-a@example.test',role:'trainee'},b:{id:'synthetic-trainee-b',email:'trainee-b@example.test',role:'trainee'},secretary:{id:'synthetic-secretary',email:'secretary@example.test',role:'trainee'}};
   const at=new Date().toISOString();
   for(const [key,p] of Object.entries(identities)){
@@ -73,7 +73,7 @@ export async function pilotRuntime({syntheticDietitian=false}={}){
      for(const c of response.headers.getSetCookie()){const pair=c.split(';')[0],name=pair.split('=')[0];cookies=cookies.split('; ').filter(x=>x&&!x.startsWith(name+'=')).concat(pair).join('; ');}return response;
     },
     async json(url,body,method){const r=await this.request(url,body,method);const value=await r.json();assert.equal(r.status,200,`${key} ${url}: ${JSON.stringify(value)}`);return value;},
-    async login(){await this.json('/auth/send',{email:identity.email});await this.json('/auth/verify',{code:await provider.codeFor(identity.email)});assert.equal((await this.json('/auth/status',{})).authenticated,true);},
+    async login(){const {challengeContext}=await this.json('/auth/send',{email:identity.email});await this.json('/auth/verify',{challengeContext,code:await provider.codeFor(identity.email)});assert.equal((await this.json('/auth/status',{})).authenticated,true);},
    };
   };
   async function resetLocalResendWindow(email){await db.prepare('UPDATE dc_auth_limits SET window_start=? WHERE id=?').bind(Date.now()-60001,'send-email:'+createHash('sha256').update(email).digest('hex')).run();}
@@ -93,6 +93,6 @@ export async function pilotRuntime({syntheticDietitian=false}={}){
    const assets=path.resolve(root,'dist/client'),name=path.resolve(assets,'.'+decodeURIComponent(url.pathname));
    if(name.startsWith(assets+path.sep)){try{if((await stat(name)).isFile())return new Response(await readFile(name),{headers:{'content-type':mime[path.extname(name)]??'application/octet-stream'}});}catch{/* Worker app route. */}}
   }
-  return mf.dispatchFetch(req.url,{method:req.method,headers:Object.fromEntries(req.headers),...(['GET','HEAD'].includes(req.method)?{}:{body:await req.arrayBuffer()})});
+  return mf.dispatchFetch(req.url,{redirect:url.pathname==='/auth/oauth/callback'?'manual':'follow',method:req.method,headers:Object.fromEntries(req.headers),...(['GET','HEAD'].includes(req.method)?{}:{body:await req.arrayBuffer()})});
  }
 }

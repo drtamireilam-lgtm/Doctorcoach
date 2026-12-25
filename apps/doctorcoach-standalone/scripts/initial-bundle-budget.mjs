@@ -15,8 +15,18 @@ export function staticFiles(manifest,entry='app/page.tsx'){
  }
  visit(entry);return [...files].sort();
 }
+// Public deep links must hydrate and open the learning area even when
+// the optional stories and feedback module is still in flight.
+export function checkCommunityIsolation(manifest){
+ const community=Object.values(manifest).find(chunk=>chunk.name==='community-workspace');
+ assert.ok(community?.file,'Expected a separate community workspace chunk');
+ for(const entry of ['app/page.tsx','components/learning-area.tsx']){
+  assert.ok(!staticFiles(manifest,entry).includes(community.file),entry+' blocks on the community workspace');
+ }
+}
 export function measureHomeBundle(root){
  const manifest=JSON.parse(readFileSync(join(root,'.vite/manifest.json'),'utf8'));
+ checkCommunityIsolation(manifest);
  const files=staticFiles(manifest).map(file=>{const bytes=readFileSync(join(root,file));return {file,rawBytes:bytes.length,gzipBytes:gzipSync(bytes,{level:9}).length};});
  return {scope:'Built static home dependency graph; excludes lazy routes, CSS, separate media and network timing',files:files.length,rawBytes:files.reduce((n,f)=>n+f.rawBytes,0),gzipBytes:files.reduce((n,f)=>n+f.gzipBytes,0),chunks:files};
 }

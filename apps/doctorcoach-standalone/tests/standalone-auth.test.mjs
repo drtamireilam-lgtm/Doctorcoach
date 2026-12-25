@@ -25,6 +25,11 @@ async function setup(t){const f=platform(t);f.sql.exec(schema);let time=Date.now
  const api=async(path,body={},cookie='',extras={})=>gateway.handle(new Request(origin+path,{method:'POST',headers:{origin,'Content-Type':'application/json',cookie,...extras},body:JSON.stringify(body)}),async req=>Response.json({user:req.headers.get('oai-authenticated-user-id'),email:req.headers.get('oai-authenticated-user-email')}));
  return {...f,store,provider,gateway,settings,login,legacyProof,api,legacyPrivate,externalPublic,now:()=>time,advance:n=>{time+=n;},refreshes:()=>refreshes,revoked};
 }
+async function startLink(f,session){
+ const cookie=sessionCookie+'='+session.sid;
+ const {registrationContext}=await (await f.api('/auth/status',{},cookie)).json();
+ return f.api('/auth/link/start',{registrationContext},cookie);
+}
 test('fresh start registers distinct owner and personal accounts before reserving the owner; no legacy identity or data is imported',async t=>{
  const f=await setup(t);
  const ownerEmail='fresh-owner@example.test',personalEmail='fresh-personal@example.test';
@@ -74,7 +79,7 @@ test('signed bridge rejects forgery, expired proof, wrong issuer/audience and sw
  const f=await setup(t),r=await f.login('new@example.test');for(const changes of [{iss:'evil'},{aud:'https://evil.test'},{exp:f.now()-1},{iat:f.now()+60000}])await assert.rejects(f.store.link(r.sid,await f.legacyProof(r.sid,'client',client.email,changes),true));await assert.rejects(f.store.link(r.sid,(await f.legacyProof(r.sid))+'x',true));const user=await f.store.register(r.sid);await assert.rejects(f.store.link(r.sid,await f.legacyProof(r.sid),true));assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_legacy_link_receipts').get().n,0,'failed linking must not consume legacy proof');assert.equal((await f.store.current(r.sid)).user.userId,user.userId);
 });
 test('the legacy bridge requires old-runtime login plus a fresh signed external proof and explicit confirmation',async t=>{
- const f=await setup(t),r=await f.login('new@example.test');const current=await f.store.current(r.sid),start=await f.api('/auth/link/start',{},`${sessionCookie}=${r.sid}`),requestProof=(await start.json()).proof;let oldUser=null;const oldOrigin='https://old.example.test';const bridge=legacyLinkBridge({oldOrigin,standaloneOrigin:origin,legacyIssuer,externalPublicKey:f.externalPublic,legacyPrivateKey:f.legacyPrivate,getLegacyUser:async()=>oldUser,now:f.now});const request=()=>new Request(oldOrigin+'/link',{method:'POST',headers:{origin:oldOrigin},body:JSON.stringify({proof:requestProof,confirmed:true})});assert.equal((await bridge(request())).status,401);oldUser=client;const result=await bridge(request());assert.equal(result.status,200);assert.equal((await f.store.link(r.sid,(await result.json()).proof,true)).userId,client.userId);assert.notEqual(current.subject,client.userId);
+ const f=await setup(t),r=await f.login('new@example.test');const current=await f.store.current(r.sid),start=await startLink(f,r),requestProof=(await start.json()).proof;let oldUser=null;const oldOrigin='https://old.example.test';const bridge=legacyLinkBridge({oldOrigin,standaloneOrigin:origin,legacyIssuer,externalPublicKey:f.externalPublic,legacyPrivateKey:f.legacyPrivate,getLegacyUser:async()=>oldUser,now:f.now});const request=()=>new Request(oldOrigin+'/link',{method:'POST',headers:{origin:oldOrigin},body:JSON.stringify({proof:requestProof,confirmed:true})});assert.equal((await bridge(request())).status,401);oldUser=client;const result=await bridge(request());assert.equal(result.status,200);assert.equal((await f.store.link(r.sid,(await result.json()).proof,true)).userId,client.userId);assert.notEqual(current.subject,client.userId);
 });
 test('verified old mapping preserves program, first workout, RPE/RIR recommendations, history and private object ownership',async t=>{
  const f=await setup(t);await f.connect();await f.training.savePlan(client.userId,{...defaultPrescription('goblet'),sets:2,reps:5,weight:100,targetRpe:8,effortScale:'rir'});
@@ -86,8 +91,61 @@ test('verified old mapping preserves program, first workout, RPE/RIR recommendat
  const video=randomUUID();f.sql.prepare("INSERT INTO media_assets(id,owner_id,kind,exercise_id,caption,mime,bytes,object_key,status,published,created_at) VALUES(?,?,'review','goblet','','video/mp4',10,'existing/private/object','ready',0,?)").run(video,user.userId,new Date().toISOString());assert.equal((await f.media.readable(user,video)).object_key,'existing/private/object');await assert.rejects(f.media.readable(strangerUser,video));
  assert.equal((await f.training.getPlan(user.userId))[0].effortScale,'rir');
 });
+for(const replacement of ['second@example.test','first@example.test']){
+ test('stale code form cannot consume another tab’s '+(replacement.startsWith('second')?'sign-in':'resend'),async t=>{
+  const f=await setup(t);
+  const first=await f.api('/auth/send',{email:'first@example.test'});
+  const original=await first.json();
+  f.advance(61000);
+  const second=await f.api('/auth/send',{email:replacement});
+  const cookie=second.headers.get('set-cookie').split(';')[0];
+  const current=await second.json();
+  // Both fake inboxes use the same test value. Only the current form may submit it.
+  for(const challengeContext of [original.challengeContext,undefined]){
+   const refused=await f.api('/auth/verify',{code:'123456',challengeContext},cookie);
+   assert.equal(refused.status,412);
+   assert.equal(refused.headers.get('set-cookie'),null);
+  }
+  assert.equal(f.sql.prepare('SELECT SUM(attempts) n FROM dc_auth_challenges').get().n,0);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_auth_sessions').get().n,0);
+  const restored=await (await f.api('/auth/pending',{},cookie)).json();
+  assert.equal(restored.challengeContext,current.challengeContext);
+  assert.notEqual(current.challengeContext,original.challengeContext);
+  assert.ok(!JSON.stringify(current).includes(cookie.split('=')[1]));
+  const accepted=await f.api('/auth/verify',{code:'123456',challengeContext:restored.challengeContext},cookie);
+  assert.equal(accepted.status,200);
+  assert.equal((await accepted.json()).email,replacement);
+ });
+}
+for(const replacement of ['first@example.test','second@example.test',null]){
+ test('stale resend after '+(replacement??'cookie expiry')+' leaves delivery and the current code untouched',async t=>{
+  const f=await setup(t),email='first@example.test',deliveries=[];
+  const send=f.provider.send;
+  f.provider.send=async address=>{deliveries.push(address);await send(address);};
+  const original=await (await f.api('/auth/send',{email})).json();
+  f.advance(61000);
+  const second=replacement?await f.api('/auth/send',{email:replacement}):null;
+  const cookie=second?second.headers.get('set-cookie').split(';')[0]:'';
+  const current=await second?.json();
+  f.advance(61000);
+  const stale=await f.api('/auth/send',{email,challengeContext:original.challengeContext},cookie);
+  assert.equal(stale.status,412);
+  assert.equal(stale.headers.get('set-cookie'),null);
+  assert.deepEqual(deliveries,replacement?[email,replacement]:[email]);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_auth_challenges').get().n,deliveries.length);
+  if(second){
+   const pending=await (await f.api('/auth/pending',{},cookie)).json();
+   assert.equal(pending.challengeContext,current.challengeContext);
+   assert.equal(pending.email,replacement);
+   const resent=await f.api('/auth/send',{email:replacement,challengeContext:current.challengeContext},cookie);
+   assert.equal(resent.status,200);
+   assert.notEqual((await resent.json()).challengeContext,current.challengeContext);
+   assert.deepEqual(deliveries,[email,replacement,replacement]);
+  }
+ });
+}
 test('sign-in response uses HttpOnly Secure host cookies and does not return provider tokens',async t=>{
- const f=await setup(t),sent=await f.api('/auth/send',{email:'new@example.test'}),c=sent.headers.get('set-cookie').split(';')[0],r=await f.api('/auth/verify',{code:'123456'},c),text=await r.text();assert.equal(r.status,200);assert.match(r.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Strict/);assert.ok(!text.includes('access_token'));assert.ok(!text.includes('refresh_token'));
+ const f=await setup(t),sent=await f.api('/auth/send',{email:'new@example.test'}),c=sent.headers.get('set-cookie').split(';')[0],r=await f.api('/auth/verify',{code:'123456',challengeContext:(await sent.json()).challengeContext},c),text=await r.text();assert.equal(r.status,200);assert.match(r.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Strict/);assert.ok(!text.includes('access_token'));assert.ok(!text.includes('refresh_token'));
  for(const path of ['//evil.test','/\\evil.test','/auth/logout','/signin-with-chatgpt'])assert.equal(safeReturn(path),'/');assert.equal(safeReturn('/#plan'),'/#plan');
 });
 test('session vault refuses tampering and ciphertext transplanted to another session',async()=>{
@@ -128,14 +186,14 @@ test('account-link preview validates both owners without changing mappings or co
 test('guided handoff is disabled until bridge configuration exists; enabled handoff uses fragment only',async t=>{
  const f=await setup(t),r=await f.login('new@example.test'),cookie=`${sessionCookie}=${r.sid}`;
  const status=await (await f.api('/auth/status',{},cookie)).json();assert.equal(status.linkingReady,false);assert.equal(status.canRegister,true);
- assert.equal((await (await f.api('/auth/link/start',{},cookie)).json()).handoffUrl,undefined);
+ assert.equal((await (await f.api('/auth/link/start',{registrationContext:status.registrationContext},cookie)).json()).handoffUrl,undefined);
  const gateway=authGateway(f.db,f.provider,{...f.settings,legacyLinkUrl:'https://old.example.test/account/migrate'});
- const res=await gateway.handle(new Request(origin+'/auth/link/start',{method:'POST',headers:{origin,'Content-Type':'application/json',cookie},body:'{}'}),async()=>new Response());
+ const res=await gateway.handle(new Request(origin+'/auth/link/start',{method:'POST',headers:{origin,'Content-Type':'application/json',cookie},body:JSON.stringify({registrationContext:status.registrationContext})}),async()=>new Response());
  const body=await res.json(),url=new URL(body.handoffUrl);assert.equal(url.origin,'https://old.example.test');assert.equal(url.search,'');assert.equal(new URLSearchParams(url.hash.slice(1)).get('request'),body.proof);
  for(const legacyLinkUrl of ['http://old.example.test/link','https://evil@old.example.test/link','https://old.example.test/link?identity=foo',origin+'/link'])assert.throws(()=>authGateway(f.db,f.provider,{...f.settings,legacyLinkUrl}));
 });
 test('old-runtime inspection signs nothing until explicit confirmation and authenticates the old owner',async t=>{
- const f=await setup(t),r=await f.login('new@example.test'),proof=(await (await f.api('/auth/link/start',{},`${sessionCookie}=${r.sid}`)).json()).proof;
+ const f=await setup(t),r=await f.login('new@example.test'),proof=(await (await startLink(f,r)).json()).proof;
  let oldUser=null;const oldOrigin='https://old.example.test',bridge=legacyLinkBridge({oldOrigin,standaloneOrigin:origin,legacyIssuer,externalPublicKey:f.externalPublic,legacyPrivateKey:f.legacyPrivate,getLegacyUser:async()=>oldUser,now:f.now});
  const request=body=>new Request(oldOrigin+'/account/migrate',{method:'POST',headers:{origin:oldOrigin,'Content-Type':'application/json'},body:JSON.stringify(body)});
  assert.equal((await bridge(request({action:'inspect',proof}))).status,401);oldUser=client;
@@ -188,11 +246,19 @@ test('refresh can resume only the current unconsumed OTP challenge without creat
  const f=await setup(t),sent=await f.api('/auth/send',{email:'resume@example.test'}),challenge=sent.headers.get('set-cookie').split(';')[0];
  const pending=await f.api('/auth/pending',{},challenge);
  assert.equal(pending.status,200);assert.match(pending.headers.get('cache-control'),/no-store/);
- assert.deepEqual(await pending.json(),{pending:true,email:'resume@example.test',resendAt:f.now()+60000});
+ const {challengeContext,resumeId}=await sent.json();
+ assert.deepEqual(await pending.json(),{pending:true,resumeId,challengeContext,email:'resume@example.test',resendAt:f.now()+60000,resendAfterMs:60000});
+ const scoped=async email=>(await f.api('/auth/pending',{email},challenge)).json();
+ for(const wrong of ['other@example.test',null,''])assert.deepEqual(await scoped(wrong),{pending:false});
+ assert.deepEqual(await scoped('resume@example.test'),{pending:true,resumeId,challengeContext,email:'resume@example.test',resendAt:f.now()+60000,resendAfterMs:60000});
+ f.advance(47500);
+ assert.equal((await scoped('resume@example.test')).resendAfterMs,12500);
+ f.advance(12501);
+ assert.equal((await scoped('resume@example.test')).resendAfterMs,0);
  assert.deepEqual(await (await f.api('/auth/pending')).json(),{pending:false});
  assert.deepEqual(await (await f.api('/auth/pending',{},challengeCookie+'=forged')).json(),{pending:false});
  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_auth_sessions').get().n,0);
- await f.api('/auth/verify',{code:'123456'},challenge);
+ await f.api('/auth/verify',{code:'123456',challengeContext},challenge);
  assert.deepEqual(await (await f.api('/auth/pending',{},challenge)).json(),{pending:false});
 });
 test('expired or exhausted OTP challenges cannot restore the code screen',async t=>{
@@ -215,4 +281,230 @@ test('legacy auth redirects and sign-in language switches retain language and sa
  }
  const unsafe=await f.gateway.handle(new Request(origin+'/signin-with-chatgpt?lang=en&return_to=https%3A%2F%2Fevil.test'),next);
  assert.equal(new URL(unsafe.headers.get('location')).searchParams.get('return_to'),'/?lang=en');
+});
+
+test('new-account confirmation belongs to the session that displayed the offer',async t=>{
+ const f=await setup(t);
+ const first=await f.login('first@example.test'),second=await f.login('second@example.test');
+ const cookieFor=session=>sessionCookie+'='+session.sid;
+ const status=async session=>(await f.api('/auth/status',{},cookieFor(session))).json();
+ const offer=await status(first);
+ const register=(session,registrationContext)=>f.api('/auth/register',{confirmed:true,registrationContext},cookieFor(session));
+ assert.equal((await register(second,offer.registrationContext)).status,412);
+ assert.equal((await register(second,undefined)).status,412);
+ assert.equal((await status(second)).linked,false);
+ assert.equal((await status(first)).linked,false);
+ assert.match(offer.registrationContext,/^[a-f0-9]{64}$/);
+ assert.notEqual(offer.registrationContext,(await status(second)).registrationContext);
+ assert.equal((await register(first,offer.registrationContext)).status,200);
+ assert.equal((await status(first)).linked,true);
+ assert.equal((await status(first)).registrationContext,undefined);
+ assert.equal((await status(second)).linked,false);
+});
+
+test('registration recovery checks the original session even after the account exists',async t=>{
+ const f=await setup(t);
+ const original=await f.login('check@example.test');
+ f.advance(61000);
+ const other=await f.login('check@example.test');
+ const call=(session,path,body)=>f.api(path,body,sessionCookie+'='+session.sid);
+ const {registrationContext}=await (await call(original,'/auth/status',{})).json();
+ const check=session=>call(session,'/auth/status',{registrationContext});
+ const pending=await (await check(original)).json();
+ assert.equal(pending.registrationMatched,true);
+ assert.equal(pending.linked,false);
+ assert.equal((await check(other)).status,412);
+ assert.equal((await call(original,'/auth/register',{registrationContext,confirmed:true})).status,200);
+ const linked=await (await check(original)).json();
+ assert.equal(linked.linked,true);
+ assert.equal(linked.registrationMatched,true);
+ assert.equal(linked.registrationContext,undefined);
+ const replaced=await check(other);
+ assert.equal(replaced.status,412);
+ assert.equal(replaced.headers.get('set-cookie'),null);
+ assert.equal((await replaced.json()).email,undefined);
+ assert.equal((await (await call(other,'/auth/status',{})).json()).registrationMatched,undefined);
+});
+
+test('switching email only revokes the session that rendered the account panel',async t=>{
+ const f=await setup(t);
+ const first=await f.login('switch@example.test');
+ f.advance(61000);
+ const other=await f.login('switch@example.test');
+ const call=(session,path,body)=>f.api(path,body,sessionCookie+'='+session.sid);
+ const {registrationContext}=await (await call(first,'/auth/status',{})).json();
+ for(const context of [registrationContext,'',null]){
+  const refused=await call(other,'/auth/logout',{registrationContext:context});
+  assert.equal(refused.status,412);
+  assert.equal(refused.headers.get('set-cookie'),null);
+ }
+ assert.equal(f.revoked.size,0);
+ assert.equal((await call(other,'/auth/status',{})).status,200);
+ const switched=await call(first,'/auth/logout',{registrationContext});
+ assert.deepEqual(await switched.json(),{signedOut:true});
+ // A delayed reply cannot clear cookies issued to another tab in the meantime.
+ assert.equal(switched.headers.get('set-cookie'),null);
+ assert.equal((await call(first,'/auth/status',{})).status,401);
+ assert.equal((await call(other,'/auth/status',{})).status,200);
+ assert.equal(f.revoked.size,1);
+ const explicit=await call(other,'/auth/logout',{});
+ assert.equal(explicit.status,200);
+ assert.match(explicit.headers.get('set-cookie'),/Max-Age=0/i);
+});
+
+test('closed registration still scopes an email switch without enabling signup',async t=>{
+ const f=await setup(t);
+ const session=await f.login('closed@example.test');
+ const gateway=authGateway(f.db,f.provider,{...f.settings,allowNewAccounts:false});
+ const call=(path,body)=>gateway.handle(new Request(origin+path,{
+  method:'POST',headers:{origin,'Content-Type':'application/json',cookie:sessionCookie+'='+session.sid},body:JSON.stringify(body)
+ }),async()=>Response.error());
+ const {registrationContext,canRegister}=await (await call('/auth/status',{})).json();
+ assert.equal(canRegister,false);
+ assert.ok(registrationContext);
+ assert.equal((await call('/auth/register',{registrationContext,confirmed:true})).status,403);
+ assert.equal((await call('/auth/logout',{registrationContext})).status,200);
+ assert.equal((await call('/auth/status',{})).status,401);
+});
+
+test('email switch recovery matches the exact pending request before returning an address',async t=>{
+ const f=await setup(t);
+ const send=async()=>{
+  const r=await f.api('/auth/send',{email:'again@example.test'});
+  return {cookie:r.headers.get('set-cookie').split(';')[0],...await r.json()};
+ };
+ const first=await send();
+ assert.match(first.resumeId,/^[a-f0-9]{64}$/);
+ assert.notEqual(first.resumeId,first.challengeContext);
+ const read=async(cookie,resumeId)=>(await f.api('/auth/pending',{resumeId},cookie)).json();
+ const pending=await read(first.cookie,first.resumeId);
+ assert.equal(pending.pending,true);
+ assert.equal(pending.resumeId,first.resumeId);
+ assert.equal(pending.challengeContext,first.challengeContext);
+ f.advance(61000);
+ const second=await send();
+ assert.notEqual(first.resumeId,second.resumeId);
+ for(const id of [first.resumeId,second.challengeContext,null,'']){
+  assert.deepEqual(await read(second.cookie,id),{pending:false});
+ }
+ assert.deepEqual(await read('',second.resumeId),{pending:false});
+ assert.equal((await read(second.cookie,second.resumeId)).pending,true);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_auth_sessions').get().n,0);
+});
+
+test('account panel reload checks the viewing session before returning identity details',async t=>{
+ const f=await setup(t);
+ const original=await f.login('panel@example.test');
+ f.advance(61000);
+ const sameEmail=await f.login('panel@example.test'),other=await f.login('another@example.test');
+ const call=(session,path,body)=>f.api(path,body,sessionCookie+'='+session.sid);
+ const {accountViewId,registrationContext}=await (await call(original,'/auth/status',{})).json();
+ assert.match(accountViewId,/^[a-f0-9]{64}$/);
+ assert.notEqual(accountViewId,registrationContext);
+ const view=session=>call(session,'/auth/status',{accountViewId});
+ for(const session of [sameEmail,other]){
+  const response=await view(session);
+  assert.equal(response.status,412);
+  assert.equal(response.headers.get('set-cookie'),null);
+  assert.deepEqual(Object.keys(await response.json()),['error']);
+ }
+ for(const path of ['/auth/register','/auth/logout']){
+  assert.equal((await call(original,path,{registrationContext:accountViewId,confirmed:true})).status,412);
+ }
+ assert.equal(f.revoked.size,0);
+ const current=await (await view(original)).json();
+ assert.equal(current.registrationContext,registrationContext);
+ assert.equal(current.accountViewId,accountViewId);
+ assert.equal(current.linked,false);
+ assert.equal((await call(original,'/auth/register',{registrationContext,confirmed:true})).status,200);
+ const linked=await (await view(original)).json();
+ assert.equal(linked.linked,true);
+ assert.equal(linked.accountViewId,accountViewId);
+ assert.equal((await view(sameEmail)).status,412);
+});
+
+test('existing-account handoff requires the session that opened the account panel',async t=>{
+ const f=await setup(t);
+ const original=await f.login('first@example.test'),other=await f.login('other@example.test');
+ f.advance(61000);
+ const again=await f.login('first@example.test');
+ const call=(session,path,body)=>f.api(path,body,sessionCookie+'='+session.sid);
+ const {registrationContext,accountViewId}=await (await call(original,'/auth/status',{})).json();
+ for(const [session,payload] of [[other,{registrationContext}],[again,{registrationContext}],[original,{}],
+    [original,{registrationContext:null}],[original,{registrationContext:accountViewId}]]){
+  const res=await call(session,'/auth/link/start',payload);
+  assert.equal(res.status,412);
+  assert.equal(res.headers.get('set-cookie'),null);
+  const body=await res.json();
+  assert.equal(body.proof,undefined);
+  assert.equal(body.handoffUrl,undefined);
+ }
+ assert.equal((await f.api('/auth/link/start',{registrationContext})).status,401);
+ assert.equal((await call(other,'/auth/status',{})).status,200);
+ assert.equal((await call(original,'/auth/link/start',{registrationContext})).status,200);
+ assert.equal(f.revoked.size,0);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM dc_legacy_link_receipts').get().n,0);
+});
+
+test('stale sign-out preserves a newer session, email code or social login, including on retry',async t=>{
+ const f=await setup(t);
+ const first=await f.login('first@example.test'),other=await f.login('other@example.test');
+ const original=sessionCookie+'='+first.sid,replacement=sessionCookie+'='+other.sid;
+ const page=await f.gateway.handle(new Request(origin+'/auth/signout',{headers:{cookie:original}}),async()=>Response.error());
+ const html=await page.text();
+ assert.ok(!html.includes(first.sid));
+ const logoutContext=html.match(/const logoutContext="([a-f0-9]{64})"/)?.[1];
+ assert.ok(logoutContext);
+ const reject=async cookie=>{
+  const res=await f.api('/auth/logout',{logoutContext},cookie);
+  assert.equal(res.status,412);
+  assert.equal(res.headers.has('set-cookie'),false);
+ };
+ await reject(replacement);
+ await reject(original+'; '+challengeCookie+'=synthetic-code');
+ await reject(original+'; __Host-dc_oauth=synthetic-flow');
+ assert.equal(f.revoked.size,0);
+ const accepted=await f.api('/auth/logout',{logoutContext},original);
+ assert.equal(accepted.status,200);
+ assert.equal(accepted.headers.getSetCookie().length,3);
+ await assert.rejects(f.store.current(first.sid));
+ const retry=await f.api('/auth/logout',{logoutContext});
+ assert.deepEqual(await retry.json(),{signedOut:true});
+ assert.equal(retry.headers.has('set-cookie'),false);
+ await reject(replacement);
+ assert.equal((await f.api('/auth/status',{},replacement)).status,200);
+});
+
+test('quota sign-out revokes only the confirmed session and never returns cookie writes',async t=>{
+ const f=await setup(t);
+ const original=sessionCookie+'='+(await f.login('first@example.test')).sid;
+ const other=sessionCookie+'='+(await f.login('other@example.test')).sid;
+ const path='/auth/revoke-session';
+ const confirmation=async cookie=>{
+  const page=await f.gateway.handle(new Request(origin+'/auth/signout',{headers:{cookie}}),async()=>Response.error());
+  const logoutContext=(await page.text()).match(/const logoutContext="([a-f0-9]{64})"/)?.[1];
+  assert.ok(logoutContext);
+  return {logoutContext};
+ };
+ const check=async (cookie,body,status,headers)=>{
+  const r=await f.api(path,body,cookie,headers);
+  assert.equal(r.headers.has('set-cookie'),false);
+  assert.equal(r.status,status);
+  return r.json();
+ };
+ const body=await confirmation(original);
+ await check(original,body,403,{origin:'https://other.example.test'});
+ await check(original,{},412);
+ await check(other,body,412);
+ await check('',body,412);
+ for(const pending of [challengeCookie+'=code','__Host-dc_oauth=flow']){
+  const cookie=original+'; '+pending;
+  await check(cookie,body,412);
+  await check(cookie,await confirmation(cookie),409);
+ }
+ assert.equal(f.revoked.size,0);
+ assert.deepEqual(await check(original,body,200),{signedOut:true});
+ assert.equal((await f.api('/auth/status',{},original)).status,401);
+ await check(other,body,412);
+ assert.equal((await f.api('/auth/status',{},other)).status,200);
 });

@@ -8,13 +8,13 @@ import {workoutActionState} from '../lib/workout-action-state';
 import {WorkoutActionSnapshot} from './workout-action-snapshot';
 import {useLanguage} from './language-provider';
 
-export function FirstWorkoutGuide({ownerId,session,history,completedWorkouts,busy,dirty,painAvailable,exerciseName}:{ownerId:string;session:TrainingSession;history:TrainingSession[];completedWorkouts:number;busy:boolean;dirty:boolean;painAvailable:boolean;exerciseName?:(item:SessionExercise)=>string}){
+export function FirstWorkoutGuide({ownerId,session,history,completedWorkouts,busy,dirty,painAvailable,selectedStepKg,exerciseName}:{ownerId:string;session:TrainingSession;history:TrainingSession[];completedWorkouts:number;busy:boolean;dirty:boolean;painAvailable:boolean;selectedStepKg?:number;exerciseName?:(item:SessionExercise)=>string}){
  const en=useLanguage().language==='en',t=(he:string,english:string)=>en?english:he,Arrow=en?ArrowRight:ArrowLeft;
  const key='doctorcoach-workout-guide:'+encodeURIComponent(ownerId)+':'+encodeURIComponent(session.id);
  const [visible,setVisible]=useState(()=>{let stored:string|null=null;try{stored=sessionStorage.getItem(key);}catch{}return workoutGuideVisibility(stored,completedWorkouts);});
  const [topicOpen,setTopicOpen]=useState(false);
  const toggle=(value:boolean)=>{setVisible(value);try{sessionStorage.setItem(key,value?'show':'hide');}catch{}};
- const state=workoutActionState(session,history,busy||dirty),target=state.target;
+ const state=workoutActionState(session,history,busy||dirty,selectedStepKg),target=state.target;
  const first=completedWorkouts===0;
  const title=first?t('האימון הראשון שלך','Your first workout'):t('הפעולה הבאה באימון','Your next workout action');
  const amount=target?.item.unit==='seconds'?t('שניות','Seconds'):target?.item.unit==='minutes'?t('דקות','Minutes'):t('חזרות','Reps');

@@ -1,16 +1,23 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 
 // No network access: this transport is the entire synthetic auth service.
 export function syntheticAuthProvider({now=Date.now,code=sequence=>String(100000+sequence),firstExpiry=300}={}){
  const project='https://auth.example.test',identities=new Map(),issuances=new Map(),tokens=new Map(),refreshTokens=new Map(),sessions=new Map();
+ let social=false,grant=null;
  let serial=0,issued=0,refreshCount=0;
  const mint=(session,first=false)=>{
-  const at=Math.floor(now()/1000),token=[{alg:'ES256'},{iss:project+'/auth/v1',sub:session.subject,session_id:session.sid,aud:'authenticated',role:'authenticated',is_anonymous:false,iat:at,exp:at+300,amr:[{method:'otp',timestamp:session.primary}]}].map(v=>Buffer.from(JSON.stringify(v)).toString('base64url')).concat('synthetic-'+(++serial)).join('.');
+  const at=Math.floor(now()/1000),token=[{alg:'ES256'},{iss:project+'/auth/v1',sub:session.subject,session_id:session.sid,aud:'authenticated',role:'authenticated',is_anonymous:false,iat:at,exp:at+300,amr:[{method:session.method??'otp',timestamp:session.primary}]}].map(v=>Buffer.from(JSON.stringify(v)).toString('base64url')).concat('synthetic-'+(++serial)).join('.');
   tokens.set(token,session);const refresh='synthetic-refresh-'+serial;refreshTokens.set(refresh,session);
   return {access_token:token,refresh_token:refresh,expires_in:first?firstExpiry:300};
  };
- const fixture={identities,outage:false,get refreshCount(){return refreshCount;},
+ const fixture={identities,
+  enableSocial(){social=true;},
+  authorize(email,challenge){
+   assert.ok(social&&identities.has(email)&&/^[\w-]{43}$/.test(challenge));
+   grant={email,challenge,code:randomUUID()};return grant.code;
+  },
+  outage:false,get refreshCount(){return refreshCount;},
   // Test-only checkpoint: tokens refer to session IDs so restored logout and
   // refresh state remain shared, rather than becoming independent JSON copies.
   snapshot:()=>({identities:[...identities],issuances:[...issuances],sessions:[...sessions],tokens:[...tokens].map(([token,s])=>[token,s.sid]),refreshTokens:[...refreshTokens].map(([token,s])=>[token,s.sid]),serial,issued,refreshCount,outage:fixture.outage}),
@@ -27,7 +34,7 @@ export function syntheticAuthProvider({now=Date.now,code=sequence=>String(100000
    const url=new URL(req.url);assert.equal(url.origin,project,'Blocked synthetic provider destination');
    const raw=['GET','HEAD'].includes(req.method)?'':await req.text(),body=raw?JSON.parse(raw):{};
    if(fixture.outage)return Response.json({error:'synthetic outage'},{status:503});
-   if(url.pathname==='/auth/v1/settings')return Response.json({external:{google:false,apple:false}});
+   if(url.pathname==='/auth/v1/settings')return Response.json({external:{google:social,apple:social}});
    if(url.pathname==='/auth/v1/otp'){
     const {email}=body;issuances.set(email,{id:randomUUID(),code:code(++issued),expiresAt:now()+600000,used:false});return Response.json({});
    }
@@ -39,6 +46,12 @@ export function syntheticAuthProvider({now=Date.now,code=sequence=>String(100000
     return Response.json(mint(session,true));
    }
    if(url.pathname==='/auth/v1/token'){
+    if(url.searchParams.get('grant_type')==='pkce'){
+     if(!grant||grant.code!==body.auth_code||createHash('sha256').update(body.code_verifier??'').digest('base64url')!==grant.challenge)return Response.json({error:'invalid grant'},{status:401});
+     const {email}=grant;grant=null;
+     const session={subject:identities.get(email).subject,email,sid:randomUUID(),primary:Math.floor(now()/1000),revoked:false,method:'oauth'};
+     sessions.set(session.sid,session);return Response.json(mint(session,true));
+    }
     const session=refreshTokens.get(body.refresh_token);
     if(!session||session.revoked)return Response.json({error:'invalid refresh'},{status:401});
     refreshTokens.delete(body.refresh_token);refreshCount++;return Response.json(mint(session));

@@ -46,3 +46,343 @@ test('unavailable device storage rejects explicitly and can be retried without c
  await assert.rejects(()=>cache.rememberWorkoutDraft(record()),/Device draft storage unavailable/);
  await assert.rejects(()=>cache.loadWorkoutDrafts(context.ownerId,context.sessionId),/Device draft storage unavailable/);
 });
+
+test('a forced draft connection close reopens on the next edit and stale close events leave the replacement usable',async t=>{
+ const connections=[],writes=[];
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'indexedDB');
+ t.after(()=>{if(previous)Object.defineProperty(globalThis,'indexedDB',previous);else delete globalThis.indexedDB;});
+ Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:{open(){
+  const db={
+   closed:false,close(){this.closed=true;},
+   transaction(){
+    if(this.closed)throw new Error('transaction on closed connection');
+    const tx={objectStore:()=>({
+     get(){const request={};queueMicrotask(()=>{request.onsuccess();tx.oncomplete();});return request;},
+     put:d=>writes.push(d.revision)
+    })};
+    return tx;
+   }
+  };
+  connections.push(db);
+  const request={result:db};
+  queueMicrotask(()=>request.onsuccess());
+  return request;
+ }}});
+ const cache=await import('../lib/workout-draft-cache.ts?closed');
+ await cache.rememberWorkoutDraft(record());
+ const first=connections[0];
+ first.close();first.onclose?.();
+ await cache.rememberWorkoutDraft({...record(),revision:'b'});
+ assert.equal(connections.length,2);
+ first.onclose?.();
+ await cache.rememberWorkoutDraft({...record(),revision:'c'});
+ assert.equal(connections.length,2);
+ connections[1].onversionchange();
+ assert.ok(connections[1].closed);
+ await cache.rememberWorkoutDraft({...record(),revision:'d'});
+ assert.equal(connections.length,3);
+ assert.deepEqual(writes,['revision-a','b','c','d']);
+});
+
+test('interrupted effort edits retain other fields without replaying intermediate digits',()=>{
+ const initial={...saved,actualRpe:6};
+ for(const [marker,expected] of [['actual',[6,7]],['target',[9,8]],['both',[6,8]]]){
+  const draft=api.makeWorkoutDraft(context,initial,{...initial,actualRpe:9,targetRpe:7,weight:97.125,weightSource:'manual'},undefined,false,marker);
+  assert.deepEqual([draft.fields.actualRpe,draft.fields.targetRpe],expected);
+  assert.equal(draft.fields.weight,97.125);
+  assert.equal(draft.fields.weightSource,'manual');
+  assert.equal(api.draftRecovery(draft,context,initial),'restore');
+  assert.equal(api.draftRecovery(draft,context,{...initial,actualRpe:8}),'conflict');
+  assert.equal(api.draftRecovery(draft,{...context,ownerId:'another'},initial),'ignore');
+  assert.equal(api.draftRecovery({...draft,incompleteEffort:'bad'},context,initial),'ignore');
+ }
+ const same=api.makeWorkoutDraft(context,initial,{...initial,actualRpe:9},undefined,false,'actual');
+ assert.equal(api.draftRecovery(same,context,initial),'restore');
+ assert.equal(api.draftRecovery(api.makeWorkoutDraft(context,initial,initial,same),context,initial),'synced');
+});
+
+test('interrupted completed weight and amount edits retain independent review flags',()=>{
+ const base={...saved,done:true},both={reviewWeight:true,reviewAmount:true};
+ const make=(fields,review)=>api.makeWorkoutDraft(context,base,{...base,...fields},undefined,false,undefined,review);
+ const draft=make({weight:2,amount:1},both);
+ assert.equal(draft.reviewAmount,true);
+ assert.equal(draft.reviewWeight,true);
+ assert.equal(api.draftRecovery(draft,context,base),'restore');
+ assert.equal(api.draftRecovery({...draft,reviewAmount:'yes'},context,base),'ignore');
+ assert.equal(api.draftRecovery(draft,context,{...base,amount:8}),'conflict');
+ assert.equal(make({amount:1},both).reviewWeight,undefined);
+ assert.equal(make({weight:2},both).reviewAmount,undefined);
+ assert.equal(api.draftRecovery(make({},both),context,base),'synced');
+});
+
+for(const done of [false,true])test('actual effort on '+(done?'completed':'open')+' sets distinguishes a paused prefix, an invalid decimal and an intentional blank',()=>{
+ const base={...saved,done,actualRpe:6};
+ const cache=(actualRpe,incomplete)=>api.makeWorkoutDraft(context,base,{...base,actualRpe},undefined,false,incomplete,{reviewActual:true});
+ for(const value of [null,9]){
+  const draft=cache(value);
+  assert.equal(draft.reviewActual,true);
+  assert.equal(draft.fields.actualRpe,value);
+  assert.equal(api.draftRecovery(draft,context,base),'restore');
+  assert.equal(api.draftRecovery({...draft,reviewActual:'bad'},context,base),'ignore');
+ }
+ const invalid=cache(9,'actual');
+ assert.equal(invalid.reviewActual,undefined);
+ assert.equal(invalid.fields.actualRpe,6);
+ assert.equal(api.draftRecovery(invalid,context,base),'restore');
+ assert.equal(api.draftRecovery(cache(6),context,base),'synced');
+});
+test('a pending target survives recovery only for changed and complete target values on unfinished sets',()=>{
+ const make=(base,targetRpe,incomplete)=>api.makeWorkoutDraft(context,base,{...base,targetRpe},undefined,false,incomplete,{reviewTarget:true});
+ const draft=make(saved,7);
+ assert.equal(draft.reviewTarget,true);
+ assert.equal(api.draftRecovery(draft,context,saved),'restore');
+ assert.equal(api.draftRecovery({...draft,reviewTarget:'yes'},context,saved),'ignore');
+ assert.equal(make(saved,null).reviewTarget,true);
+ assert.equal(make(saved,8).reviewTarget,undefined);
+ assert.equal(make({...saved,done:true},7).reviewTarget,undefined);
+ assert.equal(make(saved,7,'target').reviewTarget,undefined);
+ assert.equal(make(saved,7,'actual').reviewTarget,true);
+});
+
+test('unperformed weight review includes a manual choice matching the automatic value',()=>{
+ const base={...saved,weight:105,weightSource:'automatic'};
+ const make=(fields,typing)=>api.makeWorkoutDraft(context,base,{...base,...fields},undefined,false,undefined,{reviewWeight:typing});
+ for(const weight of [9,105,96.375]){
+  const fields={weight,weightSource:'manual'};
+  const draft=make(fields,true);
+  assert.equal(draft.reviewWeight,true);
+  assert.equal(api.draftRecovery(draft,context,base),'restore');
+  assert.equal(make(fields,false).reviewWeight,undefined);
+ }
+ assert.equal(make({},true).reviewWeight,undefined);
+});
+
+test('interrupted reps on a pending set need review until confirmation or revert',()=>{
+ const make=(amount,reviewAmount)=>api.makeWorkoutDraft(context,saved,{...saved,amount},undefined,false,undefined,{reviewAmount});
+ const pending=make(1,true);
+ assert.equal(pending.reviewAmount,true);
+ assert.equal(api.draftRecovery(pending,context,saved),'restore');
+ assert.equal(make(1,false).reviewAmount,undefined);
+ const reverted=make(saved.amount,true);
+ assert.equal(reverted.reviewAmount,undefined);
+ assert.equal(api.draftRecovery(reverted,context,saved),'synced');
+});
+
+for(const queue of [true,false])for(const failure of ['timeout','blocked','error']){
+ test((queue?'sync queue':'drafts')+' shares a bounded open and ignores late success after '+failure,async t=>{
+  const requests=[],writes=[];
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'indexedDB');
+  t.after(()=>{if(previous)Object.defineProperty(globalThis,'indexedDB',previous);else delete globalThis.indexedDB;});
+  Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:{open(){
+   const request={result:{
+    closed:false,close(){this.closed=true;},
+    transaction(){
+     assert.equal(this.closed,false);
+     const tx={objectStore:()=>({
+      get(){const r={};queueMicrotask(()=>{r.onsuccess();tx.oncomplete();});return r;},
+      index(name){
+       assert.equal(name,'owner');
+       return {getAll(ownerId){
+        assert.equal(ownerId,context.ownerId);
+        const r={result:[]};
+        queueMicrotask(()=>{r.onsuccess();tx.oncomplete();});
+        return r;
+       }};
+      },
+      put:d=>writes.push(d.revision),add:d=>writes.push(d.revision)
+     })};
+     return tx;
+    }
+   }};
+   requests.push(request);
+   return request;
+  }}});
+  const cache=queue?await import('../lib/workout-sync-cache.ts?'+failure):await import('../lib/workout-draft-cache.ts?'+failure);
+  const write=revision=>queue?cache.queueWorkoutSet({...context,key:api.cachedSetKey(context),revision,fingerprint:'test',createdAt:1,
+   base:record().base,desired:{...record().fields,painDuring:null,done:true}}):cache.rememberWorkoutDraft({...record(),revision});
+  t.mock.timers.enable({apis:['setTimeout']});
+  const first=write('a'),second=write('b');
+  assert.equal(requests.length,1);
+  if(failure==='timeout')t.mock.timers.tick(5000);
+  else requests[0]['on'+failure]();
+  const results=await Promise.race([Promise.allSettled([first,second]),new Promise(resolve=>setImmediate(()=>resolve(null)))]);
+  assert.ok(results,'both callers must settle after the open deadline');
+  assert.ok(results.every(r=>r.status==='rejected'));
+  if(failure==='timeout')assert.ok(results.every(r=>r.reason.name==='TimeoutError'));
+  const retry=write('c');
+  assert.equal(requests.length,2);
+  requests[1].onsuccess();
+  assert.ok(await retry);
+  requests[0].onsuccess();
+  assert.ok(requests[0].result.closed);
+  t.mock.timers.tick(10000);
+  assert.ok(await write('d'));
+  assert.equal(requests.length,2);
+  assert.deepEqual(writes,['c','d']);
+ });
+}
+
+for(const queue of [true,false])test((queue?'sync queue':'drafts')+' abandons a stalled read and waits for transaction completion on retry',async t=>{
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'indexedDB');
+ t.after(()=>{if(previous)Object.defineProperty(globalThis,'indexedDB',previous);else delete globalThis.indexedDB;});
+ const transactions=[];
+ const db={transaction(table,mode){
+  assert.equal(mode,'readonly');
+  const request={result:[]};
+  const tx={aborts:0,abort(){this.aborts++;},objectStore:()=>({index:()=>({getAll:()=>request})})};
+  transactions.push(tx);
+  return tx;
+ }};
+ Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:{open(){
+  const req={result:db};queueMicrotask(()=>req.onsuccess());return req;
+ }}});
+ const cache=queue?await import('../lib/workout-sync-cache.ts?read'):await import('../lib/workout-draft-cache.ts?read');
+ const read=()=>queue?cache.queuedWorkoutSets(context.ownerId):cache.loadWorkoutDrafts(context.ownerId,context.sessionId);
+ t.mock.timers.enable({apis:['setTimeout']});
+ const first=Promise.allSettled([read()]);
+ await new Promise(resolve=>setImmediate(resolve));
+ t.mock.timers.tick(5000);
+ const result=await Promise.race([first,new Promise(resolve=>setImmediate(()=>resolve(null)))]);
+ assert.equal(result?.[0]?.reason?.name,'TimeoutError');
+ assert.equal(transactions[0].aborts,1);
+ const retry=read();
+ await new Promise(resolve=>setImmediate(resolve));
+ transactions[0].onabort();
+ transactions[1].oncomplete();
+ assert.deepEqual(await retry,[]);
+ t.mock.timers.tick(5000);
+ assert.equal(transactions[1].aborts,0);
+});
+
+test('restoring one load input does not confirm an automatic weight based on another input',()=>{
+ const base={...saved,weight:100,weightSource:'automatic'};
+ for(const [flag,edit] of [['reviewTarget',{amount:6}],['reviewAmount',{targetRpe:9}]]){
+  const fields={...base,...edit,weight:105};
+  const make=values=>api.makeWorkoutDraft(context,base,values,undefined,false,undefined,{[flag]:true});
+  const cached=make(fields);
+  assert.equal(cached[flag],true);
+  assert.equal(api.draftRecovery(cached,context,base),'restore');
+  assert.equal(make({...fields,weightSource:'manual'})[flag],undefined);
+  assert.equal(make({...fields,actualRpe:7})[flag],undefined);
+  assert.equal(make(base)[flag],undefined);
+ }
+});
+
+test('completion elsewhere resolves matching reps without replaying a superseded preview',()=>{
+ const base={...saved,weightSource:'automatic'};
+ const draft=api.makeWorkoutDraft(context,base,{...base,amount:8,weight:22.5});
+ const completed={...base,amount:8,weight:19,weightSource:'manual',actualRpe:9,painDuring:2,done:true};
+ assert.equal(api.draftRecovery(draft,context,completed),'synced');
+ assert.equal(api.draftRecovery(draft,context,{...completed,amount:7}),'conflict');
+ assert.equal(api.draftRecovery({...draft,incompleteEffort:'actual'},context,completed),'conflict');
+ assert.equal(api.draftRecovery(draft,{...context,ownerId:'another'},completed),'ignore');
+});
+
+test('a locally reported effort stays paired with its original weight even when only effort changed',()=>{
+ const base={...saved,weightSource:'automatic'};
+ const draft=api.makeWorkoutDraft(context,base,{...base,actualRpe:7});
+ const completed={...base,weight:19,weightSource:'manual',actualRpe:9,painDuring:2,done:true};
+ assert.deepEqual(api.recoveredSetFields(draft,completed),{...draft.fields,painDuring:2});
+});
+
+test('recovering a rep edit keeps the latest pain for open and completed sets',()=>{
+ for(const done of [false,true])for(const [oldPain,newPain] of [[null,4],[0,4],[3,5],[2,0],[4,null]]){
+  const base={...saved,done,painDuring:oldPain};
+  const draft=api.makeWorkoutDraft(context,base,{...base,amount:8});
+  const newer={...base,painDuring:newPain};
+  assert.equal(api.draftRecovery(draft,context,newer),'conflict');
+  assert.deepEqual(api.recoveredSetFields(draft,newer),{...draft.fields,painDuring:newPain});
+  assert.equal(api.draftRecovery(draft,context,{...newer,amount:8}),'synced');
+ }
+});
+
+test('another device can update pain again while the recovered count is edited',()=>{
+ const base={...saved,painDuring:null};
+ const draft=api.makeWorkoutDraft(context,base,{...base,amount:8});
+ const newer={...base,painDuring:4};
+ const edited=api.makeWorkoutDraft(context,newer,{...newer,amount:9},draft,true);
+ assert.deepEqual(edited.base,draft.base);
+ assert.equal(api.draftRecovery(edited,context,newer),'conflict');
+ for(const done of [false,true]){
+  const latest={...newer,done,painDuring:6};
+  assert.equal(api.recoveredSetFields(edited,latest).painDuring,6);
+  assert.equal(api.draftRecovery(edited,context,{...latest,amount:9}),'synced');
+ }
+});
+
+test('deliberately changing or clearing pain in a conflict remains a local edit',()=>{
+ const base={...saved,painDuring:null};
+ const draft=api.makeWorkoutDraft(context,base,{...base,amount:8});
+ const newer={...base,painDuring:4};
+ for(const painDuring of [0,null,5]){
+  const edited=api.makeWorkoutDraft(context,newer,{...newer,amount:8,painDuring},draft,true);
+  for(const done of [false,true]){
+   const remote={...newer,amount:8,done};
+   assert.equal(api.draftRecovery(edited,context,remote),'conflict');
+   assert.equal(api.recoveredSetFields(edited,remote).painDuring,painDuring);
+   assert.equal(api.draftRecovery(edited,context,{...remote,painDuring}),'synced');
+  }
+ }
+});
+
+test('rep drafts preserve newer effort, target and reported load, including an acknowledged count',()=>{
+ for(const done of [false,true]){
+  const base={...saved,done,weightSource:'automatic'};
+  const draft=api.makeWorkoutDraft(context,base,{...base,amount:8,weight:22.5});
+  const newer={...base,weight:19,actualRpe:9.5,targetRpe:7.5};
+  assert.deepEqual(api.recoveredSetFields(draft,newer),api.setDraftFields({...newer,amount:8}));
+  assert.equal(api.draftRecovery(draft,context,newer),'conflict');
+  assert.equal(api.draftRecovery(draft,context,{...newer,amount:8}),'synced');
+ }
+});
+
+test('reviewing a rep conflict does not claim effort and manual load copied from the server',()=>{
+ const draft=api.makeWorkoutDraft(context,saved,{...saved,amount:8});
+ const newer={...saved,weight:19,weightSource:'manual',actualRpe:9.5,targetRpe:7.5};
+ const edited=api.makeWorkoutDraft(context,newer,{...newer,amount:9},draft,true);
+ const latest={...newer,weight:18,actualRpe:8.5,targetRpe:7};
+ assert.deepEqual(api.recoveredSetFields(edited,latest),api.setDraftFields({...latest,amount:9}));
+ assert.equal(api.draftRecovery(edited,context,{...latest,amount:9}),'synced');
+ const cleared=api.makeWorkoutDraft(context,newer,{...newer,actualRpe:null,targetRpe:8},draft,true);
+ assert.deepEqual(api.recoveredSetFields(cleared,latest),api.setDraftFields({...latest,actualRpe:null,targetRpe:8}));
+ assert.equal(api.recoveredSetFields(cleared,{...latest,done:true}).targetRpe,7);
+});
+
+test('a mounted form and cached draft discard the same provisional weight on receipt of effort',async()=>{
+ const {mergeSetDraft}=await import('../lib/set-load.ts');
+ const base={...saved,weightSource:'automatic'};
+ const edit={...base,amount:8,weight:22.5};
+ const draft=api.makeWorkoutDraft(context,base,edit);
+ const fresh={...base,amount:8,actualRpe:9,targetRpe:7,weight:21};
+ assert.equal(mergeSetDraft(base,fresh,edit).weight,21);
+ assert.deepEqual(api.recoveredSetFields(draft,base),draft.fields);
+ assert.equal(api.recoveredSetFields(draft,{...fresh,actualRpe:null,weightSource:'manual'}).weight,21);
+});
+
+test('interrupted effort does not claim the suggested load or reps on another device',async()=>{
+ const {mergeSetDraft}=await import('../lib/set-load.ts');
+ const base={...saved,amount:8,weight:105,weightSource:'automatic'};
+ const edit={...base,actualRpe:9};
+ const draft=api.makeWorkoutDraft(context,base,edit,undefined,false,undefined,{reviewActual:true});
+ for(const done of [false,true])for(const actualRpe of [9,9.5]){
+  const fresh={...base,amount:7,weight:96.375,weightSource:'manual',actualRpe,painDuring:3,done};
+  const expected={...fresh,actualRpe:9};
+  assert.deepEqual(api.recoveredSetFields(draft,fresh),api.setDraftFields(expected));
+  assert.deepEqual(mergeSetDraft(base,fresh,edit,true),expected);
+  assert.equal(api.draftRecovery(draft,context,fresh),actualRpe===9?'synced':'conflict');
+ }
+});
+
+test('independent rep and manual edits survive effort review but an estimate yields to a recorded weight',()=>{
+ const base={...saved,weightSource:'automatic'};
+ for(const weightSource of ['manual','automatic']){
+  const edit={...base,weightSource,amount:8,weight:22.5,actualRpe:9};
+  const draft=api.makeWorkoutDraft(context,base,edit,undefined,false,undefined,{reviewActual:true});
+  assert.deepEqual(api.recoveredSetFields(draft,base),draft.fields);
+  for(const remote of [{weightSource:'manual'},{done:true},{actualRpe:9.5}]){
+   const fresh={...base,weight:19,...remote};
+   const expected=weightSource==='manual'?edit:{...fresh,actualRpe:9,amount:8};
+   assert.deepEqual(api.recoveredSetFields(draft,fresh),api.setDraftFields(expected));
+  }
+ }
+});

@@ -10,7 +10,7 @@ import {CONSENT_REVISION} from '../lib/intake.ts';
 const oldMigration=await readFile(new URL('../drizzle/0000_friendly_jocasta.sql',import.meta.url),'utf8');
 const newMigration=await readFile(new URL('../drizzle/0001_many_abomination.sql',import.meta.url),'utf8');
 const laterMigrations=await Promise.all((await readdir(new URL('../drizzle/',import.meta.url))).filter(n=>/^\d{4}.*\.sql$/.test(n)&&!n.startsWith('0000_')&&!n.startsWith('0001_')).sort().map(n=>readFile(new URL('../drizzle/'+n,import.meta.url),'utf8')));
-function database(seedOld=false){
+function database(seedOld=false,afterRead){
   const sql=new DatabaseSync(':memory:');sql.exec(oldMigration);
   if(seedOld){sql.prepare('INSERT INTO program_items(owner_id,exercise_id,sets,reps) VALUES (?,?,?,?)').run('old-user','goblet',3,8);sql.prepare('INSERT INTO workout_logs(owner_id,exercise_count,pain_before,pain_after) VALUES (?,?,?,?)').run('old-user',1,2,1)}
   sql.exec(newMigration);for(const migration of laterMigrations)sql.exec(migration);
@@ -22,8 +22,8 @@ function database(seedOld=false){
       return {
         bind(...values) {
           return {
-            async first() { return sql.prepare(query).get(...values) ?? null; },
-            async all() { return { results: sql.prepare(query).all(...values) }; },
+            async first() { const row=sql.prepare(query).get(...values); afterRead?.(); return row ?? null; },
+            async all() { const results=sql.prepare(query).all(...values); afterRead?.(); return {results}; },
             async run() { return sql.prepare(query).run(...values); },
           };
         },
@@ -137,4 +137,114 @@ test('explicit null clears self-plan side while omission preserves existing pres
  const wire=JSON.parse(JSON.stringify({...p,side:null}));const parsed=parsePlanItem(wire,p);assert.equal('side' in parsed,false);
  const saved=await store.savePlan('a',wire);assert.equal('side' in saved,false);assert.equal('side' in (await store.getPlan('a'))[0],false);
  assert.equal('side' in (await store.start('a',{requestId:randomUUID(),before:0})).items[0],false);
+});
+
+test('partial workout export keeps targets but never reports a pending or undone set as performed',async()=>{
+ const {workoutExportRows}=await import('../lib/workout-export.ts');
+ const {store}=database();
+ await store.savePlan('a',{...defaultPrescription('goblet'),sets:3,reps:8,weight:80,targetRpe:8,warmupSets:[{amount:5,weight:20}]});
+ let session=await store.start('a',{requestId:randomUUID(),before:0});
+ const patch=async data=>{session=await store.patch('a',{id:session.id,version:session.version,...data});};
+ const report={action:'set',exerciseId:'goblet',amount:8,weight:80,done:true,actualRpe:6};
+ await patch({...report,setIndex:0,autoNextLoad:true,step:2.5});
+ await patch({...report,setIndex:2,actualRpe:9,painDuring:2});
+ await patch({...report,setIndex:2,actualRpe:9,done:false});
+ await patch({action:'finish',after:0});
+ const {history}=await store.feed('a');
+ const sets=history[0].items[0].results;
+ assert.equal(sets[1].weightSource,'automatic');
+ assert.ok(sets[1].weight>80);
+ assert.equal(sets[2].actualRpe,9);
+ const [headers,warmup,done,pending,undone]=workoutExportRows(history);
+ assert.deepEqual(done.slice(3,10),['כן',8,'חזרות',80,'RPE',8,6]);
+ assert.equal(done[26],80);
+ for(const row of [pending,undone,warmup]){
+  assert.equal(row.length,headers.length);
+  assert.equal(row[3],'לא');
+  assert.equal(row[8],row===warmup?'':8);
+  assert.deepEqual([4,6,9,10,11,14,26].map(i=>row[i]),Array(7).fill(''));
+ }
+});
+
+test('a concurrent finish cannot appear in both the active workout and history on reconnect',async t=>{
+  let finish;
+  const {store,sql}=database(false,()=>finish?.());
+  t.after(()=>sql.close());
+  await store.savePlan('a',{...defaultPrescription('goblet'),targetRpe:8});
+  const session=await store.start('a',{requestId:randomUUID(),before:0});
+  const saved=await store.patch('a',{id:session.id,version:session.version,action:'set',
+    exerciseId:'goblet',setIndex:0,done:true,amount:8,weight:97.5,actualRpe:6,weightSource:'manual'});
+  // A second device commits immediately after the first read has materialized.
+  finish=()=>{
+    finish=undefined;
+    sql.prepare("UPDATE training_sessions SET status='completed',finished_at=?,pain_after=0,version=version+1 WHERE id=?")
+      .run(new Date().toISOString(),saved.id);
+  };
+  const during=await store.feed('a');
+  assert.equal(during.active?.id,saved.id);
+  assert.deepEqual(during.history.map(s=>s.id),[]);
+  assert.deepEqual({...during.stats},{total:0,week:0,sets:0});
+  const after=await store.feed('a');
+  assert.equal(after.active,null);
+  assert.deepEqual(after.history.map(s=>s.id),[saved.id]);
+  assert.deepEqual({...after.stats},{total:1,week:1,sets:1});
+  assert.deepEqual(after.history[0].items,saved.items);
+});
+
+test('feed limits only history, even with tied dates, another owner and an older active workout',async t=>{
+  const {store,sql}=database();
+  t.after(()=>sql.close());
+  const insert=sql.prepare(`INSERT INTO training_sessions
+    (id,owner_id,status,items_json,started_at,finished_at,pain_before,planned_sets)
+    VALUES(?,?,?,'[]',?,?,0,0)`);
+  const now=new Date().toISOString();
+  insert.run('open','a','active','2025-01-01',null);
+  insert.run('other','b','completed',now,now);
+  insert.run('cancel','a','cancelled',now,now);
+  const ids=Array.from({length:51},(_,i)=>'workout-'+(100+i));
+  for(const id of ids)insert.run(id,'a','completed',now,id===ids[0]?'2025-01-01':now);
+  const feed=await store.feed('a');
+  assert.equal(feed.active?.id,'open');
+  assert.deepEqual(feed.history.map(s=>s.id),ids.slice(1).reverse());
+  assert.deepEqual({...feed.stats},{total:51,week:50,sets:0});
+});
+
+test('retrying a start cannot silently drop a changed pre-workout pain report',async t=>{
+  const {store,sql}=database();
+  t.after(()=>sql.close());
+  await store.savePlan('a',{...defaultPrescription('goblet'),targetRpe:8,weight:100});
+  const requestId=randomUUID();
+  const original=await store.start('a',{requestId,before:0});
+  for(const id of [requestId,randomUUID()]){
+    await assert.rejects(()=>store.start('a',{requestId:id,before:4}),
+      e=>e.status===409&&!e.session&&/כאב/.test(e.message)&&/לא נשמר/.test(e.message));
+    assert.deepEqual((await store.feed('a')).active,original);
+  }
+  assert.deepEqual(await store.start('a',{requestId,before:0}),original);
+});
+
+test('simultaneous starts with different pain scores confirm only the stored score',async t=>{
+  const {store,sql}=database();
+  t.after(()=>sql.close());
+  await store.savePlan('a',defaultPrescription('goblet'));
+  for(const sharedId of [false,true]){
+    const id=randomUUID(),scores=sharedId?[0,5]:[5,0];
+    const results=await Promise.allSettled(scores.map((before,i)=>
+      store.start('a',{requestId:sharedId||i===0?id:randomUUID(),before})));
+    const {active,history}=await store.feed('a');
+    assert.equal(history.length,0);
+    assert.ok(scores.includes(active.before));
+    assert.equal(active.version,1);
+    for(const [i,result] of results.entries()){
+      if(scores[i]===active.before){
+        assert.equal(result.status,'fulfilled');
+        assert.equal(result.value.id,active.id);
+      }else{
+        assert.equal(result.status,'rejected');
+        assert.equal(result.reason.status,409);
+        assert.equal(result.reason.session,undefined);
+      }
+    }
+    await store.patch('a',{id:active.id,version:active.version,action:'cancel'});
+  }
 });

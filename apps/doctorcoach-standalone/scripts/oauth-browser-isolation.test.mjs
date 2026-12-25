@@ -25,7 +25,15 @@ test('OAuth fixtures run concurrently while the former fixed port is occupied',a
  const blocker=createServer();await new Promise((resolve,reject)=>{blocker.once('error',reject);blocker.listen(37864,'127.0.0.1',resolve);});
  try{
   const results=await Promise.all([run(t),run(t),run(t)]);
-  for(const result of results){assert.equal(result.code,0,result.stderr);const report=JSON.parse(result.stdout);assert.equal(report.checks.length,5);assert.deepEqual(report.errors,[]);}
+  for(const result of results){
+   assert.equal(result.code,0,result.stderr);
+   const report=JSON.parse(result.stdout);
+   assert.equal(report.checks.length,8);
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN email codes retain leading zeros')));
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN startup retries')));
+   assert.ok(report.checks.some(check=>check.startsWith('stalled Google and Apple')));
+   assert.deepEqual(report.errors,[]);
+  }
   const origins=results.map(r=>JSON.parse(r.stdout).origin);
   assert.equal(new Set(origins).size,3,'each concurrent fixture must own a different origin');
  }finally{await new Promise(resolve=>blocker.close(resolve));}

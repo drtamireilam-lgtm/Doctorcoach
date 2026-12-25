@@ -41,7 +41,7 @@ await writeFile(
 );
 await writeFile(
   join(fixture, "main.tsx"),
-  `import React from 'react';import{createRoot}from'react-dom/client';import{RetrospectiveWorkout}from'../../components/retrospective-workout';import{LanguageProvider}from'../../components/language-provider';${css}\ncreateRoot(document.getElementById('root')).render(<LanguageProvider><main style={{maxWidth:850,margin:'auto',padding:12}}><RetrospectiveWorkout sessionId={new URLSearchParams(location.search).get('session')??undefined} controller={{auth:'ready',refresh:async()=>true}}/></main></LanguageProvider>);`,
+  `import React from 'react';import{createRoot}from'react-dom/client';import{RetrospectiveWorkout}from'../../components/retrospective-workout';import{LanguageProvider}from'../../components/language-provider';${css}\ncreateRoot(document.getElementById('root')).render(<LanguageProvider><main style={{maxWidth:850,margin:'auto',padding:12}}><RetrospectiveWorkout sessionId={new URLSearchParams(location.search).get('session')??undefined} controller={{auth:'ready',feed:{ownerId:'client'},refresh:async()=>true}}/></main></LanguageProvider>);`,
 );
 const server = await createServer({
   configFile: false,
@@ -70,6 +70,7 @@ const server = await createServer({
                     ? await store.saveDraft(client.userId, payload)
                     : await store.submit(client.userId, payload);
               res.setHeader("Content-Type", "application/json");
+              res.setHeader("X-DC-Training-Owner",encodeURIComponent(client.userId));
               res.end(JSON.stringify(data));
             } catch (e) {
               res.statusCode = e.status ?? 500;
@@ -85,6 +86,7 @@ const server = await createServer({
     host: "127.0.0.1",
     port: 37876,
     hmr: false,
+    watch: null,
     fs: { allow: [root, await realpath(join(root, "node_modules"))] },
   },
 });
@@ -97,7 +99,7 @@ try {
       headless: true,
       ...(engine === "chromium"
         ? { executablePath: process.env.DC_CHROMIUM ?? "/usr/bin/chromium" }
-        : {}),
+        : { executablePath: process.env.DC_WEBKIT }),
     });
     try {
       for (const width of (process.env.DC_WIDTHS ?? '320,390,430,768,1363').split(',').map(Number))
@@ -151,22 +153,62 @@ try {
               exact: true,
             })
             .check();
-          await page
-            .getByLabel(
-              t("משקל בסט", "Weight in set") + " 1 · Synthetic exercise",
-            )
-            .fill("33.125");
-          await page
-            .getByRole("button", {
-              name: t("שמירת טיוטה", "Save draft"),
-              exact: true,
-            })
-            .click();
+          const weight = page.getByLabel(t("משקל בסט", "Weight in set") + " 1 · Synthetic exercise");
+          const effort = page.getByLabel("RPE 1 · Synthetic exercise");
+          const owners = [];
+          page.on("request",request=>{
+            if(request.url().includes("/api/training/retrospective"))owners.push(request.headers()["x-dc-training-owner"]);
+          });
+          const writes = [];
+          page.on("request", request => {
+            if (request.url().includes("/api/training/retrospective") && request.method() !== "GET")
+              writes.push(request.method());
+          });
+          const saveDraft = page.getByRole("button", { name: t("שמירת טיוטה", "Save draft"), exact: true });
+          const finish = page.getByRole("button", { name: t("שמירת האימון בהיסטוריה", "Save workout to history"), exact: true });
+          const correct = page.getByRole("button", { name: t("שמירת התיקון", "Save correction"), exact: true });
+          async function rejected(input, value, button, expectedWrites) {
+            if (await input.inputValue() !== value) await input.fill(value);
+            await button.click();
+            await page.getByRole("alert").waitFor();
+            assert.ok(await input.evaluate(node => document.activeElement === node));
+            assert.equal(await input.inputValue(), value);
+            assert.deepEqual(writes, expectedWrites);
+          }
+          const amount = page.getByLabel(t("כמות בסט", "Amount in set") + " 1 · Synthetic exercise");
+          await amount.pressSequentially("8,5");
+          assert.equal(await amount.inputValue(), "8,5");
+          await rejected(amount, "8,5", saveDraft, []);
+          await amount.fill("8");
+          const duration = page.getByLabel(t("משך האימון בדקות — אם זכור", "Duration in minutes — if known"));
+          await duration.pressSequentially("4,5");
+          const pain = page.getByLabel(t("כאב לפני (0–10)", "Pain before (0–10)"));
+          await page.getByText(t("דיווח כאב — רק אם זכור", "Pain report — only if remembered")).click();
+          await pain.pressSequentially("0,");
+          await page.getByText(t("דיווח כאב — רק אם זכור", "Pain report — only if remembered")).click();
+          await rejected(pain, "0,", saveDraft, []);
+          await pain.clear();
+          await pain.pressSequentially("0,5");
+          await rejected(weight, "82,,5", saveDraft, []);
+          await rejected(weight, "1,000", saveDraft, []);
+          assert.match(await page.getByRole("alert").innerText(), t(/פסיק/, /comma/));
+          // Key events reproduce native number inputs silently dropping the comma.
+          await weight.clear();
+          await weight.pressSequentially("82,5");
+          await effort.pressSequentially("8,5");
+          await saveDraft.click();
           await page
             .getByText(t("טיוטה שמורה בחשבון", "Draft saved to your account"), {
               exact: true,
             })
             .waitFor();
+          const snapshot = (await store.load(client.userId)).draft;
+          assert.equal(snapshot.durationMinutes, 4.5);
+          assert.equal(snapshot.before, 0.5);
+          const saved = snapshot.exercises[0].sets[0];
+          assert.equal(saved.amount, 8);
+          assert.equal(saved.weight, 82.5);
+          assert.equal(saved.actualRpe, 8.5);
           await page.reload();
           await page
             .getByRole("button", {
@@ -174,27 +216,20 @@ try {
               exact: true,
             })
             .click();
-          await page
-            .getByLabel(
-              t("משקל בסט", "Weight in set") + " 1 · Synthetic exercise",
-            )
-            .waitFor();
-          assert.equal(
-            await page
-              .getByLabel(
-                t("משקל בסט", "Weight in set") + " 1 · Synthetic exercise",
-              )
-              .inputValue(),
-            "33.125",
-          );
-          assert.equal(
-            await page
-              .getByLabel(
-                t("כמות בסט", "Amount in set") + " 1 · Synthetic exercise",
-              )
-              .inputValue(),
-            "",
-          );
+          await weight.waitFor();
+          assert.equal(await weight.inputValue(), "82.5");
+          assert.equal(await effort.inputValue(), "8.5");
+          assert.equal(await amount.inputValue(), "8");
+          assert.equal(await duration.inputValue(), "4.5");
+          await rejected(duration, "4,", finish, ["PUT"]);
+          await duration.fill("4,5");
+          await rejected(amount, "1e1", finish, ["PUT"]);
+          await amount.clear();
+          await page.getByText(t("דיווח כאב — רק אם זכור", "Pain report — only if remembered")).click();
+          assert.equal(await pain.inputValue(), "0.5");
+          await pain.clear();
+          const painAfter = page.getByLabel(t("כאב אחרי (0–10)", "Pain after (0–10)"));
+          await painAfter.pressSequentially("0,5");
           const geometry = await page.evaluate(() => ({
             width: innerWidth,
             scroll: document.documentElement.scrollWidth,
@@ -219,12 +254,11 @@ try {
             path: join(output, `${engine}-${language}-${width}.png`),
             fullPage: true,
           });
-          await page
-            .getByRole("button", {
-              name: t("שמירת האימון בהיסטוריה", "Save workout to history"),
-              exact: true,
-            })
-            .click();
+          await rejected(effort, "8,", finish, ["PUT"]);
+          await effort.fill("8.5");
+          await rejected(weight, "1,000", finish, ["PUT"]);
+          await weight.fill("33.125");
+          await finish.click();
           await page
             .getByText(
               t(
@@ -241,7 +275,11 @@ try {
           assert.equal(feed.history[0].retrospective.performedAt, "2026-10-20T16:45:00.000Z");
           assert.notEqual(feed.history[0].retrospective.recordedAt, feed.history[0].retrospective.performedAt);
           assert.equal(feed.history[0].items[0].results[0].amount, null);
+          assert.equal(feed.history[0].items[0].results[0].weight, 33.125);
+          assert.equal(feed.history[0].items[0].results[0].actualRpe, 8.5);
           assert.equal(feed.history[0].before, null);
+          assert.equal(feed.history[0].after, 0.5);
+          assert.equal(feed.history[0].retrospective.durationMinutes, 4.5);
           // Same shared screen loads a prescribed copy without prefilling performed numbers.
           await page
             .getByLabel(t("סוג התיעוד", "Workout source"))
@@ -259,7 +297,7 @@ try {
           assert.equal(await page.locator(".retrospective-set").count(), 2);
           assert.equal(
             await page
-              .locator(".retrospective-set input[type=number]")
+              .locator(".retrospective-set input[inputmode=numeric]")
               .first()
               .inputValue(),
             "",
@@ -271,12 +309,16 @@ try {
           // Open an existing completed record with the same production editor.
           await page.goto(origin + '?lang=' + language + '&session=' + feed.history[0].id);
           await page.getByRole('button',{name:t('תיקון התיעוד','Edit recorded workout'),exact:true}).click();
-          const weight=page.getByLabel(t('משקל בסט','Weight in set')+' 1 · Synthetic exercise');
           await weight.waitFor();
           assert.equal(await weight.inputValue(),'33.125');
           assert.equal(await page.getByLabel(t('סוג התיעוד','Workout source')).isDisabled(),true);
           assert.equal(await page.getByRole('button',{name:t('שמירת טיוטה','Save draft'),exact:true}).count(),0);
-          await weight.fill('35.5');
+          await rejected(amount, "101", correct, ["PUT", "POST"]);
+          await amount.fill("9");
+          await rejected(effort, "7,25", correct, ["PUT", "POST"]);
+          await effort.fill("7,5");
+          await rejected(weight, "1,000", correct, ["PUT", "POST"]);
+          await weight.fill("35,5");
           await page.getByLabel(t('תאריך ביצוע האימון','Workout date')).fill('2026-10-21');
           const correctionGeometry=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));
           assert.ok(correctionGeometry.scroll<=width,JSON.stringify(correctionGeometry));
@@ -291,22 +333,54 @@ try {
             if(route.request().method()==='PATCH')await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Synthetic unavailable'})});
             else await route.continue();
           });
-          await page.getByRole('button',{name:t('שמירת התיקון','Save correction'),exact:true}).click();
+          await correct.click();
           await page.getByRole('alert').waitFor();
-          assert.equal(await weight.inputValue(),'35.5');
+          assert.equal(await amount.inputValue(), '9');
+          assert.equal(await weight.inputValue(),'35,5');
+          assert.equal(await effort.inputValue(),'7,5');
           assert.equal((await f.training.feed(client.userId)).history[0].version,feed.history[0].version);
           await page.unroute('**/api/training/retrospective');
-          await page.getByRole('button',{name:t('שמירת התיקון','Save correction'),exact:true}).click();
+          await correct.click();
           await page.getByText(t('התיקון נשמר. הגרסה הקודמת נשמרה ביומן השינויים.','Correction saved. The previous version is retained in the audit history.'),{exact:true}).waitFor();
           const corrected=(await f.training.feed(client.userId)).history[0];
           assert.equal(corrected.id,feed.history[0].id);
           assert.equal(corrected.retrospective.recordedAt,feed.history[0].retrospective.recordedAt);
           assert.equal(corrected.retrospective.date,'2026-10-21');
+          assert.equal(corrected.after, 0.5);
+          assert.equal(corrected.retrospective.durationMinutes, 4.5);
+          assert.equal(corrected.items[0].results[0].amount, 9);
           assert.equal(corrected.items[0].results[0].weight,35.5);
+          assert.equal(corrected.items[0].results[0].actualRpe,7.5);
+          assert.deepEqual(writes, ["PUT", "POST", "PATCH", "PATCH"]);
           assert.equal(f.sql.prepare('SELECT count(*) AS n FROM retrospective_workout_revisions').get().n,1);
           await page.reload();
           await page.getByRole('button',{name:t('תיקון התיעוד','Edit recorded workout'),exact:true}).click();
           await weight.waitFor();assert.equal(await weight.inputValue(),'35.5');
+          assert.equal(await amount.inputValue(), '9');
+          assert.equal(await effort.inputValue(), '7.5');
+          // A rejected correction must hide sensitive inputs, even if the
+          // browser received an empty response when the login expired.
+          const denied=page.locator('[data-retro-account-changed]');
+          await page.route('**/api/training/retrospective',r=>r.fulfill({status:401,body:''}));
+          await weight.fill('37');
+          await correct.click();
+          await denied.waitFor({timeout:4000});
+          assert.equal(await weight.count(),0);
+          assert.equal((await f.training.feed(client.userId)).history[0].version,corrected.version);
+          assert.equal(/[א-ת]/.test(await denied.innerText()),language==='he');
+          await page.unroute('**/api/training/retrospective');
+          await page.goto(origin+'?lang='+language);
+          await page.getByRole('button',{name:t('הוספת אימון שבוצע','Log a completed workout'),exact:true}).click();
+          const exerciseName=page.getByLabel(t('או תרגיל בשם חופשי','Or a free-text exercise'),{exact:true});
+          await exerciseName.fill('Synthetic private draft');
+          await page.getByText(t('רענון תוכנית או טעינת טיוטה שמורה','Refresh program or reload saved draft'),{exact:true}).click();
+          await page.route('**/api/training/retrospective',r=>r.fulfill({headers:{'X-DC-Training-Owner':'other-account'},json:{plan:[],draft:null,canSave:true}}));
+          await page.getByRole('button',{name:t('רענון התוכנית בלי למחוק את העריכה','Refresh program without replacing edits'),exact:true}).click();
+          await denied.waitFor({timeout:4000});
+          assert.equal(await exerciseName.count(),0);
+          assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+          assert.deepEqual(writes,['PUT','POST','PATCH','PATCH','PATCH']);
+          assert.ok(owners.length>0&&owners.every(o=>o===encodeURIComponent(client.userId)));
           assert.deepEqual(errors, []);
           results.push({ engine, width, language, result: "PASS", geometry, correctionGeometry, correction:'edit/failure/retry/reload PASS' });
           await context.close();

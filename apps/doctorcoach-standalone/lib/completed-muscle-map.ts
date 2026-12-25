@@ -2,9 +2,9 @@ import type {PlanItem,TrainingSession} from './training.ts';
 import {workoutMuscleSummary,type WorkoutMuscleRow} from './anatomy-workout.ts';
 import {workoutSection} from './workout-sections.ts';
 import {exerciseAnatomyLinks} from './anatomy-exercises.ts';
-import {israelDay} from './workout-context.ts';
+import {israelDay,workoutTimestamp} from './workout-context.ts';
 const validDay=(day:string)=>/^\d{4}-\d{2}-\d{2}$/.test(day)&&Number.isFinite(Date.parse(day))&&new Date(day).toISOString().slice(0,10)===day;
-const validTimestamp=(at:string)=>typeof at==='string'&&validDay(at.slice(0,10))&&Number.isFinite(Date.parse(at));
+const validTimestamp=(at:string)=>typeof at==='string'&&validDay(at.slice(0,10))&&Number.isFinite(Date.parse(workoutTimestamp(at)));
 function performedDay(session:TrainingSession){if(session.retrospective)return validDay(session.retrospective.date)?session.retrospective.date:null;const at=session.finishedAt??session.startedAt;return validTimestamp(at)?israelDay(at):null;}
 function latestHistory(history:readonly TrainingSession[]){const latest=new Map<string,TrainingSession>();for(const s of history){const old=latest.get(s.id);if(!old||s.version>old.version)latest.set(s.id,s);}return [...latest.values()].filter(s=>s.status==='completed');}
 export function completedMuscleSessions(history:readonly TrainingSession[]){return latestHistory(history).flatMap(session=>{const day=performedDay(session);return day?[{session,day}]:[];}).sort((a,b)=>b.day.localeCompare(a.day)||b.session.startedAt.localeCompare(a.session.startedAt)||a.session.id.localeCompare(b.session.id));}
