@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {platform,client,coach,stranger} from './platform-db.mjs';
 import {activityStore} from '../lib/activity-store.ts';
+import {CONSENT_REVISION} from '../lib/intake.ts';
 const day=(steps=10)=>({date:'2026-10-24',timezone:'UTC',startAt:'2026-10-24T00:00:00.000Z',endAt:'2026-10-25T00:00:00.000Z',steps,observedAt:'2026-10-25T00:00:00.000Z',partial:false,method:'healthkit_cumulative',provenance:['apple-health']});
-async function connected(t){const f=platform(t);const s=activityStore(f.db);const feed=await s.mutate(client,{accountScope:client.userId,action:'connect',platform:'healthkit',timezone:'UTC',consent:true});return {...f,s,c:feed.connection};}
-test('explicit consent, missing and observed zero, lower replacement and revision retries',async t=>{const {s,c}=await connected(t);let p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,days:[day(100)]};assert.equal((await s.mutate(client,p)).days[0].steps,100);await s.mutate(client,p);await assert.rejects(()=>s.mutate(client,{accountScope:client.userId,...p,days:[day(101)]}),/revision/i);await assert.rejects(()=>s.mutate(client,{accountScope:client.userId,...p,revision:0}),/revision/i);assert.equal((await s.mutate(client,{accountScope:client.userId,...p,revision:2,days:[day(0)]})).days[0].steps,0);assert.equal((await s.mutate(client,{accountScope:client.userId,...p,revision:3,days:[day(null)]})).days[0].steps,null);});
+async function connected(t){const f=platform(t);for(const user of [client,stranger])for(const id of ['terms','privacy','health','team'])f.sql.prepare('INSERT INTO user_consents(id,user_id,consent_id,revision,accepted,created_at) VALUES(?,?,?,?,1,?)').run(user.userId===client.userId?'fixture-'+id:user.userId+'-'+id,user.userId,id,CONSENT_REVISION,'2026-01-01');const s=activityStore(f.db);const feed=await s.mutate(client,{accountScope:client.userId,action:'connect',platform:'healthkit',timezone:'UTC',consent:true});return {...f,s,c:feed.connection};}
+test('explicit consent, missing and observed zero, lower replacement and revision retries',async t=>{const {s,c}=await connected(t);let p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,days:[day(100)]};assert.equal((await s.mutate(client,p)).days[0].steps,100);await s.mutate(client,p);await assert.rejects(()=>s.mutate(client,{accountScope:client.userId,...p,days:[day(101)]}),/revision/i);await assert.rejects(()=>s.mutate(client,{accountScope:client.userId,...p,revision:0}),/revision/i);assert.equal((await s.mutate(client,{accountScope:client.userId,...p,revision:2,days:[day(0)]})).days[0].steps,0);const missing={...day(null),date:'2026-10-23',startAt:'2026-10-23T00:00:00.000Z',endAt:'2026-10-24T00:00:00.000Z'};const mixed=await s.mutate(client,{...p,revision:3,days:[day(0),missing]});assert.equal(mixed.days.find(d=>d.date===missing.date).steps,null);assert.equal(mixed.days.find(d=>d.date==='2026-10-24').steps,0);});
 test('owner isolation, revocation and source replacement reject queued data',async t=>{const {s,c}=await connected(t);const p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,days:[day()]};await assert.rejects(()=>s.mutate(stranger,{...p,accountScope:stranger.userId}));await s.mutate(client,{accountScope:client.userId,action:'disconnect',connectionId:c.id,generation:c.generation});await assert.rejects(()=>s.mutate(client,p));await s.mutate(client,{accountScope:client.userId,action:'connect',platform:'health_connect',timezone:'UTC',consent:true});await assert.rejects(()=>s.mutate(client,p));assert.equal((await s.feed(client)).days.length,0);});
 test('coach needs current specific scope and relationship, grants versioned',async t=>{const {s,connect,sql}=await connected(t);await connect();await assert.rejects(()=>s.feed(coach,'client'));await s.mutate(client,{accountScope:client.userId,action:'share',coachEmail:coach.email,steps:true,cardio:false,heartRate:false,version:0});assert.ok(await s.feed(coach,'client'));await assert.rejects(()=>s.mutate(client,{accountScope:client.userId,action:'share',coachEmail:coach.email,steps:true,cardio:true,heartRate:false,version:0}));sql.prepare('UPDATE care_connections SET active=0 WHERE staff_email=?').run(coach.email);await assert.rejects(()=>s.feed(coach,'client'));});
 test('consent, goals, platform provenance and exact DST boundaries validated',async t=>{const {s,c}=await connected(t);await assert.rejects(()=>s.mutate(client,{accountScope:client.userId,action:'connect',platform:'healthkit',timezone:'UTC',consent:false}));await s.mutate(client,{accountScope:client.userId,action:'goal',dailyTarget:7000,weeklyTarget:null,version:0});await assert.rejects(()=>s.mutate(client,{accountScope:client.userId,action:'goal',dailyTarget:8000,weeklyTarget:null,version:0}));const p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,days:[{...day(),date:'2026-03-08',timezone:'America/New_York',startAt:'2026-03-08T05:00:00.000Z',endAt:'2026-03-09T04:00:00.000Z',observedAt:'2026-03-09T04:00:00.000Z'}]};await s.mutate(client,p);await assert.rejects(()=>s.mutate(client,{accountScope:client.userId,...p,revision:2,days:[{...p.days[0],endAt:'2026-03-09T05:00:00.000Z'}]}));await assert.rejects(()=>s.mutate(client,{accountScope:client.userId,...p,revision:2,days:[{...p.days[0],method:'health_connect_aggregate'}]}));});
@@ -64,4 +65,245 @@ test('unreadable/provider/error statuses retain historical values until a succes
  }
  feed=await s.mutate(client,{accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:2,days:[day(0)]});
  assert.equal(feed.connection.status,'connected');assert.equal(feed.days[0].steps,0);
+});
+
+// Synthetic delayed foreground reads must obey the same observed-time
+// ordering as direct native background uploads. A new revision isn't a new read.
+test('foreground sync rejects stale same-date and zone-changing snapshots without mutation',async t=>{
+ const {s,c}=await connected(t);
+ const p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,timezone:'UTC'};
+ const latest={...day(300),observedAt:'2026-10-26T12:00:00.000Z'};
+ await s.mutate(client,{...p,days:[latest]});
+ const otherConnection=(await s.mutate(stranger,{accountScope:stranger.userId,action:'connect',platform:'healthkit',timezone:'UTC',consent:true})).connection;
+ const other=await s.mutate(stranger,{...p,accountScope:stranger.userId,connectionId:otherConnection.id,generation:otherConnection.generation,days:[{...latest,observedAt:'2026-10-28T12:00:00.000Z'}]});
+ const before=await s.feed(client);
+ const ny=(date)=>({...day(999),date,timezone:'America/New_York',startAt:date+'T04:00:00.000Z',endAt:new Date(Date.parse(date+'T04:00:00.000Z')+86400000).toISOString(),observedAt:'2026-10-26T11:59:59.999Z'});
+ for(const stale of [
+  {...p,revision:2,days:[{...latest,steps:999,observedAt:'2026-10-26T11:59:59.999Z'}]},
+  {...p,revision:2,timezone:'America/New_York',days:[ny('2026-10-24')]},
+  {...p,revision:2,timezone:'America/New_York',days:[ny('2026-10-23')]},
+ ]){
+  await assert.rejects(s.mutate(client,stale),e=>e.status===409);
+  assert.deepEqual(await s.feed(client),before);assert.deepEqual(await s.feed(stranger),other);
+ }
+ const correction={...p,revision:2,days:[{...latest,steps:250,observedAt:'2026-10-26T12:00:00.001Z'}]};
+ const updated=await s.mutate(client,correction);assert.equal(updated.days[0].steps,250);
+ assert.deepEqual(await s.mutate(client,correction),updated);
+ assert.equal((await s.mutate(client,{...p,revision:3,timezone:'America/New_York',days:[{...ny('2026-10-24'),steps:245,observedAt:'2026-10-26T12:00:01.000Z'}]})).connection.timezone,'America/New_York');
+ assert.deepEqual(await s.feed(stranger),other);
+});
+test('foreground freshness check is atomic against a newer concurrent snapshot',async t=>{
+ const {s,c,db}=await connected(t);
+ const p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,timezone:'UTC'};
+ const first={...day(100),observedAt:'2026-10-26T10:00:00.000Z'};
+ await s.mutate(client,{...p,revision:1,days:[first]});
+ let winner;const raced=activityStore({...db,async batch(statements){
+  // Winning write occurs after the delayed request read its connection,
+  // but before that request's guarded transaction. The delayed revision is higher.
+  winner=await s.mutate(client,{...p,revision:2,days:[{...first,steps:200,observedAt:'2026-10-26T12:00:00.000Z'}]});
+  return db.batch(statements);
+ }});
+ await assert.rejects(raced.mutate(client,{...p,revision:3,days:[{...first,steps:150,observedAt:'2026-10-26T11:00:00.000Z'}]}),e=>e.status===409);
+ assert.deepEqual(await s.feed(client),winner);
+});
+
+// Synthetic frontend envelopes must not stamp a newly evaluated browser
+// timezone onto already measured OS-local windows, even on a fresh revision.
+test('explicit foreground reporting timezone must match all uploaded windows, with no mutation on mismatch',async t=>{
+ const {s,c}=await connected(t);
+ const p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,timezone:'UTC',days:[day(100)]};
+ const before=await s.mutate(client,p),other=await s.feed(stranger);
+ const ny={...day(200),date:'2026-10-25',timezone:'America/New_York',startAt:'2026-10-25T04:00:00.000Z',endAt:'2026-10-26T04:00:00.000Z',observedAt:'2026-10-26T04:00:00.000Z'};
+ for(const mismatch of [
+  {...p,revision:2,timezone:'UTC',days:[ny]},
+  {...p,revision:2,timezone:ny.timezone,days:[day(100),ny]},
+  {...p,revision:2,days:Array.from({length:8},(_,i)=>{const d='2026-10-'+(18+i);return {...day(i),date:d,startAt:d+'T00:00:00.000Z',endAt:new Date(Date.parse(d+'T00:00:00.000Z')+86400000).toISOString(),observedAt:'2026-10-27T00:00:00.000Z'};})},
+ ]){
+  await assert.rejects(s.mutate(client,mismatch),e=>e.status===400);
+  assert.deepEqual(await s.feed(client),before);assert.deepEqual(await s.feed(stranger),other);
+ }
+ const accepted=await s.mutate(client,{...p,revision:2,timezone:ny.timezone,days:[ny]});
+ assert.equal(accepted.connection.timezone,ny.timezone);assert.equal(accepted.days[0].steps,200);
+});
+
+// Synthetic only: foreground and native background must honor the same
+// current app consent for collecting/persisting observations. A read failure
+// is status-only and must not look like a successful snapshot.
+test('foreground sync refuses an all-unreadable snapshot without changing history or the last successful sync',async t=>{
+ const {s,c}=await connected(t);
+ const p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,timezone:'UTC',days:[day(null)]};
+ const empty=await s.feed(client);
+ await assert.rejects(s.mutate(client,p),e=>e.status===409);assert.deepEqual(await s.feed(client),empty);
+ const saved=await s.mutate(client,{...p,days:[day(123)]});
+ await assert.rejects(s.mutate(client,{...p,revision:2}),e=>e.status===409);assert.deepEqual(await s.feed(client),saved);
+ const {timezone,...legacy}=p;await assert.rejects(s.mutate(client,{...legacy,revision:2}),e=>e.status===409);
+ assert.deepEqual(await s.feed(client),saved);
+});
+test('foreground connect and sync deny withdrawn app consent; owner can still disconnect and retain history',async t=>{
+ const {s,c,sql,connect}=await connected(t);await connect();
+ const p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,days:[day(123)]};
+ await s.mutate(client,p);
+ sql.prepare("UPDATE user_consents SET accepted=0 WHERE user_id=? AND consent_id='health'").run(client.userId);
+ const before=await s.feed(client),other=await s.feed(stranger);
+ await assert.rejects(s.mutate(client,{...p,revision:2,days:[day(999)]}),e=>e.status===403);
+ await assert.rejects(s.mutate(client,p),e=>e.status===403);
+ await assert.rejects(s.mutate(client,{action:'connect',accountScope:client.userId,consent:true,platform:'health_connect',timezone:'UTC'}),e=>e.status===403);
+ assert.deepEqual(await s.feed(client),before);assert.deepEqual(await s.feed(stranger),other);
+ const disconnected=await s.mutate(client,{action:'disconnect',accountScope:client.userId,connectionId:c.id,generation:c.generation});
+ assert.equal(disconnected.connection.status,'disconnected');assert.equal(sql.prepare('SELECT COUNT(*) n FROM activity_step_days WHERE owner_id=?').get(client.userId).n,1);
+});
+test('foreground collection rechecks app consent at the actual connection and snapshot write boundary',async t=>{
+ for(const operation of ['connect','sync']){
+  const {s,c,sql,db,connect}=await connected(t);await connect();
+  const before=await s.mutate(client,{accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,days:[day(123)]});
+  const raced=activityStore({...db,async batch(statements){
+   sql.prepare("UPDATE user_consents SET accepted=0 WHERE user_id=? AND consent_id='health'").run(client.userId);
+   return db.batch(statements);
+  }});
+  const request=operation==='connect'?{action:'connect',accountScope:client.userId,consent:true,platform:'health_connect',timezone:'UTC'}:
+   {action:'sync',accountScope:client.userId,connectionId:c.id,generation:c.generation,revision:2,days:[day(456)]};
+  await assert.rejects(raced.mutate(client,request),e=>e.status===403);
+  const final=await s.feed(client);assert.equal(final.connection.id,c.id);assert.equal(final.connection.status,before.connection.status);
+  assert.equal(final.connection.revision,before.connection.revision);assert.equal(final.connection.lastSyncAt,before.connection.lastSyncAt);
+  assert.deepEqual(final.days,before.days);assert.equal(sql.prepare('SELECT COUNT(*) n FROM activity_connections WHERE owner_id=?').get(client.userId).n,1);
+ }
+});
+test('foreground delayed snapshot cannot restore access after a newer permission or consent transition during the write',async t=>{
+ for(const transition of ['permission-loss','withdraw-and-reaccept']){
+  const {s,c,db,sql}=await connected(t);
+  const p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,days:[day(123)]};
+  const before=await s.mutate(client,p);
+  const raced=activityStore({...db,async batch(statements){
+   if(transition==='permission-loss')await s.mutate(client,{action:'read-status',accountScope:client.userId,connectionId:c.id,generation:c.generation,version:before.connection.version,status:'no-readable-data'});
+   else for(const accepted of [0,1])sql.prepare("UPDATE user_consents SET accepted=? WHERE user_id=? AND consent_id='health'").run(accepted,client.userId);
+   return db.batch(statements);
+  }});
+  await assert.rejects(raced.mutate(client,{...p,revision:2,days:[day(999)]}),e=>e.status===409);
+  const after=await s.feed(client);assert.equal(after.connection.status,transition==='permission-loss'?'no-readable-data':'connected');
+  assert.equal(after.connection.revision,before.connection.revision);assert.equal(after.connection.lastSyncAt,before.connection.lastSyncAt);
+  assert.deepEqual(after.days,before.days);assert.ok(after.connection.version>before.connection.version);
+  const fresh=await s.mutate(client,{...p,revision:2,days:[day(0)]});
+  assert.equal(fresh.connection.status,'connected');assert.equal(fresh.days[0].steps,0);
+ }
+});
+
+// The public activity endpoint must bind mutations to the pre-OS-read source
+// version, not the newer version first seen when a delayed POST arrives.
+test('public foreground stale pre-read version is rejected after completed consent or permission transitions',async t=>{
+ for(const transition of ['permission-loss','withdraw-and-reaccept']){
+  const {s,c,sql}=await connected(t);
+  const mutate=(u,p)=>s.mutateForeground(u,p);
+  const feed=await s.mutate(client,{action:'sync',accountScope:client.userId,connectionId:c.id,generation:c.generation,revision:1,days:[day(123)]});
+  const request={action:'sync',accountScope:client.userId,connectionId:c.id,generation:c.generation,version:feed.connection.version,revision:2,timezone:'UTC',days:[day(999)]};
+  if(transition==='permission-loss')await s.mutate(client,{action:'read-status',accountScope:client.userId,connectionId:c.id,generation:c.generation,version:feed.connection.version,status:'no-readable-data'});
+  else for(const accepted of [0,1])sql.prepare("UPDATE user_consents SET accepted=? WHERE user_id=? AND consent_id='health'").run(accepted,client.userId);
+  const before=await s.feed(client),other=await s.feed(stranger);
+  await assert.rejects(mutate(client,request),e=>e.status===409);
+  assert.deepEqual(await s.feed(client),before);assert.deepEqual(await s.feed(stranger),other);
+  const fresh=await mutate(client,{...request,version:before.connection.version,days:[day(0)]});
+  assert.equal(fresh.days[0].steps,0);assert.equal(fresh.connection.revision,2);
+ }
+});
+test('public foreground unversioned sync is denied; exact ACK retries do not advance or write',async t=>{
+ const {s,c}=await connected(t);
+ const mutate=(u,p)=>s.mutateForeground(u,p);
+ const p={action:'sync',accountScope:client.userId,connectionId:c.id,generation:c.generation,revision:1,timezone:'UTC',days:[day(123)]};
+ await assert.rejects(mutate(client,p),e=>e.status===400);
+ const request={...p,version:c.version},saved=await mutate(client,request);
+ const replay=await mutate(client,request);assert.deepEqual(replay,saved);
+ await s.mutate(client,{action:'read-status',accountScope:client.userId,connectionId:c.id,generation:c.generation,version:saved.connection.version,status:'no-readable-data'});
+ await assert.rejects(mutate(client,request),e=>e.status===409);
+});
+test('public foreground stale connect cannot rotate a concurrently disconnected source',async t=>{
+ const {s,c}=await connected(t);
+ const mutate=(u,p)=>s.mutateForeground(u,p);
+ const request={action:'connect',accountScope:client.userId,consent:true,platform:'health_connect',timezone:'UTC',expectedSource:{id:c.id,generation:c.generation,version:c.version}};
+ await s.mutate(client,{action:'disconnect',accountScope:client.userId,connectionId:c.id,generation:c.generation});
+ const before=await s.feed(client);
+ await assert.rejects(mutate(client,request),e=>e.status===409);
+ assert.deepEqual(await s.feed(client),before);
+ const after=await mutate(client,{...request,expectedSource:{id:c.id,generation:c.generation,version:before.connection.version}});
+ assert.equal(after.connection.platform,'health_connect');assert.notEqual(after.connection.id,c.id);
+});
+
+// Alternate rule versions are not compatible observations. A rejected
+// snapshot must leave every authorized value and revision unchanged; a new
+// native read using matching boundaries can then use the same next revision.
+test('Havana rule-version mismatch is atomic, then a fresh aligned window succeeds',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-22T12:00:00Z')});
+ const {s,c}=await connected(t);
+ const mutate=p=>s.mutateForeground(client,p);
+ const source={action:'sync',accountScope:client.userId,connectionId:c.id,generation:c.generation,version:c.version,revision:1,timezone:'UTC'};
+ const stored=await mutate({...source,days:[{...day(123),date:'2026-12-14',startAt:'2026-12-14T00:00:00.000Z',endAt:'2026-12-15T00:00:00.000Z',observedAt:'2026-12-15T06:00:00.000Z',provenance:['healthkit:platform-aggregate']}]});
+ const zone='America/Havana',date='2026-12-15';
+ const windows=[4,5].map(hour=>({...day(3456),date,timezone:zone,
+  startAt:`2026-12-15T0${hour}:00:00.000Z`,endAt:`2026-12-16T0${hour}:00:00.000Z`,
+  observedAt:'2026-12-16T06:00:00.000Z',provenance:['healthkit:platform-aggregate']}));
+ // The current runtime chooses the local date on each side of midnight.
+ // Derive fixture orientation independently of the production parser.
+ const format=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'});
+ const aligned=windows.find(w=>format.format(Date.parse(w.startAt))===date&&format.format(Date.parse(w.startAt)-1)!==date);
+ assert.ok(aligned);const divergent=windows.find(w=>w!==aligned);
+ const next={...source,version:stored.connection.version,revision:2,timezone:zone};
+ await assert.rejects(()=>mutate({...next,days:[divergent]}),e=>e.status===400&&e.message==='Invalid local day window');
+ assert.deepEqual(await s.foregroundFeed(client),stored);
+ const recovered=await mutate({...next,days:[aligned]});
+ assert.equal(recovered.connection.revision,2);assert.equal(recovered.connection.timezone,zone);
+ assert.equal(recovered.days.find(d=>d.date===date).steps,3456);
+ assert.equal(recovered.days.find(d=>d.date==='2026-12-14').steps,123);
+});
+
+// Synthetic database race: the feed may have read the old connection and day
+// rows before an independent request changes which source is authorized.
+test('feed does not return a retired source to its owner or shared coach after disconnect during assembly',async t=>{
+ for(const viewer of [client,coach]){
+  const {s,c,db,connect}=await connected(t);await connect();
+  await s.mutate(client,{accountScope:client.userId,action:'share',coachEmail:coach.email,steps:true,cardio:false,heartRate:false,version:0});
+  const saved=await s.mutate(client,{accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,days:[day(123)]});
+  assert.equal(saved.days[0].steps,123);
+  let fired=false;const raced=activityStore({...db,prepare(query){
+   const st=db.prepare(query);
+   if(query.startsWith('SELECT * FROM activity_step_goals'))return {bind(...args){const b=st.bind(...args);return {...b,async all(){
+    const rows=await b.all();if(!fired){fired=true;await s.mutate(client,{accountScope:client.userId,action:'disconnect',connectionId:c.id,generation:c.generation});}
+    return rows;
+   }};}};
+   return st;
+  }});
+  await assert.rejects(raced.foregroundFeed(viewer,client.userId),e=>e.status===409&&e.message==='Activity source changed during read');
+  assert.equal(fired,true);
+  const fresh=await s.foregroundFeed(viewer,client.userId);
+  assert.equal(fresh.connection.status,'disconnected');assert.deepEqual(fresh.days,[]);
+ }
+});
+test('feed rejects mismatched connection revision and day rows after a concurrent sync',async t=>{
+ const {s,c,db}=await connected(t);
+ const p={accountScope:client.userId,action:'sync',connectionId:c.id,generation:c.generation,revision:1,days:[day(123)]};
+ await s.mutate(client,p);
+ let fired=false;const raced=activityStore({...db,prepare(query){
+  const st=db.prepare(query);
+  if(query.startsWith('SELECT payload_json FROM activity_step_days'))return {bind(...args){const b=st.bind(...args);return {...b,async all(){
+   const rows=await b.all();if(!fired){fired=true;await s.mutate(client,{...p,revision:2,days:[day(321)]});}return rows;
+  }};}};
+  return st;
+ }});
+ await assert.rejects(raced.foregroundFeed(client),e=>e.status===409&&e.message==='Activity source changed during read');
+ assert.equal(fired,true);
+ const fresh=await s.foregroundFeed(client);assert.equal(fresh.connection.revision,2);assert.equal(fresh.days[0].steps,321);
+});
+test('feed rejects newly created source during an initially empty read, and access denial has priority',async t=>{
+ const {s,c,db,connect,sql}=await connected(t);await connect();
+ const raceAfterGoals=(action)=>activityStore({...db,prepare(query){
+  const st=db.prepare(query);
+  if(query.startsWith('SELECT * FROM activity_step_goals'))return {bind(...args){const b=st.bind(...args);return {...b,async all(){const rows=await b.all();await action();return rows;}};}};
+  return st;
+ }});
+ const freshConnect={accountScope:stranger.userId,action:'connect',platform:'healthkit',timezone:'UTC',consent:true};
+ await assert.rejects(raceAfterGoals(()=>s.mutate(stranger,freshConnect)).foregroundFeed(stranger),e=>e.status===409&&e.message==='Activity source changed during read');
+ assert.ok((await s.foregroundFeed(stranger)).connection);
+ await s.mutate(client,{accountScope:client.userId,action:'share',coachEmail:coach.email,steps:true,cardio:false,heartRate:false,version:0});
+ const raced=raceAfterGoals(async()=>{
+  await s.mutate(client,{accountScope:client.userId,action:'disconnect',connectionId:c.id,generation:c.generation});
+  sql.prepare('UPDATE activity_shares SET steps=0 WHERE owner_id=? AND coach_email=?').run(client.userId,coach.email);
+ });
+ await assert.rejects(raced.foregroundFeed(coach,client.userId),e=>e.status===403);
 });

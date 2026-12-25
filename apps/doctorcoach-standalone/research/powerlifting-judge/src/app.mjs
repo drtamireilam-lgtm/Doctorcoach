@@ -1,4 +1,4 @@
-import {initSimpleJudge} from './simple-judge.mjs';
+import {initSimpleJudge,SIMPLE_MAX_PEOPLE} from './simple-judge.mjs';
 import {squatDepthOverlay,matchingDepthReview,squatBottomTimes} from './squat-depth-overlay.mjs';
 import {reviewCompetitionMotion,competitionVisualReview} from './deadlift-judgment.mjs';
 import {summarizeBarCoverage} from './bar-coverage.mjs';
@@ -193,7 +193,7 @@ function renderPose(){
  $('poseTorso').textContent=Number.isFinite(sample?.torsoLean)?sample.torsoLean.toFixed(1)+'°':'—';$('poseExport').disabled=!report.total;
  poseStatus(poseStatusKey,poseStatusDetail);drawPose(sample);renderVbtPoseSync();renderSensor();renderBarScan();renderPerformance();renderBiomechanics();
 }
-async function loadLocalPoseModel(){
+async function loadLocalPoseModel(numPoses=2){
  if(poseModel)return poseModel;
  if(poseLoading)return poseLoading;
  poseLoading=(async()=>{
@@ -205,7 +205,7 @@ async function loadLocalPoseModel(){
   const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',data))].map(x=>x.toString(16).padStart(2,'0')).join('');if(hash!==POSE_MODEL_SHA)throw Error('Model digest mismatch');
   const {FilesetResolver,PoseLandmarker}=await import('/pose-assets/vision_bundle.mjs');
   const vision=await FilesetResolver.forVisionTasks('/pose-assets/wasm');
-  poseModel=await PoseLandmarker.createFromOptions(vision,{baseOptions:{modelAssetBuffer:data,delegate:'CPU'},runningMode:'IMAGE',numPoses:2,minPoseDetectionConfidence:.6,minPosePresenceConfidence:.6});
+  poseModel=await PoseLandmarker.createFromOptions(vision,{baseOptions:{modelAssetBuffer:data,delegate:'CPU'},runningMode:'IMAGE',numPoses,minPoseDetectionConfidence:.6,minPosePresenceConfidence:.6});
   return poseModel;
  })();
  try{return await poseLoading;}finally{poseLoading=null;}
@@ -710,4 +710,4 @@ chooseLift('squat');applyLanguage();renderAnnotations();
 Object.assign(he,{simpleIntro:'בחרו סרטון של הרמה. הניתוח מתחיל אוטומטית ומציג את שלבי התנועה על הסרטון.',simpleUpload:'בחר סרטון לניתוח',simpleCancel:'ביטול',simpleSave:'שמירת סרטון מסומן',simplePrivacy:'עיבוד במכשיר בלבד · ניתוח ניסיוני · עד 60 שניות · לא שיפוט רשמי.'});
 Object.assign(en,{simpleIntro:'Choose a lifting video. Analysis starts automatically and shows the observed movement phases on the video.',simpleUpload:'Choose video to analyze',simpleCancel:'Cancel',simpleSave:'Save annotated video',simplePrivacy:'On-device only · experimental analysis · up to 60 seconds · not official judging.'});
 applyLanguage();
-if(typeof location!=='undefined'&&new URLSearchParams(location.search).get('advanced')==='1'){$('researchWorkspace').hidden=false;$('simpleJudge').hidden=true;}else initSimpleJudge({loadModel:loadLocalPoseModel});
+if(typeof location!=='undefined'&&new URLSearchParams(location.search).get('advanced')==='1'){$('researchWorkspace').hidden=false;$('simpleJudge').hidden=true;}else initSimpleJudge({loadModel:()=>loadLocalPoseModel(SIMPLE_MAX_PEOPLE)});
