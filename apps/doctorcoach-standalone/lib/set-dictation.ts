@@ -103,12 +103,19 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  // Keep the denominator inside a labeled RPE match. A reserve count,
  // pain score or stray fraction must never become a ten-point effort.
  const scale=String.raw`(?:\s*\/\s*10|\s+(?:out\s+of|מתוך)\s+(?:10|ten|עשר))`;
- scan('('+effort+')(?:\\s*(?:actual|בפועל))?(?:\\s+(?:of|של)(?=\\s))?\\s*[:=]?\\s*('+num+')('+scale+')?',
-  m=>{
-   // Plain "effort" is only a rating when the speaker supplies the scale.
-   if(m[3]?isRir.test(m[1]):needsScale.test(m[1]))return null;
-   return rpe(m[2],m[1]);
-  });
+ const rating=(m:RegExpMatchArray)=>{
+  // Plain "effort" is only a rating when the speaker supplies the scale.
+  if(m[3]?isRir.test(m[1]):needsScale.test(m[1]))return null;
+  return rpe(m[2],m[1]);
+ };
+ const score='\\s*[:=]?\\s*('+num+')('+scale+')?';
+ scan('('+effort+')(?:\\s*(?:actual|בפועל))?(?:\\s+(?:of|של)(?=\\s))?'+score,rating);
+ // Keep the entire report in one match. Never strip verbs or pronouns
+ // globally, which could join a target or a correction to another field.
+ const label='('+acronym+')';
+ scan('(?:my\\s+)?(?:actual\\s+)?'+label+'\\s+was(?=\\s|:|=)'+score,rating);
+ scan('(?:ה[-־]?)?'+label+'(?:\\s+שלי)?(?:\\s+בפועל)?\\s+(?:היה|יצא(?:\\s+לי)?)(?=\\s|:|=)'+score,rating);
+ scan('יצא\\s+לי\\s+'+label+score,rating);
  scan('('+num+')\\s*('+acronym+')',m=>rpe(m[1],m[2]));
  // A full reserve phrase is longer than the overlapping repetition count.
  // Keep its original span so punctuation and competing fields still get checked.
