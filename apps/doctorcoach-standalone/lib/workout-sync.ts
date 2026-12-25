@@ -28,6 +28,18 @@ export type QueueMatch='pending'|'acknowledged'|'conflict';
 const snapshot=(item:SessionExercise,index:number):Snapshot=>({...setDraftFields({...item.results[index],targetRpe:targetRpeForSet(item,index)}),done:item.results[index].done});
 const same=(a:Snapshot,b:Snapshot)=>a.done===b.done&&sameDraftFields(a,b);
 const identity=(session:TrainingSession,item:SessionExercise)=>JSON.stringify([session.planMode??null,session.programId??null,item.unit,item.effortScale??null,item.sets,item.side??null,item.load?.basis??null,item.customExercise?.id??null]);
+// A queued set can outlive its exercise. Read only the original display
+// units from the identity above. Never use these hints to authorize replay.
+export function queuedSetUnits(q:QueuedSet){
+ let parts:unknown;
+ try{parts=JSON.parse(q.fingerprint);}catch{return null;}
+ if(!Array.isArray(parts)||parts.length!==8)return null;
+ const [,,unit,scale,,,basis]=parts as unknown[];
+ if(unit!=='reps'&&unit!=='seconds'&&unit!=='minutes')return null;
+ if(scale!==null&&scale!=='rir'&&scale!=='rpe')return null;
+ if(basis!==null&&basis!=='per-side'&&basis!=='total')return null;
+ return {unit,effortScale:scale??'rpe',perSide:basis==='per-side'} as const;
+}
 function find(session:TrainingSession,context:SetLocation){
  // A repeated movement is valid, but its occurrence must identify exactly
  // one row, even when a history response bypasses the active workout check.

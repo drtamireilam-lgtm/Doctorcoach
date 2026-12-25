@@ -4,7 +4,7 @@ import {nextSetLoad} from '../lib/set-load.ts';
 import {duringPain} from '../lib/workout-context.ts';
 import {parseSetDictation} from '../lib/set-dictation.ts';
 import {defaultPrescription,updateSet,targetRpeForSet} from '../lib/training.ts';
-import {prepareQueuedSet,matchQueuedSet,queuedSetPayload,localQueueMatch,localWorkoutView,reconcileWorkoutQueue,validQueuedSet} from '../lib/workout-sync.ts';
+import {queuedSetUnits,serverSetForQueue,prepareQueuedSet,matchQueuedSet,queuedSetPayload,localQueueMatch,localWorkoutView,reconcileWorkoutQueue,validQueuedSet} from '../lib/workout-sync.ts';
 const item={...defaultPrescription('bench'),occurrenceId:'slot',name:'Synthetic',sets:3,results:Array.from({length:3},()=>({done:false,amount:8,weight:20,actualRpe:null}))};
 const session={id:'session',status:'active',planMode:'self',programId:null,items:[item],before:0,after:null,version:1,plannedSets:3,completedSets:0,startedAt:'2026-12-02T10:00:00Z',finishedAt:null};
 const action=(i=0,patch={})=>({action:'set',exerciseId:'bench',occurrenceId:'slot',setIndex:i,done:true,amount:8,weight:30,actualRpe:7,weightSource:'manual',targetRpe:targetRpeForSet(item,i),...patch});
@@ -988,4 +988,24 @@ for(const variant of ['skipped set','backfill','reopened set'])test('interrupted
  assert.deepEqual(writes,order.slice(1));
  assert.deepEqual(replay.remaining,[]);
  assert.deepEqual(server.items,local.items);
+});
+
+test('conflict review uses the queued set units even when its exercise has been replaced',()=>{
+ for(const unit of ['reps','seconds','minutes']){
+  const exercise={...item,unit,effortScale:'rir',targetRpe:8,load:{sourceValue:20,sourceUnit:'kg',basis:'per-side'}};
+  const start={...session,items:[exercise]};
+  const queued=prepareQueuedSet('owner',start,action(0,{weight:57.125,targetRpe:8,actualRpe:7}));
+  const current=apply(start,action(0,{weight:56,targetRpe:8,actualRpe:9.5}));
+  assert.equal(matchQueuedSet(queued,'owner',current),'conflict');
+  const remote=serverSetForQueue(queued,'owner',current);
+  assert.deepEqual(queuedSetUnits(queued),{unit,effortScale:'rir',perSide:true});
+  assert.equal(serverSetForQueue(queued,'owner',session),null);
+  assert.equal(serverSetForQueue(queued,'other',current),null);
+  assert.deepEqual([queued.desired.actualRpe,remote.fields.actualRpe],[7,9.5]);
+ }
+ const entry=q();
+ assert.deepEqual(queuedSetUnits(entry),{unit:'reps',effortScale:'rpe',perSide:false});
+ for(const fingerprint of ['legacy','null','{}','[]','[null,null,"seconds","rir",2,null,"unexpected",null]']){
+  assert.equal(queuedSetUnits({...entry,fingerprint}),null);
+ }
 });

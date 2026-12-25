@@ -298,8 +298,10 @@ export async function checkWorkoutStorageRetry({browser,origin,language,training
 export async function checkQueueDiscard({browser,origin,language,training,owner,program,prescription,writeCount}){
  const prior=(await training.feed(owner)).active;
  if(prior)await training.patch(owner,{id:prior.id,version:prior.version,action:'cancel'});
- program.items=[prescription];
- await training.savePlan(owner,prescription);
+ const timed={...prescription,unit:'seconds',effortScale:'rir',
+  load:{sourceUnit:'kg',sourceValue:prescription.weight,basis:'per-side'}};
+ program.items=[timed];
+ await training.savePlan(owner,timed);
  const workout=await training.start(owner,{requestId:randomUUID(),before:0});
  const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
  const before=writeCount(),errors=[];
@@ -318,11 +320,24 @@ export async function checkQueueDiscard({browser,origin,language,training,owner,
    await c.patch(change);
    return change;
   });
-  await training.patch(owner,{...local,id:workout.id,version:workout.version,weight:56});
+  await training.patch(owner,{...local,id:workout.id,version:workout.version,weight:56,actualRpe:9.5});
   await context.setOffline(false);
   const ready=()=>tab.waitForFunction(()=>window.__sync?.syncIssue&&!window.__sync.busy,{},{timeout:6000});
   await ready();
   const panel=tab.locator('.dc-workout-sync-entry');
+  const checkComparison=async(deviceWeight,serverWeight)=>{
+   await tab.addStyleTag({path:'app/workout-experience.css'});
+   for(const [side,weight,actual] of [['device',deviceWeight,3],['server',serverWeight,0.5]]){
+    const comparison=panel.locator('[data-sync-value='+side+']');
+    const label=(await comparison.innerText()).replace(/\s+/g,' ');
+    assert.ok(label.includes(weight+(language==='he'?' לכל צד × 8 שניות':' per side × 8 seconds')),label);
+    assert.ok(label.includes((language==='he'?'יעד':'Target')+' RIR 2'),label);
+    assert.ok(label.includes((language==='he'?'בפועל':'Actual')+' RIR '+actual),label);
+    assert.ok(!label.includes('RPE'),label);
+   }
+   assert.equal(await tab.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  };
+  await checkComparison('57.125 kg','56 kg');
   const discard=async()=>{
    tab.once('dialog',d=>d.accept());
    await panel.getByRole('button').tap({timeout:5000});
@@ -349,15 +364,19 @@ export async function checkQueueDiscard({browser,origin,language,training,owner,
   await tab.waitForFunction(()=>window.abortedDiscard&&!window.__sync.busy,null,{timeout:5000});
   assert.deepEqual(await counts(),[1,1,1,false]);
   await tab.locator('[data-sync-notice]').filter({hasText:language==='he'?'לא ניתן למחוק כרגע':'could not be discarded'}).waitFor({timeout:4000});
+  await tab.evaluate(()=>localStorage.setItem('doctorcoach:display-load-unit','lb'));
   await tab.reload();
   await ready();
-  assert.match(await panel.locator('[data-sync-value=device]').innerText(),/57\.125 kg/);
-  assert.match(await panel.locator('[data-sync-value=server]').innerText(),/56 kg/);
+  await checkComparison('125.9391 lb','123.4589 lb');
+  const deviceSet=await tab.evaluate(()=>window.__sync.queuedSets[0].desired);
+  assert.deepEqual([deviceSet.weight,deviceSet.actualRpe,deviceSet.targetRpe],[57.125,7,8]);
   await discard();
   await tab.waitForFunction(()=>!window.__sync.busy&&!window.__sync.queuedSets.length);
   assert.deepEqual(await counts(),[0,0,0,false]);
   assert.equal(writeCount(),before);
-  assert.equal((await training.feed(owner)).active.items[0].results[0].weight,56);
+  const saved=(await training.feed(owner)).active.items[0].results[0];
+  assert.deepEqual([saved.weight,saved.actualRpe],[56,9.5]);
+  console.log('PASS: sync conflict retained seconds, per-side loads and RIR in kg and lb.',language);
   assert.deepEqual(errors,[]);
   console.log('PASS: interrupted discard retained the conflict for retry without changing the server.',language);
  }finally{await context.close();}
