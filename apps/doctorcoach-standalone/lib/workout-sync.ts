@@ -20,7 +20,7 @@ type SetLocation=Pick<SetDraftContext,'occurrenceId'|'exerciseId'|'setIndex'>;
 type OtherSet=SetLocation&{fingerprint:string;desired:Snapshot};
 type LoadReceipt=OtherSet&{key:string;revision:string};
 const maxLoadReceipts=19;
-type Predecessor={version:number;desired:Snapshot;earlier?:Snapshot[];sharedTarget?:true;completedBefore?:number[];otherSets?:OtherSet[]};
+type Predecessor={version:number;desired:Snapshot;earlier?:Snapshot[];indices?:number[];sharedTarget?:true;completedBefore?:number[];otherSets?:OtherSet[]};
 // Local only. null means no associated draft, undefined denotes a legacy entry.
 export type QueuedSet=SetDraftContext&{key:string;revision:string;draftRevision?:string|null;createdAt:number;fingerprint:string;baseVersion?:number;base:Snapshot;desired:Snapshot;predecessor?:Predecessor;nextLoad?:{version:number;step:number;trendSource?:number;priorExercise?:LoadReceipt;priorRound?:LoadReceipt[]}};
 export type QueueMatch='pending'|'acknowledged'|'conflict';
@@ -90,20 +90,25 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  // Keep the evidence for target changes separate from load adjustments.
  const sharedTarget=session.planMode!=='coached'&&!item.targetRpes&&item.targetRpe==null;
  let predecessor:Predecessor|undefined;
- if((nextLoad||sharedTarget)&&ctx.setIndex>0&&queue.length){
+ if((nextLoad||sharedTarget)&&queue.length){
   const prefix=queue.filter(q=>q.occurrenceId===ctx.occurrenceId).sort(replayOrder);
   const mixed=prefix.length!==queue.length;
   // A new target cannot conflict with a default that was never set.
   // Keep the mixed round receipts for load recovery in that case.
   const inherited=sharedTarget?firstQueuedTarget(prefix):null;
-  const needsProof=!mixed||(inherited!==null&&target!==inherited);
-  if(prefix.length&&needsProof&&new Set(queue.map(q=>q.key)).size===queue.length&&
+  const override=inherited!==null&&target!==inherited;
+  const adjacent=prefix.every((prior,i)=>prior.setIndex===ctx.setIndex-prefix.length+i);
+  // A shared target can reach an earlier or skipped set. Keep the actual
+  // positions for target verification only, never for a load adjustment.
+  const indexed=override&&!adjacent&&!base.done&&prefix.every(prior=>!prior.base.done&&prior.setIndex!==ctx.setIndex);
+  if(prefix.length&&((adjacent&&(!mixed||override))||indexed)&&new Set(queue.map(q=>q.key)).size===queue.length&&
      queue.every(prior=>matchQueuedSet(prior,ownerId,session)==='pending'&&prior.desired.done)&&
-     prefix.every((prior,i)=>prior.exerciseId===ctx.exerciseId&&prior.setIndex===ctx.setIndex-prefix.length+i&&knownPrefixTarget(item,prior.setIndex,prior.desired,sharedTarget))){
+     prefix.every(prior=>prior.exerciseId===ctx.exerciseId&&knownPrefixTarget(item,prior.setIndex,prior.desired,sharedTarget))){
    const result=(q:QueuedSet)=>({...setDraftFields(q.desired),done:true});
    const earlier=prefix.map(result);
    const desired=earlier.pop()!;
    predecessor={version:session.version,desired,...(earlier.length?{earlier}:{}),...(sharedTarget?{sharedTarget:true}:{})};
+   if(indexed)predecessor.indices=prefix.map(q=>q.setIndex);
    if(sharedTarget&&item.results.some(r=>r.done))predecessor.completedBefore=item.results.flatMap((r,i)=>r.done?[i]:[]);
    if(mixed)predecessor.otherSets=queue.filter(q=>q.occurrenceId!==ctx.occurrenceId).map(otherSet);
   }
@@ -161,16 +166,20 @@ function confirmedPrefix(q:QueuedSet,session:TrainingSession,minCount:number){
  if(!prior||!Number.isSafeInteger(prior.version)||prior.version<1)return;
  const earlier=prior.earlier===undefined?[]:prior.earlier;
  const others=prior.otherSets===undefined?[]:prior.otherSets;
- if(!Array.isArray(earlier)||earlier.length>=q.setIndex||earlier.length+1<minCount||
+ if(!Array.isArray(earlier)||earlier.length+1<minCount||
     !Array.isArray(others)||session.version!==prior.version+earlier.length+1+others.length||
     (others.length>0&&(prior.sharedTarget!==true||!confirmedOtherSets(q,session,others))))return;
  const item=find(session,q);
  if(!item)return;
  const prefix=[...earlier,prior.desired];
- const start=q.setIndex-prefix.length;
+ if(prefix.length>=item.sets)return;
+ if(prior.indices!==undefined&&(prior.sharedTarget!==true||!Array.isArray(prior.indices)||prior.indices.length!==prefix.length))return;
+ const indices=prior.indices??prefix.map((_,i)=>q.setIndex-prefix.length+i);
+ if(new Set(indices).size!==indices.length||indices.includes(q.setIndex)||
+    !indices.every(n=>Number.isInteger(n)&&n>=0&&n<item.results.length))return;
  if(prefix.every((expected,i)=>validSnapshot(expected)&&expected.done&&
-    knownPrefixTarget(item,start+i,expected,prior.sharedTarget===true)&&
-    same(snapshot(item,start+i),expected)))return {version:prior.version,prefix};
+    knownPrefixTarget(item,indices[i],expected,prior.sharedTarget===true)&&
+    same(snapshot(item,indices[i]),expected)))return {version:prior.version,prefix,indices};
 }
 function confirmedRound(q:QueuedSet,session:TrainingSession,acknowledged:QueuedSet[],later:QueuedSet[]){
  const intent=q.nextLoad,version=q.baseVersion;
@@ -209,16 +218,19 @@ function confirmedSharedTarget(q:QueuedSet,session:TrainingSession){
  if(prior.sharedTarget!==true)return prior.earlier===undefined&&!item.targetRpes&&item.targetRpe===prior.desired.targetRpe;
  // The first non-empty target applies only to unfinished sets. Account for
  // both earlier queued blanks and sets already completed before disconnect.
- const {prefix}=confirmed,start=q.setIndex-prefix.length;
+ const {prefix,indices}=confirmed;
  const initial=prefix.find(set=>set.targetRpe!==null)?.targetRpe;
  if(initial==null||item.targetRpe!==initial)return false;
  const done=prior.completedBefore===undefined?[]:prior.completedBefore;
  if(!Array.isArray(done)||done.length>item.sets||
     !done.every((n,i)=>Number.isInteger(n)&&item.results[n]?.done&&(i===0||n>done[i-1])))return false;
- if(!done.length&&!prefix.some(set=>set.targetRpe!==initial))return !item.targetRpes;
+ if(prior.indices&&indices.some(i=>done.includes(i)))return false;
+ if(!done.length&&!prefix.some(set=>set.targetRpe!==initial)){
+  return !item.targetRpes&&(!prior.indices||item.results.every((r,i)=>r.done===indices.includes(i)));
+ }
  const targets=item.targetRpes;
  return targets?.length===item.sets&&item.results.every((result,i)=>{
-  const edit=prefix[i-start];
+  const edit=prefix[indices.indexOf(i)];
   if(edit)return targets[i]===edit.targetRpe;
   return result.done===done.includes(i)&&targets[i]===(result.done?null:initial);
  });
@@ -358,7 +370,7 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
     let resumedVersion:number|undefined;
     if(verified&&q.nextLoad&&q.nextLoad.version<active.version){
      if(q.nextLoad.priorExercise||q.nextLoad.priorRound)resumedVersion=confirmedRound(q,session,receipts,batch.slice(index+1));
-     else if(atTail&&!q.predecessor?.otherSets)resumedVersion=confirmedPrefix(q,session,index)?.version;
+     else if(atTail&&!q.predecessor?.otherSets&&q.predecessor?.indices===undefined)resumedVersion=confirmedPrefix(q,session,index)?.version;
     }
     const fresh=verified&&confirmedWrites===index;
     const allowCalculation=q.nextLoad?.trendSource!==undefined?fresh&&batch.length===1:

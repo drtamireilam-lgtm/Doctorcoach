@@ -549,3 +549,64 @@ test('introducing the first RPE target after a mixed offline round preserves the
   assert.deepEqual(requests,[[adjust,adjust?2.5:undefined]],variant);
  }
 });
+
+for(const [firstIndex,lastIndex] of [[0,2],[2,0],[1,0]]){
+ test('lost shared target receipt for offline sets '+firstIndex+' then '+lastIndex+' preserves manual changes once',async()=>{
+  const start={...session,items:[{...item,targetRpe:null}]};
+  const first=prepareQueuedSet('owner',start,action(firstIndex,{targetRpe:8,weight:100}));
+  const last=prepareQueuedSet('owner',start,action(lastIndex,{targetRpe:7.5,actualRpe:9,weight:96.375,autoNextLoad:true,step:2.5}),[first]);
+  const partial=apply(start,queuedSetPayload(first,start));
+  partial.items[0].targetRpe=8;
+  assert.equal(matchQueuedSet(last,'owner',partial),'pending');
+  for(const rows of [[first,last],[last]]){
+   const writes=[];
+   const replay=await reconcileWorkoutQueue('owner',partial,[],rows,async p=>{
+    writes.push([p.setIndex,p.weight,p.weightSource,p.targetRpe,p.actualRpe,p.autoNextLoad]);
+    assert.equal('predecessor' in p||'indices' in p,false);
+    const next=apply(partial,p);
+    next.items[0].targetRpes=[8,8,8];
+    next.items[0].targetRpes[lastIndex]=p.targetRpe;
+    return next;
+   },async()=>true);
+   assert.deepEqual(writes,[[lastIndex,96.375,'manual',7.5,9,false]]);
+   assert.deepEqual(replay.remaining,[]);
+   assert.equal(matchQueuedSet(last,'owner',replay.session),'acknowledged');
+  }
+  for(const indices of [null,[],[firstIndex,firstIndex],[lastIndex],[3],[-1],[0.5],['0']]){
+   const bad={...last,predecessor:{...last.predecessor,indices}};
+   assert.equal(matchQueuedSet(bad,'owner',partial),'conflict');
+  }
+  for(const variant of ['effort','target','revision','extra completion','manual']){
+   const changed=structuredClone(partial),exercise=changed.items[0];
+   if(variant==='effort')exercise.results[firstIndex].actualRpe=8.5;
+   if(variant==='target')exercise.targetRpe=9;
+   if(variant==='revision')changed.version++;
+   if(variant==='extra completion')exercise.results[3-firstIndex-lastIndex].done=true;
+   if(variant==='manual')exercise.results[lastIndex].weightSource='manual';
+   assert.equal(matchQueuedSet(last,'owner',changed),'conflict',variant);
+  }
+ });
+}
+
+test('out-of-order retry checks the blank and the intervening exercise before clearing the inherited target',()=>{
+ const blank={...item,targetRpe:null};
+ const start={...session,items:[blank,{...item,occurrenceId:'extra',targetRpe:7}]};
+ const queue=[];
+ for(const [occurrenceId,index,targetRpe] of [['slot',2,null],['extra',0,7],['slot',0,8],['slot',1,null]]){
+  queue.push(prepareQueuedSet('owner',start,action(index,{occurrenceId,targetRpe}),queue));
+ }
+ let server=start;
+ for(const entry of queue.slice(0,3))server=apply(server,queuedSetPayload(entry,server));
+ server.items[0].targetRpe=8;server.items[0].targetRpes=[8,8,null];
+ const last=queue[3];
+ assert.equal(matchQueuedSet(last,'owner',server),'pending');
+ assert.deepEqual(localWorkoutView(server,'owner',[last]).items[0].targetRpes,[8,null,null]);
+ for(const indices of [[0,2],[2,2],[2,1]]){
+  assert.equal(matchQueuedSet({...last,predecessor:{...last.predecessor,indices}},'owner',server),'conflict');
+ }
+ const altered=structuredClone(server);
+ altered.items[0].targetRpes[2]=8;
+ assert.equal(matchQueuedSet(last,'owner',altered),'conflict');
+ server.items[1].results[0].weight=77;
+ assert.equal(matchQueuedSet(last,'owner',server),'conflict');
+});

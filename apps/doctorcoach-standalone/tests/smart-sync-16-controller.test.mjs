@@ -3065,3 +3065,49 @@ for(const [scenario,actualRpe,expected] of [
   assert.equal(next.done,false);assert.equal(next.actualRpe??null,null);
  });
 }
+
+for(const [first,last,targetRpe,interrupt] of [[2,0,7.5,'lost response'],[0,2,null,'blocked request']]){
+ test('offline sets entered out of order retain a manual load and target after '+interrupt,async t=>{
+  const s=await server(t,null),storage=device(),render=mount(s,storage);
+  await render().refresh();
+  const id=render().feed.active.id;
+  s.state.offline=true;
+  await render().refresh();
+  await render().patch(action(first,100));
+  await render().patch({...action(last,96.375),actualRpe:9,targetRpe,autoNextLoad:true,step:2.5});
+  assert.equal(storage.records.size,2);
+  assert.equal(s.state.writes,0);
+  orderMixedEdits(storage);
+  s.state.offline=false;
+  const lost=interrupt==='lost response';
+  s.state.loseResponse=lost;
+  const interrupted=mount({...s,fetch:(url,init)=>{
+   if(!lost&&init.method==='PATCH'&&JSON.parse(init.body).setIndex===last)throw Error('offline again');
+   return s.fetch(url,init);
+  }},storage);
+  await interrupted().refresh();
+  assert.equal(s.state.writes,1);
+  assert.equal(storage.records.size,lost?2:1);
+  const retry=mount(s,storage);
+  await retry().refresh();
+  await retry().refresh();
+  assert.equal(storage.records.size,0);
+  assert.equal(s.state.writes,2);
+  const active=retry().feed.active;
+  assert.equal(active.completedSets,2);
+  assert.equal(active.items[0].results[1].weight,20);
+  assert.equal(active.items[0].results[1].done,false);
+  assert.equal((await retry().patch({action:'finish',after:0})).status,'completed');
+  const reopened=mount(s,storage);
+  await reopened().refresh();
+  const {history}=reopened().feed;
+  assert.equal(history.length,1);
+  assert.equal(history[0].id,id);
+  const bench=history[0].items[0],saved=bench.results[last];
+  assert.equal(training.targetRpeForSet(bench,first),8);
+  assert.equal(training.targetRpeForSet(bench,1),8);
+  assert.equal(training.targetRpeForSet(bench,last),targetRpe);
+  assert.deepEqual([saved.weight,saved.weightSource,saved.actualRpe,saved.done],[96.375,'manual',9,true]);
+  assert.equal(s.state.writes,3);
+ });
+}
