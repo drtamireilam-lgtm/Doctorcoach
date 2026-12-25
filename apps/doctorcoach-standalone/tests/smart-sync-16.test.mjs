@@ -695,3 +695,52 @@ for(const undoFirst of [true,false]){
   assert.equal(matchQueuedSet(last,'owner',result.session),'acknowledged');
  });
 }
+
+for(const variant of ['override','clear','separate defaults']){
+ test('mixed offline undo preserves a later target after restart: '+variant,async()=>{
+  const other={exerciseId:'goblet',occurrenceId:'extra',targetRpe:variant==='separate defaults'?null:7};
+  const recorded=action(0,{...other,weight:42});
+  const start=apply({...session,plannedSets:6,items:[{...item,targetRpe:null},{...structuredClone(item),...other}]},recorded);
+  const undo={...recorded,done:false},target=action(0,{weight:100,targetRpe:8});
+  const edits=variant==='clear'?[undo,target]:[target,undo];
+  if(variant==='separate defaults')edits.push(action(1,{...other,targetRpe:6.5}));
+  const targetRpe=variant==='clear'?null:7.5;
+  const queue=[];
+  for(const edit of [...edits,action(1,{weight:96.375,actualRpe:9,targetRpe,autoNextLoad:true,step:0})]){
+   queue.push(prepareQueuedSet('owner',start,edit,queue));
+  }
+  const last=queue.at(-1),partial=edits.reduce(apply,structuredClone(start));
+  // An unfinished edit that also changed a field cannot certify a plain undo.
+  const changed=structuredClone(queue.slice(0,-1));
+  changed.find(q=>!q.desired.done).desired.weight=45;
+  assert.equal(prepareQueuedSet('owner',start,action(1,{targetRpe}),changed).predecessor,undefined);
+  partial.items[0].targetRpe=8;
+  if(variant==='separate defaults')partial.items[1].targetRpe=6.5;
+  assert.ok(last.nextLoad);
+  assert.equal(matchQueuedSet(last,'owner',partial),'pending');
+  assert.deepEqual(localWorkoutView(partial,'owner',[last]).items[0].targetRpes,[8,targetRpe,8]);
+  for(const change of ['completion','effort','weight','target','revision','identity','missing proof','invalid proof']){
+   const state=structuredClone(partial),entry=structuredClone(last),row=state.items[1];
+   if(change==='completion')row.results[0].done=true;
+   if(change==='effort')row.results[0].actualRpe=6;
+   if(change==='weight')row.results[0].weight=45;
+   if(change==='target')row.targetRpe=8;
+   if(change==='revision')state.version++;
+   if(change==='identity')row.unit='seconds';
+   if(change==='missing proof')delete entry.predecessor.otherSets[0].reopened;
+   if(change==='invalid proof')entry.predecessor.otherSets[0].reopened='yes';
+   assert.equal(matchQueuedSet(entry,'owner',state),'conflict',change);
+  }
+  const writes=[];
+  const result=await reconcileWorkoutQueue('owner',partial,[],queue.slice(-2),async payload=>{
+   assert.equal('predecessor' in payload,false);
+   writes.push([payload.occurrenceId,payload.setIndex,payload.targetRpe,payload.weight,payload.autoNextLoad]);
+   const next=apply(partial,payload);
+   next.items[0].targetRpes=[8,targetRpe,8];
+   return next;
+  },async()=>true);
+  assert.deepEqual(writes,[['slot',1,targetRpe,96.375,false]]);
+  assert.deepEqual(result.remaining,[]);
+  assert.equal(matchQueuedSet(last,'owner',result.session),'acknowledged');
+ });
+}

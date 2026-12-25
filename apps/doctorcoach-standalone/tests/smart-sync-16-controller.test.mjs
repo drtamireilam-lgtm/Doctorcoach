@@ -3202,3 +3202,48 @@ for(const undoFirst of [true,false]){
   assert.equal(s.state.writes,5);
  });
 }
+
+for(const undoFirst of [true,false]){
+ test('mixed offline undo and target edit survive a lost reply and history reload, undo first: '+undoFirst,async t=>{
+  const extra={...training.defaultPrescription('goblet'),sets:3,reps:8,weight:12,targetRpe:7,occurrenceId:'extra'};
+  const s=await server(t,null,extra),storage=device(),view=mount(s,storage);
+  await view().refresh();
+  const id=view().feed.active.id;
+  const recorded={...action(0,42),exerciseId:'goblet',occurrenceId:'extra',targetRpe:7};
+  await view().patch(recorded);
+  s.state.offline=true;
+  await view().refresh();
+  const undo={...recorded,done:false},target=action(0,100),targetRpe=undoFirst?null:7.5;
+  for(const edit of undoFirst?[undo,target]:[target,undo])await view().patch(edit);
+  await view().patch({...action(1,96.375),targetRpe,actualRpe:9});
+  assert.equal(storage.records.size,3);
+  orderMixedEdits(storage);
+  s.state.offline=false;
+  const interrupted=mount({...s,fetch:(url,init)=>{
+   if(init.method==='PATCH'&&s.state.writes===2)s.state.loseResponse=true;
+   return s.fetch(url,init);
+  }},storage);
+  await interrupted().refresh();
+  assert.equal(s.state.writes,3);
+  assert.equal(storage.records.size,2);
+  const retry=mount(s,storage);
+  await retry().refresh();
+  await retry().refresh();
+  assert.equal(storage.records.size,0);
+  assert.equal(s.state.writes,4);
+  assert.equal((await retry().patch({action:'finish',after:0})).status,'completed');
+  const reopened=mount(s,storage);
+  await reopened().refresh();
+  const {active,history}=reopened().feed;
+  assert.equal(active,null);
+  assert.equal(history.length,1);
+  assert.equal(history[0].id,id);
+  assert.equal(history[0].completedSets,2);
+  const bench=history[0].items.find(i=>i.occurrenceId==='slot');
+  const other=history[0].items.find(i=>i.occurrenceId==='extra');
+  assert.deepEqual(Array.from(bench.targetRpes),[8,targetRpe,8]);
+  assert.deepEqual([bench.results[1].weight,bench.results[1].weightSource,bench.results[1].actualRpe],[96.375,'manual',9]);
+  assert.deepEqual([other.targetRpe,other.results[0].done,other.results[0].weight,other.results[0].actualRpe],[7,false,42,7]);
+  assert.equal(s.state.writes,5);
+ });
+}

@@ -18,9 +18,10 @@ export async function withDraftLock<T>(sessionId:string,mode:'shared'|'exclusive
 type Snapshot=SetDraftFields&{done:boolean};
 type SetLocation=Pick<SetDraftContext,'occurrenceId'|'exerciseId'|'setIndex'>;
 type OtherSet=SetLocation&{fingerprint:string;desired:Snapshot};
+type TargetReceipt=OtherSet&{reopened?:true};
 type LoadReceipt=OtherSet&{key:string;revision:string};
 const maxLoadReceipts=19;
-type Predecessor={version:number;desired:Snapshot;earlier?:Snapshot[];indices?:number[];reopened?:number[];sharedTarget?:true;completedBefore?:number[];otherSets?:OtherSet[]};
+type Predecessor={version:number;desired:Snapshot;earlier?:Snapshot[];indices?:number[];reopened?:number[];sharedTarget?:true;completedBefore?:number[];otherSets?:TargetReceipt[]};
 // Local only. null means no associated draft, undefined denotes a legacy entry.
 export type QueuedSet=SetDraftContext&{key:string;revision:string;draftRevision?:string|null;createdAt:number;fingerprint:string;baseVersion?:number;base:Snapshot;desired:Snapshot;predecessor?:Predecessor;nextLoad?:{version:number;step:number;trendSource?:number;priorExercise?:LoadReceipt;priorRound?:LoadReceipt[]}};
 export type QueueMatch='pending'|'acknowledged'|'conflict';
@@ -80,6 +81,18 @@ function projectedTarget(rows:readonly QueuedSet[],entry:QueuedSet,initial:numbe
 function firstQueuedTarget(rows:readonly QueuedSet[]){
  return rows.find(q=>q.desired?.targetRpe!=null)?.desired.targetRpe??null;
 }
+// A reopened set can account for a revision in another exercise. Its
+// effective target depends only on the replay order within that occurrence.
+function otherTargetReceipt(session:TrainingSession,queue:readonly QueuedSet[],q:QueuedSet):TargetReceipt{
+ const receipt=otherSet(q);
+ if(!isUndo(q))return receipt;
+ const item=find(session,q);
+ if(item&&session.planMode!=='coached'&&!item.targetRpes&&item.targetRpe==null){
+  const rows=queue.filter(row=>row.occurrenceId===q.occurrenceId).sort(replayOrder);
+  receipt.desired.targetRpe=projectedTarget(rows,q,firstQueuedTarget(rows));
+ }
+ return {...receipt,reopened:true};
+}
 export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:Record<string,unknown>,entries:readonly QueuedSet[]=[]):QueuedSet{
  const queue=workoutBatch(ownerId,session,entries);
  if(!ownerId||session.status!=='active'||action.action!=='set'||typeof action.exerciseId!=='string'||typeof action.occurrenceId!=='string'||!Number.isInteger(action.setIndex)||Number(action.setIndex)<0)throw new TrainingError('לא ניתן לשמור את הסט במכשיר.');
@@ -113,7 +126,7 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
   const indexed=override&&(!adjacent||reopened.length>0)&&!base.done&&prefix.every(prior=>prior.setIndex!==ctx.setIndex);
   if(prefix.length&&((adjacent&&(!mixed||override))||indexed)&&new Set(queue.map(q=>q.key)).size===queue.length&&
      queue.every(prior=>matchQueuedSet(prior,ownerId,session)==='pending'&&
-      (prior.desired.done||indexed&&prior.occurrenceId===ctx.occurrenceId&&isUndo(prior)))&&
+      (prior.desired.done||isUndo(prior)&&(prior.occurrenceId===ctx.occurrenceId?indexed:override)))&&
      prefix.every(prior=>prior.exerciseId===ctx.exerciseId&&knownPrefixTarget(item,prior.setIndex,prior.desired,sharedTarget))){
    const result=(q:QueuedSet)=>({...setDraftFields(q.desired),done:q.desired.done,
     targetRpe:projectedTarget(prefix,q,inherited)});
@@ -129,7 +142,7 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
     const untouched=item.results.flatMap((r,i)=>r.done&&!indices?.includes(i)?[i]:[]);
     if(untouched.length)predecessor.completedBefore=untouched;
    }
-   if(mixed)predecessor.otherSets=queue.filter(q=>q.occurrenceId!==ctx.occurrenceId).map(otherSet);
+   if(mixed)predecessor.otherSets=queue.filter(q=>q.occurrenceId!==ctx.occurrenceId).map(q=>otherTargetReceipt(session,queue,q));
   }
  }
  const record:QueuedSet={...ctx,key:cachedSetKey(ctx),revision:crypto.randomUUID(),createdAt:queuedSetTime(ownerId,session.id,queue,Date.now()),fingerprint:identity(session,item),baseVersion:session.version,base,...(predecessor?{predecessor}:{}),...(nextLoad?{nextLoad}:{}),desired:{...setDraftFields({...updated,targetRpe:target}),done:updated.done}};
@@ -165,11 +178,11 @@ export function serverSetForQueue(q:QueuedSet,owner:string,session:TrainingSessi
 }
 // Other exercises can account for revisions, never for this exercise's
 // target or weight. Verify every distinct result against this same session.
-function confirmedOtherSets(q:QueuedSet,session:TrainingSession,others:OtherSet[]){
+function confirmedOtherSets(q:QueuedSet,session:TrainingSession,others:TargetReceipt[]){
  const seen=new Set<string>();
  for(const other of others){
   if(!other||other.occurrenceId===q.occurrenceId||!Number.isInteger(other.setIndex)||
-     !validSnapshot(other.desired)||!other.desired.done)return false;
+     !validSnapshot(other.desired)||other.reopened!==(other.desired.done?undefined:true))return false;
   const key=JSON.stringify([other.occurrenceId,other.setIndex]);
   if(seen.has(key))return false;
   seen.add(key);
