@@ -20,7 +20,7 @@ type SetLocation=Pick<SetDraftContext,'occurrenceId'|'exerciseId'|'setIndex'>;
 type OtherSet=SetLocation&{fingerprint:string;desired:Snapshot};
 type LoadReceipt=OtherSet&{key:string;revision:string};
 const maxLoadReceipts=19;
-type Predecessor={version:number;desired:Snapshot;earlier?:Snapshot[];indices?:number[];sharedTarget?:true;completedBefore?:number[];otherSets?:OtherSet[]};
+type Predecessor={version:number;desired:Snapshot;earlier?:Snapshot[];indices?:number[];reopened?:number[];sharedTarget?:true;completedBefore?:number[];otherSets?:OtherSet[]};
 // Local only. null means no associated draft, undefined denotes a legacy entry.
 export type QueuedSet=SetDraftContext&{key:string;revision:string;draftRevision?:string|null;createdAt:number;fingerprint:string;baseVersion?:number;base:Snapshot;desired:Snapshot;predecessor?:Predecessor;nextLoad?:{version:number;step:number;trendSource?:number;priorExercise?:LoadReceipt;priorRound?:LoadReceipt[]}};
 export type QueueMatch='pending'|'acknowledged'|'conflict';
@@ -67,6 +67,15 @@ function knownPrefixTarget(item:SessionExercise,index:number,set:Snapshot,shared
  return sharedTarget||set.targetRpe!==null||
   (Array.isArray(item.targetRpes)&&item.targetRpes.length===item.sets&&item.targetRpes[index]===null);
 }
+// Undoing completion leaves the recorded fields intact. A later first
+// target also applies to rows that were already reopened at that instant.
+function isUndo(q:QueuedSet){
+ return q.base?.done===true&&q.desired?.done===false&&sameDraftFields(q.base,q.desired);
+}
+function projectedTarget(rows:readonly QueuedSet[],entry:QueuedSet,initial:number|null|undefined){
+ if(initial!=null&&isUndo(entry)&&rows.indexOf(entry)<rows.findIndex(q=>q.desired.targetRpe!=null))return initial;
+ return entry.desired.targetRpe;
+}
 // A blank set leaves the shared target unset until the first nonblank edit.
 function firstQueuedTarget(rows:readonly QueuedSet[]){
  return rows.find(q=>q.desired?.targetRpe!=null)?.desired.targetRpe??null;
@@ -100,16 +109,20 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
   const adjacent=prefix.every((prior,i)=>prior.setIndex===ctx.setIndex-prefix.length+i);
   // A shared target can reach an earlier or skipped set. Keep the actual
   // positions for target verification only, never for a load adjustment.
-  const indexed=override&&!adjacent&&!base.done&&prefix.every(prior=>prior.setIndex!==ctx.setIndex);
+  const reopened=prefix.filter(isUndo).map(q=>q.setIndex);
+  const indexed=override&&(!adjacent||reopened.length>0)&&!base.done&&prefix.every(prior=>prior.setIndex!==ctx.setIndex);
   if(prefix.length&&((adjacent&&(!mixed||override))||indexed)&&new Set(queue.map(q=>q.key)).size===queue.length&&
-     queue.every(prior=>matchQueuedSet(prior,ownerId,session)==='pending'&&prior.desired.done)&&
+     queue.every(prior=>matchQueuedSet(prior,ownerId,session)==='pending'&&
+      (prior.desired.done||indexed&&prior.occurrenceId===ctx.occurrenceId&&isUndo(prior)))&&
      prefix.every(prior=>prior.exerciseId===ctx.exerciseId&&knownPrefixTarget(item,prior.setIndex,prior.desired,sharedTarget))){
-   const result=(q:QueuedSet)=>({...setDraftFields(q.desired),done:true});
+   const result=(q:QueuedSet)=>({...setDraftFields(q.desired),done:q.desired.done,
+    targetRpe:projectedTarget(prefix,q,inherited)});
    const earlier=prefix.map(result);
    const desired=earlier.pop()!;
    predecessor={version:session.version,desired,...(earlier.length?{earlier}:{}),...(sharedTarget?{sharedTarget:true}:{})};
    const indices=indexed?prefix.map(q=>q.setIndex):undefined;
    if(indices)predecessor.indices=indices;
+   if(reopened.length)predecessor.reopened=reopened;
    if(sharedTarget){
     // An indexed correction has a full receipt, including its original blank
     // target. Keep its position separate from untouched completed sets.
@@ -183,7 +196,12 @@ function confirmedPrefix(q:QueuedSet,session:TrainingSession,minCount:number){
  const indices=prior.indices??prefix.map((_,i)=>q.setIndex-prefix.length+i);
  if(new Set(indices).size!==indices.length||indices.includes(q.setIndex)||
     !indices.every(n=>Number.isInteger(n)&&n>=0&&n<item.results.length))return;
- if(prefix.every((expected,i)=>validSnapshot(expected)&&expected.done&&
+ // Only an explicitly indexed undo can explain an unfinished row. Such
+ // receipts can restore a target override, never an automatic load.
+ const reopened=prior.reopened===undefined?[]:prior.reopened;
+ if(!Array.isArray(reopened)||reopened.length&&(!prior.indices||new Set(reopened).size!==reopened.length||
+    !reopened.every(n=>indices.includes(n))))return;
+ if(prefix.every((expected,i)=>validSnapshot(expected)&&expected.done!==reopened.includes(indices[i])&&
     knownPrefixTarget(item,indices[i],expected,prior.sharedTarget===true)&&
     same(snapshot(item,indices[i]),expected)))return {version:prior.version,prefix,indices};
 }
@@ -232,7 +250,7 @@ function confirmedSharedTarget(q:QueuedSet,session:TrainingSession){
     !done.every((n,i)=>Number.isInteger(n)&&item.results[n]?.done&&(i===0||n>done[i-1])))return false;
  if(prior.indices&&indices.some(i=>done.includes(i)))return false;
  if(!done.length&&!prefix.some(set=>set.targetRpe!==initial)){
-  return !item.targetRpes&&(!prior.indices||item.results.every((r,i)=>r.done===indices.includes(i)));
+  return !item.targetRpes&&(!prior.indices||item.results.every((r,i)=>r.done===(indices.includes(i)&&!prior.reopened?.includes(i))));
  }
  const targets=item.targetRpes;
  return targets?.length===item.sets&&item.results.every((result,i)=>{
@@ -301,7 +319,7 @@ export function localWorkoutView(session:TrainingSession|null,owner:string|undef
    ?firstQueuedTarget(selected):undefined;
   const targets=Array.from({length:item.sets},(_,i)=>{
    const queued=selected.find(q=>q.setIndex===i);
-   if(queued)return queued.desired.targetRpe;
+   if(queued)return projectedTarget(selected,queued,initial);
    return initial!=null&&!item.results[i].done?initial:targetRpeForSet(item,i);
   });
   return {...item,targetRpes:targets,results:item.results.map((result,i)=>{const q=selected.find(q=>q.setIndex===i);if(!q)return result;const {targetRpe:_target,...fields}=q.desired;return fields;})};

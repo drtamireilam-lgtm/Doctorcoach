@@ -3160,3 +3160,45 @@ for(const lost of [true,false]){
   assert.equal(s.state.writes,5);
  });
 }
+
+for(const undoFirst of [true,false]){
+ test('offline undo and first target survive a lost second reply and history reload, undo first: '+undoFirst,async t=>{
+  const s=await server(t,null),storage=device(),view=mount(s,storage);
+  await view().refresh();
+  const id=view().feed.active.id;
+  const recorded={...action(0,100),targetRpe:null,actualRpe:6};
+  await view().patch(recorded);
+  s.state.offline=true;
+  await view().refresh();
+  const undo={...recorded,done:false},target=action(1,98);
+  for(const edit of undoFirst?[undo,target]:[target,undo])await view().patch(edit);
+  await view().patch({...action(2,96.375),targetRpe:7.5,actualRpe:9});
+  assert.equal(storage.records.size,3);
+  orderMixedEdits(storage);
+  s.state.offline=false;
+  const interrupted=mount({...s,fetch:(url,init)=>{
+   if(init.method==='PATCH'&&s.state.writes===2)s.state.loseResponse=true;
+   return s.fetch(url,init);
+  }},storage);
+  await interrupted().refresh();
+  assert.equal(s.state.writes,3);
+  assert.equal(storage.records.size,2);
+  const retry=mount(s,storage);
+  await retry().refresh();
+  await retry().refresh();
+  assert.equal(storage.records.size,0);
+  assert.equal(s.state.writes,4);
+  assert.equal(retry().feed.active.completedSets,2);
+  await retry().patch({action:'finish',after:0});
+  const reopened=mount(s,storage);
+  await reopened().refresh();
+  const {history}=reopened().feed;
+  assert.equal(history.length,1);
+  assert.equal(history[0].id,id);
+  const exercise=history[0].items[0];
+  assert.deepEqual(Array.from(exercise.targetRpes),[undoFirst?8:null,8,7.5]);
+  assert.deepEqual(Array.from(exercise.results,r=>[r.done,r.weight,r.weightSource,r.actualRpe]),
+   [[false,100,'manual',6],[true,98,'manual',7],[true,96.375,'manual',9]]);
+  assert.equal(s.state.writes,5);
+ });
+}
