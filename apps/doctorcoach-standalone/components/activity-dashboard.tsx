@@ -3,6 +3,7 @@ import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react'
 import {ACTIVITY_SOURCE_READ_CONFLICT,INVALID_LOCAL_DAY_WINDOW,type ActivityFeed} from '../lib/activity';
 import {invalidateNativeActivity,nativeActivityObservation,nativeActivityRequest,nativeActivityTransport} from '../lib/native-activity-client';
 import {createActivityRecoveryQueue,createForegroundActivityFence} from '../lib/activity-recovery-queue';
+import {ShortcutSteps} from './shortcut-steps';
 import {useLanguage} from './language-provider';
 
 const subscribeNativeAvailability=()=>()=>{};
@@ -19,7 +20,7 @@ async function activityRequest(body?:unknown,clientId?:string,signal?:AbortSigna
  const response=await fetch('/api/activity'+(clientId?'?clientId='+encodeURIComponent(clientId):''),{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined,cache:'no-store',signal});
  const result=await response.json().catch(()=>null) as (ActivityFeed&{error?:string})|null;if(!response.ok||!result)throw new ActivityRequestError(result?.error??'Activity data is unavailable.',response.status);return result;
 }
-const nativeLabels:Record<string,[string,string]>={'collection-paused':['קריאת צעדים מושהית','Step collection paused'],unavailable:['פלטפורמת הבריאות אינה זמינה','Health platform unavailable'],'provider-required':['נדרשת התקנה או עדכון של Health Connect','Install or update Health Connect'],'permission-required':['נדרשת הרשאה בהגדרות הבריאות','Health permission required'],'no-readable-data':['לא התקבלו נתונים קריאים; בדקו הרשאות ומקורות','No readable data; check permissions and sources'],'day-window-mismatch':['לא ניתן לאמת את גבולות היום','Day boundaries could not be verified'],error:['הסנכרון לא הצליח','Sync failed'],connected:['מחובר','Connected'],no_readable_data:['לא התקבלו נתונים','No readable data'],disconnected:['מנותק','Disconnected'],awaiting_permission:['ממתין להרשאה','Awaiting permission'],awaiting_native_permission:['ממתין להרשאת המכשיר','Awaiting device permission'],not_connected:['לא מחובר','Not connected']};
+const nativeLabels:Record<string,[string,string]>={awaiting_shortcut:['ממתין להפעלת הקיצור','Waiting for shortcut'],shortcut_expired:['יש לחדש את המפתח','Renew shortcut key'],'collection-paused':['קריאת צעדים מושהית','Step collection paused'],unavailable:['פלטפורמת הבריאות אינה זמינה','Health platform unavailable'],'provider-required':['נדרשת התקנה או עדכון של Health Connect','Install or update Health Connect'],'permission-required':['נדרשת הרשאה בהגדרות הבריאות','Health permission required'],'no-readable-data':['לא התקבלו נתונים קריאים; בדקו הרשאות ומקורות','No readable data; check permissions and sources'],'day-window-mismatch':['לא ניתן לאמת את גבולות היום','Day boundaries could not be verified'],error:['הסנכרון לא הצליח','Sync failed'],connected:['מחובר','Connected'],no_readable_data:['לא התקבלו נתונים','No readable data'],disconnected:['מנותק','Disconnected'],awaiting_permission:['ממתין להרשאה','Awaiting permission'],awaiting_native_permission:['ממתין להרשאת המכשיר','Awaiting device permission'],not_connected:['לא מחובר','Not connected']};
 
 export function ActivityDashboard(props:{clientId?:string;expanded?:boolean}){
  // A coach changing trainees must get a fresh component even when the viewer
@@ -90,7 +91,7 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
  };
  const synchronize=useCallback(async(connectScope?:string)=>{
   const saved=current.current,connect=connectScope!==undefined;
-  if(!saved||clientId||!visible()||!online()||!nativeActivityTransport()||connect&&connectScope!==saved.accountScope||!connect&&(!saved.connection||saved.connection.status==='disconnected'))return;
+  if(!saved||clientId||!visible()||!online()||!nativeActivityTransport()||connect&&connectScope!==saved.accountScope||!connect&&(saved.connection?.platform==='apple_shortcuts'||!saved.connection||saved.connection.status==='disconnected'))return;
   const controller=begin();if(!controller)return;
   const fence=createForegroundActivityFence(controller,visible,online);
   foregroundOperation.current={controller,fence};
@@ -99,6 +100,7 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
    if(!currentForeground())return;
    const fresh=await activityRequest(undefined,undefined,controller.signal);
    if(!currentForeground()||!accept(fresh,controller)||fresh.accountScope!==saved.accountScope||fresh.collectionAllowed!==true)return;
+   if(!connect&&fresh.connection?.platform==='apple_shortcuts')return;
    if(!connect&&(!fresh.connection||fresh.connection.status==='disconnected'))return;
    if(!currentForeground())return;
    await nativeActivityRequest({command:'bind',accountScope:fresh.accountScope},undefined,window,60000,controller.signal);
@@ -113,7 +115,7 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
    };
    let result=await read(fresh,connect?'connect':'sync');
    if(!currentForeground())return;
-   let observation=nativeActivityObservation(result,connect?undefined:fresh.connection?.platform);setNativeState(result.status);
+   let observation=nativeActivityObservation(result,connect||fresh.connection?.platform==='apple_shortcuts'?undefined:fresh.connection?.platform);setNativeState(result.status);
    let connected=fresh;
    // A failed explicit attempt to connect a different platform must not
    // relabel the existing source's status or revoke its active grant.
@@ -127,6 +129,7 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
     // and capture a new observation only after receiving the new version.
     result=await read(connected,'sync');
     if(!currentForeground())return;
+    if(connected.connection.platform==='apple_shortcuts')return;
     observation=nativeActivityObservation(result,connected.connection.platform);setNativeState(result.status);
    }
    if(!currentForeground()||!connected.connection||connected.connection.status==='disconnected')return;
@@ -151,7 +154,7 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
    const connection=current.current?.connection;
    // Coach/PWA/disconnected views cannot read the OS, but still revalidate
    // access on return and connectivity recovery instead of retaining stale data.
-   if(clientId||!nativeActivityTransport()||!connection||connection.status==='disconnected')void reload();
+   if(clientId||!nativeActivityTransport()||!connection||connection.platform==='apple_shortcuts'||connection.status==='disconnected')void reload();
    else void synchronize();
   });
   recovery.current=queue;
@@ -177,13 +180,14 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
   <small>{t('סנכרון מוצלח אחרון','Last successful sync')}: {feed?.connection?.lastSyncAt?new Date(feed.connection.lastSyncAt).toLocaleString(en?'en-US':'he-IL'):'—'}</small>
   {['permission-required','provider-required','unavailable','error','day-window-mismatch','no-readable-data','no_readable_data'].includes(status)&&<p className="care-muted">{t('סכומים שסונכרנו בעבר מוצגים עם זמן הסנכרון האחרון; הגישה הנוכחית אינה מאומתת.','Previously synced totals retain their last sync time; current read access is not confirmed.')}</p>}
   {!clientId&&feed&&feed.collectionAllowed!==true&&<p className="care-muted" role="status">{t('קריאת צעדים מושהית. יש לעדכן את הסכמות האפליקציה בתיק שלי. נתונים קודמים נשמרים.','Step collection paused. Update the app consents in My File. Previous data is retained.')}</p>}
-  {feed?.connection&&<p className="care-muted">{feed.connection.platform==='healthkit'?'Apple Health':'Health Connect'} · {feed.connection.timezone}</p>}
+  {feed?.connection&&<p className="care-muted">{feed.connection.platform==='apple_shortcuts'?'Apple Shortcuts':feed.connection.platform==='healthkit'?'Apple Health':'Health Connect'} · {feed.connection.timezone}</p>}
   {clientId&&feed&&<ActivityGoals key={feed.accountScope+':'+(feed.goal?.version??0)} feed={feed} busy={busy} onSave={mutate}/>}
   {days.some(d=>d.boundaryChange)&&<p className="care-muted">{t('אזור הזמן השתנה. חלונות יום חופפים אינם מחוברים לסכום אחד.','Timezone changed. Overlapping day windows are not added together.')}</p>}
+  {!clientId&&feed&&<ShortcutSteps key={feed.accountScope} feed={feed} en={en} busy={busy} refresh={reload}/>}
   {!clientId&&<details className="activity-settings"><summary>{t('חיבור, יעד ושיתוף','Connection, goals and sharing')}</summary>
    {!nativeAvailable&&<p>{t('סנכרון אוטומטי דורש את אפליקציית DoctorCoach למכשיר תומך. גרסת הדפדפן אינה יכולה לקרוא Apple Health או Health Connect.','Automatic sync requires the DoctorCoach mobile app on a supported device. The browser cannot read Apple Health or Health Connect.')}</p>}
    <label className="activity-consent"><input type="checkbox" checked={!!feed&&consentScope===feed.accountScope} disabled={busy||feed?.collectionAllowed!==true} onChange={e=>setConsentScope(e.target.checked?feed?.accountScope??null:null)}/>{t('אני מאשר/ת קריאת סכומי צעדים יומיים בלבד. שיתוף למאמן דורש אישור נפרד.','I authorize reading daily step totals only. Coach sharing requires separate consent.')}</label>
-   <div className="care-actions"><button type="button" className="button primary" disabled={!nativeAvailable||busy||feed?.collectionAllowed!==true||consentScope!==feed.accountScope} onClick={()=>{if(consentScope)void synchronize(consentScope);}}>{status==='provider-required'?t('התקנה או עדכון של Health Connect','Install or update Health Connect'):t('חיבור פלטפורמת הבריאות','Connect health platform')}</button><button type="button" className="button secondary" disabled={!nativeAvailable||busy||feed?.collectionAllowed!==true||!feed.connection||feed.connection.status==='disconnected'} onClick={()=>void synchronize()}>{t('סנכרון עכשיו','Sync now')}</button>{feed?.connection&&feed.connection.status!=='disconnected'&&<button type="button" className="text-button danger-text" disabled={busy} onClick={async()=>{const c=current.current?.connection;if(c&&await mutate({action:'disconnect',connectionId:c.id,generation:c.generation})){if(current.current)invalidateScope(current.current.accountScope);setNativeState('');setConsentScope(null);}}}>{t('ניתוק מקור הצעדים','Disconnect steps source')}</button>}</div>
+   <div className="care-actions"><button type="button" className="button primary" disabled={!nativeAvailable||busy||feed?.collectionAllowed!==true||consentScope!==feed.accountScope} onClick={()=>{if(consentScope)void synchronize(consentScope);}}>{status==='provider-required'?t('התקנה או עדכון של Health Connect','Install or update Health Connect'):t('חיבור פלטפורמת הבריאות','Connect health platform')}</button><button type="button" className="button secondary" disabled={!nativeAvailable||busy||feed?.collectionAllowed!==true||feed?.connection?.platform==='apple_shortcuts'||!feed.connection||feed.connection.status==='disconnected'} onClick={()=>void synchronize()}>{t('סנכרון עכשיו','Sync now')}</button>{feed?.connection&&feed.connection.status!=='disconnected'&&<button type="button" className="text-button danger-text" disabled={busy} onClick={async()=>{const c=current.current?.connection;if(c&&await mutate({action:'disconnect',connectionId:c.id,generation:c.generation})){if(current.current)invalidateScope(current.current.accountScope);setNativeState('');setConsentScope(null);}}}>{t('ניתוק מקור הצעדים','Disconnect steps source')}</button>}</div>
    {feed&&<><ActivityGoals key={feed.accountScope+':'+(feed.goal?.version??0)} feed={feed} busy={busy} onSave={mutate}/><ActivitySharing key={feed.accountScope+':'+JSON.stringify(feed.shares)} feed={feed} busy={busy} onSave={mutate}/></>}
   </details>}
   {expanded&&<details open><summary>{t('מגמת 30 יום','30-day trend')}</summary>{!days.length?<p>{t('לא התקבלו נתונים','No data received')}</p>:<div className="table-scroll"><table className="weekly-table"><thead><tr><th>{t('תאריך','Date')}</th><th>{t('צעדים','Steps')}</th><th>{t('כיסוי','Coverage')}</th><th>{t('אזור זמן','Timezone')}</th></tr></thead><tbody>{days.map(d=><tr key={d.date+':'+d.timezone}><td>{d.date}</td><td>{display(d.steps)}</td><td>{d.partial?t('חלקי','Partial'):t('יום מלא','Full day')}</td><td>{d.timezone}</td></tr>)}</tbody></table></div>}</details>}

@@ -1,3 +1,4 @@
+import {receiveShortcut} from '../lib/shortcut-steps.ts';
 import {validateStaging,stagingAuthFetch} from './staging-policy.ts';
 import handler from 'vinext/server/fetch-handler';
 import {authGateway} from './gateway.ts';
@@ -10,6 +11,7 @@ export default {async fetch(request:Request,env:Cloudflare.Env,ctx:ExecutionCont
  try{
   validateStaging(env);
   if(!env.DB||!env.BUCKET||!env.DC_AUTH_ORIGIN||!env.DC_SUPABASE_URL||!env.DC_SUPABASE_PUBLIC_KEY||!env.DC_SESSION_KEY||!env.DC_LEGACY_ISSUER)throw new Error('Standalone configuration required');
+  if(env.DC_DEPLOYMENT_ENV==='isolated-staging'&&new URL(request.url).pathname==='/shortcuts/steps')return await receiveShortcut(env.DB,request);
   const provider=supabaseProvider(env.DC_SUPABASE_URL,env.DC_SUPABASE_PUBLIC_KEY,env.DC_DEPLOYMENT_ENV==='isolated-staging'?stagingAuthFetch():fetch);
   const gateway=authGateway(env.DB,provider,{managementConfig:{clinicianEmails:env.DOCTORCOACH_CLINICIAN_EMAILS,operationsEmails:env.DOCTORCOACH_OPERATIONS_EMAILS,ownerProgramEmails:(env.DOCTORCOACH_CLINICIAN_EMAILS??'').split(',').map(e=>e.trim().toLowerCase()).filter(e=>(env.DOCTORCOACH_ADMIN_EMAILS??'').split(',').some(a=>a.trim().toLowerCase()===e)).join(',')},userManagementEnabled:(env as unknown as Record<string,string>).DC_USER_MANAGEMENT_ENABLED==='true',isolatedStaging:env.DC_DEPLOYMENT_ENV==='isolated-staging',legacyLinkUrl:legacyHandoffUrl(env.DC_LEGACY_BRIDGE_ENABLED==='true',env.DC_LEGACY_ORIGIN,env.DC_AUTH_ORIGIN),origin:env.DC_AUTH_ORIGIN,legacyIssuer:env.DC_LEGACY_ISSUER,encryptionKey:env.DC_SESSION_KEY,allowNewAccounts:env.DC_NEW_ACCOUNTS_ENABLED==='true',reservedEmails:[env.DOCTORCOACH_ADMIN_EMAILS,env.DOCTORCOACH_CLINICIAN_EMAILS,env.DOCTORCOACH_OPERATIONS_EMAILS].filter(Boolean).join(',').split(',').map(x=>x.trim()).filter(Boolean),legacyPublicKey:env.DC_LEGACY_PUBLIC_JWK?JSON.parse(env.DC_LEGACY_PUBLIC_JWK):undefined,externalPrivateKey:env.DC_LINK_PRIVATE_JWK?JSON.parse(env.DC_LINK_PRIVATE_JWK):undefined});
   return await gateway.handle(request,async trusted=>{
