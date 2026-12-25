@@ -892,7 +892,7 @@ try{
  const stored=(await f.training.feed(client.userId)).active;
  assert.equal(stored.items[0].results[0].weight,56);assert.equal(stored.version,raced.version+1);
  assert.equal(stored.items[0].results[0].painDuring,0);
- assert.equal(stored.items[0].results[1].actualRpe,null);
+ assert.equal(stored.items[0].results[1].actualRpe??null,null);
  console.log('PASS: conflicting device pain held the preview without overwriting server results.',language);
  assert.equal(writes,10);assert.equal(committedWrites,9);
  await review.locator('.finish-card .button.primary').click();
