@@ -2,7 +2,7 @@ import {exerciseOccurrenceKey,sameEffortAndRest,targetRpeForSet,repRangeForSet,t
 import {hasExternalResistance} from './load-units.ts';
 import {workoutSection} from './workout-sections.ts';
 import {workoutDayId} from './workout-days.ts';
-import {retrospectiveDuring,workoutOccurrence} from './workout-order.ts';
+import {workoutTimeline,workoutOccurrence} from './workout-order.ts';
 import {duringPain} from './workout-context.ts';
 import {supportedEffort,validWeight,highRepRelative,highRepDecline} from './high-rep-load.ts';
 
@@ -16,17 +16,25 @@ export const compatible=(a:SessionExercise,b:SessionExercise)=>supported(b)&&!a.
 /** Only directly recorded pain; a missing pre/post report is not zero. */
 export const historicalPain=(s:TrainingSession)=>s.before!==0||s.after!==0||(s.followup?.pain??0)>0||(duringPain(s.items)??0)>0;
 const fatigue=(s:TrainingSession)=>!!s.readiness&&(s.readiness.data.energy<=3||s.readiness.data.stress>=8);
-const validDate=(s:string)=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(Date.parse(s)).toISOString().slice(0,10)===s;
+function validDate(day:string){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(day))return false;
+ const stamp=Date.parse(day);
+ return Number.isFinite(stamp)&&new Date(stamp).toISOString().slice(0,10)===day;
+}
 export function time(s:TrainingSession){
+ return sessionTime(s,workoutOccurrence);
+}
+function sessionTime(s:TrainingSession,read:typeof workoutOccurrence){
  if(!s.retrospective&&!s.finishedAt)return null;
- const {day,ms}=workoutOccurrence(s);
+ const {day,ms}=read(s);
  return validDate(day)?{day,ms}:null;
 }
 
 /** Select by performance time before comparing prescriptions. A tie with the
  * active start must not silently expose an older, easier workout. */
 export function openingHistory(item:SessionExercise,history:TrainingSession[],active:TrainingSession|undefined,count:1|3){
- const start=active?.startedAt?workoutOccurrence(active,true):null;
+ const {occurrence,overlaps}=workoutTimeline();
+ const start=active?.startedAt?occurrence(active,true):null;
  if(start&&(start.ms===null||!validDate(start.day)))return null;
  const cutoff=start?new Date(Date.parse(start.day)-60*86400000).toISOString().slice(0,10):'';
  const seen=new Set<string>();
@@ -40,7 +48,7 @@ export function openingHistory(item:SessionExercise,history:TrainingSession[],ac
   if(!active&&(s.planMode!==rows[0].planMode||s.programId!==rows[0].programId))return null;
   if(seen.has(s.id))return null;
   seen.add(s.id);
-  const at=time(s);
+  const at=sessionTime(s,occurrence);
   // A single undated legacy calculation has no ordering decision to make.
   if(!at){
    if(count===1&&!start&&rows.length===1&&!s.finishedAt&&!s.retrospective)return [{s,day:'',ms:null}];
@@ -55,7 +63,7 @@ export function openingHistory(item:SessionExercise,history:TrainingSession[],ac
  eligible.sort((a,b)=>b.day.localeCompare(a.day)||(b.ms??0)-(a.ms??0));
  const examined=eligible.slice(0,count);
  if(examined.some(a=>eligible.some(b=>a!==b&&(
-  (a.day===b.day&&(a.ms===null||b.ms===null||a.ms===b.ms))||retrospectiveDuring(a.s,b.s)))))return null;
+  (a.day===b.day&&(a.ms===null||b.ms===null||a.ms===b.ms))||overlaps(a.s,b.s)))))return null;
  return examined;
 }
 function analyze(i:SessionExercise):{first:SetResult;change:number}|null{
