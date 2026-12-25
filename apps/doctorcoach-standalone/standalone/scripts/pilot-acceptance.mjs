@@ -1078,7 +1078,18 @@ async function importsJourney(r,page,lang,width){
  for(const format of ['csv','xlsx','pdf']){
   stage=`${lang}/${width} import ${format}`;console.log('PILOT',stage);
   const old=await json(page,'/api/care/draft?client='+a);if(old.draft)await json(page,'/api/care/draft',{action:'discard',clientId:a,version:old.version});
-  await settledGoto(page,r.origin+'/?lang='+lang+'#team?client='+a+'&tab=programs');await page.locator('.program-builder-tools > summary').click();await page.locator('.excel-import > summary').click();
+  await settledGoto(page,r.origin+'/?lang='+lang+'#team?client='+a+'&tab=programs');
+  // Loading the draft changes the editor height above the import controls.
+  // Wait for the clean editor and keep both clicks clear of the mobile toolbar.
+  const clean=lang==='he'?'אין שינויים לשמירה.':'There are no changes to save.';
+  await page.locator('.care-form > .program-draft-status.saved').filter({hasText:clean}).waitFor();
+  for(const selector of ['.program-builder-tools','.excel-import']){
+   const summary=page.locator(selector+' > summary');
+   await summary.waitFor();
+   await summary.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+   await summary.click();
+   await page.locator(selector+'[open] > summary').waitFor();
+  }
   await page.locator('.excel-import input[type=file]').setInputFiles(importFile(format));
   if(format==='pdf')await page.getByRole('checkbox',{name:t('השוויתי למקור ובדקתי שהשורות והעמודות בטבלה נכונות'),exact:true}).check();
   await page.getByRole('button',{name:t('קריאה ובדיקת שורות התוכנית'),exact:true}).click();
