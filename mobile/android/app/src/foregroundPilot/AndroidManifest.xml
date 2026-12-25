@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+  <application android:label="DoctorCoach Steps" tools:replace="android:label">
+    <service android:name=".StepsWakeJobService" tools:node="remove"/>
+  </application>
+</manifest>
