@@ -19,7 +19,9 @@ export function workoutExportRows(history:TrainingSession[]){
    // Unchecked sets can still contain a suggested load or an edit from before undo.
    const performed=result.done?result:null;
    const strength=performed&&work&&hasExternalResistance(item)&&item.unit==='reps';
-   const unit=item.load?.sourceUnit??'kg';
+   // Warm-up prescriptions and results always use kg, independently of the working load.
+   const unit=warmup?'kg':item.load?.sourceUnit??'kg';
+   const planned=warmup?item.warmupSets?.[index]?.weight:item.load?.sourceValue;
    rows.push([
     session.retrospective?.date??session.finishedAt??session.startedAt,item.name,index+1,result.done?'כן':'לא',
     performed?.amount??'',unitLabels[item.unit],performed?.weight??'',warmup?'':effortName(item.effortScale),
@@ -29,8 +31,8 @@ export function workoutExportRows(history:TrainingSession[]){
     strength?setEstimated1RM(performed,item.unit)??'':'',
     session.before??'',session.after??'',performed?.painDuring??'',session.followup?.pain??'',session.followup?.day??'',
     session.readiness?.data.sleep??'',session.readiness?.data.energy??'',session.readiness?.data.stress??'',
-    warmup?'warmup':work?'working':'preparation',item.occurrenceId??'',item.side??'',unit,item.load?.sourceValue??'',
-    warmup?'warmup-kg':item.load?.basis??'total',performed?.weight==null?'':warmup?performed.weight:fromKg(performed.weight,unit),
+    warmup?'warmup':work?'working':'preparation',item.occurrenceId??'',item.side??'',unit,planned??'',
+    warmup?'warmup-kg':item.load?.basis??'total',performed?.weight==null?'':fromKg(performed.weight,unit),
     ...Array.from({length:18},()=>''),session.id,'',''
    ]);
   }
