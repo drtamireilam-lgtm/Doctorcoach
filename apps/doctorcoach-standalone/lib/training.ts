@@ -239,10 +239,12 @@ export function nextLoad(item:SessionExercise,session:TrainingSession):{weight:n
   }
   const reduce=sets.some((s,i)=>s.amount!<ranges[i].min||s.actualRpe!>targetRpeForSet(item,i)!+0.5);
   const increase=sets.every((s,i)=>s.amount!>=ranges[i].max&&s.actualRpe!<targetRpeForSet(item,i)!-0.5);
-  const rounded=Math.round(weight*(reduce?0.975:increase?1.025:1)*4)/4;
-  // A quarter-kilo step cannot reverse a decision or round a hold away from the logged load.
+  // Round toward the recorded load. A nearest quarter can double a light
+  // decimal load. Keep the exact entry if no step fits within 2.5%.
+  const change=weight/40;
+  const rounded=reduce?Math.ceil((weight-change)*4)/4:increase?Math.floor((weight+change)*4)/4:weight;
   const result=validWeight(rounded)&&(reduce?rounded<weight:increase&&rounded>weight)?rounded:weight;
-  return {weight:result,text:result>weight?'הצעה לדיון עם המאמן: עלייה של כ־2.5%':result<weight?'הצעה לדיון עם המאמן: הפחתה של כ־2.5%':'הצעה לדיון עם המאמן: אותו עומס'};
+  return {weight:result,text:result>weight?'הצעה לדיון עם המאמן: עלייה של עד 2.5%':result<weight?'הצעה לדיון עם המאמן: הפחתה של עד 2.5%':'הצעה לדיון עם המאמן: אותו עומס'};
 }
 
 export function repRangeForSet(item:Pick<PlanItem,'setReps'|'reps'|'repsMax'>,index:number){
