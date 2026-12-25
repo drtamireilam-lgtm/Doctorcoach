@@ -343,6 +343,121 @@ try{
   await context.close();console.log('Synthetic foreground exact abort + late reply + D1 passed: '+platform);
  }
 
+ // A foreground browser read is not a background grant. Model both native
+ // message surfaces with a held reply, then hide/offline the page. Even a
+ // synthetic late success must not dispatch a POST. Real D1 is unchanged
+ // until recovery obtains a fresh, independently authenticated observation.
+ for(const platform of ['healthkit','health_connect'])for(const interruption of ['hidden','offline','missed-event']){
+  const label=platform+'-'+interruption,user={userId:'synthetic-pause-'+label,email:label+'@example.test'},day=osDay(platform,2345);
+  await grantConsent(user);
+  const c=(await store.mutate(user,{action:'connect',accountScope:user.userId,consent:true,platform,timezone:day.timezone})).connection;
+  await store.mutate(user,{action:'sync',accountScope:user.userId,connectionId:c.id,generation:c.generation,revision:1,timezone:day.timezone,days:[day]});
+  const before=await store.feed(user),context=await browser.newContext(),page=await context.newPage(),posts=[],errors=[];
+  page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(12000);
+  await page.addInitScript(({platform,day})=>{
+   window.syntheticVisible=true;window.syntheticOnline=true;window.syntheticCommands=[];window.syntheticReads=[];
+   Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>window.syntheticVisible?'visible':'hidden'});
+   Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>window.syntheticOnline});
+   const send=raw=>{
+    const request=typeof raw==='string'?JSON.parse(raw):raw;
+    window.syntheticCommands.push(request);
+    const reply=steps=>window.dispatchEvent(new CustomEvent('doctorcoach:native-result',{detail:{
+     requestId:request.requestId,accountScope:request.accountScope,platform,status:request.command==='bind'?'available':'ok',
+     ...(request.command==='sync'?{days:[{...day,steps}]}:{})
+    }}));
+    if(request.command==='bind')queueMicrotask(()=>reply());
+    if(request.command==='sync')window.syntheticReads.push(reply);
+   };
+   if(platform==='healthkit')window.webkit={messageHandlers:{doctorcoach:{postMessage:send}}};else window.doctorcoach={postMessage:send};
+  },{platform,day});
+  await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.fallback():route.abort());
+  await page.route(origin+'/api/activity',async route=>{
+   let result,code=200;
+   try{if(route.request().method()==='POST'){const body=route.request().postDataJSON();posts.push(body);result=await store.mutateForeground(user,body);}else result=await store.foregroundFeed(user);}
+   catch(e){code=e.status??500;result={error:e.message};}
+   await route.fulfill({status:code,contentType:'application/json',body:JSON.stringify(result)});
+  });
+  try{
+   await page.goto(origin+'/?lang=en');
+   await page.waitForFunction(()=>window.syntheticReads.length===1);
+   const read=await page.evaluate(()=>window.syntheticCommands.find(x=>x.command==='sync'));
+   await page.evaluate(kind=>{
+    if(kind==='offline'){window.syntheticOnline=false;window.dispatchEvent(new Event('offline'));}
+    else{window.syntheticVisible=false;if(kind==='hidden')document.dispatchEvent(new Event('visibilitychange'));}
+   },interruption);
+   if(interruption!=='missed-event'){
+    await page.waitForFunction(()=>window.syntheticCommands.some(x=>x.command==='cancel'));
+    assert.deepEqual(await page.evaluate(()=>window.syntheticCommands.filter(x=>x.command==='cancel')),[{command:'cancel',requestId:read.requestId,accountScope:user.userId}]);
+   }
+   await page.evaluate(()=>window.syntheticReads[0](9876));
+   await expect(page.getByRole('button',{name:'Refresh data'})).toBeEnabled();
+   assert.deepEqual(posts,[]);assert.deepEqual(await store.feed(user),before);
+   await page.evaluate(kind=>{
+    window.syntheticOnline=true;window.syntheticVisible=true;
+    if(kind==='offline')window.dispatchEvent(new Event('online'));else document.dispatchEvent(new Event('visibilitychange'));
+   },interruption);
+   await page.waitForFunction(()=>window.syntheticReads.length>=2);
+   const resumed=await page.evaluate(()=>window.syntheticCommands.filter(x=>x.command==='sync')[1]);
+   assert.notEqual(resumed.requestId,read.requestId);
+   await page.evaluate(()=>window.syntheticReads[1](2468));
+   await expect.poll(async()=> (await store.feed(user)).connection.revision).toBe(before.connection.revision+1);
+   assert.equal(posts.length,1);assert.equal(posts[0].days[0].steps,2468);
+   const after=await store.feed(user);assert.equal(after.days.length,1);assert.equal(after.days[0].steps,2468);
+   assert.deepEqual(errors,[]);
+   console.log('Synthetic hidden/offline foreground fence + fresh D1 observation passed: '+label);
+  }finally{await context.close();}
+ }
+ // OS permission UI may hide the page without invalidating an explicit
+ // connect. A reply received while hidden is still unusable for consent,
+ // source creation or data upload. An explicit visible retry can succeed.
+ for(const platform of ['healthkit','health_connect']){
+  const user={userId:'synthetic-connect-pause-'+platform,email:'connect-pause-'+platform+'@example.test'},day=osDay(platform,1234);
+  await grantConsent(user);
+  const context=await browser.newContext(),page=await context.newPage(),posts=[],errors=[];
+  let gets=0;page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(12000);
+  await page.addInitScript(({platform,day})=>{
+   window.syntheticVisible=true;window.syntheticCommands=[];window.syntheticPrompts=[];
+   Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>window.syntheticVisible?'visible':'hidden'});
+   const send=raw=>{
+    const request=typeof raw==='string'?JSON.parse(raw):raw;
+    window.syntheticCommands.push(request);
+    const reply=()=>window.dispatchEvent(new CustomEvent('doctorcoach:native-result',{detail:{
+     requestId:request.requestId,accountScope:request.accountScope,platform,status:request.command==='bind'?'available':'ok',
+     ...(request.command==='connect'||request.command==='sync'?{days:[day]}:{})
+    }}));
+    if(request.command==='connect')window.syntheticPrompts.push(reply);
+    else if(request.command==='bind'||request.command==='sync')queueMicrotask(reply);
+   };
+   if(platform==='healthkit')window.webkit={messageHandlers:{doctorcoach:{postMessage:send}}};else window.doctorcoach={postMessage:send};
+  },{platform,day});
+  await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.fallback():route.abort());
+  await page.route(origin+'/api/activity',async route=>{
+   let result,code=200;
+   try{if(route.request().method()==='POST'){const body=route.request().postDataJSON();posts.push(body);result=await store.mutateForeground(user,body);}else{gets++;result=await store.foregroundFeed(user);}}
+   catch(e){code=e.status??500;result={error:e.message};}
+   await route.fulfill({status:code,contentType:'application/json',body:JSON.stringify(result)});
+  });
+  try{
+   await page.goto(origin+'/?lang=en');await page.locator('.activity-settings summary').click();
+   const consent=page.locator('.activity-consent input'),connect=page.getByRole('button',{name:'Connect health platform',exact:true});
+   await expect(consent).toBeEnabled();await consent.check();await connect.click();
+   await page.waitForFunction(()=>window.syntheticPrompts.length===1);
+   await page.evaluate(()=>{window.syntheticVisible=false;document.dispatchEvent(new Event('visibilitychange'));});
+   assert.equal(await page.evaluate(()=>window.syntheticCommands.some(x=>x.command==='cancel')),false);
+   await page.evaluate(()=>window.syntheticPrompts[0]());
+   await expect(page.getByRole('button',{name:'Refresh data'})).toBeEnabled();
+   assert.deepEqual(posts,[]);assert.equal((await store.feed(user)).connection,null);
+   const priorGets=gets;await page.evaluate(()=>{window.syntheticVisible=true;document.dispatchEvent(new Event('visibilitychange'));});
+   await expect.poll(()=>gets).toBeGreaterThan(priorGets);await expect(connect).toBeEnabled();await connect.click();
+   await page.waitForFunction(()=>window.syntheticPrompts.length===2);
+   await page.evaluate(()=>window.syntheticPrompts[1]());
+   await expect.poll(async()=> (await store.feed(user)).connection?.revision??0).toBe(1);
+   assert.deepEqual(posts.map(p=>p.action),['connect','sync']);
+   assert.equal((await store.feed(user)).days[0].steps,1234);assert.deepEqual(errors,[]);
+   console.log('Synthetic explicit permission UI hidden-result rejection + fresh connect passed: '+platform);
+  }finally{await context.close();}
+ }
+
  // Real browser parsing and local D1 recovery for contradictory day windows.
  // The first read is deliberately shifted; the second models a runtime
  // whose server tzdb rejects a browser-valid window (synthetic HTTP 400).

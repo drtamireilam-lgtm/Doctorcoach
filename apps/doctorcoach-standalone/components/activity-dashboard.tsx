@@ -2,10 +2,11 @@
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {ACTIVITY_SOURCE_READ_CONFLICT,INVALID_LOCAL_DAY_WINDOW,type ActivityFeed} from '../lib/activity';
 import {invalidateNativeActivity,nativeActivityObservation,nativeActivityRequest,nativeActivityTransport} from '../lib/native-activity-client';
-import {createActivityRecoveryQueue} from '../lib/activity-recovery-queue';
+import {createActivityRecoveryQueue,createForegroundActivityFence} from '../lib/activity-recovery-queue';
 import {useLanguage} from './language-provider';
 
 const subscribeNativeAvailability=()=>()=>{};
+const visible=()=>document.visibilityState==='visible',online=()=>navigator.onLine!==false;
 class ActivityRequestError extends Error{
  constructor(message:string,readonly status:number){super(message);}
 }
@@ -31,6 +32,7 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
  const nativeAvailable=useSyncExternalStore(subscribeNativeAvailability,()=>!!nativeActivityTransport(),()=>false);
  const current=useRef<ActivityFeed|null>(null),alive=useRef(true),lock=useRef(false),abort=useRef<AbortController|null>(null);
  const recovery=useRef<ReturnType<typeof createActivityRecoveryQueue>|null>(null);
+ const foregroundOperation=useRef<{controller:AbortController;fence:ReturnType<typeof createForegroundActivityFence>}|null>(null);
  const clearScope=useCallback(()=>{
   recovery.current?.cancel();
   const previous=current.current;current.current=null;setFeed(null);setConsentScope(null);setNativeState('');
@@ -88,39 +90,54 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
  };
  const synchronize=useCallback(async(connectScope?:string)=>{
   const saved=current.current,connect=connectScope!==undefined;
-  if(!saved||clientId||!nativeActivityTransport()||connect&&connectScope!==saved.accountScope||!connect&&(!saved.connection||saved.connection.status==='disconnected'))return;
+  if(!saved||clientId||!visible()||!online()||!nativeActivityTransport()||connect&&connectScope!==saved.accountScope||!connect&&(!saved.connection||saved.connection.status==='disconnected'))return;
   const controller=begin();if(!controller)return;
+  const fence=createForegroundActivityFence(controller,visible,online);
+  foregroundOperation.current={controller,fence};
+  const currentForeground=()=>alive.current&&abort.current===controller&&fence.current();
   try{
+   if(!currentForeground())return;
    const fresh=await activityRequest(undefined,undefined,controller.signal);
-   if(!accept(fresh,controller)||fresh.accountScope!==saved.accountScope||fresh.collectionAllowed!==true)return;
+   if(!currentForeground()||!accept(fresh,controller)||fresh.accountScope!==saved.accountScope||fresh.collectionAllowed!==true)return;
    if(!connect&&(!fresh.connection||fresh.connection.status==='disconnected'))return;
+   if(!currentForeground())return;
    await nativeActivityRequest({command:'bind',accountScope:fresh.accountScope},undefined,window,60000,controller.signal);
-   const read=(source:ActivityFeed,command:'connect'|'sync')=>nativeActivityRequest({command,accountScope:source.accountScope,connection:source.connection?{id:source.connection.id,generation:source.connection.generation}:undefined,revision:(source.connection?.revision??0)+1},undefined,window,60000,controller.signal);
+   if(!currentForeground())return;
+   const read=async(source:ActivityFeed,command:'connect'|'sync')=>{
+    // A connect may present actual OS permission/installation UI. Do not
+    // treat its temporary loss of visibility as consent withdrawal, but
+    // never use its result for a mutation unless the page is foreground.
+    fence.permissionPrompt(command==='connect');
+    try{return await nativeActivityRequest({command,accountScope:source.accountScope,connection:source.connection?{id:source.connection.id,generation:source.connection.generation}:undefined,revision:(source.connection?.revision??0)+1},undefined,window,60000,controller.signal);}
+    finally{fence.permissionPrompt(false);}
+   };
    let result=await read(fresh,connect?'connect':'sync');
-   if(!alive.current||controller.signal.aborted)return;
+   if(!currentForeground())return;
    let observation=nativeActivityObservation(result,connect?undefined:fresh.connection?.platform);setNativeState(result.status);
    let connected=fresh;
    // A failed explicit attempt to connect a different platform must not
    // relabel the existing source's status or revoke its active grant.
    if(connect&&!observation&&fresh.connection?.platform!==result.platform)return;
    if(connect&&observation){
+    if(!currentForeground())return;
     const expectedSource=fresh.connection?{id:fresh.connection.id,generation:fresh.connection.generation,version:fresh.connection.version}:null;
     connected=await activityRequest({action:'connect',accountScope:fresh.accountScope,expectedSource,platform:observation.platform,timezone:observation.timezone,consent:true},undefined,controller.signal);
-    if(!accept(connected,controller)||connected.accountScope!==fresh.accountScope||connected.collectionAllowed!==true||!connected.connection||connected.connection.status==='disconnected')return;
+    if(!currentForeground()||!accept(connected,controller)||connected.accountScope!==fresh.accountScope||connected.collectionAllowed!==true||!connected.connection||connected.connection.status==='disconnected')return;
     // The permission/zone probe preceded source rotation. Discard its count
     // and capture a new observation only after receiving the new version.
     result=await read(connected,'sync');
-    if(!alive.current||controller.signal.aborted)return;
+    if(!currentForeground())return;
     observation=nativeActivityObservation(result,connected.connection.platform);setNativeState(result.status);
    }
-   if(!connected.connection||connected.connection.status==='disconnected')return;
+   if(!currentForeground()||!connected.connection||connected.connection.status==='disconnected')return;
    const source={accountScope:connected.accountScope,connectionId:connected.connection.id,generation:connected.connection.generation,version:connected.connection.version};
    if(result.status!=='ok'){
-    accept(await activityRequest({action:'read-status',...source,status:result.status},undefined,controller.signal),controller);return;
+    const updated=await activityRequest({action:'read-status',...source,status:result.status},undefined,controller.signal);
+    if(currentForeground())accept(updated,controller);return;
    }
-   if(observation){const updated=await activityRequest({action:'sync',...source,revision:connected.connection.revision+1,timezone:observation.timezone,days:observation.days},undefined,controller.signal);accept(updated,controller);}else accept(connected,controller);
+   if(observation){const updated=await activityRequest({action:'sync',...source,revision:connected.connection.revision+1,timezone:observation.timezone,days:observation.days},undefined,controller.signal);if(currentForeground())accept(updated,controller);}else accept(connected,controller);
   }catch(e){failRequest(e,controller,true);}
-  finally{finish(controller);}
+  finally{if(foregroundOperation.current?.controller===controller)foregroundOperation.current=null;finish(controller);}
  },[accept,begin,clientId,failRequest,finish]);
  useEffect(()=>{alive.current=true;const timer=setTimeout(()=>void reload(),0);return()=>{clearTimeout(timer);alive.current=false;abort.current?.abort();abort.current=null;lock.current=false;if(current.current&&!clientId)invalidateScope(current.current.accountScope);};},[reload,clientId]);
  const scope=feed?.accountScope,connectionId=feed?.connection?.id;
@@ -129,7 +146,7 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
  // payload is persisted in the browser, and the normal scope/revision gates
  // still apply. OS/network events are best effort; the timer is a fallback.
  useEffect(()=>{
-  const visibleOnline=()=>document.visibilityState==='visible'&&navigator.onLine!==false;
+  const visibleOnline=()=>visible()&&online();
   const queue=createActivityRecoveryQueue(()=>alive.current&&!lock.current&&visibleOnline(),()=>{
    const connection=current.current?.connection;
    // Coach/PWA/disconnected views cannot read the OS, but still revalidate
@@ -138,14 +155,15 @@ function ActivityDashboardView({clientId,expanded=false}:{clientId?:string;expan
    else void synchronize();
   });
   recovery.current=queue;
+  const suspend=()=>{suspendSharedView();foregroundOperation.current?.fence.suspend();};
   const open=()=>{
-   if(!visibleOnline()){suspendSharedView();return;}
+   if(!visibleOnline()){suspend();return;}
    // Online/visible recovery while a request owns the lock is not lost.
    // The exact request's settlement drains at most one pending refresh.
    queue.request();
   };
-  const timer=setInterval(open,300000);document.addEventListener('visibilitychange',open);window.addEventListener('online',open);window.addEventListener('offline',suspendSharedView);
-  return()=>{queue.cancel();if(recovery.current===queue)recovery.current=null;clearInterval(timer);document.removeEventListener('visibilitychange',open);window.removeEventListener('online',open);window.removeEventListener('offline',suspendSharedView);};
+  const timer=setInterval(open,300000);document.addEventListener('visibilitychange',open);window.addEventListener('online',open);window.addEventListener('offline',suspend);
+  return()=>{queue.cancel();if(recovery.current===queue)recovery.current=null;clearInterval(timer);document.removeEventListener('visibilitychange',open);window.removeEventListener('online',open);window.removeEventListener('offline',suspend);};
  },[clientId,reload,synchronize,suspendSharedView]);
  const status=!clientId&&feed&&feed.collectionAllowed!==true?'collection-paused':nativeState&&nativeState!=='ok'?nativeState:feed?.connection?.status??'not_connected',label=clientId&&!feed?t('גישה לצעדים משותפים אינה מאומתת כרגע','Shared step access is not currently verified'):nativeLabels[status]?.[en?1:0]??status,steps=feed?.summary.today??null,target=feed?.goal?.dailyTarget??null;
  const display=(n:number|null)=>n===null?'—':new Intl.NumberFormat(en?'en-US':'he-IL').format(n);
