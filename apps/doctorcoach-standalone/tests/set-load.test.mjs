@@ -209,7 +209,8 @@ test('automatic persisted load respects the existing safety cap and equipment st
 test('opening recommendation uses the matching occurrence and compatible prescription only',async()=>{
  const {openingSetLoad}=await import('../lib/set-load.ts');
  const a=item(7);a.occurrenceId='a';a.results[1]={...a.results[0]};const b={...a,occurrenceId:'b',results:a.results.map(s=>({...s,weight:50}))};
- const h={...session,status:'completed',items:[a,b]};
+ const h={...session,status:'completed',after:0,items:[a,b]};
+ assert.equal(openingSetLoad(a,[{...h,after:null}]).weight,null);
  assert.equal(openingSetLoad(a,[h]).weight,102.5);assert.equal(openingSetLoad(b,[h]).weight,51.25);
  assert.equal(openingSetLoad({...a,reps:8},[h]).weight,null);
  assert.equal(openingSetLoad(a,[{...h,before:2}]).weight,null);
@@ -237,7 +238,9 @@ test('duplicate imported occurrences update only their own immediate next set',a
 
 test('opening recommendation supports per-set coach effort targets',async()=>{
  const {openingSetLoad}=await import('../lib/set-load.ts');const i=item(7);i.targetRpe=null;i.targetRpes=[8,8];i.results[1]={...i.results[0]};
- assert.equal(openingSetLoad(i,[{...session,status:'completed',items:[i]}]).weight,102.5);
+ const completed={...session,status:'completed',items:[i]};
+ assert.equal(openingSetLoad(i,[completed]).weight,null);
+ assert.equal(openingSetLoad(i,[{...completed,after:0}]).weight,102.5);
 });
 
 test('server synchronization keeps unsaved manual edits but accepts explicit saved load changes',async()=>{
@@ -251,7 +254,8 @@ test('server synchronization keeps unsaved manual edits but accepts explicit sav
 
 test('opening recommendation respects current whole-session pain and program isolation',async()=>{
  const {openingSetLoad}=await import('../lib/set-load.ts');const i=item(7);i.results[1]={...i.results[0]};
- const h={...session,status:'completed',items:[i],planMode:'coached',programId:'a'};
+ const h={...session,status:'completed',after:0,items:[i],planMode:'coached',programId:'a'};
+ assert.equal(openingSetLoad(i,[h],{...h,status:'active',after:null}).weight,102.5);
  assert.equal(openingSetLoad(i,[h],{...h,before:0,items:[i,{...i,results:[{painDuring:1}]}]}).weight,null);
  assert.equal(openingSetLoad(i,[h],{...h,programId:'b'}).weight,null);
 });
