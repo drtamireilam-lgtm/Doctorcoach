@@ -843,11 +843,14 @@ try{
  await review.waitForFunction(()=>window.__sync.offline);
  const row=review.locator('.set-line').first(),fields=row.locator('.smart-set-fields input:not([type=range])');
  await fields.nth(0).fill('57.125');await fields.nth(1).fill('8');await fields.nth(3).fill('7');
+ await row.locator('.smart-set-options > summary').click();
+ await row.locator('.smart-set-options [role=combobox]').first().click();
+ await review.getByRole('option',{name:'4',exact:true}).click();
  await row.locator('.set-save').click();
  await review.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy);
  await review.route('**/api/training',async route=>{
   const body=route.request().postDataJSON();
-  await f.training.patch(client.userId,{...body,weight:56,actualRpe:8});
+  await f.training.patch(client.userId,{...body,weight:56,actualRpe:8,painDuring:0});
   await route.continue();
  },{times:1});
  const rejected=review.waitForResponse(r=>r.request().method()==='PATCH'&&r.status()===409);
@@ -866,6 +869,19 @@ try{
  assert.ok((await summary.innerText()).includes(he?'בשרת':'On server'));
  // Retain a copy for a separate context that still has this conflict after finish.
  const historicalEdit=await review.evaluate(()=>window.__sync.queuedSets[0]);
+ assert.equal(historicalEdit.desired.painDuring,4);
+ assert.equal(await review.evaluate(()=>window.__sync.feed.active.items[0].results[0].painDuring),0);
+ // A conflicting row displays server data, but its local pain report must
+ // still prevent a load increase from the second set to the third.
+ const conflictSecond=review.locator('.set-line').nth(1);
+ const conflictEffort=conflictSecond.locator('.smart-set-fields input:not([type=range])').nth(3);
+ await conflictEffort.fill('6');
+ const conflictPreview=conflictSecond.locator('.workout-recommendation:visible');
+ await conflictPreview.waitFor({timeout:5000});
+ assert.match(await conflictPreview.innerText(),he?/דווח כאב/:/Pain reported/);
+ assert.equal(await conflictPreview.locator('[data-load-detail=practical]').count(),0);
+ await conflictEffort.fill('');
+ await conflictEffort.blur();
  assert.equal(await review.locator('.finish-card .button.primary').isDisabled(),true);
  review.once('dialog',dialog=>dialog.accept());
  await panel.getByRole('button').click();
@@ -875,6 +891,9 @@ try{
  assert.equal(await review.evaluate(async()=>(await window.__cache.queuedWorkoutSets('client')).length),0);
  const stored=(await f.training.feed(client.userId)).active;
  assert.equal(stored.items[0].results[0].weight,56);assert.equal(stored.version,raced.version+1);
+ assert.equal(stored.items[0].results[0].painDuring,0);
+ assert.equal(stored.items[0].results[1].actualRpe,null);
+ console.log('PASS: conflicting device pain held the preview without overwriting server results.',language);
  assert.equal(writes,10);assert.equal(committedWrites,9);
  await review.locator('.finish-card .button.primary').click();
  const finalDialog=review.getByRole('dialog');

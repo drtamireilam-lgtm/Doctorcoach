@@ -869,7 +869,11 @@ function OwnedWorkoutWorkspace({controller,go,blocked:medicalHold=false,guideAva
   const {percentage,allComplete,cardioPlanned,cardioCompleted}=workoutProgress(session);
   const cancelDrafts=cancelFailed?controller.finishDrafts:undefined;
   const pendingPainReview=session.items.some(item=>controller.exerciseReview?.(item)==='pain');
-  const hasDraftPain=pendingPainReview||[...dirtySets.values()].includes('pain');
+  // A conflicting edit stays out of the displayed server results. Its pain
+  // report must still hold estimates until that edit is resolved.
+  const queuedPain=controller.queuedSets?.some(q=>q.ownerId===controller.feed.ownerId&&
+    q.sessionId===session.id&&(q.desired.painDuring??0)>0);
+  const hasDraftPain=pendingPainReview||queuedPain||[...dirtySets.values()].includes('pain');
   const hasEarlierDraft=(item:SessionExercise,index:number)=>needsLoadReview(controller,item)||dirtySets.size>0&&
     item.results.some((_,n)=>n<index&&dirtySets.has(planItemKey(item)+':'+n));
   const guideReady=guideAvailable&&!controller.storageRetry&&controller.auth==='ready'&&!syncBlocked&&!!controller.feed.ownerId;
