@@ -598,3 +598,42 @@ test("past workout grouping blocks the entire draft without changing its other s
     assert.deepEqual(saved, [original.exercises[0].sets[0], { ...sets[1], weight: expected }]);
   }
 });
+
+test("correcting a late entry into and out of a live workout updates record alerts after reload", async t => {
+  const { workoutRecordNotifications } = await import('../lib/workout-record-notifications.ts');
+  const f = platform(t, { now: now.toISOString() });
+  await f.connect();
+  const owner = client.userId;
+  await f.care.assign(coach, owner, {
+    id: randomUUID(), title: "Synthetic", items: [{ ...defaultPrescription("goblet"), sets: 1, reps: 8, targetRpe: 8 }],
+  });
+  const active = await f.training.start(owner, { requestId: randomUUID(), before: 0 });
+  const logged = await f.training.patch(owner, {
+    action: "set", id: active.id, version: active.version, exerciseId: "goblet",
+    setIndex: 0, amount: 8, weight: 100, done: true, actualRpe: 7,
+  });
+  await f.training.patch(owner, { action: "finish", id: active.id, version: logged.version, after: 0 });
+  f.sql.prepare("UPDATE training_sessions SET started_at=?,finished_at=? WHERE id=?")
+    .run("2026-10-20T08:00:00Z", "2026-10-20T09:00:00Z", active.id);
+  const store = retrospectiveWorkoutStore(f.db);
+  const ctx = await store.load(owner);
+  const add = (date, weight) => {
+    const p = { ...input(), source: "program", programId: ctx.programId, programToken: ctx.programToken,
+      dayId: "1", date, time: "10:30", acknowledgeDuplicate: true, before: 0, after: 0 };
+    p.exercises[0].sourceOccurrenceId = ctx.plan[0].occurrenceId;
+    p.exercises[0].sets[0].weight = weight;
+    return store.submit(owner, p);
+  };
+  await add("2026-10-19", 80);
+  const entry = await add("2026-10-20", 90);
+  for (const [time, expected] of [["10:30", 2], ["11:30", 0], ["10:59", 2]]) {
+    const { draft } = await store.loadEntry(owner, entry.id);
+    if (draft.time !== time) await store.correct(owner, { ...draft, time, acknowledgeDuplicate: true });
+    const { history } = await f.training.feed(owner);
+    assert.equal(history.length, 3);
+    assert.equal(history.find(s => s.id === entry.id).items[0].results[0].weight, 90);
+    const alerts = workoutRecordNotifications(history, new Date("2026-10-21T12:00Z"));
+    assert.equal(alerts.length, expected, time);
+    assert.equal(new Set(alerts.map(a => a.id)).size, expected);
+  }
+});

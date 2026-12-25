@@ -2,7 +2,7 @@ import {exerciseOccurrenceKey,sameEffortAndRest,targetRpeForSet,repRangeForSet,t
 import {hasExternalResistance} from './load-units.ts';
 import {workoutSection} from './workout-sections.ts';
 import {workoutDayId} from './workout-days.ts';
-import {workoutOccurrence} from './workout-order.ts';
+import {retrospectiveDuring,workoutOccurrence} from './workout-order.ts';
 import {duringPain} from './workout-context.ts';
 import {supportedEffort,validWeight,highRepRelative,highRepDecline} from './high-rep-load.ts';
 
@@ -54,7 +54,8 @@ export function openingHistory(item:SessionExercise,history:TrainingSession[],ac
  }
  eligible.sort((a,b)=>b.day.localeCompare(a.day)||(b.ms??0)-(a.ms??0));
  const examined=eligible.slice(0,count);
- if(examined.some(a=>eligible.some(b=>a!==b&&a.day===b.day&&(a.ms===null||b.ms===null||a.ms===b.ms))))return null;
+ if(examined.some(a=>eligible.some(b=>a!==b&&(
+  (a.day===b.day&&(a.ms===null||b.ms===null||a.ms===b.ms))||retrospectiveDuring(a.s,b.s)))))return null;
  return examined;
 }
 function analyze(i:SessionExercise):{first:SetResult;change:number}|null{

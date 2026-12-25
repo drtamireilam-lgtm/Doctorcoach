@@ -13,6 +13,16 @@ export function workoutOccurrence(session:TrainingSession,start=false){
  return {session,day,ms,at:ms===null?day:at!};
 }
 
+// A late entry supplies a performance time, not the time of each set.
+// An exercise inside a live workout can have been performed on either
+// side of that instant. Never infer the order from the upload time.
+export function retrospectiveDuring(live:TrainingSession,entry:TrainingSession){
+ if(!entry.retrospective||live.retrospective||live.status!=='completed'||!live.startedAt||!live.finishedAt)return false;
+ const start=workoutOccurrence(live,true),end=workoutOccurrence(live),at=workoutOccurrence(entry);
+ if(at.ms===null)return at.day>=start.day&&at.day<=end.day;
+ return start.ms!==null&&end.ms!==null&&start.ms<=at.ms&&at.ms<=end.ms;
+}
+
 /** Newest first. IDs stabilize rendering only. Never let a display tie-break
  * select part of a group whose order is unknown. */
 export function workoutOrder(history:TrainingSession[],count=1){
@@ -24,10 +34,18 @@ type Occurrence=ReturnType<typeof workoutOccurrence>;
 function newestFirst(a:Occurrence,b:Occurrence){
  return b.day.localeCompare(a.day)||(b.ms??Number.MIN_SAFE_INTEGER)-(a.ms??Number.MIN_SAFE_INTEGER)||a.session.id.localeCompare(b.session.id);
 }
+export function mayBeLatest(latest:Occurrence,entry:Occurrence){
+ return !entry.day||(entry.day===latest.day&&(entry.ms===null||entry.ms===latest.ms))||
+  retrospectiveDuring(latest.session,entry.session);
+}
 function unknownOrder(entries:Occurrence[],count:number){
  const boundary=entries[count-1],next=entries[count];
- return entries.some(e=>!e.day)||!!(boundary&&next&&boundary.day===next.day&&
-  (boundary.ms===next.ms||entries.some(e=>e.day===boundary.day&&e.ms===null)));
+ if(entries.some(e=>!e.day))return true;
+ if(!boundary||!next)return false;
+ if(boundary.day===next.day&&(boundary.ms===next.ms||entries.some(e=>e.day===boundary.day&&e.ms===null)))return true;
+ // An overlap only matters when it crosses the selection boundary.
+ const selected=entries.slice(0,count);
+ return entries.slice(count).some(e=>e.session.retrospective&&selected.some(s=>retrospectiveDuring(s.session,e.session)));
 }
 
 /** Sort once per summary. A conflict with the current workout prevents a
@@ -40,8 +58,8 @@ export function workoutHistoryBefore(current:TrainingSession,history:TrainingSes
   if(s.id===current.id||s.status!=='completed'||!s.finishedAt||s.programId!==current.programId||s.planMode!==current.planMode)continue;
   const prior=workoutOccurrence(s);
   if(!prior.day||!start.day)continue;
-  if(prior.day>=start.day&&prior.day<=end.day&&
-   (prior.ms===null||start.ms===null||prior.ms===end.ms)){
+  if(retrospectiveDuring(current,s)||retrospectiveDuring(s,current)||
+   (prior.day>=start.day&&prior.day<=end.day&&(prior.ms===null||start.ms===null||prior.ms===end.ms))){
    uncertain.push(s);
   }else if(prior.day<start.day||(prior.day===start.day&&prior.ms!==null&&start.ms!==null&&prior.ms<=start.ms)){
    previous.push(prior);

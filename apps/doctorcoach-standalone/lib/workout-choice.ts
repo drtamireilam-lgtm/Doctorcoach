@@ -1,4 +1,4 @@
-import {workoutOrder} from './workout-order.ts';
+import {mayBeLatest,workoutOrder} from './workout-order.ts';
 import {assignedDays,workoutDayId} from './workout-days.ts';
 import type {PlanItem,TrainingSession} from './training.ts';
 export type WorkoutChoiceMode='fixed'|'flexible';
@@ -13,11 +13,8 @@ export function nextAssignedWorkout(items:PlanItem[],history:TrainingSession[],p
  if(!latest)return days[0];
  const nextAfter=(s:TrainingSession)=>days[(days.indexOf(workoutDayId(s.items[0]))+1)%days.length];
  const next=nextAfter(latest.session);
- // Only a tied finish, an untimed workout on the latest date or a missing
- // date could change the next slot. Earlier known times cannot be last.
- if(ambiguous&&entries.some(({day,ms,session})=>
-  (!day||(day===latest.day&&(ms===null||ms===latest.ms)))&&nextAfter(session)!==next
- ))return undefined;
+ // A late entry during a live session can also change the next slot.
+ if(ambiguous&&entries.some(entry=>mayBeLatest(latest,entry)&&nextAfter(entry.session)!==next))return undefined;
  return next;
 }
 export function startWorkoutChoice(mode:WorkoutChoiceMode,days:string[],fixedDay:string|undefined,chosen:string|undefined){

@@ -2,7 +2,7 @@ import {hasTotalLoad,hasExternalResistance} from './load-units.ts';
 import {workoutSection} from './workout-sections.ts';
 import {estimated1RM,exerciseVariantKey} from './training.ts';
 import type {TrainingSession} from './training.ts';
-import {workoutOrder} from './workout-order.ts';
+import {mayBeLatest,workoutOrder} from './workout-order.ts';
 import {setEstimated1RM} from './set-load.ts';
 
 export type EstimateMethod='effort'|'reps';
@@ -12,8 +12,10 @@ export function performancePoints(history:TrainingSession[],exerciseId:string,me
 export function performanceReport(history:TrainingSession[],exerciseId:string,method:EstimateMethod='effort'){
  const {entries,ambiguous}=workoutOrder(history.filter(s=>s.status==='completed'&&s.items.some(i=>i.exerciseId===exerciseId)));
  const latest=ambiguous?null:entries[0]?.session??null;
- const ambiguousPainIncrease=ambiguous&&entries.some(({day,session:s})=>
-  (!day||day===entries[0]?.day)&&s.before!==null&&s.after!==null&&s.after>s.before);
+ const ambiguousPainIncrease=ambiguous&&entries.some(entry=>{
+  const s=entry.session;
+  return (entry.day===entries[0].day||mayBeLatest(entries[0],entry))&&s.before!==null&&s.after!==null&&s.after>s.before;
+ });
  const measured=new Set<string>();
  const points=entries.reverse().flatMap(({session,at})=>{
   const items=session.items.filter(item=>!item.cardio&&hasTotalLoad(item)&&item.exerciseId===exerciseId&&item.unit==='reps'&&workoutSection(item)==='main');
