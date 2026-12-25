@@ -2897,17 +2897,28 @@ try{
    await device.setOffline(true);
    await entry.waitForFunction(()=>window.__sync.offline);
    await actual.fill('9');
-   await entry.waitForFunction(async()=>{
+   const prefixRevision=await entry.waitForFunction(async()=>{
     const {ownerId,active}=window.__sync.feed;
-    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.reviewActual);
-   },null,{timeout:5000});
+    const prefix=(await window.__drafts(ownerId,active.id)).find(d=>d.setIndex===1&&d.reviewActual&&d.fields.actualRpe===9);
+    return prefix?.revision;
+   },null,{timeout:5000}).then(handle=>handle.jsonValue());
+   assert.ok(await actual.evaluate(el=>el===document.activeElement),correction);
    if(!mounted)await entry.goto('about:blank');
    const current=(await f.training.feed(client.userId)).active;
    await f.training.patch(client.userId,{id:current.id,version:current.version,action:'set',exerciseId,occurrenceId,
     setIndex:1,amount:7,weight:96.375,weightSource:'manual',actualRpe:same?9:9.5,done:true,painDuring:3});
    await device.setOffline(false);
    if(!mounted)await entry.goto(origin+'/?guide&lang='+language);
-   await entry.waitForFunction(()=>window.__sync?.feed.active?.completedSets===2&&!window.__sync.busy,null,{timeout:6000});
+   await entry.waitForFunction(id=>window.__sync?.feed.active?.id===id&&window.__sync.feed.active.completedSets===2&&!window.__sync.busy,workout.id,{timeout:6000});
+   // The feed can render the server value before SetLine applies the local
+   // revision. Check recovery separately, then observe a full debounce window.
+   const revisions=await entry.evaluate(async()=>{
+    const c=window.__sync,{active,ownerId}=c.feed;
+    const disk=(await window.__drafts(ownerId,active.id)).find(d=>d.setIndex===1);
+    return [disk?.revision,c.recoverSetDraft(active.items[0],1)?.revision];
+   });
+   assert.deepEqual(revisions,same?[undefined,undefined]:[prefixRevision,prefixRevision],correction+' draft on disk and in controller');
+   if(!same)await second.locator('.unsaved-note').waitFor({state:'visible',timeout:5000});
    await entry.waitForTimeout(1400);
    assert.equal(writes,before);
    assert.deepEqual(await inputs.evaluateAll(els=>els.map(el=>el.value)),['96.375','7','8','9']);
