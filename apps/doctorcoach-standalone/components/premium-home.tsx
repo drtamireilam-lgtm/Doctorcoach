@@ -1,5 +1,5 @@
 'use client';
-import {useEffect,useRef,type ReactNode} from 'react';
+import {lazy,Suspense,useState,useEffect,useRef,type ReactNode} from 'react';
 import type {HomeArrangement,HomePrimary,HomeSecondary} from '../lib/home-layout';
 import {ArrowLeft,ArrowRight,HeartPulse,FolderHeart,UserRound,Watch,MessagesSquare,CalendarDays,Stethoscope,TrendingUp,Dumbbell,BookOpen,Accessibility,Gavel,Utensils} from 'lucide-react';
 import {WhatsAppBooking} from './whatsapp-booking';
@@ -18,6 +18,7 @@ import {PatientConsultationReminders} from './consultation-reminders';
 import {TeamPortrait} from './team-profiles';
 
 export type DashboardProps={personalActions?:PersonalHomeActions;firstWeekPrimary?:boolean;followupContent?:ReactNode;firstWeekContent?:ReactNode;arrangement?:HomeArrangement;layoutControl?:ReactNode;todayWorkoutContent?:ReactNode;nextStepContent?:ReactNode;go:(section:string)=>void;completed:boolean;returning:boolean;weeklyWorkouts:number|null;activeWorkout:boolean;trainingBlocked:boolean;workoutAction?:ReactNode;exerciseCount?:number;name?:string;programTitle?:string|null;workoutProgress?:{completed:number;planned:number}|null};
+const HomeStepsPanel=lazy(()=>import('./activity-dashboard').then(m=>({default:m.ActivityDashboard})));
 export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout,trainingBlocked,workoutAction,exerciseCount,name,programTitle,workoutProgress,nextStepContent,todayWorkoutContent,firstWeekContent,followupContent,firstWeekPrimary,personalActions,arrangement,layoutControl}:DashboardProps){
  const english=useLanguage().language==='en',Arrow=english?ArrowRight:ArrowLeft;
  const t=(he:string,en:string)=>english?en:he;
@@ -28,7 +29,25 @@ export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout
  useEffect(()=>{if(owner){if(lastOwner.current&&lastOwner.current!==owner){void activity.reload();void wellness.reload();}lastOwner.current=owner;}},[owner,activity.reload,wellness.reload]);
  const tamirPhoto=!photos.error?photos.data?.photos?.find(p=>p.memberId==='tamir'):undefined;
  const personalWellness=personalActions&&wellness.status===200&&!wellness.loading&&!wellness.error?ownedWellness(personalActions.ownerId,wellness.data):null;
+ const [expandedScope,setExpandedScope]=useState<string|null>(null);
+ const stepsButton=useRef<HTMLButtonElement>(null);
  const availableActivity=returning&&!activity.error&&(!owner||activity.data?.accountScope===owner)?activity.data:null;
+ const stepScope=returning?(owner??availableActivity?.accountScope??null):null;
+ const stepsOpen=!!stepScope&&stepScope===expandedScope;
+ const showSteps=()=>{
+  if(!stepScope){void activity.reload();return;}
+  setExpandedScope(stepScope);
+  requestAnimationFrame(()=>stepsButton.current?.scrollIntoView({block:'start'}));
+ };
+ const hideSteps=()=>{setExpandedScope(null);void activity.reload();};
+ useEffect(()=>{setExpandedScope(null);},[stepScope]);
+ useEffect(()=>{
+  if(!returning||stepsOpen)return;
+  const refresh=()=>{if(document.visibilityState==='visible')void activity.reload();};
+  document.addEventListener('visibilitychange',refresh);
+  window.addEventListener('online',refresh);
+  return()=>{document.removeEventListener('visibilitychange',refresh);window.removeEventListener('online',refresh);};
+ },[returning,stepsOpen,activity.reload]);
  const summary=homeSummary(availableActivity,returning&&!wellness.error?(personalActions?personalWellness:wellness.data):null);
  const next=trainingBlocked?'messages':activeWorkout?'workout':completed?'plan':'onboarding';
  const connection=availableActivity?.connection??null;
@@ -73,7 +92,7 @@ export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout
    <header className="dc-home-chapter-heading"><span aria-hidden="true">{String(secondaryOrder.indexOf('metrics')+2).padStart(2,'0')}</span><div><h2 id="dc-home-metrics" tabIndex={-1}>{t('איך אני מתקדם?','How am I doing?')}</h2><p>{t('הנתונים שלך, במבט אחד','Your data at a glance')}</p></div></header>
    <PremiumCard className="dc-ui3-week"><h2>{personalActions?t('מדדים ופעילות','Metrics & activity'):t('ההתקדמות השבועית','Weekly progress')}</h2><div className="dc-ui3-rings">
     <button type="button" data-nav-target="history" onClick={()=>go('history')}><ProgressRing value={weeklyWorkouts===null?'—':String(weeklyWorkouts)} label={t('אימונים שבוצעו','Workouts done')} detail={t('ב־7 הימים האחרונים','Last 7 days')}/></button>
-    <button type="button" data-nav-target="history" onClick={()=>go('history')}><ProgressRing value={summary.steps===null?'—':summary.steps.toLocaleString(english?'en-US':'he-IL')} label={t('צעדים היום','Steps today')} progress={summary.steps!==null&&summary.stepGoal?summary.steps/summary.stepGoal*100:null} detail={summary.steps===null?t('אין נתון זמין','No data available'):t('מהמקור המאושר שלך','From your authorized source')}/></button>
+    <button type="button" onClick={()=>returning?showSteps():go('history')}><ProgressRing value={summary.steps===null?'—':summary.steps.toLocaleString(english?'en-US':'he-IL')} label={t('צעדים היום','Steps today')} progress={summary.steps!==null&&summary.stepGoal?summary.steps/summary.stepGoal*100:null} detail={summary.steps===null?t('אין נתון זמין','No data available'):t('מהמקור המאושר שלך','From your authorized source')}/></button>
     <button type="button" data-nav-target="readiness" onClick={()=>go('readiness')}><ProgressRing value={summary.energy===null?'—':`${summary.energy}/10`} label={summary.energy===null?t('מוכנות','Readiness'):t('אנרגיה מדווחת','Reported energy')} detail={summary.energyDay??t('לבדיקת מוכנות','Check readiness')}/></button>
     <button type="button" data-nav-target="recovery" onClick={()=>go('recovery')}><ProgressRing value={summary.recoveryPain===null?'—':`${summary.recoveryPain}/10`} label={t('מעקב כאב','Pain tracking')} detail={summary.recoveryDay?`${t('דיווח עצמי','Self-report')} · ${summary.recoveryDay}`:t('אין דיווח שיקום זמין','No recovery report available')}/></button>
    </div></PremiumCard>
@@ -81,7 +100,7 @@ export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout
     {returning&&activity.loading&&<p role="status">{t('טוענים את נתוני הפעילות…','Loading activity…')}</p>}
     {returning&&activity.error&&<div role="alert"><p>{t('נתוני הפעילות אינם זמינים כרגע.','Activity data is currently unavailable.')}</p><button type="button" className="button secondary" onClick={()=>void activity.reload()}>{t('ניסיון נוסף','Try again')}</button></div>}
     {connection?.lastSyncAt&&<p className="care-muted">{t('סנכרון אחרון','Last synced')}: <time dateTime={connection.lastSyncAt}>{new Date(connection.lastSyncAt).toLocaleString(english?'en-GB':'he-IL')}</time></p>}
-    <p>{t('הצעדים מגיעים אוטומטית ממקור מאושר, בהתאם להרשאות שלך.','Steps sync automatically from an authorized source, with your permission.')}</p><button type="button" className="button secondary" onClick={()=>go('history')}>{t('פעילות, חיבורים ואימוני אירובי','Activity, connections & cardio')}<Arrow size={16}/></button>
+    <p>{t('סנכרון צעדים זמין באפליקציה לנייד עם הרשאה, כשמסך הצעדים פתוח.','Steps sync with permission while the steps panel is open in the mobile app.')}</p><button type="button" className="button secondary" onClick={()=>go('history')}>{t('פעילות, חיבורים ואימוני אירובי','Activity, connections & cardio')}<Arrow size={16}/></button>
    </PremiumCard>
    {returning&&wellness.error&&<p className="dc-ui3-data-notice" role="alert">{t('לא ניתן לטעון דיווחי מוכנות ושיקום כרגע.','Readiness and recovery reports are currently unavailable.')} <button type="button" className="text-button" onClick={()=>void wellness.reload()}>{t('ניסיון נוסף','Try again')}</button></p>}
   </section>,learning:<section key="learning" id="dc-home-section-learning" className="dc-home-chapter" aria-labelledby="dc-home-learning">
@@ -106,6 +125,14 @@ export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout
     <WhatsAppBooking/>
    </div>
   </header>
+  {returning&&<section data-home-steps="" style={{minWidth:0,gridColumn:'1 / -1'}} aria-label={t('מד צעדים','Step counter')}>
+   <button ref={stepsButton} className="button secondary" type="button" style={{width:'100%',display:'flex',flexWrap:'wrap',gap:'0.65rem',alignItems:'center',justifyContent:'space-between',minHeight:52,scrollMarginTop:96,whiteSpace:'normal'}} aria-expanded={stepsOpen} aria-controls="dc-today-steps" onClick={stepsOpen?hideSteps:showSteps}>
+    <span style={{display:'inline-flex',alignItems:'center',gap:'0.5rem'}}><Watch size={20} aria-hidden="true"/>{t('צעדים היום','Steps today')}</span>
+    {!stepsOpen&&<bdi dir="ltr" style={{fontVariantNumeric:'tabular-nums'}}>{activity.loading?'…':summary.steps===null?'—':summary.steps.toLocaleString(english?'en-US':'he-IL')}{summary.stepGoal?' / '+summary.stepGoal.toLocaleString(english?'en-US':'he-IL'):''}</bdi>}
+    <span>{stepsOpen?t('סגירה','Close'):!stepScope&&activity.error?t('ניסיון נוסף','Retry'):t('פירוט וחיבור','Details & sync')}</span>
+   </button>
+   <div id="dc-today-steps" hidden={!stepsOpen}>{stepsOpen&&<Suspense fallback={<p role="status">{t('טוענים נתוני צעדים…','Loading steps…')}</p>}><HomeStepsPanel key={stepScope} expanded/></Suspense>}</div>
+  </section>}
   <nav className="dc-home-section-index" aria-label={t('קפיצה בתוך דף הבית','Jump within home')}>
    <span className="dc-home-section-index-label">{t('קפיצה לאזור בדף','Jump to a section')}</span>
    <div className="dc-home-section-index-items">{secondaryOrder.map(id=>{const shortcut=chapterShortcuts[id],Icon=shortcut.icon;return <button type="button" key={id} data-home-jump={id} aria-controls={'dc-home-section-'+id} aria-label={t('קפיצה לאזור: ','Jump to section: ')+shortcut.description} onClick={()=>jumpToChapter(id)}><Icon size={19} strokeWidth={1.8} aria-hidden="true"/><span>{shortcut.title}</span></button>;})}</div>
