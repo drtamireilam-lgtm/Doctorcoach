@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
+const dir='../android/app/src/main/java/com/doctorcoach/mobile/';
+test('only the two explicitly opted-in LAB debug profiles declare Health Connect background read',()=>{
+ const build=read('../android/app/build.gradle.kts');
+ const normal=read('../android/app/src/main/AndroidManifest.xml');
+ const lab=read('../android/app/src/backgroundPermissionLab/AndroidManifest.xml');
+ assert.match(build,/"STEPS_BACKGROUND_PERMISSION_TEST_ENABLED", "false"/);
+ assert.match(build,/providers\.gradleProperty\("dcStepsBackgroundPermissionLab"\)\.orNull == "true"/);
+ assert.match(build,/getByName\("debug"\)[\s\S]*?manifest\.srcFile\("src\/backgroundPermissionLab\/AndroidManifest.xml"\)/);
+ assert.match(build,/getByName\("debug"\)\.buildConfigField\("boolean", "STEPS_BACKGROUND_PERMISSION_TEST_ENABLED", "true"\)/);
+ assert.match(build,/"STEPS_BACKGROUND_ACTIVATION_ENABLED", "false"/);
+ assert.doesNotMatch(normal,/READ_HEALTH_DATA_IN_BACKGROUND/);
+ assert.deepEqual([...lab.matchAll(/<uses-permission android:name="([^"]+)"/g)].map(m=>m[1]),['android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND']);
+ const ci=read('../../.github/workflows/native-steps-build.yml');
+ assert.match(ci,/gradle --no-daemon -PdcStepsBackgroundPermissionLab=true :app:assembleDebug/);
+ assert.match(ci,/apkanalyzer manifest permissions/);
+});
+test('permission-only native UI uses exact confirmation, current binding and fresh probes, never issues grants or reads health data',()=>{
+ const ui=read(dir+'StepsBackgroundPermissionUI.kt');
+ const shell=read(dir+'MainActivity.kt');
+ const reader=read(dir+'StepsReader.kt');
+ assert.match(ui,/setPositiveButton[\s\S]*?probe\(exact, true\)/);
+ assert.match(ui,/reader\.backgroundPermissionStatus[\s\S]*?current\(exact\)/);
+ assert.match(ui,/BACKGROUND_REQUIRED[\s\S]*?if \(confirmed\)[\s\S]*?launchPermission\s*\{/);
+ assert.match(ui,/This check does not enable background sync/);
+ assert.match(ui,/operation === exact/);
+ assert.match(ui,/fun onPause\(\)[\s\S]*?awaiting/);
+ assert.doesNotMatch(ui,/activateBackground|reviewBackground|claimExecutionOwner|StepsJobScheduler|readDays|readCaptured|sendSnapshot|CookieManager|evaluateJavaScript/);
+ assert.match(shell,/if \(StepsBackgroundPermissionUI\.enabled\)[\s\S]*?StepsBackgroundPermissionUI\(/);
+ assert.match(shell,/permissionGate\.begin\(Runnable \{ complete\(\) \}\)/);
+ assert.match(shell,/permissionLauncher\.launch\(setOf\(HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND\)\)/);
+ assert.match(shell,/fun invalidate\(\)[\s\S]*?backgroundPermissionUI\?\.cancel\(\)/);
+ assert.match(shell,/override fun onPause\(\)[\s\S]*?backgroundPermissionUI\?\.onPause\(\)/);
+ const bridge=shell.slice(shell.indexOf('private fun receive('),shell.indexOf('private suspend fun resolveNativeStepsContext'));
+ assert.doesNotMatch(bridge,/READ_HEALTH_DATA_IN_BACKGROUND|backgroundPermissionUI\?\.start/);
+ assert.match(reader,/backgroundPermissionStatus[\s\S]*?StepsBackgroundPermissionProbe\.check/);
+ assert.match(reader,/FEATURE_READ_HEALTH_DATA_IN_BACKGROUND/);
+});
+test('permission-only LAB APK has its own Android package and cannot leak the opt-in to a release artifact',()=>{
+ const build=read('../android/app/build.gradle.kts');
+ const overlay=read('../android/app/src/backgroundPermissionLab/AndroidManifest.xml');
+ const ci=read('../../.github/workflows/native-steps-build.yml');
+ // Package-scoped app data, WebView cookies, Keystore and OS permissions must not be shared.
+ assert.match(build,/getByName\("debug"\)\.applicationIdSuffix\s*=\s*"\.stepspermissionlab"/);
+ assert.match(overlay,/android:label="DoctorCoach \(LAB permissions\)"/);
+ assert.match(ci,/apkanalyzer manifest application-id[^\n]*app-debug\.apk/);
+ assert.match(ci,/gradle --no-daemon -PdcStepsBackgroundPermissionLab=true :app:assembleRelease/);
+ assert.match(ci,/apkanalyzer manifest application-id[^\n]*app-release-unsigned\.apk/);
+ assert.match(ci,/source\/buildConfig\/release\/com\/doctorcoach\/mobile\/BuildConfig\.java/);
+});

@@ -83,7 +83,8 @@ jobs:
     timeout-minutes: 20
     env:
       LAB_AUDIT: ${{ startsWith(github.ref_name, 'codex/integration-59-60-61-') || startsWith(github.ref_name, 'audit/full-lab-') || startsWith(github.head_ref, 'codex/integration-59-60-61-') || startsWith(github.head_ref, 'audit/full-lab-') || startsWith(github.base_ref, 'codex/integration-59-60-61-') || github.ref_name == 'feature/doctorcoach-premium-ui-3' || github.head_ref == 'feature/doctorcoach-premium-ui-3' || github.base_ref == 'feature/doctorcoach-premium-ui-3' }}
-      CARDIO_CHECKS: ${{ startsWith(github.ref_name, 'codex/integration-59-60-61-') || startsWith(github.ref_name, 'audit/full-lab-') || startsWith(github.head_ref, 'codex/integration-59-60-61-') || startsWith(github.head_ref, 'audit/full-lab-') || startsWith(github.ref_name, 'feature/cardio-automatic-steps-') || startsWith(github.head_ref, 'feature/cardio-automatic-steps-') || startsWith(github.base_ref, 'codex/integration-59-60-61-') || github.ref_name == 'feature/doctorcoach-premium-ui-3' || github.head_ref == 'feature/doctorcoach-premium-ui-3' || github.base_ref == 'feature/doctorcoach-premium-ui-3' }}
+      STEPS_ONLY: ${{ github.ref_name == 'lab/automatic-steps-background' || github.head_ref == 'lab/automatic-steps-background' }}
+      CARDIO_CHECKS: ${{ github.ref_name == 'lab/automatic-steps-background' || github.head_ref == 'lab/automatic-steps-background' || startsWith(github.ref_name, 'codex/integration-59-60-61-') || startsWith(github.ref_name, 'audit/full-lab-') || startsWith(github.head_ref, 'codex/integration-59-60-61-') || startsWith(github.head_ref, 'audit/full-lab-') || startsWith(github.ref_name, 'feature/cardio-automatic-steps-') || startsWith(github.head_ref, 'feature/cardio-automatic-steps-') || startsWith(github.base_ref, 'codex/integration-59-60-61-') || github.ref_name == 'feature/doctorcoach-premium-ui-3' || github.head_ref == 'feature/doctorcoach-premium-ui-3' || github.base_ref == 'feature/doctorcoach-premium-ui-3' }}
       # PR refs are synthetic merge refs; use the source and target branch names too.
       ANATOMY_BROWSER_CHECKS: ${{ startsWith(github.ref_name, 'codex/integration-59-60-61-') || startsWith(github.ref_name, 'audit/full-lab-') || startsWith(github.head_ref, 'codex/integration-59-60-61-') || startsWith(github.head_ref, 'audit/full-lab-') || startsWith(github.ref_name, 'codex/application-audit-') || startsWith(github.head_ref, 'codex/application-audit-') || startsWith(github.ref_name, 'feature/anatomy-') || startsWith(github.ref_name, 'integration/anatomy-') || startsWith(github.head_ref, 'feature/anatomy-') || startsWith(github.head_ref, 'integration/anatomy-') || startsWith(github.base_ref, 'feature/anatomy-') || startsWith(github.base_ref, 'integration/anatomy-') || startsWith(github.base_ref, 'codex/anatomy-') || startsWith(github.base_ref, 'codex/integration-59-60-61-') || github.ref_name == 'feature/doctorcoach-premium-ui-3' || github.head_ref == 'feature/doctorcoach-premium-ui-3' || github.base_ref == 'feature/doctorcoach-premium-ui-3' }}
     defaults:
@@ -100,6 +101,9 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Standalone regression tests
         run: npm test
+      - name: Automatic steps synthetic local D1 transaction smoke
+        if: github.head_ref == 'lab/automatic-steps-background' || github.ref_name == 'lab/automatic-steps-background'
+        run: node --experimental-strip-types tests/steps-background-d1-smoke.mjs
       - name: Team and trainee program word wrapping across themes and widths
         if: env.LAB_AUDIT == 'true' || startsWith(github.head_ref, 'fix/dashboard-rtl-') || startsWith(github.base_ref, 'feature/premium-workout-4-')
         env:
@@ -140,6 +144,15 @@ jobs:
           browser_path="$(command -v google-chrome)"
           test -x "$browser_path"
           echo "CARDIO_CHROMIUM_PATH=$browser_path" >> "$GITHUB_ENV"
+      - name: Automatic steps supervised review browser smoke (synthetic TLS)
+        if: github.head_ref == 'lab/automatic-steps-background' || github.ref_name == 'lab/automatic-steps-background'
+        run: node --experimental-strip-types tests/steps-review-browser-smoke.mjs
+      - name: Automatic steps foreground browser and local D1 smoke (synthetic native replies)
+        if: github.head_ref == 'lab/automatic-steps-background' || github.ref_name == 'lab/automatic-steps-background'
+        run: node --experimental-strip-types tests/steps-foreground-browser-smoke.mjs
+      - name: Automatic steps weekly print and trainee privacy browser smoke
+        if: env.STEPS_ONLY == 'true'
+        run: node --experimental-strip-types tests/steps-weekly-print-browser-smoke.mjs
       - name: Cardio English and Hebrew mobile browser contracts
         if: env.CARDIO_CHECKS == 'true'
         run: node scripts/cardio-browser-smoke.mjs
@@ -186,10 +199,17 @@ jobs:
         run: node --experimental-strip-types scripts/import-browser-smoke.mjs
       - name: Build standalone without deployment
         env:
-          DC_ISOLATED_STAGING_BUILD: "true"
+          DC_ISOLATED_STAGING_BUILD: ${{ env.STEPS_ONLY != 'true' }}
+          DC_STEPS_LAB_OFFLINE_BUILD: ${{ env.STEPS_ONLY == 'true' }}
         run: npm run build:standalone
       - name: Verify isolated LAB deployment target
+        if: env.STEPS_ONLY != 'true'
         run: node standalone/scripts/check-isolated-staging.mjs dist/server/wrangler.json
+      - name: Verify Steps-only offline build and routed assets
+        if: env.STEPS_ONLY == 'true'
+        run: |
+          node standalone/scripts/verify-steps-offline-build.mjs dist/server/wrangler.json
+          node --experimental-strip-types tests/steps-built-router-smoke.mjs
       - name: Synthetic Worker authentication and authorization checks
         run: node --experimental-strip-types standalone/scripts/runtime-smoke.mjs
       - name: Audit built app sign-in entrypoints and language return
@@ -221,7 +241,7 @@ jobs:
           include-hidden-files: true
           retention-days: 7
       - name: Package verified isolated LAB candidate
-        if: env.CARDIO_CHECKS == 'true' || startsWith(github.ref_name, 'codex/import-integration-lab-') || startsWith(github.head_ref, 'codex/import-integration-lab-') || startsWith(github.ref_name, 'codex/application-audit-') || startsWith(github.head_ref, 'codex/application-audit-') || github.ref == 'refs/heads/feature/ui-ux-liad-followup-20261019' || github.head_ref == 'feature/lab-apple-anatomy-integration-20261020' || github.ref == 'refs/heads/feature/doctorcoach-2-smart-workout-20261020'
+        if: env.STEPS_ONLY != 'true' && (env.CARDIO_CHECKS == 'true' || startsWith(github.ref_name, 'codex/import-integration-lab-') || startsWith(github.head_ref, 'codex/import-integration-lab-') || startsWith(github.ref_name, 'codex/application-audit-') || startsWith(github.head_ref, 'codex/application-audit-') || github.ref == 'refs/heads/feature/ui-ux-liad-followup-20261019' || github.head_ref == 'feature/lab-apple-anatomy-integration-20261020' || github.ref == 'refs/heads/feature/doctorcoach-2-smart-workout-20261020')
         run: |
           mkdir -p .sites-runtime/lab-release
           git rev-parse HEAD > .sites-runtime/lab-release/source-commit.txt
@@ -233,12 +253,35 @@ jobs:
           tar -czf .sites-runtime/lab-release/lab-candidate.tgz dist
           (cd .sites-runtime/lab-release && sha256sum lab-candidate.tgz source-commit.txt source-hash.txt migration-manifest.json migration-rehearsal.json migrations/*.sql > SHA256SUMS && sha256sum --check SHA256SUMS)
       - name: Save verified LAB candidate without deployment
-        if: env.CARDIO_CHECKS == 'true' || startsWith(github.ref_name, 'codex/import-integration-lab-') || startsWith(github.head_ref, 'codex/import-integration-lab-') || startsWith(github.ref_name, 'codex/application-audit-') || startsWith(github.head_ref, 'codex/application-audit-') || github.ref == 'refs/heads/feature/ui-ux-liad-followup-20261019' || github.head_ref == 'feature/lab-apple-anatomy-integration-20261020' || github.ref == 'refs/heads/feature/doctorcoach-2-smart-workout-20261020'
+        if: env.STEPS_ONLY != 'true' && (env.CARDIO_CHECKS == 'true' || startsWith(github.ref_name, 'codex/import-integration-lab-') || startsWith(github.head_ref, 'codex/import-integration-lab-') || startsWith(github.ref_name, 'codex/application-audit-') || startsWith(github.head_ref, 'codex/application-audit-') || github.ref == 'refs/heads/feature/ui-ux-liad-followup-20261019' || github.head_ref == 'feature/lab-apple-anatomy-integration-20261020' || github.ref == 'refs/heads/feature/doctorcoach-2-smart-workout-20261020')
         uses: actions/upload-artifact@v4
         with:
           name: isolated-lab-candidate-${{ github.sha }}
           path: apps/doctorcoach-standalone/.sites-runtime/lab-release/
           include-hidden-files: true
+          retention-days: 7
+      - name: Collect automatic steps offline evidence (no deployment candidate)
+        if: env.STEPS_ONLY == 'true'
+        run: |
+          mkdir -p .sites-runtime/steps-ci-evidence
+          git rev-parse HEAD > .sites-runtime/steps-ci-evidence/tested-commit.txt
+          sha256sum drizzle/010*_steps_*.sql standalone/steps-review-rate/0001_rate_only.sql > .sites-runtime/steps-ci-evidence/steps-migration-source-sha256.txt
+          node standalone/scripts/cardio-migration-preflight.mjs rehearse > .sites-runtime/steps-ci-evidence/cardio-local-rehearsal.json
+          printf '%s\n' 'Synthetic/offline CI only. Steps-only build has unusable placeholder storage and no identity or public route. Independently authorized deployment, signed devices and actual device acceptance remain outstanding. No deployable archive included.' > .sites-runtime/steps-ci-evidence/README.txt
+          (cd .sites-runtime/steps-ci-evidence && sha256sum tested-commit.txt steps-migration-source-sha256.txt cardio-local-rehearsal.json README.txt > SHA256SUMS && sha256sum --check SHA256SUMS)
+      - name: Save automatic steps offline evidence only
+        if: env.STEPS_ONLY == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: automatic-steps-offline-evidence-${{ github.sha }}
+          path: |
+            apps/doctorcoach-standalone/.sites-runtime/steps-ci-evidence/tested-commit.txt
+            apps/doctorcoach-standalone/.sites-runtime/steps-ci-evidence/steps-migration-source-sha256.txt
+            apps/doctorcoach-standalone/.sites-runtime/steps-ci-evidence/cardio-local-rehearsal.json
+            apps/doctorcoach-standalone/.sites-runtime/steps-ci-evidence/README.txt
+            apps/doctorcoach-standalone/.sites-runtime/steps-ci-evidence/SHA256SUMS
+          include-hidden-files: true
+          if-no-files-found: error
           retention-days: 7
       - name: Save cardio browser evidence
         if: always() && env.CARDIO_CHECKS == 'true'

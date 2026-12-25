@@ -1,0 +1,321 @@
+name: Native steps build gate
+
+on:
+  # The dedicated LAB branch already has an open PR. Do not also run on its
+  # pushes: that launches two full native builds for the same source update.
+  # workflow_dispatch remains available for explicit standalone validation.
+  pull_request:
+    paths:
+      - 'mobile/**'
+      - 'apps/doctorcoach-standalone/lib/activity.ts'
+      - 'apps/doctorcoach-standalone/components/activity-dashboard.tsx'
+      - 'apps/doctorcoach-standalone/standalone/crypto.ts'
+      - 'apps/doctorcoach-standalone/standalone/steps-*.ts'
+      - 'apps/doctorcoach-standalone/drizzle/010*_steps_*.sql'
+      - 'apps/doctorcoach-standalone/tests/steps-*.mjs'
+      - 'apps/doctorcoach-standalone/tests/standalone-auth.test.mjs'
+      - '.github/workflows/native-steps-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    name: Native source and backend snapshot contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test disabled-build artifact verifier (synthetic fixtures)
+        run: python3 mobile/tests/verify-disabled-steps-build.py test
+      - name: Test and verify Android backup exclusion policy
+        run: |
+          python3 mobile/tests/verify-android-steps-backup.py test
+          python3 mobile/tests/verify-android-steps-backup.py source mobile/android/app/src/main
+      - name: Execute native contract tests
+        run: node --experimental-strip-types --test --test-isolation=none mobile/tests/*.test.mjs
+  ios:
+    name: iOS unsigned simulator compile
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Swift synthetic bounded captured query callbacks
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsBoundedQuery.swift mobile/tests/StepsBoundedQueryTest.swift -o "$RUNNER_TEMP/steps-bounded-query"
+          "$RUNNER_TEMP/steps-bounded-query"
+      - name: Swift synthetic civil day windows
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsDayWindows.swift mobile/tests/StepsDayWindowsTest.swift -o "$RUNNER_TEMP/steps-day-swift"
+          "$RUNNER_TEMP/steps-day-swift"
+      - name: Swift synthetic bounded snapshot retry and backend interoperability
+        run: |
+          set -o pipefail
+          swiftc mobile/ios/DoctorCoach/StepsDayWindows.swift mobile/ios/DoctorCoach/StepsSnapshotRetry.swift mobile/ios/DoctorCoach/StepsContextCancellation.swift mobile/tests/StepsSnapshotRetryTest.swift -o "$RUNNER_TEMP/steps-retry-swift"
+          "$RUNNER_TEMP/steps-retry-swift"
+          "$RUNNER_TEMP/steps-retry-swift" --emit | node --experimental-strip-types mobile/tests/verify-native-snapshot.mjs healthkit
+      - name: Swift native codec interoperability (synthetic software key)
+        run: |
+          set -o pipefail
+          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/tests/StepsClaimInterop.swift -o "$RUNNER_TEMP/steps-claim-swift"
+          "$RUNNER_TEMP/steps-claim-swift" | node --experimental-strip-types mobile/tests/verify-native-proof.mjs
+      - name: Swift synthetic grant lifecycle policy
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsGrantControl.swift mobile/ios/DoctorCoach/StepsGrantVault.swift mobile/ios/DoctorCoach/StepsSnapshotRetry.swift mobile/ios/DoctorCoach/StepsDayWindows.swift mobile/ios/DoctorCoach/StepsContextCancellation.swift mobile/tests/StepsGrantVaultPolicy.swift -o "$RUNNER_TEMP/steps-vault-swift"
+          "$RUNNER_TEMP/steps-vault-swift"
+      - name: Actual WebKit volatile LAB configuration and synthetic cookie isolation
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsWebDataStore.swift mobile/tests/StepsWebDataStoreTest.swift -o "$RUNNER_TEMP/steps-web-data-store"
+          "$RUNNER_TEMP/steps-web-data-store"
+      - name: Swift foreground context policy (synthetic cookies and metadata)
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/tests/StepsContextPolicyTest.swift -o "$RUNNER_TEMP/steps-context-swift"
+          "$RUNNER_TEMP/steps-context-swift"
+      - name: Swift synthetic grant control codec
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsGrantControl.swift mobile/tests/StepsGrantControlTest.swift -o "$RUNNER_TEMP/steps-control-swift"
+          "$RUNNER_TEMP/steps-control-swift"
+      - name: Swift native enrollment review policy (synthetic)
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsEnrollmentReview.swift mobile/tests/StepsEnrollmentReviewTest.swift -o "$RUNNER_TEMP/steps-review-swift"
+          "$RUNNER_TEMP/steps-review-swift"
+      - name: Swift synthetic explicit activation consent
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsContextCancellation.swift mobile/ios/DoctorCoach/StepsEnrollmentReview.swift mobile/ios/DoctorCoach/StepsActivationConsent.swift mobile/tests/StepsActivationConsentTest.swift -o "$RUNNER_TEMP/steps-consent-swift"
+          "$RUNNER_TEMP/steps-consent-swift"
+      - name: Swift foreground cancellation policy (synthetic concurrent races)
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsContextCancellation.swift mobile/tests/StepsContextCancellationTest.swift -o "$RUNNER_TEMP/steps-cancel-swift"
+          "$RUNNER_TEMP/steps-cancel-swift"
+      - name: Swift synthetic HealthKit observer completion races
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsObserverCompletion.swift mobile/tests/StepsObserverCompletionTest.swift -o "$RUNNER_TEMP/steps-observer-completion"
+          "$RUNNER_TEMP/steps-observer-completion"
+      - name: Swift synthetic HealthKit cold-start and disable confirmation fence
+        run: |
+          swiftc mobile/ios/DoctorCoach/StepsObserverRegistrationFence.swift mobile/tests/StepsObserverRegistrationFenceTest.swift -o "$RUNNER_TEMP/steps-observer-registration"
+          "$RUNNER_TEMP/steps-observer-registration"
+      - name: Swift real loopback TLS context transport (synthetic)
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/steps-context-tls"
+          python3 mobile/tests/context_tls_fixture.py prepare "$fixture"
+          fingerprint=$(openssl x509 -in "$fixture/ca.pem" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :)
+          # Ephemeral macOS runner only; default URLSession server-trust evaluation.
+          trap 'sudo security delete-certificate -Z "$fingerprint" /Library/Keychains/System.keychain || true; rm -rf "$fixture"' EXIT
+          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$fixture/ca.pem"
+          swiftc mobile/ios/DoctorCoach/StepsClaimCodec.swift mobile/ios/DoctorCoach/StepsContextPolicy.swift mobile/ios/DoctorCoach/StepsContextCancellation.swift mobile/ios/DoctorCoach/StepsGrantControl.swift mobile/ios/DoctorCoach/StepsGrantVault.swift mobile/ios/DoctorCoach/StepsSnapshotRetry.swift mobile/ios/DoctorCoach/StepsDayWindows.swift mobile/ios/DoctorCoach/StepsContextHTTP.swift mobile/tests/StepsContextHTTPTest.swift -o "$RUNNER_TEMP/steps-context-http-swift"
+          python3 mobile/tests/context_tls_fixture.py run "$fixture" healthkit -- "$RUNNER_TEMP/steps-context-http-swift"
+      - name: Verify toolchain
+        run: xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate native project
+        working-directory: mobile/ios
+        run: xcodegen generate
+      - name: Compile without signing or production access
+        working-directory: mobile/ios
+        run: |
+          set -o pipefail
+          xcodebuild -project DoctorCoach.xcodeproj -scheme DoctorCoach \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/steps-ios-derived" CODE_SIGNING_ALLOWED=NO build
+      - name: Check generated unsigned iOS bundle has all activation gates OFF
+        run: |
+          python3 mobile/tests/verify-disabled-steps-build.py ios \
+            "$RUNNER_TEMP/steps-ios-derived/Build/Products/Debug-iphonesimulator/DoctorCoach.app/Info.plist" \
+            mobile/ios/DoctorCoach/DoctorCoach.entitlements
+      - name: Compile and inspect isolated StepsLAB iOS bundle (all activation gates OFF)
+        working-directory: mobile/ios
+        run: |
+          set -euo pipefail
+          xcodebuild -project DoctorCoach.xcodeproj -scheme DoctorCoach \
+            -configuration StepsLAB -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/steps-ios-derived" CODE_SIGNING_ALLOWED=NO build
+          python3 ../tests/verify-disabled-steps-build.py ios \
+            "$RUNNER_TEMP/steps-ios-derived/Build/Products/StepsLAB-iphonesimulator/DoctorCoach.app/Info.plist" \
+            DoctorCoach/DoctorCoach.entitlements --steps-lab
+      - name: Verify ordinary release iOS bundle stays separate and disabled
+        working-directory: mobile/ios
+        run: |
+          set -euo pipefail
+          xcodebuild -project DoctorCoach.xcodeproj -scheme DoctorCoach \
+            -configuration Release -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/steps-ios-derived" CODE_SIGNING_ALLOWED=NO build
+          python3 ../tests/verify-disabled-steps-build.py ios \
+            "$RUNNER_TEMP/steps-ios-derived/Build/Products/Release-iphonesimulator/DoctorCoach.app/Info.plist" \
+            DoctorCoach/DoctorCoach.entitlements
+  android:
+    name: Android debug compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: JVM synthetic foreground permission fence
+        run: |
+          mkdir -p "$RUNNER_TEMP/steps-permission"
+          javac -d "$RUNNER_TEMP/steps-permission" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsPermissionGate.java mobile/tests/StepsPermissionGateTest.java
+          java -cp "$RUNNER_TEMP/steps-permission" com.doctorcoach.mobile.StepsPermissionGateTest
+      - name: JVM synthetic civil day windows
+        run: |
+          mkdir -p "$RUNNER_TEMP/steps-day-java"
+          javac -d "$RUNNER_TEMP/steps-day-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsDayWindow.java mobile/tests/StepsDayWindowTest.java
+          java -cp "$RUNNER_TEMP/steps-day-java" com.doctorcoach.mobile.StepsDayWindowTest
+      - name: JVM synthetic bounded snapshot retry and backend interoperability
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/steps-retry-java"
+          javac -d "$RUNNER_TEMP/steps-retry-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsDayWindow.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsSnapshotRetry.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextCancellation.java mobile/tests/StepsSnapshotRetryTest.java
+          java -cp "$RUNNER_TEMP/steps-retry-java" com.doctorcoach.mobile.StepsSnapshotRetryTest
+          java -cp "$RUNNER_TEMP/steps-retry-java" com.doctorcoach.mobile.StepsSnapshotRetryTest --emit | node --experimental-strip-types mobile/tests/verify-native-snapshot.mjs health_connect
+      - name: JVM native codec interoperability (synthetic software key)
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/steps-claim-java"
+          javac -d "$RUNNER_TEMP/steps-claim-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsClaimCodec.java mobile/tests/StepsClaimInterop.java
+          java -cp "$RUNNER_TEMP/steps-claim-java" com.doctorcoach.mobile.StepsClaimInterop | node --experimental-strip-types mobile/tests/verify-native-proof.mjs
+      - name: JVM synthetic grant lifecycle policy
+        run: |
+          mkdir -p "$RUNNER_TEMP/steps-vault-java"
+          javac -d "$RUNNER_TEMP/steps-vault-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsClaimCodec.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextPolicy.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsGrantControl.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsGrantVault.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsSnapshotRetry.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsDayWindow.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextCancellation.java mobile/tests/StepsGrantVaultPolicy.java
+          java -cp "$RUNNER_TEMP/steps-vault-java" com.doctorcoach.mobile.StepsGrantVaultPolicy
+      - name: JVM foreground context policy (synthetic cookies and metadata)
+        run: |
+          mkdir -p "$RUNNER_TEMP/steps-context-java"
+          javac -d "$RUNNER_TEMP/steps-context-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsClaimCodec.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextPolicy.java mobile/tests/StepsContextPolicyTest.java
+          java -cp "$RUNNER_TEMP/steps-context-java" com.doctorcoach.mobile.StepsContextPolicyTest
+      - name: JVM synthetic grant control codec
+        run: |
+          mkdir -p "$RUNNER_TEMP/steps-control-java"
+          javac -d "$RUNNER_TEMP/steps-control-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsClaimCodec.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextPolicy.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsGrantControl.java mobile/tests/StepsGrantControlTest.java
+          java -cp "$RUNNER_TEMP/steps-control-java" com.doctorcoach.mobile.StepsGrantControlTest
+      - name: JVM native enrollment review policy (synthetic)
+        run: |
+          mkdir -p "$RUNNER_TEMP/steps-review-java"
+          javac -d "$RUNNER_TEMP/steps-review-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsClaimCodec.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextPolicy.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsEnrollmentReview.java mobile/tests/StepsEnrollmentReviewTest.java
+          java -cp "$RUNNER_TEMP/steps-review-java" com.doctorcoach.mobile.StepsEnrollmentReviewTest
+      - name: JVM synthetic explicit activation consent
+        run: |
+          mkdir -p "$RUNNER_TEMP/steps-consent-java"
+          javac -d "$RUNNER_TEMP/steps-consent-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsClaimCodec.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextPolicy.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextCancellation.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsEnrollmentReview.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsActivationConsent.java mobile/tests/StepsActivationConsentTest.java
+          java -cp "$RUNNER_TEMP/steps-consent-java" com.doctorcoach.mobile.StepsActivationConsentTest
+      - name: JVM foreground cancellation policy (synthetic thread races)
+        run: |
+          mkdir -p "$RUNNER_TEMP/steps-cancel-java"
+          javac -d "$RUNNER_TEMP/steps-cancel-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextCancellation.java mobile/tests/StepsContextCancellationTest.java
+          java -cp "$RUNNER_TEMP/steps-cancel-java" com.doctorcoach.mobile.StepsContextCancellationTest
+      - name: JVM synthetic exact OS job reservation and stop races
+        run: |
+          mkdir -p "$RUNNER_TEMP/steps-wake-java"
+          javac -d "$RUNNER_TEMP/steps-wake-java" mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsContextCancellation.java mobile/android/app/src/main/java/com/doctorcoach/mobile/StepsWakeRegistry.java mobile/tests/StepsWakeRegistryTest.java
+          java -cp "$RUNNER_TEMP/steps-wake-java" com.doctorcoach.mobile.StepsWakeRegistryTest
+      - uses: android-actions/setup-android@v3
+        with:
+          # The legacy `tools` SDK package is no longer published.
+          packages: 'platform-tools'
+      - name: Install SDK
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Compile debug wrapper
+        working-directory: mobile/android
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Ordinary Android debug APK excludes background-read permission
+        working-directory: mobile/android
+        run: |
+          set -euo pipefail
+          apkanalyzer manifest permissions app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/steps-default-apk-permissions.txt"
+          apkanalyzer manifest application-id app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/steps-default-apk-id.txt"
+          python3 ../tests/verify-disabled-steps-build.py android \
+            "$RUNNER_TEMP/steps-default-apk-permissions.txt" \
+            app/build/generated/source/buildConfig/debug/com/doctorcoach/mobile/BuildConfig.java \
+            --application-id "$RUNNER_TEMP/steps-default-apk-id.txt"
+          python3 ../tests/verify-android-steps-backup.py apk app/build/outputs/apk/debug/app-debug.apk \
+            --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2"
+      - name: Compile permission-only LAB Android APK
+        working-directory: mobile/android
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -PdcStepsBackgroundPermissionLab=true :app:assembleDebug
+          apkanalyzer manifest permissions app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/steps-lab-apk-permissions.txt"
+          apkanalyzer manifest application-id app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/steps-lab-apk-id.txt"
+          python3 ../tests/verify-disabled-steps-build.py android \
+            "$RUNNER_TEMP/steps-lab-apk-permissions.txt" \
+            app/build/generated/source/buildConfig/debug/com/doctorcoach/mobile/BuildConfig.java \
+            --application-id "$RUNNER_TEMP/steps-lab-apk-id.txt" --permission-only
+          python3 ../tests/verify-android-steps-backup.py apk app/build/outputs/apk/debug/app-debug.apk \
+            --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2"
+      - name: Compile separate Steps LAB APK (all activation gates OFF)
+        working-directory: mobile/android
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -PdcStepsLab=true :app:assembleDebug
+          apkanalyzer manifest permissions app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/steps-full-lab-apk-permissions.txt"
+          apkanalyzer manifest application-id app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/steps-full-lab-apk-id.txt"
+          python3 ../tests/verify-disabled-steps-build.py android \
+            "$RUNNER_TEMP/steps-full-lab-apk-permissions.txt" \
+            app/build/generated/source/buildConfig/debug/com/doctorcoach/mobile/BuildConfig.java \
+            --application-id "$RUNNER_TEMP/steps-full-lab-apk-id.txt" --steps-lab
+          python3 ../tests/verify-android-steps-backup.py apk app/build/outputs/apk/debug/app-debug.apk \
+            --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2"
+      - name: Conflicting Android LAB properties are rejected before build
+        working-directory: mobile/android
+        run: |
+          set -euo pipefail
+          if gradle --no-daemon -PdcStepsLab=true -PdcStepsBackgroundPermissionLab=true :app:assembleDebug > "$RUNNER_TEMP/steps-conflicting-profile.log" 2>&1; then
+            echo "Conflicting Android LAB properties were accepted"; exit 1
+          fi
+          grep -F "Select only one isolated Steps LAB debug variant" "$RUNNER_TEMP/steps-conflicting-profile.log"
+      - name: Release artifact remains isolated even with permission-only LAB property
+        working-directory: mobile/android
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -PdcStepsBackgroundPermissionLab=true :app:assembleRelease
+          apkanalyzer manifest permissions app/build/outputs/apk/release/app-release-unsigned.apk > "$RUNNER_TEMP/steps-release-apk-permissions.txt"
+          apkanalyzer manifest application-id app/build/outputs/apk/release/app-release-unsigned.apk > "$RUNNER_TEMP/steps-release-apk-id.txt"
+          python3 ../tests/verify-disabled-steps-build.py android \
+            "$RUNNER_TEMP/steps-release-apk-permissions.txt" \
+            app/build/generated/source/buildConfig/release/com/doctorcoach/mobile/BuildConfig.java \
+            --application-id "$RUNNER_TEMP/steps-release-apk-id.txt"
+          python3 ../tests/verify-android-steps-backup.py apk app/build/outputs/apk/release/app-release-unsigned.apk \
+            --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2"
+      - name: Release artifact remains isolated even with full Steps LAB property
+        working-directory: mobile/android
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -PdcStepsLab=true :app:assembleRelease
+          apkanalyzer manifest permissions app/build/outputs/apk/release/app-release-unsigned.apk > "$RUNNER_TEMP/steps-full-lab-release-permissions.txt"
+          apkanalyzer manifest application-id app/build/outputs/apk/release/app-release-unsigned.apk > "$RUNNER_TEMP/steps-full-lab-release-id.txt"
+          python3 ../tests/verify-disabled-steps-build.py android \
+            "$RUNNER_TEMP/steps-full-lab-release-permissions.txt" \
+            app/build/generated/source/buildConfig/release/com/doctorcoach/mobile/BuildConfig.java \
+            --application-id "$RUNNER_TEMP/steps-full-lab-release-id.txt"
+          python3 ../tests/verify-android-steps-backup.py apk app/build/outputs/apk/release/app-release-unsigned.apk \
+            --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2"
+      - name: JVM synthetic bounded captured reads
+        working-directory: mobile/android
+        run: gradle --no-daemon :app:testDebugUnitTest --tests com.doctorcoach.mobile.StepsBoundedReadTest --tests com.doctorcoach.mobile.StepsBackgroundPermissionProbeTest
+      - name: JVM real loopback TLS context transport (synthetic)
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/steps-context-tls"
+          python3 mobile/tests/context_tls_fixture.py prepare "$fixture"
+          trap 'rm -rf "$fixture"' EXIT
+          keytool -importcert -noprompt -alias steps-fixture -file "$fixture/ca.pem" -keystore "$fixture/test.p12" -storetype PKCS12 -storepass changeit
+          export DC_STEPS_TEST_TRUSTSTORE="$fixture/test.p12"
+          python3 mobile/tests/context_tls_fixture.py run "$fixture" health_connect -- gradle --no-daemon -p mobile/android :app:testDebugUnitTest --tests com.doctorcoach.mobile.StepsContextHTTPTest

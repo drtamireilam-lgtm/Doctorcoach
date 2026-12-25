@@ -6,20 +6,26 @@ import {AuthFailure,type AuthProvider} from './provider.ts';
 import {authPage} from './page.ts';
 import {signLink,random} from './crypto.ts';
 import {oauthFlow,oauthCookie,oauthCookieValue,isSocialProvider} from './oauth.ts';
+import {stepsHttp,isStepsPath,carriesStepsBearer,rejectStepsBearer} from './steps-http.ts';
 export const sessionCookie='__Host-dc_session',challengeCookie='__Host-dc_challenge';
 export function cookie(request:Request,name:string){const matches=(request.headers.get('cookie')??'').split(';').map(x=>x.trim()).filter(x=>x.startsWith(name+'='));return matches.length===1?matches[0].slice(name.length+1):'';}
 export function safeReturn(value:string|null){if(!value||!value.startsWith('/')||value.startsWith('//'))return '/';try{const u=new URL(value,'https://app.local');if(u.origin!=='https://app.local'||/^\/(auth(?:\/|$)|sign(?:in|out)-with-chatgpt|callback)/.test(u.pathname))return '/';return u.pathname+u.search+u.hash;}catch{return '/';}}
 export function sanitize(request:Request){const h=new Headers(request.headers);for(const key of Array.from(h.keys()))if(key.toLowerCase().startsWith('oai-authenticated-')||key.toLowerCase().startsWith('x-dc-identity-'))h.delete(key);return new Request(request,{headers:h});}
 function setCookie(name:string,value:string,maxAge:number){return `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;}
-export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSettings&{externalPrivateKey?:JsonWebKey;legacyLinkUrl?:string;isolatedStaging?:boolean;userManagementEnabled?:boolean;managementConfig?:ProgramAuthorConfig}){
+export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSettings&{externalPrivateKey?:JsonWebKey;legacyLinkUrl?:string;isolatedStaging?:boolean;stepsBackgroundApiEnabled?:boolean;userManagementEnabled?:boolean;managementConfig?:ProgramAuthorConfig}){
  const store=authStore(db,provider,settings),origin=new URL(settings.origin).origin;
  const flow=oauthFlow(settings.encryptionKey,origin,settings.now??Date.now);
+ const steps=stepsHttp(db,store,{origin,enabled:settings.isolatedStaging===true&&settings.stepsBackgroundApiEnabled===true,now:settings.now??Date.now,rateSecret:settings.encryptionKey});
  const linkUrl=settings.legacyLinkUrl?new URL(settings.legacyLinkUrl):null;
  if(linkUrl&&(linkUrl.protocol!=='https:'||linkUrl.username||linkUrl.password||linkUrl.search||linkUrl.hash||linkUrl.origin===origin))throw new Error('Invalid legacy bridge URL');
  const capabilities={canRegister:settings.allowNewAccounts,linkingReady:!!(linkUrl&&settings.externalPrivateKey&&settings.legacyPublicKey)};
  const reply=(status:number,value:unknown,cookies:string[]=[])=>{const h=new Headers({'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});cookies.forEach(c=>h.append('Set-Cookie',c));return new Response(JSON.stringify(value),{status,headers:h});};
  return {store,async handle(input:Request,next:(request:Request)=>Promise<Response>){const req=sanitize(input),url=new URL(req.url),sid=cookie(req,sessionCookie),at=settings.now??Date.now;
   if(url.origin!==origin)return reply(421,{error:'Wrong application origin'});
+  // Handle this narrow namespace before generic cookie auth and before the
+  // browser-origin mutation gate. Its Bearer must NEVER reach ordinary routes.
+  if(isStepsPath(url.pathname))return steps(req,sid);
+  if(carriesStepsBearer(req))return rejectStepsBearer();
   if(url.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(req.method)&&req.headers.get('origin')!==origin)return reply(403,{error:'Same-origin mutation required'});
   if(url.pathname==='/mcp')return reply(503,{error:'Standalone MCP OAuth is not configured'});
   if(['/signin-with-chatgpt','/signout-with-chatgpt'].includes(url.pathname)){const target=url.pathname.startsWith('/signout')?'/auth/signout':'/auth/signin',lang=url.searchParams.get('lang'),validLang=lang==='en'||lang==='he',returnTo=safeReturn(url.searchParams.get('return_to'));return Response.redirect(origin+target+'?'+(validLang?'lang='+lang+'&':'')+'return_to='+encodeURIComponent(validLang?returnWithLanguage(returnTo,lang):returnTo),303);}

@@ -1,0 +1,36 @@
+{
+  "name": "doctorcoach-steps-lab-app-offline",
+  "main": "./worker.ts",
+  "compatibility_date": "2026-10-14",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "doctorcoach-steps-lab-offline",
+      "database_id": "00000000-0000-4000-8000-000000000000"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "BUCKET",
+      "bucket_name": "doctorcoach-steps-lab-offline"
+    }
+  ],
+  "vars": {
+    "DC_DEPLOYMENT_ENV": "isolated-staging",
+    "DC_STEPS_LAB_ONLY": "true",
+    "DC_AUTH_ORIGIN": "https://doctorcoach-steps-lab.dr-tamireilam.workers.dev",
+    "DC_LEGACY_ISSUER": "doctorcoach:steps-lab",
+    "DC_NEW_ACCOUNTS_ENABLED": "false",
+    "DC_LEGACY_BRIDGE_ENABLED": "false",
+    "DC_STEPS_BACKGROUND_API_ENABLED": "false",
+    "DC_STEPS_LAB_ROUTER_ENABLED": "false",
+    "DC_STEPS_OPERATOR_SERVICE_ENABLED": "false",
+    "DC_STEPS_REVIEW_INGRESS_ENABLED": "false",
+    "DC_STEPS_REVIEW_UI_ENABLED": "false",
+    "DOCTORCOACH_BILLING_MODE": "manual"
+  },
+  "keep_vars": false
+}
