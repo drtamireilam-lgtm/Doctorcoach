@@ -148,7 +148,11 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  const record:QueuedSet={...ctx,key:cachedSetKey(ctx),revision:crypto.randomUUID(),createdAt:queuedSetTime(ownerId,session.id,queue,Date.now()),fingerprint:identity(session,item),baseVersion:session.version,base,...(predecessor?{predecessor}:{}),...(nextLoad?{nextLoad}:{}),desired:{...setDraftFields({...updated,targetRpe:target}),done:updated.done}};
  // The earlier edits can disappear from IndexedDB one by one. Keep only
  // flat snapshots of the edits. Recalculate the load on the server.
- if(record.nextLoad&&queue.length&&queue.length<=maxLoadReceipts&&!predecessor?.otherSets){
+ if(record.nextLoad&&queue.length&&queue.length<=maxLoadReceipts){
+  // A target override also needs independent load receipts on retry.
+  // Don't infer multiple exercises' target changes from a single expansion.
+  if(predecessor?.otherSets&&(predecessor.indices||
+     queue.some(q=>q.occurrenceId!==ctx.occurrenceId&&q.base.targetRpe!==q.desired.targetRpe)))return record;
   const prior=[...queue].sort(replayOrder);
   if(mixedLoadCandidates(ownerId,session,[...prior,record])){
    const receipts=prior.map(q=>({...otherSet(q),key:q.key,revision:q.revision}));
@@ -221,7 +225,11 @@ function confirmedPrefix(q:QueuedSet,session:TrainingSession,minCount:number){
 function confirmedRound(q:QueuedSet,session:TrainingSession,acknowledged:QueuedSet[],later:QueuedSet[]){
  const intent=q.nextLoad,version=q.baseVersion;
  if(!intent||!version||!Number.isSafeInteger(version)||version<1||intent.version!==version||
-    !q.desired.done||(q.desired.painDuring??0)>0||q.predecessor?.otherSets)return;
+    !q.desired.done||(q.desired.painDuring??0)>0)return;
+ // Target evidence alone never authorizes a load. Check the original
+ // default and the full round of completed sets at the same revision.
+ if(q.predecessor?.otherSets&&(q.predecessor.indices||q.predecessor.version!==version||
+    !confirmedSharedTarget(q,session)))return;
  // Keep the existing two-exercise format readable across upgrades.
  const prior=intent.priorExercise?[intent.priorExercise]:intent.priorRound;
  if(!Array.isArray(prior)||!prior.length||prior.length>maxLoadReceipts||

@@ -3247,3 +3247,57 @@ for(const undoFirst of [true,false]){
   assert.equal(s.state.writes,5);
  });
 }
+
+for(const [scenario,targetRpe,expected] of [['lost reply',7.5,105],['blocked request',null,105],['manual',7.5,94.375]]){
+ test('resume the bench load after an offline target override and an intervening goblet set: '+scenario,async t=>{
+  const extra={...training.defaultPrescription('goblet'),sets:1,reps:8,weight:12,targetRpe:7,occurrenceId:'extra'};
+  const s=await server(t,null,extra),storage=device(),view=mount(s,storage);
+  await view().refresh();
+  const id=view().feed.active.id,manual=scenario==='manual';
+  if(manual)await view().patch({...action(2,94.375),targetRpe:null,actualRpe:null,done:false});
+  const initial=s.state.writes;
+  s.state.offline=true;
+  await view().refresh();
+  await view().patch(action(0,100));
+  await view().patch({...action(0,20),exerciseId:'goblet',occurrenceId:'extra',targetRpe:7});
+  const second={...action(1,100),targetRpe,actualRpe:6,autoNextLoad:true,step:2.5};
+  await view().patch(second);
+  assert.equal(storage.records.size,3);
+  orderMixedEdits(storage);
+  s.state.offline=false;
+  await mount({...s,fetch:(url,init)=>{
+   if(init.method==='PATCH'){
+    const edit=JSON.parse(init.body);
+    if(scenario==='blocked request'&&edit.setIndex===1)throw Error('offline again');
+    if(scenario!=='blocked request'&&edit.exerciseId==='goblet')s.state.loseResponse=true;
+   }
+   return s.fetch(url,init);
+  }},storage)().refresh();
+  assert.equal(storage.records.size,scenario==='blocked request'?1:2);
+  assert.equal(s.state.writes-initial,2);
+  const retry=mount(s,storage);
+  await retry().refresh();
+  await retry().refresh();
+  const bench=()=>retry().feed.active.items.find(i=>i.occurrenceId==='slot');
+  assert.equal(storage.records.size,0);
+  assert.equal(s.state.writes-initial,3);
+  assert.deepEqual(Array.from(bench().targetRpes),[8,targetRpe,8]);
+  assert.equal(bench().results[2].weight,expected);
+  assert.equal(bench().results[2].weightSource,manual?'manual':'automatic');
+  await retry().patch({...second,actualRpe:9});
+  assert.equal(bench().results[2].weight,manual?94.375:97.5);
+  assert.equal(bench().results[2].weightSource,manual?'manual':'automatic');
+  assert.equal((await retry().patch({action:'finish',after:0})).status,'completed');
+  const reopened=mount(s,storage);
+  await reopened().refresh();
+  const {active,history}=reopened().feed;
+  assert.equal(active,null);
+  assert.equal(history.length,1);
+  assert.equal(history[0].id,id);
+  assert.equal(history[0].completedSets,3);
+  const saved=history[0].items.find(i=>i.occurrenceId==='slot');
+  assert.deepEqual(Array.from(saved.targetRpes),[8,targetRpe,8]);
+  assert.equal(saved.results[1].actualRpe,9);
+  assert.equal(s.state.writes-initial,5);
+ });
+}

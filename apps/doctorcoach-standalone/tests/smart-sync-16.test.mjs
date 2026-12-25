@@ -744,3 +744,68 @@ for(const variant of ['override','clear','separate defaults']){
   assert.equal(matchQueuedSet(last,'owner',result.session),'acknowledged');
  });
 }
+
+for(const targetRpe of [7.5,null]){
+ test('mixed retry preserves the next load request after overriding an inherited target: '+targetRpe,async()=>{
+  const start={...session,plannedSets:6,items:[{...item,targetRpe:null},{...structuredClone(item),occurrenceId:'extra',exerciseId:'goblet',targetRpe:7}]};
+  const queue=[];
+  for(const edit of [action(0,{weight:100,targetRpe:8}),action(0,{exerciseId:'goblet',occurrenceId:'extra',targetRpe:7}),
+   action(1,{weight:100,actualRpe:6,targetRpe,autoNextLoad:true,step:1.25})]){
+   queue.push(prepareQueuedSet('owner',start,edit,queue));
+  }
+  // Target evidence must not allow adjusting after pain or a second
+  // exercise's own target change, even if its set was already removed.
+  for(const change of [{painDuring:3},{targetRpe:8}]){
+   const other=prepareQueuedSet('owner',start,action(0,{exerciseId:'goblet',occurrenceId:'extra',targetRpe:7,...change}),[queue[0]]);
+   const last=prepareQueuedSet('owner',start,action(1,{weight:100,actualRpe:6,targetRpe,autoNextLoad:true,step:1.25}),[queue[0],other]);
+   const partial=apply(apply(structuredClone(start),queuedSetPayload(queue[0],start)),queuedSetPayload(other,start));
+   partial.items[0].targetRpe=8;
+   if(change.targetRpe)partial.items[1].targetRpes=[8,7,7];
+   const writes=[];
+   const replay=await reconcileWorkoutQueue('owner',partial,[],[last],async payload=>{
+    writes.push(payload.autoNextLoad);
+    const next=apply(partial,payload);
+    next.items[0].targetRpes=[8,targetRpe,8];
+    return next;
+   },async()=>true);
+   assert.deepEqual(replay.remaining,[]);
+   assert.deepEqual(writes,[false]);
+  }
+  for(const variant of ['fresh','lost reply','blocked request','missing load proof','changed load proof','replaced receipt','manual','changed prior','revision jump','missing target proof']){
+   let server=structuredClone(start);
+   const writes=[];
+   function commit(payload){
+    server=apply(server,payload);
+    if(payload.occurrenceId==='slot'){
+     if(payload.setIndex===0)server.items[0].targetRpe=8;
+     else server.items[0].targetRpes=[8,payload.targetRpe,8];
+    }
+    return server;
+   }
+   if(variant!=='fresh')for(const q of queue.slice(0,2))commit(queuedSetPayload(q,server));
+   const entries=structuredClone(queue.slice(variant==='fresh'?0:variant==='blocked request'?2:1));
+   const last=entries.at(-1);
+   if(variant==='missing load proof')delete last.nextLoad.priorRound;
+   if(variant==='changed load proof')last.nextLoad.priorRound[0].desired.actualRpe=9;
+   if(variant==='replaced receipt')entries[0].revision='different';
+   if(variant==='manual')server.items[0].results[2]={...server.items[0].results[2],weight:94.375,weightSource:'manual'};
+   if(variant==='changed prior')server.items[1].results[0].actualRpe=9;
+   if(variant==='revision jump')server.version++;
+   if(variant==='missing target proof')delete last.predecessor;
+   const result=await reconcileWorkoutQueue('owner',server,[],entries,async payload=>{
+    assert.equal('predecessor' in payload||'nextLoad' in payload||'priorRound' in payload,false);
+    writes.push([payload.occurrenceId,payload.setIndex,payload.autoNextLoad,payload.step]);
+    return commit(payload);
+   },async()=>true);
+   assert.equal(result.error,null,variant);
+   if(['changed prior','revision jump','missing target proof'].includes(variant)){
+    assert.equal(result.conflicts.includes(last),true,variant);
+    assert.deepEqual(writes,[],variant);
+    continue;
+   }
+   const adjust=['fresh','lost reply','blocked request'].includes(variant);
+   assert.deepEqual(result.remaining,[],variant);
+   assert.deepEqual(writes.slice(variant==='fresh'?2:0),[['slot',1,adjust,adjust?1.25:undefined]],variant);
+  }
+ });
+}
