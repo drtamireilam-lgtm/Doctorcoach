@@ -10,7 +10,7 @@ import * as directory from '../lib/navigation-directory.ts';
 import * as homeSummary from '../lib/home-summary.ts';
 function component(file,language='he',overrides={},globals={}){
  const exports={},icons=new Proxy({},{get:(_,key)=>String(key)});
- const modules={'react/jsx-runtime':jsx,'react':{useState:v=>[typeof v==='function'?v():v,()=>{}],useRef:v=>({current:v}),useEffect:()=>{}},'lucide-react':icons,'../hooks/use-care':{useCareResource:()=>({data:null})},...overrides,'../lib/auth-language':authLanguage,'../lib/mobile-navigation':navigation,'../lib/navigation-directory':directory,'../lib/home-summary':homeSummary,'./team-profiles':{TeamPortrait:'TeamPortrait'},'./language-provider':{Localize:'Localize',useLanguage:()=>({language})},'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language})}};
+ const modules={'react/jsx-runtime':jsx,'react':{lazy:load=>({load}),Suspense:'Suspense',useState:v=>[typeof v==='function'?v():v,()=>{}],useRef:v=>({current:v}),useEffect:()=>{}},'lucide-react':icons,'../hooks/use-care':{useCareResource:()=>({data:null})},...overrides,'../lib/auth-language':authLanguage,'../lib/mobile-navigation':navigation,'../lib/navigation-directory':directory,'../lib/home-summary':homeSummary,'./team-profiles':{TeamPortrait:'TeamPortrait'},'./language-provider':{Localize:'Localize',useLanguage:()=>({language})},'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language})}};
  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../components/'+file,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,require:k=>modules[k]??{},...globals});
  return exports;
 }
@@ -166,5 +166,17 @@ test('home section index respects personalization and jumps without changing the
   assert.deepEqual(scrolled,['support','learning','metrics'].map(id=>['dc-home-'+id,'start',reduced?'instant':'smooth']));
   assert.deepEqual(visited,[]);
   assert.equal(nodes(tree,n=>n.props?.['data-home-primary-first'])[0].props['data-home-primary-first'],'training');
+ }
+});
+
+test('signed-in home shows a step total and goal in either language, hidden for signed-out visitors',()=>{
+ for(const language of ['he','en']){
+  const hooks={useCareResource:url=>url==='/api/activity'?{data:{accountScope:'self',summary:{today:3456},goal:{dailyTarget:9000}}}:{data:null}};
+  const {PremiumHome}=component('premium-home.tsx',language,{'../hooks/use-care':hooks});
+  const render=returning=>PremiumHome({go:()=>{},returning,completed:true,weeklyWorkouts:0});
+  const find=tree=>nodes(tree,n=>n.props?.['aria-controls']==='dc-today-steps');
+  assert.equal(find(render(false)).length,0);
+  const [button]=find(render(true));assert.equal(button.props['aria-expanded'],false);
+  assert.equal(nodes(button,n=>n.type==='bdi')[0].props.children.join(''),'3,456 / 9,000');
  }
 });
