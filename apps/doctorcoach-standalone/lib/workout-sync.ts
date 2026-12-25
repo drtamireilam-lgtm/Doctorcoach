@@ -339,29 +339,48 @@ export function localQueueMatch(q:QueuedSet,owner:string,session:TrainingSession
  if(direct!=='conflict'||!session||session.status!=='active'||session.planMode==='coached'||
     !serverSetForQueue(q,owner,session)||!q.desired.done||q.base.done||q.base.targetRpe!==null)return direct;
  const prior=q.predecessor;
- if(!prior?.sharedTarget||prior.indices||prior.otherSets||!Array.isArray(prior.earlier)||
+ if(!prior?.sharedTarget||prior.indices||
     prior.version!==q.baseVersion||!Number.isSafeInteger(prior.version)||prior.version<1)return direct;
+ const earlier=prior.earlier===undefined?[]:prior.earlier;
+ const others=prior.otherSets===undefined?[]:prior.otherSets;
+ if(!Array.isArray(earlier)||!Array.isArray(others)||earlier.length>=q.setIndex)return direct;
  const applied=session.version-prior.version;
- const count=prior.earlier.length+1-applied;
- if(!Number.isSafeInteger(applied)||applied<1||count<1||prior.earlier.length>=q.setIndex)return direct;
+ const count=earlier.length+1+others.length-applied;
+ if(!Number.isSafeInteger(applied)||applied<1||count<1||count>=entries.length)return direct;
  const item=find(session,q);
  if(!item||item.targetRpe==null)return direct;
- const first=q.setIndex-count;
- const pending=entries.filter(row=>row.sessionId===session.id&&row.occurrenceId===q.occurrenceId&&
-  row.setIndex>=first&&row.setIndex<=q.setIndex).sort(replayOrder);
+ // Another exercise advances the same workout version. Keep its pending
+ // writes in replay order and verify every receipt against the final view.
+ // A lost acknowledgement for an already saved row consumes no new version.
+ const pending:QueuedSet[]=[];
+ for(const row of entries){
+  if(row.sessionId!==session.id)continue;
+  const saved=serverSetForQueue(row,owner,session);
+  if(!saved)return direct;
+  if(replayOrder(row,q)<=0&&!same(row.desired,saved.fields))pending.push(row);
+ }
+ pending.sort(replayOrder);
  if(pending.length!==count+1||pending[count]!==q)return direct;
  let current:TrainingSession=session;
  for(let i=0;i<count;i++){
   const row=pending[i];
-  if(row.setIndex!==first+i||row.baseVersion!==prior.version||!row.desired?.done||
+  if(row.baseVersion!==prior.version||!row.desired?.done||
      matchQueuedSet(row,owner,current)!=='pending')return direct;
   const exercise=find(current,row);
   if(!exercise)return direct;
   const {targetRpe,...fields}=row.desired;
-  const targets=targetRpe===targetRpeForSet(exercise,row.setIndex)?exercise.targetRpes:
-   exercise.results.map((_,n)=>n===row.setIndex?targetRpe:targetRpeForSet(exercise,n));
+  // The first independent target belongs to this occurrence alone. It
+  // applies to unperformed sets and leaves previously completed sets blank.
+  const initial=!exercise.targetRpes&&exercise.targetRpe==null&&targetRpe!=null;
+  let targets=exercise.targetRpes;
+  if(initial){
+   if(exercise.results.some(r=>r.done))targets=exercise.results.map(r=>r.done?null:targetRpe);
+  }else if(targetRpe!==targetRpeForSet(exercise,row.setIndex)){
+   targets=exercise.results.map((_,n)=>n===row.setIndex?targetRpe:targetRpeForSet(exercise,n));
+  }
   const results=exercise.results.map((r,n)=>n===row.setIndex?fields:r);
-  current={...current,version:current.version+1,items:current.items.map(x=>x===exercise?{...x,targetRpes:targets,results}:x)};
+  current={...current,version:current.version+1,items:current.items.map(x=>x===exercise?
+   {...x,targetRpe:initial?targetRpe:x.targetRpe,targetRpes:targets,results}:x)};
  }
  return matchQueuedSet(q,owner,current)==='pending'?'pending':direct;
 }
@@ -378,7 +397,7 @@ export function localWorkoutView(session:TrainingSession|null,owner:string|undef
    if(queued)return projectedTarget(selected,queued,initial);
    return initial!=null&&!item.results[i].done?initial:targetRpeForSet(item,i);
   });
-  return {...item,targetRpes:targets,results:item.results.map((result,i)=>{const q=selected.find(q=>q.setIndex===i);if(!q)return result;const {targetRpe:_target,...fields}=q.desired;return fields;})};
+  return {...item,targetRpe:initial??item.targetRpe,targetRpes:targets,results:item.results.map((result,i)=>{const q=selected.find(q=>q.setIndex===i);if(!q)return result;const {targetRpe:_target,...fields}=q.desired;return fields;})};
  });
  return {...session,items,completedSets:completion(items)};
 }

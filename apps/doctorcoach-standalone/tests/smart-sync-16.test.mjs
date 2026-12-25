@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {nextSetLoad} from '../lib/set-load.ts';
+import {duringPain} from '../lib/workout-context.ts';
 import {parseSetDictation} from '../lib/set-dictation.ts';
 import {defaultPrescription,updateSet,targetRpeForSet} from '../lib/training.ts';
 import {prepareQueuedSet,matchQueuedSet,queuedSetPayload,localQueueMatch,localWorkoutView,reconcileWorkoutQueue,validQueuedSet} from '../lib/workout-sync.ts';
@@ -859,4 +861,63 @@ for(const confirmed of [1,2])test('partial reconnect shows every pending overrid
  assert.deepEqual(writes,confirmed===1?[1,2,3]:[2,3]);
  assert.deepEqual(replay.remaining,[]);
  assert.deepEqual(server.items[0].targetRpes,local.items[0].targetRpes);
+});
+
+for(const confirmed of [1,2,3])test('alternating sets retain local pain, actual effort and separate targets after partial sync: '+confirmed,async()=>{
+ const blank={...item,targetRpe:null};
+ const start={...session,plannedSets:6,items:[blank,{...structuredClone(blank),occurrenceId:'extra',exerciseId:'goblet'}]};
+ const queue=[];
+ for(const [occurrenceId,setIndex,targetRpe,weight,actualRpe,painDuring] of [
+  ['slot',0,8,100,6,null],['extra',0,7,60,8,null],
+  ['slot',1,7.5,102.25,8,3],['extra',1,9,58.5,7,null],['slot',2,9,96,7.5,4],
+ ]){
+  const exerciseId=occurrenceId==='slot'?'bench':'goblet';
+  queue.push(prepareQueuedSet('owner',start,action(setIndex,{exerciseId,occurrenceId,targetRpe,weight,actualRpe,painDuring}),queue));
+ }
+ let server=start;
+ const commit=p=>{
+  server=apply(server,p);
+  const row=server.items.find(i=>i.occurrenceId===p.occurrenceId);
+  if(p.setIndex===0)row.targetRpe=p.targetRpe;
+  else row.targetRpes=row.results.map((_,n)=>n===p.setIndex?p.targetRpe:targetRpeForSet(row,n));
+  return server;
+ };
+ const partial=await reconcileWorkoutQueue('owner',start,[],queue,async p=>{
+  if(server.version===start.version+confirmed)throw Error('connection lost');
+  return commit(p);
+ },async()=>true);
+ const pending=structuredClone(partial.remaining).reverse();
+ const before=structuredClone(server),local=localWorkoutView(server,'owner',pending);
+ assert.equal(duringPain(local.items),4);
+ assert.equal(nextSetLoad(local.items[1],1,local,0).weight,null,'pain in the other exercise holds the next estimate');
+ assert.deepEqual(local.items.map(i=>i.targetRpe),[8,7]);
+ assert.deepEqual(localWorkoutView(server,'owner',[queue[confirmed-1],...pending]),local,'lost acknowledgement');
+ assert.equal(local.completedSets,5);
+ assert.deepEqual(local.items.map(i=>i.targetRpes),[[8,7.5,9],[7,9,7]]);
+ assert.deepEqual(local.items.map(i=>i.results.filter(r=>r.done).map(r=>[r.weight,r.actualRpe])),[[[100,6],[102.25,8],[96,7.5]],[[60,8],[58.5,7]]]);
+ assert.deepEqual(server,before);
+ assert.equal(matchQueuedSet(pending[0],'owner',server),'conflict');
+ for(const q of pending)assert.equal(localQueueMatch(q,'owner',server,pending),'pending');
+ for(const change of ['missing','duplicate','other owner','changed prior','changed effort','new manual weight','revision jump','reordered','other workout','missing key','wrong receipt']){
+  const rows=structuredClone(pending),current=structuredClone(server);
+  if(change==='missing')rows.splice(1,1);
+  if(change==='duplicate')rows.push(rows[1]);
+  if(change==='other owner')rows[1].ownerId='someone';
+  if(change==='changed prior')current.items[0].results[0].actualRpe=9;
+  if(change==='changed effort')rows[1].desired.actualRpe=6;
+  if(change==='new manual weight')current.items[0].results[2]={...current.items[0].results[2],weight:97.125,weightSource:'manual'};
+  if(change==='revision jump')current.version++;
+  if(change==='reordered')rows[1].createdAt=rows[0].createdAt+1;
+  if(change==='other workout')rows[1].sessionId='different';
+  if(change==='missing key')delete rows[1].key;
+  if(change==='wrong receipt')rows[0].predecessor.otherSets[0].desired.weight=37;
+  assert.equal(localQueueMatch(rows[0],'owner',current,rows),'conflict',change);
+ }
+ const writes=[];
+ const replay=await reconcileWorkoutQueue('owner',server,[],[queue[confirmed-1],...pending],async p=>{
+  writes.push([p.occurrenceId,p.setIndex]);return commit(p);
+ },async()=>true);
+ assert.deepEqual(writes,queue.slice(confirmed).map(q=>[q.occurrenceId,q.setIndex]));
+ assert.deepEqual(replay.remaining,[]);
+ assert.deepEqual(server.items,local.items);
 });
