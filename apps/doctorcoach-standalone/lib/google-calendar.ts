@@ -138,14 +138,19 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
     if(result?.status===412)throw new TrainingError('האירוע השתנה ב־Google Calendar. בדקו אותו לפני סנכרון חוזר.',409);
     if(result&&!result.ok)throw calendarProviderError(result.status);
     if(task.operation==='upsert'&&result?.json.id!==eventId)throw new TrainingError('Google לא החזיר אישור אירוע תואם. יש לנסות שוב.',502);
-    const fields=operation==='delete'?calendarIdentityFields:calendarIdentityFields+',visibility,start,end';
+    const fields=operation==='delete'?calendarIdentityFields:calendarIdentityFields+',visibility,transparency,endTimeUnspecified,start,end';
     const receipt=await google(url+'?fields='+fields);
     if(receipt.ok)requireNoGuests(receipt.json,502);
     if(task.operation==='delete'){if(![404,410].includes(receipt.status)&&!(receipt.ok&&receipt.json?.status==='cancelled'&&calendarIdentityMatches(receipt.json,eventId,id,true)))throw new TrainingError('ביטול האירוע טרם אומת ב־Google.',502);}
     else{const expected=calendarPayload(a!,eventId),actual=receipt.json;
      if(!receipt.ok||!calendarIdentityMatches(actual,eventId,id,false))throw new TrainingError('שמירת האירוע והמועד טרם אומתה ב־Google. יש לנסות שוב.',502);
      if(actual.visibility!==expected.visibility)throw new TrainingError('לא ניתן לאמת שהאירוע פרטי. בדקו את הגדרות הפרטיות שלו ב־Google Calendar ונסו שוב.',502);
-     if(actual.status!==expected.status||!calendarTimeMatches(actual.start,expected.start)||!calendarTimeMatches(actual.end,expected.end))throw new TrainingError('שמירת האירוע והמועד טרם אומתה ב־Google. יש לנסות שוב.',502);
+     // Google can return a compatibility end time even for an open-ended
+     // event. Omitted flags default to busy and a specified end.
+     const busy=actual.transparency===undefined||actual.transparency===expected.transparency;
+     const fixedEnd=actual.endTimeUnspecified===undefined||actual.endTimeUnspecified===false;
+     if(!busy||!fixedEnd||actual.status!==expected.status||
+        !calendarTimeMatches(actual.start,expected.start)||!calendarTimeMatches(actual.end,expected.end))throw new TrainingError('שמירת האירוע והמועד טרם אומתה ב־Google. יש לנסות שוב.',502);
     }
     // A request already in transit can still finish. Never stamp its receipt
     // or failure onto a newer operation. The next sync uses the stable event ID.

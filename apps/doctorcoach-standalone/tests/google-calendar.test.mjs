@@ -174,7 +174,8 @@ test('Calendar cancellation feedback keeps the local cancellation distinct from 
  assert.match(feedback('retryCalendar','synced','cancel_requested'),/נשמר וסונכרן/);
 });
 
-for(const [field,value] of [['visibility','public'],['visibility','default'],['visibility',undefined],['status','tentative'],['status',undefined]]){
+for(const [field,value] of [['visibility','public'],['visibility','default'],['visibility',undefined],['status','tentative'],['status',undefined],
+ ['transparency','transparent'],['transparency',null],['endTimeUnspecified',true],['endTimeUnspecified','false']]){
  test('Calendar refuses an unverified event with '+field+'='+value+' and repairs it without duplication',async t=>{
   const p=platform(t),g=provider();
   let fault=true;
@@ -400,4 +401,37 @@ test('Calendar creation with an unexpected guest stays pending without a second 
  assert.equal((await s.sync(a.id)).status,'synced');
  assert.deepEqual(writes(),['POST','PUT']);
  assert.equal(g.events.size,1);
+});
+
+test('Calendar rescheduling requires the entire time slot to be busy and accepts omitted defaults',async t=>{
+ const p=platform(t),g=provider(),a=await scheduled(p),id=await calendarEventId(a.id);
+ let change={endTimeUnspecified:false};
+ const f=async(url,init={})=>{
+  const response=await g.f(url,init);
+  if(!response.ok||!url.includes('/events'))return response;
+  if(init.method==='POST'||init.method==='PUT'){
+   Object.assign(g.events.get(id),change);
+   return response;
+  }
+  return selectedEvent(await response.json(),new URL(url).searchParams.get('fields').split(','));
+ };
+ const {s}=await linked(p,{...g,f});
+ assert.equal((await s.sync(a.id)).status,'synced');
+ const receipt=()=>p.sql.prepare('SELECT synced_version,last_synced_at,event_id FROM google_calendar_sync WHERE appointment_id=?').get(a.id);
+ const before=receipt();
+ const moved=await p.appointments.update(doctor,{id:a.id,version:a.version,action:'schedule',startsAt:new Date(Date.now()+10*86400000).toISOString()});
+ for(change of [{transparency:'transparent'},{endTimeUnspecified:true}]){
+  assert.equal((await s.sync(a.id)).status,'error');
+  assert.equal(g.events.get(id).end.dateTime,moved.endsAt);
+  assert.equal((await s.details([a.id]))[a.id].errorCode,'unverified');
+  assert.deepEqual(receipt(),before);
+  assert.ok((await s.pendingIds()).includes(a.id));
+ }
+ change={transparency:undefined,endTimeUnspecified:undefined};
+ assert.equal((await s.sync(a.id)).status,'synced');
+ assert.equal(receipt().synced_version,moved.version);
+ assert.equal(receipt().event_id,id);
+ assert.equal(g.events.size,1);
+ assert.equal((await s.sync(a.id)).status,'unchanged');
+ assert.equal(g.calls.filter(c=>c.method==='POST'&&c.url.includes('/events?')).length,1);
 });
