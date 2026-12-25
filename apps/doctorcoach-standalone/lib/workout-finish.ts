@@ -1,9 +1,8 @@
 import {workoutHistoryBefore} from './workout-order.ts';
 import {performedCardioSeconds,reportedCardioMinutes} from './cardio.ts';
 import {hasTotalLoad,hasExternalResistance} from './load-units.ts';
-import {TrainingError,type TrainingSession,type SessionExercise} from './training.ts';
+import {TrainingError,sameWorkoutSlot,type TrainingSession,type SessionExercise} from './training.ts';
 import {setEstimated1RM} from './set-load.ts';
-import {workoutDayId} from './workout-days.ts';
 import {workoutSection} from './workout-sections.ts';
 export type FinishFeedback={effort:number|null;note:string};
 export function finishFeedback(value:unknown):FinishFeedback|null{
@@ -29,7 +28,7 @@ function metrics(item:SessionExercise){
  return {weight:maxOrNull(weights),reps,estimate:maxOrNull(estimates)};
 }
 function sameWorkoutExercise(current:SessionExercise,prior:SessionExercise){
- return !prior.cardio&&prior.exerciseId===current.exerciseId&&(prior.occurrenceId??`${prior.dayId??'1'}:${prior.exerciseId}`)===(current.occurrenceId??`${current.dayId??'1'}:${current.exerciseId}`)&&prior.unit===current.unit&&workoutDayId(prior)===workoutDayId(current)&&prior.side===current.side&&(prior.load?.basis??'total')===(current.load?.basis??'total')&&workoutSection(prior)==='main'&&prior.results.some(r=>r.done);
+ return !prior.cardio&&sameWorkoutSlot(current,prior)&&prior.results.some(r=>r.done);
 }
 export function workoutFinishSummary(session:TrainingSession,history:TrainingSession[]){
  const completed=session.items.filter(i=>!i.cardio&&i.results.some(s=>s.done));

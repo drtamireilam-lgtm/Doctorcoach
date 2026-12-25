@@ -78,3 +78,22 @@ test('a later session without a chartable load cannot promote an earlier record 
  const points=performancePoints([session('1',[set()]),session('2',[set({weight:110})]),three],'squat');
  assert.deepEqual(performanceSummary(points),{best:135.7,last:null,isPr:false});
 });
+
+test('an exercise-wide best needs prior evidence for the side and custom definition that earned it',()=>{
+ const row=(weight,side,equipment)=>({exerciseId:'squat',unit:'reps',side,customExercise:{name:'Squat',equipment},results:[set({weight})]});
+ const workout=(id,...items)=>session(id,[],{items});
+ const old=workout('1',row(40,'left','cable'));
+ for(const current of [row(50,'right','cable'),row(50,'left','machine')]){
+  const latest=workout('3',row(35,'left','cable'),current);
+  const history=[latest,old],snapshot=structuredClone(history);
+  const points=performancePoints(history,'squat');
+  assert.deepEqual(points.map(p=>p.weight),[40,50]);
+  assert.equal(performanceSummary(points).isPr,false);
+  assert.deepEqual(history,snapshot);
+  const middle=workout('2',row(42,current.side,current.customExercise.equipment),row(45,'left','cable'));
+  assert.equal(performanceSummary(performancePoints([latest,middle,old],'squat')).isPr,true);
+  middle.items[0].results[0].actualRpe=null;
+  assert.equal(performanceSummary(performancePoints([latest,middle,old],'squat')).isPr,false);
+  assert.equal(performanceSummary(performancePoints([latest,middle,old],'squat','reps')).isPr,true);
+ }
+});

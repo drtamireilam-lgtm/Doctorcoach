@@ -1,5 +1,5 @@
 import {hasTotalLoad,toKg} from './load-units.ts';
-import {exerciseOccurrenceKey,sameEffortAndRest,targetRpeForSet,nextLoad} from './training.ts';
+import {exerciseOccurrenceKey,sameWorkoutSlot,sameEffortAndRest,targetRpeForSet,nextLoad} from './training.ts';
 import type {SessionExercise,SetResult,TrainingSession} from './training.ts';
 import {duringPain} from './workout-context.ts';
 import {highReps,validWeight,supportedEffort,highRepRelative,highRepDecline} from './high-rep-load.ts';
@@ -140,13 +140,14 @@ export function nextSetLoad(item:SessionExercise,index:number,session:LoadContex
 /** A read-only opening suggestion from the latest matching workout, never a plan edit. */
 export function openingSetLoad(item:SessionExercise,history:TrainingSession[],active?:TrainingSession):{weight:number|null;text:string}{
  const none={weight:null,text:''};
- if(item.exerciseId==='assisted-pull-up')return none;
+ if(item.cardio||item.swappedFrom||workoutSection(item)!=='main'||item.exerciseId==='assisted-pull-up')return none;
  if(active&&(active.before===null||active.before>0||(active.after??0)>0||(duringPain(active.items)??0)>0))return none;
  for(const session of history){
   if(session.status!=='completed'||active&&(session.planMode!==active.planMode||session.programId!==active.programId))continue;
   const previous=session.items.find(i=>exerciseOccurrenceKey(i)===exerciseOccurrenceKey(item)&&i.exerciseId===item.exerciseId);
   if(!previous)continue;
-  if(previous.reps!==item.reps||previous.repsMax!==item.repsMax||previous.unit!==item.unit||previous.load?.basis!==item.load?.basis||JSON.stringify(previous.tempo??null)!==JSON.stringify(item.tempo??null)||!sameEffortAndRest(previous,item)||JSON.stringify(previous.setReps??null)!==JSON.stringify(item.setReps??null))return none;
+  if(previous.cardio||previous.swappedFrom||!sameWorkoutSlot(previous,item)||(previous.load?.sourceUnit??'kg')!==(item.load?.sourceUnit??'kg'))return none;
+  if(previous.reps!==item.reps||previous.repsMax!==item.repsMax||JSON.stringify(previous.tempo??null)!==JSON.stringify(item.tempo??null)||!sameEffortAndRest(previous,item)||JSON.stringify(previous.setReps??null)!==JSON.stringify(item.setReps??null))return none;
   return nextLoad(previous,session);
  }
  return none;

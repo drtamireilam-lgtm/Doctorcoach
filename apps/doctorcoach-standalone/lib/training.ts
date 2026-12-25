@@ -281,6 +281,14 @@ export function resizedSetTargets(item:PlanItem,sets:number):(number|null)[]|und
 
 /** Stable occurrence identity; old stored plans/sessions keep their original exercise links. */
 export const exerciseOccurrenceKey=(item:PlanItem)=>item.occurrenceId??`${item.dayId??'1'}:${item.exerciseId}`;
+// Normalized weights are in kg. Only compare the same execution and catalog snapshot.
+// Keep this key internal, since a custom definition can include private details.
+export function exerciseVariantKey(item:PlanItem){
+ return JSON.stringify([item.exerciseId,item.unit,item.side??'both',item.load?.basis??'total',workoutSection(item),item.customExercise??null]);
+}
+export function sameWorkoutSlot(a:PlanItem,b:PlanItem){
+ return (a.dayId??'1')===(b.dayId??'1')&&exerciseOccurrenceKey(a)===exerciseOccurrenceKey(b)&&exerciseVariantKey(a)===exerciseVariantKey(b);
+}
 export function withOccurrenceIds<T extends PlanItem>(items:T[]):T[]{
  const used=new Set(items.flatMap(i=>i.occurrenceId?[i.occurrenceId]:[]));
  return items.map(item=>{if(item.occurrenceId)return item;const base=`${item.dayId??'1'}:${item.exerciseId}`;let id=base,n=1;while(used.has(id))id=`${base}:${++n}`;used.add(id);return {...item,occurrenceId:id};});
