@@ -31,7 +31,7 @@ export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout
  const personalWellness=personalActions&&wellness.status===200&&!wellness.loading&&!wellness.error?ownedWellness(personalActions.ownerId,wellness.data):null;
  const [expandedScope,setExpandedScope]=useState<string|null>(null);
  const stepsButton=useRef<HTMLButtonElement>(null);
- const availableActivity=returning&&!activity.error&&(!owner||activity.data?.accountScope===owner)?activity.data:null;
+ const availableActivity=returning&&!activity.loading&&!activity.error&&(!owner||activity.data?.accountScope===owner)?activity.data:null;
  const stepScope=returning?(owner??availableActivity?.accountScope??null):null;
  const stepsOpen=!!stepScope&&stepScope===expandedScope;
  const showSteps=()=>{
@@ -126,10 +126,10 @@ export function PremiumHome({go,completed,returning,weeklyWorkouts,activeWorkout
    </div>
   </header>
   {returning&&<section data-home-steps="" style={{minWidth:0,gridColumn:'1 / -1'}} aria-label={t('מד צעדים','Step counter')}>
-   <button ref={stepsButton} className="button secondary" type="button" style={{width:'100%',display:'flex',flexWrap:'wrap',gap:'0.65rem',alignItems:'center',justifyContent:'space-between',minHeight:52,scrollMarginTop:96,whiteSpace:'normal'}} aria-expanded={stepsOpen} aria-controls="dc-today-steps" onClick={stepsOpen?hideSteps:showSteps}>
+   <button ref={stepsButton} className="button secondary" type="button" style={{width:'100%',display:'flex',flexWrap:'wrap',gap:'0.65rem',alignItems:'center',justifyContent:'space-between',minHeight:52,scrollMarginTop:96,whiteSpace:'normal'}} disabled={!stepScope&&activity.loading} aria-expanded={stepsOpen} aria-controls="dc-today-steps" onClick={stepsOpen?hideSteps:showSteps}>
     <span style={{display:'inline-flex',alignItems:'center',gap:'0.5rem'}}><Watch size={20} aria-hidden="true"/>{t('צעדים היום','Steps today')}</span>
     {!stepsOpen&&<bdi dir="ltr" style={{fontVariantNumeric:'tabular-nums'}}>{activity.loading?'…':summary.steps===null?'—':summary.steps.toLocaleString(english?'en-US':'he-IL')}{summary.stepGoal?' / '+summary.stepGoal.toLocaleString(english?'en-US':'he-IL'):''}</bdi>}
-    <span>{stepsOpen?t('סגירה','Close'):!stepScope&&activity.error?t('ניסיון נוסף','Retry'):t('פירוט וחיבור','Details & sync')}</span>
+    <span>{stepsOpen?t('סגירה','Close'):!stepScope?t(activity.loading?'בטעינה…':'ניסיון נוסף',activity.loading?'Loading…':'Retry'):t('פירוט וחיבור','Details & sync')}</span>
    </button>
    <div id="dc-today-steps" hidden={!stepsOpen}>{stepsOpen&&<Suspense fallback={<p role="status">{t('טוענים נתוני צעדים…','Loading steps…')}</p>}><HomeStepsPanel key={stepScope} expanded/></Suspense>}</div>
   </section>}

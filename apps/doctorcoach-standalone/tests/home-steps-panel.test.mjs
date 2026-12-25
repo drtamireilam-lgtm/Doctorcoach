@@ -19,3 +19,7 @@ test('home opens the scoped step panel only on demand and refreshes the total af
  assert.ok(home.includes('setExpandedScope(null);void activity.reload()'));
  assert.ok(home.includes('aria-controls="dc-today-steps"'));
 });
+test('while the account is being checked the previous step count is hidden',()=>{
+ assert.ok(home.includes('returning&&!activity.loading&&!activity.error'));
+ assert.ok(home.includes('disabled={!stepScope&&activity.loading}'));
+});
