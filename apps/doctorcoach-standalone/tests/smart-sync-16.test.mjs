@@ -921,3 +921,71 @@ for(const confirmed of [1,2,3])test('alternating sets retain local pain, actual 
  assert.deepEqual(replay.remaining,[]);
  assert.deepEqual(server.items,local.items);
 });
+
+for(const variant of ['skipped set','backfill','reopened set'])test('interrupted sync preserves pain and manual effort after '+variant,async()=>{
+ const blank={...item,sets:5,targetRpe:null,results:Array.from({length:5},()=>({...item.results[0]}))};
+ const base={...session,plannedSets:5,items:[blank]};
+ const recorded=action(2,{weight:97.125,actualRpe:7.5,targetRpe:null});
+ const undo=variant==='reopened set';
+ const start=undo?{...apply(base,recorded),completedSets:1}:base;
+ const order=variant==='backfill'?[0,3,2,1]:[0,2,1,3];
+ const queue=[];
+ for(const [i,index] of order.entries()){
+  const edit=undo&&index===2?{...recorded,done:false}:action(index,{
+   targetRpe:[8,7.5,9,8.5][i],actualRpe:6+i,weight:100.125-i,painDuring:i===3?4:null,
+   autoNextLoad:true,step:0
+  });
+  queue.push(prepareQueuedSet('owner',start,edit,queue));
+ }
+ let server=start;
+ const commit=p=>{
+  server=apply(server,p);
+  const row=server.items[0];
+  if(p.setIndex===0){
+   row.targetRpe=8;
+   if(undo)row.targetRpes=[8,8,null,8,8];
+  }else if(p.done)row.targetRpes=row.results.map((_,n)=>n===p.setIndex?p.targetRpe:targetRpeForSet(row,n));
+  return server;
+ };
+ const partial=await reconcileWorkoutQueue('owner',start,[],queue,async p=>{
+  if(p.setIndex!==0)throw Error('offline again');
+  return commit(p);
+ },async()=>true);
+ const pending=structuredClone(partial.remaining).reverse();
+ const before=structuredClone(server),local=localWorkoutView(server,'owner',pending);
+ assert.equal(duringPain(local.items),4);
+ assert.equal(local.completedSets,undo?3:4);
+ assert.deepEqual(order.map(n=>local.items[0].targetRpes[n]),[8,undo?null:7.5,9,8.5]);
+ assert.deepEqual(order.map(n=>local.items[0].results[n].actualRpe),[6,undo?7.5:7,8,9]);
+ assert.equal(local.items[0].results[order[3]].weight,97.125);
+ assert.equal(nextSetLoad(local.items[0],3,local,0).weight,null);
+ const clear=structuredClone(local);
+ clear.items[0].results[order[3]].painDuring=null;
+ assert.ok(nextSetLoad(clear.items[0],3,clear,0).weight>0,'without pain a load would be suggested');
+ assert.deepEqual(server,before);
+ assert.equal(matchQueuedSet(pending[0],'owner',server),'conflict');
+ for(const change of ['swap','wrong position','duplicate position','missing row','other owner','changed prior','changed weight','changed undo']){
+  const rows=structuredClone(pending),current=structuredClone(server);
+  if(change==='swap')[rows[1].createdAt,rows[2].createdAt]=[rows[2].createdAt,rows[1].createdAt];
+  if(change==='wrong position')rows[0].predecessor.indices.reverse();
+  if(change==='duplicate position')rows[0].predecessor.indices[1]=0;
+  if(change==='missing row')rows.pop();
+  if(change==='other owner')rows[1].ownerId='other';
+  if(change==='changed prior')current.items[0].results[0].actualRpe=9;
+  if(change==='changed weight')current.items[0].results[order[3]]={...item.results[0],weight:91,weightSource:'manual'};
+  if(change==='changed undo')rows[0].predecessor.reopened=undo?[]:[order[1]];
+  assert.equal(localQueueMatch(rows[0],'owner',current,rows),'conflict',change);
+ }
+ const writes=[];
+ const replay=await reconcileWorkoutQueue('owner',server,[],[queue[0],...pending],async p=>{
+  writes.push(p.setIndex);
+  assert.equal(p.autoNextLoad,false);
+  const next=commit(p);
+  const rest=pending.slice(0,pending.length-writes.length);
+  if(rest.length)assert.deepEqual(localWorkoutView(next,'owner',rest).items,local.items);
+  return next;
+ },async()=>true);
+ assert.deepEqual(writes,order.slice(1));
+ assert.deepEqual(replay.remaining,[]);
+ assert.deepEqual(server.items,local.items);
+});

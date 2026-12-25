@@ -332,18 +332,21 @@ export function queuedLoadStep(owner:string,session:TrainingSession,entries:read
 }
 // Display only. After a second disconnect, the first target may already
 // be on the server while later per-set overrides are still on the device.
-// Check each remaining adjacent edit against the state its predecessor
+// Check each remaining edit against the state its predecessor
 // would leave. Never use this projection to authorize a write or a load.
 export function localQueueMatch(q:QueuedSet,owner:string,session:TrainingSession|null,entries:readonly QueuedSet[]):QueueMatch{
  const direct=matchQueuedSet(q,owner,session);
  if(direct!=='conflict'||!session||session.status!=='active'||session.planMode==='coached'||
     !serverSetForQueue(q,owner,session)||!q.desired.done||q.base.done||q.base.targetRpe!==null)return direct;
  const prior=q.predecessor;
- if(!prior?.sharedTarget||prior.indices||
+ if(!prior?.sharedTarget||
     prior.version!==q.baseVersion||!Number.isSafeInteger(prior.version)||prior.version<1)return direct;
  const earlier=prior.earlier===undefined?[]:prior.earlier;
  const others=prior.otherSets===undefined?[]:prior.otherSets;
- if(!Array.isArray(earlier)||!Array.isArray(others)||earlier.length>=q.setIndex)return direct;
+ if(!Array.isArray(earlier)||!Array.isArray(others))return direct;
+ const indices=prior.indices;
+ if(indices!==undefined&&(!Array.isArray(indices)||indices.length!==earlier.length+1))return direct;
+ if(!indices&&earlier.length>=q.setIndex)return direct;
  const applied=session.version-prior.version;
  const count=earlier.length+1+others.length-applied;
  if(!Number.isSafeInteger(applied)||applied<1||count<1||count>=entries.length)return direct;
@@ -361,10 +364,19 @@ export function localQueueMatch(q:QueuedSet,owner:string,session:TrainingSession
  }
  pending.sort(replayOrder);
  if(pending.length!==count+1||pending[count]!==q)return direct;
+ // A final snapshot cannot prove entry order. Walk back from this set
+ // through the recorded positions, or adjacent positions on older rows.
+ let distance=0;
+ for(let i=count-1;i>=0;i--){
+  const row=pending[i];
+  if(row.occurrenceId!==q.occurrenceId)continue;
+  distance++;
+  if(distance>earlier.length+1||row.setIndex!==(indices?indices.at(-distance):q.setIndex-distance))return direct;
+ }
  let current:TrainingSession=session;
  for(let i=0;i<count;i++){
   const row=pending[i];
-  if(row.baseVersion!==prior.version||!row.desired?.done||
+  if(row.baseVersion!==prior.version||(!row.desired.done&&!isUndo(row))||
      matchQueuedSet(row,owner,current)!=='pending')return direct;
   const exercise=find(current,row);
   if(!exercise)return direct;
