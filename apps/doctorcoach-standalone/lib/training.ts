@@ -218,6 +218,9 @@ export function nextLoad(item:SessionExercise,session:TrainingSession):{weight:n
   const sets=item.results.filter(s=>s.done);
   if(session.before===null)return {weight:null,text:'לא דווח כאב לפני האימון; אין מספיק מידע להצעת עומס.'};
   if(session.before>0||(session.after??0)>0||(duringPain(session.items??[item])??0)>0||(session.followup?.pain??0)>0)return {weight:null,text:'דווח כאב. יש להתייעץ עם הצוות לפני שינוי עומס.'};
+  // A retrospective entry may omit the final score. Match the opening
+  // load check without treating the unfinished session as missing data.
+  if(session.status==='completed'&&session.after==null)return {weight:null,text:'חסר דיווח על רמת הכאב אחרי האימון. אין הצעת משקל.'};
   if(item.unit!=='reps'||item.results.length!==item.sets||!sets.length||sets.length!==item.sets||
      sets.some((s,i)=>!supportedEffort(targetRpeForSet(item,i))||!supportedEffort(s.actualRpe)||!validWeight(s.weight)||s.amount===null))return {weight:null,text:'הצעה תוצג לאחר השלמת כל הסטים עם משקל ויעד מאמץ ודיווח מאמץ בפועל.'};
   if(new Set(sets.map(s=>s.weight)).size!==1)return {weight:null,text:'נרשמו משקלים שונים. בחרו עומס להמשך יחד עם המאמן.'};

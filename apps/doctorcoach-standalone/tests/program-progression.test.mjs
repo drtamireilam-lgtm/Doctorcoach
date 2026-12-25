@@ -147,3 +147,55 @@ test('equally timed workouts with opposite results cannot select a coach proposa
   assert.equal(proposal.sourceId,null);
  }
 });
+
+test('a completed session needs an explicit post-workout pain report before suggesting a load',()=>{
+ for(const reps of [5,15]){
+  const i={...item(),reps},s=session({after:null});
+  const source=s.items[0];
+  source.reps=reps;
+  source.results.forEach(r=>r.amount=reps);
+  const check=expected=>{
+   const snapshot=structuredClone(s);
+   assert.equal(nextLoad(source,s).weight,expected);
+   assert.equal(progressionProposal(i,'p',feed([s])).weight,expected);
+   assert.deepEqual(s,snapshot);
+  };
+  check(null);
+  assert.match(nextLoad(source,s).text,/חסר דיווח על רמת הכאב אחרי/);
+  s.after=0;
+  check(reps===5?102.5:101.25);
+  s.after=null;
+  source.results[1].actualRpe=9;
+  check(null);
+  s.after=0;
+  check(reps===5?97.5:98.75);
+  s.after=2;
+  check(null);
+ }
+});
+
+test('correcting a missing post-workout score updates a past workout without duplicating history',async t=>{
+ const {retrospectiveWorkoutStore}=await import('../lib/retrospective-workout-store.ts');
+ const f=platform(t);await f.connect();
+ const owner=client.userId,id=randomUUID();
+ await f.care.assign(coach,owner,{id,title:'Synthetic',items:[{...item(),targetRpes:[8,8]}]});
+ const store=retrospectiveWorkoutStore(f.db),ctx=await store.load(owner);
+ const saved=await store.submit(owner,{
+  requestId:randomUUID(),version:0,source:'program',programToken:ctx.programToken,programId:ctx.programId,
+  dayId:'1',date:'2026-10-20',before:0,after:null,durationMinutes:null,note:'',
+  exercises:[{id:randomUUID(),exerciseId:'goblet',name:'',sourceOccurrenceId:ctx.plan[0].occurrenceId,sets:session().items[0].results}],
+ });
+ for(const [after,expected] of [[null,null],[0,102.5],[1,null],[null,null]]){
+  const current=await store.loadEntry(owner,saved.id);
+  if(current.draft.after!==after)await store.correct(owner,{...current.draft,after});
+  const feed=await f.training.feed(owner);
+  assert.equal(feed.history.length,1);
+  const past=feed.history[0];
+  assert.equal(past.id,saved.id);
+  assert.equal(past.after,after);
+  assert.equal(nextLoad(past.items[0],past).weight,expected);
+  assert.equal(progressionProposal(ctx.plan[0],id,feed).weight,expected);
+  assert.deepEqual(past.items[0].results.map(r=>[r.weight,r.actualRpe]),[[100,7],[100,7]]);
+ }
+ assert.equal((await f.training.getPlan(owner))[0].weight,100);
+});
