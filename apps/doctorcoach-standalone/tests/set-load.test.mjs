@@ -442,6 +442,10 @@ test('reviewed single and reserve corrections persist once with the chosen secon
  const first='מאה קילו לחזרה אחת עם ארבע חזרות ברזרבה';
  const second='100 kg for a single rep with one rep left in reserve';
  assert.equal((await corrected(first)).weight,105);
+ const hebrew='מאה קילו לחזרה אחת ונשארה לי חזרה ברזרבה';
+ const english='100 kg for a single rep and I had four reps in reserve';
+ assert.equal((await corrected(hebrew)).weight,96.9697);
+ assert.equal((await corrected(english)).weight,105);
  const joined='מאה קילו לחזרה אחת וחזרה וחצי ברזרבה';
  assert.equal((await corrected(joined)).weight,98.4848);
  assert.equal((await corrected(second)).weight,96.9697);
@@ -450,6 +454,8 @@ test('reviewed single and reserve corrections persist once with the chosen secon
  assert.equal((await corrected(first)).weight,98.5);
  assert.equal((await corrected(joined)).weight,98.5);
  assert.equal((await corrected(second)).weightSource,'manual');
+ assert.equal((await corrected(english)).weight,98.5);
+ assert.equal((await corrected(hebrew)).weightSource,'manual');
  await save(1,{...manual,done:true,actualRpe:8});
  await f.training.patch(owner,{id:workout.id,version:workout.version,action:'finish',after:0});
  const feed=await f.training.feed(owner);
