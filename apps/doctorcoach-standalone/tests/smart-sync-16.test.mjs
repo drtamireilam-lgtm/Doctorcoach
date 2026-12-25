@@ -1009,3 +1009,66 @@ test('conflict review uses the queued set units even when its exercise has been 
   assert.equal(queuedSetUnits({...entry,fingerprint}),null);
  }
 });
+
+for(const lostReply of [false,true])test('an override added during a second outage survives a third disconnect, lost reply: '+lostReply,async()=>{
+ const blank={...item,targetRpe:null};
+ const start={...session,plannedSets:6,items:[blank,{...structuredClone(blank),occurrenceId:'extra',exerciseId:'goblet'}]};
+ const queue=[],writes=[];
+ let server=start;
+ const commit=async p=>{
+  writes.push([p.occurrenceId,p.setIndex,p.autoNextLoad]);
+  server={...apply(server,p),completedSets:server.completedSets+1};
+  const row=server.items.find(i=>i.occurrenceId===p.occurrenceId);
+  if(p.setIndex===0)row.targetRpe=p.targetRpe;
+  else row.targetRpes=row.results.map((_,n)=>n===p.setIndex?p.targetRpe:targetRpeForSet(row,n));
+  return server;
+ };
+ const ack=async()=>true;
+ for(const [index,targetRpe] of [8,7.5,9].entries())
+  queue.push(prepareQueuedSet('owner',start,action(index,{targetRpe,actualRpe:6+index}),queue));
+ const partial=await reconcileWorkoutQueue('owner',start,[],queue,async p=>{
+  if(p.setIndex===1)throw Error('offline');
+  return commit(p);
+ },ack);
+ const pending=structuredClone(partial.remaining);
+ assert.equal(pending.length,2);
+ assert.equal(matchQueuedSet(pending[1],'owner',server),'conflict');
+ assert.equal(localQueueMatch(pending[1],'owner',server,pending),'pending');
+ pending.push(prepareQueuedSet('owner',server,action(0,{exerciseId:'goblet',occurrenceId:'extra',targetRpe:8}),pending));
+ const override=action(1,{exerciseId:'goblet',occurrenceId:'extra',
+  weight:36.125,targetRpe:7,actualRpe:8.5,painDuring:3,autoNextLoad:true,step:0});
+ const changed=structuredClone(pending);
+ changed[0].desired.actualRpe=9;
+ assert.equal(prepareQueuedSet('owner',server,override,changed).predecessor,undefined,'broken earlier chain');
+ const last=prepareQueuedSet('owner',server,override,pending);
+ pending.push(last);
+ const interrupted=await reconcileWorkoutQueue('owner',server,[],pending,async p=>{
+  if(p.occurrenceId==='extra'&&p.setIndex===1)throw Error('offline again');
+  const next=await commit(p);
+  if(lostReply&&p.occurrenceId==='extra')throw Error('reply lost');
+  return next;
+ },ack);
+ const remaining=structuredClone(interrupted.remaining).reverse();
+ assert.equal(remaining.length,lostReply?2:1);
+ const local=localWorkoutView(server,'owner',remaining);
+ assert.equal(server.completedSets,4);
+ assert.equal(matchQueuedSet(last,'owner',server),'pending');
+ assert.equal(local.completedSets,5);
+ assert.equal(duringPain(local.items),3);
+ assert.deepEqual(local.items[1].targetRpes,[8,7,8]);
+ for(const change of ['prior effort','manual load','version','receipt','owner']){
+  const current=structuredClone(server),entry=structuredClone(last);
+  if(change==='prior effort')current.items[0].results[2].actualRpe=9;
+  if(change==='manual load')current.items[1].results[1]={...current.items[1].results[1],weight:44,weightSource:'manual'};
+  if(change==='version')current.version++;
+  if(change==='receipt')entry.predecessor.otherSets.pop();
+  if(change==='owner')entry.ownerId='another';
+  assert.equal(matchQueuedSet(entry,'owner',current),'conflict',change);
+ }
+ const result=await reconcileWorkoutQueue('owner',server,[],remaining,commit,ack);
+ assert.deepEqual(result.remaining,[]);
+ assert.deepEqual(writes,[['slot',0,false],['slot',1,false],['slot',2,false],['extra',0,false],['extra',1,false]]);
+ assert.deepEqual(server.items,local.items);
+ const saved=server.items[1].results[1];
+ assert.deepEqual([saved.weight,saved.weightSource,saved.actualRpe,saved.painDuring],[36.125,'manual',8.5,3]);
+});

@@ -2267,6 +2267,67 @@ try{
   assert.equal(await entry.evaluate(()=>window.__sync.syncIssue),false);
   assert.equal(await entry.locator('.dc-workout-sync [role=alert]').count(),0);
  };
+ // Continue training in a new exercise while two overrides from the first
+ // are waiting on a partial replay. Drop the reply to the new first target.
+ {
+  const previous=f,items=program.items;
+  const tab=await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+  tab.on('pageerror',e=>errors.push(e.message));
+  try{
+   f=await freshFixture();
+   program.items=[{...prescription,targetRpe:null},{...defaultPrescription('goblet'),occurrenceId:'extra',sets:3,reps:8,weight:12,targetRpe:null}];
+   for(const item of program.items)await f.training.savePlan(client.userId,item);
+   const workout=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+   const settled=()=>tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,workout.id,{timeout:10000});
+   await tab.goto(origin+'/?lang='+language);
+   await settled();
+   const before=writes;
+   const offline=async()=>{
+    await tab.context().setOffline(true);
+    await tab.waitForFunction(()=>window.__sync.offline&&!window.__sync.busy);
+   };
+   const queue=async(exerciseId,setIndex,targetRpe,weight,actualRpe,painDuring,count)=>{
+    await tab.evaluate(async payload=>{
+     const c=window.__sync,item=c.feed.active.items.find(i=>i.exerciseId===payload.exerciseId);
+     await c.patch({...payload,occurrenceId:item.occurrenceId,action:'set',done:true,weightSource:'manual',amount:8});
+    },{exerciseId,setIndex,targetRpe,weight,actualRpe,painDuring});
+    await tab.waitForFunction(n=>window.__sync.queuedSets.length===n&&!window.__sync.busy,count,{timeout:8000});
+   };
+   await offline();
+   await queue('bench',0,8,100,6,null,1);
+   await queue('bench',1,7.5,102,7,null,2);
+   await queue('bench',2,9,97,8,null,3);
+   await tab.route('**/api/training',async route=>{
+    if(route.request().method()!=='PATCH')return route.continue();
+    if(writes===before+1)return route.abort('failed');
+    return route.continue();
+   });
+   await reconnectWithLostReceipt(tab,2);
+   assert.equal(writes-before,1);
+   await tab.unroute('**/api/training');
+   await offline();
+   await queue('goblet',0,8,35,7,null,3);
+   await queue('goblet',1,7,36.125,8.5,3,4);
+   await tab.route('**/api/training',async route=>{
+    if(route.request().method()!=='PATCH'||writes!==before+3)return route.continue();
+    const response=await route.fetch();
+    assert.equal(response.status(),200);
+    await route.abort('failed');
+   });
+   await reconnectWithLostReceipt(tab,2);
+   assert.equal(writes-before,4);
+   await tab.unroute('**/api/training');
+   await tab.reload();await settled();
+   await tab.reload();await settled();
+   const saved=(await f.training.feed(client.userId)).active;
+   assert.deepEqual([writes-before,saved.completedSets],[5,5]);
+   assert.deepEqual(saved.items.find(i=>i.exerciseId==='bench').targetRpes,[8,7.5,9]);
+   const second=saved.items.find(i=>i.exerciseId==='goblet'),manual=second.results[1];
+   assert.deepEqual(second.targetRpes,[8,7,8]);
+   assert.deepEqual([manual.weight,manual.weightSource,manual.actualRpe,manual.painDuring],[36.125,'manual',8.5,3]);
+   console.log('PASS: new exercise during interrupted replay retained manual load, effort and pain with five writes.',language);
+  }finally{await tab.close();f=previous;program.items=items;}
+ }
  // Lose the second response with one or both exercises still pending.
  for(const total of [3,4]){
   const prior=(await f.training.feed(client.userId)).active;

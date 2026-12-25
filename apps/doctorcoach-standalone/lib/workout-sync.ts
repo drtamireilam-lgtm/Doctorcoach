@@ -137,8 +137,15 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
   const reopened=prefix.filter(isUndo).map(q=>q.setIndex);
   const indexed=override&&(!adjacent||reopened.length>0)&&!base.done&&prefix.every(prior=>prior.setIndex!==ctx.setIndex);
   if(prefix.length&&((adjacent&&(!mixed||override))||indexed)&&new Set(queue.map(q=>q.key)).size===queue.length&&
-     queue.every(prior=>matchQueuedSet(prior,ownerId,session)==='pending'&&
-      (prior.desired.done||isUndo(prior)&&(prior.occurrenceId===ctx.occurrenceId?indexed:override)))&&
+     queue.every(prior=>{
+      const sameExercise=prior.occurrenceId===ctx.occurrenceId;
+      if(!prior.desired.done&&!(isUndo(prior)&&(sameExercise?indexed:override)))return false;
+      // During a second outage an older exercise may still need several writes
+      // to confirm its overrides. Capture those expected rows for target recovery
+      // only. confirmedOtherSets must still verify each one on the server.
+      return (override&&!sameExercise?localQueueMatch(prior,ownerId,session,queue)
+        :matchQueuedSet(prior,ownerId,session))==='pending';
+     })&&
      prefix.every(prior=>prior.exerciseId===ctx.exerciseId&&knownPrefixTarget(item,prior.setIndex,prior.desired,sharedTarget))){
    const result=(q:QueuedSet)=>({...setDraftFields(q.desired),done:q.desired.done,
     targetRpe:projectedTarget(prefix,q,inherited)});
@@ -342,7 +349,7 @@ export function queuedLoadStep(owner:string,session:TrainingSession,entries:read
  if(!tail&&mixedLoadCandidates(owner,session,batch)?.get(source.occurrenceId)!==source)return null;
  return queuedSetPayload(source,session,true).autoNextLoad?source.nextLoad.step:null;
 }
-// Display only. After a second disconnect, the first target may already
+// After a second disconnect, the first target may already
 // be on the server while later per-set overrides are still on the device.
 // Check each remaining edit against the state its predecessor
 // would leave. Never use this projection to authorize a write or a load.
