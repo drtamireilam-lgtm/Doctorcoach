@@ -15,8 +15,14 @@ test('shared dashboard discards cached private data before revalidation or goal 
 test('shared view suspends on hidden and offline and rejects delayed replies',()=>{
  assert.match(dashboard,/const suspendSharedView=useCallback\(\(\)=>\{[\s\S]*?if\(!clientId\)return;[\s\S]*?abort\.current\?\.abort\(\);[\s\S]*?clearScope\(\)/);
  assert.match(dashboard,/if\(clientId&&\(document\.visibilityState!=='visible'\|\|navigator\.onLine===false\)\)\{suspendSharedView\(\);return false;\}/);
- assert.match(dashboard,/window\.addEventListener\('offline',suspendSharedView\)/);
- assert.match(dashboard,/window\.removeEventListener\('offline',suspendSharedView\)/);
+ // The shared view still retires exactly as before; the common lifecycle
+ // handler now also retires an in-flight owner foreground native read.
+ assert.match(dashboard,/const suspend=\(\)=>\{suspendSharedView\(\);foregroundOperation\.current\?\.fence\.suspend\(\);\}/);
+ assert.match(dashboard,/if\(!visibleOnline\(\)\)\{suspend\(\);return;\}/);
+ assert.match(dashboard,/document\.addEventListener\('visibilitychange',open\)/);
+ assert.match(dashboard,/document\.removeEventListener\('visibilitychange',open\)/);
+ assert.match(dashboard,/window\.addEventListener\('offline',suspend\)/);
+ assert.match(dashboard,/window\.removeEventListener\('offline',suspend\)/);
  assert.match(dashboard,/Shared step access is not currently verified/);
  assert.match(dashboard,/display\(feed\?\.summary\.observedDays\?\?null\)/);
 });
