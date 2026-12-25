@@ -121,11 +121,15 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   scan('('+num+')\\s*(?:(?:reps?|repetitions?)'+inReserve+'|(?:חזרות|חזרה)\\s+ברזרבה)',m=>reserve(m[1]));
   // In Hebrew the numeral one follows the noun. Match the complete
   // reserve phrase before the shorter "חזרה אחת" can count as performed.
-  scan('(?:חזרה\\s+(?:אחת|1)\\s+ברזרבה|'+singleRep+inReserve+')',()=>reserve('1'));
-  scan('חזרה\\s+(?:אחת\\s+)?וחצי\\s+ברזרבה',()=>reserve('1.5'));
+  // Match the conjunction only inside a complete reserve phrase. Removing
+  // it globally could split a fractional weight or a performed rep count.
+  const conjunction='ו(?:[-־]|\\s+)?';
+  const joined='(?:'+conjunction+')?';
+  scan('(?:'+joined+'חזרה\\s+(?:אחת|1)\\s+ברזרבה|'+singleRep+inReserve+')',()=>reserve('1'));
+  scan(joined+'חזרה\\s+(?:אחת\\s+)?'+conjunction+'חצי\\s+ברזרבה',()=>reserve('1.5'));
   // A standalone spoken half needs an explicit reserve label. Never
   // infer it from an unfinished repetition or an unlabeled correction.
-  scan('(?:half\\s+a\\s+(?:rep|repetition)'+inReserve+'|חצי\\s+חזרה\\s+ברזרבה)',()=>reserve('0.5'));
+  scan('(?:half\\s+a\\s+(?:rep|repetition)'+inReserve+'|'+joined+'חצי\\s+חזרה\\s+ברזרבה)',()=>reserve('0.5'));
   scan('(?:'+spokenRir+')\\s*[:=]?\\s+(?:half|חצי)',()=>rpe('0.5','RIR'));
  }
  const used:Match[]=[],fields=new Map<Field,Match>();

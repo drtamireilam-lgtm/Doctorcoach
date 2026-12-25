@@ -587,3 +587,42 @@ test('time phrases cannot swallow extra reports, corrections, fractions or inval
   assert.equal(parseSetDictation('0 kg '+phrase+' RPE 7',seconds).ok,false,phrase);
  }
 });
+
+test('Hebrew conjunctions keep a singular reserve separate from completed reps',()=>{
+ for(const [phrase,actualRpe] of [
+  ['וחזרה אחת ברזרבה',9],['ו־חזרה 1 ברזרבה',9],['ו חזרה אחת ברזרבה',9],
+  ['וחצי חזרה ברזרבה',9.5],['ו-חצי חזרה ברזרבה',9.5],['ו חצי חזרה ברזרבה',9.5],
+  ['וחזרה וחצי ברזרבה',8.5],['וחזרה ו חצי ברזרבה',8.5],['וחזרה אחת וחצי ברזרבה',8.5],['ו־חזרה אחת ו־חצי ברזרבה',8.5],
+ ]){
+  const text='עשיתי מאה קילו לשמונה חזרות '+phrase;
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe}},text);
+ }
+});
+
+test('joined reserves need completed reps and cannot hide another rating, load or correction',()=>{
+ for(const text of [
+  '100 קילו וחזרה אחת ברזרבה','100 קילו וחצי חזרה ברזרבה','100 קילו 8 חזרות וחצי',
+  '100 קילו 8 חזרות וחזרה וחצי','100 קילו 8 חזרות וחצי חזרה ברזרבה RPE 9',
+  '100 קילו 8 חזרות וחזרה אחת ברזרבה ולא שתיים','100 קילו 8 חזרות וחזרה אחת ברזרבה 90 קילו',
+  '100 קילו 8 חזרות וחזרה אחת ברזרבה וחצי חזרה ברזרבה','100 קילו 8 חזרות יעד וחזרה אחת ברזרבה',
+  '8 חזרות ב־100 קילו וחצי חזרה ברזרבה',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+ assert.equal(parseSetDictation('0 קילו 30 שניות וחזרה אחת ברזרבה',{...opts,unit:'seconds'}).ok,false);
+});
+
+test('correcting a joined Hebrew reserve updates only the automatic next weight',()=>{
+ const session={before:0,after:null};
+ const item={exerciseId:'bench',sets:2,reps:8,unit:'reps',weight:100,targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+ const manual={...item.results[1],weightSource:'manual',weight:97.125,targetRpe:8};
+ let next={...item.results[1],targetRpe:8};
+ for(const [phrase,expected] of [['ושתי חזרות',100],['וחזרה אחת',97.5],['וחצי חזרה',96.25],['וחזרה וחצי',98.75]]){
+  const report=parseSetDictation('100 קילו 8 חזרות '+phrase+' ברזרבה',opts);
+  assert.equal(report.ok,true,phrase);
+  item.results[0]={done:true,...report.values};
+  assert.equal(previewNextSetLoad(item,0,session,item.results[0],0).weight,expected);
+  next=automaticSetDraft(item,1,session,next,true,0);
+  assert.equal(next.weight,expected);
+  assert.deepEqual(automaticSetDraft(item,1,session,manual,true,0),manual);
+  assert.equal(item.targetRpe,8);
+ }
+});
