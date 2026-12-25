@@ -2247,7 +2247,15 @@ try{
  await checkSpokenEffort({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
  await checkSetReceipt({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
  await checkPartialReplay({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
- await checkQueueDiscard({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
+ {
+  // A plan edit can retain the previous load basis. Isolate the timed,
+  // per-side conflict so later total-load workouts keep their own plan.
+  const previous=f,items=program.items;
+  f=await freshFixture();
+  try{
+   await checkQueueDiscard({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
+  }finally{f=previous;program.items=items;}
+ }
  // The page is already offline before reconnect. Observe the failed PATCH
  // before checking the post-replay state, even if the queue size is unchanged.
  const reconnectWithLostReceipt=async(entry,remaining)=>{
