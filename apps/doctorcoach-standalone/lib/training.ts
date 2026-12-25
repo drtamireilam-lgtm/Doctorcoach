@@ -6,7 +6,7 @@ import {effortName,effortValue,effortTarget,type EffortScale} from './effort.ts'
 import type {CustomExercise} from './custom-exercise-types.ts';
 import {defaultWorkoutSection,workoutSection,type WorkoutSection} from './workout-sections.ts';
 import {highReps,comparableHighRep,highRepRelative,highRepDecline,supportedEffort,validWeight} from './high-rep-load.ts';
-import {duringPain} from './workout-context.ts';
+import {duringPain,workoutTimestamp} from './workout-context.ts';
 export type Unit = 'reps' | 'seconds' | 'minutes';
 export type ExerciseTempo={eccentric:number;bottom:number;concentric:number;top:number};
 export type WarmupSetPrescription = {amount:number;weight:number};
@@ -168,7 +168,7 @@ export function trendSourceForCorrection(item:SessionExercise,edited:number):num
 const workoutCalendars = new Map<'he' | 'en', Intl.DateTimeFormat>();
 
 export function formatDate(value: string, language: 'he' | 'en' = 'he'): string {
-  const date = new Date(value.includes('T') ? value : value.replace(' ', 'T') + 'Z');
+  const date = new Date(workoutTimestamp(value));
   if (Number.isNaN(date.getTime())) return language === 'en' ? 'Date unavailable' : 'תאריך לא זמין';
 
   let calendar = workoutCalendars.get(language);
@@ -189,7 +189,7 @@ export function workoutMinutesLabel(minutes: number, language: 'he' | 'en'): str
 }
 
 export function durationLabel(start: string, end: string, language: 'he' | 'en' = 'he'): string {
-  const minutes = Math.round((Date.parse(end) - Date.parse(start)) / 60000);
+  const minutes = Math.round((Date.parse(workoutTimestamp(end)) - Date.parse(workoutTimestamp(start))) / 60000);
   if (!Number.isFinite(minutes) || minutes < 0) return language === 'en' ? 'Duration unavailable' : 'משך לא זמין';
   if (minutes === 0) return language === 'en' ? 'Less than a minute' : 'פחות מדקה';
   if (minutes < 60) return workoutMinutesLabel(minutes, language);

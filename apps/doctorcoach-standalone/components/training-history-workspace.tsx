@@ -6,7 +6,6 @@ import {formatDate} from '../lib/training';
 import {useMemo} from 'react';
 import {WhatsAppBooking} from './whatsapp-booking';
 import {Localize,useLanguage} from './language-provider';
-import {displayLocale} from '../lib/localization';
 import {Check,Activity,Download} from 'lucide-react';
 import {Line,LineChart,ResponsiveContainer,Tooltip,XAxis,YAxis,CartesianGrid} from 'recharts';
 import {workoutHistoryAnchor} from '../lib/workout-history-navigation';
@@ -14,7 +13,7 @@ import {completedMuscleDisplayHistory} from '../lib/completed-muscle-map';
 import {CompletedMuscleMap} from './completed-muscle-map';
 import {RetrospectiveWorkout} from './retrospective-workout';
 import {CompletedWorkoutCorrection} from './completed-workout-correction';
-import {recordedWorkoutDuration} from '../lib/retrospective-display';
+import {recordedWorkoutDuration,workoutPainChartData} from '../lib/retrospective-display';
 import {WorkoutContext,WorkoutFollowupForm} from './workout-context';
 import {WorkoutPainReport} from './workout-pain-report';
 import {painContextForSession} from '../lib/anatomy-pain-context';
@@ -69,7 +68,7 @@ function HistoryItem({session,controller}:{session:TrainingSession;controller:Tr
 export function HistoryWorkspace({controller,go,weeklyPlanReady=false,weeklyBlocked=false}:WorkspaceProps&{weeklyPlanReady?:boolean;weeklyBlocked?:boolean}) {
   const {language}=useLanguage();
   const sourceHistory=controller.feed.history,history=useMemo(()=>completedMuscleDisplayHistory(sourceHistory),[sourceHistory]);const legacy=controller.legacy;
-  const chartData=history.slice(0,8).reverse().map(s=>({date:new Intl.DateTimeFormat(displayLocale(),{timeZone:'Asia/Jerusalem',day:'numeric',month:'numeric'}).format(new Date(s.finishedAt??s.startedAt)),before:s.before,after:s.after}));
+  const chartData=useMemo(()=>workoutPainChartData(history,language),[history,language]);
   function download(){
     const csv=workoutExportCsv(history);
     const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const anchor=document.createElement('a');anchor.href=url;anchor.download='DoctorCoach-workouts.csv';anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);

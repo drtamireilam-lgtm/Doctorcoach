@@ -1,12 +1,11 @@
 import type {SessionExercise,TrainingSession} from './training.ts';
-import {israelDay} from './workout-context.ts';
+import {israelDay,workoutTimestamp} from './workout-context.ts';
 
 export function workoutOccurrence(session:TrainingSession,start=false){
  const retro=session.retrospective;
  // A date-only entry may be stored at local midnight. That is not its start time.
  const raw=retro?retro.performedAt:(start?session.startedAt:session.finishedAt??session.startedAt);
- const iso=raw?.replace(' ','T');
- const at=iso&&/^\d{4}-\d{2}-\d{2}T[\d:.]+$/.test(iso)?iso+'Z':iso;
+ const at=raw?workoutTimestamp(raw):raw;
  const stamp=at?Date.parse(at):NaN;
  const day=retro?.date??(Number.isFinite(stamp)?israelDay(at!):'');
  const ms=at&&at.includes('T')&&Number.isFinite(stamp)?stamp:null;
