@@ -1,6 +1,6 @@
 import {workoutOrder} from './workout-order.ts';
 import {hasTotalLoad} from './load-units.ts';
-import {nextLoad,targetRpeForSet} from './training.ts';
+import {nextLoad,sameEffortAndRest,targetRpeForSet} from './training.ts';
 import {supportedEffort} from './high-rep-load.ts';
 import type {PlanItem,TrainingFeed} from './training.ts';
 import {planItemKey,workoutDayId} from './workout-days.ts';
@@ -19,7 +19,8 @@ export function progressionProposal(item:PlanItem,programId:string,feed:Training
  if(ambiguous)return {...none('סדר האימונים לא ידוע. בדקו את שעות הביצוע לפני בחירת אימון המקור.'),ambiguous:true};
  const source=session.items.find(i=>planItemKey(i)===planItemKey(item));
  if(!source||source.exerciseId!==item.exerciseId||source.swappedFrom)return none('באימון האחרון לא בוצע התרגיל המקורי. העומס דורש התאמה של המאמן.');
- if((source.side??'both')!==(item.side??'both')||(source.load?.sourceUnit??'kg')!==(item.load?.sourceUnit??'kg')||source.load?.basis!==item.load?.basis||JSON.stringify(source.customExercise??null)!==JSON.stringify(item.customExercise??null)||source.unit!==item.unit||source.sets!==item.sets||source.reps!==item.reps||(source.repsMax??null)!==(item.repsMax??null)||source.targetRpe!==item.targetRpe||JSON.stringify(source.targetRpes??null)!==JSON.stringify(item.targetRpes??null)||JSON.stringify(source.setReps??null)!==JSON.stringify(item.setReps??null))return none('המינון או יעד המאמץ בטיוטה שונים מהאימון. יש לקבוע עומס מחדש.');
+ if((source.side??'both')!==(item.side??'both')||(source.load?.sourceUnit??'kg')!==(item.load?.sourceUnit??'kg')||source.load?.basis!==item.load?.basis||JSON.stringify(source.customExercise??null)!==JSON.stringify(item.customExercise??null)||source.unit!==item.unit||source.reps!==item.reps||(source.repsMax??null)!==(item.repsMax??null)||JSON.stringify(source.setReps??null)!==JSON.stringify(item.setReps??null))return none('המינון או יעד המאמץ בטיוטה שונים מהאימון. יש לקבוע עומס מחדש.');
+ if(!sameEffortAndRest(source,item))return none('מספר הסטים, יעד המאמץ או זמן המנוחה השתנו. יש לקבוע עומס מחדש.');
  if(JSON.stringify(source.tempo??null)!==JSON.stringify(item.tempo??null))return none('הטמפו בטיוטה השתנה. יש לקבוע עומס מחדש.');
  if(source.results.some((s,i)=>!supportedEffort(targetRpeForSet(item,i))||s.done&&!supportedEffort(s.actualRpe)))return none('נדרשים יעד ודיווח מאמץ בטווח RPE ‏6–10 או RIR ‏0–4.');
  const proposal=nextLoad(source,session);

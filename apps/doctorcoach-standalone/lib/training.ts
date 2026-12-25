@@ -250,6 +250,15 @@ export function repRangeForSet(item:Pick<PlanItem,'setReps'|'reps'|'repsMax'>,in
 }
 export function targetRpeForSet(item:Pick<PlanItem,'targetRpe'|'targetRpes'>,index:number):number|null{return item.targetRpes&&index<item.targetRpes.length?item.targetRpes[index]:item.targetRpe??null;}
 
+// Retrospective entries expand a shared target to one value per set.
+// Compare prescribed effort in canonical RPE, keeping zero rest distinct
+// from an unspecified interval. A partial target list cannot establish a match.
+export function sameEffortAndRest(a:PlanItem,b:PlanItem):boolean{
+ if(!Number.isInteger(a.sets)||a.sets<1||a.sets>20||a.sets!==b.sets||(a.restSeconds??null)!==(b.restSeconds??null))return false;
+ if((a.targetRpes&&a.targetRpes.length!==a.sets)||(b.targetRpes&&b.targetRpes.length!==b.sets))return false;
+ for(let n=0;n<a.sets;n++)if(targetRpeForSet(a,n)!==targetRpeForSet(b,n))return false;
+ return true;
+}
 type EffortDose=Pick<PlanItem,'sets'|'targetRpe'|'targetRpes'|'effortScale'>;
 /** A card has its own target heading. Inline summaries need an explicit target label. */
 export function setEffortLabel(item:EffortDose,format:'inline'|'card-he'|'value'='inline'):string|null{

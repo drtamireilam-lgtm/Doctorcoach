@@ -1,5 +1,5 @@
 import {hasTotalLoad,toKg} from './load-units.ts';
-import {exerciseOccurrenceKey,targetRpeForSet,nextLoad} from './training.ts';
+import {exerciseOccurrenceKey,sameEffortAndRest,targetRpeForSet,nextLoad} from './training.ts';
 import type {SessionExercise,SetResult,TrainingSession} from './training.ts';
 import {duringPain} from './workout-context.ts';
 import {highReps,validWeight,supportedEffort,highRepRelative,highRepDecline} from './high-rep-load.ts';
@@ -146,7 +146,7 @@ export function openingSetLoad(item:SessionExercise,history:TrainingSession[],ac
   if(session.status!=='completed'||active&&(session.planMode!==active.planMode||session.programId!==active.programId))continue;
   const previous=session.items.find(i=>exerciseOccurrenceKey(i)===exerciseOccurrenceKey(item)&&i.exerciseId===item.exerciseId);
   if(!previous)continue;
-  if(previous.reps!==item.reps||previous.repsMax!==item.repsMax||previous.sets!==item.sets||previous.unit!==item.unit||previous.effortScale!==item.effortScale||previous.load?.basis!==item.load?.basis||JSON.stringify(previous.tempo??null)!==JSON.stringify(item.tempo??null)||previous.restSeconds!==item.restSeconds||JSON.stringify(previous.setReps??null)!==JSON.stringify(item.setReps??null)||JSON.stringify(previous.targetRpes??previous.targetRpe)!==JSON.stringify(item.targetRpes??item.targetRpe))return none;
+  if(previous.reps!==item.reps||previous.repsMax!==item.repsMax||previous.unit!==item.unit||previous.load?.basis!==item.load?.basis||JSON.stringify(previous.tempo??null)!==JSON.stringify(item.tempo??null)||!sameEffortAndRest(previous,item)||JSON.stringify(previous.setReps??null)!==JSON.stringify(item.setReps??null))return none;
   return nextLoad(previous,session);
  }
  return none;

@@ -199,3 +199,71 @@ test('correcting a missing post-workout score updates a past workout without dup
  }
  assert.equal((await f.training.getPlan(owner))[0].weight,100);
 });
+
+test('a shared target matches equivalent per-set targets after a retrospective correction',async()=>{
+ const {openingSetLoad}=await import('../lib/set-load.ts');
+ const {compatible}=await import('../lib/session-opening-load.ts');
+ const {parseRetrospectiveWorkout}=await import('../lib/retrospective-workout.ts');
+ const plan={...item(),occurrenceId:'a',restSeconds:120};
+ const current={...plan,results:session().items[0].results.map(r=>({...r,done:false,actualRpe:null}))};
+ const draft={requestId:randomUUID(),version:0,source:'program',dayId:'1',date:'2026-10-20',before:0,after:0,note:'',
+  exercises:[{id:randomUUID(),exerciseId:'goblet',sourceOccurrenceId:'a',name:'',sets:session().items[0].results}]};
+ for(const [effort,expected] of [[7,102.5],[8,100],[9,97.5]]){
+  draft.exercises[0].sets[1].actualRpe=effort;
+  const {items}=parseRetrospectiveWorkout(draft,[plan],new Date('2026-10-21T11:00:00Z'));
+  const past=session({items,retrospective:{date:draft.date,performedAt:null}});
+  const before=structuredClone({plan,past});
+  assert.deepEqual(items[0].targetRpes,[8,8]);
+  assert.equal(nextLoad(items[0],past).weight,expected);
+  assert.equal(progressionProposal(plan,'p',feed([past])).weight,expected);
+  assert.equal(openingSetLoad(current,[past]).weight,expected);
+  assert.equal(compatible(current,items[0]),true);
+  assert.deepEqual({plan,past},before);
+ }
+});
+
+test('a changed rest interval or individual target invalidates the historical load',async()=>{
+ const {openingSetLoad}=await import('../lib/set-load.ts');
+ const {compatible}=await import('../lib/session-opening-load.ts');
+ for(const [restSeconds,change] of [[120,{restSeconds:30}],[120,{restSeconds:null}],[undefined,{restSeconds:0}],
+  [0,{restSeconds:undefined}],[120,{targetRpes:[8,7]}],[120,{targetRpes:[null,8]}],[120,{targetRpes:[8]}]]){
+  const past=session(),source=past.items[0];
+  source.restSeconds=restSeconds;
+  const edited={...source,...change};
+  assert.equal(progressionProposal(edited,'p',feed([past])).weight,null);
+  assert.equal(openingSetLoad(edited,[past]).weight,null);
+  assert.equal(compatible(edited,source),false);
+ }
+ const past=session();
+ const current={...past.items[0],restSeconds:null,targetRpes:[8,8],effortScale:'rir'};
+ assert.equal(progressionProposal(current,'p',feed([past])).weight,102.5);
+ assert.equal(openingSetLoad(current,[past]).weight,102.5);
+ assert.equal(compatible(current,past.items[0]),true);
+});
+
+test('coach proposal follows corrected history for a single prescribed target without changing the plan',async t=>{
+ const {retrospectiveWorkoutStore}=await import('../lib/retrospective-workout-store.ts');
+ const f=platform(t);await f.connect();
+ const owner=client.userId,id=randomUUID();
+ await f.care.assign(coach,owner,{id,title:'Synthetic',items:[{...item(),restSeconds:120}]});
+ const store=retrospectiveWorkoutStore(f.db),ctx=await store.load(owner);
+ const saved=await store.submit(owner,{
+  requestId:randomUUID(),version:0,source:'program',programToken:ctx.programToken,programId:ctx.programId,
+  dayId:'1',date:'2026-10-20',before:0,after:0,durationMinutes:null,note:'',
+  exercises:[{id:randomUUID(),exerciseId:'goblet',name:'',sourceOccurrenceId:ctx.plan[0].occurrenceId,sets:session().items[0].results}],
+ });
+ for(const [actual,weight] of [[7,102.5],[9,97.5]]){
+  const {draft}=await store.loadEntry(owner,saved.id);
+  if(actual===9){
+   draft.exercises[0].sets[1].actualRpe=actual;
+   await store.correct(owner,draft);
+  }
+  const reloaded=await f.training.feed(owner);
+  assert.deepEqual(reloaded.history.map(s=>s.id),[saved.id]);
+  assert.equal(reloaded.history[0].items[0].results[1].actualRpe,actual);
+  assert.equal(progressionProposal(ctx.plan[0],id,reloaded).weight,weight);
+  assert.equal(progressionProposal({...ctx.plan[0],restSeconds:30},id,reloaded).weight,null);
+ }
+ const [plan]=await f.training.getPlan(owner);
+ assert.deepEqual([plan.weight,plan.restSeconds,plan.targetRpe],[100,120,8]);
+});

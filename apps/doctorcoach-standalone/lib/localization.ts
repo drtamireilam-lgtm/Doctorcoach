@@ -88,6 +88,7 @@ for(const [he,en] of [
  ["האימון נשמר","Workout saved"],
  ["האימון נשמר בהיסטוריה שלך.","Your workout was saved to history."],
  ["מסכמים את האימון","Workout summary"],
+ ["מספר הסטים, יעד המאמץ או זמן המנוחה השתנו. יש לקבוע עומס מחדש.","The set count, effort target or rest interval changed. Choose a new load."],
  ["חסר דיווח על רמת הכאב אחרי האימון. אין הצעת משקל.","The post-workout pain score is missing. There is not enough information to suggest a load."],
  ["רמת כאב אחרי האימון (0–10)","Pain after the workout (0–10)"],
  ["מאמץ כללי באימון (1–10, רשות)","Overall effort (1–10, optional)"],
