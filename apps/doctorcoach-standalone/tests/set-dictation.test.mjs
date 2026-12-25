@@ -668,3 +668,43 @@ test('correcting a first-person reserve changes the suggestion without replacing
   assert.equal(item.targetRpe,8);
  }
 });
+
+test('a spoken actual-effort statement keeps the load, count and rating together',()=>{
+ for(const [text,actualRpe] of [
+  ['עשיתי מאה קילו לשמונה חזרות, יצא לי RPE שש',6],
+  ['100 קילו 8 חזרות, ה־RPE שלי היה שש וחצי',6.5],
+  ['100 קילו 8 חזרות אר פי אי בפועל היה שבע',7],
+  ['100 קילו 8 חזרות RPE יצא לי 7.5',7.5],
+  ['100 kg 8 reps, my actual RPE was eight out of ten',8],
+  ['8 reps with 100 kg. My RIR was one and a half',8.5],
+  ['100 kg 8 reps RPE was 9',9],
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe}},text);
+});
+
+test('spoken actual-effort statements cannot absorb goals, pain, extra values or unlabelled scores',()=>{
+ for(const text of [
+  '100 kg 8 reps my target RPE was 8','100 קילו 8 חזרות יעד RPE היה 8',
+  '100 קילו 8 חזרות יצא לי 6','100 kg 8 reps my pain was 6',
+  '100 kg 8 reps my RIR was 2/10','100 kg 8 reps my RPE was 7 not 8',
+  '100 קילו 8 חזרות ה-RPE שלי היה 8 וכאב 2','100 kg 8 reps my RPE was 7 RIR 2',
+  '100 kg 8 reps my RPE was 7/8','100 קילו 8 חזרות RPE היה 6 7',
+  '100 kg 8 reps my RPE was -6','100 kg 8 reps my RIR was . 5',
+  '100 קילו 8 חזרות יצא לי RPE 6 יעד 8','100 kg my RPE was 7',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
+
+test('correcting spoken actual RPE leaves the target and manual next weight intact',()=>{
+ const session={before:0,after:null};
+ const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+ const manual={...item.results[1],targetRpe:8,weightSource:'manual',weight:101.25};
+ let next={...item.results[1],targetRpe:8};
+ for(const [text,expected] of [['100 קילו 8 חזרות יצא לי RPE 6',105],['100 kg 8 reps my RPE was nine',97.5]]){
+  const report=parseSetDictation(text,opts);
+  assert.equal(report.ok,true,text);
+  item.results[0]={done:true,...report.values};
+  next=automaticSetDraft(item,1,session,next,true,0);
+  assert.equal(next.weight,expected);
+  assert.deepEqual(automaticSetDraft(item,1,session,manual,true,0),manual);
+  assert.equal(item.targetRpe,8);
+ }
+});
