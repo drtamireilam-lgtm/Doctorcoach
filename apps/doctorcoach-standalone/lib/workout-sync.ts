@@ -100,7 +100,7 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
   const adjacent=prefix.every((prior,i)=>prior.setIndex===ctx.setIndex-prefix.length+i);
   // A shared target can reach an earlier or skipped set. Keep the actual
   // positions for target verification only, never for a load adjustment.
-  const indexed=override&&!adjacent&&!base.done&&prefix.every(prior=>!prior.base.done&&prior.setIndex!==ctx.setIndex);
+  const indexed=override&&!adjacent&&!base.done&&prefix.every(prior=>prior.setIndex!==ctx.setIndex);
   if(prefix.length&&((adjacent&&(!mixed||override))||indexed)&&new Set(queue.map(q=>q.key)).size===queue.length&&
      queue.every(prior=>matchQueuedSet(prior,ownerId,session)==='pending'&&prior.desired.done)&&
      prefix.every(prior=>prior.exerciseId===ctx.exerciseId&&knownPrefixTarget(item,prior.setIndex,prior.desired,sharedTarget))){
@@ -108,8 +108,14 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
    const earlier=prefix.map(result);
    const desired=earlier.pop()!;
    predecessor={version:session.version,desired,...(earlier.length?{earlier}:{}),...(sharedTarget?{sharedTarget:true}:{})};
-   if(indexed)predecessor.indices=prefix.map(q=>q.setIndex);
-   if(sharedTarget&&item.results.some(r=>r.done))predecessor.completedBefore=item.results.flatMap((r,i)=>r.done?[i]:[]);
+   const indices=indexed?prefix.map(q=>q.setIndex):undefined;
+   if(indices)predecessor.indices=indices;
+   if(sharedTarget){
+    // An indexed correction has a full receipt, including its original blank
+    // target. Keep its position separate from untouched completed sets.
+    const untouched=item.results.flatMap((r,i)=>r.done&&!indices?.includes(i)?[i]:[]);
+    if(untouched.length)predecessor.completedBefore=untouched;
+   }
    if(mixed)predecessor.otherSets=queue.filter(q=>q.occurrenceId!==ctx.occurrenceId).map(otherSet);
   }
  }

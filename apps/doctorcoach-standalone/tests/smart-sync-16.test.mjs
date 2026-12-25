@@ -610,3 +610,45 @@ test('out-of-order retry checks the blank and the intervening exercise before cl
  server.items[1].results[0].weight=77;
  assert.equal(matchQueuedSet(last,'owner',server),'conflict');
 });
+
+for(const correctionFirst of [true,false]){
+ test('offline effort correction and skipped set retain separate target evidence, correction first: '+correctionFirst,async()=>{
+  const blank={...item,sets:5,targetRpe:null,results:Array.from({length:5},()=>({...item.results[0]}))};
+  const recorded=apply({...session,plannedSets:5,items:[blank]},action(0,{weight:100,targetRpe:null,actualRpe:6}));
+  const start=apply(recorded,action(3,{targetRpe:null,actualRpe:7}));
+  const correction=action(0,{weight:100,targetRpe:null,actualRpe:9});
+  const firstTarget=action(2,{weight:98,targetRpe:8});
+  const edits=correctionFirst?[correction,firstTarget]:[firstTarget,correction];
+  const queue=[];
+  for(const edit of [...edits,action(1,{weight:96.375,targetRpe:7.5,actualRpe:9,autoNextLoad:true,step:2.5})]){
+   queue.push(prepareQueuedSet('owner',start,edit,queue));
+  }
+  const last=queue[2];
+  const partial=apply(apply(start,edits[0]),edits[1]);
+  partial.items[0].targetRpe=8;
+  partial.items[0].targetRpes=[null,8,8,null,8];
+  assert.equal(matchQueuedSet(last,'owner',partial),'pending');
+  assert.deepEqual(localWorkoutView(partial,'owner',[last]).items[0].targetRpes,[null,7.5,8,null,8]);
+  for(const variant of ['old effort','changed load','backfill','changed target','reopened','extra revision','missing evidence']){
+   const server=structuredClone(partial),row=server.items[0],entry=structuredClone(last);
+   if(variant==='old effort')row.results[0].actualRpe=6;
+   if(variant==='changed load')row.results[0].weight=101;
+   if(variant==='backfill')row.targetRpes[0]=8;
+   if(variant==='changed target')row.targetRpes[4]=7;
+   if(variant==='reopened')row.results[3].done=false;
+   if(variant==='extra revision')server.version++;
+   if(variant==='missing evidence')delete entry.predecessor;
+   assert.equal(matchQueuedSet(entry,'owner',server),'conflict',variant);
+  }
+  const writes=[];
+  const result=await reconcileWorkoutQueue('owner',partial,[],queue.slice(1),async p=>{
+   writes.push([p.setIndex,p.weight,p.actualRpe,p.targetRpe,p.autoNextLoad]);
+   const next=apply(partial,p);
+   next.items[0].targetRpes=[null,p.targetRpe,8,null,8];
+   return next;
+  },async()=>true);
+  assert.deepEqual(writes,[[1,96.375,9,7.5,false]]);
+  assert.deepEqual(result.remaining,[]);
+  assert.equal(matchQueuedSet(last,'owner',result.session),'acknowledged');
+ });
+}

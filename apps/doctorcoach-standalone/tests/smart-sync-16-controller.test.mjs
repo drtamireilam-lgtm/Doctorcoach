@@ -3111,3 +3111,52 @@ for(const [first,last,targetRpe,interrupt] of [[2,0,7.5,'lost response'],[0,2,nu
   assert.equal(s.state.writes,3);
  });
 }
+
+for(const lost of [true,false]){
+ test('offline RPE correction before finishing a skipped set after '+(lost?'a lost reply':'another disconnect'),async t=>{
+  const s=await server(t,null),storage=device(),render=mount(s,storage);
+  await render().refresh();
+  const id=render().feed.active.id;
+  await render().patch({...action(0,100),targetRpe:null,actualRpe:6});
+  s.state.offline=true;
+  await render().refresh();
+  const correction={...action(0,100),targetRpe:null,actualRpe:9};
+  const firstTarget=action(2,98);
+  for(const edit of lost?[correction,firstTarget]:[firstTarget,correction])await render().patch(edit);
+  const target=lost?7.5:null;
+  await render().patch({...action(1,96.375),actualRpe:8.5,targetRpe:target});
+  assert.equal(storage.records.size,3);
+  assert.equal(s.state.writes,1);
+  orderMixedEdits(storage);
+  s.state.offline=false;
+  const interrupted=mount({...s,fetch:(url,init)=>{
+   if(init.method==='PATCH'&&s.state.writes===2&&lost)s.state.loseResponse=true;
+   if(init.method==='PATCH'&&s.state.writes===3&&!lost)throw Error('offline again');
+   return s.fetch(url,init);
+  }},storage);
+  await interrupted().refresh();
+  assert.equal(s.state.writes,3);
+  assert.equal(storage.records.size,lost?2:1);
+  const partial=(await s.f.training.feed(client.userId)).active.items[0];
+  assert.deepEqual(Array.from(partial.targetRpes),[null,8,8]);
+  assert.equal(partial.results[0].actualRpe,9);
+  const retry=mount(s,storage);
+  await retry().refresh();
+  await retry().refresh();
+  assert.equal(storage.records.size,0);
+  assert.equal(s.state.writes,4);
+  assert.equal(retry().feed.active.completedSets,3);
+  assert.equal((await retry().patch({action:'finish',after:0})).status,'completed');
+  const reopened=mount(s,storage);
+  await reopened().refresh();
+  const {active,history}=reopened().feed;
+  assert.equal(active,null);
+  assert.equal(history.length,1);
+  assert.equal(history[0].id,id);
+  const bench=history[0].items[0];
+  assert.deepEqual(Array.from(bench.targetRpes),[null,target,8]);
+  assert.deepEqual(Array.from(bench.results,r=>[r.weight,r.weightSource,r.actualRpe]),
+   [[100,'manual',9],[96.375,'manual',8.5],[98,'manual',7]]);
+  assert.equal(s.state.writes,5);
+ });
+}
