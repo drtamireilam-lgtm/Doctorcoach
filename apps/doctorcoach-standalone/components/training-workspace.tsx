@@ -3,7 +3,7 @@ import {normalizeSetDecimal,parseSetAmount} from '../lib/set-decimal';
 import {StartButton} from './start-workout-button';
 export {StartButton} from './start-workout-button';
 import {WorkoutSyncStatus} from './workout-sync-status';
-import {localWorkoutView,matchQueuedSet,queuedLoadStep} from '../lib/workout-sync';
+import {localWorkoutView,localQueueMatch,queuedLoadStep} from '../lib/workout-sync';
 import {SmartExerciseSwap} from './smart-exercise-swap';
 import {TrainingCalendar} from './training-calendar';
 import {anatomy3dLabEnabled} from '../lib/anatomy-lab';
@@ -310,7 +310,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const queuedAt=(setIndex:number)=>controller.queuedSets?.find(q=>q.sessionId===controller.feed.active?.id&&q.exerciseId===item.exerciseId&&q.occurrenceId===planItemKey(item)&&q.setIndex===setIndex);
   const queued=queuedAt(index);
   const pendingSync=!!queued;
-  const serverConflict=queued&&controller.feed.ownerId&&matchQueuedSet(queued,controller.feed.ownerId,controller.feed.active)==='conflict';
+  const serverConflict=queued&&controller.feed.ownerId&&localQueueMatch(queued,controller.feed.ownerId,controller.feed.active,controller.queuedSets)==='conflict';
   // Hiding the account can dismiss the keyboard. Keep partial input under review until the trainee confirms it.
   const [discarding,setDiscarding]=useState(false),rowBusy=controller.busy||controller.resumeStatus==='checking'||discarding||pendingSync;
   const [voiceSnapshot,setVoiceSnapshot]=useState(''),voiceSaving=useRef(false);

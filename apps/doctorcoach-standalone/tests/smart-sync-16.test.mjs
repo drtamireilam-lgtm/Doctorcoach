@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {parseSetDictation} from '../lib/set-dictation.ts';
 import {defaultPrescription,updateSet,targetRpeForSet} from '../lib/training.ts';
-import {prepareQueuedSet,matchQueuedSet,queuedSetPayload,localWorkoutView,reconcileWorkoutQueue,validQueuedSet} from '../lib/workout-sync.ts';
+import {prepareQueuedSet,matchQueuedSet,queuedSetPayload,localQueueMatch,localWorkoutView,reconcileWorkoutQueue,validQueuedSet} from '../lib/workout-sync.ts';
 const item={...defaultPrescription('bench'),occurrenceId:'slot',name:'Synthetic',sets:3,results:Array.from({length:3},()=>({done:false,amount:8,weight:20,actualRpe:null}))};
 const session={id:'session',status:'active',planMode:'self',programId:null,items:[item],before:0,after:null,version:1,plannedSets:3,completedSets:0,startedAt:'2026-12-02T10:00:00Z',finishedAt:null};
 const action=(i=0,patch={})=>({action:'set',exerciseId:'bench',occurrenceId:'slot',setIndex:i,done:true,amount:8,weight:30,actualRpe:7,weightSource:'manual',targetRpe:targetRpeForSet(item,i),...patch});
@@ -809,3 +810,53 @@ for(const targetRpe of [7.5,null]){
   }
  });
 }
+
+for(const confirmed of [1,2])test('partial reconnect shows every pending override with '+confirmed+' confirmed set(s)',async()=>{
+ const blank={...item,sets:5,targetRpe:null,results:Array.from({length:5},()=>({...item.results[0]}))};
+ const start={...session,plannedSets:5,items:[blank]};
+ const queue=[];
+ for(const [index,targetRpe] of [8,7.5,9,8.5].entries()){
+  const text=index%2?`${100-index} kg 8 reps my RPE was ${6+index}`:`${100-index} קילו 8 חזרות יצא לי RPE ${6+index}`;
+  const report=parseSetDictation(text,{unit:'reps',displayUnit:'kg'});
+  assert.equal(report.ok,true);
+  queue.push(prepareQueuedSet('owner',start,action(index,{targetRpe,...report.values}),queue));
+ }
+ let server=start;
+ const commit=p=>{
+  server=apply(server,p);
+  const row=server.items[0];
+  if(!p.setIndex)row.targetRpe=8;
+  else row.targetRpes=row.results.map((_,i)=>i===p.setIndex?p.targetRpe:targetRpeForSet(row,i));
+  return server;
+ };
+ const partial=await reconcileWorkoutQueue('owner',start,[],queue,async p=>{
+  if(p.setIndex===confirmed)throw Error('offline again');
+  return commit(p);
+ },async()=>true);
+ const pending=structuredClone(partial.remaining).reverse();
+ const saved=structuredClone(server),local=localWorkoutView(server,'owner',pending);
+ assert.equal(local.completedSets,4);
+ assert.equal(localQueueMatch(pending[0],'owner',server,pending),'pending');
+ assert.equal(localQueueMatch(pending[0],'other',server,pending),'conflict');
+ assert.deepEqual(local.items[0].targetRpes,[8,7.5,9,8.5,8]);
+ assert.deepEqual(local.items[0].results.slice(0,4).map(r=>[r.weight,r.actualRpe]),[[100,6],[99,7],[98,8],[97,9]]);
+ assert.deepEqual(server,saved);
+ assert.equal(matchQueuedSet(pending[0],'owner',server),'conflict','later edit is not independently writable');
+ for(const change of ['missing','other owner','changed prior','changed local','changed destination','revision jump','duplicate','wrong order']){
+  const rows=structuredClone(pending),current=structuredClone(server);
+  if(change==='missing')rows.pop();
+  if(change==='other owner')rows.at(-1).ownerId='other';
+  if(change==='changed prior')current.items[0].results[0].actualRpe=9;
+  if(change==='changed local')rows.at(-1).desired.weight=77;
+  if(change==='changed destination')current.items[0].results[3]={...current.items[0].results[3],weight:66,weightSource:'manual'};
+  if(change==='revision jump')current.version++;
+  if(change==='duplicate')rows.push(rows.at(-1));
+  if(change==='wrong order')rows.at(-1).createdAt=rows[0].createdAt+1;
+  assert.equal(localWorkoutView(current,'owner',rows).items[0].results[3].done,false,change);
+ }
+ const writes=[];
+ const replay=await reconcileWorkoutQueue('owner',server,[],pending,async p=>{writes.push(p.setIndex);return commit(p);},async()=>true);
+ assert.deepEqual(writes,confirmed===1?[1,2,3]:[2,3]);
+ assert.deepEqual(replay.remaining,[]);
+ assert.deepEqual(server.items[0].targetRpes,local.items[0].targetRpes);
+});

@@ -330,9 +330,44 @@ export function queuedLoadStep(owner:string,session:TrainingSession,entries:read
  if(!tail&&mixedLoadCandidates(owner,session,batch)?.get(source.occurrenceId)!==source)return null;
  return queuedSetPayload(source,session,true).autoNextLoad?source.nextLoad.step:null;
 }
+// Display only. After a second disconnect, the first target may already
+// be on the server while later per-set overrides are still on the device.
+// Check each remaining adjacent edit against the state its predecessor
+// would leave. Never use this projection to authorize a write or a load.
+export function localQueueMatch(q:QueuedSet,owner:string,session:TrainingSession|null,entries:readonly QueuedSet[]):QueueMatch{
+ const direct=matchQueuedSet(q,owner,session);
+ if(direct!=='conflict'||!session||session.status!=='active'||session.planMode==='coached'||
+    !serverSetForQueue(q,owner,session)||!q.desired.done||q.base.done||q.base.targetRpe!==null)return direct;
+ const prior=q.predecessor;
+ if(!prior?.sharedTarget||prior.indices||prior.otherSets||!Array.isArray(prior.earlier)||
+    prior.version!==q.baseVersion||!Number.isSafeInteger(prior.version)||prior.version<1)return direct;
+ const applied=session.version-prior.version;
+ const count=prior.earlier.length+1-applied;
+ if(!Number.isSafeInteger(applied)||applied<1||count<1||prior.earlier.length>=q.setIndex)return direct;
+ const item=find(session,q);
+ if(!item||item.targetRpe==null)return direct;
+ const first=q.setIndex-count;
+ const pending=entries.filter(row=>row.sessionId===session.id&&row.occurrenceId===q.occurrenceId&&
+  row.setIndex>=first&&row.setIndex<=q.setIndex).sort(replayOrder);
+ if(pending.length!==count+1||pending[count]!==q)return direct;
+ let current:TrainingSession=session;
+ for(let i=0;i<count;i++){
+  const row=pending[i];
+  if(row.setIndex!==first+i||row.baseVersion!==prior.version||!row.desired?.done||
+     matchQueuedSet(row,owner,current)!=='pending')return direct;
+  const exercise=find(current,row);
+  if(!exercise)return direct;
+  const {targetRpe,...fields}=row.desired;
+  const targets=targetRpe===targetRpeForSet(exercise,row.setIndex)?exercise.targetRpes:
+   exercise.results.map((_,n)=>n===row.setIndex?targetRpe:targetRpeForSet(exercise,n));
+  const results=exercise.results.map((r,n)=>n===row.setIndex?fields:r);
+  current={...current,version:current.version+1,items:current.items.map(x=>x===exercise?{...x,targetRpes:targets,results}:x)};
+ }
+ return matchQueuedSet(q,owner,current)==='pending'?'pending':direct;
+}
 export function localWorkoutView(session:TrainingSession|null,owner:string|undefined,entries:readonly QueuedSet[]){
  if(!session||!owner||!entries.length)return session;
- const pending=entries.filter(q=>matchQueuedSet(q,owner,session)==='pending').sort(replayOrder);
+ const pending=entries.filter(q=>localQueueMatch(q,owner,session,entries)==='pending').sort(replayOrder);
  if(!pending.length)return session;
  const items=session.items.map(item=>{
   const selected=pending.filter(q=>q.exerciseId===item.exerciseId&&q.occurrenceId===exerciseOccurrenceKey(item));if(!selected.length)return item;
