@@ -400,9 +400,14 @@ try{
    const resumed=await page.evaluate(()=>window.syntheticCommands.filter(x=>x.command==='sync')[1]);
    assert.notEqual(resumed.requestId,read.requestId);
    await page.evaluate(()=>window.syntheticReads[1](2468));
-   await expect.poll(async()=> (await store.feed(user)).connection.revision).toBe(before.connection.revision+1);
+   // Wait for the actual acknowledged UI result before reading the store:
+   // its source fence correctly rejects a read concurrent with a revision.
+   await expect(page.getByRole('cell',{name:'2,468',exact:true})).toBeVisible();
+   await expect(page.getByRole('button',{name:'Refresh data'})).toBeEnabled();
+   await expect(page.getByRole('alert')).toHaveCount(0);
    assert.equal(posts.length,1);assert.equal(posts[0].days[0].steps,2468);
-   const after=await store.feed(user);assert.equal(after.days.length,1);assert.equal(after.days[0].steps,2468);
+   const after=await store.feed(user);assert.equal(after.connection.revision,before.connection.revision+1);
+   assert.equal(after.days.length,1);assert.equal(after.days[0].steps,2468);
    assert.deepEqual(errors,[]);
    console.log('Synthetic hidden/offline foreground fence + fresh D1 observation passed: '+label);
   }finally{await context.close();}
@@ -451,9 +456,11 @@ try{
    await expect.poll(()=>gets).toBeGreaterThan(priorGets);await expect(connect).toBeEnabled();await connect.click();
    await page.waitForFunction(()=>window.syntheticPrompts.length===2);
    await page.evaluate(()=>window.syntheticPrompts[1]());
-   await expect.poll(async()=> (await store.feed(user)).connection?.revision??0).toBe(1);
+   await expect(page.getByRole('cell',{name:'1,234',exact:true})).toBeVisible();
+   await expect(page.getByRole('button',{name:'Refresh data'})).toBeEnabled();
+   await expect(page.getByRole('alert')).toHaveCount(0);
    assert.deepEqual(posts.map(p=>p.action),['connect','sync']);
-   assert.equal((await store.feed(user)).days[0].steps,1234);assert.deepEqual(errors,[]);
+   const after=await store.feed(user);assert.equal(after.connection.revision,1);assert.equal(after.days[0].steps,1234);assert.deepEqual(errors,[]);
    console.log('Synthetic explicit permission UI hidden-result rejection + fresh connect passed: '+platform);
   }finally{await context.close();}
  }
