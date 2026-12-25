@@ -17,6 +17,13 @@ android {
     val stepsPermissionLab = providers.gradleProperty("dcStepsBackgroundPermissionLab").orNull == "true"
     val stepsLab = providers.gradleProperty("dcStepsLab").orNull == "true"
     require(!(stepsPermissionLab && stepsLab)) { "Select only one isolated Steps LAB debug variant" }
+    val foregroundPilot = providers.gradleProperty("dcForegroundPilot").orNull == "true"
+    if (foregroundPilot) {
+        require(!stepsPermissionLab && !stepsLab) { "Do not combine a pilot with background LAB" }
+        buildTypes.getByName("release").applicationIdSuffix = ".foregroundpilot"
+        buildTypes.getByName("release").buildConfigField("String","APP_ORIGIN","\"https://doctorcoach-isolated-staging.dr-tamireilam.workers.dev\"")
+        sourceSets.getByName("release").manifest.srcFile("src/foregroundPilot/AndroidManifest.xml")
+    }
     if (stepsPermissionLab) {
         // Separate package-scoped Health Connect permission, app data, cookies
         // and Keystore from ordinary installs. Never replace their APK.

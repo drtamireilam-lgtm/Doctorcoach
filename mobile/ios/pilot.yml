@@ -1,0 +1,36 @@
+name: DoctorCoachPilot
+options:
+  deploymentTarget:
+    iOS: '16.0'
+targets:
+  DoctorCoachPilot:
+    type: application
+    platform: iOS
+    sources:
+      - path: DoctorCoach
+        includes: ["*.swift"]
+    settings:
+      base:
+        SWIFT_VERSION: '5.0'
+        PRODUCT_BUNDLE_IDENTIFIER: com.drtamireilam.doctorcoach.steps
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        MARKETING_VERSION: '1.0'
+        CURRENT_PROJECT_VERSION: '1'
+    info:
+      path: Pilot.plist
+      properties:
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleDisplayName: DoctorCoach Steps
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        DoctorCoachOrigin: https://doctorcoach-isolated-staging.dr-tamireilam.workers.dev
+        DoctorCoachStepsEnrollmentReview: "NO"
+        DoctorCoachStepsActivation: "NO"
+        DoctorCoachStepsBackgroundActivation: "NO"
+        NSHealthShareUsageDescription: "DoctorCoach reads daily step totals from Apple Health to show your progress in the signed-in account. המאמן יקבל גישה רק באישור שיתוף נפרד."
+        UILaunchScreen: {}
+    entitlements:
+      path: Pilot.entitlements
+      properties:
+        com.apple.developer.healthkit: true
