@@ -2,7 +2,8 @@ import {exerciseOccurrenceKey,sameEffortAndRest,targetRpeForSet,repRangeForSet,t
 import {hasExternalResistance} from './load-units.ts';
 import {workoutSection} from './workout-sections.ts';
 import {workoutDayId} from './workout-days.ts';
-import {duringPain,israelDay} from './workout-context.ts';
+import {workoutOccurrence} from './workout-order.ts';
+import {duringPain} from './workout-context.ts';
 import {supportedEffort,validWeight,highRepRelative,highRepDecline} from './high-rep-load.ts';
 
 export type OpeningEvidence={id:string;day:string;weight:number;reps:number;actualRpe:number;change:number};
@@ -17,10 +18,44 @@ export const historicalPain=(s:TrainingSession)=>s.before!==0||s.after!==0||(s.f
 const fatigue=(s:TrainingSession)=>!!s.readiness&&(s.readiness.data.energy<=3||s.readiness.data.stress>=8);
 const validDate=(s:string)=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(Date.parse(s)).toISOString().slice(0,10)===s;
 export function time(s:TrainingSession){
- const at=s.retrospective?s.retrospective.performedAt:s.finishedAt;
- const ms=at?Date.parse(at):NaN;
- const day=s.retrospective?.date??(Number.isFinite(ms)?israelDay(at!):'');
- return validDate(day)?{day,ms:Number.isFinite(ms)?ms:null}:null;
+ if(!s.retrospective&&!s.finishedAt)return null;
+ const {day,ms}=workoutOccurrence(s);
+ return validDate(day)?{day,ms}:null;
+}
+
+/** Select by performance time before comparing prescriptions. A tie with the
+ * active start must not silently expose an older, easier workout. */
+export function openingHistory(item:SessionExercise,history:TrainingSession[],active:TrainingSession|undefined,count:1|3){
+ const start=active?.startedAt?workoutOccurrence(active,true):null;
+ if(start&&(start.ms===null||!validDate(start.day)))return null;
+ const cutoff=start?new Date(Date.parse(start.day)-60*86400000).toISOString().slice(0,10):'';
+ const seen=new Set<string>();
+ const eligible:{s:TrainingSession;day:string;ms:number|null}[]=[];
+ const rows=history.filter(s=>{
+  if(s.status!=='completed')return false;
+  if(active&&((active.id&&s.id===active.id)||s.planMode!==active.planMode||s.programId!==active.programId))return false;
+  return s.items.some(i=>workoutDayId(i)===workoutDayId(item));
+ });
+ for(const s of rows){
+  if(!active&&(s.planMode!==rows[0].planMode||s.programId!==rows[0].programId))return null;
+  if(seen.has(s.id))return null;
+  seen.add(s.id);
+  const at=time(s);
+  // A single undated legacy calculation has no ordering decision to make.
+  if(!at){
+   if(count===1&&!start&&rows.length===1&&!s.finishedAt&&!s.retrospective)return [{s,day:'',ms:null}];
+   return null;
+  }
+  if(start&&start.ms!==null){
+   if(at.day<cutoff||at.day>start.day||at.ms!==null&&at.ms>start.ms)continue;
+   if(at.ms===start.ms||at.day===start.day&&at.ms===null)return null;
+  }
+  eligible.push({s,...at});
+ }
+ eligible.sort((a,b)=>b.day.localeCompare(a.day)||(b.ms??0)-(a.ms??0));
+ const examined=eligible.slice(0,count);
+ if(examined.some(a=>eligible.some(b=>a!==b&&a.day===b.day&&(a.ms===null||b.ms===null||a.ms===b.ms))))return null;
+ return examined;
 }
 function analyze(i:SessionExercise):{first:SetResult;change:number}|null{
  if(i.results.length!==i.sets)return null;
@@ -57,24 +92,10 @@ export function sessionOpeningLoad(item:SessionExercise,active:TrainingSession,h
  const {min,max}=limits(item,0);
  const amount=item.results[0].amount;
  if(amount===null||!Number.isInteger(amount)||amount<min||amount>max)return result('rep-range');
- const start=Date.parse(active.startedAt);
- if(!Number.isFinite(start))return result('ambiguous');
- const day=israelDay(active.startedAt),cutoff=new Date(Date.parse(day)-60*86400000).toISOString().slice(0,10);
- const seen=new Set<string>();
- const eligible: {s:TrainingSession;day:string;ms:number|null}[]=[];
- for(const s of history){
-  if(s.id===active.id||s.status!=='completed'||s.planMode!==active.planMode||s.programId!==active.programId||!s.items.some(i=>workoutDayId(i)===workoutDayId(item)))continue;
-  if(seen.has(s.id))return result('ambiguous');seen.add(s.id);
-  const at=time(s);if(!at)return result('ambiguous');
-  if(at.day<cutoff||at.day>day||at.ms!==null&&at.ms>=start)continue;
-  if(at.day===day&&at.ms===null)return result('ambiguous');
-  eligible.push({s,...at});
- }
- eligible.sort((a,b)=>b.day.localeCompare(a.day)||(b.ms??0)-(a.ms??0));
- if(!eligible.length)return result('no-history');
- const examined=eligible.slice(0,3);
- // Unknown or tied within-day ordering is not evidence of a trend.
- if(examined.some(a=>eligible.some(b=>a!==b&&a.day===b.day&&(a.ms===null||b.ms===null||a.ms===b.ms))))return result('ambiguous');
+ if(!active.startedAt)return result('ambiguous');
+ const examined=openingHistory(item,history,active,3);
+ if(!examined)return result('ambiguous');
+ if(!examined.length)return result('no-history');
  let latest:TrainingSession|null=null;
  for(const {s,day:performedDay} of examined){
   const matches=s.items.filter(i=>exerciseOccurrenceKey(i)===exerciseOccurrenceKey(item)&&workoutDayId(i)===workoutDayId(item));

@@ -1,3 +1,4 @@
+import {openingHistory} from './session-opening-load.ts';
 import {hasTotalLoad,toKg} from './load-units.ts';
 import {exerciseOccurrenceKey,sameWorkoutSlot,sameEffortAndRest,targetRpeForSet,nextLoad} from './training.ts';
 import type {SessionExercise,SetResult,TrainingSession} from './training.ts';
@@ -141,16 +142,15 @@ export function nextSetLoad(item:SessionExercise,index:number,session:LoadContex
 export function openingSetLoad(item:SessionExercise,history:TrainingSession[],active?:TrainingSession):{weight:number|null;text:string}{
  const none={weight:null,text:''};
  if(item.cardio||item.swappedFrom||workoutSection(item)!=='main'||item.exerciseId==='assisted-pull-up')return none;
- if(active&&(active.before===null||active.before>0||(active.after??0)>0||(duringPain(active.items)??0)>0))return none;
- for(const session of history){
-  if(session.status!=='completed'||active&&(session.planMode!==active.planMode||session.programId!==active.programId))continue;
-  const previous=session.items.find(i=>exerciseOccurrenceKey(i)===exerciseOccurrenceKey(item)&&i.exerciseId===item.exerciseId);
-  if(!previous)continue;
-  if(previous.cardio||previous.swappedFrom||!sameWorkoutSlot(previous,item)||(previous.load?.sourceUnit??'kg')!==(item.load?.sourceUnit??'kg'))return none;
-  if(previous.reps!==item.reps||previous.repsMax!==item.repsMax||JSON.stringify(previous.tempo??null)!==JSON.stringify(item.tempo??null)||!sameEffortAndRest(previous,item)||JSON.stringify(previous.setReps??null)!==JSON.stringify(item.setReps??null))return none;
-  return nextLoad(previous,session);
- }
- return none;
+ if(active&&(item.results[0]?.weightSource==='manual'||active.before!==0||(active.after??0)>0||(duringPain(active.items)??0)>0))return none;
+ const session=openingHistory(item,history,active,1)?.[0]?.s;
+ if(!session)return none;
+ const matches=session.items.filter(i=>exerciseOccurrenceKey(i)===exerciseOccurrenceKey(item));
+ if(matches.length!==1)return none;
+ const previous=matches[0];
+ if(previous.cardio||previous.swappedFrom||!sameWorkoutSlot(previous,item)||(previous.load?.sourceUnit??'kg')!==(item.load?.sourceUnit??'kg'))return none;
+ if(previous.reps!==item.reps||previous.repsMax!==item.repsMax||JSON.stringify(previous.tempo??null)!==JSON.stringify(item.tempo??null)||!sameEffortAndRest(previous,item)||JSON.stringify(previous.setReps??null)!==JSON.stringify(item.setReps??null))return none;
+ return nextLoad(previous,session);
 }
 
 // A rep or target edit can leave a provisional estimate in memory or on disk.

@@ -1,7 +1,7 @@
 import type {SessionExercise,TrainingSession} from './training.ts';
 import {israelDay} from './workout-context.ts';
 
-function occurrence(session:TrainingSession,start=false){
+export function workoutOccurrence(session:TrainingSession,start=false){
  const retro=session.retrospective;
  // A date-only entry may be stored at local midnight. That is not its start time.
  const raw=retro?retro.performedAt:(start?session.startedAt:session.finishedAt??session.startedAt);
@@ -16,11 +16,11 @@ function occurrence(session:TrainingSession,start=false){
 /** Newest first. IDs stabilize rendering only. Never let a display tie-break
  * select part of a group whose order is unknown. */
 export function workoutOrder(history:TrainingSession[],count=1){
- const entries=history.map(s=>occurrence(s)).sort(newestFirst);
+ const entries=history.map(s=>workoutOccurrence(s)).sort(newestFirst);
  return {entries,ambiguous:unknownOrder(entries,count)};
 }
 
-type Occurrence=ReturnType<typeof occurrence>;
+type Occurrence=ReturnType<typeof workoutOccurrence>;
 function newestFirst(a:Occurrence,b:Occurrence){
  return b.day.localeCompare(a.day)||(b.ms??Number.MIN_SAFE_INTEGER)-(a.ms??Number.MIN_SAFE_INTEGER)||a.session.id.localeCompare(b.session.id);
 }
@@ -33,12 +33,12 @@ function unknownOrder(entries:Occurrence[],count:number){
 /** Sort once per summary. A conflict with the current workout prevents a
  * record claim. Ties among earlier workouts only prevent a last-set delta. */
 export function workoutHistoryBefore(current:TrainingSession,history:TrainingSession[]){
- const start=occurrence(current,true);
- const end=current.status==='completed'?occurrence(current):start;
+ const start=workoutOccurrence(current,true);
+ const end=current.status==='completed'?workoutOccurrence(current):start;
  const previous:Occurrence[]=[],uncertain:TrainingSession[]=[];
  for(const s of history){
   if(s.id===current.id||s.status!=='completed'||!s.finishedAt||s.programId!==current.programId||s.planMode!==current.planMode)continue;
-  const prior=occurrence(s);
+  const prior=workoutOccurrence(s);
   if(!prior.day||!start.day)continue;
   if(prior.day>=start.day&&prior.day<=end.day&&
    (prior.ms===null||start.ms===null||prior.ms===end.ms)){
