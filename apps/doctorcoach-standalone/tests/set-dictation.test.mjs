@@ -814,7 +814,8 @@ test('correcting a short reserve updates only the automatic weight',()=>{
  const manual={...item.results[1],targetRpe:8,weightSource:'manual',weight:101.125};
  let next={...item.results[1],targetRpe:8};
  for(const [text,expected] of [['100 קילו 8 חזרות ונשארו לי עוד ארבע ברזרבה',105],
-    ['100 kg 8 reps and I had one more rep in reserve',97.5],['100 kg 8 reps I had two in reserve',100]]){
+    ['100 kg 8 reps and I had one more rep in reserve',97.5],['100 kg 8 reps I had two in reserve',100],
+    ['100 קילו כפול שמונה יצא לי RPE שש',105],['100kgx8, I had one in reserve',97.5]]){
   const report=parseSetDictation(text,opts);
   assert.equal(report.ok,true,text);
   item.results[0]={done:true,...report.values};
@@ -823,4 +824,26 @@ test('correcting a short reserve updates only the automatic weight',()=>{
   assert.deepEqual(automaticSetDraft(item,1,session,manual,true,0),manual);
   assert.equal(item.targetRpe,8);
  }
+});
+
+test('spoken set products keep a personal rating or reserve after the completed count',()=>{
+ for(const [text,actualRpe] of [
+  ['עשיתי מאה קילו כפול שמונה יצא לי RPE שש',6],
+  ['100 קילו כפול שמונה חזרות, וה־RPE שלי היה שש וחצי',6.5],
+  ['100 קילו כפול שמונה ונשארו לי שתי חזרות ברזרבה',8],
+  ['100kg×8, my actual RPE was six',6],
+  ['100 kilos times eight reps and I got an RPE of seven and a half',7.5],
+  ['100 kg × 8 reps, I had two reps in reserve',8],
+  ['100kgx8. I had half in reserve',9.5],
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe}},text);
+});
+
+test('spoken set products reject competing or incomplete personal reports',()=>{
+ for(const text of [
+  '3x8, my RPE was six','100kgx3x8, my RPE was six','100kgx8.5, my RPE was six',
+  '100kgx8, my target RPE was six','100kgx8, I had two','100kgx8, I had two in reserve RPE 6',
+  '100 קילו כפול שמונה יצא לי שש','100 קילו כפול שמונה יצא לי כאב שש',
+  '100 קילו כפול שמונה נשארו לי שתי חזרות ברזרבה ועוד שלוש',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+ assert.equal(parseSetDictation('100kgx8, my RPE was six',{...opts,unit:'seconds'}).ok,false);
 });

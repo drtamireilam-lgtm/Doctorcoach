@@ -33,7 +33,15 @@ const massOf=(u:string):LoadUnit=>/^(lb|pound|פאונד|ליבר)/i.test(u)?'lb
 // A bare "3 × 8" could describe a plan. Leave it for the ambiguity check.
 const multiplier='(?:\\s*[x×]\\s*|\\s+(?:times|כפול)\\s+)';
 const beforeEffort='(?=\\s*(?:[,;@]\\s*|(?:at(?:\\s+an)?|ב)\\s+)?(?:'+effort+'))';
-const setProduct=new RegExp('('+mass+')'+multiplier+'('+num+')(?:\\s*(?:'+repetitions+'))?'+beforeEffort,'giu');
+const product='('+mass+')'+multiplier+'('+num+')(?:\\s*(?:'+repetitions+'))?';
+const setProduct=new RegExp(product+beforeEffort,'giu');
+// A personal report can start with a pronoun or verb instead of the label.
+// Preserve its separator for the reserve check. The full clause must still
+// match a rating or reserve below, including the scale for plain effort.
+const englishReport=String.raw`(?:and\s+)?(?:my|I\s+(?:got|had))\s+`;
+const hebrewReport=String.raw`(?:ו(?:[-־]|\s+)?)?(?:(?:יצא|נשאר[וה])\s+לי\s+|ה[-־]?(?:${effort}))`;
+const beforeReport=String.raw`(?=(?:[,;]\s*|\.\s+|\s+)(?:${englishReport}|${hebrewReport}))`;
+const reportedProduct=new RegExp(product+beforeReport,'giu');
 // Separate Hebrew prefixes like ל-8 and ב-80 for the field-order check.
 // Do not consume a separate minus sign, e.g. ב -80.
 const countPrefix=new RegExp('(^|[\\s,;])ל[-־]?(?='+num+'\\s*(?:'+units+')'+after+')','giu');
@@ -58,7 +66,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  text=text.replace(countPrefix,'$1ל ').replace(singlePrefix,'$1ל ').replace(effortPrefix,'$1ב ').replace(loadPrefix,'$1ב ');
  if(/[-−]\s*\.?[\d½]/u.test(text))return {ok:false,reason:'invalid'};
  text=text.replace(halfVariant,(_match,whole,hebrew)=>whole+(hebrew?' וחצי':' and a half'));
- if(options.unit==='reps')text=text.replace(setProduct,'$1 $2 reps ');
+ if(options.unit==='reps')text=text.replace(setProduct,'$1 $2 reps ').replace(reportedProduct,'$1 $2 reps');
  // "80 point two hundred" must not turn a second load into 80.2.
  const normalized=normalizeSpokenLoads(text);
  if(normalized===null)return {ok:false,reason:'ambiguous'};
