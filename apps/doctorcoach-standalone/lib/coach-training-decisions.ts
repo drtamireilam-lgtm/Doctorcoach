@@ -3,8 +3,8 @@ import {exerciseOccurrenceKey,targetRpeForSet,type PlanItem,type SessionExercise
 import {workoutDayId} from './workout-days.ts';
 import {workoutSection} from './workout-sections.ts';
 import {compatible,historicalPain,limits,supported,time} from './session-opening-load.ts';
-import {observe,deloadEvidence,trainingDeloadSignal,type DeloadEvidence,type Observed} from './training-deload.ts';
-import {israelDay} from './workout-context.ts';
+import {ambiguousTrendDays,observe,deloadEvidence,trainingDeloadSignal,type DeloadEvidence,type Observed} from './training-deload.ts';
+import {israelDay,workoutTimestamp} from './workout-context.ts';
 import type {EffortScale} from './effort.ts';
 
 export type DecisionKind='decline'|'plateau'|'progressing'|'stable'|'unknown';
@@ -31,24 +31,24 @@ export function exerciseDecision(plan:PlanItem,programId:string,history:Training
  const result=(kind:DecisionKind,reason:DecisionReason,evidence:DecisionEvidence[]=[]):ExerciseDecision=>({...base,kind,reason,evidence});
  if(!supported(item))return result('unknown','unsupported');
  if(historyLimited)return result('unknown','history-limit');
- const start=Date.parse(now);if(!Number.isFinite(start))return result('unknown','incompatible');
+ const start=Date.parse(workoutTimestamp(now));if(!Number.isFinite(start))return result('unknown','incompatible');
  const today=israelDay(now),cutoff=new Date(Date.parse(today)-60*dayMs).toISOString().slice(0,10);
  // Never inspect unshared cardio details, even when the session is mixed.
  const source=history.filter(s=>s.status==='completed'&&s.planMode==='coached'&&s.programId===programId).map(s=>({...s,items:s.items.filter(i=>!i.cardio&&!i.exerciseId.startsWith('cardio:'))}));
  const candidates:{s:TrainingSession;day:string;ms:number|null}[]=[],seen=new Set<string>();
- for(const s of source){
-  if(!s.items.some(i=>workoutDayId(i)===workoutDayId(item)))continue;
+ const matching=source.filter(s=>s.items.some(i=>workoutDayId(i)===workoutDayId(item)));
+ for(const s of matching){
   if(seen.has(s.id))return result('unknown','incompatible');seen.add(s.id);
   const at=time(s);if(!at||at.ms!==null&&israelDay(new Date(at.ms).toISOString())!==at.day)return result('unknown','incompatible');
-  if(at.day<cutoff||at.day>today||at.ms!==null&&at.ms>=start)continue;
-  if(at.day===today&&at.ms===null)return result('unknown','incompatible');
+  if(at.day<cutoff||at.day>today||at.ms!==null&&at.ms>start)continue;
+  if(at.ms===start||at.day===today&&at.ms===null)return result('unknown','incompatible');
   candidates.push({s,...at});
  }
  candidates.sort((a,b)=>b.day.localeCompare(a.day)||(b.ms??0)-(a.ms??0));
  if(!candidates.length)return result('unknown','insufficient');
  if((Date.parse(today)-Date.parse(candidates[0].day))/dayMs>21)return result('unknown','stale');
  const recent=candidates.slice(0,4);
- if(recent.some(a=>candidates.some(b=>a!==b&&a.day===b.day)))return result('unknown','incompatible');
+ if(ambiguousTrendDays(recent,candidates,matching))return result('unknown','incompatible');
  const observed:{sets:Observed[];evidence:DecisionEvidence;item:SessionExercise}[]=[];
  for(const {s,day} of recent){
   if(historicalPain(s)||s.retrospective?.source==='free')break;
