@@ -20,7 +20,10 @@ export function adaptiveProgression(item:PlanItem,programId:string,feed:Training
  let allTop=true,allEasy=true;
  for(const session of history){
   sourceIds.push(session.id);
-  if(session.before!==0||session.after!==0||(session.followup?.pain??0)>0||session.items.some(i=>i.results.some(r=>(r.painDuring??0)>0)))return result(null,'דווח כאב או חסר דיווח — יש לבדוק עם הצוות.');
+  // Warm-ups are stored separately. Keep the existing positive-score
+  // check even for an out-of-range value in an older record.
+  const painReported=session.items.some(i=>[...i.results,...(i.warmupResults??[])].some(r=>(r.painDuring??0)>0));
+  if(session.before!==0||session.after!==0||(session.followup?.pain??0)>0||painReported)return result(null,'דווח כאב או חסר דיווח — יש לבדוק עם הצוות.');
   const source=session.items.find(i=>planItemKey(i)===planItemKey(item));
   if(!source||source.swappedFrom||source.exerciseId!==item.exerciseId||(source.side??'both')!==(item.side??'both')||(source.load?.sourceUnit??'kg')!==(item.load?.sourceUnit??'kg')||JSON.stringify(source.customExercise??null)!==JSON.stringify(item.customExercise??null)||source.unit!==item.unit||source.sets!==item.sets||source.reps!==item.reps||(source.repsMax??null)!==(item.repsMax??null)||source.weight!==item.weight||source.load?.basis!==item.load?.basis||JSON.stringify(source.targetRpes??source.targetRpe)!==JSON.stringify(item.targetRpes??item.targetRpe)||JSON.stringify(source.setReps??null)!==JSON.stringify(item.setReps??null)||JSON.stringify(source.tempo??null)!==JSON.stringify(item.tempo??null))return result(null,'התרגיל או המינון באימון האחרון שונים מהטיוטה.');
   if(source.results.length!==item.sets||source.results.some((r,n)=>!r.done||r.weight!==item.weight||r.amount===null||!Number.isInteger(r.amount)||r.amount<(item.setReps?.[n]?.min??item.reps)||r.actualRpe==null||!Number.isFinite(r.actualRpe)||r.actualRpe<6||r.actualRpe>10||r.actualRpe>(item.targetRpes?.[n]??item.targetRpe!)))return result(null,'נדרש ביצוע מלא בטווח החזרות וביעד המאמץ בכל אימון תומך.');
