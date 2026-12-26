@@ -443,3 +443,81 @@ test('Calendar rescheduling requires the entire time slot to be busy and accepts
  assert.equal((await s.sync(a.id)).status,'unchanged');
  assert.equal(g.calls.filter(c=>c.method==='POST'&&c.url.includes('/events?')).length,1);
 });
+
+for(const newer of ['error','synced','pending']){
+ test('expired Calendar readback cannot replace '+newer+' status for the same booking version',async t=>{
+  const p=platform(t),g=provider(),a=await scheduled(p),id=await calendarEventId(a.id);
+  const retry=googleCalendarStore(p.db,config,g.f);
+  let replacement,snapshot;
+  const f=async(url,init={})=>{
+   const response=await g.f(url,init);
+   if(!url.includes('/events/')||!new URL(url).searchParams.get('fields')?.includes('visibility'))return response;
+   // Pause after the first write and read. Let another worker claim the
+   // same appointment without changing the local booking version.
+   p.sql.prepare("UPDATE google_calendar_connection SET lease_until='2000-01-01T00:00:00.000Z'").run();
+   if(newer==='error')g.events.get(id).attendees=[{responseStatus:'accepted'}];
+   if(newer!=='pending')replacement=await retry.sync(a.id);
+   snapshot=await retry.details([a.id]);
+   return newer==='synced'?Response.json({}, {status:503}):response;
+  };
+  const {s}=await linked(p,{...g,f});
+  const late=await s.sync(a.id);
+  if(newer!=='pending')assert.equal(replacement.status,newer);
+  assert.equal((await s.statuses([a.id]))[a.id],newer);
+  assert.deepEqual(await s.details([a.id]),snapshot);
+  assert.equal(late.status,'pending');
+  assert.equal((await s.pendingIds()).includes(a.id),newer!=='synced');
+  if(newer==='error'){
+   assert.equal(snapshot[a.id].errorCode,'conflict');
+   delete g.events.get(id).attendees;
+  }
+  assert.equal((await retry.sync(a.id)).status,newer==='synced'?'unchanged':'synced');
+  assert.equal(g.events.size,1);
+  assert.equal(g.calls.filter(c=>c.method==='POST'&&c.url.includes('/events?')).length,1);
+ });
+}
+
+test('expired Calendar authorization cannot clear a newer retry error at the start of an attempt',async t=>{
+ const p=platform(t),{s,g}=await linked(p),a=await scheduled(p);
+ let replacement,snapshot;
+ const late=await s.sync(a.id,async()=>{
+  if(replacement)return;
+  p.sql.prepare("UPDATE google_calendar_connection SET lease_until='2000-01-01T00:00:00.000Z'").run();
+  g.setFail(true);
+  replacement=await s.sync(a.id);
+  g.setFail(false);
+  snapshot=await s.details([a.id]);
+ });
+ assert.equal(replacement.status,'error');
+ assert.equal(snapshot[a.id].errorCode,'provider_unavailable');
+ assert.deepEqual(await s.details([a.id]),snapshot);
+ assert.equal(late.status,'pending');
+ assert.equal(g.calls.filter(c=>c.url.includes('/events/')).length,1);
+ assert.equal((await s.sync(a.id)).status,'synced');
+ assert.equal(g.events.size,1);
+});
+
+test('expired Calendar verification cannot reuse an old cancellation receipt after a failed retry',async t=>{
+ const p=platform(t),{s,g}=await linked(p),a=await scheduled(p);
+ await s.sync(a.id);
+ await p.appointments.update(doctor,{action:'cancel',id:a.id,version:a.version});
+ assert.equal((await s.sync(a.id)).status,'synced');
+ let replacement;
+ const delayed=googleCalendarStore(p.db,config,async(url,init)=>{
+  const response=await g.f(url,init);
+  if(url.includes('/events/')&&!new URL(url).searchParams.get('fields')?.includes('etag')){
+   p.sql.prepare("UPDATE google_calendar_connection SET lease_until='2000-01-01T00:00:00.000Z'").run();
+   g.setFail(true);
+   replacement=await s.sync(a.id,undefined,true);
+   g.setFail(false);
+  }
+  return response;
+ });
+ const late=await delayed.sync(a.id,undefined,true);
+ assert.equal(replacement.status,'error');
+ assert.equal((await s.statuses([a.id]))[a.id],'error');
+ assert.equal(late.status,'pending');
+ assert.equal((await s.sync(a.id)).status,'synced');
+ assert.equal(g.events.size,0);
+ assert.equal(g.calls.filter(c=>c.method==='DELETE').length,1);
+});
