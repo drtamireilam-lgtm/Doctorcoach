@@ -124,7 +124,12 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  // Keep the evidence for target changes separate from load adjustments.
  const sharedTarget=session.planMode!=='coached'&&!item.targetRpes&&item.targetRpe==null;
  let predecessor:Predecessor|undefined,localPrefix:Predecessor|undefined,localRound:OtherSet[]|undefined;
- if((nextLoad||sharedTarget)&&queue.length){
+ // A preset exercise can separate another exercise's first offline target
+ // from its later correction. Its place in the workout revision sequence
+ // matters even when this row requests no weight calculation.
+ const bridgesTarget=!sharedTarget&&session.planMode!=='coached'&&updated.done&&queue.length<=maxLoadReceipts&&
+  queue.some(q=>q.occurrenceId!==ctx.occurrenceId&&q.base?.targetRpe===null&&q.desired?.targetRpe!=null);
+ if((nextLoad||sharedTarget||bridgesTarget)&&queue.length){
   // A PATCH may have succeeded before local removal failed. Exact matches
   // are already in session.version and cannot account for another write.
   // Keep the full queue for ordering, duplicate checks and load calculations.
@@ -139,7 +144,7 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
   // to verify. It can still sit between a default in another exercise
   // and a later override added after a partial reconnect. Save only
   // flat receipts for the local view, never a calculation or write.
-  if(sharedTarget&&mixed&&inherited===null&&updated.done&&pending.length<=maxLoadReceipts&&
+  if((sharedTarget||bridgesTarget)&&mixed&&inherited===null&&updated.done&&pending.length<=maxLoadReceipts&&
      pending.every(q=>q.baseVersion===session.version&&matchQueuedSet(q,ownerId,session)==='pending'&&q.desired.done)){
    localRound=pending.map(otherSet);
   }

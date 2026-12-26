@@ -1161,11 +1161,18 @@ test('repeating a target across exercises keeps load recovery independent of loc
  }
 });
 
-for(const firstOfThird of [true,false])test('two interrupted syncs retain pain and manual weight while waiting for '+(firstOfThird?'a third exercise':'a first target after a blank set'),async()=>{
+for(const [scenario,prescription] of [
+ ['a first target after a blank set',null],
+ ['a third exercise',{}],
+ ['an exercise with an existing target',{targetRpe:8}],
+ ['an exercise with per-set targets',{targetRpes:[8,7.5,7]}],
+ ['an exercise with an explicitly blank target',{targetRpes:[null,7.5,7]}],
+])test('two interrupted syncs retain pain and manual weight while waiting for '+scenario,async()=>{
+ const firstOfThird=prescription!==null;
  const blank={...item,targetRpe:null};
  const extra={occurrenceId:'extra',exerciseId:'goblet'};
  const third={occurrenceId:'third',exerciseId:'bench'};
- const start={...session,plannedSets:9,items:[blank,{...structuredClone(blank),...extra},{...structuredClone(blank),...third}]};
+ const start={...session,plannedSets:9,items:[blank,{...structuredClone(blank),...extra},{...structuredClone(blank),...third,...prescription}]};
  let server=start;
  const writes=[],queue=[];
  const commit=async p=>{
@@ -1173,7 +1180,7 @@ for(const firstOfThird of [true,false])test('two interrupted syncs retain pain a
   writes.push([p.occurrenceId,p.setIndex,p.autoNextLoad]);
   server={...apply(server,p),completedSets:server.completedSets+1};
   const row=server.items.find(i=>i.occurrenceId===p.occurrenceId);
-  if(row.targetRpe==null&&p.targetRpe!=null){
+  if(!row.targetRpes&&row.targetRpe==null&&p.targetRpe!=null){
    row.targetRpe=p.targetRpe;
    if(p.setIndex===1)row.targetRpes=[null,p.targetRpe,p.targetRpe];
   }else if(targetRpeForSet(row,p.setIndex)!==p.targetRpe)row.targetRpes=[row.targetRpe,p.targetRpe,row.targetRpe];
@@ -1188,7 +1195,7 @@ for(const firstOfThird of [true,false])test('two interrupted syncs retain pain a
   assert.deepEqual(result.conflicts,[]);
   return structuredClone(result.remaining);
  };
- const middle=firstOfThird?action(0,{...third,targetRpe:8}):action(1,{targetRpe:8});
+ const middle=firstOfThird?action(0,{...third,targetRpe:prescription.targetRpes?prescription.targetRpes[0]:8}):action(1,{targetRpe:8});
  for(const edit of [action(0,{targetRpe:firstOfThird?8:null}),action(0,{...extra,targetRpe:7}),middle])
   queue.push(prepareQueuedSet('owner',start,edit,queue));
  const partial=await interrupt(queue);
@@ -1197,6 +1204,9 @@ for(const firstOfThird of [true,false])test('two interrupted syncs retain pain a
  const before=structuredClone(server),local=localWorkoutView(server,'owner',pending);
  assert.equal(duringPain(local.items),4);
  assert.equal(local.completedSets,4);
+ assert.deepEqual(local.items[1].results[1],{done:true,weight:36.125,weightSource:'manual',actualRpe:7.5,painDuring:4,amount:8});
+ assert.equal(localQueueMatch(pending[1],'owner',server,pending),'pending');
+ if(firstOfThird)assert.equal(targetRpeForSet(local.items[2],0),middle.targetRpe);
  assert.deepEqual(local.items[1].targetRpes,[7,9,7]);
  assert.equal(nextSetLoad(local.items[0],0,local,0).weight,null);
  assert.deepEqual(server,before);
@@ -1219,6 +1229,10 @@ for(const firstOfThird of [true,false])test('two interrupted syncs retain pain a
  const saved=server.items[1].results[1];
  assert.deepEqual([saved.weight,saved.weightSource,saved.actualRpe,saved.painDuring],[36.125,'manual',7.5,4]);
  assert.deepEqual(server.items[1],local.items[1]);
+ if(firstOfThird){
+  assert.deepEqual(server.items[2].results,local.items[2].results);
+  for(let n=0;n<3;n++)assert.equal(targetRpeForSet(server.items[2],n),targetRpeForSet(local.items[2],n));
+ }
 });
 
 for(const target of [9,null])test('lost local acknowledgement before a second disconnect preserves an offline target '+target+' without duplicate writes',async()=>{
