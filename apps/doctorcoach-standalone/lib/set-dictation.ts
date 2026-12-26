@@ -4,7 +4,7 @@ import {hasAmbiguousLoadComma,toKg,type LoadUnit} from './load-units.ts';
 import type {Unit} from './training.ts';
 
 export type SetVoiceValues={weight:number;amount:number;actualRpe:number};
-export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'incomplete'|'ambiguous'|'decimal'|'invalid'|'unit'|'massUnit'|'loadComma'|'basis'};
+export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'incomplete'|'unfinished'|'ambiguous'|'decimal'|'invalid'|'unit'|'massUnit'|'loadComma'|'basis'};
 type Field='weight'|'amount'|'effort';
 type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string;reservePhrase?:'counted'|'reported'};
 const limits={reps:100,seconds:3600,minutes:180};
@@ -186,12 +186,16 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   unmatched+=(connector?'':gap)+' ';
   cursor=m.end;
  }
- const rest=(unmatched+text.slice(cursor))
+ const tail=text.slice(cursor);
+ const rest=(unmatched+tail)
   .replace(/(?:^|\s)(?:i did|i completed|did|completed|performed|עשיתי|ביצעתי|בצעתי|ביצוע|בפועל|actual|and|עם|של)(?=\s|$|[,.:])/giu,' ')
   .replace(/[,.:;!?\s،]/g,'').trim();
  if(rest)return {ok:false,reason:'ambiguous'};
  const w=fields.get('weight'),a=fields.get('amount'),e=fields.get('effort');
  if(!w||!a||!e)return {ok:false,reason:'incomplete'};
+ // Connectors can introduce another field, but after the final value
+ // "RPE seven and" or "RPE 8, בפועל" may be an interrupted correction.
+ if(/\p{L}/u.test(tail))return {ok:false,reason:'unfinished'};
  const perSide=!!w.basis&&/^(per side|each side|לכל צד)$/iu.test(w.basis);
  if(w.basis&&perSide!==!!options.perSide)return {ok:false,reason:'basis'};
  if(options.requireMassUnit&&!w.unit)return {ok:false,reason:'massUnit'};

@@ -847,3 +847,43 @@ test('spoken set products reject competing or incomplete personal reports',()=>{
  ])assert.equal(parseSetDictation(text,opts).ok,false,text);
  assert.equal(parseSetDictation('100kgx8, my RPE was six',{...opts,unit:'seconds'}).ok,false);
 });
+
+test('a trailing correction or unfinished connector cannot finalize the earlier effort',()=>{
+ for(const phrase of [
+  '100 kg 8 reps RPE 8, actual:', '100 kg 8 reps RIR 2. I did',
+  '100 kg 8 reps RPE 7 and.', '100 kg 8 reps RPE 7 and I completed',
+  '100 קילו 8 חזרות RPE 8, בפועל:', '100 קילו 8 חזרות RIR 2. עשיתי',
+  '100 קילו 8 חזרות RPE 7 עם', '100 קילו 8 חזרות RPE 7 של',
+  'RPE 8, 8 reps with 100 kg and', 'RPE 8, 100 קילו 8 חזרות, ביצעתי',
+ ])assert.deepEqual(parseSetDictation(phrase,opts),{ok:false,reason:'unfinished'},phrase);
+});
+
+test('a paused half step waits for final speech and accepts a keyboard correction',()=>{
+ const seen=new Set(),chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+ const first=chunk('I did 100 kg for 8 reps at RPE seven and',true);
+ const initial=readRecognitionEvent({resultIndex:0,results:[first,chunk('eight',false)]},seen);
+ assert.equal(parseSetDictation(initial.finalText,opts).ok,false);
+ const last=readRecognitionEvent({resultIndex:1,results:[first,chunk('a half',true)]},seen);
+ for(const text of [joinDictation(initial.finalText,last.finalText,' '),'100 קילו 8 חזרות RPE בפועל 7.5!','100 kg 8 reps, actual RPE 7.5.']){
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:7.5}},text);
+ }
+});
+
+test('correcting an unfinished actual rating updates the estimate without replacing a manual weight',()=>{
+ const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+ const session={before:0,after:null};
+ const manual={...item.results[1],targetRpe:8,weightSource:'manual',weight:101.25};
+ for(const text of ['100 kg 8 reps RPE 8, actual','100 קילו 8 חזרות RPE 8, בפועל']){
+  assert.equal(parseSetDictation(text,opts).ok,false);
+  assert.equal(parseSetDictation(text+' 6',opts).ok,false);
+ }
+ for(const text of ['100 kg 8 reps actual RPE 6','100 קילו 8 חזרות RPE בפועל 6']){
+  const report=parseSetDictation(text,opts);
+  assert.equal(report.ok,true);
+  const draft={...item.results[0],...report.values,targetRpe:8};
+  assert.equal(previewNextSetLoad(item,0,session,draft,0).weight,105);
+  const edited={...item,results:[{...draft,done:true},manual]};
+  assert.equal(automaticSetDraft(edited,1,session,manual,true,0).weight,101.25);
+  assert.equal(edited.targetRpe,8);
+ }
+});
