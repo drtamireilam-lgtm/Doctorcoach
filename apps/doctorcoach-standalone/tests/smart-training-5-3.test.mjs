@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setAutosaveAction} from '../lib/set-autosave.ts';
+import {nextSetLoad} from '../lib/set-load.ts';
 import {sessionOpeningLoad} from '../lib/session-opening-load.ts';
 import {workoutActionState} from '../lib/workout-action-state.ts';
 import {progressionProposal} from '../lib/program-progression.ts';
@@ -182,4 +183,57 @@ test('corrected effort on a finished high-rep sequence carries through history t
  assert.equal(workoutActionState(saved.active,saved.history).reference,null);
  assert.equal(saved.active.items[0].results[0].weight,39.375);
  assert.equal((await f.training.getPlan(owner))[0].weight,40);
+});
+
+test('rising actual effort at the same load, reps and target holds progress and the coach proposal',()=>{
+ const coached={planMode:'coached',programId:'p'};
+ const base=plan(8),i={...base,sets:3,results:Array.from({length:3},()=>({...base.results[0]}))};
+ const latest=prior(i,'2026-11-25',[100,100,100],[6,6.5,7],coached);
+ const source=latest.items[0];
+ const check=expected=>{
+  assert.equal(nextLoad(source,latest).weight,expected);
+  assert.equal(progressionProposal(i,'p',{active:null,history:[latest]}).weight,expected);
+ };
+ const fourth={...source,sets:4,results:[...source.results,i.results[0]]};
+ assert.equal(nextSetLoad(fourth,2,current(fourth),0).fatigueLimited,true);
+ check(100);
+ source.results[2].actualRpe=6.5;
+ check(102.5);
+ source.results[2].actualRpe=9;
+ check(97.5);
+});
+
+test('the opening guide follows corrections to the last three equal working sets without replacing manual weight',()=>{
+ const base=plan(8),i={...base,sets:4,results:Array.from({length:4},()=>({...base.results[0]}))};
+ const active=current(i);
+ const older=prior(i,'2026-11-20',[100,100,100,100],[6,6,6,6]);
+ const latest=prior(i,'2026-11-25',[100,100,100,100],[6,6,6.5,7]);
+ const history=[latest,older];
+ const check=expected=>{
+  assert.equal(sessionOpeningLoad(i,active,history).weight,expected);
+  assert.equal(workoutActionState(active,history).reference?.weight??null,expected);
+ };
+ check(100);
+ latest.items[0].results[3].actualRpe=6;
+ check(102.5);
+ older.items[0].results[2].actualRpe=6.5;
+ older.items[0].results[3].actualRpe=7;
+ check(100);
+ latest.items[0].results[3].actualRpe=9;
+ check(97.5);
+ Object.assign(i.results[0],{weight:101.125,weightSource:'manual'});
+ check(null);
+ assert.equal(i.results[0].weight,101.125);
+});
+
+test('planned effort ramps and differing rep counts are not repeated identical work',()=>{
+ const base=plan(8),i={...base,sets:3,results:Array.from({length:3},()=>({...base.results[0]}))};
+ const rows=['2026-11-20','2026-11-25'].map(day=>prior(i,day,[100,100,100],[6,6.5,7]));
+ for(const item of [i,...rows.map(row=>row.items[0])])item.targetRpes=[7,7.5,8];
+ assert.equal(evaluate(i,rows).weight,102.5);
+ assert.equal(nextLoad(rows[0].items[0],rows[0]).weight,102.5);
+ for(const item of [i,...rows.map(row=>row.items[0])])item.targetRpes=[8,8,8];
+ for(const row of rows)row.items[0].results[2].amount=9;
+ assert.equal(evaluate(i,rows).weight,102.5);
+ assert.equal(nextLoad(rows[0].items[0],rows[0]).weight,102.5);
 });

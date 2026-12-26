@@ -1,10 +1,10 @@
-import {exerciseOccurrenceKey,sameEffortAndRest,targetRpeForSet,repRangeForSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
+import {holdLoadIncrease,exerciseOccurrenceKey,sameEffortAndRest,targetRpeForSet,repRangeForSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
 import {hasExternalResistance} from './load-units.ts';
 import {workoutSection} from './workout-sections.ts';
 import {workoutDayId} from './workout-days.ts';
 import {workoutTimeline,workoutOccurrence} from './workout-order.ts';
 import {duringPain} from './workout-context.ts';
-import {supportedEffort,validWeight,highRepRelative,highRepDecline} from './high-rep-load.ts';
+import {supportedEffort,validWeight,highRepRelative} from './high-rep-load.ts';
 
 export type OpeningEvidence={id:string;day:string;weight:number;reps:number;actualRpe:number;change:number};
 export type OpeningReason='increase'|'reduce'|'hold'|'insufficient'|'fatigue'|'decline'|'high-reps'|'no-history'|'incompatible'|'pain'|'ambiguous'|'unsupported'|'plan-limit'|'rep-range';
@@ -82,9 +82,9 @@ function analyze(i:SessionExercise):{first:SetResult;change:number}|null{
   }
  }
  // Match the progress and coach views. A decline in the last three
- // comparable high-rep sets can veto an increase, never a reduction.
+ // comparable working sets can veto an increase, never a reduction.
  const change=Math.min(...changes);
- const hold=change>0&&highRepDecline(i.results.slice(-3),limits(i,i.sets-1).max);
+ const hold=change>0&&holdLoadIncrease(i);
  return {first:i.results[0],change:hold?0:change};
 }
 /** Read-only opening reference from up to three recent, consecutive compatible workouts.
