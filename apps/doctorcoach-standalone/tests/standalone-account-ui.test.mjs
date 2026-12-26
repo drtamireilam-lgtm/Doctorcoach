@@ -1685,3 +1685,81 @@ for(const english of [false,true])for(const outcome of ['cleared','failed','alre
   assert.equal(page.nodes.get('code-form').hidden,false);
  });
 }
+
+for(const english of [false,true])for(const path of ['/auth/status','/auth/pending']){
+ test('explicit email submit takes priority over slow '+path+' in '+(english?'EN':'HE'),async()=>{
+  for(const retry of [false,true])for(const outcome of ['aborted','late','failed']){
+   const email='mobile@example.test',resumeId='b'.repeat(64),storage=new Map();
+   const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}};
+   let signal,finishRead,finishSend;
+   const slow=init=>{
+    signal=init.signal;
+    const wait=()=>new Promise((resolve,reject)=>{
+     if(outcome==='aborted')signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true});
+     finishRead=()=>outcome==='failed'?reject(Error('offline')):resolve(path==='/auth/status'?
+      {ok:true,json:async()=>({authenticated:true,linked:true,email})}:
+      {pending:true,email,challengeContext:'old',resumeId:'a'.repeat(64),resendAt:0});
+    });
+    return path==='/auth/status'?wait():{ok:true,json:wait};
+   };
+   const responses={[path]:retry?{status:503}:slow,'/auth/providers':{google:true},
+    '/auth/send':()=>new Promise(resolve=>{finishSend=()=>resolve({ok:true,json:async()=>({sent:true,challengeContext:'own',resumeId})});})};
+   const page=await ui({english,globals,responses,isolatedStaging:true});
+   const node=id=>page.nodes.get(id),form=node('email-form'),field=form.fields.email;
+   if(retry){responses[path]=slow;await page.event('retry-signin');}
+   field.value=email;
+   if(!retry)form.listeners.input({target:field});
+   assert.equal(signal.aborted,false);
+   assert.equal(node('oauth-google').disabled,true);
+   assert.equal(node('send-code').disabled,false);
+   const send=()=>page.event('email-form','submit');
+   const requests=()=>page.calls.filter(([p])=>p==='/auth/send');
+   await Promise.all([send(),send()]);
+   assert.deepEqual(requests(),[['/auth/send',{email}]]);
+   assert.equal(signal.aborted,true);
+   finishRead();await flush();
+   assert.equal(node('send-code').disabled,true);
+   assert.equal(field.readOnly,true);
+   assert.equal(node('oauth-google').disabled,true);
+   assert.equal(node('retry-signin').hidden,true);
+   assert.equal(node('code-form').hidden,true);
+   assert.equal(node('message').textContent,'');
+   assert.deepEqual(page.redirects,[]);
+   await send();
+   finishSend();await flush();
+   assert.equal(requests().length,1);
+   assert.equal(node('code-form').hidden,false);
+   assert.deepEqual([...storage.values()],[resumeId]);
+   assert.equal(node('oauth-google').disabled,false);
+  }
+ });
+}
+
+for(const english of [false,true])test('late signed-out status cannot start a second pending lookup after a new code '+(english?'EN':'HE'),async()=>{
+ let finish;
+ const responses={'/auth/status':()=>new Promise(resolve=>{finish=()=>resolve({ok:false,status:401});}),
+  '/auth/send':{sent:true,challengeContext:'mine'},'/auth/verify':{authenticated:true,linked:true}};
+ const page=await ui({english,responses,isolatedStaging:true});
+ await page.event('email-form','submit');
+ finish();await flush();
+ assert.equal(page.nodes.get('code-form').hidden,false);
+ assert.equal(page.calls.some(([p])=>p==='/auth/pending'),false);
+ page.nodes.get('code-form').fields.code.value='012345';
+ await page.event('code-form','submit');
+ assert.deepEqual(page.calls.filter(([p])=>p==='/auth/verify'),[['/auth/verify',{code:'012345',challengeContext:'mine'}]]);
+ assert.deepEqual(page.redirects,['/#program']);
+});
+
+test('email submit cannot interrupt a scoped recheck or an account link',async()=>{
+ for(const linking of [false,true]){
+  let finish,signal;
+  const responses={'/auth/status':init=>new Promise(resolve=>{signal=init.signal;finish=()=>resolve({ok:false,status:401});})};
+  const page=await ui({incoming:linking?'test-proof':'',search:linking?'':'?panel=1',
+   globals:{sessionStorage:{getItem:()=> 'a'.repeat(64)}},responses});
+  assert.equal(page.nodes.get('send-code').disabled,true);
+  await page.event('email-form','submit');
+  assert.equal(signal.aborted,false);
+  finish();await flush();
+  assert.equal(page.calls.some(([p])=>p==='/auth/send'),false);
+ }
+});
