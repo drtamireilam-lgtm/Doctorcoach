@@ -125,8 +125,13 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  const sharedTarget=session.planMode!=='coached'&&!item.targetRpes&&item.targetRpe==null;
  let predecessor:Predecessor|undefined,localPrefix:Predecessor|undefined,localRound:OtherSet[]|undefined;
  if((nextLoad||sharedTarget)&&queue.length){
-  const prefix=queue.filter(q=>q.occurrenceId===ctx.occurrenceId).sort(replayOrder);
-  const mixed=prefix.length!==queue.length;
+  // A PATCH may have succeeded before local removal failed. Exact matches
+  // are already in session.version and cannot account for another write.
+  // Keep the full queue for ordering, duplicate checks and load calculations.
+  const pending=sharedTarget?queue.filter(q=>matchQueuedSet(q,ownerId,session)!=='acknowledged'):queue;
+  const hasAcknowledged=pending.length!==queue.length;
+  const prefix=pending.filter(q=>q.occurrenceId===ctx.occurrenceId).sort(replayOrder);
+  const mixed=prefix.length!==pending.length;
   // A new target cannot conflict with a default that was never set.
   // Keep the mixed round receipts for load recovery in that case.
   const inherited=sharedTarget?firstQueuedTarget(prefix):null;
@@ -134,26 +139,26 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
   // to verify. It can still sit between a default in another exercise
   // and a later override added after a partial reconnect. Save only
   // flat receipts for the local view, never a calculation or write.
-  if(sharedTarget&&mixed&&inherited===null&&updated.done&&queue.length<=maxLoadReceipts&&
-     queue.every(q=>q.baseVersion===session.version&&matchQueuedSet(q,ownerId,session)==='pending'&&q.desired.done)){
-   localRound=queue.map(otherSet);
+  if(sharedTarget&&mixed&&inherited===null&&updated.done&&pending.length<=maxLoadReceipts&&
+     pending.every(q=>q.baseVersion===session.version&&matchQueuedSet(q,ownerId,session)==='pending'&&q.desired.done)){
+   localRound=pending.map(otherSet);
   }
   // A repeated default also needs local proof of the earlier writes.
-  const localOnly=mixed&&inherited!==null&&target===inherited&&!base.done&&updated.done;
+  const localOnly=(mixed||hasAcknowledged)&&inherited!==null&&target===inherited&&!base.done&&updated.done;
   const needsTargetProof=localOnly||(inherited!==null&&target!==inherited);
   const adjacent=prefix.every((prior,i)=>prior.setIndex===ctx.setIndex-prefix.length+i);
   // A shared target can reach an earlier or skipped set. Keep the actual
   // positions for target verification only, never for a load adjustment.
   const reopened=prefix.filter(isUndo).map(q=>q.setIndex);
-  const indexed=needsTargetProof&&(!adjacent||reopened.length>0)&&!base.done&&prefix.every(prior=>prior.setIndex!==ctx.setIndex);
-  if(prefix.length&&((adjacent&&(!mixed||needsTargetProof))||indexed)&&new Set(queue.map(q=>q.key)).size===queue.length&&
-     queue.every(prior=>{
+  const indexed=needsTargetProof&&(hasAcknowledged||!adjacent||reopened.length>0)&&!base.done&&prefix.every(prior=>prior.setIndex!==ctx.setIndex);
+  if(prefix.length&&((!hasAcknowledged&&adjacent&&(!mixed||needsTargetProof))||indexed)&&new Set(queue.map(q=>q.key)).size===queue.length&&
+     pending.every(prior=>{
       const sameExercise=prior.occurrenceId===ctx.occurrenceId;
       if(!prior.desired.done&&!(isUndo(prior)&&(sameExercise?indexed:needsTargetProof)))return false;
       // During a second outage an older exercise may still need several writes
       // to confirm its overrides. Capture those expected rows for target recovery
       // only. confirmedReceipts must still verify each one on the server.
-      return (needsTargetProof&&!sameExercise?localQueueMatch(prior,ownerId,session,queue)
+      return (needsTargetProof&&!sameExercise?localQueueMatch(prior,ownerId,session,pending)
         :matchQueuedSet(prior,ownerId,session))==='pending';
      })&&
      prefix.every(prior=>prior.exerciseId===ctx.exerciseId&&knownPrefixTarget(item,prior.setIndex,prior.desired,sharedTarget))){
@@ -171,7 +176,7 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
     const untouched=item.results.flatMap((r,i)=>r.done&&!indices?.includes(i)?[i]:[]);
     if(untouched.length)predecessor.completedBefore=untouched;
    }
-   if(mixed)predecessor.otherSets=queue.filter(q=>q.occurrenceId!==ctx.occurrenceId).map(q=>otherTargetReceipt(session,queue,q));
+   if(mixed)predecessor.otherSets=pending.filter(q=>q.occurrenceId!==ctx.occurrenceId).map(q=>otherTargetReceipt(session,pending,q));
    // Keep the existing replay and load receipts unchanged. The extra
    // evidence must never authorize a PATCH or suppress a load request.
    if(localOnly){
