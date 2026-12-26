@@ -326,7 +326,12 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const changed=(value:typeof fresh)=>draftWeightChanged(saved,value)||value.amount!==saved.amount||
     (value.actualRpe??null)!==(saved.actualRpe??null)||(value.painDuring??null)!==(saved.painDuring??null)||value.targetRpe!==savedTarget;
   const refresh=base.done!==saved.done||changed(base);
-  const draft=refresh?mergeSetDraft(base,fresh,edits,review.reviewActual):edits;
+  const recovered=controller.recoverSetDraft?.(item,index);
+  const recovery=refresh&&recovered&&active&&controller.feed.ownerId?{
+    record:recovered,context:{ownerId:controller.feed.ownerId,sessionId:active.id,
+      exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:index}
+  }:undefined;
+  const draft=refresh?mergeSetDraft(base,fresh,edits,review.reviewActual,recovery):edits;
   if(refresh){setBase(fresh);setDraft(draft);}
   // The field can blur before the window, while hasFocus() is still true.
   // Wait one task only when there is no in-page focus destination.
@@ -434,7 +439,6 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     onDirty(key,dirty,localPain,independent);
     return()=>onDirty(key,false,false);
   },[item.occurrenceId,item.exerciseId,index,dirty,localPain,independent,onDirty]);
-  const recovered=controller.recoverSetDraft?.(item,index);
   // Keep the live effort preview on an open set. Interrupted input and
   // corrections to performed sets can still be just the first digit.
   const liveEffort=!saved.done&&!recovered&&actualInput.editing&&review.reviewActual&&

@@ -423,3 +423,44 @@ test('missing scores in a restored row are distinct from deliberate corrections'
   assert.deepEqual([corrected.painDuring,corrected.actualRpe,corrected.amount],[painDuring,null,9]);
  }
 });
+
+for(const done of [false,true])test('repeated refresh keeps a restored effort with the performed load and reps, completed: '+done,async()=>{
+ const {mergeSetDraft,previewNextSetLoad}=await import('../lib/set-load.ts');
+ const {defaultPrescription}=await import('../lib/training.ts');
+ const base={...saved,done,amount:8,weight:100,weightSource:'manual',actualRpe:done?8:null};
+ const record=api.makeWorkoutDraft(context,base,{...base,actualRpe:6});
+ const restored={...base,...api.recoveredSetFields(record,base)};
+ const fresh={...base,amount:10,weight:120};
+ assert.equal(api.draftRecovery(record,context,fresh),'conflict');
+ const form=mergeSetDraft(base,fresh,restored,false,{record,context});
+ const item={...defaultPrescription('bench'),occurrenceId:context.occurrenceId,sets:2,targetRpe:8,
+  results:[fresh,{done:false,amount:8,weight:101.25,weightSource:'manual'}]};
+ const preview=previewNextSetLoad(item,0,{before:0,after:null},form,0);
+ assert.equal(preview.weight,105);
+ assert.deepEqual(api.setDraftFields(form),api.recoveredSetFields(record,fresh));
+ assert.equal(item.results[1].weight,101.25);
+ const newer={...fresh,weight:90,amount:7,painDuring:4};
+ const again=mergeSetDraft(fresh,newer,form,false,{record,context});
+ assert.deepEqual(api.setDraftFields(again),api.recoveredSetFields(record,newer));
+ assert.equal(previewNextSetLoad(item,0,{before:0,after:null},again,0).weight,null);
+ assert.equal(newer.weight,90);
+});
+
+test('a stale, unrelated or unfinished draft cannot replace the current set on refresh',async()=>{
+ const {mergeSetDraft}=await import('../lib/set-load.ts');
+ const base={...saved,weight:100,amount:8};
+ const fresh={...base,amount:10,weight:120,weightSource:'manual'};
+ const edit={...base,actualRpe:6};
+ const record=api.makeWorkoutDraft(context,base,edit);
+ for(const key of ['ownerId','sessionId','exerciseId','occurrenceId','setIndex']){
+  const other={...context,[key]:key==='setIndex'?1:'other'};
+  assert.deepEqual(mergeSetDraft(base,fresh,edit,false,{record,context:other}),mergeSetDraft(base,fresh,edit));
+ }
+ const typed=api.makeWorkoutDraft(context,base,edit,undefined,false,undefined,{reviewActual:true});
+ assert.equal(mergeSetDraft(base,fresh,edit,true,{record:typed,context}).weight,120);
+ const changed=mergeSetDraft(base,fresh,{...edit,weight:98.75,weightSource:'manual'},false,{record,context});
+ assert.equal(changed.weight,98.75);
+ const synced={...fresh,weight:100,amount:8,actualRpe:6,weightSource:undefined};
+ assert.equal(api.draftRecovery(record,context,synced),'synced');
+ assert.ok(api.sameDraftFields(mergeSetDraft(base,synced,edit,false,{record,context}),synced));
+});

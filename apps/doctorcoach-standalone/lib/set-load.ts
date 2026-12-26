@@ -4,7 +4,7 @@ import {exerciseOccurrenceKey,sameWorkoutSlot,sameEffortAndRest,targetRpeForSet,
 import type {SessionExercise,SetResult,TrainingSession} from './training.ts';
 import {duringPain} from './workout-context.ts';
 import {highReps,validWeight,supportedEffort,highRepRelative,highRepDecline} from './high-rep-load.ts';
-import {recoveredSetFields,setDraftFields} from './workout-drafts.ts';
+import {draftRecovery,recoveredSetFields,sameDraftFields,setDraftFields,type CachedSetDraft,type SetDraftContext} from './workout-drafts.ts';
 import {workoutSection} from './workout-sections.ts';
 export const loadSteps=[0.25,0.5,1,1.25,2.5,5];
 // A local hold is separate from the recorded scores and never changes the session.
@@ -163,7 +163,20 @@ export function reconcileManualLoad<T extends SetResult>(saved:SetResult,draft:T
 }
 
 /** Merge server acknowledgement without losing locally edited fields. */
-export function mergeSetDraft(old:SetResult&{targetRpe:number|null},fresh:SetResult&{targetRpe:number|null},draft:SetResult&{targetRpe:number|null},reviewActual=false){
+export function mergeSetDraft(old:SetResult&{targetRpe:number|null},fresh:SetResult&{targetRpe:number|null},draft:SetResult&{targetRpe:number|null},reviewActual=false,
+ recovery?:{record:CachedSetDraft;context:SetDraftContext}){
+ // A second refresh can change the performed load while the same device
+ // revision is still awaiting review. Match the form to that exact report
+ // before reapplying its effort, reps and load together, as on a reload.
+ if(recovery&&!reviewActual&&draft.actualRpe!=null){
+  const {record,context}=recovery;
+  if(!record.reviewActual&&!record.incompleteEffort&&draftRecovery(record,context,fresh)==='conflict'&&
+     (record.actualEdited??(record.fields.actualRpe!==record.base.actualRpe))&&
+     sameDraftFields(draft,recoveredSetFields(record,old))){
+   const fields=recoveredSetFields(record,fresh);
+   return {...fresh,...fields,weightSource:fields.weightSource};
+  }
+ }
  // A matching rep count can retire the cached draft before the open form
  // sees the report. Reconcile here too, before autosave can be armed.
  if(reviewActual||(!old.done&&(fresh.done||fresh.actualRpe!=null))){
