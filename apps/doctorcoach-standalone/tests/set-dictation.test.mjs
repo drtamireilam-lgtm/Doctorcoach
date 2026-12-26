@@ -670,6 +670,40 @@ test('correcting a first-person reserve changes the suggestion without replacing
  }
 });
 
+test('a personal effort rating on a ten-point scale matches a labelled RPE report',()=>{
+ const expected=parseSetDictation('100 kg 8 reps RPE 6.5',opts);
+ assert.equal(expected.ok,true);
+ for(const text of [
+  'I did 100 kg for 8 reps and my effort was six and a half out of ten',
+  '8 reps with 100 kg, my actual effort was 6.5/10',
+  'עשיתי מאה קילו לשמונה חזרות והמאמץ שלי היה שש וחצי מתוך עשר',
+  '8 חזרות עם 100 קילו, רמת המאמץ שלי הייתה 6,5 מתוך 10',
+  '100 קילו 8 חזרות ורמת המאמץ בפועל היתה 6½/10',
+  '100 קילו 8 חזרות וה־RPE שלי היה שש וחצי',
+ ])assert.deepEqual(parseSetDictation(text,opts),expected,text);
+});
+
+test('a personal effort rating needs a final scale and cannot hide another score',()=>{
+ for(const [first,last] of [
+  ['100 kg 8 reps my effort was six','out of ten'],
+  ['100 קילו 8 חזרות המאמץ שלי היה שש','מתוך עשר'],
+ ]){
+  const seen=new Set(),chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+  const initial=readRecognitionEvent({resultIndex:0,results:[chunk(first,true),chunk(last,false)]},seen);
+  assert.equal(parseSetDictation(initial.finalText,opts).ok,false);
+  const final=readRecognitionEvent({resultIndex:1,results:[chunk(first,true),chunk(last,true)]},seen);
+  const text=joinDictation(initial.finalText,final.finalText,' ');
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:6}});
+ }
+ for(const text of [
+  '100 kg 8 reps my effort was 6/8','100 kg 8 reps my target effort was 8/10',
+  '100 kg 8 reps my effort was 6/10 and pain 3','100 kg 8 reps my effort was 6/10 RIR 2',
+  '100 קילו 8 חזרות רמת המאמץ שלי הייתה שש','100 קילו 8 חזרות והמאמץ שלי היה 6 מתוך 8',
+  '100 קילו 8 חזרות יעד 8 והמאמץ שלי היה 6 מתוך 10','100 קילו 8 חזרות והכאב שלי היה 6 מתוך 10',
+  '100 קילו 8 חזרות וה־RIR שלי היה 2 מתוך 10','100 קילו 8 חזרות והמאמץ שלי היה 6/10 ולא 7',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
+
 test('a spoken actual-effort statement keeps the load, count and rating together',()=>{
  for(const [text,actualRpe] of [
   ['עשיתי מאה קילו לשמונה חזרות, יצא לי RPE שש',6],
@@ -711,7 +745,9 @@ test('correcting spoken actual RPE leaves the target and manual next weight inta
  const manual={...item.results[1],targetRpe:8,weightSource:'manual',weight:101.25};
  let next={...item.results[1],targetRpe:8};
  for(const [text,expected] of [['100 קילו 8 חזרות יצא לי RPE 6',105],['100 kg 8 reps my RPE was nine',97.5],
-  ['100 קילו 8 חזרות ויצא לי RPE של 6',105],['100 kg 8 reps and I got an RIR of one',97.5]]){
+  ['100 קילו 8 חזרות ויצא לי RPE של 6',105],['100 kg 8 reps and I got an RIR of one',97.5],
+  ['100 קילו 8 חזרות המאמץ שלי היה 6 מתוך 10',105],['100 kg 8 reps my effort was 9/10',97.5],
+  ['100 קילו 8 חזרות ורמת המאמץ שלי הייתה שמונה מתוך עשר',100]]){
   const report=parseSetDictation(text,opts);
   assert.equal(report.ok,true,text);
   item.results[0]={done:true,...report.values};
