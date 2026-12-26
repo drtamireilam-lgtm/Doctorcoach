@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseSetDictation} from '../lib/set-dictation.ts';
+import {joinDictation,readRecognitionEvent} from '../lib/consultation-dictation.ts';
 import {automaticSetDraft,previewNextSetLoad} from '../lib/set-load.ts';
 const opts={unit:'reps',displayUnit:'kg'};
 test('Hebrew and English report actual weight, reps, effort',()=>{
@@ -711,6 +712,73 @@ test('correcting spoken actual RPE leaves the target and manual next weight inta
  let next={...item.results[1],targetRpe:8};
  for(const [text,expected] of [['100 קילו 8 חזרות יצא לי RPE 6',105],['100 kg 8 reps my RPE was nine',97.5],
   ['100 קילו 8 חזרות ויצא לי RPE של 6',105],['100 kg 8 reps and I got an RIR of one',97.5]]){
+  const report=parseSetDictation(text,opts);
+  assert.equal(report.ok,true,text);
+  item.results[0]={done:true,...report.values};
+  next=automaticSetDraft(item,1,session,next,true,0);
+  assert.equal(next.weight,expected);
+  assert.deepEqual(automaticSetDraft(item,1,session,manual,true,0),manual);
+  assert.equal(item.targetRpe,8);
+ }
+});
+
+test('first-person reserves can refer back to the completed repetitions',()=>{
+ for(const [text,actualRpe] of [
+  ['עשיתי מאה קילו לשמונה חזרות ונשארו לי עוד שתי חזרות ברזרבה',8],
+  ['8 חזרות ב־100 קילו, נשארה לי עוד חזרה ברזרבה',9],
+  ['100 קילו 8 חזרות נשארו לי שתיים ברזרבה',8],
+  ['100 קילו 8 חזרות נשארו לי עוד שתיים וחצי ברזרבה',7.5],
+  ['100 קילו 8 חזרות נשארה לי עוד חצי ברזרבה',9.5],
+  ['100 קילו 8 חזרות נשארו לי 0 ברזרבה',10],
+  ['I did 100 kg for eight reps and I had two more reps in reserve',8],
+  ['8 reps with 100 kg, I had one more rep left in reserve',9],
+  ['100 kg 8 reps. I had two in reserve',8],
+  ['100 kg 8 reps. I had two more in reserve',8],
+  ['100 kg 8 reps. I had half in reserve',9.5],
+  ['100 kg 8 reps I had two and a half left in reserve',7.5],
+  ['100 kg 8 reps I had 0 in reserve',10],
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe}},text);
+});
+
+test('only final speech chunks complete a first-person reserve after a pause',()=>{
+ for(const [first,interim,final] of [
+  ['100 קילו 8 חזרות ונשארו לי עוד','שלוש ברזרבה','שתיים ברזרבה'],
+  ['100 kg 8 reps and I had','three more in reserve','two more in reserve'],
+ ]){
+  const seen=new Set(),chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+  const initial=readRecognitionEvent({resultIndex:0,results:[chunk(first,true),chunk(interim,false)]},seen);
+  assert.equal(parseSetDictation(initial.finalText,opts).ok,false);
+  const last=readRecognitionEvent({resultIndex:0,results:[chunk(first,true),chunk(final,true)]},seen);
+  const text=joinDictation(initial.finalText,last.finalText,' ');
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:8}});
+ }
+});
+
+test('short reserves need a first-person report and cannot hide goals, pain or a second count',()=>{
+ for(const text of [
+  '100 kg 8 reps 2 in reserve','100 קילו 8 חזרות 2 ברזרבה',
+  '100 kg 8 reps I had half','100 קילו 8 חזרות נשארה לי עוד חצי',
+  '100 kg 8 reps I had two more in reserve and pain 3','100 קילו 8 חזרות נשארה לי עוד חצי ברזרבה RPE 7',
+  '100 kg I had two in reserve','100 קילו נשארו לי עוד שתי חזרות ברזרבה',
+  '100 kg 8 reps I had two more reps','100 קילו 8 חזרות נשארו לי עוד שתי חזרות',
+  '100 kg 8 reps I had two more reps left','100 קילו 8 חזרות נשארו לי עוד שתיים',
+  '100 kg 8 reps I had 2 more reps in reserve RPE 6','100 קילו 8 חזרות נשארו לי עוד 2 ברזרבה כאב 3',
+  '100 kg 8 reps I had a target of 2 in reserve','100 קילו 8 חזרות נשארו לי עוד יעד 2 ברזרבה',
+  '100 kg 8 reps I had . 5 left in reserve','100 קילו 8 חזרות נשארו לי עוד -2 ברזרבה',
+  '100 kg 8 reps I had 2 in reserve not 3','100 קילו 8 חזרות נשארו לי 2 ברזרבה ולא 3',
+  '100 kg 8 reps I had 2 in reserve 110 kg','100 קילו 8 חזרות נשארו לי עוד 2 חזרות ברזרבה 9 חזרות',
+  '100 kg 8 reps I had 10 in reserve','100 קילו 8 חזרות נשארו לי 2.2 ברזרבה',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+ assert.equal(parseSetDictation('0 kg 30 seconds I had two in reserve',{...opts,unit:'seconds'}).ok,false);
+});
+
+test('correcting a short reserve updates only the automatic weight',()=>{
+ const session={before:0,after:null};
+ const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+ const manual={...item.results[1],targetRpe:8,weightSource:'manual',weight:101.125};
+ let next={...item.results[1],targetRpe:8};
+ for(const [text,expected] of [['100 קילו 8 חזרות ונשארו לי עוד ארבע ברזרבה',105],
+    ['100 kg 8 reps and I had one more rep in reserve',97.5],['100 kg 8 reps I had two in reserve',100]]){
   const report=parseSetDictation(text,opts);
   assert.equal(report.ok,true,text);
   item.results[0]={done:true,...report.values};

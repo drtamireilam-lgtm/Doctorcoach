@@ -6,7 +6,7 @@ import type {Unit} from './training.ts';
 export type SetVoiceValues={weight:number;amount:number;actualRpe:number};
 export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'incomplete'|'ambiguous'|'decimal'|'invalid'|'unit'|'massUnit'|'loadComma'|'basis'};
 type Field='weight'|'amount'|'effort';
-type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string;reservePhrase?:'counted'|'singular'};
+type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string;reservePhrase?:'counted'|'reported'};
 const limits={reps:100,seconds:3600,minutes:180};
 const repetitions='reps?|repetitions?|חזרות|חזרה';
 const seconds='seconds?|secs?|שניות|שנייה|שניה';
@@ -127,9 +127,13 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   };
   const inReserve='\\s+(?:left\\s+)?in\\s+reserve';
   scan('('+num+')\\s*(?:(?:reps?|repetitions?)'+inReserve+'|(?:חזרות|חזרה)\\s+ברזרבה)',m=>reserve(m[1]));
-  // A singular noun without a numeral needs the first-person clause
-  // below. Otherwise a half after a mass unit could be read as extra load.
-  scan('(?:חזרה\\s+ברזרבה|a\\s+(?:rep|repetition)'+inReserve+')',()=>reserve('1','singular'));
+  // "I had two in reserve" refers to the count already performed.
+  // Require the first-person clause below for these abbreviated reports
+  // and for a singular noun that could otherwise follow a fractional load.
+  const shortReserve='(?:\\s+more(?:\\s+(?:reps?|repetitions?))?)?'+inReserve;
+  scan('('+num+')(?:'+shortReserve+'|\\s+ברזרבה)',m=>reserve(m[1],'reported'));
+  scan('(?:half'+inReserve+'|חצי\\s+ברזרבה)',()=>reserve('0.5','reported'));
+  scan('(?:חזרה\\s+ברזרבה|a\\s+(?:rep|repetition)'+inReserve+')',()=>reserve('1','reported'));
   // In Hebrew the numeral one follows the noun. Match the complete
   // reserve phrase before the shorter "חזרה אחת" can count as performed.
   // Match the conjunction only inside a complete reserve phrase. Removing
@@ -162,8 +166,8 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   // Only accept a reps-first load connector when the mass unit is spoken.
   const afterCountedLoad=previous==='weight'&&used[i-2]?.field==='amount'&&!!used[i-1].unit;
   const reserveAfterSet=(previous==='amount'||afterCountedLoad)&&!!m.reservePhrase;
-  const reportedReserve=reserveAfterSet&&/^(?:[;,]\s*|\.\s+|\s+)(?:(?:and\s+)?I\s+had|(?:ו(?:[-־]|\s+)?)?נשאר[וה]\s+לי)\s+$/iu.test(gap);
-  if(m.reservePhrase==='singular'&&!reportedReserve)return {ok:false,reason:'ambiguous'};
+  const reportedReserve=reserveAfterSet&&/^(?:[;,]\s*|\.\s+|\s+)(?:(?:and\s+)?I\s+had|(?:ו(?:[-־]|\s+)?)?נשאר[וה]\s+לי(?:\s+עוד)?)\s+$/iu.test(gap);
+  if(m.reservePhrase==='reported'&&!reportedReserve)return {ok:false,reason:'ambiguous'};
   const connector=reportedReserve||(previous==='weight'&&m.field==='amount'&&/^(?:[,;]\s*|\s+)(?:for|ל)\s+$/i.test(gap))||
    (previous==='amount'&&m.field==='weight'&&m.unit&&/^(?:[,;]\s*|\s+)(?:with|at|עם|ב)\s+$/i.test(gap))||
    (reserveAfterSet&&/^(?:[,;]\s*|\s+)with\s+$/i.test(gap))||
