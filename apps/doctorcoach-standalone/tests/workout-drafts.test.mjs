@@ -606,3 +606,43 @@ test('returning a local choice to the current server value releases it during co
  const fresh={...partial,weight:19,painDuring:5};
  assert.deepEqual(api.recoveredSetFields(edited,fresh),api.setDraftFields({...fresh,amount:8}));
 });
+
+for(const done of [false,true])test('reviewing effort across reconnects retains manual weight, reps and pain after partial agreement, done='+done,async()=>{
+ const {mergeSetDraft,previewNextSetLoad}=await import('../lib/set-load.ts');
+ const {defaultPrescription}=await import('../lib/training.ts');
+ const base={...saved,done,amount:10,weight:105,weightSource:'automatic',painDuring:0,actualRpe:done?8:null};
+ const local={...base,weight:101.25,weightSource:'manual',amount:8,painDuring:4,actualRpe:6};
+ const record=api.makeWorkoutDraft(context,base,local,undefined,false,undefined,{reviewActual:true});
+ const recovery={record,context};
+ const partial={...local,actualRpe:base.actualRpe};
+ assert.equal(api.draftRecovery(record,context,partial),'conflict');
+ const form=mergeSetDraft(base,partial,local,true,recovery);
+ for(const fresh of [{...base,weight:95,amount:7},{...base,done:true,weight:97.5,actualRpe:9}]){
+  const before=structuredClone({record,form,fresh});
+  const merged=mergeSetDraft(partial,fresh,form,true,recovery);
+  assert.deepEqual(api.setDraftFields(merged),api.recoveredSetFields(record,fresh));
+  assert.deepEqual([merged.done,merged.weight,merged.weightSource,merged.amount,merged.painDuring],[fresh.done,101.25,'manual',8,4]);
+  const item={...defaultPrescription('bench'),sets:2,targetRpe:8,
+   results:[fresh,{done:false,amount:8,weight:100}]};
+  assert.equal(previewNextSetLoad(item,0,{before:0,after:null},merged,0).weight,null);
+  assert.deepEqual({record,form,fresh},before);
+ }
+});
+
+test('a paused RPE keeps independent edits without taking ownership of a newer reported load',async()=>{
+ const {mergeSetDraft}=await import('../lib/set-load.ts');
+ const base={...saved,weight:105,weightSource:'automatic'};
+ const local={...base,painDuring:4,actualRpe:6};
+ const record=api.makeWorkoutDraft(context,base,local,undefined,false,undefined,{reviewActual:true});
+ const partial={...base,painDuring:4};
+ const fresh={...base,done:true,amount:7,weight:95,weightSource:'manual',actualRpe:9,painDuring:0};
+ const merged=mergeSetDraft(partial,fresh,local,true,{record,context});
+ assert.deepEqual(merged,{...fresh,painDuring:4,actualRpe:6});
+ // Full acknowledgement, unrelated records, newer edits and a change of review state retire the snapshot.
+ assert.deepEqual(mergeSetDraft(local,fresh,local,true,{record,context}),fresh);
+ for(const recovery of [{record,context:{...context,ownerId:'other'}},{record:{...record,reviewActual:undefined},context},
+   {record:{...record,incompleteEffort:'target'},context}]){
+  assert.deepEqual(mergeSetDraft(partial,fresh,local,true,recovery),mergeSetDraft(partial,fresh,local,true));
+ }
+ assert.equal(mergeSetDraft(partial,fresh,{...local,painDuring:2},true,{record,context}).painDuring,2);
+});

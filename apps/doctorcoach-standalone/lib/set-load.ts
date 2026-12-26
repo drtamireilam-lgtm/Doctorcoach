@@ -173,10 +173,13 @@ export function mergeSetDraft(old:SetResult&{targetRpe:number|null},fresh:SetRes
  // Comparing the form to that intermediate row would lose the matching
  // fields on the next refresh. Reuse reload's per-field edit history only
  // while this exact draft was still unresolved on the previous row.
- if(recovery&&!reviewActual){
+ // A paused effort must stay unconfirmed, but it does not cancel separate
+ // edits to pain, reps or load. Only reuse a draft in the same review state.
+ if(recovery){
   const {record,context}=recovery;
   const previous=draftRecovery(record,context,old);
-  if((previous==='restore'||previous==='conflict')&&!record.reviewActual&&!record.incompleteEffort&&
+  if((previous==='restore'||previous==='conflict')&&!record.incompleteEffort&&
+     reviewActual===(record.reviewActual??false)&&
      sameDraftFields(draft,recoveredSetFields(record,old))){
    const fields=recoveredSetFields(record,fresh);
    return {...fresh,...fields,weightSource:fields.weightSource};
