@@ -200,3 +200,80 @@ test('set-specific targets work without a shared value and stay separate from ac
  assert.deepEqual(propose('load'),{weight:102.5});
  assert.deepEqual(plan.targetRpes,[8,8.5]);
 });
+
+for(const strategy of ['load','double']){
+ const policy={strategy,requiredSessions:2,loadStep:2.5};
+ const propose=(plan,rows,step=policy.loadStep)=>adaptiveProgression(plan,'p',feed(rows),{...policy,loadStep:step}).patch;
+ const cases=(reps,efforts)=>{
+  const plan={...item(),sets:efforts.length,reps,repsMax:reps};
+  const rows=['a','b'].map(id=>{
+   const row=session(id,reps);
+   row.items[0]={...row.items[0],...plan,results:efforts.map(actualRpe=>({done:true,weight:100,amount:reps,actualRpe}))};
+   return row;
+  });
+  return {plan,rows};
+ };
+
+ test(strategy+' withholds an increase after effort rises twice in either supporting workout',()=>{
+  for(const reps of [8,12]){
+   const {plan,rows}=cases(reps,[6,6,6]);
+   for(const row of rows){
+    const sets=row.items[0].results;
+    sets[1].actualRpe=6.5;
+    sets[2].actualRpe=7;
+    const before=structuredClone({plan,rows});
+    assert.equal(progressionProposal(plan,'p',feed([row])).weight,100);
+    assert.equal(propose(plan,rows,1),null);
+    assert.deepEqual({plan,rows},before);
+    sets[1].actualRpe=6;
+    assert.equal(propose(plan,rows,1).weight,101);
+   }
+  }
+ });
+
+ test(strategy+' does not increase load beyond the supported high-rep range',()=>{
+  for(const reps of [21,35,36,100]){
+   const {plan,rows}=cases(reps,[6,6]);
+   assert.equal(propose(plan,rows,1),null);
+  }
+ });
+
+ test(strategy+' only compares identical high-rep counts',()=>{
+  const {plan,rows}=cases(12,[6,6]);
+  rows[1].items[0].results[0].amount=13;
+  assert.equal(propose(plan,rows),null);
+  rows[1].items[0].results[0].amount=12;
+  plan.reps=10;
+  for(const row of rows)row.items[0].reps=10;
+  assert.equal(propose(plan,rows),null);
+  const low=cases(8,[6,6]);
+  low.rows[0].items[0].results[1].amount=11;
+  assert.equal(propose(low.plan,low.rows),null);
+ });
+
+ test(strategy+' respects the smallest high-rep allowance without replacing the selected equipment step',()=>{
+  for(const reps of [11,20]){
+   const {plan,rows}=cases(reps,[6,6]);
+   assert.equal(propose(plan,rows).weight,102.5);
+   assert.equal(propose(plan,rows,2.51),null);
+   rows[0].items[0].results[1].actualRpe=7;
+   assert.equal(propose(plan,rows),null);
+   assert.equal(propose(plan,rows,1.25).weight,101.25);
+  }
+  const low=cases(10,[6,6]);
+  assert.equal(propose(low.plan,low.rows,5).weight,105);
+ });
+}
+
+test('a planned effort ramp and a reps-only draft stay distinct from a load increase',()=>{
+ const plan={...item(),sets:3,targetRpes:[7,7.5,8]};
+ const row=session();
+ row.items[0]={...row.items[0],...plan,results:[6,6.5,7].map(actualRpe=>({done:true,weight:100,amount:8,actualRpe}))};
+ const propose=strategy=>adaptiveProgression(plan,'p',feed([row]),{strategy,requiredSessions:1,loadStep:2.5}).patch;
+ assert.deepEqual(propose('load'),{weight:102.5});
+ plan.targetRpes=row.items[0].targetRpes=[8,8,8];
+ assert.equal(propose('load'),null);
+ assert.deepEqual(propose('reps'),{reps:6});
+ for(const set of row.items[0].results)set.amount=6;
+ assert.deepEqual(propose('double'),{reps:6});
+});

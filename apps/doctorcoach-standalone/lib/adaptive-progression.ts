@@ -2,7 +2,7 @@ import {workoutOrder} from './workout-order.ts';
 import {hasTotalLoad} from './load-units.ts';
 import {planItemKey,workoutDayId} from './workout-days.ts';
 import {workoutSection} from './workout-sections.ts';
-import {sameEffortAndRest,targetRpeForSet,type PlanItem,type TrainingFeed} from './training.ts';
+import {holdLoadIncrease,nextLoad,sameEffortAndRest,targetRpeForSet,type PlanItem,type TrainingFeed} from './training.ts';
 import {supportedEffort} from './high-rep-load.ts';
 export type ProgressionPolicy={strategy:'double'|'reps'|'load'|'rpe';requiredSessions:number;loadStep:number};
 export type ProgressionDraft={patch:Pick<Partial<PlanItem>,'weight'|'reps'|'targetRpe'>|null;reason:string;sourceIds:string[];strategy:ProgressionPolicy['strategy'];draftOnly:true};
@@ -19,6 +19,7 @@ export function adaptiveProgression(item:PlanItem,programId:string,feed:Training
  const history=entries.slice(0,policy.requiredSessions).map(e=>e.session);
  if(history.length<policy.requiredSessions)return result(null,`נדרשים ${policy.requiredSessions} אימונים תואמים שהושלמו.`);
  let allTop=true,allEasy=true;
+ let loadCeiling=Infinity;
  for(const session of history){
   sourceIds.push(session.id);
   // Warm-ups are stored separately. Keep the existing positive-score
@@ -35,12 +36,21 @@ export function adaptiveProgression(item:PlanItem,programId:string,feed:Training
   if(source.results.length!==item.sets||source.results.some((r,n)=>!r.done||r.weight!==item.weight||r.amount===null||!Number.isInteger(r.amount)||r.amount<(item.setReps?.[n]?.min??item.reps)||!supportedEffort(r.actualRpe)||r.actualRpe>targets[n]))return result(null,'נדרש ביצוע מלא בטווח החזרות וביעד המאמץ בכל אימון תומך.');
   allTop&&=source.results.every((r,n)=>r.amount!>=(item.setReps?.[n]?.max??item.repsMax??item.reps));
   allEasy&&=source.results.every((r,n)=>r.actualRpe!<=targets[n]-1);
+  // Only constrain a weight change. Keep the coach's short-set step, but
+  // respect the same decline check and high-rep limits as the standard guide.
+  if((policy.strategy==='load'||policy.strategy==='double')&&allTop&&allEasy){
+   if((source.repsMax??source.reps)>10||source.results.some(r=>r.amount!>10)){
+    loadCeiling=Math.min(loadCeiling,nextLoad(source,session).weight??item.weight);
+   }else if(holdLoadIncrease(source))loadCeiling=item.weight;
+  }
  }
  if(item.setReps)return result(null,'טווחים שונים לכל סט דורשים התאמה מפורשת של המאמן.');
  if(policy.strategy==='rpe')return allEasy&&!item.targetRpes&&supportedEffort(item.targetRpe)&&item.targetRpe<10?result({targetRpe:Math.min(10,item.targetRpe+.5)},'טיוטה: העלאת יעד RPE בחצי נקודה לפי מדיניות המאמן.'):result(null,'אין תנאים לשינוי יעד המאמץ.');
  if(policy.strategy==='reps'||policy.strategy==='double'&&!allTop)return item.reps<(item.repsMax??item.reps)?result({reps:item.reps+1},'טיוטה: תוספת חזרה בתוך הטווח שהגדיר המאמן.'):result(null,'הגעתם לקצה טווח החזרות.');
  if(!allTop||!allEasy)return result(null,'העלאת עומס דורשת הגעה לקצה הטווח עם מרווח מאמץ בכל האימונים התומכים.');
  const weight=Math.round((item.weight+policy.loadStep)*10000)/10000;
+ // Allow for floating point error at an exact equipment boundary (100 × 1.025).
+ if(weight<=item.weight||weight>loadCeiling+1e-9)return result(null,'מגמת המאמץ או טווח החזרות אינם מאפשרים העלאה במדרגת המשקל שנבחרה.');
  if(weight>1000||weight>item.weight*1.05)return result(null,'מדרגת הציוד חורגת ממגבלת המוצר של 5%; נדרשת החלטת מאמן.');
  return result(policy.strategy==='double'?{weight,reps:item.reps}:{weight},'טיוטה בלבד: מדרגת עומס שהגדיר המאמן לאחר ביצועים חוזרים.');
 }
