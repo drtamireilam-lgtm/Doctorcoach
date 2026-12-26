@@ -1073,18 +1073,19 @@ for(const lostReply of [false,true])test('an override added during a second outa
  assert.deepEqual([saved.weight,saved.weightSource,saved.actualRpe,saved.painDuring],[36.125,'manual',8.5,3]);
 });
 
-test('a later pain report stays visible while earlier sets from another outage are still syncing',async()=>{
+for(const middleTarget of [8,7])test('a later pain report stays visible while earlier sets from another outage are still syncing, middle target '+middleTarget,async()=>{
  const blank={...item,targetRpe:null};
  const start={...session,plannedSets:6,items:[blank,{...structuredClone(blank),occurrenceId:'extra',exerciseId:'goblet'}]};
  const extra={exerciseId:'goblet',occurrenceId:'extra'};
  const queue=[],writes=[];
  let server=start;
  const commit=async p=>{
+  assert.equal('localPrefix' in p,false);
   writes.push([p.occurrenceId,p.setIndex,p.autoNextLoad]);
   server={...apply(server,p),completedSets:server.completedSets+1};
   const row=server.items.find(i=>i.occurrenceId===p.occurrenceId);
   if(p.setIndex===0)row.targetRpe=p.targetRpe;
-  else row.targetRpes=row.results.map((_,n)=>n===p.setIndex?p.targetRpe:targetRpeForSet(row,n));
+  else if(targetRpeForSet(row,p.setIndex)!==p.targetRpe)row.targetRpes=row.results.map((_,n)=>n===p.setIndex?p.targetRpe:targetRpeForSet(row,n));
   return server;
  };
  const replayOne=async rows=>{
@@ -1096,7 +1097,7 @@ test('a later pain report stays visible while earlier sets from another outage a
   assert.deepEqual(result.conflicts,[]);
   return structuredClone(result.remaining);
  };
- for(const edit of [action(0,{targetRpe:8}),action(0,{...extra,targetRpe:7}),action(1,{...extra,targetRpe:8})])
+ for(const edit of [action(0,{targetRpe:8}),action(0,{...extra,targetRpe:7}),action(1,{...extra,targetRpe:middleTarget})])
   queue.push(prepareQueuedSet('owner',start,edit,queue));
  const partial=await replayOne(queue);
  partial.push(prepareQueuedSet('owner',server,action(2,{...extra,targetRpe:9,actualRpe:7.5,weight:36.125,painDuring:4}),partial));
@@ -1105,7 +1106,7 @@ test('a later pain report stays visible while earlier sets from another outage a
  const before=structuredClone(server),local=localWorkoutView(server,'owner',pending);
  assert.equal(duringPain(local.items),4);
  assert.equal(local.completedSets,4);
- assert.deepEqual(local.items[1].targetRpes,[7,8,9]);
+ assert.deepEqual(local.items[1].targetRpes,[7,middleTarget,9]);
  const last=local.items[1].results[2];
  assert.deepEqual([last.actualRpe,last.weight,last.weightSource],[7.5,36.125,'manual']);
  assert.ok(nextSetLoad(server.items[0],0,server,0).weight>0);
@@ -1118,7 +1119,7 @@ test('a later pain report stays visible while earlier sets from another outage a
   if(change==='missing')rows.pop();
   if(change==='other owner')rows[1].ownerId='someone';
   if(change==='version')current.version++;
-  if(change==='receipt')rows[1].predecessor.otherSets=[];
+  if(change==='receipt')(rows[1].predecessor??rows[1].localPrefix).otherSets=[];
   if(change==='earlier set')current.items[0].results[0].actualRpe=9;
   if(change==='manual weight')current.items[1].results[2].weight=39;
   if(change==='future')rows[1].baseVersion=3;
@@ -1128,4 +1129,34 @@ test('a later pain report stays visible while earlier sets from another outage a
  assert.deepEqual(result.remaining,[]);
  assert.deepEqual(writes,[['slot',0,false],['extra',0,false],['extra',1,false],['extra',2,false]]);
  assert.deepEqual(server.items,local.items);
+});
+
+test('repeating a target across exercises keeps load recovery independent of local display evidence',async()=>{
+ const blank={...item,targetRpe:null};
+ const extra={occurrenceId:'extra',exerciseId:'goblet'};
+ const start={...session,plannedSets:6,items:[blank,{...structuredClone(blank),...extra}]};
+ const queue=[];
+ for(const edit of [action(0,{targetRpe:8}),action(0,{...extra,targetRpe:7}),
+    action(1,{...extra,targetRpe:7,actualRpe:6,autoNextLoad:true,step:0})])
+  queue.push(prepareQueuedSet('owner',start,edit,queue));
+ const partial=apply(apply(start,queuedSetPayload(queue[0],start)),queuedSetPayload(queue[1],start));
+ partial.items[0].targetRpe=8;
+ partial.items[1].targetRpe=7;
+ assert.ok(queue[2].localPrefix);
+ for(const variant of ['confirmed','legacy','missing load proof','manual']){
+  const current=structuredClone(partial),entry=structuredClone(queue[2]);
+  if(variant==='legacy')delete entry.localPrefix;
+  if(variant==='missing load proof')delete entry.nextLoad.priorRound;
+  if(variant==='manual')Object.assign(current.items[1].results[2],{weight:39.125,weightSource:'manual'});
+  const writes=[];
+  const replay=await reconcileWorkoutQueue('owner',current,[],[entry],async payload=>{
+   writes.push(payload);
+   return apply(current,payload);
+  },async()=>true);
+  assert.deepEqual(replay.remaining,[]);
+  assert.equal(writes.length,1);
+  assert.equal('localPrefix' in writes[0],false);
+  assert.equal(writes[0].autoNextLoad,['confirmed','legacy'].includes(variant),variant);
+  if(variant==='manual')assert.equal(replay.session.items[1].results[2].weight,39.125);
+ }
 });

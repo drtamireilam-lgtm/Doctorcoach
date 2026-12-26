@@ -23,7 +23,7 @@ type LoadReceipt=OtherSet&{key:string;revision:string};
 const maxLoadReceipts=19;
 type Predecessor={version:number;desired:Snapshot;earlier?:Snapshot[];indices?:number[];reopened?:number[];sharedTarget?:true;completedBefore?:number[];otherSets?:TargetReceipt[]};
 // Local only. null means no associated draft, undefined denotes a legacy entry.
-export type QueuedSet=SetDraftContext&{key:string;revision:string;draftRevision?:string|null;createdAt:number;fingerprint:string;baseVersion?:number;base:Snapshot;desired:Snapshot;predecessor?:Predecessor;nextLoad?:{version:number;step:number;trendSource?:number;priorExercise?:LoadReceipt;priorRound?:LoadReceipt[]}};
+export type QueuedSet=SetDraftContext&{key:string;revision:string;draftRevision?:string|null;createdAt:number;fingerprint:string;baseVersion?:number;base:Snapshot;desired:Snapshot;predecessor?:Predecessor;localPrefix?:Predecessor;nextLoad?:{version:number;step:number;trendSource?:number;priorExercise?:LoadReceipt;priorRound?:LoadReceipt[]}};
 export type QueueMatch='pending'|'acknowledged'|'conflict';
 const snapshot=(item:SessionExercise,index:number):Snapshot=>({...setDraftFields({...item.results[index],targetRpe:targetRpeForSet(item,index)}),done:item.results[index].done});
 const same=(a:Snapshot,b:Snapshot)=>a.done===b.done&&sameDraftFields(a,b);
@@ -123,27 +123,30 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  // Earlier records may already be gone from IndexedDB on retry.
  // Keep the evidence for target changes separate from load adjustments.
  const sharedTarget=session.planMode!=='coached'&&!item.targetRpes&&item.targetRpe==null;
- let predecessor:Predecessor|undefined;
+ let predecessor:Predecessor|undefined,localPrefix:Predecessor|undefined;
  if((nextLoad||sharedTarget)&&queue.length){
   const prefix=queue.filter(q=>q.occurrenceId===ctx.occurrenceId).sort(replayOrder);
   const mixed=prefix.length!==queue.length;
   // A new target cannot conflict with a default that was never set.
   // Keep the mixed round receipts for load recovery in that case.
   const inherited=sharedTarget?firstQueuedTarget(prefix):null;
-  const override=inherited!==null&&target!==inherited;
+  // Even a repeat of the default can sit between two outages. A later
+  // override needs proof of this row's history for the local view only.
+  const localOnly=mixed&&inherited!==null&&target===inherited&&!base.done&&updated.done;
+  const needsTargetProof=localOnly||(inherited!==null&&target!==inherited);
   const adjacent=prefix.every((prior,i)=>prior.setIndex===ctx.setIndex-prefix.length+i);
   // A shared target can reach an earlier or skipped set. Keep the actual
   // positions for target verification only, never for a load adjustment.
   const reopened=prefix.filter(isUndo).map(q=>q.setIndex);
-  const indexed=override&&(!adjacent||reopened.length>0)&&!base.done&&prefix.every(prior=>prior.setIndex!==ctx.setIndex);
-  if(prefix.length&&((adjacent&&(!mixed||override))||indexed)&&new Set(queue.map(q=>q.key)).size===queue.length&&
+  const indexed=needsTargetProof&&(!adjacent||reopened.length>0)&&!base.done&&prefix.every(prior=>prior.setIndex!==ctx.setIndex);
+  if(prefix.length&&((adjacent&&(!mixed||needsTargetProof))||indexed)&&new Set(queue.map(q=>q.key)).size===queue.length&&
      queue.every(prior=>{
       const sameExercise=prior.occurrenceId===ctx.occurrenceId;
-      if(!prior.desired.done&&!(isUndo(prior)&&(sameExercise?indexed:override)))return false;
+      if(!prior.desired.done&&!(isUndo(prior)&&(sameExercise?indexed:needsTargetProof)))return false;
       // During a second outage an older exercise may still need several writes
       // to confirm its overrides. Capture those expected rows for target recovery
       // only. confirmedOtherSets must still verify each one on the server.
-      return (override&&!sameExercise?localQueueMatch(prior,ownerId,session,queue)
+      return (needsTargetProof&&!sameExercise?localQueueMatch(prior,ownerId,session,queue)
         :matchQueuedSet(prior,ownerId,session))==='pending';
      })&&
      prefix.every(prior=>prior.exerciseId===ctx.exerciseId&&knownPrefixTarget(item,prior.setIndex,prior.desired,sharedTarget))){
@@ -162,9 +165,15 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
     if(untouched.length)predecessor.completedBefore=untouched;
    }
    if(mixed)predecessor.otherSets=queue.filter(q=>q.occurrenceId!==ctx.occurrenceId).map(q=>otherTargetReceipt(session,queue,q));
+   // Keep the existing replay and load receipts unchanged. The extra
+   // evidence must never authorize a PATCH or suppress a load request.
+   if(localOnly){
+    localPrefix=predecessor;
+    predecessor=undefined;
+   }
   }
  }
- const record:QueuedSet={...ctx,key:cachedSetKey(ctx),revision:crypto.randomUUID(),createdAt:queuedSetTime(ownerId,session.id,queue,Date.now()),fingerprint:identity(session,item),baseVersion:session.version,base,...(predecessor?{predecessor}:{}),...(nextLoad?{nextLoad}:{}),desired:{...setDraftFields({...updated,targetRpe:target}),done:updated.done}};
+ const record:QueuedSet={...ctx,key:cachedSetKey(ctx),revision:crypto.randomUUID(),createdAt:queuedSetTime(ownerId,session.id,queue,Date.now()),fingerprint:identity(session,item),baseVersion:session.version,base,...(predecessor?{predecessor}:{}),...(localPrefix?{localPrefix}:{}),...(nextLoad?{nextLoad}:{}),desired:{...setDraftFields({...updated,targetRpe:target}),done:updated.done}};
  // The earlier edits can disappear from IndexedDB one by one. Keep only
  // flat snapshots of the edits. Recalculate the load on the server.
  if(record.nextLoad&&queue.length&&queue.length<=maxLoadReceipts){
@@ -398,10 +407,12 @@ export function localQueueMatch(q:QueuedSet,owner:string,session:TrainingSession
   // A set queued before the last reconnect can still be waiting for
   // its turn. Verify its own earlier receipts against the projected
   // revision, including sets already removed from the device.
-  if(row.baseVersion!==prior.version&&
-     (row.baseVersion===undefined||row.baseVersion>=prior.version||
-      row.predecessor?.sharedTarget!==true||row.predecessor.version!==row.baseVersion||
-      !confirmedSharedTarget(row,current)))return direct;
+  if(row.baseVersion!==prior.version){
+   const proof=row.predecessor??row.localPrefix;
+   if(row.baseVersion===undefined||row.baseVersion>=prior.version||
+      proof?.sharedTarget!==true||proof.version!==row.baseVersion||
+      !confirmedSharedTarget({...row,predecessor:proof},current))return direct;
+  }
   if((!row.desired.done&&!isUndo(row))||
      matchQueuedSet(row,owner,current)!=='pending')return direct;
   const exercise=find(current,row);
