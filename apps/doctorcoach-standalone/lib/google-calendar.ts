@@ -149,7 +149,19 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
     const fields=operation==='delete'?calendarIdentityFields:calendarIdentityFields+',visibility,transparency,endTimeUnspecified,start,end';
     const receipt=await google(url+'?fields='+fields);
     if(receipt.ok)requireNoGuests(receipt.json,502);
-    if(task.operation==='delete'){if(![404,410].includes(receipt.status)&&!(receipt.ok&&receipt.json?.status==='cancelled'&&calendarIdentityMatches(receipt.json,eventId,id,true)))throw new TrainingError('ביטול האירוע טרם אומת ב־Google.',502);}
+    if(operation==='delete'){
+     // An event 404 can also mean the entire calendar is inaccessible.
+     // Without a deletion receipt, check visibility without requesting any items.
+     if(receipt.status===404&&(found.status===404||result?.status===404)){
+      await authorize?.();
+      const access=await google(root+'?maxResults=1&fields=kind,accessRole');
+      if(!access.ok)throw calendarProviderError(access.status);
+      if(access.json?.kind!=='calendar#events'||(access.json.accessRole!=='owner'&&access.json.accessRole!=='writer'))
+       throw new TrainingError('ביטול האירוע טרם אומת ב־Google.',502);
+     }
+     if(![404,410].includes(receipt.status)&&!(receipt.ok&&receipt.json?.status==='cancelled'&&calendarIdentityMatches(receipt.json,eventId,id,true)))
+      throw new TrainingError('ביטול האירוע טרם אומת ב־Google.',502);
+    }
     else{const expected=calendarPayload(a!,eventId),actual=receipt.json;
      if(!receipt.ok||!calendarIdentityMatches(actual,eventId,id,false))throw new TrainingError('שמירת האירוע והמועד טרם אומתה ב־Google. יש לנסות שוב.',502);
      if(actual.visibility!==expected.visibility)throw new TrainingError('לא ניתן לאמת שהאירוע פרטי. בדקו את הגדרות הפרטיות שלו ב־Google Calendar ונסו שוב.',502);
