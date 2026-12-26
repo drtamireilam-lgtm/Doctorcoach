@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {nextSetRecommendation} from '../lib/training-recommendation.ts';
 import {adaptiveProgression} from '../lib/adaptive-progression.ts';
 import {progressionProposal} from '../lib/program-progression.ts';
-import {defaultPrescription,updateWarmupSet} from '../lib/training.ts';
+import {defaultPrescription,parsePlanItem,updateWarmupSet} from '../lib/training.ts';
 const item=()=>({...defaultPrescription('goblet'),dayId:'1',sets:2,reps:5,repsMax:8,weight:100,targetRpe:8});
 const session=(id='s',amount=8)=>({id,programId:'p',status:'completed',startedAt:'2026-10-01',finishedAt:'2026-10-02',before:0,after:0,items:[{...item(),name:'test',results:[0,1].map(()=>({done:true,weight:100,amount,actualRpe:7}))}]});
 const feed=(history)=>({active:null,history,stats:{total:history.length,week:0,sets:0}});
@@ -132,4 +132,71 @@ test('only supporting workouts count and an invalid positive score cannot clear 
  assert.deepEqual(propose(),{weight:102.5});
  recent.items[0].results[0].painDuring=11;
  assert.equal(propose(),null);
+});
+
+for(const strategy of ['load','double','reps','rpe']){
+ test(strategy+' policy matches shared and expanded targets after a history correction',()=>{
+  const policy={strategy,requiredSessions:2,loadStep:2.5};
+  const plan={...item(),restSeconds:120};
+  const rows=[session('first'),session('second')];
+  for(const s of rows)s.items[0].restSeconds=120;
+  const propose=()=>adaptiveProgression(plan,'p',feed(rows),policy).patch;
+  const expected=propose();
+  assert.ok(expected);
+  for(const s of rows){
+   Object.assign(s.items[0],{targetRpes:[8,8],effortScale:'rir'});
+   const snapshot=structuredClone({plan,rows});
+   assert.deepEqual(propose(),expected);
+   assert.deepEqual({plan,rows},snapshot);
+   s.items[0].targetRpes[1]=7.5;
+   assert.equal(propose(),null);
+   s.items[0].targetRpes[1]=8;
+   s.items[0].results[1].actualRpe=9;
+   assert.equal(propose(),null);
+   s.items[0].results[1].actualRpe=7;
+   assert.deepEqual(propose(),expected);
+  }
+ });
+ test(strategy+' policy rejects a changed rest interval in any supporting workout',()=>{
+  const policy={strategy,requiredSessions:2,loadStep:2.5};
+  for(const restSeconds of [0,30,undefined]){
+   const plan={...item(),restSeconds};
+   const rows=[session('first'),session('second')];
+   for(const s of rows)s.items[0].restSeconds=restSeconds;
+   for(const s of rows){
+    s.items[0].restSeconds=restSeconds===undefined?0:120;
+    assert.equal(adaptiveProgression(plan,'p',feed(rows),policy).patch,null);
+    s.items[0].restSeconds=restSeconds;
+    assert.ok(adaptiveProgression(plan,'p',feed(rows),policy).patch);
+   }
+  }
+ });
+}
+
+test('an explicit blank target never inherits the shared RPE when choosing a coach patch',()=>{
+ for(const strategy of ['load','double','reps','rpe']){
+  const policy={strategy,requiredSessions:1,loadStep:2.5};
+  const row=session();
+  const plan=parsePlanItem({...item(),targetRpes:[8,null]});
+  Object.assign(row.items[0],plan);
+  assert.equal(progressionProposal(plan,'p',feed([row])).weight,null);
+  assert.equal(adaptiveProgression(plan,'p',feed([row]),policy).patch,null);
+  plan.targetRpes=row.items[0].targetRpes=[8];
+  assert.equal(adaptiveProgression(plan,'p',feed([row]),policy).patch,null);
+ }
+});
+
+test('set-specific targets work without a shared value and stay separate from actual effort',()=>{
+ const plan=parsePlanItem({...item(),targetRpe:null,targetRpes:[8,8.5]});
+ const row=session();
+ Object.assign(row.items[0],plan);
+ const propose=strategy=>adaptiveProgression(plan,'p',feed([row]),{strategy,requiredSessions:1,loadStep:2.5}).patch;
+ assert.deepEqual(propose('load'),{weight:102.5});
+ assert.equal(propose('rpe'),null);
+ row.items[0].results[1].actualRpe=8;
+ assert.equal(propose('load'),null);
+ assert.deepEqual(propose('reps'),{reps:6});
+ row.items[0].results[1].actualRpe=7.5;
+ assert.deepEqual(propose('load'),{weight:102.5});
+ assert.deepEqual(plan.targetRpes,[8,8.5]);
 });
