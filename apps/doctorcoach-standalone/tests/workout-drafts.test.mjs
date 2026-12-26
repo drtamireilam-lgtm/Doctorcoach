@@ -386,3 +386,40 @@ test('independent rep and manual edits survive effort review but an estimate yie
   }
  }
 });
+
+for(const done of [false,true])test('restored reps cannot clear a later pain report on refresh, completed: '+done,async()=>{
+ const {mergeSetDraft,nextSetLoad}=await import('../lib/set-load.ts');
+ const {setAutosaveAction}=await import('../lib/set-autosave.ts');
+ const {updateSet,defaultPrescription}=await import('../lib/training.ts');
+ // New rows omit painDuring. Device recovery materializes the empty field as null.
+ const base={done,amount:10,weight:100,targetRpe:8,...(done?{actualRpe:6}:{})};
+ const cache=api.makeWorkoutDraft(context,base,{...base,amount:8});
+ assert.equal(api.draftRecovery(cache,context,base),'restore');
+ const form={...base,...api.recoveredSetFields(cache,base)};
+ assert.equal(form.painDuring,null);
+ for(const painDuring of [4,0]){
+  const fresh={...base,amount:8,painDuring,weight:96.375,weightSource:'manual'};
+  assert.equal(api.draftRecovery(cache,context,fresh),'synced');
+  const merged=mergeSetDraft(base,fresh,form);
+  assert.equal(api.sameDraftFields(merged,fresh),true,'matching reps must not arm autosave');
+  // A subsequent independent correction must also carry the new report.
+  const item={...defaultPrescription('bench'),occurrenceId:context.occurrenceId,sets:2,targetRpe:8,
+   results:[fresh,{done:false,amount:8,weight:100}]};
+  const action=setAutosaveAction(item,0,{...merged,amount:9},{enabled:true,step:0});
+  const [updated]=updateSet([item],action);
+  assert.deepEqual([updated.results[0].painDuring,updated.results[0].weight,updated.results[0].weightSource],[painDuring,96.375,'manual']);
+  if(done)assert.equal(nextSetLoad(updated,0,{before:0,after:null},0).weight===null,painDuring>0);
+ }
+});
+
+test('missing scores in a restored row are distinct from deliberate corrections',async()=>{
+ const {mergeSetDraft}=await import('../lib/set-load.ts');
+ const base={done:true,amount:8,weight:100,targetRpe:8};
+ const fresh={...base,painDuring:4,actualRpe:7.5};
+ const merged=mergeSetDraft(base,fresh,{...base,amount:9,painDuring:null,actualRpe:null});
+ assert.deepEqual(api.setDraftFields(merged),api.setDraftFields({...fresh,amount:9}));
+ for(const painDuring of [null,0,2]){
+  const corrected=mergeSetDraft(fresh,{...fresh,amount:9},{...fresh,painDuring,actualRpe:null});
+  assert.deepEqual([corrected.painDuring,corrected.actualRpe,corrected.amount],[painDuring,null,9]);
+ }
+});

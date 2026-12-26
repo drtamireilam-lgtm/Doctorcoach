@@ -172,5 +172,12 @@ export function mergeSetDraft(old:SetResult&{targetRpe:number|null},fresh:SetRes
  }
  draft=reconcileManualLoad(fresh,draft);
  const editedWeight=draft.weight!==old.weight||draft.weightSource!==old.weightSource;
- return {...fresh,amount:draft.amount!==old.amount?draft.amount:fresh.amount,weight:editedWeight?draft.weight:fresh.weight,weightSource:editedWeight?draft.weightSource:fresh.weightSource,actualRpe:draft.actualRpe!==old.actualRpe?draft.actualRpe:fresh.actualRpe,painDuring:draft.painDuring!==old.painDuring?draft.painDuring:fresh.painDuring,targetRpe:draft.targetRpe!==old.targetRpe?draft.targetRpe:fresh.targetRpe};
+ // Recovery stores absent scores as null. Only a change in value should
+ // override a newer report, including an explicit zero or a deliberate clear.
+ const painEdited=(draft.painDuring??null)!==(old.painDuring??null);
+ const effortEdited=(draft.actualRpe??null)!==(old.actualRpe??null);
+ return {...fresh,amount:draft.amount!==old.amount?draft.amount:fresh.amount,
+  weight:editedWeight?draft.weight:fresh.weight,weightSource:editedWeight?draft.weightSource:fresh.weightSource,
+  actualRpe:effortEdited?draft.actualRpe:fresh.actualRpe,painDuring:painEdited?draft.painDuring:fresh.painDuring,
+  targetRpe:draft.targetRpe!==old.targetRpe?draft.targetRpe:fresh.targetRpe};
 }
