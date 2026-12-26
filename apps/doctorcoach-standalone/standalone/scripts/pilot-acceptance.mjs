@@ -1110,6 +1110,10 @@ async function importsJourney(r,page,lang,width){
   await settledReload(page);await page.getByRole('button',{name:t('טעינת הטיוטה השמורה'),exact:true}).click();await page.getByRole('alertdialog').getByRole('button',{name:t('טעינת הטיוטה'),exact:true}).click();
   assert.deepEqual((await json(page,'/api/care/draft?client='+a)).draft.items,draft.draft.items);
   const review=page.getByRole('button',{name:new RegExp(t('בדיקת כל ימי התוכנית לפני פרסום').replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))});
+  // Draft data can be available before the editor mounts. evaluateAll takes an
+  // immediate snapshot, and the equipment fields may be inside collapsed details.
+  const equipmentInputs=review.locator('xpath=ancestor::form').locator('input[type=number][min=\"0.01\"][max=\"50\"]');
+  await equipmentInputs.first().waitFor({state:'attached'});
   if(format==='csv'){
    const target=page.getByRole('textbox',{name:lang==='he'?'RPE יעד לסט 1':'RPE target for set 1',exact:true}).first();
    const ancestors=await page.locator('input[data-program-decimal="0"]').first().locator('xpath=ancestor::details').all();
@@ -1125,7 +1129,7 @@ async function importsJourney(r,page,lang,width){
    await target.fill('7,0');await target.blur();
    assert.equal(await target.inputValue(),'7');
   }
-  const equipment=await review.locator('xpath=ancestor::form').locator('input[type=number][min=\"0.01\"][max=\"50\"]').evaluateAll(inputs=>inputs.map(input=>{const value=input.value;const checks=[0.25,1.25,2.5,5,50,0,51].map(n=>{input.value=String(n);return input.checkValidity()});input.value=value;return checks}));
+  const equipment=await equipmentInputs.evaluateAll(inputs=>inputs.map(input=>{const value=input.value;const checks=[0.25,1.25,2.5,5,50,0,51].map(n=>{input.value=String(n);return input.checkValidity()});input.value=value;return checks}));
   assert.ok(equipment.length>0,'equipment increments are present');
   assert.ok(equipment.every(checks=>JSON.stringify(checks)===JSON.stringify([true,true,true,true,true,false,false])),'standard fractional equipment increments are valid while out-of-range values remain blocked');
   const invalid=await review.locator('xpath=ancestor::form').locator('input:invalid').evaluateAll(inputs=>inputs.map(input=>({label:input.closest('label')?.textContent,value:input.value,required:input.required})));
