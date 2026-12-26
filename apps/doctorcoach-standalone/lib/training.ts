@@ -5,7 +5,7 @@ import {parseLoadMetadata,fromKg,hasExternalResistance,type LoadMetadata} from '
 import {effortName,effortValue,effortTarget,type EffortScale} from './effort.ts';
 import type {CustomExercise} from './custom-exercise-types.ts';
 import {defaultWorkoutSection,workoutSection,type WorkoutSection} from './workout-sections.ts';
-import {highReps,comparableHighRep,highRepRelative,highRepDecline,supportedEffort,validWeight} from './high-rep-load.ts';
+import {highReps,comparableHighRep,highRepRelative,highRepDecline,declineAtSameReps,supportedEffort,validWeight} from './high-rep-load.ts';
 import {duringPain,workoutTimestamp} from './workout-context.ts';
 export type Unit = 'reps' | 'seconds' | 'minutes';
 export type ExerciseTempo={eccentric:number;bottom:number;concentric:number;top:number};
@@ -212,18 +212,17 @@ export function estimated1RM(weight:number|null,reps:number|null):number|null {
   return Math.round((reps===1?weight:weight*(1+reps/30))*10)/10;
 }
 /** Both progress and the opening guide call this after validating the working sets.
- * At identical load and reps, rising RPE means falling set estimates. Keep
- * prescribed effort ramps distinct from corrections to actual effort. */
+ * For low reps compare the same actual count and target. A planned
+ * effort ramp is not evidence that performance fell. */
 export function holdLoadIncrease(item:SessionExercise){
   const start=item.results.length-3;
   if(start<0)return false;
   const sets=item.results.slice(start);
   const reps=repRangeForSet(item,start+2).max;
   if(highReps(reps))return highRepDecline(sets,reps);
-  const first=sets[0],target=targetRpeForSet(item,start);
-  return sets.every((s,n)=>s.done&&s.amount===first.amount&&s.weight===first.weight&&
-    targetRpeForSet(item,start+n)===target&&supportedEffort(s.actualRpe)&&
-    (n===0||s.actualRpe>sets[n-1].actualRpe!));
+  const amount=sets[0].amount,target=targetRpeForSet(item,start);
+  return amount!==null&&Number.isInteger(amount)&&amount>=1&&amount<=10&&
+    sets.every((_,n)=>targetRpeForSet(item,start+n)===target)&&declineAtSameReps(sets,amount);
 }
 export function nextLoad(item:SessionExercise,session:TrainingSession):{weight:number|null;text:string} {
   if(item.cardio)return {weight:null,text:'אירובי אינו כולל הצעות משקל.'};
