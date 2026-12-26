@@ -5,7 +5,7 @@ import {parseLoadMetadata,fromKg,hasExternalResistance,type LoadMetadata} from '
 import {effortName,effortValue,effortTarget,type EffortScale} from './effort.ts';
 import type {CustomExercise} from './custom-exercise-types.ts';
 import {defaultWorkoutSection,workoutSection,type WorkoutSection} from './workout-sections.ts';
-import {highReps,comparableHighRep,highRepRelative,highRepDecline,supportedEffort,validWeight} from './high-rep-load.ts';
+import {highReps,comparableHighRep,highRepRelative,highRepDecline,declineAtSameReps,supportedEffort,validWeight} from './high-rep-load.ts';
 import {duringPain,workoutTimestamp} from './workout-context.ts';
 export type Unit = 'reps' | 'seconds' | 'minutes';
 export type ExerciseTempo={eccentric:number;bottom:number;concentric:number;top:number};
@@ -211,6 +211,19 @@ export function estimated1RM(weight:number|null,reps:number|null):number|null {
   if(weight===null||reps===null||!Number.isFinite(weight)||weight<=0||!Number.isInteger(reps)||reps<1||reps>10)return null;
   return Math.round((reps===1?weight:weight*(1+reps/30))*10)/10;
 }
+/** Both progress and the opening guide call this after validating the working sets.
+ * For low reps compare the same actual count and target. A planned
+ * effort ramp is not evidence that performance fell. */
+export function holdLoadIncrease(item:SessionExercise){
+  const start=item.results.length-3;
+  if(start<0)return false;
+  const sets=item.results.slice(start);
+  const reps=repRangeForSet(item,start+2).max;
+  if(highReps(reps))return highRepDecline(sets,reps);
+  const amount=sets[0].amount,target=targetRpeForSet(item,start);
+  return amount!==null&&Number.isInteger(amount)&&amount>=1&&amount<=10&&
+    sets.every((_,n)=>targetRpeForSet(item,start+n)===target)&&declineAtSameReps(sets,amount);
+}
 export function nextLoad(item:SessionExercise,session:TrainingSession):{weight:number|null;text:string} {
   if(item.cardio)return {weight:null,text:'אירובי אינו כולל הצעות משקל.'};
   if(!hasExternalResistance(item))return {weight:null,text:'יש להזין עומס כולל במפורש לפני חישוב עומס.'};
@@ -233,12 +246,12 @@ export function nextLoad(item:SessionExercise,session:TrainingSession):{weight:n
    if(!highReps(item.reps)||(item.repsMax!=null&&item.repsMax!==item.reps)||item.setReps?.some(r=>r.min!==item.reps||r.max!==item.reps)||!sets.every((s,i)=>comparableHighRep(s,item.reps)&&supportedEffort(targetRpeForSet(item,i))))return {weight:null,text:'בטווח 11–35 נדרשים סטים עם אותו מספר חזרות ויעדי מאמץ תקינים.'};
    const adjustments=sets.map((s,i)=>highRepRelative(item.reps,s.actualRpe!,targetRpeForSet(item,i)!)!);
    // Only unanimous easier sets justify an increase; a difficult set can veto it.
-   const change=adjustments.some(n=>n<0)?Math.min(...adjustments):adjustments.every(n=>n>0)&&!highRepDecline(sets.slice(-3),item.reps)?Math.min(...adjustments):0;
+   const change=adjustments.some(n=>n<0)?Math.min(...adjustments):adjustments.every(n=>n>0)&&!holdLoadIncrease(item)?Math.min(...adjustments):0;
    const result=weight*(1+change);
    return {weight:result>0&&result<=1000?result:null,text:change>0?'הצעה שמרנית לפי מאמץ מדווח: עלייה של עד 2.5%.':change<0?'הצעה שמרנית לפי מאמץ מדווח: הפחתה של עד 2.5%.':'הצעה שמרנית לפי מאמץ מדווח: אותו עומס.'};
   }
   const reduce=sets.some((s,i)=>s.amount!<ranges[i].min||s.actualRpe!>targetRpeForSet(item,i)!+0.5);
-  const increase=sets.every((s,i)=>s.amount!>=ranges[i].max&&s.actualRpe!<targetRpeForSet(item,i)!-0.5);
+  const increase=sets.every((s,i)=>s.amount!>=ranges[i].max&&s.actualRpe!<targetRpeForSet(item,i)!-0.5)&&!holdLoadIncrease(item);
   // Round toward the recorded load. A nearest quarter can double a light
   // decimal load. Keep the exact entry if no step fits within 2.5%.
   const change=weight/40;

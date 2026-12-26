@@ -8,10 +8,20 @@ import {resolve,join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {createServer} from 'vite';
 import react from '@vitejs/plugin-react';
-import {chromium} from '@playwright/test';
+import {chromium,expect} from '@playwright/test';
 import {platform,client,coach} from '../tests/platform-db.mjs';
 import {completedWorkoutCorrectionStore} from '../lib/completed-workout-correction-store.ts';
 import {defaultPrescription} from '../lib/training.ts';
+// Wait for the result of the IndexedDB read, not the Promise returned by
+// an async browser predicate. Leaving the page early can abort the draft put.
+async function waitForDraft(page,read,arg,{timeout=30000}={}){
+ let value;
+ await expect.poll(async()=>{
+  value=await page.evaluate(read,arg);
+  return value;
+ },{timeout,intervals:[25,50,100]}).toBeTruthy();
+ return value;
+}
 const language=process.env.DC_SYNC_LANGUAGE??'he';assert.ok(['he','en'].includes(language));
 const runtime=resolve('.sites-runtime');await mkdir(runtime,{recursive:true});
 const dir=await mkdtemp(join(runtime,'smart-sync-')),cleanup=[];
@@ -773,7 +783,7 @@ try{
   const {ownerId,active}=window.__sync.feed;
   return (await window.__drafts(ownerId,active.id)).map(d=>d.fields.weight);
  });
- await editing.waitForFunction(async()=>{const {ownerId,active}=window.__sync.feed;return (await window.__drafts(ownerId,active.id)).some(d=>d.fields.weight===82.125&&!d.reviewWeight);},null,{timeout:5000});
+ await waitForDraft(editing,async()=>{const {ownerId,active}=window.__sync.feed;return (await window.__drafts(ownerId,active.id)).some(d=>d.fields.weight===82.125&&!d.reviewWeight);},null,{timeout:5000});
  assert.equal(await editing.evaluate(()=>window.__sync.queuedSets.length),0);
  await dialog.locator('button[type=submit]').click();
  await reload.waitForFunction(()=>!window.__sync.busy&&(!window.__sync.feed.active||window.__sync.finishDrafts?.length));
@@ -843,11 +853,14 @@ try{
  await review.waitForFunction(()=>window.__sync.offline);
  const row=review.locator('.set-line').first(),fields=row.locator('.smart-set-fields input:not([type=range])');
  await fields.nth(0).fill('57.125');await fields.nth(1).fill('8');await fields.nth(3).fill('7');
+ await row.locator('.smart-set-options > summary').click();
+ await row.locator('.smart-set-options [role=combobox]').first().click();
+ await review.getByRole('option',{name:'4',exact:true}).click();
  await row.locator('.set-save').click();
  await review.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy);
  await review.route('**/api/training',async route=>{
   const body=route.request().postDataJSON();
-  await f.training.patch(client.userId,{...body,weight:56,actualRpe:8});
+  await f.training.patch(client.userId,{...body,weight:56,actualRpe:8,painDuring:0});
   await route.continue();
  },{times:1});
  const rejected=review.waitForResponse(r=>r.request().method()==='PATCH'&&r.status()===409);
@@ -866,6 +879,19 @@ try{
  assert.ok((await summary.innerText()).includes(he?'בשרת':'On server'));
  // Retain a copy for a separate context that still has this conflict after finish.
  const historicalEdit=await review.evaluate(()=>window.__sync.queuedSets[0]);
+ assert.equal(historicalEdit.desired.painDuring,4);
+ assert.equal(await review.evaluate(()=>window.__sync.feed.active.items[0].results[0].painDuring),0);
+ // A conflicting row displays server data, but its local pain report must
+ // still prevent a load increase from the second set to the third.
+ const conflictSecond=review.locator('.set-line').nth(1);
+ const conflictEffort=conflictSecond.locator('.smart-set-fields input:not([type=range])').nth(3);
+ await conflictEffort.fill('6');
+ const conflictPreview=conflictSecond.locator('.workout-recommendation:visible');
+ await conflictPreview.waitFor({timeout:5000});
+ assert.match(await conflictPreview.innerText(),he?/דווח כאב/:/Pain reported/);
+ assert.equal(await conflictPreview.locator('[data-load-detail=practical]').count(),0);
+ await conflictEffort.fill('');
+ await conflictEffort.blur();
  assert.equal(await review.locator('.finish-card .button.primary').isDisabled(),true);
  review.once('dialog',dialog=>dialog.accept());
  await panel.getByRole('button').click();
@@ -875,6 +901,9 @@ try{
  assert.equal(await review.evaluate(async()=>(await window.__cache.queuedWorkoutSets('client')).length),0);
  const stored=(await f.training.feed(client.userId)).active;
  assert.equal(stored.items[0].results[0].weight,56);assert.equal(stored.version,raced.version+1);
+ assert.equal(stored.items[0].results[0].painDuring,0);
+ assert.equal(stored.items[0].results[1].actualRpe??null,null);
+ console.log('PASS: conflicting device pain held the preview without overwriting server results.',language);
  assert.equal(writes,10);assert.equal(committedWrites,9);
  await review.locator('.finish-card .button.primary').click();
  const finalDialog=review.getByRole('dialog');
@@ -921,7 +950,7 @@ try{
   await effortPage.waitForFunction(()=>!window.__sync.notice);
   if(prefix){
    await input.fill('7');
-   await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id))
+   await waitForDraft(effortPage,async()=> (await window.__drafts('client',window.__sync.feed.active.id))
     .some(d=>d.setIndex===1&&d.reviewActual&&d.fields.actualRpe===7));
   }
   await effortPage.evaluate(()=>{
@@ -967,7 +996,7 @@ try{
   }
   await nextRow.locator('.set-entry-body > button.secondary').click({timeout:5000});
   await nextRow.locator('[data-load-state="automatic"]').waitFor({timeout:5000});
-  await effortPage.waitForFunction(async()=>!(await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1));
+  await waitForDraft(effortPage,async()=>!(await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1));
   assert.equal(writes,before);
   console.log('PASS: reconnect kept unsaved 7.5 RPE under review',prefix?'over stored 7':'without prior draft',language);
  }
@@ -978,7 +1007,7 @@ try{
   const before=writes;
   const input=nextRow.locator('.smart-set-fields input:not([type=range])').nth(index);
   await input.fill('9');
-  await effortPage.waitForFunction(async flag=>(await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d[flag]),marker,{timeout:5000});
+  await waitForDraft(effortPage,async flag=>(await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d[flag]),marker,{timeout:5000});
   if(boundary==='window'){
    await input.evaluate(el=>{
     el.blur();
@@ -1022,7 +1051,7 @@ try{
   await nextRow.locator('.smart-set-options > summary').click();
   await nextRow.locator('.smart-set-options [role=combobox]').first().click();
   await effortPage.getByRole('option',{name:'4',exact:true}).click();
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.fields.painDuring===4&&d.fields.weight===100);
   },null,{timeout:5000});
@@ -1037,7 +1066,7 @@ try{
   const confirm=nextRow.getByRole('button',{name:he?'ביצעתי עם 100 kg':'I used 100 kg',exact:true});
   await confirm.click({timeout:5000});
   assert.ok(await save.isEnabled());
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.fields.weightSource==='manual'&&
     d.fields.painDuring===4&&d.fields.weight===100&&d.fields.amount===10);
@@ -1057,7 +1086,7 @@ try{
   await effortPage.waitForFunction(()=>window.__sync.offline);
   await nextWeight.fill('99');await fields.nth(1).fill('9');
   await actual.fill('7,');
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.incompleteEffort==='actual'&&d.fields.weight===99);
   },null,{timeout:5000});
@@ -1075,7 +1104,7 @@ try{
   await skip.click();
   assert.ok(await save.isEnabled());
   assert.deepEqual(await values(),['99','9','8','']);
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&!d.incompleteEffort&&
     d.fields.actualRpe===null&&d.fields.weight===99&&d.fields.weightSource==='manual'&&d.fields.amount===9);
@@ -1085,7 +1114,7 @@ try{
   // A click can return before the device deletion and online event settle.
   // Verify that both the controller and IndexedDB dropped the old manual
   // entry before typing a new partial effort on the same row.
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const c=window.__sync,{active,ownerId}=c.feed;
    if(c.offline||c.busy||!active||c.queuedSets.length||c.recoverSetDraft(active.items[0],1))return false;
    return !(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
@@ -1104,7 +1133,7 @@ try{
   const load=provisional?100:105;
   assert.equal(await nextWeight.inputValue(),String(load));
   await actual.focus();await actual.pressSequentially('7,');await actual.blur();
-  await effortPage.waitForFunction(async weight=>{
+  await waitForDraft(effortPage,async weight=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.incompleteEffort==='actual'&&d.fields.weight===weight);
   },load);
@@ -1121,7 +1150,7 @@ try{
   assert.ok(await save.isDisabled());
   assert.equal(await nextWeight.inputValue(),String(load),'correcting reps during interrupted effort changed the performed weight');
   assert.equal(await nextRow.locator('[data-load-state="review"] button').count(),0);
-  await effortPage.waitForFunction(async ([weight,amount])=>{
+  await waitForDraft(effortPage,async ([weight,amount])=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.incompleteEffort==='actual'&&
     d.fields.weight===weight&&d.fields.amount===amount&&!d.reviewAmount);
@@ -1147,13 +1176,13 @@ try{
   await reps.fill('8');await reps.blur();
   assert.equal(await nextWeight.inputValue(),'100');
   await actual.fill('');
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.incompleteEffort==='actual');
   },null,{timeout:5000});
   assert.equal(await nextWeight.inputValue(),'100');
   await actual.blur();
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return !window.__workoutDirty&&!(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
   },null,{timeout:5000});
@@ -1184,7 +1213,7 @@ try{
   await reps.blur();
   await nextRow.locator('[data-load-state="automatic"]').waitFor({timeout:4000});
   assert.equal(await nextWeight.inputValue(),'105');
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return !window.__workoutDirty&&!(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
   },null,{timeout:5000});
@@ -1203,7 +1232,7 @@ try{
   await effortContext.setOffline(true);
   await effortPage.waitForFunction(()=>window.__sync.offline);
   await reps.fill('12');await reps.blur();
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.fields.amount===12&&!d.reviewAmount);
   });
@@ -1215,7 +1244,7 @@ try{
   const notice=nextRow.locator('[data-local-estimate][data-load-state="review"]');
   assert.match(await notice.innerText({timeout:3000}),language==='he'?/אין אומדן עדכני/:/No current estimate/);
   await reps.fill('8');await reps.blur();
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return !window.__workoutDirty&&!(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
   });
@@ -1235,7 +1264,7 @@ try{
   await target.fill('7');
   await checkPending();
   await target.fill(he?'7,':'7.');
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.incompleteEffort==='target');
   });
@@ -1269,7 +1298,7 @@ try{
   await actual.fill('9');
   await effortPage.waitForTimeout(1400);await held();
   assert.ok(await actual.evaluate(el=>el===document.activeElement));
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.reviewActual&&d.fields.actualRpe===9);
   });
@@ -1295,7 +1324,7 @@ try{
   };
   await automatic();
   assert.ok(await nextWeight.evaluate(el=>el===document.activeElement));
-  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.fields.weight===9&&d.reviewWeight));
+  await waitForDraft(effortPage,async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.fields.weight===9&&d.reviewWeight));
   await effortPage.reload();await ready();
   await nextRow.locator('.unsaved-note').filter({hasText:he?'בדקו את המשקל':'Check the weight'}).waitFor();
   await nextWeight.focus();await nextWeight.blur();
@@ -1319,7 +1348,7 @@ try{
   await input.fill('1');
   const pendingCorrection=async([key,flag])=>
    (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===0&&d.fields[key]===1&&d[flag]);
-  await effortPage.waitForFunction(pendingCorrection,[field,marker]);
+  await waitForDraft(effortPage,pendingCorrection,[field,marker]);
   // Explicitly exercise keyboard dismissal just before a canceled reload,
   // while the window retains focus. Let the blur task run before inspecting storage.
   await input.evaluate(async el=>{
@@ -1362,7 +1391,7 @@ try{
   await firstFields.nth(3).pressSequentially(',');
   await firstFields.nth(3).blur();
   assert.ok(await firstRow.locator('.set-save').isDisabled());
-  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===0));
+  await waitForDraft(effortPage,async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===0));
   await effortPage.waitForTimeout(1150);
   assert.equal(writes,priorWrites);
   await effortPage.reload();await ready();
@@ -1390,12 +1419,12 @@ try{
    // leave a phantom draft blocking the correction on reconnect.
    const effort=nextRow.locator('.smart-set-fields input:not([type=range])').nth(3);
    await effort.fill('9');
-   await effortPage.waitForFunction(async()=>{
+   await waitForDraft(effortPage,async()=>{
     const {ownerId,active}=window.__sync.feed;
     return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.reviewActual);
    });
    await effort.fill('');await effort.blur();
-   await effortPage.waitForFunction(async()=>{
+   await waitForDraft(effortPage,async()=>{
     const {ownerId,active}=window.__sync.feed;
     return !(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
    },null,{timeout:5000});
@@ -1533,9 +1562,9 @@ try{
   await reps.blur();await effortPage.waitForTimeout(1200);await checkSaved();
   await effortContext.setOffline(true);await effortPage.waitForFunction(()=>window.__sync.offline);
   await reps.fill('7');
-  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.fields.amount===7));
+  await waitForDraft(effortPage,async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.fields.amount===7));
   await reps.fill('9000');await reps.blur();
-  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.reviewAmount&&d.fields.amount===null));
+  await waitForDraft(effortPage,async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.reviewAmount&&d.fields.amount===null));
   assert.ok(await saveAmount.isDisabled());
   await effortContext.setOffline(false);await effortPage.reload();await ready();
   await nextRow.locator('.repetition-entry [role=alert]').filter({hasText:he?'מספר שלם':'whole number'}).waitFor();
@@ -1544,7 +1573,7 @@ try{
   await reps.fill('1');
   await effortPage.waitForTimeout(1400);await checkSaved(true);
   assert.ok(await reps.evaluate(el=>el===document.activeElement));
-  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.fields.amount===1&&d.reviewAmount));
+  await waitForDraft(effortPage,async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.fields.amount===1&&d.reviewAmount));
   await effortPage.reload();await ready();
   await nextRow.locator('.unsaved-note').filter({hasText:he?'בדקו את הכמות':'Check the recorded amount'}).waitFor();
   await reps.focus();await reps.blur();await effortPage.waitForTimeout(1200);
@@ -1647,7 +1676,7 @@ try{
  await effortPage.keyboard.insertText('96,375');
  await nextWeight.press('Enter');
  assert.equal(await nextWeight.inputValue(),'96.375');
- await effortPage.waitForFunction(async()=>{
+ await waitForDraft(effortPage,async()=>{
   const {ownerId,active}=window.__sync.feed;
   const records=await window.__drafts(ownerId,active.id);
   return records.some(d=>d.setIndex===1&&d.fields.weight===96.375&&!d.reviewWeight);
@@ -1718,7 +1747,7 @@ try{
  const beforeLive=writes;
  const manualWeight=manualTab.locator('.set-line').nth(2).locator('.smart-set-fields input:not([type=range])').first();
  await manualWeight.fill('103.125');await manualWeight.blur();
- await manualTab.waitForFunction(async()=>{
+ await waitForDraft(manualTab,async()=>{
   const {ownerId,active}=window.__sync.feed;
   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.weight===103.125&&!d.reviewWeight);
  },null,{timeout:5000});
@@ -1770,7 +1799,7 @@ try{
   await editor.waitForFunction(()=>window.__sync.offline);
   const override=editor.locator('.set-line').nth(2).locator('.smart-set-fields input:not([type=range])').first();
   await override.fill('101.625');await override.blur();
-  await editor.waitForFunction(async()=>{
+  await waitForDraft(editor,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.weight===101.625&&!d.reviewWeight);
   },null,{timeout:5000});
@@ -1863,7 +1892,7 @@ try{
   await editor.waitForFunction(()=>window.__sync.offline);
   const override=editor.locator('.set-line').nth(2).locator('.smart-set-fields input:not([type=range])').first();
   await override.fill('87.625');await override.blur();
-  await editor.waitForFunction(async()=>{
+  await waitForDraft(editor,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.weight===87.625&&!d.reviewWeight);
   },null,{timeout:5000});
@@ -2228,7 +2257,15 @@ try{
  await checkSpokenEffort({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
  await checkSetReceipt({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
  await checkPartialReplay({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
- await checkQueueDiscard({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
+ {
+  // A plan edit can retain the previous load basis. Isolate the timed,
+  // per-side conflict so later total-load workouts keep their own plan.
+  const previous=f,items=program.items;
+  f=await freshFixture();
+  try{
+   await checkQueueDiscard({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
+  }finally{f=previous;program.items=items;}
+ }
  // The page is already offline before reconnect. Observe the failed PATCH
  // before checking the post-replay state, even if the queue size is unchanged.
  const reconnectWithLostReceipt=async(entry,remaining)=>{
@@ -2240,6 +2277,67 @@ try{
   assert.equal(await entry.evaluate(()=>window.__sync.syncIssue),false);
   assert.equal(await entry.locator('.dc-workout-sync [role=alert]').count(),0);
  };
+ // Continue training in a new exercise while two overrides from the first
+ // are waiting on a partial replay. Drop the reply to the new first target.
+ {
+  const previous=f,items=program.items;
+  const tab=await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+  tab.on('pageerror',e=>errors.push(e.message));
+  try{
+   f=await freshFixture();
+   program.items=[{...prescription,targetRpe:null},{...defaultPrescription('goblet'),occurrenceId:'extra',sets:3,reps:8,weight:12,targetRpe:null}];
+   for(const item of program.items)await f.training.savePlan(client.userId,item);
+   const workout=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+   const settled=()=>tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,workout.id,{timeout:10000});
+   await tab.goto(origin+'/?lang='+language);
+   await settled();
+   const before=writes;
+   const offline=async()=>{
+    await tab.context().setOffline(true);
+    await tab.waitForFunction(()=>window.__sync.offline&&!window.__sync.busy);
+   };
+   const queue=async(exerciseId,setIndex,targetRpe,weight,actualRpe,painDuring,count)=>{
+    await tab.evaluate(async payload=>{
+     const c=window.__sync,item=c.feed.active.items.find(i=>i.exerciseId===payload.exerciseId);
+     await c.patch({...payload,occurrenceId:item.occurrenceId,action:'set',done:true,weightSource:'manual',amount:8});
+    },{exerciseId,setIndex,targetRpe,weight,actualRpe,painDuring});
+    await tab.waitForFunction(n=>window.__sync.queuedSets.length===n&&!window.__sync.busy,count,{timeout:8000});
+   };
+   await offline();
+   await queue('bench',0,8,100,6,null,1);
+   await queue('bench',1,7.5,102,7,null,2);
+   await queue('bench',2,9,97,8,null,3);
+   await tab.route('**/api/training',async route=>{
+    if(route.request().method()!=='PATCH')return route.continue();
+    if(writes===before+1)return route.abort('failed');
+    return route.continue();
+   });
+   await reconnectWithLostReceipt(tab,2);
+   assert.equal(writes-before,1);
+   await tab.unroute('**/api/training');
+   await offline();
+   await queue('goblet',0,8,35,7,null,3);
+   await queue('goblet',1,7,36.125,8.5,3,4);
+   await tab.route('**/api/training',async route=>{
+    if(route.request().method()!=='PATCH'||writes!==before+3)return route.continue();
+    const response=await route.fetch();
+    assert.equal(response.status(),200);
+    await route.abort('failed');
+   });
+   await reconnectWithLostReceipt(tab,2);
+   assert.equal(writes-before,4);
+   await tab.unroute('**/api/training');
+   await tab.reload();await settled();
+   await tab.reload();await settled();
+   const saved=(await f.training.feed(client.userId)).active;
+   assert.deepEqual([writes-before,saved.completedSets],[5,5]);
+   assert.deepEqual(saved.items.find(i=>i.exerciseId==='bench').targetRpes,[8,7.5,9]);
+   const second=saved.items.find(i=>i.exerciseId==='goblet'),manual=second.results[1];
+   assert.deepEqual(second.targetRpes,[8,7,8]);
+   assert.deepEqual([manual.weight,manual.weightSource,manual.actualRpe,manual.painDuring],[36.125,'manual',8.5,3]);
+   console.log('PASS: new exercise during interrupted replay retained manual load, effort and pain with five writes.',language);
+  }finally{await tab.close();f=previous;program.items=items;}
+ }
  // Lose the second response with one or both exercises still pending.
  for(const total of [3,4]){
   const prior=(await f.training.feed(client.userId)).active;
@@ -2319,7 +2417,7 @@ try{
   if(later?await toggle.isVisible():await toggle.getAttribute('aria-expanded')==='false')await toggle.tap();
   const other=fields(draftRow).first();
   await other.fill(String(manualKg));await other.blur();
-  await page.waitForFunction(async({position,index,manualKg})=>{
+  await waitForDraft(page,async({position,index,manualKg})=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.occurrenceId===active.items[position].occurrenceId&&d.setIndex===index&&d.fields.weight===manualKg);
   },{position,index,manualKg});
@@ -2688,7 +2786,7 @@ try{
     assert.equal(writes,before);
    };
    await field.fill(prefix);
-   await entry.waitForFunction(async({setIndex,flag})=>{
+   await waitForDraft(entry,async({setIndex,flag})=>{
     const {ownerId,active}=window.__sync.feed;
     return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===setIndex&&d[flag]);
    },{setIndex:open?1:0,flag:index===0?'reviewWeight':index===1?'reviewAmount':'reviewActual'},{timeout:5000});
@@ -2779,7 +2877,7 @@ try{
     const {ownerId,active}=window.__sync.feed;
     return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d[key]);
    };
-   await entry.waitForFunction(pending,flag,{timeout:5000});
+   await waitForDraft(entry,pending,flag,{timeout:5000});
    assert.ok(await field.evaluate(el=>el===document.activeElement));
    await device.setOffline(false);
    await entry.waitForFunction(()=>!window.__sync.offline&&!window.__sync.busy,null,{timeout:5000});
@@ -2809,17 +2907,28 @@ try{
    await device.setOffline(true);
    await entry.waitForFunction(()=>window.__sync.offline);
    await actual.fill('9');
-   await entry.waitForFunction(async()=>{
+   const prefixRevision=await waitForDraft(entry,async()=>{
     const {ownerId,active}=window.__sync.feed;
-    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.reviewActual);
+    const prefix=(await window.__drafts(ownerId,active.id)).find(d=>d.setIndex===1&&d.reviewActual&&d.fields.actualRpe===9);
+    return prefix?.revision;
    },null,{timeout:5000});
+   assert.ok(await actual.evaluate(el=>el===document.activeElement),correction);
    if(!mounted)await entry.goto('about:blank');
    const current=(await f.training.feed(client.userId)).active;
    await f.training.patch(client.userId,{id:current.id,version:current.version,action:'set',exerciseId,occurrenceId,
     setIndex:1,amount:7,weight:96.375,weightSource:'manual',actualRpe:same?9:9.5,done:true,painDuring:3});
    await device.setOffline(false);
    if(!mounted)await entry.goto(origin+'/?guide&lang='+language);
-   await entry.waitForFunction(()=>window.__sync?.feed.active?.completedSets===2&&!window.__sync.busy,null,{timeout:6000});
+   await entry.waitForFunction(id=>window.__sync?.feed.active?.id===id&&window.__sync.feed.active.completedSets===2&&!window.__sync.busy,workout.id,{timeout:6000});
+   // The feed can render the server value before SetLine applies the local
+   // revision. Check recovery separately, then observe a full debounce window.
+   const revisions=await entry.evaluate(async()=>{
+    const c=window.__sync,{active,ownerId}=c.feed;
+    const disk=(await window.__drafts(ownerId,active.id)).find(d=>d.setIndex===1);
+    return [disk?.revision,c.recoverSetDraft(active.items[0],1)?.revision];
+   });
+   assert.deepEqual(revisions,same?[undefined,undefined]:[prefixRevision,prefixRevision],correction+' draft on disk and in controller');
+   if(!same)await second.locator('.unsaved-note').waitFor({state:'visible',timeout:5000});
    await entry.waitForTimeout(1400);
    assert.equal(writes,before);
    assert.deepEqual(await inputs.evaluateAll(els=>els.map(el=>el.value)),['96.375','7','8','9']);
@@ -2833,7 +2942,7 @@ try{
     await second.locator('.set-save').tap({timeout:5000});
     await entry.waitForFunction(()=>window.__sync?.feed.active?.items[0].results[1].actualRpe===8.5&&!window.__sync.busy,null,{timeout:5000});
    }
-   await entry.waitForFunction(async()=>{
+   await waitForDraft(entry,async()=>{
     const {ownerId,active}=window.__sync.feed;
     return !window.__workoutDirty&&!(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
    },null,{timeout:5000});
@@ -2850,7 +2959,7 @@ try{
    const target=correction==='local target',manual=correction==='local manual';
    const field=second.locator('.smart-set-fields input:not([type=range])').nth(target?2:1);
    await field.fill(target?'6':'10');
-   await entry.waitForFunction(async flag=>{
+   await waitForDraft(entry,async flag=>{
     const {ownerId,active}=window.__sync.feed;
     return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d[flag]);
    },target?'reviewTarget':'reviewAmount');
@@ -2898,7 +3007,7 @@ try{
   if(correction==='remote manual'||remotePain||remoteEffort||completed||autoConflict){
    // An independent device corrects the source, optionally choosing a manual load,
    // while this browser holds an unreported preview in IndexedDB.
-   await entry.waitForFunction(async flag=>{
+   await waitForDraft(entry,async flag=>{
     const {ownerId,active}=window.__sync.feed;
     return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.fields.amount===10&&d.fields.weightSource==='automatic'&&(!flag||d[flag]));
    },typedReps?'reviewAmount':typedTarget?'reviewTarget':null);
@@ -2975,7 +3084,7 @@ try{
    await second.locator('.set-save').tap();
    await entry.waitForFunction(()=>window.__sync.feed.active.items[0].results[1].amount===10&&
     window.__sync.feed.active.completedSets===2&&!window.__sync.busy);
-   if(completed)await entry.waitForFunction(async()=>{
+   if(completed)await waitForDraft(entry,async()=>{
     const {ownerId,active}=window.__sync.feed;
     return !window.__workoutDirty&&!(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
    },null,{timeout:5000});
@@ -3184,7 +3293,7 @@ try{
   await third.locator('.smart-set-options > summary').tap();
   await third.locator('.smart-set-options [role=combobox]').first().tap();
   await entry.getByRole('option',{name:'4',exact:true}).tap();
-  await entry.waitForFunction(async()=>{
+  await waitForDraft(entry,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.painDuring===4);
   });
@@ -3209,7 +3318,7 @@ try{
   await entry.waitForTimeout(1400);
   assert.equal(writes,before,'first digit must stay local');
   assert.ok(await target.evaluate(el=>el===document.activeElement));
-  await entry.waitForFunction(async()=>{
+  await waitForDraft(entry,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===0&&d.reviewTarget&&d.fields.targetRpe===7);
   });

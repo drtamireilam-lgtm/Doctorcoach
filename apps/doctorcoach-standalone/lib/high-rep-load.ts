@@ -4,10 +4,16 @@ export const supportedEffort=(n:unknown):n is number=>typeof n==='number'&&Numbe
 export const highReps=(n:unknown):n is number=>typeof n==='number'&&Number.isInteger(n)&&n>=11&&n<=35;
 export const validWeight=(n:unknown):n is number=>typeof n==='number'&&Number.isFinite(n)&&n>0&&n<=1000;
 export type ComparableSet={done:boolean;amount:number|null;weight:number|null;actualRpe?:number|null};
-export function comparableHighRep(set:ComparableSet,reps:number){return set.done&&set.amount===reps&&highReps(reps)&&validWeight(set.weight)&&supportedEffort(set.actualRpe);}
+function comparableAtReps(set:ComparableSet,reps:number){return set.done&&set.amount===reps&&validWeight(set.weight)&&supportedEffort(set.actualRpe);}
+export function comparableHighRep(set:ComparableSet,reps:number){return highReps(reps)&&comparableAtReps(set,reps);}
 /** Changes in observed effort/performance, not a physiological fatigue diagnosis. */
 export function highRepDecline(sets:ComparableSet[],reps:number):boolean{
- if(sets.length!==3||!sets.every(s=>comparableHighRep(s,reps)))return false;
+ return highReps(reps)&&declineAtSameReps(sets,reps);
+}
+// Each transition must have a lighter load or higher effort without
+// improvement in the other measure. A repeated pair breaks the trend.
+export function declineAtSameReps(sets:ComparableSet[],reps:number):boolean{
+ if(sets.length!==3||!sets.every(s=>comparableAtReps(s,reps)))return false;
  return sets.slice(1).every((s,i)=>s.weight!<=sets[i].weight!&&s.actualRpe!>=sets[i].actualRpe!&&(s.weight!<sets[i].weight!||s.actualRpe!>sets[i].actualRpe!));
 }
 /** Same rep count only; no 1RM extrapolation. 21–35 reps cannot suggest an increase.

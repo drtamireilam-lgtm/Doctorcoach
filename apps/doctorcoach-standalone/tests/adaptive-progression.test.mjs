@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {nextSetRecommendation} from '../lib/training-recommendation.ts';
 import {adaptiveProgression} from '../lib/adaptive-progression.ts';
-import {defaultPrescription} from '../lib/training.ts';
+import {progressionProposal} from '../lib/program-progression.ts';
+import {defaultPrescription,updateWarmupSet} from '../lib/training.ts';
 const item=()=>({...defaultPrescription('goblet'),dayId:'1',sets:2,reps:5,repsMax:8,weight:100,targetRpe:8});
 const session=(id='s',amount=8)=>({id,programId:'p',status:'completed',startedAt:'2026-10-01',finishedAt:'2026-10-02',before:0,after:0,items:[{...item(),name:'test',results:[0,1].map(()=>({done:true,weight:100,amount,actualRpe:7}))}]});
 const feed=(history)=>({active:null,history,stats:{total:history.length,week:0,sets:0}});
@@ -88,4 +89,47 @@ test('a policy cannot split equal timestamps by ID when choosing source workouts
  const policy={strategy:'load',requiredSessions:1,loadStep:2.5};
  assert.equal(adaptiveProgression(item(),'p',feed([a,b]),policy).patch,null);
  assert.deepEqual(adaptiveProgression(item(),'p',feed([a,b]),{...policy,requiredSessions:2}).patch,{weight:102.5});
+});
+
+for(const strategy of ['load','double','reps','rpe']){
+ test(strategy+' coach draft respects warm-up pain on the same or another exercise',()=>{
+  const policy={strategy,requiredSessions:2,loadStep:2.5};
+  for(const other of [false,true])for(const older of [false,true]){
+   const recent=session('recent'),prior=session('prior');
+   prior.startedAt='2026-09-20';prior.finishedAt='2026-09-21';
+   const source=older?prior:recent;
+   if(other)source.items.push({...session().items[0],exerciseId:'bench'});
+   const exercise=source.items.at(-1);
+   exercise.warmupSets=[{amount:5,weight:40}];
+   exercise.warmupResults=[{done:false,amount:5,weight:40}];
+   const plan=item(),history=feed([prior,recent]);
+   const propose=()=>adaptiveProgression(plan,'p',history,policy);
+   const initial=propose().patch;
+   assert.ok(initial);
+   const report=painDuring=>{
+    source.items=updateWarmupSet(source.items,{exerciseId:exercise.exerciseId,setIndex:0,
+     done:true,amount:5,weight:40,painDuring});
+   };
+   report(4);
+   const snapshot=structuredClone({plan,history});
+   assert.equal(progressionProposal(plan,'p',feed([source])).weight,null);
+   const blocked=propose();
+   assert.equal(blocked.patch,null);
+   assert.match(blocked.reason,/כאב/);
+   assert.deepEqual({plan,history},snapshot);
+   report(0);
+   assert.deepEqual(propose().patch,initial);
+  }
+ });
+}
+
+test('only supporting workouts count and an invalid positive score cannot clear a hold',()=>{
+ const recent=session('recent'),prior=session('prior');
+ prior.startedAt='2026-09-20';prior.finishedAt='2026-09-21';
+ prior.items[0].warmupResults=[{done:true,amount:5,weight:40,painDuring:4}];
+ const policy={strategy:'load',requiredSessions:1,loadStep:2.5};
+ const propose=()=>adaptiveProgression(item(),'p',feed([prior,recent]),policy).patch;
+ assert.deepEqual(propose(),{weight:102.5});
+ recent.items[0].results[0].painDuring=11;
+ assert.equal(propose(),null);
 });

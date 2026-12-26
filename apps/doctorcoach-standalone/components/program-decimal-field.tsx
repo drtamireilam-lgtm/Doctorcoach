@@ -2,6 +2,7 @@
 import {hasAmbiguousLoadComma,loadCommaHint} from '../lib/load-units';
 import {useLayoutEffect,useRef,useState,type Dispatch,type SetStateAction} from 'react';
 import {effortName,effortValue} from '../lib/effort';
+import {openingWeightLabel} from '../lib/program-dose-display';
 import {programCountBounds,programDecimalPatch,type ProgramField} from '../lib/program-decimal';
 import {removeProgramDraft,setProgramDraftDirty} from '../lib/program-draft-navigation';
 import {targetRpeForSet,unitLabels,type PlanItem} from '../lib/training';
@@ -44,7 +45,7 @@ export function ProgramDecimalField({item,field,required,setPending,onChange}:Pr
   const label=field==='sets'?(english?'Sets':'סטים')
     :field==='reps'?(english?{reps:'Reps',seconds:'Seconds',minutes:'Minutes'}[item.unit]+' per set':unitLabels[item.unit]+' לכל סט')
     :field==='repsMax'?(english?'Upper rep limit (optional)':'גבול עליון לחזרות (אופציונלי)')
-    :weight?(english?'Opening weight (kg)':'משקל פתיחה (ק״ג)')
+    :weight?openingWeightLabel(item,english)
     :setNumber?(english?`${effort} target for set ${setNumber}`:`${effort} יעד לסט ${setNumber}`)
     :effort+(english?' target':' יעד');
   const range=item.effortScale==='rir'?'0–9':'1–10';

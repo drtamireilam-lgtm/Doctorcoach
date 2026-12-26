@@ -9,6 +9,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import * as training from '../lib/training.ts';
 import * as units from '../lib/load-units.ts';
 import * as effort from '../lib/effort.ts';
+import * as display from '../lib/program-dose-display.ts';
 
 function render(item,language){
  const exports={};
@@ -74,7 +75,8 @@ test('coach editor heading uses the individual effort targets even when the exer
  const exports={};
  const modules={'react/jsx-runtime':jsx,'../lib/training':training,'../lib/effort':effort,
   '../lib/workout-days':{planItemKey:()=> 'synthetic'},'lucide-react':{ChevronDown:()=>null},
-  './language-provider':{Localize:React.Fragment}};
+  '../lib/program-dose-display':display,
+  './language-provider':{Localize:React.Fragment,useLanguage:()=>({language:'he'})}};
  const source=readFileSync(new URL('../components/program-exercise-editor.tsx',import.meta.url),'utf8');
  vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,require:name=>modules[name]});
  const item=training.parsePlanItem({...training.defaultPrescription('goblet'),sets:2,targetRpe:null,targetRpes:[7,8]});

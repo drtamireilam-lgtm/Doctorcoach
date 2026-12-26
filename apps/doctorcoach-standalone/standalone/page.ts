@@ -378,10 +378,21 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   if(!receipt)return;
   resendAt=resendClock()+60000;showCode(receipt.challengeContext,labels.sent,receipt.resumeId);
  }
+ // A language switch or reload can happen before a slow status check
+ // or send returns. Mark this tab as starting its own sign-in immediately.
+ // Keep the address out of both URLs and browser storage.
+ function beginEmailEntry(){
+  if(incoming||recovering()||el('email-form').hidden)return;
+  rememberRequest();
+  setRecovery(true);
+  el('retry-signin').hidden=true;
+ }
+ el('email-form')?.addEventListener('input',beginEmailEntry);
  // The browser validates the field at submit. Mobile autofill or a quick
  // edit can replace it while the cross-tab cookie lock is being acquired.
  function submitField(event,name,action){
   event.preventDefault();
+  if(name==='email')beginEmailEntry();
   const field=event.target.elements.namedItem(name),submitted=field.value;
   void cookieWork(async release=>{
    if(field.value!==submitted){
@@ -742,6 +753,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
     }
    }
   }catch(error){
+   // A retry of the initial read would now clear the user's entry.
+   if(!action&&recovering())return;
    retry.hidden=false;
    retry.scrollIntoView({block:'center'});
    throw error;
@@ -752,6 +765,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   const restoredEmail=session?.email??(pending?.pending?pending.email:'');
   if(!action&&restoredEmail){
    const entered=el('email-form').querySelector('[name=email]').value.trim().toLowerCase();
+   if(!entered&&recovering())return; // Edited and then cleared during this read.
    if(entered&&entered!==restoredEmail.trim().toLowerCase()){
     rememberRequest();
     if(!incoming)setRecovery(true);

@@ -24,6 +24,11 @@ function draftEdits(base:SetDraftFields,fields:SetDraftFields){
   weightEdited:draftWeightChanged(base,fields)
  };
 }
+function recordedEdits(record:Pick<CachedSetDraft,'base'|'fields'> & DraftEdits){
+ const edits=draftEdits(record.base,record.fields);
+ for(const key of editKeys)edits[key]=record[key]??edits[key];
+ return edits;
+}
 // A first manual override protects the input but still permits comparison
 // with the estimate. Replacing an existing manual value invalidates its label.
 // Pain is handled separately across the entire workout.
@@ -42,16 +47,28 @@ export function affectsNextLoadPreview(saved:LoadFields,fields:LoadFields){
 }
 export const sameDraftFields=(a:Partial<SetResult>&{targetRpe?:number|null},b:Partial<SetResult>&{targetRpe?:number|null})=>JSON.stringify(setDraftFields(a))===JSON.stringify(setDraftFields(b));
 export function makeWorkoutDraft(context:SetDraftContext,base:SetResult&{targetRpe:number|null},fields:SetResult&{targetRpe:number|null},previous?:CachedSetDraft,conflicted=false,incompleteEffort?:IncompleteEffort,review:SetDraftReview={}):CachedSetDraft {
- const keepBase=conflicted&&previous&&draftRecovery(previous,context,base)!=='ignore';
+ const mode=conflicted&&previous?draftRecovery(previous,context,base):'ignore';
+ const keepBase=previous&&mode!=='ignore';
  // An unfinished decimal is not a measurement. Cache only which fields need
  // re-entry and keep the server values in place of any intermediate digits.
  const editable=setDraftFields(fields);
  if(incompleteEffort==='actual'||incompleteEffort==='both')editable.actualRpe=base.actualRpe??null;
  if(incompleteEffort==='target'||incompleteEffort==='both')editable.targetRpe=base.targetRpe;
- // Keep the original conflict baseline, but compare edits with the current
- // row so a subsequent rep edit cannot claim values copied from the server.
+ // Compare new edits to the current row. Partial agreement on one field
+ // does not resolve it while another field is still in conflict. Carry only
+ // unchanged local choices, never server values copied into the form.
+ const edits=keepBase?draftEdits(setDraftFields(base),editable):undefined;
+ if(previous&&edits&&mode!=='synced'){
+  const prior=recordedEdits(previous);
+  const changed=draftEdits(previous.fields,editable);
+  if(!changed.painEdited&&prior.painEdited)edits.painEdited=true;
+  if(!changed.weightEdited&&prior.weightEdited&&!previous.reviewWeight)edits.weightEdited=true;
+  if(!changed.amountEdited&&prior.amountEdited&&!previous.reviewAmount)edits.amountEdited=true;
+  if(!changed.actualEdited&&prior.actualEdited&&!previous.reviewActual&&incompleteEffort!=='actual'&&incompleteEffort!=='both')edits.actualEdited=true;
+  if(!changed.targetEdited&&prior.targetEdited&&!previous.reviewTarget&&!base.done&&incompleteEffort!=='target'&&incompleteEffort!=='both')edits.targetEdited=true;
+ }
  return {...context,
-  ...(keepBase?draftEdits(setDraftFields(base),editable):{}),
+  ...edits,
   ...(review.reviewWeight&&draftWeightChanged(base,editable)?{reviewWeight:true}:{}),
   ...(review.reviewAmount&&needsLoadInputReview(base,editable,'amount')?{reviewAmount:true}:{}),
   ...(review.reviewActual&&editable.actualRpe!==(base.actualRpe??null)?{reviewActual:true}:{}),
@@ -69,9 +86,8 @@ function validFields(value:unknown) {
 }
 // Older drafts have only their original baseline and possibly a pain marker.
 export function recoveredSetFields(record:Pick<CachedSetDraft,'base'|'fields'|'reviewActual'> & DraftEdits,saved:Partial<SetResult>&{targetRpe?:number|null}):SetDraftFields {
- const {base,fields}=record;
- const edits=draftEdits(base,fields);
- for(const key of editKeys)edits[key]=record[key]??edits[key];
+ const {fields}=record;
+ const edits=recordedEdits(record);
  const merged=setDraftFields(saved);
  // Only confirmed effort binds the weight and reps to the report.
  // Keep a pending digit for review without claiming the rest of the set.

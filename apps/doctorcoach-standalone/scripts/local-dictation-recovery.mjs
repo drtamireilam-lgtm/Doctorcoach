@@ -192,6 +192,18 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6.5']);
   await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
   await voice('keyboard').tap();
+  // A corrected transcript must stay local until the trainee confirms it.
+  const actual=he?'עשיתי מאה קילו לשמונה חזרות ויצא לי RPE של שש':'I did 100 kg for 8 reps and I got an RPE of six';
+  await voice('transcript').fill(actual+(he?' וכאב 3':' and pain 3'));
+  await voice('review').tap();
+  assert.equal(await voice('apply').count(),0);
+  await voice('transcript').fill(actual);
+  await voice('review').tap();
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6']);
+  assert.equal(writeCount(),before);
+  console.log('PASS first-person actual effort review before confirmation',language);
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  await voice('keyboard').tap();
   const single=he?'מאה קילו לחזרה אחת עם חזרה אחת ברזרבה':'100 kg for a single rep with one rep left in reserve';
   await voice('transcript').fill(single+' RPE 6');
   await voice('review').tap();

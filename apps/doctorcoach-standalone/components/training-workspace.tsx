@@ -3,7 +3,7 @@ import {normalizeSetDecimal,parseSetAmount} from '../lib/set-decimal';
 import {StartButton} from './start-workout-button';
 export {StartButton} from './start-workout-button';
 import {WorkoutSyncStatus} from './workout-sync-status';
-import {localWorkoutView,matchQueuedSet,queuedLoadStep} from '../lib/workout-sync';
+import {localWorkoutView,localQueueMatch,queuedLoadStep} from '../lib/workout-sync';
 import {SmartExerciseSwap} from './smart-exercise-swap';
 import {TrainingCalendar} from './training-calendar';
 import {anatomy3dLabEnabled} from '../lib/anatomy-lab';
@@ -310,7 +310,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const queuedAt=(setIndex:number)=>controller.queuedSets?.find(q=>q.sessionId===controller.feed.active?.id&&q.exerciseId===item.exerciseId&&q.occurrenceId===planItemKey(item)&&q.setIndex===setIndex);
   const queued=queuedAt(index);
   const pendingSync=!!queued;
-  const serverConflict=queued&&controller.feed.ownerId&&matchQueuedSet(queued,controller.feed.ownerId,controller.feed.active)==='conflict';
+  const serverConflict=queued&&controller.feed.ownerId&&localQueueMatch(queued,controller.feed.ownerId,controller.feed.active,controller.queuedSets)==='conflict';
   // Hiding the account can dismiss the keyboard. Keep partial input under review until the trainee confirms it.
   const [discarding,setDiscarding]=useState(false),rowBusy=controller.busy||controller.resumeStatus==='checking'||discarding||pendingSync;
   const [voiceSnapshot,setVoiceSnapshot]=useState(''),voiceSaving=useRef(false);
@@ -326,7 +326,12 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const changed=(value:typeof fresh)=>draftWeightChanged(saved,value)||value.amount!==saved.amount||
     (value.actualRpe??null)!==(saved.actualRpe??null)||(value.painDuring??null)!==(saved.painDuring??null)||value.targetRpe!==savedTarget;
   const refresh=base.done!==saved.done||changed(base);
-  const draft=refresh?mergeSetDraft(base,fresh,edits,review.reviewActual):edits;
+  const recovered=controller.recoverSetDraft?.(item,index);
+  const recovery=refresh&&recovered&&active&&controller.feed.ownerId?{
+    record:recovered,context:{ownerId:controller.feed.ownerId,sessionId:active.id,
+      exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:index}
+  }:undefined;
+  const draft=refresh?mergeSetDraft(base,fresh,edits,review.reviewActual,recovery):edits;
   if(refresh){setBase(fresh);setDraft(draft);}
   // The field can blur before the window, while hasFocus() is still true.
   // Wait one task only when there is no in-page focus destination.
@@ -434,7 +439,6 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     onDirty(key,dirty,localPain,independent);
     return()=>onDirty(key,false,false);
   },[item.occurrenceId,item.exerciseId,index,dirty,localPain,independent,onDirty]);
-  const recovered=controller.recoverSetDraft?.(item,index);
   // Keep the live effort preview on an open set. Interrupted input and
   // corrections to performed sets can still be just the first digit.
   const liveEffort=!saved.done&&!recovered&&actualInput.editing&&review.reviewActual&&
@@ -869,7 +873,11 @@ function OwnedWorkoutWorkspace({controller,go,blocked:medicalHold=false,guideAva
   const {percentage,allComplete,cardioPlanned,cardioCompleted}=workoutProgress(session);
   const cancelDrafts=cancelFailed?controller.finishDrafts:undefined;
   const pendingPainReview=session.items.some(item=>controller.exerciseReview?.(item)==='pain');
-  const hasDraftPain=pendingPainReview||[...dirtySets.values()].includes('pain');
+  // A conflicting edit stays out of the displayed server results. Its pain
+  // report must still hold estimates until that edit is resolved.
+  const queuedPain=controller.queuedSets?.some(q=>q.ownerId===controller.feed.ownerId&&
+    q.sessionId===session.id&&(q.desired.painDuring??0)>0);
+  const hasDraftPain=pendingPainReview||queuedPain||[...dirtySets.values()].includes('pain');
   const hasEarlierDraft=(item:SessionExercise,index:number)=>needsLoadReview(controller,item)||dirtySets.size>0&&
     item.results.some((_,n)=>n<index&&dirtySets.has(planItemKey(item)+':'+n));
   const guideReady=guideAvailable&&!controller.storageRetry&&controller.auth==='ready'&&!syncBlocked&&!!controller.feed.ownerId;

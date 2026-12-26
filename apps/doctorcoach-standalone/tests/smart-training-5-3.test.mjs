@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setAutosaveAction} from '../lib/set-autosave.ts';
+import {nextSetLoad} from '../lib/set-load.ts';
 import {sessionOpeningLoad} from '../lib/session-opening-load.ts';
 import {workoutActionState} from '../lib/workout-action-state.ts';
 import {progressionProposal} from '../lib/program-progression.ts';
@@ -158,28 +159,122 @@ test('only the final three comparable high-rep sets veto an otherwise supported 
  assert.equal(evaluate(i,[older,latest]).weight,100);
 });
 
-test('corrected effort on a finished high-rep sequence carries through history to the next workout',async t=>{
+for(const [reps,lastWeight,lastEffort] of [[15,40,7],[8,37.5,6.5]])
+test('corrected effort at '+reps+' reps carries through history to the next workout',async t=>{
  const f=platform(t);await f.connect();
  const owner=client.userId;
- await f.training.savePlan(owner,{...defaultPrescription('goblet'),sets:3,reps:15,weight:40,targetRpe:8});
+ await f.training.savePlan(owner,{...defaultPrescription('goblet'),sets:3,reps,weight:40,targetRpe:8});
  const start=()=>f.training.start(owner,{requestId:randomUUID(),before:0});
  for(const correct of [false,true]){
   let s=await start();
-  const report=(setIndex,actualRpe)=>f.training.patch(owner,{id:s.id,version:s.version,action:'set',exerciseId:'goblet',setIndex,done:true,amount:15,weight:40,actualRpe});
+  const report=(setIndex,actualRpe)=>f.training.patch(owner,{id:s.id,version:s.version,action:'set',exerciseId:'goblet',setIndex,done:true,amount:reps,weight:setIndex===2?lastWeight:40,actualRpe});
   s=await report(0,6);s=await report(1,6.5);s=await report(2,6);
-  if(correct)s=await report(2,7);
+  if(correct)s=await report(2,lastEffort);
   await f.training.patch(owner,{id:s.id,version:s.version,action:'finish',after:0});
   await new Promise(resolve=>setTimeout(resolve,5));
  }
  const s=await start();
  const {active,history}=await f.training.feed(owner);
  assert.equal(history.length,2);
- assert.deepEqual(history[0].items[0].results.map(r=>r.actualRpe),[6,6.5,7]);
+ assert.deepEqual(history[0].items[0].results.map(r=>r.actualRpe),[6,6.5,lastEffort]);
+ assert.deepEqual(history[0].items[0].results.map(r=>r.weight),[40,40,lastWeight]);
  assert.equal(sessionOpeningLoad(active.items[0],active,history).weight,40);
  assert.equal(workoutActionState(active,history).reference.weight,40);
- await f.training.patch(owner,{id:s.id,version:s.version,action:'set',exerciseId:'goblet',setIndex:0,done:false,amount:15,weight:39.375,weightSource:'manual'});
+ await f.training.patch(owner,{id:s.id,version:s.version,action:'set',exerciseId:'goblet',setIndex:0,done:false,amount:reps,weight:39.375,weightSource:'manual'});
  const saved=await f.training.feed(owner);
  assert.equal(workoutActionState(saved.active,saved.history).reference,null);
  assert.equal(saved.active.items[0].results[0].weight,39.375);
  assert.equal((await f.training.getPlan(owner))[0].weight,40);
+});
+
+test('rising actual effort at the same load, reps and target holds progress and the coach proposal',()=>{
+ const coached={planMode:'coached',programId:'p'};
+ const base=plan(8),i={...base,sets:3,results:Array.from({length:3},()=>({...base.results[0]}))};
+ const latest=prior(i,'2026-11-25',[100,100,100],[6,6.5,7],coached);
+ const source=latest.items[0];
+ const check=expected=>{
+  assert.equal(nextLoad(source,latest).weight,expected);
+  assert.equal(progressionProposal(i,'p',{active:null,history:[latest]}).weight,expected);
+ };
+ const fourth={...source,sets:4,results:[...source.results,i.results[0]]};
+ assert.equal(nextSetLoad(fourth,2,current(fourth),0).fatigueLimited,true);
+ check(100);
+ source.results[2].actualRpe=6.5;
+ check(102.5);
+ source.results[2].actualRpe=9;
+ check(97.5);
+});
+
+test('the opening guide follows corrections to the last three equal working sets without replacing manual weight',()=>{
+ const base=plan(8),i={...base,sets:4,results:Array.from({length:4},()=>({...base.results[0]}))};
+ const active=current(i);
+ const older=prior(i,'2026-11-20',[100,100,100,100],[6,6,6,6]);
+ const latest=prior(i,'2026-11-25',[100,100,100,100],[6,6,6.5,7]);
+ const history=[latest,older];
+ const check=expected=>{
+  assert.equal(sessionOpeningLoad(i,active,history).weight,expected);
+  assert.equal(workoutActionState(active,history).reference?.weight??null,expected);
+ };
+ check(100);
+ latest.items[0].results[3].actualRpe=6;
+ check(102.5);
+ older.items[0].results[2].actualRpe=6.5;
+ older.items[0].results[3].actualRpe=7;
+ check(100);
+ latest.items[0].results[3].actualRpe=9;
+ check(97.5);
+ Object.assign(i.results[0],{weight:101.125,weightSource:'manual'});
+ check(null);
+ assert.equal(i.results[0].weight,101.125);
+});
+
+test('planned effort ramps and differing rep counts are not repeated identical work',()=>{
+ const base=plan(8),i={...base,sets:3,results:Array.from({length:3},()=>({...base.results[0]}))};
+ const rows=['2026-11-20','2026-11-25'].map(day=>prior(i,day,[100,100,100],[6,6.5,7]));
+ for(const item of [i,...rows.map(row=>row.items[0])])item.targetRpes=[7,7.5,8];
+ assert.equal(evaluate(i,rows).weight,102.5);
+ assert.equal(nextLoad(rows[0].items[0],rows[0]).weight,102.5);
+ for(const item of [i,...rows.map(row=>row.items[0])])item.targetRpes=[8,8,8];
+ for(const row of rows)row.items[0].results[2].amount=9;
+ assert.equal(evaluate(i,rows).weight,102.5);
+ assert.equal(nextLoad(rows[0].items[0],rows[0]).weight,102.5);
+});
+
+test('falling loads at unchanged reps and effort hold the next opening after a correction',()=>{
+ const base=plan(8),i={...base,sets:3,results:Array.from({length:3},()=>({...base.results[0]}))};
+ const active=current(i),older=prior(i,'2026-11-20',[100,100,100],[6,6,6]);
+ const latest=prior(i,'2026-11-25',[100,97.5,95],[6,6,6]);
+ const history=[latest,older],source=latest.items[0];
+ const check=expected=>{
+  assert.equal(sessionOpeningLoad(i,active,history).weight,expected);
+  assert.equal(workoutActionState(active,history).reference?.weight??null,expected);
+ };
+ const fourth={...source,sets:4,results:[...source.results,i.results[0]]};
+ assert.equal(nextSetLoad(fourth,2,current(fourth),0).fatigueLimited,true);
+ check(100);
+ source.results[2].weight=97.5;
+ check(102.5);
+ source.results[2].actualRpe=6.5;
+ check(100);
+ source.results[2].actualRpe=9;
+ check(97.5);
+ Object.assign(i.results[0],{weight:101.125,weightSource:'manual'});
+ check(null);
+ assert.equal(i.results[0].weight,101.125);
+});
+
+test('the opening guide compares both transitions and respects different targets and counts',()=>{
+ const base=plan(8),i={...base,sets:3,results:Array.from({length:3},()=>({...base.results[0]}))};
+ const older=prior(i,'2026-11-20',[100,100,97.5],[6,6.5,6.5]);
+ const latest=prior(i,'2026-11-25',[100,100,100],[6,6,6]);
+ const rows=[latest,older];
+ assert.equal(evaluate(i,rows).weight,100);
+ older.items[0].results[2].actualRpe=6;
+ assert.equal(evaluate(i,rows).weight,102.5);
+ older.items[0].results[2].actualRpe=6.5;
+ for(const item of [i,...rows.map(row=>row.items[0])])item.targetRpes=[7,7.5,8];
+ assert.equal(evaluate(i,rows).weight,102.5);
+ for(const item of [i,...rows.map(row=>row.items[0])])item.targetRpes=[8,8,8];
+ older.items[0].results[2].amount=9;
+ assert.equal(evaluate(i,rows).weight,102.5);
 });

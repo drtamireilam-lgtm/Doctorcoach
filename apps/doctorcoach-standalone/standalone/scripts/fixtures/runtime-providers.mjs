@@ -19,7 +19,10 @@ export default {async fetch(req,env){
  if(!['oauth2.googleapis.com','www.googleapis.com'].includes(url.hostname)){blocked.push(url.origin);return Response.json({error:'Blocked synthetic destination'},{status:403});}
  if(url.hostname==='oauth2.googleapis.com'){await req.text();return Response.json({access_token:'SYNTHETIC-GOOGLE-ACCESS',refresh_token:'SYNTHETIC-GOOGLE-REFRESH',scope:env.SYNTHETIC_CALENDAR_SCOPE});}
  if(url.pathname.endsWith('/userinfo'))return Response.json({email:'doctor@example.test',verified_email:true});
+ if(failure==='inaccessible'){await req.text();return Response.json({error:'synthetic inaccessible calendar'},{status:404});}
  if(failure){await req.text();return Response.json({error:'synthetic provider failure'},{status:503});}
+ if(req.method==='GET'&&url.pathname.endsWith('/events')&&url.searchParams.get('fields')==='kind,accessRole'&&url.searchParams.get('maxResults')==='1')
+  return Response.json({kind:'calendar#events',accessRole:'owner'});
  const id=url.pathname.split('/').at(-1);
  if(['POST','PUT'].includes(req.method)){
   const body=await req.json();if(req.method==='POST'){if(events.has(body.id))return Response.json({}, {status:409});creates++;}
