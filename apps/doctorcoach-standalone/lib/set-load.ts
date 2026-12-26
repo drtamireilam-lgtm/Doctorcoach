@@ -14,10 +14,15 @@ type LoadContext=Pick<TrainingSession,'before'|'after'>&Partial<Pick<TrainingSes
 export function hasReportedPain(session:LoadContext,item:SessionExercise){
  return !!session.hasDraftPain||(session.before??0)>0||(session.after??0)>0||(duringPain(session.items??[item])??0)>0;
 }
+// A draft replaces a row for calculation only. Either version's positive
+// pain score must hold suggestions until the clearance has been saved.
+function previewSession(session:LoadContext,item:SessionExercise,index:number,preview:SessionExercise){
+ const items=(session.items??[item]).map(i=>exerciseOccurrenceKey(i)===exerciseOccurrenceKey(item)?preview:i);
+ return {...session,items,hasDraftPain:session.hasDraftPain||(item.results[index]?.painDuring??0)>0};
+}
 function withPendingDraft(item:SessionExercise,index:number,session:LoadContext,draft:SetResult&{targetRpe:number|null}){
  const adjusted={...item,targetRpes:Array.from({length:item.results.length},(_,n)=>n===index?draft.targetRpe:targetRpeForSet(item,n)),results:item.results.map((r,n)=>n===index?draft:r)};
- const items=(session.items??[item]).map(i=>exerciseOccurrenceKey(i)===exerciseOccurrenceKey(item)?adjusted:i);
- return {adjusted,session:{...session,items}};
+ return {adjusted,session:previewSession(session,item,index,adjusted)};
 }
 /** Recalculate the unperformed set from its saved predecessor, never from its own target as actual effort. */
 export function automaticSetDraft(item:SessionExercise,index:number,session:LoadContext,draft:SetResult&{targetRpe:number|null},enabled=true,step=2.5){
@@ -64,8 +69,7 @@ export function previewNextSetLoad(item:SessionExercise,index:number,session:Loa
  const preview:SessionExercise={...item,results:item.results.map((result,n)=>n===index?{...draft,done:true}:result)};
  // Match the existing first-target behavior of independent sessions.
  if(!item.targetRpes&&item.targetRpe==null&&draft.targetRpe!=null)preview.targetRpe=draft.targetRpe;
- const items=(session.items??[item]).map(existing=>exerciseOccurrenceKey(existing)===exerciseOccurrenceKey(item)?preview:existing);
- const result=nextSetLoad(preview,index,{...session,items},step);
+ const result=nextSetLoad(preview,index,previewSession(session,item,index,preview),step);
  // This preview knows only its own draft. The next prescription and the
  // three-set trend still come from saved rows. Preserve any existing hold.
  const trendPending=session.hasPendingSource||index>=2&&session.hasEarlierDraft;
@@ -165,13 +169,14 @@ export function reconcileManualLoad<T extends SetResult>(saved:SetResult,draft:T
 /** Merge server acknowledgement without losing locally edited fields. */
 export function mergeSetDraft(old:SetResult&{targetRpe:number|null},fresh:SetResult&{targetRpe:number|null},draft:SetResult&{targetRpe:number|null},reviewActual=false,
  recovery?:{record:CachedSetDraft;context:SetDraftContext}){
- // A second refresh can change the performed load while the same device
- // revision is still awaiting review. Match the form to that exact report
- // before reapplying its effort, reps and load together, as on a reload.
- if(recovery&&!reviewActual&&draft.actualRpe!=null){
+ // A server refresh may agree with only part of an outstanding edit.
+ // Comparing the form to that intermediate row would lose the matching
+ // fields on the next refresh. Reuse reload's per-field edit history only
+ // while this exact draft was still unresolved on the previous row.
+ if(recovery&&!reviewActual){
   const {record,context}=recovery;
-  if(!record.reviewActual&&!record.incompleteEffort&&draftRecovery(record,context,fresh)==='conflict'&&
-     (record.actualEdited??(record.fields.actualRpe!==record.base.actualRpe))&&
+  const previous=draftRecovery(record,context,old);
+  if((previous==='restore'||previous==='conflict')&&!record.reviewActual&&!record.incompleteEffort&&
      sameDraftFields(draft,recoveredSetFields(record,old))){
    const fields=recoveredSetFields(record,fresh);
    return {...fresh,...fields,weightSource:fields.weightSource};

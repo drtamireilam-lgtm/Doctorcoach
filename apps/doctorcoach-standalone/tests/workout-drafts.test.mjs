@@ -464,3 +464,76 @@ test('a stale, unrelated or unfinished draft cannot replace the current set on r
  assert.equal(api.draftRecovery(record,context,synced),'synced');
  assert.ok(api.sameDraftFields(mergeSetDraft(base,synced,edit,false,{record,context}),synced));
 });
+
+for(const done of [false,true])test('partial acknowledgement cannot discard a manual load during conflict review, completed: '+done,async()=>{
+ const {mergeSetDraft,automaticSetDraft}=await import('../lib/set-load.ts');
+ const {defaultPrescription}=await import('../lib/training.ts');
+ const slot={...context,setIndex:1};
+ const base={...saved,done,weight:105,weightSource:'manual'};
+ const local={...base,amount:8,weight:101.25,weightSource:'manual'};
+ const record=api.makeWorkoutDraft(slot,base,local);
+ const recovery={record,context:slot};
+ // The other device agrees on the weight but still has ten reps.
+ const partial={...base,weight:101.25,weightSource:'manual'};
+ assert.equal(api.draftRecovery(record,slot,partial),'conflict');
+ const form=mergeSetDraft(base,partial,local,false,recovery);
+ for(const fresh of [{...base,weight:95},base,{...base,weight:98.5,painDuring:3}]){
+  const merged=mergeSetDraft(partial,fresh,form,false,recovery);
+  assert.deepEqual([merged.weight,merged.weightSource,merged.amount],[101.25,'manual',8]);
+  assert.deepEqual(api.setDraftFields(merged),api.recoveredSetFields(record,fresh));
+  const item={...defaultPrescription('bench'),sets:2,targetRpe:8,
+   results:[{done:true,weight:100,amount:8,actualRpe:6},fresh]};
+  assert.equal(automaticSetDraft(item,1,{before:0,after:null},merged,true,0).weight,101.25);
+ }
+ // An acknowledgement of the whole draft retires the device choice.
+ assert.equal(api.draftRecovery(record,slot,local),'synced');
+ assert.ok(api.sameDraftFields(mergeSetDraft(local,base,local,false,recovery),base));
+ const newer={...form,weight:99.75};
+ assert.equal(mergeSetDraft(partial,base,newer,false,recovery).weight,99.75);
+});
+
+test('partial acknowledgement cannot drop a local pain report while reps still conflict',async()=>{
+ const {mergeSetDraft,previewNextSetLoad}=await import('../lib/set-load.ts');
+ const {defaultPrescription}=await import('../lib/training.ts');
+ const base={...saved,done:true,weight:100,actualRpe:6,painDuring:0};
+ const local={...base,amount:8,painDuring:4};
+ const record=api.makeWorkoutDraft(context,base,local);
+ const partial={...base,painDuring:4};
+ const fresh={...base,weight:95};
+ const recovery={record,context};
+ const form=mergeSetDraft(base,partial,local,false,recovery);
+ assert.equal(api.draftRecovery(record,context,partial),'conflict');
+ assert.equal(api.draftRecovery(record,context,fresh),'conflict');
+ const merged=mergeSetDraft(partial,fresh,form,false,recovery);
+ const item={...defaultPrescription('bench'),sets:2,targetRpe:8,
+  results:[fresh,{done:false,amount:8,weight:100}]};
+ assert.equal(previewNextSetLoad(item,0,{before:0,after:null},merged,0).weight,null);
+ assert.deepEqual([merged.amount,merged.weight,merged.painDuring],[8,95,4]);
+ assert.deepEqual(api.setDraftFields(merged),api.recoveredSetFields(record,fresh));
+});
+
+test('a pending pain clearance cannot hide a newer positive score from the load preview',async()=>{
+ const {mergeSetDraft,previewNextSetLoad,automaticSetDraft,pendingSetLoadStatus}=await import('../lib/set-load.ts');
+ const {defaultPrescription}=await import('../lib/training.ts');
+ const session={before:0,after:null};
+ for(const painDuring of [0,null]){
+  const base={...saved,done:true,weight:100,actualRpe:6,painDuring:2};
+  const local={...base,amount:8,painDuring};
+  const record=api.makeWorkoutDraft(context,base,local);
+  const partial={...base,painDuring};
+  const fresh={...base,painDuring:4};
+  const recovery={record,context};
+  const form=mergeSetDraft(base,partial,local,false,recovery);
+  const merged=mergeSetDraft(partial,fresh,form,false,recovery);
+  assert.equal(merged.painDuring,painDuring,'explicit edit remains available for review');
+  const next={done:false,amount:8,weight:100,weightSource:'automatic',targetRpe:8};
+  const item={...defaultPrescription('bench'),sets:2,targetRpe:8,results:[fresh,next]};
+  assert.equal(previewNextSetLoad(item,0,session,merged,0).weight,null);
+  item.results=[merged,{...next,painDuring:4}];
+  assert.equal(automaticSetDraft(item,1,session,next,true,0).weight,100);
+  assert.equal(pendingSetLoadStatus(item,1,session,next).recommendation,null);
+  item.results=[merged,next];
+  assert.equal(previewNextSetLoad(item,0,session,merged,0).weight,105);
+  assert.equal(automaticSetDraft(item,1,session,next,true,0).weight,105);
+ }
+});
