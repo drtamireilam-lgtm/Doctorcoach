@@ -395,7 +395,14 @@ export function localQueueMatch(q:QueuedSet,owner:string,session:TrainingSession
  let current:TrainingSession=session;
  for(let i=0;i<count;i++){
   const row=pending[i];
-  if(row.baseVersion!==prior.version||(!row.desired.done&&!isUndo(row))||
+  // A set queued before the last reconnect can still be waiting for
+  // its turn. Verify its own earlier receipts against the projected
+  // revision, including sets already removed from the device.
+  if(row.baseVersion!==prior.version&&
+     (row.baseVersion===undefined||row.baseVersion>=prior.version||
+      row.predecessor?.sharedTarget!==true||row.predecessor.version!==row.baseVersion||
+      !confirmedSharedTarget(row,current)))return direct;
+  if((!row.desired.done&&!isUndo(row))||
      matchQueuedSet(row,owner,current)!=='pending')return direct;
   const exercise=find(current,row);
   if(!exercise)return direct;
