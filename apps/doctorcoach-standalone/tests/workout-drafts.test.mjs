@@ -537,3 +537,72 @@ test('a pending pain clearance cannot hide a newer positive score from the load 
   assert.equal(automaticSetDraft(item,1,session,next,true,0).weight,105);
  }
 });
+
+for(const done of [false,true])test('editing reps after partial acknowledgement retains the local manual weight and pain, done='+done,async()=>{
+ const {mergeSetDraft,previewNextSetLoad}=await import('../lib/set-load.ts');
+ const {defaultPrescription}=await import('../lib/training.ts');
+ const base={...saved,done,weight:105,weightSource:'manual',painDuring:0,actualRpe:6};
+ const local={...base,amount:8,weight:101.25,painDuring:4};
+ const first=api.makeWorkoutDraft(context,base,local);
+ const partial={...base,weight:101.25,painDuring:4};
+ assert.equal(api.draftRecovery(first,context,partial),'conflict');
+ let record=first;
+ for(const amount of [7,9]){
+  const edited={...local,amount};
+  record=api.makeWorkoutDraft(context,partial,edited,record,true);
+  const fresh={...base,weight:95};
+  const restored=api.recoveredSetFields(record,fresh);
+  const open=mergeSetDraft(partial,fresh,edited,false,{record,context});
+  const item={...defaultPrescription('bench'),sets:2,targetRpe:8,
+   results:[fresh,{done:false,amount:8,weight:100}]};
+  assert.equal(previewNextSetLoad(item,0,{before:0,after:null},open,0).weight,null);
+  assert.deepEqual(restored,api.setDraftFields(edited));
+  assert.deepEqual(api.setDraftFields(open),restored);
+  assert.equal(api.draftRecovery(record,context,{...fresh,amount}),'conflict');
+  assert.equal(api.draftRecovery(record,context,edited),'synced');
+ }
+});
+
+test('a personal effort correction and target survive another edit after partial agreement',()=>{
+ const base={...saved,weight:100,actualRpe:8,targetRpe:7};
+ const local={...base,actualRpe:6,targetRpe:8,painDuring:3};
+ const first=api.makeWorkoutDraft(context,base,local);
+ const partial={...base,actualRpe:6,targetRpe:8};
+ const edited=api.makeWorkoutDraft(context,partial,{...local,painDuring:2},first,true);
+ const fresh={...base,weight:90,amount:6,actualRpe:9,targetRpe:9.5};
+ assert.ok(api.sameDraftFields(api.recoveredSetFields(edited,fresh),{...local,painDuring:2}));
+ assert.equal(api.recoveredSetFields(edited,{...fresh,done:true}).targetRpe,9.5);
+});
+
+test('partial agreement keeps locally edited reps but not server fields copied during review',()=>{
+ const local={...saved,amount:8,weight:21,weightSource:'manual'};
+ const first=api.makeWorkoutDraft(context,saved,local);
+ const partial={...saved,amount:8,painDuring:4};
+ const edited=api.makeWorkoutDraft(context,partial,{...local,painDuring:4,weight:22},first,true);
+ const fresh={...saved,amount:7,painDuring:5};
+ assert.deepEqual(api.recoveredSetFields(edited,fresh),api.setDraftFields({...fresh,amount:8,weight:22,weightSource:'manual'}));
+ const synced={...local,painDuring:4};
+ const later=api.makeWorkoutDraft(context,synced,{...synced,weight:22},first,true);
+ assert.equal(api.recoveredSetFields(later,fresh).amount,7);
+});
+
+test('editing a conflict cannot promote a paused or incomplete effort to a confirmed report',()=>{
+ const base={...saved,actualRpe:7};
+ const local={...base,actualRpe:6,amount:8};
+ const partial={...base,actualRpe:6};
+ const fresh={...base,weight:19,actualRpe:9};
+ for(const paused of [true,false]){
+  const first=api.makeWorkoutDraft(context,base,local,undefined,false,undefined,{reviewActual:paused});
+  const edited=api.makeWorkoutDraft(context,partial,{...local,amount:9},first,true,paused?undefined:'actual');
+  assert.deepEqual(api.recoveredSetFields(edited,fresh),api.setDraftFields({...fresh,amount:9}));
+ }
+});
+
+test('returning a local choice to the current server value releases it during conflict review',()=>{
+ const local={...saved,amount:8,weight:22,weightSource:'manual',painDuring:3};
+ const first=api.makeWorkoutDraft(context,saved,local);
+ const partial={...saved,weight:21,weightSource:'manual',painDuring:4};
+ const edited=api.makeWorkoutDraft(context,partial,{...partial,amount:8},first,true);
+ const fresh={...partial,weight:19,painDuring:5};
+ assert.deepEqual(api.recoveredSetFields(edited,fresh),api.setDraftFields({...fresh,amount:8}));
+});
