@@ -1763,3 +1763,89 @@ test('email submit cannot interrupt a scoped recheck or an account link',async()
   assert.equal(page.calls.some(([p])=>p==='/auth/send'),false);
  }
 });
+
+for(const english of [false,true]){
+ test('mobile return to the same email during the resend limit '+(english?'EN':'HE'),async()=>{
+  const email='mobile@example.test',resumeId='b'.repeat(64),storage=new Map();
+  const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}};
+  const pending={pending:true,email,resumeId,challengeContext:'current',resendAt:0,resendAfterMs:45000};
+  const responses={'/auth/pending':pending,'/auth/send':{status:429},'/auth/verify':{authenticated:true,linked:true}};
+  const page=await ui({english,globals,responses,isolatedStaging:true});
+  const node=id=>page.nodes.get(id);
+  assert.equal(node('code-form').hidden,false);
+  node('code-form').fields.code.value='012';
+  await page.event('switch-email');
+  assert.equal(storage.size,0);
+  node('email-form').fields.email.value=email.toUpperCase();
+  const start=page.calls.length;
+  await page.event('email-form','submit');
+  assert.match(node('message').textContent,english?/Too many attempts/:/יותר מדי/);
+  assert.equal(node('retry-signin').hidden,true);
+  assert.equal(node('existing-code')?.hidden,false);
+  assert.equal(page.calls.length,start+1);
+  responses['/auth/status']={authenticated:true,linked:true,email};
+  await Promise.all([page.event('existing-code'),page.event('existing-code')]);
+  assert.deepEqual(page.calls.slice(start),[['/auth/send',{email:email.toUpperCase()}],['/auth/pending',{email}]]);
+  assert.deepEqual(page.redirects,[]);
+  assert.equal(node('existing-code').hidden,true);
+  assert.equal(node('code-form').hidden,false);
+  assert.equal(node('code-form').fields.code.value,'');
+  assert.equal(node('resend').disabled,true);
+  assert.deepEqual([...storage.values()],[resumeId]);
+  node('code-form').fields.code.value='001234';
+  await page.event('code-form','submit');
+  assert.deepEqual(page.calls.at(-1),['/auth/verify',{code:'001234',challengeContext:'current'}]);
+  assert.deepEqual(page.redirects,['/#program']);
+ });
+
+ test('existing code lookup never adopts a different address or a partial reply '+(english?'EN':'HE'),async()=>{
+  const email='mine@example.test',other='other@example.test';
+  const pending={pending:true,email,resumeId:'a'.repeat(64),challengeContext:'requested',resendAt:0};
+  for(const result of [{pending:false},{...pending,email:other},{...pending,resumeId:''},{...pending,challengeContext:''},{status:503}]){
+   const responses={'/auth/send':{status:429},'/auth/pending':result};
+   const page=await ui({english,responses,search:'?fresh=1',isolatedStaging:true});
+   const node=id=>page.nodes.get(id);
+   node('email-form').fields.email.value=email;
+   await page.event('email-form','submit');
+   assert.equal(node('existing-code')?.hidden,false);
+   await page.event('existing-code');
+   assert.equal(node('code-form').hidden,true);
+   assert.equal(node('email-form').hidden,false);
+   assert.equal(node('email-form').fields.email.value,email);
+   assert.ok(!node('message').textContent.includes(other));
+   assert.deepEqual(page.redirects,[]);
+   assert.deepEqual(page.calls.filter(([p])=>p!=='/auth/providers'),[['/auth/send',{email}],['/auth/pending',{email}]]);
+   if(result.status===503){
+    assert.equal(node('existing-code').hidden,false);
+    responses['/auth/pending']=pending;
+    await page.event('existing-code');
+    assert.equal(node('code-form').hidden,false);
+   }
+  }
+ });
+}
+
+for(const english of [false,true])test('editing the email withdraws the existing code option even during lookup '+(english?'EN':'HE'),async()=>{
+ for(const when of ['before','during','autofill']){
+  const email='mine@example.test';
+  let finish;
+  const responses={'/auth/send':{status:429},'/auth/pending':()=>new Promise(resolve=>{
+   finish=()=>resolve({ok:true,json:async()=>({pending:true,email,resumeId:'c'.repeat(64),challengeContext:'mine',resendAt:0})});
+  })};
+  const page=await ui({english,responses,search:'?fresh=1',isolatedStaging:true});
+  const node=id=>page.nodes.get(id),form=node('email-form'),field=form.fields.email;
+  field.value=email;
+  await page.event('email-form','submit');
+  assert.equal(node('existing-code').hidden,false);
+  if(when!=='before')await page.event('existing-code');
+  field.value='updated@example.test';
+  if(when!=='autofill')form.listeners.input({target:field});
+  if(when==='before')await page.event('existing-code');
+  else{finish();await flush();}
+  assert.equal(node('existing-code').hidden,true);
+  assert.equal(node('code-form').hidden,true);
+  assert.equal(field.value,'updated@example.test');
+  assert.equal(page.calls.filter(([p])=>p==='/auth/pending').length,when==='before'?0:1);
+  assert.equal(page.calls.filter(([p])=>p==='/auth/send').length,1);
+ }
+});

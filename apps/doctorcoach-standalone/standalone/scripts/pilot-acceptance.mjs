@@ -264,6 +264,19 @@ async function login(page,r,key,lang,section,beforeEmail){
   assert.equal(await page.evaluate(()=>window.startupSignal.aborted),true);
   assert.ok(await page.locator('#retry-signin').isHidden());
   console.log('PASS email submit during stalled startup check',lang);
+  // Return to the same address during the local Worker's resend cooldown.
+  // Keep the original synthetic code and require an explicit scoped lookup.
+  await page.locator('#switch-email').click();
+  await page.locator('#email-form input').fill(r.identities[key].email);
+  const [limited]=await Promise.all([
+   page.waitForResponse(response=>new URL(response.url()).pathname==='/auth/send'),
+   page.locator('#send-code').click()
+  ]);
+  assert.equal(limited.status(),429);
+  await page.locator('#existing-code').click();
+  await page.locator('#code-form:visible').waitFor();
+  assert.ok(await page.locator('#resend').isDisabled());
+  console.log('PASS recovered pending code during resend cooldown',lang);
  }
  const challengePresent=(await page.context().cookies(r.origin)).some(c=>c.name==='__Host-dc_challenge'&&c.secure&&c.httpOnly);assert.ok(challengePresent,'browser must retain the real secure challenge cookie');
  if(section==='history')await changedSignInField(page,lang,'code');

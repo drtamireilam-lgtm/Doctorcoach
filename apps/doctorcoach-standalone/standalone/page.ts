@@ -173,6 +173,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  logoutInterrupted:'Sign-out was not confirmed. Your account may still be open. Check your connection and try signing out again.',
  mismatch:'The signed-in account changed. Go back to sign-in to use your email.',
  check:'Check sign-in status',interrupted:'No confirmation received. Check sign-in status before trying again. This will not send another code.',
+ noActiveCode:'No active code found for this email. Wait before requesting another code.',
  pending:'A code is pending. Enter the latest code from your email.',noCode:'No active code found for this email. You can request a new one.',
  sent:'A code was sent. Check your inbox and spam folder.',failed:'The action could not be completed. Please try again.',
  invalid:'The code is incorrect, expired or already used. Try again or request a new code.',limited:'Too many attempts. Wait before requesting another code.',unavailable:'The sign-in service is temporarily unavailable. Please try again shortly.',session:'Your session expired. Sign in again to continue.',
@@ -201,6 +202,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  logoutInterrupted:'לא התקבל אישור יציאה. ייתכן שהחשבון עדיין מחובר. בדקו את החיבור ונסו לצאת שוב.',
  mismatch:'החשבון המחובר השתנה. חזרו למסך הכניסה כדי להזין את כתובת המייל שלכם.',
  check:'בדיקת מצב הכניסה',interrupted:'לא התקבל אישור. בדקו את מצב הכניסה לפני ניסיון נוסף. הבדיקה לא תשלח קוד חדש.',
+ noActiveCode:'לא נמצא קוד פעיל לכתובת הזאת. המתינו לפני בקשת קוד נוסף.',
  pending:'יש קוד פעיל. הזינו את הקוד האחרון שקיבלתם במייל.',noCode:'לא נמצא קוד פעיל לכתובת הזאת. אפשר לבקש קוד חדש.',
  sent:'הקוד נשלח. בדקו את תיבת הדואר וגם את תיקיית הספאם.',failed:'הפעולה לא הושלמה. נסו שוב.',
  invalid:'הקוד שגוי, פג תוקף או כבר נוצל. נסו שוב או בקשו קוד חדש.',limited:'בוצעו יותר מדי ניסיונות. המתינו לפני בקשת קוד נוסף.',unavailable:'שירות הכניסה אינו זמין כרגע. נסו שוב בעוד זמן קצר.',session:'תוקף הכניסה הסתיים. היכנסו שוב כדי להמשיך.',
@@ -225,6 +227,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  <button id="return-signin" hidden type="button" class="secondary" aria-describedby="message">${english?'Back to sign-in':'חזרה לכניסה'}</button>
  <p id="intro">${labels.intro}</p><section id="social-signin" aria-label="${english?'Google and Apple sign-in':'כניסה באמצעות Google ו־Apple'}"><button type="button" id="oauth-google" class="secondary" disabled aria-describedby="oauth-google-state">${oauthLabels.google}</button><small id="oauth-google-state">${oauthLabels.checking}</small><button type="button" id="oauth-apple" class="secondary" disabled aria-describedby="oauth-apple-state">${oauthLabels.apple}</button><small id="oauth-apple-state">${oauthLabels.checking}</small><p id="oauth-status" role="status" aria-live="polite"></p><p>${oauthLabels.or}</p></section>
  <form id="email-form"><label>${labels.email}<input name="email" type="email" autocomplete="email" dir="ltr" required maxlength="254"></label><button id="send-code">${labels.send}</button></form>
+ <button id="existing-code" hidden type="button" class="secondary" aria-describedby="message">${english?'Use a code I already received':'כניסה עם קוד שכבר קיבלתי'}</button>
  <form id="code-form" hidden><p id="code-message" role="status" aria-live="polite" aria-atomic="true"></p><label>${labels.code}<input name="code" aria-describedby="code-message" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" dir="ltr" required></label><button>${labels.verify}</button><button type="button" id="resend" class="secondary">${labels.resend}</button><p id="resend-state" role="timer" aria-live="off"></p><button type="button" id="switch-email" class="secondary">${labels.switchEmail}</button></form>
  <section id="account" hidden aria-labelledby="account-title"><h2 id="account-title" tabindex="-1">${labels.accountTitle}</h2><p>${labels.accountNote}</p>${isolatedStaging?'':`<h3>${labels.old}</h3><ol>${labels.steps.map(s=>`<li>${s}</li>`).join('')}</ol><button id="start">${labels.start}</button><p id="not-ready" class="notice" hidden>${labels.notReady} <a href="https://doctorcoach.dr-tamireilam.chatgpt.site/">${labels.oldApp}</a></p>`}<details${isolatedStaging?' open':''}><summary>${labels.new}</summary><p>${labels.newWarning}</p><p id="new-closed" hidden>${labels.newClosed}</p><form id="new-form" hidden><p id="registration-email" dir="ltr"></p><label><input type="checkbox" name="confirmed" required class="checkbox">${labels.newConfirm}</label><button>${labels.create}</button></form></details><button id="account-signout" class="secondary">${labels.switchEmail}</button></section>
  <section id="review" hidden aria-labelledby="review-title"><h2 id="review-title" tabindex="-1">${labels.review}</h2><dl><dt>${labels.existing}</dt><dd id="existing-email" dir="ltr"></dd><dt>${labels.destination}</dt><dd id="destination-email" dir="ltr"></dd></dl><form id="link-form"><label><input type="checkbox" name="confirmed" required class="checkbox">${labels.confirm}</label><button>${labels.link}</button></form></section><button id="restart" class="secondary" hidden>${labels.restart}</button>`}
@@ -393,7 +396,9 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  // A language switch or reload can happen before a slow status check
  // or send returns. Mark this tab as starting its own sign-in immediately.
  // Keep the address out of both URLs and browser storage.
+ const existingCode=el('existing-code');
  function beginEmailEntry(){
+  existingCode.hidden=true;
   if(incoming||recovering()||el('email-form').hidden)return;
   rememberRequest();
   setRecovery(true);
@@ -423,7 +428,35 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }
  el('email-form')?.addEventListener('submit',e=>submitField(e,'email',async value=>{
   email=value;
-  await send();
+  try{await send();}catch(error){
+   // A previous code may still be active after switching email or
+   // cancelling a slow startup check. Wait for an explicit lookup.
+   if(error.status===429&&!incoming){
+    existingCode.hidden=false;
+    existingCode.scrollIntoView({block:'nearest'});
+   }
+   throw error;
+  }
+ }));
+ existingCode?.addEventListener('click',()=>void work(async()=>{
+  const field=el('email-form').querySelector('[name=email]');
+  const requested=email.trim().toLowerCase();
+  const current=()=>!existingCode.hidden&&field.value.trim().toLowerCase()===requested;
+  if(!current()){existingCode.hidden=true;return;}
+  // Only check the selected address. Another tab may own the session.
+  const pending=await timedCall('/auth/pending',{email:requested},20000);
+  if(!current()){existingCode.hidden=true;return;}
+  if(pending?.pending===false){
+   existingCode.hidden=true;
+   feedback(labels.noActiveCode);
+   field.focus();
+   return;
+  }
+  if(!confirmedPending(pending)||pending.email!==requested||!validMarker(pending.resumeId))throw new Error();
+  existingCode.hidden=true;
+  email=requested;
+  restoreResend(pending);
+  showCode(pending.challengeContext,labels.pending,pending.resumeId);
  }));
  // Validate the full insertion. A native maxlength can silently turn a longer
  // paste into a valid prefix before this handler sees it.
