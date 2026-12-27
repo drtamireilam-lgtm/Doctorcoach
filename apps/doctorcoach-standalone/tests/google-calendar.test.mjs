@@ -586,3 +586,54 @@ test('Calendar cancellation with an absent event requires access to private even
  }
  assert.equal(g.calls.filter(c=>c.method==='DELETE').length,0);
 });
+
+for(const [kind,reminders] of [
+ ['missing',undefined],
+ ['disabled',{useDefault:false,overrides:[]}],
+ ['calendar defaults',{useDefault:true,overrides:[{method:'popup',minutes:60}]}],
+ ['email only',{useDefault:false,overrides:[{method:'email',minutes:60}]}],
+ ['wrong time',{useDefault:false,overrides:[{method:'popup',minutes:15}]}],
+ ['partial',{useDefault:false,overrides:[null,{method:'popup'}]}]
+]){
+ test('Calendar verifies the one-hour popup before confirming a booking: '+kind,async t=>{
+  const p=platform(t),g=provider(),a=await scheduled(p),id=await calendarEventId(a.id);
+  const f=async(url,init={})=>{
+   const response=await g.f(url,init);
+   if(!response.ok||!url.includes('/events'))return response;
+   if(init.method==='POST')g.events.get(id).reminders=reminders;
+   if(!init.method||init.method==='GET'){
+    return selectedEvent(await response.json(),new URL(url).searchParams.get('fields').split(','));
+   }
+   return response;
+  };
+  const {s}=await linked(p,{...g,f});
+  const receipt=()=>p.sql.prepare('SELECT synced_version,last_error_code FROM google_calendar_sync WHERE appointment_id=?').get(a.id);
+  const before=receipt().synced_version;
+  assert.equal((await s.sync(a.id)).status,'error');
+  assert.equal(receipt().last_error_code,'unverified');
+  assert.equal(receipt().synced_version,before);
+  assert.ok((await s.pendingIds()).includes(a.id));
+  assert.equal((await s.sync(a.id)).status,'synced');
+  assert.equal(receipt().synced_version,a.version);
+  assert.equal(g.events.size,1);
+  assert.equal(g.calls.filter(c=>c.method==='POST'&&c.url.includes('/events?')).length,1);
+  assert.deepEqual(g.events.get(id).reminders,{useDefault:false,overrides:[{method:'popup',minutes:60}]});
+ });
+}
+
+test('Calendar accepts a matching popup alongside other reminders and ignores reminder settings on cancellation',async t=>{
+ const p=platform(t),g=provider(),a=await scheduled(p),id=await calendarEventId(a.id);
+ const f=async(url,init={})=>{
+  const response=await g.f(url,init);
+  if(init.method==='POST'&&url.includes('/events?')){
+   g.events.get(id).reminders.overrides.unshift({method:'popup',minutes:15});
+  }
+  return response;
+ };
+ const {s}=await linked(p,{...g,f});
+ assert.equal((await s.sync(a.id)).status,'synced');
+ delete g.events.get(id).reminders;
+ await p.appointments.update(doctor,{action:'cancel',id:a.id,version:a.version});
+ assert.equal((await s.sync(a.id)).status,'synced');
+ assert.equal(g.events.size,0);
+});

@@ -73,6 +73,15 @@ function calendarVersionHeaders(event:Json){
  }
  return {'If-Match':tag};
 }
+// A confirmed time alone does not establish that the account's reminder
+// was saved. Check the requested popup on readback without relying on updated.
+function calendarReminderMatches(actual:unknown,expected:ReturnType<typeof calendarPayload>['reminders']){
+ const reminders=actual as Json|null;
+ if(!reminders||reminders.useDefault!==expected.useDefault)return false;
+ const overrides=reminders.overrides;
+ return Array.isArray(overrides)&&expected.overrides.every(wanted=>
+  overrides.some(entry=>entry?.method===wanted.method&&entry.minutes===wanted.minutes));
+}
 function calendarTimeMatches(actual:unknown,expected:{dateTime:string;timeZone:string}){
  const value=actual as {dateTime?:string;timeZone?:string}|null;
  if(typeof value?.dateTime!=='string'||value.timeZone!==expected.timeZone)return false;
@@ -146,7 +155,7 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
     if(result?.status===412)throw new TrainingError('האירוע השתנה ב־Google Calendar. בדקו אותו לפני סנכרון חוזר.',409);
     if(result&&!result.ok)throw calendarProviderError(result.status);
     if(task.operation==='upsert'&&result?.json.id!==eventId)throw new TrainingError('Google לא החזיר אישור אירוע תואם. יש לנסות שוב.',502);
-    const fields=operation==='delete'?calendarIdentityFields:calendarIdentityFields+',visibility,transparency,endTimeUnspecified,start,end';
+    const fields=operation==='delete'?calendarIdentityFields:calendarIdentityFields+',visibility,transparency,endTimeUnspecified,start,end,reminders';
     const receipt=await google(url+'?fields='+fields);
     if(receipt.ok)requireNoGuests(receipt.json,502);
     if(operation==='delete'){
@@ -169,7 +178,7 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
      // event. Omitted flags default to busy and a specified end.
      const busy=actual.transparency===undefined||actual.transparency===expected.transparency;
      const fixedEnd=actual.endTimeUnspecified===undefined||actual.endTimeUnspecified===false;
-     if(!busy||!fixedEnd||actual.status!==expected.status||
+     if(!busy||!fixedEnd||actual.status!==expected.status||!calendarReminderMatches(actual.reminders,expected.reminders)||
         !calendarTimeMatches(actual.start,expected.start)||!calendarTimeMatches(actual.end,expected.end))throw new TrainingError('שמירת האירוע והמועד טרם אומתה ב־Google. יש לנסות שוב.',502);
     }
     // A request already in transit can still finish. Never stamp its receipt
