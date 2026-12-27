@@ -344,8 +344,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   feedback(notice);tick();
  }
  let interruptedPath='';
- async function timedCall(path,body,timeout){
-  const controller=new AbortController();
+ async function timedCall(path,body,timeout,controller=new AbortController()){
   const timer=setTimeout(()=>controller.abort(),timeout);
   try{return await call(path,body,controller.signal);}
   finally{clearTimeout(timer);}
@@ -397,7 +396,10 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  // or send returns. Mark this tab as starting its own sign-in immediately.
  // Keep the address out of both URLs and browser storage.
  const existingCode=el('existing-code');
+ const sameAddress=()=>el('email-form').querySelector('[name=email]').value.trim().toLowerCase()===email.trim().toLowerCase();
  function beginEmailEntry(){
+  if(activeWork?.cancelLookup&&sameAddress())return;
+  activeWork?.cancelLookup?.();
   existingCode.hidden=true;
   if(incoming||recovering()||el('email-form').hidden)return;
   rememberRequest();
@@ -405,6 +407,10 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   el('retry-signin').hidden=true;
  }
  el('email-form')?.addEventListener('input',beginEmailEntry);
+ // Some mobile autofill flows commit with change alone.
+ el('email-form')?.addEventListener('change',()=>{
+  if(!existingCode.hidden&&!sameAddress())beginEmailEntry();
+ });
  // The browser validates the field at submit. Mobile autofill or a quick
  // edit can replace it while the cross-tab cookie lock is being acquired.
  function submitField(event,name,action){
@@ -444,7 +450,16 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   const current=()=>!existingCode.hidden&&field.value.trim().toLowerCase()===requested;
   if(!current()){existingCode.hidden=true;return;}
   // Only check the selected address. Another tab may own the session.
-  const pending=await timedCall('/auth/pending',{email:requested},20000);
+  // Only this read can be abandoned on an address edit. A late response
+  // must not change the controls, marker or challenge for the new request.
+  const task=activeWork,controller=new AbortController();
+  task.cancelLookup=()=>{
+   activeWork=null;
+   controller.abort();
+   controls();
+  };
+  const pending=await timedCall('/auth/pending',{email:requested},20000,controller);
+  if(activeWork!==task)return;
   if(!current()){existingCode.hidden=true;return;}
   if(pending?.pending===false){
    existingCode.hidden=true;

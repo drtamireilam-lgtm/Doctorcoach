@@ -1849,3 +1849,57 @@ for(const english of [false,true])test('editing the email withdraws the existing
   assert.equal(page.calls.filter(([p])=>p==='/auth/send').length,1);
  }
 });
+
+for(const english of [false,true])test('changing address during a slow existing code lookup unlocks only the new request '+(english?'EN':'HE'),async()=>{
+ for(const event of ['input','change'])for(const outcome of ['abort','late','error','limited']){
+  const first='first@example.test',second='second@example.test',storage=new Map();
+  const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}};
+  let signal,finishRead,finishSend;
+  const responses={'/auth/send':{status:429},'/auth/pending':init=>{
+   signal=init.signal;
+   return {ok:true,json:()=>new Promise((resolve,reject)=>{
+    if(outcome==='abort')signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true});
+    finishRead=()=>outcome==='error'?reject(Error('offline')):resolve({
+     pending:true,email:first,resumeId:'a'.repeat(64),challengeContext:'old',resendAt:0});
+   })};
+  }};
+  const page=await ui({english,responses,globals,search:'?fresh=1',isolatedStaging:true});
+  const node=id=>page.nodes.get(id),field=node('email-form').fields.email;
+  field.value=first;
+  await page.event('email-form','submit');
+  await page.event('existing-code');
+  assert.equal(node('send-code').disabled,true);
+  field.value=first.toUpperCase();
+  await page.event('email-form',event);
+  await page.event('email-form','submit');
+  assert.equal(signal.aborted,false);
+  assert.equal(node('existing-code').hidden,false);
+  assert.equal(node('send-code').disabled,true);
+  field.value=second;
+  await page.event('email-form',event);
+  const blocked=node('send-code').disabled;
+  if(blocked){finishRead();await flush();}
+  assert.equal(blocked,false,'the old address must not block sending for the new address');
+  assert.equal(signal.aborted,true);
+  assert.equal(node('existing-code').hidden,true);
+  responses['/auth/send']=()=>new Promise(resolve=>{
+   finishSend=()=>resolve(outcome==='limited'?{ok:false,status:429}:
+    {ok:true,json:async()=>({sent:true,challengeContext:'new',resumeId:'b'.repeat(64)})});
+  });
+  await page.event('email-form','submit');
+  if(outcome==='limited')finishSend();
+  await flush();
+  finishRead();await flush();
+  if(outcome!=='limited'){
+   assert.equal(node('send-code').disabled,true);
+   assert.equal(node('message').textContent,'');
+   finishSend();await flush();
+  }
+  assert.equal(node('existing-code').hidden,outcome!=='limited');
+  assert.equal(node('code-form').hidden,outcome==='limited');
+  assert.deepEqual([...storage.values()],outcome==='limited'?[]:['b'.repeat(64)]);
+  assert.deepEqual(page.redirects,[]);
+  assert.deepEqual(page.calls.filter(([p])=>p!=='/auth/providers'),[
+   ['/auth/send',{email:first}],['/auth/pending',{email:first}],['/auth/send',{email:second}]]);
+ }
+});
