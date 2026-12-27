@@ -90,7 +90,9 @@ function LocalReview({id,lift,name,number,history}:{id:string;lift:LiftKind;name
       setReady(available);setMessage(available?'':unavailable);
      }}/>
     <div>{message&&<p role="status">{message}</p>}
-     <div className="dc-lift-actions">
+     {/* Keep focus inside the player until click. Premature focus transfer
+         starts the app account check between mousedown and click. */}
+     <div className="dc-lift-actions" onMouseDown={event=>event.preventDefault()}>
       <button type="button" className="button secondary" onClick={()=>toggle(false)}>{history?t('חזרה להיסטוריה','Back to history'):t('חזרה לאימון','Back to workout')}</button>
       <button type="button" className="button" disabled={!ready} onClick={save}>{saved?t('החלפת הסיכום','Replace summary'):t('שמירת סיכום','Save summary')}</button>
      </div>

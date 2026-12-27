@@ -62,7 +62,15 @@ try{
   await page.screenshot({path:join(runtime,'review-'+lang+'.png')});
   const rect=await page.locator('iframe').boundingBox();
   assert.ok(rect.x>=0&&rect.x+rect.width<=width+1&&rect.height>=220,JSON.stringify(rect));
-  await save.click();await page.locator('.dc-lift-summary').waitFor();
+  // Like the authenticated application, synchronously cover the UI on
+  // window focus while checking the session. Do not interrupt a save click.
+  await page.evaluate(()=>window.addEventListener('focus',()=>{
+   const style=document.createElement('style');
+   style.textContent='body * {visibility:hidden!important;pointer-events:none!important}';
+   document.head.append(style);setTimeout(()=>style.remove(),120);
+  },{once:true}));
+  if(lang==='he')await save.tap();else await save.click();
+  await page.locator('.dc-lift-summary').waitFor();
   assert.equal(await page.getByLabel('draft').inputValue(),'107.25');
   await page.locator('#history').click();await page.locator('.dc-lift-summary summary').click();
   assert.match(await page.locator('.dc-lift-summary').textContent(),/Manual mark|סימון ידני/);
