@@ -1510,3 +1510,36 @@ for(const scale of ['rpe','rir'])test('two refreshes cannot confirm unfinished '
  const {targetRpe,actualRpe,weight,weightSource,amount,painDuring,done}=writes[0];
  assert.deepEqual([targetRpe,actualRpe,weight,weightSource,amount,painDuring,done],[7,9,101.25,'manual',8,4,true]);
 });
+
+for(const scale of ['rpe','rir'])for(const manual of [false,true])test('live '+scale+' decimal cannot replace a refreshed report, local weight '+manual,async()=>{
+ const base={done:false,weight:105,weightSource:'automatic',amount:8,actualRpe:null};
+ const item={...training.defaultPrescription('bench'),effortScale:scale,name:'Bench',sets:1,occurrenceId:'a',targetRpe:8,results:[base]};
+ const writes=[],controller={auth:'ready',busy:false,offline:true,feed:{ownerId:'owner',active:{id:'s',items:[item],before:0},history:[]},
+  patch:async value=>{writes.push(value);return null;}};
+ const render=setLine(),draw=()=>nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));
+ const field=target=>draw().find(n=>n.props?.slider&&!!n.props.target===target).props;
+ const submit=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+ if(manual)draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.onChange({target:{value:'101.25'}});
+ const prefix=scale==='rpe'?'6.':'4,';
+ for(const target of [true,false]){
+  field(target).entry.edit(prefix[0]);
+  field(target).entry.edit(prefix);
+  assert.equal(field(target).entry.value,prefix);
+  assert.equal(submit().disabled,true);
+ }
+ item.results[0]={...base,weight:95,weightSource:'manual',amount:7,actualRpe:9,done:true};
+ controller.offline=false;
+ assert.equal(field(false).entry.value,'');
+ assert.equal(field(true).disabled,true);
+ assert.equal(submit().disabled,true);
+ // The unchanged target is now locked. It must still be possible to restore it.
+ draw().find(n=>n.props?.['data-restore-effort']==='target').props.onClick();
+ assert.equal(submit().disabled,true);
+ field(false).entry.edit(scale==='rpe'?'6.5':'3,5');
+ assert.equal(submit().disabled,false);
+ assert.deepEqual(writes,[]);
+ await submit().onClick();
+ assert.equal(writes.length,1);
+ const {targetRpe,actualRpe,weight,weightSource,amount,done}=writes[0];
+ assert.deepEqual([targetRpe,actualRpe,weight,weightSource,amount,done],[8,6.5,manual?101.25:95,'manual',7,true]);
+});

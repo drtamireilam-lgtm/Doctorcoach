@@ -259,7 +259,7 @@ function useSetWeightInput(kg:number|null,unit:LoadUnit,change:(kg:number|null)=
 
 // Empty effort is optional. Keep an unfinished edit separate so it can
 // neither clear a recorded effort nor save the last valid prefix as a set.
-function useSetEffortInput(rpe:number|null|undefined,scale:EffortScale='rpe',change:(rpe:number|null,typing:boolean)=>void,interrupt:()=>void,finish?:(event?:FocusEvent<HTMLInputElement>)=>void){
+function useSetEffortInput(rpe:number|null|undefined,scale:EffortScale='rpe',change:(rpe:number|null,typing:boolean)=>void,interrupt:()=>number|null,finish?:(event?:FocusEvent<HTMLInputElement>)=>void){
   const [entry,setEntry]=useState<{raw:string;scale:EffortScale;base:typeof rpe;blocked:boolean;blurred?:boolean}|null>(null);
   // A refresh can change the saved value underneath an unfinished decimal.
   // Drop the stale digits but still require re-entry or explicit restoration.
@@ -275,8 +275,10 @@ function useSetEffortInput(rpe:number|null|undefined,scale:EffortScale='rpe',cha
       const text=normalizeSetDecimal(raw);
       const next=text?canonicalEffort(text,scale):null;
       if(text!==''&&!isRecordedRpe(next)){
-        setEntry({raw,scale,base:rpe,blocked:true});
-        interrupt();
+        // Keep partial digits in the input only. A numeric prefix in the
+        // draft can bind an older weight and rep count during refresh.
+        const base=interrupt();
+        setEntry({raw,scale,base,blocked:true});
         return;
       }
       setEntry({raw:text?raw:'',scale,base:next,blocked:false});
@@ -363,17 +365,23 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   }
   const targetInput=useSetEffortInput(draft.targetRpe,item.effortScale,
     (targetRpe,typing)=>recalculateDraft({...draft,targetRpe},incoming.enabled,false,{...review,reviewTarget:typing}),
-    ()=>editDraft(draft,true),
+    ()=>{editDraft({...draft,targetRpe:savedTarget},true);return savedTarget;},
     event=>{if(review.reviewTarget)confirmOnBlur(event,()=>recalculateDraft(draft,incoming.enabled,false,{...review,reviewTarget:false}));});
   const actualInput=useSetEffortInput(draft.actualRpe,item.effortScale,
     (actualRpe,typing)=>editActual(actualRpe,typing),
-    ()=>editDraft(draft,targetInput.blocked,true),
+    ()=>{
+      const actualRpe=saved.actualRpe??null;
+      editDraft({...draft,actualRpe},targetInput.blocked,true);
+      return actualRpe;
+    },
     event=>{if(review.reviewActual)confirmOnBlur(event,()=>editActual(draft.actualRpe??null,false));});
   // Reload drops partial digits. Explicitly restore just that field, leaving
   // any other interrupted input blocked and keeping manual draft edits.
+  const targetLocked=saved.done||controller.feed.active?.planMode==='coached';
   function restoreEffort(field:'target'|'actual'){
     const target=field==='target',input=target?targetInput:actualInput;
-    if(!input.blocked||input.value!=='')return null;
+    // A refresh can lock the target before the trainee finishes typing.
+    if(!input.blocked||(input.value!==''&&!(target&&targetLocked)))return null;
     const value=(target?savedTarget:saved.actualRpe)??null;
     const name=effortName(item.effortScale),shown=effortValue(value,item.effortScale);
     const label=english?(target?`target ${name}`:`actual ${name}`):(target?`יעד ${name}`:`${name} בפועל`);
@@ -749,7 +757,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
      aria-describedby={amountInvalid&&entryId?entryId+'-amount-error':undefined}
      onChange={e=>changeAmount(parseSetAmount(e.target.value,amountMax),true,e.target.value)} onBlur={finishAmountEdit}/></label>
     {amountInvalid&&<small id={entryId?entryId+'-amount-error':undefined} data-no-translate role="alert">{amountError}</small>}
-    {item.unit==='reps'&&<SetValueSlider label={`חזרות בסט ${index+1} · מחוון`} labelEn={`Reps set ${index+1} slider`} value={draft.amount} min={1} max={35} disabled={entryBusy} onChange={amount=>changeAmount(amount,false)}/>}</div><EffortInput slider target scale={item.effortScale} value={draft.targetRpe} entry={targetInput} onChange={targetInput.select} disabled={entryBusy||saved.done||controller.feed.active?.planMode==='coached'} ariaLabel={`${effortName(item.effortScale)} יעד בסט ${index+1} של ${item.name}`}/><EffortInput slider enterKeyHint="done" scale={item.effortScale} value={draft.actualRpe} entry={actualInput} onChange={actualInput.select} disabled={entryBusy} ariaLabel={`${effortName(item.effortScale)} בסט ${index+1} של ${item.name}`}/></div>
+    {item.unit==='reps'&&<SetValueSlider label={`חזרות בסט ${index+1} · מחוון`} labelEn={`Reps set ${index+1} slider`} value={draft.amount} min={1} max={35} disabled={entryBusy} onChange={amount=>changeAmount(amount,false)}/>}</div><EffortInput slider target scale={item.effortScale} value={draft.targetRpe} entry={targetInput} onChange={targetInput.select} disabled={entryBusy||targetLocked} ariaLabel={`${effortName(item.effortScale)} יעד בסט ${index+1} של ${item.name}`}/><EffortInput slider enterKeyHint="done" scale={item.effortScale} value={draft.actualRpe} entry={actualInput} onChange={actualInput.select} disabled={entryBusy} ariaLabel={`${effortName(item.effortScale)} בסט ${index+1} של ${item.name}`}/></div>
    {painRelevant&&painControl}
    <button className={`set-save ${saved.done&&!dirty?'saved':''}`}
     onPointerDown={e=>{if(e.isPrimary&&e.button===0)pressSave();}}
