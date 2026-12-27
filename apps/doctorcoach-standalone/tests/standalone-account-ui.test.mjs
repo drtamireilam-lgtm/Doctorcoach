@@ -1928,3 +1928,68 @@ for(const english of [false,true])for(const event of ['change','compositionend']
   assert.deepEqual(verifies(),[['/auth/verify',{code:'01234567',challengeContext:'own'}]]);
  });
 }
+
+for(const english of [false,true])for(const path of ['send','resend','replaced']){
+ test('mobile email recovery after unavailable pending check '+path+' '+(english?'EN':'HE'),async()=>{
+  const email='first@example.test',other='second@example.test',resumeId='e'.repeat(64);
+  const storage=new Map(),sessionStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  const pending={pending:true,email,resumeId,challengeContext:'first',resendAt:0};
+  const responses={'/auth/pending':pending,'/auth/send':{status:path==='replaced'?412:503}};
+  const page=await ui({english,isolatedStaging:true,search:path==='send'?'?fresh=1':'',responses,globals:{sessionStorage}});
+  const node=id=>page.nodes.get(id),field=node('email-form').fields.email;
+  if(path==='send'){
+   field.value=email;
+   await page.event('email-form','submit');
+  }else await page.event('resend');
+  assert.equal(node('retry-signin').hidden,false);
+  const start=page.calls.length;
+  responses['/auth/pending']=path==='resend'?{pending:true}:{status:503};
+  await page.event('retry-signin');
+  assert.equal(node('retry-signin').hidden,false);
+  assert.equal(node('return-signin').hidden,false);
+  assert.equal(node('return-signin').disabled,false);
+  assert.equal(node('code-form').hidden,true);
+  assert.equal(node('email-form').hidden,true);
+  if(path==='resend'){
+   responses['/auth/pending']=pending;
+   await page.event('retry-signin');
+   assert.equal(node('code-form').hidden,false);
+   assert.equal(node('return-signin').hidden,true);
+   assert.equal(node('retry-signin').hidden,true);
+   assert.deepEqual(page.calls.slice(start),Array(2).fill(['/auth/pending',{email}]));
+  }else{
+   await page.event('return-signin');
+   assert.equal(field.value,'');
+   assert.equal(node('email-form').hidden,false);
+   assert.equal(node('return-signin').hidden,true);
+   assert.equal(node('retry-signin').hidden,true);
+   assert.equal(storage.size,0);
+   assert.equal(new URLSearchParams(page.location.search).get('fresh'),'1');
+   assert.deepEqual(page.calls.slice(start),[['/auth/pending',{email}]]);
+   field.value=other;
+   responses['/auth/send']={sent:true,challengeContext:'second',resumeId:'b'.repeat(64)};
+   await page.event('email-form','submit');
+   assert.deepEqual(page.calls.slice(start+1),[['/auth/send',{email:other}]]);
+   assert.equal(node('code-form').hidden,false);
+  }
+  assert.deepEqual(page.redirects,[]);
+ });
+}
+
+for(const path of ['verify','link'])test('unavailable code check keeps '+path+' recovery scoped',async()=>{
+ const responses={'/auth/send':path==='link'?{status:503}:{sent:true,challengeContext:'first',resumeId:'a'.repeat(64)},'/auth/verify':{status:503}};
+ const page=await ui({incoming:path==='link'?'test-proof':'',responses});
+ await page.event('email-form','submit');
+ if(path==='verify'){
+  page.nodes.get('code-form').fields.code.value='123456';
+  await page.event('code-form','submit');
+ }
+ const before=page.calls.length;
+ responses['/auth/pending']={status:503};
+ await page.event('retry-signin');
+ assert.deepEqual(page.calls.slice(before).map(([p])=>p),['/auth/pending']);
+ assert.equal(page.nodes.get('retry-signin').hidden,false);
+ assert.equal(page.nodes.get('return-signin').hidden,true);
+ assert.equal(page.nodes.get('email-form').hidden,true);
+ assert.deepEqual(page.redirects,[]);
+});

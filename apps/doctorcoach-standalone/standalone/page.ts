@@ -784,7 +784,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   if(!interruptedPath&&recovering()){await resumeCode();return;}
   if(!interruptedPath&&new URLSearchParams(location.search).get('panel')==='1'){await resumeAccount();return;}
   const retry=el('retry-signin');
-  retry.hidden=true;
+  retry.hidden=el('return-signin').hidden=true;
   const controller=new AbortController();
   // Bound both startup reads, including the response bodies. Never replay a sign-in action.
   const timer=setTimeout(()=>controller.abort(),20000);
@@ -835,6 +835,9 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    if(activeWork!==task)return;
    // A retry of the initial read would now clear the user's entry.
    if(!action&&recovering())return;
+   // If the pending-code check is also unavailable, allow an explicit
+   // local restart. An uncertain verification or link must still be resolved.
+   if(pendingOnly&&!incoming)el('return-signin').hidden=false;
    retry.hidden=false;
    retry.scrollIntoView({block:'center'});
    throw error;
