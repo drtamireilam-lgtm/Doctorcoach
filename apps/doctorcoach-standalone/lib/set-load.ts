@@ -168,7 +168,7 @@ export function reconcileManualLoad<T extends SetResult>(saved:SetResult,draft:T
 
 /** Merge server acknowledgement without losing locally edited fields. */
 export function mergeSetDraft(old:SetResult&{targetRpe:number|null},fresh:SetResult&{targetRpe:number|null},draft:SetResult&{targetRpe:number|null},reviewActual=false,
- recovery?:{record:CachedSetDraft;context:SetDraftContext}){
+ recovery?:{record:CachedSetDraft;context:SetDraftContext;incompleteEffort?:CachedSetDraft['incompleteEffort']}){
  // A server refresh may agree with only part of an outstanding edit.
  // Comparing the form to that intermediate row would lose the matching
  // fields on the next refresh. Reuse reload's per-field edit history only
@@ -178,7 +178,9 @@ export function mergeSetDraft(old:SetResult&{targetRpe:number|null},fresh:SetRes
  if(recovery){
   const {record,context}=recovery;
   const previous=draftRecovery(record,context,old);
-  if((previous==='restore'||previous==='conflict')&&!record.incompleteEffort&&
+  // Incomplete entries store server values in place of partial digits.
+  // Only reuse them while the form still requires the same re-entry.
+  if((previous==='restore'||previous==='conflict')&&record.incompleteEffort===recovery.incompleteEffort&&
      reviewActual===(record.reviewActual??false)&&
      sameDraftFields(draft,recoveredSetFields(record,old))){
    const fields=recoveredSetFields(record,fresh);

@@ -17,7 +17,7 @@ import {painContextForSession} from '../lib/anatomy-pain-context';
 import {ExerciseAnatomyLinks} from './exercise-anatomy-links';
 import {RestPrescription} from './rest-prescription';
 import {SessionFlexibility,SessionPrescription} from './session-flexibility';
-import {affectsNextLoadPreview,draftRecovery,draftWeightChanged,needsLoadInputReview,recoveredSetFields,type SetDraftReview} from '../lib/workout-drafts';
+import {affectsNextLoadPreview,draftRecovery,draftWeightChanged,needsLoadInputReview,recoveredSetFields,type IncompleteEffort,type SetDraftReview} from '../lib/workout-drafts';
 import {setAutosaveAction} from '../lib/set-autosave';
 import {RetrospectiveWorkout} from './retrospective-workout';
 import {recordedWorkoutDuration} from '../lib/retrospective-display';
@@ -261,8 +261,11 @@ function useSetWeightInput(kg:number|null,unit:LoadUnit,change:(kg:number|null)=
 // neither clear a recorded effort nor save the last valid prefix as a set.
 function useSetEffortInput(rpe:number|null|undefined,scale:EffortScale='rpe',change:(rpe:number|null,typing:boolean)=>void,interrupt:()=>void,finish?:(event?:FocusEvent<HTMLInputElement>)=>void){
   const [entry,setEntry]=useState<{raw:string;scale:EffortScale;base:typeof rpe;blocked:boolean;blurred?:boolean}|null>(null);
-  const current=entry?.scale===scale&&entry.base===rpe?entry:null;
-  if(entry&&!current)setEntry(null);
+  // A refresh can change the saved value underneath an unfinished decimal.
+  // Drop the stale digits but still require re-entry or explicit restoration.
+  const current=entry?.scale===scale&&entry.base===rpe?entry:
+    entry?.blocked?{raw:'',scale,base:rpe,blocked:true,blurred:true}:null;
+  if(entry!==current)setEntry(current);
   const blocked=!!current?.blocked;
   return {
     blocked,editing:current!==null,
@@ -320,7 +323,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const fresh={...saved,targetRpe:savedTarget};
   const [base,setBase]=useState(fresh);
   const [edits,setDraft]=useState(fresh);
-  const [review,setReview]=useState<SetDraftReview & {inputsChecked?:boolean}>({});
+  const [review,setReview]=useState<SetDraftReview & {inputsChecked?:boolean;incompleteEffort?:IncompleteEffort}>({});
   // Reconcile before committing effects. A slow paint after removing a queued
   // result must never arm autosave with that result's discarded fields.
   const changed=(value:typeof fresh)=>draftWeightChanged(saved,value)||value.amount!==saved.amount||
@@ -328,7 +331,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const refresh=base.done!==saved.done||changed(base);
   const recovered=controller.recoverSetDraft?.(item,index);
   const recovery=refresh&&recovered&&active&&controller.feed.ownerId?{
-    record:recovered,context:{ownerId:controller.feed.ownerId,sessionId:active.id,
+    record:recovered,incompleteEffort:review.incompleteEffort,context:{ownerId:controller.feed.ownerId,sessionId:active.id,
       exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:index}
   }:undefined;
   const draft=refresh?mergeSetDraft(base,fresh,edits,review.reviewActual,recovery):edits;
@@ -416,11 +419,11 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
       reviewAmount:checks.reviewAmount&&needsLoadInputReview(fresh,next,'amount'),
       reviewActual:!actualBlocked&&checks.reviewActual&&((next.actualRpe??null)!==(saved.actualRpe??null)||needsLoadCheck(next))
     };
-    setReview(pending);
     // A blank during replacement is unconfirmed until blur. On interruption
     // require re-entry rather than autosaving a weight held by the old effort.
     const incompleteActual=actualBlocked||(pending.reviewActual&&needsLoadCheck(next));
     const incomplete=targetBlocked?(incompleteActual?'both':'target'):incompleteActual?'actual':undefined;
+    setReview({...pending,incompleteEffort:incomplete});
     const cached=controller.recoverSetDraft?.(item,index),ownerId=controller.feed.ownerId;
     const conflict=!!cached&&!!active&&!!ownerId&&(recoveryConflict.current||draftRecovery(cached,{ownerId,sessionId:active.id,exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:index},{...saved,targetRpe:savedTarget})==='conflict');
     recoveryConflict.current=conflict;autosaveBlocked.current=conflict;autosaveAttempt.current='';setDraft(next);setAutosaveFailure(conflict?'recovered-conflict':'');
@@ -601,6 +604,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
         const fields=recoveredSetFields(recovered,fresh);
         typingAmount.current=false;setAmountText('');
         setReview({
+          incompleteEffort:recovered.incompleteEffort,
           reviewTarget:recovered.reviewTarget===true&&!saved.done&&needsLoadInputReview(fresh,fields,'targetRpe'),
           reviewWeight:recovered.reviewWeight===true&&draftWeightChanged(saved,fields),
           reviewAmount:recovered.reviewAmount===true&&needsLoadInputReview(fresh,fields,'amount'),

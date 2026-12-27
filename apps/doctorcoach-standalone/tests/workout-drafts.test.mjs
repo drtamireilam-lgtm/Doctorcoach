@@ -646,3 +646,23 @@ test('a paused RPE keeps independent edits without taking ownership of a newer r
  }
  assert.equal(mergeSetDraft(partial,fresh,{...local,painDuring:2},true,{record,context}).painDuring,2);
 });
+
+for(const incompleteEffort of ['actual','target','both'])test('an unfinished '+incompleteEffort+' retains independent edits across consecutive refreshes',async()=>{
+ const {mergeSetDraft}=await import('../lib/set-load.ts');
+ const base={...saved,weight:105,weightSource:'automatic',painDuring:0};
+ const local={...base,weight:101.25,weightSource:'manual',amount:8,painDuring:4};
+ const record=api.makeWorkoutDraft(context,base,local,undefined,false,incompleteEffort);
+ const recovery={record,context,incompleteEffort};
+ const partial={...local,amount:base.amount};
+ const fresh={...base,amount:7,weight:95,actualRpe:9,targetRpe:7};
+ const first=mergeSetDraft(base,partial,local,false,recovery);
+ const merged=mergeSetDraft(partial,fresh,first,false,recovery);
+ assert.deepEqual(api.setDraftFields(merged),api.recoveredSetFields(record,fresh));
+ assert.deepEqual([merged.weight,merged.weightSource,merged.amount,merged.painDuring,merged.actualRpe,merged.targetRpe],[101.25,'manual',8,4,9,7]);
+ assert.equal(api.draftRecovery(record,context,merged),'conflict');
+ // An unrelated record, a newer edit or an already resolved input cannot reclaim the old fields.
+ for(const other of [{...recovery,context:{...context,sessionId:'other'}},{record,context}]){
+  assert.deepEqual(mergeSetDraft(partial,fresh,first,false,other),mergeSetDraft(partial,fresh,first));
+ }
+ assert.equal(mergeSetDraft(partial,fresh,{...first,weight:98},false,recovery).weight,98);
+});

@@ -1475,3 +1475,38 @@ test('only repetition sets with external total load offer or request automatic a
   assert.equal(writes[0].actualRpe,6);
  }
 });
+
+for(const scale of ['rpe','rir'])test('two refreshes cannot confirm unfinished '+scale+' or lose a manual load and pain',async()=>{
+ const base={done:false,weight:105,weightSource:'automatic',amount:10,targetRpe:8,actualRpe:null,painDuring:0};
+ const item={...training.defaultPrescription('bench'),effortScale:scale,name:'Bench',sets:1,occurrenceId:'a',targetRpe:8,results:[base]};
+ const ctx={ownerId:'owner',sessionId:'s',exerciseId:item.exerciseId,occurrenceId:'a',setIndex:0};
+ const local={...base,weight:101.25,weightSource:'manual',amount:8,painDuring:4};
+ const recovered=drafts.makeWorkoutDraft(ctx,base,local,undefined,false,'both');
+ const writes=[],controller={auth:'ready',busy:false,offline:true,feed:{ownerId:'owner',active:{id:'s',items:[item],before:0},history:[]},
+  recoverSetDraft:()=>recovered,patch:async value=>{writes.push(value);return null;}};
+ const render=setLine({effects:true});
+ const draw=()=>{const controls=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+ const restore=field=>draw().find(n=>n.props?.['data-restore-effort']===field)?.props;
+ const submit=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+ draw();await Promise.resolve();
+ assert.equal(submit().disabled,true);
+ // The server first matches two edits, then changes both scores and the load.
+ item.results[0]={...local,amount:10};
+ controller.offline=false;
+ draw();await Promise.resolve();
+ item.targetRpe=7;
+ item.results[0]={...base,weight:95,amount:7,actualRpe:9,targetRpe:7};
+ draw();await Promise.resolve();
+ assert.equal(submit().disabled,true);
+ assert.match(restore('target').children,new RegExp(scale+' '+effort.effortValue(7,scale),'i'));
+ restore('target').onClick();
+ assert.equal(submit().disabled,true);
+ assert.match(restore('actual').children,new RegExp(scale+' בפועל '+effort.effortValue(9,scale),'i'));
+ restore('actual').onClick();
+ assert.equal(submit().disabled,false);
+ assert.deepEqual(writes,[]);
+ await submit().onClick();
+ assert.equal(writes.length,1);
+ const {targetRpe,actualRpe,weight,weightSource,amount,painDuring,done}=writes[0];
+ assert.deepEqual([targetRpe,actualRpe,weight,weightSource,amount,painDuring,done],[7,9,101.25,'manual',8,4,true]);
+});
