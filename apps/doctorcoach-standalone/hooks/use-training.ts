@@ -304,11 +304,23 @@ export function useTraining() {
       };
       // The online event may arrive before the first GET rejects, when there
       // is no active workout yet to trigger offline recovery. Retry only the read.
-      const {program:p,feed:rawFeed,logs,favorites:loadedFavorites}=await read().catch(error=>{
+      let bootstrap=await read().catch(error=>{
         if(!(error instanceof ApiError)||error.status!==0||!reconnectedSince(beforeRead))throw error;
         return read();
       });
       if(sequence!==refreshSequence.current)return false;
+      // A reconnect can return an earlier revision even after a successful
+      // PATCH cleared the queue. Recheck once before reconciling any edits.
+      const known=currentServer.current;
+      const older=(feed:TrainingFeed)=>known.ownerId===feed.ownerId&&known.session!=null&&feed.active!=null&&
+        known.session.id===feed.active.id&&feed.active.version<known.session.version;
+      if(older(bootstrap.feed)){
+        if(workoutPaused(known.session,bootstrap.program.access))throw unconfirmedWorkout();
+        bootstrap=await read();
+        if(sequence!==refreshSequence.current)return false;
+        if(older(bootstrap.feed))throw unconfirmedWorkout();
+      }
+      const {program:p,feed:rawFeed,logs,favorites:loadedFavorites}=bootstrap;
       identityChecked=true;
       if(currentServer.current.ownerId&&currentServer.current.ownerId!==rawFeed.ownerId)clearAccount();
       if(rawFeed.active&&(!hasWorkoutRows(rawFeed.active)||rawFeed.active.status!=='active'))throw unconfirmedWorkout();

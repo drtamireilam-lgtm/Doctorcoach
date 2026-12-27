@@ -3380,3 +3380,59 @@ test('a stale matching bootstrap cannot erase an unsubmitted RPE draft after res
  assert.equal(restored().recoverSetDraft(item,0),undefined);
  assert.equal(removals,1);
 });
+
+for(const recovery of ['fresh','still stale','signed out','new workout','paused']){
+ test('an older active workout cannot replace an acknowledged RPE and manual load on refresh: '+recovery,async t=>{
+  const s=await server(t),storage=device(),send=s.fetch;
+  let previous,reads=0;
+  s.fetch=async(url,init)=>{
+   const response=await send(url,init);
+   if(!previous||url!=='/api/training/bootstrap')return response;
+   reads++;
+   if(recovery==='paused'){
+    const data=await response.json();
+    data.program.access.canStart=false;
+    return Response.json({...data,feed:previous});
+   }
+   if(reads===1||recovery==='still stale')return Response.json({...await response.json(),feed:previous});
+   if(recovery==='signed out')return Response.json({error:'signed out'},{status:401});
+   if(recovery==='new workout'){
+    const feed=structuredClone(previous);
+    feed.active.id='different-session';
+    return Response.json({...await response.json(),feed});
+   }
+   return response;
+  };
+  const view=mount(s,storage);
+  assert.ok(await view().refresh());
+  const easy={...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5};
+  assert.ok(await view().patch(easy));
+  const first=await s.f.training.feed(client.userId);
+  assert.ok(await view().patch({...easy,actualRpe:9}));
+  assert.ok(await view().patch({...action(1,96.375),actualRpe:null,done:false}));
+  const confirmed=view().feed.active,before=s.state.writes;
+  const [a,b]=confirmed.items[0].results;
+  assert.deepEqual([a.actualRpe,b.weight,b.weightSource],[9,96.375,'manual']);
+  previous=first;
+  const refreshed=await view().refresh();
+  if(recovery==='signed out'){
+   assert.equal(view().auth,'required');
+   assert.equal(view().feed.active,null);
+  }else if(recovery==='new workout'){
+   assert.equal(view().feed.active.id,'different-session');
+  }else{
+   assert.equal(view().feed.active.version,confirmed.version);
+   assert.deepEqual(view().feed.active.items,confirmed.items);
+   if(recovery==='still stale'||recovery==='paused'){
+    assert.equal(view().auth,'error');
+    previous=null;
+    assert.ok(await view().refresh());
+   }
+   assert.equal(view().auth,'ready');
+  }
+  assert.equal(refreshed,recovery==='fresh'||recovery==='new workout');
+  assert.equal(reads,recovery==='paused'?1:2);
+  assert.equal(s.state.writes,before);
+  assert.equal(storage.records.size,0);
+ });
+}
