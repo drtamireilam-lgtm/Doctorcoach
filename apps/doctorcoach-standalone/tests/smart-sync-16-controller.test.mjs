@@ -2179,7 +2179,7 @@ for(const variant of ['stale','wrong session','missing items','wrong RPE','autos
  });
 }
 
-for(const variant of ['replay','replay conflict','invalid version','empty workout','missing exercise','duplicate occurrence','missing result','direct','direct conflict','bootstrap']){
+for(const variant of ['replay','replay conflict','invalid version','empty workout','missing exercise','duplicate occurrence','missing result','missing weight','direct missing amount','bad effort','bad pain','bad count','direct','direct conflict','bootstrap']){
  test('partial workout cannot acknowledge a set or advance the queue: '+variant,async t=>{
   const extra=['missing exercise','duplicate occurrence'].includes(variant)?{...training.defaultPrescription('goblet'),occurrenceId:'extra'}:undefined;
   const s=await server(t,8,extra),storage=device(),send=s.fetch;
@@ -2204,6 +2204,11 @@ for(const variant of ['replay','replay conflict','invalid version','empty workou
     session.items=[saved,structuredClone(saved)];
    }
    else if(variant==='missing result')session.items[0].results[2]=null;
+   else if(variant==='missing weight')delete session.items[0].results[2].weight;
+   else if(variant==='direct missing amount')delete session.items[0].results[2].amount;
+   else if(variant==='bad effort')session.items[0].results[2].actualRpe=7.25;
+   else if(variant==='bad pain')session.items[0].results[2].painDuring='0';
+   else if(variant==='bad count')session.items[0].results[2].amount=101;
    else session.items[0].results.pop();
    return Response.json({session},{status:variant.endsWith('conflict')?409:200});
   };

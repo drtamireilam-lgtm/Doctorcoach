@@ -1,4 +1,4 @@
-import {completion,trendSourceForCorrection,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
+import {unitMax,completion,trendSourceForCorrection,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
 import {cachedSetKey,setDraftFields,sameDraftFields,type SetDraftContext,type SetDraftFields} from './workout-drafts.ts';
 // Keep the queue check, HTTP write and acknowledgement together across tabs.
 // Do not wait and run a captured edit against a potentially finished workout.
@@ -518,7 +518,13 @@ export function hasWorkoutRows(session:TrainingSession,previous?:TrainingSession
    if(!key||occurrences.has(key))return false;
    occurrences.add(key);
    return item.cardio?item.results.length===0:
-    item.sets>0&&item.results.length===item.sets&&item.results.every(row=>typeof row?.done==='boolean');
+    item.sets>0&&item.results.length===item.sets&&item.results.every((row,index)=>{
+     // Keep explicit blanks for unfinished rows. Draft normalization would
+     // turn a missing weight or amount into null and conceal a partial reply.
+     return !!row&&(row.amount===null||row.amount<=unitMax[item.unit])&&validSnapshot({
+      ...row,actualRpe:row.actualRpe??null,painDuring:row.painDuring??null,targetRpe:targetRpeForSet(item,index)
+     },true);
+    });
   });
 }
 export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|null,history:readonly TrainingSession[],entries:readonly QueuedSet[],write:(payload:ReturnType<typeof queuedSetPayload>,confirmed:TrainingSession,entry:QueuedSet)=>Promise<TrainingSession>,ack:(q:QueuedSet)=>Promise<boolean>,canContinue:()=>boolean=()=>true):Promise<SyncResult>{
@@ -527,6 +533,7 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
  const established=new Map<string,number>();
  // Keep global replay order for acknowledgements and conflicts. A different
  // workout cannot advance this session's version or count as a prior set.
+ if(active&&!hasWorkoutRows(active))return {session:null,remaining:ordered,acknowledged,conflicts:ordered,error:new Error('Incomplete active workout')};
  const batch=active?workoutBatch(owner,active,ordered):[];
  const receipts:QueuedSet[]=[];
  const mixed=mixedLoadCandidates(owner,active,batch);
@@ -535,7 +542,10 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
  let confirmedWrites=0;
  for(const q of ordered){
   if(!canContinue()||error){remaining.push(q);continue;}
-  const candidate=q.sessionId===session?.id?session:history.find(s=>s.id===q.sessionId)??null,match=matchQueuedSet(q,owner,candidate,candidate===session?established.get(q.occurrenceId):undefined);
+  const candidate=q.sessionId===session?.id?session:history.find(s=>s.id===q.sessionId)??null;
+  // Closed workouts can acknowledge a lost write, but only from a complete snapshot.
+  const match=candidate&&candidate!==session&&!hasWorkoutRows(candidate)?'conflict':
+   matchQueuedSet(q,owner,candidate,candidate===session?established.get(q.occurrenceId):undefined);
   if(match==='conflict'){remaining.push(q);conflicts.push(q);continue;}
   try{
    if(match==='pending'){

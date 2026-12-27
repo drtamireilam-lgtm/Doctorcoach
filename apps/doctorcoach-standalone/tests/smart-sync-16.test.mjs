@@ -4,7 +4,7 @@ import {nextSetLoad} from '../lib/set-load.ts';
 import {duringPain} from '../lib/workout-context.ts';
 import {parseSetDictation} from '../lib/set-dictation.ts';
 import {defaultPrescription,updateSet,targetRpeForSet} from '../lib/training.ts';
-import {queuedSetUnits,serverSetForQueue,prepareQueuedSet,matchQueuedSet,queuedSetPayload,localQueueMatch,localWorkoutView,reconcileWorkoutQueue,validQueuedSet} from '../lib/workout-sync.ts';
+import {hasWorkoutRows,queuedSetUnits,serverSetForQueue,prepareQueuedSet,matchQueuedSet,queuedSetPayload,localQueueMatch,localWorkoutView,reconcileWorkoutQueue,validQueuedSet} from '../lib/workout-sync.ts';
 const item={...defaultPrescription('bench'),occurrenceId:'slot',name:'Synthetic',sets:3,results:Array.from({length:3},()=>({done:false,amount:8,weight:20,actualRpe:null}))};
 const session={id:'session',status:'active',planMode:'self',programId:null,items:[item],before:0,after:null,version:1,plannedSets:3,completedSets:0,startedAt:'2026-12-02T10:00:00Z',finishedAt:null};
 const action=(i=0,patch={})=>({action:'set',exerciseId:'bench',occurrenceId:'slot',setIndex:i,done:true,amount:8,weight:30,actualRpe:7,weightSource:'manual',targetRpe:targetRpeForSet(item,i),...patch});
@@ -1351,3 +1351,58 @@ for(const variant of ['old report','old base','old history','missing version']){
   assert.deepEqual([row.weight,row.weightSource,row.actualRpe,row.painDuring],[96.375,'manual',6,2]);
  });
 }
+
+test('a partial history receipt cannot retire a queued correction until the complete workout arrives',async()=>{
+ const original=apply(session,action(0,{weight:100,actualRpe:9}));
+ const corrected=action(0,{weight:96.375,actualRpe:6});
+ const entry=prepareQueuedSet('owner',original,corrected);
+ const saved=apply(original,corrected);
+ const closed={...saved,status:'completed'};
+ const partial=structuredClone(closed);
+ delete partial.items[0].results[2].weight;
+ const acks=[];
+ const reconcile=(snapshot,queue)=>reconcileWorkoutQueue('owner',null,[snapshot],queue,
+  async()=>assert.fail('never write to history'),async row=>{acks.push(row.revision);return true;});
+ const held=await reconcile(partial,[entry]);
+ assert.deepEqual(acks,[]);
+ assert.deepEqual(held.remaining,[entry]);
+ assert.deepEqual(held.conflicts,[entry]);
+ const confirmed=await reconcile(closed,held.remaining);
+ assert.deepEqual(confirmed.remaining,[]);
+ assert.deepEqual(acks,[entry.revision]);
+});
+
+test('workout snapshot distinguishes explicit blanks from missing fields and respects timed units',()=>{
+ const view=structuredClone(session);
+ const exercise=view.items[0];
+ exercise.results[0]={done:false,amount:null,weight:null};
+ exercise.results[1]={done:false,amount:8,weight:0};
+ assert.equal(hasWorkoutRows(view),true);
+ exercise.unit='seconds';
+ exercise.results[2].amount=3600;
+ assert.equal(hasWorkoutRows(view),true);
+ exercise.results[2].amount=3601;
+ assert.equal(hasWorkoutRows(view),false);
+});
+
+test('reconnect waits for a complete active workout before writing an offline effort correction',async()=>{
+ const original=apply(session,action(0,{weight:100,actualRpe:9}));
+ const current=apply(original,action(1,{done:false,weight:97.125,actualRpe:null}));
+ const entry=prepareQueuedSet('owner',current,action(0,{weight:100,actualRpe:6,autoNextLoad:true,step:0}));
+ const partial=structuredClone(current);
+ delete partial.items[0].results[1].amount;
+ const writes=[],acks=[];
+ const replay=(snapshot,queue)=>reconcileWorkoutQueue('owner',snapshot,[],queue,async p=>{
+  writes.push(p);return apply(current,p);
+ },async row=>{acks.push(row.revision);return true;});
+ const held=await replay(partial,[entry]);
+ assert.deepEqual(writes,[]);
+ assert.deepEqual(acks,[]);
+ assert.deepEqual(held.remaining,[entry]);
+ const confirmed=await replay(current,held.remaining);
+ assert.deepEqual(acks,[entry.revision]);
+ assert.equal(writes.length,1);
+ assert.equal(writes[0].autoNextLoad,false);
+ const [first,second]=confirmed.session.items[0].results;
+ assert.deepEqual([first.actualRpe,second.weight,second.weightSource],[6,97.125,'manual']);
+});
