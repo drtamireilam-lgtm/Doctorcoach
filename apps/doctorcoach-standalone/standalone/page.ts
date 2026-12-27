@@ -246,12 +246,12 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   resendAt=resendClock()+Math.max(0,Math.min(60000,delay));
  }
  function controls(){
-  const locked=!!activeWork;
+  const locked=!!activeWork,signInLocked=locked&&!activeWork.cancelRead;
   document.querySelectorAll('button').forEach(b=>b.disabled=locked);
-  if(el('send-code'))el('send-code').disabled=locked&&!activeWork.cancelRead;
+  if(el('send-code'))el('send-code').disabled=signInLocked;
   if(el('resend'))el('resend').disabled=locked||resendClock()<resendAt;
   if(el('start'))el('start').disabled=locked||!linkingReady;
-  for(const provider of ['google','apple'])if(el('oauth-'+provider))el('oauth-'+provider).disabled=locked||!oauthProviders[provider];
+  for(const provider of ['google','apple'])if(el('oauth-'+provider))el('oauth-'+provider).disabled=signInLocked||!oauthProviders[provider];
  }
  function tick(){
   const seconds=Math.ceil((resendAt-resendClock())/1000);
@@ -275,7 +275,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    feedback(e.status===429?labels.limited:e.status===503?labels.unavailable:e.path?.includes('/auth/link')?labels.proofError:e.path==='/auth/verify'?labels.invalid:e.status===401?labels.session:labels.failed);
    if(e.path?.includes('/auth/link')||(e.status===401&&e.path!=='/auth/verify')){if(el('restart'))el('restart').hidden=false;}
   }finally{
-   // A cancelled read must never unlock the send that replaced it.
+   // A cancelled read must never unlock the sign-in that replaced it.
    if(activeWork===task){activeWork=null;controls();}
   }
  }
@@ -509,6 +509,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }
  for(const provider of ['google','apple'])el('oauth-'+provider)?.addEventListener('click',()=>{
   if(!oauthProviders[provider])return;
+  activeWork?.cancelRead?.();
   void cookieWork(async release=>{
    const status=el('oauth-status');
    status.textContent='';
@@ -789,7 +790,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   // Bound both startup reads, including the response bodies. Never replay a sign-in action.
   const timer=setTimeout(()=>controller.abort(),20000);
   const action=interruptedPath;
-  // Only an ordinary startup read can yield to explicit email submit.
+  // Only an ordinary startup read can yield to explicit email or provider sign-in.
   // Leave verification, recovery, linking and all cookie writes serialized.
   const task=activeWork;
   if(!action&&!incoming){

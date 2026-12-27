@@ -212,7 +212,8 @@ for(const stalled of ['/auth/status','/auth/pending'])test('stalled '+stalled+' 
   return stalled==='/auth/status'?wait():{ok:true,json:wait};
  };
  const f=await ui({responses,globals,isolatedStaging:true});
- assert.equal(f.nodes.get('oauth-google').disabled,true);
+ assert.equal(f.nodes.get('oauth-google').disabled,false);
+ assert.equal(f.nodes.get('oauth-apple').disabled,true);
  assert.equal(timers.size,1);
  const [[expire,ms]]=timers;
  assert.ok(ms>0&&ms<=20000);
@@ -1713,7 +1714,7 @@ for(const english of [false,true])for(const path of ['/auth/status','/auth/pendi
    field.value=email;
    if(!retry)form.listeners.input({target:field});
    assert.equal(signal.aborted,false);
-   assert.equal(node('oauth-google').disabled,true);
+   assert.equal(node('oauth-google').disabled,false);
    assert.equal(node('send-code').disabled,false);
    const send=()=>page.event('email-form','submit');
    const requests=()=>page.calls.filter(([p])=>p==='/auth/send');
@@ -1753,17 +1754,56 @@ for(const english of [false,true])test('late signed-out status cannot start a se
  assert.deepEqual(page.redirects,['/#program']);
 });
 
-test('email submit cannot interrupt a scoped recheck or an account link',async()=>{
+for(const english of [false,true])for(const provider of ['google','apple']){
+ test(provider+' sign-in takes priority over slow startup in '+(english?'EN':'HE'),async t=>{
+  const path=provider==='google'?'/auth/status':'/auth/pending';
+  const other=provider==='google'?'apple':'google',url='https://auth.example.test/'+provider;
+  let signal,finishRead,finishStart;
+  const responses={
+   '/auth/providers':{[provider]:true},
+   [path]:init=>{
+    signal=init.signal;
+    // The response can still arrive after abort on a slow connection.
+    const wait=()=>new Promise(resolve=>{finishRead=()=>resolve(path==='/auth/status'?
+     {ok:true,json:async()=>({authenticated:true,linked:true,email:'old@example.test'})}:
+     {pending:true,challengeContext:'old',email:'old@example.test',resendAt:0});});
+    return path==='/auth/status'?wait():{ok:true,json:wait};
+   },
+   '/auth/oauth/start':()=>new Promise(resolve=>{finishStart=()=>resolve({ok:true,json:async()=>({url})});})
+  };
+  t.after(()=>{finishRead?.();finishStart?.();});
+  const page=await ui({english,responses,isolatedStaging:true}),node=id=>page.nodes.get(id);
+  assert.equal(node('oauth-'+other).disabled,true);
+  await page.event('oauth-'+other);
+  assert.equal(signal.aborted,false);
+  assert.equal(node('oauth-'+provider).disabled,false);
+  const start=page.calls.length;
+  await Promise.all([page.event('oauth-'+provider),page.event('oauth-'+provider)]);
+  assert.equal(signal.aborted,true);
+  finishRead();await flush();
+  assert.equal(node('oauth-'+provider).disabled,true);
+  assert.equal(node('send-code').disabled,true);
+  assert.equal(node('code-form').hidden,true);
+  assert.deepEqual(page.redirects,[]);
+  assert.deepEqual(page.calls.slice(start),[['/auth/oauth/start',{provider,returnTo:'/#program',english}]]);
+  finishStart();await flush();
+  assert.deepEqual(page.redirects,[url]);
+ });
+}
+
+test('email and provider sign-in cannot interrupt a scoped recheck or an account link',async()=>{
  for(const linking of [false,true]){
   let finish,signal;
-  const responses={'/auth/status':init=>new Promise(resolve=>{signal=init.signal;finish=()=>resolve({ok:false,status:401});})};
+  const responses={'/auth/providers':{google:true},'/auth/status':init=>new Promise(resolve=>{signal=init.signal;finish=()=>resolve({ok:false,status:401});})};
   const page=await ui({incoming:linking?'test-proof':'',search:linking?'':'?panel=1',
    globals:{sessionStorage:{getItem:()=> 'a'.repeat(64)}},responses});
   assert.equal(page.nodes.get('send-code').disabled,true);
+  assert.equal(page.nodes.get('oauth-google').disabled,true);
+  await page.event('oauth-google');
   await page.event('email-form','submit');
   assert.equal(signal.aborted,false);
   finish();await flush();
-  assert.equal(page.calls.some(([p])=>p==='/auth/send'),false);
+  assert.equal(page.calls.some(([p])=>p==='/auth/send'||p==='/auth/oauth/start'),false);
  }
 });
 
