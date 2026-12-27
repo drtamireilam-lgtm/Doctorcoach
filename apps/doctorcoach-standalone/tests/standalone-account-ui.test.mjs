@@ -1620,20 +1620,23 @@ for(const english of [false,true])for(const retry of [false,true]){
  });
 }
 
-for(const english of [false,true])for(const stage of ['typing','sending']){
+for(const english of [false,true])for(const stage of ['typing','change-only autofill','sending']){
  test('mobile email '+stage+' prevents shared account restoration on language change and reload '+(english?'EN':'HE'),async()=>{
   const storage=new Map([['dc-email-resume-v1','a'.repeat(64)]]);
   const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}};
   let finish;
   const wait=()=>new Promise(resolve=>{finish=body=>resolve({ok:true,json:async()=>body});});
   const other={authenticated:true,linked:true,email:'other@example.test'};
-  const responses=stage==='typing'?{'/auth/status':wait}:{'/auth/send':wait};
+  const responses=stage!=='sending'?{'/auth/status':wait}:{'/auth/send':wait};
   const page=await ui({english,globals,responses,search:'?return_to=%2F%23program',isolatedStaging:true});
   const form=page.nodes.get('email-form'),field=form.fields.email;
   field.value='mine@example.test';
   // Autofill can reach submit without a separate input event.
   if(stage==='sending')await page.event('email-form','submit');
-  else{form.listeners.input?.({target:field});await flush();}
+  else{
+   form.listeners[stage==='typing'?'input':'change']?.({target:field});
+   await flush();
+  }
   const language=new URL(page.nodes.get('signin-language').href),reload=page.location.search;
   // Snapshot both destinations and tab storage before allowing the old page to finish.
   const beforeReply=new Map(storage);
@@ -1653,7 +1656,7 @@ for(const english of [false,true])for(const stage of ['typing','sending']){
   assert.equal(page.calls.filter(([path])=>path==='/auth/send').length,stage==='sending'?1:0);
   assert.deepEqual(page.redirects,[]);
   assert.equal(field.value,'mine@example.test');
-  assert.equal(page.nodes.get('code-form').hidden,stage==='typing');
+  assert.equal(page.nodes.get('code-form').hidden,stage!=='sending');
   assert.deepEqual([...storage.values()],stage==='sending'?['b'.repeat(64)]:[]);
  });
 }

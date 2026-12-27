@@ -409,7 +409,9 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  el('email-form')?.addEventListener('input',beginEmailEntry);
  // Some mobile autofill flows commit with change alone.
  el('email-form')?.addEventListener('change',()=>{
-  if(!existingCode.hidden&&!sameAddress())beginEmailEntry();
+  // Protect reload and language changes during startup too. Keep a
+  // visible recovery option when the same address simply loses focus.
+  if(existingCode.hidden||!sameAddress())beginEmailEntry();
  });
  // The browser validates the field at submit. Mobile autofill or a quick
  // edit can replace it while the cross-tab cookie lock is being acquired.
