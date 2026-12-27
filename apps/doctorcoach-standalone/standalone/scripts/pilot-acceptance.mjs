@@ -217,6 +217,8 @@ async function changedSignInField(page,lang,name){
  }finally{page.off('request',observe);}
 }
 async function login(page,r,key,lang,section,beforeEmail){
+ // Simulate one incomplete availability reply. The explicit retry goes to the local Worker.
+ if(section==='history')await page.route('**/auth/providers',route=>route.fulfill({json:{}}),{times:1});
  // The history journey starts with a different tab's pending challenge.
  // Enter another address before that read resolves, keeping the Worker response.
  if(section==='history')await page.addInitScript(()=>{
@@ -279,7 +281,25 @@ async function login(page,r,key,lang,section,beforeEmail){
   console.log('PASS recovered pending code during resend cooldown',lang);
  }
  const challengePresent=(await page.context().cookies(r.origin)).some(c=>c.name==='__Host-dc_challenge'&&c.secure&&c.httpOnly);assert.ok(challengePresent,'browser must retain the real secure challenge cookie');
- if(section==='history')await changedSignInField(page,lang,'code');
+ if(section==='history'){
+  await changedSignInField(page,lang,'code');
+  const retry=page.locator('#retry-providers'),field=page.locator('#code-form input');
+  const entered=await field.inputValue();
+  const requests=[];
+  const observe=req=>{
+   const path=new URL(req.url()).pathname;
+   if(path.startsWith('/auth/'))requests.push(path);
+  };
+  page.on('request',observe);
+  try{
+   await retry.click({timeout:5000});
+   await page.locator('#oauth-status').filter({hasText:lang==='he'?'בחרו אפשרות':'Choose an available'}).waitFor({timeout:5000});
+   assert.deepEqual(requests,['/auth/providers']);
+   assert.ok(await retry.isHidden());
+   assert.equal(await field.inputValue(),entered);
+   console.log('PASS provider retry preserves email code',lang);
+  }finally{page.off('request',observe);}
+ }
  const code=await r.provider.codeFor(r.identities[key].email);
  const field=page.locator('#code-form input');
  if(section==='plan'||section==='history'){
