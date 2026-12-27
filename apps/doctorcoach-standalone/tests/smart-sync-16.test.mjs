@@ -1316,3 +1316,38 @@ for(const target of [9,null])test('lost local acknowledgement before a second di
  assert.deepEqual([saved.weight,saved.weightSource,saved.actualRpe,saved.painDuring],[36.125,'manual',7.5,edit.painDuring]);
  assert.deepEqual(server.items[1],local.items[1]);
 });
+
+for(const variant of ['old report','old base','old history','missing version']){
+ test('replay waits for the correction baseline before using '+variant,async()=>{
+  const desired=action(0,{weight:96.375,actualRpe:6,painDuring:2});
+  const earlier=apply(session,desired);
+  const current=apply(earlier,action(0,{weight:100,actualRpe:9,painDuring:0}));
+  const entry=prepareQueuedSet('owner',current,desired);
+  const stale=variant==='old base'?{...current,version:earlier.version}:
+   variant==='missing version'?{...earlier,version:undefined}:earlier;
+  const closed=variant==='old history';
+  const writes=[],acks=[];
+  const ack=async row=>{acks.push(row.revision);return true;};
+  const held=await reconcileWorkoutQueue('owner',closed?null:stale,
+   closed?[{...stale,status:'completed'}]:[],[entry],async payload=>{
+    writes.push(payload);return apply(stale,payload);
+   },ack);
+  assert.deepEqual(writes,[]);
+  assert.deepEqual(acks,[]);
+  assert.deepEqual(held.remaining,[entry]);
+  assert.deepEqual(held.conflicts,[entry]);
+  // The actual server commits the correction, but the reply is lost.
+  let saved;
+  const lost=await reconcileWorkoutQueue('owner',current,[],held.remaining,async payload=>{
+   writes.push(payload);saved=apply(current,payload);throw Error('offline');
+  },ack);
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].version,current.version);
+  assert.deepEqual(acks,[]);
+  const retry=await reconcileWorkoutQueue('owner',saved,[],lost.remaining,async()=>assert.fail('duplicate'),ack);
+  assert.deepEqual(retry.remaining,[]);
+  assert.deepEqual(acks,[entry.revision]);
+  const row=retry.session.items[0].results[0];
+  assert.deepEqual([row.weight,row.weightSource,row.actualRpe,row.painDuring],[96.375,'manual',6,2]);
+ });
+}

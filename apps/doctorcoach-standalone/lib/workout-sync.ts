@@ -328,6 +328,11 @@ function confirmedSharedTarget(q:QueuedSet,session:TrainingSession){
 export function matchQueuedSet(q:QueuedSet,owner:string,session:TrainingSession|null,confirmedDefault?:number):QueueMatch{
  const current=serverSetForQueue(q,owner,session)?.fields;
  if(!current||!session)return 'conflict';
+ // An earlier report can match a correction back to the original values.
+ // It cannot confirm that correction or supply the version for its PATCH.
+ // Legacy queue entries have no recorded lower bound.
+ if(!Number.isSafeInteger(session.version)||
+    (q.baseVersion!==undefined&&(!Number.isSafeInteger(q.baseVersion)||session.version<q.baseVersion)))return 'conflict';
  if(same(q.desired,current))return 'acknowledged';
  if(session.status!=='active')return 'conflict';
  if(same(q.base,current))return 'pending';

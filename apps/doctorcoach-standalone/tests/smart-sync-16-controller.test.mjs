@@ -3301,3 +3301,38 @@ for(const [scenario,targetRpe,expected] of [['lost reply',7.5,105],['blocked req
   assert.equal(s.state.writes-initial,5);
  });
 }
+
+test('a stale bootstrap cannot retire an offline correction that restores a previous RPE',async t=>{
+ const s=await server(t),storage=device(),render=mount(s,storage);
+ await render().refresh();
+ const easy={...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5};
+ await render().patch(easy);
+ const oldFeed=await s.f.training.feed(client.userId);
+ await render().patch({...easy,actualRpe:9});
+ await render().patch({...action(1,96.375),actualRpe:null,done:false});
+ const before=s.state.writes;
+ s.state.offline=true;
+ await render().refresh();
+ await render().patch(easy);
+ assert.equal(storage.records.size,1);
+ s.state.offline=false;
+ const fetch=s.fetch;
+ let stale=true;
+ s.fetch=async(url,init)=>{
+  const response=await fetch(url,init);
+  if(stale&&url==='/api/training/bootstrap')return Response.json({...await response.json(),feed:oldFeed});
+  return response;
+ };
+ const restored=mount(s,storage);
+ await restored().refresh();
+ assert.equal(restored().syncIssue,true);
+ assert.equal(storage.records.size,1);
+ assert.equal(s.state.writes,before);
+ stale=false;
+ await restored().refresh();
+ assert.equal(restored().syncIssue,false);
+ assert.equal(storage.records.size,0);
+ assert.equal(s.state.writes,before+1);
+ const [first,second]=(await s.f.training.feed(client.userId)).active.items[0].results;
+ assert.deepEqual([first.actualRpe,second.weight,second.weightSource],[6,96.375,'manual']);
+});
