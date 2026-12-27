@@ -3436,3 +3436,92 @@ for(const recovery of ['fresh','still stale','signed out','new workout','paused'
   assert.equal(storage.records.size,0);
  });
 }
+
+for(const variant of ['finish','cancel','other device','persistent','owner switch']){
+ test('refresh cannot reopen a closed workout from an earlier feed: '+variant,async t=>{
+  const s=await server(t),storage=device(),send=s.fetch;
+  let stale,reads=0;
+  s.fetch=async(url,init)=>{
+   const response=await send(url,init);
+   if(!stale||url!=='/api/training/bootstrap')return response;
+   reads++;
+   if(reads>1&&variant!=='persistent'&&variant!=='owner switch')return response;
+   return Response.json({...await response.json(),feed:stale});
+  };
+  const view=mount(s,storage);
+  await view().refresh();
+  assert.ok(await view().patch({...action(0,96.375),actualRpe:9}));
+  const open=await s.f.training.feed(client.userId);
+  const close=variant==='cancel'?{action:'cancel'}:{action:'finish',after:2};
+  if(variant==='other device'){
+   await s.f.training.patch(client.userId,{...close,id:open.active.id,version:open.active.version});
+   assert.ok(await view().refresh());
+  }else assert.ok(await view().patch(close));
+  assert.equal(view().feed.active,null);
+  const before=s.state.writes;
+  if(variant==='cancel')assert.ok(await view().refresh());
+  stale=open;
+  if(variant==='owner switch'){
+   // Synthetic ID collision. Only the new owner's record should be visible.
+   stale.ownerId='another-test-owner';
+   stale.active.items[0].results[0].weight=45;
+  }
+  const ok=await view().refresh();
+  if(variant==='owner switch'){
+   assert.equal(ok,true);
+   assert.equal(reads,1);
+   assert.equal(view().feed.ownerId,stale.ownerId);
+   assert.ok(await view().refresh());
+   assert.equal(reads,2);
+   assert.equal(view().feed.active.items[0].results[0].weight,45);
+   assert.equal(view().feed.history.length,0);
+   assert.equal(s.state.writes,before);
+   return;
+  }
+  assert.equal(view().feed.active,null);
+  assert.equal(reads,2);
+  assert.equal(ok,variant!=='persistent');
+  if(!ok){
+   stale=null;
+   assert.ok(await view().refresh());
+  }
+  const {active,history,stats}=view().feed;
+  assert.equal(active,null);
+  assert.equal(history.length,variant==='cancel'?0:1);
+  assert.equal(stats.total,history.length);
+  if(history.length){
+   assert.equal(history[0].id,open.active.id);
+   assert.equal(history[0].items[0].results[0].actualRpe,9);
+  }
+  assert.equal(s.state.writes,before);
+  assert.equal(storage.records.size,0);
+ });
+}
+
+test('a delayed history read cannot undo a confirmed correction to a completed set',async t=>{
+ const s=await server(t),send=s.fetch;
+ let feed;
+ s.fetch=async(url,init)=>{
+  const response=await send(url,init);
+  if(!feed||url!=='/api/training/bootstrap')return response;
+  return Response.json({...await response.json(),feed});
+ };
+ const view=mount(s,device());
+ await view().refresh();
+ await view().patch({...action(0,100),actualRpe:6});
+ await view().patch({action:'finish',after:0});
+ const earlier=await s.f.training.feed(client.userId);
+ const corrected=structuredClone(earlier);
+ corrected.history[0].version++;
+ corrected.history[0].items[0].results[0].actualRpe=9;
+ const before=s.state.writes;
+ feed=corrected;
+ assert.ok(await view().refresh());
+ feed=earlier;
+ assert.equal(await view().refresh(),false);
+ assert.equal(view().feed.history[0].items[0].results[0].actualRpe,9);
+ feed=corrected;
+ assert.ok(await view().refresh());
+ assert.equal(view().feed.history[0].items[0].results[0].actualRpe,9);
+ assert.equal(s.state.writes,before);
+});

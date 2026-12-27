@@ -197,6 +197,23 @@ function queuedLoadReview(ctx:SetDraftContext,records:QueuedSet[],index=ctx.setI
  const next=cachedSetKey({...ctx,setIndex:index+1});
  if(pending.some(q=>q.key===next))return 'destination';
 }
+// A closed workout cannot become active again. Keep only IDs and revisions
+// in the mounted account, with room for the 50 history rows and recent
+// cancellations (which the feed omits). Missing history rows can age out.
+function rememberClosed(previous:ReadonlyMap<string,number>|undefined,sessions:readonly TrainingSession[]){
+ const closed=new Map(previous);
+ for(const session of sessions){
+  if((session.status!=='completed'&&session.status!=='cancelled')||!Number.isSafeInteger(session.version))continue;
+  const version=Math.max(closed.get(session.id)??0,session.version);
+  closed.delete(session.id);
+  closed.set(session.id,version);
+ }
+ for(const id of closed.keys()){
+  if(closed.size<=100)break;
+  closed.delete(id);
+ }
+ return closed;
+}
 export function useTraining() {
  const [split,setSplit]=useState<ProgramSplit|null>(null),[selectedPlanDay,setSelectedPlanDay]=useState('1');
   const [workoutPreference,setWorkoutPreference]=useState<WorkoutPreference>({mode:'fixed',version:0});
@@ -205,7 +222,7 @@ export function useTraining() {
   const [legacy, setLegacy] = useState<LegacyLog[]>([]);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [feed, setFeed] = useState<TrainingFeed>(emptyFeed);
-  const currentServer=useRef<{ownerId?:string;session:TrainingSession|null;access?:WorkoutAccess}>({session:null});
+  const currentServer=useRef<{ownerId?:string;session:TrainingSession|null;access?:WorkoutAccess;closed?:ReadonlyMap<string,number>}>({session:null});
   const [cachedDrafts,setCachedDrafts]=useState<Record<string,CachedSetDraft>>({});
   const draftWrites=useRef(new WeakMap<CachedSetDraft,Promise<boolean|null>>());
   const draftPuts=useRef(new WeakMap<CachedSetDraft,Promise<void>>());
@@ -244,7 +261,11 @@ export function useTraining() {
   const notify = useCallback((text: string) => setNotice(text), []);
   const clearAccount = useCallback(() => { currentServer.current={session:null};setNotice('');setStartError('');setFinishAttempt(null);setReview(null);setFinishDrafts([]);replaceQueue([]);setConnection(false);setSyncIssue(false);setStorageRetry(false);pendingDrafts.current={};setCachedDrafts({});setSplit(null);setSelectedPlanDay('1');setWorkoutPreference({mode:'fixed',version:0}); setAuth('required'); setAccess(null); setPlan([]); setLegacy([]); setFavorites([]); setFeed(emptyFeed); }, [replaceQueue,setConnection]);
   const syncSession = useCallback((session: TrainingSession) => {
-    currentServer.current={...currentServer.current,session:session.status==='active'?session:currentServer.current.session?.id===session.id?null:currentServer.current.session};
+    const current=currentServer.current;
+    currentServer.current=session.status==='active'?{...current,session}:{
+      ...current,session:current.session?.id===session.id?null:current.session,
+      closed:rememberClosed(current.closed,[session]),
+    };
     setFeed(old => {
     if (session.status === 'active') return { ...old, active: session };
     const known = old.history.some(x => x.id === session.id);
@@ -312,8 +333,12 @@ export function useTraining() {
       // A reconnect can return an earlier revision even after a successful
       // PATCH cleared the queue. Recheck once before reconciling any edits.
       const known=currentServer.current;
-      const older=(feed:TrainingFeed)=>known.ownerId===feed.ownerId&&known.session!=null&&feed.active!=null&&
-        known.session.id===feed.active.id&&feed.active.version<known.session.version;
+      const older=({ownerId,active,history}:TrainingFeed)=>{
+        if(known.ownerId!==ownerId)return false;
+        if(active&&known.closed?.has(active.id))return true;
+        if(active&&known.session&&known.session.id===active.id&&active.version<known.session.version)return true;
+        return history.some(row=>row.version<(known.closed?.get(row.id)??0));
+      };
       if(older(bootstrap.feed)){
         if(workoutPaused(known.session,bootstrap.program.access))throw unconfirmedWorkout();
         bootstrap=await read();
@@ -473,7 +498,8 @@ export function useTraining() {
       // A first account can arrive after suspension, before there was an
       // owner to cover. Do not mark this workout as open for offline use.
       if(suspended.current&&t.ownerId)setResumeStatus('checking');
-      currentServer.current={ownerId:t.ownerId,session:t.active,access:verifiedAccess};
+      currentServer.current={ownerId:t.ownerId,session:t.active,access:verifiedAccess,
+        closed:rememberClosed(currentServer.current.closed,t.history)};
       // A verified, still-active workout can be edited and submitted again.
       setFinishAttempt(old=>old&&(old.ownerId!==t.ownerId||t.active?.id===old.id)?null:old);
       const effectiveSplit=p.split??(p.items.some(i=>workoutDayId(i)!=='1')?{kind:'custom' as const,days:splitDays('custom',Math.max(...p.items.map(i=>Number(workoutDayId(i))))),version:0}:null);setSplit(effectiveSplit);setSelectedPlanDay(old=>effectiveSplit?.days.some(d=>d.id===old)?old:'1');setWorkoutPreference(p.workoutPreference);setPlan(p.items); setAccess(verifiedAccess); setFeed(t); setLegacy(logs); setFavorites(loadedFavorites); setAuth('ready'); return true;
