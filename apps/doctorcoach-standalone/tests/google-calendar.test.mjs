@@ -617,7 +617,8 @@ for(const [kind,reminders] of [
   assert.equal(receipt().synced_version,a.version);
   assert.equal(g.events.size,1);
   assert.equal(g.calls.filter(c=>c.method==='POST'&&c.url.includes('/events?')).length,1);
-  assert.deepEqual(g.events.get(id).reminders,{useDefault:false,overrides:[{method:'popup',minutes:60}]});
+  const retained=kind==='email only'||kind==='wrong time'?reminders.overrides:[];
+  assert.deepEqual(g.events.get(id).reminders,{useDefault:false,overrides:[{method:'popup',minutes:60},...retained]});
  });
 }
 
@@ -636,4 +637,73 @@ test('Calendar accepts a matching popup alongside other reminders and ignores re
  await p.appointments.update(doctor,{action:'cancel',id:a.id,version:a.version});
  assert.equal((await s.sync(a.id)).status,'synced');
  assert.equal(g.events.size,0);
+});
+
+test('Calendar reschedule preserves distinct owner reminders and copies only supported fields',async t=>{
+ const p=platform(t),g=provider(),a=await scheduled(p),id=await calendarEventId(a.id);
+ const f=async(url,init={})=>{
+  const response=await g.f(url,init);
+  if(!response.ok||!url.includes('/events/')||(init.method??'GET')!=='GET')return response;
+  return selectedEvent(await response.json(),new URL(url).searchParams.get('fields').split(','));
+ };
+ const {s}=await linked(p,{...g,f});
+ assert.equal((await s.sync(a.id)).status,'synced');
+ g.events.get(id).reminders.overrides.push(
+  {method:'email',minutes:60,extra:'discard'},{method:'email',minutes:60},
+  {method:'popup',minutes:0},{method:'popup',minutes:40320},
+  {method:'sms',minutes:1},{method:'email',minutes:-1},{method:'email',minutes:40321},
+  {method:'popup',minutes:1.5},{method:'popup',minutes:'15'}
+ );
+ const moved=await p.appointments.update(doctor,{action:'schedule',id:a.id,version:a.version,startsAt:new Date(Date.now()+9*86400000).toISOString()});
+ assert.equal((await s.sync(a.id)).status,'synced');
+ assert.equal(g.events.get(id).start.dateTime,moved.startsAt);
+ assert.deepEqual(g.events.get(id).reminders.overrides,[
+  {method:'popup',minutes:60},{method:'email',minutes:60},
+  {method:'popup',minutes:0},{method:'popup',minutes:40320}
+ ]);
+ assert.equal(g.events.size,1);
+});
+
+test('Calendar keeps a full reminder list intact until the owner makes room for the required popup',async t=>{
+ const p=platform(t),{s,g}=await linked(p),a=await scheduled(p),id=await calendarEventId(a.id);
+ assert.equal((await s.sync(a.id)).status,'synced');
+ const custom=[5,10,15,20,25].map(minutes=>({method:'popup',minutes}));
+ g.events.get(id).reminders.overrides=structuredClone(custom);
+ assert.equal((await s.sync(a.id,undefined,true)).status,'error');
+ assert.equal(g.calls.filter(c=>c.method==='PUT').length,0);
+ assert.deepEqual(g.events.get(id).reminders.overrides,custom);
+ assert.equal(p.sql.prepare('SELECT last_error_code FROM google_calendar_sync WHERE appointment_id=?').get(a.id).last_error_code,'conflict');
+ assert.ok((await s.pendingIds()).includes(a.id));
+ g.events.get(id).reminders.overrides.pop();
+ assert.equal((await s.sync(a.id)).status,'synced');
+ assert.equal((await s.sync(a.id,undefined,true)).status,'synced');
+ assert.deepEqual(g.events.get(id).reminders.overrides,[{method:'popup',minutes:60},...custom.slice(0,4)]);
+});
+
+test('Calendar verifies retained reminders on readback before acknowledging a move',async t=>{
+ const p=platform(t),g=provider(),a=await scheduled(p),id=await calendarEventId(a.id);
+ let incomplete=false,once=true;
+ const f=async(url,init={})=>{
+  const response=await g.f(url,init);
+  if(init.method==='PUT'&&once){incomplete=true;once=false;}
+  else if(incomplete&&url.includes('/events/')){
+   incomplete=false;
+   const event=await response.json();
+   event.reminders.overrides=event.reminders.overrides.filter(r=>r.method==='popup');
+   return Response.json(event);
+  }
+  return response;
+ };
+ const {s}=await linked(p,{...g,f});
+ assert.equal((await s.sync(a.id)).status,'synced');
+ g.events.get(id).reminders.overrides.push({method:'email',minutes:30});
+ const moved=await p.appointments.update(doctor,{action:'schedule',id:a.id,version:a.version,startsAt:new Date(Date.now()+9*86400000).toISOString()});
+ assert.equal((await s.sync(a.id)).status,'error');
+ const receipt=()=>p.sql.prepare('SELECT synced_version,last_error_code FROM google_calendar_sync WHERE appointment_id=?').get(a.id);
+ assert.equal(receipt().last_error_code,'unverified');
+ assert.equal(receipt().synced_version,a.version);
+ assert.ok((await s.pendingIds()).includes(a.id));
+ assert.equal((await s.sync(a.id)).status,'synced');
+ assert.equal(receipt().synced_version,moved.version);
+ assert.equal(g.events.size,1);
 });

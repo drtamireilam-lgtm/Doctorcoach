@@ -73,8 +73,21 @@ function calendarVersionHeaders(event:Json){
  }
  return {'If-Match':tag};
 }
-// A confirmed time alone does not establish that the account's reminder
-// was saved. Check the requested popup on readback without relying on updated.
+// PUT replaces the event. Carry forward only explicit reminder pairs from
+// the same version covered by If-Match, without forwarding other event data.
+function includeOwnerReminders(expected:ReturnType<typeof calendarPayload>['reminders'],existing:unknown){
+ const source=existing as Json|null;
+ if(source?.useDefault!==false||!Array.isArray(source.overrides))return;
+ for(const entry of source.overrides){
+  const method=entry?.method,minutes=entry?.minutes;
+  if((method!=='popup'&&method!=='email')||!Number.isInteger(minutes)||minutes<0||minutes>40320)continue;
+  if(expected.overrides.some(r=>r.method===method&&r.minutes===minutes))continue;
+  // Google allows five overrides. Never displace an owner's reminder.
+  if(expected.overrides.length>=5)throw new TrainingError('אין מקום לתזכורת של שעה לפני התור. בדקו את התזכורות ב־Google Calendar ונסו שוב.',409);
+  expected.overrides.push({method,minutes});
+ }
+}
+// Verify every requested reminder on readback without relying on updated.
 function calendarReminderMatches(actual:unknown,expected:ReturnType<typeof calendarPayload>['reminders']){
  const reminders=actual as Json|null;
  if(!reminders||reminders.useDefault!==expected.useDefault)return false;
@@ -135,19 +148,21 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
      if(!guard)throw new TrainingError('חיבור היומן השתנה במהלך הסנכרון.',409);
      if(!guard.current_task)throw new TrainingError('פרטי התור השתנו במהלך הסנכרון.',409);
     };
-    const google=async(url:string,init:RequestInit={})=>{await checkMutation(init);let r=await request(url,{...init,headers:{...headers,...init.headers}});if(r.status===401&&!refreshed){refreshed=true;t=await refreshAccess();headers.Authorization='Bearer '+t.access_token;await checkMutation(init);r=await request(url,{...init,headers:{...headers,...init.headers,Authorization:headers.Authorization}});}return r;};const eventId=task.event_id??await calendarEventId(id);const root='https://www.googleapis.com/calendar/v3/calendars/'+encodeURIComponent(config.calendarId??'primary')+'/events';const url=root+'/'+eventId;const found=await google(url+'?fields='+calendarIdentityFields+',etag,start,end');
+    const google=async(url:string,init:RequestInit={})=>{await checkMutation(init);let r=await request(url,{...init,headers:{...headers,...init.headers}});if(r.status===401&&!refreshed){refreshed=true;t=await refreshAccess();headers.Authorization='Bearer '+t.access_token;await checkMutation(init);r=await request(url,{...init,headers:{...headers,...init.headers,Authorization:headers.Authorization}});}return r;};const eventId=task.event_id??await calendarEventId(id);const root='https://www.googleapis.com/calendar/v3/calendars/'+encodeURIComponent(config.calendarId??'primary')+'/events';const url=root+'/'+eventId;const found=await google(url+'?fields='+calendarIdentityFields+',etag,start,end'+(operation==='upsert'?',reminders':''));
     if(found.ok)requireNoGuests(found.json,409);
     if(found.ok&&!calendarIdentityMatches(found.json,eventId,id,operation==='delete'))throw new TrainingError('האירוע ביומן אינו תואם לתור. נדרשת בדיקה ידנית.',409);
     if(!found.ok&&![404,410].includes(found.status))throw calendarProviderError(found.status);
     const stillAuthorized=await db.prepare("SELECT id FROM google_calendar_connection WHERE "+lease).bind(...leaseArgs()).first();if(!stillAuthorized)throw new TrainingError('חיבור היומן השתנה במהלך הסנכרון. נדרש ניסיון חוזר.',409);
     await authorize?.();let result:{ok:boolean;status:number;json:Json}|null=null;
-    if(operation==='delete'){
+    const payload=operation==='delete'?null:calendarPayload(a!,eventId);
+    if(!payload){
      if(found.ok&&found.json.status!=='cancelled'){
       result=await google(url+'?sendUpdates=none',{method:'DELETE',headers:calendarVersionHeaders(found.json)});
       if([404,410].includes(result.status))result={...result,ok:true};
      }
     }else{
-     const body=JSON.stringify(calendarPayload(a!,eventId));
+     if(found.ok)includeOwnerReminders(payload.reminders,found.json.reminders);
+     const body=JSON.stringify(payload);
      result=found.ok
       ?await google(url+'?sendUpdates=none',{method:'PUT',headers:calendarVersionHeaders(found.json),body})
       :await google(root+'?sendUpdates=none',{method:'POST',body});
@@ -158,7 +173,7 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
     const fields=operation==='delete'?calendarIdentityFields:calendarIdentityFields+',visibility,transparency,endTimeUnspecified,start,end,reminders';
     const receipt=await google(url+'?fields='+fields);
     if(receipt.ok)requireNoGuests(receipt.json,502);
-    if(operation==='delete'){
+    if(!payload){
      // An event 404 can also mean the entire calendar is inaccessible.
      // Without a deletion receipt, check visibility without requesting any items.
      if(receipt.status===404&&(found.status===404||result?.status===404)){
@@ -171,7 +186,7 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
      if(![404,410].includes(receipt.status)&&!(receipt.ok&&receipt.json?.status==='cancelled'&&calendarIdentityMatches(receipt.json,eventId,id,true)))
       throw new TrainingError('ביטול האירוע טרם אומת ב־Google.',502);
     }
-    else{const expected=calendarPayload(a!,eventId),actual=receipt.json;
+    else{const expected=payload,actual=receipt.json;
      if(!receipt.ok||!calendarIdentityMatches(actual,eventId,id,false))throw new TrainingError('שמירת האירוע והמועד טרם אומתה ב־Google. יש לנסות שוב.',502);
      if(actual.visibility!==expected.visibility)throw new TrainingError('לא ניתן לאמת שהאירוע פרטי. בדקו את הגדרות הפרטיות שלו ב־Google Calendar ונסו שוב.',502);
      // Google can return a compatibility end time even for an open-ended
