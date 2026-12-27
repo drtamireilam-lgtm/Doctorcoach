@@ -35,6 +35,7 @@ import {CardioProgress} from './cardio-progress';
 import {SmartReports} from './smart-reports';
 import {SmartRecovery} from './smart-recovery';
 import {anatomy3dLabEnabled} from '../lib/anatomy-lab';
+import {SetLiftReview} from './set-lift-review';
 import {TechniqueTrainingReviewPanel} from './technique-training-review';
 import {TechniqueIntelligenceReview} from './technique-intelligence-review';
 import {TechniqueMovementProfile} from './technique-movement-profile';
@@ -63,7 +64,7 @@ function HistoryItem({session,controller}:{session:TrainingSession;controller:Tr
     {english?'Logged on ':'מועד הזנה: '}{formatDate(past.recordedAt,language)} · {past.source==='program'?(english?'From program':'מתוך התוכנית'):(english?'Free workout':'אימון חופשי')}
   </p>}
   {session.retrospective&&<RetrospectiveWorkout controller={controller} sessionId={session.id}/>}
-{!session.retrospective&&<CompletedWorkoutCorrection session={session} controller={controller}/>}<WorkoutContext session={session}/><WorkoutFollowupForm session={session} controller={controller}/><WorkoutPainReport controller={controller} context={painContextForSession(session,undefined,'after')}/><WorkoutSections items={session.items}>{item=><div key={planItemKey(item)}><strong>{item.name}</strong><SessionPrescription item={item}/>{item.cardio?<><CardioResultSummary item={item}/></>:<>{!!item.warmupResults?.length&&<WorkoutSetReadback item={item} warmup/>}<WorkoutSetReadback item={item}/><TempoDetails item={item}/><CustomExerciseInstructions item={item}/>{item.notes&&<small>{item.notes}</small>}</>}</div>}</WorkoutSections></div></DeferredDetails>}</Localize>;
+{!session.retrospective&&<CompletedWorkoutCorrection session={session} controller={controller}/>}<WorkoutContext session={session}/><WorkoutFollowupForm session={session} controller={controller}/><WorkoutPainReport controller={controller} context={painContextForSession(session,undefined,'after')}/><WorkoutSections items={session.items}>{item=><div key={planItemKey(item)}><strong>{item.name}</strong><SessionPrescription item={item}/>{item.cardio?<><CardioResultSummary item={item}/></>:<>{!!item.warmupResults?.length&&<WorkoutSetReadback item={item} warmup/>}<WorkoutSetReadback item={item}/>{anatomy3dLabEnabled&&controller.feed.ownerId&&item.results.map((set,index)=>set.done?<SetLiftReview key={index} owner={controller.feed.ownerId} session={session.id} item={item} index={index} history/>:null)}<TempoDetails item={item}/><CustomExerciseInstructions item={item}/>{item.notes&&<small>{item.notes}</small>}</>}</div>}</WorkoutSections></div></DeferredDetails>}</Localize>;
 }
 export function HistoryWorkspace({controller,go,weeklyPlanReady=false,weeklyBlocked=false}:WorkspaceProps&{weeklyPlanReady?:boolean;weeklyBlocked?:boolean}) {
   const {language}=useLanguage();
