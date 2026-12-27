@@ -7,6 +7,7 @@ import {localWorkoutView,matchQueuedSet,queuedLoadStep} from '../lib/workout-syn
 import {SmartExerciseSwap} from './smart-exercise-swap';
 import {TrainingCalendar} from './training-calendar';
 import {anatomy3dLabEnabled} from '../lib/anatomy-lab';
+import {SetLiftReview} from './set-lift-review';
 import {SetValueSlider} from './set-value-slider';
 import {SetVoiceInput} from './set-voice-input';
 import type {SetVoiceValues} from '../lib/set-dictation';
@@ -787,6 +788,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
    {saved.done&&<button type="button" className="text-button danger-text" disabled={rowBusy||dirty} onClick={()=>persist(false)}>ביטול סימון בוצע</button>}
    <a className="text-button" href="#learn?article=doctorcoach">איך DoctorCoach עובד</a></details>
    </div>
+   {anatomy3dLabEnabled&&active&&controller.feed.ownerId&&<SetLiftReview owner={controller.feed.ownerId} session={active.id} item={item} index={index}/>}
    <Dialog open={videoOpen} onOpenChange={setVideoOpen}><DialogContent className="dc-dialog feedback-dialog" dir="rtl"><DialogTitle>סרטון סט {index+1} · {item.name}</DialogTitle><DialogDescription>העלאת סרטון אישי למשוב הצוות.</DialogDescription>{videoOpen&&controller.feed.active&&<VideoWorkspace kind="review" exerciseId={item.exerciseId} context={{exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,sessionId:controller.feed.active.id}}/>}</DialogContent></Dialog></div></Localize>;
 }
 

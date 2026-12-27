@@ -243,6 +243,24 @@ export async function simpleRunGuide(plan,{active,seek,play,pause,rate,time,paus
  return active();
 }
 
+// Synchronous, on-demand export to the embedding set dialog only.
+// Manual squat measurements remain distinct from motion estimates.
+export function setReviewSnapshot(report,measurements,height){
+ const detected=report?.lift;
+ const pose=['bench','squat','deadlift'].includes(detected);
+ const marks=[];
+ if(!pose||detected==='squat'){
+  for(const m of measurements.values()){
+   const g=simpleManualDepthGap(m.kneeY,m.hip,height);
+   if(g)marks.push({at:m.at,gap:g.signedPercent});
+  }
+ }
+ const lift=pose?detected:marks.length?'squat':null;
+ if(!lift)return null;
+ const reps=pose?report.rows.map(r=>({seconds:r.ascentSeconds,knee:r.endKneeAngle,hip:r.endHipAngle,elbow:r.endElbowAngle})):[];
+ return {lift,reps,marks};
+}
+
 export function initSimpleJudge({loadModel}){
  const doc=document, el=id=>doc.getElementById(id), file=el('simpleFile'),v=el('simplePlayer'),overlay=el('simpleOverlay'),status=el('simpleStatus'),results=el('simpleResults'),events=el('simpleEvents'),save=el('simpleSave'),cancel=el('simpleCancel'),panel=el('simpleJudge');
  if(!file||!v||typeof v.getContext==='function'||!overlay||typeof overlay.getContext!=='function'||typeof doc.querySelector!=='function')return;
@@ -252,6 +270,14 @@ export function initSimpleJudge({loadModel}){
  const say=(he,english)=>en()?english:he;
  const statusText=(he,english)=>{status.textContent=say(he,english);};
  const state={epoch:0,url:null,mediaReady:false,samples:[],frames:[],report:null,barRows:[],measurements:new Map(),adjustment:null,editSerial:0,dragging:null,zoom:simpleZoomViewport(),panMode:false,guiding:false,guideId:0,guideStage:null,running:false,exporting:false,raf:null,recorder:null};
+ if(typeof window!=='undefined'&&window.parent!==window&&new URLSearchParams(window.location.search).get('setReview')==='1'){
+  panel.dataset.setReview='1';
+  doc.addEventListener('dc:read-set-review',event=>{
+   if(!state.mediaReady||state.running||state.exporting||state.adjustment||state.guiding)return;
+   const result=setReviewSnapshot(state.report,state.measurements,v.videoHeight);
+   if(result&&typeof event.detail==='function')event.detail(result);
+  });
+ }
  const finite=Number.isFinite;
  const setBusy=busy=>{state.running=busy;file.disabled=busy||state.exporting;cancel.hidden=!busy&&!state.exporting;save.disabled=busy||state.exporting||!state.report;v.controls=!busy&&!state.exporting&&!state.guiding;syncGuideUI();syncQuickAdjustment();};
  function stop(){
