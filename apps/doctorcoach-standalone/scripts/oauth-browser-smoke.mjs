@@ -71,6 +71,33 @@ try{
  await page.goto(origin+'/auth/signin?lang=en&oauth_error=cancelled');
  await page.getByRole('status').filter({hasText:'Sign-in was canceled.'}).waitFor();
  checks.push('canceled callback provides localized feedback without provider error details');
+ // A brief outage during discovery must not force a reload or erase a partially typed code.
+ await page.setViewportSize({width:320,height:568});
+ for(const [lang,provider] of [['he','google'],['en','apple']]){
+  let reads=0,sends=0;
+  const before=starts.length;
+  await page.route('**/auth/providers',route=>++reads===1?route.fulfill({status:503,json:{}}):
+   route.fulfill({json:{google:provider==='google',apple:provider==='apple'}}));
+  await page.route('**/auth/send',route=>{sends++;return route.fulfill({json:{sent:true,challengeContext:'test-form'}});});
+  await page.goto(origin+'/auth/signin?lang='+lang);
+  await page.locator('#oauth-status').filter({hasText:lang==='he'?'לא ניתן':'Could not'}).waitFor();
+  await page.locator('[name=email]').fill('retry@example.test');
+  await page.locator('#send-code').click();
+  const code=page.locator('[name=code]');
+  await code.fill('012');
+  const retry=page.locator('#retry-providers');
+  assert.ok(await retry.isVisible(),lang+' can recheck provider availability without reloading');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await retry.click();
+  await page.locator('#oauth-'+provider+':not([disabled])').waitFor();
+  assert.ok(await retry.isHidden());
+  assert.equal(await code.inputValue(),'012');
+  assert.equal(await page.locator('#oauth-'+(provider==='google'?'apple':'google')).isEnabled(),false);
+  assert.deepEqual([reads,sends,starts.length],[2,1,before]);
+  await page.unroute('**/auth/providers');
+  await page.unroute('**/auth/send');
+ }
+ checks.push('HE/EN retry after discovery outage preserves the code and starts no sign-in');
  // Exercise the real form with local replies only, including the smallest supported screen.
  await page.setViewportSize({width:320,height:568});
  for(const lang of ['he','en']){

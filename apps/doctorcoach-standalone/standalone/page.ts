@@ -152,7 +152,7 @@ export function oauthCompletion(context:string,target:string,english:boolean){
 
 export function authPage({signout,returnTo,english,isolatedStaging=false,logoutContext=''}:{signout:boolean;logoutContext?:string;returnTo:string;english:boolean;isolatedStaging?:boolean}){
  const nonce=crypto.randomUUID(),lang=english?'en':'he';
- const oauthLabels=english?{google:'Continue with Google',apple:'Continue with Apple',or:'Or sign in by email',checking:'Checking sign-in options…',pending:'Awaiting provider setup',unknown:'Availability unknown',discoveryFailed:'Could not check Google and Apple availability. Use an email code or reload to check again.',ready:'Choose an available sign-in option, or use an email code.',failed:'Social sign-in could not be completed. Try again or use an email code.',cancelled:'Sign-in was canceled. You can try again or use an email code.'}:{google:'המשך עם Google',apple:'המשך עם Apple',or:'או כניסה בקוד לדוא״ל',checking:'בודקים אפשרויות כניסה…',pending:'ממתין להגדרת הספק',unknown:'הזמינות אינה ידועה',discoveryFailed:'לא ניתן לבדוק את הזמינות של Google ו־Apple. אפשר להיכנס עם קוד במייל או לרענן לבדיקה חוזרת.',ready:'בחרו אפשרות כניסה זמינה, או היכנסו עם קוד לדוא״ל.',failed:'הכניסה דרך הספק לא הושלמה. נסו שוב או היכנסו עם קוד לדוא״ל.',cancelled:'הכניסה בוטלה. אפשר לנסות שוב או להיכנס עם קוד לדוא״ל.'};
+ const oauthLabels=english?{google:'Continue with Google',apple:'Continue with Apple',or:'Or sign in by email',checking:'Checking sign-in options…',pending:'Awaiting provider setup',unknown:'Availability unknown',discoveryFailed:'Could not check Google and Apple availability. Try again or use an email code.',ready:'Choose an available sign-in option, or use an email code.',failed:'Social sign-in could not be completed. Try again or use an email code.',cancelled:'Sign-in was canceled. You can try again or use an email code.'}:{google:'המשך עם Google',apple:'המשך עם Apple',or:'או כניסה בקוד לדוא״ל',checking:'בודקים אפשרויות כניסה…',pending:'ממתין להגדרת הספק',unknown:'הזמינות אינה ידועה',discoveryFailed:'לא ניתן לבדוק את הזמינות של Google ו־Apple. נסו שוב או היכנסו עם קוד במייל.',ready:'בחרו אפשרות כניסה זמינה, או היכנסו עם קוד לדוא״ל.',failed:'הכניסה דרך הספק לא הושלמה. נסו שוב או היכנסו עם קוד לדוא״ל.',cancelled:'הכניסה בוטלה. אפשר לנסות שוב או להיכנס עם קוד לדוא״ל.'};
  const labels=english?{
  title:signout?'Sign out':'Welcome to DoctorCoach',intro:'Choose an available sign-in option or a code sent to your email. Connect an existing account after sign-in.',
  email:'Email address',send:'Continue with Email',code:'Code from your email',verify:'Continue',logout:'Sign out',cancel:'Back to DoctorCoach',
@@ -225,7 +225,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  <button id="server-logout" hidden type="button" class="secondary" aria-describedby="message">${english?'Sign out on the server':'יציאה דרך השרת'}</button>`:`
  <button id="retry-signin" hidden type="button" class="secondary" aria-describedby="message">${english?'Could not check sign-in. Try again':'בדיקת הכניסה נכשלה. נסו שוב'}</button>
  <button id="return-signin" hidden type="button" class="secondary" aria-describedby="message">${english?'Back to sign-in':'חזרה לכניסה'}</button>
- <p id="intro">${labels.intro}</p><section id="social-signin" aria-label="${english?'Google and Apple sign-in':'כניסה באמצעות Google ו־Apple'}"><button type="button" id="oauth-google" class="secondary" disabled aria-describedby="oauth-google-state">${oauthLabels.google}</button><small id="oauth-google-state">${oauthLabels.checking}</small><button type="button" id="oauth-apple" class="secondary" disabled aria-describedby="oauth-apple-state">${oauthLabels.apple}</button><small id="oauth-apple-state">${oauthLabels.checking}</small><p id="oauth-status" role="status" aria-live="polite"></p><p>${oauthLabels.or}</p></section>
+ <p id="intro">${labels.intro}</p><section id="social-signin" aria-label="${english?'Google and Apple sign-in':'כניסה באמצעות Google ו־Apple'}"><button type="button" id="oauth-google" class="secondary" disabled aria-describedby="oauth-google-state">${oauthLabels.google}</button><small id="oauth-google-state">${oauthLabels.checking}</small><button type="button" id="oauth-apple" class="secondary" disabled aria-describedby="oauth-apple-state">${oauthLabels.apple}</button><small id="oauth-apple-state">${oauthLabels.checking}</small><p id="oauth-status" role="status" aria-live="polite"></p><button id="retry-providers" hidden type="button" class="secondary" aria-describedby="oauth-status">${english?'Check sign-in options again':'בדיקה חוזרת של אפשרויות הכניסה'}</button><p>${oauthLabels.or}</p></section>
  <form id="email-form"><label>${labels.email}<input name="email" type="email" autocomplete="email" dir="ltr" required maxlength="254"></label><button id="send-code">${labels.send}</button></form>
  <button id="existing-code" hidden type="button" class="secondary" aria-describedby="message">${english?'Use a code I already received':'כניסה עם קוד שכבר קיבלתי'}</button>
  <form id="code-form" hidden><p id="code-message" role="status" aria-live="polite" aria-atomic="true"></p><label>${labels.code}<input name="code" aria-describedby="code-message" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" dir="ltr" required></label><button>${labels.verify}</button><button type="button" id="resend" class="secondary">${labels.resend}</button><p id="resend-state" role="timer" aria-live="off"></p><button type="button" id="switch-email" class="secondary">${labels.switchEmail}</button></form>
@@ -249,6 +249,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   const locked=!!activeWork,signInLocked=locked&&!activeWork.cancelRead;
   document.querySelectorAll('button').forEach(b=>b.disabled=locked);
   if(el('send-code'))el('send-code').disabled=signInLocked;
+  if(el('retry-providers'))el('retry-providers').disabled=signInLocked;
   if(el('resend'))el('resend').disabled=locked||resendClock()<resendAt;
   if(el('start'))el('start').disabled=locked||!linkingReady;
   for(const provider of ['google','apple'])if(el('oauth-'+provider))el('oauth-'+provider).disabled=signInLocked||!oauthProviders[provider];
@@ -497,14 +498,21 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }));
  el('resend')?.addEventListener('click',()=>{if(resendClock()>=resendAt)void cookieWork(send);});
  async function loadProviders(){
+  const retry=el('retry-providers'),status=el('oauth-status');
+  retry.hidden=true;
+  status.textContent=oauthLabels.checking;
   let available;
-  try{available=await timedCall('/auth/providers',{},15000);}
+  try{
+   const result=await timedCall('/auth/providers',{},15000);
+   if(result?.google===true||result?.apple===true||(result?.google===false&&result?.apple===false))available=result;
+  }
   catch{/* Email remains usable even if provider discovery stalls. */}
   for(const provider of ['google','apple']){
    oauthProviders[provider]=available?.[provider]===true;
-   el('oauth-'+provider+'-state').textContent=oauthProviders[provider]?'':available?oauthLabels.pending:oauthLabels.unknown;
+   el('oauth-'+provider+'-state').textContent=oauthProviders[provider]?'':available?.[provider]===false?oauthLabels.pending:oauthLabels.unknown;
   }
-  el('oauth-status').textContent=available?oauthLabels.ready:oauthLabels.discoveryFailed;
+  status.textContent=available?oauthLabels.ready:oauthLabels.discoveryFailed;
+  retry.hidden=!!available;
   controls();
  }
  for(const provider of ['google','apple'])el('oauth-'+provider)?.addEventListener('click',()=>{
@@ -892,6 +900,11 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    }catch{/* The default error page remains usable without storage. */}
   }
   el('retry-signin').addEventListener('click',()=>void work(pendingRegistration?checkRegistration:restoreSignIn));
+  // Only retry discovery. Preserve the current email challenge and any typed digits.
+  const retryProviders=el('retry-providers');
+  retryProviders.addEventListener('click',()=>{
+   if(!retryProviders.hidden&&!retryProviders.disabled)void loadProviders();
+  });
   void loadProviders();
   setInterval(tick,1000);
   // A canceled or failed provider flow did not sign this tab in.

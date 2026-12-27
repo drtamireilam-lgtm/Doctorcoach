@@ -370,6 +370,7 @@ for(const stage of ['discovery','google','apple'])test('stalled social sign-in k
  expire();await flush();
  assert.equal(signal.aborted,true);
  assert.equal(timers.size,0);
+ assert.equal(node('retry-providers').hidden,!discovery);
  assert.equal(node('oauth-google').disabled,discovery);
  assert.equal(node('oauth-apple').disabled,discovery);
  assert.match(node('oauth-status').textContent,/קוד/);
@@ -2032,4 +2033,47 @@ for(const path of ['verify','link'])test('unavailable code check keeps '+path+' 
  assert.equal(page.nodes.get('return-signin').hidden,true);
  assert.equal(page.nodes.get('email-form').hidden,true);
  assert.deepEqual(page.redirects,[]);
+});
+
+for(const english of [false,true])test('recheck sign-in options after reconnect without losing the code '+(english?'EN':'HE'),async t=>{
+ let finish;
+ const responses={'/auth/providers':{status:503},'/auth/send':{sent:true,challengeContext:'mine',resendAfterMs:60000},
+  '/auth/verify':{authenticated:true,linked:true}};
+ const page=await ui({english,responses,isolatedStaging:true}),node=id=>page.nodes.get(id);
+ await page.event('email-form','submit');
+ const code=node('code-form').fields.code;
+ code.value='012';
+ assert.equal(node('oauth-google').disabled,true);
+ assert.equal(node('oauth-apple').disabled,true);
+ const retry=node('retry-providers');
+ assert.ok(retry&&!retry.hidden&&!retry.disabled,'retry available without reloading');
+ const before=page.calls.length;
+ responses['/auth/providers']=english?{}:{apple:false,google:'true'};
+ await page.event('retry-providers');
+ assert.equal(retry.hidden,false);
+ assert.match(node('oauth-status').textContent,english?/Could not/:/לא ניתן/);
+ responses['/auth/providers']=()=>new Promise(resolve=>{finish=()=>resolve({ok:true,json:async()=>({google:english,apple:!english})});});
+ t.after(()=>finish?.());
+ await Promise.all([page.event('retry-providers'),page.event('retry-providers')]);
+ assert.equal(node('resend').disabled,true);
+ assert.equal(node('switch-email').disabled,false);
+ finish();await flush();
+ assert.deepEqual(page.calls.slice(before),[['/auth/providers',{}],['/auth/providers',{}]]);
+ assert.equal(retry.hidden,true);
+ assert.equal(node('oauth-google').disabled,!english);
+ assert.equal(node('oauth-apple').disabled,english);
+ assert.equal(code.value,'012');
+ assert.equal(node('code-form').hidden,false);
+ assert.deepEqual(page.redirects,[]);
+ code.value+='345';
+ await page.event('code-form','submit');
+ assert.deepEqual(page.calls.at(-1),['/auth/verify',{code:'012345',challengeContext:'mine'}]);
+ assert.deepEqual(page.redirects,['/#program']);
+});
+
+test('confirmed provider setup needs no retry even when both providers are disabled',async()=>{
+ const page=await ui({responses:{'/auth/providers':{google:false,apple:false}}});
+ assert.equal(page.nodes.get('retry-providers').hidden,true);
+ await page.event('retry-providers');
+ assert.equal(page.calls.filter(([p])=>p==='/auth/providers').length,1);
 });
