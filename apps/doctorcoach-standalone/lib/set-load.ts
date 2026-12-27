@@ -166,9 +166,18 @@ export function reconcileManualLoad<T extends SetResult>(saved:SetResult,draft:T
  return draft;
 }
 
+type EffortRow=SetResult&{targetRpe:number|null};
+// A device read may fail while a form remains open. Never silently attach
+// a local effort to another performance or autosave over the newer report.
+export function effortReportConflict(old:EffortRow,fresh:EffortRow,draft:EffortRow,reviewActual=false){
+ if(reviewActual||draft.actualRpe==null||draft.actualRpe===old.actualRpe)return false;
+ return (fresh.weight!==old.weight&&fresh.weight!==draft.weight)||
+  (fresh.amount!==old.amount&&fresh.amount!==draft.amount);
+}
+
 /** Merge server acknowledgement without losing locally edited fields. */
-export function mergeSetDraft(old:SetResult&{targetRpe:number|null},fresh:SetResult&{targetRpe:number|null},draft:SetResult&{targetRpe:number|null},reviewActual=false,
- recovery?:{record:CachedSetDraft;context:SetDraftContext;incompleteEffort?:CachedSetDraft['incompleteEffort']}){
+export function mergeSetDraft(old:EffortRow,fresh:EffortRow,draft:EffortRow,reviewActual=false,
+ recovery?:{record:CachedSetDraft;context:SetDraftContext;incompleteEffort?:CachedSetDraft['incompleteEffort']},reportConflict=effortReportConflict(old,fresh,draft,reviewActual)){
  // A server refresh may agree with only part of an outstanding edit.
  // Comparing the form to that intermediate row would lose the matching
  // fields on the next refresh. Reuse reload's per-field edit history only
@@ -189,8 +198,9 @@ export function mergeSetDraft(old:SetResult&{targetRpe:number|null},fresh:SetRes
  }
  // A matching rep count can retire the cached draft before the open form
  // sees the report. Reconcile here too, before autosave can be armed.
- if(reviewActual||(!old.done&&(fresh.done||fresh.actualRpe!=null))){
-  const record={base:{...setDraftFields(old),done:old.done},fields:setDraftFields(draft),reviewActual};
+ if(reviewActual||reportConflict||(!old.done&&(fresh.done||fresh.actualRpe!=null))){
+  const record={base:{...setDraftFields(old),done:old.done},fields:setDraftFields(draft),reviewActual,
+   ...(reportConflict&&!reviewActual&&draft.actualRpe!=null?{actualEdited:true}:{})};
   return {...recoveredSetFields(record,fresh),done:fresh.done};
  }
  draft=reconcileManualLoad(fresh,draft);

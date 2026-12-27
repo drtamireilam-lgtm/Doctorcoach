@@ -666,3 +666,39 @@ for(const incompleteEffort of ['actual','target','both'])test('an unfinished '+i
  }
  assert.equal(mergeSetDraft(partial,fresh,{...first,weight:98},false,recovery).weight,98);
 });
+
+for(const done of [false,true])test('an effort edit without a device snapshot stays paired with its set on refresh, done='+done,async()=>{
+ const {mergeSetDraft,previewNextSetLoad}=await import('../lib/set-load.ts');
+ const base={...saved,done,weight:100,amount:8,weightSource:'automatic',actualRpe:done?8:null};
+ const edit={...base,actualRpe:6};
+ const fresh={...base,weight:120,weightSource:'manual',amount:10};
+ const form=mergeSetDraft(base,fresh,edit);
+ assert.deepEqual(api.setDraftFields(form),api.setDraftFields(edit));
+ const exercise={exerciseId:'bench',unit:'reps',sets:2,targetRpe:8,results:[fresh,{done:false,amount:8,weight:101.25,weightSource:'manual'}]};
+ assert.equal(previewNextSetLoad(exercise,0,{before:0,after:null},form,0).weight,105);
+ assert.equal(exercise.results[1].weight,101.25);
+ assert.equal(fresh.weight,120);
+ const reported=mergeSetDraft(base,{...fresh,painDuring:4},edit);
+ assert.equal(reported.painDuring,4);
+ assert.equal(previewNextSetLoad(exercise,0,{before:0,after:null},reported,0).weight,null);
+});
+
+test('conflicting weight or count requires review even when the server already matches the edited RPE',async()=>{
+ const {effortReportConflict,mergeSetDraft}=await import('../lib/set-load.ts');
+ const base={...saved,done:true,weight:100,amount:8,weightSource:'manual',actualRpe:8};
+ const edit={...base,actualRpe:6};
+ for(const patch of [{weight:120},{amount:10}]){
+  const fresh={...edit,...patch};
+  const conflict=effortReportConflict(base,fresh,edit);
+  assert.equal(conflict,true);
+  const local=mergeSetDraft(base,fresh,edit);
+  const again=mergeSetDraft(fresh,{...fresh,weight:90,amount:7,actualRpe:9,painDuring:3},local,false,undefined,conflict);
+  assert.deepEqual(api.setDraftFields(again),api.setDraftFields({...edit,painDuring:3}));
+  assert.equal(effortReportConflict(base,fresh,edit,true),false);
+  assert.equal(effortReportConflict(base,fresh,{...edit,actualRpe:null}),false);
+  assert.equal(effortReportConflict(base,fresh,base),false);
+  assert.equal(effortReportConflict(base,fresh,fresh),false);
+ }
+ assert.equal(effortReportConflict(base,edit,edit),false);
+ assert.equal(effortReportConflict(base,{...base,painDuring:3},edit),false);
+});
