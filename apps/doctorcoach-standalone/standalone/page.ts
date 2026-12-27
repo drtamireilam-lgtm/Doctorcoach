@@ -173,6 +173,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  logoutInterrupted:'Sign-out was not confirmed. Your account may still be open. Check your connection and try signing out again.',
  mismatch:'The signed-in account changed. Go back to sign-in to use your email.',
  check:'Check sign-in status',interrupted:'No confirmation received. Check sign-in status before trying again. This will not send another code.',
+ noActiveCode:'No active code found for this email. Wait before requesting another code.',
  pending:'A code is pending. Enter the latest code from your email.',noCode:'No active code found for this email. You can request a new one.',
  sent:'A code was sent. Check your inbox and spam folder.',failed:'The action could not be completed. Please try again.',
  invalid:'The code is incorrect, expired or already used. Try again or request a new code.',limited:'Too many attempts. Wait before requesting another code.',unavailable:'The sign-in service is temporarily unavailable. Please try again shortly.',session:'Your session expired. Sign in again to continue.',
@@ -201,6 +202,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  logoutInterrupted:'לא התקבל אישור יציאה. ייתכן שהחשבון עדיין מחובר. בדקו את החיבור ונסו לצאת שוב.',
  mismatch:'החשבון המחובר השתנה. חזרו למסך הכניסה כדי להזין את כתובת המייל שלכם.',
  check:'בדיקת מצב הכניסה',interrupted:'לא התקבל אישור. בדקו את מצב הכניסה לפני ניסיון נוסף. הבדיקה לא תשלח קוד חדש.',
+ noActiveCode:'לא נמצא קוד פעיל לכתובת הזאת. המתינו לפני בקשת קוד נוסף.',
  pending:'יש קוד פעיל. הזינו את הקוד האחרון שקיבלתם במייל.',noCode:'לא נמצא קוד פעיל לכתובת הזאת. אפשר לבקש קוד חדש.',
  sent:'הקוד נשלח. בדקו את תיבת הדואר וגם את תיקיית הספאם.',failed:'הפעולה לא הושלמה. נסו שוב.',
  invalid:'הקוד שגוי, פג תוקף או כבר נוצל. נסו שוב או בקשו קוד חדש.',limited:'בוצעו יותר מדי ניסיונות. המתינו לפני בקשת קוד נוסף.',unavailable:'שירות הכניסה אינו זמין כרגע. נסו שוב בעוד זמן קצר.',session:'תוקף הכניסה הסתיים. היכנסו שוב כדי להמשיך.',
@@ -224,14 +226,15 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  <button id="retry-signin" hidden type="button" class="secondary" aria-describedby="message">${english?'Could not check sign-in. Try again':'בדיקת הכניסה נכשלה. נסו שוב'}</button>
  <button id="return-signin" hidden type="button" class="secondary" aria-describedby="message">${english?'Back to sign-in':'חזרה לכניסה'}</button>
  <p id="intro">${labels.intro}</p><section id="social-signin" aria-label="${english?'Google and Apple sign-in':'כניסה באמצעות Google ו־Apple'}"><button type="button" id="oauth-google" class="secondary" disabled aria-describedby="oauth-google-state">${oauthLabels.google}</button><small id="oauth-google-state">${oauthLabels.checking}</small><button type="button" id="oauth-apple" class="secondary" disabled aria-describedby="oauth-apple-state">${oauthLabels.apple}</button><small id="oauth-apple-state">${oauthLabels.checking}</small><p id="oauth-status" role="status" aria-live="polite"></p><p>${oauthLabels.or}</p></section>
- <form id="email-form"><label>${labels.email}<input name="email" type="email" autocomplete="email" dir="ltr" required maxlength="254"></label><button>${labels.send}</button></form>
+ <form id="email-form"><label>${labels.email}<input name="email" type="email" autocomplete="email" dir="ltr" required maxlength="254"></label><button id="send-code">${labels.send}</button></form>
+ <button id="existing-code" hidden type="button" class="secondary" aria-describedby="message">${english?'Use a code I already received':'כניסה עם קוד שכבר קיבלתי'}</button>
  <form id="code-form" hidden><p id="code-message" role="status" aria-live="polite" aria-atomic="true"></p><label>${labels.code}<input name="code" aria-describedby="code-message" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" dir="ltr" required></label><button>${labels.verify}</button><button type="button" id="resend" class="secondary">${labels.resend}</button><p id="resend-state" role="timer" aria-live="off"></p><button type="button" id="switch-email" class="secondary">${labels.switchEmail}</button></form>
  <section id="account" hidden aria-labelledby="account-title"><h2 id="account-title" tabindex="-1">${labels.accountTitle}</h2><p>${labels.accountNote}</p>${isolatedStaging?'':`<h3>${labels.old}</h3><ol>${labels.steps.map(s=>`<li>${s}</li>`).join('')}</ol><button id="start">${labels.start}</button><p id="not-ready" class="notice" hidden>${labels.notReady} <a href="https://doctorcoach.dr-tamireilam.chatgpt.site/">${labels.oldApp}</a></p>`}<details${isolatedStaging?' open':''}><summary>${labels.new}</summary><p>${labels.newWarning}</p><p id="new-closed" hidden>${labels.newClosed}</p><form id="new-form" hidden><p id="registration-email" dir="ltr"></p><label><input type="checkbox" name="confirmed" required class="checkbox">${labels.newConfirm}</label><button>${labels.create}</button></form></details><button id="account-signout" class="secondary">${labels.switchEmail}</button></section>
  <section id="review" hidden aria-labelledby="review-title"><h2 id="review-title" tabindex="-1">${labels.review}</h2><dl><dt>${labels.existing}</dt><dd id="existing-email" dir="ltr"></dd><dt>${labels.destination}</dt><dd id="destination-email" dir="ltr"></dd></dl><form id="link-form"><label><input type="checkbox" name="confirmed" required class="checkbox">${labels.confirm}</label><button>${labels.link}</button></form></section><button id="restart" class="secondary" hidden>${labels.restart}</button>`}
  <footer><a href="${escape(returnTo)}">${labels.cancel}</a><a href="/auth/${signout?'signout':'signin'}?lang=${english?'he':'en'}&amp;return_to=${escape(encodeURIComponent(returnTo))}" id="signin-language" lang="${english?'he':'en'}">${english?'עברית':'English'}</a></footer></main><script nonce="${nonce}">
  const target=${JSON.stringify(returnTo).replaceAll('<','\\u003c')},labels=${JSON.stringify(labels).replaceAll('<','\\u003c')},oauthLabels=${JSON.stringify(oauthLabels).replaceAll('<','\\u003c')};
  const logoutContext=${JSON.stringify(logoutContext).replaceAll('<','\\u003c')};
- const el=id=>document.getElementById(id),message=el('message');let locked=false,canRegister=false,linkingReady=false,resendAt=0,email='',incoming='';
+ const el=id=>document.getElementById(id),message=el('message');let activeWork=null,canRegister=false,linkingReady=false,resendAt=0,email='',incoming='';
  const oauthProviders={google:false,apple:false};
  const fragment=new URLSearchParams(location.hash.slice(1));incoming=${isolatedStaging?"''":"fragment.get('legacy_proof')||''"};if(location.hash)history.replaceState(null,'',location.pathname+location.search);
  async function call(path,body,signal){const r=await fetch(path,{signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});if(!r.ok){const e=new Error('request failed');e.status=r.status;e.path=path;throw e;}return r.json();}
@@ -242,7 +245,14 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   const delay=Number.isFinite(pending.resendAfterMs)?pending.resendAfterMs:pending.resendAt-Date.now();
   resendAt=resendClock()+Math.max(0,Math.min(60000,delay));
  }
- function controls(){document.querySelectorAll('button').forEach(b=>b.disabled=locked);if(el('resend'))el('resend').disabled=locked||resendClock()<resendAt;if(el('start'))el('start').disabled=locked||!linkingReady;for(const provider of ['google','apple'])if(el('oauth-'+provider))el('oauth-'+provider).disabled=locked||!oauthProviders[provider];}
+ function controls(){
+  const locked=!!activeWork;
+  document.querySelectorAll('button').forEach(b=>b.disabled=locked);
+  if(el('send-code'))el('send-code').disabled=locked&&!activeWork.cancelRead;
+  if(el('resend'))el('resend').disabled=locked||resendClock()<resendAt;
+  if(el('start'))el('start').disabled=locked||!linkingReady;
+  for(const provider of ['google','apple'])if(el('oauth-'+provider))el('oauth-'+provider).disabled=locked||!oauthProviders[provider];
+ }
  function tick(){
   const seconds=Math.ceil((resendAt-resendClock())/1000);
   if(el('resend-state'))el('resend-state').textContent=seconds>0?labels.resendWait+' '+(seconds===1?labels.second:seconds+' '+labels.seconds):'';
@@ -256,13 +266,18 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   notice.scrollIntoView({block:'nearest'});
  }
  async function work(fn){
-  if(locked)return;
-  locked=true;controls();message.textContent='';
+  if(activeWork)return;
+  const task={};
+  activeWork=task;controls();message.textContent='';
   if(el('code-message'))el('code-message').textContent='';
   try{await fn();}catch(e){
+   if(activeWork!==task)return;
    feedback(e.status===429?labels.limited:e.status===503?labels.unavailable:e.path?.includes('/auth/link')?labels.proofError:e.path==='/auth/verify'?labels.invalid:e.status===401?labels.session:labels.failed);
    if(e.path?.includes('/auth/link')||(e.status===401&&e.path!=='/auth/verify')){if(el('restart'))el('restart').hidden=false;}
-  }finally{locked=false;controls();}
+  }finally{
+   // A cancelled read must never unlock the send that replaced it.
+   if(activeWork===task){activeWork=null;controls();}
+  }
  }
  // A delayed Set-Cookie can undo a newer login even after the Worker
  // accepted the original logout. Never queue a user action for a later session.
@@ -329,8 +344,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   feedback(notice);tick();
  }
  let interruptedPath='';
- async function timedCall(path,body,timeout){
-  const controller=new AbortController();
+ async function timedCall(path,body,timeout,controller=new AbortController()){
   const timer=setTimeout(()=>controller.abort(),timeout);
   try{return await call(path,body,controller.signal);}
   finally{clearTimeout(timer);}
@@ -378,10 +392,33 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   if(!receipt)return;
   resendAt=resendClock()+60000;showCode(receipt.challengeContext,labels.sent,receipt.resumeId);
  }
+ // A language switch or reload can happen before a slow status check
+ // or send returns. Mark this tab as starting its own sign-in immediately.
+ // Keep the address out of both URLs and browser storage.
+ const existingCode=el('existing-code');
+ const sameAddress=()=>el('email-form').querySelector('[name=email]').value.trim().toLowerCase()===email.trim().toLowerCase();
+ function beginEmailEntry(){
+  if(activeWork?.cancelLookup&&sameAddress())return;
+  activeWork?.cancelLookup?.();
+  existingCode.hidden=true;
+  if(incoming||recovering()||el('email-form').hidden)return;
+  rememberRequest();
+  setRecovery(true);
+  el('retry-signin').hidden=true;
+ }
+ el('email-form')?.addEventListener('input',beginEmailEntry);
+ // Some mobile autofill flows commit with change alone.
+ el('email-form')?.addEventListener('change',()=>{
+  if(!existingCode.hidden&&!sameAddress())beginEmailEntry();
+ });
  // The browser validates the field at submit. Mobile autofill or a quick
  // edit can replace it while the cross-tab cookie lock is being acquired.
  function submitField(event,name,action){
   event.preventDefault();
+  if(name==='email'){
+   beginEmailEntry();
+   activeWork?.cancelRead?.();
+  }
   const field=event.target.elements.namedItem(name),submitted=field.value;
   void cookieWork(async release=>{
    if(field.value!==submitted){
@@ -397,7 +434,44 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }
  el('email-form')?.addEventListener('submit',e=>submitField(e,'email',async value=>{
   email=value;
-  await send();
+  try{await send();}catch(error){
+   // A previous code may still be active after switching email or
+   // cancelling a slow startup check. Wait for an explicit lookup.
+   if(error.status===429&&!incoming){
+    existingCode.hidden=false;
+    existingCode.scrollIntoView({block:'nearest'});
+   }
+   throw error;
+  }
+ }));
+ existingCode?.addEventListener('click',()=>void work(async()=>{
+  const field=el('email-form').querySelector('[name=email]');
+  const requested=email.trim().toLowerCase();
+  const current=()=>!existingCode.hidden&&field.value.trim().toLowerCase()===requested;
+  if(!current()){existingCode.hidden=true;return;}
+  // Only check the selected address. Another tab may own the session.
+  // Only this read can be abandoned on an address edit. A late response
+  // must not change the controls, marker or challenge for the new request.
+  const task=activeWork,controller=new AbortController();
+  task.cancelLookup=()=>{
+   activeWork=null;
+   controller.abort();
+   controls();
+  };
+  const pending=await timedCall('/auth/pending',{email:requested},20000,controller);
+  if(activeWork!==task)return;
+  if(!current()){existingCode.hidden=true;return;}
+  if(pending?.pending===false){
+   existingCode.hidden=true;
+   feedback(labels.noActiveCode);
+   field.focus();
+   return;
+  }
+  if(!confirmedPending(pending)||pending.email!==requested||!validMarker(pending.resumeId))throw new Error();
+  existingCode.hidden=true;
+  email=requested;
+  restoreResend(pending);
+  showCode(pending.challengeContext,labels.pending,pending.resumeId);
  }));
  // Validate the full insertion. A native maxlength can silently turn a longer
  // paste into a valid prefix before this handler sees it.
@@ -711,6 +785,17 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   // Bound both startup reads, including the response bodies. Never replay a sign-in action.
   const timer=setTimeout(()=>controller.abort(),20000);
   const action=interruptedPath;
+  // Only an ordinary startup read can yield to explicit email submit.
+  // Leave verification, recovery, linking and all cookie writes serialized.
+  const task=activeWork;
+  if(!action&&!incoming){
+   task.cancelRead=()=>{
+    activeWork=null;
+    clearTimeout(timer);
+    controller.abort();
+   };
+   controls();
+  }
   const requestedEmail=email.trim().toLowerCase();
   // Neither sending a code nor a rejected stale challenge (412) can
   // sign this tab in. Another session may even have the same email.
@@ -735,6 +820,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
      if(incoming)message.textContent=labels.session;
     }
    }
+   if(activeWork!==task)return;
    if(!session&&!checkingCode){
     pending=await call('/auth/pending',pendingOnly?{email:requestedEmail}:{},controller.signal);
     if(pending?.pending!==false&&!confirmedPending(pending)){
@@ -742,16 +828,21 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
     }
    }
   }catch(error){
+   if(activeWork!==task)return;
+   // A retry of the initial read would now clear the user's entry.
+   if(!action&&recovering())return;
    retry.hidden=false;
    retry.scrollIntoView({block:'center'});
    throw error;
-  }finally{clearTimeout(timer);}
+  }finally{clearTimeout(timer);delete task.cancelRead;}
+  if(activeWork!==task)return;
   interruptedPath='';
   // Autofill or typing may have started while reading the shared session
   // or challenge. Keep this tab on the entered address in either case.
   const restoredEmail=session?.email??(pending?.pending?pending.email:'');
   if(!action&&restoredEmail){
    const entered=el('email-form').querySelector('[name=email]').value.trim().toLowerCase();
+   if(!entered&&recovering())return; // Edited and then cleared during this read.
    if(entered&&entered!==restoredEmail.trim().toLowerCase()){
     rememberRequest();
     if(!incoming)setRecovery(true);

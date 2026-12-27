@@ -1,10 +1,10 @@
-import {exerciseOccurrenceKey,sameEffortAndRest,targetRpeForSet,repRangeForSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
+import {holdLoadIncrease,exerciseOccurrenceKey,sameEffortAndRest,targetRpeForSet,repRangeForSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
 import {hasExternalResistance} from './load-units.ts';
 import {workoutSection} from './workout-sections.ts';
 import {workoutDayId} from './workout-days.ts';
-import {workoutTimeline,workoutOccurrence} from './workout-order.ts';
+import {validWorkoutDay,workoutTimeline,workoutOccurrence} from './workout-order.ts';
 import {duringPain} from './workout-context.ts';
-import {supportedEffort,validWeight,highRepRelative,highRepDecline} from './high-rep-load.ts';
+import {supportedEffort,validWeight,highRepRelative} from './high-rep-load.ts';
 
 export type OpeningEvidence={id:string;day:string;weight:number;reps:number;actualRpe:number;change:number};
 export type OpeningReason='increase'|'reduce'|'hold'|'insufficient'|'fatigue'|'decline'|'high-reps'|'no-history'|'incompatible'|'pain'|'ambiguous'|'unsupported'|'plan-limit'|'rep-range';
@@ -16,18 +16,13 @@ export const compatible=(a:SessionExercise,b:SessionExercise)=>supported(b)&&!a.
 /** Only directly recorded pain; a missing pre/post report is not zero. */
 export const historicalPain=(s:TrainingSession)=>s.before!==0||s.after!==0||(s.followup?.pain??0)>0||(duringPain(s.items)??0)>0;
 const fatigue=(s:TrainingSession)=>!!s.readiness&&(s.readiness.data.energy<=3||s.readiness.data.stress>=8);
-function validDate(day:string){
- if(!/^\d{4}-\d{2}-\d{2}$/.test(day))return false;
- const stamp=Date.parse(day);
- return Number.isFinite(stamp)&&new Date(stamp).toISOString().slice(0,10)===day;
-}
 export function time(s:TrainingSession){
  return sessionTime(s,workoutOccurrence);
 }
 function sessionTime(s:TrainingSession,read:typeof workoutOccurrence){
  if(!s.retrospective&&!s.finishedAt)return null;
  const {day,ms}=read(s);
- return validDate(day)?{day,ms}:null;
+ return validWorkoutDay(day)?{day,ms}:null;
 }
 
 /** Select by performance time before comparing prescriptions. A tie with the
@@ -35,7 +30,7 @@ function sessionTime(s:TrainingSession,read:typeof workoutOccurrence){
 export function openingHistory(item:SessionExercise,history:TrainingSession[],active:TrainingSession|undefined,count:1|3){
  const {occurrence,overlaps}=workoutTimeline();
  const start=active?.startedAt?occurrence(active,true):null;
- if(start&&(start.ms===null||!validDate(start.day)))return null;
+ if(start&&(start.ms===null||!validWorkoutDay(start.day)))return null;
  const cutoff=start?new Date(Date.parse(start.day)-60*86400000).toISOString().slice(0,10):'';
  const seen=new Set<string>();
  const eligible:{s:TrainingSession;day:string;ms:number|null}[]=[];
@@ -82,9 +77,9 @@ function analyze(i:SessionExercise):{first:SetResult;change:number}|null{
   }
  }
  // Match the progress and coach views. A decline in the last three
- // comparable high-rep sets can veto an increase, never a reduction.
+ // comparable working sets can veto an increase, never a reduction.
  const change=Math.min(...changes);
- const hold=change>0&&highRepDecline(i.results.slice(-3),limits(i,i.sets-1).max);
+ const hold=change>0&&holdLoadIncrease(i);
  return {first:i.results[0],change:hold?0:change};
 }
 /** Read-only opening reference from up to three recent, consecutive compatible workouts.

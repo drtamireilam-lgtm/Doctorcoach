@@ -3,7 +3,7 @@ import {normalizeSetDecimal,parseSetAmount} from '../lib/set-decimal';
 import {StartButton} from './start-workout-button';
 export {StartButton} from './start-workout-button';
 import {WorkoutSyncStatus} from './workout-sync-status';
-import {localWorkoutView,matchQueuedSet,queuedLoadStep} from '../lib/workout-sync';
+import {localWorkoutView,localQueueMatch,queuedLoadStep} from '../lib/workout-sync';
 import {SmartExerciseSwap} from './smart-exercise-swap';
 import {TrainingCalendar} from './training-calendar';
 import {anatomy3dLabEnabled} from '../lib/anatomy-lab';
@@ -18,7 +18,7 @@ import {painContextForSession} from '../lib/anatomy-pain-context';
 import {ExerciseAnatomyLinks} from './exercise-anatomy-links';
 import {RestPrescription} from './rest-prescription';
 import {SessionFlexibility,SessionPrescription} from './session-flexibility';
-import {affectsNextLoadPreview,draftRecovery,draftWeightChanged,needsLoadInputReview,recoveredSetFields,type SetDraftReview} from '../lib/workout-drafts';
+import {affectsNextLoadPreview,draftRecovery,draftWeightChanged,needsLoadInputReview,recoveredSetFields,type IncompleteEffort,type SetDraftReview} from '../lib/workout-drafts';
 import {setAutosaveAction} from '../lib/set-autosave';
 import {RetrospectiveWorkout} from './retrospective-workout';
 import {recordedWorkoutDuration} from '../lib/retrospective-display';
@@ -64,7 +64,7 @@ import {ProgramDecimalField} from './program-decimal-field';
 import {SetTargetEditor} from './set-target-editor';
 import {EffortInput,EffortScaleSelect} from './effort-input';
 import {canonicalEffort,effortName,effortValue,effortTarget,isRecordedRpe,type EffortScale} from '../lib/effort';
-import {setEstimated1RM,hasReportedPain,nextSetLoad,previewNextSetLoad,loadSteps,automaticSetDraft,mergeSetDraft,reconcileManualLoad,pendingSetLoadStatus} from '../lib/set-load';
+import {setEstimated1RM,hasReportedPain,nextSetLoad,previewNextSetLoad,loadSteps,automaticSetDraft,effortReportConflict,mergeSetDraft,reconcileManualLoad,pendingSetLoadStatus} from '../lib/set-load';
 
 import {WarmupSets} from './warmup-sets';
 import {WarmupSetEditor} from './warmup-set-editor';
@@ -260,10 +260,13 @@ function useSetWeightInput(kg:number|null,unit:LoadUnit,change:(kg:number|null)=
 
 // Empty effort is optional. Keep an unfinished edit separate so it can
 // neither clear a recorded effort nor save the last valid prefix as a set.
-function useSetEffortInput(rpe:number|null|undefined,scale:EffortScale='rpe',change:(rpe:number|null,typing:boolean)=>void,interrupt:()=>void,finish?:(event?:FocusEvent<HTMLInputElement>)=>void){
+function useSetEffortInput(rpe:number|null|undefined,scale:EffortScale='rpe',change:(rpe:number|null,typing:boolean)=>void,interrupt:()=>number|null,finish?:(event?:FocusEvent<HTMLInputElement>)=>void){
   const [entry,setEntry]=useState<{raw:string;scale:EffortScale;base:typeof rpe;blocked:boolean;blurred?:boolean}|null>(null);
-  const current=entry?.scale===scale&&entry.base===rpe?entry:null;
-  if(entry&&!current)setEntry(null);
+  // A refresh can change the saved value underneath an unfinished decimal.
+  // Drop the stale digits but still require re-entry or explicit restoration.
+  const current=entry?.scale===scale&&entry.base===rpe?entry:
+    entry?.blocked?{raw:'',scale,base:rpe,blocked:true,blurred:true}:null;
+  if(entry!==current)setEntry(current);
   const blocked=!!current?.blocked;
   return {
     blocked,editing:current!==null,
@@ -273,8 +276,10 @@ function useSetEffortInput(rpe:number|null|undefined,scale:EffortScale='rpe',cha
       const text=normalizeSetDecimal(raw);
       const next=text?canonicalEffort(text,scale):null;
       if(text!==''&&!isRecordedRpe(next)){
-        setEntry({raw,scale,base:rpe,blocked:true});
-        interrupt();
+        // Keep partial digits in the input only. A numeric prefix in the
+        // draft can bind an older weight and rep count during refresh.
+        const base=interrupt();
+        setEntry({raw,scale,base,blocked:true});
         return;
       }
       setEntry({raw:text?raw:'',scale,base:next,blocked:false});
@@ -311,7 +316,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const queuedAt=(setIndex:number)=>controller.queuedSets?.find(q=>q.sessionId===controller.feed.active?.id&&q.exerciseId===item.exerciseId&&q.occurrenceId===planItemKey(item)&&q.setIndex===setIndex);
   const queued=queuedAt(index);
   const pendingSync=!!queued;
-  const serverConflict=queued&&controller.feed.ownerId&&matchQueuedSet(queued,controller.feed.ownerId,controller.feed.active)==='conflict';
+  const serverConflict=queued&&controller.feed.ownerId&&localQueueMatch(queued,controller.feed.ownerId,controller.feed.active,controller.queuedSets)==='conflict';
   // Hiding the account can dismiss the keyboard. Keep partial input under review until the trainee confirms it.
   const [discarding,setDiscarding]=useState(false),rowBusy=controller.busy||controller.resumeStatus==='checking'||discarding||pendingSync;
   const [voiceSnapshot,setVoiceSnapshot]=useState(''),voiceSaving=useRef(false);
@@ -321,14 +326,24 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const fresh={...saved,targetRpe:savedTarget};
   const [base,setBase]=useState(fresh);
   const [edits,setDraft]=useState(fresh);
-  const [review,setReview]=useState<SetDraftReview & {inputsChecked?:boolean}>({});
+  const [review,setReview]=useState<SetDraftReview & {inputsChecked?:boolean;incompleteEffort?:IncompleteEffort}>({});
   // Reconcile before committing effects. A slow paint after removing a queued
   // result must never arm autosave with that result's discarded fields.
   const changed=(value:typeof fresh)=>draftWeightChanged(saved,value)||value.amount!==saved.amount||
     (value.actualRpe??null)!==(saved.actualRpe??null)||(value.painDuring??null)!==(saved.painDuring??null)||value.targetRpe!==savedTarget;
   const refresh=base.done!==saved.done||changed(base);
-  const draft=refresh?mergeSetDraft(base,fresh,edits,review.reviewActual):edits;
-  if(refresh){setBase(fresh);setDraft(draft);}
+  const recovered=controller.recoverSetDraft?.(item,index);
+  const recovery=refresh&&recovered&&active&&controller.feed.ownerId?{
+    record:recovered,incompleteEffort:review.incompleteEffort,context:{ownerId:controller.feed.ownerId,sessionId:active.id,
+      exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:index}
+  }:undefined;
+  const [reportConflict,setReportConflict]=useState(false);
+  const holdReport=reportConflict||refresh&&effortReportConflict(base,fresh,edits,review.reviewActual);
+  const draft=refresh?mergeSetDraft(base,fresh,edits,review.reviewActual,recovery,holdReport):edits;
+  if(refresh){
+    setReportConflict(changed(draft)&&holdReport);
+    setBase(fresh);setDraft(draft);
+  }
   // The field can blur before the window, while hasFocus() is still true.
   // Wait one task only when there is no in-page focus destination.
   const pendingBlur=useRef<(()=>void)|null>(null);
@@ -356,17 +371,23 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   }
   const targetInput=useSetEffortInput(draft.targetRpe,item.effortScale,
     (targetRpe,typing)=>recalculateDraft({...draft,targetRpe},incoming.enabled,false,{...review,reviewTarget:typing}),
-    ()=>editDraft(draft,true),
+    ()=>{editDraft({...draft,targetRpe:savedTarget},true);return savedTarget;},
     event=>{if(review.reviewTarget)confirmOnBlur(event,()=>recalculateDraft(draft,incoming.enabled,false,{...review,reviewTarget:false}));});
   const actualInput=useSetEffortInput(draft.actualRpe,item.effortScale,
     (actualRpe,typing)=>editActual(actualRpe,typing),
-    ()=>editDraft(draft,targetInput.blocked,true),
+    ()=>{
+      const actualRpe=saved.actualRpe??null;
+      editDraft({...draft,actualRpe},targetInput.blocked,true);
+      return actualRpe;
+    },
     event=>{if(review.reviewActual)confirmOnBlur(event,()=>editActual(draft.actualRpe??null,false));});
   // Reload drops partial digits. Explicitly restore just that field, leaving
   // any other interrupted input blocked and keeping manual draft edits.
+  const targetLocked=saved.done||controller.feed.active?.planMode==='coached';
   function restoreEffort(field:'target'|'actual'){
     const target=field==='target',input=target?targetInput:actualInput;
-    if(!input.blocked||input.value!=='')return null;
+    // A refresh can lock the target before the trainee finishes typing.
+    if(!input.blocked||(input.value!==''&&!(target&&targetLocked)))return null;
     const value=(target?savedTarget:saved.actualRpe)??null;
     const name=effortName(item.effortScale),shown=effortValue(value,item.effortScale);
     const label=english?(target?`target ${name}`:`actual ${name}`):(target?`יעד ${name}`:`${name} בפועל`);
@@ -380,6 +401,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   }
   const effortBlocked=targetInput.blocked||actualInput.blocked;
   const dirty=effortBlocked||changed(draft);
+  if(reportConflict&&!dirty&&!refresh)setReportConflict(false);
   const autosaveBlocked=useRef(false),autosaveAttempt=useRef(''),recoveryConflict=useRef(false);
   const [autosaveFailure,setAutosaveFailure]=useState('');
   const wasOffline=useRef(!!controller.offline);
@@ -412,11 +434,11 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
       reviewAmount:checks.reviewAmount&&needsLoadInputReview(fresh,next,'amount'),
       reviewActual:!actualBlocked&&checks.reviewActual&&((next.actualRpe??null)!==(saved.actualRpe??null)||needsLoadCheck(next))
     };
-    setReview(pending);
     // A blank during replacement is unconfirmed until blur. On interruption
     // require re-entry rather than autosaving a weight held by the old effort.
     const incompleteActual=actualBlocked||(pending.reviewActual&&needsLoadCheck(next));
     const incomplete=targetBlocked?(incompleteActual?'both':'target'):incompleteActual?'actual':undefined;
+    setReview({...pending,incompleteEffort:incomplete});
     const cached=controller.recoverSetDraft?.(item,index),ownerId=controller.feed.ownerId;
     const conflict=!!cached&&!!active&&!!ownerId&&(recoveryConflict.current||draftRecovery(cached,{ownerId,sessionId:active.id,exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:index},{...saved,targetRpe:savedTarget})==='conflict');
     recoveryConflict.current=conflict;autosaveBlocked.current=conflict;autosaveAttempt.current='';setDraft(next);setAutosaveFailure(conflict?'recovered-conflict':'');
@@ -435,7 +457,6 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     onDirty(key,dirty,localPain,independent);
     return()=>onDirty(key,false,false);
   },[item.occurrenceId,item.exerciseId,index,dirty,localPain,independent,onDirty]);
-  const recovered=controller.recoverSetDraft?.(item,index);
   // Keep the live effort preview on an open set. Interrupted input and
   // corrections to performed sets can still be just the first digit.
   const liveEffort=!saved.done&&!recovered&&actualInput.editing&&review.reviewActual&&
@@ -575,7 +596,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const snapshot=JSON.stringify([active?.id,planItemKey(item),index,saved,savedTarget]);
   const voiceStale=!isNext||saved.done||voiceSnapshot!==snapshot;
   const painControl=<CareSelect label={`כאב במהלך סט ${index+1} (רשות)`} value={draft.painDuring==null?'none':String(draft.painDuring)} onChange={value=>editDraft({...draft,painDuring:value==='none'?null:Number(value)})} disabled={entryBusy} options={[{value:'none',label:'לא דווח'},...Array.from({length:11},(_,n)=>({value:String(n),label:String(n)}))]}/>;
-  const persist=async(done:boolean,value=draft)=>{const result=await controller.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,...value,done,autoNextLoad:adjustNext,step:outgoingStep,trendSource});if(result){setReview({});recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('')}return result;};
+  const persist=async(done:boolean,value=draft)=>{const result=await controller.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,...value,done,autoNextLoad:adjustNext,step:outgoingStep,trendSource});if(result){setReportConflict(false);setReview({});recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('')}return result;};
   const applyVoice=async(values:SetVoiceValues):Promise<string|null>=>{
    if(voiceSaving.current||rowBusy||!active||voiceStale||recoveryConflict.current)return english?'This set changed. Close the report and check the current set.':'הסט השתנה. סגרו את הדיווח ובדקו את הסט הנוכחי.';
    voiceSaving.current=true;const next={...draft,...values,weightSource:'manual' as const};editDraft(next);autosaveBlocked.current=true;closeVoice();
@@ -598,6 +619,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
         const fields=recoveredSetFields(recovered,fresh);
         typingAmount.current=false;setAmountText('');
         setReview({
+          incompleteEffort:recovered.incompleteEffort,
           reviewTarget:recovered.reviewTarget===true&&!saved.done&&needsLoadInputReview(fresh,fields,'targetRpe'),
           reviewWeight:recovered.reviewWeight===true&&draftWeightChanged(saved,fields),
           reviewAmount:recovered.reviewAmount===true&&needsLoadInputReview(fresh,fields,'amount'),
@@ -636,7 +658,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     });
   };
   useEffect(()=>()=>{releaseReceipt.current?.();},[]);
-  const autosaveAction=active&&!saveBlocked&&!reviewPending?setAutosaveAction(item,index,draft,{enabled:adjustNext,step:outgoingStep,trendSource}):null;
+  const autosaveAction=active&&!reportConflict&&!saveBlocked&&!reviewPending?setAutosaveAction(item,index,draft,{enabled:adjustNext,step:outgoingStep,trendSource}):null;
   const autosaveSignature=active&&autosaveAction?JSON.stringify([active.id,autosaveAction]):'';
   // The press guard handles a debounce that hasn't fired yet. Once the draft
   // is in flight, accept one explicit completion for this exact row and values.
@@ -742,7 +764,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
      aria-describedby={amountInvalid&&entryId?entryId+'-amount-error':undefined}
      onChange={e=>changeAmount(parseSetAmount(e.target.value,amountMax),true,e.target.value)} onBlur={finishAmountEdit}/></label>
     {amountInvalid&&<small id={entryId?entryId+'-amount-error':undefined} data-no-translate role="alert">{amountError}</small>}
-    {item.unit==='reps'&&<SetValueSlider label={`חזרות בסט ${index+1} · מחוון`} labelEn={`Reps set ${index+1} slider`} value={draft.amount} min={1} max={35} disabled={entryBusy} onChange={amount=>changeAmount(amount,false)}/>}</div><EffortInput slider target scale={item.effortScale} value={draft.targetRpe} entry={targetInput} onChange={targetInput.select} disabled={entryBusy||saved.done||controller.feed.active?.planMode==='coached'} ariaLabel={`${effortName(item.effortScale)} יעד בסט ${index+1} של ${item.name}`}/><EffortInput slider enterKeyHint="done" scale={item.effortScale} value={draft.actualRpe} entry={actualInput} onChange={actualInput.select} disabled={entryBusy} ariaLabel={`${effortName(item.effortScale)} בסט ${index+1} של ${item.name}`}/></div>
+    {item.unit==='reps'&&<SetValueSlider label={`חזרות בסט ${index+1} · מחוון`} labelEn={`Reps set ${index+1} slider`} value={draft.amount} min={1} max={35} disabled={entryBusy} onChange={amount=>changeAmount(amount,false)}/>}</div><EffortInput slider target scale={item.effortScale} value={draft.targetRpe} entry={targetInput} onChange={targetInput.select} disabled={entryBusy||targetLocked} ariaLabel={`${effortName(item.effortScale)} יעד בסט ${index+1} של ${item.name}`}/><EffortInput slider enterKeyHint="done" scale={item.effortScale} value={draft.actualRpe} entry={actualInput} onChange={actualInput.select} disabled={entryBusy} ariaLabel={`${effortName(item.effortScale)} בסט ${index+1} של ${item.name}`}/></div>
    {painRelevant&&painControl}
    <button className={`set-save ${saved.done&&!dirty?'saved':''}`}
     onPointerDown={e=>{if(e.isPrimary&&e.button===0)pressSave();}}
@@ -762,7 +784,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
      {english?'I used':'ביצעתי עם'} <bdi dir="ltr">{weightInput.value} {displayUnit}</bdi>
     </button>
    </div>}
-   {dirty&&!confirmLoad&&<p className="unsaved-note" role="status">{amountInvalid?<span data-no-translate>{english?'Correct the amount before saving.':'יש לתקן את הכמות לפני השמירה.'}</span>:effortBlocked?<span data-no-translate>{english?'Complete the effort entry to save this set.':'יש להשלים את ערך המאמץ כדי לשמור את הסט.'}</span>:controller.offline||pendingWorkout?<span data-no-translate>{english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}</span>:autosaveFailure==='recovered-conflict'?'שוחזרה עריכה מהמכשיר, אך הביצוע בשרת השתנה. בדקו את הערכים ושמרו ידנית או בטלו את השחזור.':autosaveFailure?'השמירה האוטומטית לא אושרה. השינויים נשארו במסך; בדקו ושמרו ידנית.':rowBusy?'שומר שינויים…':review.reviewTarget?<span data-no-translate>{english?'Check the effort target before saving.':'בדקו את יעד המאמץ לפני השמירה.'}</span>:review.reviewActual?<span data-no-translate>{english?'Check the actual effort before saving.':'בדקו את המאמץ בפועל לפני השמירה.'}</span>:review.reviewAmount?<span data-no-translate>{english?'Check the recorded amount before saving.':'בדקו את הכמות שדווחה לפני השמירה.'}</span>:review.reviewWeight?<span data-no-translate>{english?'Check the weight before saving.':'בדקו את המשקל לפני השמירה.'}</span>:'השינויים נשמרים אוטומטית. עד לאישור השמירה אפשר לשמור ידנית.'}</p>}
+   {dirty&&!confirmLoad&&<p className="unsaved-note" role="status">{amountInvalid?<span data-no-translate>{english?'Correct the amount before saving.':'יש לתקן את הכמות לפני השמירה.'}</span>:effortBlocked?<span data-no-translate>{english?'Complete the effort entry to save this set.':'יש להשלים את ערך המאמץ כדי לשמור את הסט.'}</span>:controller.offline||pendingWorkout?<span data-no-translate>{english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}</span>:reportConflict&&autosaveFailure!=='recovered-conflict'?<span data-no-translate>{english?'The weight or count changed on the server. Check your effort, weight and count, then save manually.':'המשקל או הכמות השתנו בשרת. בדקו את המאמץ, המשקל והכמות ושמרו ידנית.'}</span>:autosaveFailure==='recovered-conflict'?'שוחזרה עריכה מהמכשיר, אך הביצוע בשרת השתנה. בדקו את הערכים ושמרו ידנית או בטלו את השחזור.':autosaveFailure?'השמירה האוטומטית לא אושרה. השינויים נשארו במסך; בדקו ושמרו ידנית.':rowBusy?'שומר שינויים…':review.reviewTarget?<span data-no-translate>{english?'Check the effort target before saving.':'בדקו את יעד המאמץ לפני השמירה.'}</span>:review.reviewActual?<span data-no-translate>{english?'Check the actual effort before saving.':'בדקו את המאמץ בפועל לפני השמירה.'}</span>:review.reviewAmount?<span data-no-translate>{english?'Check the recorded amount before saving.':'בדקו את הכמות שדווחה לפני השמירה.'}</span>:review.reviewWeight?<span data-no-translate>{english?'Check the weight before saving.':'בדקו את המשקל לפני השמירה.'}</span>:'השינויים נשמרים אוטומטית. עד לאישור השמירה אפשר לשמור ידנית.'}</p>}
    {restoreEffort('target')}
    {restoreEffort('actual')}
    {checkInputs&&<div className="care-actions" data-no-translate>
@@ -773,7 +795,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
    </div>}
    {dirty&&recovered&&<>{controller.isDraftUnstored?.(recovered)
      ?<p className="care-error" role="status" data-unstored-draft data-no-translate>{english?'The latest edit is only on this screen. Check and save it before leaving.':'העריכה האחרונה מופיעה רק במסך הזה. בדקו ושמרו אותה לפני היציאה.'}</p>
-     :<p className="care-muted">שוחזרו ערכים שטרם אושרו בשרת מהמכשיר הזה.</p>}<button type="button" className="button secondary" disabled={rowBusy} onClick={async()=>{if(discarding)return;setDiscarding(true);try{if(await controller.discardSetDraft?.(item,index)){const fresh=controller.currentSetSnapshot?.(item,index);if(!fresh)return;recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('');setReview({});targetInput.restore(fresh.targetRpe,false);actualInput.restore(fresh.actualRpe,false);setDraft(fresh);}}finally{setDiscarding(false);}}}>ביטול השחזור וטעינת הערכים מהשרת</button></>}
+     :<p className="care-muted">שוחזרו ערכים שטרם אושרו בשרת מהמכשיר הזה.</p>}<button type="button" className="button secondary" disabled={rowBusy} onClick={async()=>{if(discarding)return;setDiscarding(true);try{if(await controller.discardSetDraft?.(item,index)){const fresh=controller.currentSetSnapshot?.(item,index);if(!fresh)return;recoveryConflict.current=false;autosaveBlocked.current=false;setAutosaveFailure('');setReview({});targetInput.restore(fresh.targetRpe,false);actualInput.restore(fresh.actualRpe,false);setReportConflict(false);setDraft(fresh);}}finally{setDiscarding(false);}}}>ביטול השחזור וטעינת הערכים מהשרת</button></>}
    {estimateReady&&<NextSetCalculation item={item} index={index} suggestion={displaySuggestion} loadLabel={loadLabel} expanded={saved.done||draft.actualRpe!=null||painRelevant} preview={!saved.done||dirty} actualRpe={draft.actualRpe} targetRpe={draft.targetRpe} sourceWeight={draft.weight}/>}
    <details className="smart-set-options"><summary>אפשרויות סט · כאב וסרטון</summary><div className="care-grid">{!painRelevant&&painControl}</div><button type="button" className="text-button set-video-button" onClick={()=>setVideoOpen(true)}>סרטון לסט</button>
    {supportsLoad&&index+1<item.results.length&&<><label className="care-check"><Checkbox className="dc-checkbox" checked={autoNextLoad} onCheckedChange={v=>update({enabled:v===true})} disabled={entryBusy}/><span>עדכון אוטומטי של משקל הסט הבא</span></label><CareSelect
@@ -871,7 +893,11 @@ function OwnedWorkoutWorkspace({controller,go,blocked:medicalHold=false,guideAva
   const {percentage,allComplete,cardioPlanned,cardioCompleted}=workoutProgress(session);
   const cancelDrafts=cancelFailed?controller.finishDrafts:undefined;
   const pendingPainReview=session.items.some(item=>controller.exerciseReview?.(item)==='pain');
-  const hasDraftPain=pendingPainReview||[...dirtySets.values()].includes('pain');
+  // A conflicting edit stays out of the displayed server results. Its pain
+  // report must still hold estimates until that edit is resolved.
+  const queuedPain=controller.queuedSets?.some(q=>q.ownerId===controller.feed.ownerId&&
+    q.sessionId===session.id&&(q.desired.painDuring??0)>0);
+  const hasDraftPain=pendingPainReview||queuedPain||[...dirtySets.values()].includes('pain');
   const hasEarlierDraft=(item:SessionExercise,index:number)=>needsLoadReview(controller,item)||dirtySets.size>0&&
     item.results.some((_,n)=>n<index&&dirtySets.has(planItemKey(item)+':'+n));
   const guideReady=guideAvailable&&!controller.storageRetry&&controller.auth==='ready'&&!syncBlocked&&!!controller.feed.ownerId;

@@ -232,10 +232,24 @@ async function login(page,r,key,lang,section,beforeEmail){
    return pending;
   };
  });
+ // Stall only the startup read. Send and verify still use the local Worker.
+ if(section==='plan')await page.addInitScript(()=>{
+  if(location.pathname!=='/auth/signin'||!new URLSearchParams(location.search).get('return_to')?.endsWith('#plan'))return;
+  const original=window.fetch;
+  window.fetch=(url,options)=>{
+   if(url!=='/auth/status')return original(url,options);
+   window.fetch=original;
+   window.startupSignal=options.signal;
+   return new Promise((_,reject)=>options.signal.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true}));
+  };
+ });
  await settledGoto(page,r.origin+'/auth/signin?lang='+lang+'&return_to='+encodeURIComponent('/?lang='+lang+'#'+section));
  // The explicit local resend check can leave a pending code challenge. Wait
  // for sign-in initialization, then use the existing switch-email UI.
- await page.waitForFunction(()=>{const button=document.querySelector('#email-form button');return button&&!button.disabled;});
+ if(section==='plan'){
+  assert.equal(await page.evaluate(()=>window.startupSignal?.aborted),false);
+  assert.ok(await page.locator('#email-form button').isEnabled());
+ }else await page.waitForFunction(()=>!document.querySelector('#switch-email').disabled);
  if(section==='history'){
   assert.ok(await page.locator('#email-form').isVisible());
   assert.equal(await page.locator('#email-form input').inputValue(),'begin@example.test');
@@ -246,6 +260,24 @@ async function login(page,r,key,lang,section,beforeEmail){
  if(beforeEmail)await beforeEmail();
  if(section==='history')await changedSignInField(page,lang,'email');
  await page.locator('#email-form input').fill(r.identities[key].email);await page.locator('#email-form button').click();await page.locator('#code-form:visible').waitFor();
+ if(section==='plan'){
+  assert.equal(await page.evaluate(()=>window.startupSignal.aborted),true);
+  assert.ok(await page.locator('#retry-signin').isHidden());
+  console.log('PASS email submit during stalled startup check',lang);
+  // Return to the same address during the local Worker's resend cooldown.
+  // Keep the original synthetic code and require an explicit scoped lookup.
+  await page.locator('#switch-email').click();
+  await page.locator('#email-form input').fill(r.identities[key].email);
+  const [limited]=await Promise.all([
+   page.waitForResponse(response=>new URL(response.url()).pathname==='/auth/send'),
+   page.locator('#send-code').click()
+  ]);
+  assert.equal(limited.status(),429);
+  await page.locator('#existing-code').click();
+  await page.locator('#code-form:visible').waitFor();
+  assert.ok(await page.locator('#resend').isDisabled());
+  console.log('PASS recovered pending code during resend cooldown',lang);
+ }
  const challengePresent=(await page.context().cookies(r.origin)).some(c=>c.name==='__Host-dc_challenge'&&c.secure&&c.httpOnly);assert.ok(challengePresent,'browser must retain the real secure challenge cookie');
  if(section==='history')await changedSignInField(page,lang,'code');
  const code=await r.provider.codeFor(r.identities[key].email);await page.locator('#code-form input').fill(code);assert.equal(await page.locator('#code-form input').inputValue(),code,'browser must retain entered synthetic OTP');await page.locator('#code-form button').first().click();
@@ -1110,6 +1142,10 @@ async function importsJourney(r,page,lang,width){
   await settledReload(page);await page.getByRole('button',{name:t('טעינת הטיוטה השמורה'),exact:true}).click();await page.getByRole('alertdialog').getByRole('button',{name:t('טעינת הטיוטה'),exact:true}).click();
   assert.deepEqual((await json(page,'/api/care/draft?client='+a)).draft.items,draft.draft.items);
   const review=page.getByRole('button',{name:new RegExp(t('בדיקת כל ימי התוכנית לפני פרסום').replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))});
+  // Draft data can be available before the editor mounts. evaluateAll takes an
+  // immediate snapshot, and the equipment fields may be inside collapsed details.
+  const equipmentInputs=review.locator('xpath=ancestor::form').locator('input[type=number][min=\"0.01\"][max=\"50\"]');
+  await equipmentInputs.first().waitFor({state:'attached'});
   if(format==='csv'){
    const target=page.getByRole('textbox',{name:lang==='he'?'RPE יעד לסט 1':'RPE target for set 1',exact:true}).first();
    const ancestors=await page.locator('input[data-program-decimal="0"]').first().locator('xpath=ancestor::details').all();
@@ -1125,7 +1161,7 @@ async function importsJourney(r,page,lang,width){
    await target.fill('7,0');await target.blur();
    assert.equal(await target.inputValue(),'7');
   }
-  const equipment=await review.locator('xpath=ancestor::form').locator('input[type=number][min=\"0.01\"][max=\"50\"]').evaluateAll(inputs=>inputs.map(input=>{const value=input.value;const checks=[0.25,1.25,2.5,5,50,0,51].map(n=>{input.value=String(n);return input.checkValidity()});input.value=value;return checks}));
+  const equipment=await equipmentInputs.evaluateAll(inputs=>inputs.map(input=>{const value=input.value;const checks=[0.25,1.25,2.5,5,50,0,51].map(n=>{input.value=String(n);return input.checkValidity()});input.value=value;return checks}));
   assert.ok(equipment.length>0,'equipment increments are present');
   assert.ok(equipment.every(checks=>JSON.stringify(checks)===JSON.stringify([true,true,true,true,true,false,false])),'standard fractional equipment increments are valid while out-of-range values remain blocked');
   const invalid=await review.locator('xpath=ancestor::form').locator('input:invalid').evaluateAll(inputs=>inputs.map(input=>({label:input.closest('label')?.textContent,value:input.value,required:input.required})));

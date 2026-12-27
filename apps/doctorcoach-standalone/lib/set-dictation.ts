@@ -4,16 +4,17 @@ import {hasAmbiguousLoadComma,toKg,type LoadUnit} from './load-units.ts';
 import type {Unit} from './training.ts';
 
 export type SetVoiceValues={weight:number;amount:number;actualRpe:number};
-export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'incomplete'|'ambiguous'|'decimal'|'invalid'|'unit'|'massUnit'|'loadComma'|'basis'};
+export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'incomplete'|'unfinished'|'ambiguous'|'decimal'|'invalid'|'unit'|'massUnit'|'loadComma'|'basis'};
 type Field='weight'|'amount'|'effort';
-type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string;reservePhrase?:'counted'|'singular'};
+type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string;reservePhrase?:'counted'|'reported'};
 const limits={reps:100,seconds:3600,minutes:180};
 const repetitions='reps?|repetitions?|חזרות|חזרה';
 const seconds='seconds?|secs?|שניות|שנייה|שניה';
 const minutes='minutes?|mins?|דקות|דקה';
 const units=repetitions+'|'+seconds+'|'+minutes;
 const acronym=spokenRpe+'|'+spokenRir;
-const plainEffort='effort|(?:רמת\\s+)?מאמץ';
+const hebrewEffort='(?:רמת\\s+ה?)?מאמץ';
+const plainEffort='effort|'+hebrewEffort;
 const effort=acronym+'|'+plainEffort;
 const needsScale=new RegExp('^(?:'+plainEffort+')$','iu');
 const isRir=new RegExp('^(?:'+spokenRir+')$','iu');
@@ -32,7 +33,15 @@ const massOf=(u:string):LoadUnit=>/^(lb|pound|פאונד|ליבר)/i.test(u)?'lb
 // A bare "3 × 8" could describe a plan. Leave it for the ambiguity check.
 const multiplier='(?:\\s*[x×]\\s*|\\s+(?:times|כפול)\\s+)';
 const beforeEffort='(?=\\s*(?:[,;@]\\s*|(?:at(?:\\s+an)?|ב)\\s+)?(?:'+effort+'))';
-const setProduct=new RegExp('('+mass+')'+multiplier+'('+num+')(?:\\s*(?:'+repetitions+'))?'+beforeEffort,'giu');
+const product='('+mass+')'+multiplier+'('+num+')(?:\\s*(?:'+repetitions+'))?';
+const setProduct=new RegExp(product+beforeEffort,'giu');
+// A personal report can start with a pronoun or verb instead of the label.
+// Preserve its separator for the reserve check. The full clause must still
+// match a rating or reserve below, including the scale for plain effort.
+const englishReport=String.raw`(?:and\s+)?(?:my|I\s+(?:got|had))\s+`;
+const hebrewReport=String.raw`(?:ו(?:[-־]|\s+)?)?(?:(?:יצא|נשאר[וה])\s+לי\s+|ה[-־]?(?:${effort}))`;
+const beforeReport=String.raw`(?=(?:[,;]\s*|\.\s+|\s+)(?:${englishReport}|${hebrewReport}))`;
+const reportedProduct=new RegExp(product+beforeReport,'giu');
 // Separate Hebrew prefixes like ל-8 and ב-80 for the field-order check.
 // Do not consume a separate minus sign, e.g. ב -80.
 const countPrefix=new RegExp('(^|[\\s,;])ל[-־]?(?='+num+'\\s*(?:'+units+')'+after+')','giu');
@@ -40,6 +49,9 @@ const singlePrefix=/(^|[\s,;])ל[-־]?(?=חזרה\s+(?:אחת|1)(?![\p{L}\p{N}])
 const effortPrefix=new RegExp('(^|[\\s,;])ב[-־]?(?=(?:'+effort+'))','giu');
 // Separate before normalizing hundreds so במאה עשרים וחמש keeps its full value.
 const loadPrefix=new RegExp('(^|[\\s,;])ב[-־]?(?=\\.?\\d|(?:משקל|'+spokenIntegerWords+')'+after+')','giu');
+// A half directly between the mass and a time noun can refer to either.
+// Require a boundary such as "for", ל or a comma before assigning it.
+const unclearDuration=new RegExp('(?:'+mass+')\\s+(?:וחצי|and\\s+a\\s+half)\\s+(?:a\\s+)?(?:'+minutes+'|'+seconds+')'+after,'iu');
 /** Interpret actual performed values only. No target, pain score or plan is modified. */
 export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:LoadUnit;perSide?:boolean;requireMassUnit?:boolean}):SetVoiceResult{
  if(!text.trim()||text.length>600)return {ok:false,reason:'incomplete'};
@@ -55,9 +67,14 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?('+num+')(?=\\s*(?:'+units+'|'+mass+'))','giu'),'$1$2');
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?(?='+effort+')','giu'),'$1');
  text=text.replace(countPrefix,'$1ל ').replace(singlePrefix,'$1ל ').replace(effortPrefix,'$1ב ').replace(loadPrefix,'$1ב ');
+ if(options.unit!=='reps'){
+  if(unclearDuration.test(text))return {ok:false,reason:'ambiguous'};
+  text=text.replace(/(^|[\s,;])ל[-־]?(?=(?:חצי\s+)?דקה(?![\p{L}\p{N}]))/gu,'$1ל ')
+           .replace(/(^|[\s,;])ו[-־]?(?=דקה(?![\p{L}\p{N}]))/gu,'$1');
+ }
  if(/[-−]\s*\.?[\d½]/u.test(text))return {ok:false,reason:'invalid'};
  text=text.replace(halfVariant,(_match,whole,hebrew)=>whole+(hebrew?' וחצי':' and a half'));
- if(options.unit==='reps')text=text.replace(setProduct,'$1 $2 reps ');
+ if(options.unit==='reps')text=text.replace(setProduct,'$1 $2 reps ').replace(reportedProduct,'$1 $2 reps');
  // "80 point two hundred" must not turn a second load into 80.2.
  const normalized=normalizeSpokenLoads(text);
  if(normalized===null)return {ok:false,reason:'ambiguous'};
@@ -83,6 +100,9 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   return result;
  });
  if(options.unit!=='reps'){
+  // A standalone minute is a full duration. An unlabelled number after
+  // it could be seconds, so never reuse that number as a trailing rating.
+  scan('(?:a\\s+minute|דקה)(?!\\s*[:=]?\\s*'+num+')',()=>amount('1','minute'));
   // Keep the entire phrase in one span so competing fields and stray
   // decimal marks still go through the ordinary ambiguity checks.
   const minutePart='(?:('+num+')\\s*(?:'+minutes+')|a\\s+minute|דקה(?:\\s+אחת)?)';
@@ -103,12 +123,22 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  // Keep the denominator inside a labeled RPE match. A reserve count,
  // pain score or stray fraction must never become a ten-point effort.
  const scale=String.raw`(?:\s*\/\s*10|\s+(?:out\s+of|מתוך)\s+(?:10|ten|עשר))`;
- scan('('+effort+')(?:\\s*(?:actual|בפועל))?(?:\\s+(?:of|של)(?=\\s))?\\s*[:=]?\\s*('+num+')('+scale+')?',
-  m=>{
-   // Plain "effort" is only a rating when the speaker supplies the scale.
-   if(m[3]?isRir.test(m[1]):needsScale.test(m[1]))return null;
-   return rpe(m[2],m[1]);
-  });
+ const rating=(m:RegExpMatchArray)=>{
+  // Plain "effort" is only a rating when the speaker supplies the scale.
+  if(m[3]?isRir.test(m[1]):needsScale.test(m[1]))return null;
+  return rpe(m[2],m[1]);
+ };
+ const score='\\s*[:=]?\\s*('+num+')('+scale+')?';
+ scan('('+effort+')(?:\\s*(?:actual|בפועל))?(?:\\s+(?:of|של)(?=\\s))?'+score,rating);
+ // Keep the entire report in one match. Never strip verbs or pronouns
+ // globally, which could join a target or a correction to another field.
+ const label='('+acronym+')';
+ // Keep the effort noun in the label capture so rating still requires
+ // a ten-point scale, even when it arrives in a later speech segment.
+ scan('(?:my\\s+)?(?:actual\\s+)?('+acronym+'|effort)\\s+was(?=\\s|:|=)'+score,rating);
+ scan('(?:ו[-־]?)?(?:ה[-־]?)?('+acronym+'|'+hebrewEffort+')(?:\\s+שלי)?(?:\\s+בפועל)?\\s+(?:היה|היי?תה|יצא(?:\\s+לי)?)(?=\\s|:|=)'+score,rating);
+ scan('(?:ו(?:[-־]|\\s+)?)?יצא\\s+לי\\s+'+label+'(?:\\s+של(?=\\s))?'+score,rating);
+ scan('I\\s+got\\s+(?:an\\s+)?'+label+'(?:\\s+of(?=\\s))?'+score,rating);
  scan('('+num+')\\s*('+acronym+')',m=>rpe(m[1],m[2]));
  // A full reserve phrase is longer than the overlapping repetition count.
  // Keep its original span so punctuation and competing fields still get checked.
@@ -119,9 +149,13 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   };
   const inReserve='\\s+(?:left\\s+)?in\\s+reserve';
   scan('('+num+')\\s*(?:(?:reps?|repetitions?)'+inReserve+'|(?:חזרות|חזרה)\\s+ברזרבה)',m=>reserve(m[1]));
-  // A singular noun without a numeral needs the first-person clause
-  // below. Otherwise a half after a mass unit could be read as extra load.
-  scan('(?:חזרה\\s+ברזרבה|a\\s+(?:rep|repetition)'+inReserve+')',()=>reserve('1','singular'));
+  // "I had two in reserve" refers to the count already performed.
+  // Require the first-person clause below for these abbreviated reports
+  // and for a singular noun that could otherwise follow a fractional load.
+  const shortReserve='(?:\\s+more(?:\\s+(?:reps?|repetitions?))?)?'+inReserve;
+  scan('('+num+')(?:'+shortReserve+'|\\s+ברזרבה)',m=>reserve(m[1],'reported'));
+  scan('(?:half'+inReserve+'|חצי\\s+ברזרבה)',()=>reserve('0.5','reported'));
+  scan('(?:חזרה\\s+ברזרבה|a\\s+(?:rep|repetition)'+inReserve+')',()=>reserve('1','reported'));
   // In Hebrew the numeral one follows the noun. Match the complete
   // reserve phrase before the shorter "חזרה אחת" can count as performed.
   // Match the conjunction only inside a complete reserve phrase. Removing
@@ -154,8 +188,8 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   // Only accept a reps-first load connector when the mass unit is spoken.
   const afterCountedLoad=previous==='weight'&&used[i-2]?.field==='amount'&&!!used[i-1].unit;
   const reserveAfterSet=(previous==='amount'||afterCountedLoad)&&!!m.reservePhrase;
-  const reportedReserve=reserveAfterSet&&/^(?:[;,]\s*|\.\s+|\s+)(?:(?:and\s+)?I\s+had|(?:ו(?:[-־]|\s+)?)?נשאר[וה]\s+לי)\s+$/iu.test(gap);
-  if(m.reservePhrase==='singular'&&!reportedReserve)return {ok:false,reason:'ambiguous'};
+  const reportedReserve=reserveAfterSet&&/^(?:[;,]\s*|\.\s+|\s+)(?:(?:and\s+)?I\s+had|(?:ו(?:[-־]|\s+)?)?נשאר[וה]\s+לי(?:\s+עוד)?)\s+$/iu.test(gap);
+  if(m.reservePhrase==='reported'&&!reportedReserve)return {ok:false,reason:'ambiguous'};
   const connector=reportedReserve||(previous==='weight'&&m.field==='amount'&&/^(?:[,;]\s*|\s+)(?:for|ל)\s+$/i.test(gap))||
    (previous==='amount'&&m.field==='weight'&&m.unit&&/^(?:[,;]\s*|\s+)(?:with|at|עם|ב)\s+$/i.test(gap))||
    (reserveAfterSet&&/^(?:[,;]\s*|\s+)with\s+$/i.test(gap))||
@@ -163,12 +197,16 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   unmatched+=(connector?'':gap)+' ';
   cursor=m.end;
  }
- const rest=(unmatched+text.slice(cursor))
+ const tail=text.slice(cursor);
+ const rest=(unmatched+tail)
   .replace(/(?:^|\s)(?:i did|i completed|did|completed|performed|עשיתי|ביצעתי|בצעתי|ביצוע|בפועל|actual|and|עם|של)(?=\s|$|[,.:])/giu,' ')
   .replace(/[,.:;!?\s،]/g,'').trim();
  if(rest)return {ok:false,reason:'ambiguous'};
  const w=fields.get('weight'),a=fields.get('amount'),e=fields.get('effort');
  if(!w||!a||!e)return {ok:false,reason:'incomplete'};
+ // Connectors can introduce another field, but after the final value
+ // "RPE seven and" or "RPE 8, בפועל" may be an interrupted correction.
+ if(/\p{L}/u.test(tail))return {ok:false,reason:'unfinished'};
  const perSide=!!w.basis&&/^(per side|each side|לכל צד)$/iu.test(w.basis);
  if(w.basis&&perSide!==!!options.perSide)return {ok:false,reason:'basis'};
  if(options.requireMassUnit&&!w.unit)return {ok:false,reason:'massUnit'};
