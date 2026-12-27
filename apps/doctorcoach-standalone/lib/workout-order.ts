@@ -1,6 +1,12 @@
 import type {SessionExercise,TrainingSession} from './training.ts';
 import {israelDay,workoutTimestamp} from './workout-context.ts';
 
+export function validWorkoutDay(day:string){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(day))return false;
+ const stamp=Date.parse(day);
+ return Number.isFinite(stamp)&&new Date(stamp).toISOString().slice(0,10)===day;
+}
+
 export function workoutOccurrence(session:TrainingSession,start=false){
  const retro=session.retrospective;
  // A date-only entry may be stored at local midnight. That is not its start time.
@@ -70,12 +76,18 @@ export function workoutHistoryBefore(current:TrainingSession,history:TrainingSes
  const {occurrence,overlaps}=workoutTimeline();
  const start=occurrence(current,true);
  const end=current.status==='completed'?occurrence(current):start;
+ const knownStart=validWorkoutDay(start.day);
  const previous:Occurrence[]=[],uncertain:TrainingSession[]=[];
  for(const s of history){
-  if(s.id===current.id||s.status!=='completed'||!s.finishedAt||s.programId!==current.programId||s.planMode!==current.planMode)continue;
+  if(s.id===current.id||s.status!=='completed'||s.programId!==current.programId||s.planMode!==current.planMode)continue;
+  // A live start cannot stand in for a missing finish. Late entries
+  // have their own performance date, independent of the save timestamp.
+  if(!knownStart||(!s.retrospective&&!s.finishedAt)){
+   uncertain.push(s);
+   continue;
+  }
   const prior=occurrence(s);
-  if(!prior.day||!start.day)continue;
-  if(overlaps(current,s)||overlaps(s,current)||
+  if(!prior.day||(s.retrospective&&!validWorkoutDay(prior.day))||overlaps(current,s)||overlaps(s,current)||
    (prior.day>=start.day&&prior.day<=end.day&&(prior.ms===null||start.ms===null||prior.ms===end.ms))){
    uncertain.push(s);
   }else if(prior.day<start.day||(prior.day===start.day&&prior.ms!==null&&start.ms!==null&&prior.ms<=start.ms)){

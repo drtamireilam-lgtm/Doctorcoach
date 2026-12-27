@@ -1028,6 +1028,13 @@ try{
     await review.click();
     await page.locator('[data-set-voice-input] [role=alert]').waitFor();
     assert.equal(await apply.count(),0);
+    const interrupted=t('60 קילו 10 חזרות RPE 8, בפועל:', '60 kg 10 reps RPE 8, actual:');
+    await entry.fill(interrupted);
+    await review.click();
+    await page.locator('[data-set-voice-input] [role=alert]').filter({hasText:t('סוף הדיווח','ends mid-phrase')}).waitFor();
+    assert.equal(await entry.inputValue(),interrupted);
+    assert.equal(await apply.count(),0);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     await entry.fill(t('60 קילו 10 חזרות מאמץ 6 מתוך 10','60 kg 10 reps effort 6/10'));
     await review.click();
     assert.equal(await effort.textContent(),'6');

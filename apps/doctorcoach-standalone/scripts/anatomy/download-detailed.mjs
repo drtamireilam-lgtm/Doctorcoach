@@ -13,7 +13,7 @@ function retryAfterMs(value){
  return Number.isFinite(until)?Math.max(0,until-Date.now()):0;
 }
 
-export async function downloadDetailedSource(fetchSource=fetch){
+export async function downloadDetailedSource(fetchSource=fetch,wait=delay){
  // All requests, body reads and backoff share the original build deadline.
  const budgetMs=90000;
  const deadline=Date.now()+budgetMs;
@@ -37,10 +37,13 @@ export async function downloadDetailedSource(fetchSource=fetch){
    return source;
   }catch(error){
    const code=error?.cause?.code??error?.code;
-   const waitMs=Math.max(500*attempt,requestedDelay);
+   // A gateway can stay unavailable across several parallel builds.
+   // Space HTTP retries over 7.5 seconds while keeping fast socket retries.
+   const backoff=retryStatus?2500*2**(attempt-1):500*attempt;
+   const waitMs=Math.max(backoff,requestedDelay);
    if(signal.aborted||attempt>=3||(!retryStatus&&!transientCodes.has(code))||Date.now()+waitMs>=deadline)throw error;
    console.warn('Detailed anatomy download interrupted ('+(retryStatus??code)+'), retrying '+(attempt+1)+'/3');
-   await delay(waitMs,undefined,{signal});
+   await wait(waitMs,undefined,{signal});
   }
  }
 }
