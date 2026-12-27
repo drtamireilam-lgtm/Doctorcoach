@@ -238,6 +238,13 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6']);
   assert.equal(writeCount(),before);
   await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  const lifted=he?'הרמתי מאה קילו לשמונה חזרות ב־RPE תשע':'I lifted one hundred kilos for eight reps at RPE nine';
+  await voice('transcript').fill(lifted);
+  await voice('review').tap();
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','9']);
+  assert.equal(writeCount(),before);
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  console.log('PASS first-person lift stays local before correction',language);
   const currentReport=he?'100 קילו 8 חזרות ה־RPE שלי שש':'100 kg 8 reps my RPE is six';
   await voice('transcript').fill(currentReport+(he?' יעד 8':' target 8'));
   await voice('review').tap();

@@ -930,3 +930,33 @@ test('correcting an unfinished actual rating updates the estimate without replac
   assert.equal(edited.targetRpe,8);
  }
 });
+
+for(const [language,first,corrected,reserve] of [
+ ['HE','הרמתי מאה קילו לשמונה חזרות ב־RPE שש','הרמתי 100 קילו 8 חזרות וה־RPE שלי היה תשע','הרמתי 100 קילו ל-8 חזרות ונשארו לי שתי חזרות ברזרבה'],
+ ['EN','I lifted one hundred kilos for eight reps at RPE six','I lifted 100 kg for 8 reps and my RPE was nine','I lifted 100 kg for 8 reps and I had two in reserve']
+]){
+ test(language+' first-person lift report updates the estimate while preserving target and manual load',()=>{
+  const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+  const session={before:0,after:null};
+  const manual={...item.results[1],targetRpe:8,weightSource:'manual',weight:101.25};
+  for(const [text,actualRpe,next] of [[first,6,105],[corrected,9,97.5],[reserve,8,100]]){
+   const report=parseSetDictation(text,opts);
+   assert.deepEqual(report,{ok:true,values:{weight:100,amount:8,actualRpe}},text);
+   const draft={...item.results[0],...report.values,targetRpe:8};
+   assert.equal(previewNextSetLoad(item,0,session,draft,0).weight,next);
+   const edited={...item,results:[{...draft,done:true},manual]};
+   assert.equal(automaticSetDraft(edited,1,session,manual,true,0).weight,101.25);
+   assert.equal(edited.targetRpe,8);
+  }
+ });
+}
+test('first-person lift wording needs a single explicit load and a complete set',()=>{
+ for(const text of [
+  'I lifted weight 100 8 reps RPE 6','הרמתי משקל 100 8 חזרות RPE 6',
+  'I lifted 100 kg 8 reps target RPE 8 actual RPE 6','הרמתי 100 קילו 8 חזרות יעד 8 RPE 6',
+  'I lifted 100 kg 8 reps RPE 6 pain 2','הרמתי 100 קילו 8 חזרות RPE 6 כאב 2',
+  'I lifted 100 kg 8 reps RPE 6 and I lifted','הרמתי 100 קילו 8 חזרות RPE 6 הרמתי',
+  '100 kg I lifted 8 reps RPE 6','100 קילו הרמתי 8 חזרות RPE 6',
+  'I lifted 100 kg 8 reps','הרמתי 100 קילו 8 חזרות'
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});

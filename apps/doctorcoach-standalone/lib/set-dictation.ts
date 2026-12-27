@@ -193,7 +193,10 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   const reserveAfterSet=(previous==='amount'||afterCountedLoad)&&!!m.reservePhrase;
   const reportedReserve=reserveAfterSet&&/^(?:[;,]\s*|\.\s+|\s+)(?:(?:and\s+)?I\s+had|(?:ו(?:[-־]|\s+)?)?נשאר[וה]\s+לי(?:\s+עוד)?)\s+$/iu.test(gap);
   if(m.reservePhrase==='reported'&&!reportedReserve)return {ok:false,reason:'ambiguous'};
-  const connector=reportedReserve||(previous==='weight'&&m.field==='amount'&&/^(?:[,;]\s*|\s+)(?:for|ל)\s+$/i.test(gap))||
+  // A first-person lift introduces the first explicit mass only. Removing
+  // the verb elsewhere could hide an interrupted second report.
+  const lift=i===0&&m.field==='weight'&&m.unit&&/^\s*(?:I\s+lifted|הרמתי)\s+$/iu.test(gap);
+  const connector=lift||reportedReserve||(previous==='weight'&&m.field==='amount'&&/^(?:[,;]\s*|\s+)(?:for|ל)\s+$/i.test(gap))||
    (previous==='amount'&&m.field==='weight'&&m.unit&&/^(?:[,;]\s*|\s+)(?:with|at|עם|ב)\s+$/i.test(gap))||
    (reserveAfterSet&&/^(?:[,;]\s*|\s+)with\s+$/i.test(gap))||
    ((previous==='amount'||afterCountedLoad)&&m.field==='effort'&&(/^\s*@\s*$/.test(gap)||/^(?:[,;]\s*|\s+)(?:at(?:\s+an)?|ב)\s+$/i.test(gap)));
