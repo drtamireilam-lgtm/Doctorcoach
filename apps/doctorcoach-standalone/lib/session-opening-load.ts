@@ -2,7 +2,7 @@ import {holdLoadIncrease,exerciseOccurrenceKey,sameEffortAndRest,targetRpeForSet
 import {hasExternalResistance} from './load-units.ts';
 import {workoutSection} from './workout-sections.ts';
 import {workoutDayId} from './workout-days.ts';
-import {workoutTimeline,workoutOccurrence} from './workout-order.ts';
+import {validWorkoutDay,workoutTimeline,workoutOccurrence} from './workout-order.ts';
 import {duringPain} from './workout-context.ts';
 import {supportedEffort,validWeight,highRepRelative} from './high-rep-load.ts';
 
@@ -16,18 +16,13 @@ export const compatible=(a:SessionExercise,b:SessionExercise)=>supported(b)&&!a.
 /** Only directly recorded pain; a missing pre/post report is not zero. */
 export const historicalPain=(s:TrainingSession)=>s.before!==0||s.after!==0||(s.followup?.pain??0)>0||(duringPain(s.items)??0)>0;
 const fatigue=(s:TrainingSession)=>!!s.readiness&&(s.readiness.data.energy<=3||s.readiness.data.stress>=8);
-function validDate(day:string){
- if(!/^\d{4}-\d{2}-\d{2}$/.test(day))return false;
- const stamp=Date.parse(day);
- return Number.isFinite(stamp)&&new Date(stamp).toISOString().slice(0,10)===day;
-}
 export function time(s:TrainingSession){
  return sessionTime(s,workoutOccurrence);
 }
 function sessionTime(s:TrainingSession,read:typeof workoutOccurrence){
  if(!s.retrospective&&!s.finishedAt)return null;
  const {day,ms}=read(s);
- return validDate(day)?{day,ms}:null;
+ return validWorkoutDay(day)?{day,ms}:null;
 }
 
 /** Select by performance time before comparing prescriptions. A tie with the
@@ -35,7 +30,7 @@ function sessionTime(s:TrainingSession,read:typeof workoutOccurrence){
 export function openingHistory(item:SessionExercise,history:TrainingSession[],active:TrainingSession|undefined,count:1|3){
  const {occurrence,overlaps}=workoutTimeline();
  const start=active?.startedAt?occurrence(active,true):null;
- if(start&&(start.ms===null||!validDate(start.day)))return null;
+ if(start&&(start.ms===null||!validWorkoutDay(start.day)))return null;
  const cutoff=start?new Date(Date.parse(start.day)-60*86400000).toISOString().slice(0,10):'';
  const seen=new Set<string>();
  const eligible:{s:TrainingSession;day:string;ms:number|null}[]=[];
