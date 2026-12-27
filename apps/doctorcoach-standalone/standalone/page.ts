@@ -481,7 +481,14 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  function normalizeCode(e){
   const field=e.target;
   if(field.name!=='code'||e.isComposing)return;
-  const compact=field.value.replace(/[\\s\\u200e\\u200f]/g,'');
+  // A copied code can have a single outer bidi isolate. Keep embedded
+  // controls and overrides invalid. Map only decimal glyphs, never a numeric
+  // value that could lose leading zeroes or accept unrelated symbols.
+  const compact=field.value.replace(/[\\s\\u200e\\u200f\\u061c]/g,'')
+   .replace(/^[\\u2066-\\u2068](.*)\\u2069$/,'$1')
+   .replace(/[\\u2010\\u2011]/g,'-')
+   // Each of these digit blocks starts at a multiple of 16.
+   .replace(/[\\u0660-\\u0669\\u06f0-\\u06f9\\uff10-\\uff19]/g,d=>String(d.charCodeAt(0)%16));
   if(!/^[0-9]+(?:-[0-9]+)*$/.test(compact))return;
   const digits=compact.replaceAll('-','');
   if(/^[0-9]{6,8}$/.test(digits)&&digits!==field.value)field.value=digits;

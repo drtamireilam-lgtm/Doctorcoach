@@ -2077,3 +2077,43 @@ test('confirmed provider setup needs no retry even when both providers are disab
  await page.event('retry-providers');
  assert.equal(page.calls.filter(([p])=>p==='/auth/providers').length,1);
 });
+
+for(const english of [false,true])for(const [event,formatted,expected,label] of [
+ ['input','\u2066012\u2011345\u2069','012345','isolated ASCII'],
+ ['change','\u061c٠١٢ ٧٨٩٦','0127896','Arabic-Indic'],
+ ['compositionend','０１２\u2010３４５８９','01234589','fullwidth'],
+ ['input','\u2068۰۱۲۳۴۵\u2069','012345','Eastern Arabic-Indic']
+]){
+ test('mobile code keeps leading zero through '+event+' '+(english?'EN':'HE')+' '+label,async()=>{
+  const responses={'/auth/send':{sent:true,challengeContext:'mine'},'/auth/verify':{authenticated:true,linked:true}};
+  const page=await ui({english,responses,search:'?fresh=1',isolatedStaging:true});
+  await page.event('email-form','submit');
+  const form=page.nodes.get('code-form'),field=form.fields.code;
+  field.name='code';
+  field.value=formatted;
+  form.listeners.input({target:field,isComposing:true});
+  assert.equal(field.value,formatted);
+  form.listeners[event]({target:field});
+  assert.equal(field.value,expected);
+  assert.equal(page.calls.some(([path])=>path==='/auth/verify'),false);
+  await page.event('code-form','submit');
+  assert.deepEqual(page.calls.filter(([path])=>path==='/auth/verify'),[
+   ['/auth/verify',{code:expected,challengeContext:'mine'}]
+  ]);
+  assert.deepEqual(page.redirects,['/#program']);
+ });
+}
+test('mobile code leaves incomplete, ambiguous or overlong localized input invalid',async()=>{
+ const page=await ui({search:'?fresh=1',isolatedStaging:true,responses:{'/auth/send':{sent:true,challengeContext:'mine'}}});
+ await page.event('email-form','submit');
+ const form=page.nodes.get('code-form'),field=form.fields.code;
+ field.name='code';
+ for(const raw of ['٠١٢٣٤','０１２３４５６７８','۰۱۲\u2011\u2011۳۴۵','\u2066012345','012\u2066345\u2069',
+  '\u202e012345\u202c','٠١٢a٣٤٥','Code: ０１２３４５','①②③④⑤⑥','012\u2011345 678']){
+  field.value=raw;
+  form.listeners.input({target:field});
+  assert.equal(field.value,raw);
+  assert.doesNotMatch(field.value,/^[0-9]{6,8}$/);
+ }
+ assert.equal(page.calls.some(([path])=>path==='/auth/verify'),false);
+});

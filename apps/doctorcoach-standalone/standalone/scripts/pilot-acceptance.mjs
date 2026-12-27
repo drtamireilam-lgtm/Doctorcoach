@@ -306,7 +306,12 @@ async function login(page,r,key,lang,section,beforeEmail){
   // Exercise native pattern validation before the explicit verify click.
   const event=section==='plan'?'change':'compositionend';
   const accepted=await field.evaluate((input,{code,event})=>{
-   const formatted=code.slice(0,3)+'-'+code.slice(3);
+   // Simulate copied RTL mail and localized keyboard digits on both engines.
+   input.value='\u2066'+code+'123\u2069';
+   input.dispatchEvent(new Event('input',{bubbles:true}));
+   if(input.checkValidity())return false;
+   const digits=event==='change'?code:code.replace(/[0-9]/g,d=>'٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+   const formatted='\u2066'+digits.slice(0,3)+'\u2011'+digits.slice(3)+'\u2069';
    input.value=formatted;
    if(event==='compositionend'){
     input.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));
