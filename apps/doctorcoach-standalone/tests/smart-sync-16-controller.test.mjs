@@ -3336,3 +3336,47 @@ test('a stale bootstrap cannot retire an offline correction that restores a prev
  const [first,second]=(await s.f.training.feed(client.userId)).active.items[0].results;
  assert.deepEqual([first.actualRpe,second.weight,second.weightSource],[6,96.375,'manual']);
 });
+
+test('a stale matching bootstrap cannot erase an unsubmitted RPE draft after restart',async t=>{
+ const s=await server(t),storage=device();
+ let stored,removals=0;
+ storage.rememberWorkoutDraft=async record=>{stored=structuredClone(record);return true;};
+ storage.loadWorkoutDrafts=async()=>stored?[structuredClone(stored)]:[];
+ storage.acknowledgeWorkoutDraft=async(key,revision)=>{
+  if(stored?.key!==key||stored.revision!==revision)return false;
+  removals++;stored=undefined;return true;
+ };
+ const view=mount(s,storage);
+ await view().refresh();
+ const easy={...action(0,100),actualRpe:6};
+ await view().patch(easy);
+ const prior=await s.f.training.feed(client.userId);
+ await view().patch({...easy,actualRpe:9});
+ const session=view().feed.active,item=session.items[0],base={...item.results[0],targetRpe:8};
+ assert.equal(base.actualRpe,9);
+ assert.ok(await view().rememberSetDraft(item,0,{...base,actualRpe:6},base));
+ const revision=stored.revision,before=s.state.writes;
+ const fetch=s.fetch;
+ let stale=true;
+ s.fetch=async(url,init)=>{
+  const response=await fetch(url,init);
+  if(stale&&url==='/api/training/bootstrap')return Response.json({...await response.json(),feed:prior});
+  return response;
+ };
+ const restored=mount(s,storage);
+ await restored().refresh();
+ assert.equal(removals,0);
+ assert.equal(restored().recoverSetDraft(item,0)?.revision,revision);
+ stale=false;
+ await restored().refresh();
+ assert.equal(restored().feed.active.items[0].results[0].actualRpe,9);
+ assert.equal(restored().recoverSetDraft(item,0)?.fields.actualRpe,6);
+ assert.equal(stored.revision,revision);
+ assert.equal(s.state.writes,before);
+ await restored().patch(easy);
+ await restored().refresh();
+ assert.equal(s.state.writes,before+1);
+ assert.equal(restored().feed.active.items[0].results[0].actualRpe,6);
+ assert.equal(restored().recoverSetDraft(item,0),undefined);
+ assert.equal(removals,1);
+});

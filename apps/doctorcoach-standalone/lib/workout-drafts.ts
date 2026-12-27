@@ -1,11 +1,13 @@
 import {isRecord, type SetResult} from './training.ts';
 export type SetDraftFields=Pick<SetResult,'amount'|'weight'|'weightSource'> & {actualRpe:number|null;targetRpe:number|null;painDuring:number|null};
 export type SetDraftContext={ownerId:string;sessionId:string;exerciseId:string;occurrenceId:string;setIndex:number};
+// The workout revision bounds recovery but is never part of the device key.
+type DraftSnapshotContext=SetDraftContext & {sessionVersion?:number};
 export type IncompleteEffort='target'|'actual'|'both';
 export type SetDraftReview={reviewWeight?:boolean;reviewAmount?:boolean;reviewActual?:boolean;reviewTarget?:boolean};
 const editKeys=['painEdited','actualEdited','targetEdited','amountEdited','weightEdited'] as const;
 type DraftEdits=Partial<Record<typeof editKeys[number],boolean>>;
-export type CachedSetDraft=SetDraftContext & SetDraftReview & DraftEdits & {incompleteEffort?:IncompleteEffort;key:string;revision:string;updatedAt:number;base:SetDraftFields & {done:boolean};fields:SetDraftFields};
+export type CachedSetDraft=DraftSnapshotContext & SetDraftReview & DraftEdits & {incompleteEffort?:IncompleteEffort;key:string;revision:string;updatedAt:number;base:SetDraftFields & {done:boolean};fields:SetDraftFields};
 export const cachedSetKey=(context:SetDraftContext)=>JSON.stringify([context.ownerId,context.sessionId,context.occurrenceId,context.exerciseId,context.setIndex]);
 export function setDraftFields(value:Partial<SetResult>&{targetRpe?:number|null}):SetDraftFields {
  return {amount:value.amount??null,weight:value.weight??null,actualRpe:value.actualRpe??null,targetRpe:value.targetRpe??null,painDuring:value.painDuring??null,
@@ -46,7 +48,7 @@ export function affectsNextLoadPreview(saved:LoadFields,fields:LoadFields){
   (saved.weightSource==='manual'&&draftWeightChanged(saved,fields));
 }
 export const sameDraftFields=(a:Partial<SetResult>&{targetRpe?:number|null},b:Partial<SetResult>&{targetRpe?:number|null})=>JSON.stringify(setDraftFields(a))===JSON.stringify(setDraftFields(b));
-export function makeWorkoutDraft(context:SetDraftContext,base:SetResult&{targetRpe:number|null},fields:SetResult&{targetRpe:number|null},previous?:CachedSetDraft,conflicted=false,incompleteEffort?:IncompleteEffort,review:SetDraftReview={}):CachedSetDraft {
+export function makeWorkoutDraft(context:DraftSnapshotContext,base:SetResult&{targetRpe:number|null},fields:SetResult&{targetRpe:number|null},previous?:CachedSetDraft,conflicted=false,incompleteEffort?:IncompleteEffort,review:SetDraftReview={}):CachedSetDraft {
  const mode=conflicted&&previous?draftRecovery(previous,context,base):'ignore';
  const keepBase=previous&&mode!=='ignore';
  // An unfinished decimal is not a measurement. Cache only which fields need
@@ -68,6 +70,8 @@ export function makeWorkoutDraft(context:SetDraftContext,base:SetResult&{targetR
   if(!changed.targetEdited&&prior.targetEdited&&!previous.reviewTarget&&!base.done&&incompleteEffort!=='target'&&incompleteEffort!=='both')edits.targetEdited=true;
  }
  return {...context,
+  ...(keepBase&&previous?.sessionVersion!==undefined?
+    {sessionVersion:Math.max(previous.sessionVersion,context.sessionVersion??previous.sessionVersion)}:{}),
   ...edits,
   ...(review.reviewWeight&&draftWeightChanged(base,editable)?{reviewWeight:true}:{}),
   ...(review.reviewAmount&&needsLoadInputReview(base,editable,'amount')?{reviewAmount:true}:{}),
@@ -107,7 +111,7 @@ export function recoveredSetFields(record:Pick<CachedSetDraft,'base'|'fields'|'r
  return merged;
 }
 /** Restore fields only, never a cached completion action or another owner's/session's/exercise's values. */
-export function draftRecovery(record:unknown,context:SetDraftContext,saved:Partial<SetResult>&{targetRpe?:number|null}) {
+export function draftRecovery(record:unknown,context:DraftSnapshotContext,saved:Partial<SetResult>&{targetRpe?:number|null}) {
  if(!isRecord(record)||record.key!==cachedSetKey(context)||!['ownerId','sessionId','exerciseId','occurrenceId','setIndex'].every(k=>record[k]===context[k as keyof SetDraftContext])||
   typeof record.revision!=='string'||!record.revision||!validFields(record.fields)||!validFields(record.base)||!isRecord(record.base)||typeof record.base.done!=='boolean')return 'ignore';
  const fields=record.fields as SetDraftFields,base=record.base as CachedSetDraft['base'];
@@ -122,6 +126,12 @@ export function draftRecovery(record:unknown,context:SetDraftContext,saved:Parti
   if(typeof value!=='boolean')return 'ignore';
   edits[key]=value;
  }
+ // An earlier server row can equal the values the user is restoring.
+ // Keep it for review until a response reaches the draft's baseline.
+ if(record.sessionVersion!==undefined&&(
+    typeof record.sessionVersion!=='number'||!Number.isSafeInteger(record.sessionVersion)||
+    context.sessionVersion===undefined||!Number.isSafeInteger(context.sessionVersion)||
+    context.sessionVersion<record.sessionVersion))return 'conflict';
  if(!record.incompleteEffort){
   const desired=recoveredSetFields({base,fields,...edits,reviewActual:record.reviewActual===true},saved);
   if(sameDraftFields(desired,saved))return 'synced';

@@ -702,3 +702,23 @@ test('conflicting weight or count requires review even when the server already m
  assert.equal(effortReportConflict(base,edit,edit),false);
  assert.equal(effortReportConflict(base,{...base,painDuring:3},edit),false);
 });
+
+for(const change of [{actualRpe:6},{weight:96.375,weightSource:'manual'},{painDuring:3}]){
+ test('a previous workout snapshot cannot clear a restored draft for '+Object.keys(change)[0],()=>{
+  const base={...saved,weight:100,weightSource:'manual',actualRpe:9,painDuring:0};
+  const fields={...base,...change};
+  const at=sessionVersion=>({...context,sessionVersion});
+  const draft=api.makeWorkoutDraft(at(4),base,fields);
+  assert.equal(api.draftRecovery(draft,at(3),fields),'conflict');
+  assert.equal(api.draftRecovery(draft,at(3),base),'conflict');
+  assert.equal(api.draftRecovery(draft,context,fields),'conflict');
+  assert.equal(api.draftRecovery(draft,at(4),base),'restore');
+  assert.equal(api.draftRecovery(draft,at(5),fields),'synced');
+  // Editing while reviewing an older response must not lower the revision.
+  const revised=api.makeWorkoutDraft(at(3),fields,{...fields,amount:7},draft,true);
+  assert.equal(api.draftRecovery(revised,at(3),revised.fields),'conflict');
+  assert.equal(api.draftRecovery(revised,at(5),revised.fields),'synced');
+  assert.equal(api.draftRecovery(draft,{...at(3),ownerId:'another'},fields),'ignore');
+  assert.equal(api.draftRecovery(api.makeWorkoutDraft(context,base,fields),at(5),fields),'synced');
+ });
+}

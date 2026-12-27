@@ -440,7 +440,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     const incomplete=targetBlocked?(incompleteActual?'both':'target'):incompleteActual?'actual':undefined;
     setReview({...pending,incompleteEffort:incomplete});
     const cached=controller.recoverSetDraft?.(item,index),ownerId=controller.feed.ownerId;
-    const conflict=!!cached&&!!active&&!!ownerId&&(recoveryConflict.current||draftRecovery(cached,{ownerId,sessionId:active.id,exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:index},{...saved,targetRpe:savedTarget})==='conflict');
+    const conflict=!!cached&&!!active&&!!ownerId&&(recoveryConflict.current||draftRecovery(cached,{ownerId,sessionId:active.id,sessionVersion:active.version,exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:index},{...saved,targetRpe:savedTarget})==='conflict');
     recoveryConflict.current=conflict;autosaveBlocked.current=conflict;autosaveAttempt.current='';setDraft(next);setAutosaveFailure(conflict?'recovered-conflict':'');
     if(active)void controller.rememberSetDraft?.(item,index,next,{...saved,targetRpe:savedTarget},conflict,incomplete,pending);
   }
@@ -606,7 +606,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const recoveryRevision=useRef('');
   useEffect(()=>{
     if(!recovered||!active||!controller.feed.ownerId)return;
-    const mode=draftRecovery(recovered,{ownerId:controller.feed.ownerId,sessionId:active.id,exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:index},{...saved,targetRpe:savedTarget});
+    const mode=draftRecovery(recovered,{ownerId:controller.feed.ownerId,sessionId:active.id,sessionVersion:active.version,exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:index},{...saved,targetRpe:savedTarget});
     if(mode!=='restore'&&mode!=='conflict')return;
     let cancelled=false;
     queueMicrotask(()=>{

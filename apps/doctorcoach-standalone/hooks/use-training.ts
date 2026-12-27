@@ -137,7 +137,7 @@ type DraftRevision=Pick<CachedSetDraft,'key'|'revision'>;
 function sessionDraftMode(ownerId:string,session:TrainingSession,record:CachedSetDraft){
  const item=session.items.find(i=>planItemKey(i)===record.occurrenceId&&i.exerciseId===record.exerciseId);
  if(!item||!Number.isInteger(record.setIndex)||!item.results[record.setIndex])return 'ignore';
- const ctx={ownerId,sessionId:session.id,exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:record.setIndex};
+ const ctx={ownerId,sessionId:session.id,sessionVersion:session.version,exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:record.setIndex};
  return draftRecovery(record,ctx,{...item.results[record.setIndex],targetRpe:targetRpeForSet(item,record.setIndex)});
 }
 // The performed set may sync before another row's pain edit. Keep the
@@ -172,7 +172,7 @@ function pendingDestination(owner:string,session:TrainingSession,exerciseId:stri
  drafts:CachedSetDraft[],local:Record<string,CachedSetDraft>){
  const item=session.items.find(i=>i.exerciseId===exerciseId&&planItemKey(i)===occurrenceId);
  if(!item?.results[index])return false;
- const context={ownerId:owner,sessionId:session.id,exerciseId,occurrenceId,setIndex:index};
+ const context={ownerId:owner,sessionId:session.id,sessionVersion:session.version,exerciseId,occurrenceId,setIndex:index};
  const key=cachedSetKey(context);
  const saved={...item.results[index],targetRpe:targetRpeForSet(item,index)};
  const affectsPreview=(draft:CachedSetDraft)=>{
@@ -674,8 +674,9 @@ export function useTraining() {
   const rememberSetDraft=async(item:SessionExercise,index:number,fields:SetResult&{targetRpe:number|null},base:SetResult&{targetRpe:number|null},conflicted=false,incompleteEffort?:IncompleteEffort,review?:SetDraftReview)=>{
     const ctx=draftContext(item,index);if(!ctx||ctx.ownerId!==currentServer.current.ownerId||ctx.sessionId!==currentServer.current.session?.id||auth!=='ready'||queueRef.current.some(q=>q.key===cachedSetKey(ctx)))return false;
     const previous=pendingDrafts.current[cachedSetKey(ctx)];
-    const record=makeWorkoutDraft(ctx,base,fields,previous,conflicted,incompleteEffort,review);
-    const mode=draftRecovery(record,ctx,base);
+    const snapshot={...ctx,sessionVersion:feed.active?.version};
+    const record=makeWorkoutDraft(snapshot,base,fields,previous,conflicted,incompleteEffort,review);
+    const mode=draftRecovery(record,snapshot,base);
     if(mode==='ignore')return false;
     pendingDrafts.current[record.key]=record;
     try {
