@@ -35,6 +35,10 @@ const multiplier='(?:\\s*[x×]\\s*|\\s+(?:times|כפול)\\s+)';
 const beforeEffort='(?=\\s*(?:[,;@]\\s*|(?:at(?:\\s+an)?|ב)\\s+)?(?:'+effort+'))';
 const product='('+mass+')'+multiplier+'('+num+')(?:\\s*(?:'+repetitions+'))?';
 const setProduct=new RegExp(product+beforeEffort,'giu');
+// In rep mode, "100 kg for 8 at RPE 6" and "100 קילו ל-8 ב-RPE 6"
+// identify the count between an explicit mass and a labelled rating.
+// Leave the rating intact for the ordinary correction and scale checks.
+const shortCount=new RegExp(String.raw`(${mass})\s+(?:for\s+|ל(?:[-־]|\s+)?)(${num})(?=\s+(?:at\s+(?:an\s+)?|ב\s+|@\s*)(?:${acronym}))`,'giu');
 // A personal report can start with a pronoun or verb instead of the label.
 // Preserve its separator for the reserve check. The full clause must still
 // match a rating or reserve below, including the scale for plain effort.
@@ -67,7 +71,8 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?('+num+')(?=\\s*(?:'+units+'|'+mass+'))','giu'),'$1$2');
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?(?='+effort+')','giu'),'$1');
  text=text.replace(countPrefix,'$1ל ').replace(singlePrefix,'$1ל ').replace(effortPrefix,'$1ב ').replace(loadPrefix,'$1ב ');
- if(options.unit!=='reps'){
+ if(options.unit==='reps')text=text.replace(shortCount,'$1 $2 reps');
+ else{
   if(unclearDuration.test(text))return {ok:false,reason:'ambiguous'};
   text=text.replace(/(^|[\s,;])ל[-־]?(?=(?:חצי\s+)?דקה(?![\p{L}\p{N}]))/gu,'$1ל ')
            .replace(/(^|[\s,;])ו[-־]?(?=דקה(?![\p{L}\p{N}]))/gu,'$1');

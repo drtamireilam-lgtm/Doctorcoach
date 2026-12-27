@@ -238,6 +238,16 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6']);
   assert.equal(writeCount(),before);
   await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  const short=he?'100 קילו ל-8 ב־RIR 2,5':'100 kg for 8 at RIR 2.5';
+  await voice('transcript').fill(short+(he?' כאב 3':' pain 3'));
+  await voice('review').tap();
+  assert.equal(await voice('apply').count(),0);
+  await voice('transcript').fill(short);
+  await voice('review').tap();
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','7.5']);
+  assert.equal(writeCount(),before);
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  console.log('PASS short set report with explicit RIR stays local',language);
   const lifted=he?'הרמתי מאה קילו לשמונה חזרות ב־RPE תשע':'I lifted one hundred kilos for eight reps at RPE nine';
   await voice('transcript').fill(lifted);
   await voice('review').tap();

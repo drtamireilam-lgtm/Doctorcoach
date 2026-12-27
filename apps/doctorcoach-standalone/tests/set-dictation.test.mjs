@@ -960,3 +960,41 @@ test('first-person lift wording needs a single explicit load and a complete set'
   'I lifted 100 kg 8 reps','הרמתי 100 קילו 8 חזרות'
  ])assert.equal(parseSetDictation(text,opts).ok,false,text);
 });
+
+for(const [language,easy,hard] of [
+ ['HE','הרמתי מאה קילו לשמונה באר פי אי שש','100 ק״ג ל-8 ב־RPE 9'],
+ ['EN','I lifted one hundred kilos for eight at an RPE of six','100 kg for 8 @ RIR 1'],
+]){
+ test(language+' short set report with an explicit load and rating recalculates only the automatic weight',()=>{
+  const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+  const session={before:0,after:null};
+  const manual={...item.results[1],targetRpe:8,weightSource:'manual',weight:96.375};
+  for(const [text,actualRpe,next] of [[easy,6,105],[hard,9,97.5]]){
+   const report=parseSetDictation(text,{...opts,requireMassUnit:true});
+   assert.deepEqual(report,{ok:true,values:{weight:100,amount:8,actualRpe}},text);
+   const draft={...item.results[0],...report.values,targetRpe:8};
+   assert.equal(previewNextSetLoad(item,0,session,draft,0).weight,next);
+   const edited={...item,results:[{...draft,done:true},manual]};
+   assert.equal(automaticSetDraft(edited,1,session,manual,true,0).weight,96.375);
+   assert.equal(edited.targetRpe,8);
+  }
+ });
+}
+test('short set reports preserve load units and half steps',()=>{
+ for(const text of ['100 lbs for 8 at RIR 2.5','100 פאונד ל־8 ב-RIR 2,5']){
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:45.359237,amount:8,actualRpe:7.5}},text);
+ }
+});
+test('short set reports cannot infer time, sets, unlabeled effort, a goal or another measurement',()=>{
+ for(const text of [
+  '100 kg for 8 at RPE 6','100 קילו לשמונה ב-RPE 6',
+ ])for(const unit of ['seconds','minutes'])assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+ for(const text of [
+  'weight 100 for 8 at RPE 6','100 kg for 8 at 6','100 kg for 8 RPE 6','100 kg for 8 at target RPE 6',
+  '100 kg for 8 sets at RPE 6','100 kg for 8.5 at RPE 6','100 kg for -8 at RPE 6',
+  '100 kg for 8 at RPE 6 pain 2','100 kg for 8 at RPE 6 RPE 8','100 kg for 8 at RPE',
+  '100 קילו ל-8 ביעד RPE 8','100 קילו ל-8 ב-RPE 6 כאב 3','100 קילו ל-8 ב-RPE 6 ולא 9',
+  '100 קילו ל -8 ב-RPE 6','100 קילו ל--8 ב-RPE 6','100 קילו ל-8 סטים ב-RPE 6',
+  '100 קילו ל-8 ב-RPE 6 וחצי חזרה','100 קילו ל-8 ב-RPE 6 ב-RIR 3',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
