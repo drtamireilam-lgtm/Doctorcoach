@@ -15,7 +15,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {flushSync} from 'react-dom';
 import {followupDay} from '../lib/workout-context';
 import {finishFeedback,type FinishFeedback} from '../lib/workout-finish';
-import { defaultPrescription,workCompletion,targetRpeForSet,resolveSessionExercise,isScore,trendSourceForCorrection } from '../lib/training';
+import { defaultPrescription,completion,workCompletion,targetRpeForSet,resolveSessionExercise,isScore,trendSourceForCorrection } from '../lib/training';
 import type { LegacyLog, PlanItem, TrainingFeed, TrainingSession,SessionExercise,SetResult } from '../lib/training';
 const emptyFeed: TrainingFeed = { active: null, history: [], stats: { total: 0, week: 0, sets: 0 } };
 class ApiError extends Error {
@@ -125,6 +125,18 @@ async function requestBootstrap(deadline:number,previousOwner?:string,controller
  return verifiedTraining({program,feed,logs:l.logs,favorites:f.favorites});
 }
 type FinishAttempt={ownerId:string;id:string;version:number;after:number;feedback:FinishFeedback|null};
+// A lost finish may be confirmed by history instead of the PATCH response.
+function completeFinish(saved:TrainingSession,prior:TrainingSession|FinishAttempt){
+ return saved?.id===prior.id&&saved.status==='completed'&&saved.version>prior.version&&
+  hasWorkoutRows(saved,'items' in prior?prior:null)&&saved.completedSets===completion(saved.items);
+}
+function historyFinish(feed:TrainingFeed,prior:TrainingSession|FinishAttempt){
+ const matches=feed.history.filter(row=>row.id===prior.id);
+ if(!matches.length)return null;
+ // A missing row can age out. Contradictory rows cannot establish a receipt.
+ if(matches.length!==1||feed.active?.id===prior.id||!completeFinish(matches[0],prior))return false;
+ return matches[0];
+}
 // An idempotent finish returns the first saved summary, even when a later
 // request supplied different feedback. Compare the normalized values.
 function finishStatus(attempt:FinishAttempt,saved:TrainingSession){
@@ -249,7 +261,7 @@ export function useTraining() {
   const [finishAttempt,setFinishAttempt]=useState<FinishAttempt|null>(null);
   const dismissFinishReview=useCallback(()=>setFinishAttempt(null),[]);
   const submitted=auth==='ready'&&finishAttempt?.ownerId===feed.ownerId?finishAttempt:null;
-  const receipt=submitted&&feed.active?.id!==submitted.id?feed.history.find(s=>s.id===submitted.id&&s.status==='completed'):null;
+  const receipt=submitted&&historyFinish(feed,submitted);
   const finishReview=submitted&&receipt?{submitted,saved:receipt,status:finishStatus(submitted,receipt)}:null;
   const checkingFinish=!!submitted&&feed.active?.id===submitted.id;
   const [notice, setNotice] = useState('');
@@ -348,7 +360,9 @@ export function useTraining() {
       const {program:p,feed:rawFeed,logs,favorites:loadedFavorites}=bootstrap;
       identityChecked=true;
       if(currentServer.current.ownerId&&currentServer.current.ownerId!==rawFeed.ownerId)clearAccount();
-      const prior=known.ownerId===rawFeed.ownerId&&known.session?.id===rawFeed.active?.id?known.session:null;
+      const previous=known.ownerId===rawFeed.ownerId?known.session:null;
+      if(previous&&historyFinish(rawFeed,previous)===false)throw unconfirmedWorkout();
+      const prior=previous?.id===rawFeed.active?.id?previous:null;
       if(rawFeed.active&&(!hasWorkoutRows(rawFeed.active,prior)||rawFeed.active.status!=='active'))throw unconfirmedWorkout();
       let t=rawFeed;
       let storageReadFailed=false;
@@ -963,7 +977,9 @@ export function useTraining() {
       const receipt=result.session;
       if(expected||closing){
         const status=expected?'active':action.action==='cancel'?'cancelled':'completed';
-        if(!hasWorkoutRows(receipt,session)||receipt.status!==status||receipt.version<=session.version||
+        const valid=status==='completed'?completeFinish(receipt,session):
+          hasWorkoutRows(receipt,session)&&receipt.status===status&&receipt.version>session.version;
+        if(!valid||
            (expected&&(receipt.version!==session.version+1||
              matchQueuedSet(expected,feed.ownerId,receipt)!=='acknowledged'))){
           throw unconfirmedWorkout();

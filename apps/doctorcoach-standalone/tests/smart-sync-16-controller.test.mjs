@@ -3563,3 +3563,71 @@ for(const variant of ['truncated','omitted']){
   assert.deepEqual([saved.results[0].actualRpe,s.state.writes,storage.records.size],[7,1,0]);
  });
 }
+
+for(const variant of ['missing weight','lost completion','truncated sets','duplicate','still active','stale version','new workout']){
+ test('lost finish only confirms one complete history receipt: '+variant,async t=>{
+  const s=await server(t),send=s.fetch;
+  let damaged=false,previous;
+  s.fetch=async(url,init)=>{
+   const response=await send(url,init);
+   if(!damaged||url!=='/api/training/bootstrap')return response;
+   const data=await response.json(),feed=data.feed,row=feed.history[0];
+   if(variant==='missing weight')delete row.items[0].results[0].weight;
+   if(variant==='lost completion')row.items[0].results[0].done=false;
+   if(variant==='truncated sets')row.items[0].results.pop();
+   if(variant==='duplicate')feed.history.push(structuredClone(row));
+   if(variant==='still active')feed.active=previous;
+   if(variant==='stale version')row.version=previous.version;
+   if(variant==='new workout')feed.active={...previous,id:'next-session',version:1};
+   return Response.json(data);
+  };
+  const view=mount(s,device());
+  assert.ok(await view().refresh());
+  assert.ok(await view().patch({...action(0,96.375),actualRpe:9}));
+  previous=view().feed.active;
+  const before=s.state.writes;
+  s.state.loseResponse=true;
+  assert.equal(await view().patch({action:'finish',after:0}),null);
+  assert.equal(view().checkingFinish,true);
+  damaged=true;
+  const ok=await view().refresh();
+  if(variant==='new workout'){
+   assert.ok(ok);
+   assert.equal(view().feed.active.id,'next-session');
+  }else{
+   assert.equal(view().finishReview,null,'an incomplete history cannot confirm the finish');
+   assert.equal(ok,false);
+   assert.equal(view().feed.active,previous);
+   assert.equal(view().feed.history.length,0);
+   damaged=false;
+   assert.ok(await view().refresh());
+   assert.equal(view().feed.active,null);
+  }
+  assert.equal(view().finishReview?.status,'confirmed');
+  assert.equal(view().feed.history.length,1);
+  const saved=view().feed.history[0].items[0].results[0];
+  assert.deepEqual([saved.weight,saved.weightSource,saved.actualRpe],[96.375,'manual',9]);
+  assert.equal(s.state.writes,before+1);
+ });
+}
+
+test('direct finish cannot confirm a missing completion that still counts in the total',async t=>{
+ const s=await server(t),send=s.fetch;
+ s.fetch=async(url,init)=>{
+  const response=await send(url,init);
+  if(init.method!=='PATCH'||JSON.parse(init.body).action!=='finish')return response;
+  const data=await response.json();
+  data.session.items[0].results[0].done=false;
+  return Response.json(data);
+ };
+ const view=mount(s,device());
+ assert.ok(await view().refresh());
+ assert.ok(await view().patch(action(0,100)));
+ const before=s.state.writes;
+ assert.equal(await view().patch({action:'finish',after:0}),null);
+ assert.equal(view().feed.history.length,0);
+ assert.ok(await view().refresh());
+ assert.equal(view().finishReview?.status,'confirmed');
+ assert.equal(view().feed.history[0].items[0].results[0].done,true);
+ assert.equal(s.state.writes,before+1);
+});
