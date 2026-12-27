@@ -579,6 +579,34 @@ test('one timed set can use explicit minutes and seconds or spoken half minutes'
   {ok:true,values:{weight:12.5,amount:90,actualRpe:8}});
 });
 
+test('spoken minute holds keep the complete load, duration and actual effort',()=>{
+ for(const [text,amount] of [
+  ['עשיתי 12.5 קילו לדקה ב-RPE 7',60],['12.5 קילו ודקה אחת RIR 3',60],
+  ['12.5 קילו ל־חצי דקה RPE 7',30],['12.5 קילו לדקה וחצי במאמץ 7 מתוך 10',90],
+  ['12.5 קילו לדקה ו-30 שניות RPE 7',90],['12.5 קילו ודקה וחמש שניות RPE 7',65],
+  ['I did 12.5 kg for a minute at RPE 7',60],['12 kg and a half for a minute at RIR 3',60],
+  ['12 קילו וחצי לדקה ב־RPE 7',60],
+ ]){
+  const values={weight:12.5,amount,actualRpe:7};
+  assert.deepEqual(parseSetDictation(text,{...opts,unit:'seconds'}),{ok:true,values},text);
+  const minutes=parseSetDictation(text,{...opts,unit:'minutes'});
+  if(amount===60)assert.deepEqual(minutes,{ok:true,values:{...values,amount:1}},text);
+  else assert.equal(minutes.ok,false,text);
+  assert.equal(parseSetDictation(text,opts).ok,false,text);
+ }
+});
+
+test('a half between a mass and a time unit cannot silently change both fields',()=>{
+ for(const text of [
+  '0 קילו וחצי דקה ו-30 שניות RPE 7','0 קילו וחצי דקה אחת RPE 7',
+  '0 kg and a half minute 1 RPE 7','0 kg and a half a minute and 30 seconds RPE 7',
+  '0 kg and a half min 1 RPE 7','0 קילו וחצי שנייה אחת RPE 7',
+  '0 קילו לדקה 30 RPE 7','0 קילו לדקה 7 RPE','0 kg for a minute 7 RPE',
+  '0 קילו לדקה וחצי ועוד 30 שניות RPE 7','0 קילו לדקה יעד RPE 7',
+  '0 kg for a minute and 60 seconds RPE 7','0 kg for a minute RPE 7 and pain 3',
+ ])for(const unit of ['seconds','minutes'])assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+});
+
 test('time phrases cannot swallow extra reports, corrections, fractions or invalid seconds',()=>{
  const seconds={...opts,unit:'seconds'};
  for(const phrase of ['1 minute 60 seconds','1 minute 99 seconds','60 minutes 1 second','1 minute 30.5 seconds',

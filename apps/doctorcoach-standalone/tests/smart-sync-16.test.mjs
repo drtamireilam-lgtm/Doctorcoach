@@ -28,6 +28,31 @@ test('lost success response is acknowledged on fresh read without duplicate writ
  const next=await reconcileWorkoutQueue('owner',server,[],attempt.remaining,async()=>{throw Error('duplicate');},async()=>true);
  assert.equal(writes,1);assert.equal(next.remaining.length,0);assert.equal(next.acknowledged.length,1);
 });
+test('a spoken timed hold survives a lost receipt in its original unit exactly once',async()=>{
+ for(const [text,unit,amount] of [
+  ['עשיתי 12.5 קילו לדקה וחצי ב-RPE 7','seconds',90],
+  ['I did 12.5 kg for a minute at RIR 3','minutes',1],
+ ]){
+  const report=parseSetDictation(text,{unit,displayUnit:'kg'});
+  assert.equal(report.ok,true,text);
+  const timed={...item,unit,targetRpe:8,results:item.results.map(r=>({...r,amount:1}))};
+  let server={...session,items:[timed]},writes=0;
+  const entry=prepareQueuedSet('owner',server,action(0,{...report.values,targetRpe:8}));
+  const local=localWorkoutView(server,'owner',[entry]);
+  const attempt=await reconcileWorkoutQueue('owner',server,[],[entry],async p=>{
+   writes++;server=apply(server,p);throw Error('lost response');
+  },async()=>true);
+  assert.equal(attempt.remaining.length,1);
+  const retry=await reconcileWorkoutQueue('owner',server,[],attempt.remaining,async()=>{writes++;throw Error('duplicate');},async()=>true);
+  assert.equal(writes,1);
+  assert.equal(retry.remaining.length,0);
+  assert.equal(retry.acknowledged.length,1);
+  for(const view of [local,server]){
+   const row=view.items[0],result=row.results[0];
+   assert.deepEqual([row.unit,result.amount,result.weight,result.actualRpe,row.targetRpe,result.done],[unit,amount,12.5,7,8,true]);
+  }
+ }
+});
 test('conflicting values, different owner, replacement occurrence, changed prescription and closed workouts do not overwrite',async()=>{
  const entry=q();
  const changed=apply(session,action(0,{weight:50}));

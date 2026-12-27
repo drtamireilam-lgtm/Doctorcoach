@@ -49,6 +49,9 @@ const singlePrefix=/(^|[\s,;])ל[-־]?(?=חזרה\s+(?:אחת|1)(?![\p{L}\p{N}])
 const effortPrefix=new RegExp('(^|[\\s,;])ב[-־]?(?=(?:'+effort+'))','giu');
 // Separate before normalizing hundreds so במאה עשרים וחמש keeps its full value.
 const loadPrefix=new RegExp('(^|[\\s,;])ב[-־]?(?=\\.?\\d|(?:משקל|'+spokenIntegerWords+')'+after+')','giu');
+// A half directly between the mass and a time noun can refer to either.
+// Require a boundary such as "for", ל or a comma before assigning it.
+const unclearDuration=new RegExp('(?:'+mass+')\\s+(?:וחצי|and\\s+a\\s+half)\\s+(?:a\\s+)?(?:'+minutes+'|'+seconds+')'+after,'iu');
 /** Interpret actual performed values only. No target, pain score or plan is modified. */
 export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:LoadUnit;perSide?:boolean;requireMassUnit?:boolean}):SetVoiceResult{
  if(!text.trim()||text.length>600)return {ok:false,reason:'incomplete'};
@@ -64,6 +67,11 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?('+num+')(?=\\s*(?:'+units+'|'+mass+'))','giu'),'$1$2');
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?(?='+effort+')','giu'),'$1');
  text=text.replace(countPrefix,'$1ל ').replace(singlePrefix,'$1ל ').replace(effortPrefix,'$1ב ').replace(loadPrefix,'$1ב ');
+ if(options.unit!=='reps'){
+  if(unclearDuration.test(text))return {ok:false,reason:'ambiguous'};
+  text=text.replace(/(^|[\s,;])ל[-־]?(?=(?:חצי\s+)?דקה(?![\p{L}\p{N}]))/gu,'$1ל ')
+           .replace(/(^|[\s,;])ו[-־]?(?=דקה(?![\p{L}\p{N}]))/gu,'$1');
+ }
  if(/[-−]\s*\.?[\d½]/u.test(text))return {ok:false,reason:'invalid'};
  text=text.replace(halfVariant,(_match,whole,hebrew)=>whole+(hebrew?' וחצי':' and a half'));
  if(options.unit==='reps')text=text.replace(setProduct,'$1 $2 reps ').replace(reportedProduct,'$1 $2 reps');
@@ -92,6 +100,9 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   return result;
  });
  if(options.unit!=='reps'){
+  // A standalone minute is a full duration. An unlabelled number after
+  // it could be seconds, so never reuse that number as a trailing rating.
+  scan('(?:a\\s+minute|דקה)(?!\\s*[:=]?\\s*'+num+')',()=>amount('1','minute'));
   // Keep the entire phrase in one span so competing fields and stray
   // decimal marks still go through the ordinary ambiguity checks.
   const minutePart='(?:('+num+')\\s*(?:'+minutes+')|a\\s+minute|דקה(?:\\s+אחת)?)';
