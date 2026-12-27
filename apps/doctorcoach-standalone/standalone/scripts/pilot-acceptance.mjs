@@ -280,7 +280,26 @@ async function login(page,r,key,lang,section,beforeEmail){
  }
  const challengePresent=(await page.context().cookies(r.origin)).some(c=>c.name==='__Host-dc_challenge'&&c.secure&&c.httpOnly);assert.ok(challengePresent,'browser must retain the real secure challenge cookie');
  if(section==='history')await changedSignInField(page,lang,'code');
- const code=await r.provider.codeFor(r.identities[key].email);await page.locator('#code-form input').fill(code);assert.equal(await page.locator('#code-form input').inputValue(),code,'browser must retain entered synthetic OTP');await page.locator('#code-form button').first().click();
+ const code=await r.provider.codeFor(r.identities[key].email);
+ const field=page.locator('#code-form input');
+ if(section==='plan'||section==='history'){
+  // Exercise native pattern validation before the explicit verify click.
+  const event=section==='plan'?'change':'compositionend';
+  const accepted=await field.evaluate((input,{code,event})=>{
+   const formatted=code.slice(0,3)+'-'+code.slice(3);
+   input.value=formatted;
+   if(event==='compositionend'){
+    input.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));
+    if(input.value!==formatted)return false;
+   }
+   input.dispatchEvent(new Event(event,{bubbles:true}));
+   return input.value===code&&input.checkValidity();
+  },{code,event});
+  assert.ok(accepted,'formatted OTP must pass native validation after '+event);
+  console.log('PASS formatted OTP',event,lang);
+ }else await field.fill(code);
+ assert.equal(await field.inputValue(),code,'browser must retain entered synthetic OTP');
+ await page.locator('#code-form button').first().click();
  await page.waitForURL(url=>url.pathname==='/'&&url.hash==='#'+section);assert.equal(new URL(page.url()).searchParams.get('lang'),lang);
  await page.locator('.topbar').waitFor();await page.locator(`html[lang="${lang}"][dir="${lang==='he'?'rtl':'ltr'}"]`).waitFor();assert.equal(await page.locator('html').getAttribute('dir'),lang==='he'?'rtl':'ltr');assert.equal((await json(page,'/api/account')).signedIn,true);
  console.log('PILOT authenticated',key,lang);

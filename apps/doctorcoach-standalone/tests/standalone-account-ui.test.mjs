@@ -1906,3 +1906,25 @@ for(const english of [false,true])test('changing address during a slow existing 
    ['/auth/send',{email:first}],['/auth/pending',{email:first}],['/auth/send',{email:second}]]);
  }
 });
+
+for(const english of [false,true])for(const event of ['change','compositionend']){
+ test('formatted mobile code committed by '+event+' '+(english?'EN':'HE'),async()=>{
+  const responses={'/auth/send':{sent:true,challengeContext:'own'},'/auth/verify':{status:401}};
+  const page=await ui({english,responses,search:'?fresh=1',isolatedStaging:true});
+  await page.event('email-form','submit');
+  const form=page.nodes.get('code-form'),field=form.fields.code;
+  field.name='code';
+  const cases=[['012-345678'],['123--456'],['123A456'],['12-345'],['\u200f012 345\u200e','012345'],['012-34567','01234567']];
+  for(const [raw,expected=raw] of cases){
+   field.value=raw;
+   form.listeners.input({target:field,isComposing:true});
+   assert.equal(field.value,raw);
+   form.listeners[event]?.({target:field});
+   assert.equal(field.value,expected);
+  }
+  const verifies=()=>page.calls.filter(([p])=>p==='/auth/verify');
+  assert.deepEqual(verifies(),[]);
+  await page.event('code-form','submit');
+  assert.deepEqual(verifies(),[['/auth/verify',{code:'01234567',challengeContext:'own'}]]);
+ });
+}

@@ -477,14 +477,16 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }));
  // Validate the full insertion. A native maxlength can silently turn a longer
  // paste into a valid prefix before this handler sees it.
- el('code-form')?.addEventListener('input',e=>{
+ function normalizeCode(e){
   const field=e.target;
   if(field.name!=='code'||e.isComposing)return;
   const compact=field.value.replace(/[\\s\\u200e\\u200f]/g,'');
   if(!/^[0-9]+(?:-[0-9]+)*$/.test(compact))return;
   const digits=compact.replaceAll('-','');
   if(/^[0-9]{6,8}$/.test(digits)&&digits!==field.value)field.value=digits;
- });
+ }
+ // Autofill and IMEs can commit without a final non-composing input event.
+ for(const event of ['input','change','compositionend'])el('code-form')?.addEventListener(event,normalizeCode);
  el('code-form')?.addEventListener('submit',e=>submitField(e,'code',async(code,release)=>{
   if(!challengeContext)return;
   const receipt=await emailAction('/auth/verify',{code,challengeContext});
