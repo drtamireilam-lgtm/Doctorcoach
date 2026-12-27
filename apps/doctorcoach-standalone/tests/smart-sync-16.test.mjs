@@ -508,6 +508,14 @@ for(const blank of [0,1])test('replay after a prescribed blank target at index '
    server=apply(server,payload);
    return server;
   },async()=>true);
+  if(variant==='short array'){
+   // An incomplete prescription must hold even a manual replay until a full read.
+   assert.match(result.error?.message,/Incomplete active workout/);
+   assert.deepEqual(result.remaining,entries);
+   assert.deepEqual(result.acknowledged,[]);
+   assert.deepEqual(writes,[]);
+   continue;
+  }
   assert.equal(result.error,null,variant);
   assert.equal(result.remaining.length,0,variant);
   const expected=variant==='fresh'?[[0,false],[1,false],[2,true]]:[[2,['lost reply','removed'].includes(variant)]];
@@ -1405,4 +1413,42 @@ test('reconnect waits for a complete active workout before writing an offline ef
  assert.equal(writes[0].autoNextLoad,false);
  const [first,second]=confirmed.session.items[0].results;
  assert.deepEqual([first.actualRpe,second.weight,second.weightSource],[6,97.125,'manual']);
+});
+
+for(const variant of ['truncated','omitted','extra','non-array']){
+ test('replay rejects '+variant+' per-set targets before confirming the next load',async()=>{
+  const base={...session,items:[{...item,targetRpe:8,targetRpes:[8,6,null]}]};
+  const edit=action(0,{weight:100,actualRpe:7,targetRpe:8});
+  const entry=prepareQueuedSet('owner',base,edit);
+  const saved=apply(base,edit),partial=structuredClone(saved);
+  const row=partial.items[0];
+  if(variant==='truncated')row.targetRpes=[8];
+  if(variant==='omitted')delete row.targetRpes;
+  if(variant==='extra')row.targetRpes.push(8);
+  if(variant==='non-array')row.targetRpes={};
+  const acks=[];
+  const ack=async q=>{acks.push(q.revision);return true;};
+  let writes=0;
+  const held=await reconcileWorkoutQueue('owner',base,[],[entry],async()=>{writes++;return partial;},ack);
+  assert.deepEqual(acks,[]);
+  assert.deepEqual(held.remaining,[entry]);
+  assert.equal(held.session,base);
+  const retry=await reconcileWorkoutQueue('owner',saved,[],held.remaining,async()=>assert.fail('duplicate'),ack);
+  assert.equal(writes,1);
+  assert.deepEqual(acks,[entry.revision]);
+  const exercise=retry.session.items[0];
+  assert.deepEqual(exercise.targetRpes,[8,6,null]);
+  assert.equal(nextSetLoad(exercise,0,retry.session,1).weight,98);
+ });
+}
+
+test('per-set targets stay attached to their occurrence across reorder while shared targets and swaps remain valid',()=>{
+ const first={...item,targetRpes:[8,6,null],targetRpe:8},other={...item,occurrenceId:'other',targetRpe:7};
+ const before={...session,items:[first,other]};
+ const after={...before,items:[other,first]};
+ assert.equal(hasWorkoutRows(after,before),true);
+ assert.equal(hasWorkoutRows({...after,items:[other,item]},before),false);
+ const replacement={...item,exerciseId:'plank',unit:'seconds',swappedFrom:'Synthetic',prescription:first};
+ assert.equal(hasWorkoutRows({...after,items:[other,replacement]},before),true);
+ assert.equal(hasWorkoutRows({...session,items:[{...item,prescription:first}]}),false);
 });

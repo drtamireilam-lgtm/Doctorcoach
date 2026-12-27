@@ -348,7 +348,8 @@ export function useTraining() {
       const {program:p,feed:rawFeed,logs,favorites:loadedFavorites}=bootstrap;
       identityChecked=true;
       if(currentServer.current.ownerId&&currentServer.current.ownerId!==rawFeed.ownerId)clearAccount();
-      if(rawFeed.active&&(!hasWorkoutRows(rawFeed.active)||rawFeed.active.status!=='active'))throw unconfirmedWorkout();
+      const prior=known.ownerId===rawFeed.ownerId&&known.session?.id===rawFeed.active?.id?known.session:null;
+      if(rawFeed.active&&(!hasWorkoutRows(rawFeed.active,prior)||rawFeed.active.status!=='active'))throw unconfirmedWorkout();
       let t=rawFeed;
       let storageReadFailed=false;
       let verifiedAccess:WorkoutAccess=p.access;

@@ -509,6 +509,10 @@ export type SyncResult={session:TrainingSession|null;remaining:QueuedSet[];ackno
 // the workspace both depend on the other rows. Cardio has no strength rows.
 export function hasWorkoutRows(session:TrainingSession,previous?:TrainingSession|null){
  const occurrences=new Set<string>();
+ const individualTargets=new Map<string,string>();
+ for(const prior of previous?.items??[]){
+  if(prior.targetRpes)individualTargets.set(exerciseOccurrenceKey(prior),prior.exerciseId);
+ }
  return typeof session?.id==='string'&&session.id.length>0&&Number.isSafeInteger(session.version)&&
   Array.isArray(session.items)&&session.items.length>0&&
   (!previous||session.id===previous.id&&session.items.length===previous.items.length)&&
@@ -517,6 +521,13 @@ export function hasWorkoutRows(session:TrainingSession,previous?:TrainingSession
    const key=exerciseOccurrenceKey(item);
    if(!key||occurrences.has(key))return false;
    occurrences.add(key);
+   // A partial list would silently fall back to the shared RPE for later sets.
+   // Match by occurrence across reorders. A swap can change the exercise and unit.
+   if(!item.cardio){
+    if(item.targetRpes!=null){
+     if(!Array.isArray(item.targetRpes)||item.targetRpes.length!==item.sets)return false;
+    }else if((!item.swappedFrom&&item.prescription?.targetRpes)||individualTargets.get(key)===item.exerciseId)return false;
+   }
    return item.cardio?item.results.length===0:
     item.sets>0&&item.results.length===item.sets&&item.results.every((row,index)=>{
      // Keep explicit blanks for unfinished rows. Draft normalization would

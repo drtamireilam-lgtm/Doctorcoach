@@ -3530,3 +3530,36 @@ test('a delayed history read cannot undo a confirmed correction to a completed s
  assert.equal(view().feed.history[0].items[0].results[0].actualRpe,9);
  assert.equal(s.state.writes,before);
 });
+
+for(const variant of ['truncated','omitted']){
+ test('reconnect preserves individual targets when the target list is '+variant,async t=>{
+  const s=await server(t,[8,6,9]),storage=device();
+  useStoredAccess(s);
+  const send=s.fetch;
+  let incomplete=false;
+  s.fetch=async(url,init)=>{
+   const response=await send(url,init);
+   if(!incomplete||url!=='/api/training/bootstrap')return response;
+   const data=await response.json(),item=data.feed.active.items[0];
+   if(variant==='omitted')delete item.targetRpes;
+   else item.targetRpes=[8];
+   return Response.json(data);
+  };
+  const view=mount(s,storage);
+  assert.ok(await view().refresh());
+  const original=view().feed.active;
+  s.state.offline=true;
+  await view().refresh();
+  assert.ok(await view().patch(action(0,100)));
+  s.state.offline=false;
+  incomplete=true;
+  assert.equal(await view().refresh(),false);
+  assert.deepEqual([s.state.writes,storage.records.size],[0,1]);
+  assert.equal(view().feed.active,original);
+  incomplete=false;
+  assert.ok(await view().refresh());
+  const saved=view().feed.active.items[0];
+  assert.deepEqual(Array.from(saved.targetRpes),[8,6,9]);
+  assert.deepEqual([saved.results[0].actualRpe,s.state.writes,storage.records.size],[7,1,0]);
+ });
+}
