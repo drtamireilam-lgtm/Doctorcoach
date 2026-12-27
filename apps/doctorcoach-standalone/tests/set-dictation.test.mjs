@@ -747,6 +747,14 @@ test('a spoken actual-effort statement keeps the load, count and rating together
   ['100 kg 8 reps, my actual RPE was eight out of ten',8],
   ['8 reps with 100 kg. My RIR was one and a half',8.5],
   ['100 kg 8 reps RPE was 9',9],
+  ['I did 100 kg for 8 reps, my RPE is six',6],
+  ['100kg×8, my actual RPE is seven and a half',7.5],
+  ['8 reps with 100 kg. My RIR is one and a half',8.5],
+  ['100 kg 8 reps my effort is 6 out of ten',6],
+  ['100 קילו 8 חזרות, ה־RPE שלי שש',6],
+  ['מאה קילו כפול שמונה וה-RPE שלי הוא שש וחצי',6.5],
+  ['8 חזרות עם 100 קילו, ה-RIR שלי הוא אחד',9],
+  ['100 קילו 8 חזרות רמת המאמץ שלי היא שש מתוך עשר',6],
  ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe}},text);
 });
 
@@ -754,6 +762,12 @@ test('spoken actual-effort statements cannot absorb goals, pain, extra values or
  for(const text of [
   '100 קילו 8 חזרות ויצא לי כאב של 3','100 קילו 8 חזרות ויצא לי יעד RPE של 8',
   '100 קילו 8 חזרות ויצא לי RPE של 6 או 7','100 קילו 8 חזרות ויצא לי RIR של 2 מתוך 10',
+  '100 kg 8 reps my target RPE is 8','100 kg 8 reps my effort is 6',
+  '100 kg 8 reps my RIR is 2/10','100 kg 8 reps my RPE is six and pain is 2',
+  '100 kg 8 reps my RPE is 6, actual RPE 7','100 kg 8 reps my RPE is 7 and',
+  '100 קילו 8 חזרות יעד ה-RPE שלי הוא 8','100 קילו 8 חזרות המאמץ שלי שש',
+  '100 קילו 8 חזרות ה-RIR שלי 2 מתוך 10','100 קילו 8 חזרות ה-RPE שלי 6 וכאב 2',
+  '100 קילו 8 חזרות ה-RPE שלי 6 או 7','100 קילו 8 חזרות הכאב שלי הוא 6',
   '100 kg 8 reps I got an RPE of 6 RIR 2','100 kg 8 reps I got a target RPE of 6',
   '100 kg 8 reps I got an RPE of 6 and pain 3','100 kg 8 reps I got 6',
   '100 kg 8 reps I got an RIR of . 5','100 קילו 8 חזרות ויצא לי 6',
@@ -775,6 +789,7 @@ test('correcting spoken actual RPE leaves the target and manual next weight inta
  for(const [text,expected] of [['100 קילו 8 חזרות יצא לי RPE 6',105],['100 kg 8 reps my RPE was nine',97.5],
   ['100 קילו 8 חזרות ויצא לי RPE של 6',105],['100 kg 8 reps and I got an RIR of one',97.5],
   ['100 קילו 8 חזרות המאמץ שלי היה 6 מתוך 10',105],['100 kg 8 reps my effort was 9/10',97.5],
+  ['100 קילו 8 חזרות ה-RPE שלי 6',105],['100 kg 8 reps my RPE is 9',97.5],
   ['100 קילו 8 חזרות ורמת המאמץ שלי הייתה שמונה מתוך עשר',100]]){
   const report=parseSetDictation(text,opts);
   assert.equal(report.ok,true,text);

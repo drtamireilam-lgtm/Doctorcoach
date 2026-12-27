@@ -135,8 +135,11 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  const label='('+acronym+')';
  // Keep the effort noun in the label capture so rating still requires
  // a ten-point scale, even when it arrives in a later speech segment.
- scan('(?:my\\s+)?(?:actual\\s+)?('+acronym+'|effort)\\s+was(?=\\s|:|=)'+score,rating);
- scan('(?:ו[-־]?)?(?:ה[-־]?)?('+acronym+'|'+hebrewEffort+')(?:\\s+שלי)?(?:\\s+בפועל)?\\s+(?:היה|היי?תה|יצא(?:\\s+לי)?)(?=\\s|:|=)'+score,rating);
+ scan('(?:my\\s+)?(?:actual\\s+)?('+acronym+'|effort)\\s+(?:was|is)(?=\\s|:|=)'+score,rating);
+ scan('(?:ו[-־]?)?(?:ה[-־]?)?('+acronym+'|'+hebrewEffort+')(?:\\s+שלי)?(?:\\s+בפועל)?\\s+(?:היה|היי?תה|הוא|היא|יצא(?:\\s+לי)?)(?=\\s|:|=)'+score,rating);
+ // A Hebrew present-tense report can omit the verb. Require the
+ // possessive in this form so a bare score stays ambiguous.
+ scan('(?:ו[-־]?)?(?:ה[-־]?)?('+acronym+'|'+hebrewEffort+')\\s+שלי(?=\\s|:|=)'+score,rating);
  scan('(?:ו(?:[-־]|\\s+)?)?יצא\\s+לי\\s+'+label+'(?:\\s+של(?=\\s))?'+score,rating);
  scan('I\\s+got\\s+(?:an\\s+)?'+label+'(?:\\s+of(?=\\s))?'+score,rating);
  scan('('+num+')\\s*('+acronym+')',m=>rpe(m[1],m[2]));
