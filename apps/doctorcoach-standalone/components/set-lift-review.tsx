@@ -82,6 +82,11 @@ function LocalReview({id,lift,name,number,history}:{id:string;lift:LiftKind;name
       const doc=e.currentTarget.contentDocument;
       const available=!!doc?.querySelector('[data-set-review="1"]');
       doc?.getElementById('doctorcoach-home')?.remove();
+      // A new selection or edit supersedes feedback for the previous attempt.
+      if(available){
+       doc?.addEventListener('change',()=>setMessage(''));
+       doc?.addEventListener('click',()=>setMessage(''));
+      }
       setReady(available);setMessage(available?'':unavailable);
      }}/>
     <div>{message&&<p role="status">{message}</p>}
