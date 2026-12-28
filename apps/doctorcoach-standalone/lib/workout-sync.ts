@@ -1,4 +1,4 @@
-import {unitMax,completion,trendSourceForCorrection,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
+import {unitMax,isRecord,completion,trendSourceForCorrection,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
 import {cachedSetKey,setDraftFields,sameDraftFields,type SetDraftContext,type SetDraftFields} from './workout-drafts.ts';
 // Keep the queue check, HTTP write and acknowledgement together across tabs.
 // Do not wait and run a captured edit against a potentially finished workout.
@@ -538,13 +538,35 @@ export function hasWorkoutRows(session:TrainingSession,previous?:TrainingSession
     });
   });
 }
-// Finishing advances one revision without editing any work sets. Check
+// Metric values and their sources are flat maps. JSON key order can
+// change in transit without changing the report.
+function sameMetrics(a:unknown,b:unknown){
+ if(a===b)return true;
+ if(!isRecord(a)||!isRecord(b))return false;
+ const keys=Object.keys(a);
+ return keys.length===Object.keys(b).length&&keys.every(key=>a[key]===b[key]);
+}
+function sameCardioReport(a:SessionExercise['cardioResult'],b:SessionExercise['cardioResult']){
+ if(!a||!b)return a===b;
+ return a.status===b.status&&a.elapsedSeconds===b.elapsedSeconds&&a.durationUnreported===b.durationUnreported&&
+  a.startedAt===b.startedAt&&a.finishedAt===b.finishedAt&&a.checkpointAt===b.checkpointAt&&
+  sameMetrics(a.metrics,b.metrics)&&sameMetrics(a.metricSources,b.metricSources);
+}
+function sameWarmups(a:SetResult[]|undefined,b:SetResult[]|undefined){
+ if(a===undefined||b===undefined)return a===b;
+ return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((row,i)=>{
+  const saved=b[i];
+  return !!row&&!!saved&&row.done===saved.done&&sameDraftFields(row,saved);
+ });
+}
+// Finishing advances one revision without editing the reports. Check
 // against the last server snapshot, never a draft or an offline projection.
 export function sameWorkoutSets(previous:TrainingSession,saved:TrainingSession){
  return previous.items.length===saved.items.length&&previous.items.every((item,i)=>{
   const result=saved.items[i];
   return result&&item.exerciseId===result.exerciseId&&exerciseOccurrenceKey(item)===exerciseOccurrenceKey(result)&&
    identity(previous,item)===identity(saved,result)&&!!item.cardio===!!result.cardio&&
+   item.cardio?.activityId===result.cardio?.activityId&&sameCardioReport(item.cardioResult,result.cardioResult)&&sameWarmups(item.warmupResults,result.warmupResults)&&
    item.results.length===result.results.length&&item.results.every((_,index)=>same(snapshot(item,index),snapshot(result,index)));
  });
 }

@@ -3677,3 +3677,72 @@ test('lost finish still checks the original set when the history row appears on 
  assert.equal(view().finishReview.saved.items[0].results[0].actualRpe,7);
  assert.equal(s.state.writes,before+1);
 });
+
+for(const variant of ['missing activity','missing mixed activity','later empty revision','paused','changed elapsed time','missing RPE','changed source','reordered metrics',
+ 'warmup removed','warmup weight','warmup pain','warmup completion']){
+ test('finish verifies activity outside the work set count: '+variant,async t=>{
+  const warmup=variant.startsWith('warmup');
+  const extra=warmup
+   ?{...training.defaultPrescription('goblet'),occurrenceId:'extra',warmupSets:[{weight:10,amount:6}]}
+   :{...training.defaultPrescription('cardio:walking'),occurrenceId:'extra'};
+  const s=await server(t,8,extra),send=s.fetch;
+  let damage=false;
+  s.fetch=async(url,init)=>{
+   const response=await send(url,init);
+   if(!damage)return response;
+   const data=await response.json();
+   const saved=data.session??data.feed.history[0];
+   const item=saved.items.find(i=>i.occurrenceId==='extra');
+   if(['missing activity','missing mixed activity','later empty revision'].includes(variant))delete item.cardioResult;
+   if(variant==='later empty revision')saved.version++;
+   if(variant==='paused')item.cardioResult.status='paused';
+   if(variant==='changed elapsed time')item.cardioResult.elapsedSeconds+=10;
+   if(variant==='missing RPE')delete item.cardioResult.metrics.rpe;
+   if(variant==='changed source')item.cardioResult.metricSources.rpe='device_reported';
+   if(variant==='reordered metrics'){
+    for(const key of ['metrics','metricSources']){
+     item.cardioResult[key]=Object.fromEntries(Object.entries(item.cardioResult[key]).reverse());
+    }
+   }
+   if(variant==='warmup removed')delete item.warmupResults;
+   if(variant==='warmup weight')item.warmupResults[0].weight=10;
+   if(variant==='warmup pain')delete item.warmupResults[0].painDuring;
+   if(variant==='warmup completion')item.warmupResults[0].done=false;
+   return Response.json(data);
+  };
+  const view=mount(s,device());
+  assert.ok(await view().refresh());
+  const slot={exerciseId:extra.exerciseId,occurrenceId:'extra'};
+  if(warmup){
+   assert.ok(await view().patch({...slot,action:'warmupSet',setIndex:0,done:true,weight:12.5,amount:6,painDuring:2}));
+   assert.ok(await view().patch(action(0,80)));
+  }else{
+   if(variant==='missing mixed activity')assert.ok(await view().patch(action(0,80)));
+   assert.ok(await view().patch({...slot,action:'cardio',actionId:randomUUID(),command:'start'}));
+   assert.ok(await view().patch({...slot,action:'cardio',actionId:randomUUID(),command:'finish',metrics:{durationSeconds:600,rpe:6.5}}));
+  }
+  const previous=view().feed.active,before=s.state.writes;
+  assert.equal(previous.completedSets,warmup||variant==='missing mixed activity'?1:0);
+  damage=true;
+  const result=await view().patch({action:'finish',after:0});
+  if(variant==='reordered metrics'){
+   assert.equal(result?.status,'completed');
+   assert.equal(view().finishReview,null);
+  }else{
+   assert.equal(result,null);
+   assert.equal(await view().refresh(),false);
+   assert.equal(view().finishReview,null);
+   assert.equal(view().feed.active,previous);
+   assert.equal(view().feed.history.length,0);
+   damage=false;
+   assert.ok(await view().refresh());
+   assert.equal(view().finishReview?.status,'confirmed');
+  }
+  assert.equal(view().feed.history.length,1);
+  const restored=view().feed.history[0].items.find(i=>i.occurrenceId==='extra');
+  const original=previous.items.find(i=>i.occurrenceId==='extra');
+  const field=warmup?'warmupResults':'cardioResult';
+  assert.deepEqual(restored[field],original[field]);
+  assert.equal(s.state.writes,before+1);
+ });
+}

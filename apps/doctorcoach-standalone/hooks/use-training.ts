@@ -129,6 +129,9 @@ type FinishAttempt={ownerId:string;id:string;version:number;after:number;feedbac
 function completeFinish(saved:TrainingSession,prior:TrainingSession){
  return saved?.id===prior.id&&saved.status==='completed'&&saved.version>prior.version&&
   hasWorkoutRows(saved,prior)&&saved.completedSets===completion(saved.items)&&
+  // Mirror the server's finish rule even on a later revision. A cardio
+  // workout can have zero completed strength sets, but cannot be empty.
+  (saved.completedSets>0||saved.items.some(item=>item.cardio&&item.cardioResult?.status==='completed'))&&
   // A later revision can legitimately include corrections from another device.
   (saved.version!==prior.version+1||sameWorkoutSets(prior,saved));
 }
