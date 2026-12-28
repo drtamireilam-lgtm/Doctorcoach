@@ -1696,3 +1696,39 @@ test('equal timestamps and a missing key block preview and cannot count as a sav
  assert.deepEqual(flags,[false]);
  assert.equal(queuedLoadStep('owner',current,entries,fresh),null);
 });
+
+test('only confirmed older sets can precede a correction to the three-set trend',async()=>{
+ const initial={...session,plannedSets:4,completedSets:2,items:[{...item,sets:4,targetRpe:8,results:[
+  ...[9,6].map((actualRpe,i)=>({done:true,weight:100-i*2,amount:8,actualRpe})),
+  ...structuredClone(item.results.slice(1)),
+ ]}]};
+ const third=action(2,{weight:96,actualRpe:6,targetRpe:8});
+ const receipt=prepareQueuedSet('owner',initial,third);
+ const edit=action(0,{weight:100,actualRpe:6,targetRpe:8,autoNextLoad:true,trendSource:2,step:0});
+ for(const kind of ['confirmed','manual','conflict','pending','missing version','duplicate','failed removal','wrong source']){
+  const current=structuredClone(apply(initial,third));
+  current.completedSets=3;
+  const rows=current.items[0].results;
+  Object.assign(rows[3],kind==='manual'?{weight:99.125,weightSource:'manual'}:{weight:100.8,weightSource:'automatic'});
+  const prior=structuredClone(receipt);
+  if(kind==='missing version')delete prior.baseVersion;
+  if(kind==='conflict')rows[2].weight=95;
+  if(kind==='pending')Object.assign(prior,{baseVersion:current.version,base:prior.desired,desired:{...prior.desired,weight:94}});
+  const prefix=kind==='duplicate'?[prior,prior]:[prior];
+  const correction=prepareQueuedSet('owner',current,kind==='wrong source'?{...edit,trendSource:1}:edit,prefix);
+  const entries=[...prefix,correction];
+  const eligible=kind==='confirmed'||kind==='failed removal';
+  assert.equal(queuedLoadStep('owner',current,entries,correction),eligible?0:null,kind);
+  const flags=[];
+  const result=await reconcileWorkoutQueue('owner',current,[],entries,async(p,previous)=>{
+   if(p.setIndex===0)flags.push([p.autoNextLoad,p.trendSource]);
+   const saved=structuredClone(apply(previous,p));
+   const change=automaticLoadAfterEdit(previous,previous.items[0],saved.items,saved.items[0],p.setIndex,p);
+   if(change)saved.items[0].results[change.index].weight=change.weight;
+   return saved;
+  },async q=>kind!=='failed removal'||q!==prior);
+  const hold=kind==='confirmed';
+  assert.deepEqual(flags,[[hold,hold?2:undefined]],kind);
+  assert.equal(result.session.items[0].results[3].weight,hold?96:kind==='manual'?99.125:100.8,kind);
+ }
+});

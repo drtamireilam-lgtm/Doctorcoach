@@ -115,8 +115,11 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  if(target!==base.targetRpe&&(session.planMode==='coached'||base.done))throw new TrainingError('יעד המאמץ אינו ניתן לשינוי בסט זה.');
  const updated=updateSet([item],action)[0].results[ctx.setIndex];
  // Retain the requested calculation and equipment increment, never a computed load.
- const source=trendSourceForCorrection(item,ctx.setIndex);
- const trendSource=!queue.length&&source===action.trendSource?source:undefined;
+ const key=cachedSetKey(ctx),source=trendSourceForCorrection(item,ctx.setIndex);
+ // A trend correction must be the only unsaved edit. Older receipts
+ // are already reflected in this revision, even before device cleanup.
+ const trendSource=source!==undefined&&source===action.trendSource&&
+  confirmedLoadPrefix(ownerId,session,queue)&&!queue.some(q=>q.key===key)?source:undefined;
  const next=item.results[(trendSource??ctx.setIndex)+1];
  const nextLoad=action.autoNextLoad===true&&updated.done&&next&&!next.done&&next.weightSource!=='manual'&&next.actualRpe==null&&
   typeof action.step==='number'&&Number.isFinite(action.step)&&action.step>=0&&action.step<=5
@@ -191,7 +194,7 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
    }
   }
  }
- const record:QueuedSet={...ctx,key:cachedSetKey(ctx),revision:crypto.randomUUID(),createdAt:queuedSetTime(ownerId,session.id,queue,Date.now()),fingerprint:identity(session,item),baseVersion:session.version,base,...(predecessor?{predecessor}:{}),...(localPrefix?{localPrefix}:{}),...(localRound?{localRound}:{}),...(nextLoad?{nextLoad}:{}),desired:{...setDraftFields({...updated,targetRpe:target}),done:updated.done}};
+ const record:QueuedSet={...ctx,key,revision:crypto.randomUUID(),createdAt:queuedSetTime(ownerId,session.id,queue,Date.now()),fingerprint:identity(session,item),baseVersion:session.version,base,...(predecessor?{predecessor}:{}),...(localPrefix?{localPrefix}:{}),...(localRound?{localRound}:{}),...(nextLoad?{nextLoad}:{}),desired:{...setDraftFields({...updated,targetRpe:target}),done:updated.done}};
  // The earlier edits can disappear from IndexedDB one by one. Keep only
  // flat snapshots of the edits. Recalculate the load on the server.
  if(record.nextLoad&&queue.length&&queue.length<=maxLoadReceipts){
@@ -373,16 +376,18 @@ function consecutiveSets(batch:readonly QueuedSet[]){
   batch[i-1].desired.done
  ));
 }
+function confirmedLoadPrefix(owner:string,session:TrainingSession,entries:QueuedSet[],count=entries.length){
+ return new Set(entries.map(q=>q.key)).size===entries.length&&entries.slice(0,count).every(q=>
+  q.baseVersion!==undefined&&Number.isSafeInteger(q.baseVersion)&&q.baseVersion>=1&&
+  q.baseVersion<session.version&&matchQueuedSet(q,owner,session)==='acknowledged');
+}
 // Device cleanup may have failed after the server accepted a set. A later
 // report prepared on the refreshed version already includes that work.
 // Ignore only a distinct, fully confirmed prefix for load calculations.
 // Replay still has to remove every prefix entry before it can use the suffix.
 function currentLoadBatch(owner:string,session:TrainingSession,ordered:QueuedSet[]){
  const start=ordered.findIndex(q=>q.baseVersion===session.version);
- if(start<=0||new Set(ordered.map(q=>q.key)).size!==ordered.length)return ordered;
- const confirmed=ordered.slice(0,start);
- if(!confirmed.every(q=>q.baseVersion!==undefined&&Number.isSafeInteger(q.baseVersion)&&
-    q.baseVersion>=1&&q.baseVersion<session.version&&matchQueuedSet(q,owner,session)==='acknowledged'))return ordered;
+ if(start<=0||!confirmedLoadPrefix(owner,session,ordered,start))return ordered;
  const pending=ordered.slice(start);
  return pending.every(q=>q.baseVersion===session.version&&matchQueuedSet(q,owner,session)==='pending')?pending:ordered;
 }
