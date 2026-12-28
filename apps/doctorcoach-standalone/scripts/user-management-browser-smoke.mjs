@@ -28,5 +28,41 @@ try{for(const theme of ['light','dark'])for(const lang of ['he','en'])for(const 
  await edit();await page.screenshot({path:evidence+'/'+theme+'-'+lang+'-'+width+'-independent.png',fullPage:true});await page.getByLabel(en?'Guidance mode':'אופן הליווי',{exact:true}).selectOption('awaiting_assignment');await save();assert.equal(f.sql.prepare("SELECT mode FROM training_access WHERE user_id='trainee'").get().mode,'self');await page.reload();await row().getByText(en?'Awaiting Assignment':'ממתין לשיוך',{exact:true}).waitFor();
  f.sql.prepare("UPDATE training_access SET self_until='2099-01-01T00:00:00.000Z' WHERE user_id='trainee'").run();await page.reload();await edit();await page.getByLabel(en?'Guidance mode':'אופן הליווי',{exact:true}).selectOption('independent');await save();assert.equal(f.sql.prepare("SELECT self_until FROM training_access WHERE user_id='trainee'").get().self_until,'2099-01-01T00:00:00.000Z');
  await row().getByRole('button',{name:en?'History':'היסטוריה',exact:true}).click();await page.getByRole('heading',{name:/Administrative history|היסטוריה אדמיניסטרטיבית/}).waitFor();assert.equal(await page.locator('.user-management').getAttribute('dir'),en?'ltr':'rtl');await page.screenshot({path:evidence+'/'+theme+'-'+lang+'-'+width+'.png',fullPage:true});if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))console.log(await page.evaluate(()=>Array.from(document.querySelectorAll('body *')).filter(x=>x.getBoundingClientRect().right>innerWidth||x.getBoundingClientRect().left<0).slice(0,20).map(x=>({tag:x.tagName,cls:x.className,width:x.getBoundingClientRect().width,text:x.textContent.slice(0,60)}))));assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
- await row().getByRole('button',{name:en?'Edit Synthetic New Trainee':'עריכת Synthetic New Trainee',exact:true}).click();f.sql.prepare("UPDATE dc_managed_users SET version=version+1 WHERE user_id='trainee'").run();await page.getByRole('button',{name:en?'Review changes':'סקירה ואישור',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:en?'Confirm and save':'אישור ושמירה',exact:true}).click();await page.getByRole('alert').filter({hasText:/Record changed/}).waitFor();assert.equal(await page.getByRole('dialog').count(),0);f.sql.prepare("UPDATE dc_managed_users SET status='inactive' WHERE user_id='owner'").run();await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.getByRole('alert').filter({hasText:/Management permission required/}).waitFor();assert.equal(await page.getByText('Synthetic New Trainee',{exact:true}).count(),0);assert.deepEqual(errors,[]);checks.push({theme,lang,width,passed:true});console.log('PASS '+theme+' '+lang+' '+width+': pending, cancel without POST, role approval, coach assignment/transfer, all guidance modes, no entitlement grant, preserved entitlement, refresh, audit, stale conflict, direction, no overflow');await page.close();}
+ await row().getByRole('button',{name:en?'Edit Synthetic New Trainee':'עריכת Synthetic New Trainee',exact:true}).click();f.sql.prepare("UPDATE dc_managed_users SET version=version+1 WHERE user_id='trainee'").run();await page.getByRole('button',{name:en?'Review changes':'סקירה ואישור',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:en?'Confirm and save':'אישור ושמירה',exact:true}).click();await page.getByRole('alert').filter({hasText:/Record changed/}).waitFor();assert.equal(await page.getByRole('dialog').count(),0);f.sql.prepare("UPDATE dc_managed_users SET status='inactive' WHERE user_id='owner'").run();await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+ const cleared=async()=>{
+  await page.getByRole('alert').filter({hasText:en?'Management permission required':'נדרשת הרשאת ניהול'}).waitFor();
+  assert.equal(await page.locator('.um-table,.um-editor,.um-dialog,.um-audit-values,.user-management input').count(),0);
+  assert.ok(!(await page.locator('.user-management').textContent()).includes('Synthetic'));
+ };
+ await cleared();
+ // Restore only the disposable fixture, then change the session while a
+ // different manager's details are still on screen. No focus refresh.
+ f.sql.prepare("UPDATE dc_managed_users SET status='active' WHERE user_id='owner'").run();
+ f.sql.prepare("INSERT INTO dc_management_grants VALUES('coach-one','secretary','owner',0)").run();
+ const originalOwner=owner;
+ const anotherManager={userId:'coach-one',email:'coach-one@example.test'};
+ const openHistory=()=>row().getByRole('button',{name:en?'History':'היסטוריה',exact:true}).click();
+ await page.reload();
+ await openHistory();
+ await page.getByRole('heading',{name:/Administrative history|היסטוריה אדמיניסטרטיבית/}).waitFor();
+ await edit();
+ const priorVersion=f.sql.prepare("SELECT version FROM dc_managed_users WHERE user_id='trainee'").get().version;
+ if(width===390){
+  await review();
+  owner=anotherManager;
+  await page.getByRole('dialog').getByRole('button',{name:en?'Confirm and save':'אישור ושמירה',exact:true}).click();
+ }else{
+  owner=anotherManager;
+  await openHistory();
+ }
+ await cleared();
+ assert.equal(f.sql.prepare("SELECT version FROM dc_managed_users WHERE user_id='trainee'").get().version,priorVersion);
+ owner=originalOwner;
+ await page.reload();
+ await edit();
+ f.sql.prepare("UPDATE dc_managed_users SET status='inactive' WHERE user_id='owner'").run();
+ await openHistory();
+ await cleared();
+ console.log('PASS management clears denied history and changed viewer on',width===390?'save':'history',theme,lang,width);
+ assert.deepEqual(errors,[]);checks.push({theme,lang,width,passed:true});console.log('PASS '+theme+' '+lang+' '+width+': pending, cancel without POST, role approval, coach assignment/transfer, all guidance modes, no entitlement grant, preserved entitlement, refresh, audit, stale conflict, direction, no overflow');await page.close();}
 await writeFile(evidence+'/result.json',JSON.stringify({scope:'Synthetic local UI with real SQLite management store; auth gateway separately tested; not LAB',checks},null,2));}finally{await browser.close();server.close();for(const close of cleanups)close();}
