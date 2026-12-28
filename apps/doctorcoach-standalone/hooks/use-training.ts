@@ -1,5 +1,5 @@
 'use client';
-import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,hasWorkoutRows,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
+import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,hasWorkoutRows,sameWorkoutSets,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
 import {queueWorkoutSet,queuedWorkoutSets,acknowledgeQueuedSet} from '../lib/workout-sync-cache';
 import {matchesCompletedSetCorrection,type CompletedSetCorrection} from '../lib/completed-workout-corrections';
 import {affectsNextLoadPreview,cachedSetKey,draftRecovery,sameDraftFields,recoveredSetFields,makeWorkoutDraft,type IncompleteEffort,type SetDraftReview,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
@@ -126,11 +126,13 @@ async function requestBootstrap(deadline:number,previousOwner?:string,controller
 }
 type FinishAttempt={ownerId:string;id:string;version:number;after:number;feedback:FinishFeedback|null};
 // A lost finish may be confirmed by history instead of the PATCH response.
-function completeFinish(saved:TrainingSession,prior:TrainingSession|FinishAttempt){
+function completeFinish(saved:TrainingSession,prior:TrainingSession){
  return saved?.id===prior.id&&saved.status==='completed'&&saved.version>prior.version&&
-  hasWorkoutRows(saved,'items' in prior?prior:null)&&saved.completedSets===completion(saved.items);
+  hasWorkoutRows(saved,prior)&&saved.completedSets===completion(saved.items)&&
+  // A later revision can legitimately include corrections from another device.
+  (saved.version!==prior.version+1||sameWorkoutSets(prior,saved));
 }
-function historyFinish(feed:TrainingFeed,prior:TrainingSession|FinishAttempt){
+function historyFinish(feed:TrainingFeed,prior:TrainingSession){
  const matches=feed.history.filter(row=>row.id===prior.id);
  if(!matches.length)return null;
  // A missing row can age out. Contradictory rows cannot establish a receipt.
@@ -258,10 +260,18 @@ export function useTraining() {
   const suspended=useRef(false);
   const [resumeStatus,setResumeStatus]=useState<'checking'|'retry'|null>(null);
   const [auth, setAuth] = useState<'loading'|'ready'|'required'|'error'>('loading');
-  const [finishAttempt,setFinishAttempt]=useState<FinishAttempt|null>(null);
-  const dismissFinishReview=useCallback(()=>setFinishAttempt(null),[]);
-  const submitted=auth==='ready'&&finishAttempt?.ownerId===feed.ownerId?finishAttempt:null;
-  const receipt=submitted&&historyFinish(feed,submitted);
+  // History may omit the finished workout on the first read. Keep its
+  // last server snapshot in memory until the attempt is resolved or dismissed.
+  type FinishCheck={attempt:FinishAttempt;prior:TrainingSession};
+  const pendingFinish=useRef<FinishCheck|null>(null);
+  const [finishCheck,setFinishCheck]=useState<FinishCheck|null>(null);
+  const setFinishAttempt=useCallback((check:FinishCheck|null)=>{
+    pendingFinish.current=check;
+    setFinishCheck(check);
+  },[]);
+  const dismissFinishReview=useCallback(()=>setFinishAttempt(null),[setFinishAttempt]);
+  const submitted=auth==='ready'&&finishCheck&&finishCheck.attempt.ownerId===feed.ownerId?finishCheck.attempt:null;
+  const receipt=submitted&&finishCheck&&historyFinish(feed,finishCheck.prior);
   const finishReview=submitted&&receipt?{submitted,saved:receipt,status:finishStatus(submitted,receipt)}:null;
   const checkingFinish=!!submitted&&feed.active?.id===submitted.id;
   const [notice, setNotice] = useState('');
@@ -271,7 +281,7 @@ export function useTraining() {
   const refreshSequence=useRef(0);
   const [refreshing,setRefreshing]=useState(false);
   const notify = useCallback((text: string) => setNotice(text), []);
-  const clearAccount = useCallback(() => { currentServer.current={session:null};setNotice('');setStartError('');setFinishAttempt(null);setReview(null);setFinishDrafts([]);replaceQueue([]);setConnection(false);setSyncIssue(false);setStorageRetry(false);pendingDrafts.current={};setCachedDrafts({});setSplit(null);setSelectedPlanDay('1');setWorkoutPreference({mode:'fixed',version:0}); setAuth('required'); setAccess(null); setPlan([]); setLegacy([]); setFavorites([]); setFeed(emptyFeed); }, [replaceQueue,setConnection]);
+  const clearAccount = useCallback(() => { currentServer.current={session:null};setNotice('');setStartError('');setFinishAttempt(null);setReview(null);setFinishDrafts([]);replaceQueue([]);setConnection(false);setSyncIssue(false);setStorageRetry(false);pendingDrafts.current={};setCachedDrafts({});setSplit(null);setSelectedPlanDay('1');setWorkoutPreference({mode:'fixed',version:0}); setAuth('required'); setAccess(null); setPlan([]); setLegacy([]); setFavorites([]); setFeed(emptyFeed); }, [replaceQueue,setConnection,setFinishAttempt]);
   const syncSession = useCallback((session: TrainingSession) => {
     const current=currentServer.current;
     currentServer.current=session.status==='active'?{...current,session}:{
@@ -362,6 +372,9 @@ export function useTraining() {
       if(currentServer.current.ownerId&&currentServer.current.ownerId!==rawFeed.ownerId)clearAccount();
       const previous=known.ownerId===rawFeed.ownerId?known.session:null;
       if(previous&&historyFinish(rawFeed,previous)===false)throw unconfirmedWorkout();
+      const check=pendingFinish.current;
+      if(check&&check.attempt.ownerId===rawFeed.ownerId&&check.prior!==previous&&
+         historyFinish(rawFeed,check.prior)===false)throw unconfirmedWorkout();
       const prior=previous?.id===rawFeed.active?.id?previous:null;
       if(rawFeed.active&&(!hasWorkoutRows(rawFeed.active,prior)||rawFeed.active.status!=='active'))throw unconfirmedWorkout();
       let t=rawFeed;
@@ -516,7 +529,7 @@ export function useTraining() {
       currentServer.current={ownerId:t.ownerId,session:t.active,access:verifiedAccess,
         closed:rememberClosed(currentServer.current.closed,t.history)};
       // A verified, still-active workout can be edited and submitted again.
-      setFinishAttempt(old=>old&&(old.ownerId!==t.ownerId||t.active?.id===old.id)?null:old);
+      if(check&&(check.attempt.ownerId!==t.ownerId||t.active?.id===check.attempt.id))setFinishAttempt(null);
       const effectiveSplit=p.split??(p.items.some(i=>workoutDayId(i)!=='1')?{kind:'custom' as const,days:splitDays('custom',Math.max(...p.items.map(i=>Number(workoutDayId(i))))),version:0}:null);setSplit(effectiveSplit);setSelectedPlanDay(old=>effectiveSplit?.days.some(d=>d.id===old)?old:'1');setWorkoutPreference(p.workoutPreference);setPlan(p.items); setAccess(verifiedAccess); setFeed(t); setLegacy(logs); setFavorites(loadedFavorites); setAuth('ready'); return true;
     };
     try {
@@ -540,7 +553,7 @@ export function useTraining() {
         setResumeStatus(previous=>previous&&!identityChecked?'retry':null);
       }
     }
-  }, [clearAccount,replaceQueue,setConnection,canAutofill]);
+  }, [clearAccount,replaceQueue,setConnection,canAutofill,setFinishAttempt]);
   useEffect(() => {let mounted=true;queueMicrotask(()=>{if(mounted)void refresh();});return()=>{mounted=false;++refreshSequence.current;};}, [refresh]);
   // Mobile browsers can resume without focus or restore a cached page without
   // remounting. A read started before suspension cannot validate the new session.
@@ -987,7 +1000,7 @@ export function useTraining() {
       }
       if(attempt){
         if(finishStatus(attempt,result.session)!=='confirmed'){
-          setFinishAttempt(attempt);
+          setFinishAttempt({attempt,prior:session});
           syncSession(result.session);
           return null;
         }
@@ -1015,7 +1028,7 @@ export function useTraining() {
       if(attempt&&error instanceof ApiError&&(error.status===0||error.status>=500)){
         // Keep only in memory. An owner-verified refresh can resolve a lost
         // response from history without sending a second finish request.
-        setFinishAttempt(attempt);
+        setFinishAttempt({attempt,prior:session});
       }
       if(error instanceof ApiError&&error.status===0){
         setConnection(true);

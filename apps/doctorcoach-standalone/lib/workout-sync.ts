@@ -538,6 +538,16 @@ export function hasWorkoutRows(session:TrainingSession,previous?:TrainingSession
     });
   });
 }
+// Finishing advances one revision without editing any work sets. Check
+// against the last server snapshot, never a draft or an offline projection.
+export function sameWorkoutSets(previous:TrainingSession,saved:TrainingSession){
+ return previous.items.length===saved.items.length&&previous.items.every((item,i)=>{
+  const result=saved.items[i];
+  return result&&item.exerciseId===result.exerciseId&&exerciseOccurrenceKey(item)===exerciseOccurrenceKey(result)&&
+   identity(previous,item)===identity(saved,result)&&!!item.cardio===!!result.cardio&&
+   item.results.length===result.results.length&&item.results.every((_,index)=>same(snapshot(item,index),snapshot(result,index)));
+ });
+}
 export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|null,history:readonly TrainingSession[],entries:readonly QueuedSet[],write:(payload:ReturnType<typeof queuedSetPayload>,confirmed:TrainingSession,entry:QueuedSet)=>Promise<TrainingSession>,ack:(q:QueuedSet)=>Promise<boolean>,canContinue:()=>boolean=()=>true):Promise<SyncResult>{
  let session=active;const remaining:QueuedSet[]=[],acknowledged:QueuedSet[]=[],conflicts:QueuedSet[]=[];let error:unknown=null;
  const ordered=[...entries].sort(replayOrder);

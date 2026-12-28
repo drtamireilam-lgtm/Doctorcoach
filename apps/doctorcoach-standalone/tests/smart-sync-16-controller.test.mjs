@@ -3564,7 +3564,8 @@ for(const variant of ['truncated','omitted']){
  });
 }
 
-for(const variant of ['missing weight','lost completion','truncated sets','duplicate','still active','stale version','new workout']){
+for(const variant of ['missing weight','lost completion','truncated sets','duplicate','still active','stale version','new workout',
+ 'lost actual effort','changed target','lost manual choice','changed reps','changed weight','lost pain','moved completion','other occurrence']){
  test('lost finish only confirms one complete history receipt: '+variant,async t=>{
   const s=await server(t),send=s.fetch;
   let damaged=false,previous;
@@ -3573,7 +3574,16 @@ for(const variant of ['missing weight','lost completion','truncated sets','dupli
    if(!damaged||url!=='/api/training/bootstrap')return response;
    const data=await response.json(),feed=data.feed,row=feed.history[0];
    if(variant==='missing weight')delete row.items[0].results[0].weight;
-   if(variant==='lost completion')row.items[0].results[0].done=false;
+   const item=row.items[0],set=item.results[0];
+   if(variant==='lost completion')set.done=false;
+   if(variant==='lost actual effort')delete set.actualRpe;
+   if(variant==='changed target')item.targetRpes=item.results.map(()=>6);
+   if(variant==='lost manual choice')delete set.weightSource;
+   if(variant==='changed reps')set.amount=7;
+   if(variant==='changed weight')set.weight=90;
+   if(variant==='lost pain')delete set.painDuring;
+   if(variant==='moved completion')item.results.reverse();
+   if(variant==='other occurrence')item.occurrenceId='different-slot';
    if(variant==='truncated sets')row.items[0].results.pop();
    if(variant==='duplicate')feed.history.push(structuredClone(row));
    if(variant==='still active')feed.active=previous;
@@ -3583,7 +3593,7 @@ for(const variant of ['missing weight','lost completion','truncated sets','dupli
   };
   const view=mount(s,device());
   assert.ok(await view().refresh());
-  assert.ok(await view().patch({...action(0,96.375),actualRpe:9}));
+  assert.ok(await view().patch({...action(0,96.375),actualRpe:9,painDuring:2}));
   previous=view().feed.active;
   const before=s.state.writes;
   s.state.loseResponse=true;
@@ -3611,23 +3621,59 @@ for(const variant of ['missing weight','lost completion','truncated sets','dupli
  });
 }
 
-test('direct finish cannot confirm a missing completion that still counts in the total',async t=>{
+for(const variant of ['missing completion','changed actual RPE','missing manual choice']){
+ test('direct finish checks the saved set even when the total matches: '+variant,async t=>{
+  const s=await server(t),send=s.fetch;
+  s.fetch=async(url,init)=>{
+   const response=await send(url,init);
+   if(init.method!=='PATCH'||JSON.parse(init.body).action!=='finish')return response;
+   const data=await response.json();
+   const set=data.session.items[0].results[0];
+   if(variant==='missing completion')set.done=false;
+   if(variant==='changed actual RPE')set.actualRpe=8;
+   if(variant==='missing manual choice')delete set.weightSource;
+   return Response.json(data);
+  };
+  const view=mount(s,device());
+  assert.ok(await view().refresh());
+  assert.ok(await view().patch(action(0,100)));
+  const before=s.state.writes;
+  assert.equal(await view().patch({action:'finish',after:0}),null);
+  assert.equal(view().feed.history.length,0);
+  assert.ok(await view().refresh());
+  assert.equal(view().finishReview?.status,'confirmed');
+  assert.equal(view().feed.history[0].items[0].results[0].done,true);
+  assert.equal(s.state.writes,before+1);
+ });
+}
+
+test('lost finish still checks the original set when the history row appears on a later refresh',async t=>{
  const s=await server(t),send=s.fetch;
+ let phase='initial';
  s.fetch=async(url,init)=>{
   const response=await send(url,init);
-  if(init.method!=='PATCH'||JSON.parse(init.body).action!=='finish')return response;
+  if(url!=='/api/training/bootstrap'||phase==='initial')return response;
   const data=await response.json();
-  data.session.items[0].results[0].done=false;
+  if(phase==='absent')data.feed.history=[];
+  if(phase==='partial')delete data.feed.history[0].items[0].results[0].actualRpe;
   return Response.json(data);
  };
  const view=mount(s,device());
  assert.ok(await view().refresh());
  assert.ok(await view().patch(action(0,100)));
  const before=s.state.writes;
+ s.state.loseResponse=true;
  assert.equal(await view().patch({action:'finish',after:0}),null);
+ phase='absent';
+ assert.ok(await view().refresh());
+ assert.equal(view().finishReview,null);
+ phase='partial';
+ assert.equal(await view().refresh(),false);
  assert.equal(view().feed.history.length,0);
+ assert.equal(view().finishReview,null);
+ phase='complete';
  assert.ok(await view().refresh());
  assert.equal(view().finishReview?.status,'confirmed');
- assert.equal(view().feed.history[0].items[0].results[0].done,true);
+ assert.equal(view().finishReview.saved.items[0].results[0].actualRpe,7);
  assert.equal(s.state.writes,before+1);
 });
