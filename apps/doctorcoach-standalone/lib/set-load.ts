@@ -1,6 +1,6 @@
 import {openingHistory} from './session-opening-load.ts';
 import {hasTotalLoad,toKg} from './load-units.ts';
-import {exerciseOccurrenceKey,sameWorkoutSlot,sameEffortAndRest,targetRpeForSet,nextLoad} from './training.ts';
+import {trendSourceForCorrection,exerciseOccurrenceKey,sameWorkoutSlot,sameEffortAndRest,targetRpeForSet,nextLoad} from './training.ts';
 import type {SessionExercise,SetResult,TrainingSession} from './training.ts';
 import {duringPain} from './workout-context.ts';
 import {highReps,validWeight,supportedEffort,highRepRelative,highRepDecline,samePerformedLoad} from './high-rep-load.ts';
@@ -77,6 +77,29 @@ export function previewNextSetLoad(item:SessionExercise,index:number,session:Loa
  const text=session.hasNextDraft?'שמרו או בטלו את השינויים בסט הבא כדי לעדכן את האומדן.':'שמרו או בטלו את השינויים בסט קודם כדי לעדכן את האומדן.';
  return {weight:null,calculatedWeight:null,relativePercent:null,estimate:result.estimate,text};
 }
+// The writer and the single-revision receipt check must agree on both
+// the destination and the weight. Use the original row for manual choices.
+export function automaticLoadAfterEdit(session:TrainingSession,prior:SessionExercise,items:SessionExercise[],item:SessionExercise,edited:number,payload:Record<string,unknown>){
+ if(payload.autoNextLoad!==true||payload.done!==true)return null;
+ const trend=payload.trendSource;
+ const source=trend===undefined?edited:trendSourceForCorrection(prior,edited);
+ if(source===undefined||(trend!==undefined&&trend!==source))return null;
+ const next=prior.results[source+1];
+ if(!next||next.done||next.weightSource==='manual'||next.actualRpe!=null||(next.painDuring??0)!==0)return null;
+ // An earlier correction may only cancel an increase when it creates
+ // a new declining trend. The hold is independent of equipment rounding.
+ const step=source!==edited?0:typeof payload.step==='number'?payload.step:2.5;
+ const suggestion=nextSetLoad(item,source,{...session,items},step);
+ const weight=suggestion.weight;
+ if(weight===null||weight<=0||weight>1000)return null;
+ if(source!==edited){
+  if(!suggestion.fatigueLimited)return null;
+  const previous=nextSetLoad(prior,source,session,step);
+  if(previous.weight===null||previous.fatigueLimited)return null;
+ }
+ return {index:source+1,weight};
+}
+
 export function nextSetLoad(item:SessionExercise,index:number,session:LoadContext,step=2.5):{weight:number|null;calculatedWeight:number|null;rawWeightKg?:number;relativePercent:number|null;text:string;estimate:number|null;unsupportedInput?:boolean;fatigueLimited?:boolean;method?:'e1rm'|'high-rep-effort'}{
  const target=targetRpeForSet(item,index+1);
  const source=item.results[index],next=item.results[index+1];const estimate=source&&item.exerciseId!=='assisted-pull-up'&&hasTotalLoad(item)&&workoutSection(item)==='main'?setEstimated1RM(source,item.unit):null;

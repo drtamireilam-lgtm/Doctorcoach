@@ -1,4 +1,4 @@
-import {duringPain} from './workout-context.ts';
+import {automaticLoadAfterEdit} from './set-load.ts';
 import {unitMax,isRecord,completion,trendSourceForCorrection,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
 import {cachedSetKey,setDraftFields,sameDraftFields,type SetDraftContext,type SetDraftFields} from './workout-drafts.ts';
 // Keep the queue check, HTTP write and acknowledgement together across tabs.
@@ -560,17 +560,15 @@ export function preservesSetReports(previous:TrainingSession,saved:TrainingSessi
  // a completed set or an existing per-set prescription.
  const firstTarget=previous.planMode!=='coached'&&!before.targetRpes&&before.targetRpe==null&&
   !before.results[edit.setIndex].done?targetRpeForSet(after,edit.setIndex):null;
- const source=payload.trendSource===undefined?edit.setIndex:trendSourceForCorrection(before,edit.setIndex);
+ const change=automaticLoadAfterEdit(previous,before,saved.items,after,edit.setIndex,payload);
  return before.results.every((row,index)=>{
   if(index===edit.setIndex)return true;
   const expected=snapshot(before,index),result=snapshot(after,index);
   if(!row.done&&firstTarget!==null)expected.targetRpe=firstTarget;
-  // Only an explicitly requested suggestion may change an open load.
-  // Never infer permission to clear pain or effort from the new weight.
-  if(payload.autoNextLoad===true&&payload.done===true&&source!==undefined&&index===source+1&&
-     !row.done&&row.weightSource!=='manual'&&row.actualRpe==null&&result.weightSource==='automatic'&&result.weight!=null&&
-     saved.before===0&&(saved.after??0)===0&&(duringPain(saved.items)??0)===0){
-   expected.weight=result.weight;
+  // A previous automatic suggestion can be stale even if its value
+  // did not change. Planned rows without a suggestion stay comparable.
+  if(change?.index===index&&result.weightSource==='automatic'){
+   expected.weight=change.weight;
    expected.weightSource='automatic';
   }
   return same(expected,result);

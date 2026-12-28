@@ -1565,3 +1565,55 @@ test('an automatic load in a replay response cannot override a pain hold',async(
  assert.deepEqual(held.remaining,[entry]);
  assert.equal(held.session,current);
 });
+
+for(const [step,expected,wrong] of [[0,97.5,102.5],[1,98,97.5],[5,100,98]]){
+ test('offline RPE correction checks the returned automatic weight at step '+step+' before removing the edit',async()=>{
+  const base=apply({...session,items:[{...item,targetRpe:8}]},action(0,{weight:100,targetRpe:8,actualRpe:6}));
+  const current=structuredClone(base);
+  Object.assign(current.items[0].results[1],{weight:105,weightSource:'automatic'});
+  const edit=action(0,{weight:100,targetRpe:8,actualRpe:9,autoNextLoad:true,step});
+  const entry=prepareQueuedSet('owner',current,edit);
+  const reply=weight=>{
+   const saved=structuredClone(apply(current,edit));
+   saved.items[0].results[1].weight=weight;
+   return saved;
+  };
+  const writes=[],acks=[];
+  const ack=async q=>{acks.push(q.revision);return true;};
+  const held=await reconcileWorkoutQueue('owner',current,[],[entry],async p=>{
+   writes.push(p);return reply(wrong);
+  },ack);
+  assert.deepEqual(acks,[]);
+  assert.equal(held.session,current);
+  assert.deepEqual(held.remaining,[entry]);
+  assert.ok(held.error);
+  const retry=await reconcileWorkoutQueue('owner',reply(expected),[],held.remaining,async()=>assert.fail('duplicate write'),ack);
+  assert.deepEqual(writes.map(p=>[p.autoNextLoad,p.step,p.actualRpe]),[[true,step,9]]);
+  assert.deepEqual(acks,[entry.revision]);
+  assert.equal(retry.remaining.length,0);
+  assert.equal(retry.session.items[0].results[1].weight,expected);
+  const stale=await reconcileWorkoutQueue('owner',current,[],[entry],async()=>reply(105),async()=>true);
+  assert.deepEqual(stale.remaining,[entry],'the old automatic increase is stale after correction');
+  const valid=await reconcileWorkoutQueue('owner',current,[],[entry],async()=>reply(expected),async()=>true);
+  assert.deepEqual(valid.acknowledged,[entry]);
+ });
+}
+
+test('replaying an earlier effort correction may hold an automatic increase but cannot replace it with another increase',async()=>{
+ const initial={...session,plannedSets:4,items:[{...item,sets:4,targetRpe:8,results:[
+  ...[8,6.5,7].map(actualRpe=>({done:true,weight:100,amount:8,actualRpe})),
+  {done:false,weight:102.5,amount:8,actualRpe:null,weightSource:'automatic'},
+ ]}]};
+ const replay=(actualRpe,weight)=>{
+  const entry=prepareQueuedSet('owner',initial,action(0,{weight:100,actualRpe,targetRpe:8,autoNextLoad:true,trendSource:2,step:0}));
+  return reconcileWorkoutQueue('owner',initial,[],[entry],async p=>{
+   assert.equal(p.trendSource,2);
+   const saved=structuredClone(apply(initial,p));
+   saved.items[0].results[3].weight=weight;
+   return saved;
+  },async()=>true);
+ };
+ assert.equal((await replay(6,100)).acknowledged.length,1);
+ assert.equal((await replay(6,101)).remaining.length,1);
+ assert.equal((await replay(7,100)).remaining.length,1);
+});
