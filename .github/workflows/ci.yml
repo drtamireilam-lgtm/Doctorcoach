@@ -83,6 +83,7 @@ jobs:
     timeout-minutes: 20
     env:
       LAB_AUDIT: ${{ startsWith(github.ref_name, 'codex/integration-59-60-61-') || startsWith(github.ref_name, 'audit/full-lab-') || startsWith(github.head_ref, 'codex/integration-59-60-61-') || startsWith(github.head_ref, 'audit/full-lab-') || startsWith(github.base_ref, 'codex/integration-59-60-61-') || github.ref_name == 'feature/doctorcoach-premium-ui-3' || github.head_ref == 'feature/doctorcoach-premium-ui-3' || github.base_ref == 'feature/doctorcoach-premium-ui-3' }}
+      LAB_CARDIO_BROWSER: ${{ github.ref_name == 'stabilize/smart-quality-lab-doctorcoach-6-190' || github.head_ref == 'stabilize/smart-quality-lab-doctorcoach-6-190' }}
       CARDIO_CHECKS: ${{ startsWith(github.ref_name, 'codex/integration-59-60-61-') || startsWith(github.ref_name, 'audit/full-lab-') || startsWith(github.head_ref, 'codex/integration-59-60-61-') || startsWith(github.head_ref, 'audit/full-lab-') || startsWith(github.ref_name, 'feature/cardio-automatic-steps-') || startsWith(github.head_ref, 'feature/cardio-automatic-steps-') || startsWith(github.base_ref, 'codex/integration-59-60-61-') || github.ref_name == 'feature/doctorcoach-premium-ui-3' || github.head_ref == 'feature/doctorcoach-premium-ui-3' || github.base_ref == 'feature/doctorcoach-premium-ui-3' }}
       # PR refs are synthetic merge refs; use the source and target branch names too.
       ANATOMY_BROWSER_CHECKS: ${{ startsWith(github.ref_name, 'codex/integration-59-60-61-') || startsWith(github.ref_name, 'audit/full-lab-') || startsWith(github.head_ref, 'codex/integration-59-60-61-') || startsWith(github.head_ref, 'audit/full-lab-') || startsWith(github.ref_name, 'codex/application-audit-') || startsWith(github.head_ref, 'codex/application-audit-') || startsWith(github.ref_name, 'feature/anatomy-') || startsWith(github.ref_name, 'integration/anatomy-') || startsWith(github.head_ref, 'feature/anatomy-') || startsWith(github.head_ref, 'integration/anatomy-') || startsWith(github.base_ref, 'feature/anatomy-') || startsWith(github.base_ref, 'integration/anatomy-') || startsWith(github.base_ref, 'codex/anatomy-') || startsWith(github.base_ref, 'codex/integration-59-60-61-') || github.ref_name == 'feature/doctorcoach-premium-ui-3' || github.head_ref == 'feature/doctorcoach-premium-ui-3' || github.base_ref == 'feature/doctorcoach-premium-ui-3' }}
@@ -145,14 +146,14 @@ jobs:
         if: env.CARDIO_CHECKS == 'true'
         run: node --experimental-strip-types --test tests/cardio-migration*.test.mjs tests/native-activity-client.test.mjs
       - name: Select runner cardio browser
-        if: env.CARDIO_CHECKS == 'true'
+        if: env.CARDIO_CHECKS == 'true' || env.LAB_CARDIO_BROWSER == 'true'
         timeout-minutes: 1
         run: |
           browser_path="$(command -v google-chrome)"
           test -x "$browser_path"
           echo "CARDIO_CHROMIUM_PATH=$browser_path" >> "$GITHUB_ENV"
       - name: Cardio English and Hebrew mobile browser contracts
-        if: env.CARDIO_CHECKS == 'true'
+        if: env.CARDIO_CHECKS == 'true' || env.LAB_CARDIO_BROWSER == 'true'
         run: node scripts/cardio-browser-smoke.mjs
       - name: Select runner anatomy browser
         if: env.ANATOMY_BROWSER_CHECKS == 'true'
@@ -252,7 +253,7 @@ jobs:
           include-hidden-files: true
           retention-days: 7
       - name: Save cardio browser evidence
-        if: always() && env.CARDIO_CHECKS == 'true'
+        if: always() && (env.CARDIO_CHECKS == 'true' || env.LAB_CARDIO_BROWSER == 'true')
         uses: actions/upload-artifact@v4
         with:
           name: cardio-browser-evidence-${{ github.sha }}
