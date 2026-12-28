@@ -15,3 +15,13 @@ Cloudflare reported isolated LAB v190 at 100% (b21c4716, including #140). Main w
 ### Pilot decision
 
 Hold expansion under the [launch checklist](2026-12-06-final-launch-readiness.md) and [10–20 trainee pilot plan](doctorcoach-6-pilot-he.md). No merge or deployment. Signed-in acceptance needs a matching approved LAB build. Physical iPhone and Android, microphone and dedicated external sign-in and Google Calendar test accounts were unavailable. Browser emulation and synthetic provider tests are recorded separately in the draft.
+
+## 2026-12-28 | Pound increments and corrected effort
+
+[Code and six regression tests](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/7eebe23e3902dfd7ec2af18b3c03e5474dd80294) · [Draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158) · [Parent CI](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/52302756992)
+
+Main stayed at 748e9ff6 and isolated LAB at v190 (b21c4716, 100%). Seven workflows passed on f68054d2. Pilot constraints above still apply.
+
+- In a synthetic 12-rep set at 95 lb, a 5 lb equipment step produced 43.09127515000001 kg instead of the original 43.09127515 kg. With actual RPE 6, 6.5 and 7 against target 8, this hid a three-set decline. Continuous mode proposed 96.1875 lb for set four. Progress also reported mixed loads.
+- Keep the recorded value when the step represents the same weight. Compare saved loads within two relative machine epsilons for trends and progress. Do not change stored data, draft matching, request identity or manual choices. A real difference of 0.00000001 kg still counts.
+- Five model tests failed before and passed after. The corrected third effort now holds 95 lb. RPE 10 still lowers the estimate. A sweep of 5,040 combinations included 379 unequal floating-point representations of the same load. All passed. Local Node passed 126 model and dictation checks. Database tests are delegated to CI, including reload and a manual 92.5 lb choice after another correction. See the draft for results.
