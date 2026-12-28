@@ -538,6 +538,19 @@ export function hasWorkoutRows(session:TrainingSession,previous?:TrainingSession
     });
   });
 }
+// A single set PATCH can refresh an automatic suggestion, but cannot
+// replace another set's manual weight or remove its manual marker.
+// A newer conflict snapshot can include independent edits by another tab.
+export function preservesManualLoads(previous:TrainingSession,saved:TrainingSession,edit:SetLocation){
+ if(saved.version!==previous.version+1)return true;
+ const before=find(previous,edit),after=find(saved,edit);
+ if(!before||!after)return false;
+ return before.results.every((row,index)=>{
+  if(index===edit.setIndex||row.weightSource!=='manual')return true;
+  const result=after.results[index];
+  return result?.weightSource==='manual'&&result.weight===row.weight;
+ });
+}
 // Metric values and their sources are flat maps. JSON key order can
 // change in transit without changing the report.
 function sameMetrics(a:unknown,b:unknown){
@@ -615,6 +628,7 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
      session=next;
      throw new Error('Workout save could not be confirmed');
     }
+    if(!preservesManualLoads(session,next,q))throw new Error('Unconfirmed manual load');
     const previous=find(session,q);
     if(previous&&!previous.targetRpes&&previous.targetRpe==null&&q.desired.targetRpe!==null&&
        next.version===session.version+1&&find(next,q)?.targetRpe===q.desired.targetRpe){

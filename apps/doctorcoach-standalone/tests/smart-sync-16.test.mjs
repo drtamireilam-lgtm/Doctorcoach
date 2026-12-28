@@ -1452,3 +1452,17 @@ test('per-set targets stay attached to their occurrence across reorder while sha
  assert.equal(hasWorkoutRows({...after,items:[other,replacement]},before),true);
  assert.equal(hasWorkoutRows({...session,items:[{...item,prescription:first}]}),false);
 });
+
+test('a later conflict snapshot may include a separate manual edit after the queued RPE correction',async()=>{
+ const original=apply(session,action(0,{weight:100,actualRpe:9}));
+ const current=apply(original,action(1,{done:false,weight:96.375,actualRpe:null}));
+ const correction=action(0,{weight:100,actualRpe:6,autoNextLoad:true,step:0});
+ const entry=prepareQueuedSet('owner',current,correction);
+ const corrected=apply(current,correction);
+ const newer=apply(corrected,action(1,{done:false,weight:94.125,actualRpe:null}));
+ const result=await reconcileWorkoutQueue('owner',current,[],[entry],async()=>newer,async()=>true);
+ assert.equal(result.error,null);
+ assert.deepEqual(result.acknowledged,[entry]);
+ assert.equal(result.session,newer);
+ assert.equal(result.session.items[0].results[1].weight,94.125);
+});

@@ -3746,3 +3746,46 @@ for(const variant of ['missing activity','missing mixed activity','later empty r
   assert.equal(s.state.writes,before+1);
  });
 }
+
+for(const path of ['direct','replay'])for(const damage of ['lost origin','replaced weight']){
+ test('an RPE correction keeps a manual next load through a damaged '+path+' receipt: '+damage,async t=>{
+  const s=await server(t),storage=device(),send=s.fetch;
+  let damageReply=false;
+  s.fetch=async(url,init)=>{
+   const response=await send(url,init);
+   if(!damageReply||init.method!=='PATCH'||!response.ok)return response;
+   const body=await response.json();
+   const next=body.session.items[0].results[1];
+   if(damage==='lost origin')delete next.weightSource;
+   else next.weight=105;
+   return Response.json(body);
+  };
+  const view=mount(s,storage);
+  assert.ok(await view().refresh());
+  assert.ok(await view().patch({...action(0,100),actualRpe:9}));
+  assert.ok(await view().patch({...action(1,96.375),actualRpe:null,done:false}));
+  const before=s.state.writes;
+  if(path==='replay'){
+   s.state.offline=true;
+   await view().refresh();
+  }
+  damageReply=true;
+  await view().patch({...action(0,100),actualRpe:6,autoNextLoad:true,step:0});
+  if(path==='replay'){
+   s.state.offline=false;
+   await view().refresh();
+  }
+  const pending=view(),next=pending.feed.active.items[0].results[1];
+  assert.deepEqual([next.weight,next.weightSource],[96.375,'manual']);
+  assert.equal(pending.syncIssue,true);
+  assert.equal(storage.records.size,1);
+  assert.equal(s.state.writes,before+1);
+  damageReply=false;
+  assert.ok(await view().refresh());
+  const [first,second]=view().feed.active.items[0].results;
+  assert.deepEqual([first.actualRpe,second.weight,second.weightSource],[6,96.375,'manual']);
+  assert.equal(storage.records.size,0);
+  assert.equal(view().syncIssue,false);
+  assert.equal(s.state.writes,before+1);
+ });
+}
