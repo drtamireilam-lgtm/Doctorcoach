@@ -183,6 +183,33 @@ try{
   await page.unroute('**/auth/pending');
  }
  checks.push('HE/EN startup retries incomplete session and pending code replies without sending a new code');
+ for(const lang of ['he','en']){
+  const ready=page.waitForResponse(origin+'/auth/pending');
+  await page.goto(origin+'/auth/signin?lang='+lang);
+  await ready;
+  await page.locator('#oauth-google:enabled').waitFor();
+  const email='local-autofill@example.test';
+  // Simulate a password manager writing only the DOM value. Follow the
+  // actual anchor so a late update to its destination cannot pass.
+  await page.locator('[name=email]').evaluate((field,value)=>{field.value=value;},email);
+  const paths=[];
+  const record=request=>{
+   if(request.method()==='POST')paths.push(new URL(request.url()).pathname);
+  };
+  page.on('request',record);
+  const providers=page.waitForResponse(origin+'/auth/providers');
+  await page.locator('#signin-language').click();
+  await providers;
+  await page.locator('[name=email]').waitFor();
+  const destination=new URL(page.url());
+  assert.equal(destination.searchParams.get('lang'),lang==='he'?'en':'he');
+  assert.equal(destination.searchParams.get('fresh'),'1');
+  assert.equal(destination.searchParams.get('return_to'),'/#learn?section=physiology');
+  assert.ok(!decodeURIComponent(destination.href).includes(email));
+  assert.deepEqual(paths,['/auth/providers']);
+  page.off('request',record);
+ }
+ checks.push('HE/EN language navigation after simulated silent autofill preserves the route and avoids a shared session lookup');
  // Leave the local response body incomplete until the browser aborts the request.
  stallStart=true;
  await page.clock.install();

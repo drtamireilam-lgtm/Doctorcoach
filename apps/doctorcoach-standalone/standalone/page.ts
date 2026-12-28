@@ -407,12 +407,17 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   setRecovery(true);
   el('retry-signin').hidden=true;
  }
- el('email-form')?.addEventListener('input',beginEmailEntry);
- // Some mobile autofill flows commit with change alone.
- el('email-form')?.addEventListener('change',()=>{
-  // Protect reload and language changes during startup too. Keep a
-  // visible recovery option when the same address simply loses focus.
+ // Mobile keyboards may commit through only one of these events. A
+ // case-only autofill must keep the existing code option available.
+ function emailEntryChanged(){
   if(existingCode.hidden||!sameAddress())beginEmailEntry();
+ }
+ const emailForm=el('email-form');
+ for(const event of ['input','change','compositionend'])emailForm?.addEventListener(event,emailEntryChanged);
+ // Autofill can populate the visible field without an event before
+ // navigation. Scope the language link before its default action runs.
+ if(emailForm)el('signin-language')?.addEventListener('click',()=>{
+  if(!emailForm.hidden&&emailForm.querySelector('[name=email]').value.trim())emailEntryChanged();
  });
  // The browser validates the field at submit. Mobile autofill or a quick
  // edit can replace it while the cross-tab cookie lock is being acquired.

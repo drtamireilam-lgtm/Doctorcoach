@@ -1622,7 +1622,7 @@ for(const english of [false,true])for(const retry of [false,true]){
  });
 }
 
-for(const english of [false,true])for(const stage of ['typing','change-only autofill','sending']){
+for(const english of [false,true])for(const stage of ['typing','change-only autofill','compositionend','silent autofill before language switch','sending']){
  test('mobile email '+stage+' prevents shared account restoration on language change and reload '+(english?'EN':'HE'),async()=>{
   const storage=new Map([['dc-email-resume-v1','a'.repeat(64)]]);
   const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}};
@@ -1635,8 +1635,12 @@ for(const english of [false,true])for(const stage of ['typing','change-only auto
   field.value='mine@example.test';
   // Autofill can reach submit without a separate input event.
   if(stage==='sending')await page.event('email-form','submit');
-  else{
-   form.listeners[stage==='typing'?'input':'change']?.({target:field});
+  else if(stage==='silent autofill before language switch'){
+   // Follow the href synchronously, before blur or any pending response.
+   page.nodes.get('signin-language').listeners.click?.();
+  }else{
+   const event=stage==='typing'?'input':stage==='compositionend'?'compositionend':'change';
+   form.listeners[event]?.({target:field});
    await flush();
   }
   const language=new URL(page.nodes.get('signin-language').href),reload=page.location.search;
@@ -1662,6 +1666,21 @@ for(const english of [false,true])for(const stage of ['typing','change-only auto
   assert.deepEqual([...storage.values()],stage==='sending'?['b'.repeat(64)]:[]);
  });
 }
+
+for(const english of [false,true])test('language switch respects an untouched form and a code already in progress '+(english?'EN':'HE'),async()=>{
+ const storage=new Map(),resumeId='b'.repeat(64);
+ const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}};
+ const page=await ui({english,globals,isolatedStaging:true,responses:{'/auth/send':{sent:true,resumeId,challengeContext:'mine'}}});
+ const link=page.nodes.get('signin-language');
+ link.listeners.click?.();
+ assert.equal(new URL(link.href).searchParams.has('fresh'),false);
+ await page.event('email-form','submit');
+ const before=page.calls.length;
+ link.listeners.click?.();
+ assert.equal(new URL(link.href).searchParams.get('fresh'),'1');
+ assert.deepEqual([...storage.values()],[resumeId]);
+ assert.equal(page.calls.length,before);
+});
 
 for(const english of [false,true])for(const outcome of ['cleared','failed','already failed','matched']){
  test('mobile sign-in after address edit, startup scenario '+outcome+' '+(english?'EN':'HE'),async()=>{
@@ -1827,6 +1846,11 @@ for(const english of [false,true]){
   assert.equal(node('retry-signin').hidden,true);
   assert.equal(node('existing-code')?.hidden,false);
   assert.equal(page.calls.length,start+1);
+  node('email-form').fields.email.value=email;
+  for(const event of ['input','compositionend','change']){
+   node('email-form').listeners[event]?.({target:node('email-form').fields.email});
+   assert.equal(node('existing-code').hidden,false,event);
+  }
   responses['/auth/status']={authenticated:true,linked:true,email};
   await Promise.all([page.event('existing-code'),page.event('existing-code')]);
   assert.deepEqual(page.calls.slice(start),[['/auth/send',{email:email.toUpperCase()}],['/auth/pending',{email}]]);
@@ -1895,7 +1919,7 @@ for(const english of [false,true])test('editing the email withdraws the existing
 });
 
 for(const english of [false,true])test('changing address during a slow existing code lookup unlocks only the new request '+(english?'EN':'HE'),async()=>{
- for(const event of ['input','change'])for(const outcome of ['abort','late','error','limited']){
+ for(const event of ['input','change','compositionend'])for(const outcome of ['abort','late','error','limited']){
   const first='first@example.test',second='second@example.test',storage=new Map();
   const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}};
   let signal,finishRead,finishSend;
