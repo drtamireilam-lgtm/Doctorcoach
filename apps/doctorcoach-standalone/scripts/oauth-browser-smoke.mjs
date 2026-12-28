@@ -76,8 +76,13 @@ try{
  for(const [lang,provider] of [['he','google'],['en','apple']]){
   let reads=0,sends=0;
   const before=starts.length;
-  await page.route('**/auth/providers',route=>++reads===1?route.fulfill({status:503,json:{}}):
-   route.fulfill({json:{google:provider==='google',apple:provider==='apple'}}));
+  const other=provider==='google'?'apple':'google';
+  await page.route('**/auth/providers',route=>{
+   reads++;
+   if(reads===1)return route.fulfill({status:503,json:{}});
+   if(reads===2)return route.fulfill({json:{[provider]:true}});
+   return route.fulfill({json:{[provider]:true,[other]:true}});
+  });
   await page.route('**/auth/send',route=>{sends++;return route.fulfill({json:{sent:true,challengeContext:'test-form'}});});
   await page.goto(origin+'/auth/signin?lang='+lang);
   await page.locator('#oauth-status').filter({hasText:lang==='he'?'לא ניתן':'Could not'}).waitFor();
@@ -90,14 +95,17 @@ try{
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await retry.click();
   await page.locator('#oauth-'+provider+':not([disabled])').waitFor();
+  assert.ok(await retry.isVisible(),lang+' can recheck the missing provider');
+  assert.equal(await page.locator('#oauth-'+other).isEnabled(),false);
+  await retry.click();
+  await page.locator('#oauth-'+other+':not([disabled])').waitFor();
   assert.ok(await retry.isHidden());
   assert.equal(await code.inputValue(),'012');
-  assert.equal(await page.locator('#oauth-'+(provider==='google'?'apple':'google')).isEnabled(),false);
-  assert.deepEqual([reads,sends,starts.length],[2,1,before]);
+  assert.deepEqual([reads,sends,starts.length],[3,1,before]);
   await page.unroute('**/auth/providers');
   await page.unroute('**/auth/send');
  }
- checks.push('HE/EN retry after discovery outage preserves the code and starts no sign-in');
+ checks.push('HE/EN retry after discovery outage and partial availability preserves the code and starts no sign-in');
  // Exercise the real form with local replies only, including the smallest supported screen.
  await page.setViewportSize({width:320,height:568});
  for(const lang of ['he','en']){

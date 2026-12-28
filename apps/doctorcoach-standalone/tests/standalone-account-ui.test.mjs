@@ -2117,3 +2117,26 @@ test('mobile code leaves incomplete, ambiguous or overlong localized input inval
  }
  assert.equal(page.calls.some(([path])=>path==='/auth/verify'),false);
 });
+
+for(const english of [false,true])test('partial provider discovery allows retry alongside confirmed sign-in '+(english?'EN':'HE'),async t=>{
+ const known=english?'apple':'google',other=english?'google':'apple';
+ const responses={'/auth/providers':{[known]:true,...(english?{[other]:'true'}:{})},'/auth/oauth/start':{status:503}};
+ const page=await ui({english,responses,isolatedStaging:true}),node=id=>page.nodes.get(id);
+ assert.equal(node('oauth-'+known).disabled,false);
+ assert.equal(node('oauth-'+other).disabled,true);
+ assert.equal(node('retry-providers').hidden,false,'unknown option can be checked again');
+ let finish;
+ responses['/auth/providers']=()=>new Promise(resolve=>{finish=()=>resolve({ok:true,json:async()=>({google:true,apple:true})});});
+ t.after(()=>finish?.());
+ await page.event('retry-providers');
+ assert.equal(node('oauth-'+known).disabled,false);
+ await page.event('oauth-'+known);
+ const error=node('oauth-status').textContent;
+ assert.match(error,english?/temporarily unavailable/:/זמין/);
+ finish();await flush();
+ assert.equal(node('oauth-status').textContent,error,'late discovery cannot replace the sign-in error');
+ assert.equal(node('retry-providers').hidden,true);
+ assert.equal(node('oauth-'+other).disabled,false);
+ assert.equal(node('send-code').disabled,false);
+ assert.deepEqual(page.calls.filter(([p])=>p==='/auth/oauth/start'),[['/auth/oauth/start',{provider:known,returnTo:'/#program',english}]]);
+});

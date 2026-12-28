@@ -510,16 +510,19 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   status.textContent=oauthLabels.checking;
   let available;
   try{
-   const result=await timedCall('/auth/providers',{},15000);
-   if(result?.google===true||result?.apple===true||(result?.google===false&&result?.apple===false))available=result;
+   available=await timedCall('/auth/providers',{},15000);
   }
   catch{/* Email remains usable even if provider discovery stalls. */}
   for(const provider of ['google','apple']){
    oauthProviders[provider]=available?.[provider]===true;
    el('oauth-'+provider+'-state').textContent=oauthProviders[provider]?'':available?.[provider]===false?oauthLabels.pending:oauthLabels.unknown;
   }
-  status.textContent=available?oauthLabels.ready:oauthLabels.discoveryFailed;
-  retry.hidden=!!available;
+  // A confirmed provider can start sign-in while the other is being rechecked.
+  // Never replace that action's feedback with a late discovery result.
+  retry.hidden=typeof available?.google==='boolean'&&typeof available?.apple==='boolean';
+  if(status.textContent===oauthLabels.checking){
+   status.textContent=retry.hidden||oauthProviders.google||oauthProviders.apple?oauthLabels.ready:oauthLabels.discoveryFailed;
+  }
   controls();
  }
  for(const provider of ['google','apple'])el('oauth-'+provider)?.addEventListener('click',()=>{
