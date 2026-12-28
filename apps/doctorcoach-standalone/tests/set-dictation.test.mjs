@@ -1000,6 +1000,8 @@ test('short set reports cannot infer time, sets, unlabeled effort, a goal or ano
 });
 
 for(const [lang,performed,correction,reserve] of [
+ ['HE first person','עשיתי מאה קילו לשמונה חזרות, הייתי באר פי אי','100 קילו כפול 8 והייתי ב־RPE של 9','8 חזרות עם 100 קילו, הייתי על RIR 2'],
+ ['EN first person','I did one hundred kilos for eight reps, I was at RPE','100 kg × 8 and I was at an RPE of 9','8 reps with 100 kg. I was at an RIR of 2'],
  ['HE','עשיתי מאה קילו לשמונה חזרות, זה היה אר פי אי','100 קילו כפול 8 וזה יצא RPE של 9','8 חזרות עם 100 קילו, זה היה RIR 2'],
  ['EN','I did one hundred kilos for eight reps, it was RPE','100 kg × 8 and that was an RPE of 9','8 reps with 100 kg. It was an RIR of 2']
 ]){
@@ -1007,7 +1009,7 @@ for(const [lang,performed,correction,reserve] of [
   const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
   const session={before:0,after:null};
   assert.equal(parseSetDictation(performed,opts).ok,false);
-  const first=joinDictation(performed,lang==='HE'?'שש':'six',' ');
+  const first=joinDictation(performed,lang.startsWith('HE')?'שש':'six',' ');
   for(const [text,actualRpe,next] of [[first,6,105],[correction,9,97.5],[reserve,8,100]]){
    const report=parseSetDictation(text,opts);
    assert.deepEqual(report,{ok:true,values:{weight:100,amount:8,actualRpe}},text);
@@ -1022,6 +1024,13 @@ for(const [lang,performed,correction,reserve] of [
 }
 test('past-tense rating requires a completed load and count, one explicit label and no conflicting details',()=>{
  for(const text of [
+  'I was at RPE 6 100 kg 8 reps','100 קילו הייתי ב-RPE 6 8 חזרות',
+  '100 kg × 8 I was at 6','100 קילו 8 חזרות הייתי על 6',
+  '100 kg 8 reps I was not at RPE 6','100 קילו 8 חזרות לא הייתי ב-RPE 6',
+  '100 kg 8 reps I was at target RPE 8','100 קילו 8 חזרות הייתי על יעד RPE 8',
+  '100 kg 8 reps I was at RPE 6 pain 2','100 קילו כפול 8 והייתי ב-RPE 6 כאב 2',
+  '100 kg 8 reps I was at RPE 6 RPE 9','100 קילו 8 חזרות הייתי על RIR 2 בעצם 1',
+  'weight 100 8 reps I was at RPE 6','משקל 100 8 חזרות הייתי ב-RPE 6',
   'it was RPE 6 100 kg 8 reps','100 קילו זה היה RPE 6 8 חזרות',
   'weight 100 8 reps it was RPE 6','משקל 100 8 חזרות זה היה RPE 6',
   '100 kg × 8 it was 6','100 קילו 8 חזרות זה היה 6 RPE',

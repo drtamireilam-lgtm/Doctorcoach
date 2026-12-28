@@ -47,7 +47,7 @@ const hebrewReport=String.raw`(?:ו(?:[-־]|\s+)?)?(?:(?:יצא|נשאר[וה])\
 const reportBreak=String.raw`(?:[,;]\s*|\.\s+|\s+)`;
 // Keep the pronoun attached to a labelled result. A bare score might
 // refer to pain, a goal or another repetition count.
-const pastReport=String.raw`(?:(?:and\s+)?(?:it|that)\s+was(?:\s+an)?|(?:ו(?:[-־]|\s+)?)?זה\s+(?:היה|יצא))\s+`;
+const pastReport=String.raw`(?:(?:and\s+)?(?:(?:it|that)\s+was|I\s+was\s+at)(?:\s+an)?|(?:ו(?:[-־]|\s+)?)?(?:זה\s+(?:היה|יצא)|הייתי\s+(?:ב|על)))\s+`;
 const afterSetReport=new RegExp('^'+reportBreak+pastReport+'$','iu');
 const startsWithRating=new RegExp('^(?:'+acronym+')','iu');
 const beforeReport=String.raw`(?=${reportBreak}(?:${englishReport}|${hebrewReport}|${pastReport}(?:${acronym})))`;
