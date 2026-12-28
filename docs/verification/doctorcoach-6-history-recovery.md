@@ -35,3 +35,14 @@ Isolated LAB v190 (b21c4716) still served 100% and main remained at 748e9ff6. Al
 - Six explicit synthetic reports were rejected as ambiguous on ab9da1fa, including “עשיתי מאה קילו לשמונה חזרות, הייתי באר פי אי שש” and “I did one hundred kilos for eight reps, I was at RPE six”. Two bilingual regression cases failed before the change.
 - Recognize the phrase only after a weight with units and a count, immediately before RPE or RIR. Split transcripts wait for the score. At target 8 the expected next load changes from 105 kg for actual 6 to 97.5 kg for corrected 9. Two reserves yield 100 kg. A manual 101.25 kg stays selected. Fourteen negative examples still block missing units, incomplete or conflicting data, negation, goals and pain.
 - Local Node ran 128 passing parser and load checks. Thirteen database tests were excluded locally and left for CI. See the draft for candidate results. Text fixtures cover recognition output and manual entry. No physical devices, microphone or dedicated external accounts were available. Signed-in acceptance still requires an approved matching LAB build.
+
+## 2026-12-28 | Verifying the next automatic weight on reconnect
+
+[Implementation and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/a7ab597d7b30183b256328cde00537665f909c02) · [Draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158) · [Previous checks](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/52323600755)
+
+Isolated LAB v190 (b21c4716, including #140) served 100%. Main remained at 748e9ff6. All seven workflows passed on 9a0fb16d.
+
+- With 100 kg × 8 at target 8, correct actual RPE from 6 to 9 offline. A simulated response confirmed the edit but returned an automatic increase to 102.5 kg or kept the previous 105 kg. The queue removed the correction even though the continuous estimate should be 97.5 kg. No live incident was observed.
+- Direct set saves and queue replay now use the same calculation as the writer to check an automatic load in the immediate response. Keep an unconfirmed edit locally. A fresh matching server read acknowledges the reported set without writing it twice. Later independent revisions still follow conflict handling. Manual choices and holds for pain remain protected.
+- Four regression cases failed on the parent. They cover continuous, 1 kg and 5 kg steps and an earlier correction that creates a three-set decline. A further check exposed stale unchanged automatic loads in all three step modes. All passed after the fix. Local Node passed 212 checks, with 13 database cases left to CI. A synthetic comparison of 21,168 combinations matched the previous writer's behavior, including 357 automatic updates.
+- CI results are in the draft. The local test injected replies and simulated reconnect. No physical iPhone, Android, actual microphone or dedicated provider accounts were available. Signed-in acceptance of these changes still needs an approved matching LAB build.
