@@ -44,7 +44,13 @@ const shortCount=new RegExp(String.raw`(${mass})\s+(?:for\s+|ל(?:[-־]|\s+)?)($
 // match a rating or reserve below, including the scale for plain effort.
 const englishReport=String.raw`(?:and\s+)?(?:my|I\s+(?:got|had))\s+`;
 const hebrewReport=String.raw`(?:ו(?:[-־]|\s+)?)?(?:(?:יצא|נשאר[וה])\s+לי\s+|ה[-־]?(?:${effort}))`;
-const beforeReport=String.raw`(?=(?:[,;]\s*|\.\s+|\s+)(?:${englishReport}|${hebrewReport}))`;
+const reportBreak=String.raw`(?:[,;]\s*|\.\s+|\s+)`;
+// Keep the pronoun attached to a labelled result. A bare score might
+// refer to pain, a goal or another repetition count.
+const pastReport=String.raw`(?:(?:and\s+)?(?:it|that)\s+was(?:\s+an)?|(?:ו(?:[-־]|\s+)?)?זה\s+(?:היה|יצא))\s+`;
+const afterSetReport=new RegExp('^'+reportBreak+pastReport+'$','iu');
+const startsWithRating=new RegExp('^(?:'+acronym+')','iu');
+const beforeReport=String.raw`(?=${reportBreak}(?:${englishReport}|${hebrewReport}|${pastReport}(?:${acronym})))`;
 const reportedProduct=new RegExp(product+beforeReport,'giu');
 // Separate Hebrew prefixes like ל-8 and ב-80 for the field-order check.
 // Do not consume a separate minus sign, e.g. ב -80.
@@ -201,7 +207,9 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   // A first-person lift introduces the first explicit mass only. Removing
   // the verb elsewhere could hide an interrupted second report.
   const lift=i===0&&m.field==='weight'&&m.unit&&/^\s*(?:I\s+lifted|הרמתי)\s+$/iu.test(gap);
-  const connector=lift||reportedReserve||(previous==='weight'&&m.field==='amount'&&/^(?:[,;]\s*|\s+)(?:for|ל)\s+$/i.test(gap))||
+  const fullSet=afterCountedLoad||(previous==='amount'&&used[i-2]?.field==='weight'&&!!used[i-2].unit);
+  const reportedRating=fullSet&&m.field==='effort'&&!m.reservePhrase&&afterSetReport.test(gap)&&startsWithRating.test(text.slice(m.start,m.end));
+  const connector=lift||reportedRating||reportedReserve||(previous==='weight'&&m.field==='amount'&&/^(?:[,;]\s*|\s+)(?:for|ל)\s+$/i.test(gap))||
    (previous==='amount'&&m.field==='weight'&&m.unit&&/^(?:[,;]\s*|\s+)(?:with|at|עם|ב)\s+$/i.test(gap))||
    (reserveAfterSet&&/^(?:[,;]\s*|\s+)with\s+$/i.test(gap))||
    ((previous==='amount'||afterCountedLoad)&&m.field==='effort'&&(/^\s*@\s*$/.test(gap)||/^(?:[,;]\s*|\s+)(?:at(?:\s+an)?|ב)\s+$/i.test(gap)));

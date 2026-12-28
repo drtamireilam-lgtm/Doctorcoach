@@ -998,3 +998,38 @@ test('short set reports cannot infer time, sets, unlabeled effort, a goal or ano
   '100 קילו ל-8 ב-RPE 6 וחצי חזרה','100 קילו ל-8 ב-RPE 6 ב-RIR 3',
  ])assert.equal(parseSetDictation(text,opts).ok,false,text);
 });
+
+for(const [lang,performed,correction,reserve] of [
+ ['HE','עשיתי מאה קילו לשמונה חזרות, זה היה אר פי אי','100 קילו כפול 8 וזה יצא RPE של 9','8 חזרות עם 100 קילו, זה היה RIR 2'],
+ ['EN','I did one hundred kilos for eight reps, it was RPE','100 kg × 8 and that was an RPE of 9','8 reps with 100 kg. It was an RIR of 2']
+]){
+ test(lang+' past-tense rating after a set updates the next suggestion and keeps a manual choice',()=>{
+  const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+  const session={before:0,after:null};
+  assert.equal(parseSetDictation(performed,opts).ok,false);
+  const first=joinDictation(performed,lang==='HE'?'שש':'six',' ');
+  for(const [text,actualRpe,next] of [[first,6,105],[correction,9,97.5],[reserve,8,100]]){
+   const report=parseSetDictation(text,opts);
+   assert.deepEqual(report,{ok:true,values:{weight:100,amount:8,actualRpe}},text);
+   const draft={...item.results[0],...report.values,targetRpe:8};
+   assert.equal(previewNextSetLoad(item,0,session,draft,0).weight,next);
+   const manual={...item.results[1],weightSource:'manual',weight:101.25};
+   const saved={...item,results:[{...draft,done:true},manual]};
+   assert.equal(automaticSetDraft(saved,1,session,manual,true,0).weight,101.25);
+   assert.equal(saved.targetRpe,8);
+  }
+ });
+}
+test('past-tense rating requires a completed load and count, one explicit label and no conflicting details',()=>{
+ for(const text of [
+  'it was RPE 6 100 kg 8 reps','100 קילו זה היה RPE 6 8 חזרות',
+  'weight 100 8 reps it was RPE 6','משקל 100 8 חזרות זה היה RPE 6',
+  '100 kg × 8 it was 6','100 קילו 8 חזרות זה היה 6 RPE',
+  '100 kg 8 reps it was RPE target RPE 6','100 קילו 8 חזרות זה היה RPE יעד RPE 6',
+  '100 kg 8 reps it was not RPE 6','100 קילו 8 חזרות זה לא היה RPE 6',
+  '100 kg 8 reps I had a target RPE 8','100 קילו 8 חזרות היה לי יעד RPE 8',
+  '100 kg 8 reps that was an RPE of 6 pain 2','100 קילו 8 חזרות וזה יצא RPE 6 כאב 2',
+  '100 kg 8 reps it was RPE 6 RIR 2','100 קילו 8 חזרות זה היה RPE 6 בעצם 9',
+  '100 kg 8 reps it was an RIR of . 5','100 קילו 8 חזרות זה יצא RPE 6 ו'
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
