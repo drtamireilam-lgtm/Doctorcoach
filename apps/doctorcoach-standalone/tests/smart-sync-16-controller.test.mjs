@@ -3832,3 +3832,47 @@ for(const variant of ['matching first','matching last','also active','cancelled'
   assert.equal(s.state.writes,1);
  });
 }
+
+for(const path of ['direct','replay'])for(const field of ['weightSource','weight','actualRpe','painDuring']){
+ test(path+' set save cannot discard another exercise report: '+field,async t=>{
+  const extra={...training.defaultPrescription('goblet'),sets:2,reps:8,weight:12,targetRpe:8,occurrenceId:'extra'};
+  const s=await server(t,8,extra),storage=device(),send=s.fetch;
+  let damage=false;
+  s.fetch=async(url,init)=>{
+   const response=await send(url,init);
+   if(!damage||init.method!=='PATCH'||!response.ok)return response;
+   const body=await response.json();
+   const row=body.session.items.find(i=>i.occurrenceId==='extra').results[0];
+   if(field==='weight')row.weight=12;
+   else delete row[field];
+   return Response.json(body);
+  };
+  const view=mount(s,storage);
+  assert.ok(await view().refresh());
+  assert.ok(await view().patch({...action(0,18.375),exerciseId:'goblet',occurrenceId:'extra',actualRpe:7.5,painDuring:2}));
+  const other=()=>view().feed.active.items.find(i=>i.occurrenceId==='extra').results[0];
+  const prior=structuredClone(other()),before=s.state.writes;
+  assert.deepEqual([prior.weight,prior.weightSource,prior.actualRpe,prior.painDuring],[18.375,'manual',7.5,2]);
+  if(path==='replay'){
+   s.state.offline=true;
+   await view().refresh();
+  }
+  damage=true;
+  await view().patch({...action(0,100),actualRpe:6,autoNextLoad:true,step:0});
+  if(path==='replay'){
+   s.state.offline=false;
+   await view().refresh();
+  }
+  assert.deepEqual(other(),prior);
+  assert.equal(view().syncIssue,true);
+  assert.equal(storage.records.size,1);
+  assert.equal(s.state.writes,before+1);
+  damage=false;
+  assert.ok(await view().refresh());
+  assert.deepEqual(other(),prior);
+  assert.equal(view().feed.active.items.find(i=>i.occurrenceId==='slot').results[0].actualRpe,6);
+  assert.equal(storage.records.size,0);
+  assert.equal(view().syncIssue,false);
+  assert.equal(s.state.writes,before+1);
+ });
+}

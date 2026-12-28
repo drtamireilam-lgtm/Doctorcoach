@@ -545,6 +545,16 @@ export function preservesManualLoads(previous:TrainingSession,saved:TrainingSess
  if(saved.version!==previous.version+1)return true;
  const before=find(previous,edit),after=find(saved,edit);
  if(!before||!after)return false;
+ // A set edit cannot change reports in another exercise. Match by
+ // occurrence so repeated movements and reordered replies stay distinct.
+ if(previous.items.length>1){
+  const bySlot=new Map(saved.items.map(item=>[exerciseOccurrenceKey(item),item] as const));
+  for(const item of previous.items){
+   if(item===before)continue;
+   const result=bySlot.get(exerciseOccurrenceKey(item));
+   if(!result||!sameExerciseReports(previous,item,saved,result))return false;
+  }
+ }
  return before.results.every((row,index)=>{
   if(index===edit.setIndex||row.weightSource!=='manual')return true;
   const result=after.results[index];
@@ -572,16 +582,17 @@ function sameWarmups(a:SetResult[]|undefined,b:SetResult[]|undefined){
   return !!row&&!!saved&&row.done===saved.done&&sameDraftFields(row,saved);
  });
 }
-// Finishing advances one revision without editing the reports. Check
-// against the last server snapshot, never a draft or an offline projection.
-export function sameWorkoutSets(previous:TrainingSession,saved:TrainingSession){
- return previous.items.length===saved.items.length&&previous.items.every((item,i)=>{
-  const result=saved.items[i];
-  return result&&item.exerciseId===result.exerciseId&&exerciseOccurrenceKey(item)===exerciseOccurrenceKey(result)&&
+function sameExerciseReports(previous:TrainingSession,item:SessionExercise,saved:TrainingSession,result:SessionExercise){
+ return item.exerciseId===result.exerciseId&&exerciseOccurrenceKey(item)===exerciseOccurrenceKey(result)&&
    identity(previous,item)===identity(saved,result)&&!!item.cardio===!!result.cardio&&
    item.cardio?.activityId===result.cardio?.activityId&&sameCardioReport(item.cardioResult,result.cardioResult)&&sameWarmups(item.warmupResults,result.warmupResults)&&
    item.results.length===result.results.length&&item.results.every((_,index)=>same(snapshot(item,index),snapshot(result,index)));
- });
+}
+// Finishing advances one revision without editing the reports. Check
+// against the last server snapshot, never a draft or an offline projection.
+export function sameWorkoutSets(previous:TrainingSession,saved:TrainingSession){
+ return previous.items.length===saved.items.length&&previous.items.every((item,i)=>
+  !!saved.items[i]&&sameExerciseReports(previous,item,saved,saved.items[i]));
 }
 // A fresh tab has no previous workout to compare with history. Never use
 // array order to decide which copy can retire an offline report.
@@ -642,7 +653,7 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
      session=next;
      throw new Error('Workout save could not be confirmed');
     }
-    if(!preservesManualLoads(session,next,q))throw new Error('Unconfirmed manual load');
+    if(!preservesManualLoads(session,next,q))throw new Error('Unconfirmed workout reports');
     const previous=find(session,q);
     if(previous&&!previous.targetRpes&&previous.targetRpe==null&&q.desired.targetRpe!==null&&
        next.version===session.version+1&&find(next,q)?.targetRpe===q.desired.targetRpe){

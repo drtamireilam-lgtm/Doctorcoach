@@ -1489,3 +1489,21 @@ test('conflicting workout identities cannot confirm or replay a queued set',asyn
  assert.deepEqual(clean.acknowledged,[entry]);
  assert.equal(clean.remaining.length,0);
 });
+
+test('a set receipt keeps repeated movements distinct across reorder and allows later independent edits',async()=>{
+ const other={...structuredClone(item),occurrenceId:'second'};
+ const initial={...session,items:[item,other],plannedSets:6};
+ const current=apply(initial,action(0,{occurrenceId:'second',weight:77.125,actualRpe:7.5,painDuring:2}));
+ const entry=prepareQueuedSet('owner',current,action(0));
+ const saved=apply(current,action(0));
+ saved.items.reverse();
+ const altered=structuredClone(saved);
+ delete altered.items[0].results[0].painDuring;
+ const replay=reply=>reconcileWorkoutQueue('owner',current,[],[entry],async()=>reply,async()=>true);
+ const held=await replay(altered);
+ assert.deepEqual(held.remaining,[entry]);
+ assert.equal(held.session,current);
+ assert.deepEqual((await replay(saved)).acknowledged,[entry]);
+ const newer=apply(saved,action(0,{occurrenceId:'second',weight:75,actualRpe:8,painDuring:0}));
+ assert.deepEqual((await replay(newer)).acknowledged,[entry]);
+});
