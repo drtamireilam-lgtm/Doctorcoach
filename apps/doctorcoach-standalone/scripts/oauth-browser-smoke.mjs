@@ -47,6 +47,9 @@ try{
  browser=await chromium.launch({executablePath:process.env.DC_OAUTH_CHROMIUM||undefined,headless:true});
  console.error(JSON.stringify({stage:'oauth-browser-ready',browser:browser.version()}));
  const page=await browser.newPage({viewport:{width:390,height:900}});page.on('pageerror',e=>errors.push(e.message));
+ // Failure feedback renders before the IndexedDB lease is released in finally.
+ // Wait for that separate UI transition before checking the fallback.
+ const waitForEmailUnlock=()=>page.locator('#send-code:enabled').waitFor({timeout:3000});
  for(const lang of ['he','en']){
   await page.goto(origin+'/auth/signin?lang='+lang);
   await page.locator('#oauth-google-state').filter({hasText:lang==='he'?'ממתין להגדרת הספק':'Awaiting provider setup'}).waitFor();
@@ -62,7 +65,8 @@ try{
  await page.locator('#oauth-google').focus();await page.keyboard.press('Enter');
  await page.getByRole('status').filter({hasText:'The sign-in service is temporarily unavailable.'}).waitFor();
  assert.deepEqual(starts,[{provider:'google',returnTo:'/#learn?section=physiology',english:true}]);
- assert.equal(await page.locator('#email-form button').isEnabled(),true);assert.equal(await page.locator('#oauth-google').isEnabled(),true);
+ await waitForEmailUnlock();
+ assert.equal(await page.locator('#oauth-google').isEnabled(),true);
  checks.push('keyboard activates only configured provider; server outage unlocks controls and retains OTP');
  available={google:true,apple:true};await page.setViewportSize({width:1440,height:1000});await page.reload();
  await page.locator('#oauth-google:not([disabled])').waitFor();await page.locator('#oauth-apple:not([disabled])').waitFor();
@@ -192,8 +196,8 @@ try{
   await response;
   assert.equal(await submit.isEnabled(),false);
   await page.clock.fastForward(20000);
-  await page.locator('#oauth-status').filter({hasText:lang==='he'?'קוד':'email code'}).waitFor({timeout:3000});
-  assert.equal(await submit.isEnabled(),true);
+  await page.locator('#oauth-status').filter({hasText:lang==='he'?'הכניסה דרך הספק לא הושלמה':'Social sign-in could not be completed'}).waitFor({timeout:3000});
+  await waitForEmailUnlock();
   assert.equal(await email.inputValue(),'timeout@example.test');
   assert.equal(starts.length,before+1);
   assert.equal(starts.at(-1).provider,provider);
