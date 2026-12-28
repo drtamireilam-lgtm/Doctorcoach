@@ -23,7 +23,12 @@ export function CardioWorkoutPlayer({session,item,controller,blocked=false}:{ses
   if(saved){continuity.add(key);setRecovery(false);}return saved;
  },[key]);
  const act=useRef(action);useEffect(()=>{act.current=action;},[action]);
- useEffect(()=>{const id=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(id);},[]);
+ useEffect(()=>{
+  if(result?.status!=='running'&&result?.status!=='interrupted')return;
+  setNow(Date.now());
+  const id=setInterval(()=>setNow(Date.now()),1000);
+  return()=>clearInterval(id);
+ },[result?.status]);
  useEffect(()=>{
   if(result?.status!=='running'||recovery||blocked)return;
   const tick=setInterval(()=>{if(!current.current.controller.busy&&document.visibilityState==='visible')void act.current('checkpoint');},30000);
@@ -39,9 +44,11 @@ export function CardioWorkoutPlayer({session,item,controller,blocked=false}:{ses
  const complete=result?.status==='completed',busy=controller.busy||blocked,otherRunning=session.items.some(other=>(other.occurrenceId??other.exerciseId)!==(item.occurrenceId??item.exerciseId)&&other.cardioResult?.status==='running');
  return <section className="panel cardio-player" data-no-translate dir={en?'ltr':'rtl'} aria-label={t('נגן אימון אירובי','Cardio workout player')}>
   <CardioPrescriptionSummary value={item.cardio}/>
-  <div className="cardio-timer"><output aria-label={t('זמן שחלף','Elapsed time')}>{clock(elapsed)}</output>{targetDuration!=null&&<span>{t('נותר לפי התוכנית','Prescribed time remaining')}: {clock(targetDuration-elapsed)}</span>}</div>
-  <p className="care-muted">{t('הטיימר מודד זמן שהתחלתם; הוא אינו חיישן המאמת פעילות. נעילת המסך משהה את האימון כשניתן לשמור את ההשהיה.','The timer measures time you start; it does not verify physical activity. Locking the screen pauses when the pause can be saved.')}</p>
-  {position.interval&&<div className="cardio-current-interval"><strong>{t('מקטע נוכחי','Current interval')} {position.index+1}: {phase(position.interval.phase)}</strong><span>{clock(position.remainingSeconds)}</span>{position.interval.targets&&<dl>{Object.entries(position.interval.targets).map(([metric,value])=><div key={metric}><dt>{cardioMetricLabel(item.cardio!.activityId,metric as keyof CardioMetrics,en)}</dt><dd>{value}</dd></div>)}</dl>}{position.next&&<p>{t('הבא','Next')}: {phase(position.next.phase)} · {clock(position.next.durationSeconds)}</p>}</div>}
+  {!complete&&<>
+   <div className="cardio-timer"><output aria-label={t('זמן שחלף','Elapsed time')}>{clock(elapsed)}</output>{targetDuration!=null&&<span>{t('נותר לפי התוכנית','Prescribed time remaining')}: {clock(targetDuration-elapsed)}</span>}</div>
+   <p className="care-muted">{t('הטיימר מודד זמן שהתחלתם; הוא אינו חיישן המאמת פעילות. נעילת המסך משהה את האימון כשניתן לשמור את ההשהיה.','The timer measures time you start; it does not verify physical activity. Locking the screen pauses when the pause can be saved.')}</p>
+   {position.interval&&<div className="cardio-current-interval"><strong>{t('מקטע נוכחי','Current interval')} {position.index+1}: {phase(position.interval.phase)}</strong><span>{clock(position.remainingSeconds)}</span>{position.interval.targets&&<dl>{Object.entries(position.interval.targets).map(([metric,value])=><div key={metric}><dt>{cardioMetricLabel(item.cardio!.activityId,metric as keyof CardioMetrics,en)}</dt><dd>{value}</dd></div>)}</dl>}{position.next&&<p>{t('הבא','Next')}: {phase(position.next.phase)} · {clock(position.next.durationSeconds)}</p>}</div>}
+  </>}
   {interrupted&&!complete?<div className="cardio-recovery" role="status"><h4>{t('האימון נקטע','Workout interrupted')}</h4><p>{t('הפער מאז השמירה האחרונה לא נספר אוטומטית. אפשר לאשר זמן שבוצע או להמשיך מהזמן השמור.','The gap since the last save was not counted automatically. Confirm only time actually performed, or continue from the saved time.')}</p><div className="care-actions"><button type="button" className="button primary" disabled={busy} onClick={()=>void action('recover',{recoverySeconds:0})}>{t('המשך ללא הפער','Exclude the gap')}</button><button type="button" className="button secondary" disabled={busy||gap>86400} onClick={()=>void action('recover',{recoverySeconds:Math.min(gap,86400)})}>{t('אני מאשר/ת שביצעתי את זמן הפער','Confirm I performed the gap')}</button></div></div>:<div className="care-actions">
    {!result&&<button type="button" className="button primary" disabled={busy||otherRunning} onClick={()=>void action('start')}>{t('התחלת אירובי','Start cardio')}</button>}
    {result?.status==='running'&&<button type="button" className="button secondary" disabled={busy} onClick={()=>void action('pause')}>{t('השהיה','Pause')}</button>}
