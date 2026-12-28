@@ -22,7 +22,17 @@ export default {async fetch(req,env){
  if(url.pathname.endsWith('/userinfo'))return Response.json({email:'owner@example.test',verified_email:true});
  if(calendarFailure){await req.text();return Response.json({error:'synthetic Calendar outage'},{status:503});}
  const id=url.pathname.split('/').at(-1);
- if(['POST','PUT'].includes(req.method)){const body=await req.json();if(req.method==='POST'){if(events.has(body.id))return Response.json({}, {status:409});creates++;}events.set(body.id,{...body,etag:'"synthetic"'});return Response.json({id:body.id});}
+ if(req.method==='PATCH'){
+  const body=await req.json(),current=events.get(id);
+  if(!current)return Response.json({},{status:404});
+  if(req.headers.get('If-Match')!==current.etag)return Response.json({},{status:412});
+  events.set(id,{...current,...body,etag:'"synthetic"'});
+  return Response.json({id});
+ }
+ if(req.method==='POST'){
+  const body=await req.json();if(events.has(body.id))return Response.json({}, {status:409});creates++;
+  events.set(body.id,{...body,etag:'"synthetic"'});return Response.json({id:body.id});
+ }
  if(req.method==='DELETE'){events.delete(id);return new Response(null,{status:204});}
  return events.has(id)?Response.json(events.get(id)):Response.json({}, {status:404});
 }};
