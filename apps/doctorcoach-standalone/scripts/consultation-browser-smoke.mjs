@@ -142,10 +142,29 @@ try{
  console.log('PASS Calendar version warning and single-event reschedule',lang,width);
  assert.equal(events.size,1);await page.getByRole('heading',{name:en?'Pending consultations (0)':'ממתינים לאישור (0)',exact:true}).waitFor();
  await page.locator('.appointment-card').filter({hasText:'Pending Synthetic'}).getByRole('button',{name:en?'Cancel request / appointment':'ביטול הבקשה / המפגש',exact:true}).click();
+ // Lose the provider only after verifying the rescheduled event.
+ providerFail=true;
  await page.getByRole('button',{name:en?'Confirm cancellation':'אישור ביטול',exact:true}).click();
  await page.getByRole('heading',{name:en?'Upcoming consultations (1)':'ייעוצים קרובים (1)',exact:true}).waitFor();
-
+ await approved.waitFor({state:'detached'});
+ await page.locator('[role="alert"][data-calendar-cancellation="review"]').filter({hasText:en?'consultation history':'היסטוריית הייעוצים'}).waitFor();
+ assert.equal(events.has(persisted.event_id),true);
  await page.getByRole('button',{name:en?'Consultation history':'היסטוריית ייעוצים',exact:true}).click();
+ const cancelledRow=page.locator('details').filter({has:page.locator('summary').filter({hasText:'Pending Synthetic'})});
+ const warning=cancelledRow.locator('summary [data-calendar-cancellation="unverified"]');
+ await warning.filter({hasText:en?'Cancellation unverified':'טרם אומת'}).waitFor();
+ assert.equal(events.has(persisted.event_id),true);
+ await page.reload();
+ await page.getByRole('button',{name:en?'Consultation history':'היסטוריית ייעוצים',exact:true}).click();
+ await warning.waitFor();
+ assert.equal(events.has(persisted.event_id),true);
+ providerFail=false;
+ await cancelledRow.locator('summary').first().click();
+ await cancelledRow.getByRole('button',{name:en?'Retry Calendar sync':'סנכרן שוב ליומן',exact:true}).click();
+ await warning.waitFor({state:'detached'});
+ await cancelledRow.locator('.care-muted').filter({hasText:en?'Synchronized':'סונכרן'}).first().waitFor();
+ assert.equal(events.size,0);
+ console.log('PASS cancellation remains visibly unverified across reload until explicit retry',lang,width);
  const search=page.getByLabel(en?'Search by patient name':'חיפוש לפי שם מטופל',{exact:true});await search.fill('Completed');await page.getByText(/Completed Synthetic ·/).waitFor();assert.equal(await page.getByText(/Cancelled Synthetic ·/).count(),0);
  await search.fill('');await page.getByText(/Cancelled Synthetic ·/).waitFor();await page.getByText(/NoShow Synthetic ·/).waitFor();
  await page.getByLabel(en?'Consultation status':'סטטוס הייעוץ',{exact:true}).click();await page.getByRole('option',{name:en?'Cancelled':'בוטל',exact:true}).click();await page.getByText(/Cancelled Synthetic ·/).waitFor();assert.equal(await page.getByText(/Completed Synthetic ·/).count(),0);

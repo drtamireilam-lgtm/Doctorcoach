@@ -29,6 +29,10 @@ export function israelAppointmentTime(value:string):string{
 export function calendarEvent(appointment:Appointment):string{if(!appointment.startsAt||!appointment.endsAt||appointment.state!=='scheduled')throw new Error('ניתן לייצא רק מפגש שמועדו אושר.');const stamp=(s:string)=>new Date(s).toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'');return ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//DoctorCoach//Appointments//HE','CALSCALE:GREGORIAN','BEGIN:VEVENT',`UID:${appointment.id}@doctorcoach`,`DTSTAMP:${stamp(new Date().toISOString())}`,`DTSTART:${stamp(appointment.startsAt)}`,`DTEND:${stamp(appointment.endsAt)}`,'SUMMARY:מפגש DoctorCoach',`SEQUENCE:${appointment.version}`,'STATUS:CONFIRMED','BEGIN:VALARM','TRIGGER:-P1D','ACTION:DISPLAY','DESCRIPTION:תזכורת למפגש DoctorCoach','END:VALARM','BEGIN:VALARM','TRIGGER:-PT1H','ACTION:DISPLAY','DESCRIPTION:תזכורת למפגש DoctorCoach','END:VALARM','END:VEVENT','END:VCALENDAR',''].join('\r\n');}
 
 export type AppointmentMutationResult={appointment:Appointment;calendarSync?:{status:string}};
+// A cancelled appointment leaves the active list before Calendar may confirm deletion.
+export function unverifiedCalendarCancellation(a:Pick<Appointment,'state'|'provider'|'startsAt'>,status:string|undefined){
+ return a.state==='cancelled'&&a.provider==='tamir'&&!!a.startsAt&&status!=='synced'&&status!=='none';
+}
 export function calendarMutationMessage(result:AppointmentMutationResult,action:string){
  const {appointment,calendarSync}=result;
  if(appointment.provider!=='tamir'||!['schedule','cancel','retryCalendar'].includes(action))return 'פרטי הבקשה עודכנו.';

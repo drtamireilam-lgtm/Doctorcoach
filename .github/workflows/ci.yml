@@ -115,7 +115,7 @@ jobs:
           include-hidden-files: true
           retention-days: 7
       - name: Consultation desktop and mobile bilingual workflow
-        if: env.LAB_AUDIT == 'true' || startsWith(github.head_ref, 'fix/consultation-calendar-') || startsWith(github.ref_name, 'fix/consultation-calendar-') || startsWith(github.head_ref, 'codex/trainee-guidance-') || startsWith(github.ref_name, 'codex/trainee-guidance-') || startsWith(github.head_ref, 'codex/consultation-management-') || startsWith(github.head_ref, 'codex/user-team-management-')
+        if: env.LAB_AUDIT == 'true' || env.LAB_READINESS_BROWSER == 'true' || startsWith(github.head_ref, 'fix/consultation-calendar-') || startsWith(github.ref_name, 'fix/consultation-calendar-') || startsWith(github.head_ref, 'codex/trainee-guidance-') || startsWith(github.ref_name, 'codex/trainee-guidance-') || startsWith(github.head_ref, 'codex/consultation-management-') || startsWith(github.head_ref, 'codex/user-team-management-')
         env:
           CONSULTATION_CHROMIUM_PATH: /usr/bin/google-chrome
         run: node --experimental-strip-types scripts/consultation-browser-smoke.mjs

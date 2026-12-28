@@ -14,7 +14,7 @@ import {Checkbox} from './ui/checkbox';
 import {careRequest,CareRequestError,useCareAction,useCareResource} from '../hooks/use-care';
 import {useServiceCatalog} from '../hooks/use-services';
 import {CareConfirm,CareFeedback,CareGate,CareSelect} from './care-ui';
-import {canRecordAppointmentOutcome,traineeAppointmentPageSize,appointmentDate,appointmentStates,calendarEvent,israelAppointmentTime,paymentStates,calendarMutationFeedback,type AppointmentMutationResult} from '../lib/appointments';
+import {unverifiedCalendarCancellation,canRecordAppointmentOutcome,traineeAppointmentPageSize,appointmentDate,appointmentStates,calendarEvent,israelAppointmentTime,paymentStates,calendarMutationFeedback,type AppointmentMutationResult} from '../lib/appointments';
 import type {Appointment} from '../lib/appointments';
 import {providerNames,servicePrice} from '../lib/services';
 function saveCalendar(appointment:Appointment){const url=URL.createObjectURL(new Blob([calendarEvent(appointment)],{type:'text/calendar;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='DoctorCoach-appointment.ics';a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);}
@@ -28,7 +28,7 @@ function AppointmentRequest({ownerId,onAccountChange,reload,initialServiceId=''}
   }
  }
  return <Localize>{<form className="panel care-form" onSubmit={async e=>{e.preventDefault();if(!service)return;if(await action.run(()=>submit(service.priceAgorot),'הבקשה נשלחה. אישור המועד יופיע ברשימת התורים שלך.')){setPreference('');setId(createRequestId());reload();}}}><h2>בקשה לתור</h2><p className="care-muted">בחרו שירות וכתבו מתי נוח לכם. הבקשה אינה אישור תור; הצוות יאשר את המועד כאן.</p>{catalog.state==='error'?<CareFeedback error={catalog.error}/>:<fieldset disabled={action.busy||catalog.state==='loading'}><div className="care-grid two"><CareSelect label="סוג המפגש" value={serviceId||'choose'} onChange={setServiceId} options={[{value:'choose',label:catalog.state==='loading'?'טוענים שירותים…':'בחירת שירות'},...catalog.services.map(s=>({value:s.id,label:`${s.title} · ${servicePrice(s.priceAgorot)}${s.priceConfirmed?'':' (מחיר מוצע)'}`}))]}/><label className="care-field">שם מלא<input required minLength={2} maxLength={100} autoComplete="name" value={clientName} onChange={e=>setClientName(e.target.value)}/></label></div><label className="care-field">ימים ושעות מועדפים<textarea required minLength={3} maxLength={600} rows={3} placeholder="למשל: ראשון או שלישי אחרי 17:00. פרטים רפואיים יש למלא בתיק האישי." value={preference} onChange={e=>setPreference(e.target.value)}/></label>{service&&<p className="care-muted">{providerNames[service.provider]} · {service.durationMinutes} דקות · {service.priceConfirmed?'מחיר':'מחיר מוצע'}: {servicePrice(service.priceAgorot)}</p>}<button className="button primary" disabled={!service}><CalendarDays size={18}/> שליחת בקשה לתור</button></fieldset>}<CareFeedback {...action}/></form>}</Localize>;}
-export function AppointmentCard({appointment:a,viewerId,manage,reload,onDenied,canComplete=true}:{appointment:Appointment;viewerId:string;manage:boolean;onDenied:()=>void;reload:()=>void;canComplete?:boolean}){const {language}=useLanguage();const [editorOpen,setEditorOpen]=useState(false);const [reference,setReference]=useState('');const [confirmed,setConfirmed]=useState(false);const [startsAt,setStartsAt]=useState(()=>a.startsAt?new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Jerusalem',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(a.startsAt)).replace(' ','T'):'');const [meetingUrl,setMeetingUrl]=useState(a.meetingUrl);const [staffNote,setStaffNote]=useState(a.staffNote);const [cancel,setCancel]=useState(false);const action=useCareAction();
+export function AppointmentCard({appointment:a,viewerId,manage,reload,onDenied,onUnverifiedCancellation,canComplete=true}:{appointment:Appointment;viewerId:string;manage:boolean;onDenied:()=>void;reload:()=>void;onUnverifiedCancellation?:()=>void;canComplete?:boolean}){const {language}=useLanguage();const [editorOpen,setEditorOpen]=useState(false);const [reference,setReference]=useState('');const [confirmed,setConfirmed]=useState(false);const [startsAt,setStartsAt]=useState(()=>a.startsAt?new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Jerusalem',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(a.startsAt)).replace(' ','T'):'');const [meetingUrl,setMeetingUrl]=useState(a.meetingUrl);const [staffNote,setStaffNote]=useState(a.staffNote);const [cancel,setCancel]=useState(false);const action=useCareAction();
  async function save(name:string,extra:Record<string,unknown>){
   try{
    return await careRequest<AppointmentMutationResult>('/api/appointments',{action:name,id:a.id,version:a.version,...extra,expectedViewerId:viewerId});
@@ -39,7 +39,11 @@ export function AppointmentCard({appointment:a,viewerId,manage,reload,onDenied,c
  }
  async function update(name:string,extra:Record<string,unknown>={}){
   const result=await action.run(()=>save(name,name==='schedule'?{startsAt:israelAppointmentTime(startsAt),meetingUrl,staffNote}:extra),value=>calendarMutationFeedback(value,name));
-  if(result){setCancel(false);reload();}
+  if(result){
+   if(manage&&name==='cancel'&&unverifiedCalendarCancellation(result.appointment,result.calendarSync?.status))onUnverifiedCancellation?.();
+   setCancel(false);
+   reload();
+  }
   return result;
  }
  async function schedule(){
@@ -67,7 +71,9 @@ function ConsultationHistory({viewerId,onDenied,onChanged}:{viewerId:string;onDe
   <label className="care-field">מתאריך<input type="date" value={from} onChange={e=>filter(setFrom,e.target.value)}/></label>
   <label className="care-field">עד תאריך<input type="date" value={to} min={from} onChange={e=>filter(setTo,e.target.value)}/></label>
  </div>{resource.error&&<CareFeedback error={resource.error}/>}{resource.loading&&<p role="status">טוענים היסטוריית ייעוצים…</p>}
- {resource.data?.appointments.map(a=><details className="panel" key={a.id+'-'+a.version}><summary><span data-no-translate>{a.clientName} · </span>{a.startsAt?appointmentDate(a.startsAt,language):'ללא מועד'} · {a.title} · {appointmentStates[a.state]}</summary><AppointmentCard appointment={a} viewerId={viewerId} manage canComplete={resource.data?.canComplete??false} reload={resource.reload} onDenied={onDenied}/></details>)}
+ {resource.data?.appointments.map(a=><details className="panel" key={a.id+'-'+a.version}><summary><span data-no-translate>{a.clientName} · </span>{a.startsAt?appointmentDate(a.startsAt,language):'ללא מועד'} · {a.title} · {appointmentStates[a.state]}
+  {unverifiedCalendarCancellation(a,a.calendarStatus)&&<strong data-calendar-cancellation="unverified" data-no-translate> · {language==='en'?'Cancellation unverified in Google Calendar':'הביטול ב־Google Calendar טרם אומת'}</strong>}
+ </summary><AppointmentCard appointment={a} viewerId={viewerId} manage canComplete={resource.data?.canComplete??false} reload={resource.reload} onDenied={onDenied}/></details>)}
  {resource.data&&!resource.data.appointments.length&&<p className="panel care-empty">לא נמצאו ייעוצים בסינון הזה.</p>}
  <div className="care-actions">{offset>0&&<button className="button secondary" disabled={resource.loading} onClick={()=>setOffset(Math.max(0,offset-100))}>העמוד הקודם</button>}{resource.data?.nextOffset!=null&&<button className="button secondary" disabled={resource.loading} onClick={()=>setOffset(resource.data!.nextOffset!)}>העמוד הבא</button>}</div>
  </section></Localize>;
@@ -80,6 +86,7 @@ export function AppointmentsWorkspace(props:WorkspaceProps){
 }
 function AppointmentList({manage=false,initialServiceId='',onDenied}:WorkspaceProps&{onDenied:()=>void}){
  const {language}=useLanguage();
+ const [checkCancellation,setCheckCancellation]=useState(false);
  const [view,setView]=useState('active'),[offset,setOffset]=useState(0);
  const [requestOpen,setRequestOpen]=useState(!!initialServiceId),[query,setQuery]=useState(''),[provider,setProvider]=useState('all');
  const activeParams=new URLSearchParams({manage:'1',view:'active',offset:String(offset),provider});
@@ -104,10 +111,13 @@ function AppointmentList({manage=false,initialServiceId='',onDenied}:WorkspacePr
   if(closed&&(!visit.feedbackRequestedAt||visit.feedbackRespondedAt))history.push(visit);
   else active.push(visit);
  }
- const renderCards=(rows:Appointment[])=>rows.map(a=><AppointmentCard key={a.id+'-'+a.version} appointment={a} viewerId={owner!} manage={manage} canComplete={resource.data?.canComplete??false} reload={resource.reload} onDenied={manage?onDenied:()=>setExpired(true)}/>);
+ const renderCards=(rows:Appointment[])=>rows.map(a=><AppointmentCard key={a.id+'-'+a.version} appointment={a} viewerId={owner!} manage={manage} canComplete={resource.data?.canComplete??false} reload={resource.reload} onUnverifiedCancellation={()=>setCheckCancellation(true)} onDenied={manage?onDenied:()=>setExpired(true)}/>);
  return <Localize><section className="care-stack">{manage&&resource.data&&resource.data.canConfigureCalendar!==false&&<details className="panel"><summary>חיבור וסנכרון Google Calendar</summary><GoogleCalendarSettings/></details>}
  <div className="care-row"><h2><CalendarDays size={22}/>{manage?'ניהול בקשות ותורים':'התורים שלי'}</h2><button className="text-button" onClick={resource.reload} disabled={resource.loading}>רענון</button></div>
- {manage&&<><p className="care-pill" role="status">בקשות חדשות הממתינות לאישור: {resource.data?.pendingCount??(resource.data?groups.pending.length:'…')}</p><div className="care-actions" aria-label="תצוגת ייעוצים"><button className={'button '+(view==='active'?'primary':'secondary')} aria-pressed={view==='active'} onClick={()=>setView('active')}>ייעוצים פעילים</button><button className={'button '+(view==='history'?'primary':'secondary')} aria-pressed={view==='history'} onClick={()=>setView('history')}>היסטוריית ייעוצים</button></div></>}
+ {manage&&<><p className="care-pill" role="status">בקשות חדשות הממתינות לאישור: {resource.data?.pendingCount??(resource.data?groups.pending.length:'…')}</p><div className="care-actions" aria-label="תצוגת ייעוצים"><button className={'button '+(view==='active'?'primary':'secondary')} aria-pressed={view==='active'} onClick={()=>setView('active')}>ייעוצים פעילים</button><button className={'button '+(view==='history'?'primary':'secondary')} aria-pressed={view==='history'} onClick={()=>{setCheckCancellation(false);setView('history');}}>היסטוריית ייעוצים</button></div></>}
+ {manage&&view==='active'&&checkCancellation&&resource.status!==401&&resource.status!==403&&<p role="alert" data-calendar-cancellation="review" data-no-translate>
+  {language==='en'?'The appointment was cancelled here. Google Calendar cancellation is unverified. Open consultation history to check and retry.':'התור בוטל באפליקציה. הביטול ב־Google Calendar טרם אומת. פתחו את היסטוריית הייעוצים לבדיקה ולניסיון חוזר.'}
+ </p>}
  {/* Keep an unfinished request mounted across page reads, hidden until the response is verified. */}
  {!manage&&draftOwner&&(resource.data||resource.loading)&&<details hidden={!resource.data} className="panel appointment-request-toggle" open={requestOpen} onToggle={e=>setRequestOpen(e.currentTarget.open)}><summary>בקשה לתור חדש</summary><AppointmentRequest ownerId={draftOwner} onAccountChange={()=>setExpired(true)} reload={()=>offset?setOffset(0):resource.reload()} initialServiceId={initialServiceId}/></details>}
  {manage&&view==='active'&&resource.status!==401&&resource.status!==403&&<div className="panel appointment-list-tools"><label className="care-field">חיפוש לפי מתאמן או שירות<input type="search" value={query} maxLength={100} onChange={e=>{setQuery(e.target.value);setOffset(0);}}/></label><CareSelect label="נותן השירות" value={provider} onChange={value=>{setProvider(value);setOffset(0);}} options={[{value:'all',label:language==='en'?'All':'כולם'},...Object.entries(providerNames).map(([value,label])=>({value,label:translateText(label,language)}))]}/></div>}
