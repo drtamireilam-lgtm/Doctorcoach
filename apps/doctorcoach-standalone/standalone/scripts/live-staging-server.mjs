@@ -22,7 +22,7 @@ entries.sort((a,b)=>a.path===path.join(root,'dist/server/index.js')?-1:b.path===
 const allowed=new Set(['/auth/v1/otp','/auth/v1/verify','/auth/v1/user','/auth/v1/token','/auth/v1/logout','/rest/v1/rpc/doctorcoach_staging_session_active']);
 const mf=new Miniflare({modules:entries,modulesRoot:path.join(root,'dist/server'),compatibilityDate:'2026-05-15',compatibilityFlags:['nodejs_compat'],d1Databases:['DB'],r2Buckets:['BUCKET'],bindings:{DC_AUTH_ORIGIN:origin,DC_SUPABASE_URL:project,DC_SUPABASE_PUBLIC_KEY:publicKey,DC_SESSION_KEY:randomBytes(32).toString('base64'),DC_LEGACY_ISSUER:'sites:local-synthetic-legacy',DC_NEW_ACCOUNTS_ENABLED:'true',DC_LEGACY_BRIDGE_ENABLED:'false'},outboundService:async request=>{
  const url=new URL(request.url);
- if(url.origin!==project||!allowed.has(url.pathname))return Response.json({error:'Local staging runner blocks this outbound destination'},{status:403});
+ if(process.env.DC_STAGING_BLOCK_OUTBOUND==='1'||url.origin!==project||!allowed.has(url.pathname))return Response.json({error:'Local staging runner blocks this outbound destination'},{status:403});
  const response=await fetch(request.url,{method:request.method,headers:Object.fromEntries(request.headers),...(!['GET','HEAD'].includes(request.method)?{body:await request.arrayBuffer()}:{}),redirect:'manual',signal:AbortSignal.timeout(15000)});
  return new Response(await response.arrayBuffer(),{status:response.status,headers:Object.fromEntries(response.headers)});
 }});

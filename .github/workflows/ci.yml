@@ -205,7 +205,7 @@ jobs:
       - name: Synthetic Worker authentication and authorization checks
         run: node --experimental-strip-types standalone/scripts/runtime-smoke.mjs
       - name: Audit built app sign-in entrypoints and language return
-        if: env.LAB_AUDIT == 'true'
+        if: env.LAB_AUDIT == 'true' || env.LAB_READINESS_BROWSER == 'true'
         env:
           DC_CHROMIUM: /usr/bin/google-chrome
         run: node --experimental-strip-types scripts/auth-entrypoints-smoke.mjs

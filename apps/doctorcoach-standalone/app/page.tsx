@@ -5,7 +5,7 @@ import {judgeLaunchHref} from '../lib/judge-navigation';
 
 import {homeWorkoutActionAllowed} from '../lib/home-summary';
 
-import {readExerciseSelection} from '../lib/anatomy-exercise-navigation';
+import {exerciseReturnPath,readExerciseSelection} from '../lib/anatomy-exercise-navigation';
 import {allowProgramDraftLeave} from '../lib/program-draft-navigation';
 import {useCustomExercises} from '../hooks/use-custom-exercises';
 import type {CustomExercise} from '../lib/custom-exercise-types';
@@ -26,7 +26,7 @@ import {listenForSessionChange} from '../lib/session-signal';
 import {WorkspaceLoadBoundary,WorkspaceLoading} from '../components/workspace-load-boundary';
 import {workoutNavigation} from '../lib/workout-navigation';
 import { ArrowLeft, ArrowRight, CalendarDays, Check, ClipboardList, Dumbbell, HeartPulse, Home, History, Menu, Play, Settings2, ShieldCheck, UserRound, Users, Film, Gavel, X } from 'lucide-react';
-import { guides } from '../lib/content';
+import { exercises, guides } from '../lib/content';
 
 
 
@@ -250,7 +250,7 @@ function AccountWorkspace({controller}:{controller:ReturnType<typeof useTraining
   {verifiedOnboarding&&!(doctorHome&&section==='dashboard')&&onboarding.data?.trainingBlocked&&<div className="safety-notice" role="status"><HeartPulse size={23}/><div><strong>ממתינה בדיקה רפואית לפני המשך אימון</strong><p>בקשת הבדיקה נשמרה. במקרה חירום פנו לטיפול מיד ואל תמתינו למענה כאן.</p><button className="text-button" data-nav-target="messages" onClick={()=>go('messages')} data-no-translate>{language==='en'?'Message the medical team':'לשליחת הודעה לצוות הרפואי'}</button></div></div>}
 
   {verifiedOnboarding&&!controller.resumeStatus&&!(doctorHome&&section==='dashboard')&&onboarding.data?.reviews.filter(r=>r.response).slice(0,1).map(r=><div className="note" key={r.id}><strong>{r.reviewer}: </strong>{r.response}</div>)}
-  {!['home','contact','settings','onboarding','consult','pro','admin','care','team','appointments','videos','nutrition','recovery','learn','feedback','stories','dashboard'].includes(section)&&auth==='required'&&<div className="auth-note"><ShieldCheck size={18}/><span>לשמירת מועדפים, תוכנית ומעקב אימונים יש להתחבר לחשבון.</span><a href={`/signin-with-chatgpt?return_to=${encodeURIComponent('/#'+section)}`} target="_top">התחברות <ArrowLeft size={15}/></a></div>}
+  {!['home','contact','settings','onboarding','consult','pro','admin','care','team','appointments','videos','nutrition','recovery','learn','feedback','stories','dashboard'].includes(section)&&auth==='required'&&<div className="auth-note"><ShieldCheck size={18}/><span>לשמירת מועדפים, תוכנית ומעקב אימונים יש להתחבר לחשבון.</span><a href={`/signin-with-chatgpt?return_to=${encodeURIComponent(exerciseReturnPath(section,selected,exercises))}`} target="_top">התחברות <ArrowLeft size={15}/></a></div>}
   {!['home','contact','settings','onboarding','consult','pro','admin','care','team','appointments','videos','nutrition','recovery','learn','feedback','stories','dashboard'].includes(section)&&auth==='loading'&&<div className="auth-note" role="status">טוענים את התוכנית ואת האימונים שלך…</div>}
   {!['home','contact','settings','onboarding','consult','pro','admin','care','team','appointments','videos','nutrition','recovery','learn','feedback','stories','dashboard'].includes(section)&&auth==='error'&&<div className="auth-note" role="alert"><span>לא ניתן לטעון את הנתונים כרגע.</span><button className="text-button" disabled={busy} onClick={()=>controller.refresh()}>ניסיון נוסף</button></div>}
   {controller.feed.active && section === 'plan' && <div className="active-workout-strip"><Play size={21}/><div><strong>יש לך אימון בתהליך</strong><span>{controller.feed.active.completedSets} מתוך {controller.feed.active.plannedSets} סטים הושלמו</span></div><button className="button primary" onClick={()=>go('workout')}>להמשך האימון <ArrowLeft size={16}/></button></div>}
