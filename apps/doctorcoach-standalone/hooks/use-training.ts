@@ -1,5 +1,5 @@
 'use client';
-import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,preservesManualLoads,indexWorkoutHistory,hasWorkoutRows,sameWorkoutSets,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
+import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,preservesSetReports,indexWorkoutHistory,hasWorkoutRows,sameWorkoutSets,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
 import {queueWorkoutSet,queuedWorkoutSets,acknowledgeQueuedSet} from '../lib/workout-sync-cache';
 import {matchesCompletedSetCorrection,type CompletedSetCorrection} from '../lib/completed-workout-corrections';
 import {affectsNextLoadPreview,cachedSetKey,draftRecovery,sameDraftFields,recoveredSetFields,makeWorkoutDraft,type IncompleteEffort,type SetDraftReview,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
@@ -998,7 +998,7 @@ export function useTraining() {
           hasWorkoutRows(receipt,session)&&receipt.status===status&&receipt.version>session.version;
         if(!valid||
            (expected&&(receipt.version!==session.version+1||
-             matchQueuedSet(expected,feed.ownerId,receipt)!=='acknowledged'||!preservesManualLoads(session,receipt,expected)))){
+             matchQueuedSet(expected,feed.ownerId,receipt)!=='acknowledged'||!preservesSetReports(session,receipt,expected,payload)))){
           throw unconfirmedWorkout();
         }
       }

@@ -5,6 +5,7 @@ import ts from 'typescript';
 import {readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import * as domain from '../lib/workout-sync.ts';
+import {nextSetLoad} from '../lib/set-load.ts';
 import * as summary from '../lib/workout-finish.ts';
 import * as training from '../lib/training.ts';
 import * as drafts from '../lib/workout-drafts.ts';
@@ -3871,6 +3872,50 @@ for(const path of ['direct','replay'])for(const field of ['weightSource','weight
   assert.ok(await view().refresh());
   assert.deepEqual(other(),prior);
   assert.equal(view().feed.active.items.find(i=>i.occurrenceId==='slot').results[0].actualRpe,6);
+  assert.equal(storage.records.size,0);
+  assert.equal(view().syncIssue,false);
+  assert.equal(s.state.writes,before+1);
+ });
+}
+
+for(const path of ['direct','replay']){
+ test(path+' RPE correction cannot remove an earlier pain report and enable a load increase',async t=>{
+  const s=await server(t),storage=device(),send=s.fetch;
+  let damage=false;
+  s.fetch=async(url,init)=>{
+   const response=await send(url,init);
+   if(!damage||init.method!=='PATCH'||!response.ok)return response;
+   const body=await response.json();
+   delete body.session.items[0].results[0].painDuring;
+   return Response.json(body);
+  };
+  const view=mount(s,storage);
+  assert.ok(await view().refresh());
+  assert.ok(await view().patch({...action(0,100),painDuring:2}));
+  assert.ok(await view().patch({...action(1,100),actualRpe:9}));
+  const before=s.state.writes;
+  if(path==='replay'){
+   s.state.offline=true;
+   await view().refresh();
+  }
+  damage=true;
+  await view().patch({...action(1,100),actualRpe:6,autoNextLoad:true,step:0});
+  if(path==='replay'){
+   s.state.offline=false;
+   await view().refresh();
+  }
+  const checkPain=()=>{
+   const active=view().feed.active,item=active.items[0];
+   assert.equal(nextSetLoad(item,1,active,0).weight,null);
+   assert.equal(item.results[0].painDuring,2);
+  };
+  checkPain();
+  assert.equal(view().syncIssue,true);
+  assert.equal(storage.records.size,1);
+  damage=false;
+  assert.ok(await view().refresh());
+  checkPain();
+  assert.equal(view().feed.active.items[0].results[1].actualRpe,6);
   assert.equal(storage.records.size,0);
   assert.equal(view().syncIssue,false);
   assert.equal(s.state.writes,before+1);

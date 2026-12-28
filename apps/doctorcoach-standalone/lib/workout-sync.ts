@@ -1,3 +1,4 @@
+import {duringPain} from './workout-context.ts';
 import {unitMax,isRecord,completion,trendSourceForCorrection,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
 import {cachedSetKey,setDraftFields,sameDraftFields,type SetDraftContext,type SetDraftFields} from './workout-drafts.ts';
 // Keep the queue check, HTTP write and acknowledgement together across tabs.
@@ -538,13 +539,13 @@ export function hasWorkoutRows(session:TrainingSession,previous?:TrainingSession
     });
   });
 }
-// A single set PATCH can refresh an automatic suggestion, but cannot
-// replace another set's manual weight or remove its manual marker.
+// Confirm all reports that the single set PATCH was required to preserve.
 // A newer conflict snapshot can include independent edits by another tab.
-export function preservesManualLoads(previous:TrainingSession,saved:TrainingSession,edit:SetLocation){
+export function preservesSetReports(previous:TrainingSession,saved:TrainingSession,edit:SetLocation,payload:Record<string,unknown>){
  if(saved.version!==previous.version+1)return true;
  const before=find(previous,edit),after=find(saved,edit);
- if(!before||!after)return false;
+ if(!before||!after||previous.before!==saved.before||previous.after!==saved.after||
+    !sameWarmups(before.warmupResults,after.warmupResults))return false;
  // A set edit cannot change reports in another exercise. Match by
  // occurrence so repeated movements and reordered replies stay distinct.
  if(previous.items.length>1){
@@ -555,10 +556,24 @@ export function preservesManualLoads(previous:TrainingSession,saved:TrainingSess
    if(!result||!sameExerciseReports(previous,item,saved,result))return false;
   }
  }
+ // The first independent target can fill open rows. It cannot change
+ // a completed set or an existing per-set prescription.
+ const firstTarget=previous.planMode!=='coached'&&!before.targetRpes&&before.targetRpe==null&&
+  !before.results[edit.setIndex].done?targetRpeForSet(after,edit.setIndex):null;
+ const source=payload.trendSource===undefined?edit.setIndex:trendSourceForCorrection(before,edit.setIndex);
  return before.results.every((row,index)=>{
-  if(index===edit.setIndex||row.weightSource!=='manual')return true;
-  const result=after.results[index];
-  return result?.weightSource==='manual'&&result.weight===row.weight;
+  if(index===edit.setIndex)return true;
+  const expected=snapshot(before,index),result=snapshot(after,index);
+  if(!row.done&&firstTarget!==null)expected.targetRpe=firstTarget;
+  // Only an explicitly requested suggestion may change an open load.
+  // Never infer permission to clear pain or effort from the new weight.
+  if(payload.autoNextLoad===true&&payload.done===true&&source!==undefined&&index===source+1&&
+     !row.done&&row.weightSource!=='manual'&&row.actualRpe==null&&result.weightSource==='automatic'&&result.weight!=null&&
+     saved.before===0&&(saved.after??0)===0&&(duringPain(saved.items)??0)===0){
+   expected.weight=result.weight;
+   expected.weightSource='automatic';
+  }
+  return same(expected,result);
  });
 }
 // Metric values and their sources are flat maps. JSON key order can
@@ -643,7 +658,8 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
     const fresh=verified&&confirmedWrites===index;
     const allowCalculation=q.nextLoad?.trendSource!==undefined?fresh&&batch.length===1:
       resumedVersion!==undefined||(fresh&&(atTail||mixed?.get(q.occurrenceId)===q));
-    const next=await write(queuedSetPayload(q,session,allowCalculation,resumedVersion??active?.version),session,q);
+    const payload=queuedSetPayload(q,session,allowCalculation,resumedVersion??active?.version);
+    const next=await write(payload,session,q);
     if(!hasWorkoutRows(next,session)||next.status!=='active'||next.version<=session.version)throw new Error('Unexpected workout revision');
     const outcome=matchQueuedSet(q,owner,next);
     if(outcome!=='acknowledged'){
@@ -653,7 +669,7 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
      session=next;
      throw new Error('Workout save could not be confirmed');
     }
-    if(!preservesManualLoads(session,next,q))throw new Error('Unconfirmed workout reports');
+    if(!preservesSetReports(session,next,q,payload))throw new Error('Unconfirmed workout reports');
     const previous=find(session,q);
     if(previous&&!previous.targetRpes&&previous.targetRpe==null&&q.desired.targetRpe!==null&&
        next.version===session.version+1&&find(next,q)?.targetRpe===q.desired.targetRpe){

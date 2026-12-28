@@ -1507,3 +1507,61 @@ test('a set receipt keeps repeated movements distinct across reorder and allows 
  const newer=apply(saved,action(0,{occurrenceId:'second',weight:75,actualRpe:8,painDuring:0}));
  assert.deepEqual((await replay(newer)).acknowledged,[entry]);
 });
+
+test('a set correction cannot silently change pain, effort, reps or targets on sibling sets',async()=>{
+ const initial={...session,before:2,items:[{...item,targetRpes:[7,8,8]}]};
+ const first=apply(initial,action(0,{weight:100,actualRpe:7.5,painDuring:2,targetRpe:7}));
+ const current=apply(first,action(1,{weight:100,actualRpe:9,targetRpe:8}));
+ const edit=action(1,{weight:100,actualRpe:6,targetRpe:8,autoNextLoad:true,step:0});
+ const entry=prepareQueuedSet('owner',current,edit);
+ const saved=apply(current,edit);
+ for(const damage of [
+  s=>{s.before=0;},
+  s=>{delete s.items[0].results[0].actualRpe;},
+  s=>{s.items[0].results[0].done=false;},
+  s=>{s.items[0].results[0].painDuring=0;},
+  s=>{s.items[0].results[0].amount=9;},
+  s=>{s.items[0].targetRpes[2]=9;},
+  s=>{s.items[0].results[2].amount=6;}
+ ]){
+  const reply=structuredClone(saved);
+  damage(reply);
+  let writes=0,acks=0;
+  const replay=(active,queue)=>reconcileWorkoutQueue('owner',active,[],queue,async()=>{writes++;return reply;},async()=>{acks++;return true;});
+  const held=await replay(current,[entry]);
+  assert.equal(held.session,current,String(damage));
+  assert.deepEqual(held.remaining,[entry]);
+  assert.equal(acks,0);
+  assert.deepEqual((await replay(saved,held.remaining)).remaining,[]);
+  assert.deepEqual([writes,acks],[1,1]);
+ }
+});
+
+test('a first target and an automatic next weight can arrive together without rewriting a completed set',async()=>{
+ const current=apply(session,action(0,{weight:100,actualRpe:7}));
+ const edit=action(1,{weight:100,actualRpe:6,targetRpe:8,autoNextLoad:true,step:0});
+ const entry=prepareQueuedSet('owner',current,edit);
+ const replay=targets=>reconcileWorkoutQueue('owner',current,[],[entry],async p=>{
+  assert.equal(p.autoNextLoad,true);
+  const saved=structuredClone(apply(current,p)),exercise=saved.items[0];
+  exercise.targetRpe=8;
+  exercise.targetRpes=targets;
+  Object.assign(exercise.results[2],{weight:105,weightSource:'automatic'});
+  return saved;
+ },async()=>true);
+ assert.deepEqual((await replay([null,8,8])).acknowledged,[entry]);
+ assert.deepEqual((await replay([8,8,8])).remaining,[entry]);
+});
+
+test('an automatic load in a replay response cannot override a pain hold',async()=>{
+ const initial={...session,items:[{...item,targetRpe:8}]};
+ const current=apply(initial,action(0,{weight:100,painDuring:2,targetRpe:8}));
+ const entry=prepareQueuedSet('owner',current,action(1,{weight:100,actualRpe:6,targetRpe:8,autoNextLoad:true,step:0}));
+ const held=await reconcileWorkoutQueue('owner',current,[],[entry],async p=>{
+  const reply=structuredClone(apply(current,p));
+  Object.assign(reply.items[0].results[2],{weight:105,weightSource:'automatic'});
+  return reply;
+ },async()=>true);
+ assert.deepEqual(held.remaining,[entry]);
+ assert.equal(held.session,current);
+});
