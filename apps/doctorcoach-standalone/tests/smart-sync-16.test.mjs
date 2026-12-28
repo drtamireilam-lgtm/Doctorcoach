@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {nextSetLoad} from '../lib/set-load.ts';
+import {automaticLoadAfterEdit,nextSetLoad} from '../lib/set-load.ts';
 import {duringPain} from '../lib/workout-context.ts';
 import {parseSetDictation} from '../lib/set-dictation.ts';
 import {defaultPrescription,updateSet,targetRpeForSet} from '../lib/training.ts';
-import {hasWorkoutRows,queuedSetUnits,serverSetForQueue,prepareQueuedSet,matchQueuedSet,queuedSetPayload,localQueueMatch,localWorkoutView,reconcileWorkoutQueue,validQueuedSet} from '../lib/workout-sync.ts';
+import {queuedLoadStep,hasWorkoutRows,queuedSetUnits,serverSetForQueue,prepareQueuedSet,matchQueuedSet,queuedSetPayload,localQueueMatch,localWorkoutView,reconcileWorkoutQueue,validQueuedSet} from '../lib/workout-sync.ts';
 const item={...defaultPrescription('bench'),occurrenceId:'slot',name:'Synthetic',sets:3,results:Array.from({length:3},()=>({done:false,amount:8,weight:20,actualRpe:null}))};
 const session={id:'session',status:'active',planMode:'self',programId:null,items:[item],before:0,after:null,version:1,plannedSets:3,completedSets:0,startedAt:'2026-12-02T10:00:00Z',finishedAt:null};
 const action=(i=0,patch={})=>({action:'set',exerciseId:'bench',occurrenceId:'slot',setIndex:i,done:true,amount:8,weight:30,actualRpe:7,weightSource:'manual',targetRpe:targetRpeForSet(item,i),...patch});
@@ -1616,4 +1616,68 @@ test('replaying an earlier effort correction may hold an automatic increase but 
  assert.equal((await replay(6,100)).acknowledged.length,1);
  assert.equal((await replay(6,101)).remaining.length,1);
  assert.equal((await replay(7,100)).remaining.length,1);
+});
+
+function retainedReceipt(other=false,correcting=false){
+ const initial={...session,plannedSets:other?6:3,items:[{...item,targetRpe:8}]};
+ if(other)initial.items.push({...structuredClone(item),targetRpe:8,occurrenceId:'extra'});
+ const index=other?0:1;
+ if(correcting){
+  const exercise=initial.items[0]=structuredClone(initial.items[0]);
+  Object.assign(exercise.results[index],{done:true,weight:100,weightSource:'manual',actualRpe:6});
+  Object.assign(exercise.results[index+1],{weight:105,weightSource:'automatic'});
+  initial.completedSets=1;
+ }
+ const report=action(0,{occurrenceId:other?'extra':'slot',weight:100,targetRpe:8,actualRpe:8});
+ const first=prepareQueuedSet('owner',initial,report);
+ // The server accepted this report but removal from device storage failed.
+ const current=structuredClone(apply(initial,report));
+ current.completedSets++;
+ return {first,current,index};
+}
+
+for(const other of [false,true])test('an acknowledged local receipt does not suppress a new effort correction, other occurrence: '+other,async()=>{
+ const {first,current,index}=retainedReceipt(other,true);
+ const exercise=current.items[0];
+ const edit=action(index,{weight:100,targetRpe:8,actualRpe:9,autoNextLoad:true,step:0});
+ const correction=prepareQueuedSet('owner',current,edit,[first]);
+ const entries=structuredClone([correction,first]),writes=[],acks=[];
+ let server=current;
+ const ack=async q=>{acks.push(q.key);return true;};
+ const result=await reconcileWorkoutQueue('owner',server,[],entries,async p=>{
+  writes.push([p.setIndex,p.autoNextLoad,p.step]);
+  const saved=structuredClone(apply(server,p));
+  const change=automaticLoadAfterEdit(server,exercise,saved.items,saved.items[0],index,p);
+  if(change)saved.items[0].results[change.index].weight=change.weight;
+  server=saved;
+  throw Error('lost correction response');
+ },ack);
+ assert.deepEqual(writes,[[index,true,0]]);
+ assert.equal(queuedLoadStep('owner',current,entries,entries[0]),0);
+ assert.deepEqual(acks,[first.key]);
+ assert.deepEqual(result.remaining,[correction]);
+ const retry=await reconcileWorkoutQueue('owner',server,[],result.remaining,async()=>assert.fail('duplicate'),ack);
+ assert.deepEqual(acks,[first.key,correction.key]);
+ assert.deepEqual(retry.remaining,[]);
+ const rows=retry.session.items[0].results;
+ assert.deepEqual([rows[index].actualRpe,rows[index+1].weight,rows[index+1].weightSource],[9,97.5,'automatic']);
+});
+
+test('older local receipts never authorize a calculation after failed cleanup, conflict or manual selection',async()=>{
+ for(const variant of ['ack failed','other owner','changed prior','no version','same version','manual','duplicate']){
+  const {first,current,index}=retainedReceipt();
+  if(variant==='other owner')first.ownerId='other';
+  if(variant==='changed prior')current.items[0].results[0].weight=90;
+  if(variant==='no version')delete first.baseVersion;
+  if(variant==='same version')first.baseVersion=current.version;
+  if(variant==='manual')Object.assign(current.items[0].results[2],{weightSource:'manual',weight:96.375});
+  const fresh=prepareQueuedSet('owner',current,action(index,{weight:100,targetRpe:8,actualRpe:9,autoNextLoad:true,step:0}),[first]);
+  const entries=variant==='duplicate'?[first,first,fresh]:[first,fresh];
+  const flags=[];
+  const result=await reconcileWorkoutQueue('owner',current,[],entries,async p=>{
+   flags.push(p.autoNextLoad);return apply(current,p);
+  },async q=>variant!=='ack failed'||q!==first);
+  assert.deepEqual(flags,[false],variant);
+  if(variant==='manual')assert.equal(result.session.items[0].results[2].weight,96.375);
+ }
 });

@@ -3921,3 +3921,39 @@ for(const path of ['direct','replay']){
   assert.equal(s.state.writes,before+1);
  });
 }
+
+test('a saved set left on the device cannot suppress a later offline RPE correction across reloads',async t=>{
+ const s=await server(t),storage=device(),remove=storage.acknowledgeQueuedSet;
+ let retain=false;
+ storage.acknowledgeQueuedSet=async q=>{
+  if(retain)throw Error('interrupted local cleanup');
+  return remove(q);
+ };
+ const view=mount(s,storage);
+ await view().refresh();
+ await view().patch(action(0,100));
+ const easy={...action(1,100),actualRpe:6,autoNextLoad:true,step:0};
+ await view().patch(easy);
+ assert.equal(view().feed.active.items[0].results[2].weight,105);
+ retain=true;
+ await view().patch({...action(0,100),actualRpe:7.5});
+ assert.equal(storage.records.size,1);
+ assert.equal(view().feed.active.items[0].results[0].actualRpe,7.5);
+ s.state.offline=true;
+ await view().refresh();
+ await view().patch({...easy,actualRpe:9});
+ assert.equal(storage.records.size,2);
+ const before=s.state.writes;
+ retain=false;
+ s.state.offline=false;
+ s.state.loseResponse=true;
+ await mount(s,storage)().refresh();
+ assert.equal(s.state.writes,before+1);
+ assert.equal(storage.records.size,1);
+ const restored=mount(s,storage);
+ await restored().refresh();
+ assert.equal(storage.records.size,0);
+ assert.equal(s.state.writes,before+1);
+ const rows=restored().feed.active.items[0].results;
+ assert.deepEqual([rows[0].actualRpe,rows[1].actualRpe,rows[2].weight,rows[2].weightSource],[7.5,9,97.5,'automatic']);
+});

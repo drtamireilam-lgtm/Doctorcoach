@@ -370,13 +370,25 @@ function consecutiveSets(batch:readonly QueuedSet[]){
   batch[i-1].desired.done
  ));
 }
+// Device cleanup may have failed after the server accepted a set. A later
+// report prepared on the refreshed version already includes that work.
+// Ignore only a distinct, fully confirmed prefix for load calculations.
+// Replay still has to remove every prefix entry before it can use the suffix.
+function currentLoadBatch(owner:string,session:TrainingSession,ordered:QueuedSet[]){
+ const start=ordered.findIndex(q=>q.baseVersion===session.version);
+ if(start<=0||new Set(ordered.map(q=>q.key)).size!==ordered.length)return ordered;
+ const confirmed=ordered.slice(0,start);
+ if(!confirmed.every(q=>q.baseVersion!==undefined&&Number.isSafeInteger(q.baseVersion)&&
+    q.baseVersion>=1&&q.baseVersion<session.version&&matchQueuedSet(q,owner,session)==='acknowledged'))return ordered;
+ const pending=ordered.slice(start);
+ return pending.every(q=>q.baseVersion===session.version&&matchQueuedSet(q,owner,session)==='pending')?pending:ordered;
+}
 // A preview can rely on the current revision only. Leave retries with lost
 // receipts and conflicting edits to server reconciliation.
 export function queuedLoadStep(owner:string,session:TrainingSession,entries:readonly QueuedSet[],source:QueuedSet){
  if(!source.nextLoad)return null;
- const batch=workoutBatch(owner,session,entries);
+ const batch=currentLoadBatch(owner,session,workoutBatch(owner,session,entries).sort(replayOrder));
  if(!batch.every(q=>q.baseVersion===session.version&&matchQueuedSet(q,owner,session)==='pending'))return null;
- batch.sort(replayOrder);
  const tail=batch.at(-1)===source&&consecutiveSets(batch);
  if(!tail&&mixedLoadCandidates(owner,session,batch)?.get(source.occurrenceId)!==source)return null;
  return queuedSetPayload(source,session,true).autoNextLoad?source.nextLoad.step:null;
@@ -630,9 +642,10 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
  if(!completed)return {session:null,remaining:ordered,acknowledged,conflicts:ordered,error:new Error('Inconsistent workout history')};
  const batch=active?workoutBatch(owner,active,ordered):[];
  const receipts:QueuedSet[]=[];
- const mixed=mixedLoadCandidates(owner,active,batch);
+ const loads=active?currentLoadBatch(owner,active,batch):batch;
+ const mixed=mixedLoadCandidates(owner,active,loads);
  // A single exercise may resume from a verified contiguous prefix.
- const consecutive=consecutiveSets(batch);
+ const consecutive=consecutiveSets(loads);
  let confirmedWrites=0;
  for(const q of ordered){
   if(!canContinue()||error){remaining.push(q);continue;}
@@ -653,8 +666,8 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
      if(q.nextLoad.priorExercise||q.nextLoad.priorRound)resumedVersion=confirmedRound(q,session,receipts,batch.slice(index+1));
      else if(atTail&&!q.predecessor?.otherSets&&q.predecessor?.indices===undefined)resumedVersion=confirmedPrefix(q,session,index)?.version;
     }
-    const fresh=verified&&confirmedWrites===index;
-    const allowCalculation=q.nextLoad?.trendSource!==undefined?fresh&&batch.length===1:
+    const fresh=verified&&loads[confirmedWrites]===q;
+    const allowCalculation=q.nextLoad?.trendSource!==undefined?fresh&&loads.length===1:
       resumedVersion!==undefined||(fresh&&(atTail||mixed?.get(q.occurrenceId)===q));
     const payload=queuedSetPayload(q,session,allowCalculation,resumedVersion??active?.version);
     const next=await write(payload,session,q);
