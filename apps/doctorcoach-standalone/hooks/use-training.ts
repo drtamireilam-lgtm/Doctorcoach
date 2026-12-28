@@ -1,5 +1,5 @@
 'use client';
-import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,preservesManualLoads,hasWorkoutRows,sameWorkoutSets,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
+import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,preservesManualLoads,indexWorkoutHistory,hasWorkoutRows,sameWorkoutSets,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
 import {queueWorkoutSet,queuedWorkoutSets,acknowledgeQueuedSet} from '../lib/workout-sync-cache';
 import {matchesCompletedSetCorrection,type CompletedSetCorrection} from '../lib/completed-workout-corrections';
 import {affectsNextLoadPreview,cachedSetKey,draftRecovery,sameDraftFields,recoveredSetFields,makeWorkoutDraft,type IncompleteEffort,type SetDraftReview,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
@@ -373,6 +373,7 @@ export function useTraining() {
       const {program:p,feed:rawFeed,logs,favorites:loadedFavorites}=bootstrap;
       identityChecked=true;
       if(currentServer.current.ownerId&&currentServer.current.ownerId!==rawFeed.ownerId)clearAccount();
+      if(!indexWorkoutHistory(rawFeed.active,rawFeed.history))throw unconfirmedWorkout();
       const previous=known.ownerId===rawFeed.ownerId?known.session:null;
       if(previous&&historyFinish(rawFeed,previous)===false)throw unconfirmedWorkout();
       const check=pendingFinish.current;

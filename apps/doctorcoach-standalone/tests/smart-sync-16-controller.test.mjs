@@ -3789,3 +3789,46 @@ for(const path of ['direct','replay'])for(const damage of ['lost origin','replac
   assert.equal(s.state.writes,before+1);
  });
 }
+
+for(const variant of ['matching first','matching last','also active','cancelled','still active']){
+ test('reopening a lost set save waits for one completed history record: '+variant,async t=>{
+  const s=await server(t),storage=device(),first=mount(s,storage);
+  assert.ok(await first().refresh());
+  const base=first().feed.active;
+  s.state.loseResponse=true;
+  await first().patch({...action(0,96.375),actualRpe:6,painDuring:2});
+  assert.equal(storage.records.size,1);
+  // A second device finished after the set committed but before this tab restarted.
+  const active=(await s.f.training.feed(client.userId)).active;
+  await s.f.training.patch(client.userId,{id:active.id,version:active.version,action:'finish',after:0});
+  const send=s.fetch;
+  let ambiguous=true;
+  s.fetch=async(url,init)=>{
+   const response=await send(url,init);
+   if(!ambiguous||url!=='/api/training/bootstrap')return response;
+   const body=await response.json(),feed=body.feed,closed=feed.history[0];
+   const different=structuredClone(closed);
+   different.items[0].results[0].actualRpe=9;
+   if(variant==='matching first')feed.history.push(different);
+   if(variant==='matching last')feed.history.unshift(different);
+   if(variant==='also active')feed.active=base;
+   if(variant==='cancelled')closed.status='cancelled';
+   if(variant==='still active')feed.history=[active];
+   return Response.json(body);
+  };
+  const reopened=mount(s,storage);
+  const loaded=await reopened().refresh();
+  assert.equal(s.state.writes,1,'no replay against an ambiguous workout');
+  assert.equal(storage.records.size,1,'keep the only device copy');
+  assert.equal(loaded,false);
+  assert.equal(reopened().feed.history.length,0);
+  assert.equal(reopened().feed.active,null);
+  ambiguous=false;
+  assert.ok(await reopened().refresh());
+  assert.equal(reopened().feed.history.length,1);
+  const saved=reopened().feed.history[0].items[0].results[0];
+  assert.deepEqual([saved.weight,saved.actualRpe,saved.painDuring],[96.375,6,2]);
+  assert.equal(storage.records.size,0);
+  assert.equal(s.state.writes,1);
+ });
+}

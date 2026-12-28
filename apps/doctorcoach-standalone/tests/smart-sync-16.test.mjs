@@ -1466,3 +1466,26 @@ test('a later conflict snapshot may include a separate manual edit after the que
  assert.equal(result.session,newer);
  assert.equal(result.session.items[0].results[1].weight,94.125);
 });
+
+test('conflicting workout identities cannot confirm or replay a queued set',async()=>{
+ const entry=q(),saved=apply(session,action()),closed={...saved,status:'completed'};
+ const other={...closed,id:'another-workout'};
+ const inconsistent=[
+  [null,[closed,{...closed,version:closed.version+1}]],
+  [null,[saved]],
+  [null,[{...closed,status:'cancelled'}]],
+  [session,[closed]]
+ ];
+ for(const [active,history] of inconsistent){
+  let writes=0,acks=0;
+  const held=await reconcileWorkoutQueue('owner',active,history,[entry],
+   async()=>{writes++;return saved;},async()=>{acks++;return true;});
+  assert.equal(writes,0);
+  assert.equal(acks,0);
+  assert.deepEqual(held.remaining,[entry]);
+  assert.deepEqual(held.conflicts,[entry]);
+ }
+ const clean=await reconcileWorkoutQueue('owner',null,[other,closed],[entry],async()=>assert.fail('duplicate'),async()=>true);
+ assert.deepEqual(clean.acknowledged,[entry]);
+ assert.equal(clean.remaining.length,0);
+});

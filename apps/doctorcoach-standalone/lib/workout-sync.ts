@@ -583,6 +583,17 @@ export function sameWorkoutSets(previous:TrainingSession,saved:TrainingSession){
    item.results.length===result.results.length&&item.results.every((_,index)=>same(snapshot(item,index),snapshot(result,index)));
  });
 }
+// A fresh tab has no previous workout to compare with history. Never use
+// array order to decide which copy can retire an offline report.
+export function indexWorkoutHistory(active:TrainingSession|null,history:readonly TrainingSession[]){
+ if(!Array.isArray(history))return null;
+ const completed=new Map<string,TrainingSession>();
+ for(const row of history){
+  if(row?.status!=='completed'||typeof row.id!=='string'||!row.id||row.id===active?.id||completed.has(row.id))return null;
+  completed.set(row.id,row);
+ }
+ return completed;
+}
 export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|null,history:readonly TrainingSession[],entries:readonly QueuedSet[],write:(payload:ReturnType<typeof queuedSetPayload>,confirmed:TrainingSession,entry:QueuedSet)=>Promise<TrainingSession>,ack:(q:QueuedSet)=>Promise<boolean>,canContinue:()=>boolean=()=>true):Promise<SyncResult>{
  let session=active;const remaining:QueuedSet[]=[],acknowledged:QueuedSet[]=[],conflicts:QueuedSet[]=[];let error:unknown=null;
  const ordered=[...entries].sort(replayOrder);
@@ -590,6 +601,9 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
  // Keep global replay order for acknowledgements and conflicts. A different
  // workout cannot advance this session's version or count as a prior set.
  if(active&&!hasWorkoutRows(active))return {session:null,remaining:ordered,acknowledged,conflicts:ordered,error:new Error('Incomplete active workout')};
+ if(!ordered.length)return {session,remaining,acknowledged,conflicts,error};
+ const completed=indexWorkoutHistory(active,history);
+ if(!completed)return {session:null,remaining:ordered,acknowledged,conflicts:ordered,error:new Error('Inconsistent workout history')};
  const batch=active?workoutBatch(owner,active,ordered):[];
  const receipts:QueuedSet[]=[];
  const mixed=mixedLoadCandidates(owner,active,batch);
@@ -598,7 +612,7 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
  let confirmedWrites=0;
  for(const q of ordered){
   if(!canContinue()||error){remaining.push(q);continue;}
-  const candidate=q.sessionId===session?.id?session:history.find(s=>s.id===q.sessionId)??null;
+  const candidate=q.sessionId===session?.id?session:completed.get(q.sessionId)??null;
   // Closed workouts can acknowledge a lost write, but only from a complete snapshot.
   const match=candidate&&candidate!==session&&!hasWorkoutRows(candidate)?'conflict':
    matchQueuedSet(q,owner,candidate,candidate===session?established.get(q.occurrenceId):undefined);
