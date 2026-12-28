@@ -1681,3 +1681,18 @@ test('older local receipts never authorize a calculation after failed cleanup, c
   if(variant==='manual')assert.equal(result.session.items[0].results[2].weight,96.375);
  }
 });
+
+test('equal timestamps and a missing key block preview and cannot count as a saved prefix',async()=>{
+ const {first,current,index}=retainedReceipt();
+ const fresh=prepareQueuedSet('owner',current,action(index,{weight:100,targetRpe:8,actualRpe:9,autoNextLoad:true,step:0}),[first]);
+ const broken={...first,key:undefined,createdAt:fresh.createdAt};
+ const entries=[fresh,broken];
+ const flags=[];
+ const result=await reconcileWorkoutQueue('owner',current,[],entries,async p=>{
+  flags.push(p.autoNextLoad);return apply(current,p);
+ },async()=>true);
+ assert.deepEqual(result.conflicts,[broken]);
+ assert.deepEqual(result.remaining,[broken]);
+ assert.deepEqual(flags,[false]);
+ assert.equal(queuedLoadStep('owner',current,entries,fresh),null);
+});

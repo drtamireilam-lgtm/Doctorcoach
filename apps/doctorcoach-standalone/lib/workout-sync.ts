@@ -362,7 +362,10 @@ export function queuedSetPayload(q:QueuedSet,session:TrainingSession,allowCalcul
  return {id:session.id,version:session.version,action:'set',exerciseId:q.exerciseId,occurrenceId:q.occurrenceId,setIndex:q.setIndex,
   ...setDraftFields(q.desired),done:q.desired.done,autoNextLoad:recalculate,...(recalculate?{step:intent.step}:{}),...(recalculate&&source!==undefined?{trendSource:source}:{})};
 }
-const replayOrder=(a:QueuedSet,b:QueuedSet)=>a.createdAt-b.createdAt||a.key.localeCompare(b.key);
+// A damaged entry must reach the conflict check even on a timestamp tie.
+// This fallback is for sorting only. Never replace the stored key.
+const replayKey=(q:QueuedSet)=>typeof q.key==='string'?q.key:'';
+const replayOrder=(a:QueuedSet,b:QueuedSet)=>a.createdAt-b.createdAt||replayKey(a).localeCompare(replayKey(b));
 function consecutiveSets(batch:readonly QueuedSet[]){
  return batch.every((entry,i)=>i===0||(
   entry.sessionId===batch[0].sessionId&&entry.occurrenceId===batch[0].occurrenceId&&
