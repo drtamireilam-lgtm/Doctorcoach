@@ -14,7 +14,16 @@ const root=fileURLToPath(new URL('../',import.meta.url)),evidence=root+'/.sites-
 await build({entryPoints:[root+'/tests/fixtures/consultation-browser.tsx'],outfile:evidence+'/fixture.js',bundle:true,conditions:['style'],platform:'browser',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'}});
 let db,calendar,events,providerFail,publicEvent=false;const cleanups=[];
 const calendarConfig={clientId:'synthetic',ownerEmail:doctor.email,adminEmails:doctor.email,encryptionKey:randomBytes(32).toString('base64url')};
-async function google(url,init={}){if(url.endsWith('/token'))return Response.json({access_token:'synthetic',refresh_token:'synthetic',scope:CALENDAR_SCOPE});if(url.endsWith('/userinfo'))return Response.json({email:doctor.email,verified_email:true});if(providerFail)return Response.json({error:'SYNTHETIC FAILURE'},{status:503});const id=new URL(url).pathname.split('/').at(-1);if(init.method==='POST'||init.method==='PUT'){const body=JSON.parse(init.body);events.set(body.id,{...body,visibility:publicEvent?'public':body.visibility,etag:'"synthetic"'});return Response.json({id:body.id});}if(init.method==='DELETE'){events.delete(id);return new Response(null,{status:204});}return events.has(id)?Response.json(events.get(id)):Response.json({}, {status:404});}
+async function google(url,init={}){if(url.endsWith('/token'))return Response.json({access_token:'synthetic',refresh_token:'synthetic',scope:CALENDAR_SCOPE});if(url.endsWith('/userinfo'))return Response.json({email:doctor.email,verified_email:true});if(providerFail)return Response.json({error:'SYNTHETIC FAILURE'},{status:503});const id=new URL(url).pathname.split('/').at(-1);if(init.method==='POST'){const body=JSON.parse(init.body);events.set(body.id,{...body,visibility:publicEvent?'public':body.visibility,etag:'"synthetic"'});return Response.json({id:body.id});}
+ if(init.method==='PATCH'){
+  const current=events.get(id);
+  if(!current)return Response.json({},{status:404});
+  if(init.headers['If-Match']!==current.etag)return Response.json({},{status:412});
+  const body=JSON.parse(init.body);
+  events.set(id,{...current,...body,visibility:publicEvent?'public':body.visibility,etag:'"synthetic"'});
+  return Response.json({id});
+ }
+ if(init.method==='DELETE'){events.delete(id);return new Response(null,{status:204});}return events.has(id)?Response.json(events.get(id)):Response.json({}, {status:404});}
 
 async function reset(){for(const close of cleanups.splice(0))close();db=platform({after:fn=>cleanups.push(fn)});events=new Map();providerFail=true;calendar=googleCalendarStore(db.db,calendarConfig,google);await calendar.credentials(doctor,'SYNTHETIC-SECRET',0);const begin=await calendar.begin(doctor);await calendar.finish(doctor,begin.state,begin.state,'synthetic');for(const [name,state] of [['Pending Synthetic','requested'],['Upcoming Synthetic','scheduled'],['Overdue Synthetic','scheduled'],['Absent Synthetic','scheduled'],['Completed Synthetic','completed'],['Cancelled Synthetic','cancelled'],['NoShow Synthetic','no_show']]){const a=await db.appointments.create(client,{id:randomUUID(),clientName:name,serviceId:'medical-video',expectedPrice:30000,preference:'Synthetic preference'});db.sql.prepare('UPDATE care_appointments SET state=?,starts_at=?,ends_at=? WHERE id=?').run(state,name.startsWith('Upcoming')?'2090-01-01T10:00:00Z':'2000-01-01T10:00:00Z',name.startsWith('Upcoming')?'2090-01-01T10:30:00Z':'2000-01-01T10:30:00Z',a.id);}}
 await reset();
@@ -122,6 +131,7 @@ try{
  // An incomplete version lookup must leave the original event intact
  // while the appointment moves locally. Restore the tag and retry once.
  const original=events.get(persisted.event_id);
+ original.location='Synthetic room';
  delete original.etag;
  await approved.getByRole('button',{name:en?'Reschedule consultation':'שינוי מועד',exact:true}).click();
  await approved.locator('input[type="datetime-local"]').fill('2090-01-03T12:00');
@@ -139,6 +149,7 @@ try{
  await versionWarning.waitFor({state:'detached'});
  await approved.getByText(en?'Synchronized':'סונכרן',{exact:false}).waitFor();
  assert.equal(events.get(persisted.event_id).start.dateTime,israelAppointmentTime('2090-01-03T12:00'));
+ assert.equal(events.get(persisted.event_id).location,'Synthetic room');
  console.log('PASS Calendar version warning and single-event reschedule',lang,width);
  assert.equal(events.size,1);await page.getByRole('heading',{name:en?'Pending consultations (0)':'ממתינים לאישור (0)',exact:true}).waitFor();
  await page.locator('.appointment-card').filter({hasText:'Pending Synthetic'}).getByRole('button',{name:en?'Cancel request / appointment':'ביטול הבקשה / המפגש',exact:true}).click();
