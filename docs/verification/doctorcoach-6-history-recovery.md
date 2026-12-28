@@ -71,3 +71,14 @@ LAB v190 (b21c4716, including #140) still served 100%. Main was unchanged at 748
 - Preparation and replay share the check for distinct older entries confirmed by the current workout. Replay still requires successful cleanup. Tests cover manual 99.125 kg, pending work, conflict, missing version, duplicate, failed removal and wrong source.
 - Both the queue test and the in-memory controller simulation failed on the parent. After the fix 131 local checks passed. Fourteen database cases were excluded from local load tests. See the draft for the complete CI run including the isolated database controller regression.
 - Synthetic data only. No deployment. Signed-in acceptance requires a matching approved LAB build. Physical devices, microphone input and external provider accounts were unavailable.
+
+## 2026-12-28 | A second disconnect after device cleanup
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/8e53d78dbfe5dc6ff53278cb924528f9247601cc) · [Draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158) · [Parent checks](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/52376982722)
+
+Isolated LAB v190 (b21c4716, including #140) served 100%. Main was unchanged at 748e9ff6. All seven workflows passed on 8c098571.
+
+- Save the first of four sets, interrupt local cleanup after server confirmation, then record two more sets offline. Use 100 kg for eight reps, target RPE 8 and actual efforts 8, 8 and 9. On reconnect, lose the second set's response and reload. The parent saved all three reports but left the fourth set at the original 20 kg even though the offline preview had allowed automatic adjustment.
+- Preparation counted a locally retained report that was already included in the server version. It now uses the same verified sequence as replay when recording the intervening writes. The full queue still determines ordering and cleanup. After the fix the fourth set shows 97.5 kg, with three writes total and no device records left.
+- Two queue tests and an in-memory controller simulation failed on the parent. All 92 local queue and simulated controller tests passed after the change. Coverage includes consecutive and alternating exercises, wrong owner, missing or inconsistent revisions, changed effort and preserved manual 99.125 kg. See the draft checks for the database-backed controller test and build.
+- Synthetic data only. No deployment. Signed-in acceptance requires an approved build matching the draft. Physical iPhone and Android network transitions, microphone behavior and dedicated external provider accounts were unavailable here.
