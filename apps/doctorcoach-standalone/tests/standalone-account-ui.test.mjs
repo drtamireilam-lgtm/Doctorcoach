@@ -1084,6 +1084,7 @@ for(const english of [false,true])for(const scenario of ['same','changed','expir
   if(scenario==='linked')responses['/auth/status']={...offer,linked:true};
   if(scenario==='partial')responses['/auth/status']={...offer,accountViewId:undefined};
   if(scenario==='retry')responses['/auth/status']={status:503};
+  globals.performance={now:()=>1000,getEntriesByType:()=>[{type:'reload'}]};
   const next=await ui({english:!english,globals,responses,search});
   const node=id=>next.nodes.get(id),check=['/auth/status',{accountViewId}];
   assert.deepEqual(next.calls.filter(([p])=>p!=='/auth/providers'),['blocked','missing'].includes(scenario)?[]:[check]);
@@ -1664,6 +1665,50 @@ for(const english of [false,true])for(const stage of ['typing','change-only auto
   assert.equal(field.value,'mine@example.test');
   assert.equal(page.nodes.get('code-form').hidden,stage!=='sending');
   assert.deepEqual([...storage.values()],stage==='sending'?['b'.repeat(64)]:[]);
+ });
+}
+
+for(const english of [false,true])for(const scenario of ['other session','other code','blank','navigation','own code','storage blocked','no pagehide']){
+ test('silent email autofill before a browser reload '+scenario+' '+(english?'EN':'HE'),async()=>{
+  const events={},storage=new Map(),resumeId='d'.repeat(64),email='mine@example.test';
+  const sessionStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  const globals={sessionStorage,addEventListener:(name,fn)=>{events[name]=fn;}};
+  if(scenario==='storage blocked')sessionStorage.getItem=sessionStorage.setItem=sessionStorage.removeItem=()=>{throw Error('disabled');};
+  const search='?return_to=%2F%23program';
+  const page=await ui({english,globals,search,isolatedStaging:true,responses:{
+   '/auth/send':{sent:true,resumeId,challengeContext:'mine'}
+  }});
+  if(scenario!=='blank')page.nodes.get('email-form').fields.email.value=email;
+  if(scenario==='own code')await page.event('email-form','submit');
+  else if(scenario!=='storage blocked')storage.set('dc-email-resume-v1','a'.repeat(64));
+  if(scenario!=='no pagehide')events.pagehide?.({persisted:false});
+  assert.ok(!JSON.stringify([...storage]).includes(email));
+  assert.equal(page.location.search.includes(email),false);
+  globals.performance={now:()=>1000,getEntriesByType:kind=>kind==='navigation'?[{type:scenario==='navigation'?'navigate':'reload'}]:[]};
+  const other='other@example.test';
+  const responses={
+   '/auth/status':scenario==='other code'?{status:401}:{authenticated:true,linked:true,email:other},
+   '/auth/pending':{pending:true,email:scenario==='own code'?email:other,resumeId,challengeContext:'context',resendAt:0}
+  };
+  const next=await ui({english,globals,search:page.location.search,responses,isolatedStaging:true});
+  const reads=next.calls.filter(([path])=>path!=='/auth/providers');
+  if(scenario==='blank'||scenario==='navigation'){
+   assert.deepEqual(reads,[['/auth/status',{}]]);
+   assert.deepEqual(next.redirects,['/#program']);
+   assert.deepEqual([...storage.values()],['a'.repeat(64)]);
+  }else if(scenario==='own code'){
+   assert.deepEqual(reads,[['/auth/pending',{resumeId}]]);
+   assert.equal(next.nodes.get('code-form').hidden,false);
+  }else{
+   assert.deepEqual(reads,[]);
+   assert.deepEqual(next.redirects,[]);
+   assert.equal(next.nodes.get('email-form').hidden,false);
+   assert.equal(next.nodes.get('code-form').hidden,true);
+   assert.equal(storage.size,0);
+   const params=new URLSearchParams(next.location.search);
+   assert.equal(params.get('fresh'),'1');
+   assert.equal(params.get('return_to'),'/#program');
+  }
  });
 }
 

@@ -900,7 +900,29 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    message.textContent=labels.noCode;
   }
  }
+ // Reload has no link click and may follow a silent password-manager edit.
+ // Only an empty, visible form can opt into ordinary startup on reload.
+ // A missing pagehide or unavailable tab storage must not select another
+ // tab's account. Never store the address, even for one navigation.
+ function reloadNeedsFreshEntry(){
+  const key='dc-empty-signin-v1';
+  let empty=false;
+  try{
+   const previous=sessionStorage.getItem(key);
+   sessionStorage.removeItem(key);
+   empty=previous==='1';
+  }catch{/* No confirmed empty form. */}
+  globalThis.addEventListener?.('pagehide',()=>{
+   try{
+    if(!emailForm.hidden&&!emailForm.querySelector('[name=email]').value.trim())sessionStorage.setItem(key,'1');
+    else sessionStorage.removeItem(key);
+   }catch{/* Storage is optional. */}
+  });
+  const navigation=globalThis.performance?.getEntriesByType?.('navigation')?.[0];
+  return !empty&&navigation?.type==='reload';
+ }
  function initializeSignIn(){
+  const freshReload=reloadNeedsFreshEntry();
   const issue=new URLSearchParams(location.search).get('oauth_error');
   // After email verification retires the provider cookie, the callback
   // has no locale. Restore only this tab's language, never its old destination.
@@ -927,6 +949,10 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   if(issue||recovering()){
    setRecovery(true);
    incoming='';
+  }
+  if(freshReload&&!issue&&!incoming&&!recovering()&&new URLSearchParams(location.search).get('panel')!=='1'){
+   showFreshSignIn();
+   return;
   }
   if(issue)void work(()=>resumeCode(issue==='cancelled'?oauthLabels.cancelled:oauthLabels.failed));
   else void work(restoreSignIn);

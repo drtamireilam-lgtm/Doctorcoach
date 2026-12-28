@@ -210,6 +210,34 @@ try{
   page.off('request',record);
  }
  checks.push('HE/EN language navigation after simulated silent autofill preserves the route and avoids a shared session lookup');
+ for(const lang of ['he','en']){
+  const ready=page.waitForResponse(origin+'/auth/pending');
+  await page.goto(origin+'/auth/signin?lang='+lang+'&return_to=%2F%23program');
+  await ready;
+  const paths=[];
+  const record=request=>{
+   if(request.method()==='POST')paths.push(new URL(request.url()).pathname);
+  };
+  page.on('request',record);
+  // An untouched form still checks the session on a normal reload.
+  const pending=page.waitForResponse(origin+'/auth/pending',{timeout:5000});
+  await page.reload();
+  await pending;
+  assert.deepEqual(paths.sort(),['/auth/pending','/auth/providers','/auth/status']);
+  paths.length=0;
+  const email='local-reload@example.test';
+  await page.locator('[name=email]').evaluate((field,value)=>{field.value=value;},email);
+  await page.reload();
+  await page.locator('#oauth-google:enabled').waitFor();
+  const destination=new URL(page.url());
+  assert.equal(destination.searchParams.get('fresh'),'1');
+  assert.equal(destination.searchParams.get('return_to'),'/#program');
+  assert.ok(!decodeURIComponent(destination.href).includes(email));
+  assert.deepEqual(paths,['/auth/providers']);
+  assert.ok(await page.locator('[name=email]').isVisible());
+  page.off('request',record);
+ }
+ checks.push('HE/EN browser reload after simulated silent autofill avoids shared account and code reads');
  // Leave the local response body incomplete until the browser aborts the request.
  stallStart=true;
  await page.clock.install();
