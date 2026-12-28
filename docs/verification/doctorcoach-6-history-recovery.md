@@ -25,3 +25,13 @@ Main stayed at 748e9ff6 and isolated LAB at v190 (b21c4716, 100%). Seven workflo
 - In a synthetic 12-rep set at 95 lb, a 5 lb equipment step produced 43.09127515000001 kg instead of the original 43.09127515 kg. With actual RPE 6, 6.5 and 7 against target 8, this hid a three-set decline. Continuous mode proposed 96.1875 lb for set four. Progress also reported mixed loads.
 - Keep the recorded value when the step represents the same weight. Compare saved loads within two relative machine epsilons for trends and progress. Do not change stored data, draft matching, request identity or manual choices. A real difference of 0.00000001 kg still counts.
 - Five model tests failed before and passed after. The corrected third effort now holds 95 lb. RPE 10 still lowers the estimate. A sweep of 5,040 combinations included 379 unequal floating-point representations of the same load. All passed. Local Node passed 126 model and dictation checks. Database tests are delegated to CI, including reload and a manual 92.5 lb choice after another correction. See the draft for results.
+
+## 2026-12-28 | Reporting actual effort in the first person
+
+[Parser and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/574b5d91dda844d81608d358935097fdb45f59d1) · [Draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158) · [Previous checks](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/52313447743)
+
+Isolated LAB v190 (b21c4716) still served 100% and main remained at 748e9ff6. All seven workflows passed on ab9da1fa.
+
+- Six explicit synthetic reports were rejected as ambiguous on ab9da1fa, including “עשיתי מאה קילו לשמונה חזרות, הייתי באר פי אי שש” and “I did one hundred kilos for eight reps, I was at RPE six”. Two bilingual regression cases failed before the change.
+- Recognize the phrase only after a weight with units and a count, immediately before RPE or RIR. Split transcripts wait for the score. At target 8 the expected next load changes from 105 kg for actual 6 to 97.5 kg for corrected 9. Two reserves yield 100 kg. A manual 101.25 kg stays selected. Fourteen negative examples still block missing units, incomplete or conflicting data, negation, goals and pain.
+- Local Node ran 128 passing parser and load checks. Thirteen database tests were excluded locally and left for CI. See the draft for candidate results. Text fixtures cover recognition output and manual entry. No physical devices, microphone or dedicated external accounts were available. Signed-in acceptance still requires an approved matching LAB build.
