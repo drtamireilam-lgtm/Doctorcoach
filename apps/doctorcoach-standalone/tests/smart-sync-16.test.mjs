@@ -1732,3 +1732,46 @@ test('only confirmed older sets can precede a correction to the three-set trend'
   assert.equal(result.session.items[0].results[3].weight,hold?96:kind==='manual'?99.125:100.8,kind);
  }
 });
+
+for(const mixed of [false,true])test('only new writes count toward a resumed load after older device cleanup, mixed: '+mixed,async()=>{
+ const {first,current}=retainedReceipt(true);
+ const second=prepareQueuedSet('owner',current,action(mixed?1:0,{
+  occurrenceId:mixed?'extra':'slot',weight:100,targetRpe:8,actualRpe:8
+ }),[first]);
+ const index=mixed?0:1;
+ const edit=action(index,{weight:100,targetRpe:8,actualRpe:9,autoNextLoad:true,step:0});
+ for(const prior of [{...first,baseVersion:undefined},{...first,ownerId:'other'},
+   {...first,desired:{...first.desired,weight:90}},{...first,baseVersion:current.version}]){
+  const unverified=prepareQueuedSet('owner',current,edit,[second,prior]);
+  assert.equal(unverified.predecessor,undefined);
+  assert.equal(unverified.nextLoad.priorExercise,undefined);
+  assert.equal(unverified.nextLoad.priorRound,undefined);
+ }
+ const last=prepareQueuedSet('owner',current,edit,[second,first]);
+ const queue=[last,second,first];
+ assert.equal(queuedLoadStep('owner',current,queue,last),0);
+ const writes=[];
+ const interrupted=await reconcileWorkoutQueue('owner',current,[],queue,async p=>{
+  if(p.setIndex===index&&p.occurrenceId==='slot')throw Error('connection lost');
+  writes.push(p);
+  return apply(current,p);
+ },async()=>true);
+ assert.deepEqual(interrupted.remaining,[last]);
+ assert.equal(writes.length,1);
+ for(const variant of ['unchanged','later revision','different effort','manual']){
+  const active=structuredClone(interrupted.session);
+  if(variant==='later revision')active.version++;
+  if(variant==='different effort')active.items[mixed?1:0].results[second.setIndex].actualRpe=7;
+  const next=active.items[0].results[index+1];
+  if(variant==='manual')Object.assign(next,{weight:99.125,weightSource:'manual'});
+  const flags=[];
+  const result=await reconcileWorkoutQueue('owner',active,[],structuredClone(interrupted.remaining),async p=>{
+   flags.push([p.setIndex,p.autoNextLoad,p.step]);
+   return apply(active,p);
+  },async()=>true);
+  assert.deepEqual(result.remaining,[]);
+  const eligible=variant==='unchanged';
+  assert.deepEqual(flags,[[index,eligible,eligible?0:undefined]],variant);
+  if(variant==='manual')assert.equal(result.session.items[0].results[index+1].weight,99.125);
+ }
+});

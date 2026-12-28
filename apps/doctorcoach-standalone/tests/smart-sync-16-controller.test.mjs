@@ -3991,3 +3991,28 @@ test('after interrupted cleanup a first-set correction still cancels a fourth-se
  assert.deepEqual(rows.map(r=>r.weight),[100,98,96,96]);
  assert.equal(rows[3].weightSource,'automatic');
 });
+
+test('two more offline sets after interrupted cleanup still adjust the fourth load when the second reply is lost',async t=>{
+ const s=await server(t,8,undefined,4),storage=device(),remove=storage.acknowledgeQueuedSet;
+ storage.acknowledgeQueuedSet=async()=>{throw Error('interrupted local cleanup');};
+ const view=mount(s,storage);
+ await view().refresh();
+ await view().patch({...action(0,100),actualRpe:8});
+ assert.equal(storage.records.size,1);
+ s.state.offline=true;
+ await view().refresh();
+ await view().patch({...action(1,100),actualRpe:8});
+ await view().patch({...action(2,100),actualRpe:9,autoNextLoad:true,step:0});
+ assert.equal(storage.records.size,3);
+ storage.acknowledgeQueuedSet=remove;
+ s.state.offline=false;
+ s.state.loseResponse=true;
+ await mount(s,storage)().refresh();
+ assert.equal(storage.records.size,2);
+ const restored=mount(s,storage);
+ await restored().refresh();
+ const saved=restored().feed.active,rows=saved.items[0].results;
+ assert.deepEqual([storage.records.size,s.state.writes,saved.completedSets],[0,3,3]);
+ assert.deepEqual(rows.map(r=>r.actualRpe),[8,8,9,null]);
+ assert.deepEqual([rows[3].weight,rows[3].weightSource],[97.5,'automatic']);
+});

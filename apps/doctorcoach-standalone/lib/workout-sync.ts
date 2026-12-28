@@ -124,6 +124,12 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  const nextLoad=action.autoNextLoad===true&&updated.done&&next&&!next.done&&next.weightSource!=='manual'&&next.actualRpe==null&&
   typeof action.step==='number'&&Number.isFinite(action.step)&&action.step>=0&&action.step<=5
   ?{version:session.version,step:action.step,...(trendSource!==undefined?{trendSource}:{})}:undefined;
+ // A second disconnect may leave only this record on the device. Match
+ // replay's revision count when saving proof of the intervening writes.
+ // Keep the full queue for time ordering, duplicate checks and cleanup.
+ const ordered=nextLoad?[...queue].sort(replayOrder):queue;
+ const loadQueue=nextLoad&&ordered.length>1&&!ordered.some(q=>q.key===key)
+  ?currentLoadBatch(ownerId,session,ordered):ordered;
  // Earlier records may already be gone from IndexedDB on retry.
  // Keep the evidence for target changes separate from load adjustments.
  const sharedTarget=session.planMode!=='coached'&&!item.targetRpes&&item.targetRpe==null;
@@ -136,9 +142,8 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  if((nextLoad||sharedTarget||bridgesTarget)&&queue.length){
   // A PATCH may have succeeded before local removal failed. Exact matches
   // are already in session.version and cannot account for another write.
-  // Keep the full queue for ordering, duplicate checks and load calculations.
-  const pending=sharedTarget?queue.filter(q=>matchQueuedSet(q,ownerId,session)!=='acknowledged'):queue;
-  const hasAcknowledged=pending.length!==queue.length;
+  const pending=sharedTarget?queue.filter(q=>matchQueuedSet(q,ownerId,session)!=='acknowledged'):loadQueue;
+  const hasAcknowledged=sharedTarget&&pending.length!==queue.length;
   const prefix=pending.filter(q=>q.occurrenceId===ctx.occurrenceId).sort(replayOrder);
   const mixed=prefix.length!==pending.length;
   // A new target cannot conflict with a default that was never set.
@@ -197,14 +202,13 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  const record:QueuedSet={...ctx,key,revision:crypto.randomUUID(),createdAt:queuedSetTime(ownerId,session.id,queue,Date.now()),fingerprint:identity(session,item),baseVersion:session.version,base,...(predecessor?{predecessor}:{}),...(localPrefix?{localPrefix}:{}),...(localRound?{localRound}:{}),...(nextLoad?{nextLoad}:{}),desired:{...setDraftFields({...updated,targetRpe:target}),done:updated.done}};
  // The earlier edits can disappear from IndexedDB one by one. Keep only
  // flat snapshots of the edits. Recalculate the load on the server.
- if(record.nextLoad&&queue.length&&queue.length<=maxLoadReceipts){
+ if(record.nextLoad&&loadQueue.length&&loadQueue.length<=maxLoadReceipts){
   // A target override also needs independent load receipts on retry.
   // Don't infer multiple exercises' target changes from a single expansion.
   if(predecessor?.otherSets&&(predecessor.indices||
      queue.some(q=>q.occurrenceId!==ctx.occurrenceId&&q.base.targetRpe!==q.desired.targetRpe)))return record;
-  const prior=[...queue].sort(replayOrder);
-  if(mixedLoadCandidates(ownerId,session,[...prior,record])){
-   const receipts=prior.map(q=>({...otherSet(q),key:q.key,revision:q.revision}));
+  if(mixedLoadCandidates(ownerId,session,[...loadQueue,record])){
+   const receipts=loadQueue.map(q=>({...otherSet(q),key:q.key,revision:q.revision}));
    if(receipts.length===1)record.nextLoad.priorExercise=receipts[0];
    else record.nextLoad.priorRound=receipts;
   }
