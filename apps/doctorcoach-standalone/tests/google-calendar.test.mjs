@@ -7,7 +7,13 @@ const key=randomBytes(32).toString('base64url');
 const config={clientId:'test-client.apps.googleusercontent.com',ownerEmail:doctor.email,adminEmails:doctor.email,encryptionKey:key};
 function provider(){const events=new Map(),calls=[];let email=doctor.email,fail=false,scope=CALENDAR_SCOPE;const f=async(url,init={})=>{calls.push({url,method:init.method??'GET'});if(url.endsWith('/token'))return Response.json({access_token:'TEST-ACCESS',refresh_token:'TEST-REFRESH',scope});if(url.endsWith('/userinfo'))return Response.json({email,verified_email:true});if(fail)return Response.json({error:'provider failed'}, {status:503});const path=new URL(url).pathname,id=path.split('/').at(-1);
  if(path.endsWith('/events')&&(init.method??'GET')==='GET')return Response.json({kind:'calendar#events',accessRole:'owner'});
- if(init.method==='POST'){const body=JSON.parse(init.body);if(events.has(body.id))return Response.json({}, {status:409});events.set(body.id,{...body,etag:'"test"'});return Response.json({id:body.id});}if(init.method==='PUT'){const body=JSON.parse(init.body);events.set(id,{...body,etag:'"test"'});return Response.json({id});}if(init.method==='DELETE'){events.delete(id);return new Response(null,{status:204});}return events.has(id)?Response.json(events.get(id)):Response.json({}, {status:404});};return {events,calls,f,setEmail:v=>email=v,setFail:v=>fail=v,setScope:v=>scope=v};}
+ if(init.method==='POST'){const body=JSON.parse(init.body);if(events.has(body.id))return Response.json({}, {status:409});events.set(body.id,{...body,etag:'"test"'});return Response.json({id:body.id});}
+ if(init.method==='PATCH'){
+  if(!events.has(id))return Response.json({},{status:404});
+  events.set(id,{...events.get(id),...JSON.parse(init.body),etag:'"test"'});
+  return Response.json({id});
+ }
+ if(init.method==='DELETE'){events.delete(id);return new Response(null,{status:204});}return events.has(id)?Response.json(events.get(id)):Response.json({}, {status:404});};return {events,calls,f,setEmail:v=>email=v,setFail:v=>fail=v,setScope:v=>scope=v};}
 async function linked(p,g=provider()){const s=googleCalendarStore(p.db,config,g.f);await s.credentials(doctor,'TEST-CLIENT-SECRET',0);const b=await s.begin(doctor);await s.finish(doctor,b.state,b.state,'TEST-CODE');return {s,g};}
 async function scheduled(p,days=7){const a=await p.appointments.create(client,{id:randomUUID(),clientName:'Calendar Test',serviceId:'medical-video',expectedPrice:30000,preference:'מידע פרטי לא לייצוא'});return p.appointments.update(doctor,{id:a.id,version:a.version,action:'schedule',startsAt:new Date(Date.now()+days*86400000).toISOString(),staffNote:'אבחנה פרטית לא לייצוא'});}
 test('owner-only configuration seals credentials and never returns secrets',async t=>{const p=platform(t),{s}=await linked(p);assert.deepEqual(await s.status(coach),{canConfigure:false});await assert.rejects(()=>s.credentials(coach,'TEST-CLIENT-SECRET',0),e=>e.status===403);const raw=p.sql.prepare('SELECT * FROM google_calendar_connection').get();assert.ok(!JSON.stringify(raw).includes('TEST-CLIENT-SECRET'));assert.ok(!JSON.stringify(raw).includes('TEST-REFRESH'));const status=await s.status(doctor);assert.equal(status.connected,true);assert.ok(!JSON.stringify(status).includes('cipher'));await assert.rejects(()=>s.credentials(doctor,'REPLACEMENT-SECRET',0),e=>e.status===409);await s.credentials(doctor,'REPLACEMENT-SECRET',status.revision);assert.equal((await s.status(doctor)).connected,false);});
@@ -124,7 +130,7 @@ for(const scenario of ['cancel before create','reschedule before update','cancel
   assert.equal((await s.status(doctor)).error,'');
   mutations.length=0;
   assert.equal((await s.sync(a.id)).status,'synced');
-  assert.deepEqual(mutations,reschedule?['PUT']:scenario==='cancel after create'?['DELETE']:[]);
+  assert.deepEqual(mutations,reschedule?['PATCH']:scenario==='cancel after create'?['DELETE']:[]);
   assert.equal(receipt().synced_version,a.version);
   assert.equal(g.events.size,reschedule?1:0);
   if(reschedule)assert.equal(g.events.get(eventId).start.dateTime,a.startsAt);
@@ -179,7 +185,7 @@ test('Calendar cancellation feedback keeps the local cancellation distinct from 
 
 for(const [field,value] of [['visibility','public'],['visibility','default'],['visibility',undefined],['status','tentative'],['status',undefined],
  ['transparency','transparent'],['transparency',null],['endTimeUnspecified',true],['endTimeUnspecified','false']]){
- test('Calendar refuses an unverified event with '+field+'='+value+' and repairs it without duplication',async t=>{
+ test('Calendar refuses an unverified event with '+field+'='+value+' and retries without duplication',async t=>{
   const p=platform(t),g=provider();
   let fault=true;
   const f=async(url,init)=>{
@@ -202,13 +208,21 @@ for(const [field,value] of [['visibility','public'],['visibility','default'],['v
   assert.deepEqual({...receipt()},{...previous,last_error_code:'unverified'});
   assert.ok((await s.pendingIds()).includes(a.id));
   assert.equal(p.sql.prepare('SELECT state FROM care_appointments WHERE id=?').get(a.id).state,'scheduled');
+  // The provider reports endTimeUnspecified. A PATCH with an explicit
+  // end is insufficient evidence while the provider still reports an open end.
+  if(field==='endTimeUnspecified'){
+   assert.equal((await s.sync(a.id,undefined,true)).status,'error');
+   assert.equal(receipt().synced_version,previous.synced_version);
+   g.events.get(id).endTimeUnspecified=false;
+  }
   fault=false;
   assert.equal((await s.sync(a.id,undefined,true)).status,'synced');
   assert.equal(receipt().synced_version,a.version);
   assert.equal(g.events.size,1);
   assert.equal(g.events.get(id).visibility,'private');
   assert.equal(g.events.get(id).status,'confirmed');
-  assert.deepEqual(g.calls.filter(c=>c.url.includes('/events')&&c.method!=='GET').map(c=>c.method),['POST','PUT']);
+  assert.deepEqual(g.calls.filter(c=>c.url.includes('/events')&&c.method!=='GET').map(c=>c.method),
+   field==='endTimeUnspecified'?['POST','PATCH','PATCH']:['POST','PATCH']);
  });
 }
 
@@ -244,7 +258,7 @@ for(const action of ['schedule','cancel']){
   }
   g.events.get(id).etag='"fresh"';
   assert.equal((await s.sync(a.id)).status,'synced');
-  assert.deepEqual(writes,[[action==='cancel'?'DELETE':'PUT','"fresh"']]);
+  assert.deepEqual(writes,[[action==='cancel'?'DELETE':'PATCH','"fresh"']]);
   assert.equal(receipt().synced_version,edited.version);
   assert.equal(g.events.size,action==='cancel'?0:1);
   if(action==='schedule')assert.equal(g.events.get(id).start.dateTime,edited.startsAt);
@@ -334,7 +348,7 @@ for(const action of ['schedule','cancel']){
    const f=async(url,init={})=>{
     const response=await g.f(url,init);
     if(!url.includes('/events/')||!response.ok)return response;
-    if(init.method==='PUT'||init.method==='DELETE'){
+    if(init.method==='PATCH'||init.method==='DELETE'){
      if(afterWrite){
       const event=g.events.get(id)??{id,status:'cancelled'};
       g.events.set(id,{...event,...afterWrite});
@@ -409,7 +423,7 @@ test('Calendar creation with an unexpected guest stays pending without a second 
  assert.deepEqual(writes(),['POST']);
  delete g.events.get(id).attendees;
  assert.equal((await s.sync(a.id)).status,'synced');
- assert.deepEqual(writes(),['POST','PUT']);
+ assert.deepEqual(writes(),['POST','PATCH']);
  assert.equal(g.events.size,1);
 });
 
@@ -419,7 +433,7 @@ test('Calendar rescheduling requires the entire time slot to be busy and accepts
  const f=async(url,init={})=>{
   const response=await g.f(url,init);
   if(!response.ok||!url.includes('/events'))return response;
-  if(init.method==='POST'||init.method==='PUT'){
+  if(init.method==='POST'||init.method==='PATCH'){
    Object.assign(g.events.get(id),change);
    return response;
   }
@@ -670,7 +684,7 @@ test('Calendar keeps a full reminder list intact until the owner makes room for 
  const custom=[5,10,15,20,25].map(minutes=>({method:'popup',minutes}));
  g.events.get(id).reminders.overrides=structuredClone(custom);
  assert.equal((await s.sync(a.id,undefined,true)).status,'error');
- assert.equal(g.calls.filter(c=>c.method==='PUT').length,0);
+ assert.equal(g.calls.filter(c=>c.method==='PATCH').length,0);
  assert.deepEqual(g.events.get(id).reminders.overrides,custom);
  assert.equal(p.sql.prepare('SELECT last_error_code FROM google_calendar_sync WHERE appointment_id=?').get(a.id).last_error_code,'conflict');
  assert.ok((await s.pendingIds()).includes(a.id));
@@ -685,7 +699,7 @@ test('Calendar verifies retained reminders on readback before acknowledging a mo
  let incomplete=false,once=true;
  const f=async(url,init={})=>{
   const response=await g.f(url,init);
-  if(init.method==='PUT'&&once){incomplete=true;once=false;}
+  if(init.method==='PATCH'&&once){incomplete=true;once=false;}
   else if(incomplete&&url.includes('/events/')){
    incomplete=false;
    const event=await response.json();
@@ -706,4 +720,67 @@ test('Calendar verifies retained reminders on readback before acknowledging a mo
  assert.equal((await s.sync(a.id)).status,'synced');
  assert.equal(receipt().synced_version,moved.version);
  assert.equal(g.events.size,1);
+});
+
+test('Calendar reschedule and retry preserve owner location, color and private properties without copying them',async t=>{
+ const p=platform(t),g=provider(),a=await scheduled(p),id=await calendarEventId(a.id);
+ const writes=[];
+ let drop=true;
+ const f=async(url,init={})=>{
+  const response=await g.f(url,init);
+  if(!url.includes('/events/')||!response.ok)return response;
+  const params=new URL(url).searchParams;
+  if(!init.method||init.method==='GET'){
+   const fields=params.get('fields').split(',');
+   return selectedEvent(await response.json(),fields);
+  }
+  writes.push({method:init.method,tag:init.headers['If-Match'],fields:params.get('fields'),
+   updates:params.get('sendUpdates'),body:JSON.parse(init.body)});
+  if(drop){drop=false;throw Error('lost provider response');}
+  return response;
+ };
+ const {s}=await linked(p,{...g,f});
+ assert.equal((await s.sync(a.id)).status,'synced');
+ const original=g.events.get(id);
+ Object.assign(original,{location:'Synthetic room',colorId:'5',etag:'"owner"'});
+ original.extendedProperties.private.ownerNote='Synthetic note';
+ const moved=await p.appointments.update(doctor,{action:'schedule',id:a.id,version:a.version,startsAt:new Date(Date.now()+9*86400000).toISOString()});
+ assert.equal((await s.sync(a.id)).status,'error');
+ assert.ok((await s.pendingIds()).includes(a.id));
+ assert.equal(g.events.get(id).location,'Synthetic room');
+ assert.equal((await s.sync(a.id)).status,'synced');
+ const event=g.events.get(id);
+ assert.deepEqual([event.location,event.colorId,event.extendedProperties.private.ownerNote],['Synthetic room','5','Synthetic note']);
+ assert.deepEqual([event.start.dateTime,event.end.dateTime,event.visibility],[moved.startsAt,moved.endsAt,'private']);
+ assert.equal(g.events.size,1);
+ assert.equal(g.calls.filter(c=>c.method==='POST'&&c.url.includes('/events?')).length,1);
+ assert.deepEqual(writes.map(w=>[w.method,w.tag,w.fields,w.updates]),[
+  ['PATCH','"owner"','id','none'],['PATCH','"test"','id','none']
+ ]);
+ for(const {body} of writes){
+  for(const key of ['location','colorId','extendedProperties','id','attendees','endTimeUnspecified'])assert.ok(!(key in body),key);
+  assert.doesNotMatch(JSON.stringify(body),/Synthetic room|Synthetic note|Calendar Test/);
+ }
+});
+
+test('Calendar rechecks authorization before retrying a rejected reschedule after token refresh',async t=>{
+ const p=platform(t),g=provider(),a=await scheduled(p),id=await calendarEventId(a.id);
+ let authorized=true,attempts=0,refreshes=0;
+ const f=async(url,init={})=>{
+  if(!authorized&&url.endsWith('/token'))refreshes++;
+  if(url.includes('/events/')&&init.method&&init.method!=='GET'){
+   attempts++;
+   authorized=false;
+   return Response.json({},{status:401});
+  }
+  return g.f(url,init);
+ };
+ const {s}=await linked(p,{...g,f});
+ assert.equal((await s.sync(a.id)).status,'synced');
+ await p.appointments.update(doctor,{action:'schedule',id:a.id,version:a.version,startsAt:new Date(Date.now()+10*86400000).toISOString()});
+ const result=await s.sync(a.id,async()=>{if(!authorized)throw Error('revoked');});
+ assert.equal(result.status,'error');
+ assert.deepEqual([attempts,refreshes],[1,1]);
+ assert.equal(g.events.get(id).start.dateTime,a.startsAt);
+ assert.ok((await s.pendingIds()).includes(a.id));
 });

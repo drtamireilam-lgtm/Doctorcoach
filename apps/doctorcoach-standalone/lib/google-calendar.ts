@@ -73,7 +73,7 @@ function calendarVersionHeaders(event:Json){
  }
  return {'If-Match':tag};
 }
-// PUT replaces the event. Carry forward only explicit reminder pairs from
+// PATCH replaces the overrides array. Carry forward explicit reminder pairs from
 // the same version covered by If-Match, without forwarding other event data.
 function includeOwnerReminders(expected:ReturnType<typeof calendarPayload>['reminders'],existing:unknown){
  const source=existing as Json|null;
@@ -138,7 +138,7 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
     // A reschedule or cancellation can arrive during an event lookup or token
     // refresh. Check the outbox and the lease together before each write.
     const checkMutation=async(init:RequestInit)=>{
-     if(!['POST','PUT','DELETE'].includes(init.method??''))return;
+     if(!init.method||init.method==='GET')return;
      await authorize?.();
      const guard=await db.prepare(`SELECT EXISTS(
        SELECT 1 FROM google_calendar_sync WHERE appointment_id=? AND desired_version=? AND operation=?
@@ -161,11 +161,16 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
       if([404,410].includes(result.status))result={...result,ok:true};
      }
     }else{
-     if(found.ok)includeOwnerReminders(payload.reminders,found.json.reminders);
-     const body=JSON.stringify(payload);
-     result=found.ok
-      ?await google(url+'?sendUpdates=none',{method:'PUT',headers:calendarVersionHeaders(found.json),body})
-      :await google(root+'?sendUpdates=none',{method:'POST',body});
+     if(found.ok){
+      // A full replacement erases owner fields omitted by the privacy-limited
+      // lookup. Keep those fields and the verified identity markers on Google.
+      includeOwnerReminders(payload.reminders,found.json.reminders);
+      const {summary,description,start,end,visibility,status,transparency,reminders}=payload;
+      const body=JSON.stringify({summary,description,start,end,visibility,status,transparency,reminders});
+      result=await google(url+'?sendUpdates=none&fields=id',{method:'PATCH',headers:calendarVersionHeaders(found.json),body});
+     }else{
+      result=await google(root+'?sendUpdates=none',{method:'POST',body:JSON.stringify(payload)});
+     }
     }
     if(result?.status===412)throw new TrainingError('האירוע השתנה ב־Google Calendar. בדקו אותו לפני סנכרון חוזר.',409);
     if(result&&!result.ok)throw calendarProviderError(result.status);
