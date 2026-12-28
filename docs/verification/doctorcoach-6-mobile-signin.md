@@ -17,3 +17,14 @@ Isolated LAB v190 (b21c4716, including #140) served 100%. Main was unchanged at 
 Eight targeted cases failed on the parent in HE and EN. All 316 local account UI tests passed after the change. The Chromium fixture assigns the DOM value directly at 320 × 568, clicks the language link, checks the destination and permits only provider discovery on the new page. The local browser launcher lacked its executable, so use the draft CI browser results for that check.
 
 No deployment. Physical Safari and Android Chrome, real password manager event sequences and dedicated provider sign-ins were unavailable. On an approved matching LAB build, use two synthetic accounts and check language switching and reloading during delayed startup, then confirm code entry, manual recovery and the original return destination. Silent autofill without any event followed directly by a browser reload is outside the click check.
+
+## 29 December 2026 | Direct browser reload after silent autofill
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/9852c0b93ec9c0de2899fe1a25488dc032bc1f7d) · [Draft #158 checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks) · [Previous checks](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/52397164593)
+
+Cloudflare reported isolated LAB v190 (b21c4716, including #140) at 100%. Main was unchanged at 748e9ff6. All seven workflows passed on 397da46e.
+
+- Reproduction in HE and EN. Set the visible email field without input, change or composition events and reload directly without tapping the language link. On the parent, startup could read a session or pending code belonging to a different address in the same browser.
+- On pagehide the tab can record a one-use flag for an empty visible form. No email, code or session identifier is added. A browser-reported reload without this flag starts fresh when there is no explicit recovery, account panel, linking or provider flow. This also covers a missed pagehide or blocked tab storage. In either case an untouched form may require fresh entry. Ordinary navigation continues to work as before.
+- Six initial synthetic checks failed on the parent. The first local account UI run after the fix passed 328 checks. After extending the blocked-storage, missed-event and account panel cases, all 30 focused checks passed. The browser regression compares an untouched reload with a second reload after directly setting the DOM value at 320 × 568. See the draft CI for Chromium results. There was no local Chromium binary.
+- The guard depends on navigation timing reporting a reload. Physical iPhone and Android password managers, browser process restoration, real provider accounts and signed-in testing of a matching LAB build remain unverified. No deployment.
