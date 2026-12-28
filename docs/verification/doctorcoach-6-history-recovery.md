@@ -59,3 +59,15 @@ Isolated LAB v190 (b21c4716, including #140) served 100%. Main remained at 748e9
 - No live data or deployment changes. Physical phones, microphone and dedicated provider accounts were unavailable. Signed-in acceptance still requires an approved matching LAB build.
 
 The [first CI run](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/52345347987) passed the new controller test but caught a preview regression. Sorting tied timestamps before validation could throw on a missing key. A local replay regression reproduced the same error. Sorting now tolerates missing keys while the queue preserves the invalid entry for conflict review. All 217 local checks including the controller simulation passed after the change. See the draft for final CI.
+
+## 2026-12-28 | Correcting the first of three completed sets offline
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/dbc3ecacb1a244e50aaf8352dc3f931acad3896a) · [Draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158) · [Parent checks](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/52346370307)
+
+LAB v190 (b21c4716, including #140) still served 100%. Main was unchanged at 748e9ff6. All seven workflows passed on 280e10f1.
+
+- The earlier fix recovered adjacent corrections. For a correction to the first of three completed sets, preparing the edit still discarded the reference to the third set whenever any local entry remained. Replay could then accept the corrected effort while leaving an obsolete increase in the fourth set.
+- Reproduce with eight repetitions at target RPE 8 and loads of 100, 98 and 96 kg. Record actual efforts of 9, 6 and 6. Interrupt device cleanup after saving the third set, correct the first to 6 offline, reconnect, lose the response and reload. The controller simulation on the parent preserved 100.8 kg. The corrected three-set decline now holds the fourth set at 96 kg. The three completed loads stay intact, and the correction is written once.
+- Preparation and replay share the check for distinct older entries confirmed by the current workout. Replay still requires successful cleanup. Tests cover manual 99.125 kg, pending work, conflict, missing version, duplicate, failed removal and wrong source.
+- Both the queue test and the in-memory controller simulation failed on the parent. After the fix 131 local checks passed. Fourteen database cases were excluded from local load tests. See the draft for the complete CI run including the isolated database controller regression.
+- Synthetic data only. No deployment. Signed-in acceptance requires a matching approved LAB build. Physical devices, microphone input and external provider accounts were unavailable.
