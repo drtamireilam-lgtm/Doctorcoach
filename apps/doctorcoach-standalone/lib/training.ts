@@ -5,7 +5,7 @@ import {parseLoadMetadata,fromKg,hasExternalResistance,type LoadMetadata} from '
 import {effortName,effortValue,effortTarget,type EffortScale} from './effort.ts';
 import type {CustomExercise} from './custom-exercise-types.ts';
 import {defaultWorkoutSection,workoutSection,type WorkoutSection} from './workout-sections.ts';
-import {highReps,comparableHighRep,highRepRelative,highRepDecline,declineAtSameReps,supportedEffort,validWeight} from './high-rep-load.ts';
+import {highReps,comparableHighRep,highRepRelative,highRepDecline,declineAtSameReps,samePerformedLoad,supportedEffort,validWeight} from './high-rep-load.ts';
 import {duringPain,workoutTimestamp} from './workout-context.ts';
 export type Unit = 'reps' | 'seconds' | 'minutes';
 export type ExerciseTempo={eccentric:number;bottom:number;concentric:number;top:number};
@@ -236,9 +236,9 @@ export function nextLoad(item:SessionExercise,session:TrainingSession):{weight:n
   if(session.status==='completed'&&session.after==null)return {weight:null,text:'חסר דיווח על רמת הכאב אחרי האימון. אין הצעת משקל.'};
   if(item.unit!=='reps'||item.results.length!==item.sets||!sets.length||sets.length!==item.sets||
      sets.some((s,i)=>!supportedEffort(targetRpeForSet(item,i))||!supportedEffort(s.actualRpe)||!validWeight(s.weight)||s.amount===null))return {weight:null,text:'הצעה תוצג לאחר השלמת כל הסטים עם משקל ויעד מאמץ ודיווח מאמץ בפועל.'};
-  if(new Set(sets.map(s=>s.weight)).size!==1)return {weight:null,text:'נרשמו משקלים שונים. בחרו עומס להמשך יחד עם המאמן.'};
   const weight=sets[0].weight;
   if(weight===null||sets.some(s=>s.amount===null))return {weight:null,text:"חסרים נתוני ביצוע לחישוב."};
+  if(!sets.every(s=>s.weight!==null&&samePerformedLoad(s.weight,weight)))return {weight:null,text:'נרשמו משקלים שונים. בחרו עומס להמשך יחד עם המאמן.'};
   // The exercise-level count may describe only the first imported set.
   const ranges=sets.map((_,i)=>repRangeForSet(item,i));
   // High repetitions use observed effort at an identical rep count, never extrapolated e1RM.

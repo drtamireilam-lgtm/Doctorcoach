@@ -10,11 +10,17 @@ export function comparableHighRep(set:ComparableSet,reps:number){return highReps
 export function highRepDecline(sets:ComparableSet[],reps:number):boolean{
  return highReps(reps)&&declineAtSameReps(sets,reps);
 }
+// Converting 95 lb directly or as 19 × 5 lb can differ by one floating
+// point step. Compare performance at machine precision, never display precision.
+export const samePerformedLoad=(a:number,b:number)=>Math.abs(a-b)<=2*Number.EPSILON*Math.max(Math.abs(a),Math.abs(b));
+export function performanceDeclined(previousWeight:number,previousRpe:number,weight:number,rpe:number){
+ return samePerformedLoad(previousWeight,weight)?rpe>previousRpe:weight<previousWeight&&rpe>=previousRpe;
+}
 // Each transition must have a lighter load or higher effort without
 // improvement in the other measure. A repeated pair breaks the trend.
 export function declineAtSameReps(sets:ComparableSet[],reps:number):boolean{
  if(sets.length!==3||!sets.every(s=>comparableAtReps(s,reps)))return false;
- return sets.slice(1).every((s,i)=>s.weight!<=sets[i].weight!&&s.actualRpe!>=sets[i].actualRpe!&&(s.weight!<sets[i].weight!||s.actualRpe!>sets[i].actualRpe!));
+ return sets.slice(1).every((s,i)=>performanceDeclined(sets[i].weight!,sets[i].actualRpe!,s.weight!,s.actualRpe!));
 }
 /** Same rep count only; no 1RM extrapolation. 21–35 reps cannot suggest an increase.
  * 0.5 RPE deadband and 1.25% per point are intentionally conservative product rules. */

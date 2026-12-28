@@ -4,7 +4,7 @@ import {workoutSection} from './workout-sections.ts';
 import {workoutDayId} from './workout-days.ts';
 import {validWorkoutDay,workoutTimeline,workoutOccurrence} from './workout-order.ts';
 import {duringPain} from './workout-context.ts';
-import {supportedEffort,validWeight,highRepRelative} from './high-rep-load.ts';
+import {supportedEffort,validWeight,highRepRelative,performanceDeclined} from './high-rep-load.ts';
 
 export type OpeningEvidence={id:string;day:string;weight:number;reps:number;actualRpe:number;change:number};
 export type OpeningReason='increase'|'reduce'|'hold'|'insufficient'|'fatigue'|'decline'|'high-reps'|'no-history'|'incompatible'|'pain'|'ambiguous'|'unsupported'|'plan-limit'|'rep-range';
@@ -121,7 +121,7 @@ export function sessionOpeningLoad(item:SessionExercise,active:TrainingSession,h
  if(fatigue(active)||latest?.finishFeedback?.effort!=null&&latest.finishFeedback.effort>=9)return proposal('fatigue',0);
  if(evidence.length<2)return proposal('insufficient',0);
  // A fall in recorded opening load or increased effort at like reps/load prevents an increase.
- if(evidence.slice(1).some((older,n)=>{const newer=evidence[n];return newer.reps===older.reps&&newer.weight<=older.weight&&newer.actualRpe>=older.actualRpe&&(newer.weight<older.weight||newer.actualRpe>older.actualRpe);}))return proposal('decline',0);
+ if(evidence.slice(1).some((older,n)=>{const newer=evidence[n];return newer.reps===older.reps&&performanceDeclined(older.weight,older.actualRpe,newer.weight,newer.actualRpe);}))return proposal('decline',0);
  if(item.results.some((_,n)=>limits(item,n).max>20))return proposal('high-reps',0);
  if(evidence.every(e=>e.change>0)&&evidence.every(e=>Math.abs(e.weight/base-1)<=.05))return proposal('increase',Math.min(...evidence.map(e=>e.change)));
  return proposal('hold',0);

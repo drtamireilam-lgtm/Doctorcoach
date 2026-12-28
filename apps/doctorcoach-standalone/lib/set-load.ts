@@ -3,7 +3,7 @@ import {hasTotalLoad,toKg} from './load-units.ts';
 import {exerciseOccurrenceKey,sameWorkoutSlot,sameEffortAndRest,targetRpeForSet,nextLoad} from './training.ts';
 import type {SessionExercise,SetResult,TrainingSession} from './training.ts';
 import {duringPain} from './workout-context.ts';
-import {highReps,validWeight,supportedEffort,highRepRelative,highRepDecline} from './high-rep-load.ts';
+import {highReps,validWeight,supportedEffort,highRepRelative,highRepDecline,samePerformedLoad} from './high-rep-load.ts';
 import {draftRecovery,recoveredSetFields,sameDraftFields,setDraftFields,type CachedSetDraft,type SetDraftContext} from './workout-drafts.ts';
 import {workoutSection} from './workout-sections.ts';
 export const loadSteps=[0.25,0.5,1,1.25,2.5,5];
@@ -137,7 +137,7 @@ export function nextSetLoad(item:SessionExercise,index:number,session:LoadContex
  // can move a pound increment off-grid or reverse a held decimal load.
  const rounded=bounded>weight?Math.floor((bounded+1e-8)/step)*step:bounded<weight?Math.ceil((bounded-1e-8)/step)*step:weight;
  const directional=bounded>weight?Math.max(weight,rounded):Math.min(weight,rounded);
- const result=Math.max(lower,Math.min(upper,directional));
+ const result=samePerformedLoad(directional,weight)?weight:Math.max(lower,Math.min(upper,directional));
  if(result<=0||result>1000)return {weight:null,calculatedWeight,relativePercent,estimate,text,method};
  return {weight:result,calculatedWeight,rawWeightKg:raw,relativePercent,estimate,text,fatigueLimited,method};
 }
