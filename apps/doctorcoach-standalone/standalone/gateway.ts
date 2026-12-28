@@ -212,6 +212,7 @@ export function authGateway(db:D1Database,provider:AuthProvider,settings:AuthSet
      const raw=await req.text();if(raw.length>8000)return reply(413,{error:'Request too large'});
      let payload;try{payload=JSON.parse(raw);}catch{return reply(400,{error:'Invalid JSON'});}
      const {action,...change}=payload??{};
+     if(action==='search'||action==='history')return reply(200,await management.read(user,action,change));
      if(action==='update')return reply(200,await management.update(user,change));
      if(action==='secretary')return reply(200,await management.grant(user,change));
      return reply(400,{error:'Unknown action'});

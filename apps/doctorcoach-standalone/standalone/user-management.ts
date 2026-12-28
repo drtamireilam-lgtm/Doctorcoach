@@ -7,7 +7,8 @@ export type ManagedRole='trainee'|'coach'|'physician'|'dietitian';
 export type ManagedUser={user_id:string;role:ManagedRole|null;approval:'pending'|'approved'|'legacy';status:'active'|'inactive';coach_id:string|null;coach_name:string|null;guidance_mode:GuidanceMode|null;independent_eligible?:number;version:number;joined_at:number;email:string;display_name:string;secretary:number;owner:number;can_edit?:boolean};
 type Change={guidanceMode?:GuidanceMode|null;userId:string;version:number;role:ManagedRole;approval:'pending'|'approved';status:'active'|'inactive';coachId:string|null;confirmed:true;operationId:string};
 const roles=['trainee','coach','physician','dietitian'];
-const fields=`u.user_id,u.guidance_mode,u.role,u.approval,u.status,u.coach_id,u.version,u.joined_at,(SELECT display_name FROM dc_identity_details WHERE principal_id=u.coach_id) AS coach_name,d.email,COALESCE((SELECT NULLIF(name,'') FROM care_profiles WHERE user_id=u.user_id),d.display_name) AS display_name,EXISTS(SELECT 1 FROM dc_management_grants g WHERE g.user_id=u.user_id AND g.permission='secretary') AS secretary,EXISTS(SELECT 1 FROM dc_management_grants g WHERE g.user_id=u.user_id AND g.permission='owner') AS owner`;
+const displayName=`COALESCE((SELECT NULLIF(name,'') FROM care_profiles WHERE user_id=u.user_id),d.display_name)`;
+const fields=`u.user_id,u.guidance_mode,u.role,u.approval,u.status,u.coach_id,u.version,u.joined_at,(SELECT display_name FROM dc_identity_details WHERE principal_id=u.coach_id) AS coach_name,d.email,${displayName} AS display_name,EXISTS(SELECT 1 FROM dc_management_grants g WHERE g.user_id=u.user_id AND g.permission='secretary') AS secretary,EXISTS(SELECT 1 FROM dc_management_grants g WHERE g.user_id=u.user_id AND g.permission='owner') AS owner`;
 const base='dc_managed_users u JOIN dc_identity_details d ON d.principal_id=u.user_id';
 const denied=()=>new TrainingError('Management permission required / נדרשת הרשאת ניהול',403);
 const conflict=()=>new TrainingError('Record changed. Reload and review / הנתונים השתנו, יש לרענן ולאשר מחדש',409);
@@ -33,7 +34,7 @@ export function userManagement(db:D1Database,config:ProgramAuthorConfig={}){
  async function list(user:StaffIdentity,options:Record<string,unknown>={}){const grant=await admin(user);const search=typeof options.search==='string'?options.search.trim():'';const filter=String(options.filter??'all');const page=Number(options.page??0);if(search.length>100||!Number.isInteger(page)||page<0||page>100000||!['all','pending','inactive',...roles].includes(filter))throw new TrainingError('Invalid list filter',400);
   const where=filter==='pending'?"u.approval='pending'":filter==='inactive'?"u.status='inactive'":roles.includes(filter)?'u.role=?':'1=1';
   const q='%'+search.replace(/[\\%_]/g,'\\$&')+'%',args=[...(roles.includes(filter)?[filter]:[]),q,q];
-  const condition=`${where} AND (d.display_name LIKE ? ESCAPE '\\' OR d.email LIKE ? ESCAPE '\\')`;
+  const condition=`${where} AND (${displayName} LIKE ? ESCAPE '\\' OR d.email LIKE ? ESCAPE '\\')`;
   const personal=staffPersonalManagementGuard(config);
   const rows=await db.prepare(`SELECT ${fields},CASE WHEN (SELECT self_until FROM training_access WHERE user_id=u.user_id)>? OR ${personal.sql} THEN 1 ELSE 0 END AS independent_eligible FROM ${base} WHERE ${condition} ORDER BY u.joined_at DESC,u.user_id LIMIT 51 OFFSET ?`).bind(new Date().toISOString(),...personal.args,...args,page*50).all<ManagedUser>();
   const coaches=await db.prepare(`SELECT u.user_id,d.display_name FROM ${base} JOIN dc_identity_principals p ON p.id=u.user_id WHERE u.role='coach' AND u.approval='approved' AND u.status='active' AND p.state='active' ORDER BY d.display_name,u.user_id LIMIT 1001`).all<{user_id:string;display_name:string}>();
@@ -80,6 +81,14 @@ export function userManagement(db:D1Database,config:ProgramAuthorConfig={}){
    db.prepare(`INSERT INTO dc_management_audit(operation_id,actor_id,target_id,action,before_json,after_json,request_json,created_at,result) SELECT ?,?,?,?,?,?,?,?,'success' WHERE ${guard}`).bind(operationId,user.userId,userId,p.secretary?'secretary_grant':'secretary_revoke',JSON.stringify({secretary:before}),JSON.stringify({secretary:p.secretary}),request,at(),...args),
   ]);if(!await retry(user,operationId,request))throw conflict();return {saved:true};
  }catch(e){await failure(user);throw e;}}
+ async function read(user:StaffIdentity,action:'search'|'history',value:unknown){
+  const p=record(value);
+  // Search may be the first directory request. History always follows a list.
+  if((action==='history'||p.expectedViewerId!==undefined)&&p.expectedViewerId!==user.userId)throw denied();
+  if(action==='history')return history(user,identifier(p.userId),Number(p.page??0));
+  if(typeof p.search!=='string'||!p.search.trim())throw new TrainingError('Search term required',400);
+  return list(user,p);
+ }
  async function history(user:StaffIdentity,id:string,page=0){await admin(user);identifier(id);if(!Number.isInteger(page)||page<0||page>100000)throw new TrainingError('Invalid page',400);const rows=await db.prepare('SELECT operation_id,actor_id,target_id,action,before_json,after_json,created_at,result FROM dc_management_audit WHERE target_id=? ORDER BY created_at DESC,operation_id LIMIT 51 OFFSET ?').bind(id,page*50).all();await admin(user);return {viewerId:user.userId,events:rows.results.slice(0,50),hasMore:rows.results.length>50};}
- return {get,assertActive,permission,list,update,grant,history};
+ return {get,assertActive,permission,list,update,grant,history,read};
 }

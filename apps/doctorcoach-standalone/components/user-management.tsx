@@ -6,6 +6,13 @@ type Data={users:ManagedUser[];coaches:{user_id:string;display_name:string}[];ha
 type Draft={guidanceMode:GuidanceMode|null;userId:string;version:number;role:ManagedRole|null;approval:'pending'|'approved';status:'active'|'inactive';coachId:string|null};
 type Event={operation_id:string;actor_id:string;action:string;before_json:string|null;after_json:string|null;created_at:number;result:string};
 const roles:ManagedRole[]=['trainee','coach','physician','dietitian'];
+// Keep identifying search terms and audit targets out of request URLs.
+function readManagement(body:
+ | {action:'search';search:string;filter:string;page:number;expectedViewerId?:string}
+ | {action:'history';userId:string;page:number;expectedViewerId:string}
+){
+ return fetch('/api/user-management',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify(body)});
+}
 export function UserManagement(){
  const {language}=useLanguage();
  const [expired,setExpired]=useState(false);
@@ -34,7 +41,9 @@ function ManagementSession({expire}:{expire:()=>void}){
   historySequence.current++;
   setLoading(true);setError('');
   try{
-   const response=await fetch('/api/user-management?'+new URLSearchParams({search,filter,page:String(page)}),{cache:'no-store'});
+   const response=search.trim()
+    ?await readManagement({action:'search',search,filter,page,expectedViewerId:viewer.current??undefined})
+    :await fetch('/api/user-management?'+new URLSearchParams({filter,page:String(page)}),{cache:'no-store'});
    if(denied(response))return;
    const body=await response.json() as Data&{error?:string};
    if(seq!==loadSequence.current)return;
@@ -57,7 +66,8 @@ function ManagementSession({expire}:{expire:()=>void}){
   const seq=++historySequence.current;
   setError('');
   try{
-   const r=await fetch('/api/user-management?'+new URLSearchParams({history:user.user_id,page:String(nextPage)}),{cache:'no-store'});
+   if(!viewer.current){expire();return;}
+   const r=await readManagement({action:'history',userId:user.user_id,page:nextPage,expectedViewerId:viewer.current});
    if(denied(r))return;
    const body=await r.json() as {viewerId:string;events:Event[];hasMore:boolean;error:string};
    if(seq!==historySequence.current)return;
