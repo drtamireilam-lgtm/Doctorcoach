@@ -4074,3 +4074,10 @@ A recovered form required effort re-entry. The server first matched a manual 101
 - Injected a reply missing pain 2 on set one after correcting set two from RPE 9 to 6 at 100 kg × 8, target 8. Both direct save and offline replay let the calculator suggest 105 kg for set three. Synthetic fault only. No live incident or stored data loss observed.
 - Check other sets in the same exercise, warmups and session pain on a one-revision reply. Allow first-target expansion on open rows and requested automatic load changes without pain. Keep the pending correction until a clean read confirms it. Both paths retained pain 2 and actual 6 with no suggestion and one write.
 - Five regressions failed on the parent. All 94 focused local checks passed with simulated storage and transport. See draft for store-backed CI. [Checklist](2026-12-06-final-launch-readiness.md) · [controlled pilot](doctorcoach-6-pilot-he.md). Physical phones, microphone and dedicated external test accounts unavailable. Signed-in acceptance needs a matching approved LAB build. Hold pilot expansion. No merge or deployment.
+
+## 2026-12-28 | Next-day pain and history
+
+[Fix and tests](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/7046da50590d1d177819845e54b5d16d55798c71) · [draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158) · [parent CI](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/52283259105). Seven workflows passed on 685c6adf. Main stayed at 748e9ff6, LAB v190 at 100% (b21c4716 including #140).
+
+- Injected partial 200 and 409 replies replaced local history, even on a conflicting pain score. No live loss observed. Check sets, counts, pain and feedback first. Accept later weight corrections and cardio-only sessions. All 18 failing cases retained history after the fix. All 35 local checks passed with simulated transport.
+- [Checklist](2026-12-06-final-launch-readiness.md) · [pilot](doctorcoach-6-pilot-he.md). Physical phones, microphone and dedicated provider accounts unavailable. Signed-in acceptance needs a matching approved LAB build. Hold expansion. No merge or deployment.
