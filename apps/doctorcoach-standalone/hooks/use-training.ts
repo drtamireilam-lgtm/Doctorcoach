@@ -144,9 +144,11 @@ function historyFinish(feed:TrainingFeed,prior:TrainingSession){
 }
 // An idempotent finish returns the first saved summary, even when a later
 // request supplied different feedback. Compare the normalized values.
+function sameFeedback(a:TrainingSession['finishFeedback'],b:TrainingSession['finishFeedback']){
+ return (a?.effort??null)===(b?.effort??null)&&(a?.note??'')===(b?.note??'');
+}
 function finishStatus(attempt:FinishAttempt,saved:TrainingSession){
- if(attempt.after!==saved.after||(attempt.feedback?.effort??null)!==(saved.finishFeedback?.effort??null)||
-    (attempt.feedback?.note??'')!==(saved.finishFeedback?.note??''))return 'different';
+ if(attempt.after!==saved.after||!sameFeedback(attempt.feedback,saved.finishFeedback))return 'different';
  return saved.version===attempt.version+1?'confirmed':'updated';
 }
 type ExerciseReviewReason='destination'|'loadStorage'|'trend'|'draft'|'unavailable'|'queued'|'pain';
@@ -1102,8 +1104,11 @@ export function useTraining() {
       saved=error.session;
     }
     const message='הדיווח לא אושר. בדקו את הערך השמור בהיסטוריית האימון.';
-    if(!session.finishedAt||saved?.id!==session.id||saved.status!=='completed'||saved.finishedAt!==session.finishedAt||
-       !Number.isInteger(saved.version)||saved.version<=session.version||
+    // A check-in replaces the entire history entry, even on a conflicting
+    // score. Only a later revision can also contain a separate set correction.
+    if(!session.finishedAt||!completeFinish(saved,session)||saved.finishedAt!==session.finishedAt||
+       saved.before!==session.before||saved.after!==session.after||!sameFeedback(session.finishFeedback,saved.finishFeedback)||
+       saved.plannedSets!==session.plannedSets||saved.completedSets!==session.completedSets||
        (saved.followup&&(saved.followup.day!==followupDay(session.finishedAt)||!isScore(saved.followup.pain)))){
       throw new ApiError(message,409);
     }

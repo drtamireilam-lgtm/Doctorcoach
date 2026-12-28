@@ -6,15 +6,15 @@ import ts from 'typescript';
 import * as workoutSync from '../lib/workout-sync.ts';
 import * as corrections from '../lib/completed-workout-corrections.ts';
 import {followupDay} from '../lib/workout-context.ts';
-import {defaultPrescription,isScore} from '../lib/training.ts';
+import {completion,defaultPrescription,isScore} from '../lib/training.ts';
 import * as responseHelpers from '../lib/api-response.ts';
 const source=ts.transpileModule(readFileSync(new URL('../hooks/use-training.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 function fixture(receipt=saved=>saved,checkinStatus=200){
  const states=[],exports={};let cursor=0,fail=false,calls=0;
- const item={...defaultPrescription('goblet'),occurrenceId:'slot',name:'Synthetic',results:[{done:true,amount:8,weight:20,actualRpe:7}]};
- const historical={id:'past',status:'completed',version:3,items:[item],startedAt:'2026-11-01T10:00:00Z',finishedAt:'2026-11-01T11:00:00Z',plannedSets:3,completedSets:1,before:0,after:0};
+ const item={...defaultPrescription('goblet'),sets:1,occurrenceId:'slot',name:'Synthetic',results:[{done:true,amount:8,weight:20,actualRpe:7}]};
+ const historical={id:'past',status:'completed',version:3,items:[item],startedAt:'2026-11-01T10:00:00Z',finishedAt:'2026-11-01T11:00:00Z',plannedSets:1,completedSets:1,before:0,after:0};
  const active={...historical,items:[{...item,sets:1}],plannedSets:1,id:'ongoing',status:'active',finishedAt:null};
- const modules={'../lib/workout-sync':workoutSync,'../lib/completed-workout-corrections':corrections,'react':{useState(v){const i=cursor++;if(!(i in states))states[i]=typeof v==='function'?v():v;return [states[i],v=>{states[i]=typeof v==='function'?v(states[i]):v;}];},useRef(v){const i=cursor++;return states[i]??(states[i]={current:v});},useCallback:fn=>fn,useEffect:()=>{}},'../lib/api-response':responseHelpers,'../lib/workout-context':{followupDay},'../lib/training':{isScore,workCompletion:items=>items.reduce((n,i)=>n+i.results.filter(s=>s.done).length,0)}};
+ const modules={'../lib/workout-sync':workoutSync,'../lib/completed-workout-corrections':corrections,'react':{useState(v){const i=cursor++;if(!(i in states))states[i]=typeof v==='function'?v():v;return [states[i],v=>{states[i]=typeof v==='function'?v(states[i]):v;}];},useRef(v){const i=cursor++;return states[i]??(states[i]={current:v});},useCallback:fn=>fn,useEffect:()=>{}},'../lib/api-response':responseHelpers,'../lib/workout-context':{followupDay},'../lib/training':{completion,isScore,workCompletion:items=>items.reduce((n,i)=>n+i.results.filter(s=>s.done).length,0)}};
  const fetch=async(url,options)=>{let body;
   if(url==='/api/training/bootstrap')body={program:{split:null,items:[],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},feed:{ownerId:'synthetic',active,history:[historical],stats:{total:1,week:1,sets:1}},logs:[],favorites:[]};
   else if(url==='/api/program')body={split:null,items:[],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}};
@@ -23,7 +23,7 @@ function fixture(receipt=saved=>saved,checkinStatus=200){
    assert.equal(payload.action,'followup');
    assert.equal(options.headers['X-DC-Training-Owner'],'synthetic');
    calls++;
-   const session=receipt({...historical,version:4,followup:{day:'2026-11-02',pain:payload.pain,recordedAt:'2026-11-02T09:00:00Z'}});
+   const session=receipt({...structuredClone(historical),version:4,followup:{day:'2026-11-02',pain:payload.pain,recordedAt:'2026-11-02T09:00:00Z'}});
    return Response.json({session},{status:checkinStatus});
   }
   else if(url==='/api/training')body={ownerId:'synthetic',active,history:[historical],stats:{total:1,week:1,sets:1}};
@@ -72,6 +72,7 @@ test('a later version changing another set still confirms the requested values i
  const f=fixture(saved=>{
   saved.version=6;
   saved.items[0].results[0].actualRpe=null;
+  saved.items[0].sets=saved.completedSets=saved.plannedSets=2;
   saved.items[0].results.push({done:true,weight:33,amount:8,actualRpe:9});
   return saved;
  });
@@ -108,5 +109,47 @@ test('a different current check-in is visible for review without confirming the 
  await f.render().refresh();
  assert.equal(await f.render().followup(f.historical,8),null);
  assert.equal(f.render().feed.history[0].followup.pain,3);
+ assert.equal(f.calls,1);
+});
+
+for(const status of [200,409]){
+ for(const [damage,change] of [
+  ['missing exercise',s=>{s.items=[];}],
+  ['missing set on later revision',s=>{s.version=6;s.items[0].results=[];}],
+  ['missing actual RPE',s=>{delete s.items[0].results[0].actualRpe;}],
+  ['replaced manual load',s=>{s.items[0].results[0].weight=25;}],
+  ['lost pain during set',s=>{delete s.items[0].results[0].painDuring;}],
+  ['lost post-workout pain',s=>{s.after=null;}],
+  ['missing feedback',s=>{delete s.finishFeedback;}],
+  ['wrong completed count',s=>{s.completedSets=0;}],
+  ['different check-in with partial workout',s=>{s.followup.pain=3;s.items=[];}],
+ ])test('next-day pain needs complete workout history on '+status+' / '+damage,async()=>{
+  const f=fixture(saved=>{change(saved);return saved;},status);
+  Object.assign(f.historical.items[0].results[0],{weightSource:'manual',painDuring:2});
+  f.historical.finishFeedback={effort:7,note:'Synthetic'};
+  await f.render().refresh();
+  assert.equal(await f.render().followup(f.historical,8),null);
+  assert.deepEqual(f.render().feed.history,[f.historical]);
+  assert.deepEqual(f.render().feed.active,f.active);
+  assert.equal(f.calls,1);
+ });
+}
+test('a later complete check-in can include a separate weight correction',async()=>{
+ const f=fixture(saved=>{saved.version=5;saved.items[0].results[0].weight=24;return saved;},409);
+ await f.render().refresh();
+ const result=await f.render().followup(f.historical,0);
+ assert.equal(result.followup.pain,0);
+ assert.equal(f.render().feed.history[0].items[0].results[0].weight,24);
+ assert.equal(f.calls,1);
+});
+test('a next-day check-in accepts a completed cardio workout without strength sets',async()=>{
+ const f=fixture();
+ f.historical.items=[{exerciseId:'walk',occurrenceId:'slot',cardio:{activityId:'walk'},sets:1,results:[],
+  cardioResult:{status:'completed',elapsedSeconds:600,metrics:{durationSeconds:600},metricSources:{durationSeconds:'manual'}}}];
+ f.historical.plannedSets=f.historical.completedSets=0;
+ await f.render().refresh();
+ const result=await f.render().followup(f.historical,0);
+ assert.equal(result.followup.pain,0);
+ assert.deepEqual(f.render().feed.history[0].items,f.historical.items);
  assert.equal(f.calls,1);
 });
