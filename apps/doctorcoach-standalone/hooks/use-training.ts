@@ -151,6 +151,30 @@ function finishStatus(attempt:FinishAttempt,saved:TrainingSession){
  if(attempt.after!==saved.after||!sameFeedback(attempt.feedback,saved.finishFeedback))return 'different';
  return saved.version===attempt.version+1?'confirmed':'updated';
 }
+function sameWorkoutSummary(prior:TrainingSession,saved:TrainingSession){
+ return !!prior.finishedAt&&saved.finishedAt===prior.finishedAt&&saved.startedAt===prior.startedAt&&
+  saved.before===prior.before&&saved.after===prior.after&&sameFeedback(prior.finishFeedback,saved.finishFeedback)&&
+  saved.plannedSets===prior.plannedSets&&saved.completedSets===prior.completedSets;
+}
+function confirmsHistoryCorrection(prior:TrainingSession,saved:TrainingSession,edit:CompletedSetCorrection){
+ if(!hasWorkoutRows(saved,prior)||saved.version<=edit.version||saved.version<prior.version||
+    !sameWorkoutSummary(prior,saved)||saved.completedSets!==completion(saved.items)||
+    !matchesCompletedSetCorrection(saved,edit))return false;
+ // A retry can return a later edit or check-in. A direct correction may
+ // only change the requested values and mark a changed weight as manual.
+ if(saved.version>edit.version+1)return true;
+ if(saved.followup?.day!==prior.followup?.day||saved.followup?.pain!==prior.followup?.pain||
+    saved.followup?.recordedAt!==prior.followup?.recordedAt)return false;
+ const items=prior.items.map(item=>{
+  if(item.occurrenceId!==edit.occurrenceId||item.exerciseId!==edit.exerciseId)return item;
+  const results=item.results.slice(),row=results[edit.setIndex];
+  if(!row?.done)return item;
+  results[edit.setIndex]={...row,amount:edit.amount,weight:edit.weight,actualRpe:edit.actualRpe,
+   weightSource:row.weight===edit.weight?row.weightSource:'manual'};
+  return {...item,results};
+ });
+ return sameWorkoutSets({...prior,items},saved);
+}
 type ExerciseReviewReason='destination'|'loadStorage'|'trend'|'draft'|'unavailable'|'queued'|'pain';
 type DraftRevision=Pick<CachedSetDraft,'key'|'revision'>;
 function sessionDraftMode(ownerId:string,session:TrainingSession,record:CachedSetDraft){
@@ -1082,10 +1106,17 @@ export function useTraining() {
     },()=>{otherTabBusy();return false;});}catch{setNotice('לא ניתן למחוק כרגע את העריכה שבמכשיר. נסו שוב.');return false;}finally{lock.current=false;setBusy(false);}
   };
   const correctCompletedSet=async(payload:CompletedSetCorrection,onError?:(error:Error)=>void)=>mutate(async()=>{
-    const saved=await write<TrainingSession>('/api/training/corrections','PATCH',payload);
-    // A replay returns the latest workout. An unrelated edit may advance the
-    // version, but a superseded set must leave the draft open for review.
-    if(!Number.isInteger(saved.version)||saved.version<=payload.version||!matchesCompletedSetCorrection(saved,payload)){
+    const prior=feed.history.find(row=>row.id===payload.sessionId);
+    let saved:TrainingSession;
+    try {
+      saved=await write<TrainingSession>('/api/training/corrections','PATCH',payload);
+    } catch(error) {
+      // mutate would otherwise install a session attached to a rejected correction.
+      if(error instanceof ApiError&&error.session)throw new ApiError(error.message,error.status);
+      throw error;
+    }
+    if(!prior||!confirmsHistoryCorrection(prior,saved,payload)||
+       saved.version<(currentServer.current.closed?.get(payload.sessionId)??0)){
       throw new ApiError('לא ניתן לאשר את התיקון. טענו מחדש את האימון ובדקו את הסט.',409);
     }
     syncSession(saved);return saved;
@@ -1106,9 +1137,8 @@ export function useTraining() {
     const message='הדיווח לא אושר. בדקו את הערך השמור בהיסטוריית האימון.';
     // A check-in replaces the entire history entry, even on a conflicting
     // score. Only a later revision can also contain a separate set correction.
-    if(!session.finishedAt||!completeFinish(saved,session)||saved.finishedAt!==session.finishedAt||
-       saved.before!==session.before||saved.after!==session.after||!sameFeedback(session.finishFeedback,saved.finishFeedback)||
-       saved.plannedSets!==session.plannedSets||saved.completedSets!==session.completedSets||
+    if(!session.finishedAt||!completeFinish(saved,session)||!sameWorkoutSummary(session,saved)||
+       saved.version<(currentServer.current.closed?.get(session.id)??0)||
        (saved.followup&&(saved.followup.day!==followupDay(session.finishedAt)||!isScore(saved.followup.pain)))){
       throw new ApiError(message,409);
     }
