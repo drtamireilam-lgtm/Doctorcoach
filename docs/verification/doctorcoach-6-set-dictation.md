@@ -1,0 +1,22 @@
+# DoctorCoach 6.0 | Voice reports during a workout
+
+## 28 December 2026 | Repetitions followed by a personal effort report
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/ea0dbce309362ceca57f3a3e1e91f2278ca2346d) · [Draft #158 and CI](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks) · [Parent checks](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/52369170629)
+
+Cloudflare reported isolated LAB v190 at 100% (b21c4716, including #140). Main was at 748e9ff6. All seven workflows passed on the previous candidate 76990905.
+
+### Reproduction
+
+In a repetition exercise, the previous parser rejected both “100 קילו ל-8, יצא לי RPE 6” and “100 kg for 8, my RPE was 6”. Adding “חזרות” or “reps” after 8 made the same reports work. All three new regression cases failed on the parent. The short count rule now accepts the same personal report cues as the multiplication form. It leaves the entire effort clause in place for validation.
+
+### Synthetic checks
+
+From apps/doctorcoach-standalone, `node --test tests/set-dictation.test.mjs tests/smart-sync-16.test.mjs` passed 180 tests. After adding reserve and ambiguity assertions, all 91 dictation tests passed.
+
+- With a target of RPE 8 and eight repetitions at 100 kg, actual RPE 6 suggested 105 kg. A correction to RPE 9 suggested 97.5 kg. RIR 2 gave RPE 8 and 100 kg. These examples use no plate rounding. A manual 101.25 kg stayed unchanged throughout.
+- Both languages covered spoken numbers split across transcript segments and an explicit reserve count. An incomplete report, a goal, conflicting scores, extra pain data, missing mass units, fractional repetitions and the same short form in timed exercises remained blocked.
+
+### Acceptance still open
+
+These were synthetic transcripts. No physical iPhone or Android, live microphone or dedicated external-provider account was available. On a matching approved LAB build, check HE and EN recognition with a pause before the score, correct it by hand, deny microphone access and complete the same set manually. Confirm the saved effort and manual next weight after reopening history. The deployed v190 baseline does not include this change.
