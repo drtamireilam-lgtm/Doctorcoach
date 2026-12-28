@@ -35,10 +35,6 @@ const multiplier='(?:\\s*[x×]\\s*|\\s+(?:times|כפול)\\s+)';
 const beforeEffort='(?=\\s*(?:[,;@]\\s*|(?:at(?:\\s+an)?|ב)\\s+)?(?:'+effort+'))';
 const product='('+mass+')'+multiplier+'('+num+')(?:\\s*(?:'+repetitions+'))?';
 const setProduct=new RegExp(product+beforeEffort,'giu');
-// In rep mode, "100 kg for 8 at RPE 6" and "100 קילו ל-8 ב-RPE 6"
-// identify the count between an explicit mass and a labelled rating.
-// Leave the rating intact for the ordinary correction and scale checks.
-const shortCount=new RegExp(String.raw`(${mass})\s+(?:for\s+|ל(?:[-־]|\s+)?)(${num})(?=\s+(?:at\s+(?:an\s+)?|ב\s+|@\s*)(?:${acronym}))`,'giu');
 // A personal report can start with a pronoun or verb instead of the label.
 // Preserve its separator for the reserve check. The full clause must still
 // match a rating or reserve below, including the scale for plain effort.
@@ -51,6 +47,11 @@ const pastReport=String.raw`(?:(?:and\s+)?(?:(?:it|that)\s+was|I\s+was\s+at)(?:\
 const afterSetReport=new RegExp('^'+reportBreak+pastReport+'$','iu');
 const startsWithRating=new RegExp('^(?:'+acronym+')','iu');
 const beforeReport=String.raw`(?=${reportBreak}(?:${englishReport}|${hebrewReport}|${pastReport}(?:${acronym})))`;
+// In rep mode, infer "reps" after a mass only when a direct rating
+// or a personal report follows. Leave the entire report for validation.
+const shortPrefix=String.raw`(${mass})\s+(?:for\s+|ל(?:[-־]|\s+)?)(${num})`;
+const directRating=String.raw`(?=\s+(?:at\s+(?:an\s+)?|ב\s+|@\s*)(?:${acronym}))`;
+const shortCount=new RegExp(shortPrefix+'(?:'+directRating+'|'+beforeReport+')','giu');
 const reportedProduct=new RegExp(product+beforeReport,'giu');
 // Separate Hebrew prefixes like ל-8 and ב-80 for the field-order check.
 // Do not consume a separate minus sign, e.g. ב -80.

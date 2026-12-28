@@ -1000,6 +1000,8 @@ test('short set reports cannot infer time, sets, unlabeled effort, a goal or ano
 });
 
 for(const [lang,performed,correction,reserve] of [
+ ['HE short count','מאה קילו לשמונה, יצא לי אר פי אי','100 קילו ל-8, הייתי ב־RPE 9','100 קילו ל־8, זה היה RIR 2'],
+ ['EN short count','one hundred kilos for eight, my RPE was','100 kg for 8. I was at RPE 9','100 kg for 8, it was an RIR of 2'],
  ['HE first person','עשיתי מאה קילו לשמונה חזרות, הייתי באר פי אי','100 קילו כפול 8 והייתי ב־RPE של 9','8 חזרות עם 100 קילו, הייתי על RIR 2'],
  ['EN first person','I did one hundred kilos for eight reps, I was at RPE','100 kg × 8 and I was at an RPE of 9','8 reps with 100 kg. I was at an RIR of 2'],
  ['HE','עשיתי מאה קילו לשמונה חזרות, זה היה אר פי אי','100 קילו כפול 8 וזה יצא RPE של 9','8 חזרות עם 100 קילו, זה היה RIR 2'],
@@ -1022,6 +1024,23 @@ for(const [lang,performed,correction,reserve] of [
   }
  });
 }
+test('a personal report after a short count still requires rep mode and one unambiguous result',()=>{
+ for(const text of ['100 kg for 8, I had two in reserve','100 קילו לשמונה, נשארו לי שתי חזרות ברזרבה']){
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:8}},text);
+ }
+ for(const text of ['100 kg for 8, my RPE was 6','100 קילו ל-8, יצא לי RPE 6']){
+  for(const unit of ['seconds','minutes'])assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+  assert.deepEqual(parseSetDictation(text,{...opts,requireMassUnit:true}),{ok:true,values:{weight:100,amount:8,actualRpe:6}},text);
+ }
+ for(const text of [
+  '100 kg for 8, my target RPE was 8','100 קילו ל-8, יצא לי יעד RPE 8',
+  '100 kg for 8, I had 2 reps left','100 kg for 8, my effort was 6',
+  '100 kg for 8, my RPE was 6 pain 2','100 קילו ל-8, יצא לי RPE 6 RIR 2',
+  'weight 100 for 8, my RPE was 6','100 קילו ל -8, יצא לי RPE 6',
+  '100 kg for 8, it was 6','100 קילו ל-8, יצא לי 6',
+  '100 kg for 8.5, my RPE was 6','100 קילו ל-8 סטים, יצא לי RPE 6'
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
 test('past-tense rating requires a completed load and count, one explicit label and no conflicting details',()=>{
  for(const text of [
   'I was at RPE 6 100 kg 8 reps','100 קילו הייתי ב-RPE 6 8 חזרות',
