@@ -357,6 +357,19 @@ export function matchQueuedSet(q:QueuedSet,owner:string,session:TrainingSession|
     same({...q.base,targetRpe:current.targetRpe},current))return 'pending';
  return 'conflict';
 }
+// A later read can include the saved RPE correction and a subsequent manual
+// selection of the same weight. Use this only for local cleanup. PATCH
+// responses and proof for calculating another load still require exact matches.
+function matchStoredSet(q:QueuedSet,owner:string,session:TrainingSession|null):QueueMatch{
+ const match=matchQueuedSet(q,owner,session);
+ if(match!=='conflict'||!session||(session.status!=='active'&&session.status!=='completed'))return match;
+ const current=serverSetForQueue(q,owner,session)?.fields;
+ if(current?.weightSource!=='manual'||current.weight==null||!Number.isSafeInteger(session.version)||
+    q.baseVersion===undefined||!Number.isSafeInteger(q.baseVersion)||q.baseVersion<1||session.version-q.baseVersion<2)return match;
+ const {actualRpe}=q.desired;
+ if(!q.base.done||actualRpe==null||q.base.actualRpe===actualRpe||!same({...q.base,actualRpe},q.desired))return match;
+ return same({...q.desired,weightSource:'manual'},current)?'acknowledged':match;
+}
 // The intent belongs to the revision at reconnect. PATCH always uses the latest
 // confirmed revision, even when earlier sets in this replay advanced it.
 export function queuedSetPayload(q:QueuedSet,session:TrainingSession,allowCalculation=false,baseVersion=session.version){
@@ -414,7 +427,7 @@ export function queuedLoadStep(owner:string,session:TrainingSession,entries:read
 // Check each remaining edit against the state its predecessor
 // would leave. Never use this projection to authorize a write or a load.
 export function localQueueMatch(q:QueuedSet,owner:string,session:TrainingSession|null,entries:readonly QueuedSet[]):QueueMatch{
- const direct=matchQueuedSet(q,owner,session);
+ const direct=matchStoredSet(q,owner,session);
  if(direct!=='conflict'||!session||session.status!=='active'||session.planMode==='coached'||
     !serverSetForQueue(q,owner,session)||!q.desired.done||q.base.done||q.base.targetRpe!==null)return direct;
  const prior=q.predecessor;
@@ -683,7 +696,8 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
   const candidate=q.sessionId===session?.id?session:completed.get(q.sessionId)??null;
   // Closed workouts can acknowledge a lost write, but only from a complete snapshot.
   const match=candidate&&candidate!==session&&!hasWorkoutRows(candidate)?'conflict':
-   matchQueuedSet(q,owner,candidate,candidate===session?established.get(q.occurrenceId):undefined);
+   candidate===session&&session!==active?matchQueuedSet(q,owner,candidate,established.get(q.occurrenceId)):
+   matchStoredSet(q,owner,candidate);
   if(match==='conflict'){remaining.push(q);conflicts.push(q);continue;}
   try{
    if(match==='pending'){

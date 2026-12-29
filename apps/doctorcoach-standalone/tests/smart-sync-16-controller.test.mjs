@@ -4246,3 +4246,29 @@ test('two interrupted replays keep a pain report visible through undo, finish an
  assert.deepEqual([row.painDuring,row.weight,row.weightSource,row.actualRpe],[4,36.125,'manual',7.5]);
  assert.equal(s.state.writes,6);
 });
+
+test('reload clears a lost RPE correction after a second device chooses the same weight manually',async t=>{
+ const s=await server(t),storage=device(),render=mount(s,storage);
+ await render().refresh();
+ await render().patch({...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5});
+ const second={...action(1,105),actualRpe:6,weightSource:'automatic'};
+ await render().patch(second);
+ await render().patch({...action(2,96.375),done:false,actualRpe:null});
+ s.state.loseResponse=true;
+ await render().patch({...second,actualRpe:9,autoNextLoad:true,step:0});
+ assert.equal(storage.records.size,1);
+ const committed=(await s.f.training.feed(client.userId)).active;
+ assert.equal(committed.items[0].results[1].weightSource,'automatic');
+ assert.equal(committed.items[0].results[1].actualRpe,9);
+ await s.f.training.patch(client.userId,{...action(1,105),actualRpe:9,id:committed.id,version:committed.version});
+ const writes=s.state.writes;
+ const restored=mount(s,storage);
+ assert.equal(await restored().refresh(),true);
+ assert.equal(restored().syncIssue,false);
+ assert.equal(storage.records.size,0);
+ assert.equal(s.state.writes,writes);
+ const current=restored().feed.active;
+ assert.equal(current.completedSets,2);
+ const [,edited,next]=current.items[0].results;
+ assert.deepEqual([edited.actualRpe,edited.weight,edited.weightSource,next.weight,next.weightSource],[9,105,'manual',96.375,'manual']);
+});

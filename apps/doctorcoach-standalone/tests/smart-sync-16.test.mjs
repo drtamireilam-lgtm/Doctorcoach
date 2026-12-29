@@ -1891,3 +1891,50 @@ for(const scenario of ['pending undo','prescribed undo','earlier undo']){
   assert.equal(server.completedSets,3);
  });
 }
+
+
+for(const weightSource of ['automatic',undefined])for(const closed of [false,true]){
+ test('a lost RPE correction followed by a matching manual choice clears once, '+(weightSource??'planned')+', closed='+closed,async()=>{
+  const base={...session,completedSets:1,items:[{...item,targetRpe:8,results:[
+   {done:true,amount:8,weight:100,weightSource,actualRpe:6},
+   {done:false,amount:8,weight:96.375,weightSource:'manual',actualRpe:null},item.results[2]
+  ]}]};
+  const edit=action(0,{weight:100,weightSource,actualRpe:9,targetRpe:8,autoNextLoad:true,step:0});
+  const entry=prepareQueuedSet('owner',base,edit);
+  let writes=0,acks=0,calculation;
+  const lost=await reconcileWorkoutQueue('owner',base,[],[entry],async p=>{
+   writes++;
+   calculation=p.autoNextLoad;
+   throw Error('lost response');
+  },async()=>{acks++;return true;});
+  assert.equal(calculation,false);
+  assert.deepEqual(lost.remaining,[entry]);
+  const corrected=apply(base,edit);
+  const manual=apply(corrected,{...edit,weightSource:'manual'});
+  const current=closed?{...manual,status:'completed',version:manual.version+1}:manual;
+  const retry=async(snapshot,record=entry,owner='owner')=>reconcileWorkoutQueue(owner,
+   closed?null:snapshot,closed?[snapshot]:[],[record],async()=>{writes++;throw Error('duplicate');},async()=>{acks++;return true;});
+  // Require the same owner, revision evidence and all reported values.
+  for(const patch of [{weight:99},{actualRpe:8},{amount:7},{painDuring:3},{done:false}]){
+   const changed=structuredClone(current);
+   Object.assign(changed.items[0].results[0],patch);
+   assert.deepEqual((await retry(changed)).conflicts,[entry]);
+  }
+  assert.deepEqual((await retry(current,entry,'other')).conflicts,[entry]);
+  for(const baseVersion of [undefined,0,current.version-1,current.version,current.version+1]){
+   const stale={...entry,baseVersion};
+   assert.deepEqual((await retry(current,stale)).conflicts,[stale]);
+  }
+  const otherEdit={...entry,base:{...entry.base,weight:98}};
+  assert.deepEqual((await retry(current,otherEdit)).conflicts,[otherEdit]);
+  assert.equal(acks,0);
+  assert.equal(matchQueuedSet(entry,'owner',current),'conflict');
+  assert.equal(localQueueMatch(entry,'owner',current,[entry]),'acknowledged');
+  const result=await retry(current);
+  assert.deepEqual(result.acknowledged,[entry]);
+  assert.deepEqual(result.remaining,[]);
+  assert.deepEqual(result.conflicts,[]);
+  assert.deepEqual([writes,acks],[1,1]);
+  assert.deepEqual(current.items[0].results.slice(0,2).map(r=>[r.actualRpe,r.weight,r.weightSource]),[[9,100,'manual'],[null,96.375,'manual']]);
+ });
+}
