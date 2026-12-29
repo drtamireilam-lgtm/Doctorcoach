@@ -925,7 +925,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  // Only an empty, visible form can opt into ordinary startup on reload.
  // A missing pagehide or unavailable tab storage must not select another
  // tab's account. Never store the address, even for one navigation.
- function navigationNeedsFreshEntry(){
+ function freshEntryReason(){
   const key='dc-empty-signin-v1';
   let empty=false;
   try{
@@ -977,10 +977,11 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   // Back/Forward can rebuild an older form before the browser restores
   // its fields. The empty flag belongs to the page just left, which may
   // be a different sign-in entry. Only trust it on a direct reload.
-  return navigation?.type==='back_forward'||(!empty&&navigation?.type==='reload');
+  if(navigation?.type==='back_forward')return 'history';
+  return !empty&&navigation?.type==='reload'?'reload':null;
  }
  function initializeSignIn(){
-  const freshEntry=navigationNeedsFreshEntry();
+  const freshEntry=freshEntryReason();
   const issue=new URLSearchParams(location.search).get('oauth_error');
   // After email verification retires the provider cookie, the callback
   // has no locale. Restore only this tab's language, never its old destination.
@@ -1013,7 +1014,9 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    incoming='';
   }
   if(freshEntry&&!issue&&!incoming&&!recovering()&&new URLSearchParams(location.search).get('panel')!=='1'){
-   showFreshSignIn();
+   // A rebuilt form may predate the code sent from another history entry.
+   // Preserve the tab marker for Forward without reading that code here.
+   showFreshSignIn(freshEntry==='history'&&!!readResumeId());
    return;
   }
   if(issue)void work(()=>resumeCode(issue==='cancelled'?oauthLabels.cancelled:oauthLabels.failed));

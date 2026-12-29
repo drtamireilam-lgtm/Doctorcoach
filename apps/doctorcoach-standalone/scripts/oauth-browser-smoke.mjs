@@ -238,7 +238,7 @@ try{
   page.off('request',record);
  }
  checks.push('HE/EN browser reload after simulated silent autofill avoids shared account and code reads');
- for(const lang of ['he','en']){
+ for(const lang of ['he','en'])for(const withCode of [false,true]){
   const url=origin+'/auth/signin?lang='+lang;
   const visit=async returnTo=>{
    const pending=page.waitForResponse(origin+'/auth/pending',{timeout:5000});
@@ -248,8 +248,19 @@ try{
   await visit('/#program');
   const email='local-history@example.test';
   await page.locator('[name=email]').evaluate((field,value)=>{field.value=value;},email);
-  // Leave a different empty sign-in form immediately before going Back.
+  // Traverse from both an empty form and one with an active code.
   await visit('/#care');
+  const resumeId='a'.repeat(64),later='later@example.test',reads=[];
+  if(withCode){
+   await page.route('**/auth/send',route=>route.fulfill({json:{sent:true,resumeId,challengeContext:'later'}}));
+   await page.locator('[name=email]').fill(later);
+   await page.locator('#send-code').click();
+   await page.locator('#code-form button:enabled').first().waitFor();
+   await page.route('**/auth/pending',route=>{
+    reads.push(route.request().postDataJSON());
+    return route.fulfill({json:{pending:true,resumeId,email:later,challengeContext:'confirmed',resendAt:0}});
+   });
+  }
   const paths=[];
   const record=request=>{
    if(request.method()==='POST')paths.push(new URL(request.url()).pathname);
@@ -264,9 +275,23 @@ try{
   assert.ok(!decodeURIComponent(destination.href).includes(email));
   assert.deepEqual(paths,['/auth/providers']);
   assert.ok(await page.locator('[name=email]').isVisible());
+  if(withCode){
+   assert.equal(destination.searchParams.get('entry'),'1');
+   assert.ok(!destination.href.includes(resumeId));
+   paths.length=0;
+   await page.goForward();
+   await page.locator('[name=code]').waitFor({timeout:5000});
+   assert.equal(new URL(page.url()).searchParams.get('return_to'),'/#care');
+   assert.equal(await page.locator('[name=code]').inputValue(),'');
+   assert.deepEqual(paths.sort(),['/auth/pending','/auth/providers']);
+   assert.deepEqual(reads,[{resumeId}]);
+   await page.unroute('**/auth/send');
+   await page.unroute('**/auth/pending');
+   await page.evaluate(()=>sessionStorage.removeItem('dc-email-resume-v1'));
+  }
   page.off('request',record);
  }
- checks.push('HE/EN browser history after silent autofill ignores a different empty sign-in form');
+ checks.push('HE/EN browser history isolates the older form and resumes a newer request on Forward without resending');
  // Exercise the real DOM with simulated lifecycle events. Chrome may
  // evict a no-store page instead of putting it into the back/forward cache.
  for(const lang of ['he','en']){

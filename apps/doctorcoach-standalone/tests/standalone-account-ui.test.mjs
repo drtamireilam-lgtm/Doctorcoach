@@ -2389,3 +2389,38 @@ for(const english of [false,true])test('an explicit new code leaves entry-only m
  assert.deepEqual(next.calls.filter(([p])=>p!=='/auth/providers'),[['/auth/pending',{resumeId}]]);
  assert.equal(next.nodes.get('code-form').hidden,false);
 });
+
+for(const english of [false,true])test('Back to a reconstructed email form preserves the newer code for Forward '+(english?'EN':'HE'),async()=>{
+ const storage=new Map(),sessionStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+ const globals={sessionStorage},resumeId='b'.repeat(64),email='later@example.test';
+ const old=await ui({english,globals,search:'?return_to=%2F%23program'});
+ old.nodes.get('email-form').fields.email.value='previous@example.test';
+ const current=await ui({english,globals,search:'?return_to=%2F%23care',responses:{
+  '/auth/send':{sent:true,resumeId,challengeContext:'later'}
+ }});
+ current.nodes.get('email-form').fields.email.value=email;
+ await current.event('email-form','submit');
+ const key='dc-email-resume-v1';
+ assert.equal(storage.get(key),resumeId);
+ const historyGlobals={sessionStorage,performance:{now:()=>1000,getEntriesByType:()=>[{type:'back_forward'}]}};
+ const back=await ui({english,globals:historyGlobals,search:old.location.search});
+ assert.deepEqual(back.calls.map(([path])=>path),['/auth/providers']);
+ assert.deepEqual(back.redirects,[]);
+ assert.equal(back.nodes.get('email-form').hidden,false);
+ assert.equal(back.nodes.get('code-form').hidden,true);
+ assert.equal(storage.get(key),resumeId,'Back must retain the newer marker');
+ const language=new URL(back.nodes.get('signin-language').href).search;
+ for(const search of [back.location.search,language]){
+  assert.ok(!search.includes(resumeId)&&!decodeURIComponent(search).includes('@'));
+ }
+ const switched=await ui({english:!english,globals,search:language});
+ assert.deepEqual(switched.calls.map(([path])=>path),['/auth/providers']);
+ assert.equal(switched.nodes.get('email-form').hidden,false);
+ const forward=await ui({english,globals:historyGlobals,search:current.location.search,responses:{
+  '/auth/pending':{pending:true,resumeId,email,challengeContext:'confirmed',resendAt:0}
+ }});
+ assert.deepEqual(forward.calls.filter(([path])=>path!=='/auth/providers'),[['/auth/pending',{resumeId}]]);
+ assert.equal(forward.nodes.get('code-form').hidden,false);
+ assert.equal(forward.nodes.get('code-form').fields.code.value,'');
+ assert.deepEqual(forward.redirects,[]);
+});
