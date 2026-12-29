@@ -4139,3 +4139,58 @@ test('a follow-up conflict still shows a verified correction without claiming th
  assert.deepEqual([...view().feed.history],[corrected]);
  assert.equal(view().feed.stats.total,1);
 });
+
+for(const scenario of ['wrong workout','same version','missing result','stale suggestion','wrong origin','changed RPE','changed target','other manual weight','unexpected finish','recorded effort','valid','rounded','concurrent edit']){
+ test('explicit next load confirmation checks '+scenario,async()=>{
+  const item={...training.defaultPrescription('bench'),name:'Synthetic',occurrenceId:'slot',sets:2,reps:8,targetRpe:8,
+   results:[{done:true,weight:101,amount:8,weightSource:'manual',actualRpe:6},
+    {done:false,weight:95,amount:8,weightSource:'automatic',actualRpe:scenario==='recorded effort'?7:null}]};
+  const other=structuredClone(item);
+  other.occurrenceId='second';
+  Object.assign(other.results[1],{weight:96.375,weightSource:'manual',actualRpe:null});
+  const active={id:randomUUID(),planMode:'self',status:'active',version:4,items:[other,item],plannedSets:4,completedSets:2,
+   startedAt:'2026-12-01T10:00:00Z',finishedAt:null,before:0,after:null};
+  const step=scenario==='rounded'?2.5:0;
+  const reply=structuredClone(active);
+  reply.version++;
+  const [sibling,selected]=reply.items;
+  const suggestion=nextSetLoad(item,0,active,step);
+  if(scenario!=='recorded effort')assert.equal(suggestion.weight,step===0?106.05:105);
+  Object.assign(selected.results[1],{weight:suggestion.weight??105,actualRpe:null});
+  if(scenario==='wrong workout')reply.id=randomUUID();
+  if(scenario==='same version')reply.version--;
+  if(scenario==='missing result')selected.results.pop();
+  if(scenario==='stale suggestion')selected.results[1].weight=95;
+  if(scenario==='wrong origin')selected.results[1].weightSource='manual';
+  if(scenario==='changed RPE')selected.results[0].actualRpe=9;
+  if(scenario==='changed target')selected.targetRpe=7;
+  if(scenario==='other manual weight')sibling.results[1].weight=105;
+  if(scenario==='unexpected finish')reply.status='completed';
+  const conflict=scenario==='concurrent edit';
+  if(conflict)Object.assign(selected.results[1],{weight:98.125,weightSource:'manual'});
+  const valid=scenario==='valid'||scenario==='rounded';
+  let writes=0,confirmed=active;
+  const view=mount({fetch:async(url,init)=>{
+   if(url==='/api/training/bootstrap')return Response.json({
+    program:{items:active.items,split:null,access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},
+    feed:{ownerId:'owner',active:confirmed,history:[],stats:{sets:0,week:0,total:0}},logs:[],favorites:[]});
+   assert.equal(init.method,'PATCH');
+   writes++;
+   return Response.json({session:reply},{status:conflict?409:200});
+  }},device());
+  assert.equal(await view().refresh(),true);
+  const saved=await view().patch({action:'nextLoad',exerciseId:'bench',occurrenceId:'slot',setIndex:0,step});
+  assert.equal(writes,1);
+  assert.deepEqual(view().feed.active,valid||conflict?reply:active);
+  assert.equal(view().feed.history.length,0);
+  assert.deepEqual(saved,valid?reply:null);
+  if(!valid&&!conflict)assert.match(view().notice,/לא התקבל אישור/);
+  if(scenario==='stale suggestion'){
+   confirmed=structuredClone(reply);
+   confirmed.items[1].results[1].weight=suggestion.weight;
+   assert.equal(await view().refresh(),true);
+   assert.deepEqual(view().feed.active,confirmed);
+   assert.equal(writes,1);
+  }
+ });
+}

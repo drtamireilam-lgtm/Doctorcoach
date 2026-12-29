@@ -1,4 +1,4 @@
-import {automaticLoadAfterEdit} from './set-load.ts';
+import {automaticLoadAfterEdit,nextSetLoad} from './set-load.ts';
 import {unitMax,isRecord,completion,trendSourceForCorrection,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
 import {cachedSetKey,setDraftFields,sameDraftFields,type SetDraftContext,type SetDraftFields} from './workout-drafts.ts';
 // Keep the queue check, HTTP write and acknowledgement together across tabs.
@@ -631,6 +631,20 @@ function sameExerciseReports(previous:TrainingSession,item:SessionExercise,saved
 export function sameWorkoutSets(previous:TrainingSession,saved:TrainingSession){
  return previous.items.length===saved.items.length&&previous.items.every((item,i)=>
   !!saved.items[i]&&sameExerciseReports(previous,item,saved,saved.items[i]));
+}
+// Applying a suggestion explicitly changes just the next row. Calculate it
+// from the confirmed performance, never from fields supplied by the reply.
+export function confirmsNextLoad(previous:TrainingSession,saved:TrainingSession,item:SessionExercise,index:number,step:unknown){
+ if(typeof step!=='number'||!Number.isInteger(index)||!previous.items.includes(item)||
+    !hasWorkoutRows(saved,previous)||saved.status!=='active'||saved.version!==previous.version+1||
+    saved.before!==previous.before||saved.after!==previous.after||saved.startedAt!==previous.startedAt||
+    saved.finishedAt!==null||saved.completedSets!==previous.completedSets||saved.plannedSets!==previous.plannedSets)return false;
+ const {weight}=nextSetLoad(item,index,previous,step);
+ if(weight===null)return false;
+ const results=item.results.slice();
+ results[index+1]={...results[index+1],weight,weightSource:'automatic',actualRpe:null};
+ const items=previous.items.map(row=>row===item?{...row,results}:row);
+ return sameWorkoutSets({...previous,items},saved);
 }
 // A fresh tab has no previous workout to compare with history. Never use
 // array order to decide which copy can retire an offline report.

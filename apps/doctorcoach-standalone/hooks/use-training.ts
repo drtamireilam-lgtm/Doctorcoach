@@ -1,5 +1,5 @@
 'use client';
-import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,preservesSetReports,indexWorkoutHistory,hasWorkoutRows,sameWorkoutSets,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
+import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,preservesSetReports,indexWorkoutHistory,hasWorkoutRows,sameWorkoutSets,confirmsNextLoad,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
 import {queueWorkoutSet,queuedWorkoutSets,acknowledgeQueuedSet} from '../lib/workout-sync-cache';
 import {matchesCompletedSetCorrection,type CompletedSetCorrection} from '../lib/completed-workout-corrections';
 import {affectsNextLoadPreview,cachedSetKey,draftRecovery,sameDraftFields,recoveredSetFields,makeWorkoutDraft,type IncompleteEffort,type SetDraftReview,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
@@ -1041,6 +1041,9 @@ export function useTraining() {
         throw error;
       });
       const receipt=result.session;
+      if(action.action==='nextLoad'&&(!affected||!confirmsNextLoad(session,receipt,affected,Number(action.setIndex),action.step))){
+        throw unconfirmedWorkout();
+      }
       if(expected||closing){
         const status=expected?'active':action.action==='cancel'?'cancelled':'completed';
         const valid=status==='completed'?completeFinish(receipt,session):
