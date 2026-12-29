@@ -3565,7 +3565,19 @@ for(const variant of ['truncated','omitted']){
  });
 }
 
-for(const variant of ['missing weight','lost completion','truncated sets','duplicate','still active','stale version','new workout',
+// The same malformed summary can arrive directly or after a lost response.
+const invalidFinishSummaries=new Map([
+ ['missing finish time',row=>{delete row.finishedAt;}],
+ ['invalid finish time',row=>{row.finishedAt='invalid';}],
+ ['finish before start',row=>{row.finishedAt=new Date(Date.parse(row.startedAt)-1000).toISOString();}],
+ ['changed start',row=>{row.startedAt=new Date(Date.parse(row.startedAt)-1000).toISOString();}],
+ ['changed initial pain',row=>{row.before=5;}],
+ ['missing final pain',row=>{row.after=null;}],
+ ['wrong planned count',row=>{row.plannedSets++;}],
+ ['later partial summary',row=>{row.version++;row.finishedAt=null;}]
+]);
+
+for(const variant of [...invalidFinishSummaries.keys(),'missing weight','lost completion','truncated sets','duplicate','still active','stale version','new workout',
  'lost actual effort','changed target','lost manual choice','changed reps','changed weight','lost pain','moved completion','other occurrence']){
  test('lost finish only confirms one complete history receipt: '+variant,async t=>{
   const s=await server(t),send=s.fetch;
@@ -3574,6 +3586,7 @@ for(const variant of ['missing weight','lost completion','truncated sets','dupli
    const response=await send(url,init);
    if(!damaged||url!=='/api/training/bootstrap')return response;
    const data=await response.json(),feed=data.feed,row=feed.history[0];
+   invalidFinishSummaries.get(variant)?.(row);
    if(variant==='missing weight')delete row.items[0].results[0].weight;
    const item=row.items[0],set=item.results[0];
    if(variant==='lost completion')set.done=false;
@@ -3622,7 +3635,7 @@ for(const variant of ['missing weight','lost completion','truncated sets','dupli
  });
 }
 
-for(const variant of ['missing completion','changed actual RPE','missing manual choice']){
+for(const variant of [...invalidFinishSummaries.keys(),'missing completion','changed actual RPE','missing manual choice']){
  test('direct finish checks the saved set even when the total matches: '+variant,async t=>{
   const s=await server(t),send=s.fetch;
   s.fetch=async(url,init)=>{
@@ -3630,6 +3643,7 @@ for(const variant of ['missing completion','changed actual RPE','missing manual 
    if(init.method!=='PATCH'||JSON.parse(init.body).action!=='finish')return response;
    const data=await response.json();
    const set=data.session.items[0].results[0];
+   invalidFinishSummaries.get(variant)?.(data.session);
    if(variant==='missing completion')set.done=false;
    if(variant==='changed actual RPE')set.actualRpe=8;
    if(variant==='missing manual choice')delete set.weightSource;

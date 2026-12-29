@@ -129,6 +129,15 @@ type FinishAttempt={ownerId:string;id:string;version:number;after:number;feedbac
 function completeFinish(saved:TrainingSession,prior:TrainingSession){
  return saved?.id===prior.id&&saved.status==='completed'&&saved.version>prior.version&&
   hasWorkoutRows(saved,prior)&&saved.completedSets===completion(saved.items)&&
+  // A lost response and a direct finish need the same evidence. Even a
+  // later edit cannot move the start or change the initial pain report.
+  // Retrospective follow-ups have a separate summary contract.
+  (prior.status!=='active'||(
+    saved.startedAt===prior.startedAt&&typeof saved.finishedAt==='string'&&
+    Date.parse(saved.finishedAt)>=Date.parse(prior.startedAt)&&
+    saved.before===prior.before&&isScore(saved.after)&&
+    saved.plannedSets===saved.items.reduce((total,item)=>total+(item.cardio?0:item.sets),0)
+  ))&&
   // Mirror the server's finish rule even on a later revision. A cardio
   // workout can have zero completed strength sets, but cannot be empty.
   (saved.completedSets>0||saved.items.some(item=>item.cardio&&item.cardioResult?.status==='completed'))&&
@@ -138,7 +147,7 @@ function completeFinish(saved:TrainingSession,prior:TrainingSession){
 // An active workout PATCH may carry another device's revision on conflict.
 // Never roll the confirmed view back or close it on a partial response.
 function currentWorkoutConflict(saved:TrainingSession,prior:TrainingSession){
- if(saved.status==='completed')return !!saved.finishedAt&&completeFinish(saved,prior);
+ if(saved.status==='completed')return completeFinish(saved,prior);
  return (saved.status==='active'||saved.status==='cancelled')&&saved.version>prior.version&&
   hasWorkoutRows(saved,prior)&&saved.completedSets===completion(saved.items);
 }
