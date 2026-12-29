@@ -50,9 +50,14 @@ const beforeReport=String.raw`(?=${reportBreak}(?:${englishReport}|${hebrewRepor
 // In rep mode, infer "reps" after a mass only when a direct rating
 // or a personal report follows. Leave the entire report for validation.
 const shortPrefix=String.raw`(${mass})\s+(?:for\s+|ל(?:[-־]|\s+)?)(${num})`;
-const directRating=String.raw`(?=\s+(?:at\s+(?:an\s+)?|ב\s+|@\s*)(?:${acronym}))`;
-const shortCount=new RegExp(shortPrefix+'(?:'+directRating+'|'+beforeReport+')','giu');
-const reportedProduct=new RegExp(product+beforeReport,'giu');
+// Speech can punctuate a pause between the count and "at RPE".
+// Keep the separator in the gap so a decimal or another score cannot vanish.
+const ratingConnector=String.raw`(?:at\s+(?:an\s+)?|ב\s+|@\s*)`;
+const directRating='(?='+reportBreak+ratingConnector+'(?:'+acronym+'))';
+const pausedRating=new RegExp('^'+reportBreak+ratingConnector+'$','iu');
+const reportCue='(?:'+directRating+'|'+beforeReport+')';
+const shortCount=new RegExp(shortPrefix+reportCue,'giu');
+const reportedProduct=new RegExp(product+reportCue,'giu');
 // Separate Hebrew prefixes like ל-8 and ב-80 for the field-order check.
 // Do not consume a separate minus sign, e.g. ב -80.
 const countPrefix=new RegExp('(^|[\\s,;])ל[-־]?(?='+num+'\\s*(?:'+units+')'+after+')','giu');
@@ -209,7 +214,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   // the verb elsewhere could hide an interrupted second report.
   const lift=i===0&&m.field==='weight'&&m.unit&&/^\s*(?:I\s+lifted|הרמתי)\s+$/iu.test(gap);
   const fullSet=afterCountedLoad||(previous==='amount'&&used[i-2]?.field==='weight'&&!!used[i-2].unit);
-  const reportedRating=fullSet&&m.field==='effort'&&!m.reservePhrase&&afterSetReport.test(gap)&&startsWithRating.test(text.slice(m.start,m.end));
+  const reportedRating=fullSet&&m.field==='effort'&&!m.reservePhrase&&(afterSetReport.test(gap)||pausedRating.test(gap))&&startsWithRating.test(text.slice(m.start,m.end));
   const connector=lift||reportedRating||reportedReserve||(previous==='weight'&&m.field==='amount'&&/^(?:[,;]\s*|\s+)(?:for|ל)\s+$/i.test(gap))||
    (previous==='amount'&&m.field==='weight'&&m.unit&&/^(?:[,;]\s*|\s+)(?:with|at|עם|ב)\s+$/i.test(gap))||
    (reserveAfterSet&&/^(?:[,;]\s*|\s+)with\s+$/i.test(gap))||

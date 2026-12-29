@@ -1061,3 +1061,44 @@ test('past-tense rating requires a completed load and count, one explicit label 
   '100 kg 8 reps it was an RIR of . 5','100 קילו 8 חזרות זה יצא RPE 6 ו'
  ])assert.equal(parseSetDictation(text,opts).ok,false,text);
 });
+
+for(const [name,count,effort] of [
+ ['HE short','מאה קילו לשמונה,','באר פי אי שש'],
+ ['EN short','one hundred kilos for eight,','at an RPE of six'],
+ ['HE product','100 קילו כפול 8,','ב־RPE 6'],
+ ['EN product','100 kg × 8,','@ RPE 6'],
+ ['HE explicit','100 קילו ל-8 חזרות.','ב-RPE 6'],
+ ['EN explicit','100 kg for 8 reps.','At RPE 6']
+]){
+ test(name+' accepts a pause before labelled actual effort and respects a manual weight after correction',()=>{
+  const parse=text=>parseSetDictation(text,{...opts,requireMassUnit:true});
+  assert.equal(parse(count).ok,false);
+  const first=joinDictation(count,effort,' ');
+  const correction=joinDictation(count,name.startsWith('HE')?'ב-RIR 1':'at RIR 1',' ');
+  const manual={done:false,amount:8,weight:96.375,weightSource:'manual',targetRpe:8};
+  const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:[{done:false,amount:8,weight:100},manual]};
+  for(const [text,actualRpe,next] of [[first,6,105],[correction,9,97.5]]){
+   const report=parse(text);
+   assert.deepEqual(report,{ok:true,values:{weight:100,amount:8,actualRpe}},text);
+   const logged={...item,results:[{...report.values,done:true},manual]};
+   const session={before:0,after:null};
+   assert.equal(automaticSetDraft(logged,1,session,{...manual,weightSource:'automatic'},true,0).weight,next);
+   assert.equal(automaticSetDraft(logged,1,session,manual,true,0).weight,96.375);
+   assert.equal(logged.targetRpe,8);
+  }
+ });
+}
+test('a pause before effort cannot disguise competing values or turn a duration into reps',()=>{
+ for(const text of [
+  '100 kg for 8, at 6','100 kg for 8, RPE 6','100 קילו ל-8, ביעד RPE 6',
+  '100 kg × 8, at target RPE 6','100 kg for 8. At RPE 6 RPE 9','100 קילו כפול 8, ב-RPE 6 כאב 3',
+  '100 kg for 8.5, at RPE 6','100 קילו ל-8,5 ב-RPE 6','100 kg for 8, 5 at RPE 6',
+  '100 kg for 8, at RIR. 5','100 kg x 8, at RPE','100 קילו ל -8, ב-RPE 6'
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+ for(const unit of ['seconds','minutes'])for(const text of ['100 kg for 8, at RPE 6','100 קילו כפול 8, ב-RPE 6'])
+  assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+});
+test('punctuation before a rating preserves decimal reserves and pound conversion',()=>{
+ for(const text of ['100 lb for 8. At RIR 0.5','100 פאונד כפול 8, ב־RIR 0,5'])
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:45.359237,amount:8,actualRpe:9.5}},text);
+});
