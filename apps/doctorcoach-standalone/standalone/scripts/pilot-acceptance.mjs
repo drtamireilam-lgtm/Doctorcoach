@@ -670,6 +670,81 @@ async function cancelExerciseBack(page,lang,width){
 
 // WebKit uses the built app and a disposable Worker over loopback HTTPS.
 // Force a new document before reconnect so only the IndexedDB entry can replay.
+// Replace both speech constructors only for this check. No real microphone
+// permission, network provider or audio is involved.
+async function deniedSpeechFallback(page,row,disclosure,session,lang){
+ const he=lang==='he',voice=key=>row.locator('[data-set-voice-'+key+']');
+ const writes=[];
+ const observe=req=>{
+  if(req.method()==='PATCH'&&new URL(req.url()).pathname==='/api/training')writes.push(req.method());
+ };
+ await page.evaluate(()=>{
+  const names=['SpeechRecognition','webkitSpeechRecognition'];
+  const original=names.map(key=>Object.getOwnPropertyDescriptor(window,key));
+  const starts=[];
+  class DeniedSpeech{
+   start(){starts.push(this.lang);this.onerror({error:'not-allowed'});}
+   stop(){}
+   abort(){}
+  }
+  window.__pilotSpeech={starts,restore(){
+   names.forEach((key,i)=>{
+    if(original[i])Object.defineProperty(window,key,original[i]);
+    else delete window[key];
+   });
+   delete window.__pilotSpeech;
+  }};
+  for(const key of names)Object.defineProperty(window,key,{configurable:true,value:DeniedSpeech});
+ });
+ page.on('request',observe);
+ try{
+  await voice('open').click();
+  const consent=voice('provider-consent'),start=voice('provider-start'),input=voice('transcript');
+  await expect(start).toBeDisabled();
+  const prefix=he?'60 קילו':'60 kg';
+  await input.fill(prefix);
+  await consent.check();
+  await expect(start).toBeEnabled();
+  await disclosure.click();
+  await expect(input).toBeHidden();
+  await disclosure.click();
+  await expect(input).toHaveValue(prefix);
+  await expect(consent).not.toBeChecked();
+  await expect(start).toBeDisabled();
+  await consent.check();
+  await voice('keyboard').click();
+  await expect(input).toBeFocused();
+  await expect(consent).not.toBeChecked();
+  assert.deepEqual(await page.evaluate(()=>window.__pilotSpeech.starts),[]);
+  await consent.check();
+  await start.click();
+  await expect(voice('input').getByRole('status')).toContainText(he?'נחסמה':'was blocked');
+  await expect(start).toBeDisabled();
+  await expect(input).toHaveValue(prefix);
+  await voice('keyboard').click();
+  await expect(input).toBeEditable();
+  await input.fill(prefix+(he?' 10 חזרות RPE 6':' 10 reps RPE 6'));
+  await consent.check();
+  await voice('review').click();
+  await expect(voice('values').locator('strong')).toHaveText(['60 kg','10','6']);
+  await expect(voice('apply')).toBeEnabled();
+  await expect(page.locator('.finish-card .button.primary')).toBeDisabled();
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).click();
+  await expect(consent).not.toBeChecked();
+  await input.fill('');
+  await voice('input').getByRole('button',{name:he?'סגירה':'Close',exact:true}).click();
+  await expect(voice('input')).toHaveCount(0);
+  assert.deepEqual(await page.evaluate(()=>window.__pilotSpeech.starts),[he?'he-IL':'en-US']);
+  const saved=(await json(page,'/api/training')).active;
+  assert.deepEqual([saved.id,saved.version,saved.items[0].results],[session.id,session.version,session.items[0].results]);
+  assert.deepEqual(writes,[]);
+  console.log('PASS simulated speech denial, fresh consent after collapse, manual review without writes',engine,lang);
+ }finally{
+  page.off('request',observe);
+  await page.evaluate(()=>window.__pilotSpeech.restore());
+ }
+}
+
 async function offlineCorrection(page,lang,session,disclosure){
  const context=page.context(),url=page.url(),row=page.locator('.set-line').nth(2);
  const queued=()=>page.evaluate(async id=>{
@@ -858,6 +933,7 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
   (report.smartTraining53??=[]).push({language:lang,width,priorWorkouts:2,initial:60,applied:61.5,manual:true,planUnchanged:true});console.log('PASS Smart Training 5.3 opening estimate persisted',lang,width);
  }
 
+ if(!workoutOnly)await deniedSpeechFallback(page,row,disclosure,session,lang);
  // Coached target is a separate, immutable prescription; fill actual effort only.
  assert.equal(await fields.nth(2).isDisabled(),true);assert.equal(await fields.nth(2).inputValue(),'8');
  await fields.nth(0).fill('60');const ranges=row.locator('.smart-set-fields input[type=range]');assert.equal(await ranges.count(),3);assert.equal(await ranges.nth(1).isDisabled(),true);if(mobileTouch)await touchQuickValues(page,row,fields,ranges,lang,width);else{await ranges.nth(0).fill(String(workoutReps));await ranges.nth(2).fill('6');}assert.equal(await fields.nth(1).inputValue(),String(workoutReps));assert.equal(await fields.nth(3).inputValue(),'6');

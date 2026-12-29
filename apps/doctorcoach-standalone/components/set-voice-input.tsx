@@ -36,6 +36,8 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
  function clearRecognitionTimeout(){stopping.current=false;if(timeout.current!==null){clearTimeout(timeout.current);timeout.current=null;}}
  function abort(){clearRecognitionTimeout();token.current++;pending.current=false;const r=recognizer.current;recognizer.current=null;if(r){r.onresult=null;r.onend=null;r.onerror=null;r.onstart=null;try{r.abort();}catch{}}}
  function interrupt(){
+  // Hiding the report also ends an unused opt-in. Preserve any typed text.
+  setProviderConsent(false);
   if(!pending.current&&!recognizer.current)return;
   abort();setStage('idle');setPartial('');
   setNotice(t('ההכתבה נעצרה כשהמסך הוסתר.','Dictation stopped when the screen was hidden.'));
@@ -45,7 +47,6 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
  useLayoutEffect(()=>{
   if(!checkingSession)return;
   interrupt();
-  setProviderConsent(false);
  },[checkingSession]);
  useEffect(()=>{
   entry.current?.focus();setProviderAvailable(recognitionConstructors(window as unknown as RecognitionHost).length>0);
@@ -101,6 +102,7 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
  }
  function startProvider(){
   if(active||disabled||review||!providerConsent||!providerAvailable)return;
+  if(document.visibilityState==='hidden'||root.current?.closest('details:not([open]),[hidden]')){interrupt();return;}
   const id=++token.current;resetPack();setProviderConsent(false);setNotice('');setError('');setPartial('');
   const r=prepareWorkoutBrowserRecognition(window as unknown as RecognitionHost,language,true);
   if(!r){setNotice(t('מנגנון הדיבור אינו זמין בדפדפן הזה. השתמשו במיקרופון המקלדת.','Speech recognition is unavailable in this browser. Use keyboard dictation.'));return;}
@@ -129,7 +131,7 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
   unit==='minutes'?t('ציינו דקות שלמות, למשל 0 קילו, 2 דקות, RPE 7.','Use whole minutes, for example 0 kg, 2 minutes, RPE 7.'):
   scale==='rir'?t('לדוגמה, עשיתי 80 קילו, 8 חזרות עם שתי חזרות ברזרבה.','For example, I did 80 kg, 8 reps with two reps in reserve.'):
   t('לדוגמה, עשיתי 80 קילו, 8 חזרות, מאמץ 7 מתוך 10.','For example, I did 80 kg, 8 reps, effort 7 out of 10.');
- const parse=()=>{const parsed=parseSetDictation(text,{unit,displayUnit,perSide,requireMassUnit:implicitUnit.current!==displayUnit});if(parsed.ok){setReview(parsed.values);setError('');}else setError(({
+ const parse=()=>{const parsed=parseSetDictation(text,{unit,displayUnit,perSide,requireMassUnit:implicitUnit.current!==displayUnit});if(parsed.ok){setProviderConsent(false);setReview(parsed.values);setError('');}else setError(({
   loadComma:loadCommaHint(en),
   massUnit:t('יחידת התצוגה השתנתה. הוסיפו קילו או פאונד אחרי המשקל ובדקו שוב.','The display unit changed. Add kg or lb after the weight and review again.'),
   unfinished:t('סוף הדיווח לא ברור. השלימו או תקנו את התמלול והשאירו רק את המאמץ בפועל.','The report ends mid-phrase. Finish or edit the transcript and keep only the actual effort.'),
@@ -143,7 +145,7 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
   </div>:!review?<><p className="care-muted">{t('אמרו את המשקל, הכמות והמאמץ בפועל.','Say the weight, amount and actual effort.')} {example}</p><label className="care-field">{t('שפת ההכתבה','Dictation language')}<select value={language} disabled={active||disabled} onChange={e=>{setLanguage(e.target.value==='en-US'?'en-US':'he-IL');resetPack();setProviderConsent(false);setNotice('');}}><option value="he-IL">עברית</option><option value="en-US">English</option></select></label><button type="button" className="button secondary" data-set-voice-start disabled={!active&&disabled} onClick={active?stop:()=>void start()}>{active?<Square size={16}/>:<Mic size={16}/>} {stage==='recording'?t('עצירת הכתבה','Stop dictation'):active?t('ביטול','Cancel'):t('התחלת הכתבה מקומית','Start local dictation')}</button><p role="status" className="care-muted">{stage==='recording'?t('מקשיב עכשיו…','Listening…'):stage==='checking'?t('בודק תמיכה מקומית…','Checking local support…'):stage==='starting'?t('מתחיל הכתבה…','Starting dictation…'):stage==='stopping'?t('מסיים תמלול…','Finishing…'):notice}</p>
     {localStatus==='downloadable'&&<button type="button" className="button secondary" data-set-voice-install disabled={active||disabled} onClick={()=>{setProviderConsent(false);void installPack();}}>{t('הורדת חבילת שפה מקומית','Download local language pack')}</button>}
   {!active&&providerAvailable&&<div className="panel care-form" data-set-voice-provider><strong>{t('הכתבת דפדפן / מכשיר','Browser / device dictation')}</strong><p className="care-muted">{t('מתאים גם לדפדפנים שאין בהם תמלול מקומי. ייתכן שהשמע יעובד אצל ספק הדפדפן או המכשיר. אמרו רק משקל, חזרות ומאמץ, בלי שמות, פרטי זיהוי או מידע רפואי.','Works with browsers lacking local speech. The device or browser provider may process audio remotely. Say only weight, reps and effort; no names, identifiers or medical information.')}</p><label className="care-check"><input type="checkbox" data-set-voice-provider-consent checked={providerConsent} disabled={disabled} onChange={e=>setProviderConsent(e.target.checked)}/>{t('אני מאשר שימוש במנגנון הדיבור של הדפדפן לדיווח זה','I agree to browser speech processing for this report')}</label><button type="button" className="button primary" data-set-voice-provider-start disabled={disabled||!providerConsent} onClick={startProvider}><Mic size={17}/>{t('התחלת הכתבת דפדפן','Start browser dictation')}</button></div>}
-  <button type="button" className="button secondary" data-set-voice-keyboard disabled={active||disabled} onClick={()=>{entry.current?.focus();entry.current?.scrollIntoView({block:'nearest'});}}>{t('פתיחת מקלדת להכתבה 🎙','Open keyboard for dictation')}</button>
+  <button type="button" className="button secondary" data-set-voice-keyboard disabled={active||disabled} onClick={()=>{setProviderConsent(false);entry.current?.focus();entry.current?.scrollIntoView({block:'nearest'});}}>{t('פתיחת מקלדת להכתבה 🎙','Open keyboard for dictation')}</button>
 <label className="care-field">{t('התמלול','Transcript')}<textarea ref={entry} data-set-voice-transcript dir="auto" rows={3} value={text} readOnly={active||disabled} onChange={e=>{setText(e.target.value);setError('');}}/></label>{text.length>600&&<p role="alert" className="care-error">{t('הדיווח ארוך מדי. קצרו אותו לסט אחד.','Report is too long. Limit it to one set.')}</p>}{partial&&<p className="care-muted">{t('תמלול זמני: ','Interim: ')}{partial}</p>}<p className="care-muted">{t('הכתבה מקומית אינה שולחת שמע לשירות חיצוני. באייפון, אפשר ללחוץ על מיקרופון המקלדת לאחר פתיחתה; יש להפעיל הכתבה בהגדרות המקלדת.','Local dictation does not send audio to an external service. On iPhone, open the keyboard and tap its microphone; enable Dictation in keyboard settings if needed.')}</p><button type="button" className="button primary" data-set-voice-review disabled={active||disabled||!text.trim()||text.length>600} onClick={parse}>{t('בדיקת הערכים','Review values')}</button></>:<>
   <p className="care-muted">{t('בדקו את שלושת הערכים שזוהו. יעד ה־RPE ודיווח הכאב לא ישתנו.','Check the three recognized values. Target effort and pain report will not be changed.')}</p><div className="care-grid two" data-set-voice-values><div><small>{t('משקל','Weight')}</small><strong dir="ltr">{Number(fromKg(review.weight,displayUnit).toFixed(4))} {displayUnit}</strong>{perSide&&<small>{t('לכל צד','Per side')}</small>}</div><div><small>{amountLabel}</small><strong>{review.amount}</strong></div><div><small>{scale==='rir'?'RIR':'RPE'} {t('בפועל','actual')}</small><strong>{effortValue(review.actualRpe,scale)}</strong></div></div><p className="care-muted" dir="auto">{text}</p><div className="care-actions"><button type="button" className="button secondary" disabled={disabled} onClick={()=>{setReview(null);setError('');}}>{t('תיקון התמלול','Edit transcript')}</button><button type="button" className="button primary" data-set-voice-apply disabled={disabled} onClick={()=>void apply()}><Check size={17}/>{t('אישור וסיום סט','Confirm and finish set')}</button></div></>}
   {!stale&&error&&<p role="alert" className="care-error">{error}</p>}
