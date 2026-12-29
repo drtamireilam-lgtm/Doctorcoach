@@ -337,16 +337,28 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     record:recovered,incompleteEffort:review.incompleteEffort,context:{ownerId:controller.feed.ownerId,sessionId:active.id,
       exerciseId:item.exerciseId,occurrenceId:planItemKey(item),setIndex:index}
   }:undefined;
-  const [reportConflict,setReportConflict]=useState(false);
+  const [reportConflict,setReportConflict]=useState<false|'effort'|'performance'>(false);
   // A refresh can arrive before the device draft is available. If both
   // clients changed effort, wait for an explicit save even at identical
   // weight and reps. Clearing an existing report is also an edit.
   const competingEffort=refresh&&(edits.actualRpe??null)!==(base.actualRpe??null)&&
     (fresh.actualRpe??null)!==(base.actualRpe??null)&&(edits.actualRpe??null)!==(fresh.actualRpe??null);
-  const holdReport=reportConflict||competingEffort||refresh&&effortReportConflict(base,fresh,edits,review.reviewActual);
-  const draft=refresh?mergeSetDraft(base,fresh,edits,review.reviewActual,recovery,holdReport):edits;
+  const holdEffort=reportConflict==='effort'||competingEffort||refresh&&effortReportConflict(base,fresh,edits,review.reviewActual);
+  const draft=refresh?mergeSetDraft(base,fresh,edits,review.reviewActual,recovery,holdEffort):edits;
+  // Check the merged fields so a provisional load that yielded to a manual
+  // choice does not block saving. A weight or count edit does not claim
+  // the old effort. Keep later server corrections visible through refreshes.
+  const differentWeight=draft.weightSource==='manual'&&draft.weight!==fresh.weight;
+  const differentAmount=draft.amount!==fresh.amount;
+  const newReport=base.done!==fresh.done||(base.actualRpe??null)!==(fresh.actualRpe??null);
+  const competingPerformance=refresh&&(
+    ((differentWeight||differentAmount)&&newReport)||
+    (differentAmount&&base.amount!==fresh.amount)||
+    (differentWeight&&draftWeightChanged(base,fresh)&&(fresh.weightSource==='manual'||fresh.done||fresh.actualRpe!=null))
+  );
+  const holdReport=holdEffort||reportConflict==='performance'||competingPerformance;
   if(refresh){
-    setReportConflict(changed(draft)&&holdReport);
+    setReportConflict(changed(draft)&&holdReport?(holdEffort?'effort':'performance'):false);
     setBase(fresh);setDraft(draft);
   }
   // The field can blur before the window, while hasFocus() is still true.
@@ -789,7 +801,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
      {english?'I used':'ביצעתי עם'} <bdi dir="ltr">{weightInput.value} {displayUnit}</bdi>
     </button>
    </div>}
-   {dirty&&!confirmLoad&&<p className="unsaved-note" role="status">{amountInvalid?<span data-no-translate>{english?'Correct the amount before saving.':'יש לתקן את הכמות לפני השמירה.'}</span>:effortBlocked?<span data-no-translate>{english?'Complete the effort entry to save this set.':'יש להשלים את ערך המאמץ כדי לשמור את הסט.'}</span>:controller.offline||pendingWorkout?<span data-no-translate>{english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}</span>:holdReport&&autosaveFailure!=='recovered-conflict'?<span data-no-translate>{english?'The set changed on the server. Saved effort':'הסט השתנה בשרת. המאמץ שנשמר'} <bdi dir="ltr">{effortName(item.effortScale)} {effortValue(saved.actualRpe??null,item.effortScale)??'—'}</bdi>. {english?'Check your effort, weight and count, then save manually.':'בדקו את המאמץ, המשקל והכמות ושמרו ידנית.'}</span>:autosaveFailure==='recovered-conflict'?'שוחזרה עריכה מהמכשיר, אך הביצוע בשרת השתנה. בדקו את הערכים ושמרו ידנית או בטלו את השחזור.':autosaveFailure?'השמירה האוטומטית לא אושרה. השינויים נשארו במסך; בדקו ושמרו ידנית.':rowBusy?'שומר שינויים…':review.reviewTarget?<span data-no-translate>{english?'Check the effort target before saving.':'בדקו את יעד המאמץ לפני השמירה.'}</span>:review.reviewActual?<span data-no-translate>{english?'Check the actual effort before saving.':'בדקו את המאמץ בפועל לפני השמירה.'}</span>:review.reviewAmount?<span data-no-translate>{english?'Check the recorded amount before saving.':'בדקו את הכמות שדווחה לפני השמירה.'}</span>:review.reviewWeight?<span data-no-translate>{english?'Check the weight before saving.':'בדקו את המשקל לפני השמירה.'}</span>:'השינויים נשמרים אוטומטית. עד לאישור השמירה אפשר לשמור ידנית.'}</p>}
+   {dirty&&!confirmLoad&&<p className="unsaved-note" role="status">{amountInvalid?<span data-no-translate>{english?'Correct the amount before saving.':'יש לתקן את הכמות לפני השמירה.'}</span>:effortBlocked?<span data-no-translate>{english?'Complete the effort entry to save this set.':'יש להשלים את ערך המאמץ כדי לשמור את הסט.'}</span>:controller.offline||pendingWorkout?<span data-no-translate>{english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}</span>:holdReport&&autosaveFailure!=='recovered-conflict'?<span data-no-translate>{english?'The set changed on the server. Saved effort':'הסט השתנה בשרת. המאמץ שנשמר'} <bdi dir="ltr">{effortName(item.effortScale)} {effortValue(saved.actualRpe??null,item.effortScale)??'—'}</bdi> · <bdi dir="ltr">{saved.weight==null?'—':number(fromKg(saved.weight,displayUnit))} {displayUnit} × {saved.amount??'—'}</bdi> {english?item.unit:unitLabels[item.unit]}. {english?'Check your effort, weight and count, then save manually.':'בדקו את המאמץ, המשקל והכמות ושמרו ידנית.'}</span>:autosaveFailure==='recovered-conflict'?'שוחזרה עריכה מהמכשיר, אך הביצוע בשרת השתנה. בדקו את הערכים ושמרו ידנית או בטלו את השחזור.':autosaveFailure?'השמירה האוטומטית לא אושרה. השינויים נשארו במסך; בדקו ושמרו ידנית.':rowBusy?'שומר שינויים…':review.reviewTarget?<span data-no-translate>{english?'Check the effort target before saving.':'בדקו את יעד המאמץ לפני השמירה.'}</span>:review.reviewActual?<span data-no-translate>{english?'Check the actual effort before saving.':'בדקו את המאמץ בפועל לפני השמירה.'}</span>:review.reviewAmount?<span data-no-translate>{english?'Check the recorded amount before saving.':'בדקו את הכמות שדווחה לפני השמירה.'}</span>:review.reviewWeight?<span data-no-translate>{english?'Check the weight before saving.':'בדקו את המשקל לפני השמירה.'}</span>:'השינויים נשמרים אוטומטית. עד לאישור השמירה אפשר לשמור ידנית.'}</p>}
    {restoreEffort('target')}
    {restoreEffort('actual')}
    {checkInputs&&<div className="care-actions" data-no-translate>

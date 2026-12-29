@@ -1609,3 +1609,82 @@ for(const [local,remote] of [[null,9],[6,null],[6,9],[6,6]]){
   assert.deepEqual(writes,[]);
  });
 }
+
+for(const [done,language] of [[false,'he'],[true,'en']]){
+ test('different manual weights survive reconnect until explicit confirmation, '+language,async t=>{
+  const f=platform(t);await f.connect();
+  const owner=client.userId;
+  await f.training.savePlan(owner,{...training.defaultPrescription('bench'),sets:2,reps:8,weight:100,targetRpe:8});
+  let active=await f.training.start(owner,{requestId:randomUUID(),before:0});
+  const patch=async fields=>active=await f.training.patch(owner,{id:active.id,version:active.version,action:'set',exerciseId:'bench',amount:8,...fields});
+  const first={setIndex:0,weightSource:'manual',done,actualRpe:done?8:null};
+  await patch({...first,weight:100});
+  await patch({setIndex:1,weight:92.5,weightSource:'manual',done:false});
+  t.mock.timers.enable({apis:['setTimeout']});
+  const writes=[],controller={auth:'ready',busy:false,offline:true,feed:{ownerId:owner,active,history:[]},
+   patch:async p=>{writes.push(p);return patch(p);}};
+  const render=setLine({effects:true,language});
+  const draw=()=>{
+   controller.feed.active=active;
+   const controls=nodes(render({item:active.items[0],index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));
+   render.flush();return controls;
+  };
+  if(done)draw().find(n=>n.props?.className==='set-edit').props.onClick();
+  const weight=()=>draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props;
+  weight().onChange({target:{value:'101.25'}});
+  weight().onBlur();
+  await patch({...first,weight:96.375});
+  controller.offline=false;
+  draw();
+  const notice=()=>label(draw().find(n=>n.props?.className==='unsaved-note'));
+  assert.match(notice(),language==='he'?/הסט השתנה בשרת.*96\.375 kg × 8 חזרות/:/set changed on the server.*96\.375 kg × 8 reps/);
+  assert.equal(weight().value,101.25);
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,0);
+  // A second refresh may add a new effort. Accept it without giving
+  // the local weight edit ownership of the old effort.
+  await patch({...first,weight:96.375,actualRpe:9});
+  const version=active.version;
+  draw();
+  assert.match(notice(),/RPE 9/);
+  assert.equal(weight().value,101.25);
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,0);
+  assert.equal((await f.training.feed(owner)).active.items[0].results[0].weight,96.375);
+  await draw().find(n=>n.props?.className?.startsWith('set-save')).props.onClick();
+  assert.equal(writes.length,1);
+  const saved=(await f.training.feed(owner)).active;
+  assert.equal(saved.version,version+1);
+  const [source,next]=saved.items[0].results;
+  assert.deepEqual([source.weight,source.weightSource,source.amount,source.actualRpe,source.done],[101.25,'manual',8,9,true]);
+  assert.deepEqual([next.weight,next.weightSource],[92.5,'manual']);
+ });
+}
+
+for(const [scenario,remote,expectedWrites] of [
+ ['competing count',{amount:9},0],['new effort',{actualRpe:9},0],
+ ['matching count',{amount:7},0],['only pain changed',{painDuring:3},1]
+]){
+ test('a local rep edit after refresh with '+scenario,t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const base={done:true,weight:100,amount:8,actualRpe:8,weightSource:'manual'};
+  const item={...training.defaultPrescription('bench'),sets:1,targetRpe:8,name:'Bench',results:[base]};
+  const writes=[],controller={auth:'ready',busy:false,feed:{ownerId:'owner',active:{id:'s',items:[item],before:0},history:[]},
+   patch:async p=>{writes.push(p);return null;}};
+  const render=setLine({effects:true});
+  const draw=()=>{const controls=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+  draw().find(n=>n.props?.className==='set-edit').props.onClick();
+  draw().find(n=>n.props?.labelEn==='Reps set 1 slider').props.onChange(7);
+  draw();
+  item.results[0]={...base,...remote};
+  draw();
+  const controls=draw();
+  assert.equal(controls.find(n=>n.props?.labelEn==='Reps set 1 slider').props.value,7);
+  const notice=label(controls.find(n=>n.props?.className==='unsaved-note'));
+  if(scenario==='matching count')assert.equal(notice,'');
+  else if(!expectedWrites)assert.match(notice,/הסט השתנה בשרת/);
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,expectedWrites);
+  if(expectedWrites)assert.deepEqual([writes[0].amount,writes[0].painDuring],[7,3]);
+ });
+}
