@@ -167,3 +167,13 @@ Cloudflare reported isolated LAB v190 at 100% (b21c4716, including #140). Main w
 - After merging, pause autosave for competing performance edits. Show the saved weight, count and effort next to the local fields. A manual load edit alone cannot claim the old effort on a later refresh. Explicit confirmation is available. Matching receipts and unrelated edits still reconcile.
 - A hosted JavaScript simulation using the form's refresh decision, merge and autosave functions reproduced ten cases across open and completed sets, including choosing the original weight manually, changing counts and adding a remote effort. All ten held after the fix. Added component coverage for reconnect, another refresh, explicit confirmation through the test store, preserving the manual next weight, matching counts and a separate pain update. See CI for the full suite and build.
 - Isolated LAB v190 (b21c4716 including #140) at 100%, main 748e9ff6. No merge or deployment. Physical iPhone and Android recovery, microphone behavior and dedicated external sign-in and calendar accounts remain unverified without phones, test provider access and an approved matching build. Hold pilot expansion.
+
+## 29 December 2026 · Simultaneous corrections to pain and target effort
+
+[Code and eight regression cases](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/737d53eef2cb0c0c535f2f29af32ac21ed0e356a) · [Candidate checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+With no cached draft, a completed set edited on two clients could silently lose the server's reported pain. Start with 2, clear the local selection, then refresh with a server value of 7 before the debounce. A similar conflict occurred on open sets when both clients changed target RPE 8 to different values (7 and 9). The previous guard covered actual effort, load and counts.
+
+A hosted JavaScript simulation of the merge and autosave decision on 048772b9 reproduced four pain overwrites and one target overwrite. The change held all five for review and left two matching receipts clean. Distinguish zero from no report. Show the saved target in the selected RPE or RIR scale. The CI fixtures also check a subsequent actual-effort correction, explicit save and a manual next load of 92.5 kg.
+
+Synthetic data only. Main 748e9ff6 and isolated Worker v190 at 100% (b21c4716 including #140) unchanged at preflight. No release. Actual device recovery, microphone and external provider checks still need physical phones, dedicated test accounts and an approved matching build.
