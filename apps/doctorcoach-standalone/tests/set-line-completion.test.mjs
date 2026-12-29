@@ -1688,3 +1688,74 @@ for(const [scenario,remote,expectedWrites] of [
   if(expectedWrites)assert.deepEqual([writes[0].amount,writes[0].painDuring],[7,3]);
  });
 }
+
+for(const [language,initial,local,remote] of [
+ ['he',2,null,7],['en',null,0,6],['he',4,3,null],['en',2,5,0],['he',1,5,5]
+]){
+ test('concurrent pain reports before draft recovery, '+language+' '+local+' vs '+remote,async t=>{
+  const f=platform(t);await f.connect();
+  const owner=client.userId;
+  await f.training.savePlan(owner,{...training.defaultPrescription('bench'),sets:2,reps:8,weight:100,targetRpe:8});
+  let active=await f.training.start(owner,{requestId:randomUUID(),before:0});
+  const patch=async fields=>active=await f.training.patch(owner,{id:active.id,version:active.version,action:'set',exerciseId:'bench',amount:8,...fields});
+  const first={setIndex:0,weight:100,weightSource:'manual',actualRpe:8,done:true};
+  await patch({...first,painDuring:initial});
+  await patch({setIndex:1,weight:92.5,weightSource:'manual',done:false});
+  t.mock.timers.enable({apis:['setTimeout']});
+  const writes=[],controller={auth:'ready',busy:false,feed:{ownerId:owner,active,history:[]},
+   patch:async p=>{writes.push(p);return patch(p);}};
+  const render=setLine({effects:true,language});
+  const draw=()=>{
+   controller.feed.active=active;
+   const controls=nodes(render({item:active.items[0],index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));
+   render.flush();return controls;
+  };
+  draw().find(n=>n.props?.className==='set-edit').props.onClick();
+  const pain=()=>draw().find(n=>n.props?.label?.startsWith('כאב במהלך סט')).props;
+  pain().onChange(String(local??'none'));
+  draw();
+  await patch({...first,painDuring:remote});
+  draw();
+  const notice=()=>label(draw().find(n=>n.props?.className==='unsaved-note'));
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,0);
+  assert.equal((await f.training.feed(owner)).active.items[0].results[0].painDuring??null,remote);
+  if(local===remote){assert.equal(notice(),'');return;}
+  assert.ok(notice().includes(language==='he'?'כאב שנשמר '+(remote??'לא דווח'):'Saved pain '+remote));
+  // The pending choice must survive another device correcting just effort.
+  await patch({...first,painDuring:remote,actualRpe:9});
+  draw();
+  assert.equal(pain().value,String(local??'none'));
+  assert.match(notice(),/RPE 9/);
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,0);
+  await draw().find(n=>n.props?.className?.startsWith('set-save')).props.onClick();
+  assert.equal(writes.length,1);
+  const [saved,next]=(await f.training.feed(owner)).active.items[0].results;
+  assert.deepEqual([saved.painDuring??null,saved.actualRpe,next.weight,next.weightSource],[local,9,92.5,'manual']);
+ });
+}
+
+for(const [remote,scale] of [[9,'rpe'],[9,'rir'],[7,'rpe']]){
+ test('refresh of an open set while editing its target, '+scale+' remote RPE '+remote,t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const base={done:false,weight:100,amount:8,actualRpe:null,weightSource:'manual'};
+  const item={...training.defaultPrescription('bench'),sets:1,targetRpe:8,effortScale:scale,name:'Bench',results:[base]};
+  const writes=[],controller={auth:'ready',busy:false,feed:{ownerId:'owner',active:{id:'s',items:[item],before:0},history:[]},
+   patch:async p=>{writes.push(p);return null;}};
+  const render=setLine({effects:true,language:'en'});
+  const draw=()=>{const controls=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+  const target=()=>draw().find(n=>n.props?.slider&&n.props.target).props;
+  assert.ok(!target().disabled);
+  target().entry.select(7);
+  draw();
+  item.targetRpes=[remote];
+  draw();
+  assert.equal(target().value,7);
+  const notice=label(draw().find(n=>n.props?.className==='unsaved-note'));
+  if(remote===7)assert.equal(notice,'');
+  else assert.match(notice,scale==='rir'?/Saved target RIR 1/:/Saved target RPE 9/);
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,0);
+ });
+}
