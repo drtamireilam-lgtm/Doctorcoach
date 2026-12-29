@@ -1815,3 +1815,55 @@ for(const language of ['he','en'])for(const offline of [false,true]){
   assert.deepEqual(writes.map(p=>[p.done,p.weight,p.weightSource]),[[true,0,'manual']]);
  });
 }
+
+for(const language of ['he','en'])for(const weight of [0,60]){
+ test('unspecified plan load needs a choice before completion, '+language+' kg='+weight,async t=>{
+  const f=platform(t),owner=client.userId;
+  await f.connect();
+  await f.training.savePlan(owner,{...training.defaultPrescription('goblet'),sets:2,reps:8,weight:0,weightUnspecified:true,targetRpe:8});
+  const session=await f.training.start(owner,{requestId:randomUUID(),before:0});
+  const item=session.items[0];
+  assert.equal(item.prescription.weightUnspecified,true);
+  assert.equal(item.prescription.weight,0);
+  assert.deepEqual(item.results.map(r=>r.weight),[null,null]);
+  const writes=[],controller={busy:false,auth:'ready',feed:{active:session,history:[]},
+   patch:async p=>{writes.push(p);return f.training.patch(owner,{id:session.id,version:session.version,...p});}};
+  const render=setLine({language});
+  const draw=()=>nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));
+  const field=()=>draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props;
+  const save=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+  assert.equal(field().value,'');
+  assert.equal(field()['aria-invalid'],false);
+  const hintId=field()['aria-describedby'];
+  assert.ok(hintId);
+  const hint=draw().find(n=>n.props?.id===hintId);
+  assert.equal(hint.props.role,undefined);
+  assert.match(label(hint),language==='he'?/הזינו 0/:/Use 0/);
+  assert.equal(save().disabled,true);
+  await save().onClick();
+  assert.equal(writes.length,0);
+  field().onChange({target:{value:String(weight)}});
+  draw().find(n=>n.props?.ariaLabel?.startsWith('RPE בסט')).props.onChange(6);
+  assert.equal(field()['aria-describedby'],undefined);
+  assert.equal(save().disabled,false);
+  await save().onClick();
+  assert.equal(writes.length,1);
+  const active=(await f.training.feed(owner)).active;
+  const [first,next]=active.items[0].results;
+  assert.deepEqual([first.done,first.weight,first.weightSource,first.actualRpe],[true,weight,'manual',6]);
+  assert.equal(training.targetRpeForSet(active.items[0],0),8);
+  assert.deepEqual([next.done,next.weight,next.weightSource],[false,weight===0?null:63,weight===0?undefined:'automatic']);
+  const queued=sync.prepareQueuedSet(owner,session,writes[0]);
+  assert.ok(sync.validQueuedSet(queued));
+  assert.equal(sync.matchQueuedSet(queued,owner,session),'pending');
+  assert.equal(sync.matchQueuedSet(queued,owner,active),'acknowledged');
+ });
+}
+
+test('explicit zero in the plan is still a valid starting load',async t=>{
+ const f=platform(t),owner=client.userId;
+ await f.connect();
+ await f.training.savePlan(owner,{...training.defaultPrescription('goblet'),sets:2,weight:0,weightUnspecified:false});
+ const session=await f.training.start(owner,{requestId:randomUUID(),before:0});
+ assert.deepEqual(session.items[0].results.map(r=>r.weight),[0,0]);
+});

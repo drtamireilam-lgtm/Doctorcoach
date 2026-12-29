@@ -616,6 +616,9 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   // is a valid explicit entry, so never substitute it for a missing weight.
   const missingWeight=draft.weight===null;
   const weightInvalid=weightInput.invalid||(dirty&&missingWeight&&!weightInput.editing);
+  // A plan without a prescribed load starts blank. Explain how to log
+  // bodyweight without announcing an error before the trainee has edited it.
+  const showWeightHint=weightInvalid||(missingWeight&&!dirty&&item.weightUnspecified===true);
   const saveBlocked=missingWeight||effortBlocked||amountInvalid||confirmLoad||!!checkInputs;
   const painWarning=suggestion.calculatedWeight===null&&suggestion.text.includes('כאב');
   const painRelevant=(active?.before??0)>0||(draft.painDuring??0)>0;
@@ -784,9 +787,9 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
      if(position===fields.length-1&&actualInput.blocked){actualInput.blur();return;}
      (fields[position+1]??entryBody.current?.querySelector<HTMLButtonElement>('.set-save'))?.focus();}}><label><span>{displayUnit}{item.load?.basis==='per-side'?' · לכל צד':''}</span><input aria-label={`משקל בסט ${index+1} של ${item.name}`} type="text" inputMode="decimal" enterKeyHint="next" dir="ltr" autoComplete="off"
      value={weightInput.value} disabled={entryBusy} aria-invalid={weightInvalid}
-     aria-describedby={weightInvalid&&entryId?entryId+'-weight-error':undefined}
+     aria-describedby={showWeightHint&&entryId?entryId+'-weight-error':undefined}
      onChange={e=>weightInput.edit(e.target.value)} onBlur={finishWeightEdit}/>
-    {weightInvalid&&<small id={entryId?entryId+'-weight-error':undefined} data-no-translate role="alert">
+    {showWeightHint&&<small id={entryId?entryId+'-weight-error':undefined} data-no-translate role={weightInvalid?'alert':undefined}>
      {!String(weightInput.value).trim()
        ?english?'Enter the weight. Use 0 for no added weight.':'יש להזין משקל. אם אין תוספת משקל, הזינו 0.'
        :weightInput.ambiguousComma?loadCommaHint(english):english?'Enter a valid weight, e.g. 82.5 or 82,5.':'יש להזין משקל תקין, למשל 82.5 או 82,5.'}</small>}</label><div className="repetition-entry"><label><span>{unitLabels[item.unit]}</span><input aria-label={`${unitLabels[item.unit]} בסט ${index+1} של ${item.name}`} type="text" inputMode="numeric" enterKeyHint="next" dir="ltr" autoComplete="off"
