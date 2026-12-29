@@ -1000,6 +1000,8 @@ test('short set reports cannot infer time, sets, unlabeled effort, a goal or ano
 });
 
 for(const [lang,performed,correction,reserve] of [
+ ['HE felt like','עשיתי 100 קילו 8 חזרות וזה הרגיש כמו RPE','100 קילו כפול 8 והרגיש כמו RPE של 9','8 חזרות עם 100 קילו, זה הרגיש כמו RIR 2'],
+ ['EN felt like','100 kg for eight reps, felt like an RPE of','100 kg × 8 and it felt like an RPE of 9','8 reps with 100 kg, that felt like RIR 2'],
  ['HE short count','מאה קילו לשמונה, יצא לי אר פי אי','100 קילו ל-8, הייתי ב־RPE 9','100 קילו ל־8, זה היה RIR 2'],
  ['EN short count','one hundred kilos for eight, my RPE was','100 kg for 8. I was at RPE 9','100 kg for 8, it was an RIR of 2'],
  ['HE first person','עשיתי מאה קילו לשמונה חזרות, הייתי באר פי אי','100 קילו כפול 8 והייתי ב־RPE של 9','8 חזרות עם 100 קילו, הייתי על RIR 2'],
@@ -1028,7 +1030,8 @@ test('a personal report after a short count still requires rep mode and one unam
  for(const text of ['100 kg for 8, I had two in reserve','100 קילו לשמונה, נשארו לי שתי חזרות ברזרבה']){
   assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:8}},text);
  }
- for(const text of ['100 kg for 8, my RPE was 6','100 קילו ל-8, יצא לי RPE 6']){
+ for(const text of ['100 kg for 8, my RPE was 6','100 קילו ל-8, יצא לי RPE 6',
+  '100 kg for eight, felt like RPE 6','מאה קילו לשמונה, זה הרגיש כמו אר פי אי שש']){
   for(const unit of ['seconds','minutes'])assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
   assert.deepEqual(parseSetDictation(text,{...opts,requireMassUnit:true}),{ok:true,values:{weight:100,amount:8,actualRpe:6}},text);
  }
@@ -1050,6 +1053,10 @@ test('past-tense rating requires a completed load and count, one explicit label 
   '100 kg 8 reps I was at RPE 6 pain 2','100 קילו כפול 8 והייתי ב-RPE 6 כאב 2',
   '100 kg 8 reps I was at RPE 6 RPE 9','100 קילו 8 חזרות הייתי על RIR 2 בעצם 1',
   'weight 100 8 reps I was at RPE 6','משקל 100 8 חזרות הייתי ב-RPE 6',
+  '100 kg for 8, felt like 6','100 קילו 8 חזרות זה הרגיש כמו 6',
+  '100 kg × 8 felt like target RPE 6','100 קילו 8 חזרות לא הרגיש כמו RPE 6',
+  '100 kg 8 reps felt like RPE 6 RPE 9','100 קילו ל-8, זה הרגיש כמו RPE 6 כאב 2',
+  'weight 100 8 reps felt like RPE 6','100 קילו זה הרגיש כמו RPE 6 8 חזרות',
   'it was RPE 6 100 kg 8 reps','100 קילו זה היה RPE 6 8 חזרות',
   'weight 100 8 reps it was RPE 6','משקל 100 8 חזרות זה היה RPE 6',
   '100 kg × 8 it was 6','100 קילו 8 חזרות זה היה 6 RPE',

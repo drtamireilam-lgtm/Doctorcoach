@@ -41,9 +41,9 @@ const setProduct=new RegExp(product+beforeEffort,'giu');
 const englishReport=String.raw`(?:and\s+)?(?:my|I\s+(?:got|had))\s+`;
 const hebrewReport=String.raw`(?:ו(?:[-־]|\s+)?)?(?:(?:יצא|נשאר[וה])\s+לי\s+|ה[-־]?(?:${effort}))`;
 const reportBreak=String.raw`(?:[,;]\s*|\.\s+|\s+)`;
-// Keep the pronoun attached to a labelled result. A bare score might
+// Keep past-tense phrases attached to a labelled result. A bare score might
 // refer to pain, a goal or another repetition count.
-const pastReport=String.raw`(?:(?:and\s+)?(?:(?:it|that)\s+was|I\s+was\s+at)(?:\s+an)?|(?:ו(?:[-־]|\s+)?)?(?:זה\s+(?:היה|יצא)|הייתי\s+(?:ב|על)))\s+`;
+const pastReport=String.raw`(?:(?:and\s+)?(?:(?:it|that)\s+was|I\s+was\s+at|(?:(?:it|that)\s+)?felt\s+like)(?:\s+an)?|(?:ו(?:[-־]|\s+)?)?(?:זה\s+(?:היה|יצא)|הייתי\s+(?:ב|על)|(?:זה\s+)?הרגיש\s+כמו))\s+`;
 const afterSetReport=new RegExp('^'+reportBreak+pastReport+'$','iu');
 const startsWithRating=new RegExp('^(?:'+acronym+')','iu');
 const beforeReport=String.raw`(?=${reportBreak}(?:${englishReport}|${hebrewReport}|${pastReport}(?:${acronym})))`;
