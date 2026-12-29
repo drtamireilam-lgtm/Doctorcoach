@@ -113,3 +113,12 @@ Cloudflare reported isolated LAB v190 at 100% (b21c4716, including #140). Main w
 - Start now checks the current workout and remembered revisions, completed set count and identity of a closed request. The controller ignores unverified attachments on rejected starts. A validated follow-up conflict still shows the newer correction without confirming a missing score. A previously counted finish outside the history window stays out. The memory covers up to 100 closed IDs for the mounted account.
 - Locally, all 12 new controller cases, 10 previous direct-save cases and 100 queue tests passed using Node type stripping, synthetic transport and memory storage. The checks above cover the repository harness and build.
 - The candidate remains undeployed. Real network interruptions across iPhone and Android and external provider sign-in remain unverified without test phones, dedicated provider accounts and an approved matching LAB build. Hold pilot expansion.
+
+## 2026-12-29 | Applying a next-set recommendation
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/37066d28a2198a682c26989b1e2fdfb7a8e2fe61) · [Draft checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+- LAB was v190 at 100% (b21c4716). On draft #158 at 9757c431, ten simulated successful PATCH replies failed the checks. Applying a suggestion could display an old weight, replace corrected effort or change the manual 96.375 kg on a second occurrence of the same exercise. No live incident or database corruption was observed.
+- The explicit nextLoad action now checks the active workout, revision and complete reports against the expected single change calculated from the confirmed source. A valid newer manual edit from a 409 remains visible. After a stale response, a fresh read showed the correct weight without repeating the write.
+- With 101 kg for eight reps at actual RPE 6 and a target of 8 for eight reps, the controller accepted 106.05 kg in continuous mode and 105 kg with the selected 2.5 kg increment. All 13 new controller cases and 100 queue tests passed locally using Node type stripping and synthetic data.
+- No deployment. Physical phones and dedicated external test accounts are unavailable. Testing recovery on iPhone and Android and external sign-in still needs a matching approved LAB build. Hold pilot expansion.
