@@ -238,7 +238,8 @@ try{
   page.off('request',record);
  }
  checks.push('HE/EN browser reload after simulated silent autofill avoids shared account and code reads');
- for(const lang of ['he','en'])for(const withCode of [false,true]){
+ for(const lang of ['he','en'])for(const scenario of ['empty','later code','two codes']){
+  const withCode=scenario!=='empty';
   const url=origin+'/auth/signin?lang='+lang;
   const visit=async returnTo=>{
    const pending=page.waitForResponse(origin+'/auth/pending',{timeout:5000});
@@ -247,8 +248,14 @@ try{
   };
   await visit('/#program');
   const email='local-history@example.test';
-  await page.locator('[name=email]').evaluate((field,value)=>{field.value=value;},email);
-  // Traverse from both an empty form and one with an active code.
+  if(scenario==='two codes'){
+   await page.route('**/auth/send',route=>route.fulfill({json:{sent:true,resumeId:'b'.repeat(64),challengeContext:'previous'}}));
+   await page.locator('[name=email]').fill(email);
+   await page.locator('#send-code').click();
+   await page.locator('#code-form button:enabled').first().waitFor();
+   await page.unroute('**/auth/send');
+  }else await page.locator('[name=email]').evaluate((field,value)=>{field.value=value;},email);
+  // Rebuild an older email or code form after a second sign-in visit.
   await visit('/#care');
   const resumeId='a'.repeat(64),later='later@example.test',reads=[];
   if(withCode){
@@ -256,6 +263,8 @@ try{
    await page.locator('[name=email]').fill(later);
    await page.locator('#send-code').click();
    await page.locator('#code-form button:enabled').first().waitFor();
+   const state=await page.evaluate(()=>JSON.stringify(history.state));
+   assert.ok(!state.includes(resumeId)&&!state.includes(later)&&!state.includes('later'));
    await page.route('**/auth/pending',route=>{
     reads.push(route.request().postDataJSON());
     return route.fulfill({json:{pending:true,resumeId,email:later,challengeContext:'confirmed',resendAt:0}});
@@ -291,7 +300,7 @@ try{
   }
   page.off('request',record);
  }
- checks.push('HE/EN browser history isolates the older form and resumes a newer request on Forward without resending');
+ checks.push('HE/EN browser history isolates older email and code forms and resumes only the newer request on Forward');
  // Exercise the real DOM with simulated lifecycle events. Chrome may
  // evict a no-store page instead of putting it into the back/forward cache.
  for(const lang of ['he','en']){

@@ -335,10 +335,31 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   }catch{/* Private browsing may disable storage. */}
   return '';
  }
+ // A tab can have several fresh sign-in entries. Give the current request
+ // an independent local tag so history never contains a server identifier.
+ const viewKey='dc-email-view-v1';
+ function matchesEmailView(){
+  try{
+   const view=sessionStorage.getItem(viewKey);
+   return !!view&&history.state?.dcEmailView===view;
+  }catch{return false;}
+ }
  function rememberRequest(marker){
   try{
-   if(validMarker(marker))sessionStorage.setItem(resumeKey,marker);
-   else sessionStorage.removeItem(resumeKey);
+   if(!validMarker(marker)){
+    sessionStorage.removeItem(resumeKey);
+    sessionStorage.removeItem(viewKey);
+    return;
+   }
+   let view=marker===readResumeId()?sessionStorage.getItem(viewKey):null;
+   if(!view||!/^([0-9]{1,10}-){3}[0-9]{1,10}$/.test(view)){
+    sessionStorage.removeItem(viewKey);
+    sessionStorage.setItem(resumeKey,marker);
+    if(!globalThis.crypto?.getRandomValues)return;
+    view=crypto.getRandomValues(new Uint32Array(4)).join('-');
+    sessionStorage.setItem(viewKey,view);
+   }
+   if(history.state?.dcEmailView!==view)history.replaceState({dcEmailView:view},'');
   }catch{/* Code entry remains available in the current page. */}
  }
  function showCode(context,notice=labels.sent,marker){
@@ -1005,7 +1026,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   setInterval(tick,1000);
   // A canceled or failed provider flow did not sign this tab in.
   // Resume only its own email request, never a shared session.
-  if(recovering()&&new URLSearchParams(location.search).get('entry')==='1'){
+  if(recovering()&&(new URLSearchParams(location.search).get('entry')==='1'||
+     (freshEntry==='history'&&readResumeId()&&!matchesEmailView()))){
    showFreshSignIn(true);
    return;
   }

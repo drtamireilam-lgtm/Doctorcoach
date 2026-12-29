@@ -5,16 +5,16 @@ import {authPage} from '../standalone/page.ts';
 import {legacyLinkPage} from '../standalone/legacy-link-page.ts';
 const script=html=>html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
 const flush=async()=>{for(let n=0;n<4;n++)await new Promise(resolve=>setImmediate(resolve));};
-async function ui({incoming='',search='',responses={},isolatedStaging=false,globals={},signout=false,logoutContext='',english=false}={}){
+async function ui({historyState=null,incoming='',search='',responses={},isolatedStaging=false,globals={},signout=false,logoutContext='',english=false}={}){
  const response=authPage({signout,logoutContext,returnTo:'/#program',english,isolatedStaging}),html=await response.text(),nodes=new Map(),calls=[],redirects=[];
  for(const m of html.matchAll(/id="([^"]+)"/g))nodes.set(m[1],{hidden: new RegExp('id="'+m[1]+'" hidden').test(html),disabled:false,value:'',textContent:'',listeners:{},addEventListener(event,fn){this.listeners[event]=fn;},focus(){this.focused=true;},scrollIntoView(){this.scrolled=true;}});
  for(const id of ['email-form','code-form','new-form','link-form']){const node=nodes.get(id);if(!node)continue;const fields={email:{value:'',focus(){}},code:{value:'123456',focus(){}},confirmed:{checked:false}};node.fields=fields;node.elements={namedItem:name=>fields[name]};node.querySelector=selector=>selector.includes('code')?fields.code:selector.includes('email')?fields.email:{disabled:false};}
  if(nodes.has('signin-language'))nodes.get('signin-language').href='https://test.local/auth/signin?lang='+(english?'he':'en');
  const location={hash:incoming?'#legacy_proof='+encodeURIComponent(incoming):'',pathname:'/auth/signin',search,assign:url=>redirects.push(url),replace:url=>redirects.push(url)};
- const history={replaceState(state,title,url){location.hash='';location.search=new URL(url,'https://test.local').search;}};
+ const history={state:historyState,replaceState(state,title,url){this.state=state;if(url===undefined)return;location.hash='';location.search=new URL(url,'https://test.local').search;}};
  const context={AbortController,setTimeout,clearTimeout,URL,URLSearchParams,Date,Error,Object,encodeURIComponent,location,history,setInterval(){},...globals,document:{getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[...nodes.values()]},fetch:async(path,init)=>{calls.push([path,JSON.parse(init.body)]);const value=responses[path]??(path==='/auth/status'?{status:401}:path==='/auth/pending'?{pending:false}:{});if(typeof value==='function')return value(init);return {ok:!value.status||value.status<400,status:value.status||200,json:async()=>value};}};
  new vm.Script(script(html)).runInNewContext(context);await flush();
- return {nodes,calls,redirects,location,async event(id,event='click'){
+ return {nodes,calls,redirects,location,history,async event(id,event='click'){
   // Keep the address blank during startup, as in the actual page.
   if(id==='email-form'&&event==='submit')nodes.get(id).fields.email.value||='new@example.test';
   nodes.get(id).listeners[event]({preventDefault(){},target:nodes.get(id)});await flush();}};
@@ -1715,7 +1715,7 @@ for(const english of [false,true])for(const scenario of ['other session','other 
 for(const english of [false,true])for(const scenario of ['other session','other code','own code']){
  test('history traversal after silent autofill '+scenario+' '+(english?'EN':'HE'),async()=>{
   const storage=new Map(),events={},resumeId='e'.repeat(64),email='mine@example.test';
-  const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+  const globals={crypto:{getRandomValues:a=>a.fill(7)},sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
    addEventListener:(name,fn)=>{events[name]=fn;}};
   const page=await ui({english,globals,search:'?return_to=%2F%23program',responses:{
    '/auth/send':{sent:true,resumeId,challengeContext:'mine'}
@@ -1729,7 +1729,7 @@ for(const english of [false,true])for(const scenario of ['other session','other 
    events.pagehide?.({persisted:false});
   }
   globals.performance={now:()=>1000,getEntriesByType:()=>[{type:'back_forward'}]};
-  const next=await ui({english,globals,search:page.location.search,responses:{
+  const next=await ui({english,globals,search:page.location.search,historyState:page.history.state,responses:{
    '/auth/status':scenario==='other code'?{status:401}:{authenticated:true,linked:true,email:'other@example.test'},
    '/auth/pending':{pending:true,email:scenario==='own code'?email:'other@example.test',resumeId,challengeContext:'context',resendAt:0}
   }});
@@ -2390,11 +2390,16 @@ for(const english of [false,true])test('an explicit new code leaves entry-only m
  assert.equal(next.nodes.get('code-form').hidden,false);
 });
 
-for(const english of [false,true])test('Back to a reconstructed email form preserves the newer code for Forward '+(english?'EN':'HE'),async()=>{
+for(const english of [false,true])for(const older of ['silent','edited','previous code','lost state'])test('Back to a reconstructed email form preserves the newer code for Forward '+older+' '+(english?'EN':'HE'),async()=>{
  const storage=new Map(),sessionStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
- const globals={sessionStorage},resumeId='b'.repeat(64),email='later@example.test';
- const old=await ui({english,globals,search:'?return_to=%2F%23program'});
+ let sequence=0;
+ const globals={sessionStorage,crypto:{getRandomValues:a=>a.fill(++sequence)}},resumeId='b'.repeat(64),email='later@example.test';
+ const old=await ui({english,globals,search:'?return_to=%2F%23program',responses:{
+  '/auth/send':{sent:true,resumeId:'a'.repeat(64),challengeContext:'previous'}
+ }});
  old.nodes.get('email-form').fields.email.value='previous@example.test';
+ if(older==='edited')await old.event('email-form','input');
+ if(older==='previous code'||older==='lost state')await old.event('email-form','submit');
  const current=await ui({english,globals,search:'?return_to=%2F%23care',responses:{
   '/auth/send':{sent:true,resumeId,challengeContext:'later'}
  }});
@@ -2402,13 +2407,16 @@ for(const english of [false,true])test('Back to a reconstructed email form prese
  await current.event('email-form','submit');
  const key='dc-email-resume-v1';
  assert.equal(storage.get(key),resumeId);
- const historyGlobals={sessionStorage,performance:{now:()=>1000,getEntriesByType:()=>[{type:'back_forward'}]}};
- const back=await ui({english,globals:historyGlobals,search:old.location.search});
+ const historyGlobals={...globals,performance:{now:()=>1000,getEntriesByType:()=>[{type:'back_forward'}]}};
+ const back=await ui({english,globals:historyGlobals,search:old.location.search,historyState:older==='lost state'?null:old.history.state,
+  responses:{'/auth/pending':{pending:true,resumeId,email,challengeContext:'confirmed',resendAt:0}}});
  assert.deepEqual(back.calls.map(([path])=>path),['/auth/providers']);
  assert.deepEqual(back.redirects,[]);
  assert.equal(back.nodes.get('email-form').hidden,false);
  assert.equal(back.nodes.get('code-form').hidden,true);
  assert.equal(storage.get(key),resumeId,'Back must retain the newer marker');
+ const state=JSON.stringify(current.history.state);
+ assert.ok(!state.includes(resumeId)&&!state.includes(email)&&!state.includes('later'));
  const language=new URL(back.nodes.get('signin-language').href).search;
  for(const search of [back.location.search,language]){
   assert.ok(!search.includes(resumeId)&&!decodeURIComponent(search).includes('@'));
@@ -2416,11 +2424,30 @@ for(const english of [false,true])test('Back to a reconstructed email form prese
  const switched=await ui({english:!english,globals,search:language});
  assert.deepEqual(switched.calls.map(([path])=>path),['/auth/providers']);
  assert.equal(switched.nodes.get('email-form').hidden,false);
- const forward=await ui({english,globals:historyGlobals,search:current.location.search,responses:{
+ const forward=await ui({english,globals:historyGlobals,search:current.location.search,historyState:current.history.state,responses:{
   '/auth/pending':{pending:true,resumeId,email,challengeContext:'confirmed',resendAt:0}
  }});
  assert.deepEqual(forward.calls.filter(([path])=>path!=='/auth/providers'),[['/auth/pending',{resumeId}]]);
  assert.equal(forward.nodes.get('code-form').hidden,false);
  assert.equal(forward.nodes.get('code-form').fields.code.value,'');
  assert.deepEqual(forward.redirects,[]);
+});
+
+for(const english of [false,true])test('reconstructed code form still owns the same request after translation '+(english?'EN':'HE'),async()=>{
+ const storage=new Map(),sessionStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+ let sequence=0;
+ const globals={sessionStorage,crypto:{getRandomValues:a=>a.fill(++sequence)}};
+ const resumeId='c'.repeat(64),responses={
+  '/auth/send':{sent:true,resumeId,challengeContext:'sent'},
+  '/auth/pending':{pending:true,resumeId,email:'new@example.test',challengeContext:'confirmed',resendAt:0}
+ };
+ const original=await ui({english,globals,responses});
+ await original.event('email-form','submit');
+ const translated=await ui({english:!english,globals,responses,search:new URL(original.nodes.get('signin-language').href).search});
+ assert.equal(translated.nodes.get('code-form').hidden,false);
+ const back=await ui({english,responses,search:original.location.search,historyState:original.history.state,
+  globals:{...globals,performance:{now:()=>1000,getEntriesByType:()=>[{type:'back_forward'}]}}});
+ assert.deepEqual(back.calls.filter(([path])=>path!=='/auth/providers'),[['/auth/pending',{resumeId}]]);
+ assert.equal(back.nodes.get('code-form').hidden,false);
+ assert.equal(back.nodes.get('code-form').fields.code.value,'');
 });
