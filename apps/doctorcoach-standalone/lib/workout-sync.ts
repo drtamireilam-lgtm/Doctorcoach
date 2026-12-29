@@ -24,7 +24,7 @@ type LoadReceipt=OtherSet&{key:string;revision:string};
 const maxLoadReceipts=19;
 type Predecessor={version:number;desired:Snapshot;earlier?:Snapshot[];indices?:number[];reopened?:number[];sharedTarget?:true;completedBefore?:number[];otherSets?:TargetReceipt[]};
 // Local only. null means no associated draft, undefined denotes a legacy entry.
-export type QueuedSet=SetDraftContext&{key:string;revision:string;draftRevision?:string|null;createdAt:number;fingerprint:string;baseVersion?:number;base:Snapshot;desired:Snapshot;predecessor?:Predecessor;localPrefix?:Predecessor;localRound?:OtherSet[];nextLoad?:{version:number;step:number;trendSource?:number;priorExercise?:LoadReceipt;priorRound?:LoadReceipt[]}};
+export type QueuedSet=SetDraftContext&{key:string;revision:string;draftRevision?:string|null;createdAt:number;fingerprint:string;baseVersion?:number;base:Snapshot;desired:Snapshot;predecessor?:Predecessor;localPrefix?:Predecessor;localRound?:TargetReceipt[];nextLoad?:{version:number;step:number;trendSource?:number;priorExercise?:LoadReceipt;priorRound?:LoadReceipt[]}};
 export type QueueMatch='pending'|'acknowledged'|'conflict';
 const snapshot=(item:SessionExercise,index:number):Snapshot=>({...setDraftFields({...item.results[index],targetRpe:targetRpeForSet(item,index)}),done:item.results[index].done});
 const same=(a:Snapshot,b:Snapshot)=>a.done===b.done&&sameDraftFields(a,b);
@@ -83,7 +83,7 @@ function knownPrefixTarget(item:SessionExercise,index:number,set:Snapshot,shared
 }
 // Undoing completion leaves the recorded fields intact. A later first
 // target also applies to rows that were already reopened at that instant.
-function isUndo(q:QueuedSet){
+function isUndo(q:Pick<QueuedSet,'base'|'desired'>){
  return q.base?.done===true&&q.desired?.done===false&&sameDraftFields(q.base,q.desired);
 }
 function projectedTarget(rows:readonly QueuedSet[],entry:QueuedSet,initial:number|null|undefined){
@@ -114,6 +114,8 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  const base=snapshot(item,ctx.setIndex),target=action.targetRpe===undefined?base.targetRpe:parseRpe(action.targetRpe);
  if(target!==base.targetRpe&&(session.planMode==='coached'||base.done))throw new TrainingError('יעד המאמץ אינו ניתן לשינוי בסט זה.');
  const updated=updateSet([item],action)[0].results[ctx.setIndex];
+ const desired={...setDraftFields({...updated,targetRpe:target}),done:updated.done};
+ const canBridge=updated.done||isUndo({base,desired});
  // Retain the requested calculation and equipment increment, never a computed load.
  const key=cachedSetKey(ctx),source=trendSourceForCorrection(item,ctx.setIndex);
  // A trend correction must be the only unsaved edit. Older receipts
@@ -133,11 +135,11 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  // Earlier records may already be gone from IndexedDB on retry.
  // Keep the evidence for target changes separate from load adjustments.
  const sharedTarget=session.planMode!=='coached'&&!item.targetRpes&&item.targetRpe==null;
- let predecessor:Predecessor|undefined,localPrefix:Predecessor|undefined,localRound:OtherSet[]|undefined;
+ let predecessor:Predecessor|undefined,localPrefix:Predecessor|undefined,localRound:TargetReceipt[]|undefined;
  // A preset exercise can separate another exercise's first offline target
  // from its later correction. Its place in the workout revision sequence
  // matters even when this row requests no weight calculation.
- const bridgesTarget=!sharedTarget&&session.planMode!=='coached'&&updated.done&&queue.length<=maxLoadReceipts&&
+ const bridgesTarget=!sharedTarget&&session.planMode!=='coached'&&canBridge&&queue.length<=maxLoadReceipts&&
   queue.some(q=>q.occurrenceId!==ctx.occurrenceId&&q.base?.targetRpe===null&&q.desired?.targetRpe!=null);
  if((nextLoad||sharedTarget||bridgesTarget)&&queue.length){
   // A PATCH may have succeeded before local removal failed. Exact matches
@@ -153,9 +155,11 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
   // to verify. It can still sit between a default in another exercise
   // and a later override added after a partial reconnect. Save only
   // flat receipts for the local view, never a calculation or write.
-  if((sharedTarget||bridgesTarget)&&mixed&&inherited===null&&updated.done&&pending.length<=maxLoadReceipts&&
-     pending.every(q=>q.baseVersion===session.version&&matchQueuedSet(q,ownerId,session)==='pending'&&q.desired.done)){
-   localRound=pending.map(otherSet);
+  // A plain undo also consumes one revision. Keep its explicit marker
+  // and effective target so a later reconnect can verify the open row.
+  if((sharedTarget||bridgesTarget)&&mixed&&inherited===null&&canBridge&&pending.length<=maxLoadReceipts&&
+     pending.every(q=>q.baseVersion===session.version&&matchQueuedSet(q,ownerId,session)==='pending'&&(q.desired.done||isUndo(q)))){
+   localRound=pending.map(q=>otherTargetReceipt(session,pending,q));
   }
   // A repeated default also needs local proof of the earlier writes.
   const localOnly=(mixed||hasAcknowledged)&&inherited!==null&&target===inherited&&!base.done&&updated.done;
@@ -199,7 +203,7 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
    }
   }
  }
- const record:QueuedSet={...ctx,key,revision:crypto.randomUUID(),createdAt:queuedSetTime(ownerId,session.id,queue,Date.now()),fingerprint:identity(session,item),baseVersion:session.version,base,...(predecessor?{predecessor}:{}),...(localPrefix?{localPrefix}:{}),...(localRound?{localRound}:{}),...(nextLoad?{nextLoad}:{}),desired:{...setDraftFields({...updated,targetRpe:target}),done:updated.done}};
+ const record:QueuedSet={...ctx,key,revision:crypto.randomUUID(),createdAt:queuedSetTime(ownerId,session.id,queue,Date.now()),fingerprint:identity(session,item),baseVersion:session.version,base,...(predecessor?{predecessor}:{}),...(localPrefix?{localPrefix}:{}),...(localRound?{localRound}:{}),...(nextLoad?{nextLoad}:{}),desired};
  // The earlier edits can disappear from IndexedDB one by one. Keep only
  // flat snapshots of the edits. Recalculate the load on the server.
  if(record.nextLoad&&loadQueue.length&&loadQueue.length<=maxLoadReceipts){
@@ -464,7 +468,7 @@ export function localQueueMatch(q:QueuedSet,owner:string,session:TrainingSession
     const round=row.localRound;
     if(!Array.isArray(round)||!round.length||round.length>maxLoadReceipts||
        row.baseVersion+round.length!==current.version||!confirmedReceipts(current,round)||
-       round.some(r=>!r.desired.done||(r.occurrenceId===row.occurrenceId&&r.setIndex===row.setIndex)))return direct;
+       round.some(r=>r.occurrenceId===row.occurrenceId&&r.setIndex===row.setIndex))return direct;
    }
   }
   if((!row.desired.done&&!isUndo(row))||

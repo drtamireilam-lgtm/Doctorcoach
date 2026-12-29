@@ -4194,3 +4194,55 @@ for(const scenario of ['wrong workout','same version','missing result','stale su
   }
  });
 }
+
+test('two interrupted replays keep a pain report visible through undo, finish and history',async t=>{
+ const extra={...training.defaultPrescription('goblet'),sets:3,reps:8,weight:12,targetRpe:null,occurrenceId:'extra'};
+ const s=await server(t,8,extra),storage=device(),view=mount(s,storage);
+ await view().refresh();
+ const recorded=action(1,97.125);
+ await view().patch(recorded);
+ s.state.offline=true;
+ await view().refresh();
+ const first={...action(0,40),exerciseId:'goblet',occurrenceId:'extra'};
+ for(const edit of [action(0,100),first,{...recorded,done:false}])await view().patch(edit);
+ assert.equal(storage.records.size,3);
+ s.state.offline=false;
+ const interrupt=async()=>{
+  const before=s.state.writes;
+  const paused=mount({fetch:async(url,init)=>{
+   if(init.method==='PATCH'&&s.state.writes>before)throw new TypeError('connection lost');
+   return s.fetch(url,init);
+  }},storage);
+  await paused().refresh();
+  assert.equal(s.state.writes,before+1);
+  assert.equal(paused().offline,true);
+  return paused;
+ };
+ const partial=await interrupt();
+ await partial().patch({...first,setIndex:1,weight:36.125,actualRpe:7.5,targetRpe:9,painDuring:4,autoNextLoad:true,step:0});
+ assert.equal(storage.records.size,3);
+ const paused=await interrupt();
+ const {feed,queuedSets}=paused();
+ assert.equal(queuedSets.length,2);
+ const projected=domain.localWorkoutView(feed.active,feed.ownerId,queuedSets);
+ const exercise=projected.items.find(i=>i.occurrenceId==='extra');
+ assert.equal(exercise.results[1].painDuring,4);
+ assert.equal(nextSetLoad(exercise,1,projected,0).weight,null);
+ const resumed=mount(s,storage);
+ await resumed().refresh();
+ assert.equal(storage.records.size,0);
+ assert.equal(s.state.writes,5);
+ assert.equal((await resumed().patch({action:'finish',after:0})).status,'completed');
+ const reopened=mount(s,storage);
+ await reopened().refresh();
+ const {active,history}=reopened().feed;
+ assert.equal(active,null);
+ assert.equal(history.length,1);
+ assert.equal(history[0].completedSets,3);
+ assert.equal(history[0].items.find(i=>i.occurrenceId==='slot').results[1].done,false);
+ const saved=history[0].items.find(i=>i.occurrenceId==='extra');
+ assert.deepEqual(Array.from(saved.targetRpes),[8,9,8]);
+ const row=saved.results[1];
+ assert.deepEqual([row.painDuring,row.weight,row.weightSource,row.actualRpe],[4,36.125,'manual',7.5]);
+ assert.equal(s.state.writes,6);
+});

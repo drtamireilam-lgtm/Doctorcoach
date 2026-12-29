@@ -1824,3 +1824,70 @@ test('retrospective history can explicitly omit a performed load or count',()=>{
  delete past.items[0].results[0].weight;
  assert.equal(hasWorkoutRows(past),false);
 });
+
+for(const scenario of ['pending undo','prescribed undo','earlier undo']){
+ test('a reopened set cannot hide a later pain report across two reconnects: '+scenario,async()=>{
+  const early=scenario==='earlier undo';
+  const targetRpe=scenario==='prescribed undo'?8:null;
+  const extra={occurrenceId:'extra',exerciseId:'goblet'};
+  const recorded=action(early?0:1,{targetRpe,weight:97.125,actualRpe:7.5});
+  const base={...session,plannedSets:6,items:[{...item,targetRpe},{...item,...extra,targetRpe:null}]};
+  const start={...apply(base,recorded),completedSets:1};
+  const undo={...recorded,done:false},other=action(early?1:0,{targetRpe,weight:100});
+  const queue=[];
+  for(const edit of [early?undo:other,action(0,{...extra,weight:40,targetRpe:8}),early?other:undo]){
+   queue.push(prepareQueuedSet('owner',start,edit,queue));
+  }
+  let server=start;
+  const writes=[];
+  const commit=async p=>{
+   assert.equal('localRound' in p,false);
+   writes.push([p.occurrenceId,p.setIndex,p.autoNextLoad]);
+   server={...apply(server,p),completedSets:server.completedSets+(p.done?1:-1)};
+   if(p.occurrenceId==='extra'){
+    if(p.setIndex===0)server.items[1].targetRpe=8;
+    else server.items[1].targetRpes=[8,p.targetRpe,8];
+   }
+   return server;
+  };
+  const interrupt=async entries=>{
+   const version=server.version;
+   const result=await reconcileWorkoutQueue('owner',server,[],entries,async p=>{
+    if(server.version!==version)throw Error('disconnected');
+    return commit(p);
+   },async()=>true);
+   assert.deepEqual(result.conflicts,[]);
+   return structuredClone(result.remaining);
+  };
+  const partial=await interrupt(queue);
+  partial.push(prepareQueuedSet('owner',server,action(1,{...extra,targetRpe:9,actualRpe:7.5,
+   weight:36.125,painDuring:4,autoNextLoad:true,step:0}),partial));
+  const pending=await interrupt(partial);
+  assert.equal(pending.length,2);
+  const local=localWorkoutView(server,'owner',pending);
+  assert.equal(duringPain(local.items),4);
+  assert.deepEqual(local.items[1].targetRpes,[8,9,8]);
+  assert.equal(local.items[0].results[recorded.setIndex].done,false);
+  assert.equal(local.items[1].results[1].weight,36.125);
+  assert.equal(local.items[1].results[1].weightSource,'manual');
+  assert.equal(local.completedSets,3);
+  assert.ok(nextSetLoad(server.items[1],0,server,0).weight>0);
+  assert.equal(nextSetLoad(local.items[1],1,local,0).weight,null);
+  assert.equal(matchQueuedSet(pending[1],'owner',server),'conflict');
+  for(const change of ['missing','different weight','different revision','changed effort','missing undo marker']){
+   if(!early&&change==='missing undo marker')continue;
+   const rows=structuredClone(pending),current=structuredClone(server);
+   if(change==='missing')delete rows[0].localRound;
+   if(change==='different weight')current.items[0].results[0].weight=77;
+   if(change==='different revision')current.version++;
+   if(change==='changed effort')rows[0].desired.actualRpe=6;
+   if(change==='missing undo marker')delete rows[0].localRound[0].reopened;
+   assert.equal(localQueueMatch(rows[1],'owner',current,rows),'conflict',change);
+  }
+  const result=await reconcileWorkoutQueue('owner',server,[],[partial[0],...pending].reverse(),commit,async()=>true);
+  assert.deepEqual(result.remaining,[]);
+  assert.deepEqual(writes,[['slot',0,false],['extra',0,false],['slot',1,false],['extra',1,false]]);
+  assert.deepEqual(server.items[1],local.items[1]);
+  assert.equal(server.completedSets,3);
+ });
+}
