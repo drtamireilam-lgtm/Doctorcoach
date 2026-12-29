@@ -1775,3 +1775,52 @@ for(const mixed of [false,true])test('only new writes count toward a resumed loa
   if(variant==='manual')assert.equal(result.session.items[0].results[index+1].weight,99.125);
  }
 });
+
+for(const field of ['amount','weight']){
+ for(const stage of ['before write','lost reply','history','newer reply']){
+  test('offline RPE correction waits for a completed sibling with a reported '+field+' ('+stage+')',async()=>{
+   const first=apply(session,action(0,{weight:0,actualRpe:null}));
+   const second=apply(first,action(1,{weight:100,actualRpe:9}));
+   const current={...apply(second,action(2,{done:false,weight:96.375,actualRpe:null})),completedSets:2};
+   const edit=action(1,{weight:100,actualRpe:6,autoNextLoad:true,step:0});
+   const entry=prepareQueuedSet('owner',current,edit);
+   const saved=apply(current,edit);
+   if(stage==='newer reply')saved.version++;
+   const partial=structuredClone(stage==='before write'?current:saved);
+   partial.items[0].results[0][field]=null;
+   const closed=s=>({...s,status:'completed',finishedAt:'2026-12-02T10:30:00Z'});
+   const writes=[],acks=[];
+   const replay=(active,history,queue)=>reconcileWorkoutQueue('owner',active,history,queue,async p=>{
+    writes.push(p);
+    return stage==='newer reply'?partial:saved;
+   },async q=>{acks.push(q.revision);return true;});
+   const held=stage==='history'?await replay(null,[closed(partial)],[entry]):
+    await replay(stage==='newer reply'?current:partial,[],[entry]);
+   assert.equal(writes.length,stage==='newer reply'?1:0);
+   assert.deepEqual(acks,[]);
+   assert.deepEqual(held.remaining,[entry]);
+   assert.equal(held.session,stage==='newer reply'?current:null);
+   const confirmed=stage==='history'?await replay(null,[closed(saved)],held.remaining):
+    await replay(stage==='before write'?current:saved,[],held.remaining);
+   assert.equal(writes.length,['before write','newer reply'].includes(stage)?1:0);
+   assert.deepEqual(acks,[entry.revision]);
+   assert.deepEqual(confirmed.remaining,[]);
+   if(confirmed.session){
+    const rows=confirmed.session.items[0].results;
+    assert.deepEqual([rows[0].weight,rows[1].actualRpe,rows[2].weight,rows[2].weightSource],[0,6,96.375,'manual']);
+   }
+  });
+ }
+}
+
+test('retrospective history can explicitly omit a performed load or count',()=>{
+ const past=structuredClone(session);
+ past.status='completed';
+ past.retrospective={source:'free',date:'2026-12-01',recordedAt:session.startedAt,durationMinutes:null,
+  before:null,prescription:[],requestFingerprint:'synthetic'};
+ past.items[0].results[0]={done:true,weight:null,amount:null};
+ assert.equal(hasWorkoutRows(past),true);
+ assert.equal(hasWorkoutRows({...past,status:'active'}),false);
+ delete past.items[0].results[0].weight;
+ assert.equal(hasWorkoutRows(past),false);
+});

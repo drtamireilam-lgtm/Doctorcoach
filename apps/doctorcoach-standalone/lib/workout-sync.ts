@@ -215,10 +215,10 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  }
  return record;
 }
-function validSnapshot(s:unknown,base=false):s is Snapshot{
+function validSnapshot(s:unknown,allowBlanks=false):s is Snapshot{
  if(!s||typeof s!=='object')return false;
  const x=s as Snapshot;
- return typeof x.done==='boolean'&&(base&&x.amount===null||Number.isInteger(x.amount)&&x.amount!>=1&&x.amount!<=3600)&&(base&&x.weight===null||typeof x.weight==='number'&&Number.isFinite(x.weight)&&x.weight>=0&&x.weight<=1000)&&
+ return typeof x.done==='boolean'&&(allowBlanks&&x.amount===null||Number.isInteger(x.amount)&&x.amount!>=1&&x.amount!<=3600)&&(allowBlanks&&x.weight===null||typeof x.weight==='number'&&Number.isFinite(x.weight)&&x.weight>=0&&x.weight<=1000)&&
  [x.actualRpe,x.targetRpe].every(v=>v===null||typeof v==='number'&&v>=1&&v<=10&&Number.isInteger(v*2))&&
  (x.painDuring===null||Number.isInteger(x.painDuring)&&x.painDuring>=0&&x.painDuring<=10)&&
  (x.weightSource===undefined||x.weightSource==='automatic'||x.weightSource==='manual');
@@ -555,11 +555,12 @@ export function hasWorkoutRows(session:TrainingSession,previous?:TrainingSession
    }
    return item.cardio?item.results.length===0:
     item.sets>0&&item.results.length===item.sets&&item.results.every((row,index)=>{
-     // Keep explicit blanks for unfinished rows. Draft normalization would
-     // turn a missing weight or amount into null and conceal a partial reply.
+     // A live set write requires both numbers, including zero for bodyweight.
+     // Only unfinished rows and retrospective history allow explicit blanks.
+     const allowBlanks=!row?.done||(session.status==='completed'&&!!session.retrospective);
      return !!row&&(row.amount===null||row.amount<=unitMax[item.unit])&&validSnapshot({
       ...row,actualRpe:row.actualRpe??null,painDuring:row.painDuring??null,targetRpe:targetRpeForSet(item,index)
-     },true);
+     },allowBlanks);
     });
   });
 }
