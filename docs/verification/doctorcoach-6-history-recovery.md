@@ -177,3 +177,13 @@ With no cached draft, a completed set edited on two clients could silently lose 
 A hosted JavaScript simulation of the merge and autosave decision on 048772b9 reproduced four pain overwrites and one target overwrite. The change held all five for review and left two matching receipts clean. Distinguish zero from no report. Show the saved target in the selected RPE or RIR scale. The CI fixtures also check a subsequent actual-effort correction, explicit save and a manual next load of 92.5 kg.
 
 Synthetic data only. Main 748e9ff6 and isolated Worker v190 at 100% (b21c4716 including #140) unchanged at preflight. No release. Actual device recovery, microphone and external provider checks still need physical phones, dedicated test accounts and an approved matching build.
+
+## 29 December 2026 · Confirming workout completion after a lost response
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/16a7c6cc8ec95f3f254cd5dc387ab80173f14e1e) · [Draft checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+On 9aa93779, finish a synthetic workout with one completed bench set (96.375 kg × 8, actual RPE 9). Remove the finish timestamp from the response, or lose the response and remove it from the history entry. Both paths accepted the incomplete summary. A different start, changed initial pain and an incorrect planned count could also pass despite unchanged set details. This was reproduced with altered responses. There is no evidence that the live server sent these values.
+
+A simulation of the controller and row checks accepted eight inconsistent summaries before the fix. All eight now wait for a valid read. Complete receipts, later revisions and different valid final pain scores retained their distinct review outcomes. The guard checks the planned count against returned strength sets, allowing a later revision to change the plan. Follow-ups on retrospective entries keep their existing validation.
+
+Sixteen controller tests exercise both direct and lost responses with the synthetic training store. A valid refresh must confirm the workout without another finish write. CI and mobile emulation results are tracked in the draft. No physical device or external provider checks were possible without phones, dedicated test accounts and an approved matching build. Main 748e9ff6 and isolated LAB v190 (b21c4716 including #140) unchanged at preflight. No merge or deployment.
