@@ -105,8 +105,12 @@ export function recoveredSetFields(record:Pick<CachedSetDraft,'base'|'fields'|'r
  const loadEffort=record.reviewActual?saved.actualRpe:merged.actualRpe;
  const allowPreview=!saved.done&&loadEffort==null&&saved.weightSource!=='manual';
  if(reported||(edits.weightEdited&&(!preview||allowPreview))){
-  merged.weight=fields.weight;
-  merged.weightSource=fields.weightSource;
+  // updateSet retains a manual choice even when the trainee typed the
+  // suggested number. An effort-only draft must agree with that receipt.
+  if(saved.weightSource!=='manual'||saved.weight!==fields.weight){
+   merged.weight=fields.weight;
+   merged.weightSource=fields.weightSource;
+  }
  }
  return merged;
 }

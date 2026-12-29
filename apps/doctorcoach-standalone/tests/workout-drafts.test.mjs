@@ -722,3 +722,30 @@ for(const change of [{actualRpe:6},{weight:96.375,weightSource:'manual'},{painDu
   assert.equal(api.draftRecovery(api.makeWorkoutDraft(context,base,fields),at(5),fields),'synced');
  });
 }
+
+for(const done of [false,true])for(const origin of ['automatic','planned']){
+ test('an RPE correction keeps an identical manual load after refresh and reload, '+origin+', done='+done,async()=>{
+  const {mergeSetDraft}=await import('../lib/set-load.ts');
+  const {updateSet}=await import('../lib/training.ts');
+  const base={...saved,done,amount:8,weight:96.375,actualRpe:done?8:null,
+   ...(origin==='automatic'?{weightSource:'automatic'}:{})};
+  const local={...base,actualRpe:6};
+  const record=api.makeWorkoutDraft(context,base,local);
+  const item={exerciseId:context.exerciseId,occurrenceId:context.occurrenceId,unit:'reps',results:[base]};
+  const write=(exercise,fields)=>updateSet([exercise],{...context,...fields})[0];
+  // The other device explicitly chose the same number. Only the RPE is outstanding.
+  const selected=write(item,{...base,weightSource:'manual'});
+  const fresh={...selected.results[0],targetRpe:8};
+  const expected=api.setDraftFields({...fresh,actualRpe:6});
+  assert.equal(api.draftRecovery(record,context,fresh),'conflict');
+  assert.deepEqual(api.recoveredSetFields(record,fresh),expected);
+  assert.deepEqual(api.setDraftFields(mergeSetDraft(base,fresh,local,false,{record,context})),expected);
+  // A lost save response must not leave the same correction pending indefinitely.
+  const confirmed={...write(selected,local).results[0],targetRpe:8};
+  assert.equal(confirmed.weightSource,'manual');
+  assert.equal(api.draftRecovery(record,context,confirmed),'synced');
+  const changed={...confirmed,weight:97.5};
+  assert.equal(api.draftRecovery(record,context,changed),'conflict');
+  assert.ok(api.sameDraftFields(api.recoveredSetFields(record,changed),local));
+ });
+}
