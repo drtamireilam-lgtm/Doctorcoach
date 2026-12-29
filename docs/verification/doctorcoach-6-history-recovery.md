@@ -199,3 +199,17 @@ A hosted JavaScript simulation using the queue reconciliation and snapshot check
 The queue and finish controller now share the live summary check. A reopened client verifies times, pain score ranges, work counts and live origin. Without the prior snapshot it cannot detect substitution of an otherwise valid start time or initial pain score. Only incomplete history entries associated with pending sets are held out of the refreshed view. The controller raises the sync warning and waits for a valid read. An unrelated active workout can still sync. Ten remount cases and a mixed workout case cover these paths. Existing history fixtures include the required finish data.
 
 Isolated LAB v190 (b21c4716 including #140) at 100%, main 748e9ff6 at preflight. No merge or deployment. Physical phones, microphone capture and external account and calendar checks remain open without connected devices, dedicated test accounts and an approved matching build.
+
+## 29 December 2026 · Offline edits in the WebKit pilot
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/f441db91f11bbde4fb46904304c900af8e7949ab) · [Draft checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+At 1b702439 the offline notice told a trainee editing an already completed set to finish it again, in both languages. The action offered was to save the change. Comparing the rendered text expressions reproduced the mismatch. Four component cases distinguish editing a completed set from logging an open set and require explicit confirmation before queueing.
+
+Both WebKit jobs skipped the Chromium-specific sync script. The built pilot now covers the following narrower case inside its WebKit mobile journey in Hebrew and English.
+
+1. Complete four sets. Disconnect the browser context and dispatch the offline event. Correct the third actual RPE from 6 to 9 at target 8 and 58 kg. Require the local pending label and a disabled finish action.
+2. Read the actual browser IndexedDB queue and require one correction and no outgoing write. Leave the document before reconnecting.
+3. Reopen, require one PATCH and one version advance, an empty queue, four completed sets and the fourth manual 57.125 kg load. Check the corrected history after signing back in.
+
+The journey uses Playwright WebKit with an iPhone 13 profile on Linux, a local Worker and disposable synthetic data. It does not validate native connectivity event delivery, physical iOS, Android or external accounts. The extended Chromium queue suite remains separate. Live isolated LAB v190 (b21c4716 including #140) unchanged at preflight. No merge or deployment.
