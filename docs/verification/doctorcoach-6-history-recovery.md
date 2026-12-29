@@ -187,3 +187,15 @@ On 9aa93779, finish a synthetic workout with one completed bench set (96.375 kg 
 A simulation of the controller and row checks accepted eight inconsistent summaries before the fix. All eight now wait for a valid read. Complete receipts, later revisions and different valid final pain scores retained their distinct review outcomes. The guard checks the planned count against returned strength sets, allowing a later revision to change the plan. Follow-ups on retrospective entries keep their existing validation.
 
 Sixteen controller tests exercise both direct and lost responses with the synthetic training store. A valid refresh must confirm the workout without another finish write. CI and mobile emulation results are tracked in the draft. No physical device or external provider checks were possible without phones, dedicated test accounts and an approved matching build. Main 748e9ff6 and isolated LAB v190 (b21c4716 including #140) unchanged at preflight. No merge or deployment.
+
+## 29 December 2026 · Reopening the app with an outstanding offline set
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/0f5682884e0bf9a0361cc1a6f564d4f3bff684a7) · [Draft checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+A device lost the response to a set save. A second client finished the workout. On reopening, the first client had no prior session to compare against. At 87d0572d matching set values in an incomplete history record were enough to delete the pending device entry. An inflated revision could then prevent the correct history from being accepted.
+
+A hosted JavaScript simulation using the queue reconciliation and snapshot checks acknowledged all nine altered history fixtures before the change. Afterward all nine retained the pending report. A valid history receipt still cleared it without a write. Synthetic reports only. This does not establish that the service returned malformed history.
+
+The queue and finish controller now share the live summary check. A reopened client verifies times, pain score ranges, work counts and live origin. Without the prior snapshot it cannot detect substitution of an otherwise valid start time or initial pain score. Only incomplete history entries associated with pending sets are held out of the refreshed view. The controller raises the sync warning and waits for a valid read. An unrelated active workout can still sync. Ten remount cases and a mixed workout case cover these paths. Existing history fixtures include the required finish data.
+
+Isolated LAB v190 (b21c4716 including #140) at 100%, main 748e9ff6 at preflight. No merge or deployment. Physical phones, microphone capture and external account and calendar checks remain open without connected devices, dedicated test accounts and an approved matching build.
