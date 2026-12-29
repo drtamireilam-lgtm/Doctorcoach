@@ -32,3 +32,13 @@ Six synthetic cases failed on that parent. In a repetition exercise, “מאה �
 All 99 tests in `node --test tests/set-dictation.test.mjs` passed locally. With 100 kg × 8 and target 8, RPE 6 suggested 105 kg. Correcting to RIR 1 (RPE 9) suggested 97.5 kg in continuous mode. A manual 96.375 kg remained unchanged. Decimal reserves and pound conversion passed. Timed shorthand, incomplete labels, conflicting scores, goals, extra pain data and fractional reps stayed blocked.
 
 These are parser and load model results. The physical devices, microphone, provider and matching LAB build listed above remain unavailable for acceptance. No deployment.
+
+## 2026-12-29 | Reporting how a completed set felt
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/b42858fdfe2f2cd14d9c4297d530ff7a29b33e2d) · [Draft checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+On [5bc8789d](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/5bc8789d2049091e7e3ccf40390437aa4fd36630), three focused tests failed. The parser treated “עשיתי 100 קילו 8 חזרות וזה הרגיש כמו RPE שש” and “100 kg for eight reps, felt like an RPE of six” as ambiguous. The new wording only connects a complete load and count to an explicit RPE or RIR label. Short counts still require repetition mode. Unlabelled numbers, goals, negation, competing scores, missing units and extra pain details in these phrases remain blocked.
+
+All 101 local tests passed with `node --test tests/set-dictation.test.mjs` from the standalone app. At 100 kg × 8 with target 8, correcting actual RPE from 6 to 9 changed the continuous suggestion from 105 to 97.5 kg. RIR 2 returned 100 kg. The target stayed 8 and manual 101.25 kg survived each case.
+
+Synthetic transcripts and model checks only. The isolated LAB still served v190 (b21c4716). No connected physical iPhone or Android, microphone or test speech service was available to verify live recognition. No deployment.
