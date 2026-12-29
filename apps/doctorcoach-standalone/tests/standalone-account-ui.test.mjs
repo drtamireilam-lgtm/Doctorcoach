@@ -2290,7 +2290,7 @@ for(const english of [false,true])for(const scenario of ['panel','link','autofil
   assert.equal(node('code-form').hidden,!resume);
   assert.equal(node('email-form').hidden,resume);
   assert.equal(node('send-code').disabled,false);
-  assert.equal(page.location.search,'?return_to=%2F%23program&fresh=1');
+  assert.equal(page.location.search,'?return_to=%2F%23program&fresh=1'+(scenario==='replaced code'?'&entry=1':''));
   assert.ok(!JSON.stringify([...storage]).includes(email));
   if(resume){
    code.value='009988';
@@ -2323,3 +2323,69 @@ for(const english of [false,true])for(const action of ['inspect','send']){
   assert.deepEqual(page.redirects,['/auth/signin?lang='+(english?'en':'he')+'&return_to=%2F%23program&fresh=1']);
  });
 }
+
+for(const english of [false,true])for(const older of ['empty','previous code','sending']){
+ test('Back to '+older+' preserves the newer code for Forward '+(english?'EN':'HE'),async()=>{
+  const storage=new Map(),sessionStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  const open=async(search,lang=english)=>{
+   const events={},responses={};
+   const page=await ui({english:lang,search,responses,globals:{sessionStorage,addEventListener:(name,fn)=>{events[name]=fn;}}});
+   return {...page,responses,hide:()=>events.pagehide({persisted:true}),show:async()=>{events.pageshow({persisted:true});await flush();}};
+  };
+  const search='?return_to=%2F%23program',old=await open(search);
+  let finish;
+  if(older!=='empty'){
+   old.responses['/auth/send']=older==='sending'?()=>new Promise(resolve=>{finish=()=>resolve({ok:true,json:async()=>({sent:true,challengeContext:'late'})});}):
+    {sent:true,challengeContext:'old',resumeId:'a'.repeat(64)};
+   await old.event('email-form','submit');
+  }
+  old.hide();
+  const current=await open(search),resumeId='b'.repeat(64),email='newer@example.test';
+  current.responses['/auth/send']={sent:true,challengeContext:'new',resumeId};
+  current.nodes.get('email-form').fields.email.value=email;
+  await current.event('email-form','submit');
+  current.hide();
+  const count=old.calls.length;
+  await old.show();
+  finish?.();await flush();
+  assert.equal(old.calls.length,count);
+  assert.equal(storage.get('dc-email-resume-v1'),resumeId,'Back must not erase the later request');
+  const back=older==='sending'?await open(new URL(old.redirects[0],'https://test.local').search):old;
+  assert.equal(back.nodes.get('email-form').hidden,false);
+  assert.equal(back.nodes.get('code-form').hidden,true);
+  for(const [url,lang] of [[back.location.search,english],[new URL(back.nodes.get('signin-language').href).search,!english]]){
+   assert.ok(!url.includes(resumeId)&&!decodeURIComponent(url).includes(email));
+   const other=await open(url,lang);
+   assert.deepEqual(other.calls.map(([path])=>path),['/auth/providers']);
+   assert.equal(other.nodes.get('email-form').hidden,false);
+  }
+  back.hide();
+  const before=current.calls.length;
+  current.responses['/auth/pending']={pending:true,resumeId,email,challengeContext:'confirmed',resendAt:0};
+  await current.show();
+  assert.deepEqual(current.calls.slice(before),[['/auth/pending',{resumeId}]]);
+  assert.equal(current.nodes.get('code-form').hidden,false);
+  assert.equal(current.nodes.get('code-form').fields.code.value,'');
+  assert.deepEqual(current.redirects,[]);
+ });
+}
+
+for(const english of [false,true])test('an explicit new code leaves entry-only mode '+(english?'EN':'HE'),async()=>{
+ const key='dc-email-resume-v1',storage=new Map([[key,'a'.repeat(64)]]);
+ const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}};
+ const resumeId='d'.repeat(64),email='selected@example.test';
+ const page=await ui({english,globals,search:'?fresh=1&entry=1',responses:{'/auth/send':{sent:true,resumeId,challengeContext:'own'}}});
+ assert.deepEqual(page.calls.map(([path])=>path),['/auth/providers']);
+ page.nodes.get('email-form').fields.email.value=email;
+ await page.event('email-form','submit');
+ assert.deepEqual(page.calls.at(-1),['/auth/send',{email}]);
+ assert.equal(storage.get(key),resumeId);
+ assert.equal(page.location.search,'?fresh=1');
+ const search=new URL(page.nodes.get('signin-language').href).search;
+ assert.equal(new URLSearchParams(search).has('entry'),false);
+ const next=await ui({english:!english,globals,search,responses:{
+  '/auth/pending':{pending:true,resumeId,email,challengeContext:'resumed',resendAt:0}
+ }});
+ assert.deepEqual(next.calls.filter(([p])=>p!=='/auth/providers'),[['/auth/pending',{resumeId}]]);
+ assert.equal(next.nodes.get('code-form').hidden,false);
+});

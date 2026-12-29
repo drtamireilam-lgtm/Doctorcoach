@@ -573,12 +573,14 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  });
  // A different tab can own both cookies. Keep only a non-sensitive flag
  // on this sign-in page and its language link, never on the app destination.
- function setRecovery(active,panel=false){
+ function setRecovery(active,panel=false,entryOnly=false){
   const search=new URLSearchParams(location.search);
   const link=el('signin-language');
   function flags(params){
    if(active)params.set('fresh','1');
    else params.delete('fresh');
+   if(entryOnly)params.set('entry','1');
+   else params.delete('entry');
    if(panel)params.set('panel','1');
    else params.delete('panel');
   }
@@ -590,7 +592,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   if(!panel&&search.has('panel')){
    try{sessionStorage.removeItem(panelKey);}catch{/* Storage is optional. */}
   }
-  if(active===(search.get('fresh')==='1')&&panel===(search.get('panel')==='1')&&!search.has('oauth_error'))return;
+  if(active===(search.get('fresh')==='1')&&entryOnly===(search.get('entry')==='1')&&panel===(search.get('panel')==='1')&&!search.has('oauth_error'))return;
   search.delete('oauth_error');
   flags(search);
   const query=search.toString();
@@ -612,9 +614,13 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   el('destination-email').textContent='';
   el('account').hidden=el('review').hidden=el('restart').hidden=true;
  }
- function showFreshSignIn(){
-  // Never reuse a previous tab's challenge, registration consent or linking proof.
-  clearAccountPanel();
+ function showFreshSignIn(entryOnly=false){
+  // A later history entry may still need its own recovery marker. Keep
+  // this form separate on reload and language change until it gets a code.
+  if(entryOnly){
+   setRecovery(true,false,true);
+   resetAccountFields();
+  }else clearAccountPanel();
   email=challengeContext=challengeMarker=interruptedPath='';
   el('return-signin').hidden=true;
   el('retry-signin').hidden=true;
@@ -955,17 +961,17 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    if(!event.persisted)return;
    // Recheck only this document's own code. Never replay a send,
    // verification, registration or account link after traversal.
-   const resume=cachedResumeId&&cachedResumeId===readResumeId();
+   const stored=readResumeId();
+   const resume=cachedResumeId&&cachedResumeId===stored;
    cachedResumeId='';
    if(retired){
     // Leave any in-flight action to finish under its original lock.
     // Replace the frozen document without retrying that action.
-    rememberRequest();
-    location.replace('/auth/signin?lang=${lang}&return_to='+encodeURIComponent(target)+'&fresh=1');
+    location.replace('/auth/signin?lang=${lang}&return_to='+encodeURIComponent(target)+'&fresh=1'+(stored?'&entry=1':''));
     return;
    }
    if(resume)void work(()=>resumeCode());
-   else{showFreshSignIn();controls();}
+   else{showFreshSignIn(!!stored);controls();}
   });
   const navigation=globalThis.performance?.getEntriesByType?.('navigation')?.[0];
   // Back/Forward can rebuild an older form before the browser restores
@@ -998,6 +1004,10 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   setInterval(tick,1000);
   // A canceled or failed provider flow did not sign this tab in.
   // Resume only its own email request, never a shared session.
+  if(recovering()&&new URLSearchParams(location.search).get('entry')==='1'){
+   showFreshSignIn(true);
+   return;
+  }
   if(issue||recovering()){
    setRecovery(true);
    incoming='';

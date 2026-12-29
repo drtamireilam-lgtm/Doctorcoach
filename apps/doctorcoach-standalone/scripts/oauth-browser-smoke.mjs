@@ -289,15 +289,24 @@ try{
   assert.equal(await code.inputValue(),'');
   assert.equal(await email.inputValue(),'');
   assert.ok(await code.isHidden());
+  // Simulate a later sign-in on the same tab while this form is cached.
+  const newer='e'.repeat(64);
+  await page.evaluate(id=>sessionStorage.setItem('dc-email-resume-v1',id),newer);
   await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
   await waitForEmailUnlock();
   assert.ok(await email.isVisible());
   assert.equal(await email.inputValue(),'');
+  await page.locator('#signin-language').click();
+  await waitForEmailUnlock();
+  assert.equal(new URL(page.url()).searchParams.get('lang'),lang==='he'?'en':'he');
+  assert.ok(!page.url().includes(newer));
+  assert.equal(await page.evaluate(()=>sessionStorage.getItem('dc-email-resume-v1')),newer);
+  await page.evaluate(()=>sessionStorage.removeItem('dc-email-resume-v1'));
   page.off('request',record);
   assert.deepEqual(requests,['send']);
   await page.unroute('**/auth/send');
  }
- checks.push('HE/EN simulated cached-page events clear email and typed code before returning to sign-in');
+ checks.push('HE/EN simulated cached-page events clear private fields and preserve another request across a language change');
  // Leave the local response body incomplete until the browser aborts the request.
  stallStart=true;
  await page.clock.install();
