@@ -784,3 +784,43 @@ test('Calendar rechecks authorization before retrying a rejected reschedule afte
  assert.equal(g.events.get(id).start.dateTime,a.startsAt);
  assert.ok((await s.pendingIds()).includes(a.id));
 });
+
+for(const disconnect of [false,true]){
+ test('Calendar reconnect preserves failed verification until event repair, disconnect='+disconnect,async t=>{
+  const p=platform(t),{s,g}=await linked(p),a=await scheduled(p),other=await scheduled(p,10);
+  const id=await calendarEventId(a.id);
+  for(const visit of [a,other])assert.equal((await s.sync(visit.id)).status,'synced');
+
+  // A prior receipt exists, but the provider slot has changed since then.
+  const event=g.events.get(id);
+  event.start.dateTime=new Date(Date.parse(a.startsAt)+3600000).toISOString();
+  event.end.dateTime=new Date(Date.parse(a.endsAt)+3600000).toISOString();
+  g.setFail(true);
+  assert.equal((await s.sync(a.id,undefined,true)).status,'error');
+  const failed=(await s.details([a.id]))[a.id];
+  assert.equal(failed.errorCode,'provider_unavailable');
+  assert.ok(failed.lastSynced);
+  assert.deepEqual(await s.pendingIds(),[a.id]);
+  g.setFail(false);
+
+  if(disconnect)await s.disconnect(doctor);
+  const calls=g.calls.length;
+  const login=await s.begin(doctor);
+  await s.finish(doctor,login.state,login.state,'TEST-CODE');
+  assert.ok(!g.calls.slice(calls).some(c=>c.url.includes('/events')));
+  assert.deepEqual((await s.details([a.id]))[a.id],failed);
+  assert.deepEqual(await s.statuses([a.id,other.id]),{[a.id]:'error',[other.id]:'synced'});
+  assert.equal((await s.status(doctor)).pending,1);
+  assert.deepEqual(await s.pendingIds(),[a.id]);
+
+  // A normal queue retry must repair the same event without a forced check.
+  assert.equal((await s.sync(a.id)).status,'synced');
+  const repaired=g.events.get(id);
+  assert.deepEqual([repaired.start.dateTime,repaired.end.dateTime],[a.startsAt,a.endsAt]);
+  assert.equal((await s.details([a.id]))[a.id].errorCode,'');
+  assert.deepEqual(await s.pendingIds(),[]);
+  assert.equal((await s.sync(a.id)).status,'unchanged');
+  assert.deepEqual(g.calls.slice(calls).filter(c=>c.url.includes('/events')&&c.method!=='GET').map(c=>c.method),['PATCH']);
+  assert.equal(g.events.size,2);
+ });
+}
