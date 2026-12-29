@@ -42,3 +42,13 @@ On [5bc8789d](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/5bc8789d20
 All 101 local tests passed with `node --test tests/set-dictation.test.mjs` from the standalone app. At 100 kg × 8 with target 8, correcting actual RPE from 6 to 9 changed the continuous suggestion from 105 to 97.5 kg. RIR 2 returned 100 kg. The target stayed 8 and manual 101.25 kg survived each case.
 
 Synthetic transcripts and model checks only. The isolated LAB still served v190 (b21c4716). No connected physical iPhone or Android, microphone or test speech service was available to verify live recognition. No deployment.
+
+## 29 December 2026 | Interrupted ratings in timed sets
+
+[Parser and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/e1b26747c39d875e759b7da6f484704151888fa1) · [Draft checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks) · [Previous CI](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/52528859657)
+
+On 4f45a2f7 an interrupted “0 kg 1 minute:05 RPE” produced a complete review with 60 seconds and RPE 5. “0 קילו שתי דקות 5 אר פי אי” produced 120 seconds and RPE 5. In both, the number could be seconds and the speaker had yet to supply the rating. Adding an explicit seconds unit after an automatically inserted comma could also make a correct report fail.
+
+- Require clarification when an unmarked count follows whole minutes and precedes RPE or RIR. A rating first (“1 minute RPE 7”), a connector (“1 minute at 7 RPE”) or a duration with explicit seconds (“1 minute, 5 seconds RPE 7”) resolves the ambiguity. The latter gives 65 seconds at RPE 7. A detached decimal, invalid seconds or competing measurements still fail.
+- Synthetic HE and EN transcripts, including simulated interim and final speech segments. Seven ambiguous examples reproduced in both time modes and six complete reports failed before the fix. All 189 assertions across eight selected tests passed in a hosted JavaScript simulation using the parser and recognition helpers. The full regression suite and build run in CI.
+- Isolated LAB v190 (b21c4716 including #140) still served 100%. Main was 748e9ff6. No merge or deployment. Physical iPhone and Android capture, microphone denial and manual fallback on the matching signed-in build remain open without connected phones or an approved matching deployment. External account and Google Calendar acceptance still need dedicated test accounts. Hold pilot expansion.
