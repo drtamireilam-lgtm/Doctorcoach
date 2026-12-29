@@ -237,7 +237,17 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  const el=id=>document.getElementById(id),message=el('message');let activeWork=null,canRegister=false,linkingReady=false,resendAt=0,email='',incoming='';
  const oauthProviders={google:false,apple:false};
  const fragment=new URLSearchParams(location.hash.slice(1));incoming=${isolatedStaging?"''":"fragment.get('legacy_proof')||''"};if(location.hash)history.replaceState(null,'',location.pathname+location.search);
- async function call(path,body,signal){const r=await fetch(path,{signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});if(!r.ok){const e=new Error('request failed');e.status=r.status;e.path=path;throw e;}return r.json();}
+ // A cached document with an outstanding action is replaced on return.
+ // Release its locks normally, but never start another request or render
+ // a late response in that document.
+ let retired=false;
+ async function call(path,body,signal){
+  if(retired)throw Error();
+  const r=await fetch(path,{signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});if(!r.ok){const e=new Error('request failed');e.status=r.status;e.path=path;throw e;}
+  const result=await r.json();
+  if(retired)throw Error();
+  return result;
+ }
  // Measure the server's remaining delay on this page's monotonic clock.
  // Older gateways only return the absolute deadline.
  const resendClock=()=>globalThis.performance?.now()??Date.now();
@@ -299,6 +309,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }
  let registrationContext='';
  async function account(r){
+  if(retired)return;
   if(r.linked){incoming='';location.assign(target);return;}
  try{
   if(validMarker(r.accountViewId))sessionStorage.setItem(panelKey,r.accountViewId);
@@ -368,6 +379,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    const receipt=await timedCall(path,body,30000);
    if(path==='/auth/send'?receipt?.sent===true&&confirmedChallenge(receipt):confirmedSession(receipt))return receipt;
   }catch(error){
+   if(retired)return null;
    replaced=error.status===412;
    // A gateway error can arrive after the code was sent or consumed.
    // Preserve definitive client errors such as a wrong code or rate limit.
@@ -588,6 +600,9 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  function clearAccountPanel(){
   setRecovery(true);
   rememberRequest();
+  resetAccountFields();
+ }
+ function resetAccountFields(){
   incoming=registrationContext=pendingRegistration='';
   canRegister=linkingReady=false;
   el('new-form').elements.namedItem('confirmed').checked=false;
@@ -912,11 +927,45 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    sessionStorage.removeItem(key);
    empty=previous==='1';
   }catch{/* No confirmed empty form. */}
-  globalThis.addEventListener?.('pagehide',()=>{
+  // A page restored from memory skips initializeSignIn. Clear private
+  // fields before the browser freezes it, without changing tab storage
+  // for the next document or interrupting a submitted cookie operation.
+  let cachedResumeId='';
+  globalThis.addEventListener?.('pagehide',event=>{
+   if(event.persisted){
+    activeWork?.cancelRead?.();
+    activeWork?.cancelLookup?.();
+    if(activeWork)retired=true;
+    const code=el('code-form');
+    cachedResumeId=!retired&&!code.hidden&&recovering()?challengeMarker:'';
+    resetAccountFields();
+    email=challengeContext=challengeMarker=interruptedPath='';
+    emailForm.querySelector('[name=email]').value='';
+    code.querySelector('[name=code]').value='';
+    message.textContent=el('code-message').textContent='';
+    emailForm.hidden=code.hidden=existingCode.hidden=true;
+    return;
+   }
    try{
     if(!emailForm.hidden&&!emailForm.querySelector('[name=email]').value.trim())sessionStorage.setItem(key,'1');
     else sessionStorage.removeItem(key);
    }catch{/* Storage is optional. */}
+  });
+  globalThis.addEventListener?.('pageshow',event=>{
+   if(!event.persisted)return;
+   // Recheck only this document's own code. Never replay a send,
+   // verification, registration or account link after traversal.
+   const resume=cachedResumeId&&cachedResumeId===readResumeId();
+   cachedResumeId='';
+   if(retired){
+    // Leave any in-flight action to finish under its original lock.
+    // Replace the frozen document without retrying that action.
+    rememberRequest();
+    location.replace('/auth/signin?lang=${lang}&return_to='+encodeURIComponent(target)+'&fresh=1');
+    return;
+   }
+   if(resume)void work(()=>resumeCode());
+   else{showFreshSignIn();controls();}
   });
   const navigation=globalThis.performance?.getEntriesByType?.('navigation')?.[0];
   // Back/Forward can rebuild an older form before the browser restores

@@ -267,6 +267,37 @@ try{
   page.off('request',record);
  }
  checks.push('HE/EN browser history after silent autofill ignores a different empty sign-in form');
+ // Exercise the real DOM with simulated lifecycle events. Chrome may
+ // evict a no-store page instead of putting it into the back/forward cache.
+ for(const lang of ['he','en']){
+  const requests=[];
+  await page.route('**/auth/send',route=>{
+   requests.push('send');
+   return route.fulfill({json:{sent:true,challengeContext:'test-form'}});
+  });
+  await page.goto(origin+'/auth/signin?lang='+lang+'&fresh=1');
+  const email=page.locator('[name=email]'),code=page.locator('[name=code]');
+  await email.fill('cached@example.test');
+  await page.locator('#send-code').click();
+  await page.locator('#code-form button:enabled').first().waitFor();
+  await code.fill('001234');
+  const record=request=>{
+   if(request.method()==='POST'&&new URL(request.url()).pathname!=='/auth/providers')requests.push(request.url());
+  };
+  page.on('request',record);
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+  assert.equal(await code.inputValue(),'');
+  assert.equal(await email.inputValue(),'');
+  assert.ok(await code.isHidden());
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+  await waitForEmailUnlock();
+  assert.ok(await email.isVisible());
+  assert.equal(await email.inputValue(),'');
+  page.off('request',record);
+  assert.deepEqual(requests,['send']);
+  await page.unroute('**/auth/send');
+ }
+ checks.push('HE/EN simulated cached-page events clear email and typed code before returning to sign-in');
  // Leave the local response body incomplete until the browser aborts the request.
  stallStart=true;
  await page.clock.install();
