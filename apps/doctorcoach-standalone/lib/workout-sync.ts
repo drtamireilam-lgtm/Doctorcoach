@@ -1,5 +1,5 @@
 import {automaticLoadAfterEdit,nextSetLoad} from './set-load.ts';
-import {unitMax,isRecord,completion,trendSourceForCorrection,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
+import {unitMax,isRecord,isScore,completion,trendSourceForCorrection,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
 import {cachedSetKey,setDraftFields,sameDraftFields,type SetDraftContext,type SetDraftFields} from './workout-drafts.ts';
 // Keep the queue check, HTTP write and acknowledgement together across tabs.
 // Do not wait and run a captured edit against a potentially finished workout.
@@ -663,6 +663,17 @@ export function confirmsNextLoad(previous:TrainingSession,saved:TrainingSession,
  const items=previous.items.map(row=>row===item?{...row,results}:row);
  return sameWorkoutSets({...previous,items},saved);
 }
+// Call after hasWorkoutRows. Only a live session can own a queued set.
+// A retrospective entry may omit scores and cannot confirm a live write.
+export function hasLiveFinishSummary(saved:TrainingSession){
+ return saved.status==='completed'&&!saved.retrospective&&
+  typeof saved.startedAt==='string'&&typeof saved.finishedAt==='string'&&
+  Date.parse(saved.finishedAt)>=Date.parse(saved.startedAt)&&
+  isScore(saved.before)&&isScore(saved.after)&&
+  saved.plannedSets===saved.items.reduce((total,item)=>total+(item.cardio?0:item.sets),0)&&
+  saved.completedSets===completion(saved.items)&&
+  (saved.completedSets>0||saved.items.some(item=>item.cardio&&item.cardioResult?.status==='completed'));
+}
 // A fresh tab has no previous workout to compare with history. Never use
 // array order to decide which copy can retire an offline report.
 export function indexWorkoutHistory(active:TrainingSession|null,history:readonly TrainingSession[]){
@@ -695,7 +706,7 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
   if(!canContinue()||error){remaining.push(q);continue;}
   const candidate=q.sessionId===session?.id?session:completed.get(q.sessionId)??null;
   // Closed workouts can acknowledge a lost write, but only from a complete snapshot.
-  const match=candidate&&candidate!==session&&!hasWorkoutRows(candidate)?'conflict':
+  const match=candidate&&candidate!==session&&(!hasWorkoutRows(candidate)||!hasLiveFinishSummary(candidate))?'conflict':
    candidate===session&&session!==active?matchQueuedSet(q,owner,candidate,established.get(q.occurrenceId)):
    matchStoredSet(q,owner,candidate);
   if(match==='conflict'){remaining.push(q);conflicts.push(q);continue;}

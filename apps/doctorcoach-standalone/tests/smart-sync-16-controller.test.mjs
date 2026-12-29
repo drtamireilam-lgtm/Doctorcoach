@@ -3805,7 +3805,16 @@ for(const path of ['direct','replay'])for(const damage of ['lost origin','replac
  });
 }
 
-for(const variant of ['matching first','matching last','also active','cancelled','still active']){
+// No prior session survives a remount. A different but valid initial
+// score needs that prior snapshot, so only check what the receipt proves.
+const invalidQueuedSummaries=new Map(invalidFinishSummaries);
+invalidQueuedSummaries.delete('changed initial pain');
+invalidQueuedSummaries.delete('changed start');
+invalidQueuedSummaries.set('missing initial pain',row=>{delete row.before;});
+invalidQueuedSummaries.set('missing start',row=>{delete row.startedAt;});
+invalidQueuedSummaries.set('wrong completed count',row=>{row.completedSets=0;});
+invalidQueuedSummaries.set('retrospective workout',row=>{row.retrospective={source:'free'};});
+for(const variant of ['matching first','matching last','also active','cancelled','still active',...invalidQueuedSummaries.keys()]){
  test('reopening a lost set save waits for one completed history record: '+variant,async t=>{
   const s=await server(t),storage=device(),first=mount(s,storage);
   assert.ok(await first().refresh());
@@ -3824,6 +3833,7 @@ for(const variant of ['matching first','matching last','also active','cancelled'
    const body=await response.json(),feed=body.feed,closed=feed.history[0];
    const different=structuredClone(closed);
    different.items[0].results[0].actualRpe=9;
+   invalidQueuedSummaries.get(variant)?.(closed);
    if(variant==='matching first')feed.history.push(different);
    if(variant==='matching last')feed.history.unshift(different);
    if(variant==='also active')feed.active=base;
@@ -3835,12 +3845,17 @@ for(const variant of ['matching first','matching last','also active','cancelled'
   const loaded=await reopened().refresh();
   assert.equal(s.state.writes,1,'no replay against an ambiguous workout');
   assert.equal(storage.records.size,1,'keep the only device copy');
-  assert.equal(loaded,false);
+  if(invalidQueuedSummaries.has(variant)){
+   assert.equal(loaded,true);
+   assert.equal(reopened().syncIssue,true);
+   assert.equal(reopened().queuedSets.length,1);
+  }else assert.equal(loaded,false);
   assert.equal(reopened().feed.history.length,0);
   assert.equal(reopened().feed.active,null);
   ambiguous=false;
   assert.ok(await reopened().refresh());
   assert.equal(reopened().feed.history.length,1);
+  assert.equal(reopened().syncIssue,false);
   const saved=reopened().feed.history[0].items[0].results[0];
   assert.deepEqual([saved.weight,saved.actualRpe,saved.painDuring],[96.375,6,2]);
   assert.equal(storage.records.size,0);

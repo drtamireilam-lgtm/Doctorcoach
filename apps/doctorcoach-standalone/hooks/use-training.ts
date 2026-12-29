@@ -1,5 +1,5 @@
 'use client';
-import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,preservesSetReports,indexWorkoutHistory,hasWorkoutRows,sameWorkoutSets,confirmsNextLoad,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
+import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,preservesSetReports,indexWorkoutHistory,hasWorkoutRows,hasLiveFinishSummary,sameWorkoutSets,confirmsNextLoad,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
 import {queueWorkoutSet,queuedWorkoutSets,acknowledgeQueuedSet} from '../lib/workout-sync-cache';
 import {matchesCompletedSetCorrection,type CompletedSetCorrection} from '../lib/completed-workout-corrections';
 import {affectsNextLoadPreview,cachedSetKey,draftRecovery,sameDraftFields,recoveredSetFields,makeWorkoutDraft,type IncompleteEffort,type SetDraftReview,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
@@ -128,19 +128,13 @@ type FinishAttempt={ownerId:string;id:string;version:number;after:number;feedbac
 // A lost finish may be confirmed by history instead of the PATCH response.
 function completeFinish(saved:TrainingSession,prior:TrainingSession){
  return saved?.id===prior.id&&saved.status==='completed'&&saved.version>prior.version&&
-  hasWorkoutRows(saved,prior)&&saved.completedSets===completion(saved.items)&&
-  // A lost response and a direct finish need the same evidence. Even a
-  // later edit cannot move the start or change the initial pain report.
-  // Retrospective follow-ups have a separate summary contract.
-  (prior.status!=='active'||(
-    saved.startedAt===prior.startedAt&&typeof saved.finishedAt==='string'&&
-    Date.parse(saved.finishedAt)>=Date.parse(prior.startedAt)&&
-    saved.before===prior.before&&isScore(saved.after)&&
-    saved.plannedSets===saved.items.reduce((total,item)=>total+(item.cardio?0:item.sets),0)
-  ))&&
-  // Mirror the server's finish rule even on a later revision. A cardio
-  // workout can have zero completed strength sets, but cannot be empty.
-  (saved.completedSets>0||saved.items.some(item=>item.cardio&&item.cardioResult?.status==='completed'))&&
+  hasWorkoutRows(saved,prior)&&
+  // Only an active workout needs a live finish receipt. A follow-up
+  // may refer to a retrospective workout with no initial pain score.
+  (prior.status==='active'
+   ?saved.startedAt===prior.startedAt&&saved.before===prior.before&&hasLiveFinishSummary(saved)
+   :saved.completedSets===completion(saved.items)&&
+    (saved.completedSets>0||saved.items.some(item=>item.cardio&&item.cardioResult?.status==='completed')))&&
   // A later revision can legitimately include corrections from another device.
   (saved.version!==prior.version+1||sameWorkoutSets(prior,saved));
 }
@@ -418,7 +412,8 @@ export function useTraining() {
       const {program:p,feed:rawFeed,logs,favorites:loadedFavorites}=bootstrap;
       identityChecked=true;
       if(currentServer.current.ownerId&&currentServer.current.ownerId!==rawFeed.ownerId)clearAccount();
-      if(!indexWorkoutHistory(rawFeed.active,rawFeed.history))throw unconfirmedWorkout();
+      const closedWorkouts=indexWorkoutHistory(rawFeed.active,rawFeed.history);
+      if(!closedWorkouts)throw unconfirmedWorkout();
       const previous=known.ownerId===rawFeed.ownerId?known.session:null;
       if(previous&&historyFinish(rawFeed,previous)===false)throw unconfirmedWorkout();
       const check=pendingFinish.current;
@@ -505,6 +500,17 @@ export function useTraining() {
           setNotice('לא ניתן לקרוא את תור הסנכרון במכשיר. בדקו את החיבור או שטח האחסון.');
         }
       }else replaceQueue([]);
+      // A fresh tab has no prior session to check against. Do not publish
+      // an incomplete receipt or remember its version as a lower bound
+      // that would prevent a clean retry from retiring the queued set.
+      for(const entry of queueRef.current){
+        const closed=closedWorkouts.get(entry.sessionId);
+        if(closed&&(!hasWorkoutRows(closed)||!hasLiveFinishSummary(closed)))closedWorkouts.delete(entry.sessionId);
+      }
+      if(closedWorkouts.size!==t.history.length){
+        t={...t,history:t.history.filter(row=>closedWorkouts.has(row.id))};
+        setSyncIssue(true);
+      }
       const recovered:Record<string,CachedSetDraft>={};
       const storedKeys=new Set<string>();
       // A draft may belong to a queued completion. Read the queue first on retry.

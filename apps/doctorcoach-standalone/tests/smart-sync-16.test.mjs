@@ -10,6 +10,9 @@ const session={id:'session',status:'active',planMode:'self',programId:null,items
 const action=(i=0,patch={})=>({action:'set',exerciseId:'bench',occurrenceId:'slot',setIndex:i,done:true,amount:8,weight:30,actualRpe:7,weightSource:'manual',targetRpe:targetRpeForSet(item,i),...patch});
 const q=(i=0,p={})=>prepareQueuedSet('owner',session,action(i,p));
 function apply(s,p){return {...s,version:s.version+1,items:updateSet(s.items,p)};}
+function finished(s,completedSets=1){
+ return {...s,status:'completed',after:0,finishedAt:'2026-12-02T10:30:00Z',completedSets};
+}
 test('local display completes multiple sets without mutating confirmed history or server version',()=>{
  const a=q(),b=q(1,{weight:32});const projected=localWorkoutView(session,'owner',[a,b]);
  assert.equal(projected.completedSets,2);assert.equal(projected.items[0].results[1].weight,32);assert.equal(projected.version,1);assert.equal(session.items[0].results[0].done,false);
@@ -440,7 +443,7 @@ test('a duplicated occurrence cannot project one offline set twice or acknowledg
  assert.throws(()=>prepareQueuedSet('owner',duplicate,action()));
  const saved=apply(session,action(0,{weight:97.5,actualRpe:9}));
  for(const other of [item,{...item,exerciseId:'goblet'},{...item,results:[]}]){
-  const closed={...saved,status:'completed',items:[saved.items[0],other]};
+  const closed=finished({...saved,items:[saved.items[0],other],plannedSets:6});
   const result=await reconcileWorkoutQueue('owner',null,[closed],[entry],
    async()=>assert.fail('no history write'),async()=>assert.fail('ambiguous receipt'));
   assert.deepEqual(result.conflicts,[entry]);
@@ -1337,7 +1340,7 @@ for(const variant of ['old report','old base','old history','missing version']){
   const writes=[],acks=[];
   const ack=async row=>{acks.push(row.revision);return true;};
   const held=await reconcileWorkoutQueue('owner',closed?null:stale,
-   closed?[{...stale,status:'completed'}]:[],[entry],async payload=>{
+   closed?[finished(stale)]:[],[entry],async payload=>{
     writes.push(payload);return apply(stale,payload);
    },ack);
   assert.deepEqual(writes,[]);
@@ -1365,7 +1368,7 @@ test('a partial history receipt cannot retire a queued correction until the comp
  const corrected=action(0,{weight:96.375,actualRpe:6});
  const entry=prepareQueuedSet('owner',original,corrected);
  const saved=apply(original,corrected);
- const closed={...saved,status:'completed'};
+ const closed=finished(saved);
  const partial=structuredClone(closed);
  delete partial.items[0].results[2].weight;
  const acks=[];
@@ -1468,7 +1471,7 @@ test('a later conflict snapshot may include a separate manual edit after the que
 });
 
 test('conflicting workout identities cannot confirm or replay a queued set',async()=>{
- const entry=q(),saved=apply(session,action()),closed={...saved,status:'completed'};
+ const entry=q(),saved=apply(session,action()),closed=finished(saved);
  const other={...closed,id:'another-workout'};
  const inconsistent=[
   [null,[closed,{...closed,version:closed.version+1}]],
@@ -1788,7 +1791,7 @@ for(const field of ['amount','weight']){
    if(stage==='newer reply')saved.version++;
    const partial=structuredClone(stage==='before write'?current:saved);
    partial.items[0].results[0][field]=null;
-   const closed=s=>({...s,status:'completed',finishedAt:'2026-12-02T10:30:00Z'});
+   const closed=s=>finished(s,2);
    const writes=[],acks=[];
    const replay=(active,history,queue)=>reconcileWorkoutQueue('owner',active,history,queue,async p=>{
     writes.push(p);
@@ -1911,7 +1914,7 @@ for(const weightSource of ['automatic',undefined])for(const closed of [false,tru
   assert.deepEqual(lost.remaining,[entry]);
   const corrected=apply(base,edit);
   const manual=apply(corrected,{...edit,weightSource:'manual'});
-  const current=closed?{...manual,status:'completed',version:manual.version+1}:manual;
+  const current=closed?finished({...manual,version:manual.version+1}):manual;
   const retry=async(snapshot,record=entry,owner='owner')=>reconcileWorkoutQueue(owner,
    closed?null:snapshot,closed?[snapshot]:[],[record],async()=>{writes++;throw Error('duplicate');},async()=>{acks++;return true;});
   // Require the same owner, revision evidence and all reported values.
@@ -1938,3 +1941,22 @@ for(const weightSource of ['automatic',undefined])for(const closed of [false,tru
   assert.deepEqual(current.items[0].results.slice(0,2).map(r=>[r.actualRpe,r.weight,r.weightSource]),[[9,100,'manual'],[null,96.375,'manual']]);
  });
 }
+
+test('a matching history row without a reliable finish keeps its own queue entry and permits an unrelated workout to sync',async()=>{
+ const entry=q(0,{weight:96.375,actualRpe:6,painDuring:2});
+ const saved=finished(apply(session,action(0,{weight:96.375,actualRpe:6,painDuring:2})));
+ const other={...session,id:'next-workout'};
+ const next=prepareQueuedSet('owner',other,action());
+ const writes=[],acks=[];
+ const replay=(active,row,queue)=>reconcileWorkoutQueue('owner',active,[row],queue,
+  async payload=>{writes.push(payload.id);return apply(other,payload);},
+  async q=>{acks.push(q.revision);return true;});
+ const held=await replay(other,{...saved,finishedAt:null},[entry,next]);
+ assert.deepEqual(held.remaining,[entry]);
+ assert.deepEqual(held.conflicts,[entry]);
+ assert.deepEqual(acks,[next.revision]);
+ const clean=await replay(held.session,saved,held.remaining);
+ assert.deepEqual(clean.remaining,[]);
+ assert.deepEqual(acks,[next.revision,entry.revision]);
+ assert.deepEqual(writes,[other.id]);
+});
