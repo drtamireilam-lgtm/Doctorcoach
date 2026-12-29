@@ -20,3 +20,15 @@ From apps/doctorcoach-standalone, `node --test tests/set-dictation.test.mjs test
 ### Acceptance still open
 
 These were synthetic transcripts. No physical iPhone or Android, live microphone or dedicated external-provider account was available. On a matching approved LAB build, check HE and EN recognition with a pause before the score, correct it by hand, deny microphone access and complete the same set manually. Confirm the saved effort and manual next weight after reopening history. The deployed v190 baseline does not include this change.
+
+## 29 December 2026 | Pause before the effort label
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/c4c617b42ee6e613686b66b2ebc4eec78821c936) · [Draft checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+Cloudflare reported isolated LAB v190 at 100% (b21c4716, including #140). Main was unchanged at 748e9ff6. Five PR and two push workflows passed on d96b2b4c.
+
+Six synthetic cases failed on that parent. In a repetition exercise, “מאה קילו לשמונה, באר פי אי שש” and “one hundred kilos for eight, at an RPE of six” failed with the pause inserted. The same issue affected multiplication notation and a sentence break after explicit repetitions. The parser now checks the separator together with the connector and rating label. It leaves numbers and competing fields intact for validation.
+
+All 99 tests in `node --test tests/set-dictation.test.mjs` passed locally. With 100 kg × 8 and target 8, RPE 6 suggested 105 kg. Correcting to RIR 1 (RPE 9) suggested 97.5 kg in continuous mode. A manual 96.375 kg remained unchanged. Decimal reserves and pound conversion passed. Timed shorthand, incomplete labels, conflicting scores, goals, extra pain data and fractional reps stayed blocked.
+
+These are parser and load model results. The physical devices, microphone, provider and matching LAB build listed above remain unavailable for acceptance. No deployment.
