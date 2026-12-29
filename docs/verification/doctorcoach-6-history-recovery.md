@@ -104,3 +104,12 @@ Cloudflare reported isolated LAB v190 at 100% (b21c4716, including #140). Main w
 - Seven cases failed on the parent. The active workout now accepts an attached session only on a 409 conflict for that workout with a newer revision, recognized state and consistent results. A finish also needs a timestamp and the existing finish checks. The queued correction remains until confirmed. The next matching read clears it with no second write. Valid newer changes, finishes and cancellations remain visible.
 - All ten controller cases passed locally with a synthetic transport, in-memory storage and Node type stripping. All 100 queue tests passed. See the draft checks for the repository test harness and build.
 - No deployment. Two physical devices, network transitions and external sign-in remain unverified without test phones, dedicated provider accounts and a matching approved LAB build. Hold pilot expansion.
+
+## 2026-12-29 | Retrying a workout start after a refresh
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/4d154fb5457b8e0a2880109134db0971d456d146) · [Draft checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+- Cloudflare reported isolated LAB v190 at 100% (b21c4716). On draft #158 at cfe7675f, eight synthetic start cases failed. A retry could reopen a completed workout, replace corrected RPE 6 with 9, or count one finish twice after it left the visible history. Rejected requests and unrelated or incomplete finishes could also change the display. This reproduced in client state only. No duplicate database write or live incident was observed.
+- Start now checks the current workout and remembered revisions, completed set count and identity of a closed request. The controller ignores unverified attachments on rejected starts. A validated follow-up conflict still shows the newer correction without confirming a missing score. A previously counted finish outside the history window stays out. The memory covers up to 100 closed IDs for the mounted account.
+- Locally, all 12 new controller cases, 10 previous direct-save cases and 100 queue tests passed using Node type stripping, synthetic transport and memory storage. The checks above cover the repository harness and build.
+- The candidate remains undeployed. Real network interruptions across iPhone and Android and external provider sign-in remain unverified without test phones, dedicated provider accounts and an approved matching LAB build. Hold pilot expansion.
