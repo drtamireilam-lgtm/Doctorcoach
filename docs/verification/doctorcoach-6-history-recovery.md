@@ -93,3 +93,14 @@ Cloudflare reported isolated LAB v190 at 100% (b21c4716, including #140). Main w
 - Eight cases failed on the parent across initial reconnect, lost response, history and newer write response. A performed live set now needs both values before recovery can proceed. Numeric zero remains valid for weight. Unfinished sets and completed retrospective reports still accept explicit blanks.
 - All 100 local queue tests passed. The nine focused checks also passed with stricter session assertions. A complete snapshot acknowledges the correction once without resending a saved edit, preserving the manual load. See draft checks for build and browser simulations.
 - No deployment. Physical iPhone and Android network recovery, actual microphone and dedicated external providers remain unverified. These require devices, test accounts and an approved matching LAB build. Hold pilot expansion.
+
+## 2026-12-29 | Conflicts during a direct workout save
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/5f97f1a82e821eb18dcd7086b3fd42f7af721bd6) · [Draft checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+Cloudflare reported isolated LAB v190 at 100% (b21c4716, including #140). Main was unchanged at 748e9ff6. Five PR and two push workflows passed on 46021d1b.
+
+- In a synthetic active workout at revision 4, correct RPE 9 to 6 with a manual next load of 96.375 kg. Attach an older workout showing 88 kg to the rejected save. The controller replaced the confirmed view. An incomplete completion could also move the workout into history and increase the total. No live incident was observed.
+- Seven cases failed on the parent. The active workout now accepts an attached session only on a 409 conflict for that workout with a newer revision, recognized state and consistent results. A finish also needs a timestamp and the existing finish checks. The queued correction remains until confirmed. The next matching read clears it with no second write. Valid newer changes, finishes and cancellations remain visible.
+- All ten controller cases passed locally with a synthetic transport, in-memory storage and Node type stripping. All 100 queue tests passed. See the draft checks for the repository test harness and build.
+- No deployment. Two physical devices, network transitions and external sign-in remain unverified without test phones, dedicated provider accounts and a matching approved LAB build. Hold pilot expansion.
