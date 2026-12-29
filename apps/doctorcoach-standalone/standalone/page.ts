@@ -904,7 +904,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  // Only an empty, visible form can opt into ordinary startup on reload.
  // A missing pagehide or unavailable tab storage must not select another
  // tab's account. Never store the address, even for one navigation.
- function reloadNeedsFreshEntry(){
+ function navigationNeedsFreshEntry(){
   const key='dc-empty-signin-v1';
   let empty=false;
   try{
@@ -919,10 +919,13 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    }catch{/* Storage is optional. */}
   });
   const navigation=globalThis.performance?.getEntriesByType?.('navigation')?.[0];
-  return !empty&&navigation?.type==='reload';
+  // Back/Forward can rebuild an older form before the browser restores
+  // its fields. The empty flag belongs to the page just left, which may
+  // be a different sign-in entry. Only trust it on a direct reload.
+  return navigation?.type==='back_forward'||(!empty&&navigation?.type==='reload');
  }
  function initializeSignIn(){
-  const freshReload=reloadNeedsFreshEntry();
+  const freshEntry=navigationNeedsFreshEntry();
   const issue=new URLSearchParams(location.search).get('oauth_error');
   // After email verification retires the provider cookie, the callback
   // has no locale. Restore only this tab's language, never its old destination.
@@ -950,7 +953,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    setRecovery(true);
    incoming='';
   }
-  if(freshReload&&!issue&&!incoming&&!recovering()&&new URLSearchParams(location.search).get('panel')!=='1'){
+  if(freshEntry&&!issue&&!incoming&&!recovering()&&new URLSearchParams(location.search).get('panel')!=='1'){
    showFreshSignIn();
    return;
   }

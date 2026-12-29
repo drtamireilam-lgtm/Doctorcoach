@@ -238,6 +238,35 @@ try{
   page.off('request',record);
  }
  checks.push('HE/EN browser reload after simulated silent autofill avoids shared account and code reads');
+ for(const lang of ['he','en']){
+  const url=origin+'/auth/signin?lang='+lang;
+  const visit=async returnTo=>{
+   const pending=page.waitForResponse(origin+'/auth/pending',{timeout:5000});
+   await page.goto(url+'&return_to='+encodeURIComponent(returnTo));
+   await pending;
+  };
+  await visit('/#program');
+  const email='local-history@example.test';
+  await page.locator('[name=email]').evaluate((field,value)=>{field.value=value;},email);
+  // Leave a different empty sign-in form immediately before going Back.
+  await visit('/#care');
+  const paths=[];
+  const record=request=>{
+   if(request.method()==='POST')paths.push(new URL(request.url()).pathname);
+  };
+  page.on('request',record);
+  await page.goBack();
+  await page.locator('#oauth-google:enabled').waitFor();
+  assert.equal(await page.evaluate(()=>performance.getEntriesByType('navigation')[0].type),'back_forward');
+  const destination=new URL(page.url());
+  assert.equal(destination.searchParams.get('fresh'),'1');
+  assert.equal(destination.searchParams.get('return_to'),'/#program');
+  assert.ok(!decodeURIComponent(destination.href).includes(email));
+  assert.deepEqual(paths,['/auth/providers']);
+  assert.ok(await page.locator('[name=email]').isVisible());
+  page.off('request',record);
+ }
+ checks.push('HE/EN browser history after silent autofill ignores a different empty sign-in form');
  // Leave the local response body incomplete until the browser aborts the request.
  stallStart=true;
  await page.clock.install();

@@ -1712,6 +1712,38 @@ for(const english of [false,true])for(const scenario of ['other session','other 
  });
 }
 
+for(const english of [false,true])for(const scenario of ['other session','other code','own code']){
+ test('history traversal after silent autofill '+scenario+' '+(english?'EN':'HE'),async()=>{
+  const storage=new Map(),events={},resumeId='e'.repeat(64),email='mine@example.test';
+  const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+   addEventListener:(name,fn)=>{events[name]=fn;}};
+  const page=await ui({english,globals,search:'?return_to=%2F%23program',responses:{
+   '/auth/send':{sent:true,resumeId,challengeContext:'mine'}
+  }});
+  page.nodes.get('email-form').fields.email.value=email;
+  if(scenario==='own code')await page.event('email-form','submit');
+  events.pagehide?.({persisted:false});
+  // A different sign-in history entry can leave a one-use empty-form flag.
+  if(scenario==='other session'){
+   await ui({english,globals,search:'?return_to=%2F%23care'});
+   events.pagehide?.({persisted:false});
+  }
+  globals.performance={now:()=>1000,getEntriesByType:()=>[{type:'back_forward'}]};
+  const next=await ui({english,globals,search:page.location.search,responses:{
+   '/auth/status':scenario==='other code'?{status:401}:{authenticated:true,linked:true,email:'other@example.test'},
+   '/auth/pending':{pending:true,email:scenario==='own code'?email:'other@example.test',resumeId,challengeContext:'context',resendAt:0}
+  }});
+  const reads=next.calls.filter(([path])=>path!=='/auth/providers');
+  assert.deepEqual(reads,scenario==='own code'?[['/auth/pending',{resumeId}]]:[]);
+  assert.deepEqual(next.redirects,[]);
+  assert.equal(next.nodes.get('email-form').hidden,scenario==='own code');
+  assert.equal(next.nodes.get('code-form').hidden,scenario!=='own code');
+  assert.equal(next.location.search,'?return_to=%2F%23program&fresh=1');
+  assert.equal(storage.has('dc-empty-signin-v1'),false);
+  assert.ok(!JSON.stringify([...storage]).includes(email));
+ });
+}
+
 for(const english of [false,true])test('language switch respects an untouched form and a code already in progress '+(english?'EN':'HE'),async()=>{
  const storage=new Map(),resumeId='b'.repeat(64);
  const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}};
