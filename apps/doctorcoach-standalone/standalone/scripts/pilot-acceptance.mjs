@@ -670,6 +670,14 @@ async function cancelExerciseBack(page,lang,width){
 
 // WebKit uses the built app and a disposable Worker over loopback HTTPS.
 // Force a new document before reconnect so only the IndexedDB entry can replay.
+// A crashed renderer cannot supply extra diagnostics. Preserve the original
+// failing action and stack even when a secondary DOM read rejects.
+const crashedPages=new WeakSet();
+async function diagnostic(read){
+ try{return await read();}
+ catch(error){return {unavailable:String(error)};}
+}
+
 // Replace both speech constructors only for this check. No real microphone
 // permission, network provider or audio is involved.
 async function deniedSpeechFallback(page,row,disclosure,session,lang){
@@ -741,7 +749,7 @@ async function deniedSpeechFallback(page,row,disclosure,session,lang){
   console.log('PASS simulated speech denial, fresh consent after collapse, manual review without writes',engine,lang);
  }finally{
   page.off('request',observe);
-  await page.evaluate(()=>window.__pilotSpeech.restore());
+  if(!page.isClosed())await page.evaluate(()=>window.__pilotSpeech.restore()).catch(error=>{if(!crashedPages.has(page))throw error;});
  }
 }
 
@@ -978,7 +986,7 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  }catch(error){
   const active=(await json(page,'/api/training').catch(()=>null))?.active;
   console.error('PILOT first set diagnostic',{firstWrites,done:active?.items[0]?.results[0]?.done,
-   gesture:await firstSave.evaluateAll(nodes=>nodes.map(el=>[el.dataset.pilotPointer,el.dataset.pilotClick,el.disabled]))});
+   gesture:await diagnostic(()=>firstSave.evaluateAll(nodes=>nodes.map(el=>[el.dataset.pilotPointer,el.dataset.pilotClick,el.disabled])))});
   throw error;
  }finally{page.off('request',observeFirst);}
  session=(await json(page,'/api/training')).active;assert.equal(session.items[0].results[0].actualRpe,6);assert.equal(session.items[0].results[0].amount,workoutReps);assert.equal(session.items[0].results[0].weight,60);
@@ -1135,7 +1143,7 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
   }catch(error){
    const active=(await json(page,'/api/training').catch(()=>null))?.active;
    const stored=active?.items[0]?.results[index];
-   console.error('PILOT set diagnostic',{index,writes,completed:active?.completedSets,done:stored?.done,weight:stored?.weight,actualRpe:stored?.actualRpe,summary:await set.locator('.completed-set-summary').isVisible()});
+   console.error('PILOT set diagnostic',{index,writes,completed:active?.completedSets,done:stored?.done,weight:stored?.weight,actualRpe:stored?.actualRpe,summary:await diagnostic(()=>set.locator('.completed-set-summary').isVisible())});
    throw error;
   }finally{page.off('request',observe);}
  }
@@ -1507,15 +1515,21 @@ try{
     if(response.headers.getSetCookie().length)headers['set-cookie']=response.headers.getSetCookie().join('\n');
     await route.fulfill({status:response.status,headers,body});
    }catch(error){if(!closing){report.transportErrors.push(String(error));await route.abort().catch(()=>{});}}});
-   page=await context.newPage();page.setDefaultTimeout(20000);page.on('pageerror',e=>{report.browserErrors.push(e.message);console.error('PILOT pageerror',stage,page.url(),e.message);});page.on('console',message=>{if(message.type()==='error'&&!message.text().includes('status of'))console.error('PILOT browser console',message.text());});page.on('response',response=>{if(response.status()>=400)console.error('PILOT HTTP',response.status(),new URL(response.url()).pathname);});
+   page=await context.newPage();
+   page.once('crash',()=>{
+    crashedPages.add(page);
+    (report.crashes??=[]).push({stage,engine,lang,width});
+    console.error('PILOT renderer crash',stage,engine,lang,width);
+   });
+   page.setDefaultTimeout(20000);page.on('pageerror',e=>{report.browserErrors.push(e.message);console.error('PILOT pageerror',stage,page.url(),e.message);});page.on('console',message=>{if(message.type()==='error'&&!message.text().includes('status of'))console.error('PILOT browser console',message.text());});page.on('response',response=>{if(response.status()>=400)console.error('PILOT HTTP',response.status(),new URL(response.url()).pathname);});
    if(!workoutOnly)await languageWithoutStorage(context,r,lang,width);
    const owner=r.actor('owner');await owner.login();const {sessionId}=await workoutJourney(r,page,lang,width,owner,draftGate);if(!workoutOnly){await importsJourney(r,page,lang,width);
    await rolesAndCalendar(r,page,owner,sessionId,lang,width);}
    await settleDocument(page);assert.deepEqual((await r.calendarState()).blocked,[]);await saveReport();
-  }catch(e){report.failures.push({stage,message:String(e),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();console.error('PILOT FAILED',stage,String(e));if(page)console.error('PILOT alerts',await page.getByRole('alert').allTextContents());if(page)await page.screenshot({path:resolve(evidence,'failure-'+lang+'.png'),fullPage:true}).catch(()=>{});throw e;}
+  }catch(e){report.failures.push({stage,message:String(e),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();console.error('PILOT FAILED',stage,String(e));if(page)console.error('PILOT alerts',await diagnostic(()=>page.getByRole('alert').allTextContents()));if(page)await page.screenshot({path:resolve(evidence,'failure-'+lang+'.png'),fullPage:true}).catch(()=>{});throw e;}
   finally{closing=true;draftGate?.second.resolve();draftGate?.third.resolve();await page?.close();await context?.unrouteAll({behavior:'wait'});await context?.close();await transport?.close();await runtime.close();}
  }
  const mobileBackChecks=workoutOnly?0:matrix.filter(({width})=>width<=760).length;
- assert.equal(report.checks.length,((workoutOnly?1:7)+(mobileTouch&&!deloadScenario?1:0))*matrix.length+mobileBackChecks,'every selected journey must complete');assert.deepEqual(report.transportErrors,[]);assert.deepEqual(report.browserErrors,[]);assert.deepEqual(report.externalRequests,[]);check('all browser requests local; no browser JavaScript errors');await saveReport();
+ assert.equal(report.checks.length,((workoutOnly?1:7)+(mobileTouch&&!deloadScenario?1:0))*matrix.length+mobileBackChecks,'every selected journey must complete');assert.deepEqual(report.crashes??[],[]);assert.deepEqual(report.transportErrors,[]);assert.deepEqual(report.browserErrors,[]);assert.deepEqual(report.externalRequests,[]);check('all browser requests local; no browser JavaScript errors');await saveReport();
 }catch(error){if(!report.failures.length)report.failures.push({stage,message:String(error),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();throw error;}
 finally{await browser?.close();}
