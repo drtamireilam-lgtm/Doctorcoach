@@ -26,12 +26,12 @@ import {platform,client} from './platform-db.mjs';
 
 // Exercise the real component handlers with React-like state across renders,
 // and persist through the real owner-scoped store rather than a patch mock.
-function setLine({effects=false,document:doc,storage,owner,useLoadUnit=()=> 'kg'}={}){
+function setLine({effects=false,language='he',document:doc,storage,owner,useLoadUnit=()=> 'kg'}={}){
  const source=readFileSync(new URL('../components/training-workspace.tsx',import.meta.url),'utf8')+'\nexports.RenderSetLine=SetLine;exports.useOptions=useSetLoadOptions;';
  const code=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  const state=[];let cursor=0;const exports={},pendingEffects=[],cleanups=[];
  const react={useMemo:fn=>fn(),useState:initial=>{const n=cursor++;if(!(n in state))state[n]=typeof initial==='function'?initial():initial;return [state[n],v=>{state[n]=typeof v==='function'?v(state[n]):v}]},useRef:initial=>{const n=cursor++;return state[n]??(state[n]={current:initial})},useEffect:(effect,deps)=>{if(!effects)return;const n=cursor++,old=state[n];if(!old||deps.some((value,i)=>!Object.is(value,old[i]))){state[n]=deps;pendingEffects.push(()=>{cleanups[n]?.();cleanups[n]=effect()})}}};
- const modules={'../lib/set-decimal':decimals,'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language:'he'})},'react':react,'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})},'../lib/content':{exercises:[],templates:[]},'./load-unit-picker':{useLoadUnit},'../lib/localization':{displayLocale:()=> 'he-IL'},'../lib/training':training,'../lib/set-load':loads,'../lib/load-units':units,'../lib/effort':effort,'../lib/workout-sections':sections,'../lib/workout-navigation':navigation,'../lib/first-workout-guide':guide,'../lib/workout-days':days,'../lib/workout-experience':experience};
+ const modules={'../lib/set-decimal':decimals,'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language})},'react':react,'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})},'../lib/content':{exercises:[],templates:[]},'./load-unit-picker':{useLoadUnit},'../lib/localization':{displayLocale:()=> 'he-IL'},'../lib/training':training,'../lib/set-load':loads,'../lib/load-units':units,'../lib/effort':effort,'../lib/workout-sections':sections,'../lib/workout-navigation':navigation,'../lib/first-workout-guide':guide,'../lib/workout-days':days,'../lib/workout-experience':experience};
  react.useCallback=fn=>fn;
  react.useSyncExternalStore=(_,read)=>read();
  modules['../lib/workout-progress']=progress;
@@ -1543,3 +1543,69 @@ for(const scale of ['rpe','rir'])for(const manual of [false,true])test('live '+s
  const {targetRpe,actualRpe,weight,weightSource,amount,done}=writes[0];
  assert.deepEqual([targetRpe,actualRpe,weight,weightSource,amount,done],[8,6.5,manual?101.25:95,'manual',7,true]);
 });
+
+for(const [scale,language,manual] of [['rpe','he',false],['rir','en',true]]){
+ test('competing '+scale+' corrections at identical weight and reps require one manual save, '+language,async t=>{
+  const f=platform(t);await f.connect();
+  const owner=client.userId;
+  await f.training.savePlan(owner,{...training.defaultPrescription('bench'),sets:2,reps:8,weight:100,targetRpe:8,effortScale:scale});
+  let active=await f.training.start(owner,{requestId:randomUUID(),before:0});
+  const patch=async fields=>active=await f.training.patch(owner,{id:active.id,version:active.version,action:'set',exerciseId:'bench',amount:8,...fields});
+  const first={setIndex:0,weight:100,done:true,autoNextLoad:true,step:0};
+  await patch({...first,actualRpe:8});
+  if(manual)await patch({setIndex:1,weight:96.375,weightSource:'manual',done:false});
+  t.mock.timers.enable({apis:['setTimeout']});
+  const writes=[],controller={auth:'ready',busy:false,offline:true,feed:{ownerId:owner,active,history:[]},
+   patch:async p=>{writes.push(p);return patch(p);}};
+  const render=setLine({effects:true,language});
+  const draw=()=>{
+   controller.feed.active=active;
+   const controls=nodes(render({item:active.items[0],index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));
+   render.flush();return controls;
+  };
+  draw().find(n=>n.props?.className==='set-edit').props.onClick();
+  const actual=()=>draw().find(n=>n.props?.slider&&!n.props.target).props.entry;
+  actual().select(6);
+  assert.equal(actual().value,scale==='rir'?'4':'6');
+  // Refresh before the local draft cache is available. The remote correction
+  // is the only change to this set, so weight and rep checks alone miss it.
+  await patch({...first,actualRpe:9});
+  const version=active.version;
+  controller.offline=false;
+  draw();
+  const notice=label(draw().find(n=>n.props?.className==='unsaved-note'));
+  assert.match(notice,language==='he'?/הסט השתנה בשרת.*RPE 9/:/set changed on the server.*RIR 1/);
+  assert.equal(actual().value,scale==='rir'?'4':'6');
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,0);
+  assert.equal(active.items[0].results[1].weight,manual?96.375:97.5);
+  await draw().find(n=>n.props?.className?.startsWith('set-save')).props.onClick();
+  assert.equal(writes.length,1);
+  const saved=(await f.training.feed(owner)).active;
+  assert.equal(saved.version,version+1);
+  const [source,next]=saved.items[0].results;
+  assert.deepEqual([source.actualRpe,source.weight,source.amount,saved.items[0].targetRpe],[6,100,8,8]);
+  assert.deepEqual([next.weight,next.weightSource],[manual?96.375:105,manual?'manual':'automatic']);
+ });
+}
+
+for(const [local,remote] of [[null,9],[6,null],[6,9],[6,6]]){
+ test('open set refresh with local effort '+local+' and saved effort '+remote+' does not overwrite the report',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const base={done:false,weight:100,amount:8,actualRpe:8};
+  const item={...training.defaultPrescription('bench'),sets:1,targetRpe:8,name:'Bench',results:[base]};
+  const writes=[],controller={auth:'ready',busy:false,feed:{ownerId:'owner',active:{id:'s',items:[item],before:0},history:[]},
+   patch:async p=>{writes.push(p);return null;}};
+  const render=setLine({effects:true});
+  const draw=()=>{const controls=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+  const actual=()=>draw().find(n=>n.props?.slider&&!n.props.target).props.entry;
+  actual().select(local);
+  draw();
+  item.results[0]={...base,actualRpe:remote};
+  draw();
+  assert.equal(actual().value,String(local??''));
+  assert.equal(draw().some(n=>n.props?.className==='unsaved-note'),local!==remote);
+  t.mock.timers.tick(1500);
+  assert.deepEqual(writes,[]);
+ });
+}
