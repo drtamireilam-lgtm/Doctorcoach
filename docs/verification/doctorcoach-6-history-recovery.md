@@ -223,3 +223,15 @@ At dde77245, clearing a 58 kg load and leaving the field produced a disabled sav
 The row now marks the cleared weight after blur, links the localized message to the field, and checks for a missing weight inside the save handler. It never infers zero. Four synthetic component cases cover online and offline editing in Hebrew and English, including an explicit zero and the absence of an incomplete write. The built mobile journey clears the fourth automatic load, checks the error and disabled action, then enters 57.125 kg and verifies the manual load through completion and history. See the draft for commit-specific CI results.
 
 Preflight confirmed LAB v190 at 100% (b21c4716, including #140) and main 748e9ff6. No merge or deployment. Mobile profiles cannot verify physical keyboard or screen reader behavior. Physical iPhone and Android checks and external sign-in and calendar acceptance remain open without connected devices, dedicated provider accounts or a matching approved LAB build.
+
+## 30 December 2026 · Starting without a prescribed load
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/e31de5a8985400743c50cafbfee0dfb5894c4999) · [Draft and CI](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+At 5c055452 a plan with weightUnspecified=true stored 0 as its numeric placeholder. Running the extracted session initializer and save guard in JavaScript with two synthetic sets showed 0 and an enabled completion action even though the trainee had never chosen a load. An explicit zero produced the same result. This could put an unintended zero into workout history and suppress the next recommendation.
+
+New sessions now start these results with null while preserving the original prescription. The extracted guard blocked completion for the missing load and still accepted zero with a false or absent flag. The row links Hebrew or English instructions to the empty input without raising an alert on first render. Existing sessions and history stay unchanged because a previously saved zero can be intentional.
+
+The synthetic store and component tests check the blocked click, an intentional zero, 60 kg × 8 at RPE 6 against target 8, the resulting 63 kg suggestion, and queue matching before and after the write. A separate control starts from a prescribed zero. These cases simulate handlers and queue state. They do not establish physical keyboard or screen reader behavior. See the draft for results on the tested revision.
+
+Preflight found isolated LAB v190 at 100% (b21c4716, including #140) and main 748e9ff6. No merge or deployment. Physical iPhone and Android checks and real provider acceptance still need devices, dedicated provider test accounts and a matching approved LAB build.
