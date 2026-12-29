@@ -806,7 +806,11 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
      {english?'I used':'ביצעתי עם'} <bdi dir="ltr">{weightInput.value} {displayUnit}</bdi>
     </button>
    </div>}
-   {dirty&&!confirmLoad&&<p className="unsaved-note" role="status">{amountInvalid?<span data-no-translate>{english?'Correct the amount before saving.':'יש לתקן את הכמות לפני השמירה.'}</span>:effortBlocked?<span data-no-translate>{english?'Complete the effort entry to save this set.':'יש להשלים את ערך המאמץ כדי לשמור את הסט.'}</span>:controller.offline||pendingWorkout?<span data-no-translate>{english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}</span>:holdReport&&autosaveFailure!=='recovered-conflict'?<span data-no-translate>
+   {dirty&&!confirmLoad&&<p className="unsaved-note" role="status">{amountInvalid?<span data-no-translate>{english?'Correct the amount before saving.':'יש לתקן את הכמות לפני השמירה.'}</span>:effortBlocked?<span data-no-translate>{english?'Complete the effort entry to save this set.':'יש להשלים את ערך המאמץ כדי לשמור את הסט.'}</span>:controller.offline||pendingWorkout?<span data-no-translate>
+      {saved.done
+       ?english?'Save the change on this device to sync it when connected.':'לחצו על ״שמירת שינוי״ כדי לשמור את התיקון במכשיר ולסנכרן אותו כשהחיבור זמין.'
+       :english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}
+    </span>:holdReport&&autosaveFailure!=='recovered-conflict'?<span data-no-translate>
       {english?'The set changed on the server. Saved effort':'הסט השתנה בשרת. המאמץ שנשמר'} <bdi dir="ltr">{effortName(item.effortScale)} {effortValue(saved.actualRpe??null,item.effortScale)??'—'}</bdi> · <bdi dir="ltr">{saved.weight==null?'—':number(fromKg(saved.weight,displayUnit))} {displayUnit} × {saved.amount??'—'}</bdi> {english?item.unit:unitLabels[item.unit]}
       {draft.targetRpe!==savedTarget&&<> · {english?'Saved target':'יעד שנשמר'} <bdi dir="ltr">{effortName(item.effortScale)} {effortValue(savedTarget,item.effortScale)??'—'}</bdi></>}
       {(draft.painDuring??null)!==(saved.painDuring??null)&&<> · {english?'Saved pain':'כאב שנשמר'} <bdi dir="ltr">{saved.painDuring??(english?'Not reported':'לא דווח')}</bdi></>}.{' '}

@@ -668,6 +668,65 @@ async function cancelExerciseBack(page,lang,width){
  check('canceled browser back keeps exercise details and uses active language',{lang,width,syntheticPainDraftEvent:true});
 }
 
+// WebKit uses the built app and a disposable Worker over loopback HTTPS.
+// Force a new document before reconnect so only the IndexedDB entry can replay.
+async function offlineCorrection(page,lang,session,disclosure){
+ const context=page.context(),url=page.url(),row=page.locator('.set-line').nth(2);
+ const queued=()=>page.evaluate(async id=>{
+  const db=await new Promise((resolve,reject)=>{
+   const open=indexedDB.open('doctorcoach-workout-sync');
+   open.onsuccess=()=>resolve(open.result);
+   open.onerror=()=>reject(open.error);
+  });
+  try{
+   return await new Promise((resolve,reject)=>{
+    const read=db.transaction('pending-sets').objectStore('pending-sets').getAll();
+    read.onsuccess=()=>resolve(read.result.filter(q=>q.sessionId===id).map(q=>
+     [q.setIndex,q.desired.actualRpe,q.desired.targetRpe,q.desired.weight]));
+    read.onerror=()=>reject(read.error);
+   });
+  }finally{db.close();}
+ },session.id);
+ const writes=[];
+ const observe=req=>{
+  if(req.method()==='PATCH'&&new URL(req.url()).pathname==='/api/training'){
+   const body=req.postDataJSON();
+   writes.push([body.id,body.action,body.setIndex,body.actualRpe]);
+  }
+ };
+ await settleDocument(page);
+ page.on('request',observe);
+ try{
+  await context.setOffline(true);
+  try{
+   // Network emulation and delivery of the browser event are separate.
+   await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
+   await row.locator('.completed-set-summary .set-edit:enabled').click();
+   await row.locator('.smart-set-fields input[type=range]').nth(2).fill('9');
+   await expect(row.locator('.unsaved-note')).toContainText(lang==='he'?'שמירת שינוי':'Save the change');
+   await row.locator('.set-save').click();
+   await expect(row.locator('[data-completed-summary] strong')).toContainText(lang==='he'?'ממתין לסנכרון':'pending sync');
+   await expect(page.locator('.finish-card .button.primary')).toBeDisabled();
+   assert.deepEqual(await queued(),[[2,9,8,58]]);
+   assert.deepEqual(writes,[]);
+   await page.goto('about:blank');
+  }finally{await context.setOffline(false);}
+  await page.goto(url);
+  await disclosure.waitFor();
+  if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();
+  await waitForTraining(page,d=>d.active?.id===session.id&&d.active.items[0].results[2].actualRpe===9,'offline RPE replay');
+  await expect.poll(queued,{timeout:10000}).toEqual([]);
+  await expect(page.locator('.finish-card .button.primary')).toBeEnabled();
+  const saved=(await json(page,'/api/training')).active;
+  const [,,corrected,next]=saved.items[0].results;
+  assert.deepEqual([saved.version,saved.completedSets,corrected.weight,corrected.actualRpe,next.weight,next.weightSource],
+   [session.version+1,4,58,9,57.125,'manual']);
+  assert.deepEqual(writes,[[session.id,'set',2,9]]);
+  (report.offlineCorrections??=[]).push({lang,engine,indexedDB:true,reopened:true,writes:writes.length,manualNext:next.weight});
+  console.log('PASS WebKit IndexedDB correction persisted through reopen with one write and manual next load',lang);
+ }finally{page.off('request',observe);}
+}
+
 async function workoutJourney(r,page,lang,width,owner,draftGate){
  stage=`${lang}/${width} workout`;const a=r.identities.a.id,coach=r.actor('coach');
  await manage(r,owner,'a','coach');await manage(r,owner,'b','coachB');
@@ -1030,6 +1089,8 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  console.log('PASS fourth set confirmed before reload',lang,width);
  await settledReload(page);await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();
  session=(await json(page,'/api/training')).active;assert.equal(session.completedSets,4);assert.equal(session.items[0].results[3].weight,57.125);assert.equal(session.items[0].results[3].weightSource,'manual');
+ const checkOffline=engine==='webkit'&&!workoutOnly;
+ if(checkOffline)await offlineCorrection(page,lang,session,disclosure);
  await page.locator('.finish-card .button.primary').click();const dialog=page.getByRole('dialog');await dialog.locator('input').first().fill('0');await dialog.locator('button[type=submit]').click();await page.locator('.workout-saved').waitFor();
  // Weekly aggregate intentionally rounds to one decimal; stored set loads above
  // and history below must retain the exact manually entered 57.125 kg.
@@ -1090,6 +1151,11 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  await historyEntry.locator(':scope > summary').click();assert.equal(await historyEntry.locator('.session-details').count(),1);
  console.log('PERFORMANCE verified lazy progress topics, timeline and native session disclosure',lang,width);
  assert.equal(history[0].items[0].results[3].weight,57.125);
+ if(checkOffline){
+  assert.equal(history.filter(row=>row.id===session.id).length,1);
+  assert.equal(history[0].items[0].results[2].actualRpe,9);
+  assert.equal(history[0].items[0].results[3].weightSource,'manual');
+ }
  const techReviewFile=process.env.DC_PILOT_TECH_REVIEW_FILE;
  if(techReviewFile){
   const technique=page.locator('.dc-progress-technique');if(await technique.getAttribute('open')===null)await technique.locator(':scope > summary').click();

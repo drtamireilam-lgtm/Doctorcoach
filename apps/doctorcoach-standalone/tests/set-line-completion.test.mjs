@@ -1759,3 +1759,26 @@ for(const [remote,scale] of [[9,'rpe'],[9,'rir'],[7,'rpe']]){
   assert.equal(writes.length,0);
  });
 }
+
+for(const language of ['he','en'])for(const done of [false,true]){
+ test('offline effort entry describes the available save action, '+language+' completed='+done,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const base={done,weight:58,weightSource:'manual',actualRpe:done?6:null,amount:10};
+  const item={...training.defaultPrescription('bench'),sets:1,targetRpe:8,name:'Bench',results:[base]};
+  const writes=[],controller={auth:'ready',busy:false,offline:true,feed:{ownerId:'owner',active:{id:'s',items:[item],before:0},history:[]},
+   patch:async p=>{writes.push(p);return null;}};
+  const render=setLine({effects:true,language});
+  const draw=()=>{const controls=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+  if(done)draw().find(n=>n.props?.className==='set-edit').props.onClick();
+  draw().find(n=>n.props?.slider&&!n.props.target).props.entry.select(9);
+  const controls=draw();
+  const notice=label(controls.find(n=>n.props?.className==='unsaved-note'));
+  const button=controls.find(n=>n.props?.className?.startsWith('set-save'));
+  assert.match(notice,language==='he'?(done?/שמירת שינוי/:/סיום סט/):(done?/Save the change/:/Finish the set/));
+  assert.equal(button.props.disabled,false);
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,0);
+  await button.props.onClick();
+  assert.deepEqual(writes.map(p=>[p.done,p.actualRpe,p.targetRpe,p.weight]),[[true,9,8,58]]);
+ });
+}
