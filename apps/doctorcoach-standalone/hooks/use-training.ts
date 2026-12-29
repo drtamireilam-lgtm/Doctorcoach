@@ -327,6 +327,9 @@ export function useTraining() {
     setFeed(old => {
     if (session.status === 'active') return { ...old, active: session };
     const known = old.history.some(x => x.id === session.id);
+    // A replay can refer to a finish outside the visible history window.
+    // Its contribution is already included in the server totals.
+    if(!known&&current.closed?.has(session.id))return old;
     return { ...old, active: old.active?.id === session.id ? null : old.active,
       history: session.status === 'completed' ? known?old.history.map(x=>x.id===session.id?session:x):[session, ...old.history].slice(0,50) : old.history,
       stats: session.status === 'completed' && !known ? { total: old.stats.total + 1, week: old.stats.week + 1, sets: old.stats.sets + workCompletion(session.items) } : old.stats };
@@ -686,8 +689,6 @@ export function useTraining() {
           const prior=currentServer.current.session;
           if(prior?.id===sessionId&&currentWorkoutConflict(error.session,prior))syncSession(error.session);
           else error=unconfirmedWorkout();
-        }else if(error.session&&!sessionId){
-          syncSession(error.session);
         }
       }
       setNotice((error as Error).message);onError?.(error as Error); return null;
@@ -723,7 +724,18 @@ export function useTraining() {
       const {session}=await write<{session:TrainingSession}>('/api/training','POST',{requestId,before,dayId});
       // A retry or another device can return an existing session. Only
       // dismiss the dialog if that snapshot confirms the current selection.
-      if(!hasWorkoutRows(session)||session.before!==before||!['active','completed','cancelled'].includes(session.status))throw unconfirmedWorkout();
+      if(!hasWorkoutRows(session)||session.before!==before||session.completedSets!==completion(session.items))throw unconfirmedWorkout();
+      // Check the latest confirmed state, even for a retry captured before
+      // a refresh. Only the original request can return a closed workout.
+      const {session:active,closed}=currentServer.current;
+      const revision=closed?.get(session.id);
+      if(session.status==='active'){
+        if(revision!==undefined||(active&&(active.id!==session.id||session.version<active.version)))throw unconfirmedWorkout();
+      }else if(session.id!==requestId||!session.finishedAt||!['completed','cancelled'].includes(session.status)||
+               (revision!==undefined&&session.version<revision)||
+               (active?.id===session.id&&!currentWorkoutConflict(session,active))){
+        throw unconfirmedWorkout();
+      }
       if(dayId!==undefined&&session.items.some(item=>workoutDayId(item)!==dayId)){
         throw new ApiError('כבר נפתח יום אימון אחר. היום שבחרתם לא נפתח. רעננו ובדקו את האימון הקיים.',409);
       }
@@ -1122,7 +1134,7 @@ export function useTraining() {
     try {
       saved=await write<TrainingSession>('/api/training/corrections','PATCH',payload);
     } catch(error) {
-      // mutate would otherwise install a session attached to a rejected correction.
+      // Keep unverified workout data out of the correction error callback.
       if(error instanceof ApiError&&error.session)throw new ApiError(error.message,error.status);
       throw error;
     }
@@ -1140,9 +1152,7 @@ export function useTraining() {
     } catch(error) {
       // A retry after a lost reply hits the version guard. Only the current
       // report on this exact workout and day can confirm the requested score.
-      if(!(error instanceof ApiError)||!error.session)throw error;
-      // mutate syncs attached sessions, so never forward an unverified one.
-      if(error.status!==409)throw new ApiError(error.message,error.status);
+      if(!(error instanceof ApiError)||error.status!==409||!error.session)throw error;
       saved=error.session;
     }
     const message='הדיווח לא אושר. בדקו את הערך השמור בהיסטוריית האימון.';
@@ -1153,8 +1163,8 @@ export function useTraining() {
        (saved.followup&&(saved.followup.day!==followupDay(session.finishedAt)||!isScore(saved.followup.pain)))){
       throw new ApiError(message,409);
     }
-    if(!saved.followup||saved.followup.pain!==pain)throw new ApiError(message,409,saved);
     syncSession(saved);
+    if(!saved.followup||saved.followup.pain!==pain)throw new ApiError(message,409);
     setNotice('הדיווח ליום שאחרי נשמר באימון.');
     return saved;
   });

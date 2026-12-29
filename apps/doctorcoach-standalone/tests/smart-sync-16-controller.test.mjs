@@ -4062,3 +4062,80 @@ for(const variant of ['older','same revision','rejected','unknown state','partia
   }
  });
 }
+
+for(const scenario of ['reopened','older history','older active','failed','conflict','unrelated finish','partial finish','aged out','repeat','another device','newer history']){
+ test('replaying a workout start after refresh: '+scenario,async()=>{
+  const requestId=randomUUID();
+  const item={...training.defaultPrescription('bench'),name:'Synthetic',occurrenceId:'slot',sets:1,reps:8,targetRpe:8,
+   results:[{done:true,weight:96.375,amount:8,weightSource:'manual',actualRpe:6}]};
+  const active={id:requestId,planMode:'self',status:'active',version:3,items:[item],plannedSets:1,completedSets:1,
+   startedAt:'2026-12-01T10:00:00Z',finishedAt:null,before:0,after:null};
+  const finished={...active,version:5,status:'completed',after:0,finishedAt:'2026-12-01T10:30:00Z'};
+  const previous=structuredClone(scenario==='older active'||scenario==='reopened'?active:finished);
+  previous.version--;
+  previous.items[0].results[0].actualRpe=9;
+  const feed={ownerId:'owner',active:null,history:[],stats:{sets:0,week:0,total:0}};
+  const view=mount({fetch:async(url,init)=>{
+   if(url==='/api/training/bootstrap')return Response.json({
+    program:{items:[item],split:null,access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},
+    feed,logs:[],favorites:[]});
+   assert.equal(init.method,'POST');
+   const session=scenario==='another device'?{...active,id:randomUUID()}:
+    scenario==='unrelated finish'?{...finished,id:randomUUID()}:
+    scenario==='partial finish'?{...finished,completedSets:2}:
+    ['repeat','newer history','aged out'].includes(scenario)?finished:previous;
+   const status=scenario==='failed'?500:scenario==='conflict'?409:200;
+   return Response.json({session,...(status===200?{}:{error:'Start rejected'})},{status});
+  }},device());
+  assert.equal(await view().refresh(),true);
+  const retry=view().start;
+  if(scenario==='older active')feed.active=active;
+  if(['reopened','older history','aged out','repeat','newer history'].includes(scenario)){
+   feed.history=[scenario==='newer history'?previous:finished];
+   feed.stats={sets:1,week:1,total:1};
+  }
+  assert.equal(await view().refresh(),true);
+  if(scenario==='aged out'){
+   feed.history=[];
+   assert.equal(await view().refresh(),true);
+  }
+  const result=await retry(requestId,0,'1');
+  const current=view();
+  assert.equal(current.busy,false);
+  assert.deepEqual(current.feed.stats,feed.stats);
+  if(scenario==='another device'){
+   assert.notEqual(result.id,requestId);
+   assert.deepEqual(current.feed.active,result);
+   return;
+  }
+  assert.deepEqual(current.feed.active,feed.active);
+  assert.deepEqual([...current.feed.history],scenario==='newer history'?[finished]:feed.history);
+  if(['repeat','newer history','aged out'].includes(scenario))assert.deepEqual(result,finished);
+  else{
+   assert.equal(result,null);
+   assert.ok(current.startError);
+  }
+ });
+}
+
+test('a follow-up conflict still shows a verified correction without claiming the score was saved',async()=>{
+ const item={...training.defaultPrescription('bench'),name:'Synthetic',occurrenceId:'slot',sets:1,reps:8,targetRpe:8,
+  results:[{done:true,weight:96.375,amount:8,weightSource:'manual',actualRpe:9}]};
+ const finished={id:randomUUID(),planMode:'self',status:'completed',version:4,items:[item],plannedSets:1,completedSets:1,
+  startedAt:'2026-12-01T10:00:00Z',finishedAt:'2026-12-01T10:30:00Z',before:0,after:0};
+ const corrected=structuredClone(finished);
+ corrected.version+=2;
+ corrected.items[0].results[0].actualRpe=6;
+ const view=mount({fetch:async(url,init)=>{
+  if(url==='/api/training/bootstrap')return Response.json({
+   program:{items:[item],split:null,access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},
+   feed:{ownerId:'owner',active:null,history:[finished],stats:{sets:1,week:1,total:1}},logs:[],favorites:[]});
+  assert.equal(init.method,'PATCH');
+  return Response.json({session:corrected,error:'Conflict'},{status:409});
+ }},device());
+ assert.equal(await view().refresh(),true);
+ assert.equal(await view().followup(finished,3),null);
+ assert.match(view().notice,/הדיווח לא אושר/);
+ assert.deepEqual([...view().feed.history],[corrected]);
+ assert.equal(view().feed.stats.total,1);
+});
