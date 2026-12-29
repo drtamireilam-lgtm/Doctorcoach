@@ -1109,3 +1109,39 @@ test('punctuation before a rating preserves decimal reserves and pound conversio
  for(const text of ['100 lb for 8. At RIR 0.5','100 פאונד כפול 8, ב־RIR 0,5'])
   assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:45.359237,amount:8,actualRpe:9.5}},text);
 });
+
+test('unlabelled seconds after whole minutes cannot become effort when a transcript stops at RPE or RIR',()=>{
+ for(const text of [
+  '0 kg 1 minute:05 RPE','0 kg 1 min 05 R.I.R.','0 kg two minutes and five RPE',
+  '0 kg for a minute, 5 RIR','0 קילו שתי דקות 5 אר פי אי','0 קילו דקה אחת 5 RIR','0 קילו דקה, 5 RPE',
+ ])for(const unit of ['seconds','minutes'])assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+});
+
+test('a pause between explicit minutes and seconds keeps the entire hold and the final rating',()=>{
+ for(const [first,last] of [
+  ['0 kg for a minute,','five seconds at RPE 7'],['0 kg 1 min,','05 sec RIR 3'],
+  ['0 kg one minute,','and five seconds RPE 7'],['0 קילו דקה,','חמש שניות אר פי אי שבע'],
+  ['0 קילו דקה אחת,','ו־5 שניות ב־RIR 3'],
+ ]){
+  const seen=new Set(),a={isFinal:true,0:{transcript:first}},b={isFinal:false,0:{transcript:last}};
+  const initial=readRecognitionEvent({resultIndex:0,results:[a,b]},seen);
+  assert.equal(parseSetDictation(initial.finalText,{...opts,unit:'seconds'}).ok,false);
+  const end=readRecognitionEvent({resultIndex:1,results:[a,{...b,isFinal:true}]},seen);
+  const text=joinDictation(initial.finalText,end.finalText,' ');
+  assert.deepEqual(parseSetDictation(text,{...opts,unit:'seconds'}),{ok:true,values:{weight:0,amount:65,actualRpe:7}},text);
+  for(const unit of ['minutes','reps'])assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+ }
+});
+
+test('timed effort keeps explicit ratings and rejects detached decimals and competing durations',()=>{
+ assert.deepEqual(parseSetDictation('0 kg 8 reps 7 RPE',opts),{ok:true,values:{weight:0,amount:8,actualRpe:7}});
+ for(const [phrase,amount] of [
+  ['1 minute RPE 7',60],['דקה אחת אר אי אר 3',60],['1 minute at 7 RPE',60],
+  ['1 minute,at 7 RPE',60],['2 דקות ב 3 RIR',120],['1 minute @ 7 RPE',60],
+  ['1 minute 5 seconds 7 RPE',65],['1.5 minutes 7 RPE',90],['2 minutes, 5 seconds at RIR 3',125],
+ ])assert.deepEqual(parseSetDictation('0 kg '+phrase,{...opts,unit:'seconds'}),{ok:true,values:{weight:0,amount,actualRpe:7}},phrase);
+ for(const phrase of [
+  '1 minute ,5 seconds','1 minute, 60 seconds','1 minute, 5.5 seconds','1.5 minutes, 5 seconds',
+  '1 minute, 5 seconds, 6 seconds','1 minute, 5 reps','דקה, 5 שניות כאב 3','1 minute, 5 seconds RIR 2',
+ ])assert.equal(parseSetDictation('0 kg '+phrase+' RPE 7',{...opts,unit:'seconds'}).ok,false,phrase);
+});

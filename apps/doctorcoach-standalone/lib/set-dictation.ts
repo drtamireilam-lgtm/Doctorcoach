@@ -6,7 +6,7 @@ import type {Unit} from './training.ts';
 export type SetVoiceValues={weight:number;amount:number;actualRpe:number};
 export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'incomplete'|'unfinished'|'ambiguous'|'decimal'|'invalid'|'unit'|'massUnit'|'loadComma'|'basis'};
 type Field='weight'|'amount'|'effort';
-type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string;reservePhrase?:'counted'|'reported'};
+type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string;postfixRating?:boolean;reservePhrase?:'counted'|'reported'};
 const limits={reps:100,seconds:3600,minutes:180};
 const repetitions='reps?|repetitions?|חזרות|חזרה';
 const seconds='seconds?|secs?|שניות|שנייה|שניה';
@@ -123,7 +123,9 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   // Keep the entire phrase in one span so competing fields and stray
   // decimal marks still go through the ordinary ambiguity checks.
   const minutePart='(?:('+num+')\\s*(?:'+minutes+')|a\\s+minute|דקה(?:\\s+אחת)?)';
-  scan(minutePart+'\\s+(?:(?:and|ו)\\s+)?('+num+')\\s*(?:'+seconds+')',m=>{
+  // A pause may insert a comma immediately after the minute unit.
+  // Keep the space mandatory so a detached decimal cannot become seconds.
+  scan(minutePart+',?\\s+(?:(?:and|ו)\\s+)?('+num+')\\s*(?:'+seconds+')',m=>{
    const min=m[1]?number(m[1]):1,sec=number(m[2]);
    if(min===null||sec===null||!Number.isInteger(min)||!Number.isInteger(sec)||sec>=60)return null;
    return amount(String(min*60+sec),'seconds');
@@ -159,7 +161,10 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  scan('(?:ו[-־]?)?(?:ה[-־]?)?('+acronym+'|'+hebrewEffort+')\\s+שלי(?=\\s|:|=)'+score,rating);
  scan('(?:ו(?:[-־]|\\s+)?)?יצא\\s+לי\\s+'+label+'(?:\\s+של(?=\\s))?'+score,rating);
  scan('I\\s+got\\s+(?:an\\s+)?'+label+'(?:\\s+of(?=\\s))?'+score,rating);
- scan('('+num+')\\s*('+acronym+')',m=>rpe(m[1],m[2]));
+ scan('('+num+')\\s*('+acronym+')',m=>{
+  const result=rpe(m[1],m[2]);
+  return result&&{...result,postfixRating:true};
+ });
  // A full reserve phrase is longer than the overlapping repetition count.
  // Keep its original span so punctuation and competing fields still get checked.
  if(options.unit==='reps'){
@@ -207,6 +212,11 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   const gap=text.slice(cursor,m.start),previous=used[i-1]?.field;
   // Only accept a reps-first load connector when the mass unit is spoken.
   const afterCountedLoad=previous==='weight'&&used[i-2]?.field==='amount'&&!!used[i-1].unit;
+  const effortConnector=(previous==='amount'||afterCountedLoad)&&m.field==='effort'&&(/^\s*@\s*$/.test(gap)||/^(?:[,;]\s*|\s+)(?:at(?:\s+an)?|ב)\s+$/i.test(gap));
+  // "1 minute 05 RPE" can be a duration followed by an unfinished
+  // rating. Require a rating connector or explicit seconds in this order.
+  if(m.postfixRating&&previous==='amount'&&unitOf(used[i-1].unit??'')==='minutes'&&
+     Number.isInteger(used[i-1].value)&&!effortConnector)return {ok:false,reason:'ambiguous'};
   const reserveAfterSet=(previous==='amount'||afterCountedLoad)&&!!m.reservePhrase;
   const reportedReserve=reserveAfterSet&&/^(?:[;,]\s*|\.\s+|\s+)(?:(?:and\s+)?I\s+had|(?:ו(?:[-־]|\s+)?)?נשאר[וה]\s+לי(?:\s+עוד)?)\s+$/iu.test(gap);
   if(m.reservePhrase==='reported'&&!reportedReserve)return {ok:false,reason:'ambiguous'};
@@ -218,7 +228,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   const connector=lift||reportedRating||reportedReserve||(previous==='weight'&&m.field==='amount'&&/^(?:[,;]\s*|\s+)(?:for|ל)\s+$/i.test(gap))||
    (previous==='amount'&&m.field==='weight'&&m.unit&&/^(?:[,;]\s*|\s+)(?:with|at|עם|ב)\s+$/i.test(gap))||
    (reserveAfterSet&&/^(?:[,;]\s*|\s+)with\s+$/i.test(gap))||
-   ((previous==='amount'||afterCountedLoad)&&m.field==='effort'&&(/^\s*@\s*$/.test(gap)||/^(?:[,;]\s*|\s+)(?:at(?:\s+an)?|ב)\s+$/i.test(gap)));
+   effortConnector;
   unmatched+=(connector?'':gap)+' ';
   cursor=m.end;
  }
