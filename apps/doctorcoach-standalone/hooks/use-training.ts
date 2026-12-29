@@ -135,6 +135,13 @@ function completeFinish(saved:TrainingSession,prior:TrainingSession){
   // A later revision can legitimately include corrections from another device.
   (saved.version!==prior.version+1||sameWorkoutSets(prior,saved));
 }
+// An active workout PATCH may carry another device's revision on conflict.
+// Never roll the confirmed view back or close it on a partial response.
+function currentWorkoutConflict(saved:TrainingSession,prior:TrainingSession){
+ if(saved.status==='completed')return !!saved.finishedAt&&completeFinish(saved,prior);
+ return (saved.status==='active'||saved.status==='cancelled')&&saved.version>prior.version&&
+  hasWorkoutRows(saved,prior)&&saved.completedSets===completion(saved.items);
+}
 function historyFinish(feed:TrainingFeed,prior:TrainingSession){
  const matches=feed.history.filter(row=>row.id===prior.id);
  if(!matches.length)return null;
@@ -675,7 +682,11 @@ export function useTraining() {
       if (error instanceof WorkspaceRestricted) { clearAccount(); setAuth('error'); }
       else if (error instanceof ApiError) {
         if(error.status===401)clearAccount();
-        else if(error.session&&(!sessionId||(error.session.id===sessionId&&hasWorkoutRows(error.session,feed.active)))){
+        else if(error.session&&sessionId&&error.status===409){
+          const prior=currentServer.current.session;
+          if(prior?.id===sessionId&&currentWorkoutConflict(error.session,prior))syncSession(error.session);
+          else error=unconfirmedWorkout();
+        }else if(error.session&&!sessionId){
           syncSession(error.session);
         }
       }

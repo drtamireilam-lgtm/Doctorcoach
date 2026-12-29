@@ -4016,3 +4016,49 @@ test('two more offline sets after interrupted cleanup still adjust the fourth lo
  assert.deepEqual(rows.map(r=>r.actualRpe),[8,8,9,null]);
  assert.deepEqual([rows[3].weight,rows[3].weightSource],[97.5,'automatic']);
 });
+
+for(const variant of ['older','same revision','rejected','unknown state','partial finish','missing finish time','bad count','newer','finished','cancelled']){
+ test('direct workout save checks the attached session on '+variant+' response',async()=>{
+  const storage=device(),first=action(0,100);
+  const exercise={...training.defaultPrescription('bench'),name:'Synthetic',occurrenceId:'slot',sets:2,reps:8,targetRpe:8,
+   results:[{done:true,weight:100,amount:8,weightSource:'manual',actualRpe:9},{done:false,weight:96.375,amount:8,weightSource:'manual',actualRpe:null}]};
+  const active={id:'synthetic',planMode:'self',status:'active',version:4,items:[exercise],plannedSets:2,completedSets:1,
+   startedAt:'2026-12-01T10:00:00Z',finishedAt:null,before:0,after:null};
+  const other=structuredClone(active);
+  other.version=variant==='older'?3:variant==='same revision'?4:5;
+  if(variant==='finished'||variant==='partial finish'||variant==='missing finish time'){
+   other.status='completed';other.after=0;other.finishedAt='2026-12-01T10:30:00Z';
+   if(variant==='partial finish')other.completedSets=2;
+   if(variant==='missing finish time')other.finishedAt=null;
+  }else if(variant==='cancelled')other.status='cancelled';
+  else if(variant==='bad count')other.completedSets=2;
+  else if(variant==='unknown state')other.status='pending';
+  else other.items[0].results[1].weight=88;
+  let writes=0,confirmed=active;
+  const view=mount({fetch:async(url,init)=>{
+   if(url==='/api/training/bootstrap')return Response.json({
+    program:{items:[exercise],split:null,access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},
+    feed:{ownerId:'owner',active:confirmed,history:[],stats:{sets:0,week:0,total:0}},logs:[],favorites:[]});
+   assert.equal(init.method,'PATCH');writes++;
+   return Response.json({session:other,error:'Synthetic failure'},{status:variant==='rejected'?500:409});
+  }},storage);
+  assert.equal(await view().refresh(),true);
+  assert.equal(await view().patch({...first,actualRpe:6}),null);
+  assert.equal(writes,1);
+  assert.equal(storage.records.size,1);
+  const {feed}=view();
+  assert.deepEqual(feed.active,['finished','cancelled'].includes(variant)?null:variant==='newer'?other:active);
+  assert.deepEqual([...feed.history],variant==='finished'?[other]:[]);
+  assert.equal(feed.stats.total,variant==='finished'?1:0);
+  if(!['finished','cancelled','newer'].includes(variant)){
+   // The next authenticated read confirms a write whose response was unusable.
+   confirmed=structuredClone(active);
+   confirmed.version++;
+   confirmed.items[0].results[0].actualRpe=6;
+   assert.equal(await view().refresh(),true);
+   assert.equal(writes,1);
+   assert.equal(storage.records.size,0);
+   assert.deepEqual(view().feed.active,confirmed);
+  }
+ });
+}
