@@ -213,3 +213,13 @@ Both WebKit jobs skipped the Chromium-specific sync script. The built pilot now 
 3. Reopen, require one PATCH and one version advance, an empty queue, four completed sets and the fourth manual 57.125 kg load. Check the corrected history after signing back in.
 
 The journey uses Playwright WebKit with an iPhone 13 profile on Linux, a local Worker and disposable synthetic data. It does not validate native connectivity event delivery, physical iOS, Android or external accounts. The extended Chromium queue suite remains separate. Live isolated LAB v190 (b21c4716 including #140) unchanged at preflight. No merge or deployment.
+
+## 29 December 2026 · A cleared weight must stay distinct from zero
+
+[Code and tests](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/adde644b4f7be75bc81b89db505efedbde7b85b3) · [Draft checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+At dde77245, clearing a 58 kg load and leaving the field produced a disabled save button with no field error. Offline, the status still instructed the trainee to finish the set. The hosted JavaScript reproduction ran the extracted input hook with simulated state. A blank gave null and invalid=false, a trailing comma gave null and invalid=true, and explicit zero gave 0 and invalid=false. The server already rejects a missing load.
+
+The row now marks the cleared weight after blur, links the localized message to the field, and checks for a missing weight inside the save handler. It never infers zero. Four synthetic component cases cover online and offline editing in Hebrew and English, including an explicit zero and the absence of an incomplete write. The built mobile journey clears the fourth automatic load, checks the error and disabled action, then enters 57.125 kg and verifies the manual load through completion and history. See the draft for commit-specific CI results.
+
+Preflight confirmed LAB v190 at 100% (b21c4716, including #140) and main 748e9ff6. No merge or deployment. Mobile profiles cannot verify physical keyboard or screen reader behavior. Physical iPhone and Android checks and external sign-in and calendar acceptance remain open without connected devices, dedicated provider accounts or a matching approved LAB build.
