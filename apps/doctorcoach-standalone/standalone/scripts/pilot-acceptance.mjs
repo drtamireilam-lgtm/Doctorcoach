@@ -1067,7 +1067,19 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  session=(await json(page,'/api/training')).active;assert.equal(session.items[0].results[3].weight,58);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  await page.screenshot({path:resolve(evidence,`${lang}-${width}-fatigue-ceiling.png`),fullPage:true});
- const last=page.locator('.set-line').nth(3),lastFields=last.locator('.smart-set-fields input:not([type=range])');await lastFields.nth(0).fill('57.125');await lastFields.nth(1).fill(String(workoutReps));await lastFields.nth(3).fill('8');
+ const last=page.locator('.set-line').nth(3),lastFields=last.locator('.smart-set-fields input:not([type=range])');
+ const weightField=lastFields.nth(0);
+ await weightField.fill('');
+ await weightField.blur();
+ await expect(weightField).toHaveAttribute('aria-invalid','true');
+ const weightError=last.locator('[id$="-weight-error"]');
+ await expect(weightError).toContainText(lang==='he'?'הזינו 0':'Use 0');
+ assert.equal(await weightField.getAttribute('aria-describedby'),await weightError.getAttribute('id'));
+ await expect(last.locator('.set-save')).toBeDisabled();
+ await weightField.fill('57.125');
+ await expect(weightError).toHaveCount(0);
+ await expect(weightField).toHaveAttribute('aria-invalid','false');
+ await lastFields.nth(1).fill(String(workoutReps));await lastFields.nth(3).fill('8');
  // A pending IndexedDB summary is visible before the PATCH completes.
  // Confirm the exact server receipt and local queue cleanup before reloading.
  const [receipt]=await Promise.all([

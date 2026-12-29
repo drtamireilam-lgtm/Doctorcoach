@@ -1782,3 +1782,36 @@ for(const language of ['he','en'])for(const done of [false,true]){
   assert.deepEqual(writes.map(p=>[p.done,p.actualRpe,p.targetRpe,p.weight]),[[true,9,8,58]]);
  });
 }
+
+for(const language of ['he','en'])for(const offline of [false,true]){
+ test('cleared load requires re-entry before saving, '+language+' offline='+offline,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const item={...training.defaultPrescription('goblet'),name:'Synthetic squat',sets:1,targetRpe:8,
+   results:[{done:false,weight:58,weightSource:'automatic',amount:8,actualRpe:null}]};
+  const writes=[],controller={busy:false,auth:'ready',offline,feed:{active:{id:'clear-load',items:[item],before:0},history:[]},
+   patch:async p=>{writes.push(p);return null;}};
+  const render=setLine({language,effects:true});
+  const draw=()=>{const tree=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return tree;};
+  const field=()=>draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props;
+  const save=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+  field().onChange({target:{value:''}});
+  assert.equal(field()['aria-invalid'],false);
+  field().onBlur();
+  assert.equal(field().value,'');
+  assert.equal(field()['aria-invalid'],true);
+  const errorId=field()['aria-describedby'];
+  assert.match(errorId,/-weight-error$/);
+  assert.match(label(draw().find(n=>n.props?.id===errorId)),language==='he'?/הזינו 0/:/Use 0/);
+  assert.match(label(draw().find(n=>n.props?.className==='unsaved-note')),language==='he'?/להשלים את המשקל/:/Complete the weight/);
+  assert.equal(save().disabled,true);
+  await save().onClick();
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,0);
+  field().onChange({target:{value:'0'}});
+  assert.equal(field()['aria-invalid'],false);
+  assert.equal(field()['aria-describedby'],undefined);
+  assert.equal(save().disabled,false);
+  await save().onClick();
+  assert.deepEqual(writes.map(p=>[p.done,p.weight,p.weightSource]),[[true,0,'manual']]);
+ });
+}

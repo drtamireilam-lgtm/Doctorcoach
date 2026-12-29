@@ -612,7 +612,11 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     recalculateDraft(draft,true,targetInput.blocked,checks);
   }
   const confirmLoad=confirmPainLoad||stalePreview;
-  const saveBlocked=effortBlocked||amountInvalid||confirmLoad||!!checkInputs;
+  // A cleared weight has no raw digits after blur or draft recovery. Zero
+  // is a valid explicit entry, so never substitute it for a missing weight.
+  const missingWeight=draft.weight===null;
+  const weightInvalid=weightInput.invalid||(dirty&&missingWeight&&!weightInput.editing);
+  const saveBlocked=missingWeight||effortBlocked||amountInvalid||confirmLoad||!!checkInputs;
   const painWarning=suggestion.calculatedWeight===null&&suggestion.text.includes('כאב');
   const painRelevant=(active?.before??0)>0||(draft.painDuring??0)>0;
   const snapshot=JSON.stringify([active?.id,planItemKey(item),index,saved,savedTarget]);
@@ -779,9 +783,13 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
      // A disabled save button cannot receive focus and trigger blur on Done.
      if(position===fields.length-1&&actualInput.blocked){actualInput.blur();return;}
      (fields[position+1]??entryBody.current?.querySelector<HTMLButtonElement>('.set-save'))?.focus();}}><label><span>{displayUnit}{item.load?.basis==='per-side'?' · לכל צד':''}</span><input aria-label={`משקל בסט ${index+1} של ${item.name}`} type="text" inputMode="decimal" enterKeyHint="next" dir="ltr" autoComplete="off"
-     value={weightInput.value} disabled={entryBusy} aria-invalid={weightInput.invalid}
+     value={weightInput.value} disabled={entryBusy} aria-invalid={weightInvalid}
+     aria-describedby={weightInvalid&&entryId?entryId+'-weight-error':undefined}
      onChange={e=>weightInput.edit(e.target.value)} onBlur={finishWeightEdit}/>
-    {weightInput.invalid&&<small role="alert">{weightInput.ambiguousComma?loadCommaHint(english):english?'Enter a valid weight, e.g. 82.5 or 82,5.':'יש להזין משקל תקין, למשל 82.5 או 82,5.'}</small>}</label><div className="repetition-entry"><label><span>{unitLabels[item.unit]}</span><input aria-label={`${unitLabels[item.unit]} בסט ${index+1} של ${item.name}`} type="text" inputMode="numeric" enterKeyHint="next" dir="ltr" autoComplete="off"
+    {weightInvalid&&<small id={entryId?entryId+'-weight-error':undefined} data-no-translate role="alert">
+     {!String(weightInput.value).trim()
+       ?english?'Enter the weight. Use 0 for no added weight.':'יש להזין משקל. אם אין תוספת משקל, הזינו 0.'
+       :weightInput.ambiguousComma?loadCommaHint(english):english?'Enter a valid weight, e.g. 82.5 or 82,5.':'יש להזין משקל תקין, למשל 82.5 או 82,5.'}</small>}</label><div className="repetition-entry"><label><span>{unitLabels[item.unit]}</span><input aria-label={`${unitLabels[item.unit]} בסט ${index+1} של ${item.name}`} type="text" inputMode="numeric" enterKeyHint="next" dir="ltr" autoComplete="off"
      value={draft.amount??amountText} disabled={entryBusy} aria-invalid={amountInvalid}
      aria-describedby={amountInvalid&&entryId?entryId+'-amount-error':undefined}
      onChange={e=>changeAmount(parseSetAmount(e.target.value,amountMax),true,e.target.value)} onBlur={finishAmountEdit}/></label>
@@ -793,7 +801,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     onPointerUp={releaseSave} onPointerCancel={releaseSave} onPointerLeave={releaseSave}
     onKeyDown={e=>{if(e.key===' ')pressSave();}}
     onKeyUp={releaseSave} onBlur={releaseSave}
-    onClick={completeSet} disabled={saveBlocked||draft.weight===null||!!draftWrite?.requested||(entryBusy&&!canRequest)} aria-busy={rowBusy}>{rowBusy&&<LoaderCircle className="spin" size={16} aria-hidden="true"/>}{saved.done?(dirty?'שמירת שינוי':'סגירת העריכה'):'סיום סט'}</button>
+    onClick={completeSet} disabled={saveBlocked||!!draftWrite?.requested||(entryBusy&&!canRequest)} aria-busy={rowBusy}>{rowBusy&&<LoaderCircle className="spin" size={16} aria-hidden="true"/>}{saved.done?(dirty?'שמירת שינוי':'סגירת העריכה'):'סיום סט'}</button>
    {!effortBlocked&&(supportsLoad||painWarning)&&<div className="smart-set-metrics" aria-live="polite">{supportsLoad&&<span>e1RM: <strong dir="ltr">{estimate===null?'—':number(fromKg(estimate,displayUnit))+' '+displayUnit}</strong></span>}{painWarning&&<span className="care-error">דווח כאב — פנו לצוות</span>}</div>}
    {confirmLoad&&<div className="care-actions" data-no-translate>
     <p className="unsaved-note" role="status">{!confirmPainLoad
@@ -806,7 +814,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
      {english?'I used':'ביצעתי עם'} <bdi dir="ltr">{weightInput.value} {displayUnit}</bdi>
     </button>
    </div>}
-   {dirty&&!confirmLoad&&<p className="unsaved-note" role="status">{amountInvalid?<span data-no-translate>{english?'Correct the amount before saving.':'יש לתקן את הכמות לפני השמירה.'}</span>:effortBlocked?<span data-no-translate>{english?'Complete the effort entry to save this set.':'יש להשלים את ערך המאמץ כדי לשמור את הסט.'}</span>:controller.offline||pendingWorkout?<span data-no-translate>
+   {dirty&&!confirmLoad&&<p className="unsaved-note" role="status">{missingWeight?<span data-no-translate>{english?'Complete the weight entry before saving.':'יש להשלים את המשקל לפני השמירה.'}</span>:amountInvalid?<span data-no-translate>{english?'Correct the amount before saving.':'יש לתקן את הכמות לפני השמירה.'}</span>:effortBlocked?<span data-no-translate>{english?'Complete the effort entry to save this set.':'יש להשלים את ערך המאמץ כדי לשמור את הסט.'}</span>:controller.offline||pendingWorkout?<span data-no-translate>
       {saved.done
        ?english?'Save the change on this device to sync it when connected.':'לחצו על ״שמירת שינוי״ כדי לשמור את התיקון במכשיר ולסנכרן אותו כשהחיבור זמין.'
        :english?'Edits have not reached the server. Finish the set to queue it on this device if storage is available.':'העריכה טרם הגיעה לשרת. לחצו סיום סט כדי להכניס אותו לתור במכשיר אם האחסון זמין.'}
