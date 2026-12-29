@@ -82,3 +82,14 @@ Isolated LAB v190 (b21c4716, including #140) served 100%. Main was unchanged at 
 - Preparation counted a locally retained report that was already included in the server version. It now uses the same verified sequence as replay when recording the intervening writes. The full queue still determines ordering and cleanup. After the fix the fourth set shows 97.5 kg, with three writes total and no device records left.
 - Two queue tests and an in-memory controller simulation failed on the parent. All 92 local queue and simulated controller tests passed after the change. Coverage includes consecutive and alternating exercises, wrong owner, missing or inconsistent revisions, changed effort and preserved manual 99.125 kg. See the draft checks for the database-backed controller test and build.
 - Synthetic data only. No deployment. Signed-in acceptance requires an approved build matching the draft. Physical iPhone and Android network transitions, microphone behavior and dedicated external provider accounts were unavailable here.
+
+## 2026-12-29 | Partial performed sets during offline recovery
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/9d7f6a82fa6b1663e76a378e75dec2a25aa3d0c4) · [Draft checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+Cloudflare reported isolated LAB v190 at 100% (b21c4716, including #140). Main was unchanged at 748e9ff6. Five PR and two push workflows passed on c0a0754b.
+
+- In a synthetic live workout, log a zero-load first set and a second set at 100 kg, then manually choose 96.375 kg for the third. Queue a correction to the second set from RPE 9 to 6. Return null for the first set's weight or count. The previous client could write against that incomplete state or discard the queued correction on a matching but partial response. This was simulated. No live loss observed.
+- Eight cases failed on the parent across initial reconnect, lost response, history and newer write response. A performed live set now needs both values before recovery can proceed. Numeric zero remains valid for weight. Unfinished sets and completed retrospective reports still accept explicit blanks.
+- All 100 local queue tests passed. The nine focused checks also passed with stricter session assertions. A complete snapshot acknowledges the correction once without resending a saved edit, preserving the manual load. See draft checks for build and browser simulations.
+- No deployment. Physical iPhone and Android network recovery, actual microphone and dedicated external providers remain unverified. These require devices, test accounts and an approved matching LAB build. Hold pilot expansion.
