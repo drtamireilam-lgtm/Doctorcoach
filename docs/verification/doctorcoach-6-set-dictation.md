@@ -98,3 +98,13 @@ On 54124ab2 the parser accepted “100kgx8, RPE 6” but rejected “100kgx8. RP
 Three new cases failed on the parent. All 221 tests passed locally on Node 24.24.0 with `node --test tests/set-dictation.test.mjs tests/smart-sync-16.test.mjs`. With a target of 8, actual RPE 6 produced 105 kg and a correction to RIR 1 (RPE 9) produced 97.5 kg without plate rounding. The manual choice of 96.375 kg stayed unchanged. Synthetic final speech segments with half a rep in reserve produced RPE 9.5. Interim speech alone could not complete the report.
 
 Physical acceptance remains open. On an approved matching build, use a test account on iPhone and Android, pause after the count in each language, check the review before saving and verify keyboard correction with the microphone denied. No physical devices or live recognition provider were available. Isolated LAB still served v190 (b21c4716).
+
+## 30 December 2026 | Spoken RIR with no leading zero
+
+[Code and tests](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/757f5af7ef02bdd53bc21ee144c1a1abe050e0e6) · [Parent](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/6c44c3ef869eaf5afe906bb843071fc511227ab7) · [Hosted checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+The parser accepted “RIR 0.5” but rejected “RIR point five” and “אר אי אר נקודה חמש” in otherwise complete repetition reports. Both language tests failed on the parent. The parser now recognizes this half only with an explicit reserve label and a complete phrase. The tests cover a pause between the decimal word and the final digit, personal reports with a numeric digit, manual entry of 0.5, and rejection of competing effort, targets, pain and incomplete numbers.
+
+All 225 local dictation and sync tests passed on Node 24.24.0. In the synthetic bench example (100 kg × 8, target 8), correcting actual RPE 6 to RIR 0.5 (RPE 9.5) changed the continuous suggestion from 105 to 96.25 kg. A manual 96.375 kg choice and the target stayed unchanged.
+
+LAB remained v190 (b21c4716). Only synthetic transcript events and local calculation were exercised here. On a matching approved build, repeat in Hebrew and English on physical iPhone and Android with test accounts. Pause after “point” or “נקודה”, confirm that review waits for the final digit, then deny microphone access and repeat manually. No physical devices or live recognition provider were available.
