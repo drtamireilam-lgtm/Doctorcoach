@@ -32,7 +32,9 @@ const massOf=(u:string):LoadUnit=>/^(lb|pound|פאונד|ליבר)/i.test(u)?'lb
 // Expand "kg × 8" only between an explicit mass and a labeled effort.
 // A bare "3 × 8" could describe a plan. Leave it for the ambiguity check.
 const multiplier='(?:\\s*[x×]\\s*|\\s+(?:times|כפול)\\s+)';
-const beforeEffort='(?=\\s*(?:[,;@]\\s*|(?:at(?:\\s+an)?|ב)\\s+)?(?:'+effort+'))';
+// A recognizer can finalize the count as a sentence. Only a space and
+// an effort label can follow that period here, never a fractional count.
+const beforeEffort='(?=\\s*(?:[,;@]\\s*|\\.\\s+|(?:at(?:\\s+an)?|ב)\\s+)?(?:'+effort+'))';
 const product='('+mass+')'+multiplier+'('+num+')(?:\\s*(?:'+repetitions+'))?';
 const setProduct=new RegExp(product+beforeEffort,'giu');
 // A personal report can start with a pronoun or verb instead of the label.

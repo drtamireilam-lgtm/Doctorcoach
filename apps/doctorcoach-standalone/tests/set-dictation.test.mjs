@@ -1098,6 +1098,8 @@ for(const [name,count,effort] of [
  ['EN short','one hundred kilos for eight,','at an RPE of six'],
  ['HE product','100 קילו כפול 8,','ב־RPE 6'],
  ['EN product','100 kg × 8,','@ RPE 6'],
+ ['HE product sentence','מאה קילו כפול שמונה.','אר פי אי שש'],
+ ['EN product sentence','one hundred kilos times eight reps.','RPE six'],
  ['HE explicit','100 קילו ל-8 חזרות.','ב-RPE 6'],
  ['EN explicit','100 kg for 8 reps.','At RPE 6']
 ]){
@@ -1119,8 +1121,22 @@ for(const [name,count,effort] of [
   }
  });
 }
+test('a second sentence after a set product needs a complete rating from final speech',()=>{
+ for(const [count,label] of [['100kgx8.','R.I.R. 0.5'],['100 ק״ג × 8.','אר אי אר חצי']]){
+  const seen=new Set(),first={isFinal:true,0:{transcript:count}},last={isFinal:false,0:{transcript:label}};
+  const start=readRecognitionEvent({resultIndex:0,results:[first,last]},seen);
+  assert.equal(parseSetDictation(start.finalText,opts).ok,false);
+  const end=readRecognitionEvent({resultIndex:1,results:[first,{...last,isFinal:true}]},seen);
+  const text=joinDictation(start.finalText,end.finalText,' ');
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:9.5}},text);
+  for(const unit of ['seconds','minutes'])assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+ }
+});
+
 test('a pause before effort cannot disguise competing values or turn a duration into reps',()=>{
  for(const text of [
+  '100kgx8. 5 RPE','100kgx8. RPE','100kgx8. RIR. 5','100kgx8. RPE 6 RIR 2',
+  '100 קילו כפול שמונה. יעד RPE 6','100 קילו כפול 8. RPE 6 כאב 3','100 קילו כפול 8. מאמץ 6',
   '100 kg for 8, at 6','100 kg for 8, RPE 6','100 קילו ל-8, ביעד RPE 6',
   '100 kg × 8, at target RPE 6','100 kg for 8. At RPE 6 RPE 9','100 קילו כפול 8, ב-RPE 6 כאב 3',
   '100 kg for 8.5, at RPE 6','100 קילו ל-8,5 ב-RPE 6','100 kg for 8, 5 at RPE 6',
