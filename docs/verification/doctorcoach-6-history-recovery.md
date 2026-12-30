@@ -317,3 +317,13 @@ Start a personal bench exercise with three sets of eight at 100 kg and no goal. 
 A focused simulation of the projection and load functions with a synthetic pending row reproduced missing previews for actual RPE 6, 8 and 9 on both effort scales. After the change these showed 105, 100 and 97.5 kg, matching the unqueued control. Explicit per-set blanks continued to suppress the estimate in all six control cases. The queue matcher and exercise context were stubbed in that simulation.
 
 The regression suite exercises the set editor and store with synthetic accounts in Hebrew (RPE) and English (RIR). It checks that previewing writes nothing, the saved goals are [null, 8, 8], replaying twice makes only two writes, and a manual third weight of 96.375 kg survives. A separate control protects explicit blanks. See the draft for CI results. This sequence still needs physical iPhone and Android checks on an approved matching build. No device or external account was connected.
+
+## 30 December 2026 · Active workout set counts on reconnect
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/021b6bbd4224c4feff70a7790c60fc00f9eb7e46) · [Draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158) · [Parent checks](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/52701618183)
+
+On 261740b6 a simulated active workout with one completed row out of three passed the response and row checks when the summary said zero completed, two planned, or either count was absent. This could make the resume banner disagree with the rows and let replay advance on an inconsistent response. The defect was reproduced with injected data only. There was no observed loss on LAB.
+
+The controller now checks both counts against the strength rows on initial load and refresh, as well as on active training replies including HTTP 409. It excludes cardio and separate warm-up rows, as the store does. An extracted JavaScript simulation with mocked HTTP rejected all four malformed summaries after the change and accepted the matching totals. This check covered the response and read guards, not IndexedDB.
+
+Eight additional synthetic controller cases cover direct save, replay, conflict and bootstrap. They check that pending records stay on the device, the prior workout stays intact and a clean refresh converges without a duplicate write. See the draft for CI results. Isolated LAB still served v190 (b21c4716). On physical iPhone and Android, verify the resume count after reconnecting and reopening with two queued sets. Devices and an approved matching deployment were unavailable.
