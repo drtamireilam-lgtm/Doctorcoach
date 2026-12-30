@@ -711,14 +711,30 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   // native gesture ends. Only a click can request completion.
   const [savePressed,setSavePressed]=useState(false);
   const pressing=useRef(false),releaseReceipt=useRef<(()=>void)|null>(null);
-  const pressSave=()=>{pressing.current=true;setSavePressed(true);};
-  const releaseSave=()=>{
+  // Touch release can precede both the draft response and the native click.
+  // Keep the button in place through that gap, including implicit pointerleave.
+  const touchClick=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const finishTouch=()=>{
+    if(touchClick.current===null)return;
+    clearTimeout(touchClick.current);
+    touchClick.current=null;
+    releaseReceipt.current?.();
+  };
+  const pressSave=()=>{
+    if(touchClick.current!==null)clearTimeout(touchClick.current);
+    touchClick.current=null;
+    pressing.current=true;setSavePressed(true);
+  };
+  const releaseSave=(event?:{type:string;pointerType?:string})=>{
+    if(!pressing.current)return;
     pressing.current=false;setSavePressed(false);
-    // Let the browser dispatch click after pointerup/keyup, including on touch.
-    if(releaseReceipt.current)setTimeout(releaseReceipt.current,100);
+    if(event?.type==='pointerup'&&event.pointerType==='touch'){
+      // A canceled or missing click must only release the draft, never save a set.
+      touchClick.current=setTimeout(finishTouch,450);
+    }else if(releaseReceipt.current)setTimeout(releaseReceipt.current,100);
   };
   const beforeDraftDisplay=()=>{
-    if(!pressing.current)return;
+    if(!pressing.current&&touchClick.current===null)return;
     return new Promise<void>(resolve=>{
       const release=()=>{
         clearTimeout(deadline);
@@ -730,7 +746,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
       releaseReceipt.current=release;
     });
   };
-  useEffect(()=>()=>{releaseReceipt.current?.();},[]);
+  useEffect(()=>()=>{finishTouch();releaseReceipt.current?.();},[]);
   const autosaveAction=active&&!holdReport&&!saveBlocked&&!reviewPending?setAutosaveAction(item,index,draft,{enabled:adjustNext,step:outgoingStep,trendSource}):null;
   const autosaveSignature=active&&autosaveAction?JSON.stringify([active.id,autosaveAction]):'';
   // The press guard handles a debounce that hasn't fired yet. Once the draft
@@ -742,6 +758,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
     !voiceOpen&&!recoveryConflict.current&&controller.auth==='ready';
   const canRequest=sameWrite&&!draftWrite.requested&&draftWrite.version===null;
   const completeSet=()=>{
+    finishTouch();
     if(saveBlocked)return;
     if(canRequest){
       setDraftWrite(current=>current===draftWrite?{...current,requested:true}:current);

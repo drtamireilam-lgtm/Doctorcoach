@@ -376,7 +376,7 @@ for(const scenario of ['confirmed','rejected','changed owner','changed session',
  });
 }
 
-for(const end of ['click','cancel','lost release'])test('draft acknowledged during a held press: '+end,async t=>{
+for(const end of ['click','cancel','lost release','touch before receipt','touch after receipt','touch without click'])test('draft acknowledged during a held press: '+end,async t=>{
  t.mock.timers.enable({apis:['setTimeout']});
  const item={...training.defaultPrescription('goblet'),name:'Synthetic squat',sets:1,results:[{done:false,weight:60,amount:10,actualRpe:6}]};
  const session={id:'held',items:[item],before:0,version:7};
@@ -393,8 +393,27 @@ for(const end of ['click','cancel','lost release'])test('draft acknowledged duri
  draw();t.mock.timers.tick(900);
  save().onPointerDown({isPrimary:true,button:0});
  assert.equal(typeof beforeDisplay,'function');
+ const touchUp=()=>{
+  save().onPointerUp({type:'pointerup',pointerType:'touch'});
+  save().onPointerLeave({type:'pointerleave',pointerType:'touch'});
+ };
+ if(end==='touch before receipt')touchUp();
  let released=false;
- const waiting=beforeDisplay().then(()=>{released=true;});
+ const waiting=Promise.resolve(beforeDisplay()).then(()=>{released=true;});
+ if(end.startsWith('touch')){
+  if(end!=='touch before receipt')touchUp();
+  t.mock.timers.tick(250);await Promise.resolve();
+  assert.equal(released,false,'do not publish the receipt between touch release and native click');
+  assert.equal(save().disabled,false);
+  const clicked=end!=='touch without click';
+  if(clicked)save().onClick();
+  else t.mock.timers.tick(250);
+  await Promise.resolve();
+  assert.equal(released,true,'release on click or bounded fallback');
+  assert.equal(save().disabled,clicked);
+  assert.deepEqual(writes.map(x=>x.done),[false]);
+  return;
+ }
  t.mock.timers.tick(1150);await Promise.resolve();
  assert.equal(released,false,'keep the native button stable until release');
  if(end==='click'){save().onPointerUp();save().onClick();assert.equal(save().disabled,true);}

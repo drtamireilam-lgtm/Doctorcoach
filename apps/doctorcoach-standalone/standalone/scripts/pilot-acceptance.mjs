@@ -963,6 +963,9 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
    await firstSave.evaluate(el=>{
     el.scrollIntoView({block:'center',behavior:'instant'});
     el.addEventListener('pointerdown',e=>{el.dataset.pilotPointer=e.pointerType;},{once:true});
+    for(const event of ['pointerup','pointercancel']){
+     el.addEventListener(event,()=>{el.dataset.pilotRelease=event;},{once:true});
+    }
     el.addEventListener('click',()=>{el.dataset.pilotClick='yes';},{once:true});
    });
    const button=await firstSave.elementHandle();
@@ -986,7 +989,7 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  }catch(error){
   const active=(await json(page,'/api/training').catch(()=>null))?.active;
   console.error('PILOT first set diagnostic',{firstWrites,done:active?.items[0]?.results[0]?.done,
-   gesture:await diagnostic(()=>firstSave.evaluateAll(nodes=>nodes.map(el=>[el.dataset.pilotPointer,el.dataset.pilotClick,el.disabled])))});
+   gesture:await diagnostic(()=>firstSave.evaluateAll(nodes=>nodes.map(el=>[el.dataset.pilotPointer,el.dataset.pilotClick,el.disabled,el.dataset.pilotRelease])))});
   throw error;
  }finally{page.off('request',observeFirst);}
  session=(await json(page,'/api/training')).active;assert.equal(session.items[0].results[0].actualRpe,6);assert.equal(session.items[0].results[0].amount,workoutReps);assert.equal(session.items[0].results[0].weight,60);
