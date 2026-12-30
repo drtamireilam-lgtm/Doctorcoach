@@ -39,11 +39,11 @@ async function server(t,targetRpe=8,extra,sets=3,dayId){
  };
  return {f,fetch,state};
 }
-function mount(s,storage){
+function mount(s,storage,globals={}){
  const states=[],exports={};let cursor=0;
  const react={useState(v){const i=cursor++;if(!(i in states))states[i]=typeof v==='function'?v():v;return [states[i],next=>{states[i]=typeof next==='function'?next(states[i]):next;}];},useRef(v){const i=cursor++;return states[i]??(states[i]={current:v});},useCallback:fn=>fn,useEffect:()=>{}};
  const modules={'react':react,'../lib/workout-finish':summary,'../lib/workout-sync':domain,'../lib/workout-sync-cache':storage,'../lib/workout-drafts':drafts,'../lib/workout-draft-cache':{loadWorkoutDrafts:storage.loadWorkoutDrafts??(async()=>[]),clearWorkoutDrafts:async()=>{},rememberWorkoutDraft:storage.rememberWorkoutDraft??(async()=>true),acknowledgeWorkoutDraft:storage.acknowledgeWorkoutDraft??(async()=>true)},'../lib/training':training,'../lib/workout-days':days,'../lib/program-split':split,'../lib/api-response':api};
- vm.runInNewContext(source,{exports,require:key=>modules[key]??{},fetch:s.fetch,AbortSignal,Response,JSON,Error,queueMicrotask,setTimeout,clearTimeout});
+ vm.runInNewContext(source,{exports,require:key=>modules[key]??{},fetch:s.fetch,AbortSignal,Response,JSON,Error,queueMicrotask,setTimeout,clearTimeout,...globals});
  return ()=>{cursor=0;return exports.useTraining();};
 }
 const action=(index,weight)=>({action:'set',exerciseId:'bench',occurrenceId:'slot',setIndex:index,done:true,amount:8,weight,actualRpe:7,targetRpe:8,weightSource:'manual',autoNextLoad:false});
@@ -4526,3 +4526,68 @@ for(const variant of ['actual RPE','manual weight','pain','target RPE']){
   assert.deepEqual([storage.records.size,s.state.writes],[0,0]);
  });
 }
+
+// Simulate a browser with fetch cancellation but no static AbortSignal.timeout.
+// Run deadlines explicitly so a hung body never requires a wall-clock sleep.
+function mobileTimers(){
+ const timers=new Map();
+ return {timers,globals:{AbortController,AbortSignal:{},
+  setTimeout(fn,ms){timers.set(fn,ms);return fn;},
+  clearTimeout(fn){timers.delete(fn);}
+ }};
+}
+test('mobile training without AbortSignal.timeout loads and saves a manual set',async t=>{
+ const s=await server(t),storage=device(),{timers,globals}=mobileTimers();
+ const view=mount(s,storage,globals);
+ assert.ok(await view().refresh());
+ assert.equal(view().auth,'ready');
+ assert.ok(await view().patch({...action(0,96.375),actualRpe:6}));
+ const row=view().feed.active.items[0].results[0];
+ assert.deepEqual([row.weight,row.weightSource,row.actualRpe],[96.375,'manual',6]);
+ assert.deepEqual([s.state.writes,storage.records.size,timers.size],[1,0,0]);
+});
+
+test('mobile training bounds a lost PATCH body without resending the committed set',async t=>{
+ const s=await server(t),storage=device(),send=s.fetch,{timers,globals}=mobileTimers();
+ globals.AbortSignal.timeout=ms=>AbortSignal.timeout(ms);
+ let expired=false;
+ s.fetch=async(url,init)=>{
+  const response=await send(url,init);
+  if(init.method==='PATCH'){
+   response.json=async()=>{
+    for(const [fn,ms] of timers)if(ms===15000)fn();
+    expired=init.signal.aborted;
+    init.signal.throwIfAborted();
+    throw new Error('body was not cancelled');
+   };
+  }
+  return response;
+ };
+ const view=mount(s,storage,globals);
+ assert.ok(await view().refresh());
+ delete globals.AbortSignal.timeout;
+ await view().patch({...action(0,96.375),actualRpe:6});
+ assert.equal(expired,true);
+ assert.deepEqual([s.state.writes,storage.records.size,timers.size],[1,1,0]);
+ assert.ok(await view().refresh());
+ assert.equal(view().feed.active.items[0].results[0].weight,96.375);
+ assert.deepEqual([s.state.writes,storage.records.size,timers.size],[1,0,0]);
+});
+
+test('mobile training shares one fallback deadline across split reads and cancels pending siblings on denial',async t=>{
+ const s=await server(t),{timers,globals}=mobileTimers(),signals=[];
+ s.fetch=async(url,init)=>{
+  signals.push(init.signal);
+  if(url==='/api/training/bootstrap')return Response.json({},{status:404});
+  if(url==='/api/favorites')return Response.json({},{status:401});
+  return new Promise((_,reject)=>init.signal.addEventListener('abort',()=>reject(init.signal.reason),{once:true}));
+ };
+ const view=mount(s,device(),globals);
+ assert.equal(await view().refresh(),false);
+ assert.equal(view().auth,'required');
+ assert.equal(view().feed.active,null);
+ assert.equal(signals.length,5);
+ assert.equal(new Set(signals).size,1);
+ assert.equal(signals[0].aborted,true);
+ assert.equal(timers.size,0);
+});

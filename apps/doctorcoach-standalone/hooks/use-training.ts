@@ -26,7 +26,24 @@ class WorkspaceRestricted extends ApiError {
   constructor(){super('אין הרשאה לבקשה זו.',403);}
 }
 const connectionLost=()=>new ApiError('אין חיבור לשרת. השינוי לא אושר; בדקו את החיבור ונסו שוב.', 0);
-async function trainingResponse<T>(url: string, method = 'GET', body?: unknown, timeoutMs=15000,expectedOwner?:string,readSignal?:AbortSignal,prior?:TrainingSession|null) {
+// Some mobile runtimes support abortable fetch without the static timeout
+// helper. Bound the full operation, including JSON and any split reads.
+async function withTrainingDeadline<T>(ms:number,run:(signal:AbortSignal)=>Promise<T>,controller?:AbortController){
+  if(typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'){
+    const timeout=AbortSignal.timeout(ms);
+    if(controller)timeout.addEventListener('abort',()=>controller.abort(),{once:true});
+    return run(controller?.signal??timeout);
+  }
+  const scope=controller??new AbortController();
+  const timer=setTimeout(()=>scope.abort(),ms);
+  try{return await run(scope.signal);}
+  catch(error){
+    // A denied split read can settle before the other requests.
+    scope.abort();
+    throw error;
+  }finally{clearTimeout(timer);}
+}
+async function trainingResponse<T>(url:string,method:string,body:unknown,signal:AbortSignal,expectedOwner?:string,prior?:TrainingSession|null) {
   let response: Response;
   // The client uses its own localized 401 message. WebKit can buffer the
   // entire error body before exposing the status to Fetch.
@@ -36,7 +53,6 @@ async function trainingResponse<T>(url: string, method = 'GET', body?: unknown, 
     if(expectedOwner)headers['X-DC-Training-Owner']=encodeURIComponent(expectedOwner);
   }
   try {
-    const signal=readSignal??AbortSignal.timeout(timeoutMs);
     response = await fetch(url, { method, cache: 'no-store', signal, headers, body: body ? JSON.stringify(body) : undefined });
   }
   catch { throw connectionLost(); }
@@ -66,7 +82,7 @@ async function trainingResponse<T>(url: string, method = 'GET', body?: unknown, 
   return {value:json,owner:response.headers.get('X-DC-Training-Owner')};
 }
 async function request<T>(url:string,method:string,body:unknown,expectedOwner?:string,prior?:TrainingSession|null):Promise<T>{
-  return (await trainingResponse<T>(url,method,body,undefined,expectedOwner,undefined,prior)).value;
+  return (await withTrainingDeadline(15000,signal=>trainingResponse<T>(url,method,body,signal,expectedOwner,prior))).value;
 }
 // A PATCH can supersede an earlier successful read for this workout only.
 // The next verified bootstrap re-evaluates access before replaying local edits.
@@ -103,13 +119,8 @@ function verifiedTraining(data:TrainingBootstrap):TrainingBootstrap{
 }
 /** Use one private request normally. Only a missing read route permits
  * the split reads, and each must identify the same authenticated owner. */
-async function requestBootstrap(deadline:number,previousOwner?:string,controller?:AbortController):Promise<TrainingBootstrap>{
- // Keep the deadline active for pending sibling GETs and denial bodies even
- // when a fallback request has already ended the account check.
- const timeout=AbortSignal.timeout(deadline);
- if(controller)timeout.addEventListener('abort',()=>controller.abort(),{once:true});
- const signal=controller?.signal??timeout;
- const get=<T>(url:string)=>trainingResponse<T>(url,'GET',undefined,deadline,undefined,signal);
+async function requestBootstrap(signal:AbortSignal,previousOwner?:string):Promise<TrainingBootstrap>{
+ const get=<T>(url:string)=>trainingResponse<T>(url,'GET',undefined,signal);
  try{return verifiedTraining((await get<TrainingBootstrap>('/api/training/bootstrap')).value);}
  catch(error){
   if(!(error instanceof ApiError)||![404,405].includes(error.status))throw error;
@@ -403,7 +414,7 @@ export function useTraining() {
         // including the four compatibility GETs on older servers.
         const controller=typeof AbortController!=='undefined'?new AbortController():null;
         bootstrapRead.current=controller;
-        try{return await requestBootstrap(deadline,currentServer.current.ownerId,controller??undefined);}
+        try{return await withTrainingDeadline(deadline,signal=>requestBootstrap(signal,currentServer.current.ownerId),controller??undefined);}
         finally{bootstrapRead.current=null;}
       };
       // The online event may arrive before the first GET rejects, when there

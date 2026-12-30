@@ -844,9 +844,13 @@ try{
  // Race a second device's save after bootstrap, just before offline replay.
  const raced=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
  const isolated=await browser.newContext({viewport:{width:390,height:844}});
+ // Exercise both the shared bootstrap deadline and live writes with only
+ // AbortController available. Leave the other contexts on native timeouts.
+ await isolated.addInitScript(()=>Object.defineProperty(AbortSignal,'timeout',{value:undefined,configurable:true}));
  const review=await isolated.newPage();
  review.on('pageerror',e=>errors.push(e.message));
  await review.goto(origin+'/?lang='+language);
+ assert.equal(await review.evaluate(()=>typeof AbortSignal.timeout),'undefined');
  await review.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,raced.id);
  await review.addStyleTag({path:'app/workout-experience.css'});
  await isolated.setOffline(true);
@@ -916,6 +920,7 @@ try{
  assert.equal(saved.length,1);assert.equal(saved[0].completedSets,1);
  assert.equal(saved[0].items[0].results[0].weight,56);assert.equal(saved[0].items[0].results[0].actualRpe,8);
  assert.equal(writes,11);assert.equal(committedWrites,10);
+ console.log('PASS: workout load, offline replay, conflict, finish and history without AbortSignal.timeout');
  await isolated.close();
  console.log('PASS: late conflict kept 56 kg on server, showed 57.125 kg on device and discarded only the local copy.',language);
  // Save an RPE correction offline, then reopen with real IndexedDB and a fresh server read.
