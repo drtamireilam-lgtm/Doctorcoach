@@ -4410,3 +4410,56 @@ for(const variant of ['missing row','missing pain','unchanged weight','changed R
   assert.equal(s.state.writes,before+1);
  });
 }
+
+for(const variant of ['warm-up pain','actual RPE','manual weight','manual source','target RPE']){
+ test('reconnect rejects different set reports at the confirmed revision: '+variant,async t=>{
+  const extra={...training.defaultPrescription('goblet'),occurrenceId:'extra',warmupSets:[{weight:10,amount:6}]};
+  const s=await server(t,8,extra),storage=device(),send=s.fetch;
+  let damage=false;
+  s.fetch=async(url,init)=>{
+   const response=await send(url,init);
+   if(!damage||url!=='/api/training/bootstrap')return response;
+   const body=await response.json(),items=body.feed.active.items;
+   const bench=items.find(i=>i.occurrenceId==='slot');
+   if(variant==='warm-up pain')delete items.find(i=>i.occurrenceId==='extra').warmupResults[0].painDuring;
+   if(variant==='actual RPE')bench.results[0].actualRpe=9;
+   if(variant==='manual weight')bench.results[1].weight=105;
+   if(variant==='manual source')delete bench.results[1].weightSource;
+   if(variant==='target RPE')bench.targetRpe=7;
+   return Response.json(body);
+  };
+  const view=mount(s,storage);
+  assert.ok(await view().refresh());
+  assert.ok(await view().patch({action:'warmupSet',exerciseId:'goblet',occurrenceId:'extra',setIndex:0,done:true,weight:10,amount:6,painDuring:2}));
+  assert.ok(await view().patch({...action(0,100),actualRpe:6}));
+  assert.ok(await view().patch({...action(1,96.375),done:false,actualRpe:null}));
+  const previous=view().feed.active,before=s.state.writes;
+  s.state.offline=true;
+  await view().refresh();
+  assert.ok(await view().patch({...action(0,100),actualRpe:7.5,autoNextLoad:true,step:0}));
+  assert.equal(storage.records.size,1);
+  s.state.offline=false;
+  damage=true;
+  assert.equal(await view().refresh(),false);
+  assert.deepEqual(view().feed.active,previous);
+  assert.deepEqual([storage.records.size,s.state.writes],[1,before]);
+  damage=false;
+  assert.ok(await view().refresh());
+  const saved=view().feed.active,bench=saved.items.find(i=>i.occurrenceId==='slot');
+  assert.deepEqual([storage.records.size,s.state.writes,saved.version],[0,before+1,previous.version+1]);
+  assert.deepEqual([bench.targetRpe,bench.results[0].actualRpe,bench.results[1].weight,bench.results[1].weightSource],[8,7.5,96.375,'manual']);
+  assert.equal(nextSetLoad(bench,0,saved,0).weight,null);
+ });
+}
+
+test('refresh accepts another device’s manual load at a newer workout revision',async t=>{
+ const s=await server(t),first=mount(s,device()),second=mount(s,device());
+ assert.ok(await first().refresh());
+ assert.ok(await first().patch({...action(0,100),actualRpe:6}));
+ const prior=first().feed.active;
+ assert.ok(await second().refresh());
+ assert.ok(await second().patch({...action(1,96.375),done:false,actualRpe:null}));
+ assert.ok(await first().refresh());
+ const saved=first().feed.active,row=saved.items[0].results[1];
+ assert.deepEqual([saved.version,row.weight,row.weightSource,s.state.writes],[prior.version+1,96.375,'manual',2]);
+});

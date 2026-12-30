@@ -90,6 +90,9 @@ function hasActiveWorkout(session:TrainingSession,prior?:TrainingSession|null){
   Number.isFinite(Date.parse(session.startedAt))&&
   (!prior||session.before===prior.before&&session.startedAt===prior.startedAt)&&
   hasWorkoutRows(session,prior)&&session.completedSets===completion(session.items)&&
+  // A set edit always advances the server revision. Never replay a local
+  // correction against conflicting reports for the same confirmed revision.
+  (!prior||session.version!==prior.version||sameWorkoutSets(prior,session))&&
   session.plannedSets===session.items.reduce((total,item)=>total+(item.cardio?0:item.sets),0);
 }
 function verifiedTraining(data:TrainingBootstrap):TrainingBootstrap{
