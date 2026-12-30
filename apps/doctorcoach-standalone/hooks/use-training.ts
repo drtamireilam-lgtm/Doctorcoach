@@ -119,7 +119,10 @@ function verifiedTraining(data:TrainingBootstrap):TrainingBootstrap{
 }
 /** Use one private request normally. Only a missing read route permits
  * the split reads, and each must identify the same authenticated owner. */
-async function requestBootstrap(signal:AbortSignal,previousOwner?:string):Promise<TrainingBootstrap>{
+function requestBootstrap(deadline:number,previousOwner?:string,controller?:AbortController):Promise<TrainingBootstrap>{
+ return withTrainingDeadline(deadline,signal=>readTrainingData(signal,previousOwner),controller);
+}
+async function readTrainingData(signal:AbortSignal,previousOwner?:string):Promise<TrainingBootstrap>{
  const get=<T>(url:string)=>trainingResponse<T>(url,'GET',undefined,signal);
  try{return verifiedTraining((await get<TrainingBootstrap>('/api/training/bootstrap')).value);}
  catch(error){
@@ -414,7 +417,7 @@ export function useTraining() {
         // including the four compatibility GETs on older servers.
         const controller=typeof AbortController!=='undefined'?new AbortController():null;
         bootstrapRead.current=controller;
-        try{return await withTrainingDeadline(deadline,signal=>requestBootstrap(signal,currentServer.current.ownerId),controller??undefined);}
+        try{return await requestBootstrap(deadline,currentServer.current.ownerId,controller??undefined);}
         finally{bootstrapRead.current=null;}
       };
       // The online event may arrive before the first GET rejects, when there
