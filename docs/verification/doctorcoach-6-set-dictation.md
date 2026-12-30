@@ -76,3 +76,15 @@ A hosted JavaScript simulation of the parser and number helpers reproduced ten r
 The bilingual regressions check a target of 8 with eight reps at 100 kg. Actual RPE 6 suggests 105 kg, a correction to 9 suggests 97.5 kg, and RIR 2 gives RPE 8 and 100 kg with continuous adjustment. The manual next weight of 101.25 kg stays intact. See draft checks for commit-specific results.
 
 Cloudflare reported isolated LAB v190 at 100% (b21c4716) before the change. No deployment. On a matching approved LAB build, speak each example on iPhone and Android, pause before the score, check the review and edit the transcription by keyboard before confirming. Physical devices, real microphones and dedicated external test accounts were unavailable.
+
+## 30 December 2026 | Missing final words in a voice report
+
+[Editor and mobile regression](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/e8c49746d880d604928b34dc7f5a1fe4c2c2dc13) · [Draft checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+On d086ecae, a simulated recognizer returned final “100 kg 8 reps RPE 6” and interim “and a half”, then ended. The editor discarded the interim words without a notice. The remaining text parsed as 6, while the complete report parsed as 6.5. The same difference occurred in Hebrew with “וחצי”. Saving still required explicit confirmation.
+
+The editor warns near the transcript and again beside the values if speech ends with unresolved words. Only final text enters the transcript. A late callback cannot change the review. The warning clears on keyboard editing or when the engine finalizes the pending words during the same recording. A new recording cannot silently clear an earlier gap in retained text.
+
+A hosted JavaScript simulation ran the extracted handlers and recognition helper with synthetic events. Compared with the parent, the warning state now distinguishes early end, removal of interim results, error and retry from a clean report or a finalized half step. Final text stayed unchanged in all six cases. The mobile fixture checks both languages, late callbacks, keyboard correction, normal finalization and no write before confirmation. See the draft for results on the tested commit.
+
+Physical check still needed on iPhone and Android with a dedicated test account and matching approved build. Pause after the whole rating, finish the half step and stop dictation. Compare the transcript with the review. If the engine sends an interim suffix but no final one, check the warning and correct the text manually. Words never emitted by the recognizer cannot be detected here. No physical devices or live speech provider were used. Isolated LAB still served v190 (b21c4716) before the change.
