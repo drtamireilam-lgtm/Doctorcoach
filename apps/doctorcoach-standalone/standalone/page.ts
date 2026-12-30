@@ -250,7 +250,21 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }
  // Measure the server's remaining delay on this page's monotonic clock.
  // Older gateways only return the absolute deadline.
- const resendClock=()=>globalThis.performance?.now()??Date.now();
+ // A webview can block high-resolution timing even after the code form
+ // opens. Count elapsed intervals so a change of clock never compares
+ // a performance timestamp directly with milliseconds since the epoch.
+ let lastWall=Date.now(),lastPerformance,elapsed=0;
+ function resendClock(){
+  const wall=Date.now();
+  let now;
+  try{now=globalThis.performance?.now?.();}catch{/* Use wall time for this interval. */}
+  const delta=Number.isFinite(now)&&Number.isFinite(lastPerformance)&&now>=lastPerformance
+   ?now-lastPerformance:Math.max(0,wall-lastWall);
+  lastPerformance=now;
+  lastWall=wall;
+  elapsed+=delta;
+  return elapsed;
+ }
  function restoreResend(pending){
   const delay=Number.isFinite(pending.resendAfterMs)?pending.resendAfterMs:pending.resendAt-Date.now();
   resendAt=resendClock()+Math.max(0,Math.min(60000,delay));

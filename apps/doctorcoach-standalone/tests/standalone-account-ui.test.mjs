@@ -2570,3 +2570,50 @@ for(const english of [false,true]){
   assert.ok(page.calls.every(([p])=>p==='/auth/providers'||p==='/auth/status'));
  });
 }
+
+for(const english of [false,true])for(const mode of ['missing','denied','nonfinite','interrupted']){
+ test('mobile email resend clock '+mode+' '+(english?'EN':'HE'),async()=>{
+  const email='timer@example.test',resumeId='a'.repeat(64);
+  let wall=1700000000000,elapsed=250,tick,blocked=mode!=='interrupted';
+  const performance=mode==='missing'?{}:{now(){
+   if(!blocked)return elapsed;
+   if(mode==='nonfinite')return NaN;
+   throw Object.assign(new Error('clock blocked'),{name:'SecurityError'});
+  }};
+  const page=await ui({english,isolatedStaging:true,globals:{performance,Date:{now:()=>wall},setInterval(fn){tick=fn;}},
+   responses:{
+    '/auth/pending':{pending:true,email,resumeId,challengeContext:'before',resendAt:wall+12500,resendAfterMs:12500},
+    '/auth/send':{sent:true,resumeId,challengeContext:'after'},
+    '/auth/verify':{authenticated:true,linked:true,email}
+   }});
+  const timer=()=>page.nodes.get('resend-state').textContent,button=page.nodes.get('resend');
+  const code=page.nodes.get('code-form');
+  assert.equal(code.hidden,false);
+  assert.match(timer(),english?/ 13 seconds$/:/ 13 שניות$/);
+  wall+=5000;elapsed+=5000;tick();
+  blocked=true;
+  wall+=7499;tick();
+  assert.match(timer(),english?/ 1 second$/:/ שנייה אחת$/);
+  assert.equal(button.disabled,true);
+  await page.event('resend');
+  assert.equal(page.calls.some(([p])=>p==='/auth/send'),false);
+  // A recovered performance clock includes the time already counted
+  // on the fallback clock. Do not count those 7499 ms a second time.
+  if(mode==='interrupted'){
+   blocked=false;elapsed+=7499;tick();
+   assert.equal(button.disabled,true);
+  }
+  wall++;elapsed++;tick();
+  assert.equal(button.disabled,false);
+  assert.equal(timer(),'');
+  await page.event('resend');
+  assert.match(timer(),/ 60 /);
+  assert.equal(button.disabled,true);
+  code.fields.code.value='012345';
+  await page.event('code-form','submit');
+  assert.deepEqual(page.calls.filter(([p])=>p==='/auth/send'||p==='/auth/verify'),[
+   ['/auth/send',{email,challengeContext:'before'}],['/auth/verify',{code:'012345',challengeContext:'after'}]
+  ]);
+  assert.deepEqual(page.redirects,['/#program']);
+ });
+}
