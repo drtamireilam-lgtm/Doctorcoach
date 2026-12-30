@@ -1095,6 +1095,10 @@ test('past-tense rating requires a completed load and count, one explicit label 
 });
 
 for(const [name,count,effort] of [
+ ['HE actual','100 קילו 8 חזרות,','ה-RPE בפועל: 6'],
+ ['EN actual','100 kg 8 reps,','my actual RPE: 6'],
+ ['HE actual short','מאה קילו לשמונה,','וה־RPE שלי בפועל שש'],
+ ['EN actual short','one hundred kilos for eight,','and my actual RPE six'],
  ['HE short','מאה קילו לשמונה,','באר פי אי שש'],
  ['EN short','one hundred kilos for eight,','at an RPE of six'],
  ['HE product','100 קילו כפול 8,','ב־RPE 6'],
@@ -1256,3 +1260,21 @@ for(const language of ['he-IL','en-US']){
   });
  }
 }
+
+test('personal actual scores without a verb still require one complete, unambiguous performance',()=>{
+ for(const [set,label] of [['100 קילו 8 חזרות','ה-RPE בפועל'],['100 kg 8 reps','my actual RPE']]){
+  assert.deepEqual(parseSetDictation(set+', '+label+' 6.5/10',opts),{ok:true,values:{weight:100,amount:8,actualRpe:6.5}});
+  assert.equal(parseSetDictation(set+', '+label.replace('RPE','RIR')+' 0.5',opts).values?.actualRpe,9.5);
+  for(const suffix of ['',':',' 6 RPE 9',' 6/8',' 6 pain 2',' 6 כאב 3',' 6 target RPE 8',' 6 יעד 8',' 6.25',' -6']){
+   const text=set+', '+label+suffix;
+   assert.equal(parseSetDictation(text,opts).ok,false,text);
+  }
+ }
+ for(const text of ['100 קילו 8 חזרות ה-RPE המתוכנן 6','100 kg 8 reps my target RPE 6',
+  '100 kg 8 reps my actual 6','100 קילו 8 חזרות ה-RPE 6']){
+  assert.equal(parseSetDictation(text,opts).ok,false,text);
+ }
+ for(const unit of ['seconds','minutes'])for(const text of ['100 kg for 8 my actual RPE 6','100 קילו ל-8 ה-RPE בפועל 6']){
+  assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+ }
+});
