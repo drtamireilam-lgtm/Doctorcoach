@@ -312,6 +312,26 @@ function needsLoadReview(controller:TrainingController,item:SessionExercise){
   const reason=controller.exerciseReview?.(item);
   return reason==='destination'||reason==='trend'||reason==='loadStorage';
 }
+// Retrospective reports can omit individual fields. Keep this read-only
+// summary separate from recommendations and the current set's inputs.
+function previousPerformanceText(previous:SetResult|null,item:SessionExercise,displayUnit:LoadUnit,english:boolean){
+  if(!previous)return '';
+  const {weight,amount,actualRpe}=previous;
+  const side=item.load?.basis==='per-side'?(english?' per side':' לכל צד'):'';
+  const load=weight==null?'':`${number(fromKg(weight,displayUnit))} ${displayUnit}${side}`;
+  const effort=actualRpe==null?'':`${effortName(item.effortScale)} ${effortValue(actualRpe,item.effortScale)}`;
+  if(amount==null&&weight==null)return effort;
+  if(item.unit==='reps'&&load&&amount!=null)return [`${load} × ${amount}`,effort].filter(Boolean).join(' · ');
+  const unit=english?item.unit:unitLabels[item.unit];
+  const single=english?item.unit.slice(0,-1):{reps:'חזרה',seconds:'שנייה',minutes:'דקה'}[item.unit];
+  const missing=item.unit==='reps'
+    ?(english?'Reps not reported':'מספר החזרות לא דווח')
+    :(english?'Duration not reported':'משך הזמן לא דווח');
+  const quantity=amount==null?missing:`${amount} ${amount===1?single:unit}`;
+  return (load?[load,quantity,effort]:[quantity,english?'Weight not reported':'המשקל לא דווח',effort])
+    .filter(Boolean).join(' · ');
+}
+
 function SetLine({item,index,controller,active,pending,previous,onDirty,voicePending,onVoicePending,hasOtherDraft,hasEarlierDraft,nextDraft,hasDraftPain,focusMode,loadOptions}:{active:TrainingSession;pending:WorkoutGuideTarget|null;previous:SetResult|null;item:SessionExercise;focusMode:boolean;index:number;controller:TrainingController;hasOtherDraft:boolean;hasEarlierDraft:boolean;nextDraft?:DraftKind;hasDraftPain:boolean;voicePending:boolean;onVoicePending:(anchor:string|null)=>void;onDirty:(key:string,dirty:boolean,pain:boolean,independent?:boolean)=>void;loadOptions:SetLoadControls}) {
   const {incoming,outgoing:{enabled:autoNextLoad,step,stepUnit},update}=loadOptions;
   const displayUnit=useLoadUnit();
@@ -763,6 +783,7 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
   const loadLabel=!showSavedLoad?undefined:syncBlocked
     ?(english?'Last saved automatic load for next set':'משקל אוטומטי אחרון שנשמר לסט הבא')
     :(english?'Saved automatic load for next set':'משקל אוטומטי שנשמר לסט הבא');
+  const previousText=previousPerformanceText(previous,item,displayUnit,english);
   const compactUpcoming=!pendingSync&&focusMode&&!saved.done&&!dirty&&!recovered&&!upcomingOpen&&firstIncomplete>=0&&index>firstIncomplete;
   const entryId=active?workoutSetAnchor(active.id,item,index)+'-entry':undefined;
   useEffect(()=>{
@@ -789,7 +810,9 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
    {pendingLoad&&<PendingSetLoad assessment={pendingLoad} deviceOnly={syncBlocked} disabled={entryBusy||hasOtherDraft||!!recovered&&!stalePreview} onRefresh={refreshPendingLoad}/>}
    {deload&&<TrainingDeload signal={deload} scale={item.effortScale}/>}
    {opening&&<SessionOpeningLoad trend={opening} scale={item.effortScale} disabled={entryBusy||hasOtherDraft||!!recovered||controller.auth!=='ready'} onApply={()=>{if(!active||dirty||hasOtherDraft||recovered||entryBusy)return;const fresh=sessionOpeningLoad(item,active,controller.feed.history);if(fresh.weight!==null&&fresh.weight===opening.weight)editDraft({...draft,weight:fresh.weight,weightSource:'manual'});}}/>}
-   {previous&&previous.amount!==null&&previous.weight!==null&&<p className="set-previous-performance">ביצוע קודם: <bdi dir="ltr">{item.unit==='reps'?`${number(fromKg(previous.weight??0,displayUnit))} ${displayUnit}${item.load?.basis==='per-side'?' לכל צד':''} × ${previous.amount}`:`${previous.amount} ${unitLabels[item.unit]}`}{previous.actualRpe!=null?` · ${effortName(item.effortScale)} ${effortValue(previous.actualRpe,item.effortScale)}`:""}</bdi></p>}
+   {previousText&&<p className="set-previous-performance" data-no-translate>
+     {english?'Previous performance':'ביצוע קודם'} <bdi dir="ltr">{previousText}</bdi>
+   </p>}
    <div className="set-check">{saved.done&&<Check size={20} aria-label="בוצע"/>}<span>סט {index+1}{item.setReps?.[index]&&` · ${item.setReps[index].min}${item.setReps[index].max!==item.setReps[index].min?'–'+item.setReps[index].max:''}`} · {effortTarget({...item,targetRpe:targetRpeForSet(item,index)})}</span></div>
    {isNext&&!saved.done&&<div data-no-translate className="care-actions"><button type="button" data-set-voice-open className="button secondary" disabled={voicePending||effortBlocked||entryBusy||!!recovered||controller.auth!=='ready'} onClick={()=>setVoiceSnapshot(snapshot)}><Mic size={18}/>{english?'Voice report':'דיווח קולי'}</button></div>}
    <div className="smart-set-fields" onFocus={e=>{if(e.target instanceof HTMLInputElement&&e.target.type!=='range')e.target.select();}} onKeyDown={e=>{if(e.key!=='Enter'||e.nativeEvent.isComposing||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!(e.target instanceof HTMLInputElement))return;const fields=Array.from(e.currentTarget.querySelectorAll<HTMLInputElement>('input:not(:disabled):not([type=range])')),position=fields.indexOf(e.target);if(position<0)return;e.preventDefault();

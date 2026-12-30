@@ -1944,3 +1944,56 @@ for(const [raw,expected] of [['',null],['0',0]])test('personal plan opening weig
  const session=await f.training.start(owner,{requestId:randomUUID(),before:0});
  assert.equal(session.items[0].results[0].weight,expected);
 });
+
+for(const language of ['he','en']){
+ test('timed previous sets show reported weight, basis, duration and effort in '+language,()=>{
+  const english=language==='en';
+  let displayUnit='kg';
+  const render=setLine({language,useLoadUnit:()=>displayUnit});
+  for(const [unit,amount,weight,expected] of [
+   ['seconds',30,12.5,english?'12.5 kg per side · 30 seconds · RIR 0':'12.5 kg לכל צד · 30 שניות · RIR 0'],
+   ['minutes',1,12,english?'12 kg per side · 1 minute · RIR 0':'12 kg לכל צד · 1 דקה · RIR 0'],
+   ['seconds',null,10,english?'10 kg per side · Duration not reported · RIR 0':'10 kg לכל צד · משך הזמן לא דווח · RIR 0'],
+   ['minutes',2,0,english?'0 kg per side · 2 minutes · RIR 0':'0 kg לכל צד · 2 דקות · RIR 0'],
+   ['seconds',45,units.toKg(25,'lb'),english?'25 lb per side · 45 seconds · RIR 0':'25 lb לכל צד · 45 שניות · RIR 0']
+  ]){
+   displayUnit=amount===45?'lb':'kg';
+   const item={...training.defaultPrescription('suitcase-carry'),unit,effortScale:'rir',name:'Carry',
+    sets:1,occurrenceId:'carry',load:{sourceUnit:'kg',sourceValue:0,basis:'per-side'},
+    results:[{done:false,amount:25,weight:0}]};
+   const row=previousReport(render,item,{amount,weight,actualRpe:10,done:true});
+   assert.equal(label(row.find(n=>n.type==='bdi')),expected);
+  }
+ });
+
+ test('partial previous reports keep known fields without borrowing older values in '+language,()=>{
+  const english=language==='en',render=setLine({language});
+  const item={...training.defaultPrescription('bench'),name:'Bench',sets:1,occurrenceId:'bench',
+   weight:50,targetRpe:8,results:[{done:false,amount:10,weight:50}]};
+  for(const [amount,weight,actualRpe,expected] of [
+   [8,null,7,english?'8 reps · Weight not reported · RPE 7':'8 חזרות · המשקל לא דווח · RPE 7'],
+   [null,57.5,null,english?'57.5 kg · Reps not reported':'57.5 kg · מספר החזרות לא דווח'],
+   [null,null,9,'RPE 9'],
+   [8,0,null,'0 kg × 8'],
+   [8,60,7,'60 kg × 8 · RPE 7'],
+  ]){
+   const row=previousReport(render,item,{amount,weight,actualRpe,done:true});
+   assert.equal(label(row.find(n=>n.type==='bdi')),expected);
+  }
+  assert.deepEqual(previousReport(render,item,{done:true,weight:null,amount:null,actualRpe:null}),[]);
+  assert.deepEqual(previousReport(render,item,{done:false,weight:55,amount:8,actualRpe:6}),[]);
+ });
+}
+
+function previousReport(render,item,result){
+ const active={id:'current',planMode:'self',programId:null,status:'active',before:0,
+  startedAt:'2026-12-10T10:00:00Z',items:[item]};
+ const past=(date,set)=>({...active,id:date,status:'completed',retrospective:{date},
+  items:[{...item,results:[set]}]});
+ const history=[past('2026-12-08',{done:true,weight:99,amount:12,actualRpe:6}),past('2026-12-09',result)];
+ const controller={busy:false,feed:{active,history},patch:()=>assert.fail('read-only history')};
+ const snapshot=structuredClone(controller.feed);
+ const tree=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));
+ assert.deepEqual(controller.feed,snapshot);
+ return nodes(tree.find(n=>n.props?.className==='set-previous-performance'));
+}
