@@ -64,3 +64,15 @@ At 7186bc7e, a trainee could check browser speech consent, collapse the exercise
 - Isolated LAB v190 at 100% (b21c4716 including #140), main 748e9ff6 at preflight. No deployment. Test constructors do not access a microphone or contact a provider. Physical iPhone and Android permission prompts, keyboard dictation, real speech recognition, external sign-in and calendar still require connected devices, dedicated test accounts and a matching approved LAB build.
 
 The [first Hebrew WebKit run](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/52625299955/job/162852465880#step:8:1) on 637cf883 passed the speech scenario and first-set corrections. The renderer then crashed during the second set. DOM reads in two failure handlers masked the original error. A simulated rejected read reproduced the masking. The pilot now records renderer crashes and keeps the original exception when a diagnostic read fails. No workout assertions were removed. The cause of the renderer crash remains unknown. Check the subsequent linked run separately.
+
+## 30 December 2026 | Explicit actual effort in short reports
+
+[Parser and regression tests](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/890ffa60cff8256eca0c215c335659d717e3e2e4) · [Draft checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+At 3ef573c3, “100 קילו ל-8, בפועל RIR 2” and “100 kg × 8, actual RPE 9” failed before review. The parser recognized the explicit effort cue with a full repetition label but did not use it to identify a short count. It now checks for an RPE or RIR label after the cue, keeping the complete clause for ambiguity checks.
+
+A hosted JavaScript simulation of the parser and number helpers reproduced ten rejected synthetic transcripts. All ten reached the expected review values after the change, including half steps. The same transcripts remained blocked for seconds and minutes. Extra scores, goals, pain entries, missing labels and unfinished corrections remain separate from valid reports.
+
+The bilingual regressions check a target of 8 with eight reps at 100 kg. Actual RPE 6 suggests 105 kg, a correction to 9 suggests 97.5 kg, and RIR 2 gives RPE 8 and 100 kg with continuous adjustment. The manual next weight of 101.25 kg stays intact. See draft checks for commit-specific results.
+
+Cloudflare reported isolated LAB v190 at 100% (b21c4716) before the change. No deployment. On a matching approved LAB build, speak each example on iPhone and Android, pause before the score, check the review and edit the transcription by keyboard before confirming. Physical devices, real microphones and dedicated external test accounts were unavailable.
