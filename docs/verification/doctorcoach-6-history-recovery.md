@@ -327,3 +327,15 @@ On 261740b6 a simulated active workout with one completed row out of three passe
 The controller now checks both counts against the strength rows on initial load and refresh, as well as on active training replies including HTTP 409. It excludes cardio and separate warm-up rows, as the store does. An extracted JavaScript simulation with mocked HTTP rejected all four malformed summaries after the change and accepted the matching totals. This check covered the response and read guards, not IndexedDB.
 
 Eight additional synthetic controller cases cover direct save, replay, conflict and bootstrap. They check that pending records stay on the device, the prior workout stays intact and a clean refresh converges without a duplicate write. See the draft for CI results. Isolated LAB still served v190 (b21c4716). On physical iPhone and Android, verify the resume count after reconnecting and reopening with two queued sets. Devices and an approved matching deployment were unavailable.
+
+## 30 December 2026 · Keep the original pain score during active workout recovery
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/587219736b6c8bb8d20e5749b0cff7ac862f898e) · [Draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+On [7c4a7850](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/7c4a78500b016a8f7c9bc30215e3685e224c897a), a synthetic refresh could change the initial pain report from 3 to 0 while retaining the workout ID and all set counts. This could remove the hold on the next weight estimate. Some conflicting responses could also replace the confirmed start time or treat an already finished record as active. No live incident was observed.
+
+The controller now validates the start time and score on live workouts, rejects retrospective or finished data in active replies and compares both start fields to the last confirmed snapshot of the same workout. This also covers a newer HTTP 409 during queue replay. A first read on a new device can validate the values but has no prior snapshot to detect a different valid score.
+
+An extracted V8 simulation of the row and summary checks accepted ten inconsistent inputs on the parent and rejected all ten after the change. The matching workout passed both times. This simulation did not run the network or device queue. Controller regressions exercise start, bootstrap, direct save and replay, checking that a clean refresh keeps the original score and the weight hold without duplicate writes. See the draft for CI results.
+
+Physical iPhone and Android checks still require devices and an approved matching build. Use a synthetic workout with an initial score of 3, queue two sets, reconnect and verify the start, score, set count and absence of an automatic load. Isolated LAB remained at v190 (b21c4716).
