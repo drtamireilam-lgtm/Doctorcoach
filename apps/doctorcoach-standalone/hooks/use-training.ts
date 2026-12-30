@@ -716,7 +716,7 @@ export function useTraining() {
     const result=await write<{workoutPreference:WorkoutPreference}>('/api/program','PATCH',{mode,version:workoutPreference.version});
     setWorkoutPreference(result.workoutPreference);setNotice('העדפת האימון נשמרה.');return true;
   });
-  const savePlan = async (item: (Omit<PlanItem,'side'>&{side?:PlanItem['side']|null})|Pick<PlanItem,'exerciseId'>) => mutate(async () => {
+  const savePlan = async (item: (Omit<PlanItem,'side'|'targetRpes'>&{side?:PlanItem['side']|null;targetRpes?:PlanItem['targetRpes']|null})|Pick<PlanItem,'exerciseId'>) => mutate(async () => {
     const payload={...item};if('customExercise' in payload)delete payload.customExercise;
     const saved = await write<{item:PlanItem}>('/api/program','POST',payload);
     setPlan(old => old.some(x => planItemKey(x)===planItemKey(saved.item)) ? old.map(x => planItemKey(x)===planItemKey(saved.item) ? saved.item : x) : [...old,saved.item]);

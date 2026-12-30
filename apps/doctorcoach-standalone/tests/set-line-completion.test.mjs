@@ -75,7 +75,7 @@ function setLine({effects=false,language='he',document:doc,storage,owner,useLoad
   return {calls,rendered,rows};
  };
  // Run the independent editor and its weight input with stable hook slots.
- render.plan=props=>{
+ render.plan=(props,field='weight')=>{
   if(!modules['./program-decimal-field'].ProgramDecimalField){
    const source=readFileSync(new URL('../components/program-decimal-field.tsx',import.meta.url),'utf8');
    const fieldCode=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
@@ -87,9 +87,9 @@ function setLine({effects=false,language='he',document:doc,storage,owner,useLoad
   }
   cursor=0;
   const tree=nodes(exports.PlanEditor(props));
-  const weight=tree.find(n=>n.props?.field==='weight');
-  assert.ok(weight,'the personal plan needs an editable opening weight');
-  const input=nodes(weight.type(weight.props)).find(n=>n.props?.['data-program-decimal']==='weight');
+  const editor=tree.find(n=>n.props?.field===field);
+  assert.ok(editor,'missing personal plan field '+field);
+  const input=nodes(editor.type(editor.props)).find(n=>n.props?.['data-program-decimal']===field);
   render.flush();
   return {input:input.props,form:tree.find(n=>n.type==='form').props,submit:tree.find(n=>n.props?.type==='submit').props};
  };
@@ -1962,6 +1962,58 @@ for(const language of ['he','en'])test('personal plan opening weight survives sa
  assert.deepEqual(saved.load,{sourceUnit:'lb',basis:'per-side',sourceValue:units.fromKg(20.5,'lb')});
  const session=await f.training.start(owner,{requestId:randomUUID(),before:0});
  assert.deepEqual(session.items.find(i=>i.occurrenceId==='second').results.map(r=>r.weight),[20.5,20.5]);
+});
+
+for(const [language,effortScale,manual] of [['he','rpe',false],['en','rir',true]]){
+ test('clearing a personal '+effortScale+' goal lets the first workout target guide later sets in '+language,async t=>{
+  const f=platform(t),owner=client.userId;
+  await f.connect();
+  const item=await f.training.savePlan(owner,{...training.defaultPrescription('bench'),sets:2,reps:8,weight:100,
+   effortScale,targetRpe:7,targetRpes:[7,7]});
+  const controller={busy:false,savePlan:p=>f.training.savePlan(owner,JSON.parse(JSON.stringify(p)))};
+  const render=setLine({language,effects:true});
+  const draw=()=>render.plan({item,controller,onClose:()=>{}},'target');
+  draw().input.onChange({target:{value:''}});
+  draw().input.onBlur();
+  assert.equal(draw().input.value,'');
+  await draw().form.onSubmit({preventDefault(){}});
+  const [saved]=await f.training.getPlan(owner);
+  assert.equal(saved.targetRpe,null);
+  assert.equal(saved.targetRpes,undefined);
+  let session=await f.training.start(owner,{requestId:randomUUID(),before:0});
+  const row=session.items[0];
+  const action={action:'set',exerciseId:'bench',occurrenceId:row.occurrenceId,setIndex:0,amount:8,weight:100,
+   targetRpe:8,actualRpe:6,done:true,autoNextLoad:true,step:0};
+  assert.equal(loads.previewNextSetLoad(row,0,session,action,0).weight,105);
+  const queued=sync.prepareQueuedSet(owner,session,action);
+  const offline=sync.localWorkoutView(session,owner,[queued]);
+  assert.equal(training.targetRpeForSet(offline.items[0],1),8);
+  assert.equal(training.targetRpeForSet(row,1),null);
+  const patch=async fields=>session=await f.training.patch(owner,{id:session.id,version:session.version,...action,...fields});
+  await patch({});
+  assert.equal(training.targetRpeForSet(session.items[0],1),8);
+  assert.equal(session.items[0].results[1].weight,105);
+  if(manual)await patch({setIndex:1,weight:101.25,weightSource:'manual',done:false,actualRpe:null,autoNextLoad:false});
+  await patch({actualRpe:9});
+  assert.equal(session.items[0].results[1].weight,manual?101.25:97.5);
+ });
+}
+
+test('editing personal weight preserves a deliberate blank second target',async t=>{
+ const f=platform(t),owner=client.userId;
+ await f.connect();
+ const item=await f.training.savePlan(owner,{...training.defaultPrescription('bench'),sets:2,reps:8,weight:90,
+  targetRpe:8,targetRpes:[8,null]});
+ const controller={busy:false,savePlan:p=>f.training.savePlan(owner,p)};
+ const render=setLine({effects:true});
+ const draw=()=>render.plan({item,controller,onClose:()=>{}});
+ draw().input.onChange({target:{value:'100'}});
+ draw().input.onBlur();
+ assert.equal(draw().input.value,100);
+ await draw().form.onSubmit({preventDefault(){}});
+ const session=await f.training.start(owner,{requestId:randomUUID(),before:0});
+ assert.deepEqual(session.items[0].targetRpes,[8,null]);
+ assert.equal(session.items[0].weight,100);
 });
 
 for(const [raw,expected] of [['',null],['0',0]])test('personal plan opening weight on blur '+JSON.stringify(raw),async t=>{
