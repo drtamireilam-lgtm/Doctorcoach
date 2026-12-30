@@ -249,3 +249,15 @@ Reproduced with the extracted TypeScript logic in JavaScript using synthetic two
 The store tests cover both starting loads, reload, correcting RPE 6 to 9 at a target of 8, protecting a manually selected zero from recalculation and deletion, and reloading a coach-approved replacement. Only independent plans permit set count changes. See the draft for results by revision.
 
 For physical acceptance, add and remove an untouched set on a synthetic independent plan, then confirm a coach-approved alternative on a separate test account. Verify a blank input, the localized zero hint and disabled completion until entry. Physical iPhone and Android devices and external test accounts are unavailable. Isolated LAB still served v190 (b21c4716) at preflight. No merge or deployment.
+
+## 30 December 2026 · Independent plan opening weight
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/d517d71f5ee09dcc96ba75f1ae6e0bb48fed8733) · [Draft and CI](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+At 889cadb5 the independent plan editor explained zero weight but exposed only sets, amount and effort as decimal fields. The same gap was present in #140. The editor could change warm-up loads but could not specify or clear the working load. A synthetic edit passed directly to the old update handler also left a 45 lb per-side source value attached to a 20.5 kg edit. The extracted load validator rejected the mismatch.
+
+The independent editor now uses the existing opening weight field. A kg edit updates the source value in its original unit and preserves the per-side or total basis. The same synthetic edit passed the extracted validator. Blank means enter the weight in the workout. Zero means no added weight. Existing program access checks and active workout snapshots are unchanged.
+
+The component tests exercise the editor and decimal input handlers with simulated React state and a synthetic database. They cover invalid comma grouping, Enter, blur, a repeated exercise, individual effort targets, per-side pounds, empty input and zero through the next workout start. See the draft for results by revision.
+
+For physical acceptance, use an independent test account in both languages on iPhone and Android. Edit the second occurrence with the decimal keyboard, save, reopen the plan and start a workout. Verify that only that occurrence changed, that the keyboard does not obscure Save, and that blank and zero are distinct. Devices and provider test accounts are unavailable. Isolated LAB still served v190 (b21c4716) at preflight. No merge or deployment.
