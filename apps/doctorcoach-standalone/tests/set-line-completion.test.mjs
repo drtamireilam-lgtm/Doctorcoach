@@ -399,7 +399,11 @@ for(const end of ['click','cancel','lost release','touch before receipt','touch 
  };
  if(end==='touch before receipt')touchUp();
  let released=false;
- const waiting=Promise.resolve(beforeDisplay()).then(()=>{released=true;});
+ // Subscribe directly to the component VM's promise. Wrapping it in the
+ // host Promise would add thenable assimilation turns to this timing test.
+ const receipt=beforeDisplay();
+ assert.equal(typeof receipt?.then,'function','the receipt must wait for the pending gesture');
+ const waiting=receipt.then(()=>{released=true;});
  if(end.startsWith('touch')){
   if(end!=='touch before receipt')touchUp();
   t.mock.timers.tick(250);await Promise.resolve();
