@@ -307,3 +307,13 @@ On ff7097fb, WebKit at 390 px saw touch pointerdown, no click, one draft PATCH a
 An extracted-handler simulation exposed a timing gap. A draft acknowledged just after touch release could update the row immediately. One acknowledged while pressed could update it 100 ms after release. Both published before a simulated click at 250 ms. With this fix both waits last until click, including the implicit pointerleave. Without a click the wait ends after 450 ms and only the draft is released. The existing 2.5 s cap for a lost release remains. Completion still requires the click and the current account, session, version and field checks.
 
 Three component regressions use simulated time for both response orders and missing click. The mobile jobs use emulated devices and synthetic accounts. Physical Safari and Android timing still need a matching approved LAB build and devices. Test one tap while a draft is being saved and a separate canceled gesture, then verify the set count and next weight after reloading. Isolated LAB remained on v190 (b21c4716). No deployment or merge.
+
+## 30 December 2026 · First effort goal after an offline set
+
+[Candidate change](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/82feac176db8d62006a527a8b79da674c421cf14) on [draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158), starting at 0660fdff. Isolated LAB still served v190 (b21c4716).
+
+Start a personal bench exercise with three sets of eight at 100 kg and no goal. Queue the first set without a goal. On set two enter target RPE 8 and actual 6, then correct the actual to 9. The offline view used to synthesize three explicit blank targets. This suppressed the live estimate for set three even though saving the second set would establish a shared goal.
+
+A focused simulation of the projection and load functions with a synthetic pending row reproduced missing previews for actual RPE 6, 8 and 9 on both effort scales. After the change these showed 105, 100 and 97.5 kg, matching the unqueued control. Explicit per-set blanks continued to suppress the estimate in all six control cases. The queue matcher and exercise context were stubbed in that simulation.
+
+The regression suite exercises the set editor and store with synthetic accounts in Hebrew (RPE) and English (RIR). It checks that previewing writes nothing, the saved goals are [null, 8, 8], replaying twice makes only two writes, and a manual third weight of 96.375 kg survives. A separate control protects explicit blanks. See the draft for CI results. This sequence still needs physical iPhone and Android checks on an approved matching build. No device or external account was connected.
