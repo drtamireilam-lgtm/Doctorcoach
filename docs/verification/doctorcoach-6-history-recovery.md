@@ -341,3 +341,15 @@ An extracted V8 simulation of the row and summary checks accepted ten inconsiste
 Physical iPhone and Android checks still require devices and an approved matching build. Use a synthetic workout with an initial score of 3, queue two sets, reconnect and verify the start, score, set count and absence of an automatic load. Isolated LAB remained at v190 (b21c4716).
 
 The [first CI run](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/52747948625/job/163257341117) passed all ten new recovery scenarios. The history correction fixture copied an end score of zero from a completed workout into its active workout. This stopped 43 tests at setup. The active fixture now uses null for the end score, matching the store, while the completed workout keeps its reported zero. The active guard and existing assertions are unchanged.
+
+### Recovering a queued set after closing the tab · 30 December 2026
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/a8d13a9e2ce4323af54513060a733b032208c5a9) · [Draft and CI results](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+On 32526832 a synthetic fresh read changed the initial score from 3 to 0 or moved the start back one hour. In both cases the queue requested a write with automatic load calculation for an active workout. A matching set in completed history also cleared the only device copy under either mismatch. This reproduces a client decision using simulated responses. It does not show a live incident or a server issuing a weight.
+
+New pending sets retain the original start time and initial pain score with the owner-scoped local record until cleanup. Neither field is added to the PATCH. Before processing any set, compare the workout with every available start in that batch, including when a legacy set comes first. Hold a conflicting active view for refresh. Withhold conflicting history from display and version tracking so the next clean read can confirm the saved set once. Older records with no start evidence still work but cannot detect a valid-looking substitution on their own. A device without a pending record or previous snapshot has the same limitation.
+
+Both new mixed-queue regressions failed on the parent. All 110 queue tests passed locally after the change on Node 24.24.0. Controller tests cover reopening, the hold on weight suggestions, recovery on one valid reply and history cleanup without a duplicate write. See the draft for hosted results.
+
+Isolated LAB still served v190 (b21c4716). Physical iPhone and Android checks await devices and an approved matching build. On each, use a test account, queue a set offline with initial pain 3 and actual RPE 6 against target 8, close and reopen online, then verify the score, weight hold and one saved set in history. Real microphone, sign-in provider and calendar checks require dedicated test access.
