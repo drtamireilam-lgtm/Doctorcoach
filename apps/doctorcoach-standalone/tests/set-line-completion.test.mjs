@@ -2106,3 +2106,61 @@ function previousReport(render,item,result){
  assert.deepEqual(controller.feed,snapshot);
  return nodes(tree.find(n=>n.props?.className==='set-previous-performance'));
 }
+
+for(const [language,effortScale,manual] of [['he','rpe',false],['en','rir',true]]){
+ test('offline first goal on set two previews corrections and survives replay in '+language,async t=>{
+  const f=platform(t),owner=client.userId;
+  await f.connect();
+  await f.training.savePlan(owner,{...training.defaultPrescription('bench'),sets:3,reps:8,weight:100,effortScale,targetRpe:null});
+  let active=await f.training.start(owner,{requestId:randomUUID(),before:0});
+  const base={action:'set',exerciseId:'bench',occurrenceId:active.items[0].occurrenceId,amount:8,targetRpe:null};
+  if(manual)active=await f.training.patch(owner,{...base,id:active.id,version:active.version,setIndex:2,
+   weight:96.375,weightSource:'manual',done:false,actualRpe:null});
+  const queue=[sync.prepareQueuedSet(owner,active,{...base,setIndex:0,weight:100,actualRpe:7,done:true,autoNextLoad:true,step:0})];
+  const projected=sync.localWorkoutView(active,owner,queue),item=projected.items[0];
+  const controller={auth:'ready',busy:false,offline:true,queuedSets:queue,feed:{active,ownerId:owner,history:[]},
+   patch:async action=>{
+    queue.push(sync.prepareQueuedSet(owner,active,action,queue));
+    return sync.localWorkoutView(active,owner,queue);
+   }};
+  const render=setLine({language});
+  const draw=()=>nodes(render({active:projected,item,index:1,controller,hasOtherDraft:false,onDirty:()=>{}}));
+  const effort=target=>draw().find(n=>n.props?.slider&&!!n.props.target===target).props.entry;
+  const preview=()=>draw().find(n=>n.props?.suggestion).props.suggestion.weight;
+  effort(true).select(8);
+  effort(false).select(6);
+  assert.equal(preview(),105);
+  effort(false).select(9);
+  assert.equal(preview(),97.5);
+  assert.equal(effort(false).value,effortScale==='rir'?'1':'9');
+  assert.equal(queue.length,1);
+  assert.equal(training.targetRpeForSet(item,2),null);
+  assert.equal(item.results[2].weight,manual?96.375:100);
+  await draw().find(n=>n.props?.className?.startsWith('set-save')).props.onClick();
+  assert.equal(queue.length,2);
+  assert.deepEqual(sync.localWorkoutView(active,owner,queue).items[0].targetRpes,[null,8,8]);
+  let writes=0,session=active;
+  const replay=()=>sync.reconcileWorkoutQueue(owner,session,[],queue,async payload=>{
+   writes++;return session=await f.training.patch(owner,payload);
+  },async()=>true);
+  assert.equal((await replay()).remaining.length,0);
+  assert.equal((await replay()).remaining.length,0);
+  const stored=(await f.training.feed(owner)).active,row=stored.items[0];
+  assert.deepEqual([writes,stored.version,stored.completedSets],[2,active.version+2,2]);
+  assert.deepEqual(row.targetRpes,[null,8,8]);
+  assert.equal(row.results[1].actualRpe,9);
+  assert.equal(row.results[2].weight,manual?96.375:97.5);
+  assert.equal(row.results[2].weightSource,manual?'manual':'automatic');
+ });
+}
+
+test('explicit blank per-set goals stay blank after an offline report',()=>{
+ const item={...training.defaultPrescription('bench'),occurrenceId:'a',sets:3,targetRpe:null,targetRpes:[null,null,null],
+  results:Array.from({length:3},()=>({weight:100,amount:8,done:false,actualRpe:null}))};
+ const active={id:'active',status:'active',version:1,items:[item],before:0};
+ const first=sync.prepareQueuedSet('owner',active,{action:'set',exerciseId:'bench',occurrenceId:'a',
+  setIndex:0,weight:100,amount:8,actualRpe:7,done:true,targetRpe:null});
+ const view=sync.localWorkoutView(active,'owner',[first]);
+ const draft={weight:100,amount:8,actualRpe:6,done:false,targetRpe:8};
+ assert.equal(loads.previewNextSetLoad(view.items[0],1,view,draft,0).weight,null);
+});

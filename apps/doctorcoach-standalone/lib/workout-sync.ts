@@ -510,9 +510,11 @@ export function localWorkoutView(session:TrainingSession|null,owner:string|undef
  if(!pending.length)return session;
  const items=session.items.map(item=>{
   const selected=pending.filter(q=>q.exerciseId===item.exerciseId&&q.occurrenceId===exerciseOccurrenceKey(item));if(!selected.length)return item;
-  const initial=session.planMode!=='coached'&&!item.targetRpes&&item.targetRpe==null
-   ?firstQueuedTarget(selected):undefined;
-  const targets=Array.from({length:item.sets},(_,i)=>{
+  const shared=session.planMode!=='coached'&&!item.targetRpes&&item.targetRpe==null;
+  const initial=shared?firstQueuedTarget(selected):undefined;
+  // Until the first goal is chosen, keep live previews in shared-target mode.
+  // An array of nulls would make every blank an explicit per-set override.
+  const targets=shared&&initial==null?undefined:Array.from({length:item.sets},(_,i)=>{
    const queued=selected.find(q=>q.setIndex===i);
    if(queued)return projectedTarget(selected,queued,initial);
    return initial!=null&&!item.results[i].done?initial:targetRpeForSet(item,i);
