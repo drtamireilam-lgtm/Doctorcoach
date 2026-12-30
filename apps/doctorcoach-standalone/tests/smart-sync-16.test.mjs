@@ -1987,3 +1987,37 @@ test('a matching history row without a reliable finish keeps its own queue entry
  assert.deepEqual(acks,[next.revision,entry.revision]);
  assert.deepEqual(writes,[other.id]);
 });
+
+test('a partial warm-up cannot release the pain hold or confirm an offline work set',async()=>{
+ const warmup={weight:55,amount:6,done:true,painDuring:2};
+ const warmupSets=[{weight:50,amount:6}];
+ const exercise={...item,targetRpe:8,warmupSets,prescription:{...item,warmupSets},warmupResults:[warmup]};
+ const initial={...session,items:[exercise]};
+ const edit=action(0,{weight:100,actualRpe:6,targetRpe:8,autoNextLoad:true,step:0});
+ const entry=prepareQueuedSet('owner',initial,edit);
+ const saved=apply(initial,edit);
+ assert.ok(hasWorkoutRows(saved));
+ assert.equal(nextSetLoad(saved.items[0],0,saved,0).weight,null);
+ const swapped={...exercise,swappedFrom:'original',warmupSets:[],warmupResults:[]};
+ assert.ok(hasWorkoutRows({...initial,items:[swapped]},initial));
+ let writes=0,acks=0;
+ const replay=(active,history)=>reconcileWorkoutQueue('owner',active,history,[entry],
+  async()=>{writes++;return saved;},async()=>{acks++;return true;});
+ for(const change of [
+  {warmupResults:undefined},{warmupResults:[]},{warmupResults:[null]},
+  {warmupSets:undefined,warmupResults:undefined},{warmupResults:[{...warmup,painDuring:'2'}]},
+  {warmupResults:[{...warmup,done:null}]},{warmupResults:[{...warmup,weight:null}]},
+  {warmupResults:[{...warmup,amount:101}]},{warmupResults:[{...warmup,actualRpe:7.25}]}
+ ]){
+  const partial={...initial,items:[{...exercise,...change}]};
+  assert.equal(hasWorkoutRows(partial),false,JSON.stringify(change));
+  const held=await replay(partial,[]);
+  assert.equal(held.session,null);
+  assert.deepEqual(held.remaining,[entry]);
+  const history=finished({...saved,items:[{...saved.items[0],...change}]});
+  assert.deepEqual((await replay(null,[history])).remaining,[entry]);
+ }
+ assert.deepEqual([writes,acks],[0,0]);
+ assert.deepEqual((await replay(null,[finished(saved)])).remaining,[]);
+ assert.deepEqual([writes,acks],[0,1]);
+});

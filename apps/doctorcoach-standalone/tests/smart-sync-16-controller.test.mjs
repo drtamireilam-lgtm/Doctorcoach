@@ -4368,3 +4368,45 @@ test('reload clears a lost RPE correction after a second device chooses the same
  const [,edited,next]=current.items[0].results;
  assert.deepEqual([edited.actualRpe,edited.weight,edited.weightSource,next.weight,next.weightSource],[9,105,'manual',96.375,'manual']);
 });
+
+for(const variant of ['missing row','missing pain','unchanged weight','changed RPE','changed manual load','old revision','unexpected finish']){
+ test('a warm-up correction waits for a consistent workout receipt: '+variant,async t=>{
+  const extra={...training.defaultPrescription('goblet'),occurrenceId:'extra',warmupSets:[{weight:10,amount:6}]};
+  const s=await server(t,8,extra),send=s.fetch;
+  let damage=false;
+  s.fetch=async(url,init)=>{
+   const response=await send(url,init);
+   if(!damage||init.method!=='PATCH')return response;
+   const body=await response.json(),saved=body.session;
+   const warm=saved.items.find(i=>i.occurrenceId==='extra').warmupResults;
+   const work=saved.items.find(i=>i.occurrenceId==='slot').results;
+   if(variant==='missing row')warm[0]=null;
+   if(variant==='missing pain')delete warm[0].painDuring;
+   if(variant==='unchanged weight')warm[0].weight=10;
+   if(variant==='changed RPE')work[0].actualRpe=9;
+   if(variant==='changed manual load')work[1].weight=105;
+   if(variant==='old revision')saved.version--;
+   if(variant==='unexpected finish')saved.status='completed';
+   return Response.json(body);
+  };
+  const view=mount(s,device());
+  assert.ok(await view().refresh());
+  const warmup={action:'warmupSet',exerciseId:'goblet',occurrenceId:'extra',setIndex:0,done:true,weight:10,amount:6};
+  assert.ok(await view().patch({...warmup,painDuring:2}));
+  assert.ok(await view().patch({...action(0,100),actualRpe:6}));
+  assert.ok(await view().patch({...action(1,96.375),done:false,actualRpe:null}));
+  const previous=view().feed.active,before=s.state.writes;
+  damage=true;
+  assert.equal(await view().patch({...warmup,weight:12.5}),null);
+  assert.deepEqual(view().feed.active,previous);
+  assert.equal(view().feed.history.length,0);
+  damage=false;
+  assert.ok(await view().refresh());
+  const active=view().feed.active,bench=active.items.find(i=>i.occurrenceId==='slot');
+  const saved=active.items.find(i=>i.occurrenceId==='extra').warmupResults[0];
+  assert.deepEqual([saved.weight,saved.painDuring,active.completedSets],[12.5,2,1]);
+  assert.deepEqual([bench.results[0].actualRpe,bench.results[1].weight,bench.results[1].weightSource],[6,96.375,'manual']);
+  assert.equal(nextSetLoad(bench,0,active,0).weight,null);
+  assert.equal(s.state.writes,before+1);
+ });
+}

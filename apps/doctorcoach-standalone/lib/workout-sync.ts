@@ -554,6 +554,19 @@ function mixedSequence<T extends SetLocation>(active:TrainingSession,ordered:T[]
  return last;
 }
 export type SyncResult={session:TrainingSession|null;remaining:QueuedSet[];acknowledged:QueuedSet[];conflicts:QueuedSet[];error:unknown};
+// Warm-ups are outside the work-set count, but their pain scores also
+// control load suggestions. Swaps clear the original warm-ups by design.
+function hasWarmupRows(item:SessionExercise){
+ const {warmupSets,warmupResults}=item;
+ if(warmupSets!==undefined&&!Array.isArray(warmupSets))return false;
+ const count=warmupSets?.length??0;
+ if(!item.swappedFrom&&item.prescription?.warmupSets&&item.prescription.warmupSets.length!==count)return false;
+ if(warmupResults===undefined)return count===0;
+ return Array.isArray(warmupResults)&&warmupResults.length===count&&warmupResults.every(row=>
+  !!row&&row.amount!==null&&row.amount<=unitMax[item.unit]&&validSnapshot({
+   ...row,actualRpe:row.actualRpe??null,painDuring:row.painDuring??null,targetRpe:null
+  }));
+}
 // A matching edited set alone cannot confirm a snapshot. Later writes and
 // the workspace both depend on the other rows. Cardio has no strength rows.
 export function hasWorkoutRows(session:TrainingSession,previous?:TrainingSession|null){
@@ -566,7 +579,7 @@ export function hasWorkoutRows(session:TrainingSession,previous?:TrainingSession
   Array.isArray(session.items)&&session.items.length>0&&
   (!previous||session.id===previous.id&&session.items.length===previous.items.length)&&
   session.items.every(item=>{
-   if(!Array.isArray(item?.results))return false;
+   if(!Array.isArray(item?.results)||!hasWarmupRows(item))return false;
    const key=exerciseOccurrenceKey(item);
    if(!key||occurrences.has(key))return false;
    occurrences.add(key);

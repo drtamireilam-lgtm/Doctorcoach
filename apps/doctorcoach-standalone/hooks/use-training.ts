@@ -15,7 +15,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {flushSync} from 'react-dom';
 import {followupDay} from '../lib/workout-context';
 import {finishFeedback,type FinishFeedback} from '../lib/workout-finish';
-import { defaultPrescription,completion,workCompletion,targetRpeForSet,resolveSessionExercise,isScore,trendSourceForCorrection } from '../lib/training';
+import { defaultPrescription,completion,workCompletion,targetRpeForSet,resolveSessionExercise,updateWarmupSet,isScore,trendSourceForCorrection } from '../lib/training';
 import type { LegacyLog, PlanItem, TrainingFeed, TrainingSession,SessionExercise,SetResult } from '../lib/training';
 const emptyFeed: TrainingFeed = { active: null, history: [], stats: { total: 0, week: 0, sets: 0 } };
 class ApiError extends Error {
@@ -1075,6 +1075,12 @@ export function useTraining() {
         throw error;
       });
       const receipt=result.session;
+      // A warm-up write can only change its own report. Keep the confirmed
+      // effort, manual loads and pain hold until the server agrees.
+      if(action.action==='warmupSet'&&(receipt?.status!=='active'||receipt.version!==session.version+1||
+         !sameWorkoutSets({...session,items:updateWarmupSet(session.items,payload)},receipt))){
+        throw unconfirmedWorkout();
+      }
       if(action.action==='nextLoad'&&(!affected||!confirmsNextLoad(session,receipt,affected,Number(action.setIndex),action.step))){
         throw unconfirmedWorkout();
       }
