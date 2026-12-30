@@ -367,3 +367,15 @@ The client checks the warm-up count and report fields before accepting an active
 The new queue test failed on the parent. All 111 queue tests then passed locally on Node 24, including nine malformed variants and a single acknowledgement on complete history. The added swap control also passed. Controller tests simulate seven inconsistent correction replies followed by a clean refresh. See the draft for hosted results.
 
 Isolated LAB remained on v190 (b21c4716). On an approved matching build and test accounts, verify recovery on physical iPhone and Android after interruption, confirm the prior pain hold and manual weight, then confirm one work set in history. Devices and dedicated external provider accounts were unavailable here. This exercise did not verify real voice capture, sign-in or Calendar.
+
+## 30 December 2026 · Reconnecting with a confirmed active revision
+
+[Change](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/c244c2cff823aecf72ea473ae7443dc0d701e74f) on [18464d68](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/18464d68ae77b4dcbb801e597323c2be635f7ebb) · [Hosted results](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+A structurally valid response can still contradict a known report. With warm-up pain 2, target RPE 8, actual 6 and a manual next load of 96.375 kg, the test queued a correction to 7.5 offline. The synthetic server returned the same revision with one change to warm-up pain, actual RPE, target RPE, weight or its manual marker. The previous client accepted all five reads. In the missing-pain case it sent a PATCH, kept the correction pending and displayed a workout without the confirmed score.
+
+Every server edit advances the revision. The controller now compares reports with the last confirmed workout at that same revision before replay. A contradiction preserves the queue and rejects the refresh. A clean retry applied the correction once, kept the pain hold and manual choice, and emptied the queue. A newer revision from another simulated device still updated the manual load.
+
+All five negative tests failed on the parent and passed after the change with the local Node 24 controller harness and synthetic responses. The newer revision control passed. CI runs the same cases against the repository test store. The comparison needs an existing confirmed snapshot. A cold start cannot infer omitted optional scores from a revision alone.
+
+LAB remained v190. Physical iPhone and Android recovery still needs devices, test accounts and an approved matching build. Repeat the offline correction after backgrounding the app and confirm a single saved edit, the manual next weight and the pain hold. No live account, microphone or external provider was used.
