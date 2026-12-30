@@ -1003,12 +1003,25 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    if(resume)void work(()=>resumeCode());
    else{showFreshSignIn(!!stored);controls();}
   });
-  const navigation=globalThis.performance?.getEntriesByType?.('navigation')?.[0];
+  // Some webviews only expose the numeric Navigation Timing API.
+  // A blocked timing read must not stop sign-in or assume a new visit.
+  let type,blocked=false;
+  try{type=globalThis.performance?.getEntriesByType?.('navigation')?.[0]?.type;}
+  catch{blocked=true;}
+  if(!type){
+   try{
+    const legacy=globalThis.performance?.navigation?.type;
+    if(legacy===2)type='back_forward';
+    else if(legacy===1)type='reload';
+    else if(legacy===0)type='navigate';
+   }catch{blocked=true;}
+   if(!type&&blocked)return 'history';
+  }
   // Back/Forward can rebuild an older form before the browser restores
   // its fields. The empty flag belongs to the page just left, which may
   // be a different sign-in entry. Only trust it on a direct reload.
-  if(navigation?.type==='back_forward')return 'history';
-  return !empty&&navigation?.type==='reload'?'reload':null;
+  if(type==='back_forward')return 'history';
+  return !empty&&type==='reload'?'reload':null;
  }
  function initializeSignIn(){
   const freshEntry=freshEntryReason();

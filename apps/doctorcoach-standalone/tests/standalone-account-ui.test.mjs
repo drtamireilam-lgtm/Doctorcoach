@@ -1668,7 +1668,7 @@ for(const english of [false,true])for(const stage of ['typing','change-only auto
  });
 }
 
-for(const english of [false,true])for(const scenario of ['other session','other code','blank','navigation','own code','storage blocked','no pagehide']){
+for(const english of [false,true])for(const scenario of ['other session','other code','blank','navigation','own code','storage blocked','no pagehide','legacy reload']){
  test('silent email autofill before a browser reload '+scenario+' '+(english?'EN':'HE'),async()=>{
   const events={},storage=new Map(),resumeId='d'.repeat(64),email='mine@example.test';
   const sessionStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
@@ -1684,7 +1684,9 @@ for(const english of [false,true])for(const scenario of ['other session','other 
   if(scenario!=='no pagehide')events.pagehide?.({persisted:false});
   assert.ok(!JSON.stringify([...storage]).includes(email));
   assert.equal(page.location.search.includes(email),false);
-  globals.performance={now:()=>1000,getEntriesByType:kind=>kind==='navigation'?[{type:scenario==='navigation'?'navigate':'reload'}]:[]};
+  globals.performance=scenario==='legacy reload'
+   ?{now:()=>1000,navigation:{type:1},getEntriesByType:()=>[]}
+   :{now:()=>1000,navigation:{type:2},getEntriesByType:kind=>kind==='navigation'?[{type:scenario==='navigation'?'navigate':'reload'}]:[]};
   const other='other@example.test';
   const responses={
    '/auth/status':scenario==='other code'?{status:401}:{authenticated:true,linked:true,email:other},
@@ -2452,13 +2454,19 @@ for(const english of [false,true])test('reconstructed code form still owns the s
  assert.equal(back.nodes.get('code-form').fields.code.value,'');
 });
 
-for(const english of [false,true])for(const mode of ['rebuilt','missing state','linked','cached','translation']){
+for(const english of [false,true])for(const mode of ['rebuilt','missing state','linked','cached','translation','legacy','blocked entries','blocked timing']){
  test('account panel history stays with its own session '+mode+' '+(english?'EN':'HE'),async()=>{
   const storage=new Map(),events={};
   let tag=0;
   const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
    crypto:{getRandomValues:a=>a.fill(++tag)}};
-  const traversal={...globals,performance:{now:()=>1000,getEntriesByType:()=>[{type:'back_forward'}]}};
+  const blocked=()=>{throw Error('timing unavailable');};
+  const timing={
+   legacy:{navigation:{type:2}},
+   'blocked entries':{navigation:{type:2},getEntriesByType:blocked},
+   'blocked timing':{getEntriesByType:blocked}
+  }[mode]??{navigation:{type:0},getEntriesByType:()=>[{type:'back_forward'}]};
+  const traversal={...globals,performance:{now:()=>1000,...timing}};
   const offer={authenticated:true,linked:false,canRegister:true,email:'first@example.test',accountViewId:'a'.repeat(64),registrationContext:'first-registration'};
   const old=await ui({english,search:'?return_to=%2F%23program',responses:{'/auth/status':offer},
    globals:{...globals,addEventListener:(k,fn)=>{events[k]=fn;}}});
