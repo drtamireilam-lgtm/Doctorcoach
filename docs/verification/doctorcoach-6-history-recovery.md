@@ -273,3 +273,15 @@ Reproduced with the extracted display expression and synthetic values. After the
 The Hebrew and English component regressions use simulated React state. They cover seconds, minutes, pounds, per-side loads, RIR zero, partial retrospective entries, a skipped set and an older report that must never fill a gap. See the draft for results on the tested revision.
 
 For physical acceptance, inspect a synthetic timed carry and a partially logged prior set on narrow screens in both directions. Check wrapping and reading order with the keyboard open. Physical iPhone and Android devices and external test accounts are unavailable. Isolated LAB still served v190 (b21c4716) at preflight. No merge or deployment.
+
+## 30 December 2026 · Saved automatic loads after a correction
+
+[Code and component tests](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/07c05c2c6f28844e29c929c7f7db52f745175bc3) · [Draft and CI](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+In a synthetic workout, 100 kg for eight reps at RPE 6 with target 8 left 105 kg in the next field. Clearing actual effort or adding pain invalidated the estimate. A correction to RPE 10 with automatic updates disabled left the same saved value despite a current estimate of 95 kg. On aad99f06 the row omitted the warning offline with an empty queue, while the guide pointed to a different occurrence, or both.
+
+The first open row now checks a saved automatic weight in those cases. It preserves the input, suppresses new numbers offline and leaves queue-specific notices intact. Online the trainee can explicitly select a valid updated estimate. A compatible load, manual choice or recorded effort does not trigger the extra warning.
+
+Local Node simulation exercised the extracted row decision with the load calculation. Nine warning cases failed before the change and all 18 cases passed after it. Six Hebrew and English component tests use simulated React state to cover those combinations and explicit refresh. See the draft for results on the tested revision.
+
+For acceptance on physical iPhone and Android, repeat with a synthetic account, alternate two instances of the same exercise and disconnect after the correction has synced. Verify the warning beside the unchanged field, restore connectivity and check that only an explicit selection applies the revised estimate. No connected devices or dedicated external accounts were available. Isolated LAB remained at v190 (b21c4716) before the change. No merge or deployment.
