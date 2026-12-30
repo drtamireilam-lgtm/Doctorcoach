@@ -311,11 +311,9 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  async function account(r){
   if(retired)return;
   if(r.linked){incoming='';location.assign(target);return;}
- try{
-  if(validMarker(r.accountViewId))sessionStorage.setItem(panelKey,r.accountViewId);
-  else sessionStorage.removeItem(panelKey);
- }catch{/* Reload will require a fresh sign-in. */}
  setRecovery(false,true);
+ panelOwner=r.accountViewId;
+ rememberView(panelKey,panelViewKey,'dcPanelView',panelOwner);
  registrationContext=r.registrationContext||'';
  canRegister=r.canRegister===true&&!!registrationContext&&!!r.email;
  el('registration-email').textContent=canRegister?r.email:'';
@@ -335,32 +333,36 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   }catch{/* Private browsing may disable storage. */}
   return '';
  }
- // A tab can have several fresh sign-in entries. Give the current request
- // an independent local tag so history never contains a server identifier.
- const viewKey='dc-email-view-v1';
- function matchesEmailView(){
+ // Language variants share a local tag for the same request or account
+ // panel. History never contains the corresponding server identifier.
+ const viewKey='dc-email-view-v1',panelViewKey='dc-panel-view-v1';
+ let panelOwner='';
+ function matchesView(key,field){
   try{
-   const view=sessionStorage.getItem(viewKey);
-   return !!view&&history.state?.dcEmailView===view;
+   const view=sessionStorage.getItem(key);
+   return !!view&&history.state?.[field]===view;
   }catch{return false;}
  }
  function rememberRequest(marker){
+  rememberView(resumeKey,viewKey,'dcEmailView',marker);
+ }
+ function rememberView(markerKey,tagKey,field,marker){
   try{
    if(!validMarker(marker)){
-    sessionStorage.removeItem(resumeKey);
-    sessionStorage.removeItem(viewKey);
+    sessionStorage.removeItem(markerKey);
+    sessionStorage.removeItem(tagKey);
     return;
    }
-   let view=marker===readResumeId()?sessionStorage.getItem(viewKey):null;
+   let view=marker===sessionStorage.getItem(markerKey)?sessionStorage.getItem(tagKey):null;
    if(!view||!/^([0-9]{1,10}-){3}[0-9]{1,10}$/.test(view)){
-    sessionStorage.removeItem(viewKey);
-    sessionStorage.setItem(resumeKey,marker);
+    sessionStorage.removeItem(tagKey);
+    sessionStorage.setItem(markerKey,marker);
     if(!globalThis.crypto?.getRandomValues)return;
     view=crypto.getRandomValues(new Uint32Array(4)).join('-');
-    sessionStorage.setItem(viewKey,view);
+    sessionStorage.setItem(tagKey,view);
    }
-   if(history.state?.dcEmailView!==view)history.replaceState({dcEmailView:view},'');
-  }catch{/* Code entry remains available in the current page. */}
+   if(history.state?.[field]!==view)history.replaceState({[field]:view},'');
+  }catch{/* The current form remains usable without history recovery. */}
  }
  function showCode(context,notice=labels.sent,marker){
   // A second tab can replace the shared cookies while this tab is in
@@ -610,8 +612,14 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    flags(next.searchParams);
    link.href=next.href;
   }
-  if(!panel&&search.has('panel')){
-   try{sessionStorage.removeItem(panelKey);}catch{/* Storage is optional. */}
+  // A restored document must not clear a later panel needed by Forward.
+  if(!panel&&search.has('panel')&&panelOwner){
+   try{
+    if(sessionStorage.getItem(panelKey)===panelOwner){
+     sessionStorage.removeItem(panelKey);
+     sessionStorage.removeItem(panelViewKey);
+    }
+   }catch{/* Storage is optional. */}
   }
   if(active===(search.get('fresh')==='1')&&entryOnly===(search.get('entry')==='1')&&panel===(search.get('panel')==='1')&&!search.has('oauth_error'))return;
   search.delete('oauth_error');
@@ -626,7 +634,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   resetAccountFields();
  }
  function resetAccountFields(){
-  incoming=registrationContext=pendingRegistration='';
+  panelOwner=incoming=registrationContext=pendingRegistration='';
   canRegister=linkingReady=false;
   el('new-form').elements.namedItem('confirmed').checked=false;
   el('link-form').elements.namedItem('confirmed').checked=false;
@@ -833,6 +841,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   let accountViewId;
   try{accountViewId=sessionStorage.getItem(panelKey);}catch{/* Require fresh sign-in below. */}
   if(!validMarker(accountViewId)){offerFreshSignIn(labels.mismatch);return;}
+  panelOwner=accountViewId;
   let session;
   try{
    session=await timedCall('/auth/status',{accountViewId},20000);
@@ -1026,8 +1035,13 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   setInterval(tick,1000);
   // A canceled or failed provider flow did not sign this tab in.
   // Resume only its own email request, never a shared session.
+  if(freshEntry==='history'&&new URLSearchParams(location.search).get('panel')==='1'&&
+     !matchesView(panelViewKey,'dcPanelView')){
+   showFreshSignIn(!!readResumeId());
+   return;
+  }
   if(recovering()&&(new URLSearchParams(location.search).get('entry')==='1'||
-     (freshEntry==='history'&&readResumeId()&&!matchesEmailView()))){
+     (freshEntry==='history'&&readResumeId()&&!matchesView(viewKey,'dcEmailView')))){
    showFreshSignIn(true);
    return;
   }

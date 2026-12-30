@@ -301,6 +301,37 @@ try{
   page.off('request',record);
  }
  checks.push('HE/EN browser history isolates older email and code forms and resumes only the newer request on Forward');
+ for(const lang of ['he','en']){
+  const reads=[];
+  let panel;
+  await page.route('**/auth/status',route=>{
+   reads.push(route.request().postDataJSON());
+   return route.fulfill({json:panel});
+  });
+  const visit=async (returnTo,tag)=>{
+   panel={authenticated:true,linked:false,canRegister:true,email:tag+'@example.test',
+    accountViewId:tag.repeat(64),registrationContext:'registration-'+tag};
+   await page.goto(origin+'/auth/signin?lang='+lang+'&return_to='+encodeURIComponent(returnTo));
+   await page.locator('#registration-email').filter({hasText:panel.email}).waitFor({timeout:5000});
+  };
+  await visit('/#program','a');
+  await visit('/#care','b');
+  assert.deepEqual(reads,[{},{}]);
+  reads.length=0;
+  await page.goBack();
+  await page.locator('#oauth-google:enabled').waitFor({timeout:5000});
+  assert.deepEqual(reads,[],lang+' older panel must not look up the later account');
+  assert.equal(await page.locator('#registration-email').textContent(),'');
+  assert.ok(await page.locator('[name=email]').isVisible());
+  assert.equal(new URL(page.url()).searchParams.get('return_to'),'/#program');
+  await page.goForward();
+  await page.locator('#registration-email').filter({hasText:panel.email}).waitFor({timeout:5000});
+  assert.deepEqual(reads,[{accountViewId:panel.accountViewId}]);
+  assert.equal(new URL(page.url()).searchParams.get('return_to'),'/#care');
+  assert.equal(await page.locator('#new-form [name=confirmed]').isChecked(),false);
+  await page.unroute('**/auth/status');
+ }
+ checks.push('HE/EN Back to a different registration panel avoids a session read and Forward checks the correct panel');
  // Exercise the real DOM with simulated lifecycle events. Chrome may
  // evict a no-store page instead of putting it into the back/forward cache.
  for(const lang of ['he','en']){

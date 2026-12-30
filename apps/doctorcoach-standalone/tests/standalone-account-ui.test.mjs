@@ -2451,3 +2451,49 @@ for(const english of [false,true])test('reconstructed code form still owns the s
  assert.equal(back.nodes.get('code-form').hidden,false);
  assert.equal(back.nodes.get('code-form').fields.code.value,'');
 });
+
+for(const english of [false,true])for(const mode of ['rebuilt','missing state','linked','cached','translation']){
+ test('account panel history stays with its own session '+mode+' '+(english?'EN':'HE'),async()=>{
+  const storage=new Map(),events={};
+  let tag=0;
+  const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+   crypto:{getRandomValues:a=>a.fill(++tag)}};
+  const traversal={...globals,performance:{now:()=>1000,getEntriesByType:()=>[{type:'back_forward'}]}};
+  const offer={authenticated:true,linked:false,canRegister:true,email:'first@example.test',accountViewId:'a'.repeat(64),registrationContext:'first-registration'};
+  const old=await ui({english,search:'?return_to=%2F%23program',responses:{'/auth/status':offer},
+   globals:{...globals,addEventListener:(k,fn)=>{events[k]=fn;}}});
+  assert.equal(old.nodes.get('registration-email').textContent,offer.email);
+  const oldSearch=old.location.search,oldState=old.history.state;
+  const count=old.calls.length;
+  if(mode==='cached')events.pagehide({persisted:true});
+  const translated=mode==='translation';
+  const later=translated?offer:{...offer,email:'second@example.test',accountViewId:'b'.repeat(64),registrationContext:'second-registration'};
+  const current=await ui({english:!english,globals,search:translated?new URL(old.nodes.get('signin-language').href).search:'?return_to=%2F%23care',
+   responses:{'/auth/status':later}});
+  assert.equal(current.nodes.get('registration-email').textContent,later.email);
+  const responses={'/auth/status':{...later,linked:mode==='linked'}};
+  const back=mode==='cached'?old:await ui({english,globals:traversal,search:oldSearch,
+   historyState:mode==='missing state'?null:oldState,responses});
+  if(mode==='cached'){events.pageshow({persisted:true});await flush();}
+  const status=['/auth/status',{accountViewId:later.accountViewId}];
+  assert.deepEqual(back.calls.slice(mode==='cached'?count:0).filter(([p])=>p!=='/auth/providers'),translated?[status]:[]);
+  assert.deepEqual(back.redirects,[]);
+  assert.equal(back.nodes.get('registration-email').textContent,translated?offer.email:'');
+  assert.equal(back.nodes.get('email-form').hidden,translated);
+  assert.equal(storage.get('dc-account-view-v1'),later.accountViewId);
+  if(!translated){
+   for(const search of [back.location.search,new URL(back.nodes.get('signin-language').href).search]){
+    const params=new URLSearchParams(search);
+    assert.equal(params.has('panel'),false);
+    assert.equal(params.get('fresh'),'1');
+   }
+  }
+  const visible=JSON.stringify([current.history.state,current.location.search,current.nodes.get('signin-language').href]);
+  for(const secret of [later.email,later.accountViewId,later.registrationContext])assert.ok(!visible.includes(secret));
+  const forward=await ui({english:!english,globals:traversal,search:current.location.search,
+   historyState:current.history.state,responses:{'/auth/status':later}});
+  assert.deepEqual(forward.calls.filter(([p])=>p!=='/auth/providers'),[status]);
+  assert.equal(forward.nodes.get('registration-email').textContent,later.email);
+  assert.equal(forward.nodes.get('new-form').fields.confirmed.checked,false);
+ });
+}
