@@ -118,3 +118,13 @@ The workout editor checks speech support on opening, before a microphone action.
 All 129 local set and consultation dictation tests passed on Node 24.24.0. The Chromium mobile fixture blocks both properties before opening the editor. It checks keyboard focus, typed text after a failed local start, no provider option, review of 100 kg × 8 at actual RPE 6 and discard without a write. See the draft for browser results.
 
 The tests inject unavailable APIs and use synthetic reports. They do not measure microphone access, OS keyboard dictation or external provider behavior. Repeat on physical iPhone and Android with dedicated test accounts and an approved matching build, including denial of microphone permission and editing before confirmation. Isolated LAB remained v190.
+
+## 30 December 2026 | Explicit actual RPE in a short personal report
+
+[Fix 9b784947](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/9b784947432f077912242f8e85bd9df1b2fd78d6) on [b9bd8f36](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/b9bd8f36dbf562741e0cf70f4dd6964e9a336897) · [Hosted results](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+The editor rejected “100 קילו 8 חזרות, ה-RPE בפועל: 6” and “100 kg 8 reps, my actual RPE: 6” as ambiguous. The parser now recognizes those labels without a verb. It keeps the explicit actual marker with the rating and still rejects a competing target, pain score, second rating or incomplete result.
+
+Five new regressions failed on the parent. All 127 set dictation tests passed locally on Node 24.24.0. With 100 kg × 8 and target 8, correcting actual RPE from 6 to 9 changed the automatic next set from 105 to 97.5 kg. A manual 96.375 kg remained unchanged. The Chromium fixture checks that a report with a competing target cannot be applied, then reviews 9 without writing and corrects it to 6 before confirmation. See the draft for results.
+
+Synthetic text and browser emulation cannot verify physical keyboard dictation or microphone accuracy. Test both languages on iPhone and Android with a matching approved LAB build and dedicated test accounts. No physical devices or live providers were available. Isolated LAB remained v190.
