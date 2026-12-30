@@ -74,3 +74,15 @@ The previous history fix on [9c0d6c0d](https://github.com/drtamireilam-lgtm/Doct
 - Each confirmed request gets a local random tag shared by its language variants. The browser history state contains only this tag. Email, code, challenge context and server marker stay out of history state and URLs. A reconstructed entry without a matching tag stays on email entry, preserving the later code for Forward. When storage or tagging is unavailable, the current page can still accept a code but history recovery may require manual entry.
 - All 40 selected cases passed in a hosted JavaScript simulation with mocked navigation, storage, DOM and responses, including the two same-request translation cases. The Chromium fixture now requests two synthetic codes on separate history entries and checks that only Forward looks up the newer request. See the draft for CI evidence.
 - Isolated LAB v190 (b21c4716) remains the baseline. No deployment. Physical iPhone and Android history handling, password managers, external providers and signed-in testing of the matching build remain open. No devices, dedicated provider accounts or matching approved deployment were available.
+
+## 30 December 2026 | Back between two registration panels
+
+[Fix and tests](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/4c1e08fc8aac6cb4bb63788b316013a5e72a520f) · [Draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+With two synthetic registration panels in the same tab, a rebuilt older panel requested the newer account's status on Back. On 2af049a7 it showed the later address or followed the older destination when the synthetic response said the later account was linked. A page restored from memory instead removed the marker needed for Forward. This simulation did not demonstrate unauthorized access to account data or perform registration.
+
+Registration panels now use separate random history tags just like email requests. Different sessions and missing history state return to email entry without a status lookup. A matching panel still needs its own server check. Leaving a restored document preserves the later panel for Forward. Translations of the same panel share the tag. Email, server identifiers and registration context stay out of URLs and history state.
+
+Eight new Node UI simulations failed on the parent. Both same-session translation controls passed. All 380 account UI tests passed after the fix with synthetic storage, navigation and responses. The local Chromium launcher lacked its executable. The CI Chromium fixture now navigates Back and Forward between synthetic panels in both languages and checks the requests, displayed address, destination and unchecked consent. See the draft for results.
+
+LAB v190 (b21c4716) remains unchanged. On physical iPhone and Android repeat Back and Forward both with an in-memory page and after browser eviction. Devices, an approved matching deployment and dedicated provider accounts were unavailable. No provider sign-in or live messages.
