@@ -355,3 +355,15 @@ Both new mixed-queue regressions failed on the parent. All 110 queue tests passe
 Isolated LAB still served v190 (b21c4716). Physical iPhone and Android checks await devices and an approved matching build. On each, use a test account, queue a set offline with initial pain 3 and actual RPE 6 against target 8, close and reopen online, then verify the score, weight hold and one saved set in history. Real microphone, sign-in provider and calendar checks require dedicated test access.
 
 The [first CI run](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/52757942173/job/163291048868) passed the new controller cases. Both language variants of a comparison test created a queued set with no start time and supplied a time only on completion. The fixture now starts the workout with the same timestamp and score used in history. HE and EN assertions also verify that a different start or pain score hides the unrelated server values.
+
+## 30 December 2026 · Warm-up pain and incomplete workout replies
+
+[Change](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/400217aba7088fafe9801ea92721b7115a33429a) on [f97247e5](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/f97247e5f50e79794be8aca0a8ab53c7a62f3744) · [Draft and hosted checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+In a synthetic workout, pain 2 during a 55 kg warm-up held the next load after 100 kg × 8 with target RPE 8 and actual RPE 6. On the parent, removing the warm-up results, returning an empty list or sending pain as a string allowed a 105 kg suggestion. A null row threw while reading pain. Incomplete history could also acknowledge a pending work set. These are simulated responses. No live incident was observed.
+
+The client checks the warm-up count and report fields before accepting an active workout or history for replay. A replacement exercise may legitimately clear its original warm-ups. A direct warm-up correction must confirm exactly the next active revision and preserve the other reports, including manual loads. A fresh read with no comparison snapshot cannot detect every plausible substitution or an omitted optional score.
+
+The new queue test failed on the parent. All 111 queue tests then passed locally on Node 24, including nine malformed variants and a single acknowledgement on complete history. The added swap control also passed. Controller tests simulate seven inconsistent correction replies followed by a clean refresh. See the draft for hosted results.
+
+Isolated LAB remained on v190 (b21c4716). On an approved matching build and test accounts, verify recovery on physical iPhone and Android after interruption, confirm the prior pain hold and manual weight, then confirm one work set in history. Devices and dedicated external provider accounts were unavailable here. This exercise did not verify real voice capture, sign-in or Calendar.
