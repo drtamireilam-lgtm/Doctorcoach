@@ -389,3 +389,15 @@ A synthetic device queued 96.375 kg × 8, target RPE 8, actual 6 and pain 2. A c
 The mounted controller remembers a complete history receipt while the account has an unresolved report for that workout. It excludes contradictory copies of that revision from both display and acknowledgement. Other workouts can still sync. Two contradictory reads kept the exact device revision. A matching newer history revision cleared the queue without a write to the completed workout. In the manual weight case another active workout synced exactly once.
 
 All four regression cases, six active reconnect controls and 111 queue tests passed locally on Node 24 with a synthetic controller harness. The comparison needs a previous receipt in the same mounted account. A fresh tab cannot compare two responses seen in different tabs. Physical iPhone and Android recovery still needs an approved matching build and test devices. Check backgrounding and reconnect after a second device finishes, including a manual load and correction. No live accounts or providers were used. Isolated LAB remained at v190.
+
+## 30 December 2026 · Training on browsers without AbortSignal.timeout
+
+[Fix dc1564e3](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/dc1564e3ab816a684ba59b73984ca1e79ceaf222) on [f7cc59a9](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/f7cc59a91f119a72775272e2a8cf32088d3b09fc) · [Hosted results](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+In a simulated browser with AbortController but no static AbortSignal.timeout, the training bootstrap failed before fetch. When the method was removed only after startup, a manual save never reached the server and looked like a disconnect. All three new controller tests failed on the parent. This is a compatibility reproduction with synthetic data. No production failure was observed.
+
+The controller keeps native timeouts where available. Otherwise it uses one cancellable timer through response parsing and any compatibility reads. It clears the timer after settlement and aborts unfinished sibling requests on denial. A write has its own deadline so a foreground refresh cannot interrupt it.
+
+On Node 24 the local controller harness loaded and saved 96.375 kg at actual RPE 6. A simulated timeout after commit left one queued report, which cleared on reconnect with exactly one total PATCH. A 401 during the four compatibility reads cancelled pending siblings and left the workspace signed out. All 124 local controller and queue checks passed. The Chromium conflict journey now disables the static method in one context per language through offline sync, finish and history reload.
+
+LAB remained v190. The simulation requires abortable fetch. It cannot establish physical iPhone or Android compatibility, background timer behavior or external provider readiness. Verify on a matching approved build with dedicated test accounts and physical devices.
