@@ -2246,7 +2246,7 @@ for(const variant of [...inconsistentTotals.keys(),'replay','replay conflict','i
   const saved=view().feed.active;
   assert.deepEqual([s.state.writes,storage.records.size,saved.completedSets],[direct?1:2,0,direct?1:2]);
   assert.deepEqual(saved.items[0].results.map(row=>row.weight),[100,direct?20:97.5,20]);
-  assert.equal(saved.plannedSets,3);
+  assert.equal(saved.plannedSets,active.plannedSets);
  });
 }
 
