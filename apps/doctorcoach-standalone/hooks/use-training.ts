@@ -57,6 +57,10 @@ async function trainingResponse<T>(url: string, method = 'GET', body?: unknown, 
   }) as ({ error?: string; session?: TrainingSession; code?: string } & T) | null;
   const failure=apiResponseFailure(response,json!==null);
   if(failure)throw new ApiError(failure.message,failure.status);
+  // A replay can accept either a successful PATCH or the newer session in a
+  // conflict. Check the totals before either can retire a device-only report.
+  if(url==='/api/training'&&(response.ok||response.status===409)&&
+     json?.session?.status==='active'&&!hasCountedRows(json.session))throw unconfirmedWorkout();
   if (!response.ok || !json) throw new ApiError(json?.error ?? 'לא ניתן לטעון נתונים כרגע. נסו שוב.', response.status, json?.session,
     response.status===403&&json?.code==='workout_access_changed');
   return {value:json,owner:response.headers.get('X-DC-Training-Owner')};
@@ -78,6 +82,10 @@ function workoutPaused(session:TrainingSession|null,access?:WorkoutAccess|null){
 const inactiveProgram='האימון אינו שייך למסלול או לתוכנית הפעילים. אפשר לסיים או לבטל אותו.';
 const unconfirmedWorkout=()=>new ApiError('לא התקבל אישור לעדכון האימון. רעננו ובדקו לפני ניסיון נוסף.',502);
 const accountChanged=()=>new ApiError('לא ניתן לאמת את חשבון האימון. התחברו מחדש.',401);
+function hasCountedRows(session:TrainingSession,prior?:TrainingSession|null){
+ return hasWorkoutRows(session,prior)&&session.completedSets===completion(session.items)&&
+  session.plannedSets===session.items.reduce((total,item)=>total+(item.cardio?0:item.sets),0);
+}
 function verifiedTraining(data:TrainingBootstrap):TrainingBootstrap{
  const owner=data.feed?.ownerId;
  if(typeof owner!=='string'||!owner.trim()||!Array.isArray(data.logs)||
@@ -420,7 +428,7 @@ export function useTraining() {
       if(check&&check.attempt.ownerId===rawFeed.ownerId&&check.prior!==previous&&
          historyFinish(rawFeed,check.prior)===false)throw unconfirmedWorkout();
       const prior=previous?.id===rawFeed.active?.id?previous:null;
-      if(rawFeed.active&&(!hasWorkoutRows(rawFeed.active,prior)||rawFeed.active.status!=='active'))throw unconfirmedWorkout();
+      if(rawFeed.active&&(!hasCountedRows(rawFeed.active,prior)||rawFeed.active.status!=='active'))throw unconfirmedWorkout();
       let t=rawFeed;
       let storageReadFailed=false;
       let verifiedAccess:WorkoutAccess=p.access;

@@ -2180,24 +2180,37 @@ for(const variant of ['stale','wrong session','missing items','wrong RPE','autos
  });
 }
 
-for(const variant of ['replay','replay conflict','invalid version','empty workout','missing exercise','duplicate occurrence','missing result','missing weight','direct missing amount','bad effort','bad pain','bad count','direct','direct conflict','bootstrap']){
+const inconsistentTotals=new Map([
+ ['direct stale completion',session=>{session.completedSets=0;}],
+ ['missing completion',session=>{delete session.completedSets;}],
+ ['direct missing plan size',session=>{delete session.plannedSets;}],
+ ['wrong plan size',session=>{session.plannedSets--;}],
+ ['stale completion conflict',session=>{session.completedSets=0;}],
+ ['wrong plan size conflict',session=>{session.plannedSets++;}],
+ ['bootstrap wrong completion',session=>{session.completedSets++;}],
+ ['bootstrap missing plan size',session=>{delete session.plannedSets;}],
+]);
+for(const variant of [...inconsistentTotals.keys(),'replay','replay conflict','invalid version','empty workout','missing exercise','duplicate occurrence','missing result','missing weight','direct missing amount','bad effort','bad pain','bad count','direct','direct conflict','bootstrap']){
  test('partial workout cannot acknowledge a set or advance the queue: '+variant,async t=>{
   const extra=['missing exercise','duplicate occurrence'].includes(variant)?{...training.defaultPrescription('goblet'),occurrenceId:'extra'}:undefined;
   const s=await server(t,8,extra),storage=device(),send=s.fetch;
-  const direct=variant.startsWith('direct');
+  const direct=variant.startsWith('direct'),bootstrap=variant.startsWith('bootstrap');
+  const corruptTotals=inconsistentTotals.get(variant);
   let intercept=false;
   s.fetch=async(url,init)=>{
    const response=await send(url,init);
    if(!intercept)return response;
-   if(variant==='bootstrap'){
+   if(bootstrap){
     if(url!=='/api/training/bootstrap')return response;
     const data=await response.json();
-    data.feed.active.items[0].results.pop();
+    if(corruptTotals)corruptTotals(data.feed.active);
+    else data.feed.active.items[0].results.pop();
     return Response.json(data);
    }
    if(init.method!=='PATCH')return response;
    const {session}=await response.json();
-   if(variant==='invalid version')session.version=String(session.version);
+   if(corruptTotals)corruptTotals(session);
+   else if(variant==='invalid version')session.version=String(session.version);
    else if(variant==='empty workout')session.items=[];
    else if(variant==='missing exercise')session.items=session.items.filter(i=>i.occurrenceId==='slot');
    else if(variant==='duplicate occurrence'){
@@ -2225,14 +2238,15 @@ for(const variant of ['replay','replay conflict','invalid version','empty workou
   intercept=true;
   if(direct)assert.equal(await view().patch(action(0,100)),null);
   else await view().refresh();
-  assert.deepEqual([s.state.writes,storage.records.size],[variant==='bootstrap'?0:1,direct?1:2]);
+  assert.deepEqual([s.state.writes,storage.records.size],[bootstrap?0:1,direct?1:2]);
   assert.deepEqual(view().feed.active,active);
-  if(variant!=='bootstrap')assert.ok(view().syncIssue);
+  if(!bootstrap)assert.ok(view().syncIssue);
   intercept=false;
   assert.ok(await view().refresh());
   const saved=view().feed.active;
   assert.deepEqual([s.state.writes,storage.records.size,saved.completedSets],[direct?1:2,0,direct?1:2]);
   assert.deepEqual(saved.items[0].results.map(row=>row.weight),[100,direct?20:97.5,20]);
+  assert.equal(saved.plannedSets,3);
  });
 }
 
