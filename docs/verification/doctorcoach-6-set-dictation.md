@@ -88,3 +88,13 @@ The editor warns near the transcript and again beside the values if speech ends 
 A hosted JavaScript simulation ran the extracted handlers and recognition helper with synthetic events. Compared with the parent, the warning state now distinguishes early end, removal of interim results, error and retry from a clean report or a finalized half step. Final text stayed unchanged in all six cases. The mobile fixture checks both languages, late callbacks, keyboard correction, normal finalization and no write before confirmation. See the draft for results on the tested commit.
 
 Physical check still needed on iPhone and Android with a dedicated test account and matching approved build. Pause after the whole rating, finish the half step and stop dictation. Compare the transcript with the review. If the engine sends an interim suffix but no final one, check the warning and correct the text manually. Words never emitted by the recognizer cannot be detected here. No physical devices or live speech provider were used. Isolated LAB still served v190 (b21c4716) before the change.
+
+## 30 December 2026 | Effort after a sentence break in a single set
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/1ddfc8f0715cd14af3750c7d4f58a721e7fd20a7) · [Draft checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+On 54124ab2 the parser accepted “100kgx8, RPE 6” but rejected “100kgx8. RPE 6” and “מאה קילו כפול שמונה. אר פי אי שש”. The recognizer can finalize the repetition count before the rating. The parser now accepts a period followed by whitespace and an effort label after a mass and multiplication expression. The rating still needs a valid value. Fractional repetitions, competing ratings, target labels, extra pain data and incomplete reports remain blocked.
+
+Three new cases failed on the parent. All 221 tests passed locally on Node 24.24.0 with `node --test tests/set-dictation.test.mjs tests/smart-sync-16.test.mjs`. With a target of 8, actual RPE 6 produced 105 kg and a correction to RIR 1 (RPE 9) produced 97.5 kg without plate rounding. The manual choice of 96.375 kg stayed unchanged. Synthetic final speech segments with half a rep in reserve produced RPE 9.5. Interim speech alone could not complete the report.
+
+Physical acceptance remains open. On an approved matching build, use a test account on iPhone and Android, pause after the count in each language, check the review before saving and verify keyboard correction with the microphone denied. No physical devices or live recognition provider were available. Isolated LAB still served v190 (b21c4716).
