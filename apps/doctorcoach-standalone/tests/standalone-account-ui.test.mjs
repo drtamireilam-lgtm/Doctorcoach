@@ -2508,3 +2508,65 @@ for(const english of [false,true])for(const mode of ['rebuilt','missing state','
   assert.equal(forward.nodes.get('new-form').fields.confirmed.checked,false);
  });
 }
+
+for(const english of [false,true]){
+ for(const stage of ['send','verify','temporary']){
+  test('mobile email sign-in continues when history updates fail at '+stage+' '+(english?'EN':'HE'),async()=>{
+   const email='mobile@example.test',resumeId='e'.repeat(64),storage=new Map(),signals=[];
+   const globals={
+    sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+    localStorage:{setItem:(k,v)=>signals.push(v),removeItem(){}}
+   };
+   const page=await ui({english,globals,isolatedStaging:true,search:'?return_to=%2F%23program',responses:{
+    '/auth/send':{sent:true,resumeId,challengeContext:'selected'},
+    '/auth/verify':{authenticated:true,linked:true,email}
+   }});
+   const history=page.history,replace=history.replaceState;
+   let blocked=stage!=='verify';
+   history.replaceState=function(...args){
+    if(blocked){
+     if(stage==='temporary')blocked=false;
+     throw Object.assign(new Error('history unavailable'),{name:'SecurityError'});
+    }
+    return replace.apply(this,args);
+   };
+   page.nodes.get('email-form').fields.email.value=email;
+   await page.event('email-form','submit');
+   const code=page.nodes.get('code-form');
+   assert.equal(code.hidden,false);
+   assert.equal(storage.get('dc-email-resume-v1'),resumeId);
+   assert.equal(new URL(page.nodes.get('signin-language').href).searchParams.get('fresh'),'1');
+   if(stage==='temporary')assert.equal(new URLSearchParams(page.location.search).get('fresh'),'1');
+   blocked=stage!=='temporary';
+   code.fields.code.value='012345';
+   await page.event('code-form','submit');
+   assert.deepEqual(page.calls.filter(([p])=>p==='/auth/send'||p==='/auth/verify'),[
+    ['/auth/send',{email}],['/auth/verify',{code:'012345',challengeContext:'selected'}]
+   ]);
+   assert.equal(code.fields.code.value,'');
+   assert.equal(storage.has('dc-email-resume-v1'),false);
+   assert.deepEqual(signals,['session-changed']);
+   assert.deepEqual(page.redirects,['/#program']);
+   const state=decodeURIComponent([page.location.search,page.nodes.get('signin-language').href,JSON.stringify([...storage])].join(' '));
+   assert.ok(!state.includes(email)&&!state.includes('012345')&&!state.includes('selected'));
+  });
+ }
+ test('mobile email sign-in keeps a cleared field private during a failed history update '+(english?'EN':'HE'),async()=>{
+  let finish;
+  const page=await ui({english,isolatedStaging:true,responses:{
+   '/auth/status':()=>new Promise(resolve=>{finish=()=>resolve({ok:true,json:async()=>({authenticated:true,linked:true,email:'other@example.test'})});})
+  }});
+  page.history.replaceState=()=>{throw new Error('history unavailable');};
+  const form=page.nodes.get('email-form');
+  try{
+   form.fields.email.value='edited@example.test';
+   await page.event('email-form','change');
+   form.fields.email.value='';
+   await page.event('email-form','input');
+  }finally{finish();await flush();}
+  assert.deepEqual(page.redirects,[]);
+  assert.equal(form.hidden,false);
+  assert.equal(new URL(page.nodes.get('signin-language').href).searchParams.get('fresh'),'1');
+  assert.ok(page.calls.every(([p])=>p==='/auth/providers'||p==='/auth/status'));
+ });
+}

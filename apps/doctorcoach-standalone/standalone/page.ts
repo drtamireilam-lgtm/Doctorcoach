@@ -325,7 +325,10 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  // code, cookie or the context used by verify and resend.
  const resumeKey='dc-email-resume-v1',panelKey='dc-account-view-v1';
  const validMarker=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
- const recovering=()=>new URLSearchParams(location.search).get('fresh')==='1';
+ // History writes can fail while this document is still interactive.
+ let pendingRecovery;
+ const recoveryFlag=name=>pendingRecovery?.[name]??(new URLSearchParams(location.search).get(name)==='1');
+ const recovering=()=>recoveryFlag('fresh');
  function readResumeId(){
   try{
    const marker=sessionStorage.getItem(resumeKey);
@@ -621,11 +624,14 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
     }
    }catch{/* Storage is optional. */}
   }
+  pendingRecovery=undefined;
   if(active===(search.get('fresh')==='1')&&entryOnly===(search.get('entry')==='1')&&panel===(search.get('panel')==='1')&&!search.has('oauth_error'))return;
   search.delete('oauth_error');
   flags(search);
   const query=search.toString();
-  history.replaceState({dcSignInEntry:true},'',location.pathname+(query?'?'+query:''));
+  try{
+   history.replaceState({dcSignInEntry:true},'',location.pathname+(query?'?'+query:''));
+  }catch{pendingRecovery={fresh:active,entry:entryOnly,panel};}
  }
  let pendingRegistration='';
  function clearAccountPanel(){
@@ -857,7 +863,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }
  async function restoreSignIn(){
   if(!interruptedPath&&recovering()){await resumeCode();return;}
-  if(!interruptedPath&&new URLSearchParams(location.search).get('panel')==='1'){await resumeAccount();return;}
+  if(!interruptedPath&&recoveryFlag('panel')){await resumeAccount();return;}
   const retry=el('retry-signin');
   retry.hidden=el('return-signin').hidden=true;
   const controller=new AbortController();
@@ -1057,12 +1063,12 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   setInterval(tick,1000);
   // A canceled or failed provider flow did not sign this tab in.
   // Resume only its own email request, never a shared session.
-  if(freshEntry==='history'&&new URLSearchParams(location.search).get('panel')==='1'&&
+  if(freshEntry==='history'&&recoveryFlag('panel')&&
      !matchesView(panelViewKey,'dcPanelView')){
    showFreshSignIn(!!readResumeId());
    return;
   }
-  if(recovering()&&(new URLSearchParams(location.search).get('entry')==='1'||
+  if(recovering()&&(recoveryFlag('entry')||
      (freshEntry==='history'&&readResumeId()&&!matchesView(viewKey,'dcEmailView')))){
    showFreshSignIn(true);
    return;
@@ -1071,7 +1077,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    setRecovery(true);
    incoming='';
   }
-  if(freshEntry&&!issue&&!incoming&&!recovering()&&new URLSearchParams(location.search).get('panel')!=='1'){
+  if(freshEntry&&!issue&&!incoming&&!recovering()&&!recoveryFlag('panel')){
    // A rebuilt form may predate the code sent from another history entry.
    // Preserve the tab marker for Forward without reading that code here.
    showFreshSignIn(freshEntry==='history'&&!!readResumeId());
