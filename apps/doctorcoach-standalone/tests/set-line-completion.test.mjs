@@ -22,12 +22,16 @@ import * as painContext from '../lib/anatomy-pain-context.ts';
 import * as experience from '../lib/workout-experience.ts';
 import * as autosave from '../lib/set-autosave.ts';
 import * as deload from '../lib/training-deload.ts';
+import * as programDecimals from '../lib/program-decimal.ts';
+import * as doseDisplay from '../lib/program-dose-display.ts';
+import * as draftNavigation from '../lib/program-draft-navigation.ts';
+import * as customExercises from '../lib/custom-exercise-types.ts';
 import {platform,client} from './platform-db.mjs';
 
 // Exercise the real component handlers with React-like state across renders,
 // and persist through the real owner-scoped store rather than a patch mock.
 function setLine({effects=false,language='he',document:doc,storage,owner,useLoadUnit=()=> 'kg'}={}){
- const source=readFileSync(new URL('../components/training-workspace.tsx',import.meta.url),'utf8')+'\nexports.RenderSetLine=SetLine;exports.useOptions=useSetLoadOptions;';
+ const source=readFileSync(new URL('../components/training-workspace.tsx',import.meta.url),'utf8')+'\nexports.RenderSetLine=SetLine;exports.useOptions=useSetLoadOptions;exports.PlanEditor=PlanEditor;';
  const code=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  const state=[];let cursor=0;const exports={},pendingEffects=[],cleanups=[];
  const react={useMemo:fn=>fn(),useState:initial=>{const n=cursor++;if(!(n in state))state[n]=typeof initial==='function'?initial():initial;return [state[n],v=>{state[n]=typeof v==='function'?v(state[n]):v}]},useRef:initial=>{const n=cursor++;return state[n]??(state[n]={current:initial})},useEffect:(effect,deps)=>{if(!effects)return;const n=cursor++,old=state[n];if(!old||deps.some((value,i)=>!Object.is(value,old[i]))){state[n]=deps;pendingEffects.push(()=>{cleanups[n]?.();cleanups[n]=effect()})}}};
@@ -44,6 +48,8 @@ function setLine({effects=false,language='he',document:doc,storage,owner,useLoad
  modules['../lib/set-autosave']=autosave;
  modules['../lib/training-deload']=deload;
  modules['../lib/session-opening-load']=openingLoads;modules['./session-opening-load']={SessionOpeningLoad:'SessionOpeningLoad'};
+ modules['./program-decimal-field']={};
+ modules['../lib/custom-exercise-types']=customExercises;
  vm.runInNewContext(code,{exports,document:doc,sessionStorage:storage,setTimeout,clearTimeout,queueMicrotask,require:name=>modules[name]??{}});
  const preferences=session=>{cursor=0;return exports.useOptions(session,owner)};
  const options=session=>preferences(session).optionsForSet;
@@ -67,6 +73,25 @@ function setLine({effects=false,language='he',document:doc,storage,owner,useLoad
   }
   const rendered=rows.map(row=>{cursor=0;state.length=0;return nodes(row.type(row.props))});
   return {calls,rendered,rows};
+ };
+ // Run the independent editor and its weight input with stable hook slots.
+ render.plan=props=>{
+  if(!modules['./program-decimal-field'].ProgramDecimalField){
+   const source=readFileSync(new URL('../components/program-decimal-field.tsx',import.meta.url),'utf8');
+   const fieldCode=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+   react.useLayoutEffect=react.useEffect;
+   Object.assign(modules,{'./language-provider':modules['../components/language-provider'],
+    '../lib/program-decimal':programDecimals,'../lib/program-dose-display':doseDisplay,
+    '../lib/program-draft-navigation':draftNavigation});
+   vm.runInNewContext(fieldCode,{exports:modules['./program-decimal-field'],require:name=>modules[name]});
+  }
+  cursor=0;
+  const tree=nodes(exports.PlanEditor(props));
+  const weight=tree.find(n=>n.props?.field==='weight');
+  assert.ok(weight,'the personal plan needs an editable opening weight');
+  const input=nodes(weight.type(weight.props)).find(n=>n.props?.['data-program-decimal']==='weight');
+  render.flush();
+  return {input:input.props,form:tree.find(n=>n.type==='form').props,submit:tree.find(n=>n.props?.type==='submit').props};
  };
  render.options=options;render.preferences=preferences;
  render.flush=()=>{for(const fn of pendingEffects.splice(0))fn()};return render;
@@ -1866,4 +1891,56 @@ test('explicit zero in the plan is still a valid starting load',async t=>{
  await f.training.savePlan(owner,{...training.defaultPrescription('goblet'),sets:2,weight:0,weightUnspecified:false});
  const session=await f.training.start(owner,{requestId:randomUUID(),before:0});
  assert.deepEqual(session.items[0].results.map(r=>r.weight),[0,0]);
+});
+
+for(const language of ['he','en'])test('personal plan opening weight survives save and workout start in '+language,async t=>{
+ const f=platform(t),owner=client.userId;
+ await f.connect();
+ const base={...training.defaultPrescription('bench'),sets:2,targetRpe:8,targetRpes:[7,8]};
+ await f.training.savePlan(owner,{...base,occurrenceId:'first',weight:55});
+ const item=await f.training.savePlan(owner,{...base,occurrenceId:'second',weight:units.toKg(45,'lb'),
+  load:{sourceUnit:'lb',sourceValue:45,basis:'per-side'}});
+ let closed=false,writes=0;
+ const controller={busy:false,savePlan:async p=>{writes++;return f.training.savePlan(owner,p)}};
+ const render=setLine({language,effects:true});
+ const draw=()=>render.plan({item,controller,onClose:()=>{closed=true}});
+ const change=value=>draw().input.onChange({target:{value}});
+ const submit=()=>draw().form.onSubmit({preventDefault(){}});
+ assert.equal(draw().input.inputMode,'decimal');
+ assert.equal(draw().input.value,item.weight);
+ change('1,000');
+ draw().input.onBlur();
+ assert.equal(draw().input['aria-invalid'],true);
+ assert.equal(draw().submit.disabled,true);
+ await submit();
+ assert.equal(writes,0);
+ change('20,5');
+ draw().input.onKeyDown({key:'Enter',nativeEvent:{},preventDefault(){}});
+ assert.equal(draw().input.value,20.5);
+ assert.equal(draw().submit.disabled,false);
+ await submit();
+ assert.equal(closed,true);
+ assert.equal(writes,1);
+ const plan=await f.training.getPlan(owner);
+ assert.equal(plan.find(i=>i.occurrenceId==='first').weight,55);
+ const saved=plan.find(i=>i.occurrenceId==='second');
+ assert.deepEqual(saved.targetRpes,[7,8]);
+ assert.deepEqual(saved.load,{sourceUnit:'lb',basis:'per-side',sourceValue:units.fromKg(20.5,'lb')});
+ const session=await f.training.start(owner,{requestId:randomUUID(),before:0});
+ assert.deepEqual(session.items.find(i=>i.occurrenceId==='second').results.map(r=>r.weight),[20.5,20.5]);
+});
+
+for(const [raw,expected] of [['',null],['0',0]])test('personal plan opening weight on blur '+JSON.stringify(raw),async t=>{
+ const f=platform(t),owner=client.userId;
+ await f.connect();
+ const item=await f.training.savePlan(owner,{...training.defaultPrescription('goblet'),weight:35});
+ const controller={busy:false,savePlan:p=>f.training.savePlan(owner,p)};
+ const render=setLine({effects:true});
+ const draw=()=>render.plan({item,controller,onClose:()=>{}});
+ draw().input.onChange({target:{value:raw}});
+ draw().input.onBlur();
+ assert.equal(draw().input.value,expected??'');
+ await draw().form.onSubmit({preventDefault(){}});
+ const session=await f.training.start(owner,{requestId:randomUUID(),before:0});
+ assert.equal(session.items[0].results[0].weight,expected);
 });
