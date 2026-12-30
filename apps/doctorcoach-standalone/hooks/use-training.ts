@@ -1,5 +1,5 @@
 'use client';
-import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,preservesSetReports,indexWorkoutHistory,hasWorkoutRows,hasLiveFinishSummary,sameWorkoutSets,confirmsNextLoad,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
+import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,matchesQueuedStart,preservesSetReports,indexWorkoutHistory,hasWorkoutRows,hasLiveFinishSummary,sameWorkoutSets,confirmsNextLoad,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
 import {queueWorkoutSet,queuedWorkoutSets,acknowledgeQueuedSet} from '../lib/workout-sync-cache';
 import {matchesCompletedSetCorrection,type CompletedSetCorrection} from '../lib/completed-workout-corrections';
 import {affectsNextLoadPreview,cachedSetKey,draftRecovery,sameDraftFields,recoveredSetFields,makeWorkoutDraft,type IncompleteEffort,type SetDraftReview,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
@@ -514,12 +514,17 @@ export function useTraining() {
           setNotice('לא ניתן לקרוא את תור הסנכרון במכשיר. בדקו את החיבור או שטח האחסון.');
         }
       }else replaceQueue([]);
+      // A busy lock can skip replay, and a pending set can arrive while
+      // the lock is held. Check the retained queue before publishing either view.
+      const refreshed=t.active;
+      if(rawFeed.active&&(!refreshed||queueRef.current.some(q=>q.ownerId===rawFeed.ownerId&&
+         q.sessionId===refreshed.id&&!matchesQueuedStart(q,refreshed))))throw unconfirmedWorkout();
       // A fresh tab has no prior session to check against. Do not publish
       // an incomplete receipt or remember its version as a lower bound
       // that would prevent a clean retry from retiring the queued set.
       for(const entry of queueRef.current){
         const closed=closedWorkouts.get(entry.sessionId);
-        if(closed&&(!hasWorkoutRows(closed)||!hasLiveFinishSummary(closed)))closedWorkouts.delete(entry.sessionId);
+        if(closed&&(!hasWorkoutRows(closed)||!hasLiveFinishSummary(closed)||!matchesQueuedStart(entry,closed)))closedWorkouts.delete(entry.sessionId);
       }
       if(closedWorkouts.size!==t.history.length){
         t={...t,history:t.history.filter(row=>closedWorkouts.has(row.id))};

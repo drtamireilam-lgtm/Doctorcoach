@@ -24,7 +24,7 @@ type LoadReceipt=OtherSet&{key:string;revision:string};
 const maxLoadReceipts=19;
 type Predecessor={version:number;desired:Snapshot;earlier?:Snapshot[];indices?:number[];reopened?:number[];sharedTarget?:true;completedBefore?:number[];otherSets?:TargetReceipt[]};
 // Local only. null means no associated draft, undefined denotes a legacy entry.
-export type QueuedSet=SetDraftContext&{key:string;revision:string;draftRevision?:string|null;createdAt:number;fingerprint:string;baseVersion?:number;base:Snapshot;desired:Snapshot;predecessor?:Predecessor;localPrefix?:Predecessor;localRound?:TargetReceipt[];nextLoad?:{version:number;step:number;trendSource?:number;priorExercise?:LoadReceipt;priorRound?:LoadReceipt[]}};
+export type QueuedSet=SetDraftContext&{key:string;revision:string;draftRevision?:string|null;createdAt:number;fingerprint:string;baseVersion?:number;start?:Pick<TrainingSession,'startedAt'|'before'>;base:Snapshot;desired:Snapshot;predecessor?:Predecessor;localPrefix?:Predecessor;localRound?:TargetReceipt[];nextLoad?:{version:number;step:number;trendSource?:number;priorExercise?:LoadReceipt;priorRound?:LoadReceipt[]}};
 export type QueueMatch='pending'|'acknowledged'|'conflict';
 const snapshot=(item:SessionExercise,index:number):Snapshot=>({...setDraftFields({...item.results[index],targetRpe:targetRpeForSet(item,index)}),done:item.results[index].done});
 const same=(a:Snapshot,b:Snapshot)=>a.done===b.done&&sameDraftFields(a,b);
@@ -203,7 +203,7 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
    }
   }
  }
- const record:QueuedSet={...ctx,key,revision:crypto.randomUUID(),createdAt:queuedSetTime(ownerId,session.id,queue,Date.now()),fingerprint:identity(session,item),baseVersion:session.version,base,...(predecessor?{predecessor}:{}),...(localPrefix?{localPrefix}:{}),...(localRound?{localRound}:{}),...(nextLoad?{nextLoad}:{}),desired};
+ const record:QueuedSet={...ctx,key,revision:crypto.randomUUID(),createdAt:queuedSetTime(ownerId,session.id,queue,Date.now()),fingerprint:identity(session,item),baseVersion:session.version,start:{startedAt:session.startedAt,before:session.before},base,...(predecessor?{predecessor}:{}),...(localPrefix?{localPrefix}:{}),...(localRound?{localRound}:{}),...(nextLoad?{nextLoad}:{}),desired};
  // The earlier edits can disappear from IndexedDB one by one. Keep only
  // flat snapshots of the edits. Recalculate the load on the server.
  if(record.nextLoad&&loadQueue.length&&loadQueue.length<=maxLoadReceipts){
@@ -231,8 +231,13 @@ export function validQueuedSet(value:unknown):value is QueuedSet{
  if(!value||typeof value!=='object')return false;const q=value as QueuedSet;
  return [q.ownerId,q.sessionId,q.exerciseId,q.occurrenceId,q.revision,q.fingerprint].every(v=>typeof v==='string'&&v.length>0)&&Number.isInteger(q.setIndex)&&q.setIndex>=0&&q.setIndex<20&&q.key===cachedSetKey(q)&&Number.isFinite(q.createdAt)&&validSnapshot(q.base,true)&&validSnapshot(q.desired);
 }
+// The queue survives a reload when the last confirmed workout does not.
+// Older records lack this evidence. Keep conflicts readable for retry.
+export function matchesQueuedStart(q:QueuedSet,session:TrainingSession){
+ return q.start===undefined||!!q.start&&q.start.startedAt===session.startedAt&&q.start.before===session.before;
+}
 export function serverSetForQueue(q:QueuedSet,owner:string,session:TrainingSession|null){
- if(!validQueuedSet(q)||q.ownerId!==owner||!session||q.sessionId!==session.id)return null;
+ if(!validQueuedSet(q)||q.ownerId!==owner||!session||q.sessionId!==session.id||!matchesQueuedStart(q,session))return null;
  const item=find(session,q);
  if(!item||identity(session,item)!==q.fingerprint)return null;
  return {name:item.name,fields:snapshot(item,q.setIndex)};
@@ -379,7 +384,7 @@ export function queuedSetPayload(q:QueuedSet,session:TrainingSession,allowCalcul
  // non-adjacent row. Never redirect a queued edit to a different open set.
  const source=intent?.trendSource;
  const next=item?.results[(source??q.setIndex)+1];
- const recalculate=allowCalculation&&q.desired.done&&intent?.version===baseVersion&&
+ const recalculate=allowCalculation&&matchesQueuedStart(q,session)&&q.desired.done&&intent?.version===baseVersion&&
   (source===undefined||!!item&&session.version===q.baseVersion&&source===trendSourceForCorrection(item,q.setIndex))&&
   Number.isFinite(intent.step)&&intent.step>=0&&intent.step<=5&&
   !!next&&!next.done&&next.weightSource!=='manual'&&next.actualRpe==null;
@@ -697,6 +702,16 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
  if(!ordered.length)return {session,remaining,acknowledged,conflicts,error};
  const completed=indexWorkoutHistory(active,history);
  if(!completed)return {session:null,remaining:ordered,acknowledged,conflicts:ordered,error:new Error('Inconsistent workout history')};
+ // Check the whole workout before even a legacy sibling can write or be
+ // retired. An unrelated history mismatch must not block the active workout.
+ for(const q of ordered){
+  if(q.ownerId!==owner)continue;
+  if(active&&q.sessionId===active.id&&!matchesQueuedStart(q,active)){
+   return {session:null,remaining:ordered,acknowledged,conflicts:ordered,error:new Error('Inconsistent workout start')};
+  }
+  const closed=completed.get(q.sessionId);
+  if(closed&&!matchesQueuedStart(q,closed))completed.delete(q.sessionId);
+ }
  const batch=active?workoutBatch(owner,active,ordered):[];
  const receipts:QueuedSet[]=[];
  const loads=active?currentLoadBatch(owner,active,batch):batch;
@@ -729,7 +744,7 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
       resumedVersion!==undefined||(fresh&&(atTail||mixed?.get(q.occurrenceId)===q));
     const payload=queuedSetPayload(q,session,allowCalculation,resumedVersion??active?.version);
     const next=await write(payload,session,q);
-    if(!hasWorkoutRows(next,session)||next.status!=='active'||next.version<=session.version)throw new Error('Unexpected workout revision');
+    if(!hasWorkoutRows(next,session)||!matchesQueuedStart(q,next)||next.status!=='active'||next.version<=session.version)throw new Error('Unexpected workout revision');
     const outcome=matchQueuedSet(q,owner,next);
     if(outcome!=='acknowledged'){
      // The owner-scoped PATCH can return a newer snapshot on a version conflict.

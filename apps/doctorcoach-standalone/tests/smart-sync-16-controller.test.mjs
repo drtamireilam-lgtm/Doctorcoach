@@ -3839,11 +3839,44 @@ for(const path of ['direct','replay'])for(const damage of ['lost origin','replac
  });
 }
 
-// No prior session survives a remount. A different but valid initial
-// score needs that prior snapshot, so only check what the receipt proves.
+for(const variant of ['changed start','changed initial pain']){
+ test('reopening an offline workout checks the queued start before replay: '+variant,async t=>{
+  const s=await server(t),storage=device(),owner=client.userId;
+  const initial=(await s.f.training.feed(owner)).active;
+  await s.f.training.patch(owner,{id:initial.id,version:initial.version,action:'cancel'});
+  await s.f.training.start(owner,{requestId:randomUUID(),before:3,dayId:'1'});
+  const first=mount(s,storage);
+  assert.ok(await first().refresh());
+  const start=first().feed.active.startedAt;
+  s.state.offline=true;
+  await first().refresh();
+  assert.ok(await first().patch({...action(0,100),actualRpe:6,autoNextLoad:true,step:0}));
+  s.state.offline=false;
+  const send=s.fetch;
+  let changed=true;
+  s.fetch=async(url,init)=>{
+   const response=await send(url,init);
+   if(!changed||url!=='/api/training/bootstrap')return response;
+   const body=await response.json(),row=body.feed.active;
+   if(variant==='changed initial pain')row.before=0;
+   else invalidFinishSummaries.get(variant)(row);
+   return Response.json(body);
+  };
+  const reopened=mount(s,storage);
+  assert.equal(await reopened().refresh(),false);
+  assert.equal(reopened().feed.active,null);
+  assert.deepEqual([s.state.writes,storage.records.size],[0,1]);
+  changed=false;
+  assert.ok(await reopened().refresh());
+  const saved=reopened().feed.active;
+  assert.deepEqual([saved.startedAt,saved.before,saved.completedSets],[start,3,1]);
+  assert.equal(saved.items[0].results[0].actualRpe,6);
+  assert.equal(nextSetLoad(saved.items[0],0,saved,0).weight,null);
+  assert.deepEqual([s.state.writes,storage.records.size],[1,0]);
+ });
+}
+
 const invalidQueuedSummaries=new Map(invalidFinishSummaries);
-invalidQueuedSummaries.delete('changed initial pain');
-invalidQueuedSummaries.delete('changed start');
 invalidQueuedSummaries.set('missing initial pain',row=>{delete row.before;});
 invalidQueuedSummaries.set('missing start',row=>{delete row.startedAt;});
 invalidQueuedSummaries.set('wrong completed count',row=>{row.completedSets=0;});

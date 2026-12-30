@@ -24,6 +24,33 @@ test('replay is exact occurrence, current version, no automatic load transfer, s
  assert.deepEqual(writes.map(p=>p.version),[1,2]);assert.equal(acks.length,2);assert.equal(result.remaining.length,0);assert.equal(result.session.version,3);
  assert.equal(server.items[0].results[1].weight,32);
 });
+for(const [field,value] of [['before',0],['startedAt','2026-12-02T09:00:00Z']]){
+ test('queued workout start protects a mixed legacy batch after reload: '+field,async()=>{
+  const original={...session,before:3};
+  const legacy=prepareQueuedSet('owner',original,action());
+  delete legacy.start;
+  const entry=prepareQueuedSet('owner',original,action(1,{actualRpe:6,autoNextLoad:true,step:0}),[legacy]);
+  const entries=structuredClone([legacy,entry]);
+  const changed={...original,[field]:value};
+  const saved=finished(apply(apply(original,action()),action(1,{actualRpe:6})),2);
+  let writes=0,acks=0;
+  const replay=(active,history)=>reconcileWorkoutQueue('owner',active,history,entries,
+   async (p,current)=>{writes++;return apply(current,p);},async()=>{acks++;return true;});
+  const open=await replay(changed,[]);
+  assert.deepEqual([writes,acks],[0,0]);
+  assert.equal(open.session,null);
+  assert.deepEqual(open.remaining,entries);
+  assert.equal(matchQueuedSet(entry,'owner',changed),'conflict');
+  const closed=await replay(null,[{...saved,[field]:value}]);
+  assert.deepEqual(closed.remaining,entries);
+  assert.equal(acks,0);
+  assert.deepEqual((await replay(null,[saved])).remaining,[]);
+  assert.deepEqual([writes,acks],[0,2]);
+  assert.equal(matchQueuedSet(legacy,'owner',original),'pending');
+  assert.deepEqual(queuedSetPayload(entry,original,true),queuedSetPayload({...entry,start:undefined},original,true));
+  assert.equal(queuedSetPayload(entry,changed,true).autoNextLoad,false);
+ });
+}
 test('lost success response is acknowledged on fresh read without duplicate write',async()=>{
  const entry=q();let server=session,writes=0;
  const attempt=await reconcileWorkoutQueue('owner',session,[],[entry],async p=>{writes++;server=apply(server,p);throw Error('lost response');},async()=>true);
