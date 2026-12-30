@@ -391,9 +391,27 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   tab.once('dialog',d=>d.accept());
   await close.tap();
   await checkGuard(false);
+  // A restricted browser can deny even the feature check when the editor opens.
+  await tab.evaluate(()=>{
+   for(const key of ['SpeechRecognition','webkitSpeechRecognition']){
+    Object.defineProperty(window,key,{configurable:true,get(){throw new DOMException('Speech unavailable','SecurityError');}});
+   }
+  });
   await voice('open').tap();
   assert.equal(await voice('transcript').inputValue(),'');
+  await voice('keyboard').tap();
+  assert.ok(await voice('transcript').evaluate(el=>document.activeElement===el));
+  await voice('transcript').fill(report);
+  await voice('start').tap();
+  await voice('input').getByRole('status').filter({hasText:he?'תמלול מקומי לא זמין':'Local recognition is unavailable'}).waitFor({timeout:3000});
+  assert.equal(await voice('provider').count(),0);
+  assert.equal(await voice('transcript').inputValue(),report);
+  await voice('review').tap();
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6']);
+  tab.once('dialog',d=>d.accept());
   await close.tap();
+  await checkGuard(false);
+  console.log('PASS: keyboard review remains available when both speech API getters throw.',language);
   const confirmed=(await training.feed(owner)).active.items[0].results;
   assert.deepEqual([writeCount()-before,confirmed[1].weight,confirmed[1].amount,confirmed[1].actualRpe,confirmed[2].done],[2,96.25,7,9,false]);
   console.log('PASS: a competing set completion stops speech and preserves only a read-only transcript on the original row.',language);

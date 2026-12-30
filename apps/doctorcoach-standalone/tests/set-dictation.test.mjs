@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseSetDictation} from '../lib/set-dictation.ts';
-import {joinDictation,readRecognitionEvent} from '../lib/consultation-dictation.ts';
+import {joinDictation,readRecognitionEvent,recognitionConstructors,inspectLocalRecognition} from '../lib/consultation-dictation.ts';
+import {prepareWorkoutBrowserRecognition} from '../lib/training-voice-recognition.ts';
 import {automaticSetDraft,previewNextSetLoad} from '../lib/set-load.ts';
 const opts={unit:'reps',displayUnit:'kg'};
 test('Hebrew and English report actual weight, reps, effort',()=>{
@@ -1223,3 +1224,35 @@ test('spoken decimal reserve requires one explicit RIR and a complete half',()=>
   '100 קילו 8 חזרות יעד RIR נקודה חמש','100 kg 8 reps RIR. 5'
  ])assert.equal(parseSetDictation(text,opts).ok,false,text);
 });
+
+for(const language of ['he-IL','en-US']){
+ test(language+' blocked speech properties leave keyboard reports available',async()=>{
+  const denied=()=>{throw new DOMException('Speech unavailable','SecurityError');};
+  const host={get SpeechRecognition(){return denied();},get webkitSpeechRecognition(){return denied();}};
+  assert.deepEqual(recognitionConstructors(host),[]);
+  assert.equal((await inspectLocalRecognition(host,language)).recognition,null);
+  assert.equal(prepareWorkoutBrowserRecognition(host,language,true),null);
+  const text=language==='he-IL'?'100 קילו 8 חזרות RPE 6':'100 kg 8 reps RPE 6';
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:6}});
+ });
+ for(const blocked of ['SpeechRecognition','webkitSpeechRecognition','available']){
+  test(language+' local speech is independent of blocked '+blocked,async()=>{
+   let starts=0,checks=0;
+   class Local{
+    processLocally=false;
+    static async available(options){checks++;assert.deepEqual(options,{langs:[language],processLocally:true});return 'available';}
+    start(){starts++;}
+    stop(){}
+    abort(){}
+   }
+   const denied=()=>{throw new DOMException('Speech unavailable','SecurityError');};
+   const host={SpeechRecognition:Local,webkitSpeechRecognition:Local};
+   if(blocked==='available')host.SpeechRecognition=class {static get available(){return denied();}};
+   else Object.defineProperty(host,blocked,{get:denied});
+   assert.equal(prepareWorkoutBrowserRecognition(host,language,false),null);
+   const {recognition}=await inspectLocalRecognition(host,language);
+   assert.ok(recognition instanceof Local);
+   assert.deepEqual([recognition.lang,recognition.processLocally,checks,starts],[language,true,1,0]);
+  });
+ }
+}
