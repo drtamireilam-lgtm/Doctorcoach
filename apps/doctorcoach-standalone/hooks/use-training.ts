@@ -292,7 +292,7 @@ export function useTraining() {
   const [legacy, setLegacy] = useState<LegacyLog[]>([]);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [feed, setFeed] = useState<TrainingFeed>(emptyFeed);
-  const currentServer=useRef<{ownerId?:string;session:TrainingSession|null;access?:WorkoutAccess;closed?:ReadonlyMap<string,number>}>({session:null});
+  const currentServer=useRef<{ownerId?:string;session:TrainingSession|null;access?:WorkoutAccess;closed?:ReadonlyMap<string,number>;disputed?:ReadonlyMap<string,TrainingSession>}>({session:null});
   const [cachedDrafts,setCachedDrafts]=useState<Record<string,CachedSetDraft>>({});
   const draftWrites=useRef(new WeakMap<CachedSetDraft,Promise<boolean|null>>());
   const draftPuts=useRef(new WeakMap<CachedSetDraft,Promise<void>>());
@@ -343,6 +343,8 @@ export function useTraining() {
     currentServer.current=session.status==='active'?{...current,session}:{
       ...current,session:current.session?.id===session.id?null:current.session,
       closed:rememberClosed(current.closed,[session]),
+      disputed:session.status==='completed'&&current.disputed?.has(session.id)
+        ?new Map(current.disputed).set(session.id,session):current.disputed,
     };
     setFeed(old => {
     if (session.status === 'active') return { ...old, active: session };
@@ -438,6 +440,18 @@ export function useTraining() {
          historyFinish(rawFeed,check.prior)===false)throw unconfirmedWorkout();
       const prior=previous?.id===rawFeed.active?.id?previous:null;
       if(rawFeed.active&&!hasActiveWorkout(rawFeed.active,prior))throw unconfirmedWorkout();
+      // A completed workout can retire the last offline copy. A second
+      // response at the same revision cannot resolve an earlier conflict
+      // by changing a report. Exclude only that receipt from replay and display.
+      const disputed=known.ownerId===rawFeed.ownerId?known.disputed:undefined;
+      for(const [id,baseline] of disputed??[]){
+        const row=closedWorkouts.get(id);
+        if(row&&row.version===baseline.version&&(!hasWorkoutRows(row,baseline)||
+           !hasLiveFinishSummary(row)||!sameWorkoutSummary(baseline,row)||!sameWorkoutSets(baseline,row))){
+          closedWorkouts.delete(id);
+        }
+      }
+      const receipts=closedWorkouts.size===rawFeed.history.length?rawFeed.history:[...closedWorkouts.values()];
       let t=rawFeed;
       let storageReadFailed=false;
       let verifiedAccess:WorkoutAccess=p.access;
@@ -451,7 +465,7 @@ export function useTraining() {
           const unlocked=pendingActive&&(typeof navigator==='undefined'||!navigator.locks?.request);
           let beforeWrite=reconnectCount.current;
           const changedQueue=new Error('Workout queue changed during replay');
-          const replay=(entries:QueuedSet[])=>reconcileWorkoutQueue(owner,active,t.history,entries,
+          const replay=(entries:QueuedSet[])=>reconcileWorkoutQueue(owner,active,receipts,entries,
             async (payload,confirmed,entry)=>{
               // Still acknowledge a matching receipt, even if access expired
               // after the write. Only pending mutations reach this callback.
@@ -525,9 +539,14 @@ export function useTraining() {
       // A fresh tab has no prior session to check against. Do not publish
       // an incomplete receipt or remember its version as a lower bound
       // that would prevent a clean retry from retiring the queued set.
+      // Keep references only while this account has an unresolved device
+      // report, including across a missing or rejected history response.
+      const pendingHistory=new Map<string,TrainingSession>();
       for(const entry of queueRef.current){
         const closed=closedWorkouts.get(entry.sessionId);
         if(closed&&(!hasWorkoutRows(closed)||!hasLiveFinishSummary(closed)||!matchesQueuedStart(entry,closed)))closedWorkouts.delete(entry.sessionId);
+        const baseline=closedWorkouts.get(entry.sessionId)??disputed?.get(entry.sessionId);
+        if(baseline&&entry.ownerId===t.ownerId)pendingHistory.set(entry.sessionId,baseline);
       }
       if(closedWorkouts.size!==t.history.length){
         t={...t,history:t.history.filter(row=>closedWorkouts.has(row.id))};
@@ -604,7 +623,7 @@ export function useTraining() {
       // owner to cover. Do not mark this workout as open for offline use.
       if(suspended.current&&t.ownerId)setResumeStatus('checking');
       currentServer.current={ownerId:t.ownerId,session:t.active,access:verifiedAccess,
-        closed:rememberClosed(currentServer.current.closed,t.history)};
+        closed:rememberClosed(currentServer.current.closed,t.history),disputed:pendingHistory};
       // A verified, still-active workout can be edited and submitted again.
       if(check&&(check.attempt.ownerId!==t.ownerId||t.active?.id===check.attempt.id))setFinishAttempt(null);
       const effectiveSplit=p.split??(p.items.some(i=>workoutDayId(i)!=='1')?{kind:'custom' as const,days:splitDays('custom',Math.max(...p.items.map(i=>Number(workoutDayId(i))))),version:0}:null);setSplit(effectiveSplit);setSelectedPlanDay(old=>effectiveSplit?.days.some(d=>d.id===old)?old:'1');setWorkoutPreference(p.workoutPreference);setPlan(p.items); setAccess(verifiedAccess); setFeed(t); setLegacy(logs); setFavorites(loadedFavorites); setAuth('ready'); return true;

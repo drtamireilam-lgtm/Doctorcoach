@@ -4463,3 +4463,66 @@ test('refresh accepts another device’s manual load at a newer workout revision
  const saved=first().feed.active,row=saved.items[0].results[1];
  assert.deepEqual([saved.version,row.weight,row.weightSource,s.state.writes],[prior.version+1,96.375,'manual',2]);
 });
+
+for(const variant of ['actual RPE','manual weight','pain','target RPE']){
+ test('a contradictory finish at the same revision cannot retire an offline set: '+variant,async t=>{
+  const s=await server(t),storage=device(),send=s.fetch;
+  let history,other=null,otherWrites=0;
+  s.fetch=async(url,init)=>{
+   if(other&&init.method==='PATCH'){
+    const payload=JSON.parse(init.body);
+    assert.equal(payload.id,other.id);
+    otherWrites++;
+    other={...other,version:other.version+1,items:training.updateSet(other.items,payload),completedSets:1};
+    return Response.json({session:other});
+   }
+   const response=await send(url,init);
+   if(!history||url!=='/api/training/bootstrap')return response;
+   const body=await response.json();
+   body.feed.active=other;
+   body.feed.history=[history];
+   return Response.json(body);
+  };
+  const view=mount(s,storage);
+  assert.ok(await view().refresh());
+  const base=view().feed.active;
+  const report={...action(0,96.375),actualRpe:6,painDuring:2};
+  const entry=domain.prepareQueuedSet(view().feed.ownerId,base,report);
+  await storage.queueWorkoutSet(entry);
+  // Another device finished with a different report before this tab synced.
+  const closed={...base,status:'completed',after:0,version:base.version+2,completedSets:1,
+   finishedAt:new Date(Date.parse(base.startedAt)+60000).toISOString(),
+   items:training.updateSet(base.items,report)};
+  history=structuredClone(closed);
+  const bench=history.items[0],row=bench.results[0];
+  if(variant==='actual RPE')row.actualRpe=9;
+  if(variant==='manual weight')row.weight=100;
+  if(variant==='pain')delete row.painDuring;
+  if(variant==='target RPE')bench.targetRpe=7;
+  assert.ok(await view().refresh());
+  assert.equal(view().feed.history.length,1);
+  assert.equal(view().syncIssue,true);
+  assert.equal(storage.records.size,1);
+  if(variant==='manual weight'){
+   other={...base,id:'another-workout'};
+   await storage.queueWorkoutSet(domain.prepareQueuedSet(view().feed.ownerId,other,action(0,70)));
+  }
+  history=closed;
+  for(let retry=0;retry<2;retry++){
+   assert.ok(await view().refresh());
+   assert.equal(storage.records.get(entry.key)?.revision,entry.revision);
+   assert.equal(view().syncIssue,true);
+   assert.equal(view().feed.history.length,0);
+  }
+  if(other){
+   assert.equal(otherWrites,1);
+   assert.equal(view().feed.active.items[0].results[0].weight,70);
+  }
+  history={...closed,version:closed.version+1};
+  assert.ok(await view().refresh());
+  assert.equal(view().feed.history.length,1);
+  assert.equal(view().feed.history[0].version,history.version);
+  assert.equal(view().syncIssue,false);
+  assert.deepEqual([storage.records.size,s.state.writes],[0,0]);
+ });
+}
