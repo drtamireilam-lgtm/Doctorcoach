@@ -261,3 +261,15 @@ The independent editor now uses the existing opening weight field. A kg edit upd
 The component tests exercise the editor and decimal input handlers with simulated React state and a synthetic database. They cover invalid comma grouping, Enter, blur, a repeated exercise, individual effort targets, per-side pounds, empty input and zero through the next workout start. See the draft for results by revision.
 
 For physical acceptance, use an independent test account in both languages on iPhone and Android. Edit the second occurrence with the decimal keyboard, save, reopen the plan and start a workout. Verify that only that occurrence changed, that the keyboard does not obscure Save, and that blank and zero are distinct. Devices and provider test accounts are unavailable. Isolated LAB still served v190 (b21c4716) at preflight. No merge or deployment.
+
+## 30 December 2026 · Previous performance in the next workout
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/e5b52bda0d9b244004c77fff01add3ebda73e1f1) · [Draft and CI](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+At 8236de02 the previous-set line for a loaded carry showed 30 seconds and RPE 7 but omitted the reported 12.5 kg. A retrospective set with eight repetitions and RPE 7 disappeared entirely when the weight was missing. The same happened to a recorded 57.5 kg with no rep count.
+
+Reproduced with the extracted display expression and synthetic values. After the change the timed summary shows 12.5 kg alongside the duration and effort. The two partial reports retain their recorded values and identify the missing field. An effort-only report shows only effort. An explicit zero remains visible. The display reads the existing matched result and makes no changes to current inputs, historical records or load calculations.
+
+The Hebrew and English component regressions use simulated React state. They cover seconds, minutes, pounds, per-side loads, RIR zero, partial retrospective entries, a skipped set and an older report that must never fill a gap. See the draft for results on the tested revision.
+
+For physical acceptance, inspect a synthetic timed carry and a partially logged prior set on narrow screens in both directions. Check wrapping and reading order with the keyboard open. Physical iPhone and Android devices and external test accounts are unavailable. Isolated LAB still served v190 (b21c4716) at preflight. No merge or deployment.
