@@ -176,7 +176,15 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
     start(){
      if(!this.processLocally)throw Error('Expected local recognition');
      this.onstart();
-     this.onresult({resultIndex:0,results:[{isFinal:true,0:{transcript}}]});
+     const result=this.onresult;
+     const prefix={isFinal:true,0:{transcript:window.testPrefix??transcript}};
+     if(window.testPrefix){
+      const tail={isFinal:false,0:{transcript:window.testTail}};
+      result({resultIndex:0,results:[prefix,tail]});
+      const finish=()=>result({resultIndex:1,results:[prefix,{...tail,isFinal:true}]});
+      if(window.endEarly)window.lateSuffix=finish;
+      else finish();
+     }else result({resultIndex:0,results:[prefix]});
      this.onend();
     }
     abort(){}
@@ -190,6 +198,37 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   await voice('start').tap();
   await voice('review').tap({timeout:5000});
   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6.5']);
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  assert.equal(await voice('incomplete').count(),0);
+  // A complete-looking prefix must not hide a missing half step.
+  const prefix=he?'100 קילו 8 חזרות RPE 6':'100 kg 8 reps RPE 6';
+  const suffix=he?'וחצי':'and a half';
+  await tab.evaluate(([testPrefix,testTail])=>{Object.assign(window,{testPrefix,testTail,endEarly:true});},[prefix,suffix]);
+  await voice('transcript').fill('');
+  await voice('start').tap();
+  await voice('incomplete').waitFor({timeout:5000});
+  assert.match(await voice('incomplete').innerText(),he?/חלק מההכתבה/:/Part of your dictation/);
+  await tab.evaluate(()=>window.lateSuffix());
+  assert.equal(await voice('transcript').inputValue(),prefix);
+  await voice('review').tap();
+  assert.ok(await voice('incomplete').isVisible());
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6']);
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  await voice('keyboard').tap();
+  await voice('transcript').fill(prefix+' '+suffix);
+  assert.equal(await voice('incomplete').count(),0);
+  await voice('review').tap();
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6.5']);
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  await voice('transcript').fill('');
+  await tab.evaluate(()=>{window.endEarly=false;});
+  await voice('start').tap();
+  await voice('review').tap({timeout:5000});
+  assert.equal(await voice('incomplete').count(),0);
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6.5']);
+  assert.equal(writeCount(),before);
+  await tab.evaluate(()=>{delete window.testPrefix;delete window.testTail;delete window.endEarly;delete window.lateSuffix;});
+  console.log('PASS incomplete voice suffix, late result, keyboard correction and finalized half step',language);
   await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
   await voice('keyboard').tap();
   // A corrected transcript must stay local until the trainee confirms it.
