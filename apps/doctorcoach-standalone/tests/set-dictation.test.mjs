@@ -1185,3 +1185,41 @@ test('timed effort keeps explicit ratings and rejects detached decimals and comp
   '1 minute, 5 seconds, 6 seconds','1 minute, 5 reps','דקה, 5 שניות כאב 3','1 minute, 5 seconds RIR 2',
  ])assert.equal(parseSetDictation('0 kg '+phrase+' RPE 7',{...opts,unit:'seconds'}).ok,false,phrase);
 });
+
+for(const [lang,prefix,suffix,personal] of [
+ ['HE','מאה קילו כפול שמונה. אר אי אר נקודה','חמש','100 קילו 8 חזרות ה-RIR שלי היה נקודה 5'],
+ ['EN','100kgx8. RIR point','five','100 kg 8 reps my RIR was point 5'],
+]){
+ test(lang+' spoken decimal reserve waits for the final half and preserves a manual choice',()=>{
+  const seen=new Set(),first={isFinal:true,0:{transcript:prefix}},last={isFinal:false,0:{transcript:suffix}};
+  const start=readRecognitionEvent({resultIndex:0,results:[first,last]},seen);
+  assert.equal(parseSetDictation(start.finalText,opts).ok,false);
+  const end=readRecognitionEvent({resultIndex:1,results:[first,{...last,isFinal:true}]},seen);
+  const spoken=joinDictation(start.finalText,end.finalText,' ');
+  const manual={done:false,amount:8,weight:96.375,weightSource:'manual',targetRpe:8};
+  const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:[{done:false,amount:8,weight:100},manual]};
+  const session={before:0,after:null};
+  const firstReport=parseSetDictation('100 kg 8 reps RPE 6',opts);
+  assert.ok(firstReport.ok);
+  const automatic={...manual,weight:previewNextSetLoad(item,0,session,firstReport.values,0).weight,weightSource:'automatic'};
+  assert.equal(automatic.weight,105);
+  for(const text of [spoken,personal,'100 kg 8 reps RIR 0.5']){
+   const report=parseSetDictation(text,opts);
+   assert.deepEqual(report,{ok:true,values:{weight:100,amount:8,actualRpe:9.5}},text);
+   const logged={...item,results:[{...report.values,done:true},manual]};
+   assert.equal(automaticSetDraft(logged,1,session,automatic,true,0).weight,96.25);
+   assert.equal(automaticSetDraft(logged,1,session,manual,true,0).weight,96.375);
+   assert.equal(logged.targetRpe,8);
+  }
+ });
+}
+test('spoken decimal reserve requires one explicit RIR and a complete half',()=>{
+ for(const text of [
+  '100 kg 8 reps RPE point five','100 קילו 8 חזרות נקודה חמש','100 kg 8 reps RIR point',
+  '100kgx8 RIRpoint five','100 קילו 8 חזרות אר אי ארנקודה חמש',
+  '100 kg 8 reps RIR point five zero','100kgx8 RIR point 5.5','100kgx8 RIR point 5/10',
+  '100 kg 8 reps target RIR point five','100 kg 8 reps RIR point five RPE 6',
+  '100 קילו 8 חזרות RIR נקודה 5 כאב 2','100 קילו 8 חזרות אר אי אר נקודה חמש ולא אחת',
+  '100 קילו 8 חזרות יעד RIR נקודה חמש','100 kg 8 reps RIR. 5'
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});

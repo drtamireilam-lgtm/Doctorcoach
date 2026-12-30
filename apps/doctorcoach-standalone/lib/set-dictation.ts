@@ -153,9 +153,13 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  const rating=(m:RegExpMatchArray)=>{
   // Plain "effort" is only a rating when the speaker supplies the scale.
   if(m[3]?isRir.test(m[1]):needsScale.test(m[1]))return null;
+  // A recognizer can omit the leading zero in "RIR point five".
+  // Keep the spoken decimal inside the rating, away from weights and counts.
+  if(m[2]===undefined)return options.unit==='reps'&&isRir.test(m[1])?rpe('0.5',m[1]):null;
   return rpe(m[2],m[1]);
  };
- const score='\\s*[:=]?\\s*('+num+')('+scale+')?';
+ const spokenHalf=before+'(?:point\\s+(?:five|5)|נקודה\\s+(?:חמש|5))';
+ const score='\\s*[:=]?\\s*(?:('+num+')|'+spokenHalf+')('+scale+')?';
  scan('('+effort+')(?:\\s*(?:actual|בפועל))?(?:\\s+(?:of|של)(?=\\s))?'+score,rating);
  // Keep the entire report in one match. Never strip verbs or pronouns
  // globally, which could join a target or a correction to another field.
