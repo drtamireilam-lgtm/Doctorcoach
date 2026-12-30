@@ -237,3 +237,15 @@ The synthetic store and component tests check the blocked click, an intentional 
 Preflight found isolated LAB v190 at 100% (b21c4716, including #140) and main 748e9ff6. No merge or deployment. Physical iPhone and Android checks and real provider acceptance still need devices, dedicated provider test accounts and a matching approved LAB build.
 
 The [initial run](https://github.com/drtamireilam-lgtm/Doctorcoach/actions/runs/52635012780/job/162882507958) passed all five new tests. Seven import journeys shared an assertion that every prescribed numeric field became an initial result. The revised check derives the expected load from the source plan, distinguishes omitted loads from explicit zero and compares all untouched rows after saving and reopening a coached workout. Prescription, access and warmup checks remain in place.
+
+## 30 December 2026 · Adding and removing sets and changing exercises
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/0c3c3cf38a57b17ec6a1ee1a7d2038355ce5701f) · [Draft and CI](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+At 19bf7e25, opening a workout without a prescribed load correctly left the weight blank. The last untouched row could no longer be removed because the eligibility check compared null with the numeric placeholder. Adding a set or confirming a different exercise reintroduced a prefilled zero.
+
+Reproduced with the extracted TypeScript logic in JavaScript using synthetic two-set inputs and a stub occurrence resolver. The removal check changed from false to true for an untouched blank. The extra set changed from zero to null for an unspecified load and stayed zero for an explicit zero. Both replacement rows changed from zero to null. The original prescription remains intact. Legacy placeholder rows remain removable under the existing guards.
+
+The store tests cover both starting loads, reload, correcting RPE 6 to 9 at a target of 8, protecting a manually selected zero from recalculation and deletion, and reloading a coach-approved replacement. Only independent plans permit set count changes. See the draft for results by revision.
+
+For physical acceptance, add and remove an untouched set on a synthetic independent plan, then confirm a coach-approved alternative on a separate test account. Verify a blank input, the localized zero hint and disabled completion until entry. Physical iPhone and Android devices and external test accounts are unavailable. Isolated LAB still served v190 (b21c4716) at preflight. No merge or deployment.
