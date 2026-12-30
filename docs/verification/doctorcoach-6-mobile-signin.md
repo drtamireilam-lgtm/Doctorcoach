@@ -86,3 +86,11 @@ Registration panels now use separate random history tags just like email request
 Eight new Node UI simulations failed on the parent. Both same-session translation controls passed. All 380 account UI tests passed after the fix with synthetic storage, navigation and responses. The local Chromium launcher lacked its executable. The CI Chromium fixture now navigates Back and Forward between synthetic panels in both languages and checks the requests, displayed address, destination and unchecked consent. See the draft for results.
 
 LAB v190 (b21c4716) remains unchanged. On physical iPhone and Android repeat Back and Forward both with an in-memory page and after browser eviction. Devices, an approved matching deployment and dedicated provider accounts were unavailable. No provider sign-in or live messages.
+
+## 30 December 2026 · Back and reload with limited navigation timing
+
+On [7340f5d9](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/7340f5d9646678c2f3322cba0e1d3c3343f785d8), an older registration panel requested the later account’s status when only numeric Back timing was available. With an empty timing list, reloading a silently filled email form requested the shared session. A throwing timing API stopped sign-in initialization. These are synthetic browser conditions. No real account data was accessed.
+
+[477dc2d7](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/477dc2d74c0745288dca4241931b71a72cacfb14) uses numeric navigation timing when a modern entry is unavailable. A failed read with no usable fallback takes the guarded history path. Modern timing still takes precedence, and a confirmed blank form keeps its ordinary reload behavior. A browser exposing neither API without throwing still cannot distinguish reload or traversal from a new visit through timing alone.
+
+In a V8 simulation of the generated page with synthetic browser objects and responses, 8 of 32 HE/EN cases failed on the parent and all 32 passed after the change. The Chromium fixture now also hides modern navigation entries during real Back and Forward transitions between two fictional panels. See [draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158) for CI results. Device eviction, native autofill and external sign-in still need physical devices, dedicated test accounts and an approved matching build. Isolated LAB remained at v190.
