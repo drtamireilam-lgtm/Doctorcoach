@@ -616,6 +616,14 @@ function SetLine({item,index,controller,active,pending,previous,onDirty,voicePen
       pendingLoad={state:'planned',recommendation:nextSetLoad(item,index-1,loadContext,stepKg).weight};
     }
   }
+  // A saved automatic weight can outlive its source (for example after
+  // clearing actual RPE). Warn on the open row even away from the guide.
+  // Never replace a queue-specific notice or offer a new weight offline.
+  if(!pendingLoad&&!showLoad&&assessLoad&&!pendingSync&&index>0&&index===firstIncomplete&&
+    !dirty&&!reviewPending&&draft.weightSource==='automatic'&&draft.weight!==null&&draft.actualRpe==null){
+    const status=assessPreview();
+    if(status.state==='review')pendingLoad=syncBlocked?{state:'review',recommendation:null}:status;
+  }
   // Check each exercise's first open set, including when the guide points
   // elsewhere. Offline status can hide an otherwise compatible estimate.
   // A correction elsewhere can produce the same number for different reps.

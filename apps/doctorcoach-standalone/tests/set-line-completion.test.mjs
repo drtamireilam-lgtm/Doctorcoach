@@ -741,6 +741,40 @@ test('disconnect and unrelated pending writes never change a saved hold into a n
  assert.equal(apply().props.disabled,false);
 });
 
+for(const language of ['he','en'])for(const mode of ['offline','alternate','alternate offline']){
+ test('saved automatic load after a source correction without a queued set: '+language+' '+mode,()=>{
+  const offline=mode.includes('offline'),alternate=mode.startsWith('alternate');
+  for(const variant of ['cleared','pain','corrected','compatible','manual','recorded']){
+   const item={...training.defaultPrescription('bench'),sets:2,occurrenceId:'a',targetRpe:8,name:'Bench',results:[
+    {done:true,weight:100,amount:8,actualRpe:variant==='cleared'?null:variant==='compatible'?6:10,painDuring:variant==='pain'?3:null},
+    {done:false,weight:105,amount:8,weightSource:variant==='manual'?'manual':'automatic',actualRpe:variant==='recorded'?8:null}]};
+   const other={...item,occurrenceId:'b',results:[{done:false,weight:55,amount:8},{done:false,weight:55,amount:8}]};
+   const active={id:'active',status:'active',version:2,items:alternate?[other,item]:[item],before:0};
+   const controller={auth:'ready',busy:false,offline,queuedSets:[],feed:{ownerId:'owner',active,history:[]},
+    patch:()=>assert.fail('reviewing the weight must not write')};
+   const render=setLine({language}),draw=()=>nodes(render({item,index:1,controller,hasOtherDraft:false,onDirty:()=>{}}));
+   const field=tree=>tree.find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.value;
+   const tree=draw(),notices=tree.filter(n=>n.props?.assessment);
+   assert.equal(field(tree),105);
+   if(['compatible','manual','recorded'].includes(variant)){
+    assert.equal(notices.length,0,variant);
+    continue;
+   }
+   assert.equal(notices.length,1,variant);
+   const {assessment,deviceOnly,onRefresh,disabled}=notices[0].props;
+   assert.equal(deviceOnly,offline);
+   assert.equal(assessment.state,'review');
+   assert.equal(assessment.recommendation,!offline&&variant==='corrected'?95:null);
+   if(assessment.recommendation!==null){
+    assert.equal(disabled,false);
+    onRefresh();
+    assert.equal(field(draw()),95);
+    assert.equal(item.results[1].weight,105);
+   }
+  }
+ });
+}
+
 for(const variant of ['correction','manual','pain','draft pain','stale','disabled','conflict','unrelated','recorded','invalid step','multiple edits','partial queue']){
  test('offline next load after queued RPE correction: '+variant,()=>{
   const item={...training.defaultPrescription('bench'),sets:2,occurrenceId:'a',targetRpe:8,name:'Bench',results:[
