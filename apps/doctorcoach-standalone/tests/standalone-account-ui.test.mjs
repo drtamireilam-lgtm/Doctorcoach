@@ -2392,7 +2392,9 @@ for(const english of [false,true])test('an explicit new code leaves entry-only m
  assert.equal(next.nodes.get('code-form').hidden,false);
 });
 
-for(const english of [false,true])for(const older of ['silent','edited','previous code','lost state'])test('Back to a reconstructed email form preserves the newer code for Forward '+older+' '+(english?'EN':'HE'),async()=>{
+for(const english of [false,true])for(const older of ['silent','edited','previous code','lost state'])
+for(const timing of older==='lost state'?['modern']:['modern','absent'])
+test('Back to a reconstructed email form preserves the newer code for Forward '+older+(timing==='absent'?' without timing':'')+' '+(english?'EN':'HE'),async()=>{
  const storage=new Map(),sessionStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
  let sequence=0;
  const globals={sessionStorage,crypto:{getRandomValues:a=>a.fill(++sequence)}},resumeId='b'.repeat(64),email='later@example.test';
@@ -2409,7 +2411,7 @@ for(const english of [false,true])for(const older of ['silent','edited','previou
  await current.event('email-form','submit');
  const key='dc-email-resume-v1';
  assert.equal(storage.get(key),resumeId);
- const historyGlobals={...globals,performance:{now:()=>1000,getEntriesByType:()=>[{type:'back_forward'}]}};
+ const historyGlobals=timing==='absent'?globals:{...globals,performance:{now:()=>1000,getEntriesByType:()=>[{type:'back_forward'}]}};
  const back=await ui({english,globals:historyGlobals,search:old.location.search,historyState:older==='lost state'?null:old.history.state,
   responses:{'/auth/pending':{pending:true,resumeId,email,challengeContext:'confirmed',resendAt:0}}});
  assert.deepEqual(back.calls.map(([path])=>path),['/auth/providers']);
@@ -2454,7 +2456,7 @@ for(const english of [false,true])test('reconstructed code form still owns the s
  assert.equal(back.nodes.get('code-form').fields.code.value,'');
 });
 
-for(const english of [false,true])for(const mode of ['rebuilt','missing state','linked','cached','translation','legacy','blocked entries','blocked timing']){
+for(const english of [false,true])for(const mode of ['rebuilt','missing state','linked','cached','translation','legacy','blocked entries','blocked timing','no timing']){
  test('account panel history stays with its own session '+mode+' '+(english?'EN':'HE'),async()=>{
   const storage=new Map(),events={};
   let tag=0;
@@ -2462,6 +2464,7 @@ for(const english of [false,true])for(const mode of ['rebuilt','missing state','
    crypto:{getRandomValues:a=>a.fill(++tag)}};
   const blocked=()=>{throw Error('timing unavailable');};
   const timing={
+   'no timing':{},
    legacy:{navigation:{type:2}},
    'blocked entries':{navigation:{type:2},getEntriesByType:blocked},
    'blocked timing':{getEntriesByType:blocked}

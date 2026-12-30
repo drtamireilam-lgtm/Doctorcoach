@@ -238,9 +238,24 @@ try{
   page.off('request',record);
  }
  checks.push('HE/EN browser reload after simulated silent autofill avoids shared account and code reads');
- for(const lang of ['he','en'])for(const scenario of ['empty','later code','two codes']){
+ // Chromium drives actual history transitions. Limit timing only on
+ // fixture URLs so later browser checks keep their normal environment.
+ await page.addInitScript(()=>{
+  const timing=new URLSearchParams(location.search).get('fixture_timing');
+  if(!timing)return;
+  const entries=performance.getEntriesByType.bind(performance);
+  Object.defineProperty(performance,'getEntriesByType',{value:kind=>kind==='navigation'?[]:entries(kind)});
+  if(timing==='absent')Object.defineProperty(performance,'navigation',{value:undefined});
+ });
+ const assertTiming=async timing=>{
+  const actual=await page.evaluate(()=>[performance.getEntriesByType('navigation')[0]?.type??null,performance.navigation?.type??null]);
+  if(timing==='modern')assert.equal(actual[0],'back_forward');
+  else assert.deepEqual(actual,[null,timing==='legacy'?2:null]);
+ };
+ for(const lang of ['he','en'])for(const scenario of ['empty','later code','two codes'])
+ for(const timing of scenario==='empty'?['modern']:['modern','absent']){
   const withCode=scenario!=='empty';
-  const url=origin+'/auth/signin?lang='+lang;
+  const url=origin+'/auth/signin?lang='+lang+(timing==='absent'?'&fixture_timing=absent':'');
   const visit=async returnTo=>{
    const pending=page.waitForResponse(origin+'/auth/pending',{timeout:5000});
    await page.goto(url+'&return_to='+encodeURIComponent(returnTo));
@@ -277,7 +292,7 @@ try{
   page.on('request',record);
   await page.goBack();
   await page.locator('#oauth-google:enabled').waitFor();
-  assert.equal(await page.evaluate(()=>performance.getEntriesByType('navigation')[0].type),'back_forward');
+  await assertTiming(timing);
   const destination=new URL(page.url());
   assert.equal(destination.searchParams.get('fresh'),'1');
   assert.equal(destination.searchParams.get('return_to'),'/#program');
@@ -301,14 +316,7 @@ try{
   page.off('request',record);
  }
  checks.push('HE/EN browser history isolates older email and code forms and resumes only the newer request on Forward');
- // Hide modern timing entries only for the legacy fixture. Chromium
- // still drives the actual Back and Forward transitions.
- await page.addInitScript(()=>{
-  if(!new URLSearchParams(location.search).has('legacy_timing'))return;
-  const entries=performance.getEntriesByType.bind(performance);
-  Object.defineProperty(performance,'getEntriesByType',{value:kind=>kind==='navigation'?[]:entries(kind)});
- });
- for(const lang of ['he','en'])for(const legacy of [false,true]){
+ for(const lang of ['he','en'])for(const timing of ['modern','legacy','absent']){
   const reads=[];
   let panel;
   await page.route('**/auth/status',route=>{
@@ -318,7 +326,7 @@ try{
   const visit=async (returnTo,tag)=>{
    panel={authenticated:true,linked:false,canRegister:true,email:tag+'@example.test',
     accountViewId:tag.repeat(64),registrationContext:'registration-'+tag};
-   await page.goto(origin+'/auth/signin?lang='+lang+'&return_to='+encodeURIComponent(returnTo)+(legacy?'&legacy_timing=1':''));
+   await page.goto(origin+'/auth/signin?lang='+lang+'&return_to='+encodeURIComponent(returnTo)+(timing==='modern'?'':'&fixture_timing='+timing));
    await page.locator('#registration-email').filter({hasText:panel.email}).waitFor({timeout:5000});
   };
   await visit('/#program','a');
@@ -327,7 +335,7 @@ try{
   reads.length=0;
   await page.goBack();
   await page.locator('#oauth-google:enabled').waitFor({timeout:5000});
-  if(legacy)assert.deepEqual(await page.evaluate(()=>[performance.getEntriesByType('navigation').length,performance.navigation.type]),[0,2]);
+  await assertTiming(timing);
   assert.deepEqual(reads,[],lang+' older panel must not look up the later account');
   assert.equal(await page.locator('#registration-email').textContent(),'');
   assert.ok(await page.locator('[name=email]').isVisible());
@@ -339,7 +347,7 @@ try{
   assert.equal(await page.locator('#new-form [name=confirmed]').isChecked(),false);
   await page.unroute('**/auth/status');
  }
- checks.push('HE/EN Back to a different registration panel avoids a session read and Forward checks the correct panel with modern and legacy timing');
+ checks.push('HE/EN Back to a different registration panel avoids a session read and Forward checks the correct panel with modern, legacy and absent timing');
  // Exercise the real DOM with simulated lifecycle events. Chrome may
  // evict a no-store page instead of putting it into the back/forward cache.
  for(const lang of ['he','en']){

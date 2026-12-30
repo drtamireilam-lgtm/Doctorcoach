@@ -625,7 +625,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   search.delete('oauth_error');
   flags(search);
   const query=search.toString();
-  history.replaceState(null,'',location.pathname+(query?'?'+query:''));
+  history.replaceState({dcSignInEntry:true},'',location.pathname+(query?'?'+query:''));
  }
  let pendingRegistration='';
  function clearAccountPanel(){
@@ -1003,6 +1003,15 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    if(resume)void work(()=>resumeCode());
    else{showFreshSignIn(!!stored);controls();}
   });
+  // A rebuilt document can have history state but no navigation timing.
+  // Mark plain forms too, before any input or silent autofill. Request
+  // and panel tags replace this flag when their identity is known.
+  let seen=false;
+  try{
+   const state=history.state;
+   seen=!!(state?.dcSignInEntry||state?.dcEmailView||state?.dcPanelView);
+   if(!seen)history.replaceState({...state,dcSignInEntry:true},'');
+  }catch{/* Timing may still identify Back or Forward. */}
   // Some webviews only expose the numeric Navigation Timing API.
   // A blocked timing read must not stop sign-in or assume a new visit.
   let type,blocked=false;
@@ -1015,7 +1024,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
     else if(legacy===1)type='reload';
     else if(legacy===0)type='navigate';
    }catch{blocked=true;}
-   if(!type&&blocked)return 'history';
+   if(!type&&(blocked||seen))return 'history';
   }
   // Back/Forward can rebuild an older form before the browser restores
   // its fields. The empty flag belongs to the page just left, which may
