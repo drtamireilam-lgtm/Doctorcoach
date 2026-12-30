@@ -1,4 +1,4 @@
-import {resolveSessionExercise, targetRpeForSet, TrainingError, type SessionExercise} from './training.ts';
+import {resolveSessionExercise, targetRpeForSet, TrainingError, type PlanItem, type SessionExercise} from './training.ts';
 import {workoutDayId} from './workout-days.ts';
 import {workoutSection} from './workout-sections.ts';
 
@@ -13,10 +13,18 @@ export function moveSessionExercise(items:SessionExercise[], payload:Record<stri
   [next[a],next[b]]=[next[b],next[a]];
   return next;
 }
+// A plan may store zero as a placeholder. Only a specified load can
+// prefill a result, including when a trainee adds a set mid-workout.
+export function initialSetWeight(item:PlanItem) {
+  return item.weightUnspecified ? null : item.weight;
+}
+
 export function removableSessionSet(item:SessionExercise) {
   const index=item.results.length-1, set=item.results[index];
   return !item.cardio && item.sets>1 && !!set && !set.done && set.actualRpe==null && set.painDuring==null &&
-    set.weightSource!=='manual' && set.amount===(item.setReps?.[index]?.min??item.reps) && (set.weightSource==='automatic'||set.weight===item.weight);
+    set.weightSource!=='manual' && set.amount===(item.setReps?.[index]?.min??item.reps) &&
+    // Older active sessions prefilled an unmarked numeric placeholder.
+    (set.weightSource==='automatic'||set.weight===initialSetWeight(item)||set.weight===item.weight);
 }
 export function changeSessionSetCount(items:SessionExercise[],payload:Record<string,unknown>) {
   const item=resolveSessionExercise(items,payload);
@@ -30,6 +38,6 @@ export function changeSessionSetCount(items:SessionExercise[],payload:Record<str
   const targets=!item.targetRpes&&item.targetRpe==null?undefined:Array.from({length:count},(_,index)=>index<item.sets?targetRpeForSet(item,index):null);
   return items.map(i=>i===item?{...item,sets:count,...(targets?{targetRpes:targets}:{}),
     ...(item.setReps?{setReps:add?[...item.setReps,{min:item.reps,max:item.repsMax??item.reps}]:item.setReps.slice(0,count)}:{}),
-    results:add?[...item.results,{done:false,amount:item.reps,weight:item.weight,actualRpe:null}]:item.results.slice(0,count),
+    results:add?[...item.results,{done:false,amount:item.reps,weight:initialSetWeight(item),actualRpe:null}]:item.results.slice(0,count),
   }:i);
 }

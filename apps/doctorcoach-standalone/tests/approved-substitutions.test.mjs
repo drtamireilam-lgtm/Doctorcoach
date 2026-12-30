@@ -19,7 +19,9 @@ test('approved swap persists, preserves prescription, resets loads and never cha
  const changed=await f.training.patch(client.userId,swap(s));
  const result=changed.items[0];
  assert.equal(result.exerciseId,'wall-slide');assert.equal(result.sets,3);assert.equal(result.reps,6);assert.equal(result.targetRpe,8);assert.equal(result.effortScale,'rir');
- assert.ok(result.results.every(r=>r.weight===0&&r.actualRpe===null&&!r.done));
+ assert.equal(result.weightUnspecified,true);
+ assert.ok(result.results.every(r=>r.weight===null&&r.actualRpe===null&&!r.done));
+ assert.deepEqual((await f.training.feed(client.userId)).active.items[0].results,result.results);
  assert.deepEqual(result.approvedSubstitutions,['bench','goblet']);
  assert.equal((await f.training.feed(client.userId)).active.items[0].exerciseId,'wall-slide');
  assert.deepEqual((await f.training.getPlan(client.userId))[0].approvedSubstitutions,item.approvedSubstitutions);

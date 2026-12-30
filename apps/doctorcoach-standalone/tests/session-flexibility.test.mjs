@@ -107,3 +107,40 @@ test('resizing respects intentional per-set blanks and leaves extra sets unassig
   assert.deepEqual(changeSessionSetCount([item],select)[0].targetRpes,expected);
  }
 });
+
+for(const weightUnspecified of [true,false]){
+ test('untouched set removal and addition preserve the starting load, unspecified='+weightUnspecified,async t=>{
+  const f=platform(t),owner=client.userId;
+  await f.connect();
+  const select={exerciseId:'goblet',occurrenceId:'load-slot'};
+  await f.training.savePlan(owner,{...defaultPrescription('goblet'),...select,sets:2,reps:8,weight:0,weightUnspecified});
+  let s=await f.training.start(owner,{requestId:randomUUID(),before:0});
+  const patch=async p=>{s=await f.training.patch(owner,{id:s.id,version:s.version,...select,...p});};
+  const initial=weightUnspecified?null:0;
+  assert.deepEqual(s.items[0].results.map(r=>r.weight),[initial,initial]);
+  await patch({action:'removeSet'});
+  assert.equal(s.items[0].sets,1);
+  await patch({action:'addSet'});
+  s=(await f.training.feed(owner)).active;
+  assert.deepEqual(s.items[0].results.map(r=>r.weight),[initial,initial]);
+  const report={action:'set',setIndex:0,done:true,amount:8,weight:60,actualRpe:6,targetRpe:8,autoNextLoad:true,step:0};
+  await patch(report);
+  assert.equal(s.items[0].results[1].weight,63);
+  await patch({...report,actualRpe:9});
+  assert.equal(s.items[0].results[1].weight,58.5);
+  await patch({action:'set',setIndex:1,done:false,amount:8,weight:0,weightSource:'manual'});
+  await patch(report);
+  await assert.rejects(()=>patch({action:'removeSet'}),e=>e.status===409);
+  const [first,second]=(await f.training.feed(owner)).active.items[0].results;
+  assert.deepEqual([first.actualRpe,second.weight,second.weightSource],[6,0,'manual']);
+ });
+}
+
+test('legacy placeholder remains removable while a manual zero stays protected',()=>{
+ const item={...defaultPrescription('goblet'),sets:2,weight:0,weightUnspecified:true,
+  results:Array.from({length:2},()=>({amount:10,done:false,weight:0}))};
+ const remove=()=>changeSessionSetCount([item],{exerciseId:'goblet',action:'removeSet'});
+ assert.equal(remove()[0].sets,1);
+ item.results[1].weightSource='manual';
+ assert.throws(remove,e=>e.status===409);
+});
