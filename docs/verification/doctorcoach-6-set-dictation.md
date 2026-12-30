@@ -108,3 +108,13 @@ The parser accepted “RIR 0.5” but rejected “RIR point five” and “אר 
 All 225 local dictation and sync tests passed on Node 24.24.0. In the synthetic bench example (100 kg × 8, target 8), correcting actual RPE 6 to RIR 0.5 (RPE 9.5) changed the continuous suggestion from 105 to 96.25 kg. A manual 96.375 kg choice and the target stayed unchanged.
 
 LAB remained v190 (b21c4716). Only synthetic transcript events and local calculation were exercised here. On a matching approved build, repeat in Hebrew and English on physical iPhone and Android with test accounts. Pause after “point” or “נקודה”, confirm that review waits for the final digit, then deny microphone access and repeat manually. No physical devices or live recognition provider were available.
+
+## 30 December 2026 | Keyboard reporting when speech APIs are blocked
+
+[Fix 91216b44](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/91216b4418063250244e8b2b0ae2de2ce0ac6f2a) on [e1bb6be9](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/e1bb6be998231299e845cb7482734131656fa31e) · [Hosted results](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+The workout editor checks speech support on opening, before a microphone action. A simulated SecurityError while reading either browser constructor escaped that check. A throwing availability getter could also prevent inspection of a working local engine. All eight HE/EN cases failed on the parent. The shared discovery function now reads each property separately and checks availability inside the engine's error boundary. A local engine still requires explicit local capability and successful local mode verification. No microphone starts on discovery and browser speech still requires consent.
+
+All 129 local set and consultation dictation tests passed on Node 24.24.0. The Chromium mobile fixture blocks both properties before opening the editor. It checks keyboard focus, typed text after a failed local start, no provider option, review of 100 kg × 8 at actual RPE 6 and discard without a write. See the draft for browser results.
+
+The tests inject unavailable APIs and use synthetic reports. They do not measure microphone access, OS keyboard dictation or external provider behavior. Repeat on physical iPhone and Android with dedicated test accounts and an approved matching build, including denial of microphone permission and editing before confirmation. Isolated LAB remained v190.
