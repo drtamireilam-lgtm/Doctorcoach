@@ -1000,6 +1000,8 @@ test('short set reports cannot infer time, sets, unlabeled effort, a goal or ano
 });
 
 for(const [lang,performed,correction,reserve] of [
+ ['HE actual','מאה קילו לשמונה, בפועל אר פי אי','100 קילו כפול 8, בפועל RPE 9','100 קילו ל-8, בפועל RIR 2'],
+ ['EN actual','one hundred kilos for eight, actual RPE','100 kg × 8, actual RPE 9','100 kg for 8, actual RIR 2'],
  ['HE felt like','עשיתי 100 קילו 8 חזרות וזה הרגיש כמו RPE','100 קילו כפול 8 והרגיש כמו RPE של 9','8 חזרות עם 100 קילו, זה הרגיש כמו RIR 2'],
  ['EN felt like','100 kg for eight reps, felt like an RPE of','100 kg × 8 and it felt like an RPE of 9','8 reps with 100 kg, that felt like RIR 2'],
  ['HE short count','מאה קילו לשמונה, יצא לי אר פי אי','100 קילו ל-8, הייתי ב־RPE 9','100 קילו ל־8, זה היה RIR 2'],
@@ -1026,6 +1028,28 @@ for(const [lang,performed,correction,reserve] of [
   }
  });
 }
+test('explicit actual ratings retain half steps across mobile punctuation and Hebrew prefixes',()=>{
+ for(const text of [
+  '100 קילו ל-8 ובפועל ה-RPE היה 6.5','100 קילו ל־8 בפועל RPE של 6.5',
+  '100 kg × 8. Actual RPE 6½','100kgx8,actual RPE 6,5',
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:6.5}},text);
+});
+test('short actual ratings require a full set and a single explicit score',()=>{
+ for(const text of [
+  '100 kg for 8, actual 6','100 קילו ל-8, בפועל 6',
+  '100 kg for 8, actual RPE','100 קילו ל-8, בפועל RIR',
+  '100 kg × 8, actual target RPE 6','100 קילו כפול 8, בפועל יעד RPE 6',
+  '100 kg for 8, actual RPE 6 target RPE 8','100 קילו ל-8, בפועל RPE 6 כאב 3',
+  '100 kg for 8, actual RPE 6 RIR 2','100 קילו ל-8, בפועל RPE 6 לא 9',
+  '100 kg for 8, actual 2 in reserve','100 קילו ל-8 בפועל שתי חזרות ברזרבה',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+ for(const unit of ['seconds','minutes']){
+  for(const text of ['100 kg for 8, actual RPE 6','100 קילו כפול 8, בפועל RPE 6',
+   '100 kg × 8, actual RIR 2','100 קילו ל-8, בפועל RIR 2']){
+   assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+  }
+ }
+});
 test('a personal report after a short count still requires rep mode and one unambiguous result',()=>{
  for(const text of ['100 kg for 8, I had two in reserve','100 קילו לשמונה, נשארו לי שתי חזרות ברזרבה']){
   assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:8}},text);

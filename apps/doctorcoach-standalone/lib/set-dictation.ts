@@ -46,7 +46,13 @@ const reportBreak=String.raw`(?:[,;]\s*|\.\s+|\s+)`;
 const pastReport=String.raw`(?:(?:and\s+)?(?:(?:it|that)\s+was|I\s+was\s+at|(?:(?:it|that)\s+)?felt\s+like)(?:\s+an)?|(?:ו(?:[-־]|\s+)?)?(?:זה\s+(?:היה|יצא)|הייתי\s+(?:ב|על)|(?:זה\s+)?הרגיש\s+כמו))\s+`;
 const afterSetReport=new RegExp('^'+reportBreak+pastReport+'$','iu');
 const startsWithRating=new RegExp('^(?:'+acronym+')','iu');
-const beforeReport=String.raw`(?=${reportBreak}(?:${englishReport}|${hebrewReport}|${pastReport}(?:${acronym})))`;
+// Keep the actual-effort cue intact when inferring reps. The Hebrew
+// article belongs to the label in reports like "בפועל ה-RPE היה 6".
+const actualCue=String.raw`(?:actual|ו?בפועל)\s+`;
+const actualLabel=String.raw`(?:ה[-־]?)?(?:${acronym})`;
+const afterActualCue=new RegExp('^'+reportBreak+actualCue+'$','iu');
+const startsWithActualLabel=new RegExp('^'+actualLabel,'iu');
+const beforeReport=String.raw`(?=${reportBreak}(?:${englishReport}|${hebrewReport}|${pastReport}(?:${acronym})|${actualCue}${actualLabel}))`;
 // In rep mode, infer "reps" after a mass only when a direct rating
 // or a personal report follows. Leave the entire report for validation.
 const shortPrefix=String.raw`(${mass})\s+(?:for\s+|ל(?:[-־]|\s+)?)(${num})`;
@@ -224,7 +230,9 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   // the verb elsewhere could hide an interrupted second report.
   const lift=i===0&&m.field==='weight'&&m.unit&&/^\s*(?:I\s+lifted|הרמתי)\s+$/iu.test(gap);
   const fullSet=afterCountedLoad||(previous==='amount'&&used[i-2]?.field==='weight'&&!!used[i-2].unit);
-  const reportedRating=fullSet&&m.field==='effort'&&!m.reservePhrase&&(afterSetReport.test(gap)||pausedRating.test(gap))&&startsWithRating.test(text.slice(m.start,m.end));
+  const reportedRating=fullSet&&m.field==='effort'&&!m.reservePhrase&&(
+   ((afterSetReport.test(gap)||pausedRating.test(gap))&&startsWithRating.test(text.slice(m.start,m.end)))||
+   (afterActualCue.test(gap)&&startsWithActualLabel.test(text.slice(m.start,m.end))));
   const connector=lift||reportedRating||reportedReserve||(previous==='weight'&&m.field==='amount'&&/^(?:[,;]\s*|\s+)(?:for|ל)\s+$/i.test(gap))||
    (previous==='amount'&&m.field==='weight'&&m.unit&&/^(?:[,;]\s*|\s+)(?:with|at|עם|ב)\s+$/i.test(gap))||
    (reserveAfterSet&&/^(?:[,;]\s*|\s+)with\s+$/i.test(gap))||
