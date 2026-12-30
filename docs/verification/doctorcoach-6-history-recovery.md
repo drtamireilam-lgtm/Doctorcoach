@@ -285,3 +285,15 @@ The first open row now checks a saved automatic weight in those cases. It preser
 Local Node simulation exercised the extracted row decision with the load calculation. Nine warning cases failed before the change and all 18 cases passed after it. Six Hebrew and English component tests use simulated React state to cover those combinations and explicit refresh. See the draft for results on the tested revision.
 
 For acceptance on physical iPhone and Android, repeat with a synthetic account, alternate two instances of the same exercise and disconnect after the correction has synced. Verify the warning beside the unchanged field, restore connectivity and check that only an explicit selection applies the revised estimate. No connected devices or dedicated external accounts were available. Isolated LAB remained at v190 (b21c4716) before the change. No merge or deployment.
+
+## 30 December 2026 · First workout target after clearing a personal plan goal
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/d0185a3b8c7a7056a8e1529a5665e856d00563c5) · [Draft and checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+On 89b964ce, clearing the common effort field in a personal plan saved a separate blank for each set. In a new workout the first target of 8 then applied only to set one. At 100 kg × 8 and actual RPE 6 the second set had no target in the offline view and no online estimate.
+
+Clearing the common field now removes the overrides. The editor sends an explicit null for a previously stored array because omission would keep the old values. An individual blank entered separately still takes precedence. Existing workouts, coached plans and stored arrays are unchanged. To reset a previously saved all-blank array, set a common goal, clear it and save the personal plan before starting a new workout.
+
+Local Node simulation used the editor update and submission expressions, plan parser, preview and queued projection with synthetic data. Six of 14 cases failed before the fix. All 14 passed afterwards across RPE and RIR, including resizing, re-entering a target and preserving individual blanks. Three regressions in set-line-completion.test.mjs cover simulated component input and the test database. Check the draft for CI results.
+
+For device acceptance, clear the common target, save, reopen and start a workout. Set target 8 and report the example above. Confirm 105 kg, then 97.5 kg after correcting actual RPE to 9. Repeat with a manual 101.25 kg and verify it stays selected. Disconnect on the first report and check the second target, then reconnect and verify one saved report. No physical iPhone, Android or dedicated external test accounts were available. Isolated LAB still served v190 (b21c4716) before the change. No merge or deployment.
