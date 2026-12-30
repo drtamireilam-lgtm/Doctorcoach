@@ -26,7 +26,7 @@ class WorkspaceRestricted extends ApiError {
   constructor(){super('אין הרשאה לבקשה זו.',403);}
 }
 const connectionLost=()=>new ApiError('אין חיבור לשרת. השינוי לא אושר; בדקו את החיבור ונסו שוב.', 0);
-async function trainingResponse<T>(url: string, method = 'GET', body?: unknown, timeoutMs=15000,expectedOwner?:string,readSignal?:AbortSignal) {
+async function trainingResponse<T>(url: string, method = 'GET', body?: unknown, timeoutMs=15000,expectedOwner?:string,readSignal?:AbortSignal,prior?:TrainingSession|null) {
   let response: Response;
   // The client uses its own localized 401 message. WebKit can buffer the
   // entire error body before exposing the status to Fetch.
@@ -57,16 +57,16 @@ async function trainingResponse<T>(url: string, method = 'GET', body?: unknown, 
   }) as ({ error?: string; session?: TrainingSession; code?: string } & T) | null;
   const failure=apiResponseFailure(response,json!==null);
   if(failure)throw new ApiError(failure.message,failure.status);
-  // A replay can accept either a successful PATCH or the newer session in a
-  // conflict. Check the totals before either can retire a device-only report.
+  // Both a successful PATCH and a conflict can retire a device-only report.
+  // Check the workout start even when the reply spans several revisions.
   if(url==='/api/training'&&(response.ok||response.status===409)&&
-     json?.session?.status==='active'&&!hasCountedRows(json.session))throw unconfirmedWorkout();
+     json?.session?.status==='active'&&!hasActiveWorkout(json.session,prior))throw unconfirmedWorkout();
   if (!response.ok || !json) throw new ApiError(json?.error ?? 'לא ניתן לטעון נתונים כרגע. נסו שוב.', response.status, json?.session,
     response.status===403&&json?.code==='workout_access_changed');
   return {value:json,owner:response.headers.get('X-DC-Training-Owner')};
 }
-async function request<T>(url:string,method='GET',body?:unknown,timeoutMs=15000,expectedOwner?:string):Promise<T>{
-  return (await trainingResponse<T>(url,method,body,timeoutMs,expectedOwner)).value;
+async function request<T>(url:string,method:string,body:unknown,expectedOwner?:string,prior?:TrainingSession|null):Promise<T>{
+  return (await trainingResponse<T>(url,method,body,undefined,expectedOwner,undefined,prior)).value;
 }
 // A PATCH can supersede an earlier successful read for this workout only.
 // The next verified bootstrap re-evaluates access before replaying local edits.
@@ -82,8 +82,14 @@ function workoutPaused(session:TrainingSession|null,access?:WorkoutAccess|null){
 const inactiveProgram='האימון אינו שייך למסלול או לתוכנית הפעילים. אפשר לסיים או לבטל אותו.';
 const unconfirmedWorkout=()=>new ApiError('לא התקבל אישור לעדכון האימון. רעננו ובדקו לפני ניסיון נוסף.',502);
 const accountChanged=()=>new ApiError('לא ניתן לאמת את חשבון האימון. התחברו מחדש.',401);
-function hasCountedRows(session:TrainingSession,prior?:TrainingSession|null){
- return hasWorkoutRows(session,prior)&&session.completedSets===completion(session.items)&&
+// A live workout keeps its original start time and pain score across edits.
+// A different baseline can incorrectly release a hold on automatic loads.
+function hasActiveWorkout(session:TrainingSession,prior?:TrainingSession|null){
+ return session?.status==='active'&&session.retrospective==null&&session.finishedAt===null&&
+  session.after===null&&isScore(session.before)&&typeof session.startedAt==='string'&&
+  Number.isFinite(Date.parse(session.startedAt))&&
+  (!prior||session.before===prior.before&&session.startedAt===prior.startedAt)&&
+  hasWorkoutRows(session,prior)&&session.completedSets===completion(session.items)&&
   session.plannedSets===session.items.reduce((total,item)=>total+(item.cardio?0:item.sets),0);
 }
 function verifiedTraining(data:TrainingBootstrap):TrainingBootstrap{
@@ -428,7 +434,7 @@ export function useTraining() {
       if(check&&check.attempt.ownerId===rawFeed.ownerId&&check.prior!==previous&&
          historyFinish(rawFeed,check.prior)===false)throw unconfirmedWorkout();
       const prior=previous?.id===rawFeed.active?.id?previous:null;
-      if(rawFeed.active&&(!hasCountedRows(rawFeed.active,prior)||rawFeed.active.status!=='active'))throw unconfirmedWorkout();
+      if(rawFeed.active&&!hasActiveWorkout(rawFeed.active,prior))throw unconfirmedWorkout();
       let t=rawFeed;
       let storageReadFailed=false;
       let verifiedAccess:WorkoutAccess=p.access;
@@ -462,7 +468,7 @@ export function useTraining() {
               }
               if(sequence!==refreshSequence.current)throw new Error('Workout refresh superseded');
               beforeWrite=reconnectCount.current;
-              try{return (await request<{session:TrainingSession}>('/api/training','PATCH',payload,undefined,owner)).session;}
+              try{return (await request<{session:TrainingSession}>('/api/training','PATCH',payload,owner,confirmed)).session;}
               catch(error){
                 // A pre-reload write can commit after bootstrap. Let reconciliation
                 // verify the exact queued snapshot before acknowledging this revision.
@@ -718,7 +724,7 @@ export function useTraining() {
     } finally { lock.current = false; setBusy(false); }
   }
   function write<T>(url:string,method:'POST'|'PUT'|'PATCH'|'DELETE',body:unknown){
-    return request<T>(url,method,body,undefined,feed.ownerId);
+    return request<T>(url,method,body,feed.ownerId,url==='/api/training'?currentServer.current.session:null);
   }
   const saveWorkoutPreference=async(mode:WorkoutChoiceMode)=>mutate(async()=>{
     const result=await write<{workoutPreference:WorkoutPreference}>('/api/program','PATCH',{mode,version:workoutPreference.version});
