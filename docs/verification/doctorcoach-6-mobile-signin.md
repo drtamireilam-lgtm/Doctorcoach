@@ -112,3 +112,15 @@ On [ccb863bf](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/ccb863bff7
 All eight new HE/EN tests failed on the parent and passed after the fix. All 404 local account UI tests passed. The new cases cover refusal during send, refusal during verification, a transient failure and a delayed response for a different account. They check a single send and verify, the original challenge, marker cleanup, session notification and return to the program. Run `node --test --test-name-pattern='mobile email sign-in' tests/standalone-account-ui.test.mjs` from the standalone app.
 
 These are V8 simulations with fictional data, DOM, storage, history and HTTP fixtures. See [draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158) for CI. Native history restrictions and recovery after OS eviction still need physical iPhone and Android devices and a matching build. Real email delivery and external provider sign-in require dedicated test accounts. Isolated LAB remained at v190.
+
+## 31 December 2026 · Email code entry with a restricted performance clock
+
+[Fix 0c5fbf3d](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/0c5fbf3d2bc09dd29b44cc352d75841cda48db3a) on [cef877c6](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/cef877c6d97391b30122f9e99db8e4be98f7c158) · [Hosted results](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+In the simulated sign-in page, a missing or throwing performance.now stopped startup while controls were being updated. A non-finite value broke the resend countdown. Denying access after a code was already pending also broke the timer. These failures occurred with fictional accounts and injected timing restrictions.
+
+The resend timer now adds elapsed intervals. It uses monotonic samples when possible and a nonnegative wall-clock interval when either sample is missing or invalid. This avoids comparing timestamps from different clocks and counting a pause twice on recovery. Changes to device time can still affect the displayed wait during fallback. Server enforcement is unchanged.
+
+All eight new HE/EN cases failed on the parent. All 412 local account UI tests passed on Node 24.24.0. With a 12.5 second server delay, the button stayed disabled at 12,499 ms, one resend used the pending challenge, and one verification used the replacement challenge and returned to the program. Run `node --test --test-name-pattern='mobile email resend clock' tests/standalone-account-ui.test.mjs` from the standalone app.
+
+These tests execute the generated script with simulated DOM, clocks and HTTP. No physical iPhone or Android, restricted native webview, real email delivery or external sign-in provider was available. Check with dedicated accounts on an approved matching build. Isolated LAB remained at v190.
