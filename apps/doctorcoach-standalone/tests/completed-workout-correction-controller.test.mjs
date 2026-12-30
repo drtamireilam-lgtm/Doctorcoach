@@ -13,7 +13,7 @@ function fixture(receipt=saved=>saved,responseStatus=200){
  const states=[],exports={};let cursor=0,fail=false,calls=0;
  const item={...defaultPrescription('goblet'),sets:1,occurrenceId:'slot',name:'Synthetic',results:[{done:true,amount:8,weight:20,actualRpe:7}]};
  const historical={id:'past',status:'completed',version:3,items:[item],startedAt:'2026-11-01T10:00:00Z',finishedAt:'2026-11-01T11:00:00Z',plannedSets:1,completedSets:1,before:0,after:0};
- const active={...historical,items:[structuredClone(item)],plannedSets:1,id:'ongoing',status:'active',finishedAt:null};
+ const active={...historical,items:[structuredClone(item)],plannedSets:1,id:'ongoing',status:'active',finishedAt:null,after:null};
  const modules={'../lib/workout-sync':workoutSync,'../lib/completed-workout-corrections':corrections,'react':{useState(v){const i=cursor++;if(!(i in states))states[i]=typeof v==='function'?v():v;return [states[i],v=>{states[i]=typeof v==='function'?v(states[i]):v;}];},useRef(v){const i=cursor++;return states[i]??(states[i]={current:v});},useCallback:fn=>fn,useEffect:()=>{}},'../lib/api-response':responseHelpers,'../lib/workout-context':{followupDay},'../lib/training':{completion,isScore,workCompletion:items=>items.reduce((n,i)=>n+i.results.filter(s=>s.done).length,0)}};
  const fetch=async(url,options)=>{let body;
   if(url==='/api/training/bootstrap')body={program:{split:null,items:[],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},feed:{ownerId:'synthetic',active,history:[historical],stats:{total:1,week:1,sets:1}},logs:[],favorites:[]};
