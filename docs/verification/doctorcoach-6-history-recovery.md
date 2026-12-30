@@ -379,3 +379,13 @@ Every server edit advances the revision. The controller now compares reports wit
 All five negative tests failed on the parent and passed after the change with the local Node 24 controller harness and synthetic responses. The newer revision control passed. CI runs the same cases against the repository test store. The comparison needs an existing confirmed snapshot. A cold start cannot infer omitted optional scores from a revision alone.
 
 LAB remained v190. Physical iPhone and Android recovery still needs devices, test accounts and an approved matching build. Repeat the offline correction after backgrounding the app and confirm a single saved edit, the manual next weight and the pain hold. No live account, microphone or external provider was used.
+
+## 30 December 2026 · A disputed offline set after another device finishes
+
+[Fix f69db23b](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/f69db23b8832177ce5080635c99357bf5ffd1421) on [8316f167](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/8316f167d4f0ecf3c3795c1a064d310cbdbfa7b5) · [Hosted results](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+A synthetic device queued 96.375 kg × 8, target RPE 8, actual 6 and pain 2. A completed workout conflicted with that report. A later history response matched the offline copy but still carried the same revision as the conflicting finish. In all four reproductions the old controller removed the queued set. The variants changed actual effort, manual weight, pain or target effort. This reproduces a client failure under contradictory responses. It does not show that the live server sent those responses.
+
+The mounted controller remembers a complete history receipt while the account has an unresolved report for that workout. It excludes contradictory copies of that revision from both display and acknowledgement. Other workouts can still sync. Two contradictory reads kept the exact device revision. A matching newer history revision cleared the queue without a write to the completed workout. In the manual weight case another active workout synced exactly once.
+
+All four regression cases, six active reconnect controls and 111 queue tests passed locally on Node 24 with a synthetic controller harness. The comparison needs a previous receipt in the same mounted account. A fresh tab cannot compare two responses seen in different tabs. Physical iPhone and Android recovery still needs an approved matching build and test devices. Check backgrounding and reconnect after a second device finishes, including a manual load and correction. No live accounts or providers were used. Isolated LAB remained at v190.
