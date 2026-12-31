@@ -2811,3 +2811,61 @@ for(const english of [false,true])for(const restriction of ['read','write','igno
   assert.deepEqual(page.calls,[['/auth/providers',{}],['/auth/status',{}]]);
  });
 }
+
+for(const english of [false,true])for(const action of ['verify','provider','switch'])for(const back of [false,true]){
+ test('mobile sign-in during delayed lease release '+action+' Back='+back+' '+(english?'EN':'HE'),async()=>{
+  const storage=new Map(),events={},signals=[],email='first@example.test',url='https://auth.example.test/authorize';
+  let active,hold=false,finish;
+  const globals={
+   crypto:globalThis.crypto,
+   addEventListener(name,fn){events[name]=fn;},
+   sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+   BroadcastChannel:class{postMessage(value){signals.push(value);}close(){}},
+   indexedDB:{open(){
+    const req={result:{version:1,close(){},transaction(){
+     const read={result:active},store={get:()=>read,put(value){active=value;},delete(){active=undefined;}};
+     const tx={objectStore:()=>store};
+     queueMicrotask(()=>{
+      read.onsuccess();
+      if(hold&&read.result)finish=()=>tx.oncomplete();
+      else tx.oncomplete();
+     });
+     return tx;
+    }}};
+    queueMicrotask(()=>req.onsuccess());
+    return req;
+   }}
+  };
+  const page=await ui({english,globals,isolatedStaging:true,responses:{
+   '/auth/status':action==='switch'?{authenticated:true,linked:false,email,registrationContext:'current'}:{status:401},
+   '/auth/providers':{google:true,apple:false},'/auth/oauth/start':{url},
+   '/auth/send':{sent:true,challengeContext:'mine',resumeId:'a'.repeat(64)},
+   '/auth/verify':{authenticated:true,linked:true,email},'/auth/logout':{signedOut:true}
+  }});
+  if(action==='verify'){
+   page.nodes.get('email-form').fields.email.value=email;
+   await page.event('email-form','submit');
+   page.nodes.get('code-form').fields.code.value='001234';
+  }
+  hold=true;
+  if(action==='verify')await page.event('code-form','submit');
+  else await page.event(action==='switch'?'account-signout':'oauth-google');
+  const path={verify:'/auth/verify',provider:'/auth/oauth/start',switch:'/auth/logout'}[action];
+  assert.equal(page.calls.at(-1)[0],path);
+  assert.equal(typeof finish,'function');
+  assert.deepEqual(page.redirects,[]);
+  const count=page.calls.length,marker='b'.repeat(64),key='dc-email-resume-v1';
+  const fresh='/auth/signin?lang='+(english?'en':'he')+'&return_to=%2F%23program&fresh=1';
+  if(back){
+   events.pagehide({persisted:true});
+   // A newer page in this tab requested a different code before Back.
+   storage.set(key,marker);
+   events.pageshow({persisted:true});
+  }
+  finish();await flush();
+  assert.equal(storage.get(key),back?marker:undefined);
+  assert.deepEqual(page.redirects,[back?fresh+'&entry=1':{verify:'/#program',provider:url,switch:fresh}[action]]);
+  assert.equal(page.calls.length,count);
+  assert.deepEqual(signals,{verify:['session-changed'],provider:[],switch:['signed-out']}[action]);
+ });
+}

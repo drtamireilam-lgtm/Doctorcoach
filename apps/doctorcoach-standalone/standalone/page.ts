@@ -584,7 +584,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   if(!receipt)return;
   challengeContext='';
   el('code-form').querySelector('[name=code]').value='';
-  await release?.();await changedAccount(receipt,'authenticated');
+  await changedAccount(receipt,'authenticated',release);
  }));
  el('resend')?.addEventListener('click',()=>{if(resendClock()>=resendAt)void cookieWork(send);});
  async function loadProviders(){
@@ -620,7 +620,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
     if(destination.protocol!=='https:')throw new Error('Invalid sign-in destination');
     try{sessionStorage.setItem('${oauthLanguageKey}','${lang}');}catch{/* Optional preference. */}
     await release?.();
-    location.assign(destination.href);
+    if(!retired)location.assign(destination.href);
    }catch(error){
     status.textContent=error.status===429?labels.limited:error.status===503?labels.unavailable:oauthLabels.failed;
     status.scrollIntoView({block:'nearest'});
@@ -802,10 +802,14 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  el('link-form')?.addEventListener('submit',e=>{e.preventDefault();if(!e.target.elements.namedItem('confirmed').checked||!incoming)return;void work(async()=>{await changedAccount(await call('/auth/link',{proof:incoming,confirmed:true}),'linked');incoming='';});});
  // An accepted code replaces the session even when linking is still pending.
  // Ordinary startup reads never signal a change.
- async function changedAccount(receipt,field){
+ async function changedAccount(receipt,field,release){
   if(receipt?.[field]!==true)throw new Error('Account change not confirmed');
   if(field==='authenticated'){rememberRequest();setRecovery(false);}
   notifySessionChange('${sessionChangedSignal}');
+  // Finish this tab's marker cleanup and signal the confirmed change
+  // before yielding. A later page may own a different code by the
+  // time IndexedDB finishes releasing the lease. account checks retired.
+  if(release)await release();
   await account(receipt);
  }
  ${sessionNotifier}
@@ -840,7 +844,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   notifySessionChange('${signoutSignal}');
   incoming='';
   await release?.();
-  location.assign(switchEmail||revokeOnly?destination+'&fresh=1':destination);
+  if(!retired)location.assign(switchEmail||revokeOnly?destination+'&fresh=1':destination);
  }
  el('account-signout')?.addEventListener('click',()=>void cookieWork(release=>logout({release,switchEmail:true})));
  // A failed lease lookup never authorizes cookie writes or an automatic retry.
