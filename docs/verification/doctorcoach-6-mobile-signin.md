@@ -202,3 +202,15 @@ A reconstructed account panel could erase a later email request in the same tab.
 On 4c0b0f25 eight HE/EN cases failed, covering expiry, replacement, a failed check followed by a local restart, and expiry on retry. Both valid-panel controls passed. All 495 account UI tests passed after the fix with Node 24.24.0 and simulated navigation. The Chromium fixture adds real Back and Forward transitions with synthetic HTTP responses and both normal and unavailable navigation timing.
 
 For physical acceptance, use two synthetic visits in the same tab on an approved matching build. Let the first registration session expire, request a code on the second visit, return to the first panel, choose email entry, and move forward. Verify that only the second visit resumes its own challenge without a resend, verification, or redirect. Repeat in both languages. Physical Safari on iPhone, Chrome on Android and actual mail delivery remain open pending devices and dedicated test accounts. Isolated LAB remains v190 (b21c4716).
+
+## 31 December 2026 | Back to a provider error retained in history
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/0705e1da1b878758ed5288ad40112559e8621179) · [Parent](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/f6f9beac913a73e8286efb3eb291f6f4ff2f9683) · [Candidate checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+If the browser rejected a history update, a canceled or failed sign-in could leave oauth_error on an older URL. After requesting an email code on a later visit in the same tab, Back to the old URL could look up the later request and present its code form. A missing-state callback could instead consume the later English preference and redirect the Hebrew page. No code was submitted automatically.
+
+A reconstructed provider error now requires a matching history tag to resume an email request. Otherwise the older page offers email entry, keeps the notice in the current language and leaves the later request and language preference alone. Forward can recover the matching challenge with an empty code field. Ordinary provider returns retain the existing recovery path.
+
+All 18 new HE/EN simulations failed on the parent. After the fix, node --test tests/standalone-account-ui.test.mjs passed all 513 tests on Node 24.24.0, including modern, legacy and unavailable navigation timing. The Chromium fixture in scripts/oauth-browser-smoke.mjs adds real Back and Forward actions with blocked history writes, unavailable timing and synthetic HTTP responses. The local Chromium launcher lacked its executable, so browser verification runs in CI.
+
+Isolated LAB remains v190 (b21c4716). On an approved matching build repeat with dedicated test accounts in physical iPhone Safari and Android Chrome after canceling a provider flow. Verify no pending-code lookup on the unrelated page, the correct language and an empty code field on Forward. Devices, real email delivery and actual Google/Apple sessions remain unverified.
