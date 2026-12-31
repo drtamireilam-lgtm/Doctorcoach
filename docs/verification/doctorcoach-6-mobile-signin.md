@@ -180,3 +180,15 @@ On [84727a30](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/84727a3076
 All 12 new regression cases failed on the previous tip. All 467 sign-in UI tests passed locally on Node 24.24.0 after the fix. Run `node --test tests/standalone-account-ui.test.mjs` in the standalone directory. The cases simulate persisted page transitions in Hebrew and English with synthetic email, code, storage and server responses, including an expired result delivered late. They check for no replay, empty digits and verification against the rechecked challenge only after explicit submission.
 
 Isolated LAB remains v190 (b21c4716). On an approved matching build, use dedicated test accounts to revisit the page while the code check is pending and verify the same behavior on iPhone and Android. Physical browser cache behavior and email delivery remain unverified because no devices or external test accounts were available. No merge or deployment.
+
+## 31 December 2026 · Back after an offline email code check
+
+[Previous candidate](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/75279b56703112139172f3b18649727211c4e794) · [Fix](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/e69ad3162e20adfca994e0158a4fc53204778dcb) · [Checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+If the pending code check had already failed offline, returning from another page discarded the retry and restart buttons. The previous fix handled navigation during a read. After a failure, the screen now keeps both choices and localized feedback for the same request without making another call. Retry requires an explicit tap. Returning to email entry clears the old request only when it is still current.
+
+An earlier form could also read or discard a newer marker on retry. The page checks ownership before retry and when the reply or error arrives. A replaced marker stays available to the newer form. The older page opens a blank email form without a send, verification or shared session lookup.
+
+Run `node --test tests/standalone-account-ui.test.mjs` from the standalone directory. Eight of the first 12 HE/EN cases failed on 75279b56. Four controls for removed or replaced markers passed. Six additional cases with a replacement during retry failed before the response guard. All 485 account UI tests passed after both changes on Node 24.24.0.
+
+These tests simulate network failures, persisted page transitions and tab storage with synthetic data. On an approved matching build, interrupt recovery after receiving a test code, wait for the failure, leave and return, then reconnect. Confirm that retry recovers the same request with empty digits and that restart returns to email entry. Physical Safari on iPhone, Chrome on Android and actual email delivery remain open because devices and dedicated provider accounts were unavailable. Isolated LAB remains v190 (b21c4716). No merge or deployment.
