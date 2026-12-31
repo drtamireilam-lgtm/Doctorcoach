@@ -457,3 +457,15 @@ Check the cancellation against the confirmed start, baseline, chronological end,
 31 of 42 new cases failed on the parent. All 42 passed after the fix, including cancel before any sets, valid cancellation after intervening changes, no duplicate writes and recovery on the next verified read. Local Node 24.24.0 controller and sync checks passed 168/168 with synthetic HTTP, storage and workout data. Run `node --test --test-name-pattern='cancellation receipt|checks cancellation' tests/smart-sync-16-controller.test.mjs` in the standalone app. See the draft for hosted CI and browser scope.
 
 Isolated LAB v190 at 100% (b21c4716) remains unchanged. Physical iPhone and Android recovery, real network interruptions and provider sign-in require devices, dedicated test accounts and an approved matching build. No merge or deployment.
+
+## 31 December 2026 · Retried starts after completion
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/f9e7ce0ff04d777c11245327927efe29229cb512) · [Draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158) · [Acceptance checklist](2026-12-06-final-launch-readiness.md)
+
+On df0c2fb5, capture a start retry, refresh after the session finishes elsewhere, then return a conflicting success for that request ID. The displayed actual RPE changed from 6 to 9 at target 8 without a revision change. Another reply silently replaced the manual 96.375 kg selection with an automatic one. With no visible prior workout, a response containing no completed sets could increase the totals. These were synthetic HTTP responses. No live incident or server-side data change was observed.
+
+The start handler now checks a live finish even without an active workout. It shares the visible history with the current account snapshot, so an earlier callback checks the latest confirmed summary, sets and follow-up. A repeated revision must agree. A newer correction can update the set while preserving the original summary. Cancelled replies cannot supersede a visible completion. Without a retained snapshot, the client can check structure but cannot compare earlier values.
+
+12 of 14 new cases failed on the parent. All 14 passed after the change, including an exact retry and a newer correction followed by a contradictory repeat. Local Node 24.24.0 controller and sync checks passed 193/193 with simulated transport and storage. Run `node --test --test-name-pattern='verified start retry|replaying a workout start' tests/smart-sync-16-controller.test.mjs` in the standalone app. See the draft for hosted checks.
+
+Isolated LAB v190 (b21c4716) remains at 100%. Physical iPhone and Android recovery over real network interruptions and provider sign-in still need devices, dedicated test accounts and an approved matching build. No merge or deployment.
