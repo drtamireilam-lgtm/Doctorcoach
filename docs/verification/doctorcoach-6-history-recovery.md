@@ -421,3 +421,15 @@ With one manual set pending, a simulated transport or response reader ignored ab
 All 37 local checks passed with simulated HTTP and storage on Node 24.24.0. The four regressions cover a stuck fetch, stalled JSON, a stalled 403 body and partial results from another account. No write occurred before a fresh authorized read. The pending 96.375 kg manual set at RPE 6 then replayed once, and the late result did not replace it. The Chromium scenario holds a successful GET open across a simulated page restore and requires a new 401 check before releasing the stale response.
 
 Cloudflare still reported isolated LAB v190 (b21c4716). Browser events and fake timers do not establish device behavior. Physical iPhone and Android network switching and app restoration require dedicated test accounts and a matching approved LAB build. No live provider session, merge or deployment.
+
+## 31 December 2026 · Switching accounts during a broken workout read
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/33fe341f5e15726444cbc2c374e925ce1834a0e6) · [Parent](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/ab362b874baa2296e9fbd55b76bf896077b6be1f) · [Candidate checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+A synthetic split read returned another account's program header before its body disconnected. The other reads failed offline. On ab362b87 the client kept the original workout open, even though the server had identified another owner. This reproduces a client isolation failure in simulation. No observation involved real users.
+
+The client now checks the owner on interrupted reads and verifies the feed against any supplied header on complete reads. Bootstrap and training feed GETs now send the same authenticated owner marker as program, favorites and logs. Private no-store and server timing are preserved. A complete consistent account switch still works. Older servers without a feed header remain compatible. A disconnect before any identity arrives cannot establish an account change.
+
+Five of eight local cases failed on the parent with simulated responses, including the program path and injected feed headers. All three same-owner controls passed. All 45 local controller checks passed after the change on Node 24.24.0 with synthetic HTTP and storage. The eight new cases also passed with the private response helper. A changed owner cleared the view without writing or deleting the local queue. A fresh read as the original owner replayed the manual 96.375 kg set at RPE 6 once. The Chromium scenario breaks a simulated response stream with two sets in browser storage and checks both visibility and ownership.
+
+Isolated LAB remains v190 (b21c4716). For device acceptance use two dedicated synthetic accounts on the same iPhone and Android browser, interrupt the response after headers and confirm logout of the workout view, then verify the original owner's pending sets and history after reconnect. Physical devices, real provider sessions and an approved matching deployment were unavailable.
