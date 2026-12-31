@@ -106,7 +106,10 @@ function calendarErrorCode(error:unknown){const status=error instanceof Training
 export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:typeof fetch=fetch){
  // LAB may authorize OAuth with an empty allowlist; no existing appointment can reach Google.
  const allowed=(id:string)=>!config.labTestOnly||!!config.labAppointmentId&&id===config.labAppointmentId;
- const pendingCondition="(desired_version>synced_version OR last_error<>'' OR last_synced_at IS NULL OR (operation='upsert' AND event_id IS NULL))";
+ // A recheck can outlive its lease or stop before recording an outcome.
+ // Keep the earlier receipt for history, but exclude it from current
+ // confirmation until a worker verifies the event under a valid lease.
+ const pendingCondition="(desired_version>synced_version OR last_error<>'' OR last_error_code='verifying' OR NULLIF(last_synced_at,'') IS NULL OR (operation='upsert' AND NULLIF(event_id,'') IS NULL))";
  const pendingScope=config.labTestOnly?' AND appointment_id=?':'';
  const pendingArgs=config.labTestOnly?[config.labAppointmentId??'']:[];
  const get=()=>db.prepare("SELECT * FROM google_calendar_connection WHERE id='tamir'").first<Connection>();
@@ -129,8 +132,16 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
       WHERE excluded.desired_version>google_calendar_sync.desired_version`).bind(clock()).run();
   },
   async disconnect(user:StaffIdentity|null){requireCalendarOwner(user,config);const done=await db.prepare("UPDATE google_calendar_connection SET enabled=0,refresh_cipher=NULL,revision=revision+1,last_error='',updated_at=? WHERE id='tamir' AND owner_id=? AND (lease_until IS NULL OR lease_until<?) RETURNING revision").bind(clock(),user.userId,clock()).first();if(!done)throw new TrainingError('סנכרון מתבצע כרגע. נסו שוב בעוד רגע.',409);await db.prepare('DELETE FROM google_calendar_states WHERE user_id=?').bind(user.userId).run();},
-  async details(ids:string[]){if(!ids.length)return {};const rows=await db.prepare('SELECT appointment_id,event_id,last_attempt_at,last_synced_at,last_error_code,last_error,time_zone FROM google_calendar_sync WHERE appointment_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids.slice(0,100))).all();return Object.fromEntries(rows.results.map(r=>[r.appointment_id,{eventId:r.event_id,lastAttempt:r.last_attempt_at,lastSynced:r.last_synced_at,errorCode:r.last_error_code,error:r.last_error,timeZone:r.time_zone}]));},
-  async statuses(ids:string[]){if(!ids.length)return {};const c=await get();const rows=await db.prepare('SELECT appointment_id,desired_version,synced_version,event_id,operation,last_synced_at,last_error FROM google_calendar_sync WHERE appointment_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids.slice(0,100))).all<{appointment_id:string;desired_version:number;synced_version:number;event_id:string|null;operation:string;last_synced_at:string|null;last_error:string}>();return Object.fromEntries(rows.results.map(r=>[r.appointment_id,!allowed(r.appointment_id)||!calendarReady(config)||!c?.enabled||!c.refresh_cipher?'disabled':r.last_error?'error':r.desired_version<=r.synced_version&&r.last_synced_at&&(r.operation==='delete'||r.event_id)?'synced':'pending']));},
+  async details(ids:string[]){if(!ids.length)return {};const rows=await db.prepare('SELECT appointment_id,event_id,last_attempt_at,last_synced_at,last_error_code,last_error,time_zone FROM google_calendar_sync WHERE appointment_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids.slice(0,100))).all();return Object.fromEntries(rows.results.map(r=>[r.appointment_id,{eventId:r.event_id,lastAttempt:r.last_attempt_at,lastSynced:r.last_synced_at,errorCode:r.last_error_code==='verifying'?'':r.last_error_code,error:r.last_error,timeZone:r.time_zone}]));},
+  async statuses(ids:string[]){
+   if(!ids.length)return {};
+   const c=await get();
+   const rows=await db.prepare('SELECT appointment_id,last_error,'+pendingCondition+' AS pending FROM google_calendar_sync WHERE appointment_id IN (SELECT value FROM json_each(?))')
+    .bind(JSON.stringify(ids.slice(0,100))).all<{appointment_id:string;last_error:string;pending:number}>();
+   return Object.fromEntries(rows.results.map(r=>[r.appointment_id,
+    !allowed(r.appointment_id)||!calendarReady(config)||!c?.enabled||!c.refresh_cipher?'disabled':
+    r.last_error?'error':r.pending?'pending':'synced']));
+  },
   async pendingIds(){return (await db.prepare("SELECT appointment_id FROM google_calendar_sync WHERE "+pendingCondition+pendingScope+" ORDER BY COALESCE(last_attempt_at,''),updated_at,appointment_id LIMIT 3").bind(...pendingArgs).all<{appointment_id:string}>()).results.map(r=>r.appointment_id);},
   async sync(id:string,authorize?:()=>Promise<void>,verify=false){if(!allowed(id)||!config.clientId||!config.ownerEmail||!config.encryptionKey)return {status:'disabled'};configured(config);const l=await lock();if(!l){const c=await get();return {status:c?.enabled&&c.refresh_cipher?'pending':'disabled'};}
     // A replacement worker can be processing the very same booking version.
@@ -138,9 +149,14 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
     const lease="id='tamir' AND enabled=1 AND revision=? AND lease_id=? AND lease_until>?";
     const ownsLease='EXISTS(SELECT 1 FROM google_calendar_connection WHERE '+lease+')';
     const leaseArgs=()=>[l.row.revision,l.id,clock()] as const;
-    let task:Sync|null=null;try{await authorize?.();task=await db.prepare("SELECT * FROM google_calendar_sync WHERE appointment_id=? AND (desired_version>synced_version OR last_error<>'' OR last_synced_at IS NULL OR (operation='upsert' AND event_id IS NULL) OR ?=1)").bind(id,verify?1:0).first<Sync>();if(!task)return {status:'unchanged'};const a=await db.prepare('SELECT id,provider,client_name AS clientName,service_id AS serviceId,state,starts_at AS startsAt,ends_at AS endsAt,meeting_url AS meetingUrl FROM care_appointments WHERE id=?').bind(id).first<CalendarAppointment>();if(task.operation==='upsert'&&(!a||a.provider!=='tamir'))throw new TrainingError('פרטי התור השתנו. נדרש רענון.',409);
+    let task:Sync|null=null;try{await authorize?.();task=await db.prepare("SELECT * FROM google_calendar_sync WHERE appointment_id=? AND ("+pendingCondition+" OR ?=1)").bind(id,verify?1:0).first<Sync>();if(!task)return {status:'unchanged'};const a=await db.prepare('SELECT id,provider,client_name AS clientName,service_id AS serviceId,state,starts_at AS startsAt,ends_at AS endsAt,meeting_url AS meetingUrl FROM care_appointments WHERE id=?').bind(id).first<CalendarAppointment>();if(task.operation==='upsert'&&(!a||a.provider!=='tamir'))throw new TrainingError('פרטי התור השתנו. נדרש רענון.',409);
     const {desired_version:version,operation}=task;
-    const attempted=await db.prepare("UPDATE google_calendar_sync SET last_attempt_at=?,last_error_code='' WHERE appointment_id=? AND desired_version=? AND operation=? AND "+ownsLease+" RETURNING appointment_id")
+    // Only a forced check can select a confirmed row. Retrying pending
+    // work must keep its marker or previous error until the result is known.
+    const attempted=await db.prepare(`UPDATE google_calendar_sync SET last_attempt_at=?,
+      last_error_code=CASE WHEN NOT ${pendingCondition} THEN 'verifying'
+        WHEN last_error<>'' OR last_error_code='verifying' THEN last_error_code ELSE '' END
+      WHERE appointment_id=? AND desired_version=? AND operation=? AND ${ownsLease} RETURNING appointment_id`)
      .bind(clock(),id,version,operation,...leaseArgs()).first();
     if(!attempted)return {status:'pending'};
     const secret=await openCalendar(l.row.client_secret_cipher,config.encryptionKey!,purpose('client-secret'));const refresh=await openCalendar(l.row.refresh_cipher!,config.encryptionKey!,purpose('refresh'));const refreshAccess=()=>token({client_id:config.clientId!,client_secret:secret,grant_type:'refresh_token',refresh_token:refresh});let t=await refreshAccess(),refreshed=false;const headers={Authorization:'Bearer '+t.access_token,'Content-Type':'application/json'};
@@ -157,7 +173,7 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
      if(!guard)throw new TrainingError('חיבור היומן השתנה במהלך הסנכרון.',409);
      if(!guard.current_task)throw new TrainingError('פרטי התור השתנו במהלך הסנכרון.',409);
     };
-    const google=async(url:string,init:RequestInit={})=>{await checkMutation(init);let r=await request(url,{...init,headers:{...headers,...init.headers}});if(r.status===401&&!refreshed){refreshed=true;t=await refreshAccess();headers.Authorization='Bearer '+t.access_token;await checkMutation(init);r=await request(url,{...init,headers:{...headers,...init.headers,Authorization:headers.Authorization}});}return r;};const eventId=task.event_id??await calendarEventId(id);const root='https://www.googleapis.com/calendar/v3/calendars/'+encodeURIComponent(config.calendarId??'primary')+'/events';const url=root+'/'+eventId;const found=await google(url+'?fields='+calendarIdentityFields+',etag,start,end'+(operation==='upsert'?',reminders':''));
+    const google=async(url:string,init:RequestInit={})=>{await checkMutation(init);let r=await request(url,{...init,headers:{...headers,...init.headers}});if(r.status===401&&!refreshed){refreshed=true;t=await refreshAccess();headers.Authorization='Bearer '+t.access_token;await checkMutation(init);r=await request(url,{...init,headers:{...headers,...init.headers,Authorization:headers.Authorization}});}return r;};const eventId=task.event_id||await calendarEventId(id);const root='https://www.googleapis.com/calendar/v3/calendars/'+encodeURIComponent(config.calendarId??'primary')+'/events';const url=root+'/'+eventId;const found=await google(url+'?fields='+calendarIdentityFields+',etag,start,end'+(operation==='upsert'?',reminders':''));
     if(found.ok)requireNoGuests(found.json,409);
     if(found.ok&&!calendarIdentityMatches(found.json,eventId,id,operation==='delete'))throw new TrainingError('האירוע ביומן אינו תואם לתור. נדרשת בדיקה ידנית.',409);
     if(!found.ok&&![404,410].includes(found.status))throw calendarProviderError(found.status);

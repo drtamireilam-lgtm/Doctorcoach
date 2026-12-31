@@ -824,3 +824,60 @@ for(const disconnect of [false,true]){
   assert.equal(g.events.size,2);
  });
 }
+
+for(const operation of ['upsert','delete'])for(const phase of ['lookup','readback']){
+ test('interrupted Calendar recheck stays queued after lease expiry at '+phase+' for '+operation,async t=>{
+  const p=platform(t),{s,g}=await linked(p),a=await scheduled(p),id=await calendarEventId(a.id);
+  assert.equal((await s.sync(a.id)).status,'synced');
+  const event=g.events.get(id);
+  if(operation==='delete'){
+   await p.appointments.update(doctor,{action:'cancel',id:a.id,version:a.version});
+   assert.equal((await s.sync(a.id)).status,'synced');
+   g.events.set(id,event);
+  }else event.start.dateTime=new Date(Date.parse(a.startsAt)+3600000).toISOString();
+  const previous=(await s.details([a.id]))[a.id].lastSynced;
+  assert.ok(previous);
+  // A prior receipt exists. Lose ownership during a forced check with
+  // no replacement worker to mark success or failure.
+  const interrupted=googleCalendarStore(p.db,config,async(url,init)=>{
+   const response=await g.f(url,init);
+   if(url.includes('/events/')&&(init.method??'GET')==='GET'&&
+      new URL(url).searchParams.get('fields').includes('etag')===(phase==='lookup')){
+    p.sql.prepare("UPDATE google_calendar_connection SET lease_until='2000-01-01T00:00:00.000Z'").run();
+   }
+   return response;
+  });
+  assert.equal((await interrupted.sync(a.id,undefined,true)).status,'pending');
+  assert.equal((await s.statuses([a.id]))[a.id],'pending');
+  assert.equal((await s.status(doctor)).pending,1);
+  assert.deepEqual(await s.pendingIds(),[a.id]);
+  const details=(await s.details([a.id]))[a.id];
+  assert.deepEqual([details.lastSynced,details.errorCode,details.error],[previous,'','']);
+  // Another interrupted attempt must not clear the pending state.
+  assert.equal((await interrupted.sync(a.id)).status,'pending');
+  assert.deepEqual(await s.pendingIds(),[a.id]);
+  assert.equal((await s.sync(a.id)).status,'synced');
+  assert.deepEqual(await s.pendingIds(),[]);
+  assert.equal((await s.statuses([a.id]))[a.id],'synced');
+  assert.equal((await s.sync(a.id)).status,'unchanged');
+  assert.equal(g.events.size,operation==='delete'?0:1);
+  if(operation==='upsert')assert.equal(g.events.get(id).start.dateTime,a.startsAt);
+  assert.equal(g.calls.filter(c=>c.method==='POST'&&c.url.includes('/events?')).length,1);
+ });
+}
+
+test('Calendar retry treats a blank receipt as pending and recovers the same event',async t=>{
+ const p=platform(t),{s,g}=await linked(p),a=await scheduled(p),id=await calendarEventId(a.id);
+ assert.equal((await s.sync(a.id)).status,'synced');
+ for(const field of ['last_synced_at','event_id']){
+  p.sql.prepare("UPDATE google_calendar_sync SET "+field+"='' WHERE appointment_id=?").run(a.id);
+  assert.equal((await s.statuses([a.id]))[a.id],'pending');
+  assert.deepEqual(await s.pendingIds(),[a.id]);
+  assert.equal((await s.sync(a.id)).status,'synced');
+  const details=(await s.details([a.id]))[a.id];
+  assert.equal(details.eventId,id);
+  assert.ok(details.lastSynced);
+ }
+ assert.equal(g.events.size,1);
+ assert.equal(g.calls.filter(c=>c.method==='POST'&&c.url.includes('/events?')).length,1);
+});
