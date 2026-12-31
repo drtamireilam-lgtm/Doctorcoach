@@ -124,3 +124,15 @@ The resend timer now adds elapsed intervals. It uses monotonic samples when poss
 All eight new HE/EN cases failed on the parent. All 412 local account UI tests passed on Node 24.24.0. With a 12.5 second server delay, the button stayed disabled at 12,499 ms, one resend used the pending challenge, and one verification used the replacement challenge and returned to the program. Run `node --test --test-name-pattern='mobile email resend clock' tests/standalone-account-ui.test.mjs` from the standalone app.
 
 These tests execute the generated script with simulated DOM, clocks and HTTP. No physical iPhone or Android, restricted native webview, real email delivery or external sign-in provider was available. Check with dedicated accounts on an approved matching build. Isolated LAB remained at v190.
+
+## 31 December 2026 · Back and Forward with a sign-in URL fragment
+
+[Fix 4fc320c5](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/4fc320c5376b1de3839ecd5f8b256fdfd00a353a) on [9361028c](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/9361028c3f569deeb9e34959768d88a0be28c822) · [Hosted results](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+Removing #email-form or #code-form cleared the stored history state before the page could identify its entry. Without navigation timing, a reconstructed form could read a different synthetic session and redirect to the program. Back also queried a later email challenge. With navigation timing, Forward could lose its own code form. Refused history writes stopped initialization outright. This was reproduced in a script fixture, with no evidence of a live incident.
+
+Fragment cleanup now retains the existing entry state and allows ordinary anchors to remain if the browser blocks cleanup. A legacy linking proof still has to be removed before requests start. If that removal is refused, the page still stops. The OAuth callback is unchanged.
+
+Eight HE/EN regressions failed on the parent. Two proof checks passed on both versions. All 422 account UI tests passed locally on Node 24.24.0. Back did not read the shared session or newer code. Forward resumed its own pending challenge with an empty code field. A manual sign-in made one send and one verification before returning to the program. Run `node --test --test-name-pattern='mobile sign-in fragment' tests/standalone-account-ui.test.mjs` from the standalone app.
+
+The tests simulate history, storage, navigation timing and HTTP with fictional accounts. Real fragment traversal after OS eviction still needs physical iPhone and Android devices, a matching approved LAB build and dedicated test accounts. No email was sent or provider contacted. Isolated LAB remained at v190.
