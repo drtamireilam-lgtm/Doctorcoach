@@ -46,3 +46,17 @@ The same database condition now drives the displayed state, pending count, retry
 Four lease-expiry scenarios and the blank-receipt case failed on the parent. After the change 49 focused checks passed locally using Node 24.24.0, SQLite, calendar migrations 0028 and 0060, a minimal appointment fixture and a simulated provider. The local fixture initially lacked the cancellation-request transition, which was added before that scenario passed. CI uses the project appointment store and migrations. Run `node --test tests/google-calendar.test.mjs` from the standalone application.
 
 Isolated LAB v190 (b21c4716) is unchanged. No real appointment or Google account was accessed. Acceptance requires a matching approved LAB build and dedicated test calendar. Verify one event after repair, none after confirmed cancellation and matching status on iPhone and Android. Neither physical devices nor real provider behavior were verified.
+
+## 1 January 2027 | Calendar ownership and LAB receipts
+
+[Code and eight regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/beda7b98236268eb84d34be5fb321d2005fb9cc7) · [Draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+Isolated LAB was still v190 at 100% (b21c4716, including #140). Main was 748e9ff6. All seven workflows passed on [278ec42c](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/278ec42c62793c9bbcc7e8e1647ccdd5aa0161d1).
+
+1. Link a synthetic owner, sync one appointment and leave a second queued. Change only the configured owner email and matching test identity email while retaining its account ID. The parent reported a connected calendar and a synced event even though the worker could never acquire that connection. It permitted secret replacement, disconnect and authorization start. A mismatched callback consumed the original owner's pending authorization before failing.
+2. Keep the same email but change the account ID. The replacement could see the original connection status and queue. Separately, LAB returned event receipts outside its appointment allowlist.
+3. With the change, owner actions require the configured address and matching account ID. Configuration changes do not transfer the existing connection. An address mismatch returns disabled for sync and hides prior receipts. The original owner can still complete the pending flow when the original configuration is restored. A busy lease still returns pending. Only the designated LAB appointment can return a receipt. No schema or user data changes are required.
+
+All eight new cases failed on the parent. After the fix, 62 focused tests passed locally using Node 24.24.0, SQLite with calendar migrations 0028 and 0060, a reduced appointment fixture and a simulated Google provider. The full project test command is `node --test tests/google-calendar.test.mjs` in the standalone app.
+
+No live configuration was changed. A real Google authorization and device review on iPhone and Android remain open pending dedicated test accounts, a separate test calendar, devices and an approved matching LAB build. Do not rotate the live owner to test this case.
