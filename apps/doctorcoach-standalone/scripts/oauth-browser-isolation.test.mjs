@@ -28,7 +28,8 @@ test('OAuth fixtures run concurrently while the former fixed port is occupied',a
   for(const result of results){
    assert.equal(result.code,0,result.stderr);
    const report=JSON.parse(result.stdout);
-   assert.equal(report.checks.length,14);
+   assert.equal(report.checks.length,15);
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN Back with blocked history writes and absent timing')));
    assert.ok(report.checks.some(check=>check.startsWith('HE/EN simulated cached-page')));
    assert.ok(report.checks.some(check=>check.startsWith('HE/EN browser history')));
    assert.ok(report.checks.some(check=>check.startsWith('HE/EN Back to a different registration panel')));
