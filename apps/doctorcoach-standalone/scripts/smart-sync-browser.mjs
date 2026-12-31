@@ -137,6 +137,25 @@ try{
  const labels=await page.locator('[data-completed-summary] strong').allTextContents();assert.equal(labels.filter(label=>label.includes(language==='he'?'נשמר במכשיר — ממתין לסנכרון':'Saved on device — pending sync')).length,2);
  assert.equal(await page.getByRole('button',{name:language==='he'?'סיום ושמירת אימון':'Finish and save workout'}).isDisabled(),true);
  const queue=await page.evaluate(async()=>({own:(await window.__cache.queuedWorkoutSets('client')).length,other:(await window.__cache.queuedWorkoutSets('other')).length}));assert.deepEqual(queue,{own:2,other:0});
+ // A shared device receives the new account's headers just before losing
+ // connectivity. Simulate a broken response stream while both sets are local.
+ assert.equal(await page.evaluate(async()=>{
+  const original=window.fetch;
+  window.fetch=async(url,init)=>{
+   if(url!=='/api/training/bootstrap')return original(url,init);
+   const broken=new ReadableStream({pull(controller){controller.error(new TypeError('connection lost'));}});
+   return new Response(broken,{headers:{'Content-Type':'application/json','X-DC-Training-Owner':'other'}});
+  };
+  try{return await window.__sync.refresh();}finally{window.fetch=original;}
+ }),false);
+ await page.waitForFunction(()=>window.__sync.auth==='required'&&!window.__sync.busy);
+ assert.equal(await page.locator('.dc-workout-sync-entry,.set-save,[data-completed-summary]').count(),0);
+ assert.deepEqual(await page.evaluate(async()=>[
+  window.__sync.feed.active,window.__sync.queuedSets.length,
+  (await window.__cache.queuedWorkoutSets('client')).length,(await window.__cache.queuedWorkoutSets('other')).length
+ ]),[null,0,2,0]);
+ assert.equal(writes,0);
+ console.log('PASS: changed owner with interrupted body hid the workout and retained both offline sets.');
  // Close the page without reconnecting. Fresh authenticated load replays the durable queue.
  await page.close();await context.setOffline(false);const reload=await context.newPage();
  // The owner returns after access expired. Only confirmed sets count.

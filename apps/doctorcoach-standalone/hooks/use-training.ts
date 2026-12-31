@@ -78,8 +78,12 @@ async function trainingResponse<T>(url:string,method:string,body:unknown,signal:
     if(signedOut)throw new ApiError(signedOut.message,signedOut.status);
     throw new WorkspaceRestricted();
   }
+  const owner=response.headers.get('X-DC-Training-Owner');
   const data=method==='GET'?readUntilAbort(signal,()=>response.json()):response.json();
   const json = await data.catch(error => {
+    // A lost body must not restore the previous workout offline when
+    // the authenticated read has already identified another account.
+    if(method==='GET'&&response.ok&&owner!==null&&expectedOwner&&owner!==encodeURIComponent(expectedOwner))throw accountChanged();
     // Headers can arrive before a disconnect. Reconcile against the owner's
     // next bootstrap, preserving HTTP denials, sign-in redirects and invalid JSON.
     if(response.ok&&!response.redirected&&response.headers.get('content-type')?.includes('application/json')&&
@@ -94,7 +98,7 @@ async function trainingResponse<T>(url:string,method:string,body:unknown,signal:
      json?.session?.status==='active'&&!hasActiveWorkout(json.session,prior))throw unconfirmedWorkout();
   if (!response.ok || !json) throw new ApiError(json?.error ?? 'לא ניתן לטעון נתונים כרגע. נסו שוב.', response.status, json?.session,
     response.status===403&&json?.code==='workout_access_changed');
-  return {value:json,owner:response.headers.get('X-DC-Training-Owner')};
+  return {value:json,owner};
 }
 async function request<T>(url:string,method:string,body:unknown,expectedOwner?:string,prior?:TrainingSession|null):Promise<T>{
   return (await withTrainingDeadline(15000,signal=>trainingResponse<T>(url,method,body,signal,expectedOwner,prior))).value;
@@ -126,9 +130,10 @@ function hasActiveWorkout(session:TrainingSession,prior?:TrainingSession|null){
   (!prior||session.version!==prior.version||sameWorkoutSets(prior,session))&&
   session.plannedSets===session.items.reduce((total,item)=>total+(item.cardio?0:item.sets),0);
 }
-function verifiedTraining(data:TrainingBootstrap):TrainingBootstrap{
+function verifiedTraining(data:TrainingBootstrap,header:string|null=null):TrainingBootstrap{
  const owner=data.feed?.ownerId;
- if(typeof owner!=='string'||!owner.trim()||!Array.isArray(data.logs)||
+ if(typeof owner!=='string'||!owner.trim()||(header!==null&&header!==encodeURIComponent(owner))||
+    !Array.isArray(data.logs)||
     data.logs.some(log=>!log||typeof log!=='object'||('ownerId' in log&&log.ownerId!==owner)))throw accountChanged();
  return data;
 }
@@ -138,8 +143,11 @@ function requestBootstrap(deadline:number,previousOwner?:string,controller?:Abor
  return withTrainingDeadline(deadline,signal=>readTrainingData(signal,previousOwner),controller);
 }
 async function readTrainingData(signal:AbortSignal,previousOwner?:string):Promise<TrainingBootstrap>{
- const get=<T>(url:string)=>trainingResponse<T>(url,'GET',undefined,signal);
- try{return verifiedTraining((await get<TrainingBootstrap>('/api/training/bootstrap')).value);}
+ const get=<T>(url:string)=>trainingResponse<T>(url,'GET',undefined,signal,previousOwner);
+ try{
+  const response=await get<TrainingBootstrap>('/api/training/bootstrap');
+  return verifiedTraining(response.value,response.owner);
+ }
  catch(error){
   if(!(error instanceof ApiError)||![404,405].includes(error.status))throw error;
  }
@@ -154,7 +162,7 @@ async function readTrainingData(signal:AbortSignal,previousOwner?:string):Promis
   });
   if(!response)return null;
   const owner=ownerOf?ownerOf(response.value):response.owner;
-  if(!owner||(marker!==undefined&&marker!==owner))throw accountChanged();
+  if(!owner||(response.owner!==null&&response.owner!==owner)||(marker!==undefined&&marker!==owner))throw accountChanged();
   marker=owner;
   return response.value;
  }

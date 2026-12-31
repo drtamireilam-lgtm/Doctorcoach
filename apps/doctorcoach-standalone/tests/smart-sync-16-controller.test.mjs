@@ -12,6 +12,7 @@ import * as drafts from '../lib/workout-drafts.ts';
 import * as split from '../lib/program-split.ts';
 import * as days from '../lib/workout-days.ts';
 import {apiError} from '../lib/api-helpers.ts';
+import {privateTrainingJson} from '../lib/private-json.ts';
 import * as api from '../lib/api-response.ts';
 import {readTrainingBootstrap} from '../lib/training-bootstrap.ts';
 import {platform,client,coach} from './platform-db.mjs';
@@ -4645,3 +4646,71 @@ for(const stage of ['fetch','body','denied body','split owner']){
   assert.deepEqual([s.state.writes,storage.records.size,timers.size],[1,0,0]);
  });
 }
+
+for(const path of ['/api/program','/api/training','/api/training/bootstrap']){
+ for(const changed of [true,false])test('owner header survives body loss on '+path+' changed='+changed,async t=>{
+  const s=await server(t),storage=device(),send=s.fetch;
+  let owner;
+  s.fetch=async(url,init)=>{
+   if(!owner||init.method!=='GET')return send(url,init);
+   if(url===path){
+    const reply=privateTrainingJson(owner,{});
+    reply.json=async()=>{throw new TypeError('connection lost after headers');};
+    return reply;
+   }
+   if(url==='/api/training/bootstrap')return Response.json({},{status:404});
+   throw new TypeError('offline');
+  };
+  const view=mount(s,storage);
+  assert.ok(await view().refresh());
+  s.state.offline=true;
+  await view().patch({...action(0,96.375),actualRpe:6});
+  s.state.offline=false;
+  owner=changed?'another owner':view().feed.ownerId;
+  assert.equal(await view().refresh(),false);
+  assert.equal(view().auth,changed?'required':'ready');
+  if(changed){
+   assert.equal(view().feed.active,null);
+   assert.equal(view().plan.length+view().legacy.length+view().favorites.length+view().queuedSets.length,0);
+  }else{
+   assert.equal(view().offline,true);
+   assert.ok(view().feed.active);
+   assert.equal(view().queuedSets[0].desired.weight,96.375);
+  }
+  assert.deepEqual([s.state.writes,storage.records.size],[0,1]);
+  owner=undefined;
+  assert.ok(await view().refresh());
+  const row=view().feed.active.items[0].results[0];
+  assert.deepEqual([row.weight,row.weightSource,row.actualRpe],[96.375,'manual',6]);
+  assert.deepEqual([s.state.writes,storage.records.size],[1,0]);
+ });
+}
+
+for(const splitRead of [true,false])test('a complete account switch requires matching feed and header, split='+splitRead,async t=>{
+ const s=await server(t),storage=device(),send=s.fetch;
+ let mode='initial';
+ s.fetch=async(url,init)=>{
+  if(mode==='initial'||init.method!=='GET')return send(url,init);
+  if(splitRead&&url==='/api/training/bootstrap')return Response.json({},{status:405});
+  const data=await (await send('/api/training/bootstrap',init)).json();
+  const next='new owner א';
+  if(mode==='switch')data.feed={...data.feed,ownerId:next,active:null,history:[]};
+  const isFeed=url==='/api/training'||url==='/api/training/bootstrap';
+  const marker=isFeed?next:data.feed.ownerId;
+  const value=({'/api/program':data.program,'/api/training':data.feed,'/api/favorites':{favorites:[]},'/api/logs':{logs:[]}})[url]??data;
+  return Response.json(value,{headers:{'X-DC-Training-Owner':encodeURIComponent(marker)}});
+ };
+ const view=mount(s,storage);
+ assert.ok(await view().refresh());
+ mode='mismatch';
+ assert.equal(await view().refresh(),false);
+ assert.equal(view().auth,'required');
+ assert.equal(view().feed.active,null);
+ mode='initial';
+ assert.ok(await view().refresh());
+ mode='switch';
+ assert.ok(await view().refresh());
+ assert.equal(view().feed.ownerId,'new owner א');
+ assert.equal(view().feed.active,null);
+ assert.equal(s.state.writes,0);
+});
