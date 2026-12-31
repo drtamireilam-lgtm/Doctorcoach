@@ -2021,3 +2021,35 @@ test('a partial warm-up cannot release the pain hold or confirm an offline work 
  assert.deepEqual((await replay(null,[finished(saved)])).remaining,[]);
  assert.deepEqual([writes,acks],[0,1]);
 });
+
+for(const variant of ['confirmed','manual','new revision','changed effort','missing version','unconfirmed','same revision','gap']){
+ test('first target load after device cleanup · '+variant,async()=>{
+  const start={...session,plannedSets:5,items:[{...item,targetRpe:null,sets:5,
+   results:Array.from({length:5},()=>({...item.results[0]}))}]};
+  const first=prepareQueuedSet('owner',start,action(0,{weight:100,targetRpe:null,actualRpe:8}));
+  const current=apply(start,{...action(0),...first.desired});
+  const second=prepareQueuedSet('owner',current,action(1,{weight:100,targetRpe:8,actualRpe:8}),[first]);
+  if(variant==='missing version')delete first.baseVersion;
+  if(variant==='same revision')first.baseVersion=current.version;
+  if(variant==='unconfirmed')first.desired.weight=98;
+  const index=variant==='gap'?3:2;
+  const last=prepareQueuedSet('owner',current,action(index,{weight:100,targetRpe:8,actualRpe:9,autoNextLoad:true,step:0}),[second,first]);
+  // The earlier set was already confirmed at the time of the second write.
+  // Only that second write advanced the version during the interrupted replay.
+  const resumed=apply(current,{...action(1),...second.desired});
+  const exercise=resumed.items[0];
+  exercise.targetRpe=8;
+  exercise.targetRpes=[null,8,8,8,8];
+  if(variant==='new revision')resumed.version++;
+  if(variant==='changed effort')exercise.results[1].actualRpe=6;
+  if(variant==='manual')Object.assign(exercise.results[index+1],{weight:99.125,weightSource:'manual'});
+  const writes=[];
+  const result=await reconcileWorkoutQueue('owner',resumed,[],[structuredClone(last)],async p=>{
+   writes.push(p.autoNextLoad);
+   return apply(resumed,p);
+  },async()=>true);
+  assert.deepEqual(result.remaining,[]);
+  assert.deepEqual(writes,[variant==='confirmed']);
+  if(variant==='manual')assert.equal(result.session.items[0].results[index+1].weight,99.125);
+ });
+}

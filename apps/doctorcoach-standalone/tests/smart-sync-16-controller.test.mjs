@@ -5033,3 +5033,31 @@ for(const path of ['direct','replay','history']){
   assert.deepEqual([saved.weight,saved.actualRpe,saved.weightSource],corrected?[93.125,9,'manual']:[96.375,6,'manual']);
  });
 }
+
+for(const [second,third] of [[8,8],[8,7.5],[null,8]]){
+ test('first offline target after interrupted cleanup survives a lost reply · '+second+' / '+third,async t=>{
+  const s=await server(t,null,undefined,4),storage=device(),remove=storage.acknowledgeQueuedSet;
+  storage.acknowledgeQueuedSet=async()=>{throw Error('interrupted local cleanup');};
+  const view=mount(s,storage);
+  assert.ok(await view().refresh());
+  assert.ok(await view().patch({...action(0,100),targetRpe:null,actualRpe:8}));
+  assert.equal(storage.records.size,1);
+  s.state.offline=true;
+  await view().refresh();
+  assert.ok(await view().patch({...action(1,100),targetRpe:second,actualRpe:8}));
+  assert.ok(await view().patch({...action(2,100),targetRpe:third,actualRpe:9,autoNextLoad:true,step:0}));
+  assert.equal(storage.records.size,3);
+  storage.acknowledgeQueuedSet=remove;
+  s.state.offline=false;
+  s.state.loseResponse=true;
+  await mount(s,storage)().refresh();
+  assert.equal(storage.records.size,2);
+  const resumed=mount(s,storage);
+  assert.ok(await resumed().refresh());
+  const saved=resumed().feed.active,exercise=saved.items[0];
+  assert.deepEqual([storage.records.size,s.state.writes,saved.completedSets],[0,3,3]);
+  assert.deepEqual(exercise.results.map((_,i)=>training.targetRpeForSet(exercise,i)),[null,second,third,8]);
+  assert.deepEqual(exercise.results.map(r=>r.actualRpe??null),[8,8,9,null]);
+  assert.deepEqual([exercise.results[3].weight,exercise.results[3].weightSource],[97.5,'automatic']);
+ });
+}

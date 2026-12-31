@@ -156,9 +156,15 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
   // A PATCH may have succeeded before local removal failed. Exact matches
   // are already in session.version and cannot account for another write.
   const pending=sharedTarget?queue.filter(q=>matchQueuedSet(q,ownerId,session)!=='acknowledged'):loadQueue;
-  const hasAcknowledged=sharedTarget&&pending.length!==queue.length;
   const prefix=pending.filter(q=>q.occurrenceId===ctx.occurrenceId).sort(replayOrder);
   const mixed=prefix.length!==pending.length;
+  const adjacent=prefix.every((prior,i)=>prior.setIndex===ctx.setIndex-prefix.length+i);
+  // With a first target, pending skips all matching rows. Only the load
+  // batch verifies that those matches form an older, fully saved prefix.
+  // For adjacent new sets, record the same evidence as after clean removal.
+  // Indexed, mixed and reopened edits keep their target-only restrictions.
+  const targetOnly=sharedTarget&&pending.length!==queue.length&&
+   (mixed||!adjacent||base.done||pending.length!==loadQueue.length||prefix.some(q=>q.base.done||!q.desired.done));
   // A new target cannot conflict with a default that was never set.
   // Keep the mixed round receipts for load recovery in that case.
   const inherited=sharedTarget?firstQueuedTarget(prefix):null;
@@ -173,14 +179,13 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
    localRound=pending.map(q=>otherTargetReceipt(session,pending,q));
   }
   // A repeated default also needs local proof of the earlier writes.
-  const localOnly=(mixed||hasAcknowledged)&&inherited!==null&&target===inherited&&!base.done&&updated.done;
+  const localOnly=(mixed||targetOnly)&&inherited!==null&&target===inherited&&!base.done&&updated.done;
   const needsTargetProof=localOnly||(inherited!==null&&target!==inherited);
-  const adjacent=prefix.every((prior,i)=>prior.setIndex===ctx.setIndex-prefix.length+i);
   // A shared target can reach an earlier or skipped set. Keep the actual
   // positions for target verification only, never for a load adjustment.
   const reopened=prefix.filter(isUndo).map(q=>q.setIndex);
-  const indexed=needsTargetProof&&(hasAcknowledged||!adjacent||reopened.length>0)&&!base.done&&prefix.every(prior=>prior.setIndex!==ctx.setIndex);
-  if(prefix.length&&((!hasAcknowledged&&adjacent&&(!mixed||needsTargetProof))||indexed)&&new Set(queue.map(q=>q.key)).size===queue.length&&
+  const indexed=needsTargetProof&&(targetOnly||!adjacent||reopened.length>0)&&!base.done&&prefix.every(prior=>prior.setIndex!==ctx.setIndex);
+  if(prefix.length&&((!targetOnly&&adjacent&&(!mixed||needsTargetProof))||indexed)&&new Set(queue.map(q=>q.key)).size===queue.length&&
      pending.every(prior=>{
       const sameExercise=prior.occurrenceId===ctx.occurrenceId;
       if(!prior.desired.done&&!(isUndo(prior)&&(sameExercise?indexed:needsTargetProof)))return false;
