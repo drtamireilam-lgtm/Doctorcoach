@@ -2869,3 +2869,56 @@ for(const english of [false,true])for(const action of ['verify','provider','swit
   assert.deepEqual(signals,{verify:['session-changed'],provider:[],switch:['signed-out']}[action]);
  });
 }
+
+for(const english of [false,true])for(const entry of ['reload','second Back'])for(const owner of ['same','replaced','cleared']){
+ test('mobile traversal during pending code recovery '+entry+' '+owner+' '+(english?'EN':'HE'),async()=>{
+  const resumeId='a'.repeat(64),key='dc-email-resume-v1',events={},storage=new Map();
+  const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+   addEventListener:(name,fn)=>{events[name]=fn;}};
+  let finish,signal;
+  const stalled=init=>{
+   signal=init.signal;
+   return {ok:true,json:()=>new Promise(resolve=>{finish=resolve;})};
+  };
+  const responses={'/auth/send':{sent:true,challengeContext:'first',resumeId}};
+  if(entry==='reload'){
+   storage.set(key,resumeId);
+   responses['/auth/pending']=stalled;
+  }
+  const page=await ui({english,globals,responses,search:entry==='reload'?'?fresh=1':''});
+  const node=id=>page.nodes.get(id),code=node('code-form').fields.code;
+  const hide=()=>events.pagehide({persisted:true}),show=()=>events.pageshow({persisted:true});
+  if(entry==='second Back'){
+   await page.event('email-form','submit');
+   code.value='001234';
+   responses['/auth/pending']=stalled;
+   hide();show();await flush();
+  }
+  assert.deepEqual(page.calls.at(-1),['/auth/pending',{resumeId}]);
+  assert.equal(signal.aborted,false);
+  const count=page.calls.length;
+  hide();
+  if(owner==='replaced')storage.set(key,'b'.repeat(64));
+  if(owner==='cleared')storage.delete(key);
+  const expected=storage.get(key);
+  responses['/auth/pending']={pending:true,resumeId,email:'new@example.test',challengeContext:'latest',resendAt:0};
+  show();await flush();
+  // A stale negative body must not discard this or a later request.
+  finish({pending:false});await flush();
+  assert.deepEqual(page.redirects,[]);
+  assert.equal(signal.aborted,true);
+  assert.equal(storage.get(key),expected);
+  assert.deepEqual(page.calls.slice(count),owner==='same'?[['/auth/pending',{resumeId}]]:[]);
+  assert.equal(node('retry-signin').hidden,true);
+  assert.equal(node('return-signin').hidden,true);
+  assert.equal(node('code-form').hidden,owner!=='same');
+  assert.equal(node('email-form').hidden,owner==='same');
+  assert.equal(code.value,'');
+  assert.equal(node('send-code').disabled,false);
+  if(owner==='same'){
+   code.value='007766';
+   await page.event('code-form','submit');
+   assert.deepEqual(page.calls.at(-1),['/auth/verify',{code:'007766',challengeContext:'latest'}]);
+  }
+ });
+}

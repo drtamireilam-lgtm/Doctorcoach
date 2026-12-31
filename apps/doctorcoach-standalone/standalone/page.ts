@@ -867,9 +867,18 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   if(!resumeId){fresh();return;}
   const retry=el('retry-signin'),back=el('return-signin');
   retry.hidden=back.hidden=el('email-form').hidden=true;
+  // A second history traversal can freeze this document before the
+  // first recheck finishes. Only the scoped read may be abandoned.
+  const task=activeWork,controller=new AbortController();
+  task.cancelResume=()=>{
+   activeWork=null;
+   controller.abort();
+   return resumeId;
+  };
   let pending;
   try{
-   pending=await timedCall('/auth/pending',{resumeId},20000);
+   pending=await timedCall('/auth/pending',{resumeId},20000,controller);
+   if(activeWork!==task)return;
    if(pending?.pending===false){fresh();return;}
    // An incomplete read is retryable. Keep the tab marker until the
    // gateway confirms expiry or another request.
@@ -877,11 +886,12 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    if(pending.resumeId!==resumeId){fresh();return;}
    if(!confirmedPending(pending))throw new Error();
   }catch{
+   if(activeWork!==task)return;
    message.textContent=notice?notice+' '+labels.failed:labels.failed;
    retry.hidden=back.hidden=false;
    retry.scrollIntoView({block:'center'});
    return;
-  }
+  }finally{delete task.cancelResume;}
   email=pending.email;
   restoreResend(pending);
   showCode(pending.challengeContext,notice?notice+' '+labels.pending:labels.pending,resumeId);
@@ -1024,9 +1034,10 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    if(event.persisted){
     activeWork?.cancelRead?.();
     activeWork?.cancelLookup?.();
+    const rechecking=activeWork?.cancelResume?.();
     if(activeWork)retired=true;
     const code=el('code-form');
-    cachedResumeId=!retired&&!code.hidden&&recovering()?challengeMarker:'';
+    cachedResumeId=rechecking||(!retired&&!code.hidden&&recovering()?challengeMarker:'');
     resetAccountFields();
     email=challengeContext=challengeMarker=interruptedPath='';
     emailForm.querySelector('[name=email]').value='';
