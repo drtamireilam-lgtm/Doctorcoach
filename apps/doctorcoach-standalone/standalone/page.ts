@@ -692,7 +692,11 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   el('destination-email').textContent='';
   el('account').hidden=el('review').hidden=el('restart').hidden=true;
  }
+ // Only a failed check of a specific email request can keep its retry
+ // screen across Back. No address, code or verification context is needed.
+ let failedResumeId='';
  function showFreshSignIn(entryOnly=false){
+  failedResumeId='';
   // A later history entry may still need its own recovery marker. Keep
   // this form separate on reload and language change until it gets a code.
   if(entryOnly){
@@ -713,7 +717,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }
  el('return-signin')?.addEventListener('click',()=>{
   message.textContent='';
-  showFreshSignIn();
+  const stored=failedResumeId&&readResumeId();
+  showFreshSignIn(!!stored&&stored!==failedResumeId);
  });
  function offerFreshSignIn(text){
   // The replacement session may still be in use. Do not sign it out or read it.
@@ -865,6 +870,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   };
   const resumeId=readResumeId();
   if(!resumeId){fresh();return;}
+  if(failedResumeId&&failedResumeId!==resumeId){showFreshSignIn(true);return;}
+  failedResumeId='';
   const retry=el('retry-signin'),back=el('return-signin');
   retry.hidden=back.hidden=el('email-form').hidden=true;
   // A second history traversal can freeze this document before the
@@ -875,10 +882,19 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    controller.abort();
    return resumeId;
   };
+  // A newer form may have taken ownership while the response was in
+  // flight. Neither an expired reply nor a success may replace its marker.
+  const current=()=>{
+   if(activeWork!==task)return false;
+   const stored=readResumeId();
+   if(stored===resumeId)return true;
+   showFreshSignIn(!!stored);
+   return false;
+  };
   let pending;
   try{
    pending=await timedCall('/auth/pending',{resumeId},20000,controller);
-   if(activeWork!==task)return;
+   if(!current())return;
    if(pending?.pending===false){fresh();return;}
    // An incomplete read is retryable. Keep the tab marker until the
    // gateway confirms expiry or another request.
@@ -886,7 +902,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    if(pending.resumeId!==resumeId){fresh();return;}
    if(!confirmedPending(pending))throw new Error();
   }catch{
-   if(activeWork!==task)return;
+   if(!current())return;
+   failedResumeId=resumeId;
    message.textContent=notice?notice+' '+labels.failed:labels.failed;
    retry.hidden=back.hidden=false;
    retry.scrollIntoView({block:'center'});
@@ -1062,6 +1079,13 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
     // Leave any in-flight action to finish under its original lock.
     // Replace the frozen document without retrying that action.
     location.replace('/auth/signin?lang=${lang}&return_to='+encodeURIComponent(target)+'&fresh=1'+(stored?'&entry=1':''));
+    return;
+   }
+   // The read already failed. Let the user decide when to retry,
+   // without polling while offline or switching to a newer request.
+   if(failedResumeId&&failedResumeId===stored){
+    message.textContent=labels.failed;
+    controls();
     return;
    }
    if(resume)void work(()=>resumeCode());

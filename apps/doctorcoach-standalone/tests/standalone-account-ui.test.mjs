@@ -2922,3 +2922,91 @@ for(const english of [false,true])for(const entry of ['reload','second Back'])fo
   }
  });
 }
+
+for(const english of [false,true])for(const outcome of ['retry','restart','replaced','cleared','replaced before retry','replaced before restart']){
+ test('offline code recovery keeps an explicit choice after Back '+outcome+' '+(english?'EN':'HE'),async()=>{
+  const key='dc-email-resume-v1',resumeId='a'.repeat(64),other='b'.repeat(64);
+  const storage=new Map([[key,resumeId]]),events={};
+  const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+   addEventListener:(name,fn)=>{events[name]=fn;}};
+  const responses={'/auth/pending':()=>{throw Error('offline');}};
+  const page=await ui({english,isolatedStaging:true,globals,responses,search:'?fresh=1'});
+  const node=id=>page.nodes.get(id),check=['/auth/pending',{resumeId}];
+  const failure=node('message').textContent;
+  assert.ok(failure);
+  assert.deepEqual(page.calls.at(-1),check);
+  const count=page.calls.length;
+  const back=async()=>{
+   events.pagehide({persisted:true});
+   if(outcome==='cleared')storage.delete(key);
+   if(outcome==='replaced')storage.set(key,other);
+   events.pageshow({persisted:true});await flush();
+  };
+  responses['/auth/pending']={pending:true,resumeId,email:'first@example.test',challengeContext:'current',resendAt:0};
+  if(!outcome.includes('before'))await back();
+  assert.deepEqual(page.calls.slice(count),[]);
+  assert.deepEqual(page.redirects,[]);
+  assert.equal(node('code-form').hidden,true);
+  if(outcome==='retry'||outcome==='restart'){
+   assert.equal(node('message').textContent,failure);
+   assert.equal(node('email-form').hidden,true);
+   for(const id of ['retry-signin','return-signin']){
+    assert.equal(node(id).hidden,false);
+    assert.equal(node(id).disabled,false);
+   }
+  }
+  if(outcome==='retry'){
+   await page.event('retry-signin');
+   assert.deepEqual(page.calls.slice(count),[check]);
+   assert.equal(node('code-form').hidden,false);
+   assert.equal(node('code-form').fields.code.value,'');
+   await back();
+   assert.deepEqual(page.calls.slice(count),[check,check]);
+   assert.equal(node('code-form').hidden,false);
+   assert.equal(node('retry-signin').hidden,true);
+   return;
+  }
+  if(outcome==='restart'){
+   await page.event('return-signin');
+   assert.equal(storage.has(key),false);
+   storage.set(key,resumeId);
+   await back();
+  }
+  if(outcome.includes('before')){
+   storage.set(key,other);
+   await page.event(outcome.endsWith('retry')?'retry-signin':'return-signin');
+  }
+  assert.equal(node('retry-signin').hidden,true);
+  assert.equal(node('return-signin').hidden,true);
+  assert.equal(node('email-form').hidden,false);
+  assert.equal(node('email-form').fields.email.value,'');
+  assert.equal(storage.get(key),outcome==='cleared'?undefined:outcome==='restart'?resumeId:other);
+  assert.deepEqual(page.calls.slice(count),[]);
+ });
+}
+
+for(const english of [false,true])for(const result of ['expired','pending','error']){
+ test('offline retry ignores a superseded code check on '+result+' '+(english?'EN':'HE'),async()=>{
+  const key='dc-email-resume-v1',resumeId='a'.repeat(64),other='b'.repeat(64);
+  const storage=new Map([[key,resumeId]]);
+  const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}};
+  const responses={'/auth/pending':{status:503}};
+  const page=await ui({english,isolatedStaging:true,globals,responses,search:'?fresh=1'});
+  let settle;
+  responses['/auth/pending']=()=>new Promise((resolve,reject)=>{
+   settle=()=>result==='error'?reject(Error('offline')):resolve({ok:true,json:async()=>result==='expired'?{pending:false}:
+    {pending:true,resumeId,email:'first@example.test',challengeContext:'old',resendAt:0}});
+  });
+  const count=page.calls.length;
+  await page.event('retry-signin');
+  storage.set(key,other);
+  settle();await flush();
+  assert.deepEqual(page.calls.slice(count),[['/auth/pending',{resumeId}]]);
+  assert.deepEqual(page.redirects,[]);
+  assert.equal(storage.get(key),other);
+  assert.equal(page.nodes.get('code-form').hidden,true);
+  assert.equal(page.nodes.get('retry-signin').hidden,true);
+  assert.equal(page.nodes.get('email-form').hidden,false);
+  assert.equal(new URLSearchParams(page.location.search).get('entry'),'1');
+ });
+}
