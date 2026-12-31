@@ -1735,19 +1735,20 @@ test('only confirmed older sets can precede a correction to the three-set trend'
  const third=action(2,{weight:96,actualRpe:6,targetRpe:8});
  const receipt=prepareQueuedSet('owner',initial,third);
  const edit=action(0,{weight:100,actualRpe:6,targetRpe:8,autoNextLoad:true,trendSource:2,step:0});
- for(const kind of ['confirmed','manual','conflict','pending','missing version','duplicate','failed removal','wrong source']){
+ for(const kind of ['confirmed','unchanged','manual','conflict','pending','missing version','duplicate','failed removal','wrong source']){
   const current=structuredClone(apply(initial,third));
   current.completedSets=3;
   const rows=current.items[0].results;
   Object.assign(rows[3],kind==='manual'?{weight:99.125,weightSource:'manual'}:{weight:100.8,weightSource:'automatic'});
-  const prior=structuredClone(receipt);
+  const prior=kind==='unchanged'?prepareQueuedSet('owner',current,third):structuredClone(receipt);
   if(kind==='missing version')delete prior.baseVersion;
   if(kind==='conflict')rows[2].weight=95;
   if(kind==='pending')Object.assign(prior,{baseVersion:current.version,base:prior.desired,desired:{...prior.desired,weight:94}});
   const prefix=kind==='duplicate'?[prior,prior]:[prior];
   const correction=prepareQueuedSet('owner',current,kind==='wrong source'?{...edit,trendSource:1}:edit,prefix);
   const entries=[...prefix,correction];
-  const eligible=kind==='confirmed'||kind==='failed removal';
+  const hold=kind==='confirmed'||kind==='unchanged';
+  const eligible=hold||kind==='failed removal';
   assert.equal(queuedLoadStep('owner',current,entries,correction),eligible?0:null,kind);
   const flags=[];
   const result=await reconcileWorkoutQueue('owner',current,[],entries,async(p,previous)=>{
@@ -1757,7 +1758,6 @@ test('only confirmed older sets can precede a correction to the three-set trend'
    if(change)saved.items[0].results[change.index].weight=change.weight;
    return saved;
   },async q=>kind!=='failed removal'||q!==prior);
-  const hold=kind==='confirmed';
   assert.deepEqual(flags,[[hold,hold?2:undefined]],kind);
   assert.equal(result.session.items[0].results[3].weight,hold?96:kind==='manual'?99.125:100.8,kind);
  }
@@ -2148,5 +2148,55 @@ for(const variant of ['continuous','lost reply','removed','manual','pain','later
   if(variant!=='later bench')assert.deepEqual([next.weight,next.weightSource],
    variant==='manual'?[96.375,'manual']:[allow?97.5:105,'automatic']);
   if(allow)assert.deepEqual([result.remaining.length,writes.length],[0,3]);
+ });
+}
+
+for(const variant of ['same exercise','other exercise','lost reply','failed cleanup','manual','pain','duplicate','changed source','changed base','missing version','different owner']){
+ test('re-saving an unchanged set offline before an RPE correction · '+variant,async()=>{
+  const {current,index}=retainedReceipt(true,true);
+  const earlier=variant==='same exercise';
+  if(earlier){
+   current.items[0].results.unshift({...current.items[1].results[0]});
+   current.items[0].sets++;
+   current.plannedSets++;
+   current.completedSets++;
+  }
+  const i=earlier?index+1:index;
+  const row=current.items[0].results[i+1];
+  if(variant==='manual')Object.assign(row,{weight:96.375,weightSource:'manual'});
+  const location=earlier?'slot':'extra';
+  const existing=current.items[earlier?0:1].results[0];
+  if(variant==='pain')existing.painDuring=3;
+  const repeat=prepareQueuedSet('owner',current,action(0,{...existing,occurrenceId:location,targetRpe:8}));
+  assert.deepEqual(repeat.base,repeat.desired);
+  if(variant==='changed source')repeat.base.weightSource='automatic';
+  if(variant==='changed base')repeat.base.actualRpe=7;
+  if(variant==='missing version')delete repeat.baseVersion;
+  if(variant==='different owner')repeat.ownerId='another';
+  const prefix=variant==='duplicate'?[repeat,repeat]:[repeat];
+  const edit=prepareQueuedSet('owner',current,action(i,{weight:100,actualRpe:9,targetRpe:8,autoNextLoad:true,step:0}),prefix);
+  const entries=[edit,...prefix],writes=[];
+  let server=current;
+  const replay=rows=>reconcileWorkoutQueue('owner',server,[],rows,async p=>{
+   writes.push([p.occurrenceId,p.setIndex,p.autoNextLoad]);
+   const saved=structuredClone(apply(server,p));
+   const change=automaticLoadAfterEdit(server,server.items[0],saved.items,saved.items[0],i,p);
+   if(change)Object.assign(saved.items[0].results[change.index],{weight:change.weight,weightSource:'automatic'});
+   server=saved;
+   if(variant==='lost reply')throw Error('offline');
+   return saved;
+  },async q=>variant!=='failed cleanup'||q.key!==repeat.key);
+  let result=await replay(entries);
+  if(variant==='lost reply'){
+   assert.deepEqual(result.remaining,[edit]);
+   result=await replay(structuredClone(result.remaining));
+  }
+  const adjust=['same exercise','other exercise','lost reply'].includes(variant);
+  assert.deepEqual(writes,[['slot',i,adjust]]);
+  assert.equal(queuedLoadStep('owner',current,entries,edit),adjust||variant==='failed cleanup'?0:null);
+  assert.equal(result.remaining.length,['different owner','failed cleanup'].includes(variant)?1:0);
+  const saved=result.session.items[0],next=saved.results[i+1];
+  assert.deepEqual([saved.targetRpe,saved.results[i].actualRpe],[8,9]);
+  assert.deepEqual([next.weight,next.weightSource],variant==='manual'?[96.375,'manual']:[adjust?97.5:105,'automatic']);
  });
 }

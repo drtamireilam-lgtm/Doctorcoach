@@ -5147,3 +5147,34 @@ for(const variant of ['continuous','lost first reply','manual','pain']){
   assert.equal(active.items.find(i=>i.occurrenceId==='extra').results[0].painDuring,variant==='pain'?3:0);
  });
 }
+
+for(const variant of ['reconnect','lost reply','manual','pain']){
+ test('replay skips unchanged report before effort correction · '+variant,async t=>{
+  const s=await server(t),storage=device(),view=mount(s,storage);
+  assert.ok(await view().refresh());
+  const first={...action(0,100),painDuring:variant==='pain'?3:0};
+  const second={...action(1,100),actualRpe:6,autoNextLoad:true,step:0};
+  assert.ok(await view().patch(first));
+  assert.ok(await view().patch(second));
+  if(variant==='manual')assert.ok(await view().patch({...action(2,96.375),done:false,actualRpe:null}));
+  const before=s.state.writes;
+  s.state.offline=true;
+  await view().refresh();
+  assert.ok(await view().patch(first));
+  assert.ok(await view().patch({...second,actualRpe:9}));
+  assert.equal(storage.records.size,2);
+  s.state.offline=false;
+  if(variant==='lost reply'){
+   s.state.loseResponse=true;
+   await mount(s,storage)().refresh();
+   assert.equal(storage.records.size,1);
+  }
+  const resumed=mount(s,storage);
+  assert.ok(await resumed().refresh());
+  const active=resumed().feed.active,bench=active.items[0],next=bench.results[2];
+  assert.deepEqual([s.state.writes-before,storage.records.size,active.completedSets],[1,0,2]);
+  assert.deepEqual([bench.targetRpe,bench.results[1].actualRpe],[8,9]);
+  if(variant==='pain')assert.equal(next.weight,20);
+  else assert.deepEqual([next.weight,next.weightSource],variant==='manual'?[96.375,'manual']:[97.5,'automatic']);
+ });
+}

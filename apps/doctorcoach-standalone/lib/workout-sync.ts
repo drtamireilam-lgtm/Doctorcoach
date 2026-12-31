@@ -442,17 +442,23 @@ function consecutiveSets(batch:readonly QueuedSet[]){
   batch[i-1].desired.done
  ));
 }
+// Re-saving an identical completed set offline produces an acknowledgement
+// without a PATCH. Only the exact saved report can skip a revision.
+function unchangedReport(q:QueuedSet){
+ return validQueuedSet(q)&&q.desired.done&&(q.desired.painDuring??0)===0&&same(q.base,q.desired);
+}
 function confirmedLoadPrefix(owner:string,session:TrainingSession,entries:QueuedSet[],count=entries.length){
  return new Set(entries.map(q=>q.key)).size===entries.length&&entries.slice(0,count).every(q=>
   q.baseVersion!==undefined&&Number.isSafeInteger(q.baseVersion)&&q.baseVersion>=1&&
-  q.baseVersion<session.version&&matchQueuedSet(q,owner,session)==='acknowledged');
+  (q.baseVersion<session.version||q.baseVersion===session.version&&unchangedReport(q))&&
+  matchQueuedSet(q,owner,session)==='acknowledged');
 }
 // Device cleanup may have failed after the server accepted a set. A later
 // report prepared on the refreshed version already includes that work.
 // Ignore only a distinct, fully confirmed prefix for load calculations.
 // Replay still has to remove every prefix entry before it can use the suffix.
 function currentLoadBatch(owner:string,session:TrainingSession,ordered:QueuedSet[]){
- const start=ordered.findIndex(q=>q.baseVersion===session.version);
+ const start=ordered.findIndex(q=>q.baseVersion===session.version&&!unchangedReport(q));
  if(start<=0||!confirmedLoadPrefix(owner,session,ordered,start))return ordered;
  const pending=ordered.slice(start);
  return pending.every(q=>q.baseVersion===session.version&&matchQueuedSet(q,owner,session)==='pending')?pending:ordered;
