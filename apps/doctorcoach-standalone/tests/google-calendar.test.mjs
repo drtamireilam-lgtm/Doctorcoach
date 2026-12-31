@@ -881,3 +881,86 @@ test('Calendar retry treats a blank receipt as pending and recovers the same eve
  assert.equal(g.events.size,1);
  assert.equal(g.calls.filter(c=>c.method==='POST'&&c.url.includes('/events?')).length,1);
 });
+
+function changedCalendarOwner(p,g){
+ const user={...doctor,email:'replacement@example.test'};
+ const store=googleCalendarStore(p.db,{...config,ownerEmail:user.email,adminEmails:user.email},g.f);
+ return {user,store};
+}
+
+test('Calendar owner change hides earlier receipts and leaves unsent appointments queued for the original connection',async t=>{
+ const p=platform(t),{s,g}=await linked(p),a=await scheduled(p);
+ assert.equal((await s.sync(a.id)).status,'synced');
+ const other=await scheduled(p,9),before=g.calls.length;
+ const {user,store}=changedCalendarOwner(p,g);
+ const actual={
+  settings:await store.status(user),
+  statuses:await store.statuses([a.id,other.id]),
+  receipts:await store.details([a.id]),
+  queue:await store.pendingIds(user),
+  retry:await store.sync(a.id,undefined,true)
+ };
+ assert.deepEqual(actual,{
+  settings:{canConfigure:false},
+  statuses:{[a.id]:'disabled',[other.id]:'disabled'},
+  receipts:{},queue:[],retry:{status:'disabled'}
+ });
+ assert.equal(g.calls.length,before);
+ assert.deepEqual(await s.pendingIds(doctor),[other.id]);
+ assert.equal((await s.statuses([a.id]))[a.id],'synced');
+ assert.ok((await s.details([a.id]))[a.id].eventId);
+});
+
+for(const action of ['credentials','disconnect','begin','finish']){
+ test('Calendar owner change cannot alter the earlier connection via '+action,async t=>{
+  const p=platform(t),{s,g}=await linked(p);
+  const original=await s.status(doctor),b=await s.begin(doctor),before=g.calls.length;
+  const {user,store}=changedCalendarOwner(p,g);
+  const attempt={
+   credentials:()=>store.credentials(user,'REPLACEMENT-SECRET',original.revision),
+   disconnect:()=>store.disconnect(user),
+   begin:()=>store.begin(user),
+   finish:()=>store.finish(user,b.state,b.state,'TEST-CODE')
+  }[action];
+  await assert.rejects(attempt,e=>e.status===403||e.status===409);
+  assert.equal(g.calls.length,before);
+  assert.deepEqual(await s.status(doctor),original);
+  assert.equal(p.sql.prepare('SELECT COUNT(*) n FROM google_calendar_states').get().n,1);
+  await s.finish(doctor,b.state,b.state,'TEST-CODE');
+  assert.equal((await s.status(doctor)).connected,true);
+ });
+}
+
+test('Calendar owner identity requires the stored user ID for configuration and bulk retry',async t=>{
+ const p=platform(t),{s}=await linked(p),a=await scheduled(p);
+ const replacement={...doctor,userId:randomUUID()};
+ assert.deepEqual(await s.status(replacement),{canConfigure:false});
+ assert.deepEqual(await s.pendingIds(replacement),[]);
+ assert.deepEqual(await s.pendingIds(doctor),[a.id]);
+});
+
+test('Calendar owner comparison normalizes case and spacing and still distinguishes a busy lease',async t=>{
+ const p=platform(t),{g}=await linked(p),a=await scheduled(p);
+ const store=googleCalendarStore(p.db,{...config,ownerEmail:' '+doctor.email.toUpperCase()+' '},g.f);
+ assert.equal((await store.status(doctor)).connected,true);
+ const b=await store.begin(doctor);
+ assert.equal(new URL(b.url).searchParams.get('login_hint'),doctor.email.toLowerCase());
+ await store.finish(doctor,b.state,b.state,'TEST-CODE');
+ p.sql.prepare("UPDATE google_calendar_connection SET lease_id='busy',lease_until=?").run(new Date(Date.now()+60000).toISOString());
+ assert.equal((await store.sync(a.id)).status,'pending');
+ assert.deepEqual(await store.pendingIds(doctor),[a.id]);
+});
+
+test('Calendar owner can only see LAB receipts for the designated synthetic appointment',async t=>{
+ const p=platform(t),{s,g}=await linked(p),a=await scheduled(p),b=await scheduled(p,9);
+ assert.equal((await s.sync(a.id)).status,'synced');
+ const lab={...config,origin:'https://doctorcoach-isolated-staging.dr-tamireilam.workers.dev',
+  labTestOnly:true,calendarId:'synthetic@group.calendar.google.com'};
+ const closed=googleCalendarStore(p.db,lab,g.f);
+ const scoped=googleCalendarStore(p.db,{...lab,labAppointmentId:b.id},g.f);
+ const before=g.calls.length;
+ assert.deepEqual(await closed.details([a.id,b.id]),{});
+ assert.deepEqual(Object.keys(await scoped.details([a.id,b.id])),[b.id]);
+ assert.deepEqual(await scoped.pendingIds(doctor),[b.id]);
+ assert.equal(g.calls.length,before);
+});

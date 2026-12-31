@@ -21,11 +21,11 @@ export async function calendarHash(value:string){return base64(new Uint8Array(aw
 export async function calendarEventId(id:string){const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode('DoctorCoach:tamir:'+id)));return 'dc'+Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');}
 export async function sealCalendar(value:string,key:string,purpose:string){const raw=unbase64(key);if(raw.length!==32)throw new TrainingError('מפתח חיבור היומן אינו מוגדר.',503);const iv=crypto.getRandomValues(new Uint8Array(12));const k=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt']);const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(purpose)},k,enc.encode(value));return base64(iv)+'.'+base64(new Uint8Array(cipher));}
 export async function openCalendar(value:string,key:string,purpose:string){try{const [iv,data,...extra]=value.split('.');if(extra.length||!iv||!data)throw new Error();const raw=unbase64(key);if(raw.length!==32)throw new Error();const k=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unbase64(iv),additionalData:enc.encode(purpose)},k,unbase64(data)));}catch{throw new TrainingError('לא ניתן לפתוח את חיבור היומן. נדרש חיבור מחדש.',503);}}
-export function calendarOwner(user:StaffIdentity|null,config:CalendarConfig){return !!user&&isAdmin(user,config.adminEmails)&&!!config.ownerEmail&&user.email.trim().toLowerCase()===config.ownerEmail.trim().toLowerCase();}
+export function calendarOwner(user:StaffIdentity|null,config:CalendarConfig){return !!user&&isAdmin(user,config.adminEmails)&&!!config.ownerEmail?.trim()&&user.email.trim().toLowerCase()===config.ownerEmail.trim().toLowerCase();}
 export function requireCalendarOwner(user:StaffIdentity|null,config:CalendarConfig):asserts user is StaffIdentity{if(!calendarOwner(user,config))throw new TrainingError('חיבור היומן האישי זמין לתמיר בלבד.',403);}
 export function calendarOrigin(config:CalendarConfig={}){const origin=config.origin??CALENDAR_ORIGIN;if(![CALENDAR_ORIGIN,'https://doctorcoach-isolated-staging.dr-tamireilam.workers.dev'].includes(origin))throw new TrainingError('כתובת חיבור היומן אינה מורשית.',503);return origin;}
 export const calendarCallback=(config:CalendarConfig={})=>calendarOrigin(config)+'/api/google-calendar/callback';
-function configured(config:CalendarConfig){if(!config.clientId||!config.ownerEmail||!config.encryptionKey)throw new TrainingError('חיבור היומן ממתין להגדרת השרת.',503);calendarOrigin(config);if(config.origin&&config.origin!==CALENDAR_ORIGIN&&!/^[A-Za-z0-9_-]+@group\.calendar\.google\.com$/.test(config.calendarId??''))throw new TrainingError('במעבדה נדרש יומן בדיקות נפרד. היומן האישי חסום.',503);}
+function configured(config:CalendarConfig){if(!config.clientId||!config.ownerEmail?.trim()||!config.encryptionKey)throw new TrainingError('חיבור היומן ממתין להגדרת השרת.',503);calendarOrigin(config);if(config.origin&&config.origin!==CALENDAR_ORIGIN&&!/^[A-Za-z0-9_-]+@group\.calendar\.google\.com$/.test(config.calendarId??''))throw new TrainingError('במעבדה נדרש יומן בדיקות נפרד. היומן האישי חסום.',503);}
 function calendarReady(config:CalendarConfig){try{configured(config);return true;}catch{return false;}}
 export function calendarSameOrigin(request:Request,config:CalendarConfig={}){if(new URL(request.url).origin!==calendarOrigin(config)||request.headers.get('Origin')!==calendarOrigin(config)||request.headers.get('Sec-Fetch-Site')==='cross-site')throw new TrainingError('יש לבצע את הפעולה מתוך DoctorCoach.',403);}
 // Deliberately exclude free-text medical titles, preferences, notes and files.
@@ -113,15 +113,64 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
  const pendingScope=config.labTestOnly?' AND appointment_id=?':'';
  const pendingArgs=config.labTestOnly?[config.labAppointmentId??'']:[];
  const get=()=>db.prepare("SELECT * FROM google_calendar_connection WHERE id='tamir'").first<Connection>();
- const purpose=(kind:string)=>'doctorcoach-calendar:'+config.ownerEmail?.trim().toLowerCase()+':'+kind;
+ // The singleton can outlive a change of owner configuration. Match the
+ // same address as the worker lease, plus the account ID for owner actions.
+ const ownerEmail=config.ownerEmail?.trim().toLowerCase()??'';
+ const matchesOwner=(c:Connection,user?:StaffIdentity)=>c.owner_email===ownerEmail&&(!user||c.owner_id===user.userId);
+ const ownerConnection=(withUser=false)=>"EXISTS(SELECT 1 FROM google_calendar_connection WHERE id='tamir' AND owner_email=?"+(withUser?" AND owner_id=?":"")+")";
+ const purpose=(kind:string)=>'doctorcoach-calendar:'+ownerEmail+':'+kind;
  const request=(url:string,init:RequestInit={})=>calendarRequest(url,init,fetcher);
  async function token(body:Record<string,string>){const r=await request('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body).toString()});if(!r.ok||typeof r.json.access_token!=='string'){if(r.json.error==='invalid_grant')throw new TrainingError('הרשאת Google פגה או בוטלה. יש לחבר מחדש את היומן.',401);throw new TrainingError('Google לא אישר את החיבור. בדקו את הגדרות OAuth ונסו שוב.',503);}return r.json;}
- async function lock(){const id=crypto.randomUUID(),at=clock();const row=await db.prepare("UPDATE google_calendar_connection SET lease_id=?,lease_until=? WHERE id='tamir' AND enabled=1 AND refresh_cipher IS NOT NULL AND owner_email=? AND (lease_until IS NULL OR lease_until<?) RETURNING *").bind(id,new Date(Date.now()+90000).toISOString(),config.ownerEmail?.trim().toLowerCase()??'',at).first<Connection>();return row?{id,row}:null;}
+ async function lock(){const id=crypto.randomUUID(),at=clock();const row=await db.prepare("UPDATE google_calendar_connection SET lease_id=?,lease_until=? WHERE id='tamir' AND enabled=1 AND refresh_cipher IS NOT NULL AND owner_email=? AND (lease_until IS NULL OR lease_until<?) RETURNING *").bind(id,new Date(Date.now()+90000).toISOString(),ownerEmail,at).first<Connection>();return row?{id,row}:null;}
  return {
-  async status(user:StaffIdentity|null){if(!user)throw new TrainingError('יש להתחבר לחשבון.',401);if(!calendarOwner(user,config))return {canConfigure:false};const c=await get();const count=await db.prepare("SELECT COUNT(*) n FROM google_calendar_sync WHERE "+pendingCondition+pendingScope).bind(...pendingArgs).first<{n:number}>();return {canConfigure:true,serverReady:calendarReady(config),credentialsReady:!!c?.client_secret_cipher,connected:calendarReady(config)&&!!c?.enabled&&!!c?.refresh_cipher,ownerEmail:config.ownerEmail,clientId:config.clientId,callback:calendarCallback(config),revision:c?.revision??0,pending:count?.n??0,error:c?.last_error??''};},
-  async credentials(user:StaffIdentity|null,secret:unknown,expectedRevision:unknown){requireCalendarOwner(user,config);configured(config);if(typeof secret!=='string'||secret.length<12||secret.length>300||/[\s\u0000-\u001f]/.test(secret))throw new TrainingError('יש להזין Client secret תקין.');if(!Number.isSafeInteger(expectedRevision)||Number(expectedRevision)<0)throw new TrainingError('רעננו את חיבור היומן.',409);const cipher=await sealCalendar(secret,config.encryptionKey!,purpose('client-secret'));const row=Number(expectedRevision)===0?await db.prepare("INSERT INTO google_calendar_connection(id,owner_id,owner_email,client_secret_cipher,updated_at) VALUES('tamir',?,?,?,?) ON CONFLICT(id) DO NOTHING RETURNING revision").bind(user.userId,user.email.trim().toLowerCase(),cipher,clock()).first():await db.prepare("UPDATE google_calendar_connection SET client_secret_cipher=?,refresh_cipher=NULL,enabled=0,revision=revision+1,last_error='',updated_at=? WHERE id='tamir' AND owner_id=? AND revision=? AND (lease_until IS NULL OR lease_until<?) RETURNING revision").bind(cipher,clock(),user.userId,expectedRevision,clock()).first();if(!row)throw new TrainingError('חיבור היומן השתנה או שסנכרון מתבצע כרגע. רעננו ונסו שוב.',409);},
-  async begin(user:StaffIdentity|null){requireCalendarOwner(user,config);configured(config);const c=await get();if(!c||c.owner_id!==user.userId)throw new TrainingError('יש להגדיר תחילה את Client secret בחיבור המאובטח.');const state=calendarRandom(),verifier=calendarRandom();const cipher=await sealCalendar(verifier,config.encryptionKey!,purpose('pkce'));await db.prepare('DELETE FROM google_calendar_states WHERE expires_at<?').bind(clock()).run();await db.prepare('INSERT INTO google_calendar_states(state_hash,user_id,revision,verifier_cipher,expires_at) VALUES(?,?,?,?,?)').bind(await calendarHash(state),user.userId,c.revision,cipher,new Date(Date.now()+600000).toISOString()).run();const url=new URL('https://accounts.google.com/o/oauth2/v2/auth');url.search=new URLSearchParams({client_id:config.clientId!,redirect_uri:calendarCallback(config),response_type:'code',scope:CALENDAR_SCOPE+' https://www.googleapis.com/auth/userinfo.email',access_type:'offline',prompt:'consent',state,code_challenge:await calendarHash(verifier),code_challenge_method:'S256',login_hint:config.ownerEmail!}).toString();return {url:url.toString(),state};},
-  async finish(user:StaffIdentity|null,state:string,cookie:string,code:string){requireCalendarOwner(user,config);configured(config);if(!/^[A-Za-z0-9_-]{43}$/.test(state)||state!==cookie||!code||code.length>3000)throw new TrainingError('אישור החיבור פג. התחילו מחדש מתוך DoctorCoach.',403);const claim=await db.prepare('DELETE FROM google_calendar_states WHERE state_hash=? AND user_id=? AND expires_at>? RETURNING revision,verifier_cipher').bind(await calendarHash(state),user.userId,clock()).first<{revision:number;verifier_cipher:string}>();if(!claim)throw new TrainingError('אישור החיבור כבר שומש או פג.',403);const c=await get();if(!c||c.owner_id!==user.userId||c.revision!==claim.revision)throw new TrainingError('הגדרות החיבור השתנו. התחילו שוב.',409);const secret=await openCalendar(c.client_secret_cipher,config.encryptionKey!,purpose('client-secret'));const verifier=await openCalendar(claim.verifier_cipher,config.encryptionKey!,purpose('pkce'));const t=await token({client_id:config.clientId!,client_secret:secret,grant_type:'authorization_code',redirect_uri:calendarCallback(config),code,code_verifier:verifier});if(typeof t.scope!=='string'||!t.scope.split(' ').includes(CALENDAR_SCOPE)||typeof t.refresh_token!=='string')throw new TrainingError('לא אושרה הרשאת יומן ברקע. התחילו שוב ואשרו את הרשאת היומן.',403);const profile=await request('https://www.googleapis.com/oauth2/v2/userinfo',{headers:{Authorization:'Bearer '+t.access_token}});if(!profile.ok||profile.json.verified_email!==true||typeof profile.json.email!=='string'||profile.json.email.toLowerCase()!==config.ownerEmail!.toLowerCase())throw new TrainingError('יש לאשר את החיבור עם חשבון Google של תמיר בלבד.',403);const cipher=await sealCalendar(t.refresh_token,config.encryptionKey!,purpose('refresh'));const done=await db.prepare("UPDATE google_calendar_connection SET refresh_cipher=?,enabled=1,revision=revision+1,last_error='',updated_at=? WHERE id='tamir' AND owner_id=? AND revision=? AND (lease_until IS NULL OR lease_until<?) RETURNING revision").bind(cipher,clock(),user.userId,claim.revision,clock()).first();if(!done)throw new TrainingError('החיבור השתנה בזמן האישור. התחילו מחדש.',409);
+  async status(user:StaffIdentity|null){
+   if(!user)throw new TrainingError('יש להתחבר לחשבון.',401);
+   if(!calendarOwner(user,config))return {canConfigure:false};
+   const c=await get();
+   if(c&&!matchesOwner(c,user))return {canConfigure:false};
+   const count=await db.prepare("SELECT COUNT(*) n FROM google_calendar_sync WHERE "+pendingCondition+pendingScope).bind(...pendingArgs).first<{n:number}>();
+   return {canConfigure:true,serverReady:calendarReady(config),credentialsReady:!!c?.client_secret_cipher,connected:calendarReady(config)&&!!c?.enabled&&!!c?.refresh_cipher,ownerEmail,clientId:config.clientId,callback:calendarCallback(config),revision:c?.revision??0,pending:count?.n??0,error:c?.last_error??''};
+  },
+  async credentials(user:StaffIdentity|null,secret:unknown,expectedRevision:unknown){
+   requireCalendarOwner(user,config);
+   configured(config);
+   if(typeof secret!=='string'||secret.length<12||secret.length>300||/[\s\u0000-\u001f]/.test(secret))throw new TrainingError('יש להזין Client secret תקין.');
+   if(!Number.isSafeInteger(expectedRevision)||Number(expectedRevision)<0)throw new TrainingError('רעננו את חיבור היומן.',409);
+   const cipher=await sealCalendar(secret,config.encryptionKey!,purpose('client-secret'));
+   const row=Number(expectedRevision)===0?await db.prepare("INSERT INTO google_calendar_connection(id,owner_id,owner_email,client_secret_cipher,updated_at) VALUES('tamir',?,?,?,?) ON CONFLICT(id) DO NOTHING RETURNING revision").bind(user.userId,user.email.trim().toLowerCase(),cipher,clock()).first():await db.prepare("UPDATE google_calendar_connection SET client_secret_cipher=?,refresh_cipher=NULL,enabled=0,revision=revision+1,last_error='',updated_at=? WHERE id='tamir' AND owner_id=? AND owner_email=? AND revision=? AND (lease_until IS NULL OR lease_until<?) RETURNING revision").bind(cipher,clock(),user.userId,ownerEmail,expectedRevision,clock()).first();
+   if(!row)throw new TrainingError('חיבור היומן השתנה או שסנכרון מתבצע כרגע. רעננו ונסו שוב.',409);
+  },
+  async begin(user:StaffIdentity|null){
+   requireCalendarOwner(user,config);
+   configured(config);
+   const c=await get();
+   if(c&&!matchesOwner(c,user))throw new TrainingError('חיבור היומן שייך לחשבון אחר.',403);
+   if(!c)throw new TrainingError('יש להגדיר תחילה את Client secret בחיבור המאובטח.');
+   const state=calendarRandom(),verifier=calendarRandom();
+   const cipher=await sealCalendar(verifier,config.encryptionKey!,purpose('pkce'));
+   await db.prepare('DELETE FROM google_calendar_states WHERE expires_at<?').bind(clock()).run();
+   await db.prepare('INSERT INTO google_calendar_states(state_hash,user_id,revision,verifier_cipher,expires_at) VALUES(?,?,?,?,?)').bind(await calendarHash(state),user.userId,c.revision,cipher,new Date(Date.now()+600000).toISOString()).run();
+   const url=new URL('https://accounts.google.com/o/oauth2/v2/auth');
+   url.search=new URLSearchParams({client_id:config.clientId!,redirect_uri:calendarCallback(config),response_type:'code',scope:CALENDAR_SCOPE+' https://www.googleapis.com/auth/userinfo.email',access_type:'offline',prompt:'consent',state,code_challenge:await calendarHash(verifier),code_challenge_method:'S256',login_hint:ownerEmail}).toString();
+   return {url:url.toString(),state};
+  },
+  async finish(user:StaffIdentity|null,state:string,cookie:string,code:string){
+   requireCalendarOwner(user,config);
+   configured(config);
+   if(!/^[A-Za-z0-9_-]{43}$/.test(state)||state!==cookie||!code||code.length>3000)throw new TrainingError('אישור החיבור פג. התחילו מחדש מתוך DoctorCoach.',403);
+   const claim=await db.prepare('DELETE FROM google_calendar_states WHERE state_hash=? AND user_id=? AND expires_at>? AND '+ownerConnection(true)+' RETURNING revision,verifier_cipher').bind(await calendarHash(state),user.userId,clock(),ownerEmail,user.userId).first<{revision:number;verifier_cipher:string}>();
+   if(!claim)throw new TrainingError('אישור החיבור כבר שומש או פג.',403);
+   const c=await get();
+   if(!c||!matchesOwner(c,user)||c.revision!==claim.revision)throw new TrainingError('הגדרות החיבור השתנו. התחילו שוב.',409);
+   const secret=await openCalendar(c.client_secret_cipher,config.encryptionKey!,purpose('client-secret'));
+   const verifier=await openCalendar(claim.verifier_cipher,config.encryptionKey!,purpose('pkce'));
+   const t=await token({client_id:config.clientId!,client_secret:secret,grant_type:'authorization_code',redirect_uri:calendarCallback(config),code,code_verifier:verifier});
+   if(typeof t.scope!=='string'||!t.scope.split(' ').includes(CALENDAR_SCOPE)||typeof t.refresh_token!=='string')throw new TrainingError('לא אושרה הרשאת יומן ברקע. התחילו שוב ואשרו את הרשאת היומן.',403);
+   const profile=await request('https://www.googleapis.com/oauth2/v2/userinfo',{headers:{Authorization:'Bearer '+t.access_token}});
+   if(!profile.ok||profile.json.verified_email!==true||typeof profile.json.email!=='string'||profile.json.email.toLowerCase()!==ownerEmail)throw new TrainingError('יש לאשר את החיבור עם חשבון Google של תמיר בלבד.',403);
+   const cipher=await sealCalendar(t.refresh_token,config.encryptionKey!,purpose('refresh'));
+   const done=await db.prepare("UPDATE google_calendar_connection SET refresh_cipher=?,enabled=1,revision=revision+1,last_error='',updated_at=? WHERE id='tamir' AND owner_id=? AND owner_email=? AND revision=? AND (lease_until IS NULL OR lease_until<?) RETURNING revision").bind(cipher,clock(),user.userId,ownerEmail,claim.revision,clock()).first();
+   if(!done)throw new TrainingError('החיבור השתנה בזמן האישור. התחילו מחדש.',409);
     // Reconnecting verifies the account only. Clearing a same-version error
     // would revive an older receipt and silently remove the event from retry.
     await db.prepare(`INSERT INTO google_calendar_sync(appointment_id,desired_version,operation,updated_at)
@@ -131,19 +180,41 @@ export function googleCalendarStore(db:D1Database,config:CalendarConfig,fetcher:
         operation='upsert',last_error='',last_error_code='',updated_at=excluded.updated_at
       WHERE excluded.desired_version>google_calendar_sync.desired_version`).bind(clock()).run();
   },
-  async disconnect(user:StaffIdentity|null){requireCalendarOwner(user,config);const done=await db.prepare("UPDATE google_calendar_connection SET enabled=0,refresh_cipher=NULL,revision=revision+1,last_error='',updated_at=? WHERE id='tamir' AND owner_id=? AND (lease_until IS NULL OR lease_until<?) RETURNING revision").bind(clock(),user.userId,clock()).first();if(!done)throw new TrainingError('סנכרון מתבצע כרגע. נסו שוב בעוד רגע.',409);await db.prepare('DELETE FROM google_calendar_states WHERE user_id=?').bind(user.userId).run();},
-  async details(ids:string[]){if(!ids.length)return {};const rows=await db.prepare('SELECT appointment_id,event_id,last_attempt_at,last_synced_at,last_error_code,last_error,time_zone FROM google_calendar_sync WHERE appointment_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids.slice(0,100))).all();return Object.fromEntries(rows.results.map(r=>[r.appointment_id,{eventId:r.event_id,lastAttempt:r.last_attempt_at,lastSynced:r.last_synced_at,errorCode:r.last_error_code==='verifying'?'':r.last_error_code,error:r.last_error,timeZone:r.time_zone}]));},
+  async disconnect(user:StaffIdentity|null){
+   requireCalendarOwner(user,config);
+   const done=await db.prepare("UPDATE google_calendar_connection SET enabled=0,refresh_cipher=NULL,revision=revision+1,last_error='',updated_at=? WHERE id='tamir' AND owner_id=? AND owner_email=? AND (lease_until IS NULL OR lease_until<?) RETURNING revision").bind(clock(),user.userId,ownerEmail,clock()).first();
+   if(!done)throw new TrainingError('סנכרון מתבצע כרגע. נסו שוב בעוד רגע.',409);
+   await db.prepare('DELETE FROM google_calendar_states WHERE user_id=?').bind(user.userId).run();
+  },
+  async details(ids:string[]){
+   const scoped=ids.slice(0,100).filter(allowed);
+   if(!scoped.length||!ownerEmail)return {};
+   const rows=await db.prepare('SELECT appointment_id,event_id,last_attempt_at,last_synced_at,last_error_code,last_error,time_zone FROM google_calendar_sync WHERE appointment_id IN (SELECT value FROM json_each(?)) AND '+ownerConnection()).bind(JSON.stringify(scoped),ownerEmail).all();
+   return Object.fromEntries(rows.results.map(r=>[r.appointment_id,{eventId:r.event_id,lastAttempt:r.last_attempt_at,lastSynced:r.last_synced_at,errorCode:r.last_error_code==='verifying'?'':r.last_error_code,error:r.last_error,timeZone:r.time_zone}]));
+  },
   async statuses(ids:string[]){
    if(!ids.length)return {};
    const c=await get();
    const rows=await db.prepare('SELECT appointment_id,last_error,'+pendingCondition+' AS pending FROM google_calendar_sync WHERE appointment_id IN (SELECT value FROM json_each(?))')
     .bind(JSON.stringify(ids.slice(0,100))).all<{appointment_id:string;last_error:string;pending:number}>();
    return Object.fromEntries(rows.results.map(r=>[r.appointment_id,
-    !allowed(r.appointment_id)||!calendarReady(config)||!c?.enabled||!c.refresh_cipher?'disabled':
+    !allowed(r.appointment_id)||!calendarReady(config)||!c?.enabled||!matchesOwner(c)||!c.refresh_cipher?'disabled':
     r.last_error?'error':r.pending?'pending':'synced']));
   },
-  async pendingIds(){return (await db.prepare("SELECT appointment_id FROM google_calendar_sync WHERE "+pendingCondition+pendingScope+" ORDER BY COALESCE(last_attempt_at,''),updated_at,appointment_id LIMIT 3").bind(...pendingArgs).all<{appointment_id:string}>()).results.map(r=>r.appointment_id);},
-  async sync(id:string,authorize?:()=>Promise<void>,verify=false){if(!allowed(id)||!config.clientId||!config.ownerEmail||!config.encryptionKey)return {status:'disabled'};configured(config);const l=await lock();if(!l){const c=await get();return {status:c?.enabled&&c.refresh_cipher?'pending':'disabled'};}
+  async pendingIds(user?:StaffIdentity|null){
+   if(user!==undefined)requireCalendarOwner(user,config);
+   if(!ownerEmail)return [];
+   const scope=ownerConnection(!!user);
+   return (await db.prepare("SELECT appointment_id FROM google_calendar_sync WHERE "+pendingCondition+pendingScope+" AND "+scope+" ORDER BY COALESCE(last_attempt_at,''),updated_at,appointment_id LIMIT 3").bind(...pendingArgs,ownerEmail,...(user?[user.userId]:[])).all<{appointment_id:string}>()).results.map(r=>r.appointment_id);
+  },
+  async sync(id:string,authorize?:()=>Promise<void>,verify=false){
+   if(!allowed(id)||!config.clientId||!config.ownerEmail?.trim()||!config.encryptionKey)return {status:'disabled'};
+   configured(config);
+   const l=await lock();
+   if(!l){
+    const c=await get();
+    return {status:c?.enabled&&matchesOwner(c)&&c.refresh_cipher?'pending':'disabled'};
+   }
     // A replacement worker can be processing the very same booking version.
     // Test lease ownership inside each write, including delayed provider errors.
     const lease="id='tamir' AND enabled=1 AND revision=? AND lease_id=? AND lease_until>?";
