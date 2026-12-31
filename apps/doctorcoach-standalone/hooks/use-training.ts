@@ -536,6 +536,7 @@ export function useTraining() {
           const pendingActive=active&&records.some(q=>q.sessionId===active.id);
           let beforeWrite=reconnectCount.current;
           const changedQueue=new Error('Workout queue changed during replay');
+          const replaced=new Set<string>();
           const replay=(entries:QueuedSet[])=>reconcileWorkoutQueue(owner,active,receipts,entries,
             async (payload,confirmed,entry)=>{
               // Still acknowledge a matching receipt, even if access expired
@@ -563,7 +564,11 @@ export function useTraining() {
                 throw error;
               }
             },
-            acknowledgeQueuedSet,()=>sequence===refreshSequence.current);
+            async entry=>{
+              const removed=await acknowledgeQueuedSet(entry);
+              if(!removed)replaced.add(entry.key);
+              return removed;
+            },()=>sequence===refreshSequence.current);
           // Another tab may already have acknowledged or discarded an entry
           // between our initial read and acquisition. Only replay fresh records.
           const result=pendingActive
@@ -582,14 +587,21 @@ export function useTraining() {
               verifiedAccess={...p.access,deniedWorkoutId:active.id};
             }
             t={...t,active:result.session};
-            // Another tab may have queued a manual set while a PATCH was in flight.
-            const remaining=pendingActive?await queuedWorkoutSets(owner):result.remaining;
+            // A delayed acknowledgement can also lose a race on a history-only
+            // read. Never offer the previous revision for review or discard.
+            const remaining=pendingActive||replaced.size>0?await queuedWorkoutSets(owner):result.remaining;
             if(sequence!==refreshSequence.current)return false;
             const disconnected=result.error instanceof ApiError&&result.error.status===0;
             // A lost reply can hide a committed set. After releasing the write
             // lock, recheck the account and receipts once before sending more.
             if(disconnected&&allowReplayRecovery&&reconnectedSince(beforeWrite))return load(false);
-            replaceQueue(remaining);setSyncIssue(result.conflicts.length>0||(!disconnected&&!!result.error&&result.error!==changedQueue));
+            const replacementConflict=replaced.size>0&&remaining.some(entry=>{
+              if(!replaced.has(entry.key))return false;
+              const snapshot=entry.sessionId===result.session?.id?result.session:closedWorkouts.get(entry.sessionId)??null;
+              return matchQueuedSet(entry,owner,snapshot)==='conflict';
+            });
+            replaceQueue(remaining);
+            setSyncIssue(replacementConflict||result.conflicts.length>0||(!disconnected&&!!result.error&&result.error!==changedQueue));
             if(disconnected)setConnection(true);
           }
         }catch(error){
@@ -1206,7 +1218,25 @@ export function useTraining() {
       if(onStarted&&beforeDraftDisplay)await beforeDraftDisplay();
       syncSession(result.session);
       try {
-        if(queued&&await acknowledgeQueuedSet(queued))replaceQueue(queueRef.current.filter(q=>q.key!==queued!.key||q.revision!==queued!.revision));
+        if(queued){
+          const submitted=queued;
+          if(await acknowledgeQueuedSet(submitted)){
+            replaceQueue(queueRef.current.filter(q=>q.key!==submitted.key||q.revision!==submitted.revision));
+          }else{
+            // The server accepted our set, but a second tab replaced its device
+            // revision. Show the current edit without resending either write.
+            try{
+              const records=await queuedWorkoutSets(submitted.ownerId);
+              replaceQueue(records);
+              const replacement=records.find(q=>q.key===submitted.key);
+              if(replacement&&matchQueuedSet(replacement,submitted.ownerId,receipt)==='conflict')setSyncIssue(true);
+            }catch(error){
+              setStorageRetry(true);
+              setSyncIssue(true);
+              throw error;
+            }
+          }
+        }
         if(cached&&!cached.incompleteEffort&&item&&ctx){
           // Compare the submitted edit with the same completed row the form
           // recovered against. forgetDraft still checks the exact revision.

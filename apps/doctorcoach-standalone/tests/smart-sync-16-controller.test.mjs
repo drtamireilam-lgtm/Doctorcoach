@@ -4951,3 +4951,85 @@ for(const state of ['history','unseen']){
   }
  });
 }
+
+for(const path of ['direct','replay','history']){
+ const variants=path==='history'?['conflict','removed','unchanged']:['new correction','conflict','removed','unchanged','read failure'];
+ for(const variant of variants)test('queue replacement during acknowledgement · '+path+' · '+variant,async t=>{
+  const s=await server(t),storage=device(),send=s.fetch;
+  const remove=storage.acknowledgeQueuedSet,read=storage.queuedWorkoutSets;
+  let latest,base,owner,first,replacement,unavailable=false,reads=0,closed;
+  s.fetch=async(url,init)=>{
+   const response=await send(url,init);
+   if(init.method==='PATCH')latest=(await response.clone().json()).session;
+   if(closed&&url==='/api/training/bootstrap'){
+    const data=await response.json();
+    data.feed.active=null;
+    data.feed.history=[closed];
+    return Response.json(data);
+   }
+   return response;
+  };
+  storage.queuedWorkoutSets=async(...args)=>{
+   if(first)reads++;
+   if(unavailable)throw Error('interrupted device read');
+   return read(...args);
+  };
+  storage.acknowledgeQueuedSet=async entry=>{
+   if(first)return remove(entry);
+   first=entry;
+   // A second tab sees the successful save and retires the same device
+   // revision before the first tab's delayed acknowledgement runs.
+   assert.ok(await remove(entry));
+   if(variant!=='unchanged'){
+    replacement=domain.prepareQueuedSet(owner,variant==='conflict'||path==='history'?base:latest,
+     {...action(0,93.125),actualRpe:9});
+    assert.ok(await storage.queueWorkoutSet(replacement));
+    if(variant==='read failure')unavailable=true;
+   }
+   const result=await remove(entry);
+   if(variant==='removed')assert.ok(await remove(replacement));
+   return result;
+  };
+  const view=mount(s,storage);
+  assert.ok(await view().refresh());
+  ({active:base,ownerId:owner}=view().feed);
+  const report={...action(0,96.375),actualRpe:6};
+  if(path==='direct')assert.ok(await view().patch(report));
+  else{
+   assert.ok(await storage.queueWorkoutSet(domain.prepareQueuedSet(owner,base,report)));
+   if(path==='history'){
+    closed={...base,status:'completed',after:0,version:base.version+2,completedSets:1,
+     items:training.updateSet(base.items,report),finishedAt:new Date(Date.parse(base.startedAt)+60000).toISOString()};
+   }
+   assert.ok(await view().refresh());
+  }
+  assert.ok(first);
+  if(variant!=='unchanged')assert.ok(replacement);
+  const count=path==='history'?0:1;
+  assert.equal(s.state.writes,count);
+  assert.equal((view().feed.active??view().feed.history[0]).items[0].results[0].actualRpe,6);
+  if(variant==='unchanged'&&path!=='replay')assert.equal(reads,0);
+  if(unavailable){
+   assert.equal(view().storageRetry,true);
+   assert.equal(view().syncIssue,true);
+   unavailable=false;
+  }else{
+   assert.deepEqual(Array.from(view().queuedSets,q=>q.revision),Array.from(storage.records.values(),q=>q.revision));
+   assert.equal(view().syncIssue,variant==='conflict');
+  }
+  assert.ok(await view().refresh());
+  if(variant==='conflict'){
+   assert.equal(view().queuedSets[0].revision,replacement.revision);
+   assert.equal(view().queuedSets[0].desired.weight,93.125);
+   assert.equal(view().syncIssue,true);
+   assert.equal(s.state.writes,count);
+   return;
+  }
+  const corrected=variant==='new correction'||variant==='read failure';
+  assert.equal(view().queuedSets.length,0);
+  assert.equal(storage.records.size,0);
+  assert.equal(s.state.writes,count+Number(corrected));
+  const saved=(view().feed.active??view().feed.history[0]).items[0].results[0];
+  assert.deepEqual([saved.weight,saved.actualRpe,saved.weightSource],corrected?[93.125,9,'manual']:[96.375,6,'manual']);
+ });
+}
