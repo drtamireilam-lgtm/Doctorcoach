@@ -529,3 +529,15 @@ The queue now recognizes a leading unchanged completed report at the same workou
 Run `node --test --test-name-pattern='re-saving an unchanged|replay skips unchanged|only confirmed older sets' tests/smart-sync-16*.test.mjs` from the standalone application with its dependencies installed. On Node 24.24.0, four focused queue cases and two simulated controller cases failed on the parent. After the fix all 298 local checks passed across queue, set dictation and four controller scenarios with synthetic HTTP and storage. The full database-backed controller suite runs in CI.
 
 Physical acceptance still requires an approved matching build, dedicated test accounts and physical iPhone and Android devices. Test both a normal reconnect and a disconnect after submission, then finish and check that history contains one workout with the corrected effort and original target. Isolated LAB remains v190 (b21c4716).
+
+## 31 December 2026 · Re-saving a set after or between offline corrections
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/64bb713a6a2d29463c71bcc9ec6cadd393ffd2ce) · [Parent](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/58d50d13b812ccc4f68c4ec866415877a7a53ce5) · [Candidate checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+Reverse the preceding test. Correct the second set from RPE 6 to 9 at target 8 while offline, then save the first completed set again without changes. On reconnect the unchanged entry still counted toward the length of the queue, leaving the automatic next weight at 105 kg. The same issue occurred with an unchanged report between two corrections, even if the first response was lost.
+
+For a single workout at one revision with distinct keys, replay now acknowledges exact, pain-free repeats before sending edits. This keeps the original write order. Preview and retry evidence use the same order. Failed removal prevents automatic adjustment. A manual 96.375 kg stays selected. The synthetic automatic case now shows 97.5 kg after one correction, including when its response is lost. The interleaved case takes two writes in order.
+
+Run `node --test --test-name-pattern='re-saving an unchanged|unchanged set between corrections|replay skips unchanged' tests/smart-sync-16*.test.mjs` in the standalone app with dependencies. Six queue cases and two simulated controller cases failed on the parent. After the fix, 315 local checks passed on Node 24.24.0 across queue, set dictation and four simulated controller cases. The controller used synthetic storage and HTTP locally. CI runs the project database tests.
+
+Isolated LAB still serves v190 (b21c4716). On an approved matching build repeat both orders on physical iPhone and Android with test accounts, then complete and reopen history to verify a single workout. Devices and that build were unavailable here.
