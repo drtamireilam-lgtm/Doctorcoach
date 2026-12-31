@@ -34,3 +34,15 @@ A previously verified appointment can fail its next explicit verification withou
 Two regression cases use the local database and simulated provider, with and without disconnecting first. Move a synthetic event on the provider, fail the verification, then reconnect. The affected booking must remain in the queue, while a second verified appointment stays synced. An ordinary retry must repair the original slot with one PATCH, confirm it by readback and leave exactly two events for the two appointments. See the draft for commit-specific CI results.
 
 Preflight found isolated LAB v190 at 100% (b21c4716 including #140) and main 748e9ff6. No merge or deployment. This simulation does not establish whether any live appointment was affected. No real accounts or events were accessed. Real OAuth, secondary Google test calendar and physical mobile acceptance require dedicated accounts, devices and an approved matching build.
+
+## 31 December 2026 | Interrupted verification of a previously synced appointment
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/009b52ee31e54bbb234da6e6b6b0618851fbca37) · [Parent](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/3f9b1b6b570ec0488bd2a6619a22aad9d312a884) · [Candidate checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+A synthetic event had moved or reappeared after a confirmed cancellation. During an explicit recheck the sync worker lost its lease before writing or during readback. The worker returned pending, but the prior receipt kept the appointment marked synced and out of ordinary retries. Separately, a blank receipt timestamp was shown as pending without entering the retry queue.
+
+The same database condition now drives the displayed state, pending count, retry queue and worker selection. A previously confirmed row gets an internal verifying marker when its recheck begins. A second interruption keeps that marker and the prior confirmation time. A verified outcome clears the marker and a recorded failure replaces it with the error. A blank event ID falls back to the same deterministic ID as the first insert. No schema changes.
+
+Four lease-expiry scenarios and the blank-receipt case failed on the parent. After the change 49 focused checks passed locally using Node 24.24.0, SQLite, calendar migrations 0028 and 0060, a minimal appointment fixture and a simulated provider. The local fixture initially lacked the cancellation-request transition, which was added before that scenario passed. CI uses the project appointment store and migrations. Run `node --test tests/google-calendar.test.mjs` from the standalone application.
+
+Isolated LAB v190 (b21c4716) is unchanged. No real appointment or Google account was accessed. Acceptance requires a matching approved LAB build and dedicated test calendar. Verify one event after repair, none after confirmed cancellation and matching status on iPhone and Android. Neither physical devices nor real provider behavior were verified.
