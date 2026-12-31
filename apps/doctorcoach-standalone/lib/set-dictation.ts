@@ -168,9 +168,9 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  // a ten-point scale, even when it arrives in a later speech segment.
  scan('(?:my\\s+)?(?:actual\\s+)?('+acronym+'|effort)\\s+(?:was|is)(?=\\s|:|=)'+score,rating);
  scan('(?:ו[-־]?)?(?:ה[-־]?)?('+acronym+'|'+hebrewEffort+')(?:\\s+שלי)?(?:\\s+בפועל)?\\s+(?:היה|היי?תה|הוא|היא|יצא(?:\\s+לי)?)(?=\\s|:|=)'+score,rating);
- // A personal report can omit the verb. Keep the actual marker
- // attached to the acronym so targets and bare scores stay ambiguous.
- scan('my\\s+actual\\s+'+label+'(?=\\s|:|=)'+score,rating);
+ // A personal report can omit the verb. Keep the possessive and any
+ // actual marker attached to the acronym so targets and bare scores fail.
+ scan('my\\s+(?:actual\\s+)?'+label+'(?=\\s|:|=)'+score,rating);
  scan('(?:ו[-־]?)?ה[-־]?'+label+'(?:\\s+שלי)?\\s+בפועל(?=\\s|:|=)'+score,rating);
  // Hebrew also permits a possessive without an actual marker.
  scan('(?:ו[-־]?)?(?:ה[-־]?)?('+acronym+'|'+hebrewEffort+')\\s+שלי(?=\\s|:|=)'+score,rating);
