@@ -445,3 +445,15 @@ Use the existing lock-free path only when locks are absent or access is denied b
 Local Node 24.24.0 checks passed (166 checks and a separate mixed-access regression). The controller harness used simulated storage and HTTP. With target 8 and 100 kg for eight reps, changing actual effort from 6 to 9 reduced the automatic next set from 105 to 97.5 kg on a 2.5 kg grid. A manual 96.375 kg stayed manual. Each correction took one server write despite a second refresh. In the mixed case the automatic update was suppressed, then the manual report synced once. The Chromium fixture injects lock rejection separately during editing and replay with real IndexedDB.
 
 Isolated LAB remains v190 (b21c4716). A matching approved build and physical iPhone and Android with dedicated test accounts are needed to verify browser privacy settings, device-specific storage availability and actual network recovery. This fallback does not make unavailable storage durable. No external provider, merge or deployment.
+
+## 31 December 2026 · Cancellation confirmation and draft retention
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/99a3d641eddfedf3fe2bee2ce9e0e5b69aa53b28) · [Draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158) · [Acceptance checklist](2026-12-06-final-launch-readiness.md)
+
+On 79a96ed1, a simulated cancellation reply without an end timestamp removed the only local edit (98.125 kg over a manual 96.375 kg), hid the active workout and marked its ID closed. The next refresh rejected the still-active server workout twice and ended in an error state. This was an injected inconsistent response. There is no evidence of a live incident.
+
+Check the cancellation against the confirmed start, baseline, chronological end, live workout shape and set counts before recording closure or clearing reviewed drafts. The immediate next revision must preserve the recorded sets, including RPE and manual weight. A later revision can contain intervening changes from another device. Apply these checks to a cancellation response, a conflict and a retried start. A start without a prior snapshot can verify the returned structure but cannot compare earlier reports.
+
+31 of 42 new cases failed on the parent. All 42 passed after the fix, including cancel before any sets, valid cancellation after intervening changes, no duplicate writes and recovery on the next verified read. Local Node 24.24.0 controller and sync checks passed 168/168 with synthetic HTTP, storage and workout data. Run `node --test --test-name-pattern='cancellation receipt|checks cancellation' tests/smart-sync-16-controller.test.mjs` in the standalone app. See the draft for hosted CI and browser scope.
+
+Isolated LAB v190 at 100% (b21c4716) remains unchanged. Physical iPhone and Android recovery, real network interruptions and provider sign-in require devices, dedicated test accounts and an approved matching build. No merge or deployment.
