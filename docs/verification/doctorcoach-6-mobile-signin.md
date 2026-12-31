@@ -192,3 +192,13 @@ An earlier form could also read or discard a newer marker on retry. The page che
 Run `node --test tests/standalone-account-ui.test.mjs` from the standalone directory. Eight of the first 12 HE/EN cases failed on 75279b56. Four controls for removed or replaced markers passed. Six additional cases with a replacement during retry failed before the response guard. All 485 account UI tests passed after both changes on Node 24.24.0.
 
 These tests simulate network failures, persisted page transitions and tab storage with synthetic data. On an approved matching build, interrupt recovery after receiving a test code, wait for the failure, leave and return, then reconnect. Confirm that retry recovers the same request with empty digits and that restart returns to email entry. Physical Safari on iPhone, Chrome on Android and actual email delivery remain open because devices and dedicated provider accounts were unavailable. Isolated LAB remains v190 (b21c4716). No merge or deployment.
+
+## 31 December 2026 | Forward to a later code after Back to an expired panel
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/d2340def1b5ba6cc031c6c9f5a9f724428b2e898) · [Parent](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/4c0b0f256bf02bba2bb5ce379f93f17311061ffc) · [Candidate checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+A reconstructed account panel could erase a later email request in the same tab. After the old session expired, Back and then Forward lost the code form even though the later request was still pending. The old panel now clears its own state and keeps email entry separate, including through a language change. Only Forward to the matching form checks that request. The code field starts blank.
+
+On 4c0b0f25 eight HE/EN cases failed, covering expiry, replacement, a failed check followed by a local restart, and expiry on retry. Both valid-panel controls passed. All 495 account UI tests passed after the fix with Node 24.24.0 and simulated navigation. The Chromium fixture adds real Back and Forward transitions with synthetic HTTP responses and both normal and unavailable navigation timing.
+
+For physical acceptance, use two synthetic visits in the same tab on an approved matching build. Let the first registration session expire, request a code on the second visit, return to the first panel, choose email entry, and move forward. Verify that only the second visit resumes its own challenge without a resend, verification, or redirect. Repeat in both languages. Physical Safari on iPhone, Chrome on Android and actual mail delivery remain open pending devices and dedicated test accounts. Isolated LAB remains v190 (b21c4716).
