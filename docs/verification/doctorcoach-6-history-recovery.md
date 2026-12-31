@@ -493,3 +493,15 @@ The earlier confirmed set was still on the device. It prevented the next two adj
 Four of 11 new cases failed on the parent. All passed after the change. The three recovery journeys produced three writes for three sets and an empty queue. Local Node 24.24.0 controller and sync checks passed 217/217 with simulated HTTP and storage. In the standalone app run `node --test --test-name-pattern='first offline target after interrupted cleanup|first target load after device cleanup' tests/smart-sync-16*.test.mjs`. See the draft for hosted tests using the repository training store.
 
 Isolated LAB v190 (b21c4716) remains at 100%. The interrupted responses were simulated. Physical iPhone and Android recovery, provider sign-in and real network transitions still require dedicated test accounts, devices and an approved matching build. No merge or deployment.
+
+## 31 December 2026 · Alternating exercises during recovery of the first target
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/3806dbbd3e9389c173d235fe8dd97d149dd38bb5) · [Draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158) · [Acceptance checklist](2026-12-06-final-launch-readiness.md)
+
+On 20d65c37 the single-exercise case passed. In an independent session leave the first confirmed bench set on the device after local cleanup fails. Offline, set the first target to 8 on bench set two, log a goblet squat at its planned target, then record bench set three at 100 kg × 8 with target 7.5 and actual RPE 9. Lose the reply to either the second bench set or the squat and reopen. All four performances synced. The fourth bench set retained the 20 kg plan weight, while uninterrupted replay produced 97.5 kg.
+
+The queue treated every alternating sequence as insufficient evidence for the next load when a previous confirmed row remained on the device. It now checks every pending set for corrections and undos, retaining the existing independent checks for the full sequence, the target history and the current workout revision. The adjustment still requires matching reports across exercises. Changed or missing evidence, a skipped position, a manual weight, pain or a second exercise's target change cannot authorize a new estimate on retry.
+
+Three of 18 new cases failed on the parent. All passed after the change, including both lost replies, the manual 93.125 kg selection and the pain hold. Four reports produced four writes, with a separate write for the optional manual selection. Local Node 24.24.0 controller and sync checks passed 235/235 with synthetic HTTP, storage and workout data. Run `node --test --test-name-pattern='alternating exercises after interrupted cleanup|first target override after cleanup' tests/smart-sync-16*.test.mjs` in the standalone app.
+
+Isolated LAB v190 (b21c4716) remains at 100%. The interruptions were simulated. See the draft for hosted checks. Physical iPhone and Android recovery, real network changes and provider sign-in still require dedicated devices, test accounts and an approved matching build. No merge or deployment.
