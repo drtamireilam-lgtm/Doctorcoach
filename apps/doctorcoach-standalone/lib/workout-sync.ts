@@ -162,9 +162,10 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
   // With a first target, pending skips all matching rows. Only the load
   // batch verifies that those matches form an older, fully saved prefix.
   // For adjacent new sets, record the same evidence as after clean removal.
-  // Indexed, mixed and reopened edits keep their target-only restrictions.
+  // Alternating exercises also need independent load receipts for the
+  // full round below. Check every pending row for corrections and undos.
   const targetOnly=sharedTarget&&pending.length!==queue.length&&
-   (mixed||!adjacent||base.done||pending.length!==loadQueue.length||prefix.some(q=>q.base.done||!q.desired.done));
+   (!adjacent||base.done||pending.length!==loadQueue.length||pending.some(q=>q.base.done||!q.desired.done));
   // A new target cannot conflict with a default that was never set.
   // Keep the mixed round receipts for load recovery in that case.
   const inherited=sharedTarget?firstQueuedTarget(prefix):null;

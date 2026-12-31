@@ -2053,3 +2053,44 @@ for(const variant of ['confirmed','manual','new revision','changed effort','miss
   if(variant==='manual')assert.equal(result.session.items[0].results[index+1].weight,99.125);
  });
 }
+
+for(const variant of ['confirmed','unverified cleanup','same revision','changed effort','changed sibling','later version',
+ 'lost proof','replaced device entry','manual','pain','target change','skipped set']){
+ test('first target override after cleanup in an alternating workout · '+variant,async()=>{
+  const bench={...item,sets:5,targetRpe:null,results:Array.from({length:5},()=>({...item.results[0]}))};
+  const goblet={...structuredClone(item),occurrenceId:'extra',exerciseId:'goblet',targetRpe:7};
+  const start={...session,plannedSets:8,items:[bench,goblet]};
+  const first=prepareQueuedSet('owner',start,action(0,{weight:100,targetRpe:null,actualRpe:8}));
+  const current=apply(start,{...action(0),...first.desired});
+  const second=prepareQueuedSet('owner',current,action(1,{weight:100,targetRpe:8,actualRpe:8}),[first]);
+  const sibling=prepareQueuedSet('owner',current,action(0,{exerciseId:'goblet',occurrenceId:'extra',
+   targetRpe:variant==='target change'?8:7,painDuring:variant==='pain'?3:0}),[first,second]);
+  if(variant==='unverified cleanup')delete first.baseVersion;
+  if(variant==='same revision')first.baseVersion=current.version;
+  const index=variant==='skipped set'?3:2;
+  const last=prepareQueuedSet('owner',current,action(index,{weight:100,targetRpe:7.5,actualRpe:9,autoNextLoad:true,step:0}),
+   [sibling,first,second]);
+  const resumed=apply(apply(structuredClone(current),queuedSetPayload(second,current)),queuedSetPayload(sibling,current));
+  resumed.items[0].targetRpe=8;
+  resumed.items[0].targetRpes=[null,8,8,8,8];
+  if(variant==='target change')resumed.items[1].targetRpes=[8,7,7];
+  if(variant==='later version')resumed.version++;
+  if(variant==='changed effort')resumed.items[0].results[1].actualRpe=6;
+  if(variant==='changed sibling')resumed.items[1].results[0].weight=38;
+  if(variant==='lost proof')delete last.nextLoad.priorRound;
+  if(variant==='manual')Object.assign(resumed.items[0].results[index+1],{weight:99.125,weightSource:'manual'});
+  const entries=variant==='replaced device entry'?[{...sibling,revision:'replaced'},last]:[last];
+  const writes=[];
+  const result=await reconcileWorkoutQueue('owner',resumed,[],structuredClone(entries),async p=>{
+   writes.push(p.autoNextLoad);
+   const next=apply(resumed,p);
+   next.items[0].targetRpes=[...resumed.items[0].targetRpes];
+   next.items[0].targetRpes[index]=p.targetRpe;
+   return next;
+  },async()=>true);
+  const conflict=['changed effort','changed sibling','later version'].includes(variant);
+  assert.deepEqual(writes,conflict?[]:[variant==='confirmed']);
+  assert.equal(result.remaining.length,conflict?1:0);
+  if(variant==='manual')assert.equal(result.session.items[0].results[index+1].weight,99.125);
+ });
+}

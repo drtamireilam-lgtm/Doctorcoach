@@ -5061,3 +5061,54 @@ for(const [second,third] of [[8,8],[8,7.5],[null,8]]){
   assert.deepEqual([exercise.results[3].weight,exercise.results[3].weightSource],[97.5,'automatic']);
  });
 }
+
+for(const variant of ['lost bench','lost goblet','uninterrupted','manual','pain','same target']){
+ test('alternating exercises after interrupted cleanup and first target · '+variant,async t=>{
+  const extra={...training.defaultPrescription('goblet'),sets:1,reps:8,weight:12,targetRpe:7,occurrenceId:'extra'};
+  const s=await server(t,null,extra,4),storage=device(),remove=storage.acknowledgeQueuedSet;
+  storage.acknowledgeQueuedSet=async q=>{
+   if(q.setIndex===0)throw Error('interrupted local cleanup');
+   return remove(q);
+  };
+  const view=mount(s,storage);
+  assert.ok(await view().refresh());
+  const target=variant==='same target'?8:7.5;
+  const manual=variant==='manual';
+  if(manual)assert.ok(await view().patch({...action(3,93.125),targetRpe:null,done:false,actualRpe:null}));
+  assert.ok(await view().patch({...action(0,100),targetRpe:null,actualRpe:8}));
+  assert.equal(storage.records.size,1);
+  s.state.offline=true;
+  await view().refresh();
+  assert.ok(await view().patch({...action(1,100),targetRpe:8,actualRpe:8}));
+  assert.ok(await view().patch({...action(0,12),exerciseId:'goblet',occurrenceId:'extra',targetRpe:7,painDuring:variant==='pain'?3:0}));
+  assert.ok(await view().patch({...action(2,100),targetRpe:target,actualRpe:9,autoNextLoad:true,step:0}));
+  assert.equal(storage.records.size,4);
+  storage.acknowledgeQueuedSet=remove;
+  s.state.offline=false;
+  const send=s.fetch;
+  let lost=false;
+  s.fetch=async(url,init)=>{
+   if(!lost&&variant!=='uninterrupted'&&init.method==='PATCH'&&
+      JSON.parse(init.body).exerciseId===(variant==='lost bench'?'bench':'goblet')){
+    s.state.loseResponse=true;
+    lost=true;
+   }
+   return send(url,init);
+  };
+  if(variant!=='uninterrupted'){
+   await mount(s,storage)().refresh();
+   assert.ok(lost);
+   assert.equal(storage.records.size,variant==='lost bench'?3:2);
+  }
+  const resumed=mount(s,storage);
+  assert.ok(await resumed().refresh());
+  const saved=resumed().feed.active,bench=saved.items.find(i=>i.occurrenceId==='slot');
+  assert.deepEqual([storage.records.size,s.state.writes,saved.completedSets],[0,manual?5:4,4]);
+  assert.deepEqual(bench.results.map((_,i)=>training.targetRpeForSet(bench,i)),[null,8,target,8]);
+  assert.deepEqual(bench.results.map(r=>r.actualRpe??null),[8,8,9,null]);
+  assert.equal(saved.items.find(i=>i.occurrenceId==='extra').results[0].painDuring,variant==='pain'?3:0);
+  const next=bench.results[3];
+  if(variant==='pain')assert.equal(next.weight,20);
+  else assert.deepEqual([next.weight,next.weightSource],manual?[93.125,'manual']:[97.5,'automatic']);
+ });
+}
