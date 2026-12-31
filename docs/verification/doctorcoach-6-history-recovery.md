@@ -469,3 +469,15 @@ The start handler now checks a live finish even without an active workout. It sh
 12 of 14 new cases failed on the parent. All 14 passed after the change, including an exact retry and a newer correction followed by a contradictory repeat. Local Node 24.24.0 controller and sync checks passed 193/193 with simulated transport and storage. Run `node --test --test-name-pattern='verified start retry|replaying a workout start' tests/smart-sync-16-controller.test.mjs` in the standalone app. See the draft for hosted checks.
 
 Isolated LAB v190 (b21c4716) remains at 100%. Physical iPhone and Android recovery over real network interruptions and provider sign-in still need devices, dedicated test accounts and an approved matching build. No merge or deployment.
+
+## 31 December 2026 · A second tab corrects a set before acknowledgement
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/4ef2b6d84c4d0e07b5f8e16b6eba8109e25b9d3d) · [Draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158) · [Acceptance checklist](2026-12-06-final-launch-readiness.md)
+
+On ba1c1f24, simulate two tabs without a shared lock. After the server accepts 96.375 kg at RPE 6, the second tab removes the acknowledged device entry and queues 93.125 kg at RPE 9 on the same set. The delayed acknowledgement in the first tab correctly leaves the new entry on disk, but the controller still shows the old revision. On reconnect, a conflicting replacement could also appear without a review warning. A history-only read could offer an obsolete revision even after both edits had been removed.
+
+When the device reports that a different revision now occupies the key, the controller reads the account queue again. It shows the current edit, flags an incompatible base for review and leaves a valid correction for ordinary sync. A failed read signals a storage retry. An unchanged direct save and an unchanged history-only acknowledgement require no extra read. No new request is sent from the acknowledgement handler.
+
+7 of 13 new cases failed on the parent. All 13 passed after the change. The tests cover direct saves, reconnects and history, including a correction sent exactly once, no duplicate write on conflict and recovery from an interrupted read. Local Node 24.24.0 controller and sync checks passed 206/206 using synthetic storage and HTTP. Run `node --test --test-name-pattern='queue replacement during acknowledgement' tests/smart-sync-16-controller.test.mjs` in the standalone app.
+
+The two-tab timing is simulated. The hosted checks in the draft cover browser storage separately. Physical iPhone and Android recovery, real network changes and provider sign-in still require dedicated devices, test accounts and an approved matching build. Isolated LAB v190 (b21c4716) remains at 100%. No merge or deployment.
