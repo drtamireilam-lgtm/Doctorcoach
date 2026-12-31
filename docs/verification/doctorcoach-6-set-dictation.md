@@ -128,3 +128,13 @@ The editor rejected “100 קילו 8 חזרות, ה-RPE בפועל: 6” and �
 Five new regressions failed on the parent. All 127 set dictation tests passed locally on Node 24.24.0. With 100 kg × 8 and target 8, correcting actual RPE from 6 to 9 changed the automatic next set from 105 to 97.5 kg. A manual 96.375 kg remained unchanged. The Chromium fixture checks that a report with a competing target cannot be applied, then reviews 9 without writing and corrects it to 6 before confirmation. See the draft for results.
 
 Synthetic text and browser emulation cannot verify physical keyboard dictation or microphone accuracy. Test both languages on iPhone and Android with a matching approved LAB build and dedicated test accounts. No physical devices or live providers were available. Isolated LAB remained v190.
+
+## 31 December 2026 | Personal English RPE and RIR labels
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/46790a5f7382ba3814ee3921ba72150413e5602c) · [Parent](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/23759f6fd9b98da446e781d44601e1e089115799) · [Candidate checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+“100 kg 8 reps, my RPE: 6” could not reach review, although “100 קילו 8 חזרות, ה-RPE שלי: 6” worked. The English label required an extra “actual” or a verb. The parser now accepts “my RPE” and “my RIR” with a score. A separate target, pain value, second rating or missing result still prevents review.
+
+On 23759f6f, four focused cases failed and the Hebrew control passed. All 242 local set dictation and sync tests passed after the change (Node 24.24.0). With target 8, 100 kg × 8 at RPE 6 suggested 105 kg. Correcting to RIR 1 suggested 97.5 kg and left a manual 96.375 kg untouched. The Chromium scenario checks for a competing target, then reviews 9 and edits it to 6 before the first write.
+
+LAB remained v190 (b21c4716). These checks use synthetic transcripts. Acceptance on physical iPhone and Android with OS dictation and provider recognition requires a matching approved LAB build, devices and dedicated test accounts.
