@@ -252,6 +252,22 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  // a late response in that document.
  let retired=false;
  async function call(path,body,signal){
+  // A mobile fetch or body reader can settle after abort. End the UI wait
+  // for reads at the deadline and ignore late data. Cookie writes must
+  // retain their lock until the underlying request settles.
+  if(!signal||!['/auth/status','/auth/pending','/auth/providers'].includes(path)){
+   return requestJSON(path,body,signal);
+  }
+  if(signal.aborted)throw Error();
+  let cancel;
+  const cancelled=new Promise((_,reject)=>{
+   cancel=()=>reject(Error());
+   signal.addEventListener('abort',cancel,{once:true});
+  });
+  try{return await Promise.race([requestJSON(path,body,signal),cancelled]);}
+  finally{signal.removeEventListener('abort',cancel);}
+ }
+ async function requestJSON(path,body,signal){
   if(retired)throw Error();
   const r=await fetch(path,{signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});if(!r.ok){const e=new Error('request failed');e.status=r.status;e.path=path;throw e;}
   const result=await r.json();

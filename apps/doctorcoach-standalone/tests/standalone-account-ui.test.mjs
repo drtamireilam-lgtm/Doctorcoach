@@ -2679,3 +2679,88 @@ for(const isolatedStaging of [false,true])test('mobile sign-in fragment requires
  }}),/proof cleanup blocked/);
  assert.equal(requests,0);
 });
+
+for(const english of [false,true])for(const stage of ['startup','code','panel','providers']){
+ test('mobile sign-in ignores a read that outlives its deadline '+stage+' '+(english?'EN':'HE'),async()=>{
+  const timers=new Map(),resumeId='a'.repeat(64),accountViewId='b'.repeat(64);
+  const storage=new Map([['dc-email-resume-v1',resumeId],['dc-account-view-v1',accountViewId]]);
+  const globals={
+   sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+   setTimeout(fn,ms){timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);}
+  };
+  const providers=stage==='providers',code=stage==='code',panel=stage==='panel';
+  const path=providers?'/auth/providers':code?'/auth/pending':'/auth/status';
+  const search=code?'?fresh=1':panel?'?panel=1':'';
+  const retry=providers?'retry-providers':'retry-signin';
+  const email='mobile@example.test';
+  const pending={pending:true,resumeId,challengeContext:'current',email,resendAt:0};
+  const session={authenticated:true,linked:true,accountViewId,email};
+  let finish,signal;
+  const responses={[path]:init=>{
+   signal=init.signal;
+   // Simulate a transport or response reader that ignores cancellation.
+   if(stage==='startup')return new Promise(resolve=>{finish=()=>resolve({ok:true,json:async()=>session});});
+   return {ok:true,json:()=>new Promise(resolve=>{
+    finish=()=>resolve(providers?{google:false,apple:true}:code?{...pending,challengeContext:'late'}:session);
+   })};
+  }};
+  const page=await ui({english,globals,search,responses,isolatedStaging:true});
+  const node=id=>page.nodes.get(id),reads=()=>page.calls.filter(([p])=>p===path);
+  assert.equal(timers.size,1);
+  const [[expire,ms]]=timers;
+  assert.equal(ms,providers?15000:20000);
+  expire();await flush();
+  assert.equal(signal.aborted,true);
+  assert.equal(node(retry).hidden,false);
+  assert.equal(node(retry).disabled,false);
+  assert.equal(timers.size,0);
+  assert.equal(reads().length,1);
+  assert.deepEqual(page.redirects,[]);
+  responses[path]=providers?{google:true,apple:false}:code?pending:{status:401};
+  await page.event(retry);
+  assert.equal(reads().length,2);
+  assert.deepEqual(reads()[1],[path,code?{resumeId}:panel?{accountViewId}:{}]);
+  const count=page.calls.length;
+  finish();await flush();
+  assert.equal(page.calls.length,count);
+  assert.deepEqual(page.redirects,[]);
+  assert.equal(node('account').hidden,true);
+  assert.equal(node('code-form').hidden,!code);
+  assert.ok(page.calls.every(([p])=>['/auth/providers','/auth/pending','/auth/status'].includes(p)));
+  if(providers){
+   assert.equal(node('oauth-google').disabled,false);
+   assert.equal(node('oauth-apple').disabled,true);
+  }
+  if(code){
+   responses['/auth/verify']={authenticated:true,linked:true,email};
+   node('code-form').fields.code.value='001234';
+   await page.event('code-form','submit');
+   assert.deepEqual(page.calls.slice(count),[['/auth/verify',{code:'001234',challengeContext:'current'}]]);
+   assert.deepEqual(page.redirects,['/#program']);
+  }
+ });
+}
+
+test('mobile sign-in read deadline does not release a pending cookie write',async()=>{
+ const timers=new Map(),globals={
+  setTimeout(fn,ms){timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);}
+ };
+ let finish,signal;
+ const page=await ui({globals,isolatedStaging:true,responses:{
+  '/auth/send':init=>{
+   signal=init.signal;
+   return new Promise(resolve=>{finish=()=>resolve({ok:true,json:async()=>({sent:true,challengeContext:'only'})});});
+  }
+ }});
+ await page.event('email-form','submit');
+ const [[expire,ms]]=timers;
+ assert.equal(ms,30000);
+ expire();await flush();
+ assert.equal(signal.aborted,true);
+ assert.equal(page.nodes.get('send-code').disabled,true);
+ await page.event('email-form','submit');
+ finish();await flush();
+ assert.equal(page.calls.filter(([p])=>p==='/auth/send').length,1);
+ assert.equal(page.nodes.get('code-form').hidden,false);
+ assert.equal(timers.size,0);
+});
