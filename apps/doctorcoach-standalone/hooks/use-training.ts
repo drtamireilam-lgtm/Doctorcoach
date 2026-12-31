@@ -43,6 +43,19 @@ async function withTrainingDeadline<T>(ms:number,run:(signal:AbortSignal)=>Promi
     throw error;
   }finally{clearTimeout(timer);}
 }
+// A suspended mobile request may ignore abort. Stop waiting for each GET
+// independently so a split read still checks the other replies for account
+// changes. Keep headers available when only the body stalls, especially 403.
+async function readUntilAbort<T>(signal:AbortSignal,start:()=>Promise<T>):Promise<T>{
+  if(signal.aborted)throw connectionLost();
+  let cancel!:()=>void;
+  const cancelled=new Promise<never>((_,reject)=>{
+    cancel=()=>reject(connectionLost());
+    signal.addEventListener('abort',cancel,{once:true});
+  });
+  try{return await Promise.race([start(),cancelled]);}
+  finally{signal.removeEventListener('abort',cancel);}
+}
 async function trainingResponse<T>(url:string,method:string,body:unknown,signal:AbortSignal,expectedOwner?:string,prior?:TrainingSession|null) {
   let response: Response;
   // The client uses its own localized 401 message. WebKit can buffer the
@@ -53,7 +66,8 @@ async function trainingResponse<T>(url:string,method:string,body:unknown,signal:
     if(expectedOwner)headers['X-DC-Training-Owner']=encodeURIComponent(expectedOwner);
   }
   try {
-    response = await fetch(url, { method, cache: 'no-store', signal, headers, body: body ? JSON.stringify(body) : undefined });
+    const send=()=>fetch(url, { method, cache: 'no-store', signal, headers, body: body ? JSON.stringify(body) : undefined });
+    response = await (method==='GET'?readUntilAbort(signal,send):send());
   }
   catch { throw connectionLost(); }
   const signedOut=response.status===401?apiResponseFailure(response,false):null;
@@ -64,11 +78,12 @@ async function trainingResponse<T>(url:string,method:string,body:unknown,signal:
     if(signedOut)throw new ApiError(signedOut.message,signedOut.status);
     throw new WorkspaceRestricted();
   }
-  const json = await response.json().catch(error => {
+  const data=method==='GET'?readUntilAbort(signal,()=>response.json()):response.json();
+  const json = await data.catch(error => {
     // Headers can arrive before a disconnect. Reconcile against the owner's
     // next bootstrap, preserving HTTP denials, sign-in redirects and invalid JSON.
     if(response.ok&&!response.redirected&&response.headers.get('content-type')?.includes('application/json')&&
-       ['TypeError','AbortError','TimeoutError'].includes(error?.name))throw connectionLost();
+       (error instanceof ApiError&&error.status===0||['TypeError','AbortError','TimeoutError'].includes(error?.name)))throw connectionLost();
     return null;
   }) as ({ error?: string; session?: TrainingSession; code?: string } & T) | null;
   const failure=apiResponseFailure(response,json!==null);

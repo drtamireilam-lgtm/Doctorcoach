@@ -4591,3 +4591,57 @@ test('mobile training shares one fallback deadline across split reads and cancel
  assert.equal(signals[0].aborted,true);
  assert.equal(timers.size,0);
 });
+
+for(const stage of ['fetch','body','denied body','split owner']){
+ test('a training read ignoring abort cannot block recovery: '+stage,{timeout:5000},async t=>{
+  const s=await server(t),storage=device(),send=s.fetch,{timers,globals}=mobileTimers();
+  let stall=false;
+  const arrived=Promise.withResolvers(),release=Promise.withResolvers();
+  s.fetch=async(url,init)=>{
+   if(!stall||init.method!=='GET')return send(url,init);
+   if(stage==='split owner'){
+    if(url==='/api/training/bootstrap')return Response.json({},{status:404});
+    if(url!=='/api/training')return Response.json({},{headers:{'X-DC-Training-Owner':'different-owner'}});
+   }
+   const response=stage==='split owner'?Response.json({ownerId:'different-owner'}):
+    stage==='denied body'?Response.json({error:'denied'},{status:403}):await send(url,init);
+   const hold=async()=>{arrived.resolve(init.signal);await release.promise;};
+   if(stage==='fetch'||stage==='split owner')await hold();
+   else{
+    const read=response.json.bind(response);
+    response.json=async()=>{await hold();return read();};
+   }
+   return response;
+  };
+  const view=mount(s,storage,globals);
+  assert.ok(await view().refresh());
+  s.state.offline=true;
+  await view().patch({...action(0,96.375),actualRpe:6});
+  assert.equal(storage.records.size,1);
+  s.state.offline=false;
+  stall=true;
+  const pending=view().refresh();
+  const signal=await arrived.promise;
+  await new Promise(resolve=>setImmediate(resolve));
+  const [[expire,ms]]=timers;
+  assert.equal(ms,3500);
+  expire();
+  await new Promise(resolve=>setImmediate(resolve));
+  try{
+   assert.equal(signal.aborted,true);
+   assert.equal(view().busy,false);
+   assert.equal(await pending,false);
+   assert.deepEqual([timers.size,s.state.writes,storage.records.size],[0,0,1]);
+   if(stage==='denied body'||stage==='split owner'){
+    assert.equal(view().feed.active,null);
+    assert.equal(view().auth,stage==='denied body'?'error':'required');
+   }else assert.equal(view().offline,true);
+   stall=false;
+   assert.ok(await view().refresh());
+  }finally{release.resolve();await pending;}
+  await new Promise(resolve=>setImmediate(resolve));
+  const row=view().feed.active.items[0].results[0];
+  assert.deepEqual([row.weight,row.weightSource,row.actualRpe],[96.375,'manual',6]);
+  assert.deepEqual([s.state.writes,storage.records.size,timers.size],[1,0,0]);
+ });
+}

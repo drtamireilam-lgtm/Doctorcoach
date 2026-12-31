@@ -388,7 +388,7 @@ try{
  assert.equal(await reload.locator('.set-line').count(),0);
  // Hold a valid read across suspension, with and without session expiry.
  // The pre-suspension read must not repopulate the signed-out workout.
- for(const boundary of ['same account','visibility','pagehide','pageshow','focus','refocus']){
+ for(const boundary of ['same account','visibility','pagehide','pageshow','focus','refocus','ignores abort']){
   const initialReads=reads;
   denied=false;
   assert.equal(await reload.evaluate(()=>window.__sync.refresh()),true);
@@ -402,6 +402,17 @@ try{
    await route.fulfill({response});
   },{times:1});
   await reload.evaluate(boundary=>{
+   if(boundary==='ignores abort'){
+    // Keep the first transport alive on the old connection, even after
+    // pageshow aborts it. The next GET must check the current session.
+    const original=window.fetch;
+    window.fetch=(url,init)=>{
+     if(url!=='/api/training/bootstrap')return original(url,init);
+     window.fetch=original;
+     window.__lateRead=original(url,{...init,signal:null});
+     return window.__lateRead;
+    };
+   }
    if(boundary==='refocus')window.dispatchEvent(new Event('focus'));
    else window.__oldRead=window.__sync.refresh();
   },boundary);
@@ -429,6 +440,9 @@ try{
    return window.__sync.resumeStatus;
   },boundary);
   try{await revalidated;}finally{release();}
+  if(boundary==='ignores abort'){
+   assert.equal(await reload.evaluate(async()=> (await window.__lateRead).status),200);
+  }
   assert.equal(covered,'checking');
   if(boundary!=='refocus')assert.equal(await reload.evaluate(()=>window.__oldRead),false,'stale response accepted after '+boundary);
   await reload.waitForFunction(auth=>window.__sync.auth===auth&&!window.__sync.busy,denied?'required':'ready',{timeout:5000});
