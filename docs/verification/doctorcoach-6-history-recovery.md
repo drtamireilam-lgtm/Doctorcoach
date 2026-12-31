@@ -411,3 +411,13 @@ A connection can return while the live set PATCH still holds the write lock, eve
 All 33 local hook and network checks passed with simulated storage and HTTP. These include the two failures, success, access denial, a full disconnect and reconnect, no reconnect, and a second disconnect. The browser regression in smart-sync-browser.mjs exercises both outcomes in Hebrew and English with synthetic data. Within eight seconds, before the background retry, expect a fresh read, a second PATCH only for the uncommitted write, one server revision, manual 96.375 kg and RPE 6 preserved, and an empty IndexedDB queue.
 
 Cloudflare still reported LAB v190 (b21c4716). This candidate was not deployed. Browser events cannot establish physical iPhone or Android network handoff behavior. Repeat with dedicated accounts on an approved matching build and check finish and history after switching networks. No physical devices or external provider sessions were used.
+
+## 31 December 2026 · Workout recovery when a read ignores cancellation
+
+[Code and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/3c07e0260e8114837b365dd26f113094e15b4b66) · [Parent](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/169110d39636301fc90df07d69d612a8f15a45e8) · [Candidate checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+With one manual set pending, a simulated transport or response reader ignored abort. The workout stayed busy beyond the 3.5-second offline refresh deadline. A new owner check could not start. All four local controller cases failed on 169110d3. The fix stops waiting at cancellation for each training GET and its response body. Checking the replies independently keeps an HTTP denial or a different account on another split read from being treated as an ordinary disconnect. The write path still waits for settlement.
+
+All 37 local checks passed with simulated HTTP and storage on Node 24.24.0. The four regressions cover a stuck fetch, stalled JSON, a stalled 403 body and partial results from another account. No write occurred before a fresh authorized read. The pending 96.375 kg manual set at RPE 6 then replayed once, and the late result did not replace it. The Chromium scenario holds a successful GET open across a simulated page restore and requires a new 401 check before releasing the stale response.
+
+Cloudflare still reported isolated LAB v190 (b21c4716). Browser events and fake timers do not establish device behavior. Physical iPhone and Android network switching and app restoration require dedicated test accounts and a matching approved LAB build. No live provider session, merge or deployment.
