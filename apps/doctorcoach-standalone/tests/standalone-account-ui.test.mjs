@@ -2764,3 +2764,50 @@ test('mobile sign-in read deadline does not release a pending cookie write',asyn
  assert.equal(page.nodes.get('code-form').hidden,false);
  assert.equal(timers.size,0);
 });
+
+for(const english of [false,true])for(const restriction of ['read','write','ignored']){
+ const denied=()=>{throw Object.assign(new Error('history unavailable'),{name:'SecurityError'});};
+ const history={get state(){if(restriction==='read')denied();return null;},
+  replaceState(){if(restriction!=='ignored')denied();}};
+ test('unidentified mobile history entry avoids shared sign-in '+restriction+' '+(english?'EN':'HE'),async()=>{
+  const storage=new Map(),sessionStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  const globals={history,sessionStorage,performance:{getEntriesByType:()=>[]}};
+  const email='local@example.test',resumeId='e'.repeat(64),search='?return_to=%2F%23program';
+  const responses={
+   '/auth/status':{authenticated:true,linked:true,email:'other@example.test'},
+   '/auth/providers':{google:true,apple:false},
+   '/auth/send':{sent:true,resumeId,challengeContext:'mine'},
+   '/auth/verify':{authenticated:true,linked:true,email}
+  };
+  // The earlier form had no way to mark itself before silent autofill.
+  const first=await ui({english,globals:{...globals,performance:{navigation:{type:0}}},search});
+  first.nodes.get('email-form').fields.email.value=email;
+  const later='d'.repeat(64);
+  storage.set('dc-email-resume-v1',later);
+  const back=await ui({english,globals,search,responses});
+  assert.deepEqual(back.redirects,[]);
+  assert.deepEqual(back.calls,[['/auth/providers',{}]]);
+  assert.equal(back.nodes.get('oauth-google').disabled,false);
+  assert.equal(back.nodes.get('email-form').hidden,false);
+  assert.equal(storage.get('dc-email-resume-v1'),later);
+  const link=new URL(back.nodes.get('signin-language').href);
+  assert.equal(link.searchParams.get('fresh'),'1');
+  assert.equal(link.searchParams.get('entry'),'1');
+  assert.ok(!link.href.includes(later));
+  back.nodes.get('email-form').fields.email.value=email;
+  await back.event('email-form','submit');
+  assert.equal(storage.get('dc-email-resume-v1'),resumeId);
+  back.nodes.get('code-form').fields.code.value='001234';
+  await back.event('code-form','submit');
+  assert.deepEqual(back.calls.slice(1),[['/auth/send',{email}],['/auth/verify',{code:'001234',challengeContext:'mine'}]]);
+  assert.deepEqual(back.redirects,['/#program']);
+  assert.equal(storage.has('dc-email-resume-v1'),false);
+  assert.ok(!JSON.stringify([...storage]).includes(email));
+ });
+ test('unidentified mobile history entry with known navigation '+restriction+' '+(english?'EN':'HE'),async()=>{
+  const page=await ui({english,globals:{history,performance:{getEntriesByType:()=>[{type:'navigate'}]}},
+   responses:{'/auth/status':{authenticated:true,linked:true,email:'local@example.test'}}});
+  assert.deepEqual(page.redirects,['/#program']);
+  assert.deepEqual(page.calls,[['/auth/providers',{}],['/auth/status',{}]]);
+ });
+}

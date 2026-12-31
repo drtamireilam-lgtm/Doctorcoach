@@ -246,12 +246,41 @@ try{
   const entries=performance.getEntriesByType.bind(performance);
   Object.defineProperty(performance,'getEntriesByType',{value:kind=>kind==='navigation'?[]:entries(kind)});
   if(timing==='absent')Object.defineProperty(performance,'navigation',{value:undefined});
+  if(new URLSearchParams(location.search).has('fixture_history_blocked')){
+   history.replaceState=()=>{throw new DOMException('History unavailable','SecurityError');};
+  }
  });
  const assertTiming=async timing=>{
   const actual=await page.evaluate(()=>[performance.getEntriesByType('navigation')[0]?.type??null,performance.navigation?.type??null]);
   if(timing==='modern')assert.equal(actual[0],'back_forward');
   else assert.deepEqual(actual,[null,timing==='legacy'?2:null]);
  };
+ // Simulate a constrained webview that cannot mark a history entry or
+ // identify navigation type. A real Back must not discover a shared login.
+ for(const lang of ['he','en']){
+  const older=origin+'/auth/signin?lang='+lang+'&fixture_timing=absent&fixture_history_blocked=1&return_to=%2F%23program';
+  await page.goto(older);
+  await page.locator('#oauth-google:enabled').waitFor();
+  await page.locator('[name=email]').evaluate(field=>{field.value='local-history@example.test';});
+  const pending=page.waitForResponse(origin+'/auth/pending',{timeout:5000});
+  await page.goto(origin+'/auth/signin?lang='+lang+'&return_to=%2F%23care');
+  await pending;
+  const paths=[];
+  const record=request=>{
+   if(request.method()==='POST')paths.push(new URL(request.url()).pathname);
+  };
+  page.on('request',record);
+  await page.goBack();
+  await page.locator('#oauth-google:enabled').waitFor();
+  await assertTiming('absent');
+  assert.equal(page.url(),older);
+  assert.deepEqual(paths,['/auth/providers']);
+  assert.ok(await page.locator('[name=email]').isVisible());
+  const link=new URL(await page.locator('#signin-language').getAttribute('href'),origin);
+  assert.equal(link.searchParams.get('fresh'),'1');
+  page.off('request',record);
+ }
+ checks.push('HE/EN Back with blocked history writes and absent timing keeps email sign-in separate');
  for(const lang of ['he','en'])for(const scenario of ['empty','later code','two codes'])
  for(const timing of scenario==='empty'?['modern']:['modern','absent']){
   const withCode=scenario!=='empty';

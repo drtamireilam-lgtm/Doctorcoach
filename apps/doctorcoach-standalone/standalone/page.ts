@@ -669,9 +669,12 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   search.delete('oauth_error');
   flags(search);
   const query=search.toString();
+  const suffix=query?'?'+query:'';
   try{
-   history.replaceState({dcSignInEntry:true},'',location.pathname+(query?'?'+query:''));
-  }catch{pendingRecovery={fresh:active,entry:entryOnly,panel};}
+   history.replaceState({dcSignInEntry:true},'',location.pathname+suffix);
+   if(location.search===suffix)return;
+  }catch{/* Keep the flags locally if history rejected the update. */}
+  pendingRecovery={fresh:active,entry:entryOnly,panel};
  }
  let pendingRegistration='';
  function clearAccountPanel(){
@@ -1052,15 +1055,20 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   // A rebuilt document can have history state but no navigation timing.
   // Mark plain forms too, before any input or silent autofill. Request
   // and panel tags replace this flag when their identity is known.
-  let seen=false;
+  let seen=false,blocked=false;
   try{
    const state=history.state;
    seen=!!(state?.dcSignInEntry||state?.dcEmailView||state?.dcPanelView);
-   if(!seen)history.replaceState({...state,dcSignInEntry:true},'');
-  }catch{/* Timing may still identify Back or Forward. */}
+   if(!seen){
+    history.replaceState({...state,dcSignInEntry:true},'');
+    // Without a usable entry marker or timing, a new visit and a
+    // rebuilt form are indistinguishable. Require explicit sign-in.
+    blocked=!history.state?.dcSignInEntry;
+   }
+  }catch{blocked=true;}
   // Some webviews only expose the numeric Navigation Timing API.
   // A blocked timing read must not stop sign-in or assume a new visit.
-  let type,blocked=false;
+  let type;
   try{type=globalThis.performance?.getEntriesByType?.('navigation')?.[0]?.type;}
   catch{blocked=true;}
   if(!type){
