@@ -138,3 +138,13 @@ Synthetic text and browser emulation cannot verify physical keyboard dictation o
 On 23759f6f, four focused cases failed and the Hebrew control passed. All 242 local set dictation and sync tests passed after the change (Node 24.24.0). With target 8, 100 kg × 8 at RPE 6 suggested 105 kg. Correcting to RIR 1 suggested 97.5 kg and left a manual 96.375 kg untouched. The Chromium scenario checks for a competing target, then reviews 9 and edits it to 6 before the first write.
 
 LAB remained v190 (b21c4716). These checks use synthetic transcripts. Acceptance on physical iPhone and Android with OS dictation and provider recognition requires a matching approved LAB build, devices and dedicated test accounts.
+
+## 31 December 2026 | Half a rep in reserve in a personal report
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/87ea7cd866cb417ccd50ec4bd0258f9d4b8b574a) · [Parent](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/ee6d8c9cf8af8f8acc279e8b88add045510743b7) · [Candidate checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+“100 קילו לשמונה, ה־RIR שלי היה חצי” and “100kgx8 my RIR was half” both failed as ambiguous on ee6d8c9c. The parser recognized “RIR half” separately and left the personal wording unmatched. The same rating rule now handles “half”, “חצי” and “point five” with a full RIR label in a repetition set. A partial report, a competing rating, a target, a pain score or a ten-point denominator still blocks review.
+
+Both language regressions failed before the fix and the rejection checks passed. After the fix, all 290 local tests across set dictation, consultation dictation and smart-sync-16 passed on Node 24.24.0. With 100 kg × 8 and target 8, the corrected actual RPE was 9.5. The automatic draft changed from 105 to 96.25 kg and a manual 96.375 kg stayed unchanged.
+
+Synthetic transcripts and draft calculations only. Isolated LAB remained v190 (b21c4716). Real microphone recognition, OS keyboard dictation and provider behavior on physical iPhone and Android still require a matching approved build, devices and test accounts.
