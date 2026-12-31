@@ -142,7 +142,7 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
  // Keep the full queue for time ordering, duplicate checks and cleanup.
  const ordered=nextLoad?[...queue].sort(replayOrder):queue;
  const loadQueue=nextLoad&&ordered.length>1&&!ordered.some(q=>q.key===key)
-  ?currentLoadBatch(ownerId,session,ordered):ordered;
+  ?currentLoadBatch(ownerId,session,confirmedReportsFirst(ownerId,session,ordered)):ordered;
  // Earlier records may already be gone from IndexedDB on retry.
  // Keep the evidence for target changes separate from load adjustments.
  const sharedTarget=session.planMode!=='coached'&&!item.targetRpes&&item.targetRpe==null;
@@ -453,6 +453,23 @@ function confirmedLoadPrefix(owner:string,session:TrainingSession,entries:Queued
   (q.baseVersion<session.version||q.baseVersion===session.version&&unchangedReport(q))&&
   matchQueuedSet(q,owner,session)==='acknowledged');
 }
+// An exact repeat can also follow a correction or sit between writes.
+// Retire these reports first so failed device cleanup still blocks a load
+// adjustment. Keep write order and leave mixed revisions and conflicts alone.
+function confirmedReportsFirst(owner:string,session:TrainingSession,ordered:QueuedSet[]){
+ if(!ordered.some((q,i)=>i>0&&unchangedReport(q)))return ordered;
+ const repeats:QueuedSet[]=[],pending:QueuedSet[]=[];
+ const seen=new Set<string>();
+ for(const q of ordered){
+  if(q.baseVersion!==session.version||q.sessionId!==session.id||seen.has(q.key))return ordered;
+  seen.add(q.key);
+  const match=matchQueuedSet(q,owner,session);
+  if(match==='pending')pending.push(q);
+  else if(match==='acknowledged'&&unchangedReport(q))repeats.push(q);
+  else return ordered;
+ }
+ return [...repeats,...pending];
+}
 // Device cleanup may have failed after the server accepted a set. A later
 // report prepared on the refreshed version already includes that work.
 // Ignore only a distinct, fully confirmed prefix for load calculations.
@@ -467,7 +484,8 @@ function currentLoadBatch(owner:string,session:TrainingSession,ordered:QueuedSet
 // receipts and conflicting edits to server reconciliation.
 export function queuedLoadStep(owner:string,session:TrainingSession,entries:readonly QueuedSet[],source:QueuedSet){
  if(!source.nextLoad)return null;
- const batch=currentLoadBatch(owner,session,workoutBatch(owner,session,entries).sort(replayOrder));
+ const ordered=workoutBatch(owner,session,entries).sort(replayOrder);
+ const batch=currentLoadBatch(owner,session,confirmedReportsFirst(owner,session,ordered));
  if(!batch.every(q=>q.baseVersion===session.version&&matchQueuedSet(q,owner,session)==='pending'))return null;
  const tail=batch.at(-1)===source&&consecutiveSets(batch);
  if(!tail&&mixedLoadCandidates(owner,session,batch)?.get(source.occurrenceId)!==source)return null;
@@ -753,9 +771,9 @@ export function indexWorkoutHistory(active:TrainingSession|null,history:readonly
 }
 export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|null,history:readonly TrainingSession[],entries:readonly QueuedSet[],write:(payload:ReturnType<typeof queuedSetPayload>,confirmed:TrainingSession,entry:QueuedSet)=>Promise<TrainingSession>,ack:(q:QueuedSet)=>Promise<boolean>,canContinue:()=>boolean=()=>true):Promise<SyncResult>{
  let session=active;const remaining:QueuedSet[]=[],acknowledged:QueuedSet[]=[],conflicts:QueuedSet[]=[];let error:unknown=null;
- const ordered=[...entries].sort(replayOrder);
+ let ordered=[...entries].sort(replayOrder);
  const established=new Map<string,number>();
- // Keep global replay order for acknowledgements and conflicts. A different
+ // Keep global replay order for writes and conflicts. A different
  // workout cannot advance this session's version or count as a prior set.
  if(active&&!hasWorkoutRows(active))return {session:null,remaining:ordered,acknowledged,conflicts:ordered,error:new Error('Incomplete active workout')};
  if(!ordered.length)return {session,remaining,acknowledged,conflicts,error};
@@ -771,6 +789,7 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
   const closed=completed.get(q.sessionId);
   if(closed&&!matchesQueuedStart(q,closed))completed.delete(q.sessionId);
  }
+ if(active&&ordered.some(q=>q.nextLoad))ordered=confirmedReportsFirst(owner,active,ordered);
  const batch=active?workoutBatch(owner,active,ordered):[];
  const receipts:QueuedSet[]=[];
  const loads=active?currentLoadBatch(owner,active,batch):batch;

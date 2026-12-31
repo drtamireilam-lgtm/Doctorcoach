@@ -2151,8 +2151,8 @@ for(const variant of ['continuous','lost reply','removed','manual','pain','later
  });
 }
 
-for(const variant of ['same exercise','other exercise','lost reply','failed cleanup','manual','pain','duplicate','changed source','changed base','missing version','different owner']){
- test('re-saving an unchanged set offline before an RPE correction · '+variant,async()=>{
+for(const order of ['before','after'])for(const variant of ['same exercise','other exercise','lost reply','failed cleanup','manual','pain','duplicate','changed source','changed base','missing version','different owner']){
+ test('re-saving an unchanged set offline '+order+' an RPE correction · '+variant,async()=>{
   const {current,index}=retainedReceipt(true,true);
   const earlier=variant==='same exercise';
   if(earlier){
@@ -2167,15 +2167,17 @@ for(const variant of ['same exercise','other exercise','lost reply','failed clea
   const location=earlier?'slot':'extra';
   const existing=current.items[earlier?0:1].results[0];
   if(variant==='pain')existing.painDuring=3;
-  const repeat=prepareQueuedSet('owner',current,action(0,{...existing,occurrenceId:location,targetRpe:8}));
+  const correction=action(i,{weight:100,actualRpe:9,targetRpe:8,autoNextLoad:true,step:0});
+  const firstEdit=order==='after'?prepareQueuedSet('owner',current,correction):null;
+  const repeat=prepareQueuedSet('owner',current,action(0,{...existing,occurrenceId:location,targetRpe:8}),firstEdit?[firstEdit]:[]);
   assert.deepEqual(repeat.base,repeat.desired);
   if(variant==='changed source')repeat.base.weightSource='automatic';
   if(variant==='changed base')repeat.base.actualRpe=7;
   if(variant==='missing version')delete repeat.baseVersion;
   if(variant==='different owner')repeat.ownerId='another';
-  const prefix=variant==='duplicate'?[repeat,repeat]:[repeat];
-  const edit=prepareQueuedSet('owner',current,action(i,{weight:100,actualRpe:9,targetRpe:8,autoNextLoad:true,step:0}),prefix);
-  const entries=[edit,...prefix],writes=[];
+  const repeats=variant==='duplicate'?[repeat,repeat]:[repeat];
+  const edit=firstEdit??prepareQueuedSet('owner',current,correction,repeats);
+  const entries=[edit,...repeats],writes=[];
   let server=current;
   const replay=rows=>reconcileWorkoutQueue('owner',server,[],rows,async p=>{
    writes.push([p.occurrenceId,p.setIndex,p.autoNextLoad]);
@@ -2200,3 +2202,34 @@ for(const variant of ['same exercise','other exercise','lost reply','failed clea
   assert.deepEqual([next.weight,next.weightSource],variant==='manual'?[96.375,'manual']:[adjust?97.5:105,'automatic']);
  });
 }
+
+for(const lost of [false,true])test('unchanged set between corrections · '+(lost?'lost first reply':'reconnect'),async()=>{
+ const {current}=retainedReceipt(true,true);
+ const bench=current.items[0];
+ bench.results.unshift({...current.items[1].results[0]});
+ bench.sets++;
+ current.plannedSets++;
+ current.completedSets++;
+ const queue=[];
+ for(const a of [
+  action(0,{weight:100,actualRpe:7,targetRpe:8}),
+  action(0,{occurrenceId:'extra',weight:100,actualRpe:8,targetRpe:8}),
+  action(1,{weight:100,actualRpe:9,targetRpe:8,autoNextLoad:true,step:0}),
+ ])queue.push(prepareQueuedSet('owner',current,a,queue));
+ let server=current;
+ const writes=[];
+ const replay=rows=>reconcileWorkoutQueue('owner',server,[],rows,async p=>{
+  writes.push([p.occurrenceId,p.setIndex,p.autoNextLoad]);
+  const saved=structuredClone(apply(server,p));
+  const change=automaticLoadAfterEdit(server,server.items[0],saved.items,saved.items[0],p.setIndex,p);
+  if(change)Object.assign(saved.items[0].results[change.index],{weight:change.weight,weightSource:'automatic'});
+  server=saved;
+  if(lost&&writes.length===1)throw Error('offline');
+  return saved;
+ },async()=>true);
+ let result=await replay(queue);
+ if(lost)result=await replay(structuredClone(result.remaining));
+ assert.deepEqual(writes,[['slot',0,false],['slot',1,true]]);
+ assert.deepEqual(result.remaining,[]);
+ assert.equal(result.session.items[0].results[2].weight,97.5);
+});

@@ -5148,8 +5148,8 @@ for(const variant of ['continuous','lost first reply','manual','pain']){
  });
 }
 
-for(const variant of ['reconnect','lost reply','manual','pain']){
- test('replay skips unchanged report before effort correction · '+variant,async t=>{
+for(const order of ['before','after'])for(const variant of ['reconnect','lost reply','manual','pain']){
+ test('replay skips unchanged report '+order+' effort correction · '+variant,async t=>{
   const s=await server(t),storage=device(),view=mount(s,storage);
   assert.ok(await view().refresh());
   const first={...action(0,100),painDuring:variant==='pain'?3:0};
@@ -5160,8 +5160,8 @@ for(const variant of ['reconnect','lost reply','manual','pain']){
   const before=s.state.writes;
   s.state.offline=true;
   await view().refresh();
-  assert.ok(await view().patch(first));
-  assert.ok(await view().patch({...second,actualRpe:9}));
+  const correction={...second,actualRpe:9};
+  for(const entry of order==='before'?[first,correction]:[correction,first])assert.ok(await view().patch(entry));
   assert.equal(storage.records.size,2);
   s.state.offline=false;
   if(variant==='lost reply'){
