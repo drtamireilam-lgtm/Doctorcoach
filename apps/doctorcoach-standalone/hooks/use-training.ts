@@ -233,6 +233,19 @@ function sameWorkoutSummary(prior:TrainingSession,saved:TrainingSession){
   saved.before===prior.before&&saved.after===prior.after&&sameFeedback(prior.finishFeedback,saved.finishFeedback)&&
   saved.plannedSets===prior.plannedSets&&saved.completedSets===prior.completedSets;
 }
+function sameFollowup(a:TrainingSession,b:TrainingSession){
+ return a.followup?.day===b.followup?.day&&a.followup?.pain===b.followup?.pain&&
+  a.followup?.recordedAt===b.followup?.recordedAt;
+}
+// A retried start can return the original workout after it has finished.
+// Corrections and check-ins advance the revision but keep the finish summary.
+function confirmedStartFinish(saved:TrainingSession,previous?:TrainingSession){
+ if(previous?.status==='active')return completeFinish(saved,previous);
+ return hasLiveFinishSummary(saved)&&(!previous||(
+  hasWorkoutRows(saved,previous)&&sameWorkoutSummary(previous,saved)&&
+  (saved.version>previous.version||saved.version===previous.version&&
+   sameFollowup(previous,saved)&&sameWorkoutSets(previous,saved))));
+}
 function confirmsHistoryCorrection(prior:TrainingSession,saved:TrainingSession,edit:CompletedSetCorrection){
  if(!hasWorkoutRows(saved,prior)||saved.version<=edit.version||saved.version<prior.version||
     !sameWorkoutSummary(prior,saved)||saved.completedSets!==completion(saved.items)||
@@ -240,8 +253,7 @@ function confirmsHistoryCorrection(prior:TrainingSession,saved:TrainingSession,e
  // A retry can return a later edit or check-in. A direct correction may
  // only change the requested values and mark a changed weight as manual.
  if(saved.version>edit.version+1)return true;
- if(saved.followup?.day!==prior.followup?.day||saved.followup?.pain!==prior.followup?.pain||
-    saved.followup?.recordedAt!==prior.followup?.recordedAt)return false;
+ if(!sameFollowup(prior,saved))return false;
  const items=prior.items.map(item=>{
   if(item.occurrenceId!==edit.occurrenceId||item.exerciseId!==edit.exerciseId)return item;
   const results=item.results.slice(),row=results[edit.setIndex];
@@ -342,7 +354,7 @@ export function useTraining() {
   const [legacy, setLegacy] = useState<LegacyLog[]>([]);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [feed, setFeed] = useState<TrainingFeed>(emptyFeed);
-  const currentServer=useRef<{ownerId?:string;session:TrainingSession|null;access?:WorkoutAccess;closed?:ReadonlyMap<string,number>;disputed?:ReadonlyMap<string,TrainingSession>}>({session:null});
+  const currentServer=useRef<{ownerId?:string;session:TrainingSession|null;access?:WorkoutAccess;history?:TrainingFeed['history'];closed?:ReadonlyMap<string,number>;disputed?:ReadonlyMap<string,TrainingSession>}>({session:null});
   const [cachedDrafts,setCachedDrafts]=useState<Record<string,CachedSetDraft>>({});
   const draftWrites=useRef(new WeakMap<CachedSetDraft,Promise<boolean|null>>());
   const draftPuts=useRef(new WeakMap<CachedSetDraft,Promise<void>>());
@@ -390,22 +402,32 @@ export function useTraining() {
   const clearAccount = useCallback(() => { currentServer.current={session:null};setNotice('');setStartError('');setFinishAttempt(null);setReview(null);setFinishDrafts([]);replaceQueue([]);setConnection(false);setSyncIssue(false);setStorageRetry(false);pendingDrafts.current={};setCachedDrafts({});setSplit(null);setSelectedPlanDay('1');setWorkoutPreference({mode:'fixed',version:0}); setAuth('required'); setAccess(null); setPlan([]); setLegacy([]); setFavorites([]); setFeed(emptyFeed); }, [replaceQueue,setConnection,setFinishAttempt]);
   const syncSession = useCallback((session: TrainingSession) => {
     const current=currentServer.current;
-    currentServer.current=session.status==='active'?{...current,session}:{
-      ...current,session:current.session?.id===session.id?null:current.session,
+    if(session.status==='active'){
+      currentServer.current={...current,session};
+      setFeed(old=>({...old,active:session}));
+      return;
+    }
+    // Share the visible rows with the feed so a callback captured before
+    // refresh checks the latest receipt, including intervening corrections.
+    const history=current.history??[];
+    const known=history.some(row=>row.id===session.id);
+    const outside=!known&&current.closed?.has(session.id);
+    const nextHistory=session.status!=='completed'||outside?history:
+      known?history.map(row=>row.id===session.id?session:row):[session,...history].slice(0,50);
+    currentServer.current={
+      ...current,history:nextHistory,session:current.session?.id===session.id?null:current.session,
       closed:rememberClosed(current.closed,[session]),
       disputed:session.status==='completed'&&current.disputed?.has(session.id)
         ?new Map(current.disputed).set(session.id,session):current.disputed,
     };
-    setFeed(old => {
-    if (session.status === 'active') return { ...old, active: session };
-    const known = old.history.some(x => x.id === session.id);
-    // A replay can refer to a finish outside the visible history window.
-    // Its contribution is already included in the server totals.
-    if(!known&&current.closed?.has(session.id))return old;
-    return { ...old, active: old.active?.id === session.id ? null : old.active,
-      history: session.status === 'completed' ? known?old.history.map(x=>x.id===session.id?session:x):[session, ...old.history].slice(0,50) : old.history,
-      stats: session.status === 'completed' && !known ? { total: old.stats.total + 1, week: old.stats.week + 1, sets: old.stats.sets + workCompletion(session.items) } : old.stats };
-    });
+    // An older finish outside the visible history already contributes to totals.
+    if(outside)return;
+    setFeed(old=>({
+      ...old,active:old.active?.id===session.id?null:old.active,history:nextHistory,
+      stats:session.status==='completed'&&!known
+        ?{total:old.stats.total+1,week:old.stats.week+1,sets:old.stats.sets+workCompletion(session.items)}
+        :old.stats
+    }));
   }, []);
   // The next set can have an unsubmitted edit in another tab. Changing its
   // server weight would turn a recoverable draft into a conflict on reload.
@@ -669,7 +691,7 @@ export function useTraining() {
       // A first account can arrive after suspension, before there was an
       // owner to cover. Do not mark this workout as open for offline use.
       if(suspended.current&&t.ownerId)setResumeStatus('checking');
-      currentServer.current={ownerId:t.ownerId,session:t.active,access:verifiedAccess,
+      currentServer.current={ownerId:t.ownerId,session:t.active,access:verifiedAccess,history:t.history,
         closed:rememberClosed(currentServer.current.closed,t.history),disputed:pendingHistory};
       // A verified, still-active workout can be edited and submitted again.
       if(check&&(check.attempt.ownerId!==t.ownerId||t.active?.id===check.attempt.id))setFinishAttempt(null);
@@ -841,14 +863,15 @@ export function useTraining() {
       if(!hasWorkoutRows(session)||session.before!==before||session.completedSets!==completion(session.items))throw unconfirmedWorkout();
       // Check the latest confirmed state, even for a retry captured before
       // a refresh. Only the original request can return a closed workout.
-      const {session:active,closed}=currentServer.current;
+      const {session:active,closed,history,disputed}=currentServer.current;
       const revision=closed?.get(session.id);
       if(session.status==='active'){
         if(revision!==undefined||(active&&(active.id!==session.id||session.version<active.version)))throw unconfirmedWorkout();
       }else{
         const prior=active?.id===session.id?active:undefined;
-        const valid=session.status==='cancelled'?confirmedCancellation(session,prior):
-          session.status==='completed'&&!!session.finishedAt&&(!prior||completeFinish(session,prior));
+        const finished=history?.find(row=>row.id===session.id)??disputed?.get(session.id);
+        const valid=session.status==='cancelled'?!finished&&confirmedCancellation(session,prior):
+          session.status==='completed'&&confirmedStartFinish(session,prior??finished);
         if(!valid||session.id!==requestId||(revision!==undefined&&session.version<revision))throw unconfirmedWorkout();
       }
       if(dayId!==undefined&&session.items.some(item=>workoutDayId(item)!==dayId)){

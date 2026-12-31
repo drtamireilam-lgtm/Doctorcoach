@@ -4893,3 +4893,61 @@ for(const variant of ['invalid end','incorrect plan count','unchanged']){
   assert.equal(view().feed.history.length,0);
  });
 }
+
+for(const state of ['history','unseen']){
+ const changes={
+  'different RPE':s=>{s.items[0].results[0].actualRpe=9;},
+  'lost manual choice':s=>{s.items[0].results[0].weightSource='automatic';},
+  'changed start':s=>{s.startedAt='2026-12-01T10:01:00Z';s.version++;},
+  'different summary':s=>{s.after=4;s.version++;},
+  'cancelled instead':s=>{s.status='cancelled';s.after=null;s.version++;},
+  'lost followup':s=>{delete s.followup;},
+  'invalid end':s=>{s.finishedAt='invalid';},
+  'no score':s=>{s.after=null;},
+  'empty finish':s=>{s.items[0].results[0].done=false;s.completedSets=0;},
+  'wrong plan count':s=>{s.plannedSets++;},
+  'new correction':s=>{s.items[0].results[0].actualRpe=7.5;s.version++;},
+  'exact retry':()=>{}
+ };
+ const variants=state==='unseen'?['invalid end','no score','empty finish','wrong plan count','exact retry']:
+  ['different RPE','lost manual choice','changed start','wrong plan count','new correction','exact retry',
+   'different summary','cancelled instead','lost followup'];
+ for(const variant of variants)test('verified start retry · '+state+' · '+variant,async()=>{
+  const id=randomUUID();
+  const item={...training.defaultPrescription('bench'),occurrenceId:'slot',sets:1,reps:8,targetRpe:8,
+   results:[{done:true,weight:96.375,amount:8,weightSource:'manual',actualRpe:6}]};
+  const active={id,planMode:'self',status:'active',version:3,items:[item],plannedSets:1,completedSets:1,
+   startedAt:'2026-12-01T10:00:00Z',finishedAt:null,before:0,after:null};
+  const finished={...active,version:5,status:'completed',after:0,finishedAt:'2026-12-01T10:30:00Z',
+   followup:{day:'2026-12-02',pain:1,recordedAt:'2026-12-02T10:00:00Z'}};
+  const reply=structuredClone(finished);
+  changes[variant](reply);
+  const feed={ownerId:'owner',active:null,history:[],stats:{sets:0,week:0,total:0}};
+  let writes=0;
+  const view=mount({fetch:async(url,init)=>{
+   if(url==='/api/training/bootstrap')return Response.json({
+    program:{items:[item],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},
+    feed,logs:[],favorites:[]});
+   assert.equal(init.method,'POST');
+   writes++;
+   return Response.json({session:reply});
+  }},device());
+  assert.ok(await view().refresh());
+  const retry=view().start;
+  if(state==='history'){feed.history=[finished];feed.stats={sets:1,week:1,total:1};}
+  if(state!=='unseen')assert.ok(await view().refresh());
+  const valid=variant==='exact retry'||variant==='new correction';
+  assert.deepEqual(await retry(id,0),valid?reply:null);
+  assert.deepEqual(view().feed.active,null);
+  assert.deepEqual([...view().feed.history],valid?[reply]:feed.history);
+  assert.deepEqual({...view().feed.stats},valid&&state==='unseen'?{sets:1,week:1,total:1}:feed.stats);
+  if(!valid)assert.ok(view().startError);
+  assert.equal(writes,1);
+  if(variant==='new correction'){
+   // An immediate repeat must compare with the accepted POST, even before another GET.
+   reply.items[0].results[0].actualRpe=6;
+   assert.equal(await retry(id,0),null);
+   assert.equal(view().feed.history[0].items[0].results[0].actualRpe,7.5);
+  }
+ });
+}
