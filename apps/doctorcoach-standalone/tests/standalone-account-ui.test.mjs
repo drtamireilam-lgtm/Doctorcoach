@@ -3069,3 +3069,38 @@ for(const english of [false,true])for(const outcome of ['expired','replaced','of
   assert.deepEqual(forward.redirects,[]);
  });
 }
+
+for(const english of [false,true])for(const issue of ['cancelled','failed','missing'])for(const timing of ['modern','legacy','absent']){
+ test('Back to a provider error leaves later email and language choices alone '+issue+' '+timing+' '+(english?'EN':'HE'),async()=>{
+  const storage=new Map(),key='dc-email-resume-v1',locale='dc-oauth-language-v1';
+  const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+   crypto:{getRandomValues:a=>a.fill(1)}};
+  // History writes failed on the first visit, so Back still has oauth_error.
+  const history={state:null,replaceState(){throw new Error('history unavailable');}};
+  const search='?lang='+(english?'en':'he')+'&oauth_error='+issue;
+  const old=await ui({english,search,globals:{...globals,history,performance:{navigation:{type:0}}}});
+  assert.equal(old.location.search,search);
+  const resumeId='e'.repeat(64),email='later@example.test';
+  const current=await ui({english,globals,responses:{'/auth/send':{sent:true,resumeId,challengeContext:'later'}}});
+  current.nodes.get('email-form').fields.email.value=email;
+  await current.event('email-form','submit');
+  storage.set(locale,'en');
+  const performance=timing==='modern'?{getEntriesByType:()=>[{type:'back_forward'}]}:timing==='legacy'?{navigation:{type:2}}:{};
+  const responses={'/auth/pending':{pending:true,resumeId,email,challengeContext:'later',resendAt:0}};
+  const back=await ui({english,search,globals:{...globals,history,performance},responses});
+  assert.deepEqual(back.redirects,[]);
+  assert.deepEqual(back.calls,[['/auth/providers',{}]]);
+  assert.equal(back.nodes.get('email-form').hidden,false);
+  assert.equal(back.nodes.get('code-form').hidden,true);
+  assert.equal(storage.get(key),resumeId);
+  assert.equal(storage.get(locale),'en');
+  const link=new URL(back.nodes.get('signin-language').href);
+  assert.equal(link.searchParams.get('entry'),'1');
+  const translated=await ui({english:!english,globals,search:link.search,responses});
+  assert.deepEqual(translated.calls,[['/auth/providers',{}]]);
+  const forward=await ui({english,globals:{...globals,performance},historyState:current.history.state,search:current.location.search,responses});
+  assert.deepEqual(forward.calls.filter(([p])=>p!=='/auth/providers'),[['/auth/pending',{resumeId}]]);
+  assert.equal(forward.nodes.get('code-form').hidden,false);
+  assert.equal(forward.nodes.get('code-form').fields.code.value,'');
+ });
+}

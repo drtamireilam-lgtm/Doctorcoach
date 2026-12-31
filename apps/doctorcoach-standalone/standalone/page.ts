@@ -1132,9 +1132,12 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  function initializeSignIn(){
   const freshEntry=freshEntryReason();
   const issue=new URLSearchParams(location.search).get('oauth_error');
+  // A blocked history write can leave oauth_error on an older URL.
+  // Back must not consume the language choice of a later provider attempt.
+  const restoredError=issue&&freshEntry==='history';
   // After email verification retires the provider cookie, the callback
   // has no locale. Restore only this tab's language, never its old destination.
-  if(issue){
+  if(issue&&!restoredError){
    try{
     const previous=sessionStorage.getItem('${oauthLanguageKey}');
     sessionStorage.removeItem('${oauthLanguageKey}');
@@ -1157,6 +1160,11 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   if(freshEntry==='history'&&recoveryFlag('panel')&&
      !matchesView(panelViewKey,'dcPanelView')){
    showFreshSignIn(!!readResumeId());
+   return;
+  }
+  if(restoredError&&!matchesView(viewKey,'dcEmailView')){
+   showFreshSignIn(!!readResumeId());
+   message.textContent=issue==='cancelled'?oauthLabels.cancelled:oauthLabels.failed;
    return;
   }
   if(recovering()&&(recoveryFlag('entry')||
