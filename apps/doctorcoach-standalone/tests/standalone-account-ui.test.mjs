@@ -3010,3 +3010,62 @@ for(const english of [false,true])for(const result of ['expired','pending','erro
   assert.equal(new URLSearchParams(page.location.search).get('entry'),'1');
  });
 }
+
+for(const english of [false,true])for(const outcome of ['expired','replaced','offline restart','expired on retry','still valid']){
+ test('Back to account panel preserves later email code for Forward '+outcome+' '+(english?'EN':'HE'),async()=>{
+  const storage=new Map(),key='dc-email-resume-v1',view='dc-email-view-v1';
+  let tag=0;
+  const globals={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+   crypto:{getRandomValues:a=>a.fill(++tag)}};
+  const accountViewId='a'.repeat(64),resumeId='b'.repeat(64),email='later@example.test';
+  const panel={authenticated:true,linked:false,accountViewId,email:'first@example.test',canRegister:true,registrationContext:'first'};
+  const old=await ui({english,globals,responses:{'/auth/status':panel}});
+  assert.equal(old.nodes.get('registration-email').textContent,panel.email);
+  // A separate visit after session expiry sends a code in the same tab.
+  const current=await ui({english,globals,responses:{'/auth/send':{sent:true,resumeId,challengeContext:'later'}}});
+  current.nodes.get('email-form').fields.email.value=email;
+  await current.event('email-form','submit');
+  const currentView=storage.get(view);
+  assert.ok(currentView);
+  const traversal={...globals,performance:{getEntriesByType:()=>[{type:'back_forward'}]}};
+  const responses={'/auth/status':outcome==='still valid'?panel:{status:outcome==='expired'?401:outcome==='replaced'?412:503}};
+  const back=await ui({english,globals:traversal,historyState:old.history.state,search:old.location.search,responses});
+  const node=id=>back.nodes.get(id),check=['/auth/status',{accountViewId}];
+  if(outcome==='expired on retry'){
+   responses['/auth/status']={status:401};
+   await back.event('retry-signin');
+  }
+  assert.deepEqual(back.calls.filter(([p])=>p!=='/auth/providers'),outcome==='expired on retry'?[check,check]:[check]);
+  assert.deepEqual(back.redirects,[]);
+  if(outcome==='still valid')assert.equal(node('registration-email').textContent,panel.email);
+  else{
+   assert.equal(node('registration-email').textContent,'');
+   assert.equal(node('return-signin').hidden,false);
+   assert.equal(storage.get(key),resumeId);
+   if(outcome!=='offline restart'){
+    assert.equal(new URL(node('signin-language').href).searchParams.get('entry'),'1');
+   }
+   await back.event('return-signin');
+   assert.equal(node('email-form').hidden,false);
+   assert.equal(node('email-form').fields.email.value,'');
+   assert.equal(node('code-form').hidden,true);
+   assert.equal(storage.has('dc-account-view-v1'),false);
+   for(const search of [back.location.search,new URL(node('signin-language').href).search]){
+    const params=new URLSearchParams(search);
+    assert.equal(params.get('entry'),'1');
+    assert.equal(params.get('fresh'),'1');
+    assert.equal(params.has('panel'),false);
+   }
+   const translated=await ui({english:!english,globals,search:new URL(node('signin-language').href).search});
+   assert.deepEqual(translated.calls.map(([p])=>p),['/auth/providers']);
+  }
+  assert.equal(storage.get(key),resumeId);
+  assert.equal(storage.get(view),currentView);
+  const forward=await ui({english,globals:traversal,historyState:current.history.state,search:current.location.search,
+   responses:{'/auth/pending':{pending:true,resumeId,email,challengeContext:'confirmed',resendAt:0}}});
+  assert.deepEqual(forward.calls.filter(([p])=>p!=='/auth/providers'),[['/auth/pending',{resumeId}]]);
+  assert.equal(forward.nodes.get('code-form').hidden,false);
+  assert.equal(forward.nodes.get('code-form').fields.code.value,'');
+  assert.deepEqual(forward.redirects,[]);
+ });
+}

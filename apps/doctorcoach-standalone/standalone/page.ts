@@ -678,8 +678,12 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }
  let pendingRegistration='';
  function clearAccountPanel(){
-  setRecovery(true);
-  rememberRequest();
+  // Back can restore a panel after a later visit requested a code.
+  // Leave that request for Forward and keep this form separate through
+  // both the expired-session notice and the return to email entry.
+  const preserveCode=(recoveryFlag('panel')||recoveryFlag('entry'))&&!!readResumeId();
+  setRecovery(true,false,preserveCode);
+  if(!preserveCode)rememberRequest();
   resetAccountFields();
  }
  function resetAccountFields(){

@@ -281,7 +281,7 @@ try{
   page.off('request',record);
  }
  checks.push('HE/EN Back with blocked history writes and absent timing keeps email sign-in separate');
- for(const lang of ['he','en'])for(const scenario of ['empty','later code','two codes'])
+ for(const lang of ['he','en'])for(const scenario of ['empty','later code','two codes','expired panel'])
  for(const timing of scenario==='empty'?['modern']:['modern','absent']){
   const withCode=scenario!=='empty';
   const url=origin+'/auth/signin?lang='+lang+(timing==='absent'?'&fixture_timing=absent':'');
@@ -290,16 +290,23 @@ try{
    await page.goto(url+'&return_to='+encodeURIComponent(returnTo));
    await pending;
   };
-  await visit('/#program');
+  const expired=scenario==='expired panel',accountViewId='c'.repeat(64);
   const email='local-history@example.test';
+  if(expired){
+   await page.route('**/auth/status',route=>route.fulfill({json:{authenticated:true,linked:false,
+    accountViewId,email,canRegister:true,registrationContext:'old-panel'}}));
+   await page.goto(url+'&return_to=%2F%23program');
+   await page.locator('#registration-email').filter({hasText:email}).waitFor({timeout:5000});
+   await page.unroute('**/auth/status');
+  }else await visit('/#program');
   if(scenario==='two codes'){
    await page.route('**/auth/send',route=>route.fulfill({json:{sent:true,resumeId:'b'.repeat(64),challengeContext:'previous'}}));
    await page.locator('[name=email]').fill(email);
    await page.locator('#send-code').click();
    await page.locator('#code-form button:enabled').first().waitFor();
    await page.unroute('**/auth/send');
-  }else await page.locator('[name=email]').evaluate((field,value)=>{field.value=value;},email);
-  // Rebuild an older email or code form after a second sign-in visit.
+  }else if(!expired)await page.locator('[name=email]').evaluate((field,value)=>{field.value=value;},email);
+  // Rebuild the previous entry after a second sign-in visit.
   await visit('/#care');
   const resumeId='a'.repeat(64),later='later@example.test',reads=[];
   if(withCode){
@@ -314,19 +321,26 @@ try{
     return route.fulfill({json:{pending:true,resumeId,email:later,challengeContext:'confirmed',resendAt:0}});
    });
   }
-  const paths=[];
+  const paths=[],statuses=[];
   const record=request=>{
-   if(request.method()==='POST')paths.push(new URL(request.url()).pathname);
+   if(request.method()!=='POST')return;
+   const path=new URL(request.url()).pathname;
+   paths.push(path);
+   if(path==='/auth/status')statuses.push(request.postDataJSON());
   };
   page.on('request',record);
   await page.goBack();
+  if(expired){
+   await page.locator('#return-signin').click({timeout:5000});
+   assert.deepEqual(statuses,[{accountViewId}]);
+  }
   await page.locator('#oauth-google:enabled').waitFor();
   await assertTiming(timing);
   const destination=new URL(page.url());
   assert.equal(destination.searchParams.get('fresh'),'1');
   assert.equal(destination.searchParams.get('return_to'),'/#program');
   assert.ok(!decodeURIComponent(destination.href).includes(email));
-  assert.deepEqual(paths,['/auth/providers']);
+  assert.deepEqual(paths.sort(),expired?['/auth/providers','/auth/status']:['/auth/providers']);
   assert.ok(await page.locator('[name=email]').isVisible());
   if(withCode){
    assert.equal(destination.searchParams.get('entry'),'1');
@@ -344,7 +358,7 @@ try{
   }
   page.off('request',record);
  }
- checks.push('HE/EN browser history isolates older email and code forms and resumes only the newer request on Forward');
+ checks.push('HE/EN browser history isolates expired panels and older email and code forms and resumes only the newer request on Forward');
  for(const lang of ['he','en'])for(const timing of ['modern','legacy','absent']){
   const reads=[];
   let panel;
