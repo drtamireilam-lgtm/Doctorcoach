@@ -1282,3 +1282,36 @@ test('personal actual scores without a verb still require one complete, unambigu
   assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
  }
 });
+
+for(const [locale,stem,half,variants] of [
+ ['he','100 קילו לשמונה, ה־RIR שלי היה','חצי',['מאה קילו כפול שמונה יצא לי אר אי אר של חצי','100 קילו 8 חזרות ה-RIR שלי: חצי']],
+ ['en','100kgx8 my RIR was','half',['100 kg for 8, I got an RIR of half','100 kg 8 reps, my RIR: half']],
+]){
+ test(locale+' spoken half reserve after a personal label corrects only the automatic suggestion',()=>{
+  assert.equal(parseSetDictation(stem,opts).ok,false);
+  const automatic={done:false,amount:8,weight:105,weightSource:'automatic',targetRpe:8};
+  const manual={...automatic,weight:96.375,weightSource:'manual'};
+  for(const text of [joinDictation(stem,half,' '),...variants]){
+   const report=parseSetDictation(text,opts);
+   assert.deepEqual(report,{ok:true,values:{weight:100,amount:8,actualRpe:9.5}},text);
+   const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:[{...report.values,done:true},automatic]};
+   const session={before:0,after:null};
+   assert.equal(automaticSetDraft(item,1,session,automatic,true,0).weight,96.25);
+   assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,96.375);
+   assert.equal(item.targetRpe,8);
+  }
+ });
+}
+test('spoken half needs one explicit reserve rating for a repetition set',()=>{
+ for(const text of [
+  '100kgx8 my RIR was half / 10','100 kg 8 reps my RIR was half a rep',
+  '100 kg 8 reps my RIR washalf','100 kg 8 reps my RPE was half',
+  '100 kg 8 reps my RIR was half RPE 6','100 kg 8 reps target RIR of half',
+  '100 קילו 8 חזרות ה-RIR שלי היה חצי כאב 2','100 קילו 8 חזרות יצא לי RIR של חצי ולא שתיים',
+  '100 קילו 8 חזרות ה-RIR שלי היה חצי מתוך 10','100 קילו 8 חזרות יעד RIR של חצי',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+ for(const unit of ['seconds','minutes']){
+  assert.equal(parseSetDictation('0 kg 60 seconds my RIR was half',{...opts,unit}).ok,false);
+  assert.equal(parseSetDictation('0 קילו דקה ה-RIR שלי חצי',{...opts,unit}).ok,false);
+ }
+});
