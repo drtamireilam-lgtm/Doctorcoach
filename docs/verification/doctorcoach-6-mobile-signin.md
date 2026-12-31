@@ -158,3 +158,15 @@ The page now checks whether a new marker was actually saved. If history cannot m
 Six known-navigation controls passed on the parent. All 443 account UI tests passed after the change on Node 24.24.0. The fallback queried only provider availability, preserved the later request until manual submission and returned to the program after one synthetic send and one verification. Run `node --test --test-name-pattern='unidentified mobile history entry' tests/standalone-account-ui.test.mjs` in the standalone app.
 
 The Chromium fixture uses Back with both timing sources hidden and injected history write refusal. See [CI](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158) for browser results. Local Chromium lacked its executable. Physical iPhone and Android recovery after OS eviction, email delivery and external authentication still need devices, dedicated test accounts and an approved matching build. Isolated LAB remains v190 (b21c4716). No merge or deployment.
+
+## 31 December 2026 | Back during sign-in storage cleanup
+
+[Code and regression cases](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/b6bb4c0389b0c7d9d394bbe26e6d3a1b9e3369fc) · [Draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158) · [Acceptance checklist](2026-12-06-final-launch-readiness.md)
+
+On c1b34ce0 the response could arrive while the page was visible but IndexedDB could finish releasing the login lease after restoring the page from cache. In both languages the old verification removed the newer page's email recovery marker. A provider start or account switch instead issued a second navigation after the fresh sign-in redirect. All six simulated Back cases failed. Six ordinary sign-ins and account changes passed.
+
+Finish the confirmed verification's tab cleanup and session notification before waiting for lease release. Keep the existing retirement check before opening the account and guard both other redirects after the wait. The original transaction still finishes. No cookie write is repeated.
+
+All 455 account UI tests passed locally on Node 24.24.0. To isolate the 12 cases run `node --test --test-name-pattern='mobile sign-in during delayed lease release' tests/standalone-account-ui.test.mjs` from the standalone directory. The harness delays the completion callback and simulates persisted pagehide and pageshow events, a newer opaque marker, storage and server responses. It verifies one navigation, the expected session signal, marker state and no extra network calls.
+
+The local Chromium executable was unavailable. Hosted browser coverage is recorded in the draft and does not establish physical cache eligibility. On an approved matching build, check Back after switching to a second sign-in entry on iPhone and Android with dedicated test accounts. Confirm the newer code is still available on Forward and no unsolicited provider redirect occurs. Devices and external provider accounts were unavailable. Isolated LAB stays on v190 (b21c4716). No merge or deployment.
