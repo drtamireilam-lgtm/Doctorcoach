@@ -1450,6 +1450,20 @@ try{
  }
  async function offlineCorrection(actual,expected,source){
   const beforeWrites=writes;
+  // Simulate denied lock access with real IndexedDB. Deny only during
+  // offline editing for the automatic case and during replay for manual.
+  await effortPage.evaluate(automatic=>{
+   const request=navigator.locks.request.bind(navigator.locks);
+   window.deniedWorkoutLocks=[];
+   navigator.locks.request=(name,...args)=>{
+    const denied=automatic?!navigator.onLine:navigator.onLine;
+    if(denied&&name.startsWith('dc-workout')){
+     window.deniedWorkoutLocks.push(name.split(':')[0]);
+     return Promise.reject(new DOMException('Locks unavailable','SecurityError'));
+    }
+    return request(name,...args);
+   };
+  },source==='automatic');
   await effortContext.setOffline(true);
   await effortPage.waitForFunction(()=>window.__sync.offline);
   if(source==='automatic'){
@@ -1494,10 +1508,14 @@ try{
   assert.equal(second.weight,expected);assert.equal(second.weightSource,source);
   assert.equal(second.actualRpe,null);assert.equal(second.done,false);
   assert.equal(active.completedSets,1);assert.equal(writes,beforeWrites+1);
+  const denied=await effortPage.evaluate(()=>window.deniedWorkoutLocks);
+  assert.ok(denied.includes('dc-workout'));
+  if(source==='automatic')assert.ok(denied.includes('dc-workout-drafts'));
   await effortPage.reload();await ready();
   assert.equal(await nextWeight.inputValue(),String(expected));
   assert.equal(await nextRow.locator('[data-load-state]').getAttribute('data-load-state'),source);
   assert.equal(writes,beforeWrites+1);
+  console.log('PASS: offline RPE correction with restricted Web Locks',language,source,expected);
  }
  // Set 1's options control the estimate into set 2. Set 2's own options only affect set 3.
  {

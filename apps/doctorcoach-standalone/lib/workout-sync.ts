@@ -3,18 +3,29 @@ import {unitMax,isRecord,isScore,completion,trendSourceForCorrection,exerciseOcc
 import {cachedSetKey,setDraftFields,sameDraftFields,type SetDraftContext,type SetDraftFields} from './workout-drafts.ts';
 // Keep the queue check, HTTP write and acknowledgement together across tabs.
 // Do not wait and run a captured edit against a potentially finished workout.
-// Browsers without Web Locks retain the existing IndexedDB and server checks.
-export async function withWorkoutWriteLock<T>(sessionId:string,work:()=>Promise<T>,busy:()=>T):Promise<T>{
- const locks=typeof navigator==='undefined'?undefined:navigator.locks;
- if(!locks?.request)return work();
- return locks.request('dc-workout:'+sessionId,{mode:'exclusive',ifAvailable:true},async lock=>lock?work():busy());
+// Some browsers expose Web Locks but deny access. Fall back only if the
+// request was denied before either callback ran. A busy lock, an aborted
+// request or a failure inside a write must never start another attempt.
+async function withOptionalLock<T>(name:string,mode:'shared'|'exclusive',work:()=>Promise<T>,busy:()=>T):Promise<T>{
+ let entered=false;
+ try{
+  const locks=typeof navigator==='undefined'?undefined:navigator.locks;
+  if(locks?.request)return await locks.request(name,{mode,ifAvailable:true},async lock=>{
+   entered=true;
+   return lock?work():busy();
+  });
+ }catch(error){
+  if(entered||(error as {name?:string}|null)?.name!=='SecurityError')throw error;
+ }
+ return work();
+}
+export function withWorkoutWriteLock<T>(sessionId:string,work:()=>Promise<T>,busy:()=>T):Promise<T>{
+ return withOptionalLock('dc-workout:'+sessionId,'exclusive',work,busy);
 }
 // Draft writes can overlap ordinary saves. Hold exclusive access until the
 // server confirms a workout closure or a change that could invalidate a draft.
-export async function withDraftLock<T>(sessionId:string,mode:'shared'|'exclusive',work:()=>Promise<T>,busy:()=>T):Promise<T>{
- const locks=typeof navigator==='undefined'?undefined:navigator.locks;
- if(!locks?.request)return work();
- return locks.request('dc-workout-drafts:'+sessionId,{mode,ifAvailable:true},async lock=>lock?work():busy());
+export function withDraftLock<T>(sessionId:string,mode:'shared'|'exclusive',work:()=>Promise<T>,busy:()=>T):Promise<T>{
+ return withOptionalLock('dc-workout-drafts:'+sessionId,mode,work,busy);
 }
 type Snapshot=SetDraftFields&{done:boolean};
 type SetLocation=Pick<SetDraftContext,'occurrenceId'|'exerciseId'|'setIndex'>;

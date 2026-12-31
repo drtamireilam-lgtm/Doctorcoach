@@ -499,7 +499,6 @@ export function useTraining() {
           const records=await queuedWorkoutSets(owner,'if-supported');
           if(sequence!==refreshSequence.current)return false;
           const pendingActive=active&&records.some(q=>q.sessionId===active.id);
-          const unlocked=pendingActive&&(typeof navigator==='undefined'||!navigator.locks?.request);
           let beforeWrite=reconnectCount.current;
           const changedQueue=new Error('Workout queue changed during replay');
           const replay=(entries:QueuedSet[])=>reconcileWorkoutQueue(owner,active,receipts,entries,
@@ -512,14 +511,12 @@ export function useTraining() {
               if(payload.autoNextLoad){
                 payload.autoNextLoad=await canAutofill(owner,confirmed,payload.exerciseId,payload.occurrenceId,payload.setIndex,payload.trendSource);
               }
-              // Without Web Locks a different tab can discard or replace a later
-              // entry during an earlier PATCH or the draft checks above. Stop this
-              // batch and let the fresh queue below supply any replacement.
-              if(unlocked){
-                const current=await queuedWorkoutSets(owner,'required',payload.autoNextLoad?undefined:entry.key);
-                if(!current.some(q=>q.key===entry.key&&q.revision===entry.revision))throw changedQueue;
-                if(payload.autoNextLoad&&queuedLoadReview(entry,current,payload.trendSource))payload.autoNextLoad=false;
-              }
+              // Another tab may lack lock access even if this one acquired
+              // the lock. Recheck the revision and any manual next set after
+              // draft review. Ordinary replay only needs the single key.
+              const current=await queuedWorkoutSets(owner,'required',payload.autoNextLoad?undefined:entry.key);
+              if(!current.some(q=>q.key===entry.key&&q.revision===entry.revision))throw changedQueue;
+              if(payload.autoNextLoad&&queuedLoadReview(entry,current,payload.trendSource))payload.autoNextLoad=false;
               if(sequence!==refreshSequence.current)throw new Error('Workout refresh superseded');
               beforeWrite=reconnectCount.current;
               try{return (await request<{session:TrainingSession}>('/api/training','PATCH',payload,owner,confirmed)).session;}
@@ -551,7 +548,7 @@ export function useTraining() {
             }
             t={...t,active:result.session};
             // Another tab may have queued a manual set while a PATCH was in flight.
-            const remaining=unlocked?await queuedWorkoutSets(owner):result.remaining;
+            const remaining=pendingActive?await queuedWorkoutSets(owner):result.remaining;
             if(sequence!==refreshSequence.current)return false;
             const disconnected=result.error instanceof ApiError&&result.error.status===0;
             // A lost reply can hide a committed set. After releasing the write
@@ -966,10 +963,8 @@ export function useTraining() {
         // reviving a previously restored draft deleted by another tab.
         const checkDrafts=closing||changesSet;
         const stored=checkDrafts?await loadWorkoutDrafts(owner,session.id,'if-supported'):[];
-        // Without Web Locks a second tab can queue a completed set while
-        // drafts load. Keep the workout open for replay before changing it.
-        if(checkDrafts&&(typeof navigator==='undefined'||!navigator.locks?.request)&&
-           hasQueuedSets(await queuedWorkoutSets(owner,'if-supported')))return reviewChange('queued');
+        // A tab denied lock access can queue a set while drafts load.
+        if(checkDrafts&&hasQueuedSets(await queuedWorkoutSets(owner,'if-supported')))return reviewChange('queued');
         const revisions=new Map(stored.map(d=>[d.key,d.revision]));
         const live=Object.values(pendingDrafts.current).filter(d=>draftWrites.current.has(d)&&
           revisions.get(d.key)!==d.revision);

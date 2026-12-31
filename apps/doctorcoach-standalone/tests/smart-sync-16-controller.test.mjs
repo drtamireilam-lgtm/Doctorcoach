@@ -4714,3 +4714,105 @@ for(const splitRead of [true,false])test('a complete account switch requires mat
  assert.equal(view().feed.active,null);
  assert.equal(s.state.writes,0);
 });
+
+function installWorkoutLocks(t,mock){
+ const descriptor=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:mock});
+ t.after(()=>Object.defineProperty(globalThis,'navigator',descriptor));
+}
+
+for(const variant of ['getter','throw','reject']){
+ for(const manual of [true,false])test('restricted Web Locks preserve offline RPE correction '+variant+' manual='+manual,async t=>{
+  const s=await server(t),storage=device();
+  const denied=()=>{throw new DOMException('Locks unavailable','SecurityError');};
+  const mock=variant==='getter'?{get locks(){return denied();}}:
+   {locks:{request:variant==='throw'?denied:async()=>denied()}};
+  const editor=mount(s,storage,{navigator:mock});
+  assert.ok(await editor().refresh());
+  const first={...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5};
+  assert.ok(await editor().patch(first));
+  assert.equal(editor().feed.active.items[0].results[1].weight,105);
+  if(manual)assert.ok(await editor().patch({...action(1,96.375),actualRpe:null,done:false}));
+  const writes=s.state.writes;
+  installWorkoutLocks(t,mock);
+  s.state.offline=true;
+  await editor().refresh();
+  const item=editor().feed.active.items[0],base={...item.results[0],targetRpe:8};
+  assert.ok(await editor().rememberSetDraft(item,0,{...base,actualRpe:9},base));
+  assert.ok(await editor().patch({...first,actualRpe:9}));
+  assert.deepEqual([storage.records.size,s.state.writes],[1,writes]);
+  s.state.offline=false;
+  const reopened=mount(s,storage,{navigator:mock});
+  assert.ok(await reopened().refresh());
+  const [saved,next]=reopened().feed.active.items[0].results;
+  assert.deepEqual([saved.actualRpe,next.weight,next.weightSource],[9,manual?96.375:97.5,manual?'manual':'automatic']);
+  assert.deepEqual([storage.records.size,s.state.writes,reopened().syncIssue],[0,writes+1,false]);
+  assert.ok(await reopened().refresh());
+  assert.equal(s.state.writes,writes+1);
+ });
+}
+
+test('denied workout lock still checks for a manual set queued during closure',async t=>{
+ const s=await server(t),storage=device();
+ let pending;
+ storage.loadWorkoutDrafts=async()=>{
+  if(pending){await storage.queueWorkoutSet(pending);pending=null;}
+  return [];
+ };
+ const mock={locks:{async request(){throw new DOMException('Unavailable','SecurityError');}}};
+ installWorkoutLocks(t,mock);
+ const view=mount(s,storage,{navigator:mock});
+ assert.ok(await view().refresh());
+ pending=domain.prepareQueuedSet(view().feed.ownerId,view().feed.active,action(0,96.375));
+ assert.equal(await view().patch({action:'cancel'}),null);
+ assert.deepEqual([view().queuedSets.length,storage.records.size,s.state.writes],[1,1,0]);
+ assert.ok(await view().refresh());
+ assert.equal(view().feed.active.items[0].results[0].weight,96.375);
+ assert.deepEqual([storage.records.size,s.state.writes],[0,1]);
+});
+
+for(const mode of ['busy','work failed','lock aborted'])test('workout lock does not repeat a callback or bypass contention: '+mode,async t=>{
+ const denied=new DOMException('Unavailable',mode==='lock aborted'?'AbortError':'SecurityError');
+ let calls=0,busy=0;
+ installWorkoutLocks(t,{locks:{async request(name,options,run){
+  if(mode==='lock aborted')throw denied;
+  return run(mode==='busy'?null:{name});
+ }}});
+ const work=async()=>{calls++;throw denied;};
+ const attempt=domain.withWorkoutWriteLock('synthetic',work,()=>{busy++;return null;});
+ if(mode==='busy')assert.equal(await attempt,null);
+ else await assert.rejects(attempt,error=>error===denied);
+ assert.deepEqual([calls,busy],[mode==='work failed'?1:0,mode==='busy'?1:0]);
+});
+
+test('a lock holder sees a manual next set added during offline RPE replay',async t=>{
+ const s=await server(t),storage=device(),send=s.fetch,updates=[];
+ s.fetch=async(url,init)=>{
+  if(init.method==='PATCH')updates.push(JSON.parse(init.body).autoNextLoad);
+  return send(url,init);
+ };
+ const view=mount(s,storage,{navigator});
+ assert.ok(await view().refresh());
+ const report={...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5};
+ const base=await view().patch(report);
+ const manual=domain.prepareQueuedSet(view().feed.ownerId,base,action(1,96.375));
+ s.state.offline=true;
+ await view().refresh();
+ assert.ok(await view().patch({...report,actualRpe:9}));
+ s.state.offline=false;
+ // A second context without lock access writes directly to the shared queue.
+ let added=false;
+ storage.loadWorkoutDrafts=async()=>{
+  if(!added)added=await storage.queueWorkoutSet(manual);
+  return [];
+ };
+ const retry=mount(s,storage,{navigator});
+ assert.ok(await retry().refresh());
+ assert.equal(added,true);
+ assert.deepEqual(updates,[true,false]);
+ assert.equal(retry().queuedSets[0].revision,manual.revision);
+ assert.ok(await retry().refresh());
+ const [saved,next]=retry().feed.active.items[0].results;
+ assert.deepEqual([saved.actualRpe,next.weight,next.weightSource],[9,96.375,'manual']);
+ assert.deepEqual([storage.records.size,s.state.writes],[0,3]);
+});
