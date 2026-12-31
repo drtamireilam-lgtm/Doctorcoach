@@ -481,3 +481,15 @@ When the device reports that a different revision now occupies the key, the cont
 7 of 13 new cases failed on the parent. All 13 passed after the change. The tests cover direct saves, reconnects and history, including a correction sent exactly once, no duplicate write on conflict and recovery from an interrupted read. Local Node 24.24.0 controller and sync checks passed 206/206 using synthetic storage and HTTP. Run `node --test --test-name-pattern='queue replacement during acknowledgement' tests/smart-sync-16-controller.test.mjs` in the standalone app.
 
 The two-tab timing is simulated. The hosted checks in the draft cover browser storage separately. Physical iPhone and Android recovery, real network changes and provider sign-in still require dedicated devices, test accounts and an approved matching build. Isolated LAB v190 (b21c4716) remains at 100%. No merge or deployment.
+
+## 31 December 2026 · First offline effort target after interrupted device cleanup
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/a299d9b5d3bbda0a065728ce6db21d4d9fedfe33) · [Draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158) · [Acceptance checklist](2026-12-06-final-launch-readiness.md)
+
+On 75ca7a07, start a four-set independent workout with a 20 kg plan and no effort target. Log 100 kg × 8 on the first set, interrupt local cleanup after a successful save, then go offline. Record sets two and three at 100 kg × 8 and actual RPE 8 and 9. Set the first target to 8, lose the response to set two and reopen. All three performances synced, yet the fourth set stayed at 20 kg instead of updating to 97.5 kg. The same failure occurred with a 7.5 target override on set three and when the first target was entered on set three.
+
+The earlier confirmed set was still on the device. It prevented the next two adjacent sets from retaining evidence needed to restore the requested adjustment. Use the existing verified sequence of newer writes to preserve that evidence. The first completed set keeps its blank target. An unexpected revision, different effort, skipped position or manual next weight still prevents an automatic change.
+
+Four of 11 new cases failed on the parent. All passed after the change. The three recovery journeys produced three writes for three sets and an empty queue. Local Node 24.24.0 controller and sync checks passed 217/217 with simulated HTTP and storage. In the standalone app run `node --test --test-name-pattern='first offline target after interrupted cleanup|first target load after device cleanup' tests/smart-sync-16*.test.mjs`. See the draft for hosted tests using the repository training store.
+
+Isolated LAB v190 (b21c4716) remains at 100%. The interrupted responses were simulated. Physical iPhone and Android recovery, provider sign-in and real network transitions still require dedicated test accounts, devices and an approved matching build. No merge or deployment.
