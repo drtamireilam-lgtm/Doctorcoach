@@ -5,12 +5,12 @@ import {authPage} from '../standalone/page.ts';
 import {legacyLinkPage} from '../standalone/legacy-link-page.ts';
 const script=html=>html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
 const flush=async()=>{for(let n=0;n<4;n++)await new Promise(resolve=>setImmediate(resolve));};
-async function ui({historyState=null,incoming='',search='',responses={},isolatedStaging=false,globals={},signout=false,logoutContext='',english=false}={}){
+async function ui({historyState=null,hash='',incoming='',search='',responses={},isolatedStaging=false,globals={},signout=false,logoutContext='',english=false}={}){
  const response=authPage({signout,logoutContext,returnTo:'/#program',english,isolatedStaging}),html=await response.text(),nodes=new Map(),calls=[],redirects=[];
  for(const m of html.matchAll(/id="([^"]+)"/g))nodes.set(m[1],{hidden: new RegExp('id="'+m[1]+'" hidden').test(html),disabled:false,value:'',textContent:'',listeners:{},addEventListener(event,fn){this.listeners[event]=fn;},focus(){this.focused=true;},scrollIntoView(){this.scrolled=true;}});
  for(const id of ['email-form','code-form','new-form','link-form']){const node=nodes.get(id);if(!node)continue;const fields={email:{value:'',focus(){}},code:{value:'123456',focus(){}},confirmed:{checked:false}};node.fields=fields;node.elements={namedItem:name=>fields[name]};node.querySelector=selector=>selector.includes('code')?fields.code:selector.includes('email')?fields.email:{disabled:false};}
  if(nodes.has('signin-language'))nodes.get('signin-language').href='https://test.local/auth/signin?lang='+(english?'he':'en');
- const location={hash:incoming?'#legacy_proof='+encodeURIComponent(incoming):'',pathname:'/auth/signin',search,assign:url=>redirects.push(url),replace:url=>redirects.push(url)};
+ const location={hash:incoming?'#legacy_proof='+encodeURIComponent(incoming):hash,pathname:'/auth/signin',search,assign:url=>redirects.push(url),replace:url=>redirects.push(url)};
  const history={state:historyState,replaceState(state,title,url){this.state=state;if(url===undefined)return;location.hash='';location.search=new URL(url,'https://test.local').search;}};
  const context={AbortController,setTimeout,clearTimeout,URL,URLSearchParams,Date,Error,Object,encodeURIComponent,location,history,setInterval(){},...globals,document:{getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[...nodes.values()]},fetch:async(path,init)=>{calls.push([path,JSON.parse(init.body)]);const value=responses[path]??(path==='/auth/status'?{status:401}:path==='/auth/pending'?{pending:false}:{});if(typeof value==='function')return value(init);return {ok:!value.status||value.status<400,status:value.status||200,json:async()=>value};}};
  new vm.Script(script(html)).runInNewContext(context);await flush();
@@ -2617,3 +2617,65 @@ for(const english of [false,true])for(const mode of ['missing','denied','nonfini
   assert.deepEqual(page.redirects,['/#program']);
  });
 }
+
+for(const english of [false,true]){
+ for(const blocked of [false,true]){
+  test('mobile sign-in fragment keeps the restored email form separate '+(blocked?'when cleanup fails ':'without timing ')+(english?'EN':'HE'),async()=>{
+   const email='selected@example.test';
+   const globals=blocked?{history:{state:{dcSignInEntry:true},replaceState(){throw new Error('history unavailable');}}}:{};
+   const page=await ui({english,isolatedStaging:true,globals,historyState:{dcSignInEntry:true},
+    hash:'#email-form',search:'?return_to=%2F%23program',responses:{
+     '/auth/status':{authenticated:true,linked:true,email:'other@example.test'},
+     '/auth/send':{sent:true,resumeId:'a'.repeat(64),challengeContext:'mine'},
+     '/auth/verify':{authenticated:true,linked:true,email}
+    }});
+   if(!blocked)assert.equal(page.location.hash,'');
+   assert.deepEqual(page.calls.map(([path])=>path),['/auth/providers']);
+   assert.deepEqual(page.redirects,[]);
+   assert.equal(page.nodes.get('email-form').hidden,false);
+   page.nodes.get('email-form').fields.email.value=email;
+   await page.event('email-form','submit');
+   page.nodes.get('code-form').fields.code.value='012345';
+   await page.event('code-form','submit');
+   assert.deepEqual(page.calls.slice(1),[['/auth/send',{email}],['/auth/verify',{code:'012345',challengeContext:'mine'}]]);
+   assert.deepEqual(page.redirects,['/#program']);
+  });
+ }
+ for(const timing of ['absent','back_forward']){
+  test('mobile sign-in fragment preserves code ownership through Back and Forward '+timing+' '+(english?'EN':'HE'),async()=>{
+   const storage=new Map(),sessionStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+   let sequence=0;
+   const globals={sessionStorage,crypto:{getRandomValues:a=>a.fill(++sequence)}};
+   async function request(email,resumeId){
+    const page=await ui({english,globals,responses:{'/auth/send':{sent:true,resumeId,challengeContext:'sent'}}});
+    page.nodes.get('email-form').fields.email.value=email;
+    await page.event('email-form','submit');
+    return page;
+   }
+   const email='later@example.test',resumeId='b'.repeat(64);
+   const old=await request('first@example.test','a'.repeat(64)),current=await request(email,resumeId);
+   if(timing==='back_forward')globals.performance={now:()=>1,getEntriesByType:()=>[{type:timing}]};
+   const restore=page=>ui({english,globals,hash:'#code-form',historyState:page.history.state,search:page.location.search,
+    responses:{'/auth/pending':{pending:true,resumeId,email,challengeContext:'current',resendAt:0}}});
+   const back=await restore(old);
+   assert.deepEqual(back.calls.map(([path])=>path),['/auth/providers']);
+   assert.equal(back.nodes.get('code-form').hidden,true);
+   assert.equal(storage.get('dc-email-resume-v1'),resumeId);
+   const forward=await restore(current);
+   assert.equal(forward.location.hash,'');
+   assert.deepEqual(forward.calls.filter(([p])=>p!=='/auth/providers'),[['/auth/pending',{resumeId}]]);
+   assert.equal(forward.nodes.get('code-form').hidden,false);
+   assert.equal(forward.nodes.get('code-form').fields.code.value,'');
+   assert.deepEqual(forward.redirects,[]);
+  });
+ }
+}
+
+for(const isolatedStaging of [false,true])test('mobile sign-in fragment requires removal of a linking proof before any read '+(isolatedStaging?'LAB':'standard'),async()=>{
+ let requests=0;
+ const globals={history:{state:null,replaceState(){throw new Error('proof cleanup blocked');}}};
+ await assert.rejects(ui({isolatedStaging,globals,incoming:'fixture-proof',responses:{
+  '/auth/status':()=>{requests++;},'/auth/providers':()=>{requests++;}
+ }}),/proof cleanup blocked/);
+ assert.equal(requests,0);
+});

@@ -236,7 +236,17 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  const logoutContext=${JSON.stringify(logoutContext).replaceAll('<','\\u003c')};
  const el=id=>document.getElementById(id),message=el('message');let activeWork=null,canRegister=false,linkingReady=false,resendAt=0,email='',incoming='';
  const oauthProviders={google:false,apple:false};
- const fragment=new URLSearchParams(location.hash.slice(1));incoming=${isolatedStaging?"''":"fragment.get('legacy_proof')||''"};if(location.hash)history.replaceState(null,'',location.pathname+location.search);
+ const fragment=new URLSearchParams(location.hash.slice(1));incoming=${isolatedStaging?"''":"fragment.get('legacy_proof')||''"};
+ if(location.hash){
+  // Removing an anchor must not erase the entry marker used to tell
+  // this sign-in form apart from a later one in the same tab.
+  try{history.replaceState(history.state,'',location.pathname+location.search);}
+  catch(error){
+   // An ordinary anchor can stay. A linking proof must be removed
+   // before any request can run, including on an isolated build.
+   if(fragment.has('legacy_proof'))throw error;
+  }
+ }
  // A cached document with an outstanding action is replaced on return.
  // Release its locks normally, but never start another request or render
  // a late response in that document.
