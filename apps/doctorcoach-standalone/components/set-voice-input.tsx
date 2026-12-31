@@ -73,12 +73,23 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
   // A complete-looking result (e.g. RPE 6) can still have an interim
   // suffix ("and a half"). Only a final result from this run can resolve it.
   const earlierGap=incompleteSpeech&&!!text.trim();
+  const interim=new Map<number,string>();
   r.onresult=e=>{
    if(!current())return;
    markStarted();
    const v=readRecognitionEvent(e,seen);
    setPartial(v.partialText);
-   if(v.finalText||v.partialText)setIncompleteSpeech(earlierGap||!!v.partialText);
+   // A final prefix and the removal of its interim suffix can arrive
+   // together. Only retire nonempty finals at the matching indices, or
+   // an exact merge of the pending words into a single final result.
+   if(interim.size>1&&v.finalText&&!v.partialText&&v.finalText===[...interim.values()].join(' '))interim.clear();
+   for(let i=0;i<e.results.length;i++){
+    const result=e.results[i],words=result?.[0]?.transcript;
+    if(typeof words!=='string'||!words.trim())continue;
+    if(!result.isFinal)interim.set(i,words.trim());
+    else if(seen.has(i))interim.delete(i);
+   }
+   setIncompleteSpeech(earlierGap||interim.size>0);
    if(v.finalText){heard=true;setText(old=>joinDictation(old,v.finalText,' '));}
   };
   r.onend=()=>{if(!current())return;clearRecognitionTimeout();recognizer.current=null;setStage('idle');setPartial('');if(!heard)setNotice(t('לא התקבל תמלול. בדקו את הרשאות המיקרופון או השתמשו במקלדת.','No transcript received. Check microphone permissions or use the keyboard.'));};
@@ -149,7 +160,7 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
   incomplete:t('יש לציין משקל, כמות ו־RPE או RIR.','Specify weight, amount and RPE or RIR.'),decimal:t('בדקו את הנקודה או הפסיק. לחצי כתבו 0.5. בין שדות הצמידו את הפסיק לשדה הקודם והוסיפו רווח אחריו.','Check the decimal mark. Write 0.5 for half. Between fields, place the comma directly after the previous field and follow it with a space.'),ambiguous:unit==='seconds'?t('הדיווח אינו חד משמעי. כתבו משך אחד בשניות, למשל 90 שניות, ומשקל ומאמץ פעם אחת כל אחד.','Report is ambiguous. Enter one duration in seconds, such as 90 seconds, and one weight and effort rating.'):t('הדיווח אינו חד משמעי. השאירו ערך אחד לכל שדה.','Report is ambiguous. Use one value per field.'),invalid:t('אחד הערכים מחוץ לטווח התקין.','A value is outside the allowed range.'),unit:t('יחידת הכמות אינה מתאימה לתרגיל.','Amount unit does not match this exercise.'),basis:t('המשקל הכולל / לכל צד אינו תואם להגדרת התרגיל.','Total/per-side load does not match the exercise.')})[parsed.reason]);};
  async function apply(){if(!review||active||disabled||applying.current)return;applying.current=true;setSaving(true);try{const failure=await onApply(review);if(failure)setError(failure);}finally{applying.current=false;setSaving(false);}}
  const incompleteNotice=!stale&&!active&&incompleteSpeech&&!!text.trim()&&<p role="alert" className="care-error" data-set-voice-incomplete>
-   {t('חלק מההכתבה לא נקלט בתמלול הסופי. בדקו את המשקל, הכמות והמאמץ ותקנו במקלדת לפני האישור.','Part of your dictation was missing from the final transcript. Check the weight, amount and effort. Correct any missing details before confirming.')}
+   {t('ייתכן שחלק מההכתבה לא נקלט בתמלול הסופי. בדקו את המשקל, הכמות והמאמץ ותקנו במקלדת לפני האישור.','Part of your dictation may be missing from the final transcript. Check the weight, amount and effort. Correct any missing details before confirming.')}
   </p>;
  return <section ref={root} className="panel care-form set-voice-input" data-set-voice-input data-no-translate>
   <div className="care-row"><strong>{t('דיווח קולי','Voice report')} · {t('סט','Set')} {index+1} · <bdi>{name}</bdi></strong><button className="button secondary" type="button" disabled={disabled} onClick={close}><X size={16}/>{t('סגירה','Close')}</button></div>

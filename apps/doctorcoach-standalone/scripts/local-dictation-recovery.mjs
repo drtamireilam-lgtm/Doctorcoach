@@ -180,6 +180,18 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
      const prefix={isFinal:true,0:{transcript:window.testPrefix??transcript}};
      if(window.testPrefix){
       const tail={isFinal:false,0:{transcript:window.testTail}};
+      if(window.testInterimChange){
+       result({resultIndex:0,results:[{...prefix,isFinal:false},tail]});
+       if(window.testInterimChange==='combined'){
+        result({resultIndex:0,results:[{isFinal:true,0:{transcript:window.testPrefix+' '+window.testTail}}]});
+       }else{
+        const results=[prefix];
+        if(window.testInterimChange==='blank')results.push({isFinal:true,0:{transcript:' '}});
+        result({resultIndex:0,results});
+       }
+       this.onend();
+       return;
+      }
       result({resultIndex:0,results:[prefix,tail]});
       const finish=()=>result({resultIndex:1,results:[prefix,{...tail,isFinal:true}]});
       if(window.endEarly)window.lateSuffix=finish;
@@ -227,7 +239,23 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   assert.equal(await voice('incomplete').count(),0);
   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6.5']);
   assert.equal(writeCount(),before);
-  await tab.evaluate(()=>{delete window.testPrefix;delete window.testTail;delete window.endEarly;delete window.lateSuffix;});
+  // A recognizer can finalize the prefix and drop an interim result
+  // in the same event. Only the complete merge includes the half step.
+  for(const mode of ['removed','blank','combined']){
+   await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+   await voice('transcript').fill('');
+   await tab.evaluate(value=>{window.testInterimChange=value;},mode);
+   await voice('start').tap();
+   const combined=mode==='combined';
+   await tab.waitForFunction(()=>document.querySelector('[data-set-voice-review]:enabled')!==null,null,{timeout:5000});
+   assert.equal(await voice('transcript').inputValue(),combined?prefix+' '+suffix:prefix);
+   assert.equal(await voice('incomplete').count(),combined?0:1,mode);
+   await voice('review').tap({timeout:5000});
+   assert.equal(await voice('incomplete').count(),combined?0:1,mode);
+   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8',combined?'6.5':'6']);
+   assert.equal(writeCount(),before);
+  }
+  await tab.evaluate(()=>{delete window.testInterimChange;delete window.testPrefix;delete window.testTail;delete window.endEarly;delete window.lateSuffix;});
   console.log('PASS incomplete voice suffix, late result, keyboard correction and finalized half step',language);
   await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
   await voice('keyboard').tap();
