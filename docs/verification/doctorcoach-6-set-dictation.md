@@ -148,3 +148,15 @@ LAB remained v190 (b21c4716). These checks use synthetic transcripts. Acceptance
 Both language regressions failed before the fix and the rejection checks passed. After the fix, all 290 local tests across set dictation, consultation dictation and smart-sync-16 passed on Node 24.24.0. With 100 kg × 8 and target 8, the corrected actual RPE was 9.5. The automatic draft changed from 105 to 96.25 kg and a manual 96.375 kg stayed unchanged.
 
 Synthetic transcripts and draft calculations only. Isolated LAB remained v190 (b21c4716). Real microphone recognition, OS keyboard dictation and provider behavior on physical iPhone and Android still require a matching approved build, devices and test accounts.
+
+## 31 December 2026 | An interim half step disappears as the first result becomes final
+
+[Code and mobile regression](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/a1cadb5e8891f16c614b116d43b042b5b74ec2ab) · [Parent](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/92852cd8b7c335e14a6431877b1287881f5ba5ca) · [Candidate checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+Simulate two interim results, “100 קילו 8 חזרות RPE 6” and “וחצי”, or “100 kg 8 reps RPE 6” and “and a half”. Next finalize only the first result and drop the second or return a blank final. On 92852cd8 the new final cleared the incomplete speech warning. Review showed 6 even though the earlier full phrase meant 6.5. Confirmation was always required.
+
+The workout editor now tracks interim words by result index within each recording. A missing or empty final leaves a warning at both transcription and review. A complete final at each index or an exact merge into one final resolves it. Rephrased merges can still prompt a conservative warning. No interim text goes into the set. Keyboard correction remains available.
+
+Six of twelve synthetic HE/EN handler cases failed on the parent. After the fix all twelve passed, including a late callback after end, a subsequent final during recording and a merged final. Together with the set and consultation dictation suites, 153 local checks passed on Node 24.24.0. The mobile browser regression in scripts/local-dictation-recovery.mjs checks both screens and the unchanged write count in checkSpokenEffort.
+
+Isolated LAB v190 (b21c4716) does not contain this candidate. Physical iPhone and Android devices, a matching approved build and dedicated test accounts were unavailable. Real microphone and keyboard dictation and provider behavior remain unverified.
