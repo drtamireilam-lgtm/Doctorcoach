@@ -136,3 +136,13 @@ Fragment cleanup now retains the existing entry state and allows ordinary anchor
 Eight HE/EN regressions failed on the parent. Two proof checks passed on both versions. All 422 account UI tests passed locally on Node 24.24.0. Back did not read the shared session or newer code. Forward resumed its own pending challenge with an empty code field. A manual sign-in made one send and one verification before returning to the program. Run `node --test --test-name-pattern='mobile sign-in fragment' tests/standalone-account-ui.test.mjs` from the standalone app.
 
 The tests simulate history, storage, navigation timing and HTTP with fictional accounts. Real fragment traversal after OS eviction still needs physical iPhone and Android devices, a matching approved LAB build and dedicated test accounts. No email was sent or provider contacted. Isolated LAB remained at v190.
+
+## 31 December 2026 · Late responses during mobile sign-in
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/e3a8645e6cf7aa9cea06ea842969cd8be28e3c05) · [Parent](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/c8eb48acbc8a775c5ed22f0c7f66a6e9c6281152) · [Candidate checks](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158/checks)
+
+A synthetic request that ignored abort kept the restored code or account panel locked after its 20-second deadline. Startup and provider discovery could also keep waiting without showing retry. All eight HE/EN cases failed on the parent. The sign-in page now ends its wait for status, pending-code and provider reads on cancellation, including when a response body is still pending. The existing 15-second provider and 20-second startup and recovery deadlines are unchanged.
+
+All 431 tests passed locally with Node 24.24.0 using `node --test tests/standalone-account-ui.test.mjs`. Manual retries retained the original request or panel marker. A late reply could neither redirect the page nor replace a newer challenge or provider result. Only explicit submission verified the code. A separate control kept a pending send locked until settlement, with no second send.
+
+The tests simulate clocks, browser storage, HTTP and fictional accounts. This reproduces a failure mode without establishing its frequency on devices. LAB remained v190 (b21c4716). A matching approved build, dedicated accounts and physical iPhone and Android devices are still needed to check network changes during sign-in, email delivery and real provider callbacks. No deployment or live sign-in.
