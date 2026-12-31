@@ -33,7 +33,7 @@ type OtherSet=SetLocation&{fingerprint:string;desired:Snapshot};
 type TargetReceipt=OtherSet&{reopened?:true};
 type LoadReceipt=OtherSet&{key:string;revision:string};
 const maxLoadReceipts=19;
-type Predecessor={version:number;desired:Snapshot;earlier?:Snapshot[];indices?:number[];reopened?:number[];sharedTarget?:true;completedBefore?:number[];otherSets?:TargetReceipt[]};
+type Predecessor={version:number;desired:Snapshot;revisions?:string[];earlier?:Snapshot[];indices?:number[];reopened?:number[];sharedTarget?:true;completedBefore?:number[];otherSets?:TargetReceipt[]};
 // Local only. null means no associated draft, undefined denotes a legacy entry.
 export type QueuedSet=SetDraftContext&{key:string;revision:string;draftRevision?:string|null;createdAt:number;fingerprint:string;baseVersion?:number;start?:Pick<TrainingSession,'startedAt'|'before'>;base:Snapshot;desired:Snapshot;predecessor?:Predecessor;localPrefix?:Predecessor;localRound?:TargetReceipt[];nextLoad?:{version:number;step:number;trendSource?:number;priorExercise?:LoadReceipt;priorRound?:LoadReceipt[]}};
 export type QueueMatch='pending'|'acknowledged'|'conflict';
@@ -202,6 +202,13 @@ export function prepareQueuedSet(ownerId:string,session:TrainingSession,action:R
    const earlier=prefix.map(result);
    const desired=earlier.pop()!;
    predecessor={version:session.version,desired,...(earlier.length?{earlier}:{}),...(sharedTarget?{sharedTarget:true}:{})};
+   // A later exercise can turn this single-exercise prefix into the
+   // start of a mixed round. Keep revision IDs alongside the snapshots
+   // so a replaced queue entry cannot count as the original receipt.
+   if(nextLoad&&!mixed&&!indexed&&prefix.length<=maxLoadReceipts&&
+      prefix.every(q=>pendingLoadSet(q,ownerId,session,session.version))){
+    predecessor.revisions=prefix.map(q=>q.revision);
+   }
    const indices=indexed?prefix.map(q=>q.setIndex):undefined;
    if(indices)predecessor.indices=indices;
    if(reopened.length)predecessor.reopened=reopened;
@@ -301,6 +308,22 @@ function confirmedPrefix(q:QueuedSet,session:TrainingSession,minCount:number){
     knownPrefixTarget(item,indices[i],expected,prior.sharedTarget===true)&&
     same(snapshot(item,indices[i]),expected)))return {version:prior.version,prefix,indices};
 }
+// When another exercise was added later, the original adjacent sets
+// have no mixed-round receipt. Reuse their snapshots with the original
+// revision IDs so the same checks apply to both kinds of round.
+function adjacentReceipts(q:QueuedSet,session:TrainingSession):LoadReceipt[]|undefined{
+ const prior=q.predecessor;
+ if(!prior||prior.indices||prior.otherSets||prior.reopened||prior.version!==q.baseVersion)return;
+ const revisions=prior.revisions;
+ if(!Array.isArray(revisions)||!revisions.length||revisions.length>maxLoadReceipts)return;
+ const verified=confirmedPrefix(q,session,revisions.length);
+ if(!verified||verified.indices.length!==revisions.length)return;
+ if(prior.sharedTarget&&verified.prefix.some(s=>s.targetRpe!==null)&&!confirmedSharedTarget(q,session))return;
+ return verified.indices.map((setIndex,i)=>({
+  exerciseId:q.exerciseId,occurrenceId:q.occurrenceId,setIndex,fingerprint:q.fingerprint,
+  desired:verified.prefix[i],key:cachedSetKey({...q,setIndex}),revision:revisions[i]
+ }));
+}
 function confirmedRound(q:QueuedSet,session:TrainingSession,acknowledged:QueuedSet[],later:QueuedSet[]){
  const intent=q.nextLoad,version=q.baseVersion;
  if(!intent||!version||!Number.isSafeInteger(version)||version<1||intent.version!==version||
@@ -310,7 +333,7 @@ function confirmedRound(q:QueuedSet,session:TrainingSession,acknowledged:QueuedS
  if(q.predecessor?.otherSets&&(q.predecessor.indices||q.predecessor.version!==version||
     !confirmedSharedTarget(q,session)))return;
  // Keep the existing two-exercise format readable across upgrades.
- const prior=intent.priorExercise?[intent.priorExercise]:intent.priorRound;
+ const prior=intent.priorExercise?[intent.priorExercise]:intent.priorRound??(later.length?adjacentReceipts(q,session):undefined);
  if(!Array.isArray(prior)||!prior.length||prior.length>maxLoadReceipts||
     session.version!==version+prior.length||acknowledged.length>prior.length)return;
  const revisions=new Map<string,string>();
@@ -766,7 +789,9 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
     const atTail=last&&consecutive;
     let resumedVersion:number|undefined;
     if(verified&&q.nextLoad&&q.nextLoad.version<active.version){
-     if(q.nextLoad.priorExercise||q.nextLoad.priorRound)resumedVersion=confirmedRound(q,session,receipts,batch.slice(index+1));
+     if(q.nextLoad.priorExercise||q.nextLoad.priorRound||(!last&&q.predecessor?.revisions)){
+      resumedVersion=confirmedRound(q,session,receipts,batch.slice(index+1));
+     }
      else if(atTail&&!q.predecessor?.otherSets&&q.predecessor?.indices===undefined)resumedVersion=confirmedPrefix(q,session,index)?.version;
     }
     const fresh=verified&&loads[confirmedWrites]===q;

@@ -5112,3 +5112,38 @@ for(const variant of ['lost bench','lost goblet','uninterrupted','manual','pain'
   else assert.deepEqual([next.weight,next.weightSource],manual?[93.125,'manual']:[97.5,'automatic']);
  });
 }
+
+for(const variant of ['continuous','lost first reply','manual','pain']){
+ test('replay after correcting effort then switching exercises · '+variant,async t=>{
+  const extra={...training.defaultPrescription('goblet'),sets:1,reps:8,weight:12,targetRpe:7,occurrenceId:'extra'};
+  const s=await server(t,8,extra),storage=device(),view=mount(s,storage);
+  assert.ok(await view().refresh());
+  const first=action(0,100),second={...action(1,100),actualRpe:6,autoNextLoad:true,step:0};
+  assert.ok(await view().patch(first));
+  assert.ok(await view().patch(second));
+  const manual=variant==='manual';
+  if(manual)assert.ok(await view().patch({...action(2,96.375),done:false,actualRpe:null}));
+  const before=s.state.writes;
+  s.state.offline=true;
+  await view().refresh();
+  assert.ok(await view().patch({...first,actualRpe:8}));
+  assert.ok(await view().patch({...second,actualRpe:9}));
+  assert.ok(await view().patch({...action(0,12),exerciseId:'goblet',occurrenceId:'extra',targetRpe:7,painDuring:variant==='pain'?3:0}));
+  assert.equal(storage.records.size,3);
+  s.state.offline=false;
+  if(variant!=='continuous'){
+   s.state.loseResponse=true;
+   await mount(s,storage)().refresh();
+   assert.equal(s.state.writes-before,1);
+   assert.equal(storage.records.size,3);
+  }
+  const reopened=mount(s,storage);
+  assert.ok(await reopened().refresh());
+  const active=reopened().feed.active,bench=active.items.find(i=>i.occurrenceId==='slot');
+  assert.deepEqual([s.state.writes-before,storage.records.size,active.completedSets],[3,0,3]);
+  assert.deepEqual([bench.targetRpe,bench.results[0].actualRpe,bench.results[1].actualRpe],[8,8,9]);
+  const next=bench.results[2];
+  assert.deepEqual([next.weight,next.weightSource],manual?[96.375,'manual']:[variant==='pain'?105:97.5,'automatic']);
+  assert.equal(active.items.find(i=>i.occurrenceId==='extra').results[0].painDuring,variant==='pain'?3:0);
+ });
+}
