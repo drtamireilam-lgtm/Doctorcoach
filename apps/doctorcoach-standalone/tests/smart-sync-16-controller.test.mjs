@@ -4127,7 +4127,7 @@ for(const variant of ['older','same revision','rejected','unknown state','partia
    other.status='completed';other.after=0;other.finishedAt='2026-12-01T10:30:00Z';
    if(variant==='partial finish')other.completedSets=2;
    if(variant==='missing finish time')other.finishedAt=null;
-  }else if(variant==='cancelled')other.status='cancelled';
+  }else if(variant==='cancelled'){other.status='cancelled';other.finishedAt='2026-12-01T10:30:00Z';}
   else if(variant==='bad count')other.completedSets=2;
   else if(variant==='unknown state')other.status='pending';
   else other.items[0].results[1].weight=88;
@@ -4816,3 +4816,80 @@ test('a lock holder sees a manual next set added during offline RPE replay',asyn
  assert.deepEqual([saved.actualRpe,next.weight,next.weightSource],[9,96.375,'manual']);
  assert.deepEqual([storage.records.size,s.state.writes],[0,3]);
 });
+
+const cancellationChanges={
+ 'missing end':s=>{s.finishedAt=null;},
+ 'invalid end':s=>{s.finishedAt='invalid';},
+ 'earlier end':s=>{s.finishedAt='2026-01-01T08:00:00Z';},
+ 'different start':s=>{s.startedAt='2026-01-01T09:00:00Z';},
+ 'different baseline':s=>{s.before=5;},
+ 'unexpected final score':s=>{s.after=2;},
+ 'incorrect plan count':s=>{s.plannedSets++;},
+ 'incorrect completed count':s=>{s.completedSets++;},
+ 'retrospective':s=>{s.retrospective={};},
+ 'different effort':s=>{s.items[0].results[0].actualRpe=9;},
+ 'different manual load':s=>{s.items[0].results[1].weight=110;},
+ 'later revision':s=>{s.version++;s.items[0].results[0].actualRpe=9;},
+ 'unchanged':()=>{}
+};
+for(const route of ['cancel','conflict','start retry'])for(const [variant,change] of Object.entries(cancellationChanges)){
+ test('workout cancellation receipt via '+route+': '+variant,async()=>{
+  const item={...training.defaultPrescription('bench'),occurrenceId:'slot',sets:2,reps:8,targetRpe:8,
+   results:[{done:true,weight:100,amount:8,weightSource:'manual',actualRpe:6},{done:false,weight:96.375,amount:8,weightSource:'manual',actualRpe:null}]};
+  const active={id:'synthetic',planMode:'self',status:'active',version:4,items:[item],plannedSets:2,completedSets:1,
+   startedAt:'2026-01-01T10:00:00Z',finishedAt:null,before:0,after:null};
+  const cancelled={...structuredClone(active),status:'cancelled',version:5,finishedAt:'2026-01-01T10:30:00Z'};
+  change(cancelled);
+  const storage=device();
+  let stored=[],writes=0,reads=0;
+  storage.rememberWorkoutDraft=async d=>{stored=[d];return true;};
+  storage.loadWorkoutDrafts=async()=>stored;
+  storage.acknowledgeWorkoutDraft=async()=>{stored=[];return true;};
+  const view=mount({fetch:async(url,init)=>{
+   if(url==='/api/training/bootstrap'){
+    reads++;
+    return Response.json({program:{items:[item],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},
+     feed:{ownerId:'owner',active,history:[]},logs:[],favorites:[]});
+   }
+   writes++;
+   return Response.json({session:cancelled},{status:route==='conflict'?409:200});
+  }},storage);
+  assert.ok(await view().refresh());
+  if(route==='cancel'){
+   assert.ok(await view().rememberSetDraft(item,1,action(1,98.125),{...item.results[1],targetRpe:8}));
+   assert.equal(await view().patch({action:'cancel'}),null);
+   assert.equal(view().finishDrafts.length,1);
+  }
+  const result=route==='start retry'?await view().start(active.id,0):
+   await view().patch({action:'cancel'},undefined,undefined,view().finishDrafts);
+  const valid=variant==='unchanged'||variant==='later revision';
+  assert.deepEqual(view().feed.active,valid?null:active);
+  assert.deepEqual(result,valid&&route!=='conflict'?cancelled:null);
+  assert.equal(stored.length,route==='cancel'&&!valid?1:0);
+  if(!valid){
+   // A spurious tombstone would also reject the next valid bootstrap.
+   assert.ok(await view().refresh());
+   assert.equal(reads,2);
+   if(route==='cancel')assert.equal(view().recoverSetDraft(item,1)?.revision,stored[0].revision);
+  }
+  assert.equal(view().feed.history.length,0);
+  assert.equal(writes,1);
+ });
+}
+
+for(const variant of ['invalid end','incorrect plan count','unchanged']){
+ test('start retry without an active workout checks cancellation: '+variant,async()=>{
+  const item={...training.defaultPrescription('bench'),occurrenceId:'slot',sets:1,
+   results:[{done:false,weight:100,amount:8}]};
+  const cancelled={id:'synthetic',planMode:'self',status:'cancelled',version:2,items:[item],plannedSets:1,completedSets:0,
+   startedAt:'2026-01-01T10:00:00Z',finishedAt:'2026-01-01T10:01:00Z',before:0,after:null};
+  cancellationChanges[variant](cancelled);
+  const view=mount({fetch:async url=>url==='/api/training/bootstrap'?Response.json({
+   program:{items:[item],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},
+   feed:{ownerId:'owner',active:null,history:[]},logs:[],favorites:[]
+  }):Response.json({session:cancelled})},device());
+  assert.ok(await view().refresh());
+  assert.deepEqual(await view().start(cancelled.id,0),variant==='unchanged'?cancelled:null);
+  assert.equal(view().feed.history.length,0);
+ });
+}

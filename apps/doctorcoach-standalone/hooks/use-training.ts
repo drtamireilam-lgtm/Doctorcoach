@@ -192,11 +192,24 @@ function completeFinish(saved:TrainingSession,prior:TrainingSession){
   // A later revision can legitimately include corrections from another device.
   (saved.version!==prior.version+1||sameWorkoutSets(prior,saved));
 }
+// A cancellation is omitted from history. Verify it before marking the
+// session closed or acknowledging drafts. A retry can return a later
+// revision after another device edited the workout and then cancelled it.
+function confirmedCancellation(saved:TrainingSession,prior?:TrainingSession){
+ return saved?.status==='cancelled'&&saved.retrospective==null&&saved.after===null&&
+  typeof saved.startedAt==='string'&&typeof saved.finishedAt==='string'&&
+  Date.parse(saved.finishedAt)>=Date.parse(saved.startedAt)&&isScore(saved.before)&&
+  hasWorkoutRows(saved,prior)&&saved.completedSets===completion(saved.items)&&
+  saved.plannedSets===saved.items.reduce((total,item)=>total+(item.cardio?0:item.sets),0)&&
+  (!prior||(saved.version>prior.version&&saved.startedAt===prior.startedAt&&saved.before===prior.before&&
+    (saved.version!==prior.version+1||sameWorkoutSets(prior,saved))));
+}
 // An active workout PATCH may carry another device's revision on conflict.
 // Never roll the confirmed view back or close it on a partial response.
 function currentWorkoutConflict(saved:TrainingSession,prior:TrainingSession){
  if(saved.status==='completed')return completeFinish(saved,prior);
- return (saved.status==='active'||saved.status==='cancelled')&&saved.version>prior.version&&
+ if(saved.status==='cancelled')return confirmedCancellation(saved,prior);
+ return saved.status==='active'&&saved.version>prior.version&&
   hasWorkoutRows(saved,prior)&&saved.completedSets===completion(saved.items);
 }
 function historyFinish(feed:TrainingFeed,prior:TrainingSession){
@@ -832,10 +845,11 @@ export function useTraining() {
       const revision=closed?.get(session.id);
       if(session.status==='active'){
         if(revision!==undefined||(active&&(active.id!==session.id||session.version<active.version)))throw unconfirmedWorkout();
-      }else if(session.id!==requestId||!session.finishedAt||!['completed','cancelled'].includes(session.status)||
-               (revision!==undefined&&session.version<revision)||
-               (active?.id===session.id&&!currentWorkoutConflict(session,active))){
-        throw unconfirmedWorkout();
+      }else{
+        const prior=active?.id===session.id?active:undefined;
+        const valid=session.status==='cancelled'?confirmedCancellation(session,prior):
+          session.status==='completed'&&!!session.finishedAt&&(!prior||completeFinish(session,prior));
+        if(!valid||session.id!==requestId||(revision!==undefined&&session.version<revision))throw unconfirmedWorkout();
       }
       if(dayId!==undefined&&session.items.some(item=>workoutDayId(item)!==dayId)){
         throw new ApiError('כבר נפתח יום אימון אחר. היום שבחרתם לא נפתח. רעננו ובדקו את האימון הקיים.',409);
@@ -1150,9 +1164,8 @@ export function useTraining() {
         throw unconfirmedWorkout();
       }
       if(expected||closing){
-        const status=expected?'active':action.action==='cancel'?'cancelled':'completed';
-        const valid=status==='completed'?completeFinish(receipt,session):
-          hasWorkoutRows(receipt,session)&&receipt.status===status&&receipt.version>session.version;
+        const valid=expected?hasWorkoutRows(receipt,session)&&receipt.status==='active'&&receipt.version>session.version:
+          action.action==='cancel'?confirmedCancellation(receipt,session):completeFinish(receipt,session);
         if(!valid||
            (expected&&(receipt.version!==session.version+1||
              matchQueuedSet(expected,feed.ownerId,receipt)!=='acknowledged'||!preservesSetReports(session,receipt,expected,payload)))){
