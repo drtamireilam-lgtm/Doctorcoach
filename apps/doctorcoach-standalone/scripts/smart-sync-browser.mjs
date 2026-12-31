@@ -2271,6 +2271,50 @@ try{
    await checkQueueDiscard({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
   }finally{f=previous;program.items=items;}
  }
+ // A mobile network switch can report online before the in-flight save
+ // fails. Exercise both sides of the server commit without an offline event.
+ for(const committed of [false,true]){
+  const previous=f,items=program.items;
+  const tab=await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+  tab.on('pageerror',e=>errors.push(e.message));
+  try{
+   f=await freshFixture();
+   program.items=[prescription];
+   await f.training.savePlan(client.userId,prescription);
+   const workout=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+   await tab.goto(origin+'/?lang='+language);
+   await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,workout.id);
+   const before=writes,trace=[];
+   tab.on('request',req=>{
+    const path=new URL(req.url()).pathname;
+    if(path==='/api/training/bootstrap'||path==='/api/training')trace.push(req.method());
+   });
+   await tab.route('**/api/training',async route=>{
+    if(committed)assert.equal((await route.fetch()).status(),200);
+    await tab.evaluate(()=>{
+     window.dispatchEvent(new Event('online'));
+     window.dispatchEvent(new Event('online'));
+    });
+    await route.abort('internetdisconnected');
+   },{times:1});
+   await tab.evaluate(async()=>{
+    const c=window.__sync,item=c.feed.active.items[0];
+    await c.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:0,
+     done:true,weight:96.375,amount:8,weightSource:'manual',targetRpe:8,actualRpe:6,autoNextLoad:false});
+   });
+   // Finish before the 30 second background retry could hide a missed event.
+   await tab.waitForFunction(()=>{
+    const c=window.__sync;
+    return !c.offline&&!c.busy&&!c.queuedSets.length&&c.feed.active?.completedSets===1;
+   },null,{timeout:8000});
+   assert.deepEqual(trace,committed?['PATCH','GET']:['PATCH','GET','PATCH']);
+   assert.equal(writes,before+1);
+   const saved=(await f.training.feed(client.userId)).active,row=saved.items[0].results[0];
+   assert.deepEqual([saved.version,row.weight,row.weightSource,row.actualRpe],[workout.version+1,96.375,'manual',6]);
+   assert.equal(await tab.evaluate(async()=> (await window.__cache.queuedWorkoutSets(window.__sync.feed.ownerId)).length),0);
+   console.log('PASS: reconnect before a failed live save reconciled exactly once.',language,committed);
+  }finally{await tab.close();f=previous;program.items=items;}
+ }
  // The page is already offline before reconnect. Observe the failed PATCH
  // before checking the post-replay state, even if the queue size is unchanged.
  const reconnectWithLostReceipt=async(entry,remaining)=>{

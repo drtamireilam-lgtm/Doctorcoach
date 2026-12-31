@@ -709,10 +709,14 @@ export function useTraining() {
     // A persisted restore is a session boundary even if pagehide was missed.
     const restore=(event:PageTransitionEvent)=>{if(event.persisted){suspend();resume();}};
     const online=()=>{
-      if(refreshInProgress.current){++reconnectCount.current;return;}
+      ++reconnectCount.current;
+      if(refreshInProgress.current)return;
       // The queue can be visible before the local save releases its lock.
       // Remember the reconnect so replay can start as soon as the save ends.
-      if(lock.current&&offlineRef.current){setResumePending(true);return;}
+      if(lock.current){
+        if(offlineRef.current)setResumePending(true);
+        return;
+      }
       void refresh();
     };
     const lost=()=>{if(currentServer.current.ownerId&&currentServer.current.session)setConnection(true);};
@@ -749,6 +753,7 @@ export function useTraining() {
     if(!deviceSet&&offlineRef.current){setNotice('פעולה זו דורשת חיבור לשרת. אפשר לשמור סטים במכשיר בלבד.');return null;}
     if (auth !== 'ready') { setNotice(auth === 'loading' ? 'הנתונים עדיין נטענים.' : 'יש להתחבר ולטעון את התוכנית כדי לשמור שינויים.'); return null; }
     ++refreshSequence.current;setRefreshing(false);
+    const beforeWrite=reconnectCount.current;
     lock.current = true; setBusy(true);
     try { return sessionId?await withWorkoutWriteLock<T|null>(sessionId,work,otherTabBusy):await work(); }
     catch (error) {
@@ -762,7 +767,13 @@ export function useTraining() {
         }
       }
       setNotice((error as Error).message);onError?.(error as Error); return null;
-    } finally { lock.current = false; setBusy(false); }
+    } finally {
+      lock.current = false; setBusy(false);
+      // A network switch can deliver online before the old PATCH rejects,
+      // without an offline event. Reconcile from a fresh owner-checked read
+      // after the lock releases. Never resend the original request here.
+      if(beforeWrite!==reconnectCount.current&&offlineRef.current&&navigator.onLine)setResumePending(true);
+    }
   }
   function write<T>(url:string,method:'POST'|'PUT'|'PATCH'|'DELETE',body:unknown){
     return request<T>(url,method,body,feed.ownerId,url==='/api/training'?currentServer.current.session:null);
