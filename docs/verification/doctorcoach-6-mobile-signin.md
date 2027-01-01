@@ -214,3 +214,17 @@ A reconstructed provider error now requires a matching history tag to resume an 
 All 18 new HE/EN simulations failed on the parent. After the fix, node --test tests/standalone-account-ui.test.mjs passed all 513 tests on Node 24.24.0, including modern, legacy and unavailable navigation timing. The Chromium fixture in scripts/oauth-browser-smoke.mjs adds real Back and Forward actions with blocked history writes, unavailable timing and synthetic HTTP responses. The local Chromium launcher lacked its executable, so browser verification runs in CI.
 
 Isolated LAB remains v190 (b21c4716). On an approved matching build repeat with dedicated test accounts in physical iPhone Safari and Android Chrome after canceling a provider flow. Verify no pending-code lookup on the unrelated page, the correct language and an empty code field on Forward. Devices, real email delivery and actual Google/Apple sessions remain unverified.
+
+## 1 January 2027 | Recovering a stalled mobile registration
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/38dd0a32dec4da3cb82c1167ef6d59339e30fa90) · [Draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+Cloudflare reported isolated LAB v190 at 100% (b21c4716, including #140). Main was 748e9ff6. All seven workflows passed on [3b2aff21](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/3b2aff216b8317983a2445ccdf15bddca37378b5).
+
+1. Confirm a synthetic registration. Hold the request or the successful response body beyond the 20-second deadline and ignore abort. On the parent the controls stayed locked, with no way to check the outcome. A late success could still redirect the page.
+2. Registration sets no sign-in cookie. The deadline now ends the UI wait and opens the existing manual status check bound to the original registration context. It clears the displayed email and consent. The client never resends enrollment automatically. Cookie-changing actions retain their original serialization.
+3. Recheck a completed, pending or replaced session. Only a confirmed match opens the program. A pending offer needs fresh consent. A changed session allows a return to sign-in. Releasing the stale success must cause no extra redirect, notification or write.
+
+All 12 new Hebrew and English simulations failed on the parent. After the fix, `node --test tests/standalone-account-ui.test.mjs` passed 525/525 on Node 24.24.0, including the cookie lock guard. The Chromium fixture in `scripts/oauth-browser-smoke.mjs` holds a synthetic receipt across a session change at mobile width in both languages. Syntax checked locally. The local browser launcher lacked its executable, so browser execution is in CI.
+
+Physical iPhone Safari and Android Chrome remain unverified. On a matching approved LAB build with dedicated accounts, interrupt the connection just after consent, recheck once and confirm a single enrollment and no redirect into a changed account. No real email, external login or production enrollment was used.
