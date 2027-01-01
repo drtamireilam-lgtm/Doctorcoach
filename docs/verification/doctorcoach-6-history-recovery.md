@@ -628,3 +628,13 @@ A synthetic set of 100 kg for 8 at RPE 6 against target 8 produced a suggestion 
 The controller now requires an active session that passes validation or explicit null, matching the training store. A partial response stops reconciliation. After a complete read of the same workout, the unsaved edit remains flagged for review in the open page. An interrupted device write still cannot guarantee recovery after closing the page.
 
 Before the fix, eight cases failed and the two null controls passed. Afterward all 261 local checks passed with a synthetic in-memory controller fixture and queue tests. The browser regression simulates an omitted field after a lock failure with RPE 7 stored and 7.5 pending. Check for 7.5 under review, 105 kg and no extra write after retry. See draft PR #158 for database, browser and build results. Physical iPhone and Android recovery remains open pending devices and an approved matching build.
+
+## 1 January 2027 · Manual set correction during local cleanup
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/bd5858f1d8504b9959448316061d6bb7bc283483) on 93a61557, based on isolated LAB v190 (b21c4716).
+
+A synthetic first set at 100 kg and RPE 6 against target 8 produced a 105 kg suggestion. Enter RPE 7 on the next set, revert it, then immediately choose 96.375 kg and RPE 7.5. If that device write aborted while the reverted draft was being removed, reconnect dropped the only copy of the correction. Three local cases reproduced the loss with early cleanup, late cleanup and rapid input.
+
+Failed writes now share a reference to their last committed draft. When this page confirms removal of that revision, a refresh can recover the manual choice from memory over the empty store. A different stored revision still takes precedence. Closing the page before a successful save can still lose an unstored edit.
+
+All 267 focused local checks passed using a synthetic in-memory controller and queue tests. Six new cases cover the three failures, a competing tab, failed cleanup and a successful replacement. Saving the recovered correction produced one additional server write and no queued duplicate. The browser test aborts a real IndexedDB transaction, refreshes the controller and checks the unsaved fields, explicit discard and return to 105 kg without a server write. See draft PR #158 for CI results. Physical iPhone and Android recovery remains open pending devices and an approved matching build.
