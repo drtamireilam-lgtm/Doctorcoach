@@ -130,7 +130,28 @@ try{
  await page.goto(origin+'/?lang='+language);await page.waitForFunction(()=>window.__sync?.auth==='ready'&&window.__sync.feed.active?.id);
  const patch=async(index,weight)=>page.evaluate(async({index,weight})=>{const c=window.__sync,item=c.feed.active.items[0];return !!await c.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,done:true,amount:8,weight,actualRpe:7,weightSource:'manual',targetRpe:8,autoNextLoad:false});},{index,weight});
  await context.setOffline(true);await page.waitForFunction(()=>window.__sync.offline);
+ // Delay delivery of a single lock before an offline save. A late callback
+ // must not enqueue the old weight after the user regains control.
+ await page.evaluate(()=>{
+  const request=navigator.locks.request.bind(navigator.locks);
+  navigator.locks.request=(name,options,run)=>{
+   if(!name.startsWith('dc-workout:'))return request(name,options,run);
+   navigator.locks.request=request;
+   return new Promise(resolve=>{
+    window.grantLateWorkoutLock=async()=>resolve(await run({name}));
+   });
+  };
+ });
+ const firstAttempt=patch(0,30);
+ await page.waitForFunction(()=>window.grantLateWorkoutLock&&window.__sync.busy,null,{timeout:5000});
+ await page.waitForFunction(()=>!window.__sync.busy,null,{timeout:6000});
+ assert.equal(await firstAttempt,false);
+ await page.evaluate(()=>window.grantLateWorkoutLock());
+ assert.equal(await page.evaluate(async()=>(await window.__cache.queuedWorkoutSets('client')).length),0);
+ assert.equal(writes,0);
  assert.equal(await patch(0,31.25),true);await page.waitForFunction(()=>window.__sync.queuedSets.length===1);
+ assert.equal(await page.evaluate(()=>window.__sync.queuedSets[0].desired.weight),31.25);
+ console.log('PASS: delayed workout lock ignored the stale 30 kg attempt and queued only the manual 31.25 kg retry.',language);
  assert.equal(await patch(1,32.5),true);await page.waitForFunction(()=>window.__sync.queuedSets.length===2);
  assert.equal(writes,0);assert.equal((await f.training.feed(client.userId)).active.completedSets,0);
  assert.equal(await page.locator('[data-completed-summary]').count(),2);

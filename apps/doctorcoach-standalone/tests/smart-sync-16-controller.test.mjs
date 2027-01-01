@@ -5426,3 +5426,85 @@ for(const denial of ['abort','busy'])for(const previous of ['none','stored','pen
   assert.deepEqual([s.state.writes,storage.records.size,stored],[2,0,undefined]);
  });
 }
+
+for(const actionType of ['save','replay','discard','draft','finish'])for(const late of ['grant','denial']){
+ test('delayed workout lock does not repeat '+actionType+' after late '+late,{timeout:5000},async t=>{
+  const s=await server(t),storage=device(),waiting=Promise.withResolvers();
+  let deferReplay=false,stall=false,complete,stored;
+  const mock={locks:{request(name,options,run){
+   const target=actionType==='finish'||actionType==='draft'?'dc-workout-drafts:':'dc-workout:';
+   if(deferReplay)return run(null);
+   if(!stall||!name.startsWith(target))return run({name});
+   stall=false;
+   return new Promise((resolve,reject)=>{
+    complete=()=>late==='grant'?resolve(run({name})):reject(new DOMException('Unavailable','SecurityError'));
+    waiting.resolve();
+   });
+  }}};
+  installWorkoutLocks(t,mock);
+  storage.loadWorkoutDrafts=async()=>stored?[stored]:[];
+  storage.rememberWorkoutDraft=async record=>{stored=record;return true;};
+  const view=mount(s,storage,{navigator:mock});
+  assert.ok(await view().refresh());
+  const item=view().feed.active.items[0],base={...item.results[0],targetRpe:8};
+  const edit={...base,weight:96.375,weightSource:'manual',actualRpe:7.5};
+  if(actionType==='replay'||actionType==='discard'){
+   s.state.offline=true;
+   await view().refresh();
+   assert.ok(await view().patch({...action(0,96.375),actualRpe:7.5}));
+   s.state.offline=false;
+  }
+  if(actionType==='discard'){
+   deferReplay=true;
+   assert.ok(await view().refresh());
+   deferReplay=false;
+  }
+  const pending=[...storage.records.values()];
+  t.mock.timers.enable({apis:['setTimeout']});
+  stall=true;
+  const operation=actionType==='replay'?view().refresh():
+   actionType==='discard'?view().discardQueuedSet(view().queuedSets[0]):
+   actionType==='draft'?view().rememberSetDraft(item,0,edit,base):
+   actionType==='finish'?view().patch({action:'finish',after:0}):view().patch(action(0,100));
+  await waiting.promise;
+  let settled=false;
+  operation.then(()=>{settled=true;});
+  t.mock.timers.tick(2500);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(settled,true);
+  assert.equal(await operation,actionType==='replay'?true:actionType==='draft'||actionType==='discard'?false:null);
+  assert.equal(view().busy,false);
+  complete();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(s.state.writes,0);
+  assert.deepEqual([...storage.records.values()],pending);
+  assert.equal(stored,undefined);
+  assert.ok(await view().refresh());
+  if(actionType==='draft'){
+   const recovered=view().recoverSetDraft(item,0);
+   assert.equal(recovered.fields.weight,96.375);
+   assert.equal(view().isDraftUnstored(recovered),true);
+   assert.ok(await view().rememberSetDraft(item,0,edit,base));
+   assert.equal(stored.fields.weight,96.375);
+   assert.equal(s.state.writes,0);
+   return;
+  }
+  if(!pending.length)assert.ok(await view().patch({...action(0,96.375),actualRpe:7.5}));
+  const row=view().feed.active.items[0].results[0];
+  assert.deepEqual([s.state.writes,storage.records.size,row.weight,row.weightSource,row.actualRpe],[1,0,96.375,'manual',7.5]);
+ });
+}
+
+test('a started workout write keeps its lock beyond the acquisition deadline',async t=>{
+ const release=Promise.withResolvers();
+ installWorkoutLocks(t,{locks:{request:(name,options,run)=>run({name})}});
+ t.mock.timers.enable({apis:['setTimeout']});
+ let settled=false;
+ const saving=domain.withWorkoutWriteLock('synthetic',()=>release.promise,()=>null);
+ saving.then(()=>{settled=true;});
+ t.mock.timers.tick(6000);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(settled,false);
+ release.resolve('confirmed');
+ assert.equal(await saving,'confirmed');
+});

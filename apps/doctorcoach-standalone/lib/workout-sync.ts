@@ -6,25 +6,39 @@ import {cachedSetKey,setDraftFields,sameDraftFields,type SetDraftContext,type Se
 // Some browsers expose Web Locks but deny access. Fall back only if the
 // request was denied before either callback ran. A busy lock, an aborted
 // request or a failure inside a write must never start another attempt.
-async function withOptionalLock<T>(name:string,mode:'shared'|'exclusive',work:()=>Promise<T>,busy:()=>T):Promise<T>{
- let entered=false;
+type LockUnavailable<T>=(reason?:'timeout')=>T;
+async function withOptionalLock<T>(name:string,mode:'shared'|'exclusive',work:()=>Promise<T>,busy:LockUnavailable<T>):Promise<T>{
+ let entered=false,expired=false;
+ let timer:ReturnType<typeof setTimeout>|undefined;
  try{
   const locks=typeof navigator==='undefined'?undefined:navigator.locks;
-  if(locks?.request)return await locks.request(name,{mode,ifAvailable:true},async lock=>{
-   entered=true;
-   return lock?work():busy();
-  });
+  if(locks?.request){
+   // ifAvailable avoids contention, but the browser can still delay the
+   // callback. Stop waiting before the four-second draft snapshot deadline.
+   const deadline=new Promise<null>(resolve=>{
+    timer=setTimeout(()=>{expired=true;resolve(null);},2500);
+   });
+   const request=locks.request(name,{mode,ifAvailable:true},async lock=>{
+    if(expired)return null;
+    entered=true;
+    // Once started, keep the lock through storage and server acknowledgement.
+    clearTimeout(timer);
+    return {value:lock?await work():busy()};
+   });
+   const result=await Promise.race([request,deadline]);
+   return result===null?busy('timeout'):result.value;
+  }
  }catch(error){
-  if(entered||(error as {name?:string}|null)?.name!=='SecurityError')throw error;
- }
+  if(expired||entered||(error as {name?:string}|null)?.name!=='SecurityError')throw error;
+ }finally{clearTimeout(timer);}
  return work();
 }
-export function withWorkoutWriteLock<T>(sessionId:string,work:()=>Promise<T>,busy:()=>T):Promise<T>{
+export function withWorkoutWriteLock<T>(sessionId:string,work:()=>Promise<T>,busy:LockUnavailable<T>):Promise<T>{
  return withOptionalLock('dc-workout:'+sessionId,'exclusive',work,busy);
 }
 // Draft writes can overlap ordinary saves. Hold exclusive access until the
 // server confirms a workout closure or a change that could invalidate a draft.
-export function withDraftLock<T>(sessionId:string,mode:'shared'|'exclusive',work:()=>Promise<T>,busy:()=>T):Promise<T>{
+export function withDraftLock<T>(sessionId:string,mode:'shared'|'exclusive',work:()=>Promise<T>,busy:LockUnavailable<T>):Promise<T>{
  return withOptionalLock('dc-workout-drafts:'+sessionId,mode,work,busy);
 }
 type Snapshot=SetDraftFields&{done:boolean};

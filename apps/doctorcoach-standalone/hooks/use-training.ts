@@ -820,7 +820,7 @@ export function useTraining() {
   useEffect(()=>{if(!offline&&(!queuedSets.length||syncIssue))return;const id=setInterval(()=>{if(navigator.onLine&&document.visibilityState==='visible')void refresh();},30000);return()=>clearInterval(id);},[offline,queuedSets.length,syncIssue,refresh]);
   useEffect(() => { if (!notice) return; const id = setTimeout(() => setNotice(''), 6000); return () => clearTimeout(id); }, [notice]);
   const draftChanged=()=>{setNotice('בחלון אחר יש עריכה לסט הזה. השינוי כאן לא נשמר. רעננו ובדקו את הסט לפני המשך.');return null;};
-  const otherTabBusy=()=>{setNotice('חלון אחר מעדכן את האימון. השינוי לא נשמר. בדקו את האימון ונסו שוב.');return null;};
+  const otherTabBusy=(reason?:'timeout')=>{setNotice(reason==='timeout'?unconfirmedWorkout().message:'חלון אחר מעדכן את האימון. השינוי לא נשמר. בדקו את האימון ונסו שוב.');return null;};
   async function mutate<T>(work: () => Promise<T>,onError?:(error:Error)=>void,deviceSet=false,sessionId?:string): Promise<T|null> {
     // Ignore callbacks captured by a previous account, even after refresh completes.
     if (!feed.ownerId||feed.ownerId!==currentServer.current.ownerId) return null;
@@ -1313,7 +1313,7 @@ export function useTraining() {
       replaceQueue(queueRef.current.filter(x=>x.key!==q.key||x.revision!==q.revision));
       if(!queueRef.current.length)setSyncIssue(false);
       return true;
-    },()=>{otherTabBusy();return false;});}catch{setNotice('לא ניתן למחוק כרגע את העריכה שבמכשיר. נסו שוב.');return false;}finally{lock.current=false;setBusy(false);}
+    },reason=>{otherTabBusy(reason);return false;});}catch{setNotice('לא ניתן למחוק כרגע את העריכה שבמכשיר. נסו שוב.');return false;}finally{lock.current=false;setBusy(false);}
   };
   const correctCompletedSet=async(payload:CompletedSetCorrection,onError?:(error:Error)=>void)=>mutate(async()=>{
     const prior=feed.history.find(row=>row.id===payload.sessionId);
