@@ -593,3 +593,16 @@ The controller clears a changed owner before validating the workspace. It now re
 - Run `node --test --test-name-pattern='incomplete training read' tests/smart-sync-16-controller.test.mjs` in the standalone app. All 12 failed before the patch and passed locally afterwards alongside 180 queue tests and five stalled-response cases. Local Node 24.24.0 used an in-memory workout fixture and simulated HTTP and storage. The CI controller suite uses the database fixture.
 - The mobile Chromium scenario in `scripts/smart-sync-browser.mjs` rechecks access with two sets in IndexedDB. Expect no PATCH, no editable set and both entries retained through the incomplete response. The next valid denial must still offer a recheck.
 - Physical iPhone and Android recovery remains open. This workspace has no physical devices and the active LAB build predates the fix. Repeat on an approved matching build using a synthetic account. No external service or real user data is needed for these regressions.
+
+## 1 January 2027 · Retaining a manual next-set edit after a failed draft lock
+
+[Change and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/a151cc1557671c9bef2431d5caea88abe2c523fb) on 25132fb7. Isolated LAB v190 (b21c4716, including #140) predates the candidate.
+
+1. With a synthetic 100 kg set at target RPE 8 and actual 6, the fixture suggests 105 kg. Go offline and enter a manual 96.375 kg and RPE 7.5 for the next set.
+2. Interrupt the shared lock request for the final edit. Another reproducible case returns a busy lock while a preceding device transaction is still pending and subsequently aborts.
+3. Reconnect in the same page. Before the fix a refresh lost the draft or recovered 96 or 97 kg. Five of ten cases failed. The controller now waits for the preceding write before recording which stored revision the unsaved edit can replace. An intervening edit in another tab takes precedence.
+4. The retained value is still marked unsaved. Confirm it explicitly. Expect one additional write, manual 96.375 kg and RPE 7.5, with no pending duplicate. A reload or a closed tab cannot restore a value that was never written to storage.
+
+From the standalone app run `node --test --test-name-pattern='reconnect after a failed manual load lock' tests/smart-sync-16-controller.test.mjs`. Ten new cases, 28 related controller cases and 180 queue tests passed locally on Node 24.24.0 with synthetic HTTP, storage and in-memory workout fixtures. The local harness needed a dynamic queue lookup for five existing reconnect cases. The database-dependent load suite needs CI because the local scratch copy lacks the care store.
+
+The Chromium journey in `scripts/smart-sync-browser.mjs` now injects an interrupted draft lock over stored RPE 7 and checks that 7.5 remains visible for review without an automatic write in both languages. Physical iPhone and Android recovery still needs devices and an approved matching LAB build. No external provider or real account was used.
