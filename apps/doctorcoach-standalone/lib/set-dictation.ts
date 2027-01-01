@@ -76,6 +76,23 @@ const loadPrefix=new RegExp('(^|[\\s,;])ב[-־]?(?=\\.?\\d|(?:משקל|'+spokenI
 // A half directly between the mass and a time noun can refer to either.
 // Require a boundary such as "for", ל or a comma before assigning it.
 const unclearDuration=new RegExp('(?:'+mass+')\\s+(?:וחצי|and\\s+a\\s+half)\\s+(?:a\\s+)?(?:'+minutes+'|'+seconds+')'+after,'iu');
+const massWithHalf='('+mass+')(\\s+(?:וחצי|and\\s+a\\s+half))?';
+const normalizeHalf=(text:string)=>text.replace(halfVariant,(_match,whole,hebrew)=>whole+(hebrew?' וחצי':' and a half'));
+const explicitMass=new RegExp(before+'('+num+')\\s*'+massWithHalf+after,'giu');
+
+// Only for comparing two speech revisions. A partial utterance can already
+// contain a complete load. Never use this value to populate a set.
+export function recognitionMass(text:string){
+ if(text.length>600)return null;
+ const normalized=normalizeSpokenLoads(normalizeHalf(text.replace(loadPrefix,'$1ב ')));
+ if(!normalized)return null;
+ const [match,extra]=normalized.matchAll(explicitMass);
+ if(!match||extra)return null;
+ const [,raw,unit,half]=match;
+ const value=number(raw+(half??''));
+ return value!==null&&Number.isFinite(value)?{value,unit:massOf(unit)}:null;
+}
+
 /** Interpret actual performed values only. No target, pain score or plan is modified. */
 export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:LoadUnit;perSide?:boolean;requireMassUnit?:boolean}):SetVoiceResult{
  if(!text.trim()||text.length>600)return {ok:false,reason:'incomplete'};
@@ -98,7 +115,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
            .replace(/(^|[\s,;])ו[-־]?(?=דקה(?![\p{L}\p{N}]))/gu,'$1');
  }
  if(/[-−]\s*\.?[\d½]/u.test(text))return {ok:false,reason:'invalid'};
- text=text.replace(halfVariant,(_match,whole,hebrew)=>whole+(hebrew?' וחצי':' and a half'));
+ text=normalizeHalf(text);
  if(options.unit==='reps')text=text.replace(setProduct,'$1 $2 reps ').replace(reportedProduct,'$1 $2 reps');
  // "80 point two hundred" must not turn a second load into 80.2.
  const normalized=normalizeSpokenLoads(text);
@@ -108,7 +125,6 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  const scan=(pat:string,fn:(m:RegExpMatchArray)=>Omit<Match,'start'|'end'>|null)=>{for(const m of text.matchAll(new RegExp(before+pat+after,'giu'))){const result=fn(m);if(result&&m.index!==undefined)matches.push({...result,start:m.index,end:m.index+m[0].length});}};
  // "מאה קילו וחצי" places the half after the unit. Reuse spokenNumber's
  // whole-number guard and keep the original span for ambiguity checks.
- const massWithHalf='('+mass+')(\\s+(?:וחצי|and\\s+a\\s+half))?';
  const weight=([,v,unit,half,basis]:RegExpMatchArray)=>{
   const n=number(v+(half??''));
   return n===null?null:{field:'weight' as const,value:n,unit,basis};

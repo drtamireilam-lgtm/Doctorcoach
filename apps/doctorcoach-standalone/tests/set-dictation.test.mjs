@@ -1409,3 +1409,57 @@ test('decimal change in speech can resolve before finalization or span two resul
   assert.equal(result.decimalRisk,risk,final);
  }
 });
+
+for(const [initial,final,expected] of [
+ ['I lifted twelve point five kilos eight reps RPE six','125 kg, 8 reps, RPE 6.',125],
+ ['הרמתי שתיים עשרה נקודה חמש קילו שמונה חזרות RPE שש','125 קילו, 8 חזרות, RPE 6.',125],
+ ['8 חזרות ב-12,5 קילו RPE 6','125 קילו 8 חזרות RPE 6',125],
+ ['I did 12 and a half pounds 8 reps RPE 6','125 lb 8 reps RPE 6',56.69904625],
+ ['12½ kg 8 reps RPE 6','125 kg 8 reps RPE 6',125],
+ ['.5 kg 8 reps RPE 6','5 kg 8 reps RPE 6',5],
+ ['0.5 קילו 8 חזרות RPE 6','5 קילו 8 חזרות RPE 6',5],
+ ['I did 12.5 kg 8 reps RPE 6','12 kg 8 reps RPE 6',12]
+]){
+ test('spoken load loses a fraction after rewording · '+initial,()=>{
+  const read=createSetRecognitionReader();
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  assert.equal(send(initial,false).finalText,'');
+  send(final,false);
+  const result=send(final,true);
+  assert.equal(result.finalText,final);
+  const parsed=parseSetDictation(result.finalText,opts);
+  assert.deepEqual(parsed.values,{weight:expected,amount:8,actualRpe:6});
+  assert.notEqual(parseSetDictation(initial,opts).values.weight,expected);
+  assert.equal(result.decimalRisk,true);
+ });
+}
+
+test('spoken load survives a missing unit in an intermediate revision',()=>{
+ const read=createSetRecognitionReader();
+ const chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+ read({resultIndex:0,results:[chunk('twelve point five kilos',false)]});
+ read({resultIndex:0,results:[chunk('125',false)]});
+ const load=chunk('125 kg',true);
+ read({resultIndex:0,results:[load,chunk('8 reps',false)]});
+ const end=read({resultIndex:1,results:[load,chunk('8 reps RPE 6',true)]});
+ assert.equal(end.finalText,'8 reps RPE 6');
+ assert.equal(end.decimalRisk,true);
+});
+
+test('spoken load check ignores unrelated numbers and clears on a corrected final',()=>{
+ for(const [initial,final] of [
+  ['twelve point five kilos','12.5 kg 8 reps RPE 6'],
+  ['שתיים עשרה וחצי קילו','12,5 קילו 8 חזרות RPE 6'],
+  ['twelve point five kilos','15 kg 8 reps RPE 6'],
+  ['twelve point five kilos','125 lb 8 reps RPE 6'],
+  ['12.5 kg or 80 kg','I did 125 kg 8 reps RPE 6'],
+  ['I did 12.5 kg','8 kg 12 reps RPE 6'],
+  ['1.5 minutes','I did 15 kg 8 reps RPE 6']
+ ]){
+  const read=createSetRecognitionReader();
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  send(initial,false);
+  if(final.startsWith('12.5'))send('125 kg',false);
+  assert.equal(send(final,true).decimalRisk,false,initial+' -> '+final);
+ }
+});

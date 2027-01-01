@@ -495,5 +495,38 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   console.log('PASS: a competing set completion stops speech and preserves only a read-only transcript on the original row.',language);
   console.log('PASS: navigation and finish guard cover recording, keyboard drafts, review and discard.',language);
   console.log('PASS: spoken RPE out of ten, manual correction and next load after confirmation.',language);
+  // Reload to restore the synthetic recognizer after the blocked API check.
+  // This time both the numeric format and the opening words change.
+  await other.close();
+  await tab.reload();
+  await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&window.__sync.feed.active.completedSets===2&&!window.__sync.busy,workout.id);
+  const spokenLoad=he?'הרמתי שתיים עשרה נקודה חמש קילו שמונה חזרות RPE שש':'I lifted twelve point five kilos eight reps RPE six';
+  await tab.evaluate(([testDecimal,testPrefix])=>{Object.assign(window,{testDecimal,testPrefix});},[spokenLoad,inflated]);
+  await voice('open').tap();
+  await voice('start').tap();
+  await voice('decimal').waitFor({timeout:5000});
+  assert.equal(await voice('transcript').inputValue(),inflated);
+  await voice('review').tap();
+  assert.ok(await voice('apply').isDisabled());
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  await voice('keyboard').tap();
+  await voice('transcript').fill(decimal);
+  await voice('review').tap();
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['12.5 kg','8','6']);
+  assert.ok(await voice('apply').isDisabled());
+  await voice('decimal-check').check();
+  assert.equal(writeCount()-before,2);
+  await voice('apply').tap();
+  await tab.waitForFunction(()=>window.__sync.feed.active?.completedSets===3&&!window.__sync.busy);
+  assert.equal(writeCount()-before,3);
+  assert.equal(await tab.evaluate(async()=>(await window.__sync.patch({action:'finish',after:0}))?.status),'completed');
+  await tab.reload();
+  await tab.waitForFunction(id=>window.__sync?.feed.history.some(s=>s.id===id)&&!window.__sync.busy,workout.id);
+  const history=await tab.evaluate(id=>window.__sync.feed.history.filter(s=>s.id===id),workout.id);
+  assert.equal(history.length,1);
+  const saved=history[0].items[0];
+  assert.deepEqual([writeCount()-before,history[0].completedSets,saved.targetRpe],[4,3,8]);
+  assert.deepEqual(saved.results.map(row=>[row.weight,row.amount,row.actualRpe]),[[100,8,6],[96.25,7,9],[12.5,8,6]]);
+  console.log('PASS spoken decimal rewording, manual correction and single completed history entry',language);
  }finally{await context.close();}
 }

@@ -1,3 +1,4 @@
+import {recognitionMass} from './set-dictation.ts';
 import {readRecognitionEvent,recognitionConstructors,type DictationLanguage,type LocalRecognition,type RecognitionHost} from './consultation-dictation.ts';
 /** Explicitly consented, one-utterance browser/provider speech. Only the active
  * workout set imports this helper; clinical and program text remain local-only.
@@ -47,6 +48,10 @@ export function createSetRecognitionReader(){
  // One result can lose a suffix without changing index. Compare the
  // whole utterance so that a later final segment can supply it again.
  let finalized='',candidate='';
+ // A recognizer can first say "twelve point five kilos", then change
+ // the wording, field order or result boundaries as it emits "125 kg".
+ // Keep one explicit fractional mass while the next unit is incomplete.
+ let fraction:ReturnType<typeof recognitionMass>=null;
  const normalize=(s:string)=>s.trim().replace(/\s+/g,' ').replace(/[.,،;:!?]+$/u,'').toLowerCase();
  return (e:Parameters<typeof readRecognitionEvent>[0])=>{
    const v=readRecognitionEvent(e,seen);
@@ -65,7 +70,15 @@ export function createSetRecognitionReader(){
    const shortened=candidate.startsWith(current)&&/[\p{L}\p{N}]/u.test(candidate.slice(current.length));
    // Preserve the longer hypothesis through a shorter interim revision.
    // It is only evidence for a warning, never text for review or saving.
-   const decimalRisk=lostDecimal(candidate,current);
+   let decimalRisk=lostDecimal(candidate,current);
+   if(fraction||/[.,]\d|point|נקודה|half|חצי|½/u.test(v.partialText)){
+    const mass=recognitionMass(current);
+    if(fraction&&mass&&mass.unit===fraction.unit&&Number.isInteger(mass.value)){
+     const joined=Number(String(fraction.value).replace('.',''));
+     if(mass.value===joined||mass.value===Math.trunc(fraction.value))decimalRisk=true;
+    }
+    if(v.partialText&&mass&&!decimalRisk)fraction=Number.isInteger(mass.value)?null:mass;
+   }
    if(v.partialText&&!shortened&&!decimalRisk)candidate=current;
    return {...v,incomplete:interim.size>0||shortened,decimalRisk};
  };
