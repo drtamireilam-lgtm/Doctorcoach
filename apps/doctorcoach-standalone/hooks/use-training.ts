@@ -244,8 +244,8 @@ function sameFollowup(a:TrainingSession,b:TrainingSession){
 // Corrections and check-ins advance the revision but keep the finish summary.
 function confirmedStartFinish(saved:TrainingSession,previous?:TrainingSession){
  if(previous?.status==='active')return completeFinish(saved,previous);
- return hasLiveFinishSummary(saved)&&(!previous||(
-  hasWorkoutRows(saved,previous)&&sameWorkoutSummary(previous,saved)&&
+ return (!previous||hasWorkoutRows(saved,previous))&&hasLiveFinishSummary(saved)&&(!previous||(
+  sameWorkoutSummary(previous,saved)&&
   (saved.version>previous.version||saved.version===previous.version&&
    sameFollowup(previous,saved)&&sameWorkoutSets(previous,saved))));
 }
@@ -531,12 +531,20 @@ export function useTraining() {
       // A completed workout can retire the last offline copy. A second
       // response at the same revision cannot resolve an earlier conflict
       // by changing a report. Exclude only that receipt from replay and display.
-      const disputed=known.ownerId===rawFeed.ownerId?known.disputed:undefined;
-      for(const [id,baseline] of disputed??[]){
+      // Another tab's offline correction may reach this device after we
+      // displayed the finish. Check that revision before reading the queue,
+      // including when the preceding queue read was empty or failed.
+      const baselines=new Map(known.ownerId===rawFeed.ownerId?known.disputed:undefined);
+      if(known.ownerId===rawFeed.ownerId)for(const prior of known.history??[]){
+        if(closedWorkouts.get(prior.id)?.version===prior.version&&
+           hasWorkoutRows(prior)&&hasLiveFinishSummary(prior))baselines.set(prior.id,prior);
+      }
+      const pendingHistory=new Map<string,TrainingSession>();
+      for(const [id,baseline] of baselines){
         const row=closedWorkouts.get(id);
-        if(row&&row.version===baseline.version&&(!hasWorkoutRows(row,baseline)||
-           !hasLiveFinishSummary(row)||!sameWorkoutSummary(baseline,row)||!sameWorkoutSets(baseline,row))){
+        if(row&&row.version===baseline.version&&!confirmedStartFinish(row,baseline)){
           closedWorkouts.delete(id);
+          pendingHistory.set(id,baseline);
         }
       }
       const receipts=closedWorkouts.size===rawFeed.history.length?rawFeed.history:[...closedWorkouts.values()];
@@ -636,13 +644,12 @@ export function useTraining() {
       // A fresh tab has no prior session to check against. Do not publish
       // an incomplete receipt or remember its version as a lower bound
       // that would prevent a clean retry from retiring the queued set.
-      // Keep references only while this account has an unresolved device
-      // report, including across a missing or rejected history response.
-      const pendingHistory=new Map<string,TrainingSession>();
+      // Retain a baseline for unresolved device reports even when the
+      // current history response omitted their workout.
       for(const entry of queueRef.current){
         const closed=closedWorkouts.get(entry.sessionId);
         if(closed&&(!hasWorkoutRows(closed)||!hasLiveFinishSummary(closed)||!matchesQueuedStart(entry,closed)))closedWorkouts.delete(entry.sessionId);
-        const baseline=closedWorkouts.get(entry.sessionId)??disputed?.get(entry.sessionId);
+        const baseline=closedWorkouts.get(entry.sessionId)??baselines.get(entry.sessionId);
         if(baseline&&entry.ownerId===t.ownerId)pendingHistory.set(entry.sessionId,baseline);
       }
       if(closedWorkouts.size!==t.history.length){

@@ -11,7 +11,8 @@ import react from '@vitejs/plugin-react';
 import {chromium,expect} from '@playwright/test';
 import {platform,client,coach} from '../tests/platform-db.mjs';
 import {completedWorkoutCorrectionStore} from '../lib/completed-workout-correction-store.ts';
-import {defaultPrescription} from '../lib/training.ts';
+import {defaultPrescription,updateSet} from '../lib/training.ts';
+import {prepareQueuedSet,matchQueuedSet} from '../lib/workout-sync.ts';
 // Wait for the result of the IndexedDB read, not the Promise returned by
 // an async browser predicate. Leaving the page early can abort the draft put.
 async function waitForDraft(page,read,arg,{timeout=30000}={}){
@@ -873,6 +874,7 @@ try{
  await late.waitForFunction(()=>window.__sync?.feed.active?.completedSets===3&&!window.__sync.busy);
  await late.evaluate(()=>window.dispatchEvent(new Event('offline')));
  await late.waitForFunction(()=>window.__sync.offline);
+ const lateBase=await late.evaluate(()=>window.__sync.feed.active);
  let resumeFinish;
  const finishHeld=new Promise(resolve=>{resumeFinish=resolve;});
  const finishStarted=reload.waitForRequest(r=>r.url()===origin+'/api/training'&&r.method()==='PATCH');
@@ -909,6 +911,32 @@ try{
  assert.equal(writes,9);assert.equal(committedWrites,9);
  console.log('PASS: stale finish blocked, cross-tab correction synced once, summary draft retained and corrected history verified.');
  console.log('PASS: simulated microphone denial, manual transcript, two simulated results, confirmed RIR conversion, next load and reloaded history.');
+ // A second tab's queued correction appears after we saw the finish.
+ // A same-version reply exactly matching it cannot serve as a receipt
+ // when the already displayed manual weight and effort were different.
+ {
+  const prior=history[0],item=prior.items[0];
+  const edit={action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:2,done:true,
+   amount:8,weight:90,actualRpe:9,weightSource:'manual',targetRpe:8,autoNextLoad:false};
+  const entry=prepareQueuedSet(client.userId,lateBase,edit);
+  const changed={...prior,items:updateSet(prior.items,edit)};
+  assert.equal(matchQueuedSet(entry,client.userId,changed),'acknowledged');
+  assert.ok(await reload.evaluate(q=>window.__cache.queueWorkoutSet(q),entry));
+  await reload.route('**/api/training/bootstrap',async route=>{
+   const response=await route.fetch(),data=await response.json();
+   data.feed.history=data.feed.history.map(row=>row.id===changed.id?changed:row);
+   await route.fulfill({response,json:data});
+  },{times:1});
+  assert.ok(await reload.evaluate(()=>window.__sync.refresh()));
+  await reload.waitForFunction(id=>window.__sync.syncIssue&&!window.__sync.feed.history.some(row=>row.id===id),prior.id,{timeout:5000});
+  assert.deepEqual(await reload.evaluate(async owner=>(await window.__cache.queuedWorkoutSets(owner)).map(q=>q.revision),client.userId),[entry.revision]);
+  // Clean up just the injected fixture and verify a clean response restores the row.
+  assert.ok(await reload.evaluate(q=>window.__cache.acknowledgeQueuedSet(q),entry));
+  assert.ok(await reload.evaluate(()=>window.__sync.refresh()));
+  await reload.waitForFunction(id=>!window.__sync.syncIssue&&window.__sync.feed.history.find(row=>row.id===id)?.items[0].results[2].weight===82.125,prior.id,{timeout:5000});
+  assert.equal(writes,9);
+  console.log('PASS: conflicting history did not retire the late IndexedDB set.',language);
+ }
  // Race a second device's save after bootstrap, just before offline replay.
  const raced=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
  const isolated=await browser.newContext({viewport:{width:390,height:844}});

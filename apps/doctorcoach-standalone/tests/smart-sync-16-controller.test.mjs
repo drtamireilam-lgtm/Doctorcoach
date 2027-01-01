@@ -5608,3 +5608,81 @@ for(const variant of ['early','late','rapid','other tab','failed cleanup','succe
   assert.deepEqual([s.state.writes,storage.records.size,stored],[2,0,undefined]);
  });
 }
+
+for(const variant of ['actual RPE','manual weight','pain','target RPE','delayed queue','read failure','missing rows','other workout','matching','newer','different owner']){
+ test('reconnect compares a late offline set with previously displayed history: '+variant,async t=>{
+  const s=await server(t),storage=device(),send=s.fetch;
+  let history,failed=false,owner,other=null,otherWrites=0;
+  const read=storage.queuedWorkoutSets;
+  storage.queuedWorkoutSets=async id=>{
+   if(failed)throw Error('Device temporarily unavailable');
+   return read(id);
+  };
+  s.fetch=async(url,init)=>{
+   if(other&&init.method==='PATCH'){
+    const payload=JSON.parse(init.body);
+    assert.equal(payload.id,other.id);
+    otherWrites++;
+    other={...other,version:other.version+1,items:training.updateSet(other.items,payload),completedSets:1};
+    return Response.json({session:other});
+   }
+   const response=await send(url,init);
+   if(!history||url!=='/api/training/bootstrap')return response;
+   const body=await response.json();
+   if(owner)body.feed.ownerId=owner;
+   body.feed.active=other;
+   body.feed.history=[history];
+   return Response.json(body);
+  };
+  const view=mount(s,storage);
+  assert.ok(await view().refresh());
+  const base=view().feed.active,report={...action(0,96.375),actualRpe:6,painDuring:2};
+  const entry=domain.prepareQueuedSet(view().feed.ownerId,base,report);
+  const closed={...base,status:'completed',after:0,version:base.version+2,completedSets:1,
+   finishedAt:new Date(Date.parse(base.startedAt)+60000).toISOString(),
+   items:training.updateSet(base.items,report)};
+  // The other tab's queued entry is not yet visible when this tab first
+  // sees the completed workout. Its next read cannot rewrite that revision.
+  history=structuredClone(closed);
+  const item=history.items[0],row=item.results[0];
+  if(variant==='pain')row.painDuring=4;
+  else if(variant==='target RPE')item.targetRpe=7;
+  else if(variant==='manual weight')row.weight=100;
+  else if(variant!=='matching')row.actualRpe=9;
+  assert.ok(await view().refresh());
+  assert.equal(view().feed.history.length,1);
+  history=closed;
+  if(variant==='different owner'){
+   owner='new-owner';
+   assert.ok(await view().refresh());
+   assert.equal(view().feed.history[0].items[0].results[0].actualRpe,6);
+   assert.equal(view().syncIssue,false);
+   return;
+  }
+  if(variant==='missing rows')history={...closed,items:undefined};
+  if(variant==='other workout'){
+   other={...base,id:'another-workout'};
+   await storage.queueWorkoutSet(domain.prepareQueuedSet(view().feed.ownerId,other,action(0,70)));
+  }
+  if(variant==='newer')history={...closed,version:closed.version+1};
+  if(variant!=='delayed queue')await storage.queueWorkoutSet(entry);
+  failed=variant==='read failure';
+  assert.ok(await view().refresh());
+  failed=false;
+  if(variant==='missing rows')history=closed;
+  if(other)assert.deepEqual([otherWrites,view().feed.active.items[0].results[0].weight],[1,70]);
+  if(!['matching','newer'].includes(variant)){
+   if(variant==='delayed queue')await storage.queueWorkoutSet(entry);
+   assert.ok(await view().refresh());
+   assert.equal(storage.records.get(entry.key)?.revision,entry.revision);
+   assert.equal(view().feed.history.length,0);
+   assert.equal(view().syncIssue,true);
+   history={...closed,version:closed.version+1};
+   assert.ok(await view().refresh());
+  }
+  assert.equal(view().syncIssue,false);
+  assert.equal(view().feed.history.length,1);
+  assert.equal(view().feed.history[0].version,history.version);
+  assert.deepEqual([storage.records.size,s.state.writes],[0,0]);
+ });
+}
