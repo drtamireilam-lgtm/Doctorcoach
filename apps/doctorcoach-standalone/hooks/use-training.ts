@@ -1334,6 +1334,16 @@ export function useTraining() {
       return true;
     },reason=>{otherTabBusy(reason);return false;});}catch{setNotice('לא ניתן למחוק כרגע את העריכה שבמכשיר. נסו שוב.');return false;}finally{lock.current=false;setBusy(false);}
   };
+  // A retry can carry the version from before a lost reply. Compare its
+  // result with the latest verified history, even for an older callback.
+  function consistentHistoryReply(saved:TrainingSession){
+    const {closed,history,disputed}=currentServer.current;
+    if(saved.version<(closed?.get(saved.id)??0))return false;
+    const latest=history?.find(row=>row.id===saved.id)??disputed?.get(saved.id);
+    if(!latest||saved.version>latest.version)return true;
+    return saved.version===latest.version&&sameWorkoutSummary(latest,saved)&&
+      sameFollowup(latest,saved)&&hasWorkoutRows(latest)&&sameWorkoutSets(latest,saved);
+  }
   const correctCompletedSet=async(payload:CompletedSetCorrection,onError?:(error:Error)=>void)=>mutate(async()=>{
     const prior=feed.history.find(row=>row.id===payload.sessionId);
     let saved:TrainingSession;
@@ -1344,8 +1354,7 @@ export function useTraining() {
       if(error instanceof ApiError&&error.session)throw new ApiError(error.message,error.status);
       throw error;
     }
-    if(!prior||!confirmsHistoryCorrection(prior,saved,payload)||
-       saved.version<(currentServer.current.closed?.get(payload.sessionId)??0)){
+    if(!prior||!confirmsHistoryCorrection(prior,saved,payload)||!consistentHistoryReply(saved)){
       throw new ApiError('לא ניתן לאשר את התיקון. טענו מחדש את האימון ובדקו את הסט.',409);
     }
     syncSession(saved);return saved;
@@ -1365,7 +1374,7 @@ export function useTraining() {
     // A check-in replaces the entire history entry, even on a conflicting
     // score. Only a later revision can also contain a separate set correction.
     if(!session.finishedAt||!completeFinish(saved,session)||!sameWorkoutSummary(session,saved)||
-       saved.version<(currentServer.current.closed?.get(session.id)??0)||
+       !consistentHistoryReply(saved)||
        (saved.followup&&(saved.followup.day!==followupDay(session.finishedAt)||!isScore(saved.followup.pain)))){
       throw new ApiError(message,409);
     }

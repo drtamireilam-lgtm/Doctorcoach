@@ -2257,6 +2257,8 @@ try{
    requests.push(payload);
    const saved=await store.correct(client.userId,payload);
    if(requests.length%2===1)return route.abort('failed');
+   // Only the last synthetic response contradicts the refreshed version.
+   if(requests.length===6)saved.items[0].results[0].weight=payload.weight;
    await route.fulfill({json:saved});
   });
   await viewer.goto(origin+'/?lang='+language+'&correct='+past.id);
@@ -2301,6 +2303,31 @@ try{
    assert.equal(f.sql.prepare('SELECT count(*) AS n FROM retrospective_workout_revisions WHERE session_id=?').get(past.id).n,overwritten?2:3);
   }
   assert.equal(requests.length,4);
+  // A second device corrects the set before the lost request is retried.
+  // Refresh while the editor is open, then simulate a response carrying
+  // the old weight under the version that already confirmed 106 kg.
+  await editor.locator('button').first().click();
+  await weight.fill('104');
+  await save.click();
+  await editor.getByRole('alert').waitFor();
+  const lostEdit=requests.at(-1);
+  assert.equal(lostEdit.weight,104);
+  const updated=await store.correct(client.userId,{...lostEdit,version:lostEdit.version+1,requestId:randomUUID(),weight:106});
+  await viewer.evaluate(()=>window.__sync.refresh());
+  const current=()=>viewer.evaluate(id=>window.__sync.feed.history.find(s=>s.id===id),past.id);
+  assert.equal((await current()).items[0].results[0].weight,106);
+  assert.equal(await weight.inputValue(),'104');
+  await save.click();
+  await editor.getByRole('button',{name:language==='he'?'טעינה מחדש וביטול העריכה':'Reload and discard changes'}).waitFor({timeout:5000});
+  assert.equal(requests.length,6);
+  assert.deepEqual(requests.at(-1),lostEdit);
+  assert.equal((await current()).version,updated.version);
+  assert.equal((await current()).items[0].results[0].weight,106);
+  assert.equal(await weight.inputValue(),'104');
+  assert.ok(await save.isDisabled());
+  assert.equal(await editor.getByRole('status').count(),0);
+  assert.equal(f.sql.prepare('SELECT count(*) AS n FROM retrospective_workout_revisions WHERE session_id=?').get(past.id).n,5);
+  console.log('PASS: conflicting history retry preserved 106 kg and kept 104 kg in the editor without an extra revision.',language);
   assert.deepEqual((await f.training.feed(client.userId)).active,ongoing);
   await tabs.close();
   console.log('PASS: history correction retry distinguishes a superseded set from a confirmed edit without duplicate revisions.',language);

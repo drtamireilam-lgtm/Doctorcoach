@@ -7,6 +7,8 @@ import {randomUUID} from 'node:crypto';
 import * as domain from '../lib/workout-sync.ts';
 import {nextSetLoad} from '../lib/set-load.ts';
 import * as summary from '../lib/workout-finish.ts';
+import * as corrections from '../lib/completed-workout-corrections.ts';
+import * as context from '../lib/workout-context.ts';
 import * as training from '../lib/training.ts';
 import * as drafts from '../lib/workout-drafts.ts';
 import * as split from '../lib/program-split.ts';
@@ -43,7 +45,7 @@ async function server(t,targetRpe=8,extra,sets=3,dayId){
 function mount(s,storage,globals={}){
  const states=[],exports={};let cursor=0;
  const react={useState(v){const i=cursor++;if(!(i in states))states[i]=typeof v==='function'?v():v;return [states[i],next=>{states[i]=typeof next==='function'?next(states[i]):next;}];},useRef(v){const i=cursor++;return states[i]??(states[i]={current:v});},useCallback:fn=>fn,useEffect:()=>{}};
- const modules={'react':react,'../lib/workout-finish':summary,'../lib/workout-sync':domain,'../lib/workout-sync-cache':storage,'../lib/workout-drafts':drafts,'../lib/workout-draft-cache':{loadWorkoutDrafts:storage.loadWorkoutDrafts??(async()=>[]),clearWorkoutDrafts:async()=>{},rememberWorkoutDraft:storage.rememberWorkoutDraft??(async()=>true),acknowledgeWorkoutDraft:storage.acknowledgeWorkoutDraft??(async()=>true)},'../lib/training':training,'../lib/workout-days':days,'../lib/program-split':split,'../lib/api-response':api};
+ const modules={'react':react,'../lib/workout-finish':summary,'../lib/completed-workout-corrections':corrections,'../lib/workout-context':context,'../lib/workout-sync':domain,'../lib/workout-sync-cache':storage,'../lib/workout-drafts':drafts,'../lib/workout-draft-cache':{loadWorkoutDrafts:storage.loadWorkoutDrafts??(async()=>[]),clearWorkoutDrafts:async()=>{},rememberWorkoutDraft:storage.rememberWorkoutDraft??(async()=>true),acknowledgeWorkoutDraft:storage.acknowledgeWorkoutDraft??(async()=>true)},'../lib/training':training,'../lib/workout-days':days,'../lib/program-split':split,'../lib/api-response':api};
  vm.runInNewContext(source,{exports,require:key=>modules[key]??{},fetch:s.fetch,AbortSignal,Response,JSON,Error,queueMicrotask,setTimeout,clearTimeout,...globals});
  return ()=>{cursor=0;return exports.useTraining();};
 }
@@ -5684,5 +5686,55 @@ for(const variant of ['actual RPE','manual weight','pain','target RPE','delayed 
   assert.equal(view().feed.history.length,1);
   assert.equal(view().feed.history[0].version,history.version);
   assert.deepEqual([storage.records.size,s.state.writes],[0,0]);
+ });
+}
+
+for(const action of ['correction','followup'])for(const variant of [
+ 'same receipt','superseded correction','different RPE','lost manual load','different score','lost followup','newer receipt','older receipt'
+]){
+ test('history retry after refresh · '+action+' · '+variant,async()=>{
+  const item={...training.defaultPrescription('bench'),occurrenceId:'slot',sets:2,reps:8,targetRpe:8,
+   results:[{done:true,weight:100,amount:8,weightSource:'manual',actualRpe:6},
+    {done:true,weight:103.125,amount:8,weightSource:'manual',actualRpe:8}]};
+  const first={id:randomUUID(),planMode:'self',status:'completed',version:4,items:[item],plannedSets:2,completedSets:2,
+   startedAt:'2026-12-01T10:00:00Z',finishedAt:'2026-12-01T10:30:00Z',before:0,after:0};
+  const edit={sessionId:first.id,version:first.version,requestId:randomUUID(),exerciseId:'bench',
+   occurrenceId:'slot',setIndex:0,weight:102.375,amount:8,actualRpe:8.5};
+  const latest=structuredClone(first);
+  latest.version+=2;
+  latest.items[0].results[0].weight=edit.weight;
+  latest.items[0].results[0].actualRpe=edit.actualRpe;
+  latest.followup={day:'2026-12-02',pain:3,recordedAt:'2026-12-02T10:00:00Z'};
+  const reply=structuredClone(latest);
+  if(variant==='superseded correction')latest.items[0].results[0].weight=105;
+  if(variant==='different RPE')reply.items[0].results[1].actualRpe=6;
+  if(variant==='lost manual load')reply.items[0].results[1].weightSource='automatic';
+  if(variant==='different score')reply.followup.pain=0;
+  if(variant==='lost followup')delete reply.followup;
+  if(variant==='newer receipt'){reply.version++;reply.items[0].results[1].weight=99.75;}
+  if(variant==='older receipt')reply.version--;
+  let row=first;
+  const requests=[];
+  const view=mount({fetch:async(url,init)=>{
+   if(url==='/api/training/bootstrap')return Response.json({
+    program:{items:[item],access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},
+    feed:{ownerId:'owner',active:null,history:[row],stats:{sets:2,week:1,total:1}},logs:[],favorites:[]});
+   requests.push([url,JSON.parse(init.body)]);
+   if(requests.length===1)throw Error('lost response');
+   return action==='correction'?Response.json(reply):Response.json({session:reply,error:'Conflict'},{status:409});
+  }},device());
+  assert.equal(await view().refresh(),true);
+  const old=view(),submit=()=>action==='correction'?old.correctCompletedSet(edit):old.followup(first,3);
+  assert.equal(await submit(),null);
+  row=latest;
+  assert.equal(await view().refresh(),true);
+  const valid=variant==='same receipt'||variant==='newer receipt';
+  // A mounted editor may retry its original request using the refreshed controller.
+  const result=action==='correction'&&variant==='superseded correction'?await view().correctCompletedSet(edit):await submit();
+  assert.equal(requests.length,2);
+  assert.deepEqual(requests[1],requests[0]);
+  assert.deepEqual([...view().feed.history],[valid?reply:latest]);
+  assert.deepEqual(result,valid?reply:null);
+  assert.equal(view().feed.stats.total,1);
  });
 }
