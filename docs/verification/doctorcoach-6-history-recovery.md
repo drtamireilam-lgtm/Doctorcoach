@@ -606,3 +606,15 @@ The controller clears a changed owner before validating the workspace. It now re
 From the standalone app run `node --test --test-name-pattern='reconnect after a failed manual load lock' tests/smart-sync-16-controller.test.mjs`. Ten new cases, 28 related controller cases and 180 queue tests passed locally on Node 24.24.0 with synthetic HTTP, storage and in-memory workout fixtures. The local harness needed a dynamic queue lookup for five existing reconnect cases. The database-dependent load suite needs CI because the local scratch copy lacks the care store.
 
 The Chromium journey in `scripts/smart-sync-browser.mjs` now injects an interrupted draft lock over stored RPE 7 and checks that 7.5 remains visible for review without an automatic write in both languages. Physical iPhone and Android recovery still needs devices and an approved matching LAB build. No external provider or real account was used.
+
+## 1 January 2027 · Stalled browser lock before a workout operation
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/185292fc96b5049569c4916f12bbb53563319532) on e70ec45e. Isolated LAB v190 at b21c4716 includes #140 and predates this candidate.
+
+An interrupted request for a Web Lock could leave the workout waiting indefinitely, before any storage or network timeout started. Simulated delays blocked a manual save, replay, discard, draft edit and finish. A late grant or denial must never start the abandoned action.
+
+The lock helper now limits acquisition to 2.5 seconds, below the four-second draft snapshot timeout. The timer stops as soon as the callback runs. A started write retains the lock until its own operation settles. Pending sets stay in the device queue for a fresh read. A draft held only in memory still requires saving before closing the page.
+
+- Run `node --test --test-name-pattern='delayed workout lock|started workout write' tests/smart-sync-16-controller.test.mjs` in the standalone app. All ten delayed-entry cases failed on the parent. They passed after the change, along with a control holding an active operation beyond six simulated seconds. Another 240 related tests passed locally on Node 24.24.0 with recorded fixture inputs, simulated HTTP and in-memory storage.
+- The mobile Chromium journey in `scripts/smart-sync-browser.mjs` delays a 30 kg offline save. After timeout the late callback must leave IndexedDB empty. A manual retry at 31.25 kg must produce one queue entry. The existing reconnect journey checks that the two intentionally recorded sets synchronize exactly once.
+- Physical iPhone and Android recovery remains open because matching devices and an approved LAB build containing the fix were unavailable. The delay is injected and does not establish a live incident or its frequency. No real account or external provider was used.
