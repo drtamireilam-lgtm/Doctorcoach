@@ -75,9 +75,11 @@ export function createSetRecognitionReader(options?:SetVoiceOptions){
    const hasFraction=/[.,]\d|point|נקודה|half|חצי|½/iu.test(v.partialText);
    if(fraction||hasFraction){
     const mass=recognitionMass(current,options);
-    if(fraction&&mass&&mass.unit===fraction.unit&&Number.isInteger(mass.value)){
-     const joined=Number(String(fraction.value).replace('.',''));
-     if(mass.value===joined||mass.value===Math.trunc(fraction.value))decimalRisk=true;
+    if(fraction&&mass&&mass.unit===fraction.unit&&mass.value!==fraction.value){
+     // Compare significant digits without multiplying floats. A moved
+     // decimal can leave both readings fractional (1.25 → 12.5 kg).
+     const digits=(value:number)=>value.toExponential().split('e')[0];
+     if(digits(mass.value)===digits(fraction.value)||mass.value===Math.trunc(fraction.value))decimalRisk=true;
     }
     if(v.partialText&&mass&&!decimalRisk)fraction=Number.isInteger(mass.value)?null:mass;
    }

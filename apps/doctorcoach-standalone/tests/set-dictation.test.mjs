@@ -1628,3 +1628,41 @@ test('implicit load comparison needs one matching display unit and no competing 
   assert.equal(send(final,true).decimalRisk,false,initial+' -> '+final);
  }
 });
+
+for(const [initial,final,options=opts] of [
+ ['1.25 kg 8 reps RPE 6','12.5 kg 8 reps RPE 6'],
+ ['משקל 1,25 חזרות 8 RPE 6','12,5 קילו 8 חזרות RPE 6'],
+ ['102.5 kg 8 reps RPE 6','8 reps weight 10.25 RPE 6'],
+ ['8 חזרות 82.5 קילו RPE 6','8.25 קילו 8 חזרות RPE 6'],
+ ['one point two five kilos 8 reps RPE 6','12.5 kg 8 reps RPE 6'],
+ ['0.875 kg 30 seconds RPE 6','87.5 kg 30 seconds RPE 6',{...opts,unit:'seconds'}],
+ ['1.25 lb per side 8 reps RPE 6','12.5 lb per side 8 reps RPE 6',{...opts,displayUnit:'lb',perSide:true}],
+ ['0.29 kg 8 reps RPE 6','2.9 kg 8 reps RPE 6']
+]){
+ test('shifted decimal requires review · '+initial,()=>{
+  const first=parseSetDictation(initial,options),last=parseSetDictation(final,options);
+  assert.ok(first.ok&&last.ok);
+  assert.notEqual(first.values.weight,last.values.weight);
+  for(const revised of [false,true]){
+   const read=createSetRecognitionReader(options);
+   const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+   send(initial,false);
+   if(revised)send(final,false);
+   const result=send(final,true);
+   assert.equal(result.finalText,final);
+   assert.equal(result.decimalRisk,true);
+  }
+ });
+}
+
+test('shifted decimal compares the same unit across segments and clears after correction',()=>{
+ const chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+ for(const [final,risk] of [['12.5 kg',true],['1,25 kg',false],['12.5 lb',false],['12.75 kg',false]]){
+  const read=createSetRecognitionReader(opts);
+  const prefix=chunk('8 reps',true);
+  read({resultIndex:0,results:[prefix,chunk('1.25 kg',false)]});
+  read({resultIndex:1,results:[prefix,chunk('12.5 kg',false)]});
+  const result=read({resultIndex:1,results:[prefix,chunk(final+' RPE 6',true)]});
+  assert.equal(result.decimalRisk,risk,final);
+ }
+});

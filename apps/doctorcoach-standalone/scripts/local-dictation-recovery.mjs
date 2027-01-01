@@ -274,15 +274,20 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   // A recognizer can omit the displayed unit, then add it when
   // finalizing a tenfold load. Keep the final text for keyboard review.
   const labelled=he?'משקל 12 וחצי 8 חזרות RPE 6':'weight twelve point five 8 reps RPE 6';
-  for(const initial of [decimal,labelled]){
-   await tab.evaluate(([testDecimal,testPrefix])=>{Object.assign(window,{testDecimal,testPrefix});},[initial,inflated]);
+  const shifted=he?'1,25 קילו 8 חזרות RPE 6':'1.25 kg 8 reps RPE 6';
+  for(const [initial,final,original,reported] of [
+   [decimal,inflated,'12.5 kg','125 kg'],
+   [labelled,inflated,'12.5 kg','125 kg'],
+   [shifted,decimal,'1.25 kg','12.5 kg']
+  ]){
+   await tab.evaluate(([testDecimal,testPrefix])=>{Object.assign(window,{testDecimal,testPrefix});},[initial,final]);
    await voice('transcript').fill('');
    await voice('start').tap();
    await voice('decimal').waitFor({timeout:5000});
-   assert.equal(await voice('transcript').inputValue(),inflated);
+   assert.equal(await voice('transcript').inputValue(),final);
    await voice('review').tap();
    assert.ok(await voice('decimal').isVisible());
-   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['125 kg','8','6']);
+   assert.deepEqual(await voice('values').locator('strong').allTextContents(),[reported,'8','6']);
    assert.ok(await voice('apply').isDisabled());
    await voice('decimal-check').check();
    assert.ok(await voice('apply').isEnabled());
@@ -290,7 +295,7 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
    await voice('keyboard').tap();
    await voice('transcript').fill(initial);
    await voice('review').tap();
-   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['12.5 kg','8','6']);
+   assert.deepEqual(await voice('values').locator('strong').allTextContents(),[original,'8','6']);
    assert.ok(await voice('apply').isDisabled());
    await voice('decimal-check').check();
    assert.ok(await voice('apply').isEnabled());
@@ -299,6 +304,7 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
    await voice('transcript').fill('');
    await tab.evaluate(()=>{delete window.testDecimal;delete window.testPrefix;});
   }
+  console.log('PASS shifted decimal between fractional weights requires review before and after keyboard correction',language);
   console.log('PASS labelled load using display unit requires decimal review after rewording',language);
   console.log('PASS decimal loss requires rechecking the reviewed numbers before confirmation',language);
   // Half a rep in reserve and five reps in reserve are both valid.
