@@ -240,3 +240,15 @@ For a lost verification receipt, check the original email request manually. If i
 All 12 new Hebrew and English body stalls failed on the parent, as did the strengthened late-header check. All 537 account UI simulations passed locally with Node 24.24.0 via `node --test tests/standalone-account-ui.test.mjs`. They cover code send and verification, provider start, logout and both connection reads. The Chromium fixture in `scripts/oauth-browser-smoke.mjs` uses synthetic cookie headers and delays verification in both languages. Both browser scripts passed syntax checks. Browser execution is delegated to CI because local Playwright and the Chromium binary were absent.
 
 Physical iPhone Safari and Android Chrome require a matching approved LAB build and test accounts. On each, interrupt code verification after submission, recheck once, and verify that another account never opens and no code is resent. No external provider, email delivery or live account linking was tested. Legacy account connection is disabled on isolated LAB.
+
+## 1 January 2027 | Returning from a provider when the completion reply stalls
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/ffc0ea3290a0c9e6166a242e18a9b13984c438aa) on b2caa3bd, based on isolated LAB v190 (b21c4716).
+
+The standalone callback clears the grant from the address bar and sends one same-origin completion request. If the response reader ignored cancellation after headers, the 30-second timer left the page on “Completing sign-in” and held the cookie lock. If headers arrived after the deadline, the page could still follow the late destination.
+
+The callback now shares the sign-in page's abortable reader. It waits for the cookie-writing fetch to settle before releasing the lock, so a transport that ignores abort before headers can still delay recovery. After headers, expiration returns to the localized sign-in page even if the body never resolves. A timeout does not establish whether the session cookie changed. The error page avoids opening a shared session and allows manual email entry without repeating the exchange.
+
+- Run `node --test --test-name-pattern='mobile OAuth completion' tests/standalone-account-ui.test.mjs` in the standalone app. Four cases failed on the parent. Both language controls passed. All six and the rest of the 543 account UI tests passed after the change on Node 24.24.0 with synthetic requests, clocks and locks.
+- The Chromium fixture in `scripts/oauth-browser-smoke.mjs` simulates a stuck JSON reader after synthetic cookie headers, checks removal of the code, waits for localized recovery and requests a fixture email code only on an explicit click. Both browser scripts passed syntax checks. Local Chromium's launcher had no executable behind it, so browser execution is delegated to CI.
+- Physical iPhone Safari and Android Chrome, dedicated provider test accounts and an approved matching LAB build were unavailable. On those devices interrupt the return from a test provider, confirm no late navigation or duplicate exchange, then verify the email fallback. No real provider or email delivery was exercised.
