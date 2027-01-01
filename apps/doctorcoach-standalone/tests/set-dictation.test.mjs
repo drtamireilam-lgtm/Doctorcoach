@@ -1371,3 +1371,41 @@ for(const [prefix,suffix] of [['100 קילו 8 חזרות RPE 6','וחצי'],['1
   assert.equal(parseSetDictation(joinDictation(start.finalText,end.finalText,' '),opts).values.actualRpe,6.5);
  });
 }
+
+for(const [lang,initial,final,weight,actualRpe] of [
+ ['HE','12,5 קילו 8 חזרות RPE 6','125 קילו, 8 חזרות, RPE 6.',125,6],
+ ['EN','12.5 kg 8 reps RPE 6','125 kg, 8 reps, RPE 6.',125,6],
+ ['HE','8 חזרות עם 12.5 קילו RPE 6','8 חזרות עם 12 קילו RPE 6',12,6],
+ ['EN','8 reps with 12.5 kg RPE 6','8 reps with 12 kg RPE 6',12,6],
+ ['HE','100 קילו 8 חזרות RIR 1,5','100 קילו, 8 חזרות, RIR 1',100,9],
+ ['EN','100 kg 8 reps RPE 6.5','100 kg, 8 reps, RPE 6.',100,6]
+]){
+ for(const revised of [false,true])test(lang+' decimal change in speech '+final+' revised='+revised,()=>{
+  const read=createSetRecognitionReader();
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  assert.equal(send(initial,false).finalText,'');
+  if(revised)send(final,false);
+  const received=send(final,true);
+  assert.equal(received.finalText,final);
+  assert.deepEqual(parseSetDictation(received.finalText,opts).values,{weight,amount:8,actualRpe});
+  assert.notDeepEqual(parseSetDictation(initial,opts).values,{weight,amount:8,actualRpe});
+  assert.equal(received.decimalRisk,true);
+ });
+}
+test('decimal change in speech can resolve before finalization or span two results',()=>{
+ const chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+ for(const [initial,interim,final,risk] of [
+  ['12.5 kg','125 kg','12,5 kg',false],
+  ['12.5 kg','12.5 kg','15 kg',false],
+  ['12.0 kg','12.0 kg','12 kg',false],
+  ['12.5 kg','125 kg','125 kg',true]
+ ]){
+  const read=createSetRecognitionReader();
+  const prefix=chunk('8 reps at',true);
+  read({resultIndex:0,results:[prefix,chunk(initial,false)]});
+  read({resultIndex:1,results:[prefix,chunk(interim,false)]});
+  const result=read({resultIndex:1,results:[prefix,chunk(final+' RPE 6',true)]});
+  assert.equal(result.finalText,final+' RPE 6');
+  assert.equal(result.decimalRisk,risk,final);
+ }
+});

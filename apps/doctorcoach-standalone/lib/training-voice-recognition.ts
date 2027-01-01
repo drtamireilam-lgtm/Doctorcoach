@@ -25,6 +25,22 @@ export function recognitionFailure(error:string,english:boolean){
  return t('ההכתבה נעצרה. אפשר לערוך את הטקסט או לנסות שוב.','Dictation stopped. Edit the text or try again.');
 }
 
+// Compare only matching speech prefixes. Losing the separator in 12.5
+// produces a valid but tenfold load. A dropped fraction can also change
+// RPE or RIR. Ignore punctuation between fields and comma/dot formatting.
+function lostDecimal(previous:string,current:string){
+ if(!/\d[.,]\d/.test(previous))return false;
+ const tokens=(s:string)=>s.replace(/(\d),(?=\d)/g,'$1.').match(/\d+(?:\.\d+)?|\p{L}+/gu)??[];
+ const before=tokens(previous),after=tokens(current);
+ for(let i=0;i<before.length&&i<after.length;i++){
+  if(before[i]===after[i])continue;
+  const [whole,fraction]=before[i].split('.');
+  return !!fraction&&Number(before[i])!==Number(after[i])&&
+   (after[i]===whole||after[i]===whole+fraction);
+ }
+ return false;
+}
+
 // Keep transient recognition state local to one workout recording.
 export function createSetRecognitionReader(){
  const seen=new Set<number>(),interim=new Map<number,string>();
@@ -49,7 +65,8 @@ export function createSetRecognitionReader(){
    const shortened=candidate.startsWith(current)&&/[\p{L}\p{N}]/u.test(candidate.slice(current.length));
    // Preserve the longer hypothesis through a shorter interim revision.
    // It is only evidence for a warning, never text for review or saving.
-   if(v.partialText&&!shortened)candidate=current;
-   return {...v,incomplete:interim.size>0||shortened};
+   const decimalRisk=lostDecimal(candidate,current);
+   if(v.partialText&&!shortened&&!decimalRisk)candidate=current;
+   return {...v,incomplete:interim.size>0||shortened,decimalRisk};
  };
 }

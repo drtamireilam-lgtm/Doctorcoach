@@ -180,6 +180,12 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
      const prefix={isFinal:true,0:{transcript:window.testPrefix??transcript}};
      if(window.testPrefix){
       const tail={isFinal:false,0:{transcript:window.testTail}};
+      if(window.testDecimal){
+       result({resultIndex:0,results:[{isFinal:false,0:{transcript:window.testDecimal}}]});
+       result({resultIndex:0,results:[prefix]});
+       this.onend();
+       return;
+      }
       if(window.testInterimChange){
        const single=window.testInterimChange==='shortened';
        const first={isFinal:false,0:{transcript:window.testPrefix+' '+window.testTail}};
@@ -261,6 +267,34 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   console.log('PASS incomplete voice suffix, late result, keyboard correction and finalized half step',language);
   await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
   await voice('keyboard').tap();
+  // Both loads are valid. No saving or silent substitution when the
+  // recognizer turns a decimal into a tenfold integer.
+  const decimal=he?'12,5 קילו 8 חזרות RPE 6':'12.5 kg 8 reps RPE 6';
+  const inflated=he?'125 קילו, 8 חזרות, RPE 6.':'125 kg, 8 reps, RPE 6.';
+  await tab.evaluate(([testDecimal,testPrefix])=>{Object.assign(window,{testDecimal,testPrefix});},[decimal,inflated]);
+  await voice('transcript').fill('');
+  await voice('start').tap();
+  await voice('decimal').waitFor({timeout:5000});
+  assert.equal(await voice('transcript').inputValue(),inflated);
+  await voice('review').tap();
+  assert.ok(await voice('decimal').isVisible());
+  assert.equal(await voice('values').locator('strong').first().innerText(),'125 kg');
+  assert.ok(await voice('apply').isDisabled());
+  await voice('decimal-check').check();
+  assert.ok(await voice('apply').isEnabled());
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  await voice('keyboard').tap();
+  await voice('transcript').fill(decimal);
+  await voice('review').tap();
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['12.5 kg','8','6']);
+  assert.ok(await voice('apply').isDisabled());
+  await voice('decimal-check').check();
+  assert.ok(await voice('apply').isEnabled());
+  assert.equal(writeCount(),before);
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  await voice('transcript').fill('');
+  await tab.evaluate(()=>{delete window.testDecimal;delete window.testPrefix;});
+  console.log('PASS decimal loss requires rechecking the reviewed numbers before confirmation',language);
   // A corrected transcript must stay local until the trainee confirms it.
   const actual=he?'עשיתי מאה קילו לשמונה חזרות ויצא לי RPE של שש':'I did 100 kg for 8 reps and I got an RPE of six';
   await voice('transcript').fill(actual+(he?' וכאב 3':' and pain 3'));
