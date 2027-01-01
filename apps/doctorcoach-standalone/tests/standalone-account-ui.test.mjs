@@ -3104,3 +3104,57 @@ for(const english of [false,true])for(const issue of ['cancelled','failed','miss
   assert.equal(forward.nodes.get('code-form').fields.code.value,'');
  });
 }
+
+for(const english of [false,true])for(const stage of ['fetch','body'])for(const result of ['saved','pending','replaced']){
+ test('mobile registration deadline ignores late '+stage+' after '+result+' recheck '+(english?'EN':'HE'),async()=>{
+  const timers=new Map(),events=[];
+  const globals={
+   setTimeout(fn,ms){timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);},
+   BroadcastChannel:class{postMessage(value){events.push(value);}close(){}}
+  };
+  const offer={authenticated:true,linked:false,canRegister:true,email:'mobile@example.test',registrationContext:'original'};
+  let finish,signal;
+  const responses={'/auth/status':offer,'/auth/register':init=>{
+   signal=init.signal;
+   // Some mobile transports finish even after the AbortSignal fires.
+   const late=new Promise(resolve=>{finish=resolve;});
+   return stage==='fetch'?late:{ok:true,json:()=>late};
+  }};
+  const page=await ui({english,globals,responses,isolatedStaging:true});
+  const node=id=>page.nodes.get(id),consent=node('new-form').fields.confirmed;
+  consent.checked=true;
+  await page.event('new-form','submit');
+  assert.equal(timers.size,1);
+  const [[expire,ms]]=timers;
+  assert.equal(ms,20000);
+  assert.equal(node('retry-signin').hidden,true);
+  expire();await flush();
+  assert.equal(signal.aborted,true);
+  assert.equal(node('retry-signin').hidden,false,'offer a status check even if abort is ignored');
+  assert.equal(node('retry-signin').disabled,false);
+  assert.match(node('message').textContent,english?/Registration was not confirmed/:/לא התקבל אישור הרשמה/);
+  assert.equal(node('account').hidden,true);
+  assert.equal(node('registration-email').textContent,'');
+  assert.equal(consent.checked,false);
+  assert.deepEqual(events,[]);
+  assert.deepEqual(page.redirects,[]);
+  assert.equal(page.calls.filter(([p])=>p==='/auth/status').length,1);
+  responses['/auth/status']=result==='replaced'?{status:412}:{...offer,registrationMatched:true,linked:result==='saved'};
+  await page.event('retry-signin');
+  const message=node('message').textContent;
+  assert.deepEqual(page.redirects,result==='saved'?['/#program']:[]);
+  finish(stage==='fetch'?{ok:true,json:async()=>({linked:true})}:{linked:true});
+  await flush();
+  assert.deepEqual(page.calls.filter(([p])=>p!=='/auth/providers'),[
+   ['/auth/status',{}],['/auth/register',{confirmed:true,registrationContext:'original'}],
+   ['/auth/status',{registrationContext:'original'}]
+  ]);
+  assert.equal(node('message').textContent,message);
+  assert.equal(node('account').hidden,result!=='pending');
+  assert.equal(node('return-signin').hidden,result!=='replaced');
+  assert.equal(consent.checked,false);
+  assert.deepEqual(events,result==='saved'?['session-changed']:[]);
+  assert.deepEqual(page.redirects,result==='saved'?['/#program']:[]);
+  assert.equal(timers.size,0);
+ });
+}

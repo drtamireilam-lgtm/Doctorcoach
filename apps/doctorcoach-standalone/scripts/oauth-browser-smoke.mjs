@@ -461,6 +461,49 @@ try{
   await page.unroute('**/auth/send');
  }
  checks.push('stalled Google and Apple responses release email entry without repeating sign-in');
+ // Hold a successful registration body past the mobile deadline, then
+ // switch sessions before the user checks the result. No real enrollment.
+ for(const lang of ['he','en']){
+  const signup=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  signup.on('pageerror',e=>errors.push(e.message));
+  const reads=[],writes=[],registrationContext='mobile-registration';
+  await signup.clock.install();
+  await signup.route('**/auth/status',route=>{
+   reads.push(route.request().postDataJSON());
+   return reads.length===1?route.fulfill({json:{authenticated:true,linked:false,canRegister:true,
+    email:'mobile@example.test',accountViewId:'a'.repeat(64),registrationContext}}):route.fulfill({status:412,json:{}});
+  });
+  await signup.route('**/auth/register',route=>{
+   writes.push(route.request().postDataJSON());
+   return route.fulfill({json:{linked:true}});
+  });
+  await signup.goto(origin+'/auth/signin?lang='+lang);
+  await signup.locator('#new-form [name=confirmed]').check();
+  await signup.evaluate(()=>{
+   const read=Response.prototype.json;
+   Response.prototype.json=async function(){
+    const body=await read.call(this);
+    if(new URL(this.url).pathname!=='/auth/register')return body;
+    return new Promise(resolve=>{window.finishRegistration=()=>resolve(body);});
+   };
+  });
+  await signup.locator('#new-form button').click();
+  await signup.waitForFunction(()=>typeof window.finishRegistration==='function',null,{timeout:5000});
+  await signup.clock.fastForward(21000);
+  await signup.locator('#retry-signin:enabled').waitFor({timeout:3000});
+  assert.deepEqual(reads,[{}]);
+  await signup.locator('#retry-signin').click();
+  await signup.locator('#return-signin:enabled').waitFor({timeout:3000});
+  await signup.evaluate(()=>window.finishRegistration());
+  await signup.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve())));
+  assert.equal(new URL(signup.url()).pathname,'/auth/signin');
+  assert.match(await signup.locator('#message').textContent(),lang==='he'?/ההתחברות השתנתה/:/session changed/);
+  assert.equal(await signup.locator('#registration-email').textContent(),'');
+  assert.deepEqual(reads,[{},{registrationContext}]);
+  assert.deepEqual(writes,[{confirmed:true,registrationContext}]);
+  await signup.close();
+ }
+ checks.push('HE/EN mobile registration timeout offers a scoped recheck and ignores a late confirmation after a session change');
  assert.deepEqual(errors,[]);checks.push('no browser JavaScript errors');
  const report={scope:'Real authPage UI with isolated HTTP provider fixture, not a real Google/Apple login',origin,node:process.version,browser:browser.version(),checks,errors};
  await writeFile(resolve(evidence,'checks.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));

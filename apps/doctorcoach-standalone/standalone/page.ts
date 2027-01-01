@@ -252,10 +252,11 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  // a late response in that document.
  let retired=false;
  async function call(path,body,signal){
-  // A mobile fetch or body reader can settle after abort. End the UI wait
-  // for reads at the deadline and ignore late data. Cookie writes must
-  // retain their lock until the underlying request settles.
-  if(!signal||!['/auth/status','/auth/pending','/auth/providers'].includes(path)){
+  // A mobile fetch or body reader can settle after abort. Registration
+  // writes no cookie and has a session-bound status check for uncertain
+  // outcomes. Ignore late receipts without replaying the enrollment.
+  // Cookie writes stay locked until the underlying request settles.
+  if(!signal||!['/auth/status','/auth/pending','/auth/providers','/auth/register'].includes(path)){
    return requestJSON(path,body,signal);
   }
   if(signal.aborted)throw Error();
