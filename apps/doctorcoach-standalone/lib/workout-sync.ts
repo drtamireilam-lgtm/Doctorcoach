@@ -789,8 +789,15 @@ export async function reconcileWorkoutQueue(owner:string,active:TrainingSession|
   const closed=completed.get(q.sessionId);
   if(closed&&!matchesQueuedStart(q,closed))completed.delete(q.sessionId);
  }
- if(active&&ordered.some(q=>q.nextLoad))ordered=confirmedReportsFirst(owner,active,ordered);
- const batch=active?workoutBatch(owner,active,ordered):[];
+ const scoped=active?workoutBatch(owner,active,ordered):[];
+ const batch=active&&scoped.some(q=>q.nextLoad)?confirmedReportsFirst(owner,active,scoped):scoped;
+ // Use the same workout as the preview. Fill only its replay slots so
+ // history receipts keep their positions and cannot count as active writes.
+ if(batch!==scoped){
+  const slots=new Set(scoped);
+  let index=0;
+  ordered=ordered.map(q=>slots.has(q)?batch[index++]:q);
+ }
  const receipts:QueuedSet[]=[];
  const loads=active?currentLoadBatch(owner,active,batch):batch;
  const mixed=mixedLoadCandidates(owner,active,loads);

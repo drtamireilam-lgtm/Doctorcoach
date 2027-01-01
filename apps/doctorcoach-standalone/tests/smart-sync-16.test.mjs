@@ -2233,3 +2233,47 @@ for(const lost of [false,true])test('unchanged set between corrections · '+(los
  assert.deepEqual(result.remaining,[]);
  assert.equal(result.session.items[0].results[2].weight,97.5);
 });
+
+for(const variant of ['confirmed','incomplete','lost reply','manual','failed cleanup','foreign','malformed']){
+ test('an interleaved history receipt and an unchanged set during offline RPE correction · '+variant,async()=>{
+  const {current}=retainedReceipt(true,true);
+  const old={...session,id:'previous-workout'};
+  const previous=prepareQueuedSet('owner',old,action());
+  const history=finished(apply(old,action()));
+  if(variant==='incomplete')history.finishedAt=null;
+  if(variant==='foreign')previous.ownerId='another';
+  if(variant==='malformed')previous.key='broken';
+  if(variant==='manual')Object.assign(current.items[0].results[1],{weight:96.375,weightSource:'manual'});
+  const edit=prepareQueuedSet('owner',current,action(0,{weight:100,actualRpe:9,targetRpe:8,autoNextLoad:true,step:0}));
+  const repeat=prepareQueuedSet('owner',current,action(0,{occurrenceId:'extra',weight:100,actualRpe:8,targetRpe:8}),[edit]);
+  previous.createdAt=edit.createdAt+1;
+  repeat.createdAt=edit.createdAt+2;
+  const entries=[repeat,previous,edit],writes=[];
+  const preview=queuedLoadStep('owner',current,entries,edit);
+  let server=current;
+  const replay=rows=>reconcileWorkoutQueue('owner',server,[history],rows,async p=>{
+   writes.push([p.id,p.setIndex,p.autoNextLoad]);
+   const saved=structuredClone(apply(server,p));
+   const change=automaticLoadAfterEdit(server,server.items[0],saved.items,saved.items[0],p.setIndex,p);
+   if(change)Object.assign(saved.items[0].results[change.index],{weight:change.weight,weightSource:'automatic'});
+   server=saved;
+   if(variant==='lost reply')throw Error('offline');
+   return saved;
+  },async q=>variant!=='failed cleanup'||q.key!==repeat.key);
+  let result=await replay(entries);
+  if(variant==='lost reply'){
+   assert.deepEqual(result.remaining,[edit]);
+   result=await replay(structuredClone(result.remaining));
+  }
+  if(variant==='confirmed')assert.deepEqual(result.acknowledged,[repeat,previous,edit]);
+  const adjust=['confirmed','incomplete','lost reply'].includes(variant);
+  const conflict=['incomplete','foreign','malformed'].includes(variant);
+  assert.equal(preview,adjust||variant==='failed cleanup'?0:null);
+  assert.deepEqual(writes,[[current.id,0,adjust]]);
+  assert.deepEqual(result.conflicts,conflict?[previous]:[]);
+  assert.deepEqual(result.remaining,conflict?[previous]:variant==='failed cleanup'?[repeat]:[]);
+  const exercise=result.session.items[0],next=exercise.results[1];
+  assert.deepEqual([exercise.targetRpe,exercise.results[0].actualRpe],[8,9]);
+  assert.deepEqual([next.weight,next.weightSource],variant==='manual'?[96.375,'manual']:[adjust?97.5:105,'automatic']);
+ });
+}
