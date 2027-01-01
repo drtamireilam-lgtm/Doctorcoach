@@ -519,7 +519,9 @@ export function useTraining() {
       if(check&&check.attempt.ownerId===rawFeed.ownerId&&check.prior!==previous&&
          historyFinish(rawFeed,check.prior)===false)throw unconfirmedWorkout();
       const prior=previous?.id===rawFeed.active?.id?previous:null;
-      if(rawFeed.active&&!hasActiveWorkout(rawFeed.active,prior))throw unconfirmedWorkout();
+      // Only explicit null confirms there is no active workout. A partial
+      // response must not retire the only in-memory copy of an unsaved edit.
+      if(rawFeed.active!==null&&!hasActiveWorkout(rawFeed.active,prior))throw unconfirmedWorkout();
       // A completed workout can retire the last offline copy. A second
       // response at the same revision cannot resolve an earlier conflict
       // by changing a report. Exclude only that receipt from replay and display.

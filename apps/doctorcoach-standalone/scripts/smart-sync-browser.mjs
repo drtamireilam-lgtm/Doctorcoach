@@ -1059,6 +1059,23 @@ try{
   assert.equal(await effortPage.evaluate(async()=> (await window.__drafts('client',window.__sync.feed.active.id))
    .find(d=>d.setIndex===1)?.fields.actualRpe),prefix?7:undefined);
   assert.equal(writes,before);
+  if(abortLock){
+   // A partial success followed by a good read must not restore the older 7.
+   await effortPage.route('**/api/training/bootstrap',async route=>{
+    const feed=await f.training.feed(client.userId);
+    delete feed.active;
+    await route.fulfill({json:{program,feed,logs:[],favorites:[]}});
+   },{times:1});
+   assert.equal(await effortPage.evaluate(()=>window.__sync.refresh()),false);
+   await effortPage.waitForFunction(()=>window.__sync.auth==='error'&&!window.__sync.busy);
+   assert.ok(await effortPage.evaluate(()=>window.__sync.refresh()));
+   await ready();
+   await nextRow.locator('[data-unstored-draft]').waitFor({timeout:5000});
+   assert.equal(await input.inputValue(),'7.5');
+   assert.equal(await nextWeight.inputValue(),'105');
+   assert.equal(writes,before);
+   console.log('PASS: incomplete workout read preserved unsaved 7.5 RPE over stored 7 after retry.',language);
+  }
   if(!prefix){
    // The only copy of this effort is in the open form.
    await effortPage.locator('.finish-card .danger-text').click();

@@ -5508,3 +5508,46 @@ test('a started workout write keeps its lock beyond the acquisition deadline',as
  release.resolve('confirmed');
  assert.equal(await saving,'confirmed');
 });
+
+for(const split of [false,true])for(const active of [undefined,false,0,'',null]){
+ test('reconnect distinguishes an absent workout field from explicit null: '+JSON.stringify(active)+' split='+split,async t=>{
+  const s=await server(t),storage=device(),send=s.fetch;
+  let partial=false;
+  s.fetch=async(url,init)=>{
+   if(!partial||init.method!=='GET')return send(url,init);
+   if(split&&url==='/api/training/bootstrap')return Response.json({},{status:404});
+   const data=await (await send('/api/training/bootstrap',init)).json();
+   const {program,feed}=data;
+   feed.active=active;
+   const parts={'/api/program':program,'/api/training':feed,'/api/logs':{logs:data.logs},'/api/favorites':{favorites:data.favorites}};
+   return privateTrainingJson(feed.ownerId,split?parts[url]:data);
+  };
+  storage.rememberWorkoutDraft=async()=>{throw new DOMException('Device write interrupted','AbortError');};
+  const view=mount(s,storage);
+  assert.ok(await view().refresh());
+  assert.ok(await view().patch({...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5}));
+  const item=view().feed.active.items[0],base={...item.results[1],targetRpe:8};
+  assert.equal(base.weight,105);
+  s.state.offline=true;
+  await view().refresh();
+  const manual={...base,weight:96.375,weightSource:'manual',actualRpe:7.5};
+  assert.equal(await view().rememberSetDraft(item,1,manual,base),false);
+  s.state.offline=false;
+  partial=true;
+  const accepted=await view().refresh();
+  assert.deepEqual([s.state.writes,storage.records.size],[1,0]);
+  if(active===null){
+   assert.equal(accepted,true);
+   assert.equal(view().feed.active,null);
+   return;
+  }
+  partial=false;
+  assert.ok(await view().refresh());
+  const draft=view().recoverSetDraft(item,1);
+  assert.equal(draft?.fields.weight,96.375);
+  assert.equal(draft.fields.actualRpe,7.5);
+  assert.equal(view().isDraftUnstored(draft),true);
+  assert.equal(accepted,false);
+  assert.deepEqual([s.state.writes,storage.records.size],[1,0]);
+ });
+}
