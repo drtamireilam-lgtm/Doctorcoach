@@ -236,3 +236,15 @@ The reader compares a single labelled load or a complete validated set in its or
 - Ten synthetic cases failed on the parent. After the fix, 402 local set dictation, consultation dictation and sync checks passed, including display units, split results, timed sets, competing values and per-side pounds. The separate target 8 / actual 6 preview passed in isolation. The local checkout lacks the full platform database fixture dependencies. See draft #158 for full CI and build results.
 - The bilingual browser regression uses simulated speech. Check that 125 kg needs explicit review, that editing it back to 12.5 kg requires a fresh check and that neither review writes a set.
 - With no usable interim value or with direct keyboard dictation the comparison may be unavailable. Review the displayed numbers. Physical iPhone and Android microphones and live provider recognition remain open pending devices, dedicated test identities and a matching approved environment.
+
+## 1 January 2027 | A shifted decimal between two fractional weights
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/7afad28e480c4104962fff4e6b760a818c5f6f2c) on 330904dc, based on isolated LAB v190 (b21c4716).
+
+A simulated interim report of 1.25 kg, 8 reps at RPE 6 became 12.5 kg in the final transcript. Both reports parsed successfully. The normal review was available, but the additional decimal confirmation was missing because the revised weight was still fractional. The same issue occurred in reverse, including 102.5 kg becoming 10.25 kg. These are synthetic reproductions.
+
+The reader compares significant digits on different readings of a single weight in the same unit, before conversion. It retains the earlier fractional reading for comparison through a risky interim revision. Only the final words reach the editor. If the recognizer restores the original value before finishing, the extra check clears. A manual edit after a warning still requires reviewing the edited numbers.
+
+- All nine new tests failed on the parent. All 412 focused local tests passed on Node 24.24.0, including dictation, sync, a target 8 / actual 6 preview and preservation of a manually selected next load. Cases include Hebrew, English, decimal commas, spoken digits, field reordering, split results, timed sets and per-side pounds.
+- The mobile browser fixture checks 1.25 → 12.5 kg with simulated speech, explicit review, keyboard correction and no set write. Syntax passed locally. Playwright runs in CI, linked in draft #158.
+- This check needs a usable interim fractional weight. It cannot verify final-only speech or keyboard dictation. Physical microphones and live recognition remain open pending iPhone and Android devices, dedicated test identities and a matching approved environment. No deployment.
