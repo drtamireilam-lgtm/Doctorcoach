@@ -565,3 +565,19 @@ Run `node --test --test-name-pattern='a stalled workout write response' tests/sm
 - The Chromium scenario in `scripts/smart-sync-browser.mjs` exercises IndexedDB and a synthetic server. It simulates an online event and delayed JSON delivery, then expects one PATCH followed by one GET.
 
 Physical iPhone Safari and Android Chrome remain open. On a matching approved LAB build with test accounts, switch networks during save and finish, reopen history and compare set count, effort, load and manual selection. Neither those devices nor that deployment were available locally.
+
+## 1 January 2027 · Offline RPE correction after interrupted cleanup and a repeated set
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/16b120e7e3eee3acd0d567df6de6a9d91a37ee2a) on a8c1091a, based on isolated LAB v190 (b21c4716).
+
+With a target of 8, completing the third set at 100 kg × 8 and RPE 6 suggested 105 kg for set four. The server accepted a correction to set one but the device failed to remove its queue entry. While offline, changing the third RPE to 9 and saving set two unchanged left the suggestion at 105 kg after reconnect. The expected load in this fixture is 97.5 kg.
+
+The queue now keeps earlier server-confirmed entries in place and clears unchanged reports in the current revision before replaying edits. It checks key uniqueness across the queue and preserves write order. A conflicting earlier entry or failed cleanup still blocks automatic adjustment.
+
+Run `node --test --test-name-pattern='an unchanged set after an offline correction with an older receipt' tests/smart-sync-16-controller.test.mjs` in the standalone app.
+
+- Three of five cases failed on the parent. All five and 180 queue tests passed locally after the change with Node 24.24.0, simulated storage, HTTP and in-memory workout data.
+- The three successful recovery paths also passed extended finish and reopen checks. Reconnect and a lost reply each produced one correction and a 97.5 kg suggestion. A manual 96.375 kg remained manual. Each finished workout appeared once in history with actual RPE 9 on set three.
+- The two controls cover a changed receipt and a second cleanup failure. Both retain the unresolved entry for review.
+
+The repository controller suite uses a database fixture in CI. Device checks still require an approved build containing this change and physical iPhone and Android devices, which were unavailable here. Repeat with synthetic accounts, interrupt connectivity during save, and compare the reopened history and next load. No external provider was used.
