@@ -5313,3 +5313,53 @@ for(const variant of ['reconnect','lost reply','manual','changed receipt','faile
   assert.equal(s.state.writes-before,3);
  });
 }
+
+for(const split of [false,true])for(const missing of ['access','canStart','string flag','items','favorites','account switch']){
+ test('incomplete training read cannot release paused offline edits: '+missing+' split='+split,async t=>{
+  const s=await server(t),storage=device(),send=s.fetch;
+  let mode='initial';
+  s.fetch=async(url,init)=>{
+   if(mode==='initial'||init.method!=='GET')return send(url,init);
+   if(split&&url==='/api/training/bootstrap')return Response.json({},{status:404});
+   const data=await (await send('/api/training/bootstrap',init)).json();
+   const {program,feed}=data;
+   if(mode==='paused')program.access.canStart=false;
+   else if(missing==='access')delete program.access;
+   else if(missing==='canStart')delete program.access.canStart;
+   else if(missing==='string flag')program.access.canStart='false';
+   else if(missing==='items')delete program.items;
+   else if(missing==='favorites')data.favorites={};
+   else {feed.ownerId='another synthetic owner';feed.active=null;delete program.access;}
+   const parts={'/api/program':program,'/api/training':feed,'/api/logs':{logs:data.logs},'/api/favorites':{favorites:data.favorites}};
+   return privateTrainingJson(feed.ownerId,split?parts[url]:data);
+  };
+  const view=mount(s,storage);
+  assert.ok(await view().refresh());
+  s.state.offline=true;
+  await view().refresh();
+  assert.ok(await view().patch({...action(0,96.375),actualRpe:6}));
+  const pending=[...storage.records.values()];
+  assert.equal(pending.length,1);
+  s.state.offline=false;
+  mode='paused';
+  assert.ok(await view().refresh());
+  assert.equal(view().workoutAccessPaused,true);
+  mode='incomplete';
+  const ok=await view().refresh();
+  assert.equal(s.state.writes,0);
+  assert.deepEqual([...storage.records.values()],pending);
+  assert.equal(ok,false);
+  if(missing==='account switch'){
+   assert.equal(view().feed.active,null);
+   assert.equal(view().queuedSets.length,0);
+  }else{
+   assert.equal(view().workoutAccessPaused,true);
+   assert.equal(await view().patch(action(1,60)),null);
+  }
+  mode='initial';
+  assert.ok(await view().refresh());
+  assert.deepEqual([s.state.writes,storage.records.size],[1,0]);
+  const row=view().feed.active.items[0].results[0];
+  assert.deepEqual([row.weight,row.weightSource,row.actualRpe],[96.375,'manual',6]);
+ });
+}

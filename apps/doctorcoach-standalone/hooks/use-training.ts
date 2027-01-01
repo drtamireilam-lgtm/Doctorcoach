@@ -506,6 +506,11 @@ export function useTraining() {
       const {program:p,feed:rawFeed,logs,favorites:loadedFavorites}=bootstrap;
       identityChecked=true;
       if(currentServer.current.ownerId&&currentServer.current.ownerId!==rawFeed.ownerId)clearAccount();
+      // Clear a changed owner first. An incomplete read must never lift a
+      // workout pause or consume queued edits before the workspace can load.
+      if(typeof p?.access?.canStart!=='boolean'||!Array.isArray(p.items)||!Array.isArray(loadedFavorites)){
+        throw unconfirmedWorkout();
+      }
       const closedWorkouts=indexWorkoutHistory(rawFeed.active,rawFeed.history);
       if(!closedWorkouts)throw unconfirmedWorkout();
       const previous=known.ownerId===rawFeed.ownerId?known.session:null;

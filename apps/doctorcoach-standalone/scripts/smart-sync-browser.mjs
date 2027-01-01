@@ -162,7 +162,7 @@ try{
  await reload.route('**/api/training/bootstrap',async route=>route.fulfill({json:{
   program:{...program,access:{...program.access,canStart:false,canBuild:false}},
   feed:await f.training.feed(client.userId),logs:[],favorites:[]
- }}),{times:1});
+ }}),{times:2});
  await reload.goto(origin+'/?lang='+language);
  await reload.waitForFunction(()=>window.__sync?.workoutAccessPaused&&!window.__sync.busy);
  assert.equal(writes,0);
@@ -170,6 +170,20 @@ try{
  assert.match(await reload.locator('.workout-summary').innerText(),/0\s*\/\s*3/);
  assert.equal(await reload.locator('.dc-workout-sync-entry').count(),2);
  assert.equal(await reload.evaluate(async()=>(await window.__cache.queuedWorkoutSets('client')).length),2);
+ // The first recheck returns a successful response without an access decision.
+ await reload.route('**/api/training/bootstrap',async route=>route.fulfill({json:{
+  program:{...program,access:undefined},feed:await f.training.feed(client.userId),logs:[],favorites:[]
+ }}),{times:1});
+ await reload.locator('[data-access-paused]').getByRole('button',{name:language==='he'?'בדיקת גישה מחדש':'Recheck access'}).click();
+ await reload.waitForFunction(()=>window.__sync.auth==='error'&&!window.__sync.busy);
+ assert.equal(await reload.evaluate(()=>window.__sync.workoutAccessPaused),true);
+ assert.equal(await reload.locator('.set-save').count(),0);
+ assert.equal(await reload.evaluate(async()=>(await window.__cache.queuedWorkoutSets('client')).length),2);
+ assert.equal(writes,0);
+ console.log('PASS: incomplete access recheck kept both paused sets in IndexedDB without replay.',language);
+ // A complete read still shows the pause until access is restored.
+ assert.ok(await reload.evaluate(()=>window.__sync.refresh()));
+ await reload.waitForFunction(()=>window.__sync.auth==='ready'&&window.__sync.workoutAccessPaused&&!window.__sync.busy);
  // On recheck access is restored, then the cookie switches before the first queued PATCH.
  // Simulate a network stall after the sign-out status has already arrived.
  holdSignOut=true;
