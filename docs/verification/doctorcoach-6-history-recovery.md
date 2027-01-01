@@ -650,3 +650,15 @@ The controller now checks a completed live workout against the same account's pr
 - 278 focused local tests passed using an in-memory controller fixture and queue tests. Eleven new scenarios include a partial history response, owner change, unrelated active workout and valid receipts. The partial response initially blocked refresh and now excludes only the affected workout.
 - The Chromium regression injects an IndexedDB correction after reading the completed workout. Check that the conflicting revision cannot clear the device record, and that removing the synthetic fixture and reading the consistent row restores 82.125 kg without an extra server write. See draft #158 for build and CI results.
 - Real iPhone and Android recovery remains open pending physical devices and an approved matching environment. No live accounts or deployments were used in this reproduction.
+
+## 2 January 2027 · Retrying a history correction after a refresh
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/52eb287c0234c59dac94aa3b6fe29c0ed156fadf) on 5b18c510. Isolated LAB v190 (b21c4716) includes #140.
+
+After a lost response, an editor can retain its original request while a refresh shows a later correction. A synthetic retry response containing the old weight under the newer revision replaced the displayed 105 kg with 102.375 kg. A conflicting next-day check-in could likewise replace an RPE, manual weight origin or recorded pain score. This was reproduced in client state by injecting contradictory responses. We did not observe corruption in a real database.
+
+The controller compares correction and check-in replies with the current history or retained disputed row for that workout. Equal revisions must agree on the summary, follow-up and set reports. An identical retry can still confirm success. A valid newer revision can still include other corrections. If the record has aged out, the remembered version alone cannot verify the contents of an equal revision.
+
+- Ten synthetic cases failed on the parent. The fix passed all 16 new cases and 294 focused tests in total on Node 24.24.0, using a local controller harness with simulated storage and HTTP responses. The cases include both a captured callback and an editor using the refreshed controller.
+- The mobile browser fixture uses a disposable database. Lose a 104 kg correction response, correct to 106 kg on another simulated device, refresh, then inject 104 kg at that same revision on retry. The editor must retain 104 kg for review, history must keep 106 kg and the retry must add no revision. The script passed syntax checking. Playwright and the full database suite run in CI, linked on draft #158.
+- Physical iPhone and Android recovery remains unverified without test devices and a matching approved LAB deployment. No real user data or external services were used in the scenario.
