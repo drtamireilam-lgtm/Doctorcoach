@@ -299,3 +299,14 @@ With the legacy connection UI enabled in a synthetic fixture, an expired session
 - All 12 denial cases in Hebrew and English failed on the parent. Two more cases caught the typed address left in the hidden email field in the first fix. All 608 account UI tests passed locally on Node 24.24.0 with `node --test tests/standalone-account-ui.test.mjs`.
 - The Chromium fixture simulates a 403 after explicit confirmation at 390 × 844. It checks cleared addresses and consent, one submission, no extra session read and a blank form. The script passed syntax checking. Playwright is unavailable locally. See draft #158 for CI results.
 - Isolated LAB disables the legacy bridge. Physical iPhone and Android, real account connection and provider behavior require devices, dedicated test identities and a matching approved environment. No bridge setting or real account was changed.
+
+## 1 January 2027 · Mobile recovery after account access is denied
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/149b04d0a9fc15330b4d632679bb422e308717f7) on fbc286c4, based on isolated LAB v190 (b21c4716).
+
+The gateway can return HTTP 403 when enrollment closes or verified identity details are unavailable. With synthetic replies, verification showed a wrong-code message even though the code could already have been consumed. Registration left the account panel visible. After a lost registration response, a denied status check offered the same check indefinitely with no way back to email entry.
+
+- A definitive denial during verification, registration, connection startup or a related account check now offers a local return to blank sign-in in Hebrew and English. It clears the address, code, consent and pending action. It neither revokes the browser session nor repeats the submission. A denied status read cannot tell us whether the earlier write completed. Transient errors retain the scoped check.
+- All 14 new cases failed on the parent. All 622 tests passed locally with Node 24.24.0 and `node --test tests/standalone-account-ui.test.mjs`. They cover direct denials, interrupted responses and panel reload. The connection cases simulate a legacy bridge unavailable in isolated LAB.
+- `node --check scripts/oauth-browser-smoke.mjs` passed. The 390 × 844 Chromium fixture now includes registration denial, a single submission, cleared consent and a return to blank email entry. Playwright is unavailable locally. See draft #158 for hosted checks.
+- No physical devices or dedicated external provider sessions were available. Signed-in acceptance requires a matching approved LAB deployment. No real account, access setting or deployment changed.
