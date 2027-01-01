@@ -461,6 +461,57 @@ try{
   await page.unroute('**/auth/send');
  }
  checks.push('stalled Google and Apple responses release email entry without repeating sign-in');
+ // Pause JSON delivery after the browser has processed synthetic response
+ // headers. A second session owns the tab by the time the user checks.
+ for(const lang of ['he','en']){
+  const login=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  login.on('pageerror',e=>errors.push(e.message));
+  const requests=[],email='mobile@example.test',resumeId='b'.repeat(64);
+  await login.clock.install();
+  await login.route('**/auth/send',route=>{
+   requests.push('send');
+   return route.fulfill({json:{sent:true,resumeId,challengeContext:'mobile'}});
+  });
+  await login.route('**/auth/verify',route=>{
+   requests.push('verify');
+   return route.fulfill({headers:{'Set-Cookie':'fixture=received; Path=/; HttpOnly'},json:{authenticated:true,linked:true}});
+  });
+  await login.goto(origin+'/auth/signin?lang='+lang);
+  await login.locator('[name=email]').fill(email);
+  await login.locator('#send-code').click();
+  await login.locator('[name=code]').fill('012345');
+  await login.evaluate(()=>{
+   const read=Response.prototype.json;
+   Response.prototype.json=async function(){
+    const body=await read.call(this);
+    if(new URL(this.url).pathname!=='/auth/verify')return body;
+    return new Promise(resolve=>{window.finishVerification=()=>resolve(body);});
+   };
+  });
+  await login.locator('#code-form button').first().click();
+  await login.waitForFunction(()=>typeof window.finishVerification==='function',null,{timeout:5000});
+  assert.ok((await login.context().cookies(origin)).some(c=>c.name==='fixture'&&c.value==='received'));
+  await login.clock.fastForward(31000);
+  await login.locator('#retry-signin:enabled').waitFor({timeout:3000});
+  assert.deepEqual(requests,['send','verify']);
+  await login.route('**/auth/pending',route=>{
+   requests.push(route.request().postDataJSON());
+   return route.fulfill({json:{pending:false}});
+  });
+  await login.route('**/auth/status',route=>{
+   requests.push('status');
+   return route.fulfill({json:{authenticated:true,linked:true,email:'other@example.test'}});
+  });
+  await login.locator('#retry-signin').click();
+  await login.locator('#return-signin:enabled').waitFor({timeout:3000});
+  await login.evaluate(()=>window.finishVerification());
+  await login.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve())));
+  assert.equal(new URL(login.url()).pathname,'/auth/signin');
+  assert.match(await login.locator('#message').textContent(),lang==='he'?/החשבון המחובר השתנה/:/account changed/);
+  assert.deepEqual(requests,['send','verify',{resumeId,email},'status']);
+  await login.close();
+ }
+ checks.push('HE/EN mobile verification timeout after cookie headers allows a manual check and ignores late success');
  // Hold a successful registration body past the mobile deadline, then
  // switch sessions before the user checks the result. No real enrollment.
  for(const lang of ['he','en']){

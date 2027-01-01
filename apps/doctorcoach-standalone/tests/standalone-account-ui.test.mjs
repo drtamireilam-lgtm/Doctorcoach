@@ -2761,7 +2761,11 @@ test('mobile sign-in read deadline does not release a pending cookie write',asyn
  await page.event('email-form','submit');
  finish();await flush();
  assert.equal(page.calls.filter(([p])=>p==='/auth/send').length,1);
- assert.equal(page.nodes.get('code-form').hidden,false);
+ // The headers have finally arrived. The expired response must not
+ // supply a challenge. Let the user check the pending request instead.
+ assert.equal(page.nodes.get('code-form').hidden,true);
+ assert.equal(page.nodes.get('retry-signin').hidden,false);
+ assert.equal(page.nodes.get('retry-signin').disabled,false);
  assert.equal(timers.size,0);
 });
 
@@ -3156,5 +3160,81 @@ for(const english of [false,true])for(const stage of ['fetch','body'])for(const 
   assert.deepEqual(events,result==='saved'?['session-changed']:[]);
   assert.deepEqual(page.redirects,result==='saved'?['/#program']:[]);
   assert.equal(timers.size,0);
+ });
+}
+
+for(const english of [false,true])for(const action of ['send','verify','provider','logout','start','inspect']){
+ test('mobile sign-in ignores a stalled response body after headers '+action+' '+(english?'EN':'HE'),async()=>{
+  const timers=new Map(),events=[],email='new@example.test',resumeId='b'.repeat(64);
+  const globals={
+   setTimeout(fn,ms){timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);},
+   BroadcastChannel:class{postMessage(data){events.push(data);}close(){}}
+  };
+  const path={send:'/auth/send',verify:'/auth/verify',provider:'/auth/oauth/start',logout:'/auth/logout',start:'/auth/link/start',inspect:'/auth/link/inspect'}[action];
+  const linking=action==='start'||action==='inspect';
+  const responses={
+   '/auth/providers':{google:true,apple:true},
+   '/auth/status':linking?{authenticated:true,linked:false,email,registrationContext:'current',linkingReady:true}:{status:401},
+   '/auth/send':{sent:true,resumeId,challengeContext:'own'}
+  };
+  let finish,signal;
+  responses[path]=init=>{
+   signal=init.signal;
+   return {ok:true,json:()=>new Promise(resolve=>{
+    finish=()=>resolve({
+     send:{sent:true,resumeId,challengeContext:'late'},verify:{authenticated:true,linked:true},
+     provider:{url:'https://provider.example.test/'},logout:{signedOut:true},
+     start:{handoffUrl:'https://old.example.test/connect#request=synthetic'},
+     inspect:{existingEmail:'old@example.test',signInEmail:email}
+    }[action]);
+   })};
+  };
+  const f=await ui({english,globals,responses,signout:action==='logout',isolatedStaging:!linking,incoming:action==='inspect'?'proof':''});
+  const node=id=>f.nodes.get(id);
+  if(action==='send'||action==='verify')await f.event('email-form','submit');
+  if(action==='verify'){
+   node('code-form').fields.code.value='012345';
+   await f.event('code-form','submit');
+  }
+  if(action==='provider')await f.event('oauth-google');
+  if(action==='logout'||action==='start')await f.event(action);
+  const control=node(action==='logout'?'logout':linking?'start':'send-code');
+  assert.equal(typeof finish,'function');
+  assert.equal(control.disabled,true);
+  assert.equal(timers.size,1);
+  const [[expire,ms]]=timers;
+  assert.equal(ms,action==='provider'?15000:['send','verify'].includes(action)?30000:20000);
+  const count=f.calls.length;
+  expire();await flush();
+  assert.equal(signal.aborted,true);
+  assert.equal(control.disabled,false);
+  assert.equal(timers.size,0);
+  assert.equal(f.calls.length,count);
+  if(action==='verify'||action==='send'){
+   assert.equal(node('retry-signin').hidden,false);
+   responses['/auth/pending']=action==='verify'?{pending:false}:{pending:true,email,resumeId,challengeContext:'current',resendAt:0};
+   responses['/auth/status']={authenticated:true,linked:true,email:'other@example.test'};
+   await f.event('retry-signin');
+   assert.deepEqual(f.calls.slice(count),action==='verify'?
+    [['/auth/pending',{resumeId,email}],['/auth/status',{}]]:[['/auth/pending',{email}]]);
+  }else assert.ok(node(action==='provider'?'oauth-status':'message').textContent);
+  const checked=f.calls.length;
+  finish();await flush();
+  assert.equal(f.calls.length,checked);
+  assert.equal(f.calls.filter(([p])=>p===path).length,1);
+  assert.deepEqual(f.redirects,[]);
+  assert.deepEqual(events,[]);
+  if(action==='verify')assert.equal(node('return-signin').hidden,false);
+  if(action==='inspect'){
+   assert.equal(node('review').hidden,true);
+   assert.equal(node('existing-email').textContent,'');
+  }
+  if(action==='send'){
+   assert.equal(node('code-form').hidden,false);
+   responses['/auth/verify']={status:401};
+   node('code-form').fields.code.value='012345';
+   await f.event('code-form','submit');
+   assert.deepEqual(f.calls.at(-1),['/auth/verify',{code:'012345',challengeContext:'current'}]);
+  }
  });
 }

@@ -251,28 +251,29 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  // Release its locks normally, but never start another request or render
  // a late response in that document.
  let retired=false;
- async function call(path,body,signal){
-  // A mobile fetch or body reader can settle after abort. Registration
-  // writes no cookie and has a session-bound status check for uncertain
-  // outcomes. Ignore late receipts without replaying the enrollment.
-  // Cookie writes stay locked until the underlying request settles.
-  if(!signal||!['/auth/status','/auth/pending','/auth/providers','/auth/register'].includes(path)){
-   return requestJSON(path,body,signal);
-  }
+ async function untilAbort(signal,read){
+  if(!signal)return read();
   if(signal.aborted)throw Error();
   let cancel;
   const cancelled=new Promise((_,reject)=>{
    cancel=()=>reject(Error());
    signal.addEventListener('abort',cancel,{once:true});
   });
-  try{return await Promise.race([requestJSON(path,body,signal),cancelled]);}
+  try{return await Promise.race([read(),cancelled]);}
   finally{signal.removeEventListener('abort',cancel);}
  }
- async function requestJSON(path,body,signal){
+ async function call(path,body,signal){
   if(retired)throw Error();
-  const r=await fetch(path,{signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});if(!r.ok){const e=new Error('request failed');e.status=r.status;e.path=path;throw e;}
-  const result=await r.json();
-  if(retired)throw Error();
+  const request=()=>fetch(path,{signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});
+  // Only these routes return no cookies. Registration has a scoped
+  // status check for uncertain outcomes and is never replayed here.
+  const noCookie=['/auth/status','/auth/pending','/auth/providers','/auth/register','/auth/link/start','/auth/link/inspect'].includes(path);
+  const r=noCookie?await untilAbort(signal,request):await request();
+  if(!r.ok){const e=new Error('request failed');e.status=r.status;e.path=path;throw e;}
+  // Keep the cookie lock through response headers. A stalled body
+  // reader can ignore abort, but cannot apply a later Set-Cookie.
+  const result=await untilAbort(signal,()=>r.json());
+  if(retired||signal?.aborted)throw Error();
   return result;
  }
  // Measure the server's remaining delay on this page's monotonic clock.
