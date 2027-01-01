@@ -5254,3 +5254,62 @@ for(const order of ['before','after'])for(const variant of ['reconnect','lost re
   else assert.deepEqual([next.weight,next.weightSource],variant==='manual'?[96.375,'manual']:[97.5,'automatic']);
  });
 }
+
+for(const variant of ['reconnect','lost reply','manual','changed receipt','failed cleanup']){
+ test('an unchanged set after an offline correction with an older receipt · '+variant,async t=>{
+  const s=await server(t,8,undefined,4),storage=device(),remove=storage.acknowledgeQueuedSet;
+  let retain=false;
+  storage.acknowledgeQueuedSet=async q=>{
+   if(retain)throw Error('interrupted local cleanup');
+   if(variant==='failed cleanup'&&q.setIndex===0&&q.desired.actualRpe===7.5)return false;
+   return remove(q);
+  };
+  const view=mount(s,storage);
+  assert.ok(await view().refresh());
+  const repeat=action(1,100),easy={...action(2,100),actualRpe:6,autoNextLoad:true,step:0};
+  for(const entry of [action(0,100),repeat,easy])assert.ok(await view().patch(entry));
+  assert.equal(view().feed.active.items[0].results[3].weight,105);
+  if(variant==='manual')assert.ok(await view().patch({...action(3,96.375),done:false,actualRpe:null}));
+  retain=true;
+  assert.ok(await view().patch({...action(0,100),actualRpe:7.5}));
+  assert.equal(storage.records.size,1);
+  const before=s.state.writes;
+  s.state.offline=true;
+  await view().refresh();
+  assert.ok(await view().patch({...easy,actualRpe:9}));
+  assert.ok(await view().patch(repeat));
+  const entries=[...storage.records.values()];
+  assert.equal(entries.length,3);
+  const [receipt,edit]=entries;
+  if(variant==='changed receipt')receipt.desired.actualRpe=8;
+  const preview=domain.queuedLoadStep(client.userId,view().feed.active,entries,edit);
+  retain=false;
+  s.state.offline=false;
+  if(variant==='lost reply'){
+   s.state.loseResponse=true;
+   await mount(s,storage)().refresh();
+   assert.deepEqual([...storage.records.keys()],[edit.key]);
+  }
+  const resumed=mount(s,storage);
+  await resumed().refresh();
+  const active=resumed().feed.active,bench=active.items[0],next=bench.results[3];
+  assert.deepEqual([s.state.writes-before,active.completedSets],[1,3]);
+  assert.deepEqual([bench.targetRpe,...bench.results.slice(0,3).map(row=>row.actualRpe)],[8,7.5,7,9]);
+  const held=variant==='failed cleanup'||variant==='changed receipt';
+  assert.deepEqual([...storage.records.keys()],held?[receipt.key]:[]);
+  assert.deepEqual([next.weight,next.weightSource],variant==='manual'?[96.375,'manual']:[held?105:97.5,'automatic']);
+  assert.equal(preview,variant==='manual'||variant==='changed receipt'?null:0);
+  if(held)return;
+  assert.ok(await resumed().patch({...action(3,next.weight),weightSource:next.weightSource,actualRpe:8}));
+  assert.equal((await resumed().patch({action:'finish',after:0})).status,'completed');
+  const reopened=mount(s,storage);
+  assert.ok(await reopened().refresh());
+  const feed=reopened().feed;
+  assert.equal(feed.active,null);
+  assert.equal(feed.history.length,1);
+  const completed=feed.history[0],rows=completed.items[0].results;
+  assert.deepEqual([completed.id,completed.completedSets,rows[2].actualRpe],[active.id,4,9]);
+  assert.deepEqual([rows[3].weight,rows[3].weightSource,rows[3].actualRpe],[next.weight,next.weightSource,8]);
+  assert.equal(s.state.writes-before,3);
+ });
+}

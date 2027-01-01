@@ -455,14 +455,16 @@ function confirmedLoadPrefix(owner:string,session:TrainingSession,entries:Queued
 }
 // An exact repeat can also follow a correction or sit between writes.
 // Retire these reports first so failed device cleanup still blocks a load
-// adjustment. Keep write order and leave mixed revisions and conflicts alone.
+// adjustment. Leave any older confirmed prefix in place. Only reorder
+// the current revision, never a conflict or an unconfirmed older write.
 function confirmedReportsFirst(owner:string,session:TrainingSession,ordered:QueuedSet[]){
  if(!ordered.some((q,i)=>i>0&&unchangedReport(q)))return ordered;
- const repeats:QueuedSet[]=[],pending:QueuedSet[]=[];
- const seen=new Set<string>();
- for(const q of ordered){
-  if(q.baseVersion!==session.version||q.sessionId!==session.id||seen.has(q.key))return ordered;
-  seen.add(q.key);
+ const start=ordered.findIndex(q=>q.baseVersion===session.version);
+ // Also checks key uniqueness across the whole queue, even at start 0.
+ if(start<0||!confirmedLoadPrefix(owner,session,ordered,start))return ordered;
+ const repeats=ordered.slice(0,start),pending:QueuedSet[]=[];
+ for(const q of ordered.slice(start)){
+  if(q.baseVersion!==session.version||q.sessionId!==session.id)return ordered;
   const match=matchQueuedSet(q,owner,session);
   if(match==='pending')pending.push(q);
   else if(match==='acknowledged'&&unchangedReport(q))repeats.push(q);
