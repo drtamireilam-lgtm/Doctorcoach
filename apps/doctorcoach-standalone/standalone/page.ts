@@ -122,7 +122,8 @@ const cookieLock=`function changeLease(db,owner){
 // issuing the same-origin request, with no external assets or referrers.
 export function oauthCompletion(context:string,target:string,english:boolean){
  const nonce=crypto.randomUUID(),lang=english?'en':'he';
- const failure='/auth/signin?lang='+lang+'&return_to='+encodeURIComponent(target)+'&oauth_error=failed';
+ const signIn='/auth/signin?lang='+lang+'&return_to='+encodeURIComponent(target);
+ const failure=signIn+'&oauth_error=failed';
  const html=`<!doctype html><html lang="${lang}" dir="${english?'ltr':'rtl'}"><head><meta charset="utf-8">
  <meta name="viewport" content="width=device-width, initial-scale=1">
  <title>DoctorCoach</title></head><body>
@@ -132,12 +133,23 @@ export function oauthCompletion(context:string,target:string,english:boolean){
  ${sessionNotifier}
  ${cookieLock}
  ${abortableRead}
+ // A restored callback must never exchange an old grant or open a
+ // different session. Leave newer email and provider markers alone.
+ let retired=false;
+ const controller=new AbortController();
+ globalThis.addEventListener?.('pagehide',()=>{
+  retired=true;
+  controller.abort();
+ });
+ globalThis.addEventListener?.('pageshow',event=>{
+  if(event.persisted&&retired)location.replace(location.origin+${JSON.stringify(signIn+'&fresh=1&entry=1')});
+ });
  (async()=>{
   const context=${JSON.stringify(context)};
   const code=new URLSearchParams(location.search).get('code');
   history.replaceState(null,'',location.pathname);
   await withCookieLock(async release=>{
-   const controller=new AbortController();
+   if(retired)return;
    const timer=setTimeout(()=>controller.abort(),30000);
    try{
     const response=await fetch('/auth/oauth/complete',{
@@ -154,10 +166,10 @@ export function oauthCompletion(context:string,target:string,english:boolean){
     try{sessionStorage.removeItem('${oauthLanguageKey}');}catch{/* Optional preference. */}
     notifySessionChange('${sessionChangedSignal}');
     await release?.();
-    location.replace(location.origin+destination);
+    if(!retired)location.replace(location.origin+destination);
    }finally{clearTimeout(timer);}
   },()=>{throw Error();});
- })().catch(()=>location.replace(location.origin+${JSON.stringify(failure)}));
+ })().catch(()=>{if(!retired)location.replace(location.origin+${JSON.stringify(failure)});});
  </script></body></html>`;
  return new Response(html,{headers:{
   'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer',

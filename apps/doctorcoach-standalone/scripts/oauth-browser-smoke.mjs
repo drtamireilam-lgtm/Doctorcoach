@@ -463,7 +463,7 @@ try{
  checks.push('stalled Google and Apple responses release email entry without repeating sign-in');
  // Simulate a provider return whose body reader ignores cancellation.
  // A cookie may already have arrived. Never open an unrelated session.
- for(const lang of ['he','en']){
+ for(const lang of ['he','en'])for(const back of [false,true]){
   const callback=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   callback.on('pageerror',e=>errors.push(e.message));
   const requests=[];
@@ -495,9 +495,26 @@ try{
   await callback.goto(origin+'/auth/oauth/callback?code=synthetic');
   await callback.waitForFunction(()=>window.waitingForResult,null,{timeout:5000});
   assert.equal(callback.url(),origin+'/auth/oauth/callback');
-  await callback.clock.fastForward(31000);
+  if(back){
+   await callback.route('**/auth/pending',route=>{
+    requests.push('pending');
+    return route.fulfill({json:{pending:false}});
+   });
+   await callback.evaluate(()=>{
+    window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+    sessionStorage.setItem('dc-email-resume-v1','b'.repeat(64));
+    sessionStorage.setItem('dc-oauth-language-v1','en');
+    window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+   });
+  }else await callback.clock.fastForward(31000);
   await callback.waitForURL(url=>url.pathname==='/auth/signin',{timeout:5000});
-  await callback.locator('#message').filter({hasText:lang==='he'?'הכניסה דרך הספק לא הושלמה':'Social sign-in could not be completed'}).waitFor({timeout:3000});
+  if(back){
+   await callback.locator('#email-form').waitFor({timeout:3000});
+   assert.equal(await callback.locator('html').getAttribute('lang'),lang);
+   assert.equal(await callback.locator('[name=email]').inputValue(),'');
+   assert.equal(await callback.evaluate(()=>sessionStorage.getItem('dc-email-resume-v1')),'b'.repeat(64));
+   assert.equal(await callback.evaluate(()=>sessionStorage.getItem('dc-oauth-language-v1')),'en');
+  }else await callback.locator('#message').filter({hasText:lang==='he'?'הכניסה דרך הספק לא הושלמה':'Social sign-in could not be completed'}).waitFor({timeout:3000});
   assert.deepEqual(requests,['complete']);
   await callback.locator('[name=email]').fill('test@example.test');
   await callback.locator('#send-code').click();
@@ -506,6 +523,7 @@ try{
   await callback.close();
  }
  checks.push('HE/EN mobile OAuth completion timeout releases email entry with no repeat exchange or shared session lookup');
+ checks.push('HE/EN mobile OAuth completion after simulated Back preserves newer sign-in markers and offers manual email entry');
  // Pause JSON delivery after the browser has processed synthetic response
  // headers. A second session owns the tab by the time the user checks.
  for(const lang of ['he','en']){

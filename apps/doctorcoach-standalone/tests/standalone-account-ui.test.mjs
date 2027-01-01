@@ -3294,3 +3294,65 @@ for(const lang of ['he','en'])for(const stage of ['body','headers','success']){
   assert.deepEqual(calls,[['/auth/oauth/complete',{context:'fixture',code:'synthetic'},'']]);
  });
 }
+
+for(const lang of ['he','en'])for(const stage of ['claim','headers','body','release']){
+ test('mobile OAuth completion leaves during '+stage+' '+lang,async()=>{
+  const html=await oauthCompletion('fixture','/#program',lang==='en').text();
+  const origin='https://test.local',events={},calls=[],redirects=[],signals=[],timers=new Set();
+  const location={origin,pathname:'/auth/oauth/callback',search:'?code=synthetic',replace(url){redirects.push(url);}};
+  let active,finish,signal,closed=false,language=lang;
+  new vm.Script(script(html)).runInNewContext({
+   URL,URLSearchParams,AbortController,location,crypto:globalThis.crypto,
+   addEventListener(name,fn){events[name]=fn;},
+   history:{replaceState(state,title,path){location.search=new URL(path,origin).search;}},
+   sessionStorage:{removeItem(){language=null;}},
+   BroadcastChannel:class{postMessage(data){signals.push(data);}close(){}},
+   setTimeout(fn){timers.add(fn);return fn;},clearTimeout(fn){timers.delete(fn);},
+   indexedDB:{open(){
+    const req={result:{version:1,close(){closed=true;},transaction(){
+     const read={result:active},store={get:()=>read,put(value){active=value;},delete(){active=undefined;}};
+     const tx={objectStore:()=>store};
+     queueMicrotask(()=>{
+      read.onsuccess();
+      if(stage===(read.result?'release':'claim'))finish=()=>tx.oncomplete();
+      else tx.oncomplete();
+     });
+     return tx;
+    }}};
+    queueMicrotask(()=>req.onsuccess());
+    return req;
+   }},
+   async fetch(path,init){
+    signal=init.signal;
+    calls.push(path);
+    if(stage==='headers')await new Promise(resolve=>{finish=resolve;});
+    return {ok:true,async json(){
+     if(stage==='body')await new Promise(resolve=>{finish=resolve;});
+     return {destination:'/#program'};
+    }};
+   }
+  });
+  await flush();
+  assert.equal(location.search,'');
+  assert.equal(typeof finish,'function');
+  assert.deepEqual(redirects,[]);
+  events.pagehide?.({persisted:true});
+  language='newer';
+  await flush();
+  if(stage==='headers')assert.equal(closed,false);
+  if(stage==='body')assert.equal(closed,true);
+  finish();await flush();
+  assert.deepEqual(calls,stage==='claim'?[]:['/auth/oauth/complete']);
+  assert.deepEqual(redirects,[]);
+  assert.equal(language,'newer');
+  assert.deepEqual(signals,stage==='release'?['session-changed']:[]);
+  if(stage==='headers'||stage==='body')assert.equal(signal.aborted,true);
+  assert.equal(active,undefined);
+  assert.equal(closed,true);
+  assert.equal(timers.size,0);
+  events.pageshow({persisted:true});
+  await flush();
+  assert.deepEqual(redirects,[origin+'/auth/signin?lang='+lang+'&return_to=%2F%23program&fresh=1&entry=1']);
+  assert.equal(calls.length,stage==='claim'?0:1);
+ });
+}
