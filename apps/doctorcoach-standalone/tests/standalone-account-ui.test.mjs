@@ -3537,3 +3537,72 @@ test('late Web Locks denial cannot use the storage fallback during an explicit r
  assert.equal(login.nodes.get('code-form').hidden,false);
  assert.equal(timers.size,0);
 });
+
+for(const english of [false,true])for(const stage of ['inspect','confirm'])for(const status of [401,403,412]){
+ test('mobile account link denial clears both identities and consent '+stage+' '+status+' '+(english?'EN':'HE'),async()=>{
+  const email='mobile@example.test',events=[];
+  const globals={BroadcastChannel:class{postMessage(data){events.push(data);}close(){}}};
+  const page=await ui({english,globals,incoming:'fixture-proof',responses:{
+   '/auth/status':{authenticated:true,linked:false,canRegister:true,email,linkingReady:true,
+    accountViewId:'a'.repeat(64),registrationContext:'original'},
+   '/auth/link/inspect':stage==='inspect'?{status}:{existingEmail:'old@example.test',signInEmail:email},
+   '/auth/link':{status}
+  }});
+  const node=id=>page.nodes.get(id),consent=node('link-form').fields.confirmed;
+  if(stage==='confirm'){
+   assert.equal(node('review').hidden,false);
+   assert.equal(node('destination-email').textContent,email);
+   consent.checked=true;
+   await page.event('link-form','submit');
+  }
+  assert.equal(node('account').hidden,true);
+  assert.equal(node('review').hidden,true);
+  for(const id of ['registration-email','existing-email','destination-email'])assert.equal(node(id).textContent,'');
+  assert.equal(consent.checked,false);
+  assert.equal(node('return-signin').hidden,false);
+  assert.equal(node('restart').hidden,true);
+  assert.equal(node('retry-signin').hidden,true);
+  const reason=status===401?(english?/session expired/:/תוקף הכניסה/):
+   status===403?(english?/request is invalid/:/בקשת החיבור/):(english?/account changed/:/החשבון המחובר השתנה/);
+  assert.match(node('message').textContent,reason);
+  assert.equal(page.calls.filter(([p])=>p==='/auth/link').length,stage==='confirm'?1:0);
+  assert.equal(page.calls.filter(([p])=>p==='/auth/status').length,1);
+  const count=page.calls.length;
+  consent.checked=true;
+  await page.event('link-form','submit');
+  node('new-form').fields.confirmed.checked=true;
+  await page.event('new-form','submit');
+  await page.event('return-signin');
+  assert.equal(node('email-form').hidden,false);
+  assert.equal(node('email-form').fields.email.value,'');
+  assert.equal(page.calls.length,count);
+  assert.deepEqual(page.redirects,[]);
+  assert.deepEqual(events,[]);
+ });
+}
+
+for(const english of [false,true])test('denied link after code entry retires the typed address '+(english?'EN':'HE'),async()=>{
+ const email='mobile@example.test';
+ const page=await ui({english,incoming:'fixture-proof',responses:{
+  '/auth/send':{sent:true,challengeContext:'current'},
+  '/auth/verify':{authenticated:true,linked:false,canRegister:true,email,registrationContext:'current',linkingReady:true},
+  '/auth/link/inspect':{existingEmail:'old@example.test',signInEmail:email},
+  '/auth/link':{status:403}
+ }});
+ const node=id=>page.nodes.get(id),address=node('email-form').fields.email;
+ address.value=email;
+ await page.event('email-form','submit');
+ node('code-form').fields.code.value='012345';
+ await page.event('code-form','submit');
+ assert.equal(node('review').hidden,false);
+ node('link-form').fields.confirmed.checked=true;
+ await page.event('link-form','submit');
+ assert.equal(node('return-signin').hidden,false);
+ assert.equal(address.value,'');
+ assert.equal(node('code-form').fields.code.value,'');
+ assert.equal(node('review').hidden,true);
+ const count=page.calls.length;
+ await page.event('return-signin');
+ assert.equal(node('email-form').hidden,false);
+ assert.equal(page.calls.length,count);
+});

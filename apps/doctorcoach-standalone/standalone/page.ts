@@ -358,6 +358,15 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   if(el('code-message'))el('code-message').textContent='';
   try{await fn();}catch(e){
    if(activeWork!==task)return;
+   // A link denial can arrive after this session expired or another tab
+   // signed in. Retire the review without reading or revoking that session.
+   if((e.path==='/auth/link/inspect'||e.path==='/auth/link')&&[401,403,412].includes(e.status)){
+    if(retired)return;
+    email=challengeMarker='';
+    emailForm.querySelector('[name=email]').value='';
+    offerFreshSignIn(e.status===401?labels.session:e.status===412?labels.mismatch:labels.proofError);
+    return;
+   }
    feedback(e.status===429?labels.limited:e.status===503?labels.unavailable:e.path?.includes('/auth/link')?labels.proofError:e.path==='/auth/verify'?labels.invalid:e.status===401?labels.session:labels.failed);
    if(e.path?.includes('/auth/link')||(e.status===401&&e.path!=='/auth/verify')){if(el('restart'))el('restart').hidden=false;}
   }finally{
