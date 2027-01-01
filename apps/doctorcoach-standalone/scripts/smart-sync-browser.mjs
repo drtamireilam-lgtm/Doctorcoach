@@ -995,8 +995,8 @@ try{
  await firstRow.locator('.set-save').click();
  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
  assert.equal(await nextWeight.inputValue(),'105');
- // Exercise both the first write and a correction over a stored prefix.
- for(const prefix of [false,true]){
+ // Interrupt the device transaction or the lock request before it starts.
+ for(const [prefix,abortLock] of [[false,false],[true,false],[true,true]]){
   const before=writes,input=nextRow.locator('.smart-set-fields input:not([type=range])').nth(3);
   await effortPage.evaluate(()=>window.__sync.notify(''));
   await effortPage.waitForFunction(()=>!window.__sync.notice);
@@ -1005,7 +1005,15 @@ try{
    await waitForDraft(effortPage,async()=> (await window.__drafts('client',window.__sync.feed.active.id))
     .some(d=>d.setIndex===1&&d.reviewActual&&d.fields.actualRpe===7));
   }
-  await effortPage.evaluate(()=>{
+  if(abortLock)await effortPage.evaluate(()=>{
+   const request=navigator.locks.request.bind(navigator.locks);
+   navigator.locks.request=(name,options,run)=>{
+    if(!name.startsWith('dc-workout-drafts:')||options.mode!=='shared')return request(name,options,run);
+    navigator.locks.request=request;
+    return Promise.reject(new DOMException('Draft lock interrupted','AbortError'));
+   };
+  });
+  else await effortPage.evaluate(()=>{
    const put=IDBObjectStore.prototype.put;
    IDBObjectStore.prototype.put=function(...args){
     const req=put.apply(this,args);
@@ -1050,7 +1058,7 @@ try{
   await nextRow.locator('[data-load-state="automatic"]').waitFor({timeout:5000});
   await waitForDraft(effortPage,async()=>!(await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1));
   assert.equal(writes,before);
-  console.log('PASS: reconnect kept unsaved 7.5 RPE under review',prefix?'over stored 7':'without prior draft',language);
+  console.log('PASS: reconnect kept unsaved 7.5 RPE under review',prefix?'over stored 7':'without prior draft',abortLock?'lock abort':'transaction abort',language);
  }
  // A phone can dismiss the keyboard while the private screen is covered.
  // In split view the input can blur first and the document can stay visible.

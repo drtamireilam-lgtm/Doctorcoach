@@ -924,24 +924,29 @@ export function useTraining() {
       if(draftPuts.current.get(record)===put)draftPuts.current.delete(record);
       resolvePut();
     };
+    let committed=false;
     const saving=withDraftLock<boolean|null>(record.sessionId,'shared',async()=>{
-      let stored:boolean;
-      try{
-        if(prior)await prior;
-        stored=await rememberWorkoutDraft(record,baseRevision());
-      }catch{
-        blockedBase.current.set(record,baseRevision());
-        setNotice('העריכה נשארה במסך אך לא נשמרה במכשיר. שמרו לשרת לפני יציאה.');
-        return null;
-      }
+      if(prior)await prior;
+      const stored=await rememberWorkoutDraft(record,baseRevision());
       if(!stored){draftChanged();return false;}
+      committed=true;
       blockedBase.current.delete(record);
       release();
       // Retire only the revision that reverted to the saved fields.
       return synced?forgetDraft(record):true;
-    },()=>{
-      blockedBase.current.set(record,baseRevision());
-      return otherTabBusy();
+    },otherTabBusy).catch(error=>{
+      // A failure after the put (including cleanup) cannot undo that put.
+      if(committed)throw error;
+      setNotice('העריכה נשארה במסך אך לא נשמרה במכשיר. שמרו לשרת לפני יציאה.');
+      return null;
+    }).then(async result=>{
+      // A busy or aborted lock can settle before the preceding keystroke.
+      // Keep this edit only over the revision that actually reached storage.
+      if(result===null){
+        if(prior)await prior;
+        blockedBase.current.set(record,baseRevision());
+      }
+      return result;
     });
     // A denied lock or an aborted put must also unblock the next edit.
     void saving.then(release,release);

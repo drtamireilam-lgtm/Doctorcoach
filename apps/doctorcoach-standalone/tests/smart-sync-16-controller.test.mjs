@@ -5363,3 +5363,66 @@ for(const split of [false,true])for(const missing of ['access','canStart','strin
   assert.deepEqual([row.weight,row.weightSource,row.actualRpe],[96.375,'manual',6]);
  });
 }
+
+for(const denial of ['abort','busy'])for(const previous of ['none','stored','pending','interrupted','other tab']){
+ test('reconnect after a failed manual load lock: '+denial+' after '+previous,{timeout:5000},async t=>{
+  const s=await server(t),storage=device(),started=Promise.withResolvers(),release=Promise.withResolvers();
+  let stored,deny=false;
+  const mock={locks:{async request(name,options,run){
+   if(deny&&name.startsWith('dc-workout-drafts:')&&options.mode==='shared'){
+    if(denial==='abort')throw new DOMException('Lock request interrupted','AbortError');
+    return run(null);
+   }
+   return run({name});
+  }}};
+  installWorkoutLocks(t,mock);
+  storage.loadWorkoutDrafts=async()=>stored?[structuredClone(stored)]:[];
+  storage.rememberWorkoutDraft=async(record,expected)=>{
+   if(record.fields.weight===96){
+    started.resolve();
+    await release.promise;
+    if(previous==='interrupted')throw new DOMException('Device write interrupted','AbortError');
+   }
+   if(stored&&stored.revision!==expected)return false;
+   stored=structuredClone(record);
+   return true;
+  };
+  storage.acknowledgeWorkoutDraft=async(key,revision)=>{
+   if(stored&&stored.revision!==revision)return false;
+   stored=undefined;
+   return true;
+  };
+  const view=mount(s,storage,{navigator:mock});
+  assert.ok(await view().refresh());
+  assert.ok(await view().patch({...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5}));
+  const item=view().feed.active.items[0],base={...item.results[1],targetRpe:8};
+  assert.equal(base.weight,105);
+  s.state.offline=true;
+  await view().refresh();
+  const edit=weight=>view().rememberSetDraft(item,1,{...base,weight,weightSource:'manual',actualRpe:7.5},base);
+  if(previous!=='none')assert.ok(await edit(97));
+  const pending=['pending','interrupted'].includes(previous)?edit(96):null;
+  if(pending)await started.promise;
+  deny=true;
+  const last=edit(96.375);
+  await new Promise(resolve=>setImmediate(resolve));
+  release.resolve();
+  if(pending)assert.equal(await pending,previous==='pending');
+  assert.equal(await last,false);
+  deny=false;
+  const foreign=previous==='other tab';
+  if(foreign)stored={...stored,revision:randomUUID(),fields:{...stored.fields,weight:88}};
+  s.state.offline=false;
+  assert.ok(await view().refresh());
+  const recovered=view().recoverSetDraft(item,1);
+  assert.equal(recovered?.fields.weight,foreign?88:96.375);
+  assert.equal(view().isDraftUnstored(recovered),!foreign);
+  assert.equal(stored?.fields.weight,foreign?88:previous==='none'?undefined:previous==='pending'?96:97);
+  assert.deepEqual([s.state.writes,storage.records.size],[1,0]);
+  if(foreign)return;
+  assert.ok(await view().patch({...action(1,96.375),actualRpe:7.5}));
+  const saved=view().feed.active.items[0].results[1];
+  assert.deepEqual([saved.weight,saved.weightSource,saved.actualRpe],[96.375,'manual',7.5]);
+  assert.deepEqual([s.state.writes,storage.records.size,stored],[2,0,undefined]);
+ });
+}
