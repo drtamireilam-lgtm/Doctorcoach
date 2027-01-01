@@ -551,3 +551,17 @@ Replay now orders the active workout's exact repeats within its existing queue p
 Three cases failed before the fix. Run `node --test --test-name-pattern='an interleaved history receipt' tests/smart-sync-16.test.mjs` for the seven new cases. All 336 checks in `node --test tests/{smart-sync-16,set-dictation}.test.mjs` passed locally on Node 24.24.0 with synthetic data. This exercises the queue and a simulated server.
 
 Isolated LAB v190 (b21c4716) predates the fix. On an approved matching build, use dedicated test accounts on physical iPhone and Android to repeat the sequence after a disconnect, finish and reopen history, and verify one saved workout. No such devices or matching deployment were available here.
+
+## 1 January 2027 · Stalled workout save after response headers
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/4a2681a6dc8c491ce5d048863615791467b210b5) on a6464030, based on isolated LAB v190 (b21c4716).
+
+A mobile JSON reader that ignored cancellation could leave the workout busy after the 15-second deadline. This blocked recovery even when the server already saved the set or completed the workout. The controller now stops waiting for the response body at the deadline. The write remains serialized until fetch settles, which can take longer if the transport ignores cancellation before returning headers.
+
+Run `node --test --test-name-pattern='a stalled workout write response' tests/smart-sync-16-controller.test.mjs` in the standalone app. All five cases failed on the parent and passed after the change in a local Node 24.24.0 harness using the hook with simulated HTTP, storage and an in-memory workout fixture. The repository suite uses its database fixture in CI.
+
+- A direct set, offline replay and delayed headers each retain the manual 96.375 kg at RPE 6. The next authenticated read retires the device record without a second write.
+- A lost completion resolves from a single matching history entry. A stalled 403 stays a review issue and does not trigger automatic offline replay.
+- The Chromium scenario in `scripts/smart-sync-browser.mjs` exercises IndexedDB and a synthetic server. It simulates an online event and delayed JSON delivery, then expects one PATCH followed by one GET.
+
+Physical iPhone Safari and Android Chrome remain open. On a matching approved LAB build with test accounts, switch networks during save and finish, reopen history and compare set count, effort, load and manual selection. Neither those devices nor that deployment were available locally.
