@@ -72,9 +72,9 @@ export function createSetRecognitionReader(options?:SetVoiceOptions){
    // Preserve the longer hypothesis through a shorter interim revision.
    // It is only evidence for a warning, never text for review or saving.
    let decimalRisk=lostDecimal(candidate,current);
-   const hasFraction=/[.,]\d|point|נקודה|half|חצי|½/u.test(v.partialText);
+   const hasFraction=/[.,]\d|point|נקודה|half|חצי|½/iu.test(v.partialText);
    if(fraction||hasFraction){
-    const mass=recognitionMass(current);
+    const mass=recognitionMass(current,options);
     if(fraction&&mass&&mass.unit===fraction.unit&&Number.isInteger(mass.value)){
      const joined=Number(String(fraction.value).replace('.',''));
      if(mass.value===joined||mass.value===Math.trunc(fraction.value))decimalRisk=true;

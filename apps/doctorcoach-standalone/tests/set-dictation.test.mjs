@@ -1572,3 +1572,59 @@ test('personal RPE correction changes the suggestion but preserves a manual next
  assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,96.375);
  assert.equal(item.targetRpe,8);
 });
+
+for(const [initial,final,options=opts] of [
+ ['weight twelve point five 8 reps RPE 6','125 kg 8 reps RPE 6'],
+ ['משקל 12 וחצי 8 חזרות RPE 6','125 קילו 8 חזרות RPE 6'],
+ ['I did 12.5 kg 8 reps RPE 6','weight 125 reps 8 RPE 6'],
+ ['12,5 קילו 8 חזרות RPE 6','משקל 125 חזרות 8 RPE 6'],
+ ['weight 12.5 reps 8 RPE 6','8 reps weight 125 RPE 6'],
+ ['load twelve and a half per side 8 reps RPE 6','125 lb per side 8 reps RPE 6',{...opts,displayUnit:'lb',perSide:true}],
+ ['משקל 12.5 30 שניות RPE 6','12 קילו 30 שניות RPE 6',{...opts,unit:'seconds'}],
+ ['WEIGHT TWELVE POINT FIVE 8 REPS RPE 6','125 kg 8 reps RPE 6']
+]){
+ test('reworded load with a display unit requires decimal review · '+initial,()=>{
+  const read=createSetRecognitionReader(options);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  const first=parseSetDictation(initial,options),last=parseSetDictation(final,options);
+  assert.ok(first.ok&&last.ok);
+  assert.notEqual(first.values.weight,last.values.weight);
+  assert.equal(send(initial,false).finalText,'');
+  send(final,false);
+  const result=send(final,true);
+  assert.equal(result.finalText,final);
+  assert.equal(result.decimalRisk,true);
+ });
+}
+
+for(const label of ['weight twelve point five','משקל 12 וחצי']){
+ test('isolated labelled load survives a split final · '+label,()=>{
+  const read=createSetRecognitionReader(opts);
+  const chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+  read({resultIndex:0,results:[chunk(label,false)]});
+  const prefix=chunk('125',true);
+  read({resultIndex:0,results:[prefix]});
+  const result=read({resultIndex:1,results:[prefix,chunk('kg 8 reps RPE 6',true)]});
+  assert.equal(result.finalText,'kg 8 reps RPE 6');
+  assert.equal(result.decimalRisk,true);
+ });
+}
+
+test('implicit load comparison needs one matching display unit and no competing values',()=>{
+ for(const [initial,final,options=opts] of [
+  ['weight twelve point five 8 reps RPE 6','125 lb 8 reps RPE 6'],
+  ['משקל 12 וחצי 8 חזרות RPE 6','125 קילו 8 חזרות RPE 6',{...opts,displayUnit:'lb'}],
+  ['weight twelve point five','125 kg 8 reps RPE 6',{...opts,requireMassUnit:true}],
+  ['weight twelve point five or weight 80','125 kg 8 reps RPE 6'],
+  ['target weight twelve point five 8 reps RPE 6','125 kg 8 reps RPE 6'],
+  ['twelve point five','125 kg 8 reps RPE 6'],
+  ['weight twelve point five 8 reps RPE 6','15 kg 8 reps RPE 6'],
+  ['weight twelve point five 8 reps RPE 6','12.5 kg 8 reps RPE 6']
+ ]){
+  const read=createSetRecognitionReader(options);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  send(initial,false);
+  if(final.startsWith('12.5'))send('125 kg',false);
+  assert.equal(send(final,true).decimalRisk,false,initial+' -> '+final);
+ }
+});

@@ -110,14 +110,29 @@ export function recognitionEffort(text:string,options:SetVoiceOptions={unit:'rep
  return {value,unit:reserve?'rir':'rpe'};
 }
 
+const labelledLoad='(?:weight|load|משקל)\\s*[:=]?\\s*('+num+')';
+const isolatedLoad=new RegExp('^'+labelledLoad+'$','iu');
 // Only for comparing two speech revisions. A partial utterance can already
 // contain a complete load. Never use this value to populate a set.
-export function recognitionMass(text:string){
+export function recognitionMass(text:string,options:SetVoiceOptions={unit:'reps',displayUnit:'kg'}){
  if(text.length>600)return null;
  const normalized=normalizeSpokenLoads(normalizeHalf(text.replace(loadPrefix,'$1ב ')));
  if(!normalized)return null;
  const [match,extra]=normalized.matchAll(explicitMass);
- if(!match||extra)return null;
+ if(extra)return null;
+ if(!match){
+  // A labelled weight can use the current display unit. Compare the
+  // original number before kg conversion, including per-side pounds.
+  // Accept an isolated label and number or a fully validated report.
+  if(options.requireMassUnit||!/(?:weight|load|משקל)/iu.test(normalized))return null;
+  const single=isolatedLoad.exec(normalized.trim());
+  if(single){
+   const value=number(single[1]);
+   return value!==null&&Number.isFinite(value)?{value,unit:options.displayUnit}:null;
+  }
+  const report=readSet(text,options);
+  return report.ok?report.mass:null;
+ }
  const [,raw,unit,half]=match;
  const value=number(raw+(half??''));
  return value!==null&&Number.isFinite(value)?{value,unit:massOf(unit)}:null;
@@ -128,7 +143,7 @@ export function parseSetDictation(text:string,options:SetVoiceOptions):SetVoiceR
  const report=readSet(text,options);
  return report.ok?{ok:true,values:report.values}:report;
 }
-function readSet(text:string,options:SetVoiceOptions):Extract<SetVoiceResult,{ok:false}>|{ok:true;values:SetVoiceValues;reserve:boolean}{
+function readSet(text:string,options:SetVoiceOptions):Extract<SetVoiceResult,{ok:false}>|{ok:true;values:SetVoiceValues;reserve:boolean;mass:{value:number;unit:LoadUnit}}{
  if(!text.trim()||text.length>600)return {ok:false,reason:'incomplete'};
  // A dot between an acronym and a digit could be punctuation or a decimal.
  // Ask for clarification instead of turning RIR.5 into five reserves.
@@ -163,7 +178,7 @@ function readSet(text:string,options:SetVoiceOptions):Extract<SetVoiceResult,{ok
   const n=number(v+(half??''));
   return n===null?null:{field:'weight' as const,value:n,unit,basis};
  };
- scan('(?:weight|load|משקל)\\s*[:=]?\\s*('+num+')(?:\\s*'+massWithHalf+')?(?:\\s+('+basis+'))?',weight);
+ scan(labelledLoad+'(?:\\s*'+massWithHalf+')?(?:\\s+('+basis+'))?',weight);
  scan('('+num+')\\s*'+massWithHalf+'(?:\\s+('+basis+'))?',weight);
  const amount=(n:string,u:string)=>{const v=number(n);return v===null?null:{field:'amount' as const,value:v,unit:u};};
  scan('('+num+')\\s*('+units+')',m=>amount(m[1],m[2]));
@@ -316,5 +331,5 @@ function readSet(text:string,options:SetVoiceOptions):Extract<SetVoiceResult,{ok
  const sourceUnit=unitOf(a.unit??'');let n=a.value;
  if(sourceUnit!==options.unit){if(sourceUnit==='reps'||options.unit==='reps')return {ok:false,reason:'unit'};n=sourceUnit==='minutes'?minutesToSeconds(n):n/60;}
  if(!Number.isFinite(weightKg)||weightKg<0||weightKg>1000||!Number.isInteger(n)||n<1||n>limits[options.unit]||!Number.isFinite(e.value)||e.value<1||e.value>10||!Number.isInteger(e.value*2))return {ok:false,reason:'invalid'};
- return {ok:true,reserve:isRir.test(e.unit??''),values:{weight:weightKg,amount:n,actualRpe:e.value}};
+ return {ok:true,reserve:isRir.test(e.unit??''),mass:{value:w.value,unit:loadUnit},values:{weight:weightKg,amount:n,actualRpe:e.value}};
 }

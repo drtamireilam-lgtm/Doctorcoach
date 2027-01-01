@@ -271,29 +271,35 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   // recognizer turns a decimal into a tenfold integer.
   const decimal=he?'12,5 קילו 8 חזרות RPE 6':'12.5 kg 8 reps RPE 6';
   const inflated=he?'125 קילו, 8 חזרות, RPE 6.':'125 kg, 8 reps, RPE 6.';
-  await tab.evaluate(([testDecimal,testPrefix])=>{Object.assign(window,{testDecimal,testPrefix});},[decimal,inflated]);
-  await voice('transcript').fill('');
-  await voice('start').tap();
-  await voice('decimal').waitFor({timeout:5000});
-  assert.equal(await voice('transcript').inputValue(),inflated);
-  await voice('review').tap();
-  assert.ok(await voice('decimal').isVisible());
-  assert.equal(await voice('values').locator('strong').first().innerText(),'125 kg');
-  assert.ok(await voice('apply').isDisabled());
-  await voice('decimal-check').check();
-  assert.ok(await voice('apply').isEnabled());
-  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
-  await voice('keyboard').tap();
-  await voice('transcript').fill(decimal);
-  await voice('review').tap();
-  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['12.5 kg','8','6']);
-  assert.ok(await voice('apply').isDisabled());
-  await voice('decimal-check').check();
-  assert.ok(await voice('apply').isEnabled());
-  assert.equal(writeCount(),before);
-  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
-  await voice('transcript').fill('');
-  await tab.evaluate(()=>{delete window.testDecimal;delete window.testPrefix;});
+  // A recognizer can omit the displayed unit, then add it when
+  // finalizing a tenfold load. Keep the final text for keyboard review.
+  const labelled=he?'משקל 12 וחצי 8 חזרות RPE 6':'weight twelve point five 8 reps RPE 6';
+  for(const initial of [decimal,labelled]){
+   await tab.evaluate(([testDecimal,testPrefix])=>{Object.assign(window,{testDecimal,testPrefix});},[initial,inflated]);
+   await voice('transcript').fill('');
+   await voice('start').tap();
+   await voice('decimal').waitFor({timeout:5000});
+   assert.equal(await voice('transcript').inputValue(),inflated);
+   await voice('review').tap();
+   assert.ok(await voice('decimal').isVisible());
+   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['125 kg','8','6']);
+   assert.ok(await voice('apply').isDisabled());
+   await voice('decimal-check').check();
+   assert.ok(await voice('apply').isEnabled());
+   await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+   await voice('keyboard').tap();
+   await voice('transcript').fill(initial);
+   await voice('review').tap();
+   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['12.5 kg','8','6']);
+   assert.ok(await voice('apply').isDisabled());
+   await voice('decimal-check').check();
+   assert.ok(await voice('apply').isEnabled());
+   assert.equal(writeCount(),before);
+   await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+   await voice('transcript').fill('');
+   await tab.evaluate(()=>{delete window.testDecimal;delete window.testPrefix;});
+  }
+  console.log('PASS labelled load using display unit requires decimal review after rewording',language);
   console.log('PASS decimal loss requires rechecking the reviewed numbers before confirmation',language);
   // Half a rep in reserve and five reps in reserve are both valid.
   // Never substitute the earlier score or apply the revised one silently.
