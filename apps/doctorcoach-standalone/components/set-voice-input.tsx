@@ -68,7 +68,7 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
   if(!text.trim())onClose();
  },[stale,text,onClose]);
  function runRecognition(r:LocalRecognition,id:number){
-  recognizer.current=r;const readResult=createSetRecognitionReader(),current=()=>token.current===id&&recognizer.current===r;let heard=false;
+  recognizer.current=r;const readResult=createSetRecognitionReader({unit,displayUnit,perSide}),current=()=>token.current===id&&recognizer.current===r;let heard=false;
   const markStarted=()=>{if(!current()||stopping.current)return;clearRecognitionTimeout();setStage('recording');};
   r.onstart=markStarted;
   // A complete-looking result (e.g. RPE 6) can still have an interim

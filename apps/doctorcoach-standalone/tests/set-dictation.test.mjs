@@ -1473,7 +1473,17 @@ for(const [initial,final,from,to] of [
  ['100 kg 8 reps RIR half','100 kg 8 reps RIR 0',9.5,10],
  ['מאה קילו שמונה חזרות אר אי אר אחת וחצי','100 קילו 8 חזרות RIR 1',8.5,9],
  ['one hundred kilos eight reps RPE six and a half','100 kg 8 reps RPE 6',6.5,6],
- ['מאה קילו שמונה חזרות אר פי אי תשע וחצי','100 קילו 8 חזרות RPE 9',9.5,9]
+ ['מאה קילו שמונה חזרות אר פי אי תשע וחצי','100 קילו 8 חזרות RPE 9',9.5,9],
+ ['100 kg 8 reps my actual RPE was eight and a half','100 kg 8 reps RPE 8',8.5,8],
+ ['100 קילו 8 חזרות ה-RPE שלי בפועל היה שמונה וחצי','100 קילו 8 חזרות RPE 8',8.5,8],
+ ['100 kg 8 reps RPE 8.5','100 kg 8 reps my RPE was 8',8.5,8],
+ ['100 קילו 8 חזרות RPE 8.5','100 קילו 8 חזרות ה-RPE שלי היה 8',8.5,8],
+ ['100 kg 8 reps my effort was eight and a half out of ten','100 kg 8 reps effort 8/10',8.5,8],
+ ['100 kg 8 reps my RIR was point five','100 kg 8 reps RIR 5',9.5,5],
+ ['100 קילו 8 חזרות ה-RIR שלי היה חצי','100 קילו 8 חזרות RIR 5',9.5,5],
+ ['100 kg 8 reps 0.5 RIR','100 kg 8 reps 5 RIR',9.5,5],
+ ['100 kg 8 reps I had half a rep in reserve','100 kg 8 reps I had five reps in reserve',9.5,5],
+ ['100 קילו 8 חזרות נשארה לי חצי חזרה ברזרבה','100 קילו 8 חזרות נשארו לי חמש חזרות ברזרבה',9.5,5]
 ]){
  test('revised effort loses a half step · '+initial,()=>{
   const read=createSetRecognitionReader();
@@ -1514,6 +1524,49 @@ test('half reserve survives a split result and keyboard correction respects targ
  const session={before:0,after:null};
  const corrected=parseSetDictation('100 kg 8 reps RIR 0.5',opts).values;
  assert.equal(previewNextSetLoad(item,0,session,corrected,0).weight,96.25);
+ item.results[0]={...corrected,done:true};
+ const manual={...item.results[1],weight:96.375,weightSource:'manual',targetRpe:8};
+ assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,96.375);
+ assert.equal(item.targetRpe,8);
+});
+
+test('personal effort comparison requires a single matching scale and accepts a restored fraction',()=>{
+ const initial='100 kg 8 reps I had half a rep in reserve';
+ for(const [start,end] of [
+  [initial,'100 kg 8 reps my RPE was 5'],
+  [initial,'100 kg 8 reps I had three reps in reserve'],
+  [initial,'100 kg 8 reps RIR 0.5'],
+  [initial+' or two in reserve','100 kg 8 reps RIR 5'],
+  ['100 kg 8 reps target RPE was eight and a half','100 kg 8 reps RPE 8'],
+  ['100 kg 8 reps my RPE was eight and a half','100 kg 8 reps RIR 8']
+ ]){
+  const read=createSetRecognitionReader();
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  send(start,false);
+  if(end.endsWith('0.5'))send('100 kg 8 reps RIR 5',false);
+  assert.equal(send(end,true).decimalRisk,false,start+' -> '+end);
+ }
+});
+
+for(const [prefix,options] of [
+ ['20 lb per side 8 reps',{...opts,displayUnit:'lb',perSide:true}],
+ ['10 kg 30 seconds',{...opts,unit:'seconds'}]
+]){
+ test('personal effort comparison uses workout units · '+prefix,()=>{
+  const read=createSetRecognitionReader(options);
+  const send=(suffix,isFinal)=>read({resultIndex:0,results:[{0:{transcript:prefix+suffix},isFinal}]});
+  send(' my RPE was eight and a half',false);
+  assert.equal(send(' RPE 8',true).decimalRisk,true);
+ });
+}
+
+test('personal RPE correction changes the suggestion but preserves a manual next load',()=>{
+ const session={before:0,after:null};
+ const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+ const rounded=parseSetDictation('100 kg 8 reps RPE 8',opts).values;
+ const corrected=parseSetDictation('100 kg 8 reps my actual RPE was eight and a half',opts).values;
+ assert.equal(previewNextSetLoad(item,0,session,rounded,0).weight,100);
+ assert.equal(previewNextSetLoad(item,0,session,corrected,0).weight,98.75);
  item.results[0]={...corrected,done:true};
  const manual={...item.results[1],weight:96.375,weightSource:'manual',targetRpe:8};
  assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,96.375);

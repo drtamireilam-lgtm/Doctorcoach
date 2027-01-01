@@ -5,6 +5,7 @@ import type {Unit} from './training.ts';
 
 export type SetVoiceValues={weight:number;amount:number;actualRpe:number};
 export type SetVoiceResult={ok:true;values:SetVoiceValues}|{ok:false;reason:'incomplete'|'unfinished'|'ambiguous'|'decimal'|'invalid'|'unit'|'massUnit'|'loadComma'|'basis'};
+export type SetVoiceOptions={unit:Unit;displayUnit:LoadUnit;perSide?:boolean;requireMassUnit?:boolean};
 type Field='weight'|'amount'|'effort';
 type Match={field:Field;start:number;end:number;value:number;unit?:string;basis?:string;postfixRating?:boolean;reservePhrase?:'counted'|'reported'};
 const limits={reps:100,seconds:3600,minutes:180};
@@ -87,11 +88,22 @@ const spokenHalf=before+'(?:half|חצי|point\\s+(?:five|5)|נקודה\\s+(?:ח�
 const scoreQualifier='(?:\\s*(?:actual|בפועל))?(?:\\s+(?:of|של)(?=\\s))?';
 const scoreValue='\\s*[:=]?\\s*(?:('+num+')|'+spokenHalf+')';
 const explicitScore=new RegExp(before+'('+acronym+')'+scoreQualifier+scoreValue+after,'giu');
-export function recognitionEffort(text:string){
+const reportCueForEffort=new RegExp('(?:'+effort+'|in\\s+reserve|ברזרבה)','iu');
+export function recognitionEffort(text:string,options:SetVoiceOptions={unit:'reps',displayUnit:'kg'}){
  if(text.length>600)return null;
  const normalized=normalizeHalf(normalizeAcronyms(text).replace(effortPrefix,'$1ב '));
  const [match,extra]=normalized.matchAll(explicitScore);
- if(!match||extra)return null;
+ if(extra)return null;
+ if(!match){
+  // Personal clauses, trailing labels and "half a rep in reserve" need
+  // context. Only use them when the whole set report passes review parsing.
+  // Never infer the scale from the converted RPE or reuse the parsed load.
+  if(!reportCueForEffort.test(normalized))return null;
+  const report=readSet(text,options);
+  if(!report.ok)return null;
+  const actual=report.values.actualRpe;
+  return report.reserve?{value:10-actual,unit:'rir'}:{value:actual,unit:'rpe'};
+ }
  const reserve=isRir.test(match[1]);
  const value=match[2]===undefined?(reserve?0.5:null):number(match[2]);
  if(value===null||!Number.isInteger(value*2)||value<(reserve?0:1)||value>(reserve?9:10))return null;
@@ -112,7 +124,11 @@ export function recognitionMass(text:string){
 }
 
 /** Interpret actual performed values only. No target, pain score or plan is modified. */
-export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:LoadUnit;perSide?:boolean;requireMassUnit?:boolean}):SetVoiceResult{
+export function parseSetDictation(text:string,options:SetVoiceOptions):SetVoiceResult{
+ const report=readSet(text,options);
+ return report.ok?{ok:true,values:report.values}:report;
+}
+function readSet(text:string,options:SetVoiceOptions):Extract<SetVoiceResult,{ok:false}>|{ok:true;values:SetVoiceValues;reserve:boolean}{
  if(!text.trim()||text.length>600)return {ok:false,reason:'incomplete'};
  // A dot between an acronym and a digit could be punctuation or a decimal.
  // Ask for clarification instead of turning RIR.5 into five reserves.
@@ -180,7 +196,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  }
  const singleRep='a\\s+single\\s+(?:rep|repetition)';
  scan(singleRep,()=>amount('1','rep'));
- const rpe=(n:string,label:string)=>{const v=number(n);return v===null?null:{field:'effort' as const,value:isRir.test(label)?10-v:v};};
+ const rpe=(n:string,label:string)=>{const v=number(n);return v===null?null:{field:'effort' as const,unit:label,value:isRir.test(label)?10-v:v};};
  // Keep the denominator inside a labeled RPE match. A reserve count,
  // pain score or stray fraction must never become a ten-point effort.
  const scale=String.raw`(?:\s*\/\s*10|\s+(?:out\s+of|מתוך)\s+(?:10|ten|עשר))`;
@@ -300,5 +316,5 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  const sourceUnit=unitOf(a.unit??'');let n=a.value;
  if(sourceUnit!==options.unit){if(sourceUnit==='reps'||options.unit==='reps')return {ok:false,reason:'unit'};n=sourceUnit==='minutes'?minutesToSeconds(n):n/60;}
  if(!Number.isFinite(weightKg)||weightKg<0||weightKg>1000||!Number.isInteger(n)||n<1||n>limits[options.unit]||!Number.isFinite(e.value)||e.value<1||e.value>10||!Number.isInteger(e.value*2))return {ok:false,reason:'invalid'};
- return {ok:true,values:{weight:weightKg,amount:n,actualRpe:e.value}};
+ return {ok:true,reserve:isRir.test(e.unit??''),values:{weight:weightKg,amount:n,actualRpe:e.value}};
 }

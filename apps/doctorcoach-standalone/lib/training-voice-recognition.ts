@@ -1,4 +1,4 @@
-import {recognitionEffort,recognitionMass} from './set-dictation.ts';
+import {recognitionEffort,recognitionMass,type SetVoiceOptions} from './set-dictation.ts';
 import {readRecognitionEvent,recognitionConstructors,type DictationLanguage,type LocalRecognition,type RecognitionHost} from './consultation-dictation.ts';
 /** Explicitly consented, one-utterance browser/provider speech. Only the active
  * workout set imports this helper; clinical and program text remain local-only.
@@ -43,7 +43,7 @@ function lostDecimal(previous:string,current:string){
 }
 
 // Keep transient recognition state local to one workout recording.
-export function createSetRecognitionReader(){
+export function createSetRecognitionReader(options?:SetVoiceOptions){
  const seen=new Set<number>(),interim=new Map<number,string>();
  // One result can lose a suffix without changing index. Compare the
  // whole utterance so that a later final segment can supply it again.
@@ -85,7 +85,7 @@ export function createSetRecognitionReader(){
    // prefix. Compare only the same scale across wording changes. An
    // exact shortened spoken suffix already has an incomplete warning.
    if(effort||hasFraction){
-    const score=recognitionEffort(current);
+    const score=recognitionEffort(current,options);
     if(effort&&score&&score.unit===effort.unit&&Number.isInteger(score.value)){
      const lost=score.value===Math.trunc(effort.value)||(effort.value===0.5&&score.value===5);
      if(lost&&!shortened)decimalRisk=true;
