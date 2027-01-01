@@ -200,3 +200,15 @@ The reader now remembers a single explicitly labelled fractional load for the re
 Nine positive cases reproduced on the parent. All 186 local Node 24.24.0 tests passed after the change with `node --test tests/set-dictation.test.mjs tests/consultation-dictation.test.mjs`. Controls include corrected finals, unrelated values and other units. The expanded Chromium test uses a three-set workout, simulates rewording on set three and checks that keyboard correction, explicit confirmation and completion leave a single matching history entry after reload. See the draft for CI results.
 
 Physical iPhone and Android devices, a matching approved LAB build and dedicated test accounts were unavailable. Real speech and keyboard providers remain unverified. On each device use fictional values and compare the load, repetitions and actual effort with the reopened history.
+
+## 1 January 2027 | Half a rep in reserve misheard as five
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/1ce80a3b0ac2edfee4cdf070e0a0ff15c210a586) on 0a8afbd2, based on isolated LAB v190 (b21c4716).
+
+For a synthetic set of 100 kg × 8, interim RIR 0.5 becoming RIR 5 left a valid final transcript and no warning. Actual RPE changed from 9.5 to 5. The latter was outside the range for a next-set estimate. The prefix comparison missed the leading zero, spoken halves, and changes of wording before the rating.
+
+The reader compares a single explicit RIR or RPE score across revisions on the same scale. Only the final words reach review. A suspected lost fraction prompts an extra check before confirmation. An exactly shortened spoken suffix retains the existing incomplete-report warning. No automatic correction is made. Unlabelled phrases, competing scores, keyboard-only input and speech without interim results still need manual verification.
+
+- Run `node --test tests/set-dictation.test.mjs tests/consultation-dictation.test.mjs`. Ten cases failed on the parent. All 197 tests passed locally after the change on Node 24.24.0. Correcting to RIR 0.5 gave 96.25 kg with target 8 and rounding disabled. An existing manual 96.375 kg stayed manual. The separate database-backed set-load suite needs store modules and migrations absent locally and is covered by the standalone CI suite.
+- The Chromium scenario in `scripts/local-dictation-recovery.mjs` now simulates half becoming five, checks disabled confirmation for actual RPE 5, edits the transcript to RIR 0.5 and checks actual RPE 9.5 with no writes during review. Local syntax passed. Browser execution runs in CI.
+- Physical iPhone and Android devices, a matching approved LAB build and dedicated test accounts were unavailable. Real speech providers and keyboard dictation remain unverified. On each device compare the spoken and reviewed reserve, then check the next suggestion and a manually chosen weight in separate synthetic sets.
