@@ -1,4 +1,4 @@
-import {recognitionConstructors,type DictationLanguage,type LocalRecognition,type RecognitionHost} from './consultation-dictation.ts';
+import {readRecognitionEvent,recognitionConstructors,type DictationLanguage,type LocalRecognition,type RecognitionHost} from './consultation-dictation.ts';
 /** Explicitly consented, one-utterance browser/provider speech. Only the active
  * workout set imports this helper; clinical and program text remain local-only.
  * No app microphone recording/upload, no implicit fallback from local speech. */
@@ -23,4 +23,33 @@ export function recognitionFailure(error:string,english:boolean){
  if(error==='language-not-supported')return t('שפת ההכתבה אינה נתמכת. נסו שפה אחרת או את המקלדת.','The dictation language is unsupported. Try another language or the keyboard.');
  if(error==='network')return t('שירות הדיבור של הדפדפן לא זמין כרגע. נסו שוב או השתמשו במקלדת.','Browser speech service is unavailable. Try again or use the keyboard.');
  return t('ההכתבה נעצרה. אפשר לערוך את הטקסט או לנסות שוב.','Dictation stopped. Edit the text or try again.');
+}
+
+// Keep transient recognition state local to one workout recording.
+export function createSetRecognitionReader(){
+ const seen=new Set<number>(),interim=new Map<number,string>();
+ // One result can lose a suffix without changing index. Compare the
+ // whole utterance so that a later final segment can supply it again.
+ let finalized='',candidate='';
+ const normalize=(s:string)=>s.trim().replace(/\s+/g,' ').replace(/[.,،;:!?]+$/u,'').toLowerCase();
+ return (e:Parameters<typeof readRecognitionEvent>[0])=>{
+   const v=readRecognitionEvent(e,seen);
+   // A final prefix and the removal of its interim suffix can arrive
+   // together. Only retire nonempty finals at the matching indices, or
+   // an exact merge of the pending words into a single final result.
+   if(interim.size>1&&v.finalText&&!v.partialText&&v.finalText===[...interim.values()].join(' '))interim.clear();
+   for(let i=0;i<e.results.length;i++){
+    const result=e.results[i],words=result?.[0]?.transcript;
+    if(typeof words!=='string'||!words.trim())continue;
+    if(!result.isFinal)interim.set(i,words.trim());
+    else if(seen.has(i))interim.delete(i);
+   }
+   if(v.finalText)finalized=normalize(finalized+' '+v.finalText);
+   const current=normalize(finalized+' '+v.partialText);
+   const shortened=candidate.startsWith(current)&&/[\p{L}\p{N}]/u.test(candidate.slice(current.length));
+   // Preserve the longer hypothesis through a shorter interim revision.
+   // It is only evidence for a warning, never text for review or saving.
+   if(v.partialText&&!shortened)candidate=current;
+   return {...v,incomplete:interim.size>0||shortened};
+ };
 }

@@ -181,7 +181,9 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
      if(window.testPrefix){
       const tail={isFinal:false,0:{transcript:window.testTail}};
       if(window.testInterimChange){
-       result({resultIndex:0,results:[{...prefix,isFinal:false},tail]});
+       const single=window.testInterimChange==='shortened';
+       const first={isFinal:false,0:{transcript:window.testPrefix+' '+window.testTail}};
+       result({resultIndex:0,results:single?[first]:[{...prefix,isFinal:false},tail]});
        if(window.testInterimChange==='combined'){
         result({resultIndex:0,results:[{isFinal:true,0:{transcript:window.testPrefix+' '+window.testTail}}]});
        }else{
@@ -241,7 +243,7 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   assert.equal(writeCount(),before);
   // A recognizer can finalize the prefix and drop an interim result
   // in the same event. Only the complete merge includes the half step.
-  for(const mode of ['removed','blank','combined']){
+  for(const mode of ['removed','blank','shortened','combined']){
    await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
    await voice('transcript').fill('');
    await tab.evaluate(value=>{window.testInterimChange=value;},mode);

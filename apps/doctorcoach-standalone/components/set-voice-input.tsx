@@ -1,9 +1,9 @@
 'use client';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Mic,Square,Check,X} from 'lucide-react';
-import {inspectLocalRecognition,recognitionConstructors,readRecognitionEvent,joinDictation,type DictationLanguage,type LocalRecognition,type RecognitionHost} from '../lib/consultation-dictation';
+import {inspectLocalRecognition,recognitionConstructors,joinDictation,type DictationLanguage,type LocalRecognition,type RecognitionHost} from '../lib/consultation-dictation';
 import {useLocalLanguagePack} from '../hooks/use-local-dictation';
-import {prepareWorkoutBrowserRecognition,recognitionFailure} from '../lib/training-voice-recognition';
+import {createSetRecognitionReader,prepareWorkoutBrowserRecognition,recognitionFailure} from '../lib/training-voice-recognition';
 import {parseSetDictation,type SetVoiceValues} from '../lib/set-dictation';
 import {fromKg,loadCommaHint,type LoadUnit} from '../lib/load-units';
 import {effortValue,type EffortScale} from '../lib/effort';
@@ -67,29 +67,18 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
   if(!text.trim())onClose();
  },[stale,text,onClose]);
  function runRecognition(r:LocalRecognition,id:number){
-  recognizer.current=r;const seen=new Set<number>(),current=()=>token.current===id&&recognizer.current===r;let heard=false;
+  recognizer.current=r;const readResult=createSetRecognitionReader(),current=()=>token.current===id&&recognizer.current===r;let heard=false;
   const markStarted=()=>{if(!current()||stopping.current)return;clearRecognitionTimeout();setStage('recording');};
   r.onstart=markStarted;
   // A complete-looking result (e.g. RPE 6) can still have an interim
   // suffix ("and a half"). Only a final result from this run can resolve it.
   const earlierGap=incompleteSpeech&&!!text.trim();
-  const interim=new Map<number,string>();
   r.onresult=e=>{
    if(!current())return;
    markStarted();
-   const v=readRecognitionEvent(e,seen);
+   const v=readResult(e);
    setPartial(v.partialText);
-   // A final prefix and the removal of its interim suffix can arrive
-   // together. Only retire nonempty finals at the matching indices, or
-   // an exact merge of the pending words into a single final result.
-   if(interim.size>1&&v.finalText&&!v.partialText&&v.finalText===[...interim.values()].join(' '))interim.clear();
-   for(let i=0;i<e.results.length;i++){
-    const result=e.results[i],words=result?.[0]?.transcript;
-    if(typeof words!=='string'||!words.trim())continue;
-    if(!result.isFinal)interim.set(i,words.trim());
-    else if(seen.has(i))interim.delete(i);
-   }
-   setIncompleteSpeech(earlierGap||interim.size>0);
+   setIncompleteSpeech(earlierGap||v.incomplete);
    if(v.finalText){heard=true;setText(old=>joinDictation(old,v.finalText,' '));}
   };
   r.onend=()=>{if(!current())return;clearRecognitionTimeout();recognizer.current=null;setStage('idle');setPartial('');if(!heard)setNotice(t('לא התקבל תמלול. בדקו את הרשאות המיקרופון או השתמשו במקלדת.','No transcript received. Check microphone permissions or use the keyboard.'));};

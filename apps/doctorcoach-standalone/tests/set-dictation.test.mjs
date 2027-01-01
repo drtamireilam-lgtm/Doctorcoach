@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseSetDictation} from '../lib/set-dictation.ts';
 import {joinDictation,readRecognitionEvent,recognitionConstructors,inspectLocalRecognition} from '../lib/consultation-dictation.ts';
-import {prepareWorkoutBrowserRecognition} from '../lib/training-voice-recognition.ts';
+import {createSetRecognitionReader,prepareWorkoutBrowserRecognition} from '../lib/training-voice-recognition.ts';
 import {automaticSetDraft,previewNextSetLoad} from '../lib/set-load.ts';
 const opts={unit:'reps',displayUnit:'kg'};
 test('Hebrew and English report actual weight, reps, effort',()=>{
@@ -1315,3 +1315,59 @@ test('spoken half needs one explicit reserve rating for a repetition set',()=>{
   assert.equal(parseSetDictation('0 קילו דקה ה-RIR שלי חצי',{...opts,unit}).ok,false);
  }
 });
+
+for(const [lang,prefix,suffix,effort] of [
+ ['HE','100 קילו 8 חזרות RPE 6',' וחצי',6.5],
+ ['EN','100 kg 8 reps RPE 6',' and a half',6.5],
+ ['HE','100 קילו 8 חזרות RIR 1',',5',8.5],
+ ['EN','100 kg 8 reps RIR 1','.5',8.5]
+]){
+ const full=prefix+suffix;
+ const result=(transcript,isFinal)=>({0:{transcript},isFinal});
+ for(const mode of ['direct','revised interim','sentence end']){
+  test(lang+' '+effort+' warns when a single recognition result loses its ending '+mode,()=>{
+   const read=createSetRecognitionReader();
+   assert.equal(read({resultIndex:0,results:[result(full,false)]}).finalText,'');
+   if(mode==='revised interim')read({resultIndex:0,results:[result(prefix,false)]});
+   const final=prefix+(mode==='sentence end'?'.':'');
+   const received=read({resultIndex:0,results:[result(final,true)]});
+   assert.equal(received.finalText,final);
+   assert.equal(received.incomplete,true);
+   assert.equal(parseSetDictation(final,opts).values.actualRpe,effort===6.5?6:9);
+  });
+ }
+ test(lang+' '+effort+' keyboard correction changes the suggestion and keeps a manual choice',()=>{
+  const corrected=parseSetDictation(full,opts);
+  assert.equal(corrected.values.actualRpe,effort);
+  const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+  const session={before:0,after:null};
+  assert.equal(previewNextSetLoad(item,0,session,parseSetDictation(prefix,opts).values,0).weight,effort===6.5?105:97.5);
+  assert.equal(previewNextSetLoad(item,0,session,corrected.values,0).weight,effort===6.5?103.75:98.75);
+  const manual={...item.results[1],weight:96.375,weightSource:'manual',targetRpe:8};
+  item.results[0]={...corrected.values,done:true};
+  assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,96.375);
+  assert.equal(item.targetRpe,8);
+ });
+ test(lang+' '+effort+' complete finals and punctuation changes do not leave a missing speech warning',()=>{
+  for(const [initial,final] of [[full,full],[prefix+'.',prefix],[full,prefix.slice(0,-1)+'7']]){
+   const read=createSetRecognitionReader();
+   read({resultIndex:0,results:[result(initial,false)]});
+   const received=read({resultIndex:0,results:[result(final,true)]});
+   assert.equal(received.finalText,final);
+   assert.equal(received.incomplete,false);
+  }
+ });
+}
+
+for(const [prefix,suffix] of [['100 קילו 8 חזרות RPE 6','וחצי'],['100 kg 8 reps RPE 6','and a half']]){
+ test('a later final can resolve a shortened result without repeating the prefix '+suffix,()=>{
+  const read=createSetRecognitionReader(),first={isFinal:true,0:{transcript:prefix}};
+  read({resultIndex:0,results:[{isFinal:false,0:{transcript:prefix+' '+suffix}}]});
+  const start=read({resultIndex:0,results:[first]});
+  assert.equal(start.incomplete,true);
+  const end=read({resultIndex:1,results:[first,{isFinal:true,0:{transcript:suffix}}]});
+  assert.equal(end.incomplete,false);
+  assert.equal(end.finalText,suffix);
+  assert.equal(parseSetDictation(joinDictation(start.finalText,end.finalText,' '),opts).values.actualRpe,6.5);
+ });
+}
