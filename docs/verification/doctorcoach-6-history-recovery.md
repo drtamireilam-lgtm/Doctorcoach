@@ -581,3 +581,15 @@ Run `node --test --test-name-pattern='an unchanged set after an offline correcti
 - The two controls cover a changed receipt and a second cleanup failure. Both retain the unresolved entry for review.
 
 The repository controller suite uses a database fixture in CI. Device checks still require an approved build containing this change and physical iPhone and Android devices, which were unavailable here. Repeat with synthetic accounts, interrupt connectivity during save, and compare the reopened history and next load. No external provider was used.
+
+## 1 January 2027 · Incomplete access recheck after offline recording
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/999cbb05fee770a3d81adfc0398d8f76d42b8272) on b7507377, based on isolated LAB v190 (b21c4716).
+
+A synthetic trainee recorded 96.375 kg at RPE 6 with target 8 offline. A valid read paused access. The next HTTP 200 omitted access, canStart or plan items, used the string "false" for canStart, or returned malformed favorites. Each variant triggered a premature PATCH on both the single and split read paths. Two more cases accepted an incomplete new account snapshot. These are client recovery failures under injected responses. The server independently checks writes. No live incident or unauthorized write was established.
+
+The controller clears a changed owner before validating the workspace. It now requires a boolean access decision and both item and favorites arrays before replay. A paused workout stays paused with its queue intact. A complete authorized read restores the pending set once with the manual load and actual effort preserved.
+
+- Run `node --test --test-name-pattern='incomplete training read' tests/smart-sync-16-controller.test.mjs` in the standalone app. All 12 failed before the patch and passed locally afterwards alongside 180 queue tests and five stalled-response cases. Local Node 24.24.0 used an in-memory workout fixture and simulated HTTP and storage. The CI controller suite uses the database fixture.
+- The mobile Chromium scenario in `scripts/smart-sync-browser.mjs` rechecks access with two sets in IndexedDB. Expect no PATCH, no editable set and both entries retained through the incomplete response. The next valid denial must still offer a recheck.
+- Physical iPhone and Android recovery remains open. This workspace has no physical devices and the active LAB build predates the fix. Repeat on an approved matching build using a synthetic account. No external service or real user data is needed for these regressions.
