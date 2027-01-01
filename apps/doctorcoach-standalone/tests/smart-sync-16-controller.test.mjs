@@ -4575,6 +4575,82 @@ test('mobile training bounds a lost PATCH body without resending the committed s
  assert.deepEqual([s.state.writes,storage.records.size,timers.size],[1,0,0]);
 });
 
+for(const stage of ['direct','replay','finish','denied','late headers']){
+ test('a stalled workout write response cannot block recovery after headers: '+stage,{timeout:5000},async t=>{
+  const s=await server(t),storage=device(),send=s.fetch,{timers,globals}=mobileTimers();
+  const view=mount({fetch:(...args)=>s.fetch(...args)},storage,globals);
+  assert.ok(await view().refresh());
+  const set={...action(0,96.375),actualRpe:6};
+  if(stage==='finish')assert.ok(await view().patch(set));
+  if(stage==='replay'){
+   s.state.offline=true;
+   await view().refresh();
+   assert.ok(await view().patch(set));
+   s.state.offline=false;
+  }
+  const arrived=Promise.withResolvers(),headers=Promise.withResolvers(),body=Promise.withResolvers();
+  let requests=0;
+  s.fetch=async(url,init)=>{
+   if(init.method!=='PATCH')return send(url,init);
+   requests++;
+   const response=stage==='denied'?Response.json({error:'denied'},{status:403}):await send(url,init);
+   const read=response.json.bind(response);
+   response.json=async()=>{await body.promise;return read();};
+   arrived.resolve(init.signal);
+   if(stage==='late headers')await headers.promise;
+   return response;
+  };
+  const pending=stage==='replay'?view().refresh():view().patch(stage==='finish'?{action:'finish',after:0}:set);
+  const signal=await arrived.promise;
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  await tick();
+  try{
+   assert.equal(view().busy,true);
+   const [[expire,ms]]=timers;
+   assert.equal(ms,15000);
+   expire();
+   await tick();
+   assert.equal(signal.aborted,true);
+   if(stage==='late headers'){
+    assert.equal(view().busy,true,'keep the write serialized until fetch settles');
+    headers.resolve();
+    await tick();
+   }
+   assert.equal(view().busy,false,'a body reader may ignore cancellation');
+   await pending;
+   assert.equal(requests,1);
+   assert.equal(timers.size,0);
+   assert.equal(storage.records.size,stage==='finish'?0:1);
+   if(stage==='denied'){
+    assert.equal(view().offline,false);
+    assert.equal(view().syncIssue,true);
+    return;
+   }
+   assert.equal(view().offline,true);
+   if(stage==='finish')assert.equal(view().checkingFinish,true);
+   assert.ok(await view().refresh());
+  }finally{
+   headers.resolve();
+   body.resolve();
+   await pending;
+   await tick();
+  }
+  assert.equal(requests,1);
+  assert.equal(storage.records.size,0);
+  assert.equal(view().offline,false);
+  const feed=view().feed;
+  if(stage==='finish'){
+   assert.equal(view().finishReview?.status,'confirmed');
+   assert.equal(feed.active,null);
+   assert.equal(feed.history.length,1);
+  }
+  const saved=stage==='finish'?feed.history[0]:feed.active;
+  const row=saved.items[0].results[0];
+  assert.equal(saved.completedSets,1);
+  assert.deepEqual([row.weight,row.weightSource,row.actualRpe],[96.375,'manual',6]);
+ });
+}
+
 test('mobile training shares one fallback deadline across split reads and cancels pending siblings on denial',async t=>{
  const s=await server(t),{timers,globals}=mobileTimers(),signals=[];
  s.fetch=async(url,init)=>{

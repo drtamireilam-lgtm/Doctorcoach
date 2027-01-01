@@ -79,7 +79,10 @@ async function trainingResponse<T>(url:string,method:string,body:unknown,signal:
     throw new WorkspaceRestricted();
   }
   const owner=response.headers.get('X-DC-Training-Owner');
-  const data=method==='GET'?readUntilAbort(signal,()=>response.json()):response.json();
+  // A write stays serialized until fetch settles. Once headers arrive,
+  // a stuck JSON reader must not keep the workout locked. Reconcile
+  // uncertain saves against the next authenticated workout snapshot.
+  const data=readUntilAbort(signal,()=>response.json());
   const json = await data.catch(error => {
     // A lost body must not restore the previous workout offline when
     // the authenticated read has already identified another account.
