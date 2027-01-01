@@ -541,3 +541,13 @@ For a single workout at one revision with distinct keys, replay now acknowledges
 Run `node --test --test-name-pattern='re-saving an unchanged|unchanged set between corrections|replay skips unchanged' tests/smart-sync-16*.test.mjs` in the standalone app with dependencies. Six queue cases and two simulated controller cases failed on the parent. After the fix, 315 local checks passed on Node 24.24.0 across queue, set dictation and four simulated controller cases. The controller used synthetic storage and HTTP locally. CI runs the project database tests.
 
 Isolated LAB still serves v190 (b21c4716). On an approved matching build repeat both orders on physical iPhone and Android with test accounts, then complete and reopen history to verify a single workout. Devices and that build were unavailable here.
+
+## 1 January 2027 · Offline RPE correction with an older workout in the queue
+
+[Change and regression cases](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/3a4c5fc7728c2d68d5995251bb8ec21d148df261) on top of f8c355ed. The device still holds a set from a previous workout. Offline, correct a 100 kg set from RPE 6 to 9 at target 8 and save another completed set unchanged. The preview allowed a new estimate, but replay included the older workout when ordering acknowledgements and sent the correction with automatic adjustment disabled. The next set stayed at 105 kg.
+
+Replay now orders the active workout's exact repeats within its existing queue positions. The older workout keeps its own history checks. In the synthetic example a single write updates the next set to 97.5 kg even when the response is lost. An incomplete history record stays queued for review. A manual 96.375 kg survives. Malformed or foreign records and failed removal of the repeated set still prevent automatic adjustment.
+
+Three cases failed before the fix. Run `node --test --test-name-pattern='an interleaved history receipt' tests/smart-sync-16.test.mjs` for the seven new cases. All 336 checks in `node --test tests/{smart-sync-16,set-dictation}.test.mjs` passed locally on Node 24.24.0 with synthetic data. This exercises the queue and a simulated server.
+
+Isolated LAB v190 (b21c4716) predates the fix. On an approved matching build, use dedicated test accounts on physical iPhone and Android to repeat the sequence after a disconnect, finish and reopen history, and verify one saved workout. No such devices or matching deployment were available here.
