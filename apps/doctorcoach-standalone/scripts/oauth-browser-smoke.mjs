@@ -2,7 +2,7 @@ import {createServer} from 'node:http';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {chromium} from '@playwright/test';
-import {authPage} from '../standalone/page.ts';
+import {authPage,oauthCompletion} from '../standalone/page.ts';
 import assert from 'node:assert/strict';
 const evidence=resolve(process.env.DC_OAUTH_EVIDENCE??'../../../../outputs/oauth-local');await mkdir(evidence,{recursive:true});
 let available={google:false,apple:false},starts=[],stallStart=false;
@@ -461,6 +461,51 @@ try{
   await page.unroute('**/auth/send');
  }
  checks.push('stalled Google and Apple responses release email entry without repeating sign-in');
+ // Simulate a provider return whose body reader ignores cancellation.
+ // A cookie may already have arrived. Never open an unrelated session.
+ for(const lang of ['he','en']){
+  const callback=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  callback.on('pageerror',e=>errors.push(e.message));
+  const requests=[];
+  await callback.clock.install();
+  await callback.addInitScript(()=>{
+   const read=Response.prototype.json;
+   Response.prototype.json=async function(){
+    const body=await read.call(this);
+    if(new URL(this.url).pathname!=='/auth/oauth/complete')return body;
+    window.waitingForResult=true;
+    return new Promise(()=>{});
+   };
+  });
+  const result=oauthCompletion('fixture','/#program',lang==='en');
+  const body=await result.text();
+  await callback.route('**/auth/oauth/callback?*',route=>route.fulfill({headers:Object.fromEntries(result.headers),body}));
+  await callback.route('**/auth/oauth/complete',route=>{
+   requests.push('complete');
+   return route.fulfill({headers:{'Set-Cookie':'fixture=received; Path=/; HttpOnly'},json:{destination:'/#program'}});
+  });
+  await callback.route('**/auth/status',route=>{
+   requests.push('status');
+   return route.fulfill({json:{authenticated:true,linked:true,email:'other@example.test'}});
+  });
+  await callback.route('**/auth/send',route=>{
+   requests.push('send');
+   return route.fulfill({json:{sent:true,challengeContext:'test-form'}});
+  });
+  await callback.goto(origin+'/auth/oauth/callback?code=synthetic');
+  await callback.waitForFunction(()=>window.waitingForResult,null,{timeout:5000});
+  assert.equal(callback.url(),origin+'/auth/oauth/callback');
+  await callback.clock.fastForward(31000);
+  await callback.waitForURL(url=>url.pathname==='/auth/signin',{timeout:5000});
+  await callback.locator('#message').filter({hasText:lang==='he'?'הכניסה דרך הספק לא הושלמה':'Social sign-in could not be completed'}).waitFor({timeout:3000});
+  assert.deepEqual(requests,['complete']);
+  await callback.locator('[name=email]').fill('test@example.test');
+  await callback.locator('#send-code').click();
+  await callback.locator('[name=code]').waitFor({timeout:3000});
+  assert.deepEqual(requests,['complete','send']);
+  await callback.close();
+ }
+ checks.push('HE/EN mobile OAuth completion timeout releases email entry with no repeat exchange or shared session lookup');
  // Pause JSON delivery after the browser has processed synthetic response
  // headers. A second session owns the tab by the time the user checks.
  for(const lang of ['he','en']){

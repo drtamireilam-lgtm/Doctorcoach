@@ -11,6 +11,18 @@ const sessionNotifier=`function notifySessionChange(signal){
   }
  }`;
 
+const abortableRead=`async function untilAbort(signal,read){
+  if(!signal)return read();
+  if(signal.aborted)throw Error();
+  let cancel;
+  const cancelled=new Promise((_,reject)=>{
+   cancel=()=>reject(Error());
+   signal.addEventListener('abort',cancel,{once:true});
+  });
+  try{return await Promise.race([read(),cancelled]);}
+  finally{signal.removeEventListener('abort',cancel);}
+ }`;
+
 // Web Locks access can differ across tabs. Use the same short-lived
 // IndexedDB lease in both paths. No account data or credentials are stored.
 const cookieLock=`function changeLease(db,owner){
@@ -119,6 +131,7 @@ export function oauthCompletion(context:string,target:string,english:boolean){
  <script nonce="${nonce}">
  ${sessionNotifier}
  ${cookieLock}
+ ${abortableRead}
  (async()=>{
   const context=${JSON.stringify(context)};
   const code=new URLSearchParams(location.search).get('code');
@@ -132,7 +145,10 @@ export function oauthCompletion(context:string,target:string,english:boolean){
      headers:{'Content-Type':'application/json'},body:JSON.stringify({context,code}),signal:controller.signal
     });
     if(!response.ok)throw Error();
-    const {destination}=await response.json();
+    // Hold the cookie lock through headers, then stop waiting even if
+    // the body reader ignores abort. Never navigate on a late result.
+    const {destination}=await untilAbort(controller.signal,()=>response.json());
+    if(controller.signal.aborted)throw Error();
     if(typeof destination!=='string'||!destination.startsWith('/')||
        new URL(destination,location.origin).origin!==location.origin)throw Error();
     try{sessionStorage.removeItem('${oauthLanguageKey}');}catch{/* Optional preference. */}
@@ -251,17 +267,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  // Release its locks normally, but never start another request or render
  // a late response in that document.
  let retired=false;
- async function untilAbort(signal,read){
-  if(!signal)return read();
-  if(signal.aborted)throw Error();
-  let cancel;
-  const cancelled=new Promise((_,reject)=>{
-   cancel=()=>reject(Error());
-   signal.addEventListener('abort',cancel,{once:true});
-  });
-  try{return await Promise.race([read(),cancelled]);}
-  finally{signal.removeEventListener('abort',cancel);}
- }
+ ${abortableRead}
  async function call(path,body,signal){
   if(retired)throw Error();
   const request=()=>fetch(path,{signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});

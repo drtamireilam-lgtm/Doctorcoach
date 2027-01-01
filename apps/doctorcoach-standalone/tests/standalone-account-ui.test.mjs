@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {authPage} from '../standalone/page.ts';
+import {authPage,oauthCompletion} from '../standalone/page.ts';
 import {legacyLinkPage} from '../standalone/legacy-link-page.ts';
 const script=html=>html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
 const flush=async()=>{for(let n=0;n<4;n++)await new Promise(resolve=>setImmediate(resolve));};
@@ -3236,5 +3236,61 @@ for(const english of [false,true])for(const action of ['send','verify','provider
    await f.event('code-form','submit');
    assert.deepEqual(f.calls.at(-1),['/auth/verify',{code:'012345',challengeContext:'current'}]);
   }
+ });
+}
+
+for(const lang of ['he','en'])for(const stage of ['body','headers','success']){
+ test('mobile OAuth completion with delayed '+stage+' '+lang,async()=>{
+  const html=await oauthCompletion('fixture','/#program',lang==='en').text();
+  const timers=new Map(),calls=[],events=[],redirects=[],origin='https://test.local';
+  let locked=false,signal,finishHeaders,finishBody,reads=0;
+  const location={origin,pathname:'/auth/oauth/callback',search:'?code=synthetic',replace(url){redirects.push(url);}};
+  new vm.Script(script(html)).runInNewContext({
+   URL,URLSearchParams,AbortController,location,
+   history:{replaceState(state,title,path){location.search=new URL(path,origin).search;}},
+   navigator:{locks:{async request(name,options,run){
+    locked=true;
+    try{return await run({name});}finally{locked=false;}
+   }}},
+   BroadcastChannel:class{postMessage(data){events.push(data);}close(){}},
+   setTimeout(fn,ms){timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);},
+   async fetch(path,init){
+    signal=init.signal;
+    calls.push([path,JSON.parse(init.body),location.search]);
+    if(stage==='headers')await new Promise(resolve=>{finishHeaders=resolve;});
+    return {ok:true,async json(){
+     reads++;
+     if(stage==='body')await new Promise(resolve=>{finishBody=resolve;});
+     return {destination:'/#program'};
+    }};
+   }
+  });
+  await flush();
+  if(stage!=='success'){
+   assert.equal(locked,true);
+   assert.equal(reads,stage==='body'?1:0);
+   const [[expire,ms]]=timers;
+   assert.equal(ms,30000);
+   expire();await flush();
+   assert.equal(signal.aborted,true);
+   if(stage==='headers'){
+    // A cookie write may still arrive until fetch settles.
+    assert.equal(locked,true);
+    assert.deepEqual(redirects,[]);
+    finishHeaders();await flush();
+    assert.equal(reads,0);
+   }
+   assert.equal(locked,false);
+   assert.deepEqual(redirects,[origin+'/auth/signin?lang='+lang+'&return_to=%2F%23program&oauth_error=failed']);
+   finishBody?.();await flush();
+   assert.equal(redirects.length,1);
+   assert.deepEqual(events,[]);
+  }else{
+   assert.deepEqual(redirects,[origin+'/#program']);
+   assert.deepEqual(events,['session-changed']);
+  }
+  assert.equal(locked,false);
+  assert.equal(timers.size,0);
+  assert.deepEqual(calls,[['/auth/oauth/complete',{context:'fixture',code:'synthetic'},'']]);
  });
 }
