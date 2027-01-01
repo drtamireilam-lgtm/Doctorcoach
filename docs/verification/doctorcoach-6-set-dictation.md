@@ -224,3 +224,15 @@ The reader still accepts direct labelled scores in partial speech. For a persona
 - Ten bilingual revision cases reproduced on the parent. Two more cases for per-side pounds and timed sets failed with a rep-only prototype. After the fix, 390 local checks passed across set dictation, consultation dictation and workout sync, plus one targeted next-load test. The browser script passed syntax checking. See the draft for CI evidence.
 - The Chromium scenario simulates a revised personal rating and verifies that confirmation stays disabled until the values are checked, including after keyboard correction, with no writes during review.
 - A missing interim result, an incomplete personal clause or direct keyboard input may not give enough evidence to flag a change. Check the reviewed numbers manually. No physical iPhone, Android or live speech service was available. Real-device verification needs a matching approved build and dedicated test accounts.
+
+## 1 January 2027 | Tenfold changes to a labelled weight
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/7f42e000ee3c191084737561dbfaaf19a4d95979) on 3d8a8d03, based on isolated LAB v190 (b21c4716).
+
+A synthetic interim “משקל 12 וחצי 8 חזרות RPE 6” or “weight twelve point five 8 reps RPE 6” became 125 kg, 8 reps, RPE 6. Both reports were valid, and the previous reader missed the tenfold difference when the recognizer added a unit or reordered the fields. The ordinary review screen still appeared, but the additional decimal check was missing. No live incident is inferred.
+
+The reader compares a single labelled load or a complete validated set in its original unit, before pound conversion. An omitted unit uses the exercise display preference when allowed. Only final text enters the editor. A suspected lost fraction requires explicit review, including after a keyboard correction. No interim weight is applied automatically.
+
+- Ten synthetic cases failed on the parent. After the fix, 402 local set dictation, consultation dictation and sync checks passed, including display units, split results, timed sets, competing values and per-side pounds. The separate target 8 / actual 6 preview passed in isolation. The local checkout lacks the full platform database fixture dependencies. See draft #158 for full CI and build results.
+- The bilingual browser regression uses simulated speech. Check that 125 kg needs explicit review, that editing it back to 12.5 kg requires a fresh check and that neither review writes a set.
+- With no usable interim value or with direct keyboard dictation the comparison may be unavailable. Review the displayed numbers. Physical iPhone and Android microphones and live provider recognition remain open pending devices, dedicated test identities and a matching approved environment.
