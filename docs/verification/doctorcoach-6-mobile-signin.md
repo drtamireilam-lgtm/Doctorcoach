@@ -228,3 +228,15 @@ Cloudflare reported isolated LAB v190 at 100% (b21c4716, including #140). Main w
 All 12 new Hebrew and English simulations failed on the parent. After the fix, `node --test tests/standalone-account-ui.test.mjs` passed 525/525 on Node 24.24.0, including the cookie lock guard. The Chromium fixture in `scripts/oauth-browser-smoke.mjs` holds a synthetic receipt across a session change at mobile width in both languages. Syntax checked locally. The local browser launcher lacked its executable, so browser execution is in CI.
 
 Physical iPhone Safari and Android Chrome remain unverified. On a matching approved LAB build with dedicated accounts, interrupt the connection just after consent, recheck once and confirm a single enrollment and no redirect into a changed account. No real email, external login or production enrollment was used.
+
+## 1 January 2027 | Stalled mobile sign-in responses after headers
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/8da48b7f851dc2ef365d882add111a1d33712a8e) against 04ee88d9, based on isolated LAB v190 (b21c4716).
+
+A mobile browser can process the response headers while the JSON reader stalls and ignores cancellation. The page then kept its controls and the cross-tab cookie lock occupied. A delayed success could still redirect the user. Timed requests now stop waiting for the body at the original deadline. Cookie-changing requests still hold the lock until fetch settles, even if the transport ignores abort before headers. In that case the wait for headers can still exceed the deadline. Account connection inspection and handoff preparation issue no cookies and can also time out before headers.
+
+For a lost verification receipt, check the original email request manually. If it is gone and the active account has changed, return to sign-in. A late success must cause no navigation, session signal or repeat write. A missing sign-out confirmation still requires a manual retry.
+
+All 12 new Hebrew and English body stalls failed on the parent, as did the strengthened late-header check. All 537 account UI simulations passed locally with Node 24.24.0 via `node --test tests/standalone-account-ui.test.mjs`. They cover code send and verification, provider start, logout and both connection reads. The Chromium fixture in `scripts/oauth-browser-smoke.mjs` uses synthetic cookie headers and delays verification in both languages. Both browser scripts passed syntax checks. Browser execution is delegated to CI because local Playwright and the Chromium binary were absent.
+
+Physical iPhone Safari and Android Chrome require a matching approved LAB build and test accounts. On each, interrupt code verification after submission, recheck once, and verify that another account never opens and no code is resent. No external provider, email delivery or live account linking was tested. Legacy account connection is disabled on isolated LAB.
