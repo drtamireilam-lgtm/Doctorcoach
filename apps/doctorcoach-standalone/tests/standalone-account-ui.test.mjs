@@ -3449,3 +3449,91 @@ for(const english of [false,true])test('mobile account link recovery without a s
  assert.equal(page.calls.length,count);
  assert.deepEqual(page.redirects,[]);
 });
+
+for(const english of [false,true])for(const action of ['send','verify','logout','provider']){
+ test('delayed browser lock cannot start a stale '+action+' after timeout '+(english?'EN':'HE'),async()=>{
+  const timers=new Map(),requests=[];
+  let stall=false;
+  const globals={
+   setTimeout(fn,ms){timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);},
+   navigator:{locks:{request(name,options,run){
+    if(!stall)return run({name});
+    return new Promise(resolve=>requests.push(()=>resolve(run({name}))));
+   }}}
+  };
+  const path={send:'/auth/send',verify:'/auth/verify',logout:'/auth/logout',provider:'/auth/oauth/start'}[action];
+  const responses={'/auth/providers':{google:true,apple:false},'/auth/send':{sent:true,challengeContext:'test-form'},
+   '/auth/verify':{authenticated:true,linked:true},'/auth/logout':{signedOut:true},'/auth/oauth/start':{url:'https://example.test/'}};
+  const page=await ui({english,globals,responses,signout:action==='logout',logoutContext:'a'.repeat(64)});
+  if(action==='verify'){
+   await page.event('email-form','submit');
+   page.nodes.get('code-form').fields.code.value='012345';
+  }
+  const submit=()=>action==='send'?page.event('email-form','submit'):action==='verify'?page.event('code-form','submit'):
+   page.event(action==='provider'?'oauth-google':'logout');
+  const writes=()=>page.calls.filter(([p])=>p===path);
+  const control=page.nodes.get(action==='logout'?'logout':action==='provider'?'oauth-google':'send-code');
+  stall=true;
+  await submit();
+  assert.equal(requests.length,1);
+  assert.equal(control.disabled,true);
+  for(const [fn,ms] of timers)if(ms===2500)fn();
+  await flush();
+  assert.equal(control.disabled,false);
+  assert.match(page.nodes.get(action==='verify'?'code-message':'message').textContent,english?/try again/i:/נסו שוב/);
+  if(action==='verify')assert.equal(page.nodes.get('code-form').fields.code.value,'012345');
+  assert.equal(writes().length,0);
+  assert.deepEqual(page.redirects,[]);
+  stall=false;
+  requests[0]();
+  await flush();
+  assert.equal(writes().length,0);
+  assert.deepEqual(page.redirects,[]);
+  await submit();
+  assert.equal(writes().length,1);
+  assert.equal(timers.size,0);
+ });
+}
+for(const english of [false,true])test('OAuth return abandons a delayed browser lock '+(english?'EN':'HE'),async()=>{
+ const html=await oauthCompletion('fixture','/#program',english).text();
+ const timers=new Map(),redirects=[],origin='https://test.local';
+ let grant,calls=0;
+ new vm.Script(script(html)).runInNewContext({
+  URL,URLSearchParams,AbortController,history:{replaceState(){}},
+  location:{origin,pathname:'/auth/oauth/callback',search:'?code=synthetic',replace(url){redirects.push(url);}},
+  navigator:{locks:{request(name,options,run){return new Promise(resolve=>{grant=()=>resolve(run({name}));});}}},
+  setTimeout(fn,ms){timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);},
+  async fetch(){calls++;return {ok:true,json:async()=>({destination:'/#program'})};}
+ });
+ await flush();
+ for(const [fn,ms] of timers)if(ms===2500)fn();
+ await flush();
+ assert.deepEqual(redirects,[origin+'/auth/signin?lang='+(english?'en':'he')+'&return_to=%2F%23program&oauth_error=failed']);
+ grant();await flush();
+ assert.equal(calls,0);
+ assert.equal(redirects.length,1);
+ assert.equal(timers.size,0);
+});
+
+test('late Web Locks denial cannot use the storage fallback during an explicit retry',async()=>{
+ const timers=new Map();
+ let deny,finish;
+ const globals={setTimeout(fn,ms){timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);},
+  navigator:{locks:{request(){return new Promise((_,reject)=>{deny=reject;});}}}};
+ const login=await ui({globals,responses:{'/auth/send':()=>new Promise(resolve=>{
+  finish=()=>resolve({ok:true,json:async()=>({sent:true,challengeContext:'current'})});
+ })}});
+ await login.event('email-form','submit');
+ for(const [fn,ms] of timers)if(ms===2500)fn();
+ await flush();
+ globals.navigator.locks.request=(name,options,run)=>run({name});
+ await login.event('email-form','submit');
+ assert.deepEqual([...timers.values()],[30000]);
+ deny(new DOMException('Unavailable','SecurityError'));
+ await flush();
+ assert.equal(login.calls.filter(([p])=>p==='/auth/send').length,1);
+ assert.equal(login.nodes.get('send-code').disabled,true);
+ finish();await flush();
+ assert.equal(login.nodes.get('code-form').hidden,false);
+ assert.equal(timers.size,0);
+});

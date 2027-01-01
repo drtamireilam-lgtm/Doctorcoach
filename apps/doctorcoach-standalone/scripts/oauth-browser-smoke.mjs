@@ -543,6 +543,25 @@ try{
   await login.locator('[name=email]').fill(email);
   await login.locator('#send-code').click();
   await login.locator('[name=code]').fill('012345');
+  // Simulate a delayed Web Locks callback before the first verification.
+  // Time out only the wait for entry. A late grant cannot submit the code.
+  await login.evaluate(()=>{
+   const locks=navigator.locks;
+   locks.request=(name,options,run)=>new Promise(resolve=>{
+    window.grantLate=async()=>{
+     delete locks.request;
+     resolve(await run({name}));
+    };
+   });
+  });
+  await login.locator('#code-form button').first().click();
+  await login.waitForFunction(()=>typeof window.grantLate==='function',null,{timeout:3000});
+  await login.clock.fastForward(3000);
+  await login.locator('#code-form button:enabled').first().waitFor({timeout:3000});
+  assert.match(await login.locator('#code-message').textContent(),lang==='he'?/נסו שוב/:/try again/i);
+  assert.equal(await login.locator('[name=code]').inputValue(),'012345');
+  await login.evaluate(()=>window.grantLate());
+  assert.deepEqual(requests,['send']);
   await login.evaluate(()=>{
    const read=Response.prototype.json;
    Response.prototype.json=async function(){
@@ -574,6 +593,7 @@ try{
   assert.deepEqual(requests,['send','verify',{resumeId,email},'status']);
   await login.close();
  }
+ checks.push('HE/EN mobile delayed lock preserves OTP, ignores a late grant and requires an explicit retry');
  checks.push('HE/EN mobile verification timeout after cookie headers allows a manual check and ignores late success');
  // Hold a successful registration or account link reply past the mobile deadline, then
  // switch sessions before the user checks the result. No real enrollment.

@@ -103,19 +103,28 @@ const cookieLock=`function changeLease(db,owner){
   try{return await run(release);}finally{await release();}
  }
  async function withCookieLock(run,busy){
-  let entered=false;
+  let entered=false,expired=false,timer;
   try{
    const locks=globalThis.navigator?.locks;
    if(!locks?.request)return withLease(run,busy);
-   return await locks.request('dc-auth-cookies-v1',{ifAvailable:true},lock=>{
+   // ifAvailable avoids queueing behind another tab, but delivery of the
+   // callback can still stall. Bound only entry, never a started cookie write.
+   const deadline=new Promise((_,reject)=>{
+    timer=setTimeout(()=>{expired=true;reject(Error());},2500);
+   });
+   const request=locks.request('dc-auth-cookies-v1',{ifAvailable:true},lock=>{
+    if(expired)return;
     entered=true;
+    clearTimeout(timer);
     return lock?withLease(run,busy,true):busy();
    });
+   return await Promise.race([request,deadline]);
   }catch(error){
+   if(expired)return busy('timeout');
    // Some privacy settings expose the API but deny access. Never replay a write.
    if(!entered&&error.name==='SecurityError')return withLease(run,busy);
    throw error;
-  }
+  }finally{clearTimeout(timer);}
  }`;
 
 // The navigation never sets a session. Drop the grant from history before
@@ -191,6 +200,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  registrationMismatch:'Your sign-in session changed. Sign in with the original account to check registration.',
  codeChanged:'The code request changed or expired. Check your sign-in status before entering a code again. This will not send another email.',
  registrationChanged:'Your sign-in session changed. No account was created by this request. Sign in again with your original email.',
+ lockTimeout:'The browser did not respond. No request was sent. Please try again.',
  authStorage:'Could not check browser storage. Sign-in or sign-out did not start. Check available space and try again.',
  logoutStorage:'Could not check browser storage. You may still be signed in. Try again or sign out on the server.',
  otherSession:'This browser is signed in with another email address. Check your address here and request a code.',
@@ -222,6 +232,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  registrationMismatch:'ההתחברות השתנתה. כדי לבדוק את מצב ההרשמה יש להיכנס עם החשבון המקורי.',
  codeChanged:'בקשת הקוד השתנתה או פגה. בדקו את מצב הכניסה לפני הזנת קוד נוסף. הבדיקה לא תשלח מייל חדש.',
  registrationChanged:'ההתחברות השתנתה. הבקשה לא יצרה חשבון. היכנסו שוב עם כתובת המייל המקורית.',
+ lockTimeout:'הדפדפן לא הגיב. הבקשה לא נשלחה. נסו שוב.',
  authStorage:'לא ניתן לבדוק את האחסון בדפדפן. הכניסה או היציאה לא התחילה. בדקו שיש מקום פנוי ונסו שוב.',
  logoutStorage:'לא ניתן לבדוק את האחסון בדפדפן. ייתכן שהחשבון עדיין מחובר. אפשר לנסות שוב או לצאת דרך השרת.',
  otherSession:'החשבון המחובר משויך לכתובת אחרת. בדקו את הכתובת כאן ובקשו קוד.',
@@ -363,7 +374,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    if(serverLogout)serverLogout.hidden=true;
    return withCookieLock(fn,reason=>{
     if(reason==='quota'&&onQuota)return onQuota();
-    if(reason==='storage'&&serverLogout){
+    if(reason==='timeout')feedback(labels.lockTimeout);
+    else if(reason==='storage'&&serverLogout){
      serverLogout.hidden=false;
      feedback(labels.logoutStorage);
     }else feedback(reason?labels.authStorage:labels.authBusy);
