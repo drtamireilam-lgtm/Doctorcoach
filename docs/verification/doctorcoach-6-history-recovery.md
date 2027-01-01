@@ -638,3 +638,15 @@ A synthetic first set at 100 kg and RPE 6 against target 8 produced a 105 kg sug
 Failed writes now share a reference to their last committed draft. When this page confirms removal of that revision, a refresh can recover the manual choice from memory over the empty store. A different stored revision still takes precedence. Closing the page before a successful save can still lose an unstored edit.
 
 All 267 focused local checks passed using a synthetic in-memory controller and queue tests. Six new cases cover the three failures, a competing tab, failed cleanup and a successful replacement. Saving the recovered correction produced one additional server write and no queued duplicate. The browser test aborts a real IndexedDB transaction, refreshes the controller and checks the unsaved fields, explicit discard and return to 105 kg without a server write. See draft PR #158 for CI results. Physical iPhone and Android recovery remains open pending devices and an approved matching build.
+
+## 1 January 2027 · Offline correction arriving after workout completion
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/b5b05ad2cc444784355e5b4a05209e6902034751) on b4e51ed2, based on isolated LAB v190 (b21c4716).
+
+A tab read a completed workout before the other tab's offline correction reached the queue. A second synthetic response at the same revision changed the set to match the queued report. The controller removed the device copy despite the contradictory history. Six local cases reproduced this with actual RPE, manual weight, pain, target RPE, delayed queue visibility and a failed storage read. The tests inject contradictory replies and do not establish that the live server sent them.
+
+The controller now checks a completed live workout against the same account's previously displayed revision before replay. A contradictory receipt is hidden and the correction stays pending for review. A consistent receipt or matching newer revision can clear the queue. An unrelated workout can still sync. The comparison needs an earlier valid receipt in this tab. The first read after a reload has no in-memory history baseline.
+
+- 278 focused local tests passed using an in-memory controller fixture and queue tests. Eleven new scenarios include a partial history response, owner change, unrelated active workout and valid receipts. The partial response initially blocked refresh and now excludes only the affected workout.
+- The Chromium regression injects an IndexedDB correction after reading the completed workout. Check that the conflicting revision cannot clear the device record, and that removing the synthetic fixture and reading the consistent row restores 82.125 kg without an extra server write. See draft #158 for build and CI results.
+- Real iPhone and Android recovery remains open pending physical devices and an approved matching environment. No live accounts or deployments were used in this reproduction.
