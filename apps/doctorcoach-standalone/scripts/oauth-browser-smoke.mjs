@@ -590,6 +590,7 @@ try{
   await login.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve())));
   assert.equal(new URL(login.url()).pathname,'/auth/signin');
   assert.match(await login.locator('#message').textContent(),lang==='he'?/החשבון המחובר השתנה/:/account changed/);
+  assert.equal(await login.locator('[name=email]').inputValue(),'');
   assert.deepEqual(requests,['send','verify',{resumeId,email},'status']);
   await login.close();
  }
@@ -597,8 +598,8 @@ try{
  checks.push('HE/EN mobile verification timeout after cookie headers allows a manual check and ignores late success');
  // Hold a successful registration or account link reply past the mobile deadline, then
  // switch sessions before the user checks the result. No real enrollment.
- for(const lang of ['he','en'])for(const scenario of ['register','link','denied']){
-  const link=scenario!=='register',denied=scenario==='denied';
+ for(const lang of ['he','en'])for(const scenario of ['register','link','denied','registration denied']){
+  const link=scenario==='link'||scenario==='denied',denied=scenario.endsWith('denied');
   const path=link?'/auth/link':'/auth/register',form=link?'#link-form':'#new-form';
   const signup=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   signup.on('pageerror',e=>errors.push(e.message));
@@ -631,6 +632,9 @@ try{
    await signup.locator(form+' button').tap();
    await signup.locator('#return-signin:enabled').waitFor({timeout:3000});
    assert.equal(await signup.locator('#review').isVisible(),false);
+   assert.equal(await signup.locator('#account').isVisible(),false);
+   assert.equal(await signup.locator('#retry-signin').isVisible(),false);
+   if(!link)assert.match(await signup.locator('#message').textContent(),lang==='he'?/הגישה נדחתה/:/access denied/i);
    assert.equal(await signup.locator(form+' [name=confirmed]').isChecked(),false);
    for(const id of ['registration-email','existing-email','destination-email']){
     assert.equal(await signup.locator('#'+id).textContent(),'');
@@ -639,7 +643,7 @@ try{
    await signup.locator('#email-form:visible').waitFor({timeout:3000});
    assert.equal(await signup.locator('[name=email]').inputValue(),'');
    assert.deepEqual(reads,[{}]);
-   assert.deepEqual(writes,[{proof:'fixture',confirmed:true}]);
+   assert.deepEqual(writes,[link?{proof:'fixture',confirmed:true}:{confirmed:true,registrationContext}]);
    await signup.close();
    continue;
   }
@@ -672,7 +676,7 @@ try{
  }
  checks.push('HE/EN mobile registration timeout offers a scoped recheck and ignores a late confirmation after a session change');
  checks.push('HE/EN mobile account link timeout clears the proof review and checks only the original session');
- checks.push('HE/EN mobile link denial clears both addresses and consent before returning to an empty form');
+ checks.push('HE/EN mobile link denial and registration denial clear addresses and consent before returning to an empty form');
  assert.deepEqual(errors,[]);checks.push('no browser JavaScript errors');
  const report={scope:'Real authPage UI with isolated HTTP provider fixture, not a real Google/Apple login',origin,node:process.version,browser:browser.version(),checks,errors};
  await writeFile(resolve(evidence,'checks.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));

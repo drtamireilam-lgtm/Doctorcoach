@@ -3606,3 +3606,63 @@ for(const english of [false,true])test('denied link after code entry retires the
  assert.equal(node('email-form').hidden,false);
  assert.equal(page.calls.length,count);
 });
+
+for(const english of [false,true])for(const stage of ['verify','verify check','register','register check','link check','link start','panel reload']){
+ test('mobile account access denied at '+stage+' '+(english?'EN':'HE'),async()=>{
+  const email='pilot@example.test',resumeId='b'.repeat(64),accountViewId='a'.repeat(64);
+  const events=[],data=new Map(),link=stage.startsWith('link');
+  const globals={BroadcastChannel:class{postMessage(v){events.push(v);}close(){}},
+   sessionStorage:{getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)}};
+  const offer={authenticated:true,linked:false,canRegister:true,email,registrationContext:'current',accountViewId,linkingReady:link};
+  const responses={
+   '/auth/send':{sent:true,resumeId,challengeContext:'otp'},
+   '/auth/verify':stage==='verify'?{status:403}:stage==='verify check'?{status:502}:offer,
+   '/auth/register':{status:stage==='register'?403:502},
+   '/auth/link/inspect':{existingEmail:'old@example.test',signInEmail:email},
+   '/auth/link':{status:502},'/auth/link/start':{status:403}
+  };
+  let page=await ui({english,globals,responses,isolatedStaging:!link,incoming:stage==='link check'?'fixture-proof':''});
+  const node=id=>page.nodes.get(id);
+  node('email-form').fields.email.value=email;
+  await page.event('email-form','submit');
+  node('code-form').fields.code.value='012345';
+  await page.event('code-form','submit');
+  const expected=stage.startsWith('verify')?[]:['session-changed'];
+  if(stage==='panel reload'){
+   responses['/auth/status']={status:403};
+   globals.performance={getEntriesByType:()=>[{type:'reload'}]};
+   page=await ui({english,globals,responses,isolatedStaging:true,search:page.location.search});
+   assert.deepEqual(page.calls.filter(([p])=>p==='/auth/status'),[['/auth/status',{accountViewId}]]);
+  }else if(stage==='link start'){
+   await page.event('start');
+  }else if(!stage.startsWith('verify')){
+   const form=link?'link-form':'new-form';
+   node(form).fields.confirmed.checked=true;
+   await page.event(form,'submit');
+   assert.equal(page.calls.filter(([p])=>p===(link?'/auth/link':'/auth/register')).length,1);
+  }
+  if(stage.endsWith(' check')){
+   assert.equal(node('retry-signin').hidden,false);
+   responses['/auth/status']={status:403};
+   const before=page.calls.length;
+   await page.event('retry-signin');
+   assert.deepEqual(page.calls.slice(before),stage==='verify check'?
+    [['/auth/pending',{resumeId,email}],['/auth/status',{}]]:[['/auth/status',{registrationContext:'current'}]]);
+  }
+  assert.equal(node('return-signin').hidden,false);
+  assert.match(node('message').textContent,english?/access denied/i:/הגישה נדחתה/);
+  for(const id of ['retry-signin','code-form','account','review'])assert.equal(node(id).hidden,true,id);
+  for(const id of ['existing-email','registration-email','destination-email'])assert.equal(node(id).textContent,'');
+  for(const id of ['new-form','link-form'])assert.equal(node(id).fields.confirmed.checked,false);
+  assert.equal(node('email-form').fields.email.value,'');
+  assert.equal(node('code-form').fields.code.value,'');
+  assert.ok(!page.calls.some(([p])=>p==='/auth/logout'));
+  const count=page.calls.length;
+  await page.event('return-signin');
+  assert.equal(node('email-form').hidden,false);
+  assert.equal(node('email-form').fields.email.value,'');
+  assert.equal(page.calls.length,count);
+  assert.deepEqual(events,expected);
+  assert.deepEqual(page.redirects,[]);
+ });
+}

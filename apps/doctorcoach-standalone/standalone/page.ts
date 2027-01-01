@@ -197,6 +197,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  checkLink:'Check account connection',
  registrationUnknown:'Registration was not confirmed. Check its status without submitting again.',
  checkRegistration:'Check registration status',
+ denied:'Access denied. Return to sign-in to use a different account.',
  registrationMismatch:'Your sign-in session changed. Sign in with the original account to check registration.',
  codeChanged:'The code request changed or expired. Check your sign-in status before entering a code again. This will not send another email.',
  registrationChanged:'Your sign-in session changed. No account was created by this request. Sign in again with your original email.',
@@ -229,6 +230,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  checkLink:'בדיקת מצב החיבור',
  registrationUnknown:'לא התקבל אישור הרשמה. אפשר לבדוק את המצב בלי לשלוח את הבקשה שוב.',
  checkRegistration:'בדיקת מצב ההרשמה',
+ denied:'הגישה נדחתה. חזרו למסך הכניסה כדי להשתמש בחשבון אחר.',
  registrationMismatch:'ההתחברות השתנתה. כדי לבדוק את מצב ההרשמה יש להיכנס עם החשבון המקורי.',
  codeChanged:'בקשת הקוד השתנתה או פגה. בדקו את מצב הכניסה לפני הזנת קוד נוסף. הבדיקה לא תשלח מייל חדש.',
  registrationChanged:'ההתחברות השתנתה. הבקשה לא יצרה חשבון. היכנסו שוב עם כתובת המייל המקורית.',
@@ -358,12 +360,18 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   if(el('code-message'))el('code-message').textContent='';
   try{await fn();}catch(e){
    if(activeWork!==task)return;
+   // Account access can be denied after the code was consumed or while
+   // checking a lost receipt. Neither retrying the code nor polling the
+   // same account can resolve a 403. Leave ordinary startup entry intact.
+   if(e.status===403&&(['/auth/verify','/auth/register','/auth/link/start'].includes(e.path)||
+      (e.path==='/auth/status'&&(interruptedPath||pendingRegistration||panelOwner)))){
+    if(!retired)offerFreshSignIn(labels.denied);
+    return;
+   }
    // A link denial can arrive after this session expired or another tab
    // signed in. Retire the review without reading or revoking that session.
    if((e.path==='/auth/link/inspect'||e.path==='/auth/link')&&[401,403,412].includes(e.status)){
     if(retired)return;
-    email=challengeMarker='';
-    emailForm.querySelector('[name=email]').value='';
     offerFreshSignIn(e.status===401?labels.session:e.status===412?labels.mismatch:labels.proofError);
     return;
    }
@@ -787,6 +795,10 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  function offerFreshSignIn(text){
   // The replacement session may still be in use. Do not sign it out or read it.
   clearAccountPanel();
+  email=challengeContext=challengeMarker=interruptedPath='';
+  emailForm.querySelector('[name=email]').value='';
+  el('code-form').querySelector('[name=code]').value='';
+  el('code-form').hidden=el('retry-signin').hidden=true;
   el('social-signin').hidden=true;
   message.textContent=text;
   const back=el('return-signin');
@@ -813,6 +825,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    }
   }catch(error){
    if(retired)return;
+   if(error.status===403)throw error;
    if(error.status!==401&&error.status!==412){offerRegistrationCheck();return;}
    pendingRegistration=null;
    if(error.status===412)offerFreshSignIn(link?labels.mismatch:labels.registrationMismatch);
