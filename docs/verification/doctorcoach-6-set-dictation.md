@@ -212,3 +212,15 @@ The reader compares a single explicit RIR or RPE score across revisions on the s
 - Run `node --test tests/set-dictation.test.mjs tests/consultation-dictation.test.mjs`. Ten cases failed on the parent. All 197 tests passed locally after the change on Node 24.24.0. Correcting to RIR 0.5 gave 96.25 kg with target 8 and rounding disabled. An existing manual 96.375 kg stayed manual. The separate database-backed set-load suite needs store modules and migrations absent locally and is covered by the standalone CI suite.
 - The Chromium scenario in `scripts/local-dictation-recovery.mjs` now simulates half becoming five, checks disabled confirmation for actual RPE 5, edits the transcript to RIR 0.5 and checks actual RPE 9.5 with no writes during review. Local syntax passed. Browser execution runs in CI.
 - Physical iPhone and Android devices, a matching approved LAB build and dedicated test accounts were unavailable. Real speech providers and keyboard dictation remain unverified. On each device compare the spoken and reviewed reserve, then check the next suggestion and a manually chosen weight in separate synthetic sets.
+
+## 1 January 2027 | Personal effort reports losing a half step
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/4acb32e6c56d875b024b7a3a2f02dcfcab8b1bb1) on 9ef8df51, based on isolated LAB v190 (b21c4716).
+
+A simulated interim “my actual RPE was eight and a half” or “ה-RPE שלי בפועל היה שמונה וחצי” became RPE 8 without a decimal warning. Both versions parsed successfully at review. For 100 kg × 8 with target 8 and rounding disabled, the revised transcript suggested 100 kg. Correcting it to 8.5 suggested 98.75 kg. A manual next load of 96.375 kg stayed manual. A separate reserve example changed actual RPE from 9.5 to 5 when half a rep in reserve became five.
+
+The reader still accepts direct labelled scores in partial speech. For a personal clause, a trailing label or a natural reserve phrase, it can also compare a complete report using the existing set parser and the exercise units. It keeps RIR and RPE distinct. Only finalized text enters the editor. The trainee checks the values before applying them. The app does not restore an interim score automatically.
+
+- Ten bilingual revision cases reproduced on the parent. Two more cases for per-side pounds and timed sets failed with a rep-only prototype. After the fix, 390 local checks passed across set dictation, consultation dictation and workout sync, plus one targeted next-load test. The browser script passed syntax checking. See the draft for CI evidence.
+- The Chromium scenario simulates a revised personal rating and verifies that confirmation stays disabled until the values are checked, including after keyboard correction, with no writes during review.
+- A missing interim result, an incomplete personal clause or direct keyboard input may not give enough evidence to flag a change. Check the reviewed numbers manually. No physical iPhone, Android or live speech service was available. Real-device verification needs a matching approved build and dedicated test accounts.
