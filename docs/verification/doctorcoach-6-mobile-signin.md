@@ -288,3 +288,14 @@ Delaying the Web Locks callback left the form disabled indefinitely, before any 
 - In the standalone app, run `node --test tests/standalone-account-ui.test.mjs`. All ten new HE/EN cases failed on the parent. The 593 tests including those ten passed locally on Node 24.24.0. A further focused test passed for a late SecurityError during a manual retry, with only one send and no early unlock.
 - Both browser scripts passed syntax checks. The mobile Chromium fixture delays entry before a code check, advances the clock and then delivers the late grant. Verify that only an explicit retry sends the code. Browser execution requires CI because this workspace lacks the Chromium binary.
 - Physical iPhone and Android recovery, email delivery and external sign-in still require devices, dedicated test identities and a matching approved environment. All local requests and accounts were simulated.
+
+## 1 January 2027 · Returning to sign-in after an account connection is denied
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/bf79d91273bfdfd0776eb456ddb79df1e74928f7) on 675a8eee. The isolated LAB baseline is v190 (b21c4716) and includes #140.
+
+With the legacy connection UI enabled in a synthetic fixture, an expired session during inspection left the registration panel on screen. Rejecting the connection at confirmation left the review and both email addresses visible. The server had refused the request. This reproduction concerns stale UI on the same device. No account transfer or real-world disclosure was observed.
+
+- A 401, 403 or 412 on inspection or confirmation now clears the account panel, both review addresses, the typed address and consent. The user can return to blank email entry without reading or signing out another session. Network failures with an uncertain outcome still use the existing scoped check.
+- All 12 denial cases in Hebrew and English failed on the parent. Two more cases caught the typed address left in the hidden email field in the first fix. All 608 account UI tests passed locally on Node 24.24.0 with `node --test tests/standalone-account-ui.test.mjs`.
+- The Chromium fixture simulates a 403 after explicit confirmation at 390 × 844. It checks cleared addresses and consent, one submission, no extra session read and a blank form. The script passed syntax checking. Playwright is unavailable locally. See draft #158 for CI results.
+- Isolated LAB disables the legacy bridge. Physical iPhone and Android, real account connection and provider behavior require devices, dedicated test identities and a matching approved environment. No bridge setting or real account was changed.
