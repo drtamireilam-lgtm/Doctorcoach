@@ -5551,3 +5551,60 @@ for(const split of [false,true])for(const active of [undefined,false,0,'',null])
   assert.deepEqual([s.state.writes,storage.records.size],[1,0]);
  });
 }
+
+for(const variant of ['early','late','rapid','other tab','failed cleanup','successful replacement']){
+ test('reconnect after reverting an effort while the next manual edit is being stored: '+variant,{timeout:5000},async t=>{
+  const s=await server(t),storage=device(),started=Promise.withResolvers(),release=Promise.withResolvers();
+  let stored,interrupt=false;
+  storage.loadWorkoutDrafts=async()=>stored?[structuredClone(stored)]:[];
+  storage.rememberWorkoutDraft=async(record,expected)=>{
+   if(interrupt){
+    if(variant==='early')await new Promise(resolve=>setImmediate(resolve));
+    throw new DOMException('Device write interrupted','AbortError');
+   }
+   if(stored&&stored.revision!==expected)return false;
+   stored=structuredClone(record);
+   return true;
+  };
+  storage.acknowledgeWorkoutDraft=async(key,revision)=>{
+   started.resolve();
+   await release.promise;
+   if(interrupt&&variant==='failed cleanup')throw new DOMException('Cleanup interrupted','AbortError');
+   if(stored&&stored.revision!==revision)return false;
+   stored=undefined;
+   return true;
+  };
+  const view=mount(s,storage);
+  assert.ok(await view().refresh());
+  assert.ok(await view().patch({...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5}));
+  const item=view().feed.active.items[0],base={...item.results[1],targetRpe:8};
+  assert.equal(base.weight,105);
+  s.state.offline=true;
+  await view().refresh();
+  const edit=weight=>view().rememberSetDraft(item,1,{...base,weight,weightSource:'manual',actualRpe:7.5},base);
+  assert.ok(await view().rememberSetDraft(item,1,{...base,actualRpe:7},base));
+  const reverting=view().rememberSetDraft(item,1,base,base);
+  await started.promise;
+  interrupt=variant!=='successful replacement';
+  if(variant==='rapid')assert.equal(await edit(96),false);
+  const last=edit(96.375);
+  if(variant!=='early')assert.equal(await last,!interrupt);
+  if(variant==='other tab')stored={...stored,revision:randomUUID(),fields:{...stored.fields,weight:88,weightSource:'manual'}};
+  release.resolve();
+  await reverting;
+  if(variant==='early')assert.equal(await last,false);
+  interrupt=false;
+  s.state.offline=false;
+  assert.ok(await view().refresh());
+  const recovered=view().recoverSetDraft(item,1),foreign=variant==='other tab';
+  assert.equal(recovered?.fields.weight,foreign?88:96.375);
+  if(foreign)return;
+  assert.equal(recovered.fields.actualRpe,7.5);
+  assert.equal(view().isDraftUnstored(recovered),variant!=='successful replacement');
+  assert.deepEqual([s.state.writes,storage.records.size],[1,0]);
+  assert.ok(await view().patch({...action(1,96.375),actualRpe:7.5}));
+  const saved=view().feed.active.items[0].results[1];
+  assert.deepEqual([saved.weight,saved.weightSource,saved.actualRpe],[96.375,'manual',7.5]);
+  assert.deepEqual([s.state.writes,storage.records.size,stored],[2,0,undefined]);
+ });
+}

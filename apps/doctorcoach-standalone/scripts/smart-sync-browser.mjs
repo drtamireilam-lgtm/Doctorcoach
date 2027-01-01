@@ -1016,6 +1016,44 @@ try{
  await firstRow.locator('.set-save').click();
  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
  assert.equal(await nextWeight.inputValue(),'105');
+ // Reverting the effort writes and then retires a matching snapshot.
+ // Abort the following manual correction while that cleanup is in flight.
+ {
+  const before=writes;
+  const outcome=await effortPage.evaluate(async()=>{
+   const c=window.__sync,item=c.feed.active.items[0],base={...item.results[1],targetRpe:8};
+   const first=await c.rememberSetDraft(item,1,{...base,actualRpe:7},base);
+   const put=IDBObjectStore.prototype.put;
+   let interrupted=false;
+   try{
+    IDBObjectStore.prototype.put=function(...args){
+     const request=put.apply(this,args);
+     if(this.name==='set-edits'&&args[0]?.fields?.weight===96.375){
+      interrupted=true;
+      this.transaction.abort();
+     }
+     return request;
+    };
+    const reverting=c.rememberSetDraft(item,1,base,base);
+    const manual=c.rememberSetDraft(item,1,{...base,weight:96.375,weightSource:'manual',actualRpe:7.5},base,false,undefined,{reviewActual:true,reviewWeight:true});
+    await reverting;
+    const saved=await manual;
+    const remaining=(await window.__drafts(c.feed.ownerId,c.feed.active.id)).some(d=>d.setIndex===1);
+    return {first,interrupted,saved,remaining};
+   }finally{IDBObjectStore.prototype.put=put;}
+  });
+  assert.deepEqual(outcome,{first:true,interrupted:true,saved:false,remaining:false});
+  assert.ok(await effortPage.evaluate(()=>window.__sync.refresh()));
+  await ready();
+  await nextRow.locator('[data-unstored-draft]').waitFor({timeout:5000});
+  assert.equal(await nextWeight.inputValue(),'96.375');
+  assert.equal(await nextRow.locator('.smart-set-fields input:not([type=range])').nth(3).inputValue(),'7.5');
+  await nextRow.locator('.set-entry-body > button.secondary').click({timeout:5000});
+  await nextRow.locator('[data-load-state="automatic"]').waitFor({timeout:5000});
+  assert.equal(await nextWeight.inputValue(),'105');
+  assert.equal(writes,before);
+  console.log('PASS: manual weight and effort survived local revert cleanup and an aborted put.',language);
+ }
  // Interrupt the device transaction or the lock request before it starts.
  for(const [prefix,abortLock] of [[false,false],[true,false],[true,true]]){
   const before=writes,input=nextRow.locator('.smart-set-fields input:not([type=range])').nth(3);

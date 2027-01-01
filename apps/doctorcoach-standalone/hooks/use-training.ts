@@ -361,10 +361,16 @@ export function useTraining() {
   const [cachedDrafts,setCachedDrafts]=useState<Record<string,CachedSetDraft>>({});
   const draftWrites=useRef(new WeakMap<CachedSetDraft,Promise<boolean|null>>());
   const draftPuts=useRef(new WeakMap<CachedSetDraft,Promise<void>>());
-  // An aborted transaction or denied lock leaves the last device revision
-  // unchanged. A null base means there was no persisted draft to replace.
-  const blockedBase=useRef(new WeakMap<CachedSetDraft,string|null>());
-  const deviceRevision=(draft:CachedSetDraft)=>blockedBase.current.has(draft)?(blockedBase.current.get(draft)??null):draft.revision;
+  // Failed edits share the last committed draft. Its cleanup can finish
+  // before or after a later put aborts, including several edits in a row.
+  const blockedBase=useRef(new WeakMap<CachedSetDraft,CachedSetDraft|null>());
+  const clearedDrafts=useRef(new WeakSet<CachedSetDraft>());
+  const deviceBase=(draft:CachedSetDraft)=>{
+    const base=blockedBase.current.get(draft);
+    const stored=base===undefined?draft:base;
+    return stored&&clearedDrafts.current.has(stored)?null:stored;
+  };
+  const deviceRevision=(draft:CachedSetDraft)=>deviceBase(draft)?.revision??null;
   const pendingDrafts=useRef<Record<string,CachedSetDraft>>({});
   const [queuedSets,setQueuedSets]=useState<QueuedSet[]>([]),queueRef=useRef<QueuedSet[]>([]);
   const [offline,setOffline]=useState(false),offlineRef=useRef(false);
@@ -672,7 +678,7 @@ export function useTraining() {
             // tab's revision or a queued completion. Preserve object identity
             // so retry and discard still know which revision is on disk.
             const local=pendingDrafts.current[record.key];
-            const keep=local&&blockedBase.current.get(local)===record.revision&&
+            const keep=local&&blockedBase.current.has(local)&&deviceRevision(local)===record.revision&&
               !queueRef.current.some(q=>q.key===record.key);
             const mode=keep?sessionDraftMode(t.ownerId,t.active,local):storedMode;
             if(mode==='ignore')continue;
@@ -698,7 +704,7 @@ export function useTraining() {
       // reference for retry without presenting unverified data as recovered.
       const pending={...recovered};
       if(t.ownerId&&t.active)for(const local of Object.values(pendingDrafts.current)){
-        const base=blockedBase.current.get(local);
+        const base=blockedBase.current.has(local)?deviceRevision(local):undefined;
         // A timed-out snapshot does not cancel a write. Keep its identity
         // for the next retry even if the transaction aborts after refresh.
         if(base===undefined&&!(storageReadFailed&&draftPuts.current.has(local)))continue;
@@ -946,7 +952,7 @@ export function useTraining() {
       // Keep this edit only over the revision that actually reached storage.
       if(result===null){
         if(prior)await prior;
-        blockedBase.current.set(record,baseRevision());
+        blockedBase.current.set(record,previous?deviceBase(previous):null);
       }
       return result;
     });
@@ -968,7 +974,11 @@ export function useTraining() {
     }catch{setNotice('העריכה נשארה במסך אך לא נשמרה במכשיר. שמרו לשרת לפני יציאה.');return false;}
   };
   const forgetDraft=async(record:CachedSetDraft)=>{
-    const exact=await acknowledgeWorkoutDraft(record.key,deviceRevision(record)??record.revision);
+    const base=deviceBase(record);
+    const exact=await acknowledgeWorkoutDraft(record.key,base?.revision??record.revision);
+    // Only our own confirmed cleanup establishes an empty base. Never
+    // infer this from a missing row during refresh or a failed comparison.
+    if(exact&&base)clearedDrafts.current.add(base);
     if(exact&&pendingDrafts.current[record.key]?.revision===record.revision){
       delete pendingDrafts.current[record.key];
       setCachedDrafts(old=>{if(!old[record.key])return old;const next={...old};delete next[record.key];return next;});
@@ -1086,7 +1096,7 @@ export function useTraining() {
           if(result===false)return draftChanged();
           // A retry must replace our older draft before enqueueing. Otherwise
           // reconnect could restore the old weight over the new completion.
-          if(result===null&&blockedBase.current.get(cached)!=null){
+          if(result===null&&deviceRevision(cached)!==null){
             if(pendingDrafts.current[cached.key]!==cached)return draftChanged();
             try{if(!await writeDraft(cached,cached,false))return null;}
             catch{setNotice('לא ניתן לשמור במכשיר. הסט נשאר במסך; אל תסגרו את האפליקציה.');return null;}
