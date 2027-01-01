@@ -174,3 +174,17 @@ Isolated LAB v190 (b21c4716, including #140) served 100%. Main was 748e9ff6. All
 Four of 14 synthetic component handler scenarios missed the warning on the parent. All 14 passed after the change. Twelve new shortening checks failed with the original logic extracted into the reader. On Node 24.24.0, all 156 set and 7 consultation dictation tests passed after the fix. Run `node --test tests/set-dictation.test.mjs tests/consultation-dictation.test.mjs` in the standalone app. The mobile browser fixture checks the warning at transcription and review and verifies no write before confirmation.
 
 Physical iPhone and Android devices, a matching approved LAB build and dedicated test accounts were unavailable. Use both languages to repeat the pause before the fraction, verify keyboard correction and compare the saved set with history. Real microphone, keyboard dictation and external recognition remain unverified.
+
+## 1 January 2027 | Decimal loss during workout dictation
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/feb7c350cfb0e127884885a0e5a141357250af91) on 30b91448, based on isolated LAB v190 (b21c4716).
+
+A synthetic recognizer first reported “12.5 kg 8 reps RPE 6” and finalized “125 kg, 8 reps, RPE 6.” The same issue reproduced with “12,5 קילו” becoming “125 קילו”. Both weights passed validation. The parent showed the final number without a warning and allowed the usual confirmation. No automatic save or real incident was observed.
+
+- The reader compares matching prefixes across interim and final speech results. It flags a decimal that becomes a joined integer or loses its fraction, including in RPE or RIR. Only final text enters the transcript. The app never substitutes the earlier value.
+- On a flagged report, check the displayed values before confirming. The checkbox resets on each review, including after keyboard edits. Clearing the transcript starts a fresh report. A deliberate revision may also prompt a check.
+- This cannot catch errors with no interim decimal, an earlier change in wording, or speech already converted to text by the keyboard. Always compare the review with the performed set.
+
+Local Node 24.24.0 simulations of the recognition and apply handlers reproduced both tenfold cases on the parent. After the fix, neither reached the save callback before the extra check. All 176 tests passed with `node --test tests/set-dictation.test.mjs tests/consultation-dictation.test.mjs`, including 13 new tests. The Chromium fixture in `scripts/local-dictation-recovery.mjs` uses synthetic speech in both languages to check the warning, disabled confirmation, correction to 12.5 kg and zero writes during review.
+
+Physical iPhone and Android devices, a matching approved LAB build and dedicated test accounts were unavailable. Real speech providers, microphone and keyboard dictation remain unverified. On each device use a fictional set, check the displayed load before confirming and compare the saved value with history.
