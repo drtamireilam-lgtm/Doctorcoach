@@ -160,3 +160,17 @@ The workout editor now tracks interim words by result index within each recordin
 Six of twelve synthetic HE/EN handler cases failed on the parent. After the fix all twelve passed, including a late callback after end, a subsequent final during recording and a merged final. Together with the set and consultation dictation suites, 153 local checks passed on Node 24.24.0. The mobile browser regression in scripts/local-dictation-recovery.mjs checks both screens and the unchanged write count in checkSpokenEffort.
 
 Isolated LAB v190 (b21c4716) does not contain this candidate. Physical iPhone and Android devices, a matching approved build and dedicated test accounts were unavailable. Real microphone and keyboard dictation and provider behavior remain unverified.
+
+## 1 January 2027 | Shortened final result at the same speech index
+
+[Fix and tests](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/e9bb6f983204815521fed10f0879c895f435c3b9) · [Draft #158](https://github.com/drtamireilam-lgtm/Doctorcoach/pull/158)
+
+Isolated LAB v190 (b21c4716, including #140) served 100%. Main was 748e9ff6. All seven workflows passed on [25c67c83](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/25c67c83971d487d378bb846f295c229f114454f).
+
+1. Send one interim result containing “100 kg 8 reps RPE 6 and a half” or “100 קילו 8 חזרות RPE 6 וחצי”. Finalize only the prefix through 6 at the same index. The earlier index check dropped the warning even when the final rating lost half a point. RIR 1.5 becoming RIR 1 also changed the interpreted effort.
+2. The workout reader now flags a shortened prefix with missing letters or digits, even after an intermediate revision. It ignores case and trailing punctuation. A later complete final can resolve the warning. Only final text enters the transcript. A legitimate shortening may also prompt review. The check cannot detect words the recognizer never emitted or every paraphrase.
+3. At 100 kg × 8 with target 8, correcting 6 to 6.5 changes the continuous suggestion from 105 to 103.75 kg. Correcting RIR 1 to 1.5 changes it from 97.5 to 98.75 kg. The manual choice of 96.375 kg and target 8 stayed unchanged.
+
+Four of 14 synthetic component handler scenarios missed the warning on the parent. All 14 passed after the change. Twelve new shortening checks failed with the original logic extracted into the reader. On Node 24.24.0, all 156 set and 7 consultation dictation tests passed after the fix. Run `node --test tests/set-dictation.test.mjs tests/consultation-dictation.test.mjs` in the standalone app. The mobile browser fixture checks the warning at transcription and review and verifies no write before confirmation.
+
+Physical iPhone and Android devices, a matching approved LAB build and dedicated test accounts were unavailable. Use both languages to repeat the pause before the fraction, verify keyboard correction and compare the saved set with history. Real microphone, keyboard dictation and external recognition remain unverified.
