@@ -276,3 +276,15 @@ The form now requires both addresses and compares the destination to the signed-
 - Run `node --test tests/standalone-account-ui.test.mjs` from the standalone application. All 30 initial regression cases failed on the parent. With two more missing-context checks, all 583 tests passed locally on Node 24.24.0, using synthetic requests, clocks and accounts.
 - Both browser scripts passed syntax checks. The Chromium fixture serves a local bridge-enabled page with fictional addresses, holds the response past the deadline and changes sessions before recheck. It checks for a single submission, scoped lookup and no late redirect in HE and EN. Browser execution runs in CI because the local Chromium executable is unavailable.
 - Physical iPhone and Android devices, a bridge-enabled test environment and dedicated test identities were unavailable. Real account linking, provider sign-in and device recovery remain unverified. No bridge settings, user data or permissions were changed.
+
+## 1 January 2027 · Browser lock delay before mobile sign-in
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/f7341e1f0f3b8f74779e74879c0aff255853c3d9) on db8c0506. Isolated LAB v190 at b21c4716 includes #140 and predates this candidate.
+
+Delaying the Web Locks callback left the form disabled indefinitely, before any HTTP timeout could start. Returning from a provider could also stall before the exchange. This was reproduced with synthetic callbacks. The frequency on physical phones is unknown.
+
+- The wait for the browser to grant entry now uses the same 2.5 seconds as the IndexedDB lease checks. Once the callback starts, that timer is cleared. Existing cookie writes keep their lock while awaiting headers.
+- If entry times out, a late grant does nothing. The sign-in page preserves the code and offers a manual retry in the current language. A provider return goes back to sign-in without exchanging the stale code.
+- In the standalone app, run `node --test tests/standalone-account-ui.test.mjs`. All ten new HE/EN cases failed on the parent. The 593 tests including those ten passed locally on Node 24.24.0. A further focused test passed for a late SecurityError during a manual retry, with only one send and no early unlock.
+- Both browser scripts passed syntax checks. The mobile Chromium fixture delays entry before a code check, advances the clock and then delivers the late grant. Verify that only an explicit retry sends the code. Browser execution requires CI because this workspace lacks the Chromium binary.
+- Physical iPhone and Android recovery, email delivery and external sign-in still require devices, dedicated test identities and a matching approved environment. All local requests and accounts were simulated.
