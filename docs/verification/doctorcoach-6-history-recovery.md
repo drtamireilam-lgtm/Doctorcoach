@@ -618,3 +618,13 @@ The lock helper now limits acquisition to 2.5 seconds, below the four-second dra
 - Run `node --test --test-name-pattern='delayed workout lock|started workout write' tests/smart-sync-16-controller.test.mjs` in the standalone app. All ten delayed-entry cases failed on the parent. They passed after the change, along with a control holding an active operation beyond six simulated seconds. Another 240 related tests passed locally on Node 24.24.0 with recorded fixture inputs, simulated HTTP and in-memory storage.
 - The mobile Chromium journey in `scripts/smart-sync-browser.mjs` delays a 30 kg offline save. After timeout the late callback must leave IndexedDB empty. A manual retry at 31.25 kg must produce one queue entry. The existing reconnect journey checks that the two intentionally recorded sets synchronize exactly once.
 - Physical iPhone and Android recovery remains open because matching devices and an approved LAB build containing the fix were unavailable. The delay is injected and does not establish a live incident or its frequency. No real account or external provider was used.
+
+## 1 January 2027 · Partial workout response after reconnect
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/a41ecfbb9050ff3b61e15d38751a14d0726cfd70) on b83dbe5b, based on isolated LAB v190 (b21c4716).
+
+A synthetic set of 100 kg for 8 at RPE 6 against target 8 produced a suggestion of 105 kg. The trainee entered 96.375 kg and RPE 7.5 while offline. After a simulated device write failure, a successful response missing `feed.active` dropped the only copy of the edit. A complete retry could no longer recover it. The same loss occurred with false, zero or an empty string on both the combined and split reads. This is a fault injection result. There is no evidence here of a malformed response in live traffic.
+
+The controller now requires an active session that passes validation or explicit null, matching the training store. A partial response stops reconciliation. After a complete read of the same workout, the unsaved edit remains flagged for review in the open page. An interrupted device write still cannot guarantee recovery after closing the page.
+
+Before the fix, eight cases failed and the two null controls passed. Afterward all 261 local checks passed with a synthetic in-memory controller fixture and queue tests. The browser regression simulates an omitted field after a lock failure with RPE 7 stored and 7.5 pending. Check for 7.5 under review, 105 kg and no extra write after retry. See draft PR #158 for database, browser and build results. Physical iPhone and Android recovery remains open pending devices and an approved matching build.
