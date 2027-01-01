@@ -1,4 +1,4 @@
-import {recognitionMass} from './set-dictation.ts';
+import {recognitionEffort,recognitionMass} from './set-dictation.ts';
 import {readRecognitionEvent,recognitionConstructors,type DictationLanguage,type LocalRecognition,type RecognitionHost} from './consultation-dictation.ts';
 /** Explicitly consented, one-utterance browser/provider speech. Only the active
  * workout set imports this helper; clinical and program text remain local-only.
@@ -52,6 +52,7 @@ export function createSetRecognitionReader(){
  // the wording, field order or result boundaries as it emits "125 kg".
  // Keep one explicit fractional mass while the next unit is incomplete.
  let fraction:ReturnType<typeof recognitionMass>=null;
+ let effort:ReturnType<typeof recognitionEffort>=null;
  const normalize=(s:string)=>s.trim().replace(/\s+/g,' ').replace(/[.,،;:!?]+$/u,'').toLowerCase();
  return (e:Parameters<typeof readRecognitionEvent>[0])=>{
    const v=readRecognitionEvent(e,seen);
@@ -71,13 +72,25 @@ export function createSetRecognitionReader(){
    // Preserve the longer hypothesis through a shorter interim revision.
    // It is only evidence for a warning, never text for review or saving.
    let decimalRisk=lostDecimal(candidate,current);
-   if(fraction||/[.,]\d|point|נקודה|half|חצי|½/u.test(v.partialText)){
+   const hasFraction=/[.,]\d|point|נקודה|half|חצי|½/u.test(v.partialText);
+   if(fraction||hasFraction){
     const mass=recognitionMass(current);
     if(fraction&&mass&&mass.unit===fraction.unit&&Number.isInteger(mass.value)){
      const joined=Number(String(fraction.value).replace('.',''));
      if(mass.value===joined||mass.value===Math.trunc(fraction.value))decimalRisk=true;
     }
     if(v.partialText&&mass&&!decimalRisk)fraction=Number.isInteger(mass.value)?null:mass;
+   }
+   // A leading half reserve can become five even with an unchanged
+   // prefix. Compare only the same scale across wording changes. An
+   // exact shortened spoken suffix already has an incomplete warning.
+   if(effort||hasFraction){
+    const score=recognitionEffort(current);
+    if(effort&&score&&score.unit===effort.unit&&Number.isInteger(score.value)){
+     const lost=score.value===Math.trunc(effort.value)||(effort.value===0.5&&score.value===5);
+     if(lost&&!shortened)decimalRisk=true;
+    }
+    if(v.partialText&&score&&!shortened&&!decimalRisk)effort=Number.isInteger(score.value)?null:score;
    }
    if(v.partialText&&!shortened&&!decimalRisk)candidate=current;
    return {...v,incomplete:interim.size>0||shortened,decimalRisk};

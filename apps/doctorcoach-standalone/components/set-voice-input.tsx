@@ -153,7 +153,7 @@ export function SetVoiceInput({english:en,index,name,unit,displayUnit,perSide,sc
  const needsDecimalCheck=decimalRisk&&!decimalChecked;
  async function apply(){if(!review||needsDecimalCheck||active||disabled||applying.current)return;applying.current=true;setSaving(true);try{const failure=await onApply(review);if(failure)setError(failure);}finally{applying.current=false;setSaving(false);}}
  const decimalNotice=!stale&&!active&&decimalRisk&&!!text.trim()&&<p role="alert" className="care-error" data-set-voice-decimal>
-   {t('ייתכן שההכתבה השמיטה נקודה עשרונית או שבר. בדקו את המספרים, למשל 12.5 לעומת 125.','Dictation may have dropped a decimal point or fraction. Check the numbers, for example 12.5 versus 125.')}
+   {t('ייתכן שההכתבה השמיטה נקודה עשרונית או שבר. בדקו את המשקל ואת המאמץ, למשל 12.5 לעומת 125 ק״ג או RIR 0.5 לעומת RIR 5.','Dictation may have dropped a decimal point or fraction. Check load and effort, for example 12.5 versus 125 kg or RIR 0.5 versus RIR 5.')}
   </p>;
  const incompleteNotice=!stale&&!active&&!decimalRisk&&incompleteSpeech&&!!text.trim()&&<p role="alert" className="care-error" data-set-voice-incomplete>
    {t('ייתכן שחלק מההכתבה לא נקלט בתמלול הסופי. בדקו את המשקל, הכמות והמאמץ ותקנו במקלדת לפני האישור.','Part of your dictation may be missing from the final transcript. Check the weight, amount and effort. Correct any missing details before confirming.')}

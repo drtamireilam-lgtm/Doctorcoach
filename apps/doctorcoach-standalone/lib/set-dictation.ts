@@ -80,6 +80,24 @@ const massWithHalf='('+mass+')(\\s+(?:וחצי|and\\s+a\\s+half))?';
 const normalizeHalf=(text:string)=>text.replace(halfVariant,(_match,whole,hebrew)=>whole+(hebrew?' וחצי':' and a half'));
 const explicitMass=new RegExp(before+'('+num+')\\s*'+massWithHalf+after,'giu');
 
+const normalizeAcronyms=(text:string)=>text.replace(/\bR\s*\.?\s*P\s*\.?\s*E\.?(?=\s|\d|:|$)/giu,'RPE').replace(/\bR\s*\.?\s*I\s*\.?\s*R\.?(?=\s|\d|:|$)/giu,'RIR');
+const spokenHalf=before+'(?:half|חצי|point\\s+(?:five|5)|נקודה\\s+(?:חמש|5))';
+// Compare one explicit score in its original scale, before RIR is
+// converted to actual RPE. A partial result can omit the load or count.
+const scoreQualifier='(?:\\s*(?:actual|בפועל))?(?:\\s+(?:of|של)(?=\\s))?';
+const scoreValue='\\s*[:=]?\\s*(?:('+num+')|'+spokenHalf+')';
+const explicitScore=new RegExp(before+'('+acronym+')'+scoreQualifier+scoreValue+after,'giu');
+export function recognitionEffort(text:string){
+ if(text.length>600)return null;
+ const normalized=normalizeHalf(normalizeAcronyms(text).replace(effortPrefix,'$1ב '));
+ const [match,extra]=normalized.matchAll(explicitScore);
+ if(!match||extra)return null;
+ const reserve=isRir.test(match[1]);
+ const value=match[2]===undefined?(reserve?0.5:null):number(match[2]);
+ if(value===null||!Number.isInteger(value*2)||value<(reserve?0:1)||value>(reserve?9:10))return null;
+ return {value,unit:reserve?'rir':'rpe'};
+}
+
 // Only for comparing two speech revisions. A partial utterance can already
 // contain a complete load. Never use this value to populate a set.
 export function recognitionMass(text:string){
@@ -104,7 +122,7 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
  if(/\bR\s*(?:P\s*E|I\s*R)\.\s+\d+(?!\d|[.,]\d|½)/iu.test(text))return {ok:false,reason:'decimal'};
  // Mobile dictation often adds punctuation to acronyms and attaches the
  // Hebrew conjunction to numbers/labels. Normalize only these explicit forms.
- text=text.replace(/\bR\s*\.?\s*P\s*\.?\s*E\.?(?=\s|\d|:|$)/giu,'RPE').replace(/\bR\s*\.?\s*I\s*\.?\s*R\.?(?=\s|\d|:|$)/giu,'RIR');
+ text=normalizeAcronyms(text);
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?('+num+')(?=\\s*(?:'+units+'|'+mass+'))','giu'),'$1$2');
  text=text.replace(new RegExp('(^|[\\s,;])ו[-־]?(?='+effort+')','giu'),'$1');
  text=text.replace(countPrefix,'$1ל ').replace(singlePrefix,'$1ל ').replace(effortPrefix,'$1ב ').replace(loadPrefix,'$1ב ');
@@ -174,9 +192,8 @@ export function parseSetDictation(text:string,options:{unit:Unit;displayUnit:Loa
   if(m[2]===undefined)return options.unit==='reps'&&isRir.test(m[1])?rpe('0.5',m[1]):null;
   return rpe(m[2],m[1]);
  };
- const spokenHalf=before+'(?:half|חצי|point\\s+(?:five|5)|נקודה\\s+(?:חמש|5))';
- const score='\\s*[:=]?\\s*(?:('+num+')|'+spokenHalf+')('+scale+')?';
- scan('('+effort+')(?:\\s*(?:actual|בפועל))?(?:\\s+(?:of|של)(?=\\s))?'+score,rating);
+ const score=scoreValue+'('+scale+')?';
+ scan('('+effort+')'+scoreQualifier+score,rating);
  // Keep the entire report in one match. Never strip verbs or pronouns
  // globally, which could join a target or a correction to another field.
  const label='('+acronym+')';

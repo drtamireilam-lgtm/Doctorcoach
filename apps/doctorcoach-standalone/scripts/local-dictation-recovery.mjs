@@ -295,6 +295,31 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   await voice('transcript').fill('');
   await tab.evaluate(()=>{delete window.testDecimal;delete window.testPrefix;});
   console.log('PASS decimal loss requires rechecking the reviewed numbers before confirmation',language);
+  // Half a rep in reserve and five reps in reserve are both valid.
+  // Never substitute the earlier score or apply the revised one silently.
+  const halfReserve=he?'מאה קילו שמונה חזרות אר אי אר חצי':'100 kg 8 reps RIR point five';
+  const fiveReserve=he?'100 קילו 8 חזרות RIR 5':'100 kg 8 reps RIR 5';
+  await tab.evaluate(([testDecimal,testPrefix])=>{Object.assign(window,{testDecimal,testPrefix});},[halfReserve,fiveReserve]);
+  await voice('start').tap();
+  await voice('decimal').waitFor({timeout:5000});
+  assert.match(await voice('decimal').innerText(),/RIR 0\.5/);
+  assert.equal(await voice('transcript').inputValue(),fiveReserve);
+  await voice('review').tap();
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','5']);
+  assert.ok(await voice('apply').isDisabled());
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  await voice('keyboard').tap();
+  await voice('transcript').fill(fiveReserve.slice(0,-1)+'0.5');
+  await voice('review').tap();
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','9.5']);
+  assert.ok(await voice('apply').isDisabled());
+  await voice('decimal-check').check();
+  assert.ok(await voice('apply').isEnabled());
+  assert.equal(writeCount(),before);
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  await voice('transcript').fill('');
+  await tab.evaluate(()=>{delete window.testDecimal;delete window.testPrefix;});
+  console.log('PASS half reserve revised to five requires review and keyboard correction restores RPE 9.5',language);
   // A corrected transcript must stay local until the trainee confirms it.
   const actual=he?'עשיתי מאה קילו לשמונה חזרות ויצא לי RPE של שש':'I did 100 kg for 8 reps and I got an RPE of six';
   await voice('transcript').fill(actual+(he?' וכאב 3':' and pain 3'));

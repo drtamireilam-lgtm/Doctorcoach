@@ -1463,3 +1463,59 @@ test('spoken load check ignores unrelated numbers and clears on a corrected fina
   assert.equal(send(final,true).decimalRisk,false,initial+' -> '+final);
  }
 });
+
+for(const [initial,final,from,to] of [
+ ['100 kg 8 reps RIR 0.5','100 kg 8 reps RIR 5',9.5,5],
+ ['100 קילו 8 חזרות RIR 0,5','100 קילו 8 חזרות RIR 5',9.5,5],
+ ['100 kg 8 reps RIR .5','100 kg 8 reps RIR 5',9.5,5],
+ ['100 kg 8 reps RIR point five','100 kg 8 reps RIR 5',9.5,5],
+ ['מאה קילו שמונה חזרות אר אי אר חצי','100 קילו 8 חזרות RIR 5',9.5,5],
+ ['100 kg 8 reps RIR half','100 kg 8 reps RIR 0',9.5,10],
+ ['מאה קילו שמונה חזרות אר אי אר אחת וחצי','100 קילו 8 חזרות RIR 1',8.5,9],
+ ['one hundred kilos eight reps RPE six and a half','100 kg 8 reps RPE 6',6.5,6],
+ ['מאה קילו שמונה חזרות אר פי אי תשע וחצי','100 קילו 8 חזרות RPE 9',9.5,9]
+]){
+ test('revised effort loses a half step · '+initial,()=>{
+  const read=createSetRecognitionReader();
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  assert.equal(parseSetDictation(initial,opts).values.actualRpe,from);
+  assert.equal(send(initial,false).finalText,'');
+  send(final,false);
+  const received=send(final,true);
+  assert.equal(received.finalText,final);
+  assert.equal(parseSetDictation(received.finalText,opts).values.actualRpe,to);
+  assert.equal(received.decimalRisk,true);
+ });
+}
+
+test('effort comparison respects the scale, ignores unrelated values and clears on correction',()=>{
+ for(const [initial,final] of [
+  ['RIR half','RPE 5'],['RPE six and a half','RIR 6'],['RIR half','RIR 3'],
+  ['RIR half or RIR 2','RIR 5'],['0.5 kg','RIR 5'],['RIR half','5 kg'],
+  ['RIR half','RIR 0,5'],['RPE six and a half','RPE 6.5']
+ ]){
+  const read=createSetRecognitionReader();
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  send(initial,false);
+  if(final==='RIR 0,5')send('RIR 5',false);
+  assert.equal(send(final,true).decimalRisk,false,initial+' -> '+final);
+ }
+});
+
+test('half reserve survives a split result and keyboard correction respects target and manual load',()=>{
+ const read=createSetRecognitionReader(),chunk=(transcript,isFinal)=>({isFinal,0:{transcript}});
+ const prefix=chunk('100 kg 8 reps',true);
+ read({resultIndex:0,results:[prefix,chunk('RIR half',false)]});
+ read({resultIndex:1,results:[prefix,chunk('RIR',false)]});
+ const last=read({resultIndex:1,results:[prefix,chunk('RIR 5',true)]});
+ assert.equal(last.finalText,'RIR 5');
+ assert.equal(last.decimalRisk,true);
+ const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+ const session={before:0,after:null};
+ const corrected=parseSetDictation('100 kg 8 reps RIR 0.5',opts).values;
+ assert.equal(previewNextSetLoad(item,0,session,corrected,0).weight,96.25);
+ item.results[0]={...corrected,done:true};
+ const manual={...item.results[1],weight:96.375,weightSource:'manual',targetRpe:8};
+ assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,96.375);
+ assert.equal(item.targetRpe,8);
+});
