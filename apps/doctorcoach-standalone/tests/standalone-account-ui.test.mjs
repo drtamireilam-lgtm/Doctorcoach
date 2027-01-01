@@ -3356,3 +3356,96 @@ for(const lang of ['he','en'])for(const stage of ['claim','headers','body','rele
   assert.equal(calls.length,stage==='claim'?0:1);
  });
 }
+
+for(const english of [false,true]){
+ const email='new@example.test',offer={authenticated:true,linked:false,email,registrationContext:'original',linkingReady:true};
+ const inspection={existingEmail:'old@example.test',signInEmail:email};
+ for(const stage of ['fetch','body','incomplete','unavailable'])for(const result of ['saved','pending','replaced']){
+  test('mobile account link recovery '+stage+' then '+result+' '+(english?'EN':'HE'),async()=>{
+   const timers=new Map(),events=[];
+   const globals={
+    setTimeout(fn,ms){timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);},
+    BroadcastChannel:class{postMessage(value){events.push(value);}close(){}}
+   };
+   let finish,signal;
+   const responses={'/auth/status':offer,'/auth/link/inspect':inspection,'/auth/link':init=>{
+    if(stage==='incomplete')return {ok:true,json:async()=>({})};
+    if(stage==='unavailable')return {ok:false,status:503};
+    signal=init.signal;
+    const late=new Promise(resolve=>{finish=resolve;});
+    return stage==='fetch'?late:{ok:true,json:()=>late};
+   }};
+   const page=await ui({english,globals,incoming:'fixture-proof',responses});
+   const node=id=>page.nodes.get(id),consent=node('link-form').fields.confirmed;
+   assert.equal(node('review').hidden,false);
+   consent.checked=true;
+   await page.event('link-form','submit');
+   if(finish){
+    assert.equal(timers.size,1);
+    const [[expire,ms]]=timers;
+    assert.equal(ms,20000);
+    expire();await flush();
+    assert.equal(signal.aborted,true);
+   }
+   assert.equal(node('review').hidden,true);
+   assert.equal(node('existing-email').textContent+node('destination-email').textContent,'');
+   assert.equal(consent.checked,false);
+   assert.equal(node('retry-signin').hidden,false);
+   assert.equal(node('retry-signin').disabled,false);
+   assert.match(node('message').textContent,english?/connection was not confirmed/:/לא התקבל אישור לחיבור/);
+   assert.deepEqual(events,[]);
+   assert.deepEqual(page.redirects,[]);
+   const count=page.calls.length;
+   consent.checked=true;
+   await page.event('link-form','submit');
+   assert.equal(page.calls.length,count);
+   // Even an authenticated reply without the original session match is inconclusive.
+   responses['/auth/status']={authenticated:true,linked:true,email:'other@example.test'};
+   await page.event('retry-signin');
+   assert.deepEqual(page.redirects,[]);
+   assert.equal(node('retry-signin').hidden,false);
+   responses['/auth/status']=result==='replaced'?{status:412}:{...offer,registrationMatched:true,linked:result==='saved'};
+   await page.event('retry-signin');
+   finish?.(stage==='fetch'?{ok:true,json:async()=>({linked:true})}:{linked:true});
+   await flush();
+   assert.deepEqual(page.calls.slice(count),Array(2).fill(['/auth/status',{registrationContext:'original'}]));
+   assert.equal(page.calls.filter(([p])=>p==='/auth/link').length,1);
+   assert.equal(page.calls.filter(([p])=>p==='/auth/link/inspect').length,1);
+   assert.deepEqual(events,result==='saved'?['session-changed']:[]);
+   assert.deepEqual(page.redirects,result==='saved'?['/#program']:[]);
+   assert.equal(node('account').hidden,result!=='pending');
+   assert.equal(node('return-signin').hidden,result!=='replaced');
+   assert.equal(timers.size,0);
+  });
+ }
+ for(const [name,info] of [['missing',{}],['empty',{...inspection,existingEmail:' '}],['different',{...inspection,signInEmail:'other@example.test'}]]){
+  test('mobile account link review rejects '+name+' identity '+(english?'EN':'HE'),async()=>{
+   const page=await ui({english,incoming:'fixture-proof',responses:{'/auth/status':offer,'/auth/link/inspect':info}});
+   assert.equal(page.nodes.get('review').hidden,true);
+   assert.equal(page.nodes.get('existing-email').textContent+page.nodes.get('destination-email').textContent,'');
+   assert.equal(page.nodes.get('restart').hidden,false);
+   page.nodes.get('link-form').fields.confirmed.checked=true;
+   await page.event('link-form','submit');
+   assert.equal(page.calls.some(([p])=>p==='/auth/link'),false);
+  });
+ }
+}
+
+for(const english of [false,true])test('mobile account link recovery without a scoped offer '+(english?'EN':'HE'),async()=>{
+ const email='new@example.test';
+ const page=await ui({english,incoming:'fixture-proof',responses:{
+  '/auth/status':{authenticated:true,linked:false,email,linkingReady:true},
+  '/auth/link/inspect':{existingEmail:'old@example.test',signInEmail:email},
+  '/auth/link':{status:503}
+ }});
+ page.nodes.get('link-form').fields.confirmed.checked=true;
+ await page.event('link-form','submit');
+ assert.equal(page.nodes.get('return-signin').hidden,false);
+ assert.equal(page.nodes.get('retry-signin').hidden,true);
+ const count=page.calls.length;
+ await page.event('return-signin');
+ assert.equal(page.nodes.get('email-form').hidden,false);
+ assert.equal(page.nodes.get('email-form').fields.email.value,'');
+ assert.equal(page.calls.length,count);
+ assert.deepEqual(page.redirects,[]);
+});

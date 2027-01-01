@@ -184,6 +184,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  const labels=english?{
  title:signout?'Sign out':'Welcome to DoctorCoach',intro:'Choose an available sign-in option or a code sent to your email. Connect an existing account after sign-in.',
  email:'Email address',send:'Continue with Email',code:'Code from your email',verify:'Continue',logout:'Sign out',cancel:'Back to DoctorCoach',
+ linkUnknown:'Account connection was not confirmed. Check its status without submitting again.',
+ checkLink:'Check account connection',
  registrationUnknown:'Registration was not confirmed. Check its status without submitting again.',
  checkRegistration:'Check registration status',
  registrationMismatch:'Your sign-in session changed. Sign in with the original account to check registration.',
@@ -213,6 +215,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }:{
  title:signout?'יציאה מהחשבון':'ברוכים הבאים ל־DoctorCoach',intro:'בחרו אפשרות כניסה זמינה או קוד שנשלח למייל. אחרי הכניסה אפשר לחבר את החשבון הקיים שלכם.',
  email:'כתובת אימייל',send:'המשך עם דוא"ל',code:'הקוד שקיבלתם במייל',verify:'המשך',logout:'יציאה מהחשבון',cancel:'חזרה ל־DoctorCoach',
+ linkUnknown:'לא התקבל אישור לחיבור החשבונות. אפשר לבדוק את המצב בלי לשלוח את הבקשה שוב.',
+ checkLink:'בדיקת מצב החיבור',
  registrationUnknown:'לא התקבל אישור הרשמה. אפשר לבדוק את המצב בלי לשלוח את הבקשה שוב.',
  checkRegistration:'בדיקת מצב ההרשמה',
  registrationMismatch:'ההתחברות השתנתה. כדי לבדוק את מצב ההרשמה יש להיכנס עם החשבון המקורי.',
@@ -285,7 +289,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   const request=()=>fetch(path,{signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});
   // Only these routes return no cookies. Registration has a scoped
   // status check for uncertain outcomes and is never replayed here.
-  const noCookie=['/auth/status','/auth/pending','/auth/providers','/auth/register','/auth/link/start','/auth/link/inspect'].includes(path);
+  const noCookie=['/auth/status','/auth/pending','/auth/providers','/auth/register','/auth/link','/auth/link/start','/auth/link/inspect'].includes(path);
   const r=noCookie?await untilAbort(signal,request):await request();
   if(!r.ok){const e=new Error('request failed');e.status=r.status;e.path=path;throw e;}
   // Keep the cookie lock through response headers. A stalled body
@@ -379,7 +383,21 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  el('registration-email').textContent=canRegister?r.email:'';
  el('new-form').elements.namedItem('confirmed').checked=false;
  linkingReady=r.linkingReady===true;el('email-form').hidden=true;el('code-form').hidden=true;el('intro').hidden=true;if(el('social-signin'))el('social-signin').hidden=true;el('account').hidden=false;if(el('not-ready'))el('not-ready').hidden=linkingReady;el('new-form').hidden=!canRegister;el('new-closed').hidden=canRegister;el('account-title').focus();
- if(incoming){if(incoming.length>8000)throw Object.assign(new Error(),{path:'/auth/link/inspect'});const info=await timedCall('/auth/link/inspect',{proof:incoming},20000);el('existing-email').textContent=info.existingEmail;el('destination-email').textContent=info.signInEmail;el('account').hidden=true;el('review').hidden=false;el('review-title').focus();}}
+  if(!incoming)return;
+  const invalid=()=>Object.assign(new Error(),{path:'/auth/link/inspect'});
+  if(incoming.length>8000)throw invalid();
+  const info=await timedCall('/auth/link/inspect',{proof:incoming},20000);
+  // Consent requires two visible identities and the same sign-in as
+  // the account panel when the gateway supplied its address.
+  if(typeof info?.existingEmail!=='string'||!info.existingEmail.trim()||
+     typeof info.signInEmail!=='string'||!info.signInEmail.trim()||
+     (hasEmail(r)&&r.email.trim().toLowerCase()!==info.signInEmail.trim().toLowerCase()))throw invalid();
+  el('existing-email').textContent=info.existingEmail;
+  el('destination-email').textContent=info.signInEmail;
+  el('account').hidden=true;
+  el('review').hidden=false;
+  el('review-title').focus();
+ }
  let challengeContext='',challengeMarker='';
  // Only remember an opaque view marker in this tab, never an address,
  // code, cookie or the context used by verify and resend.
@@ -696,7 +714,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   }catch{/* Keep the flags locally if history rejected the update. */}
   pendingRecovery={fresh:active,entry:entryOnly,panel};
  }
- let pendingRegistration='';
+ let pendingRegistration=null;
  function clearAccountPanel(){
   // Back can restore a panel after a later visit requested a code.
   // Leave that request for Forward and keep this form separate through
@@ -707,7 +725,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   resetAccountFields();
  }
  function resetAccountFields(){
-  panelOwner=incoming=registrationContext=pendingRegistration='';
+  panelOwner=incoming=registrationContext='';
+  pendingRegistration=null;
   canRegister=linkingReady=false;
   el('new-form').elements.namedItem('confirmed').checked=false;
   el('link-form').elements.namedItem('confirmed').checked=false;
@@ -755,24 +774,27 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }
  function offerRegistrationCheck(){
   const retry=el('retry-signin');
-  message.textContent=labels.registrationUnknown;
-  retry.textContent=labels.checkRegistration;
+  message.textContent=pendingRegistration.link?labels.linkUnknown:labels.registrationUnknown;
+  retry.textContent=pendingRegistration.link?labels.checkLink:labels.checkRegistration;
   retry.hidden=false;
   retry.scrollIntoView({block:'center'});
  }
  async function checkRegistration(){
+  const {context,link}=pendingRegistration;
   el('retry-signin').hidden=true;
   let session;
   try{
-   session=await timedCall('/auth/status',{registrationContext:pendingRegistration},20000);
-   if(session?.registrationMatched!==true||session.authenticated!==true||typeof session.linked!=='boolean'||
-      (!session.linked&&session.canRegister&&(!session.email||session.registrationContext!==pendingRegistration))){
+   session=await timedCall('/auth/status',{registrationContext:context},20000);
+   if(session?.registrationMatched!==true||!confirmedSession(session)||
+      (!session.linked&&session.canRegister&&!hasEmail(session))||
+      (!session.linked&&(link||session.canRegister)&&session.registrationContext!==context)){
     offerRegistrationCheck();return;
    }
   }catch(error){
+   if(retired)return;
    if(error.status!==401&&error.status!==412){offerRegistrationCheck();return;}
-   pendingRegistration='';
-   if(error.status===412)offerFreshSignIn(labels.registrationMismatch);
+   pendingRegistration=null;
+   if(error.status===412)offerFreshSignIn(link?labels.mismatch:labels.registrationMismatch);
    else{
     showFreshSignIn();
     message.textContent=labels.session;
@@ -780,7 +802,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    }
    return;
   }
-  pendingRegistration='';
+  pendingRegistration=null;
   if(session.linked)await changedAccount(session,'linked');
   else await account(session);
  }
@@ -803,7 +825,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
      if(error.status===412)offerFreshSignIn(labels.registrationChanged);
      else if(error.status===401)offerFreshSignIn(labels.session);
      else{
-      pendingRegistration=offer;
+      pendingRegistration={context:offer,link:false};
       offerRegistrationCheck();
      }
     }else if(error.status===409){
@@ -828,7 +850,29 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   const handoff=new URL(r.handoffUrl);
   handoff.searchParams.set('lang','${lang}');location.assign(handoff.href);
  }));
- el('link-form')?.addEventListener('submit',e=>{e.preventDefault();if(!e.target.elements.namedItem('confirmed').checked||!incoming)return;void work(async()=>{await changedAccount(await call('/auth/link',{proof:incoming,confirmed:true}),'linked');incoming='';});});
+ el('link-form')?.addEventListener('submit',e=>{
+  e.preventDefault();
+  const consent=e.target.elements.namedItem('confirmed');
+  if(el('review').hidden||!consent.checked||!incoming)return;
+  void work(async()=>{
+   const context=registrationContext;
+   try{
+    const receipt=await timedCall('/auth/link',{proof:incoming,confirmed:true},20000);
+    await changedAccount(receipt,'linked');
+    incoming='';
+   }catch(error){
+    if(retired)return;
+    consent.checked=false;
+    if(error.status&&error.status<500)throw error;
+    // The one-use proof may already be consumed. Clear the review
+    // and check only the original session on an explicit request.
+    resetAccountFields();
+    if(!context){offerFreshSignIn(labels.linkUnknown);return;}
+    pendingRegistration={context,link:true};
+    offerRegistrationCheck();
+   }
+  });
+ });
  // An accepted code replaces the session even when linking is still pending.
  // Ordinary startup reads never signal a change.
  async function changedAccount(receipt,field,release){
