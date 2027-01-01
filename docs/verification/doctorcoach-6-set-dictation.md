@@ -188,3 +188,15 @@ A synthetic recognizer first reported “12.5 kg 8 reps RPE 6” and finalized �
 Local Node 24.24.0 simulations of the recognition and apply handlers reproduced both tenfold cases on the parent. After the fix, neither reached the save callback before the extra check. All 176 tests passed with `node --test tests/set-dictation.test.mjs tests/consultation-dictation.test.mjs`, including 13 new tests. The Chromium fixture in `scripts/local-dictation-recovery.mjs` uses synthetic speech in both languages to check the warning, disabled confirmation, correction to 12.5 kg and zero writes during review.
 
 Physical iPhone and Android devices, a matching approved LAB build and dedicated test accounts were unavailable. Real speech providers, microphone and keyboard dictation remain unverified. On each device use a fictional set, check the displayed load before confirming and compare the saved value with history.
+
+## 1 January 2027 | Reworded loads and completed workout history
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/1dcd7c91e16496deb94d36b72710b0e168eba934) on 1f7e184c, based on isolated LAB v190 (b21c4716).
+
+The prefix check missed “I lifted twelve point five kilos” or “הרמתי שתיים עשרה נקודה חמש קילו” when the same synthetic result became 125 kg. A reordered rep count and a leading decimal such as .5 becoming 5 could also hide the change.
+
+The reader now remembers a single explicitly labelled fractional load for the recording and checks a later integer in the same unit, even if the opening words change. Revisions can omit the unit temporarily. The number serves only to request review. Neither the saved weight nor the next recommendation comes from interim speech. Multiple competing loads, missing interim evidence and keyboard-only dictation still require manual review.
+
+Nine positive cases reproduced on the parent. All 186 local Node 24.24.0 tests passed after the change with `node --test tests/set-dictation.test.mjs tests/consultation-dictation.test.mjs`. Controls include corrected finals, unrelated values and other units. The expanded Chromium test uses a three-set workout, simulates rewording on set three and checks that keyboard correction, explicit confirmation and completion leave a single matching history entry after reload. See the draft for CI results.
+
+Physical iPhone and Android devices, a matching approved LAB build and dedicated test accounts were unavailable. Real speech and keyboard providers remain unverified. On each device use fictional values and compare the load, repetitions and actual effort with the reopened history.
