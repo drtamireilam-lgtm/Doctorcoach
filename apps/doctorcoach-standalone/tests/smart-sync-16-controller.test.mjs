@@ -1,3 +1,4 @@
+import {applyCardioAction} from '../lib/cardio-player.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -5980,4 +5981,58 @@ for(const action of ['addSet','removeSet','moveExercise']){
    if(variant!=='valid')assert.match(view().notice,/לא התקבל אישור/);
   });
  }
+}
+
+for(const variant of ['start','pause','checkpoint','recover','resume','finish','edit-results','retry','lost manual load','changed RPE','lost pain','missing activity','wrong action','missing fingerprint','wrong time','wrong duration','lost cardio RPE','different source','cancelled','skipped revision','stale']){
+ test('cardio response in a mixed workout · '+variant,async()=>{
+  const bench={...training.defaultPrescription('bench'),occurrenceId:'slot',sets:2,reps:8,weight:20,targetRpe:8,results:[
+   {done:true,weight:100,amount:8,weightSource:'manual',actualRpe:6,painDuring:2},
+   {done:false,weight:103.125,amount:8,weightSource:'manual',actualRpe:null}
+  ]};
+  const walk={...training.defaultPrescription('cardio:walking'),occurrenceId:'walk',results:[]};
+  const active={id:randomUUID(),planMode:'self',status:'active',version:3,items:[bench,walk],plannedSets:2,completedSets:1,
+   startedAt:'2026-12-01T10:00:00Z',finishedAt:null,before:0,after:null};
+  const command=(name,extra={})=>({action:'cardio',exerciseId:walk.exerciseId,occurrenceId:'walk',actionId:randomUUID(),command:name,...extra});
+  const start=command('start');
+  const metrics={durationSeconds:600,rpe:6.5};
+  if(variant!=='start')walk.cardioResult=applyCardioAction(walk.cardio,undefined,start,'2026-12-01T10:01:00Z');
+  if(variant==='resume'||variant==='edit-results'){
+   const prior=variant==='resume'?command('pause'):command('finish',{metrics});
+   walk.cardioResult=applyCardioAction(walk.cardio,walk.cardioResult,prior,'2026-12-01T10:01:05Z');
+  }
+  const valid=['start','pause','checkpoint','recover','resume','finish','edit-results','retry'].includes(variant);
+  const edit=variant==='retry'?start:variant==='recover'?command('recover',{recoverySeconds:5}):
+   variant==='edit-results'?command('edit-results',{metrics:{...metrics,rpe:7}}):
+   !valid||variant==='finish'?command('finish',{metrics}):command(variant);
+  const reply=structuredClone(active);
+  if(variant!=='retry')reply.version++;
+  const result=reply.items[1].cardioResult=applyCardioAction(walk.cardio,walk.cardioResult,edit,'2026-12-01T10:01:15Z');
+  if(variant==='lost manual load')reply.items[0].results[1].weightSource='automatic';
+  if(variant==='changed RPE')reply.items[0].results[0].actualRpe=9;
+  if(variant==='lost pain')delete reply.items[0].results[0].painDuring;
+  if(variant==='missing activity')delete reply.items[1].cardioResult;
+  if(variant==='wrong action')result.actionIds.pop();
+  if(variant==='missing fingerprint')delete result.actionPayloads[edit.actionId];
+  if(variant==='wrong time')result.checkpointAt='invalid';
+  if(variant==='wrong duration')result.elapsedSeconds++;
+  if(variant==='lost cardio RPE')delete result.metrics.rpe;
+  if(variant==='different source')result.metricSources.rpe='device_reported';
+  if(variant==='cancelled'){reply.status='cancelled';reply.finishedAt=result.finishedAt;}
+  if(variant==='skipped revision')reply.version++;
+  const requests=[];
+  const view=mount({fetch:async(url,init)=>{
+   if(url==='/api/training/bootstrap')return Response.json({
+    program:{items:active.items,access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},
+    feed:{ownerId:'owner',active,history:[],stats:{sets:0,week:0,total:0}},logs:[],favorites:[]});
+   requests.push(JSON.parse(init.body));
+   return Response.json({session:variant==='stale'?active:reply});
+  }},device());
+  assert.ok(await view().refresh());
+  const saved=await view().patch(edit);
+  assert.deepEqual(requests,[{id:active.id,version:active.version,...edit}]);
+  assert.equal(!!saved,valid);
+  assert.deepEqual(view().feed.active,valid?reply:active);
+  assert.equal(view().feed.history.length,0);
+  if(!valid)assert.match(view().notice,/לא התקבל אישור/);
+ });
 }

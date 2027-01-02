@@ -1,3 +1,4 @@
+import {applyCardioAction} from './cardio-player.ts';
 import {changeSessionSetCount,moveSessionExercise} from './session-flexibility.ts';
 import {automaticLoadAfterEdit,nextSetLoad} from './set-load.ts';
 import {unitMax,isRecord,isScore,completion,trendSourceForCorrection,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
@@ -758,6 +759,28 @@ export function confirmsWorkoutStructure(previous:TrainingSession,saved:Training
  if(!move&&(previous.planMode==='coached'||(payload.action!=='addSet'&&payload.action!=='removeSet')))return false;
  const items=move?moveSessionExercise(previous.items,payload):changeSessionSetCount(previous.items,payload);
  return sameWorkoutSets({...previous,items},saved);
+}
+// A cardio action returns the whole workout. Reconstruct just its effect
+// at the server checkpoint so a partial reply cannot replace strength
+// reports, an earlier pain score or a manually chosen next load.
+export function confirmsCardioAction(previous:TrainingSession,saved:TrainingSession,item:SessionExercise,payload:Record<string,unknown>){
+ if(!item.cardio||saved?.status!=='active'||typeof payload.actionId!=='string')return false;
+ const index=previous.items.indexOf(item);
+ const result=saved.items[index]?.cardioResult;
+ if(!result||typeof result.checkpointAt!=='string'||!Array.isArray(result.actionIds))return false;
+ try{
+  // The store returns the existing report without advancing the version
+  // on a retry of the same action ID and payload.
+  const expected=applyCardioAction(item.cardio,item.cardioResult,payload,result.checkpointAt);
+  const retry=expected===item.cardioResult;
+  if(saved.version!==previous.version+(retry?0:1)||
+     result.actionIds.length!==expected.actionIds.length||
+     !expected.actionIds.every((id,i)=>result.actionIds[i]===id)||
+     !sameMetrics(result.actionPayloads,expected.actionPayloads))return false;
+  const items=previous.items.slice();
+  items[index]={...item,cardioResult:expected};
+  return sameWorkoutSets({...previous,items},saved);
+ }catch{return false;}
 }
 // Applying a suggestion explicitly changes just the next row. Calculate it
 // from the confirmed performance, never from fields supplied by the reply.

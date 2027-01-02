@@ -2727,6 +2727,55 @@ try{
    console.log('PASS: independent offline tabs recovered distinct RPE targets after a lost reply with exactly two writes.',language);
   }finally{await tabs.close();f=previous;program.items=items;}
  }
+ // A cardio save can commit while its response loses a manual strength
+ // load. A fresh read must recover both reports without replaying the save.
+ {
+  const previous=f,items=program.items;
+  const tabs=await browser.newContext({viewport:{width:320,height:680},hasTouch:true});
+  try{
+   f=await freshFixture();
+   const walk={...defaultPrescription('cardio:walking'),occurrenceId:'walk'};
+   program.items=[prescription,walk];
+   for(const item of program.items)await f.training.savePlan(client.userId,item);
+   let active=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+   const save=async edit=>{active=await f.training.patch(client.userId,{id:active.id,version:active.version,...edit});};
+   const set={action:'set',exerciseId:'bench',occurrenceId:prescription.occurrenceId,amount:8,weightSource:'manual',targetRpe:8};
+   await save({...set,setIndex:0,done:true,weight:100,actualRpe:6});
+   await save({...set,setIndex:1,done:false,weight:103.125,actualRpe:null});
+   const cardio=command=>({action:'cardio',command,actionId:randomUUID(),exerciseId:walk.exerciseId,occurrenceId:walk.occurrenceId});
+   await save(cardio('start'));
+   await save(cardio('pause'));
+   const viewer=await tabs.newPage();
+   viewer.on('pageerror',e=>errors.push(e.message));
+   await viewer.goto(origin+'/?lang='+language);
+   await viewer.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,active.id);
+   const before=writes;
+   await viewer.route('**/api/training',async route=>{
+    const response=await route.fetch();
+    const body=await response.json();
+    body.session.items.find(i=>i.exerciseId==='bench').results[1].weightSource='automatic';
+    await route.fulfill({response,json:body});
+   },{times:1});
+   const finish={...cardio('finish'),metrics:{durationSeconds:600,rpe:6.5}};
+   assert.equal(await viewer.evaluate(edit=>window.__sync.patch(edit),finish),null);
+   await viewer.waitForFunction(()=>!window.__sync.busy&&window.__sync.notice?.includes('לא התקבל אישור'),null,{timeout:5000});
+   assert.deepEqual(await viewer.evaluate(()=>window.__sync.feed.active.items),JSON.parse(JSON.stringify(active.items)));
+   await viewer.reload();
+   await viewer.waitForFunction(v=>window.__sync?.feed.active?.version===v&&!window.__sync.busy,active.version+1);
+   const restored=await viewer.evaluate(()=>window.__sync.feed.active);
+   const report=restored.items.find(i=>i.occurrenceId==='walk').cardioResult;
+   assert.equal(report.status,'completed');
+   assert.equal(report.metrics.rpe,6.5);
+   assert.equal(report.actionIds.filter(id=>id===finish.actionId).length,1);
+   assert.equal(writes,before+1);
+   const corrected=await viewer.evaluate(edit=>window.__sync.patch(edit),{...cardio('edit-results'),metrics:{durationSeconds:600,rpe:7}});
+   assert.equal(corrected.items.find(i=>i.occurrenceId==='walk').cardioResult.metrics.rpe,7);
+   const strength=corrected.items.find(i=>i.exerciseId==='bench');
+   assert.deepEqual([strength.results[0].actualRpe,strength.results[1].weight,strength.results[1].weightSource],[6,103.125,'manual']);
+   assert.equal(writes,before+2);
+   console.log('PASS: mixed workout recovered cardio once and retained manual strength load through a results edit.',language);
+  }finally{await tabs.close();f=previous;program.items=items;}
+ }
  // A stale tab can advance the workout revision before a queued RPE
  // correction, even when it only edits a different exercise.
  for(const change of ['reorder','autosave']){
