@@ -310,3 +310,14 @@ The gateway can return HTTP 403 when enrollment closes or verified identity deta
 - All 14 new cases failed on the parent. All 622 tests passed locally with Node 24.24.0 and `node --test tests/standalone-account-ui.test.mjs`. They cover direct denials, interrupted responses and panel reload. The connection cases simulate a legacy bridge unavailable in isolated LAB.
 - `node --check scripts/oauth-browser-smoke.mjs` passed. The 390 × 844 Chromium fixture now includes registration denial, a single submission, cleared consent and a return to blank email entry. Playwright is unavailable locally. See draft #158 for hosted checks.
 - No physical devices or dedicated external provider sessions were available. Signed-in acceptance requires a matching approved LAB deployment. No real account, access setting or deployment changed.
+
+## 2 January 2027 · Confirming a silently filled email code
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/1fb449f95aefc50995a5308f0c3b47271d0c33dc) on 2ff8370b, based on isolated LAB v190 (b21c4716).
+
+A keyboard or password manager can set the code field directly without an input, change or composition event. With a synthetic challenge, assigning grouped Arabic-Indic or fullwidth digits left the field outside the required ASCII pattern at confirmation. Native validation takes place before the form's submit handler can run.
+
+- The verification button now applies the existing whole-code normalization on activation, including implicit activation via Enter. The browser still checks the pattern. Invalid or overlong values stay intact. The click handler does not send a request.
+- Both HE and EN regressions failed on 2ff8370b. All 624 account UI tests passed locally with Node 24.24.0 and `node --test tests/standalone-account-ui.test.mjs`. They check the leading zero, malformed values and a single submission bound to the active challenge.
+- `node --check scripts/oauth-browser-smoke.mjs` passed. The hosted Chromium fixture at 320 × 568 assigns values without edit events, rejects nine digits and checks one normalized request via button (HE) or Enter (EN) against a local stub. See draft #158 for hosted results. A runnable Chromium binary was unavailable locally.
+- Device autofill, actual email delivery and real provider sessions remain unverified. They require physical iPhone and Android devices, dedicated test identities and a matching approved environment. No deployment or real account change.
