@@ -91,6 +91,18 @@ const goalEffort=new RegExp(before+'(?:'+goalLabel+labelGap+effortLabel+'(?!\\p{
 export function recognitionEffortTarget(text:string){
  return text.length<=600&&goalEffort.test(normalizeAcronyms(text));
 }
+// Pain belongs in the manual set field. Keep only a flag if a recognizer
+// revises a positive pain score into an otherwise usable effort report.
+const painLabel=String.raw`(?:pain(?:\s+(?:level|score))?(?:\s+(?:was|is|of))?|ו?ה?כאב(?:\s+שלי)?(?:\s+(?:היה|הוא|של))?)`;
+const scoredPain=new RegExp(before+painLabel+'\\s*[:=]?\\s*('+num+')'+after,'giu');
+export function recognitionPainRisk(text:string){
+ if(text.length>600)return false;
+ for(const match of text.matchAll(scoredPain)){
+  if(/(?:^|\s)(?:no|without|אין|ללא|בלי)\s+$/iu.test(text.slice(0,match.index)))continue;
+  if((number(match[1])??0)>0)return true;
+ }
+ return false;
+}
 const spokenHalf=before+'(?:half|חצי|point\\s+(?:five|5)|נקודה\\s+(?:חמש|5))';
 // Compare one explicit score in its original scale, before RIR is
 // converted to actual RPE. A partial result can omit the load or count.

@@ -1,5 +1,5 @@
 import {toKg} from './load-units.ts';
-import {recognitionBasisConflict,recognitionDuration,recognitionEffort,recognitionEffortTarget,recognitionMass,type SetVoiceOptions} from './set-dictation.ts';
+import {recognitionBasisConflict,recognitionDuration,recognitionEffort,recognitionEffortTarget,recognitionMass,recognitionPainRisk,type SetVoiceOptions} from './set-dictation.ts';
 import {readRecognitionEvent,recognitionConstructors,type DictationLanguage,type LocalRecognition,type RecognitionHost} from './consultation-dictation.ts';
 /** Explicitly consented, one-utterance browser/provider speech. Only the active
  * workout set imports this helper; clinical and program text remain local-only.
@@ -48,7 +48,7 @@ export function createSetRecognitionReader(options?:SetVoiceOptions){
  const seen=new Set<number>(),interim=new Map<number,string>();
  // One result can lose a suffix without changing index. Compare the
  // whole utterance so that a later final segment can supply it again.
- let finalized='',candidate='',basisRisk=false,targetRisk=false;
+ let finalized='',candidate='',basisRisk=false,targetRisk=false,painRisk=false;
  // A recognizer can first say "twelve point five kilos", then change
  // the wording, field order or result boundaries as it emits "125 kg".
  // Keep one explicit fractional mass while the next unit is incomplete.
@@ -72,6 +72,7 @@ export function createSetRecognitionReader(options?:SetVoiceOptions){
    }
    if(v.finalText)finalized=normalize(finalized+' '+v.finalText);
    const current=normalize(finalized+' '+v.partialText);
+   if(!painRisk) painRisk=recognitionPainRisk(current);
    // A final “RPE 8” might have started as “target RPE 8”. Keep only
    // the warning, never a target or an actual value from interim speech.
    if(v.partialText&&!targetRisk)targetRisk=recognitionEffortTarget(current);
@@ -121,6 +122,6 @@ export function createSetRecognitionReader(options?:SetVoiceOptions){
     if(v.partialText&&score&&!shortened&&!decimalRisk)effort=Number.isInteger(score.value)?null:score;
    }
    if(v.partialText&&!shortened&&!decimalRisk)candidate=current;
-   return {...v,incomplete:interim.size>0||shortened,decimalRisk,scaleRisk,unitRisk,basisRisk,durationRisk,targetRisk};
+   return {...v,incomplete:interim.size>0||shortened,decimalRisk,scaleRisk,unitRisk,basisRisk,durationRisk,targetRisk,painRisk};
  };
 }

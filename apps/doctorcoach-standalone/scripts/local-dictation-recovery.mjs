@@ -428,6 +428,27 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
    await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
   }
   console.log('PASS explicit and possessive RPE remain editable without a write',language);
+  // A revised pain score can look identical to a valid effort rating.
+  const pain=he?'100 קילו 8 חזרות כאב שש':'100 kg 8 reps pain six';
+  const effortOnly=he?'100 קילו 8 חזרות RPE 6':'100 kg 8 reps RPE 6';
+  await voice('transcript').fill('');
+  await tab.evaluate(([testDecimal,testPrefix])=>{Object.assign(window,{testDecimal,testPrefix});},[pain,effortOnly]);
+  await voice('start').tap();
+  await voice('pain').waitFor({timeout:5000});
+  assert.match(await voice('pain').innerText(),he?/כאב/:/pain score/);
+  assert.equal(await voice('transcript').inputValue(),effortOnly);
+  assert.ok(await voice('review').isDisabled());
+  await voice('transcript').fill(effortOnly.replace('6','8'));
+  assert.ok(await voice('review').isDisabled());
+  assert.equal(await voice('apply').count(),0);
+  tab.once('dialog',dialog=>dialog.accept());
+  await voice('input').getByRole('button',{name:he?'סגירה':'Close',exact:true}).tap();
+  await voice('input').waitFor({state:'detached',timeout:5000});
+  assert.equal(writeCount(),before);
+  await voice('open').first().tap();
+  assert.equal(await voice('pain').count(),0);
+  assert.equal(await voice('transcript').inputValue(),'');
+  console.log('PASS revised pain score blocks voice completion and allows manual return without writes',language);
   // A recognizer can discard the target qualifier, leaving only
   // a valid-looking score. The final words must stay editable.
   const goal=he?'100 קילו 8 חזרות RPE יעד 8':'100 kg 8 reps target RPE 8';

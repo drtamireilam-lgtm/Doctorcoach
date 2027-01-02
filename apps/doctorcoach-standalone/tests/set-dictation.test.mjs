@@ -1948,3 +1948,44 @@ test('correcting dictated effort changes the preview without replacing the manua
  assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,103.125);
  assert.equal(item.targetRpe,8);
 });
+
+for(const [initial,final] of [
+ ['100 kg 8 reps pain 6','100 kg 8 reps RPE 6'],
+ ['100 קילו 8 חזרות כאב שש','100 קילו 8 חזרות RPE 6'],
+ ['pain level: six out of ten 100 kg 8 reps RPE 8','100 kg 8 reps RPE 8'],
+ ['100 קילו 8 חזרות וכאב 3 מתוך 10 RIR 2','100 קילו 8 חזרות RIR 2'],
+ ['my pain was 6','100 kg 8 reps RPE 6'],
+ ['הכאב שלי היה שש','100 קילו 8 חזרות RPE 6'],
+ ['pain score of 0.5','100 kg 8 reps RPE 6'],
+ ['כאב אפס ואז כאב 4','100 קילו 8 חזרות RPE 6'],
+]){
+ test('a revised pain report requires manual entry: '+initial,()=>{
+  const read=createSetRecognitionReader(opts);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  assert.equal(parseSetDictation(initial,opts).ok,false);
+  send(initial,false);
+  send(final,false);
+  const result=send(final,true);
+  assert.equal(result.finalText,final);
+  assert.equal(parseSetDictation(final,opts).ok,true);
+  assert.equal(result.painRisk,true);
+ });
+}
+test('a pain label and score can span results without becoming a set value',()=>{
+ const read=createSetRecognitionReader(opts);
+ const prefix={0:{transcript:'100 kg 8 reps'},isFinal:true};
+ const segment=transcript=>({0:{transcript},isFinal:false});
+ read({resultIndex:0,results:[prefix,segment('pain'),segment('six')]});
+ const result=read({resultIndex:1,results:[prefix,{0:{transcript:'RPE 6'},isFinal:true}]});
+ assert.equal(result.painRisk,true);
+ assert.equal(result.finalText,'RPE 6');
+ assert.deepEqual(parseSetDictation('100 kg 8 reps '+result.finalText,opts).values,{weight:100,amount:8,actualRpe:6});
+});
+test('a clean recording, zero pain, negation and unrelated words do not block a set',()=>{
+ for(const initial of ['','100 kg 8 reps RPE 6','pain 0/10','כאב אפס','no pain 8 reps','ללא כאב 8 חזרות','אין כאב שש חזרות','Spain 6','כאב ראש','painter 6']){
+  const read=createSetRecognitionReader(opts);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  if(initial)send(initial,false);
+  assert.equal(send('100 kg 8 reps RPE 6',true).painRisk,false,initial);
+ }
+});
