@@ -1892,3 +1892,59 @@ test('equivalent times, ordinary extensions and unrelated counts do not add a du
   assert.equal(send(final,true).durationRisk,false,initial+' → '+final);
  }
 });
+
+for(const [initial,final] of [
+ ['100 kg 8 reps target RPE 8','100 kg 8 reps RPE 8'],
+ ['100 kg 8 reps target RPE8','100 kg 8 reps RPE8'],
+ ['100 קילו 8 חזרות יעד RIR2','100 קילו 8 חזרות RIR2'],
+ ['100 קילו 8 חזרות RPE יעד 8','100 קילו 8 חזרות RPE 8'],
+ ['100 kg 8 reps R.I.R. target of two','100 kg 8 reps RIR 2'],
+ ['100 קילו 8 חזרות יעד ה־RIR שלי 2','100 קילו 8 חזרות RIR 2'],
+ ['planned R P E of eight','100 kg 8 reps RPE 8'],
+ ['100 קילו 8 חזרות ביעד אר פי אי שמונה','100 קילו 8 חזרות RPE 8'],
+ ['100 קילו 8 חזרות מאמץ מתוכנן 8 מתוך 10','100 קילו 8 חזרות מאמץ 8 מתוך 10'],
+ ['100 kg 8 reps goal effort 8 out of 10','100 kg 8 reps effort 8 out of 10']
+]){
+ test('dropping an explicit effort target requires actual-effort review · '+initial,()=>{
+  const read=createSetRecognitionReader(opts);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  assert.equal(parseSetDictation(initial,opts).ok,false);
+  send(initial,false);
+  send(final,false);
+  const result=send(final,true);
+  assert.equal(result.finalText,final);
+  assert.equal(parseSetDictation(result.finalText,opts).values.actualRpe,8);
+  assert.equal(result.targetRisk,true);
+ });
+}
+test('a split target is remembered across revisions alongside a scale warning',()=>{
+ const read=createSetRecognitionReader(opts);
+ const prefix={0:{transcript:'100 kg 8 reps'},isFinal:true};
+ const segment=transcript=>({0:{transcript},isFinal:false});
+ read({resultIndex:0,results:[prefix,segment('target'),segment('RIR 2')]});
+ const result=read({resultIndex:1,results:[prefix,{0:{transcript:'RPE 2'},isFinal:true}]});
+ assert.equal(result.targetRisk,true);
+ assert.equal(result.scaleRisk,true);
+ assert.equal(result.finalText,'RPE 2');
+});
+test('a new recording, actual effort and unrelated goals need no target check',()=>{
+ for(const initial of ['','100 kg 8 reps actual RPE 8','בפועל ה־RPE שלי 8','target weight 100 kg 8 reps RPE 8',
+  'יעד 8 חזרות עם 100 קילו RPE 6','retarget RPE','100 kg 8 reps RPE 8','target reps 8']){
+  const read=createSetRecognitionReader(opts);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  if(initial)send(initial,false);
+  assert.equal(send('100 kg 8 reps RPE 8',true).targetRisk,false,initial);
+ }
+});
+test('correcting dictated effort changes the preview without replacing the manual next weight',()=>{
+ const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+ const session={before:0,after:null};
+ const uncorrected=parseSetDictation('100 kg 8 reps RPE 8',opts).values;
+ const actual=parseSetDictation('100 kg 8 reps actual RPE 6',opts).values;
+ assert.equal(previewNextSetLoad(item,0,session,uncorrected,0).weight,100);
+ assert.equal(previewNextSetLoad(item,0,session,actual,0).weight,105);
+ item.results[0]={...actual,done:true};
+ const manual={...item.results[1],weight:103.125,weightSource:'manual',targetRpe:8};
+ assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,103.125);
+ assert.equal(item.targetRpe,8);
+});

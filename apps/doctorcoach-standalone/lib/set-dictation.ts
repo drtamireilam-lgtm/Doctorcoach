@@ -82,6 +82,15 @@ const normalizeHalf=(text:string)=>text.replace(halfVariant,(_match,whole,hebrew
 const explicitMass=new RegExp(before+'('+num+')\\s*'+massWithHalf+after,'giu');
 
 const normalizeAcronyms=(text:string)=>text.replace(/\bR\s*\.?\s*P\s*\.?\s*E\.?(?=\s|\d|:|$)/giu,'RPE').replace(/\bR\s*\.?\s*I\s*\.?\s*R\.?(?=\s|\d|:|$)/giu,'RIR');
+// An explicit effort goal can lose its qualifier in a later speech result.
+// Keep the two labels adjacent so a target weight or rep count is unrelated.
+const goalLabel='(?:target|goal|planned|ו?[בהל]?(?:יעד|מטרה|מתוכנן))';
+const effortLabel='(?:[בה][-־]?)?(?:'+effort+')';
+const labelGap='[\\s:,־-]+';
+const goalEffort=new RegExp(before+'(?:'+goalLabel+labelGap+effortLabel+'(?!\\p{L})|'+effortLabel+labelGap+goalLabel+after+')','iu');
+export function recognitionEffortTarget(text:string){
+ return text.length<=600&&goalEffort.test(normalizeAcronyms(text));
+}
 const spokenHalf=before+'(?:half|חצי|point\\s+(?:five|5)|נקודה\\s+(?:חמש|5))';
 // Compare one explicit score in its original scale, before RIR is
 // converted to actual RPE. A partial result can omit the load or count.

@@ -428,6 +428,26 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
    await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
   }
   console.log('PASS explicit and possessive RPE remain editable without a write',language);
+  // A recognizer can discard the target qualifier, leaving only
+  // a valid-looking score. The final words must stay editable.
+  const goal=he?'100 קילו 8 חזרות RPE יעד 8':'100 kg 8 reps target RPE 8';
+  const bare=he?'100 קילו 8 חזרות RPE 8':'100 kg 8 reps RPE 8';
+  await voice('transcript').fill('');
+  await tab.evaluate(([testDecimal,testPrefix])=>{Object.assign(window,{testDecimal,testPrefix});},[goal,bare]);
+  await voice('start').tap();
+  await voice('target').waitFor({timeout:5000});
+  assert.match(await voice('target').innerText(),he?/יעד מאמץ/:/effort target/);
+  assert.equal(await voice('transcript').inputValue(),bare);
+  await voice('review').tap();
+  assert.ok(await voice('target').isVisible());
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','8']);
+  assert.ok(await voice('apply').isDisabled());
+  await voice('target-check').check();
+  assert.ok(await voice('apply').isEnabled());
+  assert.equal(writeCount(),before);
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  await voice('keyboard').tap();
+  await tab.evaluate(()=>{delete window.testDecimal;delete window.testPrefix;});
   const currentReport=he?'100 קילו 8 חזרות ה־RPE שלי שש':'100 kg 8 reps my RPE is six';
   await voice('transcript').fill(currentReport+(he?' יעד 8':' target 8'));
   await voice('review').tap();
@@ -435,11 +455,14 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   await voice('transcript').fill(currentReport);
   await voice('review').tap();
   assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8','6']);
+  assert.ok(await voice('apply').isDisabled());
+  await voice('target-check').check();
   assert.equal(writeCount(),before);
   await voice('apply').tap();
   await tab.waitForFunction(()=>window.__sync.feed.active?.completedSets===1&&!window.__sync.busy);
   const [item]=(await training.feed(owner)).active.items;
   assert.deepEqual([writeCount()-before,item.targetRpe,item.results[0].actualRpe,item.results[1].weight,item.results[1].weightSource],[1,8,6,105,'automatic']);
+  console.log('PASS omitted effort target requires rechecking actual RPE 6, preserves target 8 and suggests 105 kg with one write',language);
   console.log('PASS present-tense effort, explicit confirmation and next load',language);
   // The second report must not disappear into a partial workout summary.
   const finish=tab.locator('#workout-finish-card .primary'),cancel=tab.locator('#workout-finish-card .danger-text');
