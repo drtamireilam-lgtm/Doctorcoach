@@ -275,7 +275,10 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   // finalizing a tenfold load. Keep the final text for keyboard review.
   const labelled=he?'משקל 12 וחצי 8 חזרות RPE 6':'weight twelve point five 8 reps RPE 6';
   const shifted=he?'1,25 קילו 8 חזרות RPE 6':'1.25 kg 8 reps RPE 6';
-  for(const [initial,final,original,reported] of [
+  const pounds=he?'100 פאונד 8 חזרות RPE 6':'100 lb 8 reps RPE 6';
+  const kilograms=he?'100 קילו 8 חזרות RPE 6':'100 kg 8 reps RPE 6';
+  for(const [initial,final,original,reported,warning='decimal'] of [
+   [pounds,kilograms,'45.3592 kg','100 kg','unit'],
    [decimal,inflated,'12.5 kg','125 kg'],
    [labelled,inflated,'12.5 kg','125 kg'],
    [shifted,decimal,'1.25 kg','12.5 kg']
@@ -283,13 +286,13 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
    await tab.evaluate(([testDecimal,testPrefix])=>{Object.assign(window,{testDecimal,testPrefix});},[initial,final]);
    await voice('transcript').fill('');
    await voice('start').tap();
-   await voice('decimal').waitFor({timeout:5000});
+   await voice(warning).waitFor({timeout:5000});
    assert.equal(await voice('transcript').inputValue(),final);
    await voice('review').tap();
-   assert.ok(await voice('decimal').isVisible());
+   assert.ok(await voice(warning).isVisible());
    assert.deepEqual(await voice('values').locator('strong').allTextContents(),[reported,'8','6']);
    assert.ok(await voice('apply').isDisabled());
-   await voice('decimal-check').check();
+   await voice(warning+'-check').check();
    assert.ok(await voice('apply').isEnabled());
    await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
    await voice('keyboard').tap();
@@ -297,13 +300,15 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
    await voice('review').tap();
    assert.deepEqual(await voice('values').locator('strong').allTextContents(),[original,'8','6']);
    assert.ok(await voice('apply').isDisabled());
-   await voice('decimal-check').check();
+   await voice(warning+'-check').check();
    assert.ok(await voice('apply').isEnabled());
    assert.equal(writeCount(),before);
    await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
    await voice('transcript').fill('');
+   assert.equal(await voice(warning).count(),0);
    await tab.evaluate(()=>{delete window.testDecimal;delete window.testPrefix;});
   }
+  console.log('PASS changed weight unit requires review and keyboard correction restores 100 lb before confirmation',language);
   console.log('PASS shifted decimal between fractional weights requires review before and after keyboard correction',language);
   console.log('PASS labelled load using display unit requires decimal review after rewording',language);
   console.log('PASS decimal loss requires rechecking the reviewed numbers before confirmation',language);

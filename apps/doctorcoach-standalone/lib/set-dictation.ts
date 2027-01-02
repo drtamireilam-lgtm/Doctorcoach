@@ -128,14 +128,14 @@ export function recognitionMass(text:string,options:SetVoiceOptions={unit:'reps'
   const single=isolatedLoad.exec(normalized.trim());
   if(single){
    const value=number(single[1]);
-   return value!==null&&Number.isFinite(value)?{value,unit:options.displayUnit}:null;
+   return value!==null&&Number.isFinite(value)?{value,unit:options.displayUnit,explicit:false}:null;
   }
   const report=readSet(text,options);
-  return report.ok?report.mass:null;
+  return report.ok?{...report.mass,explicit:false}:null;
  }
  const [,raw,unit,half]=match;
  const value=number(raw+(half??''));
- return value!==null&&Number.isFinite(value)?{value,unit:massOf(unit)}:null;
+ return value!==null&&Number.isFinite(value)?{value,unit:massOf(unit),explicit:true}:null;
 }
 
 /** Interpret actual performed values only. No target, pain score or plan is modified. */

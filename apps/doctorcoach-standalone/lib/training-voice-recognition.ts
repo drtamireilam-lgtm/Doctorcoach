@@ -1,3 +1,4 @@
+import {toKg} from './load-units.ts';
 import {recognitionEffort,recognitionMass,type SetVoiceOptions} from './set-dictation.ts';
 import {readRecognitionEvent,recognitionConstructors,type DictationLanguage,type LocalRecognition,type RecognitionHost} from './consultation-dictation.ts';
 /** Explicitly consented, one-utterance browser/provider speech. Only the active
@@ -51,6 +52,7 @@ export function createSetRecognitionReader(options?:SetVoiceOptions){
  // A recognizer can first say "twelve point five kilos", then change
  // the wording, field order or result boundaries as it emits "125 kg".
  // Keep one explicit fractional mass while the next unit is incomplete.
+ let priorMass:ReturnType<typeof recognitionMass>=null;
  let fraction:ReturnType<typeof recognitionMass>=null;
  let effort:ReturnType<typeof recognitionEffort>=null;
  let priorScore:ReturnType<typeof recognitionEffort>=null;
@@ -74,8 +76,14 @@ export function createSetRecognitionReader(options?:SetVoiceOptions){
    // It is only evidence for a warning, never text for review or saving.
    let decimalRisk=lostDecimal(candidate,current);
    const hasFraction=/[.,]\d|point|נקודה|half|חצי|½/iu.test(v.partialText);
+   // A bare "weight 100" may still acquire its first unit. Only an
+   // explicit earlier unit can conflict with the revised load, including
+   // a final labelled weight that falls back to the display unit.
+   const mass=(priorMass||fraction||v.partialText)?recognitionMass(current,options):null;
+   const unitRisk=!!priorMass&&!!mass&&mass.unit!==priorMass.unit&&
+    Math.abs(toKg(mass.value,mass.unit)-toKg(priorMass.value,priorMass.unit))>1e-6;
+   if(v.partialText&&mass?.explicit&&!unitRisk)priorMass=mass;
    if(fraction||hasFraction){
-    const mass=recognitionMass(current,options);
     if(fraction&&mass&&mass.unit===fraction.unit&&mass.value!==fraction.value){
      // Compare significant digits without multiplying floats. A moved
      // decimal can leave both readings fractional (1.25 → 12.5 kg).
@@ -101,6 +109,6 @@ export function createSetRecognitionReader(options?:SetVoiceOptions){
     if(v.partialText&&score&&!shortened&&!decimalRisk)effort=Number.isInteger(score.value)?null:score;
    }
    if(v.partialText&&!shortened&&!decimalRisk)candidate=current;
-   return {...v,incomplete:interim.size>0||shortened,decimalRisk,scaleRisk};
+   return {...v,incomplete:interim.size>0||shortened,decimalRisk,scaleRisk,unitRisk};
  };
 }

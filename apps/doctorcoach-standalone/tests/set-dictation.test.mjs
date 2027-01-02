@@ -1720,3 +1720,72 @@ test('a scale revision can coincide with a dropped load decimal',()=>{
  assert.equal(result.scaleRisk,true);
  assert.equal(result.finalText,'125 kg 8 reps RPE 2');
 });
+
+for(const [initial,final,options=opts] of [
+ ['100 pounds 8 reps RPE 6','100 kg 8 reps RPE 6'],
+ ['100 קילו 8 חזרות RPE 6','100 פאונד 8 חזרות RPE 6'],
+ ['100 lb 8 reps RPE 6','weight 100 reps 8 RPE 6'],
+ ['100 קילו 8 חזרות RPE 6','משקל 100 חזרות 8 RPE 6',{...opts,displayUnit:'lb'}],
+ ['12.5 lb per side 8 reps RPE 6','12.5 kg per side 8 reps RPE 6',{...opts,perSide:true}],
+ ['0.5 kg 30 seconds RPE 6','30 seconds 1 lb RPE 6',{...opts,unit:'seconds'}]
+]){
+ test('changed dictation load unit requires review · '+initial+' → '+final,()=>{
+  const first=parseSetDictation(initial,options),last=parseSetDictation(final,options);
+  assert.ok(first.ok&&last.ok);
+  assert.notEqual(first.values.weight,last.values.weight);
+  for(const repeat of [false,true]){
+   const read=createSetRecognitionReader(options);
+   const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+   send(initial,false);
+   if(repeat)send(final,false);
+   const result=send(final,true);
+   assert.equal(result.finalText,final);
+   assert.equal(result.unitRisk,true);
+   assert.equal(result.scaleRisk,false);
+  }
+ });
+}
+test('load unit comparison survives split results and clears on a restored unit',()=>{
+ const chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+ for(const [unit,risk] of [['kg',true],['lbs',false]]){
+  const read=createSetRecognitionReader(opts),prefix=chunk('8 reps',true);
+  read({resultIndex:0,results:[prefix,chunk('100 pounds',false)]});
+  read({resultIndex:1,results:[prefix,chunk('100',false)]});
+  read({resultIndex:1,results:[prefix,chunk('100 kg',false)]});
+  const result=read({resultIndex:1,results:[prefix,chunk('100 '+unit+' RPE 6',true)]});
+  assert.equal(result.unitRisk,risk);
+ }
+});
+test('a load unit must have been spoken before it can change the interpreted mass',()=>{
+ for(const [initial,final] of [
+  ['','100 pounds'],['weight 100','weight 100 lb'],['100 kg','100 kilos'],
+  ['100 lb or 100 kg','100 kg'],['0 kg','0 lb'],['100 lb','45.359237 kg']
+ ]){
+  const read=createSetRecognitionReader(opts);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  if(initial)send(initial,false);
+  assert.equal(send(final+' 8 reps RPE 6',true).unitRisk,false,initial+' → '+final);
+ }
+});
+test('unit and scale changes are independent and only the final words reach the editor',()=>{
+ const read=createSetRecognitionReader(opts);
+ const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+ send('100 lb 8 reps RIR 2',false);
+ const result=send('100 kg 8 reps RPE 2',true);
+ assert.equal(result.unitRisk,true);
+ assert.equal(result.scaleRisk,true);
+ assert.equal(result.finalText,'100 kg 8 reps RPE 2');
+});
+
+test('keyboard unit correction restores the next load preview and leaves a manual next set alone',()=>{
+ const parsed=text=>parseSetDictation(text+' 8 reps RPE 6',opts).values;
+ const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+ const session={before:0,after:null};
+ const corrected=parsed('100 lb');
+ assert.equal(previewNextSetLoad(item,0,session,parsed('100 kg'),0).weight,105);
+ assert.ok(Math.abs(previewNextSetLoad(item,0,session,corrected,0).weight-47.62719885)<1e-6);
+ item.results[0]={...corrected,done:true};
+ const manual={...item.results[1],weight:46.375,weightSource:'manual',targetRpe:8};
+ assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,46.375);
+ assert.equal(item.targetRpe,8);
+});
