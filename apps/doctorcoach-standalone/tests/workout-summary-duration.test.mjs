@@ -8,14 +8,15 @@ import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import * as training from '../lib/training.ts';
 import * as finish from '../lib/workout-finish.ts';
+import * as progress from '../lib/workout-progress.ts';
 import * as display from '../lib/retrospective-display.ts';
 const require=createRequire(import.meta.url);
 const source=readFileSync(new URL('../components/workout-finish.tsx',import.meta.url),'utf8');
 const code=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-function render(durationMinutes){
- const exports={},modules={'lucide-react':require('lucide-react'),'./language-provider':{useLanguage:()=>({language:'en'}),Localize:({children})=>children},'../lib/training':training,'../lib/workout-finish':finish,'../lib/retrospective-display':display,'./workout-set-readback':{WorkoutSetReadback:()=>null}};
+function render(durationMinutes,fields={},language='en'){
+ const exports={},modules={'lucide-react':require('lucide-react'),'./language-provider':{useLanguage:()=>({language}),Localize:({children})=>children},'../lib/training':training,'../lib/workout-finish':finish,'../lib/workout-progress':progress,'./cardio-player':{CardioResultSummary:()=>null},'../lib/retrospective-display':display,'./workout-set-readback':{WorkoutSetReadback:()=>null}};
  vm.runInNewContext(code,{exports,require:name=>modules[name]??(name.startsWith('react')?require(name):{})});
- const session={id:'retro',status:'completed',items:[],plannedSets:0,completedSets:0,startedAt:'2026-10-01T08:00:00Z',finishedAt:'2026-11-17T08:00:00Z',retrospective:{durationMinutes}};
+ const session={id:'retro',status:'completed',items:[],plannedSets:0,completedSets:0,startedAt:'2026-10-01T08:00:00Z',finishedAt:'2026-11-17T08:00:00Z',retrospective:{durationMinutes},...fields};
  return renderToStaticMarkup(createElement(exports.WorkoutFinishSummary,{session,history:[]}));
 }
 test('retrospective summary uses reported duration, never the elapsed interval until entry',()=>{assert.match(render(35),/>35 min</);});
@@ -44,3 +45,20 @@ test('duration labels handle singular and dual units and retain reported minutes
  assert.equal(display.recordedWorkoutDuration(past(75),'en'),'75 min');
  assert.equal(display.recordedWorkoutDuration(past(75),'he'),'75 דקות');
 });
+
+for(const language of ['he','en']){
+ const walk={...training.defaultPrescription('cardio:walking'),results:[]};
+ test('cardio-only summary shows the walk without empty strength stats · '+language,()=>{
+  const item={...walk,cardioResult:{status:'completed',metrics:{durationSeconds:600}}};
+  const html=render(10,{items:[item]},language);
+  assert.ok(html.includes(language==='en'?'Cardio completed · 1/1':'פעילויות אירובי שהושלמו · 1/1'));
+  assert.doesNotMatch(html,/data-incomplete-cardio|finish-set-details|data-record-count|0 \/ 0/);
+ });
+ test('a paused walk keeps the summary partial even after every set · '+language,()=>{
+  const bench={...training.defaultPrescription('bench'),sets:1,results:[{done:true,weight:100,amount:8,actualRpe:6}]};
+  const html=render(20,{plannedSets:1,completedSets:1,items:[bench,{...walk,cardioResult:{status:'paused',metrics:{}}}]},language);
+  assert.match(html,/data-incomplete-cardio/);
+  assert.match(html,/1 \/ 1/);
+  assert.ok(html.includes(language==='en'?'Cardio completed · 0/1':'פעילויות אירובי שהושלמו · 0/1'));
+ });
+}

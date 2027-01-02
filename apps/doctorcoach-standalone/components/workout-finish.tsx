@@ -44,7 +44,7 @@ export function WorkoutFinishSummary({session,history}:{session:TrainingSession;
  const duration=session.retrospective
   ? recordedWorkoutDuration(session,language)
   : durationLabel(session.startedAt,session.finishedAt??new Date().toISOString(),language);
- const progress=workoutProgress(session),hasSets=session.plannedSets>0;
+ const progress=workoutProgress(session),showStrength=session.plannedSets>0||progress.cardioPlanned===0;
  const incompleteCardio=progress.cardioCompleted<progress.cardioPlanned;
  return <Localize><div className="finish-summary">
   {progress.cardioPlanned>0&&<p data-no-translate data-cardio-progress>{cardioProgressLabel(progress,language)}{summary.cardio.completed>0&&summary.cardio.minutes!==null&&<> · {number(summary.cardio.minutes)}{english?' min':' דק׳'}</>}</p>}
@@ -54,12 +54,12 @@ export function WorkoutFinishSummary({session,history}:{session:TrainingSession;
   <div className="workout-finish-stats">
    <div><span>משך האימון</span><strong>{duration}</strong></div>
    <div><span>תרגילים שהושלמו</span><strong>{summary.completedExercises}</strong></div>
-   {hasSets&&<>
+   {showStrength&&<>
     <div><span>סטים שבוצעו</span><strong><bdi dir="ltr">{summary.sets} / {session.plannedSets}</bdi></strong></div>
     <div><span>נפח עומס חיצוני</span><strong>{summary.volumeKg===null?"—":number(summary.volumeKg)} <small>{summary.volumeKg===null?"":"kg × reps"}</small></strong></div>
    </>}
   </div>
-  {hasSets&&<>
+  {showStrength&&<>
    <p className="care-muted">הנפח כולל רק סטי עבודה שסומנו כבוצעו, בחזרות ועם עומס כולל ידוע. חימום, מתיחות ואירובי אינם נכללים.</p>{summary.volumeExcludedSets>0&&<p className="care-muted">סטים ללא עומס כולל ידוע לא נכללו בנפח: {summary.volumeExcludedSets}</p>}
    <WorkoutAchievements summary={summary} english={english}/><details className="finish-set-details"><summary>{english?'Recorded sets':'פירוט הסטים שבוצעו'}</summary>{session.items.filter(item=>!item.cardio).map((item,index)=><section key={item.occurrenceId??index}><h3 data-no-translate>{item.name}</h3>{!!item.warmupResults?.length&&<WorkoutSetReadback item={item} warmup/>}<WorkoutSetReadback item={item}/></section>)}</details>
   </>}
